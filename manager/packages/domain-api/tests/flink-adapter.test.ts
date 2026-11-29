@@ -75,6 +75,12 @@ test("녹화된 RUNNING job 3개가 job당 하나의 Pipeline으로 매핑되고
   expect(orders.jobs[0]!.id).toBe(`job-flink-${JIDS.orders}`);
   expect(orders.jobs[0]!.lastRun!.startedAt).toBe(new Date(1791368356575).toISOString());
   expect(orders.stages.map((s) => [s.serviceType, s.status])).toEqual([["flink", "healthy"], ["iceberg", "unknown"]]);
+  // D-MCAT-8: the sink stage names its table with the correlation entity id, so the topology node finds it.
+  const sink = orders.stages[1]!;
+  expect(sink.entity?.kind).toBe("iceberg-table");
+  expect(orders.correlationLinks.map((l) => l.target.id)).toContain(sink.entity!.id);
+  expect(sink.detail).toContain(sink.entity!.name);
+  expect(orders.stages[0]!.entity).toBeUndefined();
 });
 
 test("job->table 링크는 이름 규약(0.6)이며 declared로 위조되지 않고 Flink job graph 근거를 포함한다", async () => {

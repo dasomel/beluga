@@ -20,6 +20,9 @@
 //                                    dedicated service account; bounded client_credentials refresh
 //   BELUGA_LAKEKEEPER_NAMES_ONLY     default false; chart sets true (names/counts, no metadata loads)
 //   BELUGA_LAKEKEEPER_CACHE_TTL_MS   default 5000 (0 = single-flight only)
+//   BELUGA_FLINK_SINK_WAREHOUSES     optional `flinkCatalog=warehouse`, comma separated (D-MCAT-8): enables
+//                                    freshness of Flink pipeline sink tables (LoadTable ?snapshots=refs only)
+//   BELUGA_SINK_FRESHNESS_STALE_AFTER_MS   default 900000; a sink with no data commit for longer is "stale"
 //   BELUGA_TRINO_HISTORY_CACHE_TTL_MS   default 5000 (0 = single-flight only)
 // Shared: BELUGA_UPSTREAM_MAX_CONCURRENT (default 8, per upstream)
 //   BELUGA_UPSTREAM_NEGATIVE_CACHE_TTL_MS   default 2000; how long genuine upstream failures are remembered
@@ -31,6 +34,8 @@ import type { QueryHistoryAdapter } from "../queryHistory.js";
 import { clientCredentialsProvider } from "./clientCredentials.js";
 import { UpstreamHttpClient } from "./httpClient.js";
 import { createLakekeeperDataAssetSource, type LakekeeperCatalogMapping } from "./lakekeeperCatalog.js";
+import { createLakekeeperFreshnessProbe } from "./lakekeeperFreshness.js";
+import type { TableFreshnessProbe } from "../sinkFreshness.js";
 import { fileTokenProvider, normalizeToken, staticTokenProvider, verifyTokenFile, type BearerTokenProvider } from "./tokenProvider.js";
 import { createTrinoQueryHistoryAdapter } from "./trinoQueryHistory.js";
 
@@ -39,6 +44,8 @@ export const TRINO_HISTORY_ACK_VALUE = "shared-service-credential";
 export interface UpstreamWiring {
   queryHistoryAdapter?: QueryHistoryAdapter;
   dataAssetSource?: DataAssetSource;
+  /** D-MCAT-8: present only when Lakekeeper is enabled and BELUGA_FLINK_SINK_WAREHOUSES is set. */
+  tableFreshnessProbe?: TableFreshnessProbe;
   diagnostics: string[];
 }
 
@@ -136,6 +143,9 @@ export function loadUpstreamWiring(env: Env, fetchImpl?: typeof fetch): Upstream
   const wiring: UpstreamWiring = { diagnostics };
   const trinoEnabled = bool(env, "BELUGA_TRINO_ENABLED");
   const lakekeeperEnabled = bool(env, "BELUGA_LAKEKEEPER_ENABLED");
+  if (!lakekeeperEnabled && (env["BELUGA_FLINK_SINK_WAREHOUSES"] ?? "") !== "") {
+    diagnostics.push("BELUGA_FLINK_SINK_WAREHOUSES is set but the Lakekeeper reader is disabled; sink freshness is off");
+  }
   if (!trinoEnabled && !lakekeeperEnabled) return wiring;
 
   const timeoutMs = int(env, "BELUGA_UPSTREAM_TIMEOUT_MS", 1, 30_000);
@@ -184,6 +194,16 @@ export function loadUpstreamWiring(env: Env, fetchImpl?: typeof fetch): Upstream
       ...(negativeCacheTtlMs !== undefined ? { negativeCacheTtlMs } : {}),
     });
     diagnostics.push("Lakekeeper catalog source enabled (read-only; node-level authorization NOT enforced)");
+    const sinkRaw = env["BELUGA_FLINK_SINK_WAREHOUSES"];
+    if (sinkRaw !== undefined && sinkRaw.trim() !== "") {
+      const sinkWarehouses = parseWarehouses(sinkRaw);
+      if (sinkWarehouses.length === 0) throw new ConfigError("BELUGA_FLINK_SINK_WAREHOUSES must list `flinkCatalog=warehouse` entries");
+      const staleAfterMs = int(env, "BELUGA_SINK_FRESHNESS_STALE_AFTER_MS", 60_000, 86_400_000);
+      wiring.tableFreshnessProbe = createLakekeeperFreshnessProbe({
+        client, sinkWarehouses, ...(staleAfterMs !== undefined ? { staleAfterMs } : {}),
+      });
+      diagnostics.push("Pipeline sink freshness enabled (Lakekeeper LoadTable ?snapshots=refs; current snapshot time/operation only)");
+    }
   }
   return wiring;
 }

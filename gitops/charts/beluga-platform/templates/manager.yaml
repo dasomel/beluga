@@ -140,6 +140,11 @@ spec:
                   key: manager-catalog-reader
             - name: BELUGA_LAKEKEEPER_NAMES_ONLY
               value: "true"
+            # D-MCAT-8: freshness of Flink pipeline sink tables (Flink catalog `lakekeeper` -> warehouse
+            # `lake`, see flink-sql/*.sql). LoadTable ?snapshots=refs only; current snapshot time and
+            # operation are read, nothing else. Same describe tuple. Escape hatch: remove this variable.
+            - name: BELUGA_FLINK_SINK_WAREHOUSES
+              value: lakekeeper=lake
             {{- end }}
             {{- if .Values.managerQueryHistory.enabled }}
             # D-MQH-2: Trino /v1/query with a dedicated client_credentials identity over verified TLS

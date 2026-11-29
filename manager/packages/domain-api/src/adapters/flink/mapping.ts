@@ -130,6 +130,8 @@ export function buildPipelines(
           serviceType: "iceberg",
           status: "unknown",
           detail: `Sink table ${table} reported by the Flink job graph; not verified against the catalog`,
+          // D-MCAT-8: same id as the correlation entity below, so the topology node finds this stage.
+          entity: { kind: "iceberg-table", id: `table-${slug(table)}`, name: table },
         }),
       ),
     ];

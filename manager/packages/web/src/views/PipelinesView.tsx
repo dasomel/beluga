@@ -35,7 +35,10 @@ export function inferCorrelationNodeStatus(
   if (job) {
     return { status: inferJobStatus(job), detail: job.lastRun?.failureReason ?? null };
   }
-  const stage = pipeline.stages.find((s) => s.serviceId === referenceId);
+  // D-MCAT-8: a stage that names its upstream object (entity.id = correlation entity id) wins; the
+  // serviceId match stays for stages without an entity (fixtures, older domain-api versions).
+  const stage =
+    pipeline.stages.find((s) => s.entity?.id === referenceId) ?? pipeline.stages.find((s) => s.serviceId === referenceId);
   if (stage) {
     return { status: stage.status, detail: stage.detail };
   }
