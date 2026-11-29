@@ -93,6 +93,21 @@ test("a table without any snapshot is stale with an explicit detail", async () =
   expect(stageFor(result)).toEqual({ status: "stale", detail: "The table has no committed snapshot yet" });
 });
 
+test("a 404 from /v1/config (wrong warehouse mapping) is unavailable, never 'table missing'", async () => {
+  const { impl, calls } = mockFetch((call) => {
+    if (call.url.pathname === "/catalog/v1/config") {
+      return json({ error: { message: "nope", type: "NoSuchWarehouseException", code: 404 } }, 404);
+    }
+    return json(loadTable("append", 1_000));
+  });
+  const client = new UpstreamHttpClient({
+    upstream: "lakekeeper", baseUrl: "http://127.0.0.1:8181/catalog", tokenProvider: staticTokenProvider("reader-token"), fetchImpl: impl,
+  });
+  const probe = createLakekeeperFreshnessProbe({ client, sinkWarehouses: [{ name: "lakekeeper", warehouse: "nope" }], now: () => NOW });
+  expect(await probe.probe("lakekeeper.lake.events_enriched")).toEqual({ state: "unavailable" });
+  expect(calls.some((call) => call.url.pathname === TABLE_PATH)).toBe(false);
+});
+
 test("404 is missing; unmapped catalogs and unsafe names are unmapped without any call", async () => {
   expect(await probeWith(() => json({ error: { code: 404 } }, 404)).probe.probe("lakekeeper.lake.events_enriched")).toEqual({ state: "missing" });
   const { probe, calls } = probeWith(() => json(loadTable("append", 1)));

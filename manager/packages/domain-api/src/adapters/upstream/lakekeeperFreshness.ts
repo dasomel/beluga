@@ -81,8 +81,15 @@ export function createLakekeeperFreshnessProbe(options: LakekeeperFreshnessOptio
       const warehouse = byCatalog.get(parsed.catalog);
       if (warehouse === undefined) return { state: "unmapped" };
       const deadline = Date.now() + OPERATION_BUDGET_MS; // wall clock: compared by the HTTP client
+      // A 404 from /v1/config means the warehouse mapping is wrong (NoSuchWarehouseException), not that the
+      // table is missing: only a LoadTable 404 may claim absence; a config failure stays unavailable/unknown.
+      let prefix: string;
       try {
-        const prefix = await prefixFor(warehouse, deadline);
+        prefix = await prefixFor(warehouse, deadline);
+      } catch {
+        return { state: "unavailable" };
+      }
+      try {
         const ns = encodeURIComponent(parsed.namespace.join(NS_SEP));
         const table = encodeURIComponent(parsed.table);
         const body = loadTableSchema.safeParse(

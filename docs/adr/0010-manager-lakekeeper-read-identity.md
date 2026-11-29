@@ -108,7 +108,10 @@ carry an optional `entity` (`kind`, `id`, `name`) whose `id` equals the correlat
 so topology nodes find their stage. Uses the existing D-MCAT-2 `describe` tuple, no new
 grant. Live before rollout: Manager's reader got HTTP 200 for `lake.events_enriched` and
 `lake.orders` with only `metadata-location`/`metadata` top-level keys and one snapshot.
-Cost: one cached (30s) catalog call per sink table; table names were already visible.
+Cost: one cached (30s) catalog call per sink table; table names were already visible. The
+freshness step adds at most 2.5s to `GET /api/v1/pipelines` (on top of the Flink snapshot
+budget), and a 404 from `/v1/config` (wrong warehouse mapping) is reported as unavailable,
+never as a missing table; only a LoadTable 404 claims absence.
 Escape hatch: unset `BELUGA_FLINK_SINK_WAREHOUSES` (stages return to unknown).
 
 ## Verification and rollout
