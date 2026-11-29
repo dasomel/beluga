@@ -213,7 +213,7 @@ OPA 평가는 입력에 대한 정책 판단을 증명하며, 실제 dbt/Trino S
 ### 웹 로그인 (OIDC Authorization Code + PKCE)
 
 웹 앱은 Keycloak으로 로그인하고 모든 Domain API 요청에 `Authorization: Bearer <access_token>`을
-붙입니다(ADR-0009 D-MSSO-6, 결정 D-MLOGIN-1..4는 코드 주석). 설정은 런타임 `/config.json`의
+붙입니다(ADR-0009 D-MSSO-6, 결정 D-MLOGIN-1..5는 코드 주석). 설정은 런타임 `/config.json`의
 선택적 `oidc` 섹션입니다.
 
 ```json
@@ -242,6 +242,12 @@ OPA 평가는 입력에 대한 정책 판단을 증명하며, 실제 dbt/Trino S
   권한 없음 패널을 보여 줍니다. 둘 다 재시도하지 않습니다.
 - `/auth/callback`은 `AuthProvider`가 `location.pathname`으로 처리하며, nginx는 일반 `try_files`
   폴백으로 `index.html`을 내줍니다.
+- 콜백의 `state`가 이 탭의 `sessionStorage`에 없으면("No matching state found in storage": 브라우저
+  뒤로 가기로 Keycloak 페이지에 돌아간 경우, 콜백 URL을 새로고침하거나 북마크로 연 경우, 다른 탭에서
+  로그인을 마친 경우, 로그인 화면을 15분 넘게 띄워 둬 오래된 상태가 정리된 경우) 로그인을 한 번
+  자동으로 다시 시작합니다. Keycloak SSO 쿠키가 있어 입력 없이 왕복합니다(D-MLOGIN-5).
+  `sessionStorage` 표식(`beluga:login-retry`, 5분 창)이 루프를 막아, 두 번째 불일치에서는 안내 문구와
+  수동 로그인 버튼을 보여 줍니다. 다른 콜백 오류는 기존 오류 화면을 그대로 씁니다.
 - 이미지 템플릿(`packages/web/nginx.conf`, `envsubst`로 렌더링)은 CSP(`script-src`는 인라인 테마
   부트스트랩만 SHA-256 해시로 허용), `Referrer-Policy: no-referrer`(콜백 URL에 인가 코드가 있음),
   `nosniff`를 설정합니다. `connect-src`는 컨테이너 변수 `CSP_CONNECT_SRC`(기본 `'self'`)에서

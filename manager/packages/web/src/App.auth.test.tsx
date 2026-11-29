@@ -272,6 +272,66 @@ describe('App login gate', () => {
     expect(window.location.pathname).toBe('/');
   });
 
+  it('restarts sign-in once when the callback state is missing from this tab (D-MLOGIN-5)', async () => {
+    stubFetch();
+    window.history.replaceState(null, '', '/auth/callback?code=abc&state=consumed');
+    const client = fakeClient({ handleCallback: vi.fn().mockRejectedValue(new Error('No matching state found in storage')) });
+    mount(oidcConfig, client);
+
+    await waitFor(() => expect(client.login).toHaveBeenCalledOnce());
+    expect(window.location.pathname).toBe('/');
+    expect(window.location.search).toBe('');
+    expect(screen.queryByText(/No matching state/)).toBeNull();
+    expect(screen.getByRole('status').textContent).toContain(t.auth.redirecting);
+    expect(window.sessionStorage.getItem('beluga:login-retry')).not.toBeNull();
+  });
+
+  it('shows a localized notice instead of redirecting again on a second state mismatch', async () => {
+    stubFetch();
+    window.sessionStorage.setItem('beluga:login-retry', String(Date.now() - 1000));
+    window.history.replaceState(null, '', '/auth/callback?code=abc&state=consumed');
+    const client = fakeClient({ handleCallback: vi.fn().mockRejectedValue(new Error('No matching state found in storage')) });
+    mount(oidcConfig, client);
+
+    expect(await screen.findByText(t.auth.loginStateMismatch)).toBeTruthy();
+    expect(screen.queryByText(/No matching state/)).toBeNull();
+    expect(client.login).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe('/');
+    fireEvent.click(screen.getByRole('button', { name: t.auth.loginButton }));
+    expect(client.login).toHaveBeenCalledOnce();
+  });
+
+  it('retries again once the previous retry is outside the window', async () => {
+    stubFetch();
+    window.sessionStorage.setItem('beluga:login-retry', String(Date.now() - 10 * 60 * 1000));
+    window.history.replaceState(null, '', '/auth/callback?code=abc&state=consumed');
+    const client = fakeClient({ handleCallback: vi.fn().mockRejectedValue(new Error('No matching state found in storage')) });
+    mount(oidcConfig, client);
+
+    await waitFor(() => expect(client.login).toHaveBeenCalledOnce());
+  });
+
+  it('clears the retry marker after a successful callback', async () => {
+    stubFetch();
+    window.sessionStorage.setItem('beluga:login-retry', String(Date.now()));
+    window.history.replaceState(null, '', '/auth/callback?code=abc&state=xyz');
+    mount(oidcConfig, fakeClient());
+
+    expect(await screen.findByText('alice')).toBeTruthy();
+    expect(window.sessionStorage.getItem('beluga:login-retry')).toBeNull();
+  });
+
+  it('does not auto-retry other callback errors', async () => {
+    stubFetch();
+    window.history.replaceState(null, '', '/auth/callback?code=abc&state=xyz');
+    const client = fakeClient({ handleCallback: vi.fn().mockRejectedValue(new Error('invalid_grant')) });
+    mount(oidcConfig, client);
+
+    expect(await screen.findByText(`${t.auth.loginFailed}: invalid_grant`)).toBeTruthy();
+    expect(client.login).not.toHaveBeenCalled();
+    expect(window.sessionStorage.getItem('beluga:login-retry')).toBeNull();
+  });
+
   it('marks login disabled and sends no credentials when config has no oidc section', async () => {
     const fetchMock = stubFetch();
     mount({ apiBaseUrl: 'http://api.test' });

@@ -219,7 +219,7 @@ against the deployed services before claiming Phase B runtime completion.
 ### Web login (OIDC Authorization Code + PKCE)
 
 The web app signs users in against Keycloak and sends `Authorization: Bearer <access_token>`
-on every Domain API request (ADR-0009 D-MSSO-6; decisions D-MLOGIN-1..4 in the code comments).
+on every Domain API request (ADR-0009 D-MSSO-6; decisions D-MLOGIN-1..5 in the code comments).
 Configuration is the optional `oidc` section of the runtime `/config.json`:
 
 ```json
@@ -251,6 +251,13 @@ Configuration is the optional `oidc` section of the runtime `/config.json`:
   session and shows an access-denied panel in the affected view. Neither is retried.
 - `/auth/callback` is handled in `AuthProvider` by `location.pathname`; nginx serves `index.html`
   for it through the generic `try_files` fallback.
+- A callback whose `state` has no entry in this tab's `sessionStorage` ("No matching state found
+  in storage": browser Back to the Keycloak page, a reloaded or bookmarked callback URL, a login
+  finished in another tab, or a login left open past the 15-minute stale-state sweep) restarts
+  sign-in once automatically; the Keycloak SSO cookie makes that a no-prompt round trip
+  (D-MLOGIN-5). A `sessionStorage` marker (`beluga:login-retry`, 5-minute window) prevents a loop:
+  a second mismatch shows a localized notice and the manual button. Other callback errors keep
+  the plain error screen.
 - The image template (`packages/web/nginx.conf`, rendered with `envsubst`) sets a CSP
   (`script-src` allows only the inline theme bootstrap by SHA-256 hash), `Referrer-Policy:
   no-referrer` (the callback URL carries the authorization code) and `nosniff`. `connect-src`
