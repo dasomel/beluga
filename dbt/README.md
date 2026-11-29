@@ -124,7 +124,7 @@ before using the live audit assertion; the currently pinned image lacks these ho
 
 ## Phase B run (live cluster only)
 
-`dbt_shop_medallion` runs daily, unpaused on creation (D-DBT-18), with one active run and three task
+`dbt_shop_medallion` runs daily, unpaused on creation (D-DBT-18), with one active run and two task
 retries 10 minutes apart (D-DBT-19). Its KubernetesPodOperator creates a pod in `analytics`, fetches a
 client-credentials token over the in-cluster Keycloak endpoint, then replaces Python
 with `dbt build --target trino --project-dir /opt/beluga/dbt`. The image is the

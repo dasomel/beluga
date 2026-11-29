@@ -13,7 +13,7 @@ D-DBT-7 (initial materialization and metrics), D-DBT-8 (Linux hash locks),
 D-DBT-9 (service principal and LDAP group), D-DBT-10 (Airflow pod), D-DBT-11 (Trino
 OAuth2 validation unchanged), D-DBT-12 (mapper subset match), D-DBT-13 (system
 metadata for schema roles), D-DBT-14 (dbt TLS verification), D-DBT-15 (KPO events read), D-DBT-16 (queryable run audit), D-DBT-17 (analyst read access
-to the outputs, 2026-11-28), D-DBT-18 (DAG unpaused on creation, 2026-11-28), D-DBT-19 (three task retries, 2026-11-28).
+to the outputs, 2026-11-28), D-DBT-18 (DAG unpaused on creation, 2026-11-28), D-DBT-19 (two task retries, 2026-11-28).
 Owner decisions D-DBT-1–6: dasomel, 2026-11-10, issue #95.
 Related branches: `feat/95-dbt-core-phase-a`, `feat/95-dbt-phase-b`.
 
@@ -290,15 +290,19 @@ not start together with `iceberg_table_maintenance` (`30 * * * *`, ADR-0008 D-MA
 `is_paused_upon_creation` applies only when Airflow first registers the DAG; an existing
 registration keeps its state. Cost: one daily Trino build. Escape hatch: pause the DAG.
 
-### D-DBT-19: Three task retries (2026-11-28)
+### D-DBT-19: Two task retries (2026-11-28)
 
 On a fresh cluster the first scheduled run can start before Flink has created
 `lake.orders`; with no retries that left Silver/Gold empty until the next day. The task
-now retries three times, 10 minutes apart. Every attempt is a full, idempotent `table`
+now retries twice, 10 minutes apart. Two, not three: fast-failing attempts start at about
+00:00, 00:11 and 00:22, so they finish before `iceberg_table_maintenance` touches the dbt
+outputs at :30 (ADR-0008 D-MAINT-7); a third attempt would start around 00:33. Every attempt is a full, idempotent `table`
 rebuild (D-DBT-7) with a fresh client-credentials token; `gold_shop.dbt_run_audit` keeps
 one invocation per attempt, so a run ID can show failed attempts before the successful
 one (tests/27 requires a successful Gold model and passing tests for the run, which still
-holds). Cost: a persistent failure is reported about 30 minutes later. Escape hatch: set
+holds). Cost: a persistent failure is reported at least about 20 minutes later; attempts
+that run into the 30-minute `execution_timeout` can take up to about 2 hours and can still
+overlap maintenance at :30, which both sides recover from by retrying. Escape hatch: set
 `retries` back to 0.
 
 ## Alternatives considered

@@ -155,9 +155,9 @@ class MaintenanceTest(unittest.TestCase):
         for key, value in {'schedule': '@daily', 'catchup': False,
                            'is_paused_upon_creation': False, 'max_active_runs': 1}.items():
             self.assertEqual(ast.literal_eval(dbt_dag[key]), value)
-        # D-DBT-19: three retries, 10 minutes apart.
+        # D-DBT-19: two retries, 10 minutes apart (fast failures finish before maintenance at :30).
         defaults = {ast.literal_eval(k): v for k, v in zip(dbt_dag['default_args'].keys, dbt_dag['default_args'].values)}
-        self.assertEqual(ast.literal_eval(defaults['retries']), 3)
+        self.assertEqual(ast.literal_eval(defaults['retries']), 2)
         self.assertEqual(ast.unparse(defaults['retry_delay']), 'timedelta(minutes=10)')
         self.assertEqual(ast.literal_eval(pod['image']), ast.literal_eval(dbt_pod['image']))
         for key, value in {'namespace': 'analytics', 'log_pod_spec_on_failure': False,
