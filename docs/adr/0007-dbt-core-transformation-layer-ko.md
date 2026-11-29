@@ -12,7 +12,7 @@ D-DBT-4(단계), D-DBT-5(공급망), D-DBT-6(빌드 게이트), D-DBT-7(초기 �
 D-DBT-8(Linux 해시 잠금), D-DBT-9(서비스 주체·LDAP 그룹), D-DBT-10(Airflow 파드),
 D-DBT-11(Trino OAuth2 검증 유지), D-DBT-12(매퍼 부분집합 비교),
 D-DBT-13(스키마 역할 system 메타데이터), D-DBT-14(dbt TLS 검증), D-DBT-15(KPO 이벤트 읽기), D-DBT-16(조회 가능한 실행 감사),
-D-DBT-17(산출물에 대한 분석가 읽기, 2026-11-28), D-DBT-18(생성 시 활성 DAG, 2026-11-28).
+D-DBT-17(산출물에 대한 분석가 읽기, 2026-11-28), D-DBT-18(생성 시 활성 DAG, 2026-11-28), D-DBT-19(태스크 재시도 2회, 2026-11-28).
 오너 결정 D-DBT-1–6: dasomel, 2026-11-10, 이슈 #95.
 관련 브랜치: `feat/95-dbt-core-phase-a`, `feat/95-dbt-phase-b`.
 
@@ -260,6 +260,18 @@ allowlist에 별도 추가한 **이후에만** 유지보수 대상이며 이번�
 `iceberg_table_maintenance`(`30 * * * *`, ADR-0008 D-MAINT-7)와 같은 시각에 시작하지 않는다.
 `is_paused_upon_creation`은 Airflow가 DAG를 처음 등록할 때만 적용되므로 기존 등록은 상태를 유지한다.
 비용: 하루 한 번 Trino 빌드. 탈출구: DAG 일시정지.
+
+### D-DBT-19: 태스크 재시도 2회 (2026-11-28)
+
+새 클러스터에서는 Flink가 `lake.orders`를 만들기 전에 첫 예약 실행이 시작될 수 있고, 재시도가 없으면 다음
+날까지 실버·골드가 비어 있었다. 이제 태스크는 10분 간격으로 두 번 재시도한다. 세 번이 아닌 두 번인 이유:
+빠르게 실패하는 시도는 약 00:00, 00:11, 00:22에 시작하므로 `iceberg_table_maintenance`가 dbt 산출물을 다루는
+:30 전에 끝난다(ADR-0008 D-MAINT-7). 세 번째 재시도는 약 00:33에 시작한다. 각 시도는 새 client-credentials
+토큰을 쓰는 전체·멱등 `table` 재빌드이며(D-DBT-7), `gold_shop.dbt_run_audit`는 시도마다 invocation을
+하나씩 남기므로 한 실행 ID에 성공 전 실패 시도가 보일 수 있다(tests/27은 해당 실행에 성공한 Gold 모델과
+통과한 테스트를 요구하므로 그대로 성립한다). 비용: 지속적 실패는 최소 약 20분 늦게 보고된다. 30분
+`execution_timeout`까지 가는 시도는 최대 약 2시간 걸릴 수 있고 :30의 유지보수와 겹칠 수 있으며, 양쪽 모두
+재시도로 회복한다. 탈출구: `retries`를 다시 0으로 둔다.
 
 ## 검토한 대안
 

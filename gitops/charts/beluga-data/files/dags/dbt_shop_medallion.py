@@ -36,7 +36,15 @@ with DAG(
     # escape hatch: pause the DAG in Airflow.
     is_paused_upon_creation=False,
     max_active_runs=1,
-    default_args={"owner": "beluga", "retries": 0},
+    # D-DBT-19: on a fresh cluster the first scheduled run can start before Flink has created
+    # lake.orders; two retries 10 minutes apart cover that window instead of leaving
+    # Silver/Gold empty until the next day. Two (not three) keeps fast-failing attempts at
+    # ~00:00/00:11/00:22, before maintenance touches the dbt outputs at :30 (D-MAINT-7).
+    # Every attempt is a full, idempotent `table` rebuild with a fresh token; the audit table
+    # keeps one invocation per attempt. Cost: a persistent failure reports at least ~20
+    # minutes later (attempts that run into the 30-minute timeout can still reach :30).
+    # Escape hatch: set retries to 0.
+    default_args={"owner": "beluga", "retries": 2, "retry_delay": timedelta(minutes=10)},
 ) as dag:
     build = KubernetesPodOperator(
         task_id="dbt_build",
