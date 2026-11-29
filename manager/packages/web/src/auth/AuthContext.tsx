@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useLayoutEffe
 import { useQueryClient } from '@tanstack/react-query';
 import { setApiAuthHooks } from '../api/client';
 import { useOidcConfig } from '../config/ConfigContext';
-import { createOidcAuthClient, type AuthClient, type AuthUser } from './authClient';
+import { createOidcAuthClient, isStaleStateError, type AuthClient, type AuthUser } from './authClient';
 
 // 'disabled' = no oidc section in /config.json (local development): no gate, no credentials.
 export type AuthStatus = 'disabled' | 'loading' | 'unauthenticated' | 'authenticated' | 'error';
@@ -38,17 +38,14 @@ const LOGGED_OUT_KEY = 'beluga:logged-out';
 // cookie makes a fresh sign-in a no-prompt round trip, so that one case restarts sign-in once
 // per tab. A sessionStorage marker bounds it: a second mismatch within the window shows a
 // localized notice and the manual button instead of redirecting again (no loop, D-MLOGIN-3).
-// Other callback errors (IdP `error=`, network, token validation) keep the plain error screen.
-// Cost: matches the library's error text (oidc-client-ts 3.5.0), so a library upgrade must keep
-// the test passing. Escape hatch: drop isStaleStateError and the error screen shows again.
+// Other callback errors (network, token validation, an IdP `error=` response whose state is
+// found) keep the plain error screen. The library looks state up first, so a reloaded error
+// callback with a consumed state also gets the one bounded retry.
+// Cost: matches the library's error text (isStaleStateError in authClient.ts); a test there runs
+// the real oidc-client-ts callback so an upgrade that changes the text fails CI.
+// Escape hatch: drop isStaleStateError and the error screen shows again.
 const LOGIN_RETRY_KEY = 'beluga:login-retry';
 const LOGIN_RETRY_WINDOW_MS = 5 * 60 * 1000;
-const STALE_STATE_MESSAGE = 'No matching state found in storage';
-
-function isStaleStateError(error: unknown): boolean {
-  return error instanceof Error && error.message.includes(STALE_STATE_MESSAGE);
-}
-
 function claimLoginRetry(now: number): boolean {
   try {
     const previous = Number(window.sessionStorage.getItem(LOGIN_RETRY_KEY));

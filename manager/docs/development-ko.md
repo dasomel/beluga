@@ -247,7 +247,8 @@ OPA 평가는 입력에 대한 정책 판단을 증명하며, 실제 dbt/Trino S
   로그인을 마친 경우, 로그인 화면을 15분 넘게 띄워 둬 오래된 상태가 정리된 경우) 로그인을 한 번
   자동으로 다시 시작합니다. Keycloak SSO 쿠키가 있어 입력 없이 왕복합니다(D-MLOGIN-5).
   `sessionStorage` 표식(`beluga:login-retry`, 5분 창)이 루프를 막아, 두 번째 불일치에서는 안내 문구와
-  수동 로그인 버튼을 보여 줍니다. 다른 콜백 오류는 기존 오류 화면을 그대로 씁니다.
+  수동 로그인 버튼을 보여 줍니다. 다른 콜백 오류는 기존 오류 화면을 그대로 씁니다. 단, 라이브러리가 state를
+  먼저 확인하므로 state가 이미 소비된 IdP `error=` 콜백(새로고침)도 한 번의 제한된 재시도를 탑니다.
 - 이미지 템플릿(`packages/web/nginx.conf`, `envsubst`로 렌더링)은 CSP(`script-src`는 인라인 테마
   부트스트랩만 SHA-256 해시로 허용), `Referrer-Policy: no-referrer`(콜백 URL에 인가 코드가 있음),
   `nosniff`를 설정합니다. `connect-src`는 컨테이너 변수 `CSP_CONNECT_SRC`(기본 `'self'`)에서

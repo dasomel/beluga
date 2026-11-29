@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
-import { buildUserManagerSettings, createOidcAuthClient } from './authClient';
+import { buildUserManagerSettings, createOidcAuthClient, isStaleStateError } from './authClient';
 
 describe('buildUserManagerSettings', () => {
   const settings = buildUserManagerSettings(
@@ -61,5 +61,22 @@ describe('createOidcAuthClient', () => {
 
     await vi.waitFor(() => expect(window.sessionStorage.getItem('oidc.stale')).toBeNull());
     expect(window.sessionStorage.getItem('oidc.fresh')).not.toBeNull();
+  });
+});
+
+describe('isStaleStateError (D-MLOGIN-5)', () => {
+  it('matches the error the real library raises for a callback state with no stored entry', async () => {
+    window.sessionStorage.clear();
+    // The state lookup happens before any network call, so no IdP is needed.
+    const client = createOidcAuthClient({ issuer: 'https://sso.test/realms/beluga' }, window);
+    const error = await client
+      .handleCallback(`${window.location.origin}/auth/callback?code=c&state=unknown-state`)
+      .then(() => null, (e: unknown) => e);
+    expect(isStaleStateError(error)).toBe(true);
+  });
+
+  it('does not match other errors', () => {
+    expect(isStaleStateError(new Error('access_denied'))).toBe(false);
+    expect(isStaleStateError('No matching state found in storage')).toBe(false);
   });
 });

@@ -257,7 +257,8 @@ Configuration is the optional `oidc` section of the runtime `/config.json`:
   sign-in once automatically; the Keycloak SSO cookie makes that a no-prompt round trip
   (D-MLOGIN-5). A `sessionStorage` marker (`beluga:login-retry`, 5-minute window) prevents a loop:
   a second mismatch shows a localized notice and the manual button. Other callback errors keep
-  the plain error screen.
+  the plain error screen; an IdP `error=` callback whose state was already consumed (a reload) also
+  takes the one bounded retry, because the library checks state first.
 - The image template (`packages/web/nginx.conf`, rendered with `envsubst`) sets a CSP
   (`script-src` allows only the inline theme bootstrap by SHA-256 hash), `Referrer-Policy:
   no-referrer` (the callback URL carries the authorization code) and `nosniff`. `connect-src`
