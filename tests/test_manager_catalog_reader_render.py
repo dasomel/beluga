@@ -48,6 +48,10 @@ def verify(platform, data, enabled=True):
                            "CLIENT_ID": CLIENT, "NAMES_ONLY": "true"}.items():
             assert env[f"BELUGA_LAKEKEEPER_{key}"]["value"] == value
         assert env["BELUGA_LAKEKEEPER_CLIENT_SECRET"]["valueFrom"]["secretKeyRef"] == ref
+        # D-MCAT-8: sink freshness maps the Flink catalog used by flink-sql/*.sql to warehouse lake.
+        assert env["BELUGA_FLINK_SINK_WAREHOUSES"]["value"] == "lakekeeper=lake"
+    else:
+        assert "BELUGA_FLINK_SINK_WAREHOUSES" not in env
     bootstrap = container(data, "lakekeeper-bootstrap")["args"][0]
     subprocess.run(["sh", "-n"], input=bootstrap, text=True, check=True)
     assert ('"oidc~svc-manager-catalog-reader"' in bootstrap) == enabled

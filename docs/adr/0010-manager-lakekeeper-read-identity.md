@@ -42,7 +42,8 @@ The [pinned v0.13.1 model documentation](https://github.com/lakekeeper/lakekeepe
 defines describe as inherited object listing/metadata permission, separate from select.
 Manager's deployed names-only mode calls only GET `/catalog/v1/config?warehouse=lake`,
 `/catalog/v1/{prefix}/namespaces` (including nested parents), and namespace `/tables`.
-No table metadata load, storage credential delegation, data scan, or signer call is made.
+No table metadata load (except the narrow D-MCAT-8 sink-freshness read below), storage credential
+delegation, data scan, or signer call is made.
 Cost: all names in `lake` are visible. Escape hatch: disable the reader in both charts;
 disabling wiring does not revoke the existing tuple: revoke it on an authorized retirement.
 Unexpected inherited/out-of-band privileges must be investigated, never masked by a
@@ -88,6 +89,27 @@ Manager image pinned before it rejects the client-credentials environment at sta
 it with the old pin would crash-loop domain-api. Identity, grant and NetworkPolicy deploy
 now (harmless unused); the image pin-bump PR flips the flag to true. Cost: one extra PR.
 Escape hatch: keep false and data assets stay stubbed.
+
+### D-MCAT-8: Pipeline sink-table freshness (2026-11-29)
+
+The Pipelines & topology view showed every Flink sink table as "unknown": the Flink
+job graph names the table but nothing about it, and the UI matched stages by service ID.
+With `BELUGA_FLINK_SINK_WAREHOUSES` (chart: `lakekeeper=lake`, the Flink catalog name used
+in `flink-sql/*.sql`), domain-api calls, per sink table of a live Flink pipeline, only
+`GET /catalog/v1/{prefix}/namespaces/{ns}/tables/{table}?snapshots=refs` and reads only
+`current-snapshot-id` and that snapshot's `timestamp-ms` and `summary.operation`; every
+other field (metadata location, schema, properties, `config`, `storage-credentials`) is
+discarded unparsed, and `X-Iceberg-Access-Delegation` is never sent. The stage gets a
+derived status: healthy (data commit within `BELUGA_SINK_FRESHNESS_STALE_AFTER_MS`, default
+15m), stale, unavailable (table missing), or unknown (compaction `replace`, unmapped catalog,
+unreadable catalog with list warning `SINK_FRESHNESS_UNAVAILABLE`). Only that status, the
+age and the operation name are exposed; `pipeline.status` stays the Flink job state. Stages
+carry an optional `entity` (`kind`, `id`, `name`) whose `id` equals the correlation entity,
+so topology nodes find their stage. Uses the existing D-MCAT-2 `describe` tuple, no new
+grant. Live before rollout: Manager's reader got HTTP 200 for `lake.events_enriched` and
+`lake.orders` with only `metadata-location`/`metadata` top-level keys and one snapshot.
+Cost: one cached (30s) catalog call per sink table; table names were already visible.
+Escape hatch: unset `BELUGA_FLINK_SINK_WAREHOUSES` (stages return to unknown).
 
 ## Verification and rollout
 

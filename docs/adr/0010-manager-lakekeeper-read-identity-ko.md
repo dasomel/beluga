@@ -28,7 +28,7 @@ Overview 데이터 자산만 fixture였다. Manager SSO에서 이미 참조하�
 - **D-MCAT-2**: 기존 lakekeeper-bootstrap Job이 현재 할당을 조회하고 warehouse `lake`의
   누락된 `describe`만 추가한다. Trino/Flink 할당은 유지한다. [v0.13.1 문서](https://github.com/lakekeeper/lakekeeper/blob/v0.13.1/docs/docs/authorization-openfga.md)의
   describe는 하위 객체 목록/메타데이터 권한이며 select와 분리된다. Manager names-only 모드는
-  config, 중첩 namespace 목록, table 목록 GET만 사용한다. metadata load·스토리지 위임·signer·
+  config, 중첩 namespace 목록, table 목록 GET만 사용한다(아래 D-MCAT-8의 좁은 싱크 신선도 읽기는 예외). metadata load·스토리지 위임·signer·
   데이터 조회·생성/수정/관리 권한은 없다. 비용: lake 전체 이름 공개. 탈출구: 양 차트에서 비활성화.
   비활성화만으로 기존 튜플이 삭제되지는 않으므로 폐기는 별도 승인된 revoke가 필요하다.
   외부/상속 권한은 라이브 부정 테스트로 확인하며 예기치 않은 권한은 조사한다.
@@ -54,6 +54,22 @@ Overview 데이터 자산만 fixture였다. Manager SSO에서 이미 참조하�
   핀된 Manager 이미지는 client credentials 환경변수를 기동 시 설정 오류로 거부하므로, 옛 핀으로 켜면
   domain-api가 반복 재시작한다. 신원·권한·NetworkPolicy는 지금 배포해도 무해하고, 이미지 핀 교체 PR이
   플래그를 true로 바꾼다. 비용: PR 한 번 추가. 탈출구: false 유지(데이터 자산은 stub).
+
+- **D-MCAT-8** (2026-11-29, 파이프라인 싱크 테이블 신선도): 파이프라인 & 토폴로지 화면은 모든 Flink 싱크 테이블을 "알 수 없음"으로 보였다. Flink 잡 그래프는
+  테이블 이름만 알려 주고, UI는 stage를 서비스 ID로 찾았기 때문이다. `BELUGA_FLINK_SINK_WAREHOUSES`
+  (차트: `lakekeeper=lake`, `flink-sql/*.sql`의 Flink 카탈로그 이름)가 있으면 domain-api는 라이브 Flink
+  파이프라인의 싱크 테이블마다 `GET /catalog/v1/{prefix}/namespaces/{ns}/tables/{table}?snapshots=refs`만
+  호출하고 `current-snapshot-id`와 그 스냅샷의 `timestamp-ms`, `summary.operation`만 읽는다. 나머지 필드
+  (metadata location, schema, properties, `config`, `storage-credentials`)는 파싱하지 않고 버리며
+  `X-Iceberg-Access-Delegation`은 보내지 않는다. stage는 파생 상태를 받는다: healthy(`BELUGA_SINK_FRESHNESS_STALE_AFTER_MS`,
+  기본 15분 안의 데이터 커밋), stale, unavailable(테이블 없음), unknown(컴팩션 `replace`, 매핑 없는 카탈로그,
+  목록 경고 `SINK_FRESHNESS_UNAVAILABLE`와 함께 카탈로그 읽기 실패). 노출하는 것은 이 상태와 경과 시간,
+  연산 이름뿐이며 `pipeline.status`는 Flink 잡 상태 그대로다. stage에는 선택 필드 `entity`(`kind`, `id`, `name`)가
+  있고 `id`가 correlation 엔티티와 같아 토폴로지 노드가 자기 stage를 찾는다. 기존 D-MCAT-2 `describe` 튜플을
+  쓰며 새 권한은 없다. 롤아웃 전 라이브: Manager 리더가 `lake.events_enriched`와 `lake.orders`에 대해 HTTP 200을
+  받았고 최상위 키는 `metadata-location`/`metadata`뿐, 스냅샷은 1개였다. 비용: 싱크 테이블마다 캐시(30초)된
+  카탈로그 호출 1회. 테이블 이름은 이미 보이던 정보다. 탈출구: `BELUGA_FLINK_SINK_WAREHOUSES` 제거(stage는
+  다시 unknown).
 
 ## 검증·롤아웃
 

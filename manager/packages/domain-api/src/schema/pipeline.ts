@@ -2,12 +2,28 @@ import { z } from "@hono/zod-openapi";
 import { healthStatusSchema } from "./health.js";
 import { serviceTypeSchema } from "./service.js";
 
+export const correlationEntityKindSchema = z
+  .enum(["kafka-topic", "flink-job", "iceberg-table", "trino-catalog", "airflow-dag"])
+  .openapi("CorrelationEntityKind");
+
+// D-MCAT-8: optional identity of the concrete upstream object a stage stands for (e.g. the Iceberg sink
+// table reported by a Flink job graph). `id` equals the correlation entity id so a topology node can find
+// its own stage; `name` is the upstream-qualified name. Additive: stages without it keep their meaning.
+export const pipelineStageEntitySchema = z
+  .object({
+    kind: correlationEntityKindSchema,
+    id: z.string().min(1).openapi({ example: "table-lakekeeper-lake-events-enriched" }),
+    name: z.string().min(1).openapi({ example: "lakekeeper.lake.events_enriched" }),
+  })
+  .openapi("PipelineStageEntity");
+
 export const pipelineStageSchema = z
   .object({
     serviceId: z.string().min(1).openapi({ example: "svc-kafka" }),
     serviceType: serviceTypeSchema,
     status: healthStatusSchema,
     detail: z.string().min(1).nullable().openapi({ example: "Under-replicated partitions detected" }),
+    entity: pipelineStageEntitySchema.optional(),
   })
   .openapi("PipelineStage");
 
@@ -51,10 +67,6 @@ export const pipelineJobSchema = z
 // 명시적 링크로 표현한다. 4개 쌍(Kafka topic->Flink job, Flink job->Iceberg table,
 // Iceberg table->Trino catalog, Airflow DAG->job)이 relation으로 고정되며, 추정된 링크는
 // confidence/method/evidence를 항상 함께 싣는다(architecture.md 원칙 6).
-export const correlationEntityKindSchema = z
-  .enum(["kafka-topic", "flink-job", "iceberg-table", "trino-catalog", "airflow-dag"])
-  .openapi("CorrelationEntityKind");
-
 export const correlationRelationSchema = z
   .enum(["topic-feeds-job", "job-writes-table", "table-served-by-catalog", "dag-triggers-job"])
   .openapi("CorrelationRelation");

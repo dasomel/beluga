@@ -11,6 +11,7 @@ import { loadAuthConfig } from "./auth/authConfig.js";
 import { createOidcVerifier } from "./auth/oidc.js";
 import { createSsoAdapterFromEnv } from "./adapters/sso/ssoAdapter.js";
 import { loadUpstreamWiring } from "./adapters/upstream/config.js";
+import { withSinkFreshness } from "./adapters/sinkFreshness.js";
 import { createApp } from "./app.js";
 import {
   loadAuditDbConfig,
@@ -74,8 +75,12 @@ export function createAppFromEnv(env: Record<string, string | undefined>, fetchI
   const writeEnabled = loadSsoWriteEnabled(env);
   const reconcileIntervalMs = loadReconcileIntervalMs(env);
   loadKubeApiConfig(env); // validated here so a bad URL stops startup before anything is built
-  const { registry, pipelineAdapter, eventSource, resourceSource, fixtures } = createRuntime(env, fetchImpl, kubeRequester);
+  const { registry, pipelineAdapter: flinkPipelines, eventSource, resourceSource, fixtures } = createRuntime(env, fetchImpl, kubeRequester);
   const upstream = loadUpstreamWiring(env, fetchImpl);
+  // D-MCAT-8: sink-table freshness only when Flink pipelines AND the Lakekeeper sink mapping are configured.
+  const pipelineAdapter = flinkPipelines && upstream.tableFreshnessProbe
+    ? withSinkFreshness(flinkPipelines, upstream.tableFreshnessProbe)
+    : flinkPipelines;
   const ssoAdapter = createSsoAdapterFromEnv(env, fetchImpl);
   // D-MSSO-6: throws ConfigError for AUTH_MODE=disabled in production or an invalid OIDC_ISSUER (fail-closed).
   const auth = loadAuthConfig(env);

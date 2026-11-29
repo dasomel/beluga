@@ -286,6 +286,25 @@ describe('correlation node status mapping (never healthy without evidence)', () 
     expect(inferCorrelationNodeStatus(p, 'orders.cdc')).toEqual({ status: 'unknown', detail: null });
   });
 
+  it('resolves a sink table node from the stage that names it (entity.id), before any serviceId match', () => {
+    const p = {
+      stages: [
+        { serviceId: 'svc-iceberg', serviceType: 'iceberg' as const, status: 'healthy' as const,
+          detail: 'Last Iceberg commit 28s ago (append), from Lakekeeper metadata',
+          entity: { kind: 'iceberg-table' as const, id: 'table-lakekeeper-lake-events-enriched', name: 'lakekeeper.lake.events_enriched' } },
+        { serviceId: 'svc-iceberg', serviceType: 'iceberg' as const, status: 'stale' as const, detail: 'old',
+          entity: { kind: 'iceberg-table' as const, id: 'table-lakekeeper-lake-orders', name: 'lakekeeper.lake.orders' } },
+      ],
+      jobs: [],
+    };
+    expect(inferCorrelationNodeStatus(p, 'table-lakekeeper-lake-events-enriched')).toEqual({
+      status: 'healthy', detail: 'Last Iceberg commit 28s ago (append), from Lakekeeper metadata',
+    });
+    expect(inferCorrelationNodeStatus(p, 'table-lakekeeper-lake-orders').status).toBe('stale');
+    // an unknown table id still has no evidence
+    expect(inferCorrelationNodeStatus(p, 'table-other')).toEqual({ status: 'unknown', detail: null });
+  });
+
   it('builds graph nodes with unknown status and renders the text label for them', () => {
     const { nodes } = buildPipelineCorrelationGraph(testPipelines[0]!, tEn);
     expect(nodes.length).toBeGreaterThan(0);
