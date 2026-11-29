@@ -1,3 +1,16 @@
+{{- $guardMode := .Values.flink.haHandleGuard.mode }}
+{{- if not (has $guardMode (list "off" "report" "repair")) }}
+{{- fail "flink.haHandleGuard.mode must be off, report or repair" }}
+{{- end }}
+{{- $guardGrace := int .Values.flink.haHandleGuard.graceSeconds }}
+{{- if lt $guardGrace 60 }}
+{{- fail "flink.haHandleGuard.graceSeconds must be at least 60" }}
+{{- end }}
+{{- $guardWait := int .Values.flink.haHandleGuard.startupWaitSeconds }}
+{{- if or (lt $guardWait 0) (gt $guardWait 3600) }}
+{{- fail "flink.haHandleGuard.startupWaitSeconds must be between 0 and 3600" }}
+{{- end }}
+{{- $haDir := printf "s3://%s/%s/ha" .Values.flink.storage.bucket .Values.flink.storage.systemPrefix }}
 apiVersion: flink.apache.org/v1beta1
 kind: FlinkDeployment
 metadata:
@@ -26,7 +39,7 @@ spec:
     # 생김). Lakekeeper 웨어하우스는 자기 UUID 접두사만 쓰므로 겹치지 않는다.
     # Escape hatch: 아래 3개 키와 ENABLE_BUILT_IN_PLUGINS env를 함께 제거하면 이전 동작.
     high-availability.type: kubernetes
-    high-availability.storageDir: "s3://{{ .Values.flink.storage.bucket }}/{{ .Values.flink.storage.systemPrefix }}/ha"
+    high-availability.storageDir: "{{ $haDir }}"
     state.checkpoints.dir: "s3://{{ .Values.flink.storage.bucket }}/{{ .Values.flink.storage.systemPrefix }}/checkpoints"
     # #412 D-ALERT-21: 기본 이미지 내장(/opt/flink/plugins/metrics-prometheus/flink-metrics-prometheus-1.20.0.jar)
     # Prometheus 리포터를 9249 포트에 노출하고, 내부 RPC/blob/data/metric-query 포트를 명시적으로 고정해 pod-scoped NetworkPolicy가
@@ -44,6 +57,99 @@ spec:
     resource:
       memory: "1024m"
       cpu: 1.0
+{{- if ne $guardMode "off" }}
+    # D-FHA-1 (#412): Flink 1.20 aborts recovery on any unreadable retained checkpoint handle and
+    # the JobManager then crash-loops until the key is removed by hand (two lab incidents). This
+    # init container checks each `checkpointID-*` handle before the JobManager starts. A handle
+    # counts as broken only when its object stays unreadable for the whole grace period while a
+    # jobGraph control object reads fine. `report` (default) logs it with the recovery command;
+    # `repair` (opt-in) saves the value to ConfigMap `flink-cluster-ha-guard-backup` and removes
+    # the key. After a host reboot it first waits up to startupWaitSeconds for the API server and
+    # storage. It always exits 0. It uses the JobManager's own `flink` ServiceAccount (already
+    # allowed to edit HA ConfigMaps) and S3 credential: no new RBAC.
+    # The operator merges this template into spec.podTemplate (arrays by index unless
+    # merge-arrays-by-name is set). `containers[0]` therefore repeats only the main container's
+    # name and storage bounds, which check-k8s-security-baseline.py requires on every role
+    # template; it must stay first and must not add other fields.
+    # Cost: start-up waits up to startupWaitSeconds while storage is down and up to graceSeconds
+    # when a handle looks broken; init containers do not rerun on a container restart, so a handle
+    # that breaks under a live pod needs a pod delete; in repair mode the affected job restarts
+    # without state (see the runbook's data guarantees).
+    # Escape hatch: flink.haHandleGuard.mode=off (not rendered).
+    podTemplate:
+      metadata:
+        annotations:
+          checksum/ha-handle-guard: {{ .Files.Get "files/flink-ha-handle-guard.py" | sha256sum | quote }}
+      spec:
+        initContainers:
+          - name: ha-handle-guard
+            image: python:3.12-slim
+            command: ["python", "-u", "/guard/flink-ha-handle-guard.py"]
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 9999
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: ["ALL"]
+              seccompProfile:
+                type: RuntimeDefault
+            resources:
+              requests:
+                cpu: 10m
+                memory: 32Mi
+                ephemeral-storage: 8Mi
+              limits:
+                memory: 128Mi
+                ephemeral-storage: 32Mi
+            env:
+              - name: PYTHONDONTWRITEBYTECODE
+                value: "1"
+              - name: GUARD_MODE
+                value: {{ $guardMode | quote }}
+              - name: GUARD_GRACE_SECONDS
+                value: {{ $guardGrace | quote }}
+              - name: GUARD_STARTUP_WAIT_SECONDS
+                value: {{ $guardWait | quote }}
+              - name: CLUSTER_ID
+                value: flink-cluster
+              # Flink appends the cluster id to high-availability.storageDir.
+              - name: HA_DIR
+                value: "{{ $haDir }}/flink-cluster"
+              - name: S3_ENDPOINT
+                value: "http://seaweedfs-s3.storage.svc.cluster.local:8333"
+              - name: S3_REGION
+                value: "us-east-1"
+              - name: NAMESPACE
+                valueFrom:
+                  fieldRef:
+                    fieldPath: metadata.namespace
+              - name: AWS_ACCESS_KEY_ID
+                valueFrom:
+                  secretKeyRef:
+                    name: flink-s3-credential
+                    key: access-key
+              - name: AWS_SECRET_ACCESS_KEY
+                valueFrom:
+                  secretKeyRef:
+                    name: flink-s3-credential
+                    key: secret-key
+            volumeMounts:
+              - name: ha-handle-guard
+                mountPath: /guard
+                readOnly: true
+        containers:
+          - name: flink-main-container
+            resources:
+              requests:
+                ephemeral-storage: 128Mi
+              limits:
+                ephemeral-storage: 2Gi
+        volumes:
+          - name: ha-handle-guard
+            configMap:
+              name: flink-ha-handle-guard
+{{- end }}
   taskManager:
     resource:
       memory: "2048m"
@@ -188,3 +294,15 @@ spec:
           port: 6124
         - protocol: TCP
           port: 6125
+{{- if ne $guardMode "off" }}
+---
+# D-FHA-1 (#412): script for the JobManager `ha-handle-guard` init container.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flink-ha-handle-guard
+  namespace: streaming
+data:
+  flink-ha-handle-guard.py: |
+{{ .Files.Get "files/flink-ha-handle-guard.py" | indent 4 }}
+{{- end }}

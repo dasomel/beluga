@@ -133,6 +133,83 @@ keep 7 days (declared KafkaTopics with `retention.ms` 604800000, D-KT-1). Past t
 reset leaves a silent gap, so escalate well within 7 days or if the cause is unclear. Recovery
 that discards state needs approval as below.
 
+## Automatic check: the `ha-handle-guard` init container (D-FHA-1, #412)
+
+The JobManager pod runs an init container (`ha-handle-guard`, script
+`gitops/charts/beluga-data/files/flink-ha-handle-guard.py`) before Flink starts. It reads every
+`checkpointID-*` handle in the `flink-cluster-<jobid>-config-map` ConfigMaps and fully reads the
+`completedCheckpoint*` object each one points at.
+
+A handle is **confirmed broken** only when all of these hold:
+
+- the handle parses to an object directly under `s3://<bucket>/<systemPrefix>/ha/flink-cluster/`;
+- every read of that object fails the same way (HTTP 404, an empty body, or a body shorter than
+  `Content-Length`: the two shapes measured in #412) for the whole grace period
+  (`flink.haHandleGuard.graceSeconds`, default 300, minimum 60, probed every 15s, at least two
+  rounds);
+- on every round a control read of a `jobGraph-*` object in the same HA directory succeeds, so
+  storage is serving data and this is not a storage start-up race.
+
+Auth errors (403), 5xx, network errors, unparsable handles and a missing control object are logged
+and left alone. The guard never touches `jobGraph-*`, `counter` or leader keys, has an overall
+deadline (`startupWaitSeconds` + `graceSeconds` + 300s) and always exits 0.
+
+What happens next depends on `flink.haHandleGuard.mode`:
+
+| Mode | Behaviour |
+|---|---|
+| `report` (default) | Logs the confirmed-broken handle and the exact `kubectl patch` / pod-delete command. Changes nothing: the JobManager still crash-loops until an operator runs the recovery below. |
+| `repair` (opt-in) | Saves the original value to ConfigMap `flink-cluster-ha-guard-backup` (key `<UTC time>.<jobid>.<checkpointID key>`, newest 30 kept), then removes the key with a JSON patch that first tests the value it examined. If the backup fails, or the API rejects the patch (the handle changed, 409/422/403), the handle stays and the guard moves on to the next one. |
+| `off` | The init container and its script ConfigMap are not rendered. |
+
+`repair` is the state-discarding recovery below, done without a person: the affected job restarts
+without that checkpoint's state, with the data guarantees described in the next sections. It has
+not been exercised on a live cluster and stays opt-in until the owner enables it.
+
+### Cold boot
+
+After a host or VM reboot the JobManager pod can start before SeaweedFS, cluster DNS or the API
+server answer. Init containers do not run again when the main container restarts, so a guard that
+gave up immediately would never look at the handles. The guard therefore first waits up to
+`flink.haHandleGuard.startupWaitSeconds` (default 600, 0-3600) for the HA ConfigMap list and a
+control read to succeed, then classifies. If the wait runs out it logs
+`gave up after waiting ...`, changes nothing and lets Flink start. In that case, once storage is
+up, delete the JobManager pod so the guard runs again, or follow the manual procedure.
+
+### Limits
+
+- Init containers run when the pod is created, not when the main container restarts. A handle
+  that breaks under a running pod (storage loses data without the pod being recreated) is not
+  looked at until the pod is deleted: `kubectl -n streaming delete pod -l app=flink-cluster,component=jobmanager`.
+- The control read proves that storage serves *some* HA object. On a deployment with several
+  volume servers, an object on a server that stays down longer than the grace period looks lost.
+  Such deployments should stay on `report`, or raise `graceSeconds` well above the longest
+  expected volume-server outage. The lab runs one volume server.
+- A broken `jobGraph-*` handle is not handled (it is the control object).
+- The guard's pod needs the `app=flink-cluster` label to reach storage through the NetworkPolicy;
+  a copy run without it sees every object as `unknown` and changes nothing.
+
+### What to look at
+
+```bash
+kubectl -n streaming logs -l app=flink-cluster,component=jobmanager -c ha-handle-guard
+kubectl -n streaming get configmap flink-cluster-ha-guard-backup -o yaml   # only exists after a repair-mode removal
+```
+
+To put a removed handle back (only useful if its object became readable again), stop the
+JobManager, copy the saved value into the original `checkpointID-*` key of the job's ConfigMap,
+and start it again.
+
+**Evidence grade:** unit tests (`tests/test_flink_ha_handle_guard.py`: decisions, cold-boot wait,
+real HTTP reads of the 404 and truncated-body shapes, the Kubernetes write path against a fake
+API server, a real handle value as a parsing fixture, render contract) run in `make validate`.
+Measured live on 2026-11-30 (report mode, one-off pod with the `flink` ServiceAccount and the
+`app=flink-cluster` label): S3 request signing against SeaweedFS and handle parsing, with all
+three current handles `readable (N bytes)`; without the label the storage NetworkPolicy blocked
+the reads, every handle was `unknown (URLError)` and nothing was removed. Not yet measured live:
+the operator's merge of `jobManager.podTemplate`, and an end-to-end repair of a deliberately
+broken handle.
+
 ## Recovery procedure (state-discarding; requires owner/operator approval)
 
 > [!WARNING]
