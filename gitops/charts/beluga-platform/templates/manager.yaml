@@ -5,7 +5,7 @@
 # beluga-manager로 PKCE 로그인하고, domain-api가 Bearer JWT(RS256)를 직접 검증한다(D-MSSO-6).
 # 인가는 domain-api 안에서 groups 클레임의 admins로 한다(D-MSSO-7).
 #
-# 이미지는 main 732bccc에서 게시된 digest로 고정한다(VERSIONS.md가 단일 원천). 태그는 사람이 읽기
+# 이미지는 main f6beae2에서 게시된 digest로 고정한다(VERSIONS.md가 단일 원천). 태그는 사람이 읽기
 # 위한 표식이고 실제로 당겨지는 바이트는 digest가 정한다.
 #
 # Egress: 이 네임스페이스에는 default-deny가 없다(scripts/ci/networkpolicy-baseline.yaml). 그래서
@@ -97,7 +97,7 @@ spec:
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       containers:
         - name: domain-api
-          image: ghcr.io/dasomel/beluga-manager-domain-api:sha-732bcccf312d33ca794c86f0f64d67f4165138be@sha256:979fe3037530d92f1df6b180fb3634b04090a93adb066d70fb62862c3aafeef5
+          image: ghcr.io/dasomel/beluga-manager-domain-api:sha-f6beae2ccb74bedc38dc8370b767d2bb024d239d@sha256:12ca2b033d4ebe19807119a1bd70e76b51e0a370bd666747cfc3f20ea038bc53
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -372,7 +372,7 @@ spec:
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       containers:
         - name: web
-          image: ghcr.io/dasomel/beluga-manager-web:sha-732bcccf312d33ca794c86f0f64d67f4165138be@sha256:10d6e351c505d6f3dd3bd27ba2832a4e28cfe241ae28c7a52bbab28ed40eb111
+          image: ghcr.io/dasomel/beluga-manager-web:sha-f6beae2ccb74bedc38dc8370b767d2bb024d239d@sha256:6dbb0b64593fb66355b0bae80798530c8351c77546e87fd45f475094354c3177
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

@@ -38,6 +38,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 ### Changed
 
 - Manager Query Workspace history panel: it now says why it is normally empty (Trino `GET /v1/query` returns only the caller's own queries, and the panel reads as Manager's own service identity, ADR-0012 D-MQH-1) and links each user to their own persistent query history in Superset SQL Lab (`/sqllab/history/`, D-MQH-4). The query context gains `sqlHistoryUrl` (null without `BELUGA_SQL_EDITOR_URL`); an empty Trino snapshot points to that link. The shared-credential notice now says other users' queries appear only if that credential is allowed to view them. Takes effect with the next Manager image pin.
+- Manager images pinned to `sha-f6beae2ccb74bedc38dc8370b767d2bb024d239d`, shipping the sign-in recovery for a callback whose state is missing (#504, D-MLOGIN-5).
 - Manager images pinned to `sha-732bcccf312d33ca794c86f0f64d67f4165138be`, shipping the Query Workspace pointer to each user's SQL Lab query history (#502, D-MQH-4).
 - Manager images pinned to `sha-5da41fe90d5b12767acfea0d8cca9c5a380316bf`, shipping the pipeline sink-table freshness (#497, #499) and the Superset SQL Lab handoff (#498).
 - The `dbt_shop_medallion` DAG is created unpaused (D-DBT-18, ADR-0007), so a fresh cluster builds Silver/Gold daily without a manual unpause; the task retries twice, 10 minutes apart (D-DBT-19), so a first run that starts before Flink created `lake.orders` does not leave Silver/Gold empty until the next day. Clusters that registered it earlier keep their state.
