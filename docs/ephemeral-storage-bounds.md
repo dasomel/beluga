@@ -220,7 +220,7 @@ The alert (D-ALERT-31) names a node and an `eviction_signal`. Its `runbook_url` 
 
 1. Find the pod and the message: `kubectl get events -A --field-selector reason=Evicted`
    (events expire after about an hour) and `kubectl get pods -A --field-selector status.phase=Failed`.
-2. `ephemeralcontainerfs.limit`, `ephemeralpodfs.limit` or `emptydir.limit`: the pod exceeded
+2. `ephemeralcontainerfs.limit`, `ephemeralpodfs.limit` or `emptydirfs.limit`: the pod exceeded
    a bound declared here. The event names the container or volume and the limit. Look for the
    writer first (logs, tmp, spill); raise the budget in the owning chart only from a measured
    need, and through GitOps.
@@ -283,6 +283,6 @@ behavior are **to confirm live**; this does not add automatic retries of failed 
 - Separately owned operator pods above, and alert collection/evaluation/notification.
 - `KubeletPodEvictions` firing: exceed a small bound in a disposable pod (for example a
   `busybox` pod with a 16Mi emptyDir `sizeLimit` writing 32Mi in a scratch namespace) and
-  confirm `kubelet_evictions{eviction_signal="emptydir.limit"}` appears and the alert reaches
+  confirm `kubelet_evictions{eviction_signal="emptydirfs.limit"}` appears and the alert reaches
   Alertmanager. This creates and evicts a pod, so it needs an explicit go-ahead.
 - D-ES-LR-2 on a fresh cluster: operator pods in `streaming` show 32Mi/1Gi right after `make up`.

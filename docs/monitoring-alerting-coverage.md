@@ -8,7 +8,7 @@
 - **D-ALERT-31:** kubelet `/metrics` has no per-pod ephemeral-storage usage series (D-ALERT-6),
   so nothing warned when a pod crossed the #403/#408 bounds. `KubeletPodEvictions` (warning,
   immediate) fires when `kubelet_evictions{job="kubelet"}` grew in the last 30m, per node and
-  `eviction_signal`: `ephemeralcontainerfs.limit`, `ephemeralpodfs.limit` and `emptydir.limit`
+  `eviction_signal`: `ephemeralcontainerfs.limit`, `ephemeralpodfs.limit` and `emptydirfs.limit`
   for the declared bounds, and the node-pressure signals (`nodefs.available`,
   `imagefs.available`, `memory.available`, ...). The kubelet job's keep filter now retains
   that one counter. The series does not exist until a node's first eviction, so the rule

@@ -8,7 +8,7 @@
 - **D-ALERT-31:** kubelet `/metrics`에는 파드별 ephemeral-storage 사용량 시리즈가 없어서
   (D-ALERT-6) 파드가 #403/#408 경계를 넘어도 경보가 없었다. `KubeletPodEvictions`(warning,
   즉시)는 `kubelet_evictions{job="kubelet"}`이 최근 30분에 늘면 노드·`eviction_signal`별로
-  울린다. 선언한 경계는 `ephemeralcontainerfs.limit`, `ephemeralpodfs.limit`, `emptydir.limit`
+  울린다. 선언한 경계는 `ephemeralcontainerfs.limit`, `ephemeralpodfs.limit`, `emptydirfs.limit`
   신호로, 노드 압박은 `nodefs.available`, `imagefs.available`, `memory.available` 등으로
   나온다. kubelet job의 keep 필터가 이 카운터 하나를 더 보존한다. 이 시리즈는 노드에서 첫
   퇴거가 일어나기 전에는 없으므로 규칙은 30분 전 값(없으면 0)과 비교하고, 테스트 31은 시리즈
