@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useLayoutEffe
 import { useQueryClient } from '@tanstack/react-query';
 import { setApiAuthHooks } from '../api/client';
 import { useOidcConfig } from '../config/ConfigContext';
-import { createOidcAuthClient, type AuthClient, type AuthUser } from './authClient';
+import { createOidcAuthClient, isStaleStateError, type AuthClient, type AuthUser } from './authClient';
 
 // 'disabled' = no oidc section in /config.json (local development): no gate, no credentials.
 export type AuthStatus = 'disabled' | 'loading' | 'unauthenticated' | 'authenticated' | 'error';
@@ -15,6 +15,8 @@ interface AuthState {
   /** True after local logout fallback when the identity provider session may remain active. */
   loggedOut: boolean;
   errorMessage: string | null;
+  /** True when the callback's `state` had no stored entry in this tab and the one automatic retry was already used. */
+  staleState: boolean;
 }
 
 export interface AuthContextValue extends AuthState {
@@ -24,10 +26,45 @@ export interface AuthContextValue extends AuthState {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-const DISABLED: AuthState = { status: 'disabled', user: null, expired: false, loggedOut: false, errorMessage: null };
-const LOADING: AuthState = { status: 'loading', user: null, expired: false, loggedOut: false, errorMessage: null };
-const SIGNED_OUT: AuthState = { status: 'unauthenticated', user: null, expired: false, loggedOut: false, errorMessage: null };
+const DISABLED: AuthState = { status: 'disabled', user: null, expired: false, loggedOut: false, errorMessage: null, staleState: false };
+const LOADING: AuthState = { status: 'loading', user: null, expired: false, loggedOut: false, errorMessage: null, staleState: false };
+const SIGNED_OUT: AuthState = { status: 'unauthenticated', user: null, expired: false, loggedOut: false, errorMessage: null, staleState: false };
 const LOGGED_OUT_KEY = 'beluga:logged-out';
+
+// D-MLOGIN-5: a callback whose `state` has no entry in this tab's sessionStorage (browser Back
+// to the Keycloak page after the code was consumed, a reloaded or bookmarked /auth/callback URL,
+// a login finished in another tab, or a login slower than the 15-minute stale-state sweep) used
+// to strand the user on the raw library error "No matching state found in storage". The SSO
+// cookie makes a fresh sign-in a no-prompt round trip, so that one case restarts sign-in once
+// per tab. A sessionStorage marker bounds it: a second mismatch within the window shows a
+// localized notice and the manual button instead of redirecting again (no loop, D-MLOGIN-3).
+// Other callback errors (network, token validation, an IdP `error=` response whose state is
+// found) keep the plain error screen. The library looks state up first, so a reloaded error
+// callback with a consumed state also gets the one bounded retry.
+// Cost: matches the library's error text (isStaleStateError in authClient.ts); a test there runs
+// the real oidc-client-ts callback so an upgrade that changes the text fails CI.
+// Escape hatch: drop isStaleStateError and the error screen shows again.
+const LOGIN_RETRY_KEY = 'beluga:login-retry';
+const LOGIN_RETRY_WINDOW_MS = 5 * 60 * 1000;
+function claimLoginRetry(now: number): boolean {
+  try {
+    const previous = Number(window.sessionStorage.getItem(LOGIN_RETRY_KEY));
+    if (Number.isFinite(previous) && previous > 0 && now - previous < LOGIN_RETRY_WINDOW_MS) return false;
+    window.sessionStorage.setItem(LOGIN_RETRY_KEY, String(now));
+    return true;
+  } catch {
+    // Without storage the loop guard cannot persist across the redirect, so never auto-retry.
+    return false;
+  }
+}
+
+function clearLoginRetry(): void {
+  try {
+    window.sessionStorage.removeItem(LOGIN_RETRY_KEY);
+  } catch {
+    // Storage is optional.
+  }
+}
 
 function hasStoredLogout(): boolean {
   try {
@@ -60,6 +97,7 @@ function errorState(error: unknown): AuthState {
     expired: false,
     loggedOut: false,
     errorMessage: error instanceof Error ? error.message : String(error),
+    staleState: false,
   };
 }
 
@@ -82,8 +120,9 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ client: injected, ch
 
   const signedIn = useCallback((user: AuthUser) => {
     clearStoredLogout();
+    clearLoginRetry();
     tokenRef.current = user.accessToken;
-    setState({ status: 'authenticated', user, expired: false, loggedOut: false, errorMessage: null });
+    setState({ status: 'authenticated', user, expired: false, loggedOut: false, errorMessage: null, staleState: false });
   }, []);
 
   // Drops credentials and cached responses so a signed-out screen never shows stale data.
@@ -130,6 +169,15 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ client: injected, ch
       },
       (error: unknown) => {
         if (onCallback) window.history.replaceState(null, '', '/');
+        if (onCallback && isStaleStateError(error)) {
+          if (claimLoginRetry(Date.now())) {
+            // Stay on the "redirecting" screen; login() writes a fresh state before leaving.
+            client.login().catch((retryError: unknown) => setState(errorState(retryError)));
+          } else {
+            setState({ ...errorState(error), errorMessage: null, staleState: true });
+          }
+          return;
+        }
         setState(errorState(error));
       },
     );

@@ -468,6 +468,7 @@ export interface Translations {
     sessionExpired: string;
     loggedOut: string;
     loginFailed: string;
+    loginStateMismatch: string;
     userLabel: string;
     groupsLabel: string;
     noGroups: string;
@@ -998,6 +999,7 @@ export const translations: Record<Locale, Translations> = {
       sessionExpired: '세션이 만료되었거나 인증이 거부되었습니다. 다시 로그인하십시오.',
       loggedOut: '로그아웃되었습니다.',
       loginFailed: '로그인에 실패했습니다',
+      loginStateMismatch: '로그인 요청이 만료되었거나 다른 탭에서 시작되었습니다. 이 탭에서 다시 로그인해 주십시오.',
       userLabel: '사용자',
       groupsLabel: '그룹',
       noGroups: '그룹 없음',
@@ -1504,6 +1506,7 @@ export const translations: Record<Locale, Translations> = {
       sessionExpired: 'Your session expired or was rejected. Please sign in again.',
       loggedOut: 'You have signed out.',
       loginFailed: 'Sign-in failed',
+      loginStateMismatch: 'This sign-in request expired or was started in another tab. Please sign in again in this tab.',
       userLabel: 'User',
       groupsLabel: 'Groups',
       noGroups: 'No groups',

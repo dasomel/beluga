@@ -47,6 +47,7 @@
 
 ### Fixed
 
+- OIDC 콜백의 state가 탭에 없을 때(브라우저 뒤로 가기로 Keycloak에 돌아간 경우, 콜백 URL 새로고침·북마크, 다른 탭에서 로그인 완료, 로그인 화면을 15분 넘게 둔 경우) Manager 로그인이 "로그인에 실패했습니다: No matching state found in storage"에서 멈추지 않는다. 로그인을 한 번 자동으로 다시 시작하고(Keycloak SSO 쿠키가 있으면 입력 없음), 5분 안에 다시 나면 루프 대신 안내 문구와 로그인 버튼을 보여 준다(D-MLOGIN-5).
 - Superset Deployment가 설정 Secret이 바뀌면 재배포되도록 했다(`checksum/config`). `superset_config.py`는 subPath 마운트라, 2026-11-29 D-SSQL 역할 매핑 변경은 수동 재시작 뒤에야 반영됐다.
 - 상점 생성기 주문 수명주기: 주문은 `PENDING`으로 생성되고 `PENDING -> SHIPPED -> COMPLETED`(또는 `PENDING -> CANCELLED`)로만 진행하며 금액은 바뀌지 않는다. 이전에는 업데이트마다 상태와 금액을 무작위로 다시 써서(배송 시 주문 금액이 바뀌고 `COMPLETED`가 `PENDING`으로 되돌아감) 생성기를 켜면 골드 `completed_revenue`가 의미를 잃었다. dbt 문서에 골드 날짜가 최신 갱신 시각의 UTC 달력 날짜임을 명시했다.
 - Lakekeeper 카탈로그에서 Manager 쿼리 워크스페이스가 테이블을 하나도 보여 주지 않던 문제를 `kind=table` 요청으로 고쳤다(#452).

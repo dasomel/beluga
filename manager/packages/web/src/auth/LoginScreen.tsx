@@ -42,7 +42,11 @@ export const LoginScreen: React.FC<{ t: Translations }> = ({ t }) => {
         {auth.status === 'error' && (
           <p role="alert" className="flex items-start gap-2 text-sm font-medium text-red-800 dark:text-red-300">
             <AlertOctagon className="h-4 w-4 flex-shrink-0 mt-0.5" aria-hidden="true" />
-            <span>{t.auth.loginFailed}{auth.errorMessage ? `: ${auth.errorMessage}` : null}</span>
+            <span>
+              {auth.staleState
+                ? t.auth.loginStateMismatch
+                : <>{t.auth.loginFailed}{auth.errorMessage ? `: ${auth.errorMessage}` : null}</>}
+            </span>
           </p>
         )}
         <button

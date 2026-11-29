@@ -52,6 +52,14 @@ export function buildUserManagerSettings(oidc: OidcRuntimeConfig, win: Window): 
   };
 }
 
+// D-MLOGIN-5: oidc-client-ts 3.5.0 throws this when the callback's `state` has no stored entry.
+// authClient.test.ts drives the real library callback, so a changed message fails CI.
+const STALE_STATE_MESSAGE = 'No matching state found in storage';
+
+export function isStaleStateError(error: unknown): boolean {
+  return error instanceof Error && error.message.includes(STALE_STATE_MESSAGE);
+}
+
 function toAuthUser(user: User): AuthUser {
   const profile = user.profile;
   const label = [profile.preferred_username, profile.name, profile.email, profile.sub].find(
