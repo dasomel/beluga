@@ -183,6 +183,54 @@ container count. It shows these small defaults fit aggregate disk request capaci
 it does not prove actual placement, other workloads, node pressure or filesystem space.
 The CPU/memory sizing generator intentionally does not account for storage defaults.
 
+## Live state and operator pods (2026-11-30, #408)
+
+Measured read-only on the Vagrant lab (4 nodes, k3s v1.36.6) from pod specs and kubelet
+`/stats/summary`; single observations, not peaks.
+
+- **Chart namespaces:** every Running container has an ephemeral-storage limit except two
+  operator containers, `streaming/flink-kubernetes-operator` (24.8MiB used) and
+  `streaming/strimzi-cluster-operator` (0.3MiB). The bootstrap starts them (12:10Z) before
+  the charts create the `streaming` LimitRange (12:17Z), and admission never revisits a
+  running pod. Kafka brokers, the entity operator, CNPG instances, Flink JM/TM and the KPO
+  pods are bounded; Flink TMs use 153.5/98.6MiB of their 2Gi, the JM 33.3MiB.
+- **D-ES-LR-2:** `scripts/gitops/01-argocd-bootstrap.sh` now applies the charts' own
+  `00-ephemeral-limitranges.yaml` right after it creates the namespaces and before any
+  operator install, so operator pods on a new cluster are admitted with the 32Mi/1Gi
+  defaults. The template stays the single source and ArgoCD keeps owning the objects. A failed
+  pre-apply only warns and leaves the old behaviour. **An existing cluster is unchanged:** its
+  two operator pods take the defaults at their next replacement; nothing restarts them here.
+  Cost: the bootstrap is coupled to that template path. Escape hatch: remove the block.
+- **Two disk emptyDirs without `sizeLimit` remain** in chart namespaces, both operator
+  generated: `user-artifacts-volume` in the Flink JobManager pod and `flink-artifacts-volume`
+  in the Flink operator pod. They are still bounded: emptyDir usage counts toward the pod's
+  ephemeral-storage, and kubelet evicts a pod whose total exceeds the sum of its container
+  limits (2Gi for the JM; 1Gi for the operator once it has the default). No Flink setting
+  was changed for them: turning the JM volume off (`kubernetes.user.artifacts.emptyDir.enable`)
+  restarts the session cluster for no additional bound.
+- **Separately owned namespaces** (owner decision 2026-11-13) are unchanged: 47 unbounded
+  disk emptyDirs and 93 containers without a limit in `argocd` (13 / 10), `metallb-system`
+  (28 / 42), `kube-system` (5 / 37), `cnpg-system` (1 / 1) and `cert-manager` (0 / 3).
+  Largest pod totals: `argocd-repo-server` 276.3MiB, `argocd-dex-server` 225.7MiB.
+
+## Responding to KubeletPodEvictions
+
+The alert (D-ALERT-31) names a node and an `eviction_signal`. Its `runbook_url` opens the
+[coverage page](monitoring-alerting-coverage.md#pod-eviction-alert-2026-11-30-408), which links here.
+
+1. Find the pod and the message: `kubectl get events -A --field-selector reason=Evicted`
+   (events expire after about an hour) and `kubectl get pods -A --field-selector status.phase=Failed`.
+2. `ephemeralcontainerfs.limit`, `ephemeralpodfs.limit` or `emptydirfs.limit`: the pod exceeded
+   a bound declared here. The event names the container or volume and the limit. Look for the
+   writer first (logs, tmp, spill); raise the budget in the owning chart only from a measured
+   need, and through GitOps.
+3. `nodefs.available`, `imagefs.available`, `memory.available` and similar: node pressure, not
+   a pod bound. Check `NodeRootFilesystemLow` / `NodeMemoryLow` and the
+   [CDC/storage runbook](runbooks/cdc-slot-wal-retention.md).
+4. Controllers replace evicted Deployment/StatefulSet pods; emptyDir content is lost (for
+   OpenSearch that is the search index). Evicted Job pods follow their backoff policy. Delete
+   leftover `Failed` pods after reading their status.
+
 ## Documented namespace exceptions and open follow-ups
 
 Owner decision **2026-11-13 (b)** limits this rollout to the nine chart-owned workload
@@ -233,3 +281,8 @@ behavior are **to confirm live**; this does not add automatic retries of failed 
 - Hook-only change + controlled failed hook: revision remains OutOfSync, next full sync
   re-executes hooks, successful completion advances revision; full-profile budgets.
 - Separately owned operator pods above, and alert collection/evaluation/notification.
+- `KubeletPodEvictions` firing: exceed a small bound in a disposable pod (for example a
+  `busybox` pod with a 16Mi emptyDir `sizeLimit` writing 32Mi in a scratch namespace) and
+  confirm `kubelet_evictions{eviction_signal="emptydirfs.limit"}` appears and the alert reaches
+  Alertmanager. This creates and evicts a pod, so it needs an explicit go-ahead.
+- D-ES-LR-2 on a fresh cluster: operator pods in `streaming` show 32Mi/1Gi right after `make up`.

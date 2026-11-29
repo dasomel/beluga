@@ -1,9 +1,30 @@
 # 서비스 수준 모니터링, 알림 및 인시던트 대응 커버리지 (제안)
 
 
+## 파드 퇴거 경보 (2026-11-30, #408)
+
+규칙 22개, scrape job 13개. scrape job·컴포넌트·RBAC 추가 없음.
+
+- **D-ALERT-31:** kubelet `/metrics`에는 파드별 ephemeral-storage 사용량 시리즈가 없어서
+  (D-ALERT-6) 파드가 #403/#408 경계를 넘어도 경보가 없었다. `KubeletPodEvictions`(warning,
+  즉시)는 `kubelet_evictions{job="kubelet"}`이 최근 30분에 늘면 노드·`eviction_signal`별로
+  울린다. 선언한 경계는 `ephemeralcontainerfs.limit`, `ephemeralpodfs.limit`, `emptydirfs.limit`
+  신호로, 노드 압박은 `nodefs.available`, `imagefs.available`, `memory.available` 등으로
+  나온다. kubelet job의 keep 필터가 이 카운터 하나를 더 보존한다. 이 시리즈는 노드에서 첫
+  퇴거가 일어나기 전에는 없으므로 규칙은 30분 전 값(없으면 0)과 비교하고, 테스트 31은 시리즈
+  존재를 요구할 수 없다.
+  비용: 퇴거 뒤에 알리고, 노드와 신호만 알려 주며(파드는
+  `kubectl get events -A --field-selector reason=Evicted`로 찾는다), 30분간 유지된다.
+  탈출구: kube-state-metrics의 파드 상태 사유, 또는 검토된 파드별 사용량 원천.
+  증거: 2026-11-30 랩 VictoriaMetrics에서 식을 평가했다(퇴거가 없어 빈 결과. 같은 형태를
+  `vm_rows_inserted_total`에 적용하면 이전 샘플이 없는 분기를 포함해 증가분이 나온다).
+  메트릭 이름과 limit 신호는 업스트림 kubelet 소스 기준이며, **퇴거를 일으키지 않았으므로
+  실제 발화는 라이브로 확인하지 않았다**.
+  대응: [ephemeral storage bounds](ephemeral-storage-bounds.md#responding-to-kubeletpodevictions).
+
 ## 데이터 신선도: Flink 체크포인트 경보 (2026-11-28)
 
-규칙 21개, scrape job 13개. scrape job·컴포넌트·RBAC 추가 없음.
+규칙 21개(D-ALERT-31부터 22개), scrape job 13개. scrape job·컴포넌트·RBAC 추가 없음.
 
 - **D-ALERT-29:** Iceberg 싱크는 체크포인트가 완료될 때만 커밋하므로 Flink 잡이 `RUNNING`인
   채로 테이블 갱신이 조용히 멈출 수 있고, `FlinkNoRunningJobs`는 잡 개수만 본다.

@@ -62,3 +62,21 @@ groups:
       description: Available space is {{ $value }}% (<12%). local-path reports the backing filesystem, not a PVC
         quota. Check PGDATA/WAL and all data-disk consumers.
       runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/cdc-slot-wal-retention.md
+  # D-ALERT-31 (#408): no kubelet /metrics series reports per-pod ephemeral usage (D-ALERT-6),
+  # so alert on the eviction itself. kubelet_evictions counts every kubelet eviction by signal:
+  # the #403/#408 bounds (ephemeralcontainerfs.limit, ephemeralpodfs.limit, emptydirfs.limit) and
+  # node pressure (nodefs/imagefs/memory). The series does not exist before the first eviction,
+  # so compare with the value 30m ago, or 0 when there was none. Cost: after the fact, per node
+  # and signal only (the pod is named in `kubectl get events`), and the alert stays up 30m.
+  # The counter restarts with the kubelet, so an eviction soon after a kubelet restart can be
+  # delayed or missed while the pre-restart value 30m ago is not below the new one.
+  # Escape: kube-state-metrics pod status reasons or a reviewed per-pod usage source.
+  - alert: KubeletPodEvictions
+    expr: (kubelet_evictions{job="kubelet"} - (kubelet_evictions{job="kubelet"} offset 30m or kubelet_evictions{job="kubelet"} * 0)) > 0
+    for: 0m
+    labels:
+      severity: warning
+    annotations:
+      summary: Kubelet evicted pods on {{ $labels.node }} ({{ $labels.eviction_signal }})
+      description: '{{ $value }} eviction(s) in the last 30m for signal {{ $labels.eviction_signal }}. A *.limit signal means a pod exceeded its declared ephemeral-storage or emptyDir bound; other signals mean node pressure. Find the pod with kubectl get events -A --field-selector reason=Evicted.'
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/monitoring-alerting-coverage.md

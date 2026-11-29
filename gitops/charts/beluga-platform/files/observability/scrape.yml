@@ -60,7 +60,8 @@ scrape_configs:
       - source_labels: [__name__]
         action: keep
 {{- if eq $job "kubelet" }}
-        regex: 'kubelet_volume_stats_(used|capacity|available)_bytes'
+        # D-ALERT-31 (#408): kubelet_evictions feeds KubeletPodEvictions (a few series per node).
+        regex: 'kubelet_volume_stats_(used|capacity|available)_bytes|kubelet_evictions'
 {{- else if eq $job "kubelet-cadvisor" }}
         regex: 'container_fs_(usage|limit)_bytes|machine_memory_bytes'
       # D-ALERT-6: per-container fs는 로그/emptyDir 전체가 아니므로 PodEphemeralStorageHigh 생략.

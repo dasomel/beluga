@@ -17,9 +17,13 @@ def require(ok, message):
 def live_selectors(root):
     script = (root / 'tests/31-alerting-pipeline.sh').read_text().split("<<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
     tree = ast.parse(script)
-    return set(next(ast.literal_eval(n.value) for n in ast.walk(tree)
-                    if isinstance(n, ast.Assign) and any(
-                        isinstance(t, ast.Name) and t.id == 'required_series' for t in n.targets)))
+    # D-ALERT-31: `event_series` lists rule inputs that legitimately have no samples until the
+    # event happens (kubelet_evictions); test 31 cannot require them to be present.
+    def named(name):
+        return set(next(ast.literal_eval(n.value) for n in ast.walk(tree)
+                        if isinstance(n, ast.Assign) and any(
+                            isinstance(t, ast.Name) and t.id == name for t in n.targets)))
+    return named('required_series') | named('event_series')
 
 
 def validate_rule_inputs(data, selectors, jobs):
@@ -39,6 +43,13 @@ def validate_rule_inputs(data, selectors, jobs):
         if rule['alert'] == 'NodeRootFilesystemMetricAbsent':
             require(rule['expr'] == f'absent({root_usage}) or absent({root_limit})' and
                     rule['for'] == '15m' and rule['labels']['severity'] == 'warning', 'root absence drift')
+        if rule['alert'] == 'KubeletPodEvictions':
+            require(rule['expr'] == '(kubelet_evictions{job="kubelet"} - (kubelet_evictions{job="kubelet"} offset 30m or kubelet_evictions{job="kubelet"} * 0)) > 0' and
+                    rule['for'] == '0m' and rule['labels']['severity'] == 'warning', 'kubelet eviction rule drift')
+    require(jobs['kubelet']['metric_relabel_configs'] == [
+        {'source_labels': ['__name__'], 'action': 'keep',
+         'regex': 'kubelet_volume_stats_(used|capacity|available)_bytes|kubelet_evictions'},
+    ], 'kubelet volume/eviction keep filter drift')
     filters = jobs['kubelet-cadvisor']['metric_relabel_configs']
     require(filters == [
         {'source_labels': ['__name__'], 'action': 'keep', 'regex': 'container_fs_(usage|limit)_bytes|machine_memory_bytes'},
