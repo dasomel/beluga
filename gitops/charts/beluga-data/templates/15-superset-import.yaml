@@ -225,7 +225,7 @@ spec:
                   for attempt in range(12):
                       page = 0
                       while pvm_id is None:
-                          status, body = api("GET", f"/api/v1/security/permissions-resources/?q=(page:{page},page_size:100)")
+                          status, body = api("GET", f"/api/v1/security/permissions-resources/?q=(order_column:id,order_direction:asc,page:{page},page_size:100)")
                           if status >= 400:
                               fail(f"GET permissions-resources failed: {status} {body}")
                           rows = body.get("result", [])
