@@ -55,6 +55,7 @@ vi.mock('../api/hooks', () => ({
         table: 'orders',
         trinoServiceId: 'svc-trino',
         trinoUiUrl: 'https://trino.local.beluga.internal',
+        sqlEditorUrl: 'https://superset.local.beluga.internal/sqllab/?sql=SELECT+1&new=true',
         sampleSql: 'SELECT * FROM "beluga_lake"."analytics"."orders" LIMIT 20',
         readOnly: true,
         rowLimit: 20,
@@ -147,7 +148,8 @@ describe('Critical journey: Catalog -> Table -> Query', () => {
 
     expect(mocks.requestedQueryContextId).toBe('asset-table-orders');
     expect(html).toContain('beluga_lake.analytics.orders');
-    expect(html).toContain(tEn.query.openInTrino);
+    expect(html).toContain(tEn.query.openInSqlEditor);
+    expect(html).toContain(tEn.query.openTrinoStatus);
   });
 
   it('a null query target (no catalog selection yet) maps to undefined props', () => {

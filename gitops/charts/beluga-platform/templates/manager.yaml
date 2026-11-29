@@ -120,6 +120,15 @@ spec:
             # 비용: Flink 중단 시 파이프라인 조회가 degraded. 탈출구: 이 변수를 제거하면 stub fixture 동작으로 돌아간다.
             - name: BELUGA_FLINK_REST_URL
               value: http://flink-cluster-rest.streaming.svc.cluster.local:8081
+            # D-MSQL-1: the Query Workspace hands its read-only starter SQL to Superset SQL Lab (never auto-run);
+            # the Trino web UI only shows status. DB_ID preselects "Beluga Trino": SQL Lab's `sql` deep link does
+            # not fall back to a default database, and the import Job creates that database first in the fresh
+            # CNPG `superset` DB (id 1, live-checked 2026-11-29). A different id only leaves the database
+            # unselected. Cost: a link, no new access. Escape hatch: remove both variables (sqlEditorUrl null).
+            - name: BELUGA_SQL_EDITOR_URL
+              value: "https://superset.{{ .Values.baseDomain }}/sqllab/"
+            - name: BELUGA_SQL_EDITOR_DB_ID
+              value: "1"
             {{- if .Values.managerCatalogReader.enabled }}
             # D-MCAT-3: service-only credential stays behind domain-api, never reaches the UI.
             # Cost: internal HTTP trust boundary; escape hatch: disable reader in both charts.

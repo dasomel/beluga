@@ -30,6 +30,7 @@ import { registerSsoChangeRoutes, type SsoChangeDeps } from "./routes/ssoChanges
 import { registerMeRoutes } from "./routes/me.js";
 import type { SsoAdapter } from "./adapters/sso/ssoAdapter.js";
 import { createAuthMiddleware } from "./auth/middleware.js";
+import type { SqlEditorConfig } from "./config.js";
 import type { TokenVerifier } from "./auth/oidc.js";
 
 const OPENAPI_JSON_PATH = "/api/v1/openapi.json";
@@ -46,7 +47,7 @@ export function createApp(
   tokenVerifier?: TokenVerifier,
   // D-MSSO-8/11: write side of the SSO change request. Undefined = no audit store, writes disabled.
   ssoChange?: SsoChangeDeps,
-  live?: { eventSource?: EventSource; resourceSource?: OverviewSource<Resource>; decisionSource?: OverviewSource<DecisionRecord>; decisionsRequireAdmins?: boolean; policies?: PolicyProjection[]; fixtures: "stub" | "partial" | "live" },
+  live?: { eventSource?: EventSource; resourceSource?: OverviewSource<Resource>; decisionSource?: OverviewSource<DecisionRecord>; decisionsRequireAdmins?: boolean; policies?: PolicyProjection[]; fixtures: "stub" | "partial" | "live"; sqlEditor?: SqlEditorConfig },
 ): OpenAPIHono {
   // ADR-0002 Decision Drivers의 "consistent error" 원칙을 요청 파라미터 검증 실패에도
   // 적용한다 — 브리프가 명시한 건 단일 리소스 404뿐이지만, zod-openapi 기본 검증 실패
@@ -104,7 +105,7 @@ export function createApp(
   registerServiceRoutes(app, registry);
   registerPipelineRoutes(app, pipelineAdapter);
   registerDataAssetRoutes(app, dataAssetSource);
-  registerQueryContextRoutes(app, dataAssetSource, registry);
+  registerQueryContextRoutes(app, dataAssetSource, registry, live?.sqlEditor);
   registerQueryHistoryRoutes(app, queryHistoryAdapter);
   // D6: 라이브 pipeline 어댑터가 켜지면 Pipeline 목록은 pl-flink-*뿐이므로, stub 데이터가 가진 stub
   // pipeline id 참조(예: pl-lakehouse-ingest)는 어디에도 해석되지 않는다. 존재하지 않는 대상을 사실처럼

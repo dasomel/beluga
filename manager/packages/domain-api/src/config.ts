@@ -273,6 +273,48 @@ export function loadReconcileIntervalMs(env: Record<string, string | undefined>)
   return intEnv(env, "SSO_RECONCILE_INTERVAL_MS", 30_000, 5_000, 3_600_000);
 }
 
+// D-MSQL-1: browser SQL editor handed the query context (Superset SQL Lab). Manager never executes SQL; it
+// only builds a link. Unset = no link (sqlEditorUrl null). The base must be an absolute http(s) URL without
+// credentials or a fragment. BELUGA_SQL_EDITOR_DB_ID (optional positive integer) preselects the editor's
+// database: Superset 6.1 SQL Lab's `sql` deep link does not fall back to a default database (`dbid` 0 = none).
+export interface SqlEditorConfig {
+  baseUrl: string;
+  dbId?: number;
+}
+
+export function loadSqlEditorConfig(env: Record<string, string | undefined>): SqlEditorConfig | undefined {
+  const raw = env["BELUGA_SQL_EDITOR_URL"];
+  const rawDbId = env["BELUGA_SQL_EDITOR_DB_ID"];
+  if (raw === undefined || raw === "") {
+    if (rawDbId !== undefined && rawDbId !== "") throw new ConfigError("BELUGA_SQL_EDITOR_DB_ID requires BELUGA_SQL_EDITOR_URL");
+    return undefined;
+  }
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new ConfigError("BELUGA_SQL_EDITOR_URL must be an absolute http(s) URL");
+  }
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password || url.hash) {
+    throw new ConfigError("BELUGA_SQL_EDITOR_URL must be an http(s) URL without credentials or fragment");
+  }
+  if (rawDbId === undefined || rawDbId === "") return { baseUrl: url.toString() };
+  if (!/^[1-9][0-9]{0,8}$/.test(rawDbId)) throw new ConfigError("BELUGA_SQL_EDITOR_DB_ID must be a positive integer");
+  return { baseUrl: url.toString(), dbId: Number(rawDbId) };
+}
+
+// Deep link into the SQL editor for one read-only starter statement. Never sets `autorun`: the user reviews and
+// runs the SQL in the editor, under that tool's own authorization (Superset role + its Trino connection).
+export function buildSqlEditorUrl(config: SqlEditorConfig, target: { catalog: string; schema: string; sql: string }): string {
+  const url = new URL(config.baseUrl);
+  if (config.dbId !== undefined) url.searchParams.set("dbid", String(config.dbId));
+  url.searchParams.set("catalog", target.catalog);
+  url.searchParams.set("schema", target.schema);
+  url.searchParams.set("sql", target.sql);
+  url.searchParams.set("new", "true");
+  return url.toString();
+}
+
 // D-MDEV-1: optional bind address. Unset/empty = undefined, so @hono/node-server keeps its own default (all
 // interfaces) and containers/cluster behave as before. The dev:api script sets 127.0.0.1 so the unauthenticated
 // development API is not reachable from the LAN. Named LISTEN_HOST, not HOST: HOST is a shell special parameter / commonly exported machine hostname, so an inherited value would silently change the bind. Only an IP literal or a DNS-style name is accepted.

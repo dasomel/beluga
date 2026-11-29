@@ -20,6 +20,7 @@ import {
   loadReconcileIntervalMs,
   loadSsoWriteEnabled,
   resolveBaseDomain,
+  loadSqlEditorConfig,
 } from "./config.js";
 import { ArgocdReader, type ArgocdPort } from "./sso-change/argocdReader.js";
 import { GithubAppClient } from "./sso-change/githubApp.js";
@@ -75,6 +76,7 @@ export function createAppFromEnv(env: Record<string, string | undefined>, fetchI
   const writeEnabled = loadSsoWriteEnabled(env);
   const reconcileIntervalMs = loadReconcileIntervalMs(env);
   loadKubeApiConfig(env); // validated here so a bad URL stops startup before anything is built
+  const sqlEditor = loadSqlEditorConfig(env);
   const { registry, pipelineAdapter: flinkPipelines, eventSource, resourceSource, fixtures } = createRuntime(env, fetchImpl, kubeRequester);
   const upstream = loadUpstreamWiring(env, fetchImpl);
   // D-MCAT-8: sink-table freshness only when Flink pipelines AND the Lakekeeper sink mapping are configured.
@@ -99,7 +101,7 @@ export function createAppFromEnv(env: Record<string, string | undefined>, fetchI
     writeEnabled,
   }, { ...(eventSource ? { eventSource } : {}), ...(resourceSource ? { resourceSource } : {}),
     ...(store?.listAuditEvents ? { decisionSource: new AuditDecisionSource({ listAuditEvents: store.listAuditEvents.bind(store) }), decisionsRequireAdmins: true } : {}),
-    policies: [overviewPolicy], fixtures: fixtures === "stub" && store ? "partial" : fixtures });
+    policies: [overviewPolicy], fixtures: fixtures === "stub" && store ? "partial" : fixtures, ...(sqlEditor ? { sqlEditor } : {}) });
   const reconciler =
     store !== undefined && gitWriter !== undefined
       ? new SsoChangeReconciler({ store, git: gitWriter, argocd: argocdReader, baseDomain: resolveBaseDomain(env), intervalMs: reconcileIntervalMs })
