@@ -36,6 +36,7 @@
 ### Changed
 
 - Manager 쿼리 워크스페이스 이력 패널: 보통 비어 있는 이유(Trino `GET /v1/query`는 호출자 자신의 쿼리만 돌려주고 패널은 Manager 자체 서비스 신원으로 조회한다, ADR-0012 D-MQH-1)를 설명하고, 각 사용자를 Superset SQL Lab의 자기 쿼리 이력(`/sqllab/history/`, D-MQH-4)으로 안내한다. 쿼리 컨텍스트에 `sqlHistoryUrl`(`BELUGA_SQL_EDITOR_URL`이 없으면 null)이 추가되고, Trino 스냅샷이 비면 그 링크를 가리킨다. 공유 자격증명 경고는 그 자격증명에 조회 권한이 있을 때만 다른 사용자의 쿼리가 보인다고 고쳤다. 다음 Manager 이미지 핀부터 적용된다.
+- Manager 이미지를 `sha-2b0170b97806c4b2dadcdb490933c3376690d742`로 고정해 같은 서비스를 쓰는 파이프라인 단계의 아키텍처 그래프 노드 분리(#506)를 배포한다.
 - Manager 이미지를 `sha-f6beae2ccb74bedc38dc8370b767d2bb024d239d`로 고정해 state가 없는 로그인 콜백의 복구(#504, D-MLOGIN-5)를 배포한다.
 - Manager 이미지를 `sha-732bcccf312d33ca794c86f0f64d67f4165138be`로 고정해 쿼리 워크스페이스의 SQL Lab 내 쿼리 이력 안내(#502, D-MQH-4)를 배포한다.
 - Manager 이미지를 `sha-5da41fe90d5b12767acfea0d8cca9c5a380316bf`로 고정해 파이프라인 싱크 테이블 신선도(#497, #499)와 Superset SQL Lab 핸드오프(#498)를 배포한다.
