@@ -68,7 +68,9 @@ Overview 데이터 자산만 fixture였다. Manager SSO에서 이미 참조하�
   있고 `id`가 correlation 엔티티와 같아 토폴로지 노드가 자기 stage를 찾는다. 기존 D-MCAT-2 `describe` 튜플을
   쓰며 새 권한은 없다. 롤아웃 전 라이브: Manager 리더가 `lake.events_enriched`와 `lake.orders`에 대해 HTTP 200을
   받았고 최상위 키는 `metadata-location`/`metadata`뿐, 스냅샷은 1개였다. 비용: 싱크 테이블마다 캐시(30초)된
-  카탈로그 호출 1회. 테이블 이름은 이미 보이던 정보다. 탈출구: `BELUGA_FLINK_SINK_WAREHOUSES` 제거(stage는
+  카탈로그 호출 1회. 테이블 이름은 이미 보이던 정보다. 신선도 단계는 `GET /api/v1/pipelines`에 최대 2.5초를
+  더한다(Flink 스냅샷 예산 외). `/v1/config`의 404(잘못된 웨어하우스 매핑)는 테이블 없음이 아니라 unavailable로
+  보고하며, 부재는 LoadTable의 404만 주장한다. 탈출구: `BELUGA_FLINK_SINK_WAREHOUSES` 제거(stage는
   다시 unknown).
 
 ## 검증·롤아웃
