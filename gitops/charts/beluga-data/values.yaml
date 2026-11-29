@@ -83,12 +83,17 @@ flink:
   # 활성 잡을 확인해 건너뛰므로, 매 ArgoCD sync 재실행에도 중복 미관리 잡이 쌓이지 않는다.
   sqlJobsEnabled: true
   # D-FHA-1 (#412): JobManager init container that checks HA checkpoint handles before start.
-  # repair: remove a handle whose object stays unreadable for graceSeconds while a jobGraph
-  # control object reads fine (value backed up first; the job restarts without that state).
-  # report: log only. off: not rendered. See docs/runbooks/flink-ha-broken-checkpoint.md.
+  # A handle is confirmed broken when its object stays unreadable for graceSeconds (>= 60) while
+  # a jobGraph control object reads fine.
+  # report (default): log the confirmed-broken handle and the recovery command; change nothing.
+  # repair (opt-in, not yet exercised live): back the value up and remove the key; the job
+  #   restarts without that state. Keep report on multi-volume-server storage.
+  # off: not rendered. See docs/runbooks/flink-ha-broken-checkpoint.md.
+  # startupWaitSeconds: how long to wait for the API server and storage after a cold boot.
   haHandleGuard:
-    mode: repair
+    mode: report
     graceSeconds: 300
+    startupWaitSeconds: 600
 
 trino:
   image: "trinodb/trino:483"

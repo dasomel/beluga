@@ -126,57 +126,78 @@ Kafka가 커밋되지 않은 오프셋을 보존하는 동안 데이터는 유�
 그 이후에는 `earliest` 재설정 때문에 조용한 공백이 생기므로 7일 안에 충분히 여유를 두고, 또는 원인이
 불명확하면 에스컬레이션한다. 상태를 폐기하는 복구는 아래처럼 승인이 필요하다.
 
-## 자동 처리: `ha-handle-guard` init 컨테이너 (D-FHA-1, #412)
+## 자동 점검: `ha-handle-guard` init 컨테이너 (D-FHA-1, #412)
 
 JobManager 파드는 Flink를 시작하기 전에 init 컨테이너(`ha-handle-guard`, 스크립트
 `gitops/charts/beluga-data/files/flink-ha-handle-guard.py`)를 실행합니다. 이 컨테이너는
 `flink-cluster-<jobid>-config-map` ConfigMap의 모든 `checkpointID-*` 핸들을 읽고, 각 핸들이
 가리키는 `completedCheckpoint*` 객체를 끝까지 읽어 봅니다.
 
-기본값인 `repair` 모드에서는 다음이 모두 성립할 때만 핸들을 제거합니다.
+다음이 모두 성립할 때만 핸들을 **깨진 것으로 확정**합니다.
 
 - 핸들이 `s3://<bucket>/<systemPrefix>/ha/flink-cluster/` 바로 아래의 객체로 해석된다.
-- 유예 시간(`flink.haHandleGuard.graceSeconds`, 기본 300초, 15초마다 확인) 내내 그 객체 읽기가
-  같은 방식으로 실패한다(HTTP 404, 빈 본문, 또는 `Content-Length`보다 짧은 본문: #412에서 측정한
-  두 형태).
+- 유예 시간(`flink.haHandleGuard.graceSeconds`, 기본 300초, 최소 60초, 15초마다 확인, 최소 두 번)
+  내내 그 객체 읽기가 같은 방식으로 실패한다(HTTP 404, 빈 본문, 또는 `Content-Length`보다 짧은
+  본문: #412에서 측정한 두 형태).
 - 매 확인마다 같은 HA 디렉터리의 `jobGraph-*` 객체를 읽는 대조 읽기가 성공한다. 즉 저장소가
   데이터를 제공하고 있고, 저장소 기동 경합이 아니다.
-- 원래 값을 먼저 ConfigMap `flink-cluster-ha-guard-backup`에 저장했다(키
-  `<UTC 시각>.<jobid>.<checkpointID 키>`, 최근 30개 유지).
 
-제거는 확인했던 값을 test하는 JSON patch로 하므로, 그 사이 바뀐 핸들은 제거되지 않습니다. 인증
-오류, 5xx, 네트워크 오류, 해석할 수 없는 핸들, 대조 객체 없음은 로그만 남기고 그대로 둡니다. 이때는
-아래 수동 절차를 따릅니다. 가드는 `jobGraph-*`, `counter`, 리더 키를 건드리지 않고 항상 0으로
-종료합니다.
+인증 오류(403), 5xx, 네트워크 오류, 해석할 수 없는 핸들, 대조 객체 없음은 로그만 남기고 그대로
+둡니다. 가드는 `jobGraph-*`, `counter`, 리더 키를 건드리지 않고, 전체 기한(`startupWaitSeconds` +
+`graceSeconds` + 300초)이 있으며, 항상 0으로 종료합니다.
 
-**이는 아래의 상태 폐기 복구를 자동으로 수행하는 것입니다.** 해당 잡은 그 체크포인트의 상태 없이
-재시작하며, 데이터 보장 범위는 다음 절들에 적힌 대로입니다. 결정 D-FHA-1(#412를 처리하며 고른 기본값이며 소유자가 바꿀 수 있음)은 누군가 런북을
-실행할 때까지 멈춰 있는 것(첫 장애에서 18시간) 대신 이를 받아들입니다. 다시 사람의 판단을 거치게
-하려면 `flink.haHandleGuard.mode`를 `report`(같은 확인, 로그만) 또는 `off`(렌더링 안 함)로 둡니다.
+그다음 동작은 `flink.haHandleGuard.mode`에 따릅니다.
 
-한계:
+| 모드 | 동작 |
+|---|---|
+| `report`(기본) | 확정된 깨진 핸들과 정확한 `kubectl patch`·파드 삭제 명령을 로그에 남깁니다. 아무것도 바꾸지 않으므로, 운영자가 아래 복구를 실행할 때까지 JobManager는 계속 재시작합니다. |
+| `repair`(선택) | 원래 값을 ConfigMap `flink-cluster-ha-guard-backup`에 저장한 뒤(키 `<UTC 시각>.<jobid>.<checkpointID 키>`, 최근 30개 유지), 확인했던 값을 먼저 test하는 JSON patch로 키를 제거합니다. 백업이 실패하거나 API가 패치를 거부하면(핸들이 바뀜, 409/422/403) 핸들은 그대로 두고 다음 핸들로 넘어갑니다. |
+| `off` | init 컨테이너와 스크립트 ConfigMap을 렌더링하지 않습니다. |
+
+`repair`는 아래의 상태 폐기 복구를 사람 없이 수행하는 것입니다. 해당 잡은 그 체크포인트의 상태 없이
+재시작하며, 데이터 보장 범위는 다음 절들에 적힌 대로입니다. 라이브 클러스터에서 실행해 본 적이
+없으므로 소유자가 켤 때까지 선택 사항으로 둡니다.
+
+### 콜드 부트
+
+호스트나 VM이 재부팅된 뒤에는 SeaweedFS, 클러스터 DNS, API 서버가 응답하기 전에 JobManager 파드가
+시작될 수 있습니다. init 컨테이너는 메인 컨테이너가 재시작할 때 다시 실행되지 않으므로, 가드가 곧바로
+포기하면 핸들을 영영 확인하지 못합니다. 그래서 가드는 먼저 HA ConfigMap 목록 조회와 대조 읽기가 성공할
+때까지 최대 `flink.haHandleGuard.startupWaitSeconds`(기본 600, 0-3600)초를 기다린 뒤 판정합니다.
+기다림이 끝나도 안 되면 `gave up after waiting ...`을 로그에 남기고, 아무것도 바꾸지 않고 Flink를
+시작시킵니다. 이 경우 저장소가 올라온 뒤 JobManager 파드를 삭제해 가드를 다시 실행하거나, 수동 절차를
+따르십시오.
+
+### 한계
 
 - init 컨테이너는 파드가 생성될 때 실행되고, 메인 컨테이너가 재시작할 때는 실행되지 않습니다.
   실행 중인 파드에서 깨진 핸들(파드 재생성 없이 저장소가 데이터를 잃은 경우)은 파드를 삭제해야
-  복구됩니다: `kubectl -n streaming delete pod -l app=flink-cluster,component=jobmanager`.
-- 대조 읽기는 저장소가 HA 객체 *일부*를 제공함을 보여 줄 뿐입니다. 볼륨 서버가 여러 대이고 그중
-  하나가 유예 시간보다 오래 내려가 있으면, 그 서버의 객체는 소실된 것처럼 보입니다. 랩은 볼륨 서버가
-  하나입니다. 그런 구성에서는 `graceSeconds`를 늘리거나 `report`를 쓰십시오.
-- 깨진 `jobGraph-*` 핸들은 복구하지 않습니다(대조 객체로 씁니다).
+  확인됩니다: `kubectl -n streaming delete pod -l app=flink-cluster,component=jobmanager`.
+- 대조 읽기는 저장소가 HA 객체 *일부*를 제공함을 보여 줄 뿐입니다. 볼륨 서버가 여러 대인 구성에서는
+  유예 시간보다 오래 내려가 있는 서버의 객체가 소실된 것처럼 보입니다. 그런 구성은 `report`를
+  유지하거나, `graceSeconds`를 예상되는 가장 긴 볼륨 서버 중단보다 충분히 크게 잡으십시오. 랩은 볼륨
+  서버가 하나입니다.
+- 깨진 `jobGraph-*` 핸들은 다루지 않습니다(대조 객체로 씁니다).
+- 가드 파드는 NetworkPolicy를 통과해 저장소에 닿으려면 `app=flink-cluster` 라벨이 필요합니다. 라벨
+  없이 실행한 복제본은 모든 객체를 `unknown`으로 보고 아무것도 바꾸지 않습니다.
 
-확인할 것:
+### 확인할 것
 
 ```bash
 kubectl -n streaming logs -l app=flink-cluster,component=jobmanager -c ha-handle-guard
-kubectl -n streaming get configmap flink-cluster-ha-guard-backup -o yaml   # 제거가 있었을 때만 존재
+kubectl -n streaming get configmap flink-cluster-ha-guard-backup -o yaml   # repair 모드 제거가 있었을 때만 존재
 ```
 
 제거된 핸들을 되돌리려면(객체가 다시 읽힐 때만 의미가 있음) JobManager를 멈추고, 저장된 값을 해당 잡
 ConfigMap의 원래 `checkpointID-*` 키에 넣은 뒤 다시 시작합니다.
 
-**증거 등급:** 단위 테스트(`tests/test_flink_ha_handle_guard.py`: 판정, 404와 잘린 본문 형태의 실제
-HTTP 읽기, 렌더 계약)가 `make validate`에서 실행됩니다. 라이브로 아직 측정하지 않은 것: 오퍼레이터의
-`jobManager.podTemplate` 병합, SeaweedFS에 대한 S3 요청 서명, 일부러 깨뜨린 핸들의 종단 복구.
+**증거 등급:** 단위 테스트(`tests/test_flink_ha_handle_guard.py`: 판정, 콜드 부트 대기, 404와 잘린
+본문 형태의 실제 HTTP 읽기, 가짜 API 서버를 상대로 한 Kubernetes 쓰기 경로, 실제 핸들 값 파싱 픽스처,
+렌더 계약)가 `make validate`에서 실행됩니다. 2026-11-30 라이브 측정(report 모드, `flink`
+ServiceAccount와 `app=flink-cluster` 라벨을 단 일회성 파드): SeaweedFS에 대한 S3 요청 서명과 핸들
+파싱이 동작해 현재 핸들 3개가 모두 `readable (N bytes)`였고, 라벨이 없을 때는 저장소 NetworkPolicy가
+읽기를 막아 모든 핸들이 `unknown (URLError)`였으며 아무것도 제거되지 않았습니다. 라이브로 아직 측정하지
+않은 것: 오퍼레이터의 `jobManager.podTemplate` 병합, 일부러 깨뜨린 핸들의 종단 복구.
 
 ## 복구 절차 (상태 폐기 복구 — 소유자/운영자 승인 필요)
 

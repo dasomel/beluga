@@ -12,8 +12,11 @@ by hand. This guard removes such a key only when all of these hold:
     so storage is serving data and the failure is not a storage start-up race;
   - the original value was saved to the backup ConfigMap first.
 Anything else (auth/5xx/network errors, unparsable handles, no control object) is reported and
-left alone. The guard never touches `jobGraph-*`, `counter` or leader keys, and always exits 0
-so it cannot keep a healthy JobManager from starting.
+left alone. The default `report` mode makes the same checks and only logs the recovery command;
+`repair` mode performs the removal. After a host reboot the pod can start before storage or the
+API server answer, so the guard first waits (bounded) for the HA ConfigMap list and a control read
+to succeed. The guard never touches `jobGraph-*`, `counter` or leader keys, has an overall
+deadline, and always exits 0 so it cannot keep a healthy JobManager from starting.
 """
 import base64
 import datetime
@@ -33,6 +36,8 @@ import urllib.request
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 MAX_OBJECT_BYTES = 64 * 1024 * 1024
 BACKUP_KEEP = 30
+MIN_GRACE_SECONDS = 60.0
+DEADLINE_MARGIN_SECONDS = 300.0
 READABLE, BROKEN, UNKNOWN = "readable", "broken", "unknown"
 
 
@@ -140,9 +145,10 @@ class Kube:
         self.base = f"https://{env['KUBERNETES_SERVICE_HOST']}:{env.get('KUBERNETES_SERVICE_PORT', '443')}"
         self.namespace = env["NAMESPACE"]
         self.context = ssl.create_default_context(cafile=f"{SA_DIR}/ca.crt")
+        self.token_path = f"{SA_DIR}/token"
 
     def call(self, method, path, body=None, content_type="application/json"):
-        with open(f"{SA_DIR}/token", encoding="utf-8") as handle:
+        with open(self.token_path, encoding="utf-8") as handle:
             token = handle.read().strip()
         data = None if body is None else json.dumps(body).encode()
         request = urllib.request.Request(
@@ -184,6 +190,10 @@ class Kube:
                  "metadata": {"name": name, "labels": labels, "annotations": annotations}, "data": entries},
             )
 
+    def drop_backup(self, name, key):
+        """Remove a backup entry whose handle was not removed after all."""
+        self.call("PATCH", f"/{name}", {"data": {key: None}}, "application/merge-patch+json")
+
     def remove_key(self, name, key, value):
         """Remove one key only if it still holds the value that was examined."""
         pointer = "/data/" + key.replace("~", "~0").replace("/", "~1")
@@ -222,12 +232,17 @@ def control_ok(s3, controls):
     return any(s3.probe(bucket, key)[0] == READABLE for bucket, key in controls)
 
 
-def confirm_broken(s3, suspects, controls, grace, interval, sleep=time.sleep, clock=time.monotonic):
+def confirm_broken(s3, suspects, controls, grace, interval, sleep=time.sleep, clock=time.monotonic,
+                   hard_deadline=float("inf")):
     """Return {index: detail} for suspects that stay broken, with a passing control read on
     every round, for the whole grace period. One shared grace period covers all suspects."""
     remaining = {index: "" for index in range(len(suspects))}
     deadline = clock() + grace
+    rounds = 0
     while remaining:
+        if clock() > hard_deadline:
+            log("overall deadline reached while confirming; nothing is removed")
+            return {}
         if not control_ok(s3, controls):
             log("control read failed; storage may be starting or down; nothing is removed")
             return {}
@@ -239,7 +254,8 @@ def confirm_broken(s3, suspects, controls, grace, interval, sleep=time.sleep, cl
                 entry = suspects[index]
                 log(f"{entry['configmap']}/{entry['key']}: now {verdict} ({detail}); left alone")
                 del remaining[index]
-        if clock() >= deadline:
+        rounds += 1
+        if clock() >= deadline and rounds >= 2:  # never decide on a single sample
             break
         sleep(interval)
     if remaining and not control_ok(s3, controls):
@@ -248,46 +264,100 @@ def confirm_broken(s3, suspects, controls, grace, interval, sleep=time.sleep, cl
     return remaining
 
 
+def wait_for_inputs(kube, s3, cluster, ha_dir, wait, interval, sleep, clock):
+    """Wait (bounded) until the HA ConfigMaps list and, if there are checkpoint handles, a control
+    read succeed. Returns (checkpoints, controls) or None when nothing can or needs to be checked."""
+    deadline = clock() + wait
+    reason = ""
+    while True:
+        try:
+            checkpoints, controls, unparsed = collect(kube.ha_configmaps(cluster), cluster, ha_dir)
+        except (OSError, http.client.HTTPException, ValueError, KeyError) as error:
+            reason = f"Kubernetes API not answering ({type(error).__name__})"
+        else:
+            for item in unparsed:
+                log(f"{item}: handle is not an object under {ha_dir}; left alone")
+            if not checkpoints:
+                log("no checkpoint handles to check")
+                return None
+            if not controls:
+                log("no jobGraph control object; cannot tell lost data from unavailable storage; left alone")
+                return None
+            if control_ok(s3, controls):
+                return checkpoints, controls
+            reason = "control read of a jobGraph object not succeeding (storage starting or down)"
+        if clock() >= deadline:
+            log(f"gave up after waiting {wait:.0f}s: {reason}. Nothing was checked or changed. If the "
+                "JobManager crash-loops, delete its pod once storage is up so this guard runs again, "
+                "or follow docs/runbooks/flink-ha-broken-checkpoint.md")
+            return None
+        log(f"waiting: {reason}")
+        sleep(interval)
+
+
+def recovery_command(namespace, entry):
+    pointer = "/data/" + entry["key"].replace("~", "~0").replace("/", "~1")
+    return (f"kubectl -n {namespace} patch configmap {entry['configmap']} --type=json "
+            f"-p='[{{\"op\":\"remove\",\"path\":\"{pointer}\"}}]' && "
+            f"kubectl -n {namespace} delete pod -l app={entry['cluster']},component=jobmanager")
+
+
 def run(env, kube=None, s3=None, sleep=time.sleep, clock=time.monotonic):
-    mode = env.get("GUARD_MODE", "repair")
+    mode = env.get("GUARD_MODE", "report")
     if mode not in ("report", "repair"):
         log(f"mode {mode!r}: disabled")
         return []
     cluster, ha_dir = env["CLUSTER_ID"], env["HA_DIR"]
     grace = float(env.get("GUARD_GRACE_SECONDS", "300"))
+    if grace < MIN_GRACE_SECONDS:
+        log(f"grace {grace:.0f}s is below the minimum; using {MIN_GRACE_SECONDS:.0f}s")
+        grace = MIN_GRACE_SECONDS
+    startup_wait = max(0.0, float(env.get("GUARD_STARTUP_WAIT_SECONDS", "600")))
     interval = float(env.get("GUARD_PROBE_INTERVAL_SECONDS", "15"))
+    hard_deadline = clock() + startup_wait + grace + DEADLINE_MARGIN_SECONDS
     kube = kube or Kube(env)
     s3 = s3 or S3(env)
-    checkpoints, controls, unparsed = collect(kube.ha_configmaps(cluster), cluster, ha_dir)
-    for item in unparsed:
-        log(f"{item}: handle is not an object under {ha_dir}; left alone")
-    if not checkpoints:
-        log("no checkpoint handles to check")
+    inputs = wait_for_inputs(kube, s3, cluster, ha_dir, startup_wait, interval, sleep, clock)
+    if inputs is None:
         return []
+    checkpoints, controls = inputs
     suspects = []
     for entry in checkpoints:
         verdict, detail = s3.probe(entry["bucket"], entry["object"])
         log(f"{entry['configmap']}/{entry['key']} -> {entry['object']}: {verdict} ({detail})")
         if verdict == BROKEN:
-            suspects.append(entry)
+            suspects.append({**entry, "cluster": cluster})
     if not suspects:
         return []
-    if not controls:
-        log("no jobGraph control object; cannot tell lost data from unavailable storage; left alone")
-        return []
     removed = []
-    confirmed = confirm_broken(s3, suspects, controls, grace, interval, sleep, clock)
+    confirmed = confirm_broken(s3, suspects, controls, grace, interval, sleep, clock, hard_deadline)
+    backup_name = f"{cluster}-ha-guard-backup"
     for index, detail in sorted(confirmed.items()):
         entry = suspects[index]
         label = f"{entry['configmap']}/{entry['key']}"
         if mode == "report":
-            log(f"{label}: confirmed broken ({detail}); report mode, left alone. "
-                "See docs/runbooks/flink-ha-broken-checkpoint.md")
+            log(f"{label}: confirmed broken ({detail}); report mode, left alone. This is a "
+                "state-discarding recovery that needs operator approval "
+                "(docs/runbooks/flink-ha-broken-checkpoint.md). Command: "
+                + recovery_command(env.get("NAMESPACE", "streaming"), entry))
             continue
         now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        backup_name = f"{cluster}-ha-guard-backup"
-        kube.backup(backup_name, cluster, {f"{now}.{entry['job']}.{entry['key']}": entry["value"]}, now)
-        kube.remove_key(entry["configmap"], entry["key"], entry["value"])
+        backup_key = f"{now}.{entry['job']}.{entry['key']}"
+        try:
+            kube.backup(backup_name, cluster, {backup_key: entry["value"]}, now)
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            log(f"{label}: backup failed ({type(error).__name__}); left alone")
+            continue
+        try:
+            kube.remove_key(entry["configmap"], entry["key"], entry["value"])
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            code = getattr(error, "code", type(error).__name__)
+            log(f"{label}: removal rejected ({code}); the handle changed or the API refused; left alone")
+            try:
+                kube.drop_backup(backup_name, backup_key)
+            except (OSError, http.client.HTTPException, ValueError):
+                log(f"{label}: backup entry {backup_key} could not be dropped; it does not mark a removal")
+            continue
         removed.append(label)
         log(f"{label}: confirmed broken ({detail}); removed. Original value saved in ConfigMap "
             f"{backup_name}. The job restarts without this checkpoint's state.")

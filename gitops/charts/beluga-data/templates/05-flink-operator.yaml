@@ -2,6 +2,14 @@
 {{- if not (has $guardMode (list "off" "report" "repair")) }}
 {{- fail "flink.haHandleGuard.mode must be off, report or repair" }}
 {{- end }}
+{{- $guardGrace := int .Values.flink.haHandleGuard.graceSeconds }}
+{{- if lt $guardGrace 60 }}
+{{- fail "flink.haHandleGuard.graceSeconds must be at least 60" }}
+{{- end }}
+{{- $guardWait := int .Values.flink.haHandleGuard.startupWaitSeconds }}
+{{- if or (lt $guardWait 0) (gt $guardWait 3600) }}
+{{- fail "flink.haHandleGuard.startupWaitSeconds must be between 0 and 3600" }}
+{{- end }}
 {{- $haDir := printf "s3://%s/%s/ha" .Values.flink.storage.bucket .Values.flink.storage.systemPrefix }}
 apiVersion: flink.apache.org/v1beta1
 kind: FlinkDeployment
@@ -52,19 +60,22 @@ spec:
 {{- if ne $guardMode "off" }}
     # D-FHA-1 (#412): Flink 1.20 aborts recovery on any unreadable retained checkpoint handle and
     # the JobManager then crash-loops until the key is removed by hand (two lab incidents). This
-    # init container checks each `checkpointID-*` handle before the JobManager starts and, in
-    # `repair` mode, removes a handle only when its object stays unreadable for the whole grace
-    # period while a jobGraph control object reads fine, after saving the value to ConfigMap
-    # `flink-cluster-ha-guard-backup`. It always exits 0. It uses the JobManager's own `flink`
-    # ServiceAccount (already allowed to edit HA ConfigMaps) and S3 credential: no new RBAC.
+    # init container checks each `checkpointID-*` handle before the JobManager starts. A handle
+    # counts as broken only when its object stays unreadable for the whole grace period while a
+    # jobGraph control object reads fine. `report` (default) logs it with the recovery command;
+    # `repair` (opt-in) saves the value to ConfigMap `flink-cluster-ha-guard-backup` and removes
+    # the key. After a host reboot it first waits up to startupWaitSeconds for the API server and
+    # storage. It always exits 0. It uses the JobManager's own `flink` ServiceAccount (already
+    # allowed to edit HA ConfigMaps) and S3 credential: no new RBAC.
     # The operator merges this template into spec.podTemplate (arrays by index unless
     # merge-arrays-by-name is set). `containers[0]` therefore repeats only the main container's
     # name and storage bounds, which check-k8s-security-baseline.py requires on every role
     # template; it must stay first and must not add other fields.
-    # Cost: the affected job restarts without state (see the runbook's data guarantees), start-up
-    # waits up to graceSeconds when a handle looks broken, and init containers do not rerun on a
-    # container restart, so a handle that breaks under a live pod needs a pod delete.
-    # Escape hatch: flink.haHandleGuard.mode=report (log only) or off (not rendered).
+    # Cost: start-up waits up to startupWaitSeconds while storage is down and up to graceSeconds
+    # when a handle looks broken; init containers do not rerun on a container restart, so a handle
+    # that breaks under a live pod needs a pod delete; in repair mode the affected job restarts
+    # without state (see the runbook's data guarantees).
+    # Escape hatch: flink.haHandleGuard.mode=off (not rendered).
     podTemplate:
       metadata:
         annotations:
@@ -97,7 +108,9 @@ spec:
               - name: GUARD_MODE
                 value: {{ $guardMode | quote }}
               - name: GUARD_GRACE_SECONDS
-                value: {{ .Values.flink.haHandleGuard.graceSeconds | quote }}
+                value: {{ $guardGrace | quote }}
+              - name: GUARD_STARTUP_WAIT_SECONDS
+                value: {{ $guardWait | quote }}
               - name: CLUSTER_ID
                 value: flink-cluster
               # Flink appends the cluster id to high-availability.storageDir.
