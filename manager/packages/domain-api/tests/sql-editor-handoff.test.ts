@@ -1,7 +1,7 @@
 // D-MSQL-1: query context hands the read-only starter SQL to the browser SQL editor (Superset SQL Lab).
 import { expect, test } from "vitest";
 import { createApp } from "../src/app.js";
-import { buildSqlEditorUrl, ConfigError, loadSqlEditorConfig } from "../src/config.js";
+import { buildSqlEditorUrl, buildSqlHistoryUrl, ConfigError, loadSqlEditorConfig } from "../src/config.js";
 import { createAppFromEnv } from "../src/wiring.js";
 import { queryContextSchema } from "../src/schema/queryContext.js";
 
@@ -12,6 +12,7 @@ test("without BELUGA_SQL_EDITOR_URL the context carries sqlEditorUrl null (behav
   expect(res.status).toBe(200);
   const body = queryContextSchema.parse(await res.json());
   expect(body.sqlEditorUrl).toBeNull();
+  expect(body.sqlHistoryUrl).toBeNull();
   expect(body.sampleSql).toBe('SELECT * FROM "beluga_lake"."analytics"."orders" LIMIT 20');
 });
 
@@ -30,6 +31,19 @@ test("with a SQL editor the link carries exactly sampleSql, catalog, schema, dbi
   expect(url.searchParams.get("dbid")).toBe("1");
   expect(url.searchParams.get("new")).toBe("true");
   expect(url.searchParams.has("autorun")).toBe(false);
+  // D-MQH-4: the user's own SQL Lab history sits next to the editor and carries no statement.
+  expect(body.sqlHistoryUrl).toBe("https://superset.local.beluga.internal/sqllab/history/");
+});
+
+test("buildSqlHistoryUrl resolves history/ under the editor base with or without a trailing slash", () => {
+  expect(buildSqlHistoryUrl({ baseUrl: BASE })).toBe("https://superset.local.beluga.internal/sqllab/history/");
+  expect(buildSqlHistoryUrl({ baseUrl: "https://superset.local.beluga.internal/sqllab" })).toBe(
+    "https://superset.local.beluga.internal/sqllab/history/",
+  );
+  expect(buildSqlHistoryUrl({ baseUrl: "https://superset.example:8443/sqllab/?dbid=3", dbId: 1 })).toBe(
+    "https://superset.example:8443/sqllab/history/",
+  );
+  expect(buildSqlHistoryUrl({ baseUrl: "http://editor.local/" })).toBe("http://editor.local/history/");
 });
 
 test("buildSqlEditorUrl encodes identifiers and SQL safely and omits dbid when unset", () => {

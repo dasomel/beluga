@@ -61,6 +61,21 @@ This was confirmed live from `platform-system`. Revisit it when `analytics` gets
 Cost: two-step rollout. Escape hatch: set false, and the panel returns to 503. The grant-less
 Keycloak client stays in an existing realm until an authorized retirement deletes it.
 
+### D-MQH-4: Point users to their own SQL Lab history (2026-11-29)
+
+Live check on 2026-11-29: `GET /api/v1/query-history` returned 200 with 0 rows, and Trino `/v1/query` returned 0
+rows for Manager's identity, `beluga-admin` and `beluga-analyst` alike. Queries run from SQL Lab are owned by the shared
+`trino-svc` connection identity, and Trino keeps finished queries only briefly in memory (about 15 minutes / 100
+queries by default). So the panel, which follows D-MQH-1, is empty by design and would never show a user their own
+queries. The owner chose the recommended fix ("권장안으로 진행해"): the panel keeps its Trino snapshot, explains
+why it is normally empty, and links each user to their own persistent query history in Superset SQL Lab
+(`/sqllab/history/`). The query context response gains `sqlHistoryUrl`, derived from `BELUGA_SQL_EDITOR_URL`
+(`null` when unset). This keeps "own queries only" in Manager: Manager still never shows another user's SQL, and the SQL Lab
+history is scoped by Superset's own permissions (a regular user sees their own queries; users with the `all_query_access` permission, which the Admin role has by default, can see all). The shared-credential warning stays because the panel would show
+others' queries if this credential were ever granted `ViewQueryOwnedBy`.
+Cost: the link appears only after a table's query context loads. Escape hatch: unset `BELUGA_SQL_EDITOR_URL`, and the
+panel shows only the explanation.
+
 ## Verification
 
 - Static: `python3 tests/test_manager_query_history_render.py` (default/full/Kakao, both toggles),

@@ -216,6 +216,12 @@ browser SQL editor (Superset SQL Lab) carrying the same read-only `sampleSql` th
 `schema`, `new=true` and, when configured, `dbid`. It never sets `autorun`; the user reviews and runs the
 statement in the editor, under the editor's own authorization. `sqlEditorUrl` is `null` when unconfigured.
 `trinoUiUrl` stays: the Trino web UI shows cluster/query status only and cannot run SQL.
+The same response carries `sqlHistoryUrl` (D-MQH-4): the editor's per-user query history, `history/` resolved under
+the `BELUGA_SQL_EDITOR_URL` path (a missing trailing slash is added first, the base query string is dropped), e.g.
+`https://superset.local.beluga.internal/sqllab/history/`; `null` when unconfigured. The Query Workspace history panel
+links to it because `GET /api/v1/query-history` reads Trino as Manager's own service identity, and Trino returns only
+the caller's own queries (ADR-0012 D-MQH-1), so that snapshot is normally empty. The link is per query context, so the
+panel shows it only once a table's context has loaded.
 The "Open in SQL Lab" action is shown to every Manager user; only users whose Superset roles include
 SQL Lab and access to the database (engineers, analysts, admins; D-SSQL-1/2) can run the statement there.
 
