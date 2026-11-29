@@ -200,6 +200,57 @@ spec:
                   return body["id"]
 
 
+              # D-SSQL-2 (2026-11-29): the built-in sql_lab role grants the SQL Lab UI but no
+              # database access, and Gamma has none either, so analysts could open SQL Lab but not
+              # see "Beluga Trino". This dedicated role holds exactly one permission, database_access
+              # on this database, looked up by Superset's perm string "[<name>].(id:<id>)" (never a
+              # hardcoded id), and is set (not appended) on every run, so reruns and a recreated
+              # database converge. FAB_ADD_SECURITY_API is Superset 6.1's default (True); the API is
+              # Admin-only. Data reach stays bounded by trino-svc's analyst Trino/OPA policy
+              # (impersonate_user is off). Cost: one extra role. Escape hatch: drop it from
+              # AUTH_ROLES_MAPPING in 08-superset.yaml (the role then grants nothing to anyone).
+              SQL_ROLE = "beluga_trino_sql"
+
+
+              def ensure_sql_role(database_id):
+                  role_id = next((r["id"] for r in list_all("/api/v1/security/roles/") if r.get("name") == SQL_ROLE), None)
+                  if role_id is None:
+                      status, body = api("POST", "/api/v1/security/roles/", {"name": SQL_ROLE})
+                      if status not in (200, 201):
+                          fail(f"POST /api/v1/security/roles/ failed: {status} {body}")
+                      role_id = body["id"]
+                      print(f"Created role '{SQL_ROLE}' (id={role_id})")
+                  target = f"[{DATABASE_NAME}].(id:{database_id})"
+                  pvm_id = None
+                  for attempt in range(12):
+                      page = 0
+                      while pvm_id is None:
+                          status, body = api("GET", f"/api/v1/security/permissions-resources/?q=(page:{page},page_size:100)")
+                          if status >= 400:
+                              fail(f"GET permissions-resources failed: {status} {body}")
+                          rows = body.get("result", [])
+                          for row in rows:
+                              if row["permission"]["name"] == "database_access" and row["view_menu"]["name"] == target:
+                                  pvm_id = row["id"]
+                          if len(rows) < 100:
+                              break
+                          page += 1
+                      if pvm_id is not None:
+                          break
+                      print(f"Waiting for database_access on {target}...")
+                      time.sleep(5)
+                  if pvm_id is None:
+                      fail(f"database_access permission for {target} not found")
+                  status, body = api("POST", f"/api/v1/security/roles/{role_id}/permissions", {"permission_view_menu_ids": [pvm_id]})
+                  if status not in (200, 201):
+                      fail(f"POST /api/v1/security/roles/{role_id}/permissions failed: {status} {body}")
+                  status, body = api("GET", f"/api/v1/security/roles/{role_id}/permissions/")
+                  granted = [(p["permission_name"], p["view_menu_name"]) for p in body.get("result", [])]
+                  if status != 200 or granted != [("database_access", target)]:
+                      fail(f"Role '{SQL_ROLE}' permissions did not converge: {status} {granted}")
+                  print(f"Role '{SQL_ROLE}' holds exactly database_access on {target}")
+
+
               def ensure_dataset(database_id, table_name):
                   for item in list_all("/api/v1/dataset/"):
                       if (
@@ -282,6 +333,7 @@ spec:
                   load_csrf()
 
                   database_id = ensure_database()
+                  ensure_sql_role(database_id)
                   events_dataset_id = ensure_dataset(database_id, "events_enriched")
                   orders_dataset_id = ensure_dataset(database_id, "orders")
 

@@ -216,6 +216,8 @@ browser SQL editor (Superset SQL Lab) carrying the same read-only `sampleSql` th
 `schema`, `new=true` and, when configured, `dbid`. It never sets `autorun`; the user reviews and runs the
 statement in the editor, under the editor's own authorization. `sqlEditorUrl` is `null` when unconfigured.
 `trinoUiUrl` stays: the Trino web UI shows cluster/query status only and cannot run SQL.
+The "Open in SQL Lab" action is shown to every Manager user; only users whose Superset roles include
+SQL Lab and access to the database (engineers, analysts, admins; D-SSQL-1/2) can run the statement there.
 
 | Variable | Meaning |
 |---|---|

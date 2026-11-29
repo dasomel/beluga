@@ -214,7 +214,9 @@ Manager는 SQL을 실행하지 않습니다. `GET /api/v1/data-assets/{id}/query
 브라우저 SQL 편집기(Superset SQL Lab)로 가는 링크이며 UI가 보여주는 읽기 전용 `sampleSql`과 `catalog`,
 `schema`, `new=true`, 설정 시 `dbid`를 싣습니다. `autorun`은 절대 넣지 않으며 사용자가 편집기에서 SQL을 확인하고
 그 편집기의 권한으로 실행합니다. 설정이 없으면 `sqlEditorUrl`은 `null`입니다. `trinoUiUrl`은 유지되지만 Trino 웹
-UI는 클러스터·쿼리 상태만 보여주며 SQL을 실행할 수 없습니다.
+UI는 클러스터·쿼리 상태만 보여주며 SQL을 실행할 수 없습니다. "SQL Lab에서 열기"는 모든 Manager 사용자에게
+보이지만, Superset 역할에 SQL Lab과 해당 데이터베이스 접근이 있는 사용자(엔지니어·분석가·관리자, D-SSQL-1/2)만
+그곳에서 SQL을 실행할 수 있습니다.
 
 | 변수 | 의미 |
 |---|---|
