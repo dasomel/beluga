@@ -151,8 +151,8 @@ Beluga 플랫폼은 Keycloak OIDC 기반 단일 인증(SSO)을 제공한다. `be
 |---------------|-------|--------------|----------------------|
 | `beluga-admin` | `beluga-admin@beluga.local` | `admins` | **Superset Admin** / 플랫폼 전역 관리자 권한 |
 | `admin` | `admin@beluga.local` | `admins` | Keycloak SSO 로그인 별칭: `beluga-admin`과 같은 비밀번호·`admins` 그룹이라, 그룹으로 권한을 주는 SSO 웹 UI(Manager, Superset, Grafana, Trino UI, ArgoCD)에서는 같은 권한이다(narwhal과 같은 로그인 이름, D-ADMIN-1). Airflow는 그룹 매핑 없이 모든 SSO 사용자를 `Viewer`로 등록한다. PostgreSQL LDAP 로그인(pg_hba)과 DB 역할은 `beluga-admin`에만 있어 `admin`으로는 DB에 접속할 수 없다. Kafka는 모드에 따라 다르다: 기본값은 인증 없는 `plain` 리스너뿐이고, `oauthListener`를 켜면 `admin` 토큰은 `User:admin`으로 인증되지만 simple ACL KafkaUser는 `beluga-admin`에만 있어 거부되며, `oauthListener`와 `opaAuthorizer`(사용자 지정 Kafka 이미지 필요)를 함께 켜면 OPA 정책(`kafka.rego`)이 `User:admin`을 관리자로 본다(정책 파일 기준이며 OPA URL 연결을 포함한 종단 동작은 미검증). OpenMetadata(48·64GB 프로파일에서 활성, 차트 기본값은 비활성)는 그룹이 아니라 이름 목록(`AUTHORIZER_ADMIN_PRINCIPALS`)으로 관리자를 정하며, `admin`이 그 목록에 포함되어 첫 로그인 때 승격된다(D-ADMIN-3). Superset 로컬 관리자는 `superset-admin`으로 분리(D-ADMIN-2) |
-| `beluga-engineer` | `beluga-engineer@beluga.local` | `engineers` | **Superset Alpha** (데이터셋/파이프라인 생성 및 편집 권한) |
-| `beluga-analyst` | `beluga-analyst@beluga.local` | `analysts` | **Superset Gamma** (대시보드/차트 조회 및 쿼리 전용) |
+| `beluga-engineer` | `beluga-engineer@beluga.local` | `engineers` | **Superset Alpha + sql_lab** (데이터셋/파이프라인 생성 및 편집 권한, 공용 Trino 연결을 통한 SQL Lab(데이터베이스 접근은 Alpha), D-SSQL-1) |
+| `beluga-analyst` | `beluga-analyst@beluga.local` | `analysts` | **Superset Gamma + sql_lab + beluga_trino_sql** (대시보드/차트 조회 및 공용 Trino 연결을 통한 "Beluga Trino" 데이터베이스 SQL Lab 쿼리. 그 연결의 Trino 정책은 분석가 정책, D-SSQL-1/2) |
 
 > **비밀번호 조회**:
 > `bash scripts/credentials.sh` 실행 시 각 사용자의 동적 생성 비밀번호를 확인할 수 있다.

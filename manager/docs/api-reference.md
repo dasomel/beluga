@@ -209,6 +209,21 @@ Independent of the Flink adapter above: each adapter is enabled only by its own 
 **Evidence status.** Spec-derived contract tests only (`packages/domain-api/tests/upstream-*.test.ts`); not live-recorded payloads. Authenticated flows are **not verified live**.
 
 
+## SQL Editor Hand-off (D-MSQL-1, opt-in)
+
+Manager never executes SQL. `GET /api/v1/data-assets/{id}/query-context` returns `sqlEditorUrl`: a link into the
+browser SQL editor (Superset SQL Lab) carrying the same read-only `sampleSql` the UI shows, plus `catalog`,
+`schema`, `new=true` and, when configured, `dbid`. It never sets `autorun`; the user reviews and runs the
+statement in the editor, under the editor's own authorization. `sqlEditorUrl` is `null` when unconfigured.
+`trinoUiUrl` stays: the Trino web UI shows cluster/query status only and cannot run SQL.
+The "Open in SQL Lab" action is shown to every Manager user; only users whose Superset roles include
+SQL Lab and access to the database (engineers, analysts, admins; D-SSQL-1/2) can run the statement there.
+
+| Variable | Meaning |
+|---|---|
+| `BELUGA_SQL_EDITOR_URL` | Absolute http(s) base of the editor, e.g. `https://superset.local.beluga.internal/sqllab/`. No credentials or fragment; invalid values fail startup with a `ConfigError`. Unset = `sqlEditorUrl: null`. |
+| `BELUGA_SQL_EDITOR_DB_ID` | Optional positive integer passed as `dbid` to preselect the database. Superset 6.1 SQL Lab's `sql` deep link does not fall back to a default database, so without it the editor opens with no database selected. Requires `BELUGA_SQL_EDITOR_URL`. |
+
 ## Common Conventions
 
 ### Pagination

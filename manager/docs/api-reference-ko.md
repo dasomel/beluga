@@ -208,6 +208,21 @@ Domain API는 엔드포인트를 `/api/v1` 아래 10개의 리소스 그룹으�
 **증거 상태.** spec에서 유도한 계약 테스트만 있습니다(`packages/domain-api/tests/upstream-*.test.ts`). live에서 기록한 payload가 아닙니다. 인증된 흐름은 **live에서 검증하지 않았습니다**.
 
 
+## SQL 편집기 연결 (D-MSQL-1, opt-in)
+
+Manager는 SQL을 실행하지 않습니다. `GET /api/v1/data-assets/{id}/query-context`는 `sqlEditorUrl`을 반환합니다.
+브라우저 SQL 편집기(Superset SQL Lab)로 가는 링크이며 UI가 보여주는 읽기 전용 `sampleSql`과 `catalog`,
+`schema`, `new=true`, 설정 시 `dbid`를 싣습니다. `autorun`은 절대 넣지 않으며 사용자가 편집기에서 SQL을 확인하고
+그 편집기의 권한으로 실행합니다. 설정이 없으면 `sqlEditorUrl`은 `null`입니다. `trinoUiUrl`은 유지되지만 Trino 웹
+UI는 클러스터·쿼리 상태만 보여주며 SQL을 실행할 수 없습니다. "SQL Lab에서 열기"는 모든 Manager 사용자에게
+보이지만, Superset 역할에 SQL Lab과 해당 데이터베이스 접근이 있는 사용자(엔지니어·분석가·관리자, D-SSQL-1/2)만
+그곳에서 SQL을 실행할 수 있습니다.
+
+| 변수 | 의미 |
+|---|---|
+| `BELUGA_SQL_EDITOR_URL` | 편집기의 절대 http(s) 기준 URL, 예: `https://superset.local.beluga.internal/sqllab/`. 자격증명·fragment 불가, 잘못된 값은 `ConfigError`로 기동 실패. 미설정 시 `sqlEditorUrl: null`. |
+| `BELUGA_SQL_EDITOR_DB_ID` | 데이터베이스를 미리 선택하도록 `dbid`로 넘기는 선택적 양의 정수. Superset 6.1 SQL Lab의 `sql` 딥링크는 기본 데이터베이스로 대체하지 않으므로 없으면 데이터베이스가 선택되지 않은 채 열립니다. `BELUGA_SQL_EDITOR_URL`이 필요합니다. |
+
 ## 공통 규약
 
 ### 페이지네이션

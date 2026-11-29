@@ -223,10 +223,13 @@ export interface Translations {
     trinoTarget: string;
     starterSql: string;
     readOnlyNote: string;
+    readOnlyNoteSqlEditor: string;
     rowLimit: string;
     copySql: string;
     copyFailed: string;
-    openInTrino: string;
+    openInSqlEditor: string;
+    openTrinoStatus: string;
+    trinoStatusHint: string;
     emptyState: string;
     noTableSelected: string;
     historyTitle: string;
@@ -728,11 +731,14 @@ export const translations: Record<Locale, Translations> = {
       contextTitle: '쿼리 컨텍스트',
       trinoTarget: 'Trino 대상 (catalog.schema.table)',
       starterSql: '읽기 전용 시작 SQL',
-      readOnlyNote: '읽기 전용 · Manager는 쿼리를 실행하지 않습니다. 복사해 Trino에서 실행하세요.',
+      readOnlyNote: '읽기 전용 · Manager는 쿼리를 실행하지 않습니다. 복사해 Trino 클라이언트에서 실행하세요(Trino 웹 UI는 상태 화면이라 SQL을 실행할 수 없습니다).',
+      readOnlyNoteSqlEditor: '읽기 전용 · Manager는 쿼리를 실행하지 않습니다. SQL Lab에서 열기는 이 SQL을 채운 새 SQL Lab 탭을 열며 자동 실행하지 않습니다. 실행과 권한 판단은 SQL Lab과 Trino가 담당합니다.',
       rowLimit: '행 제한',
       copySql: 'SQL 복사',
       copyFailed: '복사 실패 - 직접 선택해 복사하세요',
-      openInTrino: 'Trino에서 열기',
+      openInSqlEditor: 'SQL Lab에서 열기',
+      openTrinoStatus: 'Trino 상태 UI',
+      trinoStatusHint: 'Trino 웹 UI는 클러스터·쿼리 상태만 보여주며 SQL을 실행할 수 없습니다',
       emptyState: '쿼리할 수 있는 테이블 자산이 없습니다.',
       noTableSelected: '테이블 자산을 선택하세요.',
       historyTitle: '쿼리 이력',
@@ -1227,11 +1233,14 @@ export const translations: Record<Locale, Translations> = {
       contextTitle: 'Query context',
       trinoTarget: 'Trino target (catalog.schema.table)',
       starterSql: 'Read-only starter SQL',
-      readOnlyNote: 'Read-only. Manager does not execute queries; copy this and run it in Trino.',
+      readOnlyNote: 'Read-only. Manager does not execute queries; copy this and run it in a Trino client (the Trino web UI shows status only and cannot run SQL).',
+      readOnlyNoteSqlEditor: 'Read-only. Manager does not execute queries. Open in SQL Lab opens a new SQL Lab tab prefilled with this SQL without running it; execution and authorization stay with SQL Lab and Trino.',
       rowLimit: 'Row limit',
       copySql: 'Copy SQL',
       copyFailed: 'Copy failed - select the text manually',
-      openInTrino: 'Open in Trino',
+      openInSqlEditor: 'Open in SQL Lab',
+      openTrinoStatus: 'Trino status UI',
+      trinoStatusHint: 'The Trino web UI shows cluster and query status only; it cannot run SQL',
       emptyState: 'No queryable table assets.',
       noTableSelected: 'Select a table asset.',
       historyTitle: 'Query History',

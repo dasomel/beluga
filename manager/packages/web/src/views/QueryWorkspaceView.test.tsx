@@ -74,6 +74,7 @@ const ordersContext: QueryContext = {
   table: 'orders',
   trinoServiceId: 'svc-trino',
   trinoUiUrl: 'https://trino.local.beluga.internal',
+  sqlEditorUrl: null,
   sampleSql: 'SELECT * FROM "beluga_lake"."analytics"."orders" LIMIT 20',
   readOnly: true,
   rowLimit: 20,
@@ -97,13 +98,16 @@ describe('QueryWorkspaceView', () => {
     mocks.historyTotal = 0;
   });
 
-  it('success: shows the Trino target, starter SQL, copy button and Open in Trino link', () => {
+  it('success: shows the Trino target, starter SQL, copy button and the Trino status UI link', () => {
     const html = renderToStaticMarkup(<QueryWorkspaceView theme="light" t={tEn} />);
     expect(html).toContain('beluga_lake.analytics.orders');
     expect(html).toContain('SELECT * FROM &quot;beluga_lake&quot;.&quot;analytics&quot;.&quot;orders&quot; LIMIT 20');
     expect(html).toContain(tEn.query.copySql);
-    expect(html).toContain(tEn.query.openInTrino);
+    expect(html).toContain(tEn.query.openTrinoStatus);
     expect(html).toContain('href="https://trino.local.beluga.internal/"');
+    // No SQL editor configured: no SQL Lab action, and the note points at a Trino client.
+    expect(html).not.toContain(tEn.query.openInSqlEditor);
+    expect(html).toContain(tEn.query.readOnlyNote);
     expect(html).toContain(tEn.query.readOnlyBadge);
     // Defaults to the first *table* asset (topics are not queryable).
     expect(mocks.requestedId).toBe('asset-table-orders');
@@ -136,11 +140,33 @@ describe('QueryWorkspaceView', () => {
     expect(mocks.requestedId).toBe('asset-table-b');
   });
 
-  it('omits the Open in Trino link when the URL is not a safe http(s) URL', () => {
+  it('omits the Trino status link when the URL is not a safe http(s) URL', () => {
     mocks.context = { ...ordersContext, trinoUiUrl: 'javascript:alert(1)' };
     const html = renderToStaticMarkup(<QueryWorkspaceView theme="light" t={tEn} />);
-    expect(html).not.toContain(tEn.query.openInTrino);
+    expect(html).not.toContain(tEn.query.openTrinoStatus);
     expect(html).not.toContain('javascript:');
+  });
+
+  it('D-MSQL-1: with sqlEditorUrl, the primary action opens SQL Lab in a new tab and the note says it does not auto-run', () => {
+    const sqlEditorUrl =
+      'https://superset.local.beluga.internal/sqllab/?dbid=1&catalog=beluga_lake&schema=analytics&sql=SELECT+*+FROM+%22beluga_lake%22.%22analytics%22.%22orders%22+LIMIT+20&new=true';
+    mocks.context = { ...ordersContext, sqlEditorUrl };
+    const html = renderToStaticMarkup(<QueryWorkspaceView theme="light" t={tEn} />);
+    expect(html).toContain(tEn.query.openInSqlEditor);
+    expect(html).toContain(`href="${sqlEditorUrl.replaceAll('&', '&amp;')}" target="_blank" rel="noreferrer"`);
+    expect(html).not.toContain('autorun');
+    expect(html).toContain(tEn.query.readOnlyNoteSqlEditor);
+    // The Trino UI stays available as a secondary status link.
+    expect(html).toContain(tEn.query.openTrinoStatus);
+    expect(html.indexOf(tEn.query.openTrinoStatus)).toBeLessThan(html.indexOf(tEn.query.openInSqlEditor));
+  });
+
+  it('omits the SQL Lab action when sqlEditorUrl is not a safe http(s) URL', () => {
+    mocks.context = { ...ordersContext, sqlEditorUrl: 'javascript:alert(1)' };
+    const html = renderToStaticMarkup(<QueryWorkspaceView theme="light" t={tEn} />);
+    expect(html).not.toContain(tEn.query.openInSqlEditor);
+    expect(html).not.toContain('javascript:');
+    expect(html).toContain(tEn.query.readOnlyNote);
   });
 
   it('loading: shows the loading state while the asset list loads', () => {
@@ -181,7 +207,7 @@ describe('QueryWorkspaceView', () => {
   it('renders Korean translations', () => {
     const html = renderToStaticMarkup(<QueryWorkspaceView theme="light" t={tKo} locale="ko-KR" />);
     expect(html).toContain(tKo.query.title);
-    expect(html).toContain(tKo.query.openInTrino);
+    expect(html).toContain(tKo.query.openTrinoStatus);
     expect(html).toContain(tKo.query.copySql);
     expect(html).toContain(tKo.query.readOnlyBadge);
     expect(html).toContain(tKo.query.historyTitle);

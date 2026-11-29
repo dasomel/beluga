@@ -14,7 +14,9 @@ import { getSafeExternalUrl } from './safeExternalUrl';
 // Manager is not a query engine (#17): this view only shows the Trino addressing context and a
 // read-only starter statement from GET /api/v1/data-assets/{id}/query-context, plus an upstream
 // query history snapshot from GET /api/v1/query-history. Execution and authorization stay in Trino,
-// so there is intentionally no Run button or interactive execution grid.
+// so there is intentionally no Run button or interactive execution grid. D-MSQL-1: the primary action
+// hands the statement to the browser SQL editor (Superset SQL Lab, sqlEditorUrl, never auto-run); the
+// Trino web UI link is secondary because that UI only shows status and cannot run SQL.
 
 interface QueryWorkspaceViewProps {
   t: Translations;
@@ -40,6 +42,7 @@ export const QueryWorkspaceView: React.FC<QueryWorkspaceViewProps> = ({
   const contextQuery = useQueryContext(activeAssetId);
   const context = contextQuery.data;
   const trinoUrl = getSafeExternalUrl(context?.trinoUiUrl);
+  const sqlEditorUrl = getSafeExternalUrl(context?.sqlEditorUrl);
 
   const [historyPage, setHistoryPage] = useState(1);
   const historyQuery = useQueryHistory(historyPage, 20);
@@ -126,9 +129,21 @@ export const QueryWorkspaceView: React.FC<QueryWorkspaceViewProps> = ({
                 href={trinoUrl}
                 target="_blank"
                 rel="noreferrer"
+                title={t.query.trinoStatusHint}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold px-3 py-1.5 transition-colors"
+              >
+                {t.query.openTrinoStatus}
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              </a>
+            )}
+            {sqlEditorUrl && (
+              <a
+                href={sqlEditorUrl}
+                target="_blank"
+                rel="noreferrer"
                 className="inline-flex items-center gap-1.5 rounded-md bg-cyan-600 hover:bg-cyan-500 dark:bg-cyan-500 dark:hover:bg-cyan-400 text-white dark:text-slate-950 font-bold px-3.5 py-1.5 transition-colors shadow-xs"
               >
-                {t.query.openInTrino}
+                {t.query.openInSqlEditor}
                 <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
               </a>
             )}
@@ -165,7 +180,7 @@ export const QueryWorkspaceView: React.FC<QueryWorkspaceViewProps> = ({
             copyFailedLabel={t.query.copyFailed}
           />
           <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 font-medium">
-            {t.query.readOnlyNote}
+            {sqlEditorUrl ? t.query.readOnlyNoteSqlEditor : t.query.readOnlyNote}
           </p>
         </div>
       </div>

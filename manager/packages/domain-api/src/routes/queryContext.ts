@@ -8,6 +8,7 @@ import { toDataAssetSource, withRouteDeadline, type DataAssetSource } from "../a
 import { describeUpstreamFailure, isUpstreamError } from "../adapters/upstream/errors.js";
 import type { ServiceAdapterRegistry } from "../adapters/registry.js";
 import { createStubRegistry } from "../adapters/stubAdapter.js";
+import { buildSqlEditorUrl, type SqlEditorConfig } from "../config.js";
 
 // Stub 단계의 Trino catalog 이름 — web의 카탈로그 뷰(beluga_lake)와 일치시킨다. 실제
 // Lakekeeper/Trino 어댑터(#41/#42)가 들어오면 upstream 값으로 대체된다.
@@ -25,8 +26,8 @@ const route = createRoute({
   summary: "Get the Trino query entry context (catalog.schema.table + read-only starter SQL) for a table asset",
   description:
     "Hands a Catalog selection over to Trino. Manager does not execute SQL: the response only carries " +
-    "the addressing context and a read-only, row-limited starter statement; execution and authorization " +
-    "stay with Trino.",
+    "the addressing context, a read-only, row-limited starter statement and (when configured) a link that opens " +
+    "it in the browser SQL editor without running it; execution and authorization stay with the editor and Trino.",
   request: { params: z.object({ id: z.string().min(1).openapi({ example: "asset-table-orders" }) }) },
   responses: {
     200: {
@@ -56,6 +57,7 @@ export function registerQueryContextRoutes(
   app: OpenAPIHono,
   source: readonly DataAssetDetail[] | DataAssetSource = dataAssetDetails,
   registry: ServiceAdapterRegistry = createStubRegistry(),
+  sqlEditor?: SqlEditorConfig,
 ) {
   const assets = toDataAssetSource(source);
   app.openapi(route, async (c) => {
@@ -97,6 +99,8 @@ export function registerQueryContextRoutes(
 
     const [schema, table] = parts as [string, string];
     const catalog = asset.catalog ?? TRINO_CATALOG;
+    // Single source of truth for the starter SQL: the same string is shown and handed to the SQL editor.
+    const sampleSql = `SELECT * FROM ${[catalog, schema, table].map(quote).join(".")} LIMIT ${SAMPLE_ROW_LIMIT}`;
     return c.json(
       queryContextSchema.parse({
         assetId: asset.id,
@@ -105,7 +109,8 @@ export function registerQueryContextRoutes(
         table,
         trinoServiceId: trino.id,
         trinoUiUrl: trino.endpoint,
-        sampleSql: `SELECT * FROM ${[catalog, schema, table].map(quote).join(".")} LIMIT ${SAMPLE_ROW_LIMIT}`,
+        sqlEditorUrl: sqlEditor ? buildSqlEditorUrl(sqlEditor, { catalog, schema, sql: sampleSql }) : null,
+        sampleSql,
         readOnly: true,
         rowLimit: SAMPLE_ROW_LIMIT,
       }),

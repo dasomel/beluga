@@ -9,7 +9,16 @@ export const queryContextSchema = z
     schema: z.string().min(1).openapi({ example: "analytics", description: "Trino schema" }),
     table: z.string().min(1).openapi({ example: "orders", description: "Trino table" }),
     trinoServiceId: z.string().min(1).openapi({ example: "svc-trino" }),
-    trinoUiUrl: z.string().url().openapi({ example: "https://trino.local.beluga.internal" }),
+    trinoUiUrl: z.string().url().openapi({
+      example: "https://trino.local.beluga.internal",
+      description: "Trino web UI (cluster and query status only; it cannot run SQL).",
+    }),
+    // D-MSQL-1: link into the browser SQL editor (Superset SQL Lab) prefilled with `sampleSql`; null when no
+    // editor is configured (BELUGA_SQL_EDITOR_URL unset). The editor runs the query under its own authorization.
+    sqlEditorUrl: z.string().url().nullable().openapi({
+      example: "https://superset.local.beluga.internal/sqllab/?dbid=1&catalog=iceberg&schema=lake&sql=SELECT+...&new=true",
+      description: "SQL editor deep link carrying sampleSql (never auto-runs), or null when not configured.",
+    }),
     sampleSql: z.string().min(1).openapi({
       example: 'SELECT * FROM "beluga_lake"."analytics"."orders" LIMIT 20',
       description: "Read-only starter statement (single SELECT with LIMIT). Execution is delegated to Trino.",

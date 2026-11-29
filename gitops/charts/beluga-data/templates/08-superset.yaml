@@ -27,10 +27,21 @@ stringData:
 
     # D-J: 키는 복수형(admins/engineers/analysts) — 계정 원천인 LDAP 그룹명을 Keycloak이
     # group-ldap-mapper로 그대로 노출한 값이다.
+    # D-SSQL-1 (2026-11-29): engineers/analysts also get the built-in `sql_lab` role so the Manager Query
+    # Workspace hand-off (D-MSQL-1) lands in SQL Lab; Alpha and Gamma alone have no SQL Lab menus. sql_lab
+    # also allows saved queries and CSV export of results (bulk download of data the user can already
+    # query) but grants no database access. Engineers reach "Beluga Trino" through Alpha
+    # (all_database_access); analysts through `beluga_trino_sql` (D-SSQL-2, 15-superset-import.yaml: exactly
+    # database_access on that database). Every SQL Lab query runs on the shared "Beluga Trino" connection
+    # (trino-svc, an LDAP `analysts` member, impersonate_user off), so the Trino/OPA policy is the analyst
+    # one: this adds a query UI, not data access, and engineers gain no Trino grants through it.
+    # AUTH_ROLES_SYNC_AT_LOGIN=True re-applies the mapping at each login (next sign-in for existing users).
+    # Cost: shared-account audit (per-user identity stays in Superset's query log only). Escape hatch: drop
+    # "sql_lab"/"beluga_trino_sql" from the lists.
     AUTH_ROLES_MAPPING = {
         "admins": ["Admin"],
-        "engineers": ["Alpha"],
-        "analysts": ["Gamma"]
+        "engineers": ["Alpha", "sql_lab"],
+        "analysts": ["Gamma", "sql_lab", "beluga_trino_sql"]
     }
 
     OAUTH_PROVIDERS = [
