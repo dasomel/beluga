@@ -351,13 +351,24 @@ def run(env, kube=None, s3=None, sleep=time.sleep, clock=time.monotonic):
             continue
         try:
             kube.remove_key(entry["configmap"], entry["key"], entry["value"])
-        except (OSError, http.client.HTTPException, ValueError) as error:
-            code = getattr(error, "code", type(error).__name__)
-            log(f"{label}: removal rejected ({code}); the handle changed or the API refused; left alone")
+        except urllib.error.HTTPError as error:
+            if error.code >= 500:
+                # A 5xx (for example a 504 or an etcd timeout) can follow an applied write.
+                log(f"{label}: removal outcome unknown (HTTP {error.code}); backup entry {backup_key} kept "
+                    f"in ConfigMap {backup_name}. Check whether the key is still present.")
+                continue
+            # A definite answer from the API server (4xx): the patch was not applied.
+            log(f"{label}: removal rejected ({error.code}); the handle changed or the API refused; left alone")
             try:
                 kube.drop_backup(backup_name, backup_key)
             except (OSError, http.client.HTTPException, ValueError):
                 log(f"{label}: backup entry {backup_key} could not be dropped; it does not mark a removal")
+            continue
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            # Timeout or dropped connection: the API server may have applied the patch. Keep the
+            # backup, because it may be the only copy of a handle that is now gone.
+            log(f"{label}: removal outcome unknown ({type(error).__name__}); backup entry {backup_key} kept "
+                f"in ConfigMap {backup_name}. Check whether the key is still present.")
             continue
         removed.append(label)
         log(f"{label}: confirmed broken ({detail}); removed. Original value saved in ConfigMap "
