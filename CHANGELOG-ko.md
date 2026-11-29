@@ -49,6 +49,7 @@
 
 ### Fixed
 
+- Flink JobManager가 깨진 HA 체크포인트 핸들 때문에 끝없이 재시작하지 않는다(#412, D-FHA-1). JobManager init 컨테이너(`ha-handle-guard`)가 Flink 시작 전에 보존된 모든 `checkpointID-*` 핸들의 객체를 읽어 보고, 객체가 5분 유예 시간 내내 읽히지 않으면서(404, 빈 본문 또는 잘린 본문) `jobGraph-*` 대조 객체는 정상으로 읽힐 때만, 값을 ConfigMap `flink-cluster-ha-guard-backup`에 저장한 뒤 그 핸들을 제거한다. 해당 잡은 수동 런북과 같이 그 체크포인트의 상태 없이 재시작한다. `flink.haHandleGuard.mode`로 `repair`(기본), `report`, `off`를 고른다. 라이브 클러스터에서는 아직 검증하지 않았다.
 - Manager 아키텍처 화면: 같은 서비스를 쓰는 파이프라인 단계(예: `svc-iceberg` 뒤의 Iceberg 테이블 두 개)가 각각 별도 그래프 노드를 갖는다. 이전에는 노드 ID가 같아 그래프에서 하나로 겹치고 클릭하면 항상 첫 단계가 열렸다.
 - OIDC 콜백의 state가 탭에 없을 때(브라우저 뒤로 가기로 Keycloak에 돌아간 경우, 콜백 URL 새로고침·북마크, 다른 탭에서 로그인 완료, 로그인 화면을 15분 넘게 둔 경우) Manager 로그인이 "로그인에 실패했습니다: No matching state found in storage"에서 멈추지 않는다. 로그인을 한 번 자동으로 다시 시작하고(Keycloak SSO 쿠키가 있으면 입력 없음), 5분 안에 다시 나면 루프 대신 안내 문구와 로그인 버튼을 보여 준다(D-MLOGIN-5).
 - Superset Deployment가 설정 Secret이 바뀌면 재배포되도록 했다(`checksum/config`). `superset_config.py`는 subPath 마운트라, 2026-11-29 D-SSQL 역할 매핑 변경은 수동 재시작 뒤에야 반영됐다.

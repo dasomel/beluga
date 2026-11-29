@@ -82,6 +82,13 @@ flink:
   # 이슈 #114: 훅(flink-sql-submit Job)이 제출 전 jobs/overview로 동일 pipeline.name의
   # 활성 잡을 확인해 건너뛰므로, 매 ArgoCD sync 재실행에도 중복 미관리 잡이 쌓이지 않는다.
   sqlJobsEnabled: true
+  # D-FHA-1 (#412): JobManager init container that checks HA checkpoint handles before start.
+  # repair: remove a handle whose object stays unreadable for graceSeconds while a jobGraph
+  # control object reads fine (value backed up first; the job restarts without that state).
+  # report: log only. off: not rendered. See docs/runbooks/flink-ha-broken-checkpoint.md.
+  haHandleGuard:
+    mode: repair
+    graceSeconds: 300
 
 trino:
   image: "trinodb/trino:483"
