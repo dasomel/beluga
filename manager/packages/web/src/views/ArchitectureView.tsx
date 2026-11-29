@@ -19,16 +19,19 @@ interface ArchitectureViewProps {
   initialPerspective?: 'pipeline' | 'infrastructure' | 'composition';
 }
 
-function stageNodeId(pipelineId: string, serviceId: string): string {
-  return `${pipelineId}::${serviceId}`;
+// A pipeline can list the same service in several stages (e.g. two Iceberg tables behind one
+// `svc-iceberg`), so the stage position is part of the node id. Without it those stages shared
+// one id: the graph collapsed them and a click always selected the first.
+function stageNodeId(pipelineId: string, index: number, serviceId: string): string {
+  return `${pipelineId}::${index}::${serviceId}`;
 }
 
-function buildGraph(
+export function buildGraph(
   pipeline: Pipeline,
   _t: Translations,
 ): { nodes: TopologyGraphNode[]; edges: TopologyGraphEdge[] } {
   const nodes: TopologyGraphNode[] = pipeline.stages.map((stage, index) => ({
-    id: stageNodeId(pipeline.id, stage.serviceId),
+    id: stageNodeId(pipeline.id, index, stage.serviceId),
     title: stage.serviceType,
     subtitle: stage.serviceId,
     status: stage.status,
@@ -40,9 +43,9 @@ function buildGraph(
   const edges: TopologyGraphEdge[] = pipeline.stages.slice(0, -1).map((stage, index) => {
     const next = pipeline.stages[index + 1]!;
     return {
-      id: `${stageNodeId(pipeline.id, stage.serviceId)}->${stageNodeId(pipeline.id, next.serviceId)}`,
-      source: stageNodeId(pipeline.id, stage.serviceId),
-      target: stageNodeId(pipeline.id, next.serviceId),
+      id: `${stageNodeId(pipeline.id, index, stage.serviceId)}->${stageNodeId(pipeline.id, index + 1, next.serviceId)}`,
+      source: stageNodeId(pipeline.id, index, stage.serviceId),
+      target: stageNodeId(pipeline.id, index + 1, next.serviceId),
     };
   });
 
@@ -57,9 +60,12 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({ t, theme, on
   const pipelines = pipelinesQuery.data?.data ?? [];
   const serviceIds = new Set((servicesQuery.data?.data ?? []).map((service) => service.id));
   const [selectedPipelineId, setSelectedPipelineId] = useState<string | null>(null);
-  const [selectedStage, setSelectedStage] = useState<PipelineStage | null>(null);
+  const [selectedStageIndex, setSelectedStageIndex] = useState<number | null>(null);
 
   const selectedPipeline = pipelines.find((pipeline) => pipeline.id === selectedPipelineId) ?? pipelines[0];
+  // Selection is kept by position so it survives a refetch and tells same-service stages apart.
+  const selectedStage: PipelineStage | null =
+    selectedStageIndex === null ? null : selectedPipeline?.stages[selectedStageIndex] ?? null;
   const selectedNavigationTargets = selectedStage
     ? getStageNavigationTargets(selectedStage.serviceId, serviceIds, pipelines, selectedPipeline?.id)
     : [];
@@ -74,7 +80,7 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({ t, theme, on
 
   const selectPipeline = (id: string) => {
     setSelectedPipelineId(id);
-    setSelectedStage(null);
+    setSelectedStageIndex(null);
   };
 
   return (
@@ -201,15 +207,19 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({ t, theme, on
               theme={theme}
               nodes={nodes}
               edges={edges}
-              selectedNodeId={selectedStage ? stageNodeId(selectedPipeline.id, selectedStage.serviceId) : null}
+              selectedNodeId={
+                selectedStage && selectedStageIndex !== null
+                  ? stageNodeId(selectedPipeline.id, selectedStageIndex, selectedStage.serviceId)
+                  : null
+              }
               onSelectNode={(nodeId) => {
                 if (!nodeId) {
-                  setSelectedStage(null);
+                  setSelectedStageIndex(null);
                 } else {
-                  const stage = selectedPipeline.stages.find(
-                    (s) => stageNodeId(selectedPipeline.id, s.serviceId) === nodeId,
+                  const index = selectedPipeline.stages.findIndex(
+                    (s, i) => stageNodeId(selectedPipeline.id, i, s.serviceId) === nodeId,
                   );
-                  setSelectedStage(stage ?? null);
+                  setSelectedStageIndex(index === -1 ? null : index);
                 }
               }}
               height={420}
@@ -228,7 +238,7 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({ t, theme, on
                   </div>
                   <button
                     type="button"
-                    onClick={() => setSelectedStage(null)}
+                    onClick={() => setSelectedStageIndex(null)}
                     aria-label={t.architecture.closeLabel}
                     className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                   >

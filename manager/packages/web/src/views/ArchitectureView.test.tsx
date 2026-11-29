@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Pipeline, Resource } from '@beluga-manager/domain-api/schema';
 import { getTranslations } from '../i18n/getTranslations';
-import { ArchitectureView } from './ArchitectureView';
+import { ArchitectureView, buildGraph } from './ArchitectureView';
 import { getStageNavigationTargets } from './architectureNavigation';
 import { getInfraResourceTarget } from './infraTopology';
 
@@ -231,5 +231,27 @@ describe('ArchitectureView', () => {
     );
     expect(html).toContain(`class="react-flow ${theme}"`);
     expect(html).not.toContain(`class="react-flow ${theme === 'dark' ? 'light' : 'dark'}"`);
+  });
+});
+
+describe('buildGraph', () => {
+  it('gives stages that share a service distinct nodes and a connected chain', () => {
+    const pipeline: Pipeline = {
+      ...testPipelines[0]!,
+      id: 'pl-two-sinks',
+      stages: [
+        { serviceId: 'svc-flink', serviceType: 'flink', status: 'healthy', detail: null },
+        { serviceId: 'svc-iceberg', serviceType: 'iceberg', status: 'healthy', detail: 'lake.orders' },
+        { serviceId: 'svc-iceberg', serviceType: 'iceberg', status: 'degraded', detail: 'lake.customers' },
+      ],
+    };
+    const { nodes, edges } = buildGraph(pipeline, tEn);
+    expect(new Set(nodes.map((node) => node.id)).size).toBe(3);
+    expect(nodes.map((node) => node.detail)).toEqual([null, 'lake.orders', 'lake.customers']);
+    expect(new Set(edges.map((edge) => edge.id)).size).toBe(2);
+    expect(edges.map((edge) => [edge.source, edge.target])).toEqual([
+      [nodes[0]!.id, nodes[1]!.id],
+      [nodes[1]!.id, nodes[2]!.id],
+    ]);
   });
 });
