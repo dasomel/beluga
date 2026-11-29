@@ -71,7 +71,7 @@ queries. The owner chose the recommended fix ("권장안으로 진행해"): the 
 why it is normally empty, and links each user to their own persistent query history in Superset SQL Lab
 (`/sqllab/history/`). The query context response gains `sqlHistoryUrl`, derived from `BELUGA_SQL_EDITOR_URL`
 (`null` when unset). This keeps "own queries only" in Manager: Manager still never shows another user's SQL, and the SQL Lab
-history is scoped by Superset's own permissions (a regular user sees their own queries; Superset admins can see all). The shared-credential warning stays because the panel would show
+history is scoped by Superset's own permissions (a regular user sees their own queries; users with the `all_query_access` permission, which the Admin role has by default, can see all). The shared-credential warning stays because the panel would show
 others' queries if this credential were ever granted `ViewQueryOwnedBy`.
 Cost: the link appears only after a table's query context loads. Escape hatch: unset `BELUGA_SQL_EDITOR_URL`, and the
 panel shows only the explanation.
