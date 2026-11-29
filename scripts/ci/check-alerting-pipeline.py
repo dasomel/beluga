@@ -31,6 +31,7 @@ METRICS = {
     'vm_promscrape_scrapes_failed_total', 'flink_jobmanager_numRunningJobs',
     'flink_jobmanager_Status_JVM_CPU_Time', 'container_start_time_seconds',
     'flink_jobmanager_job_numberOfCompletedCheckpoints', 'flink_jobmanager_job_numberOfFailedCheckpoints',
+    'kubelet_evictions',
 }
 # D-ALERT-10: deliberately bounded lexer rejects unreviewed metric/function names.
 # Cost: new PromQL syntax needs a reviewed extension; escape: use a real offline evaluator.
@@ -40,7 +41,8 @@ FLINK_ALERTS = {'FlinkNoRunningJobs', 'FlinkJobManagerRestarting', 'FlinkCheckpo
                 'FlinkJobMissing'}
 ALERTS = {'NodeRootFilesystemMetricAbsent', 'NodeRootFilesystemLow', 'DataFilesystemLow', 'ReplicationSlotRetainedWALHigh',
           'ReplicationSlotInactive', 'PgWalDirectoryLarge', 'WalArchiveBacklog',
-          'ScrapeTargetDown', 'Watchdog', 'NodeMemoryLow', 'NodeMemoryMetricsMissing', 'ContainerRestartingFrequently'} | FLINK_ALERTS
+          'ScrapeTargetDown', 'Watchdog', 'NodeMemoryLow', 'NodeMemoryMetricsMissing', 'ContainerRestartingFrequently',
+          'KubeletPodEvictions'} | FLINK_ALERTS
 # Alerts shipped as a warning + critical pair; every other alert has exactly one rule.
 TWO_TIER_ALERTS = {'NodeRootFilesystemLow', 'DataFilesystemLow', 'ReplicationSlotRetainedWALHigh', 'NodeMemoryLow'}
 
@@ -92,7 +94,8 @@ def validate(docs, expected_config):
                 require(all(isinstance(annotations.get(k), str) and annotations[k].strip()
                             for k in ('summary', 'description', 'runbook_url')), 'annotations missing')
                 expected_runbook = ('/docs/monitoring-alerting-coverage.md'
-                                    if name in {'NodeMemoryLow', 'NodeMemoryMetricsMissing', 'ContainerRestartingFrequently'} else
+                                    if name in {'NodeMemoryLow', 'NodeMemoryMetricsMissing', 'ContainerRestartingFrequently',
+                                                'KubeletPodEvictions'} else
                                     '/docs/runbooks/flink-ha-broken-checkpoint.md'
                                     if name in FLINK_ALERTS else '/docs/runbooks/cdc-slot-wal-retention.md')
                 require(annotations['runbook_url'].endswith(expected_runbook),
@@ -103,6 +106,8 @@ def validate(docs, expected_config):
                 # identifiers must be exact known metrics, operators or approved functions.
                 lexed = re.sub(r'\{[^{}]*\}|\[[^\]]*\]', '', expr)
                 lexed = re.sub(r'\b(?:by|without|on|ignoring|group_left|group_right)\s*\([^)]*\)', '', lexed)
+                # D-ALERT-31: `offset <duration>` is the only modifier accepted outside brackets.
+                lexed = re.sub(r'\boffset\s+\d+[smhd]\b', '', lexed)
                 lexed = re.sub(r'\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b', '', lexed)
                 tokens = set(re.findall(r'[A-Za-z_:][A-Za-z0-9_:]*', lexed))
                 require(tokens <= METRICS | FUNCTIONS | OPERATORS,
@@ -233,6 +238,10 @@ def self_test(docs, config):
                 'machine_memory_bytes;|', '')}),
         lambda d: corrupt_filesystem(d, ',device=~"/dev/.+"', ''),
         lambda d: corrupt_filesystem(d, ' > 1073741824', ''),
+        lambda d: corrupt_filesystem(d, ' offset 30m or kubelet_evictions{job="kubelet"} * 0', ' offset 30m'),
+        lambda d: find(d, 'ConfigMap', 'victoria-metrics-scrape')['data'].update(
+            {'scrape.yml': find(d, 'ConfigMap', 'victoria-metrics-scrape')['data']['scrape.yml'].replace(
+                '|kubelet_evictions', '')}),
         lambda d: change_args(d, 'notifier.url'),
         lambda d: change_args(d, 'rule', '/etc/vmalert/missing/*.yml'),
         lambda d: corrupt_rule(d, 'expr', 'vm_rows_inserted_total{job="unknown"} > 0'),
@@ -279,7 +288,7 @@ def self_test(docs, config):
     good = copy.deepcopy(docs)
     find(good, 'ConfigMap', 'alertmanager-config')['data']['alertmanager.yml'] = yaml.safe_dump(override)
     validate(good, override)
-    print('PASS: 25 negative fixtures rejected (rules, YAML, RBAC, auth/TLS, pin, receiver, Flink); receiver override accepted')
+    print('PASS: 27 negative fixtures rejected (rules, YAML, RBAC, auth/TLS, pin, receiver, Flink); receiver override accepted')
 
 
 def merge(base, override):

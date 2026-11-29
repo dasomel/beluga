@@ -71,6 +71,25 @@ class AlertingPipelineContractTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.validate()
 
+    def test_kubelet_eviction_rule_and_scrape_filter_drift_rejected(self):
+        # D-ALERT-31: the series is absent until the first eviction, so the fallback to 0,
+        # the window and the kubelet keep filter must not drift.
+        original = yaml.safe_load(self.data['storage.yml'])
+        for field, value in (('expr', 'kubelet_evictions{job="kubelet"} > 0'), ('for', '10m'),
+                             ('labels', {'severity': 'info'})):
+            with self.subTest(field=field):
+                bad = copy.deepcopy(original)
+                next(r for r in bad['groups'][0]['rules'] if r['alert'] == 'KubeletPodEvictions')[field] = value
+                self.data['storage.yml'] = yaml.safe_dump(bad)
+                with self.assertRaises(ValueError):
+                    self.validate()
+        self.data['storage.yml'] = yaml.safe_dump(original)
+        self.validate()
+        self.jobs = copy.deepcopy(self.jobs)
+        self.jobs['kubelet']['metric_relabel_configs'][0]['regex'] = 'kubelet_volume_stats_(used|capacity|available)_bytes'
+        with self.assertRaisesRegex(ValueError, 'keep filter'):
+            self.validate()
+
     def test_inhibition_required_even_with_matching_values_override(self):
         # D-ALERT-28: check semantics separately from values equality; cost: fixed
         # memory contract; escape: review together with a future aggregation change.

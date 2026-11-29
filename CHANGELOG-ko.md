@@ -13,6 +13,7 @@
 
 ### Added
 
+- `KubeletPodEvictions` 경보(D-ALERT-31, #408): kubelet이 파드를 퇴거하면 노드·퇴거 신호별로 warning을 낸다. ephemeral-storage나 emptyDir 경계를 넘은 파드와 노드 압박 퇴거를 모두 다룬다. 이전에는 둘 다 경보가 없었고, kubelet은 파드별 ephemeral 사용량 메트릭을 내지 않는다. kubelet 스크레이프가 카운터 하나(`kubelet_evictions`)를 더 보존하며 규칙은 총 22개다. 실제 발화는 라이브로 확인하지 않았다(퇴거를 일으키지 않음).
 - Manager 파이프라인 & 토폴로지: Flink 싱크 Iceberg 테이블이 고정된 "알 수 없음" 대신 신선도를 보여 준다(D-MCAT-8, ADR-0010). domain-api는 기존 카탈로그 리더로 현재 스냅샷 시각과 연산만 읽고(`LoadTable ?snapshots=refs`) stage를 healthy, stale, unavailable(없음), unknown(컴팩션, 카탈로그 읽기 실패)으로 표시한다. 파이프라인 stage에 선택 필드 `entity`가 생겨 토폴로지 노드가 자기 stage를 찾는다. 차트의 `BELUGA_FLINK_SINK_WAREHOUSES=lakekeeper=lake`로 켜지며 다음 Manager 이미지 핀부터 적용된다.
 - Manager 쿼리 워크스페이스: Trino 웹 UI는 상태만 보여주고 SQL을 실행할 수 없으므로, 기본 동작이 테이블의 읽기 전용 시작 SQL을 Superset SQL Lab에서 여는 것으로 바뀌었다(`sqlEditorUrl`, D-MSQL-1, SQL을 채워 열되 자동 실행하지 않음). Trino 링크는 보조 상태 링크로 남는다. Superset `engineers`/`analysts`는 내장 `sql_lab` 롤을 받고(D-SSQL-1), 분석가는 import Job이 "Beluga Trino"에 대한 `database_access` 하나만 유지하는 `beluga_trino_sql` 롤도 받는다(D-SSQL-2. sql_lab만으로는 데이터베이스 접근이 없다). SQL Lab은 분석가 Trino 정책인 공용 `trino-svc` 연결로 실행되므로 데이터 접근이 아니라 쿼리 UI만 추가된다. 버튼은 모든 Manager 사용자에게 보이지만 이 Superset 역할이 있는 사용자만 SQL을 실행할 수 있다.
 - 경보 `FlinkJobMissing`(critical, D-ALERT-30): 다른 잡은 계속 실행되는데 기대하는 Flink SQL 잡(`beluga_cdc_orders`, `beluga_cdc_customers`, `beluga_events_sessionization`) 하나가 10분간 보고되지 않으면 울린다. 잡 개수 경보와 시리즈별 체크포인트 경보로는 볼 수 없던 경우다.
@@ -50,6 +51,7 @@
 ### Fixed
 
 - 깨진 Flink HA 체크포인트 핸들을 JobManager 시작 전에 찾아낸다(#412, D-FHA-1). JobManager init 컨테이너(`ha-handle-guard`)가 콜드 부트 뒤 API 서버와 저장소를 기다린 다음(최대 `startupWaitSeconds`, 기본 600초) 보존된 모든 `checkpointID-*` 핸들의 객체를 읽어 본다. 객체가 유예 시간(기본 300초) 내내 읽히지 않으면서(404, 빈 본문 또는 잘린 본문) `jobGraph-*` 대조 객체는 정상으로 읽히면 깨진 것으로 확정한다. 기본값 `report` 모드는 이를 정확한 복구 명령과 함께 로그에 남길 뿐 아무것도 바꾸지 않으므로, 운영자가 런북을 실행할 때까지 JobManager는 계속 재시작한다. 선택 사항인 `repair` 모드는 값을 ConfigMap `flink-cluster-ha-guard-backup`에 저장하고 키를 제거해 잡이 그 체크포인트의 상태 없이 재시작하게 한다. 이 모드는 라이브에서 실행해 본 적이 없다. `flink.haHandleGuard.mode=off`로 가드를 뺀다.
+- 부트스트랩이 오퍼레이터를 설치하기 전에 차트 소유 ephemeral-storage LimitRange를 먼저 적용한다(D-ES-LR-2, #408). Strimzi·Flink 오퍼레이터 파드는 차트 동기화보다 먼저 떠서, 새 클러스터에서는 첫 재시작 전까지 ephemeral-storage 제한이 없었다. 기존 클러스터는 해당 파드가 교체될 때까지 그대로다.
 - Manager 아키텍처 화면: 같은 서비스를 쓰는 파이프라인 단계(예: `svc-iceberg` 뒤의 Iceberg 테이블 두 개)가 각각 별도 그래프 노드를 갖는다. 이전에는 노드 ID가 같아 그래프에서 하나로 겹치고 클릭하면 항상 첫 단계가 열렸다.
 - OIDC 콜백의 state가 탭에 없을 때(브라우저 뒤로 가기로 Keycloak에 돌아간 경우, 콜백 URL 새로고침·북마크, 다른 탭에서 로그인 완료, 로그인 화면을 15분 넘게 둔 경우) Manager 로그인이 "로그인에 실패했습니다: No matching state found in storage"에서 멈추지 않는다. 로그인을 한 번 자동으로 다시 시작하고(Keycloak SSO 쿠키가 있으면 입력 없음), 5분 안에 다시 나면 루프 대신 안내 문구와 로그인 버튼을 보여 준다(D-MLOGIN-5).
 - Superset Deployment가 설정 Secret이 바뀌면 재배포되도록 했다(`checksum/config`). `superset_config.py`는 subPath 마운트라, 2026-11-29 D-SSQL 역할 매핑 변경은 수동 재시작 뒤에야 반영됐다.

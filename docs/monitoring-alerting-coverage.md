@@ -1,9 +1,30 @@
 # Service-Level Monitoring, Alerting and Incident Response Coverage (Proposal)
 
 
+## Pod eviction alert (2026-11-30, #408)
+
+22 rules across 13 scrape jobs; no new scrape job, component or RBAC.
+
+- **D-ALERT-31:** kubelet `/metrics` has no per-pod ephemeral-storage usage series (D-ALERT-6),
+  so nothing warned when a pod crossed the #403/#408 bounds. `KubeletPodEvictions` (warning,
+  immediate) fires when `kubelet_evictions{job="kubelet"}` grew in the last 30m, per node and
+  `eviction_signal`: `ephemeralcontainerfs.limit`, `ephemeralpodfs.limit` and `emptydir.limit`
+  for the declared bounds, and the node-pressure signals (`nodefs.available`,
+  `imagefs.available`, `memory.available`, ...). The kubelet job's keep filter now retains
+  that one counter. The series does not exist until a node's first eviction, so the rule
+  compares against the value 30m earlier or 0, and test 31 cannot require the series.
+  Cost: it reports after the eviction, names only node and signal (find the pod with
+  `kubectl get events -A --field-selector reason=Evicted`), and stays up for 30m.
+  Escape hatch: kube-state-metrics pod status reasons, or a reviewed per-pod usage source.
+  Evidence: the expression was evaluated on the lab VictoriaMetrics on 2026-11-30 (empty
+  result, no evictions; the same shape over `vm_rows_inserted_total` returned growth, including
+  the no-earlier-sample branch). The metric name and its limit signals come from the upstream
+  kubelet source; **no eviction was triggered, so firing is not verified live**.
+  Response: [ephemeral storage bounds](ephemeral-storage-bounds.md#responding-to-kubeletpodevictions).
+
 ## Data freshness: Flink checkpoint alerts (2026-11-28)
 
-21 rules across 13 scrape jobs; no new scrape job, component or RBAC.
+21 rules across 13 scrape jobs (22 since D-ALERT-31); no new scrape job, component or RBAC.
 
 - **D-ALERT-29:** Iceberg sinks commit only on a completed checkpoint, so a Flink job can
   stay `RUNNING` while its table silently stops updating; `FlinkNoRunningJobs` only sees job

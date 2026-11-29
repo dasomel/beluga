@@ -146,6 +146,11 @@ def check():
             'flink_jobmanager_job_numberOfCompletedCheckpoints{job="flink",job_name="beluga_cdc_customers"}',
             'flink_jobmanager_job_numberOfCompletedCheckpoints{job="flink",job_name="beluga_events_sessionization"}',
         )
+        # D-ALERT-31: inputs with no samples until the event occurs. Listed for the static
+        # selector contract only; presence cannot be required on a healthy cluster.
+        event_series = (
+            'kubelet_evictions{job="kubelet"}',
+        )
         for expr in required_series:
             if expr.startswith('cnpg_pg_replication_slots_'):
                 # Rules select all exported slots; manager-db has none.
@@ -171,7 +176,7 @@ def check():
         groups = get(va, '/api/v1/rules')['data']['groups']
         require({g['name'] for g in groups} == {'storage', 'cdc-wal', 'pipeline'}, 'rule groups missing')
         rules = [r for g in groups for r in g['rules']]
-        require(len(rules) == 21, 'expected 21 rules')
+        require(len(rules) == 22, 'expected 22 rules')
         for rule in rules:
             require(rule.get('health') == 'ok' and not rule.get('lastError'), 'rule evaluation error')
             # BEGIN ALERT_TIMESTAMP

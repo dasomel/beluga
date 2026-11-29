@@ -280,6 +280,18 @@ for ns in platform-system iam database storage streaming lakehouse analytics orc
   kubectl create namespace "${ns}" --dry-run=client -o yaml | kubectl apply -f -
 done
 
+# D-ES-LR-2 (#408): LimitRange는 admission 시점에만 적용된다. 아래 오퍼레이터(streaming의 Strimzi·
+# Flink operator)는 차트보다 먼저 뜨므로, 차트가 렌더하는 같은 LimitRange를 여기서 먼저 적용해
+# 첫 설치의 오퍼레이터 파드도 ephemeral-storage 기본값(32Mi/1Gi)을 받게 한다. 원천은 차트 템플릿
+# 하나이고 ArgoCD가 같은 오브젝트를 이어서 소유한다. 실패하면 이전 동작(재시작 때 적용)으로 남는다.
+# 비용: 템플릿 경로 결합; 탈출구: 이 블록 삭제(기존 파드는 다음 교체 때 기본값을 받는다).
+log_info "Applying chart-owned ephemeral-storage LimitRanges before operators..."
+for chart in beluga-platform beluga-data; do
+  helm template "${chart}" "${BELUGA_ROOT}/gitops/charts/${chart}" \
+    --show-only templates/00-ephemeral-limitranges.yaml | kubectl apply -f - \
+    || log_warn "LimitRange pre-apply failed for ${chart}; operator pods get defaults on their next restart"
+done
+
 # D15: Platform Secret & Credentials Generation (Idempotent)
 if ! kubectl get secret beluga-credentials -n platform-system >/dev/null 2>&1; then
   log_info "Generating random platform credentials into secret 'beluga-credentials'..."
