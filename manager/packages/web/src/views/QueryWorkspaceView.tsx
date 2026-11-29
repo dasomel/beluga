@@ -17,6 +17,10 @@ import { getSafeExternalUrl } from './safeExternalUrl';
 // so there is intentionally no Run button or interactive execution grid. D-MSQL-1: the primary action
 // hands the statement to the browser SQL editor (Superset SQL Lab, sqlEditorUrl, never auto-run); the
 // Trino web UI link is secondary because that UI only shows status and cannot run SQL.
+// D-MQH-4: Trino's GET /v1/query only returns the caller's own queries (ADR-0012 D-MQH-1), so the history
+// panel (Manager's service identity) is normally empty. It explains that and links each user to their own
+// persistent SQL Lab history (sqlHistoryUrl). The link comes with the selected table's query context, so it
+// is absent when there is no table asset or the context failed; the explanation is always shown.
 
 interface QueryWorkspaceViewProps {
   t: Translations;
@@ -43,6 +47,7 @@ export const QueryWorkspaceView: React.FC<QueryWorkspaceViewProps> = ({
   const context = contextQuery.data;
   const trinoUrl = getSafeExternalUrl(context?.trinoUiUrl);
   const sqlEditorUrl = getSafeExternalUrl(context?.sqlEditorUrl);
+  const sqlHistoryUrl = getSafeExternalUrl(context?.sqlHistoryUrl);
 
   const [historyPage, setHistoryPage] = useState(1);
   const historyQuery = useQueryHistory(historyPage, 20);
@@ -229,6 +234,30 @@ export const QueryWorkspaceView: React.FC<QueryWorkspaceViewProps> = ({
           </p>
         </div>
 
+        <div
+          role="note"
+          className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 py-2.5 text-xs text-slate-700 dark:text-slate-300 font-medium flex flex-wrap items-center justify-between gap-3"
+        >
+          <p className="flex items-start gap-2 min-w-0 flex-1">
+            <Info className="h-4 w-4 flex-shrink-0 mt-0.5 text-cyan-700 dark:text-cyan-400" aria-hidden="true" />
+            <span>
+              {t.query.historyOwnIdentityNote}
+              {sqlHistoryUrl && <> {t.query.historyOwnIdentitySqlLab}</>}
+            </span>
+          </p>
+          {sqlHistoryUrl && (
+            <a
+              href={sqlHistoryUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-md bg-cyan-600 hover:bg-cyan-500 dark:bg-cyan-500 dark:hover:bg-cyan-400 text-white dark:text-slate-950 font-bold px-3.5 py-1.5 transition-colors shadow-xs"
+            >
+              {t.query.openSqlHistory}
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </a>
+          )}
+        </div>
+
         {isHistory503 ? (
           <div className="rounded-xl border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/30 p-6 text-xs text-amber-800 dark:text-amber-300 font-medium flex items-start gap-3">
             <Info className="h-5 w-5 flex-shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
@@ -249,7 +278,7 @@ export const QueryWorkspaceView: React.FC<QueryWorkspaceViewProps> = ({
             locale={locale}
             isLoading={historyQuery.isLoading}
             error={!isHistory503 ? historyQuery.error : null}
-            emptyMessage={t.query.historyEmpty}
+            emptyMessage={sqlHistoryUrl ? t.query.historyEmptySqlHistory : t.query.historyEmpty}
             ariaLabel={t.query.historyTitle}
             pagination={
               historyQuery.data?.meta

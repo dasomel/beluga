@@ -8,7 +8,7 @@ import { toDataAssetSource, withRouteDeadline, type DataAssetSource } from "../a
 import { describeUpstreamFailure, isUpstreamError } from "../adapters/upstream/errors.js";
 import type { ServiceAdapterRegistry } from "../adapters/registry.js";
 import { createStubRegistry } from "../adapters/stubAdapter.js";
-import { buildSqlEditorUrl, type SqlEditorConfig } from "../config.js";
+import { buildSqlEditorUrl, buildSqlHistoryUrl, type SqlEditorConfig } from "../config.js";
 
 // Stub 단계의 Trino catalog 이름 — web의 카탈로그 뷰(beluga_lake)와 일치시킨다. 실제
 // Lakekeeper/Trino 어댑터(#41/#42)가 들어오면 upstream 값으로 대체된다.
@@ -110,6 +110,7 @@ export function registerQueryContextRoutes(
         trinoServiceId: trino.id,
         trinoUiUrl: trino.endpoint,
         sqlEditorUrl: sqlEditor ? buildSqlEditorUrl(sqlEditor, { catalog, schema, sql: sampleSql }) : null,
+        sqlHistoryUrl: sqlEditor ? buildSqlHistoryUrl(sqlEditor) : null,
         sampleSql,
         readOnly: true,
         rowLimit: SAMPLE_ROW_LIMIT,

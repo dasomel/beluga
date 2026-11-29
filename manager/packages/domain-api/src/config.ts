@@ -315,6 +315,18 @@ export function buildSqlEditorUrl(config: SqlEditorConfig, target: { catalog: st
   return url.toString();
 }
 
+// D-MQH-4: the per-user query history of the same SQL editor (Superset SQL Lab `/sqllab/history/`). Trino's
+// GET /v1/query only returns the caller's own queries (ADR-0012 D-MQH-1), so Manager's own history panel is
+// normally empty; each user's own persistent history lives in the editor. Resolved as `history/` under the
+// configured base path (a missing trailing slash is added first so `/sqllab` keeps its last segment); the
+// base's query string is dropped because it addresses the editor, not the history page.
+export function buildSqlHistoryUrl(config: SqlEditorConfig): string {
+  const base = new URL(config.baseUrl);
+  base.search = "";
+  if (!base.pathname.endsWith("/")) base.pathname = `${base.pathname}/`;
+  return new URL("history/", base).toString();
+}
+
 // D-MDEV-1: optional bind address. Unset/empty = undefined, so @hono/node-server keeps its own default (all
 // interfaces) and containers/cluster behave as before. The dev:api script sets 127.0.0.1 so the unauthenticated
 // development API is not reachable from the LAN. Named LISTEN_HOST, not HOST: HOST is a shell special parameter / commonly exported machine hostname, so an inherited value would silently change the bind. Only an IP literal or a DNS-style name is accepted.

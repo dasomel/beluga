@@ -56,6 +56,9 @@ vi.mock('../api/hooks', () => ({
   }),
 }));
 
+// renderToStaticMarkup escapes text content (e.g. ' becomes &#x27;).
+const esc = (text: string) =>
+  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#x27;');
 const tEn = getTranslations('en-US');
 const tKo = getTranslations('ko-KR');
 
@@ -75,6 +78,7 @@ const ordersContext: QueryContext = {
   trinoServiceId: 'svc-trino',
   trinoUiUrl: 'https://trino.local.beluga.internal',
   sqlEditorUrl: null,
+  sqlHistoryUrl: null,
   sampleSql: 'SELECT * FROM "beluga_lake"."analytics"."orders" LIMIT 20',
   readOnly: true,
   rowLimit: 20,
@@ -264,11 +268,11 @@ describe('QueryWorkspaceView', () => {
     mocks.historyEntries = [{ id: 'q1', sql: "SELECT 'secret-literal'", state: 'FINISHED' } as QueryHistoryEntry];
     mocks.historyTotal = 1;
     const en = renderToStaticMarkup(<QueryWorkspaceView theme="light" t={tEn} />);
-    expect(en).toContain(tEn.query.historyPrivacyNotice);
+    expect(en).toContain(esc(tEn.query.historyPrivacyNotice));
     expect(en).toContain('secret-literal'); // shown (masking is not guaranteed by the UI) ...
     expect(en).not.toMatch(/title="[^"]*secret-literal/); // ... but never copied into a title/tooltip
     const ko = renderToStaticMarkup(<QueryWorkspaceView theme="light" t={tKo} locale="ko-KR" />);
-    expect(ko).toContain(tKo.query.historyPrivacyNotice);
+    expect(ko).toContain(esc(tKo.query.historyPrivacyNotice));
   });
 
   it('renders empty notice when query history is empty', () => {
@@ -277,6 +281,57 @@ describe('QueryWorkspaceView', () => {
     const html = renderToStaticMarkup(<QueryWorkspaceView theme="light" t={tEn} />);
 
     expect(html).toContain(tEn.query.historyTitle);
+    expect(html).toContain(tEn.query.historyEmpty);
+    // D-MQH-4: without an editor there is no SQL Lab link, but the own-identity explanation is shown.
+    expect(html).toContain(esc(tEn.query.historyOwnIdentityNote));
+    expect(html).not.toContain(tEn.query.openSqlHistory);
+    expect(html).not.toContain(esc(tEn.query.historyOwnIdentitySqlLab));
+    expect(html).not.toContain(esc(tEn.query.historyEmptySqlHistory));
+  });
+
+  const sqlHistoryUrl = 'https://superset.local.beluga.internal/sqllab/history/';
+
+  it('D-MQH-4: with sqlHistoryUrl, the history panel links to the user\'s own SQL Lab history and the empty state points to it', () => {
+    mocks.context = { ...ordersContext, sqlHistoryUrl };
+    const html = renderToStaticMarkup(<QueryWorkspaceView theme="light" t={tEn} />);
+    expect(html).toContain(esc(tEn.query.historyOwnIdentityNote));
+    expect(html).toContain(esc(tEn.query.historyOwnIdentitySqlLab));
+    expect(html).toContain(`href="${sqlHistoryUrl}" target="_blank" rel="noopener noreferrer"`);
+    expect(html).toContain(tEn.query.openSqlHistory);
+    expect(html).toContain(esc(tEn.query.historyEmptySqlHistory));
+    expect(html).not.toContain(`>${tEn.query.historyEmpty}<`);
+    // The explanation and link sit inside the history section, before the table.
+    expect(html.indexOf(tEn.query.historyTitle)).toBeLessThan(html.indexOf(tEn.query.openSqlHistory));
+    const ko = renderToStaticMarkup(<QueryWorkspaceView theme="light" t={tKo} locale="ko-KR" />);
+    expect(ko).toContain(tKo.query.openSqlHistory);
+    expect(ko).toContain(esc(tKo.query.historyOwnIdentityNote));
+  });
+
+  it('D-MQH-4: keeps rendering history rows (and the privacy notice) when the identity does report queries', () => {
+    mocks.context = { ...ordersContext, sqlHistoryUrl };
+    mocks.historyEntries = [{ id: 'query-201', sql: 'SELECT 1', state: 'FINISHED' }];
+    mocks.historyTotal = 1;
+    const html = renderToStaticMarkup(<QueryWorkspaceView theme="light" t={tEn} />);
+    expect(html).toContain('query-201');
+    expect(html).toContain(esc(tEn.query.historyPrivacyNotice));
+    expect(html).toContain(tEn.query.openSqlHistory);
+    expect(html).not.toContain(esc(tEn.query.historyEmptySqlHistory));
+  });
+
+  it('D-MQH-4: shows the SQL Lab history link even when the Trino history adapter is unavailable (503)', () => {
+    mocks.context = { ...ordersContext, sqlHistoryUrl };
+    mocks.historyError = true;
+    mocks.historyErrorObj = Object.assign(new Error('503 Service Unavailable'), { status: 503 });
+    const html = renderToStaticMarkup(<QueryWorkspaceView theme="light" t={tEn} />);
+    expect(html).toContain(tEn.query.historyUnavailable);
+    expect(html).toContain(tEn.query.openSqlHistory);
+  });
+
+  it('D-MQH-4: omits the SQL Lab history link when sqlHistoryUrl is not a safe http(s) URL', () => {
+    mocks.context = { ...ordersContext, sqlHistoryUrl: 'javascript:alert(1)' };
+    const html = renderToStaticMarkup(<QueryWorkspaceView theme="light" t={tEn} />);
+    expect(html).not.toContain(tEn.query.openSqlHistory);
+    expect(html).not.toContain('javascript:');
     expect(html).toContain(tEn.query.historyEmpty);
   });
 });

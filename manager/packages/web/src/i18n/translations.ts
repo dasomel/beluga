@@ -237,6 +237,10 @@ export interface Translations {
     historyUnavailable: string;
     historyPrivacyNotice: string;
     historyEmpty: string;
+    historyEmptySqlHistory: string;
+    historyOwnIdentityNote: string;
+    historyOwnIdentitySqlLab: string;
+    openSqlHistory: string;
     historyColumns: {
       id: string;
       sql: string;
@@ -742,10 +746,14 @@ export const translations: Record<Locale, Translations> = {
       emptyState: '쿼리할 수 있는 테이블 자산이 없습니다.',
       noTableSelected: '테이블 자산을 선택하세요.',
       historyTitle: '쿼리 이력',
-      historySubtitle: '원천 Trino 어댑터가 보고한 최근 쿼리 스냅샷 (읽기 전용, 503 미연결 시 표시)',
+      historySubtitle: 'Manager 서비스 신원으로 조회한 원천 Trino 최근 쿼리 스냅샷 (읽기 전용, 503 미연결 시 표시)',
       historyUnavailable: '쿼리 이력 어댑터가 연결되지 않았거나 일시적으로 사용할 수 없습니다 (503).',
-      historyPrivacyNotice: '주의: 이 이력은 공유 서비스 자격증명으로 조회한 원천 Trino 스냅샷이며 다른 사용자의 쿼리와 SQL 리터럴(민감 값 포함 가능)이 그대로 보일 수 있습니다. UI는 마스킹을 보장하지 않으며 호출자별 권한 검사도 하지 않습니다.',
+      historyPrivacyNotice: '주의: 이 이력은 공유 서비스 자격증명 하나로 조회한 원천 Trino 스냅샷이며 모든 Manager 사용자에게 같은 내용이 보입니다. 그 자격증명에 다른 사용자의 쿼리 조회 권한이 주어지면 그 쿼리와 SQL 리터럴(민감 값 포함 가능)도 그대로 보입니다. UI는 마스킹을 보장하지 않으며 호출자별 권한 검사도 하지 않습니다.',
       historyEmpty: '보고된 쿼리 이력이 없습니다.',
+      historyEmptySqlHistory: 'Manager 서비스 신원이 실행한 쿼리가 없습니다. 내가 실행한 쿼리는 위의 "SQL Lab에서 내 쿼리 이력 보기"에서 확인하세요.',
+      historyOwnIdentityNote: 'Trino는 조회하는 신원 자신의 쿼리만 돌려주므로(ADR-0012) 이 패널은 Manager 서비스 신원의 쿼리만 표시할 수 있고 보통 비어 있습니다.',
+      historyOwnIdentitySqlLab: '내가 실행한 쿼리는 SQL Lab의 내 쿼리 이력에 남습니다.',
+      openSqlHistory: 'SQL Lab에서 내 쿼리 이력 보기',
       historyColumns: {
         id: '쿼리 ID',
         sql: '실행 SQL',
@@ -1244,10 +1252,14 @@ export const translations: Record<Locale, Translations> = {
       emptyState: 'No queryable table assets.',
       noTableSelected: 'Select a table asset.',
       historyTitle: 'Query History',
-      historySubtitle: 'Recent query snapshot reported by the upstream Trino adapter (read-only, handles 503).',
+      historySubtitle: 'Recent upstream Trino query snapshot read as Manager\'s service identity (read-only, handles 503).',
       historyUnavailable: 'Query history adapter is not connected or temporarily unavailable (503).',
-      historyPrivacyNotice: 'Notice: this history is an upstream Trino snapshot read with a shared service credential. It may show queries from other users, including their SQL literals (possibly sensitive values). The UI does not guarantee masking and does not check per-caller permissions.',
+      historyPrivacyNotice: 'Notice: this history is an upstream Trino snapshot read with one shared service credential, and every Manager user sees the same content. If that credential is ever allowed to view other users\' queries, those queries appear here too, including their SQL literals (possibly sensitive values). The UI does not guarantee masking and does not check per-caller permissions.',
       historyEmpty: 'No query history reported.',
+      historyEmptySqlHistory: 'No queries owned by Manager\'s service identity. Find the queries you ran under "My query history in SQL Lab" above.',
+      historyOwnIdentityNote: 'Trino returns only the calling identity\'s own queries (ADR-0012), so this panel can show only queries owned by Manager\'s service identity and is normally empty.',
+      historyOwnIdentitySqlLab: 'Queries you run are kept in your own SQL Lab query history.',
+      openSqlHistory: 'My query history in SQL Lab',
       historyColumns: {
         id: 'Query ID',
         sql: 'Query SQL',

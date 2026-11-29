@@ -19,6 +19,12 @@ export const queryContextSchema = z
       example: "https://superset.local.beluga.internal/sqllab/?dbid=1&catalog=iceberg&schema=lake&sql=SELECT+...&new=true",
       description: "SQL editor deep link carrying sampleSql (never auto-runs), or null when not configured.",
     }),
+    // D-MQH-4: the signed-in user's own query history in the same editor (SQL Lab `/sqllab/history/`); null when
+    // no editor is configured. Manager's Trino history panel only sees Manager's own identity (ADR-0012).
+    sqlHistoryUrl: z.string().url().nullable().openapi({
+      example: "https://superset.local.beluga.internal/sqllab/history/",
+      description: "The SQL editor's per-user query history page, or null when no editor is configured.",
+    }),
     sampleSql: z.string().min(1).openapi({
       example: 'SELECT * FROM "beluga_lake"."analytics"."orders" LIMIT 20',
       description: "Read-only starter statement (single SELECT with LIMIT). Execution is delegated to Trino.",

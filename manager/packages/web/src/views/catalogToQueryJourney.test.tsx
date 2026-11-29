@@ -56,6 +56,7 @@ vi.mock('../api/hooks', () => ({
         trinoServiceId: 'svc-trino',
         trinoUiUrl: 'https://trino.local.beluga.internal',
         sqlEditorUrl: 'https://superset.local.beluga.internal/sqllab/?sql=SELECT+1&new=true',
+        sqlHistoryUrl: 'https://superset.local.beluga.internal/sqllab/history/',
         sampleSql: 'SELECT * FROM "beluga_lake"."analytics"."orders" LIMIT 20',
         readOnly: true,
         rowLimit: 20,
