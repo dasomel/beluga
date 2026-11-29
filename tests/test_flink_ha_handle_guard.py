@@ -468,6 +468,24 @@ class KubernetesPathTest(unittest.TestCase):
                 self.assertEqual([key.split(".", 1)[1] for key in self.api.store[BACKUP]["data"]],
                                  [f"{JOB2}.{self.key2}"])
 
+    def test_an_ambiguous_removal_keeps_the_backup_and_continues(self):
+        """A timeout after the API server applied the patch must not drop the only saved copy."""
+        kube = self.api.kube()
+        real_remove = kube.remove_key
+
+        def applied_then_timed_out(name, key, value):
+            real_remove(name, key, value)
+            if name == self.cm:
+                raise TimeoutError("timed out")
+
+        kube.remove_key = applied_then_timed_out
+        clock = Clock()
+        removed = guard.run(ENV, kube, FakeS3(self.verdicts), clock.sleep, clock)
+        self.assertEqual(removed, [f"{self.cm2}/{self.key2}"])
+        self.assertNotIn(KEY, self.api.store[self.cm]["data"])
+        self.assertEqual(sorted(key.split(".", 1)[1] for key in self.api.store[BACKUP]["data"]),
+                         sorted([f"{JOB}.{KEY}", f"{JOB2}.{self.key2}"]))
+
     def test_a_handle_changed_since_it_was_examined_is_not_removed(self):
         kube = self.api.kube()
         with self.assertRaises(OSError):
