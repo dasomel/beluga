@@ -352,7 +352,12 @@ def run(env, kube=None, s3=None, sleep=time.sleep, clock=time.monotonic):
         try:
             kube.remove_key(entry["configmap"], entry["key"], entry["value"])
         except urllib.error.HTTPError as error:
-            # A definite answer from the API server: the patch was not applied.
+            if error.code >= 500:
+                # A 5xx (for example a 504 or an etcd timeout) can follow an applied write.
+                log(f"{label}: removal outcome unknown (HTTP {error.code}); backup entry {backup_key} kept "
+                    f"in ConfigMap {backup_name}. Check whether the key is still present.")
+                continue
+            # A definite answer from the API server (4xx): the patch was not applied.
             log(f"{label}: removal rejected ({error.code}); the handle changed or the API refused; left alone")
             try:
                 kube.drop_backup(backup_name, backup_key)

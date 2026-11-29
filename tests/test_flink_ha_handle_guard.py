@@ -468,6 +468,12 @@ class KubernetesPathTest(unittest.TestCase):
                 self.assertEqual([key.split(".", 1)[1] for key in self.api.store[BACKUP]["data"]],
                                  [f"{JOB2}.{self.key2}"])
 
+    def test_a_server_error_on_removal_keeps_the_backup(self):
+        self.api.fail = {("PATCH", self.cm, "application/json-patch+json"): 504}
+        self.assertEqual(self.run_guard(), [f"{self.cm2}/{self.key2}"])
+        self.assertEqual(sorted(key.split(".", 1)[1] for key in self.api.store[BACKUP]["data"]),
+                         sorted([f"{JOB}.{KEY}", f"{JOB2}.{self.key2}"]))
+
     def test_an_ambiguous_removal_keeps_the_backup_and_continues(self):
         """A timeout after the API server applied the patch must not drop the only saved copy."""
         kube = self.api.kube()
