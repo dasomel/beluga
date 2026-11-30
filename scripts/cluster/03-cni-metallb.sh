@@ -11,6 +11,8 @@ source "${SCRIPT_DIR}/../common/logging.sh"
 source "${SCRIPT_DIR}/../common/env.sh"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/../common/wait.sh"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../common/limitrange.sh"
 
 log_info "Installing Helm if not present..."
 
@@ -54,6 +56,10 @@ if [[ "${BELUGA_LB_MODE}" == "nodeport" ]]; then
 fi
 
 log_info "Deploying MetalLB (${METALLB_VERSION:-0.16.1})..."
+# D-ES-LR-3 (#408): speaker·frr-k8s 파드가 만들어지기 전에 ephemeral-storage 기본값을 건다.
+# kube-system(Cilium)은 의도적으로 제외한다(docs/ephemeral-storage-bounds.md).
+ensure_infra_namespace metallb-system
+apply_infra_limitrange metallb-system
 helm repo add metallb https://metallb.github.io/metallb || true
 helm repo update
 helm upgrade --install metallb metallb/metallb \

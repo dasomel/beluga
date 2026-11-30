@@ -7,8 +7,9 @@ no DaemonSets and **no `medium: Memory` emptyDirs**. CronJobs are also covered b
 The [security render gate](../scripts/ci/check-k8s-security-baseline.py) rejects missing,
 zero/negative bounds and requests above limits; Memory-only volumes are exempt. There is
 no storage exception allowlist for standard rendered workloads. #408 additionally checks
-CNPG/Flink CR inputs and admission defaults in chart-owned namespaces. Separately owned
-system namespaces remain explicit exceptions below. Existing runtime-security debt remains
+CNPG/Flink CR inputs and admission defaults in chart-owned namespaces. The script-installed
+infrastructure namespaces get admission defaults from the install scripts (D-ES-LR-3);
+`kube-system` remains an explicit exception below. Existing runtime-security debt remains
 independently ratcheted.
 
 ## Budget basis and consequences
@@ -209,10 +210,11 @@ Measured read-only on the Vagrant lab (4 nodes, k3s v1.36.6) from pod specs and 
   limits (2Gi for the JM; 1Gi for the operator once it has the default). No Flink setting
   was changed for them: turning the JM volume off (`kubernetes.user.artifacts.emptyDir.enable`)
   restarts the session cluster for no additional bound.
-- **Separately owned namespaces** (owner decision 2026-11-13) are unchanged: 47 unbounded
-  disk emptyDirs and 93 containers without a limit in `argocd` (13 / 10), `metallb-system`
-  (28 / 42), `kube-system` (5 / 37), `cnpg-system` (1 / 1) and `cert-manager` (0 / 3).
-  Largest pod totals: `argocd-repo-server` 276.3MiB, `argocd-dex-server` 225.7MiB.
+- **Separately owned namespaces** (excluded by the owner decision of 2026-11-13) had 47
+  unbounded disk emptyDirs and 93 containers without a limit: `argocd` (13 / 10),
+  `metallb-system` (28 / 42), `kube-system` (5 / 37), `cnpg-system` (1 / 1) and `cert-manager`
+  (0 / 3). Largest pod totals: `argocd-repo-server` 276.3MiB, `argocd-dex-server` 225.7MiB.
+  D-ES-LR-3 below lifts that exclusion for all of them except `kube-system`.
 
 ## Responding to KubeletPodEvictions
 
@@ -232,20 +234,89 @@ The alert (D-ALERT-31) names a node and an `eviction_signal`. Its `runbook_url` 
    OpenSearch index is on a PVC and survives, D-ES-OS-1). Evicted Job pods follow their backoff policy. Delete
    leftover `Failed` pods after reading their status.
 
-## Documented namespace exceptions and open follow-ups
+## Infrastructure namespaces (D-ES-LR-3, owner decision 2026-11-30)
 
-Owner decision **2026-11-13 (b)** limits this rollout to the nine chart-owned workload
-namespaces. Leave the following separately owned namespaces **unbounded by this change**;
-do not patch live pods or change `scripts/gitops/01-argocd-bootstrap.sh`.
+Owner decision **2026-11-13 (b)** limited the rollout to the nine chart-owned namespaces and
+left the separately installed components unbounded. On **2026-11-30** the owner asked for the
+excluded items to be handled, which lifts that exclusion. **D-ES-LR-3:** the install scripts
+apply one `LimitRange/ephemeral-storage-defaults` to each infrastructure namespace they own,
+before they install the component. As in D-ES-LR-1 it sets only Container
+`defaultRequest`/`default` for `ephemeral-storage`; no CPU/memory default, min, max or ratio.
 
-| Excluded owner / namespace | Supplied observation and remaining source |
-|---|---|
-| ArgoCD / `argocd` | About **250MiB + 226MiB** in the supplied pod observations (not peaks). Older volume maximum 231,080KiB. Bootstrap/upstream PodSpec patches must bound scratch and containers in a separate decision. |
-| MetalLB / `metallb-system` | About **119MiB**; older FRR volumes metrics 64,668KiB, frr-status 56,540KiB, frr-tmp 140KiB plus config/sockets. Bound the installed chart/FRR-K8s Deployment separately. |
-| Cilium / `kube-system` (or its separately owned installation namespace) | About **10MiB**; Cilium policy CRs do not bound agent disk. Use installation chart/PodSpec resources and volume support. |
-| cert-manager / `cert-manager` | No supplied pod-total measurement; chart only references/declares this external operator namespace, not ownership of its workloads. No LimitRange. |
-| CNPG operator / `cnpg-system` | No supplied pod-total measurement (older controller scratch 4KiB); distinct from the two now-bounded database Clusters. No LimitRange. |
-| System components / `kube-system` | No supplied aggregate measurement; includes separately installed metrics-server (older tmp-dir 12KiB). No LimitRange. |
+| Namespace (installer) | Measured 2026-11-30, pod total | Default request / limit | Pod-level bound after restart |
+|---|---|---|---|
+| `argocd` (`01-argocd-bootstrap.sh`, upstream `install.yaml`) | repo-server **277.9MiB** (`var-files` 225.7, `tmp` 30.4, logs 21.8), dex-server **225.7MiB** (`static-files`), application-controller 26.5MiB, notifications 9.1MiB, others <1MiB | 32Mi / **2Gi** | 2Gi per pod (one app container each): 7x the largest pod |
+| `metallb-system` (`03-cni-metallb.sh`, helm) | frr-k8s **119.4-119.9MiB** on each of 4 nodes (`metrics` 63.1, `frr-status` 55.2), speaker 0.6-0.8MiB, controller 0.3MiB, statuscleaner 0 | 32Mi / **1Gi** | frr-k8s 5Gi (5 app containers), others 1Gi |
+| `cert-manager` (`01-argocd-bootstrap.sh`, upstream manifest) | controller 0.1MiB, cainjector and webhook 0 | 32Mi / **1Gi** | 1Gi per pod |
+| `cnpg-system` (`01-argocd-bootstrap.sh`, upstream manifest) | controller-manager 0.1MiB (`scratch-data` 0) | 32Mi / **1Gi** | 1Gi |
+
+The numbers are single read-only observations from kubelet `/stats/summary` on the Vagrant lab
+(4 nodes, k3s v1.36.6), not peaks. The two ~226MiB ArgoCD volumes are filled by the `copyutil`
+init container at start (the dex figure equals the about 226MiB supplied from colima on
+2026-11-13); repo-server `tmp` grows with the repositories and renders it caches, which is why `argocd`
+gets 2Gi.
+
+- **Source and ownership.** `scripts/common/limitrange.sh` holds the table
+  (`BELUGA_INFRA_LIMITRANGES`) and the helper. `03-cni-metallb.sh` applies `metallb-system`
+  before the MetalLB helm install (skipped with `BELUGA_LB_MODE=nodeport`, where MetalLB is not
+  installed); `01-argocd-bootstrap.sh` applies `argocd`, `cert-manager` and `cnpg-system`
+  before each install. The objects carry `app.kubernetes.io/managed-by: beluga-bootstrap`.
+  **ArgoCD does not track them.** The pods in these namespaces are created by the bootstrap
+  before the first ArgoCD sync, so a chart-rendered LimitRange would arrive after admission
+  (the D-ES-LR-2 problem) unless the scripts pre-applied it anyway. `metallb-system` exists
+  only in `metallb` mode, and a chart-declared LimitRange in a missing namespace would fail the
+  whole `beluga-platform` sync. `argocd`, `metallb-system` and `cnpg-system` are not declared
+  by any chart; `Namespace/cert-manager` is the exception, declared by the platform chart
+  (`platform-services.yaml`) and tracked by ArgoCD, but its LimitRange stays with the script
+  that installs cert-manager for the admission-order reason. Cost: no self-heal for these four
+  objects. `tests/01-cluster-health.sh` fails when one is missing or differs from the table,
+  and reports (as a warning) containers that still lack a limit. A failed apply only warns.
+- **Existing cluster.** Nothing changes until an operator runs
+  `KUBECONFIG=<isolated> bash scripts/gitops/apply-infra-limitranges.sh`. It refuses to run
+  without `KUBECONFIG`, prints the target context and server, and creates or updates
+  the LimitRange in each namespace that exists, never creates a namespace and never restarts a
+  pod. Admission only affects pods created afterwards, so the running pods stay unbounded
+  until they are replaced.
+- **Restart list and order** (not done by any script; each step is a live mutation that needs
+  a go-ahead). Lowest impact first, checking `kubectl -n <ns> get pods` and the recreated
+  pod's `resources` after each step:
+  1. `cnpg-system`: `deployment/cnpg-controller-manager`. Reconciliation pauses for seconds;
+     `postgres-main` and `manager-db` keep running.
+  2. `cert-manager`: `deployment/cert-manager-cainjector`, `deployment/cert-manager`, then
+     `deployment/cert-manager-webhook`. Certificate writes fail while the webhook is down.
+  3. `metallb-system`: `deployment/metallb-controller`,
+     `deployment/metallb-frr-k8s-statuscleaner`, then `daemonset/metallb-frr-k8s` and
+     `daemonset/metallb-speaker` one DaemonSet at a time (each rolls one node at a time). When
+     the speaker that announces the gateway VIP restarts, L2 fails over to another node:
+     expect a short interruption of `*.<baseDomain>`, then run the gateway tests.
+  4. `argocd`: `deployment/argocd-redis`, `deployment/argocd-repo-server`,
+     `deployment/argocd-applicationset-controller`, `deployment/argocd-notifications-controller`,
+     `deployment/argocd-dex-server`, `deployment/argocd-server`, then
+     `statefulset/argocd-application-controller`. The UI and SSO login are unavailable for a
+     short time and syncs pause; confirm every Application returns to Synced/Healthy.
+- **What stays uncapped.** A LimitRange cannot set `emptyDir.sizeLimit`, so the 42 disk
+  emptyDirs in these four namespaces still have none. They are bounded only at the pod level:
+  kubelet evicts a pod whose total (emptyDirs + logs + writable layers) exceeds the sum of its
+  app-container limits. A bound reserves nothing, and an evicted pod is replaced by its
+  controller with empty scratch (the ArgoCD repo cache and copied files are rebuilt at start).
+- **Risk of the bound itself.** An ArgoCD repo-server that legitimately needs more than 2Gi of
+  cache, or an FRR pod above 5Gi, is evicted and replaced repeatedly. Escape hatch: raise the
+  entry in `BELUGA_INFRA_LIMITRANGES` and re-run the script, or delete the LimitRange; either
+  way the pod must be recreated to pick the change up.
+
+### Remaining exception: `kube-system`
+
+`kube-system` keeps **no LimitRange** (5 disk emptyDirs, 37 containers without a limit).
+
+| Workloads | Measured 2026-11-30 | Why no admission default |
+|---|---|---|
+| Cilium agent (4), cilium-envoy (4), cilium-operator (2), installed by `03-cni-metallb.sh` | agent 1.3-2.7MiB (`tmp` 0.6MiB, logs up to 2.1MiB), envoy 0, operator 0.7-0.8MiB | All run at `system-node-critical` or `system-cluster-critical`. The kubelet eviction manager does not evict critical pods (upstream `evictPod` returns early for `IsCriticalPod`; read from the Kubernetes source, not exercised live), so a limit there would be declared but not enforced, while a mistake in it would touch the CNI of every node. |
+| k3s add-ons: coredns, local-path-provisioner, metrics-server (`tmp-dir` 0) | 0-0.7MiB each | Same priority classes, and k3s owns these manifests and the namespace. A LimitRange would also default the short-lived local-path helper pods that k3s creates there. |
+
+Their growth is covered at the node level: container logs are rotated by the kubelet,
+`NodeRootFilesystemLow` watches every node's root filesystem, and `KubeletPodEvictions`
+(D-ALERT-31) reports node-pressure evictions. Revisit with per-workload values in the Cilium
+helm release if a measured need appears.
 
 **OpenSearch-on-emptyDir durability** is closed by **D-ES-OS-1**: the index is on the
 `governance/opensearch-data` PVC (2Gi, `local-path`, `Prune=false,Delete=false`). The first
@@ -281,11 +352,16 @@ behavior are **to confirm live**; this does not add automatic retries of failed 
   ephemeral keys preserved), generated artifact volumes, actual local tmp/state paths.
 - Strimzi/other streaming operators' admitted containers, generated init/sidecars,
   defaults on replacement, actual counts and per-node summed requests vs allocatable.
-- First-install Namespace → LimitRange → workloads, no defaults in excluded namespaces;
+- First-install Namespace → LimitRange → workloads, no defaults in `kube-system`;
   existing pods stay unchanged until replacement.
 - Hook-only change + controlled failed hook: revision remains OutOfSync, next full sync
   re-executes hooks, successful completion advances revision; full-profile budgets.
-- Separately owned operator pods above, and alert collection/evaluation/notification.
+- D-ES-LR-3 on a fresh cluster: ArgoCD, MetalLB, cert-manager and CNPG operator pods show
+  the namespace default right after `make up`, and the upstream manifests / `helm
+  --create-namespace` still apply with the namespace created first. On an existing cluster:
+  `apply-infra-limitranges.sh`, then the restart order above; every recreated container shows
+  an ephemeral-storage limit and no pod is evicted over the following day.
+- Alert collection/evaluation/notification.
 - `KubeletPodEvictions` firing: exceed a small bound in a disposable pod (for example a
   `busybox` pod with a 16Mi emptyDir `sizeLimit` writing 32Mi in a scratch namespace) and
   confirm `kubelet_evictions{eviction_signal="emptydirfs.limit"}` appears and the alert reaches

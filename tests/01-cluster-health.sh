@@ -121,6 +121,37 @@ else
   fi
 fi
 
+# D-ES-LR-3 (#408): ArgoCD does not track the infrastructure-namespace LimitRanges, so nothing
+# heals a deleted or edited one. Every namespace from the single table that exists on this
+# cluster must carry the expected default. Containers admitted before the LimitRange existed are
+# only reported: they change when their pod is replaced (docs/ephemeral-storage-bounds.md).
+log_info "4. Checking infrastructure-namespace ephemeral-storage LimitRanges..."
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../scripts/common/limitrange.sh"
+for entry in "${BELUGA_INFRA_LIMITRANGES[@]}"; do
+  read -r lr_ns lr_request lr_limit <<<"${entry}"
+  if ! kubectl get namespace "${lr_ns}" >/dev/null 2>&1; then
+    log_info "Namespace ${lr_ns} does not exist on this cluster; no LimitRange expected."
+    continue
+  fi
+  lr_actual=$(kubectl -n "${lr_ns}" get limitrange ephemeral-storage-defaults \
+    -o jsonpath='{range .spec.limits[?(@.type=="Container")]}{.defaultRequest.ephemeral-storage}/{.default.ephemeral-storage}{end}' 2>/dev/null || true)
+  if [[ "${lr_actual}" == "${lr_request}/${lr_limit}" ]]; then
+    log_success "${lr_ns}: LimitRange ephemeral-storage-defaults is ${lr_actual}."
+  else
+    log_error "${lr_ns}: LimitRange ephemeral-storage-defaults is '${lr_actual:-missing}', expected ${lr_request}/${lr_limit}. Run scripts/gitops/apply-infra-limitranges.sh."
+    FAIL_GATE=1
+  fi
+  lr_unbounded=$(kubectl -n "${lr_ns}" get pods \
+    -o jsonpath='{range .items[*]}{range .spec.containers[*]}{.resources.limits.ephemeral-storage}{"\n"}{end}{range .spec.initContainers[*]}{.resources.limits.ephemeral-storage}{"\n"}{end}{end}' 2>/dev/null \
+    | grep -c '^$' || true)
+  if [[ "${lr_unbounded:-0}" -gt 0 ]]; then
+    log_warn "${lr_ns}: ${lr_unbounded} container(s) still have no ephemeral-storage limit (pods created before the LimitRange; bounded at their next replacement)."
+  else
+    log_success "${lr_ns}: every container has an ephemeral-storage limit."
+  fi
+done
+
 # 실패는 그대로 종료 코드로 전파 — 성공 하드코딩 금지 (§7)
 if [[ ${FAIL_GATE:-0} -eq 1 ]]; then
   exit 1
