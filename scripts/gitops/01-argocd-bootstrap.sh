@@ -13,6 +13,8 @@ source "${SCRIPT_DIR}/../common/env.sh"
 source "${SCRIPT_DIR}/../common/verified-fetch.sh"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/../common/wait.sh"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../common/limitrange.sh"
 
 # D-PROF-1: select the same versioned shape as ArgoCD before any cluster access.
 # Cost: mixed flags have no supported shape and fail closed; escape hatch: add a
@@ -252,6 +254,8 @@ trap 'rm -rf "${FETCH_DIR}"' EXIT
 log_info "Bootstrapping ArgoCD v3.5.0..."
 
 kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
+# D-ES-LR-3 (#408): ArgoCD 파드가 만들어지기 전에 ephemeral-storage 기본값을 건다.
+apply_infra_limitrange argocd
 # v3.x CRD는 256KB 초과라 client-side apply가 "annotations: Too long"으로 실패 (실측)
 fetch_verified https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml "${FETCH_DIR}/argocd.yaml"
 kubectl apply --server-side --force-conflicts -n argocd -f "${FETCH_DIR}/argocd.yaml"
@@ -648,6 +652,9 @@ kubectl create secret generic postgres-backup-s3-credential -n database \
 # "코디네이터 자체가 TLS로 보안돼야 한다"를 요구하므로 다른 오퍼레이터보다 먼저 설치한다.
 # 실측(2026-08-21, GitHub Releases API): 최신 stable, 지원 K8s 1.33–1.36 → k3s 1.36.3 커버.
 log_info "Installing cert-manager v1.21.1..."
+# D-ES-LR-3 (#408): 업스트림 매니페스트가 같은 namespace를 선언하므로 없을 때만 만들고 기본값을 먼저 건다.
+ensure_infra_namespace cert-manager
+apply_infra_limitrange cert-manager
 fetch_verified https://github.com/cert-manager/cert-manager/releases/download/v1.21.1/cert-manager.yaml "${FETCH_DIR}/cert-manager.yaml"
 kubectl apply --server-side --force-conflicts -f "${FETCH_DIR}/cert-manager.yaml"
 log_info "Waiting for cert-manager webhook to be ready..."
@@ -655,6 +662,8 @@ kubectl rollout status deployment/cert-manager-webhook -n cert-manager --timeout
 
 # 1. CNPG Operator (v1.30.0)
 log_info "Installing CloudNativePG (CNPG) Operator..."
+ensure_infra_namespace cnpg-system
+apply_infra_limitrange cnpg-system
 fetch_verified https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.30.0/releases/cnpg-1.30.0.yaml "${FETCH_DIR}/cnpg.yaml"
 kubectl apply --server-side -f "${FETCH_DIR}/cnpg.yaml" || true
 
