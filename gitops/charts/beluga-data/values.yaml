@@ -88,13 +88,15 @@ flink:
   # D-FHA-1 (#412): JobManager init container that checks HA checkpoint handles before start.
   # A handle is confirmed broken when its object stays unreadable for graceSeconds (>= 60) while
   # a jobGraph control object reads fine.
-  # report (default): log the confirmed-broken handle and the recovery command; change nothing.
-  # repair (opt-in, not yet exercised live): back the value up and remove the key; the job
-  #   restarts without that state. Keep report on multi-volume-server storage.
+  # repair (default since D-FHA-2, measured live 2026-11-30): back the value up and remove the
+  #   key; the job restarts without that state. Use report on multi-volume-server storage.
+  # report: log the confirmed-broken handle and the recovery command; change nothing (the
+  #   JobManager then crash-loops, taking every job of the session cluster down, until an
+  #   operator acts).
   # off: not rendered. See docs/runbooks/flink-ha-broken-checkpoint.md.
   # startupWaitSeconds: how long to wait for the API server and storage after a cold boot.
   haHandleGuard:
-    mode: report
+    mode: repair
     graceSeconds: 300
     startupWaitSeconds: 600
 

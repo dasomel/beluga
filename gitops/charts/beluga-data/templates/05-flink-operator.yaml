@@ -62,9 +62,9 @@ spec:
     # the JobManager then crash-loops until the key is removed by hand (two lab incidents). This
     # init container checks each `checkpointID-*` handle before the JobManager starts. A handle
     # counts as broken only when its object stays unreadable for the whole grace period while a
-    # jobGraph control object reads fine. `report` (default) logs it with the recovery command;
-    # `repair` (opt-in) saves the value to ConfigMap `flink-cluster-ha-guard-backup` and removes
-    # the key. After a host reboot it first waits up to startupWaitSeconds for the API server and
+    # jobGraph control object reads fine. `repair` (default, D-FHA-2) saves the value to
+    # ConfigMap `flink-cluster-ha-guard-backup` and removes the key; `report` only logs it with
+    # the recovery command. After a host reboot it first waits up to startupWaitSeconds for the API server and
     # storage. It always exits 0. It uses the JobManager's own `flink` ServiceAccount (already
     # allowed to edit HA ConfigMaps) and S3 credential: no new RBAC.
     # The operator merges this template into spec.podTemplate (arrays by index unless

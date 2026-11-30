@@ -158,13 +158,14 @@ What happens next depends on `flink.haHandleGuard.mode`:
 
 | Mode | Behaviour |
 |---|---|
-| `report` (default) | Logs the confirmed-broken handle and the exact `kubectl patch` / pod-delete command. Changes nothing: the JobManager still crash-loops until an operator runs the recovery below. |
-| `repair` (opt-in) | Saves the original value to ConfigMap `flink-cluster-ha-guard-backup` (key `<UTC time>.<jobid>.<checkpointID key>`, newest 30 kept), then removes the key with a JSON patch that first tests the value it examined. If the backup fails, or the API rejects the patch (the handle changed, 409/422/403), the handle stays and the guard moves on to the next one. |
+| `report` | Logs the confirmed-broken handle and the exact `kubectl patch` / pod-delete command. Changes nothing: the JobManager still crash-loops, with every job of the session cluster down, until an operator runs the recovery below. |
+| `repair` (default, D-FHA-2) | Saves the original value to ConfigMap `flink-cluster-ha-guard-backup` (key `<UTC time>.<jobid>.<checkpointID key>`, newest 30 kept), then removes the key with a JSON patch that first tests the value it examined. If the backup fails, or the API rejects the patch (the handle changed, 409/422/403), the handle stays and the guard moves on to the next one. |
 | `off` | The init container and its script ConfigMap are not rendered. |
 
 `repair` is the state-discarding recovery below, done without a person: the affected job restarts
-without that checkpoint's state, with the data guarantees described in the next sections. It has
-not been exercised on a live cluster and stays opt-in until the owner enables it.
+without that checkpoint's state, with the data guarantees described in the next sections. The
+owner approved it as the default on 2026-11-30 after the live test below (D-FHA-2); set
+`flink.haHandleGuard.mode: report` to keep a person in the loop.
 
 ### Cold boot
 
@@ -206,9 +207,59 @@ API server, a real handle value as a parsing fixture, render contract) run in `m
 Measured live on 2026-11-30 (report mode, one-off pod with the `flink` ServiceAccount and the
 `app=flink-cluster` label): S3 request signing against SeaweedFS and handle parsing, with all
 three current handles `readable (N bytes)`; without the label the storage NetworkPolicy blocked
-the reads, every handle was `unknown (URLError)` and nothing was removed. Not yet measured live:
-the operator's merge of `jobManager.podTemplate`, and an end-to-end repair of a deliberately
-broken handle.
+the reads, every handle was `unknown (URLError)` and nothing was removed. The operator's merge of
+`jobManager.podTemplate` was confirmed on the same day (init container present, main container
+unchanged). An end-to-end break and repair is recorded below.
+
+### Live repair test (2026-11-30, Vagrant lab; D-FHA-2)
+
+One handle was broken on purpose and both modes were run against it. Times are UTC.
+
+| Time | Step | Observed |
+|---|---|---|
+| 13:00:06 | Baseline | 3 jobs RUNNING; `lake.orders` 1001 rows, 1001 distinct `order_id`, 0 duplicated ids; Postgres `shop.orders` 1001 |
+| 13:00:38 | Break | Right after `beluga-cdc_orders` (`8f4cf3a7…`) rotated to `checkpointID-…8685`, its object `completedCheckpointfe64e87f2447` was deleted with a signed S3 DELETE (204; probe then 404) |
+| 13:00:39 | JobManager pod deleted | Old container terminated 13:00:45; the key was still `…8685` |
+| 13:00:43 | Init container, `report` (the chart default at the time) | Two handles `readable`, the broken one `broken (HTTP 404)` |
+| 13:05:44 | Grace over (300s) | `confirmed broken (HTTP 404); report mode, left alone … Command: kubectl -n streaming patch configmap …`. Key still present, no backup ConfigMap |
+| 13:05:58 | Main container Running | Restarted once by 13:06:18. The container that ran 13:06:04-13:06:27 logged at 13:06:22 `Could not retrieve checkpoint 8685 from state handle under checkpointID-0000000000000008685` / `FileNotFoundException` and `Fatal error occurred in the cluster entrypoint`, and exited 239. The **whole JobManager** crash-looped (6 restarts in total), so all three jobs of the session cluster were down, not only the affected one |
+| 13:07:02 | Same script, `GUARD_MODE=repair`, grace 300s, as a one-off pod (`flink` ServiceAccount, `app=flink-cluster` label, the init container's securityContext and env) | Same three verdicts |
+| 13:12:03 | Repair | `confirmed broken (HTTP 404); removed. Original value saved in ConfigMap flink-cluster-ha-guard-backup`. Backup key `20261130T131203Z.8f4cf3a7….checkpointID-0000000000000008685` (952 bytes); the job ConfigMap kept only `counter` |
+| 13:12:56 | Next CrashLoopBackOff restart of the same pod (container start; no pod delete) | At 13:13:06 `Successfully recovered 3 persisted job graphs`; at 13:13:07 `Found 0 checkpoints` for `cdc_orders`, 1 each for the other two |
+| 13:13:10 | Recovered | 3 jobs RUNNING with their original job ids and HA ConfigMaps. `cdc_customers` restored from checkpoint 8681 and `events_sessionization` from 8683; `cdc_orders` started with `restored: 0` |
+
+- **Outage:** 12m31s (13:00:39 to 13:13:10) for all three jobs, because the grace period ran twice
+  (report, then repair). With `repair` in the init container it is one grace period plus start-up.
+- **Data effect:** four counts were compared before and after, and all were unchanged:
+  `lake.orders` row count 1001, distinct `order_id` 1001, ids occurring more than once 0, and
+  Postgres `shop.orders` row count 1001. The id sets and the row contents were not compared, so
+  this does not show that no order is missing or stale. The result is consistent with the upsert
+  sink replaying from the committed Kafka group offset, as inferred above. `lake.customers` and `lake.events_enriched` were not broken and were
+  not measured; the append-only `events_enriched` duplicate risk stays inferred.
+- **Checkpoints afterwards:** about four hours later the three jobs had 474-475 completed
+  checkpoints and 1-2 failed each (when they failed was not looked at).
+- **GitOps side effect:** an ArgoCD sync that started during the crash loop waited on the
+  `flink-sql-submit` hook ("Flink REST API not ready yet") until the JobManager came back, then
+  skipped all three jobs as already RUNNING and the sync succeeded. Nothing was resubmitted.
+- `tests/03-stream-iceberg.sh` and `tests/29-cdc-slot-wal-retention.sh` passed afterwards (re-run
+  at about 17:15Z with the outputs kept alongside the other test evidence).
+- **Evidence notes:** the backup-then-remove *order* was not observed live; both end states were
+  (backup entry present, key gone), and the order comes from the code and the fake-API-server
+  test. The 13:06:22 Flink log lines were read from the previous container's log during the test
+  and that log was not saved; the other times come from saved outputs, the pod status and the
+  current container's log.
+- **Not measured:**
+  - the repair running *inside the init container* (it ran as a one-off pod with the same script
+    and identity while the default was still `report`);
+  - the cold-boot wait (`startupWaitSeconds`): storage and the API server were up throughout;
+  - the first incident's shape, an object whose body is truncated or whose needle is missing.
+    Only a clean 404 was injected. If SeaweedFS answers such an object with a 5xx or a connection
+    reset, the guard classifies it `unknown` and does not repair, so the default would not help;
+  - two handles broken at once, and a real storage loss.
+
+Because report mode leaves every job down until a person acts and the repair behaved as designed,
+the chart default is `repair` from D-FHA-2 on. `report` remains for storage with several volume
+servers (see Limits).
 
 ## Recovery procedure (state-discarding; requires owner/operator approval)
 
