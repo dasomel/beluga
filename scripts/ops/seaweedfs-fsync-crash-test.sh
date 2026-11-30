@@ -2,7 +2,9 @@
 # Scratch crash test for the SeaweedFS per-path fsync rule (#412, D-FSYNC-1).
 #
 # Question: once SeaweedFS answers 200 to an S3 PUT, is the object still readable after the
-# page cache is lost? Without the rule the #412 incidents say no; with it the answer should be yes.
+# page cache is lost? Measured on 2026-11-30 with SeaweedFS 4.41: no, with or without the rule
+# (docs/runbooks/flink-ha-broken-checkpoint.md has the numbers). The default cycles therefore
+# exit 1 by design until a configuration that keeps acknowledged PUTs exists.
 #
 # Method (the xfstests dm-flakey technique): a throwaway SeaweedFS runs on an XFS filesystem
 # that sits on a device-mapper device over a loop file. After a batch of PUTs the device is
@@ -33,6 +35,8 @@
 # SeaweedFS, its PVC or any pod. Run as root on a lab node (not through kubectl):
 #   sudo bash seaweedfs-fsync-crash-test.sh            # run the cycles, then clean up
 #   sudo bash seaweedfs-fsync-crash-test.sh --cleanup  # only remove leftovers of a failed run
+# FSYNC_TEST_STRACE=1 attaches strace to the scratch SeaweedFS during each batch and reports how
+# many fsync/fdatasync calls it made (`fsync_calls` in the RESULT line).
 # Exit: 0 PASS (every non-control cycle kept everything and the control lost something),
 #       1 FAIL (a non-control cycle lost an acknowledged object),
 #       2 INCONCLUSIVE (the control lost nothing, or the harness self-check failed),
@@ -44,6 +48,7 @@ WORKDIR="${FSYNC_TEST_WORKDIR:-/var/tmp/beluga-fsync-crash-test}"
 OBJECTS="${FSYNC_TEST_OBJECTS:-20}"
 OBJECT_BYTES="${FSYNC_TEST_OBJECT_BYTES:-6640}"   # size of the HA handle lost in #412
 CYCLES="${FSYNC_TEST_CYCLES:-control fsync}"
+STRACE="${FSYNC_TEST_STRACE:-0}"
 DM_NAME="beluga-fsync-crash-test"
 CONTAINER="beluga-fsync-crash-test"
 BUCKET="scratch"
@@ -57,6 +62,7 @@ VOLUME="http://127.0.0.1:${VOLUME_PORT}"
 IMG="${WORKDIR}/disk.img"
 MNT="${WORKDIR}/mnt"
 PAYLOADS="${WORKDIR}/payloads"
+MARKER="${WORKDIR}/.beluga-fsync-crash-test"
 CTR=(k3s ctr -n k8s.io)
 
 log() { printf '[fsync-crash-test] %s\n' "$*"; }
@@ -73,11 +79,21 @@ stop_weed() {
   "${CTR[@]}" container delete "${CONTAINER}" >/dev/null 2>&1 || true
 }
 
+check_workdir() {
+  # The work directory is unmounted and removed recursively, so it must be a scratch path.
+  case "${WORKDIR}" in
+    *..*|*//*) die "FSYNC_TEST_WORKDIR must not contain '..' or '//'" ;;
+    /var/tmp/?*|/tmp/?*) ;;
+    *) die "FSYNC_TEST_WORKDIR must be under /var/tmp or /tmp" ;;
+  esac
+}
+
 teardown_stack() {
   stop_weed
-  if mountpoint -q "${MNT}"; then umount "${MNT}"; fi
+  # Only a directory this script created (it carries the marker) is unmounted or emptied.
+  if [[ -f "${MARKER}" ]] && mountpoint -q "${MNT}"; then umount "${MNT}"; fi
   if dmsetup info "${DM_NAME}" >/dev/null 2>&1; then dmsetup remove "${DM_NAME}"; fi
-  if [[ -f "${IMG}" ]]; then
+  if [[ -f "${MARKER}" && -f "${IMG}" ]]; then
     local loop
     for loop in $(losetup -j "${IMG}" | cut -d: -f1); do losetup -d "${loop}"; done
     rm -f "${IMG}"
@@ -87,16 +103,21 @@ teardown_stack() {
 cleanup() {
   set +e
   teardown_stack
-  rm -rf "${WORKDIR}"
+  if [[ -f "${MARKER}" ]]; then
+    rm -rf "${WORKDIR}"
+  elif [[ -e "${WORKDIR}" ]]; then
+    log "not removing ${WORKDIR}: it has no marker file from this script"
+  fi
   set -e
 }
 
 preflight() {
   [[ "$(id -u)" == 0 ]] || die "run as root"
   local tool
-  for tool in k3s dmsetup losetup blockdev mkfs.xfs chattr curl sha256sum mountpoint python3; do
+  for tool in k3s dmsetup losetup blockdev mkfs.xfs chattr curl sha256sum mountpoint python3 ss; do
     command -v "${tool}" >/dev/null || die "missing tool: ${tool}"
   done
+  if [[ "${STRACE}" == 1 ]]; then command -v strace >/dev/null || die "missing tool: strace"; fi
   modprobe dm_flakey || die "dm_flakey kernel module not available"
   "${CTR[@]}" images ls -q | grep -qx "${IMAGE}" || die "image ${IMAGE} not present on this node (k3s ctr -n k8s.io images pull ${IMAGE})"
   dmsetup info "${DM_NAME}" >/dev/null 2>&1 && die "device ${DM_NAME} exists; run --cleanup first"
@@ -170,8 +191,15 @@ except (ValueError, AttributeError):
     print("")'
 }
 
-put_batch() {  # put_batch <prefix>; every PUT must be acknowledged with 200; sets PUT_MS
-  local prefix="$1" i code started
+put_batch() {  # put_batch <prefix>; every PUT must be acknowledged with 200; sets PUT_MS FSYNC_CALLS
+  local prefix="$1" i code started pid tracer=""
+  FSYNC_CALLS=na
+  if [[ "${STRACE}" == 1 ]]; then
+    pid="$("${CTR[@]}" task ls | awk -v c="${CONTAINER}" '$1==c{print $2}')"
+    strace -f -qq -e trace=fsync,fdatasync,pwrite64 -o "${WORKDIR}/strace.log" -p "${pid}" &
+    tracer=$!
+    sleep 1
+  fi
   for i in $(seq 1 "${OBJECTS}"); do
     head -c "${OBJECT_BYTES}" /dev/urandom > "${PAYLOADS}/${prefix}-${i}"
   done
@@ -181,6 +209,17 @@ put_batch() {  # put_batch <prefix>; every PUT must be acknowledged with 200; se
     [[ "${code}" == 200 ]] || die "PUT ${prefix}/obj-${i} answered ${code}"
   done
   PUT_MS=$(( ($(date +%s%N) - started) / 1000000 / OBJECTS ))
+  if [[ -n "${tracer}" ]]; then
+    sleep 1
+    kill "${tracer}" 2>/dev/null || true
+    wait "${tracer}" 2>/dev/null || true
+    # pwrite64 is traced only to prove the tracer saw the process: no writes means no evidence.
+    if grep -q 'pwrite64(' "${WORKDIR}/strace.log"; then
+      FSYNC_CALLS="$(grep -cE 'f(data)?sync\(' "${WORKDIR}/strace.log" || true)"
+    else
+      FSYNC_CALLS=tracer-saw-no-writes
+    fi
+  fi
   # Reads only: remember where each needle is, to tell a lost entry from a lost needle later.
   for i in $(seq 1 "${OBJECTS}"); do
     first_fid "${prefix}/obj-${i}" > "${PAYLOADS}/${prefix}-${i}.fid"
@@ -252,7 +291,7 @@ run_cycle() {  # run_cycle <name>; sets CYCLE_LOST HARNESS_OK
   verify_batch "${name}"
   CYCLE_LOST=$((OBJECTS - OK))
   if [[ "${earlier}" == no ]]; then CYCLE_LOST=$((CYCLE_LOST + 1)); fi
-  log "RESULT cycle=${name} rule=${rule} syncattr=${syncattr} objects=${OBJECTS} ok=${OK} entry_lost=${ENTRY_LOST} needle_lost=${NEEDLE_LOST} both_lost=${BOTH_LOST} earlier_synced_ok=${earlier} harness_ok=${HARNESS_OK} put_ms_avg=${PUT_MS}"
+  log "RESULT cycle=${name} rule=${rule} syncattr=${syncattr} objects=${OBJECTS} ok=${OK} entry_lost=${ENTRY_LOST} needle_lost=${NEEDLE_LOST} both_lost=${BOTH_LOST} earlier_synced_ok=${earlier} harness_ok=${HARNESS_OK} put_ms_avg=${PUT_MS} fsync_calls=${FSYNC_CALLS}"
   teardown_stack
   rm -rf "${PAYLOADS}"
 }
@@ -260,6 +299,7 @@ run_cycle() {  # run_cycle <name>; sets CYCLE_LOST HARNESS_OK
 main() {
   if [[ "${1:-}" == "--cleanup" ]]; then
     [[ "$(id -u)" == 0 ]] || die "run as root"
+    check_workdir
     cleanup; log "cleaned up"; exit 0
   fi
   [[ $# -eq 0 ]] || die "usage: $0 [--cleanup]"
@@ -267,9 +307,11 @@ main() {
   for cycle in ${CYCLES}; do
     case "${cycle}" in control|fsync|syncattr|fsync-syncattr) ;; *) die "unknown cycle: ${cycle}" ;; esac
   done
+  check_workdir
   preflight
-  trap cleanup EXIT
   mkdir -p "${WORKDIR}"
+  : > "${MARKER}"
+  trap cleanup EXIT
   log "node=$(hostname) kernel=$(uname -r) image=${IMAGE} cycles='${CYCLES}'"
   local control_lost=0 rule_lost=0 harness_bad=0 controls=0 rules=0
   for cycle in ${CYCLES}; do

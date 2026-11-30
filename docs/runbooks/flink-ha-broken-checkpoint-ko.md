@@ -279,7 +279,7 @@ Apache Flink 1.20(`org.apache.flink.runtime.checkpoint.DefaultCompletedCheckpoin
 
 보존된 `checkpointID-*` 핸들 중 **하나라도** `s3a://beluga-lake/flink-system/ha/flink-cluster/completedCheckpoint*`의 깨진(청크 누락/절단) S3 객체를 가리키면 `retrieveCompletedCheckpoint`가 즉시 예외를 던져 복구 전체가 중단된다 — Flink는 깨진 최신 핸들을 건너뛰고 이전 체크포인트(`checkpointID-(N-1)`)로 자동 폴백하지 않는다. 따라서 `state.checkpoints.num-retained`만 늘려도 깨진 최신 핸들이 ConfigMap에 남아 있는 한 동일하게 CrashLoop가 발생한다.
 
-## 예방: Flink 저장소 동기 쓰기 (#412)
+## Flink 저장소의 경로별 fsync 규칙 (#412, 4.41의 S3 PUT에는 효과 없음)
 
 **실측(저장소/렌더):** `01a-seaweedfs-flink-fsync.yaml`의 멱등 Sync hook은
 wave 0 `lakekeeper-bootstrap`의 lake 버킷 생성 뒤 wave 1에서
@@ -288,10 +288,12 @@ wave 0 `lakekeeper-bootstrap`의 lake 버킷 생성 뒤 wave 1에서
 `flink.storage.bucket`, `flink.storage.systemPrefix` 값에서 파생한다.
 `fs.configure` 결과를 출력하고 정확한 위치에 `fsync: true`가 없으면 실패한다.
 FlinkDeployment는 wave 0을 유지하므로 복구와 독립적이며, 최초 설치에서는 hook
-성공 전 쓰기 창이 남는다. 기존 손상 핸들은 복구하지 않는다. hook 완료 전에는
-예방 설정이 활성화됐다고 판단하지 않는다.
+성공 전 쓰기 창이 남는다. 기존 손상 핸들은 복구하지 않는다. hook 완료는 규칙이
+설정됐다는 뜻일 뿐이며 Flink의 S3 쓰기를 내구적으로 만들지 않는다(아래 스크래치
+크래시 테스트 참고).
 
-**추론(내구성 효과):** fsync는 해당 PUT마다 디스크 동기화를 기다려, 승인됐지만
+**추론(내구성 효과) — SeaweedFS 4.41의 S3 PUT에 대해서는 2026-11-30에 반증됨. 아래
+"규칙의 스크래치 크래시 테스트" 참고. 기록으로 남긴다:** fsync는 해당 PUT마다 디스크 동기화를 기다려, 승인됐지만
 볼륨에 영속화되지 않은 쓰기 창을 줄인다. 파일시스템·장치·VM 장애 생존이나
 filer 메타데이터와 볼륨 데이터의 원자성을 보장하지 않고 기존 missing needle도
 고치지 않는다. Flink가 손상된 HA 핸들을 허용하게 만들지 않으므로 남은 손상은
@@ -337,36 +339,55 @@ vagrant ssh worker-3 -c 'sudo bash -s -- --cleanup' < scripts/ops/seaweedfs-fsyn
 `syncattr`(규칙 없이 데이터 디렉터리에 `chattr +S`를 걸어 새 파일을 동기 쓰기로 만든다),
 `fsync-syncattr`(둘 다). 종료 코드 0 = control이 아닌 사이클이 모두 보존했고 control은 잃었다,
 1 = control이 아닌 사이클이 응답받은 객체를 잃었다, 2 = 판단 불가(control이 아무것도 잃지 않았거나
-하네스 자체 검사 실패), 3 = 준비 오류.
+하네스 자체 검사 실패), 3 = 준비 오류. 아래 결과대로라면 기본 사이클(`control fsync`)은 설계상
+종료 코드 1로 끝난다. `FSYNC_TEST_STRACE=1`을 주면 묶음 동안 SeaweedFS가 호출한
+`fsync`/`fdatasync` 횟수도 센다.
 
 **2026-11-30 실측** (worker-3, 커널 7.0.0-44-generic, XFS, `chrislusf/seaweedfs:4.41`. 일반 파일
-자체 검사는 도중에 추가했고, 이를 실행한 19개 사이클에서 모두 통과했다):
+자체 검사는 도중에 추가했고, 이를 실행한 26개 사이클에서 모두 통과했다. 스크래치 파일시스템은
+XFS이며 worker-2에 있는 플랫폼 SeaweedFS PVC의 노드 파일시스템과 같다):
 
-| 사이클 | 실행 수 | 결과 |
-| --- | --- | --- |
-| `control` | 11 | 매번 20개 모두 손실(filer 항목과 needle 둘 다 없음) |
-| `fsync`(병합된 규칙) | 13 | 매번 20개 모두 손실(항목과 needle 둘 다 없음) |
-| `syncattr` | 8 | 6회는 20/20 보존, 2회는 20개와 이전에 동기화한 객체까지 모두 손실 |
-| `fsync-syncattr` | 8 | 7회는 20/20 보존, 1회는 20개와 이전에 동기화한 객체까지 모두 손실 |
+| 사이클 | 실행 수 | 자체 검사 포함 | 결과 |
+| --- | --- | --- | --- |
+| `control` | 14 | 9 | 매번 20개 모두 손실(filer 항목과 needle 둘 다 없음) |
+| `fsync`(병합된 규칙) | 16 | 8 | 매번 20개 모두 손실(항목과 needle 둘 다 없음) |
+| `syncattr` | 8 | 4 | 6회는 20/20 보존, 2회는 20개와 이전에 동기화한 객체까지 모두 손실 |
+| `fsync-syncattr` | 9 | 5 | 8회는 20/20 보존, 1회는 20개와 이전에 동기화한 객체까지 모두 손실 |
+
+묶음 전에 쓰고 `sync`한 객체(`earlier_synced_ok`)는 `control` 14회 중 11회, `fsync` 16회 중
+11회에서 계속 읽혔다. 나머지에서는 일반 파일 자체 검사가 통과했는데도 재시작 뒤 읽을 수 없었다.
 
 이 결과가 보여 주는 것:
 
 - 경로별 fsync 규칙은 응답받은 S3 PUT을 페이지 캐시 손실에서 지키지 못한다. 크래시 뒤 볼륨
   `.dat` 파일은 쓰기 전 크기로 돌아갔고, `.idx` 파일은 기록되지 않았으며, filer의 leveldb2
-  저장소에 항목이 없었다. 규칙 유무에 따른 PUT 지연 차이도 없었다(객체당 2–10ms). 따라서 위
-  "추론(내구성 효과)" 문단은 이 장애 형태에서는 뒷받침되지 않는다.
-- filer 업로드에 `?fsync=true`를 직접 붙인 진단 실행 1회에서는 `.dat` 데이터가 디스크에 남았지만
+  저장소에 항목이 없었다. 규칙 유무에 따른 PUT 지연 차이도 없었다(객체당 2–14ms).
+  `FSYNC_TEST_STRACE=1`로 3회 실행했을 때 스크래치 SeaweedFS는 두 사이클 모두 묶음 동안
+  `fsync`/`fdatasync`를 0회 호출했고, 추적기는 `pwrite64` 호출은 관찰했다.
+- 이유(4.41 태그의 소스를 읽은 것이며 런타임 추적이 아니다): S3 게이트웨이의
+  `putToFiler`(`weed/s3api/s3api_object_handlers_put.go`)는 `AssignVolume`과
+  `operation.UploadReaderInChunks`로 볼륨 서버에 직접 올린다. `weed/operation/upload_chunked.go`에는
+  fsync 참조가 없고 `AssignVolumeResponse`에도 fsync 필드가 없다. 경로 규칙이 `?fsync=true`가 되는
+  곳은 filer의 HTTP 쓰기 경로(`weed/server/filer_server_handlers_write.go`)뿐이다. 따라서 S3 PUT은
+  `fs.configure` 설정과 무관하게 볼륨 서버에 fsync를 요청하지 않는다. 규칙 전파 지연 때문이 아니며,
+  같은 내장 `-s3` 게이트웨이를 `weed server`로 돌리는 플랫폼에도 그대로 해당한다. `volume_write.go`도
+  데이터 백엔드(`.dat`)만 동기화하고 `.idx`는 하지 않는다.
+- filer 업로드에 `?fsync=true`를 직접 붙인 진단 실행 1회(스크립트 사본을 고쳐서 돌렸고, 커밋된
+  스크립트로는 재현할 수 없다)에서는 `.dat` 데이터가 디스크에 남았지만
   `.idx` 파일과 filer 항목은 남지 않아 객체를 여전히 읽을 수 없었다. `weed scaffold -config=filer`
   기준으로 leveldb2 저장소에는 sync 옵션이 없고, 이 이미지에는 sqlite 저장소가 없다.
-- 데이터 디렉터리의 `chattr +S`는 대부분의 경우 공백을 막지만 해결책은 아니다. 16개 사이클 중
+- 데이터 디렉터리의 `chattr +S`는 대부분의 경우 공백을 막지만 해결책은 아니다. 17개 사이클 중
   3개에서 재시작 뒤 모든 객체(이전에 동기화한 객체 포함)를 읽을 수 없었다. 이 세 번의 실패 원인은
   조사하지 않았다. 플랫폼에는 적용하지 않는다.
 
-따라서 깨진 핸들에 대한 보호 수단은 이 규칙이 아니라 감지와 복구(`ha-handle-guard`와 위 복구
-절차)다. SeaweedFS 쓰기를 내구적으로 만들려면 설계 결정이 필요하며(예: 동기 커밋을 하는 외부 filer
-저장소, 또는 Flink HA·체크포인트 상태를 다른 스토리지에 두기) #412에서 추적한다.
+실무상 결론: 설계 변경(동기 커밋을 하는 filer 저장소, 또는 Flink HA·체크포인트 상태를 SeaweedFS
+밖으로 옮기기) 전까지 깨진 핸들에 대한 보호 수단은 이 규칙이 아니라 감지와
+복구(`ha-handle-guard`, D-FHA-1, 그리고 이 런북)다. 이 결론의 범위는 병합된 형태의 규칙과
+SeaweedFS 4.41의 S3 PUT이며, 설계 변경은 #412에서 추적한다.
 
-이 실행들이 다루지 않은 것: VM이나 호스트의 실제 전원 차단(flush를 무시하는 하이퍼바이저에서는
+한계. 스크래치 결과는 "항목과 needle 둘 다 없음"인데, #412 장애는 "filer 항목은 있고 needle이
+없거나 잘림"(그리고 객체 404)이었다. 이 테스트는 응답받은 PUT이 내구적이지 않다는 것을 보여 줄
+뿐, 장애의 정확한 형태를 재현하지는 않는다. 그 밖에 다루지 않은 것: VM이나 호스트의 실제 전원 차단(flush를 무시하는 하이퍼바이저에서는
 fsync가 소용없다), Flink 자체의 쓰기 시점, 6,640바이트가 아닌 객체 크기. SeaweedFS 노드 전체의
 전원을 끊으면 전체 경로를 확인할 수 있지만, 그 노드에는 단일 인스턴스 `postgres-main`, 그
 백업(같은 SeaweedFS), 복제 계수 1 토픽의 Kafka 브로커가 함께 있다. 소유자의 명시적 승인이

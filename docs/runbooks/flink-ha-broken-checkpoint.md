@@ -290,7 +290,7 @@ In Apache Flink 1.20 (`org.apache.flink.runtime.checkpoint.DefaultCompletedCheck
 
 If **any** retained `checkpointID-*` entry points to a truncated or missing S3 object in `s3a://beluga-lake/flink-system/ha/flink-cluster/completedCheckpoint*`, `retrieveCompletedCheckpoint` throws an exception and aborts recovery immediately — Flink does **not** ignore a corrupt newest handle and fall back to `checkpointID-(N-1)`. Consequently, raising `state.checkpoints.num-retained` alone leaves the broken newest handle in the ConfigMap and still crash-loops the JobManager until the broken handle is cleaned or custom/upstream recovery tolerance is introduced.
 
-## Prevention: synchronous Flink storage writes (#412)
+## Per-path fsync rule for Flink storage (#412; not effective for S3 PUTs on 4.41)
 
 **Measured (repository/render):** `01a-seaweedfs-flink-fsync.yaml` runs an idempotent
 `fs.configure -locationPrefix=... -fsync -apply` Sync hook at wave 1, after wave-0
@@ -300,9 +300,11 @@ and `flink.storage.systemPrefix` values as HA and checkpoint paths. It prints
 `fs.configure` and fails unless that exact location has `fsync: true`.
 FlinkDeployment remains wave 0, so this is independent of Flink recovery and has
 an initial-install window before the hook succeeds; it does not fix an existing
-broken handle. Do not declare prevention active until the hook completes.
+broken handle. The hook completing only means the rule is configured; it does not make
+Flink's S3 writes durable (see the scratch crash test below).
 
-**Inferred (durability effect):** fsync makes each matching PUT wait for a disk
+**Inferred (durability effect) — refuted for S3 PUTs on SeaweedFS 4.41 on 2026-11-30, see
+"Scratch crash test of the rule" below; kept for the record:** fsync makes each matching PUT wait for a disk
 sync, narrowing the acknowledged-but-not-durable volume-write window. It does
 not guarantee survival of filesystem/device/VM failure, atomicity between filer
 metadata and volume data, or repair existing missing needles. It does not make
@@ -352,40 +354,61 @@ Cycles: `control` (no rule), `fsync` (`fs.configure -fsync` on the prefix, the #
 `syncattr` (no rule, `chattr +S` on the data directory so new files are written synchronously),
 `fsync-syncattr` (both). Exit 0 = every non-control cycle kept everything and the control lost
 something; 1 = a non-control cycle lost an acknowledged object; 2 = inconclusive (control lost
-nothing or the harness self-check failed); 3 = setup error.
+nothing or the harness self-check failed); 3 = setup error. With the results below, the default
+cycles (`control fsync`) exit 1 by design. `FSYNC_TEST_STRACE=1` also counts the `fsync`/`fdatasync`
+calls SeaweedFS makes during each batch.
 
 **Measured on 2026-11-30** (worker-3, kernel 7.0.0-44-generic, XFS, `chrislusf/seaweedfs:4.41`;
-the plain-file self-check was added part-way and passed in all 19 cycles that ran it):
+the plain-file self-check was added part-way and passed in all 26 cycles that ran it;
+the scratch filesystem is XFS, the same as the platform SeaweedFS PVC's node filesystem on worker-2):
 
-| Cycle | Runs | Result |
-| --- | --- | --- |
-| `control` | 11 | all 20 objects lost in every run (filer entry and needle both gone) |
-| `fsync` (the merged rule) | 13 | all 20 objects lost in every run (entry and needle both gone) |
-| `syncattr` | 8 | 6 runs kept 20/20; 2 runs lost all 20 and the earlier synced object |
-| `fsync-syncattr` | 8 | 7 runs kept 20/20; 1 run lost all 20 and the earlier synced object |
+| Cycle | Runs | With self-check | Result |
+| --- | --- | --- | --- |
+| `control` | 14 | 9 | all 20 objects lost in every run (filer entry and needle both gone) |
+| `fsync` (the merged rule) | 16 | 8 | all 20 objects lost in every run (entry and needle both gone) |
+| `syncattr` | 8 | 4 | 6 runs kept 20/20; 2 runs lost all 20 and the earlier synced object |
+| `fsync-syncattr` | 9 | 5 | 8 runs kept 20/20; 1 run lost all 20 and the earlier synced object |
+
+The object written and `sync`ed before the batch (`earlier_synced_ok`) was still readable in 11
+of 14 `control` runs and 11 of 16 `fsync` runs; in the others it was unreadable after the
+restart although the plain-file self-check passed.
 
 What this shows:
 
 - The per-path fsync rule does not make an acknowledged S3 PUT survive a page-cache loss. After
   the crash the volume `.dat` files were back at their pre-batch size, the `.idx` files were not
   written, and the filer's leveldb2 store had no entry. The PUT latency with and without the rule
-  was the same (2–10 ms per object). The "Inferred (durability effect)" paragraph above is
-  therefore not supported for this failure shape.
-- With an explicit `?fsync=true` on a filer upload (one diagnostic run) the `.dat` data did reach
+  was the same (2–14 ms per object). With `FSYNC_TEST_STRACE=1` (3 runs) the scratch SeaweedFS
+  made 0 `fsync`/`fdatasync` calls during the batch in both cycles, while the tracer did see its
+  `pwrite64` calls.
+- Why, from reading the source at tag 4.41 (a source read, not a runtime trace): the S3 gateway's
+  `putToFiler` (`weed/s3api/s3api_object_handlers_put.go`) uploads straight to the volume server
+  through `AssignVolume` and `operation.UploadReaderInChunks`; `weed/operation/upload_chunked.go`
+  has no fsync reference and `AssignVolumeResponse` carries no fsync field. The path rule turns
+  into `?fsync=true` only in the filer's HTTP write path
+  (`weed/server/filer_server_handlers_write.go`). So an S3 PUT never asks the volume server to
+  fsync, whatever `fs.configure` says. That rules out a rule-propagation race and carries over to
+  the platform, which runs the same embedded `-s3` gateway in `weed server`. `volume_write.go`
+  also syncs only the data backend (`.dat`), not `.idx`.
+- With an explicit `?fsync=true` on a filer upload (a single diagnostic run with a modified copy
+  of the script; the committed script cannot reproduce it) the `.dat` data did reach
   disk, but the `.idx` file and the filer entry did not, so the object was still unreadable. The
   filer's leveldb2 store has no sync option in `weed scaffold -config=filer`, and this image has
   no sqlite store.
-- `chattr +S` on the data directory closes the gap most of the time but is not a fix: in 3 of 16
+- `chattr +S` on the data directory closes the gap most of the time but is not a fix: in 3 of 17
   cycles every object, including one that had been synced earlier, was unreadable after the
   restart. The cause of those three failures was not investigated. It is not applied to the
   platform.
 
-So the protection against a broken handle is detection and recovery (the `ha-handle-guard` and
-the recovery procedure above), not this rule. Making SeaweedFS writes durable needs a design
-decision (for example an external filer store with synchronous commits, or keeping Flink HA and
-checkpoint state on different storage) and is tracked in #412.
+Practical consequence: until a design change (a filer store with synchronous commits, or moving
+Flink HA and checkpoint state off SeaweedFS), the protection against a broken handle is detection
+and recovery (`ha-handle-guard`, D-FHA-1, and this runbook), not this rule. The conclusion is
+scoped to the rule as merged, for S3 PUTs on SeaweedFS 4.41; the design change is tracked in #412.
 
-Not covered by these runs: a real power cut of the VM or host (a hypervisor that ignores flushes
+Limits. The scratch result is "entry and needle both gone", while the #412 incidents were "filer
+entry present, needle missing or truncated" (and a 404 on the object): the test shows that
+acknowledged PUTs are not durable, it does not reproduce the incidents' exact shape. Also not
+covered: a real power cut of the VM or host (a hypervisor that ignores flushes
 defeats any fsync), Flink's own write timing, and object sizes other than 6,640 bytes. A
 whole-node power-off of the SeaweedFS node would exercise the full chain, but that node also
 holds the single-instance `postgres-main`, its backups (in the same SeaweedFS) and a Kafka broker
