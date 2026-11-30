@@ -217,7 +217,7 @@ put_batch() {  # put_batch <prefix>; every PUT must be acknowledged with 200; se
     if grep -q 'pwrite64(' "${WORKDIR}/strace.log"; then
       FSYNC_CALLS="$(grep -cE 'f(data)?sync\(' "${WORKDIR}/strace.log" || true)"
     else
-      FSYNC_CALLS=tracer-saw-no-writes
+      FSYNC_CALLS="tracer-saw-no-writes"
     fi
   fi
   # Reads only: remember where each needle is, to tell a lost entry from a lost needle later.
