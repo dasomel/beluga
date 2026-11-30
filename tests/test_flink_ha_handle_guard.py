@@ -530,6 +530,10 @@ class RenderTest(unittest.TestCase):
         init, = self.flink(docs)["spec"]["jobManager"]["podTemplate"]["spec"]["initContainers"]
         return init, {item["name"]: item.get("value") for item in init["env"]}
 
+    def test_report_mode_is_passed_through_to_the_init_container(self):
+        _, env = self.guard_env(self.docs("--set", "flink.haHandleGuard.mode=report"))
+        self.assertEqual(env["GUARD_MODE"], "report")
+
     def test_default_adds_the_guard_in_repair_mode_to_the_jobmanager_only(self):
         docs = self.docs()
         deployment = self.flink(docs)["spec"]

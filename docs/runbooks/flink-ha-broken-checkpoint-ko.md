@@ -212,16 +212,18 @@ ServiceAccount와 `app=flink-cluster` 라벨을 단 일회성 파드): SeaweedFS
 | 13:00:39 | JobManager 파드 삭제 | 이전 컨테이너는 13:00:45에 종료; 키는 여전히 `…8685` |
 | 13:00:43 | init 컨테이너, `report`(당시 차트 기본값) | 핸들 2개 `readable`, 깨진 핸들 `broken (HTTP 404)` |
 | 13:05:44 | 유예 종료(300초) | `confirmed broken (HTTP 404); report mode, left alone … Command: kubectl -n streaming patch configmap …`. 키는 그대로, 백업 ConfigMap 없음 |
-| 13:06:22 | Flink 시작 | `Could not retrieve checkpoint 8685 from state handle under checkpointID-0000000000000008685` / `FileNotFoundException`, `Fatal error occurred in the cluster entrypoint`, 종료 코드 239. **JobManager 전체**가 재시작을 반복해(6회) 해당 잡뿐 아니라 세션 클러스터의 잡 3개가 모두 내려감 |
+| 13:05:58 | 메인 컨테이너 Running | 13:06:18까지 한 번 재시작. 13:06:04~13:06:27에 돈 컨테이너가 13:06:22에 `Could not retrieve checkpoint 8685 from state handle under checkpointID-0000000000000008685` / `FileNotFoundException`, `Fatal error occurred in the cluster entrypoint`를 남기고 종료 코드 239로 끝남. **JobManager 전체**가 재시작을 반복해(총 6회) 해당 잡뿐 아니라 세션 클러스터의 잡 3개가 모두 내려감 |
 | 13:07:02 | 같은 스크립트를 `GUARD_MODE=repair`, 유예 300초로 일회성 파드에서 실행(`flink` ServiceAccount, `app=flink-cluster` 라벨, init 컨테이너와 같은 securityContext·env) | 판정 3개 동일 |
 | 13:12:03 | 복구 | `confirmed broken (HTTP 404); removed. Original value saved in ConfigMap flink-cluster-ha-guard-backup`. 백업 키 `20261130T131203Z.8f4cf3a7….checkpointID-0000000000000008685`(952바이트); 잡 ConfigMap에는 `counter`만 남음 |
-| 13:13:00 | 같은 파드의 다음 CrashLoopBackOff 재시작(파드 삭제 없음) | `Successfully recovered 3 persisted job graphs`; `cdc_orders`는 `Found 0 checkpoints`, 나머지 둘은 각 1개 |
+| 13:12:56 | 같은 파드의 다음 CrashLoopBackOff 재시작(컨테이너 시작 시각; 파드 삭제 없음) | 13:13:06에 `Successfully recovered 3 persisted job graphs`; 13:13:07에 `cdc_orders`는 `Found 0 checkpoints`, 나머지 둘은 각 1개 |
 | 13:13:10 | 복구 완료 | 잡 3개가 원래 잡 ID와 HA ConfigMap 그대로 RUNNING. `cdc_customers`는 체크포인트 8681, `events_sessionization`은 8683에서 복원; `cdc_orders`는 `restored: 0`으로 시작 |
 
 - **중단 시간:** 잡 3개 모두 12분 31초(13:00:39~13:13:10). 유예 시간이 두 번(report, 이어서 repair)
   돌았기 때문입니다. init 컨테이너가 `repair`로 돌면 유예 한 번과 기동 시간입니다.
-- **데이터 영향:** 이후 `lake.orders`는 1001행, `order_id` 고유 1001, 중복 id 0으로 Postgres와
-  같았습니다. 위에서 추론한 대로 upsert 싱크가 커밋된 Kafka 그룹 오프셋부터 다시 읽은 결과입니다.
+- **데이터 영향:** 네 가지 수치를 전후로 비교했고 모두 그대로였습니다. `lake.orders` 행 수 1001,
+  `order_id` 고유 수 1001, 두 번 이상 나오는 id 0, Postgres `shop.orders` 행 수 1001입니다. id
+  집합과 행 내용은 비교하지 않았으므로, 빠지거나 오래된 주문이 없다는 것까지 보인 것은 아닙니다.
+  위에서 추론한 대로 upsert 싱크가 커밋된 Kafka 그룹 오프셋부터 다시 읽은 것과 맞는 결과입니다.
   `lake.customers`와 `lake.events_enriched`는 깨뜨리지 않았고 측정하지 않았습니다. append 전용인
   `events_enriched`의 중복 위험은 여전히 추론입니다.
 - **이후 체크포인트:** 약 4시간 뒤 잡 3개는 완료 474~475개, 실패 1~2개였습니다(언제 실패했는지는
@@ -229,10 +231,20 @@ ServiceAccount와 `app=flink-cluster` 라벨을 단 일회성 파드): SeaweedFS
 - **GitOps 부수 효과:** 재시작 반복 중에 시작된 ArgoCD 동기화는 JobManager가 돌아올 때까지
   `flink-sql-submit` 훅("Flink REST API not ready yet")에서 기다렸고, 이후 잡 3개를 모두 이미
   RUNNING으로 건너뛰어 동기화가 성공했습니다. 다시 제출된 잡은 없습니다.
-- 이후 `tests/03-stream-iceberg.sh`와 `tests/29-cdc-slot-wal-retention.sh`가 통과했습니다.
-- **측정하지 않은 것:** *init 컨테이너 안에서* 도는 복구(기본값이 아직 `report`였으므로 같은
-  스크립트와 신원의 일회성 파드로 실행), 잘린 본문 형태의 파손(404 형태만), 핸들 두 개 동시 파손,
-  실제 저장소 손실.
+- 이후 `tests/03-stream-iceberg.sh`와 `tests/29-cdc-slot-wal-retention.sh`가 통과했습니다(17:15Z경
+  다시 실행해 출력을 다른 시험 증거와 함께 보관).
+- **증거에 대한 주:** 백업 후 제거라는 *순서*는 라이브로 관찰하지 않았습니다. 두 최종 상태(백업 항목
+  존재, 키 없음)는 관찰했고, 순서는 코드와 가짜 API 서버 테스트에 근거합니다. 13:06:22의 Flink 로그
+  줄은 시험 중 이전 컨테이너 로그에서 읽은 것이며 그 로그는 저장하지 않았습니다. 나머지 시각은 저장한
+  출력, 파드 상태, 현재 컨테이너 로그에서 가져왔습니다.
+- **측정하지 않은 것:**
+  - *init 컨테이너 안에서* 도는 복구(기본값이 아직 `report`였으므로 같은 스크립트와 신원의 일회성
+    파드로 실행)
+  - 콜드 부트 대기(`startupWaitSeconds`): 시험 내내 저장소와 API 서버가 떠 있었습니다
+  - 첫 장애의 형태, 즉 본문이 잘리거나 needle이 없는 객체. 깨끗한 404만 주입했습니다. SeaweedFS가
+    그런 객체에 5xx나 연결 리셋으로 답하면 가드는 `unknown`으로 분류해 복구하지 않으므로, 이 기본값은
+    도움이 되지 않습니다
+  - 핸들 두 개 동시 파손, 실제 저장소 손실
 
 report 모드는 사람이 조치할 때까지 모든 잡을 내려 두고, 복구는 설계대로 동작했으므로 D-FHA-2부터
 차트 기본값은 `repair`입니다. `report`는 볼륨 서버가 여러 대인 저장소용으로 남깁니다(한계 참고).
