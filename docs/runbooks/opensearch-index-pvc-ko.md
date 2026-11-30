@@ -21,7 +21,7 @@
 | PVC 보호 | 해당 없음 | `argocd.argoproj.io/sync-options: Prune=false,Delete=false` |
 | 워크로드 종류 | Deployment | Deployment(변경 없음) |
 | 롤아웃 전략 | RollingUpdate 25%/25%(기본값) | RollingUpdate `maxSurge: 0`, `maxUnavailable: 1` |
-| 파드 `fsGroup` | 없음 | 1000, `OnRootMismatch`(이미지가 UID/GID 1000으로 실행) |
+| 파드 `fsGroup` | 없음 | 1000, `OnRootMismatch`(이미지가 UID/GID 1000으로 실행). kubelet은 `local-path`(hostPath) 볼륨에는 이를 적용하지 않는다. 그 디렉터리는 0777로 만들어지며, 이 설정은 다른 프로비저너를 위한 것이다 |
 | 컨테이너 임시 저장소 한도 | 4Gi | 2Gi(config 64Mi + logs 1Gi + tmp 512Mi + 쓰기 계층) |
 
 크기 근거(2026-11-30 Vagrant 랩 실측): 데이터 디렉터리 12.7MiB(인덱스 477KB), 로그 3.4MiB,
@@ -39,8 +39,13 @@ dry-run은 `spec.strategy.rollingUpdate: Forbidden: may not be specified when st
 
 ## 기존 클러스터의 첫 롤아웃
 
-첫 동기화에서 OpenSearch는 **새 빈 볼륨**으로 시작한다. 4단계가 끝날 때까지 OpenMetadata 검색은
-비어 있다. 엔티티·리니지·설정은 PostgreSQL에 있어 영향이 없다.
+이 절차는 Vagrant 랩뿐 아니라 Kakao 클러스터를 포함해 **full 프로파일을 렌더하는 모든 기존
+클러스터**에 해당한다. 첫 동기화에서 OpenSearch는 **새 빈 볼륨**으로 시작한다. 4단계가 끝날 때까지
+OpenMetadata 검색은 비어 있다. 엔티티·리니지·설정은 PostgreSQL에 있어 영향이 없다.
+
+동기화 뒤 4단계를 바로 실행한다. OpenMetadata 서버는 재시작하지 않고 엔티티 변경을 계속 검색 엔진에
+쓴다. 인덱스가 없는 동안에는 그 쓰기가 실패하거나 올바른 매핑 없이 인덱스를 만든다. 어느 쪽이든
+4단계의 재색인이 다시 만든다.
 
 1. 머지하고 ArgoCD가 `beluga-data`를 동기화하게 둔다. 예상 동작:
    - PVC `opensearch-data`가 생성된다. 파드가 스케줄될 때까지 `Pending`이고
@@ -48,7 +53,9 @@ dry-run은 `spec.strategy.rollingUpdate: Forbidden: may not be specified when st
    - 구 OpenSearch 파드가 종료되고 새 파드 하나가 뜬다. 이 동안 검색이 중단된다
      (수십 초와 OpenSearch 기동 시간).
    - `openmetadata-migration` Sync 훅이 `migrate`를 실행해 없는 인덱스를 매핑과 함께 만든다.
-     OpenSearch가 재시작하는 동안에는 재시도한다(`restartPolicy: OnFailure`).
+     훅과 OpenSearch Deployment가 모두 sync wave 0이라 `migrate`가 구 파드를 상대로 돌거나
+     OpenSearch가 내려가 있는 동안 돌 수 있다. 재시도는 하지만(`restartPolicy: OnFailure`)
+     동기화 뒤 인덱스가 **없을 수 있다**.
    - OpenMetadata 파드는 재시작하지 않는다.
 2. 볼륨과 파드를 확인한다.
 
@@ -59,7 +66,8 @@ dry-run은 `spec.strategy.rollingUpdate: Forbidden: may not be specified when st
      -o jsonpath='{.items[0].spec.volumes[?(@.name=="opensearch-data")].persistentVolumeClaim.claimName}{"\n"}'
    ```
 
-3. 인덱스가 있는지 확인한다(이 시점에는 문서 수 0이 정상이다).
+3. 인덱스를 확인한다. 이 시점에는 문서 수 0이 정상이다. 1단계의 이유로 목록이 비어 있을(인덱스가
+   아예 없을) 수도 있다. 두 경우 모두 4단계로 넘어간다.
 
    ```bash
    kubectl -n governance exec deploy/opensearch -c opensearch -- \
@@ -72,15 +80,23 @@ dry-run은 `spec.strategy.rollingUpdate: Forbidden: may not be specified when st
 
      ```bash
      kubectl -n governance exec deploy/openmetadata -c openmetadata -- \
-       /opt/openmetadata/bootstrap/openmetadata-ops.sh reindex
+       /opt/openmetadata/bootstrap/openmetadata-ops.sh reindex --force
      ```
+
+     `--force`가 필요하다. 1.13.3 사용법은 이 옵션을 "Force reindexing even if no index mapping
+     changes are detected"로 설명한다. 따라서 `migrate`가 이미 매핑을 만들어 두었다면 옵션 없는
+     `reindex`는 아무것도 하지 않을 수 있다. `--recreate-indexes`는 효과 없는 폐기 옵션으로 나온다.
 
    - **UI**: `https://metadata.<baseDomain>`에 관리자로 로그인해
      Settings → Applications → Search Indexing에서 Run now를 선택한다.
 
-   OpenMetadata 1.13.3의 `reindex`는 `<이름>_rebuild_<타임스탬프>` 스테이징 인덱스를 만들고
-   별칭을 옮기므로, 없는 인덱스나 매핑도 함께 복구한다.
-5. 문서가 돌아왔는지, 게이트웨이를 거친 검색이 되는지 확인한다.
+   랩의 현재 인덱스 이름이 `<이름>_rebuild_<타임스탬프>`인 것으로 보아, 재구축은 매핑을 갖춘 스테이징
+   인덱스를 만들고 별칭을 옮긴다. 이 근거로 재색인이 없는 인덱스와 매핑도 복구할 것으로 예상하지만,
+   빈 OpenSearch에 대해 여기서 실행해 본 적은 없다. 5단계에서도 인덱스가 없으면 `beluga-data`를
+   ArgoCD로 한 번 더 동기화해 `migrate` 훅이 실행 중인 OpenSearch에 인덱스를 만들게 한 뒤 4단계를
+   반복한다.
+5. 문서가 돌아왔는지, 게이트웨이를 거친 검색이 되는지 확인한다. 문서 수가 여전히 전부 0이면
+   재색인이 아무것도 하지 않은 것이다. `--force`를 넘겼는지 확인하고 출력을 읽는다.
 
    ```bash
    kubectl -n governance exec deploy/opensearch -c opensearch -- \
@@ -100,16 +116,30 @@ dry-run은 `spec.strategy.rollingUpdate: Forbidden: may not be specified when st
 
 ## 노드 손실
 
-`local-path` 볼륨은 한 노드에 묶인다. 그 노드가 영구히 사라지면 파드는 `Pending`에 머문다.
-명시적인 파괴 단계로 복구한다(인덱스는 파생 데이터다).
+`local-path` 볼륨은 한 노드에 묶인다. 파드는 그 노드에서만 실행되므로, 그 노드가 파드를 받을 수
+없으면 `Pending`에 머문다.
 
-```bash
-kubectl -n governance scale deploy/opensearch --replicas=0   # ArgoCD self-heal이 1로 되돌린다
-kubectl -n governance delete pvc opensearch-data
-```
+- **노드가 cordon/drain된 경우:** uncordon할 때까지 파드는 `Pending`이다. 잃는 것은 없으니 PVC를
+  지우지 않는다.
+- **노드가 `NotReady`지만 등록은 남아 있는 경우:** 구 파드가 `Terminating`에 머물고, PVC 보호가 그
+  파드가 사라질 때까지 PVC를 붙잡는다. 노드가 돌아올 것이면 기다린다. 돌아오지 않을 것이면 멈춘
+  파드를 먼저 강제 삭제한다.
 
-ArgoCD가 다음 동기화에서 PVC를 다시 만들고 파드는 다른 노드에 스케줄된다. 그 뒤 위 3–5단계를
-실행한다. `Prune=false,Delete=false`는 ArgoCD가 PVC를 지우는 것만 막고, 이 수동 삭제는 막지 않는다.
+  ```bash
+  kubectl -n governance delete pod -l app=opensearch --force --grace-period=0
+  ```
+
+- **노드가 영구히 사라진 경우:** PVC를 지운다. 명시적인 파괴 단계다(인덱스는 파생 데이터다).
+
+  ```bash
+  kubectl -n governance delete pvc opensearch-data
+  ```
+
+  `Pending` 파드는 볼륨을 마운트하지 않았으므로 삭제를 막지 않을 것이다(여기서 시험하지 않음).
+  ArgoCD가 다음 동기화에서 PVC를 다시 만들고 파드는 다른 노드에 스케줄된다. 그 뒤 위 3–5단계를
+  실행한다.
+
+`Prune=false,Delete=false`는 ArgoCD가 PVC를 지우는 것만 막고, 수동 삭제는 막지 않는다.
 
 ## 롤백
 
@@ -124,7 +154,7 @@ ArgoCD가 다음 동기화에서 PVC를 다시 만들고 파드는 다른 노드
 - **정적/렌더:** `tests/test_opensearch_pvc.py`(`make validate`에 포함).
 - **라이브, 비변경(Vagrant 랩, 2026-11-30):** 위 크기 실측; 이미지 사용자 `uid=1000 gid=1000`;
   렌더한 PVC와 Deployment를 ArgoCD 필드 매니저로 server-side dry-run했을 때 수락됨; `Recreate`
-  변형은 위 인용대로 거부됨; `openmetadata-ops.sh`에 `reindex` 명령이 있고, 마지막
+  변형은 위 인용대로 거부됨; `openmetadata-ops.sh`에 `reindex` 명령과 4단계에 인용한 `--force` 옵션이 있고, 마지막
   `openmetadata-migration` 로그에 `migrate`가 인덱스 매핑을 갱신한 기록이 있음.
-- **라이브 미측정:** 롤아웃 자체, 빈 OpenSearch에 대한 `migrate` 훅, `reindex` 실행과 서버
-  컨테이너에서의 메모리 사용, 노드 손실 절차.
+- **라이브 미측정:** 롤아웃 자체, 빈 OpenSearch에 대한 `migrate` 훅, `reindex --force` 실행(없는
+  인덱스를 다시 만드는지, 서버 컨테이너에서의 메모리 사용), 노드 손실의 모든 갈래.

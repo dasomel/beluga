@@ -99,7 +99,8 @@ spec:
         seccompProfile:
           type: RuntimeDefault
         # D-ES-OS-1: 이미지 사용자 UID/GID 1000(실측)이 PVC에 쓸 수 있게 볼륨 그룹을 맞춘다.
-        # local-path는 0777 디렉터리를 주지만 다른 프로비저너는 root 소유일 수 있다.
+        # kubelet은 local-path(hostPath) 볼륨에는 fsGroup을 적용하지 않는다. local-path는 0777 디렉터리를
+        # 주므로 쓰기가 되고, 이 설정은 root 소유 볼륨을 주는 다른 프로비저너를 위한 것이다.
         fsGroup: 1000
         fsGroupChangePolicy: OnRootMismatch
       # #117 D-RO4: 읽기 전용 루트에서 OpenSearch는 기동 시 config/opensearch.keystore(.tmp)를 만들려다

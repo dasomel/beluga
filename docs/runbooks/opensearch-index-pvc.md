@@ -21,7 +21,7 @@ The index is **derived data**. OpenMetadata's PostgreSQL database (`postgres-mai
 | PVC protection | n/a | `argocd.argoproj.io/sync-options: Prune=false,Delete=false` |
 | Workload kind | Deployment | Deployment (unchanged) |
 | Rollout strategy | RollingUpdate 25%/25% (default) | RollingUpdate `maxSurge: 0`, `maxUnavailable: 1` |
-| Pod `fsGroup` | none | 1000, `OnRootMismatch` (the image runs as UID/GID 1000) |
+| Pod `fsGroup` | none | 1000, `OnRootMismatch` (the image runs as UID/GID 1000). The kubelet does not apply it to `local-path` (hostPath) volumes, whose directory is created 0777; it is there for other provisioners |
 | Container ephemeral limit | 4Gi | 2Gi (config 64Mi + logs 1Gi + tmp 512Mi + writable layer) |
 
 Sizing, measured on the Vagrant lab on 2026-11-30: data directory 12.7MiB (indices 477KB),
@@ -40,8 +40,14 @@ OpenSearch needs because its `node.lock` allows one process per data directory.
 
 ## First rollout on an existing cluster
 
-The first sync starts OpenSearch on a **new, empty** volume. Search in OpenMetadata is empty until
-step 4 completes. Entities, lineage and settings are in PostgreSQL and are not affected.
+This applies to **every existing cluster that renders the full profile**, the Kakao cluster
+included, not only the Vagrant lab. The first sync starts OpenSearch on a **new, empty** volume.
+Search in OpenMetadata is empty until step 4 completes. Entities, lineage and settings are in
+PostgreSQL and are not affected.
+
+Run step 4 promptly after the sync. The OpenMetadata server does not restart, and it keeps
+writing entity changes to the search engine; while indexes are missing those writes fail or
+create indexes without the proper mappings. The reindex in step 4 rebuilds them either way.
 
 1. Merge and let ArgoCD sync `beluga-data`. Expect:
    - PVC `opensearch-data` created; it stays `Pending` until the pod is scheduled
@@ -49,7 +55,9 @@ step 4 completes. Entities, lineage and settings are in PostgreSQL and are not a
    - The old OpenSearch pod terminates and one new pod starts. Search is down for this window
      (tens of seconds plus OpenSearch start-up).
    - The `openmetadata-migration` Sync hook runs `migrate`, which creates missing indexes with
-     their mappings. It retries (`restartPolicy: OnFailure`) while OpenSearch restarts.
+     their mappings. The hook and the OpenSearch Deployment are both in sync wave 0, so `migrate`
+     can run against the old pod, or while OpenSearch is down. It retries
+     (`restartPolicy: OnFailure`), but the indexes **may be absent** after the sync.
    - The OpenMetadata pod does not restart.
 2. Check the volume and the pod:
 
@@ -60,7 +68,8 @@ step 4 completes. Entities, lineage and settings are in PostgreSQL and are not a
      -o jsonpath='{.items[0].spec.volumes[?(@.name=="opensearch-data")].persistentVolumeClaim.claimName}{"\n"}'
    ```
 
-3. Check that the indexes exist (a count of zero documents is expected at this point):
+3. Look at the indexes. Zero documents is expected at this point. An empty list (no indexes at
+   all) is also possible, for the reason in step 1; continue to step 4 in both cases:
 
    ```bash
    kubectl -n governance exec deploy/opensearch -c opensearch -- \
@@ -73,15 +82,23 @@ step 4 completes. Entities, lineage and settings are in PostgreSQL and are not a
 
      ```bash
      kubectl -n governance exec deploy/openmetadata -c openmetadata -- \
-       /opt/openmetadata/bootstrap/openmetadata-ops.sh reindex
+       /opt/openmetadata/bootstrap/openmetadata-ops.sh reindex --force
      ```
+
+     `--force` matters: the 1.13.3 usage text describes it as "Force reindexing even if no index
+     mapping changes are detected", so a plain `reindex` can be a no-op when `migrate` already
+     created the mappings. `--recreate-indexes` is listed as deprecated with no effect.
 
    - **UI**: sign in to `https://metadata.<baseDomain>` as an admin, open
      Settings → Applications → Search Indexing, and choose Run now.
 
-   In OpenMetadata 1.13.3 `reindex` builds staged `<name>_rebuild_<timestamp>` indexes and moves
-   the aliases, so it also repairs missing indexes or mappings.
-5. Confirm documents are back and search works through the gateway:
+   The lab's current indexes are named `<name>_rebuild_<timestamp>`, which indicates that a
+   rebuild creates staged indexes with mappings and moves the aliases. On that basis the reindex
+   is expected to repair missing indexes and mappings too; this has not been run against an empty
+   OpenSearch here. If step 5 still shows no indexes, trigger an ArgoCD sync of `beluga-data` so
+   the `migrate` hook creates them against the running OpenSearch, then repeat step 4.
+5. Confirm documents are back and search works through the gateway. If every count is still
+   zero, the reindex did nothing: check that `--force` was passed and read its output:
 
    ```bash
    kubectl -n governance exec deploy/opensearch -c opensearch -- \
@@ -101,17 +118,32 @@ the old pod is still terminating. That clears by itself within the termination g
 
 ## Node loss
 
-`local-path` volumes are bound to one node. If that node is gone for good, the pod stays
-`Pending`. Recover with an explicit, destructive step (the index is derived data):
+`local-path` volumes are bound to one node. The pod can only run there, so it stays `Pending`
+whenever that node cannot take it:
 
-```bash
-kubectl -n governance scale deploy/opensearch --replicas=0   # ArgoCD self-heal restores 1
-kubectl -n governance delete pvc opensearch-data
-```
+- **Node cordoned or drained:** the pod is `Pending` until the node is uncordoned. Nothing is
+  lost; do not delete the PVC.
+- **Node `NotReady` but still registered:** the old pod stays `Terminating`, and PVC protection
+  keeps the PVC until that pod is gone. If the node will come back, wait. If it will not,
+  force-delete the stuck pod first:
 
-ArgoCD recreates the PVC on the next sync and the pod schedules on another node. Then run
-steps 3–5 above. `Prune=false,Delete=false` only stops ArgoCD from deleting the PVC; it does not
-block this manual delete.
+  ```bash
+  kubectl -n governance delete pod -l app=opensearch --force --grace-period=0
+  ```
+
+- **Node gone for good:** delete the PVC. This is an explicit, destructive step; the index is
+  derived data:
+
+  ```bash
+  kubectl -n governance delete pvc opensearch-data
+  ```
+
+  A `Pending` pod has not mounted the volume, so it should not block the deletion (not tested
+  here). ArgoCD recreates the PVC on the next sync and the pod schedules on another node. Then
+  run steps 3–5 above.
+
+`Prune=false,Delete=false` only stops ArgoCD from deleting the PVC; it does not block a manual
+delete.
 
 ## Rollback
 
@@ -127,7 +159,8 @@ block this manual delete.
 - **Live, non-mutating (Vagrant lab, 2026-11-30):** sizes above; image user `uid=1000 gid=1000`;
   a server-side dry-run of the rendered PVC and Deployment with ArgoCD's field manager was
   accepted; the `Recreate` variant was rejected as quoted above; `openmetadata-ops.sh` lists the
-  `reindex` command, and the last `openmetadata-migration` log shows `migrate` updating index
-  mappings.
+  `reindex` command with the `--force` option quoted in step 4, and the last
+  `openmetadata-migration` log shows `migrate` updating index mappings.
 - **Not measured live:** the rollout itself, the `migrate` hook against an empty OpenSearch, a
-  `reindex` run and its memory use in the server container, and the node-loss procedure.
+  `reindex --force` run (whether it recreates absent indexes, and its memory use in the server
+  container), and every node-loss branch.
