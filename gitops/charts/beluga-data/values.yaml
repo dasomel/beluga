@@ -70,6 +70,9 @@ lakekeeper:
 # D12: 거버넌스 카탈로그 — 32GB 프로파일 기본 off, 48GB+에서 up.sh가 활성 (D8)
 openmetadata:
   enabled: false
+  # D-GOV-NODE-1 (#516): 거버넌스 JVM을 컨트롤 플레인 노드에 두지 않는다(required nodeAffinity).
+  # 워커가 없는 단일 노드 클러스터에서 openmetadata를 켤 때만 false로 둔다.
+  avoidControlPlane: true
 
 flink:
   storage:

@@ -58,7 +58,8 @@ OpenMetadata 검색은 비어 있다. 엔티티·리니지·설정은 PostgreSQL
      OpenSearch가 내려가 있는 동안 돌 수 있다. 재시도는 하지만(`restartPolicy: OnFailure`)
      동기화 뒤 인덱스가 **없을 수 있다**. 랩 실행에서는 첫 훅 파드가 재시도를 모두 소진했고
      (`BackoffLimitExceeded`), ArgoCD 자체 재시도에서 다른 노드에 뜬 두 번째 훅 파드로 동기화가
-     성공했다. "미해결 문제"를 본다.
+     성공했다. D-GOV-NODE-1 이후 훅은 컨트롤 플레인 노드에 올라갈 수 없다. "governance JVM은 컨트롤 플레인 노드에
+     두지 않는다"를 본다.
    - OpenMetadata 파드는 재시작하지 않는다.
 2. 볼륨과 파드를 확인한다.
 
@@ -168,16 +169,32 @@ OpenMetadata 검색은 비어 있다. 엔티티·리니지·설정은 PostgreSQL
 3. PVC는 `Prune=false` 때문에 남는다. 더 필요 없으면 직접 지운다:
    `kubectl -n governance delete pvc opensearch-data`.
 
-## 미해결 문제: 컨트롤 플레인 노드의 governance JVM
+## governance JVM은 컨트롤 플레인 노드에 두지 않는다 (D-GOV-NODE-1)
 
-OpenMetadata 서버(메모리 한도 2Gi)와 `openmetadata-migration` 훅 파드는 `master-1`에 스케줄될 수
-있다. `master-1`은 워크로드도 함께 돌리는 5.25Gi 컨트롤 플레인 노드다(평소 메모리 약 75% 사용,
-메모리 limit 합계 약 115%). 2026-11-30 랩 롤아웃에서 이 노드가 System OOM에 빠졌다. "근거와 한계"를
-본다. 이 변경에는 다음에 그 노드에서 훅이 도는 동기화에서 같은 일이 반복되는 것을 막는 장치가 없다.
+2026-11-30 랩 롤아웃에서 OpenMetadata 서버(메모리 한도 2Gi)와 첫 `openmetadata-migration` 훅 파드가
+`master-1`에서 돌았다. `master-1`은 워크로드도 함께 돌리는 5.25Gi 컨트롤 플레인 노드이고, 이 노드가
+System OOM에 빠졌다. "근거와 한계"를 본다.
 
-설계 결정이 필요하며 [이슈 #408](https://github.com/dasomel/beluga/issues/408)에서 추적한다. 이
-JVM들을 컨트롤 플레인 노드에서 떼어 놓을지(affinity 또는 taint), 노드나 워크로드 크기를 조정할지다.
-여기서는 구현하지 않는다.
+[이슈 #516](https://github.com/dasomel/beluga/issues/516) 이후 OpenMetadata 서버, migration 훅 Job,
+OpenSearch는 required 노드 어피니티(`node-role.kubernetes.io/control-plane` `DoesNotExist`)를 갖는다.
+`openmetadata.avoidControlPlane`(차트 기본값 `true`)으로 켜고 끈다.
+
+- **보장하는 것:** 스케줄러는 이 세 파드를 컨트롤 플레인 역할 라벨이 있는 노드에 둘 수 없다.
+  `preferred` 규칙은 노드 순위만 매기므로 스케줄러가 여전히 컨트롤 플레인 노드를 고를 수 있어
+  채택하지 않았다.
+- **하지 않는 것:** 다른 워크로드를 컨트롤 플레인 노드에서 옮기지 않고, 이 JVM들이 워커에서 쓰는
+  양을 제한하지도 않는다. 워커도 메모리가 부족해질 수 있으니 CLI 재색인 전에는 4단계대로
+  `kubectl top node`를 확인한다.
+- **실행 중인 파드:** 규칙은 `IgnoredDuringExecution`이다. 이미 컨트롤 플레인 노드에 있는 파드는 다시
+  만들어질 때만 옮겨진다. 이 규칙을 들이는 동기화는 파드 템플릿을 바꾸므로 두 Deployment가 한 번
+  롤링된다.
+- **OpenSearch 볼륨:** `local-path` 볼륨은 OpenSearch를 그 볼륨이 있는 노드에 묶는다. 그 노드가
+  컨트롤 플레인 노드라면 규칙이 켜진 상태에서 파드는 Pending으로 남는다. PVC를 지우고 재색인한다
+  ("노드 손실" 참고). 랩에서는 볼륨이 `worker-3`에 있어 규칙과 볼륨이 어긋나지 않는다.
+- **단일 노드 클러스터:** 워커가 없으면 세 파드 모두 Pending이 된다(`FailedScheduling`: node
+  affinity). 그런 클러스터는 값 파일에서 `openmetadata.avoidControlPlane: false`로 둔다.
+- **라이브 미측정:** 이 규칙이 들어간 동기화, 그리고 `SystemOOM` 이벤트 없이 끝나는 migration 훅과
+  재색인. 이슈 #516의 수용 기준이다.
 
 ## 근거와 한계
 
