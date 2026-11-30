@@ -343,8 +343,10 @@ behavior are **to confirm live**; this does not add automatic retries of failed 
   removal over an interval, recent/active task logs in the UI, helper shutdown behavior.
 - Controlled over-limit eviction/replacement in a disposable test workload, retained PVC
   data and service recovery; no production fault is authorized here.
-- OpenSearch on its PVC (D-ES-OS-1): the first rollout, the `migrate` hook against an empty
-  OpenSearch, a `reindex` run, and the index surviving a pod restart.
+- OpenSearch on its PVC (D-ES-OS-1): the first rollout, the `migrate` hook and a capped-heap
+  `reindex --force` were measured on the lab on 2026-11-30 (see the runbook's evidence section).
+  Still to confirm: search through the gateway UI, the index surviving a pod restart, the
+  node-loss branches and the Kakao cluster.
 - Installed CNPG CRD: `kubectl explain cluster.spec.ephemeralVolumesSizeLimit` and
   `cluster.spec.resources`; field retention, generated Pod disk budgets/emptyDirs,
   effective shared_buffers, parallel-query shm growth and unchanged memory limits.

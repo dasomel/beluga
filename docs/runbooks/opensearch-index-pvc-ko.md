@@ -67,7 +67,8 @@ OpenMetadata 검색은 비어 있다. 엔티티·리니지·설정은 PostgreSQL
    ```
 
 3. 인덱스를 확인한다. 이 시점에는 문서 수 0이 정상이다. 1단계의 이유로 목록이 비어 있을(인덱스가
-   아예 없을) 수도 있다. 두 경우 모두 4단계로 넘어간다.
+   아예 없을) 수도 있다. 두 경우 모두 4단계로 넘어간다. 2026-11-30 랩 롤아웃에서는 이 시점에 인덱스가
+   있었다(인덱스 62개, 문서 1건). 그 실행에서는 `migrate`가 빈 OpenSearch에 인덱스를 만든 것이다.
 
    ```bash
    kubectl -n governance exec deploy/opensearch -c opensearch -- \
@@ -75,13 +76,20 @@ OpenMetadata 검색은 비어 있다. 엔티티·리니지·설정은 PostgreSQL
    ```
 
 4. 데이터베이스에서 문서를 다시 만든다. 둘 중 하나를 쓴다.
-   - **CLI**(UI 토큰 불필요). 메모리 한도 2Gi인 서버 컨테이너 안에 두 번째 JVM을 띄우므로 서버가
-     한가할 때 실행한다.
+   - **CLI**(UI 토큰 불필요). 아래처럼 CLI의 힙을 제한한다.
 
      ```bash
      kubectl -n governance exec deploy/openmetadata -c openmetadata -- \
+       env JAVA_TOOL_OPTIONS="-Xmx384m -XX:+UseSerialGC" \
        /opt/openmetadata/bootstrap/openmetadata-ops.sh reindex --force
      ```
+
+     **힙 제한 없이 실행하지 않는다.** CLI는 서버 컨테이너(메모리 한도 2Gi, 서버 힙 `-Xmx1G`) 안에
+     자체 힙 한도가 없는 두 번째 JVM을 띄운다. 2026-11-30에 제한 없이 실행했을 때 명령은 137로
+     끝났고 OpenMetadata 서버 컨테이너가 OOMKilled되어 한 번 재시작했으며, 재색인은 되지 않았다.
+     위 제한을 준 같은 명령은 0으로 끝났고("Overall: 37/37 (100.0%) - Elapsed: 1m 41s") 서버는
+     재시작하지 않았다. 카탈로그가 더 크면 더 큰 제한이나 UI 경로가 필요할 수 있으며, 이는 측정하지
+     않았다.
 
      `--force`가 필요하다. 1.13.3 사용법은 이 옵션을 "Force reindexing even if no index mapping
      changes are detected"로 설명한다. 따라서 `migrate`가 이미 매핑을 만들어 두었다면 옵션 없는
@@ -90,9 +98,9 @@ OpenMetadata 검색은 비어 있다. 엔티티·리니지·설정은 PostgreSQL
    - **UI**: `https://metadata.<baseDomain>`에 관리자로 로그인해
      Settings → Applications → Search Indexing에서 Run now를 선택한다.
 
-   랩의 현재 인덱스 이름이 `<이름>_rebuild_<타임스탬프>`인 것으로 보아, 재구축은 매핑을 갖춘 스테이징
-   인덱스를 만들고 별칭을 옮긴다. 이 근거로 재색인이 없는 인덱스와 매핑도 복구할 것으로 예상하지만,
-   빈 OpenSearch에 대해 여기서 실행해 본 적은 없다. 5단계에서도 인덱스가 없으면 `beluga-data`를
+   재색인은 매핑을 갖춘 `<이름>_rebuild_<타임스탬프>` 스테이징 인덱스를 만들고 승격한다(2026-11-30 랩
+   실행에서 확인). 이 근거로 없는 인덱스도 복구할 것으로 예상하지만, 그 경우는 이번 실행에서 생기지
+   않았다. 3단계에서 인덱스가 이미 있었기 때문이다. 5단계에서도 인덱스가 없으면 `beluga-data`를
    ArgoCD로 한 번 더 동기화해 `migrate` 훅이 실행 중인 OpenSearch에 인덱스를 만들게 한 뒤 4단계를
    반복한다.
 5. 문서가 돌아왔는지, 게이트웨이를 거친 검색이 되는지 확인한다. 문서 수가 여전히 전부 0이면
@@ -156,5 +164,18 @@ OpenMetadata 검색은 비어 있다. 엔티티·리니지·설정은 PostgreSQL
   렌더한 PVC와 Deployment를 ArgoCD 필드 매니저로 server-side dry-run했을 때 수락됨; `Recreate`
   변형은 위 인용대로 거부됨; `openmetadata-ops.sh`에 `reindex` 명령과 4단계에 인용한 `--force` 옵션이 있고, 마지막
   `openmetadata-migration` 로그에 `migrate`가 인덱스 매핑을 갱신한 기록이 있음.
-- **라이브 미측정:** 롤아웃 자체, 빈 OpenSearch에 대한 `migrate` 훅, `reindex --force` 실행(없는
-  인덱스를 다시 만드는지, 서버 컨테이너에서의 메모리 사용), 노드 손실의 모든 갈래.
+- **라이브 롤아웃(Vagrant 랩, 2026-11-30, #511 머지 뒤):**
+  - ArgoCD가 머지를 자동 동기화했다. PVC `opensearch-data`는 `Bound`(2Gi, `local-path`)이고, 새
+    파드는 `worker-3`에서 클레임을 마운트해 실행 중이며, 롤아웃이 성공했고
+    `openmetadata-migration` 훅이 완료됐다.
+  - 인덱스와 문서 수: 이전 인덱스 78개 / 문서 77건; 동기화 뒤 재색인 전 62 / 1; 재색인 뒤 134 / 32
+    (user 18, tag 9, classification 2, team 1, metadata_service 1, 플러그인 문서 1건).
+  - 힙 제한 없는 `reindex --force`는 137로 끝났고 서버 컨테이너를 OOMKilled시켰다
+    (`lastState.terminated.reason=OOMKilled`, 2026-11-30T01:59:36Z, 재시작 횟수 1). 4단계의 제한을 준
+    명령은 0으로 끝났고 추가 재시작이 없었다.
+  - 데이터 경로는 노드 파일시스템(975G, 5% 사용)을 보고한다. `local-path`에서 예상한 대로다.
+- **설명되지 않은 것:** 재색인 뒤 문서 합계(32)가 변경 전 합계(77)와 다르다. 원인은 확인하지
+  않았다. 이전 수치에 오래된 rebuild 인덱스나 soft-delete된 엔티티가 포함됐을 수 있다.
+- **라이브 미측정:** 재색인 뒤 게이트웨이 UI를 거친 검색; 인덱스가 전혀 없는 OpenSearch에 대한
+  재색인; 이후 파드 재시작에서 인덱스가 유지되는지; 노드 손실의 모든 갈래; Kakao 클러스터; 더 큰
+  카탈로그에 필요한 힙 제한.

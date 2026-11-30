@@ -69,7 +69,9 @@ create indexes without the proper mappings. The reindex in step 4 rebuilds them 
    ```
 
 3. Look at the indexes. Zero documents is expected at this point. An empty list (no indexes at
-   all) is also possible, for the reason in step 1; continue to step 4 in both cases:
+   all) is also possible, for the reason in step 1; continue to step 4 in both cases. In the lab
+   rollout on 2026-11-30 the indexes were present here (62 indexes, 1 document), so `migrate` did
+   create them on the empty OpenSearch in that run:
 
    ```bash
    kubectl -n governance exec deploy/opensearch -c opensearch -- \
@@ -77,13 +79,20 @@ create indexes without the proper mappings. The reindex in step 4 rebuilds them 
    ```
 
 4. Rebuild the documents from the database. Either:
-   - **CLI** (no UI token needed). It starts a second JVM inside the server container, which has a
-     2Gi memory limit; run it when the server is idle:
+   - **CLI** (no UI token needed). Cap the CLI's heap as shown:
 
      ```bash
      kubectl -n governance exec deploy/openmetadata -c openmetadata -- \
+       env JAVA_TOOL_OPTIONS="-Xmx384m -XX:+UseSerialGC" \
        /opt/openmetadata/bootstrap/openmetadata-ops.sh reindex --force
      ```
+
+     **Do not run it without the heap cap.** The CLI starts a second JVM inside the server
+     container (2Gi memory limit, server heap `-Xmx1G`) with no heap limit of its own. On
+     2026-11-30 the uncapped command exited 137 and the OpenMetadata server container was
+     OOMKilled and restarted once; nothing was reindexed. With the cap above the same command
+     exited 0 ("Overall: 37/37 (100.0%) - Elapsed: 1m 41s") and the server did not restart. A
+     larger catalog may need a larger cap or the UI route; that has not been measured.
 
      `--force` matters: the 1.13.3 usage text describes it as "Force reindexing even if no index
      mapping changes are detected", so a plain `reindex` can be a no-op when `migrate` already
@@ -92,10 +101,10 @@ create indexes without the proper mappings. The reindex in step 4 rebuilds them 
    - **UI**: sign in to `https://metadata.<baseDomain>` as an admin, open
      Settings → Applications → Search Indexing, and choose Run now.
 
-   The lab's current indexes are named `<name>_rebuild_<timestamp>`, which indicates that a
-   rebuild creates staged indexes with mappings and moves the aliases. On that basis the reindex
-   is expected to repair missing indexes and mappings too; this has not been run against an empty
-   OpenSearch here. If step 5 still shows no indexes, trigger an ArgoCD sync of `beluga-data` so
+   The reindex builds staged `<name>_rebuild_<timestamp>` indexes with mappings and promotes
+   them (confirmed in the lab run on 2026-11-30). On that basis it is expected to repair absent
+   indexes too, but that case did not occur in the run, because the indexes were already present
+   at step 3. If step 5 still shows no indexes, trigger an ArgoCD sync of `beluga-data` so
    the `migrate` hook creates them against the running OpenSearch, then repeat step 4.
 5. Confirm documents are back and search works through the gateway. If every count is still
    zero, the reindex did nothing: check that `--force` was passed and read its output:
@@ -161,6 +170,20 @@ delete.
   accepted; the `Recreate` variant was rejected as quoted above; `openmetadata-ops.sh` lists the
   `reindex` command with the `--force` option quoted in step 4, and the last
   `openmetadata-migration` log shows `migrate` updating index mappings.
-- **Not measured live:** the rollout itself, the `migrate` hook against an empty OpenSearch, a
-  `reindex --force` run (whether it recreates absent indexes, and its memory use in the server
-  container), and every node-loss branch.
+- **Live rollout (Vagrant lab, 2026-11-30, after the #511 merge):**
+  - ArgoCD auto-synced the merge. PVC `opensearch-data` is `Bound` (2Gi, `local-path`), the new
+    pod runs on `worker-3` with the claim mounted, the rollout succeeded and the
+    `openmetadata-migration` hook completed.
+  - Index and document counts: 78 indexes / 77 documents before; 62 / 1 after the sync and
+    before the reindex; 134 / 32 after the reindex (user 18, tag 9, classification 2, team 1,
+    metadata_service 1, plus one plugin document).
+  - The uncapped `reindex --force` exited 137 and OOMKilled the server container
+    (`lastState.terminated.reason=OOMKilled` at 2026-11-30T01:59:36Z, restart count 1). The
+    capped command in step 4 exited 0 with no further restart.
+  - The data path reports the node filesystem (975G, 5% used), as expected for `local-path`.
+- **Not explained:** the document total after the reindex (32) differs from the total before
+  the change (77). The cause was not established; the earlier count may have included stale
+  rebuild indexes or soft-deleted entities.
+- **Not measured live:** search through the gateway UI after the reindex; a reindex against an
+  OpenSearch with no indexes at all; the index surviving a later pod restart; every node-loss
+  branch; the Kakao cluster; the heap cap needed for a larger catalog.

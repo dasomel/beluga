@@ -53,6 +53,7 @@
 
 ### Fixed
 
+- OpenSearch 인덱스 런북(`docs/runbooks/opensearch-index-pvc-ko.md`): 문서화한 재색인 명령이 이제 CLI 힙을 제한한다(`JAVA_TOOL_OPTIONS="-Xmx384m -XX:+UseSerialGC"`). 처음 적힌 대로 실행한 `openmetadata-ops.sh reindex --force`는 2Gi OpenMetadata 서버 컨테이너 안에 힙 제한 없는 두 번째 JVM을 띄워, 2026-11-30 랩 롤아웃에서 137로 끝나고 서버를 OOMKilled시켰다. 런북에 그 롤아웃의 실측 결과도 기록했다.
 - Flink HA 핸들 가드(`repair` 모드): 결과를 알 수 없는 삭제(패치 전송 뒤 타임아웃·연결 끊김·5xx 응답)에서는 백업 항목을 지우지 않고 남긴다. API 서버가 실제로 삭제를 적용했더라도 저장본이 남는다. 명확한 4xx 거부일 때만 항목을 지운다.
 - 깨진 Flink HA 체크포인트 핸들을 JobManager 시작 전에 찾아낸다(#412, D-FHA-1). JobManager init 컨테이너(`ha-handle-guard`)가 콜드 부트 뒤 API 서버와 저장소를 기다린 다음(최대 `startupWaitSeconds`, 기본 600초) 보존된 모든 `checkpointID-*` 핸들의 객체를 읽어 본다. 객체가 유예 시간(기본 300초) 내내 읽히지 않으면서(404, 빈 본문 또는 잘린 본문) `jobGraph-*` 대조 객체는 정상으로 읽히면 깨진 것으로 확정한다. 기본값 `report` 모드는 이를 정확한 복구 명령과 함께 로그에 남길 뿐 아무것도 바꾸지 않으므로, 운영자가 런북을 실행할 때까지 JobManager는 계속 재시작한다. 선택 사항인 `repair` 모드는 값을 ConfigMap `flink-cluster-ha-guard-backup`에 저장하고 키를 제거해 잡이 그 체크포인트의 상태 없이 재시작하게 한다. 이 모드는 라이브에서 실행해 본 적이 없다. `flink.haHandleGuard.mode=off`로 가드를 뺀다.
 - 부트스트랩이 오퍼레이터를 설치하기 전에 차트 소유 ephemeral-storage LimitRange를 먼저 적용한다(D-ES-LR-2, #408). Strimzi·Flink 오퍼레이터 파드는 차트 동기화보다 먼저 떠서, 새 클러스터에서는 첫 재시작 전까지 ephemeral-storage 제한이 없었다. 기존 클러스터는 해당 파드가 교체될 때까지 그대로다.
