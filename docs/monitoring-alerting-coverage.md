@@ -18,6 +18,16 @@ To turn it on (all three are required, otherwise the chart fails to render):
    An `ipBlock` rule on TCP 443 is rejected by `check-alerting-pipeline.py` (D-ALERT-14) and needs a reviewed
    contract change first.
 
+Do step 1 before step 2. The chart cannot check that the Secret exists, and the Alertmanager Deployment is
+`Recreate` with a required Secret volume: if the Secret or its key is missing when the change syncs, the running
+Alertmanager pod is stopped and the new one stays in `ContainerCreating` (`kubectl -n platform-system describe pod
+-l app=alertmanager` shows `FailedMount ... secret "alertmanager-receiver" not found`), so the Alertmanager UI
+and silences are unavailable and `tests/31` fails. Fix: create the Secret with the configured key (the pod then
+starts on its own), or set `receiver.enabled: false` again.
+
+Every `extraEgress` rule needs both `to` and `ports` while the receiver is enabled; an empty rule would allow all
+egress and fails the render.
+
 Routing when enabled: `critical` and `warning` alerts go to the receiver (critical repeats hourly, warning every
 4 hours); `Watchdog` and any other severity stay on the null receiver. Evidence so far is render-only
 (`tests/test_alertmanager_receiver.py`); delivery has not been measured live. A lab check without any external

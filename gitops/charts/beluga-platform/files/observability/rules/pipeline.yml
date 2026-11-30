@@ -22,7 +22,7 @@ groups:
     annotations:
       summary: Alerting pipeline watchdog
       description: Always fires after 1m. Presence in vmalert and Alertmanager proves evaluation and delivery only;
-        no external notification channel is configured.
+        it is never routed to a notification receiver.
       runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/cdc-slot-wal-retention.md
   # D-ALERT-21 (#412): Flink JobManager 비응답/실행 중 잡 0개 및 반복 재시작 경보.
   # 비용: 5m 평가 지연, 정적 Service로 JobManager만 직접 스크레이프; 탈출구: 임계값/주기를 실측 후 조정.

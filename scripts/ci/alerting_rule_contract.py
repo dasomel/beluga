@@ -196,7 +196,18 @@ def expected_alertmanager_config(alertmanager):
     kind = receiver['type']
     require(kind in ('webhook', 'slack'), 'receiver type must be webhook or slack')
     require(bool(receiver.get('secretName')) and bool(receiver.get('secretKey')), 'receiver needs a Secret reference')
-    require(bool(alertmanager.get('extraEgress')), 'receiver needs an explicit egress rule')
+    require(isinstance(receiver['secretName'], str) and isinstance(receiver['secretKey'], str),
+            'receiver Secret reference must be strings')
+    require(isinstance(receiver.get('sendResolved'), bool), 'receiver sendResolved must be a boolean')
+    for field in ('criticalGroupWait', 'criticalRepeatInterval'):
+        value = receiver.get(field)
+        require(isinstance(value, str) and re.fullmatch(r'([0-9]+(ms|s|m|h|d|w|y))+', value),
+                f'receiver {field} must be a duration')
+    egress = alertmanager.get('extraEgress')
+    require(bool(egress), 'receiver needs an explicit egress rule')
+    # An empty rule, or one without `to`/`ports`, allows all egress in a NetworkPolicy.
+    require(all(isinstance(rule, dict) and rule.get('to') and rule.get('ports') for rule in egress),
+            'receiver egress rules need non-empty to and ports')
     integration = {'send_resolved': receiver['sendResolved']}
     if kind == 'slack':
         integration['api_url_file'] = RECEIVER_URL_FILE

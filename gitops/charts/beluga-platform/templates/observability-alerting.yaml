@@ -14,8 +14,26 @@
 {{- if or (not $recv.secretName) (not $recv.secretKey) }}
 {{- fail "observability.alertmanager.receiver.enabled requires secretName and secretKey (the URL is read only from a Secret)" }}
 {{- end }}
+{{- if or (not (kindIs "string" $recv.secretName)) (not (kindIs "string" $recv.secretKey)) }}
+{{- fail "observability.alertmanager.receiver.secretName and secretKey must be strings" }}
+{{- end }}
+{{- if not (kindIs "bool" $recv.sendResolved) }}
+{{- fail "observability.alertmanager.receiver.sendResolved must be a boolean" }}
+{{- end }}
+{{- range $field := list "criticalGroupWait" "criticalRepeatInterval" }}
+{{- $value := index $recv $field }}
+{{- if or (not (kindIs "string" $value)) (not (regexMatch "^([0-9]+(ms|s|m|h|d|w|y))+$" $value)) }}
+{{- fail (printf "observability.alertmanager.receiver.%s must be a duration such as 10s or 1h" $field) }}
+{{- end }}
+{{- end }}
 {{- if not $am.extraEgress }}
 {{- fail "observability.alertmanager.receiver.enabled requires observability.alertmanager.extraEgress (the pod egress is DNS-only otherwise)" }}
+{{- end }}
+{{- /* 빈 규칙({})이나 to/ports가 없는 규칙은 NetworkPolicy에서 전체 허용이다. 수신자를 켤 때는 거부한다. */}}
+{{- range $am.extraEgress }}
+{{- if or (not (kindIs "map" .)) (not .to) (not .ports) }}
+{{- fail "observability.alertmanager.extraEgress rules need non-empty `to` and `ports` when the receiver is enabled (an empty rule allows all egress)" }}
+{{- end }}
 {{- end }}
 {{- if not (regexMatch "^[a-z][a-z0-9-]{0,62}$" $recv.name) }}
 {{- fail "observability.alertmanager.receiver.name must match ^[a-z][a-z0-9-]{0,62}$" }}
@@ -246,10 +264,10 @@ spec:
         # 파일을 다시 읽으므로 URL 교체에 재시작이 필요 없다.
         - name: receiver
           secret:
-            secretName: {{ $recv.secretName }}
+            secretName: {{ $recv.secretName | quote }}
             defaultMode: 0440
             items:
-              - key: {{ $recv.secretKey }}
+              - key: {{ $recv.secretKey | quote }}
                 path: url
 {{- end }}
         - name: data

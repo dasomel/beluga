@@ -139,8 +139,13 @@ and Alertmanager over Grafana-managed evaluation. ADR-0010 is occupied; use 0011
   goes to the receiver with `group_wait: 10s` and `repeat_interval: 1h`, `severity="warning"`
   goes to it with the root timings (30s / 5m / 4h); anything else stays on the default receiver.
   Fail-closed: the render fails when the receiver is enabled without a Secret reference, without
-  an explicit `extraEgress` rule (the pod's egress is DNS-only otherwise), with an unknown type,
-  or with a name that collides with an existing receiver. The chart renders no Secret and opens
+  an explicit `extraEgress` rule (the pod's egress is DNS-only otherwise), with an `extraEgress`
+  rule that lacks `to` or `ports` (an empty rule allows all egress), with an unknown type, a
+  non-boolean `sendResolved`, a malformed duration, or a name that collides with an existing receiver.
+  The render cannot see the Secret: the volume is required and the Deployment is `Recreate`, so
+  enabling before the Secret and key exist stops the running Alertmanager and leaves the new pod in
+  `ContainerCreating` (`FailedMount`), with the UI and silences unavailable until the Secret is
+  created. Create the Secret first. The chart renders no Secret and opens
   no egress by itself. Alertmanager re-reads the file per notification, so rotating the URL needs
   no restart; enabling or changing the routing rolls the pod through `checksum/config`.
   Cost: the operator supplies the Secret and the egress rule together, and the offline network

@@ -54,7 +54,7 @@ def checksum(docs):
 
 def enabled_values(**receiver):
     values = copy.deepcopy(VALUES)
-    values["receiver"].update(enabled=True, secretName="alertmanager-receiver", **receiver)
+    values["receiver"].update({"enabled": True, "secretName": "alertmanager-receiver", **receiver})
     values["extraEgress"] = SINK
     return values
 
@@ -128,12 +128,22 @@ class AlertmanagerReceiverTest(unittest.TestCase):
             "type must be webhook or slack": [*ENABLE, "--set", PREFIX + "receiver.type=email"],
             "collides with a receiver": [*ENABLE, "--set-string", PREFIX + "receiver.name=null"],
             "name must match": [*ENABLE, "--set", PREFIX + "receiver.name=Bad_Name"],
+            "secretName and secretKey must be strings": [*ENABLE, "--set", PREFIX + "receiver.secretName=123"],
+            "sendResolved must be a boolean": [*ENABLE, "--set-string", PREFIX + "receiver.sendResolved=yes"],
+            "criticalGroupWait must be a duration": [*ENABLE, "--set-string", PREFIX + "receiver.criticalGroupWait="],
+            "criticalRepeatInterval must be a duration": [
+                *ENABLE, "--set-string", PREFIX + "receiver.criticalRepeatInterval=soon"],
         }
         for message, flags in cases.items():
             with self.subTest(message=message):
                 result = render(*flags)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
+        for rule in ({}, {"to": SINK[0]["to"]}, {"ports": SINK[0]["ports"]}, {"to": [], "ports": SINK[0]["ports"]}):
+            with self.subTest(rule=rule):
+                result = render(*ENABLE[:4], "--set-json", PREFIX + "extraEgress=" + json.dumps([SINK[0], rule]))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("need non-empty `to` and `ports`", result.stderr)
 
     def test_wiring_contract_rejects_an_inline_url_or_an_unexpected_mount(self):
         values = enabled_values()
@@ -155,8 +165,23 @@ class AlertmanagerReceiverTest(unittest.TestCase):
         find(opened, "NetworkPolicy", "alertmanager-egress")["spec"]["egress"].append(SINK[0])
         with self.assertRaises(ValueError):
             validate_receiver_wiring(opened, VALUES)
-        with self.assertRaises(ValueError):
-            expected_alertmanager_config({**values, "extraEgress": []})
+        for egress in ([], [{}], [SINK[0], {"to": SINK[0]["to"]}], [{"ports": SINK[0]["ports"]}]):
+            with self.subTest(egress=egress), self.assertRaises(ValueError):
+                expected_alertmanager_config({**values, "extraEgress": egress})
+        for field, bad in (("sendResolved", "yes"), ("criticalGroupWait", ""), ("criticalRepeatInterval", "soon"),
+                           ("criticalRepeatInterval", 3600), ("secretName", 123)):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                expected_alertmanager_config(enabled_values(**{field: bad}))
+
+    def test_disabled_keeps_accepting_any_extra_egress_and_quotes_the_secret_reference(self):
+        # The stricter rule shape applies only while the receiver is enabled (existing value sets keep working).
+        loose = render("--set-json", PREFIX + "extraEgress=" + json.dumps([{"ports": SINK[0]["ports"]}]))
+        self.assertEqual(loose.returncode, 0, loose.stderr)
+        quoted = render(*ENABLE, "--set-string", PREFIX + "receiver.secretKey=true")
+        self.assertEqual(quoted.returncode, 0, quoted.stderr)
+        volumes = find(docs_of(quoted), "Deployment", "alertmanager")["spec"]["template"]["spec"]["volumes"]
+        self.assertEqual(next(v for v in volumes if v["name"] == "receiver")["secret"]["items"],
+                         [{"key": "true", "path": "url"}])
 
 
 if __name__ == "__main__":

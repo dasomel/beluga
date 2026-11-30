@@ -17,6 +17,15 @@ Alertmanager의 출하 설정은 여전히 null 수신자다. 규칙 22개는 �
 3. 목적지를 `observability.alertmanager.extraEgress`에 NetworkPolicy egress 규칙(피어와 포트)으로 추가한다.
    TCP 443의 `ipBlock` 규칙은 `check-alerting-pipeline.py`(D-ALERT-14)가 거부하므로 계약 변경 리뷰가 먼저 필요하다.
 
+1번을 2번보다 먼저 한다. 차트는 Secret의 존재를 확인할 수 없고, Alertmanager Deployment는 `Recreate`이며
+Secret 볼륨이 필수다. 변경이 동기화될 때 Secret이나 키가 없으면 실행 중인 Alertmanager 파드가 멈추고 새 파드는
+`ContainerCreating`에 머문다(`kubectl -n platform-system describe pod -l app=alertmanager`에
+`FailedMount ... secret "alertmanager-receiver" not found`가 보인다). 그동안 Alertmanager UI와 silence를 쓸 수 없고
+`tests/31`이 실패한다. 조치: 설정한 키로 Secret을 만들면 파드가 스스로 뜬다. 또는 `receiver.enabled: false`로 되돌린다.
+
+수신자를 켠 동안에는 모든 `extraEgress` 규칙에 `to`와 `ports`가 둘 다 있어야 한다. 빈 규칙은 전체 egress 허용이라
+렌더가 실패한다.
+
 켰을 때의 라우팅: `critical`과 `warning` 경보는 수신자로 간다(critical은 1시간, warning은 4시간마다 반복).
 `Watchdog`와 그 밖의 심각도는 null 수신자에 남는다. 지금까지의 증거는 렌더 검사뿐이며
 (`tests/test_alertmanager_receiver.py`) 전달은 라이브로 측정하지 않았다. 외부 서비스 없이 랩에서 확인하려면

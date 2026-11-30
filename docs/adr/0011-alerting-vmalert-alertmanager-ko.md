@@ -125,8 +125,12 @@ Alertmanager를 선택했다. ADR-0010이 사용 중이므로 0011을 쓴다.
   들어가지 않는다. 라우팅: `Watchdog`는 기본 수신자에 남고, `severity="critical"`은 `group_wait: 10s`,
   `repeat_interval: 1h`로, `severity="warning"`은 루트 주기(30s / 5m / 4h)로 수신자에 간다. 그 밖의
   경보는 기본 수신자에 남는다. fail-closed: Secret 참조가 없거나, 명시적 `extraEgress` 규칙이 없거나
-  (없으면 파드 egress는 DNS뿐이다), 타입이 알 수 없는 값이거나, 이름이 기존 수신자와 겹치면 렌더가
-  실패한다. 차트는 Secret을 만들지 않고 egress도 스스로 열지 않는다. Alertmanager는 통지 때마다 파일을
+  (없으면 파드 egress는 DNS뿐이다), `extraEgress` 규칙에 `to`나 `ports`가 없거나(빈 규칙은 전체 egress
+  허용이다), 타입이 알 수 없는 값이거나, `sendResolved`가 불리언이 아니거나, 주기 형식이 틀리거나, 이름이
+  기존 수신자와 겹치면 렌더가 실패한다. 렌더는 Secret을 볼 수 없다. 볼륨은 필수이고 Deployment는
+  `Recreate`이므로, Secret과 키가 생기기 전에 켜면 실행 중인 Alertmanager가 멈추고 새 파드는
+  `ContainerCreating`(`FailedMount`)에 머문다. Secret을 만들 때까지 UI와 silence를 쓸 수 없다.
+  Secret을 먼저 만든다. 차트는 Secret을 만들지 않고 egress도 스스로 열지 않는다. Alertmanager는 통지 때마다 파일을
   다시 읽으므로 URL 교체에 재시작이 필요 없고, 수신자를 켜거나 라우팅을 바꾸면 `checksum/config`로
   파드가 교체된다.
   비용: 운영자가 Secret과 egress 규칙을 함께 준비해야 한다. 오프라인 네트워크 계약(D-ALERT-14)은
