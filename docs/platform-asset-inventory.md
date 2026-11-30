@@ -161,11 +161,12 @@ All 25 distinct container images from the listed profiles appear below. Matching
 
 ## 4. Persistent Storage Assets & Volume Claims
 
-A total of 10 persistent volume claims, volume claim templates, and operator-managed cluster storage specifications are cataloged.
+A total of 11 persistent volume claims, volume claim templates, and operator-managed cluster storage specifications are cataloged.
 
 | Asset Name | Storage Type | Namespace | Declared Capacity | Consumer Workload | Profile | Declared Source |
 |---|---|---|---|---|---|---|
 | `postgres-main-storage` | CNPG Cluster Managed Storage | `database` | `5Gi` | `Cluster/database/postgres-main` | default | [`beluga-data/templates/02-cnpg.yaml`](../gitops/charts/beluga-data/templates/02-cnpg.yaml) |
+| `opensearch-data` | Standalone PVC | `governance` | `2Gi` | `Deployment/governance/opensearch` | Conditional: 48GB+, all-enabled | [`beluga-data/templates/11-openmetadata.yaml`](../gitops/charts/beluga-data/templates/11-openmetadata.yaml) |
 | `openldap-config` | Standalone PVC | `iam` | `1Gi` | `Deployment/iam/openldap` | default | [`beluga-platform/templates/openldap.yaml`](../gitops/charts/beluga-platform/templates/openldap.yaml) |
 | `openldap-data` | Standalone PVC | `iam` | `2Gi` | `Deployment/iam/openldap` | default | [`beluga-platform/templates/openldap.yaml`](../gitops/charts/beluga-platform/templates/openldap.yaml) |
 | `alertmanager-data` | Standalone PVC | `platform-system` | `256Mi` | `Deployment/platform-system/alertmanager` | default | [`beluga-platform/templates/observability-alerting.yaml`](../gitops/charts/beluga-platform/templates/observability-alerting.yaml) |

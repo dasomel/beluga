@@ -36,10 +36,11 @@ retry or hook re-sync according to their existing backoff policy.
   gateway/control pod and user traffic; no automatic notification pipeline is added.
 - Trino: 2Gi per data/spill volume against coordinator 1,464KiB (worker not sampled),
   tmp 256Mi, truststore 16Mi. Eviction drops running queries and transient spill.
-- OpenSearch: unmeasured demo search data gets 2Gi; existing config/log/tmp bounds stay
-  64Mi/1Gi/512Mi. Eviction **loses the emptyDir search index** and interrupts this single
-  database until OpenMetadata reindexes it. OpenMetadata's existing log/tmp budgets and
-  migration limits stay bounded; neither full-profile workload was sampled.
+- OpenSearch: the search index is on the 2Gi `opensearch-data` PVC (D-ES-OS-1, measured
+  12.7MiB on 2026-11-30); config/log/tmp bounds stay 64Mi/1Gi/512Mi (logs 3.4MiB, tmp 64KiB
+  measured). Eviction interrupts this single database until the pod restarts, and the index
+  survives. OpenMetadata's existing log/tmp budgets and migration limits stay bounded; it
+  was not sampled.
 - SeaweedFS, LDAP, etcd, VictoriaMetrics and Grafana keep their PVCs. Exceeding scratch,
   writable-layer or stdout limits can still interrupt their single replica. No PVC,
   replica count, image, probe or permission was changed.
@@ -89,7 +90,7 @@ log directory reached 10.9GB (issue #401), not 4KiB.
 | `Deployment/analytics/trino-coordinator` | data-volume=2Gi, tmp=256Mi, truststore-volume=16Mi | trino=128Mi/2560Mi; init:build-truststore=16Mi/256Mi | 3,092KiB (tmp) |
 | `Deployment/analytics/trino-worker` | data-volume=2Gi, tmp=256Mi | trino=128Mi/2560Mi | not sampled |
 | `Deployment/governance/openmetadata` | truststore-volume=16Mi, tmp=512Mi, openmetadata-logs=1Gi | openmetadata=128Mi/2Gi; init:reseed-security-config=64Mi/1664Mi; init:build-truststore=32Mi/768Mi | not sampled |
-| `Deployment/governance/opensearch` | opensearch-data=2Gi, opensearch-config=64Mi, opensearch-logs=1Gi, tmp=512Mi | opensearch=256Mi/4Gi; init:copy-opensearch-config=16Mi/256Mi | not sampled |
+| `Deployment/governance/opensearch` | opensearch-config=64Mi, opensearch-logs=1Gi, tmp=512Mi (data on PVC `opensearch-data`) | opensearch=256Mi/2Gi; init:copy-opensearch-config=16Mi/256Mi | 3,468KiB (opensearch-logs) |
 | `Deployment/iam/keycloak` | keycloak-data=128Mi, tmp=128Mi, quarkus-build=256Mi | keycloak=64Mi/768Mi; init:init-quarkus=32Mi/384Mi | 3,304KiB (quarkus-build) |
 | `Deployment/iam/opa` | — | opa=32Mi/256Mi | not sampled |
 | `Deployment/iam/openfga` | — | openfga=32Mi/256Mi; init:wait-for-database=16Mi/256Mi; init:migrate=16Mi/256Mi | not sampled |
@@ -227,8 +228,8 @@ The alert (D-ALERT-31) names a node and an `eviction_signal`. Its `runbook_url` 
 3. `nodefs.available`, `imagefs.available`, `memory.available` and similar: node pressure, not
    a pod bound. Check `NodeRootFilesystemLow` / `NodeMemoryLow` and the
    [CDC/storage runbook](runbooks/cdc-slot-wal-retention.md).
-4. Controllers replace evicted Deployment/StatefulSet pods; emptyDir content is lost (for
-   OpenSearch that is the search index). Evicted Job pods follow their backoff policy. Delete
+4. Controllers replace evicted Deployment/StatefulSet pods; emptyDir content is lost (the
+   OpenSearch index is on a PVC and survives, D-ES-OS-1). Evicted Job pods follow their backoff policy. Delete
    leftover `Failed` pods after reading their status.
 
 ## Documented namespace exceptions and open follow-ups
@@ -246,8 +247,10 @@ do not patch live pods or change `scripts/gitops/01-argocd-bootstrap.sh`.
 | CNPG operator / `cnpg-system` | No supplied pod-total measurement (older controller scratch 4KiB); distinct from the two now-bounded database Clusters. No LimitRange. |
 | System components / `kube-system` | No supplied aggregate measurement; includes separately installed metrics-server (older tmp-dir 12KiB). No LimitRange. |
 
-**OpenSearch-on-emptyDir durability** remains open: its existing 2Gi data bound can
-lose the index on eviction and needs durable storage/reindex planning. **Airflow remote
+**OpenSearch-on-emptyDir durability** is closed by **D-ES-OS-1**: the index is on the
+`governance/opensearch-data` PVC (2Gi, `local-path`, `Prune=false,Delete=false`). The first
+rollout on an existing cluster starts on an empty volume and needs one reindex; see the
+[OpenSearch index runbook](runbooks/opensearch-index-pvc.md). **Airflow remote
 logging** remains open; local retention above is not durable storage or a byte quota.
 
 ## Hook revision ordering (#408)
@@ -268,7 +271,9 @@ behavior are **to confirm live**; this does not add automatic retries of failed 
 - Airflow actual `/clean-logs`, effective log paths and per-directory usage, aged-file
   removal over an interval, recent/active task logs in the UI, helper shutdown behavior.
 - Controlled over-limit eviction/replacement in a disposable test workload, retained PVC
-  data, service recovery and OpenSearch reindex; no production fault is authorized here.
+  data and service recovery; no production fault is authorized here.
+- OpenSearch on its PVC (D-ES-OS-1): the first rollout, the `migrate` hook against an empty
+  OpenSearch, a `reindex` run, and the index surviving a pod restart.
 - Installed CNPG CRD: `kubectl explain cluster.spec.ephemeralVolumesSizeLimit` and
   `cluster.spec.resources`; field retention, generated Pod disk budgets/emptyDirs,
   effective shared_buffers, parallel-query shm growth and unchanged memory limits.
