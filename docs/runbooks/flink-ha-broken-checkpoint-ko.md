@@ -316,30 +316,58 @@ filer store 경로가 없다. **추론·오프라인 미검증:** `fs.configure`
 별도 확인한다. 정적 검사는 전원 차단 내구성을 증명하지 않는다. hook은 저장소의
 SeaweedFS 4.41 이미지 태그를 재사용한다. 검증된 digest는 로컬에 없어 추가 확보가 필요하다.
 
-### 규칙 증명: 스크래치 크래시 테스트 (아직 실행하지 않음)
+### 규칙의 스크래치 크래시 테스트 (2026-11-30 실측: 규칙은 손실을 막지 못한다)
 
-`scripts/ops/seaweedfs-fsync-crash-test.sh`는 "SeaweedFS가 PUT에 200을 답한 뒤 페이지 캐시가
-사라져도 객체를 읽을 수 있는가"를 플랫폼의 SeaweedFS를 건드리지 않고 확인한다. 루프 파일 위
-device-mapper 장치의 XFS 파일시스템에 일회용 SeaweedFS(같은 이미지)를 띄우고, S3 PUT 묶음 뒤에
-장치를 `flakey ... drop_writes`로 바꾼 다음 SeaweedFS를 SIGKILL하고 언마운트한다. 장치를 되돌려
-다시 마운트한 뒤 모든 객체를 다시 읽는다. 1차 사이클은 fsync 규칙이 없는 대조군이고, 2차
-사이클은 해당 접두사에 `fs.configure -fsync`를 적용한다.
+`scripts/ops/seaweedfs-fsync-crash-test.sh`는 "SeaweedFS가 S3 PUT에 200을 답한 뒤 페이지 캐시가
+사라져도 객체를 읽을 수 있는가"를 플랫폼의 SeaweedFS를 건드리지 않고 확인한다. 사이클마다 루프
+파일 위 device-mapper 장치의 새 XFS 파일시스템에 일회용 SeaweedFS(같은 이미지)를 띄우고, 6,640바이트
+객체 20개를 쓴 뒤 장치를 `flakey ... drop_writes`로 바꾼다. 그다음 SeaweedFS를 SIGKILL하고
+언마운트한 뒤, 장치를 되돌려 다시 마운트하고 모든 객체를 다시 읽는다. 크래시 직전에 쓰는 일반
+파일 두 개로 하네스 자체를 검사한다. fsync한 파일은 남아야 하고 다른 파일은 사라져야 한다.
 
 ```bash
 # 랩 노드 한 곳에서 root로 (worker-3에 이미지가 있고 SeaweedFS·postgres-main이 없다)
-vagrant ssh worker-3 -c 'sudo bash -s' < scripts/ops/seaweedfs-fsync-crash-test.sh
+vagrant ssh worker-3 -c 'sudo FSYNC_TEST_CYCLES="control fsync syncattr fsync-syncattr" bash -s' \
+  < scripts/ops/seaweedfs-fsync-crash-test.sh
 # 중단된 실행의 잔여물 정리
 vagrant ssh worker-3 -c 'sudo bash -s -- --cleanup' < scripts/ops/seaweedfs-fsync-crash-test.sh
 ```
 
-- 종료 코드 0 `PASS`: 대조군은 하나 이상 잃었고 fsync 접두사는 하나도 잃지 않았다.
-- 종료 코드 1 `FAIL`: fsync 접두사에서 응답까지 받은 객체를 잃었다(`lost_404` = filer 항목
-  없음, `lost_short_or_error` = needle 없음 또는 잘림). 규칙이 공백을 막지 못한다.
-- 종료 코드 2 `INCONCLUSIVE`: 대조군이 아무것도 잃지 않아, 규칙이 차이를 만들었다고 볼 수 없다.
-  다시 실행하거나 `FSYNC_TEST_OBJECTS`를 늘린다.
+사이클: `control`(규칙 없음), `fsync`(접두사에 `fs.configure -fsync`, #429의 규칙),
+`syncattr`(규칙 없이 데이터 디렉터리에 `chattr +S`를 걸어 새 파일을 동기 쓰기로 만든다),
+`fsync-syncattr`(둘 다). 종료 코드 0 = control이 아닌 사이클이 모두 보존했고 control은 잃었다,
+1 = control이 아닌 사이클이 응답받은 객체를 잃었다, 2 = 판단 불가(control이 아무것도 잃지 않았거나
+하네스 자체 검사 실패), 3 = 준비 오류.
 
-통과가 증명하지 않는 것: 실제 전원 차단에서 VMware 가상 디스크나 호스트의 동작(flush를 무시하는
-하이퍼바이저에서는 fsync가 소용없다), Flink 쓰기의 정확한 시점, 실행한 횟수 이상의 보장.
-SeaweedFS 노드 전체의 전원을 끊으면 전체 경로를 확인할 수 있지만, 그 노드에는 단일 인스턴스
-`postgres-main`, 그 백업(같은 SeaweedFS, fsync 없음), 복제 계수 1 토픽의 Kafka 브로커가 함께
-있다. 소유자의 명시적 승인이 필요하며 이 절차에 포함하지 않는다.
+**2026-11-30 실측** (worker-3, 커널 7.0.0-44-generic, XFS, `chrislusf/seaweedfs:4.41`. 일반 파일
+자체 검사는 도중에 추가했고, 이를 실행한 19개 사이클에서 모두 통과했다):
+
+| 사이클 | 실행 수 | 결과 |
+| --- | --- | --- |
+| `control` | 11 | 매번 20개 모두 손실(filer 항목과 needle 둘 다 없음) |
+| `fsync`(병합된 규칙) | 13 | 매번 20개 모두 손실(항목과 needle 둘 다 없음) |
+| `syncattr` | 8 | 6회는 20/20 보존, 2회는 20개와 이전에 동기화한 객체까지 모두 손실 |
+| `fsync-syncattr` | 8 | 7회는 20/20 보존, 1회는 20개와 이전에 동기화한 객체까지 모두 손실 |
+
+이 결과가 보여 주는 것:
+
+- 경로별 fsync 규칙은 응답받은 S3 PUT을 페이지 캐시 손실에서 지키지 못한다. 크래시 뒤 볼륨
+  `.dat` 파일은 쓰기 전 크기로 돌아갔고, `.idx` 파일은 기록되지 않았으며, filer의 leveldb2
+  저장소에 항목이 없었다. 규칙 유무에 따른 PUT 지연 차이도 없었다(객체당 2–10ms). 따라서 위
+  "추론(내구성 효과)" 문단은 이 장애 형태에서는 뒷받침되지 않는다.
+- filer 업로드에 `?fsync=true`를 직접 붙인 진단 실행 1회에서는 `.dat` 데이터가 디스크에 남았지만
+  `.idx` 파일과 filer 항목은 남지 않아 객체를 여전히 읽을 수 없었다. `weed scaffold -config=filer`
+  기준으로 leveldb2 저장소에는 sync 옵션이 없고, 이 이미지에는 sqlite 저장소가 없다.
+- 데이터 디렉터리의 `chattr +S`는 대부분의 경우 공백을 막지만 해결책은 아니다. 16개 사이클 중
+  3개에서 재시작 뒤 모든 객체(이전에 동기화한 객체 포함)를 읽을 수 없었다. 이 세 번의 실패 원인은
+  조사하지 않았다. 플랫폼에는 적용하지 않는다.
+
+따라서 깨진 핸들에 대한 보호 수단은 이 규칙이 아니라 감지와 복구(`ha-handle-guard`와 위 복구
+절차)다. SeaweedFS 쓰기를 내구적으로 만들려면 설계 결정이 필요하며(예: 동기 커밋을 하는 외부 filer
+저장소, 또는 Flink HA·체크포인트 상태를 다른 스토리지에 두기) #412에서 추적한다.
+
+이 실행들이 다루지 않은 것: VM이나 호스트의 실제 전원 차단(flush를 무시하는 하이퍼바이저에서는
+fsync가 소용없다), Flink 자체의 쓰기 시점, 6,640바이트가 아닌 객체 크기. SeaweedFS 노드 전체의
+전원을 끊으면 전체 경로를 확인할 수 있지만, 그 노드에는 단일 인스턴스 `postgres-main`, 그
+백업(같은 SeaweedFS), 복제 계수 1 토픽의 Kafka 브로커가 함께 있다. 소유자의 명시적 승인이
+필요하며 이 절차에 포함하지 않는다.

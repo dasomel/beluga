@@ -330,31 +330,64 @@ new Flink checkpoints and recovery separately; static gates do not prove
 power-loss durability. The hook reuses the repository's SeaweedFS 4.41 image tag;
 a verified digest is absent locally and still needs to be supplied.
 
-### Proving the rule: scratch crash test (not run yet)
+### Scratch crash test of the rule (measured 2026-11-30: the rule does not prevent the loss)
 
 `scripts/ops/seaweedfs-fsync-crash-test.sh` answers "is an object still readable after SeaweedFS
-acknowledged the PUT and the page cache is then lost?" without touching the platform's SeaweedFS.
-It runs a throwaway SeaweedFS (same image) on an XFS filesystem over a loop file behind a
-device-mapper device, switches that device to `flakey ... drop_writes` after a batch of S3 PUTs,
-SIGKILLs SeaweedFS, unmounts, switches back and reads every object again. Cycle 1 has no fsync
-rule (control); cycle 2 applies `fs.configure -fsync` to its prefix.
+acknowledged the S3 PUT and the page cache is then lost?" without touching the platform's
+SeaweedFS. Each cycle builds a throwaway SeaweedFS (same image) on a fresh XFS filesystem over a
+loop file behind a device-mapper device, writes 20 objects of 6,640 bytes, switches the device to
+`flakey ... drop_writes`, SIGKILLs SeaweedFS, unmounts, switches back, remounts and reads every
+object again. Two plain files written just before the crash check the harness itself: the fsynced
+one must survive and the other must not.
 
 ```bash
 # on one lab node, as root (worker-3 has the image; it does not host SeaweedFS or postgres-main)
-vagrant ssh worker-3 -c 'sudo bash -s' < scripts/ops/seaweedfs-fsync-crash-test.sh
+vagrant ssh worker-3 -c 'sudo FSYNC_TEST_CYCLES="control fsync syncattr fsync-syncattr" bash -s' \
+  < scripts/ops/seaweedfs-fsync-crash-test.sh
 # leftovers after an aborted run
 vagrant ssh worker-3 -c 'sudo bash -s -- --cleanup' < scripts/ops/seaweedfs-fsync-crash-test.sh
 ```
 
-- Exit 0 `PASS`: the control lost at least one object and the fsync prefix lost none.
-- Exit 1 `FAIL`: an acknowledged object under the fsync prefix was lost (`lost_404` = filer entry
-  gone, `lost_short_or_error` = needle missing or truncated). The rule does not close the gap.
-- Exit 2 `INCONCLUSIVE`: the control lost nothing, so the run does not show that the rule made
-  the difference. Rerun, or raise `FSYNC_TEST_OBJECTS`.
+Cycles: `control` (no rule), `fsync` (`fs.configure -fsync` on the prefix, the #429 rule),
+`syncattr` (no rule, `chattr +S` on the data directory so new files are written synchronously),
+`fsync-syncattr` (both). Exit 0 = every non-control cycle kept everything and the control lost
+something; 1 = a non-control cycle lost an acknowledged object; 2 = inconclusive (control lost
+nothing or the harness self-check failed); 3 = setup error.
 
-What a pass does not prove: behaviour of the VMware virtual disk or the host under a real power
-cut (a hypervisor that ignores flushes defeats any fsync), the exact timing of Flink's writes, or
-more than the runs performed. A whole-node power-off of the SeaweedFS node would cover the full
-chain, but that node also holds the single-instance `postgres-main`, its backups (in the same
-SeaweedFS, not fsynced) and a Kafka broker with replication-factor-1 topics; it needs explicit
-owner approval and is not part of this procedure.
+**Measured on 2026-11-30** (worker-3, kernel 7.0.0-44-generic, XFS, `chrislusf/seaweedfs:4.41`;
+the plain-file self-check was added part-way and passed in all 19 cycles that ran it):
+
+| Cycle | Runs | Result |
+| --- | --- | --- |
+| `control` | 11 | all 20 objects lost in every run (filer entry and needle both gone) |
+| `fsync` (the merged rule) | 13 | all 20 objects lost in every run (entry and needle both gone) |
+| `syncattr` | 8 | 6 runs kept 20/20; 2 runs lost all 20 and the earlier synced object |
+| `fsync-syncattr` | 8 | 7 runs kept 20/20; 1 run lost all 20 and the earlier synced object |
+
+What this shows:
+
+- The per-path fsync rule does not make an acknowledged S3 PUT survive a page-cache loss. After
+  the crash the volume `.dat` files were back at their pre-batch size, the `.idx` files were not
+  written, and the filer's leveldb2 store had no entry. The PUT latency with and without the rule
+  was the same (2–10 ms per object). The "Inferred (durability effect)" paragraph above is
+  therefore not supported for this failure shape.
+- With an explicit `?fsync=true` on a filer upload (one diagnostic run) the `.dat` data did reach
+  disk, but the `.idx` file and the filer entry did not, so the object was still unreadable. The
+  filer's leveldb2 store has no sync option in `weed scaffold -config=filer`, and this image has
+  no sqlite store.
+- `chattr +S` on the data directory closes the gap most of the time but is not a fix: in 3 of 16
+  cycles every object, including one that had been synced earlier, was unreadable after the
+  restart. The cause of those three failures was not investigated. It is not applied to the
+  platform.
+
+So the protection against a broken handle is detection and recovery (the `ha-handle-guard` and
+the recovery procedure above), not this rule. Making SeaweedFS writes durable needs a design
+decision (for example an external filer store with synchronous commits, or keeping Flink HA and
+checkpoint state on different storage) and is tracked in #412.
+
+Not covered by these runs: a real power cut of the VM or host (a hypervisor that ignores flushes
+defeats any fsync), Flink's own write timing, and object sizes other than 6,640 bytes. A
+whole-node power-off of the SeaweedFS node would exercise the full chain, but that node also
+holds the single-instance `postgres-main`, its backups (in the same SeaweedFS) and a Kafka broker
+with replication-factor-1 topics; it needs explicit owner approval and is not part of this
+procedure.
