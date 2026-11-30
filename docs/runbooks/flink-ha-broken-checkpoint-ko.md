@@ -315,3 +315,31 @@ filer store 경로가 없다. **추론·오프라인 미검증:** `fs.configure`
 같은 검사를 반복하고 filer store 위치를 조사한다. 새 Flink checkpoint와 복구도
 별도 확인한다. 정적 검사는 전원 차단 내구성을 증명하지 않는다. hook은 저장소의
 SeaweedFS 4.41 이미지 태그를 재사용한다. 검증된 digest는 로컬에 없어 추가 확보가 필요하다.
+
+### 규칙 증명: 스크래치 크래시 테스트 (아직 실행하지 않음)
+
+`scripts/ops/seaweedfs-fsync-crash-test.sh`는 "SeaweedFS가 PUT에 200을 답한 뒤 페이지 캐시가
+사라져도 객체를 읽을 수 있는가"를 플랫폼의 SeaweedFS를 건드리지 않고 확인한다. 루프 파일 위
+device-mapper 장치의 XFS 파일시스템에 일회용 SeaweedFS(같은 이미지)를 띄우고, S3 PUT 묶음 뒤에
+장치를 `flakey ... drop_writes`로 바꾼 다음 SeaweedFS를 SIGKILL하고 언마운트한다. 장치를 되돌려
+다시 마운트한 뒤 모든 객체를 다시 읽는다. 1차 사이클은 fsync 규칙이 없는 대조군이고, 2차
+사이클은 해당 접두사에 `fs.configure -fsync`를 적용한다.
+
+```bash
+# 랩 노드 한 곳에서 root로 (worker-3에 이미지가 있고 SeaweedFS·postgres-main이 없다)
+vagrant ssh worker-3 -c 'sudo bash -s' < scripts/ops/seaweedfs-fsync-crash-test.sh
+# 중단된 실행의 잔여물 정리
+vagrant ssh worker-3 -c 'sudo bash -s -- --cleanup' < scripts/ops/seaweedfs-fsync-crash-test.sh
+```
+
+- 종료 코드 0 `PASS`: 대조군은 하나 이상 잃었고 fsync 접두사는 하나도 잃지 않았다.
+- 종료 코드 1 `FAIL`: fsync 접두사에서 응답까지 받은 객체를 잃었다(`lost_404` = filer 항목
+  없음, `lost_short_or_error` = needle 없음 또는 잘림). 규칙이 공백을 막지 못한다.
+- 종료 코드 2 `INCONCLUSIVE`: 대조군이 아무것도 잃지 않아, 규칙이 차이를 만들었다고 볼 수 없다.
+  다시 실행하거나 `FSYNC_TEST_OBJECTS`를 늘린다.
+
+통과가 증명하지 않는 것: 실제 전원 차단에서 VMware 가상 디스크나 호스트의 동작(flush를 무시하는
+하이퍼바이저에서는 fsync가 소용없다), Flink 쓰기의 정확한 시점, 실행한 횟수 이상의 보장.
+SeaweedFS 노드 전체의 전원을 끊으면 전체 경로를 확인할 수 있지만, 그 노드에는 단일 인스턴스
+`postgres-main`, 그 백업(같은 SeaweedFS, fsync 없음), 복제 계수 1 토픽의 Kafka 브로커가 함께
+있다. 소유자의 명시적 승인이 필요하며 이 절차에 포함하지 않는다.

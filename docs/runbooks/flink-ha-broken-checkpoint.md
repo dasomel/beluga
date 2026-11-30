@@ -329,3 +329,32 @@ ArgoCD sync can reapply the rule**, and inspect the filer store location. Check
 new Flink checkpoints and recovery separately; static gates do not prove
 power-loss durability. The hook reuses the repository's SeaweedFS 4.41 image tag;
 a verified digest is absent locally and still needs to be supplied.
+
+### Proving the rule: scratch crash test (not run yet)
+
+`scripts/ops/seaweedfs-fsync-crash-test.sh` answers "is an object still readable after SeaweedFS
+acknowledged the PUT and the page cache is then lost?" without touching the platform's SeaweedFS.
+It runs a throwaway SeaweedFS (same image) on an XFS filesystem over a loop file behind a
+device-mapper device, switches that device to `flakey ... drop_writes` after a batch of S3 PUTs,
+SIGKILLs SeaweedFS, unmounts, switches back and reads every object again. Cycle 1 has no fsync
+rule (control); cycle 2 applies `fs.configure -fsync` to its prefix.
+
+```bash
+# on one lab node, as root (worker-3 has the image; it does not host SeaweedFS or postgres-main)
+vagrant ssh worker-3 -c 'sudo bash -s' < scripts/ops/seaweedfs-fsync-crash-test.sh
+# leftovers after an aborted run
+vagrant ssh worker-3 -c 'sudo bash -s -- --cleanup' < scripts/ops/seaweedfs-fsync-crash-test.sh
+```
+
+- Exit 0 `PASS`: the control lost at least one object and the fsync prefix lost none.
+- Exit 1 `FAIL`: an acknowledged object under the fsync prefix was lost (`lost_404` = filer entry
+  gone, `lost_short_or_error` = needle missing or truncated). The rule does not close the gap.
+- Exit 2 `INCONCLUSIVE`: the control lost nothing, so the run does not show that the rule made
+  the difference. Rerun, or raise `FSYNC_TEST_OBJECTS`.
+
+What a pass does not prove: behaviour of the VMware virtual disk or the host under a real power
+cut (a hypervisor that ignores flushes defeats any fsync), the exact timing of Flink's writes, or
+more than the runs performed. A whole-node power-off of the SeaweedFS node would cover the full
+chain, but that node also holds the single-instance `postgres-main`, its backups (in the same
+SeaweedFS, not fsynced) and a Kafka broker with replication-factor-1 topics; it needs explicit
+owner approval and is not part of this procedure.
