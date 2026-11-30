@@ -52,12 +52,16 @@ create indexes without the proper mappings. The reindex in step 4 rebuilds them 
 1. Merge and let ArgoCD sync `beluga-data`. Expect:
    - PVC `opensearch-data` created; it stays `Pending` until the pod is scheduled
      (`WaitForFirstConsumer`), then `Bound`.
-   - The old OpenSearch pod terminates and one new pod starts. Search is down for this window
-     (tens of seconds plus OpenSearch start-up).
+   - The old OpenSearch pod terminates and one new pod starts. Search is down for this window.
+     In the lab run it was more than two minutes: the old pod was killed at 01:48:57Z and the new
+     container started at 01:51:11Z, because the new pod landed on a node that had to pull the
+     image (2m04s).
    - The `openmetadata-migration` Sync hook runs `migrate`, which creates missing indexes with
      their mappings. The hook and the OpenSearch Deployment are both in sync wave 0, so `migrate`
      can run against the old pod, or while OpenSearch is down. It retries
-     (`restartPolicy: OnFailure`), but the indexes **may be absent** after the sync.
+     (`restartPolicy: OnFailure`), but the indexes **may be absent** after the sync. In the lab
+     run the first hook pod exhausted its retries (`BackoffLimitExceeded`) and the sync succeeded
+     only on ArgoCD's own retry, with a second hook pod on another node; see "Open problem".
    - The OpenMetadata pod does not restart.
 2. Check the volume and the pod:
 
@@ -69,34 +73,52 @@ create indexes without the proper mappings. The reindex in step 4 rebuilds them 
    ```
 
 3. Look at the indexes. Zero documents is expected at this point. An empty list (no indexes at
-   all) is also possible, for the reason in step 1; continue to step 4 in both cases:
+   all) is also possible, for the reason in step 1; continue to step 4 in both cases. In the lab
+   rollout on 2026-11-30 the indexes were present here (62 indexes, 1 document), so `migrate` did
+   create them on the empty OpenSearch in that run:
 
    ```bash
    kubectl -n governance exec deploy/opensearch -c opensearch -- \
      curl -s 'localhost:9200/_cat/indices/*search_index*?h=index,docs.count' | sort | head
    ```
 
-4. Rebuild the documents from the database. Either:
-   - **CLI** (no UI token needed). It starts a second JVM inside the server container, which has a
-     2Gi memory limit; run it when the server is idle:
+4. Rebuild the documents from the database.
+   - **Preferred: in the server (UI).** Sign in to `https://metadata.<baseDomain>` as an admin,
+     open Settings → Applications → Search Indexing, and choose Run now. This uses the server JVM
+     that is already running and starts no extra process. **This route was not exercised in the
+     lab run**; the path is from the OpenMetadata UI, not from a measurement here.
+   - **Fallback: CLI.** It starts an additional JVM on the node that runs the OpenMetadata pod.
+     Check that node's memory first, and do not run the CLI while it is short:
+
+     ```bash
+     NODE=$(kubectl -n governance get pod -l app=openmetadata -o jsonpath='{.items[0].spec.nodeName}')
+     echo "$NODE"; kubectl top node "$NODE"
+     kubectl get events -A --field-selector reason=SystemOOM
+     ```
 
      ```bash
      kubectl -n governance exec deploy/openmetadata -c openmetadata -- \
+       env JAVA_TOOL_OPTIONS="-Xmx384m -XX:+UseSerialGC" \
        /opt/openmetadata/bootstrap/openmetadata-ops.sh reindex --force
      ```
+
+     **This command completed once but overlapped node OOM kills; it is not shown safe.** In the
+     lab run the pod was on `master-1` (5.25Gi memory, about 75% used at rest), which was already
+     in System OOM from the rollout. Without the heap cap the command exited 137 and the server
+     container was killed. With the cap it exited 0 ("Overall: 37/37 (100.0%) - Elapsed:
+     1m 41s"), while the node kept killing other processes. See "Evidence and limits".
 
      `--force` matters: the 1.13.3 usage text describes it as "Force reindexing even if no index
      mapping changes are detected", so a plain `reindex` can be a no-op when `migrate` already
      created the mappings. `--recreate-indexes` is listed as deprecated with no effect.
 
-   - **UI**: sign in to `https://metadata.<baseDomain>` as an admin, open
-     Settings → Applications → Search Indexing, and choose Run now.
-
-   The lab's current indexes are named `<name>_rebuild_<timestamp>`, which indicates that a
-   rebuild creates staged indexes with mappings and moves the aliases. On that basis the reindex
-   is expected to repair missing indexes and mappings too; this has not been run against an empty
-   OpenSearch here. If step 5 still shows no indexes, trigger an ArgoCD sync of `beluga-data` so
-   the `migrate` hook creates them against the running OpenSearch, then repeat step 4.
+   The reindex builds staged `<name>_rebuild_<timestamp>` indexes. In the lab run only the entity
+   types that had documents had their rebuild index promoted (4 rebuild indexes carry the
+   aliases, against 56 original ones). Empty types keep both the original index and an
+   unpromoted rebuild index, which is why the index count rose from 62 to 134. Whether the
+   reindex repairs absent indexes was not observed, because the indexes were already present at
+   step 3. If step 5 still shows no indexes, trigger an ArgoCD sync of `beluga-data` so the
+   `migrate` hook creates them against the running OpenSearch, then repeat step 4.
 5. Confirm documents are back and search works through the gateway. If every count is still
    zero, the reindex did nothing: check that `--force` was passed and read its output:
 
@@ -153,6 +175,18 @@ delete.
 3. The PVC stays because of `Prune=false`. Delete it by hand once it is no longer wanted:
    `kubectl -n governance delete pvc opensearch-data`.
 
+## Open problem: governance JVMs on the control-plane node
+
+The OpenMetadata server (2Gi memory limit) and the `openmetadata-migration` hook pod can be
+scheduled onto `master-1`, the 5.25Gi control-plane node that also runs workloads (about 75%
+memory used at rest, memory limits committed to about 115%). In the lab rollout on 2026-11-30
+that node went into System OOM; see "Evidence and limits". Nothing in this change prevents a
+repeat on the next sync that runs the hook there.
+
+This needs a design decision, tracked under
+[issue #408](https://github.com/dasomel/beluga/issues/408): keep these JVMs off the control-plane
+node (affinity or a taint), or resize the node or the workloads. It is not implemented here.
+
 ## Evidence and limits
 
 - **Static/render:** `tests/test_opensearch_pvc.py` (in `make validate`).
@@ -161,6 +195,46 @@ delete.
   accepted; the `Recreate` variant was rejected as quoted above; `openmetadata-ops.sh` lists the
   `reindex` command with the `--force` option quoted in step 4, and the last
   `openmetadata-migration` log shows `migrate` updating index mappings.
-- **Not measured live:** the rollout itself, the `migrate` hook against an empty OpenSearch, a
-  `reindex --force` run (whether it recreates absent indexes, and its memory use in the server
-  container), and every node-loss branch.
+- **Live rollout (Vagrant lab, 2026-11-30, after the #511 merge). The storage change worked; the
+  rollout exhausted memory on `master-1`.**
+  - **Result:** PVC `opensearch-data` is `Bound` (2Gi, `local-path`); the new pod runs on
+    `worker-3` with the claim mounted; the data path reports the node filesystem (975G, 5% used),
+    as expected for `local-path`.
+  - **Root cause of the disruption:** memory exhaustion of `master-1`, where the OpenMetadata
+    server and the first migration hook pod ran. The node logged 9 `SystemOOM` events from
+    01:49:13Z to 02:02:40Z: victim `java` seven times, then `frr-k8s`, then `bgpd`.
+  - **Timeline (UTC):**
+    - 01:48:39–01:57:24 ArgoCD sync.
+    - 01:48:57 old OpenSearch pod killed; 01:51:11 new container started (image pull 2m04s).
+    - 01:49:01–01:56:00 the first hook pod, on `master-1`, started 7 times and ended
+      `BackoffLimitExceeded` at 01:56:09. Its start times line up with the seven `java` kills, so
+      the hook JVM was most likely the victim; its logs were not captured.
+    - 01:56:37 ArgoCD's retry started a second hook pod on `worker-1`; it finished in about 26s.
+    - 01:57:58 `frr-k8s` killed on `master-1`, before any reindex was started.
+    - About 01:58 the uncapped `reindex --force` started; it exited 137 at about 01:59:36, when
+      the OpenMetadata server container was OOMKilled (restart count 1).
+    - About 02:00–02:02 the capped run (1m 41s by its own output; wall-clock start and end were
+      not recorded). Node OOM kills at 02:00:59 and 02:02:40–46 **overlapped it**.
+  - **Blast radius on `master-1`:** manager-web, clickstream-gen, shop-gen and alertmanager
+    (exit 137, 01:58:34–35); the metallb-frr-k8s reloader (01:58:35), openfga (01:58:54),
+    openmetadata (01:59:36) and metallb-speaker (02:00:59), all OOMKilled; the metallb-frr-k8s
+    controller, frr, frr-metrics and frr-status containers (02:02:46).
+  - **Elsewhere at about 02:02:** both cilium-operator replicas (exit 255), the Strimzi cluster
+    operator and the CNPG controller (exit 1) restarted on other nodes, consistent with briefly
+    losing the API server or a leader lease. `worker-3` was `NotReady` for a few seconds at
+    01:58:41.
+  - **State at about 02:25:** all four nodes Ready, no pod not-ready, `master-1` at 4053Mi (75%).
+  - **Index and document counts:** 78 indexes / 77 documents before the change; 62 / 1 after the
+    sync and before the reindex; 134 / 32 right after the capped reindex (user 18, tag 9,
+    classification 2, team 1, metadata_service 1, plus one plugin document); 134 / 38 at 02:11
+    (tag 13, classification 4). The counts drift as the server keeps writing.
+- **Not established:**
+  - Whether the capped CLI command is safe. It exited 0 once, on a node that was killing
+    processes at the same time.
+  - How much each JVM contributed. The node was in System OOM before the first reindex; the
+    uncapped CLI JVM inside the 2Gi container is a contributor, not the established cause.
+  - Why the document total after the reindex (32–38) differs from the total before the change
+    (77). The earlier count may have included stale rebuild indexes or soft-deleted entities.
+- **Not measured live:** the UI reindex route; search through the gateway UI after the reindex;
+  a reindex against an OpenSearch with no indexes at all; the index surviving a later pod
+  restart; every node-loss branch; the Kakao cluster.

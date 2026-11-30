@@ -50,12 +50,15 @@ OpenMetadata 검색은 비어 있다. 엔티티·리니지·설정은 PostgreSQL
 1. 머지하고 ArgoCD가 `beluga-data`를 동기화하게 둔다. 예상 동작:
    - PVC `opensearch-data`가 생성된다. 파드가 스케줄될 때까지 `Pending`이고
      (`WaitForFirstConsumer`), 그 뒤 `Bound`가 된다.
-   - 구 OpenSearch 파드가 종료되고 새 파드 하나가 뜬다. 이 동안 검색이 중단된다
-     (수십 초와 OpenSearch 기동 시간).
+   - 구 OpenSearch 파드가 종료되고 새 파드 하나가 뜬다. 이 동안 검색이 중단된다. 랩 실행에서는
+     2분을 넘었다. 구 파드는 01:48:57Z에 종료됐고 새 컨테이너는 01:51:11Z에 시작했다. 새 파드가
+     이미지를 새로 받아야 하는 노드에 배치됐기 때문이다(2분 4초).
    - `openmetadata-migration` Sync 훅이 `migrate`를 실행해 없는 인덱스를 매핑과 함께 만든다.
      훅과 OpenSearch Deployment가 모두 sync wave 0이라 `migrate`가 구 파드를 상대로 돌거나
      OpenSearch가 내려가 있는 동안 돌 수 있다. 재시도는 하지만(`restartPolicy: OnFailure`)
-     동기화 뒤 인덱스가 **없을 수 있다**.
+     동기화 뒤 인덱스가 **없을 수 있다**. 랩 실행에서는 첫 훅 파드가 재시도를 모두 소진했고
+     (`BackoffLimitExceeded`), ArgoCD 자체 재시도에서 다른 노드에 뜬 두 번째 훅 파드로 동기화가
+     성공했다. "미해결 문제"를 본다.
    - OpenMetadata 파드는 재시작하지 않는다.
 2. 볼륨과 파드를 확인한다.
 
@@ -67,34 +70,50 @@ OpenMetadata 검색은 비어 있다. 엔티티·리니지·설정은 PostgreSQL
    ```
 
 3. 인덱스를 확인한다. 이 시점에는 문서 수 0이 정상이다. 1단계의 이유로 목록이 비어 있을(인덱스가
-   아예 없을) 수도 있다. 두 경우 모두 4단계로 넘어간다.
+   아예 없을) 수도 있다. 두 경우 모두 4단계로 넘어간다. 2026-11-30 랩 롤아웃에서는 이 시점에 인덱스가
+   있었다(인덱스 62개, 문서 1건). 그 실행에서는 `migrate`가 빈 OpenSearch에 인덱스를 만든 것이다.
 
    ```bash
    kubectl -n governance exec deploy/opensearch -c opensearch -- \
      curl -s 'localhost:9200/_cat/indices/*search_index*?h=index,docs.count' | sort | head
    ```
 
-4. 데이터베이스에서 문서를 다시 만든다. 둘 중 하나를 쓴다.
-   - **CLI**(UI 토큰 불필요). 메모리 한도 2Gi인 서버 컨테이너 안에 두 번째 JVM을 띄우므로 서버가
-     한가할 때 실행한다.
+4. 데이터베이스에서 문서를 다시 만든다.
+   - **권장: 서버 안에서(UI).** `https://metadata.<baseDomain>`에 관리자로 로그인해
+     Settings → Applications → Search Indexing에서 Run now를 선택한다. 이미 실행 중인 서버 JVM을
+     쓰므로 추가 프로세스를 띄우지 않는다. **이 경로는 랩 실행에서 써 보지 않았다.** 경로는
+     OpenMetadata UI에 따른 것이고 여기서 측정한 것이 아니다.
+   - **대안: CLI.** OpenMetadata 파드가 실행 중인 노드에 JVM을 하나 더 띄운다. 먼저 그 노드의
+     메모리를 확인하고, 여유가 없으면 CLI를 실행하지 않는다.
+
+     ```bash
+     NODE=$(kubectl -n governance get pod -l app=openmetadata -o jsonpath='{.items[0].spec.nodeName}')
+     echo "$NODE"; kubectl top node "$NODE"
+     kubectl get events -A --field-selector reason=SystemOOM
+     ```
 
      ```bash
      kubectl -n governance exec deploy/openmetadata -c openmetadata -- \
+       env JAVA_TOOL_OPTIONS="-Xmx384m -XX:+UseSerialGC" \
        /opt/openmetadata/bootstrap/openmetadata-ops.sh reindex --force
      ```
+
+     **이 명령은 한 번 완료됐지만 노드 OOM kill과 겹쳤고, 안전하다고 확인되지 않았다.** 랩 실행에서
+     파드는 `master-1`(메모리 5.25Gi, 평소 약 75% 사용)에 있었고, 이 노드는 롤아웃 때문에 이미
+     System OOM 상태였다. 힙 제한 없이 실행한 명령은 137로 끝났고 서버 컨테이너가 죽었다. 제한을 준
+     명령은 0으로 끝났지만("Overall: 37/37 (100.0%) - Elapsed: 1m 41s") 그동안에도 노드는 다른
+     프로세스를 계속 죽였다. "근거와 한계"를 본다.
 
      `--force`가 필요하다. 1.13.3 사용법은 이 옵션을 "Force reindexing even if no index mapping
      changes are detected"로 설명한다. 따라서 `migrate`가 이미 매핑을 만들어 두었다면 옵션 없는
      `reindex`는 아무것도 하지 않을 수 있다. `--recreate-indexes`는 효과 없는 폐기 옵션으로 나온다.
 
-   - **UI**: `https://metadata.<baseDomain>`에 관리자로 로그인해
-     Settings → Applications → Search Indexing에서 Run now를 선택한다.
-
-   랩의 현재 인덱스 이름이 `<이름>_rebuild_<타임스탬프>`인 것으로 보아, 재구축은 매핑을 갖춘 스테이징
-   인덱스를 만들고 별칭을 옮긴다. 이 근거로 재색인이 없는 인덱스와 매핑도 복구할 것으로 예상하지만,
-   빈 OpenSearch에 대해 여기서 실행해 본 적은 없다. 5단계에서도 인덱스가 없으면 `beluga-data`를
-   ArgoCD로 한 번 더 동기화해 `migrate` 훅이 실행 중인 OpenSearch에 인덱스를 만들게 한 뒤 4단계를
-   반복한다.
+   재색인은 `<이름>_rebuild_<타임스탬프>` 스테이징 인덱스를 만든다. 랩 실행에서는 문서가 있는 엔티티
+   유형만 rebuild 인덱스가 승격됐다(별칭을 가진 rebuild 인덱스 4개, 원래 인덱스 56개). 비어 있는
+   유형은 원래 인덱스와 승격되지 않은 rebuild 인덱스를 둘 다 유지한다. 인덱스 수가 62에서 134로 늘어난
+   이유다. 재색인이 없는 인덱스를 복구하는지는 관찰하지 못했다. 3단계에서 인덱스가 이미 있었기
+   때문이다. 5단계에서도 인덱스가 없으면 `beluga-data`를 ArgoCD로 한 번 더 동기화해 `migrate` 훅이
+   실행 중인 OpenSearch에 인덱스를 만들게 한 뒤 4단계를 반복한다.
 5. 문서가 돌아왔는지, 게이트웨이를 거친 검색이 되는지 확인한다. 문서 수가 여전히 전부 0이면
    재색인이 아무것도 하지 않은 것이다. `--force`를 넘겼는지 확인하고 출력을 읽는다.
 
@@ -149,6 +168,17 @@ OpenMetadata 검색은 비어 있다. 엔티티·리니지·설정은 PostgreSQL
 3. PVC는 `Prune=false` 때문에 남는다. 더 필요 없으면 직접 지운다:
    `kubectl -n governance delete pvc opensearch-data`.
 
+## 미해결 문제: 컨트롤 플레인 노드의 governance JVM
+
+OpenMetadata 서버(메모리 한도 2Gi)와 `openmetadata-migration` 훅 파드는 `master-1`에 스케줄될 수
+있다. `master-1`은 워크로드도 함께 돌리는 5.25Gi 컨트롤 플레인 노드다(평소 메모리 약 75% 사용,
+메모리 limit 합계 약 115%). 2026-11-30 랩 롤아웃에서 이 노드가 System OOM에 빠졌다. "근거와 한계"를
+본다. 이 변경에는 다음에 그 노드에서 훅이 도는 동기화에서 같은 일이 반복되는 것을 막는 장치가 없다.
+
+설계 결정이 필요하며 [이슈 #408](https://github.com/dasomel/beluga/issues/408)에서 추적한다. 이
+JVM들을 컨트롤 플레인 노드에서 떼어 놓을지(affinity 또는 taint), 노드나 워크로드 크기를 조정할지다.
+여기서는 구현하지 않는다.
+
 ## 근거와 한계
 
 - **정적/렌더:** `tests/test_opensearch_pvc.py`(`make validate`에 포함).
@@ -156,5 +186,44 @@ OpenMetadata 검색은 비어 있다. 엔티티·리니지·설정은 PostgreSQL
   렌더한 PVC와 Deployment를 ArgoCD 필드 매니저로 server-side dry-run했을 때 수락됨; `Recreate`
   변형은 위 인용대로 거부됨; `openmetadata-ops.sh`에 `reindex` 명령과 4단계에 인용한 `--force` 옵션이 있고, 마지막
   `openmetadata-migration` 로그에 `migrate`가 인덱스 매핑을 갱신한 기록이 있음.
-- **라이브 미측정:** 롤아웃 자체, 빈 OpenSearch에 대한 `migrate` 훅, `reindex --force` 실행(없는
-  인덱스를 다시 만드는지, 서버 컨테이너에서의 메모리 사용), 노드 손실의 모든 갈래.
+- **라이브 롤아웃(Vagrant 랩, 2026-11-30, #511 머지 뒤). 스토리지 변경은 동작했고, 롤아웃이
+  `master-1`의 메모리를 소진시켰다.**
+  - **결과:** PVC `opensearch-data`는 `Bound`(2Gi, `local-path`)이고, 새 파드는 `worker-3`에서
+    클레임을 마운트해 실행 중이다. 데이터 경로는 노드 파일시스템(975G, 5% 사용)을 보고한다.
+    `local-path`에서 예상한 대로다.
+  - **장애의 근본 원인:** OpenMetadata 서버와 첫 마이그레이션 훅 파드가 돌던 `master-1`의 메모리
+    소진이다. 이 노드는 01:49:13Z부터 02:02:40Z까지 `SystemOOM` 이벤트 9건을 남겼다. 희생 프로세스는
+    `java` 7번, 그다음 `frr-k8s`, 그다음 `bgpd`였다.
+  - **타임라인(UTC):**
+    - 01:48:39–01:57:24 ArgoCD 동기화.
+    - 01:48:57 구 OpenSearch 파드 종료, 01:51:11 새 컨테이너 시작(이미지 pull 2분 4초).
+    - 01:49:01–01:56:00 `master-1`의 첫 훅 파드가 7번 시작했고 01:56:09에 `BackoffLimitExceeded`로
+      끝났다. 시작 시각이 `java` kill 7건과 맞물리므로 훅 JVM이 희생됐을 가능성이 크다. 파드 로그는
+      확보하지 못했다.
+    - 01:56:37 ArgoCD 재시도가 `worker-1`에 두 번째 훅 파드를 띄웠고 약 26초 만에 끝났다.
+    - 01:57:58 `master-1`에서 `frr-k8s`가 kill됐다. 어떤 재색인도 시작하기 전이다.
+    - 약 01:58 힙 제한 없는 `reindex --force` 시작. 약 01:59:36에 137로 끝났고, 이때 OpenMetadata
+      서버 컨테이너가 OOMKilled됐다(재시작 횟수 1).
+    - 약 02:00–02:02 힙을 제한한 실행(자체 출력 기준 1분 41초, 실제 시작·종료 시각은 기록하지 않음).
+      02:00:59와 02:02:40–46의 노드 OOM kill이 **이 실행과 겹쳤다**.
+  - **`master-1`의 영향 범위:** manager-web, clickstream-gen, shop-gen, alertmanager(종료 코드 137,
+    01:58:34–35); metallb-frr-k8s reloader(01:58:35), openfga(01:58:54), openmetadata(01:59:36),
+    metallb-speaker(02:00:59)는 모두 OOMKilled; metallb-frr-k8s의 controller, frr, frr-metrics,
+    frr-status 컨테이너(02:02:46).
+  - **약 02:02의 다른 노드:** cilium-operator 두 레플리카(종료 코드 255), Strimzi 클러스터 오퍼레이터와
+    CNPG 컨트롤러(종료 코드 1)가 다른 노드에서 재시작했다. API 서버나 리더 리스를 잠시 잃은 것과
+    부합한다. `worker-3`은 01:58:41에 몇 초간 `NotReady`였다.
+  - **약 02:25의 상태:** 노드 4대 모두 Ready, not-ready 파드 없음, `master-1` 4053Mi(75%).
+  - **인덱스와 문서 수:** 변경 전 인덱스 78개 / 문서 77건; 동기화 뒤 재색인 전 62 / 1; 힙을 제한한
+    재색인 직후 134 / 32(user 18, tag 9, classification 2, team 1, metadata_service 1, 플러그인 문서
+    1건); 02:11에 134 / 38(tag 13, classification 4). 서버가 계속 쓰므로 수치는 변한다.
+- **확인되지 않은 것:**
+  - 힙을 제한한 CLI 명령이 안전한지. 한 번 0으로 끝났지만, 같은 시각에 프로세스를 죽이고 있던
+    노드에서였다.
+  - 각 JVM이 얼마나 기여했는지. 노드는 첫 재색인 전에 이미 System OOM 상태였다. 2Gi 컨테이너 안의
+    힙 제한 없는 CLI JVM은 기여 요인이지, 확인된 원인이 아니다.
+  - 재색인 뒤 문서 합계(32–38)가 변경 전 합계(77)와 다른 이유. 이전 수치에 오래된 rebuild 인덱스나
+    soft-delete된 엔티티가 포함됐을 수 있다.
+- **라이브 미측정:** UI 재색인 경로; 재색인 뒤 게이트웨이 UI를 거친 검색; 인덱스가 전혀 없는
+  OpenSearch에 대한 재색인; 이후 파드 재시작에서 인덱스가 유지되는지; 노드 손실의 모든 갈래; Kakao
+  클러스터.
