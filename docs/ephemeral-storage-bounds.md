@@ -261,12 +261,19 @@ gets 2Gi.
   before the MetalLB helm install (skipped with `BELUGA_LB_MODE=nodeport`, where MetalLB is not
   installed); `01-argocd-bootstrap.sh` applies `argocd`, `cert-manager` and `cnpg-system`
   before each install. The objects carry `app.kubernetes.io/managed-by: beluga-bootstrap`.
-  **ArgoCD does not track them**: these namespaces are not chart-owned, `metallb-system` does
-  not exist on every cluster (a chart-declared LimitRange there would fail the whole
-  `beluga-platform` sync), and declaring the namespaces in a chart would expose them to prune.
-  Cost: no self-heal for these four objects. A failed apply only warns.
+  **ArgoCD does not track them.** The pods in these namespaces are created by the bootstrap
+  before the first ArgoCD sync, so a chart-rendered LimitRange would arrive after admission
+  (the D-ES-LR-2 problem) unless the scripts pre-applied it anyway. `metallb-system` exists
+  only in `metallb` mode, and a chart-declared LimitRange in a missing namespace would fail the
+  whole `beluga-platform` sync. `argocd`, `metallb-system` and `cnpg-system` are not declared
+  by any chart; `Namespace/cert-manager` is the exception, declared by the platform chart
+  (`platform-services.yaml`) and tracked by ArgoCD, but its LimitRange stays with the script
+  that installs cert-manager for the admission-order reason. Cost: no self-heal for these four
+  objects. `tests/01-cluster-health.sh` fails when one is missing or differs from the table,
+  and reports (as a warning) containers that still lack a limit. A failed apply only warns.
 - **Existing cluster.** Nothing changes until an operator runs
-  `KUBECONFIG=<isolated> bash scripts/gitops/apply-infra-limitranges.sh`. It creates or updates
+  `KUBECONFIG=<isolated> bash scripts/gitops/apply-infra-limitranges.sh`. It refuses to run
+  without `KUBECONFIG`, prints the target context and server, and creates or updates
   the LimitRange in each namespace that exists, never creates a namespace and never restarts a
   pod. Admission only affects pods created afterwards, so the running pods stay unbounded
   until they are replaced.

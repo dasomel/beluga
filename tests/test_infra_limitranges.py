@@ -39,6 +39,19 @@ if [[ "$1" == "get" && "$2" == "namespace" ]]; then
   case " ${KUBECTL_MISSING_NS:-} " in *" $3 "*) exit 1 ;; esac
   exit 0
 fi
+if [[ "$1" == "config" && "$2" == "current-context" ]]; then
+  echo "${KUBECTL_CONTEXT-lab}"
+  exit 0
+fi
+if [[ "$1" == "config" && "$2" == "view" ]]; then
+  echo "https://192.0.2.10:6443"
+  exit 0
+fi
+if [[ "$1" == "create" && "$2" == "namespace" ]]; then
+  [[ "${KUBECTL_FAIL_CREATE:-0}" == "1" ]] && exit 1
+  printf 'apiVersion: v1\nkind: Namespace\nmetadata:\n  name: %s\n' "$3"
+  exit 0
+fi
 if [[ "$1" == "apply" ]]; then
   cat >> "${KUBECTL_APPLIED}"
   printf '\\n---\\n' >> "${KUBECTL_APPLIED}"
@@ -112,11 +125,19 @@ class InfraLimitRangeTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("reached", result.stdout)
 
-    def test_ensure_namespace_creates_only_when_missing(self):
-        self.helper("ensure_infra_namespace cnpg-system")
-        self.assertNotIn("create namespace", self.log.read_text())
-        self.helper("ensure_infra_namespace cnpg-system", KUBECTL_MISSING_NS="cnpg-system")
-        self.assertIn("create namespace cnpg-system", self.log.read_text())
+    def test_ensure_namespace_applies_a_client_side_render(self):
+        result = self.helper("ensure_infra_namespace cnpg-system; echo reached")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("create namespace cnpg-system --dry-run=client -o yaml", self.log.read_text())
+        self.assertEqual([(doc["kind"], doc["metadata"]["name"]) for doc in self.applied_docs()],
+                         [("Namespace", "cnpg-system")])
+
+    def test_ensure_namespace_never_fails_the_caller(self):
+        for env in ({"KUBECTL_FAIL_CREATE": "1"}, {"KUBECTL_FAIL_APPLY": "1"}):
+            with self.subTest(env=env):
+                result = self.helper("ensure_infra_namespace cnpg-system; echo reached", **env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("reached", result.stdout)
 
     def test_bootstrap_applies_before_each_component_install(self):
         order = [
@@ -143,9 +164,22 @@ class InfraLimitRangeTest(unittest.TestCase):
         self.assertLess(ensure, apply)
         self.assertLess(apply, install)
 
+    def test_standalone_script_refuses_to_run_without_an_explicit_kubeconfig(self):
+        for script in (f'unset KUBECONFIG; bash "{STANDALONE}"', f'KUBECONFIG= bash "{STANDALONE}"'):
+            with self.subTest(script=script):
+                result = self.run_bash(script)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("KUBECONFIG is not set", result.stdout + result.stderr)
+                self.assertEqual(self.log.read_text(), "")
+        result = self.run_bash(f'bash "{STANDALONE}"', KUBECONFIG="/nonexistent/isolated.yaml", KUBECTL_CONTEXT="")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertNotIn("apply", self.log.read_text())
+
     def test_standalone_script_skips_missing_namespaces_without_creating_them(self):
-        result = self.run_bash(f'bash "{STANDALONE}"', KUBECTL_MISSING_NS="metallb-system")
+        result = self.run_bash(f'bash "{STANDALONE}"', KUBECTL_MISSING_NS="metallb-system",
+                               KUBECONFIG="/nonexistent/isolated.yaml")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("context=lab server=https://192.0.2.10:6443", result.stdout + result.stderr)
         self.assertEqual(sorted(doc["metadata"]["namespace"] for doc in self.applied_docs()),
                          ["argocd", "cert-manager", "cnpg-system"])
         calls = self.log.read_text()

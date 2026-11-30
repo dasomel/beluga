@@ -6,6 +6,8 @@
 # docs/ephemeral-storage-bounds.md afterwards.
 #
 # Usage: KUBECONFIG=<isolated kubeconfig> bash scripts/gitops/apply-infra-limitranges.sh
+# KUBECONFIG is required: on a shared machine the default ~/.kube/config current-context can
+# point at another cluster (AGENTS.md, isolated kubeconfig rule).
 
 set -euo pipefail
 
@@ -14,6 +16,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../common/logging.sh"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/../common/limitrange.sh"
+
+if [[ -z "${KUBECONFIG:-}" ]]; then
+  log_error "KUBECONFIG is not set. Refusing to use the shared default kubeconfig; export an isolated one first (AGENTS.md: 'kubectl --kubeconfig .kube/config config view --minify --flatten > /tmp/beluga-kubeconfig.yaml')."
+  exit 2
+fi
+if ! context="$(kubectl config current-context 2>/dev/null)" || [[ -z "${context}" ]]; then
+  log_error "KUBECONFIG=${KUBECONFIG} has no current context."
+  exit 2
+fi
+server="$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}' 2>/dev/null || true)"
+log_info "Target cluster: context=${context} server=${server:-unknown} (KUBECONFIG=${KUBECONFIG})"
 
 for entry in "${BELUGA_INFRA_LIMITRANGES[@]}"; do
   ns="${entry%% *}"
