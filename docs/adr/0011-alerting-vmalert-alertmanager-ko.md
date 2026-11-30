@@ -116,6 +116,31 @@ Alertmanager를 선택했다. ADR-0010이 사용 중이므로 0011을 쓴다.
   제한하면서 기존 REST(`8081`) 및 고정 내부 RPC/blob/data/metric-query(`6121-6125`) 피어를 함께 허용한다.
   비용: TaskManager 개별 메트릭 미수집; 탈출구: 오너 승인 후 `streaming` pod SD RBAC 추가.
 
+- **D-ALERT-32 — 선택형 통지 수신자, 기본 꺼짐 (2026-11-30, #408).**
+  목적지가 정해지지 않았으므로 출하 동작은 D-ALERT-3 그대로다. 기본 렌더는 바뀌지 않고
+  클러스터 밖으로 나가는 통지도 없다. `observability.alertmanager.receiver`는 `enabled: true`일 때
+  수신자 하나를 더한다: `type: webhook`(`url_file`) 또는 `type: slack`(Slack 호환 incoming
+  webhook, `api_url_file`). URL은 운영자가 `platform-system`에 만든 Secret(`secretName`/`secretKey`)을
+  `/etc/alertmanager-receiver/url`에 읽기 전용으로 투영한 파일에서만 읽는다. 차트 값이나 ConfigMap에는
+  들어가지 않는다. 라우팅: `Watchdog`는 기본 수신자에 남고, `severity="critical"`은 `group_wait: 10s`,
+  `repeat_interval: 1h`로, `severity="warning"`은 루트 주기(30s / 5m / 4h)로 수신자에 간다. 그 밖의
+  경보는 기본 수신자에 남는다. fail-closed: Secret 참조가 없거나, 명시적 `extraEgress` 규칙이 없거나
+  (없으면 파드 egress는 DNS뿐이다), `extraEgress` 규칙에 `to`나 `ports`가 없거나(빈 규칙은 전체 egress
+  허용이다), 타입이 알 수 없는 값이거나, `sendResolved`가 불리언이 아니거나, 주기 형식이 틀리거나, 이름이
+  기존 수신자와 겹치면 렌더가 실패한다. 렌더는 Secret을 볼 수 없다. 볼륨은 필수이고 Deployment는
+  `Recreate`이므로, Secret과 키가 생기기 전에 켜면 실행 중인 Alertmanager가 멈추고 새 파드는
+  `ContainerCreating`(`FailedMount`)에 머문다. Secret을 만들 때까지 UI와 silence를 쓸 수 없다.
+  Secret을 먼저 만든다. 차트는 Secret을 만들지 않고 egress도 스스로 열지 않는다. Alertmanager는 통지 때마다 파일을
+  다시 읽으므로 URL 교체에 재시작이 필요 없고, 수신자를 켜거나 라우팅을 바꾸면 `checksum/config`로
+  파드가 교체된다.
+  비용: 운영자가 Secret과 egress 규칙을 함께 준비해야 한다. 오프라인 네트워크 계약(D-ALERT-14)은
+  TCP 443의 `ipBlock` 규칙을 여전히 거부하므로, 443으로 나가는 SaaS webhook은 계약 변경 리뷰(또는
+  클러스터 내부 중계)가 먼저 필요하다. 이메일·PagerDuty·팀별 라우팅은 다루지 않는다.
+  탈출구: `enabled: false`(null 수신자 렌더와 바이트 단위로 같음), 또는 이 블록이 다루지 않는 형태는
+  `alertmanager.config`를 직접 작성한다.
+  증거: `tests/test_alertmanager_receiver.py`와 `check-alerting-pipeline.py`는 렌더 검사일 뿐이며,
+  라이브로 통지를 전달해 본 적은 없다.
+
 ## 노드 보호 후속 작업 (#45 / #408)
 
 D-ALERT-22는 working-set 여유 <15%/5m warning·<10%/2m critical을 추가하며
@@ -136,7 +161,7 @@ Helm default/SSO/full/Kakao 렌더 및 비 Cilium opt-out. 이 worker는 라이�
 라이브 확인: 배포·1분 이상 준비 후 테스트 31; 차트 관리 Cilium 규칙과 모든 노드의
 인증된 kubelet TLS 수집·두 CNPG 클러스터의 SD/메트릭·규칙 평가·Watchdog 전달, 실제 Grafana SSO 경유
 규칙/Alertmanager 화면. 별도 승인된 재시작 시험에서 pending 상태 복구와 silence/nflog
-보존 확인. 채널·자격증명·담당자/대응 목표·HA·파드별 저장소 경보는 미결정이다.
+보존 확인. 통지 목적지(어느 채널인지와 그 Secret·egress 규칙. 메커니즘은 D-ALERT-32)·담당자/대응 목표·HA·파드별 저장소 경보는 미결정이다.
 롤백: GitOps에서 차트/값/규칙/인벤토리를 함께 되돌린다. PVC 선언 제거는 데이터 삭제
 승인이 아니다. 훅 추가 없음.
 

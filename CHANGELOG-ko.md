@@ -13,6 +13,7 @@
 
 ### Added
 
+- Alertmanager 통지 수신자, 기본 꺼짐(D-ALERT-32, #408). `observability.alertmanager.receiver`는 webhook 또는 Slack 호환 수신자를 더하며, URL은 운영자가 만든 Secret 파일에서만 읽는다. `critical`·`warning` 경보가 이 수신자로 가고 `Watchdog`는 null 수신자에 남는다. Secret 참조나 명시적 `extraEgress` 규칙 없이 켜면 렌더가 실패한다. 기본 렌더는 바뀌지 않으므로 소유자가 목적지를 정하기 전에는 클러스터 밖으로 통지가 나가지 않는다. 전달은 라이브로 측정하지 않았다.
 - `KubeletPodEvictions` 경보(D-ALERT-31, #408): kubelet이 파드를 퇴거하면 노드·퇴거 신호별로 warning을 낸다. ephemeral-storage나 emptyDir 경계를 넘은 파드와 노드 압박 퇴거를 모두 다룬다. 이전에는 둘 다 경보가 없었고, kubelet은 파드별 ephemeral 사용량 메트릭을 내지 않는다. kubelet 스크레이프가 카운터 하나(`kubelet_evictions`)를 더 보존하며 규칙은 총 22개다. 실제 발화는 라이브로 확인하지 않았다(퇴거를 일으키지 않음).
 - Manager 파이프라인 & 토폴로지: Flink 싱크 Iceberg 테이블이 고정된 "알 수 없음" 대신 신선도를 보여 준다(D-MCAT-8, ADR-0010). domain-api는 기존 카탈로그 리더로 현재 스냅샷 시각과 연산만 읽고(`LoadTable ?snapshots=refs`) stage를 healthy, stale, unavailable(없음), unknown(컴팩션, 카탈로그 읽기 실패)으로 표시한다. 파이프라인 stage에 선택 필드 `entity`가 생겨 토폴로지 노드가 자기 stage를 찾는다. 차트의 `BELUGA_FLINK_SINK_WAREHOUSES=lakekeeper=lake`로 켜지며 다음 Manager 이미지 핀부터 적용된다.
 - Manager 쿼리 워크스페이스: Trino 웹 UI는 상태만 보여주고 SQL을 실행할 수 없으므로, 기본 동작이 테이블의 읽기 전용 시작 SQL을 Superset SQL Lab에서 여는 것으로 바뀌었다(`sqlEditorUrl`, D-MSQL-1, SQL을 채워 열되 자동 실행하지 않음). Trino 링크는 보조 상태 링크로 남는다. Superset `engineers`/`analysts`는 내장 `sql_lab` 롤을 받고(D-SSQL-1), 분석가는 import Job이 "Beluga Trino"에 대한 `database_access` 하나만 유지하는 `beluga_trino_sql` 롤도 받는다(D-SSQL-2. sql_lab만으로는 데이터베이스 접근이 없다). SQL Lab은 분석가 Trino 정책인 공용 `trino-svc` 연결로 실행되므로 데이터 접근이 아니라 쿼리 UI만 추가된다. 버튼은 모든 Manager 사용자에게 보이지만 이 Superset 역할이 있는 사용자만 SQL을 실행할 수 있다.

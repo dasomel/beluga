@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import copy
 import fnmatch
 import re
 from pathlib import PurePosixPath
@@ -176,3 +177,75 @@ def validate_memory_inhibition(config):
         'equal': ['node'],
     }
     require(expected in config.get('inhibit_rules', []), 'node memory inhibition missing or drifted')
+
+
+RECEIVER_URL_FILE = '/etc/alertmanager-receiver/url'
+
+
+def expected_alertmanager_config(alertmanager):
+    """D-ALERT-32: the Alertmanager config the chart must render for these values.
+
+    Disabled (default): exactly `alertmanager.config`. Enabled: that config plus one receiver whose
+    URL is a file path (never a URL), and three routes ahead of any existing ones. Watchdog stays
+    on the default receiver. Cost: this mirrors the template; escape: change both together.
+    """
+    config = copy.deepcopy(alertmanager['config'])
+    receiver = alertmanager.get('receiver') or {}
+    if not receiver.get('enabled'):
+        return config
+    kind = receiver['type']
+    require(kind in ('webhook', 'slack'), 'receiver type must be webhook or slack')
+    require(bool(receiver.get('secretName')) and bool(receiver.get('secretKey')), 'receiver needs a Secret reference')
+    require(isinstance(receiver['secretName'], str) and isinstance(receiver['secretKey'], str),
+            'receiver Secret reference must be strings')
+    require(isinstance(receiver.get('sendResolved'), bool), 'receiver sendResolved must be a boolean')
+    for field in ('criticalGroupWait', 'criticalRepeatInterval'):
+        value = receiver.get(field)
+        require(isinstance(value, str) and re.fullmatch(r'([0-9]+(ms|s|m|h|d|w|y))+', value),
+                f'receiver {field} must be a duration')
+    egress = alertmanager.get('extraEgress')
+    require(bool(egress), 'receiver needs an explicit egress rule')
+    # An empty rule, or one without `to`/`ports`, allows all egress in a NetworkPolicy.
+    require(all(isinstance(rule, dict) and rule.get('to') and rule.get('ports') for rule in egress),
+            'receiver egress rules need non-empty to and ports')
+    integration = {'send_resolved': receiver['sendResolved']}
+    if kind == 'slack':
+        integration['api_url_file'] = RECEIVER_URL_FILE
+        if receiver.get('slackChannel'):
+            integration['channel'] = receiver['slackChannel']
+    else:
+        integration['url_file'] = RECEIVER_URL_FILE
+    name = receiver['name']
+    require(name not in {r['name'] for r in config['receivers']}, 'receiver name collides')
+    config['receivers'].append({'name': name, kind + '_configs': [integration]})
+    config['route']['routes'] = [
+        {'matchers': ['alertname="Watchdog"'], 'receiver': config['route']['receiver']},
+        {'matchers': ['severity="critical"'], 'receiver': name,
+         'group_wait': receiver['criticalGroupWait'], 'repeat_interval': receiver['criticalRepeatInterval']},
+        {'matchers': ['severity="warning"'], 'receiver': name},
+    ] + config['route'].get('routes', [])
+    return config
+
+
+def validate_receiver_wiring(docs, alertmanager):
+    """D-ALERT-32: the URL never appears in a manifest; the Secret is mounted only when enabled."""
+    receiver = alertmanager.get('receiver') or {}
+    deployment = next(d for d in docs if d['kind'] == 'Deployment' and d['metadata']['name'] == 'alertmanager')
+    pod = deployment['spec']['template']['spec']
+    volumes = {v['name']: v for v in pod['volumes']}
+    mounts = {m['name']: m for m in pod['containers'][0]['volumeMounts']}
+    egress = next(d for d in docs if d['kind'] == 'NetworkPolicy'
+                  and d['metadata']['name'] == 'alertmanager-egress')['spec']['egress']
+    require(egress[1:] == list(alertmanager.get('extraEgress') or []), 'alertmanager egress differs from extraEgress')
+    if not receiver.get('enabled'):
+        require(set(volumes) == {'config', 'data'} and set(mounts) == {'config', 'data'},
+                'receiver disabled but the Alertmanager pod mounts something else')
+        return
+    require(volumes.get('receiver') == {'name': 'receiver', 'secret': {
+        'secretName': receiver['secretName'], 'defaultMode': 0o440,
+        'items': [{'key': receiver['secretKey'], 'path': 'url'}]}}, 'receiver Secret projection drift')
+    require(mounts.get('receiver') == {'name': 'receiver', 'mountPath': '/etc/alertmanager-receiver',
+                                       'readOnly': True}, 'receiver Secret mount drift')
+    rendered = next(d for d in docs if d['kind'] == 'ConfigMap'
+                    and d['metadata']['name'] == 'alertmanager-config')['data']['alertmanager.yml']
+    require('://' not in rendered, 'a URL is rendered into the Alertmanager ConfigMap')

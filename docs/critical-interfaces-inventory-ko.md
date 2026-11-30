@@ -106,7 +106,7 @@
 | VM → CNPG pod IP:9187 | HTTP, exporter 인증 없음 | postgres-main/manager-db 라벨·포트 SD; manager-db-metrics-ingress는 VM만 허용 |
 | vmalert → victoria-metrics.platform-system.svc.cluster.local:8428 | HTTP, admin 키 불필요 | query·remote write·경보 상태 복구; 같은 VM 장애 영역 |
 | VM → vmalert.platform-system.svc.cluster.local:8880 | HTTP | Grafana용 /api/v1/rules·/api/v1/alerts 프록시 |
-| vmalert → alertmanager.platform-system.svc.cluster.local:9093 | HTTP | /api/v2/alerts; 기본 null 수신자, 외부 통지 없음 |
+| vmalert → alertmanager.platform-system.svc.cluster.local:9093 | HTTP | /api/v2/alerts; 기본 null 수신자, 외부 통지 없음. 선택형 수신자(D-ALERT-32, 기본 꺼짐)는 URL을 Secret 파일에서 읽고 명시적 `extraEgress` 규칙이 필요하다 |
 | Grafana → alertmanager.platform-system.svc.cluster.local:9093 | HTTP 서버측 내장 데이터소스 | silence/활성 경보; 기존 grafana.<baseDomain> 진입점만 사용 |
 
 게이트웨이 라우트·호스트명 추가 없음. [ADR-0011](adr/0011-alerting-vmalert-alertmanager-ko.md).
