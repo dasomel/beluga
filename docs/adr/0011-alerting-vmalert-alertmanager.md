@@ -128,6 +128,29 @@ and Alertmanager over Grafana-managed evaluation. ADR-0010 is occupied; use 0011
   only while preserving existing REST (`8081`) and pinned internal RPC/blob/data/metric-query (`6121-6125`) peers.
   Cost: TaskManager metrics are not scraped individually; escape: owner-approved `streaming` pod SD RBAC.
 
+- **D-ALERT-32 — opt-in notification receiver, off by default (2026-11-30, #408).**
+  D-ALERT-3 stays the shipped behaviour: no destination has been chosen, so the default
+  render is unchanged and nothing leaves the cluster. `observability.alertmanager.receiver`
+  adds one receiver when `enabled: true`: `type: webhook` (`url_file`) or `type: slack`
+  (Slack-compatible incoming webhook, `api_url_file`). The URL is read only from a file
+  projected from an operator-created Secret in `platform-system` (`secretName`/`secretKey`,
+  mounted read-only at `/etc/alertmanager-receiver/url`); it is never a chart value and
+  never in the ConfigMap. Routing: `Watchdog` stays on the default receiver, `severity="critical"`
+  goes to the receiver with `group_wait: 10s` and `repeat_interval: 1h`, `severity="warning"`
+  goes to it with the root timings (30s / 5m / 4h); anything else stays on the default receiver.
+  Fail-closed: the render fails when the receiver is enabled without a Secret reference, without
+  an explicit `extraEgress` rule (the pod's egress is DNS-only otherwise), with an unknown type,
+  or with a name that collides with an existing receiver. The chart renders no Secret and opens
+  no egress by itself. Alertmanager re-reads the file per notification, so rotating the URL needs
+  no restart; enabling or changing the routing rolls the pod through `checksum/config`.
+  Cost: the operator supplies the Secret and the egress rule together, and the offline network
+  contract (D-ALERT-14) still rejects an `ipBlock` rule on TCP 443, so a SaaS webhook over 443
+  needs a reviewed contract change (or an in-cluster relay) first; email, PagerDuty and per-team
+  routing are not modelled. Escape: `enabled: false` (byte-identical to the null-receiver render),
+  or a hand-written `alertmanager.config` for shapes this block does not cover.
+  Evidence: `tests/test_alertmanager_receiver.py` and `check-alerting-pipeline.py` are render
+  checks only; no notification has been delivered live.
+
 ## Node safeguards follow-up (#45 / #408)
 
 D-ALERT-22 adds working-set headroom warning <15%/5m and critical <10%/2m,
@@ -149,8 +172,9 @@ no live cluster; the colima observations above are supplied by the orchestrator.
 To confirm live: test 31 after deployment and >1m warmup; confirm chart-managed
 Cilium rules, authenticated kubelet TLS scrapes on all nodes and both CNPG clusters; verify Grafana SSO rule
 and Alertmanager views. Under separately authorized restart testing, observe
-pending-state restoration and persistence of silences/nflog. Notification channel,
-receiver credentials, owner response targets, HA and per-pod storage remain open.
+pending-state restoration and persistence of silences/nflog. The notification destination
+(which channel, its Secret and egress rule; the mechanism is D-ALERT-32), owner response targets,
+HA and per-pod storage remain open.
 
 Rollback: revert chart/values/rules and corresponding inventory together via GitOps.
 Removing PVC declaration does not authorize deleting stored silences. No hooks added.

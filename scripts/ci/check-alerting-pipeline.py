@@ -16,7 +16,8 @@ from pathlib import Path
 import yaml
 
 from alerting_network_contract import self_test_network, validate_network
-from alerting_rule_contract import live_selectors, validate_memory_inhibition, validate_restart_owners, validate_rule_inputs, validate_wiring
+from alerting_rule_contract import (expected_alertmanager_config, live_selectors, validate_memory_inhibition,
+                                    validate_receiver_wiring, validate_restart_owners, validate_rule_inputs, validate_wiring)
 
 ROOT = Path(__file__).resolve().parents[2]
 CHART = ROOT / 'gitops/charts/beluga-platform'
@@ -306,7 +307,8 @@ def main():
     for path in args.values:
         override = yaml.safe_load(Path(path).read_text()) or {}
         observability = merge(observability, override.get('observability', {}))
-    config = observability['alertmanager']['config']
+    # D-ALERT-32: with the receiver enabled the expected config is values plus the generated receiver/routes.
+    config = expected_alertmanager_config(observability['alertmanager'])
     cilium_enabled = observability.get('ciliumEntityEgress', True)
     combos = [('shop', ['--set', 'shopGenerator.enabled=true']), ('default', []), ('sso', ['-f', str(ROOT / 'gitops/values/sso.yaml')]),
               ('full', ['-f', str(ROOT / 'gitops/values/profile-full.yaml'),
@@ -326,6 +328,7 @@ def main():
         docs.extend(d for d in yaml.safe_load_all(data.stdout) if d)
         validate_network(docs, cilium_enabled)
         rule_count = validate(docs, config)
+        validate_receiver_wiring(docs, observability['alertmanager'])
         if label == 'default':
             self_test(docs, config)
             if cilium_enabled:

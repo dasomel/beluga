@@ -1,6 +1,33 @@
 # Service-Level Monitoring, Alerting and Incident Response Coverage (Proposal)
 
 
+## Notification receiver, off by default (2026-11-30, #408)
+
+Alertmanager still ships with the null receiver: the 22 rules are evaluated and visible in Grafana, and
+**no notification leaves the cluster**. D-ALERT-32 ([ADR-0011](adr/0011-alerting-vmalert-alertmanager.md))
+adds the mechanism only; the destination is still an owner decision.
+
+To turn it on (all three are required, otherwise the chart fails to render):
+
+1. Create the Secret that holds the webhook URL, in `platform-system`. The URL never goes into values or Git:
+   `kubectl -n platform-system create secret generic alertmanager-receiver --from-file=url=/path/to/url-file`
+   (a file with the URL on one line, no trailing newline).
+2. Set `observability.alertmanager.receiver.enabled: true`, `secretName: alertmanager-receiver` and, for a
+   Slack-compatible incoming webhook, `type: slack` (default `webhook` posts the Alertmanager JSON payload).
+3. Add the destination to `observability.alertmanager.extraEgress` as a NetworkPolicy egress rule (peer and port).
+   An `ipBlock` rule on TCP 443 is rejected by `check-alerting-pipeline.py` (D-ALERT-14) and needs a reviewed
+   contract change first.
+
+Routing when enabled: `critical` and `warning` alerts go to the receiver (critical repeats hourly, warning every
+4 hours); `Watchdog` and any other severity stay on the null receiver. Evidence so far is render-only
+(`tests/test_alertmanager_receiver.py`); delivery has not been measured live. A lab check without any external
+service: run a disposable HTTP sink pod labelled `app: alert-sink` in `platform-system`, point the Secret at
+`http://<sink-service>.platform-system.svc.cluster.local:8080/`, allow that pod and port in `extraEgress`,
+and confirm the sink logs a POST for a firing warning alert.
+
+Not covered: email, PagerDuty, per-team routes, an external dead-man check for `Watchdog`, and showing firing
+alerts in Beluga Manager (it has no Alertmanager/vmalert adapter; that is a separate design change).
+
 ## Pod eviction alert (2026-11-30, #408)
 
 22 rules across 13 scrape jobs; no new scrape job, component or RBAC.

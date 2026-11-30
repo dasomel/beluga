@@ -46,6 +46,20 @@ observability:
     port: 9093
     storage: 256Mi
     extraEgress: []
+    # D-ALERT-32: 실제 통지 수신자(기본 꺼짐). 켜면 critical/warning을 이 수신자로 보내고 Watchdog와
+    # 그 밖의 경보는 기존 기본 수신자에 둔다. URL은 값이 아니라 운영자가 platform-system에 만든
+    # Secret(secretName/secretKey)에서만 읽는다. 켤 때 secretName과 extraEgress(목적지 egress 규칙)가
+    # 없으면 렌더가 실패한다. 비용: Secret과 egress를 운영자가 준비; 탈출구: enabled=false.
+    receiver:
+      enabled: false
+      type: webhook            # webhook | slack(Slack 호환 incoming webhook)
+      name: notify
+      secretName: ""
+      secretKey: url
+      sendResolved: true
+      slackChannel: ""         # type=slack일 때만. 비우면 webhook의 기본 채널
+      criticalGroupWait: 10s
+      criticalRepeatInterval: 1h
     # D-ALERT-3: 외부 수신 채널은 미결정, 기본 null 수신자. 비용: 자동 통지 없음;
     # 탈출구: 오너 승인 후 이 값에 route/receivers를 추가(자격증명은 별도 Secret 설계).
     config:

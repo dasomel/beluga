@@ -106,7 +106,7 @@ Service-to-service interfaces operating across namespaces and internal cluster n
 | VM → CNPG pod IP:9187 | HTTP, no exporter auth | postgres-main / manager-db labels + port discovery; manager-db-metrics-ingress permits only collector |
 | vmalert → victoria-metrics.platform-system.svc.cluster.local:8428 | HTTP, no admin key | query, remote write, restore alert state; same VM failure domain |
 | VM → vmalert.platform-system.svc.cluster.local:8880 | HTTP | /api/v1/rules and /api/v1/alerts proxy for Grafana |
-| vmalert → alertmanager.platform-system.svc.cluster.local:9093 | HTTP | /api/v2/alerts; default null receiver, no external delivery |
+| vmalert → alertmanager.platform-system.svc.cluster.local:9093 | HTTP | /api/v2/alerts; default null receiver, no external delivery. An opt-in receiver (D-ALERT-32, off by default) reads its URL from a Secret file and needs an explicit `extraEgress` rule |
 | Grafana → alertmanager.platform-system.svc.cluster.local:9093 | HTTP server-side built-in datasource | silences/active alerts; only existing grafana.<baseDomain> entry point |
 
 No gateway route or hostname is added. See [ADR-0011](adr/0011-alerting-vmalert-alertmanager.md).

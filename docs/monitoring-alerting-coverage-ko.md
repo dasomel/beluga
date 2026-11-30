@@ -1,6 +1,32 @@
 # 서비스 수준 모니터링, 알림 및 인시던트 대응 커버리지 (제안)
 
 
+## 통지 수신자, 기본 꺼짐 (2026-11-30, #408)
+
+Alertmanager의 출하 설정은 여전히 null 수신자다. 규칙 22개는 평가되고 Grafana에서 보이지만
+**클러스터 밖으로 나가는 통지는 없다**. D-ALERT-32([ADR-0011](adr/0011-alerting-vmalert-alertmanager-ko.md))는
+메커니즘만 추가한다. 목적지는 여전히 소유자 결정이다.
+
+켜는 방법(세 가지가 모두 있어야 하며, 하나라도 없으면 차트 렌더가 실패한다):
+
+1. webhook URL을 담은 Secret을 `platform-system`에 만든다. URL은 값이나 Git에 넣지 않는다:
+   `kubectl -n platform-system create secret generic alertmanager-receiver --from-file=url=/path/to/url-file`
+   (URL 한 줄, 끝 개행 없는 파일).
+2. `observability.alertmanager.receiver.enabled: true`, `secretName: alertmanager-receiver`를 설정한다.
+   Slack 호환 incoming webhook이면 `type: slack`을 쓴다(기본 `webhook`은 Alertmanager JSON 페이로드를 보낸다).
+3. 목적지를 `observability.alertmanager.extraEgress`에 NetworkPolicy egress 규칙(피어와 포트)으로 추가한다.
+   TCP 443의 `ipBlock` 규칙은 `check-alerting-pipeline.py`(D-ALERT-14)가 거부하므로 계약 변경 리뷰가 먼저 필요하다.
+
+켰을 때의 라우팅: `critical`과 `warning` 경보는 수신자로 간다(critical은 1시간, warning은 4시간마다 반복).
+`Watchdog`와 그 밖의 심각도는 null 수신자에 남는다. 지금까지의 증거는 렌더 검사뿐이며
+(`tests/test_alertmanager_receiver.py`) 전달은 라이브로 측정하지 않았다. 외부 서비스 없이 랩에서 확인하려면
+`platform-system`에 `app: alert-sink` 라벨의 일회용 HTTP 수신 파드를 띄우고, Secret을
+`http://<sink-service>.platform-system.svc.cluster.local:8080/`로 두고, `extraEgress`에 그 파드와 포트를 허용한 뒤
+발화 중인 warning 경보의 POST가 수신 파드 로그에 찍히는지 본다.
+
+다루지 않는 것: 이메일, PagerDuty, 팀별 라우트, `Watchdog`의 외부 dead-man 점검, Beluga Manager에서 발화 중인
+경보 표시(Manager에는 Alertmanager/vmalert 어댑터가 없으며 별도의 설계 변경이다).
+
 ## 파드 퇴거 경보 (2026-11-30, #408)
 
 규칙 22개, scrape job 13개. scrape job·컴포넌트·RBAC 추가 없음.

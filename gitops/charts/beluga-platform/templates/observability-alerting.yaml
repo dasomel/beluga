@@ -1,6 +1,47 @@
 {{- if .Values.observability.enabled }}
 {{- $obs := .Values.observability }}
 {{- $rules := .Files.Glob "files/observability/rules/*.yml" }}
+{{- $am := $obs.alertmanager }}
+{{- $amConfig := $am.config }}
+{{- $recv := $am.receiver }}
+{{- if $recv.enabled }}
+{{- /* D-ALERT-32: 수신자는 기본 꺼짐이고 켜면 fail-closed다. URL은 Secret 파일로만 읽는다
+       (values/ConfigMap에 넣지 않는다). 비용: 목적지 egress와 Secret을 운영자가 함께 준비해야 한다;
+       탈출구: receiver.enabled=false면 기존 null 수신자 설정과 바이트 단위로 같다. */}}
+{{- if not (has $recv.type (list "webhook" "slack")) }}
+{{- fail "observability.alertmanager.receiver.type must be webhook or slack" }}
+{{- end }}
+{{- if or (not $recv.secretName) (not $recv.secretKey) }}
+{{- fail "observability.alertmanager.receiver.enabled requires secretName and secretKey (the URL is read only from a Secret)" }}
+{{- end }}
+{{- if not $am.extraEgress }}
+{{- fail "observability.alertmanager.receiver.enabled requires observability.alertmanager.extraEgress (the pod egress is DNS-only otherwise)" }}
+{{- end }}
+{{- if not (regexMatch "^[a-z][a-z0-9-]{0,62}$" $recv.name) }}
+{{- fail "observability.alertmanager.receiver.name must match ^[a-z][a-z0-9-]{0,62}$" }}
+{{- end }}
+{{- range $am.config.receivers }}
+{{- if eq .name $recv.name }}
+{{- fail "observability.alertmanager.receiver.name collides with a receiver in alertmanager.config" }}
+{{- end }}
+{{- end }}
+{{- $amConfig = deepCopy $am.config }}
+{{- $integration := dict "send_resolved" $recv.sendResolved }}
+{{- if eq $recv.type "slack" }}
+{{- $_ := set $integration "api_url_file" "/etc/alertmanager-receiver/url" }}
+{{- if $recv.slackChannel }}{{- $_ := set $integration "channel" $recv.slackChannel }}{{- end }}
+{{- else }}
+{{- $_ := set $integration "url_file" "/etc/alertmanager-receiver/url" }}
+{{- end }}
+{{- $receiver := dict "name" $recv.name (printf "%s_configs" $recv.type) (list $integration) }}
+{{- $_ := set $amConfig "receivers" (append $amConfig.receivers $receiver) }}
+{{- /* Watchdog는 항상 발화하므로 기존 기본 수신자 경로에 둔다. critical/warning만 수신자로 보낸다. */}}
+{{- $routes := list
+      (dict "matchers" (list "alertname=\"Watchdog\"") "receiver" $am.config.route.receiver)
+      (dict "matchers" (list "severity=\"critical\"") "receiver" $recv.name "group_wait" $recv.criticalGroupWait "repeat_interval" $recv.criticalRepeatInterval)
+      (dict "matchers" (list "severity=\"warning\"") "receiver" $recv.name) }}
+{{- $_ := set $amConfig.route "routes" (concat $routes (default (list) $amConfig.route.routes)) }}
+{{- end }}
 # D-ALERT-7: 규칙은 tpl 없이 넣어 Prometheus annotation 템플릿을 보존한다.
 # 비용: 규칙 내부 Helm values 불가; 탈출구: 별도 명시적 렌더 계약으로 변경.
 apiVersion: v1
@@ -18,7 +59,7 @@ metadata:
   namespace: platform-system
 data:
   alertmanager.yml: |
-{{ toYaml $obs.alertmanager.config | indent 4 }}
+{{ toYaml $amConfig | indent 4 }}
 ---
 # D-ALERT-8: 단일 Alertmanager의 silence/nflog는 256Mi PVC에 보존한다.
 # 이유: 재생성 시 silence 소실 방지. 비용: local-path 노드 의존; 탈출구: 복제 스토리지/HA 설계.
@@ -140,7 +181,7 @@ spec:
         app: alertmanager
         app.kubernetes.io/name: alertmanager
       annotations:
-        checksum/config: {{ toYaml $obs.alertmanager.config | sha256sum }}
+        checksum/config: {{ toYaml $amConfig | sha256sum }}
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -189,12 +230,28 @@ spec:
             - name: config
               mountPath: /etc/alertmanager
               readOnly: true
+{{- if $recv.enabled }}
+            - name: receiver
+              mountPath: /etc/alertmanager-receiver
+              readOnly: true
+{{- end }}
             - name: data
               mountPath: /alertmanager
       volumes:
         - name: config
           configMap:
             name: alertmanager-config
+{{- if $recv.enabled }}
+        # D-ALERT-32: 운영자가 만든 Secret의 한 키만 `url` 파일로 투영한다. Alertmanager는 통지 때마다
+        # 파일을 다시 읽으므로 URL 교체에 재시작이 필요 없다.
+        - name: receiver
+          secret:
+            secretName: {{ $recv.secretName }}
+            defaultMode: 0440
+            items:
+              - key: {{ $recv.secretKey }}
+                path: url
+{{- end }}
         - name: data
           persistentVolumeClaim:
             claimName: alertmanager-data
