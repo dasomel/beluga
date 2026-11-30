@@ -150,13 +150,14 @@ JobManager 파드는 Flink를 시작하기 전에 init 컨테이너(`ha-handle-g
 
 | 모드 | 동작 |
 |---|---|
-| `report`(기본) | 확정된 깨진 핸들과 정확한 `kubectl patch`·파드 삭제 명령을 로그에 남깁니다. 아무것도 바꾸지 않으므로, 운영자가 아래 복구를 실행할 때까지 JobManager는 계속 재시작합니다. |
-| `repair`(선택) | 원래 값을 ConfigMap `flink-cluster-ha-guard-backup`에 저장한 뒤(키 `<UTC 시각>.<jobid>.<checkpointID 키>`, 최근 30개 유지), 확인했던 값을 먼저 test하는 JSON patch로 키를 제거합니다. 백업이 실패하거나 API가 패치를 거부하면(핸들이 바뀜, 409/422/403) 핸들은 그대로 두고 다음 핸들로 넘어갑니다. |
+| `report` | 확정된 깨진 핸들과 정확한 `kubectl patch`·파드 삭제 명령을 로그에 남깁니다. 아무것도 바꾸지 않으므로, 운영자가 아래 복구를 실행할 때까지 JobManager는 계속 재시작하고 세션 클러스터의 모든 잡이 내려가 있습니다. |
+| `repair`(기본, D-FHA-2) | 원래 값을 ConfigMap `flink-cluster-ha-guard-backup`에 저장한 뒤(키 `<UTC 시각>.<jobid>.<checkpointID 키>`, 최근 30개 유지), 확인했던 값을 먼저 test하는 JSON patch로 키를 제거합니다. 백업이 실패하거나 API가 패치를 거부하면(핸들이 바뀜, 409/422/403) 핸들은 그대로 두고 다음 핸들로 넘어갑니다. |
 | `off` | init 컨테이너와 스크립트 ConfigMap을 렌더링하지 않습니다. |
 
 `repair`는 아래의 상태 폐기 복구를 사람 없이 수행하는 것입니다. 해당 잡은 그 체크포인트의 상태 없이
-재시작하며, 데이터 보장 범위는 다음 절들에 적힌 대로입니다. 라이브 클러스터에서 실행해 본 적이
-없으므로 소유자가 켤 때까지 선택 사항으로 둡니다.
+재시작하며, 데이터 보장 범위는 다음 절들에 적힌 대로입니다. 아래 라이브 시험 뒤 2026-11-30에
+소유자가 기본값으로 승인했습니다(D-FHA-2). 사람이 판단하게 하려면
+`flink.haHandleGuard.mode: report`로 둡니다.
 
 ### 콜드 부트
 
@@ -196,8 +197,45 @@ ConfigMap의 원래 `checkpointID-*` 키에 넣은 뒤 다시 시작합니다.
 렌더 계약)가 `make validate`에서 실행됩니다. 2026-11-30 라이브 측정(report 모드, `flink`
 ServiceAccount와 `app=flink-cluster` 라벨을 단 일회성 파드): SeaweedFS에 대한 S3 요청 서명과 핸들
 파싱이 동작해 현재 핸들 3개가 모두 `readable (N bytes)`였고, 라벨이 없을 때는 저장소 NetworkPolicy가
-읽기를 막아 모든 핸들이 `unknown (URLError)`였으며 아무것도 제거되지 않았습니다. 라이브로 아직 측정하지
-않은 것: 오퍼레이터의 `jobManager.podTemplate` 병합, 일부러 깨뜨린 핸들의 종단 복구.
+읽기를 막아 모든 핸들이 `unknown (URLError)`였으며 아무것도 제거되지 않았습니다. 오퍼레이터의
+`jobManager.podTemplate` 병합은 같은 날 확인했습니다(init 컨테이너가 들어가고 메인 컨테이너는 그대로).
+파손과 복구의 종단 시험은 아래에 기록합니다.
+
+### 라이브 복구 시험 (2026-11-30, Vagrant 랩; D-FHA-2)
+
+핸들 하나를 일부러 깨뜨리고 두 모드를 모두 실행했습니다. 시각은 UTC입니다.
+
+| 시각 | 단계 | 관찰 |
+|---|---|---|
+| 13:00:06 | 기준선 | 잡 3개 RUNNING; `lake.orders` 1001행, `order_id` 고유 1001, 중복 id 0; Postgres `shop.orders` 1001 |
+| 13:00:38 | 파손 | `beluga-cdc_orders`(`8f4cf3a7…`)가 `checkpointID-…8685`로 바뀐 직후, 그 객체 `completedCheckpointfe64e87f2447`을 서명된 S3 DELETE로 삭제(204, 이후 probe는 404) |
+| 13:00:39 | JobManager 파드 삭제 | 이전 컨테이너는 13:00:45에 종료; 키는 여전히 `…8685` |
+| 13:00:43 | init 컨테이너, `report`(당시 차트 기본값) | 핸들 2개 `readable`, 깨진 핸들 `broken (HTTP 404)` |
+| 13:05:44 | 유예 종료(300초) | `confirmed broken (HTTP 404); report mode, left alone … Command: kubectl -n streaming patch configmap …`. 키는 그대로, 백업 ConfigMap 없음 |
+| 13:06:22 | Flink 시작 | `Could not retrieve checkpoint 8685 from state handle under checkpointID-0000000000000008685` / `FileNotFoundException`, `Fatal error occurred in the cluster entrypoint`, 종료 코드 239. **JobManager 전체**가 재시작을 반복해(6회) 해당 잡뿐 아니라 세션 클러스터의 잡 3개가 모두 내려감 |
+| 13:07:02 | 같은 스크립트를 `GUARD_MODE=repair`, 유예 300초로 일회성 파드에서 실행(`flink` ServiceAccount, `app=flink-cluster` 라벨, init 컨테이너와 같은 securityContext·env) | 판정 3개 동일 |
+| 13:12:03 | 복구 | `confirmed broken (HTTP 404); removed. Original value saved in ConfigMap flink-cluster-ha-guard-backup`. 백업 키 `20261130T131203Z.8f4cf3a7….checkpointID-0000000000000008685`(952바이트); 잡 ConfigMap에는 `counter`만 남음 |
+| 13:13:00 | 같은 파드의 다음 CrashLoopBackOff 재시작(파드 삭제 없음) | `Successfully recovered 3 persisted job graphs`; `cdc_orders`는 `Found 0 checkpoints`, 나머지 둘은 각 1개 |
+| 13:13:10 | 복구 완료 | 잡 3개가 원래 잡 ID와 HA ConfigMap 그대로 RUNNING. `cdc_customers`는 체크포인트 8681, `events_sessionization`은 8683에서 복원; `cdc_orders`는 `restored: 0`으로 시작 |
+
+- **중단 시간:** 잡 3개 모두 12분 31초(13:00:39~13:13:10). 유예 시간이 두 번(report, 이어서 repair)
+  돌았기 때문입니다. init 컨테이너가 `repair`로 돌면 유예 한 번과 기동 시간입니다.
+- **데이터 영향:** 이후 `lake.orders`는 1001행, `order_id` 고유 1001, 중복 id 0으로 Postgres와
+  같았습니다. 위에서 추론한 대로 upsert 싱크가 커밋된 Kafka 그룹 오프셋부터 다시 읽은 결과입니다.
+  `lake.customers`와 `lake.events_enriched`는 깨뜨리지 않았고 측정하지 않았습니다. append 전용인
+  `events_enriched`의 중복 위험은 여전히 추론입니다.
+- **이후 체크포인트:** 약 4시간 뒤 잡 3개는 완료 474~475개, 실패 1~2개였습니다(언제 실패했는지는
+  보지 않았습니다).
+- **GitOps 부수 효과:** 재시작 반복 중에 시작된 ArgoCD 동기화는 JobManager가 돌아올 때까지
+  `flink-sql-submit` 훅("Flink REST API not ready yet")에서 기다렸고, 이후 잡 3개를 모두 이미
+  RUNNING으로 건너뛰어 동기화가 성공했습니다. 다시 제출된 잡은 없습니다.
+- 이후 `tests/03-stream-iceberg.sh`와 `tests/29-cdc-slot-wal-retention.sh`가 통과했습니다.
+- **측정하지 않은 것:** *init 컨테이너 안에서* 도는 복구(기본값이 아직 `report`였으므로 같은
+  스크립트와 신원의 일회성 파드로 실행), 잘린 본문 형태의 파손(404 형태만), 핸들 두 개 동시 파손,
+  실제 저장소 손실.
+
+report 모드는 사람이 조치할 때까지 모든 잡을 내려 두고, 복구는 설계대로 동작했으므로 D-FHA-2부터
+차트 기본값은 `repair`입니다. `report`는 볼륨 서버가 여러 대인 저장소용으로 남깁니다(한계 참고).
 
 ## 복구 절차 (상태 폐기 복구 — 소유자/운영자 승인 필요)
 

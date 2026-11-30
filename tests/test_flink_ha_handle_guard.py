@@ -530,7 +530,7 @@ class RenderTest(unittest.TestCase):
         init, = self.flink(docs)["spec"]["jobManager"]["podTemplate"]["spec"]["initContainers"]
         return init, {item["name"]: item.get("value") for item in init["env"]}
 
-    def test_default_adds_the_guard_in_report_mode_to_the_jobmanager_only(self):
+    def test_default_adds_the_guard_in_repair_mode_to_the_jobmanager_only(self):
         docs = self.docs()
         deployment = self.flink(docs)["spec"]
         template = deployment["jobManager"]["podTemplate"]["spec"]
@@ -543,7 +543,8 @@ class RenderTest(unittest.TestCase):
         self.assertNotIn("podTemplate", deployment["taskManager"])
         self.assertNotIn("initContainers", deployment["podTemplate"]["spec"])
         init, env = self.guard_env(docs)
-        self.assertEqual(env["GUARD_MODE"], "report")
+        # D-FHA-2: the chart default is repair; the script's own fallback stays report.
+        self.assertEqual(env["GUARD_MODE"], "repair")
         self.assertEqual(env["GUARD_GRACE_SECONDS"], "300")
         self.assertEqual(env["GUARD_STARTUP_WAIT_SECONDS"], "600")
         ha_dir = deployment["flinkConfiguration"]["high-availability.storageDir"]
