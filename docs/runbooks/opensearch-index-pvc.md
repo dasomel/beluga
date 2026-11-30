@@ -61,7 +61,8 @@ create indexes without the proper mappings. The reindex in step 4 rebuilds them 
      can run against the old pod, or while OpenSearch is down. It retries
      (`restartPolicy: OnFailure`), but the indexes **may be absent** after the sync. In the lab
      run the first hook pod exhausted its retries (`BackoffLimitExceeded`) and the sync succeeded
-     only on ArgoCD's own retry, with a second hook pod on another node; see "Open problem".
+     only on ArgoCD's own retry, with a second hook pod on another node. Since D-GOV-NODE-1 the hook cannot land on the
+     control-plane node; see "Governance JVMs stay off the control-plane node".
    - The OpenMetadata pod does not restart.
 2. Check the volume and the pod:
 
@@ -175,17 +176,33 @@ delete.
 3. The PVC stays because of `Prune=false`. Delete it by hand once it is no longer wanted:
    `kubectl -n governance delete pvc opensearch-data`.
 
-## Open problem: governance JVMs on the control-plane node
+## Governance JVMs stay off the control-plane node (D-GOV-NODE-1)
 
-The OpenMetadata server (2Gi memory limit) and the `openmetadata-migration` hook pod can be
-scheduled onto `master-1`, the 5.25Gi control-plane node that also runs workloads (about 75%
-memory used at rest, memory limits committed to about 115%). In the lab rollout on 2026-11-30
-that node went into System OOM; see "Evidence and limits". Nothing in this change prevents a
-repeat on the next sync that runs the hook there.
+In the lab rollout on 2026-11-30 the OpenMetadata server (2Gi memory limit) and the first
+`openmetadata-migration` hook pod ran on `master-1`, the 5.25Gi control-plane node that also runs
+workloads, and that node went into System OOM; see "Evidence and limits".
 
-This needs a design decision, tracked under
-[issue #408](https://github.com/dasomel/beluga/issues/408): keep these JVMs off the control-plane
-node (affinity or a taint), or resize the node or the workloads. It is not implemented here.
+Since [issue #516](https://github.com/dasomel/beluga/issues/516) the OpenMetadata server, the
+migration hook Job and OpenSearch carry a required node affinity
+(`node-role.kubernetes.io/control-plane` `DoesNotExist`), switched by
+`openmetadata.avoidControlPlane` (chart default `true`).
+
+- **What it guarantees:** the scheduler cannot place these three pods on a node with the
+  control-plane role label. A `preferred` rule was rejected because it only ranks nodes; the
+  scheduler could still pick the control-plane node.
+- **What it does not do:** it does not move other workloads off the control-plane node, and it does
+  not cap what these JVMs use on a worker. A worker can still run out of memory; check
+  `kubectl top node` before a CLI reindex as described in step 4.
+- **Running pods:** the rule is `IgnoredDuringExecution`. A pod already on the control-plane node
+  moves only when it is recreated; the sync that introduces the rule changes the pod templates, so
+  both Deployments roll once.
+- **OpenSearch volume:** the `local-path` volume pins OpenSearch to the node that holds it. If that
+  node is the control-plane node, the pod stays Pending with the rule on; delete the PVC and
+  reindex (see "Node loss"). In the lab the volume is on `worker-3`, so the rule and the volume agree.
+- **Single-node clusters:** with no worker, all three pods stay Pending (`FailedScheduling`:
+  node affinity). Set `openmetadata.avoidControlPlane: false` in a values file for such a cluster.
+- **Not measured live:** a sync with the rule, and a migration hook plus reindex with no
+  `SystemOOM` event. That is the acceptance check of issue #516.
 
 ## Evidence and limits
 
