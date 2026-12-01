@@ -85,6 +85,15 @@ commit, environment, exit code and individual skips as release evidence.
 - `tests/30` needs `MANAGER_LAKEKEEPER_LIVE=1` after reader deployment.
 - `tests/34` (PostgreSQL restore drill) skips unless `RESTORE_DRILL=1`, and cannot run on a
   single-node cluster: the restore target must avoid the control-plane node. Leave it unset here.
+- **Set `debezium.avoidControlPlane: false` (and `openmetadata.avoidControlPlane: false` if
+  OpenMetadata is enabled) in the `beluga-data` Application values on this lab.** Both default to
+  `true` (D-CDC-NODE-1, D-GOV-NODE-1) so multi-node clusters keep these JVMs off the control-plane
+  node; the only node here is the control plane, so with the defaults Debezium Connect stays
+  Pending and CDC stops. A long stop invalidates `beluga_shop_slot` at
+  `max_slot_wal_keep_size` (1GB) and the connector re-snapshots, losing the change events in
+  between. `tests/02` fails and the inactive-slot alert fires if this is missed. How the override
+  reaches the Application depends on how this lab wires it (the repository ships no single-node
+  values file).
 - `tests/25` skips GitHub PR creation/replay/cancellation when `manager-github-app` is absent.
   Record this scope gap even when the suite exits 0.
 - `tests/27` skips when `DBT_RUN_ID` is unset. Follow [dbt/README.md](../dbt/README.md)
