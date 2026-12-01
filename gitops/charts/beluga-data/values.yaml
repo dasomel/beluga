@@ -111,6 +111,9 @@ debezium:
   avoidControlPlane: true
 
 flink:
+  # D-FLINK-NODE-1: keep the JobManager and TaskManagers off the control-plane node. Single-node
+  # clusters (Colima) must set false.
+  avoidControlPlane: true
   storage:
     bucket: beluga-lake
     systemPrefix: flink-system

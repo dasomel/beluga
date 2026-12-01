@@ -159,6 +159,20 @@ spec:
       labels:
         app: flink-cluster
     spec:
+      {{- if (dig "flink" "avoidControlPlane" true .Values.AsMap) }}
+      # D-FLINK-NODE-1: the JobManager (1Gi) and TaskManagers (2Gi each) stay off the control-plane
+      # node, like D-GOV-NODE-1/D-CDC-NODE-1. Required, not preferred: master-1 has the lowest memory
+      # requests ratio although k3s-server alone uses about 1.6 GiB there, so default scoring
+      # favours it. This top-level pod template applies to both the JobManager and TaskManagers.
+      # Cost: a single-node cluster must set flink.avoidControlPlane=false or Flink stays Pending.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: DoesNotExist
+      {{- end }}
       containers:
         - name: flink-main-container
           # D-ES-FLINK-1: JM/TM 실측 최대 58Mi; 기본 로컬 tmp/아티팩트에 2Gi 여유.

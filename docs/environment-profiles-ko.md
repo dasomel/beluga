@@ -55,6 +55,79 @@ full profile이 적용되지 않을 수 있습니다. 되돌릴 때는 같은 �
 ArgoCD 동기화 리비전·상태와 OpenMetadata/Trino worker 리소스의 실제 관리를 확인합니다.
 이는 운영자 마이그레이션 절차이며, 이번 정적 검증에서는 라이브 적용하지 않았습니다.
 
+### 컨트롤 플레인 노드 여유 메모리 (D-NODE-RES-1, D-FLINK-NODE-1, 2026-12-01)
+
+기준 토폴로지는 k3s 컨트롤 플레인 노드(`master-1`, 5.26 GiB)에서도 워크로드를 실행한다. 이 노드에서
+시스템 OOM이 두 번(2026-11-30, 2026-12-01, [실수 기록](mistakes-log.md) 참고) 나서 MetalLB
+speaker/frr, Alertmanager, JVM이 종료됐다. 2026-12-01 읽기 전용 실측:
+
+| 항목 | 값 |
+|---|---|
+| `k3s-server` 프로세스(API 서버, 컨트롤러, 데이터스토어, kubelet) | RSS 1.6 GiB, 스케줄러가 계산하지 않음 |
+| kubelet `kubeReserved` / `systemReserved` | 없음, 그래서 allocatable = capacity(5383 MiB) |
+| kubelet `evictionHard` | `imagefs.available<5%,nodefs.available<5%`만(k3s 기본값). 메모리 퇴거가 없어 커널 OOM killer가 대신 동작 |
+| master-1의 파드(요청 / 실사용) | 1546 MiB / 약 1.4 GiB. 노드 실사용 3.3–4.0 GiB(61–75%) |
+| 워커(각 allocatable 11407 MiB) | 요청 58–63%, 실사용 50–71% |
+
+그래서 스케줄러는 가장 꽉 찬 master-1을 가장 비어 있는 노드(요청 28%)로 보고 새 파드를 배치했다.
+
+**D-NODE-RES-1 — kubelet 예약과 메모리 퇴거.** `scripts/cluster/k3s-kubelet-reserve.sh`가
+`/etc/rancher/k3s/config.yaml.d/50-beluga-kubelet-reserve.yaml`을 쓴다(`kubelet-arg+`라 덧붙인다).
+노드 자신의 메모리로 크기를 정하므로 모든 RAM 프로파일에 맞는 값이 들어간다.
+
+| 노드 | kube-reserved | system-reserved | 남는 allocatable(예) |
+|---|---|---|---|
+| master 5 GiB 이상(프로파일 64, Kakao 8 GiB) | 1536Mi | 512Mi | 5383 중 3035 MiB(master-1) |
+| master 5 GiB 미만(프로파일 32/48, 4 GiB VM) | 768Mi | 256Mi | 3900 중 약 2576 MiB |
+| 워커 10 GiB 이상 | 512Mi | 512Mi | 11407 중 10083 MiB |
+| 워커 10 GiB 미만(프로파일 32/48) | 512Mi | 256Mi | 7900 중 약 6832 MiB |
+
+모든 노드에 `eviction-hard=memory.available<300Mi,nodefs.available<5%,imagefs.available<5%`도 건다.
+파드용으로 노드의 절반 미만만 남기는 예약은 거부한다. `configs/cluster.env`에서 값을 바꿀 수 있다(주석 참고).
+`scripts/cluster/02-k8s-init.sh`가 k3s 설치 전에 쓰므로 새 클러스터에는 자동 적용된다. master-1의 현재
+요청(1546 MiB)은 모든 프로파일에서 새 allocatable 안에 들어가고, Flink TaskManager(요청 2 GiB)는 계산상
+더 이상 master-1에 들어가지 않는다.
+
+**D-FLINK-NODE-1 — Flink를 컨트롤 플레인 노드에서 뗀다.** FlinkDeployment의 공통 파드 템플릿
+(JobManager 1 GiB, TaskManager 각 2 GiB)에 D-GOV-NODE-1, D-CDC-NODE-1과 같은 필수 컨트롤 플레인
+회피 규칙을 둔다. `flink.avoidControlPlane`(기본값 `true`, 단일 노드 클러스터는 `false`)로 켜고 끈다.
+
+**master-1에서 실행해도 되는 것:** k3s 서버 자신, Cilium·MetalLB DaemonSet(모든 노드에 필요),
+Kafka 브로커 `beluga-kafka-mixed-1`(local-path PV에 묶임), Strimzi 클러스터 오퍼레이터(QoS Burstable, 메모리 요청=제한 384 MiB,
+부트스트랩이 업스트림 매니페스트로 설치), Alertmanager·클릭스트림 생성기 같은 작은 파드. 떼어 놓은
+것: OpenMetadata/OpenSearch와 마이그레이션 훅(D-GOV-NODE-1), Debezium Connect(D-CDC-NODE-1),
+Flink(D-FLINK-NODE-1).
+
+**결정에 따라 하지 않은 것:** Kafka 브로커를 master-1에서 옮기는 일. 토픽의 복제 계수가 1이고 데이터가
+master-1의 local-path PV에 있어서, 옮기려면 PV를 복사하거나 데이터를 잃고 브로커를 다시 만들어야 하고
+그 파티션은 중단된다. 예약을 적용하면 브로커의 요청 1 GiB(실사용 678 MiB)가 계산에 들어간다. Kafka 복제
+계수를 늘릴 때(#5) 다시 검토한다. 컨트롤 플레인 노드의 NoSchedule taint는 채택하지 않았다. 묶인 브로커가
+다음 재시작 때 toleration 없이는 다시 배치되지 못하고, DaemonSet마다 toleration이 필요하다.
+
+**기존 클러스터 적용 절차 (병합 뒤 리드가 실행, k3s만 재시작하고 파드는 재시작하지 않음).**
+`scripts/cluster/apply-kubelet-reserve.sh`가 워커부터 한 노드씩 처리한다.
+
+```bash
+cd <저장소 루트>   # Vagrant: Vagrantfile이 있는 디렉터리
+KUBECONFIG=/tmp/beluga-kubeconfig.yaml scripts/cluster/apply-kubelet-reserve.sh          # 계획만 출력
+KUBECONFIG=/tmp/beluga-kubeconfig.yaml scripts/cluster/apply-kubelet-reserve.sh --apply  # 노드 변경
+```
+
+- 명시적인 `KUBECONFIG`가 없으면 거부하고, 먼저 컨텍스트를 출력한다.
+- **수용 검사:** 노드마다 예약 뒤 남는 allocatable(부트스트랩과 같은 헬퍼, 같은 `configs/cluster.env`
+  설정으로 계산)과 그 노드에서 실행 중인 파드의 메모리 요청을 비교한다. 한 노드라도 들어가지 않으면 아무것도
+  바꾸지 않고 멈춘다.
+- `--apply`이면 노드에 drop-in을 쓰고(`NODE_EXEC`, 기본 `vagrant ssh`; `REMOTE_ROOT`, 기본 `/vagrant`,
+  Kakao는 `/opt/beluga`) `k3s-agent` 또는 `k3s`를 재시작한다. 그다음 노드의 allocatable이 예상값과 같아지고
+  kubelet `configz`에 메모리 퇴거 기준이 보일 때까지 기다린다. Ready 대기만으로는 부족하다. k3s를 재시작해도
+  노드는 Ready로 남기 때문이다.
+- k3s 유닛은 `KillMode=process`라 재시작해도 컨테이너는 계속 돈다. master-1 재시작 중에는 API가 약
+  30–60초 응답하지 않는다.
+
+적용 뒤 확인: 이 변경으로 재시작된 파드가 없는지(재시작 횟수 비교), `SystemOOM` 이벤트가 없는지. 노드별
+롤백: `sudo rm /etc/rancher/k3s/config.yaml.d/50-beluga-kubelet-reserve.yaml` 뒤 `k3s-agent`(워커) 또는
+`k3s`(master)를 재시작한다.
+
 ## 2. 프로파일 매트릭스
 
 열: **Development** = 현재 로컬 기본값(검증됨). **Test**, **Production-style** = **Proposed**이며, 해당 열의

@@ -59,6 +59,83 @@ Then confirm root `spec.source.path=gitops/profiles/full`, beluga-data's two val
 the ArgoCD synced revision/status, and actual ownership of OpenMetadata/Trino worker resources.
 This is an operator migration procedure; no live migration was performed in static validation.
 
+### Control-plane node headroom (D-NODE-RES-1, D-FLINK-NODE-1, 2026-12-01)
+
+The reference topology runs workloads on the k3s control-plane node (`master-1`, 5.26 GiB). Two
+System OOMs there (2026-11-30, 2026-12-01; see [mistakes-log](mistakes-log.md)) killed MetalLB's
+speaker/frr, Alertmanager and JVMs. Measured read-only on 2026-12-01:
+
+| Item | Value |
+|---|---|
+| `k3s-server` process (API server, controllers, datastore, kubelet) | 1.6 GiB RSS, not counted by the scheduler |
+| Kubelet `kubeReserved` / `systemReserved` | none, so allocatable = capacity (5383 MiB) |
+| Kubelet `evictionHard` | `imagefs.available<5%,nodefs.available<5%` only (k3s default), so no memory eviction: the kernel OOM killer acts instead |
+| Pods on master-1 (requests / real use) | 1546 MiB / about 1.4 GiB; node real use 3.3–4.0 GiB (61–75%) |
+| Workers (allocatable 11407 MiB each) | requests 58–63%, real use 50–71% |
+
+The scheduler therefore saw master-1 as the emptiest node (28% requested) while it was the
+fullest, and placed new pods there.
+
+**D-NODE-RES-1 — kubelet reservation and memory eviction.** `scripts/cluster/k3s-kubelet-reserve.sh`
+writes `/etc/rancher/k3s/config.yaml.d/50-beluga-kubelet-reserve.yaml` (`kubelet-arg+`, so it
+appends), sized by the node's own memory so every RAM profile gets a value that fits:
+
+| Node | kube-reserved | system-reserved | Allocatable left (example) |
+|---|---|---|---|
+| master ≥ 5 GiB (profile 64, Kakao 8 GiB) | 1536Mi | 512Mi | 3035 MiB of 5383 (master-1) |
+| master < 5 GiB (profiles 32/48, 4 GiB VM) | 768Mi | 256Mi | about 2576 MiB of 3900 |
+| worker ≥ 10 GiB | 512Mi | 512Mi | 10083 MiB of 11407 |
+| worker < 10 GiB (profile 32/48) | 512Mi | 256Mi | about 6832 MiB of 7900 |
+
+Every node also gets `eviction-hard=memory.available<300Mi,nodefs.available<5%,imagefs.available<5%`.
+The helper refuses a reservation that would leave less than half the node for pods.
+`configs/cluster.env` may override the values (commented there). `scripts/cluster/02-k8s-init.sh`
+writes the drop-in before installing k3s, so new clusters get it. On master-1 the current requests
+(1546 MiB) fit the new allocatable on every profile, and a Flink TaskManager (2 GiB request) no
+longer fits there by accounting.
+
+**D-FLINK-NODE-1 — Flink off the control-plane node.** The FlinkDeployment's shared pod template
+(JobManager 1 GiB, TaskManagers 2 GiB each) carries the same required control-plane
+anti-affinity as D-GOV-NODE-1 and D-CDC-NODE-1, switched by `flink.avoidControlPlane` (default
+`true`; single-node clusters must set `false`).
+
+**What may run on master-1:** the k3s server itself, the Cilium and MetalLB DaemonSets (needed on
+every node), the Kafka broker `beluga-kafka-mixed-1` (pinned by its local-path PV), the Strimzi
+cluster operator (Burstable; 384 MiB memory request = limit, installed by bootstrap from the upstream manifest), and small
+pods such as Alertmanager and the clickstream generator. Kept off: OpenMetadata/OpenSearch and the
+migration hook (D-GOV-NODE-1), Debezium Connect (D-CDC-NODE-1), Flink (D-FLINK-NODE-1).
+
+**Not done, by decision:** moving the Kafka broker off master-1. Its topics have replication
+factor 1 and its data sits on a local-path PV on master-1, so moving it means copying the PV or
+recreating the broker with data loss, plus downtime for its partitions. With the reservation the
+broker's 1 GiB request (678 MiB used) is accounted for; revisit with Kafka RF > 1 (#5).
+A NoSchedule taint on the control-plane node was rejected: the pinned broker would not reschedule
+on its next restart without a toleration, and the DaemonSets would all need tolerations.
+
+**Live procedure for an existing cluster (lead, after merge; restarts k3s, not pods).**
+`scripts/cluster/apply-kubelet-reserve.sh` does it node by node, workers first:
+
+```bash
+cd <repository root>   # Vagrant: the directory with the Vagrantfile
+KUBECONFIG=/tmp/beluga-kubeconfig.yaml scripts/cluster/apply-kubelet-reserve.sh          # plan only
+KUBECONFIG=/tmp/beluga-kubeconfig.yaml scripts/cluster/apply-kubelet-reserve.sh --apply  # change nodes
+```
+
+- It refuses without an explicit `KUBECONFIG` and prints the context first.
+- **Fit check:** for each node it computes the allocatable memory the reservation leaves (with the
+  same helper and the same `configs/cluster.env` overrides the bootstrap uses) and the memory
+  requests of the node's running pods. If any node does not fit, it stops before changing anything.
+- On `--apply` it writes the drop-in on the node (`NODE_EXEC`, default `vagrant ssh`; `REMOTE_ROOT`,
+  default `/vagrant`, `/opt/beluga` on Kakao) and restarts `k3s-agent` or `k3s`. It then polls until
+  the node's allocatable equals the expected value and the kubelet's `configz` shows the memory
+  eviction threshold. A plain Ready wait is not enough: the node stays Ready through a k3s restart.
+- k3s units use `KillMode=process`, so the restart leaves containers running; while master-1
+  restarts, the API is unavailable for about 30–60 s.
+
+Check afterwards: no pod restarts caused by the change (compare restart counts) and no `SystemOOM`
+events. Rollback per node: `sudo rm /etc/rancher/k3s/config.yaml.d/50-beluga-kubelet-reserve.yaml`,
+then restart `k3s-agent` (workers) or `k3s` (master).
+
 ## 2. Profile matrix
 
 Columns: **Development** = today's local defaults (verified). **Test** and **Production-style** =

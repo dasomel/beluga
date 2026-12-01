@@ -63,6 +63,16 @@ sudo install -m 0755 "${K3S_BINARY}" /usr/local/bin/k3s
 
 K3S_EXEC_FLAGS="--flannel-backend=none --disable-network-policy --disable=traefik --disable=servicelb --disable-kube-proxy --egress-selector-mode=cluster --node-ip=${NODE_IP}"
 
+# D-NODE-RES-1: reserve kubelet memory and restore a memory eviction threshold before k3s starts,
+# so allocatable excludes k3s itself and the kubelet evicts before the kernel OOM-kills system pods.
+# SCRIPT_DIR was overwritten by env.sh (it points at scripts/common), so use BELUGA_ROOT.
+# Sizing follows the node's own memory; configs/cluster.env may override it (exported here).
+RESERVE_ROLE="worker"
+[[ "${ROLE}" == "master" ]] && RESERVE_ROLE="master"
+export K3S_MASTER_KUBE_RESERVED_MEMORY K3S_MASTER_SYSTEM_RESERVED_MEMORY \
+  K3S_WORKER_KUBE_RESERVED_MEMORY K3S_WORKER_SYSTEM_RESERVED_MEMORY K3S_EVICTION_MEMORY_AVAILABLE
+bash "${BELUGA_ROOT}/scripts/cluster/k3s-kubelet-reserve.sh" "${RESERVE_ROLE}"
+
 if [[ "${ROLE}" == "master" ]]; then
   log_info "Installing K3s Control Plane on master..."
   # D-UPS-7: 정확한 버전 고정 — 채널 설치는 재현 불가 드리프트(1.36.3이 소리 없이 설치된 실측 사례)
