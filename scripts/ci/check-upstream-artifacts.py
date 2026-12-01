@@ -2,12 +2,15 @@
 """#103: 업스트림 아티팩트 검증 우회를 오프라인에서 차단한다 (stdlib 전용, 네트워크 없음).
 
 1) configs/upstream-artifacts.sha256 형식(64 hex + https URL, 중복 금지)
-2) scripts/ 아래 셸이 원격 내용을 검증 없이 실행/적용(kubectl -f URL, curl | sh|kubectl)하지 않음
+2) scripts/와 csp/ 아래 셸이 원격 내용을 검증 없이 실행/적용(kubectl -f URL, curl | sh|kubectl)하거나
+   파일로 내려받지(curl -o, wget) 않음 — 내려받는 실행 콘텐츠는 fetch_verified를 거친다(D-UPS-4)
 3) fetch_verified 리터럴 URL이 모두 잠금 파일에 존재
-4) scripts/common/verified-fetch.sh의 fail-closed 동작을 file:// URL로 실측(음성 fixture)
+4) Dockerfile의 pip install은 --require-hashes(D-UPS-4)
+5) k3s 채널 설치(INSTALL_K3S_CHANNEL)는 문서화된 예외로만(D16, D-UPS-3)
+6) scripts/common/verified-fetch.sh의 fail-closed 동작을 file:// URL로 실측(음성 fixture)
 
-D1: 아직 미고정인 설치 스크립트는 사유가 있는 UNVERIFIED_ALLOWLIST로만 허용한다. 비용은 항목이
-늘면 리뷰에서 보인다는 점이며, 탈출구는 해당 줄을 fetch_verified로 바꾸고 항목을 지우는 것이다.
+D1/D-UPS-4: 남은 검증 공백은 EXCEPTIONS에 owner·reason·issue와 함께만 허용한다. 필드가 비었거나
+더 이상 어떤 줄과도 맞지 않는(stale) 예외는 실패한다. 탈출구는 해당 줄을 고치고 항목을 지우는 것이다.
 """
 import re
 import subprocess
@@ -23,13 +26,21 @@ URL = re.compile(r"https://[^\s\"']+")
 # 가변 참조(브랜치/별칭)로 읽는 URL은 해시가 맞아도 재현 불가하므로 태그/커밋만 허용한다.
 MUTABLE_REF = re.compile(r"/(?:main|master|HEAD|latest|stable|release-[^/]*)/|/releases/latest/")
 REMOTE_APPLY = re.compile(r"\bkubectl\b[^\n]*\s-f\s+\"?https?://")
+# 파일로 내려받는 curl/wget (출력이 /dev/null인 연결 확인은 제외). fetch_verified 줄은 위에서 먼저 처리된다.
+RAW_DOWNLOAD = re.compile(
+    r"\bcurl\b(?=[^\n]*https?://)(?=[^\n]*(?:\s-o\s+(?!/dev/null)\S|\s-[A-Za-z]*O\b|\s--output(?:=|\s+)(?!/dev/null)\S|\s-[A-Za-z]*o\s+(?!/dev/null)\S))"
+    r"|\bwget\b(?=[^\n]*https?://)(?![^\n]*(?:--spider|-O\s*/dev/null))")
+K3S_CHANNEL = re.compile(r"\bINSTALL_K3S_CHANNEL=")
+DOCKER_PIP = re.compile(r"^\s*RUN\b.*\bpip3?\s+install\b")
 PIPE_EXEC = re.compile(r"\bcurl\b[^\n]*\|\s*(?:\w+=\S+\s+)*(?:ba)?sh\b|\bcurl\b[^\n]*\|\s*(?:sed\b[^|]*\|\s*)?kubectl\b")
-# (저장소 상대 경로, 호출 URL 부분 문자열): 사유. #103 후속 단계에서 제거 대상.
-UNVERIFIED_ALLOWLIST = {
-    ("scripts/cluster/02-k8s-init.sh", "https://get.k3s.io"):
-        "k3s 설치 스크립트는 채널 기반 가변 콘텐츠 — 릴리스 바이너리 해시 고정은 후속 단계",
-    ("scripts/cluster/03-cni-metallb.sh", "get-helm-3"):
-        "Helm 설치 스크립트(main 브랜치) — 릴리스 tarball 해시 고정은 후속 단계",
+# (저장소 상대 경로, 줄 부분 문자열) -> owner·reason·issue. 검증이 아직 저장소 밖에 있는 경우만.
+EXCEPTIONS = {
+    ("scripts/cluster/02-k8s-init.sh", "INSTALL_K3S_CHANNEL="): {
+        "owner": "dasomel",
+        "reason": "k3s binary resolved by the approved release channel (D16); the pinned installer "
+                  "(D-UPS-3) checks it against that release's sha256sum file, not a hash in this repo",
+        "issue": "#103",
+    },
 }
 
 
@@ -51,26 +62,75 @@ def load_lock(path: Path) -> dict[str, str]:
     return entries
 
 
-def scan_script(rel: str, text: str, lock: dict[str, str]) -> list[str]:
+def excepted(rel: str, code: str, exceptions, used: set) -> bool:
+    for key in exceptions:
+        if key[0] == rel and key[1] in code:
+            used.add(key)
+            return True
+    return False
+
+
+def scan_script(rel: str, text: str, lock: dict[str, str], exceptions=None, used=None) -> list[str]:
+    exceptions = EXCEPTIONS if exceptions is None else exceptions
+    used = set() if used is None else used
     errors = []
     for number, line in enumerate(text.splitlines(), 1):
-        code = line.split("#", 1)[0] if line.lstrip().startswith("#") else line
+        if line.lstrip().startswith("#"):
+            continue
+        code = line
         if "fetch_verified" in code:
             for url in URL.findall(code):
                 if url not in lock:
                     errors.append(f"{rel}:{number}: fetch_verified URL not pinned in lock: {url}")
             continue
         if REMOTE_APPLY.search(code) or PIPE_EXEC.search(code):
-            allowed = any(r == rel and frag in code for (r, frag) in UNVERIFIED_ALLOWLIST)
-            if not allowed:
+            if not excepted(rel, code, exceptions, used):
                 errors.append(f"{rel}:{number}: unverified remote artifact use (use fetch_verified): {code.strip()}")
+        elif RAW_DOWNLOAD.search(code):
+            if not excepted(rel, code, exceptions, used):
+                errors.append(f"{rel}:{number}: unverified download to a file (use fetch_verified): {code.strip()}")
+        if K3S_CHANNEL.search(code) and not excepted(rel, code, exceptions, used):
+            errors.append(f"{rel}:{number}: k3s installed by channel without a documented exception: {code.strip()}")
     return errors
 
 
-def scan_repo(lock: dict[str, str]) -> list[str]:
+def scan_dockerfile(rel: str, text: str) -> list[str]:
     errors = []
-    for path in sorted((REPO_ROOT / "scripts").rglob("*.sh")):
-        errors += scan_script(str(path.relative_to(REPO_ROOT)), path.read_text(encoding="utf-8"), lock)
+    for number, line in enumerate(text.replace("\\\n", " ").splitlines(), 1):
+        if DOCKER_PIP.search(line) and "--require-hashes" not in line:
+            errors.append(f"{rel}:{number}: Python package install lacks --require-hashes: {line.strip()}")
+        if re.search(r"\b(curl|wget)\b[^\n]*\|\s*(?:ba)?sh\b", line):
+            errors.append(f"{rel}:{number}: remote script piped to a shell: {line.strip()}")
+    return errors
+
+
+def check_exceptions(exceptions, used: set) -> list[str]:
+    errors = []
+    for key, meta in exceptions.items():
+        for field in ("owner", "reason", "issue"):
+            if not str((meta or {}).get(field, "")).strip():
+                errors.append(f"exception {key}: missing {field}")
+        if key not in used:
+            errors.append(f"exception {key}: stale (matches no line)")
+    return errors
+
+
+SHELL_ROOTS = ("scripts", "csp")
+
+
+def scan_repo(lock: dict[str, str]) -> list[str]:
+    errors, used = [], set()
+    for root in SHELL_ROOTS:
+        for path in sorted((REPO_ROOT / root).rglob("*.sh")):
+            if "/terraform/" in str(path) or "/.terraform/" in str(path):
+                continue
+            errors += scan_script(str(path.relative_to(REPO_ROOT)), path.read_text(encoding="utf-8"), lock,
+                                  EXCEPTIONS, used)
+    for path in sorted(REPO_ROOT.rglob("Dockerfile*")):
+        if any(part in {"node_modules", ".git", ".claude"} for part in path.parts):
+            continue
+        errors += scan_dockerfile(str(path.relative_to(REPO_ROOT)), path.read_text(encoding="utf-8"))
+    errors += check_exceptions(EXCEPTIONS, used)
     return errors
 
 
@@ -138,12 +198,39 @@ def self_test() -> None:
         "curl piped to bash": "curl -sfL https://example.com/i.sh | bash\n",
         "curl piped to env-prefixed sh": "curl -sfL https://example.com/i | FOO=1 sh -\n",
         "unpinned fetch_verified": "fetch_verified https://example.com/new.yaml /tmp/x\n",
+        "curl download to a file": "curl -fsSL https://example.com/tool.tgz -o /tmp/tool.tgz\n",
+        "curl -sLo to a file": "curl -sLo /usr/local/bin/tool https://example.com/tool\n",
+        "curl -O": "curl -fsSLO https://example.com/tool.tgz\n",
+        "wget download": "wget https://example.com/tool.tgz\n",
+        "k3s by channel without exception": "INSTALL_K3S_CHANNEL=v1.36 sh /tmp/install.sh\n",
     }
     for name, text in negatives.items():
         if not scan_script("scripts/x.sh", text, lock):
             raise AssertionError(f"self-test '{name}' was not rejected")
     if scan_script("scripts/x.sh", "fetch_verified https://example.com/ok.yaml /tmp/x\n", lock):
         raise AssertionError("self-test: pinned fetch_verified was rejected")
+    for ok in ("curl -fsS -o /dev/null --max-time 20 https://example.com\n",
+               "# curl -sfL https://example.com/i.sh | bash\n",
+               "wget --spider https://example.com\n"):
+        if scan_script("scripts/x.sh", ok, lock):
+            raise AssertionError(f"self-test: harmless line rejected: {ok!r}")
+    exc = {("scripts/x.sh", "INSTALL_K3S_CHANNEL="): {"owner": "o", "reason": "r", "issue": "#1"}}
+    used: set = set()
+    if scan_script("scripts/x.sh", "INSTALL_K3S_CHANNEL=v1 sh /tmp/i.sh\n", lock, exc, used) or not used:
+        raise AssertionError("self-test: documented exception not honoured")
+    if not check_exceptions(exc, set()):
+        raise AssertionError("self-test: stale exception accepted")
+    if not check_exceptions({("a", "b"): {"owner": "o", "reason": "", "issue": "#1"}}, {("a", "b")}):
+        raise AssertionError("self-test: exception without a reason accepted")
+    for name, text in {
+        "docker pip without hashes": "RUN pip install --no-cache-dir -r requirements.txt\n",
+        "docker pip continued without hashes": "RUN pip install \\\n    -r requirements.txt\n",
+        "docker curl | sh": "RUN curl -fsSL https://example.com/i.sh | sh\n",
+    }.items():
+        if not scan_dockerfile("Dockerfile", text):
+            raise AssertionError(f"self-test '{name}' was not rejected")
+    if scan_dockerfile("Dockerfile", "RUN pip install --no-cache-dir --require-hashes -r r.txt \\\n    && true\n"):
+        raise AssertionError("self-test: hashed pip install rejected")
     for bad in ("deadbeef  https://x\n", f"{'a' * 64}  http://x\n", "",
                 f"{'a' * 64}  https://h/o/r/main/x.yaml\n", f"{'a' * 64}  https://h/o/r/release-1.30/x.yaml\n",
                 f"{'a' * 64}  https://h/o/r/releases/latest/x.yaml\n"):
@@ -169,7 +256,7 @@ def main() -> int:
     except (ValueError, AssertionError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
-    print(f"upstream artifact gate OK: {len(lock)} pinned artifacts, {len(UNVERIFIED_ALLOWLIST)} allowlisted installer scripts")
+    print(f"upstream artifact gate OK: {len(lock)} pinned artifacts, {len(EXCEPTIONS)} documented exception(s)")
     return 0
 
 

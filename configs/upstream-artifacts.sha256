@@ -11,3 +11,10 @@ fe97ba3cef1c5efaaaee587ffff34d054a57168e7f17d2100ba71eadb710eb84  https://raw.gi
 29d57f76c7886f8454d45c253ffa83c5d8aa288884d093086481eb74c3041aaa  https://raw.githubusercontent.com/apache/apisix-ingress-controller/v1.8.0/samples/deploy/crd/v1/ApisixConsumer.yaml
 6ecd755216aba2d5d86d0392e4acf9e388ed7357d61df731b71f25cbfc8cf400  https://raw.githubusercontent.com/apache/apisix-ingress-controller/v1.8.0/samples/deploy/crd/v1/ApisixGlobalRule.yaml
 1969febfdd95e4425c69c3b8d1a1ec919df21cdca629dcb87f3abc82e06fbbd0  https://raw.githubusercontent.com/apache/apisix-ingress-controller/v1.8.0/samples/deploy/crd/v1/ApisixPluginConfig.yaml
+# D-UPS-2: Helm CLI for the node bootstrap (03-cni-metallb.sh), exact release tarball per node arch.
+# Upstream .sha256sum files and a local recomputation agreed on 2026-12-01.
+d3f8f15b3d9ec8c8678fbf3280c3e5902efabe5912e2f9fcf29107efbc8ead69  https://get.helm.sh/helm-v3.16.4-linux-arm64.tar.gz
+fc307327959aa38ed8f9f7e66d45492bb022a66c3e5da6063958254b9767d179  https://get.helm.sh/helm-v3.16.4-linux-amd64.tar.gz
+# D-UPS-3: k3s installer script at a release tag instead of get.k3s.io (02-k8s-init.sh). The binary
+# itself is still resolved by the approved channel (D16); see check-upstream-artifacts.py EXCEPTIONS.
+46177d4c99440b4c0311b67233823a8e8a2fc09693f6c89af1a7161e152fbfad  https://raw.githubusercontent.com/k3s-io/k3s/v1.36.6+k3s1/install.sh

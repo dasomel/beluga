@@ -17,8 +17,10 @@ _sha256_of() {
 fetch_verified() {
   local url="$1" dest="$2" expected matches actual tmp
   # 비주석 줄은 정확히 "<64 hex> <https url>" 두 필드여야 한다 (Python load_lock과 동일 계약).
+  # D-UPS-1: {64} 반복 대신 length()+문자 클래스 — 구버전 mawk(Debian bookworm)는 {n} 반복을 몰라
+  # 모든 잠금 파일을 malformed로 거부했다(fail-closed이긴 하나 정상 경로가 막힘).
   if ! awk -v proto="${VERIFIED_FETCH_PROTO}" '/^[[:space:]]*(#|$)/ {next}
-            NF != 2 || $1 !~ /^[0-9a-f]{64}$/ || (proto == "=https" && $2 !~ /^https:\/\//) || ($2 in seen) {bad = 1}
+            NF != 2 || length($1) != 64 || $1 ~ /[^0-9a-f]/ || (proto == "=https" && $2 !~ /^https:\/\//) || ($2 in seen) {bad = 1}
             {seen[$2] = 1}
             END {exit bad}' "${UPSTREAM_LOCK_FILE}" 2>/dev/null; then
     echo "ERROR: lock file missing or malformed (fields/hash/https/duplicates): ${UPSTREAM_LOCK_FILE}" >&2; return 1
