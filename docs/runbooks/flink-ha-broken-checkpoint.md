@@ -446,15 +446,50 @@ What this shows:
   disk, but the `.idx` file and the filer entry did not, so the object was still unreadable. The
   filer's leveldb2 store has no sync option in `weed scaffold -config=filer`, and this image has
   no sqlite store.
-- `chattr +S` on the data directory closes the gap most of the time but is not a fix: in 3 of 17
-  cycles every object, including one that had been synced earlier, was unreadable after the
-  restart. The cause of those three failures was not investigated. It is not applied to the
-  platform.
+- `chattr +S` on the data directory looked unreliable in the first runs (3 of 17 cycles lost
+  everything). Those runs read the objects as soon as the S3 port answered, before the volume
+  server had re-registered its volumes, and a read in that window fails although the data is on
+  disk. The script now waits up to 60 seconds for the earlier synced object before judging
+  (`settle_s` in the RESULT line); with that, the attribute kept every acknowledged object (below).
 
-Practical consequence: until a design change (a filer store with synchronous commits, or moving
-Flink HA and checkpoint state off SeaweedFS), the protection against a broken handle is detection
-and recovery (`ha-handle-guard`, D-FHA-1, and this runbook), not this rule. The conclusion is
-scoped to the rule as merged, for S3 PUTs on SeaweedFS 4.41; the design change is tracked in #412.
+### Fix: synchronous SeaweedFS writes through the filesystem sync attribute (D-FSYNC-2)
+
+**Measured 2026-12-01 (scratch, worker-3, XFS, dm-flakey).** The `latesyncattr` cycle reproduces
+the platform case: SeaweedFS runs as uid 1000 on a root-owned data directory, writes an object,
+stops; the attribute is then applied with exactly the chart's two init container commands and
+identities (below); SeaweedFS starts again and the batch is written and crashed.
+
+| Run set | Runs | `latesyncattr` result | Control in the same runs | Write time per object |
+|---|---|---|---|---|
+| One-step root variant (FOWNER + DAC_OVERRIDE) | 10 | 200/200 kept | 200/200 lost | 4–9 ms vs 2–6 ms |
+| Batch in a bucket created after the attribute (new volume files) | 3 | 60/60 kept | 60/60 lost | 13–15 ms vs 14 ms |
+| 8 MiB objects | 1 | 8/8 kept | 8/8 lost | 83 ms vs 79 ms |
+| Shipped two-step variant (below) | 10 | 200/200 kept | 200/200 lost | 4–7 ms vs 2–7 ms |
+
+The harness self-check passed in every run, and the earlier synced object was readable after
+every `latesyncattr` crash.
+
+**What ships.** `seaweedfs.syncWrites: true` (default) adds two init containers to the SeaweedFS
+StatefulSet that run before SeaweedFS on every start:
+
+- `sync-data-dir`: root with `CAP_FOWNER` only (all else dropped, read-only root filesystem,
+  RuntimeDefault seccomp), `chattr +S /data`, then fails the pod start if the flag is not set.
+  `/data` is created root-owned (0777) by local-path, so only this one item needs the capability.
+  This is the one runtime-security exception, pinned in `scripts/ci/check-k8s-security-baseline.py`.
+- `sync-data-files`: uid 1000, no capabilities, sets the flag on every file and directory inside
+  (the SeaweedFS user owns all of them). New files inherit the flag from their directory.
+
+**Cost.** Every SeaweedFS write is synchronous: Flink HA and checkpoint objects, Iceberg data and
+metadata files, and PostgreSQL backups. Measured on scratch: about 5% slower for 8 MiB objects and
+a few milliseconds per small object; not measured under the platform's real write load. A
+filesystem without the attribute makes `sync-data-dir` fail, which blocks SeaweedFS from starting
+(fail closed).
+
+**Rollback.** `seaweedfs.syncWrites: false` renders the same two steps with `chattr -S`, so the
+next start clears the flag.
+
+**Not covered.** A real power cut (a hypervisor or host that ignores flushes defeats any sync),
+the #412 incident shape exactly (see Limits), and the platform's write throughput.
 
 Limits. The scratch result is "entry and needle both gone", while the #412 incidents were "filer
 entry present, needle missing or truncated" (and a 404 on the object): the test shows that
