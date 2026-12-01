@@ -142,9 +142,17 @@ What runs (`templates/01b-seaweedfs-backup-copy.yaml`, values `seaweedfs.backupC
   on-demand freshness and content check.
 - If `BackupCopySyncStalled` fires: `kubectl -n storage logs deploy/seaweedfs-backup-sync -c <container> --tail=100`
   (`filer-sync` for `/buckets/beluga-postgres-backups`, `filer-sync-<bucket>` for an extra path; repeated
-  errors name the filer or chunk); check that `seaweedfs-0` and `seaweedfs-backup-copy-0` are Ready and the copy's
-  volume has space; a restart (`kubectl -n storage rollout restart deploy/seaweedfs-backup-sync`) resumes from the
-  checkpoint. Then run `tests/35`.
+  errors name the filer or chunk); check that `seaweedfs-0` and `seaweedfs-backup-copy-0` are Ready; a restart
+  (`kubectl -n storage rollout restart deploy/seaweedfs-backup-sync`) resumes from the checkpoint. Then run `tests/35`.
+- **What the alert does not see: dropped events.** It only sees the follower stop receiving (for example the copy's
+  filer is down). In SeaweedFS 4.41 a single event whose write fails is retried for 6 s, logged
+  (`process ...: holding sync offset at ... so this event is replayed on restart`) and then skipped; the saved offset
+  stays at the oldest failure, so the next restart replays it. While the follower is caught up, the filer's 5 s
+  heartbeat keeps `SeaweedFS_filerSync_sync_offset` current, so the alert stays quiet. Copy-side volume slot
+  exhaustion (`volumeMax: 16`, "no free volumes") or a failed chunk read therefore skips WAL or backup files
+  silently. A filling copy disk is covered by `DataFilesystemLow` (PVC stats); slot exhaustion is not covered by any
+  alert. Such drops are found only by `tests/35` (missing or different objects) and by `ERROR`/`holding sync offset`
+  lines in the follower logs; fix the cause, then restart the follower to replay.
 
 Mechanism proof (scratch, 2026-12-01, two throwaway SeaweedFS 4.41 servers): objects written before the follower started
 were replayed, later writes followed, another bucket was not copied, a delete propagated, and a restarted follower resumed

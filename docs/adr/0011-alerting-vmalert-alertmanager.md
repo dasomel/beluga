@@ -77,8 +77,8 @@ and Alertmanager over Grafana-managed evaluation. ADR-0010 is occupied; use 0011
   alert (same label selector, no size filter) and test 31 are backstops. Test 31
   requires a selected capacity >1 GiB per node and prints devices. Escape:
   node-exporter with mountpoint labels. Alert names remain stable.
-  `NodeRootFilesystemMetricAbsent` warns after 15m; there are 22 rule entries total (18 before the D-ALERT-29 Flink freshness pair, 20 before D-ALERT-30, 21 before the D-ALERT-31 kubelet eviction alert)
-  across 13 scrape jobs;
+  `NodeRootFilesystemMetricAbsent` warns after 15m; there are 23 rule entries total (18 before the D-ALERT-29 Flink freshness pair, 20 before D-ALERT-30, 21 before the D-ALERT-31 kubelet eviction alert, 22 before the D-ALERT-33 backup copy alert)
+  across 14 scrape jobs (13 before D-ALERT-33; the `seaweedfs-backup-sync` job exists only while the backup copy is enabled);
   keep kubelet volume stats and node/pod resource CPU/memory (plus
   `container_start_time_seconds` for Flink restart detection, D-ALERT-21)
   for basic dashboard queries. local-path volume available bytes measures the
@@ -156,6 +156,23 @@ and Alertmanager over Grafana-managed evaluation. ADR-0010 is occupied; use 0011
   Evidence: `tests/test_alertmanager_receiver.py` and `check-alerting-pipeline.py` are render
   checks only; no notification has been delivered live.
 
+- **D-ALERT-33 — off-node backup copy freshness (2026-12-02, #5).** The D-DR-2 copy is fed by
+  `weed filer.sync` followers (one container per followed bucket, D-BCP-4) that retry forever without
+  restarting, so D-ALERT-23 never sees a stall. Each container serves `SeaweedFS_filerSync_sync_offset`
+  on `metricsPort` + i; a static job `seaweedfs-backup-sync` scrapes one target per container through
+  `storage/seaweedfs-backup-sync-metrics`, labelled `backup_path`, keeping only that gauge.
+  `BackupCopySyncStalled` (`warning`, `10m`) fires per path on
+  `(time() - max by (backup_path) (SeaweedFS_filerSync_sync_offset{job="seaweedfs-backup-sync"}) / 1e9 > 900) or on(backup_path) (up{job="seaweedfs-backup-sync"} == 1 unless on(backup_path) SeaweedFS_filerSync_sync_offset{job="seaweedfs-backup-sync"})`,
+  linked to [HA/DR objectives](../ha-dr-objectives.md) 2.5. `victoria-metrics-egress` allows each metrics
+  port to `storage`/`app=seaweedfs-backup-sync`, and `seaweedfs-backup-sync-metrics-ingress` admits only
+  `platform-system`/`app=victoria-metrics`. `observability.seaweedfsBackupSync` (enabled, port, paths) must
+  match `seaweedfs.backupCopy` in beluga-data; the checker compares it with the rendered follower.
+  Cost: a full replay after the copy is rebuilt can fire it once, and a single event whose write fails
+  is skipped after a 6 s retry while the heartbeat keeps the gauge current, so such drops (for example
+  copy volume slot exhaustion) are caught only by `tests/35` and the follower logs. Escape: both toggles
+  false on a single-node lab; tune the threshold from live lag samples. Evidence: metric semantics from
+  the 4.41 source and two scratch servers; render checks; firing not verified live.
+
 ## Node safeguards follow-up (#45 / #408)
 
 D-ALERT-22 adds working-set headroom warning <15%/5m and critical <10%/2m,
@@ -167,7 +184,7 @@ fail closed. No fake in-cluster clock-reference rule, component or RBAC is added
 Costs, escape hatches, verified upstream metric names, inferred deployment support
 and live confirmation requirements are recorded in the
 [coverage and operator response](../monitoring-alerting-coverage.md#node-memory-restarts-and-clock-checks-2026-11-16-45--408).
-22 rules total since D-ALERT-31 ([pod eviction](../monitoring-alerting-coverage.md#pod-eviction-alert-2026-11-30-408), [data freshness](../monitoring-alerting-coverage.md#data-freshness-flink-checkpoint-alerts-2026-11-28)); static checks do not establish live evaluation or external notification.
+23 rules total since D-ALERT-33 ([backup copy freshness](../monitoring-alerting-coverage.md#backup-copy-freshness-alert-2026-12-02-5), [pod eviction](../monitoring-alerting-coverage.md#pod-eviction-alert-2026-11-30-408), [data freshness](../monitoring-alerting-coverage.md#data-freshness-flink-checkpoint-alerts-2026-11-28)); static checks do not establish live evaluation or external notification.
 
 ## Verification and remaining decisions
 

@@ -175,17 +175,25 @@ compare_base_backups() {
       # the primary while the copy still has it (the delete is in flight), which is not a copy failure.
       list_json seaweedfs-admin "${server}/base" > "${CHECK_DIR}/base-a.json" 2>/dev/null || : > "${CHECK_DIR}/base-a.json"
       list_json seaweedfs-backup-copy "${server}/base" > "${CHECK_DIR}/base-b.json" 2>/dev/null || : > "${CHECK_DIR}/base-b.json"
-      obj="$(python3 -c '
+      # Empty files are tolerated above (bucket not there yet); a parse failure is reported.
+      if ! obj="$(python3 -c '
 import json, sys
 def names(f):
     d = open(f).read().strip()
     return {e["FullPath"] for e in (json.loads(d) if d else {}).get("Entries") or []}
 common = sorted(names(sys.argv[1]) & names(sys.argv[2]))
 print(common[0] if common else "")
-' "${CHECK_DIR}/base-a.json" "${CHECK_DIR}/base-b.json")"
+' "${CHECK_DIR}/base-a.json" "${CHECK_DIR}/base-b.json")"; then
+        log_error "Could not parse the base backup listings of ${server}."
+        return 1
+      fi
       [[ -n "${obj}" ]] || break
-      file="$(list_json seaweedfs-backup-copy "${obj}" \
-        | python3 -c 'import json,sys; e=[x for x in json.load(sys.stdin).get("Entries") or [] if not x["Mode"] & (1<<31)]; print(max(e, key=lambda x: x["FileSize"])["FullPath"] if e else "")')"
+      # A failed listing or unparsable reply must fail loudly, not abort silently under set -e.
+      if ! file="$(list_json seaweedfs-backup-copy "${obj}" \
+        | python3 -c 'import json,sys; e=[x for x in json.load(sys.stdin).get("Entries") or [] if not x["Mode"] & (1<<31)]; print(max(e, key=lambda x: x["FileSize"])["FullPath"] if e else "")')"; then
+        log_error "Could not list ${obj} on the copy (filer request or JSON parse failed)."
+        return 1
+      fi
       if [[ -z "${file}" ]]; then
         log_error "No file in ${obj} on the copy."
         return 1

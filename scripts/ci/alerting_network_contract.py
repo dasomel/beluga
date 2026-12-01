@@ -277,7 +277,9 @@ def self_test_network(docs):
             {'protocol': 'TCP', 'port': 6126}),
     ])
     sync_ingress = ('seaweedfs-backup-sync-metrics-ingress', 'storage')
-    mutations.extend([
+    # D-ALERT-33: only where beluga-data renders the follower (disabled on a single-node lab).
+    has_sync = any(d['kind'] == 'Deployment' and d['metadata']['name'] == 'seaweedfs-backup-sync' for d in docs)
+    mutations.extend([] if not has_sync else [
         lambda d: policy(d, 'victoria-metrics-egress').update(
             egress=[r for r in policy(d, 'victoria-metrics-egress')['egress']
                     if r.get('to', [{}])[0].get('podSelector') != {'matchLabels': {'app': 'seaweedfs-backup-sync'}}]),

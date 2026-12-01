@@ -285,18 +285,29 @@ def self_test(docs, config):
                 '|container_start_time_seconds', '')}),
         lambda d: corrupt_filesystem(d, '> 900', '> 86400'),
         lambda d: corrupt_filesystem(d, 'max by (backup_path)', 'max'),
-        lambda d: find(d, 'Deployment', 'seaweedfs-backup-sync', 'storage')['spec']['template']['spec'][
-            'containers'][0]['command'].remove('-metricsPort=9327'),
-        # D-ALERT-33: the extra-path container's own target must exist (port + 1, labelled with its path).
-        lambda d: find(d, 'ConfigMap', 'victoria-metrics-scrape')['data'].update(
-            {'scrape.yml': find(d, 'ConfigMap', 'victoria-metrics-scrape')['data']['scrape.yml'].replace(
-                'svc.cluster.local:9328', 'svc.cluster.local:9327')}),
-        lambda d: find(d, 'Deployment', 'seaweedfs-backup-sync', 'storage')['spec']['template']['spec'][
-            'containers'][1]['command'].__setitem__(2, '-metricsPort=9327'),
-        lambda d: find(d, 'ConfigMap', 'victoria-metrics-scrape')['data'].update(
-            {'scrape.yml': find(d, 'ConfigMap', 'victoria-metrics-scrape')['data']['scrape.yml'].replace(
-                "regex: 'SeaweedFS_filerSync_sync_offset'", "regex: '.*'")}),
     ]
+    # D-ALERT-33: follower fixtures only where beluga-data renders the follower (a single-node lab
+    # disables the copy and its scrape job, e.g. `--values` with the Colima settings), and the
+    # extra-path fixtures only when there is a second follower container.
+    sync = [d for d in docs if d['kind'] == 'Deployment' and d['metadata']['name'] == 'seaweedfs-backup-sync']
+    sync_containers = len(sync[0]['spec']['template']['spec']['containers']) if sync else 0
+    if sync_containers:
+        mutations.extend([
+            lambda d: find(d, 'Deployment', 'seaweedfs-backup-sync', 'storage')['spec']['template']['spec'][
+                'containers'][0]['command'].remove('-metricsPort=9327'),
+            lambda d: find(d, 'ConfigMap', 'victoria-metrics-scrape')['data'].update(
+                {'scrape.yml': find(d, 'ConfigMap', 'victoria-metrics-scrape')['data']['scrape.yml'].replace(
+                    "regex: 'SeaweedFS_filerSync_sync_offset'", "regex: '.*'")}),
+        ])
+    if sync_containers > 1:
+        # The extra-path container's own target must exist (port + 1, labelled with its path).
+        mutations.extend([
+            lambda d: find(d, 'ConfigMap', 'victoria-metrics-scrape')['data'].update(
+                {'scrape.yml': find(d, 'ConfigMap', 'victoria-metrics-scrape')['data']['scrape.yml'].replace(
+                    'svc.cluster.local:9328', 'svc.cluster.local:9327')}),
+            lambda d: find(d, 'Deployment', 'seaweedfs-backup-sync', 'storage')['spec']['template']['spec'][
+                'containers'][1]['command'].__setitem__(2, '-metricsPort=9327'),
+        ])
     for mutate in mutations:
         bad = copy.deepcopy(docs)
         mutate(bad)
@@ -322,7 +333,8 @@ def self_test(docs, config):
     good = copy.deepcopy(docs)
     find(good, 'ConfigMap', 'alertmanager-config')['data']['alertmanager.yml'] = yaml.safe_dump(override)
     validate(good, override)
-    print('PASS: 33 negative fixtures rejected (rules, YAML, RBAC, auth/TLS, pin, receiver, Flink, backup copy); receiver override accepted')
+    print(f'PASS: {len(mutations) + 2} negative fixtures rejected (rules, YAML, RBAC, auth/TLS, pin, receiver, Flink'
+          f'{", backup copy" if sync_containers else ""}); receiver override accepted')
 
 
 def merge(base, override):
@@ -374,7 +386,8 @@ def main():
                 disabled_docs.extend(d for d in yaml.safe_load_all(data.stdout) if d)
                 validate_network(disabled_docs, False)
                 print('PASS non-Cilium opt-out: no entity policy; pod network paths retained')
-        print(f'PASS {label}: {rule_count} rules, 14 scrape jobs, least-privilege RBAC, pinned images, receiver + Cilium/network contracts')
+        scrape_jobs = len(parsed(docs, 'victoria-metrics-scrape', 'scrape.yml')['scrape_configs'])
+        print(f'PASS {label}: {rule_count} rules, {scrape_jobs} scrape jobs, least-privilege RBAC, pinned images, receiver + Cilium/network contracts')
     return 0
 
 

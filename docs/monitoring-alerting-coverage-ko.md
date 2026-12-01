@@ -22,6 +22,10 @@
   `seaweedfs-backup-sync-metrics-ingress`는 VictoriaMetrics만 받는다. 토글 `observability.seaweedfsBackupSync.enabled`
   (beluga-platform)는 `seaweedfs.backupCopy.enabled`(beluga-data)와 함께 바꾼다. 검사기가 둘의 일치를 요구한다.
   비용: 사본을 다시 만든 뒤 전체 재생 중에 한 번 울릴 수 있다. 탈출구: 라이브 지연 표본으로 임계값을 조정한다.
+  **잡지 못하는 것:** 쓰기에 실패한 이벤트 하나는 6초 재시도 후 로그를 남기고 건너뛴다(저장된 오프셋은 가장 오래된 실패에
+  머물러 재시작 때 재생된다). 팔로워가 따라잡은 동안에는 5초 heartbeat가 게이지를 현재 시각으로 유지한다. 그래서 사본 쪽
+  볼륨 슬롯 고갈(`volumeMax` 16, "no free volumes")이나 청크 읽기 실패는 경보 없이 파일을 빠뜨린다. 이런 누락은
+  `tests/35`와 팔로워 로그로만 잡는다(사본 디스크가 차는 것은 `DataFilesystemLow`가 잡는다).
   **발화는 라이브로 확인하지 않았다.** 대응: [HA/DR 목표 2.5](ha-dr-objectives-ko.md).
 
 ## 통지 수신자, 기본 꺼짐 (2026-11-30, #408)

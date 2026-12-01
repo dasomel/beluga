@@ -142,8 +142,16 @@ README는 이 프로젝트가 개인/학습 규모이며 프로덕션 준비를 
   지연 15분 초과가 10분 지속되거나 오프셋이 아예 없을 때. `tests/35`는 필요할 때 돌리는 신선도·내용 확인이다.
 - `BackupCopySyncStalled`가 울리면: `kubectl -n storage logs deploy/seaweedfs-backup-sync -c <컨테이너> --tail=100`
   (`/buckets/beluga-postgres-backups`는 `filer-sync`, 추가 경로는 `filer-sync-<버킷>`. 반복 오류에 filer나
-  청크가 나온다), `seaweedfs-0`과 `seaweedfs-backup-copy-0`이 Ready인지와 사본 볼륨 여유를 확인한다. 재시작
+  청크가 나온다), `seaweedfs-0`과 `seaweedfs-backup-copy-0`이 Ready인지 확인한다. 재시작
   (`kubectl -n storage rollout restart deploy/seaweedfs-backup-sync`)하면 체크포인트에서 이어간다. 그다음 `tests/35`를 돌린다.
+- **이 경보가 보지 못하는 것: 버려진 이벤트.** 경보는 팔로워가 수신을 멈춘 경우(예: 사본 filer 다운)만 본다.
+  SeaweedFS 4.41은 쓰기에 실패한 이벤트 하나를 6초 동안 재시도하고 로그를 남긴 뒤
+  (`process ...: holding sync offset at ... so this event is replayed on restart`) 건너뛴다. 저장된 오프셋은 가장 오래된
+  실패에 머물러 다음 재시작 때 재생된다. 팔로워가 따라잡은 동안에는 filer의 5초 heartbeat가
+  `SeaweedFS_filerSync_sync_offset`을 현재 시각으로 유지하므로 경보는 조용하다. 따라서 사본 쪽 볼륨 슬롯 고갈
+  (`volumeMax: 16`, "no free volumes")이나 청크 읽기 실패는 WAL·백업 파일을 소리 없이 건너뛴다. 사본 디스크가 차는 것은
+  `DataFilesystemLow`(PVC 통계)가 잡지만 슬롯 고갈은 어떤 경보도 잡지 않는다. 이런 누락은 `tests/35`(없거나 다른 객체)와
+  팔로워 로그의 `ERROR`/`holding sync offset` 줄로만 찾는다. 원인을 고친 뒤 팔로워를 재시작해 재생한다.
 
 메커니즘 증명(스크래치, 2026-12-01, 일회용 SeaweedFS 4.41 서버 둘): 팔로워 시작 전에 쓴 오브젝트가 재생되었고, 이후
 쓰기를 따라갔고, 다른 버킷은 복사되지 않았고, 삭제가 전파되었고, 재시작한 팔로워가 체크포인트에서 이어서 MD5가 같았다.

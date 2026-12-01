@@ -23,7 +23,12 @@
   storage/`app=seaweedfs-backup-sync` on each metrics port and `seaweedfs-backup-sync-metrics-ingress` admits only
   VictoriaMetrics. Toggle `observability.seaweedfsBackupSync.enabled` (beluga-platform) together with
   `seaweedfs.backupCopy.enabled` (beluga-data); the checker requires them to agree. Cost: a full replay after
-  the copy is rebuilt can fire it once. Escape: tune the threshold from live lag samples. **Firing is not
+  the copy is rebuilt can fire it once. Escape: tune the threshold from live lag samples. **Not caught:** a
+  single event whose write fails is retried for 6 s, logged and skipped (the saved offset stays at the oldest
+  failure and is replayed on restart), and while the follower is caught up the 5 s heartbeat keeps the gauge
+  current; so copy-side volume slot exhaustion (`volumeMax` 16, "no free volumes") or a failed chunk read drops
+  files without firing it. Those drops are caught only by `tests/35` and the follower logs (a filling copy disk is
+  covered by `DataFilesystemLow`). **Firing is not
   verified live.** Response: [HA/DR objectives 2.5](ha-dr-objectives.md).
 
 ## Notification receiver, off by default (2026-11-30, #408)
