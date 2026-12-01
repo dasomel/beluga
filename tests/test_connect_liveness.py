@@ -30,10 +30,11 @@ def status(connector, *tasks):
             "tasks": [{"id": i, "state": s, "worker_id": "10.42.0.7:8083"} for i, s in enumerate(tasks)]}
 
 
-def run_probe(body, code=200, curl_rc=0):
+def run_probe(body, code=200, curl_rc=0, spaced=False):
     with tempfile.TemporaryDirectory() as tmp:
         curl = Path(tmp) / "curl"
-        payload = body if isinstance(body, str) else json.dumps(body)
+        # Connect's REST API answers compact JSON (as measured live); spaced=True checks tolerance.
+        payload = body if isinstance(body, str) else json.dumps(body, separators=None if spaced else (",", ":"))
         curl.write_text(f"#!/bin/sh\nprintf '%s\\n%s' '{payload}' '{code}'\nexit {curl_rc}\n")
         curl.chmod(curl.stat().st_mode | stat.S_IEXEC)
         env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"}
@@ -60,6 +61,11 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(run_probe('{"error_code":404}', code=404), 0)
         self.assertEqual(run_probe(status("PAUSED", "PAUSED")), 0)
         self.assertEqual(run_probe(status("STOPPED")), 0)
+
+    def test_whitespace_in_json_does_not_change_the_verdict(self):
+        self.assertEqual(run_probe(status("RUNNING", "RUNNING"), spaced=True), 0)
+        self.assertEqual(run_probe(OBSERVED_STALL, spaced=True), 1)
+        self.assertEqual(run_probe(status("RUNNING", "FAILED"), spaced=True), 1)
 
 
 class ChartTest(unittest.TestCase):

@@ -17,7 +17,8 @@
 connector="${1:-shop-cdc}"
 out=$(curl -s --max-time 5 -w '\n%{http_code}' "http://localhost:8083/connectors/${connector}/status") || exit 1
 code=$(printf '%s\n' "$out" | tail -n 1)
-body=$(printf '%s\n' "$out" | sed '$d')
+# Connect answers compact JSON; strip whitespace anyway so the matching below does not depend on it.
+body=$(printf '%s\n' "$out" | sed '$d' | tr -d ' \t\r\n')
 case "$code" in
   404) exit 0 ;;
   200) ;;
