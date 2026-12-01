@@ -31,6 +31,12 @@ URL = re.compile(r"https://[^\s\"']+")
 MUTABLE_REF = re.compile(r"/(?:main|master|HEAD|latest|stable|release-[^/]*)/|/releases/latest/")
 DL = r"(?:curl|wget)"
 SHELL = r"(?:(?:ba|z|da|k|c)?sh)"
+BINPATH = r"(?:/[\w.-]+)*/?"  # optional absolute path: /bin/bash, /usr/bin/env
+SUDO = r"(?:sudo\b(?:\s+(?:--\S+|-[A-Za-z]+(?:\s+(?!-)[^\s|]+)?))*\s+)?"  # sudo [-E] [-u root] ...
+ENV = rf"(?:{BINPATH}env\b(?:\s+-\S+)*\s+)?"
+# Remote URL that is not loopback (localhost/127.x/[::1] only when followed by a port, path or the end).
+REMOTE_URL = r"https?://(?!(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?=[:/\s\"']|$))"
+REDIRECT = r"\s1?>{1,2}\s*(?!/dev/null\b|&)\S"
 # D-UPS-5: every rule has an id. Only rules in EXCEPTABLE accept an exception, so a documented
 # exception for one rule can never satisfy another (a k3s channel exception does not let
 # `curl ... | sh` back in).
@@ -38,25 +44,27 @@ RULES = {
     # remote content executed or applied without fetch_verified
     "remote-exec": [
         # downloader piped (through any filters) into a shell, optionally via sudo/env/VAR=value
-        re.compile(rf"\b{DL}\b[^\n]*\|\s*(?:sudo\b(?:\s+-\S+)*\s+)?(?:env\b(?:\s+-\S+)*\s+)?(?:\w+=\S*\s+)*{SHELL}\b"),
+        re.compile(rf"\b{DL}\b[^\n]*\|\s*{SUDO}{ENV}(?:\w+=\S*\s+)*{BINPATH}{SHELL}\b"),
         # ... or into an interpreter reading its program from stdin (not `-c`/`-m`, which parse data)
-        re.compile(rf"\b{DL}\b[^\n]*\|\s*(?:sudo\s+)?(?:env\s+(?:\w+=\S*\s+)*)?(?:python[0-9.]*|perl|ruby|node)\b(?!\s+-[cm]\b)"),
-        re.compile(rf"\b{DL}\b[^\n]*\|\s*(?:sudo\s+)?kubectl\b"),
+        re.compile(rf"\b{DL}\b[^\n]*\|\s*{SUDO}{ENV}(?:\w+=\S*\s+)*{BINPATH}(?:python[0-9.]*|perl|ruby|node)\b(?!\s+-[cm]\b)"),
+        re.compile(rf"\b{DL}\b[^\n]*\|\s*{SUDO}{BINPATH}kubectl\b"),
         # process substitution, or command substitution executed by a shell/eval/source
-        re.compile(rf"<\(\s*(?:sudo\s+)?{DL}\b"),
-        re.compile(rf"\b(?:{SHELL}\s+-c|eval|source)\b[^\n]*(?:\$\(|`)\s*(?:sudo\s+)?{DL}\b"),
+        re.compile(rf"<\(\s*{SUDO}{DL}\b"),
+        re.compile(rf"\b(?:{SHELL}\s+-c|eval|source)\b[^\n]*(?:\$\(|`)\s*{SUDO}{DL}\b"),
         # kubectl apply/create/replace from a URL: -f URL, -f=URL, --filename URL, --filename=URL
         re.compile(r"\bkubectl\b[^\n]*\s(?:-f|--filename)(?:=|\s+)[\"']?https?://"),
     ],
     # downloaded bytes written somewhere (file, unpacker) without fetch_verified. Needs a literal remote
     # URL: a variable URL or loopback test traffic (127.0.0.1/localhost) is a documented limit, not a hit.
     "file-download": [
-        re.compile(r"\bcurl\b(?=[^\n]*https?://(?!127\.|localhost\b|\[::1\]))[^\n|]*(?:\s-o\s*(?!/dev/null\b)[^\s-]|\s-[A-Za-z]*o(?:\s+|(?=[/.~$\"']))(?!/dev/null\b)\S"
+        re.compile(rf"\bcurl\b(?=[^\n]*{REMOTE_URL})[^\n|]*(?:\s-o\s*(?!/dev/null\b)[^\s-]|\s-[A-Za-z]*o(?:\s+|(?=[/.~$\"']))(?!/dev/null\b)\S"
                    r"|\s-[A-Za-z]*O\b|\s--remote-name(?:-all)?\b|\s--output-dir\b"
-                   r"|\s--output(?:=|\s+)(?!/dev/null\b)\S|\s(?<![0-9&])>{1,2}\s*(?!/dev/null\b|&)\S)"),
-        re.compile(r"\bwget\b(?=[^\n]*https?://(?!127\.|localhost\b|\[::1\]))(?![^\n]*(?:--spider\b|\s-[A-Za-z]*O\s*-(?=\s|$)|\s-O\s*/dev/null\b"
+                   rf"|\s--output(?:=|\s+)(?!/dev/null\b)\S|{REDIRECT})"),
+        re.compile(rf"\bwget\b(?=[^\n]*{REMOTE_URL})[^\n|]*{REDIRECT}"),
+        re.compile(rf"\b{DL}\b(?=[^\n]*{REMOTE_URL})[^\n]*\|[^\n]*{REDIRECT}"),
+        re.compile(rf"\bwget\b(?=[^\n]*{REMOTE_URL})(?![^\n]*(?:--spider\b|\s-[A-Za-z]*O\s*-(?=\s|$)|\s-O\s*/dev/null\b"
                    r"|--output-document(?:=|\s+)(?:-|/dev/null)\b))"),
-        re.compile(rf"\b{DL}\b(?=[^\n]*https?://(?!127\.|localhost\b|\[::1\]))[^\n]*\|\s*(?:sudo\s+)?(?:tar|unzip|gunzip|bunzip2|xz|zcat|install|tee|dd|cpio)\b"),
+        re.compile(rf"\b{DL}\b(?=[^\n]*{REMOTE_URL})[^\n]*\|\s*{SUDO}{BINPATH}(?:tar|unzip|gunzip|bunzip2|xz|zcat|install|tee|dd|cpio)\b"),
     ],
     # k3s binary resolved by a channel instead of an exact, hashed version
     "k3s-channel": [re.compile(r"\bINSTALL_K3S_CHANNEL=")],
@@ -342,6 +350,14 @@ def self_test() -> None:
         "wget download": "wget https://example.com/tool.tgz\n",
         "wget -O file": "wget -O /tmp/tool https://example.com/tool\n",
         "k3s by channel without exception": "INSTALL_K3S_CHANNEL=v1.36 sh /tmp/install.sh\n",
+        "curl piped to /bin/bash": "curl -sfL https://example.com/i.sh | /bin/bash\n",
+        "curl piped to /usr/bin/env bash": "curl -sfL https://example.com/i.sh | /usr/bin/env bash\n",
+        "curl piped to sudo -u root bash": "curl -sfL https://example.com/i.sh | sudo -u root bash\n",
+        "curl 1> file": "curl -fsSL https://example.com/tool 1>/tmp/t\n",
+        "wget -qO- > file": "wget -qO- https://example.com/tool > /tmp/t\n",
+        "filter then redirect": "curl -fsSL https://example.com/t.gz | gzip -d > /usr/local/bin/t\n",
+        "localhost look-alike host": "curl -fsSL https://localhost.example.com/i.sh -o /tmp/i.sh\n",
+        "127.0.0.1 look-alike host": "curl -fsSL https://127.0.0.1.example.com/i.sh -o /tmp/i.sh\n",
         "unpinned installer URL in a probe": "curl -o /dev/null https://raw.githubusercontent.com/k3s-io/k3s/v9/install.sh\n",
     }
     for name, text in negatives.items():
@@ -364,6 +380,8 @@ def self_test() -> None:
         "wget --spider https://example.com\n",
         "wget -qO- https://example.com/api | jq .\n",
         'curl -sS -o "${WORKDIR}/read" "http://127.0.0.1:28333/b/o"\n',
+        "curl -sS -o /tmp/r http://localhost:8080/health\n",
+        "curl -fsS https://example.com/health 2>/tmp/err.log\n",
         "curl -fsSL -o /tmp/a https://example.com/a; printf '%s\\n' '" + "a" * 64 + "  /tmp/a' | sha256sum -c -\n",
         "curl -o /dev/null https://raw.githubusercontent.com/k3s-io/k3s/v1.0.0+k3s1/install.sh\n",
     )

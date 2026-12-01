@@ -15,6 +15,14 @@ own_project_marker:
   rationale: Dasomel projects carry their own upstream license and NOTICE; VERSIONS.md points to that source.
 # Reviewed changes require the exact component and new license plus named approval and rationale.
 license_change_reviews:
+  - component: "Helm CLI (bootstrap)"
+    new_license: "Apache-2.0"
+    approved_by: "dasomel"
+    rationale: "Owner direction 2026-12-01, issue #103 first step (PR #524): the node bootstrap already installed the Apache-2.0 Helm CLI via get-helm-3; the new VERSIONS.md row records the pinned v3.16.4 release tarball (SHA-256 in configs/upstream-artifacts.sha256). No new component or license."
+  - component: "k3s installer script"
+    new_license: "Apache-2.0"
+    approved_by: "dasomel"
+    rationale: "Owner direction 2026-12-01, issue #103 first step (PR #524): the node bootstrap already ran the Apache-2.0 k3s installer from get.k3s.io; the new VERSIONS.md row records the pinned v1.36.6+k3s1 tag install.sh (SHA-256 in configs/upstream-artifacts.sha256). No new component or license."
   - component: "vmalert"
     new_license: "Apache-2.0"
     approved_by: "dasomel"
