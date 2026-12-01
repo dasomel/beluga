@@ -87,6 +87,23 @@ class RestoreDrillTest(unittest.TestCase):
         self.assertIn('"bootstrap": {"recovery": {"source": "origin"}}', SCRIPT)
         self.assertNotRegex(SCRIPT, re.compile(r'"backup"\s*:'))
 
+    def test_wal_distance_tolerates_non_segment_names_and_a_switch(self):
+        # A timeline history file (00000002.history) must not reach the hex cast: only a name that
+        # starts with a 24-hex segment is used, otherwise the distance is unknown (-1).
+        self.assertIn("where last_archived_wal ~ '^[0-9A-F]{24}'", SCRIPT)
+        self.assertIn("left(last_archived_wal, 24)", SCRIPT)
+        self.assertIn(", -1)\"", SCRIPT)
+        self.assertIn("if (( BEHIND < 0 )); then", SCRIPT)
+        # Read once more before judging, since 2 can appear just after a segment switch.
+        self.assertRegex(SCRIPT, re.compile(r'if \(\( BEHIND > 1 \)\); then\n  sleep 15\n  BEHIND="\$\(wal_segments_behind\)"'))
+        # The judged threshold stays at one segment.
+        self.assertIn('if (( BEHIND > 1 )); then\n  log_error "WAL archiving is', SCRIPT)
+
+    def test_missing_table_list_has_no_early_exit_pipe(self):
+        # `| head` under pipefail can SIGPIPE the writer; the list is cut by awk, which reads it all.
+        self.assertIn("| awk 'NR<=5' | tr", SCRIPT)
+        self.assertNotIn("| head -5", SCRIPT)
+
 
 if __name__ == "__main__":
     unittest.main()

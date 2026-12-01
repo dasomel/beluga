@@ -90,8 +90,10 @@ commit, environment, exit code and individual skips as release evidence.
   `true` (D-CDC-NODE-1, D-GOV-NODE-1) so multi-node clusters keep these JVMs off the control-plane
   node; the only node here is the control plane, so with the defaults Debezium Connect stays
   Pending and CDC stops. A long stop invalidates `beluga_shop_slot` at
-  `max_slot_wal_keep_size` (1GB) and the connector re-snapshots, losing the change events in
-  between. `tests/02` fails and the inactive-slot alert fires if this is missed. How the override
+  `max_slot_wal_keep_size` (1GB): the slot is lost (`wal_status=lost`), the change events in
+  between are lost, and recovery needs the reviewed re-snapshot procedure in
+  [cdc-slot-wal-retention](runbooks/cdc-slot-wal-retention.md) (`snapshot.mode=when_needed`
+  does not prove a safe automatic recovery). `tests/02` fails and the inactive-slot alert fires if this is missed. How the override
   reaches the Application depends on how this lab wires it (the repository ships no single-node
   values file).
 - `tests/25` skips GitHub PR creation/replay/cancellation when `manager-github-app` is absent.

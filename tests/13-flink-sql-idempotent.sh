@@ -130,7 +130,10 @@ log_info "5/5: Flink 세션 클러스터 HA 렌더 계약 (#350) — JobManager 
 # 훅은 sync 때만 도므로, HA·내구 체크포인트·S3 플러그인·자격증명 중 하나라도 빠지면 JM 재시작 뒤
 # 0 jobs로 돌아오거나(HA 없음) JM이 NoAuthWithAWSException으로 CrashLoop한다(라이브 실측 2026-11-08).
 # "렌더 통과"만 증명한다 — 복구 동작은 라이브 실험으로 확인했다(docs/mistakes-log.md 2026-11-08).
-FD="$(awk '/^kind: FlinkDeployment/{f=1} f' "${DATA_RENDER}" | awk 'NR>1 && /^---/{exit} {print}')"
+# One awk reading the file directly: from the first FlinkDeployment kind line up to (not including)
+# the next document separator. The former two-awk pipeline failed ~3% of runs with exit 141: the
+# second awk exited early, the first got SIGPIPE, and pipefail turned that into a failure.
+FD="$(awk 'f && /^---/{exit} /^kind: FlinkDeployment/{f=1} f' "${DATA_RENDER}")"
 check_ha() {
   local body="$1" pat
   for pat in 'high-availability.type: kubernetes' \

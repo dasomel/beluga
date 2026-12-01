@@ -92,7 +92,9 @@ KUBECONFIG=/tmp/beluga-kubeconfig.yaml EXPECTED_NODES=1 make test
   `true`(D-CDC-NODE-1, D-GOV-NODE-1)라 다중 노드 클러스터에서는 이 JVM들이 컨트롤 플레인 노드를
   피한다. 여기서는 유일한 노드가 컨트롤 플레인이라 기본값 그대로면 Debezium Connect가 Pending에
   머물러 CDC가 멈춘다. 오래 멈추면 `beluga_shop_slot`이 `max_slot_wal_keep_size`(1GB)에서
-  무효화되고 커넥터가 다시 스냅샷을 떠 그사이 변경 이벤트를 잃는다. 놓치면 `tests/02`가 실패하고
+  무효화된다. 슬롯을 잃고(`wal_status=lost`) 그사이 변경 이벤트도 잃으며, 복구에는
+  [cdc-slot-wal-retention](runbooks/cdc-slot-wal-retention-ko.md)의 검토된 재스냅샷 절차가 필요하다
+  (`snapshot.mode=when_needed`가 안전한 자동 복구를 보장하지 않는다). 놓치면 `tests/02`가 실패하고
   비활성 슬롯 경보가 울린다. 이 값이 Application에 들어가는 방법은 이 실습 환경의 구성 방식에
   따른다(저장소에는 단일 노드용 values 파일이 없다).
 - `tests/25`는 `manager-github-app`이 없으면 GitHub PR 생성·재생·취소를 건너뛴다.
