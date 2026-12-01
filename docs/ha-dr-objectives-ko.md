@@ -5,9 +5,10 @@
 [Issue #5](https://github.com/dasomel/beluga/issues/5) ("Establish HA and disaster-recovery objectives for the data platform") 관련 문서.
 
 > **2026-12-01 갱신(D-DR-1):** 2.4절에 현재 백업 상태와 라이브 복원 훈련(`tests/34-postgres-restore-verify.sh`)을,
-> 4.2a절에 측정한 학습 프로필 PostgreSQL 기준선을 기록했다. 나머지는 2026-10-07의 제안이며 바꾸지 않았다.
+> 4.2a절에 측정한 학습 프로필 PostgreSQL 기준선을 기록했다. 나머지는 2026-10-07의 제안이며 바꾸지 않았다. 이 갱신은
+> 테스트, 차트 NetworkPolicy, 차트 값(`cnpg.restoreDrill`)을 추가한다. 백업 스케줄은 바꾸지 않았다.
 >
-> **상태: 제안(PROPOSAL). 문서 전용.** 매니페스트, values 파일, 스크립트, 백업 스케줄을 변경하지 않는다. 저장소
+> **상태(2026-10-07 본문): 제안(PROPOSAL). 문서 전용.** 매니페스트, values 파일, 스크립트, 백업 스케줄을 변경하지 않는다. 저장소
 > 관련 서술에는 이 문서를 작성한 커밋에서 읽은 `file:line`을 붙였다. 라이브 관련 서술은 2026-10-07(약 14:07 UTC)에 실행한 읽기 전용
 > `kubectl` 명령에서 나왔으며 **L#** 로 표시한다. 측정하지 않은 항목은 **not verified live** 이다. 외부
 > 서술은 공식 페이지 `[S#]`(접근일 2026-10-07)를 인용하거나 **no official recommendation** 이라고 밝힌다. **RPO, RTO,
@@ -93,11 +94,13 @@ README는 이 프로젝트가 개인/학습 규모이며 프로덕션 준비를 
 |---|---|---|
 | U1 | `postgres-main`: 매일 02:00 UTC 베이스 백업 4건 완료(2026-11-28~2026-12-01, 각 15–38초), `ContinuousArchiving=True`(2026-11-27T12:20Z부터), `LastBackupSucceeded=True`, `firstRecoverabilityPoint` 2026-11-28T02:00:15Z, `archive_timeout` 5분, 마지막 아카이브 WAL 2026-12-01T05:10:30Z | `kubectl -n database get cluster postgres-main -o json`, `get backup.postgresql.cnpg.io`, `pg_stat_archiver` |
 | U2 | 데이터 크기: 애플리케이션 DB 7개, 각 8–30 MB(shop 8 MB) | `pg_database_size` |
-| U3 | **복원 훈련 3회 중 3회 통과**(`tests/34-postgres-restore-verify.sh`, 2026-12-01 05:16–05:19 UTC): 네임스페이스 `beluga-restore-drill`의 일회용 Cluster를 오브젝트 스토어(베이스 백업 + 아카이브 WAL)에서 복구했고, DB 7개의 모든 테이블이 있었으며(beluga_meta 71, keycloak 100, lakekeeper 47, openfga 6, openmetadata 176, shop 3, superset 53) shop 행도 있었다. 이후 볼륨과 함께 삭제했다 | 테스트 출력: `restore_seconds` 51 / 51 / 41, `recovery_point_lag_seconds` 55 / 126 / 190 |
-| U4 | 1분 간격 실행에서 지연이 커지는 것은 최신 WAL 세그먼트가 최대 `archive_timeout`(5분)마다 아카이브되기 때문이다. 따라서 측정된 상한은 약 5분 분량의 쓰기다 | U1, U3 |
+| U3 | **복원 훈련 4회 중 4회 통과**(`tests/34-postgres-restore-verify.sh`, 2026-12-01 05:16–05:34 UTC): 네임스페이스 `beluga-restore-drill`의 일회용 Cluster를 `worker-3`에서 오브젝트 스토어(베이스 백업 + 아카이브 WAL)로부터 복구했고, DB 7개의 모든 테이블이 있었다(beluga_meta 71, keycloak 100, lakekeeper 47, openfga 6, openmetadata 176, shop 3, superset 53). 이후 볼륨과 함께 삭제했다. 복원 시간 51 / 51 / 41 / 51초 | `scratchpad/restore-drill/run-1.log`~`run-4.log`(세션 스크래치패드, 저장소 밖) |
+| U3a | 비교하는 것: DB별 테이블 존재(행 수는 라이브 원본에서 계속 바뀌므로 비교하지 않음), `shop.orders`가 비어 있지 않고 원본에서 이미 아카이브된 최신 쓰기까지 도달함(`updated_at`은 트랜잭션 시작 시각이라 60초 허용), 복구 지점 이전에 만들어진 `shop.customers`의 정확한 행 수(삽입 전용 테이블, 4번째 실행에서 양쪽 100). 1–3번째 실행은 첫 버전 테스트(존재, shop 비어 있지 않음, 최신 행 기준 지연)를 썼다 | `run-4.log` |
+| U4 | 복구 지점 근거(4번째 실행): 시작 시 마지막 아카이브 WAL이 144초 전, 현재 세그먼트보다 1개 뒤, 복원된 최신 쓰기는 시작 147초 전. 1–3번째 실행은 최신 행 기준 55 / 126 / 190초를 보고했다. 1분 간격 실행에서 늘어나는 것은 WAL이 최대 `archive_timeout`(5분)마다 아카이브되는 것과 맞다 | `run-1.log`~`run-4.log` |
 | U5 | **다루지 않은 것:** 백업과 원본이 여전히 한 노드의 SeaweedFS 인스턴스 하나를 공유한다(`worker-2`에 PostgreSQL PV와 SeaweedFS가 함께 있다). 노드나 디스크를 잃으면 둘 다 잃는다. 복원은 같은 클러스터에서 했고 클린 클러스터가 아니다. 특정 시점 복구 목표는 시험하지 않았다 | `kubectl get pv`, 파드 배치 |
 | U6 | `platform-system/manager-db`(CNPG, Manager DB)에는 **backup 섹션도 ScheduledBackup도 없어** 복구 지점이 없다 | `kubectl -n platform-system get cluster manager-db -o json`, `get scheduledbackup -A` |
-| U7 | CNPG 1.30은 in-tree Barman Cloud 지원이 "CloudNativePG 1.31.0에서 완전히 제거된다"고 경고한다. 훈련의 `externalClusters`도 이를 쓴다(T3가 다음 CNPG 업그레이드의 선행 조건이 된다) | 훈련 중 `kubectl apply`가 출력한 경고 |
+| U7 | CNPG 1.30은 적용 시 경고한다: "Native support for Barman Cloud backups and recovery is deprecated and will be completely removed in CloudNativePG 1.31.0. Found usage in: spec.externalClusters.0.barmanObjectStore". 훈련과 `postgres-main` 둘 다 이를 쓴다(T3가 다음 CNPG 업그레이드의 선행 조건이 된다) | admission 경고, `run-1.log`와 `run-4.log`에 저장 |
+| U8 | 훈련은 읽기·쓰기 백업 자격 증명(`postgres-backup-service`)을 복사한다. 저장소에 `beluga-postgres-backups`용 읽기 전용 S3 식별자가 없기 때문이다. 복원 대상에는 `backup` 섹션이 없어 쓰지 않는다. 읽기 전용 식별자는 후속 작업 T9 | `01-seaweedfs.yaml` 식별자 |
 
 복구 파드가 백업 버킷을 읽어야 하므로, 차트는 훈련 네임스페이스와 클러스터 라벨에만 SeaweedFS ingress를 하나
 허용한다(`seaweedfs-restore-drill-ingress`, S3 포트, 토글 `cnpg.restoreDrill.enabled`).
@@ -141,8 +144,8 @@ D1 권고(학습 프로필은 선택지 A)에 따라, 측정값을 복원 훈련
 
 | 항목 | 기준선 | 강제 수단 | 근거 |
 |---|---|---|---|
-| RPO(원본 전체 손실, 백업은 온전할 때 잃는 쓰기) | 15분 이하, 예상 약 5분 | `tests/34`의 `RPO_MAX_SECONDS`(900) | `archive_timeout` 5분, 측정 지연 55–190초(U3, U4) |
-| RTO(오브젝트 스토어에서 복원해 새 클러스터가 정상이 될 때까지) | 20분 이하, 측정 1분 미만 | `tests/34`의 `RESTORE_TIMEOUT_SECONDS`(1200) | DB당 8–30 MB에서 41–51초 측정(U3). 데이터 크기와 마지막 베이스 백업 이후 WAL에 따라 늘어난다 |
+| RPO(원본 전체 손실, 백업은 온전할 때 잃는 쓰기) | 15분 이하, 예상 약 5분 | 원본에 마지막 아카이브 WAL보다 새 쓰기가 있는데 그 WAL이 `RPO_MAX_SECONDS`(900)보다 오래됐거나, 아카이브가 세그먼트 1개보다 더 뒤처지면 `tests/34` 실패 | `archive_timeout` 5분, 측정 아카이브 경과 144초(U4) |
+| RTO(오브젝트 스토어에서 복원해 새 클러스터가 정상이 될 때까지) | 20분 이하, 측정 1분 미만 | `tests/34`의 `RESTORE_TIMEOUT_SECONDS`(1200) | DB당 8–30 MB에서 4회 41–51초 측정(U3). 데이터 크기와 마지막 베이스 백업 이후 WAL에 따라 늘어난다 |
 | 감지와 전환 | 포함하지 않음 | — | 훈련은 새 클러스터로 복원한다. 클라이언트를 새 클러스터로 돌리는 것은 수동이며 측정하지 않았다 |
 
 프로덕션 프로필에는 최소한 다음이 필요하다: 페일오버를 위한 동기 복제와 `instances: 3`(RTO 수 초, T5), 원본 장애 도메인
@@ -176,7 +179,7 @@ D1 권고(학습 프로필은 선택지 A)에 따라, 측정값을 복원 훈련
 | 테스트 | 인수 신호 |
 |---|---|
 | 백업 최신성 프로브 (읽기 전용) | `lastSuccessfulBackup`이 비어 있거나 선택한 RPO보다 오래되면 0이 아닌 값으로 종료 |
-| 복원 훈련 `tests/34-postgres-restore-verify.sh` (랩, **2026-12-01 구현**) | 오브젝트 스토어에서 스크래치 네임스페이스로 복구. 모든 DB에 원본 테이블이 모두 있고 shop 행이 있으며, 복구 지점 지연과 복원 시간이 4.2a 기준선 안 |
+| 복원 훈련 `tests/34-postgres-restore-verify.sh` (랩, **2026-12-01 구현**) | 명시 활성화 `RESTORE_DRILL=1`. 오브젝트 스토어에서 스크래치 네임스페이스로 복구. U3a의 확인 항목, 복구 지점과 복원 시간이 4.2a 기준선 안. 워커 노드가 필요하다(단일 노드 Colima 불가) |
 | PostgreSQL 페일오버 (HA 프로필) | 프라이머리 파드를 삭제. 레플리카가 승격됨. 측정된 중단 시간을 RTO 증적으로 기록 |
 | Kafka 브로커 손실 (HA 프로필) | 브로커 하나를 중지. `acks=all`로 생산과 소비가 여전히 성공 |
 | Flink JobManager 손실 (HA 프로필) | 재제출 없이 마지막 체크포인트에서 잡이 재개됨 |
@@ -207,8 +210,9 @@ D1 권고(학습 프로필은 선택지 A)에 따라, 측정값을 복원 훈련
 | T1 | 멈추는 CNPG 백업과 실패하는 WAL 아카이빙을 진단하고 고친다. 진단 순서(읽기 전용 우선): (1) 버킷 `beluga-postgres-backups`가 존재하는가, 어떤 S3 식별자가 생성할 수 있는가; (2) `postgres-backup-s3-credential` Secret이 존재하고 키 쌍이 `postgres-backup-service` 식별자와 일치하는가(존재와 키 이름만 확인하고 값은 절대 읽지 않는다); (3) 네트워크 경로: `AccessDenied` 응답은 엔드포인트가 도달 가능하고 응답한다는 뜻이므로 원인일 가능성이 낮다(`database` 네임스페이스에는 NetworkPolicy가 없고, `storage`에는 `default-deny-all`, `allow-cluster-dns`, `seaweedfs-data-plane-restrict`가 있으며 그 영향은 검증하지 않았다); (4) SeaweedFS S3 엔드포인트 상태와 식별자 설정; (5) 베이스 백업이 실패하지 않고 멈추는 이유 | `completed` Backup, `ContinuousArchiving=True`, 설정된 `firstRecoverabilityPoint` — **2026-12-01 기준 충족(U1)**. 10월의 원인은 다시 조사하지 않았다 |
 | T2 | `scripts/ops/`에 읽기 전용 백업 최신성 검사를 추가한다 | 현재 상태에서 실패(L4) |
 | T3 | 1.26부터 deprecated인 in-tree `barmanObjectStore`/`retentionPolicy` [S1]에서 Barman Cloud Plugin으로 이전한다(또는 유지하기로 한 Owner decision을 기록한다). `check-postgres-backup-config.py`도 갱신한다 | 새 메커니즘에서 정적 검사와 복구 드릴이 통과 |
-| T4 | 복원 훈련 스크립트(스크래치 네임스페이스) — **2026-12-01 완료**(`tests/34`, D-DR-1) | 라이브 3회 중 3회 통과(U3) |
+| T4 | 복원 훈련 스크립트(스크래치 네임스페이스) — **2026-12-01 완료**(`tests/34`, D-DR-1) | 라이브 4회 중 4회 통과(U3) |
 | T8 | `platform-system/manager-db` 백업(U6) | 완료된 Backup과 그것을 대상으로 한 훈련 |
+| T9 | 복원 훈련용 읽기 전용 S3 식별자(U8) | 그것으로 복원하고 쓰기 시도는 거부됨 |
 | T5 | CNPG와 Kafka용 HA values 레이어(RF 3, min ISR 2, anti-affinity) | `helm template`이 렌더링됨. 페일오버/브로커 손실 훈련 통과 |
 | T6 | Flink HA와 체크포인트 디렉터리 | JobManager를 삭제해도 잡이 유지됨 |
 | T7 | DR 런북과 시크릿 결정(D5) | 클린 클러스터 재구축 증적 |

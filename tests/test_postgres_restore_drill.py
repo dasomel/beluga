@@ -5,7 +5,8 @@
    from the drill namespace and cluster label taken from `cnpg.restoreDrill`, and nothing when
    `cnpg.restoreDrill.enabled=false`.
 2. The drill's names are not the production ones, and the script reads them from the chart values.
-3. The script is safe by construction: it refuses an existing namespace, guards node memory, keeps
+3. The script is opt-in (RESTORE_DRILL=1) and safe by construction: it refuses an existing
+   namespace, guards node memory, keeps
    the restore target off the control-plane node, never declares a `backup` section, and always
    cleans up through an EXIT trap.
 """
@@ -69,6 +70,14 @@ class RestoreDrillTest(unittest.TestCase):
         for line in SCRIPT.splitlines():
             if "postgres-main" in line:
                 self.assertRegex(line, r"^SOURCE=postgres-main$|^#")
+
+    def test_script_is_opt_in_and_keeps_no_applied_copy_of_the_secret(self):
+        self.assertIn("# LIVE ONLY, mutating: explicit opt-in (RESTORE_DRILL=1)", SCRIPT)
+        gate = SCRIPT.index('if [[ "${RESTORE_DRILL:-}" != "1" ]]; then')
+        self.assertLess(gate, SCRIPT.index("kubectl --kubeconfig"))
+        self.assertIn("exit 0\nfi", SCRIPT[gate:gate + 200])
+        self.assertIn("kubectl --request-timeout=30s create -f - >/dev/null", SCRIPT)
+        self.assertNotIn("apply -f - >/dev/null", SCRIPT)
 
     def test_script_safety_guards(self):
         self.assertIn("trap cleanup EXIT", SCRIPT)

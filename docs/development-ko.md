@@ -30,10 +30,11 @@ make clean      # .kube/ 캐시 삭제
    올바름을 증명할 뿐 런타임 동작은 증명하지 않는다. CI가 매 PR 및 푸시마다 실행하는 것이 이
    레벨이다([.github/workflows/ci.yml](../.github/workflows/ci.yml),
    [.github/workflows/operations-agent-security.yml](../.github/workflows/operations-agent-security.yml)).
-2. **라이브 E2E** (`make test`) — `tests/run-all.sh`가 번호순으로 01–33 셸 테스트를
+2. **라이브 E2E** (`make test`) — `tests/run-all.sh`가 번호순으로 01–34 셸 테스트를
    실행한다. 라이브 검사와 오프라인 렌더 검사(11, 13–15, 17–19, 21, 26)가 섞여 있다.
    27/28은 수동 실행의 `DBT_RUN_ID` / `MAINT_RUN_ID`가 필요하며, 33은 데모 데이터
-   쓰기를 명시 허용하는 `PIPELINE_E2E=1` 없이는 건너뛴다. 건너뛴 테스트의 경로는
+   쓰기를 명시 허용하는 `PIPELINE_E2E=1` 없이는 건너뛰고, 34는 일회용 PostgreSQL 복원 대상의
+   생성·삭제를 허용하는 `RESTORE_DRILL=1` 없이는 건너뛴다. 건너뛴 테스트의 경로는
    전체 성공으로 증명되지 않는다. 04/05는 Running 파드만 확인한다(Trino; Airflow/Superset).
    실제 Trino 행 조회·DAG 로드/import 오류 검사는 라이브 검증 후 후속 반영할 예정이다.
    33은 인증·인가 없는 평문 localhost:9092(strimzi.aclAuthorizer/oauthListener/listenerTls 확인)와
@@ -88,6 +89,7 @@ make clean      # .kube/ 캐시 삭제
 | `31-alerting-pipeline.sh` | alerting pipeline |
 | `32-node-clock-sanity.sh` | node clock sanity |
 | `33-pipeline-e2e.sh` | 명시 활성화 CDC INSERT / UPDATE / DELETE, Kafka·Iceberg 확인 |
+| `34-postgres-restore-verify.sh` | 명시 활성화(`RESTORE_DRILL=1`) 오브젝트 스토어 백업에서 일회용 네임스페이스로 PostgreSQL 복원 훈련(D-DR-1) |
 
 33은 클러스터 내부 경로와 격리한 kubeconfig를 사용하며 INSERT 전 Kafka 파티션 오프셋을
 기록하고 종료·시그널 시 원천 표식 행 정리를 시도한다. Kafka 폴링 창은 90초,

@@ -83,6 +83,8 @@ commit, environment, exit code and individual skips as release evidence.
 - `tests/28` skips without `MAINT_RUN_ID`; provide a successful
   `iceberg_table_maintenance` run (manual or scheduled, D-MAINT-7). This test observes it and does not trigger maintenance.
 - `tests/30` needs `MANAGER_LAKEKEEPER_LIVE=1` after reader deployment.
+- `tests/34` (PostgreSQL restore drill) skips unless `RESTORE_DRILL=1`, and cannot run on a
+  single-node cluster: the restore target must avoid the control-plane node. Leave it unset here.
 - `tests/25` skips GitHub PR creation/replay/cancellation when `manager-github-app` is absent.
   Record this scope gap even when the suite exits 0.
 - `tests/27` skips when `DBT_RUN_ID` is unset. Follow [dbt/README.md](../dbt/README.md)

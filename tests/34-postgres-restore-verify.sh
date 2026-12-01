@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# LIVE, creates and deletes a throwaway restore target (D-DR-1, issue #5).
+# LIVE ONLY, mutating: explicit opt-in (RESTORE_DRILL=1), like test 33. Creates and deletes a
+# throwaway restore target (D-DR-1, issue #5).
 #
 # Recovers a scratch CNPG Cluster from the postgres-main object-store backups (base backup +
 # archived WAL) into its own namespace, checks every database's schema and the shop data against
@@ -10,12 +11,20 @@
 # namespace: it only reads them. The restore target has no `backup` section, so it cannot write to
 # the backup bucket. Its pods reach SeaweedFS through the chart's seaweedfs-restore-drill-ingress.
 #
-# Env: RESTORE_TIMEOUT_SECONDS (default 1200), RPO_MAX_SECONDS (default 900, three times the
-#      5-minute archive_timeout), MAX_NODE_MEM_PERCENT (default 80).
+# It needs a worker node: the restore target avoids the control-plane node (#516), so it cannot
+# run on a single-node cluster such as Colima.
+#
+# Env: RESTORE_DRILL=1 (required), RESTORE_TIMEOUT_SECONDS (default 1200), RPO_MAX_SECONDS
+#      (default 900, three times the 5-minute archive_timeout), MAX_NODE_MEM_PERCENT (default 80).
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/../scripts/common/logging.sh"
+
+if [[ "${RESTORE_DRILL:-}" != "1" ]]; then
+  log_warn "SKIP [TEST 34]: set RESTORE_DRILL=1 to create and delete a throwaway PostgreSQL restore target"
+  exit 0
+fi
 
 # Same isolation as the other live tests: never trust the shared current-context.
 CHECK_DIR="$(mktemp -d)"
@@ -112,13 +121,30 @@ T0="$(psql_source postgres "select extract(epoch from now())::bigint")"
 for db in ${DATABASES}; do
   psql_source "${db}" "${TABLES_SQL}" > "${CHECK_DIR}/source-${db}.tables"
 done
-SRC_ORDERS="$(psql_source shop "select count(*)||' '||coalesce(extract(epoch from max(updated_at))::bigint,0) from public.orders")"
-log_info "Source at T0=$(date -u -r "${T0}" +%FT%TZ 2>/dev/null || date -u -d "@${T0}" +%FT%TZ): databases: $(echo "${DATABASES}" | tr '\n' ' ')| shop.orders rows/max(updated_at epoch): ${SRC_ORDERS}"
+# The restore can only reach the end of the archived WAL, so the recovery point is judged against
+# the source's last archived WAL time (A0), not against "now": an idle source is not a failure.
+A0="$(psql_source postgres "select coalesce(extract(epoch from last_archived_time)::bigint,0) from pg_stat_archiver")"
+# Newest shop write already covered by archived WAL at A0 (a lower bound: later updates/deletes
+# can only lower it). The restored data must reach it.
+M0="$(psql_source shop "select coalesce(extract(epoch from max(updated_at))::bigint,0) from public.orders where updated_at <= to_timestamp(${A0})")"
+# Newest shop write overall, and how many WAL segments the archiver is behind the current one
+# (one is normal: the segment being written; archive_timeout closes it within 5 minutes).
+N0="$(psql_source shop "select coalesce(extract(epoch from max(updated_at))::bigint,0) from public.orders")"
+# WAL file name = timeline(8) + log(8) + segment(8) hex; with 16 MB segments, segment < 0x100.
+SEGNO="('x'||substr(f,9,8))::bit(32)::bigint*256 + ('x'||substr(f,17,8))::bit(32)::bigint"
+BEHIND="$(psql_source postgres "select (select ${SEGNO} from (select pg_walfile_name(pg_current_wal_lsn()) f) c) - (select ${SEGNO} from (select last_archived_wal f from pg_stat_archiver) a)")"
+log_info "Source at T0=${T0} (epoch): databases: $(echo "${DATABASES}" | tr '\n' ' ')| last archived WAL at ${A0} ($((T0 - A0))s before T0) | newest archived shop write ${M0}"
+if (( A0 == 0 )); then
+  log_error "pg_stat_archiver has no last_archived_time; WAL archiving has not produced a segment."
+  exit 1
+fi
 
 # --- Create the restore target ------------------------------------------------------------------
 kubectl --request-timeout=30s create namespace "${DRILL_NS}" >/dev/null
 CREATED=yes
-# Copy the backup credential without printing it.
+# Copy the backup credential without printing it, with `create` so no last-applied annotation keeps
+# a second copy of the data. It is the read/write backup identity: the repo has no read-only one for
+# this bucket (follow-up in docs/ha-dr-objectives.md); the restore target has no backup section.
 kubectl --request-timeout=30s -n "${SOURCE_NS}" get secret postgres-backup-s3-credential -o json |
   python3 -c '
 import json, sys
@@ -126,7 +152,7 @@ s = json.load(sys.stdin)
 print(json.dumps({"apiVersion": "v1", "kind": "Secret", "type": s.get("type", "Opaque"),
                   "metadata": {"name": "postgres-backup-s3-credential", "namespace": sys.argv[1]},
                   "data": s["data"]}))' "${DRILL_NS}" |
-  kubectl --request-timeout=30s apply -f - >/dev/null
+  kubectl --request-timeout=30s create -f - >/dev/null
 
 python3 - "${CHECK_DIR}/source.json" "${DRILL_NS}" "${DRILL}" > "${CHECK_DIR}/drill.json" <<'PY'
 import json
@@ -206,25 +232,44 @@ for db in ${DATABASES}; do
 done
 
 read -r DRILL_ROWS DRILL_MAX <<<"$(psql_drill shop "select count(*)||' '||coalesce(extract(epoch from max(updated_at))::bigint,0) from public.orders")"
-DRILL_CUSTOMERS="$(psql_drill shop "select count(*) from public.customers")"
-log_info "Restore shop: orders=${DRILL_ROWS} customers=${DRILL_CUSTOMERS} (source at T0: orders/max ${SRC_ORDERS})"
-if (( DRILL_ROWS == 0 || DRILL_CUSTOMERS == 0 )); then
-  log_error "shop.orders or shop.customers is empty in the restore."
+log_info "Restore shop.orders: rows=${DRILL_ROWS} newest write=${DRILL_MAX} (epoch)"
+if (( DRILL_ROWS == 0 )); then
+  log_error "shop.orders is empty in the restore."
   fail=1
 fi
-# RPO evidence: how far the newest restored write lags the source's clock at T0. Meaningful while
-# the shop generator writes every few seconds (D-SHOP-15); otherwise it only bounds the lag.
-RPO=$((T0 - DRILL_MAX))
-if (( DRILL_MAX == 0 )); then
-  log_warn "No updated_at in the restore; recovery-point lag not measurable."
-elif (( RPO > RPO_MAX )); then
-  log_error "Recovery-point lag ${RPO}s exceeds ${RPO_MAX}s."
+# The restore must reach the archived point: the newest write archived at A0 is present.
+if (( DRILL_MAX + 60 < M0 )); then
+  log_error "Restore stops $((M0 - DRILL_MAX))s short of the source's archived WAL (newest archived write missing)."
+  fail=1
+fi
+# shop.customers is insert-only (the generator never deletes customers), so its count as of the
+# recovered point is exact on both sides: rows created at least 60 s before the newest restored write.
+CUT=$((DRILL_MAX - 60))
+SRC_CUST="$(psql_source shop "select count(*) from public.customers where created_at <= to_timestamp(${CUT})")"
+DRILL_CUST="$(psql_drill shop "select count(*) from public.customers where created_at <= to_timestamp(${CUT})")"
+if [[ "${SRC_CUST}" != "${DRILL_CUST}" || "${DRILL_CUST}" == 0 ]]; then
+  log_error "shop.customers created before the recovered point: source ${SRC_CUST}, restore ${DRILL_CUST}."
+  fail=1
+else
+  log_info "shop.customers created before the recovered point: ${DRILL_CUST} on both sides."
+fi
+# RPO evidence: data at risk is what was not yet archived. With writes newer than the last archive,
+# ARCHIVE_AGE = T0 - A0 bounds the loss; on an idle source PostgreSQL does not switch WAL, so an old
+# A0 is not a failure. OBSERVED (T0 minus the newest restored write) is reported, not judged.
+ARCHIVE_AGE=$((T0 - A0))
+OBSERVED=$((T0 - DRILL_MAX))
+if (( N0 > A0 && ARCHIVE_AGE > RPO_MAX )); then
+  log_error "Writes newer than the last archived WAL, which is ${ARCHIVE_AGE}s old (> ${RPO_MAX}s): they would be lost."
+  fail=1
+fi
+if (( BEHIND > 1 )); then
+  log_error "WAL archiving is ${BEHIND} segments behind the current one."
   fail=1
 fi
 
-echo "RESULT restore_seconds=${RTO} recovery_point_lag_seconds=${RPO} node=${NODE} databases=$(echo "${DATABASES}" | wc -w | tr -d ' ') shop_orders=${DRILL_ROWS} shop_customers=${DRILL_CUSTOMERS}"
+echo "RESULT restore_seconds=${RTO} archive_age_seconds=${ARCHIVE_AGE} wal_segments_behind=${BEHIND} observed_lag_seconds=${OBSERVED} node=${NODE} databases=$(echo "${DATABASES}" | wc -w | tr -d ' ') shop_orders=${DRILL_ROWS} shop_customers_as_of=${DRILL_CUST}"
 if (( fail )); then
   log_error "PostgreSQL restore drill FAILED."
   exit 1
 fi
-log_success "PostgreSQL restore drill passed: restored in ${RTO}s, recovery-point lag ${RPO}s."
+log_success "PostgreSQL restore drill passed: restored in ${RTO}s; last archived WAL ${ARCHIVE_AGE}s old at T0; newest restored write ${OBSERVED}s before T0."

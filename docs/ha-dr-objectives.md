@@ -6,9 +6,10 @@ Refs [Issue #5](https://github.com/dasomel/beluga/issues/5) ("Establish HA and d
 
 > **Update 2026-12-01 (D-DR-1):** section 2.4 records the current backup posture and a live restore drill
 > (`tests/34-postgres-restore-verify.sh`), and 4.2a the measured learning-profile PostgreSQL baseline. The rest of
-> this document is the 2026-10-07 proposal and is unchanged.
+> this document is the 2026-10-07 proposal and is unchanged. That update adds a test, a chart NetworkPolicy and
+> chart values (`cnpg.restoreDrill`); the backup schedule is unchanged.
 >
-> **Status: PROPOSAL. Documentation only.** No manifest, values file, script or backup schedule is changed. Repository
+> **Status (2026-10-07 text): PROPOSAL. Documentation only.** No manifest, values file, script or backup schedule is changed. Repository
 > statements carry a `file:line` read at the commit this document was written against. Live statements come from read-only
 > `kubectl` commands run on 2026-10-07 (~14:07 UTC) and are labelled **L#**; unmeasured items are **not verified live**. External
 > statements cite an official page `[S#]` (accessed 2026-10-07) or say **no official recommendation**. **RPO, RTO and
@@ -92,11 +93,13 @@ PostgreSQL backup path now works. Live, read-only unless stated:
 |---|---|---|
 | U1 | `postgres-main`: 4 completed daily base backups (2026-11-28 to 2026-12-01, 02:00 UTC, each 15–38 s), `ContinuousArchiving=True` since 2026-11-27T12:20Z, `LastBackupSucceeded=True`, `firstRecoverabilityPoint` 2026-11-28T02:00:15Z, `archive_timeout` 5 min, last archived WAL 2026-12-01T05:10:30Z | `kubectl -n database get cluster postgres-main -o json`, `get backup.postgresql.cnpg.io`, `pg_stat_archiver` |
 | U2 | Data size: 7 application databases, 8–30 MB each (shop 8 MB) | `pg_database_size` |
-| U3 | **Restore drill passed 3 of 3 runs** (`tests/34-postgres-restore-verify.sh`, 2026-12-01 05:16–05:19 UTC): a throwaway Cluster in namespace `beluga-restore-drill` recovered from the object store (base backup + archived WAL), all tables of all 7 databases present (beluga_meta 71, keycloak 100, lakekeeper 47, openfga 6, openmetadata 176, shop 3, superset 53), shop rows present; then deleted with its volume | test output: `restore_seconds` 51 / 51 / 41, `recovery_point_lag_seconds` 55 / 126 / 190 |
-| U4 | The lag grows between runs a minute apart because the newest WAL segment is archived at most every `archive_timeout` (5 min); the measured bound is therefore about 5 minutes of writes | U1, U3 |
+| U3 | **Restore drill passed 4 of 4 runs** (`tests/34-postgres-restore-verify.sh`, 2026-12-01 05:16–05:34 UTC): a throwaway Cluster in namespace `beluga-restore-drill` recovered from the object store (base backup + archived WAL) on `worker-3`; every table of all 7 databases present (beluga_meta 71, keycloak 100, lakekeeper 47, openfga 6, openmetadata 176, shop 3, superset 53); then deleted with its volume. Restore time 51 / 51 / 41 / 51 s | `scratchpad/restore-drill/run-1.log` to `run-4.log` (session scratchpad, not in the repository) |
+| U3a | What is compared: table presence per database (not row counts, which move on the live primary); `shop.orders` non-empty and reaching the source's newest write already covered by archived WAL (60 s tolerance, since `updated_at` is the transaction start); and an exact count of `shop.customers` created before the recovered point (insert-only table; 100 on both sides in run 4). Runs 1–3 used the first version of the test (presence, shop non-empty, lag against the newest row) | `run-4.log` |
+| U4 | Recovery-point evidence (run 4): last archived WAL 144 s old at the start, 1 segment behind the current one, newest restored write 147 s before the start. Runs 1–3 reported 55 / 126 / 190 s against the newest row; the growth between runs a minute apart matches WAL being archived at most every `archive_timeout` (5 min) | `run-1.log` to `run-4.log` |
 | U5 | **Not covered:** the backups and the primary still share one SeaweedFS instance on one node (`worker-2` holds both the PostgreSQL PV and SeaweedFS), so a node or disk loss takes both; the restore ran in the same cluster, not a clean one; a point-in-time target was not exercised | `kubectl get pv`, pod placement |
 | U6 | `platform-system/manager-db` (CNPG, Manager database) has **no backup section and no ScheduledBackup**, so it has no recovery point | `kubectl -n platform-system get cluster manager-db -o json`, `get scheduledbackup -A` |
-| U7 | CNPG 1.30 warns that in-tree Barman Cloud support "will be completely removed in CloudNativePG 1.31.0"; the drill's `externalClusters` uses it too (T3 becomes a blocker for the next CNPG upgrade) | warning printed by `kubectl apply` during the drill |
+| U7 | CNPG 1.30 warns on apply: "Native support for Barman Cloud backups and recovery is deprecated and will be completely removed in CloudNativePG 1.31.0. Found usage in: spec.externalClusters.0.barmanObjectStore". The drill and `postgres-main` both use it (T3 becomes a blocker for the next CNPG upgrade) | admission warning, saved in `run-1.log` and `run-4.log` |
+| U8 | The drill copies the read/write backup credential (`postgres-backup-service`): the repository has no read-only S3 identity for `beluga-postgres-backups`. The restore target has no `backup` section, so it does not write; a read-only identity is follow-up T9 | `01-seaweedfs.yaml` identities |
 
 The drill needs its recovery pods to read the backup bucket, so the chart adds one ingress allowance to SeaweedFS for the
 drill namespace and cluster label only (`seaweedfs-restore-drill-ingress`, S3 port; toggle `cnpg.restoreDrill.enabled`).
@@ -141,8 +144,8 @@ drill enforces. They are not a production commitment.
 
 | Measure | Baseline | Enforced by | Basis |
 |---|---|---|---|
-| RPO (writes lost on a total primary loss, backups intact) | <= 15 min, expected about 5 min | `RPO_MAX_SECONDS` (900) in `tests/34` | `archive_timeout` 5 min; measured lag 55–190 s (U3, U4) |
-| RTO (restore from the object store until the new cluster is healthy) | <= 20 min, measured under 1 min | `RESTORE_TIMEOUT_SECONDS` (1200) in `tests/34` | measured 41–51 s at 8–30 MB per database (U3); grows with data size and WAL since the last base backup |
+| RPO (writes lost on a total primary loss, backups intact) | <= 15 min, expected about 5 min | `tests/34` fails when the source has writes newer than a last archived WAL older than `RPO_MAX_SECONDS` (900), or when archiving is more than one segment behind | `archive_timeout` 5 min; measured 144 s archive age (U4) |
+| RTO (restore from the object store until the new cluster is healthy) | <= 20 min, measured under 1 min | `RESTORE_TIMEOUT_SECONDS` (1200) in `tests/34` | measured 41–51 s over 4 runs at 8–30 MB per database (U3); grows with data size and WAL since the last base backup |
 | Detection and cut-over | not included | — | the drill restores into a new cluster; repointing clients is manual and unmeasured |
 
 A production profile needs, at least: `instances: 3` with synchronous replication for failover (RTO in seconds, T5); a backup
@@ -177,7 +180,7 @@ target outside the primary's failure domain (D4, U5); backups for `manager-db` (
 | Test | Acceptance signal |
 |---|---|
 | Backup freshness probe (read-only) | exits non-zero when `lastSuccessfulBackup` is empty or older than the chosen RPO |
-| Restore drill `tests/34-postgres-restore-verify.sh` (lab, **implemented 2026-12-01**) | recover into a scratch namespace from the object store; every source table present in every database, shop rows present, recovery-point lag and restore time within the 4.2a baseline |
+| Restore drill `tests/34-postgres-restore-verify.sh` (lab, **implemented 2026-12-01**) | opt-in `RESTORE_DRILL=1`; recover into a scratch namespace from the object store; checks as in U3a; recovery point and restore time within the 4.2a baseline. Needs a worker node (not on single-node Colima) |
 | PostgreSQL failover (HA profile) | delete the primary pod; a replica is promoted; measured outage recorded as RTO evidence |
 | Kafka broker loss (HA profile) | stop one broker; produce and consume with `acks=all` still succeed |
 | Flink JobManager loss (HA profile) | job resumes from the last checkpoint without resubmission |
@@ -208,8 +211,9 @@ Drills run on a rehearsal cluster only; none was run here.
 | T1 | Diagnose and fix the hanging CNPG backups and failing WAL archiving. Diagnosis order (read-only first): (1) does bucket `beluga-postgres-backups` exist and which S3 identity may create it; (2) is the `postgres-backup-s3-credential` Secret present and does its key pair match the `postgres-backup-service` identity (check presence and key names only, never read values); (3) network path: the `AccessDenied` reply shows the endpoint is reachable and answering, so this is unlikely the cause (the `database` namespace has no NetworkPolicy; `storage` has `default-deny-all`, `allow-cluster-dns` and `seaweedfs-data-plane-restrict`, effect not verified); (4) SeaweedFS S3 endpoint health and its identity configuration; (5) why a base backup hangs instead of failing | a `completed` Backup, `ContinuousArchiving=True` and a set `firstRecoverabilityPoint` — **met as of 2026-12-01 (U1)**; the October cause was not re-investigated |
 | T2 | Read-only backup-freshness check in `scripts/ops/` | fails in the current state (L4) |
 | T3 | Migrate from in-tree `barmanObjectStore`/`retentionPolicy`, deprecated since 1.26 [S1], to the Barman Cloud Plugin (or record an owner decision to stay), and update `check-postgres-backup-config.py` | the static check and a restore drill pass with the new mechanism |
-| T4 | Restore drill script (scratch namespace) — **done 2026-12-01** (`tests/34`, D-DR-1) | 3 of 3 live runs passed (U3) |
+| T4 | Restore drill script (scratch namespace) — **done 2026-12-01** (`tests/34`, D-DR-1) | 4 of 4 live runs passed (U3) |
 | T8 | Backups for `platform-system/manager-db` (U6) | a completed Backup and the drill pointed at it |
+| T9 | Read-only S3 identity for the restore drill (U8) | the drill restores with it; a write attempt is denied |
 | T5 | HA values layer for CNPG and Kafka (RF 3, min ISR 2, anti-affinity) | `helm template` renders; failover/broker-loss drills pass |
 | T6 | Flink HA and checkpoint directory | JobManager deletion keeps the jobs |
 | T7 | DR runbook and secrets decision (D5) | clean-cluster rebuild evidence |
