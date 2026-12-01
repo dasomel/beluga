@@ -38,9 +38,11 @@ log_info "Initializing Kubernetes node (${NODE_NAME}, Role: ${ROLE}, IP: ${NODE_
 # INSTALL_K3S_VERSION alone, the installer would check the binary only against the checksum file of
 # the same release it downloads, so a replaced release would still pass. Fail-closed: an architecture
 # other than amd64/arm64, a lock miss, a download failure or a hash mismatch stops before anything is
-# installed. Upgrade: bump the tag in K3S_VERSION and in the three literal URLs below, together with
-# their lock entries (scripts/ci/check-upstream-artifacts.py checks that every pinned k3s URL, the
-# VERSIONS.md rows and K3S_VERSION name the same release).
+# installed. Upgrade, all in one change: the tag in K3S_VERSION and in the three literal URLs below,
+# their three entries in configs/upstream-artifacts.sha256, the Kakao egress probe URL in
+# csp/kakao-cloud/scripts/kakao-up.sh, and the VERSIONS.md rows "Kubernetes" (vX.Y.Z (k3s <tag>)),
+# "k3s installer script" and "k3s binary". scripts/ci/check-upstream-artifacts.py fails if any of these
+# disagree with the lock.
 K3S_VERSION="v1.36.6+k3s1"
 case "$(uname -m)" in
   x86_64 | amd64) K3S_BINARY_URL="https://github.com/k3s-io/k3s/releases/download/v1.36.6+k3s1/k3s" ;;
@@ -62,6 +64,16 @@ fi
 sudo install -m 0755 "${K3S_BINARY}" /usr/local/bin/k3s
 
 K3S_EXEC_FLAGS="--flannel-backend=none --disable-network-policy --disable=traefik --disable=servicelb --disable-kube-proxy --egress-selector-mode=cluster --node-ip=${NODE_IP}"
+
+# D-NODE-RES-1: reserve kubelet memory and restore a memory eviction threshold before k3s starts,
+# so allocatable excludes k3s itself and the kubelet evicts before the kernel OOM-kills system pods.
+# SCRIPT_DIR was overwritten by env.sh (it points at scripts/common), so use BELUGA_ROOT.
+# Sizing follows the node's own memory; configs/cluster.env may override it (exported here).
+RESERVE_ROLE="worker"
+[[ "${ROLE}" == "master" ]] && RESERVE_ROLE="master"
+export K3S_MASTER_KUBE_RESERVED_MEMORY K3S_MASTER_SYSTEM_RESERVED_MEMORY \
+  K3S_WORKER_KUBE_RESERVED_MEMORY K3S_WORKER_SYSTEM_RESERVED_MEMORY K3S_EVICTION_MEMORY_AVAILABLE
+bash "${BELUGA_ROOT}/scripts/cluster/k3s-kubelet-reserve.sh" "${RESERVE_ROLE}"
 
 if [[ "${ROLE}" == "master" ]]; then
   log_info "Installing K3s Control Plane on master..."

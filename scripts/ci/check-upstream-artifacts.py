@@ -7,17 +7,18 @@
 3) fetch_verified URL과 k3s 설치 스크립트·k3s 바이너리·Helm tarball URL이 모두 잠금 파일에 존재(D-UPS-6/7)
 4) Dockerfile: RUN의 각 명령 조각마다 Python 패키지 설치는 --require-hashes, 원격 실행/다운로드 금지,
    ADD URL은 --checksum=sha256 필수(D-UPS-4/5)
-5) k3s는 잠금 파일로 검증한 바이너리로만 설치: 채널 설치(INSTALL_K3S_CHANNEL)와 INSTALL_K3S_SKIP_DOWNLOAD=true
-   없는 설치 스크립트 실행을 거부하며 예외는 없다(D-UPS-7, D16 대체)
-6) VERSIONS.md의 Helm CLI·k3s 설치 스크립트·k3s 바이너리 행이 잠금 파일의 버전과, 02-k8s-init.sh의
-   K3S_VERSION이 그 k3s 릴리스와 일치(D-UPS-6/7)
+5) k3s는 잠금 파일로 검증한 바이너리로만 설치: 채널 설치(INSTALL_K3S_CHANNEL, `export` 형태 포함)와 같은 줄에
+   INSTALL_K3S_SKIP_DOWNLOAD=true|binary가 없는 설치 스크립트 실행(sh/bash/env/sudo/절대 경로/직접 실행,
+   INSTALL_K3S_* 변수 없이 K3S_URL·K3S_TOKEN만 준 실행 포함)을 거부하며 예외는 없다(D-UPS-7, D16 대체)
+6) VERSIONS.md의 Helm CLI·k3s 설치 스크립트·k3s 바이너리 행이 잠금 파일의 버전과, Kubernetes 행이
+   `vX.Y.Z (k3s <태그>)`로, 02-k8s-init.sh의 K3S_VERSION이 그 k3s 릴리스와 일치(D-UPS-6/7)
 7) scripts/common/verified-fetch.sh의 fail-closed 동작을 file:// URL로 실측(음성 fixture)
 
 D1/D-UPS-5: 남은 검증 공백은 EXCEPTIONS에 (규칙 id, 경로, 줄 조각)과 owner·reason·issue로만 허용하며,
 예외를 받는 규칙은 EXCEPTABLE뿐이다(현재 없음: D-UPS-7로 마지막 예외인 k3s 채널이 사라졌다). 다른 규칙에
 대한 예외, 빈 필드, 더 이상 어떤
 줄과도 맞지 않는(stale) 예외는 실패한다. 이 게이트는 줄 단위 휴리스틱이다: 변수에 담긴 URL로 셸을 실행하는
-경우(예: `bash "$INSTALLER"`)나 Python urllib 같은 언어 내부 다운로드는 잡지 못한다.
+경우(예: `bash "$INSTALLER"`, k3s 설치 스크립트 변수 K3S_INSTALLER는 예외적으로 잡는다)나 Python urllib 같은 언어 내부 다운로드는 잡지 못한다.
 """
 import re
 import subprocess
@@ -40,6 +41,7 @@ ENV = rf"(?:{BINPATH}env\b(?:\s+-\S+)*\s+)?"
 # Remote URL that is not loopback (localhost/127.x/[::1] only when followed by a port, path or the end).
 REMOTE_URL = r"https?://(?!(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?=[:/\s\"']|$))"
 REDIRECT = r"\s1?>{1,2}\s*(?!/dev/null\b|&)\S"
+K3S_SKIP = r"\bINSTALL_K3S_SKIP_DOWNLOAD=[\"']?(?:true|binary)[\"']?(?=\s|;|$)"
 # D-UPS-5: every rule has an id. Only rules in EXCEPTABLE accept an exception, so a documented
 # exception for one rule can never satisfy another. D-UPS-7 removed the last exception (the k3s
 # channel); the mechanism stays for a future, reviewed gap.
@@ -69,12 +71,21 @@ RULES = {
                    r"|--output-document(?:=|\s+)(?:-|/dev/null)\b))"),
         re.compile(rf"\b{DL}\b(?=[^\n]*{REMOTE_URL})[^\n]*\|\s*{SUDO}{BINPATH}(?:tar|unzip|gunzip|bunzip2|xz|zcat|install|tee|dd|cpio)\b"),
     ],
-    # D-UPS-7: the k3s binary must be the lock-verified one. A channel install, or any installer run
-    # without INSTALL_K3S_SKIP_DOWNLOAD=true (the installer would download and self-check the binary),
-    # is rejected; there is no exception.
+    # D-UPS-7: the k3s binary must be the lock-verified one. A channel install, or any run of the
+    # installer without INSTALL_K3S_SKIP_DOWNLOAD=true|binary on the same line (otherwise the installer
+    # downloads and self-checks the binary), is rejected; there is no exception. "binary" is accepted
+    # because the pinned v1.36.6+k3s1 install.sh skips the binary download for it
+    # (can_skip_download_binary). An installer run is: any shell (sh/bash/..., also via sudo, env or
+    # an absolute path) given the installer file (K3S_INSTALLER or a k3s install script path), the
+    # installer file executed directly, or any shell script run on a line that names an INSTALL_K3S_*
+    # variable (assignment or `export NAME`).
     "k3s-binary": [
-        re.compile(r"\bINSTALL_K3S_CHANNEL="),
-        re.compile(r"^(?!.*\bINSTALL_K3S_SKIP_DOWNLOAD=[\"']?true\b)(?=.*\bINSTALL_K3S_\w+=).*\bsh\s+\S"),
+        re.compile(r"\bINSTALL_K3S_CHANNEL\b"),
+        re.compile(rf"^(?!.*{K3S_SKIP})(?=.*(?:^|[\s;&|(/]){SHELL}\s+(?:-\w+\s+)*[\"']?[^\s\"';]*"
+                   r"(?:K3S_INSTALLER|k3s[^\s\"';]*install|install[^\s\"';]*k3s))"),
+        re.compile(rf"^(?!.*{K3S_SKIP})(?:.*[;&|]\s*)?(?:\w+=\S*\s+)*{SUDO}(?:env\s+(?:\w+=\S*\s+)*)?"
+                   r"[\"']?\$\{?K3S_INSTALLER\b"),
+        re.compile(rf"^(?!.*{K3S_SKIP})(?=.*\bINSTALL_K3S_\w+\b)(?=.*(?:^|[\s;&|(/]){SHELL}\s+\S)"),
     ],
 }
 EXCEPTABLE: set[str] = set()
@@ -250,6 +261,20 @@ def check_k3s_version(lock: dict[str, str], init_text: str) -> list[str]:
     return []
 
 
+def check_kubernetes_row(lock: dict[str, str], versions_text: str) -> list[str]:
+    """VERSIONS.md's Kubernetes row must read `vX.Y.Z (k3s <tag>)` for the one k3s release the lock pins,
+    so a k3s bump cannot leave the Kubernetes version stale (#528 review)."""
+    tags = {m.group(1) for url in lock for m in [VERSION_ROWS["k3s binary"].fullmatch(url)] if m}
+    row = next((line for line in versions_text.splitlines() if line.startswith("| Kubernetes |")), None)
+    if row is None:
+        return ["VERSIONS.md: missing row 'Kubernetes'"]
+    declared = row.split("|")[2].strip()
+    expected = {f"{tag.split('+')[0]} (k3s {tag})" for tag in tags}
+    if len(expected) != 1 or declared not in expected:
+        return [f"VERSIONS.md: 'Kubernetes' is '{declared}' but the lock pins k3s {sorted(tags)}"]
+    return []
+
+
 SHELL_ROOTS = ("scripts", "csp")
 SKIP_PARTS = {"terraform", ".terraform", "node_modules", ".git", ".claude"}
 # Fixture text only; assembled so check-dependency-integrity.py does not read it as a real install line.
@@ -272,6 +297,7 @@ def scan_repo(lock: dict[str, str]) -> list[str]:
     errors += check_exceptions(EXCEPTIONS, used)
     errors += check_version_rows(lock, VERSIONS.read_text(encoding="utf-8"))
     errors += check_k3s_version(lock, K3S_INIT.read_text(encoding="utf-8"))
+    errors += check_kubernetes_row(lock, VERSIONS.read_text(encoding="utf-8"))
     return errors
 
 
@@ -375,6 +401,17 @@ def self_test() -> None:
         "k3s by version (installer downloads the binary)": 'INSTALL_K3S_VERSION="v1.0.0+k3s1" sh "${K3S_INSTALLER}"\n',
         "k3s installer without SKIP_DOWNLOAD": 'K3S_URL="https://m:6443" INSTALL_K3S_EXEC="--x" sh "${I}"\n',
         "k3s SKIP_DOWNLOAD=false": 'INSTALL_K3S_SKIP_DOWNLOAD=false INSTALL_K3S_EXEC="--x" sh "${I}"\n',
+        # #528 review: installer runs without any INSTALL_K3S_* assignment, other shells, export forms.
+        "k3s agent join without SKIP_DOWNLOAD": 'K3S_URL="https://m:6443" K3S_TOKEN="${T}" sh "${K3S_INSTALLER}"\n',
+        "bare k3s installer run": 'sh "${K3S_INSTALLER}"\n',
+        "k3s installer via bash": 'INSTALL_K3S_EXEC=x bash "${I}"\n',
+        "exported channel": 'export INSTALL_K3S_CHANNEL; sh "${K3S_INSTALLER}"\n',
+        "exported exec then a shell": "export INSTALL_K3S_EXEC; sh /tmp/i.sh\n",
+        "k3s installer via sudo env": 'sudo -E env K3S_URL=x /bin/sh "${K3S_INSTALLER}"\n',
+        "k3s installer by path": "bash /tmp/k3s-install.sh server\n",
+        "k3s installer executed directly": 'chmod +x "${K3S_INSTALLER}" && K3S_TOKEN=t "${K3S_INSTALLER}"\n',
+        "k3s SKIP_DOWNLOAD=selinux": 'INSTALL_K3S_SKIP_DOWNLOAD=selinux sh "${K3S_INSTALLER}"\n',
+        "k3s SKIP_DOWNLOAD=trueish": 'INSTALL_K3S_SKIP_DOWNLOAD=true1 sh "${K3S_INSTALLER}"\n',
         "unpinned k3s binary URL": "fetch_verified https://github.com/k3s-io/k3s/releases/download/v9/k3s /tmp/k\n",
         "curl piped to /bin/bash": "curl -sfL https://example.com/i.sh | /bin/bash\n",
         "curl piped to /usr/bin/env bash": "curl -sfL https://example.com/i.sh | /usr/bin/env bash\n",
@@ -415,6 +452,12 @@ def self_test() -> None:
         '  aarch64) K3S_BINARY_URL="https://github.com/k3s-io/k3s/releases/download/v1.0.0+k3s1/k3s-arm64" ;;\n',
         '  INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_VERSION="${K3S_VERSION}" K3S_NODE_NAME="${N}" '
         'INSTALL_K3S_EXEC="${F}" sh "${K3S_INSTALLER}"\n',
+        'INSTALL_K3S_SKIP_DOWNLOAD=binary K3S_URL="https://m:6443" K3S_TOKEN="${T}" sh "${K3S_INSTALLER}"\n',
+        'INSTALL_K3S_SKIP_DOWNLOAD="true" sh "${K3S_INSTALLER}"\n',
+        'K3S_INSTALLER="$(mktemp)"\n',
+        "trap 'rm -f \"${K3S_INSTALLER}\" \"${K3S_BINARY}\"' EXIT\n",
+        'rm -f "${K3S_INSTALLER}"\n',
+        'K3S_TOKEN="$(sudo cat /var/lib/rancher/k3s/server/node-token)"\n',
     )
     for ok in positives:
         if scan_script("scripts/x.sh", ok, lock):
@@ -455,6 +498,14 @@ def self_test() -> None:
     if not check_version_rows({**vlock, "https://github.com/k3s-io/k3s/releases/download/v1.0.1+k3s1/k3s": "0" * 64},
                               versions):
         raise AssertionError("self-test: k3s binaries pinned at two releases accepted")
+    k8s_row = "| Kubernetes | v1.0.0 (k3s v1.0.0+k3s1) | - | Apache-2.0 | x |\n"
+    if check_kubernetes_row(vlock, k8s_row):
+        raise AssertionError("self-test: matching Kubernetes row rejected")
+    for stale in ("v1.0.0 (k3s v0.9.0+k3s1)", "v0.9.0 (k3s v1.0.0+k3s1)", "1.0"):
+        if not check_kubernetes_row(vlock, k8s_row.replace("v1.0.0 (k3s v1.0.0+k3s1)", stale)):
+            raise AssertionError(f"self-test: stale Kubernetes row accepted: {stale}")
+    if not check_kubernetes_row(vlock, ""):
+        raise AssertionError("self-test: missing Kubernetes row accepted")
     if check_k3s_version(vlock, 'K3S_VERSION="v1.0.0+k3s1"\n'):
         raise AssertionError("self-test: matching K3S_VERSION rejected")
     if not check_k3s_version(vlock, 'K3S_VERSION="v1.0.1+k3s1"\n'):

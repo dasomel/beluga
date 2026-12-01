@@ -85,9 +85,9 @@ commit, environment, exit code and individual skips as release evidence.
 - `tests/30` needs `MANAGER_LAKEKEEPER_LIVE=1` after reader deployment.
 - `tests/34` (PostgreSQL restore drill) skips unless `RESTORE_DRILL=1`, and cannot run on a
   single-node cluster: the restore target must avoid the control-plane node. Leave it unset here.
-- **Set `debezium.avoidControlPlane: false` (and `openmetadata.avoidControlPlane: false` if
-  OpenMetadata is enabled) in the `beluga-data` Application values on this lab.** Both default to
-  `true` (D-CDC-NODE-1, D-GOV-NODE-1) so multi-node clusters keep these JVMs off the control-plane
+- **Set `debezium.avoidControlPlane: false`, `flink.avoidControlPlane: false` (D-FLINK-NODE-1) (and `openmetadata.avoidControlPlane: false` if
+  OpenMetadata is enabled) in the `beluga-data` Application values on this lab.** All default to
+  `true` (D-CDC-NODE-1, D-FLINK-NODE-1, D-GOV-NODE-1) so multi-node clusters keep these JVMs off the control-plane
   node; the only node here is the control plane, so with the defaults Debezium Connect stays
   Pending and CDC stops. A long stop invalidates `beluga_shop_slot` at
   `max_slot_wal_keep_size` (1GB): the slot is lost (`wal_status=lost`), the change events in
