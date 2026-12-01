@@ -125,7 +125,8 @@ probe.write_text(prefix.replace('SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}"
                                f'BELUGA_ROOT="{tmp}"').replace('source "${SCRIPT_DIR}/../common/verified-fetch.sh"',
                                f'source "{root}/scripts/common/verified-fetch.sh"').replace('source "${SCRIPT_DIR}/../common/wait.sh"',
                                f'source "{root}/scripts/common/wait.sh"').replace('source "${SCRIPT_DIR}/../common/limitrange.sh"',
-                               f'source "{root}/scripts/common/limitrange.sh"') +
+                               f'source "{root}/scripts/common/limitrange.sh"').replace('source "${SCRIPT_DIR}/../common/barman-cloud-plugin.sh"',
+                               f'source "{root}/scripts/common/barman-cloud-plugin.sh"') +
                  '\nprintf "ROOT=%s\\n" "$APP_OF_APPS"\nprintf "VALUES=%s\\n" "${DATA_PROFILE_VALUES[*]}"\n' +
                  render.replace('\"${BELUGA_ROOT}/gitops/charts/beluga-data\"', f'\"{root}/gitops/charts/beluga-data\"').replace('\"${BELUGA_ROOT}/gitops/values/sso.yaml\"', f'\"{root}/gitops/values/sso.yaml\"').replace('\"${BELUGA_ROOT}/gitops/values/profile-full.yaml\"', f'\"{root}/gitops/values/profile-full.yaml\"').replace('\"${BELUGA_ROOT}/gitops/values/shop-generator-lab.yaml\"', f'\"{root}/gitops/values/shop-generator-lab.yaml\"') + ' > "$PROFILE_RENDER_OUT"\n')
 (tmp / 'configs').mkdir()

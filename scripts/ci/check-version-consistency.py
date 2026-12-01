@@ -19,6 +19,9 @@ BOOTSTRAP_PINS = {
     "Strimzi Kafka Operator": ("quay.io/strimzi/operator", re.compile(r"releases/download/(?P<version>[0-9][A-Za-z0-9.+_-]*)/strimzi-cluster-operator-")),
     "CNPG PostgreSQL": ("ghcr.io/cloudnative-pg/cloudnative-pg", re.compile(r"releases/cnpg-(?P<version>[0-9][A-Za-z0-9.+_-]*)\.yaml")),
     "Flink K8s Operator": ("apache/flink-kubernetes-operator", re.compile(r"flink-kubernetes-operator-(?P<version>[0-9][A-Za-z0-9.+_-]*)/")),
+    # D-BCP-1: installed by the bootstrap through scripts/common/barman-cloud-plugin.sh (concatenated below).
+    "CNPG Barman Cloud Plugin": ("ghcr.io/cloudnative-pg/plugin-barman-cloud",
+                                 re.compile(r'BARMAN_CLOUD_PLUGIN_VERSION="(?P<version>v[0-9][A-Za-z0-9.+_-]*)"')),
 }
 
 
@@ -126,11 +129,14 @@ def self_test() -> None:
         "strimzi/operator": ("1.2", "Strimzi Kafka Operator"),
         "cnpg/operator": ("1.3", "CNPG PostgreSQL"),
         "flink/operator": ("1.4", "Flink K8s Operator"),
+        "barman/plugin": ("v0.5", "CNPG Barman Cloud Plugin"),
     }
     pins = ("releases/download/1.2/strimzi-cluster-operator- "
             "releases/cnpg-1.3.yaml "
-            "flink-kubernetes-operator-1.4/")
-    for text, should_fail in ((pins, False), (pins.replace("1.2", "9.9"), True), ("no version here", True)):
+            "flink-kubernetes-operator-1.4/ "
+            'BARMAN_CLOUD_PLUGIN_VERSION="v0.5"')
+    for text, should_fail in ((pins, False), (pins.replace("1.2", "9.9"), True), ("no version here", True),
+                              (pins.replace('"v0.5"', '"v0.6"'), True)):
         try:
             check_bootstrap_pins(pin_expected, text, "")
             failed = False
@@ -170,7 +176,8 @@ def main() -> int:
     expected = parse_versions_text(VERSIONS_MD.read_text(encoding="utf-8"))
     try:
         bootstrap_verified = check_bootstrap_pins(expected,
-                             (REPO_ROOT / "scripts/gitops/01-argocd-bootstrap.sh").read_text(encoding="utf-8"),
+                             (REPO_ROOT / "scripts/gitops/01-argocd-bootstrap.sh").read_text(encoding="utf-8")
+                             + "\n" + (REPO_ROOT / "scripts/common/barman-cloud-plugin.sh").read_text(encoding="utf-8"),
                              (REPO_ROOT / "scripts/common/env.sh").read_text(encoding="utf-8"))
     except ValueError as error:
         print(f"FAIL: {error}", file=sys.stderr)

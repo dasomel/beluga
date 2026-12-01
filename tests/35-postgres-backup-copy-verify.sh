@@ -5,9 +5,13 @@
 #    seaweedfs-backup-sync) are ready.
 # 2. The copy runs on a different node than the primary SeaweedFS and every postgres-main pod, and
 #    not on the control-plane node: otherwise it is not a second failure domain.
-# 3. Every object in the backup bucket that is older than COPY_LAG_MAX_SECONDS on the primary exists
-#    on the copy with the same size (and the same MD5 where the filer records one).
-# 4. The largest file of the oldest base backup has identical content on both sides (streamed MD5).
+# 3. Every object in each followed bucket (seaweedfs.backupCopy.path and extraPaths, D-BCP-4) that is
+#    older than COPY_LAG_MAX_SECONDS on the primary exists on the copy with the same size (and the
+#    same MD5 where the filer records one).
+# 4. Per bucket and per backed-up server (postgres-main, manager-db), the largest file of the oldest
+#    base backup has identical content on both sides (streamed MD5).
+# The main path must hold backups; an extra path that has none yet on the primary (manager-db before
+# its first backup) is reported and skipped, not failed.
 #
 # Restorability: the copy is a byte-identical replica of the bucket that tests/34 restores from.
 # A restore straight from the copy is not exercised here (see docs/ha-dr-objectives.md, D-DR-2).
@@ -28,10 +32,16 @@ export KUBECONFIG="${CHECK_DIR}/kubeconfig"
 NS=storage
 VALUES="${SCRIPT_DIR}/../gitops/charts/beluga-data/values.yaml"
 BUCKET_PATH="$(awk '/^  backupCopy:/{f=1;next} f&&/^    path:/{print $2;exit}' "${VALUES}")"
+# extraPaths: the "      - /buckets/..." items under "    extraPaths:" inside backupCopy.
+# (a read loop, not mapfile: macOS ships bash 3.2)
+EXTRA_PATHS=()
+while IFS= read -r p; do
+  [[ -n "${p}" ]] && EXTRA_PATHS+=("${p}")
+done < <(awk '/^  backupCopy:/{f=1;next} f&&/^  [^ ]/{exit} f&&/^    extraPaths:/{e=1;next} e&&/^      - /{print $2;next} e&&/^    [^ -]/{e=0}' "${VALUES}")
 FILER_PORT="$(awk '/^seaweedfs:/{f=1;next} f&&/^  filerPort:/{print $2;exit}' "${VALUES}")"
 LAG_MAX="${COPY_LAG_MAX_SECONDS:-300}"
 
-log_info "[TEST 35] Off-node PostgreSQL backup copy (D-DR-2): ${BUCKET_PATH}"
+log_info "[TEST 35] Off-node PostgreSQL backup copy (D-DR-2, D-BCP-4): ${BUCKET_PATH} ${EXTRA_PATHS[*]+${EXTRA_PATHS[*]}}"
 
 if ! kubectl -n "${NS}" get statefulset seaweedfs-backup-copy >/dev/null 2>&1; then
   log_warn "SKIP [TEST 35]: StatefulSet ${NS}/seaweedfs-backup-copy not found (seaweedfs.backupCopy.enabled=false?)"
@@ -61,15 +71,20 @@ if kubectl get node "${COPY_NODE}" -o jsonpath='{.metadata.labels}' | grep -q 'n
 fi
 log_success "Copy on ${COPY_NODE}; primary SeaweedFS on ${PRIMARY_NODE}; postgres-main on ${PG_NODES//$'\n'/ }."
 
-log_info "3. Comparing the bucket on both filers (objects older than ${LAG_MAX}s must match)..."
-python3 - "${NS}" "${BUCKET_PATH}" "${FILER_PORT}" "${LAG_MAX}" <<'PY'
+log_info "3. Comparing each followed bucket on both filers (objects older than ${LAG_MAX}s must match)..."
+for entry in "${BUCKET_PATH}:1" ${EXTRA_PATHS[@]+"${EXTRA_PATHS[@]/%/:0}"}; do
+  bucket_path="${entry%:*}"
+  required="${entry##*:}"
+  log_info "   ${bucket_path}"
+  rc=0
+python3 - "${NS}" "${bucket_path}" "${FILER_PORT}" "${LAG_MAX}" "${required}" <<'PY' || rc=$?
 import json
 import subprocess
 import sys
 from datetime import datetime, timezone
 from urllib.parse import quote
 
-ns, root, port, lag_max = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+ns, root, port, lag_max, required = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5] == "1"
 DIR_BIT = 1 << 31
 
 
@@ -77,7 +92,13 @@ def fetch(host, path):
     """GET a filer URL from inside the follower pod (the only pod allowed to reach both filers)."""
     cmd = ["kubectl", "-n", ns, "exec", "deploy/seaweedfs-backup-sync", "-c", "filer-sync", "--",
            "wget", "-qO-", "--header=Accept: application/json", f"http://{host}:{port}{path}"]
-    return subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=60).stdout
+    out = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    if out.returncode != 0:
+        # The bucket directory itself does not exist (yet) on that filer: wget reports 404.
+        if "404" in out.stderr and path.startswith(quote(root) + "/?"):
+            return '{"Entries": []}'
+        raise subprocess.CalledProcessError(out.returncode, cmd, out.stdout, out.stderr)
+    return out.stdout
 
 
 def walk(host):
@@ -123,33 +144,55 @@ for label, items in (("missing on the copy", missing), ("different on the copy",
     for p in items[:10]:
         print(f"{label}: {p}")
 if not settled:
-    print("no settled object on the primary: nothing to compare")
-    sys.exit(1)
+    print(f"no settled object on the primary under {root}: nothing to compare")
+    sys.exit(1 if required else 3)
 if missing or differ:
     sys.exit(1)
 PY
-log_success "Every settled object on the primary is on the copy with the same size."
+  case "${rc}" in
+    0) log_success "Every settled object under ${bucket_path} on the primary is on the copy with the same size." ;;
+    3) log_warn "No settled object under ${bucket_path} on the primary yet (no backup taken); skipped." ;;
+    *) exit 1 ;;
+  esac
+done
 
-log_info "4. Streaming the oldest base backup's largest file from both filers and comparing MD5..."
-OBJ="$(kubectl -n "${NS}" exec deploy/seaweedfs-backup-sync -c filer-sync -- sh -c \
-  "wget -qO- --header='Accept: application/json' 'http://seaweedfs-backup-copy:${FILER_PORT}${BUCKET_PATH}/postgres-main/base/?limit=1000'" \
-  | python3 -c 'import json,sys; e=[x["FullPath"] for x in json.load(sys.stdin).get("Entries") or []]; print(sorted(e)[0] if e else "")')"
-if [[ -z "${OBJ}" ]]; then
-  log_error "No base backup directory on the copy."
-  exit 1
-fi
-FILE="$(kubectl -n "${NS}" exec deploy/seaweedfs-backup-sync -c filer-sync -- sh -c \
-  "wget -qO- --header='Accept: application/json' 'http://seaweedfs-backup-copy:${FILER_PORT}${OBJ}/?limit=1000'" \
-  | python3 -c 'import json,sys; e=[x for x in json.load(sys.stdin).get("Entries") or [] if not x["Mode"] & (1<<31)]; print(max(e, key=lambda x: x["FileSize"])["FullPath"] if e else "")')"
-if [[ -z "${FILE}" ]]; then
-  log_error "No file in ${OBJ} on the copy."
-  exit 1
-fi
-SUM_A="$(kubectl -n "${NS}" exec deploy/seaweedfs-backup-sync -c filer-sync -- sh -c "wget -qO- 'http://seaweedfs-admin:${FILER_PORT}${FILE}' | md5sum" | cut -d' ' -f1)"
-SUM_B="$(kubectl -n "${NS}" exec deploy/seaweedfs-backup-sync -c filer-sync -- sh -c "wget -qO- 'http://seaweedfs-backup-copy:${FILER_PORT}${FILE}' | md5sum" | cut -d' ' -f1)"
-if [[ -z "${SUM_A}" || "${SUM_A}" != "${SUM_B}" ]]; then
-  log_error "Content differs for ${FILE}: primary ${SUM_A:-none}, copy ${SUM_B:-none}."
-  exit 1
-fi
-log_success "Oldest base backup's largest file ${FILE} has identical content on both (md5 ${SUM_A})."
+log_info "4. Streaming each server's oldest base backup's largest file from both filers and comparing MD5..."
+compare_base_backups() {
+  local bucket_path="$1" required="$2" servers server obj file sum_a sum_b checked=0
+  servers="$(kubectl -n "${NS}" exec deploy/seaweedfs-backup-sync -c filer-sync -- sh -c \
+    "wget -qO- --header='Accept: application/json' 'http://seaweedfs-backup-copy:${FILER_PORT}${bucket_path}/?limit=1000'" 2>/dev/null \
+    | python3 -c 'import json,sys; d=sys.stdin.read().strip(); [print(x["FullPath"]) for x in (json.loads(d) if d else {}).get("Entries") or [] if x["Mode"] & (1<<31)]' || true)"
+  for server in ${servers}; do
+    obj="$(kubectl -n "${NS}" exec deploy/seaweedfs-backup-sync -c filer-sync -- sh -c \
+      "wget -qO- --header='Accept: application/json' 'http://seaweedfs-backup-copy:${FILER_PORT}${server}/base/?limit=1000'" 2>/dev/null \
+      | python3 -c 'import json,sys; d=sys.stdin.read().strip(); e=[x["FullPath"] for x in (json.loads(d) if d else {}).get("Entries") or []]; print(sorted(e)[0] if e else "")' || true)"
+    [[ -n "${obj}" ]] || continue
+    file="$(kubectl -n "${NS}" exec deploy/seaweedfs-backup-sync -c filer-sync -- sh -c \
+      "wget -qO- --header='Accept: application/json' 'http://seaweedfs-backup-copy:${FILER_PORT}${obj}/?limit=1000'" \
+      | python3 -c 'import json,sys; e=[x for x in json.load(sys.stdin).get("Entries") or [] if not x["Mode"] & (1<<31)]; print(max(e, key=lambda x: x["FileSize"])["FullPath"] if e else "")')"
+    if [[ -z "${file}" ]]; then
+      log_error "No file in ${obj} on the copy."
+      return 1
+    fi
+    sum_a="$(kubectl -n "${NS}" exec deploy/seaweedfs-backup-sync -c filer-sync -- sh -c "wget -qO- 'http://seaweedfs-admin:${FILER_PORT}${file}' | md5sum" | cut -d' ' -f1)"
+    sum_b="$(kubectl -n "${NS}" exec deploy/seaweedfs-backup-sync -c filer-sync -- sh -c "wget -qO- 'http://seaweedfs-backup-copy:${FILER_PORT}${file}' | md5sum" | cut -d' ' -f1)"
+    if [[ -z "${sum_a}" || "${sum_a}" != "${sum_b}" ]]; then
+      log_error "Content differs for ${file}: primary ${sum_a:-none}, copy ${sum_b:-none}."
+      return 1
+    fi
+    log_success "Oldest base backup's largest file ${file} has identical content on both (md5 ${sum_a})."
+    checked=$((checked + 1))
+  done
+  if [[ "${checked}" -eq 0 ]]; then
+    if [[ "${required}" == "1" ]]; then
+      log_error "No base backup directory under ${bucket_path} on the copy."
+      return 1
+    fi
+    log_warn "No base backup under ${bucket_path} on the copy yet; skipped."
+  fi
+}
+compare_base_backups "${BUCKET_PATH}" 1
+for bucket_path in ${EXTRA_PATHS[@]+"${EXTRA_PATHS[@]}"}; do
+  compare_base_backups "${bucket_path}" 0
+done
 log_success "[TEST 35] Off-node backup copy verified."

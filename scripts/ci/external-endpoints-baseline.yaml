@@ -24,7 +24,7 @@ endpoints:
   reason: "k3s installer script at the v1.36.6+k3s1 tag via fetch_verified (SHA-256 pinned, D-UPS-3); it runs with INSTALL_K3S_SKIP_DOWNLOAD=true and downloads nothing itself (D-UPS-7)"
 - host: github.com
   phase: host-install
-  reason: "k3s v1.36.6+k3s1 release binary (k3s or k3s-arm64) via fetch_verified (SHA-256 pinned in configs/upstream-artifacts.sha256, D-UPS-7); GitHub redirects the download to its release-asset host over HTTPS"
+  reason: "k3s v1.36.6+k3s1 release binary (k3s or k3s-arm64) via fetch_verified (SHA-256 pinned in configs/upstream-artifacts.sha256, D-UPS-7); GitHub redirects the download to its release-asset host over HTTPS; also the CNPG Barman Cloud Plugin v0.16.0 release manifest via fetch_verified in scripts/common/barman-cloud-plugin.sh, sourced by the deploy bootstrap and install-barman-cloud-plugin.sh (SHA-256 pinned, D-BCP-1)"
 - host: downloads.apache.org
   phase: deploy-bootstrap
   reason: "Helm repo for the Flink Kubernetes Operator chart (helm repo add, pinned --version)"

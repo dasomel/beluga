@@ -1,4 +1,6 @@
 # 이슈 #5: CNPG 백업 버킷(beluga-postgres-backups) 멱등 프로비저닝 훅.
+# D-BCP-2 (#5): 같은 훅이 manager-db 백업 버킷(beluga-manager-db-backups)도 만든다(provisioner는
+# 두 버킷 각각에만 Admin). 버킷마다 독립 판정하고 하나라도 실패하면 Job이 실패한다.
 # 라이브 실측(2026-10-07): 버킷을 만드는 곳이 저장소 어디에도 없어 barman-cloud-check-wal-archive가
 # CreateBucket을 시도 -> AccessDenied(backup identity는 의도적으로 Admin 없음) ->
 # ContinuousArchiving=False(클러스터 생성 2026-10-04부터), 예약 Backup 실패.
@@ -70,7 +72,6 @@ spec:
           args:
             - |
               set -eu
-              BUCKET="beluga-postgres-backups"
               S3_URL="http://seaweedfs-s3.storage.svc.cluster.local:{{ .Values.seaweedfs.s3Port }}"
               TMPDIR_L="$(mktemp -d)"
               trap 'rm -rf "${TMPDIR_L}"' EXIT
@@ -83,16 +84,18 @@ spec:
               # 그 외(403 권한, 5xx)는 실패 -> OnFailure 재시도 / 훅 실패로 드러낸다. 000(미도달)만 대기 재시도.
               # 403은 SeaweedFS 파드 교체 중 옛 파드(옛 identities)가 응답하는 경합일 수 있어 최대 12회(~1분)만
               # 재시도하고, 이후에도 403이면 진짜 권한 오류로 실패시킨다.
+              create_bucket() {
+              BUCKET="$1"
               FORBIDDEN=0
               for attempt in $(seq 1 60); do
                 CODE=$(curl -s -o "${TMPDIR_L}/body" -w '%{http_code}' -X PUT "${S3_URL}/${BUCKET}" \
                   --netrc-file "${TMPDIR_L}/s3.netrc" --aws-sigv4 "aws:amz:us-east-1:s3" || true)
                 echo "PUT /${BUCKET} -> HTTP ${CODE} (attempt ${attempt})"
                 case "${CODE}" in
-                  200) echo "Bucket ${BUCKET} created."; exit 0 ;;
+                  200) echo "Bucket ${BUCKET} created."; return 0 ;;
                   409)
                     if grep -Eq 'BucketAlready(Owned|Exists)' "${TMPDIR_L}/body"; then
-                      echo "Bucket ${BUCKET} already exists. Nothing to do."; exit 0
+                      echo "Bucket ${BUCKET} already exists. Nothing to do."; return 0
                     fi
                     cat "${TMPDIR_L}/body" >&2; exit 1 ;;
                   403)
@@ -107,6 +110,10 @@ spec:
               done
               echo "SeaweedFS S3 not reachable after 60 attempts" >&2
               exit 1
+              }
+              for b in beluga-postgres-backups beluga-manager-db-backups; do
+                create_bucket "${b}"
+              done
           resources:
             requests:
               ephemeral-storage: 16Mi

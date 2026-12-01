@@ -14,6 +14,12 @@
 # 삭제 포함)다 — "생성만 가능"이 아니다. 즉 이 identity는 백업/WAL 객체를 읽고 지울 수 있다.
 # 그래도 수용하는 이유: 자격 증명이 장기 소비자 없이 storage ns의 전용 Secret으로만 투영되고,
 # 단명 훅 Job만 읽는다. 다른 버킷(beluga-lake)에는 권한이 없다.
+# D-BCP-2 (#5): manager-db(감사 DB) 백업은 별도 버킷 beluga-manager-db-backups와 별도 identity
+# manager-db-backup-service(그 버킷에만 Read/Write/List/Tagging)를 쓴다 — postgres-main 백업
+# 자격 증명이 감사 DB 백업을, 그 반대도 읽거나 지울 수 없다. SeaweedFS 4.41의 canDo는 접두사
+# 와일드카드로 객체 경로를 좁힐 수 있지만 버킷 레벨 요청(빈 키, 예: ListObjects/HeadBucket)은
+# 접두사 규칙과 일치하지 않아 같은 버킷 안 접두사 분리는 barman이 깨진다 -> 버킷 분리.
+# provisioner는 두 백업 버킷 각각에 Admin만 갖는다(beluga-lake 권한 없음 유지).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -46,7 +52,12 @@ data:
         {
           "name": "postgres-backup-provisioner",
           "credentials": [{"accessKey": "__POSTGRES_BACKUP_ADMIN_ACCESS_KEY__", "secretKey": "__POSTGRES_BACKUP_ADMIN_SECRET_KEY__"}],
-          "actions": ["Admin:beluga-postgres-backups"]
+          "actions": ["Admin:beluga-postgres-backups", "Admin:beluga-manager-db-backups"]
+        },
+        {
+          "name": "manager-db-backup-service",
+          "credentials": [{"accessKey": "__MANAGER_DB_BACKUP_ACCESS_KEY__", "secretKey": "__MANAGER_DB_BACKUP_SECRET_KEY__"}],
+          "actions": ["Read:beluga-manager-db-backups", "Write:beluga-manager-db-backups", "List:beluga-manager-db-backups", "Tagging:beluga-manager-db-backups"]
         }
       ]
     }
@@ -107,6 +118,8 @@ spec:
                 -e "s|__POSTGRES_BACKUP_SECRET_KEY__|${POSTGRES_BACKUP_S3_SECRET_KEY}|g" \
                 -e "s|__POSTGRES_BACKUP_ADMIN_ACCESS_KEY__|${POSTGRES_BACKUP_ADMIN_S3_ACCESS_KEY}|g" \
                 -e "s|__POSTGRES_BACKUP_ADMIN_SECRET_KEY__|${POSTGRES_BACKUP_ADMIN_S3_SECRET_KEY}|g" \
+                -e "s|__MANAGER_DB_BACKUP_ACCESS_KEY__|${MANAGER_DB_BACKUP_S3_ACCESS_KEY}|g" \
+                -e "s|__MANAGER_DB_BACKUP_SECRET_KEY__|${MANAGER_DB_BACKUP_S3_SECRET_KEY}|g" \
                 /identities-template/identities.json > /identities/identities.json
           env:
             - name: TRINO_S3_ACCESS_KEY
@@ -159,6 +172,16 @@ spec:
                 secretKeyRef:
                   name: seaweedfs-s3-credentials
                   key: postgres-backup-admin-secret-key
+            - name: MANAGER_DB_BACKUP_S3_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: seaweedfs-s3-credentials
+                  key: manager-db-backup-access-key
+            - name: MANAGER_DB_BACKUP_S3_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: seaweedfs-s3-credentials
+                  key: manager-db-backup-secret-key
           volumeMounts:
             - name: identities-template
               mountPath: /identities-template
@@ -361,6 +384,18 @@ spec:
           port: {{ .Values.seaweedfs.s3Port }}
         - protocol: TCP
           port: {{ .Values.seaweedfs.filerPort }}
+    # D-BCP-2 (#5): manager-db instance pods (Barman Cloud Plugin sidecar) reach S3 only — not the
+    # unauthenticated filer port. Their identity can touch only beluga-manager-db-backups.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: manager-db
+      ports:
+        - protocol: TCP
+          port: {{ .Values.seaweedfs.s3Port }}
 {{- if .Values.cnpg.restoreDrill.enabled }}
 ---
 # D-DR-1 (#5): the PostgreSQL restore drill (tests/34-postgres-restore-verify.sh) recovers a

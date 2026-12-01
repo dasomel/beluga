@@ -3,6 +3,18 @@
 {{- if not (regexMatch "^/buckets/[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$" $path) }}
 {{- fail "seaweedfs.backupCopy.path must be a single bucket path /buckets/<bucket> without a trailing slash" }}
 {{- end }}
+{{- $extraPaths := .Values.seaweedfs.backupCopy.extraPaths | default list }}
+{{- range $extraPaths }}
+{{- if not (regexMatch "^/buckets/[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$" .) }}
+{{- fail "seaweedfs.backupCopy.extraPaths entries must be single bucket paths /buckets/<bucket> without a trailing slash" }}
+{{- end }}
+{{- if eq . $path }}
+{{- fail "seaweedfs.backupCopy.extraPaths must not repeat seaweedfs.backupCopy.path" }}
+{{- end }}
+{{- end }}
+{{- if ne (len $extraPaths) (len (uniq $extraPaths)) }}
+{{- fail "seaweedfs.backupCopy.extraPaths must not contain duplicates" }}
+{{- end }}
 {{- $filer := .Values.seaweedfs.filerPort }}
 {{- $filerGrpc := add 10000 .Values.seaweedfs.filerPort }}
 # D-DR-2 (#5 D4): off-node copy of the PostgreSQL backups.
@@ -136,6 +148,10 @@ spec:
 ---
 # The follower. One replica, never two at once (maxSurge 0): two followers would both write B.
 # Its checkpoint lives in filer B, so a restart resumes where it stopped.
+# D-BCP-4: one filer.sync container per followed bucket path (container filer-sync = path, then
+# filer-sync-<bucket> per extraPaths entry). filer.sync 4.41 takes a single -a.path/-b.path, and keys
+# its checkpoint by path (sync.<path>), so the containers do not share state; same pod, same
+# NetworkPolicies, and maxSurge 0 still guarantees one writer per path.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -170,8 +186,10 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-        - name: filer-sync
-          image: {{ .Values.seaweedfs.image }}
+{{- range $i, $p := prepend $extraPaths $path }}
+{{- $name := ternary "filer-sync" (printf "filer-sync-%s" (trimPrefix "/buckets/" $p)) (eq $i 0) }}
+        - name: {{ $name }}
+          image: {{ $.Values.seaweedfs.image }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -186,8 +204,8 @@ spec:
             - "-a=seaweedfs-admin:{{ $filer }}"
             - "-b=seaweedfs-backup-copy:{{ $filer }}"
             - "-isActivePassive"
-            - "-a.path={{ $path }}"
-            - "-b.path={{ $path }}"
+            - "-a.path={{ $p }}"
+            - "-b.path={{ $p }}"
             - "-a.filerProxy"
             - "-b.filerProxy"
           volumeMounts:
@@ -202,6 +220,7 @@ spec:
               ephemeral-storage: 128Mi
               memory: "256Mi"
               cpu: "250m"
+{{- end }}
       volumes:
         - name: tmp
           emptyDir:

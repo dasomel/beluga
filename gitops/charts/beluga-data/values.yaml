@@ -38,7 +38,13 @@ seaweedfs:
     enabled: true
     # filer.sync가 따라가는 경로 하나(이 아래만 복사). primary의 백업 버킷과 같아야 한다.
     path: /buckets/beluga-postgres-backups
+    # D-BCP-4 (#5): further bucket paths followed the same way, one filer.sync container each in the same
+    # follower pod (4.41 filer.sync takes one -a.path/-b.path per process; checkpoints are keyed by path,
+    # so the followers are independent). manager-db backups (Barman Cloud Plugin, D-BCP-2).
+    extraPaths:
+      - /buckets/beluga-manager-db-backups
     # 복사본 weed 서버의 볼륨 슬롯(백업 컬렉션 하나 + 필러 기본 컬렉션; 1024MB 볼륨).
+    # D-BCP-4: manager-db 백업 컬렉션이 하나 더 생긴다(volumeGrowthCopy1=1이라 처음 1개, 1Gi 감사 DB 30일 보존은 1–2개 예상, 미측정).
     volumeMax: 16
 
 cnpg:
