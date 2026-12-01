@@ -121,6 +121,18 @@ spec:
               value: "postgresql://beluga_admin:$(PGPASSWORD)@postgres-main-rw.database.svc.cluster.local:5432/lakekeeper"
             - name: LAKEKEEPER__PG_DATABASE_URL_WRITE
               value: "postgresql://beluga_admin:$(PGPASSWORD)@postgres-main-rw.database.svc.cluster.local:5432/lakekeeper"
+            # D-PGMEM-2: load_tables()는 스냅숏 수에 비례해 백엔드당 수백 MB까지 쓰므로(D-PGMEM-1, 02-cnpg.yaml)
+            # 동시에 정점에 오를 수 있는 연결 수를 기본 10+5에서 4+2로 묶고, 연결을 30분마다 교체해 백엔드에 남는
+            # 상태(캐시·힙)를 주기적으로 비운다. 2026-12-01 실측 동시 active는 최대 2. 변수명·기본값은 v0.13.1
+            # docs/docs/configuration.md, crates/lakekeeper-storage-postgres/src/config.rs에서 확인.
+            # 비용: 부하 폭주 시 연결 대기(PG_ACQUIRE_TIMEOUT 기본 5초) 후 5xx 가능. 탈출구: 값 상향 + 메모리 예산 재산정
+            # (tests/test_postgres_memory_budget.py).
+            - name: LAKEKEEPER__PG_READ_POOL_CONNECTIONS
+              value: {{ .Values.lakekeeper.pgPool.read | quote }}
+            - name: LAKEKEEPER__PG_WRITE_POOL_CONNECTIONS
+              value: {{ .Values.lakekeeper.pgPool.write | quote }}
+            - name: LAKEKEEPER__PG_CONNECTION_MAX_LIFETIME
+              value: {{ .Values.lakekeeper.pgPool.maxLifetimeSeconds | quote }}
             # BASE_URI는 config 응답의 overrides.uri로 클라이언트에 전파됨 — 외부 도메인이면
             # 클러스터 내부 클라이언트(Trino/Flink)가 APISIX로 우회하게 됨 (404 실측). 내부 URI 고정
             - name: LAKEKEEPER__BASE_URI
