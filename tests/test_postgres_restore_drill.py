@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""D-DR-1 (#5): static checks for the PostgreSQL restore drill (tests/34-postgres-restore-verify.sh).
+
+1. The chart renders exactly one additive SeaweedFS ingress allowance for the drill: S3 port only,
+   from the drill namespace and cluster label taken from `cnpg.restoreDrill`, and nothing when
+   `cnpg.restoreDrill.enabled=false`.
+2. The drill's names are not the production ones, and the script reads them from the chart values.
+3. The script is safe by construction: it refuses an existing namespace, guards node memory, keeps
+   the restore target off the control-plane node, never declares a `backup` section, and always
+   cleans up through an EXIT trap.
+"""
+import os
+import re
+import subprocess
+import unittest
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+CHART = ROOT / "gitops/charts/beluga-data"
+SCRIPT = (ROOT / "tests/34-postgres-restore-verify.sh").read_text(encoding="utf-8")
+
+
+def render(*args):
+    out = subprocess.check_output(["helm", "template", "beluga-data", str(CHART), *args], text=True,
+                                  env={**os.environ, "KUBECONFIG": os.devnull})
+    return [d for d in yaml.safe_load_all(out) if d]
+
+
+def drill_policies(docs):
+    return [d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "seaweedfs-restore-drill-ingress"]
+
+
+class RestoreDrillTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        values = yaml.safe_load((CHART / "values.yaml").read_text(encoding="utf-8"))
+        cls.drill = values["cnpg"]["restoreDrill"]
+        cls.docs = render()
+
+    def test_names_are_not_production(self):
+        self.assertIs(self.drill["enabled"], True)
+        self.assertNotEqual(self.drill["namespace"], "database")
+        self.assertNotEqual(self.drill["clusterName"], "postgres-main")
+
+    def test_ingress_allowance_is_narrow(self):
+        (policy,) = drill_policies(self.docs)
+        self.assertEqual(policy["metadata"]["namespace"], "storage")
+        self.assertEqual(policy["spec"]["podSelector"], {"matchLabels": {"app": "seaweedfs"}})
+        self.assertEqual(policy["spec"]["policyTypes"], ["Ingress"])
+        (rule,) = policy["spec"]["ingress"]
+        self.assertEqual(rule["from"], [{
+            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": self.drill["namespace"]}},
+            "podSelector": {"matchLabels": {"cnpg.io/cluster": self.drill["clusterName"]}},
+        }])
+        self.assertEqual(rule["ports"], [{"protocol": "TCP", "port": 8333}])
+
+    def test_disabling_removes_the_allowance(self):
+        self.assertEqual(drill_policies(render("--set", "cnpg.restoreDrill.enabled=false")), [])
+
+    def test_script_reads_names_from_values_and_refuses_production(self):
+        self.assertIn("restoreDrill:", SCRIPT)
+        self.assertIn("/^    namespace:/", SCRIPT)
+        self.assertIn("/^    clusterName:/", SCRIPT)
+        self.assertIn('"${DRILL_NS}" == "${SOURCE_NS}" || "${DRILL}" == "${SOURCE}"', SCRIPT)
+        self.assertIn('get namespace "${DRILL_NS}"', SCRIPT)
+        # The drill never names postgres-main as anything but the read-only source.
+        for line in SCRIPT.splitlines():
+            if "postgres-main" in line:
+                self.assertRegex(line, r"^SOURCE=postgres-main$|^#")
+
+    def test_script_safety_guards(self):
+        self.assertIn("trap cleanup EXIT", SCRIPT)
+        self.assertIn('delete namespace "${DRILL_NS}"', SCRIPT)
+        self.assertIn("MAX_NODE_MEM_PERCENT", SCRIPT)
+        self.assertIn('"node-role.kubernetes.io/control-plane", "operator": "DoesNotExist"', SCRIPT)
+        self.assertIn('"bootstrap": {"recovery": {"source": "origin"}}', SCRIPT)
+        self.assertNotRegex(SCRIPT, re.compile(r'"backup"\s*:'))
+
+
+if __name__ == "__main__":
+    unittest.main()
