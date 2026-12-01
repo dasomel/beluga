@@ -80,8 +80,8 @@ replication factor is at or below `min.insync.replicas`.
 - **The old `tests/02` passed during the stall** because it checked the task state only. It now
   also requires the connector state RUNNING, a resolvable worker id, the replication slot active and
   the CDC end offsets advancing while the shop generator writes.
-- **The worker id read `null:-1`.** The Debezium image takes its REST host from `ip addr`, and under
-  Cilium that line is `altname cilium_cni:eth0`, so the worker advertised an invalid URL. REST
+- **The worker id read `null:-1`.** The Debezium image takes its REST host from the second line after
+  the BROADCAST line in `ip addr`, and under Cilium that line is `altname cilium_cni:eth0`, so the worker advertised an invalid URL. REST
   calls that the herder forwards to the group leader use that URL. Whether it caused the stall is
   not established: with one worker the assignment itself does not depend on it. It is fixed anyway
   (D-CDC-ADV-1: the pod IP is advertised).
@@ -90,13 +90,40 @@ replication factor is at or below `min.insync.replicas`.
   grace, then 10 checks 60 s apart). A connector that is not registered yet, or is PAUSED or
   STOPPED, counts as healthy. A task stuck while the connector reports RUNNING is not detected by
   the probe; `tests/02` (offsets advancing) and `tests/29` catch it.
+- **The manual recovery itself caused a System OOM.** The replacement Connect pod (about 05:50Z)
+  was scheduled on `master-1`, the control-plane node (5.25Gi, about 75% used at rest). The
+  default scheduler favours it because its memory *requests* ratio is the lowest (42%) although
+  its actual use is the highest. 49 SystemOOM events followed (05:50:26Z–05:51:33Z); MetalLB
+  (speaker, frr-k8s), Alertmanager, the clickstream generator and Connect itself (5 times) were
+  OOMKilled. The cluster recovered by itself. The deletion skipped the node-memory pre-check that
+  the #516 runbook requires. Fixes: D-CDC-NODE-1 keeps Connect off the control-plane node
+  (required node affinity, `debezium.avoidControlPlane: true`), and D-CDC-RECREATE-1 replaces the
+  single Connect worker without overlap (`maxSurge: 0`, `maxUnavailable: 1`), so two workers never run
+  side by side.
+- **Escape hatch from a probe restart cycle:** if a task keeps failing for a reason a restart
+  cannot fix (for example a broken source), pause or stop the connector:
+  `curl -X PUT localhost:8083/connectors/shop-cdc/pause` (or `/stop`) inside the Connect pod.
+  A PAUSED or STOPPED connector counts as healthy, so the probe stops restarting Connect.
+  `/resume` undoes it once the cause is fixed.
 
 **For the next steps:** every broker roll can stall Connect this way, and moving Debezium to the
 TLS listener (step 2) also restarts Connect itself. After each step, run `tests/02` and `tests/29`
-rather than trusting the task state. If CDC is stalled and the probe has not acted yet, delete
-the Debezium pod: `kubectl -n streaming delete pod -l app=debezium-connect`. The connector resumes
-from its committed offsets, and the PostgreSQL slot keeps the WAL in between (bounded by
+rather than trusting the task state. If CDC is stalled and the probe has not acted yet, first check
+where a new Connect pod can land and that node's memory: confirm the Deployment carries the
+control-plane anti-affinity (`kubectl -n streaming get deploy debezium-connect -o
+jsonpath='{.spec.template.spec.affinity}'`) and run `kubectl top nodes`; a worker needs room
+for the 2Gi limit. Only then delete the Debezium pod:
+`kubectl -n streaming delete pod -l app=debezium-connect`. The connector resumes from its
+committed offsets, and the PostgreSQL slot keeps the WAL in between (bounded by
 `max_slot_wal_keep_size`).
+
+Still on the control-plane node `master-1` (listed, not changed here): the Kafka broker
+`beluga-kafka-mixed-1`, pinned there by its local-path PersistentVolume, and the Strimzi cluster
+operator. Moving the broker means moving its data and is a separate decision.
+
+Single-node clusters: with `debezium.avoidControlPlane: true` (the default) Connect stays Pending
+when the only node is the control plane, as on the Colima lab, and CDC stops. Such a cluster
+must set `debezium.avoidControlPlane: false`.
 
 ## Verifying after sync
 

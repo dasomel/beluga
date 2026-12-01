@@ -68,14 +68,44 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(run_probe(status("RUNNING", "FAILED"), spaced=True), 1)
 
 
+def render(*args):
+    out = subprocess.check_output(["helm", "template", "beluga-data", str(CHART), *args], text=True,
+                                  env={**os.environ, "KUBECONFIG": os.devnull})
+    return [d for d in yaml.safe_load_all(out) if d]
+
+
+def connect(docs):
+    (deploy,) = [d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "debezium-connect"]
+    return deploy
+
+
+AVOID_CONTROL_PLANE = {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [
+    {"matchExpressions": [{"key": "node-role.kubernetes.io/control-plane", "operator": "DoesNotExist"}]}]}}}
+
+
 class ChartTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        out = subprocess.check_output(["helm", "template", "beluga-data", str(CHART)], text=True,
-                                      env={**os.environ, "KUBECONFIG": os.devnull})
-        docs = [d for d in yaml.safe_load_all(out) if d]
-        (cls.deploy,) = [d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "debezium-connect"]
+        docs = render()
+        cls.deploy = connect(docs)
         (cls.probe_cm,) = [d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "debezium-connect-probe"]
+
+    def test_stays_off_the_control_plane_by_default(self):
+        """D-CDC-NODE-1: required (not preferred) anti-affinity on the control-plane role label."""
+        self.assertEqual(self.deploy["spec"]["template"]["spec"]["affinity"], AVOID_CONTROL_PLANE)
+
+    def test_single_node_opt_out_removes_only_the_affinity(self):
+        off = connect(render("--set", "debezium.avoidControlPlane=false"))
+        self.assertNotIn("affinity", off["spec"]["template"]["spec"])
+        on_spec = dict(self.deploy["spec"]["template"]["spec"])
+        on_spec.pop("affinity")
+        self.assertEqual(off["spec"]["template"]["spec"], on_spec)
+
+    def test_single_worker_is_replaced_not_overlapped(self):
+        """D-CDC-RECREATE-1: no second Connect worker contends for the replication slot."""
+        self.assertEqual(self.deploy["spec"]["strategy"],
+                         {"type": "RollingUpdate", "rollingUpdate": {"maxSurge": 0, "maxUnavailable": 1}})
+        self.assertEqual(self.deploy["spec"]["replicas"], 1)
 
     def test_advertises_the_pod_ip(self):
         env = {e["name"]: e for e in self.deploy["spec"]["template"]["spec"]["containers"][0]["env"]}

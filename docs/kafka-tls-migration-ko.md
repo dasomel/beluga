@@ -73,20 +73,43 @@ Kubernetes를 읽는다. `tests/02-ingest-cdc.sh`는 브로커 안에서 `localh
 - **예전 `tests/02`는 멈춘 동안에도 통과했다.** 태스크 상태만 봤기 때문이다. 이제 커넥터 상태
   RUNNING, 해석 가능한 worker id, 활성 복제 슬롯, shop 생성기가 쓰는 동안 CDC 끝 오프셋 증가도
   요구한다.
-- **worker id가 `null:-1`이었다.** Debezium 이미지는 `ip addr`에서 REST 호스트를 고르는데, Cilium
-  환경에서는 그 줄이 `altname cilium_cni:eth0`이라 잘못된 URL을 광고했다. herder가 그룹 리더로
+- **worker id가 `null:-1`이었다.** Debezium 이미지는 `ip addr`에서 BROADCAST 줄 다음 두 번째 줄을 REST
+  호스트로 고르는데, Cilium 환경에서는 그 줄이 `altname cilium_cni:eth0`이라 잘못된 URL을 광고했다. herder가 그룹 리더로
   넘기는 REST 호출이 이 URL을 쓴다. 이것이 멈춤의 원인이었는지는 확인하지 못했다. worker가 하나면
   할당 자체는 이 URL에 의존하지 않는다. 그래도 고쳤다(D-CDC-ADV-1: 파드 IP를 광고한다).
 - **자가 회복(D-CDC-LIVE-1):** liveness probe가 `shop-cdc`가 UNASSIGNED나 FAILED이거나 REST API에
   닿지 않는 상태가 약 10분(기동 유예 3분 뒤 60초 간격 10회) 이어지면 Connect를 재시작한다. 아직
   등록되지 않은 커넥터, PAUSED·STOPPED 커넥터는 정상으로 본다. 커넥터가 RUNNING인데 태스크만 멈춘
   경우는 probe가 잡지 못하며, `tests/02`(오프셋 증가)와 `tests/29`가 잡는다.
+- **수동 회복이 System OOM을 일으켰다.** 대체 Connect 파드(약 05:50Z)가 컨트롤 플레인 노드
+  `master-1`(5.25Gi, 평소 약 75% 사용)에 잡혔다. 기본 스케줄러는 메모리 *요청* 비율이 가장 낮은
+  (42%) 이 노드를 고르는데, 실제 사용률은 가장 높다. 이어서 SystemOOM 49건(05:50:26Z–05:51:33Z)이
+  났고 MetalLB(speaker, frr-k8s), Alertmanager, 클릭스트림 생성기, Connect 자신(5회)이 OOMKilled됐다.
+  클러스터는 스스로 회복했다. 삭제 전에 #516 런북이 요구하는 노드 메모리 사전 확인을 하지 않았다.
+  조치: D-CDC-NODE-1은 Connect를 컨트롤 플레인 노드에서 뗀다(required node affinity,
+  `debezium.avoidControlPlane: true`). D-CDC-RECREATE-1은 단일 Connect worker를 겹치지 않게
+  교체해(`maxSurge: 0`, `maxUnavailable: 1`) 두 worker가 나란히 돌지 않게 한다.
+- **probe 재시작 반복에서 빠져나오는 방법:** 재시작으로 고칠 수 없는 이유(예: 원천 장애)로 태스크가
+  계속 실패하면 커넥터를 멈춘다. Connect 파드 안에서
+  `curl -X PUT localhost:8083/connectors/shop-cdc/pause`(또는 `/stop`). PAUSED·STOPPED 커넥터는
+  정상으로 보므로 probe가 재시작을 멈춘다. 원인을 고친 뒤 `/resume`으로 되돌린다.
 
 **다음 단계를 위해:** 브로커가 순차 재시작할 때마다 Connect가 이렇게 멈출 수 있고, Debezium을 TLS
 리스너로 옮기는 2단계는 Connect 자체도 재시작한다. 단계마다 태스크 상태를 믿지 말고 `tests/02`와
-`tests/29`를 돌린다. CDC가 멈췄는데 probe가 아직 동작하지 않았다면 Debezium 파드를 지운다:
-`kubectl -n streaming delete pod -l app=debezium-connect`. 커넥터는 커밋된 오프셋에서 이어 가고,
-그 사이 PostgreSQL 슬롯이 WAL을 보존한다(`max_slot_wal_keep_size` 한도).
+`tests/29`를 돌린다. CDC가 멈췄는데 probe가 아직 동작하지 않았다면, 먼저 새 Connect 파드가 갈 수
+있는 노드와 그 노드의 메모리를 확인한다. Deployment에 컨트롤 플레인 회피 affinity가 있는지
+(`kubectl -n streaming get deploy debezium-connect -o jsonpath='{.spec.template.spec.affinity}'`)
+보고 `kubectl top nodes`를 돌린다. 2Gi limit을 받을 여유가 있는 워커가 있어야 한다. 그다음에만
+Debezium 파드를 지운다: `kubectl -n streaming delete pod -l app=debezium-connect`. 커넥터는 커밋된
+오프셋에서 이어 가고, 그 사이 PostgreSQL 슬롯이 WAL을 보존한다(`max_slot_wal_keep_size` 한도).
+
+아직 컨트롤 플레인 노드 `master-1`에 있는 것(목록만, 여기서 바꾸지 않음): local-path
+PersistentVolume으로 그 노드에 고정된 Kafka 브로커 `beluga-kafka-mixed-1`과 Strimzi 클러스터
+오퍼레이터. 브로커를 옮기려면 데이터를 옮겨야 하므로 별도 결정이다.
+
+단일 노드 클러스터: `debezium.avoidControlPlane: true`(기본값)이면 유일한 노드가 컨트롤 플레인인
+경우(Colima 랩처럼) Connect가 Pending으로 남고 CDC가 멈춘다. 그런 클러스터는
+`debezium.avoidControlPlane: false`로 둔다.
 
 ## 동기화 뒤 확인
 

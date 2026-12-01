@@ -35,13 +35,17 @@ fi
 # the replication slot went inactive and the CDC topics stopped growing. The old check looked at the
 # task state only and passed. Steps 3, 5 and 6 each fail on one of those signals.
 log_info "3. Checking shop-cdc connector and task state (Connect REST 실조회)..."
-STATUS_JSON=$(kubectl -n streaming exec deploy/debezium-connect -- \
-  curl -sf --max-time 10 http://localhost:8083/connectors/shop-cdc/status 2>/dev/null || true)
-if [[ -z "${STATUS_JSON}" ]]; then
-  log_error "shop-cdc status unavailable from the Connect REST API."
-  exit 1
-fi
-STATUS_PROBLEMS=$(printf '%s' "${STATUS_JSON}" | python3 -c '
+# A rebalance (for example right after a broker or Connect restart) briefly reports UNASSIGNED;
+# retry for up to CDC_STATUS_WAIT_SECONDS before calling it a stall.
+STATUS_WAIT="${CDC_STATUS_WAIT_SECONDS:-90}"
+STATUS_DEADLINE=$((SECONDS + STATUS_WAIT))
+while :; do
+  STATUS_JSON=$(kubectl -n streaming exec deploy/debezium-connect -- \
+    curl -sf --max-time 10 http://localhost:8083/connectors/shop-cdc/status 2>/dev/null || true)
+  if [[ -z "${STATUS_JSON}" ]]; then
+    STATUS_PROBLEMS="status unavailable from the Connect REST API"
+  else
+    STATUS_PROBLEMS=$(printf '%s' "${STATUS_JSON}" | python3 -c '
 import json, sys
 s = json.load(sys.stdin)
 problems = []
@@ -60,9 +64,14 @@ for w in [connector.get("worker_id")] + [t.get("worker_id") for t in tasks]:
         break
 print("; ".join(problems))
 ' 2>&1 || echo "status JSON could not be parsed")
-log_info "shop-cdc status: ${STATUS_JSON}"
+  fi
+  [[ -z "${STATUS_PROBLEMS}" || ${SECONDS} -ge ${STATUS_DEADLINE} ]] && break
+  log_info "shop-cdc not healthy yet (${STATUS_PROBLEMS}); retrying..."
+  sleep 10
+done
+log_info "shop-cdc status: ${STATUS_JSON:-<none>}"
 if [[ -n "${STATUS_PROBLEMS}" ]]; then
-  log_error "shop-cdc is not healthy: ${STATUS_PROBLEMS}"
+  log_error "shop-cdc is not healthy after ${STATUS_WAIT}s: ${STATUS_PROBLEMS}"
   exit 1
 fi
 
