@@ -32,15 +32,34 @@
   **남은 예외:** k3s 바이너리는 여전히 승인된 채널 `INSTALL_K3S_CHANNEL=v1.36`(D16)으로 결정된다. 설치
   스크립트가 그 릴리스의 `sha256sum-<arch>.txt`와 대조하지만, 이 값은 바이너리와 같은 릴리스에서 오며 이
   저장소에 기록된 값이 아니다. k3s 정확한 버전 고정은 소유자의 버전 결정이다.
-- **D-UPS-4, CI 게이트 (`scripts/ci/check-upstream-artifacts.py`, 이미 `make validate`에 포함):**
-  - `scripts/**/*.sh`에 더해 `csp/**/*.sh`도 검사한다. `curl | sh`와 `kubectl -f URL` 외에
-    `fetch_verified`를 거치지 않고 파일로 내려받는 `curl`/`wget`도 거부한다(출력이 `/dev/null`인 연결
-    확인은 허용).
-  - 모든 `Dockerfile*`에서 `--require-hashes` 없는 `pip install`과 `curl | sh`를 거부한다.
-  - 문서화된 예외가 아닌 채널 기반 k3s 설치를 거부한다.
-  - 예외는 owner·reason·issue를 갖고, 필드가 비었거나 더 이상 맞는 줄이 없는(stale) 예외는 게이트를
-    실패시킨다.
-  각 규칙에 음성 fixture가 있고, 헬퍼의 기존 fixture가 해시 불일치·잠금 누락·형식 오류·다운로드 실패를 다룬다.
+- **D-UPS-4/5/6, CI 게이트 (`scripts/ci/check-upstream-artifacts.py`, 이미 `make validate`에 포함):**
+  - `scripts/**/*.sh`와 `csp/**/*.sh`를 검사한다(Terraform 디렉터리는 저장소 상대 경로로 제외). 백슬래시
+    이어쓰기를 합친 논리 줄 단위다.
+  - 규칙 `remote-exec`: `curl`/`wget`을 (필터·`sudo`·`env`·`VAR=값`을 거쳐) 셸이나 표준입력을 읽는
+    `python`/`perl`/`ruby`/`node`로 파이프, `<(curl ...)`, `sh -c`·`eval`·`source` 아래의 `$(curl ...)`,
+    `kubectl ... -f URL`·`-f=URL`·`--filename URL`·`--filename=URL`.
+  - 규칙 `file-download`: 파일로 쓰는 `curl`(`-o`, 붙여 쓴 `-o/경로`, `-O`, `--remote-name`, `--output`,
+    `>`/`>>`), 파일을 저장하는 `wget`, 압축 해제 도구(`tar`, `unzip`, `tee` 등)로의 파이프. 출력이
+    `/dev/null`인 연결 확인과 루프백 테스트 트래픽은 허용한다. 같은 명령에서 쓰는 모든 파일을
+    `sha256sum -c`로 리터럴 해시와 대조하는 다운로드도 허용한다(Flink 이미지 패턴). `fetch_verified`
+    구현 파일만 이 규칙에서 빠진다.
+  - `Dockerfile*`: `RUN`의 각 `&&`/`;`/`|` 조각에서 Python 패키지 설치는 `--require-hashes`가 있어야
+    하고(주석은 인정하지 않음), `RUN`은 위 두 규칙에 걸리면 안 되며, URL에서의 `ADD`는
+    `--checksum=sha256:<64 hex>`가 필요하다.
+  - 규칙 `k3s-channel`: 채널 기반 k3s 설치는 문서화된 예외가 필요하다.
+  - 예외는 (규칙 id, 저장소 상대 파일, 줄 조각)으로 지정하고 owner·reason·issue를 가지며, `EXCEPTABLE`
+    규칙(현재 `k3s-channel`뿐)에만 허용된다. 따라서 예외가 `curl -sfL https://get.k3s.io | ... sh -`를
+    다시 들여보낼 수 없고, 자가 테스트가 바로 그 되돌림을 검사한다. 필드 누락, 다른 규칙에 대한 예외,
+    stale 예외는 게이트를 실패시킨다.
+  - D-UPS-6: k3s 설치 스크립트와 Helm tarball URL은 Kakao 이그레스 확인을 포함해 어디에 나오든 잠금
+    파일에 고정돼 있어야 하고, `VERSIONS.md`의 `Helm CLI (bootstrap)`·`k3s installer script` 행은 잠금
+    파일의 버전(각 하나)과 같아야 한다.
+  각 규칙과 위의 우회 형태마다 음성 fixture가 있고, 헬퍼의 기존 fixture가 해시 불일치·잠금 누락·형식
+  오류·다운로드 실패를 다룬다. 자가 테스트는 Debian bookworm과 Ubuntu 24.04의 `mawk`에서 모두 통과한다.
+- **이 게이트는 줄 단위 휴리스틱이다.** 알려진 한계: 변수에 담은 URL을 실행하거나 저장하는 경우
+  (`curl "$URL" -o f`, `bash "$INSTALLER"`), 다른 언어 안의 다운로드(Python `urllib`/`requests`, Node
+  `fetch`), 실행 중 조립되는 명령, `scripts/`·`csp/`·`Dockerfile*` 밖의 파일(차트 템플릿, 워크플로,
+  Makefile)은 잡지 못한다. 이런 경우는 리뷰가 통제 수단이다.
 - **46행:** `demo/clickstream-gen/requirements.txt`에 `kafka-python-ng` 2.2.2의 PyPI 해시 두 개를 넣고
   Dockerfile이 `--require-hashes`로 설치한다(2026-12-01 이미지 빌드 확인).
 - **D-UPS-1, 헬퍼 이식성:** `verified-fetch.sh`가 잠금 줄을 `{64}` 반복으로 검사했는데, 구버전 `mawk`

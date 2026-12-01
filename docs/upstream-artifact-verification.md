@@ -38,15 +38,38 @@ This section supersedes the rows and statements below where they disagree; secti
   resolved by the approved channel `INSTALL_K3S_CHANNEL=v1.36` (D16); the installer checks it against
   that release's `sha256sum-<arch>.txt`, which comes from the same release as the binary, not from this
   repository. Pinning an exact k3s version is a version decision for the owner.
-- **D-UPS-4, CI gate (`scripts/ci/check-upstream-artifacts.py`, already in `make validate`):**
-  - scans `scripts/**/*.sh` and now `csp/**/*.sh`; besides `curl | sh` and `kubectl -f URL` it rejects
-    `curl`/`wget` downloads to a file that bypass `fetch_verified` (output to `/dev/null` is a
-    connectivity probe and allowed);
-  - rejects `pip install` without `--require-hashes` and `curl | sh` in every `Dockerfile*`;
-  - rejects a k3s install by channel unless it is a documented exception;
-  - exceptions carry owner, reason and issue; a missing field or a stale exception fails the gate.
-  Negative fixtures cover each rule; the helper's existing fixtures cover hash mismatch, lock miss,
-  malformed lock and download failure.
+- **D-UPS-4/5/6, CI gate (`scripts/ci/check-upstream-artifacts.py`, already in `make validate`):**
+  - scans `scripts/**/*.sh` and `csp/**/*.sh` (Terraform directories excluded by repo-relative path)
+    as logical lines, with backslash continuations joined;
+  - rule `remote-exec`: `curl`/`wget` piped (through any filters, `sudo`, `env`, `VAR=value`) into a
+    shell or into `python`/`perl`/`ruby`/`node` reading stdin; `<(curl ...)`; `$(curl ...)` under
+    `sh -c`, `eval` or `source`; `kubectl ... -f URL`, `-f=URL`, `--filename URL`, `--filename=URL`;
+  - rule `file-download`: `curl` writing to a file (`-o`, attached `-o/path`, `-O`, `--remote-name`,
+    `--output`, `>`/`>>`), `wget` saving a file, either piped into an unpacker (`tar`, `unzip`, `tee`,
+    ...). Output to `/dev/null` (connectivity probe) and loopback test traffic are allowed. A download
+    is also allowed when every file it writes is checked against a literal hash in the same command
+    with `sha256sum -c` (the Flink image pattern). `fetch_verified` itself is the one implementation
+    file exempt from this rule;
+  - `Dockerfile*`: each `&&`/`;`/`|` segment of a `RUN` must use `--require-hashes` for a Python
+    package install (comments do not count), `RUN` must not hit either rule above, and `ADD` from a
+    URL needs `--checksum=sha256:<64 hex>`;
+  - rule `k3s-channel`: a k3s install by channel needs a documented exception;
+  - exceptions are keyed by (rule id, repo-relative file, line fragment), carry owner, reason and
+    issue, and are accepted only for the rules in `EXCEPTABLE` (today only `k3s-channel`). An
+    exception therefore cannot let `curl -sfL https://get.k3s.io | ... sh -` back in; a self-test
+    checks exactly that revert. Missing fields, an exception for another rule, or a stale exception
+    fail the gate;
+  - D-UPS-6: the k3s installer and Helm tarball URLs must be lock-pinned wherever they appear,
+    including the Kakao egress probe, and the `VERSIONS.md` rows `Helm CLI (bootstrap)` and
+    `k3s installer script` must equal the versions in the lock (one version each).
+  Negative fixtures cover each rule and each bypass form above; the helper's existing fixtures cover
+  hash mismatch, lock miss, malformed lock and download failure. The self-tests pass under Debian
+  bookworm's and Ubuntu 24.04's `mawk`.
+- **The gate is a line-based heuristic.** Known limits: a URL held in a variable and then executed or
+  saved (`curl "$URL" -o f`, `bash "$INSTALLER"`), downloads inside other languages (Python
+  `urllib`/`requests`, Node `fetch`), commands assembled at run time, and files outside
+  `scripts/`, `csp/` and `Dockerfile*` (chart templates, workflows, Makefile) are not detected.
+  Review remains the control for those.
 - **Row 46:** `demo/clickstream-gen/requirements.txt` now carries both PyPI hashes of `kafka-python-ng`
   2.2.2 and the Dockerfile installs with `--require-hashes` (the image built on 2026-12-01).
 - **D-UPS-1, helper portability:** `verified-fetch.sh` validated lock lines with an `{64}` repetition
