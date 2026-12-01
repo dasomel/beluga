@@ -34,10 +34,19 @@ This section supersedes the rows and statements below where they disagree; secti
 - **D-UPS-3, k3s (row 3):** `scripts/cluster/02-k8s-init.sh` fetches the k3s installer script from the
   `v1.36.6+k3s1` tag through `fetch_verified` (pinned) and runs it, instead of piping `get.k3s.io` to `sh`.
   The tagged script differs from what `get.k3s.io` served on 2026-12-01 only in SUSE/Fedora/CoreOS
-  detection branches; the Ubuntu path is identical. **Remaining exception:** the k3s binary is still
-  resolved by the approved channel `INSTALL_K3S_CHANNEL=v1.36` (D16); the installer checks it against
-  that release's `sha256sum-<arch>.txt`, which comes from the same release as the binary, not from this
-  repository. Pinning an exact k3s version is a version decision for the owner.
+  detection branches; the Ubuntu path is identical.
+- **D-UPS-7, k3s binary (row 3), owner-approved recommended option 2026-12-01:** the binary is pinned to
+  the exact release `v1.36.6+k3s1` instead of the channel `v1.36` (D16). `02-k8s-init.sh` fetches `k3s`
+  (amd64) or `k3s-arm64` from the release through `fetch_verified` against a hash recorded in
+  `configs/upstream-artifacts.sha256`, installs it to `/usr/local/bin/k3s`, and runs the pinned installer
+  with `INSTALL_K3S_SKIP_DOWNLOAD=true`. With the channel or `INSTALL_K3S_VERSION` alone the installer
+  would download the binary and check it only against `sha256sum-<arch>.txt` from the same release, so a
+  replaced release would still pass. The recorded hashes equal the release checksum files and a local
+  recomputation, and on 2026-12-01 `master-1` and `worker-1` (arm64) ran exactly the pinned `k3s-arm64`
+  (`sha256sum /usr/local/bin/k3s`). **Upgrade procedure:** bump `K3S_VERSION` and the three literal URLs
+  in `02-k8s-init.sh`, the three lock entries (installer, `k3s`, `k3s-arm64`; take each hash from the
+  release's `sha256sum-<arch>.txt` and recompute it locally) and the two `VERSIONS.md` k3s rows together;
+  the gate fails if they name different releases. Running nodes are not upgraded by this script.
 - **D-UPS-4/5/6, CI gate (`scripts/ci/check-upstream-artifacts.py`, already in `make validate`):**
   - scans `scripts/**/*.sh` and `csp/**/*.sh` (Terraform directories excluded by repo-relative path)
     as logical lines, with backslash continuations joined;
@@ -53,12 +62,13 @@ This section supersedes the rows and statements below where they disagree; secti
   - `Dockerfile*`: each `&&`/`;`/`|` segment of a `RUN` must use `--require-hashes` for a Python
     package install (comments do not count), `RUN` must not hit either rule above, and `ADD` from a
     URL needs `--checksum=sha256:<64 hex>`;
-  - rule `k3s-channel`: a k3s install by channel needs a documented exception;
+  - rule `k3s-binary` (D-UPS-7, no exception): a k3s install by channel, or any installer run without
+    `INSTALL_K3S_SKIP_DOWNLOAD=true`, fails;
   - exceptions are keyed by (rule id, repo-relative file, line fragment), carry owner, reason and
-    issue, and are accepted only for the rules in `EXCEPTABLE` (today only `k3s-channel`). An
-    exception therefore cannot let `curl -sfL https://get.k3s.io | ... sh -` back in; a self-test
-    checks exactly that revert. Missing fields, an exception for another rule, or a stale exception
-    fail the gate;
+    issue, and are accepted only for the rules in `EXCEPTABLE`, which is empty since D-UPS-7 removed the
+    last one (the k3s channel). Self-tests check that the reverts to `curl -sfL https://get.k3s.io | ... sh -`
+    and to a channel install both fail. Missing fields, an exception for another rule, or a stale
+    exception fail the gate;
   - D-UPS-6: the k3s installer and Helm tarball URLs must be lock-pinned wherever they appear,
     including the Kakao egress probe, and the `VERSIONS.md` rows `Helm CLI (bootstrap)` and
     `k3s installer script` must equal the versions in the lock (one version each).
@@ -78,7 +88,7 @@ This section supersedes the rows and statements below where they disagree; secti
   validation container. Ubuntu 24.04's `mawk` supports it, so CI on `ubuntu-latest` was not affected.
   It now uses `length()` plus a character class.
 
-**Still not verified by repository code** (unchanged): the channel-resolved k3s binary (above), the three
+**Still not verified by repository code** (unchanged apart from the k3s binary, now pinned): the three
 Helm charts (version pin only), the chart images without a digest, the runtime `pip`/`uv` installs in the
 Airflow, Superset and clickstream templates, the Vagrant box, and apt packages (signed by the OS package
 manager, not by this repository).

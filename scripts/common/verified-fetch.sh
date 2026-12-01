@@ -31,7 +31,8 @@ fetch_verified() {
   fi
   expected="${matches}"
   tmp="$(mktemp "${dest}.XXXXXX")" || return 1
-  if ! curl -fsSL --retry 3 --max-time 120 \
+  # FETCH_MAX_TIME: per-attempt limit in seconds (default 120; the ~75 MB k3s binary passes more).
+  if ! curl -fsSL --retry 3 --max-time "${FETCH_MAX_TIME:-120}" \
       --proto "${VERIFIED_FETCH_PROTO}" --proto-redir "${VERIFIED_FETCH_PROTO}" "${url}" -o "${tmp}"; then
     rm -f "${tmp}"; echo "ERROR: download failed: ${url}" >&2; return 1
   fi
