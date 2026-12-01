@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""D-FSYNC-2 (#412): SeaweedFS data is written synchronously through the filesystem sync attribute.
+"""D-FSYNC-4 (#412): SeaweedFS data is written synchronously through the filesystem sync attribute.
 
 Offline render checks, no cluster:
 1. default: two init containers set `chattr +S` before SeaweedFS starts: `sync-data-dir` flags the
    root-owned data directory itself and fails closed when the flag did not take; `sync-data-files`
    flags every file and directory inside;
-2. least privilege: `sync-data-dir` runs as root with CAP_FOWNER only; `sync-data-files` runs as
-   the SeaweedFS uid with no capability; both on a read-only root filesystem;
+2. least privilege: `sync-data-dir` runs as root (the owner of the local-path `/data`) with no
+   capability; `sync-data-files` runs as the SeaweedFS uid with no capability; both on a
+   read-only root filesystem;
 3. the main container keeps its non-root, capability-free security context;
 4. the commands are byte-identical to the ones the scratch crash test measured
    (scripts/ops/seaweedfs-fsync-crash-test.sh), so the evidence matches what ships;
@@ -64,16 +65,20 @@ class SeaweedfsSyncWritesTest(unittest.TestCase):
         script = init(self.spec, "sync-data-dir")["command"][-1]
         self.assertTrue(script.startswith("set -eu;"))
         self.assertIn("chattr +S /data;", script)
-        self.assertIn('lsattr -d /data | awk "\\$1 !~ /S/ { exit 1 }"', script)
+        # An empty lsattr output (no flag support) must fail too: require a line that shows S.
+        self.assertIn('lsattr -d /data | awk "\\$1 ~ /S/ { ok = 1 } END { exit !ok }"', script)
         self.assertNotIn("||", script)
         files = init(self.spec, "sync-data-files")["command"][-1]
         self.assertTrue(files.startswith("set -eu;"))
         self.assertIn("-exec chattr +S {} +", files)
+        self.assertIn("-path /data/lost+found -prune", files)
+        self.assertIn('! -user 1000 -print); [ -z "$foreign" ];', files)
+        self.assertIn('[ "$total" -eq "$flagged" ];', files)
         self.assertNotIn("||", files)
 
     def test_least_privilege_per_step(self):
         directory = init(self.spec, "sync-data-dir")["securityContext"]
-        self.assertEqual(directory["capabilities"], {"drop": ["ALL"], "add": ["FOWNER"]})
+        self.assertEqual(directory["capabilities"], {"drop": ["ALL"]})
         self.assertEqual(directory["runAsUser"], 0)
         files = init(self.spec, "sync-data-files")["securityContext"]
         self.assertEqual(files["capabilities"], {"drop": ["ALL"]})

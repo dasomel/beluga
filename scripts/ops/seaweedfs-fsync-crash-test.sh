@@ -59,8 +59,9 @@ BATCH_BUCKET="${BUCKET}"
 # The chart's init container commands (gitops/charts/beluga-data/templates/01-seaweedfs.yaml);
 # tests/test_seaweedfs_sync_writes.py pins that both copies stay identical.
 # shellcheck disable=SC2016  # expanded by sh inside the container, not here
-SYNC_DIR_CMD='set -eu; chattr +S /data; lsattr -d /data | awk "\$1 !~ /S/ { exit 1 }"'
-SYNC_FILES_CMD='set -eu; find /data -mindepth 1 \( -type f -o -type d \) -exec chattr +S {} +; find /data -mindepth 1 \( -type f -o -type d \) | wc -l'
+SYNC_DIR_CMD='set -eu; chattr +S /data; lsattr -d /data | awk "\$1 ~ /S/ { ok = 1 } END { exit !ok }"'
+# shellcheck disable=SC2016  # expanded by sh inside the container, not here
+SYNC_FILES_CMD='set -eu; find /data -mindepth 1 -path /data/lost+found -prune -o \( -type f -o -type d \) -exec chattr +S {} +; foreign=$(find /data -mindepth 1 -path /data/lost+found -prune -o \( -type f -o -type d \) ! -user 1000 -print); [ -z "$foreign" ]; total=$(find /data -mindepth 1 -path /data/lost+found -prune -o \( -type f -o -type d \) -print | wc -l); flagged=$(find /data -mindepth 1 -path /data/lost+found -prune -o \( -type f -o -type d \) -exec lsattr -d {} + | awk "\$1 ~ /S/" | wc -l); [ "$total" -eq "$flagged" ]; echo "sync attribute set on $flagged/$total entries"'
 S3_PORT=28333
 MASTER_PORT=29333
 VOLUME_PORT=28080
@@ -311,8 +312,8 @@ run_cycle() {  # run_cycle <name>; sets CYCLE_LOST HARNESS_OK
     # The platform case: data already exists, then the attribute is applied recursively with the
     # image's own chattr (what the chart's init container runs) and SeaweedFS starts again.
     stop_weed
-    # Same two steps and identities as the chart's init containers (D-FSYNC-2):
-    # 1. sync-data-dir: root with CAP_FOWNER only, flags the root-owned data directory itself;
+    # Same two steps and identities as the chart's init containers (D-FSYNC-4):
+    # 1. sync-data-dir: root with no capability, flags the root-owned data directory itself;
     # 2. sync-data-files: uid 1000 with no capabilities, flags everything inside (it owns it all).
     # ctr has no "drop ALL", so every containerd default capability except the kept one is dropped.
     local cap drops=() dropall=()
@@ -323,7 +324,7 @@ run_cycle() {  # run_cycle <name>; sets CYCLE_LOST HARNESS_OK
     # The harness directory is created by this script as root; hand it to the SeaweedFS uid so the
     # chart's unprivileged step runs unchanged, and clear its flag again below.
     chown -R 1000:1000 "${MNT}/harness"
-    "${CTR[@]}" run --rm --user 0:0 "${drops[@]}" \
+    "${CTR[@]}" run --rm --user 0:0 "${dropall[@]}" \
       --mount "type=bind,src=${MNT},dst=/data,options=rbind:rw" \
       "${IMAGE}" "${CONTAINER}-chattr-dir" sh -c "${SYNC_DIR_CMD}" || die "sync-data-dir step failed in the image"
     "${CTR[@]}" run --rm --user 1000:1000 "${dropall[@]}" \

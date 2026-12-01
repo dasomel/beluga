@@ -165,18 +165,21 @@ spec:
               readOnly: true
             - name: identities
               mountPath: /identities
-        # D-FSYNC-2 (#412): SeaweedFS 4.41 S3 PUT은 fsync를 하지 않는다(경로별 규칙 D-FSYNC-1은 filer
+        # D-FSYNC-4 (#412): SeaweedFS 4.41 S3 PUT은 fsync를 하지 않는다(경로별 규칙 D-FSYNC-1은 filer
         # HTTP 쓰기에만 적용, .idx와 filer leveldb2에는 sync 옵션 없음). 그래서 200 응답 객체가 페이지
         # 캐시에만 있다가 비정상 종료로 사라졌다(#412). 데이터 디렉터리와 그 안의 모든 항목에 파일시스템
         # sync 속성(chattr +S)을 걸어 모든 write가 디스크까지 내려간 뒤 반환되게 한다. 새 파일은
         # 디렉터리에서 상속한다. 실측(2026-12-01, worker-3 스크래치, XFS, dm-flakey, 이 두 단계 그대로):
         # 10회 연속 응답 객체 200/200 보존, 같은 실행의 대조군은 매번 20/20 손실
         # (docs/runbooks/flink-ha-broken-checkpoint.md).
-        # 최소 권한 두 단계: /data 자체는 root 소유(local-path)라 플래그 설정에 CAP_FOWNER가 필요하다
-        # (sync-data-dir, root + FOWNER만, /data 한 항목만). 그 안은 전부 SeaweedFS uid 1000 소유라
+        # 최소 권한 두 단계: /data 자체는 local-path가 root 소유(0777)로 만들어 소유자인 root만 플래그를
+        # 걸 수 있다(sync-data-dir, root, capability 없음, /data 한 항목만). 그 안은 전부 uid 1000 소유라
         # 권한 없이 소유자가 설정한다(sync-data-files, uid 1000, capability 없음).
         # 비용: SeaweedFS의 모든 쓰기(Iceberg 데이터, PostgreSQL 백업 포함)가 동기 쓰기가 되고,
-        # 속성을 지원하지 않는 파일시스템에서는 sync-data-dir가 실패해 기동을 막는다(fail closed).
+        # BusyBox chattr/lsattr는 실패해도 0으로 끝나므로 각 단계가 결과를 직접 확인한다: /data에 속성이
+        # 보이지 않으면(속성 미지원 파일시스템 포함) sync-data-dir가, uid 1000이 아닌 항목이 있거나 속성이
+        # 빠진 항목이 있으면 sync-data-files가 실패해 기동을 막는다(fail closed). ext4 볼륨 루트의 root 소유
+        # lost+found는 건너뛴다.
         # 탈출구: seaweedfs.syncWrites=false (두 단계가 속성을 제거하고 기동; 미지원이면 무시).
         - name: sync-data-dir
           image: {{ .Values.seaweedfs.image }}
@@ -194,12 +197,11 @@ spec:
               type: RuntimeDefault
             capabilities:
               drop: ["ALL"]
-              add: ["FOWNER"]
           command:
             - sh
             - -c
             {{- if .Values.seaweedfs.syncWrites }}
-            - 'set -eu; chattr +S /data; lsattr -d /data | awk "\$1 !~ /S/ { exit 1 }"'
+            - 'set -eu; chattr +S /data; lsattr -d /data | awk "\$1 ~ /S/ { ok = 1 } END { exit !ok }"'
             {{- else }}
             - 'chattr -S /data 2>/dev/null || echo "sync attribute not cleared (unsupported filesystem)"'
             {{- end }}
@@ -227,9 +229,9 @@ spec:
             - sh
             - -c
             {{- if .Values.seaweedfs.syncWrites }}
-            - 'set -eu; find /data -mindepth 1 \( -type f -o -type d \) -exec chattr +S {} +; find /data -mindepth 1 \( -type f -o -type d \) | wc -l'
+            - 'set -eu; find /data -mindepth 1 -path /data/lost+found -prune -o \( -type f -o -type d \) -exec chattr +S {} +; foreign=$(find /data -mindepth 1 -path /data/lost+found -prune -o \( -type f -o -type d \) ! -user 1000 -print); [ -z "$foreign" ]; total=$(find /data -mindepth 1 -path /data/lost+found -prune -o \( -type f -o -type d \) -print | wc -l); flagged=$(find /data -mindepth 1 -path /data/lost+found -prune -o \( -type f -o -type d \) -exec lsattr -d {} + | awk "\$1 ~ /S/" | wc -l); [ "$total" -eq "$flagged" ]; echo "sync attribute set on $flagged/$total entries"'
             {{- else }}
-            - 'find /data -mindepth 1 \( -type f -o -type d \) -exec chattr -S {} + 2>/dev/null || echo "sync attribute not cleared (unsupported filesystem)"'
+            - 'find /data -mindepth 1 -path /data/lost+found -prune -o \( -type f -o -type d \) -exec chattr -S {} + 2>/dev/null || echo "sync attribute not cleared (unsupported filesystem)"'
             {{- end }}
           volumeMounts:
             - name: seaweedfs-data

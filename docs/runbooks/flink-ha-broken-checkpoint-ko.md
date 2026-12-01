@@ -351,7 +351,8 @@ filer 메타데이터와 볼륨 데이터의 원자성을 보장하지 않고 �
 피하려고 기본 적용을 Flink 제어 상태로 제한한다. 탈출구는
 `seaweedfs.fsyncPrefixes`에 템플릿 형태의 절대 버킷 경로를 추가하는 것이며
 Flink 위치는 필수다. 목록에서 제거해도 이미 적용된 SeaweedFS 규칙은 삭제되지
-않으므로 명시적 삭제는 별도 검토한다. 전체 저장소 fsync나 버전 변경은 없다.
+않으므로 명시적 삭제는 별도 검토한다. 이 규칙은 전체 저장소 fsync를 도입하지 않는다. 아래
+D-FSYNC-4가 다른 방식으로 도입한다.
 
 **실측(저장소 조사):** SeaweedFS는 `weed server -dir=/data`로 실행되고
 `/data`에 `seaweedfs-data` PVC를 마운트한다. 차트에는 `filer.toml`이나 명시적
@@ -432,7 +433,7 @@ XFS이며 worker-2에 있는 플랫폼 SeaweedFS PVC의 노드 파일시스템�
   객체를 최대 60초 기다린다(RESULT 줄의 `settle_s`). 그렇게 하자 속성이 응답한 객체를 모두
   지켰다(아래).
 
-### 해결: 파일시스템 sync 속성으로 SeaweedFS 쓰기를 동기화 (D-FSYNC-2)
+### 해결: 파일시스템 sync 속성으로 SeaweedFS 쓰기를 동기화 (D-FSYNC-4)
 
 **실측 2026-12-01 (스크래치, worker-3, XFS, dm-flakey).** `latesyncattr` 사이클은 플랫폼과 같은
 상황을 재현한다. SeaweedFS가 root 소유 데이터 디렉터리에서 uid 1000으로 객체를 쓰고 멈춘 뒤,
@@ -441,28 +442,39 @@ XFS이며 worker-2에 있는 플랫폼 SeaweedFS PVC의 노드 파일시스템�
 
 | 실행 묶음 | 횟수 | `latesyncattr` 결과 | 같은 실행의 대조군 | 객체당 쓰기 시간 |
 |---|---|---|---|---|
-| 한 단계 root 변형 (FOWNER + DAC_OVERRIDE) | 10 | 200/200 보존 | 200/200 손실 | 4–9 ms 대 2–6 ms |
-| 속성 이후 만든 버킷에 배치(새 볼륨 파일) | 3 | 60/60 보존 | 60/60 손실 | 13–15 ms 대 14 ms |
-| 8 MiB 객체 | 1 | 8/8 보존 | 8/8 손실 | 83 ms 대 79 ms |
-| 배포하는 두 단계 변형(아래) | 10 | 200/200 보존 | 200/200 손실 | 4–7 ms 대 2–7 ms |
+| A: root 한 단계(FOWNER + DAC_OVERRIDE), `chattr -R +S /data` | 10 | 200/200 보존 | 200/200 손실 | 4–9 ms 대 2–6 ms |
+| A, 속성 이후 만든 버킷에 배치(새 볼륨 파일) | 3 | 60/60 보존 | 60/60 손실 | 13–15 ms 대 14 ms |
+| A, 8 MiB 객체 | 1 | 8/8 보존 | 8/8 손실 | 83 ms 대 79 ms |
+| B: 두 단계(root + FOWNER, 이어서 uid 1000), 결과 확인 없음 | 10 | 200/200 보존 | 200/200 손실 | 4–7 ms 대 2–7 ms |
+| **배포: 두 단계(root, capability 없음; 이어서 uid 1000), 결과 확인 포함** | 5 | 100/100 보존(매 실행 77/77 항목 플래그) | 100/100 손실 | 4–6 ms 대 2–6 ms |
 
-모든 실행에서 하네스 자체 점검이 통과했고, 모든 `latesyncattr` 장애 뒤 앞서 동기화한 객체를
-읽을 수 있었다.
+모든 변형은 같은 항목에 같은 속성을 건다. A와 B는 배포하는 것과 신원, 그리고 배포 명령이 더한 결과
+확인만 다르다. 모든 실행에서 하네스 자체 점검이 통과했고, 모든 `latesyncattr` 장애 뒤 앞서
+동기화한 객체를 읽을 수 있었다. 대조군 사이클 하나(변형 A의 7번째 실행)에서는 60초를 기다려도 앞서
+동기화한 객체를 읽지 못했다. 읽기 시점으로는 설명되지 않으며 조사하지 않았다(속성이 없는 사이클이다).
+원래의 `syncattr` 사이클(데이터 전에 속성 설정)은 60초 대기로 다시 돌리지 않았으므로, 위 3번의
+실패에 대한 설명은 새 실행의 짧은 대기 시간(1–4초)이 뒷받침할 뿐 직접 확인한 것은 아니다.
 
 **배포 내용.** `seaweedfs.syncWrites: true`(기본값)는 SeaweedFS StatefulSet에 init 컨테이너
 두 개를 더해 기동할 때마다 SeaweedFS보다 먼저 실행한다.
 
-- `sync-data-dir`: root, `CAP_FOWNER`만(나머지 전부 제거, 읽기 전용 루트 파일시스템,
-  RuntimeDefault seccomp). `chattr +S /data` 후 속성이 없으면 파드 기동을 실패시킨다.
-  `/data`는 local-path가 root 소유(0777)로 만들기 때문에 이 한 항목에만 capability가 필요하다.
-  런타임 보안의 유일한 예외이며 `scripts/ci/check-k8s-security-baseline.py`에 고정했다.
+- `sync-data-dir`: root, capability 없음(전부 제거, 읽기 전용 루트 파일시스템, RuntimeDefault
+  seccomp). `chattr +S /data`. local-path가 `/data`를 root 소유(0777)로 만들고, 소유자는
+  `CAP_FOWNER` 없이 속성을 걸 수 있다(이미지에서 실측). root 실행이 런타임 보안의 유일한 예외이며
+  `scripts/ci/check-k8s-security-baseline.py`에 고정했다.
 - `sync-data-files`: uid 1000, capability 없음. 안쪽의 모든 파일과 디렉터리에 속성을 건다
   (모두 SeaweedFS 사용자 소유). 새 파일은 디렉터리에서 속성을 상속한다.
+- BusyBox `chattr`와 `lsattr`는 실패해도 0으로 끝나므로 각 단계가 결과를 확인하고, 아니면 파드
+  기동을 실패시킨다. `/data`에 속성이 보여야 하고(속성 미지원 파일시스템처럼 `lsattr` 출력이 비어도
+  실패), 안쪽 항목은 모두 uid 1000 소유여야 하며, 모든 항목에 속성이 보여야 한다. 볼륨 루트의
+  ext4 root 소유 `lost+found`는 건너뛴다. 이 실패 경로는 4.41 이미지에서 확인했다: tmpfs, `/proc`,
+  안쪽의 root 소유 파일, `lost+found` 디렉터리.
 
 **비용.** SeaweedFS의 모든 쓰기가 동기가 된다. Flink HA·체크포인트 객체, Iceberg 데이터와
-메타데이터 파일, PostgreSQL 백업이 모두 해당한다. 스크래치 실측으로 8 MiB 객체는 약 5% 느리고
-작은 객체는 몇 밀리초 늘었다. 플랫폼의 실제 쓰기 부하에서는 측정하지 않았다. 속성을 지원하지
-않는 파일시스템이면 `sync-data-dir`가 실패해 SeaweedFS 기동을 막는다(fail closed).
+메타데이터 파일, PostgreSQL 백업, 그리고 볼륨 vacuum/압축과 마스터 상태 파일까지 해당한다.
+스크래치 실측으로 8 MiB 객체는 약 5% 느리고 6.6 KB 객체는 약 두 배 느리다(PUT당 중앙값 약 5.5 ms
+대 3 ms). 측정하지 않은 것: 플랫폼의 실제 쓰기 부하, 작은 needle이 많은 볼륨의 vacuum이나 압축(훨씬
+오래 걸릴 수 있다). 어느 단계든 확인이 실패하면 SeaweedFS 기동을 막는다(fail closed).
 
 **롤백.** `seaweedfs.syncWrites: false`는 같은 두 단계를 `chattr -S`로 렌더링해 다음 기동에서
 속성을 지운다.
@@ -473,7 +485,7 @@ XFS이며 worker-2에 있는 플랫폼 SeaweedFS PVC의 노드 파일시스템�
 한계. 스크래치 결과는 "항목과 needle 둘 다 없음"인데, #412 장애는 "filer 항목은 있고 needle이
 없거나 잘림"(그리고 객체 404)이었다. 이 테스트는 응답받은 PUT이 내구적이지 않다는 것을 보여 줄
 뿐, 장애의 정확한 형태를 재현하지는 않는다. 그 밖에 다루지 않은 것: VM이나 호스트의 실제 전원 차단(flush를 무시하는 하이퍼바이저에서는
-fsync가 소용없다), Flink 자체의 쓰기 시점, 6,640바이트가 아닌 객체 크기. SeaweedFS 노드 전체의
+fsync가 소용없다), Flink 자체의 쓰기 시점, 6,640바이트와 8 MiB가 아닌 객체 크기. SeaweedFS 노드 전체의
 전원을 끊으면 전체 경로를 확인할 수 있지만, 그 노드에는 단일 인스턴스 `postgres-main`, 그
 백업(같은 SeaweedFS), 복제 계수 1 토픽의 Kafka 브로커가 함께 있다. 소유자의 명시적 승인이
 필요하며 이 절차에 포함하지 않는다.

@@ -12,11 +12,11 @@ seaweedfs:
   image: "chrislusf/seaweedfs:4.41"
   s3Port: 8333
   filerPort: 8888
-  # D-FSYNC-2 (#412): 데이터 디렉터리에 파일시스템 sync 속성(chattr +S)을 건다. 4.41의 S3 PUT은
+  # D-FSYNC-4 (#412): 데이터 디렉터리에 파일시스템 sync 속성(chattr +S)을 건다. 4.41의 S3 PUT은
   # fsync를 하지 않아 이것이 응답한 쓰기를 디스크에 남기는 유일한 수단이다. 비용: 모든 쓰기가 동기.
   # 탈출구: false (init 컨테이너가 속성을 제거하고 기동).
   syncWrites: true
-  # D-FSYNC-1: 경로별 fsync 규칙. 4.41에서는 S3 PUT에 적용되지 않는다(D-FSYNC-2 참고); 설정만 유지.
+  # D-FSYNC-1: 경로별 fsync 규칙. 4.41에서는 S3 PUT에 적용되지 않는다(D-FSYNC-4 참고); 설정만 유지.
   # 탈출구: 필요한 데이터 경로를 이 목록에 추가(기존 규칙 자동 삭제 안 함).
   fsyncPrefixes:
     - '/buckets/{{ .Values.flink.storage.bucket }}/{{ .Values.flink.storage.systemPrefix }}/'

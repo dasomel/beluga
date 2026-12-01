@@ -364,7 +364,8 @@ Flink tolerate a broken HA handle; use the recovery steps above if one remains.
 on Iceberg data PUTs. Escape hatch: add templated absolute bucket locations to
 `seaweedfs.fsyncPrefixes`; the Flink location is mandatory. Removing a list entry
 does not delete its already-applied SeaweedFS rule; review explicit removal
-separately. No cluster-wide fsync or storage version change is introduced.
+separately. This rule introduces no cluster-wide fsync; D-FSYNC-4 below does, by a different
+mechanism.
 
 **Measured (repository inspection):** SeaweedFS runs `weed server -dir=/data` with
 `seaweedfs-data` PVC mounted at `/data`; the chart supplies no `filer.toml` or
@@ -452,7 +453,7 @@ What this shows:
   disk. The script now waits up to 60 seconds for the earlier synced object before judging
   (`settle_s` in the RESULT line); with that, the attribute kept every acknowledged object (below).
 
-### Fix: synchronous SeaweedFS writes through the filesystem sync attribute (D-FSYNC-2)
+### Fix: synchronous SeaweedFS writes through the filesystem sync attribute (D-FSYNC-4)
 
 **Measured 2026-12-01 (scratch, worker-3, XFS, dm-flakey).** The `latesyncattr` cycle reproduces
 the platform case: SeaweedFS runs as uid 1000 on a root-owned data directory, writes an object,
@@ -461,29 +462,43 @@ identities (below); SeaweedFS starts again and the batch is written and crashed.
 
 | Run set | Runs | `latesyncattr` result | Control in the same runs | Write time per object |
 |---|---|---|---|---|
-| One-step root variant (FOWNER + DAC_OVERRIDE) | 10 | 200/200 kept | 200/200 lost | 4–9 ms vs 2–6 ms |
-| Batch in a bucket created after the attribute (new volume files) | 3 | 60/60 kept | 60/60 lost | 13–15 ms vs 14 ms |
-| 8 MiB objects | 1 | 8/8 kept | 8/8 lost | 83 ms vs 79 ms |
-| Shipped two-step variant (below) | 10 | 200/200 kept | 200/200 lost | 4–7 ms vs 2–7 ms |
+| A: one root step (FOWNER + DAC_OVERRIDE), `chattr -R +S /data` | 10 | 200/200 kept | 200/200 lost | 4–9 ms vs 2–6 ms |
+| A, batch in a bucket created after the attribute (new volume files) | 3 | 60/60 kept | 60/60 lost | 13–15 ms vs 14 ms |
+| A, 8 MiB objects | 1 | 8/8 kept | 8/8 lost | 83 ms vs 79 ms |
+| B: two steps (root + FOWNER, then uid 1000), no result checks | 10 | 200/200 kept | 200/200 lost | 4–7 ms vs 2–7 ms |
+| **Shipped: two steps (root, no capability; then uid 1000) with result checks** | 5 | 100/100 kept (each run: 77/77 entries flagged) | 100/100 lost | 4–6 ms vs 2–6 ms |
 
-The harness self-check passed in every run, and the earlier synced object was readable after
-every `latesyncattr` crash.
+All variants set the same flag on the same entries; A and B differ from what ships only in the
+identities and in the result checks the shipped commands add. The harness self-check passed in
+every run, and the earlier synced object was readable after every `latesyncattr` crash. In one
+control cycle (run 7 of variant A) the earlier synced object was unreadable even after the 60 s
+wait; read timing does not explain it and it was not investigated (it is a cycle without the
+attribute). The original `syncattr` cycle (attribute set before any data) was not re-run with the
+60 s wait, so the explanation for its 3 failures above is supported by the short settle times in
+the new runs (1–4 s) rather than confirmed directly.
 
 **What ships.** `seaweedfs.syncWrites: true` (default) adds two init containers to the SeaweedFS
 StatefulSet that run before SeaweedFS on every start:
 
-- `sync-data-dir`: root with `CAP_FOWNER` only (all else dropped, read-only root filesystem,
-  RuntimeDefault seccomp), `chattr +S /data`, then fails the pod start if the flag is not set.
-  `/data` is created root-owned (0777) by local-path, so only this one item needs the capability.
-  This is the one runtime-security exception, pinned in `scripts/ci/check-k8s-security-baseline.py`.
+- `sync-data-dir`: root with no capability (all dropped, read-only root filesystem, RuntimeDefault
+  seccomp), `chattr +S /data`. local-path creates `/data` root-owned (0777), and the owner may set
+  the flag without `CAP_FOWNER` (measured in the image). Running as root is the one runtime-security
+  exception, pinned in `scripts/ci/check-k8s-security-baseline.py`.
 - `sync-data-files`: uid 1000, no capabilities, sets the flag on every file and directory inside
   (the SeaweedFS user owns all of them). New files inherit the flag from their directory.
+- BusyBox `chattr` and `lsattr` exit 0 even when they fail, so each step checks its result and
+  fails the pod start otherwise: the flag must show on `/data` (an empty `lsattr` output, as on a
+  filesystem without file flags, fails too), every entry inside must be owned by uid 1000, and
+  every entry must show the flag. ext4's root-owned `lost+found` at a volume root is skipped. These
+  failure paths were checked in the 4.41 image: tmpfs, `/proc`, a root-owned file inside, and a
+  `lost+found` directory.
 
 **Cost.** Every SeaweedFS write is synchronous: Flink HA and checkpoint objects, Iceberg data and
-metadata files, and PostgreSQL backups. Measured on scratch: about 5% slower for 8 MiB objects and
-a few milliseconds per small object; not measured under the platform's real write load. A
-filesystem without the attribute makes `sync-data-dir` fail, which blocks SeaweedFS from starting
-(fail closed).
+metadata files, PostgreSQL backups, and also volume vacuum/compaction and the master's state
+files. Measured on scratch: about 5% slower for 8 MiB objects and roughly twice as slow for 6.6 KB
+objects (median about 5.5 ms against 3 ms per PUT). Not measured: the platform's real write load,
+and vacuum or compaction of volumes with many small needles, which may take much longer. A
+failed check in either step blocks SeaweedFS from starting (fail closed).
 
 **Rollback.** `seaweedfs.syncWrites: false` renders the same two steps with `chattr -S`, so the
 next start clears the flag.
@@ -495,7 +510,8 @@ Limits. The scratch result is "entry and needle both gone", while the #412 incid
 entry present, needle missing or truncated" (and a 404 on the object): the test shows that
 acknowledged PUTs are not durable, it does not reproduce the incidents' exact shape. Also not
 covered: a real power cut of the VM or host (a hypervisor that ignores flushes
-defeats any fsync), Flink's own write timing, and object sizes other than 6,640 bytes. A
+defeats any fsync), Flink's own write timing, and object sizes other than 6,640 bytes and
+8 MiB. A
 whole-node power-off of the SeaweedFS node would exercise the full chain, but that node also
 holds the single-instance `postgres-main`, its backups (in the same SeaweedFS) and a Kafka broker
 with replication-factor-1 topics; it needs explicit owner approval and is not part of this
