@@ -31,24 +31,42 @@ log_info "Initializing Kubernetes node (${NODE_NAME}, Role: ${ROLE}, IP: ${NODE_
 # K3s uses its server-side component flag to disable kube-proxy. With kube-proxy absent,
 # use the cluster egress selector so the API server can still reach service endpoints.
 # D-UPS-3 (#103): the k3s installer script comes from a release tag, SHA-256 pinned in
-# configs/upstream-artifacts.sha256, instead of piping get.k3s.io (mutable) to sh. The binary is
-# still resolved by the approved channel INSTALL_K3S_CHANNEL=v${K8S_VERSION} (D16), and the installer
-# checks it against that release's sha256sum file — a documented exception in
-# scripts/ci/check-upstream-artifacts.py (EXCEPTIONS). Fail-closed: a lock miss or a hash mismatch
-# stops before anything runs. Escape hatch: preinstall k3s, or bump the tag and its lock entry.
+# configs/upstream-artifacts.sha256, instead of piping get.k3s.io (mutable) to sh.
+# D-UPS-7 (#103, owner-approved recommended option 2026-12-01): the k3s binary is pinned to the exact
+# release K3S_VERSION and fetched here with fetch_verified against a hash recorded in this repo, then
+# installed with INSTALL_K3S_SKIP_DOWNLOAD=true. With a channel (the old D16 form) or
+# INSTALL_K3S_VERSION alone, the installer would check the binary only against the checksum file of
+# the same release it downloads, so a replaced release would still pass. Fail-closed: an architecture
+# other than amd64/arm64, a lock miss, a download failure or a hash mismatch stops before anything is
+# installed. Upgrade: bump the tag in K3S_VERSION and in the three literal URLs below, together with
+# their lock entries (scripts/ci/check-upstream-artifacts.py checks that every pinned k3s URL, the
+# VERSIONS.md rows and K3S_VERSION name the same release).
+K3S_VERSION="v1.36.6+k3s1"
+case "$(uname -m)" in
+  x86_64 | amd64) K3S_BINARY_URL="https://github.com/k3s-io/k3s/releases/download/v1.36.6+k3s1/k3s" ;;
+  aarch64 | arm64) K3S_BINARY_URL="https://github.com/k3s-io/k3s/releases/download/v1.36.6+k3s1/k3s-arm64" ;;
+  *) log_error "Unsupported architecture for the pinned k3s binary: $(uname -m)"; exit 1 ;;
+esac
 K3S_INSTALLER="$(mktemp)"
-trap 'rm -f "${K3S_INSTALLER}"' EXIT
+K3S_BINARY="$(mktemp)"
+trap 'rm -f "${K3S_INSTALLER}" "${K3S_BINARY}"' EXIT
 if ! fetch_verified https://raw.githubusercontent.com/k3s-io/k3s/v1.36.6+k3s1/install.sh "${K3S_INSTALLER}"; then
   log_error "k3s installer download failed verification."
   exit 1
 fi
+# The binary is ~75 MB; allow more than the default per-download time limit.
+if ! FETCH_MAX_TIME=900 fetch_verified "${K3S_BINARY_URL}" "${K3S_BINARY}"; then
+  log_error "k3s binary download failed verification."
+  exit 1
+fi
+sudo install -m 0755 "${K3S_BINARY}" /usr/local/bin/k3s
 
 K3S_EXEC_FLAGS="--flannel-backend=none --disable-network-policy --disable=traefik --disable=servicelb --disable-kube-proxy --egress-selector-mode=cluster --node-ip=${NODE_IP}"
 
 if [[ "${ROLE}" == "master" ]]; then
   log_info "Installing K3s Control Plane on master..."
-  # 채널 고정 — 미고정 설치는 재현 불가 드리프트 (1.36.3이 소리 없이 설치된 실측 사례)
-  INSTALL_K3S_CHANNEL="v${K8S_VERSION}" K3S_NODE_NAME="${NODE_NAME}" INSTALL_K3S_EXEC="${K3S_EXEC_FLAGS}" sh "${K3S_INSTALLER}"
+  # D-UPS-7: 정확한 버전 고정 — 채널 설치는 재현 불가 드리프트(1.36.3이 소리 없이 설치된 실측 사례)
+  INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_VERSION="${K3S_VERSION}" K3S_NODE_NAME="${NODE_NAME}" INSTALL_K3S_EXEC="${K3S_EXEC_FLAGS}" sh "${K3S_INSTALLER}"
 
   sudo mkdir -p ~/.kube
   sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config
@@ -87,6 +105,6 @@ else
     exit 1
   fi
 
-  INSTALL_K3S_CHANNEL="v${K8S_VERSION}" K3S_URL="https://${MASTER_IP}:6443" K3S_TOKEN="${K3S_TOKEN}" K3S_NODE_NAME="${NODE_NAME}" INSTALL_K3S_EXEC="--node-ip=${NODE_IP}" sh "${K3S_INSTALLER}"
+  INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_VERSION="${K3S_VERSION}" K3S_URL="https://${MASTER_IP}:6443" K3S_TOKEN="${K3S_TOKEN}" K3S_NODE_NAME="${NODE_NAME}" INSTALL_K3S_EXEC="--node-ip=${NODE_IP}" sh "${K3S_INSTALLER}"
   log_success "Worker node ${NODE_NAME} joined."
 fi

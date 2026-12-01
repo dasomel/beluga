@@ -29,9 +29,17 @@
 - **D-UPS-3, k3s (3행):** `scripts/cluster/02-k8s-init.sh`가 `get.k3s.io`를 `sh`로 파이프하는 대신
   `v1.36.6+k3s1` 태그의 k3s 설치 스크립트를 `fetch_verified`로 받아(고정) 실행한다. 태그 스크립트와
   2026-12-01의 `get.k3s.io` 내용은 SUSE/Fedora/CoreOS 감지 분기만 다르고 Ubuntu 경로는 같다.
-  **남은 예외:** k3s 바이너리는 여전히 승인된 채널 `INSTALL_K3S_CHANNEL=v1.36`(D16)으로 결정된다. 설치
-  스크립트가 그 릴리스의 `sha256sum-<arch>.txt`와 대조하지만, 이 값은 바이너리와 같은 릴리스에서 오며 이
-  저장소에 기록된 값이 아니다. k3s 정확한 버전 고정은 소유자의 버전 결정이다.
+- **D-UPS-7, k3s 바이너리 (3행), 2026-12-01 소유자 승인 권장안:** 바이너리를 채널 `v1.36`(D16) 대신 정확한
+  릴리스 `v1.36.6+k3s1`로 고정한다. `02-k8s-init.sh`가 릴리스의 `k3s`(amd64) 또는 `k3s-arm64`를
+  `configs/upstream-artifacts.sha256`에 기록된 해시로 `fetch_verified`를 거쳐 받아 `/usr/local/bin/k3s`에
+  설치하고, 고정된 설치 스크립트를 `INSTALL_K3S_SKIP_DOWNLOAD=true`로 실행한다. 채널이나
+  `INSTALL_K3S_VERSION`만 쓰면 설치 스크립트가 바이너리를 내려받아 같은 릴리스의 `sha256sum-<arch>.txt`와만
+  대조하므로, 릴리스가 바꿔치기되어도 통과한다. 기록한 해시는 릴리스 체크섬 파일·로컬 재계산과 같고,
+  2026-12-01에 `master-1`과 `worker-1`(arm64)은 고정한 `k3s-arm64`와 정확히 같은 바이너리를 실행했다
+  (`sha256sum /usr/local/bin/k3s`). **업그레이드 절차:** `02-k8s-init.sh`의 `K3S_VERSION`과 리터럴 URL 3개,
+  잠금 항목 3개(설치 스크립트, `k3s`, `k3s-arm64`; 해시는 릴리스의 `sha256sum-<arch>.txt`에서 가져와 로컬에서
+  다시 계산), `VERSIONS.md`의 k3s 행 2개를 함께 올린다. 서로 다른 릴리스를 가리키면 게이트가 실패한다. 이미
+  실행 중인 노드는 이 스크립트로 업그레이드되지 않는다.
 - **D-UPS-4/5/6, CI 게이트 (`scripts/ci/check-upstream-artifacts.py`, 이미 `make validate`에 포함):**
   - `scripts/**/*.sh`와 `csp/**/*.sh`를 검사한다(Terraform 디렉터리는 저장소 상대 경로로 제외). 백슬래시
     이어쓰기를 합친 논리 줄 단위다.
@@ -46,11 +54,12 @@
   - `Dockerfile*`: `RUN`의 각 `&&`/`;`/`|` 조각에서 Python 패키지 설치는 `--require-hashes`가 있어야
     하고(주석은 인정하지 않음), `RUN`은 위 두 규칙에 걸리면 안 되며, URL에서의 `ADD`는
     `--checksum=sha256:<64 hex>`가 필요하다.
-  - 규칙 `k3s-channel`: 채널 기반 k3s 설치는 문서화된 예외가 필요하다.
+  - 규칙 `k3s-binary`(D-UPS-7, 예외 없음): 채널 기반 k3s 설치, 또는 `INSTALL_K3S_SKIP_DOWNLOAD=true` 없이
+    설치 스크립트를 실행하면 실패한다.
   - 예외는 (규칙 id, 저장소 상대 파일, 줄 조각)으로 지정하고 owner·reason·issue를 가지며, `EXCEPTABLE`
-    규칙(현재 `k3s-channel`뿐)에만 허용된다. 따라서 예외가 `curl -sfL https://get.k3s.io | ... sh -`를
-    다시 들여보낼 수 없고, 자가 테스트가 바로 그 되돌림을 검사한다. 필드 누락, 다른 규칙에 대한 예외,
-    stale 예외는 게이트를 실패시킨다.
+    규칙에만 허용된다. D-UPS-7이 마지막 예외(k3s 채널)를 없애 `EXCEPTABLE`은 지금 비어 있다. 자가 테스트는
+    `curl -sfL https://get.k3s.io | ... sh -`와 채널 설치로의 되돌림이 모두 실패하는지 검사한다. 필드 누락,
+    다른 규칙에 대한 예외, stale 예외는 게이트를 실패시킨다.
   - D-UPS-6: k3s 설치 스크립트와 Helm tarball URL은 Kakao 이그레스 확인을 포함해 어디에 나오든 잠금
     파일에 고정돼 있어야 하고, `VERSIONS.md`의 `Helm CLI (bootstrap)`·`k3s installer script` 행은 잠금
     파일의 버전(각 하나)과 같아야 한다.
@@ -67,7 +76,7 @@
   컨테이너에서 `check-upstream-artifacts.py`가 실패하던 원인이다. Ubuntu 24.04의 `mawk`는 지원하므로
   `ubuntu-latest` CI에는 영향이 없었다. 이제 `length()`와 문자 클래스로 검사한다.
 
-**여전히 저장소 코드로 검증하지 않는 것**(변경 없음): 채널로 결정되는 k3s 바이너리(위), Helm 차트 3개(버전
+**여전히 저장소 코드로 검증하지 않는 것**(k3s 바이너리는 이제 고정되어 제외): Helm 차트 3개(버전
 고정만), digest 없는 차트 이미지, Airflow·Superset·clickstream 템플릿의 런타임 `pip`/`uv` 설치, Vagrant
 박스, apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증).
 

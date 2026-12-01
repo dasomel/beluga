@@ -4,15 +4,18 @@
 1) configs/upstream-artifacts.sha256 형식(64 hex + https URL, 중복 금지)
 2) scripts/와 csp/ 아래 셸(백슬래시 이어쓰기를 합친 논리 줄)이 원격 내용을 검증 없이 실행/적용하거나
    (remote-exec) 파일·압축 해제로 내려받지(file-download) 않음 — fetch_verified를 거친다(D-UPS-4/5)
-3) fetch_verified URL과 k3s 설치 스크립트·Helm tarball URL이 모두 잠금 파일에 존재(D-UPS-6)
+3) fetch_verified URL과 k3s 설치 스크립트·k3s 바이너리·Helm tarball URL이 모두 잠금 파일에 존재(D-UPS-6/7)
 4) Dockerfile: RUN의 각 명령 조각마다 Python 패키지 설치는 --require-hashes, 원격 실행/다운로드 금지,
    ADD URL은 --checksum=sha256 필수(D-UPS-4/5)
-5) k3s 채널 설치(INSTALL_K3S_CHANNEL)는 문서화된 예외로만(D16, D-UPS-3)
-6) VERSIONS.md의 Helm CLI·k3s 설치 스크립트 행이 잠금 파일의 버전과 일치(D-UPS-6)
+5) k3s는 잠금 파일로 검증한 바이너리로만 설치: 채널 설치(INSTALL_K3S_CHANNEL)와 INSTALL_K3S_SKIP_DOWNLOAD=true
+   없는 설치 스크립트 실행을 거부하며 예외는 없다(D-UPS-7, D16 대체)
+6) VERSIONS.md의 Helm CLI·k3s 설치 스크립트·k3s 바이너리 행이 잠금 파일의 버전과, 02-k8s-init.sh의
+   K3S_VERSION이 그 k3s 릴리스와 일치(D-UPS-6/7)
 7) scripts/common/verified-fetch.sh의 fail-closed 동작을 file:// URL로 실측(음성 fixture)
 
 D1/D-UPS-5: 남은 검증 공백은 EXCEPTIONS에 (규칙 id, 경로, 줄 조각)과 owner·reason·issue로만 허용하며,
-예외를 받는 규칙은 EXCEPTABLE뿐이다(현재 k3s-channel). 다른 규칙에 대한 예외, 빈 필드, 더 이상 어떤
+예외를 받는 규칙은 EXCEPTABLE뿐이다(현재 없음: D-UPS-7로 마지막 예외인 k3s 채널이 사라졌다). 다른 규칙에
+대한 예외, 빈 필드, 더 이상 어떤
 줄과도 맞지 않는(stale) 예외는 실패한다. 이 게이트는 줄 단위 휴리스틱이다: 변수에 담긴 URL로 셸을 실행하는
 경우(예: `bash "$INSTALLER"`)나 Python urllib 같은 언어 내부 다운로드는 잡지 못한다.
 """
@@ -38,8 +41,8 @@ ENV = rf"(?:{BINPATH}env\b(?:\s+-\S+)*\s+)?"
 REMOTE_URL = r"https?://(?!(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?=[:/\s\"']|$))"
 REDIRECT = r"\s1?>{1,2}\s*(?!/dev/null\b|&)\S"
 # D-UPS-5: every rule has an id. Only rules in EXCEPTABLE accept an exception, so a documented
-# exception for one rule can never satisfy another (a k3s channel exception does not let
-# `curl ... | sh` back in).
+# exception for one rule can never satisfy another. D-UPS-7 removed the last exception (the k3s
+# channel); the mechanism stays for a future, reviewed gap.
 RULES = {
     # remote content executed or applied without fetch_verified
     "remote-exec": [
@@ -66,30 +69,32 @@ RULES = {
                    r"|--output-document(?:=|\s+)(?:-|/dev/null)\b))"),
         re.compile(rf"\b{DL}\b(?=[^\n]*{REMOTE_URL})[^\n]*\|\s*{SUDO}{BINPATH}(?:tar|unzip|gunzip|bunzip2|xz|zcat|install|tee|dd|cpio)\b"),
     ],
-    # k3s binary resolved by a channel instead of an exact, hashed version
-    "k3s-channel": [re.compile(r"\bINSTALL_K3S_CHANNEL=")],
+    # D-UPS-7: the k3s binary must be the lock-verified one. A channel install, or any installer run
+    # without INSTALL_K3S_SKIP_DOWNLOAD=true (the installer would download and self-check the binary),
+    # is rejected; there is no exception.
+    "k3s-binary": [
+        re.compile(r"\bINSTALL_K3S_CHANNEL="),
+        re.compile(r"^(?!.*\bINSTALL_K3S_SKIP_DOWNLOAD=[\"']?true\b)(?=.*\bINSTALL_K3S_\w+=).*\bsh\s+\S"),
+    ],
 }
-EXCEPTABLE = {"k3s-channel"}
+EXCEPTABLE: set[str] = set()
 # The verified download implementation itself is the one place allowed to write curl output to a file.
 IMPLEMENTATION_FILES = {"scripts/common/verified-fetch.sh"}
 # (rule id, repo-relative path, line fragment) -> owner, reason, issue.
-EXCEPTIONS = {
-    ("k3s-channel", "scripts/cluster/02-k8s-init.sh", "INSTALL_K3S_CHANNEL="): {
-        "owner": "dasomel",
-        "reason": "k3s binary resolved by the approved release channel (D16); the pinned installer "
-                  "(D-UPS-3) checks it against that release's sha256sum file, not a hash in this repo",
-        "issue": "#103",
-    },
-}
+EXCEPTIONS: dict = {}
 # Installer URLs that must be lock-pinned wherever they appear (download or probe), so the bootstrap
 # and the Kakao egress probe cannot drift apart (D-UPS-6).
 PINNED_URL = re.compile(r"https://(?:raw\.githubusercontent\.com/k3s-io/k3s/[^\s\"']+/install\.sh"
+                        r"|github\.com/k3s-io/k3s/releases/download/[^\s\"']+"
                         r"|get\.helm\.sh/helm-[^\s\"']+\.tar\.gz)")
 VERSIONS = REPO_ROOT / "VERSIONS.md"
 VERSION_ROWS = {
     "Helm CLI (bootstrap)": re.compile(r"https://get\.helm\.sh/helm-(v[0-9][^-/]*)-linux-[a-z0-9]+\.tar\.gz"),
     "k3s installer script": re.compile(r"https://raw\.githubusercontent\.com/k3s-io/k3s/([^/]+)/install\.sh"),
+    "k3s binary": re.compile(r"https://github\.com/k3s-io/k3s/releases/download/([^/]+)/k3s(?:-arm64)?"),
 }
+K3S_INIT = REPO_ROOT / "scripts" / "cluster" / "02-k8s-init.sh"
+K3S_VERSION_LINE = re.compile(r'^K3S_VERSION="([^"]+)"$', re.M)
 DOCKER_ADD_URL = re.compile(r"^\s*ADD\b(?![^\n]*--checksum=sha256:[0-9a-f]{64})[^\n]*\bhttps?://", re.I)
 PIP_INSTALL = re.compile(r"\b(?:pip[0-9.]*|python[0-9.]*\s+-m\s+pip|uv\s+pip)\s+install\b")
 
@@ -144,8 +149,8 @@ def inline_verified(code: str) -> bool:
     return bool(targets) and targets <= set(HASHED_TARGET.findall(code))
 
 
-def excepted(rule: str, rel: str, code: str, exceptions, used: set) -> bool:
-    if rule not in EXCEPTABLE:
+def excepted(rule: str, rel: str, code: str, exceptions, used: set, exceptable=None) -> bool:
+    if rule not in (EXCEPTABLE if exceptable is None else exceptable):
         return False
     for key in exceptions:
         if key[0] == rule and key[1] == rel and key[2] in code:
@@ -154,7 +159,7 @@ def excepted(rule: str, rel: str, code: str, exceptions, used: set) -> bool:
     return False
 
 
-def scan_script(rel: str, text: str, lock: dict[str, str], exceptions=None, used=None) -> list[str]:
+def scan_script(rel: str, text: str, lock: dict[str, str], exceptions=None, used=None, exceptable=None) -> list[str]:
     exceptions = EXCEPTIONS if exceptions is None else exceptions
     used = set() if used is None else used
     errors = []
@@ -172,7 +177,8 @@ def scan_script(rel: str, text: str, lock: dict[str, str], exceptions=None, used
                 continue
             if rule == "file-download" and inline_verified(code):
                 continue
-            if any(pattern.search(code) for pattern in patterns) and not excepted(rule, rel, code, exceptions, used):
+            if any(pattern.search(code) for pattern in patterns) and not excepted(rule, rel, code, exceptions, used,
+                                                                                   exceptable):
                 errors.append(f"{rel}:{number}: [{rule}] unverified remote artifact (use fetch_verified): {code.strip()}")
     return errors
 
@@ -201,13 +207,14 @@ def scan_dockerfile(rel: str, text: str) -> list[str]:
     return errors
 
 
-def check_exceptions(exceptions, used: set) -> list[str]:
+def check_exceptions(exceptions, used: set, exceptable=None) -> list[str]:
+    exceptable = EXCEPTABLE if exceptable is None else exceptable
     errors = []
     for key, meta in exceptions.items():
         if len(key) != 3:
             errors.append(f"exception {key}: expected (rule, path, fragment)")
             continue
-        if key[0] not in EXCEPTABLE:
+        if key[0] not in exceptable:
             errors.append(f"exception {key}: rule '{key[0]}' does not accept exceptions")
         for field in ("owner", "reason", "issue"):
             if not str((meta or {}).get(field, "")).strip():
@@ -231,6 +238,18 @@ def check_version_rows(lock: dict[str, str], versions_text: str) -> list[str]:
     return errors
 
 
+def check_k3s_version(lock: dict[str, str], init_text: str) -> list[str]:
+    """02-k8s-init.sh's K3S_VERSION must name the one k3s release the lock pins (installer and binaries)."""
+    tags = {m.group(1) for url in lock for pattern in (VERSION_ROWS["k3s installer script"], VERSION_ROWS["k3s binary"])
+            for m in [pattern.fullmatch(url)] if m}
+    declared = K3S_VERSION_LINE.findall(init_text)
+    if len(declared) != 1:
+        return [f"{K3S_INIT.relative_to(REPO_ROOT)}: expected exactly one K3S_VERSION=\"...\" line"]
+    if tags != {declared[0]}:
+        return [f"{K3S_INIT.relative_to(REPO_ROOT)}: K3S_VERSION {declared[0]} but the lock pins k3s {sorted(tags)}"]
+    return []
+
+
 SHELL_ROOTS = ("scripts", "csp")
 SKIP_PARTS = {"terraform", ".terraform", "node_modules", ".git", ".claude"}
 # Fixture text only; assembled so check-dependency-integrity.py does not read it as a real install line.
@@ -252,6 +271,7 @@ def scan_repo(lock: dict[str, str]) -> list[str]:
         errors += scan_dockerfile(str(rel), path.read_text(encoding="utf-8"))
     errors += check_exceptions(EXCEPTIONS, used)
     errors += check_version_rows(lock, VERSIONS.read_text(encoding="utf-8"))
+    errors += check_k3s_version(lock, K3S_INIT.read_text(encoding="utf-8"))
     return errors
 
 
@@ -313,7 +333,8 @@ def self_test() -> None:
             raise AssertionError("self-test 'download failure fails closed'")
 
     lock = {"https://example.com/ok.yaml": "a" * 64,
-            "https://raw.githubusercontent.com/k3s-io/k3s/v1.0.0+k3s1/install.sh": "b" * 64}
+            "https://raw.githubusercontent.com/k3s-io/k3s/v1.0.0+k3s1/install.sh": "b" * 64,
+            "https://github.com/k3s-io/k3s/releases/download/v1.0.0+k3s1/k3s-arm64": "c" * 64}
     negatives = {
         "kubectl apply from URL": "kubectl apply -f https://example.com/x.yaml\n",
         "kubectl -f=URL": "kubectl apply -f=https://example.com/x.yaml\n",
@@ -349,7 +370,12 @@ def self_test() -> None:
         "wget piped to tar": "wget -qO- https://example.com/tool.tgz | tar xz\n",
         "wget download": "wget https://example.com/tool.tgz\n",
         "wget -O file": "wget -O /tmp/tool https://example.com/tool\n",
-        "k3s by channel without exception": "INSTALL_K3S_CHANNEL=v1.36 sh /tmp/install.sh\n",
+        "k3s by channel": "INSTALL_K3S_CHANNEL=v1.36 sh /tmp/install.sh\n",
+        "k3s by channel next to SKIP_DOWNLOAD": "INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_CHANNEL=v1.36 sh /tmp/i.sh\n",
+        "k3s by version (installer downloads the binary)": 'INSTALL_K3S_VERSION="v1.0.0+k3s1" sh "${K3S_INSTALLER}"\n',
+        "k3s installer without SKIP_DOWNLOAD": 'K3S_URL="https://m:6443" INSTALL_K3S_EXEC="--x" sh "${I}"\n',
+        "k3s SKIP_DOWNLOAD=false": 'INSTALL_K3S_SKIP_DOWNLOAD=false INSTALL_K3S_EXEC="--x" sh "${I}"\n',
+        "unpinned k3s binary URL": "fetch_verified https://github.com/k3s-io/k3s/releases/download/v9/k3s /tmp/k\n",
         "curl piped to /bin/bash": "curl -sfL https://example.com/i.sh | /bin/bash\n",
         "curl piped to /usr/bin/env bash": "curl -sfL https://example.com/i.sh | /usr/bin/env bash\n",
         "curl piped to sudo -u root bash": "curl -sfL https://example.com/i.sh | sudo -u root bash\n",
@@ -363,11 +389,13 @@ def self_test() -> None:
     for name, text in negatives.items():
         if not scan_script("scripts/x.sh", text, lock):
             raise AssertionError(f"self-test '{name}' was not rejected")
-    # The exact revert of D-UPS-3 must fail even though the k3s channel exception exists for this file.
-    revert = ('  curl -sfL https://get.k3s.io | INSTALL_K3S_CHANNEL="v${K8S_VERSION}" '
-              'K3S_NODE_NAME="${NODE_NAME}" INSTALL_K3S_EXEC="${K3S_EXEC_FLAGS}" sh -\n')
-    if not scan_script("scripts/cluster/02-k8s-init.sh", revert, lock, EXCEPTIONS, set()):
-        raise AssertionError("self-test: reverting to curl | sh passed through the k3s channel exception")
+    # The exact reverts of D-UPS-3 and D-UPS-7 must fail.
+    for revert in ('  curl -sfL https://get.k3s.io | INSTALL_K3S_CHANNEL="v${K8S_VERSION}" '
+                   'K3S_NODE_NAME="${NODE_NAME}" INSTALL_K3S_EXEC="${K3S_EXEC_FLAGS}" sh -\n',
+                   '  INSTALL_K3S_CHANNEL="v${K8S_VERSION}" K3S_NODE_NAME="${NODE_NAME}" '
+                   'INSTALL_K3S_EXEC="${K3S_EXEC_FLAGS}" sh "${K3S_INSTALLER}"\n'):
+        if not scan_script("scripts/cluster/02-k8s-init.sh", revert, lock, EXCEPTIONS, set()):
+            raise AssertionError(f"self-test: k3s revert accepted: {revert.strip()}")
     positives = (
         "fetch_verified https://example.com/ok.yaml /tmp/x\n",
         "curl -fsS -o /dev/null --max-time 20 https://example.com\n",
@@ -384,33 +412,56 @@ def self_test() -> None:
         "curl -fsS https://example.com/health 2>/tmp/err.log\n",
         "curl -fsSL -o /tmp/a https://example.com/a; printf '%s\\n' '" + "a" * 64 + "  /tmp/a' | sha256sum -c -\n",
         "curl -o /dev/null https://raw.githubusercontent.com/k3s-io/k3s/v1.0.0+k3s1/install.sh\n",
+        '  aarch64) K3S_BINARY_URL="https://github.com/k3s-io/k3s/releases/download/v1.0.0+k3s1/k3s-arm64" ;;\n',
+        '  INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_VERSION="${K3S_VERSION}" K3S_NODE_NAME="${N}" '
+        'INSTALL_K3S_EXEC="${F}" sh "${K3S_INSTALLER}"\n',
     )
     for ok in positives:
         if scan_script("scripts/x.sh", ok, lock):
             raise AssertionError(f"self-test: harmless line rejected: {ok!r}")
     if scan_script("scripts/common/verified-fetch.sh", 'curl -fsSL "${url}" -o "${tmp}"\n', lock):
         raise AssertionError("self-test: the verified-fetch implementation itself was rejected")
-    exc = {("k3s-channel", "scripts/x.sh", "INSTALL_K3S_CHANNEL="): {"owner": "o", "reason": "r", "issue": "#1"}}
+    # The exception mechanism, exercised with a rule made exceptable only for this test.
+    test_exceptable = {"k3s-binary"}
+    exc = {("k3s-binary", "scripts/x.sh", "INSTALL_K3S_CHANNEL="): {"owner": "o", "reason": "r", "issue": "#1"}}
     used: set = set()
-    if scan_script("scripts/x.sh", "INSTALL_K3S_CHANNEL=v1 sh /tmp/i.sh\n", lock, exc, used) or not used:
+    if scan_script("scripts/x.sh", "INSTALL_K3S_CHANNEL=v1 sh /tmp/i.sh\n", lock, exc, used, test_exceptable) or not used:
         raise AssertionError("self-test: documented exception not honoured")
-    if not check_exceptions(exc, set()):
+    if not check_exceptions(exc, set(), test_exceptable):
         raise AssertionError("self-test: stale exception accepted")
-    key = ("k3s-channel", "a", "b")
-    if not check_exceptions({key: {"owner": "o", "reason": "", "issue": "#1"}}, {key}):
+    key = ("k3s-binary", "a", "b")
+    if not check_exceptions({key: {"owner": "o", "reason": "", "issue": "#1"}}, {key}, test_exceptable):
         raise AssertionError("self-test: exception without a reason accepted")
+    # With the shipped (empty) EXCEPTABLE, the same exception is refused and does not hide the hit.
+    if not scan_script("scripts/x.sh", "INSTALL_K3S_CHANNEL=v1 sh /tmp/i.sh\n", lock, exc, set()):
+        raise AssertionError("self-test: an exception satisfied the non-exceptable k3s-binary rule")
+    if not check_exceptions(exc, set(exc)):
+        raise AssertionError("self-test: exception for the non-exceptable k3s-binary rule accepted")
     wide = {("remote-exec", "scripts/x.sh", "curl"): {"owner": "o", "reason": "r", "issue": "#1"}}
     if not scan_script("scripts/x.sh", "curl -sfL https://example.com/i.sh | bash\n", lock, wide, set()):
         raise AssertionError("self-test: an exception satisfied a non-exceptable rule")
     if not check_exceptions(wide, set(wide)):
         raise AssertionError("self-test: exception for a non-exceptable rule accepted")
-    versions = "| Helm CLI (bootstrap) | v3.16.4 | - |\n| k3s installer script | v1.0.0+k3s1 | - |\n"
+    versions = ("| Helm CLI (bootstrap) | v3.16.4 | - |\n| k3s installer script | v1.0.0+k3s1 | - |\n"
+                "| k3s binary | v1.0.0+k3s1 | - |\n")
     vlock = {"https://get.helm.sh/helm-v3.16.4-linux-arm64.tar.gz": "c" * 64,
-             "https://raw.githubusercontent.com/k3s-io/k3s/v1.0.0+k3s1/install.sh": "d" * 64}
+             "https://raw.githubusercontent.com/k3s-io/k3s/v1.0.0+k3s1/install.sh": "d" * 64,
+             "https://github.com/k3s-io/k3s/releases/download/v1.0.0+k3s1/k3s": "e" * 64,
+             "https://github.com/k3s-io/k3s/releases/download/v1.0.0+k3s1/k3s-arm64": "f" * 64}
     if check_version_rows(vlock, versions):
         raise AssertionError("self-test: matching VERSIONS.md rows rejected")
     if not check_version_rows(vlock, versions.replace("v3.16.4", "v3.17.0")):
         raise AssertionError("self-test: VERSIONS.md drift from the lock accepted")
+    if not check_version_rows({**vlock, "https://github.com/k3s-io/k3s/releases/download/v1.0.1+k3s1/k3s": "0" * 64},
+                              versions):
+        raise AssertionError("self-test: k3s binaries pinned at two releases accepted")
+    if check_k3s_version(vlock, 'K3S_VERSION="v1.0.0+k3s1"\n'):
+        raise AssertionError("self-test: matching K3S_VERSION rejected")
+    if not check_k3s_version(vlock, 'K3S_VERSION="v1.0.1+k3s1"\n'):
+        raise AssertionError("self-test: K3S_VERSION drift from the lock accepted")
+    if not check_k3s_version({**vlock, "https://github.com/k3s-io/k3s/releases/download/v1.0.1+k3s1/k3s": "0" * 64},
+                             'K3S_VERSION="v1.0.0+k3s1"\n'):
+        raise AssertionError("self-test: installer and binary at different k3s releases accepted")
     for name, text in {
         "docker pip without hashes": f"RUN {PIP_CMD} --no-cache-dir -r requirements.txt\n",
         "docker pip continued without hashes": f"RUN {PIP_CMD} \\\n    -r requirements.txt\n",

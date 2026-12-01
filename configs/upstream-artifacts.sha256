@@ -15,6 +15,10 @@ fe97ba3cef1c5efaaaee587ffff34d054a57168e7f17d2100ba71eadb710eb84  https://raw.gi
 # Upstream .sha256sum files and a local recomputation agreed on 2026-12-01.
 d3f8f15b3d9ec8c8678fbf3280c3e5902efabe5912e2f9fcf29107efbc8ead69  https://get.helm.sh/helm-v3.16.4-linux-arm64.tar.gz
 fc307327959aa38ed8f9f7e66d45492bb022a66c3e5da6063958254b9767d179  https://get.helm.sh/helm-v3.16.4-linux-amd64.tar.gz
-# D-UPS-3: k3s installer script at a release tag instead of get.k3s.io (02-k8s-init.sh). The binary
-# itself is still resolved by the approved channel (D16); see check-upstream-artifacts.py EXCEPTIONS.
+# D-UPS-3: k3s installer script at a release tag instead of get.k3s.io (02-k8s-init.sh).
 46177d4c99440b4c0311b67233823a8e8a2fc09693f6c89af1a7161e152fbfad  https://raw.githubusercontent.com/k3s-io/k3s/v1.36.6+k3s1/install.sh
+# D-UPS-7: k3s binary at the same exact release, per node arch (02-k8s-init.sh, installed with
+# INSTALL_K3S_SKIP_DOWNLOAD=true). From the release's sha256sum-amd64.txt / sha256sum-arm64.txt; a local
+# recomputation agreed on 2026-12-01, and the live Vagrant nodes (arm64) run exactly the arm64 binary.
+66ceb8e67edfa547195135d74783bfadc2ecc04a91059e90ae5f70a3dbc98c15  https://github.com/k3s-io/k3s/releases/download/v1.36.6+k3s1/k3s
+49dcecdb4f64f5e92bdc52d204d407fb39729e492f09074488125ee58b6f2895  https://github.com/k3s-io/k3s/releases/download/v1.36.6+k3s1/k3s-arm64

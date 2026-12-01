@@ -36,7 +36,7 @@
 | `VERSIONS.md`가 컴포넌트와 이미지 버전의 단일 원천이다 | [`VERSIONS.md:1-5`](../VERSIONS.md) (행: 플랫폼 [`:14-20`](../VERSIONS.md#L14-L20), Strimzi [`:28`](../VERSIONS.md#L28)) |
 | `make validate`는 `VERSIONS.md`와 렌더링된 이미지 간 드리프트 검사를 실행한다(차트 조합 2개). 오퍼레이터 버전은 부트스트랩 스크립트의 고정값과 대조한다 | [`Makefile:64`](../Makefile#L64), [`check-version-consistency.py:18-22`](../scripts/ci/check-version-consistency.py#L18-L22), [`:150`](../scripts/ci/check-version-consistency.py#L150) |
 | 오퍼레이터와 기본 add-on은 ArgoCD Application이 **아니다**. 부트스트랩 스크립트가 ArgoCD v3.5.0(`:23`), cert-manager 1.21.1(`:299`), CNPG 1.30.0(`:306`), Strimzi 1.1.0(`:313`)을 `kubectl apply`로 적용하고, Flink 오퍼레이터는 `helm upgrade --install` 1.15.0(`:320-322`)으로 적용한다. 다운로드는 SHA-256으로 잠겨 있다 | [`01-argocd-bootstrap.sh:23-24`](../scripts/gitops/01-argocd-bootstrap.sh#L23-L24), [`:299-300`](../scripts/gitops/01-argocd-bootstrap.sh#L299-L300), [`:306-307`](../scripts/gitops/01-argocd-bootstrap.sh#L306-L307), [`:313`](../scripts/gitops/01-argocd-bootstrap.sh#L313), [`:320-322`](../scripts/gitops/01-argocd-bootstrap.sh#L320-L322), [`upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256) |
-| k3s는 **채널**에서 설치된다(`INSTALL_K3S_CHANNEL=v${K8S_VERSION}`, `K8S_VERSION=1.36`). 즉 패치 레벨은 설치 시점에 채널이 제공하는 값이며, `scripts/cluster/`에 업그레이드 스크립트는 없다 | [`cluster.env:21`](../configs/cluster.env#L21), [`02-k8s-init.sh:32`](../scripts/cluster/02-k8s-init.sh#L32), [`:61`](../scripts/cluster/02-k8s-init.sh#L61) |
+| k3s는 **채널**에서 설치되었다(`INSTALL_K3S_CHANNEL=v${K8S_VERSION}`, `K8S_VERSION=1.36`). 즉 패치 레벨은 설치 시점에 채널이 제공하는 값이었다. **2026-12-01(D-UPS-7)부터 부트스트랩은 정확한 릴리스 `v1.36.6+k3s1`을 잠금 파일로 검증한 바이너리로 설치한다.** `scripts/cluster/`에 업그레이드 스크립트는 없다 | [`cluster.env:21`](../configs/cluster.env#L21), [`02-k8s-init.sh:32`](../scripts/cluster/02-k8s-init.sh#L32), [`:61`](../scripts/cluster/02-k8s-init.sh#L61) |
 | 워크로드 차트(`beluga-platform`, `beluga-data`)는 ArgoCD가 `targetRevision: HEAD`에서 `automated: {prune: true, selfHeal: true}`로 배포한다 | [`beluga-data.yaml:10`](../gitops/apps/beluga-data.yaml#L10), [`:20-26`](../gitops/apps/beluga-data.yaml#L20-L26) |
 | 알려진 비호환성은 `VERSIONS.md` 비고에 자유 서술로만 기록된다(예: Strimzi 0.45는 "incompatible with K8s 1.36"으로 측정됨, APISIX Ingress Controller 2.x와 etcd 3.5는 보류). 구조화된 매트릭스는 없다 | [`VERSIONS.md:28`](../VERSIONS.md#L28), [`:48-49`](../VERSIONS.md#L48-L49) |
 | 부트스트랩 재실행 업그레이드 경로는 실패를 삼킨다. `kubectl apply ... cnpg.yaml \|\| true`(그리고 Strimzi apply, Flink 오퍼레이터 `helm upgrade`, 마지막 차트 `helm template \| kubectl apply`에도 같은 `\|\| true`)이므로 실패한 오퍼레이터 업그레이드가 성공처럼 보일 수 있다. 재실행 시 각 단계의 결과를 명시적으로 확인해야 한다 | [`01-argocd-bootstrap.sh:307`](../scripts/gitops/01-argocd-bootstrap.sh#L307), [`:315`](../scripts/gitops/01-argocd-bootstrap.sh#L315), [`:325`](../scripts/gitops/01-argocd-bootstrap.sh#L325), [`:346`](../scripts/gitops/01-argocd-bootstrap.sh#L346), [`:361`](../scripts/gitops/01-argocd-bootstrap.sh#L361) |
@@ -162,7 +162,7 @@ Trino 코디네이터, Keycloak, Lakekeeper, APISIX, Flink JobManager는 레플�
 | D3 | 호환성 매트릭스의 위치 | 새 `docs/lifecycle-matrix.md`와 validate 검사(4.7) |
 | D4 | 리허설 환경 규모와 주기 | 릴리스마다 4-VM 전체 프로필. 더 저렴한 대안은 소유자 입력 필요 |
 | D5 | 오퍼레이터/ArgoCD를 GitOps 아래로 옮길 것인가 | 보류. 먼저 부트스트랩 재실행 경로를 문서화 |
-| D6 | 채널 대신 k3s 패치 버전을 고정할 것인가 | 고정 권장(재현 가능한 리허설). 패치 지연은 소유자가 저울질 |
+| D6 | 채널 대신 k3s 패치 버전을 고정할 것인가 | **2026-12-01 결정(소유자 승인 권장안): `v1.36.6+k3s1`로 고정, D-UPS-7.** 패치 업데이트는 이제 명시적인 버전 올림이 필요하다 |
 | D7 | 싱글턴 상태 저장 업그레이드의 다운타임 수용 | 학습 프로필에서는 예. HA 프로필과 함께 재검토 |
 
 ---

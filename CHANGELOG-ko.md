@@ -82,6 +82,7 @@
 
 ### Security
 
+- k3s를 정확한 릴리스 `v1.36.6+k3s1`로 고정한다(D-UPS-7, #103; 소유자 승인 권장안, D16 채널 설치 대체). 노드 부트스트랩이 `k3s`(amd64) 또는 `k3s-arm64`를 `configs/upstream-artifacts.sha256`에 기록된 SHA-256(릴리스 체크섬 파일·로컬 재계산과 일치, 실행 중인 arm64 노드의 바이너리와 동일)으로 `fetch_verified`를 거쳐 받고, 고정된 설치 스크립트를 `INSTALL_K3S_SKIP_DOWNLOAD=true`로 실행한다. 그래서 바이너리를 같은 릴리스의 체크섬 파일과만 대조하지 않는다. 업스트림 아티팩트 게이트의 마지막 예외가 사라졌다: 채널 설치나 `INSTALL_K3S_SKIP_DOWNLOAD=true` 없는 설치 스크립트 실행은 CI에서 실패하고, `K3S_VERSION`·잠금 파일·`VERSIONS.md`의 k3s 행이 같은 릴리스를 가리켜야 한다. 실행 중인 노드는 바뀌지 않는다.
 - Kafka에 SCRAM-SHA-512 인증을 쓰는 내부 TLS 리스너(`tls`, 포트 9095)를 평문 9092 리스너와 나란히 추가해, 클라이언트를 하나씩 옮길 수 있게 했다(D-KTLS-1, #6). 클릭스트림 생성기를 먼저 옮겼다(D-KTLS-2). 자체 KafkaUser로 TLS 연결하고, Strimzi cluster CA로 브로커를 검증하며, 평문으로 되돌아가지 않고 기동을 거부한다. 리스너 보안 게이트는 동결된 평문 리스너마다 담당자와 재검토 기한을 요구하고, 아직 9092를 쓰는 클라이언트 목록을 정확히 고정한다(D-KTLS-3). 리스너를 추가하면 브로커 세 개가 하나씩 재시작하며, 복제 계수 1인 토픽은 재시작마다 잠깐 쓸 수 없다. 전환 순서: `docs/kafka-tls-migration-ko.md`. 롤백: `strimzi.scramTlsListener.enabled: false`.
 - Trino가 bearer JWT를 로컬 검증(`use-userinfo-endpoint=false`)하고 토큰을 발급하는 모든 realm 클라이언트가 audience를 싣게 해, 다른 서비스용 토큰(예: Lakekeeper, Grafana 로그인 토큰)을 Trino에 재사용할 수 없게 했다(#454).
 - Manager 이미지 핀 `sha-8f39078b25fc2ca7e63214e33f751ffa149c05a0` 갱신으로 `hono` 4.13.16(#421)을 배포한다.
