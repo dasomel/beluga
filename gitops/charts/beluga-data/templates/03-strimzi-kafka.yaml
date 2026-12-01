@@ -60,14 +60,29 @@ spec:
     listeners:
       {{- if not .Values.strimzi.oauthListener }}
       # D22 / D24: 내부 plain(9092) 리스너 — listenerTls 플래그(기본 false)로 TLS 여부 제어.
-      # Debezium/Flink/Clickstream 등 클러스터 내부 소비자의 일괄 TLS 마이그레이션 전까지
-      # 평문 호환성을 유지하기 위해 기본 off를 유지함.
+      # Debezium/Flink 등 남은 클러스터 내부 소비자가 아래 TLS 리스너(D-KTLS-1)로 옮겨질 때까지
+      # 평문 호환성을 유지한다. 순서: docs/kafka-tls-migration.md. clickstream-gen은 옮겨졌다(D-KTLS-2).
       # [주의]: oauthListener: true 시 이 리스너가 제거되어 포트 9092 바인딩이 사라지므로,
-      # beluga-kafka-kafka-bootstrap:9092에 고정된 debezium-connect 및 clickstream-gen의 연결이 거부됩니다.
+      # 9092에 고정된 debezium-connect와 Flink SQL 잡의 연결이 거부됩니다.
       - name: plain
         port: 9092
         type: internal
         tls: {{ .Values.strimzi.listenerTls | default false }}
+      {{- end }}
+      {{- if .Values.strimzi.scramTlsListener.enabled }}
+      # D-KTLS-1 (#6): 내부 TLS 리스너 + SCRAM-SHA-512. 평문 9092와 나란히 두고 클라이언트를 하나씩 옮긴다.
+      # 인증서는 Strimzi cluster CA가 발급·갱신하며 SAN에 bootstrap 서비스 FQDN과 브로커별 주소가 들어간다.
+      # 클라이언트는 같은 streaming 네임스페이스의 beluga-kafka-cluster-ca-cert(ca.crt)로 검증한다.
+      # SCRAM을 고른 이유: KafkaUser Secret 하나(비밀번호)로 Python·Kafka Connect·Flink 커넥터가 모두
+      # 붙고, Keycloak 의존(D20 oauth)이나 클라이언트별 키스토어(mTLS)가 필요 없다. 클러스터 인가가
+      # 꺼져 있는 동안 인증된 사용자는 모든 토픽에 접근한다(인가는 D18/D14 후속).
+      # 비용: 리스너 추가·변경은 브로커를 하나씩 재시작한다(RF=1 토픽은 그 브로커가 뜰 때까지 중단).
+      - name: tls
+        port: {{ .Values.strimzi.scramTlsListener.port }}
+        type: internal
+        tls: true
+        authentication:
+          type: scram-sha-512
       {{- end }}
       {{- if .Values.strimzi.externalListenerEnabled }}
       # D22 / D24: 외부 NodePort 리스너 — 기본 비활성화, 명시적 opt-in 시에만 노출.

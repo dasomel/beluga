@@ -9,13 +9,39 @@ from datetime import datetime
 from kafka import KafkaProducer
 
 
+def security_options(env=os.environ):
+    """Client security settings from the environment (D-KTLS-2, issue #6).
+
+    SASL_SSL needs the SCRAM user, its password and the broker CA; anything missing is a
+    configuration error, never a silent fallback to plaintext. Unset means PLAINTEXT (the
+    rollback path when the TLS listener is disabled).
+    """
+    protocol = env.get("KAFKA_SECURITY_PROTOCOL", "PLAINTEXT")
+    if protocol == "PLAINTEXT":
+        return {}
+    if protocol != "SASL_SSL":
+        raise ValueError(f"unsupported KAFKA_SECURITY_PROTOCOL: {protocol}")
+    missing = [k for k in ("KAFKA_SASL_USERNAME", "KAFKA_SASL_PASSWORD", "KAFKA_SSL_CAFILE") if not env.get(k)]
+    if missing:
+        raise ValueError(f"SASL_SSL needs {', '.join(missing)}")
+    return {
+        "security_protocol": "SASL_SSL",
+        "sasl_mechanism": "SCRAM-SHA-512",
+        "sasl_plain_username": env["KAFKA_SASL_USERNAME"],
+        "sasl_plain_password": env["KAFKA_SASL_PASSWORD"],
+        "ssl_cafile": env["KAFKA_SSL_CAFILE"],
+        "ssl_check_hostname": True,
+    }
+
+
 def get_producer():
-    bootstrap_servers = os.getenv(
-        "KAFKA_BOOTSTRAP", "beluga-kafka-kafka-bootstrap:9092"
-    )
+    # No built-in default: the Deployment always sets it, and a silent plaintext fallback would
+    # hide a broken migration (D-KTLS-2).
+    bootstrap_servers = os.environ["KAFKA_BOOTSTRAP"]
     return KafkaProducer(
         bootstrap_servers=bootstrap_servers,
         value_serializer=lambda v: json.dumps(v).encode("utf-8"),
+        **security_options(),
     )
 
 

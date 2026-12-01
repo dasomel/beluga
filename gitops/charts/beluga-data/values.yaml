@@ -55,14 +55,21 @@ strimzi:
   # D20 / D22 / D24 — Kafka Keycloak OAuth 2.0 리스너 (Strimzi KRaft 지원). 기본 off (이슈 #6).
   # [주의 / Breaking Change & 호환성 제약]:
   # 1) oauthListener: true 활성화 시 내부 plain(9092) 리스너가 완전히 제거되어 9092 포트 바인딩이 사라집니다.
-  #    현재 'beluga-kafka-kafka-bootstrap:9092'에 하드코딩되어 있는 기존 내부 클라이언트(debezium-connect CDC
-  #    및 clickstream-gen 등)의 연결이 거부(connection refused)되어 즉시 중단됩니다.
+  #    현재 'beluga-kafka-kafka-bootstrap:9092'에 하드코딩되어 있는 남은 내부 클라이언트(debezium-connect CDC
+  #    및 Flink SQL 잡)의 연결이 거부(connection refused)되어 즉시 중단됩니다. clickstream-gen은 D-KTLS-2로
+  #    SCRAM-over-TLS 리스너로 옮겨져 영향이 없습니다.
   #    이들 클라이언트를 OAuth 2.0 또는 별도 TLS 리스너로 마이그레이션하기 전까지는 상용 환경에서 단독 활성화를 삼가야 합니다.
   # 2) externalListenerEnabled: true와 함께 설정할 경우, 내부 9092 평문 접근은 차단되지만 외부 NodePort(9094/30094)는
   #    여전히 tls: false 및 익명(인증 없음) 상태로 노출되므로 클러스터 외부 익명 접근이 완전 차단되지 않습니다 (보안 부채).
   oauthListener: false
   # D18 — Strimzi 네이티브 Simple ACL authorizer 및 KafkaUser CR. 기본 off (oauthListener 활성화 시 자동 연동)
   aclAuthorizer: false
+  # D-KTLS-1 (#6): 내부 TLS 리스너(9095) + SCRAM-SHA-512 인증. 평문 9092와 나란히 두고 클라이언트를
+  # 하나씩 옮긴다(docs/kafka-tls-migration.md). 추가는 브로커 순차 재시작을 일으킨다.
+  # 탈출구: false — 리스너와 KafkaUser가 빠지고, 옮긴 클라이언트는 평문 9092로 돌아간다.
+  scramTlsListener:
+    enabled: true
+    port: 9095
 
 lakekeeper:
   image: "quay.io/lakekeeper/catalog:v0.13.1"  # 2026-08-10 docker manifest inspect로 amd64+arm64 실존 확인

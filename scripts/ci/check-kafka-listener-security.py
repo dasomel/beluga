@@ -2,7 +2,9 @@
 """Ratchet gate for TLS and authentication on rendered Strimzi Kafka listeners."""
 from __future__ import annotations
 
+import datetime
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -13,18 +15,53 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 AUTH_TYPES = {"scram-sha-512", "tls", "oauth", "custom"}
 # Issue #6: exact listener contracts freeze the known debt. Remove an entry once
 # secured; changed listener attributes must be reviewed and explicitly rebased.
+# D-KTLS-3: every entry names an owner and a review-by date; the gate fails once the date
+# has passed, so plaintext debt cannot stay frozen indefinitely without a decision.
 BASELINE = {
     "Kafka/streaming/beluga-kafka/listener/plain": {
         "attributes": {"name": "plain", "port": 9092, "type": "internal", "tls": False, "authentication": None},
-        "reason": "internal plain listener has tls:false and no authentication (deferred to protect in-cluster Flink/Debezium consumers)",
+        "reason": "internal plain listener has tls:false and no authentication; kept while clients move to the "
+                  "SCRAM-over-TLS listener one at a time (docs/kafka-tls-migration.md: Debezium Connect, then the Flink SQL jobs)",
         "issue": "#6",
+        "owner": "dasomel",
+        "review_by": "2027-03-31",
     },
     "Kafka/streaming/beluga-kafka/listener/external": {
         "attributes": {"name": "external", "port": 9094, "type": "nodeport", "tls": False, "authentication": None},
         "reason": "opt-in external nodeport listener (strimzi.externalListenerEnabled: true) has tls:false and no authentication (allows anonymous access even when oauthListener: true is enabled)",
         "issue": "#6",
+        "owner": "dasomel",
+        "review_by": "2027-03-31",
     },
 }
+REQUIRED_BASELINE_FIELDS = ("attributes", "reason", "issue", "owner", "review_by")
+# Clients still on the plaintext 9092 listener. A client leaves this set when it moves to the
+# TLS listener (D-KTLS-2 moved clickstream-gen); the gate fails if a listed client stops being
+# observed (update the set) or an unlisted one appears on 9092 (a regression).
+PLAINTEXT_CLIENTS = {
+    "Deployment/streaming/debezium-connect/bootstrap",
+    "ConfigMap/streaming/flink-sql-files/bootstrap",
+}
+
+
+def baseline_entry_errors(baseline: dict, today: datetime.date) -> list[str]:
+    """D-KTLS-3: every frozen entry carries an issue, owner and a review-by date not yet passed."""
+    errors = []
+    for key, entry in baseline.items():
+        missing = [field for field in REQUIRED_BASELINE_FIELDS if not entry.get(field)]
+        if missing:
+            errors.append(f"{key}: baseline entry missing {', '.join(missing)}")
+            continue
+        if not re.fullmatch(r"#\d+", str(entry["issue"])):
+            errors.append(f"{key}: issue must be a reference like #6")
+        try:
+            review_by = datetime.date.fromisoformat(str(entry["review_by"]))
+        except ValueError:
+            errors.append(f"{key}: review_by must be YYYY-MM-DD")
+            continue
+        if review_by < today:
+            errors.append(f"{key}: review_by {review_by} has passed; secure the listener or re-approve the debt")
+    return errors
 
 
 def identity(resource: dict) -> str:
@@ -137,12 +174,14 @@ def violations(resources: list[dict]) -> dict[str, str]:
         else:
             errors[f"{cid}/review"] = "Kafka client CR requires security review (tls and authentication)"
 
+    # Deployments carry client env; ConfigMaps carry client configs such as the Flink SQL job files.
     for resource in resources:
-        if resource.get("kind") != "Deployment":
+        if resource.get("kind") not in ("Deployment", "ConfigMap"):
             continue
         text = yaml.safe_dump(resource, sort_keys=False)
         if "beluga-kafka-kafka-bootstrap:9092" in text or "bootstrap.servers:9092" in text:
-            observations[f"{identity(resource)}/bootstrap"] = "Deployment references plaintext Kafka bootstrap port 9092"
+            observations[f"{identity(resource)}/bootstrap"] = (
+                f"{resource.get('kind')} references plaintext Kafka bootstrap port 9092")
     violations.last_observations = observations
     return errors
 
@@ -273,7 +312,7 @@ spec:
             raise AssertionError(f"Certificate beluga-kafka-oauth-ca missing expected dummy trust hostname: {dns_names}")
 
     # Follow-up Fix 2: oauthListener=true alone removes plain 9092 listener, and static check
-    # must report client-bootstrap-port-9092 observations for debezium-connect and clickstream-gen.
+    # must report client-bootstrap-port-9092 observations for the clients still on 9092 (PLAINTEXT_CLIENTS).
     oauth_listeners = [
         listener
         for doc in oauth_alone_docs
@@ -286,11 +325,7 @@ spec:
         raise AssertionError("oauth 9093 listener missing or not tls:true when oauthListener=true")
     violations(oauth_alone_docs)
     oauth_observations = violations.last_observations
-    required_incompatible_clients = {
-        "Deployment/streaming/debezium-connect/bootstrap",
-        "Deployment/streaming/clickstream-gen/bootstrap",
-    }
-    missing_clients = required_incompatible_clients - set(oauth_observations)
+    missing_clients = PLAINTEXT_CLIENTS - set(oauth_observations)
     if missing_clients:
         raise AssertionError(f"oauthListener=true render did not surface incompatible 9092 clients: {missing_clients}")
 
@@ -316,7 +351,44 @@ spec:
     if "Kafka/streaming/beluga-kafka/listener/external" not in combo_violations:
         raise AssertionError("external nodeport listener gap not detected in oauth+external combination")
 
-    return len(fixtures) + 10
+    # D-KTLS-1/2: the default render carries the SCRAM-over-TLS listener and the migrated client's
+    # KafkaUser, and the clickstream generator no longer references the plaintext port.
+    default_docs = parse_resources(default_manifest)
+    default_listeners = [
+        listener
+        for doc in default_docs
+        if doc.get("kind") == "Kafka"
+        for listener in ((doc.get("spec") or {}).get("kafka") or {}).get("listeners", [])
+    ]
+    tls_listeners = [l for l in default_listeners if l.get("name") == "tls"]
+    if len(tls_listeners) != 1 or not compliant(tls_listeners[0]) or (tls_listeners[0].get("authentication") or {}).get("type") != "scram-sha-512":
+        raise AssertionError(f"default render lacks a compliant SCRAM-over-TLS listener: {tls_listeners}")
+    if any(l.get("port") == tls_listeners[0].get("port") for l in default_listeners if l is not tls_listeners[0]):
+        raise AssertionError("TLS listener port collides with another listener")
+    users = {(d.get("metadata") or {}).get("name"): d for d in default_docs if d.get("kind") == "KafkaUser"}
+    if ((users.get("clickstream-gen") or {}).get("spec") or {}).get("authentication", {}).get("type") != "scram-sha-512":
+        raise AssertionError("KafkaUser clickstream-gen with scram-sha-512 missing from the default render")
+    violations(default_docs)
+    if any("clickstream" in key for key in violations.last_observations):
+        raise AssertionError("clickstream generator still references the plaintext 9092 bootstrap")
+    if violations.last_observations.keys() != PLAINTEXT_CLIENTS:
+        raise AssertionError(f"plaintext clients changed: {sorted(violations.last_observations)} != {sorted(PLAINTEXT_CLIENTS)}")
+    # The TLS listener stays when the OAuth listener replaces plain 9092.
+    if not any(l.get("name") == "tls" for l in oauth_listeners):
+        raise AssertionError("TLS listener must stay when oauthListener=true")
+
+    # D-KTLS-3: baseline entries need owner/review-by and expire.
+    if baseline_entry_errors(BASELINE, datetime.date(2026, 12, 1)):
+        raise AssertionError(f"baseline entries invalid: {baseline_entry_errors(BASELINE, datetime.date(2026, 12, 1))}")
+    sample = {"k": {"attributes": {"name": "x"}, "reason": "r", "issue": "#6", "owner": "o", "review_by": "2027-01-01"}}
+    if not any("has passed" in e for e in baseline_entry_errors(sample, datetime.date(2027, 1, 2))):
+        raise AssertionError("expired baseline entry was not rejected")
+    if not any("missing owner" in e for e in baseline_entry_errors({"k": dict(sample["k"], owner="")}, datetime.date(2026, 12, 1))):
+        raise AssertionError("baseline entry without owner was not rejected")
+    if not any("issue must be" in e for e in baseline_entry_errors({"k": dict(sample["k"], issue="six")}, datetime.date(2026, 12, 1))):
+        raise AssertionError("baseline entry without an issue reference was not rejected")
+
+    return len(fixtures) + 14
 
 
 def render(
@@ -388,16 +460,17 @@ def main() -> int:
             rendered_violations.update(current)
             client_observations.update(violations.last_observations)
 
-        # Assert incompatible 9092 clients are observed across the matrix profiles
-        required_incompatible_clients = {
-            "Deployment/streaming/debezium-connect/bootstrap",
-            "Deployment/streaming/clickstream-gen/bootstrap",
-        }
-        if not required_incompatible_clients.issubset(set(client_observations)):
+        # The plaintext clients across the matrix must be exactly the known, not-yet-migrated set.
+        if set(client_observations) != PLAINTEXT_CLIENTS:
             raise AssertionError(
-                f"CI matrix failed to observe incompatible 9092 clients: "
-                f"{required_incompatible_clients - set(client_observations)}"
+                f"plaintext 9092 clients changed: observed {sorted(client_observations)}, "
+                f"expected {sorted(PLAINTEXT_CLIENTS)} (update PLAINTEXT_CLIENTS and docs/kafka-tls-migration.md)"
             )
+        entry_errors = baseline_entry_errors(BASELINE, datetime.date.today())
+        for error in entry_errors:
+            print(f"FAIL: {error}", file=sys.stderr)
+        if entry_errors:
+            return 1
 
         unexpected = set(rendered_violations) - set(BASELINE)
         stale = set(BASELINE) - set(rendered_violations)
@@ -423,7 +496,8 @@ def main() -> int:
             return 1
         print("Kafka listener security ratchet passed; frozen violations:")
         for key in sorted(BASELINE):
-            print(f"- {key}: {BASELINE[key]['reason']} ({BASELINE[key]['issue']})")
+            entry = BASELINE[key]
+            print(f"- {key}: {entry['reason']} ({entry['issue']}, owner {entry['owner']}, review by {entry['review_by']})")
         for key, message in sorted(client_observations.items()):
             print(f"- observed client: {key}: {message}")
         return 0

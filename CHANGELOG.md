@@ -79,6 +79,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Security
 
+- Kafka gains an internal TLS listener (`tls`, port 9095) with SCRAM-SHA-512 authentication, next to the plaintext 9092 listener, so clients can move one at a time (D-KTLS-1, #6). The clickstream generator moves first (D-KTLS-2): it connects with its own KafkaUser over TLS, verifies the broker against the Strimzi cluster CA and refuses to start rather than fall back to plaintext. The listener security gate now requires an owner and a review-by date on every frozen plaintext listener and pins the exact set of clients still on 9092 (D-KTLS-3). Adding the listener restarts the three brokers one at a time; topics with replication factor 1 are briefly unavailable on each restart. Migration order: `docs/kafka-tls-migration.md`. Rollback: `strimzi.scramTlsListener.enabled: false`.
 - Trino now validates bearer JWTs locally (`use-userinfo-endpoint=false`) and every token-issuing realm client emits an audience, so tokens issued to other services (for example Lakekeeper or Grafana logins) can no longer be replayed to Trino (#454).
 - `hono` 4.13.16 (#421) deployed via the Manager image pin `sha-8f39078b25fc2ca7e63214e33f751ffa149c05a0`.
 
