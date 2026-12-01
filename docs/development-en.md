@@ -35,7 +35,7 @@ bash tests/run-all.sh
 # or make test
 ```
 
-See the [current numbered suite and verification levels](development.md#numbered-suite) (01–33), including the opt-in pipeline mutation test.
+See the [current numbered suite and verification levels](development.md#numbered-suite) (01–34), including the opt-in pipeline mutation test and the opt-in PostgreSQL restore drill.
 
 ## Branches and commits
 
