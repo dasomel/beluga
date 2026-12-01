@@ -65,6 +65,39 @@ Whether the Strimzi rolling restart waits on availability for replication-factor
 not verified. The expectation, from the upstream code, is that it does not wait when the
 replication factor is at or below `min.insync.replicas`.
 
+## Observed on 2026-12-01 (#521 rollout)
+
+- **Broker roll:** Strimzi restarted `beluga-kafka-mixed-0..2` one at a time between 05:41:44Z and
+  05:43:17Z. Each broker was not ready for about 20–40 s. The KafkaUser became Ready, the generator
+  produced over 9095, and anonymous, plaintext, TLS-without-SASL and wrong-password connections to
+  9095 were all refused while correct SCRAM credentials worked. The Flink jobs stayed RUNNING and
+  `tests/03` passed.
+- **CDC stalled silently.** After the roll the `shop-cdc` connector was UNASSIGNED while its task
+  reported RUNNING but was stuck (`Offset reader closed while attempting to read offsets` at
+  05:42:32Z). `beluga_shop_slot` went inactive and `cdc.shop.public.orders` stopped at offset 38857.
+  `POST /connectors/shop-cdc/restart?includeTasks=true` did not help; deleting the Debezium pod
+  (about 06:00Z) recovered it, and `tests/29` passed again.
+- **The old `tests/02` passed during the stall** because it checked the task state only. It now
+  also requires the connector state RUNNING, a resolvable worker id, the replication slot active and
+  the CDC end offsets advancing while the shop generator writes.
+- **The worker id read `null:-1`.** The Debezium image takes its REST host from `ip addr`, and under
+  Cilium that line is `altname cilium_cni:eth0`, so the worker advertised an invalid URL. REST
+  calls that the herder forwards to the group leader use that URL. Whether it caused the stall is
+  not established: with one worker the assignment itself does not depend on it. It is fixed anyway
+  (D-CDC-ADV-1: the pod IP is advertised).
+- **Self-healing (D-CDC-LIVE-1):** a liveness probe restarts Connect when `shop-cdc` stays
+  UNASSIGNED or FAILED, or the REST API stays unreachable, for about 10 minutes (3 minutes start-up
+  grace, then 10 checks 60 s apart). A connector that is not registered yet, or is PAUSED or
+  STOPPED, counts as healthy. A task stuck while the connector reports RUNNING is not detected by
+  the probe; `tests/02` (offsets advancing) and `tests/29` catch it.
+
+**For the next steps:** every broker roll can stall Connect this way, and moving Debezium to the
+TLS listener (step 2) also restarts Connect itself. After each step, run `tests/02` and `tests/29`
+rather than trusting the task state. If CDC is stalled and the probe has not acted yet, delete
+the Debezium pod: `kubectl -n streaming delete pod -l app=debezium-connect`. The connector resumes
+from its committed offsets, and the PostgreSQL slot keeps the WAL in between (bounded by
+`max_slot_wal_keep_size`).
+
 ## Verifying after sync
 
 1. `kubectl -n streaming get kafka beluga-kafka -o jsonpath='{.status.listeners}'` lists `tls` with port 9095.
