@@ -13,16 +13,32 @@ spec:
   # 비용: 초과 시 단일 인스턴스 DB Pod 퇴거/재시작. 탈출구: 실측 후 예산 조정/PVC 임시 공간.
   # CNPG 1.30 CRD는 차트에 동봉되지 않는다. ephemeralVolumesSizeLimit 필드는 라이브 CRD에서 확인됨(2026-11-13, kubectl explain).
   ephemeralVolumesSizeLimit:
-    shm: 1536Mi
+    shm: 2Gi
     temporaryData: 1Gi
+  # D-PGMEM-1 (2026-12-01 라이브 실측): 14:30:14Z OOMKilled(limit 1536Mi). cgroup anon 1.07GiB 중 약 850MiB가
+  # idle Lakekeeper 백엔드 8개(각 60–187MB RssAnon, 메모리 컨텍스트는 수 MB)였다. Lakekeeper load_tables()가
+  # 테이블의 모든 스냅숏(orders 9,304개, 30초 커밋 x 7일 보존이면 약 2만 개)을 ARRAY_AGG로 한 행에 모으며
+  # 수십~수백 MB를 잠깐 쓰는데, glibc의 동적 mmap 임계값 때문에 이 메모리가 brk 힙에 남아 풀 연결이 살아 있는
+  # 동안 반환되지 않았다. 유지보수(optimize/expire_snapshots) 시작과 Flink 커밋이 겹쳐 여러 백엔드가 동시에
+  # 정점에 오르자 limit을 넘었다. 로컬 재현(같은 이미지, 9,304/20,160 스냅숏): 기본값은 반복 후 RssAnon
+  # 55–58MB 유지, 아래 env로는 6–7MB로 반환, 1회 정점(VmHWM)은 136/235MB로 동일.
+  # request는 실측 상주량(1250–1311Mi)을 덮는 1536Mi, limit은 기본 384Mi + Lakekeeper 풀 6개 x 정점 240Mi
+  # (tests/test_postgres_memory_budget.py)를 넣는 2Gi. worker-2(PV 고정) allocatable 10083Mi 중 request 합계
+  # 7156Mi에서 +1024Mi. 비용: 단일 인스턴스라 이 값이 바뀌는 동기화에서 postgres-main이 재시작(짧은 중단),
+  # 128KB 넘는 할당마다 mmap/munmap 시스템 콜. 탈출구: env 제거(재시작) 또는 스냅숏 보존 단축 후 재산정.
+  env:
+    - name: MALLOC_MMAP_THRESHOLD_
+      value: "131072"
+    - name: MALLOC_TRIM_THRESHOLD_
+      value: "262144"
   resources:
     requests:
       ephemeral-storage: 64Mi
-      memory: "512Mi"
+      memory: "1536Mi"
       cpu: "250m"
     limits:
       ephemeral-storage: 1280Mi
-      memory: "1536Mi"
+      memory: "2Gi"
       cpu: "1000m"
   storage:
     size: 5Gi
@@ -81,10 +97,15 @@ spec:
       # D-PGCONN-1 (2026-11-28 라이브 실측): 기본 100에서 OpenFGA 30 + OpenMetadata 서버 34(풀 기본 최대 100)
       # + Lakekeeper·Airflow·Keycloak 등으로 83개가 상시 idle이었고, beluga-data 동기화마다 도는
       # openmetadata-migration 훅이 "remaining connection slots are reserved" 로 막혀 sync가 멈췄다.
-      # 상한을 200으로 올리고(백엔드당 실측 약 3MB → 200개여도 1536Mi limit 안), 큰 풀은 각 앱에서 줄인다
-      # (11-openmetadata.yaml, openfga.yaml). 비용: 값 변경 시 CNPG가 인스턴스를 재시작(단일 인스턴스 짧은 중단).
+      # 상한을 200으로 올리고, 큰 풀은 각 앱에서 줄인다 (11-openmetadata.yaml, openfga.yaml).
+      # 백엔드당 약 3MB는 OpenFGA/OM 같은 짧은 쿼리 기준이며 Lakekeeper 백엔드는 수십~수백 MB였다(D-PGMEM-1).
+      # 비용: 값 변경 시 CNPG가 인스턴스를 재시작(단일 인스턴스 짧은 중단).
       # 탈출구: 메모리 limit과 함께 재산정. 예산 검사: tests/test_postgres_connection_budget.py.
       max_connections: "200"
+      # D-PGMEM-1: 10MB 넘는 임시 파일만 로그로 남긴다(재시작 없이 reload). 2026-12-01 Lakekeeper load_tables()
+      # 정렬이 4–8MB를 수 초마다 흘렸으므로, 스냅숏이 늘어 한 번에 10MB를 넘기 시작하면 로그로 보인다.
+      # 비용: 해당 쿼리마다 로그 한 줄. 탈출구: "-1".
+      log_temp_files: "10240"
   # Task: beluga issue #46 (backup protection: immutability, retention, integrity)
   # CNPG 1.30 backup docs: https://cloudnative-pg.io/documentation/1.30/backup_recovery/
   # Note: retentionPolicy is a direct child of spec.backup (pattern: ^[1-9][0-9]*[dwm]$),

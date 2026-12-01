@@ -98,6 +98,11 @@ strimzi:
 lakekeeper:
   image: "quay.io/lakekeeper/catalog:v0.13.1"  # 2026-08-10 docker manifest inspect로 amd64+arm64 실존 확인
   port: 8181
+  # D-PGMEM-2: postgres-main 메모리 예산(tests/test_postgres_memory_budget.py)이 read+write 합계를 센다.
+  pgPool:
+    read: 4
+    write: 2
+    maxLifetimeSeconds: 1800
   openfga:
     enabled: true
     endpoint: "http://openfga.iam.svc.cluster.local:8081"
