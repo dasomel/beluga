@@ -94,6 +94,7 @@ validate:
 	python3 tests/test_flink_ha_handle_guard.py
 	python3 tests/test_opensearch_pvc.py
 	python3 tests/test_governance_node_placement.py
+	python3 tests/test_seaweedfs_sync_writes.py
 	python3 tests/test_openldap_tls_hook.py
 	@echo "Checking reviewed VERSIONS.md license changes (base optional)..."
 	python3 scripts/ci/check-license-change.py $(if $(LICENSE_BASE_REF),--base-ref '$(LICENSE_BASE_REF)')

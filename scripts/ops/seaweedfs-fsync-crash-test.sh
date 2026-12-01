@@ -49,9 +49,18 @@ OBJECTS="${FSYNC_TEST_OBJECTS:-20}"
 OBJECT_BYTES="${FSYNC_TEST_OBJECT_BYTES:-6640}"   # size of the HA handle lost in #412
 CYCLES="${FSYNC_TEST_CYCLES:-control fsync}"
 STRACE="${FSYNC_TEST_STRACE:-0}"
+DIAG="${FSYNC_TEST_DIAG:-0}"
+SETTLE_SECONDS="${FSYNC_TEST_SETTLE_SECONDS:-60}"
+FRESH_BUCKET="${FSYNC_TEST_FRESH_BUCKET:-0}"
 DM_NAME="beluga-fsync-crash-test"
 CONTAINER="beluga-fsync-crash-test"
 BUCKET="scratch"
+BATCH_BUCKET="${BUCKET}"
+# The chart's init container commands (gitops/charts/beluga-data/templates/01-seaweedfs.yaml);
+# tests/test_seaweedfs_sync_writes.py pins that both copies stay identical.
+# shellcheck disable=SC2016  # expanded by sh inside the container, not here
+SYNC_DIR_CMD='set -eu; chattr +S /data; lsattr -d /data | awk "\$1 !~ /S/ { exit 1 }"'
+SYNC_FILES_CMD='set -eu; find /data -mindepth 1 \( -type f -o -type d \) -exec chattr +S {} +; find /data -mindepth 1 \( -type f -o -type d \) | wc -l'
 S3_PORT=28333
 MASTER_PORT=29333
 VOLUME_PORT=28080
@@ -147,7 +156,9 @@ switch_table() {
 }
 
 start_weed() {
-  "${CTR[@]}" run -d --net-host \
+  WEED_STARTS=$((${WEED_STARTS:-0} + 1))
+  WEED_LOG="${WORKDIR}/weed-${WEED_STARTS}.log"
+  "${CTR[@]}" run -d --net-host --log-uri "file://${WEED_LOG}" ${WEED_USER:+--user "${WEED_USER}"} \
     --mount "type=bind,src=${MNT},dst=/data,options=rbind:rw" \
     "${IMAGE}" "${CONTAINER}" \
     weed server -dir=/data -ip=127.0.0.1 -ip.bind=127.0.0.1 \
@@ -167,22 +178,24 @@ weed_shell() {
     sh -c "printf '%s\n' \"\$1\" | weed shell -master=127.0.0.1:${MASTER_PORT} -filer=127.0.0.1:${FILER_PORT}" sh "$1"
 }
 
-build_stack() {  # build_stack <syncattr yes|no>
+build_stack() {  # build_stack <syncattr yes|no> <mount options or "">
   mkdir -p "${MNT}" "${PAYLOADS}"
   truncate -s 2G "${IMG}"
   LOOP="$(losetup -f --show "${IMG}")"
   SECTORS="$(blockdev --getsz "${LOOP}")"
   table linear | dmsetup create "${DM_NAME}"
   mkfs.xfs -q "/dev/mapper/${DM_NAME}"
-  mount "/dev/mapper/${DM_NAME}" "${MNT}"
+  MOUNT_OPTS="$2"
+  mount ${MOUNT_OPTS:+-o "${MOUNT_OPTS}"} "/dev/mapper/${DM_NAME}" "${MNT}"
   mkdir "${MNT}/harness"
+  chmod 0777 "${MNT}"   # like the platform PVC root: owned by root, writable by the SeaweedFS uid
   if [[ "$1" == yes ]]; then chattr +S "${MNT}"; fi
   start_weed
   [[ "$(curl -sS -o /dev/null -w '%{http_code}' -X PUT "${S3}/${BUCKET}")" == 200 ]] || die "bucket create failed"
 }
 
 first_fid() {  # first chunk file id of an object, from the filer's entry metadata; empty if none
-  curl -sS --max-time 20 "${FILER}/buckets/${BUCKET}/$1?metadata=true" 2>/dev/null |
+  curl -sS --max-time 20 "${FILER}/buckets/${BATCH_BUCKET}/$1?metadata=true" 2>/dev/null |
     python3 -c 'import json,sys
 try:
     chunks = json.load(sys.stdin).get("chunks") or []
@@ -205,7 +218,7 @@ put_batch() {  # put_batch <prefix>; every PUT must be acknowledged with 200; se
   done
   started="$(date +%s%N)"
   for i in $(seq 1 "${OBJECTS}"); do
-    code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 -T "${PAYLOADS}/${prefix}-${i}" "${S3}/${BUCKET}/${prefix}/obj-${i}")"
+    code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 300 -T "${PAYLOADS}/${prefix}-${i}" "${S3}/${BATCH_BUCKET}/${prefix}/obj-${i}")"
     [[ "${code}" == 200 ]] || die "PUT ${prefix}/obj-${i} answered ${code}"
   done
   PUT_MS=$(( ($(date +%s%N) - started) / 1000000 / OBJECTS ))
@@ -235,10 +248,16 @@ crash() {  # sets HARNESS_OK
   stop_weed
   umount "${MNT}"
   switch_table linear
-  mount "/dev/mapper/${DM_NAME}" "${MNT}"   # XFS log recovery runs here
+  mount ${MOUNT_OPTS:+-o "${MOUNT_OPTS}"} "/dev/mapper/${DM_NAME}" "${MNT}"   # XFS log recovery runs here
   HARNESS_OK=no
-  if cmp -s /etc/services "${MNT}/harness/fsynced" && ! cmp -s /etc/services "${MNT}/harness/unsynced"; then
-    HARNESS_OK=yes
+  if cmp -s /etc/services "${MNT}/harness/fsynced"; then
+    if [[ -n "${MOUNT_OPTS}" ]]; then
+      # On a sync mount every write is synchronous, so the "unsynced" file must survive too; the
+      # crash simulation itself is vouched for by the control cycle of the same run.
+      if cmp -s /etc/services "${MNT}/harness/unsynced"; then HARNESS_OK=yes; fi
+    elif ! cmp -s /etc/services "${MNT}/harness/unsynced"; then
+      HARNESS_OK=yes
+    fi
   fi
   start_weed
 }
@@ -246,7 +265,7 @@ crash() {  # sets HARNESS_OK
 matches() {  # matches <url> <payload file>: 200 and identical content
   local code
   : > "${WORKDIR}/read"
-  code="$(curl -sS -o "${WORKDIR}/read" -w '%{http_code}' --max-time 20 "$1" 2>/dev/null || true)"
+  code="$(curl -sS -o "${WORKDIR}/read" -w '%{http_code}' --max-time 300 "$1" 2>/dev/null || true)"
   [[ "${code}" == 200 && "$(sha256sum < "${WORKDIR}/read")" == "$(sha256sum < "$2")" ]]
 }
 
@@ -254,7 +273,7 @@ verify_batch() {  # sets OK ENTRY_LOST NEEDLE_LOST BOTH_LOST
   local prefix="$1" i fid entry needle
   OK=0; ENTRY_LOST=0; NEEDLE_LOST=0; BOTH_LOST=0
   for i in $(seq 1 "${OBJECTS}"); do
-    if matches "${S3}/${BUCKET}/${prefix}/obj-${i}" "${PAYLOADS}/${prefix}-${i}"; then OK=$((OK + 1)); continue; fi
+    if matches "${S3}/${BATCH_BUCKET}/${prefix}/obj-${i}" "${PAYLOADS}/${prefix}-${i}"; then OK=$((OK + 1)); continue; fi
     entry=no; needle=no
     if [[ -n "$(first_fid "${prefix}/obj-${i}")" ]]; then entry=yes; fi
     fid="$(cat "${PAYLOADS}/${prefix}-${i}.fid")"
@@ -267,10 +286,14 @@ verify_batch() {  # sets OK ENTRY_LOST NEEDLE_LOST BOTH_LOST
 }
 
 run_cycle() {  # run_cycle <name>; sets CYCLE_LOST HARNESS_OK
-  local name="$1" syncattr=no rule=no
-  if [[ "${name}" == *syncattr ]]; then syncattr=yes; fi
+  local name="$1" syncattr=no rule=no mountopts=""
+  WEED_USER=""
+  # The platform runs SeaweedFS as uid 1000 on a root-owned data directory.
+  if [[ "${name}" == latesyncattr ]]; then WEED_USER="1000:1000"; fi
+  if [[ "${name}" == syncattr || "${name}" == fsync-syncattr ]]; then syncattr=yes; fi
   if [[ "${name}" == fsync* ]]; then rule=yes; fi
-  build_stack "${syncattr}"
+  if [[ "${name}" == mountsync ]]; then mountopts="sync,dirsync"; fi
+  build_stack "${syncattr}" "${mountopts}"
   if [[ "${rule}" == yes ]]; then
     weed_shell "fs.configure -locationPrefix=/buckets/${BUCKET}/${name}/ -fsync -apply" >/dev/null
     local attempt visible=no
@@ -284,14 +307,67 @@ run_cycle() {  # run_cycle <name>; sets CYCLE_LOST HARNESS_OK
   head -c "${OBJECT_BYTES}" /dev/urandom > "${PAYLOADS}/${name}-warmup"
   curl -fsS -o /dev/null -T "${PAYLOADS}/${name}-warmup" "${S3}/${BUCKET}/${name}/warmup"
   sync
+  if [[ "${name}" == latesyncattr ]]; then
+    # The platform case: data already exists, then the attribute is applied recursively with the
+    # image's own chattr (what the chart's init container runs) and SeaweedFS starts again.
+    stop_weed
+    # Same two steps and identities as the chart's init containers (D-FSYNC-2):
+    # 1. sync-data-dir: root with CAP_FOWNER only, flags the root-owned data directory itself;
+    # 2. sync-data-files: uid 1000 with no capabilities, flags everything inside (it owns it all).
+    # ctr has no "drop ALL", so every containerd default capability except the kept one is dropped.
+    local cap drops=() dropall=()
+    for cap in CHOWN DAC_OVERRIDE FSETID MKNOD NET_RAW SETGID SETUID SETFCAP SETPCAP NET_BIND_SERVICE SYS_CHROOT KILL AUDIT_WRITE; do
+      drops+=(--cap-drop "CAP_${cap}")
+    done
+    dropall=("${drops[@]}" --cap-drop CAP_FOWNER)
+    # The harness directory is created by this script as root; hand it to the SeaweedFS uid so the
+    # chart's unprivileged step runs unchanged, and clear its flag again below.
+    chown -R 1000:1000 "${MNT}/harness"
+    "${CTR[@]}" run --rm --user 0:0 "${drops[@]}" \
+      --mount "type=bind,src=${MNT},dst=/data,options=rbind:rw" \
+      "${IMAGE}" "${CONTAINER}-chattr-dir" sh -c "${SYNC_DIR_CMD}" || die "sync-data-dir step failed in the image"
+    "${CTR[@]}" run --rm --user 1000:1000 "${dropall[@]}" \
+      --mount "type=bind,src=${MNT},dst=/data,options=rbind:rw" \
+      "${IMAGE}" "${CONTAINER}-chattr-files" sh -c "${SYNC_FILES_CMD}" || die "sync-data-files step failed in the image"
+    # The self-check directory must stay unflagged, or its "unsynced" file would be kept.
+    chattr -R -S "${MNT}/harness"
+    lsattr -d "${MNT}" | grep -q 'S' || die "sync attribute not set on the data directory"
+    if lsattr -R "${MNT}" 2>/dev/null | grep -E '^[-A-Za-z]+ ' | grep -v '/harness' | awk '{print $1}' | grep -qv 'S'; then
+      die "sync attribute missing on an existing file after chattr -R"
+    fi
+    syncattr=yes
+    start_weed
+    local waited=0
+    until matches "${S3}/${BUCKET}/${name}/warmup" "${PAYLOADS}/${name}-warmup"; do
+      waited=$((waited + 1)); (( waited <= SETTLE_SECONDS )) || die "warm-up object unreadable after the attribute restart"
+      sleep 1
+    done
+  fi
+  BATCH_BUCKET="${BUCKET}"
+  if [[ "${FRESH_BUCKET}" == 1 ]]; then
+    # The batch goes to a bucket created after the sync, so its volume files (.dat/.idx/.vif) and
+    # its filer entries are created inside the window that the crash discards.
+    BATCH_BUCKET="fresh"
+    [[ "$(curl -sS -o /dev/null -w '%{http_code}' -X PUT "${S3}/${BATCH_BUCKET}")" == 200 ]] || die "fresh bucket create failed"
+  fi
   put_batch "${name}"
   crash
-  local earlier=no
-  if matches "${S3}/${BUCKET}/${name}/warmup" "${PAYLOADS}/${name}-warmup"; then earlier=yes; fi
+  # The S3 port answers before the volume server has re-registered its volumes with the master,
+  # and a read in that window fails with "volume N not found" although the data is on disk.
+  # Give the earlier, synced object up to SETTLE_SECONDS to become readable before judging.
+  local earlier=no settle=0
+  while (( settle <= SETTLE_SECONDS )); do
+    if matches "${S3}/${BUCKET}/${name}/warmup" "${PAYLOADS}/${name}-warmup"; then earlier=yes; break; fi
+    sleep 1; settle=$((settle + 1))
+  done
   verify_batch "${name}"
   CYCLE_LOST=$((OBJECTS - OK))
   if [[ "${earlier}" == no ]]; then CYCLE_LOST=$((CYCLE_LOST + 1)); fi
-  log "RESULT cycle=${name} rule=${rule} syncattr=${syncattr} objects=${OBJECTS} ok=${OK} entry_lost=${ENTRY_LOST} needle_lost=${NEEDLE_LOST} both_lost=${BOTH_LOST} earlier_synced_ok=${earlier} harness_ok=${HARNESS_OK} put_ms_avg=${PUT_MS} fsync_calls=${FSYNC_CALLS}"
+  if [[ "${DIAG}" == 1 && "${CYCLE_LOST}" -gt 0 ]]; then
+    log "DIAG files after restart:"; find "${MNT}" -maxdepth 2 -type f -printf '%s %p\n' | sort -k2 | sed 's/^/[diag] /' | head -60
+    log "DIAG weed log after restart (${WEED_LOG}):"; grep -iE 'error|fail|corrupt|cannot|panic|fatal|warn|recover|load' "${WEED_LOG}" | tail -40 | sed 's/^/[diag] /'
+  fi
+  log "RESULT cycle=${name} rule=${rule} syncattr=${syncattr} mount_opts=${mountopts:-default} objects=${OBJECTS} ok=${OK} entry_lost=${ENTRY_LOST} needle_lost=${NEEDLE_LOST} both_lost=${BOTH_LOST} earlier_synced_ok=${earlier} settle_s=${settle} fresh_bucket=${FRESH_BUCKET} object_bytes=${OBJECT_BYTES} harness_ok=${HARNESS_OK} put_ms_avg=${PUT_MS} fsync_calls=${FSYNC_CALLS}"
   teardown_stack
   rm -rf "${PAYLOADS}"
 }
@@ -305,7 +381,7 @@ main() {
   [[ $# -eq 0 ]] || die "usage: $0 [--cleanup]"
   local cycle
   for cycle in ${CYCLES}; do
-    case "${cycle}" in control|fsync|syncattr|fsync-syncattr) ;; *) die "unknown cycle: ${cycle}" ;; esac
+    case "${cycle}" in control|fsync|syncattr|fsync-syncattr|latesyncattr|mountsync) ;; *) die "unknown cycle: ${cycle}" ;; esac
   done
   check_workdir
   preflight
