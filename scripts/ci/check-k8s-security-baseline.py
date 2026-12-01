@@ -70,6 +70,12 @@ RUNTIME_BASELINE = {
         for name in ("superset", "install-authlib (init)", "build-ca-bundle (init)")
     } | {"container install-authlib (init): capabilities.drop does not include ALL"},
     # #125 T-012: runAsNonRoot(9999=이미지의 flink) 해소, #117: readOnlyRootFilesystem도 적용 — 갭 없음.
+    # D-FSYNC-4 (#412): local-path가 만든 /data는 root 소유라 소유자인 root만 sync 속성(chattr +S)을
+    # 걸 수 있다. capability 없이 /data 한 항목만 건드린다. 안쪽 파일은 uid 1000의
+    # sync-data-files가 처리한다. 탈출구: seaweedfs.syncWrites=false (갭은 남는다).
+    ("StatefulSet", "storage", "seaweedfs"): {
+        "container sync-data-dir (init): runAsNonRoot not true",
+    },
 }
 
 # D3: Namespace PSA labels are currently absent everywhere; the frozen set
