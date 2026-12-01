@@ -18,6 +18,50 @@
 이슈가 인용한 사건(침해된 메인테이너가 빌드 중 코드를 실행하는 패키지를 게시한 사례)은 이슈 본문에서 가져온 것이며 여기서
 재확인하지 않았다. 위협 모델은 서술된 그대로만 사용한다: 가져온 아티팩트는 실행 가능한, 신뢰할 수 없는 입력이다.
 
+## 0. 2026-12-01 구현 내용 (#103 첫 단계)
+
+아래 행·서술과 다르면 이 절이 우선한다. 1-6절은 기록을 위해 2026-10-07 기준을 그대로 둔다.
+
+- **D-UPS-2, Helm (4행):** `scripts/cluster/03-cni-metallb.sh`가 노드 아키텍처(`amd64` 또는 `arm64`)에
+  맞는 Helm v3.16.4 릴리스 tarball을 `fetch_verified`로 설치한다. 두 tarball 모두
+  `configs/upstream-artifacts.sha256`에 SHA-256으로 고정했다(업스트림 `.sha256sum` 파일과 로컬 재계산이
+  일치). `main` 브랜치의 `get-helm-3`는 없어졌다. 모르는 아키텍처, 잠금 누락, 불일치는 부트스트랩을 멈춘다.
+- **D-UPS-3, k3s (3행):** `scripts/cluster/02-k8s-init.sh`가 `get.k3s.io`를 `sh`로 파이프하는 대신
+  `v1.36.6+k3s1` 태그의 k3s 설치 스크립트를 `fetch_verified`로 받아(고정) 실행한다. 태그 스크립트와
+  2026-12-01의 `get.k3s.io` 내용은 SUSE/Fedora/CoreOS 감지 분기만 다르고 Ubuntu 경로는 같다.
+  **남은 예외:** k3s 바이너리는 여전히 승인된 채널 `INSTALL_K3S_CHANNEL=v1.36`(D16)으로 결정된다. 설치
+  스크립트가 그 릴리스의 `sha256sum-<arch>.txt`와 대조하지만, 이 값은 바이너리와 같은 릴리스에서 오며 이
+  저장소에 기록된 값이 아니다. k3s 정확한 버전 고정은 소유자의 버전 결정이다.
+- **D-UPS-4, CI 게이트 (`scripts/ci/check-upstream-artifacts.py`, 이미 `make validate`에 포함):**
+  - `scripts/**/*.sh`에 더해 `csp/**/*.sh`도 검사한다. `curl | sh`와 `kubectl -f URL` 외에
+    `fetch_verified`를 거치지 않고 파일로 내려받는 `curl`/`wget`도 거부한다(출력이 `/dev/null`인 연결
+    확인은 허용).
+  - 모든 `Dockerfile*`에서 `--require-hashes` 없는 `pip install`과 `curl | sh`를 거부한다.
+  - 문서화된 예외가 아닌 채널 기반 k3s 설치를 거부한다.
+  - 예외는 owner·reason·issue를 갖고, 필드가 비었거나 더 이상 맞는 줄이 없는(stale) 예외는 게이트를
+    실패시킨다.
+  각 규칙에 음성 fixture가 있고, 헬퍼의 기존 fixture가 해시 불일치·잠금 누락·형식 오류·다운로드 실패를 다룬다.
+- **46행:** `demo/clickstream-gen/requirements.txt`에 `kafka-python-ng` 2.2.2의 PyPI 해시 두 개를 넣고
+  Dockerfile이 `--require-hashes`로 설치한다(2026-12-01 이미지 빌드 확인).
+- **D-UPS-1, 헬퍼 이식성:** `verified-fetch.sh`가 잠금 줄을 `{64}` 반복으로 검사했는데, 구버전 `mawk`
+  (Debian bookworm 기본 `awk`)는 이를 지원하지 않아 모든 잠금 파일을 거부했다. python:3.12-bookworm 검증
+  컨테이너에서 `check-upstream-artifacts.py`가 실패하던 원인이다. Ubuntu 24.04의 `mawk`는 지원하므로
+  `ubuntu-latest` CI에는 영향이 없었다. 이제 `length()`와 문자 클래스로 검사한다.
+
+**여전히 저장소 코드로 검증하지 않는 것**(변경 없음): 채널로 결정되는 k3s 바이너리(위), Helm 차트 3개(버전
+고정만), digest 없는 차트 이미지, Airflow·Superset·clickstream 템플릿의 런타임 `pip`/`uv` 설치, Vagrant
+박스, apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증).
+
+**다음 단계(이번 범위 밖):**
+1. CI 이그레스: `step-security/harden-runner`를 잡마다 `egress-policy: audit`에서 `block`으로 바꾼다.
+   `ci.yml` validate와 `supply-chain.yml`부터 시작하고, 허용 엔드포인트는 잡별 audit 실행 1회에서
+   가져온다. 엔드포인트를 아직 모르는 잡만 `audit`로 둔다.
+2. SBOM/provenance: 이 인벤토리(잠금 파일과 해시가 붙은 requirements 파일)를 릴리스 SBOM 생성기에
+   넣어 `release.yml`의 attestation이 의존성 집합을 포함하게 한다(#100과 함께).
+3. Helm 차트: `helm pull --version`으로 받은 파일을 잠금에 고정하고 그 파일로 설치한다.
+4. 차트 템플릿의 런타임 pip 설치: 해시가 붙은 requirements 또는 미리 빌드한 이미지(43-45행).
+5. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
+
 ## 1. 현재 상태 (확인됨)
 
 아래에서 "확인됨(Verified)"은 저장소 코드가 가져온 바이트를 **이 저장소에 기록된** SHA-256과 비교하고 불일치 시 해당 단계를
@@ -29,8 +73,8 @@
 |---|---|---|---|---|---|---|
 | 1 | host-install | Vagrant box `dasomel/ubuntu-26.04-xfs` | `vagrant up` | box 이름만 (파일에 box 버전이나 체크섬 없음) | **아니오(No)** | [`Vagrantfile:67`](../Vagrantfile#L67) |
 | 2 | host-install | apt 패키지 `dnsmasq` | `apt-get install` | 배포판 기본값 | 저장소 코드로는 아님 (OS 패키지 관리자에 의존; 검토하지 않음) | [`10-dnsmasq.sh:47-48`](../scripts/cluster/10-dnsmasq.sh#L47-L48) |
-| 3 | host-install | k3s 설치 스크립트, 그리고 그것이 내려받는 k3s 바이너리 | `curl -sfL https://get.k3s.io \| sh -` (서버 및 에이전트) | 릴리스 **채널** `v${K8S_VERSION}` (`1.36`), 움직이는 마이너 라인 | **아니오(No)** (허용 목록) | [`02-k8s-init.sh:32`](../scripts/cluster/02-k8s-init.sh#L32), [`:61`](../scripts/cluster/02-k8s-init.sh#L61), [`check-upstream-artifacts.py:29-30`](../scripts/ci/check-upstream-artifacts.py#L29-L30) |
-| 4 | host-install | Helm 설치 스크립트 (`get-helm-3`, Helm `main` 브랜치), `helm`이 없을 때만 | `curl -sfL ... \| bash` | 브랜치 `main` (가변) | **아니오(No)** (허용 목록) | [`03-cni-metallb.sh:15-17`](../scripts/cluster/03-cni-metallb.sh#L15-L17), [`check-upstream-artifacts.py:31-32`](../scripts/ci/check-upstream-artifacts.py#L31-L32) |
+| 3 | host-install | k3s 설치 스크립트, 그리고 그것이 내려받는 k3s 바이너리 **2026-12-01 변경, 0절 참고.** | `curl -sfL https://get.k3s.io \| sh -` (서버 및 에이전트) | 릴리스 **채널** `v${K8S_VERSION}` (`1.36`), 움직이는 마이너 라인 | **아니오(No)** (허용 목록) | [`02-k8s-init.sh:32`](../scripts/cluster/02-k8s-init.sh#L32), [`:61`](../scripts/cluster/02-k8s-init.sh#L61), [`check-upstream-artifacts.py:29-30`](../scripts/ci/check-upstream-artifacts.py#L29-L30) |
+| 4 | host-install | Helm 설치 스크립트 (`get-helm-3`, Helm `main` 브랜치), `helm`이 없을 때만 **2026-12-01 변경, 0절 참고.** | `curl -sfL ... \| bash` | 브랜치 `main` (가변) | **아니오(No)** (허용 목록) | [`03-cni-metallb.sh:15-17`](../scripts/cluster/03-cni-metallb.sh#L15-L17), [`check-upstream-artifacts.py:31-32`](../scripts/ci/check-upstream-artifacts.py#L31-L32) |
 | 5 | host-install | Helm 차트 `cilium/cilium` | `helm repo add` + `helm upgrade --install --version 1.20.0` | 정확한 차트 버전 | **아니오(No)** (버전 고정만; 차트 다이제스트 없음, `--verify` 없음) | [`03-cni-metallb.sh:20-28`](../scripts/cluster/03-cni-metallb.sh#L20-L28) |
 | 6 | host-install | Helm 차트 `metallb/metallb` | 같은 패턴, `--version 0.16.1` | 정확한 차트 버전 | **아니오(No)** (버전 고정만) | [`03-cni-metallb.sh:34-39`](../scripts/cluster/03-cni-metallb.sh#L34-L39) |
 | 7-17 | deploy-bootstrap | 업스트림 매니페스트 11개: Argo CD `install.yaml` v3.5.0, cert-manager v1.21.1, CloudNativePG v1.30.0, Strimzi 1.1.0, APISIX CRD 7개 v1.8.0 | `fetch_verified` (curl, `--proto =https`, 락 대비 SHA-256, 임시 파일 후 `mv`) | URL의 정확한 태그 (브랜치 형태의 URL 세그먼트는 락 로더가 거부) | **예(Yes)**, fail-closed | [`configs/upstream-artifacts.sha256:3-13`](../configs/upstream-artifacts.sha256#L3-L13), [`verified-fetch.sh:17-42`](../scripts/common/verified-fetch.sh#L17-L42), [`01-argocd-bootstrap.sh:23`](../scripts/gitops/01-argocd-bootstrap.sh#L23), [`:299`](../scripts/gitops/01-argocd-bootstrap.sh#L299), [`:306`](../scripts/gitops/01-argocd-bootstrap.sh#L306), [`:313`](../scripts/gitops/01-argocd-bootstrap.sh#L313), [`:334`](../scripts/gitops/01-argocd-bootstrap.sh#L334) |
@@ -41,7 +85,7 @@
 | 43 | pod-runtime | PyPI: `authlib`, `apache-airflow-providers-cncf-kubernetes`와 그 전이 의존성 (Airflow 파드) | 컨테이너 시작 시 `pip install` | **없음** (고정 안 됨, 해시 없음) | **아니오(No)** | [`07-airflow.yaml:163`](../gitops/charts/beluga-data/templates/07-airflow.yaml#L163) |
 | 44 | pod-runtime | PyPI: `authlib`, `trino[sqlalchemy]`와 전이 의존성 (Superset init 컨테이너, UID 0으로 실행) | `uv pip install --target /pylibs` | **없음** | **아니오(No)** | [`08-superset.yaml:113`](../gitops/charts/beluga-data/templates/08-superset.yaml#L113), [`:109`](../gitops/charts/beluga-data/templates/08-superset.yaml#L109) |
 | 45 | pod-runtime | PyPI: `kafka-python-ng` 2.2.2 (클릭스트림 생성기) | 컨테이너 시작 시 `pip install --target /pylibs` | 정확한 버전, **해시 없음** | **아니오(No)** (버전 고정만) | [`13-clickstream-gen.yaml:48`](../gitops/charts/beluga-data/templates/13-clickstream-gen.yaml#L48) |
-| 46 | demo-build | `python:3.12-slim` 베이스 이미지와 `kafka-python-ng==2.2.2` (차트로 배포되지 않음) | `docker build` | 태그 / 정확한 버전, 해시 없음 | **아니오(No)** | [`demo/clickstream-gen/Dockerfile:2,6`](../demo/clickstream-gen/Dockerfile#L2), [`requirements.txt`](../demo/clickstream-gen/requirements.txt) |
+| 46 | demo-build | `python:3.12-slim` 베이스 이미지와 `kafka-python-ng==2.2.2` (차트로 배포되지 않음) **2026-12-01 변경, 0절 참고.** | `docker build` | 태그 / 정확한 버전, 해시 없음 | **아니오(No)** | [`demo/clickstream-gen/Dockerfile:2,6`](../demo/clickstream-gen/Dockerfile#L2), [`requirements.txt`](../demo/clickstream-gen/requirements.txt) |
 
 행 19(이 저장소 자체, Argo CD가 동기화)와 행 46(차트가 배포하지 않는 데모 Dockerfile)은 완결성을 위해 나열했으며 가져오거나 배포하는 업스트림 아티팩트로 세지 않는다. 행 번호 20-38과 39-42는 표의 행이 아니라 아티팩트 수(이미지 19개, jar 4개)이다. 이 표의 합계: **저장소 코드가 검증하는 고유
 아티팩트 15개** (매니페스트 11개 + jar 4개); **저장소 코드가 검증하지 않는 것**: 설치 스크립트 2개(k3s, Helm)와 그것이 내려받는

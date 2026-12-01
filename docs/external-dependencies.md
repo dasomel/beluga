@@ -26,7 +26,7 @@ URLs are matched for `http(s)`, `ftp` and `ssh` schemes (optional `user@` userin
 Known limits:
 
 - A URL inside a heredoc or string that only documents a host can still match; a host built from variables is not visible.
-- Hosts contacted by what the repo installs are **not derivable here**: the `get-helm-3` and `get.k3s.io` scripts' own downloads, and the images and downloads of the upstream manifests/charts (Argo CD, cert-manager, CloudNativePG, Strimzi, Cilium, MetalLB, Flink Kubernetes Operator, APISIX CRDs). Image registries are taken from images in the rendered charts only.
+- Hosts contacted by what the repo installs are **not derivable here**: the k3s installer's own downloads (the channel-resolved k3s binary), and the images and downloads of the upstream manifests/charts (Argo CD, cert-manager, CloudNativePG, Strimzi, Cilium, MetalLB, Flink Kubernetes Operator, APISIX CRDs). Image registries are taken from images in the rendered charts only.
 - pip and Maven pins are not checked here (see `check-dependency-integrity.py`); this gate lists hosts only.
 - Telemetry, update checks and external integrations that exist only inside upstream images are not covered.
 - Excluded on purpose: `.github/workflows/**` (CI-only, not a platform dependency), `scripts/**/*.py`, `scripts/ci`, `scripts/release`, `research/` (developer and CI tooling), docs and tests.
@@ -45,10 +45,10 @@ Source scanned: `Vagrantfile`, `Makefile`, `scripts/**/*.sh` except `scripts/git
 |---|---|---|
 | `app.vagrantup.com` | Vagrant box | `Vagrantfile:67` |
 | `apt-os-mirrors` | OS packages (implicit placeholder, not a hostname) | `scripts/cluster/10-dnsmasq.sh:47`<br>`scripts/cluster/10-dnsmasq.sh:48` |
-| `get.k3s.io` | Installer script | `scripts/cluster/02-k8s-init.sh:32`<br>`scripts/cluster/02-k8s-init.sh:61` |
+| `get.helm.sh` | Release tarball (verified) | `scripts/cluster/03-cni-metallb.sh:29`<br>`scripts/cluster/03-cni-metallb.sh:30` |
 | `helm.cilium.io` | Helm repo | `scripts/cluster/03-cni-metallb.sh:20` |
 | `metallb.github.io` | Helm repo | `scripts/cluster/03-cni-metallb.sh:34` |
-| `raw.githubusercontent.com` | GitHub raw (installer script) | `scripts/cluster/03-cni-metallb.sh:16` |
+| `raw.githubusercontent.com` | GitHub raw (k3s installer, verified) | `scripts/cluster/02-k8s-init.sh:41` |
 
 ### Deploy bootstrap (GitHub raw/release downloads, Helm repos) (`deploy-bootstrap`)
 

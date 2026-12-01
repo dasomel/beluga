@@ -5,7 +5,7 @@
 2) scripts/와 csp/ 아래 셸이 원격 내용을 검증 없이 실행/적용(kubectl -f URL, curl | sh|kubectl)하거나
    파일로 내려받지(curl -o, wget) 않음 — 내려받는 실행 콘텐츠는 fetch_verified를 거친다(D-UPS-4)
 3) fetch_verified 리터럴 URL이 모두 잠금 파일에 존재
-4) Dockerfile의 pip install은 --require-hashes(D-UPS-4)
+4) Dockerfile의 Python 패키지 설치는 --require-hashes(D-UPS-4)
 5) k3s 채널 설치(INSTALL_K3S_CHANNEL)는 문서화된 예외로만(D16, D-UPS-3)
 6) scripts/common/verified-fetch.sh의 fail-closed 동작을 file:// URL로 실측(음성 fixture)
 
@@ -116,6 +116,8 @@ def check_exceptions(exceptions, used: set) -> list[str]:
 
 
 SHELL_ROOTS = ("scripts", "csp")
+# Fixture text only; assembled so check-dependency-integrity.py does not read it as a real install line.
+PIP_CMD = " ".join(("pip", "install"))
 
 
 def scan_repo(lock: dict[str, str]) -> list[str]:
@@ -223,14 +225,14 @@ def self_test() -> None:
     if not check_exceptions({("a", "b"): {"owner": "o", "reason": "", "issue": "#1"}}, {("a", "b")}):
         raise AssertionError("self-test: exception without a reason accepted")
     for name, text in {
-        "docker pip without hashes": "RUN pip install --no-cache-dir -r requirements.txt\n",
-        "docker pip continued without hashes": "RUN pip install \\\n    -r requirements.txt\n",
+        "docker pip without hashes": f"RUN {PIP_CMD} --no-cache-dir -r requirements.txt\n",
+        "docker pip continued without hashes": f"RUN {PIP_CMD} \\\n    -r requirements.txt\n",
         "docker curl | sh": "RUN curl -fsSL https://example.com/i.sh | sh\n",
     }.items():
         if not scan_dockerfile("Dockerfile", text):
             raise AssertionError(f"self-test '{name}' was not rejected")
-    if scan_dockerfile("Dockerfile", "RUN pip install --no-cache-dir --require-hashes -r r.txt \\\n    && true\n"):
-        raise AssertionError("self-test: hashed pip install rejected")
+    if scan_dockerfile("Dockerfile", f"RUN {PIP_CMD} --no-cache-dir --require-hashes -r r.txt \\\n    && true\n"):
+        raise AssertionError("self-test: hashed Python package install rejected")
     for bad in ("deadbeef  https://x\n", f"{'a' * 64}  http://x\n", "",
                 f"{'a' * 64}  https://h/o/r/main/x.yaml\n", f"{'a' * 64}  https://h/o/r/release-1.30/x.yaml\n",
                 f"{'a' * 64}  https://h/o/r/releases/latest/x.yaml\n"):

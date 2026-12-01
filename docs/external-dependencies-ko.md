@@ -26,7 +26,7 @@ URL은 `http(s)`, `ftp`, `ssh` 스킴과 `git@host:` clone 형식을 매칭하�
 알려진 한계:
 
 - 호스트를 설명만 하는 heredoc·문자열 안의 URL도 일치할 수 있고, 변수로 조립한 호스트는 보이지 않습니다.
-- 저장소가 설치하는 대상이 접근하는 호스트는 **여기서 도출할 수 없습니다**: `get-helm-3`와 `get.k3s.io` 스크립트 자체의 다운로드, 업스트림 매니페스트·차트(Argo CD, cert-manager, CloudNativePG, Strimzi, Cilium, MetalLB, Flink Kubernetes Operator, APISIX CRD)의 이미지와 다운로드. 이미지 레지스트리는 렌더된 차트의 이미지에서만 얻습니다.
+- 저장소가 설치하는 대상이 접근하는 호스트는 **여기서 도출할 수 없습니다**: k3s 설치 스크립트 자체의 다운로드(채널로 결정되는 k3s 바이너리), 업스트림 매니페스트·차트(Argo CD, cert-manager, CloudNativePG, Strimzi, Cilium, MetalLB, Flink Kubernetes Operator, APISIX CRD)의 이미지와 다운로드. 이미지 레지스트리는 렌더된 차트의 이미지에서만 얻습니다.
 - pip·Maven 핀은 여기서 검사하지 않으며(`check-dependency-integrity.py` 참고) 이 게이트는 호스트만 나열합니다.
 - 업스트림 이미지 내부에만 있는 텔레메트리, 업데이트 확인, 외부 연동은 다루지 않습니다.
 - 의도적 제외: `.github/workflows/**`(CI 전용, 플랫폼 의존성 아님), `scripts/**/*.py`, `scripts/ci`, `scripts/release`, `research/`(개발·CI 도구), 문서와 테스트.
@@ -45,10 +45,10 @@ URL은 `http(s)`, `ftp`, `ssh` 스킴과 `git@host:` clone 형식을 매칭하�
 |---|---|---|
 | `app.vagrantup.com` | Vagrant 박스 | `Vagrantfile:67` |
 | `apt-os-mirrors` | OS 패키지(암묵 자리표시자, 호스트명 아님) | `scripts/cluster/10-dnsmasq.sh:47`<br>`scripts/cluster/10-dnsmasq.sh:48` |
-| `get.k3s.io` | 설치 스크립트 | `scripts/cluster/02-k8s-init.sh:32`<br>`scripts/cluster/02-k8s-init.sh:61` |
+| `get.helm.sh` | 릴리스 tarball(검증) | `scripts/cluster/03-cni-metallb.sh:29`<br>`scripts/cluster/03-cni-metallb.sh:30` |
 | `helm.cilium.io` | Helm 저장소 | `scripts/cluster/03-cni-metallb.sh:20` |
 | `metallb.github.io` | Helm 저장소 | `scripts/cluster/03-cni-metallb.sh:34` |
-| `raw.githubusercontent.com` | GitHub raw(설치 스크립트) | `scripts/cluster/03-cni-metallb.sh:16` |
+| `raw.githubusercontent.com` | GitHub raw(k3s 설치 스크립트, 검증) | `scripts/cluster/02-k8s-init.sh:41` |
 
 ### 배포 부트스트랩(GitHub raw/릴리스 다운로드, Helm 저장소) (`deploy-bootstrap`)
 
