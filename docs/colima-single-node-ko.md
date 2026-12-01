@@ -97,6 +97,9 @@ KUBECONFIG=/tmp/beluga-kubeconfig.yaml EXPECTED_NODES=1 make test
   (`snapshot.mode=when_needed`가 안전한 자동 복구를 보장하지 않는다). 놓치면 `tests/02`가 실패하고
   비활성 슬롯 경보가 울린다. 이 값이 Application에 들어가는 방법은 이 실습 환경의 구성 방식에
   따른다(저장소에는 단일 노드용 values 파일이 없다).
+- **같은 곳에 `seaweedfs.backupCopy.enabled: false`도 지정한다.** PostgreSQL 백업의 노드 밖 사본
+  (D-DR-2)은 컨트롤 플레인도, SeaweedFS·`postgres-main`이 있는 노드도 아닌 노드가 필요하다. 노드가
+  하나면 Pending에 머문다(다른 것은 깨지지 않지만 사본이 없다). 그러면 `tests/35`는 건너뛴다.
 - `tests/25`는 `manager-github-app`이 없으면 GitHub PR 생성·재생·취소를 건너뛴다.
   전체 스위트 종료 코드가 0이어도 이 검증 공백을 기록한다.
 - `tests/27`은 `DBT_RUN_ID`가 없으면 건너뛴다. [dbt/README.md](../dbt/README.md)에

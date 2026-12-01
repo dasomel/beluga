@@ -76,6 +76,11 @@ RUNTIME_BASELINE = {
     ("StatefulSet", "storage", "seaweedfs"): {
         "container sync-data-dir (init): runAsNonRoot not true",
     },
+    # D-DR-2 (#5 D4): the off-node backup copy reuses the same D-FSYNC-4 init containers
+    # (templates/_seaweedfs-sync.tpl), so it carries the same single, capability-free root step.
+    ("StatefulSet", "storage", "seaweedfs-backup-copy"): {
+        "container sync-data-dir (init): runAsNonRoot not true",
+    },
 }
 
 # D3: Namespace PSA labels are currently absent everywhere; the frozen set

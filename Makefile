@@ -98,6 +98,7 @@ validate:
 	python3 tests/test_connect_liveness.py
 	python3 tests/test_governance_node_placement.py
 	python3 tests/test_seaweedfs_sync_writes.py
+	python3 tests/test_seaweedfs_backup_copy.py
 	python3 tests/test_postgres_restore_drill.py
 	python3 tests/test_openldap_tls_hook.py
 	@echo "Checking reviewed VERSIONS.md license changes (base optional)..."

@@ -96,6 +96,10 @@ commit, environment, exit code and individual skips as release evidence.
   does not prove a safe automatic recovery). `tests/02` fails and the inactive-slot alert fires if this is missed. How the override
   reaches the Application depends on how this lab wires it (the repository ships no single-node
   values file).
+- **Also set `seaweedfs.backupCopy.enabled: false` there.** The off-node copy of the PostgreSQL
+  backups (D-DR-2) requires a node other than the control plane and the one holding SeaweedFS and
+  `postgres-main`; on one node it stays Pending (nothing else breaks, but it holds no copy).
+  `tests/35` then skips.
 - `tests/25` skips GitHub PR creation/replay/cancellation when `manager-github-app` is absent.
   Record this scope gap even when the suite exits 0.
 - `tests/27` skips when `DBT_RUN_ID` is unset. Follow [dbt/README.md](../dbt/README.md)

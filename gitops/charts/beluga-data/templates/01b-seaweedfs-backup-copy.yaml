@@ -1,0 +1,272 @@
+{{- if .Values.seaweedfs.backupCopy.enabled }}
+{{- $path := .Values.seaweedfs.backupCopy.path }}
+{{- if not (regexMatch "^/buckets/[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$" $path) }}
+{{- fail "seaweedfs.backupCopy.path must be a single bucket path /buckets/<bucket> without a trailing slash" }}
+{{- end }}
+{{- $filer := .Values.seaweedfs.filerPort }}
+{{- $filerGrpc := add 10000 .Values.seaweedfs.filerPort }}
+# D-DR-2 (#5 D4): off-node copy of the PostgreSQL backups.
+# Why: postgres-main and the SeaweedFS that holds its backups share one node (worker-2, both PVs
+# local-path), so losing that node or its disk loses the database and every recovery point.
+# What: a second, small SeaweedFS (master + volume + filer, no S3 gateway) on a different node, and
+# one follower running `weed filer.sync -isActivePassive` that copies only the backup bucket path
+# from the primary filer to this one, reading and writing chunks through the two filers
+# (-a.filerProxy/-b.filerProxy, so only filer HTTP and gRPC ports are opened).
+# Scratch proof (2026-12-01, two throwaway 4.41 servers): objects written before the follower started
+# were replayed from the filer metadata log, later writes followed, another bucket was not copied, a
+# delete on A propagated, and a restarted follower resumed from its checkpoint (md5 equal on B). The
+# live primary keeps its metadata log since 2026-11-27, the day the backup bucket was created.
+# Placement: required anti-affinity against the primary SeaweedFS pod and the postgres-main pods,
+# and off the control-plane node (D-GOV-NODE-1 pattern). local-path binds the volume on first
+# scheduling, so the copy then stays on that node.
+# Deletes follow the primary (retention removes old backups on both); this is a second failure
+# domain, not protection against deleting backups on purpose.
+# Cost: one weed server (256Mi request) and one follower (32Mi), plus the copy's disk use (~equal to
+# the backup bucket, ~0.7 GB on 2026-12-01). On a single-node cluster the copy cannot be placed and
+# stays Pending. Escape hatch: seaweedfs.backupCopy.enabled=false (removes everything below; the
+# copy's PVC stays and is deleted by hand).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: seaweedfs-backup-copy
+  namespace: storage
+spec:
+  serviceName: seaweedfs-backup-copy
+  replicas: 1
+  selector:
+    matchLabels:
+      app: seaweedfs-backup-copy
+  template:
+    metadata:
+      labels:
+        app: seaweedfs-backup-copy
+    spec:
+      automountServiceAccountToken: false
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: DoesNotExist
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app: seaweedfs
+            - topologyKey: kubernetes.io/hostname
+              namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: database
+              labelSelector:
+                matchLabels:
+                  cnpg.io/cluster: postgres-main
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        {{- include "beluga-data.seaweedfs.syncInitContainers" . | nindent 8 }}
+      containers:
+        - name: master-volume-filer
+          image: {{ .Values.seaweedfs.image }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          command:
+            - "weed"
+            - "server"
+            - "-filer"
+            - "-filer.port={{ $filer }}"
+            - "-dir=/data"
+            - "-volume.max={{ .Values.seaweedfs.backupCopy.volumeMax }}"
+            - "-master.volumeSizeLimitMB={{ .Values.seaweedfs.volumeSizeLimitMB }}"
+          env:
+            - name: WEED_MASTER_VOLUME_GROWTH_COPY_1
+              value: "{{ .Values.seaweedfs.volumeGrowthCopy1 }}"
+          ports:
+            - containerPort: {{ $filer }}
+              name: filer
+            - containerPort: {{ $filerGrpc }}
+              name: filer-grpc
+          volumeMounts:
+            - name: seaweedfs-data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              ephemeral-storage: 64Mi
+              memory: "256Mi"
+              cpu: "100m"
+            limits:
+              ephemeral-storage: 512Mi
+              memory: "512Mi"
+              cpu: "500m"
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: seaweedfs-data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: seaweedfs-backup-copy
+  namespace: storage
+spec:
+  selector:
+    app: seaweedfs-backup-copy
+  ports:
+    - name: filer
+      port: {{ $filer }}
+    - name: filer-grpc
+      port: {{ $filerGrpc }}
+---
+# The follower. One replica, never two at once (maxSurge 0): two followers would both write B.
+# Its checkpoint lives in filer B, so a restart resumes where it stopped.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: seaweedfs-backup-sync
+  namespace: storage
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: seaweedfs-backup-sync
+  template:
+    metadata:
+      labels:
+        app: seaweedfs-backup-sync
+    spec:
+      automountServiceAccountToken: false
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: DoesNotExist
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: filer-sync
+          image: {{ .Values.seaweedfs.image }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: HOME
+              value: /tmp
+          command:
+            - "weed"
+            - "filer.sync"
+            - "-a=seaweedfs-admin:{{ $filer }}"
+            - "-b=seaweedfs-backup-copy:{{ $filer }}"
+            - "-isActivePassive"
+            - "-a.path={{ $path }}"
+            - "-b.path={{ $path }}"
+            - "-a.filerProxy"
+            - "-b.filerProxy"
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              ephemeral-storage: 16Mi
+              memory: "32Mi"
+              cpu: "25m"
+            limits:
+              ephemeral-storage: 128Mi
+              memory: "256Mi"
+              cpu: "250m"
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: seaweedfs-backup-sync-egress
+  namespace: storage
+spec:
+  podSelector:
+    matchLabels:
+      app: seaweedfs-backup-sync
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: seaweedfs
+        - podSelector:
+            matchLabels:
+              app: seaweedfs-backup-copy
+      ports:
+        - {protocol: TCP, port: {{ $filer }}}
+        - {protocol: TCP, port: {{ $filerGrpc }}}
+---
+# Additive with seaweedfs-data-plane-restrict: the follower needs the primary filer's gRPC port
+# (metadata subscription), which no other client uses.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: seaweedfs-backup-sync-ingress
+  namespace: storage
+spec:
+  podSelector:
+    matchLabels:
+      app: seaweedfs
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: seaweedfs-backup-sync
+      ports:
+        - {protocol: TCP, port: {{ $filer }}}
+        - {protocol: TCP, port: {{ $filerGrpc }}}
+---
+# The copy has no S3 gateway and admits only the follower.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: seaweedfs-backup-copy-ingress
+  namespace: storage
+spec:
+  podSelector:
+    matchLabels:
+      app: seaweedfs-backup-copy
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: seaweedfs-backup-sync
+      ports:
+        - {protocol: TCP, port: {{ $filer }}}
+        - {protocol: TCP, port: {{ $filerGrpc }}}
+{{- end }}

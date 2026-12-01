@@ -10,8 +10,9 @@ Offline render checks, no cluster:
 3. default profile: OpenMetadata is off, so nothing is rendered and nothing else gains an affinity.
 
 Debezium Connect carries the same rule under its own knob (D-CDC-NODE-1, `debezium.avoidControlPlane`,
-tests/test_connect_liveness.py); it is the only other expected owner, so any further workload that
-gains an affinity still fails here.
+tests/test_connect_liveness.py), and the off-node backup copy and its follower carry it under
+`seaweedfs.backupCopy` (D-DR-2). They are the only other expected owners, so any further workload
+that gains an affinity still fails here.
 """
 import os
 import subprocess
@@ -25,7 +26,12 @@ ROOT = Path(__file__).resolve().parents[1]
 CHART = ROOT / "gitops/charts/beluga-data"
 FULL = ROOT / "gitops/values/profile-full.yaml"
 OWNERS = (("Deployment", "openmetadata"), ("Deployment", "opensearch"), ("Job", "openmetadata-migration"))
-OTHER_OWNERS = {("Deployment", "debezium-connect")}  # D-CDC-NODE-1, independent knob
+OTHER_OWNERS = {
+    ("Deployment", "debezium-connect"),  # D-CDC-NODE-1, independent knob
+    # D-DR-2: the off-node backup copy and its follower (seaweedfs.backupCopy, tests/test_seaweedfs_backup_copy.py)
+    ("StatefulSet", "seaweedfs-backup-copy"),
+    ("Deployment", "seaweedfs-backup-sync"),
+}
 RULE = {
     "nodeAffinity": {
         "requiredDuringSchedulingIgnoredDuringExecution": {
