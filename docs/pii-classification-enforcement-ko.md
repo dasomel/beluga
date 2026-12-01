@@ -4,11 +4,29 @@
 
 이슈 #8("카탈로그와 쿼리 계층 전반에서 PII/데이터 분류를 집행 가능하게 만들기")를 참조한다.
 
-> **상태: 제안(PROPOSAL). 문서 전용.** 이 문서는 매니페스트, 스크립트, 정책, `VERSIONS.md`, 레지스트리 값을 변경하지 않는다.
+> **상태: 제안(PROPOSAL), 일부 구현됨**([구현됨](#구현됨-2026-12-01) 참고). 아래 절들은 원래의 제안이며, 매니페스트, 스크립트,
+> 정책, `VERSIONS.md`, 레지스트리 값을 바꾸지 않았다.
 > 저장소에 관한 서술은 커밋 `9f74c2b`에서 읽은 `file:line`을 붙였다. "라이브" 서술은 2026-10-07에 읽기 전용 `kubectl`로
 > 확인한 값이며, 실행 중인 시스템에 관한 그 밖의 서술은 **라이브 미검증**으로 표시한다. 외부 사실은 `[S#]`로 인용하며
 > ([출처](#출처) 참고, 접근일 2026-10-07), 업스트림 페이지가 침묵하는 곳은 **공식 권고 없음**으로 적는다.
 > **제안**으로 표시한 항목은 구현되지 않았다.
+
+## 구현됨 (2026-12-01)
+
+후속 작업 1과 2를 마쳤고, 마스킹 동작을 정책 엔진 수준에서 테스트한다. 접근은 넓히지 **않았다**.
+분석가는 여전히 `lake.customers`에서 거부된다(소유자 결정 D3을 권고대로 유지). 이 문서의 나머지는 원래의
+제안이며 기록으로 남긴다.
+
+| 항목 | 결정 | 지금 있는 것 |
+|---|---|---|
+| F1 / 작업 1 | D-PII-1 | `lake.customers`와 `public.customers`의 `sensitiveColumns`가 레지스트리의 `pii` 컬럼과 같은 `[city, email, name]`이다. 다시 컴파일해도 `trino.rego`와 `db-roles.sql`에 차이가 없음을 `tests/14`로 확인했다(마스킹 그랜트가 아직 없기 때문). |
+| F1, F2 / 작업 2 | D-PII-1 | `scripts/ci/check-data-standards.py`가 `make validate`마다 `policies/resources.yaml`을 레지스트리와 대조한다. 분류가 같아야 하고, `sensitiveColumns`가 레지스트리의 `pii` 컬럼과 같아야 하며, 레지스트리 항목이 없는 `pii` 리소스는 실패한다. 리소스가 없는 레지스트리 `pii` 테이블은 허용한다(기본 거부 상태로 남는다). 각 실패 경우를 자체 검증 픽스처로 다룬다. |
+| F3 / 작업 2 | D-PII-1 | `files/flink-sql/` 아래 파일이 영속 `lakekeeper.*` 테이블을 만드는데 레지스트리 스키마 원천이 아니면 같은 검사가 실패한다. |
+| G3(정적) / G4 | D-PII-2 | `tests/test_trino_opa_policy.py`(`make validate`에 포함)가 차트의 OPA 이미지(1.19.0)로 `opa test`를 실행한다. **배포된** `trino.rego`에서: 분석가는 `lake.customers`에서 거부되고, 엔지니어와 관리자는 허용되며, 분석가는 `lake.orders`, `lake.events_enriched`, `silver_shop.orders`, `gold_shop.daily_revenue`를 읽고, `resources.yaml`에 선언되지 않은 테이블은 모든 그룹에 거부되며, 컬럼 마스크가 나오지 않는다. 컴파일러의 **골든** 출력(분석가 그랜트에 `columnMask: {email: hash}`와 행 필터, 컴파일러 테스트가 바이트 단위로 고정)에서: 분석가는 마스크 식과 행 필터를 받고, `allowUnmasked` 엔지니어는(토큰에 `analysts`가 있어도) 둘 다 받지 않으며, 민감하지 않은 컬럼은 마스킹되지 않는다. |
+
+증거 등급: 정적 검사와 정책 엔진(OPA) 평가. 보이지 않은 것: 라이브 Trino 쿼리를 통한 마스킹. 마스킹 그랜트(D3)가
+필요하며 소유자가 승인하기 전까지는 범위 밖이다. 라이브 테스트 07은 여전히 분석가의 `lake.customers` 거부를 확인한다.
+새 Iceberg 테이블을 만드는 라이브 테스트는 레이크를 변경하므로 추가하지 않았다.
 
 관련 문서: [`medallion-architecture-ko.md`](medallion-architecture-ko.md) 5.3절(분류 전파),
 [`data-lifecycle-policy-ko.md`](data-lifecycle-policy-ko.md)(보존 훅, 2.6절 카탈로그 메타데이터), [`data-standards-ko.md`](data-standards-ko.md),

@@ -30,9 +30,13 @@ resources:
     grants:
       - roles: [analysts]
         privileges: [select]
+  # D-PII-1 (issue #8): sensitiveColumns must equal the `pii` columns of the registry entry in
+  # policies/data-standards.yaml (checked by scripts/ci/check-data-standards.py), so any future
+  # masked grant has to mask every PII column. D-PII-2: no analyst grant — analysts stay denied
+  # (docs/pii-classification-enforcement.md D3); masking is proven on the compiler golden instead.
   - resource: lake.customers
     classification: pii
-    sensitiveColumns: [email]
+    sensitiveColumns: [city, email, name]
     grants:
       - roles: [engineers]
         privileges: [select, insert, update, delete]
@@ -50,7 +54,7 @@ resources:
   - resource: public.customers
     engine: postgres
     classification: pii
-    sensitiveColumns: [email]
+    sensitiveColumns: [city, email, name]
     grants:
       - roles: [engineers]
         privileges: [select, insert, update, delete]
