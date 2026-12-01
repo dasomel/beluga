@@ -67,7 +67,7 @@ A total of 45 distinct declared workloads are rendered across the listed profile
 
 ## 2. Custom Resources & Operator Managed Assets
 
-A total of 54 distinct custom resources are declared across the listed profiles.
+A total of 56 distinct custom resources are declared across the listed profiles.
 
 | Custom Resource Identifier | Kind | API Version | Namespace | Controlling Operator | Profile | Declared Source |
 |---|---|---|---|---|---|---|
@@ -106,6 +106,8 @@ A total of 54 distinct custom resources are declared across the listed profiles.
 | `Certificate/platform-system/apisix-gateway-tls` | Certificate | `cert-manager.io/v1` | `platform-system` | cert-manager | default | [`beluga-platform/templates/apisix-gateway.yaml`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml) |
 | `CiliumNetworkPolicy/platform-system/victoria-metrics-entity-egress` | CiliumNetworkPolicy | `cilium.io/v2` | `platform-system` | Cilium | default | [`beluga-platform/templates/observability-alerting-networkpolicy.yaml`](../gitops/charts/beluga-platform/templates/observability-alerting-networkpolicy.yaml) |
 | `Cluster/platform-system/manager-db` | Cluster | `postgresql.cnpg.io/v1` | `platform-system` | CloudNativePG Operator | default | [`beluga-platform/templates/manager-db.yaml`](../gitops/charts/beluga-platform/templates/manager-db.yaml) |
+| `ObjectStore/platform-system/manager-db-backups` | ObjectStore | `barmancloud.cnpg.io/v1` | `platform-system` | CNPG Barman Cloud Plugin | default | [`beluga-platform/templates/manager-db-backup.yaml`](../gitops/charts/beluga-platform/templates/manager-db-backup.yaml) |
+| `ScheduledBackup/platform-system/manager-db-backup` | ScheduledBackup | `postgresql.cnpg.io/v1` | `platform-system` | CloudNativePG Operator | default | [`beluga-platform/templates/manager-db-backup.yaml`](../gitops/charts/beluga-platform/templates/manager-db-backup.yaml) |
 | `ApisixRoute/storage/seaweedfs-filer` | ApisixRoute | `apisix.apache.org/v2` | `storage` | APISIX Ingress Controller | default | [`beluga-data/templates/10-apisix-route.yaml`](../gitops/charts/beluga-data/templates/10-apisix-route.yaml) |
 | `ApisixRoute/storage/seaweedfs-s3` | ApisixRoute | `apisix.apache.org/v2` | `storage` | APISIX Ingress Controller | default | [`beluga-data/templates/10-apisix-route.yaml`](../gitops/charts/beluga-data/templates/10-apisix-route.yaml) |
 | `ApisixUpstream/storage/seaweedfs-filer` | ApisixUpstream | `apisix.apache.org/v2` | `storage` | APISIX Ingress Controller | default | [`beluga-data/templates/10-apisix-route.yaml`](../gitops/charts/beluga-data/templates/10-apisix-route.yaml) |

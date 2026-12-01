@@ -1,0 +1,65 @@
+{{- if .Values.managerDb.backup.enabled }}
+# D-BCP-2 (#5): manager-db (audit DB) backups through the CNPG Barman Cloud Plugin (D-BCP-1 installs it
+# in cnpg-system). The ObjectStore holds the barman configuration the in-tree spec.backup.barmanObjectStore
+# used to hold; the Cluster references it from spec.plugins (manager-db.yaml).
+# Least privilege: own bucket beluga-manager-db-backups and own SeaweedFS identity
+# manager-db-backup-service (Read/Write/List/Tagging on that bucket only; beluga-data 01-seaweedfs.yaml).
+# The postgres-main backup credential cannot read or delete these backups, and this one cannot touch
+# postgres-main's. The bucket is created by the beluga-data hook Job postgres-backup-bucket.
+# Credentials: Secret manager-db-backup-s3-credential (platform-system), created by
+# 01-argocd-bootstrap.sh (also --manager-db-secrets-only). Never rendered here.
+# serverName is left empty on purpose: the plugin rejects it in the ObjectStore and defaults to the
+# Cluster name, so objects land under s3://beluga-manager-db-backups/manager-db/.
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: manager-db-backups
+  namespace: platform-system
+  annotations:
+    # Before the Cluster (wave -1): the sidecar resolves this object when the instance pod starts.
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  retentionPolicy: {{ .Values.managerDb.backup.retentionPolicy | quote }}
+  configuration:
+    destinationPath: "s3://beluga-manager-db-backups/"
+    endpointURL: "http://seaweedfs-s3.storage.svc.cluster.local:8333"
+    s3Credentials:
+      accessKeyId:
+        name: manager-db-backup-s3-credential
+        key: access-key
+      secretAccessKey:
+        name: manager-db-backup-s3-credential
+        key: secret-key
+    wal:
+      compression: gzip
+    data:
+      compression: gzip
+  instanceSidecarConfiguration:
+    # Not measured yet (Proposed): the sidecar runs barman-cloud-wal-archive / barman-cloud-backup for a
+    # ~1Gi audit DB. Requests reserve little; the memory limit leaves room for a gzip base backup upload.
+    # Cost: OOM kills an upload, which CNPG retries. Escape hatch: raise after the first live measurement.
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+        ephemeral-storage: 64Mi
+      limits:
+        memory: 512Mi
+        ephemeral-storage: 1Gi
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: manager-db-backup
+  namespace: platform-system
+spec:
+  schedule: {{ .Values.managerDb.backup.schedule | quote }}
+  backupOwnerReference: self
+  # A first base backup right after creation: WAL archived before the first 02:30 run is then restorable.
+  immediate: true
+  cluster:
+    name: manager-db
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
+{{- end }}

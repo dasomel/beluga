@@ -1,0 +1,11 @@
+# D-BCP-1: the sidecar the plugin injects into every instance pod that uses it, pinned by digest.
+# The value is base64 of
+#   ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0
+# The Secret name is the one generated in the upstream v0.16.0 manifest; a version bump must update it.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: plugin-barman-cloud-5kkd8f288d
+  namespace: cnpg-system
+data:
+  SIDECAR_IMAGE: Z2hjci5pby9jbG91ZG5hdGl2ZS1wZy9wbHVnaW4tYmFybWFuLWNsb3VkLXNpZGVjYXI6djAuMTYuMEBzaGEyNTY6YzY2OTI1OWUyMGVkMWUxMWZhZDgyMWY3MzVjMzk2YzE5ZDkyOTk4NWFhMDViOTU0NGIxM2VjYzhiNWEzODZkMA==

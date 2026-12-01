@@ -96,3 +96,18 @@ managerCatalogReader:
 # re-run it). Escape hatch: set false (503 again).
 managerQueryHistory:
   enabled: true
+
+# D-BCP-2 (#5): manager-db (audit DB) backups through the CNPG Barman Cloud Plugin into the dedicated
+# SeaweedFS bucket beluga-manager-db-backups (identity manager-db-backup-service, that bucket only).
+# Preconditions, before the first sync that enables this on an existing cluster:
+#   1. scripts/gitops/install-barman-cloud-plugin.sh (ObjectStore CRD + plugin in cnpg-system)
+#   2. scripts/gitops/01-argocd-bootstrap.sh --manager-db-secrets-only (S3 credential Secrets)
+# Cost: one sidecar per manager-db instance pod (pod restart on enable). Escape hatch: set false —
+# the plugin entry, ObjectStore and ScheduledBackup are removed; the bucket and its objects stay.
+managerDb:
+  backup:
+    enabled: true
+    # Seconds field first (CNPG). 02:30 daily, 30 minutes after postgres-main (02:00) so the two
+    # base backups do not upload to the single SeaweedFS pod at the same time.
+    schedule: "0 30 2 * * *"
+    retentionPolicy: "30d"

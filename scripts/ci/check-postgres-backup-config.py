@@ -36,6 +36,9 @@ from typing import Any
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+# D-BCP-2 (#5): the same provisioner identity also creates the manager-db backup bucket (Barman Cloud Plugin).
+# Its actions may be Admin on the postgres-main bucket plus Admin on exactly these buckets, nothing else.
+OTHER_PROVISIONED_BUCKETS = ("beluga-manager-db-backups",)
 CHART_PATH = REPO_ROOT / "gitops" / "charts" / "beluga-data"
 
 PROFILES: dict[str, list[str]] = {
@@ -174,10 +177,11 @@ def validate_bucket_provisioning(resources: list[dict[str, Any]], destination_pa
     admins = [i["name"] for i in identities if f"Admin:{bucket}" in i.get("actions", [])]
     if len(admins) != 1:
         raise ValueError(f"exactly one identity must hold Admin:{bucket}, got {admins}")
+    allowed = {f"Admin:{bucket}", *(f"Admin:{b}" for b in OTHER_PROVISIONED_BUCKETS)}
     for i in identities:
-        if i["name"] == admins[0] and i.get("actions") != [f"Admin:{bucket}"]:
+        if i["name"] == admins[0] and not set(i.get("actions", [])) <= allowed:
             raise ValueError(
-                f"{admins[0]} actions must be exactly ['Admin:{bucket}'], got {i.get('actions')}"
+                f"{admins[0]} actions must be Admin on the backup buckets only {sorted(allowed)}, got {i.get('actions')}"
             )
         # Unnamed/global Admin grants every bucket - never allowed on any identity.
         if any(a == "Admin" or a.startswith("Admin:*") for a in i.get("actions", [])):
@@ -636,6 +640,12 @@ def self_test() -> int:
     ids["identities"][1]["actions"].append("Read:beluga-postgres-backups")
     c[3]["data"]["identities.json"] = json.dumps(ids)
     negative_cases.append(("provisioner has extra actions", c))
+
+    c = copy.deepcopy(base)
+    ids = json.loads(c[3]["data"]["identities.json"])
+    ids["identities"][1]["actions"].append("Admin:beluga-lake")
+    c[3]["data"]["identities.json"] = json.dumps(ids)
+    negative_cases.append(("provisioner holds Admin on a non-backup bucket", c))
 
     c = copy.deepcopy(base)
     c[4]["spec"]["template"]["spec"]["initContainers"][0]["args"] = [

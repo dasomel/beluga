@@ -15,6 +15,10 @@ own_project_marker:
   rationale: Dasomel projects carry their own upstream license and NOTICE; VERSIONS.md points to that source.
 # Reviewed changes require the exact component and new license plus named approval and rationale.
 license_change_reviews:
+  - component: "CNPG Barman Cloud Plugin"
+    new_license: "Apache-2.0"
+    approved_by: "dasomel"
+    rationale: "owner approved recommended option 2026-12-01 (#5): install the Apache-2.0 CloudNativePG Barman Cloud Plugin v0.16.0 (and its injected sidecar image, same project and license) to replace CNPG's deprecated in-tree Barman Cloud support; first user is manager-db backups (D-BCP-1, D-BCP-2). Manifest SHA-256 in configs/upstream-artifacts.sha256, images digest-pinned."
   - component: "Helm CLI (bootstrap)"
     new_license: "Apache-2.0"
     approved_by: "dasomel"

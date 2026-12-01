@@ -190,6 +190,7 @@ def extract_custom_resources(documents: list[dict]) -> list[dict]:
         "Cluster": ("postgresql.cnpg.io/v1", "CloudNativePG Operator"),
         "ScheduledBackup": ("postgresql.cnpg.io/v1", "CloudNativePG Operator"),
         "Database": ("postgresql.cnpg.io/v1", "CloudNativePG Operator"),
+        "ObjectStore": ("barmancloud.cnpg.io/v1", "CNPG Barman Cloud Plugin"),
         "Kafka": ("kafka.strimzi.io/v1", "Strimzi Kafka Operator"),
         "KafkaNodePool": ("kafka.strimzi.io/v1", "Strimzi Kafka Operator"),
         "KafkaTopic": ("kafka.strimzi.io/v1", "Strimzi Kafka Operator"),

@@ -15,6 +15,8 @@ source "${SCRIPT_DIR}/../common/verified-fetch.sh"
 source "${SCRIPT_DIR}/../common/wait.sh"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/../common/limitrange.sh"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../common/barman-cloud-plugin.sh"
 
 # D-PROF-1: select the same versioned shape as ArgoCD before any cluster access.
 # Cost: mixed flags have no supported shape and fail closed; escape hatch: add a
@@ -192,6 +194,34 @@ MANIFEST
   done
 }
 
+# D-BCP-2 (#5): manager-db 백업용 SeaweedFS identity(manager-db-backup-service, beluga-manager-db-backups 버킷만)
+# 자격 증명. platform-system/manager-db-backup-s3-credential(ObjectStore manager-db-backups가 읽는다)을 만들고,
+# storage/seaweedfs-s3-credentials(identities 렌더 원천)가 이미 있으면 같은 두 키를 병합한다 —
+# 기존 클러스터(--manager-db-secrets-only)에서도 beluga-data sync 전에 SeaweedFS가 새 identity를 렌더할 수 있다.
+# 값은 stdin 매니페스트/패치로만 전달해 argv에 남기지 않는다. 멱등(같은 값 재적용).
+ensure_manager_db_backup_secrets() {
+  local ak sk
+  ensure_cred seaweedfs-manager-db-backup-access-key
+  ensure_cred seaweedfs-manager-db-backup-secret-key
+  ak="$(get_cred seaweedfs-manager-db-backup-access-key)"
+  sk="$(get_cred seaweedfs-manager-db-backup-secret-key)"
+  cat <<MANIFEST | kubectl apply -f -
+apiVersion: v1
+kind: Secret
+metadata:
+  name: manager-db-backup-s3-credential
+  namespace: platform-system
+type: Opaque
+stringData:
+  access-key: "${ak}"
+  secret-key: "${sk}"
+MANIFEST
+  if kubectl -n storage get secret seaweedfs-s3-credentials >/dev/null 2>&1; then
+    printf '{"stringData":{"manager-db-backup-access-key":"%s","manager-db-backup-secret-key":"%s"}}' "${ak}" "${sk}" \
+      | kubectl -n storage patch secret seaweedfs-s3-credentials --type merge --patch-file /dev/stdin >/dev/null
+  fi
+}
+
 # D-SHOP-4: create once outside ArgoCD, like manager-db credentials.
 # Cost: run secrets-only on upgrades; escape hatch: disable the generator.
 ensure_shop_generator_secret() {
@@ -238,7 +268,12 @@ if [[ "${1:-}" == "--manager-db-secrets-only" ]]; then
     exit 1
   fi
   ensure_manager_db_secrets
-  log_success "manager-db credentials Secrets are present (manager-db-owner, manager-db-writer)."
+  if ! kubectl get namespace storage >/dev/null 2>&1 || ! kubectl -n storage get secret seaweedfs-s3-credentials >/dev/null 2>&1; then
+    log_error "storage/seaweedfs-s3-credentials not found: the manager-db backup identity could not be added. Run full bootstrap first."
+    exit 1
+  fi
+  ensure_manager_db_backup_secrets
+  log_success "manager-db credentials Secrets are present (manager-db-owner, manager-db-writer, manager-db-backup-s3-credential; storage/seaweedfs-s3-credentials carries the backup identity)."
   exit 0
 fi
 
@@ -354,6 +389,9 @@ ensure_cred seaweedfs-postgres-backup-secret-key
 # 이슈 #5: 백업 버킷 생성 전용 identity(Admin:beluga-postgres-backups만) — backup writer와 분리.
 ensure_cred seaweedfs-postgres-backup-admin-access-key
 ensure_cred seaweedfs-postgres-backup-admin-secret-key
+# D-BCP-2 (#5): manager-db 백업 identity(beluga-manager-db-backups 버킷만).
+ensure_cred seaweedfs-manager-db-backup-access-key
+ensure_cred seaweedfs-manager-db-backup-secret-key
 # D-M(이슈 #110): Trino http-server.authentication.type=PASSWORD가 direct bind로 검증할
 # 전용 LDAP 서비스 계정(uid=trino-svc,ou=services — openldap.yaml) 비밀번호.
 ensure_cred trino-ldap-service-password
@@ -412,6 +450,8 @@ SEAWEEDFS_POSTGRES_BACKUP_ACCESS_KEY="$(get_cred seaweedfs-postgres-backup-acces
 SEAWEEDFS_POSTGRES_BACKUP_SECRET_KEY="$(get_cred seaweedfs-postgres-backup-secret-key)"
 SEAWEEDFS_POSTGRES_BACKUP_ADMIN_ACCESS_KEY="$(get_cred seaweedfs-postgres-backup-admin-access-key)"
 SEAWEEDFS_POSTGRES_BACKUP_ADMIN_SECRET_KEY="$(get_cred seaweedfs-postgres-backup-admin-secret-key)"
+SEAWEEDFS_MANAGER_DB_BACKUP_ACCESS_KEY="$(get_cred seaweedfs-manager-db-backup-access-key)"
+SEAWEEDFS_MANAGER_DB_BACKUP_SECRET_KEY="$(get_cred seaweedfs-manager-db-backup-secret-key)"
 
 log_info "Creating derived credential secrets..."
 # postgres-admin-credential: CNPG Cluster(database)의 bootstrap.initdb.secret,
@@ -620,6 +660,8 @@ kubectl create secret generic seaweedfs-s3-credentials -n storage \
   --from-literal=postgres-backup-secret-key="${SEAWEEDFS_POSTGRES_BACKUP_SECRET_KEY}" \
   --from-literal=postgres-backup-admin-access-key="${SEAWEEDFS_POSTGRES_BACKUP_ADMIN_ACCESS_KEY}" \
   --from-literal=postgres-backup-admin-secret-key="${SEAWEEDFS_POSTGRES_BACKUP_ADMIN_SECRET_KEY}" \
+  --from-literal=manager-db-backup-access-key="${SEAWEEDFS_MANAGER_DB_BACKUP_ACCESS_KEY}" \
+  --from-literal=manager-db-backup-secret-key="${SEAWEEDFS_MANAGER_DB_BACKUP_SECRET_KEY}" \
   --dry-run=client -o yaml | kubectl apply -f -
 
 kubectl create secret generic trino-s3-credential -n analytics \
@@ -647,6 +689,9 @@ kubectl create secret generic postgres-backup-s3-credential -n database \
   --from-literal=access-key="${SEAWEEDFS_POSTGRES_BACKUP_ACCESS_KEY}" \
   --from-literal=secret-key="${SEAWEEDFS_POSTGRES_BACKUP_SECRET_KEY}" \
   --dry-run=client -o yaml | kubectl apply -f -
+
+# D-BCP-2: platform-system/manager-db-backup-s3-credential (ObjectStore manager-db-backups).
+ensure_manager_db_backup_secrets
 
 # 0. cert-manager (v1.21.1) — Task 15: Trino 코디네이터 TLS 전제, Task 16(OAuth2)이
 # "코디네이터 자체가 TLS로 보안돼야 한다"를 요구하므로 다른 오퍼레이터보다 먼저 설치한다.
@@ -698,6 +743,9 @@ done
 
 log_info "Waiting for operators to become ready (webhook race 방지 — sleep 금지)..."
 kubectl rollout status deployment/cnpg-controller-manager -n cnpg-system --timeout=180s
+# D-BCP-1 (#5): Barman Cloud Plugin — needs cert-manager (installed above) and a ready CNPG 1.30; must
+# precede the beluga-platform apply below (ObjectStore kind, manager-db spec.plugins). Fail closed.
+install_barman_cloud_plugin
 wait_rollout streaming deployment/strimzi-cluster-operator 180 \
   || BOOTSTRAP_FAILURES+=("streaming/deployment/strimzi-cluster-operator not ready")
 

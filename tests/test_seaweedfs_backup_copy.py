@@ -11,7 +11,9 @@ Offline render checks, no cluster:
    the follower, and the primary gains only the follower on those two ports;
 4. one follower at a time (maxSurge 0), hardened containers;
 5. `seaweedfs.backupCopy.enabled=false` renders none of it and leaves the primary unchanged;
-6. a path that is not a single /buckets/<bucket> fails the render.
+6. a path that is not a single /buckets/<bucket> fails the render;
+7. D-BCP-4: every extraPaths bucket (manager-db backups) gets its own filer.sync container in the same
+   follower pod with the same flags; bad, duplicate or repeated extra paths fail the render.
 """
 import os
 import subprocess
@@ -85,15 +87,17 @@ class SeaweedfsBackupCopyTest(unittest.TestCase):
         service = self.on[("Service", "seaweedfs-backup-copy")]["spec"]
         self.assertEqual(sorted(p["port"] for p in service["ports"]), [8888, 18888])
 
-    def test_follower_copies_exactly_the_backup_bucket(self):
-        command = self.pod(SYNC)["containers"][0]["command"]
-        self.assertEqual(command, [
-            "weed", "filer.sync",
-            "-a=seaweedfs-admin:8888", "-b=seaweedfs-backup-copy:8888",
-            "-isActivePassive",
-            "-a.path=/buckets/beluga-postgres-backups", "-b.path=/buckets/beluga-postgres-backups",
-            "-a.filerProxy", "-b.filerProxy",
-        ])
+    def test_follower_copies_exactly_the_backup_buckets(self):
+        def command(path):
+            return ["weed", "filer.sync",
+                    "-a=seaweedfs-admin:8888", "-b=seaweedfs-backup-copy:8888",
+                    "-isActivePassive", f"-a.path={path}", f"-b.path={path}",
+                    "-a.filerProxy", "-b.filerProxy"]
+        containers = {c["name"]: c["command"] for c in self.pod(SYNC)["containers"]}
+        self.assertEqual(containers, {
+            "filer-sync": command("/buckets/beluga-postgres-backups"),
+            "filer-sync-beluga-manager-db-backups": command("/buckets/beluga-manager-db-backups"),
+        })
         strategy = self.on[SYNC]["spec"]["strategy"]
         self.assertEqual(self.on[SYNC]["spec"]["replicas"], 1)
         self.assertEqual(strategy, {"type": "RollingUpdate", "rollingUpdate": {"maxSurge": 0, "maxUnavailable": 1}})
@@ -146,6 +150,13 @@ class SeaweedfsBackupCopyTest(unittest.TestCase):
                 out = render("--set", f"seaweedfs.backupCopy.path={path}")
                 self.assertNotEqual(out.returncode, 0)
                 self.assertIn("seaweedfs.backupCopy.path", out.stderr)
+
+    def test_invalid_extra_paths_fail_the_render(self):
+        for value in ("{/buckets/a/b}", "{/buckets/beluga-postgres-backups}", "{/buckets/xyz,/buckets/xyz}"):
+            with self.subTest(value=value):
+                out = render("--set", f"seaweedfs.backupCopy.extraPaths={value}")
+                self.assertNotEqual(out.returncode, 0)
+                self.assertIn("seaweedfs.backupCopy.extraPaths", out.stderr)
 
 
 if __name__ == "__main__":
