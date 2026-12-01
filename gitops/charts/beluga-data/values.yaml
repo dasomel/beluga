@@ -46,6 +46,9 @@ seaweedfs:
     # 복사본 weed 서버의 볼륨 슬롯(백업 컬렉션 하나 + 필러 기본 컬렉션; 1024MB 볼륨).
     # D-BCP-4: manager-db 백업 컬렉션이 하나 더 생긴다(volumeGrowthCopy1=1이라 처음 1개, 1Gi 감사 DB 30일 보존은 1–2개 예상, 미측정).
     volumeMax: 16
+    # D-ALERT-33: filer.sync 메트릭 포트(SeaweedFS_filerSync_sync_offset). beluga-platform의
+    # observability.seaweedfsBackupSync.port와 같아야 한다.
+    metricsPort: 9327
 
 cnpg:
   image: "ghcr.io/cloudnative-pg/cloudnative-pg:1.30.0"

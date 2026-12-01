@@ -15,7 +15,7 @@ from pathlib import Path
 
 import yaml
 
-from alerting_network_contract import self_test_network, validate_network
+from alerting_network_contract import follower_targets, self_test_network, validate_network
 from alerting_rule_contract import (expected_alertmanager_config, live_selectors, validate_memory_inhibition,
                                     validate_receiver_wiring, validate_restart_owners, validate_rule_inputs, validate_wiring)
 
@@ -32,18 +32,18 @@ METRICS = {
     'vm_promscrape_scrapes_failed_total', 'flink_jobmanager_numRunningJobs',
     'flink_jobmanager_Status_JVM_CPU_Time', 'container_start_time_seconds',
     'flink_jobmanager_job_numberOfCompletedCheckpoints', 'flink_jobmanager_job_numberOfFailedCheckpoints',
-    'kubelet_evictions',
+    'kubelet_evictions', 'SeaweedFS_filerSync_sync_offset',
 }
 # D-ALERT-10: deliberately bounded lexer rejects unreviewed metric/function names.
 # Cost: new PromQL syntax needs a reviewed extension; escape: use a real offline evaluator.
-FUNCTIONS = {'vector', 'absent', 'absent_over_time', 'rate', 'min', 'max', 'sum', 'avg', 'count', 'changes', 'resets'}
+FUNCTIONS = {'vector', 'time', 'absent', 'absent_over_time', 'rate', 'min', 'max', 'sum', 'avg', 'count', 'changes', 'resets'}
 OPERATORS = {'and', 'or', 'unless', 'bool'}
 FLINK_ALERTS = {'FlinkNoRunningJobs', 'FlinkJobManagerRestarting', 'FlinkCheckpointsStalled', 'FlinkCheckpointsFailing',
                 'FlinkJobMissing'}
 ALERTS = {'NodeRootFilesystemMetricAbsent', 'NodeRootFilesystemLow', 'DataFilesystemLow', 'ReplicationSlotRetainedWALHigh',
           'ReplicationSlotInactive', 'PgWalDirectoryLarge', 'WalArchiveBacklog',
           'ScrapeTargetDown', 'Watchdog', 'NodeMemoryLow', 'NodeMemoryMetricsMissing', 'ContainerRestartingFrequently',
-          'KubeletPodEvictions'} | FLINK_ALERTS
+          'KubeletPodEvictions', 'BackupCopySyncStalled'} | FLINK_ALERTS
 # Alerts shipped as a warning + critical pair; every other alert has exactly one rule.
 TWO_TIER_ALERTS = {'NodeRootFilesystemLow', 'DataFilesystemLow', 'ReplicationSlotRetainedWALHigh', 'NodeMemoryLow'}
 
@@ -98,7 +98,8 @@ def validate(docs, expected_config):
                                     if name in {'NodeMemoryLow', 'NodeMemoryMetricsMissing', 'ContainerRestartingFrequently',
                                                 'KubeletPodEvictions'} else
                                     '/docs/runbooks/flink-ha-broken-checkpoint.md'
-                                    if name in FLINK_ALERTS else '/docs/runbooks/cdc-slot-wal-retention.md')
+                                    if name in FLINK_ALERTS else
+                                    '/docs/ha-dr-objectives.md' if name == 'BackupCopySyncStalled' else '/docs/runbooks/cdc-slot-wal-retention.md')
                 require(annotations['runbook_url'].endswith(expected_runbook),
                         'runbook path drift')
                 expr = rule.get('expr')
@@ -121,10 +122,29 @@ def validate(docs, expected_config):
     expected = {'victoria-metrics', 'grafana', 'argocd-application-controller', 'argocd-server',
                 'argocd-repo-server', 'argocd-notifications-controller', 'cert-manager', 'opa',
                 'flink', 'kubelet', 'kubelet-cadvisor', 'kubelet-resource', 'cnpg'}
+    # D-ALERT-33: the backup copy follower is scraped exactly when beluga-data renders it (a
+    # single-node lab turns both toggles off), with one static target per follower container (one per
+    # followed path, labelled backup_path) that keeps only the offset gauge.
+    follower = [d for d in docs if d['kind'] == 'Deployment' and d['metadata']['name'] == 'seaweedfs-backup-sync']
+    if follower:
+        expected.add('seaweedfs-backup-sync')
     require(set(jobs) == expected and len(scrape['scrape_configs']) == len(expected), 'scrape jobs drift')
     require(jobs['flink'].get('static_configs') == [
         {'targets': ['flink-cluster-metrics.streaming.svc.cluster.local:9249']}
     ], 'flink static scrape target drift')
+    if follower:
+        targets = follower_targets(follower[0])
+        sync_svc = find(docs, 'Service', 'seaweedfs-backup-sync-metrics', 'storage')['spec']
+        require(sync_svc.get('selector') == {'app': 'seaweedfs-backup-sync'} and
+                sorted((p['port'], p['targetPort'], p['protocol']) for p in sync_svc.get('ports', [])) ==
+                sorted((port, port, 'TCP') for _, port in targets),
+                'seaweedfs-backup-sync-metrics Service drift (one port per follower container)')
+        require(jobs['seaweedfs-backup-sync'].get('static_configs') == [
+            {'targets': [f'seaweedfs-backup-sync-metrics.storage.svc.cluster.local:{port}'],
+             'labels': {'backup_path': path}} for path, port in targets
+        ] and jobs['seaweedfs-backup-sync'].get('metric_relabel_configs') == [
+            {'source_labels': ['__name__'], 'action': 'keep', 'regex': 'SeaweedFS_filerSync_sync_offset'}
+        ], 'seaweedfs-backup-sync scrape drift')
     flink_svc = find(docs, 'Service', 'flink-cluster-metrics', 'streaming')['spec']
     require(flink_svc.get('selector') == {'app': 'flink-cluster', 'component': 'jobmanager'} and
             flink_svc.get('ports') == [{'name': 'metrics', 'port': 9249, 'targetPort': 9249, 'protocol': 'TCP'}],
@@ -263,7 +283,31 @@ def self_test(docs, config):
         lambda d: find(d, 'ConfigMap', 'victoria-metrics-scrape')['data'].update(
             {'scrape.yml': find(d, 'ConfigMap', 'victoria-metrics-scrape')['data']['scrape.yml'].replace(
                 '|container_start_time_seconds', '')}),
+        lambda d: corrupt_filesystem(d, '> 900', '> 86400'),
+        lambda d: corrupt_filesystem(d, 'max by (backup_path)', 'max'),
     ]
+    # D-ALERT-33: follower fixtures only where beluga-data renders the follower (a single-node lab
+    # disables the copy and its scrape job, e.g. `--values` with the Colima settings), and the
+    # extra-path fixtures only when there is a second follower container.
+    sync = [d for d in docs if d['kind'] == 'Deployment' and d['metadata']['name'] == 'seaweedfs-backup-sync']
+    sync_containers = len(sync[0]['spec']['template']['spec']['containers']) if sync else 0
+    if sync_containers:
+        mutations.extend([
+            lambda d: find(d, 'Deployment', 'seaweedfs-backup-sync', 'storage')['spec']['template']['spec'][
+                'containers'][0]['command'].remove('-metricsPort=9327'),
+            lambda d: find(d, 'ConfigMap', 'victoria-metrics-scrape')['data'].update(
+                {'scrape.yml': find(d, 'ConfigMap', 'victoria-metrics-scrape')['data']['scrape.yml'].replace(
+                    "regex: 'SeaweedFS_filerSync_sync_offset'", "regex: '.*'")}),
+        ])
+    if sync_containers > 1:
+        # The extra-path container's own target must exist (port + 1, labelled with its path).
+        mutations.extend([
+            lambda d: find(d, 'ConfigMap', 'victoria-metrics-scrape')['data'].update(
+                {'scrape.yml': find(d, 'ConfigMap', 'victoria-metrics-scrape')['data']['scrape.yml'].replace(
+                    'svc.cluster.local:9328', 'svc.cluster.local:9327')}),
+            lambda d: find(d, 'Deployment', 'seaweedfs-backup-sync', 'storage')['spec']['template']['spec'][
+                'containers'][1]['command'].__setitem__(2, '-metricsPort=9327'),
+        ])
     for mutate in mutations:
         bad = copy.deepcopy(docs)
         mutate(bad)
@@ -289,7 +333,8 @@ def self_test(docs, config):
     good = copy.deepcopy(docs)
     find(good, 'ConfigMap', 'alertmanager-config')['data']['alertmanager.yml'] = yaml.safe_dump(override)
     validate(good, override)
-    print('PASS: 27 negative fixtures rejected (rules, YAML, RBAC, auth/TLS, pin, receiver, Flink); receiver override accepted')
+    print(f'PASS: {len(mutations) + 2} negative fixtures rejected (rules, YAML, RBAC, auth/TLS, pin, receiver, Flink'
+          f'{", backup copy" if sync_containers else ""}); receiver override accepted')
 
 
 def merge(base, override):
@@ -341,7 +386,8 @@ def main():
                 disabled_docs.extend(d for d in yaml.safe_load_all(data.stdout) if d)
                 validate_network(disabled_docs, False)
                 print('PASS non-Cilium opt-out: no entity policy; pod network paths retained')
-        print(f'PASS {label}: {rule_count} rules, 13 scrape jobs, least-privilege RBAC, pinned images, receiver + Cilium/network contracts')
+        scrape_jobs = len(parsed(docs, 'victoria-metrics-scrape', 'scrape.yml')['scrape_configs'])
+        print(f'PASS {label}: {rule_count} rules, {scrape_jobs} scrape jobs, least-privilege RBAC, pinned images, receiver + Cilium/network contracts')
     return 0
 
 

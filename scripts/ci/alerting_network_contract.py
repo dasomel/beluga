@@ -179,6 +179,40 @@ def validate_network(docs, cilium_enabled=True):
     require(flink_np['podSelector'] == {'matchLabels': {'app': 'flink-cluster'}} and
             flink_np['ingress'] == flink_ingress,
             'flink-cluster-ingress: exact peer/port allow-list drift')
+    # D-ALERT-33: VM scrapes the backup copy follower only when beluga-data renders it, on the
+    # metrics port only, and the follower admits only VM there. Cost: the two charts' toggles must
+    # agree; escape: observability.seaweedfsBackupSync.enabled=false with seaweedfs.backupCopy off.
+    sync_dest = [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'storage'}},
+                  'podSelector': {'matchLabels': {'app': 'seaweedfs-backup-sync'}}}]
+    sync_egress = [r for r in vm['egress'] if r.get('to') == sync_dest]
+    follower = [d for d in docs if d['kind'] == 'Deployment' and d['metadata']['name'] == 'seaweedfs-backup-sync']
+    require(bool(sync_egress) == bool(follower), 'VM -> storage/seaweedfs-backup-sync egress and the follower disagree')
+    if follower:
+        # One metrics port per follower container (one per followed path), all of them and nothing else.
+        ports = [{'protocol': 'TCP', 'port': port} for _, port in follower_targets(follower[0])]
+        require(sync_egress == [{'to': sync_dest, 'ports': ports}],
+                'VM -> seaweedfs-backup-sync metrics egress drift')
+        sync_np = policy(docs, 'seaweedfs-backup-sync-metrics-ingress', 'storage')
+        require(sync_np['podSelector'] == {'matchLabels': {'app': 'seaweedfs-backup-sync'}} and
+                sync_np['ingress'] == [{'from': [flink_vm_peer], 'ports': ports}],
+                'seaweedfs-backup-sync-metrics-ingress: exact VM-only allow-list drift')
+
+
+def follower_targets(deployment):
+    """D-ALERT-33: (followed path, metrics port) per filer.sync container of seaweedfs-backup-sync.
+
+    Each container must run with -metricsPort equal to its declared `metrics*` containerPort, and the
+    ports must be distinct (the containers share the pod network)."""
+    targets = []
+    for container in deployment['spec']['template']['spec']['containers']:
+        args = dict(a.split('=', 1) for a in container['command'] if a.startswith('-') and '=' in a)
+        require('-metricsPort' in args and '-a.path' in args, f"{container['name']}: -metricsPort/-a.path missing")
+        port = int(args['-metricsPort'])
+        declared = [p['containerPort'] for p in container.get('ports', []) if p['name'].startswith('metrics')]
+        require(declared == [port], f"{container['name']}: metrics containerPort drift")
+        targets.append((args['-a.path'], port))
+    require(len({port for _, port in targets}) == len(targets), 'follower metrics ports collide')
+    return targets
 
 
 def self_test_network(docs):
@@ -241,6 +275,16 @@ def self_test_network(docs):
             ports=[{'protocol': 'TCP', 'port': p} for p in (6121, 6122, 6123, 6124)]),
         lambda d: policy(d, 'flink-cluster-ingress', 'streaming')['ingress'][2]['ports'].append(
             {'protocol': 'TCP', 'port': 6126}),
+    ])
+    sync_ingress = ('seaweedfs-backup-sync-metrics-ingress', 'storage')
+    # D-ALERT-33: only where beluga-data renders the follower (disabled on a single-node lab).
+    has_sync = any(d['kind'] == 'Deployment' and d['metadata']['name'] == 'seaweedfs-backup-sync' for d in docs)
+    mutations.extend([] if not has_sync else [
+        lambda d: policy(d, 'victoria-metrics-egress').update(
+            egress=[r for r in policy(d, 'victoria-metrics-egress')['egress']
+                    if r.get('to', [{}])[0].get('podSelector') != {'matchLabels': {'app': 'seaweedfs-backup-sync'}}]),
+        lambda d: policy(d, *sync_ingress)['ingress'][0]['from'].append({'namespaceSelector': {}}),
+        lambda d: policy(d, *sync_ingress)['ingress'][0]['ports'].append({'protocol': 'TCP', 'port': 8888}),
     ])
     for name in SHOP_SPECS:
         if any(d['kind'] == 'CiliumNetworkPolicy' and d['metadata']['name'] == name for d in docs):

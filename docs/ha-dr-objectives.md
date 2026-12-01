@@ -136,7 +136,23 @@ What runs (`templates/01b-seaweedfs-backup-copy.yaml`, values `seaweedfs.backupC
 - NetworkPolicies: the follower may reach only the two filers' HTTP and gRPC ports (8888/18888); the copy admits only the
   follower; the primary admits the follower on those two ports in addition to its existing rules.
 - Monitoring: both pods are in the `ContainerRestartingFrequently` allowlist (a crash-looping follower means the copy
-  falls behind); `tests/35` is the freshness check.
+  falls behind). A follower that stalls without restarting (it retries forever) is caught by `BackupCopySyncStalled`
+  (D-ALERT-33, 2026-12-02), per followed path (label `backup_path`; each filer.sync container serves its own
+  `SeaweedFS_filerSync_sync_offset` on `metricsPort` + i): lag over 15 min for 10m, or no offset at all. `tests/35` is the
+  on-demand freshness and content check.
+- If `BackupCopySyncStalled` fires: `kubectl -n storage logs deploy/seaweedfs-backup-sync -c <container> --tail=100`
+  (`filer-sync` for `/buckets/beluga-postgres-backups`, `filer-sync-<bucket>` for an extra path; repeated
+  errors name the filer or chunk); check that `seaweedfs-0` and `seaweedfs-backup-copy-0` are Ready; a restart
+  (`kubectl -n storage rollout restart deploy/seaweedfs-backup-sync`) resumes from the checkpoint. Then run `tests/35`.
+- **What the alert does not see: dropped events.** It only sees the follower stop receiving (for example the copy's
+  filer is down). In SeaweedFS 4.41 a single event whose write fails is retried for 6 s, logged
+  (`process ...: holding sync offset at ... so this event is replayed on restart`) and then skipped; the saved offset
+  stays at the oldest failure, so the next restart replays it. While the follower is caught up, the filer's 5 s
+  heartbeat keeps `SeaweedFS_filerSync_sync_offset` current, so the alert stays quiet. Copy-side volume slot
+  exhaustion (`volumeMax: 16`, "no free volumes") or a failed chunk read therefore skips WAL or backup files
+  silently. A filling copy disk is covered by `DataFilesystemLow` (PVC stats); slot exhaustion is not covered by any
+  alert. Such drops are found only by `tests/35` (missing or different objects) and by `ERROR`/`holding sync offset`
+  lines in the follower logs; fix the cause, then restart the follower to replay.
 
 Mechanism proof (scratch, 2026-12-01, two throwaway SeaweedFS 4.41 servers): objects written before the follower started
 were replayed, later writes followed, another bucket was not copied, a delete propagated, and a restarted follower resumed
@@ -165,8 +181,14 @@ Verification:
 Restore from the copy (procedure, **not exercised**, follow-up T10):
 
 1. Keep `seaweedfs.backupCopy.enabled: true` (disabling it removes the follower, the only pod the copy admits).
-2. Let ArgoCD recreate the primary SeaweedFS on a surviving node; the `postgres-backup-bucket` hook (02a) recreates the
-   empty bucket.
+   **If the primary is only partly alive** (its filer still answers), stop the follower first
+   (`kubectl -n storage scale deploy/seaweedfs-backup-sync --replicas=0`, and pause ArgoCD self-heal for `beluga-data`
+   so it is not scaled back): deletes propagate, so deleting and recreating the bucket on the old primary, or any
+   cleanup there, would wipe the copy.
+2. If the old primary's node is dead, delete its `local-path` PVC first (`kubectl -n storage delete pvc
+   seaweedfs-data-seaweedfs-0`, then the stuck `seaweedfs-0` pod if it is Terminating): the PV is bound to the dead
+   node, so the StatefulSet cannot start anywhere else until the claim is gone. Then let ArgoCD recreate the primary
+   SeaweedFS on a surviving node; the `postgres-backup-bucket` hook (02a) recreates the empty bucket.
 3. Copy back from the follower pod with the roles reversed, until the `tests/35` comparison passes, then stop it:
    `kubectl -n storage exec deploy/seaweedfs-backup-sync -c filer-sync -- weed filer.sync -isActivePassive
    -a=seaweedfs-backup-copy:8888 -b=seaweedfs-admin:8888 -a.path=/buckets/beluga-postgres-backups

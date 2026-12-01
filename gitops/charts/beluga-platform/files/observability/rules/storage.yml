@@ -80,3 +80,20 @@ groups:
       summary: Kubelet evicted pods on {{ $labels.node }} ({{ $labels.eviction_signal }})
       description: '{{ $value }} eviction(s) in the last 30m for signal {{ $labels.eviction_signal }}. A *.limit signal means a pod exceeded its declared ephemeral-storage or emptyDir bound; other signals mean node pressure. Find the pod with kubectl get events -A --field-selector reason=Evicted.'
       runbook_url: https://github.com/dasomel/beluga/blob/main/docs/monitoring-alerting-coverage.md
+  # D-ALERT-33 (#5, D-DR-2): the off-node backup copy is only as fresh as its follower. filer.sync retries
+  # forever without restarting, so a stall is invisible to restart alerts. SeaweedFS 4.41 sets
+  # SeaweedFS_filerSync_sync_offset (unix ns) to the last processed event, and to the source's time on
+  # 5 s idle heartbeats once caught up; WAL archiving writes the path at least every 5 min. Per followed
+  # path (one filer.sync container and scrape target each, label backup_path): fires on a lag over 15 min
+  # for 10m, or when that container is scraped but has never reported an offset.
+  # Cost: a full replay after the copy is rebuilt can fire it once; escape: tune from live lag samples.
+  # Inert when observability.seaweedfsBackupSync.enabled=false (no series, no up).
+  - alert: BackupCopySyncStalled
+    expr: (time() - max by (backup_path) (SeaweedFS_filerSync_sync_offset{job="seaweedfs-backup-sync"}) / 1e9 > 900) or on(backup_path) (up{job="seaweedfs-backup-sync"} == 1 unless on(backup_path) SeaweedFS_filerSync_sync_offset{job="seaweedfs-backup-sync"})
+    for: 10m
+    labels:
+      severity: warning
+    annotations:
+      summary: Off-node backup copy of {{ $labels.backup_path }} is not following the primary
+      description: 'The filer.sync follower for {{ $labels.backup_path }} (a container of storage/seaweedfs-backup-sync) is behind by more than 15 min or has reported no offset (value {{ $value }}: seconds behind, or 1 when no offset), so new backups and WAL under that path are not reaching the copy. Check the logs of that container for repeated errors, the filers of seaweedfs-0 and seaweedfs-backup-copy-0, and tests/35.'
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/ha-dr-objectives.md

@@ -138,6 +138,11 @@ After step 6, the CNPG upgrade to 1.31 is no longer blocked by Barman Cloud.
 
 - manager-db backups: `managerDb.backup.enabled: false` removes the plugin entry, the ObjectStore and the
   ScheduledBackup (manager-db rolls once more to drop the sidecar). The bucket and its objects stay.
+  **Re-enabling** needs either a new destination (a different `destinationPath` in the ObjectStore or a
+  different `serverName` in the Cluster's plugin parameters) or a cleared prefix: barman refuses to archive
+  into a non-empty WAL archive, so with the old `s3://beluga-manager-db-backups/manager-db/` still populated,
+  archiving stays failed (`ContinuousArchiving=False`). Clearing the prefix deletes those recovery points,
+  and the delete also reaches the off-node copy (D-DR-2 follows deletes).
 - Plugin: `kubectl -n cnpg-system delete deploy barman-cloud` stops it; Clusters that use it stop
   archiving (WAL accumulates in `pg_wal`) until it is back. The plugin is bootstrap-owned, so ArgoCD does
   not restore it; re-run `scripts/gitops/install-barman-cloud-plugin.sh`.

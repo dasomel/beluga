@@ -1,9 +1,39 @@
 # Service-Level Monitoring, Alerting and Incident Response Coverage (Proposal)
 
 
+## Backup copy freshness alert (2026-12-02, #5)
+
+23 rules across 14 scrape jobs: one new static scrape job; no component or RBAC.
+
+- **D-ALERT-33:** the off-node copy of the PostgreSQL backups (D-DR-2, [HA/DR objectives](ha-dr-objectives.md)
+  2.5) is only as fresh as its `weed filer.sync` follower, and the follower retries forever without
+  restarting, so `ContainerRestartingFrequently` never sees a stall. Each follower container (one per followed
+  bucket path: `filer-sync` for the postgres-main backups, one more per `seaweedfs.backupCopy.extraPaths`
+  entry, D-BCP-4) runs with its own `-metricsPort` (`metricsPort` + i: 9327, 9328, ...; the containers share
+  the pod network). VictoriaMetrics scrapes one target per container through
+  `storage/seaweedfs-backup-sync-metrics` (job `seaweedfs-backup-sync`, target label `backup_path`, keeping only
+  `SeaweedFS_filerSync_sync_offset`; `observability.seaweedfsBackupSync.paths` lists the same paths in the same
+  order and the checker compares it with the rendered follower), and `BackupCopySyncStalled` (warning,
+  `for: 10m`) fires per `backup_path` when `time() - max by (backup_path) (SeaweedFS_filerSync_sync_offset) / 1e9 > 900`,
+  or when that target is up but has never reported an offset. Metric name and behaviour are from the SeaweedFS 4.41 source:
+  the gauge holds the last processed event time (unix ns), and the filer's 5 s idle heartbeat moves it to the
+  current time while the follower is caught up. Scratch check (two throwaway 4.41 servers, 2026-12-02): the
+  gauge tracked the current time while idle; with filer B stopped the follower kept running (no restart) and
+  the gauge stayed at the last processed event, so the lag grew. Network: `victoria-metrics-egress` gains
+  storage/`app=seaweedfs-backup-sync` on each metrics port and `seaweedfs-backup-sync-metrics-ingress` admits only
+  VictoriaMetrics. Toggle `observability.seaweedfsBackupSync.enabled` (beluga-platform) together with
+  `seaweedfs.backupCopy.enabled` (beluga-data); the checker requires them to agree. Cost: a full replay after
+  the copy is rebuilt can fire it once. Escape: tune the threshold from live lag samples. **Not caught:** a
+  single event whose write fails is retried for 6 s, logged and skipped (the saved offset stays at the oldest
+  failure and is replayed on restart), and while the follower is caught up the 5 s heartbeat keeps the gauge
+  current; so copy-side volume slot exhaustion (`volumeMax` 16, "no free volumes") or a failed chunk read drops
+  files without firing it. Those drops are caught only by `tests/35` and the follower logs (a filling copy disk is
+  covered by `DataFilesystemLow`). **Firing is not
+  verified live.** Response: [HA/DR objectives 2.5](ha-dr-objectives.md).
+
 ## Notification receiver, off by default (2026-11-30, #408)
 
-Alertmanager still ships with the null receiver: the 22 rules are evaluated and visible in Grafana, and
+Alertmanager still ships with the null receiver: the 23 rules are evaluated and visible in Grafana, and
 **no notification leaves the cluster**. D-ALERT-32 ([ADR-0011](adr/0011-alerting-vmalert-alertmanager.md))
 adds the mechanism only; the destination is still an owner decision.
 

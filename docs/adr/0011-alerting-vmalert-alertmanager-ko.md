@@ -70,7 +70,7 @@ Alertmanager를 선택했다. ADR-0010이 사용 중이므로 0011을 쓴다.
   동일 라벨 selector(용량 비교 없음)의 전체 부재 경보와 테스트 31이 보완한다.
   테스트 31은 노드마다 선택된 용량 >1 GiB 시리즈를 요구하고 장치를 출력한다.
   탈출구: mountpoint 라벨이 있는 node-exporter. 경보 이름은 유지한다.
-  `NodeRootFilesystemMetricAbsent`는 15m 후 warning; 규칙은 총 22개(스크레이프 job 13개, D-ALERT-29 Flink 신선도 경보 2개 추가 전 18개, D-ALERT-30 전 20개, D-ALERT-31 kubelet 퇴거 경보 전 21개)다.
+  `NodeRootFilesystemMetricAbsent`는 15m 후 warning; 규칙은 총 23개(스크레이프 job 14개. D-ALERT-33 전 13개이며 `seaweedfs-backup-sync` job은 백업 사본을 켠 동안에만 있다. D-ALERT-29 Flink 신선도 경보 2개 추가 전 18개, D-ALERT-30 전 20개, D-ALERT-31 kubelet 퇴거 경보 전 21개, D-ALERT-33 백업 사본 경보 전 22개)다.
   kubelet은 volume stats·node/pod CPU/memory resource(및 Flink 재시작 탐지용
   `container_start_time_seconds`, D-ALERT-21)만 보존한다.
   local-path available bytes는 PVC quota가 아니라 공유 data filesystem 신호다.
@@ -141,6 +141,21 @@ Alertmanager를 선택했다. ADR-0010이 사용 중이므로 0011을 쓴다.
   증거: `tests/test_alertmanager_receiver.py`와 `check-alerting-pipeline.py`는 렌더 검사일 뿐이며,
   라이브로 통지를 전달해 본 적은 없다.
 
+- **D-ALERT-33 — 노드 밖 백업 사본 신선도 (2026-12-02, #5).** D-DR-2 사본은 재시작 없이 영원히 재시도하는
+  `weed filer.sync` 팔로워(따라가는 버킷마다 컨테이너 하나, D-BCP-4)가 채우므로 D-ALERT-23은 멈춤을 보지 못한다.
+  컨테이너마다 `metricsPort` + i에서 `SeaweedFS_filerSync_sync_offset`을 내고, 정적 job `seaweedfs-backup-sync`가
+  `storage/seaweedfs-backup-sync-metrics`로 컨테이너마다 타깃 하나(`backup_path` 라벨)를 수집하며 그 게이지만 남긴다.
+  `BackupCopySyncStalled`(`warning`, `10m`)는 경로별로
+  `(time() - max by (backup_path) (SeaweedFS_filerSync_sync_offset{job="seaweedfs-backup-sync"}) / 1e9 > 900) or on(backup_path) (up{job="seaweedfs-backup-sync"} == 1 unless on(backup_path) SeaweedFS_filerSync_sync_offset{job="seaweedfs-backup-sync"})`에서
+  울리고 [HA/DR 목표](../ha-dr-objectives-ko.md) 2.5로 연결한다. `victoria-metrics-egress`는 각 메트릭 포트로
+  `storage`/`app=seaweedfs-backup-sync` 송신을 허용하고, `seaweedfs-backup-sync-metrics-ingress`는
+  `platform-system`/`app=victoria-metrics`만 받는다. `observability.seaweedfsBackupSync`(enabled, port, paths)는
+  beluga-data의 `seaweedfs.backupCopy`와 맞아야 하며 검사기가 렌더된 팔로워와 대조한다.
+  비용: 사본을 다시 만든 뒤 전체 재생 중에 한 번 울릴 수 있다. 쓰기에 실패한 이벤트 하나는 6초 재시도 후 건너뛰고
+  heartbeat가 게이지를 현재로 유지하므로, 그런 누락(예: 사본 볼륨 슬롯 고갈)은 `tests/35`와 팔로워 로그로만 잡는다.
+  탈출구: 단일 노드 실습은 두 토글을 false로. 임계값은 라이브 지연 표본으로 조정. 증거: 4.41 소스와 스크래치 서버 둘로
+  확인한 메트릭 의미, 렌더 검사. 발화는 라이브로 확인하지 않았다.
+
 ## 노드 보호 후속 작업 (#45 / #408)
 
 D-ALERT-22는 working-set 여유 <15%/5m warning·<10%/2m critical을 추가하며
@@ -151,7 +166,7 @@ Job은 제외하며 커스텀/오퍼레이터 커버리지는 제한된다. D-AL
 확인 불가 시 실패). 가짜 내부 시계 기준 규칙·컴포넌트·RBAC는 추가하지 않는다.
 비용·탈출구·업스트림 확인 메트릭·배포 지원 추론·라이브 확인 항목은
 [커버리지와 대응 절차](../monitoring-alerting-coverage-ko.md)에 기록했다.
-총 규칙은 D-ALERT-29([데이터 신선도](../monitoring-alerting-coverage-ko.md#데이터-신선도-flink-체크포인트-경보-2026-11-28))와 D-ALERT-30, D-ALERT-31([파드 퇴거](../monitoring-alerting-coverage-ko.md#파드-퇴거-경보-2026-11-30-408)) 이후 22개이며 정적 검사는 라이브 평가나 외부 알림 전달을 입증하지 않는다.
+총 규칙은 D-ALERT-29([데이터 신선도](../monitoring-alerting-coverage-ko.md#데이터-신선도-flink-체크포인트-경보-2026-11-28))와 D-ALERT-30, D-ALERT-31([파드 퇴거](../monitoring-alerting-coverage-ko.md#파드-퇴거-경보-2026-11-30-408)), D-ALERT-33([백업 사본 신선도](../monitoring-alerting-coverage-ko.md#백업-사본-신선도-경보-2026-12-02-5)) 이후 23개이며 정적 검사는 라이브 평가나 외부 알림 전달을 입증하지 않는다.
 
 ## 검증·미결정
 

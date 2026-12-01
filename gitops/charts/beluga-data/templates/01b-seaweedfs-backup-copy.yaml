@@ -17,6 +17,10 @@
 {{- end }}
 {{- $filer := .Values.seaweedfs.filerPort }}
 {{- $filerGrpc := add 10000 .Values.seaweedfs.filerPort }}
+{{- $metrics := .Values.seaweedfs.backupCopy.metricsPort }}
+{{- /* D-ALERT-33: one filer.sync per path; the containers share the pod network, so container i
+     (0 = path, then extraPaths in order) serves its metrics on metricsPort + i. */}}
+{{- $allPaths := prepend $extraPaths $path }}
 # D-DR-2 (#5 D4): off-node copy of the PostgreSQL backups.
 # Why: postgres-main and the SeaweedFS that holds its backups share one node (worker-2, both PVs
 # local-path), so losing that node or its disk loses the database and every recovery point.
@@ -186,7 +190,7 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-{{- range $i, $p := prepend $extraPaths $path }}
+{{- range $i, $p := $allPaths }}
 {{- $name := ternary "filer-sync" (printf "filer-sync-%s" (trimPrefix "/buckets/" $p)) (eq $i 0) }}
         - name: {{ $name }}
           image: {{ $.Values.seaweedfs.image }}
@@ -201,6 +205,9 @@ spec:
           command:
             - "weed"
             - "filer.sync"
+            # D-ALERT-33: SeaweedFS_filerSync_sync_offset (ns) for BackupCopySyncStalled; a stalled follower
+            # retries forever without restarting, so restart alerts never see it. Port metricsPort + i.
+            - "-metricsPort={{ add $metrics $i }}"
             - "-a=seaweedfs-admin:{{ $filer }}"
             - "-b=seaweedfs-backup-copy:{{ $filer }}"
             - "-isActivePassive"
@@ -208,6 +215,9 @@ spec:
             - "-b.path={{ $p }}"
             - "-a.filerProxy"
             - "-b.filerProxy"
+          ports:
+            - containerPort: {{ add $metrics $i }}
+              name: {{ ternary "metrics" (printf "metrics-%d" $i) (eq $i 0) }}
           volumeMounts:
             - name: tmp
               mountPath: /tmp
@@ -248,8 +258,9 @@ spec:
         - {protocol: TCP, port: {{ $filer }}}
         - {protocol: TCP, port: {{ $filerGrpc }}}
 ---
-# Additive with seaweedfs-data-plane-restrict: the follower needs the primary filer's gRPC port
-# (metadata subscription), which no other client uses.
+# Additive with seaweedfs-data-plane-restrict (S3 8333 and filer HTTP only): the follower also needs the
+# primary filer's gRPC port for the metadata subscription. seaweedfs-flink-fsync-ingress opens the same
+# port to its own pod; this policy adds only the follower.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -288,4 +299,48 @@ spec:
       ports:
         - {protocol: TCP, port: {{ $filer }}}
         - {protocol: TCP, port: {{ $filerGrpc }}}
+---
+# D-ALERT-33: VictoriaMetrics scrapes each follower container's sync offset through this Service (one
+# port per followed path, metricsPort + i; observability.seaweedfsBackupSync.paths in beluga-platform lists
+# the same paths in the same order). Only VictoriaMetrics may connect.
+apiVersion: v1
+kind: Service
+metadata:
+  name: seaweedfs-backup-sync-metrics
+  namespace: storage
+spec:
+  type: ClusterIP
+  selector:
+    app: seaweedfs-backup-sync
+  ports:
+{{- range $i, $p := $allPaths }}
+    # {{ $p }}
+    - name: {{ ternary "metrics" (printf "metrics-%d" $i) (eq $i 0) }}
+      port: {{ add $metrics $i }}
+      targetPort: {{ add $metrics $i }}
+      protocol: TCP
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: seaweedfs-backup-sync-metrics-ingress
+  namespace: storage
+spec:
+  podSelector:
+    matchLabels:
+      app: seaweedfs-backup-sync
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchLabels:
+              app: victoria-metrics
+      ports:
+{{- range $i, $p := $allPaths }}
+        - {protocol: TCP, port: {{ add $metrics $i }}}
+{{- end }}
 {{- end }}
