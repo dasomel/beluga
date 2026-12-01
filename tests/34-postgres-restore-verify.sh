@@ -132,7 +132,23 @@ M0="$(psql_source shop "select coalesce(extract(epoch from max(updated_at))::big
 N0="$(psql_source shop "select coalesce(extract(epoch from max(updated_at))::bigint,0) from public.orders")"
 # WAL file name = timeline(8) + log(8) + segment(8) hex; with 16 MB segments, segment < 0x100.
 SEGNO="('x'||substr(f,9,8))::bit(32)::bigint*256 + ('x'||substr(f,17,8))::bit(32)::bigint"
-BEHIND="$(psql_source postgres "select (select ${SEGNO} from (select pg_walfile_name(pg_current_wal_lsn()) f) c) - (select ${SEGNO} from (select last_archived_wal f from pg_stat_archiver) a)")"
+# last_archived_wal can also be a timeline history file (00000002.history) right after a timeline
+# switch, or a backup label (<segment>.<offset>.backup). Only a name that starts with a 24-hex
+# segment is used (its first 24 characters); otherwise the distance is unknown (-1) and only
+# reported, instead of failing on a cast error.
+wal_segments_behind() {
+  psql_source postgres "select coalesce((select ${SEGNO} from (select pg_walfile_name(pg_current_wal_lsn()) f) c) - (select ${SEGNO} from (select left(last_archived_wal, 24) f from pg_stat_archiver where last_archived_wal ~ '^[0-9A-F]{24}') a), -1)"
+}
+BEHIND="$(wal_segments_behind)"
+# Just after a segment switch the archiver can briefly read 2 behind while the previous segment is
+# still being archived; read once more after a short wait before judging.
+if (( BEHIND > 1 )); then
+  sleep 15
+  BEHIND="$(wal_segments_behind)"
+fi
+if (( BEHIND < 0 )); then
+  log_warn "last archived WAL is not a segment name (timeline history or none); segments-behind not judged."
+fi
 log_info "Source at T0=${T0} (epoch): databases: $(echo "${DATABASES}" | tr '\n' ' ')| last archived WAL at ${A0} ($((T0 - A0))s before T0) | newest archived shop write ${M0}"
 if (( A0 == 0 )); then
   log_error "pg_stat_archiver has no last_archived_time; WAL archiving has not produced a segment."
@@ -222,7 +238,7 @@ for db in ${DATABASES}; do
     fail=1
     continue
   fi
-  missing="$(comm -23 "${CHECK_DIR}/source-${db}.tables" "${CHECK_DIR}/drill-${db}.tables" | head -5 | tr '\n' ' ')"
+  missing="$(comm -23 "${CHECK_DIR}/source-${db}.tables" "${CHECK_DIR}/drill-${db}.tables" | awk 'NR<=5' | tr '\n' ' ')"
   if [[ -n "${missing}" ]]; then
     log_error "${db}: tables present in the source but missing in the restore: ${missing}"
     fail=1
