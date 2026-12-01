@@ -99,7 +99,9 @@ KUBECONFIG=/tmp/beluga-kubeconfig.yaml EXPECTED_NODES=1 make test
   따른다(저장소에는 단일 노드용 values 파일이 없다).
 - **같은 곳에 `seaweedfs.backupCopy.enabled: false`도 지정한다.** PostgreSQL 백업의 노드 밖 사본
   (D-DR-2)은 컨트롤 플레인도, SeaweedFS·`postgres-main`이 있는 노드도 아닌 노드가 필요하다. 노드가
-  하나면 Pending에 머문다(다른 것은 깨지지 않지만 사본이 없다). 그러면 `tests/35`는 건너뛴다.
+  하나면 Pending에 머문다(다른 것은 깨지지 않지만 사본이 없다). 그러면 `tests/35`는 건너뛴다. `beluga-platform` 값에도
+  `observability.seaweedfsBackupSync.enabled: false`를 지정한다(D-ALERT-33). 아니면 VictoriaMetrics가 없는 타깃을 계속
+  수집해 `ScrapeTargetDown`이 울린다.
 - `tests/25`는 `manager-github-app`이 없으면 GitHub PR 생성·재생·취소를 건너뛴다.
   전체 스위트 종료 코드가 0이어도 이 검증 공백을 기록한다.
 - `tests/27`은 `DBT_RUN_ID`가 없으면 건너뛴다. [dbt/README.md](../dbt/README.md)에

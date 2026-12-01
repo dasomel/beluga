@@ -36,6 +36,17 @@ observability:
   # D-ALERT-5: 지원 환경(Vagrant/Kakao/colima)은 Cilium 엔티티로 API/노드에 연결한다.
   # 비용: Cilium CRD 필요; 탈출구: 비 Cilium은 false로 끈다(별도 정책 없이는 노드 메트릭 수집 불가).
   ciliumEntityEgress: true
+  # D-ALERT-33: scrape the off-node backup copy's follower (beluga-data seaweedfs.backupCopy) for
+  # BackupCopySyncStalled. 비용: 정적 Service 타깃 하나; 탈출구: beluga-data에서 backupCopy를 끈 환경(단일 노드)은
+  # 여기도 false로 끈다(켜 두면 ScrapeTargetDown이 울린다). port는 beluga-data seaweedfs.backupCopy.metricsPort와 같아야 한다.
+  # paths는 beluga-data의 [seaweedfs.backupCopy.path] + extraPaths와 같은 순서여야 한다(경로 i의 컨테이너가
+  # port + i로 노출, 타깃 라벨 backup_path). check-alerting-pipeline.py가 렌더된 팔로워 명령과 대조한다.
+  seaweedfsBackupSync:
+    enabled: true
+    port: 9327
+    paths:
+      - /buckets/beluga-postgres-backups
+      - /buckets/beluga-manager-db-backups
   vmalert:
     image: victoriametrics/vmalert:v1.155.0@sha256:3256cba5ddaca5974eae6141105cec4ce37871f1c213f0a5c267ec0111bc68e1
     port: 8880

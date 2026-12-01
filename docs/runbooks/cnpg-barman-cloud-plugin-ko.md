@@ -128,6 +128,10 @@ in-tree `barmanObjectStore`만 읽는다(D-BCP-3 4단계).
 
 - manager-db 백업: `managerDb.backup.enabled: false`면 플러그인 항목, ObjectStore, ScheduledBackup이 빠진다(사이드카를
   빼느라 manager-db가 한 번 더 재시작). 버킷과 객체는 남는다.
+  **다시 켜려면** 새 대상(ObjectStore의 다른 `destinationPath`나 Cluster 플러그인 파라미터의 다른 `serverName`)이거나
+  비운 접두사가 필요하다. barman은 비어 있지 않은 WAL 아카이브에 아카이빙하지 않으므로 옛
+  `s3://beluga-manager-db-backups/manager-db/`가 남아 있으면 아카이빙이 실패 상태로 남는다(`ContinuousArchiving=False`).
+  접두사를 비우면 그 복구 지점이 지워지고, 그 삭제는 노드 밖 사본에도 전파된다(D-DR-2는 삭제를 따른다).
 - 플러그인: `kubectl -n cnpg-system delete deploy barman-cloud`로 멈춘다. 이를 쓰는 Cluster는 복구될 때까지 아카이빙을
   멈춘다(WAL은 `pg_wal`에 쌓인다). 부트스트랩 소유라 ArgoCD가 되살리지 않는다.
   `scripts/gitops/install-barman-cloud-plugin.sh`를 다시 실행한다.

@@ -9,7 +9,8 @@ Offline render checks, no cluster:
 2. the copy uses the same D-FSYNC-4 init containers as the primary (shared named template);
 3. network: the follower may reach only the two filers' HTTP and gRPC ports, the copy admits only
    the follower, and the primary gains only the follower on those two ports;
-4. one follower at a time (maxSurge 0), hardened containers;
+4. one follower at a time (maxSurge 0), hardened containers; its metrics port (D-ALERT-33) admits only
+   VictoriaMetrics;
 5. `seaweedfs.backupCopy.enabled=false` renders none of it and leaves the primary unchanged;
 6. a path that is not a single /buckets/<bucket> fails the render;
 7. D-BCP-4: every extraPaths bucket (manager-db backups) gets its own filer.sync container in the same
@@ -31,6 +32,8 @@ NEW = {
     ("NetworkPolicy", "seaweedfs-backup-sync-egress"),
     ("NetworkPolicy", "seaweedfs-backup-sync-ingress"),
     ("NetworkPolicy", "seaweedfs-backup-copy-ingress"),
+    ("Service", "seaweedfs-backup-sync-metrics"),
+    ("NetworkPolicy", "seaweedfs-backup-sync-metrics-ingress"),
 }
 NO_CONTROL_PLANE = {
     "requiredDuringSchedulingIgnoredDuringExecution": {
@@ -88,15 +91,15 @@ class SeaweedfsBackupCopyTest(unittest.TestCase):
         self.assertEqual(sorted(p["port"] for p in service["ports"]), [8888, 18888])
 
     def test_follower_copies_exactly_the_backup_buckets(self):
-        def command(path):
-            return ["weed", "filer.sync",
+        def command(path, port):
+            return ["weed", "filer.sync", f"-metricsPort={port}",
                     "-a=seaweedfs-admin:8888", "-b=seaweedfs-backup-copy:8888",
                     "-isActivePassive", f"-a.path={path}", f"-b.path={path}",
                     "-a.filerProxy", "-b.filerProxy"]
         containers = {c["name"]: c["command"] for c in self.pod(SYNC)["containers"]}
         self.assertEqual(containers, {
-            "filer-sync": command("/buckets/beluga-postgres-backups"),
-            "filer-sync-beluga-manager-db-backups": command("/buckets/beluga-manager-db-backups"),
+            "filer-sync": command("/buckets/beluga-postgres-backups", 9327),
+            "filer-sync-beluga-manager-db-backups": command("/buckets/beluga-manager-db-backups", 9328),
         })
         strategy = self.on[SYNC]["spec"]["strategy"]
         self.assertEqual(self.on[SYNC]["spec"]["replicas"], 1)
@@ -124,6 +127,39 @@ class SeaweedfsBackupCopyTest(unittest.TestCase):
             self.assertEqual(policy["podSelector"], {"matchLabels": {"app": app}})
             self.assertEqual(policy["policyTypes"], ["Ingress"])
             self.assertEqual(policy["ingress"], only_follower)
+
+    def test_follower_metrics_are_reachable_only_by_victoria_metrics(self):
+        # D-ALERT-33: each filer.sync container (one per followed path) serves its sync offset gauge on
+        # metricsPort + i (the containers share the pod network), through one Service, to VictoriaMetrics only.
+        ports = {c["name"]: c["ports"] for c in self.pod(SYNC)["containers"]}
+        self.assertEqual(ports, {
+            "filer-sync": [{"containerPort": 9327, "name": "metrics"}],
+            "filer-sync-beluga-manager-db-backups": [{"containerPort": 9328, "name": "metrics-1"}],
+        })
+        service = self.on[("Service", "seaweedfs-backup-sync-metrics")]["spec"]
+        self.assertEqual(service["selector"], {"app": "seaweedfs-backup-sync"})
+        self.assertEqual(service["ports"], [
+            {"name": "metrics", "port": 9327, "targetPort": 9327, "protocol": "TCP"},
+            {"name": "metrics-1", "port": 9328, "targetPort": 9328, "protocol": "TCP"},
+        ])
+        policy = self.on[("NetworkPolicy", "seaweedfs-backup-sync-metrics-ingress")]["spec"]
+        self.assertEqual(policy["podSelector"], {"matchLabels": {"app": "seaweedfs-backup-sync"}})
+        self.assertEqual(policy["ingress"], [{
+            "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "platform-system"}},
+                      "podSelector": {"matchLabels": {"app": "victoria-metrics"}}}],
+            "ports": [{"protocol": "TCP", "port": 9327}, {"protocol": "TCP", "port": 9328}],
+        }])
+
+    def test_metrics_ports_follow_the_path_list(self):
+        # Without extra paths there is one container, one port; a third path gets metricsPort + 2.
+        single = objects("--set", "seaweedfs.backupCopy.extraPaths=null")
+        spec = single[SYNC]["spec"]["template"]["spec"]
+        self.assertEqual([c["ports"] for c in spec["containers"]], [[{"containerPort": 9327, "name": "metrics"}]])
+        self.assertEqual([p["port"] for p in single[("Service", "seaweedfs-backup-sync-metrics")]["spec"]["ports"]],
+                         [9327])
+        three = objects("--set", "seaweedfs.backupCopy.extraPaths={/buckets/beluga-manager-db-backups,/buckets/extra-one}")
+        commands = [c["command"][2] for c in three[SYNC]["spec"]["template"]["spec"]["containers"]]
+        self.assertEqual(commands, ["-metricsPort=9327", "-metricsPort=9328", "-metricsPort=9329"])
 
     def test_containers_are_hardened(self):
         for key in (COPY, SYNC):

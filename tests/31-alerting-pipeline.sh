@@ -121,6 +121,28 @@ def check():
         require(len(flink_values) == 1 and float(flink_values[0]['value'][1]) == 1,
                 f'flink scrape down; {flink_hint}')
         print('PASS up==1: flink (1 target)')
+        # D-ALERT-33: the backup copy follower is scraped only where beluga-data runs it.
+        follower = kubectl('-n', 'storage', 'get', 'deployments', '-l', 'app=seaweedfs-backup-sync', '-o', 'json')['items']
+        sync_hint = ('check Service/seaweedfs-backup-sync-metrics, victoria-metrics-egress, '
+                     'seaweedfs-backup-sync-metrics-ingress and observability.seaweedfsBackupSync')
+        if follower:
+            # One target per filer.sync container (one per followed path), labelled backup_path.
+            paths = {next(a.split('=', 1)[1] for a in c['command'] if a.startswith('-a.path='))
+                     for c in follower[0]['spec']['template']['spec']['containers']}
+            sync_values = query(vm, 'up{job="seaweedfs-backup-sync"}', sync_hint)
+            seen = sorted(v['metric'].get('backup_path', '') for v in sync_values)
+            require(set(seen) == paths and len(seen) == len(paths),
+                    f'seaweedfs-backup-sync targets {seen} != followed paths {sorted(paths)}; {sync_hint}')
+            require(all(float(v['value'][1]) == 1 for v in sync_values), f'seaweedfs-backup-sync scrape down; {sync_hint}')
+            lag = query(vm, 'time() - max by (backup_path) (SeaweedFS_filerSync_sync_offset{job="seaweedfs-backup-sync"}) / 1e9',
+                        'a follower container has not reported an offset yet (initial replay?)')
+            lags = {v['metric'].get('backup_path'): float(v['value'][1]) for v in lag}
+            require(set(lags) == paths, f'no sync offset for {sorted(paths - set(lags))}')
+            require(all(x < 900 for x in lags.values()), f'backup copy follower behind: {lags}')
+            print(f'PASS up==1: seaweedfs-backup-sync ({len(paths)} targets); copy lag per path '
+                  + ', '.join(f'{k} {v:.0f}s' for k, v in sorted(lags.items())))
+        else:
+            print('SKIP seaweedfs-backup-sync: follower not deployed (seaweedfs.backupCopy.enabled=false)')
         # D-ALERT-17: explicit selectors keep the live test stdlib-only; the static
         # checker enforces coverage of every rule selector. Cost: maintained list;
         # escape: load rule YAML here if a runtime YAML dependency is accepted.
@@ -151,6 +173,10 @@ def check():
         event_series = (
             'kubelet_evictions{job="kubelet"}',
         )
+        # D-ALERT-33: present only where the backup copy follower runs; checked above.
+        backup_copy_series = (
+            'SeaweedFS_filerSync_sync_offset{job="seaweedfs-backup-sync"}',
+        )
         for expr in required_series:
             if expr.startswith('cnpg_pg_replication_slots_'):
                 # Rules select all exported slots; manager-db has none.
@@ -176,7 +202,7 @@ def check():
         groups = get(va, '/api/v1/rules')['data']['groups']
         require({g['name'] for g in groups} == {'storage', 'cdc-wal', 'pipeline'}, 'rule groups missing')
         rules = [r for g in groups for r in g['rules']]
-        require(len(rules) == 22, 'expected 22 rules')
+        require(len(rules) == 23, 'expected 23 rules')
         for rule in rules:
             require(rule.get('health') == 'ok' and not rule.get('lastError'), 'rule evaluation error')
             # BEGIN ALERT_TIMESTAMP

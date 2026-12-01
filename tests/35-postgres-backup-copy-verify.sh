@@ -9,7 +9,8 @@
 #    older than COPY_LAG_MAX_SECONDS on the primary exists on the copy with the same size (and the
 #    same MD5 where the filer records one).
 # 4. Per bucket and per backed-up server (postgres-main, manager-db), the largest file of the oldest
-#    base backup has identical content on both sides (streamed MD5).
+#    base backup present on both sides has identical, non-empty content (streamed MD5; one retry when
+#    a retention delete is in flight).
 # The main path must hold backups; an extra path that has none yet on the primary (manager-db before
 # its first backup) is reported and skipped, not failed.
 #
@@ -57,8 +58,9 @@ log_info "2. Checking placement (second failure domain)..."
 COPY_NODE="$(kubectl -n "${NS}" get pod -l app=seaweedfs-backup-copy -o jsonpath='{.items[0].spec.nodeName}')"
 PRIMARY_NODE="$(kubectl -n "${NS}" get pod -l app=seaweedfs -o jsonpath='{.items[0].spec.nodeName}')"
 PG_NODES="$(kubectl -n database get pod -l cnpg.io/cluster=postgres-main -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}')"
-if [[ -z "${COPY_NODE}" || -z "${PRIMARY_NODE}" ]]; then
-  log_error "Could not read pod placement (copy='${COPY_NODE}', primary='${PRIMARY_NODE}')."
+if [[ -z "${COPY_NODE}" || -z "${PRIMARY_NODE}" || -z "${PG_NODES}" ]]; then
+  # No postgres-main pod would make the node comparison below pass vacuously.
+  log_error "Could not read pod placement (copy='${COPY_NODE}', primary='${PRIMARY_NODE}', postgres-main='${PG_NODES//$'\n'/ }')."
   exit 1
 fi
 if [[ "${COPY_NODE}" == "${PRIMARY_NODE}" ]] || grep -qx "${COPY_NODE}" <<<"${PG_NODES}"; then
@@ -156,39 +158,64 @@ PY
   esac
 done
 
-log_info "4. Streaming each server's oldest base backup's largest file from both filers and comparing MD5..."
+log_info "4. Streaming each server's oldest common base backup's largest file from both filers and comparing MD5..."
+# Runs in the follower pod (the only pod allowed to reach both filers). pipefail: a failed download must
+# not turn into the MD5 of empty input.
+in_follower() { kubectl -n "${NS}" exec deploy/seaweedfs-backup-sync -c filer-sync -- sh -c "set -o pipefail; $1"; }
+list_json() { in_follower "wget -qO- --header='Accept: application/json' 'http://$1:${FILER_PORT}$2/?limit=1000'"; }
+EMPTY_MD5=d41d8cd98f00b204e9800998ecf8427e
 compare_base_backups() {
-  local bucket_path="$1" required="$2" servers server obj file sum_a sum_b checked=0
-  servers="$(kubectl -n "${NS}" exec deploy/seaweedfs-backup-sync -c filer-sync -- sh -c \
-    "wget -qO- --header='Accept: application/json' 'http://seaweedfs-backup-copy:${FILER_PORT}${bucket_path}/?limit=1000'" 2>/dev/null \
+  local bucket_path="$1" required="$2" servers server obj file sum_a sum_b attempt verified checked=0
+  servers="$(list_json seaweedfs-backup-copy "${bucket_path}" 2>/dev/null \
     | python3 -c 'import json,sys; d=sys.stdin.read().strip(); [print(x["FullPath"]) for x in (json.loads(d) if d else {}).get("Entries") or [] if x["Mode"] & (1<<31)]' || true)"
   for server in ${servers}; do
-    obj="$(kubectl -n "${NS}" exec deploy/seaweedfs-backup-sync -c filer-sync -- sh -c \
-      "wget -qO- --header='Accept: application/json' 'http://seaweedfs-backup-copy:${FILER_PORT}${server}/base/?limit=1000'" 2>/dev/null \
-      | python3 -c 'import json,sys; d=sys.stdin.read().strip(); e=[x["FullPath"] for x in (json.loads(d) if d else {}).get("Entries") or []]; print(sorted(e)[0] if e else "")' || true)"
+    verified=""
+    for attempt in 1 2; do
+      # The oldest base backup present on both sides: retention may be deleting the oldest one on
+      # the primary while the copy still has it (the delete is in flight), which is not a copy failure.
+      list_json seaweedfs-admin "${server}/base" > "${CHECK_DIR}/base-a.json" 2>/dev/null || : > "${CHECK_DIR}/base-a.json"
+      list_json seaweedfs-backup-copy "${server}/base" > "${CHECK_DIR}/base-b.json" 2>/dev/null || : > "${CHECK_DIR}/base-b.json"
+      obj="$(python3 -c '
+import json, sys
+def names(f):
+    d = open(f).read().strip()
+    return {e["FullPath"] for e in (json.loads(d) if d else {}).get("Entries") or []}
+common = sorted(names(sys.argv[1]) & names(sys.argv[2]))
+print(common[0] if common else "")
+' "${CHECK_DIR}/base-a.json" "${CHECK_DIR}/base-b.json")"
+      [[ -n "${obj}" ]] || break
+      file="$(list_json seaweedfs-backup-copy "${obj}" \
+        | python3 -c 'import json,sys; e=[x for x in json.load(sys.stdin).get("Entries") or [] if not x["Mode"] & (1<<31)]; print(max(e, key=lambda x: x["FileSize"])["FullPath"] if e else "")')"
+      if [[ -z "${file}" ]]; then
+        log_error "No file in ${obj} on the copy."
+        return 1
+      fi
+      if sum_a="$(in_follower "wget -qO- 'http://seaweedfs-admin:${FILER_PORT}${file}' | md5sum" | cut -d' ' -f1)" &&
+         sum_b="$(in_follower "wget -qO- 'http://seaweedfs-backup-copy:${FILER_PORT}${file}' | md5sum" | cut -d' ' -f1)"; then
+        verified=1
+        break
+      fi
+      log_warn "Reading ${file} failed (attempt ${attempt}); a retention delete may be in flight, listing again..."
+      sleep 5
+    done
     [[ -n "${obj}" ]] || continue
-    file="$(kubectl -n "${NS}" exec deploy/seaweedfs-backup-sync -c filer-sync -- sh -c \
-      "wget -qO- --header='Accept: application/json' 'http://seaweedfs-backup-copy:${FILER_PORT}${obj}/?limit=1000'" \
-      | python3 -c 'import json,sys; e=[x for x in json.load(sys.stdin).get("Entries") or [] if not x["Mode"] & (1<<31)]; print(max(e, key=lambda x: x["FileSize"])["FullPath"] if e else "")')"
-    if [[ -z "${file}" ]]; then
-      log_error "No file in ${obj} on the copy."
+    if [[ -z "${verified}" ]]; then
+      log_error "Could not read ${file} from both filers."
       return 1
     fi
-    sum_a="$(kubectl -n "${NS}" exec deploy/seaweedfs-backup-sync -c filer-sync -- sh -c "wget -qO- 'http://seaweedfs-admin:${FILER_PORT}${file}' | md5sum" | cut -d' ' -f1)"
-    sum_b="$(kubectl -n "${NS}" exec deploy/seaweedfs-backup-sync -c filer-sync -- sh -c "wget -qO- 'http://seaweedfs-backup-copy:${FILER_PORT}${file}' | md5sum" | cut -d' ' -f1)"
-    if [[ -z "${sum_a}" || "${sum_a}" != "${sum_b}" ]]; then
-      log_error "Content differs for ${file}: primary ${sum_a:-none}, copy ${sum_b:-none}."
+    if [[ -z "${sum_a}" || "${sum_a}" == "${EMPTY_MD5}" || "${sum_a}" != "${sum_b}" ]]; then
+      log_error "Content differs or is empty for ${file}: primary ${sum_a:-none}, copy ${sum_b:-none}."
       return 1
     fi
-    log_success "Oldest base backup's largest file ${file} has identical content on both (md5 ${sum_a})."
+    log_success "Oldest common base backup's largest file ${file} has identical content on both (md5 ${sum_a})."
     checked=$((checked + 1))
   done
   if [[ "${checked}" -eq 0 ]]; then
     if [[ "${required}" == "1" ]]; then
-      log_error "No base backup directory under ${bucket_path} on the copy."
+      log_error "No base backup directory under ${bucket_path} present on both the primary and the copy."
       return 1
     fi
-    log_warn "No base backup under ${bucket_path} on the copy yet; skipped."
+    log_warn "No base backup under ${bucket_path} on both sides yet; skipped."
   fi
 }
 compare_base_backups "${BUCKET_PATH}" 1

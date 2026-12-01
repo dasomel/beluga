@@ -35,6 +35,21 @@ scrape_configs:
     # 비용: TaskManager 개별 파드 메트릭 미수집; 탈출구: 오너 승인 후 streaming pod SD RBAC 추가.
     static_configs:
       - targets: ["flink-cluster-metrics.streaming.svc.cluster.local:9249"]
+{{- if .Values.observability.seaweedfsBackupSync.enabled }}
+  - job_name: seaweedfs-backup-sync
+    # D-ALERT-33: the off-node backup copy's filer.sync followers, one target per followed path (container i
+    # serves on port + i), labelled backup_path; keep only the sync offset gauge.
+    static_configs:
+{{- range $i, $p := .Values.observability.seaweedfsBackupSync.paths }}
+      - targets: ["seaweedfs-backup-sync-metrics.storage.svc.cluster.local:{{ add $.Values.observability.seaweedfsBackupSync.port $i }}"]
+        labels:
+          backup_path: {{ $p | quote }}
+{{- end }}
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        action: keep
+        regex: 'SeaweedFS_filerSync_sync_offset'
+{{- end }}
 {{- range $job, $path := dict "kubelet" "/metrics" "kubelet-cadvisor" "/metrics/cadvisor" "kubelet-resource" "/metrics/resource" }}
   # D-ALERT-1: 직접 kubelet TLS + nodes/metrics get; proxy 권한·TLS 검증 생략 없음.
   # role=node 기본 InternalIP:10250 유지. colima는 k3s-server-ca/SA ca.crt와 IP SAN 검증 성공.

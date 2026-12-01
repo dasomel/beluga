@@ -159,7 +159,9 @@ def scan_text(rel: str, text: str) -> list[tuple[str, str, str]]:
         if (rel.startswith("gitops/charts/beluga-platform/files/observability/rules/")
                 and rel.endswith(".yml") and re.fullmatch(
                     r"\s+runbook_url: https://github\.com/dasomel/beluga/blob/main/docs/"
-                    r"(?:runbooks/(?:cdc-slot-wal-retention|flink-ha-broken-checkpoint)|monitoring-alerting-coverage)\.md\s*", line)):
+                    # D-ALERT-33: BackupCopySyncStalled links the HA/DR objectives (section 2.5).
+                    r"(?:runbooks/(?:cdc-slot-wal-retention|flink-ha-broken-checkpoint)|monitoring-alerting-coverage"
+                    r"|ha-dr-objectives)\.md\s*", line)):
             continue
         where = f"{rel}:{number}"
         for match in URL.finditer(line):

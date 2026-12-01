@@ -137,7 +137,13 @@ README는 이 프로젝트가 개인/학습 규모이며 프로덕션 준비를 
 - NetworkPolicy: 팔로워는 두 filer의 HTTP와 gRPC 포트(8888/18888)에만 나갈 수 있다. 사본은 팔로워만 받는다. 주
   SeaweedFS는 기존 규칙에 더해 그 두 포트로 팔로워를 받는다.
 - 모니터링: 두 파드 모두 `ContainerRestartingFrequently` 허용 목록에 있다(팔로워가 반복 재시작하면 사본이 뒤처진다).
-  신선도 확인은 `tests/35`다.
+  재시작 없이 멈춘 팔로워(영원히 재시도한다)는 `BackupCopySyncStalled`(D-ALERT-33, 2026-12-02)가 따라가는 경로별로
+  잡는다(라벨 `backup_path`. filer.sync 컨테이너마다 `metricsPort` + i에서 자기 `SeaweedFS_filerSync_sync_offset`를 낸다):
+  지연 15분 초과가 10분 지속되거나 오프셋이 아예 없을 때. `tests/35`는 필요할 때 돌리는 신선도·내용 확인이다.
+- `BackupCopySyncStalled`가 울리면: `kubectl -n storage logs deploy/seaweedfs-backup-sync -c <컨테이너> --tail=100`
+  (`/buckets/beluga-postgres-backups`는 `filer-sync`, 추가 경로는 `filer-sync-<버킷>`. 반복 오류에 filer나
+  청크가 나온다), `seaweedfs-0`과 `seaweedfs-backup-copy-0`이 Ready인지와 사본 볼륨 여유를 확인한다. 재시작
+  (`kubectl -n storage rollout restart deploy/seaweedfs-backup-sync`)하면 체크포인트에서 이어간다. 그다음 `tests/35`를 돌린다.
 
 메커니즘 증명(스크래치, 2026-12-01, 일회용 SeaweedFS 4.41 서버 둘): 팔로워 시작 전에 쓴 오브젝트가 재생되었고, 이후
 쓰기를 따라갔고, 다른 버킷은 복사되지 않았고, 삭제가 전파되었고, 재시작한 팔로워가 체크포인트에서 이어서 MD5가 같았다.
@@ -164,7 +170,13 @@ README는 이 프로젝트가 개인/학습 규모이며 프로덕션 준비를 
 사본에서 복원(절차, **실행하지 않음**, 후속 T10):
 
 1. `seaweedfs.backupCopy.enabled: true`를 유지한다(끄면 사본이 받는 유일한 파드인 팔로워가 사라진다).
-2. ArgoCD가 살아 있는 노드에 주 SeaweedFS를 다시 만들게 한다. `postgres-backup-bucket` 훅(02a)이 빈 버킷을 다시 만든다.
+   **주 SeaweedFS가 일부만 살아 있으면**(filer가 아직 응답하면) 팔로워부터 멈춘다
+   (`kubectl -n storage scale deploy/seaweedfs-backup-sync --replicas=0`, 그리고 다시 늘어나지 않게 `beluga-data`의 ArgoCD
+   self-heal을 잠시 멈춘다). 삭제가 전파되므로 옛 주에서 버킷을 지웠다 다시 만들거나 정리하면 사본이 지워진다.
+2. 옛 주의 노드가 죽었으면 그 `local-path` PVC를 먼저 지운다(`kubectl -n storage delete pvc
+   seaweedfs-data-seaweedfs-0`, Terminating에 걸린 `seaweedfs-0` 파드도). PV가 죽은 노드에 묶여 있어 클레임이 없어지기
+   전에는 StatefulSet이 다른 노드에서 뜰 수 없다. 그다음 ArgoCD가 살아 있는 노드에 주 SeaweedFS를 다시 만들게 한다.
+   `postgres-backup-bucket` 훅(02a)이 빈 버킷을 다시 만든다.
 3. 팔로워 파드에서 역할을 뒤집어 되돌려 복사하고, `tests/35` 비교가 통과하면 멈춘다:
    `kubectl -n storage exec deploy/seaweedfs-backup-sync -c filer-sync -- weed filer.sync -isActivePassive
    -a=seaweedfs-backup-copy:8888 -b=seaweedfs-admin:8888 -a.path=/buckets/beluga-postgres-backups

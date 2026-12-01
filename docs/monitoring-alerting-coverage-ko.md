@@ -1,9 +1,32 @@
 # 서비스 수준 모니터링, 알림 및 인시던트 대응 커버리지 (제안)
 
 
+## 백업 사본 신선도 경보 (2026-12-02, #5)
+
+규칙 23개, scrape job 14개: 정적 scrape job 하나 추가. 컴포넌트·RBAC 추가 없음.
+
+- **D-ALERT-33:** PostgreSQL 백업의 노드 밖 사본(D-DR-2, [HA/DR 목표](ha-dr-objectives-ko.md) 2.5)은
+  `weed filer.sync` 팔로워만큼만 최신이다. 팔로워는 재시작 없이 영원히 재시도하므로 `ContainerRestartingFrequently`는
+  멈춤을 보지 못한다. 팔로워 컨테이너(따라가는 버킷 경로마다 하나: postgres-main 백업은 `filer-sync`,
+  `seaweedfs.backupCopy.extraPaths` 항목마다 하나 더, D-BCP-4)는 각자 `-metricsPort`(`metricsPort` + i: 9327, 9328, ...;
+  컨테이너들이 파드 네트워크를 공유한다)로 실행된다. VictoriaMetrics는 `storage/seaweedfs-backup-sync-metrics`로 컨테이너마다
+  타깃 하나를 수집하고(job `seaweedfs-backup-sync`, 타깃 라벨 `backup_path`, `SeaweedFS_filerSync_sync_offset`만 유지.
+  `observability.seaweedfsBackupSync.paths`는 같은 경로를 같은 순서로 나열하며 검사기가 렌더된 팔로워와 대조한다),
+  `BackupCopySyncStalled`(warning, `for: 10m`)는 `backup_path`별로
+  `time() - max by (backup_path) (SeaweedFS_filerSync_sync_offset) / 1e9 > 900`이거나 그 타깃은 up인데 오프셋을 한 번도
+  보고하지 않았을 때 울린다. 메트릭 이름과 동작은 SeaweedFS 4.41 소스에서 확인했다:
+  게이지는 마지막으로 처리한 이벤트 시각(unix ns)이고, 팔로워가 따라잡은 동안에는 filer의 5초 idle heartbeat가
+  현재 시각으로 옮긴다. 스크래치 확인(일회용 4.41 서버 둘, 2026-12-02): 유휴 중에는 게이지가 현재 시각을 따랐고,
+  filer B를 멈추자 팔로워는 재시작 없이 계속 돌았으며 게이지는 마지막 처리 이벤트에 머물러 지연이 커졌다. 네트워크:
+  `victoria-metrics-egress`에 storage/`app=seaweedfs-backup-sync`의 각 메트릭 포트가 추가되고
+  `seaweedfs-backup-sync-metrics-ingress`는 VictoriaMetrics만 받는다. 토글 `observability.seaweedfsBackupSync.enabled`
+  (beluga-platform)는 `seaweedfs.backupCopy.enabled`(beluga-data)와 함께 바꾼다. 검사기가 둘의 일치를 요구한다.
+  비용: 사본을 다시 만든 뒤 전체 재생 중에 한 번 울릴 수 있다. 탈출구: 라이브 지연 표본으로 임계값을 조정한다.
+  **발화는 라이브로 확인하지 않았다.** 대응: [HA/DR 목표 2.5](ha-dr-objectives-ko.md).
+
 ## 통지 수신자, 기본 꺼짐 (2026-11-30, #408)
 
-Alertmanager의 출하 설정은 여전히 null 수신자다. 규칙 22개는 평가되고 Grafana에서 보이지만
+Alertmanager의 출하 설정은 여전히 null 수신자다. 규칙 23개는 평가되고 Grafana에서 보이지만
 **클러스터 밖으로 나가는 통지는 없다**. D-ALERT-32([ADR-0011](adr/0011-alerting-vmalert-alertmanager-ko.md))는
 메커니즘만 추가한다. 목적지는 여전히 소유자 결정이다.
 

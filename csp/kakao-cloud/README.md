@@ -35,6 +35,12 @@ nodes ──► bastion squid :3128 ──► apt / GitHub / Helm / image regist
 Prerequisites: OpenTofu >= 1.13, `ssh`, `rsync`, `python3`, a Kakao Cloud application credential.
 
 1. **Merge first.** ArgoCD tracks the default branch (`HEAD`) of `github.com/dasomel/beluga`; `values-kakao.yaml` and `csp/kakao-cloud/gitops` must be on it before step 4.
+   **Existing clusters that auto-sync `HEAD`** must run, before the CNPG Barman Cloud Plugin change (#530, D-BCP-1..4)
+   syncs, `bash scripts/gitops/install-barman-cloud-plugin.sh` and `bash scripts/gitops/01-argocd-bootstrap.sh --manager-db-secrets-only`
+   (both idempotent; see [the runbook](../../docs/runbooks/cnpg-barman-cloud-plugin.md#existing-cluster-rollout-order)).
+   Otherwise the single-replica SeaweedFS pod sticks in `CreateContainerConfigError` (its init container references the
+   new S3 credential keys) and every S3 client, including PostgreSQL WAL archiving, fails until both are run; the
+   `ObjectStore` is also rejected as an unknown kind. A fresh cluster built by `kakao-up.sh` after the merge is not affected.
 2. Configure and apply (this creates billable resources):
    ```bash
    cd csp/kakao-cloud/terraform

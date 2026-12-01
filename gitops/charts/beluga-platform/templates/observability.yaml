@@ -489,6 +489,21 @@ spec:
       ports:
         - protocol: TCP
           port: 9249
+{{- if .Values.observability.seaweedfsBackupSync.enabled }}
+    # D-ALERT-33: the backup copy follower's metrics (storage/seaweedfs-backup-sync-metrics-ingress admits VM only).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: storage
+          podSelector:
+            matchLabels:
+              app: seaweedfs-backup-sync
+      ports:
+{{- range $i, $p := .Values.observability.seaweedfsBackupSync.paths }}
+        - protocol: TCP
+          port: {{ add $.Values.observability.seaweedfsBackupSync.port $i }}
+{{- end }}
+{{- end }}
 ---
 # grafana: 수신은 게이트웨이(apisix)와 VictoriaMetrics(/metrics 스크레이프)만.
 # 송신은 DNS, VictoriaMetrics/Alertmanager 질의, 게이트웨이 443(sso.<baseDomain> 토큰/userinfo — Keycloak 공개 호스트명은

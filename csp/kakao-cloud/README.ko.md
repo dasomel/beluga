@@ -34,6 +34,12 @@ Beluga(k3s + Cilium + ArgoCD GitOps)를 배포한다. **상태: 2026-10-16 라�
 사전 조건: OpenTofu >= 1.13, `ssh`, `rsync`, `python3`, Kakao Cloud application credential.
 
 1. **먼저 머지.** ArgoCD 는 `github.com/dasomel/beluga` 기본 브랜치(`HEAD`)를 추적한다. 4단계 전에 `values-kakao.yaml` 과 `csp/kakao-cloud/gitops` 가 거기에 있어야 한다.
+   **`HEAD`를 자동 동기화하는 기존 클러스터**는 CNPG Barman Cloud Plugin 변경(#530, D-BCP-1..4)이 동기화되기 전에
+   `bash scripts/gitops/install-barman-cloud-plugin.sh`와 `bash scripts/gitops/01-argocd-bootstrap.sh --manager-db-secrets-only`를
+   실행해야 한다(둘 다 멱등. [런북](../../docs/runbooks/cnpg-barman-cloud-plugin-ko.md) 참고). 아니면 단일 복제본 SeaweedFS 파드가
+   `CreateContainerConfigError`에 머물고(init 컨테이너가 새 S3 자격 증명 키를 참조한다) 둘을 실행할 때까지 PostgreSQL WAL
+   아카이빙을 포함한 모든 S3 클라이언트가 실패한다. `ObjectStore`도 알 수 없는 kind로 거부된다. 머지 뒤 `kakao-up.sh`로 새로
+   만든 클러스터는 해당 없다.
 2. 설정 및 apply(과금 리소스가 생성된다):
    ```bash
    cd csp/kakao-cloud/terraform

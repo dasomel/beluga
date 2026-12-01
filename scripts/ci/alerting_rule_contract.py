@@ -24,7 +24,7 @@ def live_selectors(root):
         return set(next(ast.literal_eval(n.value) for n in ast.walk(tree)
                         if isinstance(n, ast.Assign) and any(
                             isinstance(t, ast.Name) and t.id == name for t in n.targets)))
-    return named('required_series') | named('event_series')
+    return named('required_series') | named('event_series') | named('backup_copy_series')
 
 
 def validate_rule_inputs(data, selectors, jobs):
@@ -47,6 +47,10 @@ def validate_rule_inputs(data, selectors, jobs):
         if rule['alert'] == 'KubeletPodEvictions':
             require(rule['expr'] == '(kubelet_evictions{job="kubelet"} - (kubelet_evictions{job="kubelet"} offset 30m or kubelet_evictions{job="kubelet"} * 0)) > 0' and
                     rule['for'] == '0m' and rule['labels']['severity'] == 'warning', 'kubelet eviction rule drift')
+        if rule['alert'] == 'BackupCopySyncStalled':
+            # D-ALERT-33: per backup_path, lag over 15 min, or scraped without any offset; exact text, window, severity.
+            require(rule['expr'] == '(time() - max by (backup_path) (SeaweedFS_filerSync_sync_offset{job="seaweedfs-backup-sync"}) / 1e9 > 900) or on(backup_path) (up{job="seaweedfs-backup-sync"} == 1 unless on(backup_path) SeaweedFS_filerSync_sync_offset{job="seaweedfs-backup-sync"})' and
+                    rule['for'] == '10m' and rule['labels']['severity'] == 'warning', 'backup copy sync rule drift')
     require(jobs['kubelet']['metric_relabel_configs'] == [
         {'source_labels': ['__name__'], 'action': 'keep',
          'regex': 'kubelet_volume_stats_(used|capacity|available)_bytes|kubelet_evictions'},
