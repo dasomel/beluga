@@ -12,6 +12,8 @@
 | 컴포넌트 | 버전 | Helm 차트 / 이미지 | 라이선스 | 비고 |
 |----------|------|--------------------|----------|------|
 | Kubernetes | v1.36.x (k3s 채널 v1.36) | - | Apache-2.0 | k3s 확정 (D16, 2026-08-10 승인) — 채널은 cluster.env K8S_VERSION |
+| Helm CLI (bootstrap) | v3.16.4 | - | Apache-2.0 | 노드 부트스트랩(`03-cni-metallb.sh`)이 아키텍처별 릴리스 tarball을 SHA-256 고정으로 설치(`configs/upstream-artifacts.sha256`, D-UPS-2). CI 렌더 Helm pin과 같은 버전 |
+| k3s installer script | v1.36.6+k3s1 | - | Apache-2.0 | `02-k8s-init.sh`가 이 태그의 `install.sh`를 SHA-256 고정으로 실행(D-UPS-3). k3s 바이너리 자체는 위 Kubernetes 행의 채널 v1.36으로 결정(D16) |
 | Ubuntu Box | 26.04 | `dasomel/ubuntu-26.04-xfs` | 해당 없음 — 자체 프로젝트 | narwhal 동일 박스. 라이선스/NOTICE는 [kube-ready-box](https://github.com/dasomel/kube-ready-box) 리포 참고 |
 | Cilium | 1.20.0 | `cilium/cilium` (helm) | Apache-2.0 | CNI — D17 최신 핀, quay+chart 확인 |
 | MetalLB | 0.16.1 | `metallb/metallb` (helm) | Apache-2.0 | LoadBalancer — narwhal 동일 버전 |

@@ -8,6 +8,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../common/logging.sh"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/../common/env.sh"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../common/verified-fetch.sh"
 
 NODE_ENV_FILE="/etc/beluga/node.env"
 if [[ -f "${NODE_ENV_FILE}" ]]; then
@@ -28,12 +30,25 @@ log_info "Initializing Kubernetes node (${NODE_NAME}, Role: ${ROLE}, IP: ${NODE_
 # and kube-proxy so there is a single Service datapath instead of competing implementations.
 # K3s uses its server-side component flag to disable kube-proxy. With kube-proxy absent,
 # use the cluster egress selector so the API server can still reach service endpoints.
+# D-UPS-3 (#103): the k3s installer script comes from a release tag, SHA-256 pinned in
+# configs/upstream-artifacts.sha256, instead of piping get.k3s.io (mutable) to sh. The binary is
+# still resolved by the approved channel INSTALL_K3S_CHANNEL=v${K8S_VERSION} (D16), and the installer
+# checks it against that release's sha256sum file — a documented exception in
+# scripts/ci/check-upstream-artifacts.py (EXCEPTIONS). Fail-closed: a lock miss or a hash mismatch
+# stops before anything runs. Escape hatch: preinstall k3s, or bump the tag and its lock entry.
+K3S_INSTALLER="$(mktemp)"
+trap 'rm -f "${K3S_INSTALLER}"' EXIT
+if ! fetch_verified https://raw.githubusercontent.com/k3s-io/k3s/v1.36.6+k3s1/install.sh "${K3S_INSTALLER}"; then
+  log_error "k3s installer download failed verification."
+  exit 1
+fi
+
 K3S_EXEC_FLAGS="--flannel-backend=none --disable-network-policy --disable=traefik --disable=servicelb --disable-kube-proxy --egress-selector-mode=cluster --node-ip=${NODE_IP}"
 
 if [[ "${ROLE}" == "master" ]]; then
   log_info "Installing K3s Control Plane on master..."
   # 채널 고정 — 미고정 설치는 재현 불가 드리프트 (1.36.3이 소리 없이 설치된 실측 사례)
-  curl -sfL https://get.k3s.io | INSTALL_K3S_CHANNEL="v${K8S_VERSION}" K3S_NODE_NAME="${NODE_NAME}" INSTALL_K3S_EXEC="${K3S_EXEC_FLAGS}" sh -
+  INSTALL_K3S_CHANNEL="v${K8S_VERSION}" K3S_NODE_NAME="${NODE_NAME}" INSTALL_K3S_EXEC="${K3S_EXEC_FLAGS}" sh "${K3S_INSTALLER}"
 
   sudo mkdir -p ~/.kube
   sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config
@@ -72,6 +87,6 @@ else
     exit 1
   fi
 
-  curl -sfL https://get.k3s.io | INSTALL_K3S_CHANNEL="v${K8S_VERSION}" K3S_URL="https://${MASTER_IP}:6443" K3S_TOKEN="${K3S_TOKEN}" K3S_NODE_NAME="${NODE_NAME}" INSTALL_K3S_EXEC="--node-ip=${NODE_IP}" sh -
+  INSTALL_K3S_CHANNEL="v${K8S_VERSION}" K3S_URL="https://${MASTER_IP}:6443" K3S_TOKEN="${K3S_TOKEN}" K3S_NODE_NAME="${NODE_NAME}" INSTALL_K3S_EXEC="--node-ip=${NODE_IP}" sh "${K3S_INSTALLER}"
   log_success "Worker node ${NODE_NAME} joined."
 fi

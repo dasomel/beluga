@@ -21,6 +21,79 @@ The incident the issue cites (a compromised maintainer publishing a package that
 issue text; it was not re-verified here. The threat model is used only as stated: a fetched artifact is executable, untrusted
 input.
 
+## 0. Implemented on 2026-12-01 (first increment of #103)
+
+This section supersedes the rows and statements below where they disagree; sections 1-6 keep the
+2026-10-07 baseline for the record.
+
+- **D-UPS-2, Helm (row 4):** `scripts/cluster/03-cni-metallb.sh` installs Helm v3.16.4 from the exact
+  release tarball for the node architecture (`amd64` or `arm64`) through `fetch_verified`; both tarballs
+  are SHA-256 pinned in `configs/upstream-artifacts.sha256` (the upstream `.sha256sum` files and a local
+  recomputation agreed). `get-helm-3` from the `main` branch is gone. An unknown architecture, a lock miss
+  or a mismatch stops the bootstrap.
+- **D-UPS-3, k3s (row 3):** `scripts/cluster/02-k8s-init.sh` fetches the k3s installer script from the
+  `v1.36.6+k3s1` tag through `fetch_verified` (pinned) and runs it, instead of piping `get.k3s.io` to `sh`.
+  The tagged script differs from what `get.k3s.io` served on 2026-12-01 only in SUSE/Fedora/CoreOS
+  detection branches; the Ubuntu path is identical. **Remaining exception:** the k3s binary is still
+  resolved by the approved channel `INSTALL_K3S_CHANNEL=v1.36` (D16); the installer checks it against
+  that release's `sha256sum-<arch>.txt`, which comes from the same release as the binary, not from this
+  repository. Pinning an exact k3s version is a version decision for the owner.
+- **D-UPS-4/5/6, CI gate (`scripts/ci/check-upstream-artifacts.py`, already in `make validate`):**
+  - scans `scripts/**/*.sh` and `csp/**/*.sh` (Terraform directories excluded by repo-relative path)
+    as logical lines, with backslash continuations joined;
+  - rule `remote-exec`: `curl`/`wget` piped (through any filters, `sudo`, `env`, `VAR=value`) into a
+    shell or into `python`/`perl`/`ruby`/`node` reading stdin; `<(curl ...)`; `$(curl ...)` under
+    `sh -c`, `eval` or `source`; `kubectl ... -f URL`, `-f=URL`, `--filename URL`, `--filename=URL`;
+  - rule `file-download`: `curl` writing to a file (`-o`, attached `-o/path`, `-O`, `--remote-name`,
+    `--output`, `>`/`>>`), `wget` saving a file, either piped into an unpacker (`tar`, `unzip`, `tee`,
+    ...). Output to `/dev/null` (connectivity probe) and loopback test traffic are allowed. A download
+    is also allowed when every file it writes is checked against a literal hash in the same command
+    with `sha256sum -c` (the Flink image pattern). `fetch_verified` itself is the one implementation
+    file exempt from this rule;
+  - `Dockerfile*`: each `&&`/`;`/`|` segment of a `RUN` must use `--require-hashes` for a Python
+    package install (comments do not count), `RUN` must not hit either rule above, and `ADD` from a
+    URL needs `--checksum=sha256:<64 hex>`;
+  - rule `k3s-channel`: a k3s install by channel needs a documented exception;
+  - exceptions are keyed by (rule id, repo-relative file, line fragment), carry owner, reason and
+    issue, and are accepted only for the rules in `EXCEPTABLE` (today only `k3s-channel`). An
+    exception therefore cannot let `curl -sfL https://get.k3s.io | ... sh -` back in; a self-test
+    checks exactly that revert. Missing fields, an exception for another rule, or a stale exception
+    fail the gate;
+  - D-UPS-6: the k3s installer and Helm tarball URLs must be lock-pinned wherever they appear,
+    including the Kakao egress probe, and the `VERSIONS.md` rows `Helm CLI (bootstrap)` and
+    `k3s installer script` must equal the versions in the lock (one version each).
+  Negative fixtures cover each rule and each bypass form above; the helper's existing fixtures cover
+  hash mismatch, lock miss, malformed lock and download failure. The self-tests pass under Debian
+  bookworm's and Ubuntu 24.04's `mawk`.
+- **The gate is a line-based heuristic.** Known limits: a URL held in a variable and then executed or
+  saved (`curl "$URL" -o f`, `bash "$INSTALLER"`), downloads inside other languages (Python
+  `urllib`/`requests`, Node `fetch`), commands assembled at run time, and files outside
+  `scripts/`, `csp/` and `Dockerfile*` (chart templates, workflows, Makefile) are not detected.
+  Review remains the control for those.
+- **Row 46:** `demo/clickstream-gen/requirements.txt` now carries both PyPI hashes of `kafka-python-ng`
+  2.2.2 and the Dockerfile installs with `--require-hashes` (the image built on 2026-12-01).
+- **D-UPS-1, helper portability:** `verified-fetch.sh` validated lock lines with an `{64}` repetition
+  that old `mawk` (Debian bookworm's default `awk`) does not support, so it rejected every lock file
+  there. This was the cause of the `check-upstream-artifacts.py` failure in the python:3.12-bookworm
+  validation container. Ubuntu 24.04's `mawk` supports it, so CI on `ubuntu-latest` was not affected.
+  It now uses `length()` plus a character class.
+
+**Still not verified by repository code** (unchanged): the channel-resolved k3s binary (above), the three
+Helm charts (version pin only), the chart images without a digest, the runtime `pip`/`uv` installs in the
+Airflow, Superset and clickstream templates, the Vagrant box, and apt packages (signed by the OS package
+manager, not by this repository).
+
+**Next steps (not in this increment):**
+1. CI egress: switch `step-security/harden-runner` from `egress-policy: audit` to `block` job by job,
+   starting with `ci.yml` validate and `supply-chain.yml`, with the allowed endpoints taken from one audit
+   run per job; keep `audit` only where a job's endpoints are not yet known.
+2. SBOM/provenance: feed this inventory (the lock file and the hashed requirements files) into the
+   release SBOM generator, so `release.yml`'s attestation covers the dependency set (with #100).
+3. Helm charts: `helm pull --version` to a file pinned in the lock, then install from that file.
+4. Runtime pip installs in chart templates: hashed requirements or prebuilt images (rows 43-45).
+5. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
+   which would remove the last exception.
+
 ## 1. Current state (verified)
 
 "Verified" below means: repository code compares the fetched bytes with a SHA-256 **recorded in this repository** and fails the
@@ -32,8 +105,8 @@ step on mismatch. It says nothing about whether the recorded hash itself was rev
 |---|---|---|---|---|---|---|
 | 1 | host-install | Vagrant box `dasomel/ubuntu-26.04-xfs` | `vagrant up` | box name only (no box version or checksum in the file) | **No** | [`Vagrantfile:67`](../Vagrantfile#L67) |
 | 2 | host-install | apt package `dnsmasq` | `apt-get install` | distribution default | Not by repo code (relies on the OS package manager; not examined) | [`10-dnsmasq.sh:47-48`](../scripts/cluster/10-dnsmasq.sh#L47-L48) |
-| 3 | host-install | k3s installer script, then the k3s binary it downloads | `curl -sfL https://get.k3s.io \| sh -` (server and agent) | release **channel** `v${K8S_VERSION}` (`1.36`), a moving minor line | **No** (allow-listed) | [`02-k8s-init.sh:32`](../scripts/cluster/02-k8s-init.sh#L32), [`:61`](../scripts/cluster/02-k8s-init.sh#L61), [`check-upstream-artifacts.py:29-30`](../scripts/ci/check-upstream-artifacts.py#L29-L30) |
-| 4 | host-install | Helm installer script (`get-helm-3`, Helm `main` branch), only if `helm` is absent | `curl -sfL ... \| bash` | branch `main` (mutable) | **No** (allow-listed) | [`03-cni-metallb.sh:15-17`](../scripts/cluster/03-cni-metallb.sh#L15-L17), [`check-upstream-artifacts.py:31-32`](../scripts/ci/check-upstream-artifacts.py#L31-L32) |
+| 3 | host-install | k3s installer script, then the k3s binary it downloads **Superseded 2026-12-01, see section 0.** | `curl -sfL https://get.k3s.io \| sh -` (server and agent) | release **channel** `v${K8S_VERSION}` (`1.36`), a moving minor line | **No** (allow-listed) | [`02-k8s-init.sh:32`](../scripts/cluster/02-k8s-init.sh#L32), [`:61`](../scripts/cluster/02-k8s-init.sh#L61), [`check-upstream-artifacts.py:29-30`](../scripts/ci/check-upstream-artifacts.py#L29-L30) |
+| 4 | host-install | Helm installer script (`get-helm-3`, Helm `main` branch), only if `helm` is absent **Superseded 2026-12-01, see section 0.** | `curl -sfL ... \| bash` | branch `main` (mutable) | **No** (allow-listed) | [`03-cni-metallb.sh:15-17`](../scripts/cluster/03-cni-metallb.sh#L15-L17), [`check-upstream-artifacts.py:31-32`](../scripts/ci/check-upstream-artifacts.py#L31-L32) |
 | 5 | host-install | Helm chart `cilium/cilium` | `helm repo add` + `helm upgrade --install --version 1.20.0` | exact chart version | **No** (version pin only; no chart digest, no `--verify`) | [`03-cni-metallb.sh:20-28`](../scripts/cluster/03-cni-metallb.sh#L20-L28) |
 | 6 | host-install | Helm chart `metallb/metallb` | same pattern, `--version 0.16.1` | exact chart version | **No** (version pin only) | [`03-cni-metallb.sh:34-39`](../scripts/cluster/03-cni-metallb.sh#L34-L39) |
 | 7-17 | deploy-bootstrap | 11 upstream manifests: Argo CD `install.yaml` v3.5.0, cert-manager v1.21.1, CloudNativePG v1.30.0, Strimzi 1.1.0, 7 APISIX CRDs v1.8.0 | `fetch_verified` (curl, `--proto =https`, SHA-256 against the lock, temp file then `mv`) | exact tag in the URL (branch-like URL segments rejected by the lock loader) | **Yes**, fail-closed | [`configs/upstream-artifacts.sha256:3-13`](../configs/upstream-artifacts.sha256#L3-L13), [`verified-fetch.sh:17-42`](../scripts/common/verified-fetch.sh#L17-L42), [`01-argocd-bootstrap.sh:23`](../scripts/gitops/01-argocd-bootstrap.sh#L23), [`:299`](../scripts/gitops/01-argocd-bootstrap.sh#L299), [`:306`](../scripts/gitops/01-argocd-bootstrap.sh#L306), [`:313`](../scripts/gitops/01-argocd-bootstrap.sh#L313), [`:334`](../scripts/gitops/01-argocd-bootstrap.sh#L334) |
@@ -44,7 +117,7 @@ step on mismatch. It says nothing about whether the recorded hash itself was rev
 | 43 | pod-runtime | PyPI: `authlib` and `apache-airflow-providers-cncf-kubernetes` plus their transitive dependencies (Airflow pod) | `pip install` at container start | **none** (unpinned, no hashes) | **No** | [`07-airflow.yaml:163`](../gitops/charts/beluga-data/templates/07-airflow.yaml#L163) |
 | 44 | pod-runtime | PyPI: `authlib`, `trino[sqlalchemy]` plus transitive dependencies (Superset init container, runs as UID 0) | `uv pip install --target /pylibs` | **none** | **No** | [`08-superset.yaml:113`](../gitops/charts/beluga-data/templates/08-superset.yaml#L113), [`:109`](../gitops/charts/beluga-data/templates/08-superset.yaml#L109) |
 | 45 | pod-runtime | PyPI: `kafka-python-ng` 2.2.2 (clickstream generator) | `pip install --target /pylibs` at container start | exact version, **no hash** | **No** (version pin only) | [`13-clickstream-gen.yaml:48`](../gitops/charts/beluga-data/templates/13-clickstream-gen.yaml#L48) |
-| 46 | demo-build | `python:3.12-slim` base image and `kafka-python-ng==2.2.2` (not deployed by the charts) | `docker build` | tag / exact version, no hash | **No** | [`demo/clickstream-gen/Dockerfile:2,6`](../demo/clickstream-gen/Dockerfile#L2), [`requirements.txt`](../demo/clickstream-gen/requirements.txt) |
+| 46 | demo-build | `python:3.12-slim` base image and `kafka-python-ng==2.2.2` (not deployed by the charts) **Superseded 2026-12-01, see section 0.** | `docker build` | tag / exact version, no hash | **No** | [`demo/clickstream-gen/Dockerfile:2,6`](../demo/clickstream-gen/Dockerfile#L2), [`requirements.txt`](../demo/clickstream-gen/requirements.txt) |
 
 Rows 19 (this repository itself, synced by Argo CD) and 46 (a demo Dockerfile that the charts do not deploy) are listed for completeness and are not counted as fetched or deployed upstream artifacts. Row numbers 20-38 and 39-42 are artifact counts (19 images, 4 jars), not table rows. Totals from this table: **15 distinct
 artifacts verified by repo code** (11 manifests + 4 jars); **not verified by repo code**: 2 install scripts (k3s, Helm) and what

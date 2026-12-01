@@ -10,9 +10,9 @@ endpoints:
 - host: apt-os-mirrors
   phase: host-install
   reason: "(implicit, NOT a hostname: reserved placeholder) apt-get update/install dnsmasq on the host/nodes; mirror hosts come from the OS apt sources, not from this repo"
-- host: get.k3s.io
+- host: get.helm.sh
   phase: host-install
-  reason: "k3s installer script piped to sh (UNVERIFIED_ALLOWLIST in check-upstream-artifacts.py); the script itself downloads further from hosts not derivable here"
+  reason: "Helm v3.16.4 release tarball per node architecture via fetch_verified (SHA-256 pinned in configs/upstream-artifacts.sha256, D-UPS-2)"
 - host: helm.cilium.io
   phase: host-install
   reason: "Helm repo for the Cilium chart (helm repo add, pinned --version)"
@@ -21,7 +21,7 @@ endpoints:
   reason: "Helm repo for the MetalLB chart (helm repo add, pinned --version)"
 - host: raw.githubusercontent.com
   phase: host-install
-  reason: "get-helm-3 installer script from the Helm main branch piped to bash (UNVERIFIED_ALLOWLIST in check-upstream-artifacts.py)"
+  reason: "k3s installer script at the v1.36.6+k3s1 tag via fetch_verified (SHA-256 pinned, D-UPS-3); the installer then downloads the channel-resolved k3s binary from hosts not derivable here (documented exception in check-upstream-artifacts.py)"
 - host: downloads.apache.org
   phase: deploy-bootstrap
   reason: "Helm repo for the Flink Kubernetes Operator chart (helm repo add, pinned --version)"

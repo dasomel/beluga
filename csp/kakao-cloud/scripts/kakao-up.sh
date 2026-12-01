@@ -52,7 +52,8 @@ for node in "${NODES[@]}"; do
 done
 
 log_info "   Checking the egress path (bastion squid) from master-1..."
-if ! ssh_host master-1 curl -fsS -o /dev/null --max-time 20 --proxy "${PROXY_URL}" https://get.k3s.io; then
+# Probe the host the bootstrap fetches first (the pinned k3s installer, D-UPS-3); body discarded.
+if ! ssh_host master-1 curl -fsS -o /dev/null --max-time 20 --proxy "${PROXY_URL}" https://raw.githubusercontent.com/k3s-io/k3s/v1.36.6+k3s1/install.sh; then
   log_error "master-1 cannot reach the internet through ${PROXY_URL}. Check: bastion squid ('systemctl status squid' on beluga-bastion) and the bastion SG (3128 from the VPC)."
   exit 1
 fi

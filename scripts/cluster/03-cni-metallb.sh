@@ -13,11 +13,34 @@ source "${SCRIPT_DIR}/../common/env.sh"
 source "${SCRIPT_DIR}/../common/wait.sh"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/../common/limitrange.sh"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../common/verified-fetch.sh"
 
 log_info "Installing Helm if not present..."
 
+# D-UPS-2 (#103): the exact Helm release tarball for this node's architecture, SHA-256 pinned in
+# configs/upstream-artifacts.sha256 — instead of piping get-helm-3 from Helm's main branch to bash.
+# Fail-closed: an unknown architecture, a lock miss or a hash mismatch stops the bootstrap.
+# Cost: a Helm bump means a new lock entry per architecture. Escape hatch: preinstall helm.
+# Literal URLs (not built from variables) so check-upstream-artifacts.py can match them to the lock.
+install_helm() {
+  local arch url tmp
+  case "$(uname -m)" in
+    x86_64 | amd64) arch="amd64"; url="https://get.helm.sh/helm-v3.16.4-linux-amd64.tar.gz" ;;
+    aarch64 | arm64) arch="arm64"; url="https://get.helm.sh/helm-v3.16.4-linux-arm64.tar.gz" ;;
+    *) log_error "Unsupported architecture for the pinned Helm tarball: $(uname -m)"; return 1 ;;
+  esac
+  tmp="$(mktemp -d)"
+  if ! fetch_verified "${url}" "${tmp}/helm.tar.gz" \
+    || ! tar -xzf "${tmp}/helm.tar.gz" -C "${tmp}" "linux-${arch}/helm" \
+    || ! install -m 0755 "${tmp}/linux-${arch}/helm" /usr/local/bin/helm; then
+    rm -rf "${tmp}"; return 1
+  fi
+  rm -rf "${tmp}"
+}
+
 if ! command -v helm &>/dev/null; then
-  curl -sfL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+  install_helm || { log_error "Helm install failed (verified download)."; exit 1; }
 fi
 
 log_info "Deploying Cilium CNI (${CILIUM_VERSION:-1.20.0})..."
