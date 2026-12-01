@@ -46,10 +46,11 @@ def self_test() -> None:
     assert "openmetadata-db-init" not in content_en + content_ko
     assert {"KafkaUser/streaming/beluga-admin", "KafkaUser/streaming/beluga-analyst",
             "KafkaUser/streaming/beluga-engineer"} <= {item["id"] for item in inventory["customResources"]}
+    # D-KTLS-1 (#6): the SCRAM-over-TLS listener "tls" is present in every profile, including OAuth.
     for profile, listener_names, authorization in (
-        ("oauth", {"oauth"}, "simple"),
-        ("acl", {"plain"}, "simple"),
-        ("external", {"plain", "external"}, None),
+        ("oauth", {"oauth", "tls"}, "simple"),
+        ("acl", {"plain", "tls"}, "simple"),
+        ("external", {"plain", "tls", "external"}, None),
     ):
         rendered = gen.render_chart("beluga-data", gen.PROFILES[profile])
         kafka = next(doc for doc in rendered if doc["kind"] == "Kafka")

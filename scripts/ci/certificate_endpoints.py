@@ -52,7 +52,19 @@ BOOTSTRAP_KEYS = {
 # 면제는 정확한 (네임스페이스, 이름)이면서 items로 ca.crt만 투영한(whole_secret=False) 참조에만 적용된다.
 # Secret 전체 마운트(ca.key 노출)나 다른 키 투영은 면제되지 않아 미분류 Secret으로 실패한다.
 # 새 항목은 이 목록을 고쳐야 한다. manager-db-writer(비밀번호 Secret)는 여기가 아니라 BOOTSTRAP_KEYS로 처리한다.
-OPERATOR_MANAGED_CA_SECRETS = {("platform-system", "manager-db-ca")}
+OPERATOR_MANAGED_CA_SECRETS = {
+    ("platform-system", "manager-db-ca"),
+    # D-KTLS-2 (#6): Strimzi가 만든 Kafka cluster CA 공개 인증서(ca.crt; 같은 Secret의 ca.p12·ca.password는
+    # 투영하지 않는다). 수명은 Strimzi가 관리한다. SCRAM-over-TLS 클라이언트가 브로커를 검증하는 신뢰 앵커다.
+    ("streaming", "beluga-kafka-cluster-ca-cert"),
+}
+
+# D-KTLS-2 (#6): 오퍼레이터가 만든 비밀번호 Secret. TLS 인증서가 아니며 부트스트랩이 만들지도 않는다.
+# Strimzi User Operator가 KafkaUser마다 같은 이름의 Secret(password = SCRAM-SHA-512 비밀번호)을 만든다.
+# 형식은 BOOTSTRAP_KEYS와 같다: 이름 -> (허용 네임스페이스, 허용 키).
+OPERATOR_CREDENTIAL_KEYS = {
+    "clickstream-gen": ("streaming", "password"),
+}
 
 # D-MSSO-15: GitHub App 개인 키는 TLS 인증서가 아니다(GitHub가 발급, 소유자가 Secret으로 주입, JWT 서명 전용).
 # 이름 힌트(private-key.pem)로 오탐되므로 정확한 (네임스페이스, 이름)이면서 items로 private-key.pem만 투영한
@@ -138,7 +150,7 @@ def references(resource, certificates, secrets):
         if key in OWNER_PROVIDED_APP_KEY and not whole_secret and item_keys == ["private-key.pem"]:
             return None
         secret = secrets.get(key)
-        namespaces, keys = BOOTSTRAP_KEYS.get(name, ("", ""))
+        namespaces, keys = BOOTSTRAP_KEYS.get(name) or OPERATOR_CREDENTIAL_KEYS.get(name, ("", ""))
         key_list = item_keys or [ref.get("key")]
         credential = (not whole_secret and namespace in namespaces.split()
                       and all(k in keys.split() for k in key_list))
