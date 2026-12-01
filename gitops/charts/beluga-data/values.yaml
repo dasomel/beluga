@@ -29,6 +29,17 @@ seaweedfs:
   volumeMax: 48            # Proposed: 48 x 1024MB = 48GiB nominal (모델: 01-seaweedfs.yaml 주석)
   volumeSizeLimitMB: 1024  # Proposed
   volumeGrowthCopy1: 1     # Proposed: 복제 000(단일 노드)에서 새 버킷당 한 번에 만드는 볼륨 수
+  # D-DR-2 (#5 D4): PostgreSQL 백업 버킷을 다른 노드의 두 번째 SeaweedFS로 계속 복사한다
+  # (01b-seaweedfs-backup-copy.yaml). 백업과 postgres-main이 같은 노드(worker-2)에 있어 노드나
+  # 디스크를 잃으면 둘 다 잃기 때문이다. 복사본은 primary SeaweedFS·postgres-main과 다른 노드,
+  # 컨트롤 플레인이 아닌 노드에만 뜬다. 비용: 작은 weed 서버와 follower 하나, 단일 노드
+  # 클러스터에서는 복사본이 Pending. 탈출구: enabled: false (단일 노드 실습은 반드시 false).
+  backupCopy:
+    enabled: true
+    # filer.sync가 따라가는 경로 하나(이 아래만 복사). primary의 백업 버킷과 같아야 한다.
+    path: /buckets/beluga-postgres-backups
+    # 복사본 weed 서버의 볼륨 슬롯(백업 컬렉션 하나 + 필러 기본 컬렉션; 1024MB 볼륨).
+    volumeMax: 16
 
 cnpg:
   image: "ghcr.io/cloudnative-pg/cloudnative-pg:1.30.0"

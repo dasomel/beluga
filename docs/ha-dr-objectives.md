@@ -9,6 +9,9 @@ Refs [Issue #5](https://github.com/dasomel/beluga/issues/5) ("Establish HA and d
 > this document is the 2026-10-07 proposal and is unchanged. That update adds a test, a chart NetworkPolicy and
 > chart values (`cnpg.restoreDrill`); the backup schedule is unchanged.
 >
+> **Update 2026-12-01 (D-DR-2):** section 2.5 records owner decision D4 and the off-node copy of the PostgreSQL
+> backups it adds (`seaweedfs.backupCopy`, `tests/35-postgres-backup-copy-verify.sh`).
+>
 > **Status (2026-10-07 text): PROPOSAL. Documentation only.** No manifest, values file, script or backup schedule is changed. Repository
 > statements carry a `file:line` read at the commit this document was written against. Live statements come from read-only
 > `kubectl` commands run on 2026-10-07 (~14:07 UTC) and are labelled **L#**; unmeasured items are **not verified live**. External
@@ -96,13 +99,85 @@ PostgreSQL backup path now works. Live, read-only unless stated:
 | U3 | **Restore drill passed 4 of 4 runs** (`tests/34-postgres-restore-verify.sh`, 2026-12-01 05:16–05:34 UTC): a throwaway Cluster in namespace `beluga-restore-drill` recovered from the object store (base backup + archived WAL) on `worker-3`; every table of all 7 databases present (beluga_meta 71, keycloak 100, lakekeeper 47, openfga 6, openmetadata 176, shop 3, superset 53); then deleted with its volume. Restore time 51 / 51 / 41 / 51 s | `scratchpad/restore-drill/run-1.log` to `run-4.log` (session scratchpad, not in the repository) |
 | U3a | What is compared: table presence per database (not row counts, which move on the live primary); `shop.orders` non-empty and reaching the source's newest write already covered by archived WAL (60 s tolerance, since `updated_at` is the transaction start); and an exact count of `shop.customers` created before the recovered point (insert-only table; 100 on both sides in run 4). Runs 1–3 used the first version of the test (presence, shop non-empty, lag against the newest row) | `run-4.log` |
 | U4 | Recovery-point evidence (run 4): last archived WAL 144 s old at the start, 1 segment behind the current one, newest restored write 147 s before the start. Runs 1–3 reported 55 / 126 / 190 s against the newest row; the growth between runs a minute apart matches WAL being archived at most every `archive_timeout` (5 min) | `run-1.log` to `run-4.log` |
-| U5 | **Not covered:** the backups and the primary still share one SeaweedFS instance on one node (`worker-2` holds both the PostgreSQL PV and SeaweedFS), so a node or disk loss takes both; the restore ran in the same cluster, not a clean one; a point-in-time target was not exercised | `kubectl get pv`, pod placement |
+| U5 | **Not covered:** the backups and the primary still share one SeaweedFS instance on one node (`worker-2` holds both the PostgreSQL PV and SeaweedFS), so a node or disk loss takes both (**node/disk part addressed by D-DR-2, 2.5**); the restore ran in the same cluster, not a clean one; a point-in-time target was not exercised | `kubectl get pv`, pod placement |
 | U6 | `platform-system/manager-db` (CNPG, Manager database) has **no backup section and no ScheduledBackup**, so it has no recovery point | `kubectl -n platform-system get cluster manager-db -o json`, `get scheduledbackup -A` |
 | U7 | CNPG 1.30 warns on apply: "Native support for Barman Cloud backups and recovery is deprecated and will be completely removed in CloudNativePG 1.31.0. Found usage in: spec.externalClusters.0.barmanObjectStore". The drill and `postgres-main` both use it (T3 becomes a blocker for the next CNPG upgrade) | admission warning, saved in `run-1.log` and `run-4.log` |
 | U8 | The drill copies the read/write backup credential (`postgres-backup-service`): the repository has no read-only S3 identity for `beluga-postgres-backups`. The restore target has no `backup` section, so it does not write; a read-only identity is follow-up T9 | `01-seaweedfs.yaml` identities |
 
 The drill needs its recovery pods to read the backup bucket, so the chart adds one ingress allowance to SeaweedFS for the
 drill namespace and cluster label only (`seaweedfs-restore-drill-ingress`, S3 port; toggle `cnpg.restoreDrill.enabled`).
+
+### 2.5 Update 2026-12-01: off-node copy of the backups (D-DR-2, decides D4)
+
+**Decision D4 (owner, 2026-12-01, the recommended option):** keep a continuously followed copy of the PostgreSQL backup
+bucket on a second node inside the cluster. It closes the node/disk part of U5; it is not an off-cluster backup.
+
+Options compared:
+
+| Option | What | Cost | Risk and limits |
+|---|---|---|---|
+| (a) Copy job | a CronJob mirroring the bucket to storage on another node (`rclone`/`mc mirror` between two S3 endpoints) | a new image (new component: digest, VERSIONS, license, NOTICE) **and** a second S3 endpoint anyway; a full listing every run | RPO is the schedule interval (minutes to hours); needs S3 read on the primary, which today means the read/write backup identity (no read-only one, T9), plus write on the target |
+| **(b) SeaweedFS follower (chosen)** | a second small SeaweedFS (master + volume + filer, no S3 gateway) on another node, and one `weed filer.sync -isActivePassive` follower for the backup bucket path only | no new component (same pinned SeaweedFS image); 256Mi + 32Mi memory requests; disk about the bucket size (~0.7 GB on 2026-12-01) | continuous (seconds behind); talks filer to filer, so **no S3 credential at all**; deletes propagate (retention, but also mistakes); still inside the cluster; the copy has no S3 endpoint, so a restore needs a copy-back step |
+| (c) External store or host path | an S3 bucket outside the cluster, or a `hostPath` on another node | needs an owner-provided endpoint, credential and egress rule (external change); `hostPath` needs a privileged mount and still binds to one node | the strongest separation (survives a cluster loss) but it is an external/credential change, so not done without a separate approval |
+
+Why (b): one template file and one values block; rollback is `seaweedfs.backupCopy.enabled: false`; nothing new to
+license or pin; least privilege holds because the follower uses no S3 identity.
+
+What runs (`templates/01b-seaweedfs-backup-copy.yaml`, values `seaweedfs.backupCopy`):
+
+- StatefulSet `storage/seaweedfs-backup-copy`: `weed server -filer`, 5Gi `local-path` volume, the same D-FSYNC-4 init
+  containers as the primary (shared template `_seaweedfs-sync.tpl`). **Required** anti-affinity against the primary
+  SeaweedFS pod and every `postgres-main` pod, and off the control-plane node (D-GOV-NODE-1 pattern). `local-path` binds the
+  volume on first scheduling, so the copy then stays on that node.
+- Deployment `storage/seaweedfs-backup-sync`: one follower (never two: `maxSurge: 0`) running
+  `weed filer.sync -isActivePassive -a.path=/buckets/beluga-postgres-backups -b.path=<same>` through both filers. It keeps
+  its checkpoint in the copy's filer, so a restart resumes; a fresh follower replays the primary filer's metadata log, which
+  goes back to the bucket's creation (2026-11-27), so existing backups are copied too.
+- NetworkPolicies: the follower may reach only the two filers' HTTP and gRPC ports (8888/18888); the copy admits only the
+  follower; the primary admits the follower on those two ports in addition to its existing rules.
+- Monitoring: both pods are in the `ContainerRestartingFrequently` allowlist (a crash-looping follower means the copy
+  falls behind); `tests/35` is the freshness check.
+
+Mechanism proof (scratch, 2026-12-01, two throwaway SeaweedFS 4.41 servers): objects written before the follower started
+were replayed, later writes followed, another bucket was not copied, a delete propagated, and a restarted follower resumed
+from its checkpoint with equal MD5s.
+
+Recovery objectives with the copy (learning profile; adds to 4.2a):
+
+| Loss | RPO | RTO |
+|---|---|---|
+| `postgres-main` alone (backups intact) | unchanged: <= 15 min, about 5 min (4.2a) | unchanged: <= 20 min, measured under 1 min |
+| The node holding `postgres-main` **and** the primary SeaweedFS (`worker-2` today) | WAL archive delay (<= `archive_timeout`, 5 min) plus follower lag (seconds; `tests/35` tolerates 300 s): **<= 15 min** stays the baseline | rebuild the primary SeaweedFS, copy the bucket back, then the 4.2a restore. **Not measured**; at today's size (~0.7 GB) expected to be minutes, inside the 20 min baseline but unproven |
+| The node holding the copy | no loss (the primary is intact); the copy rebuilds from the metadata log on a new node | — |
+| The whole cluster, or a deliberate delete of backups | **not covered** (deletes propagate; option (c) or object versioning would be needed) | — |
+
+Verification:
+
+- `tests/test_seaweedfs_backup_copy.py` (in `make validate`, render only): placement terms, the exact follower command,
+  shared init containers, NetworkPolicy ports, hardening, `enabled: false` renders nothing, a bad path fails the render.
+- `tests/35-postgres-backup-copy-verify.sh` (live, read-only, in `tests/run-all.sh`; skips when disabled): both workloads
+  ready; the copy is on a different node than the primary SeaweedFS and `postgres-main` and not on the control plane;
+  every object older than `COPY_LAG_MAX_SECONDS` (300) on the primary exists on the copy with the same size and MD5
+  (freshness); the largest file of the oldest base backup streams with an identical MD5 from both (restorability of the
+  bytes). The walker and the MD5 step were rehearsed read-only against the live primary on 2026-12-01; the copy itself is
+  not live until this change is synced.
+
+Restore from the copy (procedure, **not exercised**, follow-up T10):
+
+1. Keep `seaweedfs.backupCopy.enabled: true` (disabling it removes the follower, the only pod the copy admits).
+2. Let ArgoCD recreate the primary SeaweedFS on a surviving node; the `postgres-backup-bucket` hook (02a) recreates the
+   empty bucket.
+3. Copy back from the follower pod with the roles reversed, until the `tests/35` comparison passes, then stop it:
+   `kubectl -n storage exec deploy/seaweedfs-backup-sync -c filer-sync -- weed filer.sync -isActivePassive
+   -a=seaweedfs-backup-copy:8888 -b=seaweedfs-admin:8888 -a.path=/buckets/beluga-postgres-backups
+   -b.path=/buckets/beluga-postgres-backups -a.filerProxy -b.filerProxy`. Whether the running forward follower then
+   re-sends these objects to the copy (harmless, same content) is not verified.
+4. Recover `postgres-main` from the primary object store as in `tests/34` (`bootstrap.recovery`).
+
+Not covered here: off-cluster copies and deletion protection (above); a read-only S3 identity (T9, unchanged: the follower
+needs none); `manager-db` backups (T8): when they exist, or when the Barman Cloud Plugin migration (T3) changes the bucket
+or path, `seaweedfs.backupCopy.path` must follow. A single-node cluster (Colima) cannot place the copy and must set
+`seaweedfs.backupCopy.enabled: false`.
 
 ---
 
@@ -114,7 +189,7 @@ drill namespace and cluster label only (`seaweedfs-restore-drill-ingress`, S3 po
 | No unintended single-instance critical datastore in a production profile | **Open** | no production-style HA values exist; every datastore is one instance (2.1) |
 | PostgreSQL failover demonstrated | **Open** | `instances: 1`; no failover possible |
 | Kafka survives loss of an eligible broker | **Open** | 3 brokers but RF 1: any broker loss makes its partitions unavailable; brokers 0 and 2 share a node (L3), so one node loss removes two of three controllers/brokers |
-| Backup/restore from a clean cluster | **Partly done (2026-12-01)** | PostgreSQL restore from the object store demonstrated in the same cluster (U3); a clean-cluster rebuild, an off-node backup target (U5) and `manager-db` backups (U6) remain |
+| Backup/restore from a clean cluster | **Partly done (2026-12-01)** | PostgreSQL restore from the object store demonstrated in the same cluster (U3); an off-node copy of the backups is in place (D-DR-2, 2.5; restore from it not exercised); a clean-cluster rebuild, an off-cluster target and `manager-db` backups (U6) remain |
 | Repeatable recovery verification | **Done for PostgreSQL (2026-12-01)** | `tests/34-postgres-restore-verify.sh` (U3); other datastores open |
 
 ---
@@ -197,7 +272,7 @@ Drills run on a rehearsal cluster only; none was run here.
 | D1 | RPO/RTO per tier | Start with Option A for the learning profile and write Option B as the production target once D2 is set |
 | D2 | Required availability (planned hours, single-site vs multi-site) | Single site first; no official numeric recommendation |
 | D3 | PostgreSQL instance count (2 vs 3) | 3 gives a replica while one is rebuilt; confirm against capacity |
-| D4 | Backup target location | Off the primary failure domain (2.2) |
+| D4 | Backup target location | **Decided 2026-12-01 (D-DR-2, 2.5):** a continuously followed copy on another node inside the cluster; an off-cluster target stays open |
 | D5 | Credential escrow vs regeneration | Escrow the root credentials secret; regeneration breaks restored DB roles (inference, test in the drill) |
 | D6 | Kafka as replayable source vs backed-up store | Replayable for CDC, back up only non-replayable topics |
 | D7 | HA control plane | Defer; document as accepted risk |
@@ -214,6 +289,7 @@ Drills run on a rehearsal cluster only; none was run here.
 | T4 | Restore drill script (scratch namespace) — **done 2026-12-01** (`tests/34`, D-DR-1) | 4 of 4 live runs passed (U3) |
 | T8 | Backups for `platform-system/manager-db` (U6) | a completed Backup and the drill pointed at it |
 | T9 | Read-only S3 identity for the restore drill (U8) | the drill restores with it; a write attempt is denied |
+| T10 | Restore drill from the off-node copy (2.5): copy back into a rebuilt primary SeaweedFS, then recover | `tests/35` passes reversed and `tests/34` restores; the time is recorded as the node-loss RTO |
 | T5 | HA values layer for CNPG and Kafka (RF 3, min ISR 2, anti-affinity) | `helm template` renders; failover/broker-loss drills pass |
 | T6 | Flink HA and checkpoint directory | JobManager deletion keeps the jobs |
 | T7 | DR runbook and secrets decision (D5) | clean-cluster rebuild evidence |

@@ -8,6 +8,9 @@
 > 4.2a절에 측정한 학습 프로필 PostgreSQL 기준선을 기록했다. 나머지는 2026-10-07의 제안이며 바꾸지 않았다. 이 갱신은
 > 테스트, 차트 NetworkPolicy, 차트 값(`cnpg.restoreDrill`)을 추가한다. 백업 스케줄은 바꾸지 않았다.
 >
+> **2026-12-01 갱신(D-DR-2):** 2.5절에 소유자 결정 D4와 그에 따른 PostgreSQL 백업의 노드 밖 사본
+> (`seaweedfs.backupCopy`, `tests/35-postgres-backup-copy-verify.sh`)을 기록했다.
+>
 > **상태(2026-10-07 본문): 제안(PROPOSAL). 문서 전용.** 매니페스트, values 파일, 스크립트, 백업 스케줄을 변경하지 않는다. 저장소
 > 관련 서술에는 이 문서를 작성한 커밋에서 읽은 `file:line`을 붙였다. 라이브 관련 서술은 2026-10-07(약 14:07 UTC)에 실행한 읽기 전용
 > `kubectl` 명령에서 나왔으며 **L#** 로 표시한다. 측정하지 않은 항목은 **not verified live** 이다. 외부
@@ -97,13 +100,81 @@ README는 이 프로젝트가 개인/학습 규모이며 프로덕션 준비를 
 | U3 | **복원 훈련 4회 중 4회 통과**(`tests/34-postgres-restore-verify.sh`, 2026-12-01 05:16–05:34 UTC): 네임스페이스 `beluga-restore-drill`의 일회용 Cluster를 `worker-3`에서 오브젝트 스토어(베이스 백업 + 아카이브 WAL)로부터 복구했고, DB 7개의 모든 테이블이 있었다(beluga_meta 71, keycloak 100, lakekeeper 47, openfga 6, openmetadata 176, shop 3, superset 53). 이후 볼륨과 함께 삭제했다. 복원 시간 51 / 51 / 41 / 51초 | `scratchpad/restore-drill/run-1.log`~`run-4.log`(세션 스크래치패드, 저장소 밖) |
 | U3a | 비교하는 것: DB별 테이블 존재(행 수는 라이브 원본에서 계속 바뀌므로 비교하지 않음), `shop.orders`가 비어 있지 않고 원본에서 이미 아카이브된 최신 쓰기까지 도달함(`updated_at`은 트랜잭션 시작 시각이라 60초 허용), 복구 지점 이전에 만들어진 `shop.customers`의 정확한 행 수(삽입 전용 테이블, 4번째 실행에서 양쪽 100). 1–3번째 실행은 첫 버전 테스트(존재, shop 비어 있지 않음, 최신 행 기준 지연)를 썼다 | `run-4.log` |
 | U4 | 복구 지점 근거(4번째 실행): 시작 시 마지막 아카이브 WAL이 144초 전, 현재 세그먼트보다 1개 뒤, 복원된 최신 쓰기는 시작 147초 전. 1–3번째 실행은 최신 행 기준 55 / 126 / 190초를 보고했다. 1분 간격 실행에서 늘어나는 것은 WAL이 최대 `archive_timeout`(5분)마다 아카이브되는 것과 맞다 | `run-1.log`~`run-4.log` |
-| U5 | **다루지 않은 것:** 백업과 원본이 여전히 한 노드의 SeaweedFS 인스턴스 하나를 공유한다(`worker-2`에 PostgreSQL PV와 SeaweedFS가 함께 있다). 노드나 디스크를 잃으면 둘 다 잃는다. 복원은 같은 클러스터에서 했고 클린 클러스터가 아니다. 특정 시점 복구 목표는 시험하지 않았다 | `kubectl get pv`, 파드 배치 |
+| U5 | **다루지 않은 것:** 백업과 원본이 여전히 한 노드의 SeaweedFS 인스턴스 하나를 공유한다(`worker-2`에 PostgreSQL PV와 SeaweedFS가 함께 있다). 노드나 디스크를 잃으면 둘 다 잃는다(**노드/디스크 부분은 D-DR-2, 2.5에서 다룸**). 복원은 같은 클러스터에서 했고 클린 클러스터가 아니다. 특정 시점 복구 목표는 시험하지 않았다 | `kubectl get pv`, 파드 배치 |
 | U6 | `platform-system/manager-db`(CNPG, Manager DB)에는 **backup 섹션도 ScheduledBackup도 없어** 복구 지점이 없다 | `kubectl -n platform-system get cluster manager-db -o json`, `get scheduledbackup -A` |
 | U7 | CNPG 1.30은 적용 시 경고한다: "Native support for Barman Cloud backups and recovery is deprecated and will be completely removed in CloudNativePG 1.31.0. Found usage in: spec.externalClusters.0.barmanObjectStore". 훈련과 `postgres-main` 둘 다 이를 쓴다(T3가 다음 CNPG 업그레이드의 선행 조건이 된다) | admission 경고, `run-1.log`와 `run-4.log`에 저장 |
 | U8 | 훈련은 읽기·쓰기 백업 자격 증명(`postgres-backup-service`)을 복사한다. 저장소에 `beluga-postgres-backups`용 읽기 전용 S3 식별자가 없기 때문이다. 복원 대상에는 `backup` 섹션이 없어 쓰지 않는다. 읽기 전용 식별자는 후속 작업 T9 | `01-seaweedfs.yaml` 식별자 |
 
 복구 파드가 백업 버킷을 읽어야 하므로, 차트는 훈련 네임스페이스와 클러스터 라벨에만 SeaweedFS ingress를 하나
 허용한다(`seaweedfs-restore-drill-ingress`, S3 포트, 토글 `cnpg.restoreDrill.enabled`).
+
+### 2.5 2026-12-01 갱신: 백업의 노드 밖 사본 (D-DR-2, D4 결정)
+
+**결정 D4(소유자, 2026-12-01, 권장안):** PostgreSQL 백업 버킷을 클러스터 안의 다른 노드에 계속 따라가는 사본으로
+둔다. U5의 노드/디스크 부분을 닫는다. 클러스터 밖 백업은 아니다.
+
+비교한 선택지:
+
+| 선택지 | 내용 | 비용 | 위험과 한계 |
+|---|---|---|---|
+| (a) 복사 작업 | 버킷을 다른 노드의 저장소로 미러링하는 CronJob(두 S3 엔드포인트 사이 `rclone`/`mc mirror`) | 새 이미지(새 컴포넌트: digest, VERSIONS, 라이선스, NOTICE) **와** 어차피 두 번째 S3 엔드포인트가 필요하다. 매 실행마다 전체 목록 조회 | RPO가 스케줄 간격(분~시간)이다. 주 S3 읽기 권한이 필요한데 지금은 읽기/쓰기 백업 식별자뿐이다(읽기 전용 없음, T9). 대상 쓰기 권한도 필요하다 |
+| **(b) SeaweedFS 팔로워(선택)** | 다른 노드에 작은 두 번째 SeaweedFS(master + volume + filer, S3 게이트웨이 없음)와 백업 버킷 경로만 따르는 `weed filer.sync -isActivePassive` 팔로워 하나 | 새 컴포넌트 없음(이미 고정된 SeaweedFS 이미지). 메모리 요청 256Mi + 32Mi. 디스크는 버킷 크기 정도(2026-12-01 약 0.7 GB) | 연속(수 초 지연). filer끼리 통신하므로 **S3 자격증명이 전혀 없다**. 삭제가 전파된다(보존 정책뿐 아니라 실수도). 여전히 클러스터 안이다. 사본에는 S3 엔드포인트가 없어 복원에 되돌려 복사하는 단계가 필요하다 |
+| (c) 외부 저장소 또는 호스트 경로 | 클러스터 밖 S3 버킷, 또는 다른 노드의 `hostPath` | 소유자가 제공할 엔드포인트, 자격증명, egress 규칙이 필요하다(외부 변경). `hostPath`는 특권 마운트가 필요하고 여전히 한 노드에 묶인다 | 분리가 가장 강하다(클러스터 손실에도 남는다). 다만 외부/자격증명 변경이라 별도 승인 없이 하지 않는다 |
+
+(b)를 고른 이유: 템플릿 파일 하나와 values 블록 하나다. 롤백은 `seaweedfs.backupCopy.enabled: false`다. 새로
+라이선스를 검토하거나 고정할 것이 없다. 팔로워가 S3 식별자를 쓰지 않으므로 최소 권한이 지켜진다.
+
+실행되는 것(`templates/01b-seaweedfs-backup-copy.yaml`, 값 `seaweedfs.backupCopy`):
+
+- StatefulSet `storage/seaweedfs-backup-copy`: `weed server -filer`, 5Gi `local-path` 볼륨, 주 SeaweedFS와 같은
+  D-FSYNC-4 init 컨테이너(공유 템플릿 `_seaweedfs-sync.tpl`). 주 SeaweedFS 파드와 모든 `postgres-main` 파드에 대한
+  **required** anti-affinity, 그리고 컨트롤 플레인 노드 회피(D-GOV-NODE-1 패턴). `local-path`는 첫 스케줄링 때 볼륨을
+  묶으므로 그 뒤 사본은 그 노드에 머문다.
+- Deployment `storage/seaweedfs-backup-sync`: 팔로워 하나(동시에 둘은 없다: `maxSurge: 0`)가 두 filer를 거쳐
+  `weed filer.sync -isActivePassive -a.path=/buckets/beluga-postgres-backups -b.path=<같음>`을 실행한다. 체크포인트를
+  사본 filer에 두므로 재시작하면 이어서 한다. 새 팔로워는 주 filer의 메타데이터 로그를 재생하며, 이 로그는 버킷 생성일
+  (2026-11-27)까지 거슬러 올라가므로 기존 백업도 복사된다.
+- NetworkPolicy: 팔로워는 두 filer의 HTTP와 gRPC 포트(8888/18888)에만 나갈 수 있다. 사본은 팔로워만 받는다. 주
+  SeaweedFS는 기존 규칙에 더해 그 두 포트로 팔로워를 받는다.
+- 모니터링: 두 파드 모두 `ContainerRestartingFrequently` 허용 목록에 있다(팔로워가 반복 재시작하면 사본이 뒤처진다).
+  신선도 확인은 `tests/35`다.
+
+메커니즘 증명(스크래치, 2026-12-01, 일회용 SeaweedFS 4.41 서버 둘): 팔로워 시작 전에 쓴 오브젝트가 재생되었고, 이후
+쓰기를 따라갔고, 다른 버킷은 복사되지 않았고, 삭제가 전파되었고, 재시작한 팔로워가 체크포인트에서 이어서 MD5가 같았다.
+
+사본이 있을 때의 복구 목표(학습 프로필, 4.2a에 추가):
+
+| 손실 | RPO | RTO |
+|---|---|---|
+| `postgres-main`만(백업 온전) | 변화 없음: <= 15분, 약 5분(4.2a) | 변화 없음: <= 20분, 실측 1분 미만 |
+| `postgres-main`**과** 주 SeaweedFS를 함께 가진 노드(현재 `worker-2`) | WAL 아카이브 지연(<= `archive_timeout` 5분) + 팔로워 지연(수 초, `tests/35`는 300초 허용): 기준선 **<= 15분** 유지 | 주 SeaweedFS 재구축, 버킷 되돌려 복사, 그다음 4.2a 복원. **측정하지 않았다.** 현재 크기(약 0.7 GB)로는 수 분으로 예상하며 20분 기준선 안이지만 증명되지 않았다 |
+| 사본을 가진 노드 | 손실 없음(주는 온전). 사본은 새 노드에서 메타데이터 로그로 다시 만들어진다 | — |
+| 클러스터 전체, 또는 백업의 의도적 삭제 | **다루지 않는다**(삭제가 전파된다. 선택지 (c)나 오브젝트 버전 관리가 필요하다) | — |
+
+검증:
+
+- `tests/test_seaweedfs_backup_copy.py`(`make validate` 포함, 렌더 전용): 배치 조건, 팔로워 명령 전체, 공유 init
+  컨테이너, NetworkPolicy 포트, 하드닝, `enabled: false`이면 아무것도 렌더하지 않음, 잘못된 경로는 렌더 실패.
+- `tests/35-postgres-backup-copy-verify.sh`(라이브, 읽기 전용, `tests/run-all.sh` 포함, 비활성화 시 건너뜀): 두
+  워크로드 준비 완료. 사본이 주 SeaweedFS·`postgres-main`과 다른 노드이고 컨트롤 플레인이 아님. 주에서
+  `COPY_LAG_MAX_SECONDS`(300)보다 오래된 모든 오브젝트가 사본에 같은 크기·MD5로 있음(신선도). 가장 오래된 베이스
+  백업의 가장 큰 파일을 양쪽에서 스트리밍한 MD5가 같음(바이트 복원 가능성). 목록 순회와 MD5 단계는 2026-12-01 라이브
+  주 SeaweedFS에 읽기 전용으로 예행했다. 사본 자체는 이 변경이 동기화되기 전까지 라이브에 없다.
+
+사본에서 복원(절차, **실행하지 않음**, 후속 T10):
+
+1. `seaweedfs.backupCopy.enabled: true`를 유지한다(끄면 사본이 받는 유일한 파드인 팔로워가 사라진다).
+2. ArgoCD가 살아 있는 노드에 주 SeaweedFS를 다시 만들게 한다. `postgres-backup-bucket` 훅(02a)이 빈 버킷을 다시 만든다.
+3. 팔로워 파드에서 역할을 뒤집어 되돌려 복사하고, `tests/35` 비교가 통과하면 멈춘다:
+   `kubectl -n storage exec deploy/seaweedfs-backup-sync -c filer-sync -- weed filer.sync -isActivePassive
+   -a=seaweedfs-backup-copy:8888 -b=seaweedfs-admin:8888 -a.path=/buckets/beluga-postgres-backups
+   -b.path=/buckets/beluga-postgres-backups -a.filerProxy -b.filerProxy`. 실행 중인 정방향 팔로워가 이 오브젝트를
+   사본에 다시 보내는지(같은 내용이라 무해)는 확인하지 않았다.
+4. `tests/34`처럼 주 오브젝트 스토어에서 `postgres-main`을 복구한다(`bootstrap.recovery`).
+
+여기서 다루지 않는 것: 클러스터 밖 사본과 삭제 보호(위). 읽기 전용 S3 식별자(T9, 그대로: 팔로워는 필요 없다).
+`manager-db` 백업(T8): 생기거나 Barman Cloud Plugin 전환(T3)이 버킷이나 경로를 바꾸면 `seaweedfs.backupCopy.path`도
+따라가야 한다. 단일 노드 클러스터(Colima)는 사본을 배치할 수 없으므로 `seaweedfs.backupCopy.enabled: false`로 둔다.
 
 ---
 
@@ -115,7 +186,7 @@ README는 이 프로젝트가 개인/학습 규모이며 프로덕션 준비를 
 | 프로덕션 프로필에 의도하지 않은 단일 인스턴스 핵심 데이터스토어 없음 | **Open** | 프로덕션 스타일 HA values가 없다. 모든 데이터스토어가 인스턴스 하나다(2.1) |
 | PostgreSQL 페일오버 시연 | **Open** | `instances: 1`이므로 페일오버가 불가능하다 |
 | 대상이 될 수 있는 브로커를 잃어도 Kafka 유지 | **Open** | 브로커는 3개지만 RF가 1이다. 브로커 하나를 잃으면 그 파티션을 쓸 수 없게 되고, 브로커 0과 2가 노드를 공유하므로(L3) 노드 하나를 잃으면 컨트롤러/브로커 3개 중 2개가 사라진다 |
-| 클린 클러스터에서 백업/복원 | **일부 완료(2026-12-01)** | 같은 클러스터에서 오브젝트 스토어로부터 PostgreSQL 복원을 시연했다(U3). 클린 클러스터 재구축, 노드 밖 백업 대상(U5), `manager-db` 백업(U6)은 남아 있다 |
+| 클린 클러스터에서 백업/복원 | **일부 완료(2026-12-01)** | 같은 클러스터에서 오브젝트 스토어로부터 PostgreSQL 복원을 시연했다(U3). 백업의 노드 밖 사본이 있다(D-DR-2, 2.5, 사본에서의 복원은 실행하지 않음). 클린 클러스터 재구축, 클러스터 밖 대상, `manager-db` 백업(U6)은 남아 있다 |
 | 반복 가능한 복구 검증 | **PostgreSQL 완료(2026-12-01)** | `tests/34-postgres-restore-verify.sh`(U3). 다른 데이터 저장소는 남아 있다 |
 
 ---
@@ -196,7 +267,7 @@ D1 권고(학습 프로필은 선택지 A)에 따라, 측정값을 복원 훈련
 | D1 | 계층별 RPO/RTO | 학습 프로필은 선택지 A로 시작하고, D2가 정해지면 선택지 B를 프로덕션 목표로 작성 |
 | D2 | 요구 가용성(계획 시간, 단일 사이트 vs 다중 사이트) | 단일 사이트 먼저. 공식 수치 권고 없음 |
 | D3 | PostgreSQL 인스턴스 수(2 vs 3) | 3이면 하나를 재구축하는 동안에도 레플리카가 있음. 용량과 대조해 확인 |
-| D4 | 백업 대상 위치 | 주 장애 도메인 밖(2.2) |
+| D4 | 백업 대상 위치 | **2026-12-01 결정(D-DR-2, 2.5):** 클러스터 안 다른 노드에 계속 따라가는 사본. 클러스터 밖 대상은 열려 있다 |
 | D5 | 자격 증명 에스크로 vs 재생성 | 루트 자격 증명 시크릿을 에스크로. 재생성하면 복원된 DB 롤이 깨짐(추론, 훈련에서 테스트) |
 | D6 | Kafka를 재생 가능한 소스로 볼지 백업되는 저장소로 볼지 | CDC는 재생 가능으로, 재생 불가능한 토픽만 백업 |
 | D7 | HA 컨트롤 플레인 | 보류. 수용된 위험으로 문서화 |
@@ -213,6 +284,7 @@ D1 권고(학습 프로필은 선택지 A)에 따라, 측정값을 복원 훈련
 | T4 | 복원 훈련 스크립트(스크래치 네임스페이스) — **2026-12-01 완료**(`tests/34`, D-DR-1) | 라이브 4회 중 4회 통과(U3) |
 | T8 | `platform-system/manager-db` 백업(U6) | 완료된 Backup과 그것을 대상으로 한 훈련 |
 | T9 | 복원 훈련용 읽기 전용 S3 식별자(U8) | 그것으로 복원하고 쓰기 시도는 거부됨 |
+| T10 | 노드 밖 사본에서 복원 훈련(2.5): 재구축한 주 SeaweedFS로 되돌려 복사한 뒤 복구 | `tests/35`가 역방향으로 통과하고 `tests/34`가 복원함. 시간을 노드 손실 RTO로 기록 |
 | T5 | CNPG와 Kafka용 HA values 레이어(RF 3, min ISR 2, anti-affinity) | `helm template`이 렌더링됨. 페일오버/브로커 손실 훈련 통과 |
 | T6 | Flink HA와 체크포인트 디렉터리 | JobManager를 삭제해도 잡이 유지됨 |
 | T7 | DR 런북과 시크릿 결정(D5) | 클린 클러스터 재구축 증적 |
