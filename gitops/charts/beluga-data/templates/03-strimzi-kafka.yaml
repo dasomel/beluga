@@ -135,6 +135,18 @@ metadata:
   namespace: streaming
 spec:
   replicas: 1
+  # D-CDC-RECREATE-1 (#525): stop the old worker before starting the new one. With the default
+  # rolling update a second worker joins the group while the old one still runs, both contend for the
+  # PostgreSQL replication slot, and the old one may still advertise a stale REST URL. For one replica
+  # maxSurge 0 / maxUnavailable 1 has the same effect as Recreate. Recreate itself is rejected on the
+  # live object under ArgoCD server-side apply (the defaulted rollingUpdate stays; measured by
+  # dry-run, as for OpenSearch in #511). Cost: CDC is down for the whole start-up of the new pod
+  # instead of overlapping (about a minute; the slot keeps the WAL).
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   selector:
     matchLabels:
       app: debezium-connect
@@ -146,7 +158,20 @@ spec:
         # D-LOG-3: subPath 설정은 자동 갱신되지 않아 내용 변경 시 롤아웃한다.
         # 비용: 단일 worker 재시작. 탈출구: 다중 worker + 순차 롤아웃.
         checksum/logging: {{ .Files.Get "files/connect-log4j.properties" | sha256sum }}
+        checksum/probe: {{ .Files.Get "files/connect-liveness.sh" | sha256sum }}
     spec:
+      {{- if (dig "debezium" "avoidControlPlane" true .Values.AsMap) }}
+      # D-CDC-NODE-1: required, not preferred: master-1 has the lowest memory requests ratio, so the
+      # default scoring favours it although its actual use is the highest. Key existence covers k3s
+      # (=true) and kubeadm (empty value).
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: DoesNotExist
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -164,6 +189,15 @@ spec:
             # 힙 상한 미명시 시 기본 -Xmx2G가 컨테이너 리밋 초과로 OOMKilled (E2E 실측, §9 대응책)
             - name: HEAP_OPTS
               value: "-Xms256M -Xmx1024M"
+            # D-CDC-ADV-1: the image derives its REST host from the second line after the BROADCAST line
+            # in `ip addr`. Under Cilium that line is "altname cilium_cni:eth0", so the worker advertised
+            # http://cilium_cni:eth0:8083/ and its id read "null:-1" (measured 2026-12-01). REST calls
+            # that the herder forwards to the group leader use that URL. Advertise the pod IP instead.
+            # The REST listener itself binds all interfaces (Kafka 4 ignores rest.host.name).
+            - name: ADVERTISED_HOST_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
             - name: BOOTSTRAP_SERVERS
               value: "beluga-kafka-kafka-bootstrap:9092"
             - name: GROUP_ID
@@ -193,6 +227,15 @@ spec:
               port: 8083
             initialDelaySeconds: 20
             periodSeconds: 10
+          # D-CDC-LIVE-1: restart Connect when shop-cdc stays UNASSIGNED/FAILED for about 10 minutes
+          # (3 min start-up grace + 10 x 60 s). A not-yet-registered connector counts as healthy.
+          livenessProbe:
+            exec:
+              command: ["sh", "/probe/connect-liveness.sh", "shop-cdc"]
+            initialDelaySeconds: 180
+            periodSeconds: 60
+            timeoutSeconds: 10
+            failureThreshold: 10
           resources:
             requests:
               memory: "768Mi"
@@ -214,12 +257,18 @@ spec:
               readOnly: true
             - name: kafka-logs
               mountPath: /kafka/logs
+            - name: probe
+              mountPath: /probe
+              readOnly: true
             - name: tmp
               mountPath: /tmp
       volumes:
         - name: logging
           configMap:
             name: debezium-connect-logging
+        - name: probe
+          configMap:
+            name: debezium-connect-probe
         - name: kafka-logs
           # 파일 appender가 되살아나도 19GB nodefs 전체를 쓰지 않게 제한한다.
           emptyDir:

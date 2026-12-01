@@ -31,13 +31,47 @@ else
   exit 1
 fi
 
-log_info "3. Checking shop-cdc connector task state (Connect REST 실조회)..."
-TASK_STATE=$(kubectl -n streaming exec deploy/debezium-connect -- \
-  curl -sf http://localhost:8083/connectors/shop-cdc/status 2>/dev/null \
-  | grep -o '"state":"[A-Z]*"' | sed -n '2p' | cut -d'"' -f4 || true)
-log_info "shop-cdc task0 state: ${TASK_STATE:-UNKNOWN}"
-if [[ "${TASK_STATE:-}" != "RUNNING" ]]; then
-  log_error "shop-cdc connector task is not RUNNING (state: ${TASK_STATE:-UNKNOWN})."
+# 2026-12-01 (#521 broker roll): the connector went UNASSIGNED while its task still reported RUNNING,
+# the replication slot went inactive and the CDC topics stopped growing. The old check looked at the
+# task state only and passed. Steps 3, 5 and 6 each fail on one of those signals.
+log_info "3. Checking shop-cdc connector and task state (Connect REST 실조회)..."
+# A rebalance (for example right after a broker or Connect restart) briefly reports UNASSIGNED;
+# retry for up to CDC_STATUS_WAIT_SECONDS before calling it a stall.
+STATUS_WAIT="${CDC_STATUS_WAIT_SECONDS:-90}"
+STATUS_DEADLINE=$((SECONDS + STATUS_WAIT))
+while :; do
+  STATUS_JSON=$(kubectl -n streaming exec deploy/debezium-connect -- \
+    curl -sf --max-time 10 http://localhost:8083/connectors/shop-cdc/status 2>/dev/null || true)
+  if [[ -z "${STATUS_JSON}" ]]; then
+    STATUS_PROBLEMS="status unavailable from the Connect REST API"
+  else
+    STATUS_PROBLEMS=$(printf '%s' "${STATUS_JSON}" | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+problems = []
+connector = s.get("connector") or {}
+if connector.get("state") != "RUNNING":
+    problems.append("connector state %s" % connector.get("state"))
+tasks = s.get("tasks") or []
+if not tasks:
+    problems.append("no tasks")
+for t in tasks:
+    if t.get("state") != "RUNNING":
+        problems.append("task %s state %s" % (t.get("id"), t.get("state")))
+for w in [connector.get("worker_id")] + [t.get("worker_id") for t in tasks]:
+    if not w or w.startswith("null:"):
+        problems.append("worker id %s (REST advertised host unresolved, D-CDC-ADV-1)" % w)
+        break
+print("; ".join(problems))
+' 2>&1 || echo "status JSON could not be parsed")
+  fi
+  [[ -z "${STATUS_PROBLEMS}" || ${SECONDS} -ge ${STATUS_DEADLINE} ]] && break
+  log_info "shop-cdc not healthy yet (${STATUS_PROBLEMS}); retrying..."
+  sleep 10
+done
+log_info "shop-cdc status: ${STATUS_JSON:-<none>}"
+if [[ -n "${STATUS_PROBLEMS}" ]]; then
+  log_error "shop-cdc is not healthy after ${STATUS_WAIT}s: ${STATUS_PROBLEMS}"
   exit 1
 fi
 
@@ -50,4 +84,42 @@ if [[ ${CDC_TOPICS:-0} -lt 2 ]]; then
   log_error "Expected >=2 cdc.shop.* topics (orders, customers), found ${CDC_TOPICS:-0}."
   exit 1
 fi
-log_success "CDC pipeline verified end-to-end: connector RUNNING, topics present."
+
+log_info "5. Checking the PostgreSQL replication slot is active..."
+PRIMARY=$(kubectl -n database get cluster postgres-main -o jsonpath='{.status.currentPrimary}' 2>/dev/null || true)
+SLOT_ACTIVE=$(kubectl -n database exec "${PRIMARY:-postgres-main-1}" -c postgres -- \
+  psql -X -U postgres -d shop -Atc \
+  "SELECT active FROM pg_replication_slots WHERE slot_name = 'beluga_shop_slot'" 2>/dev/null || true)
+log_info "beluga_shop_slot active: ${SLOT_ACTIVE:-<missing>}"
+if [[ "${SLOT_ACTIVE}" != "t" ]]; then
+  log_error "beluga_shop_slot is not active (Debezium is not reading WAL)."
+  exit 1
+fi
+
+cdc_end_offsets() {
+  local total=0 topic line
+  for topic in cdc.shop.public.orders cdc.shop.public.customers; do
+    while IFS= read -r line; do
+      [[ "${line}" =~ :([0-9]+)$ ]] && total=$((total + BASH_REMATCH[1]))
+    done < <(kubectl -n streaming exec beluga-kafka-mixed-0 -- \
+      /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic "${topic}" 2>/dev/null)
+  done
+  echo "${total}"
+}
+
+WINDOW="${CDC_PROGRESS_WINDOW_SECONDS:-45}"
+log_info "6. Checking CDC end offsets advance over ${WINDOW}s while the shop generator writes..."
+GEN_READY=$(kubectl -n database get deploy shop-gen -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)
+if [[ "${GEN_READY:-0}" -lt 1 ]]; then
+  log_warn "shop generator is not running (shop-gen ready replicas: ${GEN_READY:-0}); CDC progress not checked."
+else
+  BEFORE=$(cdc_end_offsets)
+  sleep "${WINDOW}"
+  AFTER=$(cdc_end_offsets)
+  log_info "cdc.shop.public.{orders,customers} end offsets: ${BEFORE} -> ${AFTER}"
+  if [[ "${AFTER}" -le "${BEFORE}" ]]; then
+    log_error "CDC end offsets did not advance in ${WINDOW}s although the shop generator is writing (CDC stalled)."
+    exit 1
+  fi
+fi
+log_success "CDC pipeline verified end-to-end: connector and task RUNNING, slot active, topics present and advancing."

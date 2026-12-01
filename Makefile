@@ -95,6 +95,7 @@ validate:
 	python3 tests/test_opensearch_pvc.py
 	python3 tests/test_trino_opa_policy.py
 	python3 tests/test_kafka_tls_listener.py
+	python3 tests/test_connect_liveness.py
 	python3 tests/test_governance_node_placement.py
 	python3 tests/test_seaweedfs_sync_writes.py
 	python3 tests/test_postgres_restore_drill.py

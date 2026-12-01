@@ -8,6 +8,10 @@ Offline render checks, no cluster:
 2. `openmetadata.avoidControlPlane: false` (single-node clusters) removes the rule everywhere and
    leaves the rest of those pod specs unchanged;
 3. default profile: OpenMetadata is off, so nothing is rendered and nothing else gains an affinity.
+
+Debezium Connect carries the same rule under its own knob (D-CDC-NODE-1, `debezium.avoidControlPlane`,
+tests/test_connect_liveness.py); it is the only other expected owner, so any further workload that
+gains an affinity still fails here.
 """
 import os
 import subprocess
@@ -21,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CHART = ROOT / "gitops/charts/beluga-data"
 FULL = ROOT / "gitops/values/profile-full.yaml"
 OWNERS = (("Deployment", "openmetadata"), ("Deployment", "opensearch"), ("Job", "openmetadata-migration"))
+OTHER_OWNERS = {("Deployment", "debezium-connect")}  # D-CDC-NODE-1, independent knob
 RULE = {
     "nodeAffinity": {
         "requiredDuringSchedulingIgnoredDuringExecution": {
@@ -78,10 +83,10 @@ class GovernanceNodePlacementTest(unittest.TestCase):
             self.assertNotIn("preferredDuringSchedulingIgnoredDuringExecution", node_affinity)
 
     def test_only_the_three_governance_owners_gain_the_rule(self):
-        self.assertEqual(set(affinities(self.full)), set(OWNERS))
+        self.assertEqual(set(affinities(self.full)), set(OWNERS) | OTHER_OWNERS)
 
     def test_single_node_opt_out_removes_the_rule(self):
-        self.assertEqual(affinities(self.single), {})
+        self.assertEqual(set(affinities(self.single)), OTHER_OWNERS)
         for kind, name in OWNERS:
             with self.subTest(owner=name):
                 expected = dict(pod_spec(self.full, kind, name))
@@ -91,7 +96,7 @@ class GovernanceNodePlacementTest(unittest.TestCase):
     def test_default_profile_renders_no_governance_and_no_affinity(self):
         self.assertEqual([d for d in self.default if d["metadata"].get("namespace") == "governance"
                           and d["kind"] in ("Deployment", "Job")], [])
-        self.assertEqual(affinities(self.default), {})
+        self.assertEqual(set(affinities(self.default)), OTHER_OWNERS)
 
     def test_chart_default_is_on(self):
         values = yaml.safe_load((CHART / "values.yaml").read_text())

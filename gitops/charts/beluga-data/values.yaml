@@ -92,6 +92,13 @@ openmetadata:
   # 워커가 없는 단일 노드 클러스터에서 openmetadata를 켤 때만 false로 둔다.
   avoidControlPlane: true
 
+# D-CDC-NODE-1 (#525): Debezium Connect (JVM, 2Gi limit) never runs on the control-plane node.
+# 2026-12-01: a replacement Connect pod scheduled on master-1 (5.25Gi, ~75% used at rest) put it into
+# System OOM. Same shape as D-GOV-NODE-1. Cost: on a cluster whose only node is the control plane
+# (the Colima single-node lab) Connect stays Pending and CDC stops; set false there.
+debezium:
+  avoidControlPlane: true
+
 flink:
   storage:
     bucket: beluga-lake

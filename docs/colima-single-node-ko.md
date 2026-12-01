@@ -87,6 +87,14 @@ KUBECONFIG=/tmp/beluga-kubeconfig.yaml EXPECTED_NODES=1 make test
 - `tests/30`은 reader 배포 후 `MANAGER_LAKEKEEPER_LIVE=1`을 지정해야 한다.
 - `tests/34`(PostgreSQL 복원 훈련)는 `RESTORE_DRILL=1` 없이는 건너뛰며, 단일 노드 클러스터에서는
   실행할 수 없다. 복원 대상이 컨트롤 플레인 노드를 피해야 하기 때문이다. 여기서는 지정하지 않는다.
+- **이 실습 환경에서는 `beluga-data` Application 값에 `debezium.avoidControlPlane: false`를
+  지정한다(OpenMetadata를 켰다면 `openmetadata.avoidControlPlane: false`도).** 둘 다 기본값이
+  `true`(D-CDC-NODE-1, D-GOV-NODE-1)라 다중 노드 클러스터에서는 이 JVM들이 컨트롤 플레인 노드를
+  피한다. 여기서는 유일한 노드가 컨트롤 플레인이라 기본값 그대로면 Debezium Connect가 Pending에
+  머물러 CDC가 멈춘다. 오래 멈추면 `beluga_shop_slot`이 `max_slot_wal_keep_size`(1GB)에서
+  무효화되고 커넥터가 다시 스냅샷을 떠 그사이 변경 이벤트를 잃는다. 놓치면 `tests/02`가 실패하고
+  비활성 슬롯 경보가 울린다. 이 값이 Application에 들어가는 방법은 이 실습 환경의 구성 방식에
+  따른다(저장소에는 단일 노드용 values 파일이 없다).
 - `tests/25`는 `manager-github-app`이 없으면 GitHub PR 생성·재생·취소를 건너뛴다.
   전체 스위트 종료 코드가 0이어도 이 검증 공백을 기록한다.
 - `tests/27`은 `DBT_RUN_ID`가 없으면 건너뛴다. [dbt/README.md](../dbt/README.md)에

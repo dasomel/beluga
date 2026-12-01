@@ -1,0 +1,10 @@
+# D-CDC-LIVE-1: Kafka Connect liveness script (files/connect-liveness.sh). The Deployment carries
+# its checksum, so a script change rolls Connect.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: debezium-connect-probe
+  namespace: streaming
+data:
+  connect-liveness.sh: |
+{{ .Files.Get "files/connect-liveness.sh" | indent 4 }}
