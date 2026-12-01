@@ -35,6 +35,13 @@ cnpg:
   postgresVersion: "17"
   dbNameShop: "shop"
   dbNameMeta: "beluga_meta"
+  # D-DR-1 (#5): tests/34-postgres-restore-verify.sh recovers this throwaway Cluster in this
+  # namespace from the postgres-main backups, then deletes both. The chart only renders the S3
+  # ingress allowance for it (01-seaweedfs.yaml); the test reads these names from here.
+  restoreDrill:
+    enabled: true
+    namespace: beluga-restore-drill
+    clusterName: restore-drill
 
 strimzi:
   operatorVersion: "1.1.0"

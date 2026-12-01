@@ -415,6 +415,38 @@ spec:
           port: {{ .Values.seaweedfs.s3Port }}
         - protocol: TCP
           port: {{ .Values.seaweedfs.filerPort }}
+{{- if .Values.cnpg.restoreDrill.enabled }}
+---
+# D-DR-1 (#5): the PostgreSQL restore drill (tests/34-postgres-restore-verify.sh) recovers a
+# throwaway CNPG Cluster `restore-drill` in its own namespace from the postgres-main backups.
+# Its recovery pods read the backup bucket over S3, so they need this one ingress path. Additive
+# with seaweedfs-data-plane-restrict (policies on the same podSelector union their allows); S3
+# port only, and only the drill's namespace + cluster label, which the test creates and deletes.
+# Cost: one standing allowance for a namespace that normally does not exist. Escape hatch:
+# cnpg.restoreDrill.enabled=false (the drill then cannot reach the backups and fails closed).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: seaweedfs-restore-drill-ingress
+  namespace: storage
+spec:
+  podSelector:
+    matchLabels:
+      app: seaweedfs
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.cnpg.restoreDrill.namespace }}
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: {{ .Values.cnpg.restoreDrill.clusterName }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.seaweedfs.s3Port }}
+{{- end }}
 ---
 # Namespace-wide default-deny (Ingress + Egress). Additive with
 # seaweedfs-data-plane-restrict above — policies on the same podSelector union

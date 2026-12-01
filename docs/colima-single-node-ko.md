@@ -85,6 +85,8 @@ KUBECONFIG=/tmp/beluga-kubeconfig.yaml EXPECTED_NODES=1 make test
 - `tests/28`은 `MAINT_RUN_ID`가 없으면 건너뛴다. 성공한 `iceberg_table_maintenance`
   실행(수동 또는 예약 실행, D-MAINT-7)의 ID를 지정한다. 테스트는 실행을 조회하며 유지보수를 시작하지 않는다.
 - `tests/30`은 reader 배포 후 `MANAGER_LAKEKEEPER_LIVE=1`을 지정해야 한다.
+- `tests/34`(PostgreSQL 복원 훈련)는 `RESTORE_DRILL=1` 없이는 건너뛰며, 단일 노드 클러스터에서는
+  실행할 수 없다. 복원 대상이 컨트롤 플레인 노드를 피해야 하기 때문이다. 여기서는 지정하지 않는다.
 - `tests/25`는 `manager-github-app`이 없으면 GitHub PR 생성·재생·취소를 건너뛴다.
   전체 스위트 종료 코드가 0이어도 이 검증 공백을 기록한다.
 - `tests/27`은 `DBT_RUN_ID`가 없으면 건너뛴다. [dbt/README.md](../dbt/README.md)에

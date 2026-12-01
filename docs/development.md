@@ -31,10 +31,11 @@ Distinguish three levels when reporting whether something works — see
    This is what CI runs on every PR and push
    ([.github/workflows/ci.yml](../.github/workflows/ci.yml),
    [.github/workflows/operations-agent-security.yml](../.github/workflows/operations-agent-security.yml)).
-2. **Live E2E** (`make test`) — `tests/run-all.sh` runs numbered shell tests 01–33
+2. **Live E2E** (`make test`) — `tests/run-all.sh` runs numbered shell tests 01–34
    in numeric order. It mixes live checks with offline render checks (11, 13–15, 17–19, 21, 26).
    Tests 27/28 require manually supplied `DBT_RUN_ID` / `MAINT_RUN_ID`; 33 skips unless
-   `PIPELINE_E2E=1` explicitly authorizes demo data writes. A suite success with skips
+   `PIPELINE_E2E=1` explicitly authorizes demo data writes; 34 skips unless `RESTORE_DRILL=1`
+   authorizes creating and deleting a throwaway PostgreSQL restore target. A suite success with skips
    does not prove those paths. Tests 04/05 only check Running pods (Trino; Airflow/Superset).
    Real Trino row queries and DAG-load/import-error checks are pending a live-verified follow-up.
    Test 33 requires plaintext localhost:9092 without authentication/authorization
@@ -90,6 +91,7 @@ them when reporting completion.
 | `31-alerting-pipeline.sh` | alerting pipeline |
 | `32-node-clock-sanity.sh` | node clock sanity |
 | `33-pipeline-e2e.sh` | Opt-in CDC INSERT / UPDATE / DELETE through Kafka and Iceberg |
+| `34-postgres-restore-verify.sh` | Opt-in (`RESTORE_DRILL=1`) PostgreSQL restore drill from the object-store backups into a throwaway namespace (D-DR-1) |
 
 Test 33 uses in-cluster access, isolates the supplied/repo kubeconfig, records pre-insert Kafka
 partition offsets, and always attempts source marker cleanup on exit/signals. Kafka observation
