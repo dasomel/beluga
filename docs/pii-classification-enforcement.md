@@ -4,11 +4,29 @@ English | [한국어](pii-classification-enforcement-ko.md)
 
 Refs issue #8 ("Make PII/data classification enforceable across catalog and query layers").
 
-> **Status: PROPOSAL. Documentation only.** No manifest, script, policy, `VERSIONS.md` or registry value is changed
-> by this document. Repository statements carry a `file:line` read at commit `9f74c2b`. "Live" statements were read
+> **Status: PROPOSAL, partly implemented** (see [Implemented](#implemented-2026-12-01)). The sections below are the
+> original proposal; they changed no manifest, script, policy, `VERSIONS.md` or registry value. Repository statements carry a `file:line` read at commit `9f74c2b`. "Live" statements were read
 > with read-only `kubectl` on 2026-10-07; anything else about a running system is marked **not verified live**.
 > External facts cite `[S#]` (see [Sources](#sources), accessed 2026-10-07); where an upstream page is silent the text
 > says **no official recommendation**. Items labelled **Proposed** are not implemented.
+
+## Implemented (2026-12-01)
+
+Follow-up tasks 1 and 2 are done, and the masking machinery is now tested at the policy-engine level.
+Access is **not** widened: analysts remain denied on `lake.customers` (owner decision D3 kept at its
+recommendation). The rest of this document is the original proposal, kept as the record.
+
+| Item | Decision | What exists now |
+|---|---|---|
+| F1 / task 1 | D-PII-1 | `sensitiveColumns` of `lake.customers` and `public.customers` is `[city, email, name]`, equal to the registry's `pii` columns. Recompiling produces no diff in `trino.rego` or `db-roles.sql` (no masked grant exists yet), confirmed by `tests/14`. |
+| F1, F2 / task 2 | D-PII-1 | `scripts/ci/check-data-standards.py` cross-checks `policies/resources.yaml` against the registry on every `make validate`: classification must be equal, `sensitiveColumns` must equal the registry's `pii` columns, and a `pii` resource without a registry entry fails. A registry `pii` table without a resource is allowed (it stays default-denied). Self-test fixtures cover each failure. |
+| F3 / task 2 | D-PII-1 | The same checker fails when a file under `files/flink-sql/` creates a durable `lakekeeper.*` table but is not a registry schema source. |
+| G3 (static) / G4 | D-PII-2 | `tests/test_trino_opa_policy.py` (in `make validate`) runs `opa test` in the chart's own OPA image (1.19.0). On the **deployed** `trino.rego`: analysts are denied on `lake.customers`, engineers and admins are allowed, analysts read `lake.orders`, `lake.events_enriched`, `silver_shop.orders` and `gold_shop.daily_revenue`, a table not declared in `resources.yaml` is denied to every group, and no column mask is emitted. On the compiler's **golden** output (an analyst grant with `columnMask: {email: hash}` and a row filter, pinned byte-for-byte by the compiler test): analysts receive the mask expression and row filter, an engineer with `allowUnmasked` receives neither (even with `analysts` in the token), and a non-sensitive column is not masked. |
+
+Evidence grade: static and policy-engine (OPA) evaluation. Not shown: masking through a live Trino
+query, which needs a masked grant (D3) and is out of scope until an owner approves one. Live test 07
+still asserts the analyst denial on `lake.customers`; a live test that creates a new Iceberg table was
+not added because it mutates the lake.
 
 Related: [`medallion-architecture.md`](medallion-architecture.md) section 5.3 (classification propagation),
 [`data-lifecycle-policy.md`](data-lifecycle-policy.md) (retention hook; section 2.6 catalog metadata), [`data-standards.md`](data-standards.md), [`lineage-and-metadata-quality.md`](lineage-and-metadata-quality.md),

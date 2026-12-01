@@ -16,6 +16,12 @@ except ImportError:
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_POLICY = REPO_ROOT / "policies/data-standards.yaml"
+DEFAULT_RESOURCES = REPO_ROOT / "policies/resources.yaml"
+# D-PII-1 (issue #8): every file under these globs that creates a durable Iceberg table
+# (`lakekeeper.*`) must be a schema source, so a new dataset cannot stay invisible to the
+# registry (and therefore to classification). Cost: add the glob when a new DDL location appears.
+DURABLE_DDL_GLOBS = ("gitops/charts/beluga-data/files/flink-sql/*.sql",)
+DURABLE_DDL_PATTERN = "lakekeeper.*"
 SQL_IDENTIFIER = r'(?:`[^`]+`|"(?:[^"]|"")*"|[A-Za-z_][A-Za-z0-9_$]*)'
 CREATE_TABLE_RE = re.compile(
     rf"^\s*CREATE\s+(?:(?P<temporary>TEMPORARY|TEMP)\s+)?TABLE\s+"
@@ -427,6 +433,69 @@ def validate(root: Path, policy: dict) -> tuple[list[str], list[str]]:
     return errors, scores
 
 
+def registry_key(resource: dict) -> str:
+    """Map a policies/resources.yaml resource to its data-standards registry id."""
+    prefix = "postgres" if resource.get("engine") == "postgres" else "iceberg"
+    return f"{prefix}.{resource.get('resource')}"
+
+
+def classification_errors(policy: dict, resources: dict) -> list[str]:
+    """D-PII-1 (issue #8): the registry is the classification source; enforcement must match it.
+
+    For every resources.yaml entry that has a registry table, the table classification must be
+    equal and `sensitiveColumns` must equal the registry's `pii` columns, so a masked grant can
+    never leave a registry-PII column unmasked (the compiler only masks `sensitiveColumns`).
+    A `pii` resource without a registry entry fails. A registry `pii` table without a resource is
+    allowed: it stays default-denied. Cost: two files to edit per PII change; escape hatch: none,
+    the mismatch is the defect this catches.
+    """
+    errors = []
+    registry = {}
+    for table in policy["tables"]:
+        if not isinstance(table, dict) or not isinstance(table.get("id"), str):
+            continue
+        columns = table.get("columns") if isinstance(table.get("columns"), dict) else {}
+        registry[table["id"]] = (
+            (table.get("metadata") or {}).get("classification"),
+            sorted(name for name, meta in columns.items() if isinstance(meta, dict) and meta.get("classification") == "pii"),
+        )
+    items = resources.get("resources") if isinstance(resources, dict) else None
+    if not isinstance(items, list):
+        return ["resources policy requires a resources list"]
+    for resource in items:
+        if not isinstance(resource, dict) or not isinstance(resource.get("resource"), str):
+            errors.append("resources policy items require a resource name")
+            continue
+        key = registry_key(resource)
+        declared = resource.get("classification")
+        sensitive = sorted(resource.get("sensitiveColumns") or [])
+        if key not in registry:
+            if declared == "pii":
+                errors.append(f"pii resource {resource['resource']} has no registry entry {key}")
+            continue
+        expected, pii_columns = registry[key]
+        if declared != expected:
+            errors.append(f"resource {resource['resource']} classification {declared!r} differs from registry {key} {expected!r}")
+        if sensitive != pii_columns:
+            errors.append(
+                f"resource {resource['resource']} sensitiveColumns {sensitive} differ from registry {key} pii columns {pii_columns}"
+            )
+    return errors
+
+
+def coverage_errors(root: Path, policy: dict) -> list[str]:
+    """D-PII-1: durable Iceberg DDL outside schema_sources is an unregistered dataset."""
+    sources = {item.get("path") for item in policy["schema_sources"] if isinstance(item, dict)}
+    errors = []
+    for pattern in DURABLE_DDL_GLOBS:
+        for path in sorted(root.glob(pattern)):
+            relative = path.relative_to(root).as_posix()
+            durable = sorted(name for name in parse_tables(path) if fnmatch.fnmatchcase(name.lower(), DURABLE_DDL_PATTERN))
+            if durable and relative not in sources:
+                errors.append(f"durable DDL outside schema_sources: {relative}: {', '.join(durable)}")
+    return errors
+
+
 def fixture_errors(kind: str) -> list[str]:
     """Return diagnostics for an isolated synthetic fixture used by self-tests."""
     policy = {
@@ -498,8 +567,68 @@ def fixture_errors(kind: str) -> list[str]:
         return validate(root, policy)[0]
 
 
+def classification_fixture_errors(kind: str) -> list[str]:
+    """Synthetic registry/resources pairs for the D-PII-1 cross-check and coverage self-tests."""
+    policy = {
+        "schema_sources": [{"path": "registered.sql", "include_ddl": ["lakekeeper.lake.*"]}],
+        "tables": [{
+            "id": "iceberg.lake.people",
+            "metadata": {"classification": "pii"},
+            "columns": {
+                "person_id": {"classification": "internal"},
+                "name": {"classification": "pii"},
+                "email": {"classification": "pii"},
+            },
+        }],
+    }
+    resource = {"resource": "lake.people", "classification": "pii", "sensitiveColumns": ["email", "name"]}
+    if kind == "classification-conforming":
+        pass
+    elif kind == "classification-missing-pii-column":
+        resource["sensitiveColumns"] = ["email"]
+    elif kind == "classification-mismatch":
+        resource["classification"] = "internal"
+    elif kind == "classification-unregistered-pii":
+        resource["resource"] = "lake.people_v2"
+    elif kind == "durable-ddl-outside-sources":
+        with tempfile.TemporaryDirectory(prefix="beluga-data-standards-") as tmp:
+            root = Path(tmp)
+            ddl = root / "gitops/charts/beluga-data/files/flink-sql"
+            ddl.mkdir(parents=True)
+            (ddl / "new_job.sql").write_text(
+                "CREATE TABLE src (id INT); CREATE TABLE IF NOT EXISTS lakekeeper.lake.new_table (id INT);",
+                encoding="utf-8",
+            )
+            return coverage_errors(root, policy)
+    elif kind == "durable-ddl-registered":
+        with tempfile.TemporaryDirectory(prefix="beluga-data-standards-") as tmp:
+            root = Path(tmp)
+            ddl = root / "gitops/charts/beluga-data/files/flink-sql"
+            ddl.mkdir(parents=True)
+            (ddl / "new_job.sql").write_text("CREATE TABLE lakekeeper.lake.new_table (id INT);", encoding="utf-8")
+            policy["schema_sources"].append({"path": "gitops/charts/beluga-data/files/flink-sql/new_job.sql", "include_ddl": ["*"]})
+            return coverage_errors(root, policy)
+    else:
+        raise ValueError(f"unknown fixture: {kind}")
+    return classification_errors(policy, {"resources": [resource]})
+
+
 def self_test() -> None:
     """Run conforming and required negative fixtures on every invocation."""
+    classification_expectations = {
+        "classification-conforming": None,
+        "classification-missing-pii-column": "differ from registry",
+        "classification-mismatch": "differs from registry",
+        "classification-unregistered-pii": "has no registry entry",
+        "durable-ddl-outside-sources": "durable DDL outside schema_sources",
+        "durable-ddl-registered": None,
+    }
+    for kind, expected in classification_expectations.items():
+        errors = classification_fixture_errors(kind)
+        if expected is None and errors:
+            raise ValueError(f"self-test rejected conforming fixture {kind}: {errors}")
+        if expected is not None and not any(expected in error for error in errors):
+            raise ValueError(f"self-test accepted {kind} fixture")
     expectations = {
         "conforming": None,
         "bad-name": "snake_case",
@@ -526,6 +655,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--policy", type=Path, default=DEFAULT_POLICY, help="data standards policy path")
     parser.add_argument("--root", type=Path, default=REPO_ROOT, help="repository root for schema paths")
+    parser.add_argument("--resources", type=Path, default=DEFAULT_RESOURCES, help="enforcement policy (policies/resources.yaml)")
     parser.add_argument(
         "--fixture",
         choices=["bad-name", "missing-metadata", "low-completeness", "stale-baseline", "bad-duration", "unregistered-column-list", "unregistered-ctas", "stale-registry", "commented-out-ddl", "dollar-quoted-literal", "unsupported-ddl"],
@@ -539,7 +669,15 @@ def main() -> int:
             print("=== Data standards synthetic fixture ===")
             print("\n".join(f"FAIL: {error}" for error in errors))
             return 1 if errors else 0
-        errors, scores = validate(args.root.resolve(), load_policy(args.policy.resolve()))
+        policy = load_policy(args.policy.resolve())
+        errors, scores = validate(args.root.resolve(), policy)
+        errors += coverage_errors(args.root.resolve(), policy)
+        resources_path = args.resources.resolve()
+        try:
+            resources = yaml.safe_load(resources_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, yaml.YAMLError) as exc:
+            raise ValueError(f"cannot load resources policy {resources_path}: {exc}") from exc
+        errors += classification_errors(policy, resources)
     except (OSError, ValueError) as exc:
         print(f"data standards check FAIL: {exc}", file=sys.stderr)
         return 1
