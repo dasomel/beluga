@@ -96,6 +96,25 @@ for ip in $*; do
 done"
 }
 
+# probe_result OUTPUT IP: succeeds only when OUTPUT (from edns_probe) has exactly one result line for
+# IP and that line is OK. Prints the line, or why there is none: no line means the node was not
+# reached (NODE_EXEC failed) or dig did not run, which must fail rather than pass vacuously.
+probe_result() {
+  local out="$1" ip="$2" lines count
+  lines="$(printf '%s\n' "${out}" | awk -v ip="${ip}" '($1 == "OK" || $1 == "BAD") && $2 == ip')"
+  count="$(printf '%s' "${lines}" | grep -c . || true)"
+  if [[ "${count}" != "1" ]]; then
+    if printf '%s\n' "${out}" | grep -q '^BAD dig-missing'; then
+      echo "BAD ${ip} dig missing on the node (install dnsutils)"
+    else
+      echo "BAD ${ip} expected one result line, got ${count} (node unreachable via NODE_EXEC?)"
+    fi
+    return 1
+  fi
+  echo "${lines}"
+  [[ "${lines}" == OK* ]]
+}
+
 kubelet_resolv() {
   kubectl get --raw "/api/v1/nodes/$1/proxy/configz" 2>/dev/null |
     python3 -c 'import json, sys; print(json.load(sys.stdin)["kubeletconfig"].get("resolvConf", ""))' 2>/dev/null || true
@@ -113,7 +132,7 @@ restart_coredns() {
 }
 
 verify() {
-  local rc=0 node servers line
+  local rc=0 node servers line out seen dns_nodes result
   for node in ${WORKERS} ${MASTERS}; do
     servers="$(kubelet_resolv "${node}")"
     if [[ "${servers}" == "${RESOLV}" ]]; then echo "ok   ${node}: kubelet resolvConf ${servers}"
@@ -121,22 +140,31 @@ verify() {
   done
   if corefile_k3s_managed; then echo "ok   CoreDNS Corefile is k3s-managed (forward . /etc/resolv.conf)"
   else echo "FAIL CoreDNS Corefile forward line is not k3s's (hand edit left; a k3s restart would revert it)"; rc=1; fi
-  for node in $(kubectl -n kube-system get pods -l k8s-app=kube-dns -o jsonpath='{range .items[*]}{.spec.nodeName}{" "}{end}' | tr ' ' '\n' | sort -u); do
+  dns_nodes="$(kubectl -n kube-system get pods -l k8s-app=kube-dns -o jsonpath='{range .items[*]}{.spec.nodeName}{" "}{end}' | tr ' ' '\n' | sort -u | xargs)"
+  if [[ -z "${dns_nodes}" ]]; then echo "FAIL no CoreDNS pod (k8s-app=kube-dns) found"; rc=1; fi
+  for node in ${dns_nodes}; do
+    # Capture first: an unreachable node yields no lines, which must fail rather than pass vacuously.
+    out="$(remote "${node}" "for id in \$(sudo k3s crictl pods --name coredns --state ready -q); do sudo awk '/^nameserver/ {printf \"%s \", \$2}' /var/lib/rancher/k3s/agent/containerd/io.containerd.grpc.v1.cri/sandboxes/\$id/resolv.conf; echo; done")" || out=""
+    seen=0
     while IFS= read -r line; do
-      [[ -n "${line}" ]] || continue
       line="$(echo "${line}" | xargs)"
+      [[ -n "${line}" ]] || continue
+      seen=1
       if [[ "${line}" == "${UPSTREAMS}" ]]; then echo "ok   CoreDNS pod on ${node}: resolv.conf nameservers ${line}"
       else echo "FAIL CoreDNS pod on ${node}: resolv.conf nameservers '${line}', want '${UPSTREAMS}'"; rc=1; fi
-    done < <(remote "${node}" "for id in \$(sudo k3s crictl pods --name coredns --state ready -q); do sudo awk '/^nameserver/ {printf \"%s \", \$2}' /var/lib/rancher/k3s/agent/containerd/io.containerd.grpc.v1.cri/sandboxes/\$id/resolv.conf; echo; done")
+    done <<< "${out}"
+    if (( seen == 0 )); then
+      echo "FAIL CoreDNS pod on ${node}: no sandbox resolv.conf read (node unreachable via NODE_EXEC, or no ready CoreDNS sandbox)"
+      rc=1
+    fi
   done
   for node in ${WORKERS} ${MASTERS}; do
-    while IFS= read -r line; do
-      [[ -n "${line}" ]] || continue
-      case "${line}" in
-        OK*) echo "ok   ${node}: EDNS lookup of ${PROBE_NAME} through CoreDNS ${DNS_IP}" ;;
-        *) echo "FAIL ${node}: EDNS lookup through CoreDNS: ${line}"; rc=1 ;;
-      esac
-    done < <(edns_probe "${node}" "${DNS_IP}")
+    out="$(edns_probe "${node}" "${DNS_IP}")" || out=""
+    if result="$(probe_result "${out}" "${DNS_IP}")"; then
+      echo "ok   ${node}: EDNS lookup of ${PROBE_NAME} through CoreDNS ${DNS_IP}"
+    else
+      echo "FAIL ${node}: EDNS lookup through CoreDNS: ${result}"; rc=1
+    fi
   done
   if ! bash "${ROOT}/tests/36-cluster-dns-upstream.sh"; then rc=1; fi
   return "${rc}"
@@ -154,11 +182,12 @@ for node in ${WORKERS} ${MASTERS}; do
   case " ${MASTERS} " in *" ${node} "*) role="master" ;; esac
   PLAN+="${node} ${role}"$'\n'
   echo "${node} (${role}): kubelet resolvConf now '$(kubelet_resolv "${node}")' -> ${RESOLV}"
-  while IFS= read -r line; do
-    [[ -n "${line}" ]] || continue
-    echo "  preflight ${line}"
-    case "${line}" in OK*) ;; *) bad=1 ;; esac
-  done < <(edns_probe "${node}" "${UPSTREAMS}")
+  # Capture first: an unreachable node yields no lines, which must fail rather than pass vacuously.
+  out="$(edns_probe "${node}" "${UPSTREAMS}")" || out=""
+  for ip in ${UPSTREAMS}; do
+    result="$(probe_result "${out}" "${ip}")" || bad=1
+    echo "  preflight ${result}"
+  done
 done
 if (( bad )); then
   echo "refusing: an upstream failed the EDNS preflight from at least one node (fix K3S_POD_UPSTREAM_DNS)" >&2

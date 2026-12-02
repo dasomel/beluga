@@ -70,12 +70,17 @@ class UpstreamResolutionTest(unittest.TestCase):
 
     def test_explicit_list_on_any_provider(self):
         self.assertEqual(self.upstreams(vagrant=False, K3S_POD_UPSTREAM_DNS=" 10.0.0.2  9.9.9.9 "), "10.0.0.2 9.9.9.9")
-        self.assertEqual(self.upstreams(K3S_POD_UPSTREAM_DNS="2001:4860:4860::8888"), "2001:4860:4860::8888")
+        for good in ("2001:4860:4860::8888", "2606:4700:4700::1111", "2001:db8:0:0:0:0:0:1", "2001::"):
+            with self.subTest(value=good):
+                self.assertEqual(self.upstreams(K3S_POD_UPSTREAM_DNS=good), good)
 
     def test_invalid_lists_are_refused(self):
         for bad in ("127.0.0.53", "169.254.169.254", "0.0.0.0", "224.0.0.1", "256.1.1.1", "8.8.8",
                     "01.2.3.4", "fe80::1", "::1", "dns.google", "8.8.8.8 8.8.8.8",
-                    "1.1.1.1 8.8.8.8 9.9.9.9 8.8.4.4", "8.8.8.8;reboot"):
+                    "1.1.1.1 8.8.8.8 9.9.9.9 8.8.4.4", "8.8.8.8;reboot",
+                    # malformed IPv6 (review finding 4)
+                    "2:", "2001::1::2", "2001:db8::1:", "2001:db8:1", "2001:db8::12345", "2001:::1",
+                    "2001:db8::g", "2001:db8:0:0:0:0:0:0:1"):
             with self.subTest(value=bad):
                 result, files = helper(K3S_POD_UPSTREAM_DNS=bad)
                 self.assertEqual(result.returncode, 2, result.stdout)
@@ -163,7 +168,15 @@ if args[:2] == ["get", "nodes"]:
     print(" ".join(n for n, m in state["nodes"].items() if m == want_master)); sys.exit(0)
 if "svc" in args: print("10.43.0.10"); sys.exit(0)
 if args[:2] == ["get", "--raw"]:
-    print(json.dumps({"kubeletconfig": {"resolvConf": "/run/systemd/resolve/resolv.conf"}})); sys.exit(0)
+    # A node reports the Beluga file once its k3s service was restarted through NODE_EXEC.
+    node = args[2].split("/")[4]
+    log = open(os.environ["FAKE_LOG"]).read()
+    restarted = any(l.startswith(f"exec {node} ") and "systemctl restart" in l for l in log.splitlines())
+    path = "/etc/beluga/k3s-resolv.conf" if restarted else "/run/systemd/resolve/resolv.conf"
+    print(json.dumps({"kubeletconfig": {"resolvConf": path}})); sys.exit(0)
+if "rollout" in args or args[:1] == ["wait"]: sys.exit(0)
+if "configmap" in args: print("    forward . /etc/resolv.conf"); sys.exit(0)
+if "pods" in args and "k8s-app=kube-dns" in args: print(os.environ.get("FAKE_DNS_NODES", "worker-1 ")); sys.exit(0)
 sys.exit(1)
 '''
 
@@ -171,9 +184,16 @@ FAKE_NODE_EXEC = r'''#!/usr/bin/env python3
 import os, re, sys
 node, cmd = sys.argv[1], sys.argv[3]
 open(os.environ["FAKE_LOG"], "a").write(f"exec {node} {cmd}\n")
+if node in os.environ.get("FAKE_UNREACHABLE", "").split():
+    sys.exit(255)  # like a failed `vagrant ssh`: no output at all
+if "crictl" in cmd:
+    print(os.environ.get("FAKE_SANDBOX", "192.168.77.10 8.8.8.8 1.1.1.1 ")); sys.exit(0)
 m = re.search(r"for ip in ([^;]+);", cmd)
 bad = os.environ.get("FAKE_BAD", "").split()
+skip = os.environ.get("FAKE_SKIP", "").split()
 for ip in (m.group(1).split() if m else []):
+    if ip in skip:
+        continue
     print(f"BAD {ip} . 5 CLASS1232 OPT" if ip in bad else f"OK {ip}")
 '''
 
@@ -217,6 +237,49 @@ class ApplyProcedureTest(unittest.TestCase):
         self.assertNotIn("systemctl", log)
         self.assertNotIn("rollout", log)
         self.assertNotIn("patch", log)
+
+    def test_preflight_fails_when_a_node_is_unreachable(self):
+        # Review finding 1: a failed NODE_EXEC yields no lines; that must not pass as "no BAD line".
+        result, log = self.run_apply(NODE_EXEC="false")
+        self.assertEqual(result.returncode, 4, result.stdout)
+        self.assertIn("expected one result line, got 0", result.stdout)
+        result, log = self.run_apply("--apply", FAKE_UNREACHABLE="master-1")
+        self.assertEqual(result.returncode, 4, result.stdout)
+        self.assertNotIn("systemctl", log)
+
+    def test_preflight_fails_when_an_upstream_has_no_result(self):
+        result, log = self.run_apply("--apply", FAKE_SKIP="1.1.1.1")
+        self.assertEqual(result.returncode, 4, result.stdout)
+        self.assertIn("BAD 1.1.1.1 expected one result line, got 0", result.stdout)
+        self.assertNotIn("systemctl", log)
+
+    def test_verify_fails_when_a_node_is_unreachable(self):
+        result, _ = self.run_apply("--verify", FAKE_UNREACHABLE="worker-1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("FAIL CoreDNS pod on worker-1: no sandbox resolv.conf read", result.stdout)
+        self.assertIn("FAIL worker-1: EDNS lookup through CoreDNS: BAD 10.43.0.10 expected one result line, got 0",
+                      result.stdout)
+        self.assertIn("ok   master-1: EDNS lookup", result.stdout)
+
+    def test_verify_fails_without_a_coredns_pod(self):
+        result, _ = self.run_apply("--verify", FAKE_DNS_NODES=" ")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("FAIL no CoreDNS pod", result.stdout)
+
+    def test_apply_order_workers_coredns_master_coredns(self):
+        result, log = self.run_apply("--apply")
+        self.assertIn("preflight OK", result.stdout)
+        events = []
+        for line in log.splitlines():
+            if line.startswith("exec ") and "systemctl restart" in line:
+                events.append("restart " + line.split()[1])
+            elif line.startswith("kubectl") and "rollout restart" in line:
+                events.append("coredns")
+            elif "patch addon" in line:
+                events.append("patch")
+        self.assertEqual(events, ["restart worker-1", "coredns", "restart master-1", "coredns"])
+        self.assertIn("k3s-agent", next(l for l in log.splitlines() if "exec worker-1" in l and "systemctl" in l))
+        self.assertIn("restart k3s", next(l for l in log.splitlines() if "exec master-1" in l and "systemctl" in l))
 
     def test_nothing_to_do_off_vagrant(self):
         result, log = self.run_apply("--apply", REMOTE_ROOT="/opt/beluga")

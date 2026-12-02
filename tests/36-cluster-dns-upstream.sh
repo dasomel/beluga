@@ -49,8 +49,11 @@ for host in ${PROBE_HOSTS}; do
   out="$(kubectl -n argocd exec "${REPO_POD}" -c argocd-repo-server -- \
     helm pull "https://${host}/beluga-dns-probe/missing.tgz" --destination /tmp 2>&1 || true)"
   out="$(printf '%s' "${out}" | tr '\n' ' ')"
-  if printf '%s' "${out}" | grep -Eqi 'no such host|server misbehaving|lookup [^ ]+ on [^ ]+:53|i/o timeout'; then
-    log_error "Go lookup of ${host} through CoreDNS failed: ${out}"
+  # Go prefixes every resolver error with "lookup <name>[ on <server>:53]: " (no such host, server
+  # misbehaving, read udp ... i/o timeout). A TCP "dial tcp <ip>:443: i/o timeout" is not DNS and
+  # falls through to the "unexpected" branch below (still a failure, reported as such).
+  if printf '%s' "${out}" | grep -Eq "lookup ${host//./\\.}( on [^ ]+:53)?: "; then
+    log_error "Go DNS lookup of ${host} through CoreDNS failed: ${out}"
     fail=1
   elif printf '%s' "${out}" | grep -Eq 'failed to fetch .* [1-5][0-9][0-9] '; then
     log_success "Go lookup of ${host} resolved (helm got an HTTP status: $(printf '%s' "${out}" | grep -Eo ' : [1-5][0-9]{2}( [A-Z][a-z]+)*' | head -1 | sed 's/^ : //'))"

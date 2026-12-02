@@ -71,6 +71,11 @@ to be the Beluga file and the Corefile to have k3s's `forward . /etc/resolv.conf
 `tests/test_pod_dns_upstream.py` (in `make validate`) covers the helper, the gate, the bootstrap
 order and the apply script's refusals.
 
+> **Until `apply-pod-dns.sh --apply` has run on the live Vagrant cluster, `tests/36` (and so
+> `make test` / `tests/run-all.sh`) fails there by design:** the kubelets still use the k3s-detected
+> resolv.conf and the Corefile carries the 2026-12-02 hand edit. The Go lookups in its first step
+> pass in the meantime because of that hotfix.
+
 ### Rejected
 
 - **`coredns-custom` `*.override` with its own `forward .`** (k3s documents `*.override` imports into

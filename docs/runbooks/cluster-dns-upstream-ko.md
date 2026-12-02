@@ -69,6 +69,10 @@ EDNS 포함 Go 조회이며 `no such host`가 아니라 HTTP 상태로 실패해
 요구한다. 오프라인 `tests/test_pod_dns_upstream.py`(`make validate` 포함)가 헬퍼, 게이트, 부트스트랩
 순서, 적용 스크립트의 거부 동작을 검사한다.
 
+> **라이브 Vagrant 클러스터에서는 `apply-pod-dns.sh --apply`를 실행하기 전까지 `tests/36`(따라서
+> `make test` / `tests/run-all.sh`)이 의도대로 실패한다:** kubelet이 아직 k3s가 감지한 resolv.conf를 쓰고
+> Corefile에 2026-12-02 손수정이 남아 있기 때문이다. 그동안 첫 단계의 Go 조회는 그 핫픽스 덕분에 통과한다.
+
 ### 기각한 대안
 
 - **`coredns-custom` `*.override`에 별도 `forward .`** (k3s 문서: `*.override`는 `.:53` 블록에 import,

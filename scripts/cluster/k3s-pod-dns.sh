@@ -76,8 +76,22 @@ valid_resolver() {
     [[ "${a}.${b}" != "169.254" ]] || return 1
     return 0
   fi
-  # IPv6: global unicast only (2000::/3), like k3s's isValidNameserver.
-  [[ "${ip}" =~ ^[23][0-9a-fA-F]{0,3}:[0-9a-fA-F:]*$ ]]
+  # IPv6: global unicast only (2000::/3), like k3s's isValidNameserver. Full syntax check: 1-4 hex
+  # digits per group, at most one "::", 8 groups without "::" or at most 7 with it.
+  [[ "${ip}" =~ ^[23][0-9a-fA-F]{0,3}: ]] || return 1
+  [[ "${ip}" =~ ^[0-9a-fA-F:]+$ && "${ip}" != *:::* ]] || return 1
+  local rest="${ip//::/}" groups=() group
+  (( ${#ip} - ${#rest} <= 2 )) || return 1            # more than one "::"
+  [[ "${ip}" != :* || "${ip}" == ::* ]] || return 1    # leading single ":"
+  [[ "${ip}" != *: || "${ip}" == *:: ]] || return 1    # trailing single ":"
+  IFS=':' read -r -a groups <<< "${ip//::/:x:}"
+  local n=0
+  for group in "${groups[@]}"; do
+    [[ -z "${group}" || "${group}" == "x" ]] && continue
+    [[ "${group}" =~ ^[0-9a-fA-F]{1,4}$ ]] || return 1
+    n=$((n + 1))
+  done
+  if [[ "${ip}" == *::* ]]; then (( n <= 7 )); else (( n == 8 )); fi
 }
 
 REQUESTED="${K3S_POD_UPSTREAM_DNS:-auto}"
