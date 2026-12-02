@@ -98,6 +98,7 @@ validate:
 	python3 tests/test_connect_liveness.py
 	python3 tests/test_governance_node_placement.py
 	python3 tests/test_control_plane_headroom.py
+	python3 tests/test_pod_dns_upstream.py
 	python3 tests/test_seaweedfs_sync_writes.py
 	python3 tests/test_seaweedfs_backup_copy.py
 	python3 tests/test_postgres_restore_drill.py

@@ -75,6 +75,13 @@ export K3S_MASTER_KUBE_RESERVED_MEMORY K3S_MASTER_SYSTEM_RESERVED_MEMORY \
   K3S_WORKER_KUBE_RESERVED_MEMORY K3S_WORKER_SYSTEM_RESERVED_MEMORY K3S_EVICTION_MEMORY_AVAILABLE
 bash "${BELUGA_ROOT}/scripts/cluster/k3s-kubelet-reserve.sh" "${RESERVE_ROLE}"
 
+# D-POD-DNS-1: on Vagrant nodes give the kubelet (and so CoreDNS's `forward . /etc/resolv.conf`) a
+# Beluga-managed resolv.conf instead of the VMware NAT DNS, which breaks EDNS (Go lookups fail with
+# "no such host"). Written before k3s starts, so CoreDNS is created with it. Kakao (BELUGA_SRC
+# /opt/beluga) and Colima get nothing unless K3S_POD_UPSTREAM_DNS names a list.
+BELUGA_SRC="${BELUGA_SRC}" MASTER_IP="${MASTER_IP}" K3S_POD_UPSTREAM_DNS="${K3S_POD_UPSTREAM_DNS:-auto}" \
+  bash "${BELUGA_ROOT}/scripts/cluster/k3s-pod-dns.sh"
+
 if [[ "${ROLE}" == "master" ]]; then
   log_info "Installing K3s Control Plane on master..."
   # D-UPS-7: 정확한 버전 고정 — 채널 설치는 재현 불가 드리프트(1.36.3이 소리 없이 설치된 실측 사례)

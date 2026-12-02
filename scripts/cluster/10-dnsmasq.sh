@@ -161,7 +161,13 @@ else
         --dry-run=client -o yaml | kubectl apply -f -
 
       COREFILE=$(kubectl get configmap coredns -n kube-system -o jsonpath='{.data.Corefile}')
-      if [[ "${COREFILE}" == *"forward . /etc/resolv.conf"* ]]; then
+      # D-POD-DNS-2: with the k3s resolv-conf drop-in (D-POD-DNS-1, Vagrant) the k3s-managed
+      # `forward . /etc/resolv.conf` already reads the Beluga upstreams. Leave the Corefile to k3s:
+      # an in-place edit is reverted at the next k3s server start (2026-12-01 outage). Nodes without
+      # the drop-in (Kakao, Colima) keep the previous rewrite to UPSTREAM_SERVERS.
+      if [[ -f "${K3S_POD_DNS_DROPIN:-/etc/rancher/k3s/config.yaml.d/40-beluga-pod-dns.yaml}" ]]; then
+        log_info "k3s resolv-conf drop-in present (D-POD-DNS-1): leaving the k3s-managed Corefile unchanged."
+      elif [[ "${COREFILE}" == *"forward . /etc/resolv.conf"* ]]; then
         COREFILE_SAFE="${COREFILE//"forward . /etc/resolv.conf"/"forward . ${UPSTREAM_SERVERS}"}"
         # Keep the environment assignment on the Python process. Placing it
         # after the pipe only exports it to kubectl, which caused CF to be
