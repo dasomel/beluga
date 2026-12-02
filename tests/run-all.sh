@@ -46,6 +46,7 @@ bash "${SCRIPT_DIR}/32-node-clock-sanity.sh"
 bash "${SCRIPT_DIR}/33-pipeline-e2e.sh"
 bash "${SCRIPT_DIR}/34-postgres-restore-verify.sh"
 bash "${SCRIPT_DIR}/35-postgres-backup-copy-verify.sh"
+bash "${SCRIPT_DIR}/36-cluster-dns-upstream.sh"
 
 
 log_success "=========================================================="
