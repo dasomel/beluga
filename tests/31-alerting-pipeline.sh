@@ -122,7 +122,10 @@ def check():
                 f'flink scrape down; {flink_hint}')
         print('PASS up==1: flink (1 target)')
         # D-ALERT-33: the backup copy follower is scraped only where beluga-data runs it.
-        follower = kubectl('-n', 'storage', 'get', 'deployments', '-l', 'app=seaweedfs-backup-sync', '-o', 'json')['items']
+        # By name, not by label: the chart labels only the pod template, so a label selector on the
+        # Deployment found nothing and the check was skipped on a cluster that runs the follower.
+        follower = kubectl('-n', 'storage', 'get', 'deployments', '--field-selector',
+                           'metadata.name=seaweedfs-backup-sync', '-o', 'json')['items']
         sync_hint = ('check Service/seaweedfs-backup-sync-metrics, victoria-metrics-egress, '
                      'seaweedfs-backup-sync-metrics-ingress and observability.seaweedfsBackupSync')
         if follower:
