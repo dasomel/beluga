@@ -48,8 +48,11 @@ spec:
 {{- if .Values.managerDb.backup.enabled }}
   # D-BCP-2: WAL 아카이빙과 base backup은 플러그인 사이드카가 ObjectStore manager-db-backups로 보낸다.
   # isWALArchiver: true는 클러스터당 하나만 허용된다(in-tree backup 섹션과 동시 사용 불가).
+  # enabled: true는 CNPG가 기본값으로 채운다. plugins는 atomic 리스트라 생략하면 ArgoCD가 매번
+  # OutOfSync로 판정하고 selfHeal이 무한히 재동기화한다(D-BCP-5). 명시해 둔다.
   plugins:
     - name: barman-cloud.cloudnative-pg.io
+      enabled: true
       isWALArchiver: true
       parameters:
         barmanObjectName: manager-db-backups

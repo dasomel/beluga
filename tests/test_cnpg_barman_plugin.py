@@ -149,7 +149,8 @@ class ManagerDbBackupTest(unittest.TestCase):
     def test_cluster_uses_plugin_as_wal_archiver(self):
         spec = one(self.platform, "Cluster", "manager-db")["spec"]
         self.assertNotIn("backup", spec, "in-tree barmanObjectStore must not be used for manager-db")
-        self.assertEqual(spec["plugins"], [{"name": PLUGIN, "isWALArchiver": True,
+        # enabled is spelled out: CNPG defaults it, and leaving it out keeps ArgoCD OutOfSync (D-BCP-5).
+        self.assertEqual(spec["plugins"], [{"name": PLUGIN, "enabled": True, "isWALArchiver": True,
                                             "parameters": {"barmanObjectName": "manager-db-backups"}}])
 
     def test_scheduled_backup(self):
