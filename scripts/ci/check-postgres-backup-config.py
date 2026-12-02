@@ -5,21 +5,26 @@ Issue #46 requirements:
   "Define backup classes, retention periods, and recovery windows for ... PostgreSQL"
   "Protect backup repositories from routine modification/deletion"
 
-This check enforces offline, fail-closed assertions on rendered Helm manifests:
+This check enforces offline, fail-closed assertions on rendered Helm manifests.
+D-BCP-3 (#5): postgres-main backs up through the CNPG Barman Cloud Plugin, not the in-tree
+spec.backup.barmanObjectStore (deprecated in CNPG 1.30, removed in a later minor):
 1. Cluster resource (postgres-main in namespace database):
-   - spec.backup is present and non-empty.
-   - spec.backup.barmanObjectStore is present with destinationPath (s3://...) and endpointURL.
-   - s3Credentials are provided via secretKeyRef (accessKeyId and secretAccessKey must be
-     mappings containing non-empty 'name' and 'key' referencing a Secret, never inline plaintext).
-   - WAL archiving is configured (spec.backup.barmanObjectStore.wal.compression) with an
-     approved compression algorithm for Point-in-Time Recovery (PITR).
-   - retentionPolicy is declared as a valid, non-empty duration matching CNPG's specification
-     (^[1-9][0-9]*[dwm]$).
+   - spec.backup is absent (no in-tree barmanObjectStore, no orphaned retentionPolicy).
+   - spec.plugins holds exactly one barman-cloud.cloudnative-pg.io entry with enabled: true spelled
+     out (D-BCP-5: atomic list, else ArgoCD loops), isWALArchiver: true and a barmanObjectName; a
+     serverName parameter, if set, equals the Cluster name (the in-tree default, so the existing
+     archive stays one catalogue).
+   - The referenced ObjectStore (barmancloud.cnpg.io/v1) is rendered in the same namespace, ordered
+     before the Cluster (sync-wave), with configuration.destinationPath (s3://...) and endpointURL,
+     no configuration.serverName (the plugin rejects it there), s3Credentials via secretKeyRef
+     (mappings with non-empty 'name' and 'key', never inline plaintext), WAL compression from an
+     approved list (PITR), and spec.retentionPolicy matching ^[1-9][0-9]*[dwm]$ (not nested under
+     configuration).
 2. ScheduledBackup resource:
-   - Present in the same namespace and targeting the postgres-main Cluster.
+   - Present in the same namespace and targeting the postgres-main Cluster, method plugin with
+     pluginConfiguration.name barman-cloud.cloudnative-pg.io.
    - spec.backupOwnerReference is set to 'self' to tie backup object lifecycles to the schedule.
-   - spec.schedule contains a valid cron expression (supporting standard 5-field cron or
-     robfig/cron 6-field format with seconds).
+   - spec.schedule contains a valid robfig/cron 6-field expression (seconds included).
 3. Built-in negative self-tests run on every invocation to prove fail-closed enforcement.
 """
 from __future__ import annotations
@@ -50,6 +55,7 @@ PROFILES: dict[str, list[str]] = {
 RETENTION_PATTERN = re.compile(r"^[1-9][0-9]*[dwm]$")
 ALLOWED_WAL_COMPRESSION = frozenset({"gzip", "bzip2", "lz4", "snappy", "xz", "zstd"})
 ALLOWED_BACKUP_OWNER_REFS = frozenset({"self", "cluster", "none"})
+PLUGIN_NAME = "barman-cloud.cloudnative-pg.io"
 
 
 class UniqueLoader(yaml.SafeLoader):
@@ -263,14 +269,60 @@ def validate_postgres_backup(resources: list[dict[str, Any]]) -> dict[str, Any]:
     if not isinstance(spec, dict):
         raise ValueError("Cluster 'postgres-main' is missing spec")
 
-    backup = spec.get("backup")
-    if not isinstance(backup, dict) or not backup:
-        raise ValueError("Cluster 'postgres-main' has missing or empty spec.backup")
+    # D-BCP-3: the in-tree path is gone. A leftover spec.backup would either keep the deprecated
+    # barmanObjectStore (CNPG rejects it next to a WAL-archiver plugin) or a retentionPolicy the
+    # plugin ignores (retention lives in the ObjectStore).
+    if "backup" in spec:
+        raise ValueError(
+            "Cluster 'postgres-main' must not declare spec.backup: backups go through the Barman Cloud "
+            "Plugin (spec.plugins + ObjectStore); in-tree barmanObjectStore is deprecated (D-BCP-3)"
+        )
 
-    # 1. BarmanObjectStore validation
-    barman = backup.get("barmanObjectStore")
+    # 1. Plugin as WAL archiver
+    plugins = [p for p in spec.get("plugins") or [] if isinstance(p, dict) and p.get("name") == PLUGIN_NAME]
+    if len(plugins) != 1:
+        raise ValueError(f"Cluster 'postgres-main' must list plugin {PLUGIN_NAME} exactly once in spec.plugins")
+    plugin = plugins[0]
+    if plugin.get("enabled") is not True:
+        raise ValueError(
+            "spec.plugins[].enabled must be spelled out as true (CNPG defaults it; plugins is an atomic "
+            "list, so omitting it keeps ArgoCD OutOfSync, D-BCP-5)"
+        )
+    if plugin.get("isWALArchiver") is not True:
+        raise ValueError("spec.plugins[].isWALArchiver must be true (otherwise no WAL archiving, no PITR)")
+    params = plugin.get("parameters") or {}
+    store_name = params.get("barmanObjectName")
+    if not isinstance(store_name, str) or not store_name.strip():
+        raise ValueError("spec.plugins[].parameters.barmanObjectName must name the ObjectStore")
+    cluster_name = cluster["metadata"]["name"]
+    server_name = params.get("serverName", cluster_name)
+    if server_name != cluster_name:
+        raise ValueError(
+            f"plugin serverName {server_name!r} differs from {cluster_name!r}, the in-tree default the "
+            "existing archive was written under: base backups and WAL would split into two catalogues"
+        )
+
+    stores = [
+        r for r in resources
+        if r.get("apiVersion") == "barmancloud.cnpg.io/v1" and r.get("kind") == "ObjectStore"
+        and r.get("metadata", {}).get("name") == store_name
+    ]
+    if len(stores) != 1:
+        raise ValueError(f"expected one ObjectStore {store_name!r} (barmancloud.cnpg.io/v1), found {len(stores)}")
+    store = stores[0]
+    if store["metadata"].get("namespace") != ns:
+        raise ValueError(f"ObjectStore {store_name!r} must be in the Cluster's namespace {ns!r}")
+    if _wave(store) >= _wave(cluster):
+        raise ValueError(f"ObjectStore {store_name!r} sync-wave must be earlier than the Cluster's")
+    store_spec = store.get("spec") or {}
+    barman = store_spec.get("configuration")
     if not isinstance(barman, dict) or not barman:
-        raise ValueError("Cluster 'postgres-main' has missing or empty spec.backup.barmanObjectStore")
+        raise ValueError(f"ObjectStore {store_name!r} has missing or empty spec.configuration")
+    if "serverName" in barman:
+        raise ValueError(
+            "ObjectStore configuration.serverName must stay empty (the plugin rejects it; "
+            "use the Cluster plugin parameter)"
+        )
 
     destination_path = barman.get("destinationPath")
     if not isinstance(destination_path, str) or not destination_path.startswith("s3://"):
@@ -289,7 +341,7 @@ def validate_postgres_backup(resources: list[dict[str, Any]]) -> dict[str, Any]:
     # 2. Secret hygiene: credentials MUST come from secretKeyRef (no inline plaintext)
     s3_creds = barman.get("s3Credentials")
     if not isinstance(s3_creds, dict) or not s3_creds:
-        raise ValueError("spec.backup.barmanObjectStore is missing s3Credentials")
+        raise ValueError("ObjectStore configuration is missing s3Credentials")
 
     for cred_field in ("accessKeyId", "secretAccessKey"):
         ref = s3_creds.get(cred_field)
@@ -312,7 +364,7 @@ def validate_postgres_backup(resources: list[dict[str, Any]]) -> dict[str, Any]:
     # 3. WAL archiving validation (required for PITR)
     wal = barman.get("wal")
     if not isinstance(wal, dict) or not wal:
-        raise ValueError("spec.backup.barmanObjectStore is missing wal archiving configuration")
+        raise ValueError("ObjectStore configuration is missing wal archiving configuration")
 
     wal_compression = wal.get("compression")
     if wal_compression not in ALLOWED_WAL_COMPRESSION:
@@ -321,19 +373,16 @@ def validate_postgres_backup(resources: list[dict[str, Any]]) -> dict[str, Any]:
         )
 
     # 4. Retention policy validation
-    # 리뷰 실측(이슈 #46): CNPG 1.30에서 retentionPolicy는 spec.backup의 직계 필드이고
-    # barmanObjectStore 밑은 정의되지 않은 필드라 CRD가 거부한다. barman.get(...)을
-    # 대체값으로 허용하면 최상위 값을 지우고 중첩시킨 실수를 이 게이트가 통과시키게
-    # 되므로, 잘못 배치된 값이 있으면 그 자체로 실패시킨다(대체 경로로 구제하지 않는다).
+    # 리뷰 실측(이슈 #46): in-tree에서는 spec.backup 직계였고, 플러그인에서는 ObjectStore의 spec.retentionPolicy다
+    # (configuration 밑은 CRD에 없는 필드). 잘못 배치된 값을 대체 경로로 구제하지 않고 그 자체로 실패시킨다.
     if "retentionPolicy" in barman:
         raise ValueError(
-            "retentionPolicy must not be nested under spec.backup.barmanObjectStore "
-            "(CNPG 1.30 defines it directly under spec.backup; the nested field is unknown "
-            "to the CRD and will be rejected)"
+            "retentionPolicy must not be nested under ObjectStore spec.configuration "
+            "(the plugin reads spec.retentionPolicy; the nested field is unknown to the CRD)"
         )
-    retention = backup.get("retentionPolicy")
+    retention = store_spec.get("retentionPolicy")
     if not isinstance(retention, str) or not retention.strip():
-        raise ValueError("spec.backup.retentionPolicy must be set")
+        raise ValueError("ObjectStore spec.retentionPolicy must be set")
     if not RETENTION_PATTERN.match(retention.strip()):
         raise ValueError(
             f"retentionPolicy must match CNPG duration format '^[1-9][0-9]*[dwm]$' (e.g. '30d'), got: {retention!r}"
@@ -368,15 +417,19 @@ def validate_postgres_backup(resources: list[dict[str, Any]]) -> dict[str, Any]:
         raise ValueError(f"ScheduledBackup/{sched_name} schedule is invalid: {cron_err}")
 
     method = sched_spec.get("method", "barmanObjectStore")
-    if method != "barmanObjectStore":
+    if method != "plugin":
         raise ValueError(
-            f"ScheduledBackup/{sched_name} method must be 'barmanObjectStore', got: {method!r}"
+            f"ScheduledBackup/{sched_name} method must be 'plugin' (D-BCP-3), got: {method!r}"
         )
+    if (sched_spec.get("pluginConfiguration") or {}).get("name") != PLUGIN_NAME:
+        raise ValueError(f"ScheduledBackup/{sched_name} pluginConfiguration.name must be {PLUGIN_NAME!r}")
 
     bucket_provisioning = validate_bucket_provisioning(resources, destination_path)
 
     return {
         "cluster": f"{ns}/postgres-main",
+        "objectStore": f"{ns}/{store_name}",
+        "serverName": server_name,
         "bucketProvisioning": bucket_provisioning,
         "destinationPath": destination_path,
         "endpointURL": endpoint_url,
@@ -403,18 +456,10 @@ def _make_valid_fixture() -> list[dict[str, Any]]:
         "kind": "Cluster",
         "metadata": {"name": "postgres-main", "namespace": "database"},
         "spec": {
-            "backup": {
-                "barmanObjectStore": {
-                    "destinationPath": "s3://beluga-postgres-backups/",
-                    "endpointURL": "http://seaweedfs-s3.storage.svc.cluster.local:8333",
-                    "s3Credentials": {
-                        "accessKeyId": {"name": "postgres-backup-s3-credential", "key": "access-key"},
-                        "secretAccessKey": {"name": "postgres-backup-s3-credential", "key": "secret-key"},
-                    },
-                    "wal": {"compression": "gzip"},
-                },
-                "retentionPolicy": "30d",
-            }
+            "plugins": [{
+                "name": PLUGIN_NAME, "enabled": True, "isWALArchiver": True,
+                "parameters": {"barmanObjectName": "postgres-main-backups", "serverName": "postgres-main"},
+            }],
         },
     }
     scheduled = {
@@ -424,7 +469,8 @@ def _make_valid_fixture() -> list[dict[str, Any]]:
         "spec": {
             "cluster": {"name": "postgres-main"},
             "backupOwnerReference": "self",
-            "method": "barmanObjectStore",
+            "method": "plugin",
+            "pluginConfiguration": {"name": PLUGIN_NAME},
             "schedule": "0 0 2 * * *",
         },
     }
@@ -488,7 +534,25 @@ def _make_valid_fixture() -> list[dict[str, Any]]:
                  "egress": [{"to": [{"podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}],
                              "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]}]},
     }
-    return [cluster, scheduled, job, cm, sts, svc, np_s3, np_dns]
+    store = {
+        "apiVersion": "barmancloud.cnpg.io/v1",
+        "kind": "ObjectStore",
+        "metadata": {"name": "postgres-main-backups", "namespace": "database",
+                     "annotations": {"argocd.argoproj.io/sync-wave": "-1"}},
+        "spec": {
+            "retentionPolicy": "30d",
+            "configuration": {
+                "destinationPath": "s3://beluga-postgres-backups/",
+                "endpointURL": "http://seaweedfs-s3.storage.svc.cluster.local:8333",
+                "s3Credentials": {
+                    "accessKeyId": {"name": "postgres-backup-s3-credential", "key": "access-key"},
+                    "secretAccessKey": {"name": "postgres-backup-s3-credential", "key": "secret-key"},
+                },
+                "wal": {"compression": "gzip"},
+            },
+        },
+    }
+    return [cluster, scheduled, job, cm, sts, svc, np_s3, np_dns, store]
 
 
 def self_test() -> int:
@@ -501,73 +565,106 @@ def self_test() -> int:
 
     negative_cases: list[tuple[str, Any]] = []
 
-    # Missing spec.backup
+    # D-BCP-3: in-tree configuration left next to the plugin
     c = copy.deepcopy(base)
-    del c[0]["spec"]["backup"]
-    negative_cases.append(("missing spec.backup", c))
+    c[0]["spec"]["backup"] = {"barmanObjectStore": {"destinationPath": "s3://beluga-postgres-backups/"}}
+    negative_cases.append(("in-tree barmanObjectStore still declared", c))
 
-    # Empty spec.backup
     c = copy.deepcopy(base)
-    c[0]["spec"]["backup"] = {}
-    negative_cases.append(("empty spec.backup", c))
+    c[0]["spec"]["backup"] = {"retentionPolicy": "30d"}
+    negative_cases.append(("orphaned spec.backup.retentionPolicy", c))
 
-    # Missing barmanObjectStore
     c = copy.deepcopy(base)
-    del c[0]["spec"]["backup"]["barmanObjectStore"]
-    negative_cases.append(("missing barmanObjectStore", c))
+    del c[0]["spec"]["plugins"]
+    negative_cases.append(("no plugins (no archiving at all)", c))
+
+    c = copy.deepcopy(base)
+    c[0]["spec"]["plugins"].append(copy.deepcopy(c[0]["spec"]["plugins"][0]))
+    negative_cases.append(("plugin listed twice", c))
+
+    c = copy.deepcopy(base)
+    del c[0]["spec"]["plugins"][0]["enabled"]
+    negative_cases.append(("plugin enabled left to the default (D-BCP-5)", c))
+
+    c = copy.deepcopy(base)
+    c[0]["spec"]["plugins"][0]["isWALArchiver"] = False
+    negative_cases.append(("plugin is not the WAL archiver", c))
+
+    c = copy.deepcopy(base)
+    del c[0]["spec"]["plugins"][0]["parameters"]["barmanObjectName"]
+    negative_cases.append(("no barmanObjectName", c))
+
+    c = copy.deepcopy(base)
+    c[0]["spec"]["plugins"][0]["parameters"]["serverName"] = "postgres-main-v2"
+    negative_cases.append(("serverName splits the archive", c))
+
+    c = copy.deepcopy(base)
+    del c[8]
+    negative_cases.append(("referenced ObjectStore not rendered", c))
+
+    c = copy.deepcopy(base)
+    c[8]["metadata"]["namespace"] = "platform-system"
+    negative_cases.append(("ObjectStore in another namespace", c))
+
+    c = copy.deepcopy(base)
+    del c[8]["metadata"]["annotations"]
+    negative_cases.append(("ObjectStore not ordered before the Cluster", c))
+
+    c = copy.deepcopy(base)
+    c[8]["spec"]["configuration"]["serverName"] = "postgres-main"
+    negative_cases.append(("serverName in the ObjectStore", c))
 
     # Invalid destinationPath
     c = copy.deepcopy(base)
-    c[0]["spec"]["backup"]["barmanObjectStore"]["destinationPath"] = "http://not-an-s3-uri"
+    c[8]["spec"]["configuration"]["destinationPath"] = "http://not-an-s3-uri"
     negative_cases.append(("invalid destinationPath", c))
 
     # Missing endpointURL
     c = copy.deepcopy(base)
-    del c[0]["spec"]["backup"]["barmanObjectStore"]["endpointURL"]
+    del c[8]["spec"]["configuration"]["endpointURL"]
     negative_cases.append(("missing endpointURL", c))
 
     # Inline plaintext accessKeyId
     c = copy.deepcopy(base)
-    c[0]["spec"]["backup"]["barmanObjectStore"]["s3Credentials"]["accessKeyId"] = "PLAINTEXT_KEY_ID"
+    c[8]["spec"]["configuration"]["s3Credentials"]["accessKeyId"] = "PLAINTEXT_KEY_ID"
     negative_cases.append(("inline plaintext accessKeyId", c))
 
     # Inline plaintext secretAccessKey
     c = copy.deepcopy(base)
-    c[0]["spec"]["backup"]["barmanObjectStore"]["s3Credentials"]["secretAccessKey"] = "PLAINTEXT_SECRET"
+    c[8]["spec"]["configuration"]["s3Credentials"]["secretAccessKey"] = "PLAINTEXT_SECRET"
     negative_cases.append(("inline plaintext secretAccessKey", c))
 
     # Missing key in secretKeyRef
     c = copy.deepcopy(base)
-    del c[0]["spec"]["backup"]["barmanObjectStore"]["s3Credentials"]["accessKeyId"]["key"]
+    del c[8]["spec"]["configuration"]["s3Credentials"]["accessKeyId"]["key"]
     negative_cases.append(("missing secretKeyRef key", c))
 
     # Missing wal archiving
     c = copy.deepcopy(base)
-    del c[0]["spec"]["backup"]["barmanObjectStore"]["wal"]
+    del c[8]["spec"]["configuration"]["wal"]
     negative_cases.append(("missing wal archiving", c))
 
     # Invalid wal compression
     c = copy.deepcopy(base)
-    c[0]["spec"]["backup"]["barmanObjectStore"]["wal"]["compression"] = "7zip"
+    c[8]["spec"]["configuration"]["wal"]["compression"] = "7zip"
     negative_cases.append(("invalid wal compression", c))
 
     # Missing retentionPolicy
     c = copy.deepcopy(base)
-    del c[0]["spec"]["backup"]["retentionPolicy"]
+    del c[8]["spec"]["retentionPolicy"]
     negative_cases.append(("missing retentionPolicy", c))
 
-    # retentionPolicy nested under barmanObjectStore instead of spec.backup (CNPG rejects
-    # this as an unknown field - reviewer-found gap: the gate must not treat it as a
-    # valid alternate location)
+    # retentionPolicy nested under configuration instead of spec (unknown to the CRD; the gate
+    # must not treat it as a valid alternate location)
     c = copy.deepcopy(base)
-    del c[0]["spec"]["backup"]["retentionPolicy"]
-    c[0]["spec"]["backup"]["barmanObjectStore"]["retentionPolicy"] = "30d"
-    negative_cases.append(("retentionPolicy nested under barmanObjectStore", c))
+    del c[8]["spec"]["retentionPolicy"]
+    c[8]["spec"]["configuration"]["retentionPolicy"] = "30d"
+    negative_cases.append(("retentionPolicy nested under configuration", c))
 
     # Invalid retentionPolicy format (e.g. non-duration, negative, zero)
     for bad_ret in ("invalid", "-10d", "0d", "30days", "1y"):
         c = copy.deepcopy(base)
-        c[0]["spec"]["backup"]["retentionPolicy"] = bad_ret
+        c[8]["spec"]["retentionPolicy"] = bad_ret
         negative_cases.append((f"invalid retentionPolicy '{bad_ret}'", c))
 
     # Missing ScheduledBackup
@@ -579,6 +676,14 @@ def self_test() -> int:
     c = copy.deepcopy(base)
     c[1]["spec"]["cluster"]["name"] = "other-cluster"
     negative_cases.append(("ScheduledBackup targeting different cluster", c))
+
+    c = copy.deepcopy(base)
+    c[1]["spec"]["method"] = "barmanObjectStore"
+    negative_cases.append(("ScheduledBackup still in-tree", c))
+
+    c = copy.deepcopy(base)
+    del c[1]["spec"]["pluginConfiguration"]
+    negative_cases.append(("ScheduledBackup without pluginConfiguration", c))
 
     # ScheduledBackup with wrong backupOwnerReference
     c = copy.deepcopy(base)

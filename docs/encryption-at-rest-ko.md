@@ -28,7 +28,7 @@
 | Kafka | 5Gi 영구 클레임 볼륨 3개(JBOD, `deleteClaim: false`): 저장 시 설정 없음 | [`03-strimzi-kafka.yaml:25-31`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L25-L31) |
 | SeaweedFS (레이크하우스 데이터, Postgres 백업) | StatefulSet PVC 5Gi: `weed server -s3 ... -dir=/data`로 시작하며 `-encryptVolumeData`나 SSE 설정 없음 | [`01-seaweedfs.yaml:143-150`](../gitops/charts/beluga-data/templates/01-seaweedfs.yaml#L143-L150), [`:185-191`](../gitops/charts/beluga-data/templates/01-seaweedfs.yaml#L185-L191) |
 | OpenLDAP, APISIX etcd | PVC 2Gi/1Gi 및 1Gi | [`openldap.yaml:55-74`](../gitops/charts/beluga-platform/templates/openldap.yaml#L55-L74), [`apisix-infra.yaml:10-19`](../gitops/charts/beluga-platform/templates/apisix-infra.yaml#L10-L19) |
-| PostgreSQL 백업 | 동일 SeaweedFS의 S3 버킷 `beluga-postgres-backups`, 평문 `http://`; gzip 압축만; 보존 30d; `barmanObjectStore`; `encryption` 필드 없음 | [`02-cnpg.yaml:56-71`](../gitops/charts/beluga-data/templates/02-cnpg.yaml#L56-L71) |
+| PostgreSQL 백업 | 동일 SeaweedFS의 S3 버킷 `beluga-postgres-backups`, 평문 `http://`; gzip 압축만; 보존 30d; Barman Cloud Plugin ObjectStore `postgres-main-backups`(D-BCP-3); `encryption` 필드 없음 | [`02-cnpg.yaml:192-215`](../gitops/charts/beluga-data/templates/02-cnpg.yaml#L192-L215) |
 | 백업 자격증명 범위 | S3 아이덴티티가 백업 버킷으로 제한 | [`01-seaweedfs.yaml:37`](../gitops/charts/beluga-data/templates/01-seaweedfs.yaml#L37) |
 | Kubernetes Secret | k3s 서버 플래그에 `--secrets-encryption` 없음 | [`02-k8s-init.sh:27`](../scripts/cluster/02-k8s-init.sh#L27) |
 | 노드 디스크 | VM 박스 `dasomel/ubuntu-26.04-xfs`(파일시스템 선택일 뿐) | [`Vagrantfile:51`](../Vagrantfile#L51) |

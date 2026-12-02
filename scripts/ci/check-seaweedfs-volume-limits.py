@@ -12,7 +12,8 @@ SeaweedFS 4.41 sources: weed/command/server.go, weed/command/scaffold/master.tom
 2. `-master.volumeSizeLimitMB=M` is explicit, 1..30000.
 3. env WEED_MASTER_VOLUME_GROWTH_COPY_1=G is explicit and >= 1 (master.toml
    [master.volume_growth] copy_1; replication 000 grows G volumes per new collection; default 7).
-4. Retention-driven demand: retention days (rendered CNPG Cluster spec.backup.retentionPolicy)
+4. Retention-driven demand: retention days (rendered ObjectStore spec.retentionPolicy of the Barman
+   Cloud Plugin store that postgres-main archives to, D-BCP-3; in-tree spec.backup before that)
    x measured daily backup volume + current WAL backlog must fit in the nominal capacity N x M
    with CAPACITY_HEADROOM, and in volume slots.
 5. Slot demand, pool shared by ALL buckets (backups and beluga-lake fail together when it runs out):
@@ -124,7 +125,13 @@ def validate_seaweedfs_volume_limits(resources: list[dict[str, Any]]) -> dict[st
     cluster = next((r for r in resources if r.get("kind") == "Cluster" and r["metadata"]["name"] == "postgres-main"), None)
     if cluster is None:
         raise ValueError("CNPG Cluster postgres-main not found (retention drives the volume demand)")
-    ret = str(cluster["spec"].get("backup", {}).get("retentionPolicy", ""))
+    # D-BCP-3: retention moved from the Cluster (in-tree) to the plugin's ObjectStore.
+    store_name = next((p.get("parameters", {}).get("barmanObjectName") for p in cluster["spec"].get("plugins") or []
+                       if p.get("name") == "barman-cloud.cloudnative-pg.io" and p.get("isWALArchiver")), None)
+    store = next((r for r in resources if r.get("kind") == "ObjectStore" and r["metadata"]["name"] == store_name), None)
+    if store is None:
+        raise ValueError(f"ObjectStore {store_name!r} of postgres-main not found (retention drives the volume demand)")
+    ret = str(store["spec"].get("retentionPolicy", ""))
     m = re.fullmatch(r"([1-9][0-9]*)([dwm])", ret)
     if not m:
         raise ValueError(f"CNPG retentionPolicy {ret!r} not parseable; the volume model needs it")
@@ -186,8 +193,11 @@ def _valid_fixture() -> list[dict[str, Any]]:
     cm = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "seaweedfs-s3-identities-template"},
           "data": {"identities.json": json.dumps(idents)}}
     cluster = {"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "metadata": {"name": "postgres-main"},
-               "spec": {"backup": {"retentionPolicy": "30d"}}}
-    return [sts, cm, cluster]
+               "spec": {"plugins": [{"name": "barman-cloud.cloudnative-pg.io", "enabled": True, "isWALArchiver": True,
+                                     "parameters": {"barmanObjectName": "postgres-main-backups"}}]}}
+    store = {"apiVersion": "barmancloud.cnpg.io/v1", "kind": "ObjectStore", "metadata": {"name": "postgres-main-backups"},
+             "spec": {"retentionPolicy": "30d"}}
+    return [sts, cm, cluster, store]
 
 
 def self_test() -> int:
@@ -236,11 +246,13 @@ def self_test() -> int:
     c1 = copy.deepcopy(base); one_more(c1)
     assert validate_seaweedfs_volume_limits(c1)["slotDemandEnvIgnored"] == 43, "headroom double-counted"
     mut("20 new buckets push slot demand over -volume.max", many_buckets)
-    mut("retention grown to 12m (slots/capacity)", lambda c: c[2]["spec"]["backup"].update(retentionPolicy="12m"))
-    mut("retentionPolicy missing", lambda c: c[2]["spec"]["backup"].pop("retentionPolicy"))
+    mut("retention grown to 12m (slots/capacity)", lambda c: c[3]["spec"].update(retentionPolicy="12m"))
+    mut("retentionPolicy missing", lambda c: c[3]["spec"].pop("retentionPolicy"))
+    mut("plugin ObjectStore missing", lambda c: c.pop(3))
+    mut("postgres-main has no WAL-archiver plugin", lambda c: c[2]["spec"].pop("plugins"))
     mut("CNPG Cluster missing", lambda c: c.pop(2))
     mut("PVC template missing", lambda c: c[0]["spec"].pop("volumeClaimTemplates"))
-    cases.append(("StatefulSet missing", [base[1], base[2]]))
+    cases.append(("StatefulSet missing", [base[1], base[2], base[3]]))
 
     for desc, fixture in cases:
         try:

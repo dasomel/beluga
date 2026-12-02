@@ -9,10 +9,18 @@
    namespace, guards node memory, keeps
    the restore target off the control-plane node, never declares a `backup` section, and always
    cleans up through an EXIT trap.
+4. D-BCP-6: the restore target is built from the source as declared. For a Barman Cloud Plugin
+   source (postgres-main after D-BCP-3, manager-db) it gets a drill-namespace ObjectStore copy and
+   recovers through externalClusters[].plugin with the source's server name; for an in-tree source
+   (a D-BCP-3 rollback) through externalClusters[].barmanObjectStore. Never a `plugins` entry or
+   retention on the copy, so the drill cannot archive or prune. Sources are limited to the two
+   backed-up clusters.
 """
+import json
 import os
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -20,13 +28,39 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 CHART = ROOT / "gitops/charts/beluga-data"
+PLATFORM = ROOT / "gitops/charts/beluga-platform"
 SCRIPT = (ROOT / "tests/34-postgres-restore-verify.sh").read_text(encoding="utf-8")
 
 
-def render(*args):
-    out = subprocess.check_output(["helm", "template", "beluga-data", str(CHART), *args], text=True,
+def render(*args, chart=CHART):
+    out = subprocess.check_output(["helm", "template", chart.name, str(chart), *args], text=True,
                                   env={**os.environ, "KUBECONFIG": os.devnull})
     return [d for d in yaml.safe_load_all(out) if d]
+
+
+def heredoc(start):
+    """The python program of the script's heredoc that follows `start`."""
+    body = SCRIPT[SCRIPT.index(start):]
+    body = body[body.index("<<'PY'\n") + len("<<'PY'\n"):]
+    return body[:body.index("\nPY\n")]
+
+
+def run_heredoc(start, *docs_and_args):
+    with tempfile.TemporaryDirectory() as tmp:
+        args = []
+        for i, item in enumerate(docs_and_args):
+            if isinstance(item, dict):
+                path = Path(tmp) / f"{i}.json"
+                path.write_text(json.dumps(item), encoding="utf-8")
+                args.append(str(path))
+            else:
+                args.append(item)
+        return subprocess.run(["python3", "-c", heredoc(start), *args], capture_output=True, text=True)
+
+
+def one(docs, kind, name):
+    (found,) = [d for d in docs if d["kind"] == kind and d["metadata"]["name"] == name]
+    return found
 
 
 def drill_policies(docs):
@@ -66,10 +100,14 @@ class RestoreDrillTest(unittest.TestCase):
         self.assertIn("/^    clusterName:/", SCRIPT)
         self.assertIn('"${DRILL_NS}" == "${SOURCE_NS}" || "${DRILL}" == "${SOURCE}"', SCRIPT)
         self.assertIn('get namespace "${DRILL_NS}"', SCRIPT)
-        # The drill never names postgres-main as anything but the read-only source.
+        # The drill never names a production cluster as anything but the read-only source, and
+        # accepts only the two backed-up clusters as sources.
+        allowed = (r'^#|^SOURCE_REF="\$\{RESTORE_SOURCE:-database/postgres-main\}"$'
+                   r'|^  database/postgres-main\|platform-system/manager-db\) ;;$'
+                   r'|^  \*\) log_error "RESTORE_SOURCE must be database/postgres-main or platform-system/manager-db')
         for line in SCRIPT.splitlines():
-            if "postgres-main" in line:
-                self.assertRegex(line, r"^SOURCE=postgres-main$|^#")
+            if "postgres-main" in line or "manager-db" in line:
+                self.assertRegex(line, allowed)
 
     def test_script_is_opt_in_and_keeps_no_applied_copy_of_the_secret(self):
         self.assertIn("# LIVE ONLY, mutating: explicit opt-in (RESTORE_DRILL=1)", SCRIPT)
@@ -86,6 +124,10 @@ class RestoreDrillTest(unittest.TestCase):
         self.assertIn('"node-role.kubernetes.io/control-plane", "operator": "DoesNotExist"', SCRIPT)
         self.assertIn('"bootstrap": {"recovery": {"source": "origin"}}', SCRIPT)
         self.assertNotRegex(SCRIPT, re.compile(r'"backup"\s*:'))
+        self.assertNotRegex(SCRIPT, re.compile(r'"plugins"\s*:'))
+        self.assertNotRegex(SCRIPT, re.compile(r'"retentionPolicy"\s*:'))
+        # The manifest is built before the namespace exists, so a source it cannot read leaves nothing.
+        self.assertLess(SCRIPT.index('> "${CHECK_DIR}/drill.json" <<\'PY\''), SCRIPT.index('create namespace "${DRILL_NS}"'))
 
     def test_wal_distance_tolerates_non_segment_names_and_a_switch(self):
         # A timeline history file (00000002.history) must not reach the hex cast: only a name that
@@ -107,3 +149,72 @@ class RestoreDrillTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DrillManifestTest(unittest.TestCase):
+    """D-BCP-6: run the script's own manifest builder against the rendered sources."""
+    START = '> "${CHECK_DIR}/drill.json" <<\'PY\''
+    PLUGIN = "barman-cloud.cloudnative-pg.io"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.data = render()
+        cls.platform = render(chart=PLATFORM)
+
+    def build(self, cluster, store):
+        res = run_heredoc(self.START, cluster, store, "beluga-restore-drill", "restore-drill")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return json.loads(res.stdout)
+
+    def check_plugin_source(self, cluster, store, server, secret):
+        out = self.build(cluster, store)
+        self.assertEqual(out["secrets"], [secret])
+        copy, drill = out["items"]
+        self.assertEqual((copy["kind"], copy["metadata"]["namespace"]), ("ObjectStore", "beluga-restore-drill"))
+        expected = json.loads(json.dumps(store["spec"]["configuration"]))
+        expected["wal"]["maxParallel"] = 4
+        self.assertEqual(copy["spec"]["configuration"], expected)
+        self.assertNotIn("retentionPolicy", copy["spec"])
+        self.assertEqual(copy["spec"]["instanceSidecarConfiguration"]["resources"],
+                         store["spec"]["instanceSidecarConfiguration"]["resources"])
+        spec = drill["spec"]
+        self.assertNotIn("plugins", spec)
+        self.assertNotIn("backup", spec)
+        self.assertEqual(spec["externalClusters"], [{"name": "origin", "plugin": {"name": self.PLUGIN, "parameters": {
+            "barmanObjectName": copy["metadata"]["name"], "serverName": server}}}])
+        self.assertEqual(spec["bootstrap"], {"recovery": {"source": "origin"}})
+
+    def test_postgres_main_plugin_source(self):
+        self.check_plugin_source(one(self.data, "Cluster", "postgres-main"),
+                                 one(self.data, "ObjectStore", "postgres-main-backups"),
+                                 "postgres-main", "postgres-backup-s3-credential")
+
+    def test_manager_db_plugin_source(self):
+        # T8: the same drill restores manager-db's audit database.
+        self.check_plugin_source(one(self.platform, "Cluster", "manager-db"),
+                                 one(self.platform, "ObjectStore", "manager-db-backups"),
+                                 "manager-db", "manager-db-backup-s3-credential")
+
+    def test_in_tree_source_still_restores(self):
+        # A D-BCP-3 rollback brings spec.backup.barmanObjectStore back; the drill must follow it.
+        cluster = json.loads(json.dumps(one(self.data, "Cluster", "postgres-main")))
+        store = one(self.data, "ObjectStore", "postgres-main-backups")
+        del cluster["spec"]["plugins"]
+        cluster["spec"]["backup"] = {"barmanObjectStore": store["spec"]["configuration"], "retentionPolicy": "30d"}
+        out = self.build(cluster, {})
+        (drill,) = out["items"]
+        (origin,) = drill["spec"]["externalClusters"]
+        self.assertEqual(origin["barmanObjectStore"]["serverName"], "postgres-main")
+        self.assertEqual(origin["barmanObjectStore"]["destinationPath"], "s3://beluga-postgres-backups/")
+        self.assertEqual(out["secrets"], ["postgres-backup-s3-credential"])
+
+    def test_mechanism_detection(self):
+        start = 'STORE_NAME="$(python3 - "${CHECK_DIR}/source.json" <<\'PY\''
+        main = one(self.data, "Cluster", "postgres-main")
+        res = run_heredoc(start, main)
+        self.assertEqual((res.returncode, res.stdout.strip()), (0, "postgres-main-backups"))
+        bare = json.loads(json.dumps(main))
+        del bare["spec"]["plugins"]
+        self.assertNotEqual(run_heredoc(start, bare).returncode, 0)
+        bare["spec"]["backup"] = {"barmanObjectStore": {"destinationPath": "s3://x/"}}
+        self.assertEqual(run_heredoc(start, bare).stdout.strip(), "-")
