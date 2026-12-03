@@ -173,6 +173,36 @@ and Alertmanager over Grafana-managed evaluation. ADR-0010 is occupied; use 0011
   false on a single-node lab; tune the threshold from live lag samples. Evidence: metric semantics from
   the 4.41 source and two scratch servers; render checks; firing not verified live.
 
+- **D-ALERT-34 — internal portal receiver: Beluga Manager (2026-12-03).** Owner decision: for now the
+  notification destination is the internal portal, not an external channel. `observability.alertmanager.portal`
+  adds a webhook receiver `manager-portal` (`send_resolved: true`, `max_alerts: 100`) that posts Alertmanager
+  webhook v4 to `POST /api/v1/alerts/alertmanager` on `manager-domain-api` (D-MALERT-1..4 in the
+  [API reference](../../manager/docs/api-reference.md#alerts)). URL and bearer token are files of the
+  bootstrap-created Secret `alertmanager-portal-receiver` (`url`, `token`; `url_file` and
+  `http_config.authorization.credentials_file`), never chart values or ConfigMap text;
+  `01-argocd-bootstrap.sh --alert-receiver-secrets-only` creates it idempotently without printing it, and the
+  full bootstrap calls the same function. The URL is the Service FQDN
+  `manager-domain-api.platform-system.svc.cluster.local:8787`; the Manager mounts only the `token` key.
+  Both mounts are `optional` (Alertmanager v0.34.2 starts and reports ready with the files missing; delivery
+  then fails and is counted), so a missing Secret degrades delivery instead of blocking the `Recreate` rollout
+  D-ALERT-32 warns about. Routing: `Watchdog` goes only to the portal as a heartbeat (10s / 5m / 10m), stored
+  by the Manager as a heartbeat rather than an alert and shown stale after 30 minutes without a firing delivery;
+  every other alert goes to the portal with `continue: true`, so D-ALERT-32 receiver routes still match after it.
+  Network: `alertmanager-egress` gains TCP 8787 to `app=manager-domain-api` only, and
+  `manager-alert-intake-ingress` admits TCP 8787 to the Manager from `app=alertmanager` only (plain
+  NetworkPolicy; other Manager ingress policies are unchanged). The intake is not routed through the gateway: it
+  answers 404 when `X-Forwarded-For`, `Forwarded` or `X-Real-IP` is present, which APISIX always sets.
+  Shipped `enabled: false`: the pinned Manager image predates the intake, so the follow-up PR that pins the
+  Manager images built from this change flips it to `true` (two-step pattern of D-MQH-3 / D-MCAT-7). Render
+  fails on a malformed or colliding `name` or an empty `secretName`.
+  Cost: a bearer token over in-cluster plain HTTP (no mesh TLS in Beluga); the token is the only intake
+  authentication besides the NetworkPolicy. Delivery counters in Alertmanager v0.34.2 carry no receiver label,
+  so test 31 attributes webhook successes to the portal only while it is the only webhook receiver.
+  Escape: `portal.enabled: false` (byte-identical to the previous render). Evidence: render checks
+  (`tests/test_alertmanager_portal_receiver.py`, `check-alerting-pipeline.py` `portal` / `portal-kakao`),
+  `amtool check-config` and a local delivery run with the pinned Alertmanager against the real Manager app and
+  Postgres; not yet delivered on a live cluster.
+
 ## Node safeguards follow-up (#45 / #408)
 
 D-ALERT-22 adds working-set headroom warning <15%/5m and critical <10%/2m,
@@ -194,9 +224,11 @@ no live cluster; the colima observations above are supplied by the orchestrator.
 To confirm live: test 31 after deployment and >1m warmup; confirm chart-managed
 Cilium rules, authenticated kubelet TLS scrapes on all nodes and both CNPG clusters; verify Grafana SSO rule
 and Alertmanager views. Under separately authorized restart testing, observe
-pending-state restoration and persistence of silences/nflog. The notification destination
-(which channel, its Secret and egress rule; the mechanism is D-ALERT-32), owner response targets,
-HA and per-pod storage remain open.
+pending-state restoration and persistence of silences/nflog. Since D-ALERT-34 the
+destination is the internal portal; after the Manager pin PR enables it, confirm the portal block of test 31
+(routing, webhook delivery counters, Manager intake) and the console Alerts view. An external channel
+(its Secret and egress rule; the mechanism is D-ALERT-32), owner response targets, HA and per-pod storage
+remain open.
 
 Rollback: revert chart/values/rules and corresponding inventory together via GitOps.
 Removing PVC declaration does not authorize deleting stored silences. No hooks added.

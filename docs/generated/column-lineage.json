@@ -31,6 +31,10 @@
     {
       "path": "gitops/charts/beluga-platform/files/manager-db/migrations/0001_sso_change.sql",
       "sha256": "58b91ca262011de0f290a736dd4c47d305db2fd35fddadec9b2b476ffc33bf8f"
+    },
+    {
+      "path": "gitops/charts/beluga-platform/files/manager-db/migrations/0002_alerts.sql",
+      "sha256": "74017096e8330d07e2ec416406196b343cefc3c601b3fa2e098132bdf3f48bd9"
     }
   ],
   "transformations": [

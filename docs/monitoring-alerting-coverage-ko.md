@@ -1,6 +1,30 @@
 # 서비스 수준 모니터링, 알림 및 인시던트 대응 커버리지 (제안)
 
 
+## 내부 포털 수신자: Beluga Manager (2026-12-03)
+
+소유자 결정: 당분간 Alertmanager는 외부 채널 대신 내부 포털인 Beluga Manager로 통지한다. D-ALERT-34
+([ADR-0011](adr/0011-alerting-vmalert-alertmanager-ko.md))는 `manager-portal` 웹훅 수신자와 Manager 인테이크
+(D-MALERT-1..4, [API 레퍼런스](../manager/docs/api-reference-ko.md#경보))를 추가한다. 콘솔 **플랫폼 경보** 화면이
+전달된 경보와 `Watchdog` 하트비트 패널을 보여 준다. 규칙은 바뀌지 않는다(23개).
+
+- **Manager 고정 전까지 꺼짐.** 고정된 Manager 이미지에 인테이크가 아직 없어 `observability.alertmanager.portal.enabled`는
+  `false`로 배포한다. 이 변경으로 빌드된 Manager 이미지를 고정하는 후속 PR이 `true`로 바꾸며, 그 동기화 전에
+  `scripts/gitops/01-argocd-bootstrap.sh --alert-receiver-secrets-only`를 실행한다. 절차와 문제 해결:
+  [런북](runbooks/alertmanager-portal-receiver-ko.md).
+- **켰을 때 라우팅.** `Watchdog`은 10분마다 포털로만 가서 하트비트로 표시되므로(firing 전달이 30분 없으면 stale),
+  vmalert -> Alertmanager -> Manager 경로가 조용히 끊기면 콘솔에서 보인다. 그 밖의 경보는 `continue: true`로 먼저
+  포털에 가므로, 아래 D-ALERT-32 수신자를 켰다면 `critical`/`warning`은 그쪽에도 그대로 간다.
+- **클러스터 안에서만.** URL과 토큰은 부트스트랩 Secret `alertmanager-portal-receiver`에서 온다. Alertmanager 송신은
+  `manager-domain-api:8787`만 추가되고 `manager-alert-intake-ingress`는 그 포트로 Alertmanager만 받는다. 게이트웨이
+  경로는 거부된다(프록시 헤더가 있으면 404).
+- **증거.** 렌더 검사와 로컬 전달 실행(고정 Alertmanager v0.34.2 -> 실제 Manager 앱 -> Postgres: 전달 3회 수락,
+  Watchdog 하트비트 저장, 시험 경보 한 행으로 저장 후 해소). 라이브 클러스터 전달은 아직 없다. 켜면 `tests/31`이
+  라우팅·웹훅 전달 카운터·Manager 인테이크를 확인한다.
+
+다루지 않는 것: 콘솔에서의 확인(ack)·silence(Alertmanager UI 사용), 사용자별 통지, `Watchdog`의 외부 dead-man 점검
+(포털 하트비트는 같은 클러스터 안에 있다).
+
 ## 백업 사본 신선도 경보 (2026-12-02, #5)
 
 규칙 23개, scrape job 14개: 정적 scrape job 하나 추가. 컴포넌트·RBAC 추가 없음.
@@ -60,8 +84,8 @@ Secret 볼륨이 필수다. 변경이 동기화될 때 Secret이나 키가 없�
 `http://<sink-service>.platform-system.svc.cluster.local:8080/`로 두고, `extraEgress`에 그 파드와 포트를 허용한 뒤
 발화 중인 warning 경보의 POST가 수신 파드 로그에 찍히는지 본다.
 
-다루지 않는 것: 이메일, PagerDuty, 팀별 라우트, `Watchdog`의 외부 dead-man 점검, Beluga Manager에서 발화 중인
-경보 표시(Manager에는 Alertmanager/vmalert 어댑터가 없으며 별도의 설계 변경이다).
+다루지 않는 것: 이메일, PagerDuty, 팀별 라우트, `Watchdog`의 외부 dead-man 점검. Beluga Manager의 경보 표시는
+[내부 포털 수신자](#내부-포털-수신자-beluga-manager-2026-12-03)(D-ALERT-34)가 맡는다.
 
 ## 파드 퇴거 경보 (2026-11-30, #408)
 

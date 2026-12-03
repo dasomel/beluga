@@ -123,6 +123,7 @@ validate:
 	python3 scripts/ci/check-alerting-pipeline.py
 	python3 tests/test_alerting_pipeline_contract.py
 	python3 tests/test_alertmanager_receiver.py
+	python3 tests/test_alertmanager_portal_receiver.py
 	@echo "Checking NetworkPolicy coverage ratchet (Issue #11)..."
 	python3 scripts/ci/check-networkpolicy-coverage.py
 	@echo "Checking rendered Kubernetes security baseline ratchet (Issue #125)..."

@@ -228,6 +228,42 @@ UI는 클러스터·쿼리 상태만 보여주며 SQL을 실행할 수 없습니
 | `BELUGA_SQL_EDITOR_URL` | 편집기의 절대 http(s) 기준 URL, 예: `https://superset.local.beluga.internal/sqllab/`. 자격증명·fragment 불가, 잘못된 값은 `ConfigError`로 기동 실패. 미설정 시 `sqlEditorUrl: null`. |
 | `BELUGA_SQL_EDITOR_DB_ID` | 데이터베이스를 미리 선택하도록 `dbid`로 넘기는 선택적 양의 정수. Superset 6.1 SQL Lab의 `sql` 딥링크는 기본 데이터베이스로 대체하지 않으므로 없으면 데이터베이스가 선택되지 않은 채 열립니다. `BELUGA_SQL_EDITOR_URL`이 필요합니다. |
 
+## 경보
+
+원천: [ADR-0011 D-ALERT-34](https://github.com/dasomel/beluga/blob/main/docs/adr/0011-alerting-vmalert-alertmanager-ko.md)(차트 쪽)와
+[`routes/alerts.ts`](../packages/domain-api/src/routes/alerts.ts). Manager는 Alertmanager의 내부 포털 수신자이며,
+경보 상태·silence·inhibition의 권위는 계속 Alertmanager다.
+
+- **D-MALERT-1 — 인테이크 인증.** `POST /api/v1/alerts/alertmanager`는 콘솔 JWT가 아니라 자체 bearer 토큰으로
+  인증한다. 토큰은 요청마다 `ALERT_INTAKE_TOKEN_FILE`(부트스트랩 Secret `alertmanager-portal-receiver`의 `token` 키,
+  Alertmanager는 같은 키를 `credentials_file`로 읽는다)에서 읽는다. SHA-256 다이제스트를 상수 시간으로 비교하며,
+  파일이 없거나 읽을 수 없거나 32자 미만이면 503 `ALERT_INTAKE_UNCONFIGURED`로 답하고 인증을 끄지 않는다.
+  `X-Forwarded-For`, `Forwarded`, `X-Real-IP`(APISIX가 붙임)가 있으면 일반 404로 답한다. 인테이크는 클러스터
+  안에서만 닿으며 `manager-alert-intake-ingress` NetworkPolicy가 Alertmanager 파드로 제한한다. 인증은 본문을 읽기
+  전에 한다.
+- **D-MALERT-2 — 페이로드.** Alertmanager webhook `version: "4"`, 본문 최대 1 MiB(413 `PAYLOAD_TOO_LARGE`),
+  경보 1-200개. 각 경보는 16자리 hex `fingerprint`, `alertname` 라벨, RFC 3339 `startsAt`, 라벨·주석 각 64개
+  이하(키 128자, 값 4096자)여야 한다. 그 밖은 400 `VALIDATION_ERROR`. 응답은 `{ data: { stored, heartbeats } }`.
+- **D-MALERT-3 — 저장.** manager-db의 `alert_occurrence`, `alert_heartbeat` 테이블(마이그레이션
+  `0002_alerts.sql`, 감사 저장소와 같은 `manager_writer` 롤·풀, 컬럼 단위 권한). `(fingerprint, startsAt)` 키로
+  멱등 upsert하며 해소된 행은 다시 열지 않는다. Alertmanager가 그룹 병합으로 `startsAt`을 앞당기거나 해소를
+  놓쳤으면 같은 fingerprint의 이전 firing 행을 같은 트랜잭션에서 닫는다. `Watchdog`은 경보 목록이 아니라
+  하트비트를 갱신한다(해소된 Watchdog은 세지 않는다). 정리는 인테이크 때 최대 시간당 한 번: `ALERT_RETENTION_DAYS`
+  (기본 30, 1-365)보다 오래된 해소 행과 그동안 재전달되지 않은 firing 행. manager-db가 없거나 다운이면
+  503 `ALERT_STORE_UNAVAILABLE`.
+- **D-MALERT-4 — 조회와 콘솔.** `GET /api/v1/alerts?state=active|resolved|all&severity=critical|warning|info|unknown&page=&pageSize=`
+  (기본 `all`, firing 먼저 그다음 `startsAt` 최신순)와 `GET /api/v1/alerts/heartbeat`(`state` `ok` / 1800초 후 `stale` / `never`)는 일반 콘솔
+  인증을 쓴다. 이벤트처럼 로그인한 사용자 누구나 읽을 수 있고 권한은 넓히지 않는다. 12시간 재전달되지 않은 firing
+  경보는 `stale: true`(루트 `repeat_interval`은 4시간). `runbookUrl`은 http(s)일 때만 반환한다. 콘솔 **플랫폼 경보**
+  화면이 1분마다 갱신해 보여 준다.
+- `GET /api/v1/health`의 `components.alertIntake`는 토큰 경로와 저장소가 모두 연결되면 `configured`다(파일 자체는
+  요청마다 읽는다).
+
+| 변수 | 의미 |
+|---|---|
+| `ALERT_INTAKE_TOKEN_FILE` | 인테이크 토큰 파일의 절대 경로. 미설정 = 인테이크 503 `ALERT_INTAKE_UNCONFIGURED`, 상대 경로는 시작 실패. 차트는 `observability.alertmanager.portal.enabled`일 때만 설정한다. |
+| `ALERT_RETENTION_DAYS` | 해소·무전달 행 보존 일수, 1-365, 기본 30. |
+
 ## 공통 규약
 
 ### 페이지네이션
@@ -296,6 +332,7 @@ UI는 클러스터·쿼리 상태만 보여주며 SQL을 실행할 수 없습니
 - `UNAUTHENTICATED` (HTTP 401): bearer 토큰이 없거나 형식이 틀리거나 만료되었거나 그 밖에 유효하지 않음(모든 실패가 같은 바디를 공유하며 오라클이 없음).
 - `FORBIDDEN` (HTTP 403): 인증은 되었으나 필요한 그룹이 아님(쓰기 게이트, D-MSSO-7).
 - SSO 변경 요청([SSO 변경 요청](#sso-변경-요청-d-msso-8-d-msso-9-d-msso-11-롤아웃-3)): `CONSUMER_NOT_DEPLOYED`, `AUDIT_UNAVAILABLE`, `GIT_WRITER_UNCONFIGURED`, `SERVICE_UNAVAILABLE`(503), `PATCH_REJECTED`, `NO_EFFECTIVE_CHANGE`, `IDEMPOTENCY_MISMATCH`(422), `STALE_BASE`, `OPEN_REQUEST_EXISTS`, `IDEMPOTENCY_KEY_COLLISION`, `REQUEST_IN_FLIGHT`(409), `GIT_WRITE_FAILED`, `GIT_WRITE_UNKNOWN`, `GITHUB_UNAVAILABLE`(502), `REQUEST_NOT_ACTIVE`(409).
+- 경보([경보](#경보)): `ALERT_INTAKE_UNCONFIGURED`, `ALERT_STORE_UNAVAILABLE`(503), `PAYLOAD_TOO_LARGE`(413).
 - `SERVICE_UNAVAILABLE` (HTTP 503): 필요한 업스트림 서비스(예: `query-context`의 Trino)가 사용 불가, 타임아웃이거나 endpoint가 없습니다. `NOT_FOUND`와 구분되며 클라이언트는 재시도할 수 있습니다.
 
 ### Locale-Neutral 페이로드

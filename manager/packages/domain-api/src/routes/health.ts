@@ -29,6 +29,8 @@ export const domainApiHealthSchema = z
         lakekeeper: z.enum(["stub", "live"]),
         // D365-4: all overview sources must be wired before fixtures becomes live.
         fixtures: z.enum(["stub", "partial", "live"]),
+        // D-MALERT-1: whether the Alertmanager intake token path and the alert store are both configured (no file read).
+        alertIntake: z.enum(["configured", "unconfigured"]),
       })
       .openapi({ description: "Last known state of optional dependencies; never affects liveness." }),
   })
@@ -53,7 +55,7 @@ const healthRoute = createRoute({
   },
 });
 
-export function registerHealthRoutes(app: OpenAPIHono, auditStore?: SsoChangeStore, wired: { fixtures?: "stub" | "partial" | "live"; gitWriter?: boolean; argocdReader?: boolean; flink?: boolean; trinoQueryHistory?: boolean; lakekeeper?: boolean } = {}) {
+export function registerHealthRoutes(app: OpenAPIHono, auditStore?: SsoChangeStore, wired: { fixtures?: "stub" | "partial" | "live"; gitWriter?: boolean; argocdReader?: boolean; flink?: boolean; trinoQueryHistory?: boolean; lakekeeper?: boolean; alertIntake?: boolean } = {}) {
   app.openapi(healthRoute, (c) => {
     // 이 프로세스가 요청에 응답할 수 있다는 사실 자체가 "healthy"의 정의다 — 응답할 수
     // 없는 상태(degraded/unavailable)는 이 핸들러가 실행되지 않는 상태와 같다. 내부
@@ -67,6 +69,7 @@ export function registerHealthRoutes(app: OpenAPIHono, auditStore?: SsoChangeSto
       trinoQueryHistory: wired.trinoQueryHistory ? ("live" as const) : ("disabled" as const),
       lakekeeper: wired.lakekeeper ? ("live" as const) : ("stub" as const),
       fixtures: wired.fixtures ?? "stub",
+      alertIntake: wired.alertIntake ? ("configured" as const) : ("unconfigured" as const),
     };
     return c.json({ status: "healthy" as const, version: packageVersion, components }, 200);
   });

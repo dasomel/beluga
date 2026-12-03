@@ -62,7 +62,10 @@ describe.skipIf(SUPER_URL === undefined)("store.pg (real Postgres)", () => {
     for (const role of ["manager_owner", "manager_writer"]) {
       await superPool.query(
         `DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${role}') THEN CREATE ROLE ${role} LOGIN PASSWORD 'pw'; END IF; END $$`,
-      );
+      ).catch((error: { code?: string }) => {
+        // The other integration file may create the same cluster-wide role concurrently (vitest runs files in parallel).
+        if (error.code !== "23505") throw error;
+      });
     }
     await superPool.query(`CREATE DATABASE ${dbName} OWNER manager_owner`);
     ownerPool = new pg.Pool({ connectionString: urlFor("manager_owner", "pw", dbName), max: 2 });

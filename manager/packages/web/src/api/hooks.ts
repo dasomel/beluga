@@ -1,5 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
+  Alert,
+  AlertHeartbeat,
+  AlertSeverity,
   DataAsset,
   DataAssetDetail,
   DataAssetKind,
@@ -91,6 +94,32 @@ export function useEvents() {
       warnIfTruncated('events', result);
       return result;
     },
+  });
+}
+
+// D-MALERT-4: alerts delivered by Alertmanager to the portal. Refreshed every minute while the view is open.
+export const ALERTS_REFETCH_MS = 60_000;
+
+export function useAlerts(state: 'active' | 'resolved' | 'all', severity?: AlertSeverity) {
+  const baseUrl = useApiBaseUrl();
+  return useQuery({
+    queryKey: ['alerts', state, severity ?? ''],
+    queryFn: async () => {
+      const severityParam = severity ? `&severity=${severity}` : '';
+      const result = await apiGet<ListEnvelope<Alert>>(baseUrl, `/api/v1/alerts?pageSize=${LIST_PAGE_SIZE}&state=${state}${severityParam}`);
+      warnIfTruncated('alerts', result);
+      return result;
+    },
+    refetchInterval: ALERTS_REFETCH_MS,
+  });
+}
+
+export function useAlertHeartbeat() {
+  const baseUrl = useApiBaseUrl();
+  return useQuery({
+    queryKey: ['alerts-heartbeat'],
+    queryFn: () => apiGet<AlertHeartbeat>(baseUrl, '/api/v1/alerts/heartbeat'),
+    refetchInterval: ALERTS_REFETCH_MS,
   });
 }
 

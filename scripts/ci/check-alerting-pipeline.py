@@ -353,14 +353,22 @@ def main():
         override = yaml.safe_load(Path(path).read_text()) or {}
         observability = merge(observability, override.get('observability', {}))
     # D-ALERT-32: with the receiver enabled the expected config is values plus the generated receiver/routes.
-    config = expected_alertmanager_config(observability['alertmanager'])
     cilium_enabled = observability.get('ciliumEntityEgress', True)
     combos = [('shop', ['--set', 'shopGenerator.enabled=true']), ('default', []), ('sso', ['-f', str(ROOT / 'gitops/values/sso.yaml')]),
               ('full', ['-f', str(ROOT / 'gitops/values/profile-full.yaml'),
                         '-f', str(ROOT / 'gitops/values/sso.yaml')]),
               ('kakao', ['-f', str(CHART / 'values-kakao.yaml'), '-f', str(ROOT / 'gitops/values/sso.yaml'),
                          '-f', str(ROOT / 'gitops/values/domain-kakao.yaml')])]
+    # D-ALERT-34: the portal receiver ships disabled until the Manager image that serves the intake is pinned; render
+    # and check it enabled too (Vagrant and Kakao values), with its own expected config.
+    portal_on = ['--set', 'observability.alertmanager.portal.enabled=true']
+    combos += [('portal', list(portal_on)), ('portal-kakao', ['-f', str(CHART / 'values-kakao.yaml'), '-f',
+               str(ROOT / 'gitops/values/sso.yaml'), '-f', str(ROOT / 'gitops/values/domain-kakao.yaml'), *portal_on])]
+    portal_observability = merge(observability, {'alertmanager': {'portal': {'enabled': True}}})
     for label, flags in combos:
+        portal = label.startswith('portal')
+        alertmanager = (portal_observability if portal else observability)['alertmanager']
+        config = expected_alertmanager_config(alertmanager)
         for path in args.values:
             flags.extend(['-f', path])
         result = subprocess.run(['helm', 'template', 'beluga-platform', str(CHART), *flags],
@@ -373,7 +381,7 @@ def main():
         docs.extend(d for d in yaml.safe_load_all(data.stdout) if d)
         validate_network(docs, cilium_enabled)
         rule_count = validate(docs, config)
-        validate_receiver_wiring(docs, observability['alertmanager'])
+        validate_receiver_wiring(docs, alertmanager)
         if label == 'default':
             self_test(docs, config)
             if cilium_enabled:

@@ -28,6 +28,7 @@ import { registerQueryHistoryRoutes } from "./routes/queryHistory.js";
 import { registerSsoRoutes } from "./routes/sso.js";
 import { registerSsoChangeRoutes, type SsoChangeDeps } from "./routes/ssoChanges.js";
 import { registerMeRoutes } from "./routes/me.js";
+import { registerAlertRoutes, type AlertRouteDeps } from "./routes/alerts.js";
 import type { SsoAdapter } from "./adapters/sso/ssoAdapter.js";
 import { createAuthMiddleware } from "./auth/middleware.js";
 import type { SqlEditorConfig } from "./config.js";
@@ -48,6 +49,8 @@ export function createApp(
   // D-MSSO-8/11: write side of the SSO change request. Undefined = no audit store, writes disabled.
   ssoChange?: SsoChangeDeps,
   live?: { eventSource?: EventSource; resourceSource?: OverviewSource<Resource>; decisionSource?: OverviewSource<DecisionRecord>; decisionsRequireAdmins?: boolean; policies?: PolicyProjection[]; fixtures: "stub" | "partial" | "live"; sqlEditor?: SqlEditorConfig },
+  // D-MALERT-1..3: Alertmanager intake + alert store. Undefined = intake 503 ALERT_INTAKE_UNCONFIGURED, reads 503.
+  alerts?: AlertRouteDeps,
 ): OpenAPIHono {
   // ADR-0002 Decision Drivers의 "consistent error" 원칙을 요청 파라미터 검증 실패에도
   // 적용한다 — 브리프가 명시한 건 단일 리소스 404뿐이지만, zod-openapi 기본 검증 실패
@@ -88,6 +91,11 @@ export function createApp(
     bearerFormat: "JWT",
     description: "Keycloak access token (RS256) from realm 'beluga'. Public: /health, /openapi.json, /docs.",
   });
+  app.openAPIRegistry.registerComponent("securitySchemes", "alertIntakeToken", {
+    type: "http",
+    scheme: "bearer",
+    description: "D-MALERT-1: shared intake token (Secret alertmanager-portal-receiver), used only by Alertmanager on POST /api/v1/alerts/alertmanager.",
+  });
 
   registerHealthRoutes(app, ssoChange?.store, {
     // D-MCAT-5: include the catalog before declaring every overview source live.
@@ -100,6 +108,7 @@ export function createApp(
     flink: pipelineAdapter !== undefined,
     trinoQueryHistory: queryHistoryAdapter !== undefined,
     lakekeeper: dataAssetSource !== undefined,
+    alertIntake: alerts?.intake !== undefined && alerts.store !== undefined,
   });
   registerMeRoutes(app);
   registerServiceRoutes(app, registry);
@@ -123,6 +132,7 @@ export function createApp(
   registerPolicyRoutes(app, live?.policies);
   registerSsoRoutes(app, ssoAdapter);
   registerSsoChangeRoutes(app, ssoAdapter, ssoChange);
+  registerAlertRoutes(app, alerts);
 
   // app.doc()(OpenApiGeneratorV3)는 3.0 스타일 JSON Schema(boolean exclusiveMinimum,
   // "nullable: true")를 생성한다 -- openapi 필드에 "3.1.0"을 적어도 실제 스키마 문법은

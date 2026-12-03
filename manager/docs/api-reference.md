@@ -230,6 +230,43 @@ SQL Lab and access to the database (engineers, analysts, admins; D-SSQL-1/2) can
 | `BELUGA_SQL_EDITOR_URL` | Absolute http(s) base of the editor, e.g. `https://superset.local.beluga.internal/sqllab/`. No credentials or fragment; invalid values fail startup with a `ConfigError`. Unset = `sqlEditorUrl: null`. |
 | `BELUGA_SQL_EDITOR_DB_ID` | Optional positive integer passed as `dbid` to preselect the database. Superset 6.1 SQL Lab's `sql` deep link does not fall back to a default database, so without it the editor opens with no database selected. Requires `BELUGA_SQL_EDITOR_URL`. |
 
+## Alerts
+
+Source of truth: [ADR-0011 D-ALERT-34](https://github.com/dasomel/beluga/blob/main/docs/adr/0011-alerting-vmalert-alertmanager.md) (chart side) and
+[`routes/alerts.ts`](../packages/domain-api/src/routes/alerts.ts). The Manager is Alertmanager's internal portal
+receiver; Alertmanager stays the authority on alert state, silences and inhibition.
+
+- **D-MALERT-1 — intake authentication.** `POST /api/v1/alerts/alertmanager` is not authenticated with the console
+  JWT but with its own bearer token, read on every request from `ALERT_INTAKE_TOKEN_FILE` (the `token` key of the
+  bootstrap Secret `alertmanager-portal-receiver`, which Alertmanager reads as `credentials_file`). Comparison is
+  constant-time over SHA-256 digests; a missing, unreadable or shorter-than-32-character token file answers 503
+  `ALERT_INTAKE_UNCONFIGURED` and never disables authentication. A request carrying `X-Forwarded-For`, `Forwarded` or
+  `X-Real-IP` (set by APISIX) gets the generic 404: the intake is reachable only in-cluster, limited by the
+  `manager-alert-intake-ingress` NetworkPolicy to Alertmanager pods. Authentication runs before the body is read.
+- **D-MALERT-2 — payload.** Alertmanager webhook `version: "4"`, body at most 1 MiB (413 `PAYLOAD_TOO_LARGE`),
+  1-200 alerts, each with a 16-hex `fingerprint`, an `alertname` label, RFC 3339 `startsAt`, at most 64 labels and
+  64 annotations (key 128, value 4096 characters). Anything else is 400 `VALIDATION_ERROR`. Response
+  `{ data: { stored, heartbeats } }`.
+- **D-MALERT-3 — storage.** Tables `alert_occurrence` and `alert_heartbeat` in manager-db (migration
+  `0002_alerts.sql`, same `manager_writer` role and pool as the audit store, column-level grants). Idempotent upsert
+  keyed on `(fingerprint, startsAt)`; a resolved row is never reopened. When Alertmanager moves `startsAt` earlier
+  (group merge) or a resolution was missed, older firing rows of the same fingerprint are closed in the same
+  transaction. `Watchdog` updates the heartbeat instead of the alert list (a resolved Watchdog does not count).
+  Prune, at most hourly on intake: resolved rows older than `ALERT_RETENTION_DAYS` (default 30, 1-365) and firing
+  rows not re-delivered for that long. 503 `ALERT_STORE_UNAVAILABLE` when manager-db is not configured or down.
+- **D-MALERT-4 — reads and console.** `GET /api/v1/alerts?state=active|resolved|all&severity=critical|warning|info|unknown&page=&pageSize=`
+  (default `all`; firing first, then newest `startsAt`) and `GET /api/v1/alerts/heartbeat` (`state` `ok` / `stale` after 1800 s / `never`)
+  use the normal console authentication; any signed-in user may read them, like events, and no role is widened.
+  A firing alert not re-delivered for 12 h carries `stale: true` (root `repeat_interval` is 4 h). `runbookUrl` is
+  returned only for http(s) URLs. The console **Alerts** view shows them, refreshed every minute.
+- `GET /api/v1/health` reports `components.alertIntake`: `configured` when the token path and the store are both
+  wired (the file itself is read per request).
+
+| Variable | Meaning |
+|---|---|
+| `ALERT_INTAKE_TOKEN_FILE` | Absolute path of the intake token file. Unset = intake 503 `ALERT_INTAKE_UNCONFIGURED`; a relative path fails startup. Set by the chart only while `observability.alertmanager.portal.enabled`. |
+| `ALERT_RETENTION_DAYS` | Retention for resolved and silent rows, 1-365, default 30. |
+
 ## Common Conventions
 
 ### Pagination
@@ -298,6 +335,7 @@ Recognized error codes are:
 - `UNAUTHENTICATED` (HTTP 401): Missing, malformed, expired or otherwise invalid bearer token (all failures share one body; no oracle).
 - `FORBIDDEN` (HTTP 403): Authenticated but not in the required group (write gate, D-MSSO-7).
 - SSO change requests (see [SSO Change Requests](#sso-change-requests-d-msso-8-d-msso-9-d-msso-11-rollout-3)): `CONSUMER_NOT_DEPLOYED`, `AUDIT_UNAVAILABLE`, `GIT_WRITER_UNCONFIGURED`, `SERVICE_UNAVAILABLE` (503); `PATCH_REJECTED`, `NO_EFFECTIVE_CHANGE`, `IDEMPOTENCY_MISMATCH` (422); `STALE_BASE`, `OPEN_REQUEST_EXISTS`, `IDEMPOTENCY_KEY_COLLISION`, `REQUEST_IN_FLIGHT` (409); `GIT_WRITE_FAILED`, `GIT_WRITE_UNKNOWN`, `GITHUB_UNAVAILABLE` (502); `REQUEST_NOT_ACTIVE` (409).
+- Alerts (see [Alerts](#alerts)): `ALERT_INTAKE_UNCONFIGURED`, `ALERT_STORE_UNAVAILABLE` (503); `PAYLOAD_TOO_LARGE` (413).
 - `SERVICE_UNAVAILABLE` (HTTP 503): A required upstream service (e.g. Trino for `query-context`) is unavailable, timed out, or has no endpoint. Distinct from `NOT_FOUND`; clients may retry.
 
 ### Locale-Neutral Payloads

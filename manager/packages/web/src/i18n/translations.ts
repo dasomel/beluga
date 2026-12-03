@@ -13,6 +13,7 @@ export interface Translations {
     query: string;
     policy: string;
     sso: string;
+    alerts: string;
   };
   overview: {
     title: string;
@@ -405,6 +406,33 @@ export interface Translations {
   // ADR-0003과 동일한 원칙(색상 단독 금지, 아이콘+라벨 병행)을 severity 어휘에도 적용한다 --
   // health status(5-value)와는 다른 별개의 어휘이므로 여기서 독립적으로 정의한다
   // (components/SeverityBadge.tsx).
+  // D-MALERT-4: alerts Alertmanager delivered to the portal (Alertmanager stays the authority).
+  alerts: {
+    title: string;
+    subtitle: string;
+    authorityNotice: string;
+    stateLabel: string;
+    stateActive: string;
+    stateResolved: string;
+    stateAll: string;
+    severityFilterLabel: string;
+    allSeverities: string;
+    severityNames: { critical: string; warning: string; info: string; unknown: string };
+    statusFiring: string;
+    statusResolved: string;
+    startedLabel: string;
+    endedLabel: string;
+    lastReceivedLabel: string;
+    runbookLink: string;
+    staleLabel: string;
+    emptyState: string;
+    unavailable: string;
+    heartbeatTitle: string;
+    heartbeatOk: string;
+    heartbeatStale: string;
+    heartbeatNever: string;
+    heartbeatLastSeen: string;
+  };
   severity: {
     info: string;
     warning: string;
@@ -518,6 +546,7 @@ export const translations: Record<Locale, Translations> = {
       query: '쿼리 워크스페이스',
       policy: '보안 & 정책',
       sso: 'SSO 인증',
+      alerts: '플랫폼 경보',
     },
     overview: {
       title: '플랫폼 운영 개요',
@@ -914,6 +943,32 @@ export const translations: Record<Locale, Translations> = {
       unknown: '알 수 없음',
       unavailable: '사용 불가',
     },
+    alerts: {
+      title: '플랫폼 경보',
+      subtitle: 'Alertmanager가 내부 포털(Beluga Manager)로 보낸 경보: 발생 중인 경보와 최근 해소된 경보',
+      authorityNotice: '경보 상태의 기준은 Alertmanager입니다. 이 화면은 포털이 전달받은 내용을 보여 주며, 해소된 경보는 30일간 보관됩니다.',
+      stateLabel: '상태',
+      stateActive: '발생 중',
+      stateResolved: '해소됨',
+      stateAll: '전체',
+      severityFilterLabel: '심각도',
+      allSeverities: '전체 심각도',
+      severityNames: { critical: '치명', warning: '경고', info: '정보', unknown: '미분류' },
+      statusFiring: '발생 중',
+      statusResolved: '해소됨',
+      startedLabel: '시작',
+      endedLabel: '종료',
+      lastReceivedLabel: '마지막 수신',
+      runbookLink: '런북',
+      staleLabel: '12시간 넘게 재전달되지 않음: 이미 해소되었을 수 있습니다',
+      emptyState: '조건에 맞는 경보가 없습니다.',
+      unavailable: '경보 저장소를 사용할 수 없습니다(포털 수신자가 꺼져 있거나 Manager DB에 연결할 수 없음).',
+      heartbeatTitle: '경보 파이프라인 하트비트(Watchdog)',
+      heartbeatOk: '정상',
+      heartbeatStale: '지연',
+      heartbeatNever: '수신 기록 없음',
+      heartbeatLastSeen: '마지막 수신',
+    },
     severity: {
       info: '정보',
       warning: '경고',
@@ -1025,6 +1080,7 @@ export const translations: Record<Locale, Translations> = {
       query: 'Query Workspace',
       policy: 'Security & Policy',
       sso: 'SSO',
+      alerts: 'Alerts',
     },
     overview: {
       title: 'Platform Operations Overview',
@@ -1420,6 +1476,32 @@ export const translations: Record<Locale, Translations> = {
       stale: 'Stale',
       unknown: 'Unknown',
       unavailable: 'Unavailable',
+    },
+    alerts: {
+      title: 'Platform alerts',
+      subtitle: 'Alerts Alertmanager delivered to the internal portal (Beluga Manager): firing and recently resolved',
+      authorityNotice: 'Alertmanager is the authority on alert state. This view shows what the portal received; resolved alerts are kept for 30 days.',
+      stateLabel: 'State',
+      stateActive: 'Firing',
+      stateResolved: 'Resolved',
+      stateAll: 'All',
+      severityFilterLabel: 'Severity',
+      allSeverities: 'All severities',
+      severityNames: { critical: 'Critical', warning: 'Warning', info: 'Info', unknown: 'Unclassified' },
+      statusFiring: 'Firing',
+      statusResolved: 'Resolved',
+      startedLabel: 'Started',
+      endedLabel: 'Ended',
+      lastReceivedLabel: 'Last received',
+      runbookLink: 'Runbook',
+      staleLabel: 'Not re-delivered for over 12 hours: it may already be resolved',
+      emptyState: 'No alerts match.',
+      unavailable: 'The alert store is unavailable (portal receiver off or the Manager database is unreachable).',
+      heartbeatTitle: 'Alerting pipeline heartbeat (Watchdog)',
+      heartbeatOk: 'OK',
+      heartbeatStale: 'Late',
+      heartbeatNever: 'Never received',
+      heartbeatLastSeen: 'Last received',
     },
     severity: {
       info: 'Info',

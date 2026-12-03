@@ -195,8 +195,40 @@ def expected_alertmanager_config(alertmanager):
     """
     config = copy.deepcopy(alertmanager['config'])
     receiver = alertmanager.get('receiver') or {}
-    if not receiver.get('enabled'):
+    if receiver.get('enabled'):
+        config = _with_receiver(config, alertmanager, receiver)
+    return _with_portal(config, alertmanager.get('portal') or {}, receiver)
+
+
+PORTAL_DIR = '/etc/alertmanager-portal'
+PORTAL_EGRESS = {'to': [{'podSelector': {'matchLabels': {'app': 'manager-domain-api'}}}],
+                 'ports': [{'protocol': 'TCP', 'port': 8787}]}
+
+
+def _with_portal(config, portal, receiver):
+    """D-ALERT-34: the internal portal (Beluga Manager) receiver, prepended ahead of every other route.
+
+    Watchdog goes only to the portal (heartbeat every 10m); every other alert goes to the portal and then
+    continues down the existing routes. URL and token are files from the bootstrap Secret."""
+    if not portal.get('enabled'):
         return config
+    name = portal.get('name')
+    require(isinstance(name, str) and re.fullmatch(r'[a-z][a-z0-9-]{0,62}', name), 'portal name must be a DNS label')
+    require(isinstance(portal.get('secretName'), str) and bool(portal['secretName']), 'portal needs a Secret name')
+    require(name not in {r['name'] for r in config['receivers']}, 'portal receiver name collides')
+    require(not (receiver.get('enabled') and receiver.get('name') == name), 'portal receiver name collides')
+    config['receivers'].append({'name': name, 'webhook_configs': [{
+        'url_file': PORTAL_DIR + '/url', 'send_resolved': True, 'max_alerts': 100,
+        'http_config': {'authorization': {'type': 'Bearer', 'credentials_file': PORTAL_DIR + '/token'}}}]})
+    config['route']['routes'] = [
+        {'matchers': ['alertname="Watchdog"'], 'receiver': name,
+         'group_wait': '10s', 'group_interval': '5m', 'repeat_interval': '10m'},
+        {'receiver': name, 'continue': True},
+    ] + config['route'].get('routes', [])
+    return config
+
+
+def _with_receiver(config, alertmanager, receiver):
     kind = receiver['type']
     require(kind in ('webhook', 'slack'), 'receiver type must be webhook or slack')
     require(bool(receiver.get('secretName')) and bool(receiver.get('secretKey')), 'receiver needs a Secret reference')
@@ -240,7 +272,15 @@ def validate_receiver_wiring(docs, alertmanager):
     mounts = {m['name']: m for m in pod['containers'][0]['volumeMounts']}
     egress = next(d for d in docs if d['kind'] == 'NetworkPolicy'
                   and d['metadata']['name'] == 'alertmanager-egress')['spec']['egress']
-    require(egress[1:] == list(alertmanager.get('extraEgress') or []), 'alertmanager egress differs from extraEgress')
+    portal = alertmanager.get('portal') or {}
+    expected_egress = ([PORTAL_EGRESS] if portal.get('enabled') else []) + list(alertmanager.get('extraEgress') or [])
+    require(egress[1:] == expected_egress, 'alertmanager egress differs from the portal rule + extraEgress')
+    validate_portal_wiring(docs, portal, volumes, mounts)
+    volumes = {k: v for k, v in volumes.items() if k != 'portal'}
+    mounts = {k: v for k, v in mounts.items() if k != 'portal'}
+    rendered_config = next(d for d in docs if d['kind'] == 'ConfigMap'
+                           and d['metadata']['name'] == 'alertmanager-config')['data']['alertmanager.yml']
+    require('://' not in rendered_config, 'a URL is rendered into the Alertmanager ConfigMap')
     if not receiver.get('enabled'):
         require(set(volumes) == {'config', 'data'} and set(mounts) == {'config', 'data'},
                 'receiver disabled but the Alertmanager pod mounts something else')
@@ -253,3 +293,39 @@ def validate_receiver_wiring(docs, alertmanager):
     rendered = next(d for d in docs if d['kind'] == 'ConfigMap'
                     and d['metadata']['name'] == 'alertmanager-config')['data']['alertmanager.yml']
     require('://' not in rendered, 'a URL is rendered into the Alertmanager ConfigMap')
+
+
+def validate_portal_wiring(docs, portal, volumes, mounts):
+    """D-ALERT-34: Secret projections on both pods, the Manager token path and the Manager ingress exist only when enabled."""
+    manager = next(d for d in docs if d['kind'] == 'Deployment' and d['metadata']['name'] == 'manager-domain-api')
+    pod = manager['spec']['template']['spec']
+    container = pod['containers'][0]
+    env = {e['name']: e for e in container.get('env', [])}
+    m_volumes = {v['name']: v for v in pod['volumes']}
+    m_mounts = {m['name']: m for m in container['volumeMounts']}
+    intake = [d for d in docs if d['kind'] == 'NetworkPolicy' and d['metadata']['name'] == 'manager-alert-intake-ingress']
+    if not portal.get('enabled'):
+        require('portal' not in volumes and 'portal' not in mounts, 'portal disabled but Alertmanager mounts its Secret')
+        require('ALERT_INTAKE_TOKEN_FILE' not in env and 'alert-intake' not in m_volumes and 'alert-intake' not in m_mounts,
+                'portal disabled but the Manager mounts the intake token')
+        require(not intake, 'portal disabled but manager-alert-intake-ingress is rendered')
+        return
+    require(volumes.get('portal') == {'name': 'portal', 'secret': {
+        'secretName': portal['secretName'], 'optional': True, 'defaultMode': 0o440,
+        'items': [{'key': 'url', 'path': 'url'}, {'key': 'token', 'path': 'token'}]}}, 'portal Secret projection drift')
+    require(mounts.get('portal') == {'name': 'portal', 'mountPath': PORTAL_DIR, 'readOnly': True}, 'portal mount drift')
+    require(env.get('ALERT_INTAKE_TOKEN_FILE') == {'name': 'ALERT_INTAKE_TOKEN_FILE',
+                                                   'value': '/var/run/secrets/alert-intake/token'},
+            'Manager intake token path drift')
+    # The Manager gets the token only, never the url key (it needs nothing else from that Secret).
+    require(m_volumes.get('alert-intake') == {'name': 'alert-intake', 'secret': {
+        'secretName': portal['secretName'], 'optional': True, 'defaultMode': 0o440,
+        'items': [{'key': 'token', 'path': 'token'}]}}, 'Manager intake token projection drift')
+    require(m_mounts.get('alert-intake') == {'name': 'alert-intake', 'mountPath': '/var/run/secrets/alert-intake',
+                                             'readOnly': True}, 'Manager intake token mount drift')
+    service = next(d for d in docs if d['kind'] == 'Service' and d['metadata']['name'] == 'manager-domain-api')
+    require(any(p['port'] == 8787 for p in service['spec']['ports']), 'manager-domain-api Service port drift')
+    require(len(intake) == 1 and intake[0]['spec'] == {
+        'podSelector': {'matchLabels': {'app': 'manager-domain-api'}}, 'policyTypes': ['Ingress'],
+        'ingress': [{'from': [{'podSelector': {'matchLabels': {'app': 'alertmanager'}}}],
+                     'ports': [{'protocol': 'TCP', 'port': 8787}]}]}, 'manager-alert-intake-ingress drift')

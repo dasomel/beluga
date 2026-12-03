@@ -298,6 +298,14 @@ export class PgSsoChangeStore implements SsoChangeStore {
     }
   }
 
+  /**
+   * D-MALERT-3: the alert store shares this pool (same database, same manager_writer role, POOL_MAX 4). Errors are
+   * mapped exactly like the store's own queries (StoreError UNAVAILABLE; CA rotation rebuilds the pool).
+   */
+  withPool<T>(fn: (pool: pg.Pool) => Promise<T>): Promise<T> {
+    return this.run(fn);
+  }
+
   ready(): Promise<boolean> {
     if (this.known && this.now() - this.readyAt < READY_CACHE_MS) return Promise.resolve(this.lastReady);
     this.probing ??= this.probe().finally(() => {
