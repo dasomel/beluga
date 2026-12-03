@@ -46,6 +46,17 @@ SHOP_SPECS = {
 }
 
 
+# D-NP-ORCH-1 (#125): the Airflow pod's KubernetesPodOperator reaches only the API server entity.
+# Cost: a policy edit needs this contract updated; escape hatch: git revert the orchestration default-deny.
+ORCH_SPECS = {
+    'airflow-kube-apiserver-egress': {
+        'endpointSelector': {'matchLabels': {'app': 'airflow'}},
+        'egress': [{'toEntities': ['kube-apiserver'], 'toPorts': [{'ports': [
+            {'port': '6443', 'protocol': 'TCP'}, {'port': '443', 'protocol': 'TCP'}]}]}],
+    },
+}
+
+
 def require(ok, message):
     if not ok:
         raise ValueError(message)
@@ -105,6 +116,11 @@ def validate_network(docs, cilium_enabled=True):
                     cnp['metadata'].get('namespace') == 'database' and
                     cnp.get('spec') == SHOP_SPECS[name] and 'specs' not in cnp,
                     'shop generator network policy drift')
+        elif name in ORCH_SPECS:
+            require(cnp['apiVersion'] == 'cilium.io/v2' and
+                    cnp['metadata'].get('namespace') == 'orchestration' and
+                    cnp.get('spec') == ORCH_SPECS[name] and 'specs' not in cnp,
+                    'orchestration network policy drift')
         else:
             require(name == CNP_NAME, 'unexpected CiliumNetworkPolicy')
             cnps.append(cnp)
@@ -286,11 +302,16 @@ def self_test_network(docs):
         lambda d: policy(d, *sync_ingress)['ingress'][0]['from'].append({'namespaceSelector': {}}),
         lambda d: policy(d, *sync_ingress)['ingress'][0]['ports'].append({'protocol': 'TCP', 'port': 8888}),
     ])
-    for name in SHOP_SPECS:
+    for name in (*SHOP_SPECS, *ORCH_SPECS):
         if any(d['kind'] == 'CiliumNetworkPolicy' and d['metadata']['name'] == name for d in docs):
             mutations.append(lambda d, n=name: next(
                 r for r in d if r['kind'] == 'CiliumNetworkPolicy' and r['metadata']['name'] == n
             )['spec'].update(endpointSelector={}))
+    for name in ORCH_SPECS:
+        if any(d['kind'] == 'CiliumNetworkPolicy' and d['metadata']['name'] == name for d in docs):
+            mutations.append(lambda d, n=name: next(
+                r for r in d if r['kind'] == 'CiliumNetworkPolicy' and r['metadata']['name'] == n
+            )['spec']['egress'][0]['toEntities'].append('host'))
     for mutate in mutations:
         bad = copy.deepcopy(docs)
         mutate(bad)

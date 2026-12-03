@@ -30,11 +30,6 @@ namespaces:
       shop-gen 활성 시에만 전용 Cilium egress와 가산 DB ingress가 있으며 네임스페이스 전체 default-deny는 없다.
       Trino/Debezium/Airflow 등 기존 DB 접근 경로를 검증하지 않고 제한하면 CDC/쿼리가 끊길 수 있다.
     issue: 11
-  - namespace: orchestration
-    reason: >-
-      Airflow 워크로드에 NetworkPolicy가 전혀 없다. DAG가 호출하는 Trino/Airflow API/
-      웹서버 경로를 실측하지 않고 제한하면 스케줄링 및 트리거가 끊길 수 있다.
-    issue: 11
   - namespace: streaming
     reason: >-
       Kafka(Strimzi)/Debezium/Flink 워크로드에 NetworkPolicy가 전혀 없다. CDC 프로듀서/

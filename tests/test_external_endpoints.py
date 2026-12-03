@@ -102,6 +102,16 @@ class ExtractionTest(unittest.TestCase):
                          {("pypi.org", "pod-runtime"), ("files.pythonhosted.org", "pod-runtime")})
         self.assertEqual(self.hosts("scripts/a.sh", "sudo apt-get install -y -qq dnsmasq\n"),
                          {("apt-os-mirrors", "host-install")})
+        # D-NP-ORCH-2: --no-index on the install's own command (no find-links) is offline; anything else counts.
+        pypi = {("pypi.org", "pod-runtime"), ("files.pythonhosted.org", "pod-runtime")}
+        self.assertEqual(self.hosts("gitops/charts/c/t.yaml",
+                                    "  " + PIP_INSTALL + " --no-index --require-hashes -r /pylock/a.txt && \\\n"), set())
+        for line in (PIP_INSTALL + " --no-index --find-links https://w.example.org/ pkg\n",
+                     PIP_INSTALL + " --no-index -fhttps://w.example.org/ pkg\n",
+                     PIP_INSTALL + " -r /pylock/a.txt && echo --no-index\n",
+                     PIP_INSTALL + " --no-index -r a.txt; uv " + PIP_INSTALL + " pkg\n"):
+            with self.subTest(line=line):
+                self.assertTrue(pypi <= self.hosts("gitops/charts/c/t.yaml", line))
         self.assertEqual(self.hosts("Vagrantfile", "  config.vm.box = box_name\n"),
                          {("app.vagrantup.com", "host-install")})
         self.assertEqual(self.hosts("demo/x/Dockerfile", "FROM python:3.12-slim AS b\nFROM b\nFROM ghcr.io/o/i:1\n"),

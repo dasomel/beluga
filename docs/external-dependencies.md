@@ -75,8 +75,8 @@ Source scanned: `gitops/charts/**` (non-image URLs and pip installs)
 
 | Host | Kind | Evidence (file:line) |
 |---|---|---|
-| `files.pythonhosted.org` | PyPI files (implicit) | `gitops/charts/beluga-data/templates/07-airflow.yaml:161`<br>`gitops/charts/beluga-data/templates/08-superset.yaml:113`<br>`gitops/charts/beluga-data/templates/13-clickstream-gen.yaml:48` |
-| `pypi.org` | PyPI index (implicit) | `gitops/charts/beluga-data/templates/07-airflow.yaml:161`<br>`gitops/charts/beluga-data/templates/08-superset.yaml:113`<br>`gitops/charts/beluga-data/templates/13-clickstream-gen.yaml:48` |
+| `files.pythonhosted.org` | PyPI files (implicit) | `gitops/charts/beluga-data/templates/08-superset.yaml:113`<br>`gitops/charts/beluga-data/templates/13-clickstream-gen.yaml:48` |
+| `pypi.org` | PyPI index (implicit) | `gitops/charts/beluga-data/templates/08-superset.yaml:113`<br>`gitops/charts/beluga-data/templates/13-clickstream-gen.yaml:48` |
 | `repo1.maven.org` | Maven artifacts (Flink) | `gitops/charts/beluga-data/templates/05-flink-operator.yaml:47`<br>`gitops/charts/beluga-data/templates/14-flink-jobs.yaml:100`<br>`gitops/charts/beluga-data/templates/14-flink-jobs.yaml:92`<br>`gitops/charts/beluga-data/templates/14-flink-jobs.yaml:95`<br>`gitops/charts/beluga-data/templates/14-flink-jobs.yaml:98` |
 
 ### Image registries (rendered charts) (`image-registry`)

@@ -1,0 +1,174 @@
+{{- $rl := .Values.airflow.remoteLogging }}
+# orchestration namespace-wide default-deny (Ingress + Egress), #125 T-011/T-015 (D-NP-ORCH-1).
+# The namespace runs one workload, Deployment airflow-webserver (pod label app=airflow: scheduler,
+# dag-processor, triggerer and api-server in one LocalExecutor pod). Allow-list derived from the repo:
+#   - 07-airflow.yaml: env (SQL_ALCHEMY_CONN, BELUGA_S3_LOG_ENDPOINT), webserver_config.py (Keycloak URLs),
+#     the start command (pip --no-index, migrations, the four processes) and the two init containers
+#     (build-ca-bundle, copy-airflow-home: file copies only, no network).
+#   - files/dags/*.py: both KubernetesPodOperator DAGs run in-cluster and create their pods in
+#     `analytics`; the Keycloak token request and the Trino queries run inside those pods, not in this one.
+#     remote_log_probe.py touches no other service.
+#   - 10-apisix-route.yaml: airflow.<baseDomain> -> airflow.orchestration.svc.cluster.local:8080.
+#   - No Prometheus/VictoriaMetrics scrape of Airflow, no Manager HTTP call (the Manager reads the
+#     Deployment through the Kubernetes API), tests reach Airflow through `kubectl exec` or the gateway.
+# Ordering: the allows are sync-wave -3, the default-deny -2 (namespaces -5, LimitRanges -4,
+# airflow-webserver 0), so ArgoCD applies every allow before the deny.
+# Cost: a flow missing here times out (Cilium drops, no RST). Escape hatch: git revert this file
+# (push + ArgoCD sync); diagnosis in docs/runbooks/orchestration-network-policy.md.
+---
+# Mandatory first exception: cluster DNS (k3s CoreDNS, k8s-app=kube-dns), same as storage/lakehouse/
+# governance. Plain L4: no Cilium DNS proxy rule, so DNS does not depend on the agent's L7 proxy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-cluster-dns
+  namespace: orchestration
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Ingress: only the gateway reaches the Airflow API server/UI (container port 8080; Service airflow:8080).
+# The kubelet readiness probe comes from the node and is not subject to this policy (as for
+# lakekeeper/seaweedfs under their default-deny).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: airflow-ingress
+  namespace: orchestration
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app: airflow
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchLabels:
+              app: apisix
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+# Egress (airflow pod), every destination has `to`:
+#   - database/postgres-main:5432: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN (postgres-main-rw), `airflow db
+#     migrate` / `fab-db migrate` at start and every scheduler/API query. The database namespace has no
+#     ingress default-deny, so no counterpart rule.
+#   - platform-system/apisix:443: webserver_config.py points authlib at https://sso.<baseDomain>
+#     (server_metadata_url, token, userinfo; the discovery document's jwks_uri is the same public host).
+#     That name resolves to the gateway (MetalLB VIP on Vagrant, fixed ClusterIP on Kakao, D-KAKAO-2) and
+#     Cilium translates it to the apisix pod, so the allow selects app=apisix, not an ipBlock: the same
+#     hairpin as lakekeeper-egress (#215) and grafana-egress. Residual risk (as there): a NetworkPolicy
+#     cannot narrow by host name, so this pod reaches every gateway route on 443, each still behind its own auth.
+#   - storage/seaweedfs:<s3Port> (only with airflow.remoteLogging.enabled): S3 remote task logs
+#     (D-AIRFLOW-RLOG-1); storage/seaweedfs-data-plane-restrict already admits orchestration app=airflow
+#     on the S3 port only.
+#   - The Kubernetes API (KubernetesPodOperator) is in the CiliumNetworkPolicy below: a NetworkPolicy
+#     ipBlock cannot select the API server identity under Cilium (D-ALERT-5).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: airflow-egress
+  namespace: orchestration
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app: airflow
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: database
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: postgres-main
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchLabels:
+              app: apisix
+      ports:
+        - protocol: TCP
+          port: 443
+{{- if $rl.enabled }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: storage
+          podSelector:
+            matchLabels:
+              app: seaweedfs
+      ports:
+        - protocol: TCP
+          port: {{ .Values.seaweedfs.s3Port }}
+{{- end }}
+---
+# Egress to the Kubernetes API for the KubernetesPodOperator (in_cluster=True): create/watch/delete the
+# task pods in `analytics`, list events, stream their logs (the API server proxies to the kubelet; this
+# pod never connects to the task pods). Same entity rule as victoria-metrics-entity-egress (#410):
+# KUBERNETES_SERVICE_HOST:443 is translated to the API server on 6443 (k8sServicePort, 03-cni-metallb.sh).
+# Additive with the NetworkPolicies above. Cost: Cilium CRD required (every supported environment runs
+# Cilium, like shop-gen-egress); escape hatch: git revert this file.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: airflow-kube-apiserver-egress
+  namespace: orchestration
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  endpointSelector:
+    matchLabels:
+      app: airflow
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
+            - port: "443"
+              protocol: TCP
+---
+# Namespace-wide default-deny, applied after the allows above (sync-wave -2).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: orchestration
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress

@@ -30,9 +30,16 @@ the documented gateway `platform-system/apisix-gateway` (`LoadBalancer`).
 deliberate SeaweedFS `sync-data-dir` root init). The ratchet now also reports an explicit
 `runAsUser: 0` (`runAsUser is 0`), which only those two init containers carry.
 
-- Default-deny ingress+egress: `storage`, `governance`, `lakehouse` only. Missing: `analytics`,
-  `argocd`, `cert-manager`, `database`, `iam`, `orchestration`, `platform-system`, `streaming`.
-  G7 (`scripts/ci/check-networkpolicy-coverage.py`) is a **ratchet**, not full coverage: six
+**After the orchestration default-deny (2026-12-04, branch `feat/gitops-netpol-default-deny-next`,
+same container recipe):** `7/11 namespaces missing full default-deny, 2/39 workloads have a
+runtime-security gap`, exit 0; `--strict` exits 1 with `FAIL: --strict: 9 gap(s) remain` (7 namespaces
++ 2 workloads). The same command on an export of `main` at `1e847be` reports `8/11` and 10 gaps. G7
+reports 4 covered namespaces and 5 baselined.
+
+- Default-deny ingress+egress: `storage`, `governance`, `lakehouse`, `orchestration` (static, this
+  branch; live-pending). Missing: `analytics`, `argocd`, `cert-manager`, `database`, `iam`,
+  `platform-system`, `streaming`.
+  G7 (`scripts/ci/check-networkpolicy-coverage.py`) is a **ratchet**, not full coverage: five
   workload namespaces stay baselined in `scripts/ci/networkpolicy-baseline.yaml`; it is a hard
   requirement only that a covered namespace also denies egress.
 - Runtime gaps left: `storage/seaweedfs` / `storage/seaweedfs-backup-copy` (`sync-data-dir` init runs as root by
@@ -54,18 +61,18 @@ deliberate SeaweedFS `sync-data-dir` root init). The ratchet now also reports an
 | `T-001`..`T-003` | done | unchanged (2026-09-24) |
 | `T-004` | live-pending | no node inventory recorded; see `T-016` |
 | `T-010` | partial | phase 1 (audit/warn, chart namespaces) in this change; enforce and the bootstrap-owned system namespaces remain |
-| `T-011` | partial | lakehouse/storage/observability allows exist; 8 namespaces not started; no live verification record |
+| `T-011` | partial | lakehouse/storage/observability allows exist; orchestration allows static (2026-12-04, live-pending); 7 namespaces not started; no live verification record |
 | `T-012` | partial | all 6 original workloads fixed (airflow, superset in #557, live 2026-12-04: restricted dry-run clean, tests 05/20/22/27/28/38 pass); seaweedfs root init is a deliberate gap, registered as `SE-009` in `docs/security-exceptions.md`; governance (full profile) unratcheted |
 | `T-013` | live-pending | no live dump; Flink main container and Strimzi templates declare no `securityContext` |
 | `T-014` | partial | `grafana-external` removed (#368); Kafka `:30094` opt-in, off by default (#169); Flink/filer behind gateway OIDC (D-MSSO-14); no exception entries |
-| `T-015` | partial | `lakehouse` done (#212); 8 namespaces remain |
+| `T-015` | partial | `lakehouse` done (#212); `orchestration` static (2026-12-04, live-pending: `tests/39`); 7 namespaces remain |
 | `T-016` | live-pending | one live AppArmor fact recorded in `docs/mistakes-log.md` 2026-11-27; no per-node inventory |
 | `T-017` | partial (static) | `docs/security-exceptions.md` (+ `-ko.md`) holds 14 entries (2026-12-04); open: owner confirmation of the 2027-03-31 dates, Kakao gateway-separation re-review, `T-013`/`T-014` entries; C18 stays `gap` (no verifier) |
 | `T-018` | not started | no Hubble/`hostFirewall` in `scripts/cluster/03-cni-metallb.sh` |
-| `T-020` | partial | `--strict` exists, not in `make validate` (10 gaps after T-012 Airflow/Superset); offline tests now wired into `make validate` |
+| `T-020` | partial | `--strict` exists, not in `make validate` (9 gaps after the orchestration default-deny); offline tests now wired into `make validate` |
 | `T-021`, `T-022` | live-pending | — |
 | `T-023` | ongoing | per implementation commit; not closable |
-| `T-024` | partial | static ratchets plus live `tests/08`, `tests/16`; no required-vs-denied suite |
+| `T-024` | partial | static ratchets plus live `tests/08`, `tests/16`, `tests/39` (orchestration required-vs-denied, not yet run live); no cross-namespace suite |
 | `T-025`..`T-028` | live-pending | — |
 | `T-030` | partial | mistakes-log entries added for discovered patterns; no new make target documented for #125 |
 | `T-031`..`T-036` | not started | ADR number 0003 is taken (next free: 0013) |
@@ -74,12 +81,12 @@ Requirement and acceptance status:
 
 | ID | Status | Evidence / what remains |
 |---|---|---|
-| `REQ-001` | partial | default-deny both ways in 3/11 namespaces; PSA `audit`/`warn` on all 10 chart namespaces (this change), `enforce` on none |
-| `REQ-002` | partial | DNS + dependency allows in `storage`, `governance`, `lakehouse` only |
+| `REQ-001` | partial | default-deny both ways in 4/11 namespaces (orchestration static, live-pending); PSA `audit`/`warn` on all 10 chart namespaces (this change), `enforce` on none |
+| `REQ-002` | partial | DNS + dependency allows in `storage`, `governance`, `lakehouse`, `orchestration` only |
 | `REQ-003` | partial | 35/39 default-render workloads clean; 4 gapped; governance full-profile gaps unratcheted |
 | `REQ-004` | live-pending | operator CRs: Flink `ha-handle-guard` init hardened (#508); `flink-main-container`, Strimzi `Kafka`/`KafkaNodePool` and CNPG declare nothing |
 | `REQ-005` | done (static) | `grafana-external` removed (#368, `SERVICE_BASELINE` = gateway only); a new non-`ClusterIP` Service fails G6 |
-| `REQ-006` | partial | external endpoint inventory/ratchet (#202, `check-external-endpoints.py`), Maven/PyPI egress preflight (D5), first `toFQDNs` allow (shop-gen PyPI, #446); no per-namespace live confirmation |
+| `REQ-006` | partial | external endpoint inventory/ratchet (#202, `check-external-endpoints.py`), Maven/PyPI egress preflight (D5; an install with `--no-index` on its own command counts as offline, D-NP-ORCH-2), first `toFQDNs` allow (shop-gen PyPI, #446); Airflow's pod-start install made offline instead of allowed; no per-namespace live confirmation |
 | `REQ-007` | partial | static G6/G7; live `tests/08`, `tests/16`; no cross-namespace allow/deny suite |
 | `REQ-008` | partial | AppArmor kept on; `01-node-prep.sh` sets `apparmor_restrict_unprivileged_unconfined=0` so containers keep the `cri-containerd.apparmor.d` profile (#449, mistakes-log 2026-11-27); G6 now rejects `Unconfined` seccomp/AppArmor in rendered pods (this change); per-node record missing |
 | `REQ-009` | partial | register `docs/security-exceptions.md` records the three N/A controls, the host firewall exception and the system-namespace exceptions with rationale, owner and expiry or review trigger; the #138 dates/owner remain pending owner confirmation |
@@ -87,7 +94,7 @@ Requirement and acceptance status:
 | `REQ-011`, `REQ-012` | not started | live/maintenance-window work |
 | `REQ-013` | partial | `cert-manager` audit/warn=restricted via the chart (this change); `kube-system`, `metallb-system`, `argocd`, `cnpg-system` unlabeled |
 | `REQ-014` | partial | rollback table in `CHANGE.md`; PSA phase 1 rollback = revert the label commit (non-blocking modes); no drill |
-| `REQ-015` | partial | `toEntities: [kube-apiserver]` for VictoriaMetrics (#410), `toFQDNs` for shop-gen (#446), gateway hairpin by selecting `platform-system` `app=apisix` (lakekeeper JWKS, #215, fixed after a live 401 on VM restart) |
+| `REQ-015` | partial | `toEntities: [kube-apiserver]` for VictoriaMetrics (#410) and Airflow's KubernetesPodOperator (D-NP-ORCH-1, live-pending), `toFQDNs` for shop-gen (#446), gateway hairpin by selecting `platform-system` `app=apisix` (lakekeeper JWKS, #215, fixed after a live 401 on VM restart) |
 | `AC-001` | partial | static: 3/11 namespaces; live transcripts missing |
 | `AC-002` | not met | 4 workloads gapped; no enforce, no admission-rejection capture |
 | `AC-003` | met (static) | only the gateway `LoadBalancer`; Kafka NodePort opt-in |
@@ -173,6 +180,20 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         the baseline checker). Remaining: `iam`, `database`, `streaming`, `analytics`,
         `orchestration`, `cert-manager`, `argocd` and the rest of `platform-system`; no live
         Hubble/`curl` verification is recorded for any namespace.
+      - 2026-12-04: **`orchestration` allows, static (live-pending).** Dependency inventory of the only
+        pod, `airflow-webserver` (`07-airflow.yaml`, `files/dags/*.py`, `webserver_config.py`, env, init
+        containers): DNS; `database` `postgres-main` 5432; Keycloak only through `sso.<baseDomain>`, i.e.
+        `platform-system` `app=apisix` 443 (the lakekeeper hairpin); SeaweedFS S3 when remote logging is on
+        (the storage side existed, D-AIRFLOW-RLOG-1); the Kubernetes API for the KubernetesPodOperator via
+        `CiliumNetworkPolicy` `toEntities: [kube-apiserver]`; ingress only from `app=apisix` on 8080. The DAG
+        task pods (not this pod) call Keycloak and Trino from `analytics`; no scrape, Manager HTTP call or
+        Superset call reaches Airflow. The pod-start `pip install --require-hashes` needs no index: a
+        `--network none` run of the pinned image installs the lock with 145 "already satisfied" (exit 0),
+        so the install now runs with `--no-index` (D-NP-ORCH-2) instead of a PyPI `toFQDNs` allow; without
+        it pip's self version check would still try the index (5 s timeout, non-fatal). D5 and the
+        external endpoint inventory treat such an install as offline. Runbook:
+        `docs/runbooks/orchestration-network-policy.md`. Remaining: run `tests/39` and the Airflow live
+        tests after the sync.
 - [ ] `T-012` (`REQ-003`) Fix the 6 workloads (and their init containers) with a runtime
       gap: `apisix`, `keycloak` (add `readOnlyRootFilesystem: true`); `airflow-webserver`,
       `superset`, `clickstream-gen`, `flink-sql-submit` (+ `build-ca-bundle`/
@@ -259,6 +280,16 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         `platform-system`, `streaming`); G7 keeps six of them baselined
         (`scripts/ci/networkpolicy-baseline.yaml`) and the baseline checker holds `argocd` and
         `cert-manager` in `EXTRA_DEFAULT_DENY_BASELINE`.
+      - 2026-12-04: **`orchestration` default-deny, static (live-pending).**
+        `07b-orchestration-network-policy.yaml` adds `default-deny-all` (Ingress+Egress, sync-wave -2)
+        after its allows (sync-wave -3); `orchestration` is removed from `networkpolicy-baseline.yaml`
+        and from `ACCEPTED_BASELINE_NAMESPACES`, so it cannot be baselined again without a gate code
+        change. Every shipped profile renders (default, sso, Vagrant with the shop lab, full, Kakao,
+        remote logging off); `tests/test_orchestration_netpol.py` pins the policy set, the order and
+        each destination against the pod configuration. Live check: `tests/39-orchestration-netpol.sh`
+        (required: DNS, DB, S3, Kubernetes API, SSO discovery/JWKS through the gateway; denied: Keycloak
+        and OpenFGA in-cluster, Trino, the internet from Airflow, `default` and unlabeled pods to
+        Airflow; allowed: gateway to Airflow). Seven namespaces remain.
 - [ ] `T-016` (`REQ-008`, `REQ-011`) Read-only node inventory (OpenForge
       `check-host-security.sh` where available): AppArmor enabled/enforcing (`aa-status`),
       a sampled container profile per node from `/proc/<pid>/attr/current` (resolve the

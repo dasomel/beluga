@@ -18,7 +18,7 @@ LocalExecutor 파드가 퇴거되거나 재시작되면 사라졌고, 오래된 
 | Secret | `orchestration/airflow-s3-log-credential` (`access-key`, `secret-key`). 부트스트랩(`ensure_airflow_log_secrets`)이 만든다. 키 쌍은 `beluga-credentials`에 `seaweedfs-airflow-log-*`로 보관되고 `storage/seaweedfs-s3-credentials`에 병합된다 |
 | SeaweedFS identity | `airflow-log-service`: `airflow-logs`에만 `Read`, `Write`, `List` (Tagging·Admin 없음) |
 | 버킷 | `airflow-logs`. 기존 `postgres-backup-bucket` Sync 훅이 만든다(provisioner identity에 `Admin:airflow-logs` 추가) |
-| 네트워크 | `seaweedfs-data-plane-restrict`가 `orchestration/app=airflow`를 S3 포트로만 받는다(인증 없는 filer 포트는 아님). `orchestration`에는 egress 정책이 없다(baseline) |
+| 네트워크 | `seaweedfs-data-plane-restrict`가 `orchestration/app=airflow`를 S3 포트로만 받는다(인증 없는 filer 포트는 아님). 짝이 되는 egress는 네임스페이스 default-deny 아래의 `orchestration/airflow-egress`다([orchestration 네트워크 정책](orchestration-network-policy-ko.md), D-NP-ORCH-1) |
 | 프로브 | DAG `beluga_remote_log_probe`(수동 전용, 마커만 출력, 데이터 접근 없음)와 `tests/38-airflow-remote-logging.sh` |
 
 ## 로그 흐름

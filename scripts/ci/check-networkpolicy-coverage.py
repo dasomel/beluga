@@ -82,7 +82,7 @@ WORKLOAD_KINDS = {"Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"}
 ACCEPTED_BASELINE_NAMESPACES = frozenset({
     "iam",
     "database",
-    "orchestration",
+    # orchestration left the ceiling with its default-deny (#125 T-015, D-NP-ORCH-1); it may not return.
     "streaming",
     "analytics",
     # D-2 (Issue #11 code review, follow-up to HIGH/MEDIUM #2 and #4 below):

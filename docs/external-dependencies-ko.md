@@ -75,8 +75,8 @@ URL은 `http(s)`, `ftp`, `ssh` 스킴과 `git@host:` clone 형식을 매칭하�
 
 | 호스트 | 종류 | 근거(file:line) |
 |---|---|---|
-| `files.pythonhosted.org` | PyPI 파일(암묵) | `gitops/charts/beluga-data/templates/07-airflow.yaml:161`<br>`gitops/charts/beluga-data/templates/08-superset.yaml:113`<br>`gitops/charts/beluga-data/templates/13-clickstream-gen.yaml:48` |
-| `pypi.org` | PyPI 인덱스(암묵) | `gitops/charts/beluga-data/templates/07-airflow.yaml:161`<br>`gitops/charts/beluga-data/templates/08-superset.yaml:113`<br>`gitops/charts/beluga-data/templates/13-clickstream-gen.yaml:48` |
+| `files.pythonhosted.org` | PyPI 파일(암묵) | `gitops/charts/beluga-data/templates/08-superset.yaml:113`<br>`gitops/charts/beluga-data/templates/13-clickstream-gen.yaml:48` |
+| `pypi.org` | PyPI 인덱스(암묵) | `gitops/charts/beluga-data/templates/08-superset.yaml:113`<br>`gitops/charts/beluga-data/templates/13-clickstream-gen.yaml:48` |
 | `repo1.maven.org` | Maven 아티팩트(Flink) | `gitops/charts/beluga-data/templates/05-flink-operator.yaml:47`<br>`gitops/charts/beluga-data/templates/14-flink-jobs.yaml:100`<br>`gitops/charts/beluga-data/templates/14-flink-jobs.yaml:92`<br>`gitops/charts/beluga-data/templates/14-flink-jobs.yaml:95`<br>`gitops/charts/beluga-data/templates/14-flink-jobs.yaml:98` |
 
 ### 이미지 레지스트리(렌더된 차트) (`image-registry`)
