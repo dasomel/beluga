@@ -96,7 +96,7 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(payload['base_domain'], os.environ.get('BASE_DOMAIN', 'local.beluga.internal'))
 
     def test_helper_uses_gateway_hosts_only(self):
-        # D-PIPE-3: the orchestration default-deny blocks the in-cluster Keycloak and Trino services.
+        # D-PIPE-9: the orchestration default-deny blocks the in-cluster Keycloak and Trino services.
         source = Path(live.__file__).read_text()
         self.assertIn("f'https://sso.{domain}/realms/beluga/protocol/openid-connect/token'", source)
         self.assertIn("f'https://trino.{domain}'", source)

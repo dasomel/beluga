@@ -55,7 +55,7 @@ def internal_query(sql, timeout=60):
     # D-PIPE-2: same analyst ROPC as 07 and query protocol as 27/28, inside
     # Airflow's existing Python container. Cost: exec per query; escape: gateway tests 07/27.
     # Secrets travel only on stdin; no new pod, RBAC or TLS bypass.
-    # D-PIPE-3 (#125, after #560): the orchestration default-deny admits the Airflow pod only to the
+    # D-PIPE-9 (#125, after #560): the orchestration default-deny admits the Airflow pod only to the
     # gateway on 443, not keycloak.iam:8080 or trino.analytics:8443, so the token request and the
     # query go through https://sso.<baseDomain> and https://trino.<baseDomain> (the real entry points,
     # the same hairpin the Airflow login uses). BASE_DOMAIN follows the test convention.
