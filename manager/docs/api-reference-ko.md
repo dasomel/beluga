@@ -242,8 +242,10 @@ UI는 클러스터·쿼리 상태만 보여주며 SQL을 실행할 수 없습니
   안에서만 닿으며 `manager-alert-intake-ingress` NetworkPolicy가 Alertmanager 파드로 제한한다. 인증은 본문을 읽기
   전에 한다.
 - **D-MALERT-2 — 페이로드.** Alertmanager webhook `version: "4"`, 본문 최대 1 MiB(413 `PAYLOAD_TOO_LARGE`),
-  경보 1-200개. 각 경보는 16자리 hex `fingerprint`, `alertname` 라벨, RFC 3339 `startsAt`, 라벨·주석 각 64개
-  이하(키 128자, 값 4096자)여야 한다. 그 밖은 400 `VALIDATION_ERROR`. 응답은 `{ data: { stored, heartbeats } }`.
+  경보 1-200개. 각 경보의 `fingerprint`는 16자리 hex, `alertname`은 필수이며 timestamp는 RFC 3339여야 한다.
+  잘못된 식별자·상태·시각은 400 `VALIDATION_ERROR`다. 저장되는 map은 최대 64개(키 128자, 값 4096자)이며 초과 항목과
+  긴 값은 경보별로 결정적으로 축약한다. 손실이 있으면 `annotations.beluga_truncated: "true"`로 표시하므로 한 경보가
+  batch 전체를 버리지 않는다. 응답은 `{ data: { stored, heartbeats } }`.
 - **D-MALERT-3 — 저장.** manager-db의 `alert_occurrence`, `alert_heartbeat` 테이블(마이그레이션
   `0002_alerts.sql`, 감사 저장소와 같은 `manager_writer` 롤·풀, 컬럼 단위 권한). `(fingerprint, startsAt)` 키로
   멱등 upsert하며 해소된 행은 다시 열지 않는다. Alertmanager가 그룹 병합으로 `startsAt`을 앞당기거나 해소를
@@ -253,7 +255,7 @@ UI는 클러스터·쿼리 상태만 보여주며 SQL을 실행할 수 없습니
   503 `ALERT_STORE_UNAVAILABLE`.
 - **D-MALERT-4 — 조회와 콘솔.** `GET /api/v1/alerts?state=active|resolved|all&severity=critical|warning|info|unknown&page=&pageSize=`
   (기본 `all`, firing 먼저 그다음 `startsAt` 최신순)와 `GET /api/v1/alerts/heartbeat`(`state` `ok` / 1800초 후 `stale` / `never`)는 일반 콘솔
-  인증을 쓴다. 이벤트처럼 로그인한 사용자 누구나 읽을 수 있고 권한은 넓히지 않는다. 12시간 재전달되지 않은 firing
+  인증을 쓴다. alerts와 heartbeat 모두 이벤트와 같이 로그인한 사용자 누구나 읽을 수 있으며 권한은 넓히지 않는다. 12시간 재전달되지 않은 firing
   경보는 `stale: true`(루트 `repeat_interval`은 4시간). `runbookUrl`은 http(s)일 때만 반환한다. 콘솔 **플랫폼 경보**
   화면이 1분마다 갱신해 보여 준다.
 - `GET /api/v1/health`의 `components.alertIntake`는 토큰 경로와 저장소가 모두 연결되면 `configured`다(파일 자체는

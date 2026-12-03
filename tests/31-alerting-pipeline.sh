@@ -254,8 +254,23 @@ def check_portal(am):
         health = get(manager, '/api/v1/health')
     require(health.get('components', {}).get('alertIntake') == 'configured',
             'Manager reports alertIntake != configured (ALERT_INTAKE_TOKEN_FILE unset or no manager-db store); ' + hint)
+    age_sql = ("SELECT COALESCE(EXTRACT(EPOCH FROM (now() - last_received_at))::bigint, -1) "
+               "FROM alert_heartbeat WHERE alertname = 'Watchdog'")
+    # The primary moves on failover, and the database name comes from the Cluster, so look both up.
+    primaries = [p['metadata']['name'] for p in kubectl('-n', 'platform-system', 'get', 'pods', '-l',
+                 'cnpg.io/cluster=manager-db,cnpg.io/instanceRole=primary', '-o', 'json')['items']
+                 if not p['metadata'].get('deletionTimestamp')]
+    require(len(primaries) == 1, f'expected one manager-db primary pod, found {primaries}; ' + hint)
+    database = kubectl('-n', 'platform-system', 'get', 'cluster', 'manager-db', '-o', 'json')['spec'].get(
+        'bootstrap', {}).get('initdb', {}).get('database', 'app')
+    age = subprocess.check_output([
+        'kubectl', '-n', 'platform-system', 'exec', primaries[0], '-c', 'postgres', '--',
+        'psql', '-d', database, '-AtXc', age_sql,
+    ], text=True, timeout=60).strip()
+    require(age.isdigit() and int(age) <= 900,
+            f'Manager Watchdog heartbeat is missing or older than 15 minutes (age={age or "missing"} seconds); ' + hint)
     print(f'PASS portal receiver: Watchdog routed to manager-portal; {attempts - failures:.0f} of {attempts:.0f} webhook '
-          'deliveries accepted since Alertmanager start; Manager intake configured')
+          f'deliveries accepted since Alertmanager start; Manager intake configured; Watchdog heartbeat {int(age)}s old')
 
 
 try:

@@ -125,10 +125,44 @@ describe.skipIf(SUPER_URL === undefined)("alertStore.pg (real Postgres)", () => 
       occurrence({ fingerprint: "1111111111111111", status: "resolved", endsAt: "2026-10-01T00:00:00Z", startsAt: "2026-09-30T00:00:00Z" }),
       occurrence({ fingerprint: "2222222222222222" }),
       occurrence({ fingerprint: "3333333333333333", status: "resolved", endsAt: new Date().toISOString() }),
+      occurrence({ fingerprint: "4444444444444444" }),
     ]);
-    await ownerPool.query("UPDATE alert_occurrence SET last_received_at = now() - interval '40 days' WHERE fingerprint = '2222222222222222'");
+    await ownerPool.query("UPDATE alert_occurrence SET last_received_at = now() - interval '40 days' WHERE fingerprint IN ('2222222222222222', '4444444444444444')");
+    await store.upsertOccurrences([occurrence({ fingerprint: "4444444444444444" })]);
     expect(await store.prune(new Date(Date.now() - 30 * 86_400_000))).toBe(2);
-    expect((await store.list({ limit: 10, offset: 0 })).items.map((i) => i.fingerprint)).toEqual(["3333333333333333"]);
+    expect((await store.list({ limit: 10, offset: 0 })).items.map((i) => i.fingerprint)).toEqual(["4444444444444444", "3333333333333333"]);
+    expect(await store.lastHeartbeat("Watchdog")).toMatch(/^\d{4}-/); // heartbeat is in its own table, never occurrence-pruned
+  });
+
+  it("rechecks the prune predicate after a concurrent firing redelivery", async () => {
+    await ownerPool.query("TRUNCATE alert_occurrence");
+    await store.upsertOccurrences([occurrence({ fingerprint: "5555555555555555" })]);
+    await ownerPool.query("UPDATE alert_occurrence SET last_received_at = now() - interval '40 days' WHERE fingerprint = '5555555555555555'");
+    const lockClient = await writerPool.connect();
+    try {
+      await lockClient.query("BEGIN");
+      await lockClient.query("SELECT id FROM alert_occurrence WHERE fingerprint = '5555555555555555' FOR UPDATE");
+      const prune = store.prune(new Date(Date.now() - 30 * 86_400_000));
+      let waiting = false;
+      for (let attempt = 0; attempt < 50; attempt += 1) {
+        const activity = await writerPool.query<{ waiting: boolean }>(
+          "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE usename = 'manager_writer' AND wait_event_type = 'Lock' AND query LIKE 'DELETE FROM alert_occurrence%') AS waiting",
+        );
+        if (activity.rows[0]?.waiting) {
+          waiting = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(waiting).toBe(true);
+      await lockClient.query("UPDATE alert_occurrence SET last_received_at = now() WHERE fingerprint = '5555555555555555'");
+      await lockClient.query("COMMIT");
+      expect(await prune).toBe(0);
+      expect((await store.list({ status: "firing", limit: 10, offset: 0 })).items.map((row) => row.fingerprint)).toContain("5555555555555555");
+    } finally {
+      await lockClient.query("ROLLBACK").catch(() => undefined);
+      lockClient.release();
+    }
   });
 
   it("writer cannot forge generated columns, touch the audit tables differently or create objects", async () => {
