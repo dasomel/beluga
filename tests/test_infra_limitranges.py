@@ -126,14 +126,22 @@ class InfraLimitRangeTest(unittest.TestCase):
         self.assertIn("reached", result.stdout)
 
     def test_ensure_namespace_applies_a_client_side_render(self):
-        result = self.helper("ensure_infra_namespace cnpg-system; echo reached")
+        result = self.helper("ensure_infra_namespace cnpg-system; echo reached", KUBECTL_MISSING_NS="cnpg-system")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("create namespace cnpg-system --dry-run=client -o yaml", self.log.read_text())
         self.assertEqual([(doc["kind"], doc["metadata"]["name"]) for doc in self.applied_docs()],
                          [("Namespace", "cnpg-system")])
 
+    def test_ensure_namespace_leaves_an_existing_namespace_alone(self):
+        # #125 T-010: no bare re-apply over a namespace that already exists (chart labels stay).
+        result = self.helper("ensure_infra_namespace cnpg-system; echo reached")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("create namespace", self.log.read_text())
+        self.assertEqual(self.applied_docs(), [])
+
     def test_ensure_namespace_never_fails_the_caller(self):
-        for env in ({"KUBECTL_FAIL_CREATE": "1"}, {"KUBECTL_FAIL_APPLY": "1"}):
+        for env in ({"KUBECTL_FAIL_CREATE": "1", "KUBECTL_MISSING_NS": "cnpg-system"},
+                    {"KUBECTL_FAIL_APPLY": "1", "KUBECTL_MISSING_NS": "cnpg-system"}):
             with self.subTest(env=env):
                 result = self.helper("ensure_infra_namespace cnpg-system; echo reached", **env)
                 self.assertEqual(result.returncode, 0, result.stderr)

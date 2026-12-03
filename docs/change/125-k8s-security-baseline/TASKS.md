@@ -1,8 +1,9 @@
 # Tasks: Adopt the OpenForge Kubernetes Zero Trust security baseline (production profile)
 
 Linked Change Package: `docs/change/125-k8s-security-baseline/CHANGE.md` (dasomel/beluga#125).
-No task below is executed by this PR — this checklist is scoped for the implementation PR(s)
-that follow acceptance of the Change Package.
+This checklist tracks the implementation PRs that follow acceptance of the Change Package; the
+status section below records which tasks they have completed (T-010 phase 1 landed with the
+reconciliation PR).
 
 ## Status 2026-12-03
 

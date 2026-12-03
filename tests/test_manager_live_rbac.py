@@ -83,7 +83,7 @@ class ManagerLiveRbacTest(unittest.TestCase):
 
     def test_namespaces_precreated_before_argocd_bootstrap(self):
         script = (ROOT / 'scripts/gitops/01-argocd-bootstrap.sh').read_text()
-        loop = re.search(r'for ns in ([^;]+); do\n  kubectl create namespace.*?\ndone', script, re.S)
+        loop = re.search(r'for ns in ([^;]+); do\n(?:  kubectl get namespace[^\n]*\n)?\s+(?:\|\| )?kubectl create namespace.*?\ndone', script, re.S)
         self.assertIsNotNone(loop)
         self.assertTrue({'analytics', 'orchestration', 'lakehouse', 'streaming'} <= set(loop.group(1).split()))
         self.assertLess(loop.start(), script.index('if [[ -d "${APP_OF_APPS}" ]]'))

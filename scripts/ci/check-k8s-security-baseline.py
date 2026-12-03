@@ -505,7 +505,7 @@ def pss_baseline_violations(metadata: dict, pod: dict) -> list[str]:
             violations.append(f"{name}: privileged:true")
         if (sc.get("windowsOptions") or {}).get("hostProcess") is True:
             violations.append(f"{name}: windowsOptions.hostProcess:true")
-        for capability in sorted({str(x).upper() for x in (sc.get("capabilities") or {}).get("add") or []}
+        for capability in sorted({str(x) for x in (sc.get("capabilities") or {}).get("add") or []}
                                  - PSS_BASELINE_CAPABILITIES):
             violations.append(f"{name}: capabilities.add {capability}")
         if sc.get("procMount") not in (None, "Default"):

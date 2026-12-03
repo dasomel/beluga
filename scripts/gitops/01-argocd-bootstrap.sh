@@ -66,9 +66,9 @@ sync_sso_and_argocd_oidc() {
   local realm="beluga"
 
   # #125 T-010: create only when missing. This runs after the chart apply (and alone with
-  # --argocd-oidc-only); re-applying a bare Namespace client-side would delete the labels and
-  # annotations the chart's last apply recorded (Pod Security audit/warn, sync-wave) until ArgoCD
-  # self-heals them. Cost: one extra GET per namespace. Escape hatch: restore the plain apply.
+  # --argocd-oidc-only). Precaution, not a measured defect: the charts sync server-side, so a bare
+  # client-side re-apply is not expected to strip their labels, but a no-op GET is simpler to
+  # reason about than field ownership. Cost: one extra GET per namespace.
   for ns in argocd iam platform-system cert-manager; do
     kubectl get namespace "${ns}" >/dev/null 2>&1 \
       || kubectl create namespace "${ns}" --dry-run=client -o yaml | kubectl apply -f -
@@ -397,8 +397,11 @@ log_info "Installing Kubernetes Operator CRDs (CNPG, Strimzi, Flink, APISIX)..."
 # 네임스페이스 재편: beluga-system/beluga-data(2개) → 기능별 네임스페이스(narwhal 컨벤션 정합).
 # helm 차트의 00-namespaces.yaml도 동일 네임스페이스를 선언하지만, 아래 오퍼레이터 설치는
 # helm 차트 적용보다 먼저 실행되므로 여기서 먼저 만들어 둔다(멱등).
+# #125 T-010: create only when missing, like the SSO step below (precaution: never re-apply a bare
+# Namespace over one the chart labels).
 for ns in platform-system iam database storage streaming lakehouse analytics orchestration governance; do
-  kubectl create namespace "${ns}" --dry-run=client -o yaml | kubectl apply -f -
+  kubectl get namespace "${ns}" >/dev/null 2>&1 \
+    || kubectl create namespace "${ns}" --dry-run=client -o yaml | kubectl apply -f -
 done
 
 # D-ES-LR-2 (#408): LimitRange는 admission 시점에만 적용된다. 아래 오퍼레이터(streaming의 Strimzi·
