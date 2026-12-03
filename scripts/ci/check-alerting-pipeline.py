@@ -359,15 +359,15 @@ def main():
                         '-f', str(ROOT / 'gitops/values/sso.yaml')]),
               ('kakao', ['-f', str(CHART / 'values-kakao.yaml'), '-f', str(ROOT / 'gitops/values/sso.yaml'),
                          '-f', str(ROOT / 'gitops/values/domain-kakao.yaml')])]
-    # D-ALERT-34: the portal receiver ships disabled until the Manager image that serves the intake is pinned; render
-    # and check it enabled too (Vagrant and Kakao values), with its own expected config.
-    portal_on = ['--set', 'observability.alertmanager.portal.enabled=true']
-    combos += [('portal', list(portal_on)), ('portal-kakao', ['-f', str(CHART / 'values-kakao.yaml'), '-f',
-               str(ROOT / 'gitops/values/sso.yaml'), '-f', str(ROOT / 'gitops/values/domain-kakao.yaml'), *portal_on])]
-    portal_observability = merge(observability, {'alertmanager': {'portal': {'enabled': True}}})
+    # D-ALERT-34: the portal receiver ships enabled since the Manager image that serves the intake is pinned; render
+    # and check it disabled too (Vagrant and Kakao values), with its own expected config.
+    portal_off = ['--set', 'observability.alertmanager.portal.enabled=false']
+    combos += [('portal-off', list(portal_off)), ('portal-off-kakao', ['-f', str(CHART / 'values-kakao.yaml'), '-f',
+               str(ROOT / 'gitops/values/sso.yaml'), '-f', str(ROOT / 'gitops/values/domain-kakao.yaml'), *portal_off])]
+    portal_off_observability = merge(observability, {'alertmanager': {'portal': {'enabled': False}}})
     for label, flags in combos:
-        portal = label.startswith('portal')
-        alertmanager = (portal_observability if portal else observability)['alertmanager']
+        portal_off_combo = label.startswith('portal-off')
+        alertmanager = (portal_off_observability if portal_off_combo else observability)['alertmanager']
         config = expected_alertmanager_config(alertmanager)
         for path in args.values:
             flags.extend(['-f', path])

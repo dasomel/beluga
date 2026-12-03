@@ -40,6 +40,9 @@ Beluga(k3s + Cilium + ArgoCD GitOps)를 배포한다. **상태: 2026-10-16 라�
    `CreateContainerConfigError`에 머물고(init 컨테이너가 새 S3 자격 증명 키를 참조한다) 둘을 실행할 때까지 PostgreSQL WAL
    아카이빙을 포함한 모든 S3 클라이언트가 실패한다. `ObjectStore`도 알 수 없는 kind로 거부된다. 머지 뒤 `kakao-up.sh`로 새로
    만든 클러스터는 해당 없다.
+   마찬가지로 Alertmanager 포털 수신자가 켜지기 전에(#539, D-ALERT-34) `bash scripts/gitops/01-argocd-bootstrap.sh --alert-receiver-secrets-only`를
+   실행한다(멱등). 실행하지 않아도 파드는 시작하지만(마운트가 optional) 포털 전달은 모두 실패하고 `tests/31`이 이를 보고한다
+   ([런북](../../docs/runbooks/alertmanager-portal-receiver-ko.md)).
 2. 설정 및 apply(과금 리소스가 생성된다):
    ```bash
    cd csp/kakao-cloud/terraform

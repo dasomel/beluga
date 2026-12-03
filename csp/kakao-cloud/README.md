@@ -41,6 +41,10 @@ Prerequisites: OpenTofu >= 1.13, `ssh`, `rsync`, `python3`, a Kakao Cloud applic
    Otherwise the single-replica SeaweedFS pod sticks in `CreateContainerConfigError` (its init container references the
    new S3 credential keys) and every S3 client, including PostgreSQL WAL archiving, fails until both are run; the
    `ObjectStore` is also rejected as an unknown kind. A fresh cluster built by `kakao-up.sh` after the merge is not affected.
+   Likewise, before the Alertmanager portal receiver turns on (#539, D-ALERT-34), run
+   `bash scripts/gitops/01-argocd-bootstrap.sh --alert-receiver-secrets-only` (idempotent); without it the pods still start
+   (the mounts are optional) but every portal delivery fails and `tests/31` reports it
+   ([runbook](../../docs/runbooks/alertmanager-portal-receiver.md)).
 2. Configure and apply (this creates billable resources):
    ```bash
    cd csp/kakao-cloud/terraform
