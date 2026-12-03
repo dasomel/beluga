@@ -311,7 +311,7 @@ target outside the primary's failure domain (D4, U5); backups for `manager-db` (
 
 | Test | Acceptance signal |
 |---|---|
-| Backup freshness probe (read-only) | exits non-zero when `lastSuccessfulBackup` is empty or older than the chosen RPO |
+| Backup freshness probe (read-only) | exits non-zero when the last successful backup is missing or older than the chosen RPO: ObjectStore `status.serverRecoveryWindow.<server>.lastSuccessfulBackupTime` for plugin clusters (D-BCP-3; the Cluster field stays empty), Cluster `status.lastSuccessfulBackup` for in-tree |
 | Restore drill `tests/34-postgres-restore-verify.sh` (lab, **implemented 2026-12-01**) | opt-in `RESTORE_DRILL=1`; recover into a scratch namespace from the object store; checks as in U3a; recovery point and restore time within the 4.2a baseline. Needs a worker node (not on single-node Colima) |
 | PostgreSQL failover (HA profile) | delete the primary pod; a replica is promoted; measured outage recorded as RTO evidence |
 | Kafka broker loss (HA profile) | stop one broker; produce and consume with `acks=all` still succeed |

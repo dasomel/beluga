@@ -279,7 +279,11 @@ drill = {
     },
 }
 items = ([store_copy] if store_copy else []) + [drill]
-secrets = sorted({creds[k]["name"] for k in ("accessKeyId", "secretAccessKey")})
+secrets = {creds[k]["name"] for k in ("accessKeyId", "secretAccessKey")}
+# A custom S3 CA (none today: SeaweedFS is plain http) is a Secret reference too; copy it as well.
+if conf.get("endpointCA", {}).get("name"):
+    secrets.add(conf["endpointCA"]["name"])
+secrets = sorted(secrets)
 print(json.dumps({"apiVersion": "v1", "kind": "List", "items": items, "secrets": secrets}))
 PY
 kubectl --request-timeout=30s create namespace "${DRILL_NS}" >/dev/null
@@ -317,6 +321,21 @@ while :; do
     exit 1
   fi
   sleep 10
+done
+# Plugin v0.16.0 injects its sidecar into a recovery-only cluster while status.currentPrimary is
+# still empty, and CNPG then recreates the instance pod without it after bootstrap; the phase can
+# read healthy in between. Wait (within the same budget, so RTO includes it) until the instance pod
+# has no plugin-barman-cloud container and is Ready, so psql never lands on a pod being replaced.
+while :; do
+  pod_state="$(kubectl --request-timeout=30s -n "${DRILL_NS}" get pod "${DRILL}-1" -o jsonpath='{.spec.initContainers[*].name} {.spec.containers[*].name}|{.status.conditions[?(@.type=="Ready")].status}|{.metadata.deletionTimestamp}' 2>/dev/null || true)"
+  if [[ -n "${pod_state}" && "${pod_state}" != *plugin-barman-cloud* && "${pod_state}" == *"|True|" ]]; then
+    break
+  fi
+  if (( $(date +%s) - CREATE_TS > TIMEOUT )); then
+    log_error "Restore pod ${DRILL}-1 not settled within ${TIMEOUT}s (containers|Ready|deleting: ${pod_state:-none})."
+    exit 1
+  fi
+  sleep 5
 done
 READY_TS="$(date +%s)"
 RTO=$((READY_TS - CREATE_TS))

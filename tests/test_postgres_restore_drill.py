@@ -126,6 +126,11 @@ class RestoreDrillTest(unittest.TestCase):
         self.assertNotRegex(SCRIPT, re.compile(r'"backup"\s*:'))
         self.assertNotRegex(SCRIPT, re.compile(r'"plugins"\s*:'))
         self.assertNotRegex(SCRIPT, re.compile(r'"retentionPolicy"\s*:'))
+        # The plugin sidecar is injected during recovery and the pod is recreated without it: wait for
+        # that before READY_TS, so psql never hits the replaced pod and RTO includes the restart.
+        wait = SCRIPT.index("*plugin-barman-cloud*")
+        self.assertLess(SCRIPT.index('[[ "${phase}" == "Cluster in healthy state" ]] && break'), wait)
+        self.assertLess(wait, SCRIPT.index('READY_TS="$(date +%s)"'))
         # The manifest is built before the namespace exists, so a source it cannot read leaves nothing.
         self.assertLess(SCRIPT.index('> "${CHECK_DIR}/drill.json" <<\'PY\''), SCRIPT.index('create namespace "${DRILL_NS}"'))
 
@@ -146,9 +151,6 @@ class RestoreDrillTest(unittest.TestCase):
         self.assertIn("| awk 'NR<=5' | tr", SCRIPT)
         self.assertNotIn("| head -5", SCRIPT)
 
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class DrillManifestTest(unittest.TestCase):
@@ -195,6 +197,12 @@ class DrillManifestTest(unittest.TestCase):
                                  one(self.platform, "ObjectStore", "manager-db-backups"),
                                  "manager-db", "manager-db-backup-s3-credential")
 
+    def test_endpoint_ca_secret_is_copied(self):
+        store = json.loads(json.dumps(one(self.data, "ObjectStore", "postgres-main-backups")))
+        store["spec"]["configuration"]["endpointCA"] = {"name": "s3-ca", "key": "ca.crt"}
+        out = self.build(one(self.data, "Cluster", "postgres-main"), store)
+        self.assertEqual(out["secrets"], ["postgres-backup-s3-credential", "s3-ca"])
+
     def test_in_tree_source_still_restores(self):
         # A D-BCP-3 rollback brings spec.backup.barmanObjectStore back; the drill must follow it.
         cluster = json.loads(json.dumps(one(self.data, "Cluster", "postgres-main")))
@@ -218,3 +226,7 @@ class DrillManifestTest(unittest.TestCase):
         self.assertNotEqual(run_heredoc(start, bare).returncode, 0)
         bare["spec"]["backup"] = {"barmanObjectStore": {"destinationPath": "s3://x/"}}
         self.assertEqual(run_heredoc(start, bare).stdout.strip(), "-")
+
+
+if __name__ == "__main__":
+    unittest.main()

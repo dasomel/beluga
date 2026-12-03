@@ -300,7 +300,7 @@ D1 권고(학습 프로필은 선택지 A)에 따라, 측정값을 복원 훈련
 
 | 테스트 | 인수 신호 |
 |---|---|
-| 백업 최신성 프로브 (읽기 전용) | `lastSuccessfulBackup`이 비어 있거나 선택한 RPO보다 오래되면 0이 아닌 값으로 종료 |
+| 백업 최신성 프로브 (읽기 전용) | 마지막 성공 백업이 없거나 선택한 RPO보다 오래되면 0이 아닌 값으로 종료: 플러그인 클러스터는 ObjectStore `status.serverRecoveryWindow.<server>.lastSuccessfulBackupTime`(D-BCP-3, Cluster 필드는 비어 있음), in-tree는 Cluster `status.lastSuccessfulBackup` |
 | 복원 훈련 `tests/34-postgres-restore-verify.sh` (랩, **2026-12-01 구현**) | 명시 활성화 `RESTORE_DRILL=1`. 오브젝트 스토어에서 스크래치 네임스페이스로 복구. U3a의 확인 항목, 복구 지점과 복원 시간이 4.2a 기준선 안. 워커 노드가 필요하다(단일 노드 Colima 불가) |
 | PostgreSQL 페일오버 (HA 프로필) | 프라이머리 파드를 삭제. 레플리카가 승격됨. 측정된 중단 시간을 RTO 증적으로 기록 |
 | Kafka 브로커 손실 (HA 프로필) | 브로커 하나를 중지. `acks=all`로 생산과 소비가 여전히 성공 |
