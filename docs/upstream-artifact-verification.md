@@ -285,6 +285,21 @@ traffic [S10]. **D-CI-EGRESS-1 status:** every job except the two tag-only `rele
 derived statically (per-job insights were not available) and enforced in shape by G25; the proposal below is kept for the
 release follow-up.
 
+**Non-fatal blocks on green runs (2026-12-04 review).** A blocked request does not always fail the job: a step that
+tolerates the failure stays green and the block appears only in the Harden-Runner post-step log as
+`domain not allowed: <host>`. The latest green `main` run of every workflow (CI, SAST, Supply chain, Docs & ADR check,
+OpenForge status, Manager CI, Manager Images, dbt Image, Flink Image; plus one PR run each of Manager CI and the three image
+workflows) was read for that line. Evidence grade: CI run logs and the static G25 gate; the changes below are proven only by
+the next runs of those jobs.
+
+| Job(s) | Blocked host | Cause | Decision |
+| --- | --- | --- | --- |
+| Manager Images, dbt Image, Flink Image `build`, `publish`, `merge` | `tuf-repo-cdn.sigstore.dev` | Buildx v0.39 default build policy verifies Docker-signed `moby/buildkit` (builder boot), `docker/dockerfile` and syft-scanner images through Sigstore; it refreshes the TUF trust root online and silently falls back to the root embedded in the binary, which fails once that root expires | Allowed `tuf-repo-cdn.sigstore.dev:443` in those nine jobs only (verification is a control we want current) |
+| SAST `trivy-config`, `trivy-secrets` | `check.trivy.dev` | trivy update check and usage ping | Not allowed: job-level `TRIVY_SKIP_VERSION_CHECK` and `TRIVY_DISABLE_TELEMETRY` (trivy v0.70.0 skips the request only when both are set) |
+| Manager CI `test` (step Generate CycloneDX SBOM) | `release-assets.githubusercontent.com`, `nodejs.org` | optional `libxmljs2` of the npx-fetched `@cyclonedx/cyclonedx-npm` runs `prebuild-install`, then a `node-gyp` header download; XML validation only, the SBOM is JSON | Not allowed: `npm_config_ignore_scripts=true` on that step (JSON validation still runs with ajv) |
+| Manager CI `test` (step Run tests) | `api.test` | `App.auth.test.tsx` tests that did not stub `fetch` let the real fetch resolve the RFC 6761 test hostname | Not allowed: the test file now stubs a rejecting `fetch` before each test |
+| Manager CI `test` | `md-hdd-*.blob.storage.azure.net` | not a job step: the Azure VM agent (python, also calling the WireServer `168.63.129.16`) of the hosted runner | Not allowed; expected runner-platform noise |
+
 - **Proposed:** step 1, keep `audit` and collect the endpoint set of each job (read the harden-runner insights per job); step 2,
   switch the `release.yml` jobs and `ci.yml` `validate` first to a blocking policy with that list (expected members include
   GitHub hosts, the PyPI hosts, the Helm/Trivy download hosts; the real list comes from step 1); step 3, remaining workflows.

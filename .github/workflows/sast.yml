@@ -17,6 +17,13 @@ permissions:
 jobs:
   trivy-config:
     runs-on: ubuntu-latest
+    env:
+      # D-CI-EGRESS-1: trivy's update check and usage ping go to check.trivy.dev, which the
+      # allow-list does not admit. trivy v0.70.0 skips that request only when both flags are set
+      # (pkg/notification/notice.go), so set both instead of allowing the host. Job-level env is
+      # inherited by the trivy-action composite steps.
+      TRIVY_SKIP_VERSION_CHECK: "true"
+      TRIVY_DISABLE_TELEMETRY: "true"
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
@@ -138,6 +145,13 @@ jobs:
 
   trivy-secrets:
     runs-on: ubuntu-latest
+    env:
+      # D-CI-EGRESS-1: trivy's update check and usage ping go to check.trivy.dev, which the
+      # allow-list does not admit. trivy v0.70.0 skips that request only when both flags are set
+      # (pkg/notification/notice.go), so set both instead of allowing the host. Job-level env is
+      # inherited by the trivy-action composite steps.
+      TRIVY_SKIP_VERSION_CHECK: "true"
+      TRIVY_DISABLE_TELEMETRY: "true"
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
