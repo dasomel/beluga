@@ -134,7 +134,9 @@ class SbomTests(Fixture):
     def test_repository_dependency_sources_are_inventoried(self):
         root, _ = self.dependency_fixture()
         components = sbom.dependency_components(root)
-        self.assertEqual(len(components), 6)  # upstream, runtime, CI, and four jars
+        self.assertEqual(len(components), 7)  # 1 upstream + 1 runtime + 1 CI + 4 jars
+        scopes = [next(p["value"] for p in c["properties"] if p["name"] == "beluga:scope") for c in components]
+        self.assertEqual(sorted(scopes), ["ci", "release", "release", "release", "release", "release", "runtime"])
         pypi = next(c for c in components if c["name"] == "Demo_Pkg")
         self.assertEqual(pypi["purl"], "pkg:pypi/demo-pkg@2.0")
         self.assertEqual(pypi["properties"][0]["value"], "runtime")
