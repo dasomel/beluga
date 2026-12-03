@@ -113,7 +113,7 @@ def _load_upstream_gate():
     return module
 
 
-def upstream_components(path: Path, root: Path) -> list[dict]:
+def upstream_components(path: Path) -> list[dict]:
     """Parse the lock with the gate's own load_lock, so the SBOM and the gate share one grammar."""
     try:
         locked = _load_upstream_gate().load_lock(path)
@@ -121,12 +121,35 @@ def upstream_components(path: Path, root: Path) -> list[dict]:
         raise SbomError(str(exc)) from exc
     comps = []
     for url, digest in sorted(locked.items()):
-        filename = url.rsplit("/", 1)[-1]
-        name = re.sub(r"\.(?:tar\.gz|tgz|yaml|yml|sh)$", "", filename)
-        version_match = re.search(r"(?<![0-9])v?([0-9]+\.[0-9]+\.[0-9]+(?:[+.-][A-Za-z0-9.]+)?)", url)
-        if not name or not version_match:
+        from urllib.parse import urlparse
+        parts = [part for part in urlparse(url).path.split("/") if part]
+        filename = parts[-1]
+        tag = None
+        for index, part in enumerate(parts[:-1]):
+            if part == "download" and index + 1 < len(parts) - 1:
+                candidate = parts[index + 1]
+                if re.fullmatch(r"(?:v)?\d+\.\d+\.\d+(?:[+.-][A-Za-z0-9.]+)?", candidate):
+                    tag = candidate
+            if re.fullmatch(r"(?:v)?\d+\.\d+\.\d+(?:[+.-][A-Za-z0-9.]+)?", part):
+                tag = part
+        clean = re.sub(r"\.(?:tar\.gz|tgz|yaml|yml|sh)$", "", filename)
+        version_match = re.search(r"(?:^|-)v?(\d+\.\d+\.\d+(?:\+[A-Za-z0-9.]+)?)", clean)
+        version = (tag or (version_match.group(1) if version_match else None))
+        if version and version.startswith("v"):
+            version = version[1:]
+        name = re.sub(r"(?:^|-)v?\d+\.\d+\.\d+(?:\+[A-Za-z0-9.]+)?(?:-[^-]+)*$", "", clean)
+        if name.lower() in {"", "install", "manifest", "crds"}:
+            owner_repo = None
+            if "github.com" in urlparse(url).netloc or "githubusercontent.com" in urlparse(url).netloc:
+                try:
+                    owner_repo = f"{parts[0]}/{parts[1]}"
+                except IndexError:
+                    pass
+            if not owner_repo:
+                raise SbomError(f"cannot derive unambiguous artifact name from locked URL: {url}")
+            name = f"{owner_repo}/{filename}"
+        if not name or not version:
             raise SbomError(f"cannot derive stated artifact name/version from locked URL: {url}")
-        version = version_match.group(1)
         ref = f"upstream:{url}"
         comps.append({"type": "file", "bom-ref": ref, "name": name, "version": version,
                       "scope": "required", "hashes": [{"alg": "SHA-256", "content": digest}],
@@ -138,7 +161,7 @@ def upstream_components(path: Path, root: Path) -> list[dict]:
     return comps
 
 
-REQ_LINE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)(?:\[[^]]+\])?==([^\s;\\]+)(?:\s*;[^\\]+)?(?:\s*\\)?$")
+REQ_LINE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)(\[[^]]+\])?==([^\s;\\#]+)(?:\s*;([^\\#]+?))?(?:\s*\\)?$")
 HASH_LINE = re.compile(r"^--hash=sha256:([0-9a-f]{64})(?:\s*\\)?$")
 
 
@@ -147,13 +170,22 @@ def python_lock_components(path: Path, source: str, scope: str) -> list[dict]:
     current = None
     for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         line = raw.strip()
+        if current and current["continued"] and (not line or line.startswith("#")):
+            raise SbomError(f"{path}:{number}: dangling requirement continuation")
         if not line or line.startswith("#"):
             continue
+        # pip recognizes an inline comment after whitespace; unspaced # remains invalid.
+        line = re.sub(r"\s+#.*$", "", line).rstrip()
         match = REQ_LINE.fullmatch(line)
         if match:
             if current:
+                if current["continued"]:
+                    raise SbomError(f"{path}:{number}: dangling requirement continuation")
                 entries.append(current)
-            current = {"name": match.group(1), "version": match.group(2), "hashes": [],
+            extras = sorted(match.group(2)[1:-1].split(",")) if match.group(2) else []
+            marker = match.group(4).strip() if match.group(4) else None
+            current = {"name": match.group(1), "version": match.group(3), "hashes": [], "extras": extras,
+                       "marker": marker,
                        "continued": line.endswith("\\")}
             continue
         hash_match = HASH_LINE.fullmatch(line)
@@ -163,6 +195,8 @@ def python_lock_components(path: Path, source: str, scope: str) -> list[dict]:
             continue
         raise SbomError(f"{path}:{number}: malformed hashed requirement line: {line!r}")
     if current:
+        if current["continued"]:
+            raise SbomError(f"{path}: dangling requirement continuation")
         entries.append(current)
     if not entries:
         raise SbomError(f"empty Python lock: {path}")
@@ -171,37 +205,44 @@ def python_lock_components(path: Path, source: str, scope: str) -> list[dict]:
     for entry in entries:
         if not entry["hashes"]:
             raise SbomError(f"{path}: missing SHA-256 hash for {entry['name']}=={entry['version']}")
+        if len(entry["hashes"]) != len(set(entry["hashes"])):
+            raise SbomError(f"{path}: duplicate SHA-256 hash for {entry['name']}=={entry['version']}")
         normalized = re.sub(r"[-_.]+", "-", entry["name"]).lower()
         ref = f"pypi:{normalized}@{entry['version']}:{source}"
         if ref in seen:
             raise SbomError(f"{path}: duplicate requirement {entry['name']}=={entry['version']}")
         seen.add(ref)
-        comps.append({"type": "library", "bom-ref": ref, "name": entry["name"], "version": entry["version"],
+        comp = {"type": "library", "bom-ref": ref, "name": entry["name"], "version": entry["version"],
                       "scope": "required", "purl": f"pkg:pypi/{normalized}@{entry['version']}",
                       "hashes": [{"alg": "SHA-256", "content": h} for h in sorted(entry["hashes"])],
                       "properties": [{"name": "beluga:scope", "value": scope},
-                                     {"name": "beluga:source", "value": source}]})
+                                     {"name": "beluga:source", "value": source}]}
+        if entry["extras"]:
+            comp["properties"].append({"name": "beluga:extras", "value": ",".join(entry["extras"])})
+        if entry["marker"]:
+            comp["properties"].append({"name": "beluga:marker", "value": entry["marker"]})
+        comps.append(comp)
     return comps
 
 
 def flink_jar_components(path: Path) -> list[dict]:
-    text = path.read_text(encoding="utf-8")
-    downloads = re.findall(r"curl\s+-fsSL\s+-o\s+\S+/(?:([^/\s]+\.jar))\s+\\?\s*\n?\s*(https://[^\s;\\]+\.jar)", text)
-    hashes = re.findall(r"'([0-9a-f]{64})\s+\S+/(?:([^/\s]+\.jar))'", text)
+    text = "\n".join(line.split("#", 1)[0] for line in path.read_text(encoding="utf-8").splitlines())
+    downloads = re.findall(r"curl\s+-fsSL\s+-o\s+(/opt/flink/lib/[^\s]+\.jar)\s+\\?\s*\n?\s*(https://[^\s;\\]+\.jar)", text)
+    hashes = re.findall(r"'([0-9a-f]{64})\s+(/opt/flink/lib/[^\s']+\.jar)'", text)
     if len(downloads) != 4 or len(hashes) != 4:
         raise SbomError(f"{path}: expected exactly four Flink jar downloads and SHA-256 entries")
     hash_by_name = {}
-    for digest, filename in hashes:
-        if filename in hash_by_name:
-            raise SbomError(f"{path}: duplicate Flink jar hash for {filename}")
-        hash_by_name[filename] = digest
+    for digest, target in hashes:
+        if target in hash_by_name:
+            raise SbomError(f"{path}: duplicate Flink jar hash for {target}")
+        hash_by_name[target] = digest
     comps = []
     seen = set()
-    for output_name, url in downloads:
+    for output_path, url in downloads:
         filename = url.rsplit("/", 1)[-1]
-        if output_name != filename or filename not in hash_by_name or filename in seen:
+        if output_path != f"/opt/flink/lib/{filename}" or output_path not in hash_by_name or output_path in seen:
             raise SbomError(f"{path}: Flink jar URL/output/hash mismatch for {filename}")
-        seen.add(filename)
+        seen.add(output_path)
         pieces = url.split("/")
         name, version = filename[:-4], pieces[-2]
         # Maven filenames repeat the version; trim it to the artifact name where possible.
@@ -209,7 +250,7 @@ def flink_jar_components(path: Path) -> list[dict]:
         if name.endswith(suffix):
             name = name[:-len(suffix)]
         comps.append({"type": "library", "bom-ref": f"flink-jar:{url}", "name": name, "version": version,
-                      "scope": "required", "hashes": [{"alg": "SHA-256", "content": hash_by_name[filename]}],
+                      "scope": "required", "hashes": [{"alg": "SHA-256", "content": hash_by_name[output_path]}],
                       "externalReferences": [{"type": "distribution", "url": url}],
                       "properties": [{"name": "beluga:scope", "value": "release"},
                                      {"name": "beluga:source", "value": FLINK_DOCKERFILE}]})
@@ -217,7 +258,7 @@ def flink_jar_components(path: Path) -> list[dict]:
 
 
 def dependency_components(root: Path = REPO_ROOT) -> list[dict]:
-    comps = upstream_components(root / UPSTREAM_LOCK, root)
+    comps = upstream_components(root / UPSTREAM_LOCK)
     lock_dir = root / PYLOCK_DIR
     locks = sorted(lock_dir.glob("*.txt"))
     if not locks:
