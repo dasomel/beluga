@@ -24,14 +24,18 @@ with `FAIL: --strict: 12 gap(s) remain` (8 namespaces + 4 workloads). Compared w
 Ingress/ApisixRoute/ApisixTls host entries plus one Service; the only non-`ClusterIP` Service is
 the documented gateway `platform-system/apisix-gateway` (`LoadBalancer`).
 
+**After the T-012 Airflow/Superset change (2026-12-04, same container recipe, branch
+`fix/analytics-nonroot-airflow-superset`):** `2/39 workloads have a runtime-security gap`, exit 0;
+`--strict` exits 1 with `FAIL: --strict: 10 gap(s) remain` (8 namespaces + 2 workloads, both the
+deliberate SeaweedFS `sync-data-dir` root init). The ratchet now also reports an explicit
+`runAsUser: 0` (`runAsUser is 0`), which only those two init containers carry.
+
 - Default-deny ingress+egress: `storage`, `governance`, `lakehouse` only. Missing: `analytics`,
   `argocd`, `cert-manager`, `database`, `iam`, `orchestration`, `platform-system`, `streaming`.
   G7 (`scripts/ci/check-networkpolicy-coverage.py`) is a **ratchet**, not full coverage: six
   workload namespaces stay baselined in `scripts/ci/networkpolicy-baseline.yaml`; it is a hard
   requirement only that a covered namespace also denies egress.
-- Runtime gaps left: `orchestration/airflow-webserver` and `analytics/superset` (`runAsNonRoot`,
-  plus Superset's root `install-authlib` init without `drop: [ALL]`), and
-  `storage/seaweedfs` / `storage/seaweedfs-backup-copy` (`sync-data-dir` init runs as root by
+- Runtime gaps left: `storage/seaweedfs` / `storage/seaweedfs-backup-copy` (`sync-data-dir` init runs as root by
   design, D-FSYNC-4 #520 / D-DR-2 #529). Not in the default render and not ratcheted: with
   `openmetadata.enabled=true`, `governance/openmetadata`, `opensearch` and
   `openmetadata-migration` lack `runAsNonRoot` (found by rendering that combination for this
@@ -51,14 +55,14 @@ the documented gateway `platform-system/apisix-gateway` (`LoadBalancer`).
 | `T-004` | live-pending | no node inventory recorded; see `T-016` |
 | `T-010` | partial | phase 1 (audit/warn, chart namespaces) in this change; enforce and the bootstrap-owned system namespaces remain |
 | `T-011` | partial | lakehouse/storage/observability allows exist; 8 namespaces not started; no live verification record |
-| `T-012` | partial | 2 of the original 6 workloads still gapped (airflow, superset); seaweedfs root init is a deliberate gap needing an exception; governance (full profile) unratcheted |
+| `T-012` | partial | all 6 original workloads fixed statically (airflow, superset 2026-12-04; live rollout pending); seaweedfs root init is a deliberate gap needing an exception; governance (full profile) unratcheted |
 | `T-013` | live-pending | no live dump; Flink main container and Strimzi templates declare no `securityContext` |
 | `T-014` | partial | `grafana-external` removed (#368); Kafka `:30094` opt-in, off by default (#169); Flink/filer behind gateway OIDC (D-MSSO-14); no exception entries |
 | `T-015` | partial | `lakehouse` done (#212); 8 namespaces remain |
 | `T-016` | live-pending | one live AppArmor fact recorded in `docs/mistakes-log.md` 2026-11-27; no per-node inventory |
 | `T-017` | not started | `docs/security-exceptions.md` does not exist (C18 is `gap`) |
 | `T-018` | not started | no Hubble/`hostFirewall` in `scripts/cluster/03-cni-metallb.sh` |
-| `T-020` | partial | `--strict` exists, not in `make validate` (12 gaps); offline tests now wired into `make validate` |
+| `T-020` | partial | `--strict` exists, not in `make validate` (10 gaps after T-012 Airflow/Superset); offline tests now wired into `make validate` |
 | `T-021`, `T-022` | live-pending | — |
 | `T-023` | ongoing | per implementation commit; not closable |
 | `T-024` | partial | static ratchets plus live `tests/08`, `tests/16`; no required-vs-denied suite |
@@ -189,6 +193,20 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         `openmetadata-migration` lack `runAsNonRoot`; the ratchet checks only the default render,
         so these are not pinned. No profile render has a Pod Security `baseline` violation
         (OpenSearch has no privileged sysctl init); G6 enforces that since this change.
+      - 2026-12-04: **airflow-webserver and superset fixed statically; live-pending.** Both pods now
+        set a pod-level `runAsNonRoot: true`, the image user (`airflow` 50000:50000, `superset`
+        1000:1000), the same `fsGroup` and `seccompProfile: RuntimeDefault`; every container and
+        init container keeps `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]` and a
+        read-only root. Superset's `install-authlib` init no longer runs as UID 0: the
+        unchanged `uv pip install --require-hashes --no-deps --target /pylibs` writes only its
+        emptyDirs, so root was never needed (it dated from the first `--target` install,
+        8624ce8). Local docker with the pinned images, as those UIDs with a read-only root, no
+        capabilities and `no-new-privileges`: the Superset init, `superset db upgrade`/`init`/`run`
+        and `/health` OK; the Airflow inits, `pip install --require-hashes`, `db migrate`, all four
+        processes, `/api/v2/monitor/health` healthy and a `beluga_remote_log_probe` run `success`.
+        Both RUNTIME_BASELINE entries are removed, so any new gap on them fails the gate. Open:
+        rollout, `tests/05`, `tests/20`, `tests/22`, `tests/38` and a server-side dry-run with no
+        `restricted` warning in `analytics`/`orchestration`.
 - [ ] `T-013` (`REQ-004`) On a booted cluster, inspect live `securityContext` for
       `postgres-main` (CNPG), `beluga-kafka`/`mixed` (Strimzi), `flink-cluster`
       (FlinkDeployment) and one Airflow KubernetesPodOperator pod
@@ -201,6 +219,12 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         `Kafka`/`KafkaNodePool` CRs declare no `securityContext`; CNPG `Cluster`s rely on operator
         defaults. A fifth operator-managed workload, `platform-system/manager-db`, was added after
         `T-002`.
+      - 2026-12-04: the two Airflow KPO pods (`dbt_shop_medallion`, `iceberg_table_maintenance`, both in
+        `analytics`) now pass `security_context` (UID/GID/fsGroup 10001 = the beluga-dbt image's
+        `dbt` user, `RuntimeDefault`) and `container_security_context` (no escalation, drop ALL);
+        no read-only root, because dbt writes its image-owned project dir. Checked statically
+        (`tests/test_maintenance_dag.py`) and by building both pod objects with provider 10.19.0;
+        no live KPO pod inspected yet.
 - [ ] `T-014` (`REQ-005`, `REQ-010`) Decide and implement the `grafana-external` outcome:
       route through `apisix-gateway` with a new `*.local.beluga.internal` subdomain, remove
       the direct NodePort (#138 reports no Grafana is installed, so its selector matches

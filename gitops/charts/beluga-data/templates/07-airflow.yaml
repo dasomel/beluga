@@ -154,7 +154,19 @@ spec:
         checksum/pylock: {{ .Files.Get "files/pylock/airflow.txt" | sha256sum | quote }}
     spec:
       serviceAccountName: airflow
+      # #125 T-012: Pod Security `restricted` for every container, init containers included.
+      # 50000 is the official image's airflow user, which owns /home/airflow and /opt/airflow. The
+      # image's primary group is 0; this pod uses 50000 instead so no process runs in the root group
+      # (no rootfs write needs it: the root is read-only and every write path is an emptyDir, made
+      # group 50000 by fsGroup). Local docker as 50000:50000 (read-only root, no capabilities, 2777
+      # volumes): both inits, pylock install, migrations, all four processes and a DAG run passed.
+      # Cost: an image file readable only by group 0 would be unreadable (none found under
+      # /home/airflow, /opt, /usr/local). Escape hatch: runAsGroup/fsGroup 0, the upstream chart default.
       securityContext:
+        runAsNonRoot: true
+        runAsUser: 50000
+        runAsGroup: 50000
+        fsGroup: 50000
         seccompProfile:
           type: RuntimeDefault
       # Codex 리뷰 실측(이슈 #2): 메인 컨테이너가 기동 커맨드에서 곧바로 `pip install`을
@@ -206,9 +218,7 @@ spec:
             limits:
               ephemeral-storage: 4608Mi
           securityContext:
-            # 50000 = 공식 airflow 이미지의 airflow 사용자(문서화된 UID). 신규 runAsNonRoot 갭을 만들지 않는다.
-            runAsNonRoot: true
-            runAsUser: 50000
+            # 50000 = 공식 airflow 이미지의 airflow 사용자 — #125 T-012부터 파드 수준 securityContext가 준다.
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:

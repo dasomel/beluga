@@ -89,6 +89,16 @@ with DAG(
         volume_mounts=[k8s.V1VolumeMount(
             name="internal-ca", mount_path="/etc/internal-ca", read_only=True,
         )],
+        # #125 T-012/T-013: Pod Security `restricted` (analytics warns at restricted). 10001 is the
+        # beluga-dbt image's `dbt` user (images/dbt/Dockerfile), which owns the writable project dir.
+        security_context=k8s.V1PodSecurityContext(
+            run_as_non_root=True, run_as_user=10001, run_as_group=10001, fs_group=10001,
+            seccomp_profile=k8s.V1SeccompProfile(type="RuntimeDefault"),
+        ),
+        container_security_context=k8s.V1SecurityContext(
+            allow_privilege_escalation=False,
+            capabilities=k8s.V1Capabilities(drop=["ALL"]),
+        ),
         in_cluster=True,
         get_logs=True,
         log_pod_spec_on_failure=False,

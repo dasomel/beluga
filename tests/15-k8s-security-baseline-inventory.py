@@ -194,6 +194,28 @@ class WorkloadFindingsTests(unittest.TestCase):
         workloads, _ = mod.workload_findings([resource])
         self.assertTrue(any("runAsNonRoot" in g for g in workloads[0]["gaps"]))
 
+    def test_run_as_user_zero_is_a_gap_even_with_pod_run_as_non_root(self) -> None:
+        # #125 T-012: restricted rejects UID 0; the container value overrides the pod value.
+        root = container("c", **RESTRICTED)
+        root["securityContext"]["runAsUser"] = 0
+        resource = self._deployment([root], pod_extra={"securityContext": {"runAsNonRoot": True}})
+        workloads, _ = mod.workload_findings([resource])
+        self.assertIn("container c: runAsUser is 0", workloads[0]["gaps"])
+        pod_root = self._deployment([container("c", **RESTRICTED)],
+                                    pod_extra={"securityContext": {"runAsUser": 0}})
+        workloads, _ = mod.workload_findings([pod_root])
+        self.assertIn("container c: runAsUser is 0", workloads[0]["gaps"])
+        override = container("c", **RESTRICTED)
+        override["securityContext"]["runAsUser"] = 1000
+        overridden = self._deployment([override], pod_extra={"securityContext": {"runAsUser": 0}})
+        workloads, _ = mod.workload_findings([overridden])
+        self.assertEqual(workloads[0]["gaps"], [])
+
+    def test_t012_workloads_are_not_baselined(self) -> None:
+        # #125 T-012: fixed workloads stay out of the ratchet, so any new gap on them fails the gate.
+        for key in (("Deployment", "orchestration", "airflow-webserver"), ("Deployment", "analytics", "superset")):
+            self.assertNotIn(key, mod.RUNTIME_BASELINE)
+
     def test_pod_level_seccomp_satisfies_container(self) -> None:
         params = {k: v for k, v in RESTRICTED.items() if k != "seccomp"}
         resource = self._deployment([container("c", **params)],

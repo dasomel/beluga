@@ -108,12 +108,19 @@ spec:
         # Deployment whenever the config Secret changes (same pattern as Trino's checksum/config).
         checksum/config: {{ include "beluga-data.superset.configSecret" . | sha256sum }}
     spec:
+      # #125 T-012: Pod Security `restricted` for every container, init containers included.
+      # 1000:1000 is the image's superset user (`USER superset`); every write path is an emptyDir
+      # (group 1000 through fsGroup) and the root filesystem is read-only.
       securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
       # Superset 6.x는 /app/.venv(비쓰기 권한)에서 실행돼 런타임 pip install이 반영되지 않는다
-      # (ModuleNotFoundError: authlib 실측). root initContainer가 별도 디렉터리에 설치하고
-      # PYTHONPATH로 주입한다. trino[sqlalchemy]는 apache/superset:6.1.0@sha256:16b50bbef6648912a79e3293d418fefa743ce555d36c5af6b85d859119ed7f88 이미지에 기본
+      # (ModuleNotFoundError: authlib 실측). initContainer가 별도 디렉터리(/pylibs emptyDir)에
+      # `--target`으로 설치하고 PYTHONPATH로 주입한다. trino[sqlalchemy]는 apache/superset:6.1.0@sha256:16b50bbef6648912a79e3293d418fefa743ce555d36c5af6b85d859119ed7f88 이미지에 기본
       # 미포함(실측: import trino → ModuleNotFoundError) — Trino DB 연결·데이터셋 리플렉션에 필요
       # D-ES-30 (#403): pylibs 54280KiB·tmp 78692KiB에 설치/캐시 여유; CA 228KiB에 8Mi.
       # 비용: 단일 파드 퇴거/재생성 중 서비스 중단·임시 데이터 소실(기존 PVC 불변).
@@ -128,8 +135,14 @@ spec:
             limits:
               ephemeral-storage: 1Gi
           securityContext:
-            runAsUser: 0
+            # #125 T-012: was `runAsUser: 0` since the first `--target` install (8624ce8), with no
+            # recorded need. The install writes only /pylibs and the uv cache on /tmp (both 2777
+            # emptyDirs via fsGroup), never /app/.venv, so the image user suffices: the unchanged
+            # command ran as 1000:1000 with a read-only root and no capabilities in local docker.
+            # Escape hatch: if a live install fails with EACCES, check the emptyDir ownership first.
             allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
             # #117 D-RO1: 쓰기는 /pylibs(pylibs emptyDir)와 uv 캐시(/tmp emptyDir)뿐이다. uv 기본 캐시는
             # $HOME/.cache/uv라 읽기 전용 루트에서 실패하므로 UV_CACHE_DIR을 /tmp로 돌린다.
             # 라이브 미검증 가정: --target 설치가 이 외의 경로(venv 등)에 쓰지 않는다.

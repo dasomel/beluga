@@ -132,9 +132,23 @@ class MaintenanceTest(unittest.TestCase):
             # These pods mount only a CA ConfigMap; no scratch volume is being hidden.
             self.assertFalse(any(isinstance(n, ast.Attribute) and n.attr == 'V1EmptyDirVolumeSource'
                                  for n in ast.walk(pod)))
-            self.assertFalse(any(k.arg in ('security_context', 'container_security_context')
-                                 for k in pod.keywords))
+            # #125 T-012: Pod Security `restricted`, as the image's own dbt user (UID 10001 owns the
+            # writable project dir), so no read-only root and no other UID that would lose that dir.
+            kw = {k.arg: k.value for k in pod.keywords}
+            pod_sc = {k.arg: k.value for k in kw['security_context'].keywords}
+            self.assertEqual(kw['security_context'].func.attr, 'V1PodSecurityContext')
+            self.assertEqual({k: ast.literal_eval(v) for k, v in pod_sc.items() if k != 'seccomp_profile'},
+                             {'run_as_non_root': True, 'run_as_user': 10001, 'run_as_group': 10001,
+                              'fs_group': 10001})
+            self.assertEqual([ast.literal_eval(k.value) for k in pod_sc['seccomp_profile'].keywords
+                              if k.arg == 'type'], ['RuntimeDefault'])
+            c_sc = {k.arg: k.value for k in kw['container_security_context'].keywords}
+            self.assertEqual(set(c_sc), {'allow_privilege_escalation', 'capabilities'})
+            self.assertIs(ast.literal_eval(c_sc['allow_privilege_escalation']), False)
+            self.assertEqual([ast.literal_eval(k.value) for k in c_sc['capabilities'].keywords
+                              if k.arg == 'drop'], [['ALL']])
         image = (ROOT / 'images/dbt/Dockerfile').read_text()
+        self.assertIn('useradd --create-home --user-group --uid 10001 dbt', image)
         self.assertIn('install -d -o dbt -g dbt /opt/beluga/dbt', image)
         self.assertIn('COPY --chown=dbt:dbt dbt/ /opt/beluga/dbt/', image)
         self.assertIn('USER dbt', image)
