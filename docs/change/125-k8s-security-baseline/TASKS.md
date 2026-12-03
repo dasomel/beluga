@@ -255,7 +255,8 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         operator are bootstrap-installed in this namespace (no webhook: `webhook.create=false`). Live evidence
         (2026-12-03, before the change): `hubble observe --namespace streaming` on all four agents, ring
         buffers plus a 15-minute follow capture, showed exactly these flows plus kubelet probes from the node,
-        no Kafka broker API flow and no drops. Not observed in the window and kept from configuration: the
+        no Kafka broker API flow (running brokers only; start-up reads Secrets through the API, added after
+        the live roll as D-NP-STREAM-API-1 / #576) and no drops. Not observed in the window and kept from configuration: the
         operator to 8443, broker to broker 9091/9092, JM/TM 6121/6122/6124/6125, the hook Jobs, the gateway and
         Manager to 8081, the package index. Every counterpart already admits its streaming caller
         (`postgres-main-ingress`, `lakekeeper-ingress`, `seaweedfs-data-plane-restrict`, VM egress; `iam` has no

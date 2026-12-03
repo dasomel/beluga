@@ -105,10 +105,11 @@ strimzi:
     enabled: true
     port: 9095
   # D-NP-STR-1 (#125): the CiliumNetworkPolicies strimzi-operator-kube-apiserver-egress and
-  # kafka-entity-operator-kube-apiserver-egress (toEntities kube-apiserver) let the Strimzi cluster operator and
-  # the entity operator reach the API server under the streaming default-deny. Same kind of switch as
+  # kafka-entity-operator-kube-apiserver-egress, plus kafka-broker-kube-apiserver-egress (D-NP-STREAM-API-1, brokers
+  # read the trustbundle and per-broker Secrets at start-up), (toEntities kube-apiserver) let the Strimzi cluster operator,
+  # the entity operator and the brokers reach the API server under the streaming default-deny. Same kind of switch as
   # cnpg.ciliumEntityEgress. Supported environments (Vagrant/Kakao/colima) run Cilium. Cost: Cilium CRD required.
-  # Escape hatch: false on a non-Cilium cluster drops both CNPs, so the operators lose the API under the deny: the
+  # Escape hatch: false on a non-Cilium cluster drops all three CNPs, so the operators and brokers lose the API under the deny: the
   # streaming default-deny is effectively unsupported there (git revert 03b-streaming-network-policy.yaml instead),
   # and tests/42 requires the CNPs.
   ciliumEntityEgress: true

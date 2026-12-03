@@ -54,7 +54,9 @@ BROKER = (("strimzi.io/name", "beluga-kafka-kafka"),)
 CO = (("strimzi.io/kind", "cluster-operator"),)
 EO = (("strimzi.io/name", "beluga-kafka-entity-operator"),)
 FLINK_OP = (("app.kubernetes.io/name", "flink-kubernetes-operator"),)
-STRIMZI_API = {"strimzi-operator-kube-apiserver-egress": CO, "kafka-entity-operator-kube-apiserver-egress": EO}
+STRIMZI_API = {"strimzi-operator-kube-apiserver-egress": CO, "kafka-entity-operator-kube-apiserver-egress": EO,
+               # D-NP-STREAM-API-1: brokers read the trustbundle Secret at start-up.
+               "kafka-broker-kube-apiserver-egress": BROKER}
 FLINK_API = {"flink-cluster-kube-apiserver-egress": (("app", "flink-cluster"),),
              "flink-operator-kube-apiserver-egress": FLINK_OP}
 FQDN_CNP = "clickstream-gen-package-index-egress"

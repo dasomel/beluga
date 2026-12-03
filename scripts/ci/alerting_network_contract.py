@@ -94,6 +94,8 @@ STREAMING_ENTITY_SPECS = {
         'endpointSelector': {'matchLabels': {'strimzi.io/kind': 'cluster-operator'}}, 'egress': _API_EGRESS},
     'kafka-entity-operator-kube-apiserver-egress': {
         'endpointSelector': {'matchLabels': {'strimzi.io/name': 'beluga-kafka-entity-operator'}}, 'egress': _API_EGRESS},
+    'kafka-broker-kube-apiserver-egress': {
+        'endpointSelector': {'matchLabels': {'strimzi.io/name': 'beluga-kafka-kafka'}}, 'egress': _API_EGRESS},
     'flink-cluster-kube-apiserver-egress': {
         'endpointSelector': {'matchLabels': {'app': 'flink-cluster'}}, 'egress': _API_EGRESS},
     'flink-operator-kube-apiserver-egress': {

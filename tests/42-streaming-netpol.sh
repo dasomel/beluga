@@ -139,14 +139,14 @@ for np in default-deny-all allow-cluster-dns kafka-ingress kafka-egress strimzi-
     exit 1
   fi
 done
-for cnp in strimzi-operator-kube-apiserver-egress kafka-entity-operator-kube-apiserver-egress \
+for cnp in strimzi-operator-kube-apiserver-egress kafka-entity-operator-kube-apiserver-egress kafka-broker-kube-apiserver-egress \
   flink-cluster-kube-apiserver-egress flink-operator-kube-apiserver-egress clickstream-gen-package-index-egress; do
   if ! kubectl -n "${NS}" get ciliumnetworkpolicy "${cnp}" >/dev/null 2>&1; then
     log_error "CiliumNetworkPolicy ${NS}/${cnp} not found (the Cilium switches set to false are unsupported under the deny)"
     exit 1
   fi
 done
-log_success "14 NetworkPolicies + 5 CiliumNetworkPolicies present."
+log_success "14 NetworkPolicies + 6 CiliumNetworkPolicies present."
 STRIMZI_NPS="$(kubectl -n "${NS}" get networkpolicy -l app.kubernetes.io/managed-by=strimzi-cluster-operator \
   -o jsonpath='{.items[*].metadata.name}')"
 log_info "Strimzi-generated NetworkPolicies (additive, not in git): ${STRIMZI_NPS:-none}"
