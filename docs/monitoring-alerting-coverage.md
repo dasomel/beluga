@@ -20,8 +20,9 @@ the Manager intake (D-MALERT-1..4, [API reference](../manager/docs/api-reference
   Alertmanager egress gains only `manager-domain-api:8787`, and `manager-alert-intake-ingress` admits only
   Alertmanager there. The gateway path is refused (404 on proxy headers).
 - **Evidence.** Render checks and a local delivery run (pinned Alertmanager v0.34.2 -> real Manager app -> Postgres:
-  three deliveries accepted, Watchdog heartbeat stored, a test alert stored once and resolved once). Not delivered
-  on a live cluster yet; `tests/31` checks routing, webhook delivery counters and the Manager intake once enabled.
+  three deliveries accepted, Watchdog heartbeat stored, a test alert stored once and resolved once). Live since the
+  #539 pin (2026-12-03): `tests/31` passes the portal check (routing, webhook delivery counters, Manager intake), the
+  Watchdog heartbeat is stored, and a real `KubeletPodEvictions` alert reached the portal (D-ALERT-31 below).
 
 Not covered: acknowledging or silencing from the console (use the Alertmanager UI), per-user notification, and an
 external dead-man check for `Watchdog` (the portal heartbeat sits inside the same cluster).

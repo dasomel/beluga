@@ -19,8 +19,9 @@
   `manager-domain-api:8787`만 추가되고 `manager-alert-intake-ingress`는 그 포트로 Alertmanager만 받는다. 게이트웨이
   경로는 거부된다(프록시 헤더가 있으면 404).
 - **증거.** 렌더 검사와 로컬 전달 실행(고정 Alertmanager v0.34.2 -> 실제 Manager 앱 -> Postgres: 전달 3회 수락,
-  Watchdog 하트비트 저장, 시험 경보 한 행으로 저장 후 해소). 라이브 클러스터 전달은 아직 없다. 켜면 `tests/31`이
-  라우팅·웹훅 전달 카운터·Manager 인테이크를 확인한다.
+  Watchdog 하트비트 저장, 시험 경보 한 행으로 저장 후 해소). #539 고정 뒤(2026-12-03) 라이브로 동작한다: `tests/31`의
+  포털 검사(라우팅·웹훅 전달 카운터·Manager 인테이크)가 통과하고, Watchdog 하트비트가 저장되며, 실제
+  `KubeletPodEvictions` 경보가 포털에 도달했다(아래 D-ALERT-31).
 
 다루지 않는 것: 콘솔에서의 확인(ack)·silence(Alertmanager UI 사용), 사용자별 통지, `Watchdog`의 외부 dead-man 점검
 (포털 하트비트는 같은 클러스터 안에 있다).

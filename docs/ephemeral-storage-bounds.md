@@ -337,10 +337,11 @@ behavior are **to confirm live**; this does not add automatic retries of failed 
 
 ## Confirmed live (2026-12-03, Vagrant lab)
 
-- **D-ES-LR-3 on an existing cluster:** after `apply-infra-limitranges.sh`, rolling restarts
-  one workload at a time (cert-manager, `flink-kubernetes-operator`,
-  `beluga-kafka-entity-operator`, every ArgoCD workload, then MetalLB controller,
-  statuscleaner, `frr-k8s` and `speaker`). The gateway answered 200 after each MetalLB step and
+- **D-ES-LR-3 (and the D-ES-LR-2 `streaming` operators) on an existing cluster:** after
+  `apply-infra-limitranges.sh`, rolling restarts one workload at a time, 02:12–02:20Z
+  (cert-manager, `flink-kubernetes-operator`, every ArgoCD workload,
+  `beluga-kafka-entity-operator`, then MetalLB controller, statuscleaner, `frr-k8s` and
+  `speaker`). The gateway answered 200 after each MetalLB step and
   the ArgoCD apps stayed Synced/Healthy. Every running container outside `kube-system` then
   had an ephemeral-storage limit (0 without one); `tests/01` passed. Not yet observed: a full
   day without evictions.
