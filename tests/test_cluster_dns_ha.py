@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """D-DNS-HA-1 / D-CP-SOFT-1 offline and fake-kubectl coverage."""
-import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -23,11 +23,9 @@ def fake_kubectl(tmp):
     bindir = Path(tmp) / "bin"
     bindir.mkdir(exist_ok=True)
     script = bindir / "kubectl"
-    script.write_text(r'''#!/usr/bin/python3
-import json, os, sys
+    script.write_text(f"#!{sys.executable}\n" + r'''import json, os, sys
 a=sys.argv[1:]
 with open(os.environ["CALL_LOG"], "a") as f: f.write(" ".join(a)+"\n")
-if a[:2] == ["config", "current-context"]: print(os.environ.get("FAKE_CONTEXT", "default")); raise SystemExit
 if a[:3] == ["config", "view", "--minify"]:
     print("fake-config" if "--flatten" in a else os.environ.get("FAKE_SERVER", "https://192.168.77.10:6443")); raise SystemExit
 if a[:2] == ["get", "nodes"] and "jsonpath=" in " ".join(a):
@@ -97,6 +95,28 @@ class ClusterDnsHaTest(unittest.TestCase):
             self.assertEqual(self.run_live(env).returncode, 0)
             self.assertEqual(log.read_text().count("scale deployment coredns"), 2)
             self.assertEqual(log.read_text().count("taint nodes"), 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            env, log = self.env(tmp)
+            self.assertEqual(self.run_live(env).returncode, 0)
+            self.assertEqual(self.run_live(env).returncode, 0)
+            calls = log.read_text().splitlines()
+            taints = [i for i, c in enumerate(calls) if c.startswith("taint nodes master-1 node-role.kubernetes.io/control-plane:PreferNoSchedule --overwrite")]
+            scales = [i for i, c in enumerate(calls) if c.startswith("-n kube-system scale deployment coredns")]
+            self.assertEqual(len(taints), 2)
+            self.assertEqual(len(scales), 2)
+            self.assertTrue(all(t < s for t, s in zip(taints, scales)), calls)
+
+    def test_invalid_configuration_and_empty_cluster_refuse(self):
+        for extra, expected in (({"COREDNS_REPLICAS": "0"}, 2), ({"CONTROL_PLANE_PREFER_NO_SCHEDULE": "True"}, 2),
+                                ({"FAKE_READY": "0"}, 1), ({"FAKE_MASTERS": "0"}, 1)):
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as tmp:
+                env, log = self.env(tmp, **extra)
+                result = self.run_live(env)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                self.assertNotIn("scale deployment", log.read_text() if log.exists() else "")
+        with tempfile.TemporaryDirectory() as tmp:
+            env, _ = self.env(tmp, COREDNS_REPLICAS="0")
+            self.assertEqual(self.run_test37(env).returncode, 2)
 
     def test_provider_gate_and_ipv6(self):
         cases = [("https://192.168.77.10:6443", {}, True), ("https://127.0.0.1:6443", {}, False),
@@ -115,14 +135,21 @@ class ClusterDnsHaTest(unittest.TestCase):
         cases = [({}, 0), ({"FAKE_ENDPOINTS":"1"}, 1), ({"FAKE_REPLICAS":"1"}, 1),
                  ({"FAKE_MASTERS":"0"}, 1), ({"FAKE_NULL":"missing-taint"}, 1), ({"CONTROL_PLANE_PREFER_NO_SCHEDULE":"false"}, 0),
                  ({"CONTROL_PLANE_PREFER_NO_SCHEDULE":"bad"}, 2),
-                 ({"FAKE_NULL":"endpoints,taints,replicas"}, 1),
-                 ({"FAKE_NODES":"1", "FAKE_READY":"1", "FAKE_ENDPOINTS":"1", "COREDNS_HA_ENABLE":"1", "FAKE_SERVER":"https://127.0.0.1:6443"}, 0),
-                 ({"FAKE_SERVER":"https://127.0.0.1:16443"}, 0)]
+                 ({"FAKE_NULL":"replicas"}, 1), ({"FAKE_NULL":"endpoints"}, 1), ({"FAKE_NULL":"taints"}, 1),
+                 ({"FAKE_NODES":"1", "FAKE_READY":"1", "FAKE_ENDPOINTS":"1", "FAKE_REPLICAS":"1", "COREDNS_HA_ENABLE":"1", "FAKE_SERVER":"https://127.0.0.1:6443"}, 0)]
         for extra, expected in cases:
             with self.subTest(extra=extra), tempfile.TemporaryDirectory() as tmp:
                 env, _ = self.env(tmp, **extra)
                 result = self.run_test37(env)
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                self.assertNotIn("Traceback", result.stdout + result.stderr)
+        # Kakao-like tunnel kubeconfig without opt-in: skipped even though the cluster state would fail.
+        with tempfile.TemporaryDirectory() as tmp:
+            env, log = self.env(tmp, FAKE_SERVER="https://127.0.0.1:16443", FAKE_ENDPOINTS="0", FAKE_REPLICAS="1")
+            result = self.run_test37(env)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("skipped", result.stdout + result.stderr)
+            self.assertNotIn("get nodes", log.read_text())
 
     def test_wiring_and_bootstrap_order(self):
         self.assertIn("37-cluster-dns-ha.sh", (ROOT / "tests/run-all.sh").read_text())
@@ -130,7 +157,8 @@ class ClusterDnsHaTest(unittest.TestCase):
         up = (ROOT / "scripts/up.sh").read_text()
         init = (ROOT / "scripts/cluster/02-k8s-init.sh").read_text()
         self.assertLess(up.index("03-cni-metallb.sh"), up.index("apply-coredns-ha.sh"))
-        self.assertIn("BELUGA_SRC:-/vagrant", init)
+        self.assertIn('"${BELUGA_SRC:-/vagrant}" != "/opt/beluga"', init)
+        self.assertIn("COREDNS_HA_ENABLE=1 bash /vagrant/scripts/cluster/apply-coredns-ha.sh", up)
         self.assertIn("--node-taint=node-role.kubernetes.io/control-plane:PreferNoSchedule", init)
 
 

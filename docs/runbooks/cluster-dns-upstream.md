@@ -167,10 +167,9 @@ the live procedure applies the taint idempotently to existing control-plane node
 EndpointSlice endpoints on distinct nodes and, when enabled, the soft taint on every control-plane
 node. It is a live read-only check.
 
-
 ## Evidence grades
 
-- Static: `make lint`, `make validate` (includes `tests/test_pod_dns_upstream.py`).
+- Static: `make lint`, `make validate` (includes `tests/test_pod_dns_upstream.py` and `tests/test_cluster_dns_ha.py`).
 - Live, read-only, 2026-12-02 before the change: `apply-pod-dns.sh` plan (EDNS preflight above);
   `--verify` and `tests/36` fail as expected on the hotfixed cluster (kubelet `resolvConf` not the
   Beluga file, Corefile hand-edited, CoreDNS pod resolv.conf `192.168.219.2`), while the Go lookups

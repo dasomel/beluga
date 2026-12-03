@@ -163,7 +163,7 @@ KUBECONFIG=/tmp/colima-kubeconfig.yaml COREDNS_HA_ENABLE=1 bash tests/37-cluster
 
 ## 증거 등급
 
-- 정적: `make lint`, `make validate`(`tests/test_pod_dns_upstream.py` 포함).
+- 정적: `make lint`, `make validate`(`tests/test_pod_dns_upstream.py`, `tests/test_cluster_dns_ha.py` 포함).
 - 라이브, 읽기 전용, 변경 전 2026-12-02: `apply-pod-dns.sh` 계획(위 EDNS 사전 점검). 핫픽스 상태의
   클러스터에서 `--verify`와 `tests/36`은 예상대로 실패한다(kubelet `resolvConf`가 Beluga 파일이 아님,
   Corefile 손수정, CoreDNS 파드 resolv.conf `192.168.219.2`). `tests/36` 1단계의 Go 조회는 핫픽스 덕분에
