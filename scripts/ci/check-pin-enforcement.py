@@ -40,7 +40,7 @@ MIN_SHELL_CHART_REFS, MIN_APPLICATIONS, MIN_CHART_YAMLS = 3, 3, 2  # D2: cilium+
 BASELINE_CEILING = 18  # D1: 베이스라인 항목 수 == 이 값. 줄이기만 가능.
 SHELL_DIRS = ("scripts", "tests", "demo")
 EXACT_VERSION = re.compile(r"v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
-REMOTE_CHART = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*|oci://\S+")
+REMOTE_CHART = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*|https?://\S+|oci://\S+)", re.I)
 HELM_CMD = re.compile(r"(?:^|[;&|(]\s*|\bthen\s+|\bif\s+!?\s*)(?:sudo\s+)?(?P<h>helm)\s+(?:upgrade|install|pull|template|show|fetch)\b")
 BOOL_FLAGS = {"--install", "-i", "--create-namespace", "--wait", "--atomic", "--dry-run", "--devel", "--untar"}
 
@@ -293,6 +293,8 @@ def self_test(imm) -> int:
         "wildcard": 'helm install x repo/chart --version 1.*\n',
         "variable": 'helm install x repo/chart --version "${V}"\n',
         "oci unpinned": 'helm install x oci://ghcr.io/o/chart\n',
+        "https URL unpinned": 'helm install x https://example.com/chart-1.2.3.tgz\n',
+        "http URL unpinned": 'helm upgrade --install x http://example.com/chart.tgz\n',
         "devel": 'helm install x repo/chart --version 1.2.3 --devel\n',
     }.items():
         expect(check_shell_helm("t.sh", script)[1], f"helm {label} must fail")

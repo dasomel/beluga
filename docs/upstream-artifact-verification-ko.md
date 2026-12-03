@@ -76,17 +76,18 @@
   컨테이너에서 `check-upstream-artifacts.py`가 실패하던 원인이다. Ubuntu 24.04의 `mawk`는 지원하므로
   `ubuntu-latest` CI에는 영향이 없었다. 이제 `length()`와 문자 클래스로 검사한다.
 
-**여전히 저장소 코드로 검증하지 않는 것**(k3s 바이너리는 이제 고정되어 제외): digest 없는 차트 이미지,
-Airflow·Superset·clickstream 템플릿의 런타임 `pip`/`uv` 설치, Vagrant
-박스, apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증).
-
 - **D-UPS-9, Helm 차트 아카이브 (#103):** Cilium 1.20.0, MetalLB 0.16.1, Flink Kubernetes Operator
   1.15.0 아카이브를 정확한 URL과 SHA-256으로 `configs/upstream-artifacts.sha256`에 고정했다.
   부트스트랩은 `fetch_verified`로 받은 로컬 `.tgz`만 설치하며 Helm 저장소를 추가하지 않는다.
-  `check-upstream-artifacts.py`는 `helm repo add`와 원격 `repo/chart` 설치 참조를 거부한다. Flink 설치의
+  `check-upstream-artifacts.py`는 셸 토큰을 논리 줄 단위로 파싱해 저장소 추가, 차트 pull/fetch, `--repo`,
+  HTTP(S)/OCI URL 및 `repo/chart` 설치 참조를 거부하며 버전 포함 `${FETCH_DIR}/...tgz`, `./`·`../` 및 `${BELUGA_ROOT}` 로컬 차트 경로를 허용한다. Flink 설치의
   `|| true`는 제거했다. 정확한 아카이브와 멱등 `upgrade --install`이므로 실패를 숨길 이유가 없고 부트스트랩을
   재시도할 수 있다. Apache는 Flink 아카이브 옆에 `.sha512`와 `.asc`를 게시한다. 게이트는 락 SHA-256을 쓴다.
   세 차트 모두 index digest와 로컬 계산 SHA-256이 일치했다. 정적 검사는 라이브 설치를 증명하지 않는다.
+
+**여전히 저장소 코드로 검증하지 않는 것**(k3s 바이너리는 이제 고정되어 제외): digest 없는 차트 이미지,
+Airflow·Superset·clickstream 템플릿의 런타임 `pip`/`uv` 설치, Vagrant
+박스, apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증).
 
 **다음 단계(이번 범위 밖):**
 1. CI 이그레스: `step-security/harden-runner`를 잡마다 `egress-policy: audit`에서 `block`으로 바꾼다.
@@ -154,26 +155,19 @@ Airflow·Superset·clickstream 템플릿의 런타임 `pip`/`uv` 설치, Vagrant
 - `verified-fetch.sh`는 누락/형식 오류/중복된 락, URL이 없는 항목, 다운로드 실패, 해시 불일치를 거부하고 임시 파일을 제거하며,
   테스트 전용 변수가 설정되지 않는 한 `https`만 허용한다
   ([`verified-fetch.sh:17-42`](../scripts/common/verified-fetch.sh#L17-L42)).
-- `check-upstream-artifacts.py`는 음성 `file://` 픽스처 7개(유효 고정 사례 별도)와 프로토콜 기본값 테스트로 그 동작을 다시 검사하고
-  ([`check-upstream-artifacts.py:90-132`](../scripts/ci/check-upstream-artifacts.py#L90-L132)), 허용 목록에 없는 한
-  `scripts/**/*.sh`의 `kubectl -f URL`과 `curl | sh|bash|kubectl`을 거부하며
-  ([`:25-26`](../scripts/ci/check-upstream-artifacts.py#L25-L26), [`:54-74`](../scripts/ci/check-upstream-artifacts.py#L54-L74)),
-  `main|master|HEAD|latest|stable|release-*` 세그먼트가 있는 락 URL을 거부한다
-  ([`:24`](../scripts/ci/check-upstream-artifacts.py#L24), [`:44-45`](../scripts/ci/check-upstream-artifacts.py#L44-L45)).
-  이 커밋에서 실행하면 `upstream artifact gate OK: 11 pinned artifacts, 2 allowlisted installer scripts`를 출력한다.
-- 코드에서 비롯되는 범위 한계: 스캔은 `scripts/**/*.sh`만 다룬다
-  ([`:72`](../scripts/ci/check-upstream-artifacts.py#L72)); 차트 템플릿은 보지 않으므로(Flink jar 해시와 템플릿의
-  `pip install` 줄은 범위 밖), `helm repo add` 차트, 컨테이너 이미지, 워크플로도 다루지 않는다.
+- `check-upstream-artifacts.py`는 음성 `file://` 픽스처(유효 고정 사례 별도)와 프로토콜 기본값 테스트로 그 동작을 다시 검사하고
+  ([`check-upstream-artifacts.py`](../scripts/ci/check-upstream-artifacts.py)), `scripts/`와 `csp/`의 셸 논리 줄 및 Dockerfile을 검사한다.
+  `kubectl -f URL`, 원격 실행·다운로드, 잠금되지 않은 URL, 버전 불일치, Helm의 저장소 추가·차트 pull/fetch·`--repo`·HTTP(S)/OCI·`repo/chart` 참조를 거부한다.
+  Helm 검사는 `shlex` 토큰 파싱으로 전역 플래그와 따옴표를 처리하고 백슬래시 이어쓰기를 합친다. 버전 포함 `${FETCH_DIR}/...tgz`와 `./`·`../` 로컬 차트 경로는 허용한다.
+- 범위 한계: 차트 템플릿(따라서 Flink jar 해시와 템플릿의 `pip install` 줄), 컨테이너 이미지와 워크플로는 검사하지 않는다. 변수로 조립하거나 다른 언어 안에서 실행하는 원격 명령도 보이지 않는다.
 - 차트와 이미지 고정은 별도의 래칫(G15)이다: 셸의 Helm 설치는 정확한 `--version`이 필요하고, 이미지는 `latest`가 아닌 태그가
   필요하며, 다이제스트가 없는 저장소는 `image-digest-baseline.yaml`에 있어야 하고 그 크기는 줄어들기만 할 수 있다
   ([`check-pin-enforcement.py:3-14`](../scripts/ci/check-pin-enforcement.py#L3-L14), [`:40`](../scripts/ci/check-pin-enforcement.py#L40)).
   가변 태그 예외는 ldapium 0.2.0 승급으로 0건으로 해소되었다
   ([`check-image-tag-immutability.py:107`](../scripts/ci/check-image-tag-immutability.py#L107),
   [`.github/image-tag-allowlist.txt`](../.github/image-tag-allowlist.txt)).
-- 부트스트랩을 읽다가 발견한 fail-open 지점: 검증된 CNPG와 Strimzi 다운로드 뒤의 `kubectl apply ... || true`
-  ([`01-argocd-bootstrap.sh:307`](../scripts/gitops/01-argocd-bootstrap.sh#L307), [`:315`](../scripts/gitops/01-argocd-bootstrap.sh#L315)),
-  그리고 Flink 오퍼레이터 repo-add/install의 `|| true`([`:320-326`](../scripts/gitops/01-argocd-bootstrap.sh#L320-L326)).
-  다운로드는 검증되지만, 검증된 매니페스트의 apply가 실패해도 스크립트는 멈추지 않는다.
+- 부트스트랩의 남은 fail-open 지점은 검증된 CNPG와 Strimzi 매니페스트 적용 뒤 `kubectl apply ... || true`다
+  ([`01-argocd-bootstrap.sh:307`](../scripts/gitops/01-argocd-bootstrap.sh#L307), [`:315`](../scripts/gitops/01-argocd-bootstrap.sh#L315)). 검증된 매니페스트의 apply가 실패해도 스크립트는 멈추지 않는다.
 
 ## 2. #103의 인수 기준 대비 격차
 

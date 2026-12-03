@@ -13,7 +13,9 @@
 6) VERSIONS.md의 Helm CLI·k3s 설치 스크립트·k3s 바이너리 행이 잠금 파일의 버전과, Kubernetes 행이
    `vX.Y.Z (k3s <태그>)`로, 02-k8s-init.sh의 K3S_VERSION이 그 k3s 릴리스와 일치(D-UPS-6/7)
 7) scripts/common/verified-fetch.sh의 fail-closed 동작을 file:// URL로 실측(음성 fixture)
-8) Helm charts in scripts/ and csp/ must be fetched by fetch_verified and installed from a local archive (D-UPS-9)
+8) Helm charts in scripts/ and csp/ must be fetched by fetch_verified and installed from a local archive (D-UPS-9).
+   Shell-token parsing recognizes global Helm flags and rejects repository adds, pulls/fetches, --repo and remote
+   chart references; only versioned FETCH_DIR archives and explicit relative local paths pass.
 
 D1/D-UPS-5: 남은 검증 공백은 EXCEPTIONS에 (규칙 id, 경로, 줄 조각)과 owner·reason·issue로만 허용하며,
 예외를 받는 규칙은 EXCEPTABLE뿐이다(현재 없음: D-UPS-7로 마지막 예외인 k3s 채널이 사라졌다). 다른 규칙에
@@ -22,6 +24,7 @@ D1/D-UPS-5: 남은 검증 공백은 EXCEPTIONS에 (규칙 id, 경로, 줄 조각
 경우(예: `bash "$INSTALLER"`, k3s 설치 스크립트 변수 K3S_INSTALLER는 예외적으로 잡는다)나 Python urllib 같은 언어 내부 다운로드는 잡지 못한다.
 """
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -88,12 +91,6 @@ RULES = {
                    r"[\"']?\$\{?K3S_INSTALLER\b"),
         re.compile(rf"^(?!.*{K3S_SKIP})(?=.*\bINSTALL_K3S_\w+\b)(?=.*(?:^|[\s;&|(/]){SHELL}\s+\S)"),
     ],
-    # D-UPS-9: do not add repositories or install charts by repo/chart reference; lock and install local archives.
-    "helm-chart": [
-        re.compile(r"\bhelm\s+repo\s+add\b"),
-        re.compile(r"\bhelm\s+upgrade\b[^\n]*\s[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\s|$)"),
-        re.compile(r"\bhelm\s+install\b[^\n]*\s[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\s|$)"),
-    ],
 }
 EXCEPTABLE: set[str] = set()
 # The verified download implementation itself is the one place allowed to write curl output to a file.
@@ -110,6 +107,9 @@ VERSION_ROWS = {
     "Helm CLI (bootstrap)": re.compile(r"https://get\.helm\.sh/helm-(v[0-9][^-/]*)-linux-[a-z0-9]+\.tar\.gz"),
     "k3s installer script": re.compile(r"https://raw\.githubusercontent\.com/k3s-io/k3s/([^/]+)/install\.sh"),
     "k3s binary": re.compile(r"https://github\.com/k3s-io/k3s/releases/download/([^/]+)/k3s(?:-arm64)?"),
+    "Cilium": re.compile(r"https://helm\.cilium\.io/cilium-([0-9]+\.[0-9]+\.[0-9]+)\.tgz"),
+    "MetalLB": re.compile(r"https://github\.com/metallb/metallb/releases/download/metallb-chart-([0-9]+\.[0-9]+\.[0-9]+)/metallb-[0-9]+\.[0-9]+\.[0-9]+\.tgz"),
+    "Flink K8s Operator": re.compile(r"https://archive\.apache\.org/dist/flink/flink-kubernetes-operator-([0-9]+\.[0-9]+\.[0-9]+)/flink-kubernetes-operator-[0-9]+\.[0-9]+\.[0-9]+-helm\.tgz"),
 }
 K3S_INIT = REPO_ROOT / "scripts" / "cluster" / "02-k8s-init.sh"
 K3S_VERSION_LINE = re.compile(r'^K3S_VERSION="([^"]+)"$', re.M)
@@ -167,6 +167,83 @@ def inline_verified(code: str) -> bool:
     return bool(targets) and targets <= set(HASHED_TARGET.findall(code))
 
 
+HELM_VALUE_FLAGS = {"-f", "--values", "--set", "--set-string", "--set-file", "--set-json", "--namespace", "-n",
+                    "--version", "--timeout", "--kubeconfig", "--repository-config", "--repository-cache",
+                    "--kube-context", "--username", "--password", "--cert-file", "--key-file", "--ca-file",
+                    "--output-dir", "--keyring", "--registry-config", "--history-max", "--description"}
+HELM_GLOBAL_VALUE_FLAGS = {"--namespace", "-n", "--kubeconfig", "--kube-context", "--repository-config",
+                           "--repository-cache", "--registry-config", "--burst-limit", "--qps"}
+VERIFIED_HELM_ARCHIVE = re.compile(r"\$\{FETCH_DIR\}/[A-Za-z0-9][A-Za-z0-9._-]*-\d+\.\d+\.\d+(?:-helm)?\.tgz")
+HELM_REMOTE_SCHEME = re.compile(r"^(?:https?://|oci://)", re.I)
+HELM_REPO_CHART = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def helm_chart_errors(code: str) -> list[str]:
+    """Inspect tokenized Helm invocations and reject every remote chart acquisition path (D-UPS-9)."""
+    errors = []
+    try:
+        tokens = shlex.split(code, comments=True)
+    except ValueError:
+        return ["unparsable helm command — cannot verify chart is a locked local archive"] if re.search(r"\bhelm\b", code) else []
+    i = 0
+    while i < len(tokens):
+        if tokens[i] != "helm":
+            i += 1
+            continue
+        i += 1
+        while i < len(tokens) and tokens[i].startswith("-"):
+            flag = tokens[i]
+            if flag in HELM_GLOBAL_VALUE_FLAGS and i + 1 < len(tokens):
+                i += 2
+            else:
+                i += 1
+        if i >= len(tokens):
+            continue
+        command = tokens[i]
+        i += 1
+        if command == "repo":
+            if i < len(tokens) and tokens[i] == "add":
+                errors.append("helm repo add is forbidden; fetch and verify chart archives")
+            continue
+        if command not in {"install", "upgrade", "template", "pull", "fetch"}:
+            continue
+        args = tokens[i:]
+        if command in {"pull", "fetch"}:
+            errors.append(f"helm {command} is forbidden; fetch charts with fetch_verified")
+            continue
+        if any(arg == "--repo" or arg.startswith("--repo=") for arg in args):
+            errors.append("Helm --repo is forbidden; use a locked local chart archive")
+        positionals, j = [], 0
+        while j < len(args):
+            arg = args[j]
+            if arg == "--":
+                positionals.extend(args[j + 1:])
+                break
+            if arg.startswith("-"):
+                if "=" not in arg and arg in HELM_VALUE_FLAGS:
+                    j += 2
+                else:
+                    j += 1
+                continue
+            positionals.append(arg)
+            j += 1
+        chart_index = 1 if command in {"install", "upgrade", "template"} and positionals else -1
+        if chart_index < 0 or len(positionals) <= chart_index:
+            continue
+        chart = positionals[chart_index]
+        if VERIFIED_HELM_ARCHIVE.fullmatch(chart):
+            continue
+        if chart.startswith(("./", "../")):
+            continue
+        if chart.startswith(("${BELUGA_ROOT}/", "$BELUGA_ROOT/")):
+            continue
+        if HELM_REMOTE_SCHEME.match(chart) or HELM_REPO_CHART.fullmatch(chart):
+            errors.append(f"remote Helm chart reference is forbidden: {chart}")
+        else:
+            errors.append(f"Helm chart must be a verified FETCH_DIR archive or relative local path: {chart}")
+    return errors
+
+
 def excepted(rule: str, rel: str, code: str, exceptions, used: set, exceptable=None) -> bool:
     if rule not in (EXCEPTABLE if exceptable is None else exceptable):
         return False
@@ -198,6 +275,8 @@ def scan_script(rel: str, text: str, lock: dict[str, str], exceptions=None, used
             if any(pattern.search(code) for pattern in patterns) and not excepted(rule, rel, code, exceptions, used,
                                                                                    exceptable):
                 errors.append(f"{rel}:{number}: [{rule}] unverified remote artifact (use fetch_verified): {code.strip()}")
+        for message in helm_chart_errors(code):
+            errors.append(f"{rel}:{number}: [helm-chart] {message}: {code.strip()}")
     return errors
 
 
@@ -430,7 +509,19 @@ def self_test() -> None:
         "127.0.0.1 look-alike host": "curl -fsSL https://127.0.0.1.example.com/i.sh -o /tmp/i.sh\n",
         "unpinned installer URL in a probe": "curl -o /dev/null https://raw.githubusercontent.com/k3s-io/k3s/v9/install.sh\n",
         "helm repo add": "helm repo add cilium https://helm.cilium.io/\n",
+        "helm global flag repo add": "helm --repository-config /tmp/r repo add cilium https://helm.cilium.io/\n",
+        "helm repo chart through --repo": "helm upgrade --install cilium cilium --repo https://helm.cilium.io/ --version 1.20.0\n",
+        "helm global namespace flag": "helm -n kube-system upgrade --install cilium cilium/cilium --version 1.20.0\n",
         "helm remote chart install": "helm upgrade --install cilium cilium/cilium --version 1.20.0\n",
+        "helm quoted remote chart double": 'helm upgrade --install cilium "cilium/cilium" --version 1.20.0\n',
+        "helm quoted remote chart single": "helm upgrade --install cilium 'cilium/cilium' --version 1.20.0\n",
+        "helm https chart URL": "helm upgrade --install cilium https://helm.cilium.io/cilium-1.20.0.tgz\n",
+        "helm oci chart URL": "helm upgrade --install cilium oci://quay.io/cilium/charts/cilium --version 1.20.0\n",
+        "helm pull repo chart": "helm pull cilium/cilium --version 1.20.0\n",
+        "helm pull URL": "helm pull https://helm.cilium.io/cilium-1.20.0.tgz\n",
+        "helm pull repo option": "helm pull cilium --repo https://helm.cilium.io/\n",
+        "helm fetch repo chart": "helm fetch cilium/cilium --version 1.20.0\n",
+        "helm global flag pull": "helm -n kube-system pull cilium/cilium\n",
         "helm remote chart upgrade": "helm upgrade cilium cilium/cilium --version 1.20.0\n",
         "helm remote chart install command": "helm install cilium cilium/cilium --version 1.20.0\n",
     }
@@ -460,6 +551,11 @@ def self_test() -> None:
         "curl -fsS https://example.com/health 2>/tmp/err.log\n",
         "curl -fsSL -o /tmp/a https://example.com/a; printf '%s\\n' '" + "a" * 64 + "  /tmp/a' | sha256sum -c -\n",
         "curl -o /dev/null https://raw.githubusercontent.com/k3s-io/k3s/v1.0.0+k3s1/install.sh\n",
+        'helm upgrade --install cilium "${FETCH_DIR}/cilium-1.20.0.tgz" -f values/a.yaml\n',
+        'helm upgrade --install cilium \\\n  "${FETCH_DIR}/cilium-1.20.0.tgz" \\\n  -f values/a.yaml\n',
+        "helm upgrade --install x ./local-chart -f values/a.yaml\n",
+        "helm template x ../local-chart -f values/a.yaml\n",
+        'helm template chart "${BELUGA_ROOT}/gitops/charts/chart" -f values/a.yaml\n',
         '  aarch64) K3S_BINARY_URL="https://github.com/k3s-io/k3s/releases/download/v1.0.0+k3s1/k3s-arm64" ;;\n',
         '  INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_VERSION="${K3S_VERSION}" K3S_NODE_NAME="${N}" '
         'INSTALL_K3S_EXEC="${F}" sh "${K3S_INSTALLER}"\n',
@@ -497,15 +593,21 @@ def self_test() -> None:
     if not check_exceptions(wide, set(wide)):
         raise AssertionError("self-test: exception for a non-exceptable rule accepted")
     versions = ("| Helm CLI (bootstrap) | v3.16.4 | - |\n| k3s installer script | v1.0.0+k3s1 | - |\n"
-                "| k3s binary | v1.0.0+k3s1 | - |\n")
+                "| k3s binary | v1.0.0+k3s1 | - |\n| Cilium | 1.20.0 | - |\n"
+                "| MetalLB | 0.16.1 | - |\n| Flink K8s Operator | 1.15.0 | - |\n")
     vlock = {"https://get.helm.sh/helm-v3.16.4-linux-arm64.tar.gz": "c" * 64,
              "https://raw.githubusercontent.com/k3s-io/k3s/v1.0.0+k3s1/install.sh": "d" * 64,
              "https://github.com/k3s-io/k3s/releases/download/v1.0.0+k3s1/k3s": "e" * 64,
-             "https://github.com/k3s-io/k3s/releases/download/v1.0.0+k3s1/k3s-arm64": "f" * 64}
+             "https://github.com/k3s-io/k3s/releases/download/v1.0.0+k3s1/k3s-arm64": "f" * 64,
+             "https://helm.cilium.io/cilium-1.20.0.tgz": "1" * 64,
+             "https://github.com/metallb/metallb/releases/download/metallb-chart-0.16.1/metallb-0.16.1.tgz": "2" * 64,
+             "https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/flink-kubernetes-operator-1.15.0-helm.tgz": "3" * 64}
     if check_version_rows(vlock, versions):
         raise AssertionError("self-test: matching VERSIONS.md rows rejected")
     if not check_version_rows(vlock, versions.replace("v3.16.4", "v3.17.0")):
         raise AssertionError("self-test: VERSIONS.md drift from the lock accepted")
+    if not check_version_rows(vlock, versions.replace("| Cilium | 1.20.0", "| Cilium | 1.19.0")):
+        raise AssertionError("self-test: Helm chart version drift from the lock accepted")
     if not check_version_rows({**vlock, "https://github.com/k3s-io/k3s/releases/download/v1.0.1+k3s1/k3s": "0" * 64},
                               versions):
         raise AssertionError("self-test: k3s binaries pinned at two releases accepted")
