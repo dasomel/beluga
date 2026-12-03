@@ -56,6 +56,10 @@ export const errorCodeSchema = z
     "REQUEST_IN_FLIGHT",
     "IDEMPOTENCY_KEY_COLLISION",
     "GITHUB_UNAVAILABLE",
+    // D-MALERT-1/3: Alertmanager intake and the alert store.
+    "ALERT_INTAKE_UNCONFIGURED",
+    "ALERT_STORE_UNAVAILABLE",
+    "PAYLOAD_TOO_LARGE",
   ])
   .openapi("ErrorCode");
 

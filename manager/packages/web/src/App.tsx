@@ -11,6 +11,7 @@ import {
   Layers,
   Waypoints,
   Activity,
+  BellRing,
   ChevronRight,
   ExternalLink,
   Sun,
@@ -28,6 +29,7 @@ import { ServicesView } from './views/ServicesView';
 import { PipelinesView } from './views/PipelinesView';
 import { ArchitectureView } from './views/ArchitectureView';
 import { OperationsView } from './views/OperationsView';
+import { AlertsView } from './views/AlertsView';
 import type { EventNavigationTarget } from './views/eventNavigation';
 import { DataCatalogView } from './views/DataCatalogView';
 import { QueryWorkspaceView } from './views/QueryWorkspaceView';
@@ -125,6 +127,7 @@ export const App: React.FC = () => {
     { id: 'pipelines', label: t.nav.pipelines, icon: GitFork },
     { id: 'architecture', label: t.nav.architecture, icon: Waypoints },
     { id: 'operations', label: t.nav.operations, icon: Activity },
+    { id: 'alerts', label: t.nav.alerts, icon: BellRing },
     { id: 'catalog', label: t.nav.dataCatalog, icon: Database },
     { id: 'query', label: t.nav.query, icon: Terminal },
     { id: 'policy', label: t.nav.policy, icon: ShieldCheck },
@@ -312,6 +315,7 @@ export const App: React.FC = () => {
           )}
           {currentTab === 'architecture' && <ArchitectureView t={t} theme={theme} onNavigateToEventTarget={navigateToEventTarget} />}
           {currentTab === 'operations' && <OperationsView key={eventTarget?.id ?? ''} t={t} locale={locale} onNavigate={navigateToEventTarget} initialResourceId={eventTarget?.resource ? eventTarget.id : undefined} initialEventId={eventTarget?.event ? eventTarget.id : undefined} />}
+          {currentTab === 'alerts' && <AlertsView t={t} locale={locale} />}
           {currentTab === 'catalog' && <DataCatalogView t={t} locale={locale} theme={theme} onSelectQuery={navigateToCatalogQuery} />}
           {currentTab === 'query' && <QueryWorkspaceView
             key={queryTarget ?? 'preset'}

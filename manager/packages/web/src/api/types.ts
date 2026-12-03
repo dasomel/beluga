@@ -21,6 +21,7 @@ export interface DomainApiHealthResponse {
     trinoQueryHistory?: 'disabled' | 'live';
     lakekeeper?: 'stub' | 'live';
     fixtures?: 'stub' | 'partial' | 'live';
+    alertIntake?: 'configured' | 'unconfigured';
   };
 }
 

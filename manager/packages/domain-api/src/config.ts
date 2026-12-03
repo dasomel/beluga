@@ -327,6 +327,23 @@ export function buildSqlHistoryUrl(config: SqlEditorConfig): string {
   return new URL("history/", base).toString();
 }
 
+// D-MALERT-1: Alertmanager -> Manager portal intake. ALERT_INTAKE_TOKEN_FILE unset = intake not configured (the
+// POST answers 503 ALERT_INTAKE_UNCONFIGURED, nothing else changes). The file is read on every request, so a rotated
+// Secret applies without a restart; a missing, unreadable or short (< 32 characters) token is treated as unconfigured,
+// never as "no authentication". ALERT_RETENTION_DAYS bounds how long resolved and silent rows are kept (default 30).
+export interface AlertIntakeConfig {
+  tokenFile: string;
+  retentionDays: number;
+}
+
+export function loadAlertIntakeConfig(env: Record<string, string | undefined>): AlertIntakeConfig | undefined {
+  const tokenFile = env["ALERT_INTAKE_TOKEN_FILE"]?.trim() ?? "";
+  const retentionDays = intEnv(env, "ALERT_RETENTION_DAYS", 30, 1, 365);
+  if (tokenFile === "") return undefined;
+  if (!path.isAbsolute(tokenFile)) throw new ConfigError("ALERT_INTAKE_TOKEN_FILE must be an absolute path");
+  return { tokenFile, retentionDays };
+}
+
 // D-MDEV-1: optional bind address. Unset/empty = undefined, so @hono/node-server keeps its own default (all
 // interfaces) and containers/cluster behave as before. The dev:api script sets 127.0.0.1 so the unauthenticated
 // development API is not reachable from the LAN. Named LISTEN_HOST, not HOST: HOST is a shell special parameter / commonly exported machine hostname, so an inherited value would silently change the bind. Only an IP literal or a DNS-style name is accepted.

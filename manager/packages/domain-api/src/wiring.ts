@@ -14,6 +14,7 @@ import { loadUpstreamWiring } from "./adapters/upstream/config.js";
 import { withSinkFreshness } from "./adapters/sinkFreshness.js";
 import { createApp } from "./app.js";
 import {
+  loadAlertIntakeConfig,
   loadAuditDbConfig,
   loadGithubAppConfig,
   loadKubeApiConfig,
@@ -26,6 +27,7 @@ import { ArgocdReader, type ArgocdPort } from "./sso-change/argocdReader.js";
 import { GithubAppClient } from "./sso-change/githubApp.js";
 import { SsoChangeReconciler } from "./sso-change/reconciler.js";
 import { createPgSsoChangeStore } from "./store/ssoChangeStore.js";
+import { PgAlertStore } from "./store/alertStore.js";
 
 export interface WiredApp {
   app: OpenAPIHono;
@@ -77,6 +79,7 @@ export function createAppFromEnv(env: Record<string, string | undefined>, fetchI
   const reconcileIntervalMs = loadReconcileIntervalMs(env);
   loadKubeApiConfig(env); // validated here so a bad URL stops startup before anything is built
   const sqlEditor = loadSqlEditorConfig(env);
+  const alertIntake = loadAlertIntakeConfig(env);
   const { registry, pipelineAdapter: flinkPipelines, eventSource, resourceSource, fixtures } = createRuntime(env, fetchImpl, kubeRequester);
   const upstream = loadUpstreamWiring(env, fetchImpl);
   // D-MCAT-8: sink-table freshness only when Flink pipelines AND the Lakekeeper sink mapping are configured.
@@ -101,7 +104,11 @@ export function createAppFromEnv(env: Record<string, string | undefined>, fetchI
     writeEnabled,
   }, { ...(eventSource ? { eventSource } : {}), ...(resourceSource ? { resourceSource } : {}),
     ...(store?.listAuditEvents ? { decisionSource: new AuditDecisionSource({ listAuditEvents: store.listAuditEvents.bind(store) }), decisionsRequireAdmins: true } : {}),
-    policies: [overviewPolicy], fixtures: fixtures === "stub" && store ? "partial" : fixtures, ...(sqlEditor ? { sqlEditor } : {}) });
+    policies: [overviewPolicy], fixtures: fixtures === "stub" && store ? "partial" : fixtures, ...(sqlEditor ? { sqlEditor } : {}) },
+    // D-MALERT-3: the alert store shares the audit DB pool (same manager_writer role, migration 0002_alerts.sql).
+    { ...(store ? { store: new PgAlertStore((fn) => store.withPool(fn)) } : {}), ...(alertIntake ? { intake: alertIntake } : {}) });
+  if (alertIntake === undefined) diagnostics.push("Alertmanager intake not configured (ALERT_INTAKE_TOKEN_FILE)");
+  else if (store === undefined) diagnostics.push("Alertmanager intake has no alert store (MANAGER_DB_HOST unset): deliveries answer 503");
   const reconciler =
     store !== undefined && gitWriter !== undefined
       ? new SsoChangeReconciler({ store, git: gitWriter, argocd: argocdReader, baseDomain: resolveBaseDomain(env), intervalMs: reconcileIntervalMs })

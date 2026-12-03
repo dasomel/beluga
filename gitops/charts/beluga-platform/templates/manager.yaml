@@ -233,6 +233,12 @@ spec:
               value: /var/run/secrets/kube-api/token
             - name: KUBE_API_CA_FILE
               value: /var/run/secrets/kube-api/ca.crt
+            {{- if and .Values.observability.enabled .Values.observability.alertmanager.portal.enabled }}
+            # D-ALERT-34 / D-MALERT-1: Alertmanager 인테이크 토큰(부트스트랩 Secret의 token 키만). 요청마다 파일을 다시
+            # 읽는다(회전에 재시작 불필요). Secret이 없으면 인테이크만 503 ALERT_INTAKE_UNCONFIGURED, 나머지는 그대로.
+            - name: ALERT_INTAKE_TOKEN_FILE
+              value: /var/run/secrets/alert-intake/token
+            {{- end }}
           ports:
             - containerPort: 8787
               name: http
@@ -252,6 +258,11 @@ spec:
             - name: kube-api
               mountPath: /var/run/secrets/kube-api
               readOnly: true
+            {{- if and .Values.observability.enabled .Values.observability.alertmanager.portal.enabled }}
+            - name: alert-intake
+              mountPath: /var/run/secrets/alert-intake
+              readOnly: true
+            {{- end }}
             - name: tmp
               mountPath: /tmp
           resources:
@@ -318,6 +329,17 @@ spec:
                   items:
                     - key: ca.crt
                       path: ca.crt
+        {{- if and .Values.observability.enabled .Values.observability.alertmanager.portal.enabled }}
+        - name: alert-intake
+          secret:
+            secretName: {{ .Values.observability.alertmanager.portal.secretName | quote }}
+            # D-ALERT-34: 없어도 파드는 뜬다(인테이크만 503). url 키는 Alertmanager 전용이라 투영하지 않는다.
+            optional: true
+            defaultMode: 0440
+            items:
+              - key: token
+                path: token
+        {{- end }}
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi

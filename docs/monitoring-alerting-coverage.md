@@ -1,6 +1,31 @@
 # Service-Level Monitoring, Alerting and Incident Response Coverage (Proposal)
 
 
+## Internal portal receiver: Beluga Manager (2026-12-03)
+
+Owner decision: for now Alertmanager notifies the internal portal, Beluga Manager, instead of an external channel.
+D-ALERT-34 ([ADR-0011](adr/0011-alerting-vmalert-alertmanager.md)) adds the `manager-portal` webhook receiver and
+the Manager intake (D-MALERT-1..4, [API reference](../manager/docs/api-reference.md#alerts)); the console
+**Alerts** view lists what was delivered, with a `Watchdog` heartbeat panel. No rule changes (23 rules).
+
+- **Off until the Manager pin.** `observability.alertmanager.portal.enabled` ships `false` because the pinned
+  Manager image has no intake yet. The follow-up PR that pins the Manager images built from this change sets it to
+  `true`; run `scripts/gitops/01-argocd-bootstrap.sh --alert-receiver-secrets-only` before that sync.
+  Steps and troubleshooting: [runbook](runbooks/alertmanager-portal-receiver.md).
+- **Routing when on.** `Watchdog` goes only to the portal every 10 minutes and is shown as the heartbeat (stale after
+  30 minutes without a firing delivery), so a silent vmalert -> Alertmanager -> Manager path becomes visible in the
+  console. Every other alert goes to the portal first with `continue: true`, so the D-ALERT-32 receiver below still
+  gets `critical`/`warning` when it is enabled.
+- **Inside the cluster only.** URL and token come from the bootstrap Secret `alertmanager-portal-receiver`;
+  Alertmanager egress gains only `manager-domain-api:8787`, and `manager-alert-intake-ingress` admits only
+  Alertmanager there. The gateway path is refused (404 on proxy headers).
+- **Evidence.** Render checks and a local delivery run (pinned Alertmanager v0.34.2 -> real Manager app -> Postgres:
+  three deliveries accepted, Watchdog heartbeat stored, a test alert stored once and resolved once). Not delivered
+  on a live cluster yet; `tests/31` checks routing, webhook delivery counters and the Manager intake once enabled.
+
+Not covered: acknowledging or silencing from the console (use the Alertmanager UI), per-user notification, and an
+external dead-man check for `Watchdog` (the portal heartbeat sits inside the same cluster).
+
 ## Backup copy freshness alert (2026-12-02, #5)
 
 23 rules across 14 scrape jobs: one new static scrape job; no component or RBAC.
@@ -65,8 +90,8 @@ service: run a disposable HTTP sink pod labelled `app: alert-sink` in `platform-
 `http://<sink-service>.platform-system.svc.cluster.local:8080/`, allow that pod and port in `extraEgress`,
 and confirm the sink logs a POST for a firing warning alert.
 
-Not covered: email, PagerDuty, per-team routes, an external dead-man check for `Watchdog`, and showing firing
-alerts in Beluga Manager (it has no Alertmanager/vmalert adapter; that is a separate design change).
+Not covered: email, PagerDuty, per-team routes and an external dead-man check for `Watchdog`. Showing alerts in
+Beluga Manager is the [internal portal receiver](#internal-portal-receiver-beluga-manager-2026-12-03) (D-ALERT-34).
 
 ## Pod eviction alert (2026-11-30, #408)
 

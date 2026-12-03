@@ -156,6 +156,32 @@ Alertmanager를 선택했다. ADR-0010이 사용 중이므로 0011을 쓴다.
   탈출구: 단일 노드 실습은 두 토글을 false로. 임계값은 라이브 지연 표본으로 조정. 증거: 4.41 소스와 스크래치 서버 둘로
   확인한 메트릭 의미, 렌더 검사. 발화는 라이브로 확인하지 않았다.
 
+- **D-ALERT-34 — 내부 포털 수신자: Beluga Manager (2026-12-03).** 소유자 결정: 당분간 통지 목적지는 외부 채널이
+  아니라 내부 포털이다. `observability.alertmanager.portal`은 웹훅 수신자 `manager-portal`(`send_resolved: true`,
+  `max_alerts: 100`)을 추가해 Alertmanager webhook v4를 `manager-domain-api`의 `POST /api/v1/alerts/alertmanager`로
+  보낸다([API 레퍼런스](../../manager/docs/api-reference-ko.md#경보)의 D-MALERT-1..4). URL과 bearer 토큰은
+  부트스트랩이 만드는 Secret `alertmanager-portal-receiver`(`url`, `token`)의 파일이며(`url_file`,
+  `http_config.authorization.credentials_file`) 차트 값이나 ConfigMap 본문에 들어가지 않는다.
+  `01-argocd-bootstrap.sh --alert-receiver-secrets-only`가 출력 없이 멱등으로 만들고 전체 부트스트랩도 같은 함수를
+  부른다. URL은 Service FQDN `manager-domain-api.platform-system.svc.cluster.local:8787`이며 Manager는 `token` 키만
+  마운트한다. 두 마운트 모두 `optional`이다(Alertmanager v0.34.2는 파일이 없어도 시작해 ready가 되고, 전달은 실패로
+  집계된다). 따라서 Secret이 없으면 전달만 저하되고 D-ALERT-32가 경고한 `Recreate` 롤아웃 정지는 생기지 않는다.
+  라우팅: `Watchdog`은 포털로만 하트비트로 간다(10s / 5m / 10m). Manager는 이를 경보가 아니라 하트비트로 저장하고
+  firing 전달이 30분 없으면 stale로 표시한다. 그 밖의 모든 경보는 `continue: true`로 포털에 가므로 그 뒤의 D-ALERT-32
+  수신자 라우트도 그대로 매칭된다. 네트워크: `alertmanager-egress`에 `app=manager-domain-api` TCP 8787만 추가하고,
+  `manager-alert-intake-ingress`는 Manager TCP 8787로 `app=alertmanager`만 받는다(일반 NetworkPolicy, 다른 Manager
+  수신 정책은 그대로). 인테이크는 게이트웨이로 노출하지 않는다. APISIX가 항상 붙이는 `X-Forwarded-For`,
+  `Forwarded`, `X-Real-IP` 중 하나라도 있으면 404로 답한다.
+  `enabled: false`로 배포한다: 고정된 Manager 이미지에 인테이크가 없으므로, 이 변경으로 빌드된 Manager 이미지를
+  고정하는 후속 PR이 `true`로 바꾼다(D-MQH-3 / D-MCAT-7의 2단계 패턴). `name`이 형식에 맞지 않거나 충돌하거나
+  `secretName`이 비면 렌더가 실패한다.
+  비용: 클러스터 내부 평문 HTTP 위 bearer 토큰(Beluga에는 메시 TLS가 없다). NetworkPolicy 외 인증은 토큰뿐이다.
+  Alertmanager v0.34.2 전달 카운터에는 수신자 라벨이 없어, 테스트 31은 포털이 유일한 웹훅 수신자일 때만 웹훅
+  성공을 포털 전달로 본다. 탈출구: `portal.enabled: false`(이전 렌더와 바이트 동일). 증거: 렌더 검사
+  (`tests/test_alertmanager_portal_receiver.py`, `check-alerting-pipeline.py`의 `portal` / `portal-kakao`),
+  `amtool check-config`, 고정 Alertmanager에서 실제 Manager 앱·Postgres로의 로컬 전달 실행. 라이브 클러스터 전달은
+  아직 확인하지 않았다.
+
 ## 노드 보호 후속 작업 (#45 / #408)
 
 D-ALERT-22는 working-set 여유 <15%/5m warning·<10%/2m critical을 추가하며
@@ -176,7 +202,8 @@ Helm default/SSO/full/Kakao 렌더 및 비 Cilium opt-out. 이 worker는 라이�
 라이브 확인: 배포·1분 이상 준비 후 테스트 31; 차트 관리 Cilium 규칙과 모든 노드의
 인증된 kubelet TLS 수집·두 CNPG 클러스터의 SD/메트릭·규칙 평가·Watchdog 전달, 실제 Grafana SSO 경유
 규칙/Alertmanager 화면. 별도 승인된 재시작 시험에서 pending 상태 복구와 silence/nflog
-보존 확인. 통지 목적지(어느 채널인지와 그 Secret·egress 규칙. 메커니즘은 D-ALERT-32)·담당자/대응 목표·HA·파드별 저장소 경보는 미결정이다.
+보존 확인. D-ALERT-34부터 통지 목적지는 내부 포털이다. Manager 고정 PR이 켠 뒤 테스트 31의 포털 블록(라우팅·웹훅 전달 카운터·Manager 인테이크)과
+콘솔 경보 화면을 확인한다. 외부 채널(그 Secret·egress 규칙. 메커니즘은 D-ALERT-32)·담당자/대응 목표·HA·파드별 저장소 경보는 미결정이다.
 롤백: GitOps에서 차트/값/규칙/인벤토리를 함께 되돌린다. PVC 선언 제거는 데이터 삭제
 승인이 아니다. 훅 추가 없음.
 

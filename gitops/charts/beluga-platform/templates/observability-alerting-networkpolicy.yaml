@@ -104,8 +104,41 @@ spec:
           port: 53
     # D-ALERT-3: null 수신자에는 외부 송신 불필요. 비용: 채널 추가 시 egress 필요;
     # 탈출구: 승인된 수신 목적지를 extraEgress 값으로 명시한다.
+{{- if .Values.observability.alertmanager.portal.enabled }}
+    # D-ALERT-34: 포털 수신자(Beluga Manager domain-api)의 서비스 포트 하나만 연다.
+    - to:
+        - podSelector:
+            matchLabels:
+              app: manager-domain-api
+      ports:
+        - protocol: TCP
+          port: 8787
+{{- end }}
 {{- with .Values.observability.alertmanager.extraEgress }}
 {{ toYaml . | indent 4 }}
+{{- end }}
+{{- if .Values.observability.alertmanager.portal.enabled }}
+---
+# D-ALERT-34: manager-ingress(APISIX만)에 더해 Alertmanager 파드만 domain-api 8787에 직접 닿게 한다(정책은 가산).
+# 게이트웨이를 거친 요청은 Manager가 프록시 헤더로 알아보고 404로 답하며, 직접 경로는 인테이크 토큰이 지킨다.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: manager-alert-intake-ingress
+  namespace: platform-system
+spec:
+  podSelector:
+    matchLabels:
+      app: manager-domain-api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: alertmanager
+      ports:
+        - protocol: TCP
+          port: 8787
 {{- end }}
 {{- if .Values.observability.ciliumEntityEgress }}
 ---

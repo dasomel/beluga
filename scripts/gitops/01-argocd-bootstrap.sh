@@ -246,6 +246,38 @@ stringData:
 MANIFEST
 }
 
+# D-ALERT-34: Alertmanager -> Beluga Manager(내부 포털) 수신자 Secret. url은 클러스터 내부 Service FQDN이고(비밀은
+# 아니지만 Alertmanager가 url_file로만 읽어 ConfigMap에 URL을 두지 않는다), token은 beluga-credentials의
+# alertmanager-portal-token에서만 온다(Git/values에 없음). Alertmanager는 url+token을, Manager는 token만 마운트한다.
+# 멱등: 같은 값을 다시 적용한다(토큰은 회전하지 않는다). 값은 stdin 매니페스트로만 전달해 argv/로그에 남기지 않는다.
+ALERT_PORTAL_URL="http://manager-domain-api.platform-system.svc.cluster.local:8787/api/v1/alerts/alertmanager"
+ensure_alert_receiver_secret() {
+  local token
+  ensure_cred alertmanager-portal-token
+  token="$(get_cred alertmanager-portal-token)"
+  cat <<MANIFEST | kubectl apply -f - >/dev/null
+apiVersion: v1
+kind: Secret
+metadata:
+  name: alertmanager-portal-receiver
+  namespace: platform-system
+type: Opaque
+stringData:
+  url: "${ALERT_PORTAL_URL}"
+  token: "${token}"
+MANIFEST
+}
+
+if [[ "${1:-}" == "--alert-receiver-secrets-only" ]]; then
+  if ! kubectl get secret beluga-credentials -n platform-system >/dev/null 2>&1; then
+    log_error "Secret 'beluga-credentials' in namespace 'platform-system' not found. Cannot run --alert-receiver-secrets-only without existing platform credentials. Run full bootstrap first."
+    exit 1
+  fi
+  ensure_alert_receiver_secret
+  log_success "Alertmanager portal receiver Secret is present (platform-system/alertmanager-portal-receiver: url, token)."
+  exit 0
+fi
+
 if [[ "${1:-}" == "--shop-generator-secrets-only" ]]; then
   ensure_shop_generator_secret
   log_success "shop generator credential Secret is present."
@@ -409,6 +441,8 @@ ensure_cred victoria-metrics-admin-key
 # D-MSSO-11b: 감사 DB 롤 Secret (platform-system은 위에서 이미 만들어졌다)
 ensure_manager_db_secrets
 ensure_shop_generator_secret
+# D-ALERT-34: Alertmanager 포털 수신자 Secret(platform-system/alertmanager-portal-receiver)
+ensure_alert_receiver_secret
 
 PG_PASS="$(get_cred pg-password)"
 KC_ADMIN_PASS="$(get_cred keycloak-admin-password)"

@@ -1,85 +1,85 @@
 [
   {
     "file": "src/App.tsx",
-    "line": 148,
+    "line": 151,
     "text": "v0.1",
     "reason": "app build/version badge, not translatable prose (issue #44 API/data-neutrality principle applies equally to version identifiers)"
   },
   {
     "file": "src/App.tsx",
-    "line": 192,
+    "line": 195,
     "text": "192.168.77.x &bull; MetalLB 80",
     "reason": "infrastructure IP range + LoadBalancer descriptor, a raw network identifier not user-facing prose"
   },
   {
     "file": "src/App.tsx",
-    "line": 226,
+    "line": 229,
     "text": "KO",
     "reason": "locale-switcher control label: shows the language code the button switches to, so it must stay legible regardless of the currently active locale"
   },
   {
     "file": "src/App.tsx",
-    "line": 236,
+    "line": 239,
     "text": "EN",
     "reason": "locale-switcher control label: shows the language code the button switches to, so it must stay legible regardless of the currently active locale"
   },
   {
     "file": "src/App.tsx",
-    "line": 249,
+    "line": 252,
     "text": "mdp / beluga-manager",
     "reason": "workspace/repository identifier shown as breadcrumb chrome, not translatable prose"
   },
   {
     "file": "src/App.tsx",
-    "line": 278,
+    "line": 281,
     "text": "ArgoCD",
     "reason": "third-party product/service name, never translated"
   },
   {
     "file": "src/App.tsx",
-    "line": 288,
+    "line": 291,
     "text": "Keycloak",
     "reason": "third-party product/service name, never translated"
   },
   {
     "file": "src/App.tsx",
-    "line": 383,
+    "line": 387,
     "text": "#FFFFFF",
     "reason": "hex color token value in the Figma design-token reference panel, not prose (flagged only because hex digits A-F match \\p{L})"
   },
   {
     "file": "src/App.tsx",
-    "line": 390,
+    "line": 394,
     "text": "#F8FAFC",
     "reason": "hex color token value in the Figma design-token reference panel, not prose (flagged only because hex digits A-F match \\p{L})"
   },
   {
     "file": "src/App.tsx",
-    "line": 397,
+    "line": 401,
     "text": "#0F172A",
     "reason": "hex color token value in the Figma design-token reference panel, not prose (flagged only because hex digits A-F match \\p{L})"
   },
   {
     "file": "src/App.tsx",
-    "line": 404,
+    "line": 408,
     "text": "#0891B2",
     "reason": "hex color token value in the Figma design-token reference panel, not prose (flagged only because hex digits A-F match \\p{L})"
   },
   {
     "file": "src/App.tsx",
-    "line": 426,
+    "line": 430,
     "text": "#0F172A",
     "reason": "hex color token value in the Figma design-token reference panel, not prose (flagged only because hex digits A-F match \\p{L})"
   },
   {
     "file": "src/App.tsx",
-    "line": 433,
+    "line": 437,
     "text": "#FFFFFF",
     "reason": "hex color token value in the Figma design-token reference panel, not prose (flagged only because hex digits A-F match \\p{L})"
   },
   {
     "file": "src/App.tsx",
-    "line": 440,
+    "line": 444,
     "text": "#22D3EE",
     "reason": "hex color token value in the Figma design-token reference panel, not prose (flagged only because hex digits A-F match \\p{L})"
   },

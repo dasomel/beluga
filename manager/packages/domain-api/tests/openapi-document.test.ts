@@ -22,6 +22,8 @@ const DOCUMENTED_PATHS = [
   "/api/v1/policies",
   "/api/v1/policies/{id}",
   "/api/v1/sso",
+  "/api/v1/alerts",
+  "/api/v1/alerts/heartbeat",
 ];
 
 // D-MSSO-8/9/13: the only non-GET routes (plus the GETs that share their paths). Everything in DOCUMENTED_PATHS stays read-only.
@@ -30,6 +32,8 @@ const WRITE_PATHS: Record<string, string[]> = {
   "/api/v1/sso/change-requests/contract": ["get"],
   "/api/v1/sso/change-requests/{id}": ["get"],
   "/api/v1/sso/change-requests/{id}/cancel": ["post"],
+  // D-MALERT-1: Alertmanager webhook intake (own bearer token, cluster-internal).
+  "/api/v1/alerts/alertmanager": ["post"],
 };
 
 // OpenAPI 3.1 문서 전체를 모델링하는 스키마는 이 이슈 범위 밖이다 — 테스트가 실제로
@@ -185,6 +189,8 @@ test("data-assets list/detail/query-context, query-history and pipelines/{id} (F
     "/api/v1/query-history",
     "/api/v1/pipelines/{id}",
     "/api/v1/sso",
+    "/api/v1/alerts",
+    "/api/v1/alerts/heartbeat",
   ]);
   for (const path of DOCUMENTED_PATHS) {
     const responses = (doc.paths[path]?.get as { responses: Record<string, unknown> }).responses;

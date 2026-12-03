@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # LIVE ONLY, read-only: Ready status, port-forward, HTTP queries; no test alerts/writes.
+# D-ALERT-34: where the portal receiver is enabled, also checks routing, webhook delivery counters and Manager intake.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
@@ -224,6 +225,37 @@ def check():
         require(any(a['labels'].get('alertname') == 'Watchdog' and a['status']['state'] in
                     ('active', 'suppressed') for a in received), 'Watchdog absent from Alertmanager')
         print(f'PASS 3 groups/{len(rules)} healthy evaluated rules; Watchdog firing and delivered to Alertmanager')
+        check_portal(am)
+
+
+def check_portal(am):
+    # D-ALERT-34: only where the chart enabled the portal receiver (the ConfigMap is the rendered truth).
+    config = kubectl('-n', 'platform-system', 'get', 'configmap', 'alertmanager-config', '-o', 'json')['data']['alertmanager.yml']
+    if 'name: manager-portal' not in config:
+        print('SKIP portal receiver: observability.alertmanager.portal.enabled=false')
+        return
+    hint = ('check Secret alertmanager-portal-receiver (01-argocd-bootstrap.sh --alert-receiver-secrets-only), '
+            'alertmanager-egress, manager-alert-intake-ingress and the Manager image pin')
+    routed = get(am, '/api/v2/alerts?' + urllib.parse.urlencode({'receiver': 'manager-portal', 'filter': 'alertname="Watchdog"'}))
+    require(any(a['status']['state'] == 'active' for a in routed), 'Watchdog not routed to manager-portal; ' + hint)
+    # Read-only delivery proof without the token: Alertmanager counts every webhook attempt and every failure by
+    # reason; more attempts than failures means at least one 2xx from the Manager since Alertmanager started. v0.34.2
+    # has no receiver label on these counters, so this assumes the portal is the only webhook receiver (the D-ALERT-32
+    # receiver block, when it is a webhook, is counted too; the Manager-side check below is portal-only).
+    with urllib.request.urlopen(am + '/metrics', timeout=20) as response:
+        metrics = response.read().decode()
+    def total(name):
+        return sum(float(line.rsplit(' ', 1)[1]) for line in metrics.splitlines()
+                   if line.startswith(name + '{') and 'integration="webhook"' in line)
+    attempts, failures = total('alertmanager_notifications_total'), total('alertmanager_notifications_failed_total')
+    require(attempts > failures, f'no successful webhook delivery yet ({attempts:.0f} attempts, {failures:.0f} failed); '
+            'Watchdog goes out within ~10s of an Alertmanager start, then every 10m; ' + hint)
+    with forward('manager-domain-api', 8787) as manager:
+        health = get(manager, '/api/v1/health')
+    require(health.get('components', {}).get('alertIntake') == 'configured',
+            'Manager reports alertIntake != configured (ALERT_INTAKE_TOKEN_FILE unset or no manager-db store); ' + hint)
+    print(f'PASS portal receiver: Watchdog routed to manager-portal; {attempts - failures:.0f} of {attempts:.0f} webhook '
+          'deliveries accepted since Alertmanager start; Manager intake configured')
 
 
 try:

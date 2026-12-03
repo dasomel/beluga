@@ -14,6 +14,10 @@ declare module "hono" {
 // no platform data. Everything else under /api/v1 requires a valid token.
 export const PUBLIC_PATHS: ReadonlySet<string> = new Set(["/api/v1/health", "/api/v1/openapi.json", "/api/v1/docs"]);
 
+// D-MALERT-1: the Alertmanager intake authenticates with its own bearer token (routes/alerts.ts), never with a
+// console JWT; only POST on this exact path skips the JWT check (any other method still needs a JWT and gets 404/405).
+export const SELF_AUTHENTICATED_POSTS: ReadonlySet<string> = new Set(["/api/v1/alerts/alertmanager"]);
+
 const BEARER = /^Bearer ([A-Za-z0-9\-._~+/]+=*)$/i;
 
 function unauthorized(c: Context, message: string, invalidToken: boolean) {
@@ -24,6 +28,7 @@ function unauthorized(c: Context, message: string, invalidToken: boolean) {
 export function createAuthMiddleware(verifier: TokenVerifier): MiddlewareHandler {
   return async (c, next) => {
     if (PUBLIC_PATHS.has(c.req.path)) return next();
+    if (c.req.method === "POST" && SELF_AUTHENTICATED_POSTS.has(c.req.path)) return next();
 
     const header = c.req.header("Authorization");
     if (header === undefined) return unauthorized(c, "Authentication required", false);
