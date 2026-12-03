@@ -188,10 +188,11 @@ Restore from the copy (procedure, **not exercised**, follow-up T10):
    cleanup there, would wipe the copy.
 2. If the old primary's node is dead, delete its `local-path` PVC first (`kubectl -n storage delete pvc
    seaweedfs-data-seaweedfs-0`, then the stuck `seaweedfs-0` pod if it is Terminating): the PV is bound to the dead
-   node, so the StatefulSet cannot start anywhere else until the claim is gone. Then let ArgoCD recreate the primary
-   SeaweedFS on a surviving node; the `postgres-backup-bucket` hook (02a) recreates the empty bucket. If step 1 paused
-   auto-sync, ArgoCD does not recreate it on its own; a manual `argocd app sync beluga-data` also restores the
-   follower's declared replica count, and whether that is safe before the copy-back is not verified (T10).
+   node, so the StatefulSet cannot start anywhere else until the claim is gone. The StatefulSet controller then recreates
+   the primary on a surviving node (with or without auto-sync). The `postgres-backup-bucket` Sync hook (02a) recreates
+   the empty bucket only when ArgoCD runs a sync, so run `argocd app sync beluga-data`. If step 1 paused auto-sync,
+   that sync also brings the follower back to 1 replica; step 3 needs that pod anyway, so the forward follower runs
+   during the copy-back. A fresh primary has no delete events to replay, but this is not exercised (T10).
 3. Copy back from the follower pod with the roles reversed, until the `tests/35` comparison passes, then stop it:
    `kubectl -n storage exec deploy/seaweedfs-backup-sync -c filer-sync -- weed filer.sync -isActivePassive
    -a=seaweedfs-backup-copy:8888 -b=seaweedfs-admin:8888 -a.path=/buckets/beluga-postgres-backups
