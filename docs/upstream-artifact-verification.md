@@ -110,8 +110,7 @@ manager, not by this repository).
 1. CI egress: switch `step-security/harden-runner` from `egress-policy: audit` to `block` job by job,
    starting with `ci.yml` validate and `supply-chain.yml`, with the allowed endpoints taken from one audit
    run per job; keep `audit` only where a job's endpoints are not yet known.
-2. SBOM/provenance: feed this inventory (the lock file and the hashed requirements files) into the
-   release SBOM generator, so `release.yml`'s attestation covers the dependency set (with #100).
+2. **D-UPS-11 complete:** add the upstream SHA-256 lock, four Dockerfile-pinned Flink jars, runtime Python locks and hashed CI requirements to the release SBOM. `release.yml` attests `SHA256SUMS`, which covers `sbom.cdx.json` automatically. Image contents and installer-downloaded artifacts are still not enumerated.
 3. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
    which would remove the last exception.
 
@@ -216,7 +215,7 @@ observation, not a stable fact.
 | All release inputs are immutable and auditable | **Partial** | Immutable and recorded: 11 manifests, 4 jars, 3 Helm chart archives, CI PyYAML, SHA-pinned actions, 4 runtime Python locks (D-UPS-8), and 18 chart image repositories newly pinned by digest (D-UPS-10). Not immutable: Vagrant box, runner image, Node minor |
 | Dependency integrity mismatch fails CI | **Partial** | Manifest mismatch is tested offline with fixtures (G15), and remote Helm chart references are rejected. Flink jar hash mismatch is enforced at pod start, not in CI. No CI test substitutes a jar or image |
 | A malicious package or build script cannot use unrestricted CI egress | **Not met** | `egress-policy: audit` everywhere; nothing blocks |
-| Build-time dependency inventory is in the release SBOM | **Not met** | The release SBOM lists `VERSIONS.md` rows and rendered images only ([`generate_sbom.py:1-10`](../scripts/release/generate_sbom.py#L1-L10)); no jars, no pip packages, no installer scripts, no CI tools. Owned by the #100 proposal; the inventory here is its input |
+| Build-time dependency inventory is in the release SBOM | **Partial** | D-UPS-11 adds the upstream manifest/chart archive lock, four Flink jars, runtime Python locks and CI requirements. Installer scripts and image contents/transitive packages are not enumerated. `release.yml` attests `SHA256SUMS`, which covers `sbom.cdx.json`. |
 | Provenance links source -> dependency set -> builder -> artifact digest | **Not met** | The attested subjects are the evidence files listed in `SHA256SUMS` via `subject-checksums` (`SHA256SUMS` itself is not attested) ([`release.yml:167-170`](../.github/workflows/release.yml#L167-L170)); no dependency set, no deployed-image digest. See the #100 and #10 proposals |
 | Compromised-package rollback is reproducible | **Not met** | Rollback is `git revert` plus an Argo CD sync ([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); no quarantine list, no procedure for yanked versions, images brought in by upstream manifests and charts are not enumerated or digest-pinned by the repository (the charts' own images are digest-pinned since D-UPS-10); runtime Python packages now use hash-verified locks (D-UPS-8) |
 | Offline / air-gapped profile consumes only an approved bundle | **Not met** | No such profile exists; every phase in section 1 reaches the network. Evidence-bundle verification is offline, artifact acquisition is not |

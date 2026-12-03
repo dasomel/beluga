@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Generate a CycloneDX 1.5 JSON SBOM for a Beluga release (Issue #100).
 
-Scope is deliberately limited to what this repository can truthfully enumerate
-without a live cluster: the VERSIONS.md component rows (declared name/version/
-license) and the container image references in the rendered Helm charts. It does
-not scan image contents (transitive packages) — that remains scripts/generate-sbom.sh
-against a live cluster. No purl/CPE/hash is invented: fields are only emitted when
-the source states them. Fail closed: any unparsable/empty input is an error.
+Scope covers VERSIONS.md, rendered chart images, and repository-pinned build/runtime
+inputs. It does not scan image contents (transitive packages). Hashes and artifact
+versions come from repository lock/source files; Python purls are deterministically
+derived from locked names and versions. Fail closed on malformed or empty inputs.
 """
+from __future__ import annotations
+
 import argparse
 import importlib.util
 import json
@@ -19,6 +19,10 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CHARTS = ("gitops/charts/beluga-platform", "gitops/charts/beluga-data")
+UPSTREAM_LOCK = "configs/upstream-artifacts.sha256"
+PYLOCK_DIR = "gitops/charts/beluga-data/files/pylock"
+CI_REQUIREMENTS = "requirements-ci.txt"
+FLINK_DOCKERFILE = "images/flink/Dockerfile"
 IMAGE_RE = re.compile(r"^\s*-?\s*image:\s*[\"']?([^\"'\s#]+)", re.MULTILINE)
 SPEC_VERSION = "1.5"
 
@@ -100,9 +104,137 @@ def versions_components(versions_md: Path, policy_yaml: Path) -> list[dict]:
     return comps
 
 
+def _load_upstream_gate():
+    path = REPO_ROOT / "scripts/ci/check-upstream-artifacts.py"
+    spec = importlib.util.spec_from_file_location("check_upstream_artifacts", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def upstream_components(path: Path, root: Path) -> list[dict]:
+    """Parse the lock with the gate's own load_lock, so the SBOM and the gate share one grammar."""
+    try:
+        locked = _load_upstream_gate().load_lock(path)
+    except (OSError, ValueError) as exc:
+        raise SbomError(str(exc)) from exc
+    comps = []
+    for url, digest in sorted(locked.items()):
+        filename = url.rsplit("/", 1)[-1]
+        name = re.sub(r"\.(?:tar\.gz|tgz|yaml|yml|sh)$", "", filename)
+        version_match = re.search(r"(?<![0-9])v?([0-9]+\.[0-9]+\.[0-9]+(?:[+.-][A-Za-z0-9.]+)?)", url)
+        if not name or not version_match:
+            raise SbomError(f"cannot derive stated artifact name/version from locked URL: {url}")
+        version = version_match.group(1)
+        ref = f"upstream:{url}"
+        comps.append({"type": "file", "bom-ref": ref, "name": name, "version": version,
+                      "scope": "required", "hashes": [{"alg": "SHA-256", "content": digest}],
+                      "externalReferences": [{"type": "distribution", "url": url}],
+                      "properties": [{"name": "beluga:scope", "value": "release"},
+                                     {"name": "beluga:source", "value": UPSTREAM_LOCK}]})
+    if not comps:
+        raise SbomError(f"empty lock file: {path}")
+    return comps
+
+
+REQ_LINE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)(?:\[[^]]+\])?==([^\s;\\]+)(?:\s*;[^\\]+)?(?:\s*\\)?$")
+HASH_LINE = re.compile(r"^--hash=sha256:([0-9a-f]{64})(?:\s*\\)?$")
+
+
+def python_lock_components(path: Path, source: str, scope: str) -> list[dict]:
+    entries = []
+    current = None
+    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = REQ_LINE.fullmatch(line)
+        if match:
+            if current:
+                entries.append(current)
+            current = {"name": match.group(1), "version": match.group(2), "hashes": [],
+                       "continued": line.endswith("\\")}
+            continue
+        hash_match = HASH_LINE.fullmatch(line)
+        if hash_match and current and current["continued"]:
+            current["hashes"].append(hash_match.group(1))
+            current["continued"] = line.endswith("\\")
+            continue
+        raise SbomError(f"{path}:{number}: malformed hashed requirement line: {line!r}")
+    if current:
+        entries.append(current)
+    if not entries:
+        raise SbomError(f"empty Python lock: {path}")
+    comps = []
+    seen = set()
+    for entry in entries:
+        if not entry["hashes"]:
+            raise SbomError(f"{path}: missing SHA-256 hash for {entry['name']}=={entry['version']}")
+        normalized = re.sub(r"[-_.]+", "-", entry["name"]).lower()
+        ref = f"pypi:{normalized}@{entry['version']}:{source}"
+        if ref in seen:
+            raise SbomError(f"{path}: duplicate requirement {entry['name']}=={entry['version']}")
+        seen.add(ref)
+        comps.append({"type": "library", "bom-ref": ref, "name": entry["name"], "version": entry["version"],
+                      "scope": "required", "purl": f"pkg:pypi/{normalized}@{entry['version']}",
+                      "hashes": [{"alg": "SHA-256", "content": h} for h in sorted(entry["hashes"])],
+                      "properties": [{"name": "beluga:scope", "value": scope},
+                                     {"name": "beluga:source", "value": source}]})
+    return comps
+
+
+def flink_jar_components(path: Path) -> list[dict]:
+    text = path.read_text(encoding="utf-8")
+    downloads = re.findall(r"curl\s+-fsSL\s+-o\s+\S+/(?:([^/\s]+\.jar))\s+\\?\s*\n?\s*(https://[^\s;\\]+\.jar)", text)
+    hashes = re.findall(r"'([0-9a-f]{64})\s+\S+/(?:([^/\s]+\.jar))'", text)
+    if len(downloads) != 4 or len(hashes) != 4:
+        raise SbomError(f"{path}: expected exactly four Flink jar downloads and SHA-256 entries")
+    hash_by_name = {}
+    for digest, filename in hashes:
+        if filename in hash_by_name:
+            raise SbomError(f"{path}: duplicate Flink jar hash for {filename}")
+        hash_by_name[filename] = digest
+    comps = []
+    seen = set()
+    for output_name, url in downloads:
+        filename = url.rsplit("/", 1)[-1]
+        if output_name != filename or filename not in hash_by_name or filename in seen:
+            raise SbomError(f"{path}: Flink jar URL/output/hash mismatch for {filename}")
+        seen.add(filename)
+        pieces = url.split("/")
+        name, version = filename[:-4], pieces[-2]
+        # Maven filenames repeat the version; trim it to the artifact name where possible.
+        suffix = "-" + version
+        if name.endswith(suffix):
+            name = name[:-len(suffix)]
+        comps.append({"type": "library", "bom-ref": f"flink-jar:{url}", "name": name, "version": version,
+                      "scope": "required", "hashes": [{"alg": "SHA-256", "content": hash_by_name[filename]}],
+                      "externalReferences": [{"type": "distribution", "url": url}],
+                      "properties": [{"name": "beluga:scope", "value": "release"},
+                                     {"name": "beluga:source", "value": FLINK_DOCKERFILE}]})
+    return comps
+
+
+def dependency_components(root: Path = REPO_ROOT) -> list[dict]:
+    comps = upstream_components(root / UPSTREAM_LOCK, root)
+    lock_dir = root / PYLOCK_DIR
+    locks = sorted(lock_dir.glob("*.txt"))
+    if not locks:
+        raise SbomError(f"no runtime Python locks in {lock_dir}")
+    for path in locks:
+        rel = path.relative_to(root).as_posix()
+        comps.extend(python_lock_components(path, rel, "runtime"))
+    ci_path = root / CI_REQUIREMENTS
+    comps.extend(python_lock_components(ci_path, CI_REQUIREMENTS, "ci"))
+    comps.extend(flink_jar_components(root / FLINK_DOCKERFILE))
+    return sorted(comps, key=lambda c: (c["name"].lower(), c.get("version", ""), c["bom-ref"]))
+
+
 def build_bom(version: str, commit: str, versions_md: Path, policy_yaml: Path,
-              rendered: str, timestamp: str | None = None) -> dict:
-    components = versions_components(versions_md, policy_yaml) + image_components(rendered)
+              rendered: str, timestamp: str | None = None, dependency_root: Path = REPO_ROOT) -> dict:
+    components = versions_components(versions_md, policy_yaml) + image_components(rendered) + dependency_components(dependency_root)
+    components.sort(key=lambda c: (c["name"].lower(), c.get("version", ""), c["bom-ref"]))
     refs = [c["bom-ref"] for c in components]
     if len(refs) != len(set(refs)):
         raise SbomError("duplicate bom-ref in generated components")

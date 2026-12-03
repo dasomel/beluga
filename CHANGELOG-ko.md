@@ -17,6 +17,8 @@
 
 ### Added
 
+- D-UPS-11 (#103): 릴리스 CycloneDX SBOM에 업스트림 아티팩트 잠금, SHA-256으로 고정된 Flink jar 4개, 전체 런타임 Python 잠금 패키지와 해시된 CI requirements를 포함한다. 각 컴포넌트에 release/runtime/CI 범위와 출처를 기록하고 Python 패키지에는 결정적 PyPI purl을 넣는다. 오프라인 fixture 테스트는 잘못된 잠금, 누락된 해시와 충돌하는 jar 해시 레코드를 다룬다. 로컬 테스트 실행은 PyYAML 미설치로 막혔다. 라이브 릴리스나 클러스터 검증은 하지 않았다.
+
 - Helm 차트 아카이브 잠금(D-UPS-9, #103): Cilium 1.20.0, MetalLB 0.16.1, Flink Kubernetes Operator 1.15.0을 정확한 URL과 로컬 재계산 SHA-256으로 `fetch_verified`에서 받고 로컬 `.tgz` 파일로 설치한다. 업스트림 아티팩트 게이트는 논리 줄을 셸 토큰으로 파싱해 저장소 추가, 차트 pull/fetch, `--repo`, HTTP(S)/OCI 및 `repo/chart` 참조를 거부하고 버전이 포함된 검증 아카이브와 명시적 상대 경로 또는 `${BELUGA_ROOT}` 로컬 차트 경로만 허용한다. 또한 Helm 바이너리를 언급하는 모든 비주석 셸 줄(공백·따옴표·백슬래시를 지운 뒤에도)은 리뷰된 `HELM_LINES` 항목과 정확히 일치해야 하고 쓰이지 않는 항목은 실패하므로, 새로 생기거나 바뀐 Helm 줄은 리뷰 없이 머지될 수 없다. 의도적 은닉은 독립 리뷰 게이트가 담당한다. 핀 게이트도 HTTP(S) 차트 URL을 원격 참조로 분류한다. 고정 아카이브의 `upgrade --install`은 재시도할 수 있으므로 Flink 설치의 실패 은폐 `|| true`를 제거했다. archive 해시는 차트 index digest와 일치했고 Apache는 Flink용 `.sha512`와 `.asc`도 게시한다. `bash -n`, (사용 가능하면) shellcheck, 아티팩트 게이트 및 자체 테스트, `helm template`로 정적 검증하며 클러스터 설치는 하지 않았다.
 
 - 경보 인테이크 후속(D-MALERT-1..4): 라벨·주석 map이나 값이 너무 크면 경보마다 결정적으로 축약하고 `annotations.beluga_truncated`를 설정한다. 유효한 batch의 나머지 경보는 유지하며 fingerprint/`startsAt` 멱등 키는 바뀌지 않는다. `tests/31-alerting-pipeline.sh`는 포털이 켜진 경우 DB의 Watchdog 하트비트가 30분 이내인지도 확인한다(Manager 자체 stale 기준. Watchdog은 약 15분마다 다시 보내진다). 경보·하트비트 조회는 이벤트와 동일하게 로그인 사용자 누구나 읽으며 역할은 바뀌지 않았다. `make verify`, AlertStore Postgres 통합 테스트, `bash -n tests/31-alerting-pipeline.sh`는 통과했다. `npm test`는 1,457개 통과했고, 하나의 실패는 알려진 Node 26 로케일 기대값(`web/src/i18n/format.test.ts`)이다. 라이브: Vagrant 랩에서 새 검사를 포함한 `tests/31`이 통과한다.

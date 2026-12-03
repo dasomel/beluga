@@ -110,6 +110,62 @@ class Fixture(unittest.TestCase):
 
 
 class SbomTests(Fixture):
+    def dependency_fixture(self):
+        root = self.tmp / "deps"
+        (root / "configs").mkdir(parents=True)
+        (root / "gitops/charts/beluga-data/files/pylock").mkdir(parents=True)
+        (root / "images/flink").mkdir(parents=True)
+        (root / "configs/upstream-artifacts.sha256").write_text("a" * 64 + "  https://example.org/tool-v1.2.3.tar.gz\n", encoding="utf-8")
+        pylock = root / "gitops/charts/beluga-data/files/pylock/runtime.txt"
+        pylock.write_text("Demo_Pkg==2.0 \\\n    --hash=sha256:" + "b" * 64 + "\n", encoding="utf-8")
+        (root / "requirements-ci.txt").write_text("tool==3.0 \\\n    --hash=sha256:" + "c" * 64 + "\n", encoding="utf-8")
+        lines = ["FROM flink:1", "RUN set -eu; \\"]
+        for i in range(4):
+            name = f"jar{i}-1.0.jar"
+            lines.extend([f"  curl -fsSL -o /opt/flink/lib/{name} \\", f"    https://repo.example/{i}/1.0/{name}; \\"])
+        lines.append("  printf '%s\\n' \\")
+        for i in range(4):
+            name = f"jar{i}-1.0.jar"
+            lines.append(f"    '{i + 1:064x}  /opt/flink/lib/{name}' \\")
+        lines.append("    | sha256sum -c -")
+        (root / "images/flink/Dockerfile").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return root, pylock
+
+    def test_repository_dependency_sources_are_inventoried(self):
+        root, _ = self.dependency_fixture()
+        components = sbom.dependency_components(root)
+        self.assertEqual(len(components), 6)  # upstream, runtime, CI, and four jars
+        pypi = next(c for c in components if c["name"] == "Demo_Pkg")
+        self.assertEqual(pypi["purl"], "pkg:pypi/demo-pkg@2.0")
+        self.assertEqual(pypi["properties"][0]["value"], "runtime")
+        self.assertTrue(all("hashes" in c for c in components))
+        self.assertTrue(all(c["bom-ref"] for c in components))
+
+    def test_dependency_inventory_rejects_malformed_upstream_lock(self):
+        root, _ = self.dependency_fixture()
+        lock = root / sbom.UPSTREAM_LOCK
+        lock.write_text("not-a-hash https://example.org/tool-v1.2.3.tar.gz\n", encoding="utf-8")
+        with self.assertRaises(sbom.SbomError):
+            sbom.dependency_components(root)
+
+    def test_dependency_inventory_rejects_malformed_requirement(self):
+        root, pylock = self.dependency_fixture()
+        pylock.write_text("Demo_Pkg==2.0\n", encoding="utf-8")
+        with self.assertRaisesRegex(sbom.SbomError, "missing SHA-256 hash"):
+            sbom.dependency_components(root)
+        pylock.write_text("this is malformed\n", encoding="utf-8")
+        with self.assertRaisesRegex(sbom.SbomError, "malformed hashed requirement"):
+            sbom.dependency_components(root)
+
+    def test_dependency_inventory_rejects_disagreeing_flink_jar_hashes(self):
+        root, _ = self.dependency_fixture()
+        dockerfile = root / sbom.FLINK_DOCKERFILE
+        text = dockerfile.read_text(encoding="utf-8")
+        text = text.replace("    | sha256sum -c -", "    '" + "f" * 64 + "  /opt/flink/lib/jar0-1.0.jar' \\\n    | sha256sum -c -")
+        dockerfile.write_text(text, encoding="utf-8")
+        with self.assertRaises(sbom.SbomError):
+            sbom.dependency_components(root)
+
     def test_components_from_versions_and_images(self):
         bom = sbom.build_bom("v1.2.3", COMMIT, self.versions, self.policy, RENDERED)
         refs = {c["bom-ref"] for c in bom["components"]}
