@@ -5,6 +5,8 @@
 #   Trino coordinator: Lakekeeper, SeaweedFS S3, OPA, OpenLDAP 389/636, Keycloak (only with the openfga rule),
 #     the gateway host sso.<baseDomain> (JWKS) and its own internal HTTP port; denied: PostgreSQL, Superset,
 #     the Kubernetes API, an internet address.
+#   Trino worker (only when a trino-worker Deployment exists, trino.workerEnabled): the coordinator's discovery
+#     port (Service trino:8080), Lakekeeper, SeaweedFS S3; denied: PostgreSQL.
 #   Superset: PostgreSQL, Trino 8443, sso.<baseDomain> discovery through the gateway, pypi.org and
 #     files.pythonhosted.org (Cilium FQDN allow); denied: Keycloak's in-cluster service, Lakekeeper,
 #     github.com (an FQDN outside the allow), an internet address.
@@ -139,11 +141,28 @@ for entry in "trino-coordinator ${TRINO_POD}" "superset ${SUPERSET_POD}"; do
 done
 
 log_info "3. Required and denied egress from the Trino coordinator..."
-# tcp <host> <port>: 0 connected, 124 timeout (dropped), anything else refused/unresolvable.
+# trino_tcp <pod> <host> <port>: 0 connected, 124 timeout (dropped), anything else refused/unresolvable.
 trino_tcp() {
   local rc=0
-  kubectl -n "${NS}" exec "${TRINO_POD}" -c trino -- timeout 6 bash -c "exec 3<>/dev/tcp/$1/$2" >/dev/null 2>&1 || rc=$?
+  kubectl -n "${NS}" exec "$1" -c trino -- timeout 6 bash -c "exec 3<>/dev/tcp/$2/$3" >/dev/null 2>&1 || rc=$?
   echo "${rc}"
+}
+# expect_tcp <label> <pod> <connected|blocked> <host port>...
+expect_tcp() {
+  local label="$1" pod="$2" want="$3" target h port rc
+  shift 3
+  for target in "$@"; do
+    read -r h port <<<"${target}"
+    rc="$(trino_tcp "${pod}" "${h}" "${port}")"
+    if [[ "${want}" == connected && "${rc}" -ne 0 ]]; then
+      log_error "${label} -> ${target/ /:}: not connected (rc=${rc}; 124 = dropped)"; exit 1
+    fi
+    if [[ "${want}" == blocked && "${rc}" -ne 124 ]]; then
+      log_error "${label} -> ${target/ /:}: must be dropped (rc=${rc})"; exit 1
+    fi
+    if [[ "${want}" == connected ]]; then log_success "${label} -> ${target/ /:}: connected."
+    else log_success "${label} -> ${target/ /:}: blocked (timeout)."; fi
+  done
 }
 REQUIRED=(
   "lakekeeper.lakehouse.svc.cluster.local 8181"
@@ -155,19 +174,23 @@ REQUIRED=(
   "trino.analytics.svc.cluster.local 8080"
 )
 if [[ "${KEYCLOAK_RULE}" -gt 0 ]]; then REQUIRED+=("keycloak.iam.svc.cluster.local 8080"); fi
-for target in "${REQUIRED[@]}"; do
-  read -r h port <<<"${target}"
-  rc="$(trino_tcp "${h}" "${port}")"
-  if [[ "${rc}" -ne 0 ]]; then log_error "Trino -> ${target/ /:}: not connected (rc=${rc}; 124 = dropped)"; exit 1; fi
-  log_success "Trino -> ${target/ /:}: connected."
-done
-for target in "postgres-main-rw.database.svc.cluster.local 5432" "superset.analytics.svc.cluster.local 8088" \
-  "kubernetes.default.svc.cluster.local 443" "1.1.1.1 443"; do
-  read -r h port <<<"${target}"
-  rc="$(trino_tcp "${h}" "${port}")"
-  if [[ "${rc}" -ne 124 ]]; then log_error "Trino -> ${target/ /:}: must be dropped (rc=${rc})"; exit 1; fi
-  log_success "Trino -> ${target/ /:}: blocked (timeout)."
-done
+expect_tcp Trino "${TRINO_POD}" connected "${REQUIRED[@]}"
+expect_tcp Trino "${TRINO_POD}" blocked "postgres-main-rw.database.svc.cluster.local 5432" \
+  "superset.analytics.svc.cluster.local 8088" "kubernetes.default.svc.cluster.local 443" "1.1.1.1 443"
+
+# trino.workerEnabled (profile-full): the worker loads the same catalog files and announces itself to the
+# coordinator through the discovery URI http://trino:<port> (Service trino selects role=coordinator).
+if kubectl -n "${NS}" get deployment trino-worker >/dev/null 2>&1; then
+  log_info "3b. Required and denied egress from the Trino worker..."
+  kubectl -n "${NS}" rollout status deployment/trino-worker --timeout=600s >/dev/null
+  WORKER_POD="$(newest_running app=trino,role=worker)"
+  if [[ -z "${WORKER_POD}" ]]; then log_error "no running trino-worker pod"; exit 1; fi
+  expect_tcp "Trino worker" "${WORKER_POD}" connected "trino.analytics.svc.cluster.local 8080" \
+    "lakekeeper.lakehouse.svc.cluster.local 8181" "seaweedfs-s3.storage.svc.cluster.local 8333"
+  expect_tcp "Trino worker" "${WORKER_POD}" blocked "postgres-main-rw.database.svc.cluster.local 5432"
+else
+  log_info "3b. No trino-worker Deployment (trino.workerEnabled=false): worker checks skipped."
+fi
 
 log_info "4. Required and denied egress from the Superset pod..."
 rc=0
@@ -232,7 +255,9 @@ log_success "Superset pod: required flows reached, unlisted flows blocked."
 
 log_info "5. DAG task pod stand-in (app=airflow-trino-task)..."
 # The stand-in only proves the policy; the real task pods get the label from the DAG files the running
-# scheduler loaded (D-NP-ANA-3: subPath mounts, rolled by checksum/dags).
+# scheduler loaded (D-NP-ANA-3: subPath mounts, rolled by checksum/dags). Wait for the rollout first so
+# deploy/airflow-webserver does not resolve to an old pod that still runs the previous DAG files.
+kubectl -n orchestration rollout status deploy/airflow-webserver --timeout=300s >/dev/null
 for dag in dbt_shop_medallion.py iceberg_maintenance.py; do
   if ! kubectl -n orchestration exec deploy/airflow-webserver -c airflow -- \
       grep -q 'airflow-trino-task' "/opt/airflow/dags/${dag}"; then

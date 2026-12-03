@@ -15,6 +15,7 @@ generator lab, full with the Trino worker, Kakao Application) and with lakekeepe
 4. The other side of each cross-namespace flow admits analytics app=trino (lakekeeper-ingress,
    seaweedfs-data-plane-restrict).
 5. The live test is registered in tests/run-all.sh.
+6. superset.ciliumFqdnEgress=false (non-Cilium clusters) drops only the CiliumNetworkPolicy.
 """
 import ast
 import os
@@ -349,6 +350,17 @@ class AnalyticsNetpolRender(unittest.TestCase):
                 sw = by_kind(docs, "NetworkPolicy", "storage")["seaweedfs-data-plane-restrict"]["spec"]
                 self.assertTrue(any(("analytics", app("trino")) in [peer(f) for f in rule["from"]]
                                     and ("TCP", s3) in ports(rule) for rule in sw["ingress"]))
+
+    def test_cilium_switch_drops_only_the_fqdn_rule(self):
+        # superset.ciliumFqdnEgress=false removes superset-package-index-egress and nothing else (D-NP-ANA-2).
+        on = self.profiles["chart default"]
+        self.assertIn("superset-package-index-egress", by_kind(on, "CiliumNetworkPolicy"))
+        off = render(DATA, "beluga-data", "--set", "superset.ciliumFqdnEgress=false")
+        self.assertEqual(by_kind(off, "CiliumNetworkPolicy"), {})
+        strip = [d for d in on if not (d["kind"] == "CiliumNetworkPolicy"
+                                       and d["metadata"]["name"] == "superset-package-index-egress")]
+        self.assertEqual(len(strip), len(on) - 1)
+        self.assertEqual(off, strip)
 
     def test_live_test_registered(self):
         run_all = (ROOT / "tests/run-all.sh").read_text(encoding="utf-8")

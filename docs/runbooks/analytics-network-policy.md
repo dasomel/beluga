@@ -42,6 +42,13 @@ in `analytics` breaks queries and dashboards, while authentication, ingestion an
 | import Job (`app=superset-dashboard-import`) | -> `app=superset` 8088 | `superset-dashboard-import-egress` | REST provisioning |
 | DAG task pods (`app=airflow-trino-task`) | -> `iam` `app=keycloak` 8080, `app=trino` 8443 | `airflow-trino-task-egress` | client-credentials token, then dbt or the maintenance procedures |
 
+The CiliumNetworkPolicy is gated by `superset.ciliumFqdnEgress` (default `true`, the same kind of switch as
+`airflow.ciliumEntityEgress`). Set it to `false` only on a cluster without Cilium: the chart then renders no Cilium
+CRD here, but Superset's `install-authlib` init container has no path to the package index under the deny and
+the pod stays in `Init`. The analytics default-deny is therefore effectively unsupported on such a cluster
+(bake the lock into an image and install with `--no-index` first). `tests/40-analytics-netpol.sh` requires the
+CiliumNetworkPolicy and fails while the switch is `false`.
+
 Not allowed on purpose: Trino or Superset to PostgreSQL other than Superset's DB, the Kubernetes API, OpenFGA,
 the internet (except the two index hosts for Superset), and any caller of Trino's plain HTTP port outside Trino.
 The Airflow pod itself reaches Trino only through the gateway (`trino.<baseDomain>`, the `tests/33` harness, D-PIPE-9);
@@ -108,7 +115,9 @@ with `kubectl`.
   network contract).
 - Live, after the sync: `kubectl -n analytics rollout restart deployment/trino-coordinator deployment/superset`
   (and `trino-worker` when enabled) so both start under the deny, then `bash tests/40-analytics-netpol.sh`
-  (required flows from Trino, Superset and a task-pod stand-in, denied flows, gateway path). Data path and
+  (required flows from the Trino coordinator, the Trino worker when a `trino-worker` Deployment exists, Superset
+  and a task-pod stand-in, denied flows, gateway path; it waits for the `airflow-webserver` rollout before
+  checking the running DAG files' task-pod label). Data path and
   identity end to end: `tests/04-trino-query.sh`, `tests/07-trino-authz-live.sh` (Trino authorization through the gateway),
   `tests/22-sso-login-e2e.sh` (Superset SSO login), and a triggered `dbt_shop_medallion` and
   `iceberg_table_maintenance` run checked with `tests/27-dbt-medallion.sh` and `tests/28-iceberg-maintenance.sh`.
