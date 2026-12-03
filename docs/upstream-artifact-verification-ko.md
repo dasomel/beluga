@@ -95,8 +95,7 @@ Vagrant 박스, apt 패키지(이 저장소가 아니라 OS 패키지 관리자�
 1. CI 이그레스: `step-security/harden-runner`를 잡마다 `egress-policy: audit`에서 `block`으로 바꾼다.
    `ci.yml` validate와 `supply-chain.yml`부터 시작하고, 허용 엔드포인트는 잡별 audit 실행 1회에서
    가져온다. 엔드포인트를 아직 모르는 잡만 `audit`로 둔다.
-2. SBOM/provenance: 이 인벤토리(잠금 파일과 해시가 붙은 requirements 파일)를 릴리스 SBOM 생성기에
-   넣어 `release.yml`의 attestation이 의존성 집합을 포함하게 한다(#100과 함께).
+2. **D-UPS-11 완료:** 업스트림 잠금, Dockerfile 고정 Flink jar 4개, 런타임 Python 잠금 및 해시된 CI requirements를 릴리스 SBOM에 추가했다. `release.yml`의 `subject-checksums`는 `SHA256SUMS`에 나열된 파일(`sbom.cdx.json` 포함)을 증명한다. `SHA256SUMS` 자체는 증명하지 않는다. 이미지 내용과 설치 프로그램이 다운로드하는 아티팩트는 아직 열거하지 않는다.
 3. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
 
 ### D-UPS-8: Pod 시작 시 해시 검증 Python 잠금 파일 (2026-12-03)
@@ -193,7 +192,7 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 | 모든 릴리스 입력이 불변이며 감사 가능하다 | **부분(Partial)** | 불변이며 기록됨: 매니페스트 11개, jar 4개, Helm 차트 3개, CI PyYAML, SHA 고정 actions, D-UPS-8 런타임 Python 잠금 4개, 이전에 태그만 있던 차트 이미지 저장소 18개(D-UPS-10). 불변이 아님: Vagrant box, 러너 이미지, Node 마이너 |
 | 의존성 무결성 불일치가 CI를 실패시킨다 | **부분(Partial)** | 매니페스트 불일치는 픽스처로 오프라인 테스트됨(G15), 원격 Helm 차트 참조는 게이트가 거부함. Flink jar 해시 불일치는 CI가 아니라 파드 시작 시 강제됨. jar나 이미지를 바꿔치기하는 CI 테스트는 없음 |
 | 악성 패키지나 빌드 스크립트가 제한 없는 CI 이그레스를 쓸 수 없다 | **미충족(Not met)** | 모든 곳이 `egress-policy: audit`; 차단하는 것이 없음 |
-| 빌드 시점 의존성 목록이 릴리스 SBOM에 포함된다 | **미충족(Not met)** | 릴리스 SBOM에는 `VERSIONS.md` 행과 렌더링된 이미지만 있음([`generate_sbom.py:1-10`](../scripts/release/generate_sbom.py#L1-L10)); jar, pip 패키지, 설치 스크립트, CI 도구는 없음. #100 제안이 맡으며, 여기의 목록은 그 입력이다 |
+| 빌드 시점 의존성 목록이 릴리스 SBOM에 포함된다 | **부분(Partial)** | D-UPS-11은 업스트림 매니페스트/차트 아카이브 잠금, Flink jar 4개, 런타임 Python 잠금 및 CI requirements를 추가한다. 설치 프로그램이 내려받는 아티팩트, 이미지 내용/전이 패키지, `requirements-research.txt`, `manager/package-lock.json`은 열거하지 않는다. `subject-checksums`는 `SHA256SUMS`에 나열된 파일(`sbom.cdx.json` 포함)을 증명하며, `SHA256SUMS` 자체는 증명하지 않는다. |
 | 출처(provenance)가 소스 -> 의존성 집합 -> 빌더 -> 아티팩트 다이제스트를 잇는다 | **미충족(Not met)** | 증명(attestation) 대상은 `subject-checksums`로 `SHA256SUMS`에 나열된 증거 파일이다(`SHA256SUMS` 자체는 증명 대상이 아님) ([`release.yml:167-170`](../.github/workflows/release.yml#L167-L170)); 의존성 집합도, 배포된 이미지 다이제스트도 없음. #100 및 #10 제안 참고 |
 | 침해된 패키지의 롤백이 재현 가능하다 | **미충족(Not met)** | 롤백은 `git revert`와 Argo CD 동기화([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); 격리 목록도, yank된 버전 절차도 없고, 업스트림 매니페스트·차트가 들여오는 이미지는 저장소가 열거하거나 digest로 고정하지 않음(차트 자체 이미지는 D-UPS-10부터 digest 고정); 런타임 Python 패키지는 D-UPS-8 해시 잠금을 사용 |
 | 오프라인 / 에어갭 프로파일이 승인된 번들만 사용한다 | **미충족(Not met)** | 그런 프로파일이 없음; 1절의 모든 단계가 네트워크에 접근함. 증거 번들 검증은 오프라인이지만 아티팩트 확보는 아님 |
