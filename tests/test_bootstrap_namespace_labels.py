@@ -32,7 +32,9 @@ class BootstrapNamespaceLabelTest(unittest.TestCase):
     def test_guard_skips_apply_for_an_existing_namespace(self):
         # `a || b | c` must parse as `a || (b | c)`: an existing namespace triggers no apply.
         script = ('kubectl() { echo "$*" >> "$LOG"; [[ "$1" != get ]] || return "${EXISTS}"; '
-                  '[[ "$1" != create ]] || echo "kind: Namespace"; }\n'
+                  '[[ "$1" != create ]] || echo "kind: Namespace"; '
+                  # Like the real `apply -f -`, drain stdin: otherwise `create` can die of SIGPIPE (141).
+                  '[[ "$1" != apply ]] || cat >/dev/null; }\n'
                   'ns=iam\n' + "\n".join(line for line in self.sso_loop().splitlines()
                                           if not line.strip().startswith("#")))
         for exists, expected in (("0", ["get namespace iam"]),
@@ -42,7 +44,11 @@ class BootstrapNamespaceLabelTest(unittest.TestCase):
                 result = subprocess.run(["bash", "-c", f'set -euo pipefail\nLOG=$(mktemp)\nEXISTS={exists}\n'
                                          f'{script}\ncat "$LOG"\nrm -f "$LOG"'],
                                         capture_output=True, text=True, check=True)
-                self.assertEqual(result.stdout.splitlines(), expected)
+                lines = result.stdout.splitlines()
+                # `get` runs first; `create | apply` are two concurrent pipeline members, so their log
+                # order is not deterministic (it raced in make validate): compare them as a multiset.
+                self.assertEqual(lines[:1], expected[:1])
+                self.assertCountEqual(lines[1:], expected[1:])
 
     def test_no_enforce_label_in_phase_one(self):
         paths = [p for base in ("scripts", "gitops", "csp") for p in (ROOT / base).rglob("*")
