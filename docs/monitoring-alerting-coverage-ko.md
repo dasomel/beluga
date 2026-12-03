@@ -104,8 +104,11 @@ Secret 볼륨이 필수다. 변경이 동기화될 때 Secret이나 키가 없�
   탈출구: kube-state-metrics의 파드 상태 사유, 또는 검토된 파드별 사용량 원천.
   증거: 2026-11-30 랩 VictoriaMetrics에서 식을 평가했다(퇴거가 없어 빈 결과. 같은 형태를
   `vm_rows_inserted_total`에 적용하면 이전 샘플이 없는 분기를 포함해 증가분이 나온다).
-  메트릭 이름과 limit 신호는 업스트림 kubelet 소스 기준이며, **퇴거를 일으키지 않았으므로
-  실제 발화는 라이브로 확인하지 않았다**.
+  메트릭 이름과 limit 신호는 업스트림 kubelet 소스 기준이다. **2026-12-03 라이브로 발화를
+  확인했다:** ephemeral-storage 한도 20Mi를 넘긴 일회용 파드가 `worker-3`에서 퇴거됐고, 약 20초 뒤
+  `eviction_signal=ephemeralpodfs.limit`로 경보가 활성화돼 1분 안에 Beluga Manager 포털(D-ALERT-34)에
+  도달했다. `emptydirfs.limit`은 실행하지 않았다
+  ([증거](ephemeral-storage-bounds.md#confirmed-live-2026-12-03-vagrant-lab)).
   대응: [ephemeral storage bounds](ephemeral-storage-bounds.md#responding-to-kubeletpodevictions).
 
 ## 데이터 신선도: Flink 체크포인트 경보 (2026-11-28)

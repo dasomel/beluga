@@ -335,6 +335,23 @@ success prematurely. The checker asserts this against rendered hooks for every p
 and rejects equal/earlier-wave fixtures. Actual ArgoCD health and failed-hook/re-sync
 behavior are **to confirm live**; this does not add automatic retries of failed syncs.
 
+## Confirmed live (2026-12-03, Vagrant lab)
+
+- **D-ES-LR-3 on an existing cluster:** after `apply-infra-limitranges.sh`, rolling restarts
+  one workload at a time (cert-manager, `flink-kubernetes-operator`,
+  `beluga-kafka-entity-operator`, every ArgoCD workload, then MetalLB controller,
+  statuscleaner, `frr-k8s` and `speaker`). The gateway answered 200 after each MetalLB step and
+  the ArgoCD apps stayed Synced/Healthy. Every running container outside `kube-system` then
+  had an ephemeral-storage limit (0 without one); `tests/01` passed. Not yet observed: a full
+  day without evictions.
+- **`KubeletPodEvictions` firing and delivery (D-ALERT-31, D-ALERT-34):** a disposable pod in
+  namespace `beluga-evict-test` on `worker-3` (container ephemeral-storage limit 20Mi, writing
+  64Mi to an emptyDir) was evicted at 02:21:12Z ("Pod ephemeral local storage usage exceeds
+  the total limit of containers 20Mi"). The alert was active in Alertmanager with
+  `node=worker-3`, `eviction_signal=ephemeralpodfs.limit` (startsAt 02:21:30Z) and was stored by
+  the Beluga Manager portal (`alert_occurrence`, firing) at 02:22:24Z. The namespace was
+  deleted afterwards. The `emptydirfs.limit` signal (emptyDir `sizeLimit`) was not exercised.
+
 ## To confirm live
 
 - Effective node ephemeral allocatable, placement/requests, nodefs/imagefs accounting and
@@ -361,12 +378,9 @@ behavior are **to confirm live**; this does not add automatic retries of failed 
   re-executes hooks, successful completion advances revision; full-profile budgets.
 - D-ES-LR-3 on a fresh cluster: ArgoCD, MetalLB, cert-manager and CNPG operator pods show
   the namespace default right after `make up`, and the upstream manifests / `helm
-  --create-namespace` still apply with the namespace created first. On an existing cluster:
-  `apply-infra-limitranges.sh`, then the restart order above; every recreated container shows
-  an ephemeral-storage limit and no pod is evicted over the following day.
+  --create-namespace` still apply with the namespace created first. On an existing cluster
+  (restarts confirmed above): no pod is evicted over the following day.
 - Alert collection/evaluation/notification.
-- `KubeletPodEvictions` firing: exceed a small bound in a disposable pod (for example a
-  `busybox` pod with a 16Mi emptyDir `sizeLimit` writing 32Mi in a scratch namespace) and
-  confirm `kubelet_evictions{eviction_signal="emptydirfs.limit"}` appears and the alert reaches
-  Alertmanager. This creates and evicts a pod, so it needs an explicit go-ahead.
+- `KubeletPodEvictions` for the `emptydirfs.limit` signal (an emptyDir `sizeLimit` overrun);
+  the `ephemeralpodfs.limit` path is confirmed above.
 - D-ES-LR-2 on a fresh cluster: operator pods in `streaming` show 32Mi/1Gi right after `make up`.

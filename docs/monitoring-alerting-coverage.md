@@ -111,7 +111,11 @@ Beluga Manager is the [internal portal receiver](#internal-portal-receiver-belug
   Evidence: the expression was evaluated on the lab VictoriaMetrics on 2026-11-30 (empty
   result, no evictions; the same shape over `vm_rows_inserted_total` returned growth, including
   the no-earlier-sample branch). The metric name and its limit signals come from the upstream
-  kubelet source; **no eviction was triggered, so firing is not verified live**.
+  kubelet source. **Firing confirmed live on 2026-12-03:** a disposable pod over its 20Mi
+  ephemeral-storage limit was evicted on `worker-3`; the alert went active with
+  `eviction_signal=ephemeralpodfs.limit` about 20 s later and reached the Beluga Manager portal
+  (D-ALERT-34) within a minute. `emptydirfs.limit` was not exercised
+  ([evidence](ephemeral-storage-bounds.md#confirmed-live-2026-12-03-vagrant-lab)).
   Response: [ephemeral storage bounds](ephemeral-storage-bounds.md#responding-to-kubeletpodevictions).
 
 ## Data freshness: Flink checkpoint alerts (2026-11-28)
