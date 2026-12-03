@@ -188,14 +188,19 @@ Restore from the copy (procedure, **not exercised**, follow-up T10):
    cleanup there, would wipe the copy.
 2. If the old primary's node is dead, delete its `local-path` PVC first (`kubectl -n storage delete pvc
    seaweedfs-data-seaweedfs-0`, then the stuck `seaweedfs-0` pod if it is Terminating): the PV is bound to the dead
-   node, so the StatefulSet cannot start anywhere else until the claim is gone. Then let ArgoCD recreate the primary
-   SeaweedFS on a surviving node; the `postgres-backup-bucket` hook (02a) recreates the empty bucket.
+   node, so the StatefulSet cannot start anywhere else until the claim is gone. The StatefulSet controller then recreates
+   the primary on a surviving node (with or without auto-sync). The `postgres-backup-bucket` Sync hook (02a) recreates
+   the empty bucket only when ArgoCD runs a sync, so run `argocd app sync beluga-data`. If step 1 paused auto-sync,
+   that sync also brings the follower back to 1 replica; step 3 needs that pod anyway, so the forward follower runs
+   during the copy-back. A fresh primary has no delete events to replay, but this is not exercised (T10).
 3. Copy back from the follower pod with the roles reversed, until the `tests/35` comparison passes, then stop it:
    `kubectl -n storage exec deploy/seaweedfs-backup-sync -c filer-sync -- weed filer.sync -isActivePassive
    -a=seaweedfs-backup-copy:8888 -b=seaweedfs-admin:8888 -a.path=/buckets/beluga-postgres-backups
    -b.path=/buckets/beluga-postgres-backups -a.filerProxy -b.filerProxy`. Whether the running forward follower then
    re-sends these objects to the copy (harmless, same content) is not verified.
 4. Recover `postgres-main` from the primary object store as in `tests/34` (`bootstrap.recovery`).
+5. If step 1 paused auto-sync, re-enable it on `beluga-data` and then `beluga-root` (commands in the runbook linked in
+   step 1).
 
 Not covered here: off-cluster copies and deletion protection (above); a read-only S3 identity (T9, unchanged: the follower
 needs none); `manager-db` backups (T8): when they exist, or when the Barman Cloud Plugin migration (T3) changes the bucket

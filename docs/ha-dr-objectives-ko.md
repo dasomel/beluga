@@ -184,14 +184,19 @@ README는 이 프로젝트가 개인/학습 규모이며 프로덕션 준비를 
    되살린다. 명령은 [네트워크 정책 런북](runbooks/database-network-policy-ko.md) 참고). 삭제가 전파되므로 옛 주에서 버킷을 지웠다 다시 만들거나 정리하면 사본이 지워진다.
 2. 옛 주의 노드가 죽었으면 그 `local-path` PVC를 먼저 지운다(`kubectl -n storage delete pvc
    seaweedfs-data-seaweedfs-0`, Terminating에 걸린 `seaweedfs-0` 파드도). PV가 죽은 노드에 묶여 있어 클레임이 없어지기
-   전에는 StatefulSet이 다른 노드에서 뜰 수 없다. 그다음 ArgoCD가 살아 있는 노드에 주 SeaweedFS를 다시 만들게 한다.
-   `postgres-backup-bucket` 훅(02a)이 빈 버킷을 다시 만든다.
+   전에는 StatefulSet이 다른 노드에서 뜰 수 없다. 그다음 StatefulSet 컨트롤러가 살아 있는 노드에 주 SeaweedFS를
+   다시 만든다(자동 동기화 여부와 무관). `postgres-backup-bucket` Sync 훅(02a)은 ArgoCD가 sync를 실행할 때만 빈 버킷을
+   다시 만들므로 `argocd app sync beluga-data`를 실행한다. 1단계에서 자동 동기화를 멈췄다면 이 sync가 팔로워도 레플리카
+   1로 되살린다. 3단계에 어차피 그 파드가 필요하므로 되돌려 복사하는 동안 정방향 팔로워가 돈다. 새 주에는 재생할 삭제
+   이벤트가 없지만 실행해 보지 않았다(T10).
 3. 팔로워 파드에서 역할을 뒤집어 되돌려 복사하고, `tests/35` 비교가 통과하면 멈춘다:
    `kubectl -n storage exec deploy/seaweedfs-backup-sync -c filer-sync -- weed filer.sync -isActivePassive
    -a=seaweedfs-backup-copy:8888 -b=seaweedfs-admin:8888 -a.path=/buckets/beluga-postgres-backups
    -b.path=/buckets/beluga-postgres-backups -a.filerProxy -b.filerProxy`. 실행 중인 정방향 팔로워가 이 오브젝트를
    사본에 다시 보내는지(같은 내용이라 무해)는 확인하지 않았다.
 4. `tests/34`처럼 주 오브젝트 스토어에서 `postgres-main`을 복구한다(`bootstrap.recovery`).
+5. 1단계에서 자동 동기화를 멈췄다면 `beluga-data`, 이어서 `beluga-root`의 자동 동기화를 다시 켠다(명령은 1단계에 연결한
+   런북).
 
 여기서 다루지 않는 것: 클러스터 밖 사본과 삭제 보호(위). 읽기 전용 S3 식별자(T9, 그대로: 팔로워는 필요 없다).
 `manager-db` 백업(T8): 생기거나 Barman Cloud Plugin 전환(T3)이 버킷이나 경로를 바꾸면 `seaweedfs.backupCopy.path`도
