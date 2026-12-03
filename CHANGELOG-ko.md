@@ -73,6 +73,7 @@
 
 ### Fixed
 
+- Strimzi entity operator 리소스(D-STRIMZI-EO-RES-1): topic·user operator가 각각 CPU 50m / 메모리 256Mi를 요청한다(limit 500m / 512Mi). 이전에는 BestEffort였고, 2026-12-03 롤아웃으로 메모리 145%가 된 master-1에 배치되어 두 컨테이너가 크래시 루프(topic-operator OOMKilled)에 빠졌다. requests로 꽉 찬 노드를 피하고 최우선 축출 등급에서 벗어난다. Kafka CR의 entity operator 변경은 브로커가 아니라 entity operator Pod만 재시작한다.
 - 복원 훈련 메모리 가드(D-BCP-6, #538 후속)가 이제 닫힌 쪽으로 실패한다: 컨트롤 플레인이 아닌 모든 워커에 `kubectl top nodes` 행이 있어야 하며, 워커 목록이 비었거나 메트릭이 빠지거나 해석할 수 없으면(`<unknown>`) 훈련을 거부한다(단위 사례 추가, 과부하/정상 사례 유지). 문서: 2026-12-03 `RESTORE_DRILL=1 tests/34`가 두 플러그인 ObjectStore 모두에 대해 라이브로 통과해(`postgres-main` 61초, `manager-db` 62초) T8의 훈련 부분이 닫혔다. `docs/ha-dr-objectives-ko.md` 2.6에 D-BCP-3 롤아웃을 라이브로 기록했고, `docs/upgrade-rollback-procedures-ko.md`의 "복구 지점이 존재한다" 게이트는 더 이상 실패로 적지 않는다(L3는 10월 증적).
 - `tests/34`(복원 훈련)가 D-NODE-RES-1 이후 매번 시작을 거부했다. 메모리 가드가 `kubectl top nodes` 비율을 읽는데, 컨트롤 플레인 노드는 줄어든 allocatable 기준이라 평상시에도 약 119%로 나온다. 이제 가드는 복원 인스턴스가 배치될 수 있는 비-컨트롤 플레인 노드만 보고, 그런 노드가 없으면 실패한다.
 - `tests/31`이 팔로워를 운영 중인 클러스터에서도 백업 복사 팔로워 검사(D-ALERT-33)를 건너뛰었다. 차트가 `app` 라벨을 파드 템플릿에만 다는데 Deployment를 그 라벨로 찾았기 때문이다. 이제 이름으로 찾는다.
