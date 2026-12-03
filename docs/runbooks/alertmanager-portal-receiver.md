@@ -10,6 +10,9 @@ Alertmanager posts every alert to the Manager intake `POST /api/v1/alerts/alertm
 view shows them, and `Watchdog` is shown as a heartbeat. Alertmanager stays the authority: silence and inspect
 alerts in the Alertmanager UI.
 
+Both portal reads (`GET /api/v1/alerts` and `/api/v1/alerts/heartbeat`) use the normal signed-in console
+authentication, like events. Every signed-in user may read them; no role was added or widened.
+
 | Piece | Where |
 |---|---|
 | Toggle | `observability.alertmanager.portal.enabled` in `gitops/charts/beluga-platform/values.yaml` |

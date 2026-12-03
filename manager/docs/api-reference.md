@@ -244,8 +244,10 @@ receiver; Alertmanager stays the authority on alert state, silences and inhibiti
   `X-Real-IP` (set by APISIX) gets the generic 404: the intake is reachable only in-cluster, limited by the
   `manager-alert-intake-ingress` NetworkPolicy to Alertmanager pods. Authentication runs before the body is read.
 - **D-MALERT-2 — payload.** Alertmanager webhook `version: "4"`, body at most 1 MiB (413 `PAYLOAD_TOO_LARGE`),
-  1-200 alerts, each with a 16-hex `fingerprint`, an `alertname` label, RFC 3339 `startsAt`, at most 64 labels and
-  64 annotations (key 128, value 4096 characters). Anything else is 400 `VALIDATION_ERROR`. Response
+  1-200 alerts, each with a 16-hex `fingerprint`, an `alertname` label and RFC 3339 timestamps. Invalid identity,
+  status or timestamp fields are 400 `VALIDATION_ERROR`. Maps are stored with at most 64 entries (key at most 128
+  characters, value at most 4096); extra entries and long values are deterministically truncated per alert, with
+  `annotations.beluga_truncated: "true"` marking any loss, so one oversized alert does not discard its batch. Response
   `{ data: { stored, heartbeats } }`.
 - **D-MALERT-3 — storage.** Tables `alert_occurrence` and `alert_heartbeat` in manager-db (migration
   `0002_alerts.sql`, same `manager_writer` role and pool as the audit store, column-level grants). Idempotent upsert

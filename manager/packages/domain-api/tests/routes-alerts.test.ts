@@ -181,7 +181,6 @@ describe("Alertmanager intake and alert reads", () => {
       payload([alert({ labels: { severity: "warning" } })]),
       payload([alert({ startsAt: "yesterday" })]),
       payload(Array.from({ length: 201 }, () => alert())),
-      payload([alert({ labels: Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`l${i}`, "v"]).concat([["alertname", "x"]])) })]),
     ]) {
       const res = await post(bad);
       expect(res.status).toBe(400);
@@ -189,6 +188,46 @@ describe("Alertmanager intake and alert reads", () => {
     }
     expect((await post("{not json")).status).toBe(400);
     expect(store.rows.size).toBe(0);
+  });
+
+  it("truncates oversized maps deterministically and accepts the rest of the batch", async () => {
+    const oversized = alert({
+      labels: Object.fromEntries([["alertname", "DataFilesystemLow"], ...Array.from({ length: 65 }, (_, i) => [`label-${i}`, i === 0 ? "v".repeat(4100) : "v"])]),
+      annotations: Object.fromEntries(Array.from({ length: 64 }, (_, i) => [`note-${i}`, i === 0 ? "n".repeat(4100) : "n"])),
+    });
+    const batch = payload([oversized, alert({ fingerprint: "1111111111111111" })]);
+    const first = await post(batch);
+    expect(first.status).toBe(200);
+    const row = store.rows.get("0123456789abcdef@2026-12-03T01:02:03.123456789Z");
+    expect(row?.labels.alertname).toBe("DataFilesystemLow");
+    expect(Object.keys(row?.labels ?? {}).length).toBeLessThanOrEqual(64);
+    expect(Object.keys(row?.annotations ?? {}).length).toBeLessThanOrEqual(64);
+    expect(row?.annotations.beluga_truncated).toBe("true");
+    expect(row?.labels["label-0"]).toHaveLength(4096);
+    const firstLabels = JSON.stringify(row?.labels);
+    const firstAnnotations = JSON.stringify(row?.annotations);
+    await post(batch);
+    expect(JSON.stringify(store.rows.get("0123456789abcdef@2026-12-03T01:02:03.123456789Z")?.labels)).toBe(firstLabels);
+    expect(JSON.stringify(store.rows.get("0123456789abcdef@2026-12-03T01:02:03.123456789Z")?.annotations)).toBe(firstAnnotations);
+    expect(store.rows.size).toBe(2);
+  });
+
+  it("keeps alertname when it sorts after the kept keys, splits no surrogate pair and ignores key order", async () => {
+    const many = Array.from({ length: 64 }, (_, i) => [`A${String(i).padStart(2, "0")}`, "v"] as [string, string]);
+    const labels = Object.fromEntries([...many, ["alertname", "DataFilesystemLow"]]);
+    const reversed = Object.fromEntries([["alertname", "DataFilesystemLow"], ...[...many].reverse()]);
+    const split = "a".repeat(4095) + "\u{1F600}";
+    const key = "0123456789abcdef@2026-12-03T01:02:03.123456789Z";
+    expect((await post(payload([alert({ labels, annotations: { summary: split } })]))).status).toBe(200);
+    const row = store.rows.get(key);
+    expect(row?.labels.alertname).toBe("DataFilesystemLow");
+    expect(Object.keys(row?.labels ?? {})).toHaveLength(64);
+    expect(row?.annotations.beluga_truncated).toBe("true");
+    expect(row?.annotations.summary).toHaveLength(4095);
+    expect(/[\uD800-\uDBFF]$/.test(row?.annotations.summary ?? "")).toBe(false);
+    const first = JSON.stringify(row);
+    expect((await post(payload([alert({ labels: reversed, annotations: { summary: split } })]))).status).toBe(200);
+    expect(JSON.stringify(store.rows.get(key))).toBe(first);
   });
 
   it("answers 503 when the store fails so Alertmanager retries", async () => {
