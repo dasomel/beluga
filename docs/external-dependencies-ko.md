@@ -45,18 +45,18 @@ URL은 `http(s)`, `ftp`, `ssh` 스킴과 `git@host:` clone 형식을 매칭하�
 |---|---|---|
 | `app.vagrantup.com` | Vagrant 박스 | `Vagrantfile:67` |
 | `apt-os-mirrors` | OS 패키지(암묵 자리표시자, 호스트명 아님) | `scripts/cluster/10-dnsmasq.sh:47`<br>`scripts/cluster/10-dnsmasq.sh:48` |
-| `get.helm.sh` | 릴리스 tarball(검증) | `scripts/cluster/03-cni-metallb.sh:29`<br>`scripts/cluster/03-cni-metallb.sh:30` |
-| `helm.cilium.io` | Helm 저장소 | `scripts/cluster/03-cni-metallb.sh:20` |
-| `metallb.github.io` | Helm 저장소 | `scripts/cluster/03-cni-metallb.sh:34` |
+| `get.helm.sh` | 릴리스 tarball(검증) | `scripts/cluster/03-cni-metallb.sh:32`<br>`scripts/cluster/03-cni-metallb.sh:33` |
+| `github.com` | 검증된 MetalLB 차트 아카이브, k3s 릴리스 및 Barman Cloud Plugin 매니페스트 | `scripts/cluster/03-cni-metallb.sh:88`<br>`scripts/cluster/02-k8s-init.sh:48`<br>`scripts/cluster/02-k8s-init.sh:49`<br>`scripts/common/barman-cloud-plugin.sh:15` |
+| `helm.cilium.io` | Helm 차트 아카이브(fetch_verified, SHA-256 고정, D-UPS-9) | `scripts/cluster/03-cni-metallb.sh:50` |
 | `raw.githubusercontent.com` | GitHub raw(k3s 설치 스크립트, 검증) | `scripts/cluster/02-k8s-init.sh:41` |
 
-### 배포 부트스트랩(GitHub raw/릴리스 다운로드, Helm 저장소) (`deploy-bootstrap`)
+### 배포 부트스트랩(GitHub raw/릴리스 다운로드, 차트 아카이브) (`deploy-bootstrap`)
 
 스캔 소스: `scripts/gitops/**/*.sh`
 
 | 호스트 | 종류 | 근거(file:line) |
 |---|---|---|
-| `downloads.apache.org` | Helm 저장소 | `scripts/gitops/01-argocd-bootstrap.sh:320` |
+| `archive.apache.org` | Helm 차트 아카이브(fetch_verified, SHA-256 고정, D-UPS-9) | `scripts/gitops/01-argocd-bootstrap.sh:760` |
 | `github.com` | GitHub 릴리스 매니페스트 | `scripts/gitops/01-argocd-bootstrap.sh:299`<br>`scripts/gitops/01-argocd-bootstrap.sh:313` |
 | `raw.githubusercontent.com` | GitHub raw 매니페스트 | `scripts/gitops/01-argocd-bootstrap.sh:23`<br>`scripts/gitops/01-argocd-bootstrap.sh:306`<br>`scripts/gitops/01-argocd-bootstrap.sh:332` |
 

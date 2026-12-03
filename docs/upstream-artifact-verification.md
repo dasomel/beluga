@@ -88,8 +88,21 @@ This section supersedes the rows and statements below where they disagree; secti
   validation container. Ubuntu 24.04's `mawk` supports it, so CI on `ubuntu-latest` was not affected.
   It now uses `length()` plus a character class.
 
-**Still not verified by repository code** (unchanged apart from the k3s binary, now pinned): the three
-Helm charts (version pin only), declared chart image digests (the repository gate checks digest presence but does not fetch image bytes), the runtime `pip`/`uv` installs in the
+- **D-UPS-9, Helm chart archives (#103):** the Cilium 1.20.0, MetalLB 0.16.1 and Flink Kubernetes
+  Operator 1.15.0 chart archives are pinned by exact URL and SHA-256 in `configs/upstream-artifacts.sha256`.
+  Bootstrap fetches them with `fetch_verified` and installs local `.tgz` files; no Helm repository is added.
+  `check-upstream-artifacts.py` enforces this in two layers: a token rule rejects `helm repo add`, `pull`/`fetch`,
+  `--repo`, HTTP(S)/OCI chart URLs and `repo/chart` references, and an exact allowlist (`HELM_LINES`) requires every
+  non-comment shell line that mentions the Helm binary (also after deleting whitespace, quotes and backslashes) to
+  equal a reviewed line, with stale entries failing. It prevents unreviewed drift; deliberately hidden indirection
+  (e.g. a binary name built at run time) is left to the independent review gate. The
+  Flink install no longer swallows failure with `|| true`: the exact archive and idempotent
+  `upgrade --install` make failure meaningful and retrying the bootstrap is safe. Apache publishes
+  `.sha512` and `.asc` beside the Flink archive; the lock SHA-256 is the enforcement gate. Index digests
+  for all three charts matched the locally computed archive SHA-256. Static checks do not verify live
+  installation.
+
+**Still not verified by repository code** (after D-UPS-9 and D-UPS-10): declared chart image digests (the repository gate checks digest presence but does not fetch image bytes), the runtime `pip`/`uv` installs in the
 Airflow, Superset and clickstream templates, the Vagrant box, and apt packages (signed by the OS package
 manager, not by this repository).
 
@@ -99,9 +112,8 @@ manager, not by this repository).
    run per job; keep `audit` only where a job's endpoints are not yet known.
 2. SBOM/provenance: feed this inventory (the lock file and the hashed requirements files) into the
    release SBOM generator, so `release.yml`'s attestation covers the dependency set (with #100).
-3. Helm charts: `helm pull --version` to a file pinned in the lock, then install from that file.
-4. Runtime pip installs in chart templates: hashed requirements or prebuilt images (rows 43-45).
-5. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
+3. Runtime pip installs in chart templates: hashed requirements or prebuilt images (rows 43-45).
+4. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
    which would remove the last exception.
 
 ## 1. Current state (verified)
@@ -117,10 +129,10 @@ step on mismatch. It says nothing about whether the recorded hash itself was rev
 | 2 | host-install | apt package `dnsmasq` | `apt-get install` | distribution default | Not by repo code (relies on the OS package manager; not examined) | [`10-dnsmasq.sh:47-48`](../scripts/cluster/10-dnsmasq.sh#L47-L48) |
 | 3 | host-install | k3s installer script, then the k3s binary it downloads **Superseded 2026-12-01, see section 0.** | `curl -sfL https://get.k3s.io \| sh -` (server and agent) | release **channel** `v${K8S_VERSION}` (`1.36`), a moving minor line | **No** (allow-listed) | [`02-k8s-init.sh:32`](../scripts/cluster/02-k8s-init.sh#L32), [`:61`](../scripts/cluster/02-k8s-init.sh#L61), [`check-upstream-artifacts.py:29-30`](../scripts/ci/check-upstream-artifacts.py#L29-L30) |
 | 4 | host-install | Helm installer script (`get-helm-3`, Helm `main` branch), only if `helm` is absent **Superseded 2026-12-01, see section 0.** | `curl -sfL ... \| bash` | branch `main` (mutable) | **No** (allow-listed) | [`03-cni-metallb.sh:15-17`](../scripts/cluster/03-cni-metallb.sh#L15-L17), [`check-upstream-artifacts.py:31-32`](../scripts/ci/check-upstream-artifacts.py#L31-L32) |
-| 5 | host-install | Helm chart `cilium/cilium` | `helm repo add` + `helm upgrade --install --version 1.20.0` | exact chart version | **No** (version pin only; no chart digest, no `--verify`) | [`03-cni-metallb.sh:20-28`](../scripts/cluster/03-cni-metallb.sh#L20-L28) |
-| 6 | host-install | Helm chart `metallb/metallb` | same pattern, `--version 0.16.1` | exact chart version | **No** (version pin only) | [`03-cni-metallb.sh:34-39`](../scripts/cluster/03-cni-metallb.sh#L34-L39) |
+| 5 | host-install | Helm chart `cilium/cilium` | exact `.tgz` URL via `fetch_verified`, then local archive install | exact chart version 1.20.0 | **Yes**, fail-closed (archive SHA-256 in lock; index digest agrees) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`03-cni-metallb.sh`](../scripts/cluster/03-cni-metallb.sh) |
+| 6 | host-install | Helm chart `metallb/metallb` | exact `.tgz` URL via `fetch_verified`, then local archive install | exact chart version 0.16.1 | **Yes**, fail-closed (archive SHA-256 in lock; index digest agrees) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`03-cni-metallb.sh`](../scripts/cluster/03-cni-metallb.sh) |
 | 7-17 | deploy-bootstrap | 11 upstream manifests: Argo CD `install.yaml` v3.5.0, cert-manager v1.21.1, CloudNativePG v1.30.0, Strimzi 1.1.0, 7 APISIX CRDs v1.8.0 | `fetch_verified` (curl, `--proto =https`, SHA-256 against the lock, temp file then `mv`) | exact tag in the URL (branch-like URL segments rejected by the lock loader) | **Yes**, fail-closed | [`configs/upstream-artifacts.sha256:3-13`](../configs/upstream-artifacts.sha256#L3-L13), [`verified-fetch.sh:17-42`](../scripts/common/verified-fetch.sh#L17-L42), [`01-argocd-bootstrap.sh:23`](../scripts/gitops/01-argocd-bootstrap.sh#L23), [`:299`](../scripts/gitops/01-argocd-bootstrap.sh#L299), [`:306`](../scripts/gitops/01-argocd-bootstrap.sh#L306), [`:313`](../scripts/gitops/01-argocd-bootstrap.sh#L313), [`:334`](../scripts/gitops/01-argocd-bootstrap.sh#L334) |
-| 18 | deploy-bootstrap | Helm chart `flink-kubernetes-operator` 1.15.0 from `downloads.apache.org` | `helm repo add` + `helm upgrade --install --version 1.15.0`, both followed by `\|\| true` | exact chart version | **No** (version pin only) | [`01-argocd-bootstrap.sh:320-326`](../scripts/gitops/01-argocd-bootstrap.sh#L320-L326) |
+| 18 | deploy-bootstrap | Helm chart `flink-kubernetes-operator` 1.15.0 from `archive.apache.org` | exact `.tgz` URL via `fetch_verified`, then local archive install | exact chart version 1.15.0 | **Yes**, fail-closed (archive SHA-256 in lock; Apache `.sha512` and `.asc` also published) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`01-argocd-bootstrap.sh`](../scripts/gitops/01-argocd-bootstrap.sh) |
 | 19 | gitops-sync | This repository itself, synced by Argo CD | Argo CD Applications | `targetRevision: HEAD` (self-reference, excluded on purpose from the pin gate) | n/a (own repo) | [`gitops/apps/beluga-data.yaml:9-10`](../gitops/apps/beluga-data.yaml#L9-L10), [`check-pin-enforcement.py:5-6`](../scripts/ci/check-pin-enforcement.py#L5-L6) |
 | 20-38 | image-registry | **19 distinct container images** declared by the two charts (18 formerly tag-only repositories are now digest-pinned; the other image repositories already had digests) | kubelet pull | tag + OCI index digest | all 18 index digests resolved twice over HTTPS on 2026-12-03; etcd index digest `sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39` confirmed | [`platform-asset-inventory.md:104`](platform-asset-inventory.md#L104), [`image-digest-baseline.yaml`](../scripts/ci/image-digest-baseline.yaml), [`check-pin-enforcement.py:40`](../scripts/ci/check-pin-enforcement.py#L40) |
 | 39-42 | pod-runtime | 4 Flink jars from `repo1.maven.org` (Kafka SQL connector 3.4.0-1.20, iceberg-flink-runtime 1.7.1, iceberg-aws-bundle 1.7.1, flink-shaded-hadoop-2-uber 2.8.3-10.0); downloaded at **two** sites | `curl` + `sha256sum -c` in an initContainer and in the SQL-submit job; script runs under `set -e` / `set -eu` | exact versions in the URL | **Yes**, fail-closed (hash recorded in the chart) | [`05-flink-operator.yaml:45-56`](../gitops/charts/beluga-data/templates/05-flink-operator.yaml#L45-L56), [`14-flink-jobs.yaml:84`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L84), [`:98-108`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L98-L108) |
@@ -129,9 +141,9 @@ step on mismatch. It says nothing about whether the recorded hash itself was rev
 | 45 | pod-runtime | PyPI: `kafka-python-ng` 2.2.2 (clickstream generator) | `pip install --target /pylibs` at container start | exact version, **no hash** | **No** (version pin only) | [`13-clickstream-gen.yaml:48`](../gitops/charts/beluga-data/templates/13-clickstream-gen.yaml#L48) |
 | 46 | demo-build | `python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159` base image and `kafka-python-ng==2.2.2` (not deployed by the charts) **Superseded 2026-12-01, see section 0.** | `docker build` | tag / exact version, no hash | **No** | [`demo/clickstream-gen/Dockerfile:2,6`](../demo/clickstream-gen/Dockerfile#L2), [`requirements.txt`](../demo/clickstream-gen/requirements.txt) |
 
-Rows 19 (this repository itself, synced by Argo CD) and 46 (a demo Dockerfile that the charts do not deploy) are listed for completeness and are not counted as fetched or deployed upstream artifacts. Row numbers 20-38 and 39-42 are artifact counts (19 images, 4 jars), not table rows. Totals from this table: **15 distinct
-artifacts verified by repo code** (11 manifests + 4 jars); **not verified by repo code**: 2 install scripts (k3s, Helm) and what
-they download, 3 Helm charts, the chart images (now digest-pinned), 3 runtime `pip`/`uv` invocations, the Vagrant box and the apt package.
+Rows 19 (this repository itself, synced by Argo CD) and 46 (a demo Dockerfile that the charts do not deploy) are listed for completeness and are not counted as fetched or deployed upstream artifacts. Row numbers 20-38 and 39-42 are artifact counts (19 images, 4 jars), not table rows. Totals from this table: **18 distinct
+artifacts verified by repo code** (11 manifests + 4 jars + 3 Helm charts); **not verified by repo code**: 2 install scripts (k3s, Helm) and what
+they download, the bytes behind the 19 digest-pinned chart images, 3 runtime `pip`/`uv` invocations, the Vagrant box and the apt package.
 
 Images and downloads **brought in by the upstream manifests and charts above are not enumerated by any repository file**
 ([`external-dependencies.md`](external-dependencies.md), "Known limits"). One read-only observation of the running cluster on
@@ -162,32 +174,31 @@ observation, not a stable fact.
   mismatch, removes the temp file, and allows only `https` unless a test-only variable is set
   ([`verified-fetch.sh:17-42`](../scripts/common/verified-fetch.sh#L17-L42)).
 - `check-upstream-artifacts.py` re-checks that behaviour with 7 negative `file://` fixtures (plus the valid-pin case) plus protocol-default tests
-  ([`check-upstream-artifacts.py:90-132`](../scripts/ci/check-upstream-artifacts.py#L90-L132)), rejects `kubectl -f URL`,
-  `curl | sh|bash|kubectl` in `scripts/**/*.sh` unless allow-listed
-  ([`:25-26`](../scripts/ci/check-upstream-artifacts.py#L25-L26), [`:54-74`](../scripts/ci/check-upstream-artifacts.py#L54-L74)), and
-  rejects lock URLs with `main|master|HEAD|latest|stable|release-*` segments
-  ([`:24`](../scripts/ci/check-upstream-artifacts.py#L24), [`:44-45`](../scripts/ci/check-upstream-artifacts.py#L44-L45)).
-  Running it at this commit prints `upstream artifact gate OK: 11 pinned artifacts, 2 allowlisted installer scripts`.
-- Scope limits that follow from the code: the scan covers `scripts/**/*.sh` only
-  ([`:72`](../scripts/ci/check-upstream-artifacts.py#L72)); it does not look at chart templates (so the Flink jar hashes and the
-  `pip install` lines in templates are outside it), and it does not cover `helm repo add` charts, container images or workflows.
+  ([`check-upstream-artifacts.py`](../scripts/ci/check-upstream-artifacts.py)), rejects `kubectl -f URL` and
+  `curl | sh|bash|kubectl` in the scanned shell files unless allow-listed, and rejects lock URLs with
+  `main|master|HEAD|latest|stable|release-*` segments.
+  The current gate checks chart lock entries, rejects remote Helm chart references and requires every Helm line in
+  the scanned scripts to match the reviewed `HELM_LINES` allowlist (D-UPS-9).
+- Scope limits that follow from the code: the shell scan covers `scripts/**/*.sh` and `csp/**/*.sh`
+  ([`scan_repo`](../scripts/ci/check-upstream-artifacts.py)); it does not inspect chart templates (so the Flink jar hashes and
+  `pip install` lines in templates remain outside it), container images or workflows. D-UPS-9 adds checks against
+  `helm repo add` and remote chart references in the scanned shell files, plus the exact `HELM_LINES` allowlist.
 - Chart and image pinning is a separate ratchet (G15): shell Helm installs need an exact `--version`; images need a non-`latest`
   tag; a repository without a digest must be in `image-digest-baseline.yaml`, whose size may only shrink
   ([`check-pin-enforcement.py:3-14`](../scripts/ci/check-pin-enforcement.py#L3-L14), [`:40`](../scripts/ci/check-pin-enforcement.py#L40)).
   Mutable tag exceptions are now zero following the ldapium 0.2.0 promotion
   ([`check-image-tag-immutability.py:107`](../scripts/ci/check-image-tag-immutability.py#L107),
   [`.github/image-tag-allowlist.txt`](../.github/image-tag-allowlist.txt)).
-- Fail-open spots found while reading the bootstrap: `kubectl apply ... || true` after the verified CNPG and Strimzi downloads
-  ([`01-argocd-bootstrap.sh:307`](../scripts/gitops/01-argocd-bootstrap.sh#L307), [`:315`](../scripts/gitops/01-argocd-bootstrap.sh#L315)),
-  and `|| true` on the Flink operator repo-add/install ([`:320-326`](../scripts/gitops/01-argocd-bootstrap.sh#L320-L326)). The
-  download is verified, but a failed apply of a verified manifest does not stop the script.
+- Fail-open spots found while reading the bootstrap: `kubectl apply ... || true` after verified CNPG and Strimzi downloads
+  ([`01-argocd-bootstrap.sh:307`](../scripts/gitops/01-argocd-bootstrap.sh#L307), [`:315`](../scripts/gitops/01-argocd-bootstrap.sh#L315));
+  the Flink chart download and install now fail closed under D-UPS-9.
 
 ## 2. Gaps against the acceptance criteria of #103
 
 | Acceptance criterion | Status | Why (section 1 rows) |
 |---|---|---|
-| All release inputs are immutable and auditable | **Partial** | Immutable and recorded: 11 manifests, 4 jars, CI PyYAML, SHA-pinned actions, and 18 chart image repositories newly pinned by digest (D-UPS-10). Not immutable: k3s channel, Helm `main` installer, 3 Helm charts (version only), 3 runtime pip/uv installs, Vagrant box, runner image, Node minor |
-| Dependency integrity mismatch fails CI | **Partial** | Manifest mismatch is tested offline with fixtures (G15). Flink jar hash mismatch is enforced at pod start, not in CI. No CI test substitutes a jar, a chart or an image |
+| All release inputs are immutable and auditable | **Partial** | Immutable and recorded: 11 manifests, 4 jars, 3 Helm chart archives, CI PyYAML, SHA-pinned actions, and 18 chart image repositories newly pinned by digest (D-UPS-10). Not immutable: 3 runtime pip/uv installs, Vagrant box, runner image, Node minor |
+| Dependency integrity mismatch fails CI | **Partial** | Manifest mismatch is tested offline with fixtures (G15), and remote Helm chart references are rejected. Flink jar hash mismatch is enforced at pod start, not in CI. No CI test substitutes a jar or image |
 | A malicious package or build script cannot use unrestricted CI egress | **Not met** | `egress-policy: audit` everywhere; nothing blocks |
 | Build-time dependency inventory is in the release SBOM | **Not met** | The release SBOM lists `VERSIONS.md` rows and rendered images only ([`generate_sbom.py:1-10`](../scripts/release/generate_sbom.py#L1-L10)); no jars, no pip packages, no installer scripts, no CI tools. Owned by the #100 proposal; the inventory here is its input |
 | Provenance links source -> dependency set -> builder -> artifact digest | **Not met** | The attested subjects are the evidence files listed in `SHA256SUMS` via `subject-checksums` (`SHA256SUMS` itself is not attested) ([`release.yml:167-170`](../.github/workflows/release.yml#L167-L170)); no dependency set, no deployed-image digest. See the #100 and #10 proposals |
@@ -314,7 +325,7 @@ traffic [S10]; the repository runs it in observation mode only.
    `pip install`. *Acceptance:* the three current installs fail the check until fixed; fixtures cover pass and fail.
 3. Replace the Helm installer with a hash-verified tarball and the k3s installer with a tagged, verified script; empty
    `UNVERIFIED_ALLOWLIST`. *Acceptance:* `check-upstream-artifacts.py` reports `0 allowlisted installer scripts`.
-4. Pull the three Helm charts as archives and verify their hashes. *Acceptance:* a fixture with a swapped archive fails.
+4. **D-UPS-9 complete:** lock the exact chart archive URLs and SHA-256 values, install only verified local archives, and reject `helm repo add` or remote chart references. *Acceptance:* the checker rejects both forms and each archive renders with `helm template`.
 5. Hashed requirements files for Airflow, Superset and the clickstream generator (D3 = A). *Acceptance:* `pip install
    --require-hashes` succeeds in a clean container; removing a hash fails.
 6. `policies/quarantine.yaml` plus checker and negative fixtures (section 3.6).

@@ -16,6 +16,9 @@ source "${SCRIPT_DIR}/../common/limitrange.sh"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/../common/verified-fetch.sh"
 
+FETCH_DIR="$(mktemp -d)"
+trap 'rm -rf "${FETCH_DIR}"' EXIT
+
 log_info "Installing Helm if not present..."
 
 # D-UPS-2 (#103): the exact Helm release tarball for this node's architecture, SHA-256 pinned in
@@ -44,9 +47,8 @@ if ! command -v helm &>/dev/null; then
 fi
 
 log_info "Deploying Cilium CNI (${CILIUM_VERSION:-1.20.0})..."
-helm repo add cilium https://helm.cilium.io/ || true
-helm repo update
-helm upgrade --install cilium cilium/cilium \
+fetch_verified https://helm.cilium.io/cilium-1.20.0.tgz "${FETCH_DIR}/cilium-1.20.0.tgz"
+helm upgrade --install cilium "${FETCH_DIR}/cilium-1.20.0.tgz" \
   --namespace kube-system \
   --version 1.20.0 \
   --set ipam.mode=kubernetes \
@@ -83,9 +85,8 @@ log_info "Deploying MetalLB (${METALLB_VERSION:-0.16.1})..."
 # kube-system(Cilium)은 의도적으로 제외한다(docs/ephemeral-storage-bounds.md).
 ensure_infra_namespace metallb-system
 apply_infra_limitrange metallb-system
-helm repo add metallb https://metallb.github.io/metallb || true
-helm repo update
-helm upgrade --install metallb metallb/metallb \
+fetch_verified https://github.com/metallb/metallb/releases/download/metallb-chart-0.16.1/metallb-0.16.1.tgz "${FETCH_DIR}/metallb-0.16.1.tgz"
+helm upgrade --install metallb "${FETCH_DIR}/metallb-0.16.1.tgz" \
   --namespace metallb-system \
   --create-namespace \
   --version 0.16.1

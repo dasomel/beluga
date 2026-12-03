@@ -158,7 +158,7 @@ class InfraLimitRangeTest(unittest.TestCase):
     def test_metallb_is_bounded_before_its_helm_install_and_only_in_metallb_mode(self):
         ensure = CNI.index("ensure_infra_namespace metallb-system")
         apply = CNI.index("apply_infra_limitrange metallb-system")
-        install = CNI.index("helm upgrade --install metallb metallb/metallb")
+        install = CNI.index('helm upgrade --install metallb "${FETCH_DIR}/metallb-0.16.1.tgz"')
         nodeport_exit = CNI.index('if [[ "${BELUGA_LB_MODE}" == "nodeport" ]]; then')
         self.assertLess(nodeport_exit, ensure)
         self.assertLess(ensure, apply)
