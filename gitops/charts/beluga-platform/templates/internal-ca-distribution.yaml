@@ -47,8 +47,8 @@ spec:
           # 이미지라 쉘이 전혀 없다(docker manifest inspect는 존재/아키텍처만 확인했지
           # 셸 유무는 확인하지 못했다) — RunContainerError: stat /bin/bash 실패로 드러남.
           # kubectl 바이너리 대신, 이 리포의 다른 reconcile Job들(keycloak-clients.yaml 등)과
-          # 같은 python:3.12-slim + stdlib만으로 K8s REST API를 직접 호출한다.
-          image: python:3.12-slim
+          # 같은 python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 + stdlib만으로 K8s REST API를 직접 호출한다.
+          image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
           resources:
             requests:
               ephemeral-storage: 16Mi

@@ -317,8 +317,8 @@ def self_test() -> None:
             (
                 "apache_component_drifted_license",
                 versions_text.replace(
-                    "| Trino | 483 | `trinodb/trino:483` | Apache-2.0 |",
-                    "| Trino | 483 | `trinodb/trino:483` | BSL-1.1 |",
+                    "| Trino | 483 | `trinodb/trino:483@sha256:db58cc93e593a2706553745f276bb119c9810e69918be56ecde088ba7ccb0534` | Apache-2.0 |",
+                    "| Trino | 483 | `trinodb/trino:483@sha256:db58cc93e593a2706553745f276bb119c9810e69918be56ecde088ba7ccb0534` | BSL-1.1 |",
                 ),
                 notice_text,
                 "Component 'Trino' (Trino) is listed under Apache-2.0 in NOTICE, but VERSIONS.md declares non-Apache license 'BSL-1.1'",

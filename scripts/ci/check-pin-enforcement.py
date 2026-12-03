@@ -37,7 +37,7 @@ except ImportError:
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BASELINE_PATH = Path(__file__).resolve().parent / "image-digest-baseline.yaml"
 MIN_SHELL_CHART_REFS, MIN_APPLICATIONS, MIN_CHART_YAMLS = 3, 3, 2  # D2: cilium+metallb+flink; 3 Applications; 2 charts
-BASELINE_CEILING = 18  # D1: 베이스라인 항목 수 == 이 값. 줄이기만 가능.
+BASELINE_CEILING = 0  # D-UPS-10: all 18 formerly tag-only chart image repositories are digest-pinned.
 SHELL_DIRS = ("scripts", "tests", "demo")
 EXACT_VERSION = re.compile(r"v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
 REMOTE_CHART = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*|https?://\S+|oci://\S+)", re.I)
@@ -215,7 +215,7 @@ def evaluate_images(refs: set[str], baseline: dict[str, str], ceiling: int, imm)
     for ref in sorted(refs):
         repo, tag, digest = imm.parse_ref(ref)
         status, why = imm.classify(ref)
-        if status == "FAIL" and ref not in imm.KNOWN_MUTABLE_BASELINE:
+        if status == "FAIL" and (why.startswith("malformed digest") or ref not in imm.KNOWN_MUTABLE_BASELINE):
             errors.append(f"image {ref}: {why}")
         if not digest:
             undigested.add(repo)
@@ -284,6 +284,17 @@ def self_test(imm) -> int:
         if not cond:
             raise ValueError(f"self-test failed: {msg}")
 
+    cnpg_refs = set(imm.extract_images_from_yaml("spec:\n  imageName: postgres:16\n"))
+    expect(cnpg_refs == {"postgres:16"}, "CNPG imageName must be scanned")
+    expect(any("new unpinned" in e for e in evaluate_images(cnpg_refs, {}, 0, imm)),
+           "tag-only CNPG imageName must fail pin enforcement")
+    malformed = "repo/app:latest@sha256:notreal"
+    expect(any("malformed digest" in e for e in evaluate_images({malformed}, {}, 0, imm)),
+           "malformed digest must fail pin enforcement")
+    expect(any("malformed digest" in e for e in evaluate_images(
+        {malformed}, {"repo/app": "must never exempt malformed digest"}, 1, imm)),
+        "malformed digest must fail even if its repository is baselined")
+
     pinned = 'helm upgrade --install x repo/chart \\\n  --namespace ns \\\n  --version 1.2.3 \\\n  --set a=b\n'
     expect(check_shell_helm("t.sh", pinned) == (1, []), "pinned chart should pass")
     for label, script in {
@@ -337,6 +348,8 @@ def self_test(imm) -> int:
         good = t / "baseline.yaml"
         good.write_text("images:\n- repository: a/b\n  reason: why\n")
         expect(load_baseline(good) == {"a/b": "why"}, "baseline loads")
+        good.write_text("images: []\n")
+        expect(load_baseline(good) == {}, "empty baseline loads")
         for label, body in {"no reason": "images:\n- repository: a/b\n", "dup": "images:\n- {repository: a, reason: r}\n- {repository: a, reason: r}\n",
                             "not list": "images: x\n"}.items():
             good.write_text(body)
@@ -366,6 +379,8 @@ def self_test(imm) -> int:
 
     base = {"docker.io/a/b": "r"}
     ok = {"docker.io/a/b:1.0", "docker.io/c/d:2@sha256:" + "0" * 64}
+    expect(evaluate_images({"docker.io/c/d:2@sha256:" + "0" * 64}, {}, 0, imm) == [],
+           "empty baseline with all images digest-pinned should pass")
     expect(evaluate_images(ok, base, 1, imm) == [], "baselined + digest image should pass")
     expect(any("latest" in e for e in evaluate_images(ok | {"x.io/f:latest"}, base | {"x.io/f": "r"}, 2, imm)), "latest must fail even if baselined")
     expect(any("no tag" in e or "missing tag" in e for e in evaluate_images(ok | {"x.io/g"}, base | {"x.io/g": "r"}, 2, imm)), "tagless must fail")

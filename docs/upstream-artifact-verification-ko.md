@@ -88,7 +88,7 @@
   재시도할 수 있다. Apache는 Flink 아카이브 옆에 `.sha512`와 `.asc`를 게시한다. 게이트는 락 SHA-256을 쓴다.
   세 차트 모두 index digest와 로컬 계산 SHA-256이 일치했다. 정적 검사는 라이브 설치를 증명하지 않는다.
 
-**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-9 이후): digest 없는 차트 이미지,
+**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-9·D-UPS-10 이후): digest 고정된 차트 이미지의 바이트(저장소 게이트는 digest 존재를 검사하지만 이미지 바이트를 가져오지는 않음),
 Airflow·Superset·clickstream 템플릿의 런타임 `pip`/`uv` 설치, Vagrant
 박스, apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증).
 
@@ -119,16 +119,16 @@ Airflow·Superset·clickstream 템플릿의 런타임 `pip`/`uv` 설치, Vagrant
 | 7-17 | deploy-bootstrap | 업스트림 매니페스트 11개: Argo CD `install.yaml` v3.5.0, cert-manager v1.21.1, CloudNativePG v1.30.0, Strimzi 1.1.0, APISIX CRD 7개 v1.8.0 | `fetch_verified` (curl, `--proto =https`, 락 대비 SHA-256, 임시 파일 후 `mv`) | URL의 정확한 태그 (브랜치 형태의 URL 세그먼트는 락 로더가 거부) | **예(Yes)**, fail-closed | [`configs/upstream-artifacts.sha256:3-13`](../configs/upstream-artifacts.sha256#L3-L13), [`verified-fetch.sh:17-42`](../scripts/common/verified-fetch.sh#L17-L42), [`01-argocd-bootstrap.sh:23`](../scripts/gitops/01-argocd-bootstrap.sh#L23), [`:299`](../scripts/gitops/01-argocd-bootstrap.sh#L299), [`:306`](../scripts/gitops/01-argocd-bootstrap.sh#L306), [`:313`](../scripts/gitops/01-argocd-bootstrap.sh#L313), [`:334`](../scripts/gitops/01-argocd-bootstrap.sh#L334) |
 | 18 | deploy-bootstrap | `archive.apache.org`의 Helm 차트 `flink-kubernetes-operator` 1.15.0 | 정확한 `.tgz` URL을 `fetch_verified`로 받고 로컬 아카이브 설치 | 정확한 차트 버전 1.15.0 | **예(Yes)**, fail-closed (락의 아카이브 SHA-256; Apache `.sha512`와 `.asc`도 게시됨) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`01-argocd-bootstrap.sh`](../scripts/gitops/01-argocd-bootstrap.sh) |
 | 19 | gitops-sync | 이 저장소 자체, Argo CD가 동기화 | Argo CD Applications | `targetRevision: HEAD` (자기 참조, 고정 게이트에서 의도적으로 제외) | 해당 없음 (자체 저장소) | [`gitops/apps/beluga-data.yaml:9-10`](../gitops/apps/beluga-data.yaml#L9-L10), [`check-pin-enforcement.py:5-6`](../scripts/ci/check-pin-enforcement.py#L5-L6) |
-| 20-38 | image-registry | 두 차트가 선언한 **고유 컨테이너 이미지 19개** (태그만, 다이제스트 없음) | kubelet pull | 태그 | **어디에도 다이제스트 없음**; 태그 불변성은 정적으로 검사(G15)하지만 태그는 업스트림에서 다른 이미지로 다시 가리킬 수 있음 | [`platform-asset-inventory.md:104`](platform-asset-inventory.md#L104), [`image-digest-baseline.yaml`](../scripts/ci/image-digest-baseline.yaml) (저장소 19개), [`check-pin-enforcement.py:40`](../scripts/ci/check-pin-enforcement.py#L40) |
+| 20-38 | image-registry | 두 차트가 선언한 **고유 컨테이너 이미지 19개** (이전에 태그만 있던 저장소 18개 모두 digest 고정, 나머지는 기존 digest 고정) | kubelet pull | 태그 + OCI index digest | 18개 index digest를 2026-12-03 HTTPS로 두 번 조회; etcd digest `sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39` 확인 | [`platform-asset-inventory.md:104`](platform-asset-inventory.md#L104), [`image-digest-baseline.yaml`](../scripts/ci/image-digest-baseline.yaml), [`check-pin-enforcement.py:40`](../scripts/ci/check-pin-enforcement.py#L40) |
 | 39-42 | pod-runtime | `repo1.maven.org`의 Flink jar 4개 (Kafka SQL connector 3.4.0-1.20, iceberg-flink-runtime 1.7.1, iceberg-aws-bundle 1.7.1, flink-shaded-hadoop-2-uber 2.8.3-10.0); **두** 곳에서 다운로드 | initContainer와 SQL 제출 잡에서 `curl` + `sha256sum -c`; 스크립트는 `set -e` / `set -eu`로 실행 | URL의 정확한 버전 | **예(Yes)**, fail-closed (해시는 차트에 기록) | [`05-flink-operator.yaml:45-56`](../gitops/charts/beluga-data/templates/05-flink-operator.yaml#L45-L56), [`14-flink-jobs.yaml:84`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L84), [`:98-108`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L98-L108) |
 | 43 | pod-runtime | PyPI: `authlib`, `apache-airflow-providers-cncf-kubernetes`와 그 전이 의존성 (Airflow 파드) | 컨테이너 시작 시 `pip install` | **없음** (고정 안 됨, 해시 없음) | **아니오(No)** | [`07-airflow.yaml:163`](../gitops/charts/beluga-data/templates/07-airflow.yaml#L163) |
 | 44 | pod-runtime | PyPI: `authlib`, `trino[sqlalchemy]`와 전이 의존성 (Superset init 컨테이너, UID 0으로 실행) | `uv pip install --target /pylibs` | **없음** | **아니오(No)** | [`08-superset.yaml:113`](../gitops/charts/beluga-data/templates/08-superset.yaml#L113), [`:109`](../gitops/charts/beluga-data/templates/08-superset.yaml#L109) |
 | 45 | pod-runtime | PyPI: `kafka-python-ng` 2.2.2 (클릭스트림 생성기) | 컨테이너 시작 시 `pip install --target /pylibs` | 정확한 버전, **해시 없음** | **아니오(No)** (버전 고정만) | [`13-clickstream-gen.yaml:48`](../gitops/charts/beluga-data/templates/13-clickstream-gen.yaml#L48) |
-| 46 | demo-build | `python:3.12-slim` 베이스 이미지와 `kafka-python-ng==2.2.2` (차트로 배포되지 않음) **2026-12-01 변경, 0절 참고.** | `docker build` | 태그 / 정확한 버전, 해시 없음 | **아니오(No)** | [`demo/clickstream-gen/Dockerfile:2,6`](../demo/clickstream-gen/Dockerfile#L2), [`requirements.txt`](../demo/clickstream-gen/requirements.txt) |
+| 46 | demo-build | `python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159` 베이스 이미지와 `kafka-python-ng==2.2.2` (차트로 배포되지 않음) **2026-12-01 변경, 0절 참고.** | `docker build` | 태그 / 정확한 버전, 해시 없음 | **아니오(No)** | [`demo/clickstream-gen/Dockerfile:2,6`](../demo/clickstream-gen/Dockerfile#L2), [`requirements.txt`](../demo/clickstream-gen/requirements.txt) |
 
 행 19(이 저장소 자체, Argo CD가 동기화)와 행 46(차트가 배포하지 않는 데모 Dockerfile)은 완결성을 위해 나열했으며 가져오거나 배포하는 업스트림 아티팩트로 세지 않는다. 행 번호 20-38과 39-42는 표의 행이 아니라 아티팩트 수(이미지 19개, jar 4개)이다. 이 표의 합계: **저장소 코드가 검증하는 고유
 아티팩트 18개** (매니페스트 11개 + jar 4개 + Helm 차트 3개); **저장소 코드가 검증하지 않는 것**: 설치 스크립트 2개(k3s, Helm)와 그것이 내려받는
-대상, 차트 이미지 19개, 런타임 `pip`/`uv` 호출 3건, Vagrant box, apt 패키지.
+대상, digest 고정 차트 이미지 19개의 바이트, 런타임 `pip`/`uv` 호출 3건, Vagrant box, apt 패키지.
 
 위의 업스트림 매니페스트와 차트가 **함께 들여오는 이미지와 다운로드는 어떤 저장소 파일에도 열거되어 있지 않다**
 ([`external-dependencies.md`](external-dependencies-ko.md), "Known limits"). 2026-10-07에 실행 중인 클러스터를 한 번 읽기
@@ -177,7 +177,7 @@ Airflow·Superset·clickstream 템플릿의 런타임 `pip`/`uv` 설치, Vagrant
 
 | 인수 기준 | 상태 | 이유 (1절의 행) |
 |---|---|---|
-| 모든 릴리스 입력이 불변이며 감사 가능하다 | **부분(Partial)** | 불변이며 기록됨: 매니페스트 11개, jar 4개, Helm 차트 3개, CI PyYAML, SHA 고정 actions. 불변이 아님: 이미지 19개(태그만), 런타임 pip/uv 설치 3건, Vagrant box, 러너 이미지, Node 마이너 |
+| 모든 릴리스 입력이 불변이며 감사 가능하다 | **부분(Partial)** | 불변이며 기록됨: 매니페스트 11개, jar 4개, Helm 차트 3개, CI PyYAML, SHA 고정 actions, 이전에 태그만 있던 차트 이미지 저장소 18개(D-UPS-10). 불변이 아님: 런타임 pip/uv 설치 3건, Vagrant box, 러너 이미지, Node 마이너 |
 | 의존성 무결성 불일치가 CI를 실패시킨다 | **부분(Partial)** | 매니페스트 불일치는 픽스처로 오프라인 테스트됨(G15), 원격 Helm 차트 참조는 게이트가 거부함. Flink jar 해시 불일치는 CI가 아니라 파드 시작 시 강제됨. jar나 이미지를 바꿔치기하는 CI 테스트는 없음 |
 | 악성 패키지나 빌드 스크립트가 제한 없는 CI 이그레스를 쓸 수 없다 | **미충족(Not met)** | 모든 곳이 `egress-policy: audit`; 차단하는 것이 없음 |
 | 빌드 시점 의존성 목록이 릴리스 SBOM에 포함된다 | **미충족(Not met)** | 릴리스 SBOM에는 `VERSIONS.md` 행과 렌더링된 이미지만 있음([`generate_sbom.py:1-10`](../scripts/release/generate_sbom.py#L1-L10)); jar, pip 패키지, 설치 스크립트, CI 도구는 없음. #100 제안이 맡으며, 여기의 목록은 그 입력이다 |
@@ -211,10 +211,7 @@ Airflow·Superset·clickstream 템플릿의 런타임 `pip`/`uv` 설치, Vagrant
 
 ### 3.2 컨테이너 이미지 (요약; 상세는 #10 제안)
 
-차트 이미지 19개와 업스트림 매니페스트 이미지의 다이제스트 고정은 #10 문서(이미지 출처, SBOM, 취약점 정책)에서 설계한다. 여기서
-가져가는 요구사항: 두 번의 렌더링 사이에 다이제스트가 바뀐 태그는 검사를 실패시켜야 하며, 래칫 `BASELINE_CEILING = 19`
-([`check-pin-enforcement.py:40`](../scripts/ci/check-pin-enforcement.py#L40))가 0으로 줄이기 위한 기존 수단이다. Kubernetes는
-다이제스트가 불변이고 태그는 옮길 수 있다고 문서화한다 [S1].
+D-UPS-10 이전에 태그만 있던 차트 이미지 저장소 18개 모두 OCI index digest로 고정했다. 2026-12-03 HTTPS로 18개를 각각 두 번 조회했고 모든 index에 linux/amd64와 linux/arm64가 포함된다. `registry.k8s.io/etcd:3.5.31-0`은 리다이렉트를 따라 조회해 HTTP 200과 digest `sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39`를 확인했다. 읽기 전용 라이브 비교에서 신규 고정한 저장소 17개는 실행 중 파드 imageID와 일치했다. 예외인 이동 태그 `python:3.12-slim` 파드는 이전 digest `sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b`를 사용하며 현재 핀 `sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`은 롤아웃 시 더 최신 3.12 패치 이미지를 가져온다. 베이스라인은 비었고 래칫은 `BASELINE_CEILING = 0`이다([`check-pin-enforcement.py:40`](../scripts/ci/check-pin-enforcement.py#L40)). Kubernetes는 다이제스트가 불변이고 태그는 옮길 수 있다고 문서화한다 [S1].
 
 ### 3.3 런타임 패키지 설치
 
@@ -261,7 +258,7 @@ harden-runner는 자동 생성되는 베이스라인을 제공하며 이를 도�
 - **제안(Proposed) 롤백 절차** (문서화 작업): (1) 격리 목록에 항목 추가; (2) 버전 상향 커밋을 되돌림(기존 경로,
   [`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); (3) 다시 렌더링하고, 다시 락하고, `make validate`를 다시 실행;
   (4) 영향받은 릴리스가 있으면 릴리스 노트에 기록; (5) 침해된 아티팩트가 읽었을 수 있는 자격 증명을 폐기하거나 교체(클러스터
-  또는 러너 안에서 실행되었음). 재현성은 고정한 만큼만 확보된다: 런타임 pip 설치(3.3)와 태그만 있는 이미지를 먼저 막아야 하며,
+  또는 러너 안에서 실행되었음). 재현성은 고정한 만큼만 확보된다: 런타임 pip 설치(3.3)와 기타 빌드/런타임 의존성 공백이 남아 있어,
   그렇지 않으면 롤백 대상을 동일하게 다시 빌드할 수 없다.
 - **제안(Proposed) 오프라인 번들:** "승인된 아티팩트 집합" 디렉터리 = 락 파일과 그것이 나열한 아티팩트(매니페스트, 차트
   아카이브, jar, 설치 스크립트, 다이제스트로 내보낸 이미지, Python wheel). 검증 명령이 네트워크 없이 모든 파일을 락과 대조하며,

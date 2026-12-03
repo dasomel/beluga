@@ -11,6 +11,10 @@
 
 ## [Unreleased]
 
+### Security
+
+- D-UPS-10 (#103): 이전에 태그만 있던 차트 이미지 저장소 18개 모두 `tag@sha256` OCI index digest로 고정했다. 2026-12-03 HTTPS로 18개 digest를 각각 두 번 조회했고 `linux/amd64`, `linux/arm64`를 확인했다. etcd는 registry.k8s.io 리다이렉트를 따라간 응답이 HTTP 200이며 digest는 `sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39`다. 읽기 전용 라이브 비교에서 새로 고정한 다른 17개 저장소는 실행 중 파드 digest와 일치했다. 유일한 예외인 이동 태그 `python:3.12-slim`은 이전 digest `sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b`로 실행 중이며, 현재 핀 `sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`은 롤아웃 시 더 최신 3.12 패치 이미지를 가져온다. 동기화 시 인스턴스가 하나인 `postgres-main`과 `manager-db`가 각각 잠시 재시작되어 Keycloak, OpenFGA, Lakekeeper, Airflow, Superset, OpenMetadata, Manager에 영향을 준다. FlinkDeployment 초기화 컨테이너 이미지 변경은 오퍼레이터 조정과 JobManager 재시작을 유발한다. Kafka CR에는 이미지 필드가 없어 Strimzi Kafka 브로커는 재시작하지 않는다. 변경된 Job 18개 모두 `BeforeHookCreation`을 쓰는 Sync hook이다. 롤아웃은 수행하거나 검증하지 않았다.
+
 ### Added
 
 - Helm 차트 아카이브 잠금(D-UPS-9, #103): Cilium 1.20.0, MetalLB 0.16.1, Flink Kubernetes Operator 1.15.0을 정확한 URL과 로컬 재계산 SHA-256으로 `fetch_verified`에서 받고 로컬 `.tgz` 파일로 설치한다. 업스트림 아티팩트 게이트는 논리 줄을 셸 토큰으로 파싱해 저장소 추가, 차트 pull/fetch, `--repo`, HTTP(S)/OCI 및 `repo/chart` 참조를 거부하고 버전이 포함된 검증 아카이브와 명시적 상대 경로 또는 `${BELUGA_ROOT}` 로컬 차트 경로만 허용한다. 또한 Helm 바이너리를 언급하는 모든 비주석 셸 줄(공백·따옴표·백슬래시를 지운 뒤에도)은 리뷰된 `HELM_LINES` 항목과 정확히 일치해야 하고 쓰이지 않는 항목은 실패하므로, 새로 생기거나 바뀐 Helm 줄은 리뷰 없이 머지될 수 없다. 의도적 은닉은 독립 리뷰 게이트가 담당한다. 핀 게이트도 HTTP(S) 차트 URL을 원격 참조로 분류한다. 고정 아카이브의 `upgrade --install`은 재시도할 수 있으므로 Flink 설치의 실패 은폐 `|| true`를 제거했다. archive 해시는 차트 index digest와 일치했고 Apache는 Flink용 `.sha512`와 `.asc`도 게시한다. `bash -n`, (사용 가능하면) shellcheck, 아티팩트 게이트 및 자체 테스트, `helm template`로 정적 검증하며 클러스터 설치는 하지 않았다.

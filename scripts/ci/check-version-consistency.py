@@ -7,8 +7,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 VERSIONS_MD = REPO_ROOT / "VERSIONS.md"
-IMAGE_ROW_RE = re.compile(r"`([a-zA-Z0-9./_-]+(?:\.[a-zA-Z0-9./_-]+)*):([A-Za-z0-9._-]+)`")
-IMAGE_LINE_RE = re.compile(r"\bimage:\s*\"?([a-zA-Z0-9./_-]+(?:\.[a-zA-Z0-9./_-]+)*):([A-Za-z0-9._-]+)\"?")
+IMAGE_ROW_RE = re.compile(r"`([a-zA-Z0-9./_-]+(?:\.[a-zA-Z0-9./_-]+)*):([A-Za-z0-9._-]+)(?:@(sha256:[a-f0-9]{64}))?`")
+IMAGE_LINE_RE = re.compile(r"\b(?:image|imageName):\s*\"?([a-zA-Z0-9./_-]+(?:\.[a-zA-Z0-9./_-]+)*):([A-Za-z0-9._-]+)(?:@(sha256:[a-f0-9]{64}))?\"?")
 
 # Optional LDAP UI is documented but not deployed. Operators are verified against
 # their bootstrap pins below instead of being exempted from version checking.
@@ -25,7 +25,7 @@ BOOTSTRAP_PINS = {
 }
 
 
-def parse_versions_text(text: str) -> dict[str, tuple[str, str]]:
+def parse_versions_text(text: str) -> dict[str, tuple[str, str, str | None]]:
     expected = {}
     for line in text.splitlines():
         if not line.startswith("|"):
@@ -35,7 +35,7 @@ def parse_versions_text(text: str) -> dict[str, tuple[str, str]]:
             component = line.split("|", 2)[1].strip()
             for index, match in enumerate(matches):
                 row_component = "Flink Runtime" if component == "Flink K8s Operator" and index else component
-                expected[match.group(1)] = (match.group(2), row_component)
+                expected[match.group(1)] = (match.group(2), row_component, match.group(3))
     return expected
 
 
@@ -61,7 +61,7 @@ def rendered_manifest_text() -> str:
     return "\n".join(parts)
 
 
-def inspect(expected: dict[str, tuple[str, str]], manifest_text: str,
+def inspect(expected: dict[str, tuple[str, str, str | None]], manifest_text: str,
             allowlist: dict[str, str]) -> tuple[list[tuple[str, str, str, str]], list[str]]:
     found: dict[str, dict[str, set[str]]] = {}
     current_location = "rendered manifests"
@@ -69,8 +69,8 @@ def inspect(expected: dict[str, tuple[str, str]], manifest_text: str,
         source = re.match(r"^# Source: (.+)$", line)
         if source:
             current_location = source.group(1)
-        for repo, tag in IMAGE_LINE_RE.findall(line):
-            found.setdefault(repo, {}).setdefault(tag, set()).add(current_location)
+        for repo, tag, digest in IMAGE_LINE_RE.findall(line):
+            found.setdefault(repo, {}).setdefault((tag, digest), set()).add(current_location)
 
     errors = []
     for repo in sorted(allowlist):
@@ -84,10 +84,15 @@ def inspect(expected: dict[str, tuple[str, str]], manifest_text: str,
         if repo not in expected:
             errors.append(f"rendered image {repo} is absent from VERSIONS.md")
             continue
-        version, component = expected[repo]
-        if tags.keys() != {version}:
-            errors.append(f"rendered image {repo} ({component}) expected {version}, found {', '.join(sorted(tags))}")
-    for repo, (version, component) in sorted(expected.items()):
+        version, component, expected_digest = expected[repo]
+        rendered_tags = {tag for tag, _digest in tags}
+        if rendered_tags != {version}:
+            errors.append(f"rendered image {repo} ({component}) expected {version}, found {', '.join(sorted(rendered_tags))}")
+        if expected_digest:
+            actual_digests = {digest for _tag, digest in tags}
+            if actual_digests != {expected_digest}:
+                errors.append(f"rendered image {repo} expected digest {expected_digest}, found {', '.join(sorted(actual_digests))}")
+    for repo, (version, component, _expected_digest) in sorted(expected.items()):
         if repo in allowlist:
             rows.append((component, version, allowlist[repo], "ALLOWLISTED"))
         elif repo not in found:
@@ -96,16 +101,17 @@ def inspect(expected: dict[str, tuple[str, str]], manifest_text: str,
         else:
             versions = found[repo]
             where = "; ".join(sorted({loc for locations in versions.values() for loc in locations}))
-            if set(versions) != {version}:
-                rows.append((component, version, f"{where}: {', '.join(sorted(versions))}", "MISMATCH"))
-                errors.append(f"{repo} expected {version}, found {', '.join(sorted(versions))}")
+            rendered_tags = {tag for tag, _digest in versions}
+            if rendered_tags != {version}:
+                rows.append((component, version, f"{where}: {', '.join(sorted(rendered_tags))}", "MISMATCH"))
+                errors.append(f"{repo} expected {version}, found {', '.join(sorted(tag for tag, _digest in versions))}")
             else:
                 rows.append((component, version, where, "OK"))
     return rows, errors
 
 
 def self_test() -> None:
-    expected = {"example/image": ("1.2", "Example")}
+    expected = {"example/image": ("1.2", "Example", None)}
     cases = [
         ("matched", "# chart/default\nimage: example/image:1.2\n", {}, False),
         ("missing", "", {}, True),
@@ -125,11 +131,18 @@ def self_test() -> None:
     _, errors = inspect(expected, "image: example/image:2.0\n", {})
     if not any("rendered image example/image" in error for error in errors):
         raise AssertionError(f"rendered tag mismatch should fail: {errors}")
+    digest_expected = {"example/image": ("1.2", "Example", "sha256:" + "a" * 64)}
+    _, errors = inspect(digest_expected, "image: example/image:1.2@sha256:" + "b" * 64 + "\n", {})
+    if not any("expected digest" in error for error in errors):
+        raise AssertionError("rendered digest mismatch should fail")
+    _, errors = inspect(digest_expected, "imageName: example/image:1.2@sha256:" + "b" * 64 + "\n", {})
+    if not any("expected digest" in error for error in errors):
+        raise AssertionError("rendered imageName digest mismatch should fail")
     pin_expected = {
-        "strimzi/operator": ("1.2", "Strimzi Kafka Operator"),
-        "cnpg/operator": ("1.3", "CNPG PostgreSQL"),
-        "flink/operator": ("1.4", "Flink K8s Operator"),
-        "barman/plugin": ("v0.5", "CNPG Barman Cloud Plugin"),
+        "strimzi/operator": ("1.2", "Strimzi Kafka Operator", None),
+        "cnpg/operator": ("1.3", "CNPG PostgreSQL", None),
+        "flink/operator": ("1.4", "Flink K8s Operator", None),
+        "barman/plugin": ("v0.5", "CNPG Barman Cloud Plugin", None),
     }
     pins = ("releases/download/1.2/strimzi-cluster-operator- "
             "releases/cnpg-1.3.yaml "
@@ -150,7 +163,7 @@ def self_test() -> None:
     print("Self-tests passed (forward/reverse images, tag drift, bootstrap pin mismatch/unparseable, source markers).")
 
 
-def check_bootstrap_pins(expected: dict[str, tuple[str, str]], bootstrap: str, env: str) -> dict[str, str]:
+def check_bootstrap_pins(expected: dict[str, tuple[str, str, str | None]], bootstrap: str, env: str) -> dict[str, str]:
     sources = bootstrap + "\n" + env
     verified = {}
     for component, (repo, pattern) in BOOTSTRAP_PINS.items():
@@ -158,7 +171,7 @@ def check_bootstrap_pins(expected: dict[str, tuple[str, str]], bootstrap: str, e
         if len(versions) != 1:
             raise ValueError(f"{component}: expected one parseable bootstrap pin, found {sorted(versions)}")
         version = next(iter(versions))
-        recorded = {v for v, c in expected.values() if c == component}
+        recorded = {v for v, c, _digest in expected.values() if c == component}
         if recorded != {version}:
             raise ValueError(f"{component}: VERSIONS.md has {sorted(recorded)}, bootstrap pins {version}")
         verified[repo] = f"{component} bootstrap pin verified ({version})."

@@ -9,7 +9,7 @@ baseDomain: "local.beluga.internal"
 # 없다. 자세한 배경은 gitops/charts/beluga-platform/templates/keycloak.yaml 상단 주석 참고.
 
 seaweedfs:
-  image: "chrislusf/seaweedfs:4.41"
+  image: "chrislusf/seaweedfs:4.41@sha256:43b768cd62b00d132439cda881b93fd1adebf1b315e996e794087743821d771d"
   s3Port: 8333
   filerPort: 8888
   # D-FSYNC-4 (#412): 데이터 디렉터리에 파일시스템 sync 속성(chattr +S)을 건다. 4.41의 S3 PUT은
@@ -99,7 +99,7 @@ strimzi:
     port: 9095
 
 lakekeeper:
-  image: "quay.io/lakekeeper/catalog:v0.13.1"  # 2026-08-10 docker manifest inspect로 amd64+arm64 실존 확인
+  image: "quay.io/lakekeeper/catalog:v0.13.1@sha256:4749ee267a4524502f9786e3f7eb8d34c8fe2a7b316d232bab80ca47563d7c68"  # 2026-08-10 docker manifest inspect로 amd64+arm64 실존 확인
   port: 8181
   # D-PGMEM-2: postgres-main 메모리 예산(tests/test_postgres_memory_budget.py)이 read+write 합계를 센다.
   pgPool:
@@ -154,18 +154,18 @@ flink:
     startupWaitSeconds: 600
 
 trino:
-  image: "trinodb/trino:483"
+  image: "trinodb/trino:483@sha256:db58cc93e593a2706553745f276bb119c9810e69918be56ecde088ba7ccb0534"
   port: 8080
   heapSizeGB: 2
   workerEnabled: false
 
 airflow:
-  image: "apache/airflow:3.3.0-python3.11"
+  image: "apache/airflow:3.3.0-python3.11@sha256:7c7eda27057370576b845ced1269ec539e50588fb43ad0d3d9d20eff5f629fb6"
   executor: "LocalExecutor"
   uiPort: 8085
 
 superset:
-  image: "apache/superset:6.1.0"
+  image: "apache/superset:6.1.0@sha256:16b50bbef6648912a79e3293d418fefa743ce555d36c5af6b85d859119ed7f88"
   uiPort: 8088
 
 # D-MCAT-3: all shipped profiles include Keycloak/OpenFGA/Lakekeeper + Manager.

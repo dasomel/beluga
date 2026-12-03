@@ -102,7 +102,7 @@ This section supersedes the rows and statements below where they disagree; secti
   for all three charts matched the locally computed archive SHA-256. Static checks do not verify live
   installation.
 
-**Still not verified by repository code** (after D-UPS-9): the chart images without a digest, the runtime `pip`/`uv` installs in the
+**Still not verified by repository code** (after D-UPS-9 and D-UPS-10): declared chart image digests (the repository gate checks digest presence but does not fetch image bytes), the runtime `pip`/`uv` installs in the
 Airflow, Superset and clickstream templates, the Vagrant box, and apt packages (signed by the OS package
 manager, not by this repository).
 
@@ -134,16 +134,16 @@ step on mismatch. It says nothing about whether the recorded hash itself was rev
 | 7-17 | deploy-bootstrap | 11 upstream manifests: Argo CD `install.yaml` v3.5.0, cert-manager v1.21.1, CloudNativePG v1.30.0, Strimzi 1.1.0, 7 APISIX CRDs v1.8.0 | `fetch_verified` (curl, `--proto =https`, SHA-256 against the lock, temp file then `mv`) | exact tag in the URL (branch-like URL segments rejected by the lock loader) | **Yes**, fail-closed | [`configs/upstream-artifacts.sha256:3-13`](../configs/upstream-artifacts.sha256#L3-L13), [`verified-fetch.sh:17-42`](../scripts/common/verified-fetch.sh#L17-L42), [`01-argocd-bootstrap.sh:23`](../scripts/gitops/01-argocd-bootstrap.sh#L23), [`:299`](../scripts/gitops/01-argocd-bootstrap.sh#L299), [`:306`](../scripts/gitops/01-argocd-bootstrap.sh#L306), [`:313`](../scripts/gitops/01-argocd-bootstrap.sh#L313), [`:334`](../scripts/gitops/01-argocd-bootstrap.sh#L334) |
 | 18 | deploy-bootstrap | Helm chart `flink-kubernetes-operator` 1.15.0 from `archive.apache.org` | exact `.tgz` URL via `fetch_verified`, then local archive install | exact chart version 1.15.0 | **Yes**, fail-closed (archive SHA-256 in lock; Apache `.sha512` and `.asc` also published) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`01-argocd-bootstrap.sh`](../scripts/gitops/01-argocd-bootstrap.sh) |
 | 19 | gitops-sync | This repository itself, synced by Argo CD | Argo CD Applications | `targetRevision: HEAD` (self-reference, excluded on purpose from the pin gate) | n/a (own repo) | [`gitops/apps/beluga-data.yaml:9-10`](../gitops/apps/beluga-data.yaml#L9-L10), [`check-pin-enforcement.py:5-6`](../scripts/ci/check-pin-enforcement.py#L5-L6) |
-| 20-38 | image-registry | **19 distinct container images** declared by the two charts (tag-only, none by digest) | kubelet pull | tag | **No digest anywhere**; tag immutability is checked statically (G15), tags can still be re-pointed upstream | [`platform-asset-inventory.md:104`](platform-asset-inventory.md#L104), [`image-digest-baseline.yaml`](../scripts/ci/image-digest-baseline.yaml) (19 repositories), [`check-pin-enforcement.py:40`](../scripts/ci/check-pin-enforcement.py#L40) |
+| 20-38 | image-registry | **19 distinct container images** declared by the two charts (18 formerly tag-only repositories are now digest-pinned; the other image repositories already had digests) | kubelet pull | tag + OCI index digest | all 18 index digests resolved twice over HTTPS on 2026-12-03; etcd index digest `sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39` confirmed | [`platform-asset-inventory.md:104`](platform-asset-inventory.md#L104), [`image-digest-baseline.yaml`](../scripts/ci/image-digest-baseline.yaml), [`check-pin-enforcement.py:40`](../scripts/ci/check-pin-enforcement.py#L40) |
 | 39-42 | pod-runtime | 4 Flink jars from `repo1.maven.org` (Kafka SQL connector 3.4.0-1.20, iceberg-flink-runtime 1.7.1, iceberg-aws-bundle 1.7.1, flink-shaded-hadoop-2-uber 2.8.3-10.0); downloaded at **two** sites | `curl` + `sha256sum -c` in an initContainer and in the SQL-submit job; script runs under `set -e` / `set -eu` | exact versions in the URL | **Yes**, fail-closed (hash recorded in the chart) | [`05-flink-operator.yaml:45-56`](../gitops/charts/beluga-data/templates/05-flink-operator.yaml#L45-L56), [`14-flink-jobs.yaml:84`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L84), [`:98-108`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L98-L108) |
 | 43 | pod-runtime | PyPI: `authlib` and `apache-airflow-providers-cncf-kubernetes` plus their transitive dependencies (Airflow pod) | `pip install` at container start | **none** (unpinned, no hashes) | **No** | [`07-airflow.yaml:163`](../gitops/charts/beluga-data/templates/07-airflow.yaml#L163) |
 | 44 | pod-runtime | PyPI: `authlib`, `trino[sqlalchemy]` plus transitive dependencies (Superset init container, runs as UID 0) | `uv pip install --target /pylibs` | **none** | **No** | [`08-superset.yaml:113`](../gitops/charts/beluga-data/templates/08-superset.yaml#L113), [`:109`](../gitops/charts/beluga-data/templates/08-superset.yaml#L109) |
 | 45 | pod-runtime | PyPI: `kafka-python-ng` 2.2.2 (clickstream generator) | `pip install --target /pylibs` at container start | exact version, **no hash** | **No** (version pin only) | [`13-clickstream-gen.yaml:48`](../gitops/charts/beluga-data/templates/13-clickstream-gen.yaml#L48) |
-| 46 | demo-build | `python:3.12-slim` base image and `kafka-python-ng==2.2.2` (not deployed by the charts) **Superseded 2026-12-01, see section 0.** | `docker build` | tag / exact version, no hash | **No** | [`demo/clickstream-gen/Dockerfile:2,6`](../demo/clickstream-gen/Dockerfile#L2), [`requirements.txt`](../demo/clickstream-gen/requirements.txt) |
+| 46 | demo-build | `python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159` base image and `kafka-python-ng==2.2.2` (not deployed by the charts) **Superseded 2026-12-01, see section 0.** | `docker build` | tag / exact version, no hash | **No** | [`demo/clickstream-gen/Dockerfile:2,6`](../demo/clickstream-gen/Dockerfile#L2), [`requirements.txt`](../demo/clickstream-gen/requirements.txt) |
 
 Rows 19 (this repository itself, synced by Argo CD) and 46 (a demo Dockerfile that the charts do not deploy) are listed for completeness and are not counted as fetched or deployed upstream artifacts. Row numbers 20-38 and 39-42 are artifact counts (19 images, 4 jars), not table rows. Totals from this table: **18 distinct
 artifacts verified by repo code** (11 manifests + 4 jars + 3 Helm charts); **not verified by repo code**: 2 install scripts (k3s, Helm) and what
-they download, 19 chart images, 3 runtime `pip`/`uv` invocations, the Vagrant box and the apt package.
+they download, the bytes behind the 19 digest-pinned chart images, 3 runtime `pip`/`uv` invocations, the Vagrant box and the apt package.
 
 Images and downloads **brought in by the upstream manifests and charts above are not enumerated by any repository file**
 ([`external-dependencies.md`](external-dependencies.md), "Known limits"). One read-only observation of the running cluster on
@@ -197,7 +197,7 @@ observation, not a stable fact.
 
 | Acceptance criterion | Status | Why (section 1 rows) |
 |---|---|---|
-| All release inputs are immutable and auditable | **Partial** | Immutable and recorded: 11 manifests, 4 jars, 3 Helm chart archives, CI PyYAML, SHA-pinned actions. Not immutable: 19 images (tag only), 3 runtime pip/uv installs, Vagrant box, runner image, Node minor |
+| All release inputs are immutable and auditable | **Partial** | Immutable and recorded: 11 manifests, 4 jars, 3 Helm chart archives, CI PyYAML, SHA-pinned actions, and 18 chart image repositories newly pinned by digest (D-UPS-10). Not immutable: 3 runtime pip/uv installs, Vagrant box, runner image, Node minor |
 | Dependency integrity mismatch fails CI | **Partial** | Manifest mismatch is tested offline with fixtures (G15), and remote Helm chart references are rejected. Flink jar hash mismatch is enforced at pod start, not in CI. No CI test substitutes a jar or image |
 | A malicious package or build script cannot use unrestricted CI egress | **Not met** | `egress-policy: audit` everywhere; nothing blocks |
 | Build-time dependency inventory is in the release SBOM | **Not met** | The release SBOM lists `VERSIONS.md` rows and rendered images only ([`generate_sbom.py:1-10`](../scripts/release/generate_sbom.py#L1-L10)); no jars, no pip packages, no installer scripts, no CI tools. Owned by the #100 proposal; the inventory here is its input |
@@ -234,10 +234,7 @@ exists for Actions only (G17); "integrate with #10, #31, #37, #100" is done here
 
 ### 3.2 Container images (summary; detail in the #10 proposal)
 
-Digest pinning of the 19 chart images and of upstream-manifest images is designed in the #10 document (image provenance, SBOM,
-vulnerability policy). The requirement carried here: a tag whose digest changed between two renders must fail a check, and the
-ratchet `BASELINE_CEILING = 19` ([`check-pin-enforcement.py:40`](../scripts/ci/check-pin-enforcement.py#L40)) is the existing
-mechanism to shrink to 0. Kubernetes documents that digests are immutable while tags can be moved [S1].
+Before D-UPS-10, 18 chart image repositories were tag-only; all 18 are now pinned by OCI index digest. The 18 index digests were resolved twice over HTTPS on 2026-12-03 and include linux/amd64 and linux/arm64. Following the registry.k8s.io redirect for `etcd:3.5.31-0` returned HTTP 200 and digest `sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39`. A read-only live comparison found that the other 17 newly pinned repositories match the running pod imageID; `python:3.12-slim` is the exception. That moving tag currently runs as `sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b`, while the current pin is `sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`; a rollout will pull a newer 3.12 patch image. The baseline is empty and `BASELINE_CEILING = 0`; the gate rejects stale exceptions and unpinned rendered images. Kubernetes documents that digests are immutable while tags can be moved [S1].
 
 ### 3.3 Runtime package installs
 
@@ -286,8 +283,7 @@ traffic [S10]; the repository runs it in observation mode only.
 - **Proposed rollback procedure** (documentation task): (1) add the entry to the quarantine list; (2) revert the bump commit
   (existing path, [`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); (3) re-render, re-lock and re-run `make validate`; (4) if an
   affected release exists, record it in the release notes; (5) revoke or rotate credentials the compromised artifact could have
-  read (it ran inside the cluster or the runner). Reproducibility is only as good as the pins: runtime pip installs (3.3) and
-  tag-only images must be closed first, or the rollback target cannot be rebuilt identically.
+  read (it ran inside the cluster or the runner). Reproducibility is only as good as the pins: runtime pip installs (3.3) and other build/runtime gaps remain, so the rollback target cannot yet be rebuilt identically.
 - **Proposed offline bundle:** an "approved artifact set" directory = the lock file plus the artifacts it lists (manifests, chart
   archives, jars, installer, images exported by digest, Python wheels). A verification command checks every file against the lock
   with no network, in the style of the existing offline evidence verification ([`evidence_bundle.py:114-207`](../scripts/release/evidence_bundle.py#L114-L207)).

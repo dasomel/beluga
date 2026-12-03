@@ -179,7 +179,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: connect
-          image: quay.io/debezium/connect:3.6.1.Final  # 2026-08-10 manifest inspect로 arm64 확인
+          image: quay.io/debezium/connect:3.6.1.Final@sha256:5a7d3ff04a3d3f2098330b3fb34a6bb6dd3d07de4e09c76b29da13bf6276332a  # 2026-08-10 manifest inspect로 arm64 확인
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -323,7 +323,7 @@ spec:
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       containers:
         - name: register
-          image: curlimages/curl:8.21.0
+          image: curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13
           resources:
             requests:
               ephemeral-storage: 16Mi

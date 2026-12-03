@@ -52,7 +52,7 @@ spec:
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       containers:
         - name: etcd
-          image: registry.k8s.io/etcd:3.5.31-0
+          image: registry.k8s.io/etcd:3.5.31-0@sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
