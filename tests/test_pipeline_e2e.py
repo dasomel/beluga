@@ -93,6 +93,15 @@ class PipelineTests(unittest.TestCase):
         payload = json.loads(run.call_args.kwargs['input'])
         self.assertEqual(payload['password'], secrets[0])
         self.assertEqual(payload['client_secret'], secrets[1])
+        self.assertEqual(payload['base_domain'], os.environ.get('BASE_DOMAIN', 'local.beluga.internal'))
+
+    def test_helper_uses_gateway_hosts_only(self):
+        # D-PIPE-9: the orchestration default-deny blocks the in-cluster Keycloak and Trino services.
+        source = Path(live.__file__).read_text()
+        self.assertIn("f'https://sso.{domain}/realms/beluga/protocol/openid-connect/token'", source)
+        self.assertIn("f'https://trino.{domain}'", source)
+        self.assertNotIn('keycloak.iam.svc', source)
+        self.assertNotIn('trino.analytics.svc', source)
 
     def test_kafka_preflight_rejects_incompatible_listeners(self):
         for config in ({'listeners': []},
