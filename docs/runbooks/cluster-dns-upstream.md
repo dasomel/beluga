@@ -7,7 +7,8 @@ Kakao and Colima are unchanged unless `K3S_POD_UPSTREAM_DNS` is set.
 
 Follow-up decisions D-DNS-HA-1 and D-CP-SOFT-1 (#548, 2026-12-03) add the CoreDNS replica floor and
 control-plane soft scheduling preference for Vagrant/Colima k3s. Kakao is skipped by the live
-procedure (`BELUGA_SRC=/opt/beluga`).
+procedure when the selected kubeconfig context/server identifies Kakao. On bootstrap, `02-k8s-init.sh`
+uses `BELUGA_SRC=/opt/beluga` to identify Kakao; Colima does not run that node bootstrap.
 
 ## Symptom
 
@@ -97,18 +98,21 @@ order and the apply script's refusals.
 
 ## Live procedure (existing cluster, operator with node access)
 
-CoreDNS HA and control-plane soft avoidance are applied after Cilium is ready during `scripts/up.sh`.
-For an existing Vagrant or Colima k3s cluster, set `KUBECONFIG` to an isolated kubeconfig and run:
+#### CoreDNS HA and control-plane soft avoidance (D-DNS-HA-1, D-CP-SOFT-1)
+
+Vagrant bootstrap applies CoreDNS HA after Cilium is ready in `scripts/up.sh`; Colima uses this manual
+live procedure. For an existing Vagrant or Colima k3s cluster, set `KUBECONFIG` to an isolated kubeconfig and run:
 
 ```bash
 KUBECONFIG=/tmp/beluga-kubeconfig.yaml scripts/cluster/apply-coredns-ha.sh
-bash tests/37-cluster-dns-ha.sh
+KUBECONFIG=/tmp/beluga-kubeconfig.yaml bash tests/37-cluster-dns-ha.sh
 ```
 
 `COREDNS_REPLICAS` defaults to 2 and must be an integer >= 1. The script scales `kube-system/coredns`
 to that count, capped at the number of Ready schedulable nodes (the k3s CoreDNS template spreads by
 hostname with `DoNotSchedule`, so single-node Colima gets 1), and waits for rollout. This survives k3s v1.36.6+k3s1 addon reconciliation because the measured
-applied addon manifest does not own `spec.replicas`. `CONTROL_PLANE_PREFER_NO_SCHEDULE` defaults to
+applied addon manifest does not own `spec.replicas`; persistence across a k3s restart is inferred from
+that manifest and was not observed live. `CONTROL_PLANE_PREFER_NO_SCHEDULE` defaults to
 true. `PreferNoSchedule` only lowers scheduler preference: it does not block DaemonSets or pods
 without tolerations, and local-path PV pods such as `beluga-kafka-mixed-1` remain on their node.
 Set the variable to false to disable the taint. Bootstrap sets the server flag for new clusters;
@@ -116,7 +120,9 @@ the live procedure applies the taint idempotently to existing control-plane node
 
 `tests/37` requires at least `min(COREDNS_REPLICAS, Ready schedulable nodes)` ready kube-dns
 EndpointSlice endpoints on distinct nodes and, when enabled, the soft taint on every control-plane
-node. It is a live read-only check. Live apply and test execution are left to the orchestrator.
+node. It is a live read-only check.
+
+#### Pod DNS upstream procedure (D-POD-DNS-1/2/3)
 
 ```bash
 cd <repository root>   # Vagrant: the directory with the Vagrantfile

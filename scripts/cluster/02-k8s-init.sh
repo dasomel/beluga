@@ -71,7 +71,8 @@ case "${CONTROL_PLANE_PREFER_NO_SCHEDULE:-true}" in
   true|false) ;;
   *) log_error "CONTROL_PLANE_PREFER_NO_SCHEDULE must be true or false"; exit 2 ;;
 esac
-if [[ "${ROLE}" == "master" && "${CONTROL_PLANE_PREFER_NO_SCHEDULE:-true}" == "true" ]]; then
+# kakao-up.sh sets BELUGA_SRC=/opt/beluga on Kakao nodes; Colima does not run this bootstrap.
+if [[ "${ROLE}" == "master" && "${BELUGA_SRC:-/vagrant}" != "/opt/beluga" && "${CONTROL_PLANE_PREFER_NO_SCHEDULE:-true}" == "true" ]]; then
   K3S_EXEC_FLAGS+=" --node-taint=node-role.kubernetes.io/control-plane:PreferNoSchedule"
 fi
 

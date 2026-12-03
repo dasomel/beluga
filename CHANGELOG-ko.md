@@ -13,7 +13,7 @@
 
 ### Fixed
 
-- D-DNS-HA-1 / D-CP-SOFT-1 (#548): Vagrant/Colima k3s 부트스트랩과 `scripts/cluster/apply-coredns-ha.sh`가 CoreDNS를 `COREDNS_REPLICAS`(기본 2)로 맞추고, 선택적으로 컨트롤 플레인에 `PreferNoSchedule` taint를 추가한다(`CONTROL_PLANE_PREFER_NO_SCHEDULE`, 기본 true). k3s v1.36.6+k3s1의 적용된 애드온 매니페스트에는 `spec.replicas`가 없어 애드온 재조정 후에도 스케일 값이 유지된다. soft taint는 스케줄러 선호도만 낮추며 필수 배치, DaemonSet, local-path PV 파드를 차단하지 않는다. Kakao는 건너뛴다. 라이브 `tests/37`과 fake-kubectl 오프라인 검사를 추가했다. 레플리카 수는 Ready이고 스케줄 가능한 노드 수로 상한을 둔다(단일 노드 Colima는 1). Vagrant 클러스터 라이브(2026-12-03): 스크립트가 CoreDNS를 2개(worker-1, master-1)로 늘리고 master-1에 taint를 적용했으며 재실행도 멱등이었고 `tests/36`·`tests/37`·`tests/01`이 통과했다. k3s 재시작 후 유지는 적용 매니페스트로 추론했을 뿐 관측하지 않았다.
+- D-DNS-HA-1 / D-CP-SOFT-1 (#548): Vagrant k3s 부트스트랩과 Vagrant/Colima 수동 `scripts/cluster/apply-coredns-ha.sh`가 CoreDNS를 `COREDNS_REPLICAS`(기본 2)로 맞추고, 선택적으로 컨트롤 플레인에 `PreferNoSchedule` taint를 추가한다(`CONTROL_PLANE_PREFER_NO_SCHEDULE`, 기본 true). k3s v1.36.6+k3s1의 적용된 애드온 매니페스트에는 `spec.replicas`가 없어 애드온 재조정 후에도 스케일 값이 유지된다. soft taint는 스케줄러 선호도만 낮추며 필수 배치, DaemonSet, local-path PV 파드를 차단하지 않는다. host 절차는 kubeconfig context/server로 Kakao를 건너뛰고, 노드 부트스트랩은 `BELUGA_SRC=/opt/beluga`로 Kakao를 건너뛴다(Colima가 `/opt/beluga`에서 실행돼도 제외되지 않음). 라이브 `tests/37`과 fake-kubectl 오프라인 검사를 추가했다. 레플리카 수는 Ready이고 스케줄 가능한 노드 수로 상한을 둔다(단일 노드 Colima는 1). Vagrant 클러스터 라이브(2026-12-03): 스크립트가 CoreDNS를 2개(worker-1, master-1)로 늘리고 master-1에 taint를 적용했으며 재실행도 멱등이었고 `tests/36`·`tests/37`·`tests/01`이 통과했다. 이후 절차 순서를 taint 후 scale로 바꿨다. k3s 재시작 후 유지는 적용 매니페스트로 추론했을 뿐 관측하지 않았다. Colima는 자동 부트스트랩이 없으며 수동 절차만 제공한다.
 
 ### Security
 
