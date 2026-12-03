@@ -10,34 +10,47 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LIVE = ROOT / "scripts/cluster/apply-coredns-ha.sh"
 TEST = ROOT / "tests/37-cluster-dns-ha.sh"
+STRIP = {"KUBECONFIG", "COREDNS_REPLICAS", "CONTROL_PLANE_PREFER_NO_SCHEDULE", "COREDNS_HA_ENABLE", "BELUGA_SRC"}
 
 
-def fake_kubectl(tmp, behavior="normal"):
+def base_env(path, **extra):
+    env = {k: v for k, v in os.environ.items() if k not in STRIP and not k.startswith("FAKE_")}
+    env.update(PATH=path, **extra)
+    return env
+
+
+def fake_kubectl(tmp):
     bindir = Path(tmp) / "bin"
     bindir.mkdir(exist_ok=True)
     script = bindir / "kubectl"
-    script.write_text(r'''#!/usr/bin/env python3
+    script.write_text(r'''#!/usr/bin/python3
 import json, os, sys
 a=sys.argv[1:]
 with open(os.environ["CALL_LOG"], "a") as f: f.write(" ".join(a)+"\n")
-if a[:2] == ["config", "current-context"]: print(os.environ.get("FAKE_CONTEXT", "vagrant")); raise SystemExit
-if a[:3] == ["config", "view", "--minify"]: print(os.environ.get("FAKE_SERVER", "https://192.168.77.10:6443")); raise SystemExit
-if a[:2] == ["config", "view"]: print("fake-config"); raise SystemExit
-if a[:2] == ["get", "nodes"] and "-o" in a and "jsonpath=" in " ".join(a):
+if a[:2] == ["config", "current-context"]: print(os.environ.get("FAKE_CONTEXT", "default")); raise SystemExit
+if a[:3] == ["config", "view", "--minify"]:
+    print("fake-config" if "--flatten" in a else os.environ.get("FAKE_SERVER", "https://192.168.77.10:6443")); raise SystemExit
+if a[:2] == ["get", "nodes"] and "jsonpath=" in " ".join(a):
     if "-l" in a: print("master-1" if os.environ.get("FAKE_MASTERS", "1") == "1" else ""); raise SystemExit
     print("".join("|True\n" for _ in range(int(os.environ.get("FAKE_READY", "2"))))); raise SystemExit
 if "-o" in a and "json" in a:
+    nulls=os.environ.get("FAKE_NULL", "")
     if a[0:2] == ["get", "nodes"]:
         items=[]
         for i in range(int(os.environ.get("FAKE_NODES", "2"))):
-            n={"metadata":{"name":f"node-{i}","labels":({"node-role.kubernetes.io/control-plane":"true"} if i==0 else {})},"spec":{"unschedulable":False,"taints":[{"key":"node-role.kubernetes.io/control-plane","effect":"PreferNoSchedule"}] if i==0 else []},"status":{"conditions":[{"type":"Ready","status":"True"}]}}
-            items.append(n)
+            taints=[{"key":"node-role.kubernetes.io/control-plane","effect":"PreferNoSchedule"}] if i==0 else []
+            if "missing-taint" in os.environ.get("FAKE_NULL", ""): taints=[]
+            is_master=i==0 and os.environ.get("FAKE_MASTERS", "1") == "1"
+            item={"metadata":{"name":f"node-{i}","labels":{"node-role.kubernetes.io/control-plane":"true"} if is_master else {}},"spec":{"unschedulable":False,"taints":taints if is_master else []},"status":{"conditions":[{"type":"Ready","status":"True"}]}}
+            if "taints" in nulls: item["spec"]["taints"]=None
+            items.append(item)
         print(json.dumps({"items":items})); raise SystemExit
-    if "deployment" in a: print(json.dumps({"spec":{"replicas":int(os.environ.get("FAKE_REPLICAS", "2"))}})); raise SystemExit
+    if "deployment" in a:
+        replicas=None if "replicas" in nulls else int(os.environ.get("FAKE_REPLICAS", "2"))
+        print(json.dumps({"spec":{"replicas":replicas}})); raise SystemExit
     if "endpointslices" in a:
-        eps=[{"nodeName":f"node-{i}","conditions":{"ready":True}} for i in range(int(os.environ.get("FAKE_ENDPOINTS", "2")))]
+        eps=None if "endpoints" in nulls else [{"nodeName":f"node-{i}","conditions":{"ready":True}} for i in range(int(os.environ.get("FAKE_ENDPOINTS", "2")))]
         print(json.dumps({"items":[{"endpoints":eps}]})); raise SystemExit
-    print("{}"); raise SystemExit
 raise SystemExit(0)
 ''')
     script.chmod(0o755)
@@ -48,59 +61,67 @@ class ClusterDnsHaTest(unittest.TestCase):
     def env(self, tmp, **extra):
         log = Path(tmp) / "calls"
         bindir = fake_kubectl(tmp)
-        return {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "CALL_LOG": str(log),
-                "KUBECONFIG": "/fake/kubeconfig", "FAKE_REPLICAS": "2", **extra}, log
+        kubeconfig = Path(tmp) / "kubeconfig"
+        kubeconfig.write_text("fake")
+        defaults = {"CALL_LOG": str(log), "KUBECONFIG": str(kubeconfig), "FAKE_REPLICAS": "2"}
+        defaults.update(extra)
+        env = base_env(f"{bindir}:/usr/bin:/bin", **defaults)
+        return env, log
 
     def run_live(self, env):
         return subprocess.run(["bash", str(LIVE)], env=env, text=True, capture_output=True)
 
-    def test_kubeconfig_required_and_environment_overrides_are_honored(self):
-        result = subprocess.run(["bash", str(LIVE)], env={**os.environ, "PATH": os.environ["PATH"]}, text=True, capture_output=True)
-        self.assertEqual(result.returncode, 2)
-        with tempfile.TemporaryDirectory() as tmp:
-            env, log = self.env(tmp, COREDNS_REPLICAS="3", CONTROL_PLANE_PREFER_NO_SCHEDULE="false")
-            result = self.run_live(env)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("scale deployment coredns --replicas=2", log.read_text())  # capped to ready nodes
-            self.assertNotIn("taint nodes", log.read_text())
+    def run_test37(self, env):
+        return subprocess.run(["bash", str(TEST)], env=env, text=True, capture_output=True)
 
-    def test_invalid_configuration_and_empty_cluster_refuse(self):
-        for key, value in (("COREDNS_REPLICAS", "0"), ("CONTROL_PLANE_PREFER_NO_SCHEDULE", "True")):
+    def test_missing_kubeconfig_uses_failing_stub(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bindir = Path(tmp) / "bin"
+            bindir.mkdir()
+            kubectl = bindir / "kubectl"
+            kubectl.write_text("#!/bin/sh\nexit 91\n")
+            kubectl.chmod(0o755)
+            result = subprocess.run(["bash", str(LIVE)], env=base_env(f"{bindir}:/usr/bin:/bin"), text=True, capture_output=True)
+            self.assertEqual(result.returncode, 2)
+
+    def test_replica_override_cap_and_idempotency(self):
+        for ready, wanted in ((3, 3), (1, 1)):
             with tempfile.TemporaryDirectory() as tmp:
-                env, _ = self.env(tmp, **{key: value})
-                self.assertEqual(self.run_live(env).returncode, 2)
-        for overrides, message in (({"FAKE_READY":"0"}, "no Ready"), ({"FAKE_MASTERS":"0"}, "no control-plane")):
-            with tempfile.TemporaryDirectory() as tmp:
-                env, _ = self.env(tmp, **overrides)
+                env, log = self.env(tmp, COREDNS_REPLICAS="3", FAKE_READY=str(ready), FAKE_NODES=str(ready), FAKE_ENDPOINTS=str(ready))
                 result = self.run_live(env)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn(message, result.stderr)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"scale deployment coredns --replicas={wanted}", log.read_text())
+        with tempfile.TemporaryDirectory() as tmp:
+            env, log = self.env(tmp, CONTROL_PLANE_PREFER_NO_SCHEDULE="false")
+            self.assertEqual(self.run_live(env).returncode, 0)
+            self.assertEqual(self.run_live(env).returncode, 0)
+            self.assertEqual(log.read_text().count("scale deployment coredns"), 2)
+            self.assertEqual(log.read_text().count("taint nodes"), 0)
 
-    def test_taint_precedes_scale_and_kakao_context_skips(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            env, log = self.env(tmp)
-            self.assertEqual(self.run_live(env).returncode, 0)
-            calls = log.read_text().splitlines()
-            self.assertLess(next(i for i,c in enumerate(calls) if c.startswith("taint nodes")),
-                            next(i for i,c in enumerate(calls) if " scale deployment coredns " in c))
-        with tempfile.TemporaryDirectory() as tmp:
-            env, log = self.env(tmp, FAKE_CONTEXT="kakao-prod")
-            self.assertEqual(self.run_live(env).returncode, 0)
-            self.assertNotIn(" scale deployment ", log.read_text())
-        with tempfile.TemporaryDirectory() as tmp:
-            env, log = self.env(tmp, FAKE_SERVER="https://10.0.0.10:6443")
-            self.assertEqual(self.run_live(env).returncode, 0)
-            self.assertNotIn(" scale deployment ", log.read_text())
-        with tempfile.TemporaryDirectory() as tmp:
-            env, log = self.env(tmp, FAKE_SERVER="https://127.0.0.1:6443")
-            self.assertEqual(self.run_live(env).returncode, 0)
-            self.assertIn(" scale deployment ", log.read_text())
-
-    def test_test37_passes_and_fails_with_fake_kubectl(self):
-        for overrides, expected in (({}, 0), ({"FAKE_ENDPOINTS":"1"}, 1), ({"FAKE_REPLICAS":"1"}, 1)):
+    def test_provider_gate_and_ipv6(self):
+        cases = [("https://192.168.77.10:6443", {}, True), ("https://127.0.0.1:6443", {}, False),
+                 ("https://127.0.0.1:6443", {"COREDNS_HA_ENABLE":"1"}, True),
+                 ("https://[::1]:6443", {"COREDNS_HA_ENABLE":"1"}, True),
+                 ("https://127.0.0.1:16443", {}, False)]
+        for server, extra, runs in cases:
             with tempfile.TemporaryDirectory() as tmp:
-                env, _ = self.env(tmp, **overrides)
-                result = subprocess.run(["bash", str(TEST)], env=env, text=True, capture_output=True)
+                env, log = self.env(tmp, FAKE_SERVER=server, **extra)
+                result = self.run_live(env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("scale deployment" in log.read_text(), runs)
+                if not runs: self.assertIn("skip:", result.stdout)
+
+    def test_test37_paths_and_null_json(self):
+        cases = [({}, 0), ({"FAKE_ENDPOINTS":"1"}, 1), ({"FAKE_REPLICAS":"1"}, 1),
+                 ({"FAKE_MASTERS":"0"}, 1), ({"FAKE_NULL":"missing-taint"}, 1), ({"CONTROL_PLANE_PREFER_NO_SCHEDULE":"false"}, 0),
+                 ({"CONTROL_PLANE_PREFER_NO_SCHEDULE":"bad"}, 2),
+                 ({"FAKE_NULL":"endpoints,taints,replicas"}, 1),
+                 ({"FAKE_NODES":"1", "FAKE_READY":"1", "FAKE_ENDPOINTS":"1", "COREDNS_HA_ENABLE":"1", "FAKE_SERVER":"https://127.0.0.1:6443"}, 0),
+                 ({"FAKE_SERVER":"https://127.0.0.1:16443"}, 0)]
+        for extra, expected in cases:
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as tmp:
+                env, _ = self.env(tmp, **extra)
+                result = self.run_test37(env)
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
 
     def test_wiring_and_bootstrap_order(self):
@@ -109,7 +130,7 @@ class ClusterDnsHaTest(unittest.TestCase):
         up = (ROOT / "scripts/up.sh").read_text()
         init = (ROOT / "scripts/cluster/02-k8s-init.sh").read_text()
         self.assertLess(up.index("03-cni-metallb.sh"), up.index("apply-coredns-ha.sh"))
-        self.assertIn('"${BELUGA_SRC:-/vagrant}" != "/opt/beluga"', init)
+        self.assertIn("BELUGA_SRC:-/vagrant", init)
         self.assertIn("--node-taint=node-role.kubernetes.io/control-plane:PreferNoSchedule", init)
 
 

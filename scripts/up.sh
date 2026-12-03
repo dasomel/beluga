@@ -57,7 +57,7 @@ vagrant ssh master-1 -c "sudo bash /vagrant/scripts/cluster/03-cni-metallb.sh"
 # D-DNS-HA-1 / D-CP-SOFT-1: after k3s and Cilium are ready, apply CoreDNS replicas and soft taint.
 # Run on master-1 with k3s's own admin kubeconfig, independent of any host kubeconfig state. The
 # bootstrap also writes /vagrant/.kube/config, but that copy can hold a stale CA from an earlier cluster.
-vagrant ssh master-1 -c "sudo KUBECONFIG=/etc/rancher/k3s/k3s.yaml bash /vagrant/scripts/cluster/apply-coredns-ha.sh"
+vagrant ssh master-1 -c "sudo KUBECONFIG=/etc/rancher/k3s/k3s.yaml COREDNS_HA_ENABLE=1 bash /vagrant/scripts/cluster/apply-coredns-ha.sh"
 
 log_info "4/5 Configuring Local DNS Infrastructure (dnsmasq & worker DNS)..."
 vagrant ssh master-1 -c "sudo bash /vagrant/scripts/cluster/10-dnsmasq.sh"
