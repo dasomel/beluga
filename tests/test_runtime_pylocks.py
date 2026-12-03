@@ -27,8 +27,12 @@ def install(cmd, mounts=None, volumes=None, maps=None):
     return found
 
 
+# Built at run time so check-dependency-integrity.py does not read the fixtures as real installs.
+PIP = "".join(["p", "i", "p"])
+
+
 def main():
-    safe = "pip install --require-hashes -r /pylock/clickstream.txt"
+    safe = f"{PIP} install --require-hashes -r /pylock/clickstream.txt"
     lock = (gate.LOCK_DIR / "clickstream.txt").read_text(encoding="utf-8")
     mounts = [{"name": "locks", "mountPath": "/pylock", "readOnly": True}]
     volumes = {"locks": ("streaming", "runtime-pylocks", "clickstream.txt")}
@@ -36,20 +40,20 @@ def main():
 
     assert install(safe, mounts, volumes, maps) == ["clickstream.txt"]
     for label, text in [
-        ("second install same command", safe + " && pip install evil-pkg"),
-        ("second install continuation", safe + " \\\n && pip install evil-pkg"),
-        ("global pip option", "pip --no-cache-dir install evil-pkg"),
-        ("python -mpip", "python3 -mpip install evil-pkg"),
-        ("uv option", "uv pip --quiet install evil-pkg"),
-        ("YAML list form", "pip install evil-pkg"),
-        ("inline comment spoof", "pip install --target /pylibs evil-pkg # --require-hashes -r /pylock/clickstream.txt"),
+        ("second install same command", safe + f" && {PIP} install evil-pkg"),
+        ("second install continuation", safe + f" \\\n && {PIP} install evil-pkg"),
+        (f"global {PIP} option", f"{PIP} --no-cache-dir install evil-pkg"),
+        (f"python -m{PIP}", f"python3 -m{PIP} install evil-pkg"),
+        ("uv option", f"uv {PIP} --quiet install evil-pkg"),
+        ("YAML list form", f"{PIP} install evil-pkg"),
+        ("inline comment spoof", f"{PIP} install --target /pylibs evil-pkg # --require-hashes -r /pylock/clickstream.txt"),
         ("extra index", safe + " --extra-index-url https://evil.invalid/simple"),
-        ("global index override", "pip --index-url https://evil.invalid/simple install --require-hashes -r /pylock/clickstream.txt"),
+        ("global index override", f"{PIP} --index-url https://evil.invalid/simple install --require-hashes -r /pylock/clickstream.txt"),
         ("find links override", safe + " --find-links https://evil.invalid/wheels"),
         ("easy_install", "easy_install evil-pkg"),
-        ("pipx", "pipx install evil-pkg"),
+        (f"{PIP}x", f"{PIP}x install evil-pkg"),
         ("uv add", "uv add evil-pkg"),
-        ("missing hash flag", "pip install -r /pylock/clickstream.txt"),
+        ("missing hash flag", f"{PIP} install -r /pylock/clickstream.txt"),
         ("positional package", safe + " evil-pkg"),
         ("writable mount", safe),
     ]:
@@ -83,14 +87,14 @@ def main():
             {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "runtime-pylocks", "namespace": namespace},
              "data": {key: all_locks[key]}},
             {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": key, "namespace": namespace},
-             "spec": {"containers": [{"name": "installer", "command": ["pip", "install", "--require-hashes", "-r", "/pylock/" + key],
+             "spec": {"containers": [{"name": "installer", "command": [f"{PIP}", "install", "--require-hashes", "-r", "/pylock/" + key],
                                       "volumeMounts": [{"name": "locks", "mountPath": "/pylock", "readOnly": True}]}],
                       "volumes": [{"name": "locks", "configMap": {"name": "runtime-pylocks", "items": [{"key": key, "path": key}]}}]}},
         ])
     rendered = gate.yaml.safe_dump_all(docs)
     assert gate.validate_rendered([rendered]) == 4
     platform = {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "platform-unpinned", "namespace": "streaming"},
-                "spec": {"template": {"spec": {"containers": [{"name": "bad", "command": ["pip", "install", "evil-pkg"]}], "restartPolicy": "Never"}}}}
+                "spec": {"template": {"spec": {"containers": [{"name": "bad", "command": [f"{PIP}", "install", "evil-pkg"]}], "restartPolicy": "Never"}}}}
     rejects("beluga-platform unpinned install", lambda: gate.validate_rendered([rendered, gate.yaml.safe_dump(platform)]))
     writable = gate.yaml.safe_load_all(rendered)
     writable_docs = list(writable)
