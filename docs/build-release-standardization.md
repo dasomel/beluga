@@ -39,7 +39,7 @@ comparison baseline and does not treat it as binding.
 
 | Fact | Evidence |
 |---|---|
-| Trigger: push of a tag `v[0-9]+.[0-9]+.[0-9]+*`; strict SemVer name check first; `gate` job (tag on `main`, `sast.yml` jobs `trivy-config`/`trivy-secrets` succeeded for the exact commit, `make lint`, `make validate` with the license gate against the previous tag); `release` job `needs: gate` | [`release.yml:11-16`](../.github/workflows/release.yml#L11-L16), [`:32-133`](../.github/workflows/release.yml#L32-L133), [`:135-136`](../.github/workflows/release.yml#L135-L136); G24 in `security-gates.md` |
+| Trigger: push of a tag `v[0-9]+.[0-9]+.[0-9]+*`; strict SemVer name check first; `gate` job (tag on `main`, `sast.yml` jobs `trivy-config`/`trivy-secrets` succeeded for the exact commit, `make lint`, `make validate` with the license gate against the previous tag); `release` job `needs: gate` | [`release.yml:11-16`](../.github/workflows/release.yml#L11-L16), [`:32-133`](../.github/workflows/release.yml#L32-L133), [`:132-133`](../.github/workflows/release.yml#L132-L133); G24 in `security-gates.md` |
 | `release` job: `make release-evidence`, `make release-evidence-verify`, `actions/attest-build-provenance` with `subject-checksums: dist/evidence/SHA256SUMS`, `gh attestation verify` per file with `--signer-workflow` and `--source-ref`, then `gh release create` (re-run safe: an existing release is kept only if assets are byte-identical) | [`release.yml:192-234`](../.github/workflows/release.yml#L192-L234) |
 | Permissions of the release job: `contents: write`, `id-token: write`, `attestations: write` | [`release.yml:135-138`](../.github/workflows/release.yml#L135-L138) |
 | **The path has not run on a real tag** (superseded 2026-10-15: `v0.1.0` ran `release.yml` end to end, run 38735534113, gate and release jobs green, assets verified with `shasum -c` and `gh attestation verify`): `gh api repos/dasomel/beluga/releases` and `/tags` returned 0 items on 2026-10-07, and `RELEASING.md` says no tagged release has been cut. Evidence: tests and the dry run only (`make release-evidence-dryrun`, `tests/test_release_evidence.py`) | [`RELEASING.md:5-6`](../RELEASING.md#L5-L6), [`Makefile:134-141`](../Makefile#L134-L141), live query |
@@ -60,7 +60,7 @@ comparison baseline and does not treat it as binding.
 | Item | State | Evidence |
 |---|---|---|
 | Machine-readable policy | `policies/license-policy.yaml`: approved license list, own-project marker, `license_change_reviews` (currently empty; requires component, new license, approver, rationale), classifications | [`license-policy.yaml:1-14`](../policies/license-policy.yaml#L1-L14), [`check-license-change.py:63`](../scripts/ci/check-license-change.py#L63) |
-| Gates | `check-license-policy.py` (VERSIONS.md vs approved list), `check-license-change.py` (reviewed changes vs a base ref; release uses the previous tag), `check-notice-consistency.py`; all in `make validate`, therefore in the release `gate` | [`Makefile:65-70`](../Makefile#L65-L70), [`:81-82`](../Makefile#L81-L82), [`release.yml:92-98`](../.github/workflows/release.yml#L92-L98), [`:129-133`](../.github/workflows/release.yml#L129-L133) |
+| Gates | `check-license-policy.py` (VERSIONS.md vs approved list), `check-license-change.py` (reviewed changes vs a base ref; release uses the previous tag), `check-notice-consistency.py`; all in `make validate`, therefore in the release `gate` | [`Makefile:65-70`](../Makefile#L65-L70), [`:81-82`](../Makefile#L81-L82), [`release.yml:97-103`](../.github/workflows/release.yml#L97-L103), [`:126-130`](../.github/workflows/release.yml#L126-L130) |
 | Data source and scope | Licenses are the **declared** values in `VERSIONS.md` (prose, not always SPDX ids); no license is derived from SBOM content, so transitive-package licenses are not covered | [`generate_sbom.py:94-98`](../scripts/release/generate_sbom.py#L94-L98), [`NOTICE`](../NOTICE) states the repository does not compile, vendor or redistribute components |
 | `THIRD-PARTY-LICENSES` | No such file exists in the repository (the issue lists it as a scope item) | repository root listing |
 | Shipped license evidence | `NOTICE` and `LICENSE` copied verbatim into the bundle and verified byte-equal; the release license inventory is the per-component list | [`evidence_bundle.py:80-81`](../scripts/release/evidence_bundle.py#L80-L81), [`:189-197`](../scripts/release/evidence_bundle.py#L189-L197) |
@@ -123,12 +123,12 @@ digests from a named workflow and ref). **Proposed** additions, each small:
    "source -> dependency set -> builder -> artifact digest" becomes checkable without a new mechanism.
 3. State in the manifest which gates ran and their result (names and exit status of lint, validate, SAST check), so the bundle
    says what was enforced; derived from the `gate` job results, not self-asserted by a script that can skip them (the `release` job
-   `needs: gate`, [`release.yml:135-136`](../.github/workflows/release.yml#L135-L136)).
+   `needs: gate`, [`release.yml:132-133`](../.github/workflows/release.yml#L132-L133)).
 4. GitHub documents that artifact attestations alone give SLSA v1.0 Build Level 2 and that reusable workflows can provide the
    isolation for Build Level 3 [S1]; SLSA defines the levels by how hard it is to forge provenance [S2]. Whether the current
    release meets any level was **not assessed** here; claiming one is an owner decision after the path has run on a real tag.
 5. Rehearsal (superseded 2026-10-15: `v0.1.0` was cut directly without a pre-release rehearsal and passed): because the path never ran on a real tag (section 1.2), run it once on a pre-release tag (the tag regex allows
-   `-rc`-style suffixes, [`release.yml:39`](../.github/workflows/release.yml#L39)) and keep the resulting evidence as the reference.
+   `-rc`-style suffixes, [`release.yml:62`](../.github/workflows/release.yml#L62)) and keep the resulting evidence as the reference.
    Creating a public release object is an **Owner decision**.
 
 ### 3.3 Metadata minimum for the SBOM (comparison with Narwhal #161)

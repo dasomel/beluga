@@ -26,7 +26,7 @@ coverage of authentication, authorization, gateway administration, data-access d
 | Area | Fact | Source |
 |---|---|---|
 | Release evidence integrity (exists) | The release bundle (SBOM, license inventory, asset inventory, NOTICE, LICENSE, `manifest.json`) carries `SHA256SUMS` over every other file; offline `verify` recomputes checksums and fails closed on a missing, extra, altered or unparsable file | [`evidence_bundle.py:2-15`](../scripts/release/evidence_bundle.py#L2-L15) |
-| Release evidence attestation (exists) | The release workflow attests build provenance over `SHA256SUMS` and verifies the attestation per file | [`release.yml:200-213`](../.github/workflows/release.yml#L200-L213) |
+| Release evidence attestation (exists) | The release workflow attests build provenance over `SHA256SUMS` and verifies the attestation per file | [`release.yml:200-214`](../.github/workflows/release.yml#L200-L214) |
 | Scope of that mechanism | Release artifacts only. It does not cover runtime security events; the bundle builder has no timestamp field (see time document, 2.1) | [`evidence_bundle.py:2-15`](../scripts/release/evidence_bundle.py#L2-L15) |
 | Research evidence records | `record-evidence.py` appends one schema-checked record per command; fixed scalar keys keep raw log structures out | [`record-evidence.py:1-3`](../scripts/research/record-evidence.py#L1-L3), [`:55`](../scripts/research/record-evidence.py#L55), [`:137`](../scripts/research/record-evidence.py#L137) |
 | QA report | A release QA report requires evidence in five categories and records waivers with approval metadata | [`generate_release_qa_report.py:19-22`](../scripts/generate_release_qa_report.py#L19-L22) |
@@ -87,7 +87,7 @@ No official retention period was read; every period is **Owner decision D1**. Th
 ### 4.3 Integrity
 
 Writer batches records into segments; each segment gets a SHA-256 and a manifest entry with sequence number and the previous manifest hash (hash chain), so modification (hash mismatch), loss (sequence gap or missing file) and reordering are detectable.
-Manifests are signed with a key owned separately from the writer (key custody: encryption document D1). The release bundle's checksum-and-attestation approach [`evidence_bundle.py`, `release.yml:200-213`] is the model; `verify` must be offline and fail closed on missing, extra or altered files, as the release `verify` does.
+Manifests are signed with a key owned separately from the writer (key custody: encryption document D1). The release bundle's checksum-and-attestation approach [`evidence_bundle.py`, `release.yml:200-214`] is the model; `verify` must be offline and fail closed on missing, extra or altered files, as the release `verify` does.
 
 ### 4.4 Time and correlation
 

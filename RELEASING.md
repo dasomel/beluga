@@ -60,7 +60,13 @@ up a fix. Fallback:
    `Publish GitHub release`, so a block in any of them leaves no release behind: delete the unpublished tag
    (`git push origin :refs/tags/vX.Y.Z`) and tag the fix commit with the same version, or tag the next
    patch version. If the block hit `Publish GitHub release` itself, a release may already exist
-   without all its assets; check it with `gh release view vX.Y.Z` before re-tagging.
+   without all its assets; check it with `gh release view vX.Y.Z` and delete a partial release
+   (`gh release delete vX.Y.Z`, keeping the tag step above) before re-tagging, otherwise the re-run
+   branch finds it, its assets differ from the new bundle and the release fails again.
+   A block at or after `Attest build provenance` leaves the attestations already stored: they stay bound
+   to `refs/tags/vX.Y.Z` and the old commit. Prefer tagging the next patch version in that case, so the
+   reused tag ref does not carry attestations for two commits (byte-identical files such as `LICENSE`
+   would verify against both).
 4. After an `audit` fallback, read that run's post-step log, set the job back to `block` with the
    observed hosts and remove the baseline entry (the baseline should only shrink).
 

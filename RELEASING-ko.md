@@ -52,7 +52,12 @@ Harden-Runner post-step 로그에 `domain not allowed: <host>`가 남는다.
 3. 머지된 커밋에서 릴리스한다. `gate` 잡과 `release`의 나머지 네트워크 스텝은 모두 `Publish GitHub release` 전에 실행되므로,
    거기서 차단되면 릴리스는 남지 않는다: 게시되지 않은 태그를 지우고(`git push origin :refs/tags/vX.Y.Z`) 수정 커밋에 같은 버전으로
    태그하거나, 다음 패치 버전으로 태그한다. `Publish GitHub release` 자체에서 차단됐다면 자산이 모두 올라가지 않은
-   릴리스가 이미 있을 수 있으니 다시 태그하기 전에 `gh release view vX.Y.Z`로 확인한다.
+   릴리스가 이미 있을 수 있으니 다시 태그하기 전에 `gh release view vX.Y.Z`로 확인하고, 부분 릴리스는
+   (`gh release delete vX.Y.Z`, 태그 삭제는 위 단계대로) 지운다. 남겨 두면 재실행 분기가 그 릴리스를 찾고, 자산이 새
+   번들과 달라 릴리스가 다시 실패한다.
+   `Attest build provenance` 이후에서 차단되면 이미 저장된 증명이 남아 `refs/tags/vX.Y.Z`와 이전 커밋에 묶인다. 이 경우
+   같은 태그 ref가 두 커밋의 증명을 갖지 않도록 다음 패치 버전으로 태그하는 편을 우선한다(`LICENSE`처럼 바이트가 같은
+   파일은 양쪽 모두로 검증된다).
 4. `audit`로 되돌렸다면 그 실행의 post-step 로그를 읽고, 관측된 호스트로 잡을 다시 `block`으로 바꾼 뒤 베이스라인 항목을
    지운다(베이스라인은 줄어들기만 해야 한다).
 
