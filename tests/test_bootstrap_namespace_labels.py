@@ -43,7 +43,8 @@ class BootstrapNamespaceLabelTest(unittest.TestCase):
             with self.subTest(exists=exists):
                 result = subprocess.run(["bash", "-c", f'set -euo pipefail\nLOG=$(mktemp)\nEXISTS={exists}\n'
                                          f'{script}\ncat "$LOG"\nrm -f "$LOG"'],
-                                        capture_output=True, text=True, check=True)
+                                        stdin=subprocess.DEVNULL,  # a regressed guard must fail, not wait on stdin
+                                        capture_output=True, text=True, check=True, timeout=30)
                 lines = result.stdout.splitlines()
                 # `get` runs first; `create | apply` are two concurrent pipeline members, so their log
                 # order is not deterministic (it raced in make validate): compare them as a multiset.
