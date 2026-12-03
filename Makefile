@@ -169,6 +169,7 @@ validate:
 	python3 tests/test_manager_query_history_render.py
 	@echo "Checking Trino bearer-token audience enforcement (D-TAUD-1)..."
 	python3 tests/test_trino_audience_render.py
+	python3 tests/test_trino_catalog_token_refresh.py
 	@echo "Checking SSO admin login and Superset local admin separation (D-ADMIN-1/2)..."
 	python3 tests/test_admin_identity_render.py
 	@echo "Checking postgres-main connection budget (D-PGCONN-1)..."
