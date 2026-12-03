@@ -4,6 +4,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 UV_BIN="${UV_BIN:-uv}"
+PINNED_UV_VERSION="0.9.11"
+ACTUAL_UV_VERSION="$("$UV_BIN" --version | awk '{print $2}')"
+if [[ "$ACTUAL_UV_VERSION" != "$PINNED_UV_VERSION" ]]; then
+  echo "uv $PINNED_UV_VERSION is required (found $ACTUAL_UV_VERSION)" >&2
+  exit 1
+fi
 LOCK_DIR="gitops/charts/beluga-data/files/pylock"
 CUTOFF="$(python3 -c 'from datetime import date, timedelta; print(date.today() - timedelta(days=14))')"
 

@@ -4,22 +4,6 @@
 
 이슈 #103 ("[P0][Security][Supply Chain] Fail-Closed Build Dependency and Upstream Artifact Verification") 관련 문서.
 
-## D-UPS-8: Pod 시작 시 해시 검증 Python 잠금 파일 (2026-12-03)
-
-차트 Pod 시작 시 설치하는 네 패키지 세트는 `gitops/charts/beluga-data/files/pylock/`의
-정확한 버전·해시 잠금 파일을 사용하며, 네임스페이스별 `runtime-pylocks` ConfigMap을
-`/pylock`에 읽기 전용으로 마운트한다. 잠금 해시를 Pod template annotation에 넣어 변경 시 롤아웃한다. Airflow는 Python 3.11 및 공식 Airflow 3.3.0
-`constraints-3.11.txt`를, Superset 6.1.0은 Python 3.10을, 두 생성기 이미지는 Python 3.12를
-사용한다. `uv pip compile --generate-hashes --universal`로 모든 배포 아티팩트(플랫폼별
-휠 포함)의 해시를 기록한다. 전이 의존성도 잠금에 모두 포함한다. 완전한 의존성 폐쇄를
-잠근 Superset과 shop은 `--no-deps`를 사용하며, Superset 설치 뒤 SQLAlchemy, greenlet,
-typing_extensions를 제거하는 동작은 유지한다. 재생성은 `scripts/ci/regenerate-runtime-pylocks.sh`로
-한다(`uv`, 네트워크 필요). 스크립트의 14일 `--exclude-newer` 기준은 의존성 냉각 정책을 적용한다.
-Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장소에 둔다. 추가 Airflow 제약 파일은 이미지에 이미 설치된 Airflow 3.3.0 core 및 task SDK 1.3.0을 고정해 업그레이드를 막는다.
-
-`make validate`는 `scripts/ci/check-runtime-pylocks.py`를 실행한다. 이 검사는 각 차트 설치가
-`--require-hashes`를 사용하고 읽기 전용 마운트 잠금 파일을 가리키는지, 모든 버전 고정 항목에
-SHA-256 해시가 하나 이상 있는지 확인한다. 네 차트 이미지 각각에서 native linux/arm64 해시 검증 dry-run 설치가 성공했다. 라이브 Pod 롤아웃 및 애플리케이션 런타임 동작은 미검증이다.
 
 > **상태: 제안(PROPOSAL). 문서 전용.** 이 문서는 워크플로, 스크립트, 차트, 락 파일, `VERSIONS.md`, 정책을 변경하지 않는다.
 > 저장소에 대한 모든 서술에는 이 문서를 작성한 시점의 커밋(`332b92c`)에서 읽은 `file:line` 참조가 붙는다. 라이브 상태에 대한
@@ -94,8 +78,7 @@ SHA-256 해시가 하나 이상 있는지 확인한다. 네 차트 이미지 각
   `ubuntu-latest` CI에는 영향이 없었다. 이제 `length()`와 문자 클래스로 검사한다.
 
 **D-UPS-8 이후에도 저장소 코드로 검증하지 않는 항목:** Helm 차트 3개(버전
-고정만), digest 없는 차트 이미지, Airflow·Superset·clickstream 템플릿의 Vagrant
-박스, apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증).
+고정만), digest 없는 차트 이미지, Vagrant 박스, apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증).
 
 **다음 단계(이번 범위 밖):**
 1. CI 이그레스: `step-security/harden-runner`를 잡마다 `egress-policy: audit`에서 `block`으로 바꾼다.
@@ -104,6 +87,23 @@ SHA-256 해시가 하나 이상 있는지 확인한다. 네 차트 이미지 각
 2. SBOM/provenance: 이 인벤토리(잠금 파일과 해시가 붙은 requirements 파일)를 릴리스 SBOM 생성기에
    넣어 `release.yml`의 attestation이 의존성 집합을 포함하게 한다(#100과 함께).
 3. Helm 차트: `helm pull --version`으로 받은 파일을 잠금에 고정하고 그 파일로 설치한다.
+
+### D-UPS-8: Pod 시작 시 해시 검증 Python 잠금 파일 (2026-12-03)
+
+차트 Pod 시작 시 설치하는 네 패키지 세트는 `gitops/charts/beluga-data/files/pylock/`의
+정확한 버전·해시 잠금 파일을 사용하며, 네임스페이스별 `runtime-pylocks` ConfigMap을
+`/pylock`에 읽기 전용으로 마운트한다. 잠금 해시를 Pod template annotation에 넣어 변경 시 롤아웃한다. Airflow는 Python 3.11 및 공식 Airflow 3.3.0
+`constraints-3.11.txt`를, Superset 6.1.0은 Python 3.10을, 두 생성기 이미지는 Python 3.12를
+사용한다. `uv pip compile --generate-hashes --universal`로 모든 배포 아티팩트(플랫폼별
+휠 포함)의 해시를 기록한다. 전이 의존성도 잠금에 모두 포함한다. 완전한 의존성 폐쇄를
+잠근 Superset과 shop은 `--no-deps`를 사용하며, Superset 설치 뒤 SQLAlchemy, greenlet,
+typing_extensions를 제거하는 동작은 유지한다. 재생성은 `scripts/ci/regenerate-runtime-pylocks.sh`로
+한다(uv 0.9.11 및 네트워크 필요). 스크립트는 해당 버전을 요구하며 14일 `--exclude-newer` 기준으로 의존성 냉각 정책을 적용한다.
+Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장소에 둔다. 추가 Airflow 제약 파일은 이미지에 이미 설치된 Airflow 3.3.0 core 및 task SDK 1.3.0을 고정해 업그레이드를 막는다.
+
+`make validate`는 `scripts/ci/check-runtime-pylocks.py`를 실행한다. 이 검사는 각 차트 설치가
+`--require-hashes`를 사용하고 읽기 전용 마운트 잠금 파일을 가리키는지, 모든 버전 고정 항목에
+SHA-256 해시가 하나 이상 있는지 확인한다. 네 차트 이미지 각각에서 native linux/arm64 해시 검증 dry-run 설치가 성공했다. 라이브 Pod 롤아웃 및 애플리케이션 런타임 동작은 미검증이다.
 
 ## 1. 현재 상태 (확인됨)
 
@@ -132,7 +132,7 @@ SHA-256 해시가 하나 이상 있는지 확인한다. 네 차트 이미지 각
 
 행 19(이 저장소 자체, Argo CD가 동기화)와 행 46(차트가 배포하지 않는 데모 Dockerfile)은 완결성을 위해 나열했으며 가져오거나 배포하는 업스트림 아티팩트로 세지 않는다. 행 번호 20-38과 39-42는 표의 행이 아니라 아티팩트 수(이미지 19개, jar 4개)이다. 이 표의 합계: **저장소 코드가 검증하는 고유
 아티팩트 15개** (매니페스트 11개 + jar 4개); **저장소 코드가 검증하지 않는 것**: 설치 스크립트 2개(k3s, Helm)와 그것이 내려받는
-대상, Helm 차트 3개, 차트 이미지 19개, 런타임 `pip`/`uv` 해시 잠금 4건(D-UPS-8), Vagrant box, apt 패키지.
+대상, Helm 차트 3개, 차트 이미지 19개, Vagrant box, apt 패키지.
 
 위의 업스트림 매니페스트와 차트가 **함께 들여오는 이미지와 다운로드는 어떤 저장소 파일에도 열거되어 있지 않다**
 ([`external-dependencies.md`](external-dependencies-ko.md), "Known limits"). 2026-10-07에 실행 중인 클러스터를 한 번 읽기

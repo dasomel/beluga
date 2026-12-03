@@ -11,9 +11,6 @@
 
 ## [Unreleased]
 
-### 보안
-- D-UPS-8 (#103): 차트 Pod 시작 시 설치하는 네 패키지를 완전 고정한 universal SHA-256 잠금으로 교체하고 읽기 전용 ConfigMap으로 제공한다. Airflow는 공식 버전/Python constraints로 해석한다. `make validate` 검사와 14일 냉각 재생성 스크립트를 추가했다. 검증: 정적 잠금 검사, 두 차트 렌더, native linux/arm64의 정확한 이미지 네 개에서 해시 강제 dry-run 설치 성공. 라이브 Pod 동작은 미검증.
-
 ### Added
 
 - Alertmanager에 내부 포털 수신자 Beluga Manager를 추가했다(D-ALERT-34, D-MALERT-1..4. 소유자 결정 2026-12-03). Manager는 `POST /api/v1/alerts/alertmanager`에서 Alertmanager webhook v4를 자체 bearer 토큰(부트스트랩 Secret `alertmanager-portal-receiver`, 요청마다 읽음, 게이트웨이 경로 없음: 프록시를 거친 요청은 404), 1 MiB 제한, 스키마 검증으로 받고 fingerprint·시작 시각 기준으로 manager-db에 멱등 저장한다(마이그레이션 `0002_alerts.sql`, 30일 정리). `Watchdog`은 하트비트로 보관한다. 로그인한 사용자는 `GET /api/v1/alerts`, `/api/v1/alerts/heartbeat`와 새 콘솔 **플랫폼 경보** 화면(한국어·영어)으로 본다. 권한은 넓히지 않았다. 차트는 수신자 `manager-portal`(Watchdog은 10분마다 포털로만, 나머지는 `continue: true`로 포털에 보내 D-ALERT-32 수신자도 그대로 동작), `manager-domain-api:8787`만 허용하는 Alertmanager 송신, 수신 정책 `manager-alert-intake-ingress`를 추가한다. `observability.alertmanager.portal.enabled`는 `false`로 배포한다: 고정된 Manager 이미지에 인테이크가 없으므로, 후속 Manager 이미지 고정 PR이 `01-argocd-bootstrap.sh --alert-receiver-secrets-only`(새 플래그, 전체 부트스트랩도 Secret을 만든다) 실행 뒤에 켠다. 이번 동기화에서는 `manager-db-migrate` 훅 Job만 다시 돈다(새 테이블 2개). 파드 재시작은 없다. 켜면 `tests/31`이 라우팅·웹훅 전달 카운터·Manager 인테이크를 확인한다. 런북: `docs/runbooks/alertmanager-portal-receiver-ko.md`. 단위·Postgres 통합·렌더 테스트와 고정 Alertmanager로의 로컬 전달 실행으로 확인했으며 라이브 전달은 아직 없다.
@@ -96,6 +93,7 @@
 - 라이브 검증 후속 수정(#412): Go 타임스탬프 소수부를 Python 3.10에 맞게 정규화하고, Flink CRD가 있으면 리소스 누락을 실패로 처리하며, TLS 3단계 배선을 오프라인으로 검증한다.
 
 ### Security
+- D-UPS-8 (#103): 차트 Pod 시작 시 설치하는 네 패키지를 완전 고정한 universal SHA-256 잠금으로 교체하고 읽기 전용 ConfigMap으로 제공한다. Airflow는 공식 버전/Python constraints로 해석한다. 렌더된 매니페스트를 fail-closed로 검사하는 `make validate` 게이트와 잠금 재생성용 uv 0.9.11 고정, 14일 냉각 기간을 추가했다. 검증: 정적 게이트 fixture와 차트 렌더. 정확한 이미지 네 개에서 native linux/arm64 해시 강제 dry-run은 이전에 확인했다. 라이브 Pod 동작은 미검증.
 
 - k3s를 정확한 릴리스 `v1.36.6+k3s1`로 고정한다(D-UPS-7, #103; 소유자 승인 권장안, D16 채널 설치 대체). 노드 부트스트랩이 `k3s`(amd64) 또는 `k3s-arm64`를 `configs/upstream-artifacts.sha256`에 기록된 SHA-256(릴리스 체크섬 파일·로컬 재계산과 일치, 실행 중인 arm64 노드의 바이너리와 동일)으로 `fetch_verified`를 거쳐 받고, 고정된 설치 스크립트를 `INSTALL_K3S_SKIP_DOWNLOAD=true`로 실행한다. 그래서 바이너리를 같은 릴리스의 체크섬 파일과만 대조하지 않는다. 업스트림 아티팩트 게이트의 마지막 예외가 사라졌다: 채널 설치나 `INSTALL_K3S_SKIP_DOWNLOAD=true` 없는 설치 스크립트 실행은 CI에서 실패하고, `K3S_VERSION`·잠금 파일·`VERSIONS.md`의 k3s 행이 같은 릴리스를 가리켜야 한다. 실행 중인 노드는 바뀌지 않는다.
 - D-UPS-7 후속(#528 리뷰): `check-upstream-artifacts.py`가 같은 줄에 `INSTALL_K3S_SKIP_DOWNLOAD=true`(또는 고정한 `install.sh`가 바이너리 다운로드 생략으로 다루는 `binary`)가 없는 k3s 설치 스크립트 실행을 모두 거부한다: `K3S_URL`/`K3S_TOKEN`만 준 조인, 맨 `sh "${K3S_INSTALLER}"`, `bash`/`env`/`sudo`/절대 경로 셸, 설치 스크립트 직접 실행, `export INSTALL_K3S_*` 형태. `VERSIONS.md` Kubernetes 행이 고정한 k3s 릴리스를 가리키는지도 검사한다. 업그레이드 절차(부트스트랩 주석, `VERSIONS.md`, 업그레이드 절차 D6)에 k3s 올림이 건드리는 모든 곳(Kakao egress 점검 URL 포함)을 적었고, 설계서(D16)와 취약점 평가 트리거의 낡은 채널 표현을 고쳤다.

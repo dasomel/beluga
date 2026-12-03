@@ -111,7 +111,7 @@ for all published artifacts, including platform-specific wheels. The generated f
 include transitive dependencies. Superset and shop use `--no-deps` because their complete
 closures are explicitly present in the lock; Superset retains removal of SQLAlchemy,
 greenlet and typing_extensions after installation. Regenerate with
-`scripts/ci/regenerate-runtime-pylocks.sh` (requires `uv` and network access); its
+`scripts/ci/regenerate-runtime-pylocks.sh` (requires uv 0.9.11 and network access); its
 14-day `--exclude-newer` cutoff implements dependency cooling. The Airflow constraints
 file is committed alongside the source requirements for repeatability. Additional Airflow constraints pin the image's preinstalled Airflow 3.3.0 core and task SDK 1.3.0 so resolution cannot upgrade them.
 
@@ -147,7 +147,7 @@ step on mismatch. It says nothing about whether the recorded hash itself was rev
 
 Rows 19 (this repository itself, synced by Argo CD) and 46 (a demo Dockerfile that the charts do not deploy) are listed for completeness and are not counted as fetched or deployed upstream artifacts. Row numbers 20-38 and 39-42 are artifact counts (19 images, 4 jars), not table rows. Totals from this table: **15 distinct
 artifacts verified by repo code** (11 manifests + 4 jars); **not verified by repo code**: 2 install scripts (k3s, Helm) and what
-they download, 3 Helm charts, 19 chart images, 4 runtime `pip`/`uv` lock files with universal SHA-256 hashes, the Vagrant box and the apt package.
+they download, 3 Helm charts, 19 chart images, the Vagrant box and the apt package.
 
 Images and downloads **brought in by the upstream manifests and charts above are not enumerated by any repository file**
 ([`external-dependencies.md`](external-dependencies.md), "Known limits"). One read-only observation of the running cluster on
