@@ -72,7 +72,7 @@ Refs [Issue #13](https://github.com/dasomel/beluga/issues/13) ("Define upgrade, 
 |---|---|---|
 | Supported upgrade path documented | **Open** | Pins and checks exist (2.1) but no order, no per-component procedure, no supported version jumps. Operators/ArgoCD/k3s sit outside GitOps, so the upgrade path for them is "edit pin + lock + rerun bootstrap", which is not documented or tested (**not verified live**) |
 | Clean-environment upgrade and rollback tested | **Open** | No rehearsal exists (2.1) |
-| Data compatibility checked before stateful upgrades | **Open** | No pre-upgrade gate. The only Postgres recovery point today does not exist (L3), so a "backup checkpoint" cannot currently be satisfied |
+| Data compatibility checked before stateful upgrades | **Open** | No pre-upgrade gate yet. A backup checkpoint can now be satisfied: both CNPG clusters back up through the Barman Cloud Plugin and `tests/34` restored each of them on 2026-12-03 ([HA/DR objectives](ha-dr-objectives.md) 2.6); L3 is historical evidence from October. The data compatibility check itself is still not defined |
 | Recovery from failed upgrade demonstrated | **Open** | Nothing demonstrates it; rollback of auto-synced Applications is by Git, because ArgoCD does not allow `rollback` on an Application with automated sync [S3] |
 | Impact and maintenance procedure documented | **Open** | No maintenance-window or impact statement exists |
 | Matrix maintained every release | **Open** | Free-text notes only (2.1) |
@@ -104,7 +104,7 @@ control plane before kubelets [S2]; ArgoCD read per-minor upgrade notes [S3]; St
 
 1. `make validate` and `make drift-live` pass (the latter reports no unauthorized drift).
 2. All three Applications `Synced/Healthy`; no hook Job in `Failed` (G1).
-3. **Recovery point exists**: with the Barman Cloud Plugin (postgres-main after D-BCP-3, manager-db) the ObjectStore's `status.serverRecoveryWindow.<server>` has a recent `lastSuccessfulBackupTime` and a `firstRecoverabilityPoint` (the plugin leaves the Cluster's fields empty); with in-tree Barman Cloud, the Cluster's `status.lastSuccessfulBackup` and `firstRecoverabilityPoint`. CNPG recovery needs a physical base backup; a WAL archive alone is not enough [S4b]. Today this gate fails (L3).
+3. **Recovery point exists**: with the Barman Cloud Plugin (postgres-main after D-BCP-3, manager-db) the ObjectStore's `status.serverRecoveryWindow.<server>` has a recent `lastSuccessfulBackupTime` and a `firstRecoverabilityPoint` (the plugin leaves the Cluster's fields empty); with in-tree Barman Cloud, the Cluster's `status.lastSuccessfulBackup` and `firstRecoverabilityPoint`. CNPG recovery needs a physical base backup; a WAL archive alone is not enough [S4b]. As of 2026-12-03 this gate passes for both `postgres-main` and `manager-db`: each has a plugin recovery window and passed `RESTORE_DRILL=1 tests/34` ([HA/DR objectives](ha-dr-objectives.md) 2.6). Re-check it before every upgrade; it is a point-in-time state.
 4. k3s datastore snapshot taken on the version being left (k3s rollback of a minor version needs a snapshot taken on the older minor [S1b]); datastore type is **not verified live**.
 5. Compatibility check: the target versions appear in the lifecycle matrix (4.7) as supported, and the vendor release notes were read (ArgoCD, Strimzi, CNPG, Flink operator).
 6. Stateful specifics: Kafka `min.insync.replicas` and topic replication known (L4/section 5), Flink job list and last checkpoint recorded (G2).
