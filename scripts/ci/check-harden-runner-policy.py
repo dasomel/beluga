@@ -38,8 +38,7 @@ BASELINE_PATH = Path(__file__).resolve().parent / "harden-runner-baseline.yaml"
 
 HARDEN_RUNNER = re.compile(r"^step-security/harden-runner@([0-9a-f]{40})$")
 LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
-ENDPOINT = re.compile(rf"^(?:\*\.)?{LABEL}(?:\.{LABEL})+:([0-9]{{1,5}})$")
-WILDCARD_MIN_LABELS = 2  # labels after "*." so `*.com` is rejected
+ENDPOINT = re.compile(rf"^{LABEL}(?:\.{LABEL})+:([0-9]{{1,5}})$")
 ALLOW_KINDS = ("audit", "missing")
 
 
@@ -71,12 +70,11 @@ def endpoint_errors(where: str, raw: object) -> list[str]:
     for token in raw.split():
         match = ENDPOINT.match(token)
         if not match or not 1 <= int(match.group(1)) <= 65535:
-            errors.append(f"{where}: allowed endpoint {token!r} is not a lower-case host:port "
-                          "(wildcard only as a leading `*.` label)")
+            # No wildcards at all: suffixes such as *.blob.core.windows.net or *.githubusercontent.com
+            # are multi-tenant, so a wildcard would let a build upload to an attacker-owned account.
+            errors.append(f"{where}: allowed endpoint {token!r} is not an explicit lower-case host:port "
+                          "(wildcards are not allowed)")
             continue
-        host = token.rsplit(":", 1)[0]
-        if host.startswith("*.") and host[2:].count(".") + 1 < WILDCARD_MIN_LABELS:
-            errors.append(f"{where}: wildcard endpoint {token!r} is too broad")
         if token in seen:
             errors.append(f"{where}: duplicate allowed endpoint {token!r}")
         seen.add(token)
@@ -104,7 +102,12 @@ def job_errors(workflow: str, job: str, spec: object, allow: str | None) -> tupl
         errors.append(f"{where}: baseline says `allow: missing` but the job has harden-runner (stale entry)")
     if hr_indexes[0] != 0:
         errors.append(f"{where}: harden-runner is step #{hr_indexes[0] + 1}; it must be the first step")
+    if "container" in spec:
+        errors.append(f"{where}: job-level `container:` is not supported (harden-runner cannot block egress there)")
     step = steps[hr_indexes[0]]
+    for key in ("if", "continue-on-error"):
+        if key in step:
+            errors.append(f"{where}: harden-runner step must not set `{key}:` (it could switch enforcement off)")
     if not HARDEN_RUNNER.match(str(step.get("uses", ""))):
         errors.append(f"{where}: harden-runner must be pinned to a 40-hex commit SHA")
     inputs = step.get("with") or {}

@@ -2,7 +2,7 @@
 """Regression tests for scripts/ci/check-harden-runner-policy.py (D-CI-EGRESS-1, #103).
 
 Fixtures are tiny temp workflow directories plus a baseline. Negative cases: audit without a
-baseline entry, missing/empty allowed-endpoints, wildcard-only and too-broad wildcards, malformed
+baseline entry, missing/empty allowed-endpoints, any wildcard, a conditional harden-runner step, a container job, malformed
 endpoints, harden-runner not first, no harden-runner, unpinned action, stale and malformed
 baseline entries. The real repository must pass.
 """
@@ -75,9 +75,21 @@ class HardenRunnerPolicyTest(unittest.TestCase):
     def test_block_with_endpoints_passes(self):
         self.assertEqual(Case({"w.yml": workflow(hr(), CHECKOUT)}).run(), [])
 
-    def test_narrow_wildcard_passes(self):
-        wf = workflow(hr(endpoints="*.blob.core.windows.net:443"), CHECKOUT)
-        self.assertEqual(Case({"w.yml": wf}).run(), [])
+    def test_any_wildcard_fails(self):
+        for token in ("*.blob.core.windows.net:443", "*.githubusercontent.com:443"):
+            with self.subTest(token=token):
+                wf = workflow(hr(endpoints=token), CHECKOUT)
+                self.assert_fails(Case({"w.yml": wf}).run(), "wildcards are not allowed")
+
+    def test_conditional_harden_runner_fails(self):
+        for line in ("if: false", "continue-on-error: true"):
+            with self.subTest(line=line):
+                wf = workflow(hr().replace("uses: step-security", f"{line}\n        uses: step-security", 1), CHECKOUT)
+                self.assert_fails(Case({"w.yml": wf}).run(), "must not set")
+
+    def test_container_job_fails(self):
+        wf = workflow(hr(), CHECKOUT).replace("    runs-on:", "    container: python:3.12\n    runs-on:", 1)
+        self.assert_fails(Case({"w.yml": wf}).run(), "container")
 
     def test_audit_without_baseline_fails(self):
         self.assert_fails(Case({"w.yml": workflow(hr("audit", None), CHECKOUT)}).run(), "egress-policy audit is not in")
