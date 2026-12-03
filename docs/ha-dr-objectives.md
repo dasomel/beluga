@@ -201,7 +201,7 @@ needs none); `manager-db` backups (T8): when they exist, or when the Barman Clou
 or path, `seaweedfs.backupCopy.path` must follow (manager-db: done by D-BCP-4, see 2.6). A single-node cluster (Colima) cannot place the copy and must set
 `seaweedfs.backupCopy.enabled: false`.
 
-### 2.6 Update 2026-12-01: Barman Cloud Plugin and manager-db backups (D-BCP-1..3, repository only)
+### 2.6 Update 2026-12-01/03: Barman Cloud Plugin, manager-db and postgres-main backups (D-BCP-1..6)
 
 The owner approved the recommended options on 2026-12-01. The repository now installs the CloudNativePG Barman Cloud
 Plugin v0.16.0 with the bootstrap (D-BCP-1) and backs up `manager-db` through it into its own bucket
@@ -217,6 +217,25 @@ D-BCP-4: the off-node copy (2.5) also follows `/buckets/beluga-manager-db-backup
 one-writer guarantee. `tests/35` compares every followed bucket; an extra bucket with no backup yet is reported and
 skipped. The D-BCP-3 migration keeps postgres-main's bucket, so `seaweedfs.backupCopy.path` does not change with it.
 
+Live since 2026-12-02 (read 2026-12-03): manager-db shows `ContinuousArchiving=True` and `LastBackupSucceeded=True`, its
+first plugin Backup completed at 14:05:08Z (ObjectStore recovery window starts there), so U6 is resolved; the follower
+runs both containers.
+
+D-BCP-3 (2026-12-03, owner approved; **repository only, not yet live**): `postgres-main` now backs up through the
+plugin as well. The chart declares ObjectStore `database/postgres-main-backups` with the former in-tree
+configuration field for field (same bucket, endpoint, credential Secret, gzip, retention 30d) and the Cluster lists the
+plugin as WAL archiver with `serverName: postgres-main`, the name in-tree used implicitly, so the existing base backups
+and WAL archive stay one catalogue; `spec.backup` is gone and the ScheduledBackup uses `method: plugin`. The sync
+restarts postgres-main once (sidecar injection; estimated 30 s to 4 min of refused connections, not measured); WAL
+written meanwhile waits in `pg_wal` and is archived to the same place, so there is no hole. Alerts keep working
+(`cnpg_collector_pg_wal*` come from the instance manager; live on manager-db). D-BCP-6: `tests/34` now restores from a
+plugin ObjectStore (and still from in-tree, for a rollback) and takes `RESTORE_SOURCE=platform-system/manager-db`,
+which closes the drill half of T8 once run. Evidence: render and unit tests, `check-postgres-backup-config.py`, and a
+server-side dry run (`--field-manager=argocd-controller`) of the Cluster, ObjectStore and ScheduledBackup and of the
+drill's generated objects against the live API; the CNPG deprecation warning appears for the old manifest and not
+for the new one. Disruption, post-merge checks and rollback:
+[runbooks/cnpg-barman-cloud-plugin.md](runbooks/cnpg-barman-cloud-plugin.md#d-bcp-3-postgres-main-migration-implemented-not-yet-live).
+
 ---
 
 ## 3. Gaps against the acceptance criteria
@@ -227,7 +246,7 @@ skipped. The D-BCP-3 migration keeps postgres-main's bucket, so `seaweedfs.backu
 | No unintended single-instance critical datastore in a production profile | **Open** | no production-style HA values exist; every datastore is one instance (2.1) |
 | PostgreSQL failover demonstrated | **Open** | `instances: 1`; no failover possible |
 | Kafka survives loss of an eligible broker | **Open** | 3 brokers but RF 1: any broker loss makes its partitions unavailable; brokers 0 and 2 share a node (L3), so one node loss removes two of three controllers/brokers |
-| Backup/restore from a clean cluster | **Partly done (2026-12-01)** | PostgreSQL restore from the object store demonstrated in the same cluster (U3); an off-node copy of the backups is in place (D-DR-2, 2.5; restore from it not exercised); a clean-cluster rebuild, an off-cluster target and `manager-db` backups (U6) remain |
+| Backup/restore from a clean cluster | **Partly done (2026-12-01)** | PostgreSQL restore from the object store demonstrated in the same cluster (U3); an off-node copy of the backups is in place (D-DR-2, 2.5; restore from it not exercised); a clean-cluster rebuild and an off-cluster target remain (`manager-db` backups, U6, live since 2026-12-02) |
 | Repeatable recovery verification | **Done for PostgreSQL (2026-12-01)** | `tests/34-postgres-restore-verify.sh` (U3); other datastores open |
 
 ---
@@ -292,7 +311,7 @@ target outside the primary's failure domain (D4, U5); backups for `manager-db` (
 
 | Test | Acceptance signal |
 |---|---|
-| Backup freshness probe (read-only) | exits non-zero when `lastSuccessfulBackup` is empty or older than the chosen RPO |
+| Backup freshness probe (read-only) | exits non-zero when the last successful backup is missing or older than the chosen RPO: ObjectStore `status.serverRecoveryWindow.<server>.lastSuccessfulBackupTime` for plugin clusters (D-BCP-3; the Cluster field stays empty), Cluster `status.lastSuccessfulBackup` for in-tree |
 | Restore drill `tests/34-postgres-restore-verify.sh` (lab, **implemented 2026-12-01**) | opt-in `RESTORE_DRILL=1`; recover into a scratch namespace from the object store; checks as in U3a; recovery point and restore time within the 4.2a baseline. Needs a worker node (not on single-node Colima) |
 | PostgreSQL failover (HA profile) | delete the primary pod; a replica is promoted; measured outage recorded as RTO evidence |
 | Kafka broker loss (HA profile) | stop one broker; produce and consume with `acks=all` still succeed |
@@ -323,9 +342,9 @@ Drills run on a rehearsal cluster only; none was run here.
 |---|---|---|
 | T1 | Diagnose and fix the hanging CNPG backups and failing WAL archiving. Diagnosis order (read-only first): (1) does bucket `beluga-postgres-backups` exist and which S3 identity may create it; (2) is the `postgres-backup-s3-credential` Secret present and does its key pair match the `postgres-backup-service` identity (check presence and key names only, never read values); (3) network path: the `AccessDenied` reply shows the endpoint is reachable and answering, so this is unlikely the cause (the `database` namespace has no NetworkPolicy; `storage` has `default-deny-all`, `allow-cluster-dns` and `seaweedfs-data-plane-restrict`, effect not verified); (4) SeaweedFS S3 endpoint health and its identity configuration; (5) why a base backup hangs instead of failing | a `completed` Backup, `ContinuousArchiving=True` and a set `firstRecoverabilityPoint` — **met as of 2026-12-01 (U1)**; the October cause was not re-investigated |
 | T2 | Read-only backup-freshness check in `scripts/ops/` | fails in the current state (L4) |
-| T3 | Migrate from in-tree `barmanObjectStore`/`retentionPolicy`, deprecated since 1.26 [S1], to the Barman Cloud Plugin (or record an owner decision to stay), and update `check-postgres-backup-config.py` — **step 1 done in the repository** (plugin installed by the bootstrap, D-BCP-1); step 2, `postgres-main`, has a written procedure (D-BCP-3, runbook) and is not done | the static check and a restore drill pass with the new mechanism |
+| T3 | Migrate from in-tree `barmanObjectStore`/`retentionPolicy`, deprecated since 1.26 [S1], to the Barman Cloud Plugin (or record an owner decision to stay), and update `check-postgres-backup-config.py` — **step 1 done in the repository** (plugin installed by the bootstrap, D-BCP-1); step 2, `postgres-main`, is **implemented in the repository, not yet live** (D-BCP-3, 2026-12-03; checker updated) | the static check and a restore drill pass with the new mechanism |
 | T4 | Restore drill script (scratch namespace) — **done 2026-12-01** (`tests/34`, D-DR-1) | 4 of 4 live runs passed (U3) |
-| T8 | Backups for `platform-system/manager-db` (U6) — **implemented in the repository, not yet live** (D-BCP-2, plugin ObjectStore + ScheduledBackup) | a completed Backup and the drill pointed at it; the drill cannot read a plugin ObjectStore yet (runbook, D-BCP-3 step 4) |
+| T8 | Backups for `platform-system/manager-db` (U6) — **live since 2026-12-02** (D-BCP-2, plugin ObjectStore + ScheduledBackup) | a completed Backup (**met live 2026-12-02**) and the drill pointed at it: `tests/34` can now restore from a plugin ObjectStore (`RESTORE_SOURCE=platform-system/manager-db`, D-BCP-6), not yet run live |
 | T9 | Read-only S3 identity for the restore drill (U8) | the drill restores with it; a write attempt is denied |
 | T10 | Restore drill from the off-node copy (2.5): copy back into a rebuilt primary SeaweedFS, then recover | `tests/35` passes reversed and `tests/34` restores; the time is recorded as the node-loss RTO |
 | T5 | HA values layer for CNPG and Kafka (RF 3, min ISR 2, anti-affinity) | `helm template` renders; failover/broker-loss drills pass |

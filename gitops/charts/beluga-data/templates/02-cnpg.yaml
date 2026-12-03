@@ -106,26 +106,20 @@ spec:
       # 정렬이 4–8MB를 수 초마다 흘렸으므로, 스냅숏이 늘어 한 번에 10MB를 넘기 시작하면 로그로 보인다.
       # 비용: 해당 쿼리마다 로그 한 줄. 탈출구: "-1".
       log_temp_files: "10240"
-  # Task: beluga issue #46 (backup protection: immutability, retention, integrity)
-  # CNPG 1.30 backup docs: https://cloudnative-pg.io/documentation/1.30/backup_recovery/
-  # Note: retentionPolicy is a direct child of spec.backup (pattern: ^[1-9][0-9]*[dwm]$),
-  # not barmanObjectStore. wal.compression enables WAL archiving for PITR (Point-In-Time Recovery).
-  backup:
-    barmanObjectStore:
-      destinationPath: "s3://beluga-postgres-backups/"
-      endpointURL: "http://seaweedfs-s3.storage.svc.cluster.local:8333"
-      s3Credentials:
-        accessKeyId:
-          name: postgres-backup-s3-credential
-          key: access-key
-        secretAccessKey:
-          name: postgres-backup-s3-credential
-          key: secret-key
-      wal:
-        compression: gzip
-      data:
-        compression: gzip
-    retentionPolicy: "30d"
+  # Task: beluga issue #46 (backup protection: immutability, retention, integrity) -> D-BCP-3 (#5).
+  # WAL archiving and base backups go through the plugin sidecar to ObjectStore postgres-main-backups
+  # (retention 30d lives there now). isWALArchiver: true allows one archiver per Cluster, so
+  # spec.backup is absent, not empty. enabled: true is CNPG's default; plugins is an atomic list, so
+  # leaving it out keeps ArgoCD OutOfSync and selfHeal re-syncing forever (D-BCP-5). serverName is the
+  # value in-tree used implicitly (the Cluster name); spelled out so the archive location never
+  # follows a rename. Adding the plugin injects the sidecar: the single instance restarts once.
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      enabled: true
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: postgres-main-backups
+        serverName: postgres-main
 ---
 apiVersion: postgresql.cnpg.io/v1
 kind: ScheduledBackup
@@ -137,9 +131,15 @@ spec:
   # "0 0 2 * * *" = 02:00:00 UTC daily off-peak backup.
   schedule: "0 0 2 * * *"
   backupOwnerReference: self
-  method: barmanObjectStore
+  # On a new cluster, a first base backup right away (as manager-db). On an existing cluster CNPG
+  # ignores it (the schedule has run before), so the first plugin backup is the next 02:00 run or an
+  # on-demand one (runbook, D-BCP-3).
+  immediate: true
   cluster:
     name: postgres-main
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
 
 ---
 # D-SSDB-1: Superset 메타데이터 전용 DB. beluga_meta는 Airflow 메타데이터 DB라(Airflow FAB ab_* 보유) 쓰지 않는다.
@@ -175,3 +175,57 @@ spec:
     name: postgres-main
   ensure: present
   databaseReclaimPolicy: retain
+---
+# D-BCP-3 (#5, owner approved 2026-12-03): postgres-main backs up through the CNPG Barman Cloud Plugin
+# v0.16.0 (installed by the bootstrap in cnpg-system, D-BCP-1) instead of the in-tree
+# spec.backup.barmanObjectStore, which CNPG 1.30 deprecates and a later minor removes. Plugin docs
+# (v0.16.0 web/docs/migration.md): copy barmanObjectStore field for field into ObjectStore
+# .spec.configuration, move retentionPolicy to .spec.retentionPolicy, then switch the Cluster in one
+# atomic change. Same destinationPath and the same server name (postgres-main, the in-tree default and
+# the plugin default) keep the existing base backups and WAL archive one catalogue: the timeline
+# continues and older recovery points stay usable. The plugin's empty-archive check runs only when
+# PGDATA holds .check-empty-wal-archive (created at initdb/restore, removed after the first archived
+# WAL); the live pod has none (2026-12-03), so the switch does not trip it.
+# Credentials: the existing Secret database/postgres-backup-s3-credential (bootstrap-owned, never
+# rendered), same identity postgres-backup-service, same bucket. serverName is left empty here on
+# purpose: the plugin rejects it in the ObjectStore (it is a Cluster plugin parameter).
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: postgres-main-backups
+  namespace: database
+  annotations:
+    # Before the Cluster (wave 0): the sidecar resolves this object when the instance pod starts.
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  retentionPolicy: "30d"
+  configuration:
+    destinationPath: "s3://beluga-postgres-backups/"
+    endpointURL: "http://seaweedfs-s3.storage.svc.cluster.local:8333"
+    s3Credentials:
+      accessKeyId:
+        name: postgres-backup-s3-credential
+        key: access-key
+      secretAccessKey:
+        name: postgres-backup-s3-credential
+        key: secret-key
+    wal:
+      compression: gzip
+    data:
+      compression: gzip
+  instanceSidecarConfiguration:
+    # Sized from the live manager-db sidecar (same image, 2026-12-03 kubectl top: 1m CPU, 17Mi idle)
+    # and the in-tree postgres-main base backups it replaces (145 MB of databases, 15-38 s each, no
+    # visible step in pod memory at 30 s resolution). The request covers idle plus a gzip upload; the
+    # limit leaves room for barman-cloud-backup and the 30-minute retention pass over 30 days of WAL.
+    # worker-2 (postgres-main's PV) had 7854Mi of ~10083Mi requested: +128Mi.
+    # Cost: OOM kills an upload or an archive call, which CNPG retries (WAL waits in pg_wal).
+    # Escape hatch: raise after measuring the first plugin base backup.
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+        ephemeral-storage: 64Mi
+      limits:
+        memory: 512Mi
+        ephemeral-storage: 1Gi

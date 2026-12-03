@@ -9,7 +9,10 @@
    at a different time than postgres-main; credentials from a Secret, never rendered; disabling the value
    removes all three. Own bucket and own bucket-scoped SeaweedFS identity; manager-db pods reach S3 only
    (not the unauthenticated filer port).
-3. postgres-main is unchanged (D-BCP-3): still in-tree barmanObjectStore, no plugin.
+3. postgres-main (D-BCP-3): migrated to the plugin with the same destination, credentials, retention and
+   server name as the in-tree configuration it replaces, so the existing archive stays one catalogue;
+   ObjectStore before the Cluster; in-tree spec.backup gone; ScheduledBackup with method plugin; the
+   off-node copy still follows the same bucket; its pods (sidecar included) still reach S3.
 """
 import base64
 import json
@@ -207,11 +210,73 @@ class ManagerDbBackupTest(unittest.TestCase):
         self.assertEqual(rule["ports"], [{"protocol": "TCP", "port": 8333}])
 
 
-class PostgresMainUnchangedTest(unittest.TestCase):
-    def test_still_in_tree(self):
-        spec = one(render(DATA), "Cluster", "postgres-main")["spec"]
-        self.assertIn("barmanObjectStore", spec["backup"])
-        self.assertNotIn("plugins", spec)
+class PostgresMainPluginTest(unittest.TestCase):
+    """D-BCP-3: the values the in-tree spec.backup.barmanObjectStore had before the migration (main
+    at 51b16cd). They must carry over unchanged, or the plugin writes a second catalogue."""
+    IN_TREE = {
+        "destinationPath": "s3://beluga-postgres-backups/",
+        "endpointURL": "http://seaweedfs-s3.storage.svc.cluster.local:8333",
+        "s3Credentials": {
+            "accessKeyId": {"name": "postgres-backup-s3-credential", "key": "access-key"},
+            "secretAccessKey": {"name": "postgres-backup-s3-credential", "key": "secret-key"},
+        },
+        "wal": {"compression": "gzip"},
+        "data": {"compression": "gzip"},
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        cls.data = render(DATA)
+        cls.platform = render(PLATFORM)
+        cls.values = yaml.safe_load((DATA / "values.yaml").read_text(encoding="utf-8"))
+
+    def test_object_store_is_the_in_tree_configuration(self):
+        store = one(self.data, "ObjectStore", "postgres-main-backups")
+        self.assertEqual(store["apiVersion"], "barmancloud.cnpg.io/v1")
+        self.assertEqual(store["metadata"]["namespace"], "database")
+        self.assertEqual(store["spec"]["configuration"], self.IN_TREE)
+        self.assertEqual(store["spec"]["retentionPolicy"], "30d")
+        res = store["spec"]["instanceSidecarConfiguration"]["resources"]
+        for key in ("memory", "ephemeral-storage"):
+            self.assertIn(key, res["requests"])
+            self.assertIn(key, res["limits"])
+        cluster = one(self.data, "Cluster", "postgres-main")
+        wave = lambda d: int(d["metadata"].get("annotations", {}).get("argocd.argoproj.io/sync-wave", "0"))
+        self.assertLess(wave(store), wave(cluster))
+
+    def test_cluster_uses_plugin_with_the_same_server_name(self):
+        spec = one(self.data, "Cluster", "postgres-main")["spec"]
+        self.assertNotIn("backup", spec, "in-tree barmanObjectStore and the plugin cannot both archive")
+        self.assertEqual(spec["plugins"], [{"name": PLUGIN, "enabled": True, "isWALArchiver": True,
+                                            "parameters": {"barmanObjectName": "postgres-main-backups",
+                                                           "serverName": "postgres-main"}}])
+
+    def test_scheduled_backup(self):
+        sb = one(self.data, "ScheduledBackup", "postgres-main-backup")["spec"]
+        self.assertEqual(sb["method"], "plugin")
+        self.assertEqual(sb["pluginConfiguration"], {"name": PLUGIN})
+        self.assertEqual(sb["cluster"], {"name": "postgres-main"})
+        self.assertEqual(sb["backupOwnerReference"], "self")
+        self.assertEqual(sb["schedule"], "0 0 2 * * *")
+
+    def test_buckets_stay_separate_and_copy_path_unchanged(self):
+        main = one(self.data, "ObjectStore", "postgres-main-backups")["spec"]["configuration"]
+        mdb = one(self.platform, "ObjectStore", "manager-db-backups")["spec"]["configuration"]
+        self.assertNotEqual(main["destinationPath"], mdb["destinationPath"])
+        self.assertNotEqual(main["s3Credentials"], mdb["s3Credentials"])
+        bucket = main["destinationPath"][len("s3://"):].strip("/")
+        self.assertEqual(self.values["seaweedfs"]["backupCopy"]["path"], f"/buckets/{bucket}")
+
+    def test_postgres_main_pods_still_reach_s3(self):
+        # The sidecar runs in the instance pod, so it carries the same cnpg.io/cluster label.
+        pol = one(self.data, "NetworkPolicy", "seaweedfs-data-plane-restrict")
+        allowed = [r for r in pol["spec"]["ingress"]
+                   if any(f.get("namespaceSelector", {}).get("matchLabels", {}).get("kubernetes.io/metadata.name") == "database"
+                          and f.get("podSelector", {}).get("matchLabels", {}).get("cnpg.io/cluster") == "postgres-main"
+                          for f in r["from"])]
+        self.assertTrue(any({"protocol": "TCP", "port": 8333} in r["ports"] for r in allowed))
+        self.assertFalse([d for d in self.data if d["kind"] == "NetworkPolicy" and d["metadata"]["namespace"] == "database"],
+                         "a policy in database would need egress to S3 and the API server for the sidecar")
 
 
 if __name__ == "__main__":

@@ -196,7 +196,7 @@ README는 이 프로젝트가 개인/학습 규모이며 프로덕션 준비를 
 `manager-db` 백업(T8): 생기거나 Barman Cloud Plugin 전환(T3)이 버킷이나 경로를 바꾸면 `seaweedfs.backupCopy.path`도
 따라가야 한다(manager-db: D-BCP-4로 완료, 2.6 참고). 단일 노드 클러스터(Colima)는 사본을 배치할 수 없으므로 `seaweedfs.backupCopy.enabled: false`로 둔다.
 
-### 2.6 2026-12-01 갱신: Barman Cloud Plugin과 manager-db 백업 (D-BCP-1..3, 저장소 한정)
+### 2.6 2026-12-01/03 갱신: Barman Cloud Plugin, manager-db·postgres-main 백업 (D-BCP-1..6)
 
 오너가 2026-12-01에 권장안을 승인했다. 이제 저장소는 부트스트랩으로 CloudNativePG Barman Cloud Plugin v0.16.0을
 설치하고(D-BCP-1), 그것으로 `manager-db`를 전용 버킷 `beluga-manager-db-backups`에 버킷 한정 전용 identity로
@@ -211,6 +211,22 @@ D-BCP-4: 노드 밖 사본(2.5)이 `/buckets/beluga-manager-db-backups`도 따�
 모든 버킷을 비교하며, 아직 백업이 없는 추가 버킷은 보고하고 건너뛴다. D-BCP-3 이전은 postgres-main 버킷을 유지하므로
 `seaweedfs.backupCopy.path`는 바뀌지 않는다.
 
+2026-12-02부터 라이브(2026-12-03 확인): manager-db는 `ContinuousArchiving=True`, `LastBackupSucceeded=True`이고 첫 플러그인
+Backup이 14:05:08Z에 완료되어(ObjectStore 복구 창이 그 시점부터) U6이 해소됐다. follower는 컨테이너 둘을 실행한다.
+
+D-BCP-3(2026-12-03, 오너 승인. **저장소 한정, 라이브 미반영**): 이제 `postgres-main`도 플러그인으로 백업한다. 차트는
+ObjectStore `database/postgres-main-backups`를 기존 in-tree 설정과 필드 단위로 같게(같은 버킷, 엔드포인트, 자격 증명
+Secret, gzip, 보존 30일) 선언하고, Cluster는 플러그인을 WAL 아카이버로 두며 in-tree가 암묵적으로 쓰던 이름
+`serverName: postgres-main`을 명시한다. 그래서 기존 베이스 백업과 WAL 아카이브가 한 카탈로그로 남는다. `spec.backup`은
+없어졌고 ScheduledBackup은 `method: plugin`이다. 동기화는 postgres-main을 한 번 재시작한다(사이드카 주입, 연결 거부 추정
+30초~4분, 미측정). 그동안 쓰인 WAL은 `pg_wal`에서 기다렸다가 같은 곳으로 아카이브되므로 구멍이 없다. 경보는 그대로
+작동한다(`cnpg_collector_pg_wal*`은 인스턴스 매니저가 낸다. manager-db에서 라이브 확인). D-BCP-6: `tests/34`가 플러그인
+ObjectStore에서 복원하고(롤백 대비 in-tree도 유지) `RESTORE_SOURCE=platform-system/manager-db`를 받으므로, 실행하면 T8의
+훈련 부분이 닫힌다. 증거: 렌더·단위 테스트, `check-postgres-backup-config.py`, Cluster·ObjectStore·ScheduledBackup과 훈련이
+만드는 객체의 라이브 API 대상 server-side dry run(`--field-manager=argocd-controller`). CNPG deprecation 경고는 옛
+매니페스트에서만 나온다. 중단, 머지 후 확인, 롤백:
+[runbooks/cnpg-barman-cloud-plugin-ko.md](runbooks/cnpg-barman-cloud-plugin-ko.md#d-bcp-3-postgres-main-이전-구현-라이브-미반영).
+
 ---
 
 ## 3. 인수 기준 대비 공백
@@ -221,7 +237,7 @@ D-BCP-4: 노드 밖 사본(2.5)이 `/buckets/beluga-manager-db-backups`도 따�
 | 프로덕션 프로필에 의도하지 않은 단일 인스턴스 핵심 데이터스토어 없음 | **Open** | 프로덕션 스타일 HA values가 없다. 모든 데이터스토어가 인스턴스 하나다(2.1) |
 | PostgreSQL 페일오버 시연 | **Open** | `instances: 1`이므로 페일오버가 불가능하다 |
 | 대상이 될 수 있는 브로커를 잃어도 Kafka 유지 | **Open** | 브로커는 3개지만 RF가 1이다. 브로커 하나를 잃으면 그 파티션을 쓸 수 없게 되고, 브로커 0과 2가 노드를 공유하므로(L3) 노드 하나를 잃으면 컨트롤러/브로커 3개 중 2개가 사라진다 |
-| 클린 클러스터에서 백업/복원 | **일부 완료(2026-12-01)** | 같은 클러스터에서 오브젝트 스토어로부터 PostgreSQL 복원을 시연했다(U3). 백업의 노드 밖 사본이 있다(D-DR-2, 2.5, 사본에서의 복원은 실행하지 않음). 클린 클러스터 재구축, 클러스터 밖 대상, `manager-db` 백업(U6)은 남아 있다 |
+| 클린 클러스터에서 백업/복원 | **일부 완료(2026-12-01)** | 같은 클러스터에서 오브젝트 스토어로부터 PostgreSQL 복원을 시연했다(U3). 백업의 노드 밖 사본이 있다(D-DR-2, 2.5, 사본에서의 복원은 실행하지 않음). 클린 클러스터 재구축과 클러스터 밖 대상은 남아 있다(`manager-db` 백업 U6은 2026-12-02부터 라이브) |
 | 반복 가능한 복구 검증 | **PostgreSQL 완료(2026-12-01)** | `tests/34-postgres-restore-verify.sh`(U3). 다른 데이터 저장소는 남아 있다 |
 
 ---
@@ -284,7 +300,7 @@ D1 권고(학습 프로필은 선택지 A)에 따라, 측정값을 복원 훈련
 
 | 테스트 | 인수 신호 |
 |---|---|
-| 백업 최신성 프로브 (읽기 전용) | `lastSuccessfulBackup`이 비어 있거나 선택한 RPO보다 오래되면 0이 아닌 값으로 종료 |
+| 백업 최신성 프로브 (읽기 전용) | 마지막 성공 백업이 없거나 선택한 RPO보다 오래되면 0이 아닌 값으로 종료: 플러그인 클러스터는 ObjectStore `status.serverRecoveryWindow.<server>.lastSuccessfulBackupTime`(D-BCP-3, Cluster 필드는 비어 있음), in-tree는 Cluster `status.lastSuccessfulBackup` |
 | 복원 훈련 `tests/34-postgres-restore-verify.sh` (랩, **2026-12-01 구현**) | 명시 활성화 `RESTORE_DRILL=1`. 오브젝트 스토어에서 스크래치 네임스페이스로 복구. U3a의 확인 항목, 복구 지점과 복원 시간이 4.2a 기준선 안. 워커 노드가 필요하다(단일 노드 Colima 불가) |
 | PostgreSQL 페일오버 (HA 프로필) | 프라이머리 파드를 삭제. 레플리카가 승격됨. 측정된 중단 시간을 RTO 증적으로 기록 |
 | Kafka 브로커 손실 (HA 프로필) | 브로커 하나를 중지. `acks=all`로 생산과 소비가 여전히 성공 |
@@ -315,9 +331,9 @@ D1 권고(학습 프로필은 선택지 A)에 따라, 측정값을 복원 훈련
 |---|---|---|
 | T1 | 멈추는 CNPG 백업과 실패하는 WAL 아카이빙을 진단하고 고친다. 진단 순서(읽기 전용 우선): (1) 버킷 `beluga-postgres-backups`가 존재하는가, 어떤 S3 식별자가 생성할 수 있는가; (2) `postgres-backup-s3-credential` Secret이 존재하고 키 쌍이 `postgres-backup-service` 식별자와 일치하는가(존재와 키 이름만 확인하고 값은 절대 읽지 않는다); (3) 네트워크 경로: `AccessDenied` 응답은 엔드포인트가 도달 가능하고 응답한다는 뜻이므로 원인일 가능성이 낮다(`database` 네임스페이스에는 NetworkPolicy가 없고, `storage`에는 `default-deny-all`, `allow-cluster-dns`, `seaweedfs-data-plane-restrict`가 있으며 그 영향은 검증하지 않았다); (4) SeaweedFS S3 엔드포인트 상태와 식별자 설정; (5) 베이스 백업이 실패하지 않고 멈추는 이유 | `completed` Backup, `ContinuousArchiving=True`, 설정된 `firstRecoverabilityPoint` — **2026-12-01 기준 충족(U1)**. 10월의 원인은 다시 조사하지 않았다 |
 | T2 | `scripts/ops/`에 읽기 전용 백업 최신성 검사를 추가한다 | 현재 상태에서 실패(L4) |
-| T3 | 1.26부터 deprecated인 in-tree `barmanObjectStore`/`retentionPolicy` [S1]에서 Barman Cloud Plugin으로 이전한다(또는 유지하기로 한 Owner decision을 기록한다). `check-postgres-backup-config.py`도 갱신한다 — **1단계는 저장소에서 완료**(부트스트랩이 플러그인 설치, D-BCP-1). 2단계 `postgres-main`은 절차만 작성(D-BCP-3, 런북)했고 미실행 | 새 메커니즘에서 정적 검사와 복구 드릴이 통과 |
+| T3 | 1.26부터 deprecated인 in-tree `barmanObjectStore`/`retentionPolicy` [S1]에서 Barman Cloud Plugin으로 이전한다(또는 유지하기로 한 Owner decision을 기록한다). `check-postgres-backup-config.py`도 갱신한다 — **1단계는 저장소에서 완료**(부트스트랩이 플러그인 설치, D-BCP-1). 2단계 `postgres-main`은 **저장소에 구현, 라이브 미반영**(D-BCP-3, 2026-12-03, 검사기 갱신) | 새 메커니즘에서 정적 검사와 복구 드릴이 통과 |
 | T4 | 복원 훈련 스크립트(스크래치 네임스페이스) — **2026-12-01 완료**(`tests/34`, D-DR-1) | 라이브 4회 중 4회 통과(U3) |
-| T8 | `platform-system/manager-db` 백업(U6) — **저장소에 구현, 라이브 미반영**(D-BCP-2, 플러그인 ObjectStore + ScheduledBackup) | 완료된 Backup과 그것을 대상으로 한 훈련. 훈련은 아직 플러그인 ObjectStore를 읽지 못한다(런북, D-BCP-3 4단계) |
+| T8 | `platform-system/manager-db` 백업(U6) — **2026-12-02부터 라이브**(D-BCP-2, 플러그인 ObjectStore + ScheduledBackup) | 완료된 Backup(**2026-12-02 라이브 충족**)과 그것을 대상으로 한 훈련: `tests/34`가 이제 플러그인 ObjectStore에서 복원할 수 있다(`RESTORE_SOURCE=platform-system/manager-db`, D-BCP-6), 라이브 미실행 |
 | T9 | 복원 훈련용 읽기 전용 S3 식별자(U8) | 그것으로 복원하고 쓰기 시도는 거부됨 |
 | T10 | 노드 밖 사본에서 복원 훈련(2.5): 재구축한 주 SeaweedFS로 되돌려 복사한 뒤 복구 | `tests/35`가 역방향으로 통과하고 `tests/34`가 복원함. 시간을 노드 손실 RTO로 기록 |
 | T5 | CNPG와 Kafka용 HA values 레이어(RF 3, min ISR 2, anti-affinity) | `helm template`이 렌더링됨. 페일오버/브로커 손실 훈련 통과 |

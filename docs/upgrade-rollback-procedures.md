@@ -104,7 +104,7 @@ control plane before kubelets [S2]; ArgoCD read per-minor upgrade notes [S3]; St
 
 1. `make validate` and `make drift-live` pass (the latter reports no unauthorized drift).
 2. All three Applications `Synced/Healthy`; no hook Job in `Failed` (G1).
-3. **Recovery point exists**: CNPG `status.lastSuccessfulBackup` is recent and `firstRecoverabilityPoint` is set. CNPG recovery needs a physical base backup; a WAL archive alone is not enough [S4b]. Today this gate fails (L3).
+3. **Recovery point exists**: with the Barman Cloud Plugin (postgres-main after D-BCP-3, manager-db) the ObjectStore's `status.serverRecoveryWindow.<server>` has a recent `lastSuccessfulBackupTime` and a `firstRecoverabilityPoint` (the plugin leaves the Cluster's fields empty); with in-tree Barman Cloud, the Cluster's `status.lastSuccessfulBackup` and `firstRecoverabilityPoint`. CNPG recovery needs a physical base backup; a WAL archive alone is not enough [S4b]. Today this gate fails (L3).
 4. k3s datastore snapshot taken on the version being left (k3s rollback of a minor version needs a snapshot taken on the older minor [S1b]); datastore type is **not verified live**.
 5. Compatibility check: the target versions appear in the lifecycle matrix (4.7) as supported, and the vendor release notes were read (ArgoCD, Strimzi, CNPG, Flink operator).
 6. Stateful specifics: Kafka `min.insync.replicas` and topic replication known (L4/section 5), Flink job list and last checkpoint recorded (G2).

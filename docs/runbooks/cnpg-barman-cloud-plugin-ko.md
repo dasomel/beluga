@@ -3,7 +3,7 @@
 [English](cnpg-barman-cloud-plugin.md) | 한국어
 
 CNPG 1.30.0, CloudNativePG Barman Cloud Plugin v0.16.0, SeaweedFS 4.41 기준이다(고정 버전은
-[VERSIONS.md](../../VERSIONS.md)). 이슈 #5. 오너가 2026-12-01에 권장안을 승인했다.
+[VERSIONS.md](../../VERSIONS.md)). 이슈 #5. 오너가 2026-12-01에 권장안을, 2026-12-03에 postgres-main 이전(D-BCP-3)을 승인했다.
 
 CNPG 1.30은 in-tree Barman Cloud 지원(`spec.backup.barmanObjectStore`, `externalClusters[].barmanObjectStore`)을
 deprecated로 두고 1.31.0에서 제거한다고 경고한다. 대체재는 Barman Cloud Plugin(CNPG-I)이다. `cnpg-system`의
@@ -12,15 +12,17 @@ deprecated로 두고 1.31.0에서 제거한다고 경고한다. 대체재는 Bar
 | ID | 결정 | 상태 |
 |---|---|---|
 | D-BCP-1 | CNPG 오퍼레이터처럼 부트스트랩이 플러그인을 설치한다: SHA-256으로 고정한 업스트림 매니페스트, 플러그인·사이드카 이미지를 digest로 고정하고 플러그인 파드 자원을 제한하며 컨트롤 플레인이 아닌 노드를 선호하는 kustomize 오버레이 | 구현 |
-| D-BCP-2 | `platform-system/manager-db`를 플러그인으로 백업한다. 전용 버킷 `beluga-manager-db-backups`, 전용 SeaweedFS identity `manager-db-backup-service`(그 버킷에만 Read/Write/List/Tagging). 매일 02:30 베이스 백업(postgres-main은 02:00), 보존 30일, WAL 아카이빙 | 구현, 라이브 미반영 |
-| D-BCP-3 | `postgres-main`은 아래 절차로 별도 변경에서 이전한다. 그때까지 in-tree Barman Cloud를 유지한다 | 절차만 |
-| D-BCP-4 | 노드 밖 사본(D-DR-2)을 `beluga-manager-db-backups`로 넓힌다: `seaweedfs-backup-sync` 파드에 두 번째 `weed filer.sync` 컨테이너(`seaweedfs.backupCopy.extraPaths`). 4.41은 프로세스당 `-a.path`/`-b.path` 하나만 받는다. 체크포인트가 경로별이라 두 follower는 독립이다 | 구현, 라이브 미반영 |
+| D-BCP-2 | `platform-system/manager-db`를 플러그인으로 백업한다. 전용 버킷 `beluga-manager-db-backups`, 전용 SeaweedFS identity `manager-db-backup-service`(그 버킷에만 Read/Write/List/Tagging). 매일 02:30 베이스 백업(postgres-main은 02:00), 보존 30일, WAL 아카이빙 | 라이브(첫 플러그인 Backup 2026-12-02T14:05Z 완료, `ContinuousArchiving=True`) |
+| D-BCP-3 | `postgres-main`을 별도 변경에서 플러그인으로 이전한다: 같은 대상·자격 증명·보존·서버 이름, Cluster는 한 번의 원자적 변경, ObjectStore를 먼저 만든다 | 구현, 라이브 미반영 |
+| D-BCP-4 | 노드 밖 사본(D-DR-2)을 `beluga-manager-db-backups`로 넓힌다: `seaweedfs-backup-sync` 파드에 두 번째 `weed filer.sync` 컨테이너(`seaweedfs.backupCopy.extraPaths`). 4.41은 프로세스당 `-a.path`/`-b.path` 하나만 받는다. 체크포인트가 경로별이라 두 follower는 독립이다 | 라이브(follower 컨테이너 둘 실행 중, 2026-12-03) |
+| D-BCP-5 | 모든 `spec.plugins` 항목에 `enabled: true`를 명시한다: CNPG가 기본값을 채우고 리스트가 atomic이라 생략하면 ArgoCD가 OutOfSync로 남는다 | 구현(manager-db 라이브, postgres-main은 D-BCP-3과 함께) |
+| D-BCP-6 | `tests/34`가 원본의 선언대로 복원한다: 플러그인 원본은 훈련 네임스페이스 ObjectStore 사본과 `externalClusters[].plugin`으로, 복구 지점은 `ObjectStore.status.serverRecoveryWindow`에서 읽는다. 롤백 대비 in-tree도 지원. `RESTORE_SOURCE=platform-system/manager-db`로 manager-db를 훈련한다(T8) | 구현, 라이브 미실행 |
 
 버킷 하나에 클러스터별 접두사를 두지 않고 버킷을 나눈 이유: SeaweedFS 4.41은 동작을 객체 키 접두사로 좁힐 수
 있지만, 버킷 레벨 요청(빈 키, 예: `ListObjects`, `HeadBucket`)은 접두사 규칙과 일치하지 않는데 barman은 이 요청이
 필요하다. 버킷을 나누면 각 백업 자격 증명은 다른 클러스터의 백업을 읽거나 지울 수 없다.
 
-postgres-main을 같은 변경에서 이전하지 않는 이유: Cluster에 플러그인을 추가하면 사이드카가 주입되어 인스턴스 파드가
+postgres-main을 나중의 별도 변경(D-BCP-3)에서 이전한 이유: Cluster에 플러그인을 추가하면 사이드카가 주입되어 인스턴스 파드가
 재시작한다. postgres-main은 모든 플랫폼 DB와 CDC 슬롯을 맡고, 복원 훈련(`tests/34`)과
 `scripts/ci/check-postgres-backup-config.py`는 in-tree를 전제로 하며, WAL 아카이버 교체는 공백을 남기면 안 된다.
 manager-db를 먼저 하면 1 Gi 감사 DB로 플러그인, 네트워크 경로, 사이드카 크기를 검증할 수 있다.
@@ -85,44 +87,130 @@ bash tests/35-postgres-backup-copy-verify.sh
 kubectl top nodes
 ```
 
-이 변경은 게이트웨이와 인증을 건드리지 않는다. manager-db 대상 복원 훈련은 아직 자동화되지 않았다: `tests/34`는
-in-tree `barmanObjectStore`만 읽는다(D-BCP-3 4단계).
+이 변경은 게이트웨이와 인증을 건드리지 않는다. manager-db 대상 복원 훈련은
+`RESTORE_DRILL=1 RESTORE_SOURCE=platform-system/manager-db bash tests/34-postgres-restore-verify.sh`다(D-BCP-6).
 
-## D-BCP-3: postgres-main 이전 절차 (미실행)
+## D-BCP-3: postgres-main 이전 (구현, 라이브 미반영)
 
-목표: 같은 오브젝트 스토어, 같은 계보, WAL 공백 없음, 복원 훈련 계속 통과.
+오너가 2026-12-03에 승인했다. 플러그인 v0.16.0의 이전 가이드(태그 v0.16.0의 `web/docs/migration.md`)를 따른다:
+`spec.backup.barmanObjectStore`를 ObjectStore로 옮기고, Cluster를 한 번의 원자적 변경으로 바꾸고, ScheduledBackup을
+바꾸고, 메트릭을 갱신한다.
 
-1. **전제.** 플러그인이 설치되어 정상; manager-db 백업 검증 완료(위 절); postgres-main `ContinuousArchiving=True`와
-   최근 completed Backup; 같은 변경에 CNPG 업그레이드 없음; `kubectl top nodes`로 postgres-main 노드에 128 Mi
-   사이드카 여유 확인.
-2. **같은 대상의 ObjectStore.** `database/postgres-main-backups`(`barmancloud.cnpg.io/v1`)를 만든다. `configuration`은
-   현재 `spec.backup.barmanObjectStore`와 필드 단위로 같다: `destinationPath: s3://beluga-postgres-backups/`, 같은
-   `endpointURL`, `postgres-backup-s3-credential`의 `s3Credentials`, `wal`/`data` gzip. `retentionPolicy: "30d"`는
-   `spec.retentionPolicy`로 옮긴다. ObjectStore에는 `serverName`을 두지 않는다. 버킷과 서버 이름이 같으면 barman이 같은
-   카탈로그를 본다: 이전 베이스 백업과 WAL을 계속 쓸 수 있고 타임라인이 이어진다.
-3. **원자적 Cluster 변경 한 번**(커밋 하나, 동기화 하나): `spec.backup.barmanObjectStore`를 지우고
-   `spec.plugins: [{name: barman-cloud.cloudnative-pg.io, isWALArchiver: true, parameters:
-   {barmanObjectName: postgres-main-backups, serverName: postgres-main}}]`를 추가한다. `spec.backup`은 빈 값이 아니라
-   없앤다. ScheduledBackup `postgres-main-backup`을 `method: plugin`, `pluginConfiguration:
-   {name: barman-cloud.cloudnative-pg.io}`로 바꾼다. CNPG가 사이드카 주입을 위해 인스턴스 파드를 재시작한다. 재시작 동안
-   PostgreSQL은 WAL을 `pg_wal`에 두고, 새 아카이버가 이전 아카이버가 멈춘 지점부터 보낸다 — 대상과 서버 이름이 같아
-   아카이브가 이어진다. 짧은 작업 창을 잡는다: 모든 플랫폼 DB와 Debezium 슬롯이 PostgreSQL 재시작을 한 번 겪는다.
-4. **복원 훈련.** `tests/34`가 `spec.backup.barmanObjectStore` 대신 원본의 플러그인 파라미터를 읽고,
-   `externalClusters: [{name: origin, plugin: {name: barman-cloud.cloudnative-pg.io, parameters:
-   {barmanObjectName: <훈련용 ObjectStore 사본>, serverName: postgres-main}}}]`와 `bootstrap.recovery.source: origin`으로
-   복원하게 한다. 훈련 네임스페이스에는 지금처럼 ObjectStore 사본과 자격 증명 사본이 필요하다. 원본 클러스터를 인자로
-   받게 확장해 manager-db도 대상으로 삼는다(T8 인수 조건).
-5. **검사.** `scripts/ci/check-postgres-backup-config.py`(`barmanObjectStore` 대신 ObjectStore + plugin),
-   `check-seaweedfs-volume-limits.py`(보존 기간을 ObjectStore에서 읽음), `tests/test_cnpg_barman_plugin.py`
-   (`PostgresMainUnchangedTest` 반전)를 갱신한다.
-6. **검증.** 재시작을 거치며 `ContinuousArchiving=True`, `pg_stat_archiver.failed_count` 불변, `last_archived_wal` 진행;
-   새 플러그인 Backup 완료; ObjectStore 복구 창이 마지막 in-tree 베이스 백업 이전에서 시작(계보 유지);
-   `RESTORE_DRILL=1 tests/34-postgres-restore-verify.sh` 통과; native Barman Cloud에 대한 CNPG admission 경고가 사라짐.
-7. **롤백.** 커밋을 되돌린다: Cluster가 `barmanObjectStore`(같은 대상)를 되찾고, 파드가 다시 재시작하며 in-tree
-   아카이버가 `pg_wal`에서 이어 간다. 그 사이 플러그인이 만든 백업은 버킷에 남고 두 방식 모두 읽을 수 있다(같은 barman
-   구조).
+### 차트가 선언하는 것
 
-6단계가 끝나면 CNPG 1.31 업그레이드는 더 이상 Barman Cloud에 막히지 않는다.
+| 객체 | 이전 | 이후 |
+|---|---|---|
+| `database/postgres-main-backups` (ObjectStore, wave -1) | — | `configuration` = 기존 `barmanObjectStore`와 필드 단위로 동일(`s3://beluga-postgres-backups/`, 같은 엔드포인트, `postgres-backup-s3-credential`, `wal`/`data` gzip). `retentionPolicy: "30d"`를 이리로 옮김. `serverName` 없음(플러그인이 거기서는 거부). 사이드카 request CPU 50m, 메모리 128 Mi, ephemeral 64 Mi, limit 메모리 512 Mi, ephemeral 1 Gi |
+| `database/postgres-main` (Cluster, wave 0) | `spec.backup.barmanObjectStore` + `spec.backup.retentionPolicy` | `spec.backup` 없음. `spec.plugins: [{name: barman-cloud.cloudnative-pg.io, enabled: true, isWALArchiver: true, parameters: {barmanObjectName: postgres-main-backups, serverName: postgres-main}}]` |
+| `database/postgres-main-backup` (ScheduledBackup) | `method: barmanObjectStore` | `method: plugin`, `pluginConfiguration: {name: barman-cloud.cloudnative-pg.io}`, `immediate: true`(새 ScheduledBackup에만 작동) |
+
+연속성이 유지되는 이유: barman은 카탈로그를 버킷과 서버 이름으로 구분한다. in-tree는
+`s3://beluga-postgres-backups/postgres-main/`에 썼고(서버 이름 기본값은 Cluster 이름), 플러그인 파라미터
+`serverName: postgres-main`도 같은 곳에 쓴다. 그래서 기존 베이스 백업과 WAL이 한 카탈로그로 남고, 타임라인이 이어지며,
+플러그인의 30일 보존이 in-tree 백업에도 적용된다. 플러그인의 "WAL 아카이브가 비어 있어야 한다" 검사는 PGDATA에
+`.check-empty-wal-archive`가 있을 때만 돈다(initdb나 복원 때 생기고 첫 WAL 아카이브 뒤 지워짐). 라이브 `postgres-main-1`에는
+없으므로(2026-12-03 확인) 전환이 이 검사에 걸리지 않는다. CNPG admission 경고("Native support for Barman Cloud backups
+and recovery is deprecated ... Found usage in: spec.backup.barmanObjectStore")는 옛 매니페스트의 server dry run에는
+나오고 새 매니페스트에는 나오지 않는다.
+
+바뀌지 않는 것: 버킷, SeaweedFS identity `postgres-backup-service`와 그 Secret, 노드 밖 사본 경로
+(`seaweedfs.backupCopy.path`, `tests/35`), 02:00 일정, 경보 규칙. NetworkPolicy 변경은 필요 없다: `database`에는
+NetworkPolicy가 없어 S3와 API 서버로의 egress가 열려 있고, 사이드카는 인스턴스 파드 안에서 돌므로
+`seaweedfs-data-plane-restrict`의 `cnpg.io/cluster: postgres-main` 규칙이 이미 허용한다. `cnpg-system`의 플러그인 파드는
+CNPG 오퍼레이터가 부르며 인스턴스 파드가 부르지 않는다(사이드카는 파드 안 소켓으로 인스턴스 매니저와 통신).
+
+경보와 메트릭: `WalArchiveBacklog`와 `PgWalDirectoryLarge`는 인스턴스 매니저가 `pg_wal`에서 계산하는
+`cnpg_collector_pg_wal_archive_status`, `cnpg_collector_pg_wal`을 읽으며 아카이버와 무관하다. 라이브 증거: 이미 플러그인을
+쓰는 `manager-db`가 둘 다 보고한다(2026-12-03, `ready=0`, `done=34`). 플러그인은 백업 메트릭만 이름을 바꾼다
+(`cnpg_collector_last_available_backup_timestamp`, `..._last_failed_backup_timestamp`,
+`..._first_recoverability_point` → `barman_cloud_cloudnative_pg_io_*`). 이 저장소의 규칙과 스크레이프 필터는 이를 쓰지
+않는다. Cluster 조건 `ContinuousArchiving`과 `LastBackupSucceeded`는 유지되지만(manager-db 둘 다 `True`), 플러그인은
+Cluster의 `status.firstRecoverabilityPoint`와 `status.lastSuccessfulBackup`을 비워 둔다.
+`ObjectStore.status.serverRecoveryWindow.<server>`를 읽는다. `tests/34`가 그렇게 한다(D-BCP-6).
+
+### 머지가 ArgoCD에 닿기 전
+
+읽기 전용, 격리 kubeconfig로:
+
+```bash
+kubectl -n cnpg-system get deploy barman-cloud                                   # 1/1
+kubectl -n platform-system get cluster manager-db -o jsonpath='{range .status.conditions[*]}{.type}={.status}{"\n"}{end}'
+kubectl -n database get cluster postgres-main -o jsonpath='{range .status.conditions[*]}{.type}={.status}{"\n"}{end}'
+kubectl -n database get backup -l cnpg.io/cluster=postgres-main                   # 최근 completed 하나
+kubectl -n database exec postgres-main-1 -c postgres -- ls -a /var/lib/postgresql/data/pgdata | grep -c check-empty-wal-archive   # 0
+kubectl -n database exec postgres-main-1 -c postgres -- psql -AtXc "select archived_count, last_archived_wal, failed_count from pg_stat_archiver"
+kubectl top nodes                                                                 # postgres-main 노드에 +128 Mi 여유
+```
+
+작업 창을 고른다: 02:00 UTC(베이스 백업)와 Iceberg 유지보수 시간을 피한다. 플러그인(과 CRD)이 없으면 Cluster가
+바뀌기 전에 알 수 없는 kind `ObjectStore`로 동기화가 실패하므로 postgres-main은 in-tree 아카이빙을 계속한다. 플러그인을
+설치하고(`scripts/gitops/install-barman-cloud-plugin.sh`) 다시 동기화한다.
+
+### 예상 중단
+
+- **postgres-main이 한 번 재시작한다.** 플러그인을 추가하면 파드가 바뀌고(사이드카 주입), 인스턴스가 하나라 CNPG가
+  파드를 지우고 다시 만든다. 모든 플랫폼 DB(shop, Airflow, Keycloak, Lakekeeper, OpenFGA, Superset, OpenMetadata)와
+  Debezium 슬롯이 PostgreSQL 재시작을 한 번 겪는다. 연결 거부 추정 **약 30초~4분**: 2026-12-02에는 새 파드가 생성 11초
+  뒤 Ready였고, 앞선 재시작 주변 스크레이프 공백은 최대 60초였다. `worker-2`는 사이드카 이미지(약 98 MiB, `worker-3`에만
+  캐시)를 아직 받지 않아 pull 시간이 더해진다. 상한은 `smartShutdownTimeout`(기본 180초)이다: smart 단계에서는 새 연결을
+  거부하고 풀 클라이언트는 연결을 유지하며, 이후 CNPG가 fast shutdown을 한다. 이 변경에서 측정하지 않았다.
+- **아카이빙 공백 = 재시작 시간.** 파드가 내려가 있는 동안에는 쓰기가 없어 WAL도 생기지 않는다. 종료 전에 쓰였고 아직
+  아카이브되지 않은 WAL은 PVC의 `pg_wal`에 `.ready`로 남고, 새 사이드카가 같은 곳으로 먼저 보낸다. WAL 유실과 아카이브
+  구멍은 없다. 클라이언트는 스스로 재연결하고 Debezium은 슬롯에서 이어 간다.
+- **첫 플러그인 베이스 백업**: 다음 02:00 UTC 실행(ScheduledBackup이 이미 돈 적이 있어 이 클러스터에서는 `immediate`가
+  작동하지 않음), 또는 전환 직후 온디맨드 백업(오너 작업):
+
+  ```bash
+  kubectl apply -f - <<'EOF'
+  apiVersion: postgresql.cnpg.io/v1
+  kind: Backup
+  metadata:
+    name: postgres-main-plugin-first
+    namespace: database
+  spec:
+    cluster:
+      name: postgres-main
+    method: plugin
+    pluginConfiguration:
+      name: barman-cloud.cloudnative-pg.io
+  EOF
+  ```
+
+  그때까지 가장 최근 베이스 백업은 마지막 in-tree 백업이며, 그 뒤 WAL이 같은 카탈로그에 이어지므로 유효하다.
+
+### 머지 후 라이브 검증
+
+```bash
+kubectl -n argocd get application beluga-data -o jsonpath='{.status.sync.status} {.status.health.status}{"\n"}'
+#   Synced Healthy이고 Synced로 유지(D-BCP-5 루프 없음)
+kubectl -n database get pod postgres-main-1 -o jsonpath='{.spec.initContainers[*].name} {.spec.containers[*].name}{"\n"}'
+#   postgres 옆에 plugin-barman-cloud
+kubectl -n database get cluster postgres-main -o jsonpath='{range .status.conditions[*]}{.type}={.status}{"\n"}{end}'
+#   ContinuousArchiving=True
+kubectl -n database exec postgres-main-1 -c postgres -- psql -AtXc "select archived_count, last_archived_wal, last_archived_time, failed_count from pg_stat_archiver"
+#   failed_count가 늘지 않고(PostgreSQL 17은 정상 종료를 거쳐도 이 카운터를 유지), last_archived_wal이
+#   5분(archive_timeout) 안에 머지 전 값을 넘어 진행
+kubectl -n database get backup -l cnpg.io/cluster=postgres-main
+#   02:00 이후(또는 온디맨드 Backup): method=plugin Backup이 completed
+kubectl -n database get objectstore postgres-main-backups -o jsonpath='{.status.serverRecoveryWindow.postgres-main}{"\n"}'
+#   firstRecoverabilityPoint가 30일 안에 남은 가장 오래된 in-tree 베이스 백업 시점 이하(계보 유지)
+kubectl -n database get scheduledbackup postgres-main-backup -o jsonpath='{.spec.method}{"\n"}'   # plugin
+RESTORE_DRILL=1 bash tests/34-postgres-restore-verify.sh                      # 플러그인 경로, postgres-main
+RESTORE_DRILL=1 RESTORE_SOURCE=platform-system/manager-db bash tests/34-postgres-restore-verify.sh   # T8
+bash tests/35-postgres-backup-copy-verify.sh
+kubectl -n database top pod postgres-main-1 --containers                     # 사이드카 사용량. 02:00에 다시
+```
+
+### 롤백
+
+커밋을 되돌린다. Cluster가 `spec.backup.barmanObjectStore`(같은 대상과 서버 이름)를 되찾고, CNPG가 사이드카를 빼느라
+파드가 한 번 더 재시작하며, in-tree 아카이버가 `pg_wal`에서 이어 간다. ArgoCD가 ObjectStore를 prune한다(버킷과 객체는
+남는다). 그 사이 플러그인이 만든 백업은 같은 서버 이름 아래 같은 barman 구조라 in-tree 복구로도 읽을 수 있고, `tests/34`는
+다시 in-tree 원본을 따른다. 롤백 때도 빈 아카이브 검사는 돌지 않는다(표시 파일 없음). 어느 쪽에서도 다른 `serverName`을
+넣지 않는다: 두 번째 카탈로그가 시작된다.
+
+이 변경이 라이브로 반영·검증되면 1.30 이후의 CNPG 업그레이드는 더 이상 Barman Cloud에 막히지 않는다(CNPG 1.30 admission
+경고는 1.31.0 제거, 플러그인 v0.16.0 문서는 1.32.0이라고 적는다).
 
 ## 탈출구
 
