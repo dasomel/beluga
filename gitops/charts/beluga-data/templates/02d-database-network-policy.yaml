@@ -1,0 +1,289 @@
+{{- $openmetadata := dig "openmetadata" "enabled" false .Values.AsMap }}
+# database namespace-wide default-deny (Ingress + Egress), #125 T-011/T-015 (D-NP-DB-1).
+# Pods in this namespace and their labels (all from this repository or the CNPG operator):
+#   - cnpg.io/cluster=postgres-main: the CNPG instance pod(s) of Cluster postgres-main (02-cnpg.yaml; postgres,
+#     the metrics exporter 9187, the instance manager 8000 and the injected plugin-barman-cloud sidecar) and the
+#     operator's short-lived initdb/join/recovery Job pods, which carry the same label.
+#   - app=shop-gen (only with shopGenerator.enabled, 13b-shop-gen.yaml): its egress is already pinned by the
+#     CiliumNetworkPolicy shop-gen-egress (postgres-main 5432, DNS, pypi FQDNs) and its PostgreSQL ingress by
+#     shop-gen-db-ingress; both stay as they are (scripts/ci/alerting_network_contract.py SHOP_SPECS).
+#   - app=shop-seed, app=db-roles-setup: ArgoCD Sync hook Jobs (02b-shop-seed.yaml, 02c-db-roles.yaml, wave 0):
+#     psql to postgres-main-rw:5432 only.
+# Allow-list derived from the repo and checked against Hubble flows (docs/runbooks/database-network-policy.md):
+#   - Callers of postgres-main 5432 (each one's DB URL names postgres-main-rw.database.svc.cluster.local):
+#     orchestration app=airflow (07-airflow.yaml SQL_ALCHEMY_CONN), analytics app=superset (08-superset.yaml),
+#     lakehouse app=lakekeeper and the app=lakekeeper-migrate hook (04-lakekeeper.yaml), governance
+#     app=openmetadata and the app=openmetadata-migration hook (11-openmetadata.yaml, only with
+#     openmetadata.enabled), iam app=keycloak (beluga-platform keycloak.yaml KC_DB_URL) and app=openfga
+#     (beluga-platform openfga.yaml, init container and server), streaming app=debezium-connect
+#     (03-strimzi-kafka.yaml connector database.hostname; WAL sender on the same port), the two hook Jobs above.
+#   - cnpg-system (CNPG operator): instance manager status/control on 8000 and 5432, same as manager-db-ingress.
+#   - platform-system app=victoria-metrics: the cnpg exporter on 9187 (files/observability/scrape.yml).
+#   - postgres-main <-> postgres-main on 5432/8000: streaming replication and instance-to-instance status once
+#     instances > 1 (today 1; CNPG networking docs).
+#   - postgres-main egress: SeaweedFS S3 (plugin sidecar WAL archive and base backups, ObjectStore
+#     postgres-main-backups endpointURL), OpenLDAP 389 (pg_hba `ldap` method for the human roles), the
+#     Kubernetes API (instance manager and sidecar; CiliumNetworkPolicy below).
+#   - Not network flows: tests and ops scripts run psql through `kubectl exec` on the local socket or 127.0.0.1
+#     (tests/02, 06, 29, 34, scripts/ops/pipeline_e2e.py), port-forward enters the pod's own network namespace,
+#     and the Manager does not reach this namespace. Kubelet probes come from the node and are not subject to
+#     these policies.
+# Ordering: the allows are sync-wave -3, the default-deny -2 (namespaces -5, LimitRanges -4, ObjectStore -1,
+# Cluster and hooks 0, shop-gen 3), so ArgoCD applies every allow before the deny.
+# Cost: a flow missing here times out (Cilium drops, no RST) and a new PostgreSQL client needs a rule here.
+# Escape hatch: git revert this file (push + ArgoCD sync); diagnosis in docs/runbooks/database-network-policy.md.
+---
+# Mandatory first exception: cluster DNS (k3s CoreDNS, k8s-app=kube-dns), same as the other covered namespaces.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-cluster-dns
+  namespace: database
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Ingress to postgres-main (shop-gen's 5432 allow stays in the CiliumNetworkPolicy shop-gen-db-ingress).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-main-ingress
+  namespace: database
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: postgres-main
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: orchestration
+          podSelector:
+            matchLabels:
+              app: airflow
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: analytics
+          podSelector:
+            matchLabels:
+              app: superset
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: lakehouse
+          podSelector:
+            matchLabels:
+              app: lakekeeper
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: lakehouse
+          podSelector:
+            matchLabels:
+              app: lakekeeper-migrate
+{{- if $openmetadata }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: governance
+          podSelector:
+            matchLabels:
+              app: openmetadata
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: governance
+          podSelector:
+            matchLabels:
+              app: openmetadata-migration
+{{- end }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: iam
+          podSelector:
+            matchLabels:
+              app: keycloak
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: iam
+          podSelector:
+            matchLabels:
+              app: openfga
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: streaming
+          podSelector:
+            matchLabels:
+              app: debezium-connect
+        - podSelector:
+            matchLabels:
+              app: shop-seed
+        - podSelector:
+            matchLabels:
+              app: db-roles-setup
+      ports:
+        - protocol: TCP
+          port: 5432
+    # CNPG operator (the whole cnpg-system namespace, as manager-db-ingress) and the other instances of this
+    # Cluster: 5432 (replication, operator SQL) and 8000 (instance manager status/control, HTTPS).
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cnpg-system
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: postgres-main
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 8000
+    # VictoriaMetrics cnpg scrape job (beluga-platform files/observability/scrape.yml; its victoria-metrics-egress
+    # already names postgres-main 9187).
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchLabels:
+              app: victoria-metrics
+      ports:
+        - protocol: TCP
+          port: 9187
+---
+# Egress (postgres-main), every destination has `to`:
+#   - storage/seaweedfs:<s3Port>: plugin-barman-cloud sidecar (WAL archive every archive_timeout, base backups
+#     from ScheduledBackup postgres-main-backup), ObjectStore endpointURL seaweedfs-s3.storage:<s3Port>;
+#     storage/seaweedfs-data-plane-restrict already admits database cnpg.io/cluster=postgres-main.
+#   - iam/openldap:389: pg_hba `ldap ldapserver=openldap.iam.svc.cluster.local` (plain LDAP, no ldaptls) for
+#     beluga-admin/beluga-engineer/beluga-analyst logins; iam has no ingress policy on openldap.
+#   - postgres-main:5432/8000: replicas stream from the primary and reach each other's instance manager.
+#   - The Kubernetes API is in the CiliumNetworkPolicy below (a NetworkPolicy ipBlock cannot select the API
+#     server identity under Cilium, D-ALERT-5/D-ALERT-14).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-main-egress
+  namespace: database
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: postgres-main
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: storage
+          podSelector:
+            matchLabels:
+              app: seaweedfs
+      ports:
+        - protocol: TCP
+          port: {{ .Values.seaweedfs.s3Port }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: iam
+          podSelector:
+            matchLabels:
+              app: openldap
+      ports:
+        - protocol: TCP
+          port: 389
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: postgres-main
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 8000
+---
+# Egress (the two Sync hook Jobs): psql to postgres-main-rw:5432 only (pg_isready + SQL files).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: database-hooks-egress
+  namespace: database
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [shop-seed, db-roles-setup]
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: postgres-main
+      ports:
+        - protocol: TCP
+          port: 5432
+{{- if .Values.cnpg.ciliumEntityEgress }}
+---
+# Egress to the Kubernetes API for the CNPG instance manager (watches its Cluster, updates status, reads the
+# Secrets/ConfigMaps it mounts, takes the primary lease) and the plugin-barman-cloud sidecar (reads the ObjectStore
+# and its credential Secret). Same entity rule as victoria-metrics-entity-egress (#410) and
+# airflow-kube-apiserver-egress (D-NP-ORCH-1): KUBERNETES_SERVICE_HOST:443 is translated to the API server on 6443.
+# Additive with the NetworkPolicies above. Cost: Cilium CRD required (every supported environment runs Cilium).
+# Escape hatch: cnpg.ciliumEntityEgress=false (non-Cilium clusters) drops this policy, so the instance manager
+# loses the API under the deny and the database default-deny is effectively unsupported there; or git revert.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: postgres-main-kube-apiserver-egress
+  namespace: database
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  endpointSelector:
+    matchLabels:
+      cnpg.io/cluster: postgres-main
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
+            - port: "443"
+              protocol: TCP
+{{- end }}
+---
+# Namespace-wide default-deny, applied after the allows above (sync-wave -2).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: database
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress

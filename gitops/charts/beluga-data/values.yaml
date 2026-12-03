@@ -55,6 +55,13 @@ cnpg:
   postgresVersion: "17"
   dbNameShop: "shop"
   dbNameMeta: "beluga_meta"
+  # D-NP-DB-1 (#125): the CiliumNetworkPolicy postgres-main-kube-apiserver-egress (toEntities kube-apiserver) lets
+  # the CNPG instance manager and the plugin-barman-cloud sidecar reach the API server under the database
+  # default-deny. Same kind of switch as airflow.ciliumEntityEgress. Supported environments (Vagrant/Kakao/colima)
+  # run Cilium. Cost: Cilium CRD required. Escape hatch: false on a non-Cilium cluster drops the CNP, so the instance
+  # manager loses the API under the deny: the database default-deny is effectively unsupported there (git revert
+  # 02d-database-network-policy.yaml instead), and tests/41 requires the CNP.
+  ciliumEntityEgress: true
   # D-DR-1 (#5): tests/34-postgres-restore-verify.sh recovers this throwaway Cluster in this
   # namespace from the postgres-main backups, then deletes both. The chart only renders the S3
   # ingress allowance for it (01-seaweedfs.yaml); the test reads these names from here.

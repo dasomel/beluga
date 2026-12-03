@@ -25,11 +25,6 @@ namespaces:
       Keycloak/OpenLDAP/OPA IAM 워크로드에 NetworkPolicy가 전혀 없다. SSO/LDAP 바인드/OPA
       질의 경로를 클러스터에서 실측하지 않고 default-deny를 추가하면 인증 자체가 끊길 수 있다.
     issue: 11
-  - namespace: database
-    reason: >-
-      shop-gen 활성 시에만 전용 Cilium egress와 가산 DB ingress가 있으며 네임스페이스 전체 default-deny는 없다.
-      Trino/Debezium/Airflow 등 기존 DB 접근 경로를 검증하지 않고 제한하면 CDC/쿼리가 끊길 수 있다.
-    issue: 11
   - namespace: streaming
     reason: >-
       Kafka(Strimzi)/Debezium/Flink 워크로드에 NetworkPolicy가 전혀 없다. CDC 프로듀서/

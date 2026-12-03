@@ -74,6 +74,16 @@ ANALYTICS_SPECS = {
     },
 }
 
+# D-NP-DB-1 (#125): the CNPG instance manager and the barman-cloud sidecar of postgres-main reach only the API server
+# entity. Cost: a policy edit needs this contract updated; escape hatch: revert the database default-deny commit.
+DATABASE_SPECS = {
+    'postgres-main-kube-apiserver-egress': {
+        'endpointSelector': {'matchLabels': {'cnpg.io/cluster': 'postgres-main'}},
+        'egress': [{'toEntities': ['kube-apiserver'], 'toPorts': [{'ports': [
+            {'port': '6443', 'protocol': 'TCP'}, {'port': '443', 'protocol': 'TCP'}]}]}],
+    },
+}
+
 def require(ok, message):
     if not ok:
         raise ValueError(message)
@@ -143,6 +153,11 @@ def validate_network(docs, cilium_enabled=True):
                     cnp['metadata'].get('namespace') == 'analytics' and
                     cnp.get('spec') == ANALYTICS_SPECS[name] and 'specs' not in cnp,
                     'analytics network policy drift')
+        elif name in DATABASE_SPECS:
+            require(cnp['apiVersion'] == 'cilium.io/v2' and
+                    cnp['metadata'].get('namespace') == 'database' and
+                    cnp.get('spec') == DATABASE_SPECS[name] and 'specs' not in cnp,
+                    'database network policy drift')
         else:
             require(name == CNP_NAME, 'unexpected CiliumNetworkPolicy')
             cnps.append(cnp)
@@ -192,6 +207,15 @@ def validate_network(docs, cilium_enabled=True):
     ]
     require(any(r.get('to') == destinations and r.get('ports') == [{'protocol': 'TCP', 'port': 9187}]
                 for r in vm['egress']), 'VM -> both CNPG exporters:9187 egress missing')
+    # D-NP-DB-1 (#125): under the database default-deny the postgres-main exporter admits only VM on 9187.
+    # Cost: a peer change needs this contract updated; escape hatch: revert the database default-deny commit.
+    vm_peer = {'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'platform-system'}},
+               'podSelector': {'matchLabels': {'app': 'victoria-metrics'}}}
+    pg = policy(docs, 'postgres-main-ingress', 'database')
+    require(pg['podSelector'] == {'matchLabels': {'cnpg.io/cluster': 'postgres-main'}} and
+            [r for r in pg['ingress'] if {'protocol': 'TCP', 'port': 9187} in r.get('ports', [])] ==
+            [{'from': [vm_peer], 'ports': [{'protocol': 'TCP', 'port': 9187}]}],
+            'postgres-main-ingress: expected VM-only 9187 rule')
     flink_dest = [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'streaming'}},
                    'podSelector': {'matchLabels': {'app': 'flink-cluster'}}}]
     require(any(r.get('to') == flink_dest and r.get('ports') == [{'protocol': 'TCP', 'port': 9249}]
@@ -305,6 +329,13 @@ def self_test_network(docs):
             {'namespaceSelector': {}}),
     ])
     mutations.extend([
+        lambda d: next(r for r in policy(d, 'postgres-main-ingress', 'database')['ingress']
+                       if {'protocol': 'TCP', 'port': 9187} in r['ports'])['from'].append({'namespaceSelector': {}}),
+        lambda d: policy(d, 'postgres-main-ingress', 'database').update(
+            ingress=[r for r in policy(d, 'postgres-main-ingress', 'database')['ingress']
+                     if {'protocol': 'TCP', 'port': 9187} not in r['ports']]),
+    ])
+    mutations.extend([
         lambda d: policy(d, 'flink-cluster-ingress', 'streaming')['ingress'][1]['from'].append(
             peer('unexpected')),
         lambda d: policy(d, 'flink-cluster-ingress', 'streaming')['ingress'][2]['from'][0].update(
@@ -324,12 +355,12 @@ def self_test_network(docs):
         lambda d: policy(d, *sync_ingress)['ingress'][0]['from'].append({'namespaceSelector': {}}),
         lambda d: policy(d, *sync_ingress)['ingress'][0]['ports'].append({'protocol': 'TCP', 'port': 8888}),
     ])
-    for name in (*SHOP_SPECS, *ORCH_SPECS, *ANALYTICS_SPECS):
+    for name in (*SHOP_SPECS, *ORCH_SPECS, *ANALYTICS_SPECS, *DATABASE_SPECS):
         if any(d['kind'] == 'CiliumNetworkPolicy' and d['metadata']['name'] == name for d in docs):
             mutations.append(lambda d, n=name: next(
                 r for r in d if r['kind'] == 'CiliumNetworkPolicy' and r['metadata']['name'] == n
             )['spec'].update(endpointSelector={}))
-    for name in ORCH_SPECS:
+    for name in (*ORCH_SPECS, *DATABASE_SPECS):
         if any(d['kind'] == 'CiliumNetworkPolicy' and d['metadata']['name'] == name for d in docs):
             mutations.append(lambda d, n=name: next(
                 r for r in d if r['kind'] == 'CiliumNetworkPolicy' and r['metadata']['name'] == n

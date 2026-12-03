@@ -232,7 +232,7 @@ spec:
 ---
 # Egress (Superset), every destination has `to`:
 #   - database/postgres-main:5432: SQLALCHEMY_DATABASE_URI (postgres-main-rw, database `superset`, D-SSDB-1);
-#     `superset db upgrade`/`init` at start. The database namespace has no ingress default-deny.
+#     `superset db upgrade`/`init` at start. Counterpart: database postgres-main-ingress (D-NP-DB-1).
 #   - analytics app=trino:8443: the "Beluga Trino" database connection (SQL Lab, charts, dataset reflection).
 #   - platform-system/apisix:443: OAUTH_PROVIDERS points at https://sso.<baseDomain> (metadata, token,
 #     userinfo, JWKS); same hairpin and residual risk as trino-egress.
