@@ -4,7 +4,6 @@
 
 이슈 #103 ("[P0][Security][Supply Chain] Fail-Closed Build Dependency and Upstream Artifact Verification") 관련 문서.
 
-
 > **상태: 제안(PROPOSAL). 문서 전용.** 이 문서는 워크플로, 스크립트, 차트, 락 파일, `VERSIONS.md`, 정책을 변경하지 않는다.
 > 저장소에 대한 모든 서술에는 이 문서를 작성한 시점의 커밋(`332b92c`)에서 읽은 `file:line` 참조가 붙는다. 라이브 상태에 대한
 > 서술은 2026-10-07의 읽기 전용 `kubectl get`에서 얻은 것이며 `file:line`이 없으므로 재확인해야 한다. 외부 사실은 출처
@@ -101,7 +100,7 @@ typing_extensions를 제거하는 동작은 유지한다. 재생성은 `scripts/
 한다(uv 0.9.11 및 네트워크 필요). 스크립트는 해당 버전을 요구하며 14일 `--exclude-newer` 기준으로 의존성 냉각 정책을 적용한다.
 Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장소에 둔다. 추가 Airflow 제약 파일은 이미지에 이미 설치된 Airflow 3.3.0 core 및 task SDK 1.3.0을 고정해 업그레이드를 막는다.
 
-`make validate`는 `scripts/ci/check-runtime-pylocks.py`를 실행한다. 모든 렌더된 Pod spec을 재귀 검사하며 오퍼레이터 CRD도 포함한다. 명시적 allowlist 컨테이너의 canonical 설치 줄만 허용하고 읽기 전용 잠금 마운트, ConfigMap 키와 저장소 잠금 파일의 바이트 일치, SHA-256 해시 외 요구사항 옵션 금지를 검사한다. 이 게이트는 렌더된 매니페스트에서 고정되지 않은 설치로 우발적이거나 검토되지 않은 드리프트를 막는다. 런타임 디코딩 스크립트 같은 의도적 난독화 명령을 막는 샌드박스는 아니며, 해당 위협은 독립 리뷰 게이트의 책임이다. 네 차트 이미지 각각에서 native linux/arm64 해시 검증 dry-run 설치가 성공했다. 라이브 Pod 롤아웃 및 애플리케이션 런타임 동작은 미검증이다.
+`make validate`는 `scripts/ci/check-runtime-pylocks.py`를 실행한다. 모든 렌더된 Pod spec을 재귀 검사하며 오퍼레이터 CRD도 포함한다. command/args뿐 아니라 lifecycle 훅과 exec 프로브, ephemeral 컨테이너까지 보며 프로필마다 따로 검사해 다른 프로필의 ConfigMap을 빌려 쓸 수 없다. 설치 단어는 명시적 allowlist 컨테이너에서만 허용되고, 그 canonical 설치 줄은 셸 명령 경계(앞: 시작·공백·`;&|(`, 뒤: 끝·`;`·`&&`·`||`·`|`·`)`·리다이렉션)로 정확히 한 번 나타나야 하며 원문·백슬래시 개행 제거·따옴표 제거 형태 모두에서 그 밖의 설치 단어가 남으면 실패한다. 읽기 전용 잠금 마운트(`subPath`·`subPathExpr` 금지, 정규화한 경로로 그림자 마운트 금지), ConfigMap 키와 저장소 잠금 파일의 바이트 일치, SHA-256 해시 외 요구사항 옵션(짧은 `-X` 포함) 금지를 검사한다. 이 게이트는 렌더된 매니페스트에서 고정되지 않은 설치로 우발적이거나 검토되지 않은 드리프트를 막는다. 런타임 디코딩 스크립트 같은 의도적 난독화 명령을 막는 샌드박스는 아니며, 해당 위협은 독립 리뷰 게이트의 책임이다. 네 차트 이미지 각각에서 native linux/arm64 해시 검증 dry-run 설치가 성공했다. 라이브 Pod 롤아웃 및 애플리케이션 런타임 동작은 미검증이다.
 
 ## 1. 현재 상태 (확인됨)
 
@@ -124,7 +123,7 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 | 20-38 | image-registry | 두 차트가 선언한 **고유 컨테이너 이미지 19개** (태그만, 다이제스트 없음) | kubelet pull | 태그 | **어디에도 다이제스트 없음**; 태그 불변성은 정적으로 검사(G15)하지만 태그는 업스트림에서 다른 이미지로 다시 가리킬 수 있음 | [`platform-asset-inventory.md:104`](platform-asset-inventory.md#L104), [`image-digest-baseline.yaml`](../scripts/ci/image-digest-baseline.yaml) (저장소 19개), [`check-pin-enforcement.py:40`](../scripts/ci/check-pin-enforcement.py#L40) |
 | 39-42 | pod-runtime | `repo1.maven.org`의 Flink jar 4개 (Kafka SQL connector 3.4.0-1.20, iceberg-flink-runtime 1.7.1, iceberg-aws-bundle 1.7.1, flink-shaded-hadoop-2-uber 2.8.3-10.0); **두** 곳에서 다운로드 | initContainer와 SQL 제출 잡에서 `curl` + `sha256sum -c`; 스크립트는 `set -e` / `set -eu`로 실행 | URL의 정확한 버전 | **예(Yes)**, fail-closed (해시는 차트에 기록) | [`05-flink-operator.yaml:45-56`](../gitops/charts/beluga-data/templates/05-flink-operator.yaml#L45-L56), [`14-flink-jobs.yaml:84`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L84), [`:98-108`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L98-L108) |
 | 43 | pod-runtime | Airflow PyPI 요구사항 및 전이 의존성 전체 | `pip install --require-hashes -r /pylock/airflow.txt` | 정확한 버전 + universal SHA-256 잠금 | **예(Yes)**, 정적 검사 및 native linux/arm64 dry-run | D-UPS-8; `files/pylock/airflow.txt` |
-| 44 | pod-runtime | Superset authlib, Trino, PostgreSQL 드라이버 및 전이 의존성 전체 | `uv pip install --require-hashes --no-deps -r /pylock/superset.txt` | 정확한 버전 + universal SHA-256 잠금 | **예(Yes)**, 정적 검사 및 native linux/arm64 dry-run | D-UPS-8; `files/pylock/superset.txt` |
+| 44 | pod-runtime | Superset authlib, Trino, PostgreSQL 드라이버 및 전이 의존성 전체 | `uv pip install --require-hashes --no-deps --requirement /pylock/superset.txt` | 정확한 버전 + universal SHA-256 잠금 | **예(Yes)**, 정적 검사 및 native linux/arm64 dry-run | D-UPS-8; `files/pylock/superset.txt` |
 | 45 | pod-runtime | Clickstream `kafka-python-ng` 및 shop `psycopg2-binary` 요구사항 | `/pylock/clickstream.txt`, `/pylock/shop.txt`를 사용한 `pip install --require-hashes` | 정확한 버전 + universal SHA-256 잠금 | **예(Yes)**, 정적 검사 및 native linux/arm64 dry-run | D-UPS-8; `files/pylock/{clickstream,shop}.txt` |
 | 46 | demo-build | `python:3.12-slim` 베이스 이미지와 `kafka-python-ng==2.2.2` (차트로 배포되지 않음) **2026-12-01 변경, 0절 참고.** | `docker build` | 태그 / 정확한 버전, 해시 없음 | **아니오(No)** | [`demo/clickstream-gen/Dockerfile:2,6`](../demo/clickstream-gen/Dockerfile#L2), [`requirements.txt`](../demo/clickstream-gen/requirements.txt) |
 
