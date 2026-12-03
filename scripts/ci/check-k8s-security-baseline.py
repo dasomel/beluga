@@ -18,6 +18,9 @@ acceptance and operator-generated Pod resources still require live confirmation.
 - best-effort outbound-hostname candidates referenced literally in rendered
   manifests (URLs whose host is not cluster-local), for the egress-dependency
   inventory the Change Package needs.
+- chart-declared Namespace Pod Security Admission labels (T-010 phase 1:
+  `audit`/`warn` only, never `enforce`) and a hard Pod Security Standards
+  `baseline` check of every rendered PodSpec and FlinkDeployment pod template.
 
 Existing gaps are pinned below and may only shrink. This gate does not prove
 live connectivity, operator-generated Pod security, AppArmor mode, or runtime
@@ -83,10 +86,55 @@ RUNTIME_BASELINE = {
     },
 }
 
-# D3: Namespace PSA labels are currently absent everywhere; the frozen set
-# prevents new unlabeled namespaces and becomes stale as labels are added.
+# D3: No namespace carries `enforce: restricted` yet (T-010 phase 1 adds only audit/warn, see
+# PSA_AUDIT_WARN), so every namespace still counts as an enforce gap here; the frozen set
+# prevents new unenforced namespaces and becomes stale as restricted enforce lands.
 PSA_BASELINE = frozenset({"platform-system", "iam", "cert-manager", "database", "storage",
                           "streaming", "lakehouse", "analytics", "orchestration", "governance", "argocd"})
+
+# D3b (#125 T-010 phase 1): every Namespace the charts declare carries exactly two Pod Security
+# Admission labels, `audit` and `warn`, and no `enforce`. `audit` is the REQ-001 target
+# (`restricted`) everywhere. `warn` is the level the namespace is planned to enforce, so a
+# warning names exactly what a later enforce would reject:
+#   storage   -> baseline: the D-FSYNC-4 `sync-data-dir` init container runs as root (no
+#                capabilities) by design while seaweedfs.syncWrites=true.
+#   streaming -> baseline: Strimzi Kafka/entity-operator and Flink JobManager/TaskManager pods are
+#                rendered by operators without a declared securityContext, and the Strimzi and
+#                Flink operators themselves are bootstrap-installed (T-013 live review).
+# Every other chart namespace is restricted for both; their known restricted gaps are the
+# RUNTIME_BASELINE entries (T-012), so warnings there are expected until T-012 lands.
+# Not labeled here (no chart Namespace, no GitOps reconciler): kube-system and metallb-system (host
+# networking and capabilities by design, REQ-013 permanent exception), argocd and cnpg-system
+# (bootstrap-installed upstream manifests, REQ-013 follow-up with T-017's exception entries).
+# Cost: a new chart namespace must be added here and to its template. Escape hatch: lower a level
+# here and in the template; `enforce` needs zero live violations first (T-028) and a checker change.
+PSA_LABEL_PREFIX = "pod-security.kubernetes.io/"
+PSA_LEVELS = ("privileged", "baseline", "restricted")
+PSA_AUDIT_WARN = {
+    "platform-system": "restricted",
+    "iam": "restricted",
+    "cert-manager": "restricted",
+    "database": "restricted",
+    "storage": "baseline",
+    "streaming": "baseline",
+    "lakehouse": "restricted",
+    "analytics": "restricted",
+    "orchestration": "restricted",
+    "governance": "restricted",
+}
+
+# Pod Security Standards `baseline` (Kubernetes v1.36 definition), statically checkable subset.
+# Every chart namespace warns at baseline or stricter, so no rendered pod may violate it; this is a
+# hard check, not a ratchet. It also covers REQ-008's static "no Unconfined profile" requirement.
+PSS_BASELINE_CAPABILITIES = {"AUDIT_WRITE", "CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "MKNOD",
+                             "NET_BIND_SERVICE", "SETFCAP", "SETGID", "SETPCAP", "SETUID", "SYS_CHROOT"}
+PSS_SAFE_SYSCTLS = {"kernel.shm_rmid_forced", "net.ipv4.ip_local_port_range",
+                    "net.ipv4.ip_unprivileged_port_start", "net.ipv4.tcp_syncookies",
+                    "net.ipv4.ping_group_range", "net.ipv4.ip_local_reserved_ports",
+                    "net.ipv4.tcp_keepalive_time", "net.ipv4.tcp_fin_timeout",
+                    "net.ipv4.tcp_keepalive_intvl", "net.ipv4.tcp_keepalive_probes"}
+PSS_SELINUX_TYPES = {"", "container_t", "container_init_t", "container_kvm_t", "container_engine_t"}
+APPARMOR_ANNOTATION = "container.apparmor.security.beta.kubernetes.io/"
 
 # D4: Only the documented APISIX gateway is an accepted direct Service.
 # The grafana-external NodePort debt (T-014) was removed by issue #366 (ClusterIP `grafana` behind the gateway).
@@ -419,6 +467,147 @@ def egress_preflight_errors(resources: list[dict], coverage: dict) -> list[str]:
     return [f"namespace {ns}: missing FQDN egress allow for {host} before default-deny"
             for ns, hosts in sorted(required.items())
             for host in sorted(hosts - allowed.get(ns, set()))]
+
+
+def pod_templates(resource: dict) -> list[tuple[str, dict, dict]]:
+    """(label, template metadata, PodSpec) for standard workloads and FlinkDeployment pod templates."""
+    kind, meta = resource.get("kind"), resource.get("metadata", {})
+    label = f"{kind}/{meta.get('namespace', 'default')}/{meta.get('name')}"
+    spec = resource.get("spec", {}) or {}
+    if kind == "FlinkDeployment":
+        templates = [("", spec.get("podTemplate"))]
+        templates += [(f"/{role}", (spec.get(role) or {}).get("podTemplate")) for role in ("jobManager", "taskManager")]
+        return [(label + suffix, t.get("metadata") or {}, t.get("spec") or {})
+                for suffix, t in templates if isinstance(t, dict)]
+    pod = pod_spec(resource)
+    if pod is None:
+        return []
+    template = (spec.get("jobTemplate", {}).get("spec", {}) if kind == "CronJob" else spec).get("template", {})
+    return [(label, template.get("metadata") or {}, pod)]
+
+
+def pss_baseline_violations(metadata: dict, pod: dict) -> list[str]:
+    """Pod Security Standards `baseline` violations visible in a rendered pod template."""
+    violations = [f"{field}:true" for field in ("hostNetwork", "hostPID", "hostIPC") if pod.get(field) is True]
+    violations += [f"hostPath volume {v.get('name')}" for v in pod.get("volumes") or [] if "hostPath" in v]
+    pod_sc = pod.get("securityContext") or {}
+    for sysctl in pod_sc.get("sysctls") or []:
+        if sysctl.get("name") not in PSS_SAFE_SYSCTLS:
+            violations.append(f"unsafe sysctl {sysctl.get('name')}")
+    contexts = [("pod", pod_sc)]
+    containers = [c for key in ("initContainers", "containers", "ephemeralContainers")
+                  for c in pod.get(key) or []]
+    for c in containers:
+        name = f"container {c.get('name')}"
+        sc = c.get("securityContext") or {}
+        contexts.append((name, sc))
+        if sc.get("privileged") is True:
+            violations.append(f"{name}: privileged:true")
+        if (sc.get("windowsOptions") or {}).get("hostProcess") is True:
+            violations.append(f"{name}: windowsOptions.hostProcess:true")
+        for capability in sorted({str(x).upper() for x in (sc.get("capabilities") or {}).get("add") or []}
+                                 - PSS_BASELINE_CAPABILITIES):
+            violations.append(f"{name}: capabilities.add {capability}")
+        if sc.get("procMount") not in (None, "Default"):
+            violations.append(f"{name}: procMount {sc.get('procMount')}")
+        violations += [f"{name}: hostPort {p.get('hostPort')}" for p in c.get("ports") or [] if p.get("hostPort")]
+    for owner, sc in contexts:
+        if (sc.get("seccompProfile") or {}).get("type") == "Unconfined":
+            violations.append(f"{owner}: seccompProfile Unconfined")
+        if (sc.get("appArmorProfile") or {}).get("type") not in (None, "RuntimeDefault", "Localhost"):
+            violations.append(f"{owner}: appArmorProfile {sc['appArmorProfile'].get('type')}")
+        selinux = sc.get("seLinuxOptions") or {}
+        if selinux.get("type", "") not in PSS_SELINUX_TYPES or selinux.get("user") or selinux.get("role"):
+            violations.append(f"{owner}: seLinuxOptions {selinux}")
+    for key, value in (metadata.get("annotations") or {}).items():
+        if key.startswith(APPARMOR_ANNOTATION) and value != "runtime/default" and not str(value).startswith("localhost/"):
+            violations.append(f"annotation {key}: {value}")
+    return violations
+
+
+def pss_baseline_errors(resources: list[dict]) -> list[str]:
+    return [f"{label}: violates Pod Security baseline: {violation}"
+            for resource in resources for label, metadata, pod in pod_templates(resource)
+            for violation in pss_baseline_violations(metadata, pod)]
+
+
+def psa_label_errors(resources: list[dict]) -> list[str]:
+    """Chart Namespaces carry exactly audit=restricted and warn=<planned level>; no enforce yet."""
+    errors = []
+    declared = {}
+    for resource in resources:
+        if resource.get("kind") == "Namespace":
+            declared.setdefault(resource.get("_chart"), {})[resource["metadata"].get("name")] = resource
+    for chart, owned in OWNED_NAMESPACES.items():
+        for ns in sorted(owned - set(declared.get(chart, {}))):
+            errors.append(f"{chart}/{ns}: chart-owned namespace is not declared, so it gets no Pod Security labels")
+    for chart, namespaces in sorted(declared.items(), key=lambda item: str(item[0])):
+        for name, resource in sorted(namespaces.items()):
+            labels = {k: v for k, v in (resource["metadata"].get("labels") or {}).items()
+                      if k.startswith(PSA_LABEL_PREFIX)}
+            if name not in PSA_AUDIT_WARN:
+                errors.append(f"{chart}/{name}: declared namespace has no Pod Security level in PSA_AUDIT_WARN")
+                continue
+            expected = {f"{PSA_LABEL_PREFIX}audit": "restricted", f"{PSA_LABEL_PREFIX}warn": PSA_AUDIT_WARN[name]}
+            if labels != expected:
+                errors.append(f"{chart}/{name}: Pod Security labels {labels} must be exactly {expected} "
+                              "(audit/warn only; enforce waits for zero live violations, T-028)")
+    return errors
+
+
+def psa_self_test() -> None:
+    if set(PSA_AUDIT_WARN) != set().union(*OWNED_NAMESPACES.values()) | {"cert-manager"}:
+        raise AssertionError("PSA_AUDIT_WARN must list the chart-owned namespaces plus cert-manager")
+    if any(level not in PSA_LEVELS for level in PSA_AUDIT_WARN.values()):
+        raise AssertionError("PSA_AUDIT_WARN holds an unknown Pod Security level")
+    namespaces = [{"_chart": chart, "kind": "Namespace", "metadata": {"name": ns, "labels": {
+        f"{PSA_LABEL_PREFIX}audit": "restricted", f"{PSA_LABEL_PREFIX}warn": PSA_AUDIT_WARN[ns]}}}
+        for chart, owned in OWNED_NAMESPACES.items() for ns in owned]
+    if psa_label_errors(namespaces):
+        raise AssertionError("valid Pod Security namespace labels rejected")
+    negatives = 0
+    for mutation in ("enforce", "missing-warn", "weaker-audit", "unlisted", "undeclared"):
+        bad = copy.deepcopy(namespaces)
+        labels = bad[0]["metadata"]["labels"]
+        if mutation == "enforce":
+            labels[f"{PSA_LABEL_PREFIX}enforce"] = "restricted"
+        elif mutation == "missing-warn":
+            del labels[f"{PSA_LABEL_PREFIX}warn"]
+        elif mutation == "weaker-audit":
+            labels[f"{PSA_LABEL_PREFIX}audit"] = "baseline"
+        elif mutation == "unlisted":
+            bad.append({"_chart": "beluga-data", "kind": "Namespace", "metadata": {"name": "new-ns"}})
+        else:
+            del bad[0]
+        if not psa_label_errors(bad):
+            raise AssertionError(f"invalid Pod Security namespace fixture accepted: {mutation}")
+        negatives += 1
+    clean = {"securityContext": {"sysctls": [{"name": "net.ipv4.ip_unprivileged_port_start", "value": "0"}]},
+             "containers": [{"name": "c", "securityContext": {"capabilities": {"add": ["NET_BIND_SERVICE"]}}}]}
+    if pss_baseline_violations({}, clean):
+        raise AssertionError("baseline-compliant pod rejected")
+    unsafe = [
+        ({}, {"hostNetwork": True}), ({}, {"volumes": [{"name": "h", "hostPath": {"path": "/"}}]}),
+        ({}, {"securityContext": {"sysctls": [{"name": "kernel.msgmax", "value": "1"}]}}),
+        ({}, {"containers": [{"name": "c", "securityContext": {"privileged": True}}]}),
+        ({}, {"initContainers": [{"name": "c", "securityContext": {"capabilities": {"add": ["SYS_ADMIN"]}}}]}),
+        ({}, {"containers": [{"name": "c", "ports": [{"containerPort": 80, "hostPort": 80}]}]}),
+        ({}, {"securityContext": {"seccompProfile": {"type": "Unconfined"}}}),
+        ({}, {"containers": [{"name": "c", "securityContext": {"appArmorProfile": {"type": "Unconfined"}}}]}),
+        ({"annotations": {f"{APPARMOR_ANNOTATION}c": "unconfined"}}, {"containers": [{"name": "c"}]}),
+        ({}, {"containers": [{"name": "c", "securityContext": {"procMount": "Unmasked"}}]}),
+        ({}, {"securityContext": {"seLinuxOptions": {"type": "spc_t"}}}),
+    ]
+    for metadata, pod in unsafe:
+        if not pss_baseline_violations(metadata, pod):
+            raise AssertionError(f"baseline violation accepted: {metadata} {pod}")
+        negatives += 1
+    flink = {"kind": "FlinkDeployment", "metadata": {"name": "f", "namespace": "streaming"},
+             "spec": {"taskManager": {"podTemplate": {"spec": {"hostNetwork": True}}}}}
+    if not pss_baseline_errors([flink]):
+        raise AssertionError("FlinkDeployment role pod template not checked")
+    print(f"PASS: Pod Security namespace label and baseline self-tests (2 positive, {negatives + 1} negative fixtures)",
+          file=sys.stderr)
 
 
 def storage_bytes(value) -> Decimal:
@@ -804,6 +993,8 @@ def gate_errors(report: dict, networkpolicy_baseline: set[str], resources: list[
     errors.extend(operator_storage_errors(resources))
     errors.extend(limitrange_errors(resources))
     errors.extend(connect_storage_errors(resources))
+    errors.extend(psa_label_errors(resources))
+    errors.extend(pss_baseline_errors(resources))
     return errors
 
 
@@ -821,6 +1012,7 @@ def main(argv: list[str] | None = None) -> int:
     connect_storage_self_test()
     storage_self_test()
     operator_storage_self_test()
+    psa_self_test()
 
     resources: list[dict] = []
     manifests: dict[str, str] = {}
@@ -862,7 +1054,8 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         profile_errors.extend(f"{profile}: {error}" for error in
                               storage_errors(rendered) + connect_storage_errors(rendered)
-                              + operator_storage_errors(rendered) + limitrange_errors(rendered))
+                              + operator_storage_errors(rendered) + limitrange_errors(rendered)
+                              + psa_label_errors(rendered) + pss_baseline_errors(rendered))
     report = build_report(resources, manifests)
     errors = gate_errors(report, networkpolicy_baseline, resources) + profile_errors
     print(json.dumps(report, indent=2, sort_keys=True))

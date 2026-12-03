@@ -65,8 +65,13 @@ sync_sso_and_argocd_oidc() {
   local base_domain="${BASE_DOMAIN:-local.beluga.internal}"
   local realm="beluga"
 
+  # #125 T-010: create only when missing. This runs after the chart apply (and alone with
+  # --argocd-oidc-only); re-applying a bare Namespace client-side would delete the labels and
+  # annotations the chart's last apply recorded (Pod Security audit/warn, sync-wave) until ArgoCD
+  # self-heals them. Cost: one extra GET per namespace. Escape hatch: restore the plain apply.
   for ns in argocd iam platform-system cert-manager; do
-    kubectl create namespace "${ns}" --dry-run=client -o yaml | kubectl apply -f -
+    kubectl get namespace "${ns}" >/dev/null 2>&1 \
+      || kubectl create namespace "${ns}" --dry-run=client -o yaml | kubectl apply -f -
   done
 
   # Ensure SSO secrets exist in beluga-credentials (never regenerating existing)

@@ -4,6 +4,90 @@ Linked Change Package: `docs/change/125-k8s-security-baseline/CHANGE.md` (dasome
 No task below is executed by this PR — this checklist is scoped for the implementation PR(s)
 that follow acceptance of the Change Package.
 
+## Status 2026-12-03
+
+Reconciled against `main` at `d58e60c` (static repository evidence only: git history,
+templates, `scripts/ci` gates, tests, docs). A box is ticked only when the evidence covers the
+whole task; partial work is described inline with what remains. Items that need a booted cluster
+stay **live-pending** and are not ticked from static evidence. Nothing in this section was
+measured on a cluster.
+
+**Inventory now** (`python3 scripts/ci/check-k8s-security-baseline.py`, default render, run in
+a `python:3.12-bookworm` container with Helm v3.16.4, 2026-12-03):
+`8/11 namespaces missing full default-deny, 4/39 workloads have a runtime-security gap,
+5 operator-managed workloads need manual review, 13 non-ClusterIP exposure(s), 6 candidate
+external hostname(s)`, exit 0 (`PASS: rendered security baseline ratchet`). `--strict` exits 1
+with `FAIL: --strict: 12 gap(s) remain` (8 namespaces + 4 workloads). Compared with `T-002`
+(2026-09-24: 8/10, 6/28, 4): one more namespace is counted (`argocd`, referenced by a chart Role),
+11 more workloads are scanned, and the gap count fell from 6 to 4. The "13 exposures" are 12
+Ingress/ApisixRoute/ApisixTls host entries plus one Service; the only non-`ClusterIP` Service is
+the documented gateway `platform-system/apisix-gateway` (`LoadBalancer`).
+
+- Default-deny ingress+egress: `storage`, `governance`, `lakehouse` only. Missing: `analytics`,
+  `argocd`, `cert-manager`, `database`, `iam`, `orchestration`, `platform-system`, `streaming`.
+  G7 (`scripts/ci/check-networkpolicy-coverage.py`) is a **ratchet**, not full coverage: six
+  workload namespaces stay baselined in `scripts/ci/networkpolicy-baseline.yaml`; it is a hard
+  requirement only that a covered namespace also denies egress.
+- Runtime gaps left: `orchestration/airflow-webserver` and `analytics/superset` (`runAsNonRoot`,
+  plus Superset's root `install-authlib` init without `drop: [ALL]`), and
+  `storage/seaweedfs` / `storage/seaweedfs-backup-copy` (`sync-data-dir` init runs as root by
+  design, D-FSYNC-4 #520 / D-DR-2 #529). Not in the default render and not ratcheted: with
+  `openmetadata.enabled=true`, `governance/openmetadata`, `opensearch` and
+  `openmetadata-migration` lack `runAsNonRoot` (found by rendering that combination for this
+  reconciliation).
+- Pod Security: phase 1 of `T-010` (this change) labels the ten chart-declared namespaces with
+  `audit`/`warn` only; no namespace enforces.
+- Related hardening that landed outside this package's task list but changes its context:
+  ephemeral-storage bounds and namespace LimitRanges (#403/#408: e79150d, 6652d14, 2f773d3,
+  9c72d7b), vmalert + Alertmanager with Cilium entity egress (#410 34a5ec6, #512, #537, #539),
+  CoreDNS two replicas and soft control-plane avoidance (#550 1044c08), SeaweedFS per-identity
+  authz and `seaweedfs-data-plane-restrict` (#7, `tests/09`), upstream artifact SHA-256 locks
+  and pinned image digests (#103: D-UPS-7..11). None of these closes a `T-0xx` below on its own.
+
+| ID | Status | Evidence / what remains |
+|---|---|---|
+| `T-001`..`T-003` | done | unchanged (2026-09-24) |
+| `T-004` | live-pending | no node inventory recorded; see `T-016` |
+| `T-010` | partial | phase 1 (audit/warn, chart namespaces) in this change; enforce and the bootstrap-owned system namespaces remain |
+| `T-011` | partial | lakehouse/storage/observability allows exist; 8 namespaces not started; no live verification record |
+| `T-012` | partial | 2 of the original 6 workloads still gapped (airflow, superset); seaweedfs root init is a deliberate gap needing an exception; governance (full profile) unratcheted |
+| `T-013` | live-pending | no live dump; Flink main container and Strimzi templates declare no `securityContext` |
+| `T-014` | partial | `grafana-external` removed (#368); Kafka `:30094` opt-in, off by default (#169); Flink/filer behind gateway OIDC (D-MSSO-14); no exception entries |
+| `T-015` | partial | `lakehouse` done (#212); 8 namespaces remain |
+| `T-016` | live-pending | one live AppArmor fact recorded in `docs/mistakes-log.md` 2026-11-27; no per-node inventory |
+| `T-017` | not started | `docs/security-exceptions.md` does not exist (C18 is `gap`) |
+| `T-018` | not started | no Hubble/`hostFirewall` in `scripts/cluster/03-cni-metallb.sh` |
+| `T-020` | partial | `--strict` exists, not in `make validate` (12 gaps); offline tests now wired into `make validate` |
+| `T-021`, `T-022` | live-pending | — |
+| `T-023` | ongoing | per implementation commit; not closable |
+| `T-024` | partial | static ratchets plus live `tests/08`, `tests/16`; no required-vs-denied suite |
+| `T-025`..`T-028` | live-pending | — |
+| `T-030` | partial | mistakes-log entries added for discovered patterns; no new make target documented for #125 |
+| `T-031`..`T-036` | not started | ADR number 0003 is taken (next free: 0013) |
+
+Requirement and acceptance status:
+
+| ID | Status | Evidence / what remains |
+|---|---|---|
+| `REQ-001` | partial | default-deny both ways in 3/11 namespaces; PSA `audit`/`warn` on all 10 chart namespaces (this change), `enforce` on none |
+| `REQ-002` | partial | DNS + dependency allows in `storage`, `governance`, `lakehouse` only |
+| `REQ-003` | partial | 35/39 default-render workloads clean; 4 gapped; governance full-profile gaps unratcheted |
+| `REQ-004` | live-pending | operator CRs: Flink `ha-handle-guard` init hardened (#508); `flink-main-container`, Strimzi `Kafka`/`KafkaNodePool` and CNPG declare nothing |
+| `REQ-005` | done (static) | `grafana-external` removed (#368, `SERVICE_BASELINE` = gateway only); a new non-`ClusterIP` Service fails G6 |
+| `REQ-006` | partial | external endpoint inventory/ratchet (#202, `check-external-endpoints.py`), Maven/PyPI egress preflight (D5), first `toFQDNs` allow (shop-gen PyPI, #446); no per-namespace live confirmation |
+| `REQ-007` | partial | static G6/G7; live `tests/08`, `tests/16`; no cross-namespace allow/deny suite |
+| `REQ-008` | partial | AppArmor kept on; `01-node-prep.sh` sets `apparmor_restrict_unprivileged_unconfined=0` so containers keep the `cri-containerd.apparmor.d` profile (#449, mistakes-log 2026-11-27); G6 now rejects `Unconfined` seccomp/AppArmor in rendered pods (this change); per-node record missing |
+| `REQ-009` | not started | no exceptions register |
+| `REQ-010` | partial | Kafka NodePort off by default (#169); Flink and filer gateway OIDC + `allowedGroups` (D-MSSO-14, 5b6ea34); catalog UI gateway OIDC, catalog API relies on Lakekeeper authz (OpenFGA in all profiles, D-MCAT-3); no ownership record |
+| `REQ-011`, `REQ-012` | not started | live/maintenance-window work |
+| `REQ-013` | partial | `cert-manager` audit/warn=restricted via the chart (this change); `kube-system`, `metallb-system`, `argocd`, `cnpg-system` unlabeled |
+| `REQ-014` | partial | rollback table in `CHANGE.md`; PSA phase 1 rollback = revert the label commit (non-blocking modes); no drill |
+| `REQ-015` | partial | `toEntities: [kube-apiserver]` for VictoriaMetrics (#410), `toFQDNs` for shop-gen (#446), gateway hairpin by selecting `platform-system` `app=apisix` (lakekeeper JWKS, #215, fixed after a live 401 on VM restart) |
+| `AC-001` | partial | static: 3/11 namespaces; live transcripts missing |
+| `AC-002` | not met | 4 workloads gapped; no enforce, no admission-rejection capture |
+| `AC-003` | met (static) | only the gateway `LoadBalancer`; Kafka NodePort opt-in |
+| `AC-004`..`AC-012` | live-pending / not started | `AC-006`, `AC-009` need `docs/security-exceptions.md`; `AC-012` needs `kubectl label --dry-run=server` on system namespaces |
+
 ## Inspect and establish evidence
 
 - [x] `T-001` (`REQ-001`..`REQ-015`) Confirm source of truth: dasomel/openforge#77,
@@ -27,6 +111,9 @@ that follow acceptance of the Change Package.
       run the read-only node inventory (no mutation) from `T-016` and record the live
       effective securityContext / Cilium config baseline, so the render-based claims ported
       from #138 (not live facts) are confirmed or corrected.
+      - 2026-12-03: **live-pending.** No live securityContext/Cilium baseline is recorded. Static
+        context only: Cilium 1.20.0 is installed from a SHA-256-locked archive (D-UPS-9) with no
+        Hubble and no `hostFirewall`.
 
 ## Implement (follow-up PR(s), after acceptance)
 
@@ -42,6 +129,24 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
       `cert-manager`, `cnpg-system` `audit`/`warn=restricted`, enforce only at zero
       violations. Namespaces still depending on an operator stay at `baseline` enforce with
       an exception (operator-rendered pods are not fully controlled by Beluga).
+      - 2026-12-03: **partial — phase 1 implemented in this change.** The ten Namespaces the
+        charts declare carry exactly `pod-security.kubernetes.io/audit: restricted` and
+        `pod-security.kubernetes.io/warn: <level>`, no `enforce`:
+        `gitops/charts/beluga-platform/templates/00-namespaces.yaml` (`platform-system`, `iam`),
+        `gitops/charts/beluga-data/templates/00-namespaces.yaml` (seven data namespaces) and the
+        `cert-manager` Namespace in `platform-services.yaml` (REQ-013). `warn` is the level each
+        namespace is planned to enforce: `baseline` for `storage` (D-FSYNC-4 root init by
+        design) and `streaming` (Strimzi/Flink operator-rendered pods, `T-013`), `restricted`
+        elsewhere. Levels and exclusions are pinned in
+        `scripts/ci/check-k8s-security-baseline.py` (`PSA_AUDIT_WARN`, D3b), which also fails on
+        any `enforce` label and on any rendered pod that violates Pod Security `baseline`; offline
+        tests in `tests/15-k8s-security-baseline-inventory.py` and
+        `tests/test_bootstrap_namespace_labels.py`, both now in `make validate`. Remaining:
+        `enforce` per namespace after zero live warnings (`T-028`); `kube-system`,
+        `metallb-system` (`enforce=privileged` + audit/warn per REQ-013), `argocd` and
+        `cnpg-system` (bootstrap-owned, no chart Namespace) are not labeled. API audit logging is
+        off on k3s (`docs/privileged-access-logging.md`), so `audit` records nothing until it is
+        enabled; `warn` is the only live signal.
 - [ ] `T-011` (`REQ-006`, `REQ-015`) Confirm and allow-list real egress and east-west
       dependencies per namespace, **before** that namespace's default-deny (`T-015`):
       start from `T-002`'s 6 candidate hostnames (expect most to be documentation-comment
@@ -54,6 +159,15 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
       (not an `ipBlock`; unverified until live evidence). For `governance`, resolve whether
       OpenMetadata initiates internet egress before finalizing its allow set. Verify each
       allow with `kubectl exec`/`curl`/Hubble before `T-015`.
+      - 2026-12-03: **partial.** Done: `lakehouse` allows incl. the gateway hairpin by selecting
+        `platform-system` `app=apisix` (#212; #215 after a live 401 on VM restart); `storage`
+        allows per SeaweedFS client (#7, #520, #529, #552); `platform-system` observability
+        ingress/egress with a `CiliumNetworkPolicy` `toEntities: [kube-apiserver]` (#410); the
+        first `toFQDNs` allow (shop-gen to PyPI, #446); the external endpoint inventory ratchet
+        (#202, `scripts/ci/check-external-endpoints.py`) and the Maven/PyPI egress preflight (D5 in
+        the baseline checker). Remaining: `iam`, `database`, `streaming`, `analytics`,
+        `orchestration`, `cert-manager`, `argocd` and the rest of `platform-system`; no live
+        Hubble/`curl` verification is recorded for any namespace.
 - [ ] `T-012` (`REQ-003`) Fix the 6 workloads (and their init containers) with a runtime
       gap: `apisix`, `keycloak` (add `readOnlyRootFilesystem: true`); `airflow-webserver`,
       `superset`, `clickstream-gen`, `flink-sql-submit` (+ `build-ca-bundle`/
@@ -62,6 +176,18 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
       workload per commit. Re-run the inventory with `openmetadata.enabled=true` and harden
       `governance` OpenSearch/OpenMetadata if it reports gaps (prove OpenSearch starts
       without a privileged sysctl init).
+      - 2026-12-03: **partial.** Done: `apisix`, `keycloak` read-only root (#192, #206); `clickstream-gen`
+        non-root + read-only root and seccomp/no-escalation/drop ALL elsewhere (#177);
+        `flink-sql-submit` as UID 9999 (#213); read-only root for airflow, superset,
+        flink-sql-submit and the `build-ca-bundle` inits (#321, #223). Remaining in the default
+        render: `airflow-webserver`, `superset` (`runAsNonRoot`, incl. both `build-ca-bundle`
+        inits; Superset `install-authlib` still root without `drop: [ALL]`). New since 2026-09:
+        `seaweedfs`/`seaweedfs-backup-copy` `sync-data-dir` runs as root on purpose (D-FSYNC-4
+        #520, D-DR-2 #529) and needs an exception entry (`T-017`) or `seaweedfs.syncWrites=false`.
+        With `openmetadata.enabled=true`, `openmetadata`, `opensearch` and
+        `openmetadata-migration` lack `runAsNonRoot`; the ratchet checks only the default render,
+        so these are not pinned. No profile render has a Pod Security `baseline` violation
+        (OpenSearch has no privileged sysctl init); G6 enforces that since this change.
 - [ ] `T-013` (`REQ-004`) On a booted cluster, inspect live `securityContext` for
       `postgres-main` (CNPG), `beluga-kafka`/`mixed` (Strimzi), `flink-cluster`
       (FlinkDeployment) and one Airflow KubernetesPodOperator pod
@@ -69,6 +195,11 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
       surface (Strimzi `template.pod`/`template.*Container`, Flink `podTemplate` incl. the
       `download-connectors` init container, KPO `security_context`/
       `container_security_context`) for any gap, or file a time-bounded exception.
+      - 2026-12-03: **live-pending.** Static: the Flink `ha-handle-guard` init container is fully
+        restricted (#508); `flink-main-container` (`05-flink-operator.yaml`) and the Strimzi
+        `Kafka`/`KafkaNodePool` CRs declare no `securityContext`; CNPG `Cluster`s rely on operator
+        defaults. A fifth operator-managed workload, `platform-system/manager-db`, was added after
+        `T-002`.
 - [ ] `T-014` (`REQ-005`, `REQ-010`) Decide and implement the `grafana-external` outcome:
       route through `apisix-gateway` with a new `*.local.beluga.internal` subdomain, remove
       the direct NodePort (#138 reports no Grafana is installed, so its selector matches
@@ -77,6 +208,14 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
       ACLs) with its client scope, and give each unauthenticated management route (Flink REST,
       SeaweedFS filer UI, Lakekeeper) an auth control or a time-bounded exception. Notify
       `beluga-manager` and `:30094` consumers first (`T-034`).
+      - 2026-12-03: **partial.** Done: `grafana-external` NodePort removed; Grafana is a `ClusterIP` behind
+        the gateway with Keycloak SSO (#366/#368; `SERVICE_BASELINE` holds only the gateway).
+        Kafka's external NodePort listener is opt-in and off by default
+        (`kafka.externalListenerEnabled: false`, #169). Flink REST and the SeaweedFS filer UI are
+        behind gateway OIDC with `allowedGroups` (D-MSSO-14, 5b6ea34); the catalog UI is gateway
+        OIDC and the catalog API is Lakekeeper with OpenFGA in every profile (D-MCAT-3).
+        Remaining: exception/ownership entries for `:30094` when enabled and for the catalog API
+        gateway bypass; `T-034` notice before any further exposure change.
 - [ ] `T-015` (`REQ-001`, `REQ-002`, `REQ-014`) Depends on `T-011` for the same namespace.
       Add default-deny ingress+egress `NetworkPolicy` plus DNS allow rules to the 8
       namespaces currently missing them (`platform-system`, `iam`, `cert-manager`,
@@ -85,12 +224,22 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
       namespace per commit, reusing the `storage`/`governance` default-deny pattern already
       in this repo (not the OpenForge template verbatim). After each: verify denied flows
       and re-confirm allowed flows.
+      - 2026-12-03: **partial.** `lakehouse` done (#212, allows fixed in #215). Eight namespaces remain
+        (`analytics`, `argocd`, `cert-manager`, `database`, `iam`, `orchestration`,
+        `platform-system`, `streaming`); G7 keeps six of them baselined
+        (`scripts/ci/networkpolicy-baseline.yaml`) and the baseline checker holds `argocd` and
+        `cert-manager` in `EXTRA_DEFAULT_DENY_BASELINE`.
 - [ ] `T-016` (`REQ-008`, `REQ-011`) Read-only node inventory (OpenForge
       `check-host-security.sh` where available): AppArmor enabled/enforcing (`aa-status`),
       a sampled container profile per node from `/proc/<pid>/attr/current` (resolve the
       unconfirmed expected name `cri-containerd.apparmor.d` for Ubuntu 26.04 + k3s), and
       the ufw/nftables/firewalld state; do not disable AppArmor to unblock any of the above
       and do not enable a host firewall.
+      - 2026-12-03: **live-pending.** One live fact exists: on Ubuntu 26.04 (box 0.3.5) container processes
+        were labeled `cri-containerd.apparmor.d//&unconfined` (stacked) until `01-node-prep.sh`
+        set `kernel.apparmor_restrict_unprivileged_unconfined=0` (#449, `docs/mistakes-log.md`
+        2026-11-27). That confirms AppArmor is active and the profile name is
+        `cri-containerd.apparmor.d`. No per-node `aa-status`/firewall record exists.
 - [ ] `T-017` (`REQ-009`, `REQ-011`, `REQ-013`) Create `docs/security-exceptions.md` (+
       `-ko.md` per this repo's bilingual convention) recording: mesh mTLS/authorization,
       SELinux, public/private Gateway separation as N/A with topology rationale and a
@@ -98,6 +247,8 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
       2027-03-31 per #138, pending owner confirmation); `kube-system`/`metallb-system`
       permanent exceptions (annual review); plus any exception from `T-013`/`T-014`/`T-011`
       with owner and expiry.
+      - 2026-12-03: **not started.** `docs/security-exceptions.md` does not exist; control C18
+        (time-bounded exceptions register) is `gap` in `docs/security-control-evidence-map.md`.
 - [ ] `T-018` (`REQ-012`) Enable Hubble and `hostFirewall.enabled=true` in the Cilium values
       (`scripts/cluster/03-cni-metallb.sh`) in a maintenance window, apply a host
       `CiliumClusterwideNetworkPolicy` in **audit** only (must allow SSH, kube-apiserver,
@@ -105,6 +256,8 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
       the agent restart. Rollback: `helm rollback cilium`. Hubble images, if deployed, must
       be listed in `VERSIONS.md` (in that implementation PR, not this one). **Enforce is not
       part of this task**: owner @dasomel; review due by 2027-03-31 (`T-036`).
+      - 2026-12-03: **not started.** `scripts/cluster/03-cni-metallb.sh` installs Cilium 1.20.0 without
+        Hubble or `hostFirewall`.
 
 ## Verify
 
@@ -120,6 +273,11 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
       exposures, operator-managed workloads and egress candidates stay report-only because
       they end in documented exceptions. The script already ships `--strict` (default
       report-only) with offline tests in `tests/15-k8s-security-baseline-inventory.py`.
+      - 2026-12-03: **partial.** The default run is a fail-closed ratchet in `make validate` (#168).
+        `--strict` exits 1 with 12 gaps (8 namespaces + 4 workloads), so it is not in
+        `make validate` yet. `tests/15-k8s-security-baseline-inventory.py` was not wired into make
+        or CI and one of its cases failed on `main` (profile renders also run the LimitRange gate);
+        this change fixes that case and adds the file to `make validate`.
 - [ ] `T-021` (`AC-001`, `AC-004`) On a booted cluster, exercise every required flow
       (APISIX→Keycloak, Trino→Lakekeeper/SeaweedFS, Airflow→Postgres, etc.) and at least one
       denied flow per namespace (e.g. `analytics`→`database` direct); capture Hubble or
@@ -132,6 +290,10 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
       (static preflight at minimum, e.g. alongside `tests/11-identity-plaintext-preflight.sh`'s
       pattern; live Hubble/connectivity script if the pattern used by
       `tests/07-trino-authz-live.sh` fits).
+      - 2026-12-03: **partial.** Static: G7 coverage ratchet (#148) and the D5 egress preflight. Live:
+        `tests/08-apisix-admin-restrict.sh`, `tests/16-lakehouse-netpol.sh`,
+        `tests/09-seaweedfs-authz-live.sh`. No durable required-vs-denied suite across
+        namespaces.
 - [ ] `T-025` (`AC-007`, `AC-009`) Collect the per-node LSM and host-firewall evidence from
       `T-016` in the implementation PR (`aa-status`, `/proc/<pid>/attr/current`, ufw/nftables/
       firewalld state, `grep -r Unconfined gitops/`).
@@ -149,11 +311,16 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
 - [ ] `T-030` Update `AGENTS.md` Source Map / `docs/development.md` if implementation adds a
       new `make` target or CI stage; update `docs/mistakes-log.md` if a reusable failure
       pattern is discovered (e.g. a dependency broken by default-deny that inventory missed).
+      - 2026-12-03: **partial.** Patterns found along the way are in `docs/mistakes-log.md` (e.g. the
+        AppArmor stacking discriminator, 2026-11-27). `docs/security-gates*.md` G6 and
+        `docs/security-control-evidence-map*.md` C05 are updated in this change.
 - [ ] `T-031` Add ADR `docs/adr/0003-kubernetes-security-baseline.md` and its
       `-ko.md` pair, and index both in `docs/adr/README.md` / `README-ko.md`
       (`docs-check.yml` enforces pairing and index); it records the Cilium-CRD portability
       trade-off (`CiliumNetworkPolicy`/`CiliumClusterwideNetworkPolicy`) and the staging
       decision. See `CHANGE.md` "ADR threshold result".
+      - 2026-12-03: **not started.** ADR number 0003 is now `0003-beluga-data-platform-plane.md`; the next
+        free number is 0013.
 - [ ] `T-032` Update `docs/security-exceptions.md` if any exception's scope changes during
       implementation; no release/packaging/compatibility notes expected (Class D scope here
       is security-boundary, not release).
