@@ -102,8 +102,18 @@ if ! kubectl top nodes --no-headers > "${CHECK_DIR}/top" 2>/dev/null; then
   log_error "kubectl top nodes failed; refusing to start without a memory reading."
   exit 1
 fi
-if awk -v max="${MEM_MAX}" '{gsub("%","",$5); if ($5+0 > max) {print; bad=1}} END{exit !bad}' "${CHECK_DIR}/top"; then
-  log_error "A node is above ${MEM_MAX}% memory (line above); refusing to start the drill."
+# Only the nodes the restore instance may land on count: it never runs on the control-plane node
+# (affinity below), and since D-NODE-RES-1 `kubectl top` reports the control plane against its
+# reduced allocatable, so it shows above 100% in normal operation.
+if ! kubectl --request-timeout=30s get nodes -l '!node-role.kubernetes.io/control-plane' \
+    -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' > "${CHECK_DIR}/workers" 2>/dev/null \
+    || [[ ! -s "${CHECK_DIR}/workers" ]]; then
+  log_error "No non-control-plane node found; the restore target needs a worker node."
+  exit 1
+fi
+if awk -v max="${MEM_MAX}" 'NR==FNR {worker[$1]=1; next} ($1 in worker) {gsub("%","",$5); if ($5+0 > max) {print; bad=1}} END{exit !bad}' \
+    "${CHECK_DIR}/workers" "${CHECK_DIR}/top"; then
+  log_error "A worker node is above ${MEM_MAX}% memory (line above); refusing to start the drill."
   exit 1
 fi
 

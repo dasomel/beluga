@@ -61,6 +61,7 @@
 
 ### Fixed
 
+- `tests/34`(복원 훈련)가 D-NODE-RES-1 이후 매번 시작을 거부했다. 메모리 가드가 `kubectl top nodes` 비율을 읽는데, 컨트롤 플레인 노드는 줄어든 allocatable 기준이라 평상시에도 약 119%로 나온다. 이제 가드는 복원 인스턴스가 배치될 수 있는 비-컨트롤 플레인 노드만 보고, 그런 노드가 없으면 실패한다.
 - `tests/31`이 팔로워를 운영 중인 클러스터에서도 백업 복사 팔로워 검사(D-ALERT-33)를 건너뛰었다. 차트가 `app` 라벨을 파드 템플릿에만 다는데 Deployment를 그 라벨로 찾았기 때문이다. 이제 이름으로 찾는다.
 - 클러스터 DNS가 더는 VMware NAT DNS에 기대지 않는다(D-POD-DNS-1..3). 2026-12-01 15:14Z부터 2026-12-02 약 14:00Z까지 ArgoCD 동기화가 모두 `lookup github.com on 10.43.0.10:53: no such host`로 실패했다. Vagrant/VMware 노드에서 k3s CoreDNS가 노드 resolv.conf로 질의를 넘겼고, 그 VMware NAT DNS 프록시가 EDNS 질의에 가짜 OPT 레코드로 답해 Go 리졸버가 깨졌다(glibc 도구는 정상). 이를 피하던 부트스트랩의 Corefile 직접 수정은 k3s가 서버 시작마다 CoreDNS 매니페스트를 다시 적용하면서 되돌려졌다. 이제 Vagrant 노드는 k3s 설치 전에 `scripts/cluster/k3s-pod-dns.sh`가 쓰는 k3s `resolv-conf` 드롭인으로 kubelet이 `/etc/beluga/k3s-resolv.conf`(master-1 dnsmasq, 8.8.8.8, 1.1.1.1)를 쓰며, hostNetwork 파드(Cilium, MetalLB)도 함께 고쳐진다. Corefile은 k3s 관리 상태로 둔다. Kakao와 Colima는 `K3S_POD_UPSTREAM_DNS`를 지정하지 않으면 바뀌지 않는다. 기존 클러스터: `scripts/cluster/apply-pod-dns.sh`(기본은 계획과 EDNS 사전 점검, `--apply`는 노드별, `--verify`). 새 라이브 테스트 `tests/36-cluster-dns-upstream.sh`(argocd-repo-server에서 CoreDNS를 거치는 Go 조회)와 오프라인 `tests/test_pod_dns_upstream.py`. 런북: [docs/runbooks/cluster-dns-upstream-ko.md](docs/runbooks/cluster-dns-upstream-ko.md).
 - Barman Cloud Plugin 변경 뒤 manager-db가 계속 OutOfSync였다(D-BCP-5). CNPG가 `spec.plugins[].enabled`를 `true`로 채우는데 차트는 이를 생략했고 `plugins`는 atomic 리스트라, ArgoCD가 비교할 때마다 차이를 보고 selfHeal이 Cluster를 반복 재동기화했다. 차트에 `enabled: true`를 명시한다.
