@@ -70,7 +70,7 @@
 | G3 | **추적되지 않는 추가분은 탐지되지 않는다.** `prune`과 `OutOfSync`는 Application에 속한 리소스만 다룬다. 워크로드 네임스페이스에 수동으로 만든 리소스는 "orphaned resource"이며, ArgoCD가 경고할 수 있는 것은 AppProject가 `orphanedResources`를 활성화한 경우뿐이다 [S3]. 라이브 AppProject 설정은 **확인하지 않았다** | 기준 2/3 |
 | G4 | **범위 한계.** RBAC, NetworkPolicy, Service 노출, ConfigMap/Secret 내용은 `drift-live` 커버리지 밖이다(2.2). 라이브 워크로드 42개 중 28개가 건너뛰어지며, 모든 오퍼레이터와 ArgoCD, 부트스트랩 스크립트가 설치한 기본 add-on이 여기에 포함된다(L4) | 이슈가 바로 이것들을 명시한다(Helm values, 매니페스트, RBAC, NetworkPolicy, 서비스 노출, 핵심 런타임 설정) |
 | G5 | **생성 상태는 부분적으로만 구분된다.** 자격 증명과 파생 Secret은 설계상 비교하지 않는다. `expected`는 예약만 되어 있고 내보내지 않으므로, 검사하지 않는 종류의 생성 변경과 비인가 변경을 구분하지 못한다 | 기준 3 |
-| G6 | **조정 / break-glass 절차가 없다.** 비인가 드리프트를 알림만 할지, `selfHeal`(이미 켜져 있음)로 복구할지, 기록된 예외가 필요한지 정해지지 않았다. 일시 중지하는 문서화된 방법은 읽은 페이지에 없다 | 기준 4 |
+| G6 | **조정 / break-glass 절차가 없다.** 비인가 드리프트를 알림만 할지, `selfHeal`(이미 켜져 있음)로 복구할지, 기록된 예외가 필요한지 정해지지 않았다. 일시 중지 명령은 이제 [네트워크 정책 런북](runbooks/database-network-policy-ko.md)에 문서화되어 있지만(`beluga-root`를 먼저 끄고 하위 앱을 끈다) 전반적인 결정은 아직 열려 있다 | 기준 4 |
 | G7 | **릴리스 사전 점검은 클러스터가 아니라 Git만 다룬다.** 정적 게이트는 Git의 금지된 변경을 막지만, 프로모션 전후에 클러스터를 릴리스와 비교하는 것은 없다 | 이슈의 마지막 요구 사항 |
 | G8 | **오퍼레이터와 부트스트랩이 설치한 컴포넌트는 GitOps 밖에 있다**([업그레이드 절차](upgrade-rollback-procedures-ko.md) 2.1 참고). 이들의 드리프트는 ArgoCD로는 전혀 탐지할 수 없다 | "권위 있는 소스"의 범위 |
 
@@ -101,7 +101,7 @@
 | 상황 | 절차 (**Proposed**) |
 |---|---|
 | 비인가 드리프트 발견 | 기본은 `selfHeal`이 되돌리는 것. 운영자가 `make drift-live`로 확인한 뒤 발견 사항을 기록 |
-| 의도적인 긴급 라이브 변경 | 먼저 break-glass 기록(누가, 무엇을, 왜, 만료)을 열고, 문서화된 ArgoCD 메커니즘으로 해당 Application의 자동 sync를 일시 중지(**런북을 쓰기 전에 공식 문서에서 정확한 명령을 확인할 것**. 읽은 auto-sync 페이지에는 명시되어 있지 않았다)하고, 변경한 뒤 **같은 변경을 Git에 커밋**하고, sync를 다시 켜고 `drift-live`를 실행 |
+| 의도적인 긴급 라이브 변경 | 먼저 break-glass 기록(누가, 무엇을, 왜, 만료)을 열고, `beluga-root`, 이어서 해당 Application의 자동 sync를 일시 중지(`argocd app set <app> --sync-policy none`. `beluga-data`만 멈추면 `beluga-root`의 selfHeal이 하위 앱의 자동 sync를 되살린다. [네트워크 정책 런북](runbooks/database-network-policy-ko.md) 참고)하고, 변경한 뒤 **같은 변경을 Git에 커밋**하고, 해당 Application과 `beluga-root`의 sync를 다시 켜고 `drift-live`를 실행 |
 | 커밋만 하고 푸시하지 않은 수정 | 다음 sync에서 드리프트로 취급(알려진 실패, `mistakes-log.md:63`). 런북은 `drift-live`가 이미 요구하듯 `git ls-remote`가 기대 리비전과 같은지 확인 |
 | 롤백 | Git에서 revert. ArgoCD는 자동 sync가 켜진 Application에서 `rollback` 명령을 허용하지 않는다 [S1] |
 

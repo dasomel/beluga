@@ -179,8 +179,9 @@ README는 이 프로젝트가 개인/학습 규모이며 프로덕션 준비를 
 
 1. `seaweedfs.backupCopy.enabled: true`를 유지한다(끄면 사본이 받는 유일한 파드인 팔로워가 사라진다).
    **주 SeaweedFS가 일부만 살아 있으면**(filer가 아직 응답하면) 팔로워부터 멈춘다
-   (`kubectl -n storage scale deploy/seaweedfs-backup-sync --replicas=0`, 그리고 다시 늘어나지 않게 `beluga-data`의 ArgoCD
-   self-heal을 잠시 멈춘다). 삭제가 전파되므로 옛 주에서 버킷을 지웠다 다시 만들거나 정리하면 사본이 지워진다.
+   (`kubectl -n storage scale deploy/seaweedfs-backup-sync --replicas=0`, 그리고 다시 늘어나지 않게 `beluga-root`, 이어서
+   `beluga-data`의 ArgoCD 자동 동기화를 잠시 멈춘다. `beluga-data`만 멈추면 `beluga-root`의 selfHeal이 자동 동기화를
+   되살린다. 명령은 [네트워크 정책 런북](runbooks/database-network-policy-ko.md) 참고). 삭제가 전파되므로 옛 주에서 버킷을 지웠다 다시 만들거나 정리하면 사본이 지워진다.
 2. 옛 주의 노드가 죽었으면 그 `local-path` PVC를 먼저 지운다(`kubectl -n storage delete pvc
    seaweedfs-data-seaweedfs-0`, Terminating에 걸린 `seaweedfs-0` 파드도). PV가 죽은 노드에 묶여 있어 클레임이 없어지기
    전에는 StatefulSet이 다른 노드에서 뜰 수 없다. 그다음 ArgoCD가 살아 있는 노드에 주 SeaweedFS를 다시 만들게 한다.
