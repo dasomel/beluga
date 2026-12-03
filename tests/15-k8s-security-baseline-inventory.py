@@ -148,6 +148,39 @@ class NetworkPolicyCoverageTests(unittest.TestCase):
                           "spec": {"egress": [{"toFQDNs": [{"matchName": "repo1.maven.org"}]}]}})
         self.assertEqual(mod.egress_preflight_errors(resources, coverage), [])
 
+    def test_pip_install_needs_index_allow_unless_offline(self) -> None:
+        """D-NP-ORCH-2: only --no-index on the install's own command (and no find-links) is offline."""
+        # Built from parts so check-dependency-integrity.py does not read these fixtures as real installs.
+        install = "pip" + " install"
+
+        def errors_for(script: str) -> list[str]:
+            resources = [
+                {"kind": "NetworkPolicy", "metadata": {"namespace": "app"},
+                 "spec": {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]}},
+                {"kind": "Deployment", "metadata": {"namespace": "app"}, "spec": {"template": {"spec": {
+                    "containers": [{"command": ["bash", "-c", script]}]}}}},
+            ]
+            return mod.egress_preflight_errors(resources, mod.network_policy_coverage(resources))
+
+        online = [
+            f"{install} --no-cache-dir --require-hashes -r /pylock/a.txt && run",
+            f"{install} --no-index --find-links https://example.org/wheels -r /pylock/a.txt",
+            f"{install} --no-index -fhttps://example.org/wheels -r /pylock/a.txt",
+            # The flag on a different command does not make this install offline.
+            f"{install} -r /pylock/a.txt && echo --no-index",
+            f"{install} --no-index -r /pylock/a.txt; uv {install} -r /pylock/b.txt",
+        ]
+        for script in online:
+            with self.subTest(script=script):
+                self.assertEqual(len(errors_for(script)), 2, "pypi.org and files.pythonhosted.org expected")
+        offline = [
+            f"{install} --no-index --no-cache-dir --require-hashes -r /pylock/a.txt && \\\nairflow db migrate",
+            f"uv {install} --no-index --require-hashes -r /pylock/a.txt",
+        ]
+        for script in offline:
+            with self.subTest(script=script):
+                self.assertEqual(errors_for(script), [])
+
 
 class WorkloadFindingsTests(unittest.TestCase):
     def _deployment(self, containers, pod_extra=None):

@@ -437,8 +437,8 @@ spec:
           port: {{ .Values.seaweedfs.s3Port }}
 {{- if .Values.airflow.remoteLogging.enabled }}
     # D-AIRFLOW-RLOG-1 (#408): the Airflow pod uploads and reads remote task logs over S3 only — not the
-    # unauthenticated filer port. Its identity can touch only the Airflow log bucket. The orchestration
-    # namespace has no egress policy (baselined in scripts/ci/networkpolicy-baseline.yaml), so no egress rule.
+    # unauthenticated filer port. Its identity can touch only the Airflow log bucket. The matching egress
+    # rule is orchestration/airflow-egress (07b-orchestration-network-policy.yaml, D-NP-ORCH-1).
     - from:
         - namespaceSelector:
             matchLabels:

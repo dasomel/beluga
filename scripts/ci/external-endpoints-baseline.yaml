@@ -36,10 +36,10 @@ endpoints:
   reason: "Argo CD Applications sync the platform charts from the repoURL git remote"
 - host: files.pythonhosted.org
   phase: pod-runtime
-  reason: "pip package files downloaded at pod start (Airflow, Superset, clickstream generator)"
+  reason: "pip package files downloaded at pod start (Superset, clickstream generator, shop generator; Airflow installs offline with --no-index, D-NP-ORCH-2)"
 - host: pypi.org
   phase: pod-runtime
-  reason: "pip index queried at pod start (Airflow, Superset, clickstream generator)"
+  reason: "pip index queried at pod start (Superset, clickstream generator, shop generator; Airflow installs offline with --no-index, D-NP-ORCH-2)"
 - host: docker.io
   phase: image-registry
   reason: "Docker Hub images (bare or namespaced names) pulled by the kubelet for rendered workloads and the Airflow DAG pod"

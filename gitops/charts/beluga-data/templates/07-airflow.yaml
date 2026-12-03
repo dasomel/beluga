@@ -173,6 +173,8 @@ spec:
       # 하는데, REQUESTS_CA_BUNDLE이 내부 CA 단일 파일이면 pip가 PyPI 공인 인증서를
       # 검증하지 못해 기동 자체가 실패한다. pip install보다 먼저 끝나야 하므로
       # initContainer로 병합 번들을 만든다(새 이미지 없이 같은 앱 이미지 재사용).
+      # D-NP-ORCH-2 이후 pip는 --no-index로 인덱스에 접속하지 않지만, 번들은 그대로 둔다(내부 CA로
+      # sso.<baseDomain>을 검증하고, --no-index를 걷어내는 탈출구가 공인 루트를 다시 필요로 한다).
       # D-ES-29 (#403): home 실측 2009600KiB는 /home/airflow 설치본 포함; 4Gi 유지, state 2Gi + tmp 512Mi + CA 8Mi.
       # 비용: 한도 초과 시 단일 LocalExecutor 파드 퇴거, 실행 중 태스크 중단·실행 중이던 태스크의 로컬 로그 소실
       # (D-AIRFLOW-RLOG-1: 끝난 태스크 로그는 S3에 남는다).
@@ -238,6 +240,12 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+          # D-NP-ORCH-2 (#125): the lock install below runs with --no-index, so it never contacts the package
+          # index. Every pinned requirement is already in the pinned image (local docker, --network none: 145
+          # "already satisfied", 2 marker-skipped, exit 0), and the orchestration default-deny has no index
+          # allow. Without the flag the installer still runs its self version check against the index (5s
+          # timeout, warning only). Cost: a lock entry the image lacks now fails start at once instead of
+          # downloading. Escape hatch: move to an image that carries it, or drop the flag and add a toFQDNs allow.
           command:
             - "bash"
             - "-c"
@@ -249,7 +257,7 @@ spec:
               }
               trap cleanup SIGTERM SIGINT EXIT
 
-              pip install --no-cache-dir --require-hashes -r /pylock/airflow.txt && \
+              pip install --no-index --no-cache-dir --require-hashes -r /pylock/airflow.txt && \
               airflow db migrate && \
               airflow fab-db migrate || exit 1
               {{- if $rl.enabled }}

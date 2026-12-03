@@ -37,8 +37,9 @@ def install_line(*tokens):
 
 # (chart, kind, resource name, container name): exact permitted installer invocation(s).
 ALLOWLIST = {
+    # D-NP-ORCH-2 (#125): Airflow installs offline (--no-index); the image already carries the lock.
     ("beluga-data", "Deployment", "airflow-webserver", "airflow"):
-        (install_line(PIP, "install", NO_CACHE, "--require-hashes", "-r", "/pylock/airflow.txt"),),
+        (install_line(PIP, "install", "--no-index", NO_CACHE, "--require-hashes", "-r", "/pylock/airflow.txt"),),
     ("beluga-data", "Deployment", "superset", "install-authlib"):
         (install_line(UV, PIP, "install", "--require-hashes", "--no-deps", "--requirement", "/pylock/superset.txt", "--target", "/pylibs"),),
     ("beluga-data", "Deployment", "clickstream-gen", "producer"):

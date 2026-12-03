@@ -437,6 +437,19 @@ def build_report(resources: list[dict], manifests: dict[str, str]) -> dict:
     }
 
 
+# D-NP-ORCH-2 (#125): an install whose own command carries --no-index and no find-links source
+# never contacts an index, so it needs no FQDN allow. The command ends at the next shell separator, so a
+# flag on another command does not count. Cost: one more rule; escape hatch: drop --no-index (allow required).
+_SHELL_COMMAND_END = re.compile(r"&&|\|\||[;|\n]")
+
+
+def pip_install_uses_index(match: re.Match) -> bool:
+    tokens = _SHELL_COMMAND_END.split(match.string[match.end():], maxsplit=1)[0].split()
+    offline = "--no-index" in tokens
+    find_links = any(t.startswith(("--find-links", "-f")) for t in tokens)
+    return not offline or find_links
+
+
 def egress_preflight_errors(resources: list[dict], coverage: dict) -> list[str]:
     """Catch declared download commands stranded behind default-deny egress."""
     # D5: Rendering cannot prove rollout order, DNS resolution, image pulls, or
@@ -456,7 +469,8 @@ def egress_preflight_errors(resources: list[dict], coverage: dict) -> list[str]:
                             for field in ("command", "args") for value in container.get(field, []))
         if "repo1.maven.org" in commands:
             required.setdefault(ns, set()).add("repo1.maven.org")
-        if re.search(r"\b(?:uv\s+)?pip\s+install\b", commands):
+        if any(pip_install_uses_index(match) for match in
+               re.finditer(r"\b(?:uv\s+)?pip\s+install\b", commands)):
             required.setdefault(ns, set()).update(("pypi.org", "files.pythonhosted.org"))
     allowed: dict[str, set[str]] = {}
     for resource in resources:

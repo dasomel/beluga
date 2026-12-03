@@ -19,7 +19,7 @@ Status: static and render-verified, plus a local run of the pinned Airflow 3.3.0
 | Secret | `orchestration/airflow-s3-log-credential` (`access-key`, `secret-key`), created by the bootstrap (`ensure_airflow_log_secrets`); the pair is kept as `seaweedfs-airflow-log-*` in `beluga-credentials` and merged into `storage/seaweedfs-s3-credentials` |
 | SeaweedFS identity | `airflow-log-service`: `Read`, `Write`, `List` on `airflow-logs` only (no Tagging, no Admin) |
 | Bucket | `airflow-logs`, created by the existing `postgres-backup-bucket` Sync hook (the provisioner identity gets `Admin:airflow-logs`) |
-| Network | `seaweedfs-data-plane-restrict` admits `orchestration/app=airflow` on the S3 port only (not the unauthenticated filer port). `orchestration` has no egress policy (baselined) |
+| Network | `seaweedfs-data-plane-restrict` admits `orchestration/app=airflow` on the S3 port only (not the unauthenticated filer port). The matching egress is `orchestration/airflow-egress` under the namespace default-deny ([orchestration network policy](orchestration-network-policy.md), D-NP-ORCH-1) |
 | Probe | DAG `beluga_remote_log_probe` (manual only, prints a marker, no data access) and `tests/38-airflow-remote-logging.sh` |
 
 ## How the logs flow

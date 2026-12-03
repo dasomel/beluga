@@ -72,6 +72,20 @@ IMPLICIT_RULES = (
     (re.compile(r"\b(?:pip3?|uv\s+pip)\s+install\b"), ("pypi.org", "files.pythonhosted.org")),
     (re.compile(r"\bapt(?:-get)?\s+(?:-\S+\s+)*(?:install|update)\b"), ("apt-os-mirrors",)),
 )
+# D-NP-ORCH-2 (#125): a Python package install whose own command (up to the next shell separator on the
+# line) carries --no-index and no find-links source contacts no index, so it is no PyPI endpoint. Same rule
+# as the D5 egress preflight in check-k8s-security-baseline.py. Cost: one more rule; escape hatch: none needed
+# (dropping --no-index makes the line count again).
+SHELL_COMMAND_END = re.compile(r"&&|\|\||[;|]")
+
+
+def offline_install(match: re.Match) -> bool:
+    if "pip" not in match.group(0):  # the apt rule has no offline form here
+        return False
+    tokens = SHELL_COMMAND_END.split(match.string[match.end():], maxsplit=1)[0].split()
+    return "--no-index" in tokens and not any(t.startswith(("--find-links", "-f")) for t in tokens)
+
+
 VAGRANT_BOX = re.compile(r"^\s*config\.vm\.box\s*=")
 DOCKER_FROM = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?", re.IGNORECASE)
 
@@ -175,7 +189,7 @@ def scan_text(rel: str, text: str) -> list[tuple[str, str, str]]:
             if not (host.endswith(".") or ".." in host or is_internal(host)):
                 hits.append((host, phase, where))
         for pattern, hosts in IMPLICIT_RULES:
-            if pattern.search(line):
+            if any(not offline_install(match) for match in pattern.finditer(line)):
                 hits += [(host, phase, where) for host in hosts]
         if rel == "Vagrantfile" and VAGRANT_BOX.match(line):
             hits.append(("app.vagrantup.com", phase, where))
