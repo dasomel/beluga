@@ -20,7 +20,10 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 > **날짜와 소유자는 대부분 제안입니다.** 호스트 방화벽과 게이트웨이 분리 재검토의 2027-03-31 날짜와
 > 소유자 @dasomel은 #138 제안에서 왔으며 **소유자 확인 대기** 상태입니다(`REQ-009`, `REQ-011`,
 > TASKS 열린 질문 7). 저장소가 소유자를 지정하지 않은 항목은 그렇게 적거나, #125 Change Package 소유자
-> (`dasomel`, [`CHANGE.md:6`](change/125-k8s-security-baseline/CHANGE.md#L6))를 적고 그 사실을 표시합니다.
+> (`dasomel`, [`CHANGE.md:6`](change/125-k8s-security-baseline/CHANGE.md#L6))를 적고 그 사실을 표시합니다. Change Package 자체가 아직
+> `Draft`이고 수용되지 않았으므로([`CHANGE.md:8-9`](change/125-k8s-security-baseline/CHANGE.md#L8-L9), [`CHANGE.md:521`](change/125-k8s-security-baseline/CHANGE.md#L521)), 이
+> 등록부가 그 요구사항에서 가져온 목표, 영구 예외, 소유자는 모두 결정이 아니라 사람의 수용을 기다리는
+> 제안입니다.
 
 ## 상태 값
 
@@ -28,10 +31,10 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 |---|---|
 | `N/A` | 통제가 현재 토폴로지에 적용되지 않음. 재검토 트리거가 발생하면 다시 평가. |
 | `N/A, review triggered` | 한 프로파일에서는 N/A가 유지되지만 다른 프로파일에서 재검토 트리거가 이미 발생함. |
-| `accepted (permanent)` | Change Package에서 영구 예외로 결정됨. 매년 재검토. |
+| `proposed permanent (CHANGE.md Draft)` | Change Package `REQ-013`이 영구 예외로 제안함. 패키지는 아직 `Draft`이며 사람의 수용 대기; 수용되면 매년 재검토. |
 | `accepted, gate-pinned` | 신규/stale 항목에 실패하는 CI 게이트 파일이 고정함. |
 | `pending owner confirmation` | 소유자와 날짜가 제안됐으나 소유자가 아직 확인하지 않음. |
-| `interim` | 목표는 결정됐으나 아직 구현되지 않은 알려진 갭. |
+| `interim` | `Draft` Change Package가 목표를 제안했으나 아직 수용·구현되지 않은 알려진 갭. |
 
 ## 요약
 
@@ -41,8 +44,8 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | [SE-002](#se-002) | SELinux | 모든 노드 | `N/A` | 노드 OS 계열 변경 |
 | [SE-003](#se-003) | 공개/비공개 게이트웨이 분리 | `platform-system/apisix-gateway` | `N/A, review triggered`(Kakao) | 2027-03-31(대기) 또는 공개 VIP / 클라우드 모드 / 포트 포워드 |
 | [SE-004](#se-004) | 호스트 OS 방화벽(ufw/nftables/firewalld) | 모든 노드 | `pending owner confirmation` | 만료 2027-03-31(대기) |
-| [SE-005](#se-005) | Pod Security `restricted`(`REQ-013`) | `kube-system` | `accepted (permanent)`, 라벨 미적용 | 연례 재검토 |
-| [SE-006](#se-006) | Pod Security `restricted`(`REQ-013`) | `metallb-system` | `accepted (permanent)`, 라벨 미적용 | 연례 재검토 |
+| [SE-005](#se-005) | Pod Security `restricted`(`REQ-013`) | `kube-system` | `proposed permanent (CHANGE.md Draft)`, 라벨 미적용 | 연례 재검토 |
+| [SE-006](#se-006) | Pod Security `restricted`(`REQ-013`) | `metallb-system` | `proposed permanent (CHANGE.md Draft)`, 라벨 미적용 | 연례 재검토 |
 | [SE-007](#se-007) | Pod Security 라벨, default-deny | `argocd` | `interim` | 부트스트랩 라벨링(`T-010`), default-deny(`T-015`) |
 | [SE-008](#se-008) | Pod Security 라벨 | `cnpg-system` | `interim` | 부트스트랩 라벨링(`T-010`) |
 | [SE-009](#se-009) | `runAsNonRoot`(`REQ-003`) | `storage/seaweedfs`, `storage/seaweedfs-backup-copy` init `sync-data-dir` | `accepted, gate-pinned` | 기록 없음 |
@@ -52,7 +55,7 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | [SE-013](#se-013) | CI 이그레스 `block`(D-CI-EGRESS-1) | `release.yml` 잡 `gate`, `release` | `accepted, gate-pinned` | 첫 태그 릴리스 실행 |
 | [SE-014](#se-014) | 리스너 TLS + 인증(`REQ-010`) | `streaming/beluga-kafka` `plain` 9092, `external` NodePort | `accepted, gate-pinned` | 2027-03-31까지 재검토(강제됨) |
 
-항목 14개: N/A 3, 소유자 확인 대기 중인 기간 제한 예외 1, 영구 예외 2, 목표가 정해진 interim 갭 3,
+항목 14개: N/A 3, 소유자 확인 대기 중인 기간 제한 예외 1, 제안된 영구 예외 2, 목표가 제안된 interim 갭 3,
 게이트 고정 예외 5. SE-007과 SE-012는 `argocd` default-deny 갭에서 겹칩니다.
 
 ## 항목
@@ -94,13 +97,13 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | 필드 | 값 |
 |---|---|
 | 통제 | 외부(공개)와 내부(비공개) Gateway/LoadBalancer 클래스를 분리. |
-| 범위 | `platform-system/apisix-gateway`, 허용된 유일한 비-`ClusterIP` Service(`SERVICE_BASELINE`, [`check-k8s-security-baseline.py:141`](../scripts/ci/check-k8s-security-baseline.py#L141)). |
+| 범위 | `platform-system/apisix-gateway`, 허용된 유일한 비-`ClusterIP` Service(`SERVICE_BASELINE`, [`check-k8s-security-baseline.py:138`](../scripts/ci/check-k8s-security-baseline.py#L138)). |
 | 근거(토폴로지) | Vagrant에서는 모든 도메인이 `/etc/hosts`를 통해서만 host-only `vmnet12` 네트워크(`192.168.77.0/24`, [`Vagrantfile:31-35`](../Vagrantfile#L31-L35), [`Vagrantfile:74`](../Vagrantfile#L74))의 단일 MetalLB VIP로 풀립니다. 분리할 공개 인터넷 노출이 없습니다. |
 | 이미 발생한 재검토 | **Kakao 프로파일은 "공개 VIP / 클라우드 모드" 트리거에 해당합니다.** 게이트웨이를 80/443 공개 IP의 NLB 뒤에 둡니다([`csp/kakao-cloud/README.md:11`](../csp/kakao-cloud/README.md#L11), [`modules/loadbalancer/main.tf:88-89`](../csp/kakao-cloud/terraform/modules/loadbalancer/main.tf#L88-L89)). 따라서 N/A 근거는 Vagrant에만 성립하며, Kakao의 분리 결정은 열려 있습니다. |
 | 보완 통제 | Kakao: 노드에 공개 IP가 없고, 노드 보안 그룹은 NLB에서 오는 게이트웨이 NodePort 외에 공개 인그레스를 받지 않으며([`modules/security/main.tf`](../csp/kakao-cloud/terraform/modules/security/main.tf)), Kubernetes API는 공개되지 않습니다([`csp/kakao-cloud/README.md:61`](../csp/kakao-cloud/README.md#L61)). 두 프로파일 공통: 관리 경로의 게이트웨이 OIDC + `allowedGroups`(D-MSSO-14), APISIX 속도·본문 크기 제한(C06). |
 | 소유자 | @dasomel(#138 제안, 소유자 확인 대기). |
 | 만료 / 재검토 트리거 | 2027-03-31까지 재검토(소유자 확인 대기), 또는 공개 VIP, 클라우드 모드, host-only 네트워크 밖으로의 포트 포워드가 생기면 그보다 먼저. |
-| 증거 | [`CHANGE.md:159-163`](change/125-k8s-security-baseline/CHANGE.md#L159-L163), [`CHANGE.md:207-214`](change/125-k8s-security-baseline/CHANGE.md#L207-L214), [`TASKS.md:350-356`](change/125-k8s-security-baseline/TASKS.md#L350-L356)(`T-036`). |
+| 증거 | [`CHANGE.md:159-163`](change/125-k8s-security-baseline/CHANGE.md#L159-L163), [`CHANGE.md:207-214`](change/125-k8s-security-baseline/CHANGE.md#L207-L214), [`TASKS.md:379-385`](change/125-k8s-security-baseline/TASKS.md#L379-L385)(`T-036`). |
 | 상태 | `N/A`(Vagrant); `N/A, review triggered`(Kakao). |
 
 <a id="se-004"></a>
@@ -115,7 +118,7 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | 보완 통제 | Vagrant: 노드는 host-only `vmnet12` 네트워크에 있음([`Vagrantfile:74`](../Vagrantfile#L74)). Kakao: SSH는 bastion에서만, 클러스터 포트는 VPC/서브넷에서만 허용하는 클라우드 보안 그룹([`modules/security/main.tf:27-111`](../csp/kakao-cloud/terraform/modules/security/main.tf#L27-L111)). 계획됐으나 미완: Hubble과 함께 audit 모드의 Cilium Host Firewall(`T-018`, 미착수). |
 | 소유자 | @dasomel(#138 제안, **소유자 확인 대기**). |
 | 만료 / 재검토 트리거 | 2027-03-31 만료(**소유자 확인 대기**). 만료 전(`T-036`): Cilium Host Firewall이 enforce에 도달했으면 이 항목을 닫고, 아니면 잔여 위험과 `vmnet12` 경계의 증거와 함께 연장. |
-| 증거 | [`CHANGE.md:142-145`](change/125-k8s-security-baseline/CHANGE.md#L142-L145), [`CHANGE.md:221-226`](change/125-k8s-security-baseline/CHANGE.md#L221-L226)(`REQ-011`), [`TASKS.md:350-356`](change/125-k8s-security-baseline/TASKS.md#L350-L356)(`T-036`). 읽기 전용 노드별 방화벽 인벤토리(`T-016`, `AC-009`)는 라이브 대기이며 기록된 노드 상태가 없습니다. |
+| 증거 | [`CHANGE.md:142-145`](change/125-k8s-security-baseline/CHANGE.md#L142-L145), [`CHANGE.md:221-226`](change/125-k8s-security-baseline/CHANGE.md#L221-L226)(`REQ-011`), [`TASKS.md:379-385`](change/125-k8s-security-baseline/TASKS.md#L379-L385)(`T-036`). 읽기 전용 노드별 방화벽 인벤토리(`T-016`, `AC-009`)는 라이브 대기이며 기록된 노드 상태가 없습니다. |
 | 상태 | `pending owner confirmation` |
 
 <a id="se-005"></a>
@@ -126,12 +129,12 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 |---|---|
 | 통제 | Pod Security `restricted`(`REQ-013`). |
 | 범위 | `kube-system`(Cilium 설치 위치, [`03-cni-metallb.sh:51-52`](../scripts/cluster/03-cni-metallb.sh#L51-L52); k3s 시스템 컴포넌트). |
-| 근거 | 설계상 호스트 네트워킹과 capability 필요(CNI 데이터패스). 결정된 목표: `enforce=privileged` + `audit`/`warn=restricted`. |
+| 근거 | 설계상 호스트 네트워킹과 capability 필요(CNI 데이터패스). 제안된 목표(`REQ-013`, Change Package `Draft`): `enforce=privileged` + `audit`/`warn=restricted`. |
 | 보완 통제 | 부트스트랩 소유이며 차트가 조정하지 않음; 컴포넌트 버전은 고정되고 체크섬 검증됨(`fetch_verified`, [`03-cni-metallb.sh:50`](../scripts/cluster/03-cni-metallb.sh#L50)). |
 | 소유자 | @dasomel(#125 Change Package 소유자; 별도 확인 없음). |
 | 만료 / 재검토 트리거 | 업스트림 컴포넌트가 여전히 그 권한을 필요로 한다는 증거와 함께 연례 재검토. |
-| 증거 | [`CHANGE.md:234-239`](change/125-k8s-security-baseline/CHANGE.md#L234-L239)(`REQ-013`), `AC-012`; 현재 라벨 없음([`check-k8s-security-baseline.py:95-110`](../scripts/ci/check-k8s-security-baseline.py#L95-L110), `T-010` 잔여). |
-| 상태 | `accepted (permanent)`; 라벨은 아직 미적용(`T-010`). |
+| 증거 | [`CHANGE.md:234-239`](change/125-k8s-security-baseline/CHANGE.md#L234-L239)(`REQ-013`), `AC-012`; 현재 라벨 없음([`check-k8s-security-baseline.py:103-104`](../scripts/ci/check-k8s-security-baseline.py#L103-L104), `T-010` 잔여). |
+| 상태 | `proposed permanent (CHANGE.md Draft)`; 라벨은 아직 미적용(`T-010`). |
 
 <a id="se-006"></a>
 
@@ -141,12 +144,12 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 |---|---|
 | 통제 | Pod Security `restricted`(`REQ-013`). |
 | 범위 | `metallb-system`(MetalLB controller와 speaker, [`03-cni-metallb.sh:86-96`](../scripts/cluster/03-cni-metallb.sh#L86-L96)). |
-| 근거 | speaker DaemonSet은 L2 announcement를 위해 설계상 호스트 네트워킹과 capability를 씁니다. 결정된 목표: `enforce=privileged` + `audit`/`warn=restricted`. |
+| 근거 | speaker DaemonSet은 L2 announcement를 위해 설계상 호스트 네트워킹과 capability를 씁니다. 제안된 목표(`REQ-013`, Change Package `Draft`): `enforce=privileged` + `audit`/`warn=restricted`. |
 | 보완 통제 | 부트스트랩 소유; Vagrant에서 announce되는 VIP는 host-only 네트워크에만 있음. |
 | 소유자 | @dasomel(#125 Change Package 소유자; 별도 확인 없음). |
 | 만료 / 재검토 트리거 | 업스트림 컴포넌트가 여전히 그 권한을 필요로 한다는 증거와 함께 연례 재검토. |
-| 증거 | [`CHANGE.md:234-239`](change/125-k8s-security-baseline/CHANGE.md#L234-L239), `AC-012`; 현재 라벨 없음([`check-k8s-security-baseline.py:95-110`](../scripts/ci/check-k8s-security-baseline.py#L95-L110)). |
-| 상태 | `accepted (permanent)`; 라벨은 아직 미적용(`T-010`). |
+| 증거 | [`CHANGE.md:234-239`](change/125-k8s-security-baseline/CHANGE.md#L234-L239), `AC-012`; 현재 라벨 없음([`check-k8s-security-baseline.py:103-104`](../scripts/ci/check-k8s-security-baseline.py#L103-L104)). |
+| 상태 | `proposed permanent (CHANGE.md Draft)`; 라벨은 아직 미적용(`T-010`). |
 
 <a id="se-007"></a>
 
@@ -156,11 +159,11 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 |---|---|
 | 통제 | Pod Security 라벨(`REQ-013`)과 default-deny ingress+egress(`REQ-001`). |
 | 범위 | `argocd`. |
-| 근거 | 네임스페이스는 차트가 아니라 부트스트랩이 업스트림 매니페스트로 만듭니다([`01-argocd-bootstrap.sh:373-378`](../scripts/gitops/01-argocd-bootstrap.sh#L373-L378)). 그래서 차트 템플릿이 라벨을 달 수 없습니다. 차트는 그곳에 get 전용 Role/RoleBinding만 렌더합니다(D-MSSO-16). 영구 예외가 **아닙니다**: 결정된 목표는 `audit`/`warn=restricted`, 위반 0이면 enforce입니다. |
-| 보완 통제 | 부트스트랩이 ArgoCD OIDC를 Keycloak에 연결(`sync_sso_and_argocd_oidc`, [`01-argocd-bootstrap.sh:59-60`](../scripts/gitops/01-argocd-bootstrap.sh#L59-L60)); 차트의 reader Role은 get 전용. 게이트 고정: `argocd`는 `EXTRA_DEFAULT_DENY_BASELINE`과 `PSA_BASELINE`에 있음([`check-k8s-security-baseline.py:58`](../scripts/ci/check-k8s-security-baseline.py#L58), [`:92-93`](../scripts/ci/check-k8s-security-baseline.py#L92-L93)). |
+| 근거 | 네임스페이스는 차트가 아니라 부트스트랩이 업스트림 매니페스트로 만듭니다([`01-argocd-bootstrap.sh:373-378`](../scripts/gitops/01-argocd-bootstrap.sh#L373-L378)). 그래서 차트 템플릿이 라벨을 달 수 없습니다. 차트는 그곳에 get 전용 Role/RoleBinding만 렌더합니다(D-MSSO-16). 영구 예외로 제안되지 **않았습니다**: 제안된 목표(`REQ-013`, Change Package `Draft`)는 `audit`/`warn=restricted`, 위반 0이면 enforce입니다. |
+| 보완 통제 | 부트스트랩이 ArgoCD OIDC를 Keycloak에 연결(`sync_sso_and_argocd_oidc`, [`01-argocd-bootstrap.sh:59-60`](../scripts/gitops/01-argocd-bootstrap.sh#L59-L60)); 차트의 reader Role은 get 전용. 게이트 고정: `argocd`는 `EXTRA_DEFAULT_DENY_BASELINE`과 `PSA_BASELINE`에 있음([`check-k8s-security-baseline.py:58`](../scripts/ci/check-k8s-security-baseline.py#L58), [`:88-89`](../scripts/ci/check-k8s-security-baseline.py#L88-L89)). |
 | 소유자 | @dasomel(#125 Change Package 소유자; 별도 확인 없음). |
 | 만료 / 재검토 트리거 | `T-010`의 부트스트랩 라벨링; `T-015`의 default-deny. 날짜 없음. |
-| 증거 | [`CHANGE.md:234-239`](change/125-k8s-security-baseline/CHANGE.md#L234-L239), [`check-k8s-security-baseline.py:52-58`](../scripts/ci/check-k8s-security-baseline.py#L52-L58), [`:106-108`](../scripts/ci/check-k8s-security-baseline.py#L106-L108); CHANGELOG `[Unreleased]`의 Pod Security Admission 1단계 항목(#554). |
+| 증거 | [`CHANGE.md:234-239`](change/125-k8s-security-baseline/CHANGE.md#L234-L239), [`check-k8s-security-baseline.py:52-58`](../scripts/ci/check-k8s-security-baseline.py#L52-L58), [`:104-105`](../scripts/ci/check-k8s-security-baseline.py#L104-L105); CHANGELOG `[Unreleased]`의 Pod Security Admission 1단계 항목(#554). |
 | 상태 | `interim` |
 
 <a id="se-008"></a>
@@ -171,11 +174,11 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 |---|---|
 | 통제 | Pod Security 라벨(`REQ-013`). |
 | 범위 | `cnpg-system`(CloudNativePG 오퍼레이터와 Barman Cloud 플러그인). |
-| 근거 | 부트스트랩이 업스트림 매니페스트로 만듭니다([`01-argocd-bootstrap.sh:806-809`](../scripts/gitops/01-argocd-bootstrap.sh#L806-L809), [`install-barman-cloud-plugin.sh`](../scripts/gitops/install-barman-cloud-plugin.sh)). 라벨을 달 차트 Namespace가 없습니다. 결정된 목표: `audit`/`warn=restricted`, 위반 0이면 enforce. 영구 예외가 아닙니다. |
+| 근거 | 부트스트랩이 업스트림 매니페스트로 만듭니다([`01-argocd-bootstrap.sh:806-809`](../scripts/gitops/01-argocd-bootstrap.sh#L806-L809), [`install-barman-cloud-plugin.sh`](../scripts/gitops/install-barman-cloud-plugin.sh)). 라벨을 달 차트 Namespace가 없습니다. 제안된 목표(`REQ-013`, Change Package `Draft`): `audit`/`warn=restricted`, 위반 0이면 enforce. 영구 예외로 제안되지 않았습니다. |
 | 보완 통제 | 부트스트랩에서 오퍼레이터 매니페스트를 `fetch_verified`(체크섬 고정)로 받습니다. 차트 네임스페이스가 아니라 G6도 G7도 검사하지 않습니다. |
 | 소유자 | @dasomel(#125 Change Package 소유자; 별도 확인 없음). |
 | 만료 / 재검토 트리거 | `T-010`의 부트스트랩 라벨링. 날짜 없음. |
-| 증거 | [`CHANGE.md:234-239`](change/125-k8s-security-baseline/CHANGE.md#L234-L239), [`check-k8s-security-baseline.py:106-108`](../scripts/ci/check-k8s-security-baseline.py#L106-L108); CHANGELOG `[Unreleased]`의 Pod Security Admission 1단계 항목(#554). |
+| 증거 | [`CHANGE.md:234-239`](change/125-k8s-security-baseline/CHANGE.md#L234-L239), [`check-k8s-security-baseline.py:104-105`](../scripts/ci/check-k8s-security-baseline.py#L104-L105); CHANGELOG `[Unreleased]`의 Pod Security Admission 1단계 항목(#554). |
 | 상태 | `interim` |
 
 <a id="se-009"></a>
@@ -190,7 +193,7 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | 보완 통제 | capability를 추가하지 않고 `/data` 한 항목만 건드립니다. 안쪽 파일은 UID 1000의 `sync-data-files` init이 처리합니다([`_seaweedfs-sync.tpl:42-43`](../gitops/charts/beluga-data/templates/_seaweedfs-sync.tpl#L42-L43)). G6가 갭을 정확히 이 컨테이너로 고정하고(`RUNTIME_BASELINE`) 다른 신규 갭이나 Pod Security `baseline` 위반에는 실패합니다. 탈출구: `seaweedfs.syncWrites=false`(속성을 제거하기 위해 init이 계속 돌므로 갭은 남음). |
 | 소유자 | 저장소에 기록 없음; #125 Change Package 소유자로 @dasomel. |
 | 만료 / 재검토 트리거 | 저장소에 기록 없음. |
-| 증거 | [`check-k8s-security-baseline.py:76-87`](../scripts/ci/check-k8s-security-baseline.py#L76-L87)(`RUNTIME_BASELINE`), [`:99-100`](../scripts/ci/check-k8s-security-baseline.py#L99-L100)(`PSA_AUDIT_WARN` 근거), [`TASKS.md:186-187`](change/125-k8s-security-baseline/TASKS.md#L186-L187). |
+| 증거 | [`check-k8s-security-baseline.py:70-83`](../scripts/ci/check-k8s-security-baseline.py#L70-L83)(`RUNTIME_BASELINE`), [`:95-96`](../scripts/ci/check-k8s-security-baseline.py#L95-L96)(`PSA_AUDIT_WARN` 근거), [`TASKS.md:190-191`](change/125-k8s-security-baseline/TASKS.md#L190-L191). |
 | 상태 | `accepted, gate-pinned`(만료 없음). |
 
 <a id="se-010"></a>
@@ -205,7 +208,7 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | 보완 통제 | Flink `ha-handle-guard` init 컨테이너는 완전히 restricted(#508); G6는 Pod Security `baseline`을 위반하는 렌더된 파드(FlinkDeployment 파드 템플릿 포함)에 여전히 실패합니다. |
 | 소유자 | @dasomel(#125 Change Package 소유자; 별도 확인 없음). |
 | 만료 / 재검토 트리거 | `T-013` 라이브 `securityContext` 검토 후 `template.pod`/`podTemplate`로 강화하거나 여기에 기간 제한 예외를 등록. 날짜 없음. |
-| 증거 | [`check-k8s-security-baseline.py:101-103`](../scripts/ci/check-k8s-security-baseline.py#L101-L103), [`TASKS.md:192-203`](change/125-k8s-security-baseline/TASKS.md#L192-L203). |
+| 증거 | [`check-k8s-security-baseline.py:97-99`](../scripts/ci/check-k8s-security-baseline.py#L97-L99), [`TASKS.md:215-232`](change/125-k8s-security-baseline/TASKS.md#L215-L232). |
 | 상태 | `interim` |
 
 <a id="se-011"></a>
@@ -247,7 +250,7 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | 통제 | 모든 CI 잡은 `egress-policy: block`의 `step-security/harden-runner`로 시작(D-CI-EGRESS-1, #103). |
 | 범위 | `.github/workflows/release.yml` 잡 `gate`, `release`(`allow: audit`). |
 | 근거 | 태그로만 트리거되어 실제 릴리스 전에는 차단 allow-list를 검증할 수 없고, 빠진 엔드포인트가 있으면 릴리스 자체가 실패합니다. `release`는 PR 실행이 거치지 않는 Sigstore/attestation 및 릴리스 업로드 엔드포인트도 필요합니다. |
-| 보완 통제 | Harden-Runner는 여전히 audit 모드로 첫 단계에서 실행; 게이트는 stale·중복·reason 없는 항목에 실패하며 목록은 줄어들기만 합니다. |
+| 보완 통제 | Harden-Runner는 여전히 audit 모드로 첫 단계에서 실행; 게이트는 stale·중복·reason 없는 항목에 실패합니다. 파일은 목록이 "줄어들기만 해야 한다(should only shrink)"고, 항목 추가는 리뷰된 변경이라고 적습니다; 새 항목을 막는 검사는 없고 리뷰만 막습니다. |
 | 소유자 | baseline 파일에 기록 없음(issue #103). |
 | 만료 / 재검토 트리거 | 첫 태그 실행의 audit 결과를 읽은 뒤 `block`으로 전환. 날짜 없음. |
 | 증거 | [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml)(원천), [`check-harden-runner-policy.py`](../scripts/ci/check-harden-runner-policy.py), [`security-gates-ko.md`](security-gates-ko.md)의 G25. |
@@ -270,7 +273,7 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 
 ## 아직 등록되지 않은 항목
 
-`T-017`이 포함하라고 한 항목 중 예외 결정이 아직 없는 것:
+`T-017`이 포함하라고 한 항목 중 제안된 예외가 아직 없는 것:
 
 - **카탈로그 API 게이트웨이 우회**(`T-014` 잔여): 카탈로그 UI는 게이트웨이 OIDC 뒤에 있고, 카탈로그
   API는 Lakekeeper 인가(모든 프로파일에서 OpenFGA, D-MCAT-3)에 의존합니다. 소유권/예외 결정이 기록되지

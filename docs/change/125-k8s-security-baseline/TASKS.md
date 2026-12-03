@@ -193,7 +193,7 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         `openmetadata-migration` lack `runAsNonRoot`; the ratchet checks only the default render,
         so these are not pinned. No profile render has a Pod Security `baseline` violation
         (OpenSearch has no privileged sysctl init); G6 enforces that since this change.
-      - 2026-12-04: **airflow-webserver and superset fixed statically; live-pending.** Both pods now
+      - 2026-12-04: **airflow-webserver and superset fixed statically.** Both pods now
         set a pod-level `runAsNonRoot: true`, the image user (`airflow` 50000:50000, `superset`
         1000:1000), the same `fsGroup` and `seccompProfile: RuntimeDefault`; every container and
         init container keeps `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]` and a
@@ -204,9 +204,14 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         capabilities and `no-new-privileges`: the Superset init, `superset db upgrade`/`init`/`run`
         and `/health` OK; the Airflow inits, `pip install --require-hashes`, `db migrate`, all four
         processes, `/api/v2/monitor/health` healthy and a `beluga_remote_log_probe` run `success`.
-        Both RUNTIME_BASELINE entries are removed, so any new gap on them fails the gate. Open:
-        rollout, `tests/05`, `tests/20`, `tests/22`, `tests/38` and a server-side dry-run with no
-        `restricted` warning in `analytics`/`orchestration`.
+        Both RUNTIME_BASELINE entries are removed, so any new gap on them fails the gate.
+      - 2026-12-04: **airflow-webserver and superset verified live.** #557 merged as `1e847be`. A
+        server-side dry-run at `restricted` showed no warning for `analytics` or `orchestration`.
+        `tests/05`, `tests/38`, `tests/20`, `tests/22`, `tests/27` (run
+        `manual__dbt_check_20261203T162333Z`) and `tests/28` (run
+        `manual__maint_check_20261203T162333Z`) passed. Still open, so the box stays unticked: with
+        `openmetadata.enabled=true`, `openmetadata`, `opensearch` and `openmetadata-migration` lack
+        `runAsNonRoot` and are not ratcheted (`governance`, full profile).
 - [ ] `T-013` (`REQ-004`) On a booted cluster, inspect live `securityContext` for
       `postgres-main` (CNPG), `beluga-kafka`/`mixed` (Strimzi), `flink-cluster`
       (FlinkDeployment) and one Airflow KubernetesPodOperator pod
@@ -277,7 +282,7 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
       - 2026-12-04: **partial (static).** `docs/security-exceptions.md` and
         `docs/security-exceptions-ko.md` record 14 entries (`SE-001`..`SE-014`): the three N/A controls,
         the host OS firewall exception (owner @dasomel, expiry 2027-03-31, pending owner
-        confirmation), `kube-system`/`metallb-system` permanent exceptions (annual review), the
+        confirmation), `kube-system`/`metallb-system` proposed permanent exceptions (annual review; `CHANGE.md` is still `Draft`), the
         `argocd`/`cnpg-system` label gap, SeaweedFS `sync-data-dir`, `streaming` at `warn=baseline`,
         the G7/G6 default-deny baselines, the `release.yml` CI egress exception and the Kafka
         listener debt; other exception stores are indexed, not copied. Found while writing it: the
