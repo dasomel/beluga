@@ -114,9 +114,8 @@ spec:
             - name: OIDC_AUDIENCE
               value: beluga-manager
             # D-FLINK-1: 파이프라인 API를 Flink 실상태에 연결한다. HTTP는 streaming 내부 REST 서비스 전용이다.
-            # 경로: platform-system에 egress 정책이 없고 streaming에는 NetworkPolicy가 없어(기준선 예외) 이미 열려 있다.
-            # Flink pod를 고르는 정책을 새로 두면 TM↔JM RPC·operator·UI 인그레스가 함께 격리되므로 두지 않는다 —
-            # streaming default-deny(#125 T-011/T-015) 때 manager-domain-api→flink-cluster-rest:8081 허용을 같이 넣는다.
+            # 경로: platform-system에 egress 정책이 없고, streaming default-deny(D-NP-STR-1, #125 T-011/T-015) 아래에서
+            # beluga-data flink-cluster-ingress가 manager-domain-api→flink-cluster:8081을 허용한다.
             # 비용: Flink 중단 시 파이프라인 조회가 degraded. 탈출구: 이 변수를 제거하면 stub fixture 동작으로 돌아간다.
             - name: BELUGA_FLINK_REST_URL
               value: http://flink-cluster-rest.streaming.svc.cluster.local:8081

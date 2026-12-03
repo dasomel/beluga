@@ -83,7 +83,7 @@ ACCEPTED_BASELINE_NAMESPACES = frozenset({
     "iam",
     # database left the ceiling with its default-deny (#125 T-015, D-NP-DB-1); it may not return.
     # orchestration left the ceiling with its default-deny (#125 T-015, D-NP-ORCH-1); it may not return.
-    "streaming",
+    # streaming left the ceiling with its default-deny (#125 T-015, D-NP-STR-1); it may not return.
     # analytics left the ceiling with its default-deny (#125 T-015, D-NP-ANA-1); it may not return.
     # D-2 (Issue #11 code review, follow-up to HIGH/MEDIUM #2 and #4 below):
     # platform-system's only NetworkPolicy (apisix-admin-restrict) is

@@ -25,11 +25,6 @@ namespaces:
       Keycloak/OpenLDAP/OPA IAM 워크로드에 NetworkPolicy가 전혀 없다. SSO/LDAP 바인드/OPA
       질의 경로를 클러스터에서 실측하지 않고 default-deny를 추가하면 인증 자체가 끊길 수 있다.
     issue: 11
-  - namespace: streaming
-    reason: >-
-      Kafka(Strimzi)/Debezium/Flink 워크로드에 NetworkPolicy가 전혀 없다. CDC 프로듀서/
-      컨슈머 및 Flink-Kafka 경로를 실측하지 않고 제한하면 스트리밍 파이프라인이 끊길 수 있다.
-    issue: 11
   - namespace: platform-system
     reason: >-
       코드 리뷰(Issue #11 후속)로 커버리지 판정이 "정책이 하나라도 있으면 OK"에서

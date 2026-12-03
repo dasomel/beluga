@@ -52,6 +52,7 @@ bash "${SCRIPT_DIR}/38-airflow-remote-logging.sh"
 bash "${SCRIPT_DIR}/39-orchestration-netpol.sh"
 bash "${SCRIPT_DIR}/40-analytics-netpol.sh"
 bash "${SCRIPT_DIR}/41-database-netpol.sh"
+bash "${SCRIPT_DIR}/42-streaming-netpol.sh"
 
 
 log_success "=========================================================="
