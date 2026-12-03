@@ -24,35 +24,38 @@ CI fail-closed 게이트(#145)와 라이브 컷오버 런북(#143,
 ### 문장 인벤토리 (이 ADR 이전 수기 구간)
 
 컴파일러 열은 `manager/packages/policy-compiler/src/compiler/pgddl.ts`와 대조해 확인했다.
+행 라벨은 I1–I7(인벤토리)이다. 뒤에서 쓰는 E1과 E2는 새 Epilogue의 두 구간 이름이다:
+E1 = I3 + I4, E2 = I7.
 
 | # | 문장 | 분류 | 현재 컴파일러 | 라이브 의미 |
 |---|---|---|---|---|
-| P1 | `\set ON_ERROR_STOP on` | 부트스트랩 전용(psql 클라이언트 지시어) | 아니오. SQL이 아니며 Job 래퍼의 관심사다. | 첫 SQL 오류에서 Job이 멈춘다. 권한 영향 없음. |
-| E1 | `GRANT CONNECT ON DATABASE shop TO analysts, engineers, admins;` | `policies/`로 표현 가능한 그랜트 | 예, `logins.yaml`이 있으면 §6이 `analysts`, `engineers`(로그인이 도달하고 Postgres 테이블 그랜트를 가진 롤)에 `CONNECT`를 낸다. 직접 테이블 그랜트가 없는 `admins`에는 내지 않는다. | 이 롤들과 그 로그인이 `shop`에 접속할 수 있다. `PUBLIC`은 PostgreSQL 기본값인 DB `CONNECT`/`TEMPORARY`를 그대로 가진다(회수하는 곳 없음). 인증 가능한 사용자는 pg_hba가 제한한다. 따라서 이 그랜트는 유일한 관문이 아니라 심층 방어다. |
-| E2 | `GRANT admins TO beluga_admin;` | 외부 소유 신원의 부트스트랩 배선(설계서 §10.2 D-I) | 아니오. `beluga_admin`은 CNPG가 암호와 함께 만들고 DB를 소유한다. `logins.yaml`은 LDAP 로그인 계정 모델이라, 여기에 넣으면 컴파일러가 CNPG 소유 롤에 `CREATE ROLE`과 `CONNECT` 로직을 낸다. 별도의 "서비스 바인딩" 스키마가 필요하며, 제안하지 않는다. | 훅 Job과 Airflow/Superset/OpenMetadata/Lakekeeper가 쓰는 DB 소유자 겸 서비스 로그인이 `admins`를 상속한다. |
-| E3 | `GRANT ALL PRIVILEGES ON DATABASE shop TO admins;` | 작은 스키마 확장이 있으면 `policies/`로 표현 가능한 DB 수준 그랜트 | 아니오. 새 `databaseGrants` 필드와 이미터가 필요하다. | `admins`(그리고 `beluga-admin`, `beluga_admin`)가 `shop`에 `CONNECT`, `CREATE`(`shop`에 스키마 생성), `TEMPORARY`를 가진다. |
-| E4 | `DO $$ … CREATE ROLE "beluga-analyst"/"beluga-engineer"/"beluga-admin" WITH LOGIN INHERIT … $$` | 로그인 생성 | 예, `logins.yaml`이 있으면 §4. 이름은 LDAP uid의 하이픈을 보존한다(`toPgLoginIdentifier`). | 암호를 저장하지 않는(pg_hba `ldap`) LDAP 인증 로그인 계정 3개. |
-| E5 | `GRANT analysts TO "beluga-analyst";` `GRANT engineers TO "beluga-engineer";` `GRANT admins TO "beluga-admin";` | 롤 멤버십 | 예, `logins.yaml`이 있으면 §5. | 각 로그인이 자기 정책 롤을, D19 상속을 거쳐 그 아래 롤까지 상속한다. |
-| E6 | `DO $$` Task 18 레거시 정리(`ALTER DEFAULT PRIVILEGES … REVOKE`, `REVOKE …`, `DROP ROLE beluga_engineer/beluga_analyst`) `$$` | 일회성 마이그레이션(멱등) | 설계상 아니오. 컴파일러는 `REVOKE`/`ALTER DEFAULT PRIVILEGES`를 절대 내지 않고, test 14가 body 안의 두 구문을 거부한다. | Task 18 이전 특권 롤이 있으면 지운다. 정리된 클러스터에서는 아무것도 하지 않는다. |
+| I1 | `\set ON_ERROR_STOP on` | 부트스트랩 전용(psql 클라이언트 지시어) | 아니오. SQL이 아니며 Job 래퍼의 관심사다. | 첫 SQL 오류에서 Job이 멈춘다. 권한 영향 없음. |
+| I2 | `GRANT CONNECT ON DATABASE shop TO analysts, engineers, admins;` | `policies/`로 표현 가능한 그랜트 | 예, `logins.yaml`이 있으면 §6이 `analysts`, `engineers`(로그인이 도달하고 Postgres 테이블 그랜트를 가진 롤)에 `CONNECT`를 낸다. 직접 테이블 그랜트가 없는 `admins`에는 내지 않는다. | 이 롤들과 그 로그인이 `shop`에 접속할 수 있다. `PUBLIC`은 PostgreSQL 기본값인 DB `CONNECT`/`TEMPORARY`를 그대로 가진다(회수하는 곳 없음). 인증 가능한 사용자는 pg_hba가 제한한다. 따라서 이 그랜트는 유일한 관문이 아니라 심층 방어다. |
+| I3 | `GRANT admins TO beluga_admin;` | 외부 소유 신원의 부트스트랩 배선(설계서 §10.2 D-I) | 아니오. `beluga_admin`은 CNPG가 암호와 함께 만들고 DB를 소유한다. `logins.yaml`은 LDAP 로그인 계정 모델이라, 여기에 넣으면 컴파일러가 CNPG 소유 롤에 `CREATE ROLE`과 `CONNECT` 로직을 낸다. 별도의 "서비스 바인딩" 스키마가 필요하며, 제안하지 않는다. | 훅 Job과 Airflow/Superset/OpenMetadata/Lakekeeper가 쓰는 DB 소유자 겸 서비스 로그인이 `admins`를 상속한다. |
+| I4 | `GRANT ALL PRIVILEGES ON DATABASE shop TO admins;` | 작은 스키마 확장이 있으면 `policies/`로 표현 가능한 DB 수준 그랜트 | 아니오. 새 `databaseGrants` 필드와 이미터가 필요하다. | `admins`(그리고 `beluga-admin`, `beluga_admin`)가 `shop`에 `CONNECT`, `CREATE`(`shop`에 스키마 생성), `TEMPORARY`를 가진다. |
+| I5 | `DO $$ … CREATE ROLE "beluga-analyst"/"beluga-engineer"/"beluga-admin" WITH LOGIN INHERIT … $$` | 로그인 생성 | 예, `logins.yaml`이 있으면 §4. 이름은 LDAP uid의 하이픈을 보존한다(`toPgLoginIdentifier`). | 암호를 저장하지 않는(pg_hba `ldap`) LDAP 인증 로그인 계정 3개. |
+| I6 | `GRANT analysts TO "beluga-analyst";` `GRANT engineers TO "beluga-engineer";` `GRANT admins TO "beluga-admin";` | 롤 멤버십 | 예, `logins.yaml`이 있으면 §5. | 각 로그인이 자기 정책 롤을, D19 상속을 거쳐 그 아래 롤까지 상속한다. |
+| I7 | `DO $$` Task 18 레거시 정리(`ALTER DEFAULT PRIVILEGES … REVOKE`, `REVOKE …`, `DROP ROLE beluga_engineer/beluga_analyst`) `$$` | 일회성 마이그레이션(멱등) | 설계상 아니오. 컴파일러는 `REVOKE`/`ALTER DEFAULT PRIVILEGES`를 절대 내지 않고, test 14가 body 안의 두 구문을 거부한다. | Task 18 이전 특권 롤이 있으면 지운다. 정리된 클러스터에서는 아무것도 하지 않는다. |
 
 파일에는 소유권 문장(`ALTER … OWNER`)이 없다. 소유권은 CNPG 부트스트랩에서 온다:
 `beluga_admin`이 `shop`과 그 `public` 스키마를, `shop-seed`를 거쳐 테이블을 소유한다. 기본 권한도
 부여하지 않는다. 이전 컷오버가 `ALTER DEFAULT PRIVILEGES … GRANT`를 제거했고(라이브 잔여분은
-런북 §3-1이 회수), E6은 회수만 한다.
+런북 §3-1이 회수), I7은 회수만 한다.
 
 ## 선택지
 
-- **(A) 표현 가능한 것을 모두 흡수.** 로그인(E1, E4, E5)을 선언하고, E3용 `databaseGrants`
-  스키마와 이미터를 추가하고, P1·E2·E6만 수기로 둔다. 모든 그랜트의 원천이 하나가 된다. 비용은
+- **(A) 표현 가능한 것을 모두 흡수.** 로그인(I2, I5, I6)을 선언하고, I4용 `databaseGrants`
+  스키마와 이미터를 추가하고, I1·I3·I7만 수기로 둔다. 모든 그랜트의 원천이 하나가 된다. 비용은
   최소 권한 여부가 아직 열려 있는 문장 하나(`admins`에 `shop` `CREATE`가 필요한가?)를 위한 새
-  컴파일러 계약이다. 답이 "축소"라면 먼저 흡수한 작업은 헛일이 된다. E2와 E6은 어느 경우든 수기로
+  컴파일러 계약이다. 답이 "축소"라면 먼저 흡수한 작업은 헛일이 된다. I3과 I7은 어느 경우든 수기로
   남는다.
 - **(B) Epilogue를 수기로 두고 드리프트 검사기로 고정.** 정책 변경이 없다. 비용은 로그인 계정의
   원천이 둘이 된다는 점이다. 컴파일러가 `logins.yaml`을 지원하는데 쓰지 않으므로, D20 계정과 그
   멤버십, `CONNECT`가 `policies/`와 Manager 정책 투영 밖에 남는다.
-- **(C) 하이브리드(채택).** 컴파일러가 이미 표현하는 것(E1, E4, E5)을 `policies/logins.yaml`
-  추가로 흡수하고, 컴파일러는 바꾸지 않는다. E2, E3, E6은 수기로 두고, 남은 Prelude와 Epilogue를
-  test 14에서 문장 단위로 고정한다.
+- **(C) 하이브리드(채택).** 컴파일러가 이미 표현하는 것(I2, I5, I6)을 `policies/logins.yaml`
+  추가로 흡수하고, 컴파일러는 바꾸지 않는다. I3, I4, I7은 수기로 두고(새 Epilogue 구간
+  E1 = I3 + I4, E2 = I7), 남은 Prelude와 Epilogue를
+  test 14에서 정규화 텍스트 정확 일치로 고정한다.
 
 기준은 최소 권한, 명시적 언급 없는 권한 변화 금지, 되돌림 가능성, 단일 원천이다. C는 컴파일러가
 이미 표현할 수 있는 문장을 전부 `policies/`로 옮긴다. 권한은 하나도 바꾸지 않는다(동치성 절
@@ -84,9 +87,12 @@ admins;`를 그대로 유지한다. `admins`에 `shop` DB `CREATE`가 필요한�
 
 `tests/14-policy-compiler-seam.sh`(`verify_postgres_epilogue_pin`)는 다음을 요구한다: Prelude는
 정확히 `\set ON_ERROR_STOP on`이다. Epilogue의 DO 블록 밖은 정확히 E1의 두 문장이 이 순서로
-있다. Epilogue DO 블록은 정확히 하나이며, `GRANT`/`CREATE`가 없고 `beluga_analyst`/
-`beluga_engineer`만 지운다. 자가 검증은 `GRANT CONNECT` 추가, 정리 블록 안의 `GRANT`, E1 권한
-확대를 다룬다. 레거시 별칭 가드는 이제 정리 구간을 `END GENERATED BODY` 뒤의 고유 마커
+있다. Epilogue DO 블록(E2)은 정확히 하나이며, 정규화한 텍스트(주석 줄 제거, 줄마다 trim)가
+고정된 정리 텍스트와 줄 단위로, 순서까지 정확히 같아야 한다. E1과 마찬가지로 키워드 검사가 아니라
+정확 일치이므로, E2에 문장을 추가·삭제·변경하면 `ALTER ROLE`, `EXECUTE`(동적 SQL),
+`DROP OWNED`, 추가 `REVOKE`를 포함해 모두 실패한다. 자가 검증은 블록 밖 `GRANT CONNECT` 추가,
+E1 권한 확대, 그리고 E2 안에 주입한 `GRANT`, `ALTER ROLE … CREATEROLE`, `ALTER ROLE … LOGIN`,
+`EXECUTE 'GR' || 'ANT …'`, `DROP OWNED BY`, `REVOKE CONNECT`를 다룬다. 레거시 별칭 가드는 이제 정리 구간을 `END GENERATED BODY` 뒤의 고유 마커
 (`-- E2. Task 18`)로 찾는다. 예전 `^-- 6\.` 마커는 새로 생성되는 "`-- 6. CONNECT`" 섹션에 먼저
 걸려 그 뒤를 전부 검사에서 빼 버린다.
 비용: E1이나 E2를 바꾸려면 ADR 개정과 함께 이 테스트를 고쳐야 한다. 탈출구: 그 개정.
@@ -129,7 +135,7 @@ D-PGEPI-3 고정 목록도 함께 고친다.
 2. **정적 게이트.** `bash tests/14-policy-compiler-seam.sh`, `cd manager && make verify && npm test`.
 3. **라이브 선행 조건(이 ADR과 별개).** `36a9614` 이전 Job이 한 번이라도 실행된 클러스터라면
    런북 §2–5(블랭킷 그랜트와 기본 권한 REVOKE)를 먼저 또는 따로 수행한다.
-4. **라이브 컷오버(Vagrant 랩).** 런북 §7: 읽기 전용 스냅샷(7-1~7-4)을 뜨고, 머지하고,
+4. **라이브 컷오버(Vagrant 랩).** 런북 §7: 읽기 전용 스냅샷(7-1~7-7)을 뜨고, 머지하고,
    `beluga-data`를 전체 동기화하고(`--resource` 필터 없이, 그래야 Sync 훅이 돈다),
    `db-roles-setup` 로그를 확인하고, 스냅샷을 다시 떠서 차이 0을 요구한다. 그다음
    `beluga-analyst` LDAP 로그인을 확인하고 `tests/06-authz-defaults.sh`를 실행한다.

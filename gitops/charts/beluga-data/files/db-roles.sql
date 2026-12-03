@@ -79,8 +79,8 @@ GRANT CONNECT ON DATABASE shop TO engineers;
 -- Epilogue (hand-maintained, ADR-0013): only what policies/ cannot express. Everything the
 -- compiler can generate (policy roles, D20 LOGIN accounts from policies/logins.yaml, their
 -- memberships, CONNECT, schema/table/sequence grants) is declared in policies/ instead.
--- tests/14-policy-compiler-seam.sh pins this epilogue statement by statement; a new
--- hand-written GRANT/CREATE here fails the seam test.
+-- tests/14-policy-compiler-seam.sh pins E1 and the E2 block as exact normalized text
+-- (comment lines ignored): adding, removing or changing any statement here fails the seam test.
 
 -- E1. Bootstrap wiring (spec §10.2 D-I, ADR-0013 D-PGEPI-2): the CNPG bootstrap owner and
 -- service login beluga_admin joins admins, and admins keeps database-level ALL on shop

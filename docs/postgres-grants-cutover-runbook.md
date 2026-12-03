@@ -33,11 +33,14 @@ CloudNativePG Pod 안에서 로컬 `postgres` superuser로 접속해 아래 쿼�
 내부에서만 해석되므로 호스트에서 직접 `psql -h ...svc.cluster.local`을 실행하지 않는다.
 
 ```bash
+# AGENTS.md 규칙: 공유 ~/.kube/config(current-context가 수시로 바뀌고 `beluga` 컨텍스트는
+# `scripts/kubeconfig.sh --merge` 때만 생겨 없거나 CA가 낡았을 수 있음)를 쓰지 않는다. 저장소 루트에서
+# 리포 로컬 .kube/config(scripts/kubeconfig.sh가 생성, gitignored)로 격리본을 만든다.
+# Colima 단일 노드에서는 리포 로컬 .kube/config가 그 클러스터를 가리키지 않으므로
+# docs/colima-single-node-ko.md를 따른다.
 umask 077
-KUBECONFIG_FILE="$(mktemp /tmp/beluga-kubeconfig.XXXXXX)"
-trap 'rm -f "$KUBECONFIG_FILE"' EXIT
-kubectl --context=beluga config view --minify --flatten > "$KUBECONFIG_FILE"
-export KUBECONFIG="$KUBECONFIG_FILE"
+kubectl --kubeconfig .kube/config config view --minify --flatten > /tmp/beluga-kubeconfig.yaml
+export KUBECONFIG=/tmp/beluga-kubeconfig.yaml
 kubectl -n database exec -it postgres-main-1 -c postgres -- psql -U postgres -d shop
 ```
 
@@ -336,7 +339,7 @@ GRANT`는 `FOR ROLE`을 생략하면 실행 계정 자신을 defaclrole로 기�
   생성된다. 컴파일러 코드 변경은 없다.
 - **수기 유지 + 고정(D-PGEPI-2, -3)**: Epilogue E1 `GRANT admins TO beluga_admin;`,
   `GRANT ALL PRIVILEGES ON DATABASE shop TO admins;`와 E2 레거시 롤 정리 DO 블록만 남고,
-  test 14가 이 구간을 문장 단위로 고정한다.
+  test 14가 이 구간을 정규화 텍스트 정확 일치(주석 줄 무시)로 고정한다.
 - **권한 변화 없음**: `GRANT CONNECT ON DATABASE shop TO admins`는 더 이상 따로 쓰지 않지만,
   E1의 `ALL PRIVILEGES`가 같은 grantor(`beluga_admin`)로 CONNECT를 이미 포함하므로 `shop`의
   `datacl`은 같은 `admins=CTc/beluga_admin` 항목 그대로다. 문장 순서(CONNECT가 LOGIN 생성 뒤로
@@ -348,8 +351,18 @@ ACL 검증 절차가 ADR-0013과 별개로 여전히 필요하다.
 
 ## 7. ADR-0013 라이브 확인 (Vagrant 랩)
 
-ADR-0013 변경은 권한을 바꾸지 않으므로 라이브 작업은 "같음"을 실측하는 것이다. §2와 같은
-방식으로 `postgres-main-1` Pod 안에서 `psql -U postgres -d shop`으로 접속한다. 이 런북도 이 절도
+ADR-0013 변경은 권한을 바꾸지 않으므로 라이브 작업은 "같음"을 실측하는 것이다. §2와 같이
+저장소 루트에서 AGENTS.md의 격리 kubeconfig를 만들고, 이 절의 모든 `kubectl`/`argocd`에 그것을
+쓴다(`--context=beluga`나 공유 `~/.kube/config`를 쓰지 않는다):
+
+```bash
+umask 077
+kubectl --kubeconfig .kube/config config view --minify --flatten > /tmp/beluga-kubeconfig.yaml
+KUBECONFIG=/tmp/beluga-kubeconfig.yaml \
+  kubectl -n database exec -it postgres-main-1 -c postgres -- psql -U postgres -d shop
+```
+
+`postgres-main-1` Pod 안에서 로컬 `postgres` superuser로 `shop`에 접속하는 방식은 §2와 같다. 이 런북도 이 절도
 스스로 아무것도 실행하지 않는다.
 
 1. **변경 반영 전 스냅샷**(읽기 전용). 아래 쿼리 결과를 파일로 저장한다.
@@ -382,13 +395,32 @@ ADR-0013 변경은 권한을 바꾸지 않으므로 라이브 작업은 "같음"
           has_table_privilege(u, 'public.orders', 'INSERT') AS orders_insert
    FROM unnest(ARRAY['beluga-analyst','beluga-engineer','beluga-admin']) AS u
    ORDER BY u;
+   -- 7-5. public 스키마 ACL(nspacl)
+   SELECT nspname, nspowner::regrole AS owner, nspacl
+   FROM pg_namespace WHERE nspname = 'public';
+   -- 7-6. public 스키마의 테이블·시퀀스 ACL(relacl) — NULL이면 owner 전권만 있는 기본 상태
+   SELECT c.relname, c.relkind, c.relowner::regrole AS owner, c.relacl
+   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'S')
+   ORDER BY c.relkind, c.relname;
+   -- 7-7. 기본 권한(pg_default_acl) — 모든 스키마·grantor
+   SELECT defaclrole::regrole AS grantor, defaclnamespace::regnamespace AS schema,
+          defaclobjtype, defaclacl
+   FROM pg_default_acl
+   ORDER BY 1, 2, 3;
    ```
 
 2. **반영**: PR 머지 후 `beluga-data` 전체 sync(§4-1과 같이 `--resource` 필터 금지)로
    `db-roles-setup` 훅을 재실행하고 `kubectl -n database logs job/db-roles-setup`이
    `ON_ERROR_STOP` 오류 없이 `db roles and D19 inheritance applied`로 끝났는지 확인한다.
-3. **반영 후 스냅샷**: 7-1~7-4를 다시 실행해 1단계 결과와 diff한다. **성공 조건: 차이 0.**
-   예상 출력: 7-3은 `analysts=c`, `engineers=c`, `admins=CTc`(모두 `/beluga_admin`) 항목,
+3. **반영 후 스냅샷**: 7-1~7-7을 다시 실행해 1단계 결과와 diff한다. **성공 조건: 차이 0.**
+   ADR-0013은 `db-roles.sql`의 DB·멤버십 문장만 바꾸므로 7-5~7-7(스키마·테이블·시퀀스 ACL과
+   기본 권한)도 그대로여야 한다. 이 셋의 절대값(예: §2-1/§4-3의 구 블랭킷 잔여 여부)은 이 절의
+   성공 조건이 아니며 §2–5가 다룬다.
+   예상 출력: 7-3의 `datacl`은 다음 다섯 항목 전체다(순서 무관) — 소유자
+   `beluga_admin=CTc/beluga_admin`, PUBLIC 기본값 `=Tc/beluga_admin`, `analysts=c/beluga_admin`,
+   `engineers=c/beluga_admin`, `admins=CTc/beluga_admin`. 그 밖의 항목(예: 데모 생성기를 켠
+   프로필의 `shop_generator=c/beluga_admin`, 과거 수동 GRANT)이 있으면 1단계와 같은지만 본다.
    7-4는 (connect, create_schema, orders_select, customers_select, orders_insert) 순으로
    `beluga-analyst` `t,f,t,f,f`, `beluga-engineer` `t,f,t,t,t`, `beluga-admin` `t,t,t,t,t`(CREATE는
    E1의 `ALL PRIVILEGES` 때문). 이 값들은 정적 분석에서 유도한 기대값이며 원천은 실측값이다 —

@@ -314,8 +314,9 @@ PY
 #   - Prelude(BEGIN marker 앞): 주석 외에는 `\set ON_ERROR_STOP on` 한 줄만.
 #   - Epilogue(END marker 뒤) DO 블록 밖: 정확히 E1의 두 문장(beluga_admin 바인딩, admins의
 #     DATABASE ALL)만, 이 순서로.
-#   - Epilogue DO 블록: 정확히 하나(E2 레거시 정리). GRANT/CREATE 금지, DROP ROLE 대상은
-#     레거시 별칭(beluga_analyst/beluga_engineer)뿐.
+#   - Epilogue DO 블록: 정확히 하나(E2 레거시 정리)이며, 주석을 뺀 각 줄을 trim한 정규화 텍스트가
+#     EXPECTED_CLEANUP과 정확히 같아야 한다(E1과 같은 정확 일치 — 키워드 블랙리스트가 아니다).
+#     ALTER ROLE, EXECUTE(동적 SQL), DROP OWNED, 추가 REVOKE 등 어떤 문장 추가·변경도 실패한다.
 # 컴파일러가 낼 수 있는 문장(LOGIN 계정, 멤버십, CONNECT, 스키마/테이블/시퀀스 GRANT)을 손으로
 # 다시 넣거나 E1을 조용히 넓히면 실패한다. E1/E2를 바꾸는 것은 ADR 개정 + 이 목록 갱신이다.
 verify_postgres_epilogue_pin() {
@@ -332,7 +333,34 @@ EXPECTED_EPILOGUE = [
     "GRANT admins TO beluga_admin;",
     "GRANT ALL PRIVILEGES ON DATABASE shop TO admins;",
 ]
-LEGACY_ROLE_ALIASES = {"beluga_analyst", "beluga_engineer"}
+# Epilogue E2: Task 18 legacy cleanup DO block, normalized (comment lines dropped, each line
+# stripped). Exact match, like E1 — any added/changed statement (ALTER ROLE, EXECUTE, DROP OWNED,
+# an extra REVOKE, ...) is drift.
+EXPECTED_CLEANUP = [
+    "DO $$",
+    "BEGIN",
+    "IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'beluga_engineer') THEN",
+    "ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM beluga_engineer;",
+    "REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM beluga_engineer;",
+    "REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM beluga_engineer;",
+    "REVOKE CONNECT ON DATABASE shop FROM beluga_engineer;",
+    "REVOKE USAGE ON SCHEMA public FROM beluga_engineer;",
+    "IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'beluga_analyst') THEN",
+    "REVOKE beluga_analyst FROM beluga_engineer;",
+    "END IF;",
+    'REVOKE beluga_engineer FROM "beluga-engineer";',
+    'REVOKE beluga_engineer FROM "beluga-admin";',
+    "DROP ROLE beluga_engineer;",
+    "END IF;",
+    "IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'beluga_analyst') THEN",
+    "REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM beluga_analyst;",
+    "REVOKE CONNECT ON DATABASE shop FROM beluga_analyst;",
+    "REVOKE USAGE ON SCHEMA public FROM beluga_analyst;",
+    'REVOKE beluga_analyst FROM "beluga-analyst";',
+    "DROP ROLE beluga_analyst;",
+    "END IF;",
+    "END $$;",
+]
 
 
 def code_lines(lines):
@@ -360,12 +388,14 @@ try:
         raise ValueError(f"hand-maintained epilogue drift (ADR-0013 E1 pin): {outside_statements}")
     if len(blocks) != 1:
         raise ValueError(f"expected exactly one epilogue DO block (E2 legacy cleanup), found {len(blocks)}")
-    block = blocks[0]
-    if re.search(r"\b(GRANT|CREATE)\b", block, flags=re.IGNORECASE):
-        raise ValueError("epilogue E2 cleanup block must not GRANT or CREATE")
-    dropped = set(re.findall(r"\bDROP ROLE\s+\"?([A-Za-z0-9_-]+)\"?", block))
-    if not dropped or not dropped <= LEGACY_ROLE_ALIASES:
-        raise ValueError(f"epilogue E2 may only drop legacy aliases {sorted(LEGACY_ROLE_ALIASES)}: {sorted(dropped)}")
+    block = blocks[0].splitlines()
+    if block != EXPECTED_CLEANUP:
+        extra = [line for line in block if line not in EXPECTED_CLEANUP]
+        missing = [line for line in EXPECTED_CLEANUP if line not in block]
+        raise ValueError(
+            f"hand-maintained epilogue drift (ADR-0013 E2 pin): extra={extra} missing={missing}"
+            + ("" if extra or missing else " (order or duplicate lines differ)")
+        )
 except (OSError, ValueError) as error:
     print(f"Cannot verify hand-maintained db-roles.sql epilogue pin: {error}", file=sys.stderr)
     sys.exit(1)
@@ -584,16 +614,31 @@ PY
     TAMPERED_EPI_WIDEN_SQL="${COMPILED_DIR}/db-roles-tampered-epilogue-widen.sql"
     # a) 컴파일러가 낼 수 있는 GRANT를 Epilogue에 손으로 추가
     { cat "${DB_ROLES_SQL}"; echo "GRANT CONNECT ON DATABASE shop TO analysts;"; } > "${TAMPERED_EPI_GRANT_SQL}"
-    # b) E2 정리 블록 안에 GRANT 주입
+    # b) E2 정리 블록 안에 문장 주입 — GRANT, ALTER ROLE, EXECUTE(동적 SQL), DROP OWNED, 추가 REVOKE.
     #    (BSD/GNU sed의 개행 치환 차이를 피하기 위해 awk로 구현)
-    awk '
-      /^    DROP ROLE beluga_analyst;$/ { print "    GRANT SELECT ON ALL TABLES IN SCHEMA public TO analysts;" }
-      { print }
-    ' "${DB_ROLES_SQL}" > "${TAMPERED_EPI_DO_SQL}"
+    inject_into_cleanup() {
+      awk -v stmt="$1" '
+        /^    DROP ROLE beluga_analyst;$/ { print "    " stmt }
+        { print }
+      ' "${DB_ROLES_SQL}" > "$2"
+    }
+    inject_into_cleanup "GRANT SELECT ON ALL TABLES IN SCHEMA public TO analysts;" "${TAMPERED_EPI_DO_SQL}"
+    TAMPERED_EPI_ALTER_ROLE_SQL="${COMPILED_DIR}/db-roles-tampered-epilogue-alter-role.sql"
+    TAMPERED_EPI_ALTER_LOGIN_SQL="${COMPILED_DIR}/db-roles-tampered-epilogue-alter-login.sql"
+    TAMPERED_EPI_EXECUTE_SQL="${COMPILED_DIR}/db-roles-tampered-epilogue-execute.sql"
+    TAMPERED_EPI_DROP_OWNED_SQL="${COMPILED_DIR}/db-roles-tampered-epilogue-drop-owned.sql"
+    TAMPERED_EPI_REVOKE_SQL="${COMPILED_DIR}/db-roles-tampered-epilogue-revoke.sql"
+    inject_into_cleanup 'ALTER ROLE "beluga-analyst" CREATEROLE;' "${TAMPERED_EPI_ALTER_ROLE_SQL}"
+    inject_into_cleanup 'ALTER ROLE analysts LOGIN;' "${TAMPERED_EPI_ALTER_LOGIN_SQL}"
+    inject_into_cleanup "EXECUTE 'GR' || 'ANT admins TO \"beluga-analyst\"';" "${TAMPERED_EPI_EXECUTE_SQL}"
+    inject_into_cleanup 'DROP OWNED BY analysts;' "${TAMPERED_EPI_DROP_OWNED_SQL}"
+    inject_into_cleanup 'REVOKE CONNECT ON DATABASE shop FROM analysts;' "${TAMPERED_EPI_REVOKE_SQL}"
     # c) E1 DATABASE 권한을 다른 롤로 넓힘
     sed 's/^GRANT ALL PRIVILEGES ON DATABASE shop TO admins;$/GRANT ALL PRIVILEGES ON DATABASE shop TO admins, analysts;/' \
       "${DB_ROLES_SQL}" > "${TAMPERED_EPI_WIDEN_SQL}"
-    for tampered in "${TAMPERED_EPI_GRANT_SQL}" "${TAMPERED_EPI_DO_SQL}" "${TAMPERED_EPI_WIDEN_SQL}"; do
+    for tampered in "${TAMPERED_EPI_GRANT_SQL}" "${TAMPERED_EPI_DO_SQL}" "${TAMPERED_EPI_WIDEN_SQL}" \
+      "${TAMPERED_EPI_ALTER_ROLE_SQL}" "${TAMPERED_EPI_ALTER_LOGIN_SQL}" "${TAMPERED_EPI_EXECUTE_SQL}" \
+      "${TAMPERED_EPI_DROP_OWNED_SQL}" "${TAMPERED_EPI_REVOKE_SQL}"; do
       if cmp -s "${tampered}" "${DB_ROLES_SQL}"; then
         log_error "자가 검증 준비 실패 — 변조본이 원본과 같음: ${tampered}"
         exit 1

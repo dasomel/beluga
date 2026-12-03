@@ -25,36 +25,39 @@ that code path was unused. The CI fail-closed gate (#145) and the live cutover r
 ### Statement inventory (hand-maintained parts, before this ADR)
 
 The compiler column is checked against `manager/packages/policy-compiler/src/compiler/pgddl.ts`.
+Rows are labelled I1–I7 (inventory). The labels E1 and E2 used later name the two sections of
+the new epilogue: E1 = I3 + I4, E2 = I7.
 
 | # | Statement | Class | Compiler today | Live semantics |
 |---|---|---|---|---|
-| P1 | `\set ON_ERROR_STOP on` | Bootstrap-only (psql client directive) | No. It is not SQL and belongs to the Job wrapper. | The Job stops at the first SQL error. No privilege effect. |
-| E1 | `GRANT CONNECT ON DATABASE shop TO analysts, engineers, admins;` | Grant that `policies/` can express | Yes, with `logins.yaml`: §6 emits `CONNECT` for `analysts` and `engineers` (roles with Postgres table grants that a login reaches). Not for `admins`, which has no direct table grant. | These roles and their logins may connect to `shop`. `PUBLIC` keeps PostgreSQL's default `CONNECT`/`TEMPORARY` on the database (nothing revokes it), and pg_hba limits who can authenticate. So this is defense in depth, not the only gate. |
-| E2 | `GRANT admins TO beluga_admin;` | Bootstrap wiring of an externally owned identity (spec §10.2 D-I) | No. `beluga_admin` is created by CNPG with a password and owns the databases. `logins.yaml` models LDAP login accounts, and putting `beluga_admin` there would make the compiler issue `CREATE ROLE` and `CONNECT` logic for a CNPG-owned role. A separate "service binding" schema would be needed. Not proposed. | The DB owner and service login used by the hook Job and by Airflow/Superset/OpenMetadata/Lakekeeper inherits `admins`. |
-| E3 | `GRANT ALL PRIVILEGES ON DATABASE shop TO admins;` | Database-level grant that `policies/` could express with a small schema extension | No. It would need a new `databaseGrants` field and emitter. | `admins` (so `beluga-admin` and `beluga_admin`) has `CONNECT`, `CREATE` (create schemas in `shop`) and `TEMPORARY` on `shop`. |
-| E4 | `DO $$ … CREATE ROLE "beluga-analyst"/"beluga-engineer"/"beluga-admin" WITH LOGIN INHERIT … $$` | Login creation | Yes, with `logins.yaml` (§4). The name keeps the LDAP uid's hyphen (`toPgLoginIdentifier`). | Three LDAP-authenticated login accounts with no stored password (pg_hba `ldap`). |
-| E5 | `GRANT analysts TO "beluga-analyst";` `GRANT engineers TO "beluga-engineer";` `GRANT admins TO "beluga-admin";` | Role membership | Yes, with `logins.yaml` (§5). | Each login inherits its policy role, and through D19 inheritance the roles below it. |
-| E6 | `DO $$` Task 18 legacy cleanup (`ALTER DEFAULT PRIVILEGES … REVOKE`, `REVOKE …`, `DROP ROLE beluga_engineer/beluga_analyst`) `$$` | One-time migration (idempotent) | No, by design. The compiler never emits `REVOKE` or `ALTER DEFAULT PRIVILEGES`, and test 14 rejects both in the body. | Removes the pre-Task-18 privilege roles if they exist. On a clean cluster it does nothing. |
+| I1 | `\set ON_ERROR_STOP on` | Bootstrap-only (psql client directive) | No. It is not SQL and belongs to the Job wrapper. | The Job stops at the first SQL error. No privilege effect. |
+| I2 | `GRANT CONNECT ON DATABASE shop TO analysts, engineers, admins;` | Grant that `policies/` can express | Yes, with `logins.yaml`: §6 emits `CONNECT` for `analysts` and `engineers` (roles with Postgres table grants that a login reaches). Not for `admins`, which has no direct table grant. | These roles and their logins may connect to `shop`. `PUBLIC` keeps PostgreSQL's default `CONNECT`/`TEMPORARY` on the database (nothing revokes it), and pg_hba limits who can authenticate. So this is defense in depth, not the only gate. |
+| I3 | `GRANT admins TO beluga_admin;` | Bootstrap wiring of an externally owned identity (spec §10.2 D-I) | No. `beluga_admin` is created by CNPG with a password and owns the databases. `logins.yaml` models LDAP login accounts, and putting `beluga_admin` there would make the compiler issue `CREATE ROLE` and `CONNECT` logic for a CNPG-owned role. A separate "service binding" schema would be needed. Not proposed. | The DB owner and service login used by the hook Job and by Airflow/Superset/OpenMetadata/Lakekeeper inherits `admins`. |
+| I4 | `GRANT ALL PRIVILEGES ON DATABASE shop TO admins;` | Database-level grant that `policies/` could express with a small schema extension | No. It would need a new `databaseGrants` field and emitter. | `admins` (so `beluga-admin` and `beluga_admin`) has `CONNECT`, `CREATE` (create schemas in `shop`) and `TEMPORARY` on `shop`. |
+| I5 | `DO $$ … CREATE ROLE "beluga-analyst"/"beluga-engineer"/"beluga-admin" WITH LOGIN INHERIT … $$` | Login creation | Yes, with `logins.yaml` (§4). The name keeps the LDAP uid's hyphen (`toPgLoginIdentifier`). | Three LDAP-authenticated login accounts with no stored password (pg_hba `ldap`). |
+| I6 | `GRANT analysts TO "beluga-analyst";` `GRANT engineers TO "beluga-engineer";` `GRANT admins TO "beluga-admin";` | Role membership | Yes, with `logins.yaml` (§5). | Each login inherits its policy role, and through D19 inheritance the roles below it. |
+| I7 | `DO $$` Task 18 legacy cleanup (`ALTER DEFAULT PRIVILEGES … REVOKE`, `REVOKE …`, `DROP ROLE beluga_engineer/beluga_analyst`) `$$` | One-time migration (idempotent) | No, by design. The compiler never emits `REVOKE` or `ALTER DEFAULT PRIVILEGES`, and test 14 rejects both in the body. | Removes the pre-Task-18 privilege roles if they exist. On a clean cluster it does nothing. |
 
 There is no ownership statement (`ALTER … OWNER`) in the file. Ownership comes from CNPG
 bootstrap: `beluga_admin` owns `shop`, its `public` schema and, through `shop-seed`, the tables.
 No default privileges are granted. The earlier cutover removed `ALTER DEFAULT PRIVILEGES … GRANT`
-(the runbook §3-1 revokes leftovers on live clusters), and E6 only revokes.
+(the runbook §3-1 revokes leftovers on live clusters), and I7 only revokes.
 
 ## Options
 
-- **(A) Absorb everything expressible.** Declare logins (E1, E4, E5), add a `databaseGrants`
-  schema and emitter for E3, and keep only P1, E2 and E6 by hand. One source for every grant.
+- **(A) Absorb everything expressible.** Declare logins (I2, I5, I6), add a `databaseGrants`
+  schema and emitter for I4, and keep only I1, I3 and I7 by hand. One source for every grant.
   The cost is a new compiler contract for one statement whose least-privilege status is still
   open (does `admins` need `CREATE` on `shop`?). If the answer is "narrow it", absorbing it first
-  is wasted work. E2 and E6 stay by hand in any case.
+  is wasted work. I3 and I7 stay by hand in any case.
 - **(B) Keep the epilogue by hand and pin it with a drift checker.** No policy change. The cost
   is two sources for login accounts: the compiler supports `logins.yaml` but it is not used, so
   the D20 accounts, their memberships and `CONNECT` stay outside `policies/` and outside the
   Manager policy projection.
-- **(C) Hybrid (chosen).** Absorb what the compiler already expresses (E1, E4, E5) by adding
-  `policies/logins.yaml`, with no compiler change. Keep E2, E3 and E6 by hand, and pin the
-  remaining prelude and epilogue statement by statement in test 14.
+- **(C) Hybrid (chosen).** Absorb what the compiler already expresses (I2, I5, I6) by adding
+  `policies/logins.yaml`, with no compiler change. Keep I3, I4 and I7 by hand (as the new
+  epilogue sections E1 = I3 + I4 and E2 = I7), and pin the
+  remaining prelude and epilogue as exact normalized text in test 14.
 
 Criteria: least privilege, no privilege change without an explicit statement, reversibility,
 and a single source of truth. C moves every statement the compiler can already express to
@@ -88,9 +91,14 @@ Cost: one grant outside `policies/`. Escape hatch: that follow-up.
 
 `tests/14-policy-compiler-seam.sh` (`verify_postgres_epilogue_pin`) requires that the prelude
 is exactly `\set ON_ERROR_STOP on`; that the epilogue, outside its DO block, is exactly the
-two E1 statements in order; and that there is exactly one epilogue DO block, with no `GRANT` or
-`CREATE` and dropping only `beluga_analyst`/`beluga_engineer`. Negative self-tests cover an
-added `GRANT CONNECT`, a `GRANT` inside the cleanup block, and a widened E1 grant. The legacy
+two E1 statements in order; and that there is exactly one epilogue DO block (E2) whose
+normalized text (comment lines dropped, each line trimmed) equals the pinned cleanup text
+exactly, line for line and in order. Like E1, this is an exact match, not a keyword check:
+any added, removed or changed statement in E2 fails, including `ALTER ROLE`, `EXECUTE`
+(dynamic SQL), `DROP OWNED` and an extra `REVOKE`. Negative self-tests cover an added
+`GRANT CONNECT` outside the block, a widened E1 grant, and these statements injected into E2:
+`GRANT`, `ALTER ROLE … CREATEROLE`, `ALTER ROLE … LOGIN`, `EXECUTE 'GR' || 'ANT …'`,
+`DROP OWNED BY` and `REVOKE CONNECT`. The legacy
 alias guard now looks for the cleanup section by its own marker (`-- E2. Task 18`) after
 `END GENERATED BODY`. The old `^-- 6\.` marker would first match the new generated
 "`-- 6. CONNECT`" section and skip checking everything after it.
@@ -135,7 +143,7 @@ Live proof is still outstanding: runbook §7 snapshots before and after the sync
 2. **Static gates.** `bash tests/14-policy-compiler-seam.sh`, `cd manager && make verify && npm test`.
 3. **Live prerequisite, independent of this ADR.** If a cluster ever ran the pre-`36a9614` Job,
    run runbook §2–5 (blanket-grant and default-privilege REVOKE) first or separately.
-4. **Live cutover (Vagrant lab).** Runbook §7: take a read-only snapshot (7-1 to 7-4), merge,
+4. **Live cutover (Vagrant lab).** Runbook §7: take a read-only snapshot (7-1 to 7-7), merge,
    run a full `beluga-data` sync (no `--resource` filter, so the Sync hook runs), check the
    `db-roles-setup` log, take the snapshot again and require zero difference. Then check an
    LDAP login as `beluga-analyst` and run `tests/06-authz-defaults.sh`.
