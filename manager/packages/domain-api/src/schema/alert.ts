@@ -5,9 +5,29 @@ import { paginationQuerySchema } from "./query.js";
 // Validated strictly before anything is written: bounded counts and lengths so one request cannot grow a row past a
 // few tens of KiB, and only the fields the Manager stores are read (unknown keys are dropped by zod).
 const MAX_LABELS = 64;
-const labelMapSchema = z
-  .record(z.string().min(1).max(128), z.string().max(4096))
-  .refine((map) => Object.keys(map).length <= MAX_LABELS, { message: `at most ${MAX_LABELS} labels or annotations per map` });
+const labelMapSchema = z.record(z.string().min(1).max(128), z.string());
+
+// Bound stored maps without rejecting an otherwise useful Alertmanager batch. Sorting makes truncation stable across
+// retries; alertname is always retained because it is required for the read model. The marker is stored with annotations.
+function boundedMap(input: Record<string, string>): { value: Record<string, string>; truncated: boolean } {
+  const keys = Object.keys(input).sort();
+  const kept = keys.slice(0, MAX_LABELS);
+  const value: Record<string, string> = {};
+  let truncated = keys.length > kept.length;
+  for (const key of kept) {
+    const original = input[key] ?? "";
+    if (original.length > 4096) truncated = true;
+    value[key] = truncateValue(original);
+  }
+  return { value, truncated };
+}
+
+function truncateValue(value: string): string {
+  if (value.length <= 4096) return value;
+  const truncated = value.slice(0, 4096);
+  // Avoid leaving an unmatched high surrogate at the end of the stored string.
+  return /[\uD800-\uDBFF]$/.test(truncated) ? truncated.slice(0, -1) : truncated;
+}
 
 const timestampSchema = z
   .string()
@@ -29,6 +49,26 @@ export const alertmanagerAlertSchema = z.object({
   endsAt: timestampSchema,
   generatorURL: z.string().max(2048).optional(),
   fingerprint: z.string().regex(/^[0-9a-f]{16}$/),
+}).transform((alert) => {
+  const labelsResult = boundedMap(alert.labels);
+  // Preserve the identity/display label even if alphabetic truncation would otherwise drop it.
+  if (!("alertname" in labelsResult.value)) {
+    const alertname = alert.labels["alertname"] as string;
+    const key = Object.keys(labelsResult.value).sort().at(-1);
+    if (key !== undefined) delete labelsResult.value[key];
+    labelsResult.value.alertname = truncateValue(alertname);
+    labelsResult.truncated = true;
+  }
+  const annotationsResult = boundedMap(alert.annotations);
+  const truncated = labelsResult.truncated || annotationsResult.truncated;
+  const annotations = annotationsResult.value;
+  if (truncated) {
+    if (!("beluga_truncated" in annotations) && Object.keys(annotations).length >= MAX_LABELS) {
+      delete annotations[Object.keys(annotations).sort().at(-1) as string];
+    }
+    annotations.beluga_truncated = "true";
+  }
+  return { ...alert, labels: labelsResult.value, annotations };
 });
 
 export const alertmanagerWebhookSchema = z

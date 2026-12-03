@@ -10,6 +10,9 @@ Alertmanager는 모든 경보를 Manager 인테이크 `POST /api/v1/alerts/alert
 이를 보여 주며 `Watchdog`은 하트비트로 표시된다. 권위는 계속 Alertmanager다. silence와 상세 확인은 Alertmanager UI에서
 한다.
 
+포털 조회(`GET /api/v1/alerts`, `GET /api/v1/alerts/heartbeat`)는 이벤트와 같이 일반 로그인 인증을 쓴다.
+로그인한 사용자는 누구나 읽을 수 있으며 새 역할을 추가하거나 권한을 넓히지 않았다.
+
 | 구성 요소 | 위치 |
 |---|---|
 | 토글 | `gitops/charts/beluga-platform/values.yaml`의 `observability.alertmanager.portal.enabled` |

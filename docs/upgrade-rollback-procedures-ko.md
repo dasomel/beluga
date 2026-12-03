@@ -74,7 +74,7 @@
 |---|---|---|
 | 지원되는 업그레이드 경로 문서화 | **Open** | 고정값과 검사는 있으나(2.1) 순서, 컴포넌트별 절차, 지원되는 버전 점프가 없다. 오퍼레이터/ArgoCD/k3s는 GitOps 밖에 있으므로 이들의 업그레이드 경로는 "고정값 수정 + 잠금 + 부트스트랩 재실행"이며, 문서화도 테스트도 되어 있지 않다(**not verified live**) |
 | 클린 환경 업그레이드 및 롤백 테스트 | **Open** | 리허설이 없다(2.1) |
-| 상태 저장 업그레이드 전 데이터 호환성 확인 | **Open** | 업그레이드 전 게이트가 없다. 현재 유일한 Postgres 복구 지점이 존재하지 않으므로(L3) "백업 체크포인트"는 지금 충족할 수 없다 |
+| 상태 저장 업그레이드 전 데이터 호환성 확인 | **Open** | 업그레이드 전 게이트는 아직 없다. 백업 체크포인트는 이제 충족할 수 있다: 두 CNPG 클러스터 모두 Barman Cloud Plugin으로 백업하고 `tests/34`가 2026-12-03에 각각을 복원했다([HA/DR 목표](ha-dr-objectives-ko.md) 2.6). L3는 10월의 과거 증적이다. 데이터 호환성 확인 자체는 아직 정의되지 않았다 |
 | 실패한 업그레이드로부터의 복구 시연 | **Open** | 이를 시연한 것이 없다. 자동 sync Application의 롤백은 Git으로 한다. ArgoCD는 자동 sync가 켜진 Application에 `rollback`을 허용하지 않기 때문이다 [S3] |
 | 영향 및 유지보수 절차 문서화 | **Open** | 유지보수 윈도우나 영향 서술이 없다 |
 | 릴리스마다 매트릭스 유지 | **Open** | 자유 서술 비고뿐이다(2.1) |
@@ -106,7 +106,7 @@
 
 1. `make validate`와 `make drift-live`가 통과한다(후자는 비인가 드리프트가 없다고 보고).
 2. 세 Application이 모두 `Synced/Healthy`이고, `Failed` 상태의 훅 Job이 없다(G1).
-3. **복구 지점이 존재한다**: Barman Cloud Plugin(D-BCP-3 이후 postgres-main, manager-db)에서는 ObjectStore의 `status.serverRecoveryWindow.<server>`에 최근 `lastSuccessfulBackupTime`과 `firstRecoverabilityPoint`가 있다(플러그인은 Cluster의 해당 필드를 비워 둔다). in-tree Barman Cloud에서는 Cluster의 `status.lastSuccessfulBackup`과 `firstRecoverabilityPoint`. CNPG 복구에는 물리 베이스 백업이 필요하며 WAL 아카이브만으로는 충분하지 않다 [S4b]. 현재 이 게이트는 실패한다(L3).
+3. **복구 지점이 존재한다**: Barman Cloud Plugin(D-BCP-3 이후 postgres-main, manager-db)에서는 ObjectStore의 `status.serverRecoveryWindow.<server>`에 최근 `lastSuccessfulBackupTime`과 `firstRecoverabilityPoint`가 있다(플러그인은 Cluster의 해당 필드를 비워 둔다). in-tree Barman Cloud에서는 Cluster의 `status.lastSuccessfulBackup`과 `firstRecoverabilityPoint`. CNPG 복구에는 물리 베이스 백업이 필요하며 WAL 아카이브만으로는 충분하지 않다 [S4b]. 2026-12-03 기준 이 게이트는 `postgres-main`과 `manager-db` 모두에서 통과한다: 둘 다 플러그인 복구 창이 있고 `RESTORE_DRILL=1 tests/34`를 통과했다([HA/DR 목표](ha-dr-objectives-ko.md) 2.6). 특정 시점의 상태이므로 업그레이드마다 다시 확인한다.
 4. 떠나는 버전에서 k3s 데이터스토어 스냅샷을 취한다(k3s 마이너 버전 롤백에는 이전 마이너에서 취한 스냅샷이 필요 [S1b]). 데이터스토어 유형은 **not verified live** 이다.
 5. 호환성 확인: 대상 버전이 라이프사이클 매트릭스(4.7)에 지원 대상으로 나와 있고, 벤더 릴리스 노트(ArgoCD, Strimzi, CNPG, Flink 오퍼레이터)를 읽었다.
 6. 상태 저장 세부 사항: Kafka `min.insync.replicas`와 토픽 복제 현황을 파악하고(L4/5절), Flink 잡 목록과 마지막 체크포인트를 기록한다(G2).

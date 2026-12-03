@@ -39,7 +39,7 @@ spec:
       containers:
         - name: seed
           # CNPG 클러스터와 동일 이미지 — 이미 노드에 존재, psql 포함
-          image: ghcr.io/cloudnative-pg/postgresql:17.6
+          image: ghcr.io/cloudnative-pg/postgresql:17.6@sha256:30b304a2e300ed80b6d1b740e4369e9b0f25599fb518de78c01fd9f25531791b
           resources:
             requests:
               ephemeral-storage: 16Mi

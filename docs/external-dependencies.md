@@ -45,18 +45,18 @@ Source scanned: `Vagrantfile`, `Makefile`, `scripts/**/*.sh` except `scripts/git
 |---|---|---|
 | `app.vagrantup.com` | Vagrant box | `Vagrantfile:67` |
 | `apt-os-mirrors` | OS packages (implicit placeholder, not a hostname) | `scripts/cluster/10-dnsmasq.sh:47`<br>`scripts/cluster/10-dnsmasq.sh:48` |
-| `get.helm.sh` | Release tarball (verified) | `scripts/cluster/03-cni-metallb.sh:29`<br>`scripts/cluster/03-cni-metallb.sh:30` |
-| `helm.cilium.io` | Helm repo | `scripts/cluster/03-cni-metallb.sh:20` |
-| `metallb.github.io` | Helm repo | `scripts/cluster/03-cni-metallb.sh:34` |
+| `get.helm.sh` | Release tarball (verified) | `scripts/cluster/03-cni-metallb.sh:32`<br>`scripts/cluster/03-cni-metallb.sh:33` |
+| `github.com` | Verified MetalLB chart archive, k3s releases and Barman Cloud Plugin manifest | `scripts/cluster/03-cni-metallb.sh:88`<br>`scripts/cluster/02-k8s-init.sh:48`<br>`scripts/cluster/02-k8s-init.sh:49`<br>`scripts/common/barman-cloud-plugin.sh:15` |
+| `helm.cilium.io` | Helm chart archive (fetch_verified, SHA-256 pinned, D-UPS-9) | `scripts/cluster/03-cni-metallb.sh:50` |
 | `raw.githubusercontent.com` | GitHub raw (k3s installer, verified) | `scripts/cluster/02-k8s-init.sh:41` |
 
-### Deploy bootstrap (GitHub raw/release downloads, Helm repos) (`deploy-bootstrap`)
+### Deploy bootstrap (GitHub raw/release downloads, chart archives) (`deploy-bootstrap`)
 
 Source scanned: `scripts/gitops/**/*.sh`
 
 | Host | Kind | Evidence (file:line) |
 |---|---|---|
-| `downloads.apache.org` | Helm repo | `scripts/gitops/01-argocd-bootstrap.sh:320` |
+| `archive.apache.org` | Helm chart archive (fetch_verified, SHA-256 pinned, D-UPS-9) | `scripts/gitops/01-argocd-bootstrap.sh:760` |
 | `github.com` | GitHub release manifests | `scripts/gitops/01-argocd-bootstrap.sh:299`<br>`scripts/gitops/01-argocd-bootstrap.sh:313` |
 | `raw.githubusercontent.com` | GitHub raw manifests | `scripts/gitops/01-argocd-bootstrap.sh:23`<br>`scripts/gitops/01-argocd-bootstrap.sh:306`<br>`scripts/gitops/01-argocd-bootstrap.sh:332` |
 

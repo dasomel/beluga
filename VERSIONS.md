@@ -32,32 +32,32 @@
 | 컴포넌트 | 버전 | 오퍼레이터 / 이미지 | 라이선스 | 비고 |
 |----------|------|--------------------|----------|------|
 | Strimzi Kafka Operator | 1.1.0 | `quay.io/strimzi/operator:1.1.0` | Apache-2.0 | KRaft 전용 (Kafka 4.3.0) — 0.45는 K8s 1.36 비호환 실측 |
-| Debezium | 3.6.1.Final | `quay.io/debezium/connect:3.6.1.Final` | Apache-2.0 | Kafka Connect CDC — D17 승급, arm64 확인 |
+| Debezium | 3.6.1.Final | `quay.io/debezium/connect:3.6.1.Final@sha256:5a7d3ff04a3d3f2098330b3fb34a6bb6dd3d07de4e09c76b29da13bf6276332a` | Apache-2.0 | Kafka Connect CDC — D17 승급, arm64 확인 |
 | CNPG PostgreSQL | 1.30.0 | `ghcr.io/cloudnative-pg/cloudnative-pg:1.30.0` | Apache-2.0 (오퍼레이터) / PostgreSQL License (엔진) | Postgres 17.6 (Shop DB & 메타 DB) — arm64 확인 |
-| PostgreSQL 컨테이너 이미지 | 17.6 | `ghcr.io/cloudnative-pg/postgresql:17.6` | PostgreSQL License | CNPG Shop DB/메타 DB 엔진 및 초기화 Job |
+| PostgreSQL 컨테이너 이미지 | 17.6 | `ghcr.io/cloudnative-pg/postgresql:17.6@sha256:30b304a2e300ed80b6d1b740e4369e9b0f25599fb518de78c01fd9f25531791b` | PostgreSQL License | CNPG Shop DB/메타 DB 엔진 및 초기화 Job |
 | CNPG Barman Cloud Plugin | v0.16.0 | `ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0` | Apache-2.0 | D-BCP-1 (#5, 오너 승인 2026-12-01): in-tree Barman Cloud(1.31에서 제거 예정) 대체 CNPG-I 플러그인. CNPG ≥1.30·cert-manager 필요, cnpg-system에 부트스트랩이 설치(`scripts/common/barman-cloud-plugin.sh`, 매니페스트 SHA-256은 `configs/upstream-artifacts.sha256`). 오버레이(`scripts/gitops/barman-cloud-plugin/`)가 플러그인을 `@sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882`, 인스턴스 파드에 주입되는 사이드카 ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar v0.16.0을 `@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0` (둘 다 amd64+arm64 멀티아치 인덱스)로 고정. 현재 사용처: manager-db 백업(D-BCP-2). postgres-main은 아직 in-tree(D-BCP-3) |
-| SeaweedFS | 4.41 | `chrislusf/seaweedfs:4.41` | Apache-2.0 | S3 오브젝트 스토리지 — D17 승급 |
-| Lakekeeper | v0.13.1 | `quay.io/lakekeeper/catalog:v0.13.1` | Apache-2.0 | Iceberg REST Catalog (D4) — 2026-08-10 manifest inspect로 amd64+arm64 확인 |
+| SeaweedFS | 4.41 | `chrislusf/seaweedfs:4.41@sha256:43b768cd62b00d132439cda881b93fd1adebf1b315e996e794087743821d771d` | Apache-2.0 | S3 오브젝트 스토리지 — D17 승급 |
+| Lakekeeper | v0.13.1 | `quay.io/lakekeeper/catalog:v0.13.1@sha256:4749ee267a4524502f9786e3f7eb8d34c8fe2a7b316d232bab80ca47563d7c68` | Apache-2.0 | Iceberg REST Catalog (D4) — 2026-08-10 manifest inspect로 amd64+arm64 확인 |
 | Flink K8s Operator | 1.15.0 | `apache/flink-kubernetes-operator:1.15.0` (릴리스 태그 참조; Helm 실배포는 비고) | Apache-2.0 | Helm 설치(웹훅 off), arm64 확인. 2026-11-14 공식 1.15.0 차트(SHA-512 대조)의 기본 `image.repository`는 `ghcr.io/apache/flink-kubernetes-operator`, `image.tag`는 `79d730b`이며 Colima 실배포와 일치한다. 릴리스 태그 참조와 차트 기본 이미지를 구분한다. 1.10은 Apache 미러에서 내려감. Flink 런타임은 Beluga Flink 이미지(아래 행; 베이스는 Docker 공식 flink 1.20.0-scala_2.12-java17 — apache/ 리포는 amd64 전용) |
 | Beluga Flink | sha-7b897d214759c3c0989b4338fa91b4bac05c3dab | `ghcr.io/dasomel/beluga-flink:sha-7b897d214759c3c0989b4338fa91b4bac05c3dab` | Apache-2.0 | GHCR published image; multi-arch amd64/arm64 + attestations. FlinkDeployment와 SQL 제출 Job에 배포. 베이스 Docker 공식 flink 1.20.0-scala_2.12-java17 (digest 고정은 images/flink/Dockerfile), Kafka SQL 3.4.0-1.20, Iceberg Flink runtime/AWS bundle 1.7.1, Hadoop uber 2.8.3-10.0. 라이선스 열은 상위 프로젝트 기준; 전이 의존성의 BSD/MIT/CDDL 등 원문은 JAR META-INF 보존(NOTICE 참조) 차트는 `@sha256:d3a9b60ac8e0ae919787d67da21ab10aaeea2aa06fba3c6d2d489e088eb030c7` digest로 고정한다. |
-| Trino | 483 | `trinodb/trino:483` | Apache-2.0 | Distributed SQL Query Engine — D17 승급 |
+| Trino | 483 | `trinodb/trino:483@sha256:db58cc93e593a2706553745f276bb119c9810e69918be56ecde088ba7ccb0534` | Apache-2.0 | Distributed SQL Query Engine — D17 승급 |
 | Beluga dbt | sha-2af38b5ed0f76a8f66e822ff1553b45671ad201a | `ghcr.io/dasomel/beluga-dbt:sha-2af38b5ed0f76a8f66e822ff1553b45671ad201a` | Apache-2.0 | GHCR published image; dbt Core 1.12.6 + dbt-trino 1.11.0. Airflow dbt_shop_medallion and iceberg_table_maintenance DAGs use multi-arch index digest `@sha256:09df094a8f83d3dc728607ad949c9ef6abdb1a030865eb0fcd681c3e9ec6d81a` (D-DBT-10, D-MAINT-3; issues #95, #387). |
-| Airflow | 3.3.0 | `apache/airflow:3.3.0-python3.11` | Apache-2.0 | 실행 executor는 LocalExecutor(단일 파드 다중 프로세스); KubernetesExecutor 전환은 D-AIRFLOW-EXECUTOR 탈출구(orchestration ns RBAC, pod template, kubernetes_executor.namespace) 필요 — D17 승급 |
-| Superset | 6.1.0 | `apache/superset:6.1.0` | Apache-2.0 | BI Dashboard — D17 승급 (OAuth/import API 변화는 E2E로 검증) |
-| Keycloak | 26.7.1 | `quay.io/keycloak/keycloak:26.7.1` | Apache-2.0 | SSO — 인증·역할 단일 원천 (D13) |
-| OpenLDAP | 2.6.15 (ldapium 0.2.0) | `ghcr.io/dasomel/ldapium:0.2.0` | OpenLDAP Public License 2.8 / Apache-2.0 (ldapium image project) | 계정 원천 (D20) — **GHCR published image**. vegardit의 demo seed/`LDAP_INIT_*` 계약을 제거하고 ldapium의 명시적 `LDAP_ROOT_DN`/`LDAP_ADMIN_*`/`LDAP_SEED_DIR` 계약으로 전환. OpenLDAP 2.6.15 source-built image, first launch sample data 없음 |
+| Airflow | 3.3.0 | `apache/airflow:3.3.0-python3.11@sha256:7c7eda27057370576b845ced1269ec539e50588fb43ad0d3d9d20eff5f629fb6` | Apache-2.0 | 실행 executor는 LocalExecutor(단일 파드 다중 프로세스); KubernetesExecutor 전환은 D-AIRFLOW-EXECUTOR 탈출구(orchestration ns RBAC, pod template, kubernetes_executor.namespace) 필요 — D17 승급 |
+| Superset | 6.1.0 | `apache/superset:6.1.0@sha256:16b50bbef6648912a79e3293d418fefa743ce555d36c5af6b85d859119ed7f88` | Apache-2.0 | BI Dashboard — D17 승급 (OAuth/import API 변화는 E2E로 검증) |
+| Keycloak | 26.7.1 | `quay.io/keycloak/keycloak:26.7.1@sha256:f1f1f01e472c8a78df40d8f2a49a925274eda4d3d80d5f6edbb5c880ee3c01c6` | Apache-2.0 | SSO — 인증·역할 단일 원천 (D13) |
+| OpenLDAP | 2.6.15 (ldapium 0.2.0) | `ghcr.io/dasomel/ldapium:0.2.0@sha256:a5fd52623c5c332c5bf8940196ae9650662906e3e77fb2289a9ba9f2735d99bb` | OpenLDAP Public License 2.8 / Apache-2.0 (ldapium image project) | 계정 원천 (D20) — **GHCR published image**. vegardit의 demo seed/`LDAP_INIT_*` 계약을 제거하고 ldapium의 명시적 `LDAP_ROOT_DN`/`LDAP_ADMIN_*`/`LDAP_SEED_DIR` 계약으로 전환. OpenLDAP 2.6.15 source-built image, first launch sample data 없음 |
 | ldapium UI | 0.2.0 | `ghcr.io/dasomel/ldapium-ui:0.2.0` | Apache-2.0 | LDAP DIT browser 및 user/group CRUD 관리 UI — **GHCR published image**. Beluga의 LDAP 서버와 동일 ldapium release 계열. 현재 Beluga 매니페스트에서는 별도 UI 배포를 아직 활성화하지 않음 |
-| OPA | 1.19.0-static | `openpolicyagent/opa:1.19.0-static` | Apache-2.0 | 중앙 정책 엔진 (D14) — -static만 arm64 |
-| OpenFGA | v1.18.3 | `openfga/openfga:v1.18.3` | Apache-2.0 | Lakekeeper 인가 백엔드 (D14) — D17 승급 |
-| Beluga Manager domain-api | sha-2f3ed0dea6f5b9814c00024c857099f70e75b99b | `ghcr.io/dasomel/beluga-manager-domain-api:sha-2f3ed0dea6f5b9814c00024c857099f70e75b99b` | Apache-2.0 | 컨트롤 플레인 API (이 레포 `manager/`, ADR-0009 롤아웃 ②b) — **GHCR published image**, main 2f3ed0d 빌드. 차트는 `@sha256:7887fb4b6735dede0824be5d7e837aa530804831e81135b8532a2d50d5842954` digest로 고정한다 |
-| Beluga Manager web | sha-2f3ed0dea6f5b9814c00024c857099f70e75b99b | `ghcr.io/dasomel/beluga-manager-web:sha-2f3ed0dea6f5b9814c00024c857099f70e75b99b` | Apache-2.0 | 컨트롤 플레인 SPA (nginx:alpine 정적 서빙, `manager/`) — **GHCR published image**, main 2f3ed0d 빌드. 차트는 `@sha256:66237dc4cbe32fab60634791dfc596d775d6298a9bfbeebe59d5e5185a4ed9c4` digest로 고정한다 |
-| OpenMetadata | 1.13.3 | `openmetadata/server:1.13.3` | Apache-2.0 | 거버넌스 카탈로그 (D12, 48GB+ 프로파일) |
-| OpenSearch | 2.18.0 | `opensearchproject/opensearch:2.18.0` | Apache-2.0 | OpenMetadata 검색엔진 (D12) |
-| curl (유틸) | 8.21.0 | `curlimages/curl:8.21.0` | curl License (MIT류) | 부트스트랩/등록 Job 공용 — arm64 확인 |
+| OPA | 1.19.0-static | `openpolicyagent/opa:1.19.0-static@sha256:2f42ca765bb739b40fc23ee625b3287012acdf8120ad4fcbdab68433a17be144` | Apache-2.0 | 중앙 정책 엔진 (D14) — -static만 arm64 |
+| OpenFGA | v1.18.3 | `openfga/openfga:v1.18.3@sha256:01a6000aa6040a4d0bde6ea1d3359ac3b9f21dc972ac6103a87b38659a836776` | Apache-2.0 | Lakekeeper 인가 백엔드 (D14) — D17 승급 |
+| Beluga Manager domain-api | sha-f9a97a5dc15326e3f8be9f2490d085e58880cd7d | `ghcr.io/dasomel/beluga-manager-domain-api:sha-f9a97a5dc15326e3f8be9f2490d085e58880cd7d` | Apache-2.0 | 컨트롤 플레인 API (이 레포 `manager/`, ADR-0009 롤아웃 ②b) — **GHCR published image**, main f9a97a5 빌드. 차트는 `@sha256:7a46373fca5e7c2f4c0270333fc66f5ce6480d2febbd9aa036f0822b3207296d` digest로 고정한다 |
+| Beluga Manager web | sha-f9a97a5dc15326e3f8be9f2490d085e58880cd7d | `ghcr.io/dasomel/beluga-manager-web:sha-f9a97a5dc15326e3f8be9f2490d085e58880cd7d` | Apache-2.0 | 컨트롤 플레인 SPA (nginx:alpine 정적 서빙, `manager/`) — **GHCR published image**, main f9a97a5 빌드. 차트는 `@sha256:5cc41c0fd61f5b47945282b29db4c0aec35c99e54038710964410fdf6ce5eb40` digest로 고정한다 |
+| OpenMetadata | 1.13.3 | `openmetadata/server:1.13.3@sha256:997d666b01f674fc4d587f034759c826082ea7666cd7bc0e6db8fdbb707df010` | Apache-2.0 | 거버넌스 카탈로그 (D12, 48GB+ 프로파일) |
+| OpenSearch | 2.18.0 | `opensearchproject/opensearch:2.18.0@sha256:7f6fa1efee8f39e94ca30a0a31f95d866c8a99f25a86e6cf6691142d1eab4f9e` | Apache-2.0 | OpenMetadata 검색엔진 (D12) |
+| curl (유틸) | 8.21.0 | `curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13` | curl License (MIT류) | 부트스트랩/등록 Job 공용 — arm64 확인 |
 | kubectl (유틸) | - | - | Apache-2.0 | 내부 CA 배포는 Python Kubernetes API 클라이언트를 사용하며 kubectl 컨테이너 이미지는 배포하지 않음 |
-| APISIX | 3.17.0 | `apache/apisix:3.17.0-debian` | Apache-2.0 | 게이트웨이 (D11) — D17 승급, arm64 확인 |
-| APISIX Ingress Controller | 1.8.0 | `apache/apisix-ingress-controller:1.8.0` | Apache-2.0 | **D17 보류** — 2.x는 아키텍처 개편(ADC)이라 라우팅 검증 후 별도 승급 |
-| etcd (APISIX용) | 3.5.31-0 | `registry.k8s.io/etcd:3.5.31-0` | Apache-2.0 | **D17 보류** — 3.5 라인 안정성 유지 (감사 권고) |
+| APISIX | 3.17.0 | `apache/apisix:3.17.0-debian@sha256:0e5377839f4ff5e322a5686ab6ce6797ba768008aca1bfc9b71149c3b326c4df` | Apache-2.0 | 게이트웨이 (D11) — D17 승급, arm64 확인 |
+| APISIX Ingress Controller | 1.8.0 | `apache/apisix-ingress-controller:1.8.0@sha256:57d581ba7d69c85e61af642b352b1c62cefeeef5cae7951281ccbf621fb8c943` | Apache-2.0 | **D17 보류** — 2.x는 아키텍처 개편(ADC)이라 라우팅 검증 후 별도 승급 |
+| etcd (APISIX용) | 3.5.31-0 | `registry.k8s.io/etcd:3.5.31-0@sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39` | Apache-2.0 | D-UPS-10: OCI index digest 고정(amd64+arm64), 안정성 유지 위해 버전은 3.5.31-0 |
 
 ---
 
@@ -65,5 +65,5 @@
 
 | 컴포넌트 | 버전 | 이미지 / 패키지 | 라이선스 | 비고 |
 |----------|------|-----------------|----------|------|
-| Python | 3.12-slim | `python:3.12-slim` | PSF License 2.0 | 데모 생성기 기본 — gitops 매니페스트(keycloak-*, internal-ca-distribution, clickstream-gen 등)와 demo/clickstream-gen/Dockerfile 전부 3.12-slim 사용 중; 이전에 이 표만 3.11-slim으로 뒤처져 있었음 |
+| Python | 3.12-slim | `python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016` | PSF License 2.0 | 데모 생성기 기본 — gitops 매니페스트(keycloak-*, internal-ca-distribution, clickstream-gen 등)와 demo/clickstream-gen/Dockerfile 전부 3.12-slim 사용 중; 이전에 이 표만 3.11-slim으로 뒤처져 있었음 |
 | kafka-python-ng | 2.2.2 | pip | Apache-2.0 | 합성 클릭스트림 생성기 |

@@ -154,7 +154,7 @@ spec:
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       containers:
         - name: openldap
-          image: ghcr.io/dasomel/ldapium:0.2.0
+          image: ghcr.io/dasomel/ldapium:0.2.0@sha256:a5fd52623c5c332c5bf8940196ae9650662906e3e77fb2289a9ba9f2735d99bb
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -361,7 +361,7 @@ spec:
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       containers:
         - name: openldap-init
-          image: ghcr.io/dasomel/ldapium:0.2.0
+          image: ghcr.io/dasomel/ldapium:0.2.0@sha256:a5fd52623c5c332c5bf8940196ae9650662906e3e77fb2289a9ba9f2735d99bb
           resources:
             requests:
               ephemeral-storage: 16Mi

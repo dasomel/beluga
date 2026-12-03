@@ -94,7 +94,7 @@ RENDER_COMBOS = (
 
 BRANCH_LIKE_WORDS = ("main", "master", "dev", "edge", "nightly", "stable")
 
-VERSIONS_MD_IMAGE_ROW_RE = re.compile(r"`([a-zA-Z0-9./_-]+(?:\.[a-zA-Z0-9./_-]+)*):([A-Za-z0-9._-]+)`")
+VERSIONS_MD_IMAGE_ROW_RE = re.compile(r"`([a-zA-Z0-9./_-]+(?:\.[a-zA-Z0-9./_-]+)*):([A-Za-z0-9._-]+)(?:@sha256:[a-f0-9]{64})?`")
 
 # Concrete, individually-justified exceptions only — never a file-wide bypass. Keyed by the
 # exact `repo:tag` (or `repo` when tag-less) string as it appears in the scanned output.
@@ -148,8 +148,10 @@ def is_branch_like(tag: str) -> bool:
 def classify(ref: str) -> tuple[str, str]:
     """Return (status, reason) for one image reference, ignoring the baseline overlay."""
     repo, tag, digest = parse_ref(ref)
-    if digest:
+    if digest and re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
         return "OK", f"pinned by digest ({digest[:16]}...)"
+    if "@" in ref:
+        return "FAIL", "malformed digest (expected sha256 followed by 64 lowercase hex characters)"
     if tag is None:
         return "FAIL", "missing tag and no digest (defaults to latest at pull time)"
     if tag.lower() == "latest":
@@ -160,10 +162,10 @@ def classify(ref: str) -> tuple[str, str]:
 
 
 def walk_image_keys(node: object, out: list[str]) -> None:
-    """Recursively collect every string value under a dict key literally named `image`."""
+    """Recursively collect string values under image and imageName keys."""
     if isinstance(node, dict):
         for key, value in node.items():
-            if key == "image" and isinstance(value, str):
+            if key in {"image", "imageName"} and isinstance(value, str):
                 out.append(value)
             else:
                 walk_image_keys(value, out)
@@ -319,7 +321,7 @@ def evaluate(
             continue
 
         status, reason = classify(finding.value)
-        if status == "FAIL" and finding.value in mutable_baseline:
+        if status == "FAIL" and not reason.startswith("malformed digest") and finding.value in mutable_baseline:
             rows.append(("BASELINE", finding.source, finding.value, mutable_baseline[finding.value]))
             continue
         if status == "FAIL":
@@ -358,6 +360,8 @@ _NEGATIVE_FIXTURES = {
     "repo/app:nightly-abc1234": "branch/channel-like",
     "repo/app:stable": "branch/channel-like",
     "repo/app:1.0.0-SNAPSHOT": "branch/channel-like",
+    "repo/app:latest@sha256:notreal": "malformed digest",
+    "repo/app:1@sha256:" + "A" * 64: "malformed digest",
 }
 
 
@@ -380,6 +384,16 @@ def self_test() -> int:
                 f"(expected fragment {expected_fragment!r})"
             )
         checked += 1
+    malformed_row, malformed_failed = evaluate(
+        [Finding("self-test", "ref", "repo/app:latest@sha256:notreal")],
+        {"repo/app:latest@sha256:notreal": "must never exempt malformed digest"},
+    )
+    if not malformed_failed or malformed_row[0][0] != "FAIL":
+        raise ValueError("self-test regression: malformed digest was covered by mutable baseline")
+    refs: list[str] = []
+    walk_image_keys({"spec": {"imageName": "postgres:16"}}, refs)
+    if refs != ["postgres:16"]:
+        raise ValueError("self-test regression: imageName key not collected")
 
     # extract_images_from_yaml must ignore imagePullPolicy/images/etc. and dedupe repeats,
     # using block-style mappings (the common case).

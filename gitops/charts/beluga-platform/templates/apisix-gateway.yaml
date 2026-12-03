@@ -147,7 +147,7 @@ spec:
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       initContainers:
         - name: init-conf
-          image: apache/apisix:3.17.0-debian
+          image: apache/apisix:3.17.0-debian@sha256:0e5377839f4ff5e322a5686ab6ce6797ba768008aca1bfc9b71149c3b326c4df
           resources:
             requests:
               ephemeral-storage: 16Mi
@@ -169,7 +169,7 @@ spec:
               mountPath: /conf-src
       containers:
         - name: apisix
-          image: apache/apisix:3.17.0-debian
+          image: apache/apisix:3.17.0-debian@sha256:0e5377839f4ff5e322a5686ab6ce6797ba768008aca1bfc9b71149c3b326c4df
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -437,7 +437,7 @@ spec:
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       initContainers:
         - name: wait-for-apisix-admin
-          image: curlimages/curl:8.21.0
+          image: curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13
           resources:
             requests:
               ephemeral-storage: 16Mi
@@ -472,7 +472,7 @@ spec:
               mountPath: /conf-rw
       containers:
         - name: ingress-controller
-          image: apache/apisix-ingress-controller:1.8.0
+          image: apache/apisix-ingress-controller:1.8.0@sha256:57d581ba7d69c85e61af642b352b1c62cefeeef5cae7951281ccbf621fb8c943
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -627,7 +627,7 @@ spec:
 # 직접 Admin API를 조회/조작해야 하는 비상 상황(예: 컨트롤러 자체가 고장난 경우 라우트를
 # 수동으로 점검)에는 아래를 쓴다 — allow_admin CIDR이나 NetworkPolicy를 풀어서 노출을
 # 넓히지 말 것:
-#   kubectl -n platform-system run admin-debug --rm -it --image=curlimages/curl:8.21.0
+#   kubectl -n platform-system run admin-debug --rm -it --image=curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13
 #   --restart=Never --overrides='{"metadata":{"labels":{"app":"apisix-ingress-controller"}}}'
 #   -- sh 로 NetworkPolicy가 허용하는 라벨을 임시로 빌려 apisix-admin 서비스(9180)에
 #   접근한다(디버그 파드는 즉시 삭제) — 대상은 apisix-admin.platform-system.svc.cluster.

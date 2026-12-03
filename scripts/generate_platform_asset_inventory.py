@@ -44,7 +44,8 @@ DOC_EN = REPO_ROOT / "docs" / "platform-asset-inventory.md"
 DOC_KO = REPO_ROOT / "docs" / "platform-asset-inventory-ko.md"
 VERSIONS_PATH = REPO_ROOT / "VERSIONS.md"
 
-IMAGE_ROW_RE = re.compile(r"`([a-zA-Z0-9./_-]+(?:\.[a-zA-Z0-9./_-]+)*):([A-Za-z0-9._-]+)`")
+# D-UPS-10: VERSIONS.md image cells may carry an @sha256 index digest after the tag; the key stays repo:tag.
+IMAGE_ROW_RE = re.compile(r"`([a-zA-Z0-9./_-]+(?:\.[a-zA-Z0-9./_-]+)*):([A-Za-z0-9._-]+)(?:@sha256:[0-9a-f]{64})?`")
 
 
 def render_chart(chart: str, extra_args: list[str] | None = None) -> list[dict]:
