@@ -300,14 +300,15 @@ done
 for target in "${S3_HOST}:8333" "${LK_HOST}:8181" "${API_HOST}:443" "1.1.1.1:443"; do
   expect_blocked "debezium-connect -> ${target}" "$(curl_exit "${NS}" deploy/debezium-connect "http://${target}/")"
 done
+# ${API_HOST} 443: kafka-broker-kube-apiserver-egress (D-NP-STREAM-API-1, the start-up Secret reads).
 for target in "beluga-kafka-mixed-1.beluga-kafka-kafka-brokers.streaming.svc 9090" \
-  "beluga-kafka-mixed-1.beluga-kafka-kafka-brokers.streaming.svc 9092"; do
+  "beluga-kafka-mixed-1.beluga-kafka-kafka-brokers.streaming.svc 9092" "${API_HOST} 443"; do
   read -r h port <<<"${target}"
   rc="$(bash_tcp beluga-kafka-mixed-0 "${h}" "${port}")"
   if [[ "${rc}" -ne 0 ]]; then log_error "broker -> ${h}:${port}: not connected (rc=${rc}; 124 = dropped)"; exit 1; fi
   log_success "broker -> ${h}:${port}: connected."
 done
-for target in "${API_HOST} 443" "${S3_HOST} 8333" "${PG_HOST} 5432" "1.1.1.1 443"; do
+for target in "${S3_HOST} 8333" "${PG_HOST} 5432" "1.1.1.1 443"; do
   read -r h port <<<"${target}"
   rc="$(bash_tcp beluga-kafka-mixed-0 "${h}" "${port}")"
   if [[ "${rc}" -ne 124 ]]; then log_error "broker -> ${h}:${port}: must be dropped (rc=${rc})"; exit 1; fi
