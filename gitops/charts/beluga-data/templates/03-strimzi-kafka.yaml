@@ -120,9 +120,32 @@ spec:
       transaction.state.log.replication.factor: 1
       transaction.state.log.min.isr: 1
       default.replication.factor: 1
+  # D-STRIMZI-EO-RES-1: the topic and user operators had no CPU/memory requests (BestEffort). On
+  # 2026-12-03 the entity operator was scheduled on master-1 (about 3Gi allocatable) after a rollout put
+  # airflow-webserver there; the node ran at 145% memory and both containers crash-looped
+  # (topic-operator OOMKilled). Requests make the scheduler account for them (they no longer fit on a
+  # full node) and lift the pod out of BestEffort, the first class evicted or OOM-killed under pressure.
+  # Sizing: no per-container memory history exists for these crash-looping containers; the Strimzi
+  # cluster operator (same image, same JVM) measured 229Mi on 2026-12-03, so 256Mi request / 512Mi
+  # limit leaves the JVM heap (sized by Strimzi from the container limit) room. Ephemeral storage still comes from
+  # the streaming LimitRange. Cost: 512Mi of memory requests reserved on a worker.
   entityOperator:
-    topicOperator: {}
-    userOperator: {}
+    topicOperator:
+      resources:
+        requests:
+          cpu: 50m
+          memory: 256Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+    userOperator:
+      resources:
+        requests:
+          cpu: 50m
+          memory: 256Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
 ---
 # D6 수정: Debezium Connect는 Strimzi CR이 아닌 독립 Deployment.
 # Strimzi KafkaConnect CR은 Strimzi 빌드 이미지 전용 런처(/opt/kafka/kafka_connect_run.sh)를
