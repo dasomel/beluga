@@ -46,9 +46,14 @@ container recipe):** `5/11 namespaces missing full default-deny, 2/39 workloads 
 gap`, exit 0; `--strict` exits 1 with `FAIL: --strict: 7 gap(s) remain` (5 namespaces + 2 workloads). G7
 reports 6 covered namespaces and 3 baselined.
 
+**After the streaming default-deny (2026-12-04, branch `feat/gitops-netpol-default-deny-streaming`, same
+container recipe):** `4/11 namespaces missing full default-deny, 2/39 workloads have a runtime-security
+gap`, exit 0 (`--strict` then counts 6 gaps: 4 namespaces + 2 workloads). G7 reports 7 covered namespaces and
+2 baselined.
+
 - Default-deny ingress+egress: `storage`, `governance`, `lakehouse`, `orchestration`, `analytics`,
-  `database` (orchestration, analytics and database static, live-pending). Missing: `argocd`, `cert-manager`,
-  `iam`, `platform-system`, `streaming`.
+  `database`, `streaming` (orchestration, analytics, database and streaming static, live-pending). Missing:
+  `argocd`, `cert-manager`, `iam`, `platform-system`.
   G7 (`scripts/ci/check-networkpolicy-coverage.py`) is a **ratchet**, not full coverage: four
   workload namespaces stay baselined in `scripts/ci/networkpolicy-baseline.yaml`; it is a hard
   requirement only that a covered namespace also denies egress.
@@ -71,18 +76,18 @@ reports 6 covered namespaces and 3 baselined.
 | `T-001`..`T-003` | done | unchanged (2026-09-24) |
 | `T-004` | live-pending | no node inventory recorded; see `T-016` |
 | `T-010` | partial | phase 1 (audit/warn, chart namespaces) in this change; enforce and the bootstrap-owned system namespaces remain |
-| `T-011` | partial | lakehouse/storage/observability allows exist; orchestration, analytics and database allows static (2026-12-04, live-pending; database checked against live Hubble flows); 5 namespaces not started; no live verification record under a deny |
+| `T-011` | partial | lakehouse/storage/observability allows exist; orchestration, analytics, database and streaming allows static (2026-12-04, live-pending; database and streaming checked against live Hubble flows); 4 namespaces not started; no live verification record under a deny |
 | `T-012` | partial | all 6 original workloads fixed (airflow, superset in #557, live 2026-12-04: restricted dry-run clean, tests 05/20/22/27/28/38 pass); seaweedfs root init is a deliberate gap, registered as `SE-009` in `docs/security-exceptions.md`; governance (full profile) unratcheted |
 | `T-013` | live-pending | no live dump; Flink main container and Strimzi templates declare no `securityContext` |
 | `T-014` | partial | `grafana-external` removed (#368); Kafka `:30094` opt-in, off by default (#169); Flink/filer behind gateway OIDC (D-MSSO-14); no exception entries |
-| `T-015` | partial | `lakehouse` done (#212); `orchestration`, `analytics` and `database` static (2026-12-04, live-pending: `tests/39`, `tests/40`, `tests/41`); 5 namespaces remain |
+| `T-015` | partial | `lakehouse` done (#212); `orchestration`, `analytics`, `database` and `streaming` static (2026-12-04, live-pending: `tests/39`, `tests/40`, `tests/41`, `tests/42`); 4 namespaces remain |
 | `T-016` | live-pending | one live AppArmor fact recorded in `docs/mistakes-log.md` 2026-11-27; no per-node inventory |
 | `T-017` | partial (static) | `docs/security-exceptions.md` (+ `-ko.md`) holds 14 entries (2026-12-04); open: owner confirmation of the 2027-03-31 dates, Kakao gateway-separation re-review, `T-013`/`T-014` entries; C18 stays `gap` (no verifier) |
 | `T-018` | not started | no Hubble/`hostFirewall` in `scripts/cluster/03-cni-metallb.sh` |
-| `T-020` | partial | `--strict` exists, not in `make validate` (7 gaps after the database default-deny); offline tests now wired into `make validate` |
+| `T-020` | partial | `--strict` exists, not in `make validate` (6 gaps after the streaming default-deny); offline tests now wired into `make validate` |
 | `T-021`, `T-022` | live-pending | — |
 | `T-023` | ongoing | per implementation commit; not closable |
-| `T-024` | partial | static ratchets plus live `tests/08`, `tests/16`, `tests/39`, `tests/40`, `tests/41` (orchestration, analytics and database required-vs-denied, not yet run live); no cross-namespace suite |
+| `T-024` | partial | static ratchets plus live `tests/08`, `tests/16`, `tests/39`, `tests/40`, `tests/41`, `tests/42` (orchestration, analytics, database and streaming required-vs-denied, not yet run live); no cross-namespace suite |
 | `T-025`..`T-028` | live-pending | — |
 | `T-030` | partial | mistakes-log entries added for discovered patterns; no new make target documented for #125 |
 | `T-031`..`T-036` | not started | ADR number 0003 is taken (next free: 0013) |
@@ -91,8 +96,8 @@ Requirement and acceptance status:
 
 | ID | Status | Evidence / what remains |
 |---|---|---|
-| `REQ-001` | partial | default-deny both ways in 6/11 namespaces (orchestration, analytics and database static, live-pending); PSA `audit`/`warn` on all 10 chart namespaces (this change), `enforce` on none |
-| `REQ-002` | partial | DNS + dependency allows in `storage`, `governance`, `lakehouse`, `orchestration`, `analytics`, `database` only |
+| `REQ-001` | partial | default-deny both ways in 7/11 namespaces (orchestration, analytics, database and streaming static, live-pending); PSA `audit`/`warn` on all 10 chart namespaces (this change), `enforce` on none |
+| `REQ-002` | partial | DNS + dependency allows in `storage`, `governance`, `lakehouse`, `orchestration`, `analytics`, `database`, `streaming` only |
 | `REQ-003` | partial | 35/39 default-render workloads clean; 4 gapped; governance full-profile gaps unratcheted |
 | `REQ-004` | live-pending | operator CRs: Flink `ha-handle-guard` init hardened (#508); `flink-main-container`, Strimzi `Kafka`/`KafkaNodePool` and CNPG declare nothing |
 | `REQ-005` | done (static) | `grafana-external` removed (#368, `SERVICE_BASELINE` = gateway only); a new non-`ClusterIP` Service fails G6 |
@@ -236,6 +241,28 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         scripts reach PostgreSQL only through `kubectl exec` on the local socket. Runbook:
         `docs/runbooks/database-network-policy.md`. Remaining: restart `postgres-main` (and `shop-gen`) under
         the deny and run `tests/41`, then tests 02/22/29/31.
+      - 2026-12-04: **`streaming` allows, static (live-pending), inventory checked live.** Repo inventory:
+        every rendered pod in both charts and the Flink SQL files that name the Kafka bootstrap Service
+        (debezium-connect and flink-cluster on 9092, clickstream-gen on the SCRAM TLS port 9095), the Kafka CLI
+        that `tests/02` and `scripts/ops/pipeline_e2e.py` run inside a broker pod (broker to broker 9092), the
+        Strimzi internal set (9090 quorum, 9091 replication for the cluster and entity operators, 8443 agent;
+        the same peers as Strimzi's generated policy), Connect REST 8083 (register hook, the worker itself),
+        the existing `flink-cluster-ingress` (VM 9249, gateway/Manager/submit hook/operator 8081, JM/TM
+        6121-6125), cross-namespace egress (Connect to `postgres-main` 5432; Flink and the submit hook to
+        Lakekeeper 8181, SeaweedFS S3, Keycloak 8080), the Kubernetes API for both operators, the entity
+        operator and the Flink JM/TMs (four `CiliumNetworkPolicy` `toEntities: [kube-apiserver]`), and
+        clickstream-gen's package index (FQDN `CiliumNetworkPolicy`). The Strimzi cluster operator and the Flink
+        operator are bootstrap-installed in this namespace (no webhook: `webhook.create=false`). Live evidence
+        (2026-12-03, before the change): `hubble observe --namespace streaming` on all four agents, ring
+        buffers plus a 15-minute follow capture, showed exactly these flows plus kubelet probes from the node,
+        no Kafka broker API flow and no drops. Not observed in the window and kept from configuration: the
+        operator to 8443, broker to broker 9091/9092, JM/TM 6121/6122/6124/6125, the hook Jobs, the gateway and
+        Manager to 8081, the package index. Every counterpart already admits its streaming caller
+        (`postgres-main-ingress`, `lakekeeper-ingress`, `seaweedfs-data-plane-restrict`, VM egress; `iam` has no
+        ingress policy on Keycloak). Residual: Strimzi's generated broker policy still admits any source on
+        9092/9095 (follow-up: listener `networkPolicyPeers`). Runbook:
+        `docs/runbooks/streaming-network-policy.md`. Remaining: restart the long-lived pods under the deny and
+        run `tests/42`, then tests 02/03/29/31.
 - [ ] `T-012` (`REQ-003`) Fix the 6 workloads (and their init containers) with a runtime
       gap: `apisix`, `keycloak` (add `readOnlyRootFilesystem: true`); `airflow-webserver`,
       `superset`, `clickstream-gen`, `flink-sql-submit` (+ `build-ca-bundle`/
@@ -354,6 +381,18 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         (instance newer than the deny, Cluster Ready and archiving, a WAL archived after the restart, postgres
         egress allowed/denied, every client reconnected, hook Jobs succeeded after the deny, VM scrape up,
         `default` and unlabeled pods denied). Five namespaces remain.
+      - 2026-12-04: **`streaming` default-deny, static (live-pending).**
+        `03b-streaming-network-policy.yaml` adds `default-deny-all` (Ingress+Egress, sync-wave -2) after 12
+        NetworkPolicies and five `CiliumNetworkPolicy` allows (sync-wave -3); the existing `flink-cluster-ingress`
+        moves to sync-wave -3. New switches `strimzi.ciliumEntityEgress`, `flink.ciliumEntityEgress`,
+        `clickstreamGen.ciliumFqdnEgress` (default `true`). `streaming` is removed from
+        `networkpolicy-baseline.yaml` and `ACCEPTED_BASELINE_NAMESPACES`. Every shipped profile renders;
+        `tests/test_streaming_netpol.py` pins the policy set, the order, the Strimzi internal peers, and derives
+        the Kafka client set (port by port) and the Connect/Flink REST callers from every rendered pod, the SQL
+        files and the broker-CLI scripts. Live check: `tests/42-streaming-netpol.sh` (pods newer than the deny,
+        Kafka/topics/FlinkDeployment Ready, connector and jobs RUNNING, hooks after the deny, topics grow, new
+        checkpoints, egress allowed/denied from the JobManager, Connect, a broker and clickstream-gen, VM scrape
+        up, `default` and unlabeled pods denied). Four namespaces remain.
 - [ ] `T-016` (`REQ-008`, `REQ-011`) Read-only node inventory (OpenForge
       `check-host-security.sh` where available): AppArmor enabled/enforcing (`aa-status`),
       a sampled container profile per node from `/proc/<pid>/attr/current` (resolve the

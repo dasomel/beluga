@@ -67,7 +67,7 @@
 
 ## 2. 커스텀 리소스 및 오퍼레이터 관리 자산 (Custom Resources & Operators)
 
-프로파일 전체에서 고유한 커스텀 리소스 총 60개가 선언되어 있습니다.
+프로파일 전체에서 고유한 커스텀 리소스 총 65개가 선언되어 있습니다.
 
 | 커스텀 리소스 식별자 | 종류 (Kind) | API 버전 | 네임스페이스 | 제어 오퍼레이터 | 프로파일 | 선언 매니페스트 출처 |
 |---|---|---|---|---|---|---|
@@ -119,6 +119,11 @@
 | `ApisixRoute/streaming/flink` | ApisixRoute | `apisix.apache.org/v2` | `streaming` | APISIX Ingress Controller | default | [`beluga-data/templates/10-apisix-route.yaml`](../gitops/charts/beluga-data/templates/10-apisix-route.yaml) |
 | `ApisixUpstream/streaming/flink` | ApisixUpstream | `apisix.apache.org/v2` | `streaming` | APISIX Ingress Controller | default | [`beluga-data/templates/10-apisix-route.yaml`](../gitops/charts/beluga-data/templates/10-apisix-route.yaml) |
 | `Certificate/streaming/beluga-kafka-oauth-ca` | Certificate | `cert-manager.io/v1` | `streaming` | cert-manager | Conditional: all-enabled, oauth | [`beluga-data/templates/03-strimzi-kafka.yaml`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml) |
+| `CiliumNetworkPolicy/streaming/clickstream-gen-package-index-egress` | CiliumNetworkPolicy | `cilium.io/v2` | `streaming` | Cilium | default | [`beluga-data/templates/03b-streaming-network-policy.yaml`](../gitops/charts/beluga-data/templates/03b-streaming-network-policy.yaml) |
+| `CiliumNetworkPolicy/streaming/flink-cluster-kube-apiserver-egress` | CiliumNetworkPolicy | `cilium.io/v2` | `streaming` | Cilium | default | [`beluga-data/templates/03b-streaming-network-policy.yaml`](../gitops/charts/beluga-data/templates/03b-streaming-network-policy.yaml) |
+| `CiliumNetworkPolicy/streaming/flink-operator-kube-apiserver-egress` | CiliumNetworkPolicy | `cilium.io/v2` | `streaming` | Cilium | default | [`beluga-data/templates/03b-streaming-network-policy.yaml`](../gitops/charts/beluga-data/templates/03b-streaming-network-policy.yaml) |
+| `CiliumNetworkPolicy/streaming/kafka-entity-operator-kube-apiserver-egress` | CiliumNetworkPolicy | `cilium.io/v2` | `streaming` | Cilium | default | [`beluga-data/templates/03b-streaming-network-policy.yaml`](../gitops/charts/beluga-data/templates/03b-streaming-network-policy.yaml) |
+| `CiliumNetworkPolicy/streaming/strimzi-operator-kube-apiserver-egress` | CiliumNetworkPolicy | `cilium.io/v2` | `streaming` | Cilium | default | [`beluga-data/templates/03b-streaming-network-policy.yaml`](../gitops/charts/beluga-data/templates/03b-streaming-network-policy.yaml) |
 | `FlinkDeployment/streaming/flink-cluster` | FlinkDeployment | `flink.apache.org/v1beta1` | `streaming` | Flink Kubernetes Operator | default | [`beluga-data/templates/05-flink-operator.yaml`](../gitops/charts/beluga-data/templates/05-flink-operator.yaml) |
 | `Kafka/streaming/beluga-kafka` | Kafka | `kafka.strimzi.io/v1` | `streaming` | Strimzi Kafka Operator | default | [`beluga-data/templates/03-strimzi-kafka.yaml`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml) |
 | `KafkaNodePool/streaming/mixed` | KafkaNodePool | `kafka.strimzi.io/v1` | `streaming` | Strimzi Kafka Operator | default | [`beluga-data/templates/03-strimzi-kafka.yaml`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml) |

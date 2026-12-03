@@ -247,11 +247,15 @@ spec:
 # K8s Ingress NetworkPolicy가 app=flink-cluster를 선택하면 파드 전체 인그레스가 격리되므로,
 # 기존 REST(8081: apisix, manager-domain-api, flink-sql-submit, flink-kubernetes-operator, flink-cluster)와
 # 내부 RPC/blob/data/metric-query(6121-6125: flink-cluster) 경로를 함께 선언한다.
+# D-NP-STR-1 (#125): streaming default-deny(03b-streaming-network-policy.yaml, wave -2)의 ingress 허용 목록이기도
+# 하므로 다른 허용 정책과 같은 sync-wave -3에 둔다(deny보다 먼저 적용).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: flink-cluster-ingress
   namespace: streaming
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
 spec:
   podSelector:
     matchLabels:

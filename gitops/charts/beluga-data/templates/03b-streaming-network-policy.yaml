@@ -1,0 +1,697 @@
+{{- $plain := not .Values.strimzi.oauthListener }}
+{{- $tls := .Values.strimzi.scramTlsListener.enabled }}
+{{- $tlsPort := int .Values.strimzi.scramTlsListener.port }}
+{{- $clickPort := ternary $tlsPort 9092 $tls }}
+{{- $keycloak := .Values.lakekeeper.openfga.enabled }}
+# streaming namespace-wide default-deny (Ingress + Egress), #125 T-011/T-015 (D-NP-STR-1).
+# Pods in this namespace and their labels:
+#   - Kafka brokers/controllers (KafkaNodePool mixed, 03-strimzi-kafka.yaml; Strimzi labels
+#     strimzi.io/cluster=beluga-kafka, strimzi.io/kind=Kafka, strimzi.io/name=beluga-kafka-kafka).
+#   - Entity operator (topic + user operator, strimzi.io/name=beluga-kafka-entity-operator), created by Strimzi.
+#   - Strimzi cluster operator (strimzi.io/kind=cluster-operator) and the Flink Kubernetes operator
+#     (app.kubernetes.io/name=flink-kubernetes-operator): installed into this namespace by
+#     scripts/gitops/01-argocd-bootstrap.sh, not by this chart, but subject to this namespace's deny.
+#     The Flink operator runs without its webhook (webhook.create=false), so nothing calls it.
+#   - app=debezium-connect (Deployment), app=debezium-register-shop (Sync hook Job, wave 1),
+#     app=clickstream-gen (Deployment, 13-clickstream-gen.yaml).
+#   - app=flink-cluster: the JobManager (with the ha-handle-guard init container) and the TaskManagers of
+#     FlinkDeployment flink-cluster (05-flink-operator.yaml), app=flink-sql-submit (Sync hook Job, wave 1).
+# Allow-list derived from the repo and checked against Hubble flows (docs/runbooks/streaming-network-policy.md):
+#   - Kafka 9092 (plain listener, absent with strimzi.oauthListener): debezium-connect (BOOTSTRAP_SERVERS),
+#     flink-cluster (files/flink-sql/*.sql properties.bootstrap.servers), clickstream-gen only when the SCRAM
+#     TLS listener is off; the brokers themselves, because tests/02 and scripts/ops/pipeline_e2e.py run the
+#     Kafka CLI inside beluga-kafka-mixed-0 with --bootstrap-server localhost:9092 and the CLI then talks to each
+#     partition leader on its advertised 9092 address. Kafka <scramTlsListener.port> (9095): clickstream-gen
+#     (D-KTLS-2).
+#   - Kafka 9090 (KRaft controller quorum) and 9091 (replication, internal clients): the brokers themselves,
+#     the cluster operator (admin client, quorum checks) and the entity operator (9091); 8443 (Kafka agent
+#     broker state) from the cluster operator. Same set as Strimzi's own generated policies.
+#   - debezium-connect 8083: the register hook (CONNECT URL) and the worker itself (herder REST forwarding to
+#     the advertised pod IP, D-CDC-ADV-1).
+#   - flink-cluster 8081/6121-6125/9249: the existing flink-cluster-ingress (05-flink-operator.yaml).
+#   - Cross-namespace egress: debezium-connect -> database postgres-main 5432 (shop-cdc connector);
+#     flink-cluster and flink-sql-submit -> lakehouse lakekeeper 8181 (catalog uri), storage seaweedfs S3
+#     (s3.endpoint, HA storage, checkpoints) and, with lakekeeper.openfga.enabled, iam keycloak 8080
+#     (oauth2-server-uri). Each counterpart already admits these callers (postgres-main-ingress,
+#     lakekeeper-ingress, seaweedfs-data-plane-restrict; iam has no ingress policy on keycloak).
+#   - The Kubernetes API (both operators, the entity operator, the Flink JobManager/TaskManagers for native
+#     Kubernetes resource management and Kubernetes HA) is in the CiliumNetworkPolicies below; clickstream-gen's
+#     package index fetch is the FQDN CiliumNetworkPolicy below.
+#   - Not network flows: tests and ops scripts enter the pods through `kubectl exec` (the Connect status, the
+#     JobManager REST, the Kafka CLI's first hop to localhost); the bootstrap script's Connect call runs on the host. Kubelet probes (Connect 8083, entity operator 8080/8081, the
+#     operators' health ports) come from the node and are not subject to these policies.
+# Strimzi also generates its own ingress NetworkPolicies for the brokers (beluga-kafka-network-policy-kafka)
+# and the entity operator; they are additive with these and admit every source on the client listener ports
+# (no networkPolicyPeers on the listeners): see the runbook's residual risk.
+# Ordering: the allows are sync-wave -3, the default-deny -2 (namespaces -5, LimitRanges -4, Kafka,
+# FlinkDeployment and Deployments 0, hooks 1), so ArgoCD applies every allow before the deny. The operators are
+# already running when this chart syncs; their API egress is in place one wave before the deny.
+# Cost: a flow missing here times out (Cilium drops, no RST) and a new Kafka client needs a rule here.
+# Escape hatch: git revert this file (push + ArgoCD sync); diagnosis in docs/runbooks/streaming-network-policy.md.
+---
+# Mandatory first exception: cluster DNS (k3s CoreDNS, k8s-app=kube-dns), same as the other covered namespaces.
+# Plain L4: no Cilium DNS proxy rule, so DNS does not depend on the agent's L7 proxy (clickstream-gen
+# additionally gets the DNS rule its FQDN allow needs).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-cluster-dns
+  namespace: streaming
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Ingress to the Kafka brokers/controllers. Strimzi's generated beluga-kafka-network-policy-kafka is wider on
+# the client listeners; this policy keeps the chart's intent explicit and does not depend on the operator's
+# policy generation.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kafka-ingress
+  namespace: streaming
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      strimzi.io/cluster: beluga-kafka
+      strimzi.io/kind: Kafka
+      strimzi.io/name: beluga-kafka-kafka
+  policyTypes:
+    - Ingress
+  ingress:
+    # KRaft controller quorum: the other nodes and the cluster operator.
+    - from:
+        - podSelector:
+            matchLabels:
+              strimzi.io/name: beluga-kafka-kafka
+        - podSelector:
+            matchLabels:
+              strimzi.io/kind: cluster-operator
+      ports:
+        - protocol: TCP
+          port: 9090
+    # Replication listener (TLS, internal clients): the other brokers, the cluster operator, the entity operator.
+    - from:
+        - podSelector:
+            matchLabels:
+              strimzi.io/name: beluga-kafka-kafka
+        - podSelector:
+            matchLabels:
+              strimzi.io/kind: cluster-operator
+        - podSelector:
+            matchLabels:
+              strimzi.io/name: beluga-kafka-entity-operator
+      ports:
+        - protocol: TCP
+          port: 9091
+    # Kafka agent (broker state during rolls): the cluster operator only.
+    - from:
+        - podSelector:
+            matchLabels:
+              strimzi.io/kind: cluster-operator
+      ports:
+        - protocol: TCP
+          port: 8443
+{{- if $plain }}
+    # Plain client listener (the brokers: the Kafka CLI run inside a broker pod by tests and ops scripts).
+    - from:
+        - podSelector:
+            matchLabels:
+              strimzi.io/name: beluga-kafka-kafka
+        - podSelector:
+            matchLabels:
+              app: debezium-connect
+        - podSelector:
+            matchLabels:
+              app: flink-cluster
+{{- if not $tls }}
+        - podSelector:
+            matchLabels:
+              app: clickstream-gen
+{{- end }}
+      ports:
+        - protocol: TCP
+          port: 9092
+{{- end }}
+{{- if $tls }}
+    # SCRAM-SHA-512 over TLS listener (D-KTLS-1).
+    - from:
+        - podSelector:
+            matchLabels:
+              app: clickstream-gen
+      ports:
+        - protocol: TCP
+          port: {{ $tlsPort }}
+{{- end }}
+---
+# Egress (Kafka brokers/controllers): the other nodes on the controller and replication ports, and on the plain
+# listener for the Kafka CLI run inside a broker pod (tests/02, scripts/ops/pipeline_e2e.py). The brokers
+# do not call the Kubernetes API (no init container; Hubble showed no API flow from them). With
+# strimzi.oauthListener the brokers also fetch the Keycloak discovery/JWKS from https://sso.<baseDomain>, which
+# resolves to the gateway (same hairpin as trino-egress).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kafka-egress
+  namespace: streaming
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      strimzi.io/cluster: beluga-kafka
+      strimzi.io/kind: Kafka
+      strimzi.io/name: beluga-kafka-kafka
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              strimzi.io/name: beluga-kafka-kafka
+      ports:
+        - protocol: TCP
+          port: 9090
+        - protocol: TCP
+          port: 9091
+{{- if $plain }}
+    - to:
+        - podSelector:
+            matchLabels:
+              strimzi.io/name: beluga-kafka-kafka
+      ports:
+        - protocol: TCP
+          port: 9092
+{{- end }}
+{{- if .Values.strimzi.oauthListener }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchLabels:
+              app: apisix
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}
+---
+# Egress (Strimzi cluster operator): the Kafka nodes on 9090/9091/8443. Its API access is in the
+# CiliumNetworkPolicy strimzi-operator-kube-apiserver-egress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: strimzi-operator-egress
+  namespace: streaming
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      strimzi.io/kind: cluster-operator
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              strimzi.io/name: beluga-kafka-kafka
+      ports:
+        - protocol: TCP
+          port: 9090
+        - protocol: TCP
+          port: 9091
+        - protocol: TCP
+          port: 8443
+---
+# Egress (entity operator: topic and user operator): the Kafka replication listener 9091. Its API access is in
+# the CiliumNetworkPolicy kafka-entity-operator-kube-apiserver-egress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kafka-entity-operator-egress
+  namespace: streaming
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      strimzi.io/name: beluga-kafka-entity-operator
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              strimzi.io/name: beluga-kafka-kafka
+      ports:
+        - protocol: TCP
+          port: 9091
+---
+# Ingress (Debezium Connect REST 8083): the register hook and the worker itself (REST forwarding to the
+# advertised pod IP). The readiness probe comes from the node.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: debezium-connect-ingress
+  namespace: streaming
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app: debezium-connect
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: debezium-register-shop
+        - podSelector:
+            matchLabels:
+              app: debezium-connect
+      ports:
+        - protocol: TCP
+          port: 8083
+---
+# Egress (Debezium Connect): Kafka 9092 (BOOTSTRAP_SERVERS; the connector's internal topics and CDC records),
+# postgres-main 5432 (connector database.hostname; WAL sender on the same port; database postgres-main-ingress
+# admits streaming app=debezium-connect, D-NP-DB-1) and its own REST port (forwarding to the group leader).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: debezium-connect-egress
+  namespace: streaming
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app: debezium-connect
+  policyTypes:
+    - Egress
+  egress:
+{{- if $plain }}
+    - to:
+        - podSelector:
+            matchLabels:
+              strimzi.io/name: beluga-kafka-kafka
+      ports:
+        - protocol: TCP
+          port: 9092
+{{- end }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: database
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: postgres-main
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              app: debezium-connect
+      ports:
+        - protocol: TCP
+          port: 8083
+---
+# Egress (register hook Job): Kafka Connect REST only (curl PUT of the connector config). The PostgreSQL
+# connection named in that config is opened by debezium-connect.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: debezium-register-shop-egress
+  namespace: streaming
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app: debezium-register-shop
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: debezium-connect
+      ports:
+        - protocol: TCP
+          port: 8083
+---
+# Egress (clickstream-gen): its Kafka listener only (KAFKA_BOOTSTRAP: the SCRAM TLS listener, or 9092 when
+# scramTlsListener is off). The package index is in the CiliumNetworkPolicy clickstream-gen-package-index-egress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: clickstream-gen-egress
+  namespace: streaming
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app: clickstream-gen
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              strimzi.io/name: beluga-kafka-kafka
+      ports:
+        - protocol: TCP
+          port: {{ $clickPort }}
+---
+# Egress (Flink JobManager and TaskManagers, app=flink-cluster), every destination has `to`:
+#   - flink-cluster 8081 and 6121-6125: JobManager <-> TaskManager RPC, blob, data and metric query (the fixed
+#     ports of 05-flink-operator.yaml), counterpart of flink-cluster-ingress.
+#   - Kafka 9092: the SQL jobs' Kafka sources (enumerator on the JobManager, readers on the TaskManagers).
+#   - lakehouse/lakekeeper:<port>: Iceberg REST catalog; storage/seaweedfs:<s3Port>: Iceberg data, HA storage,
+#     checkpoints and the ha-handle-guard init container; iam/keycloak:8080 (lakekeeper.openfga.enabled): the
+#     catalog's oauth2-server-uri.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: flink-cluster-egress
+  namespace: streaming
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app: flink-cluster
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: flink-cluster
+      ports:
+        - protocol: TCP
+          port: 8081
+        - protocol: TCP
+          port: 6121
+        - protocol: TCP
+          port: 6122
+        - protocol: TCP
+          port: 6123
+        - protocol: TCP
+          port: 6124
+        - protocol: TCP
+          port: 6125
+{{- if $plain }}
+    - to:
+        - podSelector:
+            matchLabels:
+              strimzi.io/name: beluga-kafka-kafka
+      ports:
+        - protocol: TCP
+          port: 9092
+{{- end }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: lakehouse
+          podSelector:
+            matchLabels:
+              app: lakekeeper
+      ports:
+        - protocol: TCP
+          port: {{ .Values.lakekeeper.port }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: storage
+          podSelector:
+            matchLabels:
+              app: seaweedfs
+      ports:
+        - protocol: TCP
+          port: {{ .Values.seaweedfs.s3Port }}
+{{- if $keycloak }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: iam
+          podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 8080
+{{- end }}
+---
+# Egress (flink-sql-submit hook Job): the session cluster REST (flink-cluster-rest:8081, jobs/overview and
+# sql-client submission), the Lakekeeper warehouse check and the catalog the sql-client plans against, the
+# Keycloak token for it (lakekeeper.openfga.enabled), and S3 (the SQL files' S3FileIO catalog;
+# seaweedfs-data-plane-restrict already admits streaming app=flink-sql-submit). The Kafka sources are opened
+# by the JobManager/TaskManagers, not by the planner.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: flink-sql-submit-egress
+  namespace: streaming
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app: flink-sql-submit
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: flink-cluster
+      ports:
+        - protocol: TCP
+          port: 8081
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: lakehouse
+          podSelector:
+            matchLabels:
+              app: lakekeeper
+      ports:
+        - protocol: TCP
+          port: {{ .Values.lakekeeper.port }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: storage
+          podSelector:
+            matchLabels:
+              app: seaweedfs
+      ports:
+        - protocol: TCP
+          port: {{ .Values.seaweedfs.s3Port }}
+{{- if $keycloak }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: iam
+          podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 8080
+{{- end }}
+---
+# Egress (Flink Kubernetes operator): the JobManager REST 8081 (status observation of the session cluster). Its
+# API access is in the CiliumNetworkPolicy flink-operator-kube-apiserver-egress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: flink-operator-egress
+  namespace: streaming
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: flink-kubernetes-operator
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: flink-cluster
+      ports:
+        - protocol: TCP
+          port: 8081
+{{- if .Values.strimzi.ciliumEntityEgress }}
+---
+# Egress to the Kubernetes API for the Strimzi cluster operator (reconciles every Strimzi CR, StrimziPodSets,
+# Secrets, its lease) and the entity operator (KafkaTopic/KafkaUser watches, user Secrets). Same entity rule as
+# postgres-main-kube-apiserver-egress (D-NP-DB-1) and airflow-kube-apiserver-egress (D-NP-ORCH-1):
+# KUBERNETES_SERVICE_HOST:443 is translated to the API server on 6443. Additive with the NetworkPolicies above.
+# Cost: Cilium CRD required (every supported environment runs Cilium). Escape hatch: strimzi.ciliumEntityEgress=false
+# (non-Cilium clusters) drops these two policies, so both operators lose the API under the deny and the streaming
+# default-deny is effectively unsupported there; or git revert.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: strimzi-operator-kube-apiserver-egress
+  namespace: streaming
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  endpointSelector:
+    matchLabels:
+      strimzi.io/kind: cluster-operator
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
+            - port: "443"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: kafka-entity-operator-kube-apiserver-egress
+  namespace: streaming
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  endpointSelector:
+    matchLabels:
+      strimzi.io/name: beluga-kafka-entity-operator
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
+            - port: "443"
+              protocol: TCP
+{{- end }}
+{{- if .Values.flink.ciliumEntityEgress }}
+---
+# Egress to the Kubernetes API for the Flink operator (FlinkDeployment reconcile, the JobManager Deployment)
+# and the Flink JobManager/TaskManagers (native Kubernetes resource manager creates the TaskManager pods;
+# Kubernetes HA leader election and job graph ConfigMaps; the ha-handle-guard init container). Same rule and
+# escape hatch as strimzi-operator-kube-apiserver-egress (flink.ciliumEntityEgress=false).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: flink-cluster-kube-apiserver-egress
+  namespace: streaming
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  endpointSelector:
+    matchLabels:
+      app: flink-cluster
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
+            - port: "443"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: flink-operator-kube-apiserver-egress
+  namespace: streaming
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: flink-kubernetes-operator
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
+            - port: "443"
+              protocol: TCP
+{{- end }}
+{{- if .Values.clickstreamGen.ciliumFqdnEgress }}
+---
+# clickstream-gen installs files/pylock/clickstream.txt with `pip install --require-hashes --target` at every
+# pod start (kafka-python is not in the python image). Same shape as shop-gen-egress (#446) and
+# superset-package-index-egress (D-NP-ANA-2): the DNS rule sends its lookups through the Cilium DNS proxy so the
+# FQDN allow learns the addresses; toFQDNs limits 443 to the two index hosts. Residual risk: the hash-pinned
+# lock bounds what is installed, not what is fetched. Cost: Cilium CRD and DNS proxy required. Escape hatch:
+# clickstreamGen.ciliumFqdnEgress=false (non-Cilium clusters; the generator then cannot start under the deny),
+# git revert, or bake the lock into an image and drop this policy.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: clickstream-gen-package-index-egress
+  namespace: streaming
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  endpointSelector:
+    matchLabels:
+      app: clickstream-gen
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toFQDNs:
+        - matchName: pypi.org
+        - matchName: files.pythonhosted.org
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+{{- end }}
+---
+# Namespace-wide default-deny, applied after the allows above (sync-wave -2).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: streaming
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress

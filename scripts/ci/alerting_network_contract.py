@@ -84,6 +84,35 @@ DATABASE_SPECS = {
     },
 }
 
+# D-NP-STR-1 (#125): under the streaming default-deny the Strimzi cluster/entity operators and the Flink
+# cluster/operator reach only the API server entity, and clickstream-gen only the two package index hosts.
+# Cost: a policy edit needs this contract updated; escape hatch: revert the streaming default-deny commit.
+_API_EGRESS = [{'toEntities': ['kube-apiserver'], 'toPorts': [{'ports': [
+    {'port': '6443', 'protocol': 'TCP'}, {'port': '443', 'protocol': 'TCP'}]}]}]
+STREAMING_ENTITY_SPECS = {
+    'strimzi-operator-kube-apiserver-egress': {
+        'endpointSelector': {'matchLabels': {'strimzi.io/kind': 'cluster-operator'}}, 'egress': _API_EGRESS},
+    'kafka-entity-operator-kube-apiserver-egress': {
+        'endpointSelector': {'matchLabels': {'strimzi.io/name': 'beluga-kafka-entity-operator'}}, 'egress': _API_EGRESS},
+    'flink-cluster-kube-apiserver-egress': {
+        'endpointSelector': {'matchLabels': {'app': 'flink-cluster'}}, 'egress': _API_EGRESS},
+    'flink-operator-kube-apiserver-egress': {
+        'endpointSelector': {'matchLabels': {'app.kubernetes.io/name': 'flink-kubernetes-operator'}}, 'egress': _API_EGRESS},
+}
+STREAMING_FQDN_SPECS = {
+    'clickstream-gen-package-index-egress': {
+        'endpointSelector': {'matchLabels': {'app': 'clickstream-gen'}},
+        'egress': [
+            {'toEndpoints': [{'matchLabels': {'k8s:io.kubernetes.pod.namespace': 'kube-system', 'k8s:k8s-app': 'kube-dns'}}],
+             'toPorts': [{'ports': [{'port': '53', 'protocol': 'ANY'}], 'rules': {'dns': [{'matchPattern': '*'}]}}]},
+            {'toFQDNs': [{'matchName': 'pypi.org'}, {'matchName': 'files.pythonhosted.org'}],
+             'toPorts': [{'ports': [{'port': '443', 'protocol': 'TCP'}]}]},
+        ],
+    },
+}
+STREAMING_SPECS = {**STREAMING_ENTITY_SPECS, **STREAMING_FQDN_SPECS}
+
+
 def require(ok, message):
     if not ok:
         raise ValueError(message)
@@ -158,6 +187,11 @@ def validate_network(docs, cilium_enabled=True):
                     cnp['metadata'].get('namespace') == 'database' and
                     cnp.get('spec') == DATABASE_SPECS[name] and 'specs' not in cnp,
                     'database network policy drift')
+        elif name in STREAMING_SPECS:
+            require(cnp['apiVersion'] == 'cilium.io/v2' and
+                    cnp['metadata'].get('namespace') == 'streaming' and
+                    cnp.get('spec') == STREAMING_SPECS[name] and 'specs' not in cnp,
+                    'streaming network policy drift')
         else:
             require(name == CNP_NAME, 'unexpected CiliumNetworkPolicy')
             cnps.append(cnp)
@@ -355,17 +389,17 @@ def self_test_network(docs):
         lambda d: policy(d, *sync_ingress)['ingress'][0]['from'].append({'namespaceSelector': {}}),
         lambda d: policy(d, *sync_ingress)['ingress'][0]['ports'].append({'protocol': 'TCP', 'port': 8888}),
     ])
-    for name in (*SHOP_SPECS, *ORCH_SPECS, *ANALYTICS_SPECS, *DATABASE_SPECS):
+    for name in (*SHOP_SPECS, *ORCH_SPECS, *ANALYTICS_SPECS, *DATABASE_SPECS, *STREAMING_SPECS):
         if any(d['kind'] == 'CiliumNetworkPolicy' and d['metadata']['name'] == name for d in docs):
             mutations.append(lambda d, n=name: next(
                 r for r in d if r['kind'] == 'CiliumNetworkPolicy' and r['metadata']['name'] == n
             )['spec'].update(endpointSelector={}))
-    for name in (*ORCH_SPECS, *DATABASE_SPECS):
+    for name in (*ORCH_SPECS, *DATABASE_SPECS, *STREAMING_ENTITY_SPECS):
         if any(d['kind'] == 'CiliumNetworkPolicy' and d['metadata']['name'] == name for d in docs):
             mutations.append(lambda d, n=name: next(
                 r for r in d if r['kind'] == 'CiliumNetworkPolicy' and r['metadata']['name'] == n
             )['spec']['egress'][0]['toEntities'].append('host'))
-    for name in ANALYTICS_SPECS:
+    for name in (*ANALYTICS_SPECS, *STREAMING_FQDN_SPECS):
         if any(d['kind'] == 'CiliumNetworkPolicy' and d['metadata']['name'] == name for d in docs):
             mutations.append(lambda d, n=name: next(
                 r for r in d if r['kind'] == 'CiliumNetworkPolicy' and r['metadata']['name'] == n

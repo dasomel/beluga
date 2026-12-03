@@ -104,6 +104,21 @@ strimzi:
   scramTlsListener:
     enabled: true
     port: 9095
+  # D-NP-STR-1 (#125): the CiliumNetworkPolicies strimzi-operator-kube-apiserver-egress and
+  # kafka-entity-operator-kube-apiserver-egress (toEntities kube-apiserver) let the Strimzi cluster operator and
+  # the entity operator reach the API server under the streaming default-deny. Same kind of switch as
+  # cnpg.ciliumEntityEgress. Supported environments (Vagrant/Kakao/colima) run Cilium. Cost: Cilium CRD required.
+  # Escape hatch: false on a non-Cilium cluster drops both CNPs, so the operators lose the API under the deny: the
+  # streaming default-deny is effectively unsupported there (git revert 03b-streaming-network-policy.yaml instead),
+  # and tests/42 requires the CNPs.
+  ciliumEntityEgress: true
+
+# D-NP-STR-1 (#125): the CiliumNetworkPolicy clickstream-gen-package-index-egress (toFQDNs pypi.org,
+# files.pythonhosted.org) lets clickstream-gen's start-up `pip install --require-hashes` run under the streaming
+# default-deny. Same kind of switch as superset.ciliumFqdnEgress. Cost: Cilium CRD and DNS proxy required. Escape
+# hatch: false on a non-Cilium cluster drops the CNP, so the generator cannot install its lock and never starts.
+clickstreamGen:
+  ciliumFqdnEgress: true
 
 lakekeeper:
   image: "quay.io/lakekeeper/catalog:v0.13.1@sha256:4749ee267a4524502f9786e3f7eb8d34c8fe2a7b316d232bab80ca47563d7c68"  # 2026-08-10 docker manifest inspect로 amd64+arm64 실존 확인
@@ -135,6 +150,10 @@ flink:
   # D-FLINK-NODE-1: keep the JobManager and TaskManagers off the control-plane node. Single-node
   # clusters (Colima) must set false.
   avoidControlPlane: true
+  # D-NP-STR-1 (#125): the CiliumNetworkPolicies flink-cluster-kube-apiserver-egress (JobManager, TaskManagers,
+  # ha-handle-guard: native resource manager and Kubernetes HA) and flink-operator-kube-apiserver-egress under the
+  # streaming default-deny. Same switch and escape hatch as strimzi.ciliumEntityEgress.
+  ciliumEntityEgress: true
   storage:
     bucket: beluga-lake
     systemPrefix: flink-system
