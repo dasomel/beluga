@@ -8,8 +8,8 @@
 (D-MALERT-1..4, [API 레퍼런스](../manager/docs/api-reference-ko.md#경보))를 추가한다. 콘솔 **플랫폼 경보** 화면이
 전달된 경보와 `Watchdog` 하트비트 패널을 보여 준다. 규칙은 바뀌지 않는다(23개).
 
-- **Manager 고정 전까지 꺼짐.** 고정된 Manager 이미지에 인테이크가 아직 없어 `observability.alertmanager.portal.enabled`는
-  `false`로 배포한다. 이 변경으로 빌드된 Manager 이미지를 고정하는 후속 PR이 `true`로 바꾸며, 그 동기화 전에
+- **Manager 고정 뒤로 켜짐.** Manager 이미지를 인테이크가 든 main `2f3ed0d` 빌드로 고정한 뒤로
+  `observability.alertmanager.portal.enabled`는 `true`로 배포한다. 기존 클러스터에서는 그 동기화 전에
   `scripts/gitops/01-argocd-bootstrap.sh --alert-receiver-secrets-only`를 실행한다. 절차와 문제 해결:
   [런북](runbooks/alertmanager-portal-receiver-ko.md).
 - **켰을 때 라우팅.** `Watchdog`은 10분마다 포털로만 가서 하트비트로 표시되므로(firing 전달이 30분 없으면 stale),

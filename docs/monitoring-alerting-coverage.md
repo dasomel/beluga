@@ -8,9 +8,9 @@ D-ALERT-34 ([ADR-0011](adr/0011-alerting-vmalert-alertmanager.md)) adds the `man
 the Manager intake (D-MALERT-1..4, [API reference](../manager/docs/api-reference.md#alerts)); the console
 **Alerts** view lists what was delivered, with a `Watchdog` heartbeat panel. No rule changes (23 rules).
 
-- **Off until the Manager pin.** `observability.alertmanager.portal.enabled` ships `false` because the pinned
-  Manager image has no intake yet. The follow-up PR that pins the Manager images built from this change sets it to
-  `true`; run `scripts/gitops/01-argocd-bootstrap.sh --alert-receiver-secrets-only` before that sync.
+- **On since the Manager pin.** `observability.alertmanager.portal.enabled` ships `true` since the Manager images
+  were pinned to the main `2f3ed0d` build, which contains the intake. On an existing cluster, run
+  `scripts/gitops/01-argocd-bootstrap.sh --alert-receiver-secrets-only` before that sync.
   Steps and troubleshooting: [runbook](runbooks/alertmanager-portal-receiver.md).
 - **Routing when on.** `Watchdog` goes only to the portal every 10 minutes and is shown as the heartbeat (stale after
   30 minutes without a firing delivery), so a silent vmalert -> Alertmanager -> Manager path becomes visible in the
