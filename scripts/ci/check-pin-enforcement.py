@@ -209,7 +209,7 @@ def evaluate_images(refs: set[str], baseline: dict[str, str], ceiling: int, imm)
     for ref in sorted(refs):
         repo, tag, digest = imm.parse_ref(ref)
         status, why = imm.classify(ref)
-        if status == "FAIL" and ref not in imm.KNOWN_MUTABLE_BASELINE:
+        if status == "FAIL" and (why.startswith("malformed digest") or ref not in imm.KNOWN_MUTABLE_BASELINE):
             errors.append(f"image {ref}: {why}")
         if not digest:
             undigested.add(repo)
@@ -277,6 +277,17 @@ def self_test(imm) -> int:
     def expect(cond: bool, msg: str) -> None:
         if not cond:
             raise ValueError(f"self-test failed: {msg}")
+
+    cnpg_refs = set(imm.extract_images_from_yaml("spec:\n  imageName: postgres:16\n"))
+    expect(cnpg_refs == {"postgres:16"}, "CNPG imageName must be scanned")
+    expect(any("new unpinned" in e for e in evaluate_images(cnpg_refs, {}, 0, imm)),
+           "tag-only CNPG imageName must fail pin enforcement")
+    malformed = "repo/app:latest@sha256:notreal"
+    expect(any("malformed digest" in e for e in evaluate_images({malformed}, {}, 0, imm)),
+           "malformed digest must fail pin enforcement")
+    expect(any("malformed digest" in e for e in evaluate_images(
+        {malformed}, {"repo/app": "must never exempt malformed digest"}, 1, imm)),
+        "malformed digest must fail even if its repository is baselined")
 
     pinned = 'helm upgrade --install x repo/chart \\\n  --namespace ns \\\n  --version 1.2.3 \\\n  --set a=b\n'
     expect(check_shell_helm("t.sh", pinned) == (1, []), "pinned chart should pass")

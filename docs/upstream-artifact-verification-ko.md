@@ -77,7 +77,7 @@
   `ubuntu-latest` CI에는 영향이 없었다. 이제 `length()`와 문자 클래스로 검사한다.
 
 **여전히 저장소 코드로 검증하지 않는 것**(k3s 바이너리는 이제 고정되어 제외): Helm 차트 3개(버전
-고정만), `registry.k8s.io/etcd:3.5.31-0` 이미지(D-UPS-10, OCI index digest 고정 완료), Airflow·Superset·clickstream 템플릿의 런타임 `pip`/`uv` 설치, Vagrant
+고정만), digest 고정된 차트 이미지(저장소 게이트는 digest 존재를 검사하지만 이미지 바이트를 가져오지는 않음), Airflow·Superset·clickstream 템플릿의 런타임 `pip`/`uv` 설치, Vagrant
 박스, apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증).
 
 **다음 단계(이번 범위 밖):**
@@ -113,11 +113,11 @@
 | 43 | pod-runtime | PyPI: `authlib`, `apache-airflow-providers-cncf-kubernetes`와 그 전이 의존성 (Airflow 파드) | 컨테이너 시작 시 `pip install` | **없음** (고정 안 됨, 해시 없음) | **아니오(No)** | [`07-airflow.yaml:163`](../gitops/charts/beluga-data/templates/07-airflow.yaml#L163) |
 | 44 | pod-runtime | PyPI: `authlib`, `trino[sqlalchemy]`와 전이 의존성 (Superset init 컨테이너, UID 0으로 실행) | `uv pip install --target /pylibs` | **없음** | **아니오(No)** | [`08-superset.yaml:113`](../gitops/charts/beluga-data/templates/08-superset.yaml#L113), [`:109`](../gitops/charts/beluga-data/templates/08-superset.yaml#L109) |
 | 45 | pod-runtime | PyPI: `kafka-python-ng` 2.2.2 (클릭스트림 생성기) | 컨테이너 시작 시 `pip install --target /pylibs` | 정확한 버전, **해시 없음** | **아니오(No)** (버전 고정만) | [`13-clickstream-gen.yaml:48`](../gitops/charts/beluga-data/templates/13-clickstream-gen.yaml#L48) |
-| 46 | demo-build | `python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016` 베이스 이미지와 `kafka-python-ng==2.2.2` (차트로 배포되지 않음) **2026-12-01 변경, 0절 참고.** | `docker build` | 태그 / 정확한 버전, 해시 없음 | **아니오(No)** | [`demo/clickstream-gen/Dockerfile:2,6`](../demo/clickstream-gen/Dockerfile#L2), [`requirements.txt`](../demo/clickstream-gen/requirements.txt) |
+| 46 | demo-build | `python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159` 베이스 이미지와 `kafka-python-ng==2.2.2` (차트로 배포되지 않음) **2026-12-01 변경, 0절 참고.** | `docker build` | 태그 / 정확한 버전, 해시 없음 | **아니오(No)** | [`demo/clickstream-gen/Dockerfile:2,6`](../demo/clickstream-gen/Dockerfile#L2), [`requirements.txt`](../demo/clickstream-gen/requirements.txt) |
 
 행 19(이 저장소 자체, Argo CD가 동기화)와 행 46(차트가 배포하지 않는 데모 Dockerfile)은 완결성을 위해 나열했으며 가져오거나 배포하는 업스트림 아티팩트로 세지 않는다. 행 번호 20-38과 39-42는 표의 행이 아니라 아티팩트 수(이미지 19개, jar 4개)이다. 이 표의 합계: **저장소 코드가 검증하는 고유
 아티팩트 15개** (매니페스트 11개 + jar 4개); **저장소 코드가 검증하지 않는 것**: 설치 스크립트 2개(k3s, Helm)와 그것이 내려받는
-대상, Helm 차트 3개, 차트 이미지 1개(레지스트리에서 조회 불가), 런타임 `pip`/`uv` 호출 3건, Vagrant box, apt 패키지.
+대상, Helm 차트 3개, digest 고정 이미지 19개(저장소 게이트는 digest 존재를 검사하지만 이미지 바이트를 가져오지는 않음), 런타임 `pip`/`uv` 호출 3건, Vagrant box, apt 패키지.
 
 위의 업스트림 매니페스트와 차트가 **함께 들여오는 이미지와 다운로드는 어떤 저장소 파일에도 열거되어 있지 않다**
 ([`external-dependencies.md`](external-dependencies-ko.md), "Known limits"). 2026-10-07에 실행 중인 클러스터를 한 번 읽기
@@ -172,7 +172,7 @@
 
 | 인수 기준 | 상태 | 이유 (1절의 행) |
 |---|---|---|
-| 모든 릴리스 입력이 불변이며 감사 가능하다 | **부분(Partial)** | 불변이며 기록됨: 매니페스트 11개, jar 4개, CI PyYAML, SHA 고정 actions. 불변이 아님: k3s 채널, Helm `main` 설치 스크립트, Helm 차트 3개(버전만), 이전에 태그만 있던 차트 이미지 저장소 18개 모두 digest 고정(D-UPS-10), 런타임 pip/uv 설치 3건, Vagrant box, 러너 이미지, Node 마이너 |
+| 모든 릴리스 입력이 불변이며 감사 가능하다 | **부분(Partial)** | 불변이며 기록됨: 매니페스트 11개, jar 4개, CI PyYAML, SHA 고정 actions, 이전에 태그만 있던 차트 이미지 저장소 18개(D-UPS-10). 불변이 아님: k3s 채널, Helm `main` 설치 스크립트, Helm 차트 3개(버전만), 런타임 pip/uv 설치 3건, Vagrant box, 러너 이미지, Node 마이너 |
 | 의존성 무결성 불일치가 CI를 실패시킨다 | **부분(Partial)** | 매니페스트 불일치는 픽스처로 오프라인 테스트됨(G15). Flink jar 해시 불일치는 CI가 아니라 파드 시작 시 강제됨. jar, 차트, 이미지를 바꿔치기하는 CI 테스트는 없음 |
 | 악성 패키지나 빌드 스크립트가 제한 없는 CI 이그레스를 쓸 수 없다 | **미충족(Not met)** | 모든 곳이 `egress-policy: audit`; 차단하는 것이 없음 |
 | 빌드 시점 의존성 목록이 릴리스 SBOM에 포함된다 | **미충족(Not met)** | 릴리스 SBOM에는 `VERSIONS.md` 행과 렌더링된 이미지만 있음([`generate_sbom.py:1-10`](../scripts/release/generate_sbom.py#L1-L10)); jar, pip 패키지, 설치 스크립트, CI 도구는 없음. #100 제안이 맡으며, 여기의 목록은 그 입력이다 |

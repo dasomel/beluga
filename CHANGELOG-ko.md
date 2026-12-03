@@ -13,7 +13,7 @@
 
 ### Security
 
-- D-UPS-10 (#103): 이전에 태그만 있던 차트 이미지 저장소 18개 모두 `tag@sha256` OCI index digest로 고정했다. 2026-12-03 HTTPS로 18개 digest를 각각 두 번 조회했고 `linux/amd64`, `linux/arm64`를 확인했다. etcd는 registry.k8s.io 리다이렉트를 따라간 응답이 HTTP 200이며 digest는 `sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39`다. 읽기 전용 라이브 비교에서 신규 고정한 저장소 17개는 실행 중 파드 digest와 일치했고, 예외인 이동 태그 `python:3.12-slim` 파드는 이전 digest `sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b`를 사용 중이었다. 현재 핀 `sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`은 롤아웃 시 더 최신 3.12 패치 이미지를 가져온다. 롤아웃은 수행하거나 검증하지 않았다.
+- D-UPS-10 (#103): 이전에 태그만 있던 차트 이미지 저장소 18개 모두 `tag@sha256` OCI index digest로 고정했다. 2026-12-03 HTTPS로 18개 digest를 각각 두 번 조회했고 `linux/amd64`, `linux/arm64`를 확인했다. etcd는 registry.k8s.io 리다이렉트를 따라간 응답이 HTTP 200이며 digest는 `sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39`다. 읽기 전용 라이브 비교에서 새로 고정한 다른 17개 저장소는 실행 중 파드 digest와 일치했다. 유일한 예외인 이동 태그 `python:3.12-slim`은 이전 digest `sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b`로 실행 중이며, 현재 핀 `sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`은 롤아웃 시 더 최신 3.12 패치 이미지를 가져온다. 동기화 시 인스턴스가 하나인 `postgres-main`과 `manager-db`가 각각 잠시 재시작되어 Keycloak, OpenFGA, Lakekeeper, Airflow, Superset, OpenMetadata, Manager에 영향을 준다. FlinkDeployment 초기화 컨테이너 이미지 변경은 오퍼레이터 조정과 JobManager 재시작을 유발한다. Kafka CR에는 이미지 필드가 없어 Strimzi Kafka 브로커는 재시작하지 않는다. 변경된 Job 18개 모두 `BeforeHookCreation`을 쓰는 Sync hook이다. 롤아웃은 수행하거나 검증하지 않았다.
 
 ### Added
 
