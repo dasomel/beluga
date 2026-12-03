@@ -10,7 +10,7 @@ acceptance and operator-generated Pod resources still require live confirmation.
 - namespace NetworkPolicy default-deny (ingress/egress) coverage;
 - Service/Ingress/ApisixRoute/ApisixTls exposure (declared hosts, Service
   types other than the implicit ClusterIP);
-- Pod-template workload runtime security posture (runAsNonRoot,
+- Pod-template workload runtime security posture (runAsNonRoot, runAsUser 0,
   allowPrivilegeEscalation, readOnlyRootFilesystem, seccompProfile,
   capability drop, privileged/hostNetwork/hostPID/hostIPC, hostPath volumes)
   for the standard PodSpec-owning kinds (Deployment/StatefulSet/DaemonSet/
@@ -63,26 +63,22 @@ EXTRA_DEFAULT_DENY_BASELINE = {"cert-manager", "argocd"}
 # Runtime hardening needs a live rollout (T-012); existing gaps are not approval.
 NONROOT_RO_GAPS = {"runAsNonRoot not true", "readOnlyRootFilesystem not true"}
 RUNTIME_BASELINE = {
-    # 이슈 #117: seccomp/allowPrivilegeEscalation/drop ALL과 readOnlyRootFilesystem은 적용 완료 —
-    # 남은 것은 이미지 UID 확인이 필요한 runAsNonRoot뿐(superset install-authlib는 root + drop ALL 갭).
-    ("Deployment", "orchestration", "airflow-webserver"): {
-        f"container {name}: runAsNonRoot not true" for name in ("airflow", "build-ca-bundle (init)")
-    },
-    ("Deployment", "analytics", "superset"): {
-        f"container {name}: runAsNonRoot not true"
-        for name in ("superset", "install-authlib (init)", "build-ca-bundle (init)")
-    } | {"container install-authlib (init): capabilities.drop does not include ALL"},
+    # #125 T-012: airflow-webserver (50000:50000) and superset (1000:1000, install-authlib no longer
+    # root) now carry the full restricted set on every container and are absent here: any gap on
+    # them fails the gate as a new runtime gap.
     # #125 T-012: runAsNonRoot(9999=이미지의 flink) 해소, #117: readOnlyRootFilesystem도 적용 — 갭 없음.
     # D-FSYNC-4 (#412): local-path가 만든 /data는 root 소유라 소유자인 root만 sync 속성(chattr +S)을
     # 걸 수 있다. capability 없이 /data 한 항목만 건드린다. 안쪽 파일은 uid 1000의
     # sync-data-files가 처리한다. 탈출구: seaweedfs.syncWrites=false (갭은 남는다).
     ("StatefulSet", "storage", "seaweedfs"): {
         "container sync-data-dir (init): runAsNonRoot not true",
+        "container sync-data-dir (init): runAsUser is 0",
     },
     # D-DR-2 (#5 D4): the off-node backup copy reuses the same D-FSYNC-4 init containers
     # (templates/_seaweedfs-sync.tpl), so it carries the same single, capability-free root step.
     ("StatefulSet", "storage", "seaweedfs-backup-copy"): {
         "container sync-data-dir (init): runAsNonRoot not true",
+        "container sync-data-dir (init): runAsUser is 0",
     },
 }
 
@@ -101,8 +97,9 @@ PSA_BASELINE = frozenset({"platform-system", "iam", "cert-manager", "database", 
 #   streaming -> baseline: Strimzi Kafka/entity-operator and Flink JobManager/TaskManager pods are
 #                rendered by operators without a declared securityContext, and the Strimzi and
 #                Flink operators themselves are bootstrap-installed (T-013 live review).
-# Every other chart namespace is restricted for both; their known restricted gaps are the
-# RUNTIME_BASELINE entries (T-012), so warnings there are expected until T-012 lands.
+# Every other chart namespace is restricted for both. Since T-012 fixed airflow-webserver and superset
+# (#125), RUNTIME_BASELINE holds no chart workload in a restricted-warn namespace, so a live warning there
+# comes from an operator- or Airflow-created pod (T-013), not from a chart PodSpec.
 # Not labeled here (no chart Namespace, no GitOps reconciler): kube-system and metallb-system (host
 # networking and capabilities by design, REQ-013 permanent exception), argocd and cnpg-system
 # (bootstrap-installed upstream manifests, REQ-013 follow-up with T-017's exception entries).
@@ -203,6 +200,9 @@ def container_findings(pod: dict, container: dict, init: bool) -> dict:
     pod_sc = pod.get("securityContext") or {}
     sc = container.get("securityContext") or {}
     run_as_non_root = sc.get("runAsNonRoot", pod_sc.get("runAsNonRoot"))
+    # Restricted also forbids an explicit UID 0 (the container value overrides the pod value); a
+    # pod-level runAsNonRoot does not catch a container that sets runAsUser: 0 (#125 T-012).
+    run_as_user = sc.get("runAsUser", pod_sc.get("runAsUser"))
     seccomp = sc.get("seccompProfile") or pod_sc.get("seccompProfile") or {}
     caps = sc.get("capabilities") or {}
     drops = {str(item).upper() for item in (caps.get("drop") or [])}
@@ -214,6 +214,7 @@ def container_findings(pod: dict, container: dict, init: bool) -> dict:
         "name": container.get("name"),
         "init": init,
         "runAsNonRoot": run_as_non_root is True,
+        "runAsUserRoot": type(run_as_user) is int and run_as_user == 0,
         "allowPrivilegeEscalation": sc.get("allowPrivilegeEscalation"),
         "allowPrivilegeEscalationDenied": sc.get("allowPrivilegeEscalation") is False,
         "readOnlyRootFilesystem": sc.get("readOnlyRootFilesystem") is True,
@@ -269,6 +270,8 @@ def container_gaps(containers: list[dict], spec: dict, host_paths: list[str]) ->
         label = f"container {c['name']}" + (" (init)" if c["init"] else "")
         if not c["runAsNonRoot"]:
             gaps.append(f"{label}: runAsNonRoot not true")
+        if c["runAsUserRoot"]:
+            gaps.append(f"{label}: runAsUser is 0")
         if not c["allowPrivilegeEscalationDenied"]:
             gaps.append(f"{label}: allowPrivilegeEscalation not explicitly false")
         if not c["readOnlyRootFilesystem"]:
