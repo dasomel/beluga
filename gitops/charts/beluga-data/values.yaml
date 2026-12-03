@@ -184,6 +184,13 @@ airflow:
 superset:
   image: "apache/superset:6.1.0@sha256:16b50bbef6648912a79e3293d418fefa743ce555d36c5af6b85d859119ed7f88"
   uiPort: 8088
+  # D-NP-ANA-2 (#125): the CiliumNetworkPolicy superset-package-index-egress (toFQDNs pypi.org,
+  # files.pythonhosted.org) lets the install-authlib init container fetch the hash-pinned lock under the analytics
+  # default-deny. Same kind of switch as airflow.ciliumEntityEgress. Supported environments (Vagrant/Kakao/colima)
+  # run Cilium. Cost: Cilium CRD and DNS proxy required. Escape hatch: false on a non-Cilium cluster drops the CNP,
+  # so Superset's start-up install is blocked by the deny (Init never completes): the analytics default-deny is
+  # effectively unsupported there, and tests/40 requires the CNP.
+  ciliumFqdnEgress: true
 
 # D-MCAT-3: all shipped profiles include Keycloak/OpenFGA/Lakekeeper + Manager.
 # Cost: bootstrap must provision dedicated Secrets first; escape hatch: set false in BOTH charts.

@@ -40,6 +40,12 @@
 | import Job(`app=superset-dashboard-import`) | -> `app=superset` 8088 | `superset-dashboard-import-egress` | REST 프로비저닝 |
 | DAG 태스크 파드(`app=airflow-trino-task`) | -> `iam` `app=keycloak` 8080, `app=trino` 8443 | `airflow-trino-task-egress` | client-credentials 토큰, 이후 dbt 또는 maintenance 프로시저 |
 
+CiliumNetworkPolicy는 `superset.ciliumFqdnEgress`(기본 `true`, `airflow.ciliumEntityEgress`와 같은 종류의 스위치)로
+켜고 끈다. Cilium이 없는 클러스터에서만 `false`로 둔다: 그러면 차트가 여기서 Cilium CRD를 렌더하지 않지만, Superset의
+`install-authlib` init 컨테이너가 deny 아래에서 패키지 인덱스에 닿을 경로가 없어 파드가 `Init`에 머문다. 따라서 그런
+클러스터에서 analytics default-deny는 사실상 지원되지 않는다(먼저 잠금 파일을 이미지에 넣고 `--no-index`로 설치해야
+한다). `tests/40-analytics-netpol.sh`는 CiliumNetworkPolicy를 요구하므로 스위치가 `false`인 동안 실패한다.
+
 의도적으로 막는 것: Superset DB 외의 PostgreSQL, Kubernetes API, OpenFGA, 인터넷(Superset의 인덱스 호스트 2개 제외),
 Trino 외부에서 Trino 평문 HTTP 포트로의 호출. Airflow 파드 자체는 게이트웨이(`trino.<baseDomain>`, `tests/33`
 하네스, D-PIPE-9)로만 Trino에 닿고, 직접 경로는 orchestration 자체 default-deny가 막는다(D-NP-ORCH-1). DAG 파일은
@@ -100,7 +106,8 @@ DAG 태스크: 토큰 요청이나 dbt 연결 타임아웃.
   `python3 scripts/ci/check-k8s-security-baseline.py`, `python3 scripts/ci/check-alerting-pipeline.py`(알림 네트워크 계약).
 - 라이브, 동기화 후: `kubectl -n analytics rollout restart deployment/trino-coordinator deployment/superset`
   (활성화돼 있으면 `trino-worker`도)로 두 워크로드를 deny 아래에서 기동한 뒤 `bash tests/40-analytics-netpol.sh`
-  (Trino, Superset, 태스크 파드 대역에서 필수 흐름, 차단 흐름, 게이트웨이 경로). 데이터 경로와 신원 종단 간:
+  (Trino 코디네이터, `trino-worker` Deployment가 있으면 Trino 워커, Superset, 태스크 파드 대역에서 필수 흐름, 차단 흐름,
+  게이트웨이 경로; 실행 중 DAG 파일의 태스크 파드 라벨을 보기 전에 `airflow-webserver` 롤아웃을 기다린다). 데이터 경로와 신원 종단 간:
   `tests/04-trino-query.sh`, `tests/07-trino-authz-live.sh`(게이트웨이 경유 Trino 인가), `tests/22-sso-login-e2e.sh`
   (Superset SSO 로그인), 수동 트리거한 `dbt_shop_medallion`·`iceberg_table_maintenance` 실행을
   `tests/27-dbt-medallion.sh`·`tests/28-iceberg-maintenance.sh`로 확인. `SHOW TABLES` 성공은 S3 경로를 증명하지 않으며,

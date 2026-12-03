@@ -236,7 +236,8 @@ spec:
 #   - analytics app=trino:8443: the "Beluga Trino" database connection (SQL Lab, charts, dataset reflection).
 #   - platform-system/apisix:443: OAUTH_PROVIDERS points at https://sso.<baseDomain> (metadata, token,
 #     userinfo, JWKS); same hairpin and residual risk as trino-egress.
-#   - The package index for the install-authlib init container is in the CiliumNetworkPolicy below.
+#   - The package index for the install-authlib init container is in the CiliumNetworkPolicy below
+#     (superset.ciliumFqdnEgress).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -278,6 +279,7 @@ spec:
       ports:
         - protocol: TCP
           port: 443
+{{- if .Values.superset.ciliumFqdnEgress }}
 ---
 # D-NP-ANA-2: Superset's install-authlib init container installs files/pylock/superset.txt with
 # `uv pip install --require-hashes` into an empty --target at every pod start; trino, psycopg2 and authlib are
@@ -286,8 +288,10 @@ spec:
 # FQDN allow learns the addresses; toFQDNs limits 443 to the two index hosts. The policy selects the pod, so
 # the main container can reach them too (residual risk: the hash-pinned lock bounds what is installed, not
 # what is fetched). Additive with the NetworkPolicies above. Cost: Cilium CRD and DNS proxy required (every
-# supported environment runs Cilium with its default L7 proxy); escape hatch: git revert this file, or bake
-# the lock into an image and install with --no-index, then drop this policy.
+# supported environment runs Cilium with its default L7 proxy); escape hatch: superset.ciliumFqdnEgress=false
+# (non-Cilium clusters; Superset's install-authlib init container then has no index path and hangs under the
+# deny, so the analytics default-deny is effectively unsupported there and tests/40 fails), git revert this
+# file, or bake the lock into an image and install with --no-index, then drop this policy.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -318,6 +322,7 @@ spec:
         - ports:
             - port: "443"
               protocol: TCP
+{{- end }}
 ---
 # Egress (dashboard import Job): Superset's REST API only (BASE_URL http://superset:8088, stdlib urllib, no
 # package install). The Trino connection test it triggers runs inside Superset.
