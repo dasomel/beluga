@@ -56,6 +56,9 @@ def _load_immutability():
 
 # ---------------------------------------------------------------- helm charts
 LOCAL_VAR_PATH = re.compile(r"\$\{?[A-Za-z_]*(?:ROOT|DIR)\}?/")
+# D-UPS-9: an upstream chart archive fetched by fetch_verified into the bootstrap's FETCH_DIR; the exact version is
+# part of the file name and the archive's SHA-256 is locked in configs/upstream-artifacts.sha256.
+VERIFIED_ARCHIVE = re.compile(r"\$\{FETCH_DIR\}/[A-Za-z0-9][A-Za-z0-9._-]*-\d+\.\d+\.\d+(?:-helm)?\.tgz")
 
 
 def _positionals(tokens: list[str]) -> list[str]:
@@ -97,6 +100,9 @@ def check_shell_helm(rel: str, text: str, root: Path = REPO_ROOT) -> tuple[int, 
         if len(pos) <= idx:
             continue
         chart = pos[idx]
+        if VERIFIED_ARCHIVE.fullmatch(chart):
+            seen += 1
+            continue
         if REMOTE_CHART.fullmatch(chart) and not (root / chart).is_dir():
             seen += 1
             if version is None:
@@ -152,11 +158,11 @@ def scan_charts(root: Path = REPO_ROOT, mins: tuple[int, int, int] = (MIN_SHELL_
     for path in charts:
         errors += check_chart_yaml(str(path.relative_to(root)), yaml.safe_load(path.read_text(encoding="utf-8")))[1]
     # fail closed on silently vanished coverage (D2: minimums are the counts known at #103 landing)
-    for label, got, minimum in (("remote helm chart refs in shell", shell_refs, mins[0]),
+    for label, got, minimum in (("pinned helm chart refs in shell (remote or verified archive)", shell_refs, mins[0]),
                                 ("ArgoCD Applications", apps, mins[1]), ("Chart.yaml files", len(charts), mins[2])):
         if got < minimum:
             errors.append(f"only {got} {label} found, expected at least {minimum} — coverage silently vanished")
-    print(f"Helm pins: {shell_refs} remote chart ref(s) in shell, {apps} Application(s), {len(charts)} Chart.yaml")
+    print(f"Helm pins: {shell_refs} pinned chart ref(s) in shell, {apps} Application(s), {len(charts)} Chart.yaml")
     return errors
 
 
@@ -297,6 +303,10 @@ def self_test(imm) -> int:
     expect(check_shell_helm("t.sh", 'helm install x "${REPO}/c" --version 1.2.3\n')[1], "non-ROOT variable path must fail")
     expect(check_shell_helm("t.sh", 'helm pull repo/chart\n')[1], "helm pull unpinned must fail")
     expect(check_shell_helm("t.sh", 'helm template x ./local -f values/a.yaml\n') == (0, []), "local chart ignored")
+    expect(check_shell_helm("t.sh", 'helm upgrade --install x "${FETCH_DIR}/chart-1.2.3.tgz" -n ns\n') == (1, []),
+           "verified archive counts as a pinned ref")
+    expect(check_shell_helm("t.sh", 'helm upgrade --install x "${FETCH_DIR}/chart.tgz" -n ns\n')[0] == 0,
+           "archive without an exact version in its name is not counted")
     expect(check_shell_helm("t.sh", 'helm template x "${ROOT}/charts/y" -f values/a.yaml\n') == (0, []), "var path ignored")
 
     app = lambda rev: {"kind": "Application", "spec": {"source": {"chart": "c", "repoURL": "https://r", "targetRevision": rev}}}

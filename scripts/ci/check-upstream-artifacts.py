@@ -13,6 +13,7 @@
 6) VERSIONS.md의 Helm CLI·k3s 설치 스크립트·k3s 바이너리 행이 잠금 파일의 버전과, Kubernetes 행이
    `vX.Y.Z (k3s <태그>)`로, 02-k8s-init.sh의 K3S_VERSION이 그 k3s 릴리스와 일치(D-UPS-6/7)
 7) scripts/common/verified-fetch.sh의 fail-closed 동작을 file:// URL로 실측(음성 fixture)
+8) Helm charts in scripts/ and csp/ must be fetched by fetch_verified and installed from a local archive (D-UPS-9)
 
 D1/D-UPS-5: 남은 검증 공백은 EXCEPTIONS에 (규칙 id, 경로, 줄 조각)과 owner·reason·issue로만 허용하며,
 예외를 받는 규칙은 EXCEPTABLE뿐이다(현재 없음: D-UPS-7로 마지막 예외인 k3s 채널이 사라졌다). 다른 규칙에
@@ -86,6 +87,12 @@ RULES = {
         re.compile(rf"^(?!.*{K3S_SKIP})(?:.*[;&|]\s*)?(?:\w+=\S*\s+)*{SUDO}(?:env\s+(?:\w+=\S*\s+)*)?"
                    r"[\"']?\$\{?K3S_INSTALLER\b"),
         re.compile(rf"^(?!.*{K3S_SKIP})(?=.*\bINSTALL_K3S_\w+\b)(?=.*(?:^|[\s;&|(/]){SHELL}\s+\S)"),
+    ],
+    # D-UPS-9: do not add repositories or install charts by repo/chart reference; lock and install local archives.
+    "helm-chart": [
+        re.compile(r"\bhelm\s+repo\s+add\b"),
+        re.compile(r"\bhelm\s+upgrade\b[^\n]*\s[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\s|$)"),
+        re.compile(r"\bhelm\s+install\b[^\n]*\s[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\s|$)"),
     ],
 }
 EXCEPTABLE: set[str] = set()
@@ -422,6 +429,10 @@ def self_test() -> None:
         "localhost look-alike host": "curl -fsSL https://localhost.example.com/i.sh -o /tmp/i.sh\n",
         "127.0.0.1 look-alike host": "curl -fsSL https://127.0.0.1.example.com/i.sh -o /tmp/i.sh\n",
         "unpinned installer URL in a probe": "curl -o /dev/null https://raw.githubusercontent.com/k3s-io/k3s/v9/install.sh\n",
+        "helm repo add": "helm repo add cilium https://helm.cilium.io/\n",
+        "helm remote chart install": "helm upgrade --install cilium cilium/cilium --version 1.20.0\n",
+        "helm remote chart upgrade": "helm upgrade cilium cilium/cilium --version 1.20.0\n",
+        "helm remote chart install command": "helm install cilium cilium/cilium --version 1.20.0\n",
     }
     for name, text in negatives.items():
         if not scan_script("scripts/x.sh", text, lock):
