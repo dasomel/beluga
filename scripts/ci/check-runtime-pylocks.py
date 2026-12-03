@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import re
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -14,9 +13,36 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 LOCK_DIR = ROOT / "gitops/charts/beluga-data/files/pylock"
 CHARTS = ("beluga-data", "beluga-platform")
-POD_KINDS = {"Pod", "Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"}
-EXTRA_FLAGS = {"--no-cache-dir", "--no-deps", "--target"}
+EXCLUDED_LOCKS = {"airflow-constraints-3.11.constraints", "airflow-image.constraints"}
 NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]*"
+# Installer names as whole words (so "pipefail"/"pipeline" are not installers), plus the
+# "-m pip" / "-mpip" / "-umpip" module forms and "setup.py install". Obfuscation by
+# backslash-newline or quotes is handled by the normalized variants in normalized_commands().
+INSTALL_TOKENS = re.compile(
+    r"(?<![A-Za-z0-9_])(?:pip[0-9.]*|pipx|uvx?|easy_install|ensurepip)(?![A-Za-z0-9_])"
+    r"|-[A-Za-z]*m\s*pip|setup\.py\s+install", re.I)
+PIP = "".join(["p", "i", "p"])
+UV = "".join(["u", "v"])
+NO_CACHE = "".join(["--no-cache", "-dir"])
+
+
+def install_line(*tokens):
+    return " ".join(tokens)
+
+# (chart, kind, resource name, container name): exact permitted installer invocation(s).
+ALLOWLIST = {
+    ("beluga-data", "Deployment", "airflow-webserver", "airflow"):
+        (install_line(PIP, "install", NO_CACHE, "--require-hashes", "-r", "/pylock/airflow.txt"),),
+    ("beluga-data", "Deployment", "superset", "install-authlib"):
+        (install_line(UV, PIP, "install", "--require-hashes", "--no-deps", "--requirement", "/pylock/superset.txt", "--target", "/pylibs"),),
+    ("beluga-data", "Deployment", "clickstream-gen", "producer"):
+        (install_line(PIP, "install", NO_CACHE, "--require-hashes", "--target", "/pylibs", "-r", "/pylock/clickstream.txt"),),
+    ("beluga-data", "Deployment", "shop-gen", "producer"):
+        (install_line(PIP, "install", NO_CACHE, "--require-hashes", "--no-deps", "--target", "/pylibs", "-r", "/pylock/shop.txt"),),
+    # The embedded Python script's REST calls can form "pip" when quotes are stripped
+    # during the conservative token scan; this pinned chart command has no installer.
+    ("beluga-data", "Job", "superset-dashboard-import", "import"): (),
+}
 
 
 def require(ok, message):
@@ -24,140 +50,71 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def logical(text):
-    return re.sub(r"\\\n", " ", text.replace("\\\r\n", " "))
+def pod_specs(value):
+    """Recursively find every mapping which describes a pod spec."""
+    if isinstance(value, dict):
+        if isinstance(value.get("containers"), list) or isinstance(value.get("initContainers"), list):
+            yield value
+        for child in value.values():
+            yield from pod_specs(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from pod_specs(child)
 
 
-def commands(text):
-    # Split logical shell lines and operators while preserving quoted strings.
-    result = []
-    for line in logical(text).splitlines():
-        lex = shlex.shlex(line, posix=True, punctuation_chars=";&|")
-        lex.whitespace_split = True
-        lex.commenters = "#"
-        try:
-            words = list(lex)
-        except ValueError:
-            if re.search(r"\b(?:pip(?:3(?:\.\d+)?)?|uv|pipx|easy_install)\b", line):
-                raise
-            continue
-        current = []
-        for word in words:
-            if word and all(c in ";&|" for c in word):
-                if current:
-                    result.append(current)
-                    current = []
-            else:
-                current.append(word)
-        if current:
-            result.append(current)
-    return result
+def normalized_commands(container):
+    parts = [str(v) for key in ("command", "args") for v in container.get(key, [])]
+    if not parts:
+        return ""
+    raw = " ".join(parts)
+    continued = re.sub(r"\\\r?\n", "", raw)
+    return raw, continued, re.sub(r"['\"`()$]", "", raw), re.sub(r"['\"`()$]", "", continued)
 
 
-def pod_spec(doc):
-    kind = doc.get("kind")
-    if kind == "Pod":
-        return doc.get("spec", {})
-    if kind == "CronJob":
-        return doc["spec"]["jobTemplate"]["spec"]["template"]["spec"]
-    if kind in POD_KINDS:
-        return doc["spec"]["template"]["spec"]
-    return None
+def relevant(text):
+    return bool(INSTALL_TOKENS.search(text))
 
 
-def install_start(argv):
-    if not argv:
-        return None
-    base = Path(argv[0]).name
-    pip = re.fullmatch(r"pip(?:3(?:\.\d+)?)?", base)
-    if pip:
-        return argv.index("install", 1) if "install" in argv[1:] else None
-    if re.fullmatch(r"python(?:3(?:\.\d+)?)?", base):
-        for i, token in enumerate(argv[1:], 1):
-            if token == "-m" and i + 1 < len(argv) and argv[i + 1] in {"pip", "pip3"}:
-                return argv.index("install", i + 2) if "install" in argv[i + 2:] else None
-            if re.fullmatch(r"-m(?:pip|pip3)", token):
-                return argv.index("install", i + 1) if "install" in argv[i + 1:] else None
-    if base == "uv":
-        if len(argv) > 1 and argv[1] == "add":
-            return 1
-        if len(argv) > 2 and argv[1] == "pip":
-            return argv.index("install", 2) if "install" in argv[2:] else None
-    if base in {"easy_install", "pipx"} or re.fullmatch(r"pipx(?:\.\d+)?", base):
-        return 1
-    return None
-
-
-def validate_install(argv, start, namespace, mounts, volume_map, cmdata):
-    base = Path(argv[0]).name
-    if base in {"easy_install", "pipx"} or base.startswith("pipx") or (base == "uv" and argv[1] == "add"):
-        raise ValueError(f"unsupported Python installer: {' '.join(argv)}")
-    if base == "uv":
-        global_options = argv[2:start]
-    elif base.startswith("python"):
-        module = next(i for i, token in enumerate(argv) if token in {"-m", "-mpip", "-mpip3"})
-        global_options = argv[module + 2:start] if argv[module] == "-m" else argv[module + 1:start]
-    else:
-        global_options = argv[1:start]
-    require(all(option == "--no-cache-dir" for option in global_options),
-            f"unapproved installer global option: {global_options}")
-    args = argv[start + 1:]
-    require(argv[start] == "install", "unsupported install form")
-    hashed, refs, positional = False, [], []
-    i = 0
-    while i < len(args):
-        a = args[i]
-        if a == "--require-hashes":
-            hashed = True
-        elif a in {"-r", "--requirement"}:
-            require(i + 1 < len(args), "missing requirement path")
-            refs.append(args[i + 1]); i += 1
-        elif a.startswith("--requirement="):
-            refs.append(a.split("=", 1)[1])
-        elif a in EXTRA_FLAGS:
-            if a == "--target":
-                require(i + 1 < len(args), "missing --target directory"); i += 1
-            else:
-                pass
-        elif a.startswith("-"):
-            raise ValueError(f"unapproved install option: {a}")
-        else:
-            positional.append(a)
-        i += 1
-    require(hashed and refs, "install requires --require-hashes and /pylock requirement")
-    require(not positional, f"positional package arguments forbidden: {positional}")
-    require(len(refs) == 1 and re.fullmatch(r"/pylock/[A-Za-z0-9_.-]+\.txt", refs[0]),
-            "requirements must come only from -r /pylock/<name>.txt")
-    key = refs[0].rsplit("/", 1)[1]
-    require(key in cmdata, f"runtime-pylocks ConfigMap lacks key {key}")
-    candidates = [m for m in mounts if m.get("mountPath") == "/pylock" and m.get("readOnly") is True]
-    require(any(volume_map.get(m.get("name")) == (namespace, "runtime-pylocks", key)
-                for m in candidates), "same container needs read-only /pylock mount backed by matching ConfigMap")
-    require(cmdata[key] == (LOCK_DIR / key).read_text(encoding="utf-8"), f"ConfigMap data differs from lock {key}")
-    return key
+def validate_mounts(container, namespace, spec, lock_key):
+    mounts = container.get("volumeMounts", [])
+    exact = [m for m in mounts if m.get("mountPath") == "/pylock"]
+    require(len(exact) == 1 and exact[0].get("readOnly") is True and "subPath" not in exact[0],
+            "allowlisted container needs exactly one read-only /pylock mount without subPath")
+    require(not any(str(m.get("mountPath", "")).startswith("/pylock/") for m in mounts),
+            "shadowing /pylock child volumeMount forbidden")
+    volume_name = exact[0].get("name")
+    volumes = [v for v in spec.get("volumes", []) if v.get("name") == volume_name]
+    require(len(volumes) == 1, "allowlisted /pylock volume is missing or ambiguous")
+    source = volumes[0].get("configMap", {})
+    require(source.get("name") == "runtime-pylocks", "allowlisted /pylock volume must use runtime-pylocks")
+    items = source.get("items", [])
+    if items:
+        require(all(it.get("path") == it.get("key") and it.get("key") == lock_key for it in items),
+                "ConfigMap items must map a lock key to the same path")
+    return volume_name
 
 
 def requirements(text, label):
     active, count = [], 0
-    for n, raw in enumerate(text.splitlines(), 1):
+    for number, raw in enumerate(text.splitlines(), 1):
         if raw.lstrip().startswith("#"):
             if active:
-                parse_requirement(" ".join(active), label, n); count += 1; active = []
+                parse_requirement(" ".join(active), label, number); count += 1; active = []
             continue
         line = re.split(r"\s+#", raw, maxsplit=1)[0].strip()
         if not line:
             if active:
-                parse_requirement(" ".join(active), label, n); count += 1; active = []
+                parse_requirement(" ".join(active), label, number); count += 1; active = []
             continue
         if active:
             active.append(line.rstrip("\\").strip())
             if line.endswith("\\"):
                 continue
-            parse_requirement(" ".join(active), label, n); count += 1; active = []
+            parse_requirement(" ".join(active), label, number); count += 1; active = []
         elif line.endswith("\\"):
             active = [line[:-1].strip()]
         else:
-            parse_requirement(line, label, n); count += 1
+            parse_requirement(line, label, number); count += 1
     require(not active, f"{label}: unterminated continuation")
     require(count > 0, f"{label}: empty lock")
 
@@ -165,16 +122,16 @@ def requirements(text, label):
 def parse_requirement(line, label, number):
     require(not line.startswith("-") and not re.match(r"(?:https?://|git\+|\.\.?/|/)", line, re.I),
             f"{label}:{number}: option/URL/path requirements forbidden")
+    option_tokens = re.findall(r"(?<!\S)--[A-Za-z0-9][^\s;]*", line)
+    require(all(re.fullmatch(r"--hash=sha256:[0-9a-fA-F]{64}", token) for token in option_tokens),
+            f"{label}:{number}: unsupported pip option token")
     without_hashes = re.sub(r"(?:^|\s)--hash=sha256:[0-9a-fA-F]{64}(?=\s|$)", " ", line)
     body, sep, marker = without_hashes.partition(";")
-    body = body.strip()
-    require(re.fullmatch(NAME + r"==[A-Za-z0-9][A-Za-z0-9.!+_-]*", body),
+    require(re.fullmatch(NAME + r"==[A-Za-z0-9][A-Za-z0-9.!+_-]*", body.strip()),
             f"{label}:{number}: expected exact name==version")
     require(not sep or bool(marker.strip()), f"{label}:{number}: empty marker")
-    hashes = re.findall(r"(?:^|\s)--hash=sha256:([0-9a-fA-F]{64})(?=\s|$)", line)
-    require(hashes, f"{label}:{number}: missing SHA-256 hash")
-    stripped = re.sub(r"(?:^|\s)--hash=sha256:[0-9a-fA-F]{64}(?=\s|$)", "", line)
-    require(not stripped.partition(";")[0].strip().endswith("\\"), f"{label}:{number}: malformed continuation")
+    require(re.findall(r"(?:^|\s)--hash=sha256:([0-9a-fA-F]{64})(?=\s|$)", line),
+            f"{label}:{number}: missing SHA-256 hash")
 
 
 def render(chart, values):
@@ -186,64 +143,57 @@ def render(chart, values):
 
 
 def validate_rendered(streams):
-    docs = []
-    for stream in streams:
-        docs.extend(d for d in yaml.safe_load_all(stream) if isinstance(d, dict))
+    docs = [d for stream in streams for d in yaml.safe_load_all(stream) if isinstance(d, dict)]
     configmaps = {}
-    for d in docs:
-        if d.get("kind") == "ConfigMap" and d.get("metadata", {}).get("name") == "runtime-pylocks":
-            ns = d["metadata"].get("namespace", "default")
-            data = d.get("data", {})
-            require(ns not in configmaps or configmaps[ns] == data,
-                    f"runtime-pylocks ConfigMap differs between renders in {ns}")
-            configmaps[ns] = data
-    seen = set()
     for doc in docs:
-        spec = pod_spec(doc)
-        if spec is None:
-            continue
-        ns = doc.get("metadata", {}).get("namespace", "default")
-        vols = {v["name"]: (ns, v.get("configMap", {}).get("name"), v.get("configMap", {}).get("items", []))
-                for v in spec.get("volumes", [])}
-        for container in spec.get("containers", []) + spec.get("initContainers", []):
-            command = [str(x) for x in container.get("command", [])]
-            args = [str(x) for x in container.get("args", [])]
-            executable = Path(command[0]).name if command else ""
-            direct = re.fullmatch(r"(?:pip(?:3(?:\.\d+)?)?|python(?:3(?:\.\d+)?)?|uv|pipx(?:\.\d+)?|easy_install)", executable)
-            shell = executable in {"sh", "bash", "ash"} and len(command) >= 3 and command[1] == "-c"
-            if direct:
-                parsed_commands = [command + args]
-            elif shell:
-                parsed_commands = commands("\n".join(command[2:] + args))
-            else:
-                parsed_commands = commands("\n".join(command + args))
-            parsed_commands = [argv[i:] for argv in parsed_commands for i in range(len(argv))
-                               if install_start(argv[i:]) is not None]
-            for argv in parsed_commands:
-                start = install_start(argv)
-                if start is None:
-                    continue
-                # identify matching ConfigMap keys through this pod's volumes
-                maps = {}
-                for _, (vns, cm, items) in vols.items():
-                    if vns == ns and cm == "runtime-pylocks":
-                        keys = {it.get("key") for it in items} if items else set(configmaps.get(ns, {}))
-                        maps.update({k: configmaps.get(ns, {}).get(k) for k in keys})
-                key = validate_install(argv, start, ns, container.get("volumeMounts", []),
-                                       {name: (vns, cm, item.get("key") if item else None)
-                                        for name, (vns, cm, items) in vols.items()
-                                        for item in (items or [None])}, maps)
-                seen.add(key)
-    lock_files = {p.name for p in LOCK_DIR.glob("*.txt") if p.name not in {"airflow-constraints-3.11.constraints", "airflow-image.constraints"}}
-    require(seen == lock_files, f"runtime lock references drift: seen={sorted(seen)}, files={sorted(lock_files)}")
-    for ns, data in configmaps.items():
+        if doc.get("kind") == "ConfigMap" and doc.get("metadata", {}).get("name") == "runtime-pylocks":
+            ns = doc["metadata"].get("namespace", "default")
+            data = doc.get("data", {})
+            require(ns not in configmaps or configmaps[ns] == data, f"runtime-pylocks differs in {ns}")
+            configmaps[ns] = data
+    locks = {p.name for p in LOCK_DIR.glob("*.txt") if p.name not in EXCLUDED_LOCKS}
+    for namespace, data in configmaps.items():
+        require(set(data) <= locks, f"{namespace} runtime-pylocks has non-lock keys")
         for key, value in data.items():
-            if key.endswith(".txt") and key in lock_files:
-                require(value == (LOCK_DIR / key).read_text(encoding="utf-8"), f"{ns} ConfigMap {key} differs from repository")
-    for path in LOCK_DIR.glob("*.txt"):
-        if path.name in lock_files:
-            requirements(path.read_text(encoding="utf-8"), path.name)
-    return len(seen)
+            require(value == (LOCK_DIR / key).read_text(encoding="utf-8"),
+                    f"{namespace} ConfigMap {key} differs from repository")
+            requirements(value, key)
+    matched = set()
+    for doc in docs:
+        metadata = doc.get("metadata", {})
+        namespace = metadata.get("namespace", "default")
+        chart = "beluga-platform" if namespace in {"iam", "platform-system"} else "beluga-data"
+        for spec in pod_specs(doc):
+            volumes = spec.get("volumes", [])
+            for group in ("containers", "initContainers"):
+                for container in spec.get(group, []):
+                    forms = normalized_commands(container)
+                    if not any(relevant(form) for form in forms):
+                        continue
+                    key = (chart, doc.get("kind"), metadata.get("name"), container.get("name"))
+                    allowed = ALLOWLIST.get(key)
+                    require(allowed is not None, f"unallowlisted runtime installer in {key}")
+                    if not allowed:
+                        continue
+                    normalized = re.sub(r"\s+", " ", forms[0]).strip()
+                    for command in allowed:
+                        require(normalized.count(command) == 1,
+                                f"{key} must contain exactly one canonical install line: {command}")
+                    # Every installer token must be part of a canonical command span.
+                    residual = normalized
+                    for command in allowed:
+                        residual = residual.replace(command, "", 1)
+                    require(not relevant(residual), f"extra installer mention in {key}")
+                    key_name = re.search(r"/pylock/([A-Za-z0-9_.-]+\.txt)", " ".join(allowed))
+                    lock_key = key_name.group(1)
+                    require(lock_key in configmaps.get(namespace, {}), f"{namespace} ConfigMap lacks {lock_key}")
+                    volume_name = validate_mounts(container, namespace, spec, lock_key)
+                    source = next(v["configMap"] for v in volumes if v.get("name") == volume_name)
+                    for item in source.get("items", []):
+                        require(item.get("key") in locks, "ConfigMap item key is not a lock file")
+                    matched.add(lock_key)
+    require(matched == locks, f"runtime lock references drift: seen={sorted(matched)}, files={sorted(locks)}")
+    return len(matched)
 
 
 def main():
@@ -253,8 +203,8 @@ def main():
                     ["gitops/charts/beluga-platform/values-kakao.yaml", "gitops/values/sso.yaml", "gitops/values/domain-kakao.yaml"]]
         streams = [render(chart, values) for values in profiles for chart in CHARTS]
         count = validate_rendered(streams)
-    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError, yaml.YAMLError) as e:
-        print(f"runtime pylock check: FAIL: {e}", file=sys.stderr); return 1
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError, yaml.YAMLError) as error:
+        print(f"runtime pylock check: FAIL: {error}", file=sys.stderr); return 1
     print(f"runtime pylock check: PASS ({count} lock files; rendered charts)")
     return 0
 

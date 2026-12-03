@@ -101,9 +101,7 @@ typing_extensions를 제거하는 동작은 유지한다. 재생성은 `scripts/
 한다(uv 0.9.11 및 네트워크 필요). 스크립트는 해당 버전을 요구하며 14일 `--exclude-newer` 기준으로 의존성 냉각 정책을 적용한다.
 Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장소에 둔다. 추가 Airflow 제약 파일은 이미지에 이미 설치된 Airflow 3.3.0 core 및 task SDK 1.3.0을 고정해 업그레이드를 막는다.
 
-`make validate`는 `scripts/ci/check-runtime-pylocks.py`를 실행한다. 이 검사는 각 차트 설치가
-`--require-hashes`를 사용하고 읽기 전용 마운트 잠금 파일을 가리키는지, 모든 버전 고정 항목에
-SHA-256 해시가 하나 이상 있는지 확인한다. 네 차트 이미지 각각에서 native linux/arm64 해시 검증 dry-run 설치가 성공했다. 라이브 Pod 롤아웃 및 애플리케이션 런타임 동작은 미검증이다.
+`make validate`는 `scripts/ci/check-runtime-pylocks.py`를 실행한다. 모든 렌더된 Pod spec을 재귀 검사하며 오퍼레이터 CRD도 포함한다. 명시적 allowlist 컨테이너의 canonical 설치 줄만 허용하고 읽기 전용 잠금 마운트, ConfigMap 키와 저장소 잠금 파일의 바이트 일치, SHA-256 해시 외 요구사항 옵션 금지를 검사한다. 이 게이트는 렌더된 매니페스트에서 고정되지 않은 설치로 우발적이거나 검토되지 않은 드리프트를 막는다. 런타임 디코딩 스크립트 같은 의도적 난독화 명령을 막는 샌드박스는 아니며, 해당 위협은 독립 리뷰 게이트의 책임이다. 네 차트 이미지 각각에서 native linux/arm64 해시 검증 dry-run 설치가 성공했다. 라이브 Pod 롤아웃 및 애플리케이션 런타임 동작은 미검증이다.
 
 ## 1. 현재 상태 (확인됨)
 
@@ -131,7 +129,7 @@ SHA-256 해시가 하나 이상 있는지 확인한다. 네 차트 이미지 각
 | 46 | demo-build | `python:3.12-slim` 베이스 이미지와 `kafka-python-ng==2.2.2` (차트로 배포되지 않음) **2026-12-01 변경, 0절 참고.** | `docker build` | 태그 / 정확한 버전, 해시 없음 | **아니오(No)** | [`demo/clickstream-gen/Dockerfile:2,6`](../demo/clickstream-gen/Dockerfile#L2), [`requirements.txt`](../demo/clickstream-gen/requirements.txt) |
 
 행 19(이 저장소 자체, Argo CD가 동기화)와 행 46(차트가 배포하지 않는 데모 Dockerfile)은 완결성을 위해 나열했으며 가져오거나 배포하는 업스트림 아티팩트로 세지 않는다. 행 번호 20-38과 39-42는 표의 행이 아니라 아티팩트 수(이미지 19개, jar 4개)이다. 이 표의 합계: **저장소 코드가 검증하는 고유
-아티팩트 15개** (매니페스트 11개 + jar 4개); **저장소 코드가 검증하지 않는 것**: 설치 스크립트 2개(k3s, Helm)와 그것이 내려받는
+아티팩트 19개** (매니페스트 11개 + jar 4개 + D-UPS-8 런타임 Python 잠금 4개); **저장소 코드가 검증하지 않는 것**: 설치 스크립트 2개(k3s, Helm)와 그것이 내려받는
 대상, Helm 차트 3개, 차트 이미지 19개, Vagrant box, apt 패키지.
 
 위의 업스트림 매니페스트와 차트가 **함께 들여오는 이미지와 다운로드는 어떤 저장소 파일에도 열거되어 있지 않다**
@@ -341,4 +339,4 @@ harden-runner는 자동 생성되는 베이스라인을 제공하며 이를 도�
 | S9 | Strimzi, Deploying and managing (1.2.0 페이지 검색; 서명/SBOM/cosign 관련 설명 없음): https://strimzi.io/docs/operators/latest/deploying.html |
 | S10 | step-security/harden-runner README (차단 이그레스를 위한 베이스라인 기반 도메인 허용 목록; audit/block 정의는 https://docs.stepsecurity.io/harden-runner에 있으며 읽지 않음): https://github.com/step-security/harden-runner |
 
-선택적 Shop CDC 생성기도 기존 Python 런타임에서 시작 시 PyPI의 `psycopg2-binary==2.9.10`을 설치한다(버전 고정, 해시 없음). HTTPS egress는 `pypi.org`·`files.pythonhosted.org`이다. 미실측 ephemeral 상한은 request 32Mi / limit 384Mi, 라이브러리 32Mi + tmp 128Mi이다. [설정·검증](shop-traffic-generator-ko.md) 참고.
+선택적 Shop CDC 생성기는 기존 Python 런타임에서 시작 시 D-UPS-8 SHA-256 잠금으로 PyPI의 `psycopg2-binary==2.9.10`을 설치한다. HTTPS egress는 `pypi.org`·`files.pythonhosted.org`이다. 미실측 ephemeral 상한은 request 32Mi / limit 384Mi, 라이브러리 32Mi + tmp 128Mi이다. [설정·검증](shop-traffic-generator-ko.md) 참고.

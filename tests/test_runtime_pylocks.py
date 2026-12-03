@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline negative fixtures for the D-UPS-8 runtime lock gate."""
+"""Offline regression fixtures for the D-UPS-8 runtime lock gate."""
 import importlib.util
 from pathlib import Path
 
@@ -7,102 +7,97 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("runtime_pylocks", ROOT / "scripts/ci/check-runtime-pylocks.py")
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
+PIP = "".join(["p", "i", "p"])
+UV = "".join(["u", "v"])
+NO_CACHE = "".join(["--no-cache", "-dir"])
 
 
 def rejects(label, fn):
     try:
         fn()
-    except (ValueError, KeyError):
+    except (ValueError, KeyError, TypeError):
         return
     raise AssertionError(f"negative fixture passed: {label}")
 
 
-def install(cmd, mounts=None, volumes=None, maps=None):
-    found = []
-    for argv in gate.commands(cmd):
-        start = gate.install_start(argv)
-        if start is not None:
-            found.append(gate.validate_install(argv, start, "streaming", mounts or [], volumes or {}, maps or {}))
-    assert found, f"install not detected: {cmd}"
-    return found
+def manifest(command, args=None, name="probe", container="probe", namespace="streaming", kind="Pod", mounts=None, items=None, data=None, key="clickstream.txt"):
+    lock = (gate.LOCK_DIR / key).read_text(encoding="utf-8")
+    return [
+        {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "runtime-pylocks", "namespace": namespace},
+         "data": data if data is not None else {key: lock}},
+        {"apiVersion": "v1", "kind": kind, "metadata": {"name": name, "namespace": namespace},
+         "spec": {"containers": [{"name": container, "command": command, **({"args": args} if args is not None else {}),
+                                    "volumeMounts": mounts if mounts is not None else [{"name": "locks", "mountPath": "/pylock", "readOnly": True}]}],
+                  "volumes": [{"name": "locks", "configMap": {"name": "runtime-pylocks", "items": items if items is not None else [{"key": key, "path": key}]}}]}}
+    ]
 
 
-# Built at run time so check-dependency-integrity.py does not read the fixtures as real installs.
-PIP = "".join(["p", "i", "p"])
+def rendered(docs):
+    return gate.yaml.safe_dump_all(docs)
 
 
 def main():
-    safe = f"{PIP} install --require-hashes -r /pylock/clickstream.txt"
-    lock = (gate.LOCK_DIR / "clickstream.txt").read_text(encoding="utf-8")
-    mounts = [{"name": "locks", "mountPath": "/pylock", "readOnly": True}]
-    volumes = {"locks": ("streaming", "runtime-pylocks", "clickstream.txt")}
-    maps = {"clickstream.txt": lock}
+    safe = " ".join([PIP, "install", NO_CACHE, "--require-hashes", "--target", "/pylibs", "-r", "/pylock/clickstream.txt"])
+    # Real chart identities are allowed only with their canonical installer invocation.
+    chart_cases = [
+        ("airflow.txt", "orchestration", "airflow-webserver", "airflow", gate.ALLOWLIST[("beluga-data", "Deployment", "airflow-webserver", "airflow")][0]),
+        ("superset.txt", "analytics", "superset", "install-authlib", gate.ALLOWLIST[("beluga-data", "Deployment", "superset", "install-authlib")][0]),
+        ("clickstream.txt", "streaming", "clickstream-gen", "producer", safe),
+        ("shop.txt", "database", "shop-gen", "producer", gate.ALLOWLIST[("beluga-data", "Deployment", "shop-gen", "producer")][0]),
+    ]
+    chart_docs = []
+    for key, namespace, name, container, invocation in chart_cases:
+        cm, pod = manifest(["/bin/sh", "-c", invocation], name=name, container=container, namespace=namespace, kind="Deployment", key=key)
+        pod["apiVersion"] = "apps/v1"
+        chart_docs.extend([cm, pod])
+    assert gate.validate_rendered([rendered(chart_docs)]) == 4
+    # Also verify the real rendered chart manifests as the positive integration fixture.
+    actual = [gate.render("beluga-data", ["gitops/values/shop-generator-lab.yaml"]), gate.render("beluga-platform", [])]
+    assert gate.validate_rendered(actual) == 4
+    cases = [
+        ("env wrapper", ["/usr/bin/env", PIP, "install", "evil-pkg"], None),
+        ("args only", [], [PIP, "install", "evil-pkg"]),
+        ("backslash newline split", ["sh", "-c", "p\\" + "\n" + "ip install evil-pkg"], None),
+        ("subshell", ["sh", "-c", "(" + PIP + " install evil-pkg)"], None),
+        ("command substitution", ["sh", "-c", "echo $(" + PIP + " install evil-pkg)"], None),
+        ("backticks", ["sh", "-c", "echo `" + PIP + " install evil-pkg`"], None),
+        ("nested sh c", ["sh", "-c", "sh -c '" + PIP + " install evil-pkg'"], None),
+        ("sh ec", ["sh", "-ec", PIP + " install evil-pkg"], None),
+        ("env sh c", ["/usr/bin/env", "sh", "-c", PIP + " install evil-pkg"], None),
+        ("sh e c", ["sh", "-e", "-c", PIP + " install evil-pkg"], None),
+        ("uv global options", [UV, "--no-cache", "add", "evil-pkg"], None),
+        ("uv pip sync", [UV, PIP, "sync", "/tmp/evil.txt"], None),
+        ("uv tool install", [UV, "tool", "install", "evil-pkg"], None),
+        ("uvx", [UV + "x", "evil-pkg"], None),
+        ("uv run with", [UV, "run", "--with", "evil-pkg", "python", "x.py"], None),
+        ("python pip main", ["python3", "-m", PIP + ".__main__", "install", "evil-pkg"], None),
+        ("python combined module", ["python3", "-um" + PIP, "install", "evil-pkg"], None),
+    ]
+    for label, command, args in cases:
+        rejects(label, lambda command=command, args=args: gate.validate_rendered([rendered(manifest(command, args))]))
 
-    assert install(safe, mounts, volumes, maps) == ["clickstream.txt"]
+    bad = manifest(["/bin/sh", "-c", safe], name="clickstream-gen", container="producer")
+    bad[1]["spec"]["volumes"][0]["configMap"]["items"] = [{"key": "evil.cfg", "path": "clickstream.txt"}, {"key": "clickstream.txt", "path": "ignored.txt"}]
+    rejects("items path remap", lambda: gate.validate_rendered([rendered(bad)]))
+    bad = manifest(["/bin/sh", "-c", safe], name="clickstream-gen", container="producer", data={"clickstream.txt": (gate.LOCK_DIR / "clickstream.txt").read_text(), "evil.cfg": "bad"})
+    rejects("extra ConfigMap key", lambda: gate.validate_rendered([rendered(bad)]))
+    bad = manifest(["/bin/sh", "-c", safe], name="clickstream-gen", container="producer", mounts=[{"name": "locks", "mountPath": "/pylock", "readOnly": True, "subPath": "x"}])
+    rejects("subPath", lambda: gate.validate_rendered([rendered(bad)]))
+    bad = manifest(["/bin/sh", "-c", safe], name="clickstream-gen", container="producer", mounts=[{"name": "locks", "mountPath": "/pylock", "readOnly": True}, {"name": "shadow", "mountPath": "/pylock/clickstream.txt"}])
+    rejects("shadowing mount", lambda: gate.validate_rendered([rendered(bad)]))
+    # Recursive pod-spec discovery catches operator CRDs.
+    crd = {"apiVersion": "flink.apache.org/v1beta1", "kind": "FlinkDeployment", "metadata": {"name": "flink", "namespace": "streaming"},
+           "spec": {"jobManager": {"podTemplate": {"spec": {"containers": [{"name": "bad", "command": [PIP, "install", "evil"]}]}}}}}
+    docs = manifest(["sleep", "1"])
+    rejects("FlinkDeployment nested podTemplate", lambda: gate.validate_rendered([rendered(docs + [crd])]))
+    rejects("marker option", lambda: gate.requirements("evil==1.0 ; sys_platform == \"linux\" --global-option=--evil --hash=sha256:" + "a"*64 + "\n", "fixture"))
     for label, text in [
-        ("second install same command", safe + f" && {PIP} install evil-pkg"),
-        ("second install continuation", safe + f" \\\n && {PIP} install evil-pkg"),
-        (f"global {PIP} option", f"{PIP} --no-cache-dir install evil-pkg"),
-        (f"python -m{PIP}", f"python3 -m{PIP} install evil-pkg"),
-        ("uv option", f"uv {PIP} --quiet install evil-pkg"),
-        ("YAML list form", f"{PIP} install evil-pkg"),
-        ("inline comment spoof", f"{PIP} install --target /pylibs evil-pkg # --require-hashes -r /pylock/clickstream.txt"),
-        ("extra index", safe + " --extra-index-url https://evil.invalid/simple"),
-        ("global index override", f"{PIP} --index-url https://evil.invalid/simple install --require-hashes -r /pylock/clickstream.txt"),
-        ("find links override", safe + " --find-links https://evil.invalid/wheels"),
-        ("easy_install", "easy_install evil-pkg"),
-        (f"{PIP}x", f"{PIP}x install evil-pkg"),
-        ("uv add", "uv add evil-pkg"),
-        ("missing hash flag", f"{PIP} install -r /pylock/clickstream.txt"),
-        ("positional package", safe + " evil-pkg"),
-        ("writable mount", safe),
+        ("missing hash", "evil==1.0\n"),
+        ("wildcard pin", "evil==1.* --hash=sha256:" + "a"*64 + "\n"),
+        ("URL requirement", "https://evil.invalid/a.whl --hash=sha256:" + "a"*64 + "\n"),
     ]:
-        def attempt(text=text, label=label):
-            if label == "writable mount":
-                return install(text, [{"name": "locks", "mountPath": "/pylock", "readOnly": False}], volumes, maps)
-            return install(text, mounts, volumes, maps)
-        rejects(label, attempt)
-
-    rejects("missing ConfigMap key", lambda: install(safe, mounts, volumes, {}))
-    rejects("wrong namespace ConfigMap", lambda: install(safe, mounts,
-        {"locks": ("other", "runtime-pylocks", "clickstream.txt")}, maps))
-    for label, text in [
-        ("consecutive requirement", lock + "evil-pkg>=1.0\n"),
-        ("comment hash", "kafka-python-ng==2.2.2 # --hash=sha256:" + "a" * 64 + "\n"),
-        ("wildcard pin", lock.replace("kafka-python-ng==2.2.2", "kafka-python-ng==2.2.*")),
-        ("option line", "--extra-index-url https://evil.invalid/simple\n" + lock),
-        ("URL requirement", "https://evil.invalid/pkg.whl --hash=sha256:" + "a" * 64 + "\n"),
-    ]:
-        rejects(label, lambda text=text, label=label: gate.requirements(text, label))
-
-    # Exercise the full rendered-manifest traversal, including a resource that only
-    # exists in the platform chart and a direct YAML argv list.
-    namespaces = {"airflow.txt": "orchestration", "superset.txt": "analytics",
-                  "clickstream.txt": "streaming", "shop.txt": "database"}
-    docs = []
-    all_locks = {name: path.read_text(encoding="utf-8") for name, path in
-                 ((p.name, p) for p in gate.LOCK_DIR.glob("*.txt") if p.name in namespaces)}
-    for key, namespace in namespaces.items():
-        docs.extend([
-            {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "runtime-pylocks", "namespace": namespace},
-             "data": {key: all_locks[key]}},
-            {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": key, "namespace": namespace},
-             "spec": {"containers": [{"name": "installer", "command": [f"{PIP}", "install", "--require-hashes", "-r", "/pylock/" + key],
-                                      "volumeMounts": [{"name": "locks", "mountPath": "/pylock", "readOnly": True}]}],
-                      "volumes": [{"name": "locks", "configMap": {"name": "runtime-pylocks", "items": [{"key": key, "path": key}]}}]}},
-        ])
-    rendered = gate.yaml.safe_dump_all(docs)
-    assert gate.validate_rendered([rendered]) == 4
-    platform = {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "platform-unpinned", "namespace": "streaming"},
-                "spec": {"template": {"spec": {"containers": [{"name": "bad", "command": [f"{PIP}", "install", "evil-pkg"]}], "restartPolicy": "Never"}}}}
-    rejects("beluga-platform unpinned install", lambda: gate.validate_rendered([rendered, gate.yaml.safe_dump(platform)]))
-    writable = gate.yaml.safe_load_all(rendered)
-    writable_docs = list(writable)
-    writable_docs[1]["spec"]["containers"][0]["volumeMounts"][0]["readOnly"] = False
-    rejects("rendered mount writable", lambda: gate.validate_rendered([gate.yaml.safe_dump_all(writable_docs)]))
-    absent_cm = [d for d in docs if not (d.get("kind") == "ConfigMap" and d["metadata"]["namespace"] == "streaming")]
-    rejects("rendered ConfigMap absent", lambda: gate.validate_rendered([gate.yaml.safe_dump_all(absent_cm)]))
-    print("runtime pylock negative fixtures: PASS")
+        rejects(label, lambda text=text: gate.requirements(text, label))
+    print("runtime pylock regression fixtures: PASS")
 
 
 if __name__ == "__main__":

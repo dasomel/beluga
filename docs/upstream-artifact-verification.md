@@ -115,10 +115,7 @@ greenlet and typing_extensions after installation. Regenerate with
 14-day `--exclude-newer` cutoff implements dependency cooling. The Airflow constraints
 file is committed alongside the source requirements for repeatability. Additional Airflow constraints pin the image's preinstalled Airflow 3.3.0 core and task SDK 1.3.0 so resolution cannot upgrade them.
 
-`make validate` runs `scripts/ci/check-runtime-pylocks.py`, which checks each chart install
-has `--require-hashes`, references a read-only mounted lock, and every pinned lock entry
-has at least one SHA-256 hash. Native linux/arm64 dry-run installs succeeded against all four
-exact chart images; this does not verify a live pod rollout or runtime application behavior.
+`make validate` runs `scripts/ci/check-runtime-pylocks.py`. It recursively inspects every rendered pod spec, including operator CRDs, and allows installer mentions only in explicitly listed containers with their canonical install lines. It verifies the read-only lock mount, ConfigMap keys and byte-for-byte lock contents, and rejects requirement options other than SHA-256 hashes. This prevents accidental or unreviewed drift to unpinned installs in rendered manifests. It is not a sandbox against deliberately obfuscated commands, such as runtime-decoded scripts; the independent review gate remains responsible for that threat. Native linux/arm64 dry-run installs succeeded against all four exact chart images; live pod rollout and runtime application behavior are not verified.
 
 ## 1. Current state (verified)
 
@@ -145,8 +142,8 @@ step on mismatch. It says nothing about whether the recorded hash itself was rev
 | 45 | pod-runtime | Clickstream `kafka-python-ng` and shop `psycopg2-binary` requirements | `pip install --require-hashes` from `/pylock/clickstream.txt` and `/pylock/shop.txt` | exact versions + universal SHA-256 locks | **Yes**, static contract plus native linux/arm64 dry-run | D-UPS-8; `files/pylock/{clickstream,shop}.txt` |
 | 46 | demo-build | `python:3.12-slim` base image and `kafka-python-ng==2.2.2` (not deployed by the charts) **Superseded 2026-12-01, see section 0.** | `docker build` | tag / exact version, no hash | **No** | [`demo/clickstream-gen/Dockerfile:2,6`](../demo/clickstream-gen/Dockerfile#L2), [`requirements.txt`](../demo/clickstream-gen/requirements.txt) |
 
-Rows 19 (this repository itself, synced by Argo CD) and 46 (a demo Dockerfile that the charts do not deploy) are listed for completeness and are not counted as fetched or deployed upstream artifacts. Row numbers 20-38 and 39-42 are artifact counts (19 images, 4 jars), not table rows. Totals from this table: **15 distinct
-artifacts verified by repo code** (11 manifests + 4 jars); **not verified by repo code**: 2 install scripts (k3s, Helm) and what
+Rows 19 (this repository itself, synced by Argo CD) and 46 (a demo Dockerfile that the charts do not deploy) are listed for completeness and are not counted as fetched or deployed upstream artifacts. Row numbers 20-38 and 39-42 are artifact counts (19 images, 4 jars), not table rows. Totals from this table: **19 distinct
+artifacts verified by repo code** (11 manifests + 4 jars + 4 D-UPS-8 runtime Python locks); **not verified by repo code**: 2 install scripts (k3s, Helm) and what
 they download, 3 Helm charts, 19 chart images, the Vagrant box and the apt package.
 
 Images and downloads **brought in by the upstream manifests and charts above are not enumerated by any repository file**
@@ -360,4 +357,4 @@ All accessed 2026-10-07.
 | S9 | Strimzi, Deploying and managing (1.2.0 page searched; no signature/SBOM/cosign statement found): https://strimzi.io/docs/operators/latest/deploying.html |
 | S10 | step-security/harden-runner README (baseline-derived domain allow-list for blocking egress; the audit/block definitions are on https://docs.stepsecurity.io/harden-runner, not read): https://github.com/step-security/harden-runner |
 
-Opt-in Shop CDC generator: the existing Python runtime also installs `psycopg2-binary==2.9.10` from PyPI at startup (exact version, no hash), with HTTPS egress to `pypi.org` and `files.pythonhosted.org`. Its unmeasured ephemeral bounds are request 32Mi / limit 384Mi, libraries 32Mi + tmp 128Mi. See [configuration and validation](shop-traffic-generator.md).
+Opt-in Shop CDC generator: the existing Python runtime installs `psycopg2-binary==2.9.10` from the D-UPS-8 SHA-256 lock at startup, with HTTPS egress to `pypi.org` and `files.pythonhosted.org`. Its unmeasured ephemeral bounds are request 32Mi / limit 384Mi, libraries 32Mi + tmp 128Mi. See [configuration and validation](shop-traffic-generator.md).

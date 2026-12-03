@@ -59,7 +59,7 @@ spec:
             - |
               delay=1
               until pip install --no-cache-dir --require-hashes --no-deps --target /pylibs -r /pylock/shop.txt; do
-                echo "waiting for pip dependency; retry in ${delay}s"
+                echo "waiting for Python dependency; retry in ${delay}s"
                 sleep "$delay"
                 delay=$((delay * 2))
                 if [ "$delay" -gt 60 ]; then delay=60; fi
