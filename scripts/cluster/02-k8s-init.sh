@@ -65,6 +65,17 @@ sudo install -m 0755 "${K3S_BINARY}" /usr/local/bin/k3s
 
 K3S_EXEC_FLAGS="--flannel-backend=none --disable-network-policy --disable=traefik --disable=servicelb --disable-kube-proxy --egress-selector-mode=cluster --node-ip=${NODE_IP}"
 
+# D-CP-SOFT-1: PreferNoSchedule lowers the scheduler score without blocking DaemonSets or pods
+# without tolerations. Local-path PV pods (for example beluga-kafka-mixed-1) remain on their node.
+case "${CONTROL_PLANE_PREFER_NO_SCHEDULE:-true}" in
+  true|false) ;;
+  *) log_error "CONTROL_PLANE_PREFER_NO_SCHEDULE must be true or false"; exit 2 ;;
+esac
+# kakao-up.sh sets BELUGA_SRC=/opt/beluga on Kakao nodes; Colima does not run this bootstrap.
+if [[ "${ROLE}" == "master" && "${BELUGA_SRC:-/vagrant}" != "/opt/beluga" && "${CONTROL_PLANE_PREFER_NO_SCHEDULE:-true}" == "true" ]]; then
+  K3S_EXEC_FLAGS+=" --node-taint=node-role.kubernetes.io/control-plane:PreferNoSchedule"
+fi
+
 # D-NODE-RES-1: reserve kubelet memory and restore a memory eviction threshold before k3s starts,
 # so allocatable excludes k3s itself and the kubelet evicts before the kernel OOM-kills system pods.
 # SCRIPT_DIR was overwritten by env.sh (it points at scripts/common), so use BELUGA_ROOT.

@@ -5,6 +5,12 @@ English | [한국어](cluster-dns-upstream-ko.md)
 Decisions D-POD-DNS-1, D-POD-DNS-2, D-POD-DNS-3 (2026-12-02). Applies to the Vagrant provider.
 Kakao and Colima are unchanged unless `K3S_POD_UPSTREAM_DNS` is set.
 
+Follow-up decisions D-DNS-HA-1 and D-CP-SOFT-1 (#548, 2026-12-03) add the CoreDNS replica floor and
+control-plane soft scheduling preference for Vagrant/Colima k3s. The live procedure runs automatically
+when the kubeconfig server host equals `MASTER_IP`; other providers require `COREDNS_HA_ENABLE=1`.
+Kakao never sets that opt-in. Colima sets it in the runbook, including when its kubeconfig points
+directly at the VM IP; its loopback tunnel is otherwise skipped just like Kakao.
+
 ## Symptom
 
 - ArgoCD Applications show `ComparisonError` with
@@ -93,6 +99,8 @@ order and the apply script's refusals.
 
 ## Live procedure (existing cluster, operator with node access)
 
+### Pod DNS upstream procedure (D-POD-DNS-1/2/3)
+
 ```bash
 cd <repository root>   # Vagrant: the directory with the Vagrantfile
 KUBECONFIG=/tmp/beluga-kubeconfig.yaml scripts/cluster/apply-pod-dns.sh           # plan + EDNS preflight (read-only)
@@ -132,9 +140,36 @@ stopgap (it is lost at the next k3s server start).
 `apply-kubelet-reserve.sh`. Run `vagrant` from the repository root, or set `VAGRANT_CWD` to it.
 On another provider `auto` resolves to off and the script does nothing.
 
+### CoreDNS HA and control-plane soft avoidance (D-DNS-HA-1, D-CP-SOFT-1)
+
+Vagrant bootstrap applies CoreDNS HA after Cilium is ready in `scripts/up.sh`, on master-1 against
+`https://127.0.0.1:6443`, and passes `COREDNS_HA_ENABLE=1` because the bootstrap is Vagrant by
+construction. Colima uses this manual live procedure with `COREDNS_HA_ENABLE=1`. For an existing Vagrant or Colima k3s cluster, set `KUBECONFIG` to an isolated kubeconfig and run:
+
+```bash
+KUBECONFIG=/tmp/beluga-kubeconfig.yaml scripts/cluster/apply-coredns-ha.sh        # Vagrant: MASTER_IP auto-detected
+KUBECONFIG=/tmp/beluga-kubeconfig.yaml bash tests/37-cluster-dns-ha.sh
+KUBECONFIG=/tmp/colima-kubeconfig.yaml COREDNS_HA_ENABLE=1 scripts/cluster/apply-coredns-ha.sh # Colima
+KUBECONFIG=/tmp/colima-kubeconfig.yaml COREDNS_HA_ENABLE=1 bash tests/37-cluster-dns-ha.sh
+```
+
+`COREDNS_REPLICAS` defaults to 2 and must be an integer >= 1. The script scales `kube-system/coredns`
+to that count, capped at the number of Ready schedulable nodes (the k3s CoreDNS template spreads by
+hostname with `DoNotSchedule`, so single-node Colima gets 1), and waits for rollout. This survives k3s v1.36.6+k3s1 addon reconciliation because the measured
+applied addon manifest does not own `spec.replicas`; persistence across a k3s restart is inferred from
+that manifest and was not observed live. A Colima kubeconfig that points directly at the VM IP also
+needs `COREDNS_HA_ENABLE=1`. `CONTROL_PLANE_PREFER_NO_SCHEDULE` defaults to true. `PreferNoSchedule` only lowers scheduler preference: it does not block DaemonSets or pods
+without tolerations, and local-path PV pods such as `beluga-kafka-mixed-1` remain on their node.
+Set the variable to false to disable the taint. Bootstrap sets the server flag for new clusters;
+the live procedure applies the taint idempotently to existing control-plane nodes.
+
+`tests/37` requires at least `min(COREDNS_REPLICAS, Ready schedulable nodes)` ready kube-dns
+EndpointSlice endpoints on distinct nodes and, when enabled, the soft taint on every control-plane
+node. It is a live read-only check.
+
 ## Evidence grades
 
-- Static: `make lint`, `make validate` (includes `tests/test_pod_dns_upstream.py`).
+- Static: `make lint`, `make validate` (includes `tests/test_pod_dns_upstream.py` and `tests/test_cluster_dns_ha.py`).
 - Live, read-only, 2026-12-02 before the change: `apply-pod-dns.sh` plan (EDNS preflight above);
   `--verify` and `tests/36` fail as expected on the hotfixed cluster (kubelet `resolvConf` not the
   Beluga file, Corefile hand-edited, CoreDNS pod resolv.conf `192.168.219.2`), while the Go lookups

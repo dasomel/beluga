@@ -5,6 +5,12 @@
 결정 D-POD-DNS-1, D-POD-DNS-2, D-POD-DNS-3 (2026-12-02). Vagrant 프로바이더에 적용된다.
 Kakao와 Colima는 `K3S_POD_UPSTREAM_DNS`를 지정하지 않는 한 바뀌지 않는다.
 
+후속 결정 D-DNS-HA-1 및 D-CP-SOFT-1 (#548, 2026-12-03)은 Vagrant/Colima k3s에 CoreDNS 복제본
+최소값과 컨트롤 플레인 soft 스케줄링 선호도를 추가한다. kubeconfig 서버 호스트가 `MASTER_IP`와
+같으면 자동 실행하고, 그 외 프로바이더는 `COREDNS_HA_ENABLE=1` 명시가 필요하다. Kakao는 이
+옵트인을 설정하지 않는다. Colima는 런북에서 설정하며 kubeconfig가 VM IP를 직접 가리키는 경우에도
+옵트인이 필요하다. 루프백 터널은 Kakao와 마찬가지로 기본 건너뛴다.
+
 ## 증상
 
 - ArgoCD Application이 `ComparisonError`를 보인다:
@@ -88,6 +94,8 @@ EDNS 포함 Go 조회이며 `no such host`가 아니라 HTTP 상태로 실패해
 
 ## 라이브 절차 (기존 클러스터, 노드 접근 권한이 있는 운영자)
 
+### Pod DNS 상류 절차 (D-POD-DNS-1/2/3)
+
 ```bash
 cd <저장소 루트>   # Vagrant: Vagrantfile이 있는 디렉터리
 KUBECONFIG=/tmp/beluga-kubeconfig.yaml scripts/cluster/apply-pod-dns.sh           # 계획 + EDNS 사전 점검(읽기 전용)
@@ -126,9 +134,36 @@ API 서버가 약 30-60초 멈춘다(ArgoCD와 컨트롤러는 재시도). CoreD
 `vagrant`는 저장소 루트에서 돌리거나 `VAGRANT_CWD`를 그곳으로 지정한다. 다른 프로바이더에서는 `auto`가
 off로 풀려 스크립트가 아무것도 하지 않는다.
 
+### CoreDNS 고가용성 및 컨트롤 플레인 soft 회피 (D-DNS-HA-1, D-CP-SOFT-1)
+
+새 Vagrant 클러스터는 Cilium 준비 뒤 `scripts/up.sh`가 master-1에서 `https://127.0.0.1:6443`을
+대상으로 적용하며, Vagrant 부트스트랩임을 알고 `COREDNS_HA_ENABLE=1`을 전달한다. Colima는
+`COREDNS_HA_ENABLE=1`을 지정해 수동 라이브 절차를 사용한다. 기존 Vagrant 또는 Colima k3s 클러스터에서는 격리 kubeconfig를 지정한다:
+
+```bash
+KUBECONFIG=/tmp/beluga-kubeconfig.yaml scripts/cluster/apply-coredns-ha.sh        # Vagrant: MASTER_IP 자동 판별
+KUBECONFIG=/tmp/beluga-kubeconfig.yaml bash tests/37-cluster-dns-ha.sh
+KUBECONFIG=/tmp/colima-kubeconfig.yaml COREDNS_HA_ENABLE=1 scripts/cluster/apply-coredns-ha.sh # Colima
+KUBECONFIG=/tmp/colima-kubeconfig.yaml COREDNS_HA_ENABLE=1 bash tests/37-cluster-dns-ha.sh
+```
+
+`COREDNS_REPLICAS` 기본값은 2이며 1 이상의 정수여야 한다. 스크립트는 `kube-system/coredns`를
+그 수(단, Ready이고 스케줄 가능한 노드 수를 넘지 않게. k3s CoreDNS 템플릿이 hostname 기준
+`DoNotSchedule`로 분산하므로 단일 노드 Colima에서는 1)로 맞추고 롤아웃을 기다린다. 측정된 k3s v1.36.6+k3s1 적용 애드온 매니페스트는
+`spec.replicas`를 소유하지 않는다. k3s 재시작 뒤 유지 여부는 이 매니페스트로부터 추론했으며
+라이브로 관측하지 않았다. 직접 IP를 가리키는 Colima kubeconfig도
+`COREDNS_HA_ENABLE=1`이 필요하다. `CONTROL_PLANE_PREFER_NO_SCHEDULE` 기본값은 true다.
+`PreferNoSchedule`은 선호도만 낮추며 DaemonSet, toleration 없는 파드 또는 local-path PV 파드의
+필수 배치를 막지 않는다. false로 taint 적용을 끌 수 있다. 부트스트랩은 새 클러스터의 k3s
+서버 플래그를 설정하고, 라이브 절차는 기존 컨트롤 플레인 노드에 taint를 멱등 적용한다.
+
+`tests/37`은 서로 다른 노드의 kube-dns EndpointSlice 준비 endpoint 수가
+`min(COREDNS_REPLICAS, Ready schedulable 노드 수)` 이상인지, 설정이 켜졌으면 모든 컨트롤
+플레인 노드에 soft taint가 있는지 확인하는 읽기 전용 라이브 검사다.
+
 ## 증거 등급
 
-- 정적: `make lint`, `make validate`(`tests/test_pod_dns_upstream.py` 포함).
+- 정적: `make lint`, `make validate`(`tests/test_pod_dns_upstream.py`, `tests/test_cluster_dns_ha.py` 포함).
 - 라이브, 읽기 전용, 변경 전 2026-12-02: `apply-pod-dns.sh` 계획(위 EDNS 사전 점검). 핫픽스 상태의
   클러스터에서 `--verify`와 `tests/36`은 예상대로 실패한다(kubelet `resolvConf`가 Beluga 파일이 아님,
   Corefile 손수정, CoreDNS 파드 resolv.conf `192.168.219.2`). `tests/36` 1단계의 Go 조회는 핫픽스 덕분에

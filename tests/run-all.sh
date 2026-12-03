@@ -47,6 +47,7 @@ bash "${SCRIPT_DIR}/33-pipeline-e2e.sh"
 bash "${SCRIPT_DIR}/34-postgres-restore-verify.sh"
 bash "${SCRIPT_DIR}/35-postgres-backup-copy-verify.sh"
 bash "${SCRIPT_DIR}/36-cluster-dns-upstream.sh"
+bash "${SCRIPT_DIR}/37-cluster-dns-ha.sh"
 
 
 log_success "=========================================================="
