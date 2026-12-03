@@ -194,7 +194,8 @@ class ManagerDbBackupTest(unittest.TestCase):
     def test_bucket_hook_creates_both_buckets(self):
         job = one(self.data, "Job", "postgres-backup-bucket")
         script = job["spec"]["template"]["spec"]["containers"][0]["args"][0]
-        self.assertRegex(script, rf"for b in beluga-postgres-backups {BUCKET}; do")
+        # D-AIRFLOW-RLOG-1: the same hook may create further buckets after these two (airflow-logs).
+        self.assertRegex(script, rf"for b in beluga-postgres-backups {BUCKET}( [a-z0-9-]+)*; do")
 
     def test_manager_db_reaches_s3_only(self):
         pol = one(self.data, "NetworkPolicy", "seaweedfs-data-plane-restrict")

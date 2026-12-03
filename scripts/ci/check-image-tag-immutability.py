@@ -109,6 +109,14 @@ KNOWN_MUTABLE_BASELINE: dict[str, str] = {}
 # literal or a simple module constant.
 KNOWN_UNVERIFIABLE_BASELINE: dict[str, str] = {}
 
+# DAG files (repo-relative) that legitimately launch no container, so the per-file "at least one image"
+# rule (a moved/emptied DAG must not pass quietly) would misfire. Each entry needs a concrete reason; a
+# listed file that gains any image= reference, or names KubernetesPodOperator, fails closed (stale entry).
+NO_IMAGE_DAG_BASELINE: dict[str, str] = {
+    "gitops/charts/beluga-data/files/dags/remote_log_probe.py":
+        "D-AIRFLOW-RLOG-1: in-process @task that prints a marker for tests/38; launches no pod",
+}
+
 
 @dataclass(frozen=True)
 class Finding:
@@ -560,9 +568,17 @@ def main() -> int:
     try:
         if not dag_files:
             raise RuntimeError("no Airflow DAG files found under gitops/**/dags/ — coverage silently vanished")
+        stale = sorted(set(NO_IMAGE_DAG_BASELINE) - {rel(p) for p in dag_files})
+        if stale:
+            raise RuntimeError(f"NO_IMAGE_DAG_BASELINE lists missing DAG files: {stale}")
         for py_path in dag_files:
             label = f"dag:{rel(py_path)}"
             findings = scan_dag_images(py_path)
+            if rel(py_path) in NO_IMAGE_DAG_BASELINE:
+                if findings or "KubernetesPodOperator" in py_path.read_text(encoding="utf-8"):
+                    raise RuntimeError(f"{label} is in NO_IMAGE_DAG_BASELINE but launches a pod or names an image; remove the entry")
+                print(f"Scanning {label}... -> 0 image reference(s) (baselined: {NO_IMAGE_DAG_BASELINE[rel(py_path)]})")
+                continue
             require_nonempty(label, [f.value for f in findings])
             print(f"Scanning {label}... -> {len(findings)} image reference(s)")
             all_findings.extend(findings)

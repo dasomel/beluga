@@ -222,6 +222,34 @@ MANIFEST
   fi
 }
 
+# D-AIRFLOW-RLOG-1 (#408): Airflow 원격 태스크 로그용 SeaweedFS identity(airflow-log-service, airflow-logs 버킷에만
+# Read/Write/List) 자격 증명. orchestration/airflow-s3-log-credential(Airflow 파드가 연결을 조립한다)을 만들고,
+# storage/seaweedfs-s3-credentials(identities 렌더 원천)가 이미 있으면 같은 두 키를 병합한다 —
+# ensure_manager_db_backup_secrets(D-BCP-2)와 같은 방식이라 기존 클러스터(--airflow-log-secrets-only)도 동기화 전에
+# SeaweedFS가 새 identity를 렌더할 수 있다. 값은 stdin 매니페스트/패치로만 전달해 argv/로그에 남기지 않는다. 멱등.
+ensure_airflow_log_secrets() {
+  local ak sk
+  ensure_cred seaweedfs-airflow-log-access-key
+  ensure_cred seaweedfs-airflow-log-secret-key
+  ak="$(get_cred seaweedfs-airflow-log-access-key)"
+  sk="$(get_cred seaweedfs-airflow-log-secret-key)"
+  cat <<MANIFEST | kubectl apply -f - >/dev/null
+apiVersion: v1
+kind: Secret
+metadata:
+  name: airflow-s3-log-credential
+  namespace: orchestration
+type: Opaque
+stringData:
+  access-key: "${ak}"
+  secret-key: "${sk}"
+MANIFEST
+  if kubectl -n storage get secret seaweedfs-s3-credentials >/dev/null 2>&1; then
+    printf '{"stringData":{"airflow-log-access-key":"%s","airflow-log-secret-key":"%s"}}' "${ak}" "${sk}" \
+      | kubectl -n storage patch secret seaweedfs-s3-credentials --type merge --patch-file /dev/stdin >/dev/null
+  fi
+}
+
 # D-SHOP-4: create once outside ArgoCD, like manager-db credentials.
 # Cost: run secrets-only on upgrades; escape hatch: disable the generator.
 ensure_shop_generator_secret() {
@@ -275,6 +303,23 @@ if [[ "${1:-}" == "--alert-receiver-secrets-only" ]]; then
   fi
   ensure_alert_receiver_secret
   log_success "Alertmanager portal receiver Secret is present (platform-system/alertmanager-portal-receiver: url, token)."
+  exit 0
+fi
+
+# D-AIRFLOW-RLOG-1: existing clusters run this before the sync that turns on Airflow remote logging. If SeaweedFS
+# already started without the keys (its init container then gives airflow-log-service an unusable random key),
+# restart it afterwards: kubectl -n storage rollout restart statefulset/seaweedfs.
+if [[ "${1:-}" == "--airflow-log-secrets-only" ]]; then
+  if ! kubectl get secret beluga-credentials -n platform-system >/dev/null 2>&1; then
+    log_error "Secret 'beluga-credentials' in namespace 'platform-system' not found. Cannot run --airflow-log-secrets-only without existing platform credentials. Run full bootstrap first."
+    exit 1
+  fi
+  if ! kubectl get namespace orchestration >/dev/null 2>&1 || ! kubectl -n storage get secret seaweedfs-s3-credentials >/dev/null 2>&1; then
+    log_error "namespace orchestration or storage/seaweedfs-s3-credentials not found: the Airflow log identity could not be added. Run full bootstrap first."
+    exit 1
+  fi
+  ensure_airflow_log_secrets
+  log_success "Airflow remote log credential is present (orchestration/airflow-s3-log-credential; storage/seaweedfs-s3-credentials carries the airflow-log identity)."
   exit 0
 fi
 
@@ -424,6 +469,9 @@ ensure_cred seaweedfs-postgres-backup-admin-secret-key
 # D-BCP-2 (#5): manager-db 백업 identity(beluga-manager-db-backups 버킷만).
 ensure_cred seaweedfs-manager-db-backup-access-key
 ensure_cred seaweedfs-manager-db-backup-secret-key
+# D-AIRFLOW-RLOG-1 (#408): Airflow 원격 로그 identity(airflow-logs 버킷만).
+ensure_cred seaweedfs-airflow-log-access-key
+ensure_cred seaweedfs-airflow-log-secret-key
 # D-M(이슈 #110): Trino http-server.authentication.type=PASSWORD가 direct bind로 검증할
 # 전용 LDAP 서비스 계정(uid=trino-svc,ou=services — openldap.yaml) 비밀번호.
 ensure_cred trino-ldap-service-password
@@ -486,6 +534,8 @@ SEAWEEDFS_POSTGRES_BACKUP_ADMIN_ACCESS_KEY="$(get_cred seaweedfs-postgres-backup
 SEAWEEDFS_POSTGRES_BACKUP_ADMIN_SECRET_KEY="$(get_cred seaweedfs-postgres-backup-admin-secret-key)"
 SEAWEEDFS_MANAGER_DB_BACKUP_ACCESS_KEY="$(get_cred seaweedfs-manager-db-backup-access-key)"
 SEAWEEDFS_MANAGER_DB_BACKUP_SECRET_KEY="$(get_cred seaweedfs-manager-db-backup-secret-key)"
+SEAWEEDFS_AIRFLOW_LOG_ACCESS_KEY="$(get_cred seaweedfs-airflow-log-access-key)"
+SEAWEEDFS_AIRFLOW_LOG_SECRET_KEY="$(get_cred seaweedfs-airflow-log-secret-key)"
 
 log_info "Creating derived credential secrets..."
 # postgres-admin-credential: CNPG Cluster(database)의 bootstrap.initdb.secret,
@@ -696,6 +746,8 @@ kubectl create secret generic seaweedfs-s3-credentials -n storage \
   --from-literal=postgres-backup-admin-secret-key="${SEAWEEDFS_POSTGRES_BACKUP_ADMIN_SECRET_KEY}" \
   --from-literal=manager-db-backup-access-key="${SEAWEEDFS_MANAGER_DB_BACKUP_ACCESS_KEY}" \
   --from-literal=manager-db-backup-secret-key="${SEAWEEDFS_MANAGER_DB_BACKUP_SECRET_KEY}" \
+  --from-literal=airflow-log-access-key="${SEAWEEDFS_AIRFLOW_LOG_ACCESS_KEY}" \
+  --from-literal=airflow-log-secret-key="${SEAWEEDFS_AIRFLOW_LOG_SECRET_KEY}" \
   --dry-run=client -o yaml | kubectl apply -f -
 
 kubectl create secret generic trino-s3-credential -n analytics \
@@ -726,6 +778,8 @@ kubectl create secret generic postgres-backup-s3-credential -n database \
 
 # D-BCP-2: platform-system/manager-db-backup-s3-credential (ObjectStore manager-db-backups).
 ensure_manager_db_backup_secrets
+# D-AIRFLOW-RLOG-1: orchestration/airflow-s3-log-credential (Airflow remote task logs).
+ensure_airflow_log_secrets
 
 # 0. cert-manager (v1.21.1) — Task 15: Trino 코디네이터 TLS 전제, Task 16(OAuth2)이
 # "코디네이터 자체가 TLS로 보안돼야 한다"를 요구하므로 다른 오퍼레이터보다 먼저 설치한다.

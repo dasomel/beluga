@@ -43,6 +43,10 @@ Beluga(k3s + Cilium + ArgoCD GitOps)를 배포한다. **상태: 2026-10-16 라�
    마찬가지로 Alertmanager 포털 수신자가 켜지기 전에(#539, D-ALERT-34) `bash scripts/gitops/01-argocd-bootstrap.sh --alert-receiver-secrets-only`를
    실행한다(멱등). 실행하지 않아도 파드는 시작하지만(마운트가 optional) 포털 전달은 모두 실패하고 `tests/31`이 이를 보고한다
    ([런북](../../docs/runbooks/alertmanager-portal-receiver-ko.md)).
+   Airflow 원격 로그(D-AIRFLOW-RLOG-1)가 동기화되기 전에 `bash scripts/gitops/01-argocd-bootstrap.sh --airflow-log-secrets-only`를
+   실행한다(멱등). 실행하지 않아도 SeaweedFS는 시작하지만(새 키는 거기서 optional) 플래그를 실행하고 SeaweedFS를 재시작할
+   때까지 Airflow 로그 identity를 쓸 수 없고, 새 Airflow 파드는 Secret을 기다리며 이전 파드가 계속 서비스한다
+   ([런북](../../docs/runbooks/airflow-remote-logging-ko.md)).
 2. 설정 및 apply(과금 리소스가 생성된다):
    ```bash
    cd csp/kakao-cloud/terraform

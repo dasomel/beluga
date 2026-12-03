@@ -70,12 +70,22 @@ The pinned [3.3.0 configuration source](https://github.com/apache/airflow/blob/3
 [log groomer](https://github.com/apache/airflow/blob/3.3.0/scripts/docker/clean-logs.sh)
 were inspected: the image installs `/clean-logs`; it removes aged `*.log` files by mtime
 and prunes empty directories. Core `delete_local_logs` applies after remote upload;
-this chart has no remote log sink, so enabling that option alone would not solve retention.
+it stays `False` (see remote logging below).
 Static rendering, environment wiring and `bash -n` were verified locally; the actual
 image helper, effective config, cleanup and task-log UI were **not executed live**.
 An actively written/open file or a burst inside three days can still exceed a bound,
-evict the **single LocalExecutor pod**, interrupt tasks and erase local logs. Retention
-is not a byte quota. Follow up with remote logging or revise budgets from measured rates.
+evict the **single LocalExecutor pod** and interrupt tasks. Retention is not a byte quota;
+revise budgets from measured rates.
+
+**Remote logging (D-AIRFLOW-RLOG-1).** Finished task logs are also uploaded to SeaweedFS S3
+(`s3://airflow-logs/logs`, amazon provider `S3RemoteLogIO`, bucket-scoped credential
+`orchestration/airflow-s3-log-credential`; [runbook](runbooks/airflow-remote-logging.md)). The
+local logs and both `/clean-logs` processes are unchanged: a running task is still read from the
+local file, and after the upload the provider empties that file. The cost "local log loss" on
+eviction or restart therefore shrinks to the logs of tasks that were still running (and any
+upload that failed); finished logs survive and stay viewable in the UI past three days. Remote
+objects are **not pruned** (no bucket lifecycle exists in the repo yet; follow-up in the
+runbook). Static only: not yet applied or verified live.
 
 ## Declared workload inventory
 
@@ -322,7 +332,8 @@ helm release if a measured need appears.
 `governance/opensearch-data` PVC (2Gi, `local-path`, `Prune=false,Delete=false`). The first
 rollout on an existing cluster starts on an empty volume and needs one reindex; see the
 [OpenSearch index runbook](runbooks/opensearch-index-pvc.md). **Airflow remote
-logging** remains open; local retention above is not durable storage or a byte quota.
+logging** is added by D-AIRFLOW-RLOG-1 (see the Airflow section; to confirm live); local
+retention above is still not durable storage or a byte quota.
 
 ## Hook revision ordering (#408)
 
@@ -351,7 +362,7 @@ behavior are **to confirm live**; this does not add automatic retries of failed 
   the total limit of containers 20Mi"). The alert was active in Alertmanager with
   `node=worker-3`, `eviction_signal=ephemeralpodfs.limit` (startsAt 02:21:30Z) and was stored by
   the Beluga Manager portal (`alert_occurrence`, firing) at 02:22:24Z. The namespace was
-  deleted afterwards. The `emptydirfs.limit` signal (emptyDir `sizeLimit`) was not exercised.
+  deleted afterwards. The `emptydirfs.limit` signal (emptyDir `sizeLimit`) was exercised on 2026-12-03 the same way: pod `emptydir-overrun` on `worker-3` (emptyDir `sizeLimit` 16Mi, writing 48Mi) was evicted at 13:45:17Z ("Usage of EmptyDir volume \"scratch\" exceeds the limit \"16Mi\""), the alert was active with `eviction_signal=emptydirfs.limit` (startsAt 13:45:30Z), and the portal stored it as firing at 13:46:24Z; the namespace was deleted afterwards.
 
 ## To confirm live
 
@@ -359,6 +370,8 @@ behavior are **to confirm live**; this does not add automatic retries of failed 
   steady/burst rates; bounds do not reserve their whole size or guarantee 20% free disk.
 - Airflow actual `/clean-logs`, effective log paths and per-directory usage, aged-file
   removal over an interval, recent/active task logs in the UI, helper shutdown behavior.
+- Airflow remote logging (D-AIRFLOW-RLOG-1): `tests/38-airflow-remote-logging.sh`, the UI reading
+  a finished task's log from S3, and a finished log surviving an `airflow-webserver` restart.
 - Controlled over-limit eviction/replacement in a disposable test workload, retained PVC
   data and service recovery; no production fault is authorized here.
 - OpenSearch on its PVC (D-ES-OS-1): the first rollout was run on the lab on 2026-11-30. The
@@ -382,6 +395,4 @@ behavior are **to confirm live**; this does not add automatic retries of failed 
   --create-namespace` still apply with the namespace created first. On an existing cluster
   (restarts confirmed above): no pod is evicted over the following day.
 - Alert collection/evaluation/notification.
-- `KubeletPodEvictions` for the `emptydirfs.limit` signal (an emptyDir `sizeLimit` overrun);
-  the `ephemeralpodfs.limit` path is confirmed above.
 - D-ES-LR-2 on a fresh cluster: operator pods in `streaming` show 32Mi/1Gi right after `make up`.

@@ -1,6 +1,11 @@
 # 이슈 #5: CNPG 백업 버킷(beluga-postgres-backups) 멱등 프로비저닝 훅.
 # D-BCP-2 (#5): 같은 훅이 manager-db 백업 버킷(beluga-manager-db-backups)도 만든다(provisioner는
 # 두 버킷 각각에만 Admin). 버킷마다 독립 판정하고 하나라도 실패하면 Job이 실패한다.
+# D-AIRFLOW-RLOG-1 (#408): airflow.remoteLogging.enabled이면 Airflow 원격 로그 버킷(기본 airflow-logs)도
+# 같은 방식으로 만든다. 새 훅·새 Admin identity·새 Secret·새 egress 정책을 두는 대신 D-BCP-2와 같은 확장을
+# 택했다: 검토된 경로(IAM이 적용되는 S3 PUT, 409 멱등, 403 재시도 상한)를 그대로 쓰고 provisioner에는
+# 그 버킷 Admin 하나만 더한다. 비용: provisioner 이름이 백업 전용처럼 읽힌다. 탈출구: 소비자가 더 늘면
+# 범용 bucket-provisioner 훅으로 분리.
 # 라이브 실측(2026-10-07): 버킷을 만드는 곳이 저장소 어디에도 없어 barman-cloud-check-wal-archive가
 # CreateBucket을 시도 -> AccessDenied(backup identity는 의도적으로 Admin 없음) ->
 # ContinuousArchiving=False(클러스터 생성 2026-10-04부터), 예약 Backup 실패.
@@ -111,7 +116,7 @@ spec:
               echo "SeaweedFS S3 not reachable after 60 attempts" >&2
               exit 1
               }
-              for b in beluga-postgres-backups beluga-manager-db-backups; do
+              for b in beluga-postgres-backups beluga-manager-db-backups{{ if .Values.airflow.remoteLogging.enabled }} {{ .Values.airflow.remoteLogging.bucket }}{{ end }}; do
                 create_bucket "${b}"
               done
           resources:
