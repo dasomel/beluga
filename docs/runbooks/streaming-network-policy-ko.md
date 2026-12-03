@@ -50,13 +50,15 @@ Cilium 에이전트 4대 모두에서 `hubble observe --namespace streaming`(에
 | `streaming/strimzi-cluster-operator` | `kube-apiserver` | 6443 | `strimzi-operator-kube-apiserver-egress` |
 | `streaming/beluga-kafka-entity-operator` | Kafka 브로커 | 9091 | `kafka-entity-operator-egress`, `kafka-ingress` |
 | `streaming/beluga-kafka-entity-operator` | `kube-apiserver` | 6443 | `kafka-entity-operator-kube-apiserver-egress` |
-| Kafka 브로커(기동 시) | `kube-apiserver` | 6443 | `kafka-broker-kube-apiserver-egress` |
 | Kafka 브로커 | Kafka 브로커(컨트롤러) | 9090 | `kafka-egress`, `kafka-ingress` |
 | `platform-system/victoria-metrics` | `streaming/flink-cluster`(JM) | 9249 | `flink-cluster-ingress`(+ `victoria-metrics-egress`) |
 | 위 모든 파드 | `kube-system/coredns` | 53 | `allow-cluster-dns` |
 | 노드(`host`, kubelet 프로브) | 엔티티 오퍼레이터 8080/8081, Connect 8083, Flink 오퍼레이터 8085, Strimzi 오퍼레이터 8080 | | 정책 대상 아님 |
 
-창 안에서 Kafka 브로커가 API 서버로 연결을 연 적은 없다(브로커 파드에 init 컨테이너 없음). 창 안에서 보이지 않았지만
+창 안에서 실행 중인 Kafka 브로커가 API 서버로 연결을 연 적은 없다(브로커 파드에 init 컨테이너 없음). 그러나 브로커는
+기동할 때마다 연다(D-NP-STREAM-API-1): Strimzi `KubernetesSecretConfigProvider`가 KRaft 스토리지 포맷 단계에서 먼저, 이어서
+서버 기동 중에 `beluga-kafka-trustbundle` Secret과 브로커별 Secret을 여러 번 읽는다. `kafka-broker-kube-apiserver-egress`가
+없으면 재시작한 브로커가 크래시 루프한다(#574 뒤 첫 브로커 롤에서 확인). 창 안에서 보이지 않았지만
 설정에서 나온 흐름: 클러스터 오퍼레이터→Kafka 에이전트 8443(브로커 롤 때만), 브로커↔브로커 9091(복제, 현재 모든
 토픽 RF=1)과 9092(`tests/02`, `scripts/ops/pipeline_e2e.py`가 브로커 안에서 돌리는 Kafka CLI가 파티션 리더로 접속),
 JM↔TM 6121/6122/6124/6125, Sync 훅 Job 2개(`debezium-register-shop`→Connect 8083, `flink-sql-submit`→Lakekeeper,
@@ -85,13 +87,13 @@ Keycloak, JobManager 8081, S3: 마지막 동기화 때 실행), 게이트웨이�
 
 Keycloak 규칙은 `lakekeeper.openfga.enabled`일 때만 있다(배포 프로파일 전부 켜짐).
 
-스위치(모두 기본 `true`, 지원 환경은 모두 Cilium): `strimzi.ciliumEntityEgress`(Strimzi API 규칙 2개),
+스위치(모두 기본 `true`, 지원 환경은 모두 Cilium): `strimzi.ciliumEntityEgress`(Strimzi API 규칙 3개: 클러스터 오퍼레이터, 엔티티 오퍼레이터, 브로커),
 `flink.ciliumEntityEgress`(Flink API 규칙 2개), `clickstreamGen.ciliumFqdnEgress`(패키지 인덱스). `false`는 Cilium이
 없을 때만 의미가 있고, 그때 해당 워크로드는 deny 아래에서 경로가 없으므로 streaming default-deny는 사실상
-지원되지 않는다(대신 템플릿을 되돌린다). `tests/42-streaming-netpol.sh`는 CiliumNetworkPolicy 5개를 모두 요구한다.
+지원되지 않는다(대신 템플릿을 되돌린다). `tests/42-streaming-netpol.sh`는 CiliumNetworkPolicy 6개를 모두 요구한다.
 
-의도적으로 막는 것: 다른 파드→Kafka 9090/9091/8443, Connect 8083, JobManager; 브로커→API 서버, S3, PostgreSQL,
-인터넷; Connect→S3, Lakekeeper, API 서버; TLS 리스너가 켜진 동안 clickstream-gen→9092; 훅 Job의 대상 외 목적지;
+의도적으로 막는 것: 다른 파드→Kafka 9090/9091/8443, Connect 8083, JobManager; 브로커→S3, PostgreSQL,
+인터넷(API 서버는 `kafka-broker-kube-apiserver-egress`로만); Connect→S3, Lakekeeper, API 서버; TLS 리스너가 켜진 동안 clickstream-gen→9092; 훅 Job의 대상 외 목적지;
 clickstream-gen의 인덱스 호스트 2개를 제외한 `streaming` 파드의 인터넷. `flink-sql-submit`에는 Kafka egress가 없다:
 플래너는 Kafka 소스를 만들기만 하고 여는 것은 JobManager/TaskManager다. 테스트와 운영 스크립트는 `kubectl exec`로
 파드에 들어가며, 부트스트랩 스크립트의 Connect 호출은 호스트에서 돈다. kubelet 프로브는 노드에서 오므로 영향이 없다.

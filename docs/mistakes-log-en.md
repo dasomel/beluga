@@ -13,6 +13,7 @@ Records failures, misconceptions, configuration errors, and debugging experience
 
 | Date | Area | Cause / symptom | Resolution / prevention |
 |---|---|---|---|
+| 2026-12-04 | gitops/stream | (#574 live rollout) On the first broker roll after the streaming default-deny, `beluga-kafka-mixed-0` crash-looped with `Failed to retrieve Secret beluga-kafka-trustbundle` (HTTP connect timed out). Strimzi's `KubernetesSecretConfigProvider` calls the API only at broker start, and the flow inventory and review relied on Hubble captures of running pods, so this start-up-only flow was missed. | D-NP-STREAM-API-1 (#576): broker API egress CNP added; mitigated with a temporary untracked CNP until merge. Prevention: a default-deny inventory does not stop at steady-state captures; check each long-lived workload's start-up path (init containers, config providers, Secret reads at start) separately, and after merge restart pods one at a time to exercise start-up live. |
 | 2026-08-10 | docs | Artifact metadata caused a write path error. | Exclude it for project code and docs. |
 | 2026-08-10 | lake | Documented Lakekeeper did not match the unpinned deployed image. | Use VERSIONS.md as deployment truth and test values drift. |
 | 2026-08-10 | k8s | Rendered manifests did not guarantee component startup. | Require clean-install E2E, preserve errors, and wait for readiness. |

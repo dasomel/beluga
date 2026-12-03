@@ -51,13 +51,16 @@ collapsed to their workload):
 | `streaming/strimzi-cluster-operator` | `kube-apiserver` | 6443 | `strimzi-operator-kube-apiserver-egress` |
 | `streaming/beluga-kafka-entity-operator` | Kafka brokers | 9091 | `kafka-entity-operator-egress`, `kafka-ingress` |
 | `streaming/beluga-kafka-entity-operator` | `kube-apiserver` | 6443 | `kafka-entity-operator-kube-apiserver-egress` |
-| Kafka broker (start-up) | `kube-apiserver` | 6443 | `kafka-broker-kube-apiserver-egress` |
 | Kafka broker | Kafka broker (controller) | 9090 | `kafka-egress`, `kafka-ingress` |
 | `platform-system/victoria-metrics` | `streaming/flink-cluster` (JM) | 9249 | `flink-cluster-ingress` (+ `victoria-metrics-egress`) |
 | every pod above | `kube-system/coredns` | 53 | `allow-cluster-dns` |
 | node (`host`, kubelet probes) | entity operator 8080/8081, Connect 8083, Flink operator 8085, Strimzi operator 8080 | | not subject to policy |
 
-No Kafka broker opened a connection to the API server in the window (the broker pods have no init container).
+No running Kafka broker opened a connection to the API server in the window (the broker pods have no init container),
+but every broker start does (D-NP-STREAM-API-1): Strimzi's `KubernetesSecretConfigProvider` reads the
+`beluga-kafka-trustbundle` Secret and the per-broker Secret several times, first in the KRaft storage-format step and
+then while the server starts. Without `kafka-broker-kube-apiserver-egress` a restarted broker crash-loops; seen on the
+first broker roll after #574.
 Not seen in the window but configured: the cluster operator to the Kafka agent 8443 (broker rolls only), broker to
 broker 9091 (replication; every topic is RF=1 today) and 9092 (the Kafka CLI run inside a broker by `tests/02` and
 `scripts/ops/pipeline_e2e.py` reaches each partition leader there), JM <-> TM 6121/6122/6124/6125, the two Sync hook
@@ -88,14 +91,14 @@ start).
 
 The Keycloak rules exist only with `lakekeeper.openfga.enabled` (on in every shipped profile).
 
-Switches (each default `true`, all supported environments run Cilium): `strimzi.ciliumEntityEgress` (the two Strimzi
-API rules), `flink.ciliumEntityEgress` (the two Flink API rules), `clickstreamGen.ciliumFqdnEgress` (the package
+Switches (each default `true`, all supported environments run Cilium): `strimzi.ciliumEntityEgress` (the three Strimzi
+API rules: cluster operator, entity operator, brokers), `flink.ciliumEntityEgress` (the two Flink API rules), `clickstreamGen.ciliumFqdnEgress` (the package
 index). Setting one to `false` only makes sense without Cilium; the matching workload then has no path under the
 deny, so the streaming default-deny is effectively unsupported there (revert the template instead).
-`tests/42-streaming-netpol.sh` requires all five CiliumNetworkPolicies.
+`tests/42-streaming-netpol.sh` requires all six CiliumNetworkPolicies.
 
-Not allowed on purpose: any other pod to Kafka 9090/9091/8443, Connect 8083 or the JobManager; the brokers to the
-API server, S3, PostgreSQL or the internet; Connect to S3, Lakekeeper or the API server; clickstream-gen to 9092 when
+Not allowed on purpose: any other pod to Kafka 9090/9091/8443, Connect 8083 or the JobManager; the brokers to
+S3, PostgreSQL or the internet (the API server only through `kafka-broker-kube-apiserver-egress`); Connect to S3, Lakekeeper or the API server; clickstream-gen to 9092 when
 the TLS listener is on; the hook Jobs beyond their targets; any `streaming` pod to the internet except
 clickstream-gen's two index hosts. `flink-sql-submit` gets no Kafka egress: the planner builds the Kafka sources but
 the JobManager/TaskManagers open them. Tests and ops scripts enter the pods with `kubectl exec`; the bootstrap
