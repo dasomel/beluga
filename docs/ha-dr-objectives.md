@@ -182,8 +182,9 @@ Restore from the copy (procedure, **not exercised**, follow-up T10):
 
 1. Keep `seaweedfs.backupCopy.enabled: true` (disabling it removes the follower, the only pod the copy admits).
    **If the primary is only partly alive** (its filer still answers), stop the follower first
-   (`kubectl -n storage scale deploy/seaweedfs-backup-sync --replicas=0`, and pause ArgoCD self-heal for `beluga-data`
-   so it is not scaled back): deletes propagate, so deleting and recreating the bucket on the old primary, or any
+   (`kubectl -n storage scale deploy/seaweedfs-backup-sync --replicas=0`, and pause ArgoCD auto-sync on `beluga-root` and then
+   `beluga-data` so it is not scaled back; with only `beluga-data` paused, `beluga-root` selfHeal restores its
+   auto-sync, see the [network-policy runbooks](runbooks/database-network-policy.md) for the commands): deletes propagate, so deleting and recreating the bucket on the old primary, or any
    cleanup there, would wipe the copy.
 2. If the old primary's node is dead, delete its `local-path` PVC first (`kubectl -n storage delete pvc
    seaweedfs-data-seaweedfs-0`, then the stuck `seaweedfs-0` pod if it is Terminating): the PV is bound to the dead
