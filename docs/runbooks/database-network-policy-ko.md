@@ -17,7 +17,7 @@
 (`shop-gen-egress`) 하나, 훅 Job 두 개. 클라이언트는 이 레포의 DB URL로 이름이 드러나고, 그중 넷은 이미 자기 네임스페이스의
 default-deny 아래에서 `postgres-main` 5432 egress 규칙을 갖고 있다. 오퍼레이터 트래픽은 문서화된 CNPG 집합(인스턴스
 매니저 8000, 복제 5432, Kubernetes API)이며 `manager-db-ingress`라는 리뷰된 선례가 있다. `streaming`(Strimzi, Flink
-오퍼레이터와 웹훅, 브로커 간 통신)은 오퍼레이터 흐름이 훨씬 많고, `iam`과 `platform-system`은 인증과 게이트웨이라 흐름 하나만
+오퍼레이터, 브로커 간 통신. Flink 오퍼레이터는 웹훅 없이 돈다, `webhook.create=false`)은 오퍼레이터 흐름이 훨씬 많고, `iam`과 `platform-system`은 인증과 게이트웨이라 흐름 하나만
 빠져도 모든 사용자가 끊긴다.
 
 커버리지 게이트(`check-networkpolicy-coverage.py`)는 Ingress+Egress 전체 default-deny가 있어야만 베이스라인에서 빼 주므로
