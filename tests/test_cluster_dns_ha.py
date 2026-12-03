@@ -26,6 +26,7 @@ def fake_kubectl(tmp):
     script.write_text(f"#!{sys.executable}\n" + r'''import json, os, sys
 a=sys.argv[1:]
 with open(os.environ["CALL_LOG"], "a") as f: f.write(" ".join(a)+"\n")
+if a[:2] == ["--kubeconfig", a[1] if len(a) > 1 else ""]: a=a[2:]
 if a[:3] == ["config", "view", "--minify"]:
     print("fake-config" if "--flatten" in a else os.environ.get("FAKE_SERVER", "https://192.168.77.10:6443")); raise SystemExit
 if a[:2] == ["get", "nodes"] and "jsonpath=" in " ".join(a):
