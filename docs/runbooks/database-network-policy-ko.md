@@ -119,8 +119,10 @@ Cluster 상태 갱신 멈춤(API), VictoriaMetrics `cnpg` 타깃 down(9187).
 2. 동기화 자체가 막혔을 때의 비상 조치: 상위 `beluga-root`의 자동 동기화를 먼저 끄고 `beluga-data`도 끈다
    (`argocd app set beluga-root --sync-policy none`, `argocd app set beluga-data --sync-policy none`; `beluga-data`만
    끄면 `beluga-root`의 selfHeal이 git 선언대로 자동 동기화를 되살린다). 그다음
-   `kubectl -n database delete networkpolicy default-deny-all` 후 수정을 반영하고 `beluga-root` 자동 동기화를 다시 켜면
-   `beluga-data`의 선언된 정책도 복원된다. 자동 동기화를 끄지 않고 지우기만 하면 selfHeal이 다시 적용한다.
+   `kubectl -n database delete networkpolicy default-deny-all` 후 수정을 반영한다. 수정이 git에 들어간 뒤 둘 다 다시 켜고
+   (`argocd app set beluga-data --sync-policy automated --auto-prune --self-heal`, 이어서 `beluga-root`도 같게)
+   `argocd app get <app> -o json | jq '.spec.syncPolicy.automated'`로 확인한다. 자동 동기화를 끄지 않고 지우기만 하면
+   selfHeal이 다시 적용한다.
 
 정책은 파드만 선택한다: k3s, sshd, API 서버는 계속 닿으므로 `kubectl`로 언제든 복구할 수 있다. deny를 지우는 데
 PostgreSQL 재시작은 필요 없다.
