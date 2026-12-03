@@ -163,6 +163,12 @@ airflow:
   image: "apache/airflow:3.3.0-python3.11@sha256:7c7eda27057370576b845ced1269ec539e50588fb43ad0d3d9d20eff5f629fb6"
   executor: "LocalExecutor"
   uiPort: 8085
+  # D-NP-ORCH-1 (#125): the CiliumNetworkPolicy airflow-kube-apiserver-egress (toEntities kube-apiserver) lets the
+  # KubernetesPodOperator reach the API server under the orchestration default-deny. Same switch as beluga-platform
+  # observability.ciliumEntityEgress. Supported environments (Vagrant/Kakao/colima) run Cilium. Cost: Cilium CRD
+  # required. Escape hatch: false on a non-Cilium cluster drops the CNP, so the KubernetesPodOperator DAGs fail
+  # until a separate API-server egress path is designed (a plain ipBlock is rejected by D-ALERT-14).
+  ciliumEntityEgress: true
   # D-AIRFLOW-RLOG-1 (#408): task logs are also uploaded to SeaweedFS S3 (s3://<bucket>/logs) through
   # the amazon provider's S3 remote log handler, with a bootstrap-owned credential limited to this one
   # bucket (Secret orchestration/airflow-s3-log-credential). Local logs and /clean-logs stay for the

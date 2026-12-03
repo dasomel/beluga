@@ -135,7 +135,7 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 | 19 | gitops-sync | 이 저장소 자체, Argo CD가 동기화 | Argo CD Applications | `targetRevision: HEAD` (자기 참조, 고정 게이트에서 의도적으로 제외) | 해당 없음 (자체 저장소) | [`gitops/apps/beluga-data.yaml:9-10`](../gitops/apps/beluga-data.yaml#L9-L10), [`check-pin-enforcement.py:5-6`](../scripts/ci/check-pin-enforcement.py#L5-L6) |
 | 20-38 | image-registry | 두 차트가 선언한 **고유 컨테이너 이미지 19개** (이전에 태그만 있던 저장소 18개 모두 digest 고정, 나머지는 기존 digest 고정) | kubelet pull | 태그 + OCI index digest | 18개 index digest를 2026-12-03 HTTPS로 두 번 조회; etcd digest `sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39` 확인 | [`platform-asset-inventory.md:104`](platform-asset-inventory.md#L104), [`image-digest-baseline.yaml`](../scripts/ci/image-digest-baseline.yaml), [`check-pin-enforcement.py:40`](../scripts/ci/check-pin-enforcement.py#L40) |
 | 39-42 | pod-runtime | `repo1.maven.org`의 Flink jar 4개 (Kafka SQL connector 3.4.0-1.20, iceberg-flink-runtime 1.7.1, iceberg-aws-bundle 1.7.1, flink-shaded-hadoop-2-uber 2.8.3-10.0); **두** 곳에서 다운로드 | initContainer와 SQL 제출 잡에서 `curl` + `sha256sum -c`; 스크립트는 `set -e` / `set -eu`로 실행 | URL의 정확한 버전 | **예(Yes)**, fail-closed (해시는 차트에 기록) | [`05-flink-operator.yaml:45-56`](../gitops/charts/beluga-data/templates/05-flink-operator.yaml#L45-L56), [`14-flink-jobs.yaml:84`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L84), [`:98-108`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L98-L108) |
-| 43 | pod-runtime | Airflow PyPI 요구사항 및 전이 의존성 전체 | `pip install --no-index --require-hashes -r /pylock/airflow.txt` | 정확한 버전 + universal SHA-256 잠금, 오프라인(고정 이미지에 모든 핀이 이미 있음) | **예(Yes)**, 정적 검사 및 native linux/arm64 dry-run, 고정 이미지에서 `--network none` 설치(D-NP-ORCH-2) | D-UPS-8; `files/pylock/airflow.txt` |
+| 43 | pod-runtime | Airflow PyPI 요구사항 및 전이 의존성 전체 | `pip install --no-index --require-hashes -r /pylock/airflow.txt` | 정확한 버전 + universal SHA-256 잠금, 오프라인(고정 이미지에 모든 핀이 이미 있음) | **예(Yes)**, 정적 검사 및 native linux/arm64 dry-run, 고정 이미지에서 `--network none` 설치, CI에서 `make airflow-lock-offline`로 실행(D-NP-ORCH-2) | D-UPS-8; `files/pylock/airflow.txt` |
 | 44 | pod-runtime | Superset authlib, Trino, PostgreSQL 드라이버 및 전이 의존성 전체 | `uv pip install --require-hashes --no-deps --requirement /pylock/superset.txt` | 정확한 버전 + universal SHA-256 잠금 | **예(Yes)**, 정적 검사 및 native linux/arm64 dry-run | D-UPS-8; `files/pylock/superset.txt` |
 | 45 | pod-runtime | Clickstream `kafka-python-ng` 및 shop `psycopg2-binary` 요구사항 | `/pylock/clickstream.txt`, `/pylock/shop.txt`를 사용한 `pip install --require-hashes` | 정확한 버전 + universal SHA-256 잠금 | **예(Yes)**, 정적 검사 및 native linux/arm64 dry-run | D-UPS-8; `files/pylock/{clickstream,shop}.txt` |
 | 46 | demo-build | `python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159` 베이스 이미지와 `kafka-python-ng==2.2.2` (차트로 배포되지 않음) **2026-12-01 변경, 0절 참고.** | `docker build` | 태그 / 정확한 버전, 해시 없음 | **아니오(No)** | [`demo/clickstream-gen/Dockerfile:2,6`](../demo/clickstream-gen/Dockerfile#L2), [`requirements.txt`](../demo/clickstream-gen/requirements.txt) |
@@ -264,11 +264,18 @@ check, OpenForge status, Manager CI, Manager Images, dbt Image, Flink Image)의 
 
 | 잡 | 차단 호스트 | 원인 | 결정 |
 | --- | --- | --- | --- |
-| Manager Images, dbt Image, Flink Image `build`, `publish`, `merge` | `tuf-repo-cdn.sigstore.dev` | Buildx v0.39 기본 빌드 정책이 Docker 서명 `moby/buildkit`(빌더 부팅), `docker/dockerfile`, syft-scanner 이미지를 Sigstore로 검증한다; TUF 신뢰 루트를 온라인으로 갱신하고 실패하면 바이너리에 내장된 루트로 조용히 대체하며, 그 루트가 만료되면 실패한다 | 그 9개 잡에만 `tuf-repo-cdn.sigstore.dev:443` 허용(검증은 최신 상태로 유지할 통제) |
+| Manager Images, dbt Image, Flink Image `build`, `publish`, `merge` | `tuf-repo-cdn.sigstore.dev` | Buildx(관측 v0.39.1, 표 아래 참고) 기본 빌드 정책이 Docker 서명 `moby/buildkit`(빌더 부팅), `docker/dockerfile`, syft-scanner 이미지를 Sigstore로 검증한다; TUF 신뢰 루트를 온라인으로 갱신하고 실패하면 바이너리에 내장된 루트로 조용히 대체하며, 그 루트가 만료되면 실패한다 | 그 9개 잡에만 `tuf-repo-cdn.sigstore.dev:443` 허용(검증은 최신 상태로 유지할 통제) |
 | SAST `trivy-config`, `trivy-secrets` | `check.trivy.dev` | trivy 업데이트 확인과 사용 통계 핑 | 허용 안 함: 잡 수준 `TRIVY_SKIP_VERSION_CHECK`, `TRIVY_DISABLE_TELEMETRY`(trivy v0.70.0은 둘 다 설정해야 요청을 건너뜀) |
 | Manager CI `test`(스텝 Generate CycloneDX SBOM) | `release-assets.githubusercontent.com`, `nodejs.org` | npx로 받는 `@cyclonedx/cyclonedx-npm`의 선택 의존성 `libxmljs2`가 `prebuild-install`과 `node-gyp` 헤더 다운로드를 실행; XML 검증 전용이고 SBOM은 JSON | 허용 안 함: 그 스텝에 `npm_config_ignore_scripts=true`(JSON 검증은 ajv로 계속 수행) |
 | Manager CI `test`(스텝 Run tests) | `api.test` | `App.auth.test.tsx`에서 `fetch`를 스텁하지 않은 테스트가 실제 fetch로 RFC 6761 테스트 호스트명을 조회 | 허용 안 함: 테스트 파일이 각 테스트 전에 거부하는 `fetch`를 스텁 |
 | Manager CI `test` | `md-hdd-*.blob.storage.azure.net` | 잡 스텝이 아님: 호스티드 러너의 Azure VM 에이전트(python, WireServer `168.63.129.16`도 호출) | 허용 안 함; 예상된 러너 플랫폼 잡음 |
+
+**Buildx 버전(#561 후속).** 위 원인은 2026-12-03 호스티드 러너에 들어 있던 Buildx v0.39.1(그날 dbt Image 실행의
+`docker buildx version`)에서 관측했다. `docker/setup-buildx-action`에는 의도적으로 `version:` 고정을 **두지 않는다**: 지정하면
+액션이 `raw.githubusercontent.com`의 릴리스 JSON과 GitHub 릴리스의 바이너리를 서명·체크섬 검증 없이(v4.4.1) 내려받으므로,
+검증되지 않는 다운로드를 위해 9개 허용 목록을 넓히게 된다. 대신 러너에 사전 설치된 Buildx를 쓴다. 잔여 위험: 러너 이미지 갱신이
+Buildx와 기본 빌드 정책을 바꿀 수 있다; 그때 다른 호스트를 부르면 harden-runner가 차단하고 post-step 로그에
+`domain not allowed`가 남는다(러너 이미지 갱신 뒤 재확인).
 
 - **제안(Proposed):** 1단계, `audit`를 유지하고 각 잡의 엔드포인트 집합을 수집한다(잡별 harden-runner insights를 읽음); 2단계,
   `release.yml` 잡과 `ci.yml`의 `validate`를 먼저 그 목록으로 차단 정책으로 전환한다(예상 구성원: GitHub 호스트, PyPI 호스트,

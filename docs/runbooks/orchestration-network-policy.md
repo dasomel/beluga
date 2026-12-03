@@ -24,6 +24,11 @@ API server in one LocalExecutor pod). Everything not listed is dropped.
 | airflow -> `storage` `app=seaweedfs` S3 port | `airflow-egress` (only with `airflow.remoteLogging.enabled`) | remote task logs; the storage side is `seaweedfs-data-plane-restrict` |
 | airflow -> kube-apiserver 6443/443 | `CiliumNetworkPolicy` `airflow-kube-apiserver-egress` (`toEntities`) | KubernetesPodOperator task pods in `analytics` |
 
+The CiliumNetworkPolicy is gated by `airflow.ciliumEntityEgress` (default `true`, same switch as beluga-platform
+`observability.ciliumEntityEgress`). Set it to `false` only on a cluster without Cilium: the chart then renders no
+Cilium CRD here, but the KubernetesPodOperator DAGs lose their API-server path and fail until a separate egress
+path is designed (a plain `ipBlock` to 443/6443 is rejected by D-ALERT-14).
+
 Not allowed on purpose: Keycloak's in-cluster service, Trino, Lakekeeper, OpenFGA, the internet and the package
 index. The DAG task pods call Keycloak and Trino from `analytics`, not from this pod. The kubelet readiness
 probe comes from the node and is not affected.
@@ -62,14 +67,14 @@ start (for example the offline install reporting a missing distribution, see bel
 
 With D-NP-ORCH-2 the start command runs the lock install with `--no-index`. If a lock change adds a package
 that the pinned image does not already carry, the container exits at once with "No matching distribution
-found". Check before merging a lock change:
+found". CI checks this on every run (`ci.yml` job `validate`, step "Airflow lock offline install"); run it
+locally before merging a lock or image change:
 
 ```bash
-docker run --rm --network none --user 50000:50000 \
-  -v "$PWD/gitops/charts/beluga-data/files/pylock:/pylock:ro" --entrypoint bash \
-  apache/airflow:3.3.0-python3.11@sha256:7c7eda27057370576b845ced1269ec539e50588fb43ad0d3d9d20eff5f629fb6 \
-  -c 'pip install --no-index --no-cache-dir --require-hashes -r /pylock/airflow.txt'
+make airflow-lock-offline   # scripts/ci/check-airflow-offline-install.sh: pinned airflow.image, --network none, user 50000
 ```
+
+`AIRFLOW_IMAGE=<repo:tag@sha256:...>` tests a candidate image before `airflow.image` changes.
 
 Options: move to an image that carries the package, or drop `--no-index` and add a `toFQDNs` allow for the
 package index (as `shop-gen-egress` does), which the D5 preflight in `check-k8s-security-baseline.py` then requires.
@@ -93,6 +98,7 @@ with `kubectl`.
 
 - Static: `python3 tests/test_orchestration_netpol.py`, `python3 scripts/ci/check-networkpolicy-coverage.py`,
   `python3 scripts/ci/check-k8s-security-baseline.py`.
-- Live: `bash tests/39-orchestration-netpol.sh` (required flows from the Airflow pod, denied flows, gateway path),
+- Live: `BASE_DOMAIN=<baseDomain> bash tests/39-orchestration-netpol.sh` (default `local.beluga.internal`; warns when the live
+  `airflow` ApisixRoute host differs; required flows from the Airflow pod, denied flows, gateway path),
   then `tests/27-dbt-medallion.sh`, `tests/28-iceberg-maintenance.sh` (KubernetesPodOperator end to end),
   `tests/38-airflow-remote-logging.sh` (S3) and `tests/22-sso-login-e2e.sh` (Airflow SSO login through the gateway).

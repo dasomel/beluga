@@ -6,6 +6,7 @@ generator lab, full, Kakao Application) and with airflow.remoteLogging.enabled=f
 1. orchestration carries exactly the expected policies: a true namespace-wide default-deny (Ingress+Egress),
    DNS, airflow ingress from the gateway only, airflow egress with a `to` on every rule, and one
    CiliumNetworkPolicy for the Kubernetes API (toEntities kube-apiserver; no toFQDNs).
+   airflow.ciliumEntityEgress=false drops only that CiliumNetworkPolicy.
 2. Every allow is in an earlier ArgoCD sync-wave than the default-deny, which is after the namespace and
    before the Airflow Deployment.
 3. Each allowed destination matches what the Airflow pod is configured to call (DB URL, S3 endpoint,
@@ -195,6 +196,14 @@ class OrchestrationNetpolRender(unittest.TestCase):
                 # No other installer in the pod (init containers copy files only).
                 commands = " ".join(" ".join(c.get("command", [])) for c in dep["spec"]["template"]["spec"]["initContainers"])
                 self.assertNotRegex(commands, r"\bpip\b|https?://")
+
+    def test_cilium_switch_drops_only_the_entity_rule(self):
+        # airflow.ciliumEntityEgress=false (non-Cilium clusters) removes the CNP and nothing else.
+        off = render("--set", "airflow.ciliumEntityEgress=false")
+        self.assertEqual(by_kind(off, "CiliumNetworkPolicy"), {})
+        on = self.profiles["chart default"]
+        self.assertEqual(by_kind(off, "NetworkPolicy"), by_kind(on, "NetworkPolicy"))
+        self.assertEqual(by_kind(off, "Deployment"), by_kind(on, "Deployment"))
 
     def test_dag_pods_run_in_analytics_in_cluster(self):
         for dag in ("dbt_shop_medallion.py", "iceberg_maintenance.py"):

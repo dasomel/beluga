@@ -293,6 +293,7 @@ Every CI workflow check step maps to a documented `Makefile` target or is explic
 | `.github/workflows/ci.yml` | `dbt fixture build and publication gate` | `dbt-check` | Makefile target |
 | `.github/workflows/ci.yml` | `shellcheck + helm lint` | `lint` | Makefile target |
 | `.github/workflows/ci.yml` | `helm template render + YAML syntax validation` | `validate` | Makefile target |
+| `.github/workflows/ci.yml` | `Airflow lock offline install (pinned image, no network)` | `airflow-lock-offline` | Makefile target |
 | `.github/workflows/research-evidence.yml` | `Set up Python` | *(none)* | Non-make: selects Python 3.12 for the validator |
 | `.github/workflows/research-evidence.yml` | `Validate research evidence` | `research-check` | Makefile target |
 | `.github/workflows/research-evidence.yml` | `Validate manager research evidence` | `research-check` | Makefile target, run with `working-directory: manager` against manager's own Makefile (D-MONO-4) |

@@ -233,6 +233,7 @@ Certificate 검사를 우선한다. Gateway passthrough는 백엔드 인증서 �
 | `.github/workflows/ci.yml` | `dbt fixture build and publication gate` | `dbt-check` | Makefile target |
 | `.github/workflows/ci.yml` | `shellcheck + helm lint` | `lint` | Makefile target |
 | `.github/workflows/ci.yml` | `helm template render + YAML syntax validation` | `validate` | Makefile target |
+| `.github/workflows/ci.yml` | `Airflow lock offline install (pinned image, no network)` | `airflow-lock-offline` | Makefile target |
 | `.github/workflows/research-evidence.yml` | `Set up Python` | *(none)* | Non-make: 검증기에 사용할 Python 3.12 선택 |
 | `.github/workflows/research-evidence.yml` | `Validate research evidence` | `research-check` | Makefile target |
 | `.github/workflows/research-evidence.yml` | `Validate manager research evidence` | `research-check` | Makefile target, `working-directory: manager`에서 manager 자체 Makefile로 실행 (D-MONO-4) |

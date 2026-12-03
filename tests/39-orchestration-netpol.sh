@@ -8,6 +8,7 @@
 #   denied: Airflow -> keycloak/openfga in-cluster services, Trino, an internet address; a pod in `default`
 #     and an unlabeled pod in `orchestration` -> airflow:8080; the unlabeled pod -> PostgreSQL;
 #   allowed ingress: the gateway -> Airflow (/api/v2/monitor/health through airflow.<baseDomain>).
+# BASE_DOMAIN (default local.beluga.internal) names the domain; the live ApisixRoute host is cross-checked (warning).
 # It also requires the running Airflow pod to be newer than default-deny-all, so its start (the offline
 # --no-index install, migrations) happened under the deny.
 # Writes: two throwaway curl pods (label purpose=tmp-netpol-check, one in `default`, one in `orchestration`),
@@ -25,6 +26,7 @@ kubectl --kubeconfig "${SOURCE_KUBECONFIG}" config view --minify --flatten > "${
 export KUBECONFIG="${CHECK_DIR}/kubeconfig"
 
 NS="orchestration"
+BASE_DOMAIN="${BASE_DOMAIN:-local.beluga.internal}"
 PROBE_IMAGE="curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13"
 AIRFLOW_SVC="http://airflow.orchestration.svc.cluster.local:8080/api/v2/monitor/health"
 PROBES=("default orch-netpol-default" "${NS} orch-netpol-plain")
@@ -82,13 +84,13 @@ if ! kubectl -n "${NS}" get ciliumnetworkpolicy airflow-kube-apiserver-egress >/
 fi
 log_success "4 NetworkPolicies + 1 CiliumNetworkPolicy present."
 
-HOST="$(kubectl -n "${NS}" get apisixroute airflow -o jsonpath='{.spec.http[0].match.hosts[0]}')"
-BASE_DOMAIN="${HOST#airflow.}"
-if [[ -z "${HOST}" || "${BASE_DOMAIN}" == "${HOST}" ]]; then
-  log_error "cannot derive baseDomain from ApisixRoute ${NS}/airflow (host='${HOST}')"
-  exit 1
+# Test scripts follow BASE_DOMAIN (AGENTS.md domain registry); the live route host is only cross-checked.
+HOST="airflow.${BASE_DOMAIN}"
+ROUTE_HOST="$(kubectl -n "${NS}" get apisixroute airflow -o jsonpath='{.spec.http[0].match.hosts[0]}' 2>/dev/null || true)"
+if [[ "${ROUTE_HOST}" != "${HOST}" ]]; then
+  log_warn "ApisixRoute ${NS}/airflow host is '${ROUTE_HOST:-none}', expected '${HOST}': set BASE_DOMAIN to the cluster's baseDomain (gateway and sso checks below use ${BASE_DOMAIN})."
 fi
-log_info "baseDomain from the airflow route: ${BASE_DOMAIN}"
+log_info "baseDomain: ${BASE_DOMAIN}"
 
 log_info "2. Airflow Ready and started under the deny..."
 kubectl -n "${NS}" rollout status deployment/airflow-webserver --timeout=600s >/dev/null

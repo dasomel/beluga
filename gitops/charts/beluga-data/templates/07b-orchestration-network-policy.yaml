@@ -132,13 +132,15 @@ spec:
         - protocol: TCP
           port: {{ .Values.seaweedfs.s3Port }}
 {{- end }}
+{{- if .Values.airflow.ciliumEntityEgress }}
 ---
 # Egress to the Kubernetes API for the KubernetesPodOperator (in_cluster=True): create/watch/delete the
 # task pods in `analytics`, list events, stream their logs (the API server proxies to the kubelet; this
 # pod never connects to the task pods). Same entity rule as victoria-metrics-entity-egress (#410):
 # KUBERNETES_SERVICE_HOST:443 is translated to the API server on 6443 (k8sServicePort, 03-cni-metallb.sh).
 # Additive with the NetworkPolicies above. Cost: Cilium CRD required (every supported environment runs
-# Cilium, like shop-gen-egress); escape hatch: git revert this file.
+# Cilium, like shop-gen-egress); escape hatch: airflow.ciliumEntityEgress=false (non-Cilium clusters; the
+# KubernetesPodOperator then has no API path) or git revert this file.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -158,6 +160,7 @@ spec:
               protocol: TCP
             - port: "443"
               protocol: TCP
+{{- end }}
 ---
 # Namespace-wide default-deny, applied after the allows above (sync-wave -2).
 apiVersion: networking.k8s.io/v1

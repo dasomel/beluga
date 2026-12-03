@@ -249,3 +249,9 @@ clean:
 .PHONY: research-check
 research-check:
 	python3 scripts/research/check-research-evidence.py
+
+# D-NP-ORCH-2 (#125): the Airflow lock installs offline (--network none) in the pinned Airflow image.
+# Needs docker and one ~1 GB image pull, so it is a separate CI step and deliberately NOT part of `make validate`.
+.PHONY: airflow-lock-offline
+airflow-lock-offline:
+	bash scripts/ci/check-airflow-offline-install.sh

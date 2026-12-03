@@ -24,6 +24,11 @@ Python 잠금 파일을 `--no-index`로 오프라인 설치), #125 T-011/T-015. 
 | airflow -> `storage` `app=seaweedfs` S3 포트 | `airflow-egress`(`airflow.remoteLogging.enabled`일 때만) | 원격 태스크 로그. storage 쪽은 `seaweedfs-data-plane-restrict` |
 | airflow -> kube-apiserver 6443/443 | `CiliumNetworkPolicy` `airflow-kube-apiserver-egress`(`toEntities`) | `analytics`의 KubernetesPodOperator 태스크 파드 |
 
+CiliumNetworkPolicy는 `airflow.ciliumEntityEgress`(기본 `true`, beluga-platform `observability.ciliumEntityEgress`와 같은
+스위치)로 켜고 끈다. Cilium이 없는 클러스터에서만 `false`로 둔다: 그러면 차트가 여기서 Cilium CRD를 렌더하지 않지만
+KubernetesPodOperator DAG는 API 서버 경로를 잃고, 별도 이그레스 경로를 설계할 때까지 실패한다(443/6443으로 가는 단순
+`ipBlock`은 D-ALERT-14가 거부한다).
+
 일부러 허용하지 않은 것: Keycloak 내부 서비스, Trino, Lakekeeper, OpenFGA, 인터넷, 패키지 인덱스. DAG 태스크
 파드가 Keycloak과 Trino를 `analytics`에서 부르며 이 파드는 부르지 않는다. kubelet readiness probe는 노드에서
 오므로 영향이 없다.
@@ -60,14 +65,14 @@ KubernetesPodOperator 태스크가 파드를 만들거나 관찰하지 못함, �
 ### 오프라인 설치 실패
 
 D-NP-ORCH-2로 기동 커맨드는 잠금 파일을 `--no-index`로 설치한다. 잠금 파일 변경이 고정 이미지에 없는 패키지를
-추가하면 컨테이너는 "No matching distribution found"로 곧바로 종료한다. 잠금 파일 변경을 머지하기 전에 확인한다:
+추가하면 컨테이너는 "No matching distribution found"로 곧바로 종료한다. CI가 매 실행마다 확인한다(`ci.yml` 잡
+`validate`, 스텝 "Airflow lock offline install"). 잠금 파일이나 이미지 변경을 머지하기 전에 로컬에서도 돌린다:
 
 ```bash
-docker run --rm --network none --user 50000:50000 \
-  -v "$PWD/gitops/charts/beluga-data/files/pylock:/pylock:ro" --entrypoint bash \
-  apache/airflow:3.3.0-python3.11@sha256:7c7eda27057370576b845ced1269ec539e50588fb43ad0d3d9d20eff5f629fb6 \
-  -c 'pip install --no-index --no-cache-dir --require-hashes -r /pylock/airflow.txt'
+make airflow-lock-offline   # scripts/ci/check-airflow-offline-install.sh: 고정 airflow.image, --network none, 사용자 50000
 ```
+
+`AIRFLOW_IMAGE=<repo:tag@sha256:...>`로 `airflow.image`를 바꾸기 전에 후보 이미지를 시험한다.
 
 선택지: 그 패키지를 포함한 이미지로 옮기거나, `--no-index`를 빼고 패키지 인덱스용 `toFQDNs` 허용을
 (`shop-gen-egress`처럼) 추가한다. 후자는 `check-k8s-security-baseline.py`의 D5 preflight가 요구한다.
@@ -89,6 +94,7 @@ docker run --rm --network none --user 50000:50000 \
 
 - 정적: `python3 tests/test_orchestration_netpol.py`, `python3 scripts/ci/check-networkpolicy-coverage.py`,
   `python3 scripts/ci/check-k8s-security-baseline.py`.
-- 라이브: `bash tests/39-orchestration-netpol.sh`(Airflow 파드의 필수 흐름, 차단 흐름, 게이트웨이 경로), 이어서
+- 라이브: `BASE_DOMAIN=<baseDomain> bash tests/39-orchestration-netpol.sh`(기본 `local.beluga.internal`, 라이브 `airflow`
+  ApisixRoute 호스트가 다르면 경고; Airflow 파드의 필수 흐름, 차단 흐름, 게이트웨이 경로), 이어서
   `tests/27-dbt-medallion.sh`, `tests/28-iceberg-maintenance.sh`(KubernetesPodOperator 종단 간),
   `tests/38-airflow-remote-logging.sh`(S3), `tests/22-sso-login-e2e.sh`(게이트웨이 경유 Airflow SSO 로그인).
