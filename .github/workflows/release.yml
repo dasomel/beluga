@@ -29,15 +29,28 @@ jobs:
       contents: read
       actions: read
     steps:
-      # D-CI-EGRESS-1: release.yml stays on `audit` (baselined in scripts/ci/harden-runner-baseline.yaml):
-      # it runs only on a version tag, so a blocking allow-list could not be exercised before a real
-      # release, and a blocked endpoint would fail the release. Follow-up (#103): read this job's
-      # audit insights from the first tagged run, then switch to `block`. Harden-Runner reads no tag
-      # input, so it runs first; the tag name is still validated before any other step.
+      # D-CI-EGRESS-1 (#103): allow-list from the audit logs of the v0.1.0 and v0.2.0 release runs
+      # (38735534113, 43544000407) plus the Docker Hub hosts of ci.yml `validate` (`make validate` now
+      # pulls the OPA image). Tag-only job: a missing host first shows at the next release; fallback in
+      # RELEASING.md "Egress block on a release run". Harden-Runner reads no tag input, so it runs first;
+      # the tag name is still validated before any other step.
       - name: Harden Runner
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            auth.docker.io:443
+            docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com:443
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
+            files.pythonhosted.org:443
+            get.helm.sh:443
+            github.com:443
+            production.cloudflare.docker.com:443
+            production.cloudfront.docker.com:443
+            pypi.org:443
+            registry-1.docker.io:443
+            registry.npmjs.org:443
 
       - name: Validate release tag name
         env:
@@ -127,15 +140,33 @@ jobs:
       RELEASE_VERSION: ${{ github.ref_name }}
       RELEASE_COMMIT: ${{ github.sha }}
     steps:
-      # D-CI-EGRESS-1: release.yml stays on `audit` (baselined in scripts/ci/harden-runner-baseline.yaml):
-      # it runs only on a version tag, so a blocking allow-list could not be exercised before a real
-      # release, and a blocked endpoint would fail the release. Follow-up (#103): read this job's
-      # audit insights from the first tagged run, then switch to `block`. Harden-Runner reads no tag
-      # input, so it runs first; the tag name is still validated before any other step.
+      # D-CI-EGRESS-1 (#103): allow-list from the audit logs of the v0.1.0 and v0.2.0 release runs
+      # (38735534113, 43544000407): OIDC token + Sigstore Fulcio/Rekor (attest), GitHub/Sigstore TUF
+      # roots and the attestation bundle store (gh attestation verify), uploads.github.com (release
+      # assets); release-assets.githubusercontent.com is for the re-run path (gh release download).
+      # The OIDC request host (run-actions-<shard>.actions.githubusercontent.com) varies by shard and is
+      # left to Harden-Runner's implicit *.actions.githubusercontent.com, like the results receiver.
+      # Tag-only job: a missing host first shows at the next release; fallback in RELEASING.md
+      # "Egress block on a release run". Harden-Runner reads no tag input, so it runs first; the tag
+      # name is still validated before any other step.
       - name: Harden Runner
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            files.pythonhosted.org:443
+            fulcio.sigstore.dev:443
+            get.helm.sh:443
+            github.com:443
+            pypi.org:443
+            rekor.sigstore.dev:443
+            release-assets.githubusercontent.com:443
+            tmaproduction.blob.core.windows.net:443
+            token.actions.githubusercontent.com:443
+            tuf-repo-cdn.sigstore.dev:443
+            tuf-repo.github.com:443
+            uploads.github.com:443
 
       - name: Validate release tag name
         env:
