@@ -76,7 +76,14 @@ function stubFetch(status = 200) {
   return fetchMock;
 }
 
-beforeEach(() => window.history.replaceState(null, '', '/'));
+beforeEach(() => {
+  window.history.replaceState(null, '', '/');
+  // Tests that do not call stubFetch() still mount a signed-in App whose probe queries
+  // /api/v1/me and /api/v1/health. Without this default the real fetch did a DNS lookup of
+  // api.test (RFC 6761 reserved, never resolves) that harden-runner logged as a blocked
+  // egress host in Manager CI (D-CI-EGRESS-1). Reject like an unreachable host instead.
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')));
+});
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();

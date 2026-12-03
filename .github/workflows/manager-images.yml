@@ -65,6 +65,7 @@ jobs:
             production.cloudfront.docker.com:443
             registry-1.docker.io:443
             registry.npmjs.org:443
+            tuf-repo-cdn.sigstore.dev:443
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -150,6 +151,7 @@ jobs:
             production.cloudfront.docker.com:443
             registry-1.docker.io:443
             registry.npmjs.org:443
+            tuf-repo-cdn.sigstore.dev:443
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -223,6 +225,7 @@ jobs:
             production.cloudflare.docker.com:443
             production.cloudfront.docker.com:443
             registry-1.docker.io:443
+            tuf-repo-cdn.sigstore.dev:443
 
       - name: Download digests
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

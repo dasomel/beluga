@@ -182,7 +182,13 @@ jobs:
       - name: Build production web bundle
         run: npm run build
 
+      # D-CI-EGRESS-1: no install scripts for the npx-fetched generator. Its optional libxmljs2
+      # (XML validation only; this SBOM is JSON, validated with ajv) otherwise runs
+      # prebuild-install and a node-gyp fallback that reach release-assets.githubusercontent.com
+      # and nodejs.org, which the allow-list does not admit.
       - name: Generate CycloneDX SBOM
+        env:
+          npm_config_ignore_scripts: "true"
         run: npx --yes @cyclonedx/cyclonedx-npm@6.0.1 --output-file sbom.cdx.json
 
       - name: Upload SBOM artifact

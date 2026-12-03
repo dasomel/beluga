@@ -256,6 +256,20 @@ harden-runner는 자동 생성되는 베이스라인을 제공하며 이를 도�
 [S10]. **D-CI-EGRESS-1 현황:** 태그 전용 `release.yml` 잡 두 개를 뺀 모든 잡이 이제 차단하며, 허용 목록은 정적으로 도출했고(잡별
 insights 없음) G25가 형태를 강제한다; 아래 제안은 릴리스 후속 작업을 위해 남긴다.
 
+**초록 실행의 비치명적 차단(2026-12-04 검토).** 차단된 요청이 항상 잡을 실패시키지는 않는다: 실패를 견디는 스텝은 초록으로 남고
+차단은 Harden-Runner post-step 로그에 `domain not allowed: <host>`로만 나온다. 모든 워크플로(CI, SAST, Supply chain, Docs & ADR
+check, OpenForge status, Manager CI, Manager Images, dbt Image, Flink Image)의 최신 초록 `main` 실행과 Manager CI 및 이미지
+워크플로 세 개의 PR 실행 각 1건에서 이 줄을 찾았다. 증거 등급: CI 실행 로그와 정적 G25 게이트; 아래 변경은 해당 잡의 다음
+실행으로만 증명된다.
+
+| 잡 | 차단 호스트 | 원인 | 결정 |
+| --- | --- | --- | --- |
+| Manager Images, dbt Image, Flink Image `build`, `publish`, `merge` | `tuf-repo-cdn.sigstore.dev` | Buildx v0.39 기본 빌드 정책이 Docker 서명 `moby/buildkit`(빌더 부팅), `docker/dockerfile`, syft-scanner 이미지를 Sigstore로 검증한다; TUF 신뢰 루트를 온라인으로 갱신하고 실패하면 바이너리에 내장된 루트로 조용히 대체하며, 그 루트가 만료되면 실패한다 | 그 9개 잡에만 `tuf-repo-cdn.sigstore.dev:443` 허용(검증은 최신 상태로 유지할 통제) |
+| SAST `trivy-config`, `trivy-secrets` | `check.trivy.dev` | trivy 업데이트 확인과 사용 통계 핑 | 허용 안 함: 잡 수준 `TRIVY_SKIP_VERSION_CHECK`, `TRIVY_DISABLE_TELEMETRY`(trivy v0.70.0은 둘 다 설정해야 요청을 건너뜀) |
+| Manager CI `test`(스텝 Generate CycloneDX SBOM) | `release-assets.githubusercontent.com`, `nodejs.org` | npx로 받는 `@cyclonedx/cyclonedx-npm`의 선택 의존성 `libxmljs2`가 `prebuild-install`과 `node-gyp` 헤더 다운로드를 실행; XML 검증 전용이고 SBOM은 JSON | 허용 안 함: 그 스텝에 `npm_config_ignore_scripts=true`(JSON 검증은 ajv로 계속 수행) |
+| Manager CI `test`(스텝 Run tests) | `api.test` | `App.auth.test.tsx`에서 `fetch`를 스텁하지 않은 테스트가 실제 fetch로 RFC 6761 테스트 호스트명을 조회 | 허용 안 함: 테스트 파일이 각 테스트 전에 거부하는 `fetch`를 스텁 |
+| Manager CI `test` | `md-hdd-*.blob.storage.azure.net` | 잡 스텝이 아님: 호스티드 러너의 Azure VM 에이전트(python, WireServer `168.63.129.16`도 호출) | 허용 안 함; 예상된 러너 플랫폼 잡음 |
+
 - **제안(Proposed):** 1단계, `audit`를 유지하고 각 잡의 엔드포인트 집합을 수집한다(잡별 harden-runner insights를 읽음); 2단계,
   `release.yml` 잡과 `ci.yml`의 `validate`를 먼저 그 목록으로 차단 정책으로 전환한다(예상 구성원: GitHub 호스트, PyPI 호스트,
   Helm/Trivy 다운로드 호스트; 실제 목록은 1단계에서 나옴); 3단계, 나머지 워크플로.
