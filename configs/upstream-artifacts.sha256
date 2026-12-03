@@ -24,3 +24,7 @@ fc307327959aa38ed8f9f7e66d45492bb022a66c3e5da6063958254b9767d179  https://get.he
 # recomputation agreed on 2026-12-01, and the live Vagrant nodes (arm64) run exactly the arm64 binary.
 66ceb8e67edfa547195135d74783bfadc2ecc04a91059e90ae5f70a3dbc98c15  https://github.com/k3s-io/k3s/releases/download/v1.36.6+k3s1/k3s
 49dcecdb4f64f5e92bdc52d204d407fb39729e492f09074488125ee58b6f2895  https://github.com/k3s-io/k3s/releases/download/v1.36.6+k3s1/k3s-arm64
+# D-UPS-9 (#103): exact Helm chart archives for bootstrap; hashes recomputed locally from downloaded .tgz files.
+c5f013912360d1a334f44ef25f36da59ba3414cdb48f466ee12d0c4fdff27883  https://helm.cilium.io/cilium-1.20.0.tgz
+fb06bb584fcb7856f15733b2a6a2aff5b61b5c350687e341c163ae24a5938adc  https://github.com/metallb/metallb/releases/download/metallb-chart-0.16.1/metallb-0.16.1.tgz
+73948033f014820b832dece5f9f3551b58de6227b8300c590a5db8a6ac7893dc  https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/flink-kubernetes-operator-1.15.0-helm.tgz

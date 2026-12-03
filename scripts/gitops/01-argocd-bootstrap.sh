@@ -757,12 +757,11 @@ sed 's/namespace: .*/namespace: streaming/' "${FETCH_DIR}/strimzi.yaml" \
 # 3. Flink Kubernetes Operator (1.15.0) — CRD만 설치하고 오퍼레이터 본체를 빠뜨려
 # FlinkDeployment가 리컨실 없이 방치됐던 갭 수정 (E2E 실측). 웹훅 비활성으로 cert-manager 의존 회피
 log_info "Installing Flink Kubernetes Operator (helm, 1.15.0)..."
-helm repo add flink-operator-repo https://downloads.apache.org/flink/flink-kubernetes-operator-1.15.0/ || true
-helm repo update flink-operator-repo || true
-helm upgrade --install flink-kubernetes-operator flink-operator-repo/flink-kubernetes-operator \
+fetch_verified https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/flink-kubernetes-operator-1.15.0-helm.tgz "${FETCH_DIR}/flink-kubernetes-operator-1.15.0-helm.tgz"
+helm upgrade --install flink-kubernetes-operator "${FETCH_DIR}/flink-kubernetes-operator-1.15.0-helm.tgz" \
   --version 1.15.0 \
   --namespace streaming \
-  --set webhook.create=false || true
+  --set webhook.create=false
 
 # 4. APISIX Ingress Controller CRDs — 컨트롤러 버전 태그(v1.8.0)의 전체 세트
 # master 브랜치는 이미 2.x(ADC 개편) 라인이라 1.8.0과 불일치하고, 일부만 설치하면
