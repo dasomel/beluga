@@ -51,6 +51,7 @@ collapsed to their workload):
 | `streaming/strimzi-cluster-operator` | `kube-apiserver` | 6443 | `strimzi-operator-kube-apiserver-egress` |
 | `streaming/beluga-kafka-entity-operator` | Kafka brokers | 9091 | `kafka-entity-operator-egress`, `kafka-ingress` |
 | `streaming/beluga-kafka-entity-operator` | `kube-apiserver` | 6443 | `kafka-entity-operator-kube-apiserver-egress` |
+| Kafka broker (start-up) | `kube-apiserver` | 6443 | `kafka-broker-kube-apiserver-egress` |
 | Kafka broker | Kafka broker (controller) | 9090 | `kafka-egress`, `kafka-ingress` |
 | `platform-system/victoria-metrics` | `streaming/flink-cluster` (JM) | 9249 | `flink-cluster-ingress` (+ `victoria-metrics-egress`) |
 | every pod above | `kube-system/coredns` | 53 | `allow-cluster-dns` |
@@ -72,6 +73,7 @@ start).
 | any | -> `kube-system` `kube-dns` UDP/TCP 53 | `allow-cluster-dns` | name resolution |
 | Kafka nodes | <- other nodes and the cluster operator 9090; <- those and the entity operator 9091; <- the cluster operator 8443 | `kafka-ingress` | KRaft quorum, replication/internal clients, Kafka agent (same peers as Strimzi's generated policy) |
 | Kafka nodes | <- `debezium-connect`, `flink-cluster`, the brokers 9092; <- `clickstream-gen` on the SCRAM TLS port (9095) | `kafka-ingress` | the plain and TLS client listeners (9092 rule absent with `strimzi.oauthListener`) |
+| Kafka nodes | -> Kubernetes API (start-up only: the trustbundle Secret during the KRaft storage format, D-NP-STREAM-API-1) | `kafka-broker-kube-apiserver-egress` | without it a restarted broker crash-loops with `Failed to retrieve Secret beluga-kafka-trustbundle` |
 | Kafka nodes | -> other nodes 9090/9091/9092 | `kafka-egress` | quorum, replication, Kafka CLI in a broker pod; with `strimzi.oauthListener` also `platform-system` `app=apisix` 443 (JWKS through the gateway) |
 | Strimzi cluster operator | -> Kafka nodes 9090/9091/8443; Kubernetes API | `strimzi-operator-egress`, `strimzi-operator-kube-apiserver-egress` | reconcile, admin client, broker state |
 | entity operator | -> Kafka nodes 9091; Kubernetes API | `kafka-entity-operator-egress`, `kafka-entity-operator-kube-apiserver-egress` | KafkaTopic/KafkaUser reconcile |

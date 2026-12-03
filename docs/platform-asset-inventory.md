@@ -67,7 +67,7 @@ A total of 45 distinct declared workloads are rendered across the listed profile
 
 ## 2. Custom Resources & Operator Managed Assets
 
-A total of 65 distinct custom resources are declared across the listed profiles.
+A total of 66 distinct custom resources are declared across the listed profiles.
 
 | Custom Resource Identifier | Kind | API Version | Namespace | Controlling Operator | Profile | Declared Source |
 |---|---|---|---|---|---|---|
@@ -122,6 +122,7 @@ A total of 65 distinct custom resources are declared across the listed profiles.
 | `CiliumNetworkPolicy/streaming/clickstream-gen-package-index-egress` | CiliumNetworkPolicy | `cilium.io/v2` | `streaming` | Cilium | default | [`beluga-data/templates/03b-streaming-network-policy.yaml`](../gitops/charts/beluga-data/templates/03b-streaming-network-policy.yaml) |
 | `CiliumNetworkPolicy/streaming/flink-cluster-kube-apiserver-egress` | CiliumNetworkPolicy | `cilium.io/v2` | `streaming` | Cilium | default | [`beluga-data/templates/03b-streaming-network-policy.yaml`](../gitops/charts/beluga-data/templates/03b-streaming-network-policy.yaml) |
 | `CiliumNetworkPolicy/streaming/flink-operator-kube-apiserver-egress` | CiliumNetworkPolicy | `cilium.io/v2` | `streaming` | Cilium | default | [`beluga-data/templates/03b-streaming-network-policy.yaml`](../gitops/charts/beluga-data/templates/03b-streaming-network-policy.yaml) |
+| `CiliumNetworkPolicy/streaming/kafka-broker-kube-apiserver-egress` | CiliumNetworkPolicy | `cilium.io/v2` | `streaming` | Cilium | default | [`beluga-data/templates/03b-streaming-network-policy.yaml`](../gitops/charts/beluga-data/templates/03b-streaming-network-policy.yaml) |
 | `CiliumNetworkPolicy/streaming/kafka-entity-operator-kube-apiserver-egress` | CiliumNetworkPolicy | `cilium.io/v2` | `streaming` | Cilium | default | [`beluga-data/templates/03b-streaming-network-policy.yaml`](../gitops/charts/beluga-data/templates/03b-streaming-network-policy.yaml) |
 | `CiliumNetworkPolicy/streaming/strimzi-operator-kube-apiserver-egress` | CiliumNetworkPolicy | `cilium.io/v2` | `streaming` | Cilium | default | [`beluga-data/templates/03b-streaming-network-policy.yaml`](../gitops/charts/beluga-data/templates/03b-streaming-network-policy.yaml) |
 | `FlinkDeployment/streaming/flink-cluster` | FlinkDeployment | `flink.apache.org/v1beta1` | `streaming` | Flink Kubernetes Operator | default | [`beluga-data/templates/05-flink-operator.yaml`](../gitops/charts/beluga-data/templates/05-flink-operator.yaml) |
