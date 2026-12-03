@@ -27,7 +27,8 @@ Python 잠금 파일을 `--no-index`로 오프라인 설치), #125 T-011/T-015. 
 CiliumNetworkPolicy는 `airflow.ciliumEntityEgress`(기본 `true`, beluga-platform `observability.ciliumEntityEgress`와 같은
 스위치)로 켜고 끈다. Cilium이 없는 클러스터에서만 `false`로 둔다: 그러면 차트가 여기서 Cilium CRD를 렌더하지 않지만
 KubernetesPodOperator DAG는 API 서버 경로를 잃고, 별도 이그레스 경로를 설계할 때까지 실패한다(443/6443으로 가는 단순
-`ipBlock`은 D-ALERT-14가 거부한다).
+`ipBlock`은 D-ALERT-14가 거부한다). `tests/39-orchestration-netpol.sh`는 이 CiliumNetworkPolicy를 요구하므로
+스위치가 `false`인 동안에는 실패한다.
 
 일부러 허용하지 않은 것: Keycloak 내부 서비스, Trino, Lakekeeper, OpenFGA, 인터넷, 패키지 인덱스. DAG 태스크
 파드가 Keycloak과 Trino를 `analytics`에서 부르며 이 파드는 부르지 않는다. kubelet readiness probe는 노드에서

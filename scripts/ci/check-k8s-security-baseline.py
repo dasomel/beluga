@@ -440,10 +440,11 @@ def build_report(resources: list[dict], manifests: dict[str, str]) -> dict:
 # D-NP-ORCH-2 (#125): an install whose own command carries --no-index and no find-links source
 # never contacts an index, so it needs no FQDN allow. The command ends at the next shell separator, so a
 # flag on another command does not count. A backslash-newline continues the same command, so it is joined
-# first (otherwise a find-links source on the continued line would be missed). Cost: one more rule; escape
-# hatch: drop --no-index (allow required).
+# first (otherwise a find-links source on the continued line would be missed). Only an odd run of
+# backslashes before the newline continues the line: `\\` + newline is an escaped backslash and a real
+# command end. Cost: one more rule; escape hatch: drop --no-index (allow required).
 _SHELL_COMMAND_END = re.compile(r"&&|\|\||[;|\n]")
-_LINE_CONTINUATION = re.compile(r"\\\r?\n")
+_LINE_CONTINUATION = re.compile(r"(?<!\\)((?:\\\\)*)\\\r?\n")
 
 
 def pip_install_uses_index(match: re.Match) -> bool:
@@ -470,7 +471,7 @@ def egress_preflight_errors(resources: list[dict], coverage: dict) -> list[str]:
         commands = " ".join(str(value) for container in
                             (spec.get("containers") or []) + (spec.get("initContainers") or [])
                             for field in ("command", "args") for value in container.get(field, []))
-        commands = _LINE_CONTINUATION.sub(" ", commands)
+        commands = _LINE_CONTINUATION.sub(r"\1 ", commands)
         if "repo1.maven.org" in commands:
             required.setdefault(ns, set()).add("repo1.maven.org")
         if any(pip_install_uses_index(match) for match in
