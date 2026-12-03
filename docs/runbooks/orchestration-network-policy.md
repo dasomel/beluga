@@ -27,7 +27,8 @@ API server in one LocalExecutor pod). Everything not listed is dropped.
 The CiliumNetworkPolicy is gated by `airflow.ciliumEntityEgress` (default `true`, same switch as beluga-platform
 `observability.ciliumEntityEgress`). Set it to `false` only on a cluster without Cilium: the chart then renders no
 Cilium CRD here, but the KubernetesPodOperator DAGs lose their API-server path and fail until a separate egress
-path is designed (a plain `ipBlock` to 443/6443 is rejected by D-ALERT-14).
+path is designed (a plain `ipBlock` to 443/6443 is rejected by D-ALERT-14). `tests/39-orchestration-netpol.sh` requires the
+CiliumNetworkPolicy and fails while the switch is `false`.
 
 Not allowed on purpose: Keycloak's in-cluster service, Trino, Lakekeeper, OpenFGA, the internet and the package
 index. The DAG task pods call Keycloak and Trino from `analytics`, not from this pod. The kubelet readiness

@@ -31,8 +31,10 @@ command -v docker >/dev/null || { echo "FAIL: docker is required" >&2; exit 1; }
 echo "Image: $AIRFLOW_IMAGE"
 docker pull --quiet "$AIRFLOW_IMAGE" >/dev/null
 
-# Same installer invocation as the airflow container command in 07-airflow.yaml.
-out="$(docker run --rm --network none --user 50000 --cap-drop ALL --security-opt no-new-privileges \
+# Same installer invocation and identity as the airflow container in 07-airflow.yaml (runAsUser/runAsGroup
+# 50000, read-only root filesystem).
+out="$(docker run --rm --network none --user 50000:50000 --read-only --tmpfs /tmp \
+  --cap-drop ALL --security-opt no-new-privileges \
   -v "$LOCK:/pylock/airflow.txt:ro" --entrypoint bash "$AIRFLOW_IMAGE" \
   -c 'pip install --no-index --no-cache-dir --require-hashes -r /pylock/airflow.txt' 2>&1)" || {
   printf '%s\n' "$out" >&2

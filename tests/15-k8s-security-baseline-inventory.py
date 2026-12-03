@@ -172,6 +172,8 @@ class NetworkPolicyCoverageTests(unittest.TestCase):
             # A backslash-newline continues the same command: the find-links source still counts.
             f"{install} --no-index \\\n  --find-links https://example.org/wheels -r /pylock/a.txt",
             f"{install} --no-index \\\r\n  -fhttps://example.org/wheels -r /pylock/a.txt",
+            # An escaped backslash followed by a continuation (odd run of three) still continues.
+            f"{install} --no-index x\\\\\\\n  --find-links https://example.org/wheels -r /pylock/a.txt",
         ]
         for script in online:
             with self.subTest(script=script):
@@ -180,6 +182,8 @@ class NetworkPolicyCoverageTests(unittest.TestCase):
             f"{install} --no-index --no-cache-dir --require-hashes -r /pylock/a.txt && \\\nairflow db migrate",
             f"uv {install} --no-index --require-hashes -r /pylock/a.txt",
             f"{install} --no-index \\\n  --require-hashes -r /pylock/a.txt",
+            # An escaped backslash before the newline ends the command: the next line is a separate command.
+            f"{install} --no-index -r /pylock/a.txt \\\\\n  echo --find-links https://example.org/wheels",
         ]
         for script in offline:
             with self.subTest(script=script):
