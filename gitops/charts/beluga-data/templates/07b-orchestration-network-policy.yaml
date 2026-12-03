@@ -73,8 +73,8 @@ spec:
 ---
 # Egress (airflow pod), every destination has `to`:
 #   - database/postgres-main:5432: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN (postgres-main-rw), `airflow db
-#     migrate` / `fab-db migrate` at start and every scheduler/API query. The database namespace has no
-#     ingress default-deny, so no counterpart rule.
+#     migrate` / `fab-db migrate` at start and every scheduler/API query. Counterpart: database
+#     postgres-main-ingress admits orchestration app=airflow (D-NP-DB-1).
 #   - platform-system/apisix:443: webserver_config.py points authlib at https://sso.<baseDomain>
 #     (server_metadata_url, token, userinfo; the discovery document's jwks_uri is the same public host).
 #     That name resolves to the gateway (MetalLB VIP on Vagrant, fixed ClusterIP on Kakao, D-KAKAO-2) and

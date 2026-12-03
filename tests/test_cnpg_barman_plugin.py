@@ -276,8 +276,17 @@ class PostgresMainPluginTest(unittest.TestCase):
                           and f.get("podSelector", {}).get("matchLabels", {}).get("cnpg.io/cluster") == "postgres-main"
                           for f in r["from"])]
         self.assertTrue(any({"protocol": "TCP", "port": 8333} in r["ports"] for r in allowed))
-        self.assertFalse([d for d in self.data if d["kind"] == "NetworkPolicy" and d["metadata"]["namespace"] == "database"],
-                         "a policy in database would need egress to S3 and the API server for the sidecar")
+        # D-NP-DB-1 (#125): database is default-deny, so the sidecar's own egress must name S3 and the API server.
+        egress = one(self.data, "NetworkPolicy", "postgres-main-egress")["spec"]
+        self.assertEqual(egress["podSelector"], {"matchLabels": {"cnpg.io/cluster": "postgres-main"}})
+        self.assertTrue(any(
+            any(t.get("namespaceSelector", {}).get("matchLabels", {}).get("kubernetes.io/metadata.name") == "storage"
+                and t.get("podSelector", {}).get("matchLabels", {}).get("app") == "seaweedfs" for t in r["to"])
+            and {"protocol": "TCP", "port": 8333} in r["ports"] for r in egress["egress"]),
+            "postgres-main-egress must allow the sidecar to reach SeaweedFS S3")
+        api = one(self.data, "CiliumNetworkPolicy", "postgres-main-kube-apiserver-egress")["spec"]
+        self.assertEqual(api["endpointSelector"], {"matchLabels": {"cnpg.io/cluster": "postgres-main"}})
+        self.assertEqual(api["egress"][0]["toEntities"], ["kube-apiserver"])
 
 
 if __name__ == "__main__":

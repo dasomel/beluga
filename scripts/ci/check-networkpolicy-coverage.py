@@ -81,7 +81,7 @@ WORKLOAD_KINDS = {"Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"}
 # coverage and drops out of the baseline; only growth beyond it is blocked.
 ACCEPTED_BASELINE_NAMESPACES = frozenset({
     "iam",
-    "database",
+    # database left the ceiling with its default-deny (#125 T-015, D-NP-DB-1); it may not return.
     # orchestration left the ceiling with its default-deny (#125 T-015, D-NP-ORCH-1); it may not return.
     "streaming",
     # analytics left the ceiling with its default-deny (#125 T-015, D-NP-ANA-1); it may not return.
