@@ -21,8 +21,8 @@ alerts in the Alertmanager UI.
 
 ## Enable (once per cluster)
 
-The chart ships `portal.enabled: false` until the Manager images that contain the intake are pinned. The PR that
-pins them flips the toggle. Before that PR is synced:
+The chart ships `portal.enabled: true` since the Manager images were pinned to the main `2f3ed0d` build, which
+contains the intake. On a cluster that predates that pin, before it is synced:
 
 1. Create the Secret (idempotent, prints no secret; needs `beluga-credentials`, so run after a full bootstrap):
 

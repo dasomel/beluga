@@ -76,11 +76,10 @@ observability:
     # receiver 블록이 켜져 있으면 critical/warning은 그쪽에도 간다). URL과 토큰은 부트스트랩이 만드는 Secret
     # alertmanager-portal-receiver(url, token 키; Manager는 token만 마운트)에서만 읽는다. egress(Alertmanager ->
     # manager-domain-api:8787)와 Manager 인그레스(Alertmanager 파드만)는 차트가 함께 렌더한다.
-    # 아직 false: 고정된 Manager 이미지(2b0170b)에는 수신 엔드포인트가 없다. 이 변경을 포함한 main 빌드로 이미지를
-    # 고정하는 PR에서 true로 바꾼다(D-MQH-3/#460와 같은 2단계). 켜기 전에 01-argocd-bootstrap.sh
-    # --alert-receiver-secrets-only 를 실행한다. 비용: 클러스터 내부 평문 HTTP 위의 bearer 토큰; 탈출구: false.
+    # 켜짐: Manager 이미지가 수신 엔드포인트를 포함한 main 2f3ed0d 빌드로 고정됐다(D-MQH-3/#460와 같은 2단계의
+    # 둘째 단계). 기존 클러스터는 동기화 전에 01-argocd-bootstrap.sh --alert-receiver-secrets-only 를 실행한다. 비용: 클러스터 내부 평문 HTTP 위의 bearer 토큰; 탈출구: false.
     portal:
-      enabled: false
+      enabled: true
       name: manager-portal
       secretName: alertmanager-portal-receiver
     # D-ALERT-3: 외부 수신 채널은 미결정, 기본 null 수신자. 비용: 자동 통지 없음;

@@ -43,6 +43,8 @@ BOOTSTRAP_KEYS = {
     "shop-generator-db": ("database", "username password"),
     # D-BCP-2: manager-db 백업 S3 자격 증명(ensure_manager_db_backup_secrets) — ObjectStore manager-db-backups가 읽는다.
     "manager-db-backup-s3-credential": ("platform-system", "access-key secret-key"),
+    # D-ALERT-34: Alertmanager → Manager 포털 수신자 URL·bearer 토큰(ensure_alert_receiver_secret).
+    "alertmanager-portal-receiver": ("platform-system", "url token"),
     # D-MSSO-15: GitHub App 식별자(소유자가 만든 Secret, Git 밖). 개인 키(private-key.pem)는 인증서가 아니라
     # 아래 OWNER_PROVIDED_APP_KEY로만 면제한다.
     "manager-github-app": ("platform-system", "app-id installation-id"),

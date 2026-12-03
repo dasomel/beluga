@@ -21,8 +21,8 @@ Alertmanager는 모든 경보를 Manager 인테이크 `POST /api/v1/alerts/alert
 
 ## 켜기 (클러스터당 한 번)
 
-인테이크가 든 Manager 이미지를 고정하기 전까지 차트는 `portal.enabled: false`로 배포한다. 그 이미지를 고정하는 PR이
-토글을 켠다. 그 PR을 동기화하기 전에:
+Manager 이미지를 인테이크가 든 main `2f3ed0d` 빌드로 고정한 뒤로 차트는 `portal.enabled: true`로 배포한다. 그 고정
+이전부터 있던 클러스터에서는 이를 동기화하기 전에:
 
 1. Secret을 만든다(멱등, 비밀 출력 없음. `beluga-credentials`가 필요하므로 전체 부트스트랩 뒤에 실행):
 

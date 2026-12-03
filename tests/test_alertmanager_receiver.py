@@ -6,6 +6,9 @@ Offline render checks, no cluster and no notification delivery:
 2. enabled adds one receiver that reads its URL from a Secret file, routes critical/warning to it,
    keeps Watchdog on the default receiver, and opens only the egress rules given in values;
 3. enabling it without a Secret reference, without an egress rule, or with a bad type/name fails.
+
+The internal portal receiver (D-ALERT-34) is on by default; these checks render with it off so they isolate this
+receiver. Both together are covered in test_alertmanager_portal_receiver.py.
 """
 import copy
 import json
@@ -23,6 +26,7 @@ from alerting_rule_contract import expected_alertmanager_config, validate_receiv
 
 CHART = ROOT / "gitops/charts/beluga-platform"
 VALUES = yaml.safe_load((CHART / "values.yaml").read_text())["observability"]["alertmanager"]
+VALUES["portal"]["enabled"] = False  # matches PORTAL_OFF below
 SINK = [{"to": [{"podSelector": {"matchLabels": {"app": "alert-sink"}}}],
          "ports": [{"protocol": "TCP", "port": 8080}]}]
 PREFIX = "observability.alertmanager."
@@ -31,8 +35,11 @@ ENABLE = ["--set", PREFIX + "receiver.enabled=true",
           "--set-json", PREFIX + "extraEgress=" + json.dumps(SINK)]
 
 
+PORTAL_OFF = ["--set", "observability.alertmanager.portal.enabled=false"]
+
+
 def render(*flags):
-    return subprocess.run(["helm", "template", "beluga-platform", str(CHART), *flags], capture_output=True,
+    return subprocess.run(["helm", "template", "beluga-platform", str(CHART), *PORTAL_OFF, *flags], capture_output=True,
                           text=True, env={**os.environ, "KUBECONFIG": os.devnull})
 
 

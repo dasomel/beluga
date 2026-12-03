@@ -2,7 +2,7 @@
 """D-ALERT-34: the internal portal (Beluga Manager) Alertmanager receiver.
 
 Offline render checks, no cluster and no delivery:
-1. off (current default, until the Manager image with the intake is pinned): nothing about the portal renders;
+1. on by default since the Manager image with the intake is pinned (main 2f3ed0d); off renders nothing of it;
 2. on: one webhook receiver reading URL and bearer token from files of the bootstrap Secret, Watchdog routed only
    to the portal every 10m, every other alert to the portal with `continue: true`, egress to manager-domain-api:8787
    only, the Manager mounting the token key only, and an ingress policy admitting Alertmanager pods only;
@@ -28,6 +28,7 @@ CHART = ROOT / "gitops/charts/beluga-platform"
 VALUES = yaml.safe_load((CHART / "values.yaml").read_text())["observability"]["alertmanager"]
 PREFIX = "observability.alertmanager."
 ON = ["--set", PREFIX + "portal.enabled=true"]
+OFF = ["--set", PREFIX + "portal.enabled=false"]
 SINK = [{"to": [{"podSelector": {"matchLabels": {"app": "alert-sink"}}}], "ports": [{"protocol": "TCP", "port": 8080}]}]
 
 
@@ -55,15 +56,18 @@ def values(**portal):
 
 
 class PortalReceiverTest(unittest.TestCase):
-    def test_off_by_default_renders_nothing_of_the_portal(self):
-        self.assertIs(VALUES["portal"]["enabled"], False)
+    def test_on_by_default_and_off_renders_nothing_of_the_portal(self):
+        self.assertIs(VALUES["portal"]["enabled"], True)
         self.assertEqual(VALUES["portal"]["secretName"], "alertmanager-portal-receiver")
-        result = render()
+        default, on = render(), render(*ON)
+        self.assertEqual(default.returncode, 0, default.stderr)
+        self.assertEqual(default.stdout, on.stdout)
+        result = render(*OFF)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("alertmanager-portal", result.stdout)
         self.assertNotIn("ALERT_INTAKE_TOKEN_FILE", result.stdout)
         self.assertNotIn("manager-alert-intake-ingress", result.stdout)
-        validate_receiver_wiring(docs_of(result), VALUES)
+        validate_receiver_wiring(docs_of(result), values(enabled=False))
 
     def test_on_renders_receiver_routes_secrets_and_network(self):
         result = render(*ON)
@@ -84,7 +88,7 @@ class PortalReceiverTest(unittest.TestCase):
         egress = find(docs, "NetworkPolicy", "alertmanager-egress")["spec"]["egress"]
         self.assertEqual(egress[1:], [PORTAL_EGRESS])
         # Only Alertmanager, the Manager and the network policies change; no Secret is rendered by the chart.
-        default_docs = docs_of(render())
+        default_docs = docs_of(render(*OFF))
         self.assertEqual(len(docs), len(default_docs) + 1)
         self.assertFalse(any(d["kind"] == "Secret" and "portal" in d["metadata"]["name"] for d in docs))
         key = lambda d: (d["kind"], d["metadata"].get("namespace", ""), d["metadata"]["name"])  # noqa: E731
@@ -147,7 +151,7 @@ class PortalReceiverTest(unittest.TestCase):
                 with self.assertRaises((ValueError, StopIteration)):
                     validate_receiver_wiring(bad, v)
         with self.assertRaises(ValueError):
-            validate_receiver_wiring(docs, VALUES)  # rendered on although values say off
+            validate_receiver_wiring(docs, values(enabled=False))  # rendered on although values say off
 
 
 class PortalBootstrapTest(unittest.TestCase):
