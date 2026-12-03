@@ -85,9 +85,13 @@ make airflow-lock-offline   # scripts/ci/check-airflow-offline-install.sh: 고�
 1. 이 정책을 추가한 커밋을 `git revert`하고 푸시해 ArgoCD가 `beluga-data`를 동기화하게 한다(`prune: true`가 정책
    다섯 개를 지운다). 같은 revert에서 `orchestration`이 `scripts/ci/networkpolicy-baseline.yaml`과
    `ACCEPTED_BASELINE_NAMESPACES`로 돌아간다(커밋 전체를 되돌리면 그렇게 된다).
-2. 동기화 자체가 막힌 비상시: `beluga-data` 자동 동기화를 끄고(`argocd app set beluga-data --sync-policy none`),
-   `kubectl -n orchestration delete networkpolicy default-deny-all` 후 수정을 반영하고 자동 동기화를 다시 켠다.
-   자동 동기화를 끄지 않고 지우기만 하면 selfHeal이 다시 적용한다.
+2. 동기화 자체가 막힌 비상시: 상위 `beluga-root`의 자동 동기화를 먼저 끄고 `beluga-data`도 끈다
+   (`argocd app set beluga-root --sync-policy none`, `argocd app set beluga-data --sync-policy none`; `beluga-data`만
+   끄면 `beluga-root`의 selfHeal이 git 선언대로 자동 동기화를 되살린다). 그다음
+   `kubectl -n orchestration delete networkpolicy default-deny-all` 후 수정을 반영한다. 수정이 git에 들어간 뒤 둘 다 다시 켜고
+   (`argocd app set beluga-data --sync-policy automated --auto-prune --self-heal`, 이어서 `beluga-root`도 같게)
+   `argocd app get <app> -o json | jq '.spec.syncPolicy.automated'`로 확인한다. 자동 동기화를 끄지 않고 지우기만 하면
+   selfHeal이 다시 적용한다.
 
 정책은 파드만 선택한다. k3s, sshd, API 서버는 계속 닿으므로 `kubectl`로 언제나 복구할 수 있다.
 

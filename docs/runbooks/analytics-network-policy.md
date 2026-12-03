@@ -101,9 +101,13 @@ Preferred: add the missing allow (above). Otherwise:
    nine policies). Re-add `analytics` to `scripts/ci/networkpolicy-baseline.yaml` and
    `ACCEPTED_BASELINE_NAMESPACES` in the same revert (the revert does this when it is the whole commit). The
    DAG label is harmless without the policies.
-2. Break-glass if the sync itself is blocked: disable auto-sync on `beluga-data`
-   (`argocd app set beluga-data --sync-policy none`), `kubectl -n analytics delete networkpolicy default-deny-all`,
-   fix forward, then re-enable auto-sync. A plain delete without disabling auto-sync is re-applied by selfHeal.
+2. Break-glass if the sync itself is blocked: disable auto-sync on the parent `beluga-root` first, then on
+   `beluga-data` (`argocd app set beluga-root --sync-policy none`, `argocd app set beluga-data --sync-policy none`;
+   with only `beluga-data` disabled, `beluga-root` selfHeal restores its auto-sync from git). Then
+   `kubectl -n analytics delete networkpolicy default-deny-all` and fix forward. Once the fix is in git, re-enable both
+   (`argocd app set beluga-data --sync-policy automated --auto-prune --self-heal`, then the same for `beluga-root`)
+   and check `argocd app get <app> -o json | jq '.spec.syncPolicy.automated'`. A plain delete without disabling
+   auto-sync is re-applied by selfHeal.
 
 Policies select pods only: k3s, sshd and the API server stay reachable, so the cluster is always recoverable
 with `kubectl`.

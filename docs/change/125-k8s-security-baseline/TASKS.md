@@ -41,7 +41,7 @@ container recipe):** `6/11 namespaces missing full default-deny, 2/39 workloads 
 gap`, exit 0; `--strict` exits 1 with `FAIL: --strict: 8 gap(s) remain` (6 namespaces + 2 workloads). G7
 reports 5 covered namespaces and 4 baselined.
 
-**After the database default-deny (2026-12-04, branch `feat/gitops-netpol-default-deny-ns3`, same
+**After the database default-deny (2026-12-04, branch `feat/gitops-netpol-default-deny-database`, same
 container recipe):** `5/11 namespaces missing full default-deny, 2/39 workloads have a runtime-security
 gap`, exit 0; `--strict` exits 1 with `FAIL: --strict: 7 gap(s) remain` (5 namespaces + 2 workloads). G7
 reports 6 covered namespaces and 3 baselined.
