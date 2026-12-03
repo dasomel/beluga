@@ -218,7 +218,7 @@ observation, not a stable fact.
 | A malicious package or build script cannot use unrestricted CI egress | **Not met** | `egress-policy: audit` everywhere; nothing blocks |
 | Build-time dependency inventory is in the release SBOM | **Not met** | The release SBOM lists `VERSIONS.md` rows and rendered images only ([`generate_sbom.py:1-10`](../scripts/release/generate_sbom.py#L1-L10)); no jars, no pip packages, no installer scripts, no CI tools. Owned by the #100 proposal; the inventory here is its input |
 | Provenance links source -> dependency set -> builder -> artifact digest | **Not met** | The attested subjects are the evidence files listed in `SHA256SUMS` via `subject-checksums` (`SHA256SUMS` itself is not attested) ([`release.yml:167-170`](../.github/workflows/release.yml#L167-L170)); no dependency set, no deployed-image digest. See the #100 and #10 proposals |
-| Compromised-package rollback is reproducible | **Not met** | Rollback is `git revert` plus an Argo CD sync ([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); no quarantine list, no procedure for yanked versions, tag-only images are not reproducible; runtime Python packages now use hash-verified locks (D-UPS-8) |
+| Compromised-package rollback is reproducible | **Not met** | Rollback is `git revert` plus an Argo CD sync ([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); no quarantine list, no procedure for yanked versions, images brought in by upstream manifests and charts are not enumerated or digest-pinned by the repository (the charts' own images are digest-pinned since D-UPS-10); runtime Python packages now use hash-verified locks (D-UPS-8) |
 | Offline / air-gapped profile consumes only an approved bundle | **Not met** | No such profile exists; every phase in section 1 reaches the network. Evidence-bundle verification is offline, artifact acquisition is not |
 | Negative tests: dependency substitution, yanked version, unexpected egress | **Partial** | Substitution only for the manifest helper (7 negative fixtures); nothing for yanked versions or egress |
 
@@ -299,7 +299,7 @@ traffic [S10]; the repository runs it in observation mode only.
 - **Proposed rollback procedure** (documentation task): (1) add the entry to the quarantine list; (2) revert the bump commit
   (existing path, [`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); (3) re-render, re-lock and re-run `make validate`; (4) if an
   affected release exists, record it in the release notes; (5) revoke or rotate credentials the compromised artifact could have
-  read (it ran inside the cluster or the runner). Reproducibility is only as good as the pins: the remaining build/runtime gaps in section 1 (k3s channel, Vagrant box, runner image) remain, so the rollback target cannot yet be rebuilt identically.
+  read (it ran inside the cluster or the runner). Reproducibility is only as good as the pins: the remaining build/runtime gaps in section 1 (Vagrant box, runner image, Node minor, and images brought in by upstream manifests that no repository file enumerates) remain, so the rollback target cannot yet be rebuilt identically.
 - **Proposed offline bundle:** an "approved artifact set" directory = the lock file plus the artifacts it lists (manifests, chart
   archives, jars, installer, images exported by digest, Python wheels). A verification command checks every file against the lock
   with no network, in the style of the existing offline evidence verification ([`evidence_bundle.py:114-207`](../scripts/release/evidence_bundle.py#L114-L207)).
