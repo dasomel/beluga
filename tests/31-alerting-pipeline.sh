@@ -261,14 +261,16 @@ def check_portal(am):
                  'cnpg.io/cluster=manager-db,cnpg.io/instanceRole=primary', '-o', 'json')['items']
                  if not p['metadata'].get('deletionTimestamp')]
     require(len(primaries) == 1, f'expected one manager-db primary pod, found {primaries}; ' + hint)
-    database = kubectl('-n', 'platform-system', 'get', 'cluster', 'manager-db', '-o', 'json')['spec'].get(
-        'bootstrap', {}).get('initdb', {}).get('database', 'app')
+    database = kubectl('-n', 'platform-system', 'get', 'clusters.postgresql.cnpg.io', 'manager-db', '-o', 'json')[
+        'spec'].get('bootstrap', {}).get('initdb', {}).get('database', 'manager')
     age = subprocess.check_output([
         'kubectl', '-n', 'platform-system', 'exec', primaries[0], '-c', 'postgres', '--',
         'psql', '-d', database, '-AtXc', age_sql,
     ], text=True, timeout=60).strip()
-    require(age.isdigit() and int(age) <= 900,
-            f'Manager Watchdog heartbeat is missing or older than 15 minutes (age={age or "missing"} seconds); ' + hint)
+    # Watchdog is re-sent on a group_interval tick after repeat_interval, so about every 15 min (10m + 5m); use the
+    # Manager's own stale bound (HEARTBEAT_STALE_AFTER_SECONDS, 30 min) so a healthy cluster never fails here.
+    require(age.isdigit() and int(age) <= 1800,
+            f'Manager Watchdog heartbeat is missing or older than 30 minutes (age={age or "missing"} seconds); ' + hint)
     print(f'PASS portal receiver: Watchdog routed to manager-portal; {attempts - failures:.0f} of {attempts:.0f} webhook '
           f'deliveries accepted since Alertmanager start; Manager intake configured; Watchdog heartbeat {int(age)}s old')
 

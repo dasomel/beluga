@@ -212,6 +212,24 @@ describe("Alertmanager intake and alert reads", () => {
     expect(store.rows.size).toBe(2);
   });
 
+  it("keeps alertname when it sorts after the kept keys, splits no surrogate pair and ignores key order", async () => {
+    const many = Array.from({ length: 64 }, (_, i) => [`A${String(i).padStart(2, "0")}`, "v"] as [string, string]);
+    const labels = Object.fromEntries([...many, ["alertname", "DataFilesystemLow"]]);
+    const reversed = Object.fromEntries([["alertname", "DataFilesystemLow"], ...[...many].reverse()]);
+    const split = "a".repeat(4095) + "\u{1F600}";
+    const key = "0123456789abcdef@2026-12-03T01:02:03.123456789Z";
+    expect((await post(payload([alert({ labels, annotations: { summary: split } })]))).status).toBe(200);
+    const row = store.rows.get(key);
+    expect(row?.labels.alertname).toBe("DataFilesystemLow");
+    expect(Object.keys(row?.labels ?? {})).toHaveLength(64);
+    expect(row?.annotations.beluga_truncated).toBe("true");
+    expect(row?.annotations.summary).toHaveLength(4095);
+    expect(/[\uD800-\uDBFF]$/.test(row?.annotations.summary ?? "")).toBe(false);
+    const first = JSON.stringify(row);
+    expect((await post(payload([alert({ labels: reversed, annotations: { summary: split } })]))).status).toBe(200);
+    expect(JSON.stringify(store.rows.get(key))).toBe(first);
+  });
+
   it("answers 503 when the store fails so Alertmanager retries", async () => {
     store.fail = true;
     const res = await post(payload([alert()]));
