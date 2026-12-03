@@ -34,8 +34,15 @@ MODULE_PIP = re.compile(r"-m(?:pip3?(?:\.\d+)?)")
 REDIRECT = re.compile(r"^\d*>>?")
 SEPARATORS = {";", "&&", "||", "|", "&", "(", ")"}
 # 예외가 필요하면 (저장소 상대 경로, 전체 명령 토큰): 구체적 사유를 명시한다.
-# 파일 전체 예외는 금지한다. 현재 실행 호출은 모두 계약을 만족해 예외가 없다.
-INSTALL_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {}
+# 파일 전체 예외는 금지한다. 예외는 아래 한 건뿐이다.
+INSTALL_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
+    # D-NP-ORCH-2 (#125): CI 의존성 설치가 아니라 고정 Airflow 이미지 안에서 --network none으로 도는
+    # 오프라인 설치 검증이다. -r은 컨테이너 경로(저장소의 files/pylock/airflow.txt를 읽기 전용 마운트)이고
+    # 잠금 자체는 check-runtime-pylocks.py가 검사한다. 명령은 07-airflow.yaml 기동 명령과 같다.
+    ("scripts/ci/check-airflow-offline-install.sh",
+     ("pip", "install", "--no-index", "--no-cache-dir", "--require-hashes", "-r", "/pylock/airflow.txt")):
+        "offline lock install check inside the pinned Airflow image (no network, container path)",
+}
 
 
 def logical_lines(text: str):

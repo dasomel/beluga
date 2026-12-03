@@ -132,3 +132,8 @@ jobs:
           # Empty on push, where there is no PR baseline.
           PIN_BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
         run: make validate
+
+      # D-NP-ORCH-2 (#125): the Airflow start installs its lock with --no-index under the orchestration
+      # default-deny, so every pin must already be in the pinned image. Docker Hub endpoints are allowed above.
+      - name: Airflow lock offline install (pinned image, no network)
+        run: make airflow-lock-offline
