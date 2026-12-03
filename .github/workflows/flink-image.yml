@@ -49,6 +49,7 @@ jobs:
             api.github.com:443
             auth.docker.io:443
             docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com:443
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
             github.com:443
             production.cloudflare.docker.com:443
             production.cloudfront.docker.com:443
@@ -105,6 +106,7 @@ jobs:
             api.github.com:443
             auth.docker.io:443
             docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com:443
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
             ghcr.io:443
             github.com:443
             pkg-containers.githubusercontent.com:443
@@ -175,6 +177,7 @@ jobs:
             api.github.com:443
             auth.docker.io:443
             docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com:443
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
             ghcr.io:443
             github.com:443
             pkg-containers.githubusercontent.com:443
