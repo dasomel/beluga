@@ -187,8 +187,11 @@ Restore from the copy (procedure, **not exercised**, follow-up T10):
    auto-sync, see the [network-policy runbooks](runbooks/database-network-policy.md) for the commands): deletes propagate, so deleting and recreating the bucket on the old primary, or any
    cleanup there, would wipe the copy.
 2. If the old primary's node is dead, delete its `local-path` PVC first (`kubectl -n storage delete pvc
-   seaweedfs-data-seaweedfs-0`, then the stuck `seaweedfs-0` pod if it is Terminating): the PV is bound to the dead
-   node, so the StatefulSet cannot start anywhere else until the claim is gone. The StatefulSet controller then recreates
+   seaweedfs-data-seaweedfs-0 --wait=false`, since the delete otherwise blocks on the pvc-protection finalizer, then the
+   `seaweedfs-0` pod, whether it shows Terminating, Running or Unknown. No kubelet on a dead node confirms the delete,
+   so, after confirming the node is really down (otherwise two `seaweedfs-0` pods could run), use
+   `kubectl -n storage delete pod seaweedfs-0 --force --grace-period=0`; the PVC stays Terminating until that pod is
+   gone): the PV is bound to the dead node, so the StatefulSet cannot start anywhere else until the claim is gone. The StatefulSet controller then recreates
    the primary on a surviving node (with or without auto-sync). The `postgres-backup-bucket` Sync hook (02a) recreates
    the empty bucket only when ArgoCD runs a sync, so run `argocd app sync beluga-data`. If step 1 paused auto-sync,
    that sync also brings the follower back to 1 replica; step 3 needs that pod anyway, so the forward follower runs

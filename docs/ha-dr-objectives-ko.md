@@ -183,8 +183,10 @@ README는 이 프로젝트가 개인/학습 규모이며 프로덕션 준비를 
    `beluga-data`의 ArgoCD 자동 동기화를 잠시 멈춘다. `beluga-data`만 멈추면 `beluga-root`의 selfHeal이 자동 동기화를
    되살린다. 명령은 [네트워크 정책 런북](runbooks/database-network-policy-ko.md) 참고). 삭제가 전파되므로 옛 주에서 버킷을 지웠다 다시 만들거나 정리하면 사본이 지워진다.
 2. 옛 주의 노드가 죽었으면 그 `local-path` PVC를 먼저 지운다(`kubectl -n storage delete pvc
-   seaweedfs-data-seaweedfs-0`, Terminating에 걸린 `seaweedfs-0` 파드도). PV가 죽은 노드에 묶여 있어 클레임이 없어지기
-   전에는 StatefulSet이 다른 노드에서 뜰 수 없다. 그다음 StatefulSet 컨트롤러가 살아 있는 노드에 주 SeaweedFS를
+   seaweedfs-data-seaweedfs-0 --wait=false`. 그렇지 않으면 pvc-protection finalizer에 막혀 기다린다. 이어서 Terminating,
+   Running, Unknown 중 어느 상태든 `seaweedfs-0` 파드도 지운다. 노드가 정말 죽었는지 먼저 확인한다(아니면 `seaweedfs-0` 파드가 둘 뜰 수 있다). 죽은 노드에서는 kubelet이 삭제를 확인하지 않으므로
+   `kubectl -n storage delete pod seaweedfs-0 --force --grace-period=0`을 쓰고, 그 파드가 없어질 때까지 PVC는 Terminating에
+   머문다). PV가 죽은 노드에 묶여 있어 클레임이 없어지기 전에는 StatefulSet이 다른 노드에서 뜰 수 없다. 그다음 StatefulSet 컨트롤러가 살아 있는 노드에 주 SeaweedFS를
    다시 만든다(자동 동기화 여부와 무관). `postgres-backup-bucket` Sync 훅(02a)은 ArgoCD가 sync를 실행할 때만 빈 버킷을
    다시 만들므로 `argocd app sync beluga-data`를 실행한다. 1단계에서 자동 동기화를 멈췄다면 이 sync가 팔로워도 레플리카
    1로 되살린다. 3단계에 어차피 그 파드가 필요하므로 되돌려 복사하는 동안 정방향 팔로워가 돈다. 새 주에는 재생할 삭제
