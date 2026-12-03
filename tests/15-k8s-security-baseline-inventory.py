@@ -282,6 +282,18 @@ spec:
   policyTypes: [Ingress, Egress]
 """
 
+    # Profile renders also run the namespace-level gates (LimitRange, Pod Security labels), which a
+    # one-namespace synthetic fixture cannot satisfy; tests that are not about them stub them out.
+    @staticmethod
+    def _namespace_gates_clean():
+        stack = contextlib.ExitStack()
+        for name in ("limitrange_errors", "psa_label_errors"):
+            stack.enter_context(mock.patch.object(mod, name, return_value=[]))
+        # Their built-in self-tests call the real gates, so they are stubbed with them.
+        for name in ("operator_storage_self_test", "psa_self_test"):
+            stack.enter_context(mock.patch.object(mod, name))
+        return stack
+
     def _run(self, manifest, argv, profile_manifest=None):
         out, err = io.StringIO(), io.StringIO()
         def render(chart, extra_args=()):
@@ -300,8 +312,19 @@ spec:
         # The synthetic fixture is not the repository render, so repo baselines would read as stale.
         with mock.patch.object(mod, "gate_errors", return_value=[]), \
                 mock.patch.object(mod, "connect_storage_self_test"), \
-                mock.patch.object(mod, "connect_storage_errors", return_value=[]):
+                mock.patch.object(mod, "connect_storage_errors", return_value=[]), \
+                self._namespace_gates_clean():
             self.assertEqual(self._run(self.COMPLIANT, ["--strict"]), 0)
+
+    def test_profile_render_runs_pod_security_gates(self) -> None:
+        for gate in ("psa_label_errors", "pss_baseline_errors"):
+            with self.subTest(gate=gate), \
+                    mock.patch.object(mod, "gate_errors", return_value=[]), \
+                    mock.patch.object(mod, "connect_storage_self_test"), \
+                    mock.patch.object(mod, "connect_storage_errors", return_value=[]), \
+                    self._namespace_gates_clean(), \
+                    mock.patch.object(mod, gate, return_value=["synthetic"]):
+                self.assertNotEqual(self._run(self.COMPLIANT, []), 0)
 
     def test_nondefault_profile_storage_gap_fails_even_with_clean_default(self) -> None:
         job = """
@@ -316,7 +339,8 @@ spec:
 """
         with mock.patch.object(mod, "gate_errors", return_value=[]), \
                 mock.patch.object(mod, "connect_storage_self_test"), \
-                mock.patch.object(mod, "connect_storage_errors", return_value=[]):
+                mock.patch.object(mod, "connect_storage_errors", return_value=[]), \
+                self._namespace_gates_clean():
             self.assertNotEqual(self._run(self.COMPLIANT, [], profile_manifest=job), 0)
 
     def test_workload_gap_counts_under_strict(self) -> None:
@@ -333,6 +357,142 @@ spec:
 """
         self.assertNotEqual(self._run(deployment, []), 0)
         self.assertNotEqual(self._run(deployment, ["--strict"]), 0)
+
+
+def chart_namespaces(**overrides):
+    """Every chart-declared Namespace with the planned audit/warn labels (T-010 phase 1)."""
+    owned = {**mod.OWNED_NAMESPACES, "beluga-platform": mod.OWNED_NAMESPACES["beluga-platform"] | {"cert-manager"}}
+    result = []
+    for chart, namespaces in owned.items():
+        for ns in sorted(namespaces):
+            labels = {"pod-security.kubernetes.io/audit": "restricted",
+                      "pod-security.kubernetes.io/warn": mod.PSA_AUDIT_WARN[ns]}
+            labels.update(overrides.get(ns, {}))
+            result.append({"_chart": chart, "kind": "Namespace",
+                           "metadata": {"name": ns, "labels": {k: v for k, v in labels.items() if v is not None}}})
+    return result
+
+
+class PodSecurityNamespaceLabelTests(unittest.TestCase):
+    def test_planned_audit_and_warn_labels_pass(self) -> None:
+        self.assertEqual(mod.psa_label_errors(chart_namespaces()), [])
+
+    def test_levels_follow_the_documented_plan(self) -> None:
+        # storage (D-FSYNC-4 root init) and streaming (operator-rendered pods) warn at baseline.
+        baseline = {ns for ns, level in mod.PSA_AUDIT_WARN.items() if level == "baseline"}
+        self.assertEqual(baseline, {"storage", "streaming"})
+        self.assertTrue(set(mod.PSA_AUDIT_WARN.values()) <= set(mod.PSA_LEVELS))
+        self.assertNotIn("kube-system", mod.PSA_AUDIT_WARN)
+        self.assertNotIn("metallb-system", mod.PSA_AUDIT_WARN)
+
+    def test_enforce_label_is_rejected_in_phase_one(self) -> None:
+        for level in ("privileged", "baseline", "restricted"):
+            errors = mod.psa_label_errors(chart_namespaces(iam={"pod-security.kubernetes.io/enforce": level}))
+            self.assertEqual(len(errors), 1, level)
+            self.assertIn("beluga-platform/iam", errors[0])
+
+    def test_missing_or_weaker_label_is_rejected(self) -> None:
+        cases = {
+            "missing warn": {"pod-security.kubernetes.io/warn": None},
+            "missing audit": {"pod-security.kubernetes.io/audit": None},
+            "weaker audit": {"pod-security.kubernetes.io/audit": "baseline"},
+            "weaker warn": {"pod-security.kubernetes.io/warn": "privileged"},
+            "version pin": {"pod-security.kubernetes.io/warn-version": "v1.36"},
+        }
+        for name, override in cases.items():
+            with self.subTest(name):
+                self.assertTrue(mod.psa_label_errors(chart_namespaces(lakehouse=override)))
+
+    def test_new_chart_namespace_needs_a_level(self) -> None:
+        resources = chart_namespaces() + [{"_chart": "beluga-data", "kind": "Namespace",
+                                           "metadata": {"name": "new-ns"}}]
+        errors = mod.psa_label_errors(resources)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("new-ns", errors[0])
+
+    def test_undeclared_owned_namespace_is_rejected(self) -> None:
+        resources = [r for r in chart_namespaces() if r["metadata"]["name"] != "analytics"]
+        errors = mod.psa_label_errors(resources)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("beluga-data/analytics", errors[0])
+
+    def test_cert_manager_label_is_checked_only_when_declared(self) -> None:
+        without = [r for r in chart_namespaces() if r["metadata"]["name"] != "cert-manager"]
+        self.assertEqual(mod.psa_label_errors(without), [])
+
+
+class PodSecurityBaselineTests(unittest.TestCase):
+    def deployment(self, pod, annotations=None):
+        return {"kind": "Deployment", "metadata": {"name": "d", "namespace": "ns"},
+                "spec": {"template": {"metadata": {"annotations": annotations or {}}, "spec": pod}}}
+
+    def test_restricted_pod_has_no_baseline_violation(self) -> None:
+        pod = {"securityContext": {"runAsNonRoot": True, "seccompProfile": {"type": "RuntimeDefault"},
+                                   "sysctls": [{"name": "net.ipv4.ip_unprivileged_port_start", "value": "0"}]},
+               "containers": [container("c", **RESTRICTED)]}
+        self.assertEqual(mod.pss_baseline_errors([self.deployment(pod)]), [])
+
+    def test_root_without_capabilities_is_baseline_compliant(self) -> None:
+        # The D-FSYNC-4 sync-data-dir shape: restricted gap, but allowed by baseline.
+        pod = {"initContainers": [{"name": "sync", "securityContext": {"runAsUser": 0,
+                                                                        "capabilities": {"drop": ["ALL"]}}}],
+               "containers": [{"name": "c"}]}
+        self.assertEqual(mod.pss_baseline_errors([self.deployment(pod)]), [])
+
+    def test_each_baseline_violation_is_reported(self) -> None:
+        cases = {
+            "hostNetwork": ({"hostNetwork": True, "containers": [{"name": "c"}]}, None),
+            "hostPID": ({"hostPID": True, "containers": [{"name": "c"}]}, None),
+            "hostPath": ({"volumes": [{"name": "h", "hostPath": {"path": "/var"}}], "containers": [{"name": "c"}]}, None),
+            "privileged init": ({"initContainers": [container("i", privileged=True)], "containers": [{"name": "c"}]}, None),
+            "SYS_ADMIN": ({"containers": [container("c", add=["SYS_ADMIN"])]}, None),
+            "NET_RAW": ({"containers": [container("c", add=["NET_RAW"])]}, None),
+            "hostPort": ({"containers": [{"name": "c", "ports": [{"containerPort": 8080, "hostPort": 8080}]}]}, None),
+            "unsafe sysctl": ({"securityContext": {"sysctls": [{"name": "vm.max_map_count", "value": "262144"}]},
+                               "containers": [{"name": "c"}]}, None),
+            "seccomp Unconfined": ({"containers": [container("c", seccomp="Unconfined")]}, None),
+            "appArmor field": ({"securityContext": {"appArmorProfile": {"type": "Unconfined"}},
+                                "containers": [{"name": "c"}]}, None),
+            "appArmor annotation": ({"containers": [{"name": "c"}]},
+                                    {"container.apparmor.security.beta.kubernetes.io/c": "unconfined"}),
+            "procMount": ({"containers": [{"name": "c", "securityContext": {"procMount": "Unmasked"}}]}, None),
+            "SELinux user": ({"containers": [{"name": "c", "securityContext": {"seLinuxOptions": {"user": "x"}}}]}, None),
+        }
+        for name, (pod, annotations) in cases.items():
+            with self.subTest(name):
+                self.assertTrue(mod.pss_baseline_errors([self.deployment(pod, annotations)]))
+
+    def test_allowed_capabilities_and_apparmor_values_pass(self) -> None:
+        pod = {"containers": [container("c", add=["NET_BIND_SERVICE", "CHOWN"])]}
+        annotations = {"container.apparmor.security.beta.kubernetes.io/c": "runtime/default"}
+        self.assertEqual(mod.pss_baseline_errors([self.deployment(pod, annotations)]), [])
+
+    def test_cronjob_and_flink_pod_templates_are_reached(self) -> None:
+        cronjob = {"kind": "CronJob", "metadata": {"name": "cj", "namespace": "ns"},
+                   "spec": {"jobTemplate": {"spec": {"template": {"spec": {"hostIPC": True,
+                                                                            "containers": [{"name": "c"}]}}}}}}
+        self.assertTrue(mod.pss_baseline_errors([cronjob]))
+        for role in ("podTemplate", "jobManager", "taskManager"):
+            template = {"spec": {"containers": [container("flink-main-container", privileged=True)]}}
+            spec = {"podTemplate": template} if role == "podTemplate" else {role: {"podTemplate": template}}
+            flink = {"kind": "FlinkDeployment", "metadata": {"name": "f", "namespace": "streaming"}, "spec": spec}
+            with self.subTest(role):
+                self.assertTrue(mod.pss_baseline_errors([flink]))
+
+    def test_baseline_violation_fails_the_default_gate(self) -> None:
+        report = {"namespaces": [], "summary": {"namespacesWithoutDefaultDenyBothList": []},
+                  "workloadsWithGaps": [], "exposures": []}
+        pod = {"hostNetwork": True, "containers": [{"name": "c"}]}
+        with mock.patch.object(mod, "PSA_BASELINE", frozenset()), \
+                mock.patch.object(mod, "RUNTIME_BASELINE", {}), \
+                mock.patch.object(mod, "SERVICE_BASELINE", set()), \
+                mock.patch.object(mod, "EXTRA_DEFAULT_DENY_BASELINE", set()), \
+                mock.patch.object(mod, "limitrange_errors", return_value=[]), \
+                mock.patch.object(mod, "psa_label_errors", return_value=[]), \
+                mock.patch.object(mod, "connect_storage_errors", return_value=[]):
+            errors = mod.gate_errors(report, set(), [self.deployment(pod)])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("violates Pod Security baseline: hostNetwork:true", errors[0])
 
 
 class DocumentsTests(unittest.TestCase):

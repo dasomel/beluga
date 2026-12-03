@@ -23,13 +23,14 @@ BELUGA_INFRA_LIMITRANGES=(
 )
 
 # ensure_infra_namespace <namespace>
-# Idempotent and race-free (same form the bootstrap uses for argocd): applying an existing
-# namespace is a no-op, and an upstream manifest or `helm --create-namespace` that declares the
+# Idempotent: an existing namespace is left untouched (#125 T-010: no bare re-apply over chart
+# labels), and an upstream manifest or `helm --create-namespace` that declares the
 # same namespace later still applies. Never fails the caller: if it cannot create the namespace,
 # the component's own install creates it and only the admission default is missed.
 ensure_infra_namespace() {
   local ns="$1"
-  kubectl create namespace "${ns}" --dry-run=client -o yaml | kubectl apply -f - \
+  kubectl get namespace "${ns}" >/dev/null 2>&1 \
+    || kubectl create namespace "${ns}" --dry-run=client -o yaml | kubectl apply -f - \
     || log_warn "Could not ensure namespace ${ns}; its install creates it, without the ephemeral-storage default"
 }
 

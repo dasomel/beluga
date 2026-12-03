@@ -3,5 +3,9 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: cert-manager
+  # #125 T-010 1단계(REQ-013): audit/warn=restricted만, enforce 없음. 근거: check-k8s-security-baseline.py D3b.
+  labels:
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
 ---
 {{- end }}
