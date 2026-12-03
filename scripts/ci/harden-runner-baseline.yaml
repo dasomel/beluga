@@ -1,0 +1,26 @@
+# D-CI-EGRESS-1 (#103): reviewed exceptions for scripts/ci/check-harden-runner-policy.py.
+#
+# Every job in .github/workflows/*.yml must start with step-security/harden-runner in
+# `egress-policy: block` with a non-empty host:port allow-list. An entry here exempts exactly
+# one (workflow, job) from one rule:
+#   allow: audit    the job keeps `egress-policy: audit` (harden-runner must still be the first step)
+#   allow: missing  the job has no harden-runner step at all
+# The gate fails on an entry whose job no longer exists or no longer needs the exception (stale),
+# on a duplicate entry, and on an entry without a reason. The list should only shrink; adding an
+# entry is a reviewed change (independent review on the PR head SHA).
+exceptions:
+  - workflow: release.yml
+    job: gate
+    allow: audit
+    reason: >-
+      Tag-triggered only (v*.*.*), so a blocking allow-list cannot be exercised before a real
+      release, and a missed endpoint would fail the release itself. Follow-up: read the audit
+      insights of the first tagged run, then switch to block.
+    issue: 103
+  - workflow: release.yml
+    job: release
+    allow: audit
+    reason: >-
+      Tag-triggered only; also needs Sigstore/attestation and release-upload endpoints that no PR
+      run exercises. Same follow-up as the gate job.
+    issue: 103

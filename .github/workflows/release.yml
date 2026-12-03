@@ -29,6 +29,16 @@ jobs:
       contents: read
       actions: read
     steps:
+      # D-CI-EGRESS-1: release.yml stays on `audit` (baselined in scripts/ci/harden-runner-baseline.yaml):
+      # it runs only on a version tag, so a blocking allow-list could not be exercised before a real
+      # release, and a blocked endpoint would fail the release. Follow-up (#103): read this job's
+      # audit insights from the first tagged run, then switch to `block`. Harden-Runner reads no tag
+      # input, so it runs first; the tag name is still validated before any other step.
+      - name: Harden Runner
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+
       - name: Validate release tag name
         env:
           RELEASE_VERSION: ${{ github.ref_name }}
@@ -38,11 +48,6 @@ jobs:
           # anything else runs. It is only ever passed through env, never expanded into commands.
           printf '%s' "$RELEASE_VERSION" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' \
             || { echo "invalid release tag name" >&2; exit 1; }
-
-      - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
-        with:
-          egress-policy: audit
 
       # Full history: main ancestry check and the license gate's `git show <prev-tag>:VERSIONS.md`.
       - name: Checkout
@@ -122,6 +127,16 @@ jobs:
       RELEASE_VERSION: ${{ github.ref_name }}
       RELEASE_COMMIT: ${{ github.sha }}
     steps:
+      # D-CI-EGRESS-1: release.yml stays on `audit` (baselined in scripts/ci/harden-runner-baseline.yaml):
+      # it runs only on a version tag, so a blocking allow-list could not be exercised before a real
+      # release, and a blocked endpoint would fail the release. Follow-up (#103): read this job's
+      # audit insights from the first tagged run, then switch to `block`. Harden-Runner reads no tag
+      # input, so it runs first; the tag name is still validated before any other step.
+      - name: Harden Runner
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+
       - name: Validate release tag name
         env:
           RELEASE_VERSION: ${{ github.ref_name }}
@@ -131,11 +146,6 @@ jobs:
           # anything else runs. It is only ever passed through env, never expanded into commands.
           printf '%s' "$RELEASE_VERSION" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' \
             || { echo "invalid release tag name" >&2; exit 1; }
-
-      - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
-        with:
-          egress-policy: audit
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -192,6 +192,9 @@ validate:
 	@echo "Checking external network endpoint inventory ratchet (Issue #36)..."
 	python3 scripts/ci/check-external-endpoints.py
 	python3 tests/test_external_endpoints.py
+	@echo "Checking CI Harden-Runner blocking egress policy (D-CI-EGRESS-1, #103)..."
+	python3 scripts/ci/check-harden-runner-policy.py
+	python3 tests/test_harden_runner_policy.py
 	@echo "Checking security control-to-evidence map (Issue #50)..."
 	python3 scripts/ci/check-control-evidence-map.py
 	python3 tests/test_control_evidence_map.py

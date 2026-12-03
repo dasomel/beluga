@@ -30,6 +30,7 @@ Known limits:
 - pip and Maven pins are not checked here (see `check-dependency-integrity.py`); this gate lists hosts only.
 - Telemetry, update checks and external integrations that exist only inside upstream images are not covered.
 - Excluded on purpose: `.github/workflows/**` (CI-only, not a platform dependency), `scripts/**/*.py`, `scripts/ci`, `scripts/release`, `research/` (developer and CI tooling), docs and tests.
+- CI egress is governed separately (D-CI-EGRESS-1): each workflow job's Harden-Runner `allowed-endpoints` list is the per-job CI host list, checked by `scripts/ci/check-harden-runner-policy.py` (G25 in [security-gates.md](security-gates.md)). Those hosts are not in this ratchet.
 
 ### Live-observed, not derivable from the repository
 

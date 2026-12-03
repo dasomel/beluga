@@ -30,6 +30,7 @@ URL은 `http(s)`, `ftp`, `ssh` 스킴과 `git@host:` clone 형식을 매칭하�
 - pip·Maven 핀은 여기서 검사하지 않으며(`check-dependency-integrity.py` 참고) 이 게이트는 호스트만 나열합니다.
 - 업스트림 이미지 내부에만 있는 텔레메트리, 업데이트 확인, 외부 연동은 다루지 않습니다.
 - 의도적 제외: `.github/workflows/**`(CI 전용, 플랫폼 의존성 아님), `scripts/**/*.py`, `scripts/ci`, `scripts/release`, `research/`(개발·CI 도구), 문서와 테스트.
+- CI 이그레스는 별도로 관리한다(D-CI-EGRESS-1): 각 워크플로 잡의 Harden-Runner `allowed-endpoints` 목록이 잡별 CI 호스트 목록이며 `scripts/ci/check-harden-runner-policy.py`가 검사한다([security-gates-ko.md](security-gates-ko.md)의 G25). 이 호스트들은 이 래칫에 포함되지 않는다.
 
 ### 라이브 관측, 저장소에서 도출 불가
 

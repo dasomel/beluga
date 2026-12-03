@@ -107,9 +107,12 @@ the Vagrant box, and apt packages (signed by the OS package
 manager, not by this repository).
 
 **Next steps (not in this increment):**
-1. CI egress: switch `step-security/harden-runner` from `egress-policy: audit` to `block` job by job,
-   starting with `ci.yml` validate and `supply-chain.yml`, with the allowed endpoints taken from one audit
-   run per job; keep `audit` only where a job's endpoints are not yet known.
+1. **D-CI-EGRESS-1 (CI egress):** every job outside `release.yml` now runs `step-security/harden-runner`
+   as its first step with `egress-policy: block` and a `host:port` allow-list, enforced by
+   `scripts/ci/check-harden-runner-policy.py` (G25 in [security-gates.md](security-gates.md)). The lists were derived
+   statically from each job's steps, scripts and Dockerfiles, because per-job StepSecurity insights were not available;
+   the PR's own CI runs are their first live test. The two tag-only `release.yml` jobs stay `audit` (baselined) until a
+   tagged run's audit insights are read.
 2. **D-UPS-11 complete:** add the upstream SHA-256 lock, four Dockerfile-pinned Flink jars, runtime Python locks and hashed CI requirements to the release SBOM. `release.yml` uses `subject-checksums` to attest the files listed in `SHA256SUMS`, including `sbom.cdx.json`; `SHA256SUMS` itself is not attested. Image contents and installer-downloaded artifacts are still not enumerated.
 3. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
    which would remove the last exception.
@@ -180,7 +183,7 @@ observation, not a stable fact.
 | manager seam | `npm ci` in the in-repo `manager/` tree (D-MONO-2: no pinned external checkout; both workflows use the same tree); the lock file is `manager/package-lock.json`. Line references from the earlier pinned-checkout audit no longer apply | [`ci.yml`](../.github/workflows/ci.yml), [`release.yml`](../.github/workflows/release.yml) |
 | Node | `node-version: '22'` (floating minor) | [`ci.yml:75-78`](../.github/workflows/ci.yml#L75-L78) |
 | Runner image | `ubuntu-latest` (floating) | [`ci.yml:19`](../.github/workflows/ci.yml#L19) |
-| Egress control | `step-security/harden-runner` is present in the jobs of the main CI workflows (`ci.yml`, `sast.yml`, `supply-chain.yml`, `release.yml`, `docs-check.yml`, `operations-agent-security.yml`, `research-evidence.yml`) with `egress-policy: audit` (observe only); the jobs of `cleanup-merged-branch.yml` and `openforge-status.yml` do not use it | [`ci.yml:24`](../.github/workflows/ci.yml#L24), [`release.yml:45`](../.github/workflows/release.yml#L45), [`:146`](../.github/workflows/release.yml#L146), [`sast.yml:31`](../.github/workflows/sast.yml#L31), [`supply-chain.yml:29`](../.github/workflows/supply-chain.yml#L29) |
+| Egress control | D-CI-EGRESS-1: every job in `.github/workflows/*.yml` starts with `step-security/harden-runner`; all jobs except the two tag-only `release.yml` jobs (`audit`, baselined in [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml)) use `egress-policy: block` with a statically derived `host:port` allow-list; `check-harden-runner-policy.py` enforces the shape in `make validate` | [`ci.yml:24`](../.github/workflows/ci.yml#L24), [`release.yml:38`](../.github/workflows/release.yml#L38), [`:136`](../.github/workflows/release.yml#L136), [`sast.yml:22`](../.github/workflows/sast.yml#L22), [`supply-chain.yml:27`](../.github/workflows/supply-chain.yml#L27) |
 | Update cooling | Dependabot `github-actions` only, weekly, `cooldown.default-days: 14`; security patches handled manually (G17) | [`dependabot.yml:7-17`](../.github/dependabot.yml#L7-L17) |
 
 ### 1.3 How the existing verification behaves (what is already fail-closed)
@@ -214,7 +217,7 @@ observation, not a stable fact.
 |---|---|---|
 | All release inputs are immutable and auditable | **Partial** | Immutable and recorded: 11 manifests, 4 jars, 3 Helm chart archives, CI PyYAML, SHA-pinned actions, 4 runtime Python locks (D-UPS-8), and 18 chart image repositories newly pinned by digest (D-UPS-10). Not immutable: Vagrant box, runner image, Node minor |
 | Dependency integrity mismatch fails CI | **Partial** | Manifest mismatch is tested offline with fixtures (G15), and remote Helm chart references are rejected. Flink jar hash mismatch is enforced at pod start, not in CI. No CI test substitutes a jar or image |
-| A malicious package or build script cannot use unrestricted CI egress | **Not met** | `egress-policy: audit` everywhere; nothing blocks |
+| A malicious package or build script cannot use unrestricted CI egress | **Partial** | D-CI-EGRESS-1: every non-release job blocks egress outside its allow-list (G25). The lists are statically derived and are first proven by the jobs' own runs; `release.yml` stays `audit` until a tagged run is observed. An allowed host (for example `registry.npmjs.org` or `ghcr.io`) can still carry data out |
 | Build-time dependency inventory is in the release SBOM | **Partial** | D-UPS-11 adds the upstream manifest/chart archive lock, four Flink jars, runtime Python locks and CI requirements. Installer-downloaded artifacts, image contents/transitive packages, `requirements-research.txt` and `manager/package-lock.json` are not enumerated. `subject-checksums` attests the files listed in `SHA256SUMS`, including `sbom.cdx.json`; `SHA256SUMS` itself is not attested. |
 | Provenance links source -> dependency set -> builder -> artifact digest | **Not met** | The attested subjects are the evidence files listed in `SHA256SUMS` via `subject-checksums` (`SHA256SUMS` itself is not attested) ([`release.yml:167-170`](../.github/workflows/release.yml#L167-L170)); no dependency set, no deployed-image digest. See the #100 and #10 proposals |
 | Compromised-package rollback is reproducible | **Not met** | Rollback is `git revert` plus an Argo CD sync ([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); no quarantine list, no procedure for yanked versions, images brought in by upstream manifests and charts are not enumerated or digest-pinned by the repository (the charts' own images are digest-pinned since D-UPS-10); runtime Python packages now use hash-verified locks (D-UPS-8) |
@@ -278,7 +281,9 @@ the whole closure listed, because pip's hash-checking mode requires pinned requi
 ### 3.5 Egress restriction in CI
 
 harden-runner offers an automatically created baseline that can be turned into a domain allow-list to block other outbound
-traffic [S10]; the repository runs it in observation mode only.
+traffic [S10]. **D-CI-EGRESS-1 status:** every job except the two tag-only `release.yml` jobs now blocks, with allow-lists
+derived statically (per-job insights were not available) and enforced in shape by G25; the proposal below is kept for the
+release follow-up.
 
 - **Proposed:** step 1, keep `audit` and collect the endpoint set of each job (read the harden-runner insights per job); step 2,
   switch the `release.yml` jobs and `ci.yml` `validate` first to a blocking policy with that list (expected members include
