@@ -14,6 +14,13 @@ data:
     iceberg.rest-catalog.oauth2.credential=${ENV:TRINO_LAKEKEEPER_CLIENT_ID}:${ENV:TRINO_LAKEKEEPER_CLIENT_SECRET}
     iceberg.rest-catalog.oauth2.server-uri=http://keycloak.iam.svc.cluster.local:8080/realms/beluga/protocol/openid-connect/token
     iceberg.rest-catalog.oauth2.scope=lakekeeper
+    # D-TRINO-TX-1: refresh with a fresh client_credentials grant, not RFC 8693 token exchange. Keycloak
+    # refuses exchange for `trino` (only `flink` has standard.token.exchange.enabled, keycloak-clients.yaml
+    # step 5b), and Iceberg 1.11 in Trino 483 then abandons the refresh, so every catalog session logged
+    # retries plus "Failed to clean up on failure" and kept an expiring token. `trino` is also the human
+    # login client, so granting it exchange would widen privilege; this reuses the existing grant only.
+    # Cost: refreshes now succeed (one token request per live session about every 270s).
+    iceberg.rest-catalog.oauth2.token-exchange-enabled=false
     {{- end }}
     fs.native-s3.enabled=true
     # D-K/#105와 동일 클래스 결함(실측): Trino(analytics 네임스페이스)에서 SeaweedFS
