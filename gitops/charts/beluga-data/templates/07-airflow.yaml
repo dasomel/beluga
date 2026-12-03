@@ -255,9 +255,19 @@ spec:
             - "bash"
             - "-c"
             - |
+              # D-AIRFLOW-EXIT-1: bounded shutdown. /clean-logs traps TERM but bash runs the trap only after
+              # its foreground `sleep` (up to 15 min) returns, so an unbounded `wait` kept the container alive
+              # and not-Ready for minutes after the scheduler died (seen 2026-12-04 when postgres-main
+              # restarted). Give the children 20s, then SIGKILL the rest so the kubelet restarts the container.
+              # Cost: a child still flushing after 20s is killed; escape hatch: raise the bound.
               cleanup() {
                 trap - SIGTERM SIGINT EXIT
                 kill -TERM $(jobs -p) 2>/dev/null || true
+                for _ in $(seq 1 20); do
+                  [ -z "$(jobs -pr)" ] && break
+                  sleep 1
+                done
+                kill -KILL $(jobs -pr) 2>/dev/null || true
                 wait 2>/dev/null || true
               }
               trap cleanup SIGTERM SIGINT EXIT
