@@ -41,8 +41,9 @@
 | DAG 태스크 파드(`app=airflow-trino-task`) | -> `iam` `app=keycloak` 8080, `app=trino` 8443 | `airflow-trino-task-egress` | client-credentials 토큰, 이후 dbt 또는 maintenance 프로시저 |
 
 의도적으로 막는 것: Superset DB 외의 PostgreSQL, Kubernetes API, OpenFGA, 인터넷(Superset의 인덱스 호스트 2개 제외),
-Trino 외부에서 Trino 평문 HTTP 포트로의 호출. Airflow 파드 자체는 Trino를 부르지 않는다(orchestration 자체
-default-deny가 막는다, D-NP-ORCH-1). `analytics`를 수집하는 VictoriaMetrics 잡은 없고, Manager는 Deployment를
+Trino 외부에서 Trino 평문 HTTP 포트로의 호출. Airflow 파드 자체는 게이트웨이(`trino.<baseDomain>`, `tests/33`
+하네스, D-PIPE-9)로만 Trino에 닿고, 직접 경로는 orchestration 자체 default-deny가 막는다(D-NP-ORCH-1). DAG 파일은
+subPath로 스케줄러에 들어가므로 파드 템플릿이 그 해시를 단다(`checksum/dags`, D-NP-ANA-3); 이 변경은 Airflow를 한 번 재시작한다. `analytics`를 수집하는 VictoriaMetrics 잡은 없고, Manager는 Deployment를
 Kubernetes API로 읽는다. kubelet 프로브는 노드에서 오므로 영향이 없다.
 
 DAG 태스크 파드의 라벨은 `files/dags/dbt_shop_medallion.py`와 `files/dags/iceberg_maintenance.py`의

@@ -231,6 +231,16 @@ fi
 log_success "Superset pod: required flows reached, unlisted flows blocked."
 
 log_info "5. DAG task pod stand-in (app=airflow-trino-task)..."
+# The stand-in only proves the policy; the real task pods get the label from the DAG files the running
+# scheduler loaded (D-NP-ANA-3: subPath mounts, rolled by checksum/dags).
+for dag in dbt_shop_medallion.py iceberg_maintenance.py; do
+  if ! kubectl -n orchestration exec deploy/airflow-webserver -c airflow -- \
+      grep -q 'airflow-trino-task' "/opt/airflow/dags/${dag}"; then
+    log_error "running Airflow ${dag} lacks the app=airflow-trino-task label: restart airflow-webserver"
+    exit 1
+  fi
+done
+log_success "running Airflow DAGs label their task pods app=airflow-trino-task."
 probe "${NS}" ana-netpol-task app=airflow-trino-task
 expect_reached "task pod -> trino:8443" "$(curl_exit "${NS}" ana-netpol-task "${TRINO_SVC}")"
 expect_reached "task pod -> keycloak token endpoint" "$(curl_exit "${NS}" ana-netpol-task -X POST "${KEYCLOAK_TOKEN}")"

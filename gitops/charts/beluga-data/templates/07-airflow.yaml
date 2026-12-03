@@ -152,6 +152,11 @@ spec:
         app: airflow
       annotations:
         checksum/pylock: {{ .Files.Get "files/pylock/airflow.txt" | sha256sum | quote }}
+        # D-NP-ANA-3 (#125): the DAG files are mounted by subPath, which never receives ConfigMap updates, so a
+        # DAG change (e.g. the app=airflow-trino-task label the analytics default-deny selects) only reaches the
+        # scheduler after a restart. Hashing the DAG sources rolls the pod on every DAG change.
+        # Cost: one Airflow restart per DAG change (running tasks are interrupted); escape hatch: drop the annotation.
+        checksum/dags: {{ (.Files.Glob "files/dags/*.py").AsConfig | sha256sum | quote }}
     spec:
       serviceAccountName: airflow
       # #125 T-012: Pod Security `restricted` for every container, init containers included.

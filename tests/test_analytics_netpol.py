@@ -186,6 +186,16 @@ class AnalyticsNetpolRender(unittest.TestCase):
             self.assertTrue("V1EnvVar(name=\"DBT_TRINO_PORT\", value=\"8443\")" in text
                             or "host='trino.analytics.svc.cluster.local', port=8443" in text, dag)
 
+    def test_airflow_rolls_on_dag_change(self):
+        # D-NP-ANA-3: subPath DAG mounts never update, so the task-pod label only reaches the scheduler on a
+        # restart; the pod template must hash the DAG sources.
+        for name, docs in self.profiles.items():
+            deploys = [d for d in docs if d and d.get("kind") == "Deployment"
+                       and d["metadata"]["name"] == "airflow-webserver"]
+            self.assertEqual(len(deploys), 1, name)
+            annotations = deploys[0]["spec"]["template"]["metadata"].get("annotations") or {}
+            self.assertRegex(str(annotations.get("checksum/dags", "")), r"^[0-9a-f]{64}$", name)
+
     def test_dns_allow(self):
         for _name, docs in self.profiles.items():
             with self.subTest(profile=_name):

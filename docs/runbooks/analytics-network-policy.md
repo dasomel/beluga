@@ -44,7 +44,9 @@ in `analytics` breaks queries and dashboards, while authentication, ingestion an
 
 Not allowed on purpose: Trino or Superset to PostgreSQL other than Superset's DB, the Kubernetes API, OpenFGA,
 the internet (except the two index hosts for Superset), and any caller of Trino's plain HTTP port outside Trino.
-The Airflow pod itself does not call Trino (orchestration's own default-deny blocks it, D-NP-ORCH-1).
+The Airflow pod itself reaches Trino only through the gateway (`trino.<baseDomain>`, the `tests/33` harness, D-PIPE-9);
+its direct path is blocked by orchestration's own default-deny (D-NP-ORCH-1). The DAG files reach the scheduler by
+subPath, so the pod template hashes them (`checksum/dags`, D-NP-ANA-3) and this change rolls Airflow once.
 No VictoriaMetrics job scrapes `analytics`; the Manager reads the Deployments through the Kubernetes API. Kubelet
 probes come from the node and are not affected.
 
