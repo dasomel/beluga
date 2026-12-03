@@ -123,9 +123,12 @@ Preferred: add the missing allow (above). Otherwise:
 1. Revert the commit that added this policy, push, and let ArgoCD sync `beluga-data` (`prune: true` removes the
    six policies). Re-add `database` to `scripts/ci/networkpolicy-baseline.yaml` and `ACCEPTED_BASELINE_NAMESPACES`
    in the same revert (the revert does this when it is the whole commit).
-2. Break-glass if the sync itself is blocked: disable auto-sync on `beluga-data`
-   (`argocd app set beluga-data --sync-policy none`), `kubectl -n database delete networkpolicy default-deny-all`,
-   fix forward, then re-enable auto-sync. A plain delete without disabling auto-sync is re-applied by selfHeal.
+2. Break-glass if the sync itself is blocked: disable auto-sync on the parent `beluga-root` first, then on
+   `beluga-data` (`argocd app set beluga-root --sync-policy none`, `argocd app set beluga-data --sync-policy none`;
+   with only `beluga-data` disabled, `beluga-root` selfHeal restores its auto-sync from git). Then
+   `kubectl -n database delete networkpolicy default-deny-all`, fix forward, and re-enable auto-sync on `beluga-root`,
+   which restores `beluga-data`'s declared policy. A plain delete without disabling auto-sync is re-applied by
+   selfHeal.
 
 Policies select pods only: k3s, sshd and the API server stay reachable, so the cluster is always recoverable
 with `kubectl`. Removing the deny does not need a PostgreSQL restart.

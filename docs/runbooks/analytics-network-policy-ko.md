@@ -94,9 +94,11 @@ DAG 태스크: 토큰 요청이나 dbt 연결 타임아웃.
 1. 이 정책을 추가한 커밋을 revert하고 푸시해 ArgoCD가 `beluga-data`를 동기화하게 한다(`prune: true`가 정책 9개를
    지운다). 같은 revert에서 `analytics`를 `scripts/ci/networkpolicy-baseline.yaml`과 `ACCEPTED_BASELINE_NAMESPACES`에
    되돌린다(커밋 전체를 revert하면 함께 된다). DAG 라벨은 정책이 없으면 무해하다.
-2. 동기화 자체가 막혔을 때의 비상 절차: `beluga-data` 자동 동기화를 끄고(`argocd app set beluga-data --sync-policy none`),
-   `kubectl -n analytics delete networkpolicy default-deny-all` 후 수정하고 자동 동기화를 다시 켠다. 자동 동기화를 끄지
-   않은 단순 삭제는 selfHeal이 다시 적용한다.
+2. 동기화 자체가 막혔을 때의 비상 절차: 상위 `beluga-root`의 자동 동기화를 먼저 끄고 `beluga-data`도 끈다
+   (`argocd app set beluga-root --sync-policy none`, `argocd app set beluga-data --sync-policy none`; `beluga-data`만
+   끄면 `beluga-root`의 selfHeal이 git 선언대로 자동 동기화를 되살린다). 그다음
+   `kubectl -n analytics delete networkpolicy default-deny-all` 후 수정을 반영하고 `beluga-root` 자동 동기화를 다시 켜면
+   `beluga-data`의 선언된 정책도 복원된다. 자동 동기화를 끄지 않고 지우기만 하면 selfHeal이 다시 적용한다.
 
 정책은 파드만 고르므로 k3s, sshd, API 서버는 계속 닿고 클러스터는 언제나 `kubectl`로 복구할 수 있다.
 
