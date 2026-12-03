@@ -35,6 +35,11 @@ are targets only; [`data-standards.md`](data-standards.md) states physical enfor
 Prefix convention (`raw/`, `curated/`, `tmp/`) comes from `12-lakekeeper-bootstrap.yaml`; it is documented-only today and
 SeaweedFS identities are bucket-scoped, not prefix-scoped (same file, header comment).
 
+Airflow task logs (D-AIRFLOW-RLOG-1) are operational logs, not one of the data classes above. Finished task logs go to
+the SeaweedFS bucket `airflow-logs` (prefix `logs/`) and are **not pruned**: no bucket lifecycle rule exists in the repo.
+Follow-up once a period is decided: an `Expiration` lifecycle rule on that bucket (same SeaweedFS API as the temporary row
+in 2.3). See [the runbook](runbooks/airflow-remote-logging.md).
+
 ## 2. Policy matrix: class x store
 
 Column key: **Upstream value** is the cited default/example (not necessarily a recommendation unless stated);

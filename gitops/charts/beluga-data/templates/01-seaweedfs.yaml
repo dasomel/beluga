@@ -20,6 +20,10 @@
 # 와일드카드로 객체 경로를 좁힐 수 있지만 버킷 레벨 요청(빈 키, 예: ListObjects/HeadBucket)은
 # 접두사 규칙과 일치하지 않아 같은 버킷 안 접두사 분리는 barman이 깨진다 -> 버킷 분리.
 # provisioner는 두 백업 버킷 각각에 Admin만 갖는다(beluga-lake 권한 없음 유지).
+# D-AIRFLOW-RLOG-1 (#408): airflow.remoteLogging.enabled이면 Airflow 원격 태스크 로그 버킷(기본
+# airflow-logs)과 그 버킷에만 Read/Write/List를 갖는 airflow-log-service identity를 더한다(Tagging·Admin
+# 없음: S3 로그 핸들러는 HeadObject/GetObject/PutObject/ListObjectsV2만 쓴다). 버킷 생성은 같은 훅
+# (02a-postgres-backup-bucket.yaml)이 provisioner의 Admin:<그 버킷>으로 맡는다(D-BCP-2와 같은 확장).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -52,13 +56,18 @@ data:
         {
           "name": "postgres-backup-provisioner",
           "credentials": [{"accessKey": "__POSTGRES_BACKUP_ADMIN_ACCESS_KEY__", "secretKey": "__POSTGRES_BACKUP_ADMIN_SECRET_KEY__"}],
-          "actions": ["Admin:beluga-postgres-backups", "Admin:beluga-manager-db-backups"]
+          "actions": ["Admin:beluga-postgres-backups", "Admin:beluga-manager-db-backups"{{ if .Values.airflow.remoteLogging.enabled }}, "Admin:{{ .Values.airflow.remoteLogging.bucket }}"{{ end }}]
         },
         {
           "name": "manager-db-backup-service",
           "credentials": [{"accessKey": "__MANAGER_DB_BACKUP_ACCESS_KEY__", "secretKey": "__MANAGER_DB_BACKUP_SECRET_KEY__"}],
           "actions": ["Read:beluga-manager-db-backups", "Write:beluga-manager-db-backups", "List:beluga-manager-db-backups", "Tagging:beluga-manager-db-backups"]
-        }
+        }{{ if .Values.airflow.remoteLogging.enabled }},
+        {
+          "name": "airflow-log-service",
+          "credentials": [{"accessKey": "__AIRFLOW_LOG_ACCESS_KEY__", "secretKey": "__AIRFLOW_LOG_SECRET_KEY__"}],
+          "actions": ["Read:{{ .Values.airflow.remoteLogging.bucket }}", "Write:{{ .Values.airflow.remoteLogging.bucket }}", "List:{{ .Values.airflow.remoteLogging.bucket }}"]
+        }{{ end }}
       ]
     }
 ---
@@ -107,6 +116,18 @@ spec:
             - -c
             - |
               set -eu
+              {{- if .Values.airflow.remoteLogging.enabled }}
+              # D-AIRFLOW-RLOG-1: the Airflow log keys are optional here. On an existing cluster that synced
+              # before `01-argocd-bootstrap.sh --airflow-log-secrets-only` ran, a missing key must not keep
+              # the single SeaweedFS pod (every S3 client, WAL archiving included) in CreateContainerConfigError.
+              # The identity then gets a random key nobody holds (unusable, fail closed for Airflow only);
+              # rerun the flag and restart the StatefulSet to load the real one. Values are never printed.
+              if [ -z "${AIRFLOW_LOG_S3_ACCESS_KEY:-}" ] || [ -z "${AIRFLOW_LOG_S3_SECRET_KEY:-}" ]; then
+                echo "WARN: airflow-log keys missing from seaweedfs-s3-credentials; airflow-log-service is unusable until 01-argocd-bootstrap.sh --airflow-log-secrets-only and a SeaweedFS restart" >&2
+                AIRFLOW_LOG_S3_ACCESS_KEY="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+                AIRFLOW_LOG_S3_SECRET_KEY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+              fi
+              {{- end }}
               sed \
                 -e "s|__TRINO_ACCESS_KEY__|${TRINO_S3_ACCESS_KEY}|g" \
                 -e "s|__TRINO_SECRET_KEY__|${TRINO_S3_SECRET_KEY}|g" \
@@ -120,6 +141,10 @@ spec:
                 -e "s|__POSTGRES_BACKUP_ADMIN_SECRET_KEY__|${POSTGRES_BACKUP_ADMIN_S3_SECRET_KEY}|g" \
                 -e "s|__MANAGER_DB_BACKUP_ACCESS_KEY__|${MANAGER_DB_BACKUP_S3_ACCESS_KEY}|g" \
                 -e "s|__MANAGER_DB_BACKUP_SECRET_KEY__|${MANAGER_DB_BACKUP_S3_SECRET_KEY}|g" \
+                {{- if .Values.airflow.remoteLogging.enabled }}
+                -e "s|__AIRFLOW_LOG_ACCESS_KEY__|${AIRFLOW_LOG_S3_ACCESS_KEY}|g" \
+                -e "s|__AIRFLOW_LOG_SECRET_KEY__|${AIRFLOW_LOG_S3_SECRET_KEY}|g" \
+                {{- end }}
                 /identities-template/identities.json > /identities/identities.json
           env:
             - name: TRINO_S3_ACCESS_KEY
@@ -182,6 +207,20 @@ spec:
                 secretKeyRef:
                   name: seaweedfs-s3-credentials
                   key: manager-db-backup-secret-key
+            {{- if .Values.airflow.remoteLogging.enabled }}
+            - name: AIRFLOW_LOG_S3_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: seaweedfs-s3-credentials
+                  key: airflow-log-access-key
+                  optional: true
+            - name: AIRFLOW_LOG_S3_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: seaweedfs-s3-credentials
+                  key: airflow-log-secret-key
+                  optional: true
+            {{- end }}
           volumeMounts:
             - name: identities-template
               mountPath: /identities-template
@@ -396,6 +435,21 @@ spec:
       ports:
         - protocol: TCP
           port: {{ .Values.seaweedfs.s3Port }}
+{{- if .Values.airflow.remoteLogging.enabled }}
+    # D-AIRFLOW-RLOG-1 (#408): the Airflow pod uploads and reads remote task logs over S3 only — not the
+    # unauthenticated filer port. Its identity can touch only the Airflow log bucket. The orchestration
+    # namespace has no egress policy (baselined in scripts/ci/networkpolicy-baseline.yaml), so no egress rule.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: orchestration
+          podSelector:
+            matchLabels:
+              app: airflow
+      ports:
+        - protocol: TCP
+          port: {{ .Values.seaweedfs.s3Port }}
+{{- end }}
 {{- if .Values.cnpg.restoreDrill.enabled }}
 ---
 # D-DR-1 (#5): the PostgreSQL restore drill (tests/34-postgres-restore-verify.sh) recovers a

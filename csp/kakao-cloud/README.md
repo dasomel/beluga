@@ -45,6 +45,11 @@ Prerequisites: OpenTofu >= 1.13, `ssh`, `rsync`, `python3`, a Kakao Cloud applic
    `bash scripts/gitops/01-argocd-bootstrap.sh --alert-receiver-secrets-only` (idempotent); without it the pods still start
    (the mounts are optional) but every portal delivery fails and `tests/31` reports it
    ([runbook](../../docs/runbooks/alertmanager-portal-receiver.md)).
+   Before Airflow remote logging syncs (D-AIRFLOW-RLOG-1), run
+   `bash scripts/gitops/01-argocd-bootstrap.sh --airflow-log-secrets-only` (idempotent). Without it SeaweedFS still
+   starts (the new keys are optional there) but its Airflow log identity is unusable until the flag runs and SeaweedFS
+   restarts, and the new Airflow pod waits for its Secret while the old one keeps serving
+   ([runbook](../../docs/runbooks/airflow-remote-logging.md)).
 2. Configure and apply (this creates billable resources):
    ```bash
    cd csp/kakao-cloud/terraform

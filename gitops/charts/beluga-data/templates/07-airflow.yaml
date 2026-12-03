@@ -1,3 +1,15 @@
+{{- $rl := .Values.airflow.remoteLogging }}
+{{- if $rl.enabled }}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$" ($rl.bucket | toString)) }}
+{{- fail "airflow.remoteLogging.bucket must be a plain S3 bucket name (lowercase letters, digits, hyphens; 3-63 chars)" }}
+{{- end }}
+{{- if has $rl.bucket (list "beluga-lake" "beluga-postgres-backups" "beluga-manager-db-backups") }}
+{{- fail "airflow.remoteLogging.bucket must be its own bucket, not a lake or backup bucket" }}
+{{- end }}
+{{- if not (regexMatch "^[a-z][a-z0-9_]{0,62}$" ($rl.connId | toString)) }}
+{{- fail "airflow.remoteLogging.connId must match ^[a-z][a-z0-9_]{0,62}$ (it becomes the AIRFLOW_CONN_<ID> env name)" }}
+{{- end }}
+{{- end }}
 # KubernetesPodOperator가 파드를 생성·관찰하기 위한 최소 RBAC
 apiVersion: v1
 kind: ServiceAccount
@@ -118,6 +130,11 @@ data:
 {{ .Files.Get "files/dags/dbt_shop_medallion.py" | indent 4 }}
   iceberg_maintenance.py: |
 {{ .Files.Get "files/dags/iceberg_maintenance.py" | indent 4 }}
+{{- if $rl.enabled }}
+  # D-AIRFLOW-RLOG-1: manual-only probe DAG for tests/38 (no data access).
+  remote_log_probe.py: |
+{{ .Files.Get "files/dags/remote_log_probe.py" | indent 4 }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -145,7 +162,8 @@ spec:
       # 검증하지 못해 기동 자체가 실패한다. pip install보다 먼저 끝나야 하므로
       # initContainer로 병합 번들을 만든다(새 이미지 없이 같은 앱 이미지 재사용).
       # D-ES-29 (#403): home 실측 2009600KiB는 /home/airflow 설치본 포함; 4Gi 유지, state 2Gi + tmp 512Mi + CA 8Mi.
-      # 비용: 한도 초과 시 단일 LocalExecutor 파드 퇴거, 실행 중 태스크 중단·로컬 로그 소실.
+      # 비용: 한도 초과 시 단일 LocalExecutor 파드 퇴거, 실행 중 태스크 중단·실행 중이던 태스크의 로컬 로그 소실
+      # (D-AIRFLOW-RLOG-1: 끝난 태스크 로그는 S3에 남는다).
       # limit은 마운트 합계 + 쓰기 계층/stdout >=128Mi; request는 실측/미측정 최소 예약.
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       initContainers:
@@ -224,11 +242,26 @@ spec:
               pip install --no-cache-dir --require-hashes -r /pylock/airflow.txt && \
               airflow db migrate && \
               airflow fab-db migrate || exit 1
+              {{- if $rl.enabled }}
+
+              # D-AIRFLOW-RLOG-1 (#408): build the remote-log connection from the bucket-scoped Secret at
+              # start, so no key is in the rendered manifest, a ConfigMap or argv. json.dumps quotes the
+              # values; only the environment of this shell and its children (all Airflow processes,
+              # including the task supervisors that upload logs) carries it. Nothing is printed.
+              # Path-style addressing like the other SeaweedFS clients (Trino/Flink/Lakekeeper path-style-access).
+              AIRFLOW_CONN_{{ upper $rl.connId }}="$(python3 -c 'import json, os
+              print(json.dumps({"conn_type": "aws", "login": os.environ["BELUGA_S3_LOG_ACCESS_KEY"],
+                  "password": os.environ["BELUGA_S3_LOG_SECRET_KEY"],
+                  "extra": {"endpoint_url": os.environ["BELUGA_S3_LOG_ENDPOINT"], "region_name": "us-east-1",
+                            "config_kwargs": {"s3": {"addressing_style": "path"}}}}))')" || exit 1
+              export AIRFLOW_CONN_{{ upper $rl.connId }}
+              {{- end }}
 
               # D-ES-AIRFLOW-RETENTION (#403): 3.3.0 공식 이미지 /clean-logs의 지원 변수로
               # task/DAG-processor *.log를 3일 보존, 15분마다 정리한다(core 설정 아님).
               # 비용: 오래된 로컬 로그 삭제; burst/열린 파일은 상한을 넘겨 단일 LocalExecutor
-              # 파드 퇴거·태스크 중단 가능. 탈출구: 원격 로그 보존 또는 실측 후 기간/예산 조정.
+              # 파드 퇴거·태스크 중단 가능. 끝난 로그는 D-AIRFLOW-RLOG-1 원격 로그(S3)에 남는다.
+              # 탈출구: 실측 후 기간/예산 조정.
               # /home/airflow는 .local 복사본(실측 약 2Gi)이며 AIRFLOW_HOME은 /opt/airflow다.
               mkdir -p /opt/airflow/logs /home/airflow/logs || exit 1
               /clean-logs &
@@ -255,6 +288,34 @@ spec:
               value: "3"
             - name: AIRFLOW__LOG_CLEANUP_FREQUENCY_MINUTES
               value: "15"
+            {{- if $rl.enabled }}
+            # D-AIRFLOW-RLOG-1 (#408): task logs also go to SeaweedFS S3 through the amazon provider's
+            # S3RemoteLogIO (selected by the s3:// prefix; provider 9.31.0 in the 3.3.0 image). Local logs
+            # and /clean-logs stay: the running task is read locally, the upload happens when it ends,
+            # after which the local file is emptied (delete_local_logs stays False) and the UI reads S3.
+            # Remote objects are not pruned. Escape hatch: airflow.remoteLogging.enabled=false.
+            - name: AIRFLOW__LOGGING__REMOTE_LOGGING
+              value: "True"
+            - name: AIRFLOW__LOGGING__REMOTE_BASE_LOG_FOLDER
+              value: "s3://{{ $rl.bucket }}/logs"
+            - name: AIRFLOW__LOGGING__REMOTE_LOG_CONN_ID
+              value: {{ $rl.connId | quote }}
+            - name: BELUGA_S3_LOG_ENDPOINT
+              value: "http://seaweedfs-s3.storage.svc.cluster.local:{{ .Values.seaweedfs.s3Port }}"
+            # Bootstrap-owned Secret (01-argocd-bootstrap.sh ensure_airflow_log_secrets), identity
+            # airflow-log-service: Read/Write/List on the log bucket only. Not optional: without it the new
+            # pod stays in CreateContainerConfigError and the old one keeps serving (RollingUpdate, 1 replica).
+            - name: BELUGA_S3_LOG_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: airflow-s3-log-credential
+                  key: access-key
+            - name: BELUGA_S3_LOG_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: airflow-s3-log-credential
+                  key: secret-key
+            {{- end }}
             # D-AIRFLOW-EXECUTOR: Airflow 3 런타임 실행자(Executor) 구성
             # Reason: 과거 'airflow standalone'은 내부 standalone_command.py:180-181에서 비-로컬
             # 실행자를 LocalExecutor로 강제했으나, 직접 프로세스 분리 기동(scheduler/dag-processor/
@@ -342,6 +403,11 @@ spec:
             - name: airflow-dags
               mountPath: /opt/airflow/dags/dbt_shop_medallion.py
               subPath: dbt_shop_medallion.py
+            {{- if $rl.enabled }}
+            - name: airflow-dags
+              mountPath: /opt/airflow/dags/remote_log_probe.py
+              subPath: remote_log_probe.py
+            {{- end }}
             # 이슈 #2: build-ca-bundle initContainer가 만든 병합 번들 — REQUESTS_CA_BUNDLE/
             # SSL_CERT_FILE이 가리키는 실제 파일.
             - name: ca-bundle
@@ -374,7 +440,8 @@ spec:
             sizeLimit: 4Gi
         # #117 D-RO5 / #403: /opt/airflow(airflow.cfg·logs·pid)는 2Gi로 유지한다(실측 532KiB).
         # D-ES-AIRFLOW-RETENTION의 로그 정리로 누적을 줄이나, burst/열린 로그는 퇴거 가능.
-        # 비용: 단일 LocalExecutor 태스크 중단·로컬 로그 소실; 탈출구: 원격 로깅/예산 재산정.
+        # 비용: 단일 LocalExecutor 태스크 중단·실행 중 태스크의 로컬 로그 소실(끝난 로그는 원격 S3,
+        # D-AIRFLOW-RLOG-1); 탈출구: 예산 재산정.
         - name: airflow-state
           emptyDir:
             sizeLimit: 2Gi

@@ -48,6 +48,7 @@ bash "${SCRIPT_DIR}/34-postgres-restore-verify.sh"
 bash "${SCRIPT_DIR}/35-postgres-backup-copy-verify.sh"
 bash "${SCRIPT_DIR}/36-cluster-dns-upstream.sh"
 bash "${SCRIPT_DIR}/37-cluster-dns-ha.sh"
+bash "${SCRIPT_DIR}/38-airflow-remote-logging.sh"
 
 
 log_success "=========================================================="

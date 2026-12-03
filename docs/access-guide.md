@@ -188,6 +188,7 @@ kubectl logs -n orchestration deployment/airflow-webserver | grep 'password'
 
 - SeaweedFS S3 게이트웨이는 `storage/seaweedfs-s3-credentials` Secret에서 3개 identity를 렌더링한다: `trino-service`, `flink-service`, `lakekeeper-service`.
 - 각 소비자는 자기 네임스페이스의 전용 Secret만 읽는다: `analytics/trino-s3-credential`, `streaming/flink-s3-credential`, `lakehouse/lakekeeper-s3-credential`.
+- Airflow 원격 태스크 로그(D-AIRFLOW-RLOG-1)는 별도 버킷 `airflow-logs`와 identity `airflow-log-service`(그 버킷에만 `Read`/`Write`/`List`)를 `orchestration/airflow-s3-log-credential`로 쓴다. 위 레이크하우스 identity는 이 버킷에 접근할 수 없다. [런북](runbooks/airflow-remote-logging-ko.md) 참고.
 - 현재 버킷은 `beluga-lake` 하나이며, 허용 액션은 모두 `Action:beluga-lake` 형태로만 선언된다. 전역 `Read`/`Write`/`List` 권한은 두지 않는다.
 - 데이터 경로 규약:
   `raw/`는 CDC·수집 랜딩 영역, `curated/`는 분석/모델링용 관리 테이블, `tmp/`는 재작성·체크포인트·임시 산출물용이다.

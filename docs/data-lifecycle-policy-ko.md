@@ -32,6 +32,11 @@ Iceberg, OpenMetadata, SeaweedFS는 버전 없는 `latest` 문서이므로 구�
 prefix 규약(`raw/`, `curated/`, `tmp/`)은 `12-lakekeeper-bootstrap.yaml`에서 온다. 현재는 문서상 규약일 뿐이고
 SeaweedFS identities는 prefix 단위가 아니라 버킷 단위이다(같은 파일 헤더 주석).
 
+Airflow 태스크 로그(D-AIRFLOW-RLOG-1)는 위 데이터 등급이 아닌 운영 로그다. 끝난 태스크 로그는 SeaweedFS 버킷
+`airflow-logs`(접두사 `logs/`)로 가며 **정리하지 않는다**. 저장소에 버킷 lifecycle 규칙이 아직 없다. 기간이 정해지면
+그 버킷에 `Expiration` lifecycle 규칙을 두는 것이 후속이다(2.3의 temporary 행과 같은 SeaweedFS API).
+[런북](runbooks/airflow-remote-logging-ko.md) 참고.
+
 ## 2. 정책 매트릭스: 등급 x 저장소
 
 열 설명: **업스트림 값**은 출처가 있는 기본값/예시(명시적 권고가 아닌 한 권고가 아님), **제안**은 소유자가 채택하도록 이 문서가 제안하는 값,

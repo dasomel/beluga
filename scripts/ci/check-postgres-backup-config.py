@@ -43,7 +43,8 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # D-BCP-2 (#5): the same provisioner identity also creates the manager-db backup bucket (Barman Cloud Plugin).
 # Its actions may be Admin on the postgres-main bucket plus Admin on exactly these buckets, nothing else.
-OTHER_PROVISIONED_BUCKETS = ("beluga-manager-db-backups",)
+# D-AIRFLOW-RLOG-1 (#408): it also creates the Airflow remote log bucket (airflow.remoteLogging.bucket default).
+OTHER_PROVISIONED_BUCKETS = ("beluga-manager-db-backups", "airflow-logs")
 CHART_PATH = REPO_ROOT / "gitops" / "charts" / "beluga-data"
 
 PROFILES: dict[str, list[str]] = {

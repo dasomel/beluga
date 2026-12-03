@@ -163,6 +163,16 @@ airflow:
   image: "apache/airflow:3.3.0-python3.11@sha256:7c7eda27057370576b845ced1269ec539e50588fb43ad0d3d9d20eff5f629fb6"
   executor: "LocalExecutor"
   uiPort: 8085
+  # D-AIRFLOW-RLOG-1 (#408): task logs are also uploaded to SeaweedFS S3 (s3://<bucket>/logs) through
+  # the amazon provider's S3 remote log handler, with a bootstrap-owned credential limited to this one
+  # bucket (Secret orchestration/airflow-s3-log-credential). Local logs and /clean-logs stay for the
+  # live view while a task runs. Remote objects are not pruned (no bucket lifecycle in this repo).
+  # Cost: one more bucket and SeaweedFS identity, one SeaweedFS and one Airflow restart when it changes.
+  # Escape hatch: enabled: false removes the identity, bucket creation, ingress rule and Airflow config.
+  remoteLogging:
+    enabled: true
+    bucket: "airflow-logs"
+    connId: "beluga_s3_logs"
 
 superset:
   image: "apache/superset:6.1.0@sha256:16b50bbef6648912a79e3293d418fefa743ce555d36c5af6b85d859119ed7f88"

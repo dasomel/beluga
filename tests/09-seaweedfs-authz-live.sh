@@ -118,9 +118,11 @@ if ! echo "${IDENTITIES_JSON}" | grep -q 'Admin:beluga-lake'; then
   log_error "lakekeeper admin 버킷 스코프가 누락됨"
   exit 1
 fi
-# Admin은 정확히 두 스코프만 허용: beluga-lake(lakekeeper) + beluga-postgres-backups
-# (postgres-backup-provisioner, 이슈 #5 — 해당 버킷 전체 제어(읽기·쓰기·삭제 포함), 단명 훅 Job 전용 Secret).
-if echo "${IDENTITIES_JSON}" | grep -Eo 'Admin:[^"]+' | grep -Fvx -e 'Admin:beluga-lake' -e 'Admin:beluga-postgres-backups' | grep -q .; then
+# Admin은 이 스코프만 허용: beluga-lake(lakekeeper) + postgres-backup-provisioner가 만드는 버킷들
+# (이슈 #5 beluga-postgres-backups, D-BCP-2 beluga-manager-db-backups, D-AIRFLOW-RLOG-1 airflow-logs —
+# 각 버킷 전체 제어(읽기·쓰기·삭제 포함), 단명 훅 Job 전용 Secret).
+if echo "${IDENTITIES_JSON}" | grep -Eo 'Admin:[^"]+' | grep -Fvx -e 'Admin:beluga-lake' -e 'Admin:beluga-postgres-backups' \
+    -e 'Admin:beluga-manager-db-backups' -e 'Admin:airflow-logs' | grep -q .; then
   log_error "예상 밖 Admin 버킷 스코프가 발견됨"
   exit 1
 fi

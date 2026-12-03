@@ -104,6 +104,7 @@ validate:
 	python3 tests/test_seaweedfs_backup_copy.py
 	python3 tests/test_postgres_restore_drill.py
 	python3 tests/test_cnpg_barman_plugin.py
+	python3 tests/test_airflow_remote_logging.py
 	python3 tests/test_openldap_tls_hook.py
 	@echo "Checking reviewed VERSIONS.md license changes (base optional)..."
 	python3 scripts/ci/check-license-change.py $(if $(LICENSE_BASE_REF),--base-ref '$(LICENSE_BASE_REF)')

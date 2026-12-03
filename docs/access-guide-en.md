@@ -188,6 +188,7 @@ kubectl logs -n orchestration deployment/airflow-webserver | grep 'password'
 
 - The SeaweedFS S3 gateway renders three identities from the `storage/seaweedfs-s3-credentials` Secret: `trino-service`, `flink-service`, and `lakekeeper-service`.
 - Each consumer reads only the dedicated Secret in its own namespace: `analytics/trino-s3-credential`, `streaming/flink-s3-credential`, and `lakehouse/lakekeeper-s3-credential`.
+- Airflow remote task logs (D-AIRFLOW-RLOG-1) use their own bucket `airflow-logs` and identity `airflow-log-service` (`Read`/`Write`/`List` on that bucket only) through `orchestration/airflow-s3-log-credential`; the lakehouse identities above have no access to it. See the [runbook](runbooks/airflow-remote-logging.md).
 - There is currently one bucket, `beluga-lake`, and allowed actions are declared only in the `Action:beluga-lake` form. There are no global `Read`/`Write`/`List` permissions.
 - Data-path convention:
   `raw/` is the CDC/ingestion landing area, `curated/` contains managed tables for analytics/modeling, and `tmp/` is for rewrites, checkpoints, and temporary outputs.
