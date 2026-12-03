@@ -244,6 +244,69 @@ def helm_chart_errors(code: str) -> list[str]:
     return errors
 
 
+# D-UPS-9 (review of #545): instead of enumerating every way a shell line can reach a remote chart,
+# each non-comment logical line in the scanned scripts that mentions the Helm binary (also after
+# deleting whitespace, quotes, backslashes and $(){}`, so "h\\<newline>elm" or "he""lm" still count)
+# must equal one of these reviewed lines (whitespace collapsed). A changed or new Helm line fails
+# until this list is updated in review; an entry no longer present fails as stale. Threat model:
+# this stops unreviewed drift to remote charts; it does not defend against deliberately hidden
+# indirection (e.g. a binary name built at run time), which the independent review gate covers.
+HELM_LINES = (
+    ('scripts/cluster/03-cni-metallb.sh',
+     'install_helm() {'),
+    ('scripts/cluster/03-cni-metallb.sh',
+     'x86_64 | amd64) arch="amd64"; url="https://get.helm.sh/helm-v3.16.4-linux-amd64.tar.gz" ;;'),
+    ('scripts/cluster/03-cni-metallb.sh',
+     'aarch64 | arm64) arch="arm64"; url="https://get.helm.sh/helm-v3.16.4-linux-arm64.tar.gz" ;;'),
+    ('scripts/cluster/03-cni-metallb.sh',
+     'if ! fetch_verified "${url}" "${tmp}/helm.tar.gz" || ! tar -xzf "${tmp}/helm.tar.gz" -C "${tmp}" "linux-${arch}/helm" || ! install -m 0755 "${tmp}/linux-${arch}/helm" /usr/local/bin/helm; then'),
+    ('scripts/cluster/03-cni-metallb.sh',
+     'if ! command -v helm &>/dev/null; then'),
+    ('scripts/cluster/03-cni-metallb.sh',
+     'install_helm || { log_error "Helm install failed (verified download)."; exit 1; }'),
+    ('scripts/cluster/03-cni-metallb.sh',
+     'fetch_verified https://helm.cilium.io/cilium-1.20.0.tgz "${FETCH_DIR}/cilium-1.20.0.tgz"'),
+    ('scripts/cluster/03-cni-metallb.sh',
+     'helm upgrade --install cilium "${FETCH_DIR}/cilium-1.20.0.tgz" --namespace kube-system --version 1.20.0 --set ipam.mode=kubernetes --set kubeProxyReplacement=true --set k8sServiceHost="${MASTER_IP}" --set k8sServicePort=6443'),
+    ('scripts/cluster/03-cni-metallb.sh',
+     'helm upgrade --install metallb "${FETCH_DIR}/metallb-0.16.1.tgz" --namespace metallb-system --create-namespace --version 0.16.1'),
+    ('scripts/gitops/01-argocd-bootstrap.sh',
+     'helm template "${chart}" "${BELUGA_ROOT}/gitops/charts/${chart}" --show-only templates/00-ephemeral-limitranges.yaml | kubectl apply -f - || log_warn "LimitRange pre-apply failed for ${chart}; operator pods get defaults on their next restart"'),
+    ('scripts/gitops/01-argocd-bootstrap.sh',
+     'log_info "Installing Flink Kubernetes Operator (helm, 1.15.0)..."'),
+    ('scripts/gitops/01-argocd-bootstrap.sh',
+     'fetch_verified https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/flink-kubernetes-operator-1.15.0-helm.tgz "${FETCH_DIR}/flink-kubernetes-operator-1.15.0-helm.tgz"'),
+    ('scripts/gitops/01-argocd-bootstrap.sh',
+     'helm upgrade --install flink-kubernetes-operator "${FETCH_DIR}/flink-kubernetes-operator-1.15.0-helm.tgz" --version 1.15.0 --namespace streaming --set webhook.create=false'),
+    ('scripts/gitops/01-argocd-bootstrap.sh',
+     'helm template beluga-platform "${BELUGA_ROOT}/gitops/charts/beluga-platform" "${PLATFORM_EXTRA_VALUES[@]}" --namespace platform-system | kubectl apply -f - || true'),
+    ('scripts/gitops/01-argocd-bootstrap.sh',
+     'helm template beluga-data "${BELUGA_ROOT}/gitops/charts/beluga-data" --set baseDomain="${BASE_DOMAIN:-local.beluga.internal}" --namespace storage "${DATA_PROFILE_VALUES[@]}" | kubectl apply -f - || true'),
+)
+
+
+def helm_mention(code: str) -> bool:
+    return "helm" in re.sub(r"[\s'\"\\`$(){}]", "", code)
+
+
+def helm_line_errors(rel: str, text: str, allowed, used: set) -> list[str]:
+    errors = []
+    for number, code in logical_lines(text):
+        if not helm_mention(code):
+            continue
+        key = (rel, " ".join(code.split()))
+        if key in allowed:
+            used.add(key)
+        else:
+            errors.append(f"{rel}:{number}: [helm-line] Helm line not in the reviewed HELM_LINES allowlist: {key[1]}")
+    return errors
+
+
+def stale_helm_lines(allowed, used: set) -> list[str]:
+    return [f"HELM_LINES entry is stale (line changed or removed): {rel}: {line}"
+            for rel, line in allowed if (rel, line) not in used]
+
+
 def excepted(rule: str, rel: str, code: str, exceptions, used: set, exceptable=None) -> bool:
     if rule not in (EXCEPTABLE if exceptable is None else exceptable):
         return False
@@ -368,19 +431,22 @@ PIP_CMD = " ".join(("pip", "install"))
 
 
 def scan_repo(lock: dict[str, str]) -> list[str]:
-    errors, used = [], set()
+    errors, used, helm_used = [], set(), set()
     for root in SHELL_ROOTS:
         for path in sorted((REPO_ROOT / root).rglob("*.sh")):
             rel = path.relative_to(REPO_ROOT)
             if SKIP_PARTS.intersection(rel.parts):
                 continue
-            errors += scan_script(str(rel), path.read_text(encoding="utf-8"), lock, EXCEPTIONS, used)
+            text = path.read_text(encoding="utf-8")
+            errors += scan_script(str(rel), text, lock, EXCEPTIONS, used)
+            errors += helm_line_errors(str(rel), text, set(HELM_LINES), helm_used)
     for path in sorted(REPO_ROOT.rglob("Dockerfile*")):
         rel = path.relative_to(REPO_ROOT)
         if SKIP_PARTS.intersection(rel.parts):
             continue
         errors += scan_dockerfile(str(rel), path.read_text(encoding="utf-8"))
     errors += check_exceptions(EXCEPTIONS, used)
+    errors += stale_helm_lines(HELM_LINES, helm_used)
     errors += check_version_rows(lock, VERSIONS.read_text(encoding="utf-8"))
     errors += check_k3s_version(lock, K3S_INIT.read_text(encoding="utf-8"))
     errors += check_kubernetes_row(lock, VERSIONS.read_text(encoding="utf-8"))
@@ -571,6 +637,30 @@ def self_test() -> None:
             raise AssertionError(f"self-test: harmless line rejected: {ok!r}")
     if scan_script("scripts/common/verified-fetch.sh", 'curl -fsSL "${url}" -o "${tmp}"\n', lock):
         raise AssertionError("self-test: the verified-fetch implementation itself was rejected")
+    # D-UPS-9: Helm line allowlist. Only the exact reviewed line passes; any variant, obfuscation or
+    # new Helm line fails, and an unused entry is reported stale.
+    ok_line = 'helm upgrade --install cilium "${FETCH_DIR}/cilium-1.20.0.tgz" --namespace kube-system'
+    allowed = {("scripts/x.sh", ok_line)}
+    if helm_line_errors("scripts/x.sh", ok_line.replace(" --namespace", " \\\n  --namespace") + "\n", allowed, set()):
+        raise AssertionError("self-test: allowlisted Helm line (continued) rejected")
+    for name, text in {
+        "remote chart": "helm upgrade --install cilium cilium/cilium --namespace kube-system\n",
+        "absolute path repo add": "/usr/local/bin/helm repo add cilium https://helm.cilium.io/\n",
+        "generate-name": "helm install --generate-name cilium/cilium --version 1.20.0\n",
+        "single positional template": "helm template cilium/cilium --version 1.20.0\n",
+        "subshell pull": "(helm pull cilium/cilium)\n",
+        "command substitution": "OUT=$(helm template x cilium/cilium)\n",
+        "after semicolon": "true;helm repo add c https://helm.cilium.io/\n",
+        "after fetch_verified": "fetch_verified https://x/a.tgz /tmp/a && helm upgrade --install c c/c\n",
+        "continuation split name": "h\\\nelm repo add c https://helm.cilium.io/\n",
+        "quote split name": "he\"\"lm pull c/c\n",
+        "show crds": "helm show crds cilium/cilium\n",
+        "post-renderer": ok_line + " --post-renderer ./pr.sh\n",
+    }.items():
+        if not helm_line_errors("scripts/x.sh", text, allowed, set()):
+            raise AssertionError(f"self-test: Helm line '{name}' was not rejected")
+    if not stale_helm_lines(allowed, set()) or stale_helm_lines(allowed, set(allowed)):
+        raise AssertionError("self-test: stale HELM_LINES detection broken")
     # The exception mechanism, exercised with a rule made exceptable only for this test.
     test_exceptable = {"k3s-binary"}
     exc = {("k3s-binary", "scripts/x.sh", "INSTALL_K3S_CHANNEL="): {"owner": "o", "reason": "r", "issue": "#1"}}

@@ -80,12 +80,15 @@
   1.15.0 아카이브를 정확한 URL과 SHA-256으로 `configs/upstream-artifacts.sha256`에 고정했다.
   부트스트랩은 `fetch_verified`로 받은 로컬 `.tgz`만 설치하며 Helm 저장소를 추가하지 않는다.
   `check-upstream-artifacts.py`는 셸 토큰을 논리 줄 단위로 파싱해 저장소 추가, 차트 pull/fetch, `--repo`,
-  HTTP(S)/OCI URL 및 `repo/chart` 설치 참조를 거부하며 버전 포함 `${FETCH_DIR}/...tgz`, `./`·`../` 및 `${BELUGA_ROOT}` 로컬 차트 경로를 허용한다. Flink 설치의
+  HTTP(S)/OCI URL 및 `repo/chart` 설치 참조를 거부하며 버전 포함 `${FETCH_DIR}/...tgz`, `./`·`../` 및 `${BELUGA_ROOT}` 로컬 차트 경로를 허용한다.
+  여기에 더해 정확한 허용 목록(`HELM_LINES`)이 검사 대상 셸에서 Helm 바이너리를 언급하는 모든 비주석 줄(공백·따옴표·백슬래시를 지운 뒤에도)을
+  리뷰된 줄과 일치하도록 요구하고, 더 이상 쓰이지 않는 항목은 stale로 실패한다. 이는 리뷰되지 않은 드리프트를 막는 장치이며, 실행 시점에
+  바이너리 이름을 조립하는 식의 의도적 은닉은 독립 리뷰 게이트가 담당한다. Flink 설치의
   `|| true`는 제거했다. 정확한 아카이브와 멱등 `upgrade --install`이므로 실패를 숨길 이유가 없고 부트스트랩을
   재시도할 수 있다. Apache는 Flink 아카이브 옆에 `.sha512`와 `.asc`를 게시한다. 게이트는 락 SHA-256을 쓴다.
   세 차트 모두 index digest와 로컬 계산 SHA-256이 일치했다. 정적 검사는 라이브 설치를 증명하지 않는다.
 
-**여전히 저장소 코드로 검증하지 않는 것**(k3s 바이너리는 이제 고정되어 제외): digest 없는 차트 이미지,
+**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-9 이후): digest 없는 차트 이미지,
 Airflow·Superset·clickstream 템플릿의 런타임 `pip`/`uv` 설치, Vagrant
 박스, apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증).
 
@@ -158,7 +161,8 @@ Airflow·Superset·clickstream 템플릿의 런타임 `pip`/`uv` 설치, Vagrant
 - `check-upstream-artifacts.py`는 음성 `file://` 픽스처(유효 고정 사례 별도)와 프로토콜 기본값 테스트로 그 동작을 다시 검사하고
   ([`check-upstream-artifacts.py`](../scripts/ci/check-upstream-artifacts.py)), `scripts/`와 `csp/`의 셸 논리 줄 및 Dockerfile을 검사한다.
   `kubectl -f URL`, 원격 실행·다운로드, 잠금되지 않은 URL, 버전 불일치, Helm의 저장소 추가·차트 pull/fetch·`--repo`·HTTP(S)/OCI·`repo/chart` 참조를 거부한다.
-  Helm 검사는 `shlex` 토큰 파싱으로 전역 플래그와 따옴표를 처리하고 백슬래시 이어쓰기를 합친다. 버전 포함 `${FETCH_DIR}/...tgz`와 `./`·`../` 로컬 차트 경로는 허용한다.
+  Helm 검사는 `shlex` 토큰 파싱으로 전역 플래그와 따옴표를 처리하고 백슬래시 이어쓰기를 합친다. 버전 포함 `${FETCH_DIR}/...tgz`, `./`·`../` 및 `${BELUGA_ROOT}` 로컬 차트 경로는 허용한다.
+  추가로 Helm을 언급하는 모든 줄은 리뷰된 `HELM_LINES` 허용 목록과 정확히 일치해야 한다(D-UPS-9).
 - 범위 한계: 차트 템플릿(따라서 Flink jar 해시와 템플릿의 `pip install` 줄), 컨테이너 이미지와 워크플로는 검사하지 않는다. 변수로 조립하거나 다른 언어 안에서 실행하는 원격 명령도 보이지 않는다.
 - 차트와 이미지 고정은 별도의 래칫(G15)이다: 셸의 Helm 설치는 정확한 `--version`이 필요하고, 이미지는 `latest`가 아닌 태그가
   필요하며, 다이제스트가 없는 저장소는 `image-digest-baseline.yaml`에 있어야 하고 그 크기는 줄어들기만 할 수 있다

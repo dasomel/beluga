@@ -91,7 +91,11 @@ This section supersedes the rows and statements below where they disagree; secti
 - **D-UPS-9, Helm chart archives (#103):** the Cilium 1.20.0, MetalLB 0.16.1 and Flink Kubernetes
   Operator 1.15.0 chart archives are pinned by exact URL and SHA-256 in `configs/upstream-artifacts.sha256`.
   Bootstrap fetches them with `fetch_verified` and installs local `.tgz` files; no Helm repository is added.
-  `check-upstream-artifacts.py` rejects `helm repo add` and remote `repo/chart` install references. The
+  `check-upstream-artifacts.py` enforces this in two layers: a token rule rejects `helm repo add`, `pull`/`fetch`,
+  `--repo`, HTTP(S)/OCI chart URLs and `repo/chart` references, and an exact allowlist (`HELM_LINES`) requires every
+  non-comment shell line that mentions the Helm binary (also after deleting whitespace, quotes and backslashes) to
+  equal a reviewed line, with stale entries failing. It prevents unreviewed drift; deliberately hidden indirection
+  (e.g. a binary name built at run time) is left to the independent review gate. The
   Flink install no longer swallows failure with `|| true`: the exact archive and idempotent
   `upgrade --install` make failure meaningful and retrying the bootstrap is safe. Apache publishes
   `.sha512` and `.asc` beside the Flink archive; the lock SHA-256 is the enforcement gate. Index digests
@@ -170,16 +174,15 @@ observation, not a stable fact.
   mismatch, removes the temp file, and allows only `https` unless a test-only variable is set
   ([`verified-fetch.sh:17-42`](../scripts/common/verified-fetch.sh#L17-L42)).
 - `check-upstream-artifacts.py` re-checks that behaviour with 7 negative `file://` fixtures (plus the valid-pin case) plus protocol-default tests
-  ([`check-upstream-artifacts.py:90-132`](../scripts/ci/check-upstream-artifacts.py#L90-L132)), rejects `kubectl -f URL`,
-  `curl | sh|bash|kubectl` in `scripts/**/*.sh` unless allow-listed
-  ([`:25-26`](../scripts/ci/check-upstream-artifacts.py#L25-L26), [`:54-74`](../scripts/ci/check-upstream-artifacts.py#L54-L74)), and
-  rejects lock URLs with `main|master|HEAD|latest|stable|release-*` segments
-  ([`:24`](../scripts/ci/check-upstream-artifacts.py#L24), [`:44-45`](../scripts/ci/check-upstream-artifacts.py#L44-L45)).
-  The current gate checks chart lock entries and rejects remote Helm chart references in its shell scan.
+  ([`check-upstream-artifacts.py`](../scripts/ci/check-upstream-artifacts.py)), rejects `kubectl -f URL` and
+  `curl | sh|bash|kubectl` in the scanned shell files unless allow-listed, and rejects lock URLs with
+  `main|master|HEAD|latest|stable|release-*` segments.
+  The current gate checks chart lock entries, rejects remote Helm chart references and requires every Helm line in
+  the scanned scripts to match the reviewed `HELM_LINES` allowlist (D-UPS-9).
 - Scope limits that follow from the code: the shell scan covers `scripts/**/*.sh` and `csp/**/*.sh`
   ([`scan_repo`](../scripts/ci/check-upstream-artifacts.py)); it does not inspect chart templates (so the Flink jar hashes and
   `pip install` lines in templates remain outside it), container images or workflows. D-UPS-9 adds checks against
-  `helm repo add` and remote chart references in the scanned shell files.
+  `helm repo add` and remote chart references in the scanned shell files, plus the exact `HELM_LINES` allowlist.
 - Chart and image pinning is a separate ratchet (G15): shell Helm installs need an exact `--version`; images need a non-`latest`
   tag; a repository without a digest must be in `image-digest-baseline.yaml`, whose size may only shrink
   ([`check-pin-enforcement.py:3-14`](../scripts/ci/check-pin-enforcement.py#L3-L14), [`:40`](../scripts/ci/check-pin-enforcement.py#L40)).
