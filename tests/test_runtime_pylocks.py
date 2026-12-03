@@ -124,6 +124,8 @@ def main():
         ("python combined module", ["python3", "-um" + PIP, "install", "evil-pkg"], None),
         ("python -muv", ["python3", "-m" + UV, "add", "evil-pkg"], None),
         ("python -mensurepip", ["python3", "-mensure" + PIP], None),
+        ("python -measy_install", ["python3", "-measy_install", "evil-pkg"], None),
+        ("setup.py with flags", ["python3", "setup.py", "--quiet", "install"], None),
     ]:
         rejects(label, unallowlisted, lambda c=command, a=args: check(with_extra(probe(c, a))))
     rejects("postStart hook", unallowlisted, lambda: check(with_extra(probe(
@@ -155,6 +157,9 @@ def main():
         ("second install continuation-split", "clickstream-gen", click + " && p\\\nip install evil-pkg", extra),
         ("second install quote-split", "clickstream-gen", click + ' && p""ip install evil-pkg', extra),
         ("canonical line twice", "clickstream-gen", click + " && " + click, own),
+        # A redirection does not end the command: later words still reach the installer.
+        ("redirect then extra requirement", "clickstream-gen", click + " >/dev/null -r /tmp/evil.txt && run", own),
+        ("redirect then hash override", "superset", superset + " </dev/null --no-require-hashes evil-pkg && true", own),
     ]:
         rejects(label, expected, lambda n=name, s=script: check(with_script(n, s)))
 
@@ -168,6 +173,10 @@ def main():
 
     def tampered(docs):
         configmap(docs, "streaming")["data"]["clickstream.txt"] += "evil==1.0 " + HASH + "\n"
+    rejects("binaryData in ConfigMap", "binaryData",
+            lambda: check(mutate(lambda d: configmap(d, "streaming").update({"binaryData": {"evil.bin": "ZXZpbA=="}}))))
+    rejects("null exec hook", unallowlisted, lambda: check(with_extra(probe(
+        [PIP, "install", "evil-pkg"], lifecycle={"postStart": {"exec": None}}))))
     rejects("ConfigMap differs from lock", "differs from repository", lambda: check(mutate(tampered)))
     for label, patch, expected in [
         ("subPath", {"subPath": "x"}, "without subPath"),

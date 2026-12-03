@@ -20,11 +20,12 @@ NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]*"
 # backslash-newline or quotes is handled by the normalized variants in normalized_commands().
 INSTALL_TOKENS = re.compile(
     r"(?<![A-Za-z0-9_])(?:pip[0-9.]*|pipx|uvx?|easy_install|ensurepip)(?![A-Za-z0-9_])"
-    r"|-[A-Za-z]*m\s*(?:pip|pipx|uvx?|ensurepip)|setup\.py\s+install", re.I)
+    r"|-[A-Za-z]*m\s*(?:pip|pipx|uvx?|ensurepip|easy_install)|setup\.py\b[^;&|]*\binstall\b", re.I)
 # An allowlisted install line must stand alone as a shell command: preceded by start/whitespace/;&|( and
-# followed by end, ;, &&, ||, |, ) or a redirection, so trailing options, packages or path suffixes fail.
+# followed by end, ;, &&, ||, | or ), so trailing options, packages or path suffixes fail. A redirection does
+# not end a shell command (arguments after `>/dev/null` still reach the installer), so it is not a boundary.
 LEFT = r"(?:^|(?<=[\s;&|(]))"
-RIGHT = r"(?=\s*(?:$|;|&&|\|\||\||\)|>|<))"
+RIGHT = r"(?=\s*(?:$|;|&&|\|\||\||\)))"
 CONTAINER_GROUPS = ("containers", "initContainers", "ephemeralContainers")
 PIP = "".join(["p", "i", "p"])
 UV = "".join(["u", "v"])
@@ -68,7 +69,7 @@ def container_commands(container):
     """command/args plus pod-start hooks and exec probes: every argv the kubelet runs in the container."""
     parts = [str(v) for key in ("command", "args") for v in container.get(key) or []]
     for hook in ("postStart", "preStop"):
-        parts += [str(v) for v in ((container.get("lifecycle") or {}).get(hook) or {}).get("exec", {}).get("command") or []]
+        parts += [str(v) for v in (((container.get("lifecycle") or {}).get(hook) or {}).get("exec") or {}).get("command") or []]
     for probe in ("startupProbe", "readinessProbe", "livenessProbe"):
         parts += [str(v) for v in ((container.get(probe) or {}).get("exec") or {}).get("command") or []]
     return parts
@@ -165,6 +166,7 @@ def validate_profile(streams):
         if doc.get("kind") == "ConfigMap" and doc.get("metadata", {}).get("name") == "runtime-pylocks":
             ns = doc["metadata"].get("namespace", "default")
             data = doc.get("data", {})
+            require(not doc.get("binaryData"), f"{ns} runtime-pylocks must not carry binaryData")
             require(ns not in configmaps or configmaps[ns] == data, f"runtime-pylocks differs in {ns}")
             configmaps[ns] = data
     locks = {p.name for p in LOCK_DIR.glob("*.txt")}
