@@ -138,7 +138,7 @@ spec:
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       initContainers:
         - name: copy-opensearch-config
-          image: opensearchproject/opensearch:2.18.0
+          image: opensearchproject/opensearch:2.18.0@sha256:7f6fa1efee8f39e94ca30a0a31f95d866c8a99f25a86e6cf6691142d1eab4f9e
           resources:
             requests:
               ephemeral-storage: 16Mi
@@ -155,7 +155,7 @@ spec:
               mountPath: /opensearch-config
       containers:
         - name: opensearch
-          image: opensearchproject/opensearch:2.18.0
+          image: opensearchproject/opensearch:2.18.0@sha256:7f6fa1efee8f39e94ca30a0a31f95d866c8a99f25a86e6cf6691142d1eab4f9e
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -268,7 +268,7 @@ spec:
         # 비용: UI/API에서 런타임에 동적으로 변경한 SSO/인증 설정이 파드 재시작 시 컨테이너 env 값으로 되돌아감.
         # 탈출구: UI에서 설정을 영구 관리해야 할 경우 이 initContainer를 비활성화하거나, 설정 변경을 Helm values/GitOps로 관리하도록 표준화.
         - name: reseed-security-config
-          image: openmetadata/server:1.13.3
+          image: openmetadata/server:1.13.3@sha256:997d666b01f674fc4d587f034759c826082ea7666cd7bc0e6db8fdbb707df010
           resources:
             requests:
               ephemeral-storage: 64Mi
@@ -291,7 +291,7 @@ spec:
             - name: openmetadata-logs
               mountPath: /opt/openmetadata/logs
         - name: build-truststore
-          image: openmetadata/server:1.13.3
+          image: openmetadata/server:1.13.3@sha256:997d666b01f674fc4d587f034759c826082ea7666cd7bc0e6db8fdbb707df010
           resources:
             requests:
               ephemeral-storage: 32Mi
@@ -329,7 +329,7 @@ spec:
               mountPath: /tmp
       containers:
         - name: openmetadata
-          image: openmetadata/server:1.13.3
+          image: openmetadata/server:1.13.3@sha256:997d666b01f674fc4d587f034759c826082ea7666cd7bc0e6db8fdbb707df010
           securityContext:
             allowPrivilegeEscalation: false
             # #117 D-RO4: 쓰기 경로 = /opt/openmetadata/logs(./logs/*.log, GC 로그 — 이미지에 없는 디렉터리라
@@ -600,7 +600,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: openmetadata-migration
-          image: openmetadata/server:1.13.3
+          image: openmetadata/server:1.13.3@sha256:997d666b01f674fc4d587f034759c826082ea7666cd7bc0e6db8fdbb707df010
           resources:
             requests:
               ephemeral-storage: 64Mi

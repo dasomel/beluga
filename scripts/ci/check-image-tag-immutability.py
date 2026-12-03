@@ -94,7 +94,7 @@ RENDER_COMBOS = (
 
 BRANCH_LIKE_WORDS = ("main", "master", "dev", "edge", "nightly", "stable")
 
-VERSIONS_MD_IMAGE_ROW_RE = re.compile(r"`([a-zA-Z0-9./_-]+(?:\.[a-zA-Z0-9./_-]+)*):([A-Za-z0-9._-]+)`")
+VERSIONS_MD_IMAGE_ROW_RE = re.compile(r"`([a-zA-Z0-9./_-]+(?:\.[a-zA-Z0-9./_-]+)*):([A-Za-z0-9._-]+)(?:@sha256:[a-f0-9]{64})?`")
 
 # Concrete, individually-justified exceptions only — never a file-wide bypass. Keyed by the
 # exact `repo:tag` (or `repo` when tag-less) string as it appears in the scanned output.

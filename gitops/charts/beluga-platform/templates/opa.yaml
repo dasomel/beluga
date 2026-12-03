@@ -52,7 +52,7 @@ spec:
       containers:
         - name: opa
           # -static 변형만 arm64 멀티아치 (일반 태그는 amd64 전용 — 2026-08-10 manifest 확인)
-          image: openpolicyagent/opa:1.19.0-static
+          image: openpolicyagent/opa:1.19.0-static@sha256:2f42ca765bb739b40fc23ee625b3287012acdf8120ad4fcbdab68433a17be144
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

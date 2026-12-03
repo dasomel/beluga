@@ -26,7 +26,7 @@ spec:
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       initContainers:
         - name: wait-for-database
-          image: ghcr.io/cloudnative-pg/postgresql:17.6
+          image: ghcr.io/cloudnative-pg/postgresql:17.6@sha256:30b304a2e300ed80b6d1b740e4369e9b0f25599fb518de78c01fd9f25531791b
           resources:
             requests:
               ephemeral-storage: 16Mi
@@ -47,7 +47,7 @@ spec:
             capabilities:
               drop: ["ALL"]
         - name: migrate
-          image: openfga/openfga:v1.18.3
+          image: openfga/openfga:v1.18.3@sha256:01a6000aa6040a4d0bde6ea1d3359ac3b9f21dc972ac6103a87b38659a836776
           resources:
             requests:
               ephemeral-storage: 16Mi
@@ -78,7 +78,7 @@ spec:
               drop: ["ALL"]
       containers:
         - name: openfga
-          image: openfga/openfga:v1.18.3
+          image: openfga/openfga:v1.18.3@sha256:01a6000aa6040a4d0bde6ea1d3359ac3b9f21dc972ac6103a87b38659a836776
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

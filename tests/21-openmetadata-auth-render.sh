@@ -51,8 +51,12 @@ def assert_openmetadata_deployment(docs):
     # 1a. reseed-security-config
     reseed_c = next((c for c in init_containers if c.get("name") == "reseed-security-config"), None)
     check(reseed_c is not None, "initContainer reseed-security-config missing")
-    check(reseed_c.get("image") == "openmetadata/server:1.13.3",
-          "reseed-security-config image must be openmetadata/server:1.13.3")
+    # D-UPS-10: the image carries tag@sha256; the init container must run the same image as the server.
+    server_c = next((c for c in pod_spec.get("containers", []) if c.get("name") == "openmetadata"), None)
+    check(str(reseed_c.get("image", "")).startswith("openmetadata/server:1.13.3@sha256:"),
+          "reseed-security-config image must be openmetadata/server:1.13.3 pinned by digest")
+    check(server_c is not None and reseed_c.get("image") == server_c.get("image"),
+          "reseed-security-config must use the same image (incl. digest) as the openmetadata container")
     reseed_cmd = " ".join(reseed_c.get("command", []))
     check("openmetadata-ops.sh remove-security-config --force" in reseed_cmd,
           "reseed-security-config command must execute 'openmetadata-ops.sh remove-security-config --force'")

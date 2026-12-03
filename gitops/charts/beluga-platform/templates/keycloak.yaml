@@ -767,7 +767,7 @@ spec:
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       initContainers:
         - name: init-quarkus
-          image: quay.io/keycloak/keycloak:26.7.1
+          image: quay.io/keycloak/keycloak:26.7.1@sha256:f1f1f01e472c8a78df40d8f2a49a925274eda4d3d80d5f6edbb5c880ee3c01c6
           resources:
             requests:
               ephemeral-storage: 32Mi
@@ -789,7 +789,7 @@ spec:
               mountPath: /quarkus-rw
       containers:
         - name: keycloak
-          image: quay.io/keycloak/keycloak:26.7.1
+          image: quay.io/keycloak/keycloak:26.7.1@sha256:f1f1f01e472c8a78df40d8f2a49a925274eda4d3d80d5f6edbb5c880ee3c01c6
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

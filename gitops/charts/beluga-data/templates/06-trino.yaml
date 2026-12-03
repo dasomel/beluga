@@ -112,7 +112,7 @@ stringData:
 {{ include "trino.coordinator.config" . | indent 4 }}
 ---
 # 이슈 #2: 코디네이터 JVM이 https://sso... OIDC discovery/JWKS 호출 시 내부 CA를
-# 신뢰하도록 하는 JVM 표준 trustStore. trinodb/trino:483 이미지의 /etc/trino/jvm.config
+# 신뢰하도록 하는 JVM 표준 trustStore. trinodb/trino:483@sha256:db58cc93e593a2706553745f276bb119c9810e69918be56ecde088ba7ccb0534 이미지의 /etc/trino/jvm.config
 # 실측값(2026-08-26, Temurin 25.0.3)을 그대로 복제 + trustStore 3줄만 추가 — 기존 JVM
 # 튜닝을 절대 누락하지 않는다. 주의: 문서 예시의 -XX:GCLockerRetryAllocationCount,
 # +UnlockDiagnosticVMOptions, +EnableDynamicAgentLoading 은 JDK 25에서 제거/불필요한

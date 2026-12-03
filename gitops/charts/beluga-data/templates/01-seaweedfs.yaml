@@ -91,7 +91,7 @@ spec:
         # The ConfigMap is intentionally credential-free. Render its placeholders
         # into an emptyDir using only the storage namespace's aggregate Secret.
         - name: render-s3-identities
-          image: curlimages/curl:8.21.0
+          image: curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13
           resources:
             requests:
               ephemeral-storage: 16Mi

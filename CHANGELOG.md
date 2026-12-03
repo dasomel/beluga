@@ -11,6 +11,10 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ## [Unreleased]
 
+### Security
+
+- D-UPS-10 (#103): all 18 chart image repositories that were tag-only are now pinned with tag@sha256 OCI index digests. The 18 digests were resolved twice over HTTPS on 2026-12-03 and include linux/amd64 and linux/arm64; etcd returned HTTP 200 after following the registry.k8s.io redirect, with digest `sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39`. A read-only live comparison found matching pinned index digests for the other 17 newly pinned repositories, whose running pods use older digest `sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b`; its current pin is `sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`, so a rollout will pull a newer 3.12 patch image. No rollout was performed or verified.
+
 ### Added
 
 - Alert intake follow-ups (D-MALERT-1..4): oversized label/annotation maps and values now truncate deterministically per alert and set `annotations.beluga_truncated`, preserving the rest of a valid batch and the fingerprint/`startsAt` key. `tests/31-alerting-pipeline.sh` also checks the database Watchdog heartbeat age (30-minute maximum, the Manager's own stale bound; Watchdog is re-sent about every 15 minutes) when the portal is enabled. The alert and heartbeat reads remain available to any signed-in user, matching events; no role changed. `make verify`, the AlertStore Postgres integration test, and `bash -n tests/31-alerting-pipeline.sh` passed. `npm test` passed 1,457 tests; its one failure is the known Node 26 locale expectation in `web/src/i18n/format.test.ts`. Live: `tests/31` passes on the Vagrant lab with the new check.
