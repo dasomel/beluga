@@ -35,7 +35,12 @@ def main():
         assert uri.startswith("postgresql+psycopg2://") and uri.endswith("/superset"), (name, uri)
         assert "/beluga_meta" not in uri, name  # Airflow's DB
         installer = next(c for c in spec["initContainers"] if c["name"] == "install-authlib")
-        assert re.search(r"'psycopg2-binary==\d+\.\d+\.\d+'", installer["command"][-1]), name  # pinned driver
+        # D-UPS-8: the driver is installed from the hash-locked file, pinned to an exact version.
+        assert "--require-hashes" in installer["command"][-1] and "/pylock/superset.txt" in installer["command"][-1], name
+        locks = [d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "runtime-pylocks"
+                 and d["metadata"]["namespace"] == deploy["metadata"]["namespace"]]
+        assert len(locks) == 1, name
+        assert re.search(r"^psycopg2-binary==\d+\.\d+\.\d+ \\$", locks[0]["data"]["superset.txt"], re.M), name
 
         # The DB must be created by the CNPG operator: the db-roles-setup hook runs as beluga_admin, which has
         # no CREATEDB (measured: "permission denied to create database"), and initdb runs on fresh clusters only.

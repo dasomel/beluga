@@ -103,6 +103,7 @@ spec:
       labels:
         app: superset
       annotations:
+        checksum/pylock: {{ .Files.Get "files/pylock/superset.txt" | sha256sum | quote }}
         # superset_config.py is a subPath mount and never updates in a running pod: roll the
         # Deployment whenever the config Secret changes (same pattern as Trino's checksum/config).
         checksum/config: {{ include "beluga-data.superset.configSecret" . | sha256sum }}
@@ -140,8 +141,11 @@ spec:
           # trino 의존성으로 딸려오는 SQLAlchemy 2.x가 PYTHONPATH 선순위로 앱 고정 버전을
           # 가려 ImportError(eagerload) 크래시 (실측) — 앱 venv가 제공하는 코어 패키지는 제거
           # D-SSDB-1: apache/superset 이미지에 Postgres 드라이버가 없다(실측 ModuleNotFoundError: psycopg2).
-          command: ["sh", "-c", "uv pip install --target /pylibs authlib 'trino[sqlalchemy]' 'psycopg2-binary==2.9.10' && rm -rf /pylibs/sqlalchemy* /pylibs/SQLAlchemy* /pylibs/greenlet* /pylibs/typing_extensions*"]
+          command: ["sh", "-c", "uv pip install --require-hashes --no-deps --requirement /pylock/superset.txt --target /pylibs && rm -rf /pylibs/sqlalchemy* /pylibs/SQLAlchemy* /pylibs/greenlet* /pylibs/typing_extensions*"]
           volumeMounts:
+            - name: pylock
+              mountPath: /pylock
+              readOnly: true
             - name: pylibs
               mountPath: /pylibs
             - name: tmp
@@ -273,6 +277,12 @@ spec:
               mountPath: /etc/ca-bundle
               readOnly: true
       volumes:
+        - name: pylock
+          configMap:
+            name: runtime-pylocks
+            items:
+              - key: superset.txt
+                path: superset.txt
         - name: superset-config
           secret:
             secretName: superset-config

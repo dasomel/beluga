@@ -1,0 +1,35 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: runtime-pylocks
+  namespace: orchestration
+data:
+  airflow.txt: |
+{{ .Files.Get "files/pylock/airflow.txt" | indent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: runtime-pylocks
+  namespace: analytics
+data:
+  superset.txt: |
+{{ .Files.Get "files/pylock/superset.txt" | indent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: runtime-pylocks
+  namespace: streaming
+data:
+  clickstream.txt: |
+{{ .Files.Get "files/pylock/clickstream.txt" | indent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: runtime-pylocks
+  namespace: database
+data:
+  shop.txt: |
+{{ .Files.Get "files/pylock/shop.txt" | indent 4 }}
