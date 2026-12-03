@@ -33,6 +33,18 @@ Status: static and render-verified, plus a local run of the pinned Airflow 3.3.0
 - An upload failure does not fail the task; the provider logs `Could not write logs to ...` and the local file keeps
   its content until `/clean-logs` removes it.
 
+## Known limits
+
+- **DAG code can read the log credential.** `AIRFLOW_CONN_BELUGA_S3_LOGS` is in the environment of every Airflow
+  process, including in-process `@task`/PythonOperator code. Anyone who can ship a DAG can therefore read, overwrite
+  or delete objects in `airflow-logs` (SeaweedFS `Write` includes DeleteObject). The blast radius is that one bucket
+  (the credential is denied elsewhere, checked by `tests/38`), but remote logs are not tamper-evident. Accepted
+  because DAGs come only from this repository (ConfigMap-mounted, reviewed PRs); revisit if DAG authoring opens up.
+- **Renaming the bucket needs a SeaweedFS restart.** The SeaweedFS StatefulSet has no checksum of the identities
+  ConfigMap, so changing only `airflow.remoteLogging.bucket` does not reload the identities: run
+  `kubectl -n storage rollout restart statefulset/seaweedfs` after the sync. `tests/09` and
+  `scripts/ci/check-postgres-backup-config.py` also expect `airflow-logs` by name and must change with it.
+
 ## Retention
 
 Remote log objects are **not pruned**. The repository has no SeaweedFS bucket lifecycle rule for any bucket yet, so

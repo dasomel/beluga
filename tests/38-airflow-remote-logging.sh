@@ -19,8 +19,11 @@ trap 'rm -rf "${CHECK_DIR}"' EXIT
 kubectl --kubeconfig "${SOURCE_KUBECONFIG}" config view --minify --flatten > "${CHECK_DIR}/kubeconfig"
 export KUBECONFIG="${CHECK_DIR}/kubeconfig"
 log_info "[TEST 38] Airflow remote task logging to SeaweedFS S3..."
+# exec deployment/... can land on an old pod during a rollout (no remote-log env, no probe DAG): wait first.
+kubectl -n orchestration rollout status deployment/airflow-webserver --timeout=600s >/dev/null
 
-python3 - <<'PY'
+rc=0
+python3 - <<'PY' || rc=$?
 import json
 import os
 import re
@@ -49,7 +52,7 @@ container = next(c for c in dep["spec"]["template"]["spec"]["containers"] if c["
 env = {e["name"]: e.get("value") for e in container.get("env", [])}
 if env.get("AIRFLOW__LOGGING__REMOTE_LOGGING") != "True":
     print("SKIP: airflow.remoteLogging.enabled is off on this cluster (AIRFLOW__LOGGING__REMOTE_LOGGING not True)")
-    sys.exit(0)
+    sys.exit(77)
 base = env.get("AIRFLOW__LOGGING__REMOTE_BASE_LOG_FOLDER") or ""
 m = re.fullmatch(r"s3://([a-z0-9][a-z0-9-]{1,61}[a-z0-9])/(.+)", base)
 if not m:
@@ -122,4 +125,9 @@ except subprocess.CalledProcessError as error:
     raise SystemExit(f"FAIL: remote log probe failed: {(error.stderr or '').strip().splitlines()[-1:]}")
 sys.stdout.write(out)
 PY
+if [[ "${rc}" -eq 77 ]]; then
+  log_warn "[TEST 38] SKIPPED: remote logging is off on this cluster."
+  exit 0
+fi
+[[ "${rc}" -eq 0 ]] || exit "${rc}"
 log_success "Airflow remote task logging live checks passed."

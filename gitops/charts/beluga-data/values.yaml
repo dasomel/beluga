@@ -168,6 +168,7 @@ airflow:
   # bucket (Secret orchestration/airflow-s3-log-credential). Local logs and /clean-logs stay for the
   # live view while a task runs. Remote objects are not pruned (no bucket lifecycle in this repo).
   # Cost: one more bucket and SeaweedFS identity, one SeaweedFS and one Airflow restart when it changes.
+  # Renaming bucket needs a manual SeaweedFS restart (no identities checksum; see the runbook's Known limits).
   # Escape hatch: enabled: false removes the identity, bucket creation, ingress rule and Airflow config.
   remoteLogging:
     enabled: true

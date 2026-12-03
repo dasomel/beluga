@@ -31,6 +31,18 @@ LocalExecutor 파드가 퇴거되거나 재시작되면 사라졌고, 오래된 
 - 업로드가 실패해도 태스크는 실패하지 않는다. provider가 `Could not write logs to ...`를 남기고, 로컬 파일은
   `/clean-logs`가 지울 때까지 내용을 유지한다.
 
+## 알려진 한계
+
+- **DAG 코드가 로그 자격 증명을 읽을 수 있다.** `AIRFLOW_CONN_BELUGA_S3_LOGS`는 in-process `@task`/PythonOperator
+  코드를 포함한 모든 Airflow 프로세스의 환경에 있다. DAG를 올릴 수 있는 사람은 `airflow-logs`의 객체를 읽고
+  덮어쓰고 지울 수 있다(SeaweedFS `Write`는 DeleteObject 포함). 피해 범위는 그 버킷 하나지만(다른 버킷은 거부,
+  `tests/38`이 확인) 원격 로그는 변조를 감지하지 못한다. DAG가 이 저장소에서만 오므로(ConfigMap 마운트, 리뷰된 PR)
+  수용한다. DAG 작성 권한이 넓어지면 다시 본다.
+- **버킷 이름을 바꾸면 SeaweedFS 재시작이 필요하다.** SeaweedFS StatefulSet에 identities ConfigMap 체크섬이 없어
+  `airflow.remoteLogging.bucket`만 바꾸면 identities가 다시 읽히지 않는다. 동기화 뒤
+  `kubectl -n storage rollout restart statefulset/seaweedfs`를 실행한다. `tests/09`와
+  `scripts/ci/check-postgres-backup-config.py`도 `airflow-logs`를 이름으로 기대하므로 함께 바꿔야 한다.
+
 ## 보존
 
 원격 로그 객체는 **정리하지 않는다**. 이 저장소에는 아직 어떤 버킷에도 SeaweedFS lifecycle 규칙이 없어서 여기서도
