@@ -6,7 +6,7 @@
   "inputs": [
     {
       "path": "gitops/charts/beluga-data/files/db-roles.sql",
-      "sha256": "f690f97964dff3896b362e83b6d6e39fc06acbcf830fa14f7ec36939b24ec720"
+      "sha256": "0b5d87d4f3dd55002e1982bd114a3635e8fd62806eb124c166861ac806922bb5"
     },
     {
       "path": "gitops/charts/beluga-data/files/flink-sql/cdc_customers.sql",

@@ -93,8 +93,9 @@ export function compilePgDdl(d: Declaration): string {
     }
   }
 
-  // beluga #107(D-3): LOGIN 계정 + CONNECT 자동화. 레거시 특권 롤 정리(섹션 6)와 CNPG
-  // beluga_admin 멤버십 바인딩은 일회성/외부 소유 관심사라 Epilogue에 수기로 남는다(D-3) —
+  // beluga #107(D-3): LOGIN 계정 + CONNECT 자동화. 레거시 특권 롤 정리(Epilogue E2)와 CNPG
+  // beluga_admin 멤버십 바인딩(Epilogue E1)은 일회성/외부 소유 관심사라 Epilogue에 수기로 남는다(D-3,
+  // beluga ADR-0013) —
   // 여기서는 D20 LOGIN 계정 생성, 정책 롤 바인딩, CONNECT 그랜트만 다룬다.
   const logins = [...(d.logins ?? [])].sort((a, b) => cmp(a.name, b.name));
 

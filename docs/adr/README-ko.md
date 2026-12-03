@@ -24,6 +24,7 @@
 | [ADR-0010](0010-manager-lakekeeper-read-identity-ko.md) | Manager Lakekeeper 읽기 전용 신원 | Accepted | 2026-11-12 |
 | [ADR-0011](0011-alerting-vmalert-alertmanager-ko.md) | 스토리지/CDC 경보용 vmalert와 Alertmanager | 수락 | 2026-11-13 |
 | [ADR-0012](0012-manager-trino-query-history-identity-ko.md) | Manager Trino 쿼리 이력 신원 | Accepted | 2026-11-28 |
+| [ADR-0013](0013-postgres-db-roles-epilogue-ownership-ko.md) | db-roles.sql 수기 Epilogue의 소유 경계 | Accepted | 2026-12-04 |
 
 ## 신규 ADR 추가 기준
 

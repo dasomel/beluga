@@ -14,6 +14,8 @@
 #      - keycloak.json의 realmRoles/groups가 선언과 정확히 일치하는지 확인
 #      - 컴파일된 roles.sql과 db-roles.sql의 Generated Body가 바이트 단위로 일치하는지,
 #        그리고 body가 기본 거부 원칙을 깨는 REVOKE/ALTER DEFAULT PRIVILEGES를 만들지 않는지 확인
+#      - db-roles.sql의 hand-maintained prelude/epilogue가 ADR-0013 고정 문장(E1 부트스트랩
+#        배선, E2 레거시 정리)과만 같은지 확인 (컴파일러가 낼 수 있는 문장의 수기 재유입 금지)
 #   4) 자가 검증: trino.rego / db-roles.sql Generated Body에 변조가 발생했을 때
 #      감지기가 실제로 실패하는지 확인
 set -euo pipefail
@@ -208,16 +210,17 @@ except (OSError, KeyError, TypeError, ValueError, yaml.YAMLError, SyntaxError, s
 PY
 }
 
-# PostgreSQL 역할·LDAP 경계는 hand-maintained Epilogue에 남고, Generated Body만 policyctl의
-# roles.sql과 바이트 단위로 같아야 한다. 아래 기존 가드는 경계 밖 hand-maintained 역할 참조를
-# 계속 점검한다:
+# PostgreSQL: Generated Body(정책 롤, D20 LOGIN 계정·멤버십, CONNECT, 스키마/테이블/시퀀스
+# GRANT — policies/logins.yaml 포함)는 policyctl의 roles.sql과 바이트 단위로 같아야 하고,
+# hand-maintained Epilogue는 ADR-0013이 고정한 부트스트랩 배선(E1)과 레거시 정리(E2)만 담는다
+# (verify_postgres_epilogue_pin). 아래 기존 가드는 롤 참조 정합성을 계속 점검한다:
 #   a) 컴파일러가 CREATE/GRANT하는 롤 이름 ⊆ db-roles.sql에 이미 선언된 롤 이름
 #   b) groups.yaml의 그룹→롤 매핑이 db-roles.sql에도 참조되는지 (기존 Keycloak/그룹 seam이
 #      쓰는 것과 같은 groups.yaml 스키마를 재사용 — 새 매핑 포맷을 만들지 않는다)
 #   c) AGENTS.md가 폐기를 선언한 레거시 D19 특권 롤 별칭(beluga_analyst/beluga_engineer,
-#      Task 18 리네임 이전 이름)이 마이그레이션 정리 구간(6번 섹션) 밖에 남아있지 않은지
+#      Task 18 리네임 이전 이름)이 마이그레이션 정리 구간(Epilogue E2) 밖에 남아있지 않은지
 #      — "beluga-analyst"류(하이픈, quoted)는 레거시가 아니라 pg_hba ldap이 매칭하는 현재도
-#      쓰이는 로그인 uid이므로(db-roles.sql 4번 섹션 주석 참고) 대상에서 제외한다.
+#      쓰이는 로그인 uid이므로(policies/logins.yaml 주석 참고) 대상에서 제외한다.
 verify_postgres_role_seam() {
   local compiled_roles_sql="$1"
 
@@ -229,7 +232,7 @@ import yaml
 
 CREATE_ROLE = re.compile(r'^\s*CREATE ROLE\s+"?([A-Za-z0-9_-]+)"?', re.MULTILINE)
 GRANT_TARGETS = re.compile(r'^\s*GRANT\s.*\sTO\s+([^;]+);\s*$', re.MULTILINE)
-# Task 18 이전 D19 특권 롤 이름(밑줄) — 리네임으로 폐기되어 6번 마이그레이션 정리 구간에서만
+# Task 18 이전 D19 특권 롤 이름(밑줄) — 리네임으로 폐기되어 E2 마이그레이션 정리 구간에서만
 # 등장해야 한다. "beluga-analyst" 등 하이픈 로그인 uid는 폐기 대상이 아니므로 포함하지 않는다.
 LEGACY_ROLE_ALIASES = {"beluga_analyst", "beluga_engineer"}
 
@@ -277,12 +280,17 @@ try:
             f"groups.yaml role mapping not referenced in db-roles.sql: {unmapped}"
         )
 
-    # c) 레거시 D19 롤 별칭이 6번 마이그레이션 정리 구간 밖에 실제 SQL 식별자로 남아있지
-    # 않은지. 배경 설명용 주석 줄(예: 12번, 56번 줄이 역사적 맥락으로 이름을 언급하는 것)은
-    # 누출이 아니므로 순수 주석 줄은 제외하고 코드 줄만 검사한다.
-    section_marker = re.search(r'^-- 6\.', db_roles_sql, re.MULTILINE)
+    # c) 레거시 D19 롤 별칭이 E2 마이그레이션 정리 구간 밖에 실제 SQL 식별자로 남아있지
+    # 않은지. 배경 설명용 주석 줄(역사적 맥락으로 이름을 언급하는 것)은 누출이 아니므로 순수
+    # 주석 줄은 제외하고 코드 줄만 검사한다. ADR-0013: Generated Body가 이제 "-- 6. CONNECT"
+    # 섹션을 내므로 숫자 마커(^-- 6\.)는 정리 구간이 아니라 생성 섹션에 먼저 걸려 그 뒤 코드를
+    # 검사에서 빼 버린다 — 정리 구간 고유 마커(E2)를 END GENERATED BODY 뒤에서만 찾는다.
+    end_marker = re.search(r'^-- END GENERATED BODY$', db_roles_sql, re.MULTILINE)
+    if not end_marker:
+        raise ValueError("db-roles.sql: END GENERATED BODY marker not found")
+    section_marker = re.compile(r'^-- E2\. Task 18 ', re.MULTILINE).search(db_roles_sql, end_marker.end())
     if not section_marker:
-        raise ValueError("db-roles.sql: legacy migration section (6번) marker not found")
+        raise ValueError("db-roles.sql: legacy migration section (E2) marker not found after the generated body")
     outside_section_6_code = "\n".join(
         line for line in db_roles_sql[: section_marker.start()].splitlines()
         if not line.strip().startswith("--")
@@ -298,6 +306,98 @@ try:
         )
 except (OSError, KeyError, TypeError, ValueError, AttributeError, yaml.YAMLError) as error:
     print(f"Cannot verify Postgres role seam: {error}", file=sys.stderr)
+    sys.exit(1)
+PY
+}
+
+# ADR-0013 (이슈 #107, D-PGEPI-3): hand-maintained 구간을 문장 단위로 고정한다.
+#   - Prelude(BEGIN marker 앞): 주석 외에는 `\set ON_ERROR_STOP on` 한 줄만.
+#   - Epilogue(END marker 뒤) DO 블록 밖: 정확히 E1의 두 문장(beluga_admin 바인딩, admins의
+#     DATABASE ALL)만, 이 순서로.
+#   - Epilogue DO 블록: 정확히 하나(E2 레거시 정리)이며, 주석을 뺀 각 줄을 trim한 정규화 텍스트가
+#     EXPECTED_CLEANUP과 정확히 같아야 한다(E1과 같은 정확 일치 — 키워드 블랙리스트가 아니다).
+#     ALTER ROLE, EXECUTE(동적 SQL), DROP OWNED, 추가 REVOKE 등 어떤 문장 추가·변경도 실패한다.
+# 컴파일러가 낼 수 있는 문장(LOGIN 계정, 멤버십, CONNECT, 스키마/테이블/시퀀스 GRANT)을 손으로
+# 다시 넣거나 E1을 조용히 넓히면 실패한다. E1/E2를 바꾸는 것은 ADR 개정 + 이 목록 갱신이다.
+verify_postgres_epilogue_pin() {
+  local db_roles_sql="${1:-${DB_ROLES_SQL}}"
+
+  python3 - "${db_roles_sql}" <<'PY'
+import re
+import sys
+
+BEGIN = "-- BEGIN GENERATED BODY: policyctl compile policies --out <dir> / roles.sql"
+END = "-- END GENERATED BODY"
+EXPECTED_PRELUDE = ["\\set ON_ERROR_STOP on"]
+EXPECTED_EPILOGUE = [
+    "GRANT admins TO beluga_admin;",
+    "GRANT ALL PRIVILEGES ON DATABASE shop TO admins;",
+]
+# Epilogue E2: Task 18 legacy cleanup DO block, normalized (comment lines dropped, each line
+# stripped). Exact match, like E1 — any added/changed statement (ALTER ROLE, EXECUTE, DROP OWNED,
+# an extra REVOKE, ...) is drift.
+EXPECTED_CLEANUP = [
+    "DO $$",
+    "BEGIN",
+    "IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'beluga_engineer') THEN",
+    "ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM beluga_engineer;",
+    "REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM beluga_engineer;",
+    "REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM beluga_engineer;",
+    "REVOKE CONNECT ON DATABASE shop FROM beluga_engineer;",
+    "REVOKE USAGE ON SCHEMA public FROM beluga_engineer;",
+    "IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'beluga_analyst') THEN",
+    "REVOKE beluga_analyst FROM beluga_engineer;",
+    "END IF;",
+    'REVOKE beluga_engineer FROM "beluga-engineer";',
+    'REVOKE beluga_engineer FROM "beluga-admin";',
+    "DROP ROLE beluga_engineer;",
+    "END IF;",
+    "IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'beluga_analyst') THEN",
+    "REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM beluga_analyst;",
+    "REVOKE CONNECT ON DATABASE shop FROM beluga_analyst;",
+    "REVOKE USAGE ON SCHEMA public FROM beluga_analyst;",
+    'REVOKE beluga_analyst FROM "beluga-analyst";',
+    "DROP ROLE beluga_analyst;",
+    "END IF;",
+    "END $$;",
+]
+
+
+def code_lines(lines):
+    return [line.strip() for line in lines if line.strip() and not line.strip().startswith("--")]
+
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as source:
+        lines = source.read().splitlines()
+    if lines.count(BEGIN) != 1 or lines.count(END) != 1:
+        raise ValueError("expected exactly one BEGIN and one END GENERATED BODY marker")
+    begin, end = lines.index(BEGIN), lines.index(END)
+    if begin > end:
+        raise ValueError("END GENERATED BODY precedes BEGIN")
+
+    prelude = code_lines(lines[:begin])
+    if prelude != EXPECTED_PRELUDE:
+        raise ValueError(f"hand-maintained prelude drift: {prelude}")
+
+    epilogue = "\n".join(code_lines(lines[end + 1:]))
+    blocks = re.findall(r"^DO \$\$\n.*?^END \$\$;$", epilogue, flags=re.MULTILINE | re.DOTALL)
+    outside = re.sub(r"^DO \$\$\n.*?^END \$\$;$", "", epilogue, flags=re.MULTILINE | re.DOTALL)
+    outside_statements = [line for line in outside.splitlines() if line.strip()]
+    if outside_statements != EXPECTED_EPILOGUE:
+        raise ValueError(f"hand-maintained epilogue drift (ADR-0013 E1 pin): {outside_statements}")
+    if len(blocks) != 1:
+        raise ValueError(f"expected exactly one epilogue DO block (E2 legacy cleanup), found {len(blocks)}")
+    block = blocks[0].splitlines()
+    if block != EXPECTED_CLEANUP:
+        extra = [line for line in block if line not in EXPECTED_CLEANUP]
+        missing = [line for line in EXPECTED_CLEANUP if line not in block]
+        raise ValueError(
+            f"hand-maintained epilogue drift (ADR-0013 E2 pin): extra={extra} missing={missing}"
+            + ("" if extra or missing else " (order or duplicate lines differ)")
+        )
+except (OSError, ValueError) as error:
+    print(f"Cannot verify hand-maintained db-roles.sql epilogue pin: {error}", file=sys.stderr)
     sys.exit(1)
 PY
 }
@@ -503,6 +603,52 @@ PY
       exit 1
     fi
     log_success "compiler roles ⊆ db-roles.sql, groups.yaml 그룹→롤 매핑 참조, 레거시 별칭 정리 구간 확인."
+
+    # ADR-0013: hand-maintained prelude/epilogue 문장 고정 + 자가 검증.
+    if ! verify_postgres_epilogue_pin "${DB_ROLES_SQL}"; then
+      log_error "db-roles.sql hand-maintained 구간이 ADR-0013 고정 목록과 어긋남"
+      exit 1
+    fi
+    TAMPERED_EPI_GRANT_SQL="${COMPILED_DIR}/db-roles-tampered-epilogue-grant.sql"
+    TAMPERED_EPI_DO_SQL="${COMPILED_DIR}/db-roles-tampered-epilogue-do.sql"
+    TAMPERED_EPI_WIDEN_SQL="${COMPILED_DIR}/db-roles-tampered-epilogue-widen.sql"
+    # a) 컴파일러가 낼 수 있는 GRANT를 Epilogue에 손으로 추가
+    { cat "${DB_ROLES_SQL}"; echo "GRANT CONNECT ON DATABASE shop TO analysts;"; } > "${TAMPERED_EPI_GRANT_SQL}"
+    # b) E2 정리 블록 안에 문장 주입 — GRANT, ALTER ROLE, EXECUTE(동적 SQL), DROP OWNED, 추가 REVOKE.
+    #    (BSD/GNU sed의 개행 치환 차이를 피하기 위해 awk로 구현)
+    inject_into_cleanup() {
+      awk -v stmt="$1" '
+        /^    DROP ROLE beluga_analyst;$/ { print "    " stmt }
+        { print }
+      ' "${DB_ROLES_SQL}" > "$2"
+    }
+    inject_into_cleanup "GRANT SELECT ON ALL TABLES IN SCHEMA public TO analysts;" "${TAMPERED_EPI_DO_SQL}"
+    TAMPERED_EPI_ALTER_ROLE_SQL="${COMPILED_DIR}/db-roles-tampered-epilogue-alter-role.sql"
+    TAMPERED_EPI_ALTER_LOGIN_SQL="${COMPILED_DIR}/db-roles-tampered-epilogue-alter-login.sql"
+    TAMPERED_EPI_EXECUTE_SQL="${COMPILED_DIR}/db-roles-tampered-epilogue-execute.sql"
+    TAMPERED_EPI_DROP_OWNED_SQL="${COMPILED_DIR}/db-roles-tampered-epilogue-drop-owned.sql"
+    TAMPERED_EPI_REVOKE_SQL="${COMPILED_DIR}/db-roles-tampered-epilogue-revoke.sql"
+    inject_into_cleanup 'ALTER ROLE "beluga-analyst" CREATEROLE;' "${TAMPERED_EPI_ALTER_ROLE_SQL}"
+    inject_into_cleanup 'ALTER ROLE analysts LOGIN;' "${TAMPERED_EPI_ALTER_LOGIN_SQL}"
+    inject_into_cleanup "EXECUTE 'GR' || 'ANT admins TO \"beluga-analyst\"';" "${TAMPERED_EPI_EXECUTE_SQL}"
+    inject_into_cleanup 'DROP OWNED BY analysts;' "${TAMPERED_EPI_DROP_OWNED_SQL}"
+    inject_into_cleanup 'REVOKE CONNECT ON DATABASE shop FROM analysts;' "${TAMPERED_EPI_REVOKE_SQL}"
+    # c) E1 DATABASE 권한을 다른 롤로 넓힘
+    sed 's/^GRANT ALL PRIVILEGES ON DATABASE shop TO admins;$/GRANT ALL PRIVILEGES ON DATABASE shop TO admins, analysts;/' \
+      "${DB_ROLES_SQL}" > "${TAMPERED_EPI_WIDEN_SQL}"
+    for tampered in "${TAMPERED_EPI_GRANT_SQL}" "${TAMPERED_EPI_DO_SQL}" "${TAMPERED_EPI_WIDEN_SQL}" \
+      "${TAMPERED_EPI_ALTER_ROLE_SQL}" "${TAMPERED_EPI_ALTER_LOGIN_SQL}" "${TAMPERED_EPI_EXECUTE_SQL}" \
+      "${TAMPERED_EPI_DROP_OWNED_SQL}" "${TAMPERED_EPI_REVOKE_SQL}"; do
+      if cmp -s "${tampered}" "${DB_ROLES_SQL}"; then
+        log_error "자가 검증 준비 실패 — 변조본이 원본과 같음: ${tampered}"
+        exit 1
+      fi
+      if verify_postgres_epilogue_pin "${tampered}" 2>/dev/null; then
+        log_error "자가 검증 실패 — Epilogue 변조를 탐지하지 못함: ${tampered}"
+        exit 1
+      fi
+    done
+    log_success "db-roles.sql hand-maintained 구간(ADR-0013 E1/E2) 고정 및 변조 감지 자가 검증 통과."
   fi
 elif [[ "${REQUIRE_POLICY_SEAM_LIVE}" == "1" ]]; then
   log_error "manager 디렉토리(${MANAGER_DIR}) 또는 npm을 찾을 수 없음 — CI(CI=true) 또는 REQUIRE_POLICY_SEAM_LIVE=1에서는 policyctl 실시간 재컴파일 diff 검증을 건너뛸 수 없음 (false-green 방지, 이슈 #107)"

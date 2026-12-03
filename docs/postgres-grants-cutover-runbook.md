@@ -33,11 +33,14 @@ CloudNativePG Pod 안에서 로컬 `postgres` superuser로 접속해 아래 쿼�
 내부에서만 해석되므로 호스트에서 직접 `psql -h ...svc.cluster.local`을 실행하지 않는다.
 
 ```bash
+# AGENTS.md 규칙: 공유 ~/.kube/config(current-context가 수시로 바뀌고 `beluga` 컨텍스트는
+# `scripts/kubeconfig.sh --merge` 때만 생겨 없거나 CA가 낡았을 수 있음)를 쓰지 않는다. 저장소 루트에서
+# 리포 로컬 .kube/config(scripts/kubeconfig.sh가 생성, gitignored)로 격리본을 만든다.
+# Colima 단일 노드에서는 리포 로컬 .kube/config가 그 클러스터를 가리키지 않으므로
+# docs/colima-single-node-ko.md를 따른다.
 umask 077
-KUBECONFIG_FILE="$(mktemp /tmp/beluga-kubeconfig.XXXXXX)"
-trap 'rm -f "$KUBECONFIG_FILE"' EXIT
-kubectl --context=beluga config view --minify --flatten > "$KUBECONFIG_FILE"
-export KUBECONFIG="$KUBECONFIG_FILE"
+kubectl --kubeconfig .kube/config config view --minify --flatten > /tmp/beluga-kubeconfig.yaml
+export KUBECONFIG=/tmp/beluga-kubeconfig.yaml
 kubectl -n database exec -it postgres-main-1 -c postgres -- psql -U postgres -d shop
 ```
 
@@ -92,7 +95,7 @@ ORDER BY c.relname, a.rolname, acl.privilege_type;
 
 **왜 `REVOKE CREATE ON SCHEMA public FROM ...`으로는 막을 수 없는가**: `public` 스키마에서
 `CREATE TABLE`을 실제로 실행할 수 있는 주체는 단 둘뿐이다 — (1) `beluga_admin`과 (2) Postgres
-superuser. `analysts`/`engineers`/`admins`는 db-roles.sql §3(36–37행)에서 `USAGE ON SCHEMA
+superuser. `analysts`/`engineers`/`admins`는 db-roles.sql Generated Body §3(48–49행)에서 `USAGE ON SCHEMA
 public`만 받았을 뿐 `CREATE`는 애초에 부여된 적이 없으므로, 이 세 롤에서 CREATE를 REVOKE하는
 것은 이미 비어 있는 권한을 대상으로 한 no-op이라 아무것도 막지 못한다. `beluga_admin`은
 02-cnpg.yaml 25–26행 주석("OWNER 필수 — PG15+는 public 스키마 CREATE가 기본 제거")이 명시하듯
@@ -178,7 +181,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE beluga_admin IN SCHEMA public REVOKE ALL ON TA
 ALTER DEFAULT PRIVILEGES FOR ROLE beluga_admin IN SCHEMA public REVOKE ALL ON TABLES FROM admins;
 
 -- 3-2. 블랭킷 "ALL TABLES" 회수. 주의: 이 REVOKE는 스키마의 "모든" 테이블에 적용되므로
--- customers/orders처럼 Generated Body(db-roles.sql §3, 38–41행)가 명시적으로 재부여한 권한도
+-- customers/orders처럼 Generated Body(db-roles.sql §3, 50–52행)가 명시적으로 재부여한 권한도
 -- 함께 사라진다 — "선언되지 않은 나머지 테이블만" 제거되는 것이 아니다. 그대로 두면 3-2b
 -- 이전까지 LDAP 사용자(beluga-engineer/beluga-analyst)의 read/write가 실패한다. 그래서 같은
 -- 트랜잭션 안에서 3-2b로 즉시 재부여한다.
@@ -186,8 +189,8 @@ REVOKE SELECT ON ALL TABLES IN SCHEMA public FROM analysts;
 REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM engineers;
 REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM admins;
 
--- 3-2b. db-roles.sql §3(38–41행)과 동일한 명시적 GRANT를 같은 트랜잭션에서 즉시 재부여한다
--- (admins는 직접 GRANT 없이 engineers 상속(§2, 32행)으로만 접근하므로 재부여 대상이 아니다).
+-- 3-2b. db-roles.sql §3(50–52행)과 동일한 명시적 GRANT를 같은 트랜잭션에서 즉시 재부여한다
+-- (admins는 직접 GRANT 없이 engineers 상속(§2, 44행)으로만 접근하므로 재부여 대상이 아니다).
 -- **db-roles.sql §3이 바뀌면 아래 GRANT도 함께 갱신할 것** — 실행 전
 -- `git show 36a9614:gitops/charts/beluga-data/files/db-roles.sql`(또는 현재 main)과 대조해
 -- 아래 블록이 §3과 정확히 일치하는지 확인한다.
@@ -204,10 +207,11 @@ COMMIT;
 ```
 
 `admins`에 직접 부여된 `ALL PRIVILEGES ON DATABASE shop`은 Epilogue(수기 유지 구간, §10.2)가
-의도적으로 존속시키는 항목이므로 **건드리지 않는다** — db-roles.sql 44–47행 주석 참고.
+의도적으로 존속시키는 항목이므로 **건드리지 않는다** — db-roles.sql Epilogue E1 주석과
+[ADR-0013](adr/0013-postgres-db-roles-epilogue-ownership-ko.md) D-PGEPI-2 참고.
 
 `beluga_admin`(CNPG bootstrap owner, 서비스 로그인 계정) 자체에 대한 직접 GRANT도 위 REVOKE
-대상에서 **제외**한다 — db-roles.sql 74–78행 주석(Task 18 마이그레이션 설계)이 이미 이유를
+대상에서 **제외**한다 — db-roles.sql Epilogue E2 주석(Task 18 마이그레이션 설계)이 이미 이유를
 기록했다: Airflow/Superset/OpenMetadata/Lakekeeper 연결이 그 자리에서 끊길 위험이 있다.
 
 ## 4. 재적용 및 검증
@@ -259,7 +263,7 @@ WITH expected_table_privs (grantee, relname, privilege) AS (
     ('engineers', 'orders',    'UPDATE'),
     ('engineers', 'orders',    'DELETE'),
     ('analysts',  'orders',    'SELECT')
-    -- admins: db-roles.sql §3에는 admins로의 직접 TABLE GRANT가 없다(§2, 32행 GRANT engineers
+    -- admins: db-roles.sql §3에는 admins로의 직접 TABLE GRANT가 없다(§2, 44행 GRANT engineers
     -- TO admins 상속으로만 접근) — 따라서 admins의 직접 ACL 항목은 릴레이션·권한 종류를
     -- 불문하고 그 자체가 위반이며 매트릭스에 포함하지 않는다.
 ),
@@ -267,7 +271,7 @@ expected_sequence_privs (grantee, privilege) AS (
   VALUES
     ('engineers', 'USAGE'),
     ('engineers', 'SELECT')
-    -- analysts/admins: 시퀀스 직접 GRANT 없음(§3, 41행은 engineers만 대상).
+    -- analysts/admins: 시퀀스 직접 GRANT 없음(§3, 53행은 engineers만 대상).
 ),
 public_acl AS (
   SELECT c.relname, c.relkind, r.rolname AS grantee,
@@ -323,27 +327,108 @@ GRANT`는 `FOR ROLE`을 생략하면 실행 계정 자신을 defaclrole로 기�
 모두 `beluga_admin` 사용)은 이 절차 전체에서 영향받지 않는다 — 대상이
 `analysts`/`engineers`/`admins` 상속 트리와 `beluga-*` LOGIN 계정뿐이기 때문이다.
 
-## 6. 남은 일 — 정책 선언 결정과 라이브 권한 회수
+## 6. Epilogue 결정 (ADR-0013) — 정책 선언으로 흡수한 것과 남긴 것
 
 이 런북이 추가된 뒤 beluga-manager PR #78(merge commit
-`a63db0b1def2cd6d95a0a5f1669c1a108d40d419`)이 policyctl에 선택적 `logins.yaml` 로더를 추가했다.
-선언 파일이 있으면 컴파일러는 D20 LOGIN 계정, 정책 롤 멤버십, 해당 로그인에서 도달 가능한
-정책 롤의 `CONNECT` 권한을 생성한다. 컴파일러는 이후 이 레포의 `manager/`로 통합되어(D-MONO-2)
-Beluga CI는 고정 SHA 없이 같은 트리의 컴파일러로 동일한 경로를 검증한다.
+`a63db0b1def2cd6d95a0a5f1669c1a108d40d419`)이 policyctl에 선택적 `logins.yaml` 로더를 추가했고,
+컴파일러는 이후 이 레포의 `manager/`로 통합되었다(D-MONO-2). 남아 있던 정책 판단은
+[ADR-0013](adr/0013-postgres-db-roles-epilogue-ownership-ko.md)(권장안 C, 하이브리드)으로 결정되었다:
 
-현재 `beluga/policies/`에는 `logins.yaml`이 없다. 따라서 `db-roles.sql`의 수기 Epilogue에는
-여전히 `GRANT CONNECT`, `beluga_admin` 롤 바인딩, `GRANT ALL PRIVILEGES ON DATABASE shop TO
-admins`, D20 LOGIN 계정 및 멤버십, 레거시 롤 정리가 남아 있다. 정책 소유자는 먼저 다음을
-결정해야 한다:
+- **흡수(D-PGEPI-1)**: D20 LDAP 로그인 계정(`beluga-analyst`/`beluga-engineer`/`beluga-admin`),
+  정책 롤 멤버십, `shop` `CONNECT`는 `policies/logins.yaml`로 선언되고 Generated Body §4–6으로
+  생성된다. 컴파일러 코드 변경은 없다.
+- **수기 유지 + 고정(D-PGEPI-2, -3)**: Epilogue E1 `GRANT admins TO beluga_admin;`,
+  `GRANT ALL PRIVILEGES ON DATABASE shop TO admins;`와 E2 레거시 롤 정리 DO 블록만 남고,
+  test 14가 이 구간을 정규화 텍스트 정확 일치(주석 줄 무시)로 고정한다.
+- **권한 변화 없음**: `GRANT CONNECT ON DATABASE shop TO admins`는 더 이상 따로 쓰지 않지만,
+  E1의 `ALL PRIVILEGES`가 같은 grantor(`beluga_admin`)로 CONNECT를 이미 포함하므로 `shop`의
+  `datacl`은 같은 `admins=CTc/beluga_admin` 항목 그대로다. 문장 순서(CONNECT가 LOGIN 생성 뒤로
+  이동)와 로그인 생성 순서(알파벳순) 외 차이는 없다. 따라서 **이 변경에는 REVOKE가 필요 없다.**
 
-- D20 LDAP 로그인 계정과 `memberOf` 정책 롤을 `policies/logins.yaml`로 선언할지, 그리고
-  `shop` 데이터베이스의 `CONNECT` 권한을 컴파일러가 생성하도록 할지.
-- `admins`의 데이터베이스 `ALL PRIVILEGES`(CONNECT 외 CREATE/TEMP 포함)가 계속 필요한지,
-  필요하다면 수기 운영 설정으로 둘지 별도로 표현할지.
-- `beluga_admin` 멤버십과 레거시 롤 정리를 수기 Epilogue/일회성 마이그레이션으로 유지할지.
+컴파일러는 `ALTER DEFAULT PRIVILEGES`를 의도적으로 생성하지 않는다. 구 Job(`36a9614` 이전)이
+실행된 기존 클러스터에 블랭킷 권한이 남아 있다면, 이 문서 §2–5의 사전 점검, REVOKE, 재적용,
+ACL 검증 절차가 ADR-0013과 별개로 여전히 필요하다.
 
-결정 후에는 정책 선언과 `db-roles.sql` Generated Body를 함께 갱신하고, test 14의 컴파일
-대조가 계속 통과하는지 확인한다. 컴파일러는 `ALTER DEFAULT PRIVILEGES`를 의도적으로 생성하지
-않는다. 구 Job이 실행된 기존 클러스터에 해당 권한이 남아 있다면, 이 문서 §2–5의 사전 점검,
-REVOKE, 재적용, ACL 검증 절차가 별도로 필요하다. 이 런북은 실제 클러스터 작업을 수행하지
-않으며, 해당 권한 회수는 운영자가 클러스터에서 검증해야 한다.
+## 7. ADR-0013 라이브 확인 (Vagrant 랩)
+
+ADR-0013 변경은 권한을 바꾸지 않으므로 라이브 작업은 "같음"을 실측하는 것이다. §2와 같이
+저장소 루트에서 AGENTS.md의 격리 kubeconfig를 만들고, 이 절의 모든 `kubectl`/`argocd`에 그것을
+쓴다(`--context=beluga`나 공유 `~/.kube/config`를 쓰지 않는다):
+
+```bash
+umask 077
+kubectl --kubeconfig .kube/config config view --minify --flatten > /tmp/beluga-kubeconfig.yaml
+KUBECONFIG=/tmp/beluga-kubeconfig.yaml \
+  kubectl -n database exec -it postgres-main-1 -c postgres -- psql -U postgres -d shop
+```
+
+`postgres-main-1` Pod 안에서 로컬 `postgres` superuser로 `shop`에 접속하는 방식은 §2와 같다. 이 런북도 이 절도
+스스로 아무것도 실행하지 않는다.
+
+1. **변경 반영 전 스냅샷**(읽기 전용). 아래 쿼리 결과를 파일로 저장한다.
+
+   ```sql
+   -- 7-1. 로그인/정책 롤 속성
+   SELECT rolname, rolcanlogin, rolinherit, rolcreaterole, rolsuper
+   FROM pg_roles
+   WHERE rolname IN ('analysts','engineers','admins','transformers','maintainers',
+                     'beluga-analyst','beluga-engineer','beluga-admin','beluga_admin',
+                     'beluga_analyst','beluga_engineer')
+   ORDER BY rolname;
+   -- 7-2. 멤버십(grantor·inherit 옵션 포함, PG16+)
+   SELECT r.rolname AS role, m.rolname AS member, g.rolname AS grantor,
+          am.admin_option, am.inherit_option, am.set_option
+   FROM pg_auth_members am
+   JOIN pg_roles r ON r.oid = am.roleid
+   JOIN pg_roles m ON m.oid = am.member
+   JOIN pg_roles g ON g.oid = am.grantor
+   WHERE r.rolname IN ('analysts','engineers','admins')
+      OR m.rolname IN ('beluga-analyst','beluga-engineer','beluga-admin','beluga_admin')
+   ORDER BY role, member, grantor;
+   -- 7-3. shop 데이터베이스 ACL
+   SELECT datname, datacl FROM pg_database WHERE datname = 'shop';
+   -- 7-4. 로그인별 유효 권한
+   SELECT u, has_database_privilege(u, 'shop', 'CONNECT') AS connect,
+          has_database_privilege(u, 'shop', 'CREATE') AS create_schema,
+          has_table_privilege(u, 'public.orders', 'SELECT') AS orders_select,
+          has_table_privilege(u, 'public.customers', 'SELECT') AS customers_select,
+          has_table_privilege(u, 'public.orders', 'INSERT') AS orders_insert
+   FROM unnest(ARRAY['beluga-analyst','beluga-engineer','beluga-admin']) AS u
+   ORDER BY u;
+   -- 7-5. public 스키마 ACL(nspacl)
+   SELECT nspname, nspowner::regrole AS owner, nspacl
+   FROM pg_namespace WHERE nspname = 'public';
+   -- 7-6. public 스키마의 테이블·시퀀스 ACL(relacl) — NULL이면 owner 전권만 있는 기본 상태
+   SELECT c.relname, c.relkind, c.relowner::regrole AS owner, c.relacl
+   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'S')
+   ORDER BY c.relkind, c.relname;
+   -- 7-7. 기본 권한(pg_default_acl) — 모든 스키마·grantor
+   SELECT defaclrole::regrole AS grantor, defaclnamespace::regnamespace AS schema,
+          defaclobjtype, defaclacl
+   FROM pg_default_acl
+   ORDER BY 1, 2, 3;
+   ```
+
+2. **반영**: PR 머지 후 `beluga-data` 전체 sync(§4-1과 같이 `--resource` 필터 금지)로
+   `db-roles-setup` 훅을 재실행하고 `kubectl -n database logs job/db-roles-setup`이
+   `ON_ERROR_STOP` 오류 없이 `db roles and D19 inheritance applied`로 끝났는지 확인한다.
+3. **반영 후 스냅샷**: 7-1~7-7을 다시 실행해 1단계 결과와 diff한다. **성공 조건: 차이 0.**
+   ADR-0013은 `db-roles.sql`의 DB·멤버십 문장만 바꾸므로 7-5~7-7(스키마·테이블·시퀀스 ACL과
+   기본 권한)도 그대로여야 한다. 이 셋의 절대값(예: §2-1/§4-3의 구 블랭킷 잔여 여부)은 이 절의
+   성공 조건이 아니며 §2–5가 다룬다.
+   예상 출력: 7-3의 `datacl`은 다음 다섯 항목 전체다(순서 무관) — 소유자
+   `beluga_admin=CTc/beluga_admin`, PUBLIC 기본값 `=Tc/beluga_admin`, `analysts=c/beluga_admin`,
+   `engineers=c/beluga_admin`, `admins=CTc/beluga_admin`. 그 밖의 항목(예: 데모 생성기를 켠
+   프로필의 `shop_generator=c/beluga_admin`, 과거 수동 GRANT)이 있으면 1단계와 같은지만 본다.
+   7-4는 (connect, create_schema, orders_select, customers_select, orders_insert) 순으로
+   `beluga-analyst` `t,f,t,f,f`, `beluga-engineer` `t,f,t,t,t`, `beluga-admin` `t,t,t,t,t`(CREATE는
+   E1의 `ALL PRIVILEGES` 때문). 이 값들은 정적 분석에서 유도한 기대값이며 원천은 실측값이다 —
+   기대값과 다르더라도 1단계와 같다면 이 변경의 성공 조건(차이 0)은 충족이고, 기대값과의 차이는
+   별도 조사 대상이다.
+4. **실사용 확인**: LDAP 암호로 `beluga-analyst`가 `shop`에 접속해 `SELECT ... FROM orders`는
+   성공하고 `customers`는 `permission denied`인지, 라이브 테스트 `tests/06-authz-defaults.sh`가
+   통과하는지 확인한다.
+5. **롤백**: 반영 커밋을 `git revert`해 푸시하고 전체 sync한다. Job은 추가만 멱등하고 ACL·멤버십이
+   양쪽에서 같으므로 REVOKE가 필요 없다. 3단계에서 차이가 나오면 원인을 기록하고(실수 로그)
+   revert한다.

@@ -1,0 +1,18 @@
+# D20 LDAP login accounts for the PostgreSQL `shop` database (issue #107, ADR-0013).
+# `name` is the LDAP uid that the pg_hba ldap line in
+# gitops/charts/beluga-data/templates/02-cnpg.yaml matches, so it keeps its hyphen and is
+# never folded by toPgRole(). It is a login account, not a policy role, and is not a
+# legacy alias of `analysts`/`engineers`/`admins` (AGENTS.md "manager Seam").
+# The compiler emits, from this file: CREATE ROLE ... WITH LOGIN INHERIT, GRANT <memberOf>
+# TO <login>, and CONNECT on `database` for the policy roles that hold Postgres table grants
+# and are reachable from these logins. Passwords are never stored (pg_hba ldap).
+logins:
+  - name: beluga-analyst
+    memberOf: [analysts]
+    database: shop
+  - name: beluga-engineer
+    memberOf: [engineers]
+    database: shop
+  - name: beluga-admin
+    memberOf: [admins]
+    database: shop
