@@ -8,19 +8,6 @@
 # The gate fails on an entry whose job no longer exists or no longer needs the exception (stale),
 # on a duplicate entry, and on an entry without a reason. The list should only shrink; adding an
 # entry is a reviewed change (independent review on the PR head SHA).
-exceptions:
-  - workflow: release.yml
-    job: gate
-    allow: audit
-    reason: >-
-      Tag-triggered only (v*.*.*), so a blocking allow-list cannot be exercised before a real
-      release, and a missed endpoint would fail the release itself. Follow-up: read the audit
-      insights of the first tagged run, then switch to block.
-    issue: 103
-  - workflow: release.yml
-    job: release
-    allow: audit
-    reason: >-
-      Tag-triggered only; also needs Sigstore/attestation and release-upload endpoints that no PR
-      run exercises. Same follow-up as the gate job.
-    issue: 103
+# Empty since the release.yml `gate` and `release` jobs moved to block (#103): their allow-lists come
+# from the audit logs of the v0.1.0 and v0.2.0 release runs (docs/upstream-artifact-verification.md 3.5).
+exceptions: []

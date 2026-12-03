@@ -53,11 +53,11 @@ dasomel/beluga#125) and covers `REQ-009`, `REQ-011` and `REQ-013`.
 | [SE-010](#se-010-streaming-at-warnbaseline) | Pod Security `restricted` (`REQ-001`, `REQ-004`) | `streaming` | `interim` | `T-013` live review |
 | [SE-011](#se-011-networkpolicy-default-deny-ratchet-g7) | Default-deny ingress+egress (`REQ-001`) | 6 namespaces | `accepted, gate-pinned` | per-namespace `T-011`/`T-015` |
 | [SE-012](#se-012-cert-manager-and-argocd-default-deny) | Default-deny ingress+egress (`REQ-001`) | `cert-manager`, `argocd` | `accepted, gate-pinned` | `T-015` |
-| [SE-013](#se-013-ci-egress-in-releaseyml) | CI egress `block` (D-CI-EGRESS-1) | `release.yml` jobs `gate`, `release` | `accepted, gate-pinned` | first tagged release run |
+| [SE-013](#se-013-ci-egress-in-releaseyml) | CI egress `block` (D-CI-EGRESS-1) | `release.yml` jobs `gate`, `release` | `closed` (2026-12-04) | next tagged release proves the block lists |
 | [SE-014](#se-014-kafka-plaintext-listeners) | Listener TLS + authentication (`REQ-010`) | `streaming/beluga-kafka` `plain` 9092, `external` NodePort | `accepted, gate-pinned` | review by 2027-03-31 (enforced) |
 
 14 entries: 3 N/A, 1 time-bounded exception pending owner confirmation, 2 proposed permanent exceptions,
-3 interim gaps with a proposed target and 5 gate-pinned exceptions. SE-007 and SE-012 overlap on
+3 interim gaps with a proposed target, 4 gate-pinned exceptions and 1 closed exception (SE-013). SE-007 and SE-012 overlap on
 the `argocd` default-deny gap.
 
 ## Entries
@@ -228,9 +228,9 @@ the `argocd` default-deny gap.
 | Reason | Tag-triggered only, so a blocking allow-list cannot be exercised before a real release, and a missed endpoint would fail the release; `release` also needs Sigstore/attestation and release-upload endpoints that no PR run exercises. |
 | Compensating controls | Harden-Runner still runs first in audit mode; the gate fails on a stale, duplicate or reason-less entry. The file says the list "should only shrink" and that adding an entry is a reviewed change; no check blocks a new entry, only review does. |
 | Owner | Not recorded in the baseline file (issue #103). |
-| Expiry / review trigger | Read the audit insights of the first tagged run, then switch to `block`. No date. |
-| Evidence | [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml) (source of truth), [`check-harden-runner-policy.py`](../scripts/ci/check-harden-runner-policy.py), G25 in [`security-gates.md`](security-gates.md). |
-| Status | `accepted, gate-pinned` (no expiry). |
+| Expiry / review trigger | Met on 2026-12-04: the audit logs of the v0.1.0 and v0.2.0 release runs were read and both jobs switched to `block` (allow-lists and per-host evidence in [upstream-artifact-verification.md](upstream-artifact-verification.md) section 3.5). The next tagged release is the first block-mode run; fallback in [RELEASING.md](../RELEASING.md) "Egress block on a release run". |
+| Evidence | [`release.yml`](../.github/workflows/release.yml), [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml) (now empty), [`check-harden-runner-policy.py`](../scripts/ci/check-harden-runner-policy.py), G25 in [`security-gates.md`](security-gates.md). |
+| Status | `closed` (2026-12-04); kept for history. |
 
 ### SE-014 Kafka plaintext listeners
 
@@ -277,7 +277,7 @@ Except for the Kafka listener baseline (SE-014), **none of them carries an expir
 | [`check-upstream-artifacts.py`](../scripts/ci/check-upstream-artifacts.py) | reviewed Helm-line allowlist | none |
 | [`policies/license-policy.yaml`](../policies/license-policy.yaml) | `license_change_reviews` | none (approver required) |
 | [`external-endpoints-baseline.yaml`](../scripts/ci/external-endpoints-baseline.yaml) | external host inventory (not approval) | none |
-| [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml) | CI egress audit jobs (SE-013) | none |
+| [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml) | CI egress audit jobs (empty; SE-013 closed) | none |
 | `RUNTIME_BASELINE`, `PSA_BASELINE`, `PSA_AUDIT_WARN`, `EXTRA_DEFAULT_DENY_BASELINE`, `SERVICE_BASELINE` in [`check-k8s-security-baseline.py`](../scripts/ci/check-k8s-security-baseline.py) | G6 Kubernetes baseline ratchet (SE-007..SE-012) | none |
 
 ## Maintaining this register

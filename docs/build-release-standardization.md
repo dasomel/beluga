@@ -39,9 +39,9 @@ comparison baseline and does not treat it as binding.
 
 | Fact | Evidence |
 |---|---|
-| Trigger: push of a tag `v[0-9]+.[0-9]+.[0-9]+*`; strict SemVer name check first; `gate` job (tag on `main`, `sast.yml` jobs `trivy-config`/`trivy-secrets` succeeded for the exact commit, `make lint`, `make validate` with the license gate against the previous tag); `release` job `needs: gate` | [`release.yml:11-16`](../.github/workflows/release.yml#L11-L16), [`:32-120`](../.github/workflows/release.yml#L32-L120), [`:122-123`](../.github/workflows/release.yml#L122-L123); G24 in `security-gates.md` |
-| `release` job: `make release-evidence`, `make release-evidence-verify`, `actions/attest-build-provenance` with `subject-checksums: dist/evidence/SHA256SUMS`, `gh attestation verify` per file with `--signer-workflow` and `--source-ref`, then `gh release create` (re-run safe: an existing release is kept only if assets are byte-identical) | [`release.yml:161-203`](../.github/workflows/release.yml#L161-L203) |
-| Permissions of the release job: `contents: write`, `id-token: write`, `attestations: write` | [`release.yml:125-128`](../.github/workflows/release.yml#L125-L128) |
+| Trigger: push of a tag `v[0-9]+.[0-9]+.[0-9]+*`; strict SemVer name check first; `gate` job (tag on `main`, `sast.yml` jobs `trivy-config`/`trivy-secrets` succeeded for the exact commit, `make lint`, `make validate` with the license gate against the previous tag); `release` job `needs: gate` | [`release.yml:11-16`](../.github/workflows/release.yml#L11-L16), [`:32-133`](../.github/workflows/release.yml#L32-L133), [`:135-136`](../.github/workflows/release.yml#L135-L136); G24 in `security-gates.md` |
+| `release` job: `make release-evidence`, `make release-evidence-verify`, `actions/attest-build-provenance` with `subject-checksums: dist/evidence/SHA256SUMS`, `gh attestation verify` per file with `--signer-workflow` and `--source-ref`, then `gh release create` (re-run safe: an existing release is kept only if assets are byte-identical) | [`release.yml:192-234`](../.github/workflows/release.yml#L192-L234) |
+| Permissions of the release job: `contents: write`, `id-token: write`, `attestations: write` | [`release.yml:135-138`](../.github/workflows/release.yml#L135-L138) |
 | **The path has not run on a real tag** (superseded 2026-10-15: `v0.1.0` ran `release.yml` end to end, run 38735534113, gate and release jobs green, assets verified with `shasum -c` and `gh attestation verify`): `gh api repos/dasomel/beluga/releases` and `/tags` returned 0 items on 2026-10-07, and `RELEASING.md` says no tagged release has been cut. Evidence: tests and the dry run only (`make release-evidence-dryrun`, `tests/test_release_evidence.py`) | [`RELEASING.md:5-6`](../RELEASING.md#L5-L6), [`Makefile:134-141`](../Makefile#L134-L141), live query |
 
 ### 1.3 Evidence bundle, SBOM and metadata
@@ -52,7 +52,7 @@ comparison baseline and does not treat it as binding.
 | Manifest content | `schema`, `version`, `commit`, file names. **No** workflow run id, workflow ref, builder, platform/arch, timestamp or dependency-set reference | [`evidence_bundle.py:87-89`](../scripts/release/evidence_bundle.py#L87-L89) |
 | SBOM | CycloneDX 1.5; metadata holds `beluga` + version and source commit; timestamp omitted for determinism. Components include `VERSIONS.md`, default-rendered images, the upstream artifact lock, four Flink jars, runtime Python locks and CI requirements (D-UPS-11). Hashes/purls appear only where sourced or deterministically derived from pinned requirements; no image-content scan or installer-download inventory | [`generate_sbom.py:1-10`](../scripts/release/generate_sbom.py#L1-L10), [`:116-269`](../scripts/release/generate_sbom.py#L116-L269), [`:271-282`](../scripts/release/generate_sbom.py#L271-L282) |
 | Offline `verify` | Needs no network, needs a checkout of the release commit: checksums, no unlisted/missing/symlinked file, manifest vs SBOM commit and version, NOTICE/LICENSE byte-equal to the checkout, asset inventory shape and Markdown equal to the committed doc, SBOM `VERSIONS.md` names equal to the checkout. Documented limit: it proves bundle-internal consistency only; `SHA256SUMS` itself is not attested; authenticity comes from provenance checked with network | [`evidence_bundle.py:114-207`](../scripts/release/evidence_bundle.py#L114-L207), [`development.md:258-268`](development.md#L258-L268) |
-| Attestation | GitHub build provenance over the `SHA256SUMS` subjects (so over the digests of every bundle file); not over any deployed container image; "image-digest attestation against a live cluster, and signing of the tag" documented as not covered | [`release.yml:167-170`](../.github/workflows/release.yml#L167-L170), [`development.md:267-268`](development.md#L267-L268) |
+| Attestation | GitHub build provenance over the `SHA256SUMS` subjects (so over the digests of every bundle file); not over any deployed container image; "image-digest attestation against a live cluster, and signing of the tag" documented as not covered | [`release.yml:200-203`](../.github/workflows/release.yml#L200-L203), [`development.md:267-268`](development.md#L267-L268) |
 | What the bundle does not contain | Security scan results (SAST uploads no artifact), image digests, dependency locks, per-image SBOMs | `security-gates.md` sections 2 and 4 |
 
 ### 1.4 Licenses
@@ -60,7 +60,7 @@ comparison baseline and does not treat it as binding.
 | Item | State | Evidence |
 |---|---|---|
 | Machine-readable policy | `policies/license-policy.yaml`: approved license list, own-project marker, `license_change_reviews` (currently empty; requires component, new license, approver, rationale), classifications | [`license-policy.yaml:1-14`](../policies/license-policy.yaml#L1-L14), [`check-license-change.py:63`](../scripts/ci/check-license-change.py#L63) |
-| Gates | `check-license-policy.py` (VERSIONS.md vs approved list), `check-license-change.py` (reviewed changes vs a base ref; release uses the previous tag), `check-notice-consistency.py`; all in `make validate`, therefore in the release `gate` | [`Makefile:65-70`](../Makefile#L65-L70), [`:81-82`](../Makefile#L81-L82), [`release.yml:79-85`](../.github/workflows/release.yml#L79-L85), [`:116-120`](../.github/workflows/release.yml#L116-L120) |
+| Gates | `check-license-policy.py` (VERSIONS.md vs approved list), `check-license-change.py` (reviewed changes vs a base ref; release uses the previous tag), `check-notice-consistency.py`; all in `make validate`, therefore in the release `gate` | [`Makefile:65-70`](../Makefile#L65-L70), [`:81-82`](../Makefile#L81-L82), [`release.yml:92-98`](../.github/workflows/release.yml#L92-L98), [`:129-133`](../.github/workflows/release.yml#L129-L133) |
 | Data source and scope | Licenses are the **declared** values in `VERSIONS.md` (prose, not always SPDX ids); no license is derived from SBOM content, so transitive-package licenses are not covered | [`generate_sbom.py:94-98`](../scripts/release/generate_sbom.py#L94-L98), [`NOTICE`](../NOTICE) states the repository does not compile, vendor or redistribute components |
 | `THIRD-PARTY-LICENSES` | No such file exists in the repository (the issue lists it as a scope item) | repository root listing |
 | Shipped license evidence | `NOTICE` and `LICENSE` copied verbatim into the bundle and verified byte-equal; the release license inventory is the per-component list | [`evidence_bundle.py:80-81`](../scripts/release/evidence_bundle.py#L80-L81), [`:189-197`](../scripts/release/evidence_bundle.py#L189-L197) |
@@ -115,7 +115,7 @@ digests from a named workflow and ref). **Proposed** additions, each small:
 
 1. Record builder identity in `manifest.json`: workflow ref, run id and run attempt, taken from GitHub-provided environment
    values and validated by strict regex before use (the repository already treats the tag name as attacker-influenced input,
-   [`release.yml:37-40`](../.github/workflows/release.yml#L37-L40)). The exact variable names must be taken from the GitHub
+   [`release.yml:37-53`](../.github/workflows/release.yml#L37-L53)). The exact variable names must be taken from the GitHub
    documentation at implementation time (not read for this document). Bump `schema` to a new version; `verify` accepts both for a
    stated period or rejects the old (**Owner decision**).
 2. Put the **dependency set** into the bundle: the artifact lock (#103), the image digest lock and image inventory (#10), and the
@@ -123,7 +123,7 @@ digests from a named workflow and ref). **Proposed** additions, each small:
    "source -> dependency set -> builder -> artifact digest" becomes checkable without a new mechanism.
 3. State in the manifest which gates ran and their result (names and exit status of lint, validate, SAST check), so the bundle
    says what was enforced; derived from the `gate` job results, not self-asserted by a script that can skip them (the `release` job
-   `needs: gate`, [`release.yml:122-123`](../.github/workflows/release.yml#L122-L123)).
+   `needs: gate`, [`release.yml:135-136`](../.github/workflows/release.yml#L135-L136)).
 4. GitHub documents that artifact attestations alone give SLSA v1.0 Build Level 2 and that reusable workflows can provide the
    isolation for Build Level 3 [S1]; SLSA defines the levels by how hard it is to forge provenance [S2]. Whether the current
    release meets any level was **not assessed** here; claiming one is an owner decision after the path has run on a real tag.

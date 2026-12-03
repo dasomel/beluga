@@ -38,6 +38,32 @@ remains the single source of truth regardless of repository tags.
    `bash scripts/generate-sbom.sh` against a live cluster and archive the output
    alongside the release notes (see [NOTICE](NOTICE) for the SBOM process).
 
+## Egress block on a release run
+
+Both `release.yml` jobs run Harden-Runner in `egress-policy: block` (D-CI-EGRESS-1, #103). Their
+allow-lists come from the audit logs of the v0.1.0 and v0.2.0 release runs, plus the Docker Hub
+hosts that `make validate` now needs for the OPA image (details:
+[docs/upstream-artifact-verification.md](docs/upstream-artifact-verification.md) section 3.5).
+Release runs are rare, so a missing host shows up only at the next release: the step that needed it
+fails, and the Harden-Runner post-step log of that job shows `domain not allowed: <host>`.
+
+A tag runs the `release.yml` of the tagged commit, so re-running the failed workflow cannot pick
+up a fix. Fallback:
+
+1. Read the post-step log and note every `domain not allowed` host.
+2. Open a PR to `main` that adds those hosts to that job's `allowed-endpoints` (exact `host:port`,
+   no wildcard). If the cause is unclear, the PR instead sets that job's `egress-policy: block` back
+   to `audit` (a one-line revert) and adds the job to `scripts/ci/harden-runner-baseline.yaml` with
+   `allow: audit`, a reason and `issue: 103`, which G25 requires. Either PR needs the independent
+   review like any other.
+3. Release from the merged commit. The `gate` job and every other networked step of `release` run before
+   `Publish GitHub release`, so a block in any of them leaves no release behind: delete the unpublished tag
+   (`git push origin :refs/tags/vX.Y.Z`) and tag the fix commit with the same version, or tag the next
+   patch version. If the block hit `Publish GitHub release` itself, a release may already exist
+   without all its assets; check it with `gh release view vX.Y.Z` before re-tagging.
+4. After an `audit` fallback, read that run's post-step log, set the job back to `block` with the
+   observed hosts and remove the baseline entry (the baseline should only shrink).
+
 ## Rollback
 
 Because Beluga deploys nothing but declarative manifests pulled at apply time, rollback

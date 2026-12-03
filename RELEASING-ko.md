@@ -34,6 +34,28 @@ Beluga 자체는 버전화된 산출물을 배포하지 않는다(배포 시점�
    `bash scripts/generate-sbom.sh`를 다시 실행해 산출물을 릴리스 노트와 함께
    보관한다(SBOM 절차는 [NOTICE](NOTICE) 참고).
 
+## 릴리스 실행의 이그레스 차단
+
+`release.yml`의 두 잡은 Harden-Runner를 `egress-policy: block`으로 실행한다(D-CI-EGRESS-1, #103). 허용 목록은
+v0.1.0, v0.2.0 릴리스 실행의 audit 로그와, `make validate`가 이제 OPA 이미지 때문에 필요로 하는 Docker Hub 호스트로
+만들었다(자세한 내용: [docs/upstream-artifact-verification-ko.md](docs/upstream-artifact-verification-ko.md) 3.5절).
+릴리스 실행은 드물어서 빠진 호스트는 다음 릴리스에서야 드러난다: 그 호스트가 필요한 스텝이 실패하고, 해당 잡의
+Harden-Runner post-step 로그에 `domain not allowed: <host>`가 남는다.
+
+태그는 태그된 커밋의 `release.yml`을 실행하므로, 실패한 워크플로를 재실행해도 수정이 반영되지 않는다. 대응 절차:
+
+1. post-step 로그를 읽고 `domain not allowed` 호스트를 모두 적는다.
+2. 해당 잡의 `allowed-endpoints`에 그 호스트를 추가하는 PR을 `main`에 연다(정확한 `host:port`, 와일드카드 금지).
+   원인이 불분명하면 대신 그 잡의 `egress-policy: block`을 `audit`로 되돌리고(한 줄 revert), G25가 요구하는 대로
+   `scripts/ci/harden-runner-baseline.yaml`에 `allow: audit`, reason, `issue: 103`을 가진 항목을 추가한다. 어느 PR이든
+   다른 PR과 똑같이 독립 리뷰가 필요하다.
+3. 머지된 커밋에서 릴리스한다. `gate` 잡과 `release`의 나머지 네트워크 스텝은 모두 `Publish GitHub release` 전에 실행되므로,
+   거기서 차단되면 릴리스는 남지 않는다: 게시되지 않은 태그를 지우고(`git push origin :refs/tags/vX.Y.Z`) 수정 커밋에 같은 버전으로
+   태그하거나, 다음 패치 버전으로 태그한다. `Publish GitHub release` 자체에서 차단됐다면 자산이 모두 올라가지 않은
+   릴리스가 이미 있을 수 있으니 다시 태그하기 전에 `gh release view vX.Y.Z`로 확인한다.
+4. `audit`로 되돌렸다면 그 실행의 post-step 로그를 읽고, 관측된 호스트로 잡을 다시 `block`으로 바꾼 뒤 베이스라인 항목을
+   지운다(베이스라인은 줄어들기만 해야 한다).
+
 ## 롤백
 
 Beluga는 적용 시점에 받아오는 선언적 매니페스트 외에는 아무것도 배포하지 않으므로,

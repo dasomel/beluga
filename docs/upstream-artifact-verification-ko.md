@@ -92,11 +92,11 @@
 Vagrant 박스, apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증).
 
 **다음 단계(이번 범위 밖):**
-1. **D-CI-EGRESS-1(CI 이그레스):** `release.yml` 밖의 모든 잡이 이제 `step-security/harden-runner`를 첫 스텝으로
-   `egress-policy: block`과 `host:port` 허용 목록으로 실행하며, `scripts/ci/check-harden-runner-policy.py`가 이를 강제한다
-   ([security-gates-ko.md](security-gates-ko.md)의 G25). 잡별 StepSecurity insights를 쓸 수 없어 목록은 각 잡의 스텝·스크립트·
-   Dockerfile에서 정적으로 도출했으며, 첫 라이브 검증은 이 PR 자신의 CI 실행이다. 태그 전용 `release.yml` 잡 두 개는 태그 실행의
-   audit insights를 읽을 때까지 `audit`로 둔다(베이스라인).
+1. **D-CI-EGRESS-1(CI 이그레스):** 태그 전용 `release.yml` 잡 두 개를 포함한 모든 잡이 이제 `step-security/harden-runner`를
+   첫 스텝으로 `egress-policy: block`과 `host:port` 허용 목록으로 실행하며, `scripts/ci/check-harden-runner-policy.py`가 이를
+   강제한다([security-gates-ko.md](security-gates-ko.md)의 G25); 예외 베이스라인은 비어 있다. 릴리스 외 목록은 잡별 StepSecurity
+   insights를 쓸 수 없어 각 잡의 스텝·스크립트·Dockerfile에서 정적으로 도출했으며, 첫 라이브 검증은 이 PR 자신의 CI 실행이다.
+   `release.yml` 목록은 v0.1.0, v0.2.0 릴리스 실행의 audit 로그에서 가져왔고(3.5절), 다음 릴리스에서 처음 검증된다.
 2. **D-UPS-11 완료:** 업스트림 잠금, Dockerfile 고정 Flink jar 4개, 런타임 Python 잠금 및 해시된 CI requirements를 릴리스 SBOM에 추가했다. `release.yml`의 `subject-checksums`는 `SHA256SUMS`에 나열된 파일(`sbom.cdx.json` 포함)을 증명한다. `SHA256SUMS` 자체는 증명하지 않는다. 이미지 내용과 설치 프로그램이 다운로드하는 아티팩트는 아직 열거하지 않는다.
 3. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
 
@@ -157,14 +157,14 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 | 입력 | 상태 | 근거 |
 |---|---|---|
 | GitHub Actions | `uses:` 37줄(고유 action 8개) 전부 40자리 16진 SHA로 고정; grep 게이트로 검사(G16) | [`supply-chain.yml:100-112`](../.github/workflows/supply-chain.yml#L100-L112) |
-| Python (CI) | `pyyaml==6.0.3`에 `--hash` 값 3개; `ci.yml`에서 `pip install --require-hashes`, `release.yml`에서 두 번; 정적 검사기가 회귀를 거부 (자체 실행 시 `Dependency integrity OK: 1 pinned requirements; 4 protected installs` 출력) | [`requirements-ci.txt`](../requirements-ci.txt), [`ci.yml:57`](../.github/workflows/ci.yml#L57), [`release.yml:93`](../.github/workflows/release.yml#L93), [`:159`](../.github/workflows/release.yml#L159), [`check-dependency-integrity.py:1-9`](../scripts/ci/check-dependency-integrity.py#L1-L9) |
+| Python (CI) | `pyyaml==6.0.3`에 `--hash` 값 3개; `ci.yml`에서 `pip install --require-hashes`, `release.yml`에서 두 번; 정적 검사기가 회귀를 거부 (자체 실행 시 `Dependency integrity OK: 1 pinned requirements; 4 protected installs` 출력) | [`requirements-ci.txt`](../requirements-ci.txt), [`ci.yml:57`](../.github/workflows/ci.yml#L57), [`release.yml:111`](../.github/workflows/release.yml#L111), [`:192`](../.github/workflows/release.yml#L192), [`check-dependency-integrity.py:1-9`](../scripts/ci/check-dependency-integrity.py#L1-L9) |
 | Python (리서치 레인) | 고정 및 해시된 패키지 6개, 별도 락 | [`requirements-research.txt`](../requirements-research.txt), [`research-evidence.yml:36`](../.github/workflows/research-evidence.yml#L36) |
 | CI의 Helm | `azure/setup-helm`으로 `v3.16.4` (버전 고정; action의 다운로드 검증은 검토하지 않음) | [`ci.yml:29-32`](../.github/workflows/ci.yml#L29-L32) |
 | Trivy | `trivy-action`(SHA 고정)으로 `v0.70.0`; Trivy의 취약점/검사 데이터베이스는 실행 시점에 가져오며 이 저장소가 고정하지 않음 | [`sast.yml:108-111`](../.github/workflows/sast.yml#L108-L111), 에어갭 페이지 [S6] |
 | manager seam | 레포 내 `manager/` 트리에서 `npm ci`(D-MONO-2: 고정된 외부 체크아웃 없음, 두 워크플로가 같은 트리 사용); 락 파일은 `manager/package-lock.json`. 이전 고정 체크아웃 감사의 줄 참조는 더 이상 유효하지 않음 | [`ci.yml`](../.github/workflows/ci.yml), [`release.yml`](../.github/workflows/release.yml) |
 | Node | `node-version: '22'` (떠다니는 마이너) | [`ci.yml:75-78`](../.github/workflows/ci.yml#L75-L78) |
 | 러너 이미지 | `ubuntu-latest` (떠다님) | [`ci.yml:19`](../.github/workflows/ci.yml#L19) |
-| 이그레스 제어 | D-CI-EGRESS-1: `.github/workflows/*.yml`의 모든 잡이 `step-security/harden-runner`로 시작하며, 태그 전용 `release.yml` 잡 두 개(`audit`, [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml)에 베이스라인)를 뺀 모든 잡이 정적으로 도출한 `host:port` 허용 목록과 `egress-policy: block`을 쓴다; `check-harden-runner-policy.py`가 `make validate`에서 형태를 강제 | [`ci.yml:24`](../.github/workflows/ci.yml#L24), [`release.yml:38`](../.github/workflows/release.yml#L38), [`:136`](../.github/workflows/release.yml#L136), [`sast.yml:22`](../.github/workflows/sast.yml#L22), [`supply-chain.yml:27`](../.github/workflows/supply-chain.yml#L27) |
+| 이그레스 제어 | D-CI-EGRESS-1: `.github/workflows/*.yml`의 모든 잡이 `step-security/harden-runner`로 시작하며, 모든 잡이 `host:port` 허용 목록과 `egress-policy: block`을 쓴다(정적으로 도출; 태그 전용 `release.yml` 잡 두 개의 목록은 릴리스 실행 두 건의 audit 로그에서 가져옴); [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml)은 비어 있음; `check-harden-runner-policy.py`가 `make validate`에서 형태를 강제 | [`ci.yml:24`](../.github/workflows/ci.yml#L24), [`release.yml:38`](../.github/workflows/release.yml#L38), [`:153`](../.github/workflows/release.yml#L153), [`sast.yml:22`](../.github/workflows/sast.yml#L22), [`supply-chain.yml:27`](../.github/workflows/supply-chain.yml#L27) |
 | 업데이트 쿨링 | Dependabot은 `github-actions`만, 주간, `cooldown.default-days: 14`; 보안 패치는 수동 처리 (G17) | [`dependabot.yml:7-17`](../.github/dependabot.yml#L7-L17) |
 
 ### 1.3 기존 검증의 동작 방식 (이미 fail-closed인 부분)
@@ -193,9 +193,9 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 |---|---|---|
 | 모든 릴리스 입력이 불변이며 감사 가능하다 | **부분(Partial)** | 불변이며 기록됨: 매니페스트 11개, jar 4개, Helm 차트 3개, CI PyYAML, SHA 고정 actions, D-UPS-8 런타임 Python 잠금 4개, 이전에 태그만 있던 차트 이미지 저장소 18개(D-UPS-10). 불변이 아님: Vagrant box, 러너 이미지, Node 마이너 |
 | 의존성 무결성 불일치가 CI를 실패시킨다 | **부분(Partial)** | 매니페스트 불일치는 픽스처로 오프라인 테스트됨(G15), 원격 Helm 차트 참조는 게이트가 거부함. Flink jar 해시 불일치는 CI가 아니라 파드 시작 시 강제됨. jar나 이미지를 바꿔치기하는 CI 테스트는 없음 |
-| 악성 패키지나 빌드 스크립트가 제한 없는 CI 이그레스를 쓸 수 없다 | **부분(Partial)** | D-CI-EGRESS-1: 릴리스 외 모든 잡이 허용 목록 밖 이그레스를 차단(G25). 목록은 정적으로 도출했고 잡 자신의 실행으로 처음 검증된다; `release.yml`은 태그 실행을 관찰할 때까지 `audit`. 허용된 호스트(예: `registry.npmjs.org`, `ghcr.io`)로는 여전히 데이터를 내보낼 수 있음 |
+| 악성 패키지나 빌드 스크립트가 제한 없는 CI 이그레스를 쓸 수 없다 | **부분(Partial)** | D-CI-EGRESS-1: 릴리스 외 모든 잡이 허용 목록 밖 이그레스를 차단(G25). 목록은 정적으로 도출했고 잡 자신의 실행으로 처음 검증된다; `release.yml` 목록은 audit 모드 릴리스 실행 두 건에서 가져왔고 block 모드로는 다음 릴리스에서 처음 검증된다. 허용된 호스트(예: `registry.npmjs.org`, `ghcr.io`)로는 여전히 데이터를 내보낼 수 있음 |
 | 빌드 시점 의존성 목록이 릴리스 SBOM에 포함된다 | **부분(Partial)** | D-UPS-11은 업스트림 매니페스트/차트 아카이브 잠금, Flink jar 4개, 런타임 Python 잠금 및 CI requirements를 추가한다. 설치 프로그램이 내려받는 아티팩트, 이미지 내용/전이 패키지, `requirements-research.txt`, `manager/package-lock.json`은 열거하지 않는다. `subject-checksums`는 `SHA256SUMS`에 나열된 파일(`sbom.cdx.json` 포함)을 증명하며, `SHA256SUMS` 자체는 증명하지 않는다. |
-| 출처(provenance)가 소스 -> 의존성 집합 -> 빌더 -> 아티팩트 다이제스트를 잇는다 | **미충족(Not met)** | 증명(attestation) 대상은 `subject-checksums`로 `SHA256SUMS`에 나열된 증거 파일이다(`SHA256SUMS` 자체는 증명 대상이 아님) ([`release.yml:167-170`](../.github/workflows/release.yml#L167-L170)); 의존성 집합도, 배포된 이미지 다이제스트도 없음. #100 및 #10 제안 참고 |
+| 출처(provenance)가 소스 -> 의존성 집합 -> 빌더 -> 아티팩트 다이제스트를 잇는다 | **미충족(Not met)** | 증명(attestation) 대상은 `subject-checksums`로 `SHA256SUMS`에 나열된 증거 파일이다(`SHA256SUMS` 자체는 증명 대상이 아님) ([`release.yml:200-203`](../.github/workflows/release.yml#L200-L203)); 의존성 집합도, 배포된 이미지 다이제스트도 없음. #100 및 #10 제안 참고 |
 | 침해된 패키지의 롤백이 재현 가능하다 | **미충족(Not met)** | 롤백은 `git revert`와 Argo CD 동기화([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); 격리 목록도, yank된 버전 절차도 없고, 업스트림 매니페스트·차트가 들여오는 이미지는 저장소가 열거하거나 digest로 고정하지 않음(차트 자체 이미지는 D-UPS-10부터 digest 고정); 런타임 Python 패키지는 D-UPS-8 해시 잠금을 사용 |
 | 오프라인 / 에어갭 프로파일이 승인된 번들만 사용한다 | **미충족(Not met)** | 그런 프로파일이 없음; 1절의 모든 단계가 네트워크에 접근함. 증거 번들 검증은 오프라인이지만 아티팩트 확보는 아님 |
 | 음성 테스트: 의존성 바꿔치기, yank된 버전, 예기치 않은 이그레스 | **부분(Partial)** | 바꿔치기는 매니페스트 헬퍼에 대해서만(음성 픽스처 7개); yank된 버전과 이그레스는 없음 |
@@ -253,8 +253,39 @@ D-UPS-10 이전에 태그만 있던 차트 이미지 저장소 18개 모두 OCI 
 ### 3.5 CI의 이그레스 제한
 
 harden-runner는 자동 생성되는 베이스라인을 제공하며 이를 도메인 허용 목록으로 바꿔 그 밖의 아웃바운드 트래픽을 차단할 수 있다
-[S10]. **D-CI-EGRESS-1 현황:** 태그 전용 `release.yml` 잡 두 개를 뺀 모든 잡이 이제 차단하며, 허용 목록은 정적으로 도출했고(잡별
-insights 없음) G25가 형태를 강제한다; 아래 제안은 릴리스 후속 작업을 위해 남긴다.
+[S10]. **D-CI-EGRESS-1 현황:** 모든 잡이 이제 차단하며 G25가 형태를 강제한다. 릴리스 외 허용 목록은 정적으로 도출했고(잡별
+insights 없음), 태그 전용 `release.yml` 잡 두 개는 아래와 같다. 이 절 끝의 제안은 이력으로 남긴다.
+
+**release.yml(2026-12-04).** 두 잡을 `audit`에서 `block`으로 바꿨고 `harden-runner-baseline.yaml`은 이제 비어 있다. 증거:
+지금까지 있었던 릴리스 실행 두 건, v0.1.0(실행 38735534113)과 v0.2.0(실행 43544000407)의 Harden-Runner post-step 로그(둘 다
+`audit`)로, 모든 `endpoint called`를 호스트·포트·프로세스와 함께 기록한다. StepSecurity insights 페이지는 쓰지 않았다. 러너
+플랫폼 트래픽(`Runner.Worker`의 `results-receiver.actions.githubusercontent.com`, `hosted-compute-*.githubapp.com`,
+`productionresultssa*.blob.core.windows.net`, StepSecurity API)은 다른 모든 잡처럼 Harden-Runner의 암묵 엔드포인트에 맡긴다.
+
+| 잡 | 스텝(프로세스) | Host:port | 증거 |
+| --- | --- | --- | --- |
+| `gate` | Checkout, Verify tagged commit is on main(`git-remote-http`) | `github.com:443` | 두 실행 로그 |
+| `gate` | Verify vulnerability scan checks(`gh api`) | `api.github.com:443` | 두 실행 로그 |
+| `gate` | Install Helm(`node`, `azure/setup-helm`) | `get.helm.sh:443` | 두 실행 로그 |
+| `gate` | Install PyYAML(`python3.12`, pip) | `pypi.org:443`, `files.pythonhosted.org:443` | v0.1.0 로그(`pypi.org`); `files.pythonhosted.org`는 같은 `requirements-ci.txt` 설치를 하는 ci.yml `validate`에서 |
+| `gate` | Install manager dependencies(`node`, `npm ci`) | `registry.npmjs.org:443` | 두 실행 로그 |
+| `gate` | `make validate`: `tests/test_trino_opa_policy.py`가 `openpolicyagent/opa`를 pull(`dockerd`) | `registry-1.docker.io:443`, `auth.docker.io:443`, `production.cloudflare.docker.com:443`, `production.cloudfront.docker.com:443`, `docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com:443`, `docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443` | 두 릴리스 로그에는 없음(이 테스트는 v0.2.0보다 새로움); ci.yml `validate`와 같은 Docker Hub 집합이며, 그 block 모드 `main` 실행 47172582595가 `registry-1.docker.io`, `auth.docker.io`, `production.cloudfront.docker.com`을 호출 |
+| `release` | Checkout, Publish(`git-remote-http`, `git ls-remote`) | `github.com:443` | 두 실행 로그 |
+| `release` | Install Helm(`node`) | `get.helm.sh:443` | 두 실행 로그 |
+| `release` | Install PyYAML(`python3.12`) | `pypi.org:443`, `files.pythonhosted.org:443` | v0.1.0 로그 |
+| `release` | Attest build provenance(`node`) | `token.actions.githubusercontent.com:443`, `fulcio.sigstore.dev:443`, `rekor.sigstore.dev:443`, `api.github.com:443` | 두 실행 로그 |
+| `release` | Verify provenance attestation(`gh attestation verify`, 파일마다) | `tuf-repo-cdn.sigstore.dev:443`, `tuf-repo.github.com:443`, `api.github.com:443`, `tmaproduction.blob.core.windows.net:443` | 두 실행 로그 |
+| `release` | Publish GitHub release(`gh release create`) | `api.github.com:443`, `uploads.github.com:443` | 두 실행 로그 |
+| `release` | Publish GitHub release, 재실행 경로(`gh release download`) | `release-assets.githubusercontent.com:443` | 정적: 두 실행 모두 이 경로를 타지 않음; GitHub 릴리스 자산을 제공하는 호스트(ci.yml `dbt`가 block 모드로 호출) |
+
+목록에 없는 것: attest 액션의 OIDC 토큰 요청은 `run-actions-<shard>.actions.githubusercontent.com`로 간다(두 실행 모두
+`run-actions-2-azure-eastus` 관측). shard 이름은 바뀔 수 있고 G25는 와일드카드를 거부하므로, 모든 block 모드 잡에서 이미 results
+receiver를 통과시키는 Harden-Runner의 암묵 `*.actions.githubusercontent.com`에 맡긴다. `objects.githubusercontent.com`(예전 릴리스
+자산 호스트)도 넣지 않았다. **위험:** 릴리스 실행은 드물어서 빠진 호스트는 다음 릴리스를 처음 실패시킨다; 대응 절차(수정 PR,
+또는 그 잡을 베이스라인 항목과 함께 `audit`로 되돌리는 한 줄 revert, 그다음 다시 태그)는 [RELEASING-ko.md](../RELEASING-ko.md)
+"릴리스 실행의 이그레스 차단"에 있다. `gate` 잡과 `release`의 나머지 네트워크 스텝은 모두 `Publish GitHub release` 전에 실행되므로
+거기서 차단되면 아무것도 게시되지 않는다. 증거 등급: 릴리스 실행 로그(audit 모드)와 정적 G25 게이트; block 모드는 다음 태그 실행에서만
+검증된다.
 
 **초록 실행의 비치명적 차단(2026-12-04 검토).** 차단된 요청이 항상 잡을 실패시키지는 않는다: 실패를 견디는 스텝은 초록으로 남고
 차단은 Harden-Runner post-step 로그에 `domain not allowed: <host>`로만 나온다. 모든 워크플로(CI, SAST, Supply chain, Docs & ADR

@@ -39,9 +39,9 @@ platform/arch, provenance, timestamp`)을 나열한다. 이는 백로그 항목�
 
 | 사실 | 증거 |
 |---|---|
-| 트리거: 태그 `v[0-9]+.[0-9]+.[0-9]+*` 푸시; 먼저 엄격한 SemVer 이름 검사; `gate` 잡(태그가 `main`에 있음, 정확히 같은 커밋에 대해 `sast.yml`의 `trivy-config`/`trivy-secrets` 잡 성공, `make lint`, 이전 태그 대비 라이선스 게이트를 포함한 `make validate`); `release` 잡은 `needs: gate` | [`release.yml:11-16`](../.github/workflows/release.yml#L11-L16), [`:32-120`](../.github/workflows/release.yml#L32-L120), [`:122-123`](../.github/workflows/release.yml#L122-L123); `security-gates.md`의 G24 |
-| `release` 잡: `make release-evidence`, `make release-evidence-verify`, `subject-checksums: dist/evidence/SHA256SUMS`를 지정한 `actions/attest-build-provenance`, 파일별로 `--signer-workflow`와 `--source-ref`를 지정한 `gh attestation verify`, 그다음 `gh release create` (재실행 안전: 기존 릴리스는 자산이 바이트 단위로 동일할 때만 유지) | [`release.yml:161-203`](../.github/workflows/release.yml#L161-L203) |
-| release 잡의 권한: `contents: write`, `id-token: write`, `attestations: write` | [`release.yml:125-128`](../.github/workflows/release.yml#L125-L128) |
+| 트리거: 태그 `v[0-9]+.[0-9]+.[0-9]+*` 푸시; 먼저 엄격한 SemVer 이름 검사; `gate` 잡(태그가 `main`에 있음, 정확히 같은 커밋에 대해 `sast.yml`의 `trivy-config`/`trivy-secrets` 잡 성공, `make lint`, 이전 태그 대비 라이선스 게이트를 포함한 `make validate`); `release` 잡은 `needs: gate` | [`release.yml:11-16`](../.github/workflows/release.yml#L11-L16), [`:32-133`](../.github/workflows/release.yml#L32-L133), [`:135-136`](../.github/workflows/release.yml#L135-L136); `security-gates.md`의 G24 |
+| `release` 잡: `make release-evidence`, `make release-evidence-verify`, `subject-checksums: dist/evidence/SHA256SUMS`를 지정한 `actions/attest-build-provenance`, 파일별로 `--signer-workflow`와 `--source-ref`를 지정한 `gh attestation verify`, 그다음 `gh release create` (재실행 안전: 기존 릴리스는 자산이 바이트 단위로 동일할 때만 유지) | [`release.yml:192-234`](../.github/workflows/release.yml#L192-L234) |
+| release 잡의 권한: `contents: write`, `id-token: write`, `attestations: write` | [`release.yml:135-138`](../.github/workflows/release.yml#L135-L138) |
 | **이 경로는 실제 태그에서 실행된 적이 없다** (2026-10-15 갱신: `v0.1.0`이 `release.yml`을 끝까지 실행했고 실행 38735534113, gate·release 잡 성공, 자산은 `shasum -c`와 `gh attestation verify`로 검증됨): 2026-10-07에 `gh api repos/dasomel/beluga/releases`와 `/tags`가 0건을 반환했고, `RELEASING.md`는 태그된 릴리스가 한 번도 만들어지지 않았다고 밝힌다. 증거: 테스트와 드라이 런뿐(`make release-evidence-dryrun`, `tests/test_release_evidence.py`) | [`RELEASING.md:5-6`](../RELEASING.md#L5-L6), [`Makefile:134-141`](../Makefile#L134-L141), 라이브 조회 |
 
 ### 1.3 증적 번들, SBOM, 메타데이터
@@ -52,7 +52,7 @@ platform/arch, provenance, timestamp`)을 나열한다. 이는 백로그 항목�
 | 매니페스트 내용 | `schema`, `version`, `commit`, 파일 이름. 워크플로 실행 id, 워크플로 ref, 빌더, platform/arch, 타임스탬프, 의존성 집합 참조는 **없음** | [`evidence_bundle.py:87-89`](../scripts/release/evidence_bundle.py#L87-L89) |
 | SBOM | CycloneDX 1.5; 메타데이터에는 `beluga` + 버전과 source commit이 있고 결정성을 위해 타임스탬프는 생략한다. 컴포넌트에는 `VERSIONS.md`, 기본값 렌더링 이미지, 업스트림 아티팩트 잠금, Flink jar 4개, 런타임 Python 잠금 및 CI requirements가 포함된다(D-UPS-11). 해시/purl은 저장소 원천에 있거나 고정 requirements에서 결정적으로 도출된 경우만 포함하며 이미지 내용이나 설치 프로그램 다운로드는 인벤토리화하지 않는다 | [`generate_sbom.py:1-10`](../scripts/release/generate_sbom.py#L1-L10), [`:116-269`](../scripts/release/generate_sbom.py#L116-L269), [`:271-282`](../scripts/release/generate_sbom.py#L271-L282) |
 | 오프라인 `verify` | 네트워크 불필요, 릴리스 커밋의 체크아웃 필요: 체크섬, 목록에 없거나 누락되거나 심볼릭 링크인 파일 없음, 매니페스트 대 SBOM의 커밋 및 버전, NOTICE/LICENSE가 체크아웃과 바이트 동일, 자산 인벤토리 형태와 Markdown이 커밋된 문서와 동일, SBOM의 `VERSIONS.md` 이름이 체크아웃과 동일. 문서화된 한계: 번들 내부 일관성만 증명하며, `SHA256SUMS` 자체는 증명(attest)되지 않고, 진위성은 네트워크로 확인하는 프로버넌스에서 나온다 | [`evidence_bundle.py:114-207`](../scripts/release/evidence_bundle.py#L114-L207), [`development-ko.md:197-204`](development-ko.md#L197-L204) |
-| 증명(Attestation) | `SHA256SUMS` 대상에 대한 GitHub 빌드 프로버넌스(따라서 모든 번들 파일의 다이제스트에 대한 것); 배포된 컨테이너 이미지에 대한 것이 아님; "라이브 클러스터 대상 이미지 다이제스트 증명과 태그 서명"은 범위 밖으로 문서화됨 | [`release.yml:167-170`](../.github/workflows/release.yml#L167-L170), [`development-ko.md:203-204`](development-ko.md#L203-L204) |
+| 증명(Attestation) | `SHA256SUMS` 대상에 대한 GitHub 빌드 프로버넌스(따라서 모든 번들 파일의 다이제스트에 대한 것); 배포된 컨테이너 이미지에 대한 것이 아님; "라이브 클러스터 대상 이미지 다이제스트 증명과 태그 서명"은 범위 밖으로 문서화됨 | [`release.yml:200-203`](../.github/workflows/release.yml#L200-L203), [`development-ko.md:203-204`](development-ko.md#L203-L204) |
 | 번들에 없는 것 | 보안 스캔 결과(SAST는 아티팩트를 업로드하지 않음), 이미지 다이제스트, 의존성 락, 이미지별 SBOM | `security-gates.md` 2절과 4절 |
 
 ### 1.4 라이선스
@@ -60,7 +60,7 @@ platform/arch, provenance, timestamp`)을 나열한다. 이는 백로그 항목�
 | 항목 | 상태 | 증거 |
 |---|---|---|
 | 기계 판독 가능 정책 | `policies/license-policy.yaml`: 승인 라이선스 목록, 자체 프로젝트 표지, `license_change_reviews`(현재 비어 있음; 컴포넌트, 새 라이선스, 승인자, 근거 필요), 분류 | [`license-policy.yaml:1-14`](../policies/license-policy.yaml#L1-L14), [`check-license-change.py:63`](../scripts/ci/check-license-change.py#L63) |
-| 게이트 | `check-license-policy.py`(VERSIONS.md 대 승인 목록), `check-license-change.py`(기준 ref 대비 검토된 변경; 릴리스는 이전 태그 사용), `check-notice-consistency.py`; 모두 `make validate`에 있으므로 릴리스 `gate`에도 있다 | [`Makefile:65-70`](../Makefile#L65-L70), [`:81-82`](../Makefile#L81-L82), [`release.yml:79-85`](../.github/workflows/release.yml#L79-L85), [`:116-120`](../.github/workflows/release.yml#L116-L120) |
+| 게이트 | `check-license-policy.py`(VERSIONS.md 대 승인 목록), `check-license-change.py`(기준 ref 대비 검토된 변경; 릴리스는 이전 태그 사용), `check-notice-consistency.py`; 모두 `make validate`에 있으므로 릴리스 `gate`에도 있다 | [`Makefile:65-70`](../Makefile#L65-L70), [`:81-82`](../Makefile#L81-L82), [`release.yml:92-98`](../.github/workflows/release.yml#L92-L98), [`:129-133`](../.github/workflows/release.yml#L129-L133) |
 | 데이터 출처와 범위 | 라이선스는 `VERSIONS.md`의 **선언된** 값이다(산문이며 항상 SPDX id는 아님); SBOM 내용에서 도출한 라이선스는 없으므로 전이 패키지의 라이선스는 다루지 않는다 | [`generate_sbom.py:94-98`](../scripts/release/generate_sbom.py#L94-L98), [`NOTICE`](../NOTICE)는 이 저장소가 컴포넌트를 컴파일, 벤더링, 재배포하지 않는다고 밝힌다 |
 | `THIRD-PARTY-LICENSES` | 저장소에 이런 파일은 없다(이슈가 범위 항목으로 나열함) | 저장소 루트 목록 |
 | 배포되는 라이선스 증적 | `NOTICE`와 `LICENSE`를 번들에 그대로 복사하고 바이트 동일 여부를 검증한다; 릴리스 라이선스 인벤토리가 컴포넌트별 목록이다 | [`evidence_bundle.py:80-81`](../scripts/release/evidence_bundle.py#L80-L81), [`:189-197`](../scripts/release/evidence_bundle.py#L189-L197) |
@@ -115,7 +115,7 @@ platform/arch, provenance, timestamp`)을 나열한다. 이는 백로그 항목�
 
 1. `manifest.json`에 빌더 신원을 기록한다: 워크플로 ref, 실행 id, 실행 시도 횟수를 GitHub이 제공하는 환경
    값에서 가져오며, 사용 전에 엄격한 정규식으로 검증한다(저장소는 이미 태그 이름을 공격자가 영향을 줄 수 있는 입력으로 취급한다,
-   [`release.yml:37-40`](../.github/workflows/release.yml#L37-L40)). 정확한 변수 이름은 구현 시점에 GitHub
+   [`release.yml:37-53`](../.github/workflows/release.yml#L37-L53)). 정확한 변수 이름은 구현 시점에 GitHub
    문서에서 확인해야 한다(이 문서를 위해서는 읽지 않았다). `schema`를 새 버전으로 올린다. `verify`는 명시된 기간 동안 두 버전을 모두 받아들이거나
    이전 버전을 거부한다(**소유자 결정(Owner decision)**).
 2. **의존성 집합**을 번들에 넣는다: 아티팩트 락(#103), 이미지 다이제스트 락과 이미지 인벤토리(#10), 그리고
@@ -123,7 +123,7 @@ platform/arch, provenance, timestamp`)을 나열한다. 이는 백로그 항목�
    새 메커니즘 없이 "소스 -> 의존성 집합 -> 빌더 -> 아티팩트 다이제스트"를 점검할 수 있게 된다.
 3. 매니페스트에 어떤 게이트가 실행되었고 그 결과가 무엇인지 명시한다(lint, validate, SAST 점검의 이름과 종료 상태). 이렇게 번들이
    무엇이 강제되었는지 말해 주며, 이는 `gate` 잡 결과에서 도출하고 게이트를 건너뛸 수 있는 스크립트의 자기 주장에 의존하지 않는다(`release` 잡은
-   `needs: gate`, [`release.yml:122-123`](../.github/workflows/release.yml#L122-L123)).
+   `needs: gate`, [`release.yml:135-136`](../.github/workflows/release.yml#L135-L136)).
 4. GitHub은 아티팩트 증명만으로 SLSA v1.0 Build Level 2를 얻고 재사용 가능한 워크플로가 Build Level 3를 위한
    격리를 제공할 수 있다고 문서화한다 [S1]; SLSA는 프로버넌스를 위조하기 얼마나 어려운지로 레벨을 정의한다 [S2]. 현재
    릴리스가 어떤 레벨이든 충족하는지는 여기서 **평가하지 않았으며**, 레벨을 주장하는 것은 경로가 실제 태그에서 실행된 뒤 소유자가 결정할 일이다.

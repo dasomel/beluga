@@ -52,11 +52,11 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | [SE-010](#se-010) | Pod Security `restricted`(`REQ-001`, `REQ-004`) | `streaming` | `interim` | `T-013` 라이브 검토 |
 | [SE-011](#se-011) | default-deny ingress+egress(`REQ-001`) | 네임스페이스 6개 | `accepted, gate-pinned` | 네임스페이스별 `T-011`/`T-015` |
 | [SE-012](#se-012) | default-deny ingress+egress(`REQ-001`) | `cert-manager`, `argocd` | `accepted, gate-pinned` | `T-015` |
-| [SE-013](#se-013) | CI 이그레스 `block`(D-CI-EGRESS-1) | `release.yml` 잡 `gate`, `release` | `accepted, gate-pinned` | 첫 태그 릴리스 실행 |
+| [SE-013](#se-013) | CI 이그레스 `block`(D-CI-EGRESS-1) | `release.yml` 잡 `gate`, `release` | `closed`(2026-12-04) | 다음 태그 릴리스가 block 목록을 검증 |
 | [SE-014](#se-014) | 리스너 TLS + 인증(`REQ-010`) | `streaming/beluga-kafka` `plain` 9092, `external` NodePort | `accepted, gate-pinned` | 2027-03-31까지 재검토(강제됨) |
 
 항목 14개: N/A 3, 소유자 확인 대기 중인 기간 제한 예외 1, 제안된 영구 예외 2, 목표가 제안된 interim 갭 3,
-게이트 고정 예외 5. SE-007과 SE-012는 `argocd` default-deny 갭에서 겹칩니다.
+게이트 고정 예외 4, 종료된 예외 1(SE-013). SE-007과 SE-012는 `argocd` default-deny 갭에서 겹칩니다.
 
 ## 항목
 
@@ -252,9 +252,9 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | 근거 | 태그로만 트리거되어 실제 릴리스 전에는 차단 allow-list를 검증할 수 없고, 빠진 엔드포인트가 있으면 릴리스 자체가 실패합니다. `release`는 PR 실행이 거치지 않는 Sigstore/attestation 및 릴리스 업로드 엔드포인트도 필요합니다. |
 | 보완 통제 | Harden-Runner는 여전히 audit 모드로 첫 단계에서 실행; 게이트는 stale·중복·reason 없는 항목에 실패합니다. 파일은 목록이 "줄어들기만 해야 한다(should only shrink)"고, 항목 추가는 리뷰된 변경이라고 적습니다; 새 항목을 막는 검사는 없고 리뷰만 막습니다. |
 | 소유자 | baseline 파일에 기록 없음(issue #103). |
-| 만료 / 재검토 트리거 | 첫 태그 실행의 audit 결과를 읽은 뒤 `block`으로 전환. 날짜 없음. |
-| 증거 | [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml)(원천), [`check-harden-runner-policy.py`](../scripts/ci/check-harden-runner-policy.py), [`security-gates-ko.md`](security-gates-ko.md)의 G25. |
-| 상태 | `accepted, gate-pinned`(만료 없음). |
+| 만료 / 재검토 트리거 | 2026-12-04 충족: v0.1.0, v0.2.0 릴리스 실행의 audit 로그를 읽고 두 잡을 `block`으로 전환(허용 목록과 호스트별 증거는 [upstream-artifact-verification-ko.md](upstream-artifact-verification-ko.md) 3.5절). 다음 태그 릴리스가 첫 block 모드 실행이며, 대응 절차는 [RELEASING-ko.md](../RELEASING-ko.md) "릴리스 실행의 이그레스 차단". |
+| 증거 | [`release.yml`](../.github/workflows/release.yml), [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml)(이제 비어 있음), [`check-harden-runner-policy.py`](../scripts/ci/check-harden-runner-policy.py), [`security-gates-ko.md`](security-gates-ko.md)의 G25. |
+| 상태 | `closed`(2026-12-04); 이력으로 유지. |
 
 <a id="se-014"></a>
 
@@ -302,7 +302,7 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | [`check-upstream-artifacts.py`](../scripts/ci/check-upstream-artifacts.py) | 리뷰된 Helm 라인 allowlist | 없음 |
 | [`policies/license-policy.yaml`](../policies/license-policy.yaml) | `license_change_reviews` | 없음(승인자 필수) |
 | [`external-endpoints-baseline.yaml`](../scripts/ci/external-endpoints-baseline.yaml) | 외부 호스트 인벤토리(승인 아님) | 없음 |
-| [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml) | CI 이그레스 audit 잡(SE-013) | 없음 |
+| [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml) | CI 이그레스 audit 잡(비어 있음; SE-013 종료) | 없음 |
 | [`check-k8s-security-baseline.py`](../scripts/ci/check-k8s-security-baseline.py)의 `RUNTIME_BASELINE`, `PSA_BASELINE`, `PSA_AUDIT_WARN`, `EXTRA_DEFAULT_DENY_BASELINE`, `SERVICE_BASELINE` | G6 Kubernetes 기준선 래칫(SE-007..SE-012) | 없음 |
 
 ## 등록부 유지

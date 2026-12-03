@@ -107,12 +107,12 @@ the Vagrant box, and apt packages (signed by the OS package
 manager, not by this repository).
 
 **Next steps (not in this increment):**
-1. **D-CI-EGRESS-1 (CI egress):** every job outside `release.yml` now runs `step-security/harden-runner`
-   as its first step with `egress-policy: block` and a `host:port` allow-list, enforced by
-   `scripts/ci/check-harden-runner-policy.py` (G25 in [security-gates.md](security-gates.md)). The lists were derived
-   statically from each job's steps, scripts and Dockerfiles, because per-job StepSecurity insights were not available;
-   the PR's own CI runs are their first live test. The two tag-only `release.yml` jobs stay `audit` (baselined) until a
-   tagged run's audit insights are read.
+1. **D-CI-EGRESS-1 (CI egress):** every job, including the two tag-only `release.yml` jobs, now runs
+   `step-security/harden-runner` as its first step with `egress-policy: block` and a `host:port` allow-list, enforced by
+   `scripts/ci/check-harden-runner-policy.py` (G25 in [security-gates.md](security-gates.md)); the exception baseline is
+   empty. The non-release lists were derived statically from each job's steps, scripts and Dockerfiles, because per-job
+   StepSecurity insights were not available; the PR's own CI runs are their first live test. The `release.yml` lists come
+   from the audit logs of the v0.1.0 and v0.2.0 release runs (section 3.5); they are first proven by the next release.
 2. **D-UPS-11 complete:** add the upstream SHA-256 lock, four Dockerfile-pinned Flink jars, runtime Python locks and hashed CI requirements to the release SBOM. `release.yml` uses `subject-checksums` to attest the files listed in `SHA256SUMS`, including `sbom.cdx.json`; `SHA256SUMS` itself is not attested. Image contents and installer-downloaded artifacts are still not enumerated.
 3. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
    which would remove the last exception.
@@ -176,14 +176,14 @@ observation, not a stable fact.
 | Input | State | Evidence |
 |---|---|---|
 | GitHub Actions | All 37 `uses:` lines (8 distinct actions) pinned to 40-hex SHAs; checked by a grep gate (G16) | [`supply-chain.yml:100-112`](../.github/workflows/supply-chain.yml#L100-L112) |
-| Python (CI) | `pyyaml==6.0.3` with three `--hash` values; `pip install --require-hashes` in `ci.yml` and twice in `release.yml`; a static checker rejects regressions (its own run prints `Dependency integrity OK: 1 pinned requirements; 4 protected installs`) | [`requirements-ci.txt`](../requirements-ci.txt), [`ci.yml:57`](../.github/workflows/ci.yml#L57), [`release.yml:93`](../.github/workflows/release.yml#L93), [`:159`](../.github/workflows/release.yml#L159), [`check-dependency-integrity.py:1-9`](../scripts/ci/check-dependency-integrity.py#L1-L9) |
+| Python (CI) | `pyyaml==6.0.3` with three `--hash` values; `pip install --require-hashes` in `ci.yml` and twice in `release.yml`; a static checker rejects regressions (its own run prints `Dependency integrity OK: 1 pinned requirements; 4 protected installs`) | [`requirements-ci.txt`](../requirements-ci.txt), [`ci.yml:57`](../.github/workflows/ci.yml#L57), [`release.yml:111`](../.github/workflows/release.yml#L111), [`:192`](../.github/workflows/release.yml#L192), [`check-dependency-integrity.py:1-9`](../scripts/ci/check-dependency-integrity.py#L1-L9) |
 | Python (research lane) | 6 pinned and hashed packages, separate lock | [`requirements-research.txt`](../requirements-research.txt), [`research-evidence.yml:36`](../.github/workflows/research-evidence.yml#L36) |
 | Helm in CI | `v3.16.4` via `azure/setup-helm` (version pinned; the action's download verification was not examined) | [`ci.yml:29-32`](../.github/workflows/ci.yml#L29-L32) |
 | Trivy | `v0.70.0` via `trivy-action` (SHA-pinned); Trivy's vulnerability/check databases are fetched at run time and are not pinned by this repository | [`sast.yml:108-111`](../.github/workflows/sast.yml#L108-L111), air-gap page [S6] |
 | manager seam | `npm ci` in the in-repo `manager/` tree (D-MONO-2: no pinned external checkout; both workflows use the same tree); the lock file is `manager/package-lock.json`. Line references from the earlier pinned-checkout audit no longer apply | [`ci.yml`](../.github/workflows/ci.yml), [`release.yml`](../.github/workflows/release.yml) |
 | Node | `node-version: '22'` (floating minor) | [`ci.yml:75-78`](../.github/workflows/ci.yml#L75-L78) |
 | Runner image | `ubuntu-latest` (floating) | [`ci.yml:19`](../.github/workflows/ci.yml#L19) |
-| Egress control | D-CI-EGRESS-1: every job in `.github/workflows/*.yml` starts with `step-security/harden-runner`; all jobs except the two tag-only `release.yml` jobs (`audit`, baselined in [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml)) use `egress-policy: block` with a statically derived `host:port` allow-list; `check-harden-runner-policy.py` enforces the shape in `make validate` | [`ci.yml:24`](../.github/workflows/ci.yml#L24), [`release.yml:38`](../.github/workflows/release.yml#L38), [`:136`](../.github/workflows/release.yml#L136), [`sast.yml:22`](../.github/workflows/sast.yml#L22), [`supply-chain.yml:27`](../.github/workflows/supply-chain.yml#L27) |
+| Egress control | D-CI-EGRESS-1: every job in `.github/workflows/*.yml` starts with `step-security/harden-runner`; all jobs use `egress-policy: block` with a `host:port` allow-list (derived statically, except the two tag-only `release.yml` jobs, whose lists come from the audit logs of two release runs); [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml) is empty; `check-harden-runner-policy.py` enforces the shape in `make validate` | [`ci.yml:24`](../.github/workflows/ci.yml#L24), [`release.yml:38`](../.github/workflows/release.yml#L38), [`:153`](../.github/workflows/release.yml#L153), [`sast.yml:22`](../.github/workflows/sast.yml#L22), [`supply-chain.yml:27`](../.github/workflows/supply-chain.yml#L27) |
 | Update cooling | Dependabot `github-actions` only, weekly, `cooldown.default-days: 14`; security patches handled manually (G17) | [`dependabot.yml:7-17`](../.github/dependabot.yml#L7-L17) |
 
 ### 1.3 How the existing verification behaves (what is already fail-closed)
@@ -217,9 +217,9 @@ observation, not a stable fact.
 |---|---|---|
 | All release inputs are immutable and auditable | **Partial** | Immutable and recorded: 11 manifests, 4 jars, 3 Helm chart archives, CI PyYAML, SHA-pinned actions, 4 runtime Python locks (D-UPS-8), and 18 chart image repositories newly pinned by digest (D-UPS-10). Not immutable: Vagrant box, runner image, Node minor |
 | Dependency integrity mismatch fails CI | **Partial** | Manifest mismatch is tested offline with fixtures (G15), and remote Helm chart references are rejected. Flink jar hash mismatch is enforced at pod start, not in CI. No CI test substitutes a jar or image |
-| A malicious package or build script cannot use unrestricted CI egress | **Partial** | D-CI-EGRESS-1: every non-release job blocks egress outside its allow-list (G25). The lists are statically derived and are first proven by the jobs' own runs; `release.yml` stays `audit` until a tagged run is observed. An allowed host (for example `registry.npmjs.org` or `ghcr.io`) can still carry data out |
+| A malicious package or build script cannot use unrestricted CI egress | **Partial** | D-CI-EGRESS-1: every non-release job blocks egress outside its allow-list (G25). The lists are statically derived and are first proven by the jobs' own runs; the `release.yml` lists come from two audited release runs and are first proven in block mode by the next release. An allowed host (for example `registry.npmjs.org` or `ghcr.io`) can still carry data out |
 | Build-time dependency inventory is in the release SBOM | **Partial** | D-UPS-11 adds the upstream manifest/chart archive lock, four Flink jars, runtime Python locks and CI requirements. Installer-downloaded artifacts, image contents/transitive packages, `requirements-research.txt` and `manager/package-lock.json` are not enumerated. `subject-checksums` attests the files listed in `SHA256SUMS`, including `sbom.cdx.json`; `SHA256SUMS` itself is not attested. |
-| Provenance links source -> dependency set -> builder -> artifact digest | **Not met** | The attested subjects are the evidence files listed in `SHA256SUMS` via `subject-checksums` (`SHA256SUMS` itself is not attested) ([`release.yml:167-170`](../.github/workflows/release.yml#L167-L170)); no dependency set, no deployed-image digest. See the #100 and #10 proposals |
+| Provenance links source -> dependency set -> builder -> artifact digest | **Not met** | The attested subjects are the evidence files listed in `SHA256SUMS` via `subject-checksums` (`SHA256SUMS` itself is not attested) ([`release.yml:200-203`](../.github/workflows/release.yml#L200-L203)); no dependency set, no deployed-image digest. See the #100 and #10 proposals |
 | Compromised-package rollback is reproducible | **Not met** | Rollback is `git revert` plus an Argo CD sync ([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); no quarantine list, no procedure for yanked versions, images brought in by upstream manifests and charts are not enumerated or digest-pinned by the repository (the charts' own images are digest-pinned since D-UPS-10); runtime Python packages now use hash-verified locks (D-UPS-8) |
 | Offline / air-gapped profile consumes only an approved bundle | **Not met** | No such profile exists; every phase in section 1 reaches the network. Evidence-bundle verification is offline, artifact acquisition is not |
 | Negative tests: dependency substitution, yanked version, unexpected egress | **Partial** | Substitution only for the manifest helper (7 negative fixtures); nothing for yanked versions or egress |
@@ -281,9 +281,41 @@ the whole closure listed, because pip's hash-checking mode requires pinned requi
 ### 3.5 Egress restriction in CI
 
 harden-runner offers an automatically created baseline that can be turned into a domain allow-list to block other outbound
-traffic [S10]. **D-CI-EGRESS-1 status:** every job except the two tag-only `release.yml` jobs now blocks, with allow-lists
-derived statically (per-job insights were not available) and enforced in shape by G25; the proposal below is kept for the
-release follow-up.
+traffic [S10]. **D-CI-EGRESS-1 status:** every job now blocks and G25 enforces the shape. The non-release allow-lists were
+derived statically (per-job insights were not available); the two tag-only `release.yml` jobs follow below. The proposal at
+the end of this section is kept as history.
+
+**release.yml (2026-12-04).** Both jobs moved from `audit` to `block`; `harden-runner-baseline.yaml` is now empty. Evidence:
+the Harden-Runner post-step logs of the only two release runs, v0.1.0 (run 38735534113) and v0.2.0 (run 43544000407), both
+in `audit`, which list every `endpoint called` with host, port and process. The StepSecurity insights page was not used.
+Runner-platform traffic (`results-receiver.actions.githubusercontent.com` by `Runner.Worker`,
+`hosted-compute-*.githubapp.com`, `productionresultssa*.blob.core.windows.net`, the StepSecurity API) is left to
+Harden-Runner's implicit endpoints, as in every other job.
+
+| Job | Step (process) | Host:port | Evidence |
+| --- | --- | --- | --- |
+| `gate` | Checkout, Verify tagged commit is on main (`git-remote-http`) | `github.com:443` | both run logs |
+| `gate` | Verify vulnerability scan checks (`gh api`) | `api.github.com:443` | both run logs |
+| `gate` | Install Helm (`node`, `azure/setup-helm`) | `get.helm.sh:443` | both run logs |
+| `gate` | Install PyYAML (`python3.12`, pip) | `pypi.org:443`, `files.pythonhosted.org:443` | v0.1.0 log (`pypi.org`); `files.pythonhosted.org` from ci.yml `validate`, same `requirements-ci.txt` install |
+| `gate` | Install manager dependencies (`node`, `npm ci`) | `registry.npmjs.org:443` | both run logs |
+| `gate` | `make validate`: `tests/test_trino_opa_policy.py` pulls `openpolicyagent/opa` (`dockerd`) | `registry-1.docker.io:443`, `auth.docker.io:443`, `production.cloudflare.docker.com:443`, `production.cloudfront.docker.com:443`, `docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com:443`, `docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443` | not in either release log (the test is newer than v0.2.0); same Docker Hub set as ci.yml `validate`, whose block-mode `main` run 47172582595 called `registry-1.docker.io`, `auth.docker.io` and `production.cloudfront.docker.com` |
+| `release` | Checkout, Publish (`git-remote-http`, `git ls-remote`) | `github.com:443` | both run logs |
+| `release` | Install Helm (`node`) | `get.helm.sh:443` | both run logs |
+| `release` | Install PyYAML (`python3.12`) | `pypi.org:443`, `files.pythonhosted.org:443` | v0.1.0 log |
+| `release` | Attest build provenance (`node`) | `token.actions.githubusercontent.com:443`, `fulcio.sigstore.dev:443`, `rekor.sigstore.dev:443`, `api.github.com:443` | both run logs |
+| `release` | Verify provenance attestation (`gh attestation verify`, once per file) | `tuf-repo-cdn.sigstore.dev:443`, `tuf-repo.github.com:443`, `api.github.com:443`, `tmaproduction.blob.core.windows.net:443` | both run logs |
+| `release` | Publish GitHub release (`gh release create`) | `api.github.com:443`, `uploads.github.com:443` | both run logs |
+| `release` | Publish GitHub release, re-run path (`gh release download`) | `release-assets.githubusercontent.com:443` | static: neither run took this path; the host serves GitHub release assets (ci.yml `dbt` calls it in block mode) |
+
+Not listed: the attest action's OIDC token request goes to `run-actions-<shard>.actions.githubusercontent.com` (observed
+`run-actions-2-azure-eastus` in both runs). The shard name can change and G25 rejects wildcards, so it is left to
+Harden-Runner's implicit `*.actions.githubusercontent.com`, which already carries the results receiver in every block-mode
+job. `objects.githubusercontent.com` (older release-asset host) is not listed either. **Risk:** release runs are rare, so a
+missing host first fails the next release; the fallback (fix PR, or a one-line revert of that job to `audit` with a
+baseline entry, then re-tag) is in [RELEASING.md](../RELEASING.md) "Egress block on a release run". The `gate` job and every
+other networked step of `release` run before `Publish GitHub release`, so a block there publishes nothing. Evidence grade: release run
+logs (audit mode) and the static G25 gate; block mode is proven only by the next tagged run.
 
 **Non-fatal blocks on green runs (2026-12-04 review).** A blocked request does not always fail the job: a step that
 tolerates the failure stays green and the block appears only in the Harden-Runner post-step log as
