@@ -103,7 +103,7 @@ Dependabot 보안 업데이트는 **비활성**; 저장소 ruleset 없음.
 | Critical/high 발견에 명시적 릴리스 차단 정책 또는 승인된 예외가 있음 | **부분** | CRITICAL(IaC, 시크릿)과 HIGH(시크릿; IaC는 래칫)가 차단. 예외는 기록됨(CRITICAL 경로 한정 ignore 1건, HIGH baseline 9건)이나 해당 게이트 파일에는 만료와 승인자 필드 없음(라이선스 변경 저장소는 `approved_by` 요구; 수동 릴리스 QA 리포트는 수용된 발견에 승인자와 만료를 요구하나 릴리스 게이트가 강제하지 않음). **CVE 스캔이 없어 차단할 CVE 발견 자체가 존재하지 않음** |
 | 보안 회귀 테스트가 릴리스 검증에서 실행됨 | **부분** | 정적 렌더 기반 회귀 게이트는 릴리스 게이트의 `make validate`로 실행. 라이브 클러스터 보안 테스트(06-10, 16)는 아님 |
 | 보안 결과가 릴리스 증거로 보존됨 | **미충족** | 번들에 스캔 결과 없음; CI는 아무것도 업로드하지 않음; Trivy HIGH JSON은 러너의 임시 파일([`sast.yml:120-129`](../.github/workflows/sast.yml#L120-L129)) |
-| 예외 상태와 만료가 감사 가능함 | **미충족** | 어떤 게이트 예외 파일에도 만료 필드 없음; 릴리스 QA 리포트는 자체 waiver/위험 수용에만 만료를 강제하며 릴리스 게이트가 아님; 중앙 등록부 없음; 증거 맵 C18 "Time-bounded exceptions register"는 `gap`([`security-control-evidence-map.md:40`](security-control-evidence-map-ko.md#L40)) |
+| 예외 상태와 만료가 감사 가능함 | **부분** | 수기 중앙 등록부가 생김: [`security-exceptions-ko.md`](security-exceptions-ko.md)가 보안 기준선의 N/A와 예외 각각(#125 `T-017`)을 소유자, 만료 또는 재검토 트리거, 증거, 상태와 함께 기록하고 아래 게이트 예외 파일을 색인함. 이를 검사하는 것은 없고, 날짜 대부분이 소유자 확인 대기이며, 날짜가 강제되는 것은 Kafka 리스너 baseline(`review_by`)뿐이고 다른 게이트 예외 파일에는 만료 필드 없음. 릴리스 QA 리포트는 자체 waiver/위험 수용에만 만료를 강제하며 릴리스 게이트가 아님; 증거 맵 C18 "Time-bounded exceptions register"는 `gap` 유지([`security-control-evidence-map.md:40`](security-control-evidence-map-ko.md#L40)) |
 
 추가 발견: Dependabot 보안 업데이트가 비활성이고 Dependabot은 `github-actions`만 감시([`dependabot.yml:7`](../.github/dependabot.yml#L7))하므로
 `VERSIONS.md`의 차트/이미지 버전에 대한 자동 의존성 취약점 신호가 없습니다. SAST는 cancel-in-progress
@@ -119,7 +119,7 @@ Dependabot 보안 업데이트는 **비활성**; 저장소 ruleset 없음.
 | [`.trivyignore.yaml:6-20`](../.trivyignore.yaml#L6-L20) | `KSV-0041`, `beluga-platform/templates/apisix-gateway.yaml`만 | id, path, statement | 없음 | 경로 한정; 그 외는 수동 리뷰 |
 | [`scripts/ci/trivy-high-baseline.yaml`](../scripts/ci/trivy-high-baseline.yaml) | 없음(빈 baseline, #117 종결) | rule, chart, kind, namespace, name, container, reason | 없음 | 코드 내 동결 digest; 신규/stale 항목은 실패([`check-trivy-high-ratchet.py:23`](../scripts/ci/check-trivy-high-ratchet.py#L23)) |
 | [`networkpolicy-baseline.yaml`](../scripts/ci/networkpolicy-baseline.yaml) | default-deny 없는 6개 네임스페이스 | namespace, reason, issue | 없음 | stale 항목 실패; 신규 미커버 네임스페이스 실패 |
-| [`check-kafka-listener-security.py:16-25`](../scripts/ci/check-kafka-listener-security.py#L16-L25) | 리스너 2개, issue #6 | attributes, reason, issue | 없음 | 정확한 속성 동결 |
+| [`check-kafka-listener-security.py:16-36`](../scripts/ci/check-kafka-listener-security.py#L16-L36) | 리스너 2개, issue #6 | attributes, reason, issue, owner, review_by | `review_by` 2027-03-31, 지나면 게이트 실패(D-KTLS-3, [`check-kafka-listener-security.py:58-63`](../scripts/ci/check-kafka-listener-security.py#L58-L63)) | 정확한 속성 동결 |
 | [`identity-bootstrap-baseline.yaml`](../scripts/ci/identity-bootstrap-baseline.yaml) | ROPC/인라인 시크릿 발견 | id, reason, issue | 없음 | 스키마 오류 실패 |
 | [`image-digest-baseline.yaml`](../scripts/ci/image-digest-baseline.yaml) | 태그만 고정된 이미지 | repository, reason(#103) | 없음 | 목록은 줄어들기만 가능; `BASELINE_CEILING = 19`([`check-pin-enforcement.py:40`](../scripts/ci/check-pin-enforcement.py#L40)) |
 | [`.github/image-tag-allowlist.txt`](../.github/image-tag-allowlist.txt) | 부동 태그 예외 | 전체 이미지 참조 | 없음 | 항목을 `registry/path:tag`로 검증; fail-closed([`supply-chain.yml:63-97`](../.github/workflows/supply-chain.yml#L63-L97)) |
@@ -128,7 +128,7 @@ Dependabot 보안 업데이트는 **비활성**; 저장소 ruleset 없음.
 | [`external-endpoints-baseline.yaml`](../scripts/ci/external-endpoints-baseline.yaml) | 외부 호스트 인벤토리 | host, phase | 없음; 인벤토리는 승인이 아님 | 래칫 |
 | [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml) | 차단 CI 이그레스에서 제외된 잡(2개: `release.yml`의 `gate`, `release`, `allow: audit`) | workflow, job, allow(`audit`/`missing`), reason, issue | 없음 | stale·중복 항목은 실패; reason 필수 |
 
-`policies/`에는 취약점 예외 메커니즘이 없고(접근 및 라이선스 정책만 있음) 이 게이트 예외 파일들에는 만료 강제가 없습니다(만료는 수동 릴리스 QA 리포트 내부에서만 강제, 2절). 오늘 "승인된 예외"란
+`policies/`에는 취약점 예외 메커니즘이 없고(접근 및 라이선스 정책만 있음) 이 게이트 예외 파일들에는 Kafka 리스너 baseline의 `review_by`를 빼면 만료 강제가 없습니다(그 외 만료는 수동 릴리스 QA 리포트 내부에서만 강제, 2절). 보안 기준선의 N/A 통제와 예외는 소유자, 만료 또는 재검토 트리거와 함께 [`security-exceptions-ko.md`](security-exceptions-ko.md)에 모여 있으며, 이 문서는 위 파일을 복사하지 않고 링크합니다. 오늘 "승인된 예외"란
 위 파일 중 하나를 수정하는, head SHA에 `independent-review` 상태가 달린 리뷰된 PR을 뜻합니다.
 
 ---
