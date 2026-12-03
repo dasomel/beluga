@@ -13,7 +13,7 @@
 - `partial`: 검증기가 영역의 일부만 다루거나, CI에서 실행되지 않는 라이브 클러스터 테스트만 있습니다.
 - `gap`: 이 저장소에 자동 검증기가 없습니다.
 
-현재 implemented 5, partial 12, gap 4.
+현재 implemented 5, partial 13, gap 4.
 
 ## 통제
 
@@ -41,6 +41,7 @@
 | C19 | 통제 증적에 기반한 릴리스 준비 게이트 | none | none | 없음; 릴리스 게이트는 Trivy 실행, lint, validate만 확인 | gap |
 | C20 | 외부 네트워크 의존성 인벤토리(배포 경계) | `scripts/ci/check-external-endpoints.py` `tests/test_external_endpoints.py` | `validate` | CI 로그의 게이트 출력; docs/external-dependencies-ko.md와 scripts/ci/external-endpoints-baseline.yaml. 접근 호스트 인벤토리만 해당: 제한 프로파일 허용 목록, 데이터 레지던시 정책, 런타임 egress 강제는 없음 | partial |
 | C21 | 스토리지/CDC 경보 및 SD RBAC | `scripts/ci/check-alerting-pipeline.py` | `validate` | CI 로그: 렌더 규칙/스크레이프·메트릭 이름·null 수신자·RBAC·규칙/인증/연결 음성 fixture 25개·네트워크 음성 fixture 32개; 호스트 시계 stub은 validate, 라이브 테스트 31/32는 별도 | partial |
+| C22 | CI 빌드 이그레스 제한(D-CI-EGRESS-1, #103) | `scripts/ci/check-harden-runner-policy.py` `tests/test_harden_runner_policy.py` | `validate` | CI 로그의 게이트 출력; scripts/ci/harden-runner-baseline.yaml(audit 예외 2개, release.yml). 정적 형태 검사만 해당: 허용 목록은 정적으로 도출했고, 실행 시 차단은 각 잡의 Harden-Runner가 강제하며 해당 실행으로 처음 검증됨; release.yml 잡은 아직 audit | partial |
 <!-- controls:end -->
 
 라이브 테스트가 있는 경우 `make test`(라이브 클러스터 E2E)를 표기하며 CI는 이를 실행하지 않습니다.

@@ -92,9 +92,11 @@
 Vagrant 박스, apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증).
 
 **다음 단계(이번 범위 밖):**
-1. CI 이그레스: `step-security/harden-runner`를 잡마다 `egress-policy: audit`에서 `block`으로 바꾼다.
-   `ci.yml` validate와 `supply-chain.yml`부터 시작하고, 허용 엔드포인트는 잡별 audit 실행 1회에서
-   가져온다. 엔드포인트를 아직 모르는 잡만 `audit`로 둔다.
+1. **D-CI-EGRESS-1(CI 이그레스):** `release.yml` 밖의 모든 잡이 이제 `step-security/harden-runner`를 첫 스텝으로
+   `egress-policy: block`과 `host:port` 허용 목록으로 실행하며, `scripts/ci/check-harden-runner-policy.py`가 이를 강제한다
+   ([security-gates-ko.md](security-gates-ko.md)의 G25). 잡별 StepSecurity insights를 쓸 수 없어 목록은 각 잡의 스텝·스크립트·
+   Dockerfile에서 정적으로 도출했으며, 첫 라이브 검증은 이 PR 자신의 CI 실행이다. 태그 전용 `release.yml` 잡 두 개는 태그 실행의
+   audit insights를 읽을 때까지 `audit`로 둔다(베이스라인).
 2. **D-UPS-11 완료:** 업스트림 잠금, Dockerfile 고정 Flink jar 4개, 런타임 Python 잠금 및 해시된 CI requirements를 릴리스 SBOM에 추가했다. `release.yml`의 `subject-checksums`는 `SHA256SUMS`에 나열된 파일(`sbom.cdx.json` 포함)을 증명한다. `SHA256SUMS` 자체는 증명하지 않는다. 이미지 내용과 설치 프로그램이 다운로드하는 아티팩트는 아직 열거하지 않는다.
 3. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
 
@@ -162,7 +164,7 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 | manager seam | 레포 내 `manager/` 트리에서 `npm ci`(D-MONO-2: 고정된 외부 체크아웃 없음, 두 워크플로가 같은 트리 사용); 락 파일은 `manager/package-lock.json`. 이전 고정 체크아웃 감사의 줄 참조는 더 이상 유효하지 않음 | [`ci.yml`](../.github/workflows/ci.yml), [`release.yml`](../.github/workflows/release.yml) |
 | Node | `node-version: '22'` (떠다니는 마이너) | [`ci.yml:75-78`](../.github/workflows/ci.yml#L75-L78) |
 | 러너 이미지 | `ubuntu-latest` (떠다님) | [`ci.yml:19`](../.github/workflows/ci.yml#L19) |
-| 이그레스 제어 | `step-security/harden-runner`가 주요 CI 워크플로(`ci.yml`, `sast.yml`, `supply-chain.yml`, `release.yml`, `docs-check.yml`, `operations-agent-security.yml`, `research-evidence.yml`)의 잡에 있으며 `egress-policy: audit` (관찰만); `cleanup-merged-branch.yml`, `openforge-status.yml`의 잡에는 없음 | [`ci.yml:24`](../.github/workflows/ci.yml#L24), [`release.yml:45`](../.github/workflows/release.yml#L45), [`:146`](../.github/workflows/release.yml#L146), [`sast.yml:31`](../.github/workflows/sast.yml#L31), [`supply-chain.yml:29`](../.github/workflows/supply-chain.yml#L29) |
+| 이그레스 제어 | D-CI-EGRESS-1: `.github/workflows/*.yml`의 모든 잡이 `step-security/harden-runner`로 시작하며, 태그 전용 `release.yml` 잡 두 개(`audit`, [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml)에 베이스라인)를 뺀 모든 잡이 정적으로 도출한 `host:port` 허용 목록과 `egress-policy: block`을 쓴다; `check-harden-runner-policy.py`가 `make validate`에서 형태를 강제 | [`ci.yml:24`](../.github/workflows/ci.yml#L24), [`release.yml:45`](../.github/workflows/release.yml#L45), [`:146`](../.github/workflows/release.yml#L146), [`sast.yml:31`](../.github/workflows/sast.yml#L31), [`supply-chain.yml:29`](../.github/workflows/supply-chain.yml#L29) |
 | 업데이트 쿨링 | Dependabot은 `github-actions`만, 주간, `cooldown.default-days: 14`; 보안 패치는 수동 처리 (G17) | [`dependabot.yml:7-17`](../.github/dependabot.yml#L7-L17) |
 
 ### 1.3 기존 검증의 동작 방식 (이미 fail-closed인 부분)
@@ -191,7 +193,7 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 |---|---|---|
 | 모든 릴리스 입력이 불변이며 감사 가능하다 | **부분(Partial)** | 불변이며 기록됨: 매니페스트 11개, jar 4개, Helm 차트 3개, CI PyYAML, SHA 고정 actions, D-UPS-8 런타임 Python 잠금 4개, 이전에 태그만 있던 차트 이미지 저장소 18개(D-UPS-10). 불변이 아님: Vagrant box, 러너 이미지, Node 마이너 |
 | 의존성 무결성 불일치가 CI를 실패시킨다 | **부분(Partial)** | 매니페스트 불일치는 픽스처로 오프라인 테스트됨(G15), 원격 Helm 차트 참조는 게이트가 거부함. Flink jar 해시 불일치는 CI가 아니라 파드 시작 시 강제됨. jar나 이미지를 바꿔치기하는 CI 테스트는 없음 |
-| 악성 패키지나 빌드 스크립트가 제한 없는 CI 이그레스를 쓸 수 없다 | **미충족(Not met)** | 모든 곳이 `egress-policy: audit`; 차단하는 것이 없음 |
+| 악성 패키지나 빌드 스크립트가 제한 없는 CI 이그레스를 쓸 수 없다 | **부분(Partial)** | D-CI-EGRESS-1: 릴리스 외 모든 잡이 허용 목록 밖 이그레스를 차단(G25). 목록은 정적으로 도출했고 잡 자신의 실행으로 처음 검증된다; `release.yml`은 태그 실행을 관찰할 때까지 `audit`. 허용된 호스트(예: `registry.npmjs.org`, `ghcr.io`)로는 여전히 데이터를 내보낼 수 있음 |
 | 빌드 시점 의존성 목록이 릴리스 SBOM에 포함된다 | **부분(Partial)** | D-UPS-11은 업스트림 매니페스트/차트 아카이브 잠금, Flink jar 4개, 런타임 Python 잠금 및 CI requirements를 추가한다. 설치 프로그램이 내려받는 아티팩트, 이미지 내용/전이 패키지, `requirements-research.txt`, `manager/package-lock.json`은 열거하지 않는다. `subject-checksums`는 `SHA256SUMS`에 나열된 파일(`sbom.cdx.json` 포함)을 증명하며, `SHA256SUMS` 자체는 증명하지 않는다. |
 | 출처(provenance)가 소스 -> 의존성 집합 -> 빌더 -> 아티팩트 다이제스트를 잇는다 | **미충족(Not met)** | 증명(attestation) 대상은 `subject-checksums`로 `SHA256SUMS`에 나열된 증거 파일이다(`SHA256SUMS` 자체는 증명 대상이 아님) ([`release.yml:167-170`](../.github/workflows/release.yml#L167-L170)); 의존성 집합도, 배포된 이미지 다이제스트도 없음. #100 및 #10 제안 참고 |
 | 침해된 패키지의 롤백이 재현 가능하다 | **미충족(Not met)** | 롤백은 `git revert`와 Argo CD 동기화([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); 격리 목록도, yank된 버전 절차도 없고, 업스트림 매니페스트·차트가 들여오는 이미지는 저장소가 열거하거나 digest로 고정하지 않음(차트 자체 이미지는 D-UPS-10부터 digest 고정); 런타임 Python 패키지는 D-UPS-8 해시 잠금을 사용 |
@@ -251,7 +253,8 @@ D-UPS-10 이전에 태그만 있던 차트 이미지 저장소 18개 모두 OCI 
 ### 3.5 CI의 이그레스 제한
 
 harden-runner는 자동 생성되는 베이스라인을 제공하며 이를 도메인 허용 목록으로 바꿔 그 밖의 아웃바운드 트래픽을 차단할 수 있다
-[S10]; 이 저장소는 관찰 모드로만 실행한다.
+[S10]. **D-CI-EGRESS-1 현황:** 태그 전용 `release.yml` 잡 두 개를 뺀 모든 잡이 이제 차단하며, 허용 목록은 정적으로 도출했고(잡별
+insights 없음) G25가 형태를 강제한다; 아래 제안은 릴리스 후속 작업을 위해 남긴다.
 
 - **제안(Proposed):** 1단계, `audit`를 유지하고 각 잡의 엔드포인트 집합을 수집한다(잡별 harden-runner insights를 읽음); 2단계,
   `release.yml` 잡과 `ci.yml`의 `validate`를 먼저 그 목록으로 차단 정책으로 전환한다(예상 구성원: GitHub 호스트, PyPI 호스트,
