@@ -1,0 +1,288 @@
+# Security Exceptions and N/A Register
+
+English | [한국어](security-exceptions-ko.md)
+
+A single register of the security-baseline controls Beluga marks **N/A** (the control does not
+apply to the topology) or **excepts** (the control applies, and a documented risk is accepted for
+a bounded scope). It is task `T-017` of the Kubernetes security baseline Change Package
+([`CHANGE.md`](change/125-k8s-security-baseline/CHANGE.md), [`TASKS.md`](change/125-k8s-security-baseline/TASKS.md),
+dasomel/beluga#125) and covers `REQ-009`, `REQ-011` and `REQ-013`.
+
+> [!IMPORTANT]
+> **This is a register and an index, not a gate.** Writing an entry here changes no baseline,
+> exception file, manifest or label, and nothing machine-checks this document: no script fails on
+> a missing field or a passed date (evidence map control C18 stays `gap`,
+> [`security-control-evidence-map.md`](security-control-evidence-map.md)). Where an exception is
+> already pinned by a CI gate, the gate's file is the source of truth and this register only points
+> to it. Every fact below cites a file in this repository; nothing here was measured on a cluster.
+
+> [!WARNING]
+> **Dates and owners are mostly proposals.** The 2027-03-31 dates and the owner @dasomel for the
+> host firewall and the gateway-separation re-review come from the #138 proposal and are
+> **pending owner confirmation** (`REQ-009`, `REQ-011`, TASKS open question 7). Where the
+> repository names no owner, an entry says so, or names the #125 Change Package owner
+> (`dasomel`, [`CHANGE.md:6`](change/125-k8s-security-baseline/CHANGE.md#L6)) and marks it as such.
+
+## Status values
+
+| Status | Meaning |
+|---|---|
+| `N/A` | The control does not apply to the current topology. Re-evaluated when the review trigger fires. |
+| `N/A, review triggered` | N/A holds for one profile, but a review trigger has already fired for another. |
+| `accepted (permanent)` | Decided in the Change Package as a permanent exception; reviewed annually. |
+| `accepted, gate-pinned` | Pinned by a CI gate file that fails on new or stale entries. |
+| `pending owner confirmation` | Proposed with an owner and date that the owner has not yet confirmed. |
+| `interim` | A known gap with a decided target that is not yet implemented. |
+
+## Summary
+
+| ID | Control / requirement | Scope | Status | Expiry or review trigger |
+|---|---|---|---|---|
+| [SE-001](#se-001-service-mesh-mtls-and-authorization) | Service-mesh mTLS / AuthorizationPolicy | cluster-wide | `N/A` | mesh adoption decision |
+| [SE-002](#se-002-selinux) | SELinux | all nodes | `N/A` | node OS family changes |
+| [SE-003](#se-003-publicprivate-gateway-separation) | Public/private Gateway separation | `platform-system/apisix-gateway` | `N/A, review triggered` (Kakao) | 2027-03-31 (pending) or public VIP / cloud mode / port forward |
+| [SE-004](#se-004-host-os-firewall) | Host OS firewall (ufw/nftables/firewalld) | all nodes | `pending owner confirmation` | expiry 2027-03-31 (pending) |
+| [SE-005](#se-005-kube-system-pod-security) | Pod Security `restricted` (`REQ-013`) | `kube-system` | `accepted (permanent)`, labels not applied | annual review |
+| [SE-006](#se-006-metallb-system-pod-security) | Pod Security `restricted` (`REQ-013`) | `metallb-system` | `accepted (permanent)`, labels not applied | annual review |
+| [SE-007](#se-007-argocd-pod-security-labels-and-default-deny) | Pod Security labels, default-deny | `argocd` | `interim` | bootstrap labeling (`T-010`), default-deny (`T-015`) |
+| [SE-008](#se-008-cnpg-system-pod-security-labels) | Pod Security labels | `cnpg-system` | `interim` | bootstrap labeling (`T-010`) |
+| [SE-009](#se-009-seaweedfs-sync-data-dir-root-init-container) | `runAsNonRoot` (`REQ-003`) | `storage/seaweedfs`, `storage/seaweedfs-backup-copy` init `sync-data-dir` | `accepted, gate-pinned` | none recorded |
+| [SE-010](#se-010-streaming-at-warnbaseline) | Pod Security `restricted` (`REQ-001`, `REQ-004`) | `streaming` | `interim` | `T-013` live review |
+| [SE-011](#se-011-networkpolicy-default-deny-ratchet-g7) | Default-deny ingress+egress (`REQ-001`) | 6 namespaces | `accepted, gate-pinned` | per-namespace `T-011`/`T-015` |
+| [SE-012](#se-012-cert-manager-and-argocd-default-deny) | Default-deny ingress+egress (`REQ-001`) | `cert-manager`, `argocd` | `accepted, gate-pinned` | `T-015` |
+| [SE-013](#se-013-ci-egress-in-releaseyml) | CI egress `block` (D-CI-EGRESS-1) | `release.yml` jobs `gate`, `release` | `accepted, gate-pinned` | first tagged release run |
+| [SE-014](#se-014-kafka-plaintext-listeners) | Listener TLS + authentication (`REQ-010`) | `streaming/beluga-kafka` `plain` 9092, `external` NodePort | `accepted, gate-pinned` | review by 2027-03-31 (enforced) |
+
+14 entries: 3 N/A, 1 time-bounded exception pending owner confirmation, 2 permanent exceptions,
+3 interim gaps with a decided target and 5 gate-pinned exceptions. SE-007 and SE-012 overlap on
+the `argocd` default-deny gap.
+
+## Entries
+
+### SE-001 Service mesh mTLS and authorization
+
+| Field | Value |
+|---|---|
+| Control | Workload identity and mTLS between services, mesh `AuthorizationPolicy` (OpenForge baseline; Istio Ambient `PeerAuthentication`/`AuthorizationPolicy`). |
+| Scope | Cluster-wide, every profile. |
+| Reason (topology) | No service mesh is deployed in Beluga. No Istio, Linkerd or `PeerAuthentication` resource exists under `gitops/`, `scripts/` or `csp/`. The control has nothing to attach to; adopting a mesh is a separate decision. |
+| Compensating controls | Per-namespace `NetworkPolicy`/`CiliumNetworkPolicy` (partial, see SE-011); application-level TLS where already migrated (Kafka SCRAM-over-TLS, [`kafka-tls-migration.md`](kafka-tls-migration.md)); gateway OIDC on the management routes (`T-014`). |
+| Owner | @dasomel (#125 Change Package owner; not separately confirmed). |
+| Expiry / review trigger | A mesh adoption decision. No date. |
+| Evidence | [`CHANGE.md:150-152`](change/125-k8s-security-baseline/CHANGE.md#L150-L152), [`CHANGE.md:207-214`](change/125-k8s-security-baseline/CHANGE.md#L207-L214) (`REQ-009`). |
+| Status | `N/A` |
+
+### SE-002 SELinux
+
+| Field | Value |
+|---|---|
+| Control | SELinux confinement column of the baseline table. |
+| Scope | All nodes, every profile. |
+| Reason (topology) | The nodes run Ubuntu, which is AppArmor-native: the Vagrant box is `dasomel/ubuntu-26.04-xfs` ([`configs/cluster.env:39`](../configs/cluster.env#L39), [`Vagrantfile:51`](../Vagrantfile#L51)) and the Kakao image default is `Ubuntu 24.04` ([`variables.tf:153-157`](../csp/kakao-cloud/terraform/variables.tf#L153-L157)). N/A by host OS, not a gap. |
+| Compensating controls | AppArmor stays enabled (`REQ-008`); `01-node-prep.sh` keeps containers on the `cri-containerd.apparmor.d` profile (#449, [`mistakes-log.md`](mistakes-log.md) 2026-11-27); G6 rejects `Unconfined` seccomp/AppArmor in rendered pods ([`check-k8s-security-baseline.py`](../scripts/ci/check-k8s-security-baseline.py)). A per-node AppArmor inventory is still live-pending (`T-016`). |
+| Owner | @dasomel (#125 Change Package owner; not separately confirmed). |
+| Expiry / review trigger | `BOX_NAME` (or the Kakao `image_name`) changes OS family. |
+| Evidence | [`CHANGE.md:153-154`](change/125-k8s-security-baseline/CHANGE.md#L153-L154). |
+| Status | `N/A` |
+
+### SE-003 Public/private Gateway separation
+
+| Field | Value |
+|---|---|
+| Control | Separate external (public) and internal (private) Gateway/LoadBalancer classes. |
+| Scope | `platform-system/apisix-gateway`, the only accepted non-`ClusterIP` Service (`SERVICE_BASELINE`, [`check-k8s-security-baseline.py:141`](../scripts/ci/check-k8s-security-baseline.py#L141)). |
+| Reason (topology) | On Vagrant every domain resolves only through `/etc/hosts` to the single MetalLB VIP on the host-only `vmnet12` network (`192.168.77.0/24`, [`Vagrantfile:31-35`](../Vagrantfile#L31-L35), [`Vagrantfile:74`](../Vagrantfile#L74)); there is no public internet exposure to separate from. |
+| Review already triggered | **The Kakao profile meets the "public VIP / cloud mode" trigger.** It puts the gateway behind an NLB with a public IP on 80/443 ([`csp/kakao-cloud/README.md:11`](../csp/kakao-cloud/README.md#L11), [`modules/loadbalancer/main.tf:88-89`](../csp/kakao-cloud/terraform/modules/loadbalancer/main.tf#L88-L89)). The N/A rationale therefore holds only for Vagrant; for Kakao the separation decision is open. |
+| Compensating controls | Kakao: nodes have no public IP, the node security group admits no public ingress except the gateway NodePorts from the NLB ([`modules/security/main.tf`](../csp/kakao-cloud/terraform/modules/security/main.tf)), and the Kubernetes API is never public ([`csp/kakao-cloud/README.md:61`](../csp/kakao-cloud/README.md#L61)). Both profiles: gateway OIDC with `allowedGroups` on management routes (D-MSSO-14), APISIX rate and body-size limits (C06). |
+| Owner | @dasomel (#138 proposal, pending owner confirmation). |
+| Expiry / review trigger | Re-review by 2027-03-31 (pending owner confirmation), or earlier on any public VIP, cloud mode, or port forward beyond the host-only network. |
+| Evidence | [`CHANGE.md:159-163`](change/125-k8s-security-baseline/CHANGE.md#L159-L163), [`CHANGE.md:207-214`](change/125-k8s-security-baseline/CHANGE.md#L207-L214), [`TASKS.md:350-356`](change/125-k8s-security-baseline/TASKS.md#L350-L356) (`T-036`). |
+| Status | `N/A` (Vagrant); `N/A, review triggered` (Kakao). |
+
+### SE-004 Host OS firewall
+
+| Field | Value |
+|---|---|
+| Control | A managed host OS packet filter (ufw/nftables/firewalld) on every node (`REQ-011`). |
+| Scope | All cluster nodes. |
+| Reason | Not enabled by design: a second, uncoordinated host packet filter next to the Cilium eBPF datapath is the blind firewall mutation the baseline forbids. Cilium Host Firewall is the intended node firewall (`REQ-012`, audit first). `scripts/cluster/01-node-prep.sh` configures no ufw/nftables/firewalld (no match for those names under `scripts/cluster/`). |
+| Compensating controls | Vagrant: nodes sit on the host-only `vmnet12` network ([`Vagrantfile:74`](../Vagrantfile#L74)). Kakao: cloud security group with SSH from the bastion only and cluster ports from the VPC/subnet only ([`modules/security/main.tf:27-111`](../csp/kakao-cloud/terraform/modules/security/main.tf#L27-L111)). Planned, not yet done: Cilium Host Firewall in audit mode with Hubble (`T-018`, not started). |
+| Owner | @dasomel (#138 proposal, **pending owner confirmation**). |
+| Expiry / review trigger | Expires 2027-03-31 (**pending owner confirmation**). Before expiry (`T-036`): if Cilium Host Firewall has reached enforce, close this entry; otherwise extend it with evidence of the residual risk and the `vmnet12` boundary. |
+| Evidence | [`CHANGE.md:142-145`](change/125-k8s-security-baseline/CHANGE.md#L142-L145), [`CHANGE.md:221-226`](change/125-k8s-security-baseline/CHANGE.md#L221-L226) (`REQ-011`), [`TASKS.md:350-356`](change/125-k8s-security-baseline/TASKS.md#L350-L356) (`T-036`). The read-only per-node firewall inventory (`T-016`, `AC-009`) is live-pending; no node state is recorded. |
+| Status | `pending owner confirmation` |
+
+### SE-005 kube-system Pod Security
+
+| Field | Value |
+|---|---|
+| Control | Pod Security `restricted` (`REQ-013`). |
+| Scope | `kube-system` (Cilium is installed there, [`03-cni-metallb.sh:51-52`](../scripts/cluster/03-cni-metallb.sh#L51-L52); k3s system components). |
+| Reason | Host networking and capabilities by design (CNI datapath). Decided target: `enforce=privileged` with `audit`/`warn=restricted`. |
+| Compensating controls | Bootstrap-owned and not reconciled by the charts; component versions are pinned and checksum-verified (`fetch_verified`, [`03-cni-metallb.sh:50`](../scripts/cluster/03-cni-metallb.sh#L50)). |
+| Owner | @dasomel (#125 Change Package owner; not separately confirmed). |
+| Expiry / review trigger | Annual review with evidence that the upstream component still needs the privilege. |
+| Evidence | [`CHANGE.md:234-239`](change/125-k8s-security-baseline/CHANGE.md#L234-L239) (`REQ-013`), `AC-012`; not labeled today ([`check-k8s-security-baseline.py:95-110`](../scripts/ci/check-k8s-security-baseline.py#L95-L110), `T-010` remaining). |
+| Status | `accepted (permanent)`; the labels are not applied yet (`T-010`). |
+
+### SE-006 metallb-system Pod Security
+
+| Field | Value |
+|---|---|
+| Control | Pod Security `restricted` (`REQ-013`). |
+| Scope | `metallb-system` (MetalLB controller and speaker, [`03-cni-metallb.sh:86-96`](../scripts/cluster/03-cni-metallb.sh#L86-L96)). |
+| Reason | The speaker DaemonSet uses host networking and capabilities for L2 announcements by design. Decided target: `enforce=privileged` with `audit`/`warn=restricted`. |
+| Compensating controls | Bootstrap-owned; on Vagrant the announced VIP is on the host-only network only. |
+| Owner | @dasomel (#125 Change Package owner; not separately confirmed). |
+| Expiry / review trigger | Annual review with evidence that the upstream component still needs the privilege. |
+| Evidence | [`CHANGE.md:234-239`](change/125-k8s-security-baseline/CHANGE.md#L234-L239), `AC-012`; not labeled today ([`check-k8s-security-baseline.py:95-110`](../scripts/ci/check-k8s-security-baseline.py#L95-L110)). |
+| Status | `accepted (permanent)`; the labels are not applied yet (`T-010`). |
+
+### SE-007 argocd Pod Security labels and default-deny
+
+| Field | Value |
+|---|---|
+| Control | Pod Security labels (`REQ-013`) and default-deny ingress+egress (`REQ-001`). |
+| Scope | `argocd`. |
+| Reason | The namespace is created by the bootstrap ([`01-argocd-bootstrap.sh:373-378`](../scripts/gitops/01-argocd-bootstrap.sh#L373-L378)) from upstream manifests, not by a chart, so no chart template can label it. The chart renders only a get-only Role/RoleBinding there (D-MSSO-16). This is **not** a permanent exception: the decided target is `audit`/`warn=restricted`, then enforce at zero violations. |
+| Compensating controls | the bootstrap configures ArgoCD OIDC against Keycloak (`sync_sso_and_argocd_oidc`, [`01-argocd-bootstrap.sh:59-60`](../scripts/gitops/01-argocd-bootstrap.sh#L59-L60)); the chart's reader Role is get-only. Gate pinning: `argocd` is in `EXTRA_DEFAULT_DENY_BASELINE` and `PSA_BASELINE` ([`check-k8s-security-baseline.py:58`](../scripts/ci/check-k8s-security-baseline.py#L58), [`:92-93`](../scripts/ci/check-k8s-security-baseline.py#L92-L93)). |
+| Owner | @dasomel (#125 Change Package owner; not separately confirmed). |
+| Expiry / review trigger | Bootstrap labeling under `T-010`; default-deny under `T-015`. No date. |
+| Evidence | [`CHANGE.md:234-239`](change/125-k8s-security-baseline/CHANGE.md#L234-L239), [`check-k8s-security-baseline.py:52-58`](../scripts/ci/check-k8s-security-baseline.py#L52-L58), [`:106-108`](../scripts/ci/check-k8s-security-baseline.py#L106-L108); CHANGELOG `[Unreleased]` Pod Security Admission phase 1 entry (#554). |
+| Status | `interim` |
+
+### SE-008 cnpg-system Pod Security labels
+
+| Field | Value |
+|---|---|
+| Control | Pod Security labels (`REQ-013`). |
+| Scope | `cnpg-system` (CloudNativePG operator and the Barman Cloud plugin). |
+| Reason | Created by the bootstrap ([`01-argocd-bootstrap.sh:806-809`](../scripts/gitops/01-argocd-bootstrap.sh#L806-L809), [`install-barman-cloud-plugin.sh`](../scripts/gitops/install-barman-cloud-plugin.sh)) from upstream manifests; no chart Namespace exists to label. Decided target: `audit`/`warn=restricted`, enforce at zero violations. Not a permanent exception. |
+| Compensating controls | The operator manifest is fetched with `fetch_verified` (checksum-locked) in the bootstrap. The namespace is not a chart namespace, so neither G6 nor G7 inspects it. |
+| Owner | @dasomel (#125 Change Package owner; not separately confirmed). |
+| Expiry / review trigger | Bootstrap labeling under `T-010`. No date. |
+| Evidence | [`CHANGE.md:234-239`](change/125-k8s-security-baseline/CHANGE.md#L234-L239), [`check-k8s-security-baseline.py:106-108`](../scripts/ci/check-k8s-security-baseline.py#L106-L108); CHANGELOG `[Unreleased]` Pod Security Admission phase 1 entry (#554). |
+| Status | `interim` |
+
+### SE-009 SeaweedFS sync-data-dir root init container
+
+| Field | Value |
+|---|---|
+| Control | `runAsNonRoot: true` (`REQ-003`); Pod Security `restricted` for `storage`. |
+| Scope | Init container `sync-data-dir` in `storage/seaweedfs` and `storage/seaweedfs-backup-copy` ([`_seaweedfs-sync.tpl:7-16`](../gitops/charts/beluga-data/templates/_seaweedfs-sync.tpl#L7-L16)); namespace `storage` warns at `baseline`. |
+| Reason | By design (D-FSYNC-4, #412, PR #520): the local-path `/data` directory is owned by root, and only its owner can set the filesystem sync attribute (`chattr +S`). SeaweedFS 4.41 S3 PUT does not fsync, so this is the only way an acknowledged write reaches disk ([`values.yaml:15-18`](../gitops/charts/beluga-data/values.yaml#L15-L18)). The off-node backup copy reuses the same init containers (D-DR-2, #529). This one root step is why `storage` warns at `baseline`, not `restricted`. |
+| Compensating controls | The container adds no capabilities and touches only `/data`; the files inside are handled by the UID 1000 `sync-data-files` init ([`_seaweedfs-sync.tpl:42-43`](../gitops/charts/beluga-data/templates/_seaweedfs-sync.tpl#L42-L43)). G6 pins the gap to exactly this container (`RUNTIME_BASELINE`) and fails on any other new gap or on a Pod Security `baseline` violation. Escape hatch: `seaweedfs.syncWrites=false` (the gap remains while the init still runs to clear the attribute). |
+| Owner | Not recorded in the repository; @dasomel as #125 Change Package owner. |
+| Expiry / review trigger | None recorded in the repository. |
+| Evidence | [`check-k8s-security-baseline.py:76-87`](../scripts/ci/check-k8s-security-baseline.py#L76-L87) (`RUNTIME_BASELINE`), [`:99-100`](../scripts/ci/check-k8s-security-baseline.py#L99-L100) (`PSA_AUDIT_WARN` rationale), [`TASKS.md:186-187`](change/125-k8s-security-baseline/TASKS.md#L186-L187). |
+| Status | `accepted, gate-pinned` (no expiry). |
+
+### SE-010 streaming at warn=baseline
+
+| Field | Value |
+|---|---|
+| Control | Pod Security `restricted` (`REQ-001`); operator-managed pod posture (`REQ-004`). |
+| Scope | Namespace `streaming`: Strimzi `Kafka`/`KafkaNodePool` pods and Flink JobManager/TaskManager pods. |
+| Reason | These pods are rendered by operators. The `KafkaNodePool` and `Kafka` CRs ([`03-strimzi-kafka.yaml:4`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L4), [`:37`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L37)) and `flink-main-container` ([`05-flink-operator.yaml:177`](../gitops/charts/beluga-data/templates/05-flink-operator.yaml#L177)) declare no `securityContext`, and the Strimzi and Flink operators are bootstrap-installed ([`01-argocd-bootstrap.sh:815-823`](../scripts/gitops/01-argocd-bootstrap.sh#L815-L823)). `streaming` therefore warns at `baseline`. |
+| Compensating controls | The Flink `ha-handle-guard` init container is fully restricted (#508); G6 still fails on any rendered pod (FlinkDeployment pod templates included) that violates Pod Security `baseline`. |
+| Owner | @dasomel (#125 Change Package owner; not separately confirmed). |
+| Expiry / review trigger | `T-013` live `securityContext` review, then either harden via `template.pod`/`podTemplate` or file a time-bounded exception here. No date. |
+| Evidence | [`check-k8s-security-baseline.py:101-103`](../scripts/ci/check-k8s-security-baseline.py#L101-L103), [`TASKS.md:192-203`](change/125-k8s-security-baseline/TASKS.md#L192-L203). |
+| Status | `interim` |
+
+### SE-011 NetworkPolicy default-deny ratchet (G7)
+
+| Field | Value |
+|---|---|
+| Control | Namespace-wide default-deny ingress+egress (`REQ-001`). |
+| Scope | `iam`, `database`, `orchestration`, `streaming`, `analytics`, `platform-system`. |
+| Reason | Per-namespace reasons are in the gate file: adding default-deny without measuring the live SSO/LDAP, CDC, DAG, streaming, query and gateway paths could break them (issue #11). `platform-system`'s only policy, `apisix-admin-restrict`, is pod-scoped. |
+| Compensating controls | The gate fails on a new uncovered namespace, on a stale entry, on a fake default-deny and on a target-less egress rule; the set cannot grow by editing YAML alone (`ACCEPTED_BASELINE_NAMESPACES`, [`check-networkpolicy-coverage.py:82`](../scripts/ci/check-networkpolicy-coverage.py#L82)). |
+| Owner | Not recorded in the gate file (issue #11). |
+| Expiry / review trigger | Per namespace, `T-011` (allow-list) then `T-015` (default-deny); the gate forces removal once a namespace is covered. No date. |
+| Evidence | [`networkpolicy-baseline.yaml`](../scripts/ci/networkpolicy-baseline.yaml) (source of truth). |
+| Status | `accepted, gate-pinned` (no expiry). |
+
+### SE-012 cert-manager and argocd default-deny
+
+| Field | Value |
+|---|---|
+| Control | Namespace-wide default-deny ingress+egress (`REQ-001`). |
+| Scope | `cert-manager`, `argocd`. |
+| Reason | `cert-manager` has no standard PodSpec workload in the chart render, so issue #11's gate does not cover it; `argocd` is bootstrap-owned and the chart renders only a get-only Role/RoleBinding there (D-MSSO-16). |
+| Compensating controls | Pinned in `EXTRA_DEFAULT_DENY_BASELINE`; the inventory reports both as gaps on every run. |
+| Owner | Not recorded in the script; @dasomel as #125 Change Package owner. |
+| Expiry / review trigger | `T-015` with live traffic evidence. No date. |
+| Evidence | [`check-k8s-security-baseline.py:52-58`](../scripts/ci/check-k8s-security-baseline.py#L52-L58). |
+| Status | `accepted, gate-pinned` (no expiry). |
+
+### SE-013 CI egress in release.yml
+
+| Field | Value |
+|---|---|
+| Control | Every CI job starts with `step-security/harden-runner` in `egress-policy: block` (D-CI-EGRESS-1, #103). |
+| Scope | `.github/workflows/release.yml` jobs `gate` and `release` (`allow: audit`). |
+| Reason | Tag-triggered only, so a blocking allow-list cannot be exercised before a real release, and a missed endpoint would fail the release; `release` also needs Sigstore/attestation and release-upload endpoints that no PR run exercises. |
+| Compensating controls | Harden-Runner still runs first in audit mode; the gate fails on a stale, duplicate or reason-less entry, and the list may only shrink. |
+| Owner | Not recorded in the baseline file (issue #103). |
+| Expiry / review trigger | Read the audit insights of the first tagged run, then switch to `block`. No date. |
+| Evidence | [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml) (source of truth), [`check-harden-runner-policy.py`](../scripts/ci/check-harden-runner-policy.py), G25 in [`security-gates.md`](security-gates.md). |
+| Status | `accepted, gate-pinned` (no expiry). |
+
+### SE-014 Kafka plaintext listeners
+
+| Field | Value |
+|---|---|
+| Control | Listener TLS and authentication; exposure ownership of Kafka `:30094` (`REQ-010`, `T-014`). |
+| Scope | `streaming/beluga-kafka`: internal `plain` listener 9092, and the `external` NodePort listener (opt-in, off by default: `externalListenerEnabled: false`, #169). |
+| Reason | The plain listener stays while clients move to the SCRAM-over-TLS listener one at a time ([`kafka-tls-migration.md`](kafka-tls-migration.md)); the external listener has no TLS and no authentication when enabled. |
+| Compensating controls | The external listener is off unless explicitly enabled; plaintext clients are pinned (`PLAINTEXT_CLIENTS`), so a new client on 9092 fails the gate. |
+| Owner | dasomel (recorded in the gate file). |
+| Expiry / review trigger | `review_by: 2027-03-31`; the gate fails once the date has passed (D-KTLS-3). This is the only exception store with an enforced date. |
+| Evidence | [`check-kafka-listener-security.py:16-63`](../scripts/ci/check-kafka-listener-security.py#L16-L63) (source of truth). |
+| Status | `accepted, gate-pinned`. The `T-034` consumer notice is still open. |
+
+## Not yet registered
+
+Items `T-017` asks to fold in, which have no decided exception yet:
+
+- **Catalog API gateway bypass** (`T-014` remaining): the catalog UI is behind gateway OIDC, while
+  the catalog API relies on Lakekeeper authorization (OpenFGA in every profile, D-MCAT-3). No
+  ownership/exception decision is recorded.
+- **Operator-managed workloads** (`T-013`, live-pending): CNPG `Cluster`s, Strimzi, FlinkDeployment
+  and the Airflow KubernetesPodOperator pod. SE-010 covers only the namespace level.
+- **Runtime gaps** (`T-012`): `orchestration/airflow-webserver` and `analytics/superset` were
+  fixed in #557 (non-root, Pod Security `restricted`; live 2026-12-04) and left `RUNTIME_BASELINE`,
+  so they need no exception. With `openmetadata.enabled=true`, `governance` workloads lack `runAsNonRoot` and are not pinned.
+
+## Other exception stores (index)
+
+These stores predate the #125 package and are the source of truth for their own exceptions; this
+register does not copy their entries. Fields, scope and growth guards are described in
+[`security-gates.md` section 5](security-gates.md#5-exception-and-expiry-mechanism-as-it-exists).
+Except for the Kafka listener baseline (SE-014), **none of them carries an expiry date**.
+
+| Store | Kind | Expiry field |
+|---|---|---|
+| [`.trivyignore.yaml`](../.trivyignore.yaml) | Trivy `KSV-0041`, scoped to `apisix-gateway.yaml` | none |
+| [`trivy-high-baseline.yaml`](../scripts/ci/trivy-high-baseline.yaml) | Trivy HIGH ratchet | none |
+| [`networkpolicy-baseline.yaml`](../scripts/ci/networkpolicy-baseline.yaml) | G7 default-deny ratchet (SE-011) | none |
+| [`check-kafka-listener-security.py`](../scripts/ci/check-kafka-listener-security.py) | Kafka listener debt (SE-014) | `review_by`, enforced |
+| [`identity-bootstrap-baseline.yaml`](../scripts/ci/identity-bootstrap-baseline.yaml) | ROPC/inline-secret findings | none |
+| [`image-digest-baseline.yaml`](../scripts/ci/image-digest-baseline.yaml) | tag-only images (ceiling in `check-pin-enforcement.py`) | none |
+| [`.github/image-tag-allowlist.txt`](../.github/image-tag-allowlist.txt) | floating-tag exceptions | none |
+| [`check-upstream-artifacts.py`](../scripts/ci/check-upstream-artifacts.py) | reviewed Helm-line allowlist | none |
+| [`policies/license-policy.yaml`](../policies/license-policy.yaml) | `license_change_reviews` | none (approver required) |
+| [`external-endpoints-baseline.yaml`](../scripts/ci/external-endpoints-baseline.yaml) | external host inventory (not approval) | none |
+| [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml) | CI egress audit jobs (SE-013) | none |
+| `RUNTIME_BASELINE`, `PSA_BASELINE`, `PSA_AUDIT_WARN`, `EXTRA_DEFAULT_DENY_BASELINE`, `SERVICE_BASELINE` in [`check-k8s-security-baseline.py`](../scripts/ci/check-k8s-security-baseline.py) | G6 Kubernetes baseline ratchet (SE-007..SE-012) | none |
+
+## Maintaining this register
+
+- Add or change an entry in the same PR that adds, widens or closes the exception, in both
+  languages, and keep the gate file as the source of truth where one exists (`T-032`).
+- An N/A entry needs a topology rationale and a review trigger; an exception needs an owner and an
+  expiry or review trigger. Entries "pending owner confirmation" stay so until the owner confirms
+  them in a reviewed PR.
+- Approval means a reviewed PR with the `independent-review` status on its head SHA, as for the
+  gate exception files ([`security-gates.md` section 5](security-gates.md#5-exception-and-expiry-mechanism-as-it-exists)).

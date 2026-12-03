@@ -55,12 +55,12 @@ deliberate SeaweedFS `sync-data-dir` root init). The ratchet now also reports an
 | `T-004` | live-pending | no node inventory recorded; see `T-016` |
 | `T-010` | partial | phase 1 (audit/warn, chart namespaces) in this change; enforce and the bootstrap-owned system namespaces remain |
 | `T-011` | partial | lakehouse/storage/observability allows exist; 8 namespaces not started; no live verification record |
-| `T-012` | partial | all 6 original workloads fixed statically (airflow, superset 2026-12-04; live rollout pending); seaweedfs root init is a deliberate gap needing an exception; governance (full profile) unratcheted |
+| `T-012` | partial | all 6 original workloads fixed (airflow, superset in #557, live 2026-12-04: restricted dry-run clean, tests 05/20/22/27/28/38 pass); seaweedfs root init is a deliberate gap, registered as `SE-009` in `docs/security-exceptions.md`; governance (full profile) unratcheted |
 | `T-013` | live-pending | no live dump; Flink main container and Strimzi templates declare no `securityContext` |
 | `T-014` | partial | `grafana-external` removed (#368); Kafka `:30094` opt-in, off by default (#169); Flink/filer behind gateway OIDC (D-MSSO-14); no exception entries |
 | `T-015` | partial | `lakehouse` done (#212); 8 namespaces remain |
 | `T-016` | live-pending | one live AppArmor fact recorded in `docs/mistakes-log.md` 2026-11-27; no per-node inventory |
-| `T-017` | not started | `docs/security-exceptions.md` does not exist (C18 is `gap`) |
+| `T-017` | partial (static) | `docs/security-exceptions.md` (+ `-ko.md`) holds 14 entries (2026-12-04); open: owner confirmation of the 2027-03-31 dates, Kakao gateway-separation re-review, `T-013`/`T-014` entries; C18 stays `gap` (no verifier) |
 | `T-018` | not started | no Hubble/`hostFirewall` in `scripts/cluster/03-cni-metallb.sh` |
 | `T-020` | partial | `--strict` exists, not in `make validate` (10 gaps after T-012 Airflow/Superset); offline tests now wired into `make validate` |
 | `T-021`, `T-022` | live-pending | — |
@@ -82,7 +82,7 @@ Requirement and acceptance status:
 | `REQ-006` | partial | external endpoint inventory/ratchet (#202, `check-external-endpoints.py`), Maven/PyPI egress preflight (D5), first `toFQDNs` allow (shop-gen PyPI, #446); no per-namespace live confirmation |
 | `REQ-007` | partial | static G6/G7; live `tests/08`, `tests/16`; no cross-namespace allow/deny suite |
 | `REQ-008` | partial | AppArmor kept on; `01-node-prep.sh` sets `apparmor_restrict_unprivileged_unconfined=0` so containers keep the `cri-containerd.apparmor.d` profile (#449, mistakes-log 2026-11-27); G6 now rejects `Unconfined` seccomp/AppArmor in rendered pods (this change); per-node record missing |
-| `REQ-009` | not started | no exceptions register |
+| `REQ-009` | partial | register `docs/security-exceptions.md` records the three N/A controls, the host firewall exception and the system-namespace exceptions with rationale, owner and expiry or review trigger; the #138 dates/owner remain pending owner confirmation |
 | `REQ-010` | partial | Kafka NodePort off by default (#169); Flink and filer gateway OIDC + `allowedGroups` (D-MSSO-14, 5b6ea34); catalog UI gateway OIDC, catalog API relies on Lakekeeper authz (OpenFGA in all profiles, D-MCAT-3); no ownership record |
 | `REQ-011`, `REQ-012` | not started | live/maintenance-window work |
 | `REQ-013` | partial | `cert-manager` audit/warn=restricted via the chart (this change); `kube-system`, `metallb-system`, `argocd`, `cnpg-system` unlabeled |
@@ -91,7 +91,7 @@ Requirement and acceptance status:
 | `AC-001` | partial | static: 3/11 namespaces; live transcripts missing |
 | `AC-002` | not met | 4 workloads gapped; no enforce, no admission-rejection capture |
 | `AC-003` | met (static) | only the gateway `LoadBalancer`; Kafka NodePort opt-in |
-| `AC-004`..`AC-012` | live-pending / not started | `AC-006`, `AC-009` need `docs/security-exceptions.md`; `AC-012` needs `kubectl label --dry-run=server` on system namespaces |
+| `AC-004`..`AC-012` | live-pending / not started | `AC-006`: register exists, documentation review pending; `AC-009`: exception entry exists (`SE-004`), per-node firewall state not recorded; `AC-012` needs `kubectl label --dry-run=server` on system namespaces |
 
 ## Inspect and establish evidence
 
@@ -274,6 +274,17 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
       with owner and expiry.
       - 2026-12-03: **not started.** `docs/security-exceptions.md` does not exist; control C18
         (time-bounded exceptions register) is `gap` in `docs/security-control-evidence-map.md`.
+      - 2026-12-04: **partial (static).** `docs/security-exceptions.md` and
+        `docs/security-exceptions-ko.md` record 14 entries (`SE-001`..`SE-014`): the three N/A controls,
+        the host OS firewall exception (owner @dasomel, expiry 2027-03-31, pending owner
+        confirmation), `kube-system`/`metallb-system` permanent exceptions (annual review), the
+        `argocd`/`cnpg-system` label gap, SeaweedFS `sync-data-dir`, `streaming` at `warn=baseline`,
+        the G7/G6 default-deny baselines, the `release.yml` CI egress exception and the Kafka
+        listener debt; other exception stores are indexed, not copied. Found while writing it: the
+        Kakao profile exposes the gateway on a public NLB IP, so the gateway-separation N/A review
+        trigger ("public VIP, cloud mode") has already fired for Kakao. Remaining: owner
+        confirmation of the #138 dates/owner, entries for the catalog API gateway bypass and the
+        `T-013` operator pods, and a checker (C18 stays `gap`).
 - [ ] `T-018` (`REQ-012`) Enable Hubble and `hostFirewall.enabled=true` in the Cilium values
       (`scripts/cluster/03-cni-metallb.sh`) in a maintenance window, apply a host
       `CiliumClusterwideNetworkPolicy` in **audit** only (must allow SSH, kube-apiserver,
