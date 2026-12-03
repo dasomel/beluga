@@ -232,8 +232,9 @@ ObjectStore에서 복원하고(롤백 대비 in-tree도 유지) `RESTORE_SOURCE=
 옛 in-tree 베이스 백업과 새 백업을 함께 포함한다(한 카탈로그). 2026-12-03 `RESTORE_DRILL=1 tests/34`가 두 플러그인
 ObjectStore 모두에 대해 `worker-3`에서 통과했다: `database/postgres-main`은 61초에 복원(T0 시점 마지막 아카이브 WAL 136초 전,
 데이터베이스 7개, `shop` 데이터 검사 통과), `platform-system/manager-db`는 62초에 복원(스키마·아카이브 검사. `shop` 데이터
-없음). 이로써 T8의 훈련 부분이 닫힌다. manager-db의 마지막 아카이브 WAL은 T0 시점 약 10시간 전이었다. 쓰기가 적고 WAL
-세그먼트는 전환될 때만 아카이브되므로 실제 RPO는 타이머가 아니라 쓰기 양에 좌우된다.
+없음). 이로써 T8의 훈련 부분이 닫힌다. manager-db의 마지막 아카이브 WAL은 T0 시점 약 10시간 전이었다. 이는 노출이 아니라 유휴
+상태를 뜻한다: `archive_timeout` 5분(CNPG 기본값, 라이브 확인)이면 PostgreSQL은 쓰기가 있은 뒤 5분 안에 세그먼트를
+전환해 아카이브하고 쓰기가 없을 때만 전환을 건너뛰므로, manager-db의 RPO도 postgres-main과 같은 5분 한도다.
 
 ---
 
@@ -339,7 +340,7 @@ D1 권고(학습 프로필은 선택지 A)에 따라, 측정값을 복원 훈련
 |---|---|---|
 | T1 | 멈추는 CNPG 백업과 실패하는 WAL 아카이빙을 진단하고 고친다. 진단 순서(읽기 전용 우선): (1) 버킷 `beluga-postgres-backups`가 존재하는가, 어떤 S3 식별자가 생성할 수 있는가; (2) `postgres-backup-s3-credential` Secret이 존재하고 키 쌍이 `postgres-backup-service` 식별자와 일치하는가(존재와 키 이름만 확인하고 값은 절대 읽지 않는다); (3) 네트워크 경로: `AccessDenied` 응답은 엔드포인트가 도달 가능하고 응답한다는 뜻이므로 원인일 가능성이 낮다(`database` 네임스페이스에는 NetworkPolicy가 없고, `storage`에는 `default-deny-all`, `allow-cluster-dns`, `seaweedfs-data-plane-restrict`가 있으며 그 영향은 검증하지 않았다); (4) SeaweedFS S3 엔드포인트 상태와 식별자 설정; (5) 베이스 백업이 실패하지 않고 멈추는 이유 | `completed` Backup, `ContinuousArchiving=True`, 설정된 `firstRecoverabilityPoint` — **2026-12-01 기준 충족(U1)**. 10월의 원인은 다시 조사하지 않았다 |
 | T2 | `scripts/ops/`에 읽기 전용 백업 최신성 검사를 추가한다 | 현재 상태에서 실패(L4) |
-| T3 | 1.26부터 deprecated인 in-tree `barmanObjectStore`/`retentionPolicy` [S1]에서 Barman Cloud Plugin으로 이전한다(또는 유지하기로 한 Owner decision을 기록한다). `check-postgres-backup-config.py`도 갱신한다 — **1단계는 저장소에서 완료**(부트스트랩이 플러그인 설치, D-BCP-1). 2단계 `postgres-main`은 **저장소에 구현, 라이브 미반영**(D-BCP-3, 2026-12-03, 검사기 갱신) | 새 메커니즘에서 정적 검사와 복구 드릴이 통과 |
+| T3 | 1.26부터 deprecated인 in-tree `barmanObjectStore`/`retentionPolicy` [S1]에서 Barman Cloud Plugin으로 이전한다(또는 유지하기로 한 Owner decision을 기록한다). `check-postgres-backup-config.py`도 갱신한다 — **1단계는 저장소에서 완료**(부트스트랩이 플러그인 설치, D-BCP-1). 2단계 `postgres-main`은 **2026-12-03부터 라이브**(D-BCP-3, #536, 검사기 갱신) | 새 메커니즘에서 정적 검사와 복구 드릴이 통과(**2026-12-03 충족**: 두 플러그인 ObjectStore에서 `RESTORE_DRILL=1 tests/34`, 2.6) |
 | T4 | 복원 훈련 스크립트(스크래치 네임스페이스) — **2026-12-01 완료**(`tests/34`, D-DR-1) | 라이브 4회 중 4회 통과(U3) |
 | T8 | `platform-system/manager-db` 백업(U6) — **2026-12-02부터 라이브**(D-BCP-2, 플러그인 ObjectStore + ScheduledBackup) | 완료된 Backup(**2026-12-02 라이브 충족**)과 그것을 대상으로 한 훈련: `tests/34`가 플러그인 ObjectStore에서 복원한다(`RESTORE_SOURCE=platform-system/manager-db`, D-BCP-6), **2026-12-03 라이브 통과**(62초, 2.6) |
 | T9 | 복원 훈련용 읽기 전용 S3 식별자(U8) | 그것으로 복원하고 쓰기 시도는 거부됨 |

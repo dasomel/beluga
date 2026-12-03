@@ -260,6 +260,13 @@ class MemoryGuardTest(unittest.TestCase):
         top = self.TOP.replace("worker-2 1112m 27% 7715Mi 76%\n", "")
         self.assertEqual(self.run_guard(["worker-1", "worker-2"], top), 1)
 
+    def test_unknown_or_truncated_metric_blocks(self):
+        # kubectl top prints <unknown> (and exits 0) while metrics-server has no sample for a node.
+        unknown = self.TOP.replace("worker-2 1112m 27% 7715Mi 76%", "worker-2 <unknown> <unknown> <unknown> <unknown>")
+        self.assertEqual(self.run_guard(["worker-1", "worker-2"], unknown), 1)
+        truncated = self.TOP.replace("worker-2 1112m 27% 7715Mi 76%", "worker-2 1112m 27%")
+        self.assertEqual(self.run_guard(["worker-1", "worker-2"], truncated), 1)
+
     def test_empty_worker_list_blocks(self):
         self.assertEqual(self.run_guard([], self.TOP), 1)
 
