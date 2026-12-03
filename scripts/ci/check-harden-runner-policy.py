@@ -5,10 +5,11 @@ Acceptance criterion of #103: "a malicious/suspicious package or build script ca
 unrestricted CI egress". For every job in .github/workflows/*.yml (and *.yaml) that has steps:
   1. the first step is step-security/harden-runner pinned to a 40-hex commit SHA;
   2. its `egress-policy` is `block`;
-  3. its `allowed-endpoints` is a non-empty, duplicate-free list of `host:port` entries. A host
-     is a lower-case DNS name with at least two labels; a wildcard is allowed only as a whole
-     leading label followed by at least two labels (`*.example.com:443`), so `*:443`, `*` and
-     `*.com:443` fail.
+  3. its `allowed-endpoints` is a non-empty, duplicate-free list of explicit `host:port` entries.
+     A host is a lower-case DNS name with at least two labels; no wildcard is allowed at all
+     (multi-tenant suffixes such as `*.blob.core.windows.net` would admit attacker-owned accounts);
+  4. the Harden-Runner step sets neither `if:` nor `continue-on-error:`, and the job has no
+     job-level `container:` (block mode does not apply inside a job container).
 Exceptions live in scripts/ci/harden-runner-baseline.yaml: `allow: audit` lets one job keep
 `egress-policy: audit` (rule 1 still applies), `allow: missing` lets one job have no
 Harden-Runner step. Each entry needs a reason; an entry that matches no job or is no longer
