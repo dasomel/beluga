@@ -112,6 +112,8 @@ validate:
 	python3 scripts/ci/check-dependency-integrity.py
 	@echo "Checking upstream artifact SHA-256 pins fail closed (Issue #103)..."
 	python3 scripts/ci/check-upstream-artifacts.py
+	@echo "Checking pod-start Python locks (D-UPS-8)..."
+	python3 scripts/ci/check-runtime-pylocks.py
 	@echo "Checking pin ratchet base-ref handling (Issue #103)..."
 	python3 tests/test_pin_base_ref.py
 	@echo "Checking Helm chart version and image pin enforcement (Issue #103)..."

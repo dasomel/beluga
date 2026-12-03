@@ -88,9 +88,8 @@ This section supersedes the rows and statements below where they disagree; secti
   validation container. Ubuntu 24.04's `mawk` supports it, so CI on `ubuntu-latest` was not affected.
   It now uses `length()` plus a character class.
 
-**Still not verified by repository code** (unchanged apart from the k3s binary, now pinned): the three
-Helm charts (version pin only), the chart images without a digest, the runtime `pip`/`uv` installs in the
-Airflow, Superset and clickstream templates, the Vagrant box, and apt packages (signed by the OS package
+**Remaining items not verified by repository code after D-UPS-8:** the three
+Helm charts (version pin only), the chart images without a digest, the Vagrant box, and apt packages (signed by the OS package
 manager, not by this repository).
 
 **Next steps (not in this increment):**
@@ -100,9 +99,26 @@ manager, not by this repository).
 2. SBOM/provenance: feed this inventory (the lock file and the hashed requirements files) into the
    release SBOM generator, so `release.yml`'s attestation covers the dependency set (with #100).
 3. Helm charts: `helm pull --version` to a file pinned in the lock, then install from that file.
-4. Runtime pip installs in chart templates: hashed requirements or prebuilt images (rows 43-45).
-5. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
-   which would remove the last exception.
+
+### D-UPS-8: hashed pod-start Python locks (2026-12-03)
+
+The four chart pod-start installs use exact, hash-verified requirement files under
+`gitops/charts/beluga-data/files/pylock/`, served from namespace-local `runtime-pylocks`
+ConfigMaps mounted read-only at `/pylock`; each pod template hashes its lock so a lock change triggers a rollout. Airflow uses Python 3.11 and the official
+Airflow 3.3.0 `constraints-3.11.txt`; Superset 6.1.0 uses Python 3.10; both generator
+images use Python 3.12. `uv pip compile --generate-hashes --universal` records hashes
+for all published artifacts, including platform-specific wheels. The generated files
+include transitive dependencies. Superset and shop use `--no-deps` because their complete
+closures are explicitly present in the lock; Superset retains removal of SQLAlchemy,
+greenlet and typing_extensions after installation. Regenerate with
+`scripts/ci/regenerate-runtime-pylocks.sh` (requires `uv` and network access); its
+14-day `--exclude-newer` cutoff implements dependency cooling. The Airflow constraints
+file is committed alongside the source requirements for repeatability. Additional Airflow constraints pin the image's preinstalled Airflow 3.3.0 core and task SDK 1.3.0 so resolution cannot upgrade them.
+
+`make validate` runs `scripts/ci/check-runtime-pylocks.py`, which checks each chart install
+has `--require-hashes`, references a read-only mounted lock, and every pinned lock entry
+has at least one SHA-256 hash. Native linux/arm64 dry-run installs succeeded against all four
+exact chart images; this does not verify a live pod rollout or runtime application behavior.
 
 ## 1. Current state (verified)
 
@@ -124,14 +140,14 @@ step on mismatch. It says nothing about whether the recorded hash itself was rev
 | 19 | gitops-sync | This repository itself, synced by Argo CD | Argo CD Applications | `targetRevision: HEAD` (self-reference, excluded on purpose from the pin gate) | n/a (own repo) | [`gitops/apps/beluga-data.yaml:9-10`](../gitops/apps/beluga-data.yaml#L9-L10), [`check-pin-enforcement.py:5-6`](../scripts/ci/check-pin-enforcement.py#L5-L6) |
 | 20-38 | image-registry | **19 distinct container images** declared by the two charts (tag-only, none by digest) | kubelet pull | tag | **No digest anywhere**; tag immutability is checked statically (G15), tags can still be re-pointed upstream | [`platform-asset-inventory.md:104`](platform-asset-inventory.md#L104), [`image-digest-baseline.yaml`](../scripts/ci/image-digest-baseline.yaml) (19 repositories), [`check-pin-enforcement.py:40`](../scripts/ci/check-pin-enforcement.py#L40) |
 | 39-42 | pod-runtime | 4 Flink jars from `repo1.maven.org` (Kafka SQL connector 3.4.0-1.20, iceberg-flink-runtime 1.7.1, iceberg-aws-bundle 1.7.1, flink-shaded-hadoop-2-uber 2.8.3-10.0); downloaded at **two** sites | `curl` + `sha256sum -c` in an initContainer and in the SQL-submit job; script runs under `set -e` / `set -eu` | exact versions in the URL | **Yes**, fail-closed (hash recorded in the chart) | [`05-flink-operator.yaml:45-56`](../gitops/charts/beluga-data/templates/05-flink-operator.yaml#L45-L56), [`14-flink-jobs.yaml:84`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L84), [`:98-108`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L98-L108) |
-| 43 | pod-runtime | PyPI: `authlib` and `apache-airflow-providers-cncf-kubernetes` plus their transitive dependencies (Airflow pod) | `pip install` at container start | **none** (unpinned, no hashes) | **No** | [`07-airflow.yaml:163`](../gitops/charts/beluga-data/templates/07-airflow.yaml#L163) |
-| 44 | pod-runtime | PyPI: `authlib`, `trino[sqlalchemy]` plus transitive dependencies (Superset init container, runs as UID 0) | `uv pip install --target /pylibs` | **none** | **No** | [`08-superset.yaml:113`](../gitops/charts/beluga-data/templates/08-superset.yaml#L113), [`:109`](../gitops/charts/beluga-data/templates/08-superset.yaml#L109) |
-| 45 | pod-runtime | PyPI: `kafka-python-ng` 2.2.2 (clickstream generator) | `pip install --target /pylibs` at container start | exact version, **no hash** | **No** (version pin only) | [`13-clickstream-gen.yaml:48`](../gitops/charts/beluga-data/templates/13-clickstream-gen.yaml#L48) |
+| 43 | pod-runtime | Airflow PyPI requirements and complete transitive closure | `pip install --require-hashes -r /pylock/airflow.txt` | exact versions + universal SHA-256 lock | **Yes**, static contract plus native linux/arm64 dry-run | D-UPS-8; `files/pylock/airflow.txt` |
+| 44 | pod-runtime | Superset authlib, Trino, PostgreSQL driver and complete transitive closure | `uv pip install --require-hashes --no-deps -r /pylock/superset.txt` | exact versions + universal SHA-256 lock | **Yes**, static contract plus native linux/arm64 dry-run | D-UPS-8; `files/pylock/superset.txt` |
+| 45 | pod-runtime | Clickstream `kafka-python-ng` and shop `psycopg2-binary` requirements | `pip install --require-hashes` from `/pylock/clickstream.txt` and `/pylock/shop.txt` | exact versions + universal SHA-256 locks | **Yes**, static contract plus native linux/arm64 dry-run | D-UPS-8; `files/pylock/{clickstream,shop}.txt` |
 | 46 | demo-build | `python:3.12-slim` base image and `kafka-python-ng==2.2.2` (not deployed by the charts) **Superseded 2026-12-01, see section 0.** | `docker build` | tag / exact version, no hash | **No** | [`demo/clickstream-gen/Dockerfile:2,6`](../demo/clickstream-gen/Dockerfile#L2), [`requirements.txt`](../demo/clickstream-gen/requirements.txt) |
 
 Rows 19 (this repository itself, synced by Argo CD) and 46 (a demo Dockerfile that the charts do not deploy) are listed for completeness and are not counted as fetched or deployed upstream artifacts. Row numbers 20-38 and 39-42 are artifact counts (19 images, 4 jars), not table rows. Totals from this table: **15 distinct
 artifacts verified by repo code** (11 manifests + 4 jars); **not verified by repo code**: 2 install scripts (k3s, Helm) and what
-they download, 3 Helm charts, 19 chart images, 3 runtime `pip`/`uv` invocations, the Vagrant box and the apt package.
+they download, 3 Helm charts, 19 chart images, 4 runtime `pip`/`uv` lock files with universal SHA-256 hashes, the Vagrant box and the apt package.
 
 Images and downloads **brought in by the upstream manifests and charts above are not enumerated by any repository file**
 ([`external-dependencies.md`](external-dependencies.md), "Known limits"). One read-only observation of the running cluster on
@@ -186,12 +202,12 @@ observation, not a stable fact.
 
 | Acceptance criterion | Status | Why (section 1 rows) |
 |---|---|---|
-| All release inputs are immutable and auditable | **Partial** | Immutable and recorded: 11 manifests, 4 jars, CI PyYAML, SHA-pinned actions. Not immutable: k3s channel, Helm `main` installer, 3 Helm charts (version only), 19 images (tag only), 3 runtime pip/uv installs, Vagrant box, runner image, Node minor |
+| All release inputs are immutable and auditable | **Partial** | Immutable and recorded: 11 manifests, 4 jars, 4 runtime Python locks (D-UPS-8), CI PyYAML, SHA-pinned actions. Not immutable: k3s channel, Helm `main` installer, 3 Helm charts (version only), 19 images (tag only), Vagrant box, runner image, Node minor |
 | Dependency integrity mismatch fails CI | **Partial** | Manifest mismatch is tested offline with fixtures (G15). Flink jar hash mismatch is enforced at pod start, not in CI. No CI test substitutes a jar, a chart or an image |
 | A malicious package or build script cannot use unrestricted CI egress | **Not met** | `egress-policy: audit` everywhere; nothing blocks |
 | Build-time dependency inventory is in the release SBOM | **Not met** | The release SBOM lists `VERSIONS.md` rows and rendered images only ([`generate_sbom.py:1-10`](../scripts/release/generate_sbom.py#L1-L10)); no jars, no pip packages, no installer scripts, no CI tools. Owned by the #100 proposal; the inventory here is its input |
 | Provenance links source -> dependency set -> builder -> artifact digest | **Not met** | The attested subjects are the evidence files listed in `SHA256SUMS` via `subject-checksums` (`SHA256SUMS` itself is not attested) ([`release.yml:167-170`](../.github/workflows/release.yml#L167-L170)); no dependency set, no deployed-image digest. See the #100 and #10 proposals |
-| Compromised-package rollback is reproducible | **Not met** | Rollback is `git revert` plus an Argo CD sync ([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); no quarantine list, no procedure for yanked versions, tags/pip are not reproducible |
+| Compromised-package rollback is reproducible | **Not met** | Rollback is `git revert` plus an Argo CD sync ([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); no quarantine list, no procedure for yanked versions, tag-only images are not reproducible; runtime Python packages now use hash-verified locks (D-UPS-8) |
 | Offline / air-gapped profile consumes only an approved bundle | **Not met** | No such profile exists; every phase in section 1 reaches the network. Evidence-bundle verification is offline, artifact acquisition is not |
 | Negative tests: dependency substitution, yanked version, unexpected egress | **Partial** | Substitution only for the manifest helper (7 negative fixtures); nothing for yanked versions or egress |
 
@@ -275,8 +291,7 @@ traffic [S10]; the repository runs it in observation mode only.
 - **Proposed rollback procedure** (documentation task): (1) add the entry to the quarantine list; (2) revert the bump commit
   (existing path, [`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); (3) re-render, re-lock and re-run `make validate`; (4) if an
   affected release exists, record it in the release notes; (5) revoke or rotate credentials the compromised artifact could have
-  read (it ran inside the cluster or the runner). Reproducibility is only as good as the pins: runtime pip installs (3.3) and
-  tag-only images must be closed first, or the rollback target cannot be rebuilt identically.
+  read (it ran inside the cluster or the runner). Reproducibility is only as good as the pins: tag-only images must be closed first, or the rollback target cannot be rebuilt identically.
 - **Proposed offline bundle:** an "approved artifact set" directory = the lock file plus the artifacts it lists (manifests, chart
   archives, jars, installer, images exported by digest, Python wheels). A verification command checks every file against the lock
   with no network, in the style of the existing offline evidence verification ([`evidence_bundle.py:114-207`](../scripts/release/evidence_bundle.py#L114-L207)).

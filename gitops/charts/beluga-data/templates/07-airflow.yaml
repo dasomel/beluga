@@ -133,6 +133,8 @@ spec:
     metadata:
       labels:
         app: airflow
+      annotations:
+        checksum/pylock: {{ .Files.Get "files/pylock/airflow.txt" | sha256sum | quote }}
     spec:
       serviceAccountName: airflow
       securityContext:
@@ -219,7 +221,7 @@ spec:
               }
               trap cleanup SIGTERM SIGINT EXIT
 
-              pip install --no-cache-dir authlib apache-airflow-providers-cncf-kubernetes && \
+              pip install --no-cache-dir --require-hashes -r /pylock/airflow.txt && \
               airflow db migrate && \
               airflow fab-db migrate || exit 1
 
@@ -322,6 +324,9 @@ spec:
               memory: "2048Mi"
               cpu: "1000m"
           volumeMounts:
+            - name: pylock
+              mountPath: /pylock
+              readOnly: true
             - name: airflow-home
               mountPath: /home/airflow
             - name: airflow-state
@@ -343,6 +348,12 @@ spec:
               mountPath: /etc/ca-bundle
               readOnly: true
       volumes:
+        - name: pylock
+          configMap:
+            name: runtime-pylocks
+            items:
+              - key: airflow.txt
+                path: airflow.txt
         - name: webserver-config
           configMap:
             name: airflow-webserver-config

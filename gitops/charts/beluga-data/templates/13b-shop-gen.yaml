@@ -33,6 +33,7 @@ spec:
     metadata:
       annotations:
         checksum/script: {{ .Files.Get "files/shop-producer.py" | sha256sum | quote }}
+        checksum/pylock: {{ .Files.Get "files/pylock/shop.txt" | sha256sum | quote }}
       labels:
         app: shop-gen
     spec:
@@ -57,7 +58,7 @@ spec:
             - "-c"
             - |
               delay=1
-              until pip install --no-cache-dir --upgrade --target /pylibs psycopg2-binary==2.9.10; do
+              until pip install --no-cache-dir --require-hashes --no-deps --target /pylibs -r /pylock/shop.txt; do
                 echo "waiting for pip dependency; retry in ${delay}s"
                 sleep "$delay"
                 delay=$((delay * 2))
@@ -111,6 +112,9 @@ spec:
           # D-SHOP-10: same-namespace CNPG CA verifies the service DNS identity.
           # Cost: CA volume dependency; escape hatch: reconcile CNPG certificates.
           volumeMounts:
+            - name: pylock
+              mountPath: /pylock
+              readOnly: true
             - name: postgres-ca
               mountPath: /etc/postgres-ca
               readOnly: true
@@ -121,6 +125,12 @@ spec:
             - name: tmp
               mountPath: /tmp
       volumes:
+        - name: pylock
+          configMap:
+            name: runtime-pylocks
+            items:
+              - key: shop.txt
+                path: shop.txt
         - name: postgres-ca
           secret:
             secretName: postgres-main-ca
