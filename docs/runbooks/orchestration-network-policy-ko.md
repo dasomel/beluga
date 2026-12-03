@@ -31,7 +31,7 @@ KubernetesPodOperator DAG는 API 서버 경로를 잃고, 별도 이그레스 �
 스위치가 `false`인 동안에는 실패한다.
 
 일부러 허용하지 않은 것: Keycloak 내부 서비스, Trino, Lakekeeper, OpenFGA, 인터넷, 패키지 인덱스. DAG 태스크
-파드가 Keycloak과 Trino를 `analytics`에서 부르며 이 파드는 부르지 않는다. kubelet readiness probe는 노드에서
+파드가 Keycloak과 Trino를 `analytics`에서 부르며 이 파드는 부르지 않는다(라벨 `app=airflow-trino-task`, [analytics 정책](analytics-network-policy-ko.md)이 허용). kubelet readiness probe는 노드에서
 오므로 영향이 없다.
 
 순서: 허용 규칙은 ArgoCD sync-wave -3, `default-deny-all`은 -2, Airflow Deployment는 0이다. 허용 규칙이 deny보다

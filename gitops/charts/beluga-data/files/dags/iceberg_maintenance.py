@@ -75,6 +75,9 @@ with DAG(
         task_id="iceberg_maintenance",
         name="iceberg-maintenance",
         namespace="analytics",
+        # D-NP-ANA-1 (#125): the analytics NetworkPolicies (08b-analytics-network-policy.yaml) select this
+        # label to let the task pod reach Keycloak and Trino; without it the pod is fully denied.
+        labels={"app": "airflow-trino-task"},
         # Deployment image: ghcr.io/dasomel/beluga-dbt:sha-2af38b5ed0f76a8f66e822ff1553b45671ad201a
         image="ghcr.io/dasomel/beluga-dbt:sha-2af38b5ed0f76a8f66e822ff1553b45671ad201a@sha256:09df094a8f83d3dc728607ad949c9ef6abdb1a030865eb0fcd681c3e9ec6d81a",
         cmds=["python", "-c"],

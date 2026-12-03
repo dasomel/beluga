@@ -35,11 +35,6 @@ namespaces:
       Kafka(Strimzi)/Debezium/Flink 워크로드에 NetworkPolicy가 전혀 없다. CDC 프로듀서/
       컨슈머 및 Flink-Kafka 경로를 실측하지 않고 제한하면 스트리밍 파이프라인이 끊길 수 있다.
     issue: 11
-  - namespace: analytics
-    reason: >-
-      Trino/Superset 워크로드에 NetworkPolicy가 전혀 없다. Superset->Trino, 사용자->
-      Trino/Superset 접근 경로를 실측하지 않고 제한하면 대시보드/쿼리가 끊길 수 있다.
-    issue: 11
   - namespace: platform-system
     reason: >-
       코드 리뷰(Issue #11 후속)로 커버리지 판정이 "정책이 하나라도 있으면 OK"에서

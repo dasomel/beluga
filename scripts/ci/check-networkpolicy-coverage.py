@@ -84,7 +84,7 @@ ACCEPTED_BASELINE_NAMESPACES = frozenset({
     "database",
     # orchestration left the ceiling with its default-deny (#125 T-015, D-NP-ORCH-1); it may not return.
     "streaming",
-    "analytics",
+    # analytics left the ceiling with its default-deny (#125 T-015, D-NP-ANA-1); it may not return.
     # D-2 (Issue #11 code review, follow-up to HIGH/MEDIUM #2 and #4 below):
     # platform-system's only NetworkPolicy (apisix-admin-restrict) is
     # pod-scoped (podSelector matchLabels app=apisix), not namespace-wide, so

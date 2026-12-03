@@ -50,6 +50,7 @@ bash "${SCRIPT_DIR}/36-cluster-dns-upstream.sh"
 bash "${SCRIPT_DIR}/37-cluster-dns-ha.sh"
 bash "${SCRIPT_DIR}/38-airflow-remote-logging.sh"
 bash "${SCRIPT_DIR}/39-orchestration-netpol.sh"
+bash "${SCRIPT_DIR}/40-analytics-netpol.sh"
 
 
 log_success "=========================================================="
