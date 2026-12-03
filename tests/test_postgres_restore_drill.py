@@ -228,5 +228,34 @@ class DrillManifestTest(unittest.TestCase):
         self.assertEqual(run_heredoc(start, bare).stdout.strip(), "-")
 
 
+class MemoryGuardTest(unittest.TestCase):
+    """The node memory guard counts only nodes the restore instance can land on (not the control plane)."""
+
+    def run_guard(self, workers, top):
+        prog = re.search(r"awk -v max=\"\$\{MEM_MAX\}\" '(NR==FNR[^']*)'", SCRIPT)
+        self.assertIsNotNone(prog, "guard awk program not found")
+        with tempfile.TemporaryDirectory() as d:
+            w, t = Path(d, "workers"), Path(d, "top")
+            w.write_text("".join(n + "\n" for n in workers))
+            t.write_text(top)
+            return subprocess.run(["awk", "-v", "max=80", prog.group(1), str(w), str(t)],
+                                  capture_output=True, text=True).returncode
+
+    TOP = ("master-1 455m 22% 3631Mi 119%\n"
+           "worker-1 726m 18% 6459Mi 64%\n"
+           "worker-2 1112m 27% 7715Mi 76%\n")
+
+    def test_control_plane_above_100_percent_does_not_block(self):
+        self.assertNotEqual(self.run_guard(["worker-1", "worker-2"], self.TOP), 0)
+
+    def test_busy_worker_blocks(self):
+        top = self.TOP.replace("7715Mi 76%", "8715Mi 86%")
+        self.assertEqual(self.run_guard(["worker-1", "worker-2"], top), 0)
+
+    def test_guard_selects_non_control_plane_nodes_and_requires_one(self):
+        self.assertIn("-l '!node-role.kubernetes.io/control-plane'", SCRIPT)
+        self.assertIn('[[ ! -s "${CHECK_DIR}/workers" ]]', SCRIPT)
+
+
 if __name__ == "__main__":
     unittest.main()
