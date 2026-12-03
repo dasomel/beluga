@@ -34,8 +34,9 @@
 #     (s3.endpoint, HA storage, checkpoints) and, with lakekeeper.openfga.enabled, iam keycloak 8080
 #     (oauth2-server-uri). Each counterpart already admits these callers (postgres-main-ingress,
 #     lakekeeper-ingress, seaweedfs-data-plane-restrict; iam has no ingress policy on keycloak).
-#   - The Kubernetes API (both operators, the entity operator, the Flink JobManager/TaskManagers for native
-#     Kubernetes resource management and Kubernetes HA) is in the CiliumNetworkPolicies below; clickstream-gen's
+#   - The Kubernetes API (both operators, the entity operator, the brokers at start-up, the Flink
+#     JobManager/TaskManagers for native Kubernetes resource management and Kubernetes HA) is in the
+#     CiliumNetworkPolicies below; clickstream-gen's
 #     package index fetch is the FQDN CiliumNetworkPolicy below.
 #   - Not network flows: tests and ops scripts enter the pods through `kubectl exec` (the Connect status, the
 #     JobManager REST, the Kafka CLI's first hop to localhost); the bootstrap script's Connect call runs on the host. Kubelet probes (Connect 8083, entity operator 8080/8081, the
@@ -164,9 +165,8 @@ spec:
 # Egress (Kafka brokers/controllers): the other nodes on the controller and replication ports, and on the plain
 # listener for the Kafka CLI run inside a broker pod (tests/02, scripts/ops/pipeline_e2e.py). The brokers
 # call the Kubernetes API only at start-up (D-NP-STREAM-API-1): Strimzi's KubernetesSecretConfigProvider reads the
-# beluga-kafka-trustbundle and per-broker Secrets (storage format, then server start), which Hubble on running brokers
-# never shows; that
-# egress is the CiliumNetworkPolicy kafka-broker-kube-apiserver-egress. With
+# beluga-kafka-trustbundle and per-broker Secrets (storage format, then server start), which Hubble on running
+# brokers never shows; that egress is the CiliumNetworkPolicy kafka-broker-kube-apiserver-egress. With
 # strimzi.oauthListener the brokers also fetch the Keycloak discovery/JWKS from https://sso.<baseDomain>, which
 # resolves to the gateway (same hairpin as trino-egress).
 apiVersion: networking.k8s.io/v1
@@ -556,8 +556,8 @@ spec:
 # postgres-main-kube-apiserver-egress (D-NP-DB-1) and airflow-kube-apiserver-egress (D-NP-ORCH-1):
 # KUBERNETES_SERVICE_HOST:443 is translated to the API server on 6443. Additive with the NetworkPolicies above.
 # Cost: Cilium CRD required (every supported environment runs Cilium). Escape hatch: strimzi.ciliumEntityEgress=false
-# (non-Cilium clusters) drops these two policies, so both operators lose the API under the deny and the streaming
-# default-deny is effectively unsupported there; or git revert.
+# (non-Cilium clusters) drops these three policies, so both operators and the brokers lose the API under the deny
+# and the streaming default-deny is effectively unsupported there; or git revert.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -579,9 +579,10 @@ spec:
               protocol: TCP
 ---
 # D-NP-STREAM-API-1: Kafka brokers read the beluga-kafka-trustbundle and per-broker Secrets through the API at every
-# start (KubernetesSecretConfigProvider, first in the KRaft storage format step, then during server start). Without this a restarted broker crash-loops with
-# "Failed to retrieve Secret beluga-kafka-trustbundle" / HTTP connect timed out (seen 2026-12-04 on the first roll
-# after #574). Running brokers make no API calls, so pre-change Hubble captures missed it.
+# start (KubernetesSecretConfigProvider, first in the KRaft storage format step, then during server start). Without
+# this a restarted broker crash-loops with "Failed to retrieve Secret beluga-kafka-trustbundle" / HTTP connect timed
+# out (seen 2026-12-04 on the first roll after #574). Running brokers make no API calls, so pre-change Hubble
+# captures missed it.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:

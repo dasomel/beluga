@@ -76,7 +76,7 @@ start).
 | any | -> `kube-system` `kube-dns` UDP/TCP 53 | `allow-cluster-dns` | name resolution |
 | Kafka nodes | <- other nodes and the cluster operator 9090; <- those and the entity operator 9091; <- the cluster operator 8443 | `kafka-ingress` | KRaft quorum, replication/internal clients, Kafka agent (same peers as Strimzi's generated policy) |
 | Kafka nodes | <- `debezium-connect`, `flink-cluster`, the brokers 9092; <- `clickstream-gen` on the SCRAM TLS port (9095) | `kafka-ingress` | the plain and TLS client listeners (9092 rule absent with `strimzi.oauthListener`) |
-| Kafka nodes | -> Kubernetes API (start-up only: the trustbundle Secret during the KRaft storage format, D-NP-STREAM-API-1) | `kafka-broker-kube-apiserver-egress` | without it a restarted broker crash-loops with `Failed to retrieve Secret beluga-kafka-trustbundle` |
+| Kafka nodes | -> Kubernetes API (start-up only: the trustbundle and per-broker Secrets, in the KRaft storage-format step and during server start, D-NP-STREAM-API-1) | `kafka-broker-kube-apiserver-egress` | without it a restarted broker crash-loops with `Failed to retrieve Secret beluga-kafka-trustbundle` |
 | Kafka nodes | -> other nodes 9090/9091/9092 | `kafka-egress` | quorum, replication, Kafka CLI in a broker pod; with `strimzi.oauthListener` also `platform-system` `app=apisix` 443 (JWKS through the gateway) |
 | Strimzi cluster operator | -> Kafka nodes 9090/9091/8443; Kubernetes API | `strimzi-operator-egress`, `strimzi-operator-kube-apiserver-egress` | reconcile, admin client, broker state |
 | entity operator | -> Kafka nodes 9091; Kubernetes API | `kafka-entity-operator-egress`, `kafka-entity-operator-kube-apiserver-egress` | KafkaTopic/KafkaUser reconcile |
