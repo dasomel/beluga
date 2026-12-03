@@ -31,7 +31,7 @@ path is designed (a plain `ipBlock` to 443/6443 is rejected by D-ALERT-14). `tes
 CiliumNetworkPolicy and fails while the switch is `false`.
 
 Not allowed on purpose: Keycloak's in-cluster service, Trino, Lakekeeper, OpenFGA, the internet and the package
-index. The DAG task pods call Keycloak and Trino from `analytics`, not from this pod. The kubelet readiness
+index. The DAG task pods call Keycloak and Trino from `analytics`, not from this pod (label `app=airflow-trino-task`, allowed there by [the analytics policy](analytics-network-policy.md)). The kubelet readiness
 probe comes from the node and is not affected.
 
 Order: the allows are ArgoCD sync-wave -3, `default-deny-all` -2, the Airflow Deployment 0, so the allows exist

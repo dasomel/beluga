@@ -1,0 +1,395 @@
+# analytics namespace-wide default-deny (Ingress + Egress), #125 T-011/T-015 (D-NP-ANA-1).
+# Pods in this namespace and their labels (all from this repository):
+#   - app=trino: Deployment trino-coordinator (role=coordinator) and, with trino.workerEnabled (profile-full),
+#     trino-worker (role=worker), 06-trino.yaml.
+#   - app=superset: Deployment superset, 08-superset.yaml.
+#   - app=superset-dashboard-import: ArgoCD Sync hook Job (wave 1), 15-superset-import.yaml.
+#   - app=airflow-trino-task: the KubernetesPodOperator task pods of files/dags/dbt_shop_medallion.py and
+#     files/dags/iceberg_maintenance.py (`labels=` on the operator; created by Airflow, not rendered here).
+# Allow-list derived from the repo (D-NP-ANA-1):
+#   - Trino: 06-trino.yaml catalog/access-control/group-provider/password-authenticator properties and the
+#     coordinator config (OIDC issuer https://sso.<baseDomain>, JWKS validation, D-TAUD-1).
+#   - Superset: 08-superset.yaml superset_config.py (OAuth through sso.<baseDomain>), SQLALCHEMY_DATABASE_URI,
+#     the install-authlib init container (uv pip install from the package index at every pod start).
+#   - Callers of Trino 8443: the gateway route trino.<baseDomain> (10-apisix-route.yaml, upstream https 8443),
+#     Superset's "Beluga Trino" database (15-superset-import.yaml URI), the DAG task pods (DBT_TRINO_PORT=8443,
+#     iceberg_maintenance connect(port=8443)) and manager-domain-api (beluga-platform manager.yaml
+#     BELUGA_TRINO_BASE_URL, D-MQH-2). Trino 8080 is internal HTTP only (discovery, coordinator<->worker); the
+#     oauth2,PASSWORD authenticator rejects clients over plain HTTP.
+#   - Callers of Superset 8088: the gateway route superset.<baseDomain> and the dashboard import Job.
+#   - No VictoriaMetrics scrape targets analytics (files/observability/scrape.yml); the Manager reads the
+#     Deployments through the Kubernetes API (manager-live-reader.yaml); tests reach these services through
+#     the gateway or `kubectl exec`. Kubelet probes come from the node and are not subject to these policies.
+# Ordering: the allows are sync-wave -3, the default-deny -2 (namespaces -5, LimitRanges -4, workloads 0,
+# the import hook 1), so ArgoCD applies every allow before the deny.
+# Cost: a flow missing here times out (Cilium drops, no RST). Escape hatch: git revert this file
+# (push + ArgoCD sync); diagnosis in docs/runbooks/analytics-network-policy.md.
+---
+# Mandatory first exception: cluster DNS (k3s CoreDNS, k8s-app=kube-dns), same as storage/lakehouse/
+# governance/orchestration. Plain L4 here; Superset additionally gets the Cilium DNS rule its FQDN allow needs
+# (superset-package-index-egress below).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-cluster-dns
+  namespace: analytics
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Ingress to Trino.
+#   - 8443 (coordinator TLS listener, Service trino:8443): gateway, manager-domain-api, Superset, DAG task pods.
+#   - {{ .Values.trino.port }} (HTTP): only other Trino pods (worker -> discovery.uri http://trino:<port>,
+#     coordinator -> worker task/exchange traffic, the coordinator announcing itself through its own Service).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: trino-ingress
+  namespace: analytics
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app: trino
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchLabels:
+              app: apisix
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchLabels:
+              app: manager-domain-api
+        - podSelector:
+            matchLabels:
+              app: superset
+        - podSelector:
+            matchLabels:
+              app: airflow-trino-task
+      ports:
+        - protocol: TCP
+          port: 8443
+    - from:
+        - podSelector:
+            matchLabels:
+              app: trino
+      ports:
+        - protocol: TCP
+          port: {{ .Values.trino.port }}
+---
+# Egress (Trino coordinator and workers; both load the same catalog, access-control and group-provider files),
+# every destination has `to`:
+#   - analytics app=trino:<port>: internal communication (counterpart of trino-ingress).
+#   - lakehouse/lakekeeper:<port>: iceberg.rest-catalog.uri; lakekeeper-ingress already admits analytics app=trino.
+#   - storage/seaweedfs:<s3Port>: s3.endpoint (warehouse data); seaweedfs-data-plane-restrict already admits it.
+#   - iam/opa:8181: access-control.properties (allow, rowFilters, columnMask).
+#   - iam/openldap:389 (group provider, plain LDAP) and 636 (password authenticator, LDAPS).
+#   - iam/keycloak:8080 (only with lakekeeper.openfga.enabled): iceberg.rest-catalog.oauth2.server-uri.
+#   - platform-system/apisix:443: the OAuth2 issuer https://sso.<baseDomain> (discovery, JWKS for the local JWT
+#     validation of D-TAUD-1, the browser-login token exchange). The name resolves to the gateway, so this is
+#     the same hairpin as lakekeeper-egress (#215) and airflow-egress. Residual risk (as there): a
+#     NetworkPolicy cannot narrow by host name, so Trino reaches every gateway route on 443, each behind its
+#     own auth.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: trino-egress
+  namespace: analytics
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app: trino
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: trino
+      ports:
+        - protocol: TCP
+          port: {{ .Values.trino.port }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: lakehouse
+          podSelector:
+            matchLabels:
+              app: lakekeeper
+      ports:
+        - protocol: TCP
+          port: {{ .Values.lakekeeper.port }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: storage
+          podSelector:
+            matchLabels:
+              app: seaweedfs
+      ports:
+        - protocol: TCP
+          port: {{ .Values.seaweedfs.s3Port }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: iam
+          podSelector:
+            matchLabels:
+              app: opa
+      ports:
+        - protocol: TCP
+          port: 8181
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: iam
+          podSelector:
+            matchLabels:
+              app: openldap
+      ports:
+        - protocol: TCP
+          port: 389
+        - protocol: TCP
+          port: 636
+{{- if .Values.lakekeeper.openfga.enabled }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: iam
+          podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 8080
+{{- end }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchLabels:
+              app: apisix
+      ports:
+        - protocol: TCP
+          port: 443
+---
+# Ingress to Superset {{ .Values.superset.uiPort }}: the gateway route and the dashboard import Job (BASE_URL
+# http://superset:8088). The readiness probe (/health) comes from the kubelet on the node.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: superset-ingress
+  namespace: analytics
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app: superset
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchLabels:
+              app: apisix
+        - podSelector:
+            matchLabels:
+              app: superset-dashboard-import
+      ports:
+        - protocol: TCP
+          port: {{ .Values.superset.uiPort }}
+---
+# Egress (Superset), every destination has `to`:
+#   - database/postgres-main:5432: SQLALCHEMY_DATABASE_URI (postgres-main-rw, database `superset`, D-SSDB-1);
+#     `superset db upgrade`/`init` at start. The database namespace has no ingress default-deny.
+#   - analytics app=trino:8443: the "Beluga Trino" database connection (SQL Lab, charts, dataset reflection).
+#   - platform-system/apisix:443: OAUTH_PROVIDERS points at https://sso.<baseDomain> (metadata, token,
+#     userinfo, JWKS); same hairpin and residual risk as trino-egress.
+#   - The package index for the install-authlib init container is in the CiliumNetworkPolicy below.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: superset-egress
+  namespace: analytics
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app: superset
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: database
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: postgres-main
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              app: trino
+      ports:
+        - protocol: TCP
+          port: 8443
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchLabels:
+              app: apisix
+      ports:
+        - protocol: TCP
+          port: 443
+---
+# D-NP-ANA-2: Superset's install-authlib init container installs files/pylock/superset.txt with
+# `uv pip install --require-hashes` into an empty --target at every pod start; trino, psycopg2 and authlib are
+# not in the apache/superset image, so the install cannot run offline (unlike Airflow, D-NP-ORCH-2). Same
+# shape as shop-gen-egress (#446): the DNS rule sends Superset's lookups through the Cilium DNS proxy so the
+# FQDN allow learns the addresses; toFQDNs limits 443 to the two index hosts. The policy selects the pod, so
+# the main container can reach them too (residual risk: the hash-pinned lock bounds what is installed, not
+# what is fetched). Additive with the NetworkPolicies above. Cost: Cilium CRD and DNS proxy required (every
+# supported environment runs Cilium with its default L7 proxy); escape hatch: git revert this file, or bake
+# the lock into an image and install with --no-index, then drop this policy.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: superset-package-index-egress
+  namespace: analytics
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  endpointSelector:
+    matchLabels:
+      app: superset
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toFQDNs:
+        - matchName: pypi.org
+        - matchName: files.pythonhosted.org
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+---
+# Egress (dashboard import Job): Superset's REST API only (BASE_URL http://superset:8088, stdlib urllib, no
+# package install). The Trino connection test it triggers runs inside Superset.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: superset-dashboard-import-egress
+  namespace: analytics
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app: superset-dashboard-import
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: superset
+      ports:
+        - protocol: TCP
+          port: {{ .Values.superset.uiPort }}
+---
+# Egress (Airflow KubernetesPodOperator task pods, label app=airflow-trino-task set by both DAGs):
+#   - iam/keycloak:8080: the client_credentials token request in BOOTSTRAP (keycloak.iam.svc.cluster.local:8080).
+#   - analytics app=trino:8443: dbt-trino (DBT_TRINO_PORT=8443) and the maintenance trino.dbapi client.
+# Trino validates their tokens itself (JWKS through the gateway, trino-egress). No ingress: Airflow streams the
+# task logs through the Kubernetes API, never from the pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: airflow-trino-task-egress
+  namespace: analytics
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app: airflow-trino-task
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: iam
+          podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 8080
+    - to:
+        - podSelector:
+            matchLabels:
+              app: trino
+      ports:
+        - protocol: TCP
+          port: 8443
+---
+# Namespace-wide default-deny, applied after the allows above (sync-wave -2).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: analytics
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress

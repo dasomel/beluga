@@ -57,6 +57,23 @@ ORCH_SPECS = {
 }
 
 
+# D-NP-ANA-2 (#125): Superset's pod-start package install reaches only the two package-index hosts, with the DNS
+# rule the FQDN allow needs (same shape as shop-gen-egress). Cost: a policy edit needs this contract updated;
+# escape hatch: revert the analytics default-deny commit.
+ANALYTICS_SPECS = {
+    'superset-package-index-egress': {
+        'endpointSelector': {'matchLabels': {'app': 'superset'}},
+        'egress': [
+            {'toEndpoints': [{'matchLabels': {
+                'k8s:io.kubernetes.pod.namespace': 'kube-system', 'k8s:k8s-app': 'kube-dns'}}],
+                'toPorts': [{'ports': [{'port': '53', 'protocol': 'ANY'}],
+                             'rules': {'dns': [{'matchPattern': '*'}]}}]},
+            {'toFQDNs': [{'matchName': 'pypi.org'}, {'matchName': 'files.pythonhosted.org'}],
+                'toPorts': tcp(443)},
+        ],
+    },
+}
+
 def require(ok, message):
     if not ok:
         raise ValueError(message)
@@ -121,6 +138,11 @@ def validate_network(docs, cilium_enabled=True):
                     cnp['metadata'].get('namespace') == 'orchestration' and
                     cnp.get('spec') == ORCH_SPECS[name] and 'specs' not in cnp,
                     'orchestration network policy drift')
+        elif name in ANALYTICS_SPECS:
+            require(cnp['apiVersion'] == 'cilium.io/v2' and
+                    cnp['metadata'].get('namespace') == 'analytics' and
+                    cnp.get('spec') == ANALYTICS_SPECS[name] and 'specs' not in cnp,
+                    'analytics network policy drift')
         else:
             require(name == CNP_NAME, 'unexpected CiliumNetworkPolicy')
             cnps.append(cnp)
@@ -302,7 +324,7 @@ def self_test_network(docs):
         lambda d: policy(d, *sync_ingress)['ingress'][0]['from'].append({'namespaceSelector': {}}),
         lambda d: policy(d, *sync_ingress)['ingress'][0]['ports'].append({'protocol': 'TCP', 'port': 8888}),
     ])
-    for name in (*SHOP_SPECS, *ORCH_SPECS):
+    for name in (*SHOP_SPECS, *ORCH_SPECS, *ANALYTICS_SPECS):
         if any(d['kind'] == 'CiliumNetworkPolicy' and d['metadata']['name'] == name for d in docs):
             mutations.append(lambda d, n=name: next(
                 r for r in d if r['kind'] == 'CiliumNetworkPolicy' and r['metadata']['name'] == n
@@ -312,6 +334,11 @@ def self_test_network(docs):
             mutations.append(lambda d, n=name: next(
                 r for r in d if r['kind'] == 'CiliumNetworkPolicy' and r['metadata']['name'] == n
             )['spec']['egress'][0]['toEntities'].append('host'))
+    for name in ANALYTICS_SPECS:
+        if any(d['kind'] == 'CiliumNetworkPolicy' and d['metadata']['name'] == name for d in docs):
+            mutations.append(lambda d, n=name: next(
+                r for r in d if r['kind'] == 'CiliumNetworkPolicy' and r['metadata']['name'] == n
+            )['spec']['egress'][1]['toFQDNs'].append({'matchPattern': '*'}))
     for mutate in mutations:
         bad = copy.deepcopy(docs)
         mutate(bad)
