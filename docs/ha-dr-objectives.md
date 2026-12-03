@@ -189,13 +189,17 @@ Restore from the copy (procedure, **not exercised**, follow-up T10):
 2. If the old primary's node is dead, delete its `local-path` PVC first (`kubectl -n storage delete pvc
    seaweedfs-data-seaweedfs-0`, then the stuck `seaweedfs-0` pod if it is Terminating): the PV is bound to the dead
    node, so the StatefulSet cannot start anywhere else until the claim is gone. Then let ArgoCD recreate the primary
-   SeaweedFS on a surviving node; the `postgres-backup-bucket` hook (02a) recreates the empty bucket.
+   SeaweedFS on a surviving node; the `postgres-backup-bucket` hook (02a) recreates the empty bucket. If step 1 paused
+   auto-sync, ArgoCD does not recreate it on its own; a manual `argocd app sync beluga-data` also restores the
+   follower's declared replica count, and whether that is safe before the copy-back is not verified (T10).
 3. Copy back from the follower pod with the roles reversed, until the `tests/35` comparison passes, then stop it:
    `kubectl -n storage exec deploy/seaweedfs-backup-sync -c filer-sync -- weed filer.sync -isActivePassive
    -a=seaweedfs-backup-copy:8888 -b=seaweedfs-admin:8888 -a.path=/buckets/beluga-postgres-backups
    -b.path=/buckets/beluga-postgres-backups -a.filerProxy -b.filerProxy`. Whether the running forward follower then
    re-sends these objects to the copy (harmless, same content) is not verified.
 4. Recover `postgres-main` from the primary object store as in `tests/34` (`bootstrap.recovery`).
+5. If step 1 paused auto-sync, re-enable it on `beluga-data` and then `beluga-root` (commands in the runbook linked in
+   step 1).
 
 Not covered here: off-cluster copies and deletion protection (above); a read-only S3 identity (T9, unchanged: the follower
 needs none); `manager-db` backups (T8): when they exist, or when the Barman Cloud Plugin migration (T3) changes the bucket
