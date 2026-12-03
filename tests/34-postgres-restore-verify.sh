@@ -111,9 +111,9 @@ if ! kubectl --request-timeout=30s get nodes -l '!node-role.kubernetes.io/contro
   log_error "No non-control-plane node found; the restore target needs a worker node."
   exit 1
 fi
-if awk -v max="${MEM_MAX}" 'NR==FNR {worker[$1]=1; next} ($1 in worker) {gsub("%","",$5); if ($5+0 > max) {print; bad=1}} END{exit !bad}' \
+if ! awk -v max="${MEM_MAX}" 'FILENAME==ARGV[1] {if ($1 != "") {worker[$1]=1; count++} next} ($1 in worker) {seen[$1]=1; gsub("%","",$5); if ($5+0 > max) {print; bad=1}} END{for (node in worker) if (!(node in seen)) {print "missing memory metric for worker " node > "/dev/stderr"; bad=1} if (!count) {print "worker list is empty" > "/dev/stderr"; bad=1} exit bad}' \
     "${CHECK_DIR}/workers" "${CHECK_DIR}/top"; then
-  log_error "A worker node is above ${MEM_MAX}% memory (line above); refusing to start the drill."
+  log_error "Worker memory metrics are missing or a worker is above ${MEM_MAX}%; refusing to start the drill."
   exit 1
 fi
 

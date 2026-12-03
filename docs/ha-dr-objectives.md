@@ -236,6 +236,15 @@ drill's generated objects against the live API; the CNPG deprecation warning app
 for the new one. Disruption, post-merge checks and rollback:
 [runbooks/cnpg-barman-cloud-plugin.md](runbooks/cnpg-barman-cloud-plugin.md#d-bcp-3-postgres-main-migration-implemented-not-yet-live).
 
+Live since 2026-12-03 (#536, #538): the sync restarted postgres-main once (about 3 min 40 s including a 35 s sidecar
+image pull); the WAL archive stayed continuous across the switch, an on-demand plugin Backup completed and the
+ObjectStore recovery window for `postgres-main` spans the old in-tree base backups and the new one (one catalogue).
+`RESTORE_DRILL=1 tests/34` passed on 2026-12-03 against both plugin ObjectStores, on `worker-3`:
+`database/postgres-main` restored in 61 s (last archived WAL 136 s old at T0, 7 databases, `shop` data checks passed)
+and `platform-system/manager-db` restored in 62 s (schema and archive checks; it has no `shop` data). This closes the
+drill half of T8. manager-db's last archived WAL was about 10 h old at T0: it writes little, and a WAL segment is
+archived only when it is switched, so its practical RPO is bounded by its write rate, not by a timer.
+
 ---
 
 ## 3. Gaps against the acceptance criteria
@@ -344,7 +353,7 @@ Drills run on a rehearsal cluster only; none was run here.
 | T2 | Read-only backup-freshness check in `scripts/ops/` | fails in the current state (L4) |
 | T3 | Migrate from in-tree `barmanObjectStore`/`retentionPolicy`, deprecated since 1.26 [S1], to the Barman Cloud Plugin (or record an owner decision to stay), and update `check-postgres-backup-config.py` — **step 1 done in the repository** (plugin installed by the bootstrap, D-BCP-1); step 2, `postgres-main`, is **implemented in the repository, not yet live** (D-BCP-3, 2026-12-03; checker updated) | the static check and a restore drill pass with the new mechanism |
 | T4 | Restore drill script (scratch namespace) — **done 2026-12-01** (`tests/34`, D-DR-1) | 4 of 4 live runs passed (U3) |
-| T8 | Backups for `platform-system/manager-db` (U6) — **live since 2026-12-02** (D-BCP-2, plugin ObjectStore + ScheduledBackup) | a completed Backup (**met live 2026-12-02**) and the drill pointed at it: `tests/34` can now restore from a plugin ObjectStore (`RESTORE_SOURCE=platform-system/manager-db`, D-BCP-6), not yet run live |
+| T8 | Backups for `platform-system/manager-db` (U6) — **live since 2026-12-02** (D-BCP-2, plugin ObjectStore + ScheduledBackup) | a completed Backup (**met live 2026-12-02**) and the drill pointed at it: `tests/34` restores from a plugin ObjectStore (`RESTORE_SOURCE=platform-system/manager-db`, D-BCP-6), **passed live 2026-12-03** (62 s, 2.6) |
 | T9 | Read-only S3 identity for the restore drill (U8) | the drill restores with it; a write attempt is denied |
 | T10 | Restore drill from the off-node copy (2.5): copy back into a rebuilt primary SeaweedFS, then recover | `tests/35` passes reversed and `tests/34` restores; the time is recorded as the node-loss RTO |
 | T5 | HA values layer for CNPG and Kafka (RF 3, min ISR 2, anti-affinity) | `helm template` renders; failover/broker-loss drills pass |

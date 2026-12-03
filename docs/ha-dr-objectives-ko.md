@@ -227,6 +227,14 @@ ObjectStore에서 복원하고(롤백 대비 in-tree도 유지) `RESTORE_SOURCE=
 매니페스트에서만 나온다. 중단, 머지 후 확인, 롤백:
 [runbooks/cnpg-barman-cloud-plugin-ko.md](runbooks/cnpg-barman-cloud-plugin-ko.md#d-bcp-3-postgres-main-이전-구현-라이브-미반영).
 
+2026-12-03부터 라이브(#536, #538): 동기화는 postgres-main을 한 번 재시작했다(사이드카 이미지 pull 35초 포함 약 3분 40초).
+전환 전후로 WAL 아카이브는 끊기지 않았고, 수동 플러그인 Backup이 완료됐으며, `postgres-main`의 ObjectStore 복구 창은
+옛 in-tree 베이스 백업과 새 백업을 함께 포함한다(한 카탈로그). 2026-12-03 `RESTORE_DRILL=1 tests/34`가 두 플러그인
+ObjectStore 모두에 대해 `worker-3`에서 통과했다: `database/postgres-main`은 61초에 복원(T0 시점 마지막 아카이브 WAL 136초 전,
+데이터베이스 7개, `shop` 데이터 검사 통과), `platform-system/manager-db`는 62초에 복원(스키마·아카이브 검사. `shop` 데이터
+없음). 이로써 T8의 훈련 부분이 닫힌다. manager-db의 마지막 아카이브 WAL은 T0 시점 약 10시간 전이었다. 쓰기가 적고 WAL
+세그먼트는 전환될 때만 아카이브되므로 실제 RPO는 타이머가 아니라 쓰기 양에 좌우된다.
+
 ---
 
 ## 3. 인수 기준 대비 공백
@@ -333,7 +341,7 @@ D1 권고(학습 프로필은 선택지 A)에 따라, 측정값을 복원 훈련
 | T2 | `scripts/ops/`에 읽기 전용 백업 최신성 검사를 추가한다 | 현재 상태에서 실패(L4) |
 | T3 | 1.26부터 deprecated인 in-tree `barmanObjectStore`/`retentionPolicy` [S1]에서 Barman Cloud Plugin으로 이전한다(또는 유지하기로 한 Owner decision을 기록한다). `check-postgres-backup-config.py`도 갱신한다 — **1단계는 저장소에서 완료**(부트스트랩이 플러그인 설치, D-BCP-1). 2단계 `postgres-main`은 **저장소에 구현, 라이브 미반영**(D-BCP-3, 2026-12-03, 검사기 갱신) | 새 메커니즘에서 정적 검사와 복구 드릴이 통과 |
 | T4 | 복원 훈련 스크립트(스크래치 네임스페이스) — **2026-12-01 완료**(`tests/34`, D-DR-1) | 라이브 4회 중 4회 통과(U3) |
-| T8 | `platform-system/manager-db` 백업(U6) — **2026-12-02부터 라이브**(D-BCP-2, 플러그인 ObjectStore + ScheduledBackup) | 완료된 Backup(**2026-12-02 라이브 충족**)과 그것을 대상으로 한 훈련: `tests/34`가 이제 플러그인 ObjectStore에서 복원할 수 있다(`RESTORE_SOURCE=platform-system/manager-db`, D-BCP-6), 라이브 미실행 |
+| T8 | `platform-system/manager-db` 백업(U6) — **2026-12-02부터 라이브**(D-BCP-2, 플러그인 ObjectStore + ScheduledBackup) | 완료된 Backup(**2026-12-02 라이브 충족**)과 그것을 대상으로 한 훈련: `tests/34`가 플러그인 ObjectStore에서 복원한다(`RESTORE_SOURCE=platform-system/manager-db`, D-BCP-6), **2026-12-03 라이브 통과**(62초, 2.6) |
 | T9 | 복원 훈련용 읽기 전용 S3 식별자(U8) | 그것으로 복원하고 쓰기 시도는 거부됨 |
 | T10 | 노드 밖 사본에서 복원 훈련(2.5): 재구축한 주 SeaweedFS로 되돌려 복사한 뒤 복구 | `tests/35`가 역방향으로 통과하고 `tests/34`가 복원함. 시간을 노드 손실 RTO로 기록 |
 | T5 | CNPG와 Kafka용 HA values 레이어(RF 3, min ISR 2, anti-affinity) | `helm template`이 렌더링됨. 페일오버/브로커 손실 훈련 통과 |
