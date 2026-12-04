@@ -32,6 +32,25 @@ spec:
         type: persistent-claim
         size: 5Gi
         deleteClaim: false
+  # D-OPSC-1 (#125 T-013): Pod Security `restricted` for the broker/controller pods. A node pool's
+  # template takes precedence over the Kafka CR's for its pods, so both carry the same values
+  # (_operator-security-context.tpl). readOnlyRootFilesystem: Strimzi mounts every writable path as a
+  # volume (/tmp `strimzi-tmp`, /var/opt/kafka `ready-files`, the data PVC, the config map); on
+  # 2026-12-04 `find / -xdev -newermt` in the live broker (6h up) found no regular file written to the
+  # root filesystem. `kafka-init` runs only with the opt-in NodePort listener or rack awareness and
+  # was not observed live, so it gets the restricted fields without a read-only root.
+  # Cost: one rolling restart of every broker when this lands. Escape hatch: remove the template
+  # blocks here and in the Kafka CR to return to the operator defaults.
+  template:
+    pod:
+      securityContext:
+        {{- include "beluga.strimziPodSecurityContext" . | nindent 8 }}
+    kafkaContainer:
+      securityContext:
+        {{- include "beluga.restrictedContainerSecurityContext" true | nindent 8 }}
+    initContainer:
+      securityContext:
+        {{- include "beluga.restrictedContainerSecurityContext" false | nindent 8 }}
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: Kafka
@@ -115,6 +134,18 @@ spec:
             - secretName: beluga-kafka-oauth-ca
               certificate: ca.crt
       {{- end }}
+    # D-OPSC-1 (#125 T-013): same values as the KafkaNodePool template (the pool's wins for its pods);
+    # kept here so a pool without its own template still gets them.
+    template:
+      pod:
+        securityContext:
+          {{- include "beluga.strimziPodSecurityContext" . | nindent 10 }}
+      kafkaContainer:
+        securityContext:
+          {{- include "beluga.restrictedContainerSecurityContext" true | nindent 10 }}
+      initContainer:
+        securityContext:
+          {{- include "beluga.restrictedContainerSecurityContext" false | nindent 10 }}
     config:
       offsets.topic.replication.factor: 1
       transaction.state.log.replication.factor: 1
@@ -130,6 +161,19 @@ spec:
   # limit leaves the JVM heap (sized by Strimzi from the container limit) room. Ephemeral storage still comes from
   # the streaming LimitRange. Cost: 512Mi of memory requests reserved on a worker.
   entityOperator:
+    # D-OPSC-1 (#125 T-013): restricted pod and container contexts for the topic and user operators.
+    # Both write only to their /tmp emptyDirs (`strimzi-to-tmp`, `strimzi-uo-tmp`); the live 2026-12-04
+    # `find / -xdev -newermt` found no root-filesystem file, so the root is read-only.
+    template:
+      pod:
+        securityContext:
+          {{- include "beluga.strimziPodSecurityContext" . | nindent 10 }}
+      topicOperatorContainer:
+        securityContext:
+          {{- include "beluga.restrictedContainerSecurityContext" true | nindent 10 }}
+      userOperatorContainer:
+        securityContext:
+          {{- include "beluga.restrictedContainerSecurityContext" true | nindent 10 }}
     topicOperator:
       resources:
         requests:

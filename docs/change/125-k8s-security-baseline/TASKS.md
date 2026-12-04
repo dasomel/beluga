@@ -85,7 +85,7 @@ reports 8 covered namespaces and 1 baselined (`platform-system`).
 | `T-010` | partial | phase 1 (audit/warn, chart namespaces) in this change; enforce and the bootstrap-owned system namespaces remain |
 | `T-011` | partial | lakehouse/storage/observability allows exist; orchestration, analytics, database, streaming, cert-manager, argocd, iam and platform-system allows static (2026-12-04, live-pending; database, streaming, cert-manager, argocd, iam and platform-system checked against live Hubble flows); every namespace has an allow-list; no live verification record under a deny |
 | `T-012` | partial | all 6 original workloads fixed (airflow, superset in #557, live 2026-12-04: restricted dry-run clean, tests 05/20/22/27/28/38 pass); seaweedfs root init is a deliberate gap, registered as `SE-009` in `docs/security-exceptions.md`; governance (full profile) unratcheted |
-| `T-013` | live-pending | no live dump; Flink main container and Strimzi templates declare no `securityContext` |
+| `T-013` | partial | live dump 2026-12-04: CNPG and Flink `ha-handle-guard` restricted; Strimzi Kafka/entity-operator and `flink-main-container` gapped, now set through the CRs (D-OPSC-1, rollout live-pending); Flink read-only root residual |
 | `T-014` | partial | `grafana-external` removed (#368); Kafka `:30094` opt-in, off by default (#169); Flink/filer behind gateway OIDC (D-MSSO-14); no exception entries |
 | `T-015` | partial | `lakehouse` done (#212); `orchestration`, `analytics`, `database`, `streaming`, `cert-manager`, `argocd`, `iam` and `platform-system` static (2026-12-04, live-pending: `tests/39`, `tests/40`, `tests/41`, `tests/42`, `tests/43`, `tests/44`, `tests/45`, `tests/46`); no namespace remains, the G7 ceiling is empty |
 | `T-016` | live-pending | one live AppArmor fact recorded in `docs/mistakes-log.md` 2026-11-27; no per-node inventory |
@@ -106,7 +106,7 @@ Requirement and acceptance status:
 | `REQ-001` | partial | default-deny both ways in 7/11 namespaces (orchestration, analytics, database and streaming static, live-pending); PSA `audit`/`warn` on all 10 chart namespaces (this change), `enforce` on none |
 | `REQ-002` | partial | DNS + dependency allows in `storage`, `governance`, `lakehouse`, `orchestration`, `analytics`, `database`, `streaming` only |
 | `REQ-003` | partial | 35/39 default-render workloads clean; 4 gapped; governance full-profile gaps unratcheted |
-| `REQ-004` | live-pending | operator CRs: Flink `ha-handle-guard` init hardened (#508); `flink-main-container`, Strimzi `Kafka`/`KafkaNodePool` and CNPG declare nothing |
+| `REQ-004` | partial | live posture recorded 2026-12-04 (`T-013`); CNPG restricted by operator default; Strimzi `Kafka`/`KafkaNodePool`/entity operator and `flink-main-container` set restricted through the CRs (D-OPSC-1, rollout live-pending); Flink read-only root residual awaits an owner exception decision |
 | `REQ-005` | done (static) | `grafana-external` removed (#368, `SERVICE_BASELINE` = gateway only); a new non-`ClusterIP` Service fails G6 |
 | `REQ-006` | partial | external endpoint inventory/ratchet (#202, `check-external-endpoints.py`), Maven/PyPI egress preflight (D5; an install with `--no-index` on its own command counts as offline, D-NP-ORCH-2), first `toFQDNs` allow (shop-gen PyPI, #446) and the first one in a default-on workload (Superset PyPI, D-NP-ANA-2, live-pending); Airflow's pod-start install made offline instead of allowed; no per-namespace live confirmation |
 | `REQ-007` | partial | static G6/G7; live `tests/08`, `tests/16`; no cross-namespace allow/deny suite |
@@ -399,6 +399,53 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         no read-only root, because dbt writes its image-owned project dir. Checked statically
         (`tests/test_maintenance_dag.py`) and by building both pod objects with provider 10.19.0;
         no live KPO pod inspected yet.
+      - 2026-12-04 (D-OPSC-1): **live dump done, Strimzi/Flink hardened statically (rollout
+        live-pending).** Live (Vagrant, read-only `kubectl get pod -o json` per pod, effective =
+        container value or pod fallback):
+
+        | Pod / container | runAsNonRoot | allowPrivilegeEscalation=false | drop ALL | seccomp RuntimeDefault | readOnlyRootFilesystem |
+        |---|---|---|---|---|---|
+        | `database/postgres-main-1` `bootstrap-controller` (init), `plugin-barman-cloud` (init), `postgres` | yes (UID 26) | yes | yes | yes | yes |
+        | `platform-system/manager-db-1`, same three containers | yes (UID 26) | yes | yes | yes | yes |
+        | `streaming/beluga-kafka-mixed-*` `kafka` (pod: `fsGroup: 0` only) | no | no | no | no | no |
+        | `streaming/beluga-kafka-entity-operator` `topic-operator`, `user-operator` | no | no | no | no | no |
+        | `streaming/flink-cluster` (JM) `ha-handle-guard` (init) | yes (UID 9999) | yes | yes | yes | yes |
+        | `streaming/flink-cluster` (JM) and `flink-cluster-taskmanager-*` `flink-main-container` | no | no | no | no | no |
+        | `analytics/iceberg-maintenance-*` (KPO, 14:30 run) `base` | yes (UID 10001) | yes | yes | yes | no (by design, see above) |
+
+        The processes already ran non-root without effective capabilities (Kafka/Strimzi UID 1001
+        gid 0, Flink UID 9999), but `NoNewPrivs: 0` and `Seccomp: 0`; the KPO pod shows
+        `NoNewPrivs: 1`, `Seccomp: 2`, `CapEff: 0`, so the 2026-12-04 KPO change is live-verified
+        (pod only; the DAG run result is `tests/28`'s job). A `restricted` enforce
+        dry-run (`kubectl label --dry-run=server`) on `streaming` lists 9 violating pods; on
+        `database`, none. The `download-connectors` init container no longer exists (connectors
+        are baked into the beluga-flink image). CNPG needs nothing: 1.30's defaults are fully
+        restricted with a read-only root, and the render test pins the `Cluster` CRs to them.
+        Fix through the operators' CRs (`_operator-security-context.tpl`): `KafkaNodePool/mixed`
+        and `Kafka/beluga-kafka` `template.pod` (`runAsNonRoot`, `RuntimeDefault`, Strimzi's own
+        `fsGroup: 0` restated), `template.kafkaContainer` (restricted + read-only root),
+        `template.initContainer` (restricted; opt-in NodePort only, never observed live, so no
+        read-only root); entity operator `template.pod`, `topicOperatorContainer`,
+        `userOperatorContainer` (restricted + read-only root); FlinkDeployment top-level
+        `podTemplate` pod context (UID/GID 9999, since the image `USER` is the name `flink`) and
+        `flink-main-container` (restricted, no read-only root). The operator deep-merges
+        `jobManager.podTemplate` over the top-level one (the live JM has both templates' fields in
+        `flink-main-container`), so the JM gets them too. Read-only root evidence:
+        `find / -xdev -newermt 2026-11-30` in the running broker and both entity-operator
+        containers lists only mount-point directories; in the Flink JM/TM it lists
+        `/opt/flink/plugins/flink-s3-fs-hadoop-1.20.0/`, `/opt/flink/log/*.log` and `/tmp/*`.
+        Server dry-run with `--validate=strict` of the rendered `Kafka`, `KafkaNodePool` and
+        `FlinkDeployment` is accepted and returns every field. Docker, same UID,
+        `--cap-drop ALL`, `no-new-privileges`: a single-node KRaft broker of the Strimzi Kafka
+        image with `--read-only` (tmpfs `/tmp`, `/var/opt/kafka`, data volume) created a topic and
+        round-tripped a message; the Strimzi topic and user operators started under `--read-only`
+        (they then fail only on the missing Kafka/API server); the beluga-flink JobManager served
+        `/overview`, and with `--read-only` it fails on `/opt/flink/plugins` and
+        `/opt/flink/conf/config.yaml`. Render test `tests/test_operator_workload_security_context.py`.
+        Residual: Flink `readOnlyRootFilesystem` (needs writable `plugins/` with the built-in
+        plugins copied in, `log/` and `/tmp`; proposed exception text in the PR, owner's call).
+        `streaming` stays at warn=`baseline` because the bootstrap-installed Strimzi and Flink
+        operator pods are unreviewed. Remaining: roll out and re-dump live.
 - [ ] `T-014` (`REQ-005`, `REQ-010`) Decide and implement the `grafana-external` outcome:
       route through `apisix-gateway` with a new `*.local.beluga.internal` subdomain, remove
       the direct NodePort (#138 reports no Grafana is installed, so its selector matches
