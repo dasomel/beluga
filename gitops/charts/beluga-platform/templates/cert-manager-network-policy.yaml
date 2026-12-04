@@ -1,9 +1,11 @@
-{{- if .Values.certManager.enabled }}
+{{- if and .Values.certManager.enabled .Values.certManager.ciliumEntityPolicies }}
 # cert-manager namespace-wide default-deny (Ingress + Egress), #125 T-011/T-015 (D-NP-CM-1).
 # Ownership: the bootstrap (scripts/gitops/01-argocd-bootstrap.sh) installs cert-manager from the pinned upstream
 # cert-manager.yaml (VERSIONS.md, configs/upstream-artifacts.sha256) and creates the namespace before ArgoCD; this
 # chart already declares the Namespace (platform-services.yaml) and the beluga-internal-ca Certificate in it
 # (cert-manager-issuer.yaml), so the namespace's policies live here, behind the same certManager.enabled switch.
+# The whole set (allows and deny) is also behind certManager.ciliumEntityPolicies: without the two Cilium rules the
+# deny would cut cert-manager off the API and the webhook off admission, so switching them off means no deny at all.
 # Pods (upstream static manifest v1.21.1: three Deployments, no init containers, no hostNetwork, no Job such as
 # startupapicheck), all labeled app.kubernetes.io/instance=cert-manager:
 #   - controller (component=controller): API watches/writes (Certificates, CertificateRequests, Secrets, Issuers),
@@ -18,10 +20,11 @@
 #     steady-state capture can miss (D-NP-STREAM-API-1): leader election, the webhook's serving CA Secret, the
 #     cainjector's first injection, the controller's ClusterIssuer CA Secret; all go to the API server only.
 #   - webhook 10250 from the API server (CiliumNetworkPolicy below): admission calls do not come from a pod, so a
-#     NetworkPolicy podSelector cannot admit them. With k3s --egress-selector-mode=cluster the API server reaches
-#     the pod through the agent tunnel of the pod's node (source: that node, entity host); a direct dial from
-#     another node arrives from its cilium_host address (entity remote-node, which carries no kube-apiserver
-#     label); an API server outside the cluster (or a direct dial from its node IP) is the kube-apiserver entity.
+#     NetworkPolicy podSelector cannot admit them. Observed live (Hubble, 2026-12-04, server-side dry-run of a
+#     Certificate): the API server dials from its node's cilium_host address (10.42.0.193 on master-1). With the
+#     webhook on the API server's node that source is identity 1 (host + kube-apiserver); with a target on a worker
+#     it is remote-node only (no kube-apiserver label; seen for the API server -> metrics-server 10250 call). An
+#     API server outside the cluster would be the kube-apiserver entity.
 #   - platform-system app=victoria-metrics -> 9402 on all three (files/observability/scrape.yml job cert-manager;
 #     victoria-metrics-egress already names cert-manager 9402).
 #   - cluster DNS, the mandatory first exception (the pods use the API server IP from the in-cluster env, but DNS
@@ -87,15 +90,13 @@ spec:
       ports:
         - protocol: TCP
           port: 9402
-{{- if .Values.certManager.ciliumEntityPolicies }}
 ---
 # Egress to the Kubernetes API for the controller, the cainjector and the webhook (watches, writes, leader-election
 # Leases in kube-system, the webhook's serving CA Secret at start-up). Same entity rule as
 # postgres-main-kube-apiserver-egress (D-NP-DB-1): KUBERNETES_SERVICE_HOST:443 is translated to the API server on
 # 6443. Additive with the NetworkPolicies above. Cost: Cilium CRD required (every supported environment runs Cilium).
-# Escape hatch: certManager.ciliumEntityPolicies=false (non-Cilium clusters) drops both CiliumNetworkPolicies, so
-# under the deny cert-manager has no API and the webhook no admission path: the cert-manager default-deny is then
-# unsupported (revert the template instead).
+# Escape hatch: certManager.ciliumEntityPolicies=false (non-Cilium clusters) drops every policy in this file (the
+# deny included), leaving the namespace unrestricted as before D-NP-CM-1.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -117,9 +118,9 @@ spec:
               protocol: TCP
 ---
 # Admission calls from the API server to the webhook's secure port (10250, the Service's targetPort `https`).
-# Entities (see the header): host = the pod's own node (k3s agent tunnel, egress-selector-mode=cluster; also an API
-# server on the same node), remote-node = another node's cilium_host address, kube-apiserver = the API server
-# endpoint address (direct dial or an API server outside the cluster). Port 10250 only: metrics 9402 stay
+# Entities (see the header): host/kube-apiserver = the API server's own node (webhook scheduled there),
+# remote-node = the API server node's cilium_host address seen from a worker (webhook scheduled on a worker),
+# kube-apiserver alone = an API server outside the cluster. Port 10250 only: metrics 9402 stay
 # VictoriaMetrics-only and healthz 6080 is kubelet-only. Residual: remote-node also covers host-network processes
 # on other nodes, which can therefore reach the webhook's admission port (TLS, no client auth, admission only).
 apiVersion: cilium.io/v2
@@ -140,7 +141,6 @@ spec:
         - ports:
             - port: "10250"
               protocol: TCP
-{{- end }}
 ---
 # Namespace-wide default-deny, applied after the allows above (sync-wave -2).
 apiVersion: networking.k8s.io/v1

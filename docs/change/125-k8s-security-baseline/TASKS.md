@@ -274,13 +274,16 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         `CiliumNetworkPolicy` `toEntities: [kube-apiserver]`; VictoriaMetrics scrapes all three on 9402; the webhook
         (`failurePolicy: Fail`, Service 443 -> 10250) receives admission calls from the API server, which a pod selector
         cannot admit, so a second `CiliumNetworkPolicy` admits 10250 `fromEntities: [kube-apiserver, host,
-        remote-node]` (k3s `--egress-selector-mode=cluster` dials through the agent tunnel of the pod's node, so the
-        source is that node's `host`; a direct dial from another node is its `cilium_host` address, `remote-node` with
-        no `kube-apiserver` label, checked with `cilium identity get`/`cilium ip list`). No ACME/Vault/Venafi issuer, so
+        remote-node]` (the API server dials from its node's `cilium_host` address: identity 1, `host` +
+        `kube-apiserver`, when the webhook is on that node; `remote-node` only, with no `kube-apiserver` label, when it
+        is on a worker; checked with `cilium identity get`/`cilium ip list`). No ACME/Vault/Venafi issuer, so
         no external egress. Live evidence (2026-12-03/04, before the change): `hubble observe --namespace cert-manager`
         on all four agents, ring buffers plus a follow capture 23:53-00:05 UTC, showed exactly the three pods to the API
-        server 6443, VictoriaMetrics to 9402 and kubelet probes, no drops. Not observed and kept from configuration:
-        API server -> webhook 10250 (no cert-manager write in the window) and DNS. Runbook:
+        server 6443, VictoriaMetrics to 9402 and kubelet probes, no drops. API server -> webhook 10250 was not in that
+        passive window; the independent review observed it live (Hubble, 2026-12-04) during a server-side dry-run of a
+        Certificate: from 10.42.0.193 as identity 1 to the webhook on `master-1`, FORWARDED; the worker case (identity
+        6, `remote-node`) was seen on the API server -> `metrics-server` 10250 call. Not observed and kept from
+        configuration: DNS. Runbook:
         `docs/runbooks/cert-manager-network-policy.md`. Remaining: restart the three Deployments under the deny and run
         `tests/43`.
 - [ ] `T-012` (`REQ-003`) Fix the 6 workloads (and their init containers) with a runtime
@@ -415,8 +418,9 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         up, `default` and unlabeled pods denied). Four namespaces remain.
       - 2026-12-04: **`cert-manager` default-deny, static (live-pending).**
         `beluga-platform` `cert-manager-network-policy.yaml` adds `default-deny-all` (Ingress+Egress, sync-wave -2) after
-        two NetworkPolicies and two `CiliumNetworkPolicy` allows (sync-wave -3, behind the new
-        `certManager.ciliumEntityPolicies`, default `true`). `cert-manager` was never in G7's baseline (no chart
+        two NetworkPolicies and two `CiliumNetworkPolicy` allows (sync-wave -3); the whole set, deny included, is behind
+        the new `certManager.ciliumEntityPolicies` (default `true`; `false` renders no cert-manager policy, since the
+        deny without the Cilium API/admission rules would break cert-manager). `cert-manager` was never in G7's baseline (no chart
         workload); it is removed from `EXTRA_DEFAULT_DENY_BASELINE` in `check-k8s-security-baseline.py` (SE-012 now
         covers `argocd` only). The alerting network contract pins both CNPs and the VictoriaMetrics-only 9402 rule.
         Every shipped beluga-platform profile renders (default, Vagrant, Kakao); `tests/test_cert_manager_netpol.py`

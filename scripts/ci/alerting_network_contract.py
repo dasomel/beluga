@@ -115,8 +115,8 @@ STREAMING_FQDN_SPECS = {
 STREAMING_SPECS = {**STREAMING_ENTITY_SPECS, **STREAMING_FQDN_SPECS}
 
 # D-NP-CM-1 (#125): under the cert-manager default-deny the three cert-manager pods reach only the API server entity,
-# and only the API server (its endpoint, the pod's own node through the k3s agent tunnel, or another node's
-# cilium_host address) reaches the webhook, on its admission port only. Cost: a policy edit needs this contract
+# and only the API server (host/kube-apiserver on its own node, remote-node from a worker, observed live 2026-12-04
+# with a server-side dry-run) reaches the webhook, on its admission port only. Cost: a policy edit needs this contract
 # updated; escape hatch: revert the cert-manager default-deny commit.
 CERT_MANAGER_SPECS = {
     'cert-manager-kube-apiserver-egress': {

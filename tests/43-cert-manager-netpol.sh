@@ -132,7 +132,7 @@ for np in default-deny-all allow-cluster-dns cert-manager-metrics-ingress; do
 done
 for cnp in cert-manager-kube-apiserver-egress cert-manager-webhook-apiserver-ingress; do
   if ! kubectl -n "${NS}" get ciliumnetworkpolicy "${cnp}" >/dev/null 2>&1; then
-    log_error "CiliumNetworkPolicy ${NS}/${cnp} not found (certManager.ciliumEntityPolicies=false is unsupported under the deny)"
+    log_error "CiliumNetworkPolicy ${NS}/${cnp} not found (certManager.ciliumEntityPolicies=false renders no deny either: partial or hand-edited deployment)"
     exit 1
   fi
 done

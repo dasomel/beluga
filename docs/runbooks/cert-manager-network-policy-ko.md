@@ -52,9 +52,13 @@ Hubble: Cilium 에이전트 네 개 모두에서 `hubble observe --namespace cer
 | webhook(`master-1`) | API 서버 192.168.77.10(`host`) | 6443 | `cert-manager-kube-apiserver-egress` |
 | `platform-system/victoria-metrics-0` | controller, cainjector, webhook | 9402 | `cert-manager-metrics-ingress` |
 | 노드(`host`, kubelet 프로브) | webhook 6080, controller 9403 | | 정책 대상 아님 |
+| API 서버, `master-1`의 `cilium_host` 10.42.0.193에서(아이덴티티 1: `reserved:host` + `reserved:kube-apiserver`) | webhook(`master-1`) | 10250 | `cert-manager-webhook-apiserver-ingress` |
 
-창에서 관측되지 않았지만 구성상 유지: API 서버 -> webhook 10250(어드미션은 cert-manager 객체 쓰기 때만 일어나며 창 안에
-없었다)과 DNS(파드는 in-cluster 환경의 API 서버 IP를 쓴다; 모든 커버된 네임스페이스의 필수 첫 예외).
+어드미션 행은 수동 캡처에는 없었다(어드미션은 cert-manager 객체 쓰기 때만 일어난다). 독립 리뷰가 Certificate의
+`kubectl apply --dry-run=server` 중에 라이브로 관측했다(Hubble, 2026-12-04): 10.42.0.193에서 아이덴티티 1로 FORWARDED.
+워커에 스케줄된 웹훅은 같은 리뷰가 대역으로 확인했다. API 서버가 `worker-1`의 `metrics-server` 10250을 호출할 때 출발지는
+역시 10.42.0.193이었고, 거기서는 아이덴티티 6(`reserved:remote-node`뿐)이었다. 관측되지 않았지만 구성상 유지: DNS(파드는
+in-cluster 환경의 API 서버 IP를 쓴다; 모든 커버된 네임스페이스의 필수 첫 예외).
 
 `cilium identity get`과 `cilium ip list`로 확인한 아이덴티티: API 서버 자신의 노드에서 API 서버는 아이덴티티 1
 (`reserved:host` + `reserved:kube-apiserver`); 다른 노드에서 192.168.77.10은 `reserved:kube-apiserver` +
@@ -70,15 +74,15 @@ Hubble: Cilium 에이전트 네 개 모두에서 `hubble observe --namespace cer
 | webhook(`component=webhook`) | `kube-apiserver`, `host`, `remote-node` 엔티티 -> 10250 | `CiliumNetworkPolicy` `cert-manager-webhook-apiserver-ingress`(`fromEntities`) | 어드미션 호출 |
 
 웹훅에 `fromEntities`를 쓰는 이유: 어드미션 호출은 파드가 아니라 API 서버에서 오므로 NetworkPolicy의
-`podSelector`/`namespaceSelector`로는 허용할 수 없다. 출발지는 API 서버가 어떻게 다이얼하느냐에 달렸다: k3s는
-`--egress-selector-mode=cluster`(`scripts/cluster/02-k8s-init.sh`)로 돌아 API 서버가 파드가 있는 노드의 에이전트
-터널로 접속하므로 연결은 그 노드(`host`)에서 온다; API 서버 노드에서 다른 노드의 파드로 직접 다이얼하면 그 노드의
-`cilium_host` 주소(`remote-node`, `kube-apiserver` 레이블 없음)에서 온다; 클러스터 밖 API 서버나 노드 IP에서의 다이얼은
-`kube-apiserver`다. 세 가지를 모두 적어 웹훅이 어느 노드에 스케줄되든, 지원 환경 어디서든 동작하게 한다.
+`podSelector`/`namespaceSelector`로는 허용할 수 없다. 라이브 관측(위): API 서버는 자기 노드의 `cilium_host` 주소에서
+웹훅으로 다이얼한다. 웹훅이 API 서버 노드에 있으면 그 출발지는 아이덴티티 1(`host` + `kube-apiserver`)이고, 웹훅이 워커에
+있으면 `kube-apiserver` 레이블 없는 `remote-node`뿐이다. 클러스터 밖 API 서버라면 `kube-apiserver`다. 세 가지를 모두 적어
+웹훅이 어느 노드에 스케줄되든, 지원 환경 어디서든 동작하게 한다.
 
-두 CiliumNetworkPolicy는 `certManager.ciliumEntityPolicies`(기본 `true`)로 켜고 끈다. Cilium이 없는 클러스터에서만
-`false`로 둔다: 그러면 deny 아래에서 cert-manager는 API가, 웹훅은 어드미션 경로가 없으므로 cert-manager default-deny는
-그 환경에서 지원되지 않는다(대신 템플릿을 되돌린다). `tests/43`은 둘 다 요구한다.
+default-deny를 포함한 정책 전체가 `certManager.ciliumEntityPolicies`(기본 `true`)로 켜고 꺼진다. Cilium이 없는
+클러스터에서만 `false`로 둔다: 두 CiliumNetworkPolicy 없이 deny만 있으면 cert-manager는 API가, 웹훅은 어드미션이 끊기므로
+`false`는 cert-manager 정책을 하나도 렌더하지 않는다(D-NP-CM-1 이전처럼 네임스페이스 무제한). `tests/43`은 전체 집합을
+요구한다.
 
 의도적으로 막는 것: 어떤 파드든(다른 cert-manager 파드 포함) 10250, 9402, 9403, 6080으로; DNS와 API 서버 외 모든 egress.
 모든 발급자가 `selfSigned`나 `ca`라 컨트롤러는 외부 egress가 필요 없다; ACME, Vault, Venafi 발급자는 먼저 여기에 명시
@@ -127,11 +131,14 @@ conntrack) 세 Deployment가 deny 아래에서 재시작해야 deny가 증명된
 Certificate(웨이브 -3)를 적용하는데 그 갱신에 웹훅이 필요하다. 비상 조치: 상위 `beluga-root`의 자동 동기화를 먼저 끄고
 `beluga-platform`도 끈다(`argocd app set beluga-root --sync-policy none`,
 `argocd app set beluga-platform --sync-policy none`). 그다음
-`kubectl -n cert-manager delete networkpolicy default-deny-all`(어드미션이 즉시 회복)로 풀고 고쳐 나간다. 수정이 git에
+`kubectl -n cert-manager delete networkpolicy,ciliumnetworkpolicy --all`로 풀고 고쳐 나간다. `default-deny-all`만
+지우면 부족하다: 파드를 선택하는 정책이 하나라도 남으면 그 파드는 해당 방향으로 계속 격리되므로(웹훅 ingress는
+`cert-manager-webhook-apiserver-ingress`와 `cert-manager-metrics-ingress`, 모든 파드의 egress는 `allow-cluster-dns`와
+`cert-manager-kube-apiserver-egress`) 다섯 개가 모두 사라져야 네임스페이스가 다시 열린다. 수정이 git에
 들어가면 둘 다 다시 켜고(`argocd app set beluga-platform --sync-policy automated --auto-prune --self-heal`, 이어서
 `beluga-root`) `argocd app get <app> -o json | jq '.spec.syncPolicy.automated'`로 확인한다.
 
-정책은 파드만 선택한다: k3s, sshd, API 서버는 계속 접근 가능하므로 클러스터는 언제나 `kubectl`로 복구할 수 있다. deny 제거에
+정책은 파드만 선택한다: k3s, sshd, API 서버는 계속 접근 가능하므로 클러스터는 언제나 `kubectl`로 복구할 수 있다. 정책 제거에
 재시작은 필요 없다.
 
 ## 검증

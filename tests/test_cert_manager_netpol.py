@@ -13,8 +13,8 @@ For every shipped beluga-platform value profile (chart default, Vagrant Applicat
    cert-manager Services on 9402, and victoria-metrics-egress admits that flow.
 4. No issuer in either chart needs network egress from the controller (only selfSigned/ca issuers; an ACME, Vault or
    Venafi issuer would need an explicit allow here first).
-5. certManager.ciliumEntityPolicies=false drops only the two CiliumNetworkPolicies; certManager.enabled=false drops
-   every cert-manager policy.
+5. certManager.ciliumEntityPolicies=false drops every cert-manager policy, the deny included (no deny without the
+   Cilium API/admission rules); certManager.enabled=false drops every cert-manager policy too.
 6. The live test is registered in tests/run-all.sh and probes the webhook with a server-side dry-run.
 """
 import os
@@ -173,12 +173,15 @@ class CertManagerNetpolRender(unittest.TestCase):
                     self.assertTrue({"selfSigned", "ca"} & set(issuer["spec"]), issuer["metadata"]["name"])
         self.assertTrue([d for d in self.profiles["chart default"] if d["kind"] == "ClusterIssuer"])
 
-    def test_cilium_switch_drops_only_the_entity_rules(self):
+    def test_cilium_switch_drops_the_whole_set(self):
+        # Without the API and admission CiliumNetworkPolicies the deny would break cert-manager, so the switch removes
+        # the deny and the plain allows with them, and nothing else.
         on = self.profiles["chart default"]
         off = render(PLATFORM, "beluga-platform", "--set", "certManager.ciliumEntityPolicies=false")
-        self.assertFalse(by_kind(off, "CiliumNetworkPolicy"))
-        strip = [d for d in on if not (d["kind"] == "CiliumNetworkPolicy" and d["metadata"]["name"] in CNPS)]
-        self.assertEqual(len(strip), len(on) - 2)
+        self.assertFalse(by_kind(off, "CiliumNetworkPolicy") or by_kind(off, "NetworkPolicy"))
+        strip = [d for d in on if not (d["kind"] in {"NetworkPolicy", "CiliumNetworkPolicy"}
+                                       and d["metadata"].get("namespace") == NS)]
+        self.assertEqual(len(strip), len(on) - len(POLICIES | CNPS))
         self.assertEqual(off, strip)
         disabled = render(PLATFORM, "beluga-platform", "--set", "certManager.enabled=false")
         self.assertFalse(by_kind(disabled, "NetworkPolicy") or by_kind(disabled, "CiliumNetworkPolicy"))

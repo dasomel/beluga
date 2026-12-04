@@ -54,10 +54,14 @@ follow capture 23:53-00:05 UTC. No drops.
 | webhook (`master-1`) | API server 192.168.77.10 (`host`) | 6443 | `cert-manager-kube-apiserver-egress` |
 | `platform-system/victoria-metrics-0` | controller, cainjector, webhook | 9402 | `cert-manager-metrics-ingress` |
 | node (`host`, kubelet probes) | webhook 6080, controller 9403 | | not subject to policy |
+| API server, from `master-1`'s `cilium_host` 10.42.0.193 (identity 1: `reserved:host` + `reserved:kube-apiserver`) | webhook (`master-1`) | 10250 | `cert-manager-webhook-apiserver-ingress` |
 
-Not seen in the window and kept from configuration: API server -> webhook 10250 (admission happens only on a write of a
-cert-manager object; none in the window) and DNS (the pods use the API server IP from the in-cluster environment; the
-rule is the mandatory first exception of every covered namespace).
+The admission row was not in the passive capture (admission happens only on a write of a cert-manager object). It
+was observed live by the independent review (Hubble, 2026-12-04) during a `kubectl apply --dry-run=server` of a
+Certificate: FORWARDED from 10.42.0.193 as identity 1. For a webhook scheduled on a worker the same review used a
+stand-in, the API server calling `metrics-server` on `worker-1` at 10250: the source was again 10.42.0.193, there as
+identity 6 (`reserved:remote-node` only). Not seen and kept from configuration: DNS (the pods use the API server IP
+from the in-cluster environment; the rule is the mandatory first exception of every covered namespace).
 
 Identities checked with `cilium identity get` and `cilium ip list`: on the API server's own node the API server is
 identity 1 (`reserved:host` + `reserved:kube-apiserver`); on other nodes 192.168.77.10 is
@@ -74,16 +78,16 @@ identity 1 (`reserved:host` + `reserved:kube-apiserver`); on other nodes 192.168
 | webhook (`component=webhook`) | `kube-apiserver`, `host`, `remote-node` entities -> 10250 | `CiliumNetworkPolicy` `cert-manager-webhook-apiserver-ingress` (`fromEntities`) | admission calls |
 
 Why `fromEntities` for the webhook: admission calls come from the API server, not from a pod, so a NetworkPolicy
-`podSelector`/`namespaceSelector` cannot admit them. The source depends on how the API server dials: k3s runs with
-`--egress-selector-mode=cluster` (`scripts/cluster/02-k8s-init.sh`), so the API server reaches a pod through the
-agent tunnel of the pod's node and the connection arrives from that node (`host`); a direct dial from the API
-server's node to a pod elsewhere arrives from its `cilium_host` address (`remote-node`, no `kube-apiserver` label);
-an API server outside the cluster or a dial from its node IP is `kube-apiserver`. All three are listed so the webhook
-works wherever it is scheduled and on every supported environment.
+`podSelector`/`namespaceSelector` cannot admit them. Observed live (above): the API server dials the webhook from its
+node's `cilium_host` address. With the webhook on the API server's node that source is identity 1 (`host` +
+`kube-apiserver`); with the webhook on a worker it is `remote-node` only, with no `kube-apiserver` label. An API
+server outside the cluster would be `kube-apiserver`. All three are listed so the webhook works wherever it is
+scheduled and on every supported environment.
 
-Both CiliumNetworkPolicies are gated by `certManager.ciliumEntityPolicies` (default `true`). Set it to `false` only
-on a cluster without Cilium: cert-manager then has no API and the webhook no admission path under the deny, so the
-cert-manager default-deny is unsupported there (revert the template instead). `tests/43` requires both.
+The whole policy set, the default-deny included, is gated by `certManager.ciliumEntityPolicies` (default `true`).
+Set it to `false` only on a cluster without Cilium: without the two CiliumNetworkPolicies the deny would cut
+cert-manager off the API and the webhook off admission, so `false` renders no cert-manager policy at all (the
+namespace is unrestricted, as before D-NP-CM-1). `tests/43` requires the full set.
 
 Not allowed on purpose: any pod (including other cert-manager pods) to 10250, 9402, 9403 or 6080; any egress except
 DNS and the API server. The controller needs no external egress because every issuer is `selfSigned` or `ca`; an
@@ -135,12 +139,16 @@ If the webhook path is what broke, the revert sync can itself fail: ArgoCD appli
 Certificate (wave -3) before it prunes, and that update needs the webhook. Break-glass: disable auto-sync on the
 parent `beluga-root` first, then on `beluga-platform` (`argocd app set beluga-root --sync-policy none`,
 `argocd app set beluga-platform --sync-policy none`), then
-`kubectl -n cert-manager delete networkpolicy default-deny-all` (admission works again at once), and fix forward.
+`kubectl -n cert-manager delete networkpolicy,ciliumnetworkpolicy --all`, and fix forward. Deleting only
+`default-deny-all` is not enough: every remaining policy that selects a pod keeps that pod isolated in its direction
+(the webhook's ingress through `cert-manager-webhook-apiserver-ingress` and `cert-manager-metrics-ingress`, every pod's
+egress through `allow-cluster-dns` and `cert-manager-kube-apiserver-egress`), so the namespace is open again only when
+all five are gone.
 Once the fix is in git, re-enable both (`argocd app set beluga-platform --sync-policy automated --auto-prune
 --self-heal`, then the same for `beluga-root`) and check `argocd app get <app> -o json | jq '.spec.syncPolicy.automated'`.
 
 Policies select pods only: k3s, sshd and the API server stay reachable, so the cluster is always recoverable with
-`kubectl`. Removing the deny needs no restart.
+`kubectl`. Removing the policies needs no restart.
 
 ## Verification
 
