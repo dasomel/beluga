@@ -28,7 +28,10 @@ kubectl --kubeconfig "${KUBECONFIG:-${SCRIPT_DIR}/../.kube/config}" config view 
 export KUBECONFIG="${CHECK_DIR}/kubeconfig"
 
 RESOLV="/etc/beluga/k3s-resolv.conf"
-PROBE_HOSTS="${DNS_PROBE_HOSTS:-github.com ghcr.io quay.io}"
+# github.com only: under the argocd default-deny (D-NP-ARGO-1) the repo-server reaches no other internet host, so a
+# helm pull elsewhere would hang on TCP after a successful lookup. Other hosts via DNS_PROBE_HOSTS on a cluster
+# without that policy.
+PROBE_HOSTS="${DNS_PROBE_HOSTS:-github.com}"
 fail=0
 
 log_info "[TEST 36] Cluster DNS upstream: Go (EDNS) lookups through CoreDNS (D-POD-DNS-3)"

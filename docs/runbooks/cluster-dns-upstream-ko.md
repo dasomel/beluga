@@ -69,7 +69,8 @@ CoreDNS만 고치는 방법은 이들을 NAT DNS에 남긴다.
 (`beluga.server`)은 그대로다.
 
 **D-POD-DNS-3, 회귀 테스트.** `tests/36-cluster-dns-upstream.sh`(라이브, `tests/run-all.sh` 포함)가
-argocd-repo-server 안에서 github.com, ghcr.io, quay.io의 없는 차트를 `helm pull`한다. CoreDNS를 거치는
+argocd-repo-server 안에서 github.com의 없는 차트를 `helm pull`한다(argocd default-deny, D-NP-ARGO-1이
+repo-server를 그 호스트로 제한한 뒤로는 github.com만; `DNS_PROBE_HOSTS`로 다른 호스트를 더한다). CoreDNS를 거치는
 EDNS 포함 Go 조회이며 `no such host`가 아니라 HTTP 상태로 실패해야 한다. Vagrant 레퍼런스 클러스터에서는
 모든 노드의 kubelet `resolvConf`가 Beluga 파일이고 Corefile이 k3s의 `forward . /etc/resolv.conf`인지도
 요구한다. 오프라인 `tests/test_pod_dns_upstream.py`(`make validate` 포함)가 헬퍼, 게이트, 부트스트랩

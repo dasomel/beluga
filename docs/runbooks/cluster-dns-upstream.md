@@ -70,7 +70,8 @@ when the drop-in exists (Kakao and Colima keep the old rewrite). The `local.belu
 block in `coredns-custom` (`beluga.server`) is unchanged.
 
 **D-POD-DNS-3, regression test.** `tests/36-cluster-dns-upstream.sh` (live, in `tests/run-all.sh`)
-runs `helm pull` of a missing chart on github.com, ghcr.io and quay.io inside argocd-repo-server.
+runs `helm pull` of a missing chart on github.com inside argocd-repo-server (only github.com since the argocd
+default-deny, D-NP-ARGO-1, limits the repo-server to that host; `DNS_PROBE_HOSTS` adds others).
 That is a Go lookup with EDNS through CoreDNS: it must fail with an HTTP status, never
 `no such host`. On the Vagrant reference cluster it also requires every node's kubelet `resolvConf`
 to be the Beluga file and the Corefile to have k3s's `forward . /etc/resolv.conf`. The offline

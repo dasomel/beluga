@@ -67,7 +67,7 @@
 
 ## 2. 커스텀 리소스 및 오퍼레이터 관리 자산 (Custom Resources & Operators)
 
-프로파일 전체에서 고유한 커스텀 리소스 총 68개가 선언되어 있습니다.
+프로파일 전체에서 고유한 커스텀 리소스 총 70개가 선언되어 있습니다.
 
 | 커스텀 리소스 식별자 | 종류 (Kind) | API 버전 | 네임스페이스 | 제어 오퍼레이터 | 프로파일 | 선언 매니페스트 출처 |
 |---|---|---|---|---|---|---|
@@ -77,6 +77,8 @@
 | `ApisixUpstream/analytics/trino` | ApisixUpstream | `apisix.apache.org/v2` | `analytics` | APISIX Ingress Controller | default | [`beluga-data/templates/10-apisix-route.yaml`](../gitops/charts/beluga-data/templates/10-apisix-route.yaml) |
 | `Certificate/analytics/trino-coordinator-tls` | Certificate | `cert-manager.io/v1` | `analytics` | cert-manager | default | [`beluga-data/templates/06-trino.yaml`](../gitops/charts/beluga-data/templates/06-trino.yaml) |
 | `CiliumNetworkPolicy/analytics/superset-package-index-egress` | CiliumNetworkPolicy | `cilium.io/v2` | `analytics` | Cilium | default | [`beluga-data/templates/08b-analytics-network-policy.yaml`](../gitops/charts/beluga-data/templates/08b-analytics-network-policy.yaml) |
+| `CiliumNetworkPolicy/argocd/beluga-argocd-kube-apiserver-egress` | CiliumNetworkPolicy | `cilium.io/v2` | `argocd` | Cilium | default | [`beluga-platform/templates/argocd-network-policy.yaml`](../gitops/charts/beluga-platform/templates/argocd-network-policy.yaml) |
+| `CiliumNetworkPolicy/argocd/beluga-argocd-repo-server-github-egress` | CiliumNetworkPolicy | `cilium.io/v2` | `argocd` | Cilium | default | [`beluga-platform/templates/argocd-network-policy.yaml`](../gitops/charts/beluga-platform/templates/argocd-network-policy.yaml) |
 | `Certificate/cert-manager/beluga-internal-ca` | Certificate | `cert-manager.io/v1` | `cert-manager` | cert-manager | default | [`beluga-platform/templates/cert-manager-issuer.yaml`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml) |
 | `CiliumNetworkPolicy/cert-manager/cert-manager-kube-apiserver-egress` | CiliumNetworkPolicy | `cilium.io/v2` | `cert-manager` | Cilium | default | [`beluga-platform/templates/cert-manager-network-policy.yaml`](../gitops/charts/beluga-platform/templates/cert-manager-network-policy.yaml) |
 | `CiliumNetworkPolicy/cert-manager/cert-manager-webhook-apiserver-ingress` | CiliumNetworkPolicy | `cilium.io/v2` | `cert-manager` | Cilium | default | [`beluga-platform/templates/cert-manager-network-policy.yaml`](../gitops/charts/beluga-platform/templates/cert-manager-network-policy.yaml) |

@@ -30,6 +30,17 @@ certManager:
   # default-deny included (without the two Cilium rules the deny would cut off the API and admission).
   ciliumEntityPolicies: true
 
+# D-NP-ARGO-1 (#125): the bootstrap-installed ArgoCD namespace under a default-deny
+# (templates/argocd-network-policy.yaml, every policy labeled beluga.internal/policy-set=argocd-default-deny). Two
+# CiliumNetworkPolicies carry what a NetworkPolicy cannot: the Kubernetes API for the controller, server,
+# applicationset/notifications controllers, dex and redis's secret-init (beluga-argocd-kube-apiserver-egress,
+# toEntities kube-apiserver) and the repo-server's git fetches from github.com (beluga-argocd-repo-server-github-egress,
+# toFQDNs + DNS proxy rule). Cost: Cilium CRD and DNS proxy required; a missing flow stops GitOps itself.
+# Escape hatch: false on a non-Cilium cluster drops every argocd policy, the default-deny included; on a live
+# cluster whose ArgoCD is already cut off use the kubectl break-glass in docs/runbooks/argocd-network-policy.md.
+argocd:
+  ciliumPolicies: true
+
 # 이슈 #366(오너 결정 2026-11-09): VictoriaMetrics single-node + Grafana. 32GB 프로파일에 맞춘
 # 작은 requests/limits와 짧은 보존. 로그는 이번 범위에서 Kubernetes Events만 쓴다(Loki 없음).
 # 이미지는 태그+digest로 고정한다(VERSIONS.md가 버전 원천, 라이선스 예외는 policies/license-policy.yaml).
