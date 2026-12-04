@@ -109,6 +109,7 @@ validate:
 	python3 tests/test_analytics_netpol.py
 	python3 tests/test_database_netpol.py
 	python3 tests/test_streaming_netpol.py
+	python3 tests/test_cert_manager_netpol.py
 	python3 tests/test_airflow_bounded_shutdown.py
 	python3 tests/test_openldap_tls_hook.py
 	@echo "Checking reviewed VERSIONS.md license changes (base optional)..."

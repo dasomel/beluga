@@ -49,13 +49,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 CHARTS = ("beluga-platform", "beluga-data")
 NETWORKPOLICY_BASELINE = Path(__file__).with_name("networkpolicy-baseline.yaml")
 
-# D1: Reuse issue #11's reviewed NetworkPolicy baseline for workload namespaces;
-# cert-manager has no standard PodSpec workload, so issue #11 intentionally does
-# not cover it. This one extra namespace exception remains visible until its
-# default-deny is rolled out with live traffic evidence (issue #125).
+# D1: Reuse issue #11's reviewed NetworkPolicy baseline for workload namespaces.
+# cert-manager left this set with its chart-rendered default-deny (#125 T-015, D-NP-CM-1); it may not return.
 # argocd (D-MSSO-16): bootstrap-owned, the chart renders only a get-only Role/RoleBinding there (no workload),
 # so it appears as a referenced namespace; its policy/PSA rollout belongs to the bootstrap, not this chart.
-EXTRA_DEFAULT_DENY_BASELINE = {"cert-manager", "argocd"}
+EXTRA_DEFAULT_DENY_BASELINE = {"argocd"}
 
 # D2: Pin current pre-rollout gaps by (kind, namespace, name) and exact
 # container set. The extra kind key prevents same-name workload collisions;

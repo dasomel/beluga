@@ -52,7 +52,7 @@ dasomel/beluga#125) and covers `REQ-009`, `REQ-011` and `REQ-013`.
 | [SE-009](#se-009-seaweedfs-sync-data-dir-root-init-container) | `runAsNonRoot` (`REQ-003`) | `storage/seaweedfs`, `storage/seaweedfs-backup-copy` init `sync-data-dir` | `accepted, gate-pinned` | none recorded |
 | [SE-010](#se-010-streaming-at-warnbaseline) | Pod Security `restricted` (`REQ-001`, `REQ-004`) | `streaming` | `interim` | `T-013` live review |
 | [SE-011](#se-011-networkpolicy-default-deny-ratchet-g7) | Default-deny ingress+egress (`REQ-001`) | 6 namespaces | `accepted, gate-pinned` | per-namespace `T-011`/`T-015` |
-| [SE-012](#se-012-cert-manager-and-argocd-default-deny) | Default-deny ingress+egress (`REQ-001`) | `cert-manager`, `argocd` | `accepted, gate-pinned` | `T-015` |
+| [SE-012](#se-012-cert-manager-and-argocd-default-deny) | Default-deny ingress+egress (`REQ-001`) | `argocd` (`cert-manager` removed 2026-12-04, D-NP-CM-1) | `accepted, gate-pinned` | `T-015` |
 | [SE-013](#se-013-ci-egress-in-releaseyml) | CI egress `block` (D-CI-EGRESS-1) | `release.yml` jobs `gate`, `release` | `closed` (2026-12-04) | next tagged release proves the block lists |
 | [SE-014](#se-014-kafka-plaintext-listeners) | Listener TLS + authentication (`REQ-010`) | `streaming/beluga-kafka` `plain` 9092, `external` NodePort | `accepted, gate-pinned` | review by 2027-03-31 (enforced) |
 
@@ -93,7 +93,7 @@ the `argocd` default-deny gap.
 | Field | Value |
 |---|---|
 | Control | Separate external (public) and internal (private) Gateway/LoadBalancer classes. |
-| Scope | `platform-system/apisix-gateway`, the only accepted non-`ClusterIP` Service (`SERVICE_BASELINE`, [`check-k8s-security-baseline.py:138`](../scripts/ci/check-k8s-security-baseline.py#L138)). |
+| Scope | `platform-system/apisix-gateway`, the only accepted non-`ClusterIP` Service (`SERVICE_BASELINE`, [`check-k8s-security-baseline.py:136`](../scripts/ci/check-k8s-security-baseline.py#L136)). |
 | Reason (topology) | On Vagrant every domain resolves only through `/etc/hosts` to the single MetalLB VIP on the host-only `vmnet12` network (`192.168.77.0/24`, [`Vagrantfile:31-35`](../Vagrantfile#L31-L35), [`Vagrantfile:74`](../Vagrantfile#L74)); there is no public internet exposure to separate from. |
 | Review already triggered | **The Kakao profile meets the "public VIP / cloud mode" trigger.** It puts the gateway behind an NLB with a public IP on 80/443 ([`csp/kakao-cloud/README.md:11`](../csp/kakao-cloud/README.md#L11), [`modules/loadbalancer/main.tf:88-89`](../csp/kakao-cloud/terraform/modules/loadbalancer/main.tf#L88-L89)). The N/A rationale therefore holds only for Vagrant; for Kakao the separation decision is open. |
 | Compensating controls | Kakao: nodes have no public IP, the node security group admits no public ingress except the gateway NodePorts from the NLB ([`modules/security/main.tf`](../csp/kakao-cloud/terraform/modules/security/main.tf)), and the Kubernetes API is never public ([`csp/kakao-cloud/README.md:61`](../csp/kakao-cloud/README.md#L61)). Both profiles: gateway OIDC with `allowedGroups` on management routes (D-MSSO-14), APISIX rate and body-size limits (C06). |
@@ -125,7 +125,7 @@ the `argocd` default-deny gap.
 | Compensating controls | Bootstrap-owned and not reconciled by the charts; component versions are pinned and checksum-verified (`fetch_verified`, [`03-cni-metallb.sh:50`](../scripts/cluster/03-cni-metallb.sh#L50)). |
 | Owner | @dasomel (#125 Change Package owner; not separately confirmed). |
 | Expiry / review trigger | Annual review with evidence that the upstream component still needs the privilege. |
-| Evidence | [`CHANGE.md:234-239`](change/125-k8s-security-baseline/CHANGE.md#L234-L239) (`REQ-013`), `AC-012`; not labeled today ([`check-k8s-security-baseline.py:103-104`](../scripts/ci/check-k8s-security-baseline.py#L103-L104), `T-010` remaining). |
+| Evidence | [`CHANGE.md:234-239`](change/125-k8s-security-baseline/CHANGE.md#L234-L239) (`REQ-013`), `AC-012`; not labeled today ([`check-k8s-security-baseline.py:101-102`](../scripts/ci/check-k8s-security-baseline.py#L101-L102), `T-010` remaining). |
 | Status | `proposed permanent (CHANGE.md Draft)`; the labels are not applied yet (`T-010`). |
 
 ### SE-006 metallb-system Pod Security
@@ -138,7 +138,7 @@ the `argocd` default-deny gap.
 | Compensating controls | Bootstrap-owned; on Vagrant the announced VIP is on the host-only network only. |
 | Owner | @dasomel (#125 Change Package owner; not separately confirmed). |
 | Expiry / review trigger | Annual review with evidence that the upstream component still needs the privilege. |
-| Evidence | [`CHANGE.md:234-239`](change/125-k8s-security-baseline/CHANGE.md#L234-L239), `AC-012`; not labeled today ([`check-k8s-security-baseline.py:103-104`](../scripts/ci/check-k8s-security-baseline.py#L103-L104)). |
+| Evidence | [`CHANGE.md:234-239`](change/125-k8s-security-baseline/CHANGE.md#L234-L239), `AC-012`; not labeled today ([`check-k8s-security-baseline.py:101-102`](../scripts/ci/check-k8s-security-baseline.py#L101-L102)). |
 | Status | `proposed permanent (CHANGE.md Draft)`; the labels are not applied yet (`T-010`). |
 
 ### SE-007 argocd Pod Security labels and default-deny
@@ -148,10 +148,10 @@ the `argocd` default-deny gap.
 | Control | Pod Security labels (`REQ-013`) and default-deny ingress+egress (`REQ-001`). |
 | Scope | `argocd`. |
 | Reason | The namespace is created by the bootstrap ([`01-argocd-bootstrap.sh:373-378`](../scripts/gitops/01-argocd-bootstrap.sh#L373-L378)) from upstream manifests, not by a chart, so no chart template can label it. The chart renders only a get-only Role/RoleBinding there (D-MSSO-16). This is **not** proposed as a permanent exception: the proposed target (`REQ-013`, Change Package `Draft`) is `audit`/`warn=restricted`, then enforce at zero violations. |
-| Compensating controls | the bootstrap configures ArgoCD OIDC against Keycloak (`sync_sso_and_argocd_oidc`, [`01-argocd-bootstrap.sh:59-60`](../scripts/gitops/01-argocd-bootstrap.sh#L59-L60)); the chart's reader Role is get-only. Gate pinning: `argocd` is in `EXTRA_DEFAULT_DENY_BASELINE` and `PSA_BASELINE` ([`check-k8s-security-baseline.py:58`](../scripts/ci/check-k8s-security-baseline.py#L58), [`:88-89`](../scripts/ci/check-k8s-security-baseline.py#L88-L89)). |
+| Compensating controls | the bootstrap configures ArgoCD OIDC against Keycloak (`sync_sso_and_argocd_oidc`, [`01-argocd-bootstrap.sh:59-60`](../scripts/gitops/01-argocd-bootstrap.sh#L59-L60)); the chart's reader Role is get-only. Gate pinning: `argocd` is in `EXTRA_DEFAULT_DENY_BASELINE` and `PSA_BASELINE` ([`check-k8s-security-baseline.py:56`](../scripts/ci/check-k8s-security-baseline.py#L56), [`:86-87`](../scripts/ci/check-k8s-security-baseline.py#L86-L87)). |
 | Owner | @dasomel (#125 Change Package owner; not separately confirmed). |
 | Expiry / review trigger | Bootstrap labeling under `T-010`; default-deny under `T-015`. No date. |
-| Evidence | [`CHANGE.md:234-239`](change/125-k8s-security-baseline/CHANGE.md#L234-L239), [`check-k8s-security-baseline.py:52-58`](../scripts/ci/check-k8s-security-baseline.py#L52-L58), [`:104-105`](../scripts/ci/check-k8s-security-baseline.py#L104-L105); CHANGELOG `[Unreleased]` Pod Security Admission phase 1 entry (#554). |
+| Evidence | [`CHANGE.md:234-239`](change/125-k8s-security-baseline/CHANGE.md#L234-L239), [`check-k8s-security-baseline.py:52-56`](../scripts/ci/check-k8s-security-baseline.py#L52-L56), [`:102-103`](../scripts/ci/check-k8s-security-baseline.py#L102-L103); CHANGELOG `[Unreleased]` Pod Security Admission phase 1 entry (#554). |
 | Status | `interim` |
 
 ### SE-008 cnpg-system Pod Security labels
@@ -164,7 +164,7 @@ the `argocd` default-deny gap.
 | Compensating controls | The operator manifest is fetched with `fetch_verified` (checksum-locked) in the bootstrap. The namespace is not a chart namespace, so neither G6 nor G7 inspects it. |
 | Owner | @dasomel (#125 Change Package owner; not separately confirmed). |
 | Expiry / review trigger | Bootstrap labeling under `T-010`. No date. |
-| Evidence | [`CHANGE.md:234-239`](change/125-k8s-security-baseline/CHANGE.md#L234-L239), [`check-k8s-security-baseline.py:104-105`](../scripts/ci/check-k8s-security-baseline.py#L104-L105); CHANGELOG `[Unreleased]` Pod Security Admission phase 1 entry (#554). |
+| Evidence | [`CHANGE.md:234-239`](change/125-k8s-security-baseline/CHANGE.md#L234-L239), [`check-k8s-security-baseline.py:102-103`](../scripts/ci/check-k8s-security-baseline.py#L102-L103); CHANGELOG `[Unreleased]` Pod Security Admission phase 1 entry (#554). |
 | Status | `interim` |
 
 ### SE-009 SeaweedFS sync-data-dir root init container
@@ -177,7 +177,7 @@ the `argocd` default-deny gap.
 | Compensating controls | The container adds no capabilities and touches only `/data`; the files inside are handled by the UID 1000 `sync-data-files` init ([`_seaweedfs-sync.tpl:42-43`](../gitops/charts/beluga-data/templates/_seaweedfs-sync.tpl#L42-L43)). G6 pins the gap to exactly this container (`RUNTIME_BASELINE`) and fails on any other new gap or on a Pod Security `baseline` violation. Escape hatch: `seaweedfs.syncWrites=false` (the gap remains while the init still runs to clear the attribute). |
 | Owner | Not recorded in the repository; @dasomel as #125 Change Package owner. |
 | Expiry / review trigger | None recorded in the repository. |
-| Evidence | [`check-k8s-security-baseline.py:70-83`](../scripts/ci/check-k8s-security-baseline.py#L70-L83) (`RUNTIME_BASELINE`), [`:95-96`](../scripts/ci/check-k8s-security-baseline.py#L95-L96) (`PSA_AUDIT_WARN` rationale), [`TASKS.md:190-191`](change/125-k8s-security-baseline/TASKS.md#L190-L191). |
+| Evidence | [`check-k8s-security-baseline.py:68-81`](../scripts/ci/check-k8s-security-baseline.py#L68-L81) (`RUNTIME_BASELINE`), [`:93-94`](../scripts/ci/check-k8s-security-baseline.py#L93-L94) (`PSA_AUDIT_WARN` rationale), [`TASKS.md:190-191`](change/125-k8s-security-baseline/TASKS.md#L190-L191). |
 | Status | `accepted, gate-pinned` (no expiry). |
 
 ### SE-010 streaming at warn=baseline
@@ -190,7 +190,7 @@ the `argocd` default-deny gap.
 | Compensating controls | The Flink `ha-handle-guard` init container is fully restricted (#508); G6 still fails on any rendered pod (FlinkDeployment pod templates included) that violates Pod Security `baseline`. |
 | Owner | @dasomel (#125 Change Package owner; not separately confirmed). |
 | Expiry / review trigger | `T-013` live `securityContext` review, then either harden via `template.pod`/`podTemplate` or file a time-bounded exception here. No date. |
-| Evidence | [`check-k8s-security-baseline.py:97-99`](../scripts/ci/check-k8s-security-baseline.py#L97-L99), [`TASKS.md:215-232`](change/125-k8s-security-baseline/TASKS.md#L215-L232). |
+| Evidence | [`check-k8s-security-baseline.py:95-97`](../scripts/ci/check-k8s-security-baseline.py#L95-L97), [`TASKS.md:215-232`](change/125-k8s-security-baseline/TASKS.md#L215-L232). |
 | Status | `interim` |
 
 ### SE-011 NetworkPolicy default-deny ratchet (G7)
@@ -211,12 +211,12 @@ the `argocd` default-deny gap.
 | Field | Value |
 |---|---|
 | Control | Namespace-wide default-deny ingress+egress (`REQ-001`). |
-| Scope | `cert-manager`, `argocd`. |
-| Reason | `cert-manager` has no standard PodSpec workload in the chart render, so issue #11's gate does not cover it; `argocd` is bootstrap-owned and the chart renders only a get-only Role/RoleBinding there (D-MSSO-16). |
-| Compensating controls | Pinned in `EXTRA_DEFAULT_DENY_BASELINE`; the inventory reports both as gaps on every run. |
+| Scope | `argocd`. `cert-manager` left the scope on 2026-12-04: the chart now renders its default-deny with explicit webhook and API allows (D-NP-CM-1, [`cert-manager-network-policy.yaml`](../gitops/charts/beluga-platform/templates/cert-manager-network-policy.yaml); live-pending `tests/43-cert-manager-netpol.sh`). |
+| Reason | `argocd` is bootstrap-owned and the chart renders only a get-only Role/RoleBinding there (D-MSSO-16). |
+| Compensating controls | Pinned in `EXTRA_DEFAULT_DENY_BASELINE`; the inventory reports it as a gap on every run. |
 | Owner | Not recorded in the script; @dasomel as #125 Change Package owner. |
 | Expiry / review trigger | `T-015` with live traffic evidence. No date. |
-| Evidence | [`check-k8s-security-baseline.py:52-58`](../scripts/ci/check-k8s-security-baseline.py#L52-L58). |
+| Evidence | [`check-k8s-security-baseline.py:52-56`](../scripts/ci/check-k8s-security-baseline.py#L52-L56). |
 | Status | `accepted, gate-pinned` (no expiry). |
 
 ### SE-013 CI egress in release.yml

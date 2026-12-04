@@ -114,6 +114,20 @@ STREAMING_FQDN_SPECS = {
 }
 STREAMING_SPECS = {**STREAMING_ENTITY_SPECS, **STREAMING_FQDN_SPECS}
 
+# D-NP-CM-1 (#125): under the cert-manager default-deny the three cert-manager pods reach only the API server entity,
+# and only the API server (host/kube-apiserver on its own node, remote-node from a worker, observed live 2026-12-04
+# with a server-side dry-run) reaches the webhook, on its admission port only. Cost: a policy edit needs this contract
+# updated; escape hatch: revert the cert-manager default-deny commit.
+CERT_MANAGER_SPECS = {
+    'cert-manager-kube-apiserver-egress': {
+        'endpointSelector': {'matchLabels': {'app.kubernetes.io/instance': 'cert-manager'}}, 'egress': _API_EGRESS},
+    'cert-manager-webhook-apiserver-ingress': {
+        'endpointSelector': {'matchLabels': {'app.kubernetes.io/component': 'webhook',
+                                             'app.kubernetes.io/instance': 'cert-manager'}},
+        'ingress': [{'fromEntities': ['kube-apiserver', 'host', 'remote-node'],
+                     'toPorts': [{'ports': [{'port': '10250', 'protocol': 'TCP'}]}]}]},
+}
+
 
 def require(ok, message):
     if not ok:
@@ -194,6 +208,11 @@ def validate_network(docs, cilium_enabled=True):
                     cnp['metadata'].get('namespace') == 'streaming' and
                     cnp.get('spec') == STREAMING_SPECS[name] and 'specs' not in cnp,
                     'streaming network policy drift')
+        elif name in CERT_MANAGER_SPECS:
+            require(cnp['apiVersion'] == 'cilium.io/v2' and
+                    cnp['metadata'].get('namespace') == 'cert-manager' and
+                    cnp.get('spec') == CERT_MANAGER_SPECS[name] and 'specs' not in cnp,
+                    'cert-manager network policy drift')
         else:
             require(name == CNP_NAME, 'unexpected CiliumNetworkPolicy')
             cnps.append(cnp)
@@ -252,6 +271,16 @@ def validate_network(docs, cilium_enabled=True):
             [r for r in pg['ingress'] if {'protocol': 'TCP', 'port': 9187} in r.get('ports', [])] ==
             [{'from': [vm_peer], 'ports': [{'protocol': 'TCP', 'port': 9187}]}],
             'postgres-main-ingress: expected VM-only 9187 rule')
+    # D-NP-CM-1 (#125): under the cert-manager default-deny the metrics port admits only VM, and VM's egress names it.
+    # Cost: a peer change needs this contract updated; escape hatch: revert the cert-manager default-deny commit.
+    if any(d['kind'] == 'NetworkPolicy' and d['metadata']['name'] == 'cert-manager-metrics-ingress' for d in docs):
+        cm = policy(docs, 'cert-manager-metrics-ingress', 'cert-manager')
+        require(cm['podSelector'] == {'matchLabels': {'app.kubernetes.io/instance': 'cert-manager'}} and
+                cm['ingress'] == [{'from': [vm_peer], 'ports': [{'protocol': 'TCP', 'port': 9402}]}],
+                'cert-manager-metrics-ingress: expected VM-only 9402 rule')
+        cm_dest = [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'cert-manager'}}}]
+        require(any(r.get('to') == cm_dest and r.get('ports') == [{'protocol': 'TCP', 'port': 9402}]
+                    for r in vm['egress']), 'VM -> cert-manager:9402 egress missing')
     flink_dest = [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'streaming'}},
                    'podSelector': {'matchLabels': {'app': 'flink-cluster'}}}]
     require(any(r.get('to') == flink_dest and r.get('ports') == [{'protocol': 'TCP', 'port': 9249}]
@@ -381,6 +410,16 @@ def self_test_network(docs):
         lambda d: policy(d, 'flink-cluster-ingress', 'streaming')['ingress'][2]['ports'].append(
             {'protocol': 'TCP', 'port': 6126}),
     ])
+    if any(d['kind'] == 'NetworkPolicy' and d['metadata']['name'] == 'cert-manager-metrics-ingress' for d in docs):
+        mutations.extend([
+            lambda d: policy(d, 'cert-manager-metrics-ingress', 'cert-manager')['ingress'][0]['from'].append(
+                {'namespaceSelector': {}}),
+            lambda d: policy(d, 'cert-manager-metrics-ingress', 'cert-manager')['ingress'][0]['ports'].append(
+                {'protocol': 'TCP', 'port': 10250}),
+            lambda d: policy(d, 'victoria-metrics-egress').update(
+                egress=[r for r in policy(d, 'victoria-metrics-egress')['egress']
+                        if {'protocol': 'TCP', 'port': 9402} not in r.get('ports', [])]),
+        ])
     sync_ingress = ('seaweedfs-backup-sync-metrics-ingress', 'storage')
     # D-ALERT-33: only where beluga-data renders the follower (disabled on a single-node lab).
     has_sync = any(d['kind'] == 'Deployment' and d['metadata']['name'] == 'seaweedfs-backup-sync' for d in docs)
@@ -391,16 +430,26 @@ def self_test_network(docs):
         lambda d: policy(d, *sync_ingress)['ingress'][0]['from'].append({'namespaceSelector': {}}),
         lambda d: policy(d, *sync_ingress)['ingress'][0]['ports'].append({'protocol': 'TCP', 'port': 8888}),
     ])
-    for name in (*SHOP_SPECS, *ORCH_SPECS, *ANALYTICS_SPECS, *DATABASE_SPECS, *STREAMING_SPECS):
+    for name in (*SHOP_SPECS, *ORCH_SPECS, *ANALYTICS_SPECS, *DATABASE_SPECS, *STREAMING_SPECS, *CERT_MANAGER_SPECS):
         if any(d['kind'] == 'CiliumNetworkPolicy' and d['metadata']['name'] == name for d in docs):
             mutations.append(lambda d, n=name: next(
                 r for r in d if r['kind'] == 'CiliumNetworkPolicy' and r['metadata']['name'] == n
             )['spec'].update(endpointSelector={}))
-    for name in (*ORCH_SPECS, *DATABASE_SPECS, *STREAMING_ENTITY_SPECS):
+    for name in (*ORCH_SPECS, *DATABASE_SPECS, *STREAMING_ENTITY_SPECS, 'cert-manager-kube-apiserver-egress'):
         if any(d['kind'] == 'CiliumNetworkPolicy' and d['metadata']['name'] == name for d in docs):
             mutations.append(lambda d, n=name: next(
                 r for r in d if r['kind'] == 'CiliumNetworkPolicy' and r['metadata']['name'] == n
             )['spec']['egress'][0]['toEntities'].append('host'))
+    webhook = 'cert-manager-webhook-apiserver-ingress'
+    if any(d['kind'] == 'CiliumNetworkPolicy' and d['metadata']['name'] == webhook for d in docs):
+        def webhook_rule(d):
+            return next(r for r in d if r['kind'] == 'CiliumNetworkPolicy'
+                        and r['metadata']['name'] == webhook)['spec']['ingress'][0]
+        mutations.extend([
+            lambda d: webhook_rule(d)['fromEntities'].append('ingress'),
+            lambda d: webhook_rule(d)['toPorts'][0]['ports'].append({'port': '9402', 'protocol': 'TCP'}),
+            lambda d: webhook_rule(d).update(fromEndpoints=[{}]),
+        ])
     for name in (*ANALYTICS_SPECS, *STREAMING_FQDN_SPECS):
         if any(d['kind'] == 'CiliumNetworkPolicy' and d['metadata']['name'] == name for d in docs):
             mutations.append(lambda d, n=name: next(
