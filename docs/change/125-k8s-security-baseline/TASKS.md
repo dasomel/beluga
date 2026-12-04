@@ -76,11 +76,11 @@ gap`, exit 0 (`--strict` then counts 6 gaps: 4 namespaces + 2 workloads). G7 rep
 | `T-001`..`T-003` | done | unchanged (2026-09-24) |
 | `T-004` | live-pending | no node inventory recorded; see `T-016` |
 | `T-010` | partial | phase 1 (audit/warn, chart namespaces) in this change; enforce and the bootstrap-owned system namespaces remain |
-| `T-011` | partial | lakehouse/storage/observability allows exist; orchestration, analytics, database and streaming allows static (2026-12-04, live-pending; database and streaming checked against live Hubble flows); 4 namespaces not started; no live verification record under a deny |
+| `T-011` | partial | lakehouse/storage/observability allows exist; orchestration, analytics, database, streaming and cert-manager allows static (2026-12-04, live-pending; database, streaming and cert-manager checked against live Hubble flows); 3 namespaces not started; no live verification record under a deny |
 | `T-012` | partial | all 6 original workloads fixed (airflow, superset in #557, live 2026-12-04: restricted dry-run clean, tests 05/20/22/27/28/38 pass); seaweedfs root init is a deliberate gap, registered as `SE-009` in `docs/security-exceptions.md`; governance (full profile) unratcheted |
 | `T-013` | live-pending | no live dump; Flink main container and Strimzi templates declare no `securityContext` |
 | `T-014` | partial | `grafana-external` removed (#368); Kafka `:30094` opt-in, off by default (#169); Flink/filer behind gateway OIDC (D-MSSO-14); no exception entries |
-| `T-015` | partial | `lakehouse` done (#212); `orchestration`, `analytics`, `database` and `streaming` static (2026-12-04, live-pending: `tests/39`, `tests/40`, `tests/41`, `tests/42`); 4 namespaces remain |
+| `T-015` | partial | `lakehouse` done (#212); `orchestration`, `analytics`, `database`, `streaming` and `cert-manager` static (2026-12-04, live-pending: `tests/39`, `tests/40`, `tests/41`, `tests/42`, `tests/43`); 3 namespaces remain |
 | `T-016` | live-pending | one live AppArmor fact recorded in `docs/mistakes-log.md` 2026-11-27; no per-node inventory |
 | `T-017` | partial (static) | `docs/security-exceptions.md` (+ `-ko.md`) holds 14 entries (2026-12-04); open: owner confirmation of the 2027-03-31 dates, Kakao gateway-separation re-review, `T-013`/`T-014` entries; C18 stays `gap` (no verifier) |
 | `T-018` | not started | no Hubble/`hostFirewall` in `scripts/cluster/03-cni-metallb.sh` |
@@ -264,6 +264,25 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         9092/9095 (follow-up: listener `networkPolicyPeers`). Runbook:
         `docs/runbooks/streaming-network-policy.md`. Remaining: restart the long-lived pods under the deny and
         run `tests/42`, then tests 02/03/29/31.
+      - 2026-12-04: **`cert-manager` allows, static (live-pending), inventory checked live.** Ownership: the bootstrap
+        installs cert-manager from the pinned upstream manifest, but `beluga-platform` already declares the Namespace
+        and owns the `beluga-internal-ca` Certificate in it, so the policies live in that chart (behind
+        `certManager.enabled`). Inventory of the three Deployments (no init containers, no `hostNetwork`, no Job; the
+        Helm-only `startupapicheck` is not in the static manifest), start-up paths included (D-NP-STREAM-API-1): all
+        three reach only the API server, at start-up too (leader-election Leases in `kube-system`, the webhook's serving
+        CA Secret, the cainjector's first `caBundle` injection, the controller's CA issuer Secret), through a
+        `CiliumNetworkPolicy` `toEntities: [kube-apiserver]`; VictoriaMetrics scrapes all three on 9402; the webhook
+        (`failurePolicy: Fail`, Service 443 -> 10250) receives admission calls from the API server, which a pod selector
+        cannot admit, so a second `CiliumNetworkPolicy` admits 10250 `fromEntities: [kube-apiserver, host,
+        remote-node]` (k3s `--egress-selector-mode=cluster` dials through the agent tunnel of the pod's node, so the
+        source is that node's `host`; a direct dial from another node is its `cilium_host` address, `remote-node` with
+        no `kube-apiserver` label, checked with `cilium identity get`/`cilium ip list`). No ACME/Vault/Venafi issuer, so
+        no external egress. Live evidence (2026-12-03/04, before the change): `hubble observe --namespace cert-manager`
+        on all four agents, ring buffers plus a follow capture 23:53-00:05 UTC, showed exactly the three pods to the API
+        server 6443, VictoriaMetrics to 9402 and kubelet probes, no drops. Not observed and kept from configuration:
+        API server -> webhook 10250 (no cert-manager write in the window) and DNS. Runbook:
+        `docs/runbooks/cert-manager-network-policy.md`. Remaining: restart the three Deployments under the deny and run
+        `tests/43`.
 - [ ] `T-012` (`REQ-003`) Fix the 6 workloads (and their init containers) with a runtime
       gap: `apisix`, `keycloak` (add `readOnlyRootFilesystem: true`); `airflow-webserver`,
       `superset`, `clickstream-gen`, `flink-sql-submit` (+ `build-ca-bundle`/
@@ -394,6 +413,18 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         Kafka/topics/FlinkDeployment Ready, connector and jobs RUNNING, hooks after the deny, topics grow, new
         checkpoints, egress allowed/denied from the JobManager, Connect, a broker and clickstream-gen, VM scrape
         up, `default` and unlabeled pods denied). Four namespaces remain.
+      - 2026-12-04: **`cert-manager` default-deny, static (live-pending).**
+        `beluga-platform` `cert-manager-network-policy.yaml` adds `default-deny-all` (Ingress+Egress, sync-wave -2) after
+        two NetworkPolicies and two `CiliumNetworkPolicy` allows (sync-wave -3, behind the new
+        `certManager.ciliumEntityPolicies`, default `true`). `cert-manager` was never in G7's baseline (no chart
+        workload); it is removed from `EXTRA_DEFAULT_DENY_BASELINE` in `check-k8s-security-baseline.py` (SE-012 now
+        covers `argocd` only). The alerting network contract pins both CNPs and the VictoriaMetrics-only 9402 rule.
+        Every shipped beluga-platform profile renders (default, Vagrant, Kakao); `tests/test_cert_manager_netpol.py`
+        pins the policy set, the order, the selectors against the pinned upstream install and the scrape job, that no
+        issuer needs egress, and both switches. Live check: `tests/43-cert-manager-netpol.sh` (pods newer than the deny,
+        both Leases held and renewed by the new pods, `caBundle` injected, a server-side dry-run admitted and an
+        invalid one rejected by the webhook itself, a throwaway Certificate issued, VM scrape up, `default` and
+        unlabeled pods denied, a stand-in reaches only the API server). Three namespaces remain.
 - [ ] `T-016` (`REQ-008`, `REQ-011`) Read-only node inventory (OpenForge
       `check-host-security.sh` where available): AppArmor enabled/enforcing (`aa-status`),
       a sampled container profile per node from `/proc/<pid>/attr/current` (resolve the

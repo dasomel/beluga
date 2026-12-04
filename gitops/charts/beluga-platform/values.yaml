@@ -22,6 +22,13 @@ apisix:
 certManager:
   enabled: true
   version: "1.21.1"
+  # D-NP-CM-1 (#125): under the cert-manager default-deny (templates/cert-manager-network-policy.yaml) two
+  # CiliumNetworkPolicies let the controller, cainjector and webhook reach the API server
+  # (cert-manager-kube-apiserver-egress, toEntities kube-apiserver) and the API server reach the webhook's admission
+  # port 10250 (cert-manager-webhook-apiserver-ingress, fromEntities kube-apiserver/host/remote-node).
+  # Cost: Cilium CRD required. Escape hatch: false on a non-Cilium cluster drops both, which leaves cert-manager
+  # without the API and the webhook without admission under the deny (unsupported: revert the template instead).
+  ciliumEntityPolicies: true
 
 # 이슈 #366(오너 결정 2026-11-09): VictoriaMetrics single-node + Grafana. 32GB 프로파일에 맞춘
 # 작은 requests/limits와 짧은 보존. 로그는 이번 범위에서 Kubernetes Events만 쓴다(Loki 없음).
