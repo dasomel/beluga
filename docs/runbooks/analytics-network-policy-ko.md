@@ -97,7 +97,7 @@ DAG 태스크: 토큰 요청이나 dbt 연결 타임아웃.
 2. 동기화 자체가 막혔을 때의 비상 절차: 상위 `beluga-root`의 자동 동기화를 먼저 끄고 `beluga-data`도 끈다
    (`argocd app set beluga-root --sync-policy none`, `argocd app set beluga-data --sync-policy none`; `beluga-data`만
    끄면 `beluga-root`의 selfHeal이 git 선언대로 자동 동기화를 되살린다). 그다음
-   `kubectl -n analytics delete networkpolicy default-deny-all` 후 수정을 반영한다. 수정이 git에 들어간 뒤 둘 다 다시 켜고
+   `kubectl -n analytics delete networkpolicy,ciliumnetworkpolicy --all`(deny만이 아니라 모든 정책: 남은 허용 규칙이 고르는 파드는 그 방향으로 계속 격리되므로 `default-deny-all`만 지우면 빠진 흐름이 돌아오지 않는다. 다시 켜면 ArgoCD가 차트 정책을 다시 만든다) 후 수정을 반영한다. 수정이 git에 들어간 뒤 둘 다 다시 켜고
    (`argocd app set beluga-data --sync-policy automated --auto-prune --self-heal`, 이어서 `beluga-root`도 같게)
    `argocd app get <app> -o json | jq '.spec.syncPolicy.automated'`로 확인한다. 자동 동기화를 끄지 않고 지우기만 하면
    selfHeal이 다시 적용한다.

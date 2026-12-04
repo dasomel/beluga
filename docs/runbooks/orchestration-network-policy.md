@@ -91,7 +91,7 @@ Preferred: add the missing allow (above). Otherwise:
 2. Break-glass if the sync itself is blocked: disable auto-sync on the parent `beluga-root` first, then on
    `beluga-data` (`argocd app set beluga-root --sync-policy none`, `argocd app set beluga-data --sync-policy none`;
    with only `beluga-data` disabled, `beluga-root` selfHeal restores its auto-sync from git). Then
-   `kubectl -n orchestration delete networkpolicy default-deny-all` and fix forward. Once the fix is in git, re-enable both
+   `kubectl -n orchestration delete networkpolicy,ciliumnetworkpolicy --all` (every policy, not only the deny: a pod selected by any remaining allow stays isolated in that direction, so deleting `default-deny-all` alone does not restore a missed flow; ArgoCD recreates the chart's policies on re-enable) and fix forward. Once the fix is in git, re-enable both
    (`argocd app set beluga-data --sync-policy automated --auto-prune --self-heal`, then the same for `beluga-root`)
    and check `argocd app get <app> -o json | jq '.spec.syncPolicy.automated'`. A plain delete without disabling
    auto-sync is re-applied by selfHeal.
