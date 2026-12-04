@@ -50,8 +50,8 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | [SE-008](#se-008) | Pod Security 라벨 | `cnpg-system` | `interim` | 부트스트랩 라벨링(`T-010`) |
 | [SE-009](#se-009) | `runAsNonRoot`(`REQ-003`) | `storage/seaweedfs`, `storage/seaweedfs-backup-copy` init `sync-data-dir` | `accepted, gate-pinned` | 기록 없음 |
 | [SE-010](#se-010) | Pod Security `restricted`(`REQ-001`, `REQ-004`) | `streaming` | `interim` | `T-013` 라이브 검토 |
-| [SE-011](#se-011) | default-deny ingress+egress(`REQ-001`) | 없음 (`iam`은 2026-12-04 제외, D-NP-IAM-1; `platform-system`은 2026-12-04 제외, D-NP-PS-1) | `closed` (2026-12-04, 정적; 라이브 검증 대기 `tests/45`, `tests/46`) | `T-015` 라이브 증거 |
-| [SE-012](#se-012) | default-deny ingress+egress(`REQ-001`) | 없음(`cert-manager`는 2026-12-04 제거, D-NP-CM-1; `argocd`는 2026-12-04 제거, D-NP-ARGO-1) | `closed`(2026-12-04, 정적; 라이브 `tests/43`, `tests/44` 대기) | `T-015` 라이브 증거 |
+| [SE-011](#se-011) | default-deny ingress+egress(`REQ-001`) | 없음 (`iam`은 2026-12-04 제외, D-NP-IAM-1; `platform-system`은 2026-12-04 제외, D-NP-PS-1) | `closed` (2026-12-04, 라이브 검증: `tests/45` #586, `tests/46` #588/#589) | 없음 |
+| [SE-012](#se-012) | default-deny ingress+egress(`REQ-001`) | 없음(`cert-manager`는 2026-12-04 제거, D-NP-CM-1; `argocd`는 2026-12-04 제거, D-NP-ARGO-1) | `closed`(2026-12-04, 라이브 검증: `tests/43` #580, `tests/44` #583/#584) | 없음 |
 | [SE-013](#se-013) | CI 이그레스 `block`(D-CI-EGRESS-1) | `release.yml` 잡 `gate`, `release` | `closed`(2026-12-04) | 다음 태그 릴리스가 block 목록을 검증 |
 | [SE-014](#se-014) | 리스너 TLS + 인증(`REQ-010`) | `streaming/beluga-kafka` `plain` 9092, `external` NodePort | `accepted, gate-pinned` | 2027-03-31까지 재검토(강제됨) |
 
@@ -85,7 +85,7 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | 통제 | 기준선 표의 SELinux 격리 열. |
 | 범위 | 모든 노드, 모든 프로파일. |
 | 근거(토폴로지) | 노드는 AppArmor 기본인 Ubuntu입니다. Vagrant 박스는 `dasomel/ubuntu-26.04-xfs`([`configs/cluster.env:39`](../configs/cluster.env#L39), [`Vagrantfile:51`](../Vagrantfile#L51)), Kakao 이미지 기본값은 `Ubuntu 24.04`([`variables.tf:153-157`](../csp/kakao-cloud/terraform/variables.tf#L153-L157))입니다. 갭이 아니라 호스트 OS에 따른 N/A입니다. |
-| 보완 통제 | AppArmor 활성 유지(`REQ-008`); `01-node-prep.sh`가 컨테이너를 `cri-containerd.apparmor.d` 프로파일에 유지(#449, [`mistakes-log.md`](mistakes-log.md) 2026-11-27); G6가 렌더된 파드의 `Unconfined` seccomp/AppArmor를 거부([`check-k8s-security-baseline.py`](../scripts/ci/check-k8s-security-baseline.py)). 노드별 AppArmor 인벤토리는 아직 라이브 대기(`T-016`). |
+| 보완 통제 | AppArmor 활성 유지(`REQ-008`); `01-node-prep.sh`가 컨테이너를 `cri-containerd.apparmor.d` 프로파일에 유지(#449, [`mistakes-log.md`](mistakes-log.md) 2026-11-27); G6가 렌더된 파드의 `Unconfined` seccomp/AppArmor를 거부([`check-k8s-security-baseline.py`](../scripts/ci/check-k8s-security-baseline.py)). 2026-12-04 라이브: 네 노드 각각에서 표본 컨테이너가 `cri-containerd.apparmor.d (enforce)`로 실행됨([증거](change/125-k8s-security-baseline/evidence-2026-12-04-live-sweep.md)); 노드별 `aa-status`는 아직 대기(`T-016`). |
 | 소유자 | @dasomel(#125 Change Package 소유자; 별도 확인 없음). |
 | 만료 / 재검토 트리거 | `BOX_NAME`(또는 Kakao `image_name`)의 OS 계열 변경. |
 | 증거 | [`CHANGE.md:153-154`](change/125-k8s-security-baseline/CHANGE.md#L153-L154). |
@@ -158,7 +158,7 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 
 | 필드 | 값 |
 |---|---|
-| 통제 | Pod Security 라벨(`REQ-013`). default-deny ingress+egress(`REQ-001`) 부분은 2026-12-04 이 항목에서 빠졌습니다: 차트가 렌더합니다(D-NP-ARGO-1, [`argocd-network-policy.yaml`](../gitops/charts/beluga-platform/templates/argocd-network-policy.yaml); 라이브는 `tests/44-argocd-netpol.sh` 대기). |
+| 통제 | Pod Security 라벨(`REQ-013`). default-deny ingress+egress(`REQ-001`) 부분은 2026-12-04 이 항목에서 빠졌습니다: 차트가 렌더합니다(D-NP-ARGO-1, [`argocd-network-policy.yaml`](../gitops/charts/beluga-platform/templates/argocd-network-policy.yaml); 2026-12-04 `tests/44-argocd-netpol.sh`로 라이브 검증, #583/#584). |
 | 범위 | `argocd`. |
 | 근거 | 네임스페이스는 차트가 아니라 부트스트랩이 업스트림 매니페스트로 만듭니다([`01-argocd-bootstrap.sh:373-378`](../scripts/gitops/01-argocd-bootstrap.sh#L373-L378)). 그래서 차트 템플릿이 라벨을 달 수 없습니다. 차트는 그곳에 get 전용 Role/RoleBinding만 렌더합니다(D-MSSO-16). 영구 예외로 제안되지 **않았습니다**: 제안된 목표(`REQ-013`, Change Package `Draft`)는 `audit`/`warn=restricted`, 위반 0이면 enforce입니다. |
 | 보완 통제 | 부트스트랩이 ArgoCD OIDC를 Keycloak에 연결(`sync_sso_and_argocd_oidc`, [`01-argocd-bootstrap.sh:59-60`](../scripts/gitops/01-argocd-bootstrap.sh#L59-L60)); 차트의 reader Role은 get 전용. 게이트 고정: `argocd`는 `PSA_BASELINE`에 있음([`check-k8s-security-baseline.py:87-88`](../scripts/ci/check-k8s-security-baseline.py#L87-L88)); `EXTRA_DEFAULT_DENY_BASELINE`에서는 D-NP-ARGO-1로 빠짐. |
@@ -219,13 +219,13 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | 필드 | 값 |
 |---|---|
 | 통제 | 네임스페이스 전체 default-deny ingress+egress(`REQ-001`). |
-| 범위 | 없음. `database`, `orchestration`, `streaming`, `analytics`는 앞서 빠졌습니다(D-NP-DB-1, D-NP-ORCH-1, D-NP-STR-1, D-NP-ANA-1). `iam`은 2026-12-04에 빠졌습니다: 차트가 SSO, LDAP, OPA, OpenFGA, 데이터베이스 명시 허용과 함께 default-deny를 렌더합니다(D-NP-IAM-1, [`iam-network-policy.yaml`](../gitops/charts/beluga-platform/templates/iam-network-policy.yaml); 라이브 검증 대기 `tests/45-iam-netpol.sh`). 마지막 `platform-system`도 같은 날 빠졌습니다: 차트가 기존 파드 단위 정책 12개 옆에 게이트웨이, etcd, 인그레스 컨트롤러, manager, 감사 DB, CA 훅 명시 허용과 함께 default-deny를 렌더합니다(D-NP-PS-1, [`platform-system-network-policy.yaml`](../gitops/charts/beluga-platform/templates/platform-system-network-policy.yaml), [런북](runbooks/platform-system-network-policy-ko.md); 라이브 검증 대기 `tests/46-platform-system-netpol.sh`). `networkpolicy-baseline.yaml`과 `ACCEPTED_BASELINE_NAMESPACES`는 비어 있습니다. |
+| 범위 | 없음. `database`, `orchestration`, `streaming`, `analytics`는 앞서 빠졌습니다(D-NP-DB-1, D-NP-ORCH-1, D-NP-STR-1, D-NP-ANA-1). `iam`은 2026-12-04에 빠졌습니다: 차트가 SSO, LDAP, OPA, OpenFGA, 데이터베이스 명시 허용과 함께 default-deny를 렌더합니다(D-NP-IAM-1, [`iam-network-policy.yaml`](../gitops/charts/beluga-platform/templates/iam-network-policy.yaml); 2026-12-04 `tests/45-iam-netpol.sh`로 라이브 검증, #585-#587). 마지막 `platform-system`도 같은 날 빠졌습니다: 차트가 기존 파드 단위 정책 12개 옆에 게이트웨이, etcd, 인그레스 컨트롤러, manager, 감사 DB, CA 훅 명시 허용과 함께 default-deny를 렌더합니다(D-NP-PS-1, [`platform-system-network-policy.yaml`](../gitops/charts/beluga-platform/templates/platform-system-network-policy.yaml), [런북](runbooks/platform-system-network-policy-ko.md); 2026-12-04 `tests/46-platform-system-netpol.sh`로 라이브 검증, #588/#589). `networkpolicy-baseline.yaml`과 `ACCEPTED_BASELINE_NAMESPACES`는 비어 있습니다. |
 | 근거 | 네임스페이스별 근거는 게이트 파일에 있습니다: 라이브 SSO/LDAP, CDC, DAG, 스트리밍, 쿼리, 게이트웨이 경로를 실측하지 않고 default-deny를 추가하면 끊길 수 있습니다(issue #11). `platform-system`의 정책(`apisix-admin-restrict`와 관측성·manager 정책)은 파드 단위뿐이었습니다. |
 | 보완 통제 | 게이트는 신규 미커버 네임스페이스, stale 항목, 가짜 default-deny, 대상 없는 egress 규칙에 실패하며, YAML 편집만으로는 목록을 늘릴 수 없습니다(`ACCEPTED_BASELINE_NAMESPACES`, [`check-networkpolicy-coverage.py:89`](../scripts/ci/check-networkpolicy-coverage.py#L89)). 상한이 이제 비어 있어 커버되지 않은 워크로드 네임스페이스는 모두 게이트에 실패합니다. |
 | 소유자 | 게이트 파일에 기록 없음(issue #11). |
-| 만료 / 재검토 트리거 | `T-015` 라이브 트래픽 증거(`tests/45`, `tests/46`)가 종료를 확인합니다. |
+| 만료 / 재검토 트리거 | 없음. `T-015` 라이브 트래픽 증거가 2026-12-04 종료를 확인했습니다(#586 뒤 `tests/45` rc=0, #588·#589 뒤 `tests/46` rc=0). |
 | 증거 | [`networkpolicy-baseline.yaml`](../scripts/ci/networkpolicy-baseline.yaml)(원천, 비어 있음), `tests/test_iam_netpol.py`, `tests/test_platform_system_netpol.py`. |
-| 상태 | `closed`(2026-12-04, 정적; 라이브 검증 대기). |
+| 상태 | `closed`(2026-12-04, 라이브 검증). |
 
 <a id="se-012"></a>
 
@@ -234,13 +234,13 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | 필드 | 값 |
 |---|---|
 | 통제 | 네임스페이스 전체 default-deny ingress+egress(`REQ-001`). |
-| 범위 | 없음. `cert-manager`는 2026-12-04 범위에서 빠졌습니다: 차트가 명시적 웹훅·API 허용과 함께 default-deny를 렌더합니다(D-NP-CM-1, [`cert-manager-network-policy.yaml`](../gitops/charts/beluga-platform/templates/cert-manager-network-policy.yaml); 라이브는 `tests/43-cert-manager-netpol.sh` 대기). `argocd`도 같은 날 빠졌습니다: 차트가 업스트림 Ingress 정책 일곱 개 옆에 GitOps·게이트웨이·SSO·메트릭 명시 허용과 함께 default-deny를 렌더합니다(D-NP-ARGO-1, [`argocd-network-policy.yaml`](../gitops/charts/beluga-platform/templates/argocd-network-policy.yaml), [런북](runbooks/argocd-network-policy-ko.md); 라이브는 `tests/44-argocd-netpol.sh` 대기). |
+| 범위 | 없음. `cert-manager`는 2026-12-04 범위에서 빠졌습니다: 차트가 명시적 웹훅·API 허용과 함께 default-deny를 렌더합니다(D-NP-CM-1, [`cert-manager-network-policy.yaml`](../gitops/charts/beluga-platform/templates/cert-manager-network-policy.yaml); 2026-12-04 `tests/43-cert-manager-netpol.sh`로 라이브 검증, #580). `argocd`도 같은 날 빠졌습니다: 차트가 업스트림 Ingress 정책 일곱 개 옆에 GitOps·게이트웨이·SSO·메트릭 명시 허용과 함께 default-deny를 렌더합니다(D-NP-ARGO-1, [`argocd-network-policy.yaml`](../gitops/charts/beluga-platform/templates/argocd-network-policy.yaml), [런북](runbooks/argocd-network-policy-ko.md); 2026-12-04 `tests/44-argocd-netpol.sh`로 라이브 검증, #583/#584). |
 | 근거 | 두 네임스페이스 모두 차트 정책이 없는 부트스트랩 소유였습니다(`argocd`는 D-MSSO-16). |
 | 보완 통제 | `EXTRA_DEFAULT_DENY_BASELINE`이 이제 비어 있어, 어느 쪽이든 렌더된 default-deny를 잃으면 게이트가 실패합니다. |
 | 소유자 | 스크립트에 기록 없음; #125 Change Package 소유자로 @dasomel. |
-| 만료 / 재검토 트리거 | `T-015` 라이브 트래픽 증거(`tests/43`, `tests/44`)가 종료를 확정합니다. |
+| 만료 / 재검토 트리거 | 없음. `T-015` 라이브 트래픽 증거가 2026-12-04 종료를 확정했습니다(#580 뒤 `tests/43` rc=0, #583·#584 뒤 `tests/44` rc=0). |
 | 증거 | [`check-k8s-security-baseline.py:52-57`](../scripts/ci/check-k8s-security-baseline.py#L52-L57), `tests/test_cert_manager_netpol.py`, `tests/test_argocd_netpol.py`. |
-| 상태 | `closed`(2026-12-04, 정적; 라이브 검증 대기). |
+| 상태 | `closed`(2026-12-04, 라이브 검증). |
 
 <a id="se-013"></a>
 
@@ -279,8 +279,11 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 - **카탈로그 API 게이트웨이 우회**(`T-014` 잔여): 카탈로그 UI는 게이트웨이 OIDC 뒤에 있고, 카탈로그
   API는 Lakekeeper 인가(모든 프로파일에서 OpenFGA, D-MCAT-3)에 의존합니다. 소유권/예외 결정이 기록되지
   않았습니다.
-- **오퍼레이터 관리 워크로드**(`T-013`, 라이브 대기): CNPG `Cluster`, Strimzi, FlinkDeployment, Airflow
-  KubernetesPodOperator 파드. SE-010은 네임스페이스 수준만 다룹니다.
+- **오퍼레이터 관리 워크로드**(`T-013`): CNPG `Cluster`, Strimzi, FlinkDeployment, Airflow
+  KubernetesPodOperator 파드. SE-010은 네임스페이스 수준만 다룹니다. #590 뒤 2026-12-04 라이브: Flink
+  `flink-main-container`의 읽기 전용 루트를 빼고 모두 restricted이며, 그 예외 문안(#590에서 제안)은 소유자 결정을
+  기다립니다. 부트스트랩이 설치한 `strimzi-cluster-operator`와 `flink-kubernetes-operator` 파드는 restricted가
+  아닙니다(SE-010).
 - **런타임 갭**(`T-012`): `orchestration/airflow-webserver`와 `analytics/superset`은 #557에서
   고쳐졌고(non-root, Pod Security `restricted`; 2026-12-04 라이브) `RUNTIME_BASELINE`에서 빠졌으므로 예외가
   필요 없습니다. `openmetadata.enabled=true`이면 `governance` 워크로드가 `runAsNonRoot`를 갖지 않으며 고정되지 않습니다.

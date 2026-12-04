@@ -92,6 +92,18 @@ them when reporting completion.
 | `32-node-clock-sanity.sh` | node clock sanity |
 | `33-pipeline-e2e.sh` | Opt-in CDC INSERT / UPDATE / DELETE through Kafka and Iceberg |
 | `34-postgres-restore-verify.sh` | Opt-in (`RESTORE_DRILL=1`) PostgreSQL restore drill from the object-store backups into a throwaway namespace (D-DR-1) |
+| `35-postgres-backup-copy-verify.sh` | Read-only check of the off-node copy of the PostgreSQL backups (D-DR-2) |
+| `36-cluster-dns-upstream.sh` | Read-only check of the cluster DNS upstream (D-POD-DNS-3) |
+| `37-cluster-dns-ha.sh` | Read-only check that CoreDNS replicas sit on distinct nodes (D-DNS-HA-1, D-CP-SOFT-1) |
+| `38-airflow-remote-logging.sh` | Airflow remote task logging to SeaweedFS S3 (D-AIRFLOW-RLOG-1) |
+| `39-orchestration-netpol.sh` | `orchestration` default-deny: required and denied flows (#125, D-NP-ORCH-1/2) |
+| `40-analytics-netpol.sh` | `analytics` default-deny: required and denied flows (#125, D-NP-ANA-1/2) |
+| `41-database-netpol.sh` | `database` default-deny: required and denied flows (#125, D-NP-DB-1) |
+| `42-streaming-netpol.sh` | `streaming` default-deny: required and denied flows (#125, D-NP-STR-1) |
+| `43-cert-manager-netpol.sh` | `cert-manager` default-deny: admission, issuance and denied flows (#125, D-NP-CM-1) |
+| `44-argocd-netpol.sh` | `argocd` default-deny: GitOps sync, gateway, SSO and denied flows (#125, D-NP-ARGO-1) |
+| `45-iam-netpol.sh` | `iam` default-deny: SSO, LDAP, authz and denied flows (#125, D-NP-IAM-1) |
+| `46-platform-system-netpol.sh` | `platform-system` default-deny: every gateway host, SSO hairpin, manager, audit DB and denied flows (#125, D-NP-PS-1) |
 
 Test 33 uses in-cluster access, isolates the supplied/repo kubeconfig, records pre-insert Kafka
 partition offsets, and always attempts source marker cleanup on exit/signals. Kafka observation
@@ -207,6 +219,18 @@ Issue #403's disk storage declarations and supplied usage evidence are listed se
 [Ephemeral storage bounds](ephemeral-storage-bounds.md). The security render gate checks disk
 emptyDir sizeLimit and per-container ephemeral request/limit across default/full/SSO/full+SSO;
 the CPU/memory generator above does not sum ephemeral capacity or assert nodefs headroom.
+
+## Kubernetes security baseline gates (#125)
+
+`make validate` runs the static half of the #125 baseline: `scripts/ci/check-networkpolicy-coverage.py`
+(G7, every workload namespace needs a default-deny ingress and egress; the baseline ceiling is empty),
+`scripts/ci/check-k8s-security-baseline.py` (G6, a fail-closed ratchet over the rendered charts: namespaces without
+default-deny, runtime `securityContext` gaps, Pod Security labels, non-`ClusterIP` Services) with its offline tests
+`tests/15-k8s-security-baseline-inventory.py` and `tests/test_bootstrap_namespace_labels.py`, the per-namespace
+render tests `tests/test_<namespace>_netpol.py` and `tests/test_operator_workload_security_context.py`. The checker's
+`--strict` mode (exit 1 on any remaining gap) is not part of `make validate`; that flip is the owner's decision
+(`docs/change/125-k8s-security-baseline/TASKS.md` `T-020`). The live half is `tests/16` and `tests/39`-`tests/46`
+in `make test` (`lakehouse` and the eight namespaces #125 put under default-deny); they need a synced cluster and prove nothing on a render.
 
 ## Certificate inventory gate (#47)
 

@@ -64,7 +64,7 @@ Dependabot 보안 업데이트는 **비활성**; 저장소 ruleset 없음.
 | 매니페스트/구성 검사 | G1-G3, G6, G7, G8, G9, G10, G11, G12 | 충족(래칫이 알려진 부채를 동결) |
 | 인증/인가 회귀 테스트 | 정적: G11, G12, G13, G14. 라이브 클러스터 테스트 `tests/06`, `07`, `09`, `10`은 있으나 클러스터가 필요한 `make test`에서만 실행([`Makefile:32-33`](../Makefile#L32-L33), [`tests/run-all.sh:19-23`](../tests/run-all.sh#L19-L23)); CI나 릴리스 게이트에서는 실행 안 됨([`docs/security-control-evidence-map.md:26`](security-control-evidence-map-ko.md#L26) C04 행: tests 08, 16은 `make test`에서만, 라이브 전용) | 정적은 충족; **라이브는 릴리스 검증에 없음** |
 | TLS 회귀 테스트 | G8, G9, G12(정적); `tests/10-tls-identity-boundary.sh`는 라이브 전용 | 부분 |
-| 네트워크 회귀 테스트 | G7, G10(정적); `tests/08`, `tests/16`은 라이브 전용 | 부분 |
+| 네트워크 회귀 테스트 | G7, G10, 네임스페이스별 렌더 테스트 `tests/test_*_netpol.py`(정적); `tests/08`, `tests/09`, `tests/16`, `tests/39`-`tests/46`은 라이브 전용(`governance` 라이브 스크립트 없음) | 부분 |
 | 시크릿 취급 회귀 테스트 | G4, G11, G16(SHA 고정 액션); 로테이션/외부 시크릿 저장소 검증기 없음([`security-control-evidence-map.md:29`](security-control-evidence-map-ko.md#L29)) | 부분 |
 | 데이터 접근 회귀 테스트 | G13, G14(정적); `tests/07`, `tests/09`는 라이브 전용 | 부분 |
 | 심각도 임계값 | CRITICAL 차단(G1, G4); HIGH는 동결 baseline 대비 신규/stale(G3) 또는 시크릿 스캔(G4)에서만 차단; MEDIUM/LOW 미스캔 | 워크플로 설정에 암묵적으로 존재, 이 문서 전까지 **정책으로 문서화되지 않음** |

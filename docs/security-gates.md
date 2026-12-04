@@ -69,7 +69,7 @@ push protection are enabled; Dependabot security updates are **disabled**; no re
 | Manifest/configuration checks | G1-G3, G6, G7, G8, G9, G10, G11, G12 | Covered (ratchets freeze known debt) |
 | Authentication/authorization regression tests | Static: G11, G12, G13, G14. Live-cluster tests `tests/06`, `07`, `09`, `10` exist but run only under `make test`, which needs a cluster ([`Makefile:32-33`](../Makefile#L32-L33), [`tests/run-all.sh:19-23`](../tests/run-all.sh#L19-L23)); not run in CI or the release gate ([`docs/security-control-evidence-map.md:26`](security-control-evidence-map.md#L26) row C04: tests 08 and 16 run only under `make test`, live-cluster only) | Static covered; **live not in release verification** |
 | TLS regression tests | G8, G9, G12 (static); `tests/10-tls-identity-boundary.sh` live only | Partial |
-| Network regression tests | G7, G10 (static); `tests/08`, `tests/16` live only | Partial |
+| Network regression tests | G7, G10 and the per-namespace render tests `tests/test_*_netpol.py` (static); `tests/08`, `tests/09`, `tests/16`, `tests/39`-`tests/46` live only (no live script for `governance`) | Partial |
 | Secret-handling regression tests | G4, G11, G16 (SHA-pinned actions); no rotation or external secret store verifier ([`security-control-evidence-map.md:29`](security-control-evidence-map.md#L29)) | Partial |
 | Data-access regression tests | G13, G14 (static); `tests/07`, `tests/09` live only | Partial |
 | Severity thresholds | CRITICAL blocks (G1, G4); HIGH blocks only as new/stale versus a frozen baseline (G3) or in secret scan (G4); MEDIUM/LOW unscanned | Implicit in workflow config, **not documented as policy** until this document |

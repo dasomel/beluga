@@ -376,7 +376,7 @@ implementation:
 
 ## Architecture and decisions
 
-- Relevant ADR/design links: dasomel/openforge#77, ADR-0014
+- Relevant ADR/design links: dasomel/openforge#77, OpenForge ADR-0014
   (`docs/adr/0014-standardize-kubernetes-zero-trust-security-baseline.md`), the baseline
   standard (`docs/kubernetes-zero-trust-security-baseline.md`), and the portfolio adoption
   record (`docs/kubernetes-zero-trust-adoption-2026-09.md`), all in `dasomel/openforge`.
@@ -385,7 +385,8 @@ implementation:
   policy CRDs (`CiliumNetworkPolicy` for FQDN/entity/hairpin rules, `CiliumClusterwideNetworkPolicy`
   for the host policy) that reduce portability. Cilium is already a hard dependency
   (kube-proxy-free), so the trade-off is acceptable, but it must be recorded as
-  `docs/adr/0003-kubernetes-security-baseline.md` with its `-ko` pair, indexed in
+  `docs/adr/0014-kubernetes-security-baseline.md` (Beluga's ADR-0014; first planned as 0003, which
+  `0003-beluga-data-platform-plane.md` took) with its `-ko` pair, indexed in
   `docs/adr/README.md` and `README-ko.md` (`docs-check.yml` enforces the pairing and index).
   Portable `NetworkPolicy` alone cannot express FQDN egress or apiserver/host entities and
   would force `0.0.0.0/0` egress. (#138)
@@ -421,7 +422,7 @@ implementation:
 | Generated output | The inventory script's JSON output is not checked in (regenerated on demand); no other generated artifact changes. |
 | Security / supply chain | This is a security-boundary change (Class D) — NetworkPolicy default-deny, Pod Security enforcement, and exposure/egress control are the entire point of the change; see Requirements/Acceptance above. |
 | Offline / air-gap | N/A — no new external dependency is being introduced by this package; egress allow rules only cover dependencies that already exist today. |
-| Documentation / operations | `docs/security-exceptions.md` (new, English + Korean per repo convention) for N/A controls and exceptions; ADR `docs/adr/0003-kubernetes-security-baseline{,-ko}.md` indexed in both ADR READMEs; `docs/access-guide*.md` if NodePorts change; `AGENTS.md`/`docs/development.md` updated if the implementation adds a new `make` target or CI stage. |
+| Documentation / operations | `docs/security-exceptions.md` (new, English + Korean per repo convention) for N/A controls and exceptions; ADR `docs/adr/0014-kubernetes-security-baseline{,-ko}.md` indexed in both ADR READMEs; `docs/access-guide*.md` if NodePorts change; `AGENTS.md`/`docs/development.md` updated if the implementation adds a new `make` target or CI stage. |
 | Portfolio / downstream repositories | Adoption evidence should be reported back to `dasomel/openforge#77`/`docs/kubernetes-zero-trust-adoption-2026-09.md` per its "Adoption evidence contract," and any reusable gap (e.g. a missing template) fed back to OpenForge. |
 
 ## Verification plan
