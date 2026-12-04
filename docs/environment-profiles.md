@@ -26,7 +26,7 @@ Only one profile axis exists: **host RAM** (32/48/64 GB). It is not an environme
 | The checked-in default is `BELUGA_PROFILE=64`, provider `vmware_desktop`, subnet `192.168.77.x` | [`configs/cluster.env:7`](../configs/cluster.env#L7), [`:10-15`](../configs/cluster.env#L10-L15), [`:25`](../configs/cluster.env#L25) |
 | Bootstrap and the full Application share the same values file | [`profile-full.yaml`](../gitops/values/profile-full.yaml), [`bootstrap`](../scripts/gitops/01-argocd-bootstrap.sh) |
 | 32 GB uses the default root; 48/64 GB uses the full overlay | [`base`](../gitops/apps/Kustomization), [`full`](../gitops/profiles/full/Kustomization) |
-| Both combinations are rendered in CI | [`.github/workflows/sast.yml:80-92`](../.github/workflows/sast.yml#L80-L92), [`scripts/ci/check-networkpolicy-coverage.py:526-529`](../scripts/ci/check-networkpolicy-coverage.py#L526-L529), [`docs/development.md:124-131`](development.md#L124-L131) |
+| Both combinations are rendered in CI | [`.github/workflows/sast.yml:80-92`](../.github/workflows/sast.yml#L80-L92), [`scripts/ci/check-networkpolicy-coverage.py:530-533`](../scripts/ci/check-networkpolicy-coverage.py#L530-L533), [`docs/development.md:124-131`](development.md#L124-L131) |
 | Authoritative configuration sources and the two-tier drift model | [`docs/configuration-sources.md:13-20`](configuration-sources.md#L13-L20), [`:63-97`](configuration-sources.md#L63-L97) |
 
 Issue #333 resolves the RAM flag bootstrap/GitOps divergence; see migration below.

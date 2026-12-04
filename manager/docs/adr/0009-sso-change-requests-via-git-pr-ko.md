@@ -177,7 +177,7 @@ stateDiagram-v2
 
 - ADR-0008의 읽기 전용 ArgoCD 계정이 미구현이므로 `applied` 판정은 Kubernetes API로 두 `Application`을 읽는다. ServiceAccount `manager-domain-api`(`platform-system`, `automountServiceAccountToken: false`); 네임스페이스 `argocd`의 `Role manager-argocd-app-reader`: `argoproj.io` `applications`, 동사 **`[get]`**, `resourceNames` **`[beluga-platform, beluga-data]`**; 이 ServiceAccount에 대한 `RoleBinding`. `list`·`watch`·와일드카드가 없고 다른 Application은 읽을 수 없다.
 - 파드는 `automountServiceAccountToken: false`를 유지하고 대신 `/var/run/secrets/kube-api`에 projected 볼륨(`serviceAccountToken`, `expirationSeconds: 3600`, 경로 `token`, 그리고 `kube-root-ca.crt`의 `ca.crt`)을 마운트한다. 환경변수: `KUBE_API_TOKEN_FILE`, `KUBE_API_CA_FILE`, `KUBE_API_URL=https://kubernetes.default.svc`. 코드는 호출마다 토큰 파일을 다시 읽는다(kubelet이 회전시킨다). 파일이 없으면 reader는 `undefined`이고 요청은 `merged`에 머문다.
-- 네트워크: `argocd`의 NetworkPolicy는 ArgoCD 파드를 선택할 뿐 API 서버 호출에는 영향이 없다. `platform-system`에는 default-deny가 없어 `kubernetes.default.svc`와 `api.github.com:443`에 허용 규칙이 필요 없다(default-deny를 도입하면 `manager.yaml`의 기존 주석과 함께 다시 본다).
+- 네트워크: `argocd`의 NetworkPolicy는 ArgoCD 파드를 선택할 뿐 API 서버 호출에는 영향이 없다. `platform-system`에는 default-deny가 없어 `kubernetes.default.svc`와 `api.github.com:443`에 허용 규칙이 필요 없다(default-deny를 도입하면 `manager.yaml`의 기존 주석과 함께 다시 본다). *2026-12-04 갱신(D-NP-PS-1):* 이제 `platform-system`에 default-deny가 있고 두 경로 모두 명시 허용된다(`platform-system-kube-apiserver-egress`, `manager-domain-api-github-egress`).
 - *비용*: `argocd`의 RBAC 객체를 이제 `beluga-platform`이 소유하며, `argocd`가 보안 기준선 인벤토리에 워크로드 없는 참조 네임스페이스로 나타난다. *탈출구*: `Role`/`RoleBinding`을 제거하면 요청은 `merged`에서 멈춘다. ADR-0008이 들어오면 reader를 바꾸고 이 Role을 없앤다.
 
 ### D-MSSO-17 `applied` 판정 기준

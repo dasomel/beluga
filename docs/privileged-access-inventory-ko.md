@@ -103,8 +103,8 @@ VM만 선택해 `kube-apiserver` TCP 443/6443, `host`/`remote-node` TCP 10250을
 노드/API 연결 경로를 설계해야 한다. NetworkPolicy는 CNPG를 선택 Pod:9187로 제한한다.
 Grafana Editor 이상(`engineers` 및 `admins`)은 Alertmanager 데이터소스로 silence를
 생성할 수 있다. 디스크/WAL 경보를 무음 처리하는 특권 작업이며 Alertmanager 외부에는
-silence 감사 기록이 없다. database/platform-system namespace default-deny는
-없으나 manager-db의 Pod ingress 격리에는 별도 metrics allow가 필요하다.
+silence 감사 기록이 없다. database/platform-system에는 namespace default-deny가
+있으며(D-NP-DB-1, D-NP-PS-1) manager-db의 Pod ingress 격리에는 별도 metrics allow가 필요하다.
 신규 컴포넌트는 내부 전용이다. 원천은 `gitops/charts/beluga-platform/templates/`의
 `observability-rbac.yaml`, `observability-alerting-networkpolicy.yaml`, `observability.yaml`.
 일반 RBAC 인벤토리 검사기는 없어(Manager 검사는 Manager 전용)

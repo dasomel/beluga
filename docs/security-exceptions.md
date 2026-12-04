@@ -51,13 +51,13 @@ dasomel/beluga#125) and covers `REQ-009`, `REQ-011` and `REQ-013`.
 | [SE-008](#se-008-cnpg-system-pod-security-labels) | Pod Security labels | `cnpg-system` | `interim` | bootstrap labeling (`T-010`) |
 | [SE-009](#se-009-seaweedfs-sync-data-dir-root-init-container) | `runAsNonRoot` (`REQ-003`) | `storage/seaweedfs`, `storage/seaweedfs-backup-copy` init `sync-data-dir` | `accepted, gate-pinned` | none recorded |
 | [SE-010](#se-010-streaming-at-warnbaseline) | Pod Security `restricted` (`REQ-001`, `REQ-004`) | `streaming` | `interim` | `T-013` live review |
-| [SE-011](#se-011-networkpolicy-default-deny-ratchet-g7) | Default-deny ingress+egress (`REQ-001`) | `platform-system` (`iam` removed 2026-12-04, D-NP-IAM-1) | `accepted, gate-pinned` | `T-011`/`T-015` |
+| [SE-011](#se-011-networkpolicy-default-deny-ratchet-g7) | Default-deny ingress+egress (`REQ-001`) | none (`iam` removed 2026-12-04, D-NP-IAM-1; `platform-system` removed 2026-12-04, D-NP-PS-1) | `closed` (2026-12-04, static; live-pending `tests/45`, `tests/46`) | `T-015` live evidence |
 | [SE-012](#se-012-cert-manager-and-argocd-default-deny) | Default-deny ingress+egress (`REQ-001`) | none (`cert-manager` removed 2026-12-04, D-NP-CM-1; `argocd` removed 2026-12-04, D-NP-ARGO-1) | `closed` (2026-12-04, static; live-pending `tests/43`, `tests/44`) | `T-015` live evidence |
 | [SE-013](#se-013-ci-egress-in-releaseyml) | CI egress `block` (D-CI-EGRESS-1) | `release.yml` jobs `gate`, `release` | `closed` (2026-12-04) | next tagged release proves the block lists |
 | [SE-014](#se-014-kafka-plaintext-listeners) | Listener TLS + authentication (`REQ-010`) | `streaming/beluga-kafka` `plain` 9092, `external` NodePort | `accepted, gate-pinned` | review by 2027-03-31 (enforced) |
 
 14 entries: 3 N/A, 1 time-bounded exception pending owner confirmation, 2 proposed permanent exceptions,
-3 interim gaps with a proposed target, 3 gate-pinned exceptions and 2 closed exceptions (SE-012, SE-013). SE-007 and SE-012 no
+3 interim gaps with a proposed target, 2 gate-pinned exceptions and 3 closed exceptions (SE-011, SE-012, SE-013). SE-007 and SE-012 no
 longer overlap: the `argocd` default-deny is chart-rendered (D-NP-ARGO-1), SE-007 keeps only the Pod Security labels.
 
 ## Entries
@@ -198,13 +198,13 @@ longer overlap: the `argocd` default-deny is chart-rendered (D-NP-ARGO-1), SE-00
 | Field | Value |
 |---|---|
 | Control | Namespace-wide default-deny ingress+egress (`REQ-001`). |
-| Scope | `platform-system`. `database`, `orchestration`, `streaming` and `analytics` left it earlier (D-NP-DB-1, D-NP-ORCH-1, D-NP-STR-1, D-NP-ANA-1); `iam` left it on 2026-12-04: the chart renders its default-deny with explicit SSO, LDAP, OPA, OpenFGA and database allows (D-NP-IAM-1, [`iam-network-policy.yaml`](../gitops/charts/beluga-platform/templates/iam-network-policy.yaml); live-pending `tests/45-iam-netpol.sh`). |
-| Reason | Per-namespace reasons are in the gate file: adding default-deny without measuring the live SSO/LDAP, CDC, DAG, streaming, query and gateway paths could break them (issue #11). `platform-system`'s only policy, `apisix-admin-restrict`, is pod-scoped. |
-| Compensating controls | The gate fails on a new uncovered namespace, on a stale entry, on a fake default-deny and on a target-less egress rule; the set cannot grow by editing YAML alone (`ACCEPTED_BASELINE_NAMESPACES`, [`check-networkpolicy-coverage.py:82`](../scripts/ci/check-networkpolicy-coverage.py#L82)). |
+| Scope | None. `database`, `orchestration`, `streaming` and `analytics` left it earlier (D-NP-DB-1, D-NP-ORCH-1, D-NP-STR-1, D-NP-ANA-1); `iam` left it on 2026-12-04: the chart renders its default-deny with explicit SSO, LDAP, OPA, OpenFGA and database allows (D-NP-IAM-1, [`iam-network-policy.yaml`](../gitops/charts/beluga-platform/templates/iam-network-policy.yaml); live-pending `tests/45-iam-netpol.sh`). `platform-system`, the last one, left it the same day: the chart renders its default-deny with explicit gateway, etcd, ingress-controller, manager, audit-DB and CA-hook allows next to its twelve older pod-scoped policies (D-NP-PS-1, [`platform-system-network-policy.yaml`](../gitops/charts/beluga-platform/templates/platform-system-network-policy.yaml), [runbook](runbooks/platform-system-network-policy.md); live-pending `tests/46-platform-system-netpol.sh`). `networkpolicy-baseline.yaml` and `ACCEPTED_BASELINE_NAMESPACES` are empty. |
+| Reason | Per-namespace reasons are in the gate file: adding default-deny without measuring the live SSO/LDAP, CDC, DAG, streaming, query and gateway paths could break them (issue #11). `platform-system`'s policies (`apisix-admin-restrict` and the observability/manager ones) were pod-scoped only. |
+| Compensating controls | The gate fails on a new uncovered namespace, on a stale entry, on a fake default-deny and on a target-less egress rule; the set cannot grow by editing YAML alone (`ACCEPTED_BASELINE_NAMESPACES`, [`check-networkpolicy-coverage.py:89`](../scripts/ci/check-networkpolicy-coverage.py#L89)); the ceiling is now empty, so any uncovered workload namespace fails the gate. |
 | Owner | Not recorded in the gate file (issue #11). |
-| Expiry / review trigger | Per namespace, `T-011` (allow-list) then `T-015` (default-deny); the gate forces removal once a namespace is covered. No date. |
-| Evidence | [`networkpolicy-baseline.yaml`](../scripts/ci/networkpolicy-baseline.yaml) (source of truth). |
-| Status | `accepted, gate-pinned` (no expiry). |
+| Expiry / review trigger | `T-015` live traffic evidence (`tests/45`, `tests/46`) confirms the closure. |
+| Evidence | [`networkpolicy-baseline.yaml`](../scripts/ci/networkpolicy-baseline.yaml) (source of truth, empty), `tests/test_iam_netpol.py`, `tests/test_platform_system_netpol.py`. |
+| Status | `closed` (2026-12-04, static; live verification pending). |
 
 ### SE-012 cert-manager and argocd default-deny
 
@@ -269,7 +269,7 @@ Except for the Kafka listener baseline (SE-014), **none of them carries an expir
 |---|---|---|
 | [`.trivyignore.yaml`](../.trivyignore.yaml) | Trivy `KSV-0041`, scoped to `apisix-gateway.yaml` | none |
 | [`trivy-high-baseline.yaml`](../scripts/ci/trivy-high-baseline.yaml) | Trivy HIGH ratchet | none |
-| [`networkpolicy-baseline.yaml`](../scripts/ci/networkpolicy-baseline.yaml) | G7 default-deny ratchet (SE-011) | none |
+| [`networkpolicy-baseline.yaml`](../scripts/ci/networkpolicy-baseline.yaml) | G7 default-deny ratchet (empty; SE-011 closed) | none |
 | [`check-kafka-listener-security.py`](../scripts/ci/check-kafka-listener-security.py) | Kafka listener debt (SE-014) | `review_by`, enforced |
 | [`identity-bootstrap-baseline.yaml`](../scripts/ci/identity-bootstrap-baseline.yaml) | ROPC/inline-secret findings | none |
 | [`image-digest-baseline.yaml`](../scripts/ci/image-digest-baseline.yaml) | tag-only images (ceiling in `check-pin-enforcement.py`) | none |

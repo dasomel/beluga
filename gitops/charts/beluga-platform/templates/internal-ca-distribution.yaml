@@ -29,6 +29,10 @@ metadata:
 spec:
   backoffLimit: 10
   template:
+    metadata:
+      labels:
+        # D-NP-PS-1: selected by platform-system-kube-apiserver-egress (its only network path is the API).
+        app: internal-ca-distribution
     spec:
       restartPolicy: OnFailure
       serviceAccountName: internal-ca-distribution

@@ -109,8 +109,8 @@ NetworkPolicy restricts CNPG egress to selected pods:9187.
 Grafana Editor+ (`engineers`, plus `admins`) can create Alertmanager silences through
 the Alertmanager datasource, a privileged action that can mute disk/WAL alerts.
 Silences are not audited outside Alertmanager.
-No namespace-wide default-deny exists in database/platform-system; manager-db's
-pod ingress policy needs the separate metrics allow. New components remain internal.
+database and platform-system carry namespace-wide default-denies (D-NP-DB-1, D-NP-PS-1);
+manager-db's pod ingress policy needs the separate metrics allow. New components remain internal.
 Sources: `observability-rbac.yaml`, `observability-alerting-networkpolicy.yaml` and
 `observability.yaml` under `gitops/charts/beluga-platform/templates/`.
 Static RBAC inventory/negative fixture gate: `scripts/ci/check-alerting-pipeline.py`;

@@ -12,8 +12,8 @@
 #   Keycloak 클라이언트(grafana), 기존 Grafana Service 껍데기(grafana-external)가 모두 이 차트·
 #   네임스페이스 소유이고, (b) 내부 CA ConfigMap(beluga-internal-ca)이 이미 platform-system에 배포되며,
 #   (c) 새 네임스페이스는 내부 CA 배포 Role·PSA 베이스라인·NetworkPolicy 래칫을 추가로 건드려야 한다.
-#   비용: platform-system은 default-deny가 없는 래칫 베이스라인 네임스페이스라 파드 단위 NetworkPolicy로
-#   격리한다. 탈출구: 전용 네임스페이스로 옮길 때는 internal-ca-distribution 대상과 PSA 목록을 함께 바꾼다.
+#   비용: 관측성 파드는 자체 파드 단위 NetworkPolicy로 격리한다(platform-system default-deny, D-NP-PS-1은 그 위).
+#   탈출구: 전용 네임스페이스로 옮길 때는 internal-ca-distribution 대상과 PSA 목록을 함께 바꾼다.
 # D-OBS-2 (기존 grafana-external 정리): NodePort 30000 껍데기(T-014 부채)를 삭제하고 ClusterIP `grafana`
 #   Service 하나로 대체한다 — 게이트웨이 외 직접 노출 경로가 사라진다. 이전 selector(app.kubernetes.io/name=grafana)는
 #   아래 파드 라벨이 그대로 충족한다.
@@ -372,7 +372,7 @@ spec:
                 X-Content-Type-Options: "nosniff"
                 X-Frame-Options: "SAMEORIGIN"
 ---
-# NetworkPolicy(파드 단위 — platform-system에는 네임스페이스 default-deny 없음).
+# NetworkPolicy(파드 단위; 네임스페이스 default-deny는 platform-system-network-policy.yaml, D-NP-PS-1).
 # victoria-metrics: 수신은 grafana + vmalert, 송신은 DNS + 스크레이프 대상 + 규칙 프록시.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

@@ -78,7 +78,7 @@ spec:
 ---
 # NetworkPolicy: manager-db 파드로의 인그레스를 domain-api, 마이그레이션 Job, CNPG 오퍼레이터(cnpg-system),
 # 같은 클러스터 파드로 한정한다. kubelet 프로브는 노드 발신이라 영향 없다. 오퍼레이터는 상태 포트 8000과
-# 5432를 쓴다. Egress는 건드리지 않는다(platform-system에 default-deny 없음 — manager.yaml 머리말 참고).
+# 5432를 쓴다. Egress는 platform-system-network-policy.yaml의 manager-db-egress가 정한다(D-NP-PS-1).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
