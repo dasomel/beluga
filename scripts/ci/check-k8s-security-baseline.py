@@ -51,9 +51,10 @@ NETWORKPOLICY_BASELINE = Path(__file__).with_name("networkpolicy-baseline.yaml")
 
 # D1: Reuse issue #11's reviewed NetworkPolicy baseline for workload namespaces.
 # cert-manager left this set with its chart-rendered default-deny (#125 T-015, D-NP-CM-1); it may not return.
-# argocd (D-MSSO-16): bootstrap-owned, the chart renders only a get-only Role/RoleBinding there (no workload),
-# so it appears as a referenced namespace; its policy/PSA rollout belongs to the bootstrap, not this chart.
-EXTRA_DEFAULT_DENY_BASELINE = {"argocd"}
+# argocd left it too (#125 T-015, D-NP-ARGO-1): the chart renders its default-deny next to the get-only
+# Role/RoleBinding (D-MSSO-16); the workloads stay bootstrap-owned. It may not return. The set is kept (empty) so a
+# future bootstrap-owned namespace referenced by the charts has an explicit, reviewed place.
+EXTRA_DEFAULT_DENY_BASELINE: set[str] = set()
 
 # D2: Pin current pre-rollout gaps by (kind, namespace, name) and exact
 # container set. The extra kind key prevents same-name workload collisions;

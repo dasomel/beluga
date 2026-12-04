@@ -76,18 +76,18 @@ gap`, exit 0 (`--strict` then counts 6 gaps: 4 namespaces + 2 workloads). G7 rep
 | `T-001`..`T-003` | done | unchanged (2026-09-24) |
 | `T-004` | live-pending | no node inventory recorded; see `T-016` |
 | `T-010` | partial | phase 1 (audit/warn, chart namespaces) in this change; enforce and the bootstrap-owned system namespaces remain |
-| `T-011` | partial | lakehouse/storage/observability allows exist; orchestration, analytics, database, streaming and cert-manager allows static (2026-12-04, live-pending; database, streaming and cert-manager checked against live Hubble flows); 3 namespaces not started; no live verification record under a deny |
+| `T-011` | partial | lakehouse/storage/observability allows exist; orchestration, analytics, database, streaming, cert-manager and argocd allows static (2026-12-04, live-pending; database, streaming, cert-manager and argocd checked against live Hubble flows); 2 namespaces not started; no live verification record under a deny |
 | `T-012` | partial | all 6 original workloads fixed (airflow, superset in #557, live 2026-12-04: restricted dry-run clean, tests 05/20/22/27/28/38 pass); seaweedfs root init is a deliberate gap, registered as `SE-009` in `docs/security-exceptions.md`; governance (full profile) unratcheted |
 | `T-013` | live-pending | no live dump; Flink main container and Strimzi templates declare no `securityContext` |
 | `T-014` | partial | `grafana-external` removed (#368); Kafka `:30094` opt-in, off by default (#169); Flink/filer behind gateway OIDC (D-MSSO-14); no exception entries |
-| `T-015` | partial | `lakehouse` done (#212); `orchestration`, `analytics`, `database`, `streaming` and `cert-manager` static (2026-12-04, live-pending: `tests/39`, `tests/40`, `tests/41`, `tests/42`, `tests/43`); 3 namespaces remain |
+| `T-015` | partial | `lakehouse` done (#212); `orchestration`, `analytics`, `database`, `streaming`, `cert-manager` and `argocd` static (2026-12-04, live-pending: `tests/39`, `tests/40`, `tests/41`, `tests/42`, `tests/43`, `tests/44`); 2 namespaces remain (`iam`, `platform-system`) |
 | `T-016` | live-pending | one live AppArmor fact recorded in `docs/mistakes-log.md` 2026-11-27; no per-node inventory |
 | `T-017` | partial (static) | `docs/security-exceptions.md` (+ `-ko.md`) holds 14 entries (2026-12-04); open: owner confirmation of the 2027-03-31 dates, Kakao gateway-separation re-review, `T-013`/`T-014` entries; C18 stays `gap` (no verifier) |
 | `T-018` | not started | no Hubble/`hostFirewall` in `scripts/cluster/03-cni-metallb.sh` |
 | `T-020` | partial | `--strict` exists, not in `make validate` (6 gaps after the streaming default-deny); offline tests now wired into `make validate` |
 | `T-021`, `T-022` | live-pending | — |
 | `T-023` | ongoing | per implementation commit; not closable |
-| `T-024` | partial | static ratchets plus live `tests/08`, `tests/16`, `tests/39`, `tests/40`, `tests/41`, `tests/42` (orchestration, analytics, database and streaming required-vs-denied, not yet run live); no cross-namespace suite |
+| `T-024` | partial | static ratchets plus live `tests/08`, `tests/16`, `tests/39`, `tests/40`, `tests/41`, `tests/42`, `tests/43`, `tests/44` (orchestration, analytics, database, streaming, cert-manager and argocd required-vs-denied, not yet run live); no cross-namespace suite |
 | `T-025`..`T-028` | live-pending | — |
 | `T-030` | partial | mistakes-log entries added for discovered patterns; no new make target documented for #125 |
 | `T-031`..`T-036` | not started | ADR number 0003 is taken (next free: 0013) |
@@ -286,6 +286,31 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         configuration: DNS. Runbook:
         `docs/runbooks/cert-manager-network-policy.md`. Remaining: restart the three Deployments under the deny and run
         `tests/43`.
+      - 2026-12-04: **`argocd` allows, static (live-pending), inventory checked live.** Ownership: the bootstrap installs
+        ArgoCD v3.5.0 from the pinned upstream `install.yaml`; `beluga-platform` already renders the manager's
+        get-only Role there (D-MSSO-16), so the policies live in that chart behind `argocd.ciliumPolicies`. The
+        namespace runs the ArgoCD that syncs the policy, so recovery is designed to need no ArgoCD: every Beluga policy
+        carries `beluga.internal/policy-set=argocd-default-deny`, and the runbook's break-glass pauses auto-sync by
+        patching the Application CRs with `kubectl` and deletes by that label (never `--all`: the upstream install
+        ships seven untracked Ingress-only `argocd-*-network-policy` objects that stay in force and only the bootstrap
+        re-creates). Inventory of the seven pods, start-up paths included (D-NP-STREAM-API-1): the API for the
+        controller, server, appset and notifications controllers, dex and redis (its `secret-init` init container
+        reads or creates the `argocd-redis` Secret at every start; seen in its log, never in a steady-state capture),
+        through a `CiliumNetworkPolicy` `toEntities: [kube-apiserver]`; the repo-server's git fetches from
+        `github.com` only (every Application uses `https://github.com/dasomel/beluga.git` with path sources; no Helm
+        repository, OCI, other-host source, chart dependency, remote kustomize resource or submodule) through a
+        `CiliumNetworkPolicy` `toFQDNs` with the DNS-proxy rule (an `ipBlock`/`world` rule is rejected by
+        D-ALERT-14/19); redis from the server, controller and repo-server; the repo-server 8081 from the server,
+        controller, appset and notifications; the server 8080 from `platform-system` `app=apisix`; the server to the
+        gateway pod on 443 for the OIDC issuer `sso.<baseDomain>` (hairpin, as `trino-egress`); VictoriaMetrics to
+        8082/8083/8084/9001. Not allowed: the server to dex (dex is not configured), notification webhooks
+        (`argocd-notifications-cm` is empty), any other internet egress, the repo-server to the API. Live evidence
+        (2026-12-04, before the change): `hubble observe --namespace argocd` on all four agents, ring buffers
+        00:38-00:43 plus a follow capture 00:44-00:51 UTC with read-only gateway GETs, showed exactly the API, redis,
+        repo-server, `github.com` 443, gateway -> server 8080, VictoriaMetrics and kubelet-probe flows, no drops;
+        the server -> gateway 443 hairpin is from configuration and the server log (a successful SSO login on
+        2026-12-03). Runbook: `docs/runbooks/argocd-network-policy.md`. Remaining: check a refresh right after the
+        sync, restart the seven workloads in the runbook order and run `tests/44`.
 - [ ] `T-012` (`REQ-003`) Fix the 6 workloads (and their init containers) with a runtime
       gap: `apisix`, `keycloak` (add `readOnlyRootFilesystem: true`); `airflow-webserver`,
       `superset`, `clickstream-gen`, `flink-sql-submit` (+ `build-ca-bundle`/
@@ -429,6 +454,22 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         both Leases held and renewed by the new pods, `caBundle` injected, a server-side dry-run admitted and an
         invalid one rejected by the webhook itself, a throwaway Certificate issued, VM scrape up, `default` and
         unlabeled pods denied, a stand-in reaches only the API server). Three namespaces remain.
+      - 2026-12-04: **`argocd` default-deny, static (live-pending).**
+        `beluga-platform` `argocd-network-policy.yaml` adds `default-deny-all` (Ingress+Egress, sync-wave -2) after
+        ten NetworkPolicies and two `CiliumNetworkPolicy` allows (sync-wave -3), all labeled
+        `beluga.internal/policy-set=argocd-default-deny`; the whole set is behind the new `argocd.ciliumPolicies`
+        (default `true`; `false` renders no argocd policy). `argocd` leaves `EXTRA_DEFAULT_DENY_BASELINE` (now empty;
+        SE-012 closed, SE-007 keeps only the Pod Security labels). The alerting network contract pins both CNPs and the
+        VictoriaMetrics-only metrics rules; `tests/36` now probes only `github.com` from the repo-server (the one host
+        it may reach). Every shipped beluga-platform profile renders (default, Vagrant, Kakao);
+        `tests/test_argocd_netpol.py` pins the policy set, the labels, the order, that every Application fetches only
+        from `github.com`, the bootstrap's OIDC issuer and unconfigured dex/notifications, the pinned install, the
+        scrape ports and the switch. Live check: `tests/44-argocd-netpol.sh` (policy sets present, pods newer than the
+        deny with clean logs, repo-server `git ls-remote` and a Go fetch from GitHub, a refresh of all three
+        Applications reaching Synced/Healthy at HEAD, UI/API through the gateway, issuer discovery and a full SSO
+        login, egress probes from the real pods, unlisted pods denied, VM scrape up). Residual: the upstream policies
+        still admit any source to the server and any namespace to the metrics/appset/dex-metrics ports. Two
+        namespaces remain.
 - [ ] `T-016` (`REQ-008`, `REQ-011`) Read-only node inventory (OpenForge
       `check-host-security.sh` where available): AppArmor enabled/enforcing (`aa-status`),
       a sampled container profile per node from `/proc/<pid>/attr/current` (resolve the

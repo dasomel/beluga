@@ -1,0 +1,464 @@
+{{- if .Values.argocd.ciliumPolicies }}
+{{- $set := dict "beluga.internal/policy-set" "argocd-default-deny" }}
+# argocd namespace-wide default-deny (Ingress + Egress), #125 T-011/T-015 (D-NP-ARGO-1).
+# Ownership: the bootstrap (scripts/gitops/01-argocd-bootstrap.sh) creates the namespace and installs ArgoCD v3.5.0
+# from the pinned upstream install.yaml (VERSIONS.md, configs/upstream-artifacts.sha256); this chart already renders
+# the manager's get-only Role/RoleBinding there (manager.yaml, D-MSSO-16), so the namespace's Beluga policies live
+# here. CRITICAL: beluga-platform is itself synced by the ArgoCD in this namespace, so a missing flow can stop the
+# sync that would revert it. Recovery never needs ArgoCD: every policy in this file carries the label
+# beluga.internal/policy-set=argocd-default-deny, and the runbook's break-glass deletes exactly those with kubectl
+# (docs/runbooks/argocd-network-policy.md). Never `delete --all` here: the upstream install ships seven
+# NetworkPolicies of its own (argocd-*-network-policy, Ingress only, untracked by any Application) that only the
+# bootstrap re-creates.
+# Coexistence: NetworkPolicies are additive. The seven upstream policies already isolate every ArgoCD pod for
+# ingress and stay in force; their allows (argocd-server from anywhere, metrics/appset/dex-metrics ports from any
+# namespace) cannot be narrowed by this file. The ingress rules below restate what Beluga needs so the set stands on
+# its own if the upstream ones are gone. What this file adds is egress isolation for every pod in the namespace.
+# Pods (upstream install.yaml v3.5.0, each labeled only app.kubernetes.io/name=<name>, no hostNetwork):
+#   - argocd-application-controller (StatefulSet): API (watches, applies), redis 6379, repo-server 8081;
+#     metrics 8082.
+#   - argocd-repo-server: redis 6379, git over HTTPS to github.com (every Application, beluga-root included, uses
+#     https://github.com/dasomel/beluga.git; no Helm repository, OCI source or chart dependency anywhere, no CMP
+#     sidecar, no submodule); serves 8081, metrics 8084. Init copyutil copies a binary (no network). No API use.
+#   - argocd-server: API, redis 6379, repo-server 8081, the OIDC issuer https://sso.<baseDomain> (argocd-cm
+#     oidc.config: discovery, token exchange at /auth/callback, JWKS for every ID token), which resolves to the
+#     gateway (Vagrant: LB VIP, Kakao: the apisix-gateway ClusterIP), i.e. the platform-system app=apisix pod on
+#     443, the same hairpin as trino-egress; serves 8080 (the gateway route argocd.<baseDomain>), metrics 8083.
+#   - argocd-applicationset-controller: API; repo-server 8081 (git generators; no ApplicationSet exists today).
+#   - argocd-notifications-controller: API; repo-server 8081 (template functions); argocd-notifications-cm is empty
+#     (no service, no webhook), so no external egress; metrics 9001.
+#   - argocd-dex-server: API only ("dex is not configured": argocd-cm has oidc.config, no dex.config).
+#   - argocd-redis: init secret-init runs `argocd admin redis-initial-password`, an API read/create of the
+#     argocd-redis Secret at every start (D-NP-STREAM-API-1: a start-up-only flow); the redis container needs none.
+# Ingress callers: platform-system app=apisix -> server 8080; platform-system app=victoria-metrics -> 8082, 8083,
+# 8084, 9001 (files/observability/scrape.yml; victoria-metrics-egress already names argocd on those ports); kubelet
+# probes come from the node. The manager reads Applications through the Kubernetes API, not the ArgoCD API.
+# Not allowed: argocd-server -> dex (unused; enabling dex.config needs 5556/5557 here first), any internet egress
+# except github.com:443 from the repo-server, any API use by the repo-server.
+# Ordering: allows sync-wave -3, default-deny -2. At bootstrap the chart is applied with kubectl (no waves) after
+# install.yaml; the policies land together.
+# Cost: a missing flow times out (Cilium drops, no RST); a broken repo-server/controller path stops every GitOps
+# sync, including the one that would revert this file. Escape hatch: the label-scoped kubectl break-glass in the
+# runbook (pause auto-sync on the Application CRs with kubectl first), then git revert; argocd.ciliumPolicies=false
+# drops every policy in this file.
+---
+# Mandatory first exception: cluster DNS (k3s CoreDNS, k8s-app=kube-dns), same as the other covered namespaces.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-cluster-dns
+  namespace: argocd
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Ingress to argocd-server: the gateway route argocd.<baseDomain> (ApisixUpstream argocd-server:80 -> 8080) and the
+# VictoriaMetrics argocd-server job (8083).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: beluga-argocd-server-ingress
+  namespace: argocd
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-server
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchLabels:
+              app: apisix
+      ports:
+        - protocol: TCP
+          port: 8080
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchLabels:
+              app: victoria-metrics
+      ports:
+        - protocol: TCP
+          port: 8083
+---
+# Ingress to the repo-server: its gRPC clients on 8081 (same set as the upstream policy) and VictoriaMetrics on 8084.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: beluga-argocd-repo-server-ingress
+  namespace: argocd
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-repo-server
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: argocd-application-controller
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: argocd-server
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: argocd-applicationset-controller
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: argocd-notifications-controller
+      ports:
+        - protocol: TCP
+          port: 8081
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchLabels:
+              app: victoria-metrics
+      ports:
+        - protocol: TCP
+          port: 8084
+---
+# Ingress to redis (the ArgoCD cache): the controller, the server and the repo-server (same set as upstream).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: beluga-argocd-redis-ingress
+  namespace: argocd
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-redis
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: argocd-application-controller
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: argocd-server
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: argocd-repo-server
+      ports:
+        - protocol: TCP
+          port: 6379
+---
+# VictoriaMetrics argocd-application-controller job (Service argocd-metrics 8082).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: beluga-argocd-application-controller-ingress
+  namespace: argocd
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-application-controller
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchLabels:
+              app: victoria-metrics
+      ports:
+        - protocol: TCP
+          port: 8082
+---
+# VictoriaMetrics argocd-notifications-controller job (Service argocd-notifications-controller-metrics 9001).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: beluga-argocd-notifications-controller-ingress
+  namespace: argocd
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-notifications-controller
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchLabels:
+              app: victoria-metrics
+      ports:
+        - protocol: TCP
+          port: 9001
+---
+# Egress (argocd-server): redis, the repo-server, and the gateway pod on 443 for the OIDC issuer
+# https://sso.<baseDomain>. Residual risk (as trino-egress): a NetworkPolicy cannot narrow by host name, so the
+# server reaches every gateway route on 443, each behind its own auth.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: beluga-argocd-server-egress
+  namespace: argocd
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-server
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: argocd-redis
+      ports:
+        - protocol: TCP
+          port: 6379
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: argocd-repo-server
+      ports:
+        - protocol: TCP
+          port: 8081
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchLabels:
+              app: apisix
+      ports:
+        - protocol: TCP
+          port: 443
+---
+# Egress (application-controller): redis and the repo-server. Its API traffic is in the CiliumNetworkPolicy below.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: beluga-argocd-application-controller-egress
+  namespace: argocd
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-application-controller
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: argocd-redis
+      ports:
+        - protocol: TCP
+          port: 6379
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: argocd-repo-server
+      ports:
+        - protocol: TCP
+          port: 8081
+---
+# Egress (repo-server): redis. GitHub is in the CiliumNetworkPolicy beluga-argocd-repo-server-github-egress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: beluga-argocd-repo-server-egress
+  namespace: argocd
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-repo-server
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: argocd-redis
+      ports:
+        - protocol: TCP
+          port: 6379
+---
+# Egress (applicationset-controller, notifications-controller): the repo-server only (their API traffic is in the
+# CiliumNetworkPolicy below).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: beluga-argocd-repo-client-egress
+  namespace: argocd
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - argocd-applicationset-controller
+          - argocd-notifications-controller
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: argocd-repo-server
+      ports:
+        - protocol: TCP
+          port: 8081
+---
+# Egress to the Kubernetes API for every ArgoCD pod that uses it, start-up included (D-NP-STREAM-API-1): the
+# controller, server, applicationset and notifications controllers and dex (informers on argocd-cm/argocd-secret),
+# and redis (its secret-init init container reads or creates the argocd-redis Secret at every start). Same entity
+# rule as cert-manager-kube-apiserver-egress (D-NP-CM-1). The repo-server is deliberately absent.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: beluga-argocd-kube-apiserver-egress
+  namespace: argocd
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  endpointSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - argocd-application-controller
+          - argocd-applicationset-controller
+          - argocd-dex-server
+          - argocd-notifications-controller
+          - argocd-redis
+          - argocd-server
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
+            - port: "443"
+              protocol: TCP
+---
+# The repo-server's git fetches (ls-remote and fetch over HTTPS) from github.com. Same shape as
+# clickstream-gen-package-index-egress: the DNS rule sends the repo-server's lookups through the Cilium DNS proxy so
+# the FQDN allow learns github.com's addresses; toFQDNs limits 443 to that one host (git over HTTPS needs no other
+# GitHub host; codeload/api/objects are not used: no archive download, no SCM-provider generator, no LFS). A CIDR or
+# world rule is not an option (D-ALERT-14 rejects ipBlock on 443, D-ALERT-19 the world entity). DNS proxy
+# implications: only the repo-server's DNS goes through the proxy (other pods keep plain allow-cluster-dns); the
+# upstream resolver path (CoreDNS -> master dnsmasq, D-POD-DNS-1, the EDNS lesson of 2026-12-02) is unchanged; a
+# Cilium agent restart on the repo-server's node briefly delays its lookups. Residual risk: anything hosted on
+# github.com is reachable from the repo-server, not only this repository.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: beluga-argocd-repo-server-github-egress
+  namespace: argocd
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-repo-server
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toFQDNs:
+        - matchName: github.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+---
+# Namespace-wide default-deny, applied after the allows above (sync-wave -2).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: argocd
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+{{- end }}

@@ -46,17 +46,18 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | [SE-004](#se-004) | 호스트 OS 방화벽(ufw/nftables/firewalld) | 모든 노드 | `pending owner confirmation` | 만료 2027-03-31(대기) |
 | [SE-005](#se-005) | Pod Security `restricted`(`REQ-013`) | `kube-system` | `proposed permanent (CHANGE.md Draft)`, 라벨 미적용 | 연례 재검토 |
 | [SE-006](#se-006) | Pod Security `restricted`(`REQ-013`) | `metallb-system` | `proposed permanent (CHANGE.md Draft)`, 라벨 미적용 | 연례 재검토 |
-| [SE-007](#se-007) | Pod Security 라벨, default-deny | `argocd` | `interim` | 부트스트랩 라벨링(`T-010`), default-deny(`T-015`) |
+| [SE-007](#se-007) | Pod Security 라벨(default-deny는 2026-12-04 제외, D-NP-ARGO-1) | `argocd` | `interim` | 부트스트랩 라벨링(`T-010`) |
 | [SE-008](#se-008) | Pod Security 라벨 | `cnpg-system` | `interim` | 부트스트랩 라벨링(`T-010`) |
 | [SE-009](#se-009) | `runAsNonRoot`(`REQ-003`) | `storage/seaweedfs`, `storage/seaweedfs-backup-copy` init `sync-data-dir` | `accepted, gate-pinned` | 기록 없음 |
 | [SE-010](#se-010) | Pod Security `restricted`(`REQ-001`, `REQ-004`) | `streaming` | `interim` | `T-013` 라이브 검토 |
 | [SE-011](#se-011) | default-deny ingress+egress(`REQ-001`) | 네임스페이스 6개 | `accepted, gate-pinned` | 네임스페이스별 `T-011`/`T-015` |
-| [SE-012](#se-012) | default-deny ingress+egress(`REQ-001`) | `argocd`(`cert-manager`는 2026-12-04 제거, D-NP-CM-1) | `accepted, gate-pinned` | `T-015` |
+| [SE-012](#se-012) | default-deny ingress+egress(`REQ-001`) | 없음(`cert-manager`는 2026-12-04 제거, D-NP-CM-1; `argocd`는 2026-12-04 제거, D-NP-ARGO-1) | `closed`(2026-12-04, 정적; 라이브 `tests/43`, `tests/44` 대기) | `T-015` 라이브 증거 |
 | [SE-013](#se-013) | CI 이그레스 `block`(D-CI-EGRESS-1) | `release.yml` 잡 `gate`, `release` | `closed`(2026-12-04) | 다음 태그 릴리스가 block 목록을 검증 |
 | [SE-014](#se-014) | 리스너 TLS + 인증(`REQ-010`) | `streaming/beluga-kafka` `plain` 9092, `external` NodePort | `accepted, gate-pinned` | 2027-03-31까지 재검토(강제됨) |
 
 항목 14개: N/A 3, 소유자 확인 대기 중인 기간 제한 예외 1, 제안된 영구 예외 2, 목표가 제안된 interim 갭 3,
-게이트 고정 예외 4, 종료된 예외 1(SE-013). SE-007과 SE-012는 `argocd` default-deny 갭에서 겹칩니다.
+게이트 고정 예외 3, 종료된 예외 2(SE-012, SE-013). SE-007과 SE-012는 더는 겹치지 않습니다: `argocd` default-deny는 차트가
+렌더하고(D-NP-ARGO-1) SE-007에는 Pod Security 라벨만 남습니다.
 
 ## 항목
 
@@ -157,12 +158,12 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 
 | 필드 | 값 |
 |---|---|
-| 통제 | Pod Security 라벨(`REQ-013`)과 default-deny ingress+egress(`REQ-001`). |
+| 통제 | Pod Security 라벨(`REQ-013`). default-deny ingress+egress(`REQ-001`) 부분은 2026-12-04 이 항목에서 빠졌습니다: 차트가 렌더합니다(D-NP-ARGO-1, [`argocd-network-policy.yaml`](../gitops/charts/beluga-platform/templates/argocd-network-policy.yaml); 라이브는 `tests/44-argocd-netpol.sh` 대기). |
 | 범위 | `argocd`. |
 | 근거 | 네임스페이스는 차트가 아니라 부트스트랩이 업스트림 매니페스트로 만듭니다([`01-argocd-bootstrap.sh:373-378`](../scripts/gitops/01-argocd-bootstrap.sh#L373-L378)). 그래서 차트 템플릿이 라벨을 달 수 없습니다. 차트는 그곳에 get 전용 Role/RoleBinding만 렌더합니다(D-MSSO-16). 영구 예외로 제안되지 **않았습니다**: 제안된 목표(`REQ-013`, Change Package `Draft`)는 `audit`/`warn=restricted`, 위반 0이면 enforce입니다. |
-| 보완 통제 | 부트스트랩이 ArgoCD OIDC를 Keycloak에 연결(`sync_sso_and_argocd_oidc`, [`01-argocd-bootstrap.sh:59-60`](../scripts/gitops/01-argocd-bootstrap.sh#L59-L60)); 차트의 reader Role은 get 전용. 게이트 고정: `argocd`는 `EXTRA_DEFAULT_DENY_BASELINE`과 `PSA_BASELINE`에 있음([`check-k8s-security-baseline.py:56`](../scripts/ci/check-k8s-security-baseline.py#L56), [`:86-87`](../scripts/ci/check-k8s-security-baseline.py#L86-L87)). |
+| 보완 통제 | 부트스트랩이 ArgoCD OIDC를 Keycloak에 연결(`sync_sso_and_argocd_oidc`, [`01-argocd-bootstrap.sh:59-60`](../scripts/gitops/01-argocd-bootstrap.sh#L59-L60)); 차트의 reader Role은 get 전용. 게이트 고정: `argocd`는 `PSA_BASELINE`에 있음([`check-k8s-security-baseline.py:87-88`](../scripts/ci/check-k8s-security-baseline.py#L87-L88)); `EXTRA_DEFAULT_DENY_BASELINE`에서는 D-NP-ARGO-1로 빠짐. |
 | 소유자 | @dasomel(#125 Change Package 소유자; 별도 확인 없음). |
-| 만료 / 재검토 트리거 | `T-010`의 부트스트랩 라벨링; `T-015`의 default-deny. 날짜 없음. |
+| 만료 / 재검토 트리거 | `T-010`의 부트스트랩 라벨링. 날짜 없음. |
 | 증거 | [`CHANGE.md:234-239`](change/125-k8s-security-baseline/CHANGE.md#L234-L239), [`check-k8s-security-baseline.py:52-56`](../scripts/ci/check-k8s-security-baseline.py#L52-L56), [`:102-103`](../scripts/ci/check-k8s-security-baseline.py#L102-L103); CHANGELOG `[Unreleased]`의 Pod Security Admission 1단계 항목(#554). |
 | 상태 | `interim` |
 
@@ -233,13 +234,13 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | 필드 | 값 |
 |---|---|
 | 통제 | 네임스페이스 전체 default-deny ingress+egress(`REQ-001`). |
-| 범위 | `argocd`. `cert-manager`는 2026-12-04 범위에서 빠졌습니다: 차트가 명시적 웹훅·API 허용과 함께 default-deny를 렌더합니다(D-NP-CM-1, [`cert-manager-network-policy.yaml`](../gitops/charts/beluga-platform/templates/cert-manager-network-policy.yaml); 라이브는 `tests/43-cert-manager-netpol.sh` 대기). |
-| 근거 | `argocd`는 부트스트랩 소유이고 차트는 get 전용 Role/RoleBinding만 렌더합니다(D-MSSO-16). |
-| 보완 통제 | `EXTRA_DEFAULT_DENY_BASELINE`에 고정; 인벤토리가 매 실행마다 갭으로 보고합니다. |
+| 범위 | 없음. `cert-manager`는 2026-12-04 범위에서 빠졌습니다: 차트가 명시적 웹훅·API 허용과 함께 default-deny를 렌더합니다(D-NP-CM-1, [`cert-manager-network-policy.yaml`](../gitops/charts/beluga-platform/templates/cert-manager-network-policy.yaml); 라이브는 `tests/43-cert-manager-netpol.sh` 대기). `argocd`도 같은 날 빠졌습니다: 차트가 업스트림 Ingress 정책 일곱 개 옆에 GitOps·게이트웨이·SSO·메트릭 명시 허용과 함께 default-deny를 렌더합니다(D-NP-ARGO-1, [`argocd-network-policy.yaml`](../gitops/charts/beluga-platform/templates/argocd-network-policy.yaml), [런북](runbooks/argocd-network-policy-ko.md); 라이브는 `tests/44-argocd-netpol.sh` 대기). |
+| 근거 | 두 네임스페이스 모두 차트 정책이 없는 부트스트랩 소유였습니다(`argocd`는 D-MSSO-16). |
+| 보완 통제 | `EXTRA_DEFAULT_DENY_BASELINE`이 이제 비어 있어, 어느 쪽이든 렌더된 default-deny를 잃으면 게이트가 실패합니다. |
 | 소유자 | 스크립트에 기록 없음; #125 Change Package 소유자로 @dasomel. |
-| 만료 / 재검토 트리거 | 라이브 트래픽 증거와 함께 `T-015`. 날짜 없음. |
-| 증거 | [`check-k8s-security-baseline.py:52-56`](../scripts/ci/check-k8s-security-baseline.py#L52-L56). |
-| 상태 | `accepted, gate-pinned`(만료 없음). |
+| 만료 / 재검토 트리거 | `T-015` 라이브 트래픽 증거(`tests/43`, `tests/44`)가 종료를 확정합니다. |
+| 증거 | [`check-k8s-security-baseline.py:52-57`](../scripts/ci/check-k8s-security-baseline.py#L52-L57), `tests/test_cert_manager_netpol.py`, `tests/test_argocd_netpol.py`. |
+| 상태 | `closed`(2026-12-04, 정적; 라이브 검증 대기). |
 
 <a id="se-013"></a>
 

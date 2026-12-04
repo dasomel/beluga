@@ -128,6 +128,37 @@ CERT_MANAGER_SPECS = {
                      'toPorts': [{'ports': [{'port': '10250', 'protocol': 'TCP'}]}]}]},
 }
 
+# D-NP-ARGO-1 (#125): under the argocd default-deny six ArgoCD pods reach only the API server entity (the repo-server
+# is not among them) and the repo-server alone reaches github.com through the DNS proxy. Cost: a policy edit needs
+# this contract updated; escape hatch: argocd.ciliumPolicies=false or revert the argocd default-deny commit.
+ARGOCD_API_USERS = ['argocd-application-controller', 'argocd-applicationset-controller', 'argocd-dex-server',
+                    'argocd-notifications-controller', 'argocd-redis', 'argocd-server']
+ARGOCD_ENTITY_SPECS = {
+    'beluga-argocd-kube-apiserver-egress': {
+        'endpointSelector': {'matchExpressions': [{'key': 'app.kubernetes.io/name', 'operator': 'In',
+                                                   'values': ARGOCD_API_USERS}]},
+        'egress': _API_EGRESS},
+}
+ARGOCD_FQDN_SPECS = {
+    'beluga-argocd-repo-server-github-egress': {
+        'endpointSelector': {'matchLabels': {'app.kubernetes.io/name': 'argocd-repo-server'}},
+        'egress': [
+            {'toEndpoints': [{'matchLabels': {'k8s:io.kubernetes.pod.namespace': 'kube-system', 'k8s:k8s-app': 'kube-dns'}}],
+             'toPorts': [{'ports': [{'port': '53', 'protocol': 'ANY'}], 'rules': {'dns': [{'matchPattern': '*'}]}}]},
+            {'toFQDNs': [{'matchName': 'github.com'}],
+             'toPorts': [{'ports': [{'port': '443', 'protocol': 'TCP'}]}]},
+        ],
+    },
+}
+ARGOCD_SPECS = {**ARGOCD_ENTITY_SPECS, **ARGOCD_FQDN_SPECS}
+# VictoriaMetrics scrape port per ArgoCD pod (files/observability/scrape.yml), each admitted only from VM.
+ARGOCD_METRICS = {
+    'beluga-argocd-application-controller-ingress': ('argocd-application-controller', 8082),
+    'beluga-argocd-server-ingress': ('argocd-server', 8083),
+    'beluga-argocd-repo-server-ingress': ('argocd-repo-server', 8084),
+    'beluga-argocd-notifications-controller-ingress': ('argocd-notifications-controller', 9001),
+}
+
 
 def require(ok, message):
     if not ok:
@@ -213,6 +244,11 @@ def validate_network(docs, cilium_enabled=True):
                     cnp['metadata'].get('namespace') == 'cert-manager' and
                     cnp.get('spec') == CERT_MANAGER_SPECS[name] and 'specs' not in cnp,
                     'cert-manager network policy drift')
+        elif name in ARGOCD_SPECS:
+            require(cnp['apiVersion'] == 'cilium.io/v2' and
+                    cnp['metadata'].get('namespace') == 'argocd' and
+                    cnp.get('spec') == ARGOCD_SPECS[name] and 'specs' not in cnp,
+                    'argocd network policy drift')
         else:
             require(name == CNP_NAME, 'unexpected CiliumNetworkPolicy')
             cnps.append(cnp)
@@ -281,6 +317,19 @@ def validate_network(docs, cilium_enabled=True):
         cm_dest = [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'cert-manager'}}}]
         require(any(r.get('to') == cm_dest and r.get('ports') == [{'protocol': 'TCP', 'port': 9402}]
                     for r in vm['egress']), 'VM -> cert-manager:9402 egress missing')
+    # D-NP-ARGO-1 (#125): under the argocd default-deny each ArgoCD metrics port admits only VM, and VM's egress names
+    # all four. Cost: a peer change needs this contract updated; escape hatch: revert the argocd default-deny commit.
+    if any(d['kind'] == 'NetworkPolicy' and d['metadata']['name'] in ARGOCD_METRICS for d in docs):
+        for np_name, (selected, port) in ARGOCD_METRICS.items():
+            spec = policy(docs, np_name, 'argocd')
+            on_port = [r for r in spec['ingress'] if {'protocol': 'TCP', 'port': port} in r.get('ports', [])]
+            require(spec['podSelector'] == {'matchLabels': {'app.kubernetes.io/name': selected}} and
+                    on_port == [{'from': [vm_peer], 'ports': [{'protocol': 'TCP', 'port': port}]}],
+                    f'{np_name}: expected VM-only {port} rule')
+        argo_dest = [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'argocd'}}}]
+        require(any(r.get('to') == argo_dest and r.get('ports') == [
+            {'protocol': 'TCP', 'port': p} for p in (8082, 8083, 8084, 9001)] for r in vm['egress']),
+            'VM -> argocd metrics egress missing')
     flink_dest = [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'streaming'}},
                    'podSelector': {'matchLabels': {'app': 'flink-cluster'}}}]
     require(any(r.get('to') == flink_dest and r.get('ports') == [{'protocol': 'TCP', 'port': 9249}]
@@ -420,6 +469,18 @@ def self_test_network(docs):
                 egress=[r for r in policy(d, 'victoria-metrics-egress')['egress']
                         if {'protocol': 'TCP', 'port': 9402} not in r.get('ports', [])]),
         ])
+    if any(d['kind'] == 'NetworkPolicy' and d['metadata']['name'] in ARGOCD_METRICS for d in docs):
+        mutations.extend([
+            lambda d: policy(d, 'beluga-argocd-server-ingress', 'argocd')['ingress'][1]['from'].append(
+                {'namespaceSelector': {}}),
+            lambda d: policy(d, 'beluga-argocd-repo-server-ingress', 'argocd')['ingress'][1]['ports'].append(
+                {'protocol': 'TCP', 'port': 8081}),
+            lambda d: policy(d, 'beluga-argocd-application-controller-ingress', 'argocd')['podSelector'].update(
+                matchLabels={}),
+            lambda d: policy(d, 'victoria-metrics-egress').update(
+                egress=[r for r in policy(d, 'victoria-metrics-egress')['egress']
+                        if {'protocol': 'TCP', 'port': 8084} not in r.get('ports', [])]),
+        ])
     sync_ingress = ('seaweedfs-backup-sync-metrics-ingress', 'storage')
     # D-ALERT-33: only where beluga-data renders the follower (disabled on a single-node lab).
     has_sync = any(d['kind'] == 'Deployment' and d['metadata']['name'] == 'seaweedfs-backup-sync' for d in docs)
@@ -430,12 +491,14 @@ def self_test_network(docs):
         lambda d: policy(d, *sync_ingress)['ingress'][0]['from'].append({'namespaceSelector': {}}),
         lambda d: policy(d, *sync_ingress)['ingress'][0]['ports'].append({'protocol': 'TCP', 'port': 8888}),
     ])
-    for name in (*SHOP_SPECS, *ORCH_SPECS, *ANALYTICS_SPECS, *DATABASE_SPECS, *STREAMING_SPECS, *CERT_MANAGER_SPECS):
+    for name in (*SHOP_SPECS, *ORCH_SPECS, *ANALYTICS_SPECS, *DATABASE_SPECS, *STREAMING_SPECS, *CERT_MANAGER_SPECS,
+                 *ARGOCD_SPECS):
         if any(d['kind'] == 'CiliumNetworkPolicy' and d['metadata']['name'] == name for d in docs):
             mutations.append(lambda d, n=name: next(
                 r for r in d if r['kind'] == 'CiliumNetworkPolicy' and r['metadata']['name'] == n
             )['spec'].update(endpointSelector={}))
-    for name in (*ORCH_SPECS, *DATABASE_SPECS, *STREAMING_ENTITY_SPECS, 'cert-manager-kube-apiserver-egress'):
+    for name in (*ORCH_SPECS, *DATABASE_SPECS, *STREAMING_ENTITY_SPECS, 'cert-manager-kube-apiserver-egress',
+                 *ARGOCD_ENTITY_SPECS):
         if any(d['kind'] == 'CiliumNetworkPolicy' and d['metadata']['name'] == name for d in docs):
             mutations.append(lambda d, n=name: next(
                 r for r in d if r['kind'] == 'CiliumNetworkPolicy' and r['metadata']['name'] == n
@@ -450,7 +513,13 @@ def self_test_network(docs):
             lambda d: webhook_rule(d)['toPorts'][0]['ports'].append({'port': '9402', 'protocol': 'TCP'}),
             lambda d: webhook_rule(d).update(fromEndpoints=[{}]),
         ])
-    for name in (*ANALYTICS_SPECS, *STREAMING_FQDN_SPECS):
+    argocd_api = 'beluga-argocd-kube-apiserver-egress'
+    if any(d['kind'] == 'CiliumNetworkPolicy' and d['metadata']['name'] == argocd_api for d in docs):
+        # The repo-server must never gain API access through the shared selector.
+        mutations.append(lambda d: next(
+            r for r in d if r['kind'] == 'CiliumNetworkPolicy' and r['metadata']['name'] == argocd_api
+        )['spec']['endpointSelector']['matchExpressions'][0]['values'].append('argocd-repo-server'))
+    for name in (*ANALYTICS_SPECS, *STREAMING_FQDN_SPECS, *ARGOCD_FQDN_SPECS):
         if any(d['kind'] == 'CiliumNetworkPolicy' and d['metadata']['name'] == name for d in docs):
             mutations.append(lambda d, n=name: next(
                 r for r in d if r['kind'] == 'CiliumNetworkPolicy' and r['metadata']['name'] == n
