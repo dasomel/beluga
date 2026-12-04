@@ -224,7 +224,7 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         No scrape targets `analytics`. Runbook: `docs/runbooks/analytics-network-policy.md`. Remaining: run
         `tests/40` after restarting Trino and Superset under the deny, then tests 04/07/22/27/28.
       - 2026-12-04: **`database` allows, static (live-pending), inventory checked live.** Chosen next over
-        `streaming` (Strimzi, Flink operator and webhook, inter-broker) and `iam`/`platform-system` (auth,
+        `streaming` (Strimzi, Flink operator, inter-broker) and `iam`/`platform-system` (auth,
         gateway): one CNPG Cluster, a generator already egress-pinned, two hook Jobs, and the CNPG operator
         set already reviewed for `manager-db-ingress`. The G7 gate only drops a namespace from the baseline
         with a full Ingress+Egress deny, so an ingress-only step was not taken. Repo inventory: every pod in
