@@ -95,9 +95,14 @@ keycloak 8080, `lakehouse/lakekeeper-migrate`, `lakekeeper-bootstrap` -> openfga
 | `default-deny-all` | 모든 파드 | 없음 (Ingress + Egress) |
 
 의도적으로 허용하지 않음: 어떤 파드에서든 Keycloak 9000(관리)이나 목록에 없는 iam 포트로; Keycloak에서 OpenLDAP
-389로(페더레이션은 LDAPS만); iam에서 API 서버나 인터넷으로의 egress. OPA의 익명 버전 보고는 인터넷으로 나가지
-못한다: OPA가 `--skip-version-check` 없이 돌아 기동 시 인터넷 버전 확인이 타임아웃된다(치명적이지 않음; OPA 기동이
-없던 캡처 창에서는 이 호출이 보이지 않았다). kubelet 프로브는 노드에서 오므로 영향이 없다.
+389로(페더레이션은 LDAPS만); iam에서 API 서버나 인터넷으로의 egress. OPA의 익명 기동 시 버전 확인은 인터넷으로
+나가지 못한다: OPA가 `--skip-version-check` 없이 돌아 이 확인이 타임아웃된다(치명적이지 않음; OPA 기동이 없던
+캡처 창에서는 이 호출이 보이지 않았다). kubelet 프로브는 노드에서 오므로 영향이 없다.
+
+지금 쓰는 클라이언트가 없어 허용하지 않음: streaming Kafka 브로커 -> OPA. `strimzi.opaAuthorizer`(beluga-data,
+기본 `false`)를 켜면 브로커가 모든 인가 결정마다 OPA를 호출한다. 켤 때는 같은 변경에서 브로커
+(`strimzi.io/name=beluga-kafka-kafka`) -> iam `app=opa` 8181을 streaming `kafka-egress`와 이 차트의 `opa-ingress`
+양쪽에 넣어야 한다. 둘 중 하나라도 없으면 Kafka 인가가 모두 타임아웃된다.
 
 순서: 허용은 sync-wave -3, `default-deny-all`은 -2. Deployment는 기본 wave, 훅은 wave 2-5라 모든 것이 전체 정책
 집합 아래에서 기동한다.

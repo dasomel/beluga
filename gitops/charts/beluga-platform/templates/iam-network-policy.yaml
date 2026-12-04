@@ -17,7 +17,8 @@
 #     (no identity provider, no backchannel-logout URL, --hostname is the public sso.<baseDomain>).
 #   - openldap (ldapium): serves 389 and 636; probes are exec (ldapwhoami on localhost), no egress.
 #   - opa: serves 8181 (Trino authz API and /metrics, same port); no bundles, no decision-log upload, no egress.
-#     Its anonymous version report to the internet is not allowed (non-fatal).
+#     Its anonymous start-up version check to the internet is dropped: OPA runs without --skip-version-check, so
+#     the check times out (non-fatal; runbook). Kafka brokers are not OPA clients: strimzi.opaAuthorizer is false.
 #   - openfga: serves 8081 (gRPC, the Lakekeeper endpoint) and 8080 (HTTP: kubelet probes only). Egress:
 #     postgres-main 5432 (init wait-for-database, init migrate and the server).
 #   - Sync hooks (python:3.12-slim / ldapium, default ServiceAccount, no API use): keycloak-ldap-federation (wave 3),
