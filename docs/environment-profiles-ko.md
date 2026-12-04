@@ -24,7 +24,7 @@ Issue #333에서 구현했습니다. 아래 기존 근거의 줄 번호는 작�
 | 체크인된 기본값은 `BELUGA_PROFILE=64`, 프로바이더 `vmware_desktop`, 서브넷 `192.168.77.x` | [`configs/cluster.env:7`](../configs/cluster.env#L7), [`:10-15`](../configs/cluster.env#L10-L15), [`:25`](../configs/cluster.env#L25) |
 | 부트스트랩과 full Application은 같은 values 파일을 참조 | [`profile-full.yaml`](../gitops/values/profile-full.yaml), [`bootstrap`](../scripts/gitops/01-argocd-bootstrap.sh) |
 | 32GB는 기본 root, 48/64GB는 full overlay 사용 | [`base`](../gitops/apps/Kustomization), [`full`](../gitops/profiles/full/Kustomization) |
-| 두 조합 모두 CI에서 렌더됨 | [`.github/workflows/sast.yml:80-92`](../.github/workflows/sast.yml#L80-L92), [`scripts/ci/check-networkpolicy-coverage.py:526-529`](../scripts/ci/check-networkpolicy-coverage.py#L526-L529), [`docs/development.md:124-131`](development.md#L124-L131) |
+| 두 조합 모두 CI에서 렌더됨 | [`.github/workflows/sast.yml:80-92`](../.github/workflows/sast.yml#L80-L92), [`scripts/ci/check-networkpolicy-coverage.py:530-533`](../scripts/ci/check-networkpolicy-coverage.py#L530-L533), [`docs/development.md:124-131`](development.md#L124-L131) |
 | 권위 있는 설정 원천과 2단계 드리프트 모델 | [`docs/configuration-sources.md:13-20`](configuration-sources.md#L13-L20), [`:63-97`](configuration-sources.md#L63-L97) |
 
 RAM 기능 플래그의 bootstrap/GitOps 불일치는 Issue #333에서 해결했습니다(아래 마이그레이션 참조).

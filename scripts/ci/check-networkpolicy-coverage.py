@@ -79,23 +79,14 @@ WORKLOAD_KINDS = {"Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"}
 # which is a strictly more visible, reviewable diff than a two-line YAML
 # addition. Shrinking this set is not required when a namespace gains real
 # coverage and drops out of the baseline; only growth beyond it is blocked.
-ACCEPTED_BASELINE_NAMESPACES = frozenset({
-    # iam left the ceiling with its default-deny (#125 T-015, D-NP-IAM-1); it may not return.
-    # database left the ceiling with its default-deny (#125 T-015, D-NP-DB-1); it may not return.
-    # orchestration left the ceiling with its default-deny (#125 T-015, D-NP-ORCH-1); it may not return.
-    # streaming left the ceiling with its default-deny (#125 T-015, D-NP-STR-1); it may not return.
-    # analytics left the ceiling with its default-deny (#125 T-015, D-NP-ANA-1); it may not return.
-    # D-2 (Issue #11 code review, follow-up to HIGH/MEDIUM #2 and #4 below):
-    # platform-system's only NetworkPolicy (apisix-admin-restrict) is
-    # pod-scoped (podSelector matchLabels app=apisix), not namespace-wide, so
-    # it never was a real default-deny -- the previous "has >=1 policy of any
-    # shape" coverage rule just didn't notice. Under the semantic coverage
-    # rule this namespace is honestly uncovered like the others above, same
-    # class of problem (needs live traffic validation before hardening), so
-    # it is baselined openly here rather than weakening the new rule to keep
-    # it looking "covered".
-    "platform-system",
-})
+# The ceiling is empty: every workload namespace both charts render carries a namespace-wide default-deny
+# (#125 T-015). Each namespace left it with its default-deny and may not return:
+#   iam (D-NP-IAM-1), database (D-NP-DB-1), orchestration (D-NP-ORCH-1), streaming (D-NP-STR-1),
+#   analytics (D-NP-ANA-1), and last platform-system (D-NP-PS-1). platform-system had been baselined openly
+#   (D-2, Issue #11 code review): its pod-scoped apisix-admin-restrict was never a namespace-wide default-deny.
+# A new uncovered namespace therefore fails the gate; baselining one again needs an entry here (a reviewed code
+# change) next to its networkpolicy-baseline.yaml entry.
+ACCEPTED_BASELINE_NAMESPACES: frozenset[str] = frozenset()
 
 
 def documents(manifest_text: str) -> list[dict]:
@@ -268,8 +259,12 @@ def load_baseline(path: Path) -> dict[str, dict]:
     return baseline
 
 
-def check_coverage(combos: list[tuple[str, list[dict]]], baseline: dict[str, dict]) -> tuple[list[str], dict]:
-    """combos: list of (label, resources) already rendered/parsed for one values combo."""
+def check_coverage(combos: list[tuple[str, list[dict]]], baseline: dict[str, dict],
+                   ceiling: frozenset[str] = ACCEPTED_BASELINE_NAMESPACES) -> tuple[list[str], dict]:
+    """combos: list of (label, resources) already rendered/parsed for one values combo.
+
+    `ceiling` is the frozen ACCEPTED_BASELINE_NAMESPACES; the self-tests pass a fixture ceiling to exercise a
+    documented gap now that the real one is empty."""
     errors: list[str] = []
     all_workloads: set[str] = set()
     # A namespace is only evaluated for a given combo when it actually renders a workload
@@ -309,7 +304,7 @@ def check_coverage(combos: list[tuple[str, list[dict]]], baseline: dict[str, dic
                 f"stale baseline entry '{ns}': namespace now has default-deny Ingress coverage in "
                 f"every deployed combo; remove it from {BASELINE_PATH.name} (ratchet only tightens)"
             )
-        elif ns not in ACCEPTED_BASELINE_NAMESPACES:
+        elif ns not in ceiling:
             # D-1: ratchet ceiling -- see the constant's docstring above.
             errors.append(
                 f"namespace '{ns}' is in {BASELINE_PATH.name} but not in the frozen "
@@ -378,11 +373,12 @@ def self_test() -> None:
         {"podSelector": {}, "policyTypes": ["Egress"], "egress": [{"ports": [{"port": 443}]}]},
     )
 
-    # 1. Baseline correctly documents an uncovered namespace -> passes, reported as a gap.
-    #    (Uses platform-system, the one namespace still inside the frozen ceiling; iam left it, D-NP-IAM-1.)
+    # 1. Baseline correctly documents an uncovered namespace inside the ceiling -> passes, reported as a gap.
+    #    The real ceiling is empty since platform-system left it (D-NP-PS-1), so this uses a fixture ceiling.
+    fixture_ceiling = frozenset({"platform-system"})
     combos = [("default", [deploy_platform, deploy_storage, full_default_deny])]
     baseline = {"platform-system": {"reason": "needs cluster validation", "issue": 11}}
-    errors, report = check_coverage(combos, baseline)
+    errors, report = check_coverage(combos, baseline, fixture_ceiling)
     if errors:
         raise ValueError(f"self-test baseline-covers-gap unexpectedly failed: {errors}")
     if report["gaps"] != ["platform-system"] or report["covered"] != ["storage"]:
@@ -399,7 +395,7 @@ def self_test() -> None:
     combos_covered = [("default", [deploy_platform, deploy_storage, full_default_deny,
                                     _resource("NetworkPolicy", "platform-system", "platform-default-deny",
                                               {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]})])]
-    errors, _ = check_coverage(combos_covered, baseline)
+    errors, _ = check_coverage(combos_covered, baseline, fixture_ceiling)
     if not any("stale baseline entry" in error for error in errors):
         raise ValueError(f"self-test stale-baseline did not fail as expected: {errors}")
 
@@ -465,7 +461,15 @@ def self_test() -> None:
     if not any("baseline growth requires bumping that ceiling" in error for error in errors):
         raise ValueError(f"self-test ratchet-ceiling did not fail as expected: {errors}")
 
-    # 11. Baseline schema validation: missing reason, missing issue, duplicate namespace.
+    # 11. The real ceiling is empty (D-NP-PS-1): baselining platform-system again, a genuine gap with a
+    #     documented entry, must fail just like a brand-new namespace.
+    if ACCEPTED_BASELINE_NAMESPACES:
+        raise ValueError(f"self-test empty-ceiling: ceiling is {sorted(ACCEPTED_BASELINE_NAMESPACES)}")
+    errors, _ = check_coverage(combos, baseline)
+    if not any("baseline growth requires bumping that ceiling" in error for error in errors):
+        raise ValueError(f"self-test empty-ceiling did not fail as expected: {errors}")
+
+    # 12. Baseline schema validation: missing reason, missing issue, duplicate namespace.
     with tempfile.TemporaryDirectory(prefix="beluga-networkpolicy-baseline-") as tmpdir:
         path = Path(tmpdir) / "networkpolicy-baseline.yaml"
         schema_cases = [
@@ -493,7 +497,7 @@ def self_test() -> None:
         if load_baseline(path) != {"iam": {"reason": "x", "issue": 11}}:
             raise ValueError("self-test valid baseline schema did not round-trip")
 
-    print(f"Self-tests OK: {len(schema_cases) + 10} ratchet fixtures accepted/rejected as expected.",
+    print(f"Self-tests OK: {len(schema_cases) + 11} ratchet fixtures accepted/rejected as expected.",
           file=sys.stderr)
 
 

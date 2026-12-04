@@ -56,6 +56,8 @@ with `cert-manager` and `argocd` already covered on `main`):** `1/11 namespaces 
 workloads have a runtime-security gap`, exit 0 (`--strict` then counts 3 gaps: 1 namespace + 2 workloads). G7
 reports 8 covered namespaces and 1 baselined (`platform-system`).
 
+**After the platform-system default-deny (2026-12-04, branch `feat/gitops-netpol-default-deny-platform-system`, host Python 3.12 venv with PyYAML and Helm):** `0/11 namespaces missing full default-deny, 2/39 workloads have a runtime-security gap`, exit 0 (`--strict` then counts 2 gaps: 0 namespaces + 2 workloads). G7 reports 9 covered namespaces and 0 baselined; the ceiling is empty.
+
 - Default-deny ingress+egress: `storage`, `governance`, `lakehouse`, `orchestration`, `analytics`,
   `database`, `streaming` (orchestration, analytics, database and streaming static, live-pending). Missing:
   `argocd`, `cert-manager`, `iam`, `platform-system`.
@@ -81,18 +83,18 @@ reports 8 covered namespaces and 1 baselined (`platform-system`).
 | `T-001`..`T-003` | done | unchanged (2026-09-24) |
 | `T-004` | live-pending | no node inventory recorded; see `T-016` |
 | `T-010` | partial | phase 1 (audit/warn, chart namespaces) in this change; enforce and the bootstrap-owned system namespaces remain |
-| `T-011` | partial | lakehouse/storage/observability allows exist; orchestration, analytics, database, streaming, cert-manager, argocd and iam allows static (2026-12-04, live-pending; database, streaming, cert-manager, argocd and iam checked against live Hubble flows); 1 namespace not started (`platform-system`); no live verification record under a deny |
+| `T-011` | partial | lakehouse/storage/observability allows exist; orchestration, analytics, database, streaming, cert-manager, argocd, iam and platform-system allows static (2026-12-04, live-pending; database, streaming, cert-manager, argocd, iam and platform-system checked against live Hubble flows); every namespace has an allow-list; no live verification record under a deny |
 | `T-012` | partial | all 6 original workloads fixed (airflow, superset in #557, live 2026-12-04: restricted dry-run clean, tests 05/20/22/27/28/38 pass); seaweedfs root init is a deliberate gap, registered as `SE-009` in `docs/security-exceptions.md`; governance (full profile) unratcheted |
 | `T-013` | live-pending | no live dump; Flink main container and Strimzi templates declare no `securityContext` |
 | `T-014` | partial | `grafana-external` removed (#368); Kafka `:30094` opt-in, off by default (#169); Flink/filer behind gateway OIDC (D-MSSO-14); no exception entries |
-| `T-015` | partial | `lakehouse` done (#212); `orchestration`, `analytics`, `database`, `streaming`, `cert-manager`, `argocd` and `iam` static (2026-12-04, live-pending: `tests/39`, `tests/40`, `tests/41`, `tests/42`, `tests/43`, `tests/44`, `tests/45`); 1 namespace remains (`platform-system`) |
+| `T-015` | partial | `lakehouse` done (#212); `orchestration`, `analytics`, `database`, `streaming`, `cert-manager`, `argocd`, `iam` and `platform-system` static (2026-12-04, live-pending: `tests/39`, `tests/40`, `tests/41`, `tests/42`, `tests/43`, `tests/44`, `tests/45`, `tests/46`); no namespace remains, the G7 ceiling is empty |
 | `T-016` | live-pending | one live AppArmor fact recorded in `docs/mistakes-log.md` 2026-11-27; no per-node inventory |
 | `T-017` | partial (static) | `docs/security-exceptions.md` (+ `-ko.md`) holds 14 entries (2026-12-04); open: owner confirmation of the 2027-03-31 dates, Kakao gateway-separation re-review, `T-013`/`T-014` entries; C18 stays `gap` (no verifier) |
 | `T-018` | not started | no Hubble/`hostFirewall` in `scripts/cluster/03-cni-metallb.sh` |
-| `T-020` | partial | `--strict` exists, not in `make validate` (3 gaps after the iam default-deny); offline tests now wired into `make validate` |
+| `T-020` | partial | `--strict` exists, not in `make validate` (2 gaps after the platform-system default-deny, both workloads); offline tests now wired into `make validate` |
 | `T-021`, `T-022` | live-pending | — |
 | `T-023` | ongoing | per implementation commit; not closable |
-| `T-024` | partial | static ratchets plus live `tests/08`, `tests/16`, `tests/39`, `tests/40`, `tests/41`, `tests/42`, `tests/43`, `tests/44`, `tests/45` (orchestration, analytics, database, streaming, cert-manager, argocd and iam required-vs-denied, not yet run live); no cross-namespace suite |
+| `T-024` | partial | static ratchets plus live `tests/08`, `tests/16`, `tests/39`, `tests/40`, `tests/41`, `tests/42`, `tests/43`, `tests/44`, `tests/45`, `tests/46` (orchestration, analytics, database, streaming, cert-manager, argocd, iam and platform-system required-vs-denied, not yet run live); no cross-namespace suite |
 | `T-025`..`T-028` | live-pending | — |
 | `T-030` | partial | mistakes-log entries added for discovered patterns; no new make target documented for #125 |
 | `T-031`..`T-036` | not started | ADR number 0003 is taken (next free: 0013) |
@@ -512,6 +514,28 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         `/health/ready`, OpenFGA init containers, discovery/JWKS and an LDAP-federated password grant through
         `https://sso.<baseDomain>` with a wrong password rejected, every client directly or by a labelled stand-in,
         unlisted callers and egress denied, VM `opa` scrape up). One namespace remains (`platform-system`).
+      - 2026-12-04: **`platform-system` default-deny, static (live-pending).** `beluga-platform`
+        `platform-system-network-policy.yaml` (behind `platformSystem.ciliumPolicies`, default `true`) adds
+        `default-deny-all` (Ingress+Egress, sync-wave -2) after seven NetworkPolicies and three CiliumNetworkPolicies
+        (sync-wave -3), all labeled `beluga.internal/policy-set=platform-system-default-deny`: DNS; APISIX to etcd, to
+        itself on 443 (the `openid-connect` hairpin to `sso.<baseDomain>`) and to every ApisixUpstream; etcd only from
+        APISIX; the controller to the admin API; the manager to its audit DB, the gateway, Flink and (per feature)
+        Keycloak, Lakekeeper and Trino; the audit DB to its peers and SeaweedFS S3; the migrate hook to 5432; API egress
+        (`toEntities: kube-apiserver`) only for the controller, the CA hook, the manager and the CNPG instance;
+        `api.github.com` (`toFQDNs`) only for the manager. The twelve older pod-scoped policies and
+        `victoria-metrics-entity-egress` stay unchanged and unlabeled, so the label break-glass restores the pre-deny
+        state. The CA hook pod gets `app: internal-ca-distribution`. Inventory: Hubble SYN/UDP flows on all four
+        agents (02:52-03:37 UTC) plus `cilium-dbg bpf ct list global` for the long-lived etcd/API connections.
+        `platform-system` leaves `networkpolicy-baseline.yaml` and `ACCEPTED_BASELINE_NAMESPACES` (both now empty;
+        SE-011 closed; the gate self-test pins the empty ceiling). The alerting network contract pins the three new
+        CNPs. Every shipped profile renders (beluga-platform default, Vagrant, Kakao; beluga-data renders no
+        platform-system policy); `tests/test_platform_system_netpol.py` pins the exact set, the labels, the order, the
+        switch, the API users derived from the pod templates, every ApisixUpstream and manager URL in both directions,
+        the data plane left open and the runbook break-glass. Live check: `tests/46-platform-system-netpol.sh`
+        (policy sets present and alone, pods and hooks newer than the deny, manager-db Ready and archiving, every
+        gateway host through APISIX, `openid-connect` redirects, discovery/JWKS, egress from the real APISIX, manager
+        and manager-db pods, labelled stand-ins for the controller and hooks, unlisted pods denied, ingress from
+        `default` limited to the data plane, VM scrapes up). No namespace remains in the G7 ceiling.
 - [ ] `T-016` (`REQ-008`, `REQ-011`) Read-only node inventory (OpenForge
       `check-host-security.sh` where available): AppArmor enabled/enforcing (`aa-status`),
       a sampled container profile per node from `/proc/<pid>/attr/current` (resolve the

@@ -50,13 +50,13 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | [SE-008](#se-008) | Pod Security 라벨 | `cnpg-system` | `interim` | 부트스트랩 라벨링(`T-010`) |
 | [SE-009](#se-009) | `runAsNonRoot`(`REQ-003`) | `storage/seaweedfs`, `storage/seaweedfs-backup-copy` init `sync-data-dir` | `accepted, gate-pinned` | 기록 없음 |
 | [SE-010](#se-010) | Pod Security `restricted`(`REQ-001`, `REQ-004`) | `streaming` | `interim` | `T-013` 라이브 검토 |
-| [SE-011](#se-011) | default-deny ingress+egress(`REQ-001`) | `platform-system` (`iam`은 2026-12-04 제외, D-NP-IAM-1) | `accepted, gate-pinned` | `T-011`/`T-015` |
+| [SE-011](#se-011) | default-deny ingress+egress(`REQ-001`) | 없음 (`iam`은 2026-12-04 제외, D-NP-IAM-1; `platform-system`은 2026-12-04 제외, D-NP-PS-1) | `closed` (2026-12-04, 정적; 라이브 검증 대기 `tests/45`, `tests/46`) | `T-015` 라이브 증거 |
 | [SE-012](#se-012) | default-deny ingress+egress(`REQ-001`) | 없음(`cert-manager`는 2026-12-04 제거, D-NP-CM-1; `argocd`는 2026-12-04 제거, D-NP-ARGO-1) | `closed`(2026-12-04, 정적; 라이브 `tests/43`, `tests/44` 대기) | `T-015` 라이브 증거 |
 | [SE-013](#se-013) | CI 이그레스 `block`(D-CI-EGRESS-1) | `release.yml` 잡 `gate`, `release` | `closed`(2026-12-04) | 다음 태그 릴리스가 block 목록을 검증 |
 | [SE-014](#se-014) | 리스너 TLS + 인증(`REQ-010`) | `streaming/beluga-kafka` `plain` 9092, `external` NodePort | `accepted, gate-pinned` | 2027-03-31까지 재검토(강제됨) |
 
 항목 14개: N/A 3, 소유자 확인 대기 중인 기간 제한 예외 1, 제안된 영구 예외 2, 목표가 제안된 interim 갭 3,
-게이트 고정 예외 3, 종료된 예외 2(SE-012, SE-013). SE-007과 SE-012는 더는 겹치지 않습니다: `argocd` default-deny는 차트가
+게이트 고정 예외 2, 종료된 예외 3(SE-011, SE-012, SE-013). SE-007과 SE-012는 더는 겹치지 않습니다: `argocd` default-deny는 차트가
 렌더하고(D-NP-ARGO-1) SE-007에는 Pod Security 라벨만 남습니다.
 
 ## 항목
@@ -219,13 +219,13 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | 필드 | 값 |
 |---|---|
 | 통제 | 네임스페이스 전체 default-deny ingress+egress(`REQ-001`). |
-| 범위 | `platform-system`. `database`, `orchestration`, `streaming`, `analytics`는 앞서 빠졌습니다(D-NP-DB-1, D-NP-ORCH-1, D-NP-STR-1, D-NP-ANA-1). `iam`은 2026-12-04에 빠졌습니다: 차트가 SSO, LDAP, OPA, OpenFGA, 데이터베이스 명시 허용과 함께 default-deny를 렌더합니다(D-NP-IAM-1, [`iam-network-policy.yaml`](../gitops/charts/beluga-platform/templates/iam-network-policy.yaml); 라이브 검증 대기 `tests/45-iam-netpol.sh`). |
-| 근거 | 네임스페이스별 근거는 게이트 파일에 있습니다: 라이브 SSO/LDAP, CDC, DAG, 스트리밍, 쿼리, 게이트웨이 경로를 실측하지 않고 default-deny를 추가하면 끊길 수 있습니다(issue #11). `platform-system`의 유일한 정책 `apisix-admin-restrict`는 파드 단위입니다. |
-| 보완 통제 | 게이트는 신규 미커버 네임스페이스, stale 항목, 가짜 default-deny, 대상 없는 egress 규칙에 실패하며, YAML 편집만으로는 목록을 늘릴 수 없습니다(`ACCEPTED_BASELINE_NAMESPACES`, [`check-networkpolicy-coverage.py:82`](../scripts/ci/check-networkpolicy-coverage.py#L82)). |
+| 범위 | 없음. `database`, `orchestration`, `streaming`, `analytics`는 앞서 빠졌습니다(D-NP-DB-1, D-NP-ORCH-1, D-NP-STR-1, D-NP-ANA-1). `iam`은 2026-12-04에 빠졌습니다: 차트가 SSO, LDAP, OPA, OpenFGA, 데이터베이스 명시 허용과 함께 default-deny를 렌더합니다(D-NP-IAM-1, [`iam-network-policy.yaml`](../gitops/charts/beluga-platform/templates/iam-network-policy.yaml); 라이브 검증 대기 `tests/45-iam-netpol.sh`). 마지막 `platform-system`도 같은 날 빠졌습니다: 차트가 기존 파드 단위 정책 12개 옆에 게이트웨이, etcd, 인그레스 컨트롤러, manager, 감사 DB, CA 훅 명시 허용과 함께 default-deny를 렌더합니다(D-NP-PS-1, [`platform-system-network-policy.yaml`](../gitops/charts/beluga-platform/templates/platform-system-network-policy.yaml), [런북](runbooks/platform-system-network-policy-ko.md); 라이브 검증 대기 `tests/46-platform-system-netpol.sh`). `networkpolicy-baseline.yaml`과 `ACCEPTED_BASELINE_NAMESPACES`는 비어 있습니다. |
+| 근거 | 네임스페이스별 근거는 게이트 파일에 있습니다: 라이브 SSO/LDAP, CDC, DAG, 스트리밍, 쿼리, 게이트웨이 경로를 실측하지 않고 default-deny를 추가하면 끊길 수 있습니다(issue #11). `platform-system`의 정책(`apisix-admin-restrict`와 관측성·manager 정책)은 파드 단위뿐이었습니다. |
+| 보완 통제 | 게이트는 신규 미커버 네임스페이스, stale 항목, 가짜 default-deny, 대상 없는 egress 규칙에 실패하며, YAML 편집만으로는 목록을 늘릴 수 없습니다(`ACCEPTED_BASELINE_NAMESPACES`, [`check-networkpolicy-coverage.py:89`](../scripts/ci/check-networkpolicy-coverage.py#L89)). 상한이 이제 비어 있어 커버되지 않은 워크로드 네임스페이스는 모두 게이트에 실패합니다. |
 | 소유자 | 게이트 파일에 기록 없음(issue #11). |
-| 만료 / 재검토 트리거 | 네임스페이스별로 `T-011`(허용 목록) 다음 `T-015`(default-deny); 커버되면 게이트가 제거를 강제. 날짜 없음. |
-| 증거 | [`networkpolicy-baseline.yaml`](../scripts/ci/networkpolicy-baseline.yaml)(원천). |
-| 상태 | `accepted, gate-pinned`(만료 없음). |
+| 만료 / 재검토 트리거 | `T-015` 라이브 트래픽 증거(`tests/45`, `tests/46`)가 종료를 확인합니다. |
+| 증거 | [`networkpolicy-baseline.yaml`](../scripts/ci/networkpolicy-baseline.yaml)(원천, 비어 있음), `tests/test_iam_netpol.py`, `tests/test_platform_system_netpol.py`. |
+| 상태 | `closed`(2026-12-04, 정적; 라이브 검증 대기). |
 
 <a id="se-012"></a>
 
@@ -295,7 +295,7 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 |---|---|---|
 | [`.trivyignore.yaml`](../.trivyignore.yaml) | Trivy `KSV-0041`, `apisix-gateway.yaml`로 한정 | 없음 |
 | [`trivy-high-baseline.yaml`](../scripts/ci/trivy-high-baseline.yaml) | Trivy HIGH 래칫 | 없음 |
-| [`networkpolicy-baseline.yaml`](../scripts/ci/networkpolicy-baseline.yaml) | G7 default-deny 래칫(SE-011) | 없음 |
+| [`networkpolicy-baseline.yaml`](../scripts/ci/networkpolicy-baseline.yaml) | G7 default-deny 래칫(비어 있음; SE-011 종료) | 없음 |
 | [`check-kafka-listener-security.py`](../scripts/ci/check-kafka-listener-security.py) | Kafka 리스너 부채(SE-014) | `review_by`, 강제됨 |
 | [`identity-bootstrap-baseline.yaml`](../scripts/ci/identity-bootstrap-baseline.yaml) | ROPC/인라인 시크릿 발견 | 없음 |
 | [`image-digest-baseline.yaml`](../scripts/ci/image-digest-baseline.yaml) | 태그만 고정된 이미지(상한은 `check-pin-enforcement.py`) | 없음 |

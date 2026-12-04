@@ -151,6 +151,32 @@ ARGOCD_FQDN_SPECS = {
     },
 }
 ARGOCD_SPECS = {**ARGOCD_ENTITY_SPECS, **ARGOCD_FQDN_SPECS}
+
+# D-NP-PS-1 (#125): under the platform-system default-deny the APISIX ingress controller, manager-domain-api and the
+# internal-ca-distribution hook, and the manager-db instance pods, reach only the API server entity; manager-domain-api
+# alone reaches api.github.com through the DNS proxy. VictoriaMetrics keeps CNP_NAME. Cost: a policy edit needs this
+# contract updated; escape hatch: platformSystem.ciliumPolicies=false or revert the platform-system default-deny.
+PLATFORM_SYSTEM_API_USERS = ['apisix-ingress-controller', 'internal-ca-distribution', 'manager-domain-api']
+PLATFORM_SYSTEM_ENTITY_SPECS = {
+    'platform-system-kube-apiserver-egress': {
+        'endpointSelector': {'matchExpressions': [{'key': 'app', 'operator': 'In',
+                                                   'values': PLATFORM_SYSTEM_API_USERS}]},
+        'egress': _API_EGRESS},
+    'manager-db-kube-apiserver-egress': {
+        'endpointSelector': {'matchLabels': {'cnpg.io/cluster': 'manager-db'}}, 'egress': _API_EGRESS},
+}
+PLATFORM_SYSTEM_FQDN_SPECS = {
+    'manager-domain-api-github-egress': {
+        'endpointSelector': {'matchLabels': {'app': 'manager-domain-api'}},
+        'egress': [
+            {'toEndpoints': [{'matchLabels': {'k8s:io.kubernetes.pod.namespace': 'kube-system', 'k8s:k8s-app': 'kube-dns'}}],
+             'toPorts': [{'ports': [{'port': '53', 'protocol': 'ANY'}], 'rules': {'dns': [{'matchPattern': '*'}]}}]},
+            {'toFQDNs': [{'matchName': 'api.github.com'}],
+             'toPorts': [{'ports': [{'port': '443', 'protocol': 'TCP'}]}]},
+        ],
+    },
+}
+PLATFORM_SYSTEM_SPECS = {**PLATFORM_SYSTEM_ENTITY_SPECS, **PLATFORM_SYSTEM_FQDN_SPECS}
 # VictoriaMetrics scrape port per ArgoCD pod (files/observability/scrape.yml), each admitted only from VM.
 ARGOCD_METRICS = {
     'beluga-argocd-application-controller-ingress': ('argocd-application-controller', 8082),
@@ -249,6 +275,11 @@ def validate_network(docs, cilium_enabled=True):
                     cnp['metadata'].get('namespace') == 'argocd' and
                     cnp.get('spec') == ARGOCD_SPECS[name] and 'specs' not in cnp,
                     'argocd network policy drift')
+        elif name in PLATFORM_SYSTEM_SPECS:
+            require(cnp['apiVersion'] == 'cilium.io/v2' and
+                    cnp['metadata'].get('namespace') == 'platform-system' and
+                    cnp.get('spec') == PLATFORM_SYSTEM_SPECS[name] and 'specs' not in cnp,
+                    'platform-system network policy drift')
         else:
             require(name == CNP_NAME, 'unexpected CiliumNetworkPolicy')
             cnps.append(cnp)
@@ -515,13 +546,13 @@ def self_test_network(docs):
         lambda d: policy(d, *sync_ingress)['ingress'][0]['ports'].append({'protocol': 'TCP', 'port': 8888}),
     ])
     for name in (*SHOP_SPECS, *ORCH_SPECS, *ANALYTICS_SPECS, *DATABASE_SPECS, *STREAMING_SPECS, *CERT_MANAGER_SPECS,
-                 *ARGOCD_SPECS):
+                 *ARGOCD_SPECS, *PLATFORM_SYSTEM_SPECS):
         if any(d['kind'] == 'CiliumNetworkPolicy' and d['metadata']['name'] == name for d in docs):
             mutations.append(lambda d, n=name: next(
                 r for r in d if r['kind'] == 'CiliumNetworkPolicy' and r['metadata']['name'] == n
             )['spec'].update(endpointSelector={}))
     for name in (*ORCH_SPECS, *DATABASE_SPECS, *STREAMING_ENTITY_SPECS, 'cert-manager-kube-apiserver-egress',
-                 *ARGOCD_ENTITY_SPECS):
+                 *ARGOCD_ENTITY_SPECS, *PLATFORM_SYSTEM_ENTITY_SPECS):
         if any(d['kind'] == 'CiliumNetworkPolicy' and d['metadata']['name'] == name for d in docs):
             mutations.append(lambda d, n=name: next(
                 r for r in d if r['kind'] == 'CiliumNetworkPolicy' and r['metadata']['name'] == n
@@ -542,7 +573,14 @@ def self_test_network(docs):
         mutations.append(lambda d: next(
             r for r in d if r['kind'] == 'CiliumNetworkPolicy' and r['metadata']['name'] == argocd_api
         )['spec']['endpointSelector']['matchExpressions'][0]['values'].append('argocd-repo-server'))
-    for name in (*ANALYTICS_SPECS, *STREAMING_FQDN_SPECS, *ARGOCD_FQDN_SPECS):
+    ps_api = 'platform-system-kube-apiserver-egress'
+    if any(d['kind'] == 'CiliumNetworkPolicy' and d['metadata']['name'] == ps_api for d in docs):
+        # The gateway data plane and etcd must never gain API access through the shared selector.
+        for extra in ('apisix', 'apisix-etcd'):
+            mutations.append(lambda d, e=extra: next(
+                r for r in d if r['kind'] == 'CiliumNetworkPolicy' and r['metadata']['name'] == ps_api
+            )['spec']['endpointSelector']['matchExpressions'][0]['values'].append(e))
+    for name in (*ANALYTICS_SPECS, *STREAMING_FQDN_SPECS, *ARGOCD_FQDN_SPECS, *PLATFORM_SYSTEM_FQDN_SPECS):
         if any(d['kind'] == 'CiliumNetworkPolicy' and d['metadata']['name'] == name for d in docs):
             mutations.append(lambda d, n=name: next(
                 r for r in d if r['kind'] == 'CiliumNetworkPolicy' and r['metadata']['name'] == n

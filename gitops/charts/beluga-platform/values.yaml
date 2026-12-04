@@ -41,6 +41,17 @@ certManager:
 argocd:
   ciliumPolicies: true
 
+# D-NP-PS-1 (#125): platform-system under a default-deny (templates/platform-system-network-policy.yaml, every new
+# policy labeled beluga.internal/policy-set=platform-system-default-deny; the twelve older pod-scoped policies stay as
+# they are). Three CiliumNetworkPolicies carry what a NetworkPolicy cannot: the Kubernetes API for the APISIX ingress
+# controller, manager-domain-api and the internal-ca-distribution hook (platform-system-kube-apiserver-egress) and for
+# manager-db (manager-db-kube-apiserver-egress), and api.github.com for manager-domain-api (toFQDNs + DNS proxy rule).
+# Cost: Cilium CRD and DNS proxy required; a missing flow breaks every gateway route and SSO login.
+# Escape hatch: false on a non-Cilium cluster drops every policy in that file, the default-deny included; on a live
+# cluster use the kubectl break-glass in docs/runbooks/platform-system-network-policy.md.
+platformSystem:
+  ciliumPolicies: true
+
 # 이슈 #366(오너 결정 2026-11-09): VictoriaMetrics single-node + Grafana. 32GB 프로파일에 맞춘
 # 작은 requests/limits와 짧은 보존. 로그는 이번 범위에서 Kubernetes Events만 쓴다(Loki 없음).
 # 이미지는 태그+digest로 고정한다(VERSIONS.md가 버전 원천, 라이선스 예외는 policies/license-policy.yaml).

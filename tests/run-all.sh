@@ -56,6 +56,7 @@ bash "${SCRIPT_DIR}/42-streaming-netpol.sh"
 bash "${SCRIPT_DIR}/43-cert-manager-netpol.sh"
 bash "${SCRIPT_DIR}/44-argocd-netpol.sh"
 bash "${SCRIPT_DIR}/45-iam-netpol.sh"
+bash "${SCRIPT_DIR}/46-platform-system-netpol.sh"
 
 
 log_success "=========================================================="

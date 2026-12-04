@@ -19,18 +19,7 @@
 #   - 이 파일에만 있고 check-networkpolicy-coverage.py의 ACCEPTED_BASELINE_NAMESPACES
 #     동결 목록(코드 자체를 수정해야 하는 명시적 변경)에는 없는 네임스페이스가 추가됨
 #     (D-1 — 래칫이 YAML 편집만으로 조용히 늘어나는 것을 막는다)
-namespaces:
-  - namespace: platform-system
-    reason: >-
-      코드 리뷰(Issue #11 후속)로 커버리지 판정이 "정책이 하나라도 있으면 OK"에서
-      "네임스페이스 전체를 대상으로 하는 진짜 default-deny(Ingress+Egress)가 있어야
-      OK"로 강화됐다. platform-system의 유일한 정책인 apisix-admin-restrict는
-      podSelector가 app=apisix로 좁혀진 파드 단위 정책이라 이 기준을 충족하지 못한다 —
-      이전 규칙이 느슨해서 "커버됨"으로 잘못 표시됐을 뿐, 실제로는 다른 6개 네임스페이스와
-      같은 부류의 갭이다. APISIX 게이트웨이가 처리하는 모든 외부/내부 인그레스 경로를
-      실측하지 않고 네임스페이스 전체 default-deny를 추가하면 트래픽이 끊길 수 있다.
-    issue: 11
-
-# D-MCAT-3: platform-system remains egress-unrestricted. Reader requires
-# lakekeeper.lakehouse.svc.cluster.local:8181 and keycloak.iam.svc.cluster.local:8080.
-# Cost: explicit dependency inventory; escape hatch: allow these before default-deny.
+# 비어 있음(#125 T-015): 두 차트가 렌더하는 모든 워크로드 네임스페이스가 진짜 default-deny를 가진다.
+# 마지막 항목 platform-system은 D-NP-PS-1(templates/platform-system-network-policy.yaml)로 빠졌다.
+# 새 항목은 ACCEPTED_BASELINE_NAMESPACES(현재 빈 집합)에도 함께 추가해야 하며, 그 자체가 리뷰 대상 코드 변경이다.
+namespaces: []
