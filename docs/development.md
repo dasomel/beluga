@@ -344,7 +344,9 @@ repository's `scripts/`: `python3 scripts/release/evidence_bundle.py verify <dir
 checks checksums, the manifest/SBOM commit match, that no unlisted files exist, and that the shipped
 `NOTICE`/`LICENSE` are byte-identical to the checkout's, the asset inventory has the expected shape, its Markdown is exactly the generator's rendering of its JSON, and that Markdown is byte-identical to the checkout's committed `docs/platform-asset-inventory.md` (verified against the committed document, not regenerated: regenerating needs Helm at the CI pin and other versions may render differently; a stale inventory fails), the SBOM's `VERSIONS.md` component names equal the
 checkout's `VERSIONS.md` rows, the manifest build identity is a well-formed GitHub Actions run of `release.yml` at the tag and commit (a `builder: local` bundle needs `--allow-local-build`) and equals the SBOM's `beluga:build-*` properties, and `THIRD-PARTY-LICENSES` equals its regeneration from the checkout — so run it from a checkout of the release tag (`--repo-root <dir>` points at another
-checkout). This proves
+checkout). `--repo-root` swaps only the data inputs, not the verifier: a bundle with a `beluga-release-evidence/v1`
+manifest (v0.1.0, v0.2.0) must be verified with the `scripts/release/evidence_bundle.py` of that tag's own checkout, because
+the current scripts accept only v2 and fail on it even with `--repo-root` pointing at that tag. This proves
 bundle-internal consistency only: `SHA256SUMS` itself is not attested, so an attacker who can replace
 the whole directory can replace it too (a self-consistent forged inventory with valid sums and shape also passes `verify` unless it differs from the checkout's committed `docs/platform-asset-inventory.md`; only provenance binds it to the release). Authenticity comes from provenance, checked with network:
 `gh attestation verify <file> --repo dasomel/beluga --signer-workflow dasomel/beluga/.github/workflows/release.yml

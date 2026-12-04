@@ -275,10 +275,10 @@ def verify(bundle: Path, expect_commit: str | None = None, repo_root: Path = REP
     tpl_mod = _load("release_third_party_licenses", "scripts/release/third_party_licenses.py")
     try:
         expected_tpl = tpl_mod.render_from_root(repo_root, versions_md, notice, policy)
-        shipped_tpl = (bundle / THIRD_PARTY).read_text(encoding="utf-8")
+        shipped_tpl = (bundle / THIRD_PARTY).read_bytes()  # bytes: read_text() would normalise CRLF
     except (OSError, UnicodeError, ValueError, KeyError) as exc:
         raise EvidenceError(f"cannot regenerate {THIRD_PARTY} from the checkout: {exc}") from exc
-    if shipped_tpl != expected_tpl:
+    if shipped_tpl != expected_tpl.encode("utf-8"):
         raise EvidenceError(f"{THIRD_PARTY} differs from its regeneration from the checkout (verify from the release commit)")
 
 

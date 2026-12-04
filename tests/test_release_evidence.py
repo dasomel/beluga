@@ -813,6 +813,14 @@ class ThirdPartyLicensesTests(Fixture):
         with self.assertRaisesRegex(bundle.EvidenceError, "THIRD-PARTY-LICENSES differs"):
             self.verify(self.out)
 
+    def test_crlf_third_party_licenses_with_consistent_sums_detected(self):
+        self.build()
+        path = self.out / "THIRD-PARTY-LICENSES"
+        path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+        resum(self.out)
+        with self.assertRaisesRegex(bundle.EvidenceError, "THIRD-PARTY-LICENSES differs"):
+            self.verify(self.out)
+
     def test_unapproved_or_missing_manager_license_blocks_bundle(self):
         for entry in ({"version": "1.0.0", "license": "GPL-3.0"}, {"version": "1.0.0"},
                       {"version": "1.0.0", "license": "(MIT AND GPL-3.0)"}):
