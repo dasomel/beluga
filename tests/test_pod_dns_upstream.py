@@ -291,8 +291,12 @@ class ApplyProcedureTest(unittest.TestCase):
 class LiveRegressionTest(unittest.TestCase):
     def test_live_test_is_wired_and_checks_the_go_path(self):
         text = LIVE.read_text()
-        self.assertIn("argocd-repo-server", text)
-        self.assertIn("helm pull", text)
+        # The probe pod is argocd-server: its DNS does not pass the Cilium DNS proxy the repo-server uses (D-NP-ARGO-1).
+        self.assertIn("app.kubernetes.io/name=argocd-server", text)
+        self.assertNotIn("app.kubernetes.io/name=argocd-repo-server", text)
+        self.assertIn("GODEBUG=netdns=go+1", text)
+        self.assertIn("lfs locks", text)
+        self.assertIn('PROBE_HOSTS="${DNS_PROBE_HOSTS:-github.com ghcr.io quay.io}"', text)
         self.assertIn("no such host", text)
         self.assertIn('"forward . /etc/resolv.conf"', text)
         self.assertIn('bash "${SCRIPT_DIR}/36-cluster-dns-upstream.sh"', (ROOT / "tests/run-all.sh").read_text())

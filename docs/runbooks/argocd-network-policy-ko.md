@@ -119,10 +119,14 @@ Application 두 개를 읽는다.
 | 없음 | 그 밖의 전부 | `default-deny-all` |
 
 GitHub에 `toFQDNs`를 쓰는 이유: 443의 `ipBlock`은 D-ALERT-14가, `world` 엔티티는 D-ALERT-19가 거부하고 GitHub 주소 대역은
-바뀐다. DNS 프록시의 영향: repo-server의 조회만 프록시를 거친다(다른 파드는 평범한 `allow-cluster-dns`); CoreDNS 뒤의 리졸버
-경로(master dnsmasq, D-POD-DNS-1)는 그대로라 2026-12-02의 EDNS 장애를 프록시가 고치지도 다시 들이지도 않는다(`tests/36`과
-`tests/44`가 repo-server에서 `github.com`의 Go 조회를 실행한다); repo-server 노드의 Cilium 에이전트 재시작은 조회를 잠깐
-지연시킨다; FQDN 허용은 정책이 생긴 뒤의 조회에서만 주소를 배운다. git over HTTPS에는 `codeload.github.com`, `api.github.com`,
+바뀐다. DNS 프록시의 영향: repo-server의 조회만 프록시를 거친다(다른 파드는 평범한 `allow-cluster-dns`). CoreDNS 뒤의 리졸버
+경로(master dnsmasq, D-POD-DNS-1)는 정책으로 바뀌지 않지만, 프록시는 모든 응답을 파싱해 다시 패킹하므로 2026-12-02의 가짜 EDNS
+OPT 레코드 같은 비정상 상류 응답이 repo-server에는 정리된 채로 또는 다른 오류로 도착할 수 있다: repo-server 자신의
+조회(`tests/44` 3·4단계)는 그 장애에 대한 증거가 아니다. 그래서 `tests/36`은 `github.com`, `ghcr.io`, `quay.io`의 Go(EDNS)
+조회를 DNS가 프록시되지 않는 `argocd-server`에서 실행한다(CiliumNetworkPolicy DNS 규칙이 이 파드를 선택하게 되면 테스트가
+실패한다). 이것은 CoreDNS의 수정되지 않은 응답이 Go 클라이언트에서 동작함을 증명할 뿐, 비정상 응답을 프록시가 어떻게
+다룰지는 증명하지 않는다. repo-server 노드의 Cilium 에이전트 재시작은 조회를 잠깐 지연시킨다; FQDN 허용은 정책이 생긴 뒤의
+조회에서만 주소를 배운다. git over HTTPS에는 `codeload.github.com`, `api.github.com`,
 LFS 호스트가 필요 없어 허용하지 않는다. 잔여 위험: repo-server는 이 저장소만이 아니라 `github.com`의 모든 것에 닿는다.
 Kakao 노드는 NAT가 없다(배스천 squid로 egress, D1). repo-server에 `HTTPS_PROXY`를 주게 되면 먼저 이 규칙을 프록시로의
 egress로 바꾼다.
@@ -188,6 +192,10 @@ API 서버에 대한 `kubectl`만 쓰며, 정책은 파드만 선택하므로 �
 #    syncPolicy를 되살린다). controller가 돌고 있으면 즉시 따른다.
 kubectl -n argocd patch application beluga-root --type json -p '[{"op":"remove","path":"/spec/syncPolicy/automated"}]'
 kubectl -n argocd patch application beluga-platform --type json -p '[{"op":"remove","path":"/spec/syncPolicy/automated"}]'
+# 1b. `automated`를 지워도 이미 진행 중인 동기화나 그 재시도는 취소되지 않고, 2단계 뒤에 정책을 다시 적용할 수 있다.
+#     대기 중인 operation을 지운다. 경로가 없다는 오류는 진행 중인 것이 없었다는 뜻이다.
+kubectl -n argocd patch application beluga-root --type json -p '[{"op":"remove","path":"/operation"}]' || true
+kubectl -n argocd patch application beluga-platform --type json -p '[{"op":"remove","path":"/operation"}]' || true
 # 2. Beluga 정책만 레이블로 지운다(--all 금지: 업스트림 정책까지 지운다).
 kubectl -n argocd delete networkpolicy,ciliumnetworkpolicy -l beluga.internal/policy-set=argocd-default-deny
 # 3. 업스트림 argocd-*-network-policy 일곱 개만 남았는지 확인한다.
@@ -236,5 +244,5 @@ python3 -c 'import sys; d=open(sys.argv[1]).read().split("\n---\n"); print("\n--
 - 라이브, `beluga-platform` 동기화와 위 재시작 뒤: `bash tests/44-argocd-netpol.sh`(정책과 업스트림 세트 존재, deny보다
   새로운 파드와 깨끗한 로그, repo-server의 `git ls-remote`와 GitHub Go fetch, 세 Application refresh가 HEAD에서
   Synced/Healthy, 게이트웨이 경유 UI/API, issuer discovery, `/auth/login` 리다이렉트와 전체 SSO 로그인, 실제 파드의 egress
-  프로브, 목록에 없는 파드의 ingress 드롭, VictoriaMetrics argocd 잡 up). 뒤에 `tests/36`(repo-server에서 `github.com` Go
-  DNS), `tests/20`과 `tests/22`(게이트웨이 SSO), `tests/31`(알림 시계열).
+  프로브, 목록에 없는 파드의 ingress 드롭, VictoriaMetrics argocd 잡 up). 뒤에 `tests/36`(프록시되지 않는
+  `argocd-server`에서 `github.com`, `ghcr.io`, `quay.io` Go DNS), `tests/20`과 `tests/22`(게이트웨이 SSO), `tests/31`(알림 시계열).
