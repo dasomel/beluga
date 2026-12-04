@@ -20,11 +20,12 @@
 #   ingress: from `default` (a namespace without policies) APISIX 443/9080 are open (the public data plane), while
 #     etcd, the admin API, the manager, Grafana, VictoriaMetrics and manager-db are dropped;
 #   metrics: VictoriaMetrics' grafana and cnpg (manager-db) scrape jobs are up after VictoriaMetrics restarted.
-# TCP probes follow the tests/45 rules (#586): curl's telnet mode reports %{num_connects}. BLOCKED only when curl
-# timed out (rc 28) with 0 connects; REACHED only when connects >= 1 (rc 0, 28 for a server that never speaks first
-# such as PostgreSQL or etcd, 52) or the peer refused (rc 7: the packet crossed the policy). Anything else (exec
-# failure rc 1, DNS failure rc 6) fails the run. Real pods without curl use bash /dev/tcp or Node's net.connect with
-# a local timeout and the same three outcomes. A failed `kubectl logs` fails the run.
+# TCP probes follow the tests/45 rules (#586, #587): curl's telnet mode reports %{num_connects}. BLOCKED only when the
+# connect timed out (curl rc 28) with 0 connects after a finished name lookup; CONNECTED only when connects >= 1 (rc 0,
+# 28 for a server that never speaks first such as PostgreSQL or etcd, 52). A refusal (rc 7) is not a connection
+# (Cilium rejects a Service with no ready backend). Anything else (exec failure rc 1, DNS failure rc 6, a slow or
+# timed-out lookup) fails the run. Real pods without curl use bash /dev/tcp or Node's net.connect, the name resolved
+# first and the connect timed inside the pod, with the same outcomes. A failed `kubectl logs` fails the run.
 # Restart-aware: a pod older than the deny fails the run with the restart order (this script never restarts anything).
 # Writes: throwaway curl pods (label purpose=tmp-netpol-check) in default and platform-system, a short-lived
 # port-forward to VictoriaMetrics and temp files; all removed on exit. Prints no credentials.
@@ -60,9 +61,9 @@ S3="seaweedfs-s3.storage.svc.cluster.local"
 LABELLED_NP=(allow-cluster-dns apisix-egress apisix-etcd-ingress apisix-ingress-controller-egress
   manager-domain-api-egress manager-db-egress manager-db-migrate-egress default-deny-all)
 LABELLED_CNP=(platform-system-kube-apiserver-egress manager-db-kube-apiserver-egress manager-domain-api-github-egress)
-OLDER_NP=(apisix-admin-restrict manager-ingress manager-db-ingress manager-alert-intake-ingress victoria-metrics-ingress
-  victoria-metrics-egress grafana-ingress grafana-egress vmalert-ingress vmalert-egress alertmanager-ingress
-  alertmanager-egress)
+# manager-alert-intake-ingress is added in step 1 only when the Alertmanager portal receiver is on (see there).
+OLDER_NP=(apisix-admin-restrict manager-ingress manager-db-ingress victoria-metrics-ingress victoria-metrics-egress
+  grafana-ingress grafana-egress vmalert-ingress vmalert-egress alertmanager-ingress alertmanager-egress)
 OLDER_CNP=(victoria-metrics-entity-egress)
 # Restart order of the runbook: least critical first, the gateway last (etcd before the data plane, which does not
 # always reconnect to a new etcd pod on its own; the controller re-pushes the routes after the data plane is back).
@@ -103,55 +104,101 @@ http_code() {
   echo "${out:-000}"
 }
 
-# tcp_state <ns> <pod> <host> <port>: "connected" (connects >= 1), "refused" (rc 7), "dropped" (rc 28, 0 connects)
-# or "failed:rc=<rc>,connects=<n>" (exec failure, DNS failure, anything else). Never classified by the exit code
-# alone: a server that never speaks first (PostgreSQL, etcd, LDAP) makes curl's telnet mode time out (rc 28) after
-# the connection was made, which num_connects tells apart.
+# tcp_state <ns> <pod> <host> <port>: "connected" (connects >= 1), "refused" (rc 7), "dropped" or
+# "failed:rc=<rc>,connects=<n>,lookup=<s>" (exec failure, DNS failure, anything else). Never classified by the exit
+# code alone: a server that never speaks first (PostgreSQL, etcd, LDAP) makes curl's telnet mode time out (rc 28) after
+# the connection was made, which num_connects tells apart. curl's --max-time runs inside the pod, so a slow exec start
+# cannot eat into it; but it also covers the name lookup, and a lookup that times out is rc 28 with 0 connects too. So
+# "dropped" also needs %{time_namelookup} to show a finished lookup (non-zero) that took under 1s, which leaves the
+# connect at least 5s; a slow or timed-out lookup is "failed", never "dropped".
 tcp_state() {
-  local out rc=0 connects
-  out="$(kubectl -n "$1" exec "$2" -- curl -s -o /dev/null -w '\n%{num_connects}' --max-time 6 "telnet://$3:$4" </dev/null 2>/dev/null)" || rc=$?
-  connects="$(tail -n 1 <<<"${out}" | tr -dc '0-9')"
+  local out rc=0 connects lookup
+  out="$(kubectl -n "$1" exec "$2" -- curl -s -o /dev/null -w '\n%{num_connects} %{time_namelookup}' --max-time 6 "telnet://$3:$4" </dev/null 2>/dev/null)" || rc=$?
+  read -r connects lookup <<<"$(tail -n 1 <<<"${out}")" || true
+  connects="$(tr -dc '0-9' <<<"${connects:-}")"
   if [[ -n "${connects}" && "${connects}" -ge 1 ]]; then echo connected
   elif [[ "${rc}" -eq 7 ]]; then echo refused
-  elif [[ "${rc}" -eq 28 && "${connects}" == 0 ]]; then echo dropped
-  else echo "failed:rc=${rc},connects=${connects:-none}"; fi
+  elif [[ "${rc}" -eq 28 && "${connects}" == 0 && "${lookup:-}" =~ ^0\.[0-9]+$ && "${lookup}" =~ [1-9] ]]; then echo dropped
+  else echo "failed:rc=${rc},connects=${connects:-none},lookup=${lookup:-none}"; fi
 }
 
-# bash_tcp_state <ns> <pod> <container> <host> <port>: bash /dev/tcp from a real pod whose image has bash but no
-# coreutils `timeout` (APISIX, PostgreSQL); the timeout runs on this side. 8s without a connection = dropped,
-# "Connection refused" = refused; any other error (exec failure, DNS) = failed.
+# bash_tcp_state <ns> <pod> <container> <host> <port>: bash /dev/tcp from a real pod without curl (APISIX, PostgreSQL;
+# both Debian images ship getent and coreutils `timeout`). Every timer runs inside the pod, after the shell has
+# started: BASH_TCP prints "started", resolves the name with `timeout 5 getent ahostsv4` and prints "resolved <ip>",
+# and only then times the connect to that address with `timeout 6`. "connected", "refused" (Connection refused),
+# "dropped" (only the in-pod connect timeout 124 after a successful lookup) or "failed:<why>" (the remote shell never
+# started, the lookup failed or timed out, anything else). A guard on this side kills an exec that has not finished
+# in 30s and reports it as failed, never as dropped.
+# shellcheck disable=SC2016 # expanded by the remote bash, not here
+BASH_TCP='h="$1"; p="$2"; echo started
+if [[ "${h}" =~ ^[0-9.]+$ ]]; then ip="${h}"; else read -r ip _ < <(timeout 5 getent ahostsv4 "${h}"); fi
+if [[ -z "${ip:-}" ]]; then echo dns-failed; exit 0; fi
+echo "resolved ${ip}"
+rc=0; err="$(timeout 6 bash -c "exec 3<>/dev/tcp/${ip}/${p}" 2>&1)" || rc=$?
+echo "result ${rc}"; echo "${err}"'
 bash_tcp_state() {
-  local rc=0 pid waited=0 err
-  err="$(mktemp "${CHECK_DIR}/bashtcp.XXXXXX")"
-  kubectl -n "$1" exec "$2" -c "$3" -- bash -c "exec 3<>/dev/tcp/$4/$5" >/dev/null 2>"${err}" &
+  local pid waited=0 out
+  out="$(mktemp "${CHECK_DIR}/bashtcp.XXXXXX")"
+  kubectl -n "$1" exec "$2" -c "$3" -- bash -c "${BASH_TCP}" _ "$4" "$5" >"${out}" 2>&1 &
   pid=$!
   while kill -0 "${pid}" 2>/dev/null; do
-    if (( waited >= 80 )); then kill "${pid}" >/dev/null 2>&1 || true; wait "${pid}" 2>/dev/null || true; echo dropped; return; fi
+    if (( waited >= 300 )); then
+      kill "${pid}" >/dev/null 2>&1 || true; wait "${pid}" 2>/dev/null || true
+      echo "failed:the exec did not finish in 30s ($(tr '\n' ' ' <"${out}" | head -c 80))"
+      return
+    fi
     sleep 0.1
     waited=$((waited + 1))
   done
-  wait "${pid}" || rc=$?
-  if [[ "${rc}" -eq 0 ]]; then echo connected
-  elif grep -q 'Connection refused' "${err}"; then echo refused
-  else echo "failed:${rc}:$(tr '\n' ' ' <"${err}" | tail -c 120)"; fi
+  wait "${pid}" 2>/dev/null || true
+  bash_tcp_verdict "${out}"
 }
-
-# node_tcp_state <host> <port>: TCP connect from manager-domain-api (Node.js image, no shell tools).
-node_tcp_state() {
-  local rc=0
-  kubectl -n "${NS}" exec deploy/manager-domain-api -- node -e \
-    'const s=require("net").connect(Number(process.argv[2]),process.argv[1]);s.setTimeout(6000,()=>process.exit(124));s.on("connect",()=>process.exit(0));s.on("error",(e)=>process.exit(e.code==="ECONNREFUSED"?107:102));' \
-    "$1" "$2" >/dev/null 2>&1 || rc=$?
-  case "${rc}" in 0) echo connected ;; 107) echo refused ;; 124) echo dropped ;; *) echo "failed:${rc}" ;; esac
-}
-
-# expect_connected accepts "refused" too (the SYN crossed both policies); expect_blocked only "dropped". A "failed"
-# result (exec or DNS failure) fails either way.
-expect_connected() { # <desc> <got>
-  case "$2" in
-    connected | refused) log_success "$1: reached ($2)." ;;
-    *) log_error "$1: expected reached, got $2"; exit 1 ;;
+bash_tcp_verdict() { # <BASH_TCP output file>
+  local res
+  if ! grep -qx started "$1"; then echo "failed:the remote shell never started: $(tr '\n' ' ' <"$1" | head -c 120)"; return; fi
+  if ! grep -q '^resolved ' "$1"; then echo "failed:the name lookup failed or timed out in the pod"; return; fi
+  res="$(sed -n 's/^result \([0-9][0-9]*\)$/\1/p' "$1")"
+  case "${res}" in
+    0) echo connected ;;
+    124) echo dropped ;;
+    "") echo "failed:no result: $(tr '\n' ' ' <"$1" | head -c 120)" ;;
+    *) if grep -q 'Connection refused' "$1"; then echo refused
+       else echo "failed:rc=${res}: $(grep -v -e '^started$' -e '^resolved ' -e '^result ' "$1" | tr '\n' ' ' | head -c 120)"; fi ;;
   esac
+}
+
+# node_tcp_state <host> <port>: TCP connect from manager-domain-api (Node.js image, no shell tools). The timers run in
+# the Node process, so a slow exec start cannot count: dns.lookup first (5s guard, IPv4 as BASH_TCP), then
+# net.connect to the resolved address with a 6s socket timeout that starts only after the lookup. The script prints
+# its outcome and exits with a matching code; only "0:connected", "107:refused" and "124:dropped" are classified,
+# anything else (a lookup error or timeout 103, an exec failure) is "failed".
+NODE_TCP='const dns=require("dns"),net=require("net");const host=process.argv[1],port=Number(process.argv[2]);
+let done=false;const out=(s,c)=>{if(done)return;done=true;process.stdout.write(s+"\n",()=>process.exit(c));};
+const g=setTimeout(()=>out("dns-timeout",103),5000);
+dns.lookup(host,{family:4},(e,addr)=>{clearTimeout(g);if(done)return;if(e){out("dns-failed "+e.code,103);return;}
+const s=net.connect(port,addr);s.setTimeout(6000,()=>out("dropped",124));s.on("connect",()=>out("connected",0));
+s.on("error",(x)=>out(x.code==="ECONNREFUSED"?"refused":"error "+x.code,x.code==="ECONNREFUSED"?107:102));});'
+node_tcp_state() {
+  local rc=0 out
+  out="$(kubectl -n "${NS}" exec deploy/manager-domain-api -- node -e "${NODE_TCP}" "$1" "$2" 2>/dev/null)" || rc=$?
+  node_tcp_verdict "${rc}" "${out}"
+}
+node_tcp_verdict() { # <exit code> <stdout>
+  case "$1:$2" in
+    0:connected) echo connected ;;
+    107:refused) echo refused ;;
+    124:dropped) echo dropped ;;
+    *) echo "failed:rc=$1,out=$(tr '\n' ' ' <<<"$2" | head -c 80)" ;;
+  esac
+}
+
+# expect_connected needs a TCP connection: "refused" is not enough, because Cilium's kube-proxy replacement rejects a
+# Service with no ready backend at once, so a refusal says nothing about the policy or the peer. No probe here
+# expects a refusal; one that did would need its own explicit check. expect_blocked accepts only "dropped". A
+# "failed" result (exec, DNS or timer failure) fails either way.
+expect_connected() { # <desc> <got>
+  if [[ "$2" != connected ]]; then log_error "$1: expected a TCP connection, got $2"; exit 1; fi
+  log_success "$1: connected."
 }
 expect_blocked() { # <desc> <got>
   if [[ "$2" != dropped ]]; then log_error "$1: expected dropped, got $2"; exit 1; fi
@@ -193,6 +240,19 @@ for cnp in "${LABELLED_CNP[@]}"; do
     exit 1
   fi
 done
+# manager-alert-intake-ingress renders only with observability.alertmanager.portal.enabled (D-ALERT-34), the same
+# switch that mounts the alert-intake volume into manager-domain-api, so the live Deployment decides: with the volume
+# the policy must exist (unlabelled, as the counts below check); without it the policy must not exist.
+intake_vol="$(kubectl -n "${NS}" get deployment manager-domain-api -o jsonpath='{.spec.template.spec.volumes[?(@.name=="alert-intake")].name}')"
+if [[ -n "${intake_vol}" ]]; then
+  OLDER_NP+=(manager-alert-intake-ingress)
+  log_info "Alertmanager portal receiver on (manager-domain-api mounts alert-intake): expecting manager-alert-intake-ingress."
+elif kubectl -n "${NS}" get networkpolicy manager-alert-intake-ingress >/dev/null 2>&1; then
+  log_error "manager-alert-intake-ingress exists but manager-domain-api has no alert-intake volume (portal receiver off): stale or hand-applied policy"
+  exit 1
+else
+  log_info "Alertmanager portal receiver off: manager-alert-intake-ingress not expected."
+fi
 for np in "${OLDER_NP[@]}"; do
   if ! kubectl -n "${NS}" get networkpolicy "${np}" >/dev/null 2>&1; then log_error "older NetworkPolicy ${np} missing"; exit 1; fi
 done
@@ -300,6 +360,10 @@ while read -r route_ns host oidc; do
   case "${code}" in
     000|502|503|504) log_error "https://${host}/ (route in ${route_ns}): HTTP ${code} (APISIX -> upstream dropped?)"; exit 1 ;;
   esac
+  # Hubble never sampled APISIX's discovery hairpin to sso.<baseDomain>; this 302 to the issuer's authorize endpoint is
+  # the proof that it works under the deny. APISIX builds that Location from the issuer discovery document, which it
+  # fetches itself through the gateway and caches only in memory, and step 2 already required the APISIX pod to have
+  # started after default-deny-all, so the discovery fetch behind this redirect ran under the policies.
   if [[ "${oidc}" == true && ( "${code}" != 302 || "${location}" != "${ISSUER}/protocol/openid-connect/auth"* ) ]]; then
     log_error "https://${host}/: openid-connect route must redirect to ${ISSUER} (discovery hairpin), got ${code} ${location:0:120}"
     exit 1
