@@ -75,8 +75,9 @@ network contract (`scripts/ci/check-alerting-pipeline.py`) pins them.
 ### D-K8SSEC-3: allows first, then the deny, one namespace at a time
 
 For each namespace: inventory its flows (repository plus live Hubble, including each workload's start-up path,
-after the D-NP-STREAM-API-1 outage), ship the allows at ArgoCD sync-wave -3 and `default-deny-all` at -2 in the
-same PR, restart the long-lived pods under the deny, and run the namespace's live test (`tests/16`,
+after the D-NP-STREAM-API-1 outage), ship the allows and `default-deny-all` in the same PR (in the #125 PRs from
+#560 on, the allows at ArgoCD sync-wave -3 and the deny at -2; the earlier `lakehouse` policies, #212/#215, carry no
+sync-wave), restart the long-lived pods under the deny, and run the namespace's live test (`tests/16`,
 `tests/39`-`tests/46`). Order by blast radius, gateway (`platform-system`) last. No cluster-wide
 `policyAuditMode`.
 Cost: one PR and one live round per namespace. Escape hatch: `git revert` of the namespace PR.

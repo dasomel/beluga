@@ -255,7 +255,8 @@ Items `T-017` asks to fold in, which have no proposed exception yet:
 - **Operator-managed workloads** (`T-013`): CNPG `Cluster`s, Strimzi, FlinkDeployment
   and the Airflow KubernetesPodOperator pod. SE-010 covers only the namespace level. Live 2026-12-04 after
   #590: all restricted except the Flink `flink-main-container` read-only root, whose exception text
-  (proposed in #590) awaits the owner's decision.
+  (proposed in #590) awaits the owner's decision. The bootstrap-installed `strimzi-cluster-operator` and
+  `flink-kubernetes-operator` pods are not restricted (SE-010).
 - **Runtime gaps** (`T-012`): `orchestration/airflow-webserver` and `analytics/superset` were
   fixed in #557 (non-root, Pod Security `restricted`; live 2026-12-04) and left `RUNTIME_BASELINE`,
   so they need no exception. With `openmetadata.enabled=true`, `governance` workloads lack `runAsNonRoot` and are not pinned.

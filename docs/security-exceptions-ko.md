@@ -282,7 +282,8 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 - **오퍼레이터 관리 워크로드**(`T-013`): CNPG `Cluster`, Strimzi, FlinkDeployment, Airflow
   KubernetesPodOperator 파드. SE-010은 네임스페이스 수준만 다룹니다. #590 뒤 2026-12-04 라이브: Flink
   `flink-main-container`의 읽기 전용 루트를 빼고 모두 restricted이며, 그 예외 문안(#590에서 제안)은 소유자 결정을
-  기다립니다.
+  기다립니다. 부트스트랩이 설치한 `strimzi-cluster-operator`와 `flink-kubernetes-operator` 파드는 restricted가
+  아닙니다(SE-010).
 - **런타임 갭**(`T-012`): `orchestration/airflow-webserver`와 `analytics/superset`은 #557에서
   고쳐졌고(non-root, Pod Security `restricted`; 2026-12-04 라이브) `RUNTIME_BASELINE`에서 빠졌으므로 예외가
   필요 없습니다. `openmetadata.enabled=true`이면 `governance` 워크로드가 `runAsNonRoot`를 갖지 않으며 고정되지 않습니다.

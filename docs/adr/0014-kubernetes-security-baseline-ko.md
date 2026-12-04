@@ -69,7 +69,8 @@ Beluga 워크로드가 도는 모든 네임스페이스(`analytics`, `argocd`, `
 ### D-K8SSEC-3: 허용 먼저, 그다음 deny, 한 번에 한 네임스페이스
 
 네임스페이스마다: 흐름을 인벤토리하고(저장소와 라이브 Hubble, D-NP-STREAM-API-1 장애 이후로는 각 워크로드의 시작
-경로 포함), 같은 PR에서 허용을 ArgoCD sync-wave -3에, `default-deny-all`을 -2에 내보내고, 오래 사는 파드를 deny 아래에서
+경로 포함), 같은 PR에서 허용과 `default-deny-all`을 내보내고(#560 이후의 #125 PR에서는 허용을 ArgoCD sync-wave -3에, deny를 -2에;
+그 전의 `lakehouse` 정책 #212/#215에는 sync-wave가 없다), 오래 사는 파드를 deny 아래에서
 재시작하고, 네임스페이스의 라이브 테스트(`tests/16`, `tests/39`-`tests/46`)를 돌린다. 영향 범위 순서로, 게이트웨이
 (`platform-system`)는 마지막. 클러스터 전체 `policyAuditMode`는 쓰지 않는다.
 비용: 네임스페이스마다 PR 하나와 라이브 검증 한 번. 탈출구: 네임스페이스 PR의 `git revert`.

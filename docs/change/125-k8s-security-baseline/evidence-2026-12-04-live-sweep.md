@@ -205,5 +205,9 @@ denial into `governance` from an unlisted caller was not probed: that would need
 - `T-018`/`T-026`/`AC-010`: Hubble/`hostFirewall` audit and the 24 h host-policy audit (maintenance window).
 - `T-027`/`AC-011`: the rollback drill on `lakehouse` under selfHeal.
 - `T-010`/`T-028`: any `enforce` label, and so any admission rejection.
-- `T-021` (storage): a dated live run of `tests/09-seaweedfs-authz-live.sh`, which creates a throwaway probe
-  pod in `default`.
+- `T-021`/`T-011` (storage): this sweep did not run `tests/09-seaweedfs-authz-live.sh` (it creates a throwaway
+  probe pod in `default`). The lead ran it afterwards: main `403d56c`, 2026-12-04 09:40:11-09:40:34Z, rc=0
+  ([#125 comment](https://github.com/dasomel/beluga/issues/125#issuecomment-7407666055)). It proves the denied path and authz (unauthenticated and forged S3
+  requests 403, `default` blocked from the S3/filer ports, bucket-scoped identities, fsync on `flink-system`). The
+  allow paths into SeaweedFS are exercised only indirectly by data-path tests (`tests/07`, `tests/27`, Flink
+  checkpoints after #590, manager-db's ObjectStore); no dedicated per-allow probe exists for `storage`.
