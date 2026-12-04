@@ -18,7 +18,8 @@
 #     manager (Keycloak 8080), PostgreSQL (OpenLDAP 389); stand-ins carrying the selected labels for the DAG task pod,
 #     the lakekeeper-bootstrap/migrate and flink-sql-submit Jobs and the iam hooks;
 #   blocked: a pod in `default` and an unlabeled pod in `iam` reach no iam port (no TCP connection: a telnet:// probe
-#     that connects to a silent server such as LDAP counts as connected, not as a timeout); the manager (a real pod in
+#     that connects to a silent server such as LDAP counts as connected, not as a timeout; a probe's DNS or exec
+#     failure fails the run instead of counting as reached or blocked); the manager (a real pod in
 #     a namespace without egress policy) reaches only Keycloak 8080; Keycloak reaches neither OpenLDAP 389, the API nor the
 #     internet; the unlabeled iam pod's egress is DNS only;
 #   metrics: the VictoriaMetrics opa job is up after OPA started.
@@ -85,22 +86,45 @@ probe() {
   kubectl -n "${ns}" wait --for=condition=Ready "pod/${name}" --timeout=90s >/dev/null
 }
 
-# curl_exit <ns> <pod> <curl args...>: curl's exit code, except that a timeout after the TCP connection was made is
-# reported as 200. 28 = no TCP connection within 6s (dropped); 200 = connected, then the server sent nothing (LDAP 389/636,
-# JGroups 7800 and PostgreSQL never speak first, so a telnet:// probe that connects always ends in curl's 28); anything
-# else = connected or refused. %{num_connects} is written on failure too: 1 once the TCP handshake completed, 0 if not
-# (checked live with curlimages/curl 8.21.0 against openldap 389 from an allowed and a dropped pod, with Hubble).
+# curl_exit <ns> <pod> <curl args...>: "<curl exit> <connects>" from a probe pod; curl_exit_in names the container
+# (real pods). <connects> is curl's %{num_connects}, which curl writes on failure too: 1 once the TCP handshake
+# completed, 0 if not (checked live with curlimages/curl 8.21.0 against openldap 389 from an allowed and a dropped pod,
+# with Hubble); "-" when nothing was written (the exec itself failed). A probe that connects to a server that never
+# speaks first (LDAP 389/636, JGroups 7800, PostgreSQL) ends in 28 like a dropped SYN, so only <connects> tells them
+# apart. curl_verdict classifies the pair for expect_reached and expect_blocked.
 curl_exit() {
   local ns="$1" pod="$2"; shift 2
+  curl_exit_in "${ns}" "${pod}" "" "$@"
+}
+
+curl_exit_in() { # <ns> <pod> <container or ""> <curl args...>
+  local ns="$1" pod="$2" container="$3"; shift 3
   local rc=0 connects
-  connects="$(kubectl -n "${ns}" exec "${pod}" -- curl -sk --max-time 6 -o /dev/null -w '%{num_connects}' "$@" 2>/dev/null)" ||
-    rc=$?
-  if [[ "${rc}" -eq 28 && "${connects}" =~ ^[1-9] ]]; then rc=200; fi
-  echo "${rc}"
+  local -a cflag=()
+  if [[ -n "${container}" ]]; then cflag=(-c "${container}"); fi
+  connects="$(kubectl -n "${ns}" exec "${pod}" ${cflag[@]+"${cflag[@]}"} -- \
+    curl -sk --max-time 6 -o /dev/null -w '%{num_connects}' "$@" 2>/dev/null)" || rc=$?
+  if [[ ! "${connects}" =~ ^[0-9]+$ ]]; then connects="-"; fi
+  echo "${rc} ${connects}"
+}
+
+# curl_verdict "<rc> <connects>": "reached" (a TCP connection was made, or the peer refused it with rc 7: the SYN got
+# through), "blocked" (rc 28 with no connection: dropped), or "error: <why>" for anything else (DNS failure, exec
+# failure, no connection without a timeout), which proves neither.
+curl_verdict() {
+  local rc="${1%% *}" connects="${1##* }"
+  if [[ "${connects}" =~ ^[1-9] || "${rc}" == 7 ]]; then echo reached; return; fi
+  if [[ "${rc}" == 28 && "${connects}" == 0 ]]; then echo blocked; return; fi
+  case "${rc}" in
+    6) echo "error: probe error rc=6 (DNS: could not resolve the host)" ;;
+    1) echo "error: rc=1 with no connection (exec failure?)" ;;
+    *) echo "error: probe error rc=${rc} with no connection" ;;
+  esac
 }
 
 # tcp_exit <ns> <pod> <container> <host> <port>: bash /dev/tcp from a real pod whose image has bash and coreutils
-# (Trino, PostgreSQL). 0 = connected, 124 = timeout (dropped), anything else = refused/DNS error.
+# (Trino, PostgreSQL). 0 = connected, 124 = timeout (dropped), anything else = refused, DNS error or exec failure.
+# Only expect_connected (0 and nothing else) reads it.
 tcp_exit() {
   local ns="$1" pod="$2" container="$3" host="$4" port="$5" rc=0
   kubectl -n "${ns}" exec "${pod}" -c "${container}" -- timeout 6 bash -c "exec 3<>/dev/tcp/${host}/${port}" \
@@ -109,13 +133,20 @@ tcp_exit() {
 }
 
 # kc_tcp_exit <host> <port>: the same from the Keycloak pod, with the timeout on this side (the Keycloak image is
-# not guaranteed to ship coreutils `timeout`). 124 = no connection within 8s (dropped).
+# not guaranteed to ship coreutils `timeout`). 0 = connected; 124 = the remote shell started and made no connection
+# within 8s (dropped); 125 = the remote shell never started within 8s (the exec itself hung: not a drop); anything else
+# = refused, DNS error (bash /dev/tcp fails fast with 1) or exec failure.
 kc_tcp_exit() {
-  local rc=0 pid waited=0
-  kubectl -n "${NS}" exec "${KC_POD}" -c keycloak -- bash -c "exec 3<>/dev/tcp/$1/$2" >/dev/null 2>&1 &
+  local rc=0 pid waited=0 out="${CHECK_DIR}/kc_tcp.out"
+  : > "${out}"
+  kubectl -n "${NS}" exec "${KC_POD}" -c keycloak -- bash -c "echo started; exec 3<>/dev/tcp/$1/$2" >"${out}" 2>/dev/null &
   pid=$!
   while kill -0 "${pid}" 2>/dev/null; do
-    if (( waited >= 80 )); then kill "${pid}" >/dev/null 2>&1 || true; wait "${pid}" 2>/dev/null || true; echo 124; return; fi
+    if (( waited >= 80 )); then
+      kill "${pid}" >/dev/null 2>&1 || true; wait "${pid}" 2>/dev/null || true
+      if grep -qx started "${out}"; then echo 124; else echo 125; fi
+      return
+    fi
     sleep 0.1
     waited=$((waited + 1))
   done
@@ -123,7 +154,9 @@ kc_tcp_exit() {
   echo "${rc}"
 }
 
-# node_tcp_exit <host> <port>: TCP connect from the manager domain-api (Node.js image, no shell tools).
+# node_tcp_exit <host> <port>: TCP connect from the manager domain-api (Node.js image, no shell tools). 0 = connected,
+# 124 = Node's own 6s socket timeout (dropped: only the running script exits 124), 2 = socket error (refused, DNS),
+# anything else = exec failure.
 node_tcp_exit() {
   local rc=0
   kubectl -n platform-system exec deploy/manager-domain-api -- node -e \
@@ -132,21 +165,33 @@ node_tcp_exit() {
   echo "${rc}"
 }
 
-expect_blocked() { # <desc> <rc> [timeout code, default 28 (curl_exit: no TCP connection)]
-  if [[ "$2" -ne "${3:-28}" ]]; then
-    log_error "$1: must be blocked but connected or failed otherwise (exit=$2; 200 = connected, server silent)"
-    exit 1
+# expect_blocked <desc> <curl_exit result>, or <desc> <rc> <timeout code> for the tcp helpers (124: only that code is a
+# drop; 0, 125, refused, DNS or exec failures fail the run).
+expect_blocked() {
+  local verdict
+  if [[ -n "${3:-}" ]]; then
+    if [[ "$2" != "$3" ]]; then
+      log_error "$1: must be blocked (exit $3 = no connection before the timeout) but got exit=$2 (0 = connected, 125 = the exec hung, else refused, DNS or exec failure)"
+      exit 1
+    fi
+  else
+    verdict="$(curl_verdict "$2")"
+    if [[ "${verdict}" != blocked ]]; then
+      log_error "$1: must be blocked but ${verdict} (rc connects: $2)"
+      exit 1
+    fi
   fi
   log_success "$1: blocked (no TCP connection before the timeout)."
 }
 
-expect_reached() { # <desc> <rc> [timeout code, default 28 (curl_exit: no TCP connection)]
-  if [[ "$2" -eq "${3:-28}" ]]; then
-    log_error "$1: must be reachable but no TCP connection before the timeout (dropped)"
-    exit 1
-  fi
-  if [[ "$2" -eq 200 ]]; then log_success "$1: reached (connected; the server sends nothing first)."; return; fi
-  log_success "$1: reached (exit=$2)."
+expect_reached() { # <desc> <curl_exit result>: a connection or a refusal; a drop, DNS or exec failure fails the run
+  local verdict
+  verdict="$(curl_verdict "$2")"
+  case "${verdict}" in
+    reached) log_success "$1: reached (rc connects: $2; 28 after a connection = the server sends nothing first)." ;;
+    blocked) log_error "$1: must be reachable but no TCP connection before the timeout (dropped)"; exit 1 ;;
+    *) log_error "$1: must be reachable but ${verdict} (rc connects: $2)"; exit 1 ;;
+  esac
 }
 
 expect_connected() { # <desc> <rc>: /dev/tcp must connect (0), not merely avoid a timeout
@@ -319,8 +364,20 @@ if [[ "${code}" != "400" ]] || ! grep -q '"error": *"invalid_grant"' "${CHECK_DI
   log_error "a wrong password must be rejected by LDAP (400 invalid_grant, Invalid user credentials), got HTTP ${code}: $(head -c 200 "${CHECK_DIR}/grant.json")"
   exit 1
 fi
-ldap_fail="$(kubectl -n "${NS}" logs -l app=keycloak -c keycloak --tail=-1 --prefix --since="$((SECONDS - GRANT_T0 + 30))s" 2>/dev/null |
-  grep -E 'Unexpected exception when validating password|LDAP Query failed|CommunicationException|LDAP Connection TimeOut' | tail -3 || true)"
+# Read the log first and fail if the read fails: an empty read must not pass as "no LDAP error". The patterns are the
+# ERROR-level LDAP failures of Keycloak 26.7.1 (federation/ldap: LDAPOperationManager, LDAPIdentityStore,
+# LDAPContextManager, LDAPStorageProvider): the bind wrap above; "Could not query server using DN" and "... with
+# paginated query" (the user lookup before the bind); "Querying of LDAP failed" and "Failed to query LDAP" (the lookup's
+# ModelException and the paginated lookup, as they surface in the log); "Could not negotiate TLS" (StartTLS); and the
+# javax.naming CommunicationException / ServiceUnavailableException of their stack traces. "LDAP Connection TimeOut"
+# (a RuntimeException at the bind) is logged only at DEBUG, so it matches only with DEBUG logging on.
+if ! kubectl -n "${NS}" logs -l app=keycloak -c keycloak --tail=-1 --prefix --since="$((SECONDS - GRANT_T0 + 30))s" \
+    >"${CHECK_DIR}/kc-grant.log" 2>"${CHECK_DIR}/kc-grant.err"; then
+  log_error "cannot read the Keycloak log for the grants, so an LDAP connection failure cannot be ruled out: $(head -c 300 "${CHECK_DIR}/kc-grant.err")"
+  exit 1
+fi
+ldap_fail="$(grep -E 'Unexpected exception when validating password|Could not query server (using DN|with paginated query)|Querying of LDAP failed|Failed to query LDAP|Could not negotiate TLS|LDAP Query failed|CommunicationException|ServiceUnavailableException|LDAP Connection TimeOut' \
+  "${CHECK_DIR}/kc-grant.log" | tail -3 || true)"
 if [[ -n "${ldap_fail}" ]]; then
   log_error "Keycloak logged an LDAP connection failure during the grants (the wrong-password rejection is not an LDAP answer):"$'\n'"${ldap_fail}"
   exit 1
@@ -338,8 +395,8 @@ expect_connected "database/postgres-main -> ${LDAP}:389 (pg_hba ldap)" "$(tcp_ex
 JM_POD="$(newest_running streaming app=flink-cluster,component=jobmanager)"
 if [[ -n "${JM_POD}" ]] && kubectl -n streaming get networkpolicy flink-cluster-egress \
     -o jsonpath='{.spec.egress[*].to[*].podSelector.matchLabels.app}' | grep -qw keycloak; then
-  expect_reached "streaming/flink JobManager -> ${KC}:8080" "$(kubectl -n streaming exec "${JM_POD}" -c flink-main-container -- \
-    curl -s --max-time 6 -o /dev/null "http://${KC}:8080/realms/beluga" >/dev/null 2>&1; echo $?)"
+  expect_reached "streaming/flink JobManager -> ${KC}:8080" \
+    "$(curl_exit_in streaming "${JM_POD}" flink-main-container "http://${KC}:8080/realms/beluga")"
 else
   log_info "no JobManager or no Keycloak egress in flink-cluster-egress (lakekeeper.openfga.enabled=false): skipped."
 fi
