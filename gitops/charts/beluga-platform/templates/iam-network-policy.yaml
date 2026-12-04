@@ -1,0 +1,405 @@
+{{- $set := dict "beluga.internal/policy-set" "iam-default-deny" }}
+{{- $hooks := list "keycloak-clients" "keycloak-group-mapper" "keycloak-ldap-federation" "keycloak-role-migration" "keycloak-users" }}
+# iam namespace-wide default-deny (Ingress + Egress), #125 T-011/T-015 (D-NP-IAM-1).
+# Ownership: this chart renders every workload in iam (keycloak.yaml, openldap.yaml, opa.yaml, openfga.yaml and the
+# keycloak-* / openldap-init Sync hooks), so the namespace's policies live here. Every policy carries the label
+# beluga.internal/policy-set=iam-default-deny; the namespace has no other NetworkPolicy (openfga-ingress moved here
+# unchanged), so the runbook's break-glass deletes by that label (docs/runbooks/iam-network-policy.md).
+# CRITICAL: every SSO login on the platform goes through Keycloak (gateway route sso.<baseDomain> and the in-cluster
+# token endpoint), and Trino authorization through OPA. Recovery needs no SSO: kubectl only (runbook).
+# Pods and their flows (checked against Hubble, the OpenLDAP connection log and the Keycloak log before the change):
+#   - keycloak (Deployment, 1 replica, RollingUpdate): serves 8080 (HTTP, the only Service port) and 9000
+#     (management: /health only, kubelet probes, no metrics). Egress: postgres-main 5432 (KC_DB_URL, at start-up:
+#     schema check, realm import, JDBC_PING discovery table; steady state: sessions), openldap 636 (LDAPS user
+#     federation, keycloak-ldap-federation.yaml connectionUrl), and its own peers on 7800 (JGroups TCP, mTLS) and
+#     57800 (FD_SOCK2): KC 26 runs the jdbc-ping stack, so during a rolling update the new pod JOINs the old one
+#     (Keycloak log 2026-12-03 06:19: "JOIN ... sent to keycloak-5db75dc5fb-m7wqb"). No API use, no outbound HTTP
+#     (no identity provider, no backchannel-logout URL, --hostname is the public sso.<baseDomain>).
+#   - openldap (ldapium): serves 389 and 636; probes are exec (ldapwhoami on localhost), no egress.
+#   - opa: serves 8181 (Trino authz API and /metrics, same port); no bundles, no decision-log upload, no egress.
+#     Its anonymous version report to the internet is not allowed (non-fatal).
+#   - openfga: serves 8081 (gRPC, the Lakekeeper endpoint) and 8080 (HTTP: kubelet probes only). Egress:
+#     postgres-main 5432 (init wait-for-database, init migrate and the server).
+#   - Sync hooks (python:3.12-slim / ldapium, default ServiceAccount, no API use): keycloak-ldap-federation (wave 3),
+#     keycloak-group-mapper and keycloak-role-migration (4), keycloak-clients and keycloak-users (5) call
+#     keycloak.iam:8080; keycloak-ldap-federation also probes openldap 389; openldap-init (2) seeds over 389.
+# Cross-namespace callers (each matches an egress allow in the caller's namespace where one exists; platform-system
+# has no egress policy yet):
+#   keycloak 8080: platform-system app=apisix (route sso.<baseDomain>, and through it every OIDC client that uses the
+#     public issuer: ArgoCD, Airflow, Superset, Grafana, OpenMetadata, the manager SPA, the gateway openid-connect
+#     plugin, Kafka JWKS), platform-system app=manager-domain-api (catalog-reader and query-history tokens),
+#     analytics app=trino (trino-egress: Iceberg REST OAuth2 token) and app=airflow-trino-task (DAG task pods),
+#     lakehouse app=lakekeeper (OIDC discovery/JWKS) and app=lakekeeper-bootstrap, streaming app=flink-cluster and
+#     app=flink-sql-submit (Lakekeeper OAuth2 token).
+#   openldap: analytics app=trino 389 (group provider) and 636 (password authenticator); database
+#     cnpg.io/cluster=postgres-main 389 (pg_hba ldap for the beluga-* roles).
+#   opa 8181: analytics app=trino (opa.policy.uri), platform-system app=victoria-metrics (scrape job opa).
+#   openfga 8081: lakehouse app=lakekeeper, app=lakekeeper-migrate, app=lakekeeper-bootstrap.
+# Kubelet probes (keycloak 9000, opa 8181, openfga 8080) come from the node (host), which Cilium does not police.
+# Not allowed: any Kubernetes API access (no iam pod uses it, so no CiliumNetworkPolicy and no Cilium switch), any
+# internet egress, keycloak 9000 from any pod, openldap 389 from Keycloak (federation is LDAPS only).
+# Ordering: allows sync-wave -3, default-deny -2; the hooks run at waves 2-5, after both.
+# Cost: a missing flow times out (Cilium drops, no RST) and SSO logins fail platform-wide. Escape hatch: the
+# label-scoped kubectl break-glass in the runbook (pause beluga-root, then beluga-platform), then git revert.
+---
+# Mandatory first exception: cluster DNS (k3s CoreDNS, k8s-app=kube-dns), same as the other covered namespaces.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-cluster-dns
+  namespace: iam
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Ingress to Keycloak 8080 from every direct caller (header), and JGroups 7800/57800 from its own peers.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keycloak-ingress
+  namespace: iam
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app: keycloak
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [apisix, manager-domain-api]
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: analytics
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [trino, airflow-trino-task]
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: lakehouse
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [lakekeeper, lakekeeper-bootstrap]
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: streaming
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [flink-cluster, flink-sql-submit]
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values:
+                  {{- toYaml $hooks | nindent 18 }}
+      ports:
+        - protocol: TCP
+          port: 8080
+    - from:
+        - podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 7800
+        - protocol: TCP
+          port: 57800
+---
+# Egress (Keycloak): its database, LDAPS federation and its JGroups peers.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keycloak-egress
+  namespace: iam
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app: keycloak
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: database
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: postgres-main
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              app: openldap
+      ports:
+        - protocol: TCP
+          port: 636
+    - to:
+        - podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 7800
+        - protocol: TCP
+          port: 57800
+---
+# Ingress to OpenLDAP: LDAPS from Keycloak; 389 from the two hooks that seed and probe it; Trino's group provider (389)
+# and password authenticator (636); PostgreSQL's pg_hba LDAP logins (389).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: openldap-ingress
+  namespace: iam
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app: openldap
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 636
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [openldap-init, keycloak-ldap-federation]
+      ports:
+        - protocol: TCP
+          port: 389
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: analytics
+          podSelector:
+            matchLabels:
+              app: trino
+      ports:
+        - protocol: TCP
+          port: 389
+        - protocol: TCP
+          port: 636
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: database
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: postgres-main
+      ports:
+        - protocol: TCP
+          port: 389
+---
+# Ingress to OPA 8181: Trino's access control and the VictoriaMetrics opa job (files/observability/scrape.yml).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: opa-ingress
+  namespace: iam
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app: opa
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: analytics
+          podSelector:
+            matchLabels:
+              app: trino
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchLabels:
+              app: victoria-metrics
+      ports:
+        - protocol: TCP
+          port: 8181
+---
+# Ingress to OpenFGA gRPC 8081 from Lakekeeper and its migrate/bootstrap Jobs (formerly in openfga.yaml, same spec;
+# tests/15-lakekeeper-authz-render.sh pins it).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: openfga-ingress
+  namespace: iam
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app: openfga
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: lakehouse
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [lakekeeper, lakekeeper-migrate, lakekeeper-bootstrap]
+      ports:
+        - protocol: TCP
+          port: 8081
+---
+# Egress (OpenFGA, its wait-for-database and migrate init containers included): its database.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: openfga-egress
+  namespace: iam
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app: openfga
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: database
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: postgres-main
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+# Egress (Keycloak Sync hooks): the Keycloak admin/token API on 8080; keycloak-ldap-federation also waits for
+# OpenLDAP 389 before it registers the LDAPS provider.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keycloak-hooks-egress
+  namespace: iam
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values:
+          {{- toYaml $hooks | nindent 10 }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+# Egress (LDAP hooks): openldap-init seeds the directory and keycloak-ldap-federation probes it, both on 389.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: openldap-hooks-egress
+  namespace: iam
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [openldap-init, keycloak-ldap-federation]
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: openldap
+      ports:
+        - protocol: TCP
+          port: 389
+---
+# Namespace-wide default-deny, applied after the allows above (sync-wave -2).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: iam
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress

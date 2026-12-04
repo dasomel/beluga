@@ -349,9 +349,22 @@ class StreamingNetpolRender(unittest.TestCase):
                                         and ("TCP", s3) in ports(rule) for rule in sw["ingress"]), caller)
         vm = by_kind(self.platform, "NetworkPolicy", "platform-system")["victoria-metrics-egress"]["spec"]
         self.assertIn((("streaming", app("flink-cluster")), tcp(9249)), flows(vm, "egress"))
-        # keycloak in iam has no ingress policy (iam is still baselined); a new one must admit the Flink callers.
-        self.assertNotIn("keycloak", {np["spec"]["podSelector"].get("matchLabels", {}).get("app")
-                                      for np in by_kind(self.platform, "NetworkPolicy", "iam").values()})
+        # The iam default-deny (D-NP-IAM-1) must admit both Flink callers to keycloak 8080.
+        kc = by_kind(self.platform, "NetworkPolicy", "iam")["keycloak-ingress"]["spec"]
+        self.assertEqual(kc["podSelector"], {"matchLabels": {"app": "keycloak"}})
+
+        def admitted_apps(entry):
+            if entry.get("namespaceSelector", {}).get("matchLabels", {}).get("kubernetes.io/metadata.name") != NS:
+                return set()
+            selector = entry.get("podSelector") or {}
+            apps = {selector.get("matchLabels", {}).get("app")}
+            for expr in selector.get("matchExpressions", []):
+                if expr["key"] == "app" and expr["operator"] == "In":
+                    apps |= set(expr["values"])
+            return apps
+        for caller in ("flink-cluster", "flink-sql-submit"):
+            self.assertTrue(any(caller in admitted_apps(f) and ("TCP", 8080) in ports(rule)
+                                for rule in kc["ingress"] for f in rule["from"]), caller)
 
     def test_switches_drop_only_their_policies(self):
         on = self.profiles["chart default"]

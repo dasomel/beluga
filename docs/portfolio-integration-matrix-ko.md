@@ -129,7 +129,7 @@ Beluga는 Narwhal을 `peer` / `not-applicable`로 기록한다(설계 D11/D13,
 | 계약 표면 | 방향 | 상태 | Beluga 근거 | ldapium 근거 |
 |---|---|---|---|---|
 | 서버 이미지와 env 계약 (`LDAP_*`, 마운트, UID 999) | Beluga -> ldapium | `supported` | `VERSIONS.md:39`, `openldap.yaml` | `ldapium:README.md`, `ldapium:image/` |
-| Keycloak LDAPS 페더레이션 (`ou=users`, WRITABLE) | Keycloak -> ldapium | `partial` | `keycloak-ldap-federation.yaml:186-191` | `ldapium:docs/changes/keycloak-federation/CHANGE.md` (48 PASS, 1 XFAIL H3; Keycloak 26.0.7, Beluga는 26.7.1) |
+| Keycloak LDAPS 페더레이션 (`ou=users`, WRITABLE) | Keycloak -> ldapium | `partial` | `keycloak-ldap-federation.yaml:190-195` | `ldapium:docs/changes/keycloak-federation/CHANGE.md` (48 PASS, 1 XFAIL H3; Keycloak 26.0.7, Beluga는 26.7.1) |
 | 이미 부트스트랩된 볼륨에서의 TLS 수렴 | ldapium -> Beluga | `partial` | `openldap.yaml:192-241` (`postStart` `ldapmodify`) | `ldapium:docs/changes/openldap-2.6-hardening` (이 경우는 미검증) |
 | 안정 릴리스 태그 | ldapium -> Beluga | `supported` | 0.2.0 SemVer 핀, 허용목록 예외 0건 (`VERSIONS.md:39`, `openldap.yaml`) | `ldapium:CHANGELOG.md` (0.2.0 공식 릴리스, GHCR 게시) |
 | 백업 / 복구 | ldapium -> Beluga | `unavailable` | LDAP 백업 연동 없음 | `ldapium:charts/ldapium/values.yaml` (`backup:`), `ldapium:scripts/backup.sh`, `ldapium:scripts/restore.sh` |

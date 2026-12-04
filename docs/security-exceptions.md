@@ -51,7 +51,7 @@ dasomel/beluga#125) and covers `REQ-009`, `REQ-011` and `REQ-013`.
 | [SE-008](#se-008-cnpg-system-pod-security-labels) | Pod Security labels | `cnpg-system` | `interim` | bootstrap labeling (`T-010`) |
 | [SE-009](#se-009-seaweedfs-sync-data-dir-root-init-container) | `runAsNonRoot` (`REQ-003`) | `storage/seaweedfs`, `storage/seaweedfs-backup-copy` init `sync-data-dir` | `accepted, gate-pinned` | none recorded |
 | [SE-010](#se-010-streaming-at-warnbaseline) | Pod Security `restricted` (`REQ-001`, `REQ-004`) | `streaming` | `interim` | `T-013` live review |
-| [SE-011](#se-011-networkpolicy-default-deny-ratchet-g7) | Default-deny ingress+egress (`REQ-001`) | 6 namespaces | `accepted, gate-pinned` | per-namespace `T-011`/`T-015` |
+| [SE-011](#se-011-networkpolicy-default-deny-ratchet-g7) | Default-deny ingress+egress (`REQ-001`) | `platform-system` (`iam` removed 2026-12-04, D-NP-IAM-1) | `accepted, gate-pinned` | `T-011`/`T-015` |
 | [SE-012](#se-012-cert-manager-and-argocd-default-deny) | Default-deny ingress+egress (`REQ-001`) | none (`cert-manager` removed 2026-12-04, D-NP-CM-1; `argocd` removed 2026-12-04, D-NP-ARGO-1) | `closed` (2026-12-04, static; live-pending `tests/43`, `tests/44`) | `T-015` live evidence |
 | [SE-013](#se-013-ci-egress-in-releaseyml) | CI egress `block` (D-CI-EGRESS-1) | `release.yml` jobs `gate`, `release` | `closed` (2026-12-04) | next tagged release proves the block lists |
 | [SE-014](#se-014-kafka-plaintext-listeners) | Listener TLS + authentication (`REQ-010`) | `streaming/beluga-kafka` `plain` 9092, `external` NodePort | `accepted, gate-pinned` | review by 2027-03-31 (enforced) |
@@ -198,7 +198,7 @@ longer overlap: the `argocd` default-deny is chart-rendered (D-NP-ARGO-1), SE-00
 | Field | Value |
 |---|---|
 | Control | Namespace-wide default-deny ingress+egress (`REQ-001`). |
-| Scope | `iam`, `database`, `orchestration`, `streaming`, `analytics`, `platform-system`. |
+| Scope | `platform-system`. `database`, `orchestration`, `streaming` and `analytics` left it earlier (D-NP-DB-1, D-NP-ORCH-1, D-NP-STR-1, D-NP-ANA-1); `iam` left it on 2026-12-04: the chart renders its default-deny with explicit SSO, LDAP, OPA, OpenFGA and database allows (D-NP-IAM-1, [`iam-network-policy.yaml`](../gitops/charts/beluga-platform/templates/iam-network-policy.yaml); live-pending `tests/45-iam-netpol.sh`). |
 | Reason | Per-namespace reasons are in the gate file: adding default-deny without measuring the live SSO/LDAP, CDC, DAG, streaming, query and gateway paths could break them (issue #11). `platform-system`'s only policy, `apisix-admin-restrict`, is pod-scoped. |
 | Compensating controls | The gate fails on a new uncovered namespace, on a stale entry, on a fake default-deny and on a target-less egress rule; the set cannot grow by editing YAML alone (`ACCEPTED_BASELINE_NAMESPACES`, [`check-networkpolicy-coverage.py:82`](../scripts/ci/check-networkpolicy-coverage.py#L82)). |
 | Owner | Not recorded in the gate file (issue #11). |

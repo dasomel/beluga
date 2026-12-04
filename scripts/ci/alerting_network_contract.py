@@ -330,6 +330,20 @@ def validate_network(docs, cilium_enabled=True):
         require(any(r.get('to') == argo_dest and r.get('ports') == [
             {'protocol': 'TCP', 'port': p} for p in (8082, 8083, 8084, 9001)] for r in vm['egress']),
             'VM -> argocd metrics egress missing')
+    # D-NP-IAM-1 (#125): under the iam default-deny OPA's single port 8181 (Trino authz API and /metrics) admits
+    # exactly Trino and VM, and VM's egress names it. Cost: a peer change needs this contract updated; escape hatch:
+    # revert the iam default-deny commit.
+    if any(d['kind'] == 'NetworkPolicy' and d['metadata']['name'] == 'opa-ingress' for d in docs):
+        opa = policy(docs, 'opa-ingress', 'iam')
+        trino_peer = {'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'analytics'}},
+                      'podSelector': {'matchLabels': {'app': 'trino'}}}
+        require(opa['podSelector'] == {'matchLabels': {'app': 'opa'}} and
+                opa['ingress'] == [{'from': [trino_peer, vm_peer], 'ports': [{'protocol': 'TCP', 'port': 8181}]}],
+                'opa-ingress: expected Trino and VM only on 8181')
+        opa_dest = [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'iam'}},
+                     'podSelector': {'matchLabels': {'app': 'opa'}}}]
+        require(any(r.get('to') == opa_dest and r.get('ports') == [{'protocol': 'TCP', 'port': 8181}]
+                    for r in vm['egress']), 'VM -> iam/opa:8181 egress missing')
     flink_dest = [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'streaming'}},
                    'podSelector': {'matchLabels': {'app': 'flink-cluster'}}}]
     require(any(r.get('to') == flink_dest and r.get('ports') == [{'protocol': 'TCP', 'port': 9249}]
@@ -480,6 +494,15 @@ def self_test_network(docs):
             lambda d: policy(d, 'victoria-metrics-egress').update(
                 egress=[r for r in policy(d, 'victoria-metrics-egress')['egress']
                         if {'protocol': 'TCP', 'port': 8084} not in r.get('ports', [])]),
+        ])
+    if any(d['kind'] == 'NetworkPolicy' and d['metadata']['name'] == 'opa-ingress' for d in docs):
+        mutations.extend([
+            lambda d: policy(d, 'opa-ingress', 'iam')['ingress'][0]['from'].append({'namespaceSelector': {}}),
+            lambda d: policy(d, 'opa-ingress', 'iam')['ingress'][0]['ports'].append({'protocol': 'TCP', 'port': 9000}),
+            lambda d: policy(d, 'opa-ingress', 'iam')['podSelector'].update(matchLabels={}),
+            lambda d: policy(d, 'victoria-metrics-egress').update(
+                egress=[r for r in policy(d, 'victoria-metrics-egress')['egress']
+                        if {'protocol': 'TCP', 'port': 8181} not in r.get('ports', [])]),
         ])
     sync_ingress = ('seaweedfs-backup-sync-metrics-ingress', 'storage')
     # D-ALERT-33: only where beluga-data renders the follower (disabled on a single-node lab).

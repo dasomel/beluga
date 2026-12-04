@@ -50,7 +50,7 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | [SE-008](#se-008) | Pod Security 라벨 | `cnpg-system` | `interim` | 부트스트랩 라벨링(`T-010`) |
 | [SE-009](#se-009) | `runAsNonRoot`(`REQ-003`) | `storage/seaweedfs`, `storage/seaweedfs-backup-copy` init `sync-data-dir` | `accepted, gate-pinned` | 기록 없음 |
 | [SE-010](#se-010) | Pod Security `restricted`(`REQ-001`, `REQ-004`) | `streaming` | `interim` | `T-013` 라이브 검토 |
-| [SE-011](#se-011) | default-deny ingress+egress(`REQ-001`) | 네임스페이스 6개 | `accepted, gate-pinned` | 네임스페이스별 `T-011`/`T-015` |
+| [SE-011](#se-011) | default-deny ingress+egress(`REQ-001`) | `platform-system` (`iam`은 2026-12-04 제외, D-NP-IAM-1) | `accepted, gate-pinned` | `T-011`/`T-015` |
 | [SE-012](#se-012) | default-deny ingress+egress(`REQ-001`) | 없음(`cert-manager`는 2026-12-04 제거, D-NP-CM-1; `argocd`는 2026-12-04 제거, D-NP-ARGO-1) | `closed`(2026-12-04, 정적; 라이브 `tests/43`, `tests/44` 대기) | `T-015` 라이브 증거 |
 | [SE-013](#se-013) | CI 이그레스 `block`(D-CI-EGRESS-1) | `release.yml` 잡 `gate`, `release` | `closed`(2026-12-04) | 다음 태그 릴리스가 block 목록을 검증 |
 | [SE-014](#se-014) | 리스너 TLS + 인증(`REQ-010`) | `streaming/beluga-kafka` `plain` 9092, `external` NodePort | `accepted, gate-pinned` | 2027-03-31까지 재검토(강제됨) |
@@ -219,7 +219,7 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | 필드 | 값 |
 |---|---|
 | 통제 | 네임스페이스 전체 default-deny ingress+egress(`REQ-001`). |
-| 범위 | `iam`, `database`, `orchestration`, `streaming`, `analytics`, `platform-system`. |
+| 범위 | `platform-system`. `database`, `orchestration`, `streaming`, `analytics`는 앞서 빠졌습니다(D-NP-DB-1, D-NP-ORCH-1, D-NP-STR-1, D-NP-ANA-1). `iam`은 2026-12-04에 빠졌습니다: 차트가 SSO, LDAP, OPA, OpenFGA, 데이터베이스 명시 허용과 함께 default-deny를 렌더합니다(D-NP-IAM-1, [`iam-network-policy.yaml`](../gitops/charts/beluga-platform/templates/iam-network-policy.yaml); 라이브 검증 대기 `tests/45-iam-netpol.sh`). |
 | 근거 | 네임스페이스별 근거는 게이트 파일에 있습니다: 라이브 SSO/LDAP, CDC, DAG, 스트리밍, 쿼리, 게이트웨이 경로를 실측하지 않고 default-deny를 추가하면 끊길 수 있습니다(issue #11). `platform-system`의 유일한 정책 `apisix-admin-restrict`는 파드 단위입니다. |
 | 보완 통제 | 게이트는 신규 미커버 네임스페이스, stale 항목, 가짜 default-deny, 대상 없는 egress 규칙에 실패하며, YAML 편집만으로는 목록을 늘릴 수 없습니다(`ACCEPTED_BASELINE_NAMESPACES`, [`check-networkpolicy-coverage.py:82`](../scripts/ci/check-networkpolicy-coverage.py#L82)). |
 | 소유자 | 게이트 파일에 기록 없음(issue #11). |
