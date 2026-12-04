@@ -80,7 +80,7 @@ WORKLOAD_KINDS = {"Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"}
 # addition. Shrinking this set is not required when a namespace gains real
 # coverage and drops out of the baseline; only growth beyond it is blocked.
 ACCEPTED_BASELINE_NAMESPACES = frozenset({
-    "iam",
+    # iam left the ceiling with its default-deny (#125 T-015, D-NP-IAM-1); it may not return.
     # database left the ceiling with its default-deny (#125 T-015, D-NP-DB-1); it may not return.
     # orchestration left the ceiling with its default-deny (#125 T-015, D-NP-ORCH-1); it may not return.
     # streaming left the ceiling with its default-deny (#125 T-015, D-NP-STR-1); it may not return.
@@ -379,12 +379,13 @@ def self_test() -> None:
     )
 
     # 1. Baseline correctly documents an uncovered namespace -> passes, reported as a gap.
-    combos = [("default", [deploy_iam, deploy_storage, full_default_deny])]
-    baseline = {"iam": {"reason": "needs cluster validation", "issue": 11}}
+    #    (Uses platform-system, the one namespace still inside the frozen ceiling; iam left it, D-NP-IAM-1.)
+    combos = [("default", [deploy_platform, deploy_storage, full_default_deny])]
+    baseline = {"platform-system": {"reason": "needs cluster validation", "issue": 11}}
     errors, report = check_coverage(combos, baseline)
     if errors:
         raise ValueError(f"self-test baseline-covers-gap unexpectedly failed: {errors}")
-    if report["gaps"] != ["iam"] or report["covered"] != ["storage"]:
+    if report["gaps"] != ["platform-system"] or report["covered"] != ["storage"]:
         raise ValueError(f"self-test baseline-covers-gap report mismatch: {report}")
     if report["egress"] != {"storage": "default-deny"}:
         raise ValueError(f"self-test baseline-covers-gap egress report mismatch: {report}")
@@ -395,8 +396,8 @@ def self_test() -> None:
         raise ValueError(f"self-test undocumented-gap did not fail as expected: {errors}")
 
     # 3. Namespace is fully covered but still baselined -> stale entry must fail (ratchet tightens).
-    combos_covered = [("default", [deploy_iam, deploy_storage, full_default_deny,
-                                    _resource("NetworkPolicy", "iam", "iam-default-deny",
+    combos_covered = [("default", [deploy_platform, deploy_storage, full_default_deny,
+                                    _resource("NetworkPolicy", "platform-system", "platform-default-deny",
                                               {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]})])]
     errors, _ = check_coverage(combos_covered, baseline)
     if not any("stale baseline entry" in error for error in errors):

@@ -62,7 +62,7 @@ Beluga가 `gitops/charts/beluga-platform/templates/openldap.yaml`에서 소유�
 
 다운스트림에서 Keycloak은 `ldaps://openldap.iam.svc.cluster.local:636`,
 `usersDn=ou=users,dc=beluga,dc=internal`, `editMode=WRITABLE`로 연동한다
-(`keycloak-ldap-federation.yaml:186-191`).
+(`keycloak-ldap-federation.yaml:190-195`).
 
 **갭**(저장소 내 근거 없음): 백업/복구 없음, replication/syncrepl 어디에도
 없음; 버전 계약은 `0.2.0` SemVer 고정 태그로 승급되었으며 CI 예외는 0건이다.

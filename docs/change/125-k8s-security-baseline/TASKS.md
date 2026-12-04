@@ -51,6 +51,11 @@ container recipe):** `4/11 namespaces missing full default-deny, 2/39 workloads 
 gap`, exit 0 (`--strict` then counts 6 gaps: 4 namespaces + 2 workloads). G7 reports 7 covered namespaces and
 2 baselined.
 
+**After the iam default-deny (2026-12-04, branch `feat/gitops-netpol-default-deny-iam`, same container recipe,
+with `cert-manager` and `argocd` already covered on `main`):** `1/11 namespaces missing full default-deny, 2/39
+workloads have a runtime-security gap`, exit 0 (`--strict` then counts 3 gaps: 1 namespace + 2 workloads). G7
+reports 8 covered namespaces and 1 baselined (`platform-system`).
+
 - Default-deny ingress+egress: `storage`, `governance`, `lakehouse`, `orchestration`, `analytics`,
   `database`, `streaming` (orchestration, analytics, database and streaming static, live-pending). Missing:
   `argocd`, `cert-manager`, `iam`, `platform-system`.
@@ -76,18 +81,18 @@ gap`, exit 0 (`--strict` then counts 6 gaps: 4 namespaces + 2 workloads). G7 rep
 | `T-001`..`T-003` | done | unchanged (2026-09-24) |
 | `T-004` | live-pending | no node inventory recorded; see `T-016` |
 | `T-010` | partial | phase 1 (audit/warn, chart namespaces) in this change; enforce and the bootstrap-owned system namespaces remain |
-| `T-011` | partial | lakehouse/storage/observability allows exist; orchestration, analytics, database, streaming, cert-manager and argocd allows static (2026-12-04, live-pending; database, streaming, cert-manager and argocd checked against live Hubble flows); 2 namespaces not started; no live verification record under a deny |
+| `T-011` | partial | lakehouse/storage/observability allows exist; orchestration, analytics, database, streaming, cert-manager, argocd and iam allows static (2026-12-04, live-pending; database, streaming, cert-manager, argocd and iam checked against live Hubble flows); 1 namespace not started (`platform-system`); no live verification record under a deny |
 | `T-012` | partial | all 6 original workloads fixed (airflow, superset in #557, live 2026-12-04: restricted dry-run clean, tests 05/20/22/27/28/38 pass); seaweedfs root init is a deliberate gap, registered as `SE-009` in `docs/security-exceptions.md`; governance (full profile) unratcheted |
 | `T-013` | live-pending | no live dump; Flink main container and Strimzi templates declare no `securityContext` |
 | `T-014` | partial | `grafana-external` removed (#368); Kafka `:30094` opt-in, off by default (#169); Flink/filer behind gateway OIDC (D-MSSO-14); no exception entries |
-| `T-015` | partial | `lakehouse` done (#212); `orchestration`, `analytics`, `database`, `streaming`, `cert-manager` and `argocd` static (2026-12-04, live-pending: `tests/39`, `tests/40`, `tests/41`, `tests/42`, `tests/43`, `tests/44`); 2 namespaces remain (`iam`, `platform-system`) |
+| `T-015` | partial | `lakehouse` done (#212); `orchestration`, `analytics`, `database`, `streaming`, `cert-manager`, `argocd` and `iam` static (2026-12-04, live-pending: `tests/39`, `tests/40`, `tests/41`, `tests/42`, `tests/43`, `tests/44`, `tests/45`); 1 namespace remains (`platform-system`) |
 | `T-016` | live-pending | one live AppArmor fact recorded in `docs/mistakes-log.md` 2026-11-27; no per-node inventory |
 | `T-017` | partial (static) | `docs/security-exceptions.md` (+ `-ko.md`) holds 14 entries (2026-12-04); open: owner confirmation of the 2027-03-31 dates, Kakao gateway-separation re-review, `T-013`/`T-014` entries; C18 stays `gap` (no verifier) |
 | `T-018` | not started | no Hubble/`hostFirewall` in `scripts/cluster/03-cni-metallb.sh` |
-| `T-020` | partial | `--strict` exists, not in `make validate` (6 gaps after the streaming default-deny); offline tests now wired into `make validate` |
+| `T-020` | partial | `--strict` exists, not in `make validate` (3 gaps after the iam default-deny); offline tests now wired into `make validate` |
 | `T-021`, `T-022` | live-pending | — |
 | `T-023` | ongoing | per implementation commit; not closable |
-| `T-024` | partial | static ratchets plus live `tests/08`, `tests/16`, `tests/39`, `tests/40`, `tests/41`, `tests/42`, `tests/43`, `tests/44` (orchestration, analytics, database, streaming, cert-manager and argocd required-vs-denied, not yet run live); no cross-namespace suite |
+| `T-024` | partial | static ratchets plus live `tests/08`, `tests/16`, `tests/39`, `tests/40`, `tests/41`, `tests/42`, `tests/43`, `tests/44`, `tests/45` (orchestration, analytics, database, streaming, cert-manager, argocd and iam required-vs-denied, not yet run live); no cross-namespace suite |
 | `T-025`..`T-028` | live-pending | — |
 | `T-030` | partial | mistakes-log entries added for discovered patterns; no new make target documented for #125 |
 | `T-031`..`T-036` | not started | ADR number 0003 is taken (next free: 0013) |
@@ -311,6 +316,30 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         the server -> gateway 443 hairpin is from configuration and the server log (a successful SSO login on
         2026-12-03). Runbook: `docs/runbooks/argocd-network-policy.md`. Remaining: check a refresh right after the
         sync, restart the seven workloads in the runbook order and run `tests/44`.
+      - 2026-12-04: **`iam` allows, static (live-pending), inventory checked live.** Ownership: `beluga-platform`
+        renders every iam workload, so the policies live there, unconditional (no Cilium switch: no iam pod uses the
+        API, so the set has no `CiliumNetworkPolicy`). Every policy carries
+        `beluga.internal/policy-set=iam-default-deny`; the pre-existing `openfga-ingress` moved in unchanged, and the
+        namespace has no other policy (checked live), so the runbook's SSO-free break-glass (pause `beluga-root`, then
+        `beluga-platform`, by `kubectl patch`; delete by label) clears it. The Sync hooks now carry `app: <job name>`
+        so they can be selected. Inventory, start-up paths included: Keycloak to `postgres-main` 5432 (schema, realm
+        import, JDBC_PING), to OpenLDAP 636 (LDAPS federation) and to its own peers on 7800/57800 (JGroups join during
+        a rolling update, Keycloak log 2026-12-03); OpenFGA's init containers and server to `postgres-main` 5432;
+        ingress to Keycloak 8080 from APISIX (every public-issuer client), the manager, Trino, the Airflow DAG task
+        pods, Lakekeeper and its bootstrap Job, the Flink cluster and `flink-sql-submit`, and the five Keycloak hooks;
+        OpenLDAP 389/636 from Trino, 636 from Keycloak, 389 from `postgres-main` (`pg_hba` ldap) and from
+        `openldap-init`/`keycloak-ldap-federation`; OPA 8181 from Trino and VictoriaMetrics; OpenFGA 8081 from
+        Lakekeeper and its migrate/bootstrap Jobs. Every egress-to-iam allow in another namespace has its ingress
+        counterpart (render-tested). Not allowed: the API, the internet (OPA's start-up version check is dropped,
+        non-fatal), Keycloak 9000 from any pod, Keycloak to OpenLDAP 389. Live evidence (2026-12-04, before the
+        change): `hubble observe --namespace iam` on all four agents, ring buffers from 01:40 plus a follow capture
+        01:43-02:13 UTC, showed the Trino, Flink and APISIX -> Keycloak, Keycloak -> database/OpenLDAP 636/DNS,
+        OpenFGA -> database, Lakekeeper -> OpenFGA, VictoriaMetrics -> OPA and kubelet-probe flows; no iam pod
+        reached the API or the internet; the only drop (`argocd-server` -> Keycloak 8080) was another session's
+        `tests/44` blocked-path probe. The OpenLDAP connection log (23:38-01:45 UTC) added Trino 389 and the two
+        hooks on 389. Config only: the manager, the DAG task pods, the Lakekeeper/Flink Jobs, Trino -> OPA and
+        OpenLDAP 636, `postgres-main` -> OpenLDAP 389. Runbook: `docs/runbooks/iam-network-policy.md`. Remaining:
+        restart in the runbook order (OpenLDAP, OPA, OpenFGA, Keycloak last) and run `tests/45`.
 - [ ] `T-012` (`REQ-003`) Fix the 6 workloads (and their init containers) with a runtime
       gap: `apisix`, `keycloak` (add `readOnlyRootFilesystem: true`); `airflow-webserver`,
       `superset`, `clickstream-gen`, `flink-sql-submit` (+ `build-ca-bundle`/
@@ -471,6 +500,18 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         login, egress probes from the real pods, unlisted pods denied, VM scrape up). Residual: the upstream policies
         still admit any source to the server and any namespace to the metrics/appset/dex-metrics ports. Two
         namespaces remain.
+      - 2026-12-04: **`iam` default-deny, static (live-pending).** `beluga-platform` `iam-network-policy.yaml` adds
+        `default-deny-all` (Ingress+Egress, sync-wave -2) after nine NetworkPolicies (sync-wave -3), all labeled
+        `beluga.internal/policy-set=iam-default-deny`. `iam` leaves `networkpolicy-baseline.yaml` and
+        `ACCEPTED_BASELINE_NAMESPACES` (SE-011 now `platform-system` only). The alerting network contract pins
+        OPA 8181 to Trino and VictoriaMetrics. Every shipped profile renders (beluga-platform default, Vagrant, Kakao;
+        beluga-data renders no iam policy); `tests/test_iam_netpol.py` pins the exact set, the labels, the order, the
+        workload labels, the callers derived from the pod templates and ConfigMaps, the cross-namespace counterparts,
+        the Keycloak database/port/federation config and the OPA scrape. Live check: `tests/45-iam-netpol.sh` (policy
+        set present and alone, pods and hooks newer than the deny with clean logs, Keycloak database and
+        `/health/ready`, OpenFGA init containers, discovery/JWKS and an LDAP-federated password grant through
+        `https://sso.<baseDomain>` with a wrong password rejected, every client directly or by a labelled stand-in,
+        unlisted callers and egress denied, VM `opa` scrape up). One namespace remains (`platform-system`).
 - [ ] `T-016` (`REQ-008`, `REQ-011`) Read-only node inventory (OpenForge
       `check-host-security.sh` where available): AppArmor enabled/enforcing (`aa-status`),
       a sampled container profile per node from `/proc/<pid>/attr/current` (resolve the

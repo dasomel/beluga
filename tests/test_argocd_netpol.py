@@ -180,7 +180,9 @@ class ArgocdNetpolRender(unittest.TestCase):
                     self.assertEqual(policy["metadata"].get("labels"), SET_LABEL, f"{pname}: break-glass label")
                 self.assertFalse(set(policies) & UPSTREAM_POLICIES)
                 # Nothing outside argocd carries the label, so the label-scoped delete cannot reach other namespaces.
-                labelled = [d for d in docs if (d["metadata"].get("labels") or {}).get("beluga.internal/policy-set")]
+                # (Other namespaces' sets, e.g. iam-default-deny, use the same key with their own value.)
+                labelled = [d for d in docs if (d["metadata"].get("labels") or {}).get("beluga.internal/policy-set")
+                            == SET_LABEL["beluga.internal/policy-set"]]
                 self.assertTrue(all(d["metadata"].get("namespace") == NS for d in labelled))
         for runbook in RUNBOOKS:
             with self.subTest(runbook=runbook.name):

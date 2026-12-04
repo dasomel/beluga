@@ -16,6 +16,10 @@ metadata:
 spec:
   backoffLimit: 10
   template:
+    metadata:
+      labels:
+        # D-NP-IAM-1: the iam default-deny selects this hook by app (iam-network-policy.yaml).
+        app: keycloak-ldap-federation
     spec:
       restartPolicy: OnFailure
       securityContext:

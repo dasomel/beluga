@@ -20,11 +20,6 @@
 #     동결 목록(코드 자체를 수정해야 하는 명시적 변경)에는 없는 네임스페이스가 추가됨
 #     (D-1 — 래칫이 YAML 편집만으로 조용히 늘어나는 것을 막는다)
 namespaces:
-  - namespace: iam
-    reason: >-
-      Keycloak/OpenLDAP/OPA IAM 워크로드에 NetworkPolicy가 전혀 없다. SSO/LDAP 바인드/OPA
-      질의 경로를 클러스터에서 실측하지 않고 default-deny를 추가하면 인증 자체가 끊길 수 있다.
-    issue: 11
   - namespace: platform-system
     reason: >-
       코드 리뷰(Issue #11 후속)로 커버리지 판정이 "정책이 하나라도 있으면 OK"에서

@@ -154,27 +154,5 @@ spec:
     - name: grpc
       port: 8081
       targetPort: 8081
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: openfga-ingress
-  namespace: iam
-spec:
-  podSelector:
-    matchLabels:
-      app: openfga
-  policyTypes: [Ingress]
-  ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: lakehouse
-          podSelector:
-            matchExpressions:
-              - key: app
-                operator: In
-                values: [lakekeeper, lakekeeper-migrate, lakekeeper-bootstrap]
-      ports:
-        - protocol: TCP
-          port: 8081
+# The openfga-ingress NetworkPolicy moved to iam-network-policy.yaml (D-NP-IAM-1), unchanged except for the
+# break-glass label and sync-wave -3.

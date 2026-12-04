@@ -62,7 +62,7 @@ ldapium.
 
 Downstream, Keycloak federates via `ldaps://openldap.iam.svc.cluster.local:636`,
 `usersDn=ou=users,dc=beluga,dc=internal`, `editMode=WRITABLE`
-(`keycloak-ldap-federation.yaml:186-191`).
+(`keycloak-ldap-federation.yaml:190-195`).
 
 **Gaps** (zero evidence in-repo): no backup/restore, no
 replication/syncrepl anywhere; the version contract is now a pinned

@@ -134,7 +134,7 @@ Note: the Beluga gate reads only `ready` and `findings[]`; it is not the
 | Contract surface | Direction | Status | Beluga evidence | ldapium evidence |
 |---|---|---|---|---|
 | Server image and env contract (`LDAP_*`, mounts, UID 999) | Beluga -> ldapium | `supported` | `VERSIONS.md:39`, `openldap.yaml` | `ldapium:README.md`, `ldapium:image/` |
-| Keycloak LDAPS federation (`ou=users`, WRITABLE) | Keycloak -> ldapium | `partial` | `keycloak-ldap-federation.yaml:186-191` | `ldapium:docs/changes/keycloak-federation/CHANGE.md` (48 PASS, 1 XFAIL H3; Keycloak 26.0.7, Beluga runs 26.7.1) |
+| Keycloak LDAPS federation (`ou=users`, WRITABLE) | Keycloak -> ldapium | `partial` | `keycloak-ldap-federation.yaml:190-195` | `ldapium:docs/changes/keycloak-federation/CHANGE.md` (48 PASS, 1 XFAIL H3; Keycloak 26.0.7, Beluga runs 26.7.1) |
 | TLS convergence on an already-bootstrapped volume | ldapium -> Beluga | `partial` | `openldap.yaml:192-241` (`postStart` `ldapmodify`) | `ldapium:docs/changes/openldap-2.6-hardening` (not verified for this case) |
 | Stable release tags | ldapium -> Beluga | `supported` | 0.2.0 SemVer pin, zero allowlist exceptions (`VERSIONS.md:39`, `openldap.yaml`) | `ldapium:CHANGELOG.md` (0.2.0 official release, published to GHCR) |
 | Backup / restore | ldapium -> Beluga | `unavailable` | no backup wiring for LDAP | `ldapium:charts/ldapium/values.yaml` (`backup:`), `ldapium:scripts/backup.sh`, `ldapium:scripts/restore.sh` |
