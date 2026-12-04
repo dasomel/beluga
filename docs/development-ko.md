@@ -272,19 +272,19 @@ Certificate 검사를 우선한다. Gateway passthrough는 백엔드 인증서 �
 라이선스 게이트 포함)가 통과하지 않으면 실패하고 `release` 잡은 시작되지 않는다. `release` 잡은
 `make release-evidence`로 `sbom.cdx.json`(CycloneDX 1.5: `VERSIONS.md` 컴포넌트와 렌더된 차트의 이미지 — 이미지 내부는
 스캔하지 않으며 전이 패키지는 라이브 클러스터 대상 `scripts/generate-sbom.sh`가 담당), `release-license-inventory.{json,md}`, `platform-asset-inventory.{json,md}`(#42 선언 상태 자산 인벤토리 — `docs/platform-asset-inventory.md`와 같은 생성기 함수를 CI 고정 Helm v3.16.4로 렌더; 소유자, EOL/지원 종료일, 보존 기간 데이터는 결정과 외부 데이터가 필요해 포함하지 않음),
-저장소 `NOTICE`/`LICENSE`의 원본 복사본, `manifest.json`(버전, 커밋), `SHA256SUMS`를 만든다. 라이선스/SBOM 실패 시 번들이 만들어지기 전에 중단된다. 파일은 GitHub
+저장소 `NOTICE`/`LICENSE`의 원본 복사본, `THIRD-PARTY-LICENSES`(`scripts/release/third_party_licenses.py`가 VERSIONS.md 라이선스 열과 `manager/package-lock.json`의 Manager npm 프로덕션 의존성으로 생성; 라이선스 전문이 아니라 식별자), `manifest.json`(스키마 v2: 버전, 커밋, GitHub Actions 실행을 담은 `build` — 저장소, 워크플로 ref, ref, sha, 실행 id, 실행 시도, 러너 OS/arch, 태그·커밋과 대조), `SHA256SUMS`를 만든다. SBOM은 `metadata.tools`, 실행 시도를 뺀 같은 빌드 신원(`beluga:build-*`), 다이제스트로 고정된 모든 이미지의 `beluga:image-digest`를 담는다. 라이선스/SBOM/빌드 신원 실패 시 번들이 만들어지기 전에 중단된다. 그래서 `make release-evidence`는 GitHub Actions 밖에서 실패하고, `make release-evidence-dryrun`은 `builder: local`로 빌드한다. 파일은 GitHub
 빌드 provenance(digest -> 워크플로 실행 -> 커밋)로 증명되어 릴리스에 첨부된다. `make validate`는
 `tests/test_release_evidence.py`(변조/누락/추가 파일/위조 manifest/게이트 실패 음성 테스트, 동봉 NOTICE/LICENSE 변조 포함)와 placeholder 식별자 dry-run
 빌드+검증을 실행한다.
 
 내려받은 릴리스의 오프라인 검증은 네트워크는 필요 없지만 이 저장소의 `scripts/` 체크아웃은 필요하다:
 `python3 scripts/release/evidence_bundle.py verify <dir>`가 체크섬, manifest/SBOM 커밋 일치, 목록 외 파일 없음, 동봉된 `NOTICE`/`LICENSE`가 체크아웃과 바이트 단위로 동일한지, 자산 인벤토리의 형태가 맞고 Markdown이 JSON을 생성기로 렌더한 결과와 정확히 같으며 그 Markdown이 체크아웃의 커밋된 `docs/platform-asset-inventory.md`와 바이트 단위로 동일한지(재생성이 아니라 커밋된 문서와 대조한다: 재생성은 CI 고정 버전 Helm이 필요하고 다른 버전은 다르게 렌더할 수 있음. 낡은 인벤토리는 실패한다),
-SBOM의 `VERSIONS.md` 컴포넌트 이름이 체크아웃의 `VERSIONS.md` 행과 같은지를 확인한다 — 따라서 릴리스 태그 체크아웃에서
+SBOM의 `VERSIONS.md` 컴포넌트 이름이 체크아웃의 `VERSIONS.md` 행과 같은지, 매니페스트 빌드 신원이 태그·커밋의 `release.yml` GitHub Actions 실행으로 올바른지(`builder: local` 번들은 `--allow-local-build` 필요)와 SBOM의 `beluga:build-*` 속성과 같은지, `THIRD-PARTY-LICENSES`가 체크아웃에서 재생성한 결과와 같은지를 확인한다 — 따라서 릴리스 태그 체크아웃에서
 실행해야 한다(`--repo-root <dir>`로 다른 체크아웃 지정).
 이는 번들 내부 일관성만 증명한다: `SHA256SUMS` 자체는 attestation 대상이 아니므로 디렉터리 전체를 바꿀 수 있는 공격자는
-이 파일도 바꿀 수 있다(체크섬과 형식이 맞게 자기 일관적으로 위조한 인벤토리도 체크아웃의 커밋된 `docs/platform-asset-inventory.md`와 다르지 않다면 `verify`를 통과하며, 릴리스와의 결합은 provenance만 보장한다). 진위는 네트워크가 있을 때 provenance로 확인한다: 각 `.json`/`.md` 파일, `NOTICE`, `LICENSE`에 대해
+이 파일도 바꿀 수 있다(체크섬과 형식이 맞게 자기 일관적으로 위조한 인벤토리도 체크아웃의 커밋된 `docs/platform-asset-inventory.md`와 다르지 않다면 `verify`를 통과하며, 릴리스와의 결합은 provenance만 보장한다). 진위는 네트워크가 있을 때 provenance로 확인한다: 각 `.json`/`.md` 파일, `NOTICE`, `LICENSE`, `THIRD-PARTY-LICENSES`에 대해
 `gh attestation verify <file> --repo dasomel/beluga --signer-workflow dasomel/beluga/.github/workflows/release.yml
---source-ref refs/tags/<tag>`. 미포함: 라이브 클러스터 이미지 digest 대조 attestation, 태그 서명.
+--source-ref refs/tags/<tag>`. 게시 단계 재실행은 `evidence_bundle.py same-run`이 기존 릴리스가 같은 워크플로 실행에서 나왔다고 확인할 때만(`manifest.json`의 `build.run_attempt`와 그 파일의 `SHA256SUMS` 줄 외에는 바이트 동일) 그 릴리스를 유지한다. 미포함: 라이브 클러스터 이미지 digest 대조 attestation, 태그 서명.
 
 ## OpenForge 상태 발행
 

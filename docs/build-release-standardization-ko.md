@@ -49,7 +49,7 @@ platform/arch, provenance, timestamp`)을 나열한다. 이는 백로그 항목�
 | 항목 | 상태 | 증거 |
 |---|---|---|
 | 번들 파일 | `manifest.json`, `sbom.cdx.json`, `release-license-inventory.{json,md}`, `platform-asset-inventory.{json,md}`, `NOTICE`, `LICENSE`, 나머지 여덟 개에 대한 `SHA256SUMS` | [`evidence_bundle.py:26-35`](../scripts/release/evidence_bundle.py#L26-L35), [`:65-91`](../scripts/release/evidence_bundle.py#L65-L91) |
-| 매니페스트 내용 | `schema`, `version`, `commit`, 파일 이름. 워크플로 실행 id, 워크플로 ref, 빌더, platform/arch, 타임스탬프, 의존성 집합 참조는 **없음** | [`evidence_bundle.py:87-89`](../scripts/release/evidence_bundle.py#L87-L89) |
+| 매니페스트 내용 | `schema`, `version`, `commit`, 파일 이름. 워크플로 실행 id, 워크플로 ref, 빌더, platform/arch, 타임스탬프, 의존성 집합 참조는 **없음** (2026-12-04 갱신: 스키마 `beluga-release-evidence/v2`가 GitHub 기본 변수에서 읽은 `build` = 저장소, 워크플로 ref, ref, sha, 실행 id, 실행 시도, 러너 OS/arch를 추가; 타임스탬프와 의존성 집합 참조는 여전히 없음) | [`evidence_bundle.py:87-89`](../scripts/release/evidence_bundle.py#L87-L89) |
 | SBOM | CycloneDX 1.5; 메타데이터에는 `beluga` + 버전과 source commit이 있고 결정성을 위해 타임스탬프는 생략한다. 컴포넌트에는 `VERSIONS.md`, 기본값 렌더링 이미지, 업스트림 아티팩트 잠금, Flink jar 4개, 런타임 Python 잠금 및 CI requirements가 포함된다(D-UPS-11). 해시/purl은 저장소 원천에 있거나 고정 requirements에서 결정적으로 도출된 경우만 포함하며 이미지 내용이나 설치 프로그램 다운로드는 인벤토리화하지 않는다 | [`generate_sbom.py:1-10`](../scripts/release/generate_sbom.py#L1-L10), [`:116-269`](../scripts/release/generate_sbom.py#L116-L269), [`:271-282`](../scripts/release/generate_sbom.py#L271-L282) |
 | 오프라인 `verify` | 네트워크 불필요, 릴리스 커밋의 체크아웃 필요: 체크섬, 목록에 없거나 누락되거나 심볼릭 링크인 파일 없음, 매니페스트 대 SBOM의 커밋 및 버전, NOTICE/LICENSE가 체크아웃과 바이트 동일, 자산 인벤토리 형태와 Markdown이 커밋된 문서와 동일, SBOM의 `VERSIONS.md` 이름이 체크아웃과 동일. 문서화된 한계: 번들 내부 일관성만 증명하며, `SHA256SUMS` 자체는 증명(attest)되지 않고, 진위성은 네트워크로 확인하는 프로버넌스에서 나온다 | [`evidence_bundle.py:114-207`](../scripts/release/evidence_bundle.py#L114-L207), [`development-ko.md:197-204`](development-ko.md#L197-L204) |
 | 증명(Attestation) | `SHA256SUMS` 대상에 대한 GitHub 빌드 프로버넌스(따라서 모든 번들 파일의 다이제스트에 대한 것); 배포된 컨테이너 이미지에 대한 것이 아님; "라이브 클러스터 대상 이미지 다이제스트 증명과 태그 서명"은 범위 밖으로 문서화됨 | [`release.yml:200-203`](../.github/workflows/release.yml#L200-L203), [`development-ko.md:203-204`](development-ko.md#L203-L204) |
@@ -62,7 +62,7 @@ platform/arch, provenance, timestamp`)을 나열한다. 이는 백로그 항목�
 | 기계 판독 가능 정책 | `policies/license-policy.yaml`: 승인 라이선스 목록, 자체 프로젝트 표지, `license_change_reviews`(현재 비어 있음; 컴포넌트, 새 라이선스, 승인자, 근거 필요), 분류 | [`license-policy.yaml:1-14`](../policies/license-policy.yaml#L1-L14), [`check-license-change.py:63`](../scripts/ci/check-license-change.py#L63) |
 | 게이트 | `check-license-policy.py`(VERSIONS.md 대 승인 목록), `check-license-change.py`(기준 ref 대비 검토된 변경; 릴리스는 이전 태그 사용), `check-notice-consistency.py`; 모두 `make validate`에 있으므로 릴리스 `gate`에도 있다 | [`Makefile:65-70`](../Makefile#L65-L70), [`:81-82`](../Makefile#L81-L82), [`release.yml:97-103`](../.github/workflows/release.yml#L97-L103), [`:126-130`](../.github/workflows/release.yml#L126-L130) |
 | 데이터 출처와 범위 | 라이선스는 `VERSIONS.md`의 **선언된** 값이다(산문이며 항상 SPDX id는 아님); SBOM 내용에서 도출한 라이선스는 없으므로 전이 패키지의 라이선스는 다루지 않는다 | [`generate_sbom.py:94-98`](../scripts/release/generate_sbom.py#L94-L98), [`NOTICE`](../NOTICE)는 이 저장소가 컴포넌트를 컴파일, 벤더링, 재배포하지 않는다고 밝힌다 |
-| `THIRD-PARTY-LICENSES` | 저장소에 이런 파일은 없다(이슈가 범위 항목으로 나열함) | 저장소 루트 목록 |
+| `THIRD-PARTY-LICENSES` | 저장소에 이런 파일은 없다(이슈가 범위 항목으로 나열함) (2026-12-04 갱신: 커밋하지 않고 릴리스 번들에 생성; 2절 참고) | 저장소 루트 목록 |
 | 배포되는 라이선스 증적 | `NOTICE`와 `LICENSE`를 번들에 그대로 복사하고 바이트 동일 여부를 검증한다; 릴리스 라이선스 인벤토리가 컴포넌트별 목록이다 | [`evidence_bundle.py:80-81`](../scripts/release/evidence_bundle.py#L80-L81), [`:189-197`](../scripts/release/evidence_bundle.py#L189-L197) |
 
 ### 1.5 선언 대 배포
@@ -77,14 +77,14 @@ platform/arch, provenance, timestamp`)을 나열한다. 이는 백로그 항목�
 | 수용 기준 | 상태 | 이유 |
 |---|---|---|
 | Makefile 공통 타깃 집합과 문서화된 CI 단계가 일치 | **부분(Partial)** | Makefile <-> 문서화된 단계: **충족(Met)** 이고 게이트됨. Narwhal 용어(1.1절): 12개 중 4개 존재 |
-| 모든 릴리스 아티팩트가 소스 커밋과 불변 다이제스트에 연결됨 | **부분(Partial)** | 증적 파일: 매니페스트에 커밋, 증명된 `SHA256SUMS`에 SHA-256. 배포 이미지: 어디에도 다이제스트 없음(#10 제안) |
-| SBOM이 아티팩트/빌드/프로버넌스 메타데이터를 담음 | **미충족(Not met)** | 이름, 버전, 소스 커밋뿐; 다이제스트, supplier, 빌드 id, 실행, platform, 타임스탬프 없음 |
+| 모든 릴리스 아티팩트가 소스 커밋과 불변 다이제스트에 연결됨 | **부분(Partial)** | 증적 파일: 매니페스트에 커밋, 증명된 `SHA256SUMS`에 SHA-256. 배포 이미지: 어디에도 다이제스트 없음(#10 제안). 2026-12-04 갱신: 차트가 렌더하는 모든 `image:` 참조가 이제 `tag@sha256`이고 SBOM이 이를 `beluga:image-digest`로 기록한다(로컬 드라이런에서 23개 중 23개; 잘못된 다이제스트는 빌드 실패, 참조와 어긋나는 다이제스트는 `verify` 실패; [`generate_sbom.py`](../scripts/release/generate_sbom.py), [`test_release_evidence.py`](../tests/test_release_evidence.py) `ImageDigestTests`). 남은 것: 다이제스트 락(#10 3.1), 두 프로파일 렌더, upstream-manifest 이미지(Argo CD, cert-manager, Strimzi 등), `image:` 키 밖의 이미지 참조(Airflow DAG `image=` 인자의 dbt 이미지는 SBOM에 없음) |
+| SBOM이 아티팩트/빌드/프로버넌스 메타데이터를 담음 | **부분(Partial)** (이전: 미충족) | 2026-12-04 갱신: `metadata.tools`(생성기), 소스 커밋, 매니페스트에서 복사한 빌드 신원(`beluga:build-builder`, `-repository`, `-workflow-ref`, `-run-id`, `-runner-os`, `-runner-arch`; 재실행이 같은 SBOM을 내도록 실행 시도는 매니페스트에만 둠), 이미지별 `beluga:image-digest`; `verify`는 SBOM 빌드 속성이 매니페스트와 같아야 통과([`generate_sbom.py`](../scripts/release/generate_sbom.py), [`evidence_bundle.py`](../scripts/release/evidence_bundle.py)). 3.3절대로 추가하지 않음: `metadata.timestamp`(결정성 위해 생략 유지; 서명 시각은 증명이 담음), `supplier`(D8, 출처 없음), 이미지별 platform/arch(#10 락 필요) |
 | 배포 이미지와 선언된 인벤토리의 차이를 자동 탐지 가능 | **부분(Partial)** | `make drift-live`가 있으나 수동이고, 태그 기반이며, upstream-manifest 워크로드를 건너뜀 |
 | 라이선스 정책이 기계 판독 가능하고 릴리스 시 적용됨 | **충족(Met)** (선언된 라이선스만) | 1.4절 |
-| 릴리스 아티팩트에 NOTICE / 서드파티 / 라이선스 증적 포함 | **부분(Partial)** | NOTICE, LICENSE, 인벤토리는 배포됨; `THIRD-PARTY-LICENSES` 파일 없음 |
+| 릴리스 아티팩트에 NOTICE / 서드파티 / 라이선스 증적 포함 | **충족(Met)** (선언된 라이선스 식별자; 이전: 부분) | NOTICE, LICENSE, 인벤토리는 배포됨. 2026-12-04 갱신: [`third_party_licenses.py`](../scripts/release/third_party_licenses.py)가 릴리스 라이선스 인벤토리(VERSIONS.md 라이선스 열)와 Manager npm 프로덕션 의존성(`manager/package-lock.json`, manager 감사 도구와 같은 선택 규칙, `manager/policies/license-policy.json`으로 검사; 미승인·누락 라이선스는 번들 생성을 중단)으로 `THIRD-PARTY-LICENSES`를 생성한다. `SHA256SUMS`에 들어가므로 증명되고, `release.yml`이 파일별로 검증하며, `verify`는 체크아웃에서 재생성해 바이트 일치를 요구한다. D7의 조건이 바뀜: `NOTICE`가 이제 Beluga가 Manager·Flink 이미지를 빌드한다고 밝힌다. 한계: 라이선스 전문이 아니라 식별자; 업스트림 이미지 내부 패키지는 나열하지 않음 |
 | 취약점, 라이선스, SBOM 실패가 릴리스를 막을 수 있음 | **부분(Partial)** | 라이선스와 SBOM: 예. 취약점: IaC/시크릿만; CVE 스캔 없음(`security-gates.md`) |
-| Actions 실행 -> 아티팩트 -> SBOM -> 증적 체인을 재구성 가능 | **부분(Partial)** | 실행 -> 증적 파일은 증명으로; 증적 파일 -> SBOM은 `SHA256SUMS`로; SBOM -> 커밋. 실행 id/빌더는 번들에 없고; 이 체인은 실제 태그에서 실행된 적이 없다 (2026-10-15 갱신: `v0.1.0`으로 한 번 실행됨; 실행 id/빌더는 여전히 번들에 없다) |
-| 오프라인 검증이 동일한 증적 점검을 재현 | **부분(Partial)** | `verify`는 일관성에 대해 오프라인; 진위성(증명)은 네트워크 필요; 락과 스캔 결과는 번들에 없음 |
+| Actions 실행 -> 아티팩트 -> SBOM -> 증적 체인을 재구성 가능 | **충족(Met)** (정적·로컬 드라이런 증거; 첫 태그 실행 대기; 이전: 부분) | 실행 -> 증적 파일은 증명으로; 증적 파일 -> SBOM은 `SHA256SUMS`로; SBOM -> 커밋. 실행 id/빌더는 번들에 없고; 이 체인은 실제 태그에서 실행된 적이 없다 (2026-10-15 갱신: `v0.1.0`으로 한 번 실행됨; 실행 id/빌더는 여전히 번들에 없다). 2026-12-04 갱신: `manifest.json`의 `build`가 실행(id, 시도, 워크플로 ref, ref, sha, 저장소, 러너)을 기록하고, 빌드 시와 `verify` 시 태그·커밋과 대조한다. `verify`는 `--allow-local-build` 없이는 `builder: local` 드라이런 번들을 거부한다. 게시 재실행 경로는 이제 같은 실행의 기존 릴리스만 받아들인다(`evidence_bundle.py same-run`: `build.run_attempt` 외에는 바이트 동일) ([`evidence_bundle.py`](../scripts/release/evidence_bundle.py), [`test_release_evidence.py`](../tests/test_release_evidence.py) `BuildIdentityTests`, `SameRunTests`). 새 필드는 아직 실제 태그에서 실행되지 않았다 |
+| 오프라인 검증이 동일한 증적 점검을 재현 | **부분(Partial)** | `verify`는 일관성에 대해 오프라인; 진위성(증명)은 네트워크 필요; 락과 스캔 결과는 번들에 없음. 2026-12-04 갱신: `verify`가 빌드 신원도 점검하고 `THIRD-PARTY-LICENSES`를 오프라인으로 재생성해 비교한다 |
 
 ## 3. 제안 (모두 제안(Proposed); 소유자 승인 필요)
 
@@ -202,11 +202,11 @@ platform/arch, provenance, timestamp`)을 나열한다. 이는 백로그 항목�
 |---|---|---|
 | D1 | 포트폴리오 타깃/단계 용어를 별칭으로 채택 | 예(Yes), 별칭만 |
 | D2 | `fmt`와 `build`: 해당 없음으로 선언 | 예(Yes) |
-| D3 | 매니페스트 스키마 상향과 이전 스키마 허용 여부 | 한 번의 릴리스 후 이전 스키마 거부 |
+| D3 | 매니페스트 스키마 상향과 이전 스키마 허용 여부 | 한 번의 릴리스 후 이전 스키마 거부 (2026-12-04에 v2 전용으로 구현: `verify`는 릴리스 커밋 체크아웃에서 돌아야 하므로 v1 번들은 그 릴리스 자신의 스크립트로 검증) |
 | D4 | 프리릴리스 태그로 리허설 | 예(Yes), 첫 실제 태그 전에 한 번 |
 | D5 | SLSA 레벨 주장 | 리허설 이후; GitHub은 증명만으로 L2라고 문서화 [S1] |
 | D6 | CycloneDX 스펙 버전 업그레이드와 SBOM 형식별 역할 | 역할 유지; 업그레이드 보류 |
-| D7 | `THIRD-PARTY-LICENSES` 파일 | 재배포하는 것이 없는 동안은 불필요 |
+| D7 | `THIRD-PARTY-LICENSES` 파일 | 재배포하는 것이 없는 동안은 불필요 (2026-12-04 재결정: Beluga가 Manager·Flink 이미지를 빌드하므로 생성된, 비어 있지 않은 파일을 배포) |
 | D8 | `supplier` 필드 출처 | 설정하지 않은 채 둠 |
 | D9 | 릴리스 선행 조건으로서의 라이브 드리프트 점검 | `security-gates.md`의 라이브 테스트 결정과 함께 |
 

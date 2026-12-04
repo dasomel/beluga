@@ -77,6 +77,14 @@ VERSIONS = """| 컴포넌트 | 버전 | 이미지 | 라이선스 | 비고 |
 |---|---|---|---|---|
 | Foo | 1.0 | `quay.io/x/app:1.2.3` | Apache-2.0 | n |
 """
+MANAGER_LOCK = {"lockfileVersion": 3, "packages": {
+    "": {"name": "beluga-manager", "workspaces": ["packages/*"]},
+    "node_modules/@beluga-manager/web": {"resolved": "packages/web", "link": True},
+    "node_modules/devtool": {"version": "9.0.0", "license": "GPL-3.0", "dev": True},
+    "node_modules/left-pad": {"version": "1.3.0", "license": "MIT"},
+    "node_modules/@scope/dual": {"version": "2.0.0", "license": "(MIT OR GPL-3.0)", "devOptional": True},
+}}
+MANAGER_POLICY = {"approvedLicenses": ["MIT", "Apache-2.0"], "exceptions": []}
 POLICY = """approved_licenses: [Apache-2.0]
 own_project_marker: {value: "해당 없음 — 자체 프로젝트", rationale: r}
 license_classifications: {Apache-2.0: permissive}
@@ -99,14 +107,20 @@ class Fixture(unittest.TestCase):
         self.committed_assets = self.tmp / "docs" / "platform-asset-inventory.md"
         self.committed_assets.parent.mkdir()
         self.committed_assets.write_text(assets_gen.render_markdown_en(asset_fixture()), encoding="utf-8")
+        (self.tmp / "manager/policies").mkdir(parents=True)
+        self.manager_lock = self.tmp / "manager/package-lock.json"
+        self.manager_lock.write_text(json.dumps(MANAGER_LOCK), encoding="utf-8")
+        self.manager_policy = self.tmp / "manager/policies/license-policy.json"
+        self.manager_policy.write_text(json.dumps(MANAGER_POLICY), encoding="utf-8")
         self.out = self.tmp / "out"
 
-    def build(self, rendered=RENDERED, version="v1.2.3", commit=COMMIT):
+    def build(self, rendered=RENDERED, version="v1.2.3", commit=COMMIT, build_identity=None):
         bundle.build(self.out, version, commit, self.versions, self.notice, self.policy, rendered, self.license,
-                     asset_fixture())
+                     asset_fixture(), build_identity=build_identity)
 
-    def verify(self, bundle_dir, expect_commit=None):
-        bundle.verify(bundle_dir, expect_commit, self.tmp)  # self.tmp stands in for the checked-out release commit
+    def verify(self, bundle_dir, expect_commit=None, allow_local_build=True):
+        # self.tmp stands in for the checked-out release commit
+        bundle.verify(bundle_dir, expect_commit, self.tmp, allow_local_build=allow_local_build)
 
 
 class SbomTests(Fixture):
@@ -259,7 +273,7 @@ class BundleTests(Fixture):
         self.build()
         self.verify(self.out, COMMIT)
         proc = subprocess.run([sys.executable, str(ROOT / "scripts/release/evidence_bundle.py"), "verify", str(self.out),
-                               "--repo-root", str(self.tmp)],
+                               "--repo-root", str(self.tmp), "--allow-local-build"],
                               capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
@@ -578,7 +592,7 @@ class HardeningTests(Fixture):
         # the CLI build compares its asset inventory with docs/ next to --versions (here: self.tmp)
         self.committed_assets.write_text(assets_gen.render_markdown_en(assets_gen.build_inventory(self.tmp)), encoding="utf-8")
         proc = subprocess.run([sys.executable, str(ROOT / "scripts/release/evidence_bundle.py"), "build",
-                               "--out", str(self.out), "--version", "v1.2.3", "--commit", COMMIT,
+                               "--build-identity", "local", "--out", str(self.out), "--version", "v1.2.3", "--commit", COMMIT,
                                "--versions", str(self.versions), "--notice", str(self.notice),
                                "--policy", str(self.policy), "--rendered", str(rendered)],
                               capture_output=True, text=True)
@@ -643,6 +657,210 @@ class HardeningTests(Fixture):
         self.assertEqual(rc, 1)
         self.assertIn("FAIL", stderr.getvalue())
         self.assertIn("helm", stderr.getvalue())
+
+
+tpl = load("t_tpl", "scripts/release/third_party_licenses.py")
+
+
+def github_env(version="v1.2.3", commit=COMMIT, **over):
+    env = {"GITHUB_ACTIONS": "true", "GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "dasomel/beluga",
+           "GITHUB_WORKFLOW_REF": f"dasomel/beluga/.github/workflows/release.yml@refs/tags/{version}",
+           "GITHUB_REF": f"refs/tags/{version}", "GITHUB_SHA": commit, "GITHUB_RUN_ID": "38735534113",
+           "GITHUB_RUN_ATTEMPT": "1", "RUNNER_OS": "Linux", "RUNNER_ARCH": "X64"}
+    env.update(over)
+    return env
+
+
+def resum(out):
+    lines = [f"{bundle.sha256(out / n)}  {n}" for n in sorted(bundle.REQUIRED)]
+    (out / "SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+class BuildIdentityTests(Fixture):
+    """#100 run id in bundle: manifest + SBOM carry the GitHub run; verify fails closed."""
+
+    def gh_build(self, **over):
+        self.build(build_identity=bundle.github_build_identity(github_env(**over), "v1.2.3", COMMIT))
+
+    def test_github_identity_recorded_in_manifest_and_sbom(self):
+        self.gh_build()
+        self.verify(self.out, COMMIT, allow_local_build=False)
+        manifest = json.loads((self.out / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["schema"], "beluga-release-evidence/v2")
+        self.assertEqual(manifest["build"]["run_id"], "38735534113")
+        self.assertEqual(manifest["build"]["run_attempt"], "1")
+        self.assertEqual(manifest["build"]["workflow_ref"], "dasomel/beluga/.github/workflows/release.yml@refs/tags/v1.2.3")
+        self.assertEqual(manifest["build"]["sha"], COMMIT)
+        self.assertEqual(manifest["third_party_licenses"], "THIRD-PARTY-LICENSES")
+        bom = json.loads((self.out / "sbom.cdx.json").read_text(encoding="utf-8"))
+        props = {p["name"]: p["value"] for p in bom["metadata"]["properties"]}
+        self.assertEqual(props["beluga:build-run-id"], "38735534113")
+        self.assertEqual(props["beluga:build-builder"], "github-actions")
+        self.assertNotIn("beluga:build-run-attempt", props)  # a re-run of the same run keeps the SBOM identical
+        self.assertNotIn("timestamp", bom["metadata"])  # determinism (#100 3.3)
+        self.assertEqual(bom["metadata"]["tools"]["components"][0]["name"], "beluga-release-sbom")
+
+    def test_identity_rejects_outside_actions_and_mismatches(self):
+        cases = {"GITHUB_ACTIONS": "", "GITHUB_SHA": "b" * 40, "GITHUB_REF": "refs/tags/v9.9.9",
+                 "GITHUB_WORKFLOW_REF": "dasomel/beluga/.github/workflows/ci.yml@refs/tags/v1.2.3",
+                 "GITHUB_RUN_ID": "12;rm", "GITHUB_RUN_ATTEMPT": "0", "RUNNER_OS": "Plan9",
+                 "GITHUB_REPOSITORY": "evil", "GITHUB_SERVER_URL": "http://github.com"}
+        for var, value in cases.items():
+            with self.subTest(var=var), self.assertRaises(bundle.EvidenceError):
+                bundle.github_build_identity(github_env(**{var: value}), "v1.2.3", COMMIT)
+        env = github_env()
+        del env["GITHUB_RUN_ID"]
+        with self.assertRaises(bundle.EvidenceError):
+            bundle.github_build_identity(env, "v1.2.3", COMMIT)
+
+    def test_local_build_rejected_unless_allowed(self):
+        self.build()
+        self.verify(self.out, allow_local_build=True)
+        with self.assertRaisesRegex(bundle.EvidenceError, "built locally"):
+            self.verify(self.out, allow_local_build=False)
+
+    def test_forged_or_missing_build_identity_detected(self):
+        mutations = {"run id": lambda b: b.update(run_id="1"), "no attempt": lambda b: b.pop("run_attempt"),
+                     "sha": lambda b: b.update(sha="c" * 40), "extra key": lambda b: b.update(extra="x")}
+        for label, mutate in mutations.items():
+            with self.subTest(label):
+                self.gh_build()
+                manifest = json.loads((self.out / "manifest.json").read_text(encoding="utf-8"))
+                mutate(manifest["build"])
+                (self.out / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+                resum(self.out)
+                with self.assertRaises(bundle.EvidenceError):
+                    self.verify(self.out, allow_local_build=False)
+                shutil.rmtree(self.out)
+
+    def test_v1_manifest_rejected(self):
+        self.build()
+        manifest = json.loads((self.out / "manifest.json").read_text(encoding="utf-8"))
+        manifest["schema"] = "beluga-release-evidence/v1"
+        (self.out / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        resum(self.out)
+        with self.assertRaisesRegex(bundle.EvidenceError, "schema"):
+            self.verify(self.out)
+
+    def test_cli_github_identity_outside_actions_fails(self):
+        rendered = self.tmp / "rendered.yaml"
+        rendered.write_text(RENDERED, encoding="utf-8")
+        env = {k: v for k, v in __import__("os").environ.items() if not k.startswith(("GITHUB_", "RUNNER_"))}
+        proc = subprocess.run([sys.executable, str(ROOT / "scripts/release/evidence_bundle.py"), "build",
+                               "--build-identity", "github-actions", "--out", str(self.out), "--version", "v1.2.3",
+                               "--commit", COMMIT, "--versions", str(self.versions), "--notice", str(self.notice),
+                               "--policy", str(self.policy), "--rendered", str(rendered)],
+                              capture_output=True, text=True, env=env)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("outside GitHub Actions", proc.stderr)
+        self.assertFalse((self.out / "SHA256SUMS").exists())
+
+
+class SameRunTests(Fixture):
+    """Publish re-run path: same run (attempt may differ) passes; anything else fails."""
+
+    def two_bundles(self, **over):
+        self.build(build_identity=bundle.github_build_identity(github_env(), "v1.2.3", COMMIT))
+        first = self.tmp / "published"
+        self.out.rename(first)
+        self.build(build_identity=bundle.github_build_identity(github_env(**over), "v1.2.3", COMMIT))
+        return first
+
+    def test_new_attempt_of_same_run_passes(self):
+        first = self.two_bundles(GITHUB_RUN_ATTEMPT="2")
+        self.assertNotEqual((first / "manifest.json").read_bytes(), (self.out / "manifest.json").read_bytes())
+        bundle.same_run(first, self.out)
+
+    def test_different_run_fails(self):
+        first = self.two_bundles(GITHUB_RUN_ID="99")
+        with self.assertRaisesRegex(bundle.EvidenceError, "differs"):
+            bundle.same_run(first, self.out)
+
+    def test_altered_or_extra_asset_fails(self):
+        first = self.two_bundles(GITHUB_RUN_ATTEMPT="2")
+        (first / "NOTICE").write_text("x", encoding="utf-8")
+        with self.assertRaisesRegex(bundle.EvidenceError, "NOTICE"):
+            bundle.same_run(first, self.out)
+        (first / "NOTICE").write_bytes((self.out / "NOTICE").read_bytes())
+        (first / "extra").write_text("x", encoding="utf-8")
+        with self.assertRaisesRegex(bundle.EvidenceError, "files"):
+            bundle.same_run(first, self.out)
+
+    def test_workflow_uses_same_run_check(self):
+        text = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertIn("evidence_bundle.py same-run", text)
+        self.assertNotIn("diff -r", text)
+        self.assertIn("dist/evidence/THIRD-PARTY-LICENSES", text)
+
+
+class ThirdPartyLicensesTests(Fixture):
+    def test_bundle_ships_generated_third_party_licenses(self):
+        self.build()
+        text = (self.out / "THIRD-PARTY-LICENSES").read_text(encoding="utf-8")
+        self.assertIn("Foo 1.0", text)
+        self.assertIn("License:        Apache-2.0", text)
+        self.assertIn("left-pad@1.3.0", text)
+        self.assertIn("@scope/dual@2.0.0", text)  # devOptional is shipped, as in the manager audit tooling
+        self.assertNotIn("devtool", text)          # dev-only dependency
+        self.assertNotIn("@beluga-manager", text)  # workspace link
+        self.assertEqual(text, tpl.render_from_root(self.tmp))
+
+    def test_tampered_third_party_licenses_with_consistent_sums_detected(self):
+        self.build()
+        path = self.out / "THIRD-PARTY-LICENSES"
+        path.write_text(path.read_text(encoding="utf-8").replace("MIT", "WTFPL"), encoding="utf-8")
+        resum(self.out)
+        with self.assertRaisesRegex(bundle.EvidenceError, "THIRD-PARTY-LICENSES differs"):
+            self.verify(self.out)
+
+    def test_unapproved_or_missing_manager_license_blocks_bundle(self):
+        for entry in ({"version": "1.0.0", "license": "GPL-3.0"}, {"version": "1.0.0"},
+                      {"version": "1.0.0", "license": "(MIT AND GPL-3.0)"}):
+            with self.subTest(entry=entry):
+                lock = json.loads(json.dumps(MANAGER_LOCK))
+                lock["packages"]["node_modules/bad"] = entry
+                self.manager_lock.write_text(json.dumps(lock), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    self.build()
+                self.assertFalse((self.out / "SHA256SUMS").exists())
+
+    def test_spdx_expression_rule_matches_manager_tooling(self):
+        approved = {"MIT", "Apache-2.0"}
+        self.assertTrue(tpl.is_approved("MIT", approved))
+        self.assertTrue(tpl.is_approved("(MIT OR GPL-3.0)", approved))
+        self.assertFalse(tpl.is_approved("(MIT AND GPL-3.0)", approved))
+        self.assertTrue(tpl.is_approved("(MIT AND Apache-2.0)", approved))
+        self.assertFalse(tpl.is_approved("GPL-3.0", approved))
+
+    def test_real_repository_inputs_generate(self):
+        text = tpl.render_from_root(ROOT)
+        self.assertIn("2. Beluga Manager npm production dependencies", text)
+        self.assertIn("Trino", text)
+
+
+class ImageDigestTests(Fixture):
+    def test_pinned_digest_recorded_and_tag_only_has_none(self):
+        bom = sbom.build_bom("v1.2.3", COMMIT, self.versions, self.policy,
+                             RENDERED + "    - image: docker.io/a/b:2.0@sha256:" + "c" * 64 + "\n")
+        images = {c["bom-ref"]: {p["name"]: p["value"] for p in c["properties"]}
+                  for c in bom["components"] if c["type"] == "container"}
+        self.assertEqual(images["image:ghcr.io/y/z@sha256:" + "b" * 64]["beluga:image-digest"], "sha256:" + "b" * 64)
+        self.assertEqual(images["image:docker.io/a/b:2.0@sha256:" + "c" * 64]["beluga:image-digest"], "sha256:" + "c" * 64)
+        self.assertNotIn("beluga:image-digest", images["image:quay.io/x/app:1.2.3"])
+
+    def test_malformed_digest_fails(self):
+        with self.assertRaises(sbom.SbomError):
+            sbom.build_bom("v1.2.3", COMMIT, self.versions, self.policy, "image: quay.io/x/app@sha256:abc\n")
+
+    def test_digest_property_disagreeing_with_reference_detected(self):
+        bom = sbom.build_bom("v1.2.3", COMMIT, self.versions, self.policy, RENDERED)
+        for comp in bom["components"]:
+            if comp["type"] == "container":
+                for prop in comp["properties"]:
+                    if prop["name"] == "beluga:image-digest":
+                        prop["value"] = "sha256:" + "d" * 64
+        with self.assertRaisesRegex(sbom.SbomError, "digest"):
+            sbom.validate_bom(bom)
 
 
 if __name__ == "__main__":

@@ -33,7 +33,8 @@ remains the single source of truth regardless of repository tags.
    `sast.yml` uses `cancel-in-progress`, so a later push to `main` can cancel its run for the
    tagged commit; the gate then fails closed. Wait for SAST to finish (or re-run it on `main`)
    for the tagged commit, then re-run the failed `Release` workflow. Re-running is safe: an
-   existing release is kept only if its assets are identical.
+   existing release is kept only if its assets come from the same workflow run (identical except
+   the run attempt recorded in `manifest.json`); a release from a different run fails the job.
 6. If the release changes deployed component versions, re-run
    `bash scripts/generate-sbom.sh` against a live cluster and archive the output
    alongside the release notes (see [NOTICE](NOTICE) for the SBOM process).

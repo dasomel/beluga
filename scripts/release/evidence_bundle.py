@@ -2,8 +2,11 @@
 """Build and offline-verify the Beluga release evidence bundle (Issue #100).
 
 Bundle = CycloneDX SBOM + release license inventory + declared-state platform asset
-inventory (#42) + NOTICE + LICENSE + manifest.json (version, commit) + SHA256SUMS over
-every other file. `verify` needs
+inventory (#42) + NOTICE + LICENSE + THIRD-PARTY-LICENSES + manifest.json (version, commit,
+build identity) + SHA256SUMS over every other file. The build identity is the GitHub Actions run
+(repository, workflow ref, ref, sha, run id/attempt, runner) taken from GitHub's default
+environment variables and validated strictly, or `{"builder": "local"}` for a dry run, which
+`verify` rejects unless told to allow it. `verify` needs
 no network, but does need a checkout of the release commit: it recomputes
 checksums, cross-checks the manifest, SBOM and inventory, and requires the shipped
 NOTICE/LICENSE and the SBOM's VERSIONS.md components to match that checkout. The asset
@@ -17,6 +20,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -32,10 +36,27 @@ ASSET_JSON = "platform-asset-inventory.json"
 ASSET_MD = "platform-asset-inventory.md"
 NOTICE_NAME = "NOTICE"
 LICENSE_NAME = "LICENSE"
-REQUIRED = (MANIFEST, SBOM, INV_JSON, INV_MD, ASSET_JSON, ASSET_MD, NOTICE_NAME, LICENSE_NAME)
+THIRD_PARTY = "THIRD-PARTY-LICENSES"
+REQUIRED = (MANIFEST, SBOM, INV_JSON, INV_MD, ASSET_JSON, ASSET_MD, NOTICE_NAME, LICENSE_NAME, THIRD_PARTY)
+SCHEMA = "beluga-release-evidence/v2"
+RELEASE_WORKFLOW = ".github/workflows/release.yml"
 VERSION_RE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?")
 COMMIT_RE = re.compile(r"[0-9a-f]{40}")
 SUM_LINE_RE = re.compile(r"([0-9a-f]{64})  ([A-Za-z0-9._-]+)")
+# GitHub default variables (docs.github.com/en/actions/reference/workflows-and-actions/variables).
+# Values are runner-provided, but still validated before they reach any file.
+BUILD_FIELDS = {
+    "server_url": ("GITHUB_SERVER_URL", re.compile(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?")),
+    "repository": ("GITHUB_REPOSITORY", re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+")),
+    "workflow_ref": ("GITHUB_WORKFLOW_REF", re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+@refs/tags/[0-9A-Za-z.-]+")),
+    "ref": ("GITHUB_REF", re.compile(r"refs/tags/[0-9A-Za-z.-]+")),
+    "sha": ("GITHUB_SHA", COMMIT_RE),
+    "run_id": ("GITHUB_RUN_ID", re.compile(r"[1-9][0-9]{0,19}")),
+    "run_attempt": ("GITHUB_RUN_ATTEMPT", re.compile(r"[1-9][0-9]{0,4}")),
+    "runner_os": ("RUNNER_OS", re.compile(r"Linux|Windows|macOS")),
+    "runner_arch": ("RUNNER_ARCH", re.compile(r"X86|X64|ARM|ARM64")),
+}
+LOCAL_BUILD = {"builder": "local"}
 
 
 class EvidenceError(ValueError):
@@ -62,16 +83,51 @@ def check_identity(version: str, commit: str) -> None:
         raise EvidenceError(f"commit {commit!r} is not a 40-hex sha")
 
 
+def github_build_identity(env, version: str, commit: str) -> dict:
+    """Build identity of the current GitHub Actions run; fail closed outside one or on any mismatch."""
+    if env.get("GITHUB_ACTIONS") != "true":
+        raise EvidenceError("github-actions build identity requested outside GitHub Actions (GITHUB_ACTIONS != true)")
+    identity = {"builder": "github-actions"}
+    for key, (var, _rx) in BUILD_FIELDS.items():
+        identity[key] = env.get(var, "")
+    check_build(identity, version, commit, allow_local=False)
+    return identity
+
+
+def check_build(identity: object, version: str, commit: str, allow_local: bool) -> None:
+    if identity == LOCAL_BUILD:
+        if not allow_local:
+            raise EvidenceError("bundle was built locally (builder: local), not by the release workflow")
+        return
+    if (not isinstance(identity, dict) or identity.get("builder") != "github-actions"
+            or set(identity) != {"builder", *BUILD_FIELDS}):
+        raise EvidenceError("manifest build identity malformed")
+    for key, (var, rx) in BUILD_FIELDS.items():
+        if not isinstance(identity[key], str) or not rx.fullmatch(identity[key]):
+            raise EvidenceError(f"build {key} ({var}) missing or malformed: {identity[key]!r}")
+    if identity["sha"] != commit:
+        raise EvidenceError(f"build sha {identity['sha']} != release commit {commit}")
+    if identity["ref"] != f"refs/tags/{version}":
+        raise EvidenceError(f"build ref {identity['ref']} != refs/tags/{version}")
+    if identity["workflow_ref"] != f"{identity['repository']}/{RELEASE_WORKFLOW}@{identity['ref']}":
+        raise EvidenceError(f"build workflow_ref {identity['workflow_ref']} is not {RELEASE_WORKFLOW} at the release tag")
+
+
 def build(out: Path, version: str, commit: str, versions_md: Path, notice: Path, policy: Path,
           rendered: str | None = None, license_file: Path = REPO_ROOT / "LICENSE",
-          asset_inventory: dict | None = None) -> None:
+          asset_inventory: dict | None = None, build_identity: dict | None = None) -> None:
     check_identity(version, commit)
+    build_identity = build_identity if build_identity is not None else dict(LOCAL_BUILD)
+    check_build(build_identity, version, commit, allow_local=True)
     sbom_mod = _load("release_generate_sbom", "scripts/release/generate_sbom.py")
     inv_mod = _load("release_license_inventory", "scripts/generate_release_license_inventory.py")
     # Gate order matters: any failure aborts before a bundle exists (no partial evidence).
     inventory = inv_mod.build_inventory(versions_md, notice, policy)  # raises on unapproved license
     bom = sbom_mod.build_bom(version, commit, versions_md, policy,
-                             rendered if rendered is not None else sbom_mod.render_charts())
+                             rendered if rendered is not None else sbom_mod.render_charts(),
+                             build=build_identity)
+    tpl_mod = _load("release_third_party_licenses", "scripts/release/third_party_licenses.py")
+    third_party = tpl_mod.render_from_root(versions_md.parent, versions_md, notice, policy)
     # Same generator functions as the committed docs/drift gate; renders both charts via helm (CI pin v3.16.4).
     asset_mod = _load("release_asset_inventory", "scripts/generate_platform_asset_inventory.py")
     if asset_inventory is None:
@@ -79,14 +135,16 @@ def build(out: Path, version: str, commit: str, versions_md: Path, notice: Path,
     out.mkdir(parents=True, exist_ok=True)
     (out / NOTICE_NAME).write_bytes(notice.read_bytes())
     (out / LICENSE_NAME).write_bytes(license_file.read_bytes())
+    (out / THIRD_PARTY).write_text(third_party, encoding="utf-8")
     (out / SBOM).write_text(json.dumps(bom, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     (out / INV_JSON).write_text(json.dumps(inventory, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     (out / INV_MD).write_text(inv_mod.render_markdown(inventory), encoding="utf-8")
     (out / ASSET_JSON).write_text(json.dumps(asset_inventory, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     (out / ASSET_MD).write_text(asset_mod.render_markdown_en(asset_inventory), encoding="utf-8")
     (out / MANIFEST).write_text(json.dumps(
-        {"schema": "beluga-release-evidence/v1", "version": version, "commit": commit,
-         "sbom": SBOM, "license_inventory": [INV_JSON, INV_MD], "asset_inventory": [ASSET_JSON, ASSET_MD], "notice": [NOTICE_NAME, LICENSE_NAME]}, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        {"schema": SCHEMA, "version": version, "commit": commit, "build": build_identity,
+         "sbom": SBOM, "license_inventory": [INV_JSON, INV_MD], "asset_inventory": [ASSET_JSON, ASSET_MD],
+         "notice": [NOTICE_NAME, LICENSE_NAME], "third_party_licenses": THIRD_PARTY}, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     lines = [f"{sha256(out / name)}  {name}" for name in sorted(REQUIRED)]
     (out / SUMS).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -113,7 +171,8 @@ def check_asset_inventory(assets: object, assets_md: str, asset_mod) -> None:
 
 def verify(bundle: Path, expect_commit: str | None = None, repo_root: Path = REPO_ROOT, *,
            notice: Path | None = None, license_file: Path | None = None,
-           versions_md: Path | None = None, policy: Path | None = None, asset_md: Path | None = None) -> None:
+           versions_md: Path | None = None, policy: Path | None = None, asset_md: Path | None = None,
+           allow_local_build: bool = False) -> None:
     # Overrides exist so `build` can verify against the exact inputs it built from (default: repo_root).
     notice = notice or repo_root / NOTICE_NAME
     license_file = license_file or repo_root / LICENSE_NAME
@@ -156,9 +215,12 @@ def verify(bundle: Path, expect_commit: str | None = None, repo_root: Path = REP
         assets_md = (bundle / ASSET_MD).read_text(encoding="utf-8")
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise EvidenceError(f"unparsable evidence file: {exc}") from exc
-    if not isinstance(manifest, dict) or manifest.get("schema") != "beluga-release-evidence/v1":
+    # v1 bundles (v0.1.0, v0.2.0) verify with the scripts of their own release commit (verify always
+    # needs a checkout of the release commit), so this code accepts only the current schema.
+    if not isinstance(manifest, dict) or manifest.get("schema") != SCHEMA:
         raise EvidenceError("manifest schema mismatch")
     check_identity(str(manifest.get("version")), str(manifest.get("commit")))
+    check_build(manifest.get("build"), manifest["version"], manifest["commit"], allow_local_build)
     if expect_commit is not None and manifest["commit"] != expect_commit:
         raise EvidenceError(f"manifest commit {manifest['commit']} != expected {expect_commit}")
     sbom_mod = _load("release_generate_sbom", "scripts/release/generate_sbom.py")
@@ -174,6 +236,10 @@ def verify(bundle: Path, expect_commit: str | None = None, repo_root: Path = REP
         raise EvidenceError(f"SBOM metadata malformed: {exc!r}") from exc
     if not matches:
         raise EvidenceError("SBOM metadata does not match manifest version/commit")
+    expected_build_props = {p["name"]: p["value"] for p in sbom_mod.build_properties(manifest["build"])}
+    shipped_build_props = {k: v for k, v in props.items() if k.startswith("beluga:build-")}
+    if shipped_build_props != expected_build_props:
+        raise EvidenceError("SBOM build metadata does not match the manifest build identity")
     if not isinstance(inventory, list) or not inventory:
         raise EvidenceError("license inventory empty")
     asset_mod = _load("release_asset_inventory", "scripts/generate_platform_asset_inventory.py")
@@ -205,6 +271,45 @@ def verify(bundle: Path, expect_commit: str | None = None, repo_root: Path = REP
                             for p in c.get("properties", [])))
     if shipped != expected:
         raise EvidenceError("SBOM VERSIONS.md components do not match the checked-out VERSIONS.md")
+    # Deterministic and helm-free, so (unlike the asset inventory) it is regenerated from the checkout.
+    tpl_mod = _load("release_third_party_licenses", "scripts/release/third_party_licenses.py")
+    try:
+        expected_tpl = tpl_mod.render_from_root(repo_root, versions_md, notice, policy)
+        shipped_tpl = (bundle / THIRD_PARTY).read_text(encoding="utf-8")
+    except (OSError, UnicodeError, ValueError, KeyError) as exc:
+        raise EvidenceError(f"cannot regenerate {THIRD_PARTY} from the checkout: {exc}") from exc
+    if shipped_tpl != expected_tpl:
+        raise EvidenceError(f"{THIRD_PARTY} differs from its regeneration from the checkout (verify from the release commit)")
+
+
+def same_run(published: Path, rebuilt: Path) -> None:
+    """Re-run check for an already published release: same workflow run, same evidence.
+
+    Every file must be byte-identical except `manifest.json` and `SHA256SUMS`, which may differ only
+    by the manifest's `build.run_attempt` (and so the manifest's checksum line). A different run id,
+    tag, commit or any other byte fails: the published release stays as it is and the job fails.
+    """
+    names = {p.name for p in published.iterdir()}
+    if names != {p.name for p in rebuilt.iterdir()}:
+        raise EvidenceError(f"published release files {sorted(names)} differ from the rebuilt bundle's")
+    for name in sorted(names - {MANIFEST, SUMS}):
+        if (published / name).read_bytes() != (rebuilt / name).read_bytes():
+            raise EvidenceError(f"published {name} differs from the rebuilt bundle")
+    try:
+        old = json.loads((published / MANIFEST).read_text(encoding="utf-8"))
+        new = json.loads((rebuilt / MANIFEST).read_text(encoding="utf-8"))
+        old_attempt, new_attempt = old["build"].pop("run_attempt"), new["build"].pop("run_attempt")
+    except (OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError, AttributeError) as exc:
+        raise EvidenceError(f"cannot compare manifests: {exc!r}") from exc
+    if old != new:
+        raise EvidenceError("published manifest differs from the rebuilt one beyond build.run_attempt "
+                            "(a different workflow run, tag or commit)")
+
+    def sums(path: Path) -> list[str]:
+        return [line for line in path.read_text(encoding="utf-8").splitlines() if not line.endswith(f"  {MANIFEST}")]
+    if sums(published / SUMS) != sums(rebuilt / SUMS):
+        raise EvidenceError(f"published {SUMS} differs from the rebuilt one beyond the manifest line")
+    print(f"published release matches this workflow run (run_attempt {old_attempt} -> {new_attempt})")
 
 
 def main() -> int:
@@ -218,21 +323,34 @@ def main() -> int:
     b.add_argument("--notice", type=Path, default=REPO_ROOT / "NOTICE")
     b.add_argument("--policy", type=Path, default=REPO_ROOT / "policies/license-policy.yaml")
     b.add_argument("--rendered", type=Path, help="pre-rendered manifests (default: helm template)")
+    b.add_argument("--build-identity", required=True, choices=("github-actions", "local"),
+                   help="github-actions: read and validate the GitHub run from the environment (release.yml); local: dry run")
     v = sub.add_parser("verify")
     v.add_argument("bundle", type=Path)
     v.add_argument("--expect-commit")
     v.add_argument("--repo-root", type=Path, default=REPO_ROOT, help="checkout of the release commit (default: this repo)")
+    v.add_argument("--allow-local-build", action="store_true", help="accept a dry-run bundle (builder: local)")
+    r = sub.add_parser("same-run", help="re-run check: published release assets vs this run's bundle")
+    r.add_argument("published", type=Path)
+    r.add_argument("rebuilt", type=Path)
     args = parser.parse_args()
     try:
         if args.cmd == "build":
+            identity = (github_build_identity(os.environ, args.version, args.commit)
+                        if args.build_identity == "github-actions" else dict(LOCAL_BUILD))
             build(args.out, args.version, args.commit, args.versions, args.notice, args.policy,
-                  args.rendered.read_text(encoding="utf-8") if args.rendered else None)
-            # the asset inventory was built from the checkout next to --versions, so compare with that one
-            verify(args.out, args.commit, asset_md=args.versions.parent / "docs" / ASSET_MD, notice=args.notice, versions_md=args.versions, policy=args.policy)
+                  args.rendered.read_text(encoding="utf-8") if args.rendered else None, build_identity=identity)
+            # the asset inventory and THIRD-PARTY-LICENSES were built from the checkout next to --versions,
+            # so compare with that one (LICENSE: build copies this repository's)
+            verify(args.out, args.commit, args.versions.parent, asset_md=args.versions.parent / "docs" / ASSET_MD,
+                   notice=args.notice, license_file=REPO_ROOT / LICENSE_NAME, versions_md=args.versions,
+                   policy=args.policy, allow_local_build=args.build_identity == "local")
             print(f"evidence bundle build PASS (output: {args.out})")
-        else:
-            verify(args.bundle, args.expect_commit, args.repo_root)
+        elif args.cmd == "verify":
+            verify(args.bundle, args.expect_commit, args.repo_root, allow_local_build=args.allow_local_build)
             print(f"evidence bundle verify PASS ({args.bundle})")
+        else:
+            same_run(args.published, args.rebuilt)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, AttributeError, ImportError, subprocess.SubprocessError) as exc:  # SbomError is a ValueError; SubprocessError = helm failure in build
         print(f"evidence bundle {args.cmd} FAIL: {exc}", file=sys.stderr)
         return 1
