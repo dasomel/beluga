@@ -93,9 +93,9 @@ PSA_BASELINE = frozenset({"platform-system", "iam", "cert-manager", "database", 
 # warning names exactly what a later enforce would reject:
 #   storage   -> baseline: the D-FSYNC-4 `sync-data-dir` init container runs as root (no
 #                capabilities) by design while seaweedfs.syncWrites=true.
-#   streaming -> baseline: Strimzi Kafka/entity-operator and Flink JobManager/TaskManager pods are
-#                rendered by operators without a declared securityContext, and the Strimzi and
-#                Flink operators themselves are bootstrap-installed (T-013 live review).
+#   streaming -> baseline: the Strimzi and Flink operators themselves are bootstrap-installed; the
+#                Kafka/entity-operator and Flink JobManager/TaskManager pods declare restricted
+#                contexts through their CRs since D-OPSC-1 (T-013), live-pending until rolled out.
 # Every other chart namespace is restricted for both. Since T-012 fixed airflow-webserver and superset
 # (#125), RUNTIME_BASELINE holds no chart workload in a restricted-warn namespace, so a live warning there
 # comes from an operator- or Airflow-created pod (T-013), not from a chart PodSpec.

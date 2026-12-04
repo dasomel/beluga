@@ -159,6 +159,23 @@ spec:
       labels:
         app: flink-cluster
     spec:
+      # D-OPSC-1 (#125 T-013): Pod Security `restricted` for the JobManager and TaskManagers (this
+      # top-level template reaches both; the operator deep-merges jobManager.podTemplate on top, which
+      # live pods show by carrying both templates' fields in flink-main-container). 9999 is the
+      # beluga-flink image's `flink` user, the UID the live pods already run as; it is stated because
+      # the image's USER is a name, which the kubelet cannot check against runAsNonRoot.
+      # No readOnlyRootFilesystem: the entrypoint copies the s3 plugin into /opt/flink/plugins
+      # (ENABLE_BUILT_IN_PLUGINS) and Flink writes /opt/flink/log and /tmp in the image filesystem
+      # (live `find / -xdev`, 2026-12-04); an emptyDir over plugins/ would hide the built-in
+      # metrics-prometheus reporter. Residual recorded in TASKS T-013.
+      # Cost: a JobManager and TaskManager restart when this lands (jobs resume from the HA store).
+      # Escape hatch: remove both securityContext blocks.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 9999
+        runAsGroup: 9999
+        seccompProfile:
+          type: RuntimeDefault
       {{- if (dig "flink" "avoidControlPlane" true .Values.AsMap) }}
       # D-FLINK-NODE-1: the JobManager (1Gi) and TaskManagers (2Gi each) stay off the control-plane
       # node, like D-GOV-NODE-1/D-CDC-NODE-1. Required, not preferred: master-1 has the lowest memory
@@ -175,6 +192,8 @@ spec:
       {{- end }}
       containers:
         - name: flink-main-container
+          securityContext:
+            {{- include "beluga.restrictedContainerSecurityContext" false | nindent 12 }}
           # D-ES-FLINK-1: JM/TM 실측 최대 58Mi; 기본 로컬 tmp/아티팩트에 2Gi 여유.
           # RocksDB/state.backend 및 io.tmp.dirs 재정의 없음, 체크포인트/HA는 S3 유지.
           # 비용: 초과 시 Pod 퇴거로 잡 복구 필요. 탈출구: 로컬 상태 도입 시 실측 후 증설/PVC.
