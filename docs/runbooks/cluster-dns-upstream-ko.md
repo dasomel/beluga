@@ -69,9 +69,11 @@ CoreDNS만 고치는 방법은 이들을 NAT DNS에 남긴다.
 (`beluga.server`)은 그대로다.
 
 **D-POD-DNS-3, 회귀 테스트.** `tests/36-cluster-dns-upstream.sh`(라이브, `tests/run-all.sh` 포함)가
-argocd-repo-server 안에서 github.com의 없는 차트를 `helm pull`한다(argocd default-deny, D-NP-ARGO-1이
-repo-server를 그 호스트로 제한한 뒤로는 github.com만; `DNS_PROBE_HOSTS`로 다른 호스트를 더한다). CoreDNS를 거치는
-EDNS 포함 Go 조회이며 `no such host`가 아니라 HTTP 상태로 실패해야 한다. Vagrant 레퍼런스 클러스터에서는
+argocd-server 안에서 github.com, ghcr.io, quay.io(`DNS_PROBE_HOSTS`로 바꾼다)에 Go 프로그램(`GODEBUG=netdns=go+1`의
+`git lfs locks`)을 실행한다. argocd-server는 ArgoCD 이미지 파드 중 argocd default-deny(D-NP-ARGO-1)가 repo-server 앞에 둔
+Cilium DNS 프록시를 거치지 않는 파드다(프록시는 응답을 다시 패킹해 비정상 응답을 가릴 수 있다). CoreDNS를 거치는 EDNS 포함
+Go 조회이며 해석에 성공해야 한다(deny 아래 서버는 인터넷 egress가 없어 `dial tcp <ip>:443: i/o timeout`도 해석 성공이고,
+그 밖에서는 HTTP 응답이 그렇다). `no such host`나 `server misbehaving`이면 실패다. Vagrant 레퍼런스 클러스터에서는
 모든 노드의 kubelet `resolvConf`가 Beluga 파일이고 Corefile이 k3s의 `forward . /etc/resolv.conf`인지도
 요구한다. 오프라인 `tests/test_pod_dns_upstream.py`(`make validate` 포함)가 헬퍼, 게이트, 부트스트랩
 순서, 적용 스크립트의 거부 동작을 검사한다.

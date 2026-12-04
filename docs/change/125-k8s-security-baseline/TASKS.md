@@ -461,7 +461,8 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         (default `true`; `false` renders no argocd policy). `argocd` leaves `EXTRA_DEFAULT_DENY_BASELINE` (now empty;
         SE-012 closed, SE-007 keeps only the Pod Security labels). The alerting network contract pins both CNPs and the
         VictoriaMetrics-only metrics rules; `tests/36` now probes only `github.com` from the repo-server (the one host
-        it may reach). Every shipped beluga-platform profile renders (default, Vagrant, Kakao);
+        it may reach; the #583 review follow-up moved the probe to the unproxied argocd-server and restored
+        `ghcr.io` and `quay.io`). Every shipped beluga-platform profile renders (default, Vagrant, Kakao);
         `tests/test_argocd_netpol.py` pins the policy set, the labels, the order, that every Application fetches only
         from `github.com`, the bootstrap's OIDC issuer and unconfigured dex/notifications, the pinned install, the
         scrape ports and the switch. Live check: `tests/44-argocd-netpol.sh` (policy sets present, pods newer than the

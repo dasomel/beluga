@@ -125,10 +125,14 @@ the two Applications through the Kubernetes API (`manager-argocd-app-reader`), n
 
 Why `toFQDNs` for GitHub: an `ipBlock` on 443 is rejected by D-ALERT-14 and the `world` entity by D-ALERT-19, and
 GitHub's address ranges change. DNS-proxy implications: only the repo-server's lookups go through the proxy (the
-other pods keep plain `allow-cluster-dns`); the resolver path behind CoreDNS (master dnsmasq, D-POD-DNS-1) is
-unchanged, so the EDNS failure of 2026-12-02 is neither fixed nor reintroduced by the proxy (`tests/36` and
-`tests/44` both run a Go lookup of `github.com` from the repo-server); a Cilium agent restart on the repo-server's
-node briefly delays its lookups; the FQDN allow learns addresses only from lookups made after the policy exists.
+other pods keep plain `allow-cluster-dns`). The resolver path behind CoreDNS (master dnsmasq, D-POD-DNS-1) is
+unchanged by the policy, but the proxy parses and re-packs every answer, so a malformed upstream answer such as the
+bogus EDNS OPT record of 2026-12-02 could reach the repo-server cleaned up or as a different error: the
+repo-server's own lookups (`tests/44` steps 3 and 4) are not evidence about that failure. `tests/36` therefore runs
+its Go (EDNS) lookups of `github.com`, `ghcr.io` and `quay.io` from `argocd-server`, whose DNS is not proxied (the
+test fails if a CiliumNetworkPolicy DNS rule ever selects it); it proves that CoreDNS's unmodified answers work for
+Go clients, not how the proxy would handle a malformed answer. A Cilium agent restart on the repo-server's node
+briefly delays its lookups; the FQDN allow learns addresses only from lookups made after the policy exists.
 `codeload.github.com`, `api.github.com` and LFS hosts are not needed for git over HTTPS and are not allowed.
 Residual risk: everything hosted on `github.com` is reachable from the repo-server, not only this repository. On
 Kakao the nodes have no NAT (egress through the bastion squid, D1); if the repo-server is ever given
@@ -199,6 +203,10 @@ select pods only):
 #    otherwise restore the child's syncPolicy). If the controller is running it honours this at once.
 kubectl -n argocd patch application beluga-root --type json -p '[{"op":"remove","path":"/spec/syncPolicy/automated"}]'
 kubectl -n argocd patch application beluga-platform --type json -p '[{"op":"remove","path":"/spec/syncPolicy/automated"}]'
+# 1b. Removing `automated` does not cancel a sync already in flight or its retries, which can re-apply the policies
+#     after step 2. Clear the pending operation; an error that the path does not exist means none was in flight.
+kubectl -n argocd patch application beluga-root --type json -p '[{"op":"remove","path":"/operation"}]' || true
+kubectl -n argocd patch application beluga-platform --type json -p '[{"op":"remove","path":"/operation"}]' || true
 # 2. Delete exactly the Beluga policies, by label (never --all: that also destroys the upstream policies).
 kubectl -n argocd delete networkpolicy,ciliumnetworkpolicy -l beluga.internal/policy-set=argocd-default-deny
 # 3. Confirm only the seven upstream argocd-*-network-policy objects remain.
@@ -250,5 +258,6 @@ verified manifest, as `01-argocd-bootstrap.sh` does) also restores them; it re-a
   upstream set present, pods newer than the deny with clean logs, repo-server `git ls-remote` and a Go fetch from
   GitHub, a refresh of all three Applications reaching Synced/Healthy at HEAD, UI/API through the gateway, issuer
   discovery, `/auth/login` redirect and a full SSO login, egress probes from the real pods, ingress from unlisted
-  pods dropped, the VictoriaMetrics argocd jobs up). Then `tests/36` (Go DNS from the repo-server, `github.com`),
+  pods dropped, the VictoriaMetrics argocd jobs up). Then `tests/36` (Go DNS from the unproxied `argocd-server`,
+  `github.com`, `ghcr.io`, `quay.io`),
   `tests/20` and `tests/22` (gateway SSO), `tests/31` (alerting series).

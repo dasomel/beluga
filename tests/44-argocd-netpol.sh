@@ -6,12 +6,14 @@
 #   deployment: the Beluga policy set (label beluga.internal/policy-set=argocd-default-deny) and the seven untracked
 #     upstream argocd-*-network-policy objects are all present;
 #   start-up under the deny: every ArgoCD pod started after default-deny-all (API informers, redis's secret-init
-#     Secret read, dex/notifications/appset informers ran under the deny), all Ready, and no pod logged a network
-#     timeout or DNS failure since it started;
+#     Secret read, dex/notifications/appset informers ran under the deny), all Ready; a network timeout or DNS
+#     failure in a pod's log fails the run when Hubble shows a policy drop for that pod or the failure recurs within
+#     NET_FAIL_WINDOW (default 5m), and is only a warning otherwise (an old one-off upstream/API timeout);
 #   GitHub: the repo-server runs `git ls-remote` against the tracked repository and a Go (helm) fetch of a missing
 #     file on github.com gets an HTTP status;
 #   sync end to end: a refresh of beluga-root, beluga-platform and beluga-data reconciles after the request and each
-#     reaches Synced/Healthy at the repository HEAD the repo-server just read, with no ComparisonError;
+#     reaches Synced/Healthy at the repository HEAD the repo-server just read (every revisions[] entry for a
+#     multi-source Application such as the Kakao beluga-root), with no ComparisonError;
 #   gateway: https://argocd.<baseDomain> serves the UI, /api/version, /api/v1/settings (OIDC issuer
 #     sso.<baseDomain>) and 401 for an anonymous /api/v1/applications;
 #   SSO: the issuer's /.well-known/openid-configuration through the gateway; /auth/login redirects to the issuer's
@@ -20,8 +22,10 @@
 #     server, through the gateway hairpin). SKIP_ARGOCD_SSO_LOGIN=1 skips only the login step;
 #   egress from the real pods (bash /dev/tcp): each reaches what it needs and nothing else (github.com only from
 #     the repo-server, the API never from the repo-server, sso.<baseDomain> only from the server, no internet);
-#   ingress: a pod in `default` and an unlabeled pod in `argocd` reach none of redis 6379, repo-server 8081 or dex
-#     5556/5557; the unlabeled pod's egress is DNS only;
+#   ingress: a pod in `default` reaches none of redis 6379, repo-server 8081 or dex 5556/5557 (in-namespace ingress
+#     from an unlabeled argocd pod is not tested: that pod's own egress deny would drop it regardless);
+#   egress of an unlabeled pod in `argocd`: DNS only (names resolve, the API, github.com, 1.1.1.1 and the gateway are
+#     dropped);
 #   the VictoriaMetrics argocd scrape jobs are up after the pods started.
 # Residual, reported not asserted: the upstream policies still admit any source to argocd-server 8080 and any
 # namespace to the metrics, appset 7000/8080 and dex 5558 ports (NetworkPolicies are additive).
@@ -30,7 +34,8 @@
 # Writes: the argocd.argoproj.io/refresh annotation on the three Applications (ArgoCD removes it), two throwaway curl
 # pods (label purpose=tmp-netpol-check; one in `default`, one in `argocd`), a short-lived port-forward to
 # VictoriaMetrics, temp files; all removed on exit. Reads the Keycloak admin password into a 0600 temp file for the
-# login (as tests/22); prints no credentials.
+# login (as tests/22); prints no credentials. On a log match it reads Hubble drops with `hubble observe` in the
+# Cilium agent of the pod's node (read-only exec).
 # BASE_DOMAIN: derived from the argocd ApisixRoute; if BASE_DOMAIN is set it must match. BELUGA_GATEWAY_IP: the
 # gateway address for curl --resolve (default 127.0.0.1, as tests/20 and 22).
 set -euo pipefail
@@ -142,6 +147,39 @@ gw_curl() { # <host> <curl args...>
     --resolve "${SSO_HOST}:443:${GATEWAY_IP}" "$@"
 }
 
+NET_FAIL_RE='i/o timeout|no such host|context deadline exceeded|connection timed out'
+NET_FAIL_WINDOW="${NET_FAIL_WINDOW:-5m}"
+
+# check_log_hits <pod> <hits>: the pod logged a network failure since it started. Fail when Hubble shows a policy
+# drop for the pod in the last NET_FAIL_WINDOW or the failure recurs in that window; otherwise it is an old one-off
+# (an upstream or API timeout) and only a warning. The agent's local Hubble ring buffer (4095 flows) covers only
+# the last minute or two on a busy node, so the drop check sees current drops, not old ones. Drops caused by this
+# test's or tests/36's own denial probes run just before can also match; re-run if the drops listed are those.
+check_log_hits() {
+  local pod="$1" hits="$2" node agent drops recent
+  node="$(kubectl -n "${NS}" get pod "${pod}" -o jsonpath='{.spec.nodeName}')"
+  agent="$(kubectl -n kube-system get pods -l k8s-app=cilium --field-selector "spec.nodeName=${node}" \
+    -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+  drops=""
+  if [[ -n "${agent}" ]]; then
+    drops="$(kubectl -n kube-system exec "${agent}" -c cilium-agent -- hubble observe --pod "${NS}/${pod}" \
+      --verdict DROPPED --since "${NET_FAIL_WINDOW}" -o compact 2>/dev/null | tail -5 || true)"
+  fi
+  recent="$(kubectl -n "${NS}" logs "${pod}" --all-containers --prefix --since="${NET_FAIL_WINDOW}" 2>/dev/null |
+    grep -E "${NET_FAIL_RE}" | tail -3 || true)"
+  if [[ -n "${drops}" || -n "${recent}" ]]; then
+    log_error "${pod} logged network failures (missing allow?):"$'\n'"${hits}"
+    if [[ -n "${recent}" ]]; then log_error "still recurring in the last ${NET_FAIL_WINDOW}:"$'\n'"${recent}"; fi
+    if [[ -n "${drops}" ]]; then log_error "Hubble policy drops for ${pod} in the last ${NET_FAIL_WINDOW}:"$'\n'"${drops}"; fi
+    log_error "triage: kubectl -n kube-system exec ${agent:-<cilium agent on ${node}>} -c cilium-agent -- hubble observe --namespace ${NS} --verdict DROPPED"
+    exit 1
+  fi
+  if [[ -z "${agent}" ]]; then
+    log_warn "${pod}: no Cilium agent found on ${node} for a Hubble check"
+  fi
+  log_warn "${pod} logged network failures earlier, but none in the last ${NET_FAIL_WINDOW} and no Hubble drop for it (one-off upstream/API timeout, not a missing allow):"$'\n'"${hits}"
+}
+
 log_info "[TEST 44] argocd default-deny NetworkPolicy enforcement..."
 
 log_info "1. Policies deployed (Beluga set and the untracked upstream set)..."
@@ -201,14 +239,14 @@ for workload in "${WORKLOADS[@]}"; do
       exit 1
     fi
     if [[ "${started}" > "${NEWEST_START}" ]]; then NEWEST_START="${started}"; fi
-    # A network failure in any pod's log since it started is a missing allow (Cilium drops, so it times out).
-    hits="$(kubectl -n "${NS}" logs "${pod}" --all-containers --prefix 2>/dev/null |
-      grep -E 'i/o timeout|no such host|context deadline exceeded|connection timed out' | tail -3 || true)"
+    # A network failure in a pod's log since it started may be a missing allow (Cilium drops, so it times out), but
+    # the same words also come from GitHub or API slowness. Decide with Hubble and recurrence (check_log_hits).
+    hits="$(kubectl -n "${NS}" logs "${pod}" --all-containers --prefix 2>/dev/null | grep -E "${NET_FAIL_RE}" | tail -3 || true)"
     if [[ -n "${hits}" ]]; then
-      log_error "${pod} logged network failures since it started (missing allow?):"$'\n'"${hits}"
-      exit 1
+      check_log_hits "${pod}" "${hits}"
+    else
+      log_success "${pod} started ${started} (deny created ${DENY_CREATED}), no network failure in its log."
     fi
-    log_success "${pod} started ${started} (deny created ${DENY_CREATED}), no network failure in its log."
   done
 done
 not_ready="$(kubectl -n "${NS}" get pods -o jsonpath='{range .items[*]}{.metadata.name} {.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' | awk '$2 != "True" { print $1 }')"
@@ -254,9 +292,23 @@ done
 deadline=$((SECONDS + SYNC_WAIT_SECONDS))
 for app in "${APPS[@]}"; do
   while :; do
-    IFS='|' read -r reconciled sync revision health conditions <<<"$(kubectl -n "${NS}" get application "${app}" \
-      -o jsonpath='{.status.reconciledAt}|{.status.sync.status}|{.status.sync.revision}|{.status.health.status}|{.status.conditions[*].type}')"
-    if [[ ! "${reconciled}" < "${REQUESTED}" && "${sync}" == "Synced" && "${revision}" == "${HEAD_SHA}" &&
+    # A multi-source Application (Kakao beluga-root, csp/kakao-cloud/gitops/app-of-apps-kakao.yaml: two paths of
+    # this repository at HEAD) leaves .status.sync.revision empty and reports one entry per source in revisions[].
+    IFS='|' read -r reconciled sync revision revisions sources health conditions <<<"$(kubectl -n "${NS}" get application "${app}" \
+      -o jsonpath='{.status.reconciledAt}|{.status.sync.status}|{.status.sync.revision}|{.status.sync.revisions[*]}|{.spec.sources[*].repoURL}|{.status.health.status}|{.status.conditions[*].type}')"
+    at_head=0
+    if [[ -n "${sources}" ]]; then
+      revision="${revisions}"
+      if [[ -n "${revisions}" ]]; then
+        at_head=1
+        for rev in ${revisions}; do
+          if [[ "${rev}" != "${HEAD_SHA}" ]]; then at_head=0; fi
+        done
+      fi
+    elif [[ "${revision}" == "${HEAD_SHA}" ]]; then
+      at_head=1
+    fi
+    if [[ ! "${reconciled}" < "${REQUESTED}" && "${sync}" == "Synced" && "${at_head}" -eq 1 &&
       "${health}" == "Healthy" && "${conditions}" != *ComparisonError* ]]; then
       log_success "${app}: reconciled ${reconciled} (refresh requested ${REQUESTED}), Synced/Healthy at ${HEAD_SHA}."
       break
@@ -359,19 +411,21 @@ expect_connected "controller -> redis 6379" "$(tcp_exit "${CTRL_POD}" argocd-app
 expect_blocked "controller -> github.com:443" "$(tcp_exit "${CTRL_POD}" argocd-application-controller github.com 443)" 124
 expect_blocked "controller -> 1.1.1.1:443" "$(tcp_exit "${CTRL_POD}" argocd-application-controller 1.1.1.1 443)" 124
 
-log_info "8. Ingress from unlisted callers, egress of an unlabeled argocd pod..."
+log_info "8. Ingress from an unlisted namespace, egress of an unlabeled argocd pod..."
 pod_ip() { kubectl -n "${NS}" get pods -l "app.kubernetes.io/name=$1" --field-selector=status.phase=Running -o jsonpath='{.items[0].status.podIP}'; }
 REDIS_IP="$(pod_ip argocd-redis)"
 REPO_IP="$(pod_ip argocd-repo-server)"
 DEX_IP="$(pod_ip argocd-dex-server)"
 probe default argocd-netpol-default
 probe "${NS}" argocd-netpol-plain
-for src in "default argocd-netpol-default" "${NS} argocd-netpol-plain"; do
-  ns="${src%% *}" pod="${src##* }"
-  for target in "${REDIS_IP}:6379" "${REPO_IP}:8081" "${DEX_IP}:5556" "${DEX_IP}:5557"; do
-    expect_blocked "${ns}/${pod} -> ${target}" "$(curl_exit "${ns}" "${pod}" "http://${target}/")"
-  done
+# The ingress proof is the `default` pod only (no policy there limits its egress). The unlabeled argocd pod cannot
+# test ingress: its own egress is DNS only, so it would time out on any target whatever the target's ingress allows.
+for target in "${REDIS_IP}:6379" "${REPO_IP}:8081" "${DEX_IP}:5556" "${DEX_IP}:5557"; do
+  expect_blocked "default/argocd-netpol-default -> ${target} (ingress)" "$(curl_exit default argocd-netpol-default "http://${target}/")"
 done
+# DNS-only egress: each name below must resolve (curl exit 28 = timeout after the lookup, not 6 = unresolved) and
+# its connection be dropped. Step 7 showed the allowed argocd pods reach the API, github.com and the gateway, so
+# the drop here is this pod's own egress deny.
 expect_blocked "unlabeled argocd pod -> ${API_HOST}:443" "$(curl_exit "${NS}" argocd-netpol-plain "https://${API_HOST}/")"
 expect_blocked "unlabeled argocd pod -> github.com:443" "$(curl_exit "${NS}" argocd-netpol-plain https://github.com/)"
 expect_blocked "unlabeled argocd pod -> 1.1.1.1:443" "$(curl_exit "${NS}" argocd-netpol-plain https://1.1.1.1/)"

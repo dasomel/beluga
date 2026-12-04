@@ -70,10 +70,12 @@ when the drop-in exists (Kakao and Colima keep the old rewrite). The `local.belu
 block in `coredns-custom` (`beluga.server`) is unchanged.
 
 **D-POD-DNS-3, regression test.** `tests/36-cluster-dns-upstream.sh` (live, in `tests/run-all.sh`)
-runs `helm pull` of a missing chart on github.com inside argocd-repo-server (only github.com since the argocd
-default-deny, D-NP-ARGO-1, limits the repo-server to that host; `DNS_PROBE_HOSTS` adds others).
-That is a Go lookup with EDNS through CoreDNS: it must fail with an HTTP status, never
-`no such host`. On the Vagrant reference cluster it also requires every node's kubelet `resolvConf`
+runs a Go program (`git lfs locks` with `GODEBUG=netdns=go+1`) against github.com, ghcr.io and quay.io
+(`DNS_PROBE_HOSTS` overrides) inside argocd-server, the ArgoCD image pod whose DNS does not pass the
+Cilium DNS proxy that the argocd default-deny (D-NP-ARGO-1) puts in front of the repo-server; the
+proxy re-packs answers and could hide a malformed one. That is a Go lookup with EDNS through CoreDNS:
+it must resolve (under the deny the server has no internet egress, so `dial tcp <ip>:443: i/o timeout`
+counts as resolved; elsewhere an HTTP answer does), never `no such host` or `server misbehaving`. On the Vagrant reference cluster it also requires every node's kubelet `resolvConf`
 to be the Beluga file and the Corefile to have k3s's `forward . /etc/resolv.conf`. The offline
 `tests/test_pod_dns_upstream.py` (in `make validate`) covers the helper, the gate, the bootstrap
 order and the apply script's refusals.
