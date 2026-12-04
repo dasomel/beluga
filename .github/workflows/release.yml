@@ -2,7 +2,8 @@
 # `release` job `needs` it) unless the tagged commit is on main, its vulnerability
 # scans (sast.yml) succeeded, `make lint` and `make validate` (license gate against
 # the previous tag, SBOM/evidence fail-closed self-tests) pass. The `release` job then
-# builds the CycloneDX SBOM + license inventory + checksummed evidence bundle (any
+# builds the CycloneDX SBOM + license inventory + THIRD-PARTY-LICENSES + checksummed
+# evidence bundle with the run id/attempt and workflow ref in manifest.json (any
 # failure aborts before anything is published), attests provenance
 # (artifact digest -> workflow run -> commit) and publishes the GitHub release.
 # Offline verification: docs/development.md "Release evidence".
@@ -207,14 +208,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for f in dist/evidence/*.json dist/evidence/*.md dist/evidence/NOTICE dist/evidence/LICENSE; do
+          for f in dist/evidence/*.json dist/evidence/*.md dist/evidence/NOTICE dist/evidence/LICENSE dist/evidence/THIRD-PARTY-LICENSES; do
             gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml" \
               --source-ref "refs/tags/${RELEASE_VERSION}"
           done
 
       # Re-runnable: the tag must still point at the gated commit; an existing release is
-      # left alone only if its assets are byte-identical to this run's bundle (else fail).
+      # left alone only if its assets come from this same workflow run: byte-identical except
+      # manifest.json `build.run_attempt` and its SHA256SUMS line (evidence_bundle.py same-run).
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -227,7 +229,7 @@ jobs:
           if gh release view "$RELEASE_VERSION" > /dev/null 2>&1; then
             d="$(mktemp -d)"
             gh release download "$RELEASE_VERSION" --dir "$d"
-            diff -r "$d" dist/evidence \
+            python3 scripts/release/evidence_bundle.py same-run "$d" dist/evidence \
               || { echo "existing release assets differ from this run's bundle" >&2; exit 1; }
             echo "release ${RELEASE_VERSION} already published with identical assets"
           else

@@ -4,7 +4,11 @@
 Scope covers VERSIONS.md, rendered chart images, and repository-pinned build/runtime
 inputs. It does not scan image contents (transitive packages). Hashes and artifact
 versions come from repository lock/source files; Python purls are deterministically
-derived from locked names and versions. Fail closed on malformed or empty inputs.
+derived from locked names and versions. Images pinned by digest carry `beluga:image-digest`.
+Metadata carries the generator (`metadata.tools`), the source commit and the build identity
+(`beluga:build-*`: GitHub Actions run id, workflow ref, repository, runner; or `local`).
+No timestamp by default (determinism; the attestation carries the signing time) and no supplier
+(no repository source, #100 D8). Fail closed on malformed or empty inputs.
 """
 from __future__ import annotations
 
@@ -76,11 +80,28 @@ def image_components(rendered: str) -> list[dict]:
     comps = []
     for ref in refs:
         name, version = split_image(ref)
+        props = [{"name": "beluga:image-reference", "value": ref}]
+        digest = image_digest(ref)
+        if digest:
+            # #10 3.2: the digest the chart pins (index digest for multi-arch images), i.e. what is deployed.
+            props.append({"name": "beluga:image-digest", "value": digest})
+        props.append({"name": "beluga:source", "value": "helm-template"})
         comps.append({"type": "container", "bom-ref": f"image:{ref}", "name": name,
-                      "version": version,
-                      "properties": [{"name": "beluga:image-reference", "value": ref},
-                                     {"name": "beluga:source", "value": "helm-template"}]})
+                      "version": version, "properties": props})
     return comps
+
+
+DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def image_digest(ref: str) -> str | None:
+    """The pinned `@sha256:` digest of an image reference, or None when pinned by tag only."""
+    if "@" not in ref:
+        return None
+    digest = ref.split("@", 1)[1]
+    if not DIGEST_RE.fullmatch(digest):
+        raise SbomError(f"image reference with a malformed digest: {ref!r}")
+    return digest
 
 
 def versions_components(versions_md: Path, policy_yaml: Path) -> list[dict]:
@@ -272,16 +293,36 @@ def dependency_components(root: Path = REPO_ROOT) -> list[dict]:
     return sorted(comps, key=lambda c: (c["name"].lower(), c.get("version", ""), c["bom-ref"]))
 
 
+# Build identity keys copied into SBOM metadata properties as `beluga:build-<key>` (#100 3.3:
+# build_id/workflow_run "copied from" the manifest). run_attempt stays manifest-only so a re-run of
+# the same workflow run yields a byte-identical SBOM.
+BUILD_PROPERTY_KEYS = ("builder", "repository", "workflow_ref", "run_id", "runner_os", "runner_arch")
+TOOL_NAME = "beluga-release-sbom"
+
+
+def build_properties(build: dict) -> list[dict]:
+    return [{"name": f"beluga:build-{key.replace('_', '-')}", "value": str(build[key])}
+            for key in BUILD_PROPERTY_KEYS if key in build]
+
+
 def build_bom(version: str, commit: str, versions_md: Path, policy_yaml: Path,
-              rendered: str, timestamp: str | None = None, dependency_root: Path = REPO_ROOT) -> dict:
+              rendered: str, timestamp: str | None = None, dependency_root: Path = REPO_ROOT,
+              build: dict | None = None) -> dict:
     components = versions_components(versions_md, policy_yaml) + image_components(rendered) + dependency_components(dependency_root)
     components.sort(key=lambda c: (c["name"].lower(), c.get("version", ""), c["bom-ref"]))
     refs = [c["bom-ref"] for c in components]
     if len(refs) != len(set(refs)):
         raise SbomError("duplicate bom-ref in generated components")
+    build = build if build is not None else {"builder": "local"}
     metadata = {"component": {"type": "application", "bom-ref": "beluga", "name": "beluga",
                               "version": version},
-                "properties": [{"name": "beluga:source-commit", "value": commit}]}
+                # CycloneDX 1.5 metadata.tools as components; the generator ships at the source commit.
+                "tools": {"components": [{"type": "application", "bom-ref": f"tool:{TOOL_NAME}",
+                                          "name": TOOL_NAME, "version": version,
+                                          "properties": [{"name": "beluga:tool-path",
+                                                          "value": "scripts/release/generate_sbom.py"},
+                                                         {"name": "beluga:source-commit", "value": commit}]}]},
+                "properties": [{"name": "beluga:source-commit", "value": commit}] + build_properties(build)}
     if timestamp:
         metadata["timestamp"] = timestamp
     serial = uuid.uuid5(uuid.NAMESPACE_URL, f"beluga:{version}:{commit}:{json.dumps(components, sort_keys=True)}")
@@ -305,6 +346,11 @@ def validate_bom(bom) -> None:
         if comp["bom-ref"] in refs:
             raise SbomError(f"duplicate bom-ref {comp['bom-ref']}")
         refs.add(comp["bom-ref"])
+        if comp["type"] == "container":
+            cprops = {p.get("name"): p.get("value") for p in comp.get("properties", []) if isinstance(p, dict)}
+            ref = cprops.get("beluga:image-reference")
+            if not isinstance(ref, str) or cprops.get("beluga:image-digest") != image_digest(ref):
+                raise SbomError(f"image component digest does not match its reference: {comp['bom-ref']}")
     props = {p.get("name"): p.get("value") for p in bom.get("metadata", {}).get("properties", [])}
     if not re.fullmatch(r"[0-9a-f]{40}", str(props.get("beluga:source-commit", ""))):
         raise SbomError("metadata lacks a 40-hex beluga:source-commit")
