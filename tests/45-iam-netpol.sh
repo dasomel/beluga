@@ -12,13 +12,14 @@
 #     containers (pg_isready, migrate) exited 0 under the deny;
 #   gateway: https://sso.<baseDomain> discovery and JWKS; the master-realm admin token; beluga-analyst is an LDAP
 #     federated user (federationLink); a password grant as beluga-analyst through the gateway returns a token (Keycloak
-#     binds to OpenLDAP over LDAPS for the password check) and a wrong password is rejected (invalid_grant, not a
-#     timeout);
+#     binds to OpenLDAP over LDAPS for the password check) and a wrong password is rejected (400 invalid_grant, with
+#     no LDAP connection error in the Keycloak log: the response alone cannot tell a wrong password from an outage);
 #   legitimate clients, directly: Trino (Keycloak 8080, OPA 8181, OpenLDAP 389/636), the Flink JobManager and the
 #     manager (Keycloak 8080), PostgreSQL (OpenLDAP 389); stand-ins carrying the selected labels for the DAG task pod,
 #     the lakekeeper-bootstrap/migrate and flink-sql-submit Jobs and the iam hooks;
-#   blocked: a pod in `default` and an unlabeled pod in `iam` reach no iam port; the manager (a real pod in a namespace
-#     without egress policy) reaches only Keycloak 8080; Keycloak reaches neither OpenLDAP 389, the API nor the
+#   blocked: a pod in `default` and an unlabeled pod in `iam` reach no iam port (no TCP connection: a telnet:// probe
+#     that connects to a silent server such as LDAP counts as connected, not as a timeout); the manager (a real pod in
+#     a namespace without egress policy) reaches only Keycloak 8080; Keycloak reaches neither OpenLDAP 389, the API nor the
 #     internet; the unlabeled iam pod's egress is DNS only;
 #   metrics: the VictoriaMetrics opa job is up after OPA started.
 # Restart-aware: a pod older than the deny fails the run with the restart order (this script never restarts anything).
@@ -84,12 +85,17 @@ probe() {
   kubectl -n "${ns}" wait --for=condition=Ready "pod/${name}" --timeout=90s >/dev/null
 }
 
-# curl_exit <ns> <pod> <curl args...>: curl's exit code only (28 = timeout/dropped; anything else = the TCP
-# connection was made or refused).
+# curl_exit <ns> <pod> <curl args...>: curl's exit code, except that a timeout after the TCP connection was made is
+# reported as 200. 28 = no TCP connection within 6s (dropped); 200 = connected, then the server sent nothing (LDAP 389/636,
+# JGroups 7800 and PostgreSQL never speak first, so a telnet:// probe that connects always ends in curl's 28); anything
+# else = connected or refused. %{num_connects} is written on failure too: 1 once the TCP handshake completed, 0 if not
+# (checked live with curlimages/curl 8.21.0 against openldap 389 from an allowed and a dropped pod, with Hubble).
 curl_exit() {
   local ns="$1" pod="$2"; shift 2
-  local rc=0
-  kubectl -n "${ns}" exec "${pod}" -- curl -sk --max-time 6 -o /dev/null "$@" >/dev/null 2>&1 || rc=$?
+  local rc=0 connects
+  connects="$(kubectl -n "${ns}" exec "${pod}" -- curl -sk --max-time 6 -o /dev/null -w '%{num_connects}' "$@" 2>/dev/null)" ||
+    rc=$?
+  if [[ "${rc}" -eq 28 && "${connects}" =~ ^[1-9] ]]; then rc=200; fi
   echo "${rc}"
 }
 
@@ -126,19 +132,20 @@ node_tcp_exit() {
   echo "${rc}"
 }
 
-expect_blocked() { # <desc> <rc> [timeout code, default 28 (curl)]
+expect_blocked() { # <desc> <rc> [timeout code, default 28 (curl_exit: no TCP connection)]
   if [[ "$2" -ne "${3:-28}" ]]; then
-    log_error "$1: must be blocked but connected or failed otherwise (exit=$2)"
+    log_error "$1: must be blocked but connected or failed otherwise (exit=$2; 200 = connected, server silent)"
     exit 1
   fi
-  log_success "$1: blocked (timeout)."
+  log_success "$1: blocked (no TCP connection before the timeout)."
 }
 
-expect_reached() { # <desc> <rc> [timeout code, default 28 (curl)]
+expect_reached() { # <desc> <rc> [timeout code, default 28 (curl_exit: no TCP connection)]
   if [[ "$2" -eq "${3:-28}" ]]; then
-    log_error "$1: must be reachable but timed out (dropped)"
+    log_error "$1: must be reachable but no TCP connection before the timeout (dropped)"
     exit 1
   fi
+  if [[ "$2" -eq 200 ]]; then log_success "$1: reached (connected; the server sends nothing first)."; return; fi
   log_success "$1: reached (exit=$2)."
 }
 
@@ -292,17 +299,33 @@ grant() { # <password file> -> HTTP status and body (the password grant, as test
     --data-urlencode "client_secret@${CHECK_DIR}/trino.secret" -d username=beluga-analyst \
     --data-urlencode "password@$1" -d scope=openid "${ISSUER}/protocol/openid-connect/token" || true
 }
+GRANT_T0="${SECONDS}"
 code="$(grant "${CHECK_DIR}/analyst.pass")"
 if [[ "${code}" != "200" ]] || ! grep -q '"access_token"' "${CHECK_DIR}/grant.json"; then
   log_error "password grant as beluga-analyst through the gateway: HTTP ${code} (Keycloak -> OpenLDAP 636 bind?)"
   exit 1
 fi
+# A wrong password on the password grant is HTTP 400 invalid_grant "Invalid user credentials" (RFC 6749 5.2; Keycloak
+# 26.7.1 directgrant ValidatePassword). The response cannot tell a wrong password from an LDAP outage at the bind:
+# LDAPOperationManager.authenticate wraps any non-authentication NamingException (CommunicationException, an LDAPS
+# connect timeout) into AuthenticationException, which LDAPStorageProvider.validPassword turns into "invalid", so an
+# unreachable OpenLDAP also gives 400 invalid_grant and the event error invalid_user_credentials. Two things separate
+# them: the valid grant just above returned 200 (the bind path works), and Keycloak logs that wrap at ERROR as
+# "Unexpected exception when validating password of DN", which must not appear for these grants. (An outage at the
+# user lookup before the bind fails differently, not as invalid_grant.)
 code="$(grant "${CHECK_DIR}/wrong.pass")"
-if [[ "${code}" != "401" ]] || ! grep -q 'invalid_grant' "${CHECK_DIR}/grant.json"; then
-  log_error "a wrong password must be rejected by LDAP (401 invalid_grant), got HTTP ${code}"
+if [[ "${code}" != "400" ]] || ! grep -q '"error": *"invalid_grant"' "${CHECK_DIR}/grant.json" ||
+    ! grep -q 'Invalid user credentials' "${CHECK_DIR}/grant.json"; then
+  log_error "a wrong password must be rejected by LDAP (400 invalid_grant, Invalid user credentials), got HTTP ${code}: $(head -c 200 "${CHECK_DIR}/grant.json")"
   exit 1
 fi
-log_success "LDAP-federated password grant through the gateway: valid 200, wrong 401 invalid_grant (Keycloak -> OpenLDAP LDAPS bind)."
+ldap_fail="$(kubectl -n "${NS}" logs -l app=keycloak -c keycloak --tail=-1 --prefix --since="$((SECONDS - GRANT_T0 + 30))s" 2>/dev/null |
+  grep -E 'Unexpected exception when validating password|LDAP Query failed|CommunicationException|LDAP Connection TimeOut' | tail -3 || true)"
+if [[ -n "${ldap_fail}" ]]; then
+  log_error "Keycloak logged an LDAP connection failure during the grants (the wrong-password rejection is not an LDAP answer):"$'\n'"${ldap_fail}"
+  exit 1
+fi
+log_success "LDAP-federated password grant through the gateway: valid 200, wrong 400 invalid_grant with no LDAP connection error in the Keycloak log (Keycloak -> OpenLDAP LDAPS bind)."
 
 log_info "5. Legitimate clients reach iam directly..."
 TRINO_POD="$(newest_running analytics app=trino,role=coordinator)"

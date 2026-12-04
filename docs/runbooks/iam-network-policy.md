@@ -98,10 +98,14 @@ enforces it.
 | `default-deny-all` | every pod | nothing (Ingress + Egress) |
 
 Not allowed on purpose: any pod to Keycloak 9000 (management) or to any iam port not listed; Keycloak to OpenLDAP 389
-(federation is LDAPS only); any iam egress to the API server or the internet. OPA's anonymous version report to the
-internet is dropped: OPA runs without `--skip-version-check`, so its start-up version check to the internet times
-out (non-fatal; no such call was seen in the capture, which had no OPA start). Kubelet probes come from the node and are not
-affected.
+(federation is LDAPS only); any iam egress to the API server or the internet. OPA's anonymous start-up version check
+to the internet is dropped: OPA runs without `--skip-version-check`, so the check times out (non-fatal; no such call
+was seen in the capture, which had no OPA start). Kubelet probes come from the node and are not affected.
+
+Not allowed because no client uses it today: streaming Kafka brokers -> OPA. `strimzi.opaAuthorizer` (beluga-data,
+default `false`) would make the brokers call OPA for every authorization decision; turning it on needs, in the same
+change, the brokers (`strimzi.io/name=beluga-kafka-kafka`) -> iam `app=opa` 8181 in both the streaming `kafka-egress`
+and this chart's `opa-ingress`. Without both, every Kafka authorization times out.
 
 Order: the allows are sync-wave -3, `default-deny-all` -2; the Deployments are at the default wave and the hooks at
 waves 2-5, so everything starts under the full set.
