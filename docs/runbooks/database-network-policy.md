@@ -18,7 +18,7 @@ generator whose egress was already pinned (`shop-gen-egress`), and two hook Jobs
 DB URLs in this repository, and four of them already sit under their own namespace's default-deny with a
 `postgres-main` 5432 egress rule. The operator traffic is the documented CNPG set (instance manager on 8000,
 replication on 5432, the Kubernetes API) and has a reviewed precedent in `manager-db-ingress`. `streaming`
-(Strimzi, the Flink operator and its webhook, inter-broker traffic) has far more operator-driven flows; `iam` and
+(Strimzi, the Flink operator, inter-broker traffic; the Flink operator runs without its webhook, `webhook.create=false`) has far more operator-driven flows; `iam` and
 `platform-system` carry authentication and the gateway, where a missed flow cuts every user off.
 
 The coverage gate (`check-networkpolicy-coverage.py`) only lets a namespace leave the baseline with a full
