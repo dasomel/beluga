@@ -90,6 +90,18 @@ make clean      # .kube/ 캐시 삭제
 | `32-node-clock-sanity.sh` | node clock sanity |
 | `33-pipeline-e2e.sh` | 명시 활성화 CDC INSERT / UPDATE / DELETE, Kafka·Iceberg 확인 |
 | `34-postgres-restore-verify.sh` | 명시 활성화(`RESTORE_DRILL=1`) 오브젝트 스토어 백업에서 일회용 네임스페이스로 PostgreSQL 복원 훈련(D-DR-1) |
+| `35-postgres-backup-copy-verify.sh` | PostgreSQL 백업 오프노드 사본 읽기 전용 확인(D-DR-2) |
+| `36-cluster-dns-upstream.sh` | 클러스터 DNS 업스트림 읽기 전용 확인(D-POD-DNS-3) |
+| `37-cluster-dns-ha.sh` | CoreDNS 레플리카가 서로 다른 노드에 있는지 읽기 전용 확인(D-DNS-HA-1, D-CP-SOFT-1) |
+| `38-airflow-remote-logging.sh` | Airflow 원격 태스크 로그를 SeaweedFS S3로(D-AIRFLOW-RLOG-1) |
+| `39-orchestration-netpol.sh` | `orchestration` default-deny: 필수·차단 흐름(#125, D-NP-ORCH-1/2) |
+| `40-analytics-netpol.sh` | `analytics` default-deny: 필수·차단 흐름(#125, D-NP-ANA-1/2) |
+| `41-database-netpol.sh` | `database` default-deny: 필수·차단 흐름(#125, D-NP-DB-1) |
+| `42-streaming-netpol.sh` | `streaming` default-deny: 필수·차단 흐름(#125, D-NP-STR-1) |
+| `43-cert-manager-netpol.sh` | `cert-manager` default-deny: 어드미션, 인증서 발급, 차단 흐름(#125, D-NP-CM-1) |
+| `44-argocd-netpol.sh` | `argocd` default-deny: GitOps 동기화, 게이트웨이, SSO, 차단 흐름(#125, D-NP-ARGO-1) |
+| `45-iam-netpol.sh` | `iam` default-deny: SSO, LDAP, 인가, 차단 흐름(#125, D-NP-IAM-1) |
+| `46-platform-system-netpol.sh` | `platform-system` default-deny: 모든 게이트웨이 호스트, SSO 헤어핀, manager, 감사 DB, 차단 흐름(#125, D-NP-PS-1) |
 
 33은 클러스터 내부 경로와 격리한 kubeconfig를 사용하며 INSERT 전 Kafka 파티션 오프셋을
 기록하고 종료·시그널 시 원천 표식 행 정리를 시도한다. Kafka 폴링 창은 90초,
@@ -151,6 +163,18 @@ VM 원시 크기다(OS/k3s/ArgoCD/시스템 Pod 미차감). Flink Pod는 request
 [Ephemeral storage bounds](ephemeral-storage-bounds.md)에 별도로 기록한다. 보안 렌더 검사는
 기본/full/SSO/full+SSO의 disk emptyDir sizeLimit과 컨테이너 ephemeral request/limit을 강제한다.
 위 CPU/메모리 생성기는 ephemeral 용량 합산이나 nodefs 여유를 보장하지 않는다.
+
+## Kubernetes 보안 기준선 게이트 (#125)
+
+`make validate`는 #125 기준선의 정적 절반을 실행한다: `scripts/ci/check-networkpolicy-coverage.py`(G7, 모든 워크로드
+네임스페이스에 ingress·egress default-deny 필요, 기준선 상한은 비어 있음), `scripts/ci/check-k8s-security-baseline.py`(G6,
+렌더된 차트에 대한 fail-closed 래칫: default-deny 없는 네임스페이스, 런타임 `securityContext` 갭, Pod Security 라벨,
+비`ClusterIP` Service)와 그 오프라인 테스트 `tests/15-k8s-security-baseline-inventory.py`,
+`tests/test_bootstrap_namespace_labels.py`, 네임스페이스별 렌더 테스트 `tests/test_<namespace>_netpol.py`,
+`tests/test_operator_workload_security_context.py`. 체커의 `--strict` 모드(남은 갭이 하나라도 있으면 exit 1)는
+`make validate`에 없다. 이 전환은 소유자 결정이다(`docs/change/125-k8s-security-baseline/TASKS.md` `T-020`). 라이브
+절반은 `make test`의 `tests/16`과 `tests/39`-`tests/46`(`lakehouse`와 #125가 default-deny로 옮긴 여덟 네임스페이스)이며, 동기화된 클러스터가
+필요하고 렌더만으로는 아무것도 증명하지 않는다.
 
 ## 인증서 인벤토리 게이트 (#47)
 

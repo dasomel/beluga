@@ -51,8 +51,8 @@ dasomel/beluga#125) and covers `REQ-009`, `REQ-011` and `REQ-013`.
 | [SE-008](#se-008-cnpg-system-pod-security-labels) | Pod Security labels | `cnpg-system` | `interim` | bootstrap labeling (`T-010`) |
 | [SE-009](#se-009-seaweedfs-sync-data-dir-root-init-container) | `runAsNonRoot` (`REQ-003`) | `storage/seaweedfs`, `storage/seaweedfs-backup-copy` init `sync-data-dir` | `accepted, gate-pinned` | none recorded |
 | [SE-010](#se-010-streaming-at-warnbaseline) | Pod Security `restricted` (`REQ-001`, `REQ-004`) | `streaming` | `interim` | `T-013` live review |
-| [SE-011](#se-011-networkpolicy-default-deny-ratchet-g7) | Default-deny ingress+egress (`REQ-001`) | none (`iam` removed 2026-12-04, D-NP-IAM-1; `platform-system` removed 2026-12-04, D-NP-PS-1) | `closed` (2026-12-04, static; live-pending `tests/45`, `tests/46`) | `T-015` live evidence |
-| [SE-012](#se-012-cert-manager-and-argocd-default-deny) | Default-deny ingress+egress (`REQ-001`) | none (`cert-manager` removed 2026-12-04, D-NP-CM-1; `argocd` removed 2026-12-04, D-NP-ARGO-1) | `closed` (2026-12-04, static; live-pending `tests/43`, `tests/44`) | `T-015` live evidence |
+| [SE-011](#se-011-networkpolicy-default-deny-ratchet-g7) | Default-deny ingress+egress (`REQ-001`) | none (`iam` removed 2026-12-04, D-NP-IAM-1; `platform-system` removed 2026-12-04, D-NP-PS-1) | `closed` (2026-12-04, live-verified: `tests/45` #586, `tests/46` #588/#589) | none |
+| [SE-012](#se-012-cert-manager-and-argocd-default-deny) | Default-deny ingress+egress (`REQ-001`) | none (`cert-manager` removed 2026-12-04, D-NP-CM-1; `argocd` removed 2026-12-04, D-NP-ARGO-1) | `closed` (2026-12-04, live-verified: `tests/43` #580, `tests/44` #583/#584) | none |
 | [SE-013](#se-013-ci-egress-in-releaseyml) | CI egress `block` (D-CI-EGRESS-1) | `release.yml` jobs `gate`, `release` | `closed` (2026-12-04) | next tagged release proves the block lists |
 | [SE-014](#se-014-kafka-plaintext-listeners) | Listener TLS + authentication (`REQ-010`) | `streaming/beluga-kafka` `plain` 9092, `external` NodePort | `accepted, gate-pinned` | review by 2027-03-31 (enforced) |
 
@@ -82,7 +82,7 @@ longer overlap: the `argocd` default-deny is chart-rendered (D-NP-ARGO-1), SE-00
 | Control | SELinux confinement column of the baseline table. |
 | Scope | All nodes, every profile. |
 | Reason (topology) | The nodes run Ubuntu, which is AppArmor-native: the Vagrant box is `dasomel/ubuntu-26.04-xfs` ([`configs/cluster.env:39`](../configs/cluster.env#L39), [`Vagrantfile:51`](../Vagrantfile#L51)) and the Kakao image default is `Ubuntu 24.04` ([`variables.tf:153-157`](../csp/kakao-cloud/terraform/variables.tf#L153-L157)). N/A by host OS, not a gap. |
-| Compensating controls | AppArmor stays enabled (`REQ-008`); `01-node-prep.sh` keeps containers on the `cri-containerd.apparmor.d` profile (#449, [`mistakes-log.md`](mistakes-log.md) 2026-11-27); G6 rejects `Unconfined` seccomp/AppArmor in rendered pods ([`check-k8s-security-baseline.py`](../scripts/ci/check-k8s-security-baseline.py)). A per-node AppArmor inventory is still live-pending (`T-016`). |
+| Compensating controls | AppArmor stays enabled (`REQ-008`); `01-node-prep.sh` keeps containers on the `cri-containerd.apparmor.d` profile (#449, [`mistakes-log.md`](mistakes-log.md) 2026-11-27); G6 rejects `Unconfined` seccomp/AppArmor in rendered pods ([`check-k8s-security-baseline.py`](../scripts/ci/check-k8s-security-baseline.py)). Live 2026-12-04: a sampled container on each of the four nodes runs under `cri-containerd.apparmor.d (enforce)` ([evidence](change/125-k8s-security-baseline/evidence-2026-12-04-live-sweep.md)); per-node `aa-status` is still pending (`T-016`). |
 | Owner | @dasomel (#125 Change Package owner; not separately confirmed). |
 | Expiry / review trigger | `BOX_NAME` (or the Kakao `image_name`) changes OS family. |
 | Evidence | [`CHANGE.md:153-154`](change/125-k8s-security-baseline/CHANGE.md#L153-L154). |
@@ -145,7 +145,7 @@ longer overlap: the `argocd` default-deny is chart-rendered (D-NP-ARGO-1), SE-00
 
 | Field | Value |
 |---|---|
-| Control | Pod Security labels (`REQ-013`). The default-deny ingress+egress (`REQ-001`) part left this entry on 2026-12-04: the chart renders it (D-NP-ARGO-1, [`argocd-network-policy.yaml`](../gitops/charts/beluga-platform/templates/argocd-network-policy.yaml); live-pending `tests/44-argocd-netpol.sh`). |
+| Control | Pod Security labels (`REQ-013`). The default-deny ingress+egress (`REQ-001`) part left this entry on 2026-12-04: the chart renders it (D-NP-ARGO-1, [`argocd-network-policy.yaml`](../gitops/charts/beluga-platform/templates/argocd-network-policy.yaml); live-verified 2026-12-04 by `tests/44-argocd-netpol.sh`, #583/#584). |
 | Scope | `argocd`. |
 | Reason | The namespace is created by the bootstrap ([`01-argocd-bootstrap.sh:373-378`](../scripts/gitops/01-argocd-bootstrap.sh#L373-L378)) from upstream manifests, not by a chart, so no chart template can label it. The chart renders only a get-only Role/RoleBinding there (D-MSSO-16). This is **not** proposed as a permanent exception: the proposed target (`REQ-013`, Change Package `Draft`) is `audit`/`warn=restricted`, then enforce at zero violations. |
 | Compensating controls | the bootstrap configures ArgoCD OIDC against Keycloak (`sync_sso_and_argocd_oidc`, [`01-argocd-bootstrap.sh:59-60`](../scripts/gitops/01-argocd-bootstrap.sh#L59-L60)); the chart's reader Role is get-only. Gate pinning: `argocd` is in `PSA_BASELINE` ([`check-k8s-security-baseline.py:87-88`](../scripts/ci/check-k8s-security-baseline.py#L87-L88)); it left `EXTRA_DEFAULT_DENY_BASELINE` with D-NP-ARGO-1. |
@@ -198,26 +198,26 @@ longer overlap: the `argocd` default-deny is chart-rendered (D-NP-ARGO-1), SE-00
 | Field | Value |
 |---|---|
 | Control | Namespace-wide default-deny ingress+egress (`REQ-001`). |
-| Scope | None. `database`, `orchestration`, `streaming` and `analytics` left it earlier (D-NP-DB-1, D-NP-ORCH-1, D-NP-STR-1, D-NP-ANA-1); `iam` left it on 2026-12-04: the chart renders its default-deny with explicit SSO, LDAP, OPA, OpenFGA and database allows (D-NP-IAM-1, [`iam-network-policy.yaml`](../gitops/charts/beluga-platform/templates/iam-network-policy.yaml); live-pending `tests/45-iam-netpol.sh`). `platform-system`, the last one, left it the same day: the chart renders its default-deny with explicit gateway, etcd, ingress-controller, manager, audit-DB and CA-hook allows next to its twelve older pod-scoped policies (D-NP-PS-1, [`platform-system-network-policy.yaml`](../gitops/charts/beluga-platform/templates/platform-system-network-policy.yaml), [runbook](runbooks/platform-system-network-policy.md); live-pending `tests/46-platform-system-netpol.sh`). `networkpolicy-baseline.yaml` and `ACCEPTED_BASELINE_NAMESPACES` are empty. |
+| Scope | None. `database`, `orchestration`, `streaming` and `analytics` left it earlier (D-NP-DB-1, D-NP-ORCH-1, D-NP-STR-1, D-NP-ANA-1); `iam` left it on 2026-12-04: the chart renders its default-deny with explicit SSO, LDAP, OPA, OpenFGA and database allows (D-NP-IAM-1, [`iam-network-policy.yaml`](../gitops/charts/beluga-platform/templates/iam-network-policy.yaml); live-verified 2026-12-04 by `tests/45-iam-netpol.sh`, #585-#587). `platform-system`, the last one, left it the same day: the chart renders its default-deny with explicit gateway, etcd, ingress-controller, manager, audit-DB and CA-hook allows next to its twelve older pod-scoped policies (D-NP-PS-1, [`platform-system-network-policy.yaml`](../gitops/charts/beluga-platform/templates/platform-system-network-policy.yaml), [runbook](runbooks/platform-system-network-policy.md); live-verified 2026-12-04 by `tests/46-platform-system-netpol.sh`, #588/#589). `networkpolicy-baseline.yaml` and `ACCEPTED_BASELINE_NAMESPACES` are empty. |
 | Reason | Per-namespace reasons are in the gate file: adding default-deny without measuring the live SSO/LDAP, CDC, DAG, streaming, query and gateway paths could break them (issue #11). `platform-system`'s policies (`apisix-admin-restrict` and the observability/manager ones) were pod-scoped only. |
 | Compensating controls | The gate fails on a new uncovered namespace, on a stale entry, on a fake default-deny and on a target-less egress rule; the set cannot grow by editing YAML alone (`ACCEPTED_BASELINE_NAMESPACES`, [`check-networkpolicy-coverage.py:89`](../scripts/ci/check-networkpolicy-coverage.py#L89)); the ceiling is now empty, so any uncovered workload namespace fails the gate. |
 | Owner | Not recorded in the gate file (issue #11). |
-| Expiry / review trigger | `T-015` live traffic evidence (`tests/45`, `tests/46`) confirms the closure. |
+| Expiry / review trigger | None. `T-015` live traffic evidence confirmed the closure on 2026-12-04 (`tests/45` rc=0 after #586, `tests/46` rc=0 after #588 and #589). |
 | Evidence | [`networkpolicy-baseline.yaml`](../scripts/ci/networkpolicy-baseline.yaml) (source of truth, empty), `tests/test_iam_netpol.py`, `tests/test_platform_system_netpol.py`. |
-| Status | `closed` (2026-12-04, static; live verification pending). |
+| Status | `closed` (2026-12-04, live-verified). |
 
 ### SE-012 cert-manager and argocd default-deny
 
 | Field | Value |
 |---|---|
 | Control | Namespace-wide default-deny ingress+egress (`REQ-001`). |
-| Scope | None. `cert-manager` left the scope on 2026-12-04: the chart now renders its default-deny with explicit webhook and API allows (D-NP-CM-1, [`cert-manager-network-policy.yaml`](../gitops/charts/beluga-platform/templates/cert-manager-network-policy.yaml); live-pending `tests/43-cert-manager-netpol.sh`). `argocd` left it the same day: the chart renders its default-deny with explicit GitOps, gateway, SSO and metrics allows next to the seven upstream Ingress policies (D-NP-ARGO-1, [`argocd-network-policy.yaml`](../gitops/charts/beluga-platform/templates/argocd-network-policy.yaml), [runbook](runbooks/argocd-network-policy.md); live-pending `tests/44-argocd-netpol.sh`). |
+| Scope | None. `cert-manager` left the scope on 2026-12-04: the chart now renders its default-deny with explicit webhook and API allows (D-NP-CM-1, [`cert-manager-network-policy.yaml`](../gitops/charts/beluga-platform/templates/cert-manager-network-policy.yaml); live-verified 2026-12-04 by `tests/43-cert-manager-netpol.sh`, #580). `argocd` left it the same day: the chart renders its default-deny with explicit GitOps, gateway, SSO and metrics allows next to the seven upstream Ingress policies (D-NP-ARGO-1, [`argocd-network-policy.yaml`](../gitops/charts/beluga-platform/templates/argocd-network-policy.yaml), [runbook](runbooks/argocd-network-policy.md); live-verified 2026-12-04 by `tests/44-argocd-netpol.sh`, #583/#584). |
 | Reason | Both namespaces were bootstrap-owned with no chart policy (D-MSSO-16 for `argocd`). |
 | Compensating controls | `EXTRA_DEFAULT_DENY_BASELINE` is now empty, so the gate fails if either namespace loses its rendered default-deny. |
 | Owner | Not recorded in the script; @dasomel as #125 Change Package owner. |
-| Expiry / review trigger | `T-015` live traffic evidence (`tests/43`, `tests/44`) confirms the closure. |
+| Expiry / review trigger | None. `T-015` live traffic evidence confirmed the closure on 2026-12-04 (`tests/43` rc=0 after #580, `tests/44` rc=0 after #583 and #584). |
 | Evidence | [`check-k8s-security-baseline.py:52-57`](../scripts/ci/check-k8s-security-baseline.py#L52-L57), `tests/test_cert_manager_netpol.py`, `tests/test_argocd_netpol.py`. |
-| Status | `closed` (2026-12-04, static; live verification pending). |
+| Status | `closed` (2026-12-04, live-verified). |
 
 ### SE-013 CI egress in release.yml
 
@@ -252,8 +252,11 @@ Items `T-017` asks to fold in, which have no proposed exception yet:
 - **Catalog API gateway bypass** (`T-014` remaining): the catalog UI is behind gateway OIDC, while
   the catalog API relies on Lakekeeper authorization (OpenFGA in every profile, D-MCAT-3). No
   ownership/exception decision is recorded.
-- **Operator-managed workloads** (`T-013`, live-pending): CNPG `Cluster`s, Strimzi, FlinkDeployment
-  and the Airflow KubernetesPodOperator pod. SE-010 covers only the namespace level.
+- **Operator-managed workloads** (`T-013`): CNPG `Cluster`s, Strimzi, FlinkDeployment
+  and the Airflow KubernetesPodOperator pod. SE-010 covers only the namespace level. Live 2026-12-04 after
+  #590: all restricted except the Flink `flink-main-container` read-only root, whose exception text
+  (proposed in #590) awaits the owner's decision. The bootstrap-installed `strimzi-cluster-operator` and
+  `flink-kubernetes-operator` pods are not restricted (SE-010).
 - **Runtime gaps** (`T-012`): `orchestration/airflow-webserver` and `analytics/superset` were
   fixed in #557 (non-root, Pod Security `restricted`; live 2026-12-04) and left `RUNTIME_BASELINE`,
   so they need no exception. With `openmetadata.enabled=true`, `governance` workloads lack `runAsNonRoot` and are not pinned.
