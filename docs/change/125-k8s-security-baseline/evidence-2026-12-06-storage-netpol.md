@@ -38,7 +38,7 @@ succeeded under it.
 | `allow-cluster-dns` | unlabeled storage pod: cluster names resolve; CoreDNS pod 53/TCP | CoreDNS 9153; `1.1.1.1:53` |
 | `default-deny-all` (egress) | — | unlabeled storage pod to S3 8333, master 9333, copy filer 8888, follower metrics 9327/9328, API 443, `1.1.1.1:443` |
 | `default-deny-all` (ingress) | — | pod in `default` (no policies there) to `seaweedfs-0` 8333/8888/18888/9333/19333/8080/18080, `seaweedfs-backup-copy-0` 8888/18888, follower 9327/9328; a `default` pod labeled `app=trino` to 8333 (namespace selector enforced) |
-| `seaweedfs-data-plane-restrict` | S3 8333 from Trino coordinator (and an HTTP 403 answer from the S3 gateway to an unsigned request), Flink JobManager, `postgres-main-1`, APISIX (also filer 8888), `manager-db-1`, Airflow; stand-ins for `flink-sql-submit`, `lakekeeper-bootstrap` and `lakekeeper` | `manager-db` and Airflow to filer 8888 (their own egress also allows only 8333, so these two show both sides together; the ingress side alone is the `default` row above) |
+| `seaweedfs-data-plane-restrict` | S3 8333 from Trino coordinator (and an HTTP 403 answer from the S3 gateway to an unsigned request), Flink JobManager, `postgres-main-1`, APISIX (also filer 8888), `manager-db-1`, Airflow; stand-ins for `flink-sql-submit`, `lakekeeper-bootstrap` and `lakekeeper` | `manager-db` and Airflow to filer 8888 (their own egress also allows only 8333, so these two show both sides together; the ingress side alone is the `default` row above). The other six clients' 8888 probes are in [Follow-up N1](#filer-8888-from-every-seaweedfs-data-plane-restrict-client-n1) |
 | `postgres-backup-bucket-egress` | hook stand-in to S3 8333; signed `GET /beluga-postgres-backups?location` with the provisioner identity = 200 (data path, read-only) | filer 8888, master 9333, copy filer 8888, `1.1.1.1:443` |
 | `seaweedfs-flink-fsync-egress`/`-ingress` | hook stand-in to `seaweedfs-admin` 9333, 19333, 8888, 18888; `GET :9333/cluster/status` = 200 | S3 8333, copy filer 8888, `1.1.1.1:443` |
 | `seaweedfs-backup-sync-egress`/`-ingress`, `seaweedfs-backup-copy-ingress` | real follower to primary filer 8888/18888 and copy filer 8888/18888 | follower to S3 8333, master 9333, `1.1.1.1:443`; the two hook stand-ins to the copy filer |
@@ -85,8 +85,9 @@ against the real pod labels): only APISIX's own egress lists 8888, so every othe
 
 Storage's own pods (the `podSelector: {}` peer) reach the filer through `seaweedfs-flink-fsync-egress` and
 `seaweedfs-backup-sync-egress`, already probed (connected) in steps 7 and 8. No `CiliumClusterwideNetworkPolicy`
-exists; the namespaced `CiliumNetworkPolicy` objects that select these pods allow only the API server
-(`toEntities: kube-apiserver`). No chart or policy changed.
+exists; the egress rules of the namespaced `CiliumNetworkPolicy` objects that select these pods allow only the
+API server (`toEntities: kube-apiserver`), and `shop-gen-db-ingress`, which also selects `postgres-main`, is
+ingress-only. No chart or policy changed.
 
 Live run: 2026-12-06 01:13:35-01:20:16 UTC, rc=0, 74 PASS lines (the 68 of the first run plus the 6 new
 blocked cases), 0 SKIP. Script: `tests/47-storage-netpol.sh` from the branch `chore/594-storage-probe-followups`
