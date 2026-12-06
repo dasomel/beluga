@@ -57,6 +57,64 @@ also selected by a Service, so that path was probed from the real follower, not 
   /beluga-postgres-backups` returned 403. A manual re-check right after (same identity, same stand-in label)
   returned 200 for HEAD, GET, `GET ?location` and 409 `BucketAlreadyOwnedByYou` for PUT, so the request was
   switched to `GET ?location`, whose body names the S3 error on failure. The cause of that one 403 was not
-  established. All network probes before it had passed.
+  established. All network probes before it had passed. Follow-up investigation (read-only, 2026-12-06
+  ~01:10 UTC, see below): cause still not found.
 - Not covered: Hubble flow records for these probes, and the `governance` ingress denial from an unlisted
   caller (still unprobed, see the 2026-12-04 sweep).
+
+## Follow-up (#594 review N1, N3), 2026-12-06
+
+### Filer 8888 from every `seaweedfs-data-plane-restrict` client (N1)
+
+`seaweedfs-data-plane-restrict` admits Trino, `flink-cluster`, `flink-sql-submit`, `lakekeeper`,
+`lakekeeper-bootstrap`, `postgres-main`, storage itself and APISIX on both S3 8333 and the filer 8888, but the first
+run probed 8888 only from APISIX. `tests/47` now probes 8888 from each of those clients. The expectations come from
+the client namespaces' egress policies, read both from the chart sources and from the live objects (selector match
+against the real pod labels): only APISIX's own egress lists 8888, so every other client is dropped on its
+**egress** side, while the storage ingress side would admit it.
+
+| Client (probe source) | 8888 expectation | Deciding policy (client namespace) |
+|---|---|---|
+| `analytics` Trino coordinator (real pod) | blocked | `trino-egress` (`08b-analytics-network-policy.yaml`): storage/seaweedfs 8333 only |
+| `streaming` Flink JobManager (real pod) | blocked | `flink-cluster-egress` (`03b-streaming-network-policy.yaml`): 8333 only |
+| `streaming` `flink-sql-submit` (stand-in) | blocked | `flink-sql-submit-egress` (`03b`): 8333 only |
+| `lakehouse` `lakekeeper` (not-ready stand-in) | blocked | `lakekeeper-egress` (`04b-lakehouse-network-policy.yaml`): 8333 only |
+| `lakehouse` `lakekeeper-bootstrap` (stand-in) | blocked | `lakekeeper-bootstrap-egress` (`04b`): 8333 only |
+| `database` `postgres-main-1` (real pod) | blocked | `postgres-main-egress` (`02d-database-network-policy.yaml`): 8333 only |
+| `platform-system` APISIX (real pod) | connected | `apisix-egress` (`beluga-platform` `platform-system-network-policy.yaml`): 8333 and 8888 |
+
+Storage's own pods (the `podSelector: {}` peer) reach the filer through `seaweedfs-flink-fsync-egress` and
+`seaweedfs-backup-sync-egress`, already probed (connected) in steps 7 and 8. No `CiliumClusterwideNetworkPolicy`
+exists; the namespaced `CiliumNetworkPolicy` objects that select these pods allow only the API server
+(`toEntities: kube-apiserver`). No chart or policy changed.
+
+Live run: 2026-12-06 01:13:35-01:20:16 UTC, rc=0, 74 PASS lines (the 68 of the first run plus the 6 new
+blocked cases), 0 SKIP. Script: `tests/47-storage-netpol.sh` from the branch `chore/594-storage-probe-followups`
+on main `ff3e2307413dc10b017535d65ca24f3ef6aeec82`, with `beluga-root`, `beluga-platform` and `beluga-data`
+Synced/Healthy at that revision. `beluga-restore-drill` did not exist before the run (the script created and
+deleted it); afterwards neither it nor a `purpose=tmp-netpol-check` pod remained. Evidence grade: live cluster.
+
+### The one-off 403 at 00:20-00:24 UTC (N3)
+
+Checked read-only, no credential printed:
+
+- `seaweedfs-0` (single container `master-volume-s3`, `chrislusf/seaweedfs:4.41`) started 2026-12-03T14:29:08Z with
+  0 restarts, so no restart or re-init happened in the window.
+- The S3 identities are rendered once at pod start by the `render-s3-identities` init container into an emptyDir
+  and passed as `-s3.config=/etc/seaweedfs/identities.json`; the filer holds no IAM store (`/etc` contains only
+  `/etc/seaweedfs/filer.conf`, mtime 2026-12-04T05:46:15Z; no `/etc/iam`). The Secrets
+  `postgres-backup-provisioner-credential` and `seaweedfs-s3-credentials` date from 2026-11-27 with no later
+  managed-field update. The last `beluga-data` sync operation finished 2026-12-04T05:46:30Z. Nothing indicates an
+  identity reload in the window.
+- `kubectl logs --since-time=2026-12-06T00:10:00Z --timestamps` (glog times are UTC; the kubectl prefix is +09:00):
+  00:17-00:28 UTC holds only S3 Put/Delete handlers for `beluga-lake` (Flink checkpoints, Iceberg metadata), the
+  empty-folder cleaner, `master_client` "the cluster has 1 filer" and `filer.go:462 Context is done.` errors. The
+  latter are background noise (about 300 per hour on 2026-12-05 14:00-21:00 UTC), not specific to the window. No
+  line mentions auth, identities, `s3.configure`, a config reload, AccessDenied or a signature error, and no line
+  mentions `beluga-postgres-backups` or a HEAD request. The later successful signed requests to that bucket
+  (the 00:25 and 00:43 runs, and this follow-up run) are absent from the log too, so at the configured verbosity
+  (no `-v` flag) these requests are not logged and the log cannot show why the one request was refused.
+- Result: **cause not found**. The pod and identity configuration were stable, and the retry seconds later with the
+  same identity returned 200. A per-request trace would need a higher SeaweedFS log verbosity (`-v`) during a
+  reproduction; that was not done (it changes a live workload).
+
