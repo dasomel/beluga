@@ -34,7 +34,7 @@ RUN npm run build --workspace=packages/web
 # nginx over a Node static-file server: this stage ships zero JS runtime, nginx:alpine is
 # ~40MB, and SPA history-fallback is a single `try_files` line -- there's no server-side
 # logic here to justify carrying Node into a purely-static-files image.
-FROM nginx:1.31.8-alpine@sha256:fed7e14be83cbd2661a75cdc5b872d936cf155d46c327084d30b8df19ae88d72 AS runtime
+FROM nginx:1.31.9-alpine@sha256:fb4658584bd9a916ffb6f6e365f97c25cfdb2923801f551ea08356e695f14ff7 AS runtime
 
 COPY --from=build /app/packages/web/dist /usr/share/nginx/html
 # nginx:alpine's entrypoint renders /etc/nginx/templates/*.template into /etc/nginx/conf.d/ with
