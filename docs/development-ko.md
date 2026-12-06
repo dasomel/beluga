@@ -102,6 +102,7 @@ make clean      # .kube/ 캐시 삭제
 | `44-argocd-netpol.sh` | `argocd` default-deny: GitOps 동기화, 게이트웨이, SSO, 차단 흐름(#125, D-NP-ARGO-1) |
 | `45-iam-netpol.sh` | `iam` default-deny: SSO, LDAP, 인가, 차단 흐름(#125, D-NP-IAM-1) |
 | `46-platform-system-netpol.sh` | `platform-system` default-deny: 모든 게이트웨이 호스트, SSO 헤어핀, manager, 감사 DB, 차단 흐름(#125, D-NP-PS-1) |
+| `47-storage-netpol.sh` | `storage` default-deny: 허용 규칙마다 라이브 프로브(SeaweedFS 클라이언트, 훅, 백업 follower, 메트릭, 복구 드릴)와 차단 흐름(#125 T-011) |
 
 33은 클러스터 내부 경로와 격리한 kubeconfig를 사용하며 INSERT 전 Kafka 파티션 오프셋을
 기록하고 종료·시그널 시 원천 표식 행 정리를 시도한다. Kafka 폴링 창은 90초,

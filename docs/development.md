@@ -104,6 +104,7 @@ them when reporting completion.
 | `44-argocd-netpol.sh` | `argocd` default-deny: GitOps sync, gateway, SSO and denied flows (#125, D-NP-ARGO-1) |
 | `45-iam-netpol.sh` | `iam` default-deny: SSO, LDAP, authz and denied flows (#125, D-NP-IAM-1) |
 | `46-platform-system-netpol.sh` | `platform-system` default-deny: every gateway host, SSO hairpin, manager, audit DB and denied flows (#125, D-NP-PS-1) |
+| `47-storage-netpol.sh` | `storage` default-deny: one live probe per allow (SeaweedFS clients, hooks, backup follower, metrics, restore drill) and denied flows (#125 T-011) |
 
 Test 33 uses in-cluster access, isolates the supplied/repo kubeconfig, records pre-insert Kafka
 partition offsets, and always attempts source marker cleanup on exit/signals. Kafka observation
