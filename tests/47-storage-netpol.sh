@@ -13,8 +13,10 @@
 #     carries a selected app label (app=trino), so the namespace selector is enforced;
 #   seaweedfs-data-plane-restrict: every listed client reaches S3 8333 (real pods: Trino, the Flink JobManager,
 #     postgres-main, APISIX, manager-db, Airflow; stand-ins for the flink-sql-submit and lakekeeper-bootstrap Jobs and
-#     for lakekeeper, whose distroless image has no shell); APISIX also reaches the filer 8888; Trino gets an HTTP answer
-#     from the S3 gateway;
+#     for lakekeeper, whose distroless image has no shell); Trino gets an HTTP answer from the S3 gateway. The rule also
+#     admits all of them on the filer 8888, but only APISIX reaches it: every other listed client's own egress policy
+#     (trino-egress, flink-cluster-egress, flink-sql-submit-egress, lakekeeper-egress, lakekeeper-bootstrap-egress,
+#     postgres-main-egress) allows only S3 8333, so their 8888 probe is dropped on the client's egress side;
 #   postgres-backup-bucket-egress: a stand-in of the hook reaches S3 8333 and an authenticated GET ?location
 #     of beluga-postgres-backups with the provisioner identity returns 200 (the data path, read-only), but not the filer,
 #     the master, the backup copy or the internet;
@@ -87,9 +89,11 @@ cleanup() {
 trap cleanup EXIT
 
 # probe <namespace> <name> [extra labels] [notready]: throwaway curl pod with the Pod Security `restricted` fields.
-# Extra labels borrow a selected label only where no Service selects it (Job labels, the drill cluster label). With
-# "notready" the pod gets a readiness probe that always fails, so a Service selecting its label never routes to it;
-# the caller then waits for Running instead of Ready and checks the EndpointSlices itself.
+# Extra labels borrow a selected label only where no Service selects it (Job labels, the drill cluster label), with
+# one exception: the lakekeeper stand-in carries app=lakekeeper, which the lakekeeper Service selects, so it is
+# created with "notready". With "notready" the pod gets a readiness probe that always fails, so a Service selecting
+# its label never routes to it; the caller then waits for Running instead of Ready and checks the EndpointSlices
+# itself.
 probe() {
   local ns="$1" name="$2" labels="purpose=tmp-netpol-check" readiness=""
   if [[ -n "${3:-}" ]]; then labels="${labels},${3}"; fi
@@ -292,7 +296,10 @@ done
 expect_blocked "default pod labeled app=trino -> seaweedfs ${SW_IP}:8333 (namespace selector)" \
   "$(tcp_state default st-netpol-trino-label "" "${SW_IP}" 8333)"
 
-log_info "5. seaweedfs-data-plane-restrict: every listed client reaches S3 8333..."
+log_info "5. seaweedfs-data-plane-restrict: every listed client reaches S3 8333; only APISIX reaches the filer 8888..."
+# The rule admits every client below on 8888 too (storage ingress side), but each one's own egress policy in its
+# namespace allows storage/seaweedfs on 8333 only, so their 8888 probes are dropped on the client's egress side;
+# APISIX's apisix-egress (platform-system) is the only client egress that also lists 8888.
 TRINO_POD="$(newest_running analytics app=trino,role=coordinator)"
 JM_POD="$(newest_running streaming app=flink-cluster,component=jobmanager)"
 PG_POD="$(kubectl -n database get cluster postgres-main -o jsonpath='{.status.currentPrimary}')"
@@ -306,8 +313,14 @@ expect_connected "analytics/trino -> ${S3}:8333" "$(tcp_state analytics "${TRINO
 code="$(http_code analytics "${TRINO_POD}" trino "http://${S3}:8333/")"
 if [[ ! "${code}" =~ ^[2-5][0-9][0-9]$ ]]; then log_error "analytics/trino -> S3 gateway: no HTTP answer (${code})"; exit 1; fi
 log_success "PASS analytics/trino -> S3 gateway answers HTTP ${code} (unsigned request; the S3 service itself, not only TCP)."
+expect_blocked "analytics/trino -> ${S3}:8888 (client egress: trino-egress allows seaweedfs 8333 only)" \
+  "$(tcp_state analytics "${TRINO_POD}" trino "${S3}" 8888)"
 expect_connected "streaming/flink JobManager -> ${S3}:8333" "$(tcp_state streaming "${JM_POD}" flink-main-container "${S3}" 8333)"
+expect_blocked "streaming/flink JobManager -> ${S3}:8888 (client egress: flink-cluster-egress allows seaweedfs 8333 only)" \
+  "$(tcp_state streaming "${JM_POD}" flink-main-container "${S3}" 8888)"
 expect_connected "database/postgres-main (${PG_POD}) -> ${S3}:8333 (WAL archive)" "$(bash_tcp_state database "${PG_POD}" postgres "${S3}" 8333)"
+expect_blocked "database/postgres-main (${PG_POD}) -> ${S3}:8888 (client egress: postgres-main-egress allows seaweedfs 8333 only)" \
+  "$(bash_tcp_state database "${PG_POD}" postgres "${S3}" 8888)"
 expect_connected "platform-system/apisix -> ${S3}:8333" "$(bash_tcp_state platform-system "${APISIX_POD}" apisix "${S3}" 8333)"
 expect_connected "platform-system/apisix -> ${S3}:8888 (filer route)" "$(bash_tcp_state platform-system "${APISIX_POD}" apisix "${S3}" 8888)"
 expect_connected "platform-system/manager-db (${MDB_POD}) -> ${S3}:8333" "$(bash_tcp_state platform-system "${MDB_POD}" postgres "${S3}" 8333)"
@@ -327,6 +340,10 @@ probe streaming st-netpol-sqlsub app=flink-sql-submit
 probe lakehouse st-netpol-lkboot app=lakekeeper-bootstrap
 expect_connected "streaming flink-sql-submit stand-in -> ${S3}:8333" "$(tcp_state streaming st-netpol-sqlsub "" "${S3}" 8333)"
 expect_connected "lakehouse lakekeeper-bootstrap stand-in -> ${S3}:8333" "$(tcp_state lakehouse st-netpol-lkboot "" "${S3}" 8333)"
+expect_blocked "streaming flink-sql-submit stand-in -> ${S3}:8888 (client egress: flink-sql-submit-egress allows seaweedfs 8333 only)" \
+  "$(tcp_state streaming st-netpol-sqlsub "" "${S3}" 8888)"
+expect_blocked "lakehouse lakekeeper-bootstrap stand-in -> ${S3}:8888 (client egress: lakekeeper-bootstrap-egress allows seaweedfs 8333 only)" \
+  "$(tcp_state lakehouse st-netpol-lkboot "" "${S3}" 8888)"
 # lakekeeper: the real pod is distroless (no shell to exec). The stand-in carries app=lakekeeper, which the lakekeeper
 # Service selects, so it never becomes Ready (readiness probe `false`) and must not appear as a ready endpoint.
 probe lakehouse st-netpol-lk app=lakekeeper notready
@@ -337,6 +354,8 @@ if kubectl -n lakehouse get endpointslices -l kubernetes.io/service-name=lakekee
   exit 1
 fi
 expect_connected "lakehouse lakekeeper stand-in (not a ready endpoint) -> ${S3}:8333" "$(tcp_state lakehouse st-netpol-lk "" "${S3}" 8333)"
+expect_blocked "lakehouse lakekeeper stand-in -> ${S3}:8888 (client egress: lakekeeper-egress allows seaweedfs 8333 only)" \
+  "$(tcp_state lakehouse st-netpol-lk "" "${S3}" 8888)"
 kubectl -n lakehouse delete pod st-netpol-lk --grace-period=1 --wait=true --timeout=60s >/dev/null 2>&1 || true
 
 log_info "6. postgres-backup-bucket-egress: the hook's path, with an authenticated read-only S3 request..."
