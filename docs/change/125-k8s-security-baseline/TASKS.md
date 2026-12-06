@@ -96,7 +96,7 @@ Pod Security dry-runs and the `governance` flows: [`evidence-2026-12-04-live-swe
 | `T-001`..`T-003` | done | unchanged (2026-09-24) |
 | `T-004` | partial | live securityContext and Cilium baseline recorded 2026-12-04 (evidence sweep); `aa-status` and host firewall state per node remain (`T-016`) |
 | `T-010` | partial | phase 1 (audit/warn, chart namespaces) live; enforce dry-run 2026-12-04: 9 namespaces clean at `restricted`, `governance`/`storage`/`streaming` not; enforce and the bootstrap-owned system namespaces remain (owner) |
-| `T-011` | partial | 10 namespaces have live-verified allows under their deny (tests 16, 39-46; `governance` by the evidence sweep); `storage` allows are exercised only indirectly by data-path tests, with no per-allow probe (`tests/09` 2026-12-04 covers its denied path) |
+| `T-011` | done (2026-12-06) | all 11 namespaces have live-verified allows under their deny: tests 16, 39-46, `governance` by the 2026-12-04 sweep, `storage` by `tests/47` (one probe per allow; main `eafa475`, 2026-12-06 00:25:07-00:31:15Z, rc=0, [`evidence-2026-12-06-storage-netpol.md`](evidence-2026-12-06-storage-netpol.md)) |
 | `T-012` | partial | all 6 original workloads fixed (airflow, superset in #557, live 2026-12-04: restricted dry-run clean, tests 05/20/22/27/28/38 pass); seaweedfs root init is a deliberate gap, registered as `SE-009` in `docs/security-exceptions.md`; governance (full profile) unratcheted |
 | `T-013` | partial | #590 rolled out and verified live 2026-12-04: CNPG, Strimzi Kafka/entity operator, Flink JM/TM and KPO restricted; Flink read-only root residual awaits the owner's exception decision |
 | `T-014` | partial | `grafana-external` removed (#368); Kafka `:30094` opt-in, off by default (#169); Flink/filer behind gateway OIDC (D-MSSO-14); no exception entries |
@@ -105,7 +105,7 @@ Pod Security dry-runs and the `governance` flows: [`evidence-2026-12-04-live-swe
 | `T-017` | partial (static) | `docs/security-exceptions.md` (+ `-ko.md`) holds 14 entries (2026-12-04); open: owner confirmation of the 2027-03-31 dates, Kakao gateway-separation re-review, `T-013`/`T-014` entries; C18 stays `gap` (no verifier) |
 | `T-018` | not started (owner, maintenance window) | no Hubble/`hostFirewall` values in `scripts/cluster/03-cni-metallb.sh`; live: in-agent Hubble on (chart default), no Relay, `enable-host-firewall: false` |
 | `T-020` | partial | 0/11 namespaces, 2/39 workloads (both `SE-009`); the `--strict` flip and how it treats `SE-009` are the owner's call |
-| `T-021` | partial | denied flows live in all 11 namespaces (`storage` by `tests/09`, 2026-12-04 09:40Z); required flows probed directly in 10, `storage` allows only indirectly via data-path tests; transcripts are in test output and #125 comments |
+| `T-021` | partial | required and denied flows probed directly in all 11 namespaces (`storage` by `tests/47`, 2026-12-06 00:25-00:31Z, and `tests/09`); transcripts are in test output, #125 comments and the evidence files, not as Hubble captures |
 | `T-022` | done (2026-12-04) | live dumps before and after #590 |
 | `T-023` | ongoing | per implementation commit; not closable |
 | `T-024` | done (2026-12-04) | G7 + per-namespace render tests in `make validate`; live `tests/16`, `tests/39`-`tests/46` in `make test`, all run live |
@@ -215,7 +215,7 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         Strimzi and Flink operators after #590). At `enforce=baseline` only `kube-system` and `metallb-system`
         violate, as `REQ-013` expects. Details: [`evidence-2026-12-04-live-sweep.md`](evidence-2026-12-04-live-sweep.md). Remaining (owner): when and where to add `enforce`, and the
         system-namespace labels.
-- [ ] `T-011` (`REQ-006`, `REQ-015`) Confirm and allow-list real egress and east-west
+- [x] `T-011` (`REQ-006`, `REQ-015`) Confirm and allow-list real egress and east-west
       dependencies per namespace, **before** that namespace's default-deny (`T-015`):
       start from `T-002`'s 6 candidate hostnames (expect most to be documentation-comment
       noise except the Flink JAR fetch from `repo1.maven.org`; verify each on a live cluster
@@ -389,6 +389,18 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         only PostgreSQL, OpenSearch, DNS and the gateway hairpin, the gateway reaching it on 8585, and Keycloak,
         Trino, `1.1.1.1` and `pypi.org` dropped by policy ([`evidence-2026-12-04-live-sweep.md`](evidence-2026-12-04-live-sweep.md)). Remaining: `storage`: `tests/09` (main `403d56c`, 2026-12-04 09:40:11-09:40:34Z, rc=0, [#125 comment](https://github.com/dasomel/beluga/issues/125#issuecomment-7407666055)) proves the denied path and authz (unauthenticated and forged S3 requests 403, `default` blocked from the S3/filer ports, bucket-scoped identities, fsync on `flink-system`); the allow paths into SeaweedFS (Trino, Lakekeeper, Flink, manager-db backup) are exercised only indirectly by data-path tests (`tests/07`, `tests/27` Iceberg queries, Flink checkpoints completing after #590, manager-db's ObjectStore archiving); there is no dedicated per-allow probe for `storage`, so
         "verify each allow with `kubectl exec`/`curl`/Hubble" is not met for `storage`.
+      - 2026-12-06: **done.** `storage` now has a per-allow live probe: `tests/47-storage-netpol.sh` (main
+        `eafa47546aab32ced89ebec917ff7325b9b8029f` synced, 2026-12-06 00:25:07-00:31:15 UTC, rc=0, 68 PASS, 0 SKIP,
+        [`evidence-2026-12-06-storage-netpol.md`](evidence-2026-12-06-storage-netpol.md)). Each of the 11 policies was probed from a real pod or a
+        label-matched stand-in: DNS (CoreDNS 53 connected, 9153 and `1.1.1.1:53` dropped); the deny from an unlabeled
+        storage pod and from `default` (every SeaweedFS, copy and follower port dropped, also with a borrowed
+        `app=trino` label); S3 8333 from every `seaweedfs-data-plane-restrict` client (Trino, Flink JM, `postgres-main`,
+        APISIX incl. filer 8888, `manager-db`, Airflow, stand-ins for `flink-sql-submit`, `lakekeeper-bootstrap` and
+        the distroless `lakekeeper`); the backup-bucket hook path with a signed `GET ?location` = 200; the fsync hook's
+        9333/19333/8888/18888; the real follower to both filers (8888/18888) and not S3 or the master; VictoriaMetrics
+        reading 9327/9328; the restore-drill label in a throwaway `beluga-restore-drill`. With the ten namespaces above,
+        every namespace has its allows verified live under its deny. Residual: no Hubble capture for the `storage`
+        probes; `governance` ingress denial from an unlisted caller is still unprobed (a deny, not an allow).
 - [ ] `T-012` (`REQ-003`) Fix the 6 workloads (and their init containers) with a runtime
       gap: `apisix`, `keycloak` (add `readOnlyRootFilesystem: true`); `airflow-webserver`,
       `superset`, `clickstream-gen`, `flink-sql-submit` (+ `build-ca-bundle`/
@@ -738,6 +750,11 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         Lakekeeper/SeaweedFS (`tests/40`), Airflow to Postgres (`tests/39`, `tests/41`), analytics to database direct
         denied (`tests/40`). `storage`: `tests/09` (main `403d56c`, 2026-12-04 09:40:11-09:40:34Z, rc=0, [#125 comment](https://github.com/dasomel/beluga/issues/125#issuecomment-7407666055)) proves the denied path and authz (unauthenticated and forged S3 requests 403, `default` blocked from the S3/filer ports, bucket-scoped identities, fsync on `flink-system`); the allow paths into SeaweedFS (Trino, Lakekeeper, Flink, manager-db backup) are exercised only indirectly by data-path tests (`tests/07`, `tests/27` Iceberg queries, Flink checkpoints completing after #590, manager-db's ObjectStore archiving); there is no dedicated per-allow probe for `storage`. Remaining: a direct required-flow probe for `storage`; the
         transcripts live in the test output and the #125 comments, not as files.
+      - 2026-12-06: `storage` required flows are now probed directly by `tests/47-storage-netpol.sh` (2026-12-06
+        00:25:07-00:31:15 UTC, rc=0, [`evidence-2026-12-06-storage-netpol.md`](evidence-2026-12-06-storage-netpol.md)), together with denied flows from `default`, an
+        unlabeled `storage` pod and wrong-label stand-ins. Every namespace now has direct required and denied probes.
+        Left open for the owner: whether test output and evidence files satisfy "capture Hubble or `kubectl exec`
+        transcripts" without stored Hubble captures.
 - [x] `T-022` (`AC-005`) Capture live `securityContext` evidence for the 4 operator-managed
       workloads.
       - 2026-12-04: **done.** Live `securityContext` of the operator-managed workloads recorded twice: before
@@ -761,6 +778,8 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         (`tests/run-all.sh`): `tests/16` and `tests/39`-`tests/46`, one per namespace, each with required and denied
         probes, all run live on 2026-12-03/04. The #586 and #589 follow-ups made the probes classify a real
         connection, a drop and a Service-level reject correctly. `governance` has no live script of its own.
+      - 2026-12-06: `tests/47-storage-netpol.sh` adds the live per-allow suite for `storage` to `tests/run-all.sh`
+        (run live 2026-12-06 00:25-00:31 UTC, rc=0); it has no static render test of its own.
 - [ ] `T-025` (`AC-007`, `AC-009`) Collect the per-node LSM and host-firewall evidence from
       `T-016` in the implementation PR (`aa-status`, `/proc/<pid>/attr/current`, ufw/nftables/
       firewalld state, `grep -r Unconfined gitops/`).
