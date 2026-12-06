@@ -57,7 +57,7 @@ Domain API는 엔드포인트를 `/api/v1` 아래 10개의 리소스 그룹으�
 
 원천: [ADR-0009](adr/0009-sso-change-requests-via-git-pr.md). 코드: [`src/auth/`](../packages/domain-api/src/auth/), [`adapters/sso/githubSsoAdapter.ts`](../packages/domain-api/src/adapters/sso/githubSsoAdapter.ts).
 
-**인증.** 모든 `/api/v1/*` 라우트는 `Authorization: Bearer <JWT>`가 필요합니다(익명은 `WWW-Authenticate`와 함께 401 `UNAUTHENTICATED`). 이 헤더만 신뢰하며 쿠키와 전달된 신원 헤더는 무시합니다. 토큰은 realm JWKS로 검증합니다(`jose` 6.2.17): 알고리즘은 `RS256`으로 고정(`none`, `HS*` 거부), payload `typ`은 `Bearer`여야 하고(Keycloak access token; ID/refresh 토큰 거부), `iss`는 정확히 일치, `aud`는 `OIDC_AUDIENCE`를 **포함**해야 하며(`azp`만으로는 불충분), `exp`와 `sub`가 필수이고 `exp`/`nbf`에 30초 시계 오차를 허용합니다. 알 수 없는 `kid`는 30초에 한 번만 JWKS를 다시 조회합니다(키 회전, 폭주 방지). JWKS를 가져올 수 없으면 401이나 200이 아니라 503 `SERVICE_UNAVAILABLE`입니다. 공개 라우트: `/api/v1/health`(프로브 대상, 상태와 버전만), `/api/v1/openapi.json`, `/api/v1/docs`(계약만, 플랫폼 데이터 없음). OpenAPI 문서에 `bearerAuth` 스킴이 선언됩니다.
+**인증.** 모든 `/api/v1/*` 라우트는 `Authorization: Bearer <JWT>`가 필요합니다(익명은 `WWW-Authenticate`와 함께 401 `UNAUTHENTICATED`). 이 헤더만 신뢰하며 쿠키와 전달된 신원 헤더는 무시합니다. 토큰은 realm JWKS로 검증합니다(`jose` 6.2.18): 알고리즘은 `RS256`으로 고정(`none`, `HS*` 거부), payload `typ`은 `Bearer`여야 하고(Keycloak access token; ID/refresh 토큰 거부), `iss`는 정확히 일치, `aud`는 `OIDC_AUDIENCE`를 **포함**해야 하며(`azp`만으로는 불충분), `exp`와 `sub`가 필수이고 `exp`/`nbf`에 30초 시계 오차를 허용합니다. 알 수 없는 `kid`는 30초에 한 번만 JWKS를 다시 조회합니다(키 회전, 폭주 방지). JWKS를 가져올 수 없으면 401이나 200이 아니라 503 `SERVICE_UNAVAILABLE`입니다. 공개 라우트: `/api/v1/health`(프로브 대상, 상태와 버전만), `/api/v1/openapi.json`, `/api/v1/docs`(계약만, 플랫폼 데이터 없음). OpenAPI 문서에 `bearerAuth` 스킴이 선언됩니다.
 
 **웹 콘솔.** 웹 앱이 `Bearer` 토큰을 보내기 전까지 `AUTH_MODE=oidc` 이미지는 SPA에서 사용할 수 없으므로 웹 로그인 변경과 함께 배포합니다. 로컬 개발은 `AUTH_MODE=disabled`를 명시해야 합니다(compose가 설정).
 
