@@ -36,7 +36,7 @@ jobs:
       # RELEASING.md "Egress block on a release run". Harden-Runner reads no tag input, so it runs first;
       # the tag name is still validated before any other step.
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -151,7 +151,7 @@ jobs:
       # "Egress block on a release run". Harden-Runner reads no tag input, so it runs first; the tag
       # name is still validated before any other step.
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: block
           allowed-endpoints: >
