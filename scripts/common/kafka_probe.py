@@ -16,7 +16,9 @@ has and adds no KafkaUser, ACL, RBAC or NetworkPolicy. The password stays in the
 never printed. Without cluster authorization (the shipped profiles) that user can describe, read and
 describe the configs of every topic. With an ACL profile (strimzi.aclAuthorizer) its ACLs grant only Write
 and Describe on events.clickstream: end-offsets of that topic still work, while any other topic, every
-consume and every topic-configs are denied, and the probe fails closed with an authorization error.
+consume and every topic-configs are denied. The probe still fails closed, but the reason differs: topics the
+user may not Describe are absent from the metadata ("not found in the cluster metadata"), while
+topic-configs of events.clickstream fails with the broker's authorization error (no DescribeConfigs).
 
 A SIGALRM watchdog bounds every run (WATCHDOG_SECONDS, plus <seconds> for consume), so a broker that stops
 answering after the first connection fails the probe instead of hanging the calling test.

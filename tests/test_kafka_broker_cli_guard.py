@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCOPES = ("tests", "scripts", "demo", "csp", "Makefile", "docs")
 # History records keep the removed commands verbatim (what was run, what broke); they are not instructions.
 # CHANGELOG*.md is outside the scopes for the same reason.
-HISTORY = ("docs/mistakes-log", "docs/adr/", "docs/superpowers/")
+HISTORY = ("docs/mistakes-log", "docs/adr/", "docs/superpowers/plans/", "docs/superpowers/specs/")
 KAFKA_POD = re.compile(r"beluga-kafka-[A-Za-z0-9-]*")
 JVM_CLI = re.compile(r"kafka-[a-z-]+\.sh|kafka-run-class|/opt/kafka/bin/|\bbin/kafka-")
 EXEC = re.compile(r"\bexec\b")
@@ -148,6 +148,11 @@ class NoBrokerJvmCli(unittest.TestCase):
                 text = (ROOT / path).read_text(encoding="utf-8")
                 self.assertIn("kafka_probe.py", text)
                 self.assertIn("topic-configs", text)
+                # Every CDC topic with a declared retention, heartbeats included (1-day), is in the copyable command.
+                command = text.split("topic-configs", 1)[1].split("<", 1)[0]
+                for topic in ("cdc.shop.public.orders", "cdc.shop.public.customers",
+                              "cdc.shop.public.cdc_heartbeat", "__debezium-heartbeat.cdc.shop"):
+                    self.assertIn(topic, command)
 
     def test_live_checks_use_the_probe(self):
         for path in ("tests/02-ingest-cdc.sh", "tests/42-streaming-netpol.sh", "scripts/ops/pipeline_e2e.py"):
