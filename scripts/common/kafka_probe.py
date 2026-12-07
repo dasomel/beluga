@@ -13,10 +13,10 @@ This file is streamed on stdin to the pure-Python client already in clickstream-
 It connects exactly as the generator does: the generator's own security_options() (loaded from its
 mounted script) and KAFKA_BOOTSTRAP, so it uses the listener, KafkaUser and CA the generator already
 has and adds no KafkaUser, ACL, RBAC or NetworkPolicy. The password stays in the pod environment and is
-never printed. Without cluster authorization (the shipped profiles) that user can describe and read
-every topic. With an ACL profile (strimzi.aclAuthorizer) its ACLs grant only Write and Describe on
-events.clickstream: end-offsets of that topic still work, while any other topic and every consume are
-denied, and the probe fails closed with an authorization error.
+never printed. Without cluster authorization (the shipped profiles) that user can describe, read and
+describe the configs of every topic. With an ACL profile (strimzi.aclAuthorizer) its ACLs grant only Write
+and Describe on events.clickstream: end-offsets of that topic still work, while any other topic, every
+consume and every topic-configs are denied, and the probe fails closed with an authorization error.
 
 A SIGALRM watchdog bounds every run (WATCHDOG_SECONDS, plus <seconds> for consume), so a broker that stops
 answering after the first connection fails the probe instead of hanging the calling test.
@@ -26,6 +26,10 @@ Modes (each exits non-zero with a one-line reason on any failure):
   end-offsets <topic>...                           <topic>:<partition>:<end offset> lines (kafka-get-offsets format)
   consume <topic> <partition> <offset> <seconds>   <key>\t<value> lines from <offset> up to the end offset
                                                    captured at start; fails if that end is not reached in <seconds>
+  topic-configs <topic>...                         <topic>:<config>=<value> lines, the broker's effective topic
+                                                   configs (DescribeConfigs, read-only; replaces kafka-configs.sh
+                                                   --describe), every config including defaults, sorted by name;
+                                                   a sensitive value prints as [hidden]
 """
 import importlib.util
 import os
@@ -51,9 +55,9 @@ def parse(argv):
         if len(args) != 1 or not args[0]:
             usage("topics needs exactly one non-empty prefix")
         return mode, args
-    if mode == "end-offsets":
+    if mode in ("end-offsets", "topic-configs"):
         if not args or any(not topic for topic in args):
-            usage("end-offsets needs at least one topic")
+            usage(f"{mode} needs at least one topic")
         return mode, args
     if mode == "consume":
         if len(args) != 4:
@@ -81,6 +85,46 @@ def offset_lines(topic, end_offsets):
     return [f"{topic}:{tp.partition}:{offset}" for tp, offset in sorted(end_offsets.items(), key=lambda i: i[0].partition)]
 
 
+def config_lines(topics, responses):
+    """<topic>:<config>=<value> lines from DescribeConfigs responses (v0-v2), topics in the requested order.
+
+    Fails closed: a resource error (unknown topic, authorization) or a requested topic missing from the
+    responses raises. Entry fields 0, 1 and 4 (name, value, is_sensitive) are the same in v0-v2; a sensitive
+    value is never printed, and a null value prints as `null`."""
+    found = {}
+    for response in responses:
+        for error_code, error_message, _type, name, entries in response.resources:
+            if error_code:
+                raise RuntimeError(f"describe configs of {name} failed: error {error_code} {error_message or ''}".rstrip())
+            found[name] = sorted(
+                f"{name}:{entry[0]}=" + ("[hidden]" if entry[4] else "null" if entry[1] is None else entry[1])
+                for entry in entries)
+    lines = []
+    for topic in topics:
+        if not found.get(topic):
+            raise RuntimeError(f"no configs returned for topic {topic}")
+        lines.extend(found[topic])
+    return lines
+
+
+def topic_configs(topics, out):
+    from kafka.admin import ConfigResource, ConfigResourceType, KafkaAdminClient  # in the pod's /pylibs
+
+    admin = KafkaAdminClient(**client_options())
+    try:
+        # list_topics sends an all-topic metadata request (never auto-creates); DescribeConfigs itself does not
+        # create topics either, but a missing topic is reported by name before asking.
+        existing = set(admin.list_topics())
+        missing = [t for t in topics if t not in existing]
+        if missing:
+            raise RuntimeError(f"topic {missing[0]} not found in the cluster metadata")
+        responses = admin.describe_configs([ConfigResource(ConfigResourceType.TOPIC, t) for t in topics])
+        for line in config_lines(topics, responses):
+            print(line, file=out)
+    finally:
+        admin.close()
+
+
 def client_options():
     spec = importlib.util.spec_from_file_location("clickstream_producer", PRODUCER_SCRIPT)
     if spec is None or spec.loader is None:
@@ -92,6 +136,9 @@ def client_options():
 
 
 def run(mode, args, out=sys.stdout):
+    if mode == "topic-configs":
+        topic_configs(args, out)
+        return
     from kafka import KafkaConsumer, TopicPartition  # in the pod's /pylibs; imported only for a live run
 
     consumer = KafkaConsumer(enable_auto_commit=False, group_id=None, **client_options())
