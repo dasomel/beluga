@@ -314,7 +314,10 @@ def npm_lock_components(path: Path) -> list[dict]:
         if not isinstance(resolved, str) or not resolved.startswith(NPM_REGISTRY):
             raise SbomError(f"npm lock entry {key!r} is not resolved from {NPM_REGISTRY}: {resolved!r}")
         comps.append({"type": "library", "bom-ref": f"npm:{key}", "name": name, "version": version,
-                      "scope": "optional" if data.get("optional") is True else "required",
+                      # devOptional: a dev dependency that is also an optional dependency of a non-dev
+                      # package, so optional outside dev installs (still selected, as in the license gate).
+                      "scope": ("optional" if data.get("optional") is True or data.get("devOptional") is True
+                                else "required"),
                       "purl": _npm_purl(name, version), "hashes": _npm_sha512(key, data.get("integrity")),
                       "externalReferences": [{"type": "distribution", "url": resolved}],
                       "properties": [{"name": "beluga:scope", "value": "manager-runtime"},

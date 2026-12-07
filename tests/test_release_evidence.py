@@ -226,7 +226,7 @@ class SbomTests(Fixture):
         dual = comps["npm:node_modules/@scope/dual"]
         self.assertEqual(dual["purl"], "pkg:npm/%40scope/dual@2.0.0")
         self.assertEqual(dual["hashes"], [{"alg": "SHA-512", "content": "ff" * 64}])
-        self.assertEqual(dual["scope"], "required")  # devOptional is a production dependency, not optional
+        self.assertEqual(dual["scope"], "optional")  # devOptional: selected (license gate) but optional
         nested = comps["npm:node_modules/left-pad/node_modules/@scope/opt"]
         self.assertEqual((nested["name"], nested["purl"]), ("@scope/opt", "pkg:npm/%40scope/opt@0.1.0"))
         self.assertEqual(nested["scope"], "optional")
@@ -296,6 +296,12 @@ class SbomTests(Fixture):
                          sorted(f"npm:{key}" for key, _ in tpl.manager_production_entries(lock)))
         self.assertEqual(len(comps), len(tpl.manager_dependencies(lock, policy)))
         self.assertTrue(all(c["purl"].startswith("pkg:npm/") and len(c["hashes"][0]["content"]) == 128 for c in comps))
+        # optional: the lock's `optional` entries (pg-cloudflare) plus the devOptional type-only packages
+        # (@types/react, @types/react-dom, csstype), computed from the lock rather than hardcoded.
+        expected_optional = sorted(f"npm:{key}" for key, data in tpl.manager_production_entries(lock)
+                                   if data.get("optional") is True or data.get("devOptional") is True)
+        self.assertEqual(sorted(c["bom-ref"] for c in comps if c["scope"] == "optional"), expected_optional)
+        self.assertEqual(len(expected_optional), 4)
 
     def test_real_dependency_inventory_includes_dbt_ci_lock_not_research(self):
         sources = {p["value"] for c in sbom.dependency_components(ROOT) for p in c["properties"]
