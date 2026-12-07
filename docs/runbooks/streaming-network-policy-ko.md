@@ -71,7 +71,7 @@ Keycloak, JobManager 8081, S3: 마지막 동기화 때 실행), 게이트웨이�
 |---|---|---|---|
 | 전체 | → `kube-system` `kube-dns` UDP/TCP 53 | `allow-cluster-dns` | 이름 해석 |
 | Kafka 노드 | ← 다른 노드·클러스터 오퍼레이터 9090; ← 그들과 엔티티 오퍼레이터 9091; ← 클러스터 오퍼레이터 8443 | `kafka-ingress` | KRaft 쿼럼, 복제·내부 클라이언트, Kafka 에이전트(Strimzi 생성 정책과 같은 피어) |
-| Kafka 노드 | ← `flink-cluster`, 브로커 자신 9092; ← `clickstream-gen`(D-KTLS-2)과 `debezium-connect`(D-KTLS-4) SCRAM TLS 포트(9095), `strimzi.scramTlsListener.enabled=false`이면 대신 9092 | `kafka-ingress` | 평문·TLS 클라이언트 리스너(`strimzi.oauthListener`면 9092 규칙 없음) |
+| Kafka 노드 | ← `flink-cluster`, 브로커 자신 9092; ← `clickstream-gen`(D-KTLS-2), `debezium-connect`(D-KTLS-4), `flink-cluster`(D-KTLS-5a) SCRAM TLS 포트(9095), 앞의 둘은 `strimzi.scramTlsListener.enabled=false`이면 대신 9092; `flink-cluster`는 실행 중인 잡의 소유자 승인 전환(D-KTLS-5b)까지 9092도 유지 | `kafka-ingress` | 평문·TLS 클라이언트 리스너(`strimzi.oauthListener`면 9092 규칙 없음) |
 | Kafka 노드 | → Kubernetes API(기동 시에만: KRaft 스토리지 포맷 단계와 서버 기동 중 trustbundle·브로커별 Secret 조회, D-NP-STREAM-API-1) | `kafka-broker-kube-apiserver-egress` | 없으면 재시작한 브로커가 `Failed to retrieve Secret beluga-kafka-trustbundle`로 크래시 루프 |
 | Kafka 노드 | → 다른 노드 9090/9091/9092 | `kafka-egress` | 쿼럼, 복제, 브로커 안 Kafka CLI; `strimzi.oauthListener`면 `platform-system` `app=apisix` 443(게이트웨이 경유 JWKS)도 |
 | Strimzi 클러스터 오퍼레이터 | → Kafka 노드 9090/9091/8443; Kubernetes API | `strimzi-operator-egress`, `strimzi-operator-kube-apiserver-egress` | 리컨실, admin 클라이언트, 브로커 상태 |
@@ -81,7 +81,7 @@ Keycloak, JobManager 8081, S3: 마지막 동기화 때 실행), 게이트웨이�
 | `debezium-register-shop` | → `debezium-connect` 8083 | `debezium-register-shop-egress` | 커넥터 설정 `curl PUT` |
 | `clickstream-gen` | → Kafka SCRAM TLS 포트; `pypi.org`/`files.pythonhosted.org` 443 | `clickstream-gen-egress`, `clickstream-gen-package-index-egress` | 프로듀서; 시작 시 `pip install --require-hashes` |
 | `flink-cluster` | ← VictoriaMetrics 9249; ← 게이트웨이, `manager-domain-api`, `flink-sql-submit`, Flink 오퍼레이터, 자기 자신 8081; ← 자기 자신 6121-6125 | `flink-cluster-ingress`(변경 없음, 이제 sync-wave -3) | 메트릭, REST/UI, RPC/blob/data |
-| `flink-cluster` | → 자기 자신 8081/6121-6125, Kafka 9092, `lakehouse` `app=lakekeeper` 8181, `storage` `app=seaweedfs` S3 포트, `iam` `app=keycloak` 8080; Kubernetes API | `flink-cluster-egress`, `flink-cluster-kube-apiserver-egress` | JM/TM RPC, Kafka 소스, Iceberg 카탈로그·데이터, HA 저장소·체크포인트, 카탈로그 토큰, 네이티브 리소스 매니저·Kubernetes HA |
+| `flink-cluster` | → 자기 자신 8081/6121-6125, Kafka 9092(D-KTLS-5b까지 실행 중인 잡)와 SCRAM TLS 포트(렌더된 SQL, D-KTLS-5a), `lakehouse` `app=lakekeeper` 8181, `storage` `app=seaweedfs` S3 포트, `iam` `app=keycloak` 8080; Kubernetes API | `flink-cluster-egress`, `flink-cluster-kube-apiserver-egress` | JM/TM RPC, Kafka 소스, Iceberg 카탈로그·데이터, HA 저장소·체크포인트, 카탈로그 토큰, 네이티브 리소스 매니저·Kubernetes HA |
 | `flink-sql-submit` | → JobManager 8081, Lakekeeper 8181, S3, Keycloak 8080 | `flink-sql-submit-egress` | jobs/overview·제출, 웨어하우스 확인, 카탈로그 플래닝 |
 | Flink 오퍼레이터 | → JobManager 8081; Kubernetes API | `flink-operator-egress`, `flink-operator-kube-apiserver-egress` | 세션 클러스터 관측, FlinkDeployment 리컨실 |
 

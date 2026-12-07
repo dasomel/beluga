@@ -2,6 +2,32 @@
 ---
 {{- define "beluga-data.hook.flink-sql-files" -}}
 {{- if .Values.flink.sqlJobsEnabled }}
+{{- $lkAuthOptions := ternary "    'rest.auth.type' = 'oauth2',\n    'oauth2-server-uri' = 'http://keycloak.iam.svc.cluster.local:8080/realms/beluga/protocol/openid-connect/token',\n    'credential' = '__FLINK_LAKEKEEPER_CREDENTIAL__',\n    'scope' = 'lakekeeper',\n" "" .Values.lakekeeper.openfga.enabled }}
+{{- /*
+D-KTLS-5a (#6): the Kafka connection options of every SQL Kafka source (the __KAFKA_CLIENT_OPTIONS__ line).
+With strimzi.scramTlsListener.enabled they name the SCRAM-SHA-512-over-TLS listener (bootstrap FQDN in the broker
+certificate SANs) as the KafkaUser flink-sql. The password is never rendered: the JAAS line carries the Kafka
+config-provider reference ${dir:/kafka-user:password}, which the Kafka client resolves on the JobManager (source
+enumerator) and the TaskManagers (readers) from the Secret flink-sql key `password` mounted read-only at
+/kafka-user (05-flink-operator.yaml); the CA is the Strimzi cluster CA ca.crt at /kafka-ca. Class names carry the
+connector's shading prefix (flink-sql-connector-kafka relocates org.apache.kafka). Rendered here by Helm, not by the
+submit Job's sed (which only fills the S3/Lakekeeper placeholders and does not touch `$` or `/` in the file).
+The submit Job skips pipelines that are already active (#114), so running jobs keep their 9092 job graph until
+the owner-approved cutover (D-KTLS-5b, docs/kafka-tls-migration.md). Off: the plaintext 9092 option as before.
+*/}}
+{{- $kafkaOptions := "    'properties.bootstrap.servers' = 'beluga-kafka-kafka-bootstrap:9092'," }}
+{{- if .Values.strimzi.scramTlsListener.enabled }}
+{{- $kafkaOptions = list
+  (printf "    'properties.bootstrap.servers' = 'beluga-kafka-kafka-bootstrap.streaming.svc.cluster.local:%d'," (int .Values.strimzi.scramTlsListener.port))
+  "    'properties.security.protocol' = 'SASL_SSL',"
+  "    'properties.sasl.mechanism' = 'SCRAM-SHA-512',"
+  "    'properties.ssl.truststore.type' = 'PEM',"
+  "    'properties.ssl.truststore.location' = '/kafka-ca/ca.crt',"
+  "    'properties.config.providers' = 'dir',"
+  "    'properties.config.providers.dir.class' = 'org.apache.flink.kafka.shaded.org.apache.kafka.common.config.provider.DirectoryConfigProvider',"
+  `    'properties.sasl.jaas.config' = 'org.apache.flink.kafka.shaded.org.apache.kafka.common.security.scram.ScramLoginModule required username="flink-sql" password="${dir:/kafka-user:password}";',`
+  | join "\n" }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -12,12 +38,10 @@ metadata:
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
     argocd.argoproj.io/sync-wave: "1"
 data:
-  events_sessionization.sql: |-
-{{ .Files.Get "files/flink-sql/events_sessionization.sql" | replace "__LK_AUTH_OPTIONS__" (ternary "    'rest.auth.type' = 'oauth2',\n    'oauth2-server-uri' = 'http://keycloak.iam.svc.cluster.local:8080/realms/beluga/protocol/openid-connect/token',\n    'credential' = '__FLINK_LAKEKEEPER_CREDENTIAL__',\n    'scope' = 'lakekeeper',\n" "" .Values.lakekeeper.openfga.enabled) | indent 4 }}
-  cdc_orders.sql: |-
-{{ .Files.Get "files/flink-sql/cdc_orders.sql" | replace "__LK_AUTH_OPTIONS__" (ternary "    'rest.auth.type' = 'oauth2',\n    'oauth2-server-uri' = 'http://keycloak.iam.svc.cluster.local:8080/realms/beluga/protocol/openid-connect/token',\n    'credential' = '__FLINK_LAKEKEEPER_CREDENTIAL__',\n    'scope' = 'lakekeeper',\n" "" .Values.lakekeeper.openfga.enabled) | indent 4 }}
-  cdc_customers.sql: |-
-{{ .Files.Get "files/flink-sql/cdc_customers.sql" | replace "__LK_AUTH_OPTIONS__" (ternary "    'rest.auth.type' = 'oauth2',\n    'oauth2-server-uri' = 'http://keycloak.iam.svc.cluster.local:8080/realms/beluga/protocol/openid-connect/token',\n    'credential' = '__FLINK_LAKEKEEPER_CREDENTIAL__',\n    'scope' = 'lakekeeper',\n" "" .Values.lakekeeper.openfga.enabled) | indent 4 }}
+{{- range $file := list "events_sessionization" "cdc_orders" "cdc_customers" }}
+  {{ $file }}.sql: |-
+{{ $.Files.Get (printf "files/flink-sql/%s.sql" $file) | replace "__LK_AUTH_OPTIONS__" $lkAuthOptions | replace "__KAFKA_CLIENT_OPTIONS__" $kafkaOptions | indent 4 }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{ include "beluga-data.hook.flink-sql-files" . }}
@@ -141,7 +165,16 @@ spec:
               # D2: 활성 상태 = RUNNING/CREATED/INITIALIZING/RESTARTING/RECONCILING/CANCELLING/
               # FAILING. FAILED/CANCELED/FINISHED는 의도적으로 제외 — 이미 죽은 파이프라인의
               # 재제출은 사고가 아니라 원하는 자동 복구 동작이다.
-              ACTIVE_STATE_RE='"state":"(RUNNING|CREATED|INITIALIZING|RESTARTING|RECONCILING|CANCELLING|FAILING)"'
+              # D-KTLS-5a: SUSPENDED도 활성으로 본다. HA 세션 클러스터에서 SUSPENDED는 JobManager 종료
+              # 중에만 보이며(잡 그래프는 HA 저장소에 남아 새 JobManager가 복구한다), 이때 제출하면
+              # 같은 파이프라인이 savepoint 없이 중복 제출된다.
+              ACTIVE_STATE_RE='"state":"(RUNNING|CREATED|INITIALIZING|RESTARTING|RECONCILING|CANCELLING|FAILING|SUSPENDED)"'
+              # D-KTLS-5a: 제출 전 두 번째 jobs/overview 조회까지의 대기(초). 이 훅(wave 1)은 같은 sync의
+              # FlinkDeployment 파드 템플릿 변경으로 JobManager가 재시작하는 동안 돌 수 있다. ArgoCD는
+              # reconciliationStatus가 아직 DEPLOYED인 동안 FlinkDeployment를 Healthy로 보고, 오퍼레이터는
+              # UPGRADING을 기록하기 전에 세션 클러스터를 지운다. 그 사이 이전 dispatcher가 잡을 잠깐
+              # 빠뜨리거나 SUSPENDED로 보일 수 있으므로, 두 조회가 모두 성공하고 둘 다 비활성일 때만 제출한다.
+              GUARD_RECHECK_SECONDS=30
 
               # $1: jobs/overview 응답 본문(이미 fetch된 문자열), $2: pipeline name.
               # sh에는 pipefail이 없어, curl 실패를 이 파이프라인 안에 두면 마지막 단계(sed)가
@@ -188,6 +221,17 @@ spec:
                 state=$(active_job_state "${OVERVIEW}" "${name}")
                 if [ -n "${state}" ]; then
                   echo "SKIP ${name} already ${state}"
+                  return
+                fi
+                echo "${name} not active; re-checking jobs/overview in ${GUARD_RECHECK_SECONDS}s (JobManager restart window, D-KTLS-5a)"
+                sleep "${GUARD_RECHECK_SECONDS}"
+                OVERVIEW=$(curl -sf http://flink-cluster-rest:8081/jobs/overview 2>/dev/null) || {
+                  echo "jobs/overview re-check FAILED — refusing to submit ${name} (fail-closed, 이슈 #114)"
+                  exit 1
+                }
+                state=$(active_job_state "${OVERVIEW}" "${name}")
+                if [ -n "${state}" ]; then
+                  echo "SKIP ${name} ${state} on re-check"
                   return
                 fi
                 echo "SUBMIT ${name}"

@@ -20,8 +20,9 @@ AUTH_TYPES = {"scram-sha-512", "tls", "oauth", "custom"}
 BASELINE = {
     "Kafka/streaming/beluga-kafka/listener/plain": {
         "attributes": {"name": "plain", "port": 9092, "type": "internal", "tls": False, "authentication": None},
-        "reason": "internal plain listener has tls:false and no authentication; kept while clients move to the "
-                  "SCRAM-over-TLS listener one at a time (docs/kafka-tls-migration.md: the Flink SQL jobs remain)",
+        "reason": "internal plain listener has tls:false and no authentication; no rendered client uses it any more, "
+                  "but the Flink SQL jobs submitted before D-KTLS-5a still run on it until the owner-approved "
+                  "cutover (D-KTLS-5b), after which it is removed (docs/kafka-tls-migration.md)",
         "issue": "#6",
         "owner": "dasomel",
         "review_by": "2027-03-31",
@@ -35,12 +36,15 @@ BASELINE = {
     },
 }
 REQUIRED_BASELINE_FIELDS = ("attributes", "reason", "issue", "owner", "review_by")
-# Clients still on the plaintext 9092 listener. A client leaves this set when it moves to the
-# TLS listener (D-KTLS-2 moved clickstream-gen, D-KTLS-4 debezium-connect); the gate fails if a listed
-# client stops being observed (update the set) or an unlisted one appears on 9092 (a regression).
-PLAINTEXT_CLIENTS = {
-    "ConfigMap/streaming/flink-sql-files/bootstrap",
-}
+# Rendered clients still on the plaintext 9092 listener. A client leaves this set when it moves to the
+# TLS listener (D-KTLS-2 moved clickstream-gen, D-KTLS-4 debezium-connect, D-KTLS-5a the Flink SQL files);
+# the gate fails if a listed client stops being observed (update the set) or an unlisted one appears on 9092
+# (a regression). Empty now, so any rendered 9092 client fails the gate. The running Flink jobs are not a
+# rendered client (their job graph predates D-KTLS-5a), so the plain listener's baseline entry stays until
+# the D-KTLS-5b cutover.
+PLAINTEXT_CLIENTS: set[str] = set()
+# A Kafka bootstrap address on the plaintext port: the short Service name or any FQDN form of it.
+PLAINTEXT_BOOTSTRAP = re.compile(r"beluga-kafka-kafka-bootstrap(?:\.streaming(?:\.svc(?:\.cluster\.local)?)?)?:9092\b")
 
 
 def baseline_entry_errors(baseline: dict, today: datetime.date) -> list[str]:
@@ -178,7 +182,7 @@ def violations(resources: list[dict]) -> dict[str, str]:
         if resource.get("kind") not in ("Deployment", "ConfigMap"):
             continue
         text = yaml.safe_dump(resource, sort_keys=False)
-        if "beluga-kafka-kafka-bootstrap:9092" in text or "bootstrap.servers:9092" in text:
+        if PLAINTEXT_BOOTSTRAP.search(text) or "bootstrap.servers:9092" in text:
             observations[f"{identity(resource)}/bootstrap"] = (
                 f"{resource.get('kind')} references plaintext Kafka bootstrap port 9092")
     violations.last_observations = observations
@@ -350,8 +354,9 @@ spec:
     if "Kafka/streaming/beluga-kafka/listener/external" not in combo_violations:
         raise AssertionError("external nodeport listener gap not detected in oauth+external combination")
 
-    # D-KTLS-1/2/4: the default render carries the SCRAM-over-TLS listener and the migrated clients'
-    # KafkaUsers, and neither the clickstream generator nor Debezium Connect references the plaintext port.
+    # D-KTLS-1/2/4/5a: the default render carries the SCRAM-over-TLS listener and the migrated clients'
+    # KafkaUsers, and no client (clickstream generator, Debezium Connect, Flink SQL files) references the
+    # plaintext port.
     default_docs = parse_resources(default_manifest)
     default_listeners = [
         listener
@@ -367,13 +372,36 @@ spec:
     users = {(d.get("metadata") or {}).get("name"): d for d in default_docs if d.get("kind") == "KafkaUser"}
     if ((users.get("clickstream-gen") or {}).get("spec") or {}).get("authentication", {}).get("type") != "scram-sha-512":
         raise AssertionError("KafkaUser clickstream-gen with scram-sha-512 missing from the default render")
-    if ((users.get("debezium-connect") or {}).get("spec") or {}).get("authentication", {}).get("type") != "scram-sha-512":
-        raise AssertionError("KafkaUser debezium-connect with scram-sha-512 missing from the default render")
+    for name in ("debezium-connect", "flink-sql"):
+        if ((users.get(name) or {}).get("spec") or {}).get("authentication", {}).get("type") != "scram-sha-512":
+            raise AssertionError(f"KafkaUser {name} with scram-sha-512 missing from the default render")
     violations(default_docs)
-    if any("clickstream" in key or "debezium" in key for key in violations.last_observations):
-        raise AssertionError("clickstream generator or Debezium Connect still references the plaintext 9092 bootstrap")
+    if any(word in key for key in violations.last_observations for word in ("clickstream", "debezium", "flink")):
+        raise AssertionError("clickstream generator, Debezium Connect or the Flink SQL files still reference the plaintext 9092 bootstrap")
     if violations.last_observations.keys() != PLAINTEXT_CLIENTS:
         raise AssertionError(f"plaintext clients changed: {sorted(violations.last_observations)} != {sorted(PLAINTEXT_CLIENTS)}")
+    # With PLAINTEXT_CLIENTS empty the gate must still see a 9092 client: the listener rollback render
+    # (strimzi.scramTlsListener.enabled=false) puts the three migrated clients back on 9092, and a new client
+    # naming any spelling of the bootstrap address on 9092 is observed (main() then fails its exact-set check).
+    violations(parse_resources(render("beluga-data", False, False, scram_tls=False)))
+    rollback_clients = set(violations.last_observations)
+    expected_rollback = {"Deployment/streaming/clickstream-gen/bootstrap", "Deployment/streaming/debezium-connect/bootstrap",
+                         "ConfigMap/streaming/flink-sql-files/bootstrap"}
+    if rollback_clients != expected_rollback:
+        raise AssertionError(f"listener rollback render did not surface the 9092 clients: {sorted(rollback_clients)}")
+
+    def client(name: str, address: str) -> dict:
+        return {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": name, "namespace": "streaming"},
+                "spec": {"template": {"spec": {"containers": [{"name": "c", "env": [{"name": "B", "value": address}]}]}}}}
+
+    for address in ("beluga-kafka-kafka-bootstrap:9092", "beluga-kafka-kafka-bootstrap.streaming:9092",
+                    "beluga-kafka-kafka-bootstrap.streaming.svc.cluster.local:9092"):
+        violations(default_docs + [client("new", address)])
+        if set(violations.last_observations) - PLAINTEXT_CLIENTS != {"Deployment/streaming/new/bootstrap"}:
+            raise AssertionError(f"new plaintext client on {address} was not observed: {violations.last_observations}")
+    violations(default_docs + [client("tls", "beluga-kafka-kafka-bootstrap.streaming.svc.cluster.local:9095")])
+    if violations.last_observations:
+        raise AssertionError(f"TLS client observed as plaintext: {violations.last_observations}")
     # The TLS listener stays when the OAuth listener replaces plain 9092.
     if not any(l.get("name") == "tls" for l in oauth_listeners):
         raise AssertionError("TLS listener must stay when oauthListener=true")
@@ -389,7 +417,7 @@ spec:
     if not any("issue must be" in e for e in baseline_entry_errors({"k": dict(sample["k"], issue="six")}, datetime.date(2026, 12, 1))):
         raise AssertionError("baseline entry without an issue reference was not rejected")
 
-    return len(fixtures) + 15
+    return len(fixtures) + 20
 
 
 def render(
@@ -399,6 +427,7 @@ def render(
     oauth: bool = False,
     acl: bool = False,
     external: bool | None = None,
+    scram_tls: bool | None = None,
 ) -> str:
     command = ["helm", "template", str(REPO_ROOT / "gitops/charts" / chart)]
     if chart == "beluga-data":
@@ -410,6 +439,8 @@ def render(
         ]
         if external is not None:
             command += ["--set", f"strimzi.externalListenerEnabled={str(external).lower()}"]
+        if scram_tls is not None:
+            command += ["--set", f"strimzi.scramTlsListener.enabled={str(scram_tls).lower()}"]
     result = subprocess.run(
         command,
         capture_output=True,

@@ -73,6 +73,9 @@ OPERATOR_CREDENTIAL_KEYS = {
     "clickstream-gen": ("streaming", "password"),
     # D-KTLS-4 (#6): 같은 Secret의 sasl.jaas.config(SCRAM 로그인 모듈 + 비밀번호)를 Kafka Connect가 그대로 쓴다.
     "debezium-connect": ("streaming", "sasl.jaas.config"),
+    # D-KTLS-5a (#6): Flink JobManager/TaskManager에 password 키만 파일로 투영한다(items). SQL의 JAAS 줄은
+    # Kafka DirectoryConfigProvider 참조(${dir:/kafka-user:password})라 비밀번호가 SQL·ConfigMap에 남지 않는다.
+    "flink-sql": ("streaming", "password"),
 }
 
 # D-MSSO-15: GitHub App 개인 키는 TLS 인증서가 아니다(GitHub가 발급, 소유자가 Secret으로 주입, JWT 서명 전용).

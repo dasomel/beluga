@@ -11,6 +11,7 @@
 {{- fail "flink.haHandleGuard.startupWaitSeconds must be between 0 and 3600" }}
 {{- end }}
 {{- $haDir := printf "s3://%s/%s/ha" .Values.flink.storage.bucket .Values.flink.storage.systemPrefix }}
+{{- $kafkaTls := .Values.strimzi.scramTlsListener.enabled }}
 apiVersion: flink.apache.org/v1beta1
 kind: FlinkDeployment
 metadata:
@@ -70,7 +71,9 @@ spec:
     # The operator merges this template into spec.podTemplate (arrays by index unless
     # merge-arrays-by-name is set). `containers[0]` therefore repeats only the main container's
     # name and storage bounds, which check-k8s-security-baseline.py requires on every role
-    # template; it must stay first and must not add other fields.
+    # template; it must stay first and must not add other fields (its volumeMounts come from the
+    # top-level template). `volumes` likewise starts with the top-level list (D-KTLS-5a Kafka client
+    # volumes, same order, from one helper) and only then adds ha-handle-guard, so the merge appends it.
     # Cost: start-up waits up to startupWaitSeconds while storage is down and up to graceSeconds
     # when a handle looks broken; init containers do not rerun on a container restart, so a handle
     # that breaks under a live pod needs a pod delete; in repair mode the affected job restarts
@@ -146,6 +149,9 @@ spec:
               limits:
                 ephemeral-storage: 2Gi
         volumes:
+          {{- if $kafkaTls }}
+          {{- include "beluga-data.flinkKafkaClientVolumes" . | nindent 10 }}
+          {{- end }}
           - name: ha-handle-guard
             configMap:
               name: flink-ha-handle-guard
@@ -241,6 +247,24 @@ spec:
               value: |
                 s3.access-key: $(FLINK_S3_ACCESS_KEY)
                 s3.secret-key: $(FLINK_S3_SECRET_KEY)
+          {{- if $kafkaTls }}
+          # D-KTLS-5a (#6): the SQL jobs' Kafka sources run on the JobManager (split enumerator, admin client)
+          # and the TaskManagers (readers), so both mount the cluster CA and the flink-sql password read-only
+          # (_flink-kafka-client.tpl). The SQL references them as /kafka-ca/ca.crt and
+          # ${dir:/kafka-user:password}; Kafka reads the password file whenever it builds a client, while the
+          # PEM CA is read once per client, so a renewed cluster CA needs a job restart.
+          # Cost: the JobManager and TaskManagers restart once when this lands (jobs resume from the HA store).
+          # Escape hatch: strimzi.scramTlsListener.enabled=false.
+          volumeMounts:
+            - name: kafka-ca
+              mountPath: /kafka-ca
+              readOnly: true
+            - name: kafka-user
+              mountPath: /kafka-user
+              readOnly: true
+      volumes:
+        {{- include "beluga-data.flinkKafkaClientVolumes" . | nindent 8 }}
+          {{- end }}
 # SA `flink`(잡 실행용)과 RBAC은 flink-kubernetes-operator Helm 차트가 생성·소유한다 —
 # 여기서 중복 정의하면 Helm 소유권 검증에 걸려 오퍼레이터 설치가 실패 (E2E 실측)
 ---

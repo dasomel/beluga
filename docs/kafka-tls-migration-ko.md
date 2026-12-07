@@ -59,6 +59,85 @@ Flink 잡이 함께 멈추므로 단계별로 진행한다. 먼저 TLS 리스너
     커밋된 오프셋에서 이어 가고, 그 사이 복제 슬롯이 WAL을 보존한다.
   - **탈출구:** `strimzi.scramTlsListener.enabled: false`(KafkaUser 제거, Connect와 그
     NetworkPolicy는 9092로 복귀).
+- **D-KTLS-5a: Flink SQL 잡은 차트에서 준비만 하고, 실행 중인 잡은 아직 옮기지 않는다.** SQL 파일
+  (`files/flink-sql/*.sql`)마다 Kafka 소스에 `__KAFKA_CLIENT_OPTIONS__` 줄이 있고, Helm이
+  `flink-sql-files` ConfigMap(`14-flink-jobs.yaml`)에서 이 줄을 채운다. 리스너가 켜져 있으면 옵션은
+  bootstrap FQDN의 9095, `SASL_SSL`, `SCRAM-SHA-512`, `/kafka-ca/ca.crt`의 PEM truststore, KafkaUser
+  `flink-sql`의 JAAS 줄이다. JAAS 줄의 비밀번호 자리에는 `${dir:/kafka-user:password}`가 들어간다.
+  - **SQL에 비밀번호가 없다:** 클라이언트를 만들 때 Kafka의 `DirectoryConfigProvider`가 이 참조를
+    푼다. JobManager(split enumerator, admin 클라이언트)와 TaskManager(reader)에서 모두 그렇다.
+    읽는 파일은 `password`이고, `/kafka-user`에 읽기 전용으로 마운트한 Secret `flink-sql`의 유일한
+    키다. ConfigMap, 제출 Job, 잡 그래프에는 참조만 남는다. 제출 Job의 `sed`는 S3·Lakekeeper
+    자리표시자만 채우고 이 줄은 건드리지 않는다.
+  - **shading된 클래스 이름:** `flink-sql-connector-kafka-3.4.0-1.20`은 `org.apache.kafka`를
+    `org.apache.flink.kafka.shaded.org.apache.kafka`로 옮겨 담는다. 그래서 provider 클래스와 JAAS 줄의
+    `ScramLoginModule`도 이 접두사를 쓴다.
+  - **로컬 확인(2026-12-08):** `flink:1.20.0-java17`에 커넥터 jar(sha256은 `images/flink/Dockerfile`과
+    같음)를 두고 확인했다. shading된 `ConsumerConfig`가 Secret 볼륨처럼 만든 디렉터리
+    (`password -> ..data/password`, `..data -> <타임스탬프 디렉터리>`)에서 비밀번호를 풀었고, 로그에는
+    `[hidden]`으로 찍혔다. 렌더된 옵션으로 `KafkaConsumer`와 `AdminClient`가 만들어졌다(SCRAM 로그인,
+    PEM truststore). `sql-client`는 렌더된 `CREATE TABLE`(JAAS 리터럴 안의 `;` 포함)을 파싱했고,
+    비밀번호 파일 없이 `EXPLAIN`을 계획했다.
+  - **파드:** FlinkDeployment 최상위 `podTemplate`(JobManager와 TaskManager)이 `flink-main-container`에
+    `kafka-ca`(`beluga-kafka-cluster-ca-cert`의 `ca.crt`만)와 `kafka-user`(`flink-sql`의 `password`만)를
+    읽기 전용으로 마운트한다. 오퍼레이터는 `jobManager.podTemplate`을 배열 원소별로 합친다
+    (`FlinkUtils.mergePodTemplates`, merge-arrays-by-name 미설정). 그래서 JobManager의 `volumes`는 같은
+    헬퍼에서 나온 같은 두 항목으로 시작하고, 그 뒤에 `ha-handle-guard`를 둔다. 다른 항목을 두면 소스가
+    둘인 볼륨 하나로 합쳐진다.
+  - **ACL**(클러스터 인가가 켜진 곳에서만): `cdc.shop.public.orders`, `cdc.shop.public.customers`,
+    `events.clickstream`에 Read와 Describe. 그룹 `flink-cdc-orders-group`, `flink-cdc-customers-group`,
+    `flink-events-group`에 Read(오프셋 조회와 체크포인트마다의 커밋).
+  - **NetworkPolicy:** `flink-cluster`는 브로커 ingress와 `flink-cluster-egress` 모두에서 TLS 포트를
+    얻고 9092도 유지한다. `tests/42`가 JobManager가 둘 다에 닿는지 확인한다.
+  - **잡이 9092에 남는 이유:** 제출 훅은 이미 활성인 파이프라인을 건너뛰고(#114), 실행 중인 잡은
+    제출될 때의 잡 그래프를 유지한다. 훅은 SUSPENDED도 활성으로 본다(HA JobManager가 종료하는 동안에만
+    보인다). 또 `GUARD_RECHECK_SECONDS`(30초) 간격의 `/jobs/overview` 두 번 조회가 모두 성공하고 둘 다
+    비활성일 때만 제출하며, 조회가 실패하면 제출하지 않고 종료한다. 이 변경으로 JobManager가 재시작하는
+    동안 훅이 도는 경우를 막는다.
+  - **"소유자 승인 전환"은 세 잡이 모두 활성으로 남아 있는 동안에만 성립한다.** 다음 동기화(auto-sync와
+    selfHeal이 켜져 있다) 때 FAILED, CANCELED, FINISHED인 파이프라인은 훅이 새 SQL로, 9095로, savepoint
+    없이 다시 제출한다. 이것은 오류가 아니라 의도된 복구 경로이며, `events_sessionization`에는 아래
+    `events_enriched` 주의가 그대로 적용된다.
+  - **9095 잡에는 Secret `flink-sql`이 필요하다.** `kafka-user` 볼륨은 `optional: true`라서, Secret이
+    없어도(User Operator가 아직 만들지 않았거나 KafkaUser가 Ready가 아님) JobManager와 TaskManager가
+    ContainerCreating에 묶이지 않고 9092 잡은 계속 돈다. 이때 9095 잡은 비밀번호 파일이 없어 Kafka
+    로그인에 실패하고, Secret이 생기면 파일이 나타난다.
+  - **비용:** 새 볼륨 때문에 JobManager와 TaskManager가 한 번 재시작한다. 잡은 Kubernetes HA 저장소와
+    마지막 체크포인트에서 이어 가며, 여전히 9092를 쓴다.
+  - **탈출구:** `strimzi.scramTlsListener.enabled: false`이면 이전 9092 옵션이 그대로 렌더된다.
+    KafkaUser와 볼륨은 빠진다.
+- **D-KTLS-5b: 전환(소유자 승인, 별도 변경).** 2~4단계는 잡 하나씩 진행한다.
+  0. 자동 동기화를 끈다. 부모부터: `argocd app set beluga-root --sync-policy none`, 이어서
+     `argocd app set beluga-data --sync-policy none`(`beluga-data`만 끄면 `beluga-root` selfHeal이 git에서
+     자동 동기화를 되살린다). `argocd app get <app> -o json | jq '.spec.syncPolicy.automated'`가 null인지
+     확인한다. 끄지 않으면 다음 동기화의 훅이 멈춘 잡(2단계 뒤 FINISHED)을 savepoint 없이 다시 제출한다.
+  1. 사전 조건을 확인한다: `kubectl -n streaming get kafkauser flink-sql`이 Ready다. JobManager와
+     TaskManager 하나에서 `test -r /kafka-user/password`와 `test -r /kafka-ca/ca.crt`가 성공한다(파일은
+     출력하지 않는다). `tests/42`가 통과한다.
+  2. JobManager REST API로 savepoint를 남기고 drain 없이 잡을 멈춘다: `POST /jobs/<jid>/stop`에
+     `{"targetDirectory": "s3://beluga-lake/flink-system/savepoints", "drain": false}`. `--drain`은 쓰지
+     않는다. 열린 윈도를 모두 일찍 닫는다(아래 주의 참고).
+  3. 다시 제출하기 직전에 `/jobs/overview`를 읽어 그 파이프라인 이름의 활성 잡이 없는지(그사이 훅이 다시
+     제출하지 않았는지) 확인한다. 있으면 여기서 멈추고 두 번째 잡을 제출하지 않는다.
+     같은 파일 앞에 `SET 'execution.savepoint.path' = '<savepoint 경로>';`를 붙여 다시 제출한다.
+     `sql-client`로 `flink-cluster-rest:8081`에 제출하고, 자리표시자는 제출 훅과 같이 채운다. 그다음 새
+     잡이 RUNNING인지, JobManager 로그에 `security.protocol = SASL_SSL`과 9095 bootstrap이 보이는지
+     확인한다. 바뀐 것은 Kafka 옵션뿐이므로 연산자 상태가 새 플랜에 맞을 것으로 예상하지만, 확인하지는
+     않았다.
+  4. 복원이 거부되면 savepoint 없이 다시 제출한다(수동 `argocd app sync beluga-data`가 훅을 돌린다).
+     CDC 잡은 기본 키로 upsert하고(`write.upsert.enabled`) 커밋된 그룹 오프셋에서 이어 가므로 잃는 것이
+     없다.
+  5. 세 잡이 모두 9095로 RUNNING이 되면 자동 동기화를 다시 켠다. 자식부터:
+     `argocd app set beluga-data --sync-policy automated --auto-prune --self-heal`, 이어서 `beluga-root`도
+     같게 하고 `.spec.syncPolicy.automated`를 다시 확인한다. 그러면 훅은 세 잡을 모두 SKIP한다.
+  6. 그다음 `kafka-ingress`, `flink-cluster-egress`, `tests/42`에서 `flink-cluster`의 9092를 빼고, 아래
+     표의 4단계로 간다.
+  - **`events_enriched` 윈도 주의:** `events_sessionization`은 열린 1분 윈도(이벤트 시간, 워터마크 지연
+    5초)를 상태로 가진다. Kafka 오프셋은 체크포인트마다 커밋되고, 그 커밋은 아직 열린 윈도에 있는
+    이벤트까지 포함한다. savepoint 없이 재시작하면 그 부분 집계를 잃는다. 그러면 전환 시점에 열려 있던
+    윈도(약 1~2분)가 너무 작은 `event_count`/`total_duration_ms`로 기록된다. `--drain`이면 열린 윈도가
+    부분 집계로 일찍 닫히고, 재시작 뒤 이벤트가 같은 `(user_id, window_start)`에 두 번째 행을 더한다.
+    싱크는 upsert하지 않고 append한다. 이 행들을 정확히 지키는 방법은 drain 없는 savepoint뿐이다.
 
 ## 클라이언트와 순서
 
@@ -66,8 +145,8 @@ Flink 잡이 함께 멈추므로 단계별로 진행한다. 먼저 TLS 리스너
 |---|---|---|---|
 | 1 | 클릭스트림 생성기(`Deployment/streaming/clickstream-gen`) | `KAFKA_BOOTSTRAP` 환경 변수 | 옮김(D-KTLS-2) |
 | 2 | Debezium Connect(`Deployment/streaming/debezium-connect`, PostgreSQL CDC) | `BOOTSTRAP_SERVERS` 환경 변수, `CONNECT_*`·`CONNECT_PRODUCER_*`·`CONNECT_CONSUMER_*` 보안 설정 | 차트에서 옮김(D-KTLS-4). 라이브 롤아웃은 ArgoCD 동기화와 `tests/02`·`tests/29`·`tests/42` 통과 전까지 대기(단일 worker가 재시작하는 동안 CDC가 멈춘다) |
-| 3 | Flink SQL 잡(`ConfigMap/streaming/flink-sql-files`: `cdc_orders`, `cdc_customers`, `events_sessionization`) | 각 잡의 `properties.bootstrap.servers` | 다음: 커넥터 옵션에 `properties.security.protocol`, `properties.sasl.*`와 TaskManager가 읽을 수 있는 truststore가 필요하다. 잡을 다시 제출하고 커밋된 그룹 오프셋에서 이어 간다 |
-| 4 | `plain`(9092) 제거 | — | 게이트의 클라이언트 목록이 비면 진행하고 기준 항목을 지운다 |
+| 3 | Flink SQL 잡(`ConfigMap/streaming/flink-sql-files`: `cdc_orders`, `cdc_customers`, `events_sessionization`) | 각 잡 소스의 Kafka 옵션(`__KAFKA_CLIENT_OPTIONS__`), JobManager와 TaskManager에 마운트한 파일 | 차트 준비 완료(D-KTLS-5a). 실행 중인 잡은 전환(D-KTLS-5b: savepoint로 멈추고 다시 제출, 소유자 승인) 전까지 9092에 남는다 |
+| 4 | `plain`(9092) 제거 | — | D-KTLS-5b 다음. 게이트의 렌더 클라이언트 목록은 이미 비었지만 실행 중인 Flink 잡이 아직 9092를 쓴다. 그다음 기준 항목을 지운다 |
 | — | 외부 NodePort 리스너(9094) | 명시적 활성화 때만 | 기본은 꺼져 있다. 랩 밖에서 켜려면 TLS와 인증이 먼저 필요하다 |
 
 Kafka 클라이언트가 아닌 것: 여기 Trino에는 Kafka 커넥터가 없고, Manager는 Kafka가 아니라 Flink와
@@ -141,10 +220,13 @@ PersistentVolume으로 그 노드에 고정된 Kafka 브로커 `beluga-kafka-mix
 ## 동기화 뒤 확인
 
 1. `kubectl -n streaming get kafka beluga-kafka -o jsonpath='{.status.listeners}'`에 포트 9095의 `tls`가 보인다.
-2. `kubectl -n streaming get kafkauser clickstream-gen debezium-connect`가 Ready이고 같은 이름의 Secret이 있다(내용은 출력하지 않는다).
+2. `kubectl -n streaming get kafkauser clickstream-gen debezium-connect flink-sql`이 Ready이고 같은 이름의 Secret이 있다(내용은 출력하지 않는다).
 3. 생성기 로그에 이벤트 생산이 보이고 평문 연결이 없으며, `events.clickstream`이 계속 늘어난다
    (`tests/03-stream-iceberg.sh`와 Flink `events_sessionization` 잡).
 4. 자격 증명 없는 클라이언트는 9095에서 거부된다(익명 접근은 fail closed).
 5. Debezium Connect(D-KTLS-4): 기동 로그에 `BOOTSTRAP_SERVERS=...:9095`와 JAAS 줄마다
    `sasl.jaas.config=[hidden]`이 보이고, `shop-cdc`가 RUNNING이며, `tests/02`(CDC 오프셋 증가),
    `tests/29`, `tests/42`(Connect가 9095에 닿고 9092는 드롭)가 통과한다.
+6. Flink(D-KTLS-5a): JobManager와 TaskManager가 한 번 재시작했고, 세 `beluga-` 잡이 HA 저장소에서
+   다시 RUNNING이다(여전히 9092). `tests/03`과 `tests/42`가 통과하고, JobManager가 9092와 9095 모두에
+   닿는다.

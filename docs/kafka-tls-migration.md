@@ -65,6 +65,89 @@ TLS listener first, then one client at a time, then the plaintext listener goes 
     minute) and resumes from the committed offsets, the replication slot keeping the WAL.
   - **Escape hatch:** `strimzi.scramTlsListener.enabled: false` (KafkaUser removed, Connect and its
     NetworkPolicies back on 9092).
+- **D-KTLS-5a: the Flink SQL jobs are prepared in the chart; the running jobs do not move yet.** The
+  Kafka source of each SQL file (`files/flink-sql/*.sql`) has a `__KAFKA_CLIENT_OPTIONS__` line that Helm
+  fills in the `flink-sql-files` ConfigMap (`14-flink-jobs.yaml`). With the listener on, the options are
+  the bootstrap FQDN on 9095, `SASL_SSL`, `SCRAM-SHA-512`, a PEM truststore at `/kafka-ca/ca.crt`, and a JAAS
+  line for the KafkaUser `flink-sql` whose password is `${dir:/kafka-user:password}`.
+  - **No password in the SQL:** Kafka's `DirectoryConfigProvider` resolves that reference when the client
+    is built, on the JobManager (split enumerator, admin client) and on the TaskManagers (readers). It reads
+    the file `password`, the only key of the Secret `flink-sql` mounted read-only at `/kafka-user`. The
+    ConfigMap, the submit Job and the job graph hold only the reference. The submit Job's `sed` fills only
+    the S3 and Lakekeeper placeholders and does not touch these lines.
+  - **Shaded class names:** `flink-sql-connector-kafka-3.4.0-1.20` relocates `org.apache.kafka` to
+    `org.apache.flink.kafka.shaded.org.apache.kafka`. The provider class and the `ScramLoginModule` in the
+    JAAS line therefore use that prefix.
+  - **Checked locally (2026-12-08):** in `flink:1.20.0-java17` with the connector jar (sha256 as in
+    `images/flink/Dockerfile`), the shaded `ConsumerConfig` resolved the password from a directory laid out
+    like a Secret volume (`password -> ..data/password`, `..data -> <timestamp dir>`). The logged value
+    was `[hidden]`. A `KafkaConsumer` and an `AdminClient` with the rendered options were constructed
+    (SCRAM login, PEM truststore). `sql-client` parsed the rendered `CREATE TABLE` (with the `;` inside the
+    JAAS literal) and planned an `EXPLAIN` without the password file.
+  - **Pods:** the FlinkDeployment's top-level `podTemplate` (JobManager and TaskManagers) mounts
+    `kafka-ca` (`beluga-kafka-cluster-ca-cert`, `ca.crt` only) and `kafka-user` (`flink-sql`, `password`
+    only) read-only into `flink-main-container`. The operator merges `jobManager.podTemplate` into it array
+    element by element (`FlinkUtils.mergePodTemplates`, merge-arrays-by-name unset). The JobManager's
+    `volumes` therefore start with the same two entries, from one helper, and add `ha-handle-guard` after
+    them. Other entries would be merged into one volume with two sources.
+  - **ACLs** (only where cluster authorization is on): Read and Describe on `cdc.shop.public.orders`,
+    `cdc.shop.public.customers` and `events.clickstream`. Read on the groups `flink-cdc-orders-group`,
+    `flink-cdc-customers-group` and `flink-events-group`, for the offset fetch and the commit at each
+    checkpoint.
+  - **NetworkPolicy:** `flink-cluster` gets the TLS port and keeps 9092, both on broker ingress and
+    `flink-cluster-egress`. `tests/42` checks that the JobManager reaches both.
+  - **Why the jobs stay on 9092:** the submit hook skips a pipeline that is already active (#114), and the
+    running jobs keep the job graph they were submitted with. The hook treats SUSPENDED as active too
+    (seen only while an HA JobManager shuts down) and submits a pipeline only when two `/jobs/overview`
+    reads, `GUARD_RECHECK_SECONDS` (30 s) apart, both succeed and both show it not active; a failed read
+    exits without submitting. This covers the hook running while this change restarts the JobManager.
+  - **"Owner-approved cutover" holds only while all three jobs stay active.** A pipeline that is FAILED,
+    CANCELED or FINISHED at the next sync (auto-sync and selfHeal are on) is resubmitted by the hook from
+    the new SQL, on 9095 and without a savepoint. That is the intended recovery path, not an error, and it
+    carries the `events_enriched` caveat below for `events_sessionization`.
+  - **The 9095 jobs need the Secret `flink-sql`.** The `kafka-user` volume is `optional: true`, so a
+    missing Secret (the User Operator has not created it yet, or the KafkaUser is not Ready) does not hold
+    the JobManager or the TaskManagers in ContainerCreating and the 9092 jobs keep running. A job on 9095
+    then finds no password file and fails its Kafka login; the file appears once the Secret exists.
+  - **Cost:** the JobManager and TaskManagers restart once for the new volumes. The jobs resume from the
+    Kubernetes HA store and their last checkpoint, still on 9092.
+  - **Escape hatch:** `strimzi.scramTlsListener.enabled: false` renders the old 9092 option exactly. The
+    KafkaUser and the volumes are removed.
+- **D-KTLS-5b: the cutover (owner-approved, separate change).** Steps 2-4 run one job at a time:
+  0. Disable auto-sync, parent first: `argocd app set beluga-root --sync-policy none`, then
+     `argocd app set beluga-data --sync-policy none` (with only `beluga-data` disabled, `beluga-root`
+     selfHeal restores its auto-sync from git). Check with
+     `argocd app get <app> -o json | jq '.spec.syncPolicy.automated'` (null). Otherwise the next sync's
+     hook resubmits a stopped job (FINISHED after step 2) without the savepoint.
+  1. Check the preconditions: `kubectl -n streaming get kafkauser flink-sql` is Ready. `test -r
+     /kafka-user/password` and `test -r /kafka-ca/ca.crt` succeed in the JobManager and in a TaskManager
+     (do not print the file). `tests/42` passes.
+  2. Stop the job with a savepoint and without drain, through the JobManager REST API:
+     `POST /jobs/<jid>/stop` with
+     `{"targetDirectory": "s3://beluga-lake/flink-system/savepoints", "drain": false}`. Do not use
+     `--drain`: it fires every open window early (see the caveat below).
+  3. Right before resubmitting, read `/jobs/overview` and confirm that no job of that pipeline name is
+     active (no hook resubmitted it meanwhile); if one is, stop here and do not submit a second one.
+     Resubmit the same file with `SET 'execution.savepoint.path' = '<savepoint path>';` in front. Use
+     `sql-client` against `flink-cluster-rest:8081`, with the placeholders filled as the submit hook does.
+     Then check that the new job is RUNNING and that its JobManager log shows `security.protocol = SASL_SSL`
+     and a 9095 bootstrap. Only the Kafka options changed, so the operator state should map onto the new
+     plan; this is expected, not verified.
+  4. If the restore is refused, resubmit without the savepoint (a manual `argocd app sync beluga-data`
+     runs the hook). The CDC jobs upsert by primary key (`write.upsert.enabled`) and resume from the
+     committed group offsets, so they lose nothing.
+  5. After all three are RUNNING on 9095, re-enable auto-sync, child first:
+     `argocd app set beluga-data --sync-policy automated --auto-prune --self-heal`, then the same for
+     `beluga-root`, and check `.spec.syncPolicy.automated` again. The hook then SKIPs all three.
+  6. Then drop 9092 for `flink-cluster` from `kafka-ingress` and `flink-cluster-egress`, and from
+     `tests/42`, and continue with step 4 of the table below.
+  - **`events_enriched` window caveat:** `events_sessionization` keeps open one-minute windows (event
+    time, 5 s watermark delay) in state. Its Kafka offsets are committed at each checkpoint, and those
+    commits already cover events that are still in open windows. Restarting without a savepoint loses
+    those partial counts. The windows open at the cutover (about one or two minutes) are then written with
+    too low `event_count`/`total_duration_ms`. With `--drain` the open windows fire early with partial
+    counts, and the events after the restart add a second row for the same `(user_id, window_start)`.
+    The sink appends and does not upsert. Only a savepoint without drain keeps those rows exact.
 
 ## Clients and order
 
@@ -72,8 +155,8 @@ TLS listener first, then one client at a time, then the plaintext listener goes 
 |---|---|---|---|
 | 1 | Clickstream generator (`Deployment/streaming/clickstream-gen`) | `KAFKA_BOOTSTRAP` env | Moved (D-KTLS-2) |
 | 2 | Debezium Connect (`Deployment/streaming/debezium-connect`, CDC from PostgreSQL) | `BOOTSTRAP_SERVERS` env; `CONNECT_*`, `CONNECT_PRODUCER_*`, `CONNECT_CONSUMER_*` security settings | Moved in the chart (D-KTLS-4); live rollout pending until the ArgoCD sync and `tests/02`, `tests/29`, `tests/42` pass (CDC pauses while the single worker restarts) |
-| 3 | Flink SQL jobs (`ConfigMap/streaming/flink-sql-files`: `cdc_orders`, `cdc_customers`, `events_sessionization`) | `properties.bootstrap.servers` in each job | Next: the connector options need `properties.security.protocol`, `properties.sasl.*` and a truststore readable by the TaskManagers; jobs are resubmitted and resume from committed group offsets |
-| 4 | Remove `plain` (9092) | — | When the gate's client set is empty; delete the baseline entry |
+| 3 | Flink SQL jobs (`ConfigMap/streaming/flink-sql-files`: `cdc_orders`, `cdc_customers`, `events_sessionization`) | Kafka options of each job's source (`__KAFKA_CLIENT_OPTIONS__`), files mounted into the JobManager and TaskManagers | Chart prepared (D-KTLS-5a); running jobs stay on 9092 until the cutover (D-KTLS-5b: stop-with-savepoint and resubmit, owner-approved) |
+| 4 | Remove `plain` (9092) | — | After D-KTLS-5b. The gate's rendered client set is already empty, but the running Flink jobs still use 9092. Then delete the baseline entry |
 | — | External NodePort listener (9094) | opt-in only | Stays off by default; needs TLS and authentication before it may be enabled outside a lab |
 
 Not Kafka clients: Trino has no Kafka connector here, and the Manager reads Flink and
@@ -157,10 +240,13 @@ must set `debezium.avoidControlPlane: false`.
 ## Verifying after sync
 
 1. `kubectl -n streaming get kafka beluga-kafka -o jsonpath='{.status.listeners}'` lists `tls` with port 9095.
-2. `kubectl -n streaming get kafkauser clickstream-gen debezium-connect` are Ready, and the Secrets of the same names exist (do not print them).
+2. `kubectl -n streaming get kafkauser clickstream-gen debezium-connect flink-sql` are Ready, and the Secrets of the same names exist (do not print them).
 3. The generator log shows produced events and no plaintext connection; `events.clickstream`
    keeps growing (`tests/03-stream-iceberg.sh` and the Flink `events_sessionization` job).
 4. A client without credentials on 9095 is refused (anonymous access fails closed).
 5. Debezium Connect (D-KTLS-4): the start-up log shows `BOOTSTRAP_SERVERS=...:9095` and
    `sasl.jaas.config=[hidden]` for each JAAS line, `shop-cdc` is RUNNING, and `tests/02` (CDC offsets
    advancing), `tests/29` and `tests/42` (Connect reaches 9095, 9092 dropped) pass.
+6. Flink (D-KTLS-5a): the JobManager and TaskManagers restarted once and the three `beluga-` jobs are
+   RUNNING again from the HA store (still on 9092). `tests/03` and `tests/42` pass; the JobManager
+   reaches both 9092 and 9095.
