@@ -26,7 +26,7 @@ and preflight/release clock checks. This document records what the repository an
 | Area | Fact | Source |
 |---|---|---|
 | Time-sync configuration | Searched `Vagrantfile`, `scripts/`, `gitops/`, `tests/`, `policies/`, `docs/*.md` (case-insensitive) for `chrony`, `ntp`, `timesyncd`, `timedatectl`, `clock skew`, `clock drift`, `time sync`, `leeway`, `timezone`, `TZ`, `log_timezone`, `default_timezone`, `local-time-zone`: **no configuration match** (only Python `datetime.timezone` usages and argparse noise). The repository declares no time source, no daemon setting and no skew threshold in those paths | search on this commit |
-| Node image | VM box `dasomel/ubuntu-26.04-xfs`; time-sync behavior depends on the image, not on anything in this repository | [`Vagrantfile:51`](../Vagrantfile#L51) |
+| Node image | VM box `dasomel/ubuntu-26.04-xfs`; time-sync behavior depends on the image, not on anything in this repository | [`configs/cluster.env:46`](../configs/cluster.env#L46) |
 | k3s start | k3s is installed with no time-related option | [`02-k8s-init.sh:27`](../scripts/cluster/02-k8s-init.sh#L27) |
 | Workload time zone | No pod in the cluster sets a `TZ` environment variable (live, 2.2) | live |
 | Timestamp convention in code | Two Python tools already emit UTC with `Z`: the operations agent and the research evidence recorder | [`operations_agent.py:96`](../scripts/agent/operations_agent.py#L96), [`record-evidence.py:117`](../scripts/research/record-evidence.py#L117) |

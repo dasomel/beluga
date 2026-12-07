@@ -102,9 +102,53 @@ This section supersedes the rows and statements below where they disagree; secti
   for all three charts matched the locally computed archive SHA-256. Static checks do not verify live
   installation.
 
-**Still not verified by repository code** (after D-UPS-8, D-UPS-9 and D-UPS-10): declared chart image digests (the repository gate checks digest presence but does not fetch image bytes),
-the Vagrant box, and apt packages (signed by the OS package
-manager, not by this repository).
+- **D-UPS-13, Vagrant box (#103, 2026-12-08):** `configs/cluster.env` is the single source of the box:
+  `BOX_NAME` (`dasomel/ubuntu-26.04-xfs`), `BOX_VERSION` (exact, `0.3.6`) and `BOX_URL` (the kube-ready-box catalog
+  `https://dasomel.github.io/kube-ready-box/boxes/ubuntu-26.04-xfs.json`). The Vagrantfile reads all three with no
+  default and sets `config.vm.box`, `config.vm.box_version` (Vagrant reads `X.Y.Z` as `= X.Y.Z`) and
+  `config.vm.box_url`; a missing key or a non-`X.Y.Z` version stops Vagrant. The SHA-256 of each provider's `.box`
+  for that version (vmware_desktop arm64, virtualbox amd64) is in `configs/upstream-artifacts.sha256`; the catalog
+  checksum, the release's `BOX-SHA256SUMS` and the GitHub asset digest agreed (the 2 GB files were not re-hashed
+  locally). 0.3.6 is what the running Vagrant cluster uses: the `box_meta` of all four machines records
+  `0.3.6`/`vmware_desktop`, so the pin changes nothing for existing VMs. The catalog's newest version is 0.3.7; moving
+  to it is a separate design change.
+  - *Why the catalog URL:* without `box_url` Vagrant resolves the name on Vagrant Cloud (HCP Vagrant), which only has
+    `1.1.0` and `0.1.0` of this box (no checksums) and is being decommissioned (HashiCorp's
+    [HCP Vagrant end-of-life page](https://developer.hashicorp.com/hcp/docs/vagrant/hcp-vagrant-eol); its published dates have changed over time, so none is relied on here).
+    The pin does not depend on the shutdown date: 0.3.6 was never on Vagrant Cloud. The 0.3.x line exists only in the kube-ready-box catalog, the source the host's installed boxes were
+    added from.
+  - *How the hash is enforced:* for a catalog URL Vagrant verifies the download against the catalog's checksum and
+    ignores `box_download_checksum` (that applies to a direct `.box` URL, and a direct URL cannot take a
+    `box_version`: Vagrant raises `BoxAddDirectVersion`). So `scripts/up.sh` runs
+    `scripts/cluster/vagrant-box-pin.py verify-catalog` before `vagrant up` when the pinned version is not installed
+    for the provider: it fetches the catalog over HTTPS and stops unless its entry for `BOX_VERSION` lists exactly the
+    locked URL and SHA-256 per architecture. An existing host with the box installed does not need the network for this.
+  - *Static gate (`make validate`):* `vagrant-box-pin.py check` and `tests/test_vagrant_box_pin.py` fail when the pin is
+    incomplete or loose (constraint, range, two-part version), when the Vagrantfile sets a literal or extra box
+    setting (`box_download_checksum`, `box_download_insecure`, a per-machine box, an `ENV` override), when the lock has
+    no `.box` for the default provider or one for another version or box, or when the `VERSIONS.md` "Ubuntu Box" row
+    disagrees. `check-upstream-artifacts.py` also ties that row to the locked `.box` version.
+  - *Release SBOM:* `generate_sbom.py` emits one component per locked `.box` (name `dasomel/ubuntu-26.04-xfs`,
+    version `0.3.6`, SHA-256, release download URL, `beluga:scope=host-install`, the provider, the architecture and
+    the catalog URL). The default provider's file is `required`, the other `optional`. Generation fails when the box
+    is unpinned. The box's own contents (OS packages) are not inventoried.
+  - *Alternatives not chosen:* (a) `box_version` alone: a fresh host fails (Vagrant Cloud has no 0.3.6), or with a
+    loose constraint ranks the old 1.1.0 above 0.3.x; (b) a direct `.box` URL plus `box_download_checksum`: Vagrant then
+    enforces the repository hash itself, but the box is added as version `0`, `box_version` cannot be set, and the
+    already installed 0.3.x boxes no longer match; (c) catalog checksum only, with no repository hash: whoever controls
+    the catalog could change the box and its checksum together.
+  - *Residual:* `vagrant-box-pin.py` and Vagrant each read the catalog, so a catalog swapped between the two reads is
+    not caught. A bare `vagrant up` without `scripts/up.sh` relies on the exact version and the catalog checksum
+    only. The catalog redirects to the project's own Pages domain (`cne.io.kr`).
+  - *Upgrade or another box:* `BOX_NAME` stays overridable in `configs/cluster.env` but only together with the pin.
+    Change `BOX_NAME`, `BOX_VERSION` and `BOX_URL` together, replace the `.box` lock lines with the new version's
+    catalog checksums (compare them with the release's `BOX-SHA256SUMS`), and update the `VERSIONS.md` "Ubuntu Box"
+    row. The gate fails until all of them agree. A version bump is a design change; existing VMs keep their box until
+    they are recreated.
+
+**Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10 and D-UPS-13): declared chart image digests (the repository gate checks digest presence but does not fetch image bytes),
+and apt packages (signed by the OS package
+manager, not by this repository). The Vagrant box is pinned and checked against the lock by the `scripts/up.sh` preflight (D-UPS-13); Vagrant itself verifies the catalog checksum.
 
 **Next steps (not in this increment):**
 1. **D-CI-EGRESS-1 (CI egress):** every job, including the two tag-only `release.yml` jobs, now runs
@@ -115,7 +159,8 @@ manager, not by this repository).
    from the audit logs of the v0.1.0 and v0.2.0 release runs (section 3.5); they are first proven by the next release.
 2. **D-UPS-11 complete:** add the upstream SHA-256 lock, four Dockerfile-pinned Flink jars, runtime Python locks and hashed CI requirements to the release SBOM. `release.yml` uses `subject-checksums` to attest the files listed in `SHA256SUMS`, including `sbom.cdx.json`; `SHA256SUMS` itself is not attested. Image contents and installer-downloaded artifacts are still not enumerated.
 3. **D-UPS-12 complete (#103):** the release SBOM also enumerates the Beluga Manager npm production dependencies from `manager/package-lock.json` (73 at this commit; the same selection as `THIRD-PARTY-LICENSES`: not `dev`, not `link`, not `@beluga-manager/*`) with `pkg:npm` purls, the lock's SHA-512 integrity as hex, the `registry.npmjs.org` tarball URL and `beluga:scope=manager-runtime`, and the dbt CI lock `requirements-dbt-ci.txt` (`beluga:scope=ci`). Purls lowercase the npm name; optional and `devOptional` packages get `scope: optional`. Generation fails closed on a missing or non-SHA-512 integrity, a non-canonical SRI base64 encoding, a missing version, an invalid package name, or a tarball not resolved from `https://registry.npmjs.org/`. npm dev dependencies and `requirements-research.txt` are not release inputs and stay out. The `cyclonedx-npm` SBOM that `manager-ci.yml` generates is a CI artifact, not part of the release evidence bundle.
-4. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
+4. **D-UPS-13 complete (#103):** the Vagrant box is pinned to an exact version with per-provider `.box` SHA-256 in the lock, a catalog preflight in `scripts/up.sh`, a static gate and a release SBOM component (see the D-UPS-13 bullet above).
+5. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
    which would remove the last exception.
 
 ### D-UPS-8: hashed pod-start Python locks (2026-12-03)
@@ -144,7 +189,7 @@ step on mismatch. It says nothing about whether the recorded hash itself was rev
 
 | # | Phase | Artifact | Fetched by | Version selector | Verified by repo code? | Evidence |
 |---|---|---|---|---|---|---|
-| 1 | host-install | Vagrant box `dasomel/ubuntu-26.04-xfs` | `vagrant up` | box name only (no box version or checksum in the file) | **No** | [`Vagrantfile:67`](../Vagrantfile#L67) |
+| 1 | host-install | Vagrant box `dasomel/ubuntu-26.04-xfs` **Superseded 2026-12-08 (D-UPS-13, section 0).** | `vagrant up` (catalog `BOX_URL`) | exact `BOX_VERSION` 0.3.6 from `configs/cluster.env` | **Yes** when started by `scripts/up.sh` (catalog checked against the locked `.box` SHA-256, then Vagrant checks the download against the catalog checksum). A pinned box that is already installed skips this check; it was verified only against the catalog checksum when it was added | [`configs/cluster.env`](../configs/cluster.env), [`Vagrantfile`](../Vagrantfile), [`vagrant-box-pin.py`](../scripts/cluster/vagrant-box-pin.py) |
 | 2 | host-install | apt package `dnsmasq` | `apt-get install` | distribution default | Not by repo code (relies on the OS package manager; not examined) | [`10-dnsmasq.sh:47-48`](../scripts/cluster/10-dnsmasq.sh#L47-L48) |
 | 3 | host-install | k3s installer script, then the k3s binary it downloads **Superseded 2026-12-01, see section 0.** | `curl -sfL https://get.k3s.io \| sh -` (server and agent) | release **channel** `v${K8S_VERSION}` (`1.36`), a moving minor line | **No** (allow-listed) | [`02-k8s-init.sh:32`](../scripts/cluster/02-k8s-init.sh#L32), [`:61`](../scripts/cluster/02-k8s-init.sh#L61), [`check-upstream-artifacts.py:29-30`](../scripts/ci/check-upstream-artifacts.py#L29-L30) |
 | 4 | host-install | Helm installer script (`get-helm-3`, Helm `main` branch), only if `helm` is absent **Superseded 2026-12-01, see section 0.** | `curl -sfL ... \| bash` | branch `main` (mutable) | **No** (allow-listed) | [`03-cni-metallb.sh:15-17`](../scripts/cluster/03-cni-metallb.sh#L15-L17), [`check-upstream-artifacts.py:31-32`](../scripts/ci/check-upstream-artifacts.py#L31-L32) |
@@ -162,7 +207,7 @@ step on mismatch. It says nothing about whether the recorded hash itself was rev
 
 Rows 19 (this repository itself, synced by Argo CD) and 46 (a demo Dockerfile that the charts do not deploy) are listed for completeness and are not counted as fetched or deployed upstream artifacts. Row numbers 20-38 and 39-42 are artifact counts (19 images, 4 jars), not table rows. Totals from this table: **22 distinct
 artifacts verified by repo code** (11 manifests + 4 jars + 3 Helm charts + 4 D-UPS-8 runtime Python locks); **not verified by repo code**: 2 install scripts (k3s, Helm) and what
-they download, the bytes behind the 19 digest-pinned chart images, the Vagrant box and the apt package.
+they download, the bytes behind the 19 digest-pinned chart images and the apt package. (The Vagrant box is pinned and verified since D-UPS-13; these totals predate it.)
 
 Images and downloads **brought in by the upstream manifests and charts above are not enumerated by any repository file**
 ([`external-dependencies.md`](external-dependencies.md), "Known limits"). One read-only observation of the running cluster on
@@ -216,10 +261,10 @@ observation, not a stable fact.
 
 | Acceptance criterion | Status | Why (section 1 rows) |
 |---|---|---|
-| All release inputs are immutable and auditable | **Partial** | Immutable and recorded: 11 manifests, 4 jars, 3 Helm chart archives, CI PyYAML, SHA-pinned actions, 4 runtime Python locks (D-UPS-8), and 18 chart image repositories newly pinned by digest (D-UPS-10). Not immutable: Vagrant box, runner image, Node minor |
+| All release inputs are immutable and auditable | **Partial** | Immutable and recorded: 11 manifests, 4 jars, 3 Helm chart archives, CI PyYAML, SHA-pinned actions, 4 runtime Python locks (D-UPS-8), and 18 chart image repositories newly pinned by digest (D-UPS-10). Not immutable: runner image, Node minor. The Vagrant box is pinned to an exact version and `.box` SHA-256 (D-UPS-13) |
 | Dependency integrity mismatch fails CI | **Partial** | Manifest mismatch is tested offline with fixtures (G15), and remote Helm chart references are rejected. Flink jar hash mismatch is enforced at pod start, not in CI. No CI test substitutes a jar or image |
 | A malicious package or build script cannot use unrestricted CI egress | **Partial** | D-CI-EGRESS-1: every non-release job blocks egress outside its allow-list (G25). The lists are statically derived and are first proven by the jobs' own runs; the `release.yml` lists come from two audited release runs and are first proven in block mode by the next release. An allowed host (for example `registry.npmjs.org` or `ghcr.io`) can still carry data out |
-| Build-time dependency inventory is in the release SBOM | **Partial** | D-UPS-11 adds the upstream manifest/chart archive lock, four Flink jars, runtime Python locks and CI requirements; D-UPS-12 adds the Manager npm production dependencies (`manager/package-lock.json`) and the dbt CI lock. Still not enumerated: image contents/transitive packages, installer-downloaded artifacts, the Vagrant box and apt packages, and npm dev dependencies (`requirements-research.txt` is not a release input). `subject-checksums` attests the files listed in `SHA256SUMS`, including `sbom.cdx.json`; `SHA256SUMS` itself is not attested. |
+| Build-time dependency inventory is in the release SBOM | **Partial** | D-UPS-11 adds the upstream manifest/chart archive lock, four Flink jars, runtime Python locks and CI requirements; D-UPS-12 adds the Manager npm production dependencies (`manager/package-lock.json`) and the dbt CI lock. Still not enumerated: image contents/transitive packages, installer-downloaded artifacts, apt packages and the Vagrant box's contents (the box file itself is listed since D-UPS-13), and npm dev dependencies (`requirements-research.txt` is not a release input). `subject-checksums` attests the files listed in `SHA256SUMS`, including `sbom.cdx.json`; `SHA256SUMS` itself is not attested. |
 | Provenance links source -> dependency set -> builder -> artifact digest | **Not met** | The attested subjects are the evidence files listed in `SHA256SUMS` via `subject-checksums` (`SHA256SUMS` itself is not attested) ([`release.yml:200-203`](../.github/workflows/release.yml#L200-L203)); no dependency set, no deployed-image digest. See the #100 and #10 proposals |
 | Compromised-package rollback is reproducible | **Not met** | Rollback is `git revert` plus an Argo CD sync ([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); no quarantine list, no procedure for yanked versions, images brought in by upstream manifests and charts are not enumerated or digest-pinned by the repository (the charts' own images are digest-pinned since D-UPS-10); runtime Python packages now use hash-verified locks (D-UPS-8) |
 | Offline / air-gapped profile consumes only an approved bundle | **Not met** | No such profile exists; every phase in section 1 reaches the network. Evidence-bundle verification is offline, artifact acquisition is not |
@@ -359,7 +404,7 @@ image updates).
 - **Proposed rollback procedure** (documentation task): (1) add the entry to the quarantine list; (2) revert the bump commit
   (existing path, [`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); (3) re-render, re-lock and re-run `make validate`; (4) if an
   affected release exists, record it in the release notes; (5) revoke or rotate credentials the compromised artifact could have
-  read (it ran inside the cluster or the runner). Reproducibility is only as good as the pins: the remaining build/runtime gaps in section 1 (Vagrant box, runner image, Node minor, and images brought in by upstream manifests that no repository file enumerates) remain, so the rollback target cannot yet be rebuilt identically.
+  read (it ran inside the cluster or the runner). Reproducibility is only as good as the pins: the remaining build/runtime gaps in section 1 (runner image, Node minor, and images brought in by upstream manifests that no repository file enumerates) remain, so the rollback target cannot yet be rebuilt identically.
 - **Proposed offline bundle:** an "approved artifact set" directory = the lock file plus the artifacts it lists (manifests, chart
   archives, jars, installer, images exported by digest, Python wheels). A verification command checks every file against the lock
   with no network, in the style of the existing offline evidence verification ([`evidence_bundle.py:114-207`](../scripts/release/evidence_bundle.py#L114-L207)).

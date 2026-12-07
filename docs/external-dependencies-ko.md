@@ -21,7 +21,7 @@
 
 ### 오탐 회피 방법과 알려진 한계
 
-URL은 `http(s)`, `ftp`, `ssh` 스킴과 `git@host:` clone 형식을 매칭하며 `user@` userinfo는 제거해 실제 호스트를 목록화합니다. 설정된 소스 루트(`scripts/`, `gitops/apps/`, `gitops/charts/`, `demo/`)가 없거나 비어 있으면 게이트가 명시적으로 실패합니다. 추출은 줄 단위로 보수적입니다. 주석 줄, 줄 끝 `#` 주석, 따옴표로 묶인 `echo`/`printf`/`log_*` 메시지는 무시하고, 내부 호스트(점 없음, `localhost`, IP, `*.svc`, `*.cluster.local`, `*.beluga.internal`)와 템플릿 호스트(`${...}`, `{{ ... }}`, 끝 점)는 건너뜁니다. 리터럴 URL이 없는 암묵적 엔드포인트는 고정 규칙을 씁니다. `pip install` / `uv pip install`은 `pypi.org` + `files.pythonhosted.org`, `apt-get install|update`는 `apt-os-mirrors`(호스트명이 아닌 예약된 자리표시자로, 게이트가 허용하는 유일한 점 없는 baseline 항목이며 실제 미러는 OS apt 소스에서 옴), `config.vm.box`는 `app.vagrantup.com`, 이름만 있거나 네임스페이스만 있는 이미지는 `docker.io`입니다.
+URL은 `http(s)`, `ftp`, `ssh` 스킴과 `git@host:` clone 형식을 매칭하며 `user@` userinfo는 제거해 실제 호스트를 목록화합니다. 설정된 소스 루트(`scripts/`, `gitops/apps/`, `gitops/charts/`, `demo/`)가 없거나 비어 있으면 게이트가 명시적으로 실패합니다. 추출은 줄 단위로 보수적입니다. 주석 줄, 줄 끝 `#` 주석, 따옴표로 묶인 `echo`/`printf`/`log_*` 메시지는 무시하고, 내부 호스트(점 없음, `localhost`, IP, `*.svc`, `*.cluster.local`, `*.beluga.internal`)와 템플릿 호스트(`${...}`, `{{ ... }}`, 끝 점)는 건너뜁니다. 리터럴 URL이 없는 암묵적 엔드포인트는 고정 규칙을 씁니다. `pip install` / `uv pip install`은 `pypi.org` + `files.pythonhosted.org`, `apt-get install|update`는 `apt-os-mirrors`(호스트명이 아닌 예약된 자리표시자로, 게이트가 허용하는 유일한 점 없는 baseline 항목이며 실제 미러는 OS apt 소스에서 옴), `config.vm.box`는 `app.vagrantup.com`(Vagrantfile이 `config.vm.box_url`도 설정하면 제외하고 카탈로그 호스트는 `configs/cluster.env`의 `BOX_URL`에서 얻음, D-UPS-13), 이름만 있거나 네임스페이스만 있는 이미지는 `docker.io`입니다.
 
 알려진 한계:
 
@@ -40,11 +40,11 @@ URL은 `http(s)`, `ftp`, `ssh` 스킴과 `git@host:` clone 형식을 매칭하�
 
 ### 호스트 부트스트랩 및 설치 스크립트 (`host-install`)
 
-스캔 소스: `Vagrantfile`, `Makefile`, `scripts/gitops/` 제외 `scripts/**/*.sh`
+스캔 소스: `Vagrantfile`, `Makefile`, `configs/cluster.env`, `scripts/gitops/` 제외 `scripts/**/*.sh`
 
 | 호스트 | 종류 | 근거(file:line) |
 |---|---|---|
-| `app.vagrantup.com` | Vagrant 박스 | `Vagrantfile:67` |
+| `dasomel.github.io` | Vagrant 박스 카탈로그(`config.vm.box_url`, `cne.io.kr`로 리다이렉트, `.box`는 `github.com` 릴리스에서 SHA-256 고정, D-UPS-13) | `configs/cluster.env:48` |
 | `apt-os-mirrors` | OS 패키지(암묵 자리표시자, 호스트명 아님) | `scripts/cluster/10-dnsmasq.sh:47`<br>`scripts/cluster/10-dnsmasq.sh:48` |
 | `get.helm.sh` | 릴리스 tarball(검증) | `scripts/cluster/03-cni-metallb.sh:32`<br>`scripts/cluster/03-cni-metallb.sh:33` |
 | `github.com` | 검증된 MetalLB 차트 아카이브, k3s 릴리스 및 Barman Cloud Plugin 매니페스트 | `scripts/cluster/03-cni-metallb.sh:88`<br>`scripts/cluster/02-k8s-init.sh:48`<br>`scripts/cluster/02-k8s-init.sh:49`<br>`scripts/common/barman-cloud-plugin.sh:15` |

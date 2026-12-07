@@ -25,7 +25,7 @@
 | 영역 | 사실 | 출처 |
 |---|---|---|
 | 시간 동기화 설정 | `Vagrantfile`, `scripts/`, `gitops/`, `tests/`, `policies/`, `docs/*.md`에서 (대소문자 무시) `chrony`, `ntp`, `timesyncd`, `timedatectl`, `clock skew`, `clock drift`, `time sync`, `leeway`, `timezone`, `TZ`, `log_timezone`, `default_timezone`, `local-time-zone` 검색: **설정 일치 없음**(Python `datetime.timezone` 사용과 argparse 잡음만). 해당 경로에서 저장소는 시간 소스, 데몬 설정, 편차 임계값을 선언하지 않음 | 이 커밋 기준 검색 |
-| 노드 이미지 | VM 박스 `dasomel/ubuntu-26.04-xfs`; 시간 동기화 동작은 이 저장소가 아니라 이미지에 달려 있음 | [`Vagrantfile:51`](../Vagrantfile#L51) |
+| 노드 이미지 | VM 박스 `dasomel/ubuntu-26.04-xfs`; 시간 동기화 동작은 이 저장소가 아니라 이미지에 달려 있음 | [`configs/cluster.env:46`](../configs/cluster.env#L46) |
 | k3s 시작 | k3s는 시간 관련 옵션 없이 설치됨 | [`02-k8s-init.sh:27`](../scripts/cluster/02-k8s-init.sh#L27) |
 | 워크로드 시간대 | 클러스터의 어떤 파드도 `TZ` 환경 변수를 설정하지 않음(라이브, 2.2) | 라이브 |
 | 코드의 타임스탬프 규약 | 두 Python 도구가 이미 `Z` 접미사의 UTC를 출력: 운영 에이전트와 리서치 증거 기록기 | [`operations_agent.py:96`](../scripts/agent/operations_agent.py#L96), [`record-evidence.py:117`](../scripts/research/record-evidence.py#L117) |

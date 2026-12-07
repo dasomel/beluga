@@ -48,7 +48,17 @@ if File.exist?(config_file)
 end
 
 subnet = env_vars['SUBNET_PREFIX'] || '192.168.77'
-box_name = env_vars['BOX_NAME'] || 'dasomel/ubuntu-26.04-xfs'
+# D-UPS-13 (#103): the box is pinned in configs/cluster.env (name, exact version, kube-ready-box catalog
+# URL) with no default here, so a missing or loose pin fails instead of taking whatever is newest.
+# scripts/cluster/vagrant-box-pin.py keeps this, the cluster.env pin and the SHA-256 lock in agreement.
+box_name, box_version, box_url = %w[BOX_NAME BOX_VERSION BOX_URL].map do |key|
+  value = env_vars[key].to_s
+  raise "configs/cluster.env: #{key} is required (D-UPS-13 Vagrant box pin)" if value.empty?
+  value
+end
+unless box_version.match?(/\A\d+\.\d+\.\d+\z/)
+  raise "configs/cluster.env: BOX_VERSION must be an exact X.Y.Z version, got #{box_version.inspect} (D-UPS-13)"
+end
 
 master_cpus = (ENV['MASTER_CPUS'] || env_vars['MASTER_CPUS'] || 2).to_i
 master_memory = (ENV['MASTER_MEMORY'] || env_vars['MASTER_MEMORY'] || 4096).to_i
@@ -65,6 +75,10 @@ nodes = [
 
 Vagrant.configure("2") do |config|
   config.vm.box = box_name
+  config.vm.box_version = box_version   # exact: Vagrant reads "X.Y.Z" as "= X.Y.Z"
+  # The catalog publishes each provider's SHA-256 and Vagrant verifies the download against it;
+  # box_download_checksum would be ignored for a catalog URL (see vagrant-box-pin.py).
+  config.vm.box_url = box_url
   config.vm.boot_timeout = 300   # D: 충분한 부트 시간 확보로 동시 기동 타임아웃 방지
   config.ssh.insert_key = false
 

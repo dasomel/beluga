@@ -32,7 +32,7 @@ encrypted and access-controlled backups, repeatable rotation/revocation, and sec
 | PostgreSQL backups | S3 bucket `beluga-postgres-backups` on the same SeaweedFS, over plain `http://`; gzip compression only; retention 30d; Barman Cloud Plugin ObjectStore `postgres-main-backups` (D-BCP-3); no `encryption` field | [`02-cnpg.yaml:192-215`](../gitops/charts/beluga-data/templates/02-cnpg.yaml#L192-L215) |
 | Backup credential scope | S3 identity limited to the backup bucket | [`01-seaweedfs.yaml:37`](../gitops/charts/beluga-data/templates/01-seaweedfs.yaml#L37) |
 | Kubernetes Secrets | k3s server flags contain no `--secrets-encryption` | [`02-k8s-init.sh:27`](../scripts/cluster/02-k8s-init.sh#L27) |
-| Node disks | VM box `dasomel/ubuntu-26.04-xfs` (filesystem choice only) | [`Vagrantfile:51`](../Vagrantfile#L51) |
+| Node disks | VM box `dasomel/ubuntu-26.04-xfs` (filesystem choice only) | [`configs/cluster.env:46`](../configs/cluster.env#L46) |
 | Data sensitivity declared | Registry classification values are `internal` and `pii`; columns such as `email`, `name` are `pii` | [`policies/data-standards.yaml:28`](../policies/data-standards.yaml#L28), [`:39`](../policies/data-standards.yaml#L39), [`:45-46`](../policies/data-standards.yaml#L45-L46) |
 | PostgreSQL wire | `pg_hba` uses `host` (not `hostssl`) and the manifest comment accepts plaintext inside the cluster | [`02-cnpg.yaml:38`](../gitops/charts/beluga-data/templates/02-cnpg.yaml#L38), [`:46-47`](../gitops/charts/beluga-data/templates/02-cnpg.yaml#L46-L47) |
 
