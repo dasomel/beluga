@@ -14,8 +14,12 @@ It connects exactly as the generator does: the generator's own security_options(
 mounted script) and KAFKA_BOOTSTRAP, so it uses the listener, KafkaUser and CA the generator already
 has and adds no KafkaUser, ACL, RBAC or NetworkPolicy. The password stays in the pod environment and is
 never printed. Without cluster authorization (the shipped profiles) that user can describe and read
-every topic; with an ACL profile (strimzi.aclAuthorizer) it may read only events.clickstream and the
-probe fails closed with an authorization error.
+every topic. With an ACL profile (strimzi.aclAuthorizer) its ACLs grant only Write and Describe on
+events.clickstream: end-offsets of that topic still work, while any other topic and every consume are
+denied, and the probe fails closed with an authorization error.
+
+A SIGALRM watchdog bounds every run (WATCHDOG_SECONDS, plus <seconds> for consume), so a broker that stops
+answering after the first connection fails the probe instead of hanging the calling test.
 
 Modes (each exits non-zero with a one-line reason on any failure):
   topics <prefix>                                  topic names from broker metadata, one per line
@@ -25,11 +29,13 @@ Modes (each exits non-zero with a one-line reason on any failure):
 """
 import importlib.util
 import os
+import signal
 import sys
 import time
 
 PRODUCER_SCRIPT = "/app/clickstream-producer.py"
 CLIENT_ID = "beluga-live-probe"
+WATCHDOG_SECONDS = 90
 
 
 def usage(message):
@@ -123,8 +129,19 @@ def run(mode, args, out=sys.stdout):
         consumer.close()
 
 
+def watchdog_seconds(mode, args):
+    """Hard upper bound for one run: the client's own timeouts do not bound every metadata wait."""
+    return WATCHDOG_SECONDS + (args[3] if mode == "consume" else 0)
+
+
+def _expired(signum, frame):
+    raise TimeoutError("watchdog expired (Kafka did not answer in time)")
+
+
 def main(argv):
     mode, args = parse(argv)
+    signal.signal(signal.SIGALRM, _expired)
+    signal.alarm(watchdog_seconds(mode, args))
     try:
         run(mode, args)
     except SystemExit:

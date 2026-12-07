@@ -77,11 +77,11 @@ def main():
     hop = 'Kafka authorization preflight'
     try:
         kafka_config = json.loads(kubectl('-n', 'streaming', 'get', 'kafka', 'beluga-kafka', '-o', 'json'))['spec']['kafka']
-        # The probe reads as the clickstream-gen KafkaUser; with cluster authorization its ACLs cover only
-        # events.clickstream, so reading cdc.shop.public.orders would fail later with a less clear error.
+        # The probe reads as the clickstream-gen KafkaUser; with cluster authorization its ACLs grant only Write
+        # and Describe on events.clickstream, so reading cdc.shop.public.orders would fail later, less clearly.
         if kafka_config.get('authorization'):
             raise RuntimeError('requires a Kafka cluster without authorization (the clickstream-gen probe user may '
-                               'read only events.clickstream under ACLs); check strimzi.aclAuthorizer and '
+                               'cannot consume any topic under ACLs); check strimzi.aclAuthorizer and '
                                'strimzi.oauthListener')
         print(f'PASS: {hop}', flush=True)
         hop = 'Debezium connector/task'

@@ -16,6 +16,8 @@ pushed the broker container over its 2Gi limit and it was OOMKilled (docs/mistak
 import ast
 import importlib.util
 import re
+import signal
+import time
 import unittest
 from pathlib import Path
 
@@ -167,6 +169,23 @@ class KafkaProbe(unittest.TestCase):
     def test_record_text(self):
         self.assertEqual(self.probe.text(None), "null")
         self.assertEqual(self.probe.text(b'{"a":\n1}\t'), '{"a": 1} ')
+
+    def test_watchdog_bounds_a_hung_run(self):
+        # A Kafka call that never returns must fail the probe (non-zero, one line), not hang the calling test.
+        self.assertEqual(self.probe.watchdog_seconds("end-offsets", ["t"]), self.probe.WATCHDOG_SECONDS)
+        self.assertEqual(self.probe.watchdog_seconds("consume", ["t", 0, 0, 30]), self.probe.WATCHDOG_SECONDS + 30)
+        original_run, original_seconds = self.probe.run, self.probe.watchdog_seconds
+        self.probe.run = lambda mode, args: time.sleep(5)
+        self.probe.watchdog_seconds = lambda mode, args: 1
+        try:
+            started = time.monotonic()
+            with self.assertRaises(SystemExit) as raised:
+                self.probe.main(["topics", "cdc."])
+            self.assertLess(time.monotonic() - started, 4)
+            self.assertRegex(str(raised.exception), r"^kafka_probe topics: TimeoutError: watchdog expired")
+        finally:
+            self.probe.run, self.probe.watchdog_seconds = original_run, original_seconds
+            signal.alarm(0)
 
 
 if __name__ == "__main__":

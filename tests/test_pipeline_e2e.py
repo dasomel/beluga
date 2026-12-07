@@ -104,7 +104,7 @@ class PipelineTests(unittest.TestCase):
         self.assertNotIn('trino.analytics.svc', source)
 
     def test_kafka_preflight_rejects_cluster_authorization(self):
-        # #613: the probe reads as the clickstream-gen KafkaUser, whose ACLs cover only events.clickstream.
+        # #613: the probe reads as the clickstream-gen KafkaUser, whose ACLs grant only Write and Describe on events.clickstream.
         for config in ({'listeners': [{'port': 9092, 'tls': False}], 'authorization': {'type': 'simple'}},
                        {'listeners': [{'port': 9095, 'tls': True}], 'authorization': {'type': 'custom'}}):
             with self.subTest(config=config), \
