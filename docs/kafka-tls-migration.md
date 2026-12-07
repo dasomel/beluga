@@ -97,13 +97,28 @@ TLS listener first, then one client at a time, then the plaintext listener goes 
   - **NetworkPolicy:** `flink-cluster` gets the TLS port and keeps 9092, both on broker ingress and
     `flink-cluster-egress`. `tests/42` checks that the JobManager reaches both.
   - **Why the jobs stay on 9092:** the submit hook skips a pipeline that is already active (#114), and the
-    running jobs keep the job graph they were submitted with. A job that is not active when the hook runs
-    is submitted from the new SQL and connects to 9095.
+    running jobs keep the job graph they were submitted with. The hook treats SUSPENDED as active too
+    (seen only while an HA JobManager shuts down) and submits a pipeline only when two `/jobs/overview`
+    reads, `GUARD_RECHECK_SECONDS` (30 s) apart, both succeed and both show it not active; a failed read
+    exits without submitting. This covers the hook running while this change restarts the JobManager.
+  - **"Owner-approved cutover" holds only while all three jobs stay active.** A pipeline that is FAILED,
+    CANCELED or FINISHED at the next sync (auto-sync and selfHeal are on) is resubmitted by the hook from
+    the new SQL, on 9095 and without a savepoint. That is the intended recovery path, not an error, and it
+    carries the `events_enriched` caveat below for `events_sessionization`.
+  - **The 9095 jobs need the Secret `flink-sql`.** The `kafka-user` volume is `optional: true`, so a
+    missing Secret (the User Operator has not created it yet, or the KafkaUser is not Ready) does not hold
+    the JobManager or the TaskManagers in ContainerCreating and the 9092 jobs keep running. A job on 9095
+    then finds no password file and fails its Kafka login; the file appears once the Secret exists.
   - **Cost:** the JobManager and TaskManagers restart once for the new volumes. The jobs resume from the
     Kubernetes HA store and their last checkpoint, still on 9092.
   - **Escape hatch:** `strimzi.scramTlsListener.enabled: false` renders the old 9092 option exactly. The
     KafkaUser and the volumes are removed.
-- **D-KTLS-5b: the cutover (owner-approved, separate change).** One job at a time:
+- **D-KTLS-5b: the cutover (owner-approved, separate change).** Steps 2-4 run one job at a time:
+  0. Disable auto-sync, parent first: `argocd app set beluga-root --sync-policy none`, then
+     `argocd app set beluga-data --sync-policy none` (with only `beluga-data` disabled, `beluga-root`
+     selfHeal restores its auto-sync from git). Check with
+     `argocd app get <app> -o json | jq '.spec.syncPolicy.automated'` (null). Otherwise the next sync's
+     hook resubmits a stopped job (FINISHED after step 2) without the savepoint.
   1. Check the preconditions: `kubectl -n streaming get kafkauser flink-sql` is Ready. `test -r
      /kafka-user/password` and `test -r /kafka-ca/ca.crt` succeed in the JobManager and in a TaskManager
      (do not print the file). `tests/42` passes.
@@ -111,16 +126,21 @@ TLS listener first, then one client at a time, then the plaintext listener goes 
      `POST /jobs/<jid>/stop` with
      `{"targetDirectory": "s3://beluga-lake/flink-system/savepoints", "drain": false}`. Do not use
      `--drain`: it fires every open window early (see the caveat below).
-  3. Resubmit the same file with `SET 'execution.savepoint.path' = '<savepoint path>';` in front. Use
+  3. Right before resubmitting, read `/jobs/overview` and confirm that no job of that pipeline name is
+     active (no hook resubmitted it meanwhile); if one is, stop here and do not submit a second one.
+     Resubmit the same file with `SET 'execution.savepoint.path' = '<savepoint path>';` in front. Use
      `sql-client` against `flink-cluster-rest:8081`, with the placeholders filled as the submit hook does.
      Then check that the new job is RUNNING and that its JobManager log shows `security.protocol = SASL_SSL`
      and a 9095 bootstrap. Only the Kafka options changed, so the operator state should map onto the new
      plan; this is expected, not verified.
-  4. If the restore is refused, resubmit without the savepoint (an ArgoCD sync runs the hook). The CDC jobs
-     upsert by primary key (`write.upsert.enabled`) and resume from the committed group offsets, so they
-     lose nothing.
-  5. After all three, drop 9092 for `flink-cluster` from `kafka-ingress` and `flink-cluster-egress`, and
-     from `tests/42`. Then continue with step 4 of the table below.
+  4. If the restore is refused, resubmit without the savepoint (a manual `argocd app sync beluga-data`
+     runs the hook). The CDC jobs upsert by primary key (`write.upsert.enabled`) and resume from the
+     committed group offsets, so they lose nothing.
+  5. After all three are RUNNING on 9095, re-enable auto-sync, child first:
+     `argocd app set beluga-data --sync-policy automated --auto-prune --self-heal`, then the same for
+     `beluga-root`, and check `.spec.syncPolicy.automated` again. The hook then SKIPs all three.
+  6. Then drop 9092 for `flink-cluster` from `kafka-ingress` and `flink-cluster-egress`, and from
+     `tests/42`, and continue with step 4 of the table below.
   - **`events_enriched` window caveat:** `events_sessionization` keeps open one-minute windows (event
     time, 5 s watermark delay) in state. Its Kafka offsets are committed at each checkpoint, and those
     commits already cover events that are still in open windows. Restarting without a savepoint loses

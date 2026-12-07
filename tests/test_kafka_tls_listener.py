@@ -83,7 +83,9 @@ FLINK_TLS_OPTIONS = {
 }
 FLINK_KAFKA_VOLUMES = [
     {"name": "kafka-ca", "secret": {"secretName": "beluga-kafka-cluster-ca-cert", "items": [{"key": "ca.crt", "path": "ca.crt"}]}},
-    {"name": "kafka-user", "secret": {"secretName": "flink-sql", "items": [{"key": "password", "path": "password"}]}},
+    # optional: a missing Secret must not hold the JobManager/TaskManagers in ContainerCreating.
+    {"name": "kafka-user", "secret": {"secretName": "flink-sql", "optional": True,
+                                      "items": [{"key": "password", "path": "password"}]}},
 ]
 FLINK_KAFKA_MOUNTS = [{"name": "kafka-ca", "mountPath": "/kafka-ca", "readOnly": True},
                       {"name": "kafka-user", "mountPath": "/kafka-user", "readOnly": True}]

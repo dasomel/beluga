@@ -20,6 +20,10 @@ this list followed by its own volumes (ha-handle-guard), which the merge appends
 - name: kafka-user
   secret:
     secretName: flink-sql
+    # Optional: until the User Operator has created the Secret (or if the KafkaUser is broken), the JobManager
+    # and TaskManagers still start and the 9092 jobs keep running; only a job on 9095 needs the file and fails
+    # its Kafka login without it. The kubelet fills the volume once the Secret exists.
+    optional: true
     items:
       - key: password
         path: password

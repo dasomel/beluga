@@ -90,27 +90,48 @@ Flink 잡이 함께 멈추므로 단계별로 진행한다. 먼저 TLS 리스너
   - **NetworkPolicy:** `flink-cluster`는 브로커 ingress와 `flink-cluster-egress` 모두에서 TLS 포트를
     얻고 9092도 유지한다. `tests/42`가 JobManager가 둘 다에 닿는지 확인한다.
   - **잡이 9092에 남는 이유:** 제출 훅은 이미 활성인 파이프라인을 건너뛰고(#114), 실행 중인 잡은
-    제출될 때의 잡 그래프를 유지한다. 훅이 돌 때 활성이 아닌 잡은 새 SQL로 제출되어 9095에 붙는다.
+    제출될 때의 잡 그래프를 유지한다. 훅은 SUSPENDED도 활성으로 본다(HA JobManager가 종료하는 동안에만
+    보인다). 또 `GUARD_RECHECK_SECONDS`(30초) 간격의 `/jobs/overview` 두 번 조회가 모두 성공하고 둘 다
+    비활성일 때만 제출하며, 조회가 실패하면 제출하지 않고 종료한다. 이 변경으로 JobManager가 재시작하는
+    동안 훅이 도는 경우를 막는다.
+  - **"소유자 승인 전환"은 세 잡이 모두 활성으로 남아 있는 동안에만 성립한다.** 다음 동기화(auto-sync와
+    selfHeal이 켜져 있다) 때 FAILED, CANCELED, FINISHED인 파이프라인은 훅이 새 SQL로, 9095로, savepoint
+    없이 다시 제출한다. 이것은 오류가 아니라 의도된 복구 경로이며, `events_sessionization`에는 아래
+    `events_enriched` 주의가 그대로 적용된다.
+  - **9095 잡에는 Secret `flink-sql`이 필요하다.** `kafka-user` 볼륨은 `optional: true`라서, Secret이
+    없어도(User Operator가 아직 만들지 않았거나 KafkaUser가 Ready가 아님) JobManager와 TaskManager가
+    ContainerCreating에 묶이지 않고 9092 잡은 계속 돈다. 이때 9095 잡은 비밀번호 파일이 없어 Kafka
+    로그인에 실패하고, Secret이 생기면 파일이 나타난다.
   - **비용:** 새 볼륨 때문에 JobManager와 TaskManager가 한 번 재시작한다. 잡은 Kubernetes HA 저장소와
     마지막 체크포인트에서 이어 가며, 여전히 9092를 쓴다.
   - **탈출구:** `strimzi.scramTlsListener.enabled: false`이면 이전 9092 옵션이 그대로 렌더된다.
     KafkaUser와 볼륨은 빠진다.
-- **D-KTLS-5b: 전환(소유자 승인, 별도 변경).** 잡 하나씩 진행한다.
+- **D-KTLS-5b: 전환(소유자 승인, 별도 변경).** 2~4단계는 잡 하나씩 진행한다.
+  0. 자동 동기화를 끈다. 부모부터: `argocd app set beluga-root --sync-policy none`, 이어서
+     `argocd app set beluga-data --sync-policy none`(`beluga-data`만 끄면 `beluga-root` selfHeal이 git에서
+     자동 동기화를 되살린다). `argocd app get <app> -o json | jq '.spec.syncPolicy.automated'`가 null인지
+     확인한다. 끄지 않으면 다음 동기화의 훅이 멈춘 잡(2단계 뒤 FINISHED)을 savepoint 없이 다시 제출한다.
   1. 사전 조건을 확인한다: `kubectl -n streaming get kafkauser flink-sql`이 Ready다. JobManager와
      TaskManager 하나에서 `test -r /kafka-user/password`와 `test -r /kafka-ca/ca.crt`가 성공한다(파일은
      출력하지 않는다). `tests/42`가 통과한다.
   2. JobManager REST API로 savepoint를 남기고 drain 없이 잡을 멈춘다: `POST /jobs/<jid>/stop`에
      `{"targetDirectory": "s3://beluga-lake/flink-system/savepoints", "drain": false}`. `--drain`은 쓰지
      않는다. 열린 윈도를 모두 일찍 닫는다(아래 주의 참고).
-  3. 같은 파일 앞에 `SET 'execution.savepoint.path' = '<savepoint 경로>';`를 붙여 다시 제출한다.
+  3. 다시 제출하기 직전에 `/jobs/overview`를 읽어 그 파이프라인 이름의 활성 잡이 없는지(그사이 훅이 다시
+     제출하지 않았는지) 확인한다. 있으면 여기서 멈추고 두 번째 잡을 제출하지 않는다.
+     같은 파일 앞에 `SET 'execution.savepoint.path' = '<savepoint 경로>';`를 붙여 다시 제출한다.
      `sql-client`로 `flink-cluster-rest:8081`에 제출하고, 자리표시자는 제출 훅과 같이 채운다. 그다음 새
      잡이 RUNNING인지, JobManager 로그에 `security.protocol = SASL_SSL`과 9095 bootstrap이 보이는지
      확인한다. 바뀐 것은 Kafka 옵션뿐이므로 연산자 상태가 새 플랜에 맞을 것으로 예상하지만, 확인하지는
      않았다.
-  4. 복원이 거부되면 savepoint 없이 다시 제출한다(ArgoCD 동기화가 훅을 돌린다). CDC 잡은 기본 키로
-     upsert하고(`write.upsert.enabled`) 커밋된 그룹 오프셋에서 이어 가므로 잃는 것이 없다.
-  5. 세 잡을 모두 옮긴 뒤 `kafka-ingress`, `flink-cluster-egress`, `tests/42`에서 `flink-cluster`의
-     9092를 뺀다. 그다음 아래 표의 4단계로 간다.
+  4. 복원이 거부되면 savepoint 없이 다시 제출한다(수동 `argocd app sync beluga-data`가 훅을 돌린다).
+     CDC 잡은 기본 키로 upsert하고(`write.upsert.enabled`) 커밋된 그룹 오프셋에서 이어 가므로 잃는 것이
+     없다.
+  5. 세 잡이 모두 9095로 RUNNING이 되면 자동 동기화를 다시 켠다. 자식부터:
+     `argocd app set beluga-data --sync-policy automated --auto-prune --self-heal`, 이어서 `beluga-root`도
+     같게 하고 `.spec.syncPolicy.automated`를 다시 확인한다. 그러면 훅은 세 잡을 모두 SKIP한다.
+  6. 그다음 `kafka-ingress`, `flink-cluster-egress`, `tests/42`에서 `flink-cluster`의 9092를 빼고, 아래
+     표의 4단계로 간다.
   - **`events_enriched` 윈도 주의:** `events_sessionization`은 열린 1분 윈도(이벤트 시간, 워터마크 지연
     5초)를 상태로 가진다. Kafka 오프셋은 체크포인트마다 커밋되고, 그 커밋은 아직 열린 윈도에 있는
     이벤트까지 포함한다. savepoint 없이 재시작하면 그 부분 집계를 잃는다. 그러면 전환 시점에 열려 있던
