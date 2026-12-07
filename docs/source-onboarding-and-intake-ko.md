@@ -69,7 +69,7 @@
   - 커넥터 등록 Job `debezium-register-shop`(`gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml:207-275`)은 `http://debezium-connect.streaming.svc.cluster.local:8083/connectors/shop-cdc/config`(`:252-275`)에 멱등한 HTTP PUT 요청을 보내 `shop-cdc` 커넥터를 등록합니다.
   - 커넥터 설정은 `io.debezium.connector.postgresql.PostgresConnector`(`:258`), 호스트 `postgres-main-rw.database.svc.cluster.local`(`:259`), 데이터베이스 `shop`(`:263`), 토픽 접두사 `cdc.shop`(`:264`), 복제 슬롯 `beluga_shop_slot`(`:266`), 테이블 목록 `public.orders,public.customers,public.cdc_heartbeat`(`:267`)를 지정합니다.
   - 운영 테이블 `public.cdc_heartbeat`는 10초 단일 행 UPSERT이며 `filtered` / `dbz_publication`에 포함됩니다. 두 heartbeat 토픽은 GitOps KafkaTopic으로 생성하고 Flink는 업무 토픽만 명시 구독합니다. [WAL 복구·탐지 런북](runbooks/cdc-slot-wal-retention-ko.md)을 따릅니다.
-  - 데이터베이스 암호는 Secret `postgres-admin-credential`(`:241-245`)에서 읽어 `sed`로 요청 JSON 본문에 주입합니다(`:274`).
+  - 데이터베이스 암호는 Secret `postgres-admin-credential`(`:241-245`)에서 읽어 `sed`로 요청 JSON 본문에 주입합니다(`:274`). D-CDC-SECRET-1(#609)로 대체됨: 이제 훅은 config provider 참조 `${dir:/pg-cdc:password}`를 보내고 Secret을 읽지 않으며, Debezium Connect가 `/pg-cdc`에 읽기 전용으로 마운트한 `postgres-admin-credential`의 `password` 키에서 값을 풉니다.
 - **Iceberg로의 스트리밍 수집 (Flink SQL)**:
   - Flink SQL 파이프라인이 CDC Kafka 토픽을 읽어 Iceberg 테이블로 직접 적재합니다(`gitops/charts/beluga-data/files/flink-sql/cdc_customers.sql:1-62`, `cdc_orders.sql:1-67`, `events_sessionization.sql:1-73`).
   - `cdc_customers.sql`에서 Flink는 `http://lakekeeper.lakehouse.svc.cluster.local:8181/catalog`(`:10-21`)의 Lakekeeper REST 카탈로그에 연결하고, `format-version = '2'` 및 `write.upsert.enabled = 'true'`(`:50-51`) 설정으로 `lakekeeper.lake.customers`(`:42-52`)에 씁니다.

@@ -405,6 +405,18 @@ spec:
               value: "false"
             - name: CONNECT_VALUE_CONVERTER_SCHEMAS_ENABLE
               value: "false"
+            # D-CDC-SECRET-1 (#609): a worker config provider resolves ${dir:/pg-cdc:password} in connector
+            # configs from the read-only Secret file below. The REST API (/config, /tasks, ?expand=info) and
+            # the debezium-cluster-configs topic then hold only the placeholder, not the DB password. The
+            # entrypoint maps these to config.providers, config.providers.dir.class and
+            # config.providers.dir.param.allowed.paths (checked against the image's /docker-entrypoint.sh).
+            # allowed.paths keeps connector configs from reading any other directory through this provider.
+            - name: CONNECT_CONFIG_PROVIDERS
+              value: dir
+            - name: CONNECT_CONFIG_PROVIDERS_DIR_CLASS
+              value: org.apache.kafka.common.config.provider.DirectoryConfigProvider
+            - name: CONNECT_CONFIG_PROVIDERS_DIR_PARAM_ALLOWED_PATHS
+              value: /pg-cdc
           ports:
             - containerPort: 8083
               name: rest
@@ -449,6 +461,9 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
+            - name: pg-cdc
+              mountPath: /pg-cdc
+              readOnly: true
             {{- if $tls }}
             - name: kafka-ca
               mountPath: /kafka-ca
@@ -468,6 +483,16 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 128Mi
+        # D-CDC-SECRET-1 (#609): only the password key of the bootstrap Secret (not username), as the file
+        # /pg-cdc/password. Not optional: without it the connector cannot log in, so the pod waits for the Secret
+        # rather than starting a worker whose ${dir:...} reference fails. A changed password reaches the file
+        # (kubelet refresh), but a running task keeps the value resolved at its start until it is restarted.
+        - name: pg-cdc
+          secret:
+            secretName: postgres-admin-credential
+            items:
+              - key: password
+                path: password
         {{- if $tls }}
         # Only the Strimzi cluster CA public certificate (ca.crt), not ca.p12/ca.password from the same Secret.
         - name: kafka-ca
@@ -535,16 +560,12 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
-          # D-K(이슈 #104): DB 암호는 더 이상 Helm 렌더 시점에 굽지 않고 컨테이너 env로만
-          # 받는다 — postgres-admin-credential은 streaming 네임스페이스에도 복제된다(부트스트랩
-          # 스크립트). JSON 바디는 '...' 단일 인용이라 셸 변수를 바로 넣을 수 없어, 자리표시자를
-          # sed로 치환한다(JSON 문자열 안에 넣을 값이므로 이스케이프 문자는 없다고 가정).
-          env:
-            - name: PGPASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: postgres-admin-credential
-                  key: password
+          # D-CDC-SECRET-1 (#609): the hook never sees the DB password. database.password is the literal
+          # config-provider reference ${dir:/pg-cdc:password} (quoted heredoc, so the shell keeps it as is);
+          # the Connect worker resolves it from its read-only Secret mount when it starts the connector, and
+          # the REST API and the configs topic keep only the reference. The PUT response echoes the config,
+          # so the script prints the HTTP status and, on failure, only error_code and message, never /tmp/resp.
+          # A non-2xx exits 1; restartPolicy OnFailure and backoffLimit retry it as before.
           command:
             - /bin/sh
             - -c
@@ -561,7 +582,7 @@ spec:
                 "database.hostname": "postgres-main-rw.database.svc.cluster.local",
                 "database.port": "5432",
                 "database.user": "beluga_admin",
-                "database.password": "__PGPASSWORD__",
+                "database.password": "${dir:/pg-cdc:password}",
                 "database.dbname": "shop",
                 "topic.prefix": "cdc.shop",
                 "plugin.name": "pgoutput",
@@ -577,13 +598,17 @@ spec:
               }
               EOF
               )
-              BODY=$(echo "${BODY}" | sed "s/__PGPASSWORD__/${PGPASSWORD}/")
               HTTP=$(curl -s -o /tmp/resp -w "%{http_code}" -X PUT "${CONNECT}/connectors/shop-cdc/config" \
                 -H "Content-Type: application/json" \
                 -d "${BODY}")
-              cat /tmp/resp; echo
               echo "HTTP ${HTTP}"
-              case "${HTTP}" in 2*) exit 0;; *) exit 1;; esac
+              case "${HTTP}" in 2*) exit 0;; esac
+              # Only the two error fields of Connect's error body; the rest of a response may echo the config.
+              ERR_CODE=$(grep -oE '"error_code"[[:space:]]*:[[:space:]]*[0-9]+' /tmp/resp | head -n 1 | grep -oE '[0-9]+$' || true)
+              ERR_MSG=$(grep -oE '"message"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' /tmp/resp | head -n 1 \
+                | sed -E 's/^"message"[[:space:]]*:[[:space:]]*"//; s/"$//' | cut -c 1-500 || true)
+              echo "error_code=${ERR_CODE:-none} message=${ERR_MSG:-none}"
+              exit 1
           volumeMounts:
             - name: tmp
               mountPath: /tmp

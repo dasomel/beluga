@@ -75,6 +75,40 @@ if [[ -n "${STATUS_PROBLEMS}" ]]; then
   exit 1
 fi
 
+# D-CDC-SECRET-1 (#609): the connector config holds the config-provider reference, not the DB password.
+# Neither the Secret value nor the Connect responses are printed; only the verdict is logged.
+log_info "3b. Checking shop-cdc config and tasks hold only the password reference (Connect REST 실조회)..."
+# shellcheck disable=SC2016 # the literal config-provider reference, not a shell expansion
+PW_REF='${dir:/pg-cdc:password}'
+CONFIG_JSON=$(kubectl -n streaming exec deploy/debezium-connect -- \
+  curl -sf --max-time 10 http://localhost:8083/connectors/shop-cdc/config 2>/dev/null || true)
+TASKS_JSON=$(kubectl -n streaming exec deploy/debezium-connect -- \
+  curl -sf --max-time 10 http://localhost:8083/connectors/shop-cdc/tasks 2>/dev/null || true)
+DB_PASSWORD=$(kubectl -n streaming get secret postgres-admin-credential -o jsonpath='{.data.password}' 2>/dev/null \
+  | base64 -d 2>/dev/null || true)
+CONFIG_REF=$(printf '%s' "${CONFIG_JSON}" | python3 -c '
+import json, sys
+try:
+    print("match" if json.load(sys.stdin).get("database.password") == sys.argv[1] else "mismatch")
+except Exception:
+    print("unparsable")
+' "${PW_REF}" 2>/dev/null || echo "unparsable")
+SECRET_PROBLEMS=""
+[[ -n "${CONFIG_JSON}" ]] || SECRET_PROBLEMS+="config unavailable; "
+[[ -n "${TASKS_JSON}" ]] || SECRET_PROBLEMS+="tasks unavailable; "
+[[ -n "${DB_PASSWORD}" ]] || SECRET_PROBLEMS+="Secret streaming/postgres-admin-credential password unreadable; "
+[[ "${CONFIG_REF}" == "match" ]] || SECRET_PROBLEMS+="config database.password is not the literal ${PW_REF} (${CONFIG_REF}); "
+if [[ -n "${DB_PASSWORD}" ]]; then
+  [[ "${CONFIG_JSON}" != *"${DB_PASSWORD}"* ]] || SECRET_PROBLEMS+="config contains the Secret value; "
+  [[ "${TASKS_JSON}" != *"${DB_PASSWORD}"* ]] || SECRET_PROBLEMS+="tasks contain the Secret value; "
+fi
+unset DB_PASSWORD CONFIG_JSON TASKS_JSON
+if [[ -n "${SECRET_PROBLEMS}" ]]; then
+  log_error "shop-cdc password exposure check FAILED: ${SECRET_PROBLEMS}"
+  exit 1
+fi
+log_success "shop-cdc config and tasks carry ${PW_REF}, not the DB password."
+
 log_info "4. Checking CDC topics exist (Kafka 실조회)..."
 CDC_TOPICS=$(kubectl -n streaming exec beluga-kafka-mixed-0 -- \
   /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list 2>/dev/null \
