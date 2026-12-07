@@ -123,6 +123,27 @@ class Fixture(unittest.TestCase):
         bundle.verify(bundle_dir, expect_commit, self.tmp, allow_local_build=allow_local_build)
 
 
+SHA512_B64 = "A" * 86 + "=="  # 64 zero bytes
+SHA512_HEX = "00" * 64
+NPM = "https://registry.npmjs.org/"
+NPM_LOCK = {"lockfileVersion": 3, "packages": {
+    "": {"name": "beluga-manager", "workspaces": ["packages/*"]},
+    "node_modules/@beluga-manager/web": {"resolved": "packages/web", "link": True},
+    "packages/web": {"name": "@beluga-manager/web", "version": "0.1.0"},
+    "node_modules/@beluga-manager/core": {"version": "0.1.0", "resolved": NPM + "x.tgz",
+                                          "integrity": "sha512-" + SHA512_B64},
+    "node_modules/devtool": {"version": "9.0.0", "resolved": NPM + "devtool/-/devtool-9.0.0.tgz",
+                             "integrity": "sha512-" + SHA512_B64, "dev": True},
+    "node_modules/left-pad": {"version": "1.3.0", "resolved": NPM + "left-pad/-/left-pad-1.3.0.tgz",
+                              "integrity": "sha512-" + SHA512_B64},
+    "node_modules/@scope/dual": {"version": "2.0.0", "resolved": NPM + "@scope/dual/-/dual-2.0.0.tgz",
+                                 "integrity": "sha512-" + "/" * 86 + "==", "devOptional": True},
+    "node_modules/left-pad/node_modules/@scope/opt": {
+        "version": "0.1.0", "resolved": NPM + "@scope/opt/-/opt-0.1.0.tgz",
+        "integrity": "sha512-" + SHA512_B64, "optional": True},
+}}
+
+
 class SbomTests(Fixture):
     def dependency_fixture(self):
         root = self.tmp / "deps"
@@ -138,6 +159,10 @@ class SbomTests(Fixture):
             encoding="utf-8",
         )
         (root / "requirements-ci.txt").write_text("tool==3.0 \\\n    --hash=sha256:" + "c" * 64 + "\n", encoding="utf-8")
+        (root / "requirements-dbt-ci.txt").write_text("dbt-core==1.9.0 \\\n    --hash=sha256:" + "e" * 64 + "\n",
+                                                      encoding="utf-8")
+        (root / "manager").mkdir()
+        (root / "manager/package-lock.json").write_text(json.dumps(NPM_LOCK), encoding="utf-8")
         lines = ["FROM flink:1", "RUN set -eu; \\"]
         for i in range(4):
             name = f"jar{i}-1.0.jar"
@@ -153,9 +178,13 @@ class SbomTests(Fixture):
     def test_repository_dependency_sources_are_inventoried(self):
         root, _ = self.dependency_fixture()
         components = sbom.dependency_components(root)
-        self.assertEqual(len(components), 7)  # 1 upstream + 1 runtime + 1 CI + 4 jars
+        self.assertEqual(len(components), 11)  # 1 upstream + 1 runtime + 2 CI (ci + dbt) + 4 jars + 3 npm
         scopes = [next(p["value"] for p in c["properties"] if p["name"] == "beluga:scope") for c in components]
-        self.assertEqual(sorted(scopes), ["ci", "release", "release", "release", "release", "release", "runtime"])
+        self.assertEqual(sorted(scopes), ["ci", "ci"] + ["manager-runtime"] * 3 + ["release"] * 5 + ["runtime"])
+        dbt = next(c for c in components if c["name"] == "dbt-core")
+        self.assertEqual(dbt["properties"], [{"name": "beluga:scope", "value": "ci"},
+                                             {"name": "beluga:source", "value": "requirements-dbt-ci.txt"}])
+        self.assertFalse(any("research" in json.dumps(c) for c in components))
         pypi = next(c for c in components if c["name"] == "Demo_Pkg")
         self.assertEqual(pypi["purl"], "pkg:pypi/demo-pkg@2.0")
         props = {p["name"]: p["value"] for p in pypi["properties"]}
@@ -171,6 +200,83 @@ class SbomTests(Fixture):
         self.assertEqual(upstream["hashes"], [{"alg": "SHA-256", "content": "a" * 64}])
         self.assertTrue(all(c.get("hashes") for c in components))
         self.assertTrue(all(c["bom-ref"] for c in components))
+
+    def npm(self, packages=None):
+        lock = self.tmp / "npm-lock.json"
+        lock.write_text(json.dumps({"lockfileVersion": 3, "packages": packages or NPM_LOCK["packages"]}), encoding="utf-8")
+        return {c["bom-ref"]: c for c in sbom.npm_lock_components(lock)}
+
+    def test_npm_production_components(self):
+        comps = self.npm()
+        # dev, link and @beluga-manager/* workspace entries are excluded; non-node_modules keys ignored
+        self.assertEqual(sorted(comps), ["npm:node_modules/@scope/dual", "npm:node_modules/left-pad",
+                                         "npm:node_modules/left-pad/node_modules/@scope/opt"])
+        pad = comps["npm:node_modules/left-pad"]
+        self.assertEqual(pad, {
+            "type": "library", "bom-ref": "npm:node_modules/left-pad", "name": "left-pad", "version": "1.3.0",
+            "scope": "required", "purl": "pkg:npm/left-pad@1.3.0",
+            "hashes": [{"alg": "SHA-512", "content": SHA512_HEX}],
+            "externalReferences": [{"type": "distribution", "url": NPM + "left-pad/-/left-pad-1.3.0.tgz"}],
+            "properties": [{"name": "beluga:scope", "value": "manager-runtime"},
+                           {"name": "beluga:source", "value": "manager/package-lock.json"}]})
+
+    def test_npm_scoped_purl_base64_to_hex_and_optional_scope(self):
+        comps = self.npm()
+        dual = comps["npm:node_modules/@scope/dual"]
+        self.assertEqual(dual["purl"], "pkg:npm/%40scope/dual@2.0.0")
+        self.assertEqual(dual["hashes"], [{"alg": "SHA-512", "content": "ff" * 64}])
+        self.assertEqual(dual["scope"], "required")  # devOptional is a production dependency, not optional
+        nested = comps["npm:node_modules/left-pad/node_modules/@scope/opt"]
+        self.assertEqual((nested["name"], nested["purl"]), ("@scope/opt", "pkg:npm/%40scope/opt@0.1.0"))
+        self.assertEqual(nested["scope"], "optional")
+
+    def test_npm_alias_uses_recorded_package_name(self):
+        comps = self.npm({"node_modules/string-width-cjs": {
+            "name": "string-width", "version": "4.2.3", "resolved": NPM + "string-width/-/string-width-4.2.3.tgz",
+            "integrity": "sha512-" + SHA512_B64}})
+        alias = comps["npm:node_modules/string-width-cjs"]
+        self.assertEqual((alias["name"], alias["purl"]), ("string-width", "pkg:npm/string-width@4.2.3"))
+
+    def test_npm_fail_closed(self):
+        good = {"version": "1.0.0", "resolved": NPM + "a/-/a-1.0.0.tgz", "integrity": "sha512-" + SHA512_B64}
+        cases = {
+            "no integrity": {k: v for k, v in good.items() if k != "integrity"},
+            "non-sha512 integrity": dict(good, integrity="sha1-" + "A" * 26 + "A="),
+            "non-sha512 integrity ": dict(good, integrity="sha512-" + SHA512_B64 + " sha1-" + "A" * 27 + "="),
+            "no version": {k: v for k, v in good.items() if k != "version"},
+            "not resolved from": dict(good, resolved="https://registry.example.org/a/-/a-1.0.0.tgz"),
+            "not resolved from ": dict(good, resolved="http://registry.npmjs.org/a/-/a-1.0.0.tgz"),
+            "not resolved from  ": {k: v for k, v in good.items() if k != "resolved"},
+        }
+        for message, entry in cases.items():
+            with self.subTest(message), self.assertRaisesRegex(sbom.SbomError, message.strip()):
+                self.npm({"node_modules/a": entry})
+        with self.assertRaisesRegex(sbom.SbomError, "no npm production dependencies"):
+            self.npm({"node_modules/a": dict(good, dev=True)})
+
+    def test_dependency_inventory_rejects_bad_npm_lock(self):
+        root, _ = self.dependency_fixture()
+        lock = json.loads((root / sbom.MANAGER_LOCK).read_text(encoding="utf-8"))
+        del lock["packages"]["node_modules/left-pad"]["integrity"]
+        (root / sbom.MANAGER_LOCK).write_text(json.dumps(lock), encoding="utf-8")
+        with self.assertRaisesRegex(sbom.SbomError, "no integrity"):
+            sbom.dependency_components(root)
+
+    def test_real_manager_lock_matches_third_party_licenses_selection(self):
+        lock, policy = ROOT / tpl.MANAGER_LOCK, ROOT / tpl.MANAGER_POLICY
+        comps = sbom.npm_lock_components(lock)
+        deps = tpl.manager_dependencies(lock, policy)
+        self.assertEqual(len(comps), len(deps))
+        self.assertEqual(sorted((c["name"], c["version"]) for c in comps),
+                         sorted((d["package"], d["version"]) for d in deps))
+        self.assertTrue(all(c["purl"].startswith("pkg:npm/") and len(c["hashes"][0]["content"]) == 128 for c in comps))
+
+    def test_real_dependency_inventory_includes_dbt_ci_lock_not_research(self):
+        sources = {p["value"] for c in sbom.dependency_components(ROOT) for p in c["properties"]
+                   if p["name"] == "beluga:source"}
+        self.assertIn("requirements-dbt-ci.txt", sources)
+        self.assertIn("manager/package-lock.json", sources)
+        self.assertNotIn("requirements-research.txt", sources)
 
     def test_real_upstream_lock_names_and_versions_are_exact(self):
         expected = {
@@ -839,6 +945,38 @@ class ThirdPartyLicensesTests(Fixture):
         self.assertFalse(tpl.is_approved("(MIT AND GPL-3.0)", approved))
         self.assertTrue(tpl.is_approved("(MIT AND Apache-2.0)", approved))
         self.assertFalse(tpl.is_approved("GPL-3.0", approved))
+
+    @staticmethod
+    def pre_refactor_manager_dependencies(lock_path, policy_path):
+        """Verbatim selection of manager_dependencies before manager_production_entries existed (#103)."""
+        approved = tpl.load_manager_policy(policy_path)
+        packages = json.loads(lock_path.read_text(encoding="utf-8"))["packages"]
+        deps = []
+        for key, data in packages.items():
+            if not key.startswith("node_modules/"):
+                continue
+            name = key[len("node_modules/"):]
+            if data.get("dev") or data.get("link") or name.startswith(tpl.WORKSPACE_SCOPE):
+                continue
+            assert tpl.is_approved(data["license"].strip(), approved)
+            deps.append({"package": name, "version": data["version"], "license": data["license"].strip()})
+        return sorted(deps, key=lambda d: (d["package"], d["version"]))
+
+    def test_manager_dependencies_unchanged_by_shared_selection_helper(self):
+        for lock, policy in ((self.manager_lock, self.manager_policy),
+                             (ROOT / tpl.MANAGER_LOCK, ROOT / tpl.MANAGER_POLICY)):
+            with self.subTest(lock=str(lock)):
+                self.assertEqual(tpl.manager_dependencies(lock, policy),
+                                 self.pre_refactor_manager_dependencies(lock, policy))
+        self.assertEqual([k for k, _ in tpl.manager_production_entries(self.manager_lock)],
+                         ["node_modules/left-pad", "node_modules/@scope/dual"])
+        self.manager_lock.write_text(json.dumps({"lockfileVersion": 3, "packages": {"node_modules/x": "bad"}}),
+                                     encoding="utf-8")
+        with self.assertRaisesRegex(tpl.ThirdPartyError, "is not an object"):
+            tpl.manager_dependencies(self.manager_lock, self.manager_policy)
+        self.manager_lock.write_text(json.dumps({"lockfileVersion": 1}), encoding="utf-8")
+        with self.assertRaisesRegex(tpl.ThirdPartyError, "missing packages mapping"):
+            tpl.manager_dependencies(self.manager_lock, self.manager_policy)
 
     def test_real_repository_inputs_generate(self):
         text = tpl.render_from_root(ROOT)

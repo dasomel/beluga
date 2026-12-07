@@ -80,13 +80,18 @@ def is_approved(expression: str, approved: set[str]) -> bool:
     return False
 
 
-def manager_dependencies(lock_path: Path, policy_path: Path) -> list[dict]:
-    approved = load_manager_policy(policy_path)
+def manager_production_entries(lock_path: Path):
+    """Yield (lock key, entry) for each Manager npm production dependency in lockfile order.
+
+    The selection rule shared by THIRD-PARTY-LICENSES and the release SBOM (generate_sbom.py):
+    `node_modules/` entries that are not `dev`, not `link` and not `@beluga-manager/` workspaces
+    (manager/scripts/ci/check-license-policy.mjs getProductionDependencies). Lazy, so a malformed
+    entry fails at the same point of the walk as before the helper existed.
+    """
     lock = _read_json(lock_path, "manager lockfile")
     packages = lock.get("packages") if isinstance(lock, dict) else None
     if not isinstance(packages, dict):
         raise ThirdPartyError(f"{lock_path}: missing packages mapping (lockfileVersion >= 2 required)")
-    deps = []
     for key, data in packages.items():
         if not key.startswith("node_modules/"):
             continue
@@ -95,6 +100,14 @@ def manager_dependencies(lock_path: Path, policy_path: Path) -> list[dict]:
         name = key[len("node_modules/"):]
         if data.get("dev") or data.get("link") or name.startswith(WORKSPACE_SCOPE):
             continue
+        yield key, data
+
+
+def manager_dependencies(lock_path: Path, policy_path: Path) -> list[dict]:
+    approved = load_manager_policy(policy_path)
+    deps = []
+    for key, data in manager_production_entries(lock_path):
+        name = key[len("node_modules/"):]
         version, license_ = data.get("version"), data.get("license")
         if not isinstance(version, str) or not version.strip():
             raise ThirdPartyError(f"{lock_path}: {name} has no version")
