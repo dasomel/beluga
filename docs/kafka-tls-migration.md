@@ -36,14 +36,43 @@ TLS listener first, then one client at a time, then the plaintext listener goes 
   entry now names an owner and a review-by date (2027-03-31), and the gate fails once the date
   has passed. The gate also pins the exact set of clients still on 9092. A client that moves
   must be removed from that set, and a new client on 9092 fails the gate.
+- **D-KTLS-4: Debezium Connect moves second.** The worker connects to
+  `beluga-kafka-kafka-bootstrap.streaming.svc.cluster.local:9095` as the KafkaUser `debezium-connect`
+  (SCRAM-SHA-512). `CONNECT_*` (the worker: its storage-topic clients and the shared admin client),
+  `CONNECT_PRODUCER_*` (the source tasks' producer) and `CONNECT_CONSUMER_*` (any future sink task) each
+  set `SASL_SSL`, `SCRAM-SHA-512`, the JAAS config from the Secret key `sasl.jaas.config` and a PEM
+  truststore at `/kafka-ca/ca.crt` (only `ca.crt` of `beluga-kafka-cluster-ca-cert`, read-only).
+  - **Why no `CONNECT_ADMIN_*`:** the image entrypoint (`quay.io/debezium/connect:3.6.1.Final`,
+    `/docker-entrypoint.sh`) prints every `CONNECT_*` value at start-up except the names in its
+    `SENSITIVE_PROPERTIES`. That list masks `CONNECT_SASL_JAAS_CONFIG`,
+    `CONNECT_PRODUCER_SASL_JAAS_CONFIG` and `CONNECT_CONSUMER_SASL_JAAS_CONFIG`, but not
+    `CONNECT_ADMIN_SASL_JAAS_CONFIG`. An admin override is not needed either: in connect-runtime
+    4.3.0, `ConnectDistributed` builds the `SharedTopicAdmin` from `new HashMap<>(config.originals())`,
+    the worker-level settings (checked in the bytecode).
+  - **ACLs** (only where cluster authorization is on, as for D-KTLS-2): Read, Write, Describe,
+    DescribeConfigs and Create on `debezium-cluster-configs`, `debezium-cluster-offsets` and
+    `debezium-cluster-status` (the worker creates them and checks their cleanup policy); Write,
+    Describe and Create on the prefixes `cdc.shop.` and `__debezium-heartbeat.` (the broker
+    auto-creates new CDC topics on the first produce); Read on the group `debezium-cluster`.
+  - **NetworkPolicy:** while the listener is on, Connect's Kafka egress and its broker ingress are
+    9095 only, and 9092 is dropped for Connect (`tests/42`).
+  - **CA renewal:** a PEM truststore is read once, at start-up. When Strimzi renews the cluster CA
+    (the current one expires 2027-11-27), restart Connect after the renewal
+    (`kubectl -n streaming rollout restart deployment/debezium-connect`) and run `tests/02` and
+    `tests/29`. Whether the clickstream generator's client re-reads its CA file was not checked;
+    restart it too.
+  - **Cost:** the change restarts Connect once (no broker roll); CDC pauses for the start-up (about a
+    minute) and resumes from the committed offsets, the replication slot keeping the WAL.
+  - **Escape hatch:** `strimzi.scramTlsListener.enabled: false` (KafkaUser removed, Connect and its
+    NetworkPolicies back on 9092).
 
 ## Clients and order
 
 | Order | Client | Where it connects | Status |
 |---|---|---|---|
 | 1 | Clickstream generator (`Deployment/streaming/clickstream-gen`) | `KAFKA_BOOTSTRAP` env | Moved (D-KTLS-2) |
-| 2 | Debezium Connect (`Deployment/streaming/debezium-connect`, CDC from PostgreSQL) | `BOOTSTRAP_SERVERS` env; producer and admin client settings | Next: needs `CONNECT_SECURITY_PROTOCOL`, `CONNECT_SASL_*` and the matching `CONNECT_PRODUCER_*`/`CONNECT_CONSUMER_*` settings plus a truststore; CDC pauses while the worker restarts |
-| 3 | Flink SQL jobs (`ConfigMap/streaming/flink-sql-files`: `cdc_orders`, `cdc_customers`, `events_sessionization`) | `properties.bootstrap.servers` in each job | After Debezium: the connector options need `properties.security.protocol`, `properties.sasl.*` and a truststore readable by the TaskManagers; jobs are resubmitted and resume from committed group offsets |
+| 2 | Debezium Connect (`Deployment/streaming/debezium-connect`, CDC from PostgreSQL) | `BOOTSTRAP_SERVERS` env; `CONNECT_*`, `CONNECT_PRODUCER_*`, `CONNECT_CONSUMER_*` security settings | Moved (D-KTLS-4); CDC paused while the worker restarted |
+| 3 | Flink SQL jobs (`ConfigMap/streaming/flink-sql-files`: `cdc_orders`, `cdc_customers`, `events_sessionization`) | `properties.bootstrap.servers` in each job | Next: the connector options need `properties.security.protocol`, `properties.sasl.*` and a truststore readable by the TaskManagers; jobs are resubmitted and resume from committed group offsets |
 | 4 | Remove `plain` (9092) | — | When the gate's client set is empty; delete the baseline entry |
 | — | External NodePort listener (9094) | opt-in only | Stays off by default; needs TLS and authentication before it may be enabled outside a lab |
 
@@ -128,7 +157,10 @@ must set `debezium.avoidControlPlane: false`.
 ## Verifying after sync
 
 1. `kubectl -n streaming get kafka beluga-kafka -o jsonpath='{.status.listeners}'` lists `tls` with port 9095.
-2. `kubectl -n streaming get kafkauser clickstream-gen` is Ready, and Secret `clickstream-gen` exists (do not print it).
+2. `kubectl -n streaming get kafkauser clickstream-gen debezium-connect` are Ready, and the Secrets of the same names exist (do not print them).
 3. The generator log shows produced events and no plaintext connection; `events.clickstream`
    keeps growing (`tests/03-stream-iceberg.sh` and the Flink `events_sessionization` job).
 4. A client without credentials on 9095 is refused (anonymous access fails closed).
+5. Debezium Connect (D-KTLS-4): the start-up log shows `BOOTSTRAP_SERVERS=...:9095` and
+   `sasl.jaas.config=[hidden]` for each JAAS line, `shop-cdc` is RUNNING, and `tests/02` (CDC offsets
+   advancing), `tests/29` and `tests/42` (Connect reaches 9095, 9092 dropped) pass.

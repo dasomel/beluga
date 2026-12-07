@@ -70,6 +70,8 @@ OPERATOR_MANAGED_CA_SECRETS = {
 # 형식은 BOOTSTRAP_KEYS와 같다: 이름 -> (허용 네임스페이스, 허용 키).
 OPERATOR_CREDENTIAL_KEYS = {
     "clickstream-gen": ("streaming", "password"),
+    # D-KTLS-4 (#6): 같은 Secret의 sasl.jaas.config(SCRAM 로그인 모듈 + 비밀번호)를 Kafka Connect가 그대로 쓴다.
+    "debezium-connect": ("streaming", "sasl.jaas.config"),
 }
 
 # D-MSSO-15: GitHub App 개인 키는 TLS 인증서가 아니다(GitHub가 발급, 소유자가 Secret으로 주입, JWT 서명 전용).

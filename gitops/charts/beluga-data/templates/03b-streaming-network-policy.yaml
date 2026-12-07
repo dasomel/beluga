@@ -1,7 +1,8 @@
 {{- $plain := not .Values.strimzi.oauthListener }}
 {{- $tls := .Values.strimzi.scramTlsListener.enabled }}
 {{- $tlsPort := int .Values.strimzi.scramTlsListener.port }}
-{{- $clickPort := ternary $tlsPort 9092 $tls }}
+{{- /* Kafka port of the migrated clients (clickstream-gen, debezium-connect): TLS when on, else plain 9092. */}}
+{{- $clientPort := ternary $tlsPort 9092 $tls }}
 {{- $keycloak := .Values.lakekeeper.openfga.enabled }}
 # streaming namespace-wide default-deny (Ingress + Egress), #125 T-011/T-015 (D-NP-STR-1).
 # Pods in this namespace and their labels:
@@ -17,12 +18,12 @@
 #   - app=flink-cluster: the JobManager (with the ha-handle-guard init container) and the TaskManagers of
 #     FlinkDeployment flink-cluster (05-flink-operator.yaml), app=flink-sql-submit (Sync hook Job, wave 1).
 # Allow-list derived from the repo and checked against Hubble flows (docs/runbooks/streaming-network-policy.md):
-#   - Kafka 9092 (plain listener, absent with strimzi.oauthListener): debezium-connect (BOOTSTRAP_SERVERS),
-#     flink-cluster (files/flink-sql/*.sql properties.bootstrap.servers), clickstream-gen only when the SCRAM
-#     TLS listener is off; the brokers themselves, because tests/02 and scripts/ops/pipeline_e2e.py run the
+#   - Kafka 9092 (plain listener, absent with strimzi.oauthListener): flink-cluster (files/flink-sql/*.sql
+#     properties.bootstrap.servers), debezium-connect and clickstream-gen only when the SCRAM TLS listener is off;
+#     the brokers themselves, because tests/02 and scripts/ops/pipeline_e2e.py run the
 #     Kafka CLI inside beluga-kafka-mixed-0 with --bootstrap-server localhost:9092 and the CLI then talks to each
 #     partition leader on its advertised 9092 address. Kafka <scramTlsListener.port> (9095): clickstream-gen
-#     (D-KTLS-2).
+#     (D-KTLS-2) and debezium-connect (D-KTLS-4, BOOTSTRAP_SERVERS).
 #   - Kafka 9090 (KRaft controller quorum) and 9091 (replication, internal clients): the brokers themselves,
 #     the cluster operator (admin client, quorum checks) and the entity operator (9091); 8443 (Kafka agent
 #     broker state) from the cluster operator. Same set as Strimzi's own generated policies.
@@ -138,11 +139,11 @@ spec:
               strimzi.io/name: beluga-kafka-kafka
         - podSelector:
             matchLabels:
-              app: debezium-connect
-        - podSelector:
-            matchLabels:
               app: flink-cluster
 {{- if not $tls }}
+        - podSelector:
+            matchLabels:
+              app: debezium-connect
         - podSelector:
             matchLabels:
               app: clickstream-gen
@@ -152,11 +153,14 @@ spec:
           port: 9092
 {{- end }}
 {{- if $tls }}
-    # SCRAM-SHA-512 over TLS listener (D-KTLS-1).
+    # SCRAM-SHA-512 over TLS listener (D-KTLS-1): clickstream-gen (D-KTLS-2), debezium-connect (D-KTLS-4).
     - from:
         - podSelector:
             matchLabels:
               app: clickstream-gen
+        - podSelector:
+            matchLabels:
+              app: debezium-connect
       ports:
         - protocol: TCP
           port: {{ $tlsPort }}
@@ -295,7 +299,8 @@ spec:
         - protocol: TCP
           port: 8083
 ---
-# Egress (Debezium Connect): Kafka 9092 (BOOTSTRAP_SERVERS; the connector's internal topics and CDC records),
+# Egress (Debezium Connect): its Kafka listener (BOOTSTRAP_SERVERS: the SCRAM TLS listener, or 9092 when
+# scramTlsListener is off; the worker's internal topics and the CDC records),
 # postgres-main 5432 (connector database.hostname; WAL sender on the same port; database postgres-main-ingress
 # admits streaming app=debezium-connect, D-NP-DB-1) and its own REST port (forwarding to the group leader).
 apiVersion: networking.k8s.io/v1
@@ -312,14 +317,14 @@ spec:
   policyTypes:
     - Egress
   egress:
-{{- if $plain }}
+{{- if or $tls $plain }}
     - to:
         - podSelector:
             matchLabels:
               strimzi.io/name: beluga-kafka-kafka
       ports:
         - protocol: TCP
-          port: 9092
+          port: {{ $clientPort }}
 {{- end }}
     - to:
         - namespaceSelector:
@@ -385,7 +390,7 @@ spec:
               strimzi.io/name: beluga-kafka-kafka
       ports:
         - protocol: TCP
-          port: {{ $clickPort }}
+          port: {{ $clientPort }}
 ---
 # Egress (Flink JobManager and TaskManagers, app=flink-cluster), every destination has `to`:
 #   - flink-cluster 8081 and 6121-6125: JobManager <-> TaskManager RPC, blob, data and metric query (the fixed
