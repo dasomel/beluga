@@ -28,3 +28,9 @@ fc307327959aa38ed8f9f7e66d45492bb022a66c3e5da6063958254b9767d179  https://get.he
 c5f013912360d1a334f44ef25f36da59ba3414cdb48f466ee12d0c4fdff27883  https://helm.cilium.io/cilium-1.20.0.tgz
 fb06bb584fcb7856f15733b2a6a2aff5b61b5c350687e341c163ae24a5938adc  https://github.com/metallb/metallb/releases/download/metallb-chart-0.16.1/metallb-0.16.1.tgz
 73948033f014820b832dece5f9f3551b58de6227b8300c590a5db8a6ac7893dc  https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/flink-kubernetes-operator-1.15.0-helm.tgz
+# D-UPS-13 (#103): Vagrant box dasomel/ubuntu-26.04-xfs 0.3.6 (configs/cluster.env BOX_VERSION), one .box per
+# provider published in the kube-ready-box v0.3.6 release. The kube-ready-box catalog checksum, the release's
+# BOX-SHA256SUMS and the GitHub asset digest agreed on 2026-12-08 (not recomputed locally: 2 GB each). The
+# running Vagrant cluster's four VMs were created from 0.3.6 vmware_desktop arm64 (.vagrant box_meta).
+5a2e5c6acc41c9f40867cdbd2714162d3219e886725286640cff5058eab5406c  https://github.com/dasomel/kube-ready-box/releases/download/v0.3.6/ubuntu-26.04-xfs-vmware_desktop-arm64-0.3.6.box
+5b02bf0598aaac5868c7442de20384bbc2c78b32f3a822b0d103cdd692d0d91c  https://github.com/dasomel/kube-ready-box/releases/download/v0.3.6/ubuntu-26.04-xfs-virtualbox-amd64-0.3.6.box

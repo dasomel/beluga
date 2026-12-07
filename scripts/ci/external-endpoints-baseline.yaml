@@ -4,9 +4,9 @@
 # Ratchet (scripts/ci/check-external-endpoints.py): a new (host, phase) must be added here with a reason in
 # review; an entry that is no longer referenced FAILS as stale and must be deleted, so the list only shrinks.
 endpoints:
-- host: app.vagrantup.com
+- host: dasomel.github.io
   phase: host-install
-  reason: "Vagrant box download (config.vm.box, default dasomel/ubuntu-26.04-xfs) at vagrant up"
+  reason: "kube-ready-box Vagrant box catalog (configs/cluster.env BOX_URL, config.vm.box_url) at vagrant up and in the scripts/up.sh preflight (D-UPS-13); it redirects to the project's Pages domain cne.io.kr, and the .box file itself comes from the github.com release (SHA-256 pinned in configs/upstream-artifacts.sha256)"
 - host: apt-os-mirrors
   phase: host-install
   reason: "(implicit, NOT a hostname: reserved placeholder) apt-get update/install dnsmasq on the host/nodes; mirror hosts come from the OS apt sources, not from this repo"

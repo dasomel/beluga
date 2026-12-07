@@ -114,6 +114,11 @@ class ExtractionTest(unittest.TestCase):
                 self.assertTrue(pypi <= self.hosts("gitops/charts/c/t.yaml", line))
         self.assertEqual(self.hosts("Vagrantfile", "  config.vm.box = box_name\n"),
                          {("app.vagrantup.com", "host-install")})
+        # D-UPS-13: with a box_url the box comes from that catalog, not Vagrant Cloud; the catalog host is
+        # inventoried from configs/cluster.env (host-install).
+        self.assertEqual(self.hosts("Vagrantfile", "  config.vm.box = box_name\n  config.vm.box_url = box_url\n"), set())
+        self.assertEqual(self.hosts("configs/cluster.env", 'BOX_URL="https://boxes.example.org/b.json"\n'),
+                         {("boxes.example.org", "host-install")})
         self.assertEqual(self.hosts("demo/x/Dockerfile", "FROM python:3.12-slim AS b\nFROM b\nFROM ghcr.io/o/i:1\n"),
                          {("docker.io", "demo-build"), ("ghcr.io", "demo-build")})
 

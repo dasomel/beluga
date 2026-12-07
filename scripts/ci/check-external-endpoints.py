@@ -7,7 +7,8 @@ Inclusion in the baseline is an inventory FACT, never an approval, and this gate
 restricted-profile allowlist or per-data-class residency (those are open policy decisions).
 
 Sources (a phase is derived from the file path):
-  host-install     Vagrantfile, Makefile, scripts/**/*.sh except scripts/gitops/
+  host-install     Vagrantfile, Makefile, configs/cluster.env (BOX_URL: the Vagrant box catalog, D-UPS-13),
+                   scripts/**/*.sh except scripts/gitops/
   deploy-bootstrap scripts/gitops/**/*.sh
   gitops-sync      gitops/apps/** (ArgoCD Application repoURL / chart repos)
   pod-runtime      gitops/charts/** non-image URLs and pip installs run inside pods
@@ -22,7 +23,8 @@ comment, an echo/printf/log_*/print message, or the URL host is internal (no dot
 IP, *.svc, *.cluster.local, *.beluga.internal) or templated ($, {, <, trailing dot). Implicit
 endpoints without a literal URL are mapped by fixed rules: a Python package install -> pypi.org +
 files.pythonhosted.org, an apt package install/update -> apt-os-mirrors (reserved non-hostname placeholder, D2),
-config.vm.box -> app.vagrantup.com, a bare image name -> docker.io.
+config.vm.box -> app.vagrantup.com unless the Vagrantfile also sets config.vm.box_url (then the box comes
+from that catalog, inventoried from configs/cluster.env), a bare image name -> docker.io.
 Known limits (cost of D1): a URL inside a heredoc or string that merely documents a host can still
 match; a host assembled from variables is invisible; hosts that upstream manifests, charts or the
 installer scripts themselves contact (get-helm-3, k3s, Strimzi/cert-manager/Argo CD images, ...)
@@ -87,6 +89,7 @@ def offline_install(match: re.Match) -> bool:
 
 
 VAGRANT_BOX = re.compile(r"^\s*config\.vm\.box\s*=")
+VAGRANT_BOX_URL = re.compile(r"^\s*config\.vm\.box_url\s*=", re.M)
 DOCKER_FROM = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?", re.IGNORECASE)
 
 
@@ -191,7 +194,7 @@ def scan_text(rel: str, text: str) -> list[tuple[str, str, str]]:
         for pattern, hosts in IMPLICIT_RULES:
             if any(not offline_install(match) for match in pattern.finditer(line)):
                 hits += [(host, phase, where) for host in hosts]
-        if rel == "Vagrantfile" and VAGRANT_BOX.match(line):
+        if rel == "Vagrantfile" and VAGRANT_BOX.match(line) and not VAGRANT_BOX_URL.search(text):
             hits.append(("app.vagrantup.com", phase, where))
         if Path(rel).name.startswith("Dockerfile"):
             match = DOCKER_FROM.match(line)
@@ -203,7 +206,8 @@ def scan_text(rel: str, text: str) -> list[tuple[str, str, str]]:
 
 
 def source_files(root: Path) -> list[Path]:
-    files: list[Path] = [p for p in (root / "Vagrantfile", root / "Makefile") if p.is_file()]
+    files: list[Path] = [p for p in (root / "Vagrantfile", root / "Makefile", root / "configs/cluster.env")
+                         if p.is_file()]
     for name, pattern in SOURCE_ROOTS:
         found = [p for p in sorted(root.glob(pattern)) if p.is_file() and not p.is_symlink()]
         if not found:

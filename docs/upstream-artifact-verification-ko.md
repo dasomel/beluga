@@ -88,8 +88,43 @@
   재시도할 수 있다. Apache는 Flink 아카이브 옆에 `.sha512`와 `.asc`를 게시한다. 게이트는 락 SHA-256을 쓴다.
   세 차트 모두 index digest와 로컬 계산 SHA-256이 일치했다. 정적 검사는 라이브 설치를 증명하지 않는다.
 
-**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10 이후): digest 고정된 차트 이미지의 바이트(저장소 게이트는 digest 존재를 검사하지만 이미지 바이트를 가져오지는 않음),
-Vagrant 박스, apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증).
+- **D-UPS-13, Vagrant 박스(#103, 2026-12-08):** 박스의 단일 원천은 `configs/cluster.env`다: `BOX_NAME`
+  (`dasomel/ubuntu-26.04-xfs`), `BOX_VERSION`(정확한 버전 `0.3.6`), `BOX_URL`(kube-ready-box 카탈로그
+  `https://dasomel.github.io/kube-ready-box/boxes/ubuntu-26.04-xfs.json`). Vagrantfile은 세 값을 기본값 없이 읽어
+  `config.vm.box`·`config.vm.box_version`(Vagrant는 `X.Y.Z`를 `= X.Y.Z`로 해석)·`config.vm.box_url`로 쓰며, 키가 없거나
+  `X.Y.Z`가 아니면 Vagrant가 멈춘다. 그 버전의 provider별 `.box`(vmware_desktop arm64, virtualbox amd64) SHA-256은
+  `configs/upstream-artifacts.sha256`에 있다. 카탈로그 checksum, 릴리스의 `BOX-SHA256SUMS`, GitHub 자산 digest가 일치했다
+  (2 GB 파일을 로컬에서 다시 해시하지는 않음). 0.3.6은 라이브 Vagrant 클러스터가 쓰는 버전이다: 네 머신의 `box_meta`가 모두
+  `0.3.6`/`vmware_desktop`이므로 기존 VM에는 변화가 없다. 카탈로그 최신은 0.3.7이며, 올리는 것은 별도 설계 변경이다.
+  - *카탈로그 URL을 쓰는 이유:* `box_url`이 없으면 Vagrant는 이름을 Vagrant Cloud(HCP Vagrant)에서 찾는데, 그곳에는 이 박스의
+    `1.1.0`·`0.1.0`만 있고(checksum 없음) 2026-10-01부터 업로드가 막혔으며 2026-12-31 이후 모든 박스가 삭제된다. 0.3.x 계열은
+    호스트에 설치된 박스를 추가한 원천인 kube-ready-box 카탈로그에만 있다.
+  - *해시 강제 방식:* 카탈로그 URL이면 Vagrant는 다운로드를 카탈로그 checksum과 대조하고 `box_download_checksum`은 무시한다
+    (그 설정은 `.box` 직접 URL에만 적용되며, 직접 URL에는 `box_version`을 줄 수 없다: `BoxAddDirectVersion`). 그래서
+    `scripts/up.sh`는 고정 버전이 해당 provider로 설치되어 있지 않을 때 `vagrant up` 전에
+    `scripts/cluster/vagrant-box-pin.py verify-catalog`를 실행한다. 카탈로그를 HTTPS로 받아 `BOX_VERSION` 항목이 아키텍처별로
+    잠긴 URL·SHA-256과 정확히 같지 않으면 멈춘다. 박스가 이미 설치된 호스트는 이 단계에서 네트워크가 필요 없다.
+  - *정적 게이트(`make validate`):* `vagrant-box-pin.py check`와 `tests/test_vagrant_box_pin.py`는 고정이 빠지거나 느슨할 때
+    (제약식, 범위, 두 자리 버전), Vagrantfile이 리터럴·추가 박스 설정(`box_download_checksum`, `box_download_insecure`, 머신별 박스,
+    `ENV` 덮어쓰기)을 둘 때, 잠금에 기본 provider의 `.box`가 없거나 다른 버전·다른 박스의 `.box`가 있을 때, `VERSIONS.md`의
+    "Ubuntu Box" 행이 어긋날 때 실패한다. `check-upstream-artifacts.py`도 그 행을 잠긴 `.box` 버전과 대조한다.
+  - *릴리스 SBOM:* `generate_sbom.py`가 잠긴 `.box`마다 컴포넌트 하나를 낸다(이름 `dasomel/ubuntu-26.04-xfs`, 버전 `0.3.6`,
+    SHA-256, 릴리스 다운로드 URL, `beluga:scope=host-install`, provider, 아키텍처, 카탈로그 URL). 기본 provider 파일은
+    `required`, 나머지는 `optional`이다. 박스가 고정되지 않으면 생성이 실패한다. 박스 내부(OS 패키지)는 열거하지 않는다.
+  - *택하지 않은 대안:* (a) `box_version`만: 새 호스트에서 실패하거나(Vagrant Cloud에 0.3.6 없음), 느슨한 제약이면 옛 1.1.0이
+    0.3.x보다 높게 선택된다; (b) `.box` 직접 URL + `box_download_checksum`: Vagrant가 저장소 해시를 직접 강제하지만 박스가
+    버전 `0`으로 추가되어 `box_version`을 쓸 수 없고 이미 설치된 0.3.x 박스와도 맞지 않는다; (c) 저장소 해시 없이 카탈로그
+    checksum만: 카탈로그를 장악한 쪽이 박스와 checksum을 함께 바꿀 수 있다.
+  - *잔여 위험:* `vagrant-box-pin.py`와 Vagrant가 카탈로그를 각각 읽으므로 그 사이에 바뀐 카탈로그는 잡지 못한다.
+    `scripts/up.sh` 없이 `vagrant up`만 쓰면 정확한 버전과 카탈로그 checksum에만 의존한다. 카탈로그는 프로젝트 자체 Pages
+    도메인(`cne.io.kr`)으로 리다이렉트된다.
+  - *업그레이드·다른 박스:* `BOX_NAME`은 `configs/cluster.env`에서 계속 바꿀 수 있지만 고정과 함께만 바꾼다. `BOX_NAME`·
+    `BOX_VERSION`·`BOX_URL`을 함께 바꾸고, `.box` 잠금 줄을 새 버전의 카탈로그 checksum으로 교체하고(릴리스 `BOX-SHA256SUMS`와
+    대조), `VERSIONS.md`의 "Ubuntu Box" 행을 고친다. 모두 일치할 때까지 게이트가 실패한다. 버전 올림은 설계 변경이며, 기존 VM은
+    다시 만들 때까지 원래 박스를 유지한다.
+
+**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13 이후): digest 고정된 차트 이미지의 바이트(저장소 게이트는 digest 존재를 검사하지만 이미지 바이트를 가져오지는 않음),
+apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증). Vagrant 박스는 고정되었고 `scripts/up.sh` 사전 점검이 잠금과 대조한다(D-UPS-13). Vagrant 자체는 카탈로그 checksum을 검증한다.
 
 **다음 단계(이번 범위 밖):**
 1. **D-CI-EGRESS-1(CI 이그레스):** 태그 전용 `release.yml` 잡 두 개를 포함한 모든 잡이 이제 `step-security/harden-runner`를
@@ -99,7 +134,8 @@ Vagrant 박스, apt 패키지(이 저장소가 아니라 OS 패키지 관리자�
    `release.yml` 목록은 v0.1.0, v0.2.0 릴리스 실행의 audit 로그에서 가져왔고(3.5절), 다음 릴리스에서 처음 검증된다.
 2. **D-UPS-11 완료:** 업스트림 잠금, Dockerfile 고정 Flink jar 4개, 런타임 Python 잠금 및 해시된 CI requirements를 릴리스 SBOM에 추가했다. `release.yml`의 `subject-checksums`는 `SHA256SUMS`에 나열된 파일(`sbom.cdx.json` 포함)을 증명한다. `SHA256SUMS` 자체는 증명하지 않는다. 이미지 내용과 설치 프로그램이 다운로드하는 아티팩트는 아직 열거하지 않는다.
 3. **D-UPS-12 완료(#103):** 릴리스 SBOM이 `manager/package-lock.json`의 Beluga Manager npm 프로덕션 의존성(이 커밋 기준 73개, `THIRD-PARTY-LICENSES`와 같은 선택: `dev`·`link`·`@beluga-manager/*` 제외)을 `pkg:npm` purl, 락의 SHA-512 integrity(hex), `registry.npmjs.org` tarball URL, `beluga:scope=manager-runtime`으로 열거하고, dbt CI 락 `requirements-dbt-ci.txt`도 (`beluga:scope=ci`) 열거한다. purl은 npm 이름을 소문자로 쓰고, optional·`devOptional` 패키지는 `scope: optional`이다. integrity가 없거나 SHA-512가 아니거나, SRI base64 인코딩이 정규형이 아니거나, 버전이 없거나, 패키지 이름이 올바르지 않거나, tarball이 `https://registry.npmjs.org/`에서 resolve되지 않으면 생성이 실패한다(fail closed). npm dev 의존성과 `requirements-research.txt`는 릴리스 입력이 아니어서 제외한다. `manager-ci.yml`이 만드는 `cyclonedx-npm` SBOM은 CI 아티팩트이며 릴리스 증거 번들의 일부가 아니다.
-4. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
+4. **D-UPS-13 완료(#103):** Vagrant 박스를 정확한 버전으로 고정하고, provider별 `.box` SHA-256을 잠금에 두고, `scripts/up.sh`의 카탈로그 사전 점검, 정적 게이트, 릴리스 SBOM 컴포넌트를 추가했다(위 D-UPS-13 항목 참고).
+5. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
 
 ### D-UPS-8: Pod 시작 시 해시 검증 Python 잠금 파일 (2026-12-03)
 
@@ -125,7 +161,7 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 
 | # | 단계 | 아티팩트 | 가져오는 주체 | 버전 선택자 | 저장소 코드로 검증? | 근거 |
 |---|---|---|---|---|---|---|
-| 1 | host-install | Vagrant box `dasomel/ubuntu-26.04-xfs` | `vagrant up` | box 이름만 (파일에 box 버전이나 체크섬 없음) | **아니오(No)** | [`Vagrantfile:67`](../Vagrantfile#L67) |
+| 1 | host-install | Vagrant box `dasomel/ubuntu-26.04-xfs` **2026-12-08 변경(D-UPS-13, 0절 참고).** | `vagrant up`(카탈로그 `BOX_URL`) | `configs/cluster.env`의 정확한 `BOX_VERSION` 0.3.6 | `scripts/up.sh`로 시작하면 **예(Yes)** (카탈로그를 잠긴 `.box` SHA-256과 대조한 뒤 Vagrant가 다운로드를 카탈로그 checksum과 대조) | [`configs/cluster.env`](../configs/cluster.env), [`Vagrantfile`](../Vagrantfile), [`vagrant-box-pin.py`](../scripts/cluster/vagrant-box-pin.py) |
 | 2 | host-install | apt 패키지 `dnsmasq` | `apt-get install` | 배포판 기본값 | 저장소 코드로는 아님 (OS 패키지 관리자에 의존; 검토하지 않음) | [`10-dnsmasq.sh:47-48`](../scripts/cluster/10-dnsmasq.sh#L47-L48) |
 | 3 | host-install | k3s 설치 스크립트, 그리고 그것이 내려받는 k3s 바이너리 **2026-12-01 변경, 0절 참고.** | `curl -sfL https://get.k3s.io \| sh -` (서버 및 에이전트) | 릴리스 **채널** `v${K8S_VERSION}` (`1.36`), 움직이는 마이너 라인 | **아니오(No)** (허용 목록) | [`02-k8s-init.sh:32`](../scripts/cluster/02-k8s-init.sh#L32), [`:61`](../scripts/cluster/02-k8s-init.sh#L61), [`check-upstream-artifacts.py:29-30`](../scripts/ci/check-upstream-artifacts.py#L29-L30) |
 | 4 | host-install | Helm 설치 스크립트 (`get-helm-3`, Helm `main` 브랜치), `helm`이 없을 때만 **2026-12-01 변경, 0절 참고.** | `curl -sfL ... \| bash` | 브랜치 `main` (가변) | **아니오(No)** (허용 목록) | [`03-cni-metallb.sh:15-17`](../scripts/cluster/03-cni-metallb.sh#L15-L17), [`check-upstream-artifacts.py:31-32`](../scripts/ci/check-upstream-artifacts.py#L31-L32) |
@@ -143,7 +179,7 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 
 행 19(이 저장소 자체, Argo CD가 동기화)와 행 46(차트가 배포하지 않는 데모 Dockerfile)은 완결성을 위해 나열했으며 가져오거나 배포하는 업스트림 아티팩트로 세지 않는다. 행 번호 20-38과 39-42는 표의 행이 아니라 아티팩트 수(이미지 19개, jar 4개)이다. 이 표의 합계: **저장소 코드가 검증하는 고유
 아티팩트 22개** (매니페스트 11개 + jar 4개 + Helm 차트 3개 + D-UPS-8 런타임 Python 잠금 4개); **저장소 코드가 검증하지 않는 것**: 설치 스크립트 2개(k3s, Helm)와 그것이 내려받는
-대상, digest 고정 차트 이미지 19개의 바이트, Vagrant box, apt 패키지.
+대상, digest 고정 차트 이미지 19개의 바이트, apt 패키지. (Vagrant 박스는 D-UPS-13부터 고정·검증되며, 이 합계는 그 이전 기준이다.)
 
 위의 업스트림 매니페스트와 차트가 **함께 들여오는 이미지와 다운로드는 어떤 저장소 파일에도 열거되어 있지 않다**
 ([`external-dependencies.md`](external-dependencies-ko.md), "Known limits"). 2026-10-07에 실행 중인 클러스터를 한 번 읽기
@@ -192,10 +228,10 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 
 | 인수 기준 | 상태 | 이유 (1절의 행) |
 |---|---|---|
-| 모든 릴리스 입력이 불변이며 감사 가능하다 | **부분(Partial)** | 불변이며 기록됨: 매니페스트 11개, jar 4개, Helm 차트 3개, CI PyYAML, SHA 고정 actions, D-UPS-8 런타임 Python 잠금 4개, 이전에 태그만 있던 차트 이미지 저장소 18개(D-UPS-10). 불변이 아님: Vagrant box, 러너 이미지, Node 마이너 |
+| 모든 릴리스 입력이 불변이며 감사 가능하다 | **부분(Partial)** | 불변이며 기록됨: 매니페스트 11개, jar 4개, Helm 차트 3개, CI PyYAML, SHA 고정 actions, D-UPS-8 런타임 Python 잠금 4개, 이전에 태그만 있던 차트 이미지 저장소 18개(D-UPS-10). 불변이 아님: 러너 이미지, Node 마이너. Vagrant 박스는 정확한 버전과 `.box` SHA-256으로 고정됨(D-UPS-13) |
 | 의존성 무결성 불일치가 CI를 실패시킨다 | **부분(Partial)** | 매니페스트 불일치는 픽스처로 오프라인 테스트됨(G15), 원격 Helm 차트 참조는 게이트가 거부함. Flink jar 해시 불일치는 CI가 아니라 파드 시작 시 강제됨. jar나 이미지를 바꿔치기하는 CI 테스트는 없음 |
 | 악성 패키지나 빌드 스크립트가 제한 없는 CI 이그레스를 쓸 수 없다 | **부분(Partial)** | D-CI-EGRESS-1: 릴리스 외 모든 잡이 허용 목록 밖 이그레스를 차단(G25). 목록은 정적으로 도출했고 잡 자신의 실행으로 처음 검증된다; `release.yml` 목록은 audit 모드 릴리스 실행 두 건에서 가져왔고 block 모드로는 다음 릴리스에서 처음 검증된다. 허용된 호스트(예: `registry.npmjs.org`, `ghcr.io`)로는 여전히 데이터를 내보낼 수 있음 |
-| 빌드 시점 의존성 목록이 릴리스 SBOM에 포함된다 | **부분(Partial)** | D-UPS-11은 업스트림 매니페스트/차트 아카이브 잠금, Flink jar 4개, 런타임 Python 잠금 및 CI requirements를 추가하고, D-UPS-12는 Manager npm 프로덕션 의존성(`manager/package-lock.json`)과 dbt CI 락을 추가한다. 아직 열거하지 않는 것: 이미지 내용/전이 패키지, 설치 프로그램이 내려받는 아티팩트, Vagrant 박스와 apt 패키지, npm dev 의존성(`requirements-research.txt`는 릴리스 입력이 아님). `subject-checksums`는 `SHA256SUMS`에 나열된 파일(`sbom.cdx.json` 포함)을 증명하며, `SHA256SUMS` 자체는 증명하지 않는다. |
+| 빌드 시점 의존성 목록이 릴리스 SBOM에 포함된다 | **부분(Partial)** | D-UPS-11은 업스트림 매니페스트/차트 아카이브 잠금, Flink jar 4개, 런타임 Python 잠금 및 CI requirements를 추가하고, D-UPS-12는 Manager npm 프로덕션 의존성(`manager/package-lock.json`)과 dbt CI 락을 추가한다. 아직 열거하지 않는 것: 이미지 내용/전이 패키지, 설치 프로그램이 내려받는 아티팩트, apt 패키지와 Vagrant 박스 내부(박스 파일 자체는 D-UPS-13부터 열거), npm dev 의존성(`requirements-research.txt`는 릴리스 입력이 아님). `subject-checksums`는 `SHA256SUMS`에 나열된 파일(`sbom.cdx.json` 포함)을 증명하며, `SHA256SUMS` 자체는 증명하지 않는다. |
 | 출처(provenance)가 소스 -> 의존성 집합 -> 빌더 -> 아티팩트 다이제스트를 잇는다 | **미충족(Not met)** | 증명(attestation) 대상은 `subject-checksums`로 `SHA256SUMS`에 나열된 증거 파일이다(`SHA256SUMS` 자체는 증명 대상이 아님) ([`release.yml:200-203`](../.github/workflows/release.yml#L200-L203)); 의존성 집합도, 배포된 이미지 다이제스트도 없음. #100 및 #10 제안 참고 |
 | 침해된 패키지의 롤백이 재현 가능하다 | **미충족(Not met)** | 롤백은 `git revert`와 Argo CD 동기화([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); 격리 목록도, yank된 버전 절차도 없고, 업스트림 매니페스트·차트가 들여오는 이미지는 저장소가 열거하거나 digest로 고정하지 않음(차트 자체 이미지는 D-UPS-10부터 digest 고정); 런타임 Python 패키지는 D-UPS-8 해시 잠금을 사용 |
 | 오프라인 / 에어갭 프로파일이 승인된 번들만 사용한다 | **미충족(Not met)** | 그런 프로파일이 없음; 1절의 모든 단계가 네트워크에 접근함. 증거 번들 검증은 오프라인이지만 아티팩트 확보는 아님 |
@@ -326,7 +362,7 @@ Buildx와 기본 빌드 정책을 바꿀 수 있다; 그때 다른 호스트를 
 - **제안(Proposed) 롤백 절차** (문서화 작업): (1) 격리 목록에 항목 추가; (2) 버전 상향 커밋을 되돌림(기존 경로,
   [`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); (3) 다시 렌더링하고, 다시 락하고, `make validate`를 다시 실행;
   (4) 영향받은 릴리스가 있으면 릴리스 노트에 기록; (5) 침해된 아티팩트가 읽었을 수 있는 자격 증명을 폐기하거나 교체(클러스터
-  또는 러너 안에서 실행되었음). 재현성은 고정한 만큼만 확보된다: 1절의 남은 빌드/런타임 공백(Vagrant box, 러너 이미지, Node 마이너, 어떤 저장소 파일도 열거하지 않는
+  또는 러너 안에서 실행되었음). 재현성은 고정한 만큼만 확보된다: 1절의 남은 빌드/런타임 공백(러너 이미지, Node 마이너, 어떤 저장소 파일도 열거하지 않는
   업스트림 매니페스트 유래 이미지)이 남아 있어 롤백 대상을 아직 동일하게 다시 빌드할 수 없다.
 - **제안(Proposed) 오프라인 번들:** "승인된 아티팩트 집합" 디렉터리 = 락 파일과 그것이 나열한 아티팩트(매니페스트, 차트
   아카이브, jar, 설치 스크립트, 다이제스트로 내보낸 이미지, Python wheel). 검증 명령이 네트워크 없이 모든 파일을 락과 대조하며,

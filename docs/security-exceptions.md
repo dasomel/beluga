@@ -81,7 +81,7 @@ longer overlap: the `argocd` default-deny is chart-rendered (D-NP-ARGO-1), SE-00
 |---|---|
 | Control | SELinux confinement column of the baseline table. |
 | Scope | All nodes, every profile. |
-| Reason (topology) | The nodes run Ubuntu, which is AppArmor-native: the Vagrant box is `dasomel/ubuntu-26.04-xfs` ([`configs/cluster.env:39`](../configs/cluster.env#L39), [`Vagrantfile:51`](../Vagrantfile#L51)) and the Kakao image default is `Ubuntu 24.04` ([`variables.tf:153-157`](../csp/kakao-cloud/terraform/variables.tf#L153-L157)). N/A by host OS, not a gap. |
+| Reason (topology) | The nodes run Ubuntu, which is AppArmor-native: the Vagrant box is `dasomel/ubuntu-26.04-xfs` ([`configs/cluster.env:46`](../configs/cluster.env#L46), [`Vagrantfile:77`](../Vagrantfile#L77)) and the Kakao image default is `Ubuntu 24.04` ([`variables.tf:153-157`](../csp/kakao-cloud/terraform/variables.tf#L153-L157)). N/A by host OS, not a gap. |
 | Compensating controls | AppArmor stays enabled (`REQ-008`); `01-node-prep.sh` keeps containers on the `cri-containerd.apparmor.d` profile (#449, [`mistakes-log.md`](mistakes-log.md) 2026-11-27); G6 rejects `Unconfined` seccomp/AppArmor in rendered pods ([`check-k8s-security-baseline.py`](../scripts/ci/check-k8s-security-baseline.py)). Live 2026-12-04: a sampled container on each of the four nodes runs under `cri-containerd.apparmor.d (enforce)` ([evidence](change/125-k8s-security-baseline/evidence-2026-12-04-live-sweep.md)); per-node `aa-status` is still pending (`T-016`). |
 | Owner | @dasomel (#125 Change Package owner; not separately confirmed). |
 | Expiry / review trigger | `BOX_NAME` (or the Kakao `image_name`) changes OS family. |

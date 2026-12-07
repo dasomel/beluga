@@ -84,7 +84,7 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 |---|---|
 | 통제 | 기준선 표의 SELinux 격리 열. |
 | 범위 | 모든 노드, 모든 프로파일. |
-| 근거(토폴로지) | 노드는 AppArmor 기본인 Ubuntu입니다. Vagrant 박스는 `dasomel/ubuntu-26.04-xfs`([`configs/cluster.env:39`](../configs/cluster.env#L39), [`Vagrantfile:51`](../Vagrantfile#L51)), Kakao 이미지 기본값은 `Ubuntu 24.04`([`variables.tf:153-157`](../csp/kakao-cloud/terraform/variables.tf#L153-L157))입니다. 갭이 아니라 호스트 OS에 따른 N/A입니다. |
+| 근거(토폴로지) | 노드는 AppArmor 기본인 Ubuntu입니다. Vagrant 박스는 `dasomel/ubuntu-26.04-xfs`([`configs/cluster.env:46`](../configs/cluster.env#L46), [`Vagrantfile:77`](../Vagrantfile#L77)), Kakao 이미지 기본값은 `Ubuntu 24.04`([`variables.tf:153-157`](../csp/kakao-cloud/terraform/variables.tf#L153-L157))입니다. 갭이 아니라 호스트 OS에 따른 N/A입니다. |
 | 보완 통제 | AppArmor 활성 유지(`REQ-008`); `01-node-prep.sh`가 컨테이너를 `cri-containerd.apparmor.d` 프로파일에 유지(#449, [`mistakes-log.md`](mistakes-log.md) 2026-11-27); G6가 렌더된 파드의 `Unconfined` seccomp/AppArmor를 거부([`check-k8s-security-baseline.py`](../scripts/ci/check-k8s-security-baseline.py)). 2026-12-04 라이브: 네 노드 각각에서 표본 컨테이너가 `cri-containerd.apparmor.d (enforce)`로 실행됨([증거](change/125-k8s-security-baseline/evidence-2026-12-04-live-sweep.md)); 노드별 `aa-status`는 아직 대기(`T-016`). |
 | 소유자 | @dasomel(#125 Change Package 소유자; 별도 확인 없음). |
 | 만료 / 재검토 트리거 | `BOX_NAME`(또는 Kakao `image_name`)의 OS 계열 변경. |

@@ -10,7 +10,7 @@
 5) k3s는 잠금 파일로 검증한 바이너리로만 설치: 채널 설치(INSTALL_K3S_CHANNEL, `export` 형태 포함)와 같은 줄에
    INSTALL_K3S_SKIP_DOWNLOAD=true|binary가 없는 설치 스크립트 실행(sh/bash/env/sudo/절대 경로/직접 실행,
    INSTALL_K3S_* 변수 없이 K3S_URL·K3S_TOKEN만 준 실행 포함)을 거부하며 예외는 없다(D-UPS-7, D16 대체)
-6) VERSIONS.md의 Helm CLI·k3s 설치 스크립트·k3s 바이너리 행이 잠금 파일의 버전과, Kubernetes 행이
+6) VERSIONS.md의 Helm CLI·k3s 설치 스크립트·k3s 바이너리·Ubuntu Box(Vagrant 박스 .box, D-UPS-13) 행이 잠금 파일의 버전과, Kubernetes 행이
    `vX.Y.Z (k3s <태그>)`로, 02-k8s-init.sh의 K3S_VERSION이 그 k3s 릴리스와 일치(D-UPS-6/7)
 7) scripts/common/verified-fetch.sh의 fail-closed 동작을 file:// URL로 실측(음성 fixture)
 8) Helm charts in scripts/ and csp/ must be fetched by fetch_verified and installed from a local archive (D-UPS-9).
@@ -110,6 +110,8 @@ VERSION_ROWS = {
     "Cilium": re.compile(r"https://helm\.cilium\.io/cilium-([0-9]+\.[0-9]+\.[0-9]+)\.tgz"),
     "MetalLB": re.compile(r"https://github\.com/metallb/metallb/releases/download/metallb-chart-([0-9]+\.[0-9]+\.[0-9]+)/metallb-[0-9]+\.[0-9]+\.[0-9]+\.tgz"),
     "Flink K8s Operator": re.compile(r"https://archive\.apache\.org/dist/flink/flink-kubernetes-operator-([0-9]+\.[0-9]+\.[0-9]+)/flink-kubernetes-operator-[0-9]+\.[0-9]+\.[0-9]+-helm\.tgz"),
+    # D-UPS-13: the Vagrant box's per-provider .box files (cluster.env/Vagrantfile side: scripts/cluster/vagrant-box-pin.py).
+    "Ubuntu Box": re.compile(r"https://github\.com/dasomel/kube-ready-box/releases/download/v([0-9]+\.[0-9]+\.[0-9]+)/[a-z0-9_.-]+-\1\.box"),
 }
 K3S_INIT = REPO_ROOT / "scripts" / "cluster" / "02-k8s-init.sh"
 K3S_VERSION_LINE = re.compile(r'^K3S_VERSION="([^"]+)"$', re.M)
@@ -684,20 +686,26 @@ def self_test() -> None:
         raise AssertionError("self-test: exception for a non-exceptable rule accepted")
     versions = ("| Helm CLI (bootstrap) | v3.16.4 | - |\n| k3s installer script | v1.0.0+k3s1 | - |\n"
                 "| k3s binary | v1.0.0+k3s1 | - |\n| Cilium | 1.20.0 | - |\n"
-                "| MetalLB | 0.16.1 | - |\n| Flink K8s Operator | 1.15.0 | - |\n")
+                "| MetalLB | 0.16.1 | - |\n| Flink K8s Operator | 1.15.0 | - |\n| Ubuntu Box | 0.3.6 | - |\n")
     vlock = {"https://get.helm.sh/helm-v3.16.4-linux-arm64.tar.gz": "c" * 64,
              "https://raw.githubusercontent.com/k3s-io/k3s/v1.0.0+k3s1/install.sh": "d" * 64,
              "https://github.com/k3s-io/k3s/releases/download/v1.0.0+k3s1/k3s": "e" * 64,
              "https://github.com/k3s-io/k3s/releases/download/v1.0.0+k3s1/k3s-arm64": "f" * 64,
              "https://helm.cilium.io/cilium-1.20.0.tgz": "1" * 64,
              "https://github.com/metallb/metallb/releases/download/metallb-chart-0.16.1/metallb-0.16.1.tgz": "2" * 64,
-             "https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/flink-kubernetes-operator-1.15.0-helm.tgz": "3" * 64}
+             "https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/flink-kubernetes-operator-1.15.0-helm.tgz": "3" * 64,
+             "https://github.com/dasomel/kube-ready-box/releases/download/v0.3.6/ubuntu-26.04-xfs-vmware_desktop-arm64-0.3.6.box": "4" * 64}
     if check_version_rows(vlock, versions):
         raise AssertionError("self-test: matching VERSIONS.md rows rejected")
     if not check_version_rows(vlock, versions.replace("v3.16.4", "v3.17.0")):
         raise AssertionError("self-test: VERSIONS.md drift from the lock accepted")
     if not check_version_rows(vlock, versions.replace("| Cilium | 1.20.0", "| Cilium | 1.19.0")):
         raise AssertionError("self-test: Helm chart version drift from the lock accepted")
+    if not check_version_rows(vlock, versions.replace("| Ubuntu Box | 0.3.6", "| Ubuntu Box | 0.3.7")):
+        raise AssertionError("self-test: Vagrant box version drift from the lock accepted (D-UPS-13)")
+    if not check_version_rows({**vlock, "https://github.com/dasomel/kube-ready-box/releases/download/v0.3.7/"
+                               "ubuntu-26.04-xfs-virtualbox-amd64-0.3.7.box": "5" * 64}, versions):
+        raise AssertionError("self-test: Vagrant box pinned at two versions accepted (D-UPS-13)")
     if not check_version_rows({**vlock, "https://github.com/k3s-io/k3s/releases/download/v1.0.1+k3s1/k3s": "0" * 64},
                               versions):
         raise AssertionError("self-test: k3s binaries pinned at two releases accepted")

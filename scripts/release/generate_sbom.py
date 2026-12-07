@@ -4,7 +4,9 @@
 Scope covers VERSIONS.md, rendered chart images, and repository-pinned build/runtime
 inputs: the upstream artifact lock, the runtime Python locks, the CI Python locks
 (requirements-ci.txt, requirements-dbt-ci.txt), the Flink connector jars and the Beluga Manager
-npm production dependencies (manager/package-lock.json, same selection as THIRD-PARTY-LICENSES).
+npm production dependencies (manager/package-lock.json, same selection as THIRD-PARTY-LICENSES)
+and the Vagrant box (configs/cluster.env BOX_NAME/BOX_VERSION/BOX_URL, one component per provider
+.box file with the SHA-256 from the upstream lock; D-UPS-13, fails closed when the box is unpinned).
 It does not scan image contents (transitive packages) and leaves out npm dev dependencies and
 requirements-research.txt (not release inputs). Hashes and artifact versions come from
 repository lock/source files; Python and npm purls are deterministically derived from locked
@@ -36,6 +38,7 @@ DBT_CI_REQUIREMENTS = "requirements-dbt-ci.txt"
 MANAGER_LOCK = "manager/package-lock.json"
 NPM_REGISTRY = "https://registry.npmjs.org/"
 FLINK_DOCKERFILE = "images/flink/Dockerfile"
+CLUSTER_ENV = "configs/cluster.env"
 IMAGE_RE = re.compile(r"^\s*-?\s*image:\s*[\"']?([^\"'\s#]+)", re.MULTILINE)
 SPEC_VERSION = "1.5"
 
@@ -151,6 +154,8 @@ def upstream_components(path: Path) -> list[dict]:
         raise SbomError(str(exc)) from exc
     comps = []
     for url, digest in sorted(locked.items()):
+        if url.endswith(".box"):
+            continue  # Vagrant box files: vagrant_box_components (named and versioned from the box pin)
         from urllib.parse import urlparse
         parts = [part for part in urlparse(url).path.split("/") if part]
         filename = parts[-1]
@@ -359,6 +364,40 @@ def flink_jar_components(path: Path) -> list[dict]:
     return comps
 
 
+def _load_box_pin():
+    path = REPO_ROOT / "scripts/cluster/vagrant-box-pin.py"
+    spec = importlib.util.spec_from_file_location("vagrant_box_pin_sbom", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def vagrant_box_components(root: Path = REPO_ROOT) -> list[dict]:
+    """D-UPS-13: the Vagrant box from the same pin the Vagrantfile uses (cluster.env + upstream lock).
+
+    One component per locked provider .box file; the default provider (VAGRANT_PROVIDER) is required,
+    other providers are optional. The box's contents (the OS packages inside the image) are not inventoried.
+    """
+    try:
+        pin = _load_box_pin().load_pin(root)
+    except (OSError, ValueError) as exc:
+        raise SbomError(f"Vagrant box is not pinned: {exc}") from exc
+    comps = []
+    for box in pin.files:
+        comps.append({"type": "file", "bom-ref": f"vagrant-box:{pin.name}@{pin.version}:{box.provider}/{box.arch}",
+                      "name": pin.name, "version": pin.version,
+                      "scope": "required" if box.provider == pin.default_provider else "optional",
+                      "hashes": [{"alg": "SHA-256", "content": box.sha256}],
+                      "externalReferences": [{"type": "distribution", "url": box.url}],
+                      "properties": [{"name": "beluga:scope", "value": "host-install"},
+                                     {"name": "beluga:source", "value": CLUSTER_ENV},
+                                     {"name": "beluga:vagrant-provider", "value": box.provider},
+                                     {"name": "beluga:architecture", "value": box.arch},
+                                     {"name": "beluga:vagrant-box-catalog", "value": pin.catalog}]})
+    return comps
+
+
 def dependency_components(root: Path = REPO_ROOT) -> list[dict]:
     comps = upstream_components(root / UPSTREAM_LOCK)
     lock_dir = root / PYLOCK_DIR
@@ -373,6 +412,7 @@ def dependency_components(root: Path = REPO_ROOT) -> list[dict]:
     comps.extend(python_lock_components(root / DBT_CI_REQUIREMENTS, DBT_CI_REQUIREMENTS, "ci"))
     comps.extend(flink_jar_components(root / FLINK_DOCKERFILE))
     comps.extend(npm_lock_components(root / MANAGER_LOCK))
+    comps.extend(vagrant_box_components(root))
     return sorted(comps, key=lambda c: (c["name"].lower(), c.get("version", ""), c["bom-ref"]))
 
 

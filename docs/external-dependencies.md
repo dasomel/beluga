@@ -21,7 +21,7 @@ An inventory of the external hosts the repository's install, deploy and run-time
 
 ### How false positives are avoided, and known limits
 
-URLs are matched for `http(s)`, `ftp` and `ssh` schemes (optional `user@` userinfo is stripped so the real host is inventoried) plus `git@host:` clone forms. A configured source root (`scripts/`, `gitops/apps/`, `gitops/charts/`, `demo/`) that is missing or empty fails the gate explicitly. Extraction is line based and conservative: comment lines, trailing `#` comments and quoted `echo`/`printf`/`log_*` messages are ignored; internal hosts (no dot, `localhost`, IPs, `*.svc`, `*.cluster.local`, `*.beluga.internal`) and templated hosts (`${...}`, `{{ ... }}`, trailing dot) are skipped. Implicit endpoints without a literal URL use fixed rules: `pip install` / `uv pip install` map to `pypi.org` + `files.pythonhosted.org`, `apt-get install|update` to `apt-os-mirrors` (a reserved placeholder that is not a hostname and is the only dotless baseline entry the gate accepts; the real mirrors come from the OS apt sources), `config.vm.box` to `app.vagrantup.com`, a bare or namespaced image name to `docker.io`.
+URLs are matched for `http(s)`, `ftp` and `ssh` schemes (optional `user@` userinfo is stripped so the real host is inventoried) plus `git@host:` clone forms. A configured source root (`scripts/`, `gitops/apps/`, `gitops/charts/`, `demo/`) that is missing or empty fails the gate explicitly. Extraction is line based and conservative: comment lines, trailing `#` comments and quoted `echo`/`printf`/`log_*` messages are ignored; internal hosts (no dot, `localhost`, IPs, `*.svc`, `*.cluster.local`, `*.beluga.internal`) and templated hosts (`${...}`, `{{ ... }}`, trailing dot) are skipped. Implicit endpoints without a literal URL use fixed rules: `pip install` / `uv pip install` map to `pypi.org` + `files.pythonhosted.org`, `apt-get install|update` to `apt-os-mirrors` (a reserved placeholder that is not a hostname and is the only dotless baseline entry the gate accepts; the real mirrors come from the OS apt sources), `config.vm.box` to `app.vagrantup.com` unless the Vagrantfile also sets `config.vm.box_url` (then the catalog host comes from `configs/cluster.env` `BOX_URL`, D-UPS-13), a bare or namespaced image name to `docker.io`.
 
 Known limits:
 
@@ -40,11 +40,11 @@ One live observation (2026-10-07, running cluster, Argo CD `quay.io/argoproj/arg
 
 ### Host bootstrap and install scripts (`host-install`)
 
-Source scanned: `Vagrantfile`, `Makefile`, `scripts/**/*.sh` except `scripts/gitops/`
+Source scanned: `Vagrantfile`, `Makefile`, `configs/cluster.env`, `scripts/**/*.sh` except `scripts/gitops/`
 
 | Host | Kind | Evidence (file:line) |
 |---|---|---|
-| `app.vagrantup.com` | Vagrant box | `Vagrantfile:67` |
+| `dasomel.github.io` | Vagrant box catalog (`config.vm.box_url`; redirects to `cne.io.kr`; the `.box` comes from a `github.com` release, SHA-256 pinned, D-UPS-13) | `configs/cluster.env:48` |
 | `apt-os-mirrors` | OS packages (implicit placeholder, not a hostname) | `scripts/cluster/10-dnsmasq.sh:47`<br>`scripts/cluster/10-dnsmasq.sh:48` |
 | `get.helm.sh` | Release tarball (verified) | `scripts/cluster/03-cni-metallb.sh:32`<br>`scripts/cluster/03-cni-metallb.sh:33` |
 | `github.com` | Verified MetalLB chart archive, k3s releases and Barman Cloud Plugin manifest | `scripts/cluster/03-cni-metallb.sh:88`<br>`scripts/cluster/02-k8s-init.sh:48`<br>`scripts/cluster/02-k8s-init.sh:49`<br>`scripts/common/barman-cloud-plugin.sh:15` |

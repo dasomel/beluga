@@ -127,6 +127,9 @@ validate:
 	python3 scripts/ci/check-dependency-integrity.py
 	@echo "Checking upstream artifact SHA-256 pins fail closed (Issue #103)..."
 	python3 scripts/ci/check-upstream-artifacts.py
+	@echo "Checking the Vagrant box pin: exact version, SHA-256 lock, VERSIONS.md (D-UPS-13, Issue #103)..."
+	python3 scripts/cluster/vagrant-box-pin.py check
+	python3 tests/test_vagrant_box_pin.py
 	@echo "Checking pod-start Python locks (D-UPS-8)..."
 	python3 scripts/ci/check-runtime-pylocks.py
 	python3 tests/test_runtime_pylocks.py

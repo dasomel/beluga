@@ -123,6 +123,11 @@ class Fixture(unittest.TestCase):
         bundle.verify(bundle_dir, expect_commit, self.tmp, allow_local_build=allow_local_build)
 
 
+BOX_CATALOG = "https://dasomel.github.io/kube-ready-box/boxes/ubuntu-26.04-xfs.json"
+BOX_URL = ("https://github.com/dasomel/kube-ready-box/releases/download/v0.3.6/"
+           "ubuntu-26.04-xfs-vmware_desktop-arm64-0.3.6.box")
+BOX_ENV = ('VAGRANT_PROVIDER="vmware_desktop"\nBOX_NAME="dasomel/ubuntu-26.04-xfs"\nBOX_VERSION="0.3.6"\n'
+           'BOX_URL="' + BOX_CATALOG + '"\n')
 SHA512_B64 = "A" * 86 + "=="  # 64 zero bytes
 SHA512_HEX = "00" * 64
 SHA512_FF_B64 = "/" * 85 + "w=="  # canonical base64 of 64 0xff bytes
@@ -151,7 +156,10 @@ class SbomTests(Fixture):
         (root / "configs").mkdir(parents=True)
         (root / "gitops/charts/beluga-data/files/pylock").mkdir(parents=True)
         (root / "images/flink").mkdir(parents=True)
-        (root / "configs/upstream-artifacts.sha256").write_text("a" * 64 + "  https://example.org/tool-v1.2.3.tar.gz\n", encoding="utf-8")
+        (root / "configs/upstream-artifacts.sha256").write_text(
+            "a" * 64 + "  https://example.org/tool-v1.2.3.tar.gz\n"
+            + "f" * 64 + "  " + BOX_URL + "\n", encoding="utf-8")
+        (root / "configs/cluster.env").write_text(BOX_ENV, encoding="utf-8")
         pylock = root / "gitops/charts/beluga-data/files/pylock/runtime.txt"
         pylock.write_text(
             "Demo_Pkg[fast,extra]==2.0; python_version < '3.12' " + chr(92) + "\n"
@@ -179,9 +187,10 @@ class SbomTests(Fixture):
     def test_repository_dependency_sources_are_inventoried(self):
         root, _ = self.dependency_fixture()
         components = sbom.dependency_components(root)
-        self.assertEqual(len(components), 11)  # 1 upstream + 1 runtime + 2 CI (ci + dbt) + 4 jars + 3 npm
+        self.assertEqual(len(components), 12)  # 1 upstream + 1 runtime + 2 CI (ci + dbt) + 4 jars + 3 npm + 1 box
         scopes = [next(p["value"] for p in c["properties"] if p["name"] == "beluga:scope") for c in components]
-        self.assertEqual(sorted(scopes), ["ci", "ci"] + ["manager-runtime"] * 3 + ["release"] * 5 + ["runtime"])
+        self.assertEqual(sorted(scopes), ["ci", "ci", "host-install"] + ["manager-runtime"] * 3 + ["release"] * 5
+                         + ["runtime"])
         dbt = next(c for c in components if c["name"] == "dbt-core")
         self.assertEqual(dbt["properties"], [{"name": "beluga:scope", "value": "ci"},
                                              {"name": "beluga:source", "value": "requirements-dbt-ci.txt"}])
@@ -201,6 +210,41 @@ class SbomTests(Fixture):
         self.assertEqual(upstream["hashes"], [{"alg": "SHA-256", "content": "a" * 64}])
         self.assertTrue(all(c.get("hashes") for c in components))
         self.assertTrue(all(c["bom-ref"] for c in components))
+
+    def test_vagrant_box_component_from_the_box_pin(self):
+        root, _ = self.dependency_fixture()
+        box = next(c for c in sbom.dependency_components(root) if c["bom-ref"].startswith("vagrant-box:"))
+        self.assertEqual((box["name"], box["version"], box["scope"]), ("dasomel/ubuntu-26.04-xfs", "0.3.6", "required"))
+        self.assertEqual(box["hashes"], [{"alg": "SHA-256", "content": "f" * 64}])
+        self.assertEqual(box["externalReferences"], [{"type": "distribution", "url": BOX_URL}])
+        props = {p["name"]: p["value"] for p in box["properties"]}
+        self.assertEqual(props, {"beluga:scope": "host-install", "beluga:source": "configs/cluster.env",
+                                 "beluga:vagrant-provider": "vmware_desktop", "beluga:architecture": "arm64",
+                                 "beluga:vagrant-box-catalog": BOX_CATALOG})
+        # the .box lock entry is not also emitted as a generic upstream file
+        self.assertFalse(any(c["bom-ref"] == "upstream:" + BOX_URL for c in sbom.dependency_components(root)))
+
+    def test_vagrant_box_unpinned_fails_closed(self):
+        root, _ = self.dependency_fixture()
+        env = root / "configs/cluster.env"
+        lock = root / "configs/upstream-artifacts.sha256"
+        for bad_env in (BOX_ENV.replace('BOX_VERSION="0.3.6"\n', ""), BOX_ENV.replace('"0.3.6"', '">= 0.3"'),
+                        BOX_ENV.replace('"0.3.6"', '"0.3.7"'), BOX_ENV.replace("BOX_URL=", "# BOX_URL="),
+                        BOX_ENV.replace('BOX_URL="https:', 'BOX_URL="http:')):
+            with self.subTest(env=bad_env):
+                env.write_text(bad_env, encoding="utf-8")
+                with self.assertRaisesRegex(sbom.SbomError, "Vagrant box is not pinned"):
+                    sbom.dependency_components(root)
+        env.write_text(BOX_ENV, encoding="utf-8")
+        lock.write_text("a" * 64 + "  https://example.org/tool-v1.2.3.tar.gz\n", encoding="utf-8")
+        with self.assertRaisesRegex(sbom.SbomError, "no SHA-256 pinned .box"):
+            sbom.dependency_components(root)
+
+    def test_real_vagrant_box_components(self):
+        comps = sbom.vagrant_box_components(ROOT)
+        self.assertEqual(sorted((c["name"], c["version"], c["scope"]) for c in comps),
+                         [("dasomel/ubuntu-26.04-xfs", "0.3.6", "optional"), ("dasomel/ubuntu-26.04-xfs", "0.3.6", "required")])
+        self.assertTrue(all(len(c["hashes"][0]["content"]) == 64 for c in comps))
 
     def npm(self, packages=None):
         lock = self.tmp / "npm-lock.json"

@@ -31,7 +31,7 @@
 | PostgreSQL 백업 | 동일 SeaweedFS의 S3 버킷 `beluga-postgres-backups`, 평문 `http://`; gzip 압축만; 보존 30d; Barman Cloud Plugin ObjectStore `postgres-main-backups`(D-BCP-3); `encryption` 필드 없음 | [`02-cnpg.yaml:192-215`](../gitops/charts/beluga-data/templates/02-cnpg.yaml#L192-L215) |
 | 백업 자격증명 범위 | S3 아이덴티티가 백업 버킷으로 제한 | [`01-seaweedfs.yaml:37`](../gitops/charts/beluga-data/templates/01-seaweedfs.yaml#L37) |
 | Kubernetes Secret | k3s 서버 플래그에 `--secrets-encryption` 없음 | [`02-k8s-init.sh:27`](../scripts/cluster/02-k8s-init.sh#L27) |
-| 노드 디스크 | VM 박스 `dasomel/ubuntu-26.04-xfs`(파일시스템 선택일 뿐) | [`Vagrantfile:51`](../Vagrantfile#L51) |
+| 노드 디스크 | VM 박스 `dasomel/ubuntu-26.04-xfs`(파일시스템 선택일 뿐) | [`configs/cluster.env:46`](../configs/cluster.env#L46) |
 | 선언된 데이터 민감도 | 레지스트리 분류 값은 `internal`, `pii`; `email`, `name` 같은 컬럼은 `pii` | [`policies/data-standards.yaml:28`](../policies/data-standards.yaml#L28), [`:39`](../policies/data-standards.yaml#L39), [`:45-46`](../policies/data-standards.yaml#L45-L46) |
 | PostgreSQL 전송 구간 | `pg_hba`는 `hostssl`이 아닌 `host`를 사용하며 매니페스트 주석이 클러스터 내부 평문을 수용 | [`02-cnpg.yaml:38`](../gitops/charts/beluga-data/templates/02-cnpg.yaml#L38), [`:46-47`](../gitops/charts/beluga-data/templates/02-cnpg.yaml#L46-L47) |
 
