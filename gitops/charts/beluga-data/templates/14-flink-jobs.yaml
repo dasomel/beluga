@@ -2,6 +2,32 @@
 ---
 {{- define "beluga-data.hook.flink-sql-files" -}}
 {{- if .Values.flink.sqlJobsEnabled }}
+{{- $lkAuthOptions := ternary "    'rest.auth.type' = 'oauth2',\n    'oauth2-server-uri' = 'http://keycloak.iam.svc.cluster.local:8080/realms/beluga/protocol/openid-connect/token',\n    'credential' = '__FLINK_LAKEKEEPER_CREDENTIAL__',\n    'scope' = 'lakekeeper',\n" "" .Values.lakekeeper.openfga.enabled }}
+{{- /*
+D-KTLS-5a (#6): the Kafka connection options of every SQL Kafka source (the __KAFKA_CLIENT_OPTIONS__ line).
+With strimzi.scramTlsListener.enabled they name the SCRAM-SHA-512-over-TLS listener (bootstrap FQDN in the broker
+certificate SANs) as the KafkaUser flink-sql. The password is never rendered: the JAAS line carries the Kafka
+config-provider reference ${dir:/kafka-user:password}, which the Kafka client resolves on the JobManager (source
+enumerator) and the TaskManagers (readers) from the Secret flink-sql key `password` mounted read-only at
+/kafka-user (05-flink-operator.yaml); the CA is the Strimzi cluster CA ca.crt at /kafka-ca. Class names carry the
+connector's shading prefix (flink-sql-connector-kafka relocates org.apache.kafka). Rendered here by Helm, not by the
+submit Job's sed (which only fills the S3/Lakekeeper placeholders and does not touch `$` or `/` in the file).
+The submit Job skips pipelines that are already active (#114), so running jobs keep their 9092 job graph until
+the owner-approved cutover (D-KTLS-5b, docs/kafka-tls-migration.md). Off: the plaintext 9092 option as before.
+*/}}
+{{- $kafkaOptions := "    'properties.bootstrap.servers' = 'beluga-kafka-kafka-bootstrap:9092'," }}
+{{- if .Values.strimzi.scramTlsListener.enabled }}
+{{- $kafkaOptions = list
+  (printf "    'properties.bootstrap.servers' = 'beluga-kafka-kafka-bootstrap.streaming.svc.cluster.local:%d'," (int .Values.strimzi.scramTlsListener.port))
+  "    'properties.security.protocol' = 'SASL_SSL',"
+  "    'properties.sasl.mechanism' = 'SCRAM-SHA-512',"
+  "    'properties.ssl.truststore.type' = 'PEM',"
+  "    'properties.ssl.truststore.location' = '/kafka-ca/ca.crt',"
+  "    'properties.config.providers' = 'dir',"
+  "    'properties.config.providers.dir.class' = 'org.apache.flink.kafka.shaded.org.apache.kafka.common.config.provider.DirectoryConfigProvider',"
+  `    'properties.sasl.jaas.config' = 'org.apache.flink.kafka.shaded.org.apache.kafka.common.security.scram.ScramLoginModule required username="flink-sql" password="${dir:/kafka-user:password}";',`
+  | join "\n" }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -12,12 +38,10 @@ metadata:
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
     argocd.argoproj.io/sync-wave: "1"
 data:
-  events_sessionization.sql: |-
-{{ .Files.Get "files/flink-sql/events_sessionization.sql" | replace "__LK_AUTH_OPTIONS__" (ternary "    'rest.auth.type' = 'oauth2',\n    'oauth2-server-uri' = 'http://keycloak.iam.svc.cluster.local:8080/realms/beluga/protocol/openid-connect/token',\n    'credential' = '__FLINK_LAKEKEEPER_CREDENTIAL__',\n    'scope' = 'lakekeeper',\n" "" .Values.lakekeeper.openfga.enabled) | indent 4 }}
-  cdc_orders.sql: |-
-{{ .Files.Get "files/flink-sql/cdc_orders.sql" | replace "__LK_AUTH_OPTIONS__" (ternary "    'rest.auth.type' = 'oauth2',\n    'oauth2-server-uri' = 'http://keycloak.iam.svc.cluster.local:8080/realms/beluga/protocol/openid-connect/token',\n    'credential' = '__FLINK_LAKEKEEPER_CREDENTIAL__',\n    'scope' = 'lakekeeper',\n" "" .Values.lakekeeper.openfga.enabled) | indent 4 }}
-  cdc_customers.sql: |-
-{{ .Files.Get "files/flink-sql/cdc_customers.sql" | replace "__LK_AUTH_OPTIONS__" (ternary "    'rest.auth.type' = 'oauth2',\n    'oauth2-server-uri' = 'http://keycloak.iam.svc.cluster.local:8080/realms/beluga/protocol/openid-connect/token',\n    'credential' = '__FLINK_LAKEKEEPER_CREDENTIAL__',\n    'scope' = 'lakekeeper',\n" "" .Values.lakekeeper.openfga.enabled) | indent 4 }}
+{{- range $file := list "events_sessionization" "cdc_orders" "cdc_customers" }}
+  {{ $file }}.sql: |-
+{{ $.Files.Get (printf "files/flink-sql/%s.sql" $file) | replace "__LK_AUTH_OPTIONS__" $lkAuthOptions | replace "__KAFKA_CLIENT_OPTIONS__" $kafkaOptions | indent 4 }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{ include "beluga-data.hook.flink-sql-files" . }}

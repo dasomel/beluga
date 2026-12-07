@@ -79,11 +79,12 @@ spec:
     listeners:
       {{- if not .Values.strimzi.oauthListener }}
       # D22 / D24: 내부 plain(9092) 리스너 — listenerTls 플래그(기본 false)로 TLS 여부 제어.
-      # Flink SQL 잡(남은 클러스터 내부 소비자)이 아래 TLS 리스너(D-KTLS-1)로 옮겨질 때까지
-      # 평문 호환성을 유지한다. 순서: docs/kafka-tls-migration.md. clickstream-gen(D-KTLS-2)과
-      # debezium-connect(D-KTLS-4)는 옮겨졌다(scramTlsListener.enabled=false이면 둘 다 9092로 돌아온다).
+      # 실행 중인 Flink SQL 잡(D-KTLS-5a 이전 잡 그래프)이 아래 TLS 리스너(D-KTLS-1)로 전환될 때까지
+      # (D-KTLS-5b, 소유자 승인) 평문 호환성을 유지한다. 순서: docs/kafka-tls-migration.md.
+      # clickstream-gen(D-KTLS-2), debezium-connect(D-KTLS-4), 렌더된 Flink SQL(D-KTLS-5a)은 옮겨졌다
+      # (scramTlsListener.enabled=false이면 모두 9092로 돌아온다).
       # [주의]: oauthListener: true 시 이 리스너가 제거되어 포트 9092 바인딩이 사라지므로,
-      # 9092에 고정된 Flink SQL 잡의 연결이 거부됩니다.
+      # 아직 9092로 실행 중인 Flink SQL 잡의 연결이 거부됩니다.
       - name: plain
         port: 9092
         type: internal
@@ -238,6 +239,45 @@ spec:
           patternType: literal
         operations: [Read]
         host: "*"
+  {{- end }}
+---
+# D-KTLS-5a (#6): the Flink SQL jobs' Kafka sources (files/flink-sql/*.sql, 14-flink-jobs.yaml) as their own
+# KafkaUser. The User Operator creates the Secret flink-sql; only its `password` key is mounted into the
+# JobManager and TaskManagers (05-flink-operator.yaml) and read through the Kafka DirectoryConfigProvider, so the
+# password never appears in the SQL, the ConfigMap or the job graph. ACLs only where cluster authorization is on,
+# as above: Read and Describe on the three source topics, Read on the three consumer groups (offset fetch and the
+# checkpoint-time offset commit). Read only: the jobs never produce to Kafka.
+# Escape hatch: strimzi.scramTlsListener.enabled=false (KafkaUser removed, the SQL back on plaintext 9092).
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: flink-sql
+  namespace: streaming
+  labels:
+    strimzi.io/cluster: beluga-kafka
+spec:
+  authentication:
+    type: scram-sha-512
+  {{- if and (or .Values.strimzi.aclAuthorizer .Values.strimzi.oauthListener) (not .Values.strimzi.opaAuthorizer) }}
+  authorization:
+    type: simple
+    acls:
+      {{- range list "cdc.shop.public.orders" "cdc.shop.public.customers" "events.clickstream" }}
+      - resource:
+          type: topic
+          name: {{ . }}
+          patternType: literal
+        operations: [Read, Describe]
+        host: "*"
+      {{- end }}
+      {{- range list "flink-cdc-orders-group" "flink-cdc-customers-group" "flink-events-group" }}
+      - resource:
+          type: group
+          name: {{ . }}
+          patternType: literal
+        operations: [Read]
+        host: "*"
+      {{- end }}
   {{- end }}
 {{- end }}
 ---

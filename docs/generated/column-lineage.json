@@ -10,15 +10,15 @@
     },
     {
       "path": "gitops/charts/beluga-data/files/flink-sql/cdc_customers.sql",
-      "sha256": "28b0d009fde01efc43f7bdc82e5e65099c95c0a462694525f3ba3d5975d2adca"
+      "sha256": "928476bd5733f340c17cf121ad67a08a8cab7d142b19ef52227e766a3a37eb86"
     },
     {
       "path": "gitops/charts/beluga-data/files/flink-sql/cdc_orders.sql",
-      "sha256": "a7f0f53bbd7706a35bcc2b659fee5c50f39028e45bcd24846972736590aa728d"
+      "sha256": "766237efa5130e821d10c054da1f9602376b3b262f564b5217d76df52de18a29"
     },
     {
       "path": "gitops/charts/beluga-data/files/flink-sql/events_sessionization.sql",
-      "sha256": "68ba71de73e1e5b1fcdbc43a76841969ecfd81f84441c6bfd68fdcc067d5be04"
+      "sha256": "323dcf81c6519904e568087e7f2ae05f6d4b482a538c87873bd576d985d06373"
     },
     {
       "path": "gitops/charts/beluga-data/files/shop-generator-grants.sql",

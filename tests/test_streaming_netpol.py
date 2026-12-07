@@ -18,6 +18,8 @@ Application):
    CiliumNetworkPolicies; strimzi.oauthListener drops the 9092 rules and adds the brokers' gateway egress.
 7. Debezium Connect and the clickstream generator use only the SCRAM TLS listener while it is on (D-KTLS-2/4)
    and fall back to 9092, ingress and egress, when strimzi.scramTlsListener.enabled=false.
+8. The Flink SQL files name the SCRAM TLS listener (D-KTLS-5a), and flink-cluster is admitted on it and, until the
+   owner-approved cutover (D-KTLS-5b), also on 9092 for the jobs still running on their pre-D-KTLS-5a job graph.
 """
 import json
 import os
@@ -71,6 +73,10 @@ FLINK_REST = re.compile(r"flink-cluster-rest(?:\.streaming\.svc\.cluster\.local)
 SQL_CONFIGMAP_OWNER = "flink-cluster"
 # strimzi.scramTlsListener.port (D-KTLS-1).
 TLS_PORT = 9095
+# D-KTLS-5a: rendered clients that keep the plain listener next to the TLS one although nothing they render names it:
+# the running Flink SQL jobs keep their 9092 job graph until the D-KTLS-5b cutover (stop-with-savepoint and resubmit).
+# Delete this with the cutover.
+TRANSITIONAL_PLAIN = {((("app", "flink-cluster"),), 9092)}
 # Scripts that run the Kafka CLI inside a broker pod with --bootstrap-server localhost:9092: the CLI then reaches
 # each partition leader (another broker) on its advertised 9092 address.
 BROKER_CLI_SCRIPTS = ("tests/02-ingest-cdc.sh", "scripts/ops/pipeline_e2e.py")
@@ -279,8 +285,8 @@ class StreamingNetpolRender(unittest.TestCase):
                 admitted = {(labels, port) for (ns, labels), p in flows(nps["kafka-ingress"]["spec"], "ingress")
                             if not p & tcp(9090, 9091, 8443) for _, port in p}
                 self.assertTrue(all(ns is None for (ns, _), _p in flows(nps["kafka-ingress"]["spec"], "ingress")))
-                self.assertEqual(admitted, clients)
-                for client, port in clients:
+                self.assertEqual(admitted, clients | TRANSITIONAL_PLAIN)
+                for client, port in clients | TRANSITIONAL_PLAIN:
                     egress = [np["spec"] for np in nps.values() if "Egress" in np["spec"]["policyTypes"]
                               and set(client) <= set(np["spec"]["podSelector"].get("matchLabels", {}).items())]
                     self.assertTrue(any(((None, BROKER), tcp(port)) in flows(spec, "egress") for spec in egress), client)
@@ -330,9 +336,10 @@ class StreamingNetpolRender(unittest.TestCase):
                 self.assertTrue(keycloak, "lakekeeper.openfga.enabled is on in every shipped profile")
                 common = {(("lakehouse", app("lakekeeper")), tcp(lk_port)), (("storage", app("seaweedfs")), tcp(s3)),
                           (("iam", app("keycloak")), tcp(8080))}
+                # D-KTLS-5a: the SQL as rendered uses the TLS listener; 9092 stays for the running jobs until D-KTLS-5b.
                 self.assertEqual(flows(nps["flink-cluster-egress"]["spec"], "egress"), common | {
                     ((None, app("flink-cluster")), tcp(8081, 6121, 6122, 6123, 6124, 6125)),
-                    ((None, BROKER), tcp(9092))})
+                    ((None, BROKER), tcp(9092)), ((None, BROKER), tcp(TLS_PORT))})
                 self.assertEqual(flows(nps["flink-sql-submit-egress"]["spec"], "egress"), common | {
                     ((None, app("flink-cluster")), tcp(8081))})
                 # D-KTLS-4: Connect reaches Kafka only on the SCRAM TLS listener.
@@ -406,6 +413,25 @@ class StreamingNetpolRender(unittest.TestCase):
             self.assertEqual({p for (_ns, labels), p in ingress if labels == app(client)}, {tcp(9092)}, client)
         self.assertIn(((None, BROKER), tcp(9092)), flows(nps["debezium-connect-egress"]["spec"], "egress"))
         self.assertNotIn(((None, BROKER), tcp(TLS_PORT)), flows(nps["debezium-connect-egress"]["spec"], "egress"))
+
+    def test_flink_on_both_listeners_until_the_cutover(self):
+        for _name, docs in self.profiles.items():
+            with self.subTest(profile=_name):
+                nps = self.nps(docs)
+                self.assertIn((app("flink-cluster"), TLS_PORT), kafka_clients(docs))
+                self.assertNotIn((app("flink-cluster"), 9092), kafka_clients(docs))
+                ingress = flows(nps["kafka-ingress"]["spec"], "ingress")
+                self.assertEqual({p for (_ns, labels), p in ingress if labels == app("flink-cluster")},
+                                 {tcp(9092), tcp(TLS_PORT)})
+        # The OAuth profile has no plain listener: Flink keeps only the TLS port.
+        nps = self.nps(render(DATA, "beluga-data", "--set", "strimzi.oauthListener=true"))
+        self.assertIn(((None, BROKER), tcp(TLS_PORT)), flows(nps["flink-cluster-egress"]["spec"], "egress"))
+        # Listener off: the SQL and both policies are back on 9092 only.
+        docs = render(DATA, "beluga-data", "--set", "strimzi.scramTlsListener.enabled=false")
+        nps = self.nps(docs)
+        self.assertEqual({(c, p) for c, p in kafka_clients(docs) if c == app("flink-cluster")}, {(app("flink-cluster"), 9092)})
+        self.assertIn(((None, BROKER), tcp(9092)), flows(nps["flink-cluster-egress"]["spec"], "egress"))
+        self.assertFalse([f for f in flows(nps["flink-cluster-egress"]["spec"], "egress") if ("TCP", TLS_PORT) in f[1]])
 
     def test_live_test_registered(self):
         run_all = (ROOT / "tests/run-all.sh").read_text(encoding="utf-8")

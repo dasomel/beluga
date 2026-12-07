@@ -81,17 +81,19 @@ strimzi:
   # 인증 없음(익명 접근 허용) 상태로 열려 있습니다. 완전한 외부 인증/TLS는 후속 이슈에서 다룹니다.
   externalListenerEnabled: false
   # D22: 내부 plain(9092) 리스너 TLS 암호화 여부. 기본 off (이슈 #6).
-  # Flink SQL 등 기존 평문 소비자의 파이프라인 단절을 방지하기 위한 의도적 범위 분리.
-  # Clickstream generator와 Debezium Connect는 대신 scramTlsListener(9095)로 옮겨졌다(D-KTLS-2/4).
+  # 실행 중인 Flink SQL 잡 등 기존 평문 소비자의 파이프라인 단절을 방지하기 위한 의도적 범위 분리.
+  # Clickstream generator와 Debezium Connect는 대신 scramTlsListener(9095)로 옮겨졌고(D-KTLS-2/4),
+  # Flink SQL은 차트에서 9095로 준비됐다(D-KTLS-5a; 실행 중인 잡은 D-KTLS-5b 전환까지 9092).
   listenerTls: false
   # D14 — opa-kafka-plugin authorizer. JAR가 포함된 커스텀 Kafka 이미지 필요(후속) — 기본 off
   opaAuthorizer: false
   # D20 / D22 / D24 — Kafka Keycloak OAuth 2.0 리스너 (Strimzi KRaft 지원). 기본 off (이슈 #6).
   # [주의 / Breaking Change & 호환성 제약]:
   # 1) oauthListener: true 활성화 시 내부 plain(9092) 리스너가 완전히 제거되어 9092 포트 바인딩이 사라집니다.
-  #    현재 'beluga-kafka-kafka-bootstrap:9092'에 하드코딩되어 있는 남은 내부 클라이언트(Flink SQL 잡)의
-  #    연결이 거부(connection refused)되어 즉시 중단됩니다. clickstream-gen(D-KTLS-2)과 debezium-connect CDC
-  #    (D-KTLS-4)는 SCRAM-over-TLS 리스너로 옮겨져 영향이 없습니다(scramTlsListener.enabled: true일 때).
+  #    D-KTLS-5a 이전에 'beluga-kafka-kafka-bootstrap:9092'로 제출되어 아직 실행 중인 Flink SQL 잡의
+  #    연결이 거부(connection refused)되어 즉시 중단됩니다(D-KTLS-5b 전환 전까지). clickstream-gen(D-KTLS-2),
+  #    debezium-connect CDC(D-KTLS-4)와 새로 제출되는 Flink SQL(D-KTLS-5a)은 SCRAM-over-TLS 리스너를 써서
+  #    영향이 없습니다(scramTlsListener.enabled: true일 때).
   #    이들 클라이언트를 OAuth 2.0 또는 별도 TLS 리스너로 마이그레이션하기 전까지는 상용 환경에서 단독 활성화를 삼가야 합니다.
   # 2) externalListenerEnabled: true와 함께 설정할 경우, 내부 9092 평문 접근은 차단되지만 외부 NodePort(9094/30094)는
   #    여전히 tls: false 및 익명(인증 없음) 상태로 노출되므로 클러스터 외부 익명 접근이 완전 차단되지 않습니다 (보안 부채).
@@ -100,8 +102,11 @@ strimzi:
   aclAuthorizer: false
   # D-KTLS-1 (#6): 내부 TLS 리스너(9095) + SCRAM-SHA-512 인증. 평문 9092와 나란히 두고 클라이언트를
   # 하나씩 옮긴다(docs/kafka-tls-migration.md). 추가는 브로커 순차 재시작을 일으킨다.
-  # 옮긴 클라이언트: clickstream-gen(D-KTLS-2), debezium-connect(D-KTLS-4).
-  # 탈출구: false — 리스너와 KafkaUser가 빠지고, 옮긴 클라이언트는 평문 9092로 돌아간다.
+  # 옮긴 클라이언트: clickstream-gen(D-KTLS-2), debezium-connect(D-KTLS-4). Flink SQL(D-KTLS-5a)은 차트에서
+  # 옮겼다(KafkaUser flink-sql, JobManager·TaskManager의 /kafka-ca·/kafka-user 마운트). 실행 중인 잡은
+  # 소유자 승인 전환(D-KTLS-5b: savepoint로 멈추고 다시 제출)까지 9092에 남고, 그동안 flink-cluster는
+  # NetworkPolicy에서 9092와 9095를 모두 갖는다(docs/kafka-tls-migration.md).
+  # 탈출구: false — 리스너, KafkaUser, Flink 마운트가 빠지고, 옮긴 클라이언트는 평문 9092로 돌아간다.
   scramTlsListener:
     enabled: true
     port: 9095

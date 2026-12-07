@@ -11,7 +11,8 @@
 #   egress from the JobManager, Debezium Connect, a broker and clickstream-gen: required destinations connect,
 #     everything else (other namespaces' services, the gateway host sso.<baseDomain>, an internet address, the
 #     API server where no CiliumNetworkPolicy grants it) is dropped; Connect and clickstream-gen reach Kafka only
-#     on the SCRAM TLS listener while it is enabled (9092 dropped, D-KTLS-2/4);
+#     on the SCRAM TLS listener while it is enabled (9092 dropped, D-KTLS-2/4); the JobManager reaches both 9092
+#     and the TLS listener until the Flink SQL cutover (D-KTLS-5a/5b);
 #   ingress: a pod in `default` and an unlabeled pod in `streaming` reach none of the Kafka internal ports
 #     (9090/9091/8443), Connect 8083 or the JobManager (8081/6123/9249); the unlabeled pod has no egress beyond
 #     DNS; a stand-in with the hook label app=debezium-register-shop reaches Connect 8083 and nothing else.
@@ -286,7 +287,13 @@ for topic in "${TOPICS[@]}"; do
 done
 
 log_info "5. Required and denied egress..."
-for target in "${S3_HOST}:8333" "${LK_HOST}:8181" "${BOOTSTRAP}:9092" "${API_HOST}:443"; do
+# The SCRAM TLS listener port (D-KTLS-1); empty when strimzi.scramTlsListener.enabled=false.
+TLS_PORT="$(kubectl -n "${NS}" get kafka beluga-kafka -o jsonpath='{.spec.kafka.listeners[?(@.name=="tls")].port}')"
+# D-KTLS-5a: the Flink SQL as rendered uses the TLS listener, while the running jobs keep 9092 until the
+# owner-approved cutover (D-KTLS-5b), so the JobManager reaches both for now.
+JM_REACHED=("${S3_HOST}:8333" "${LK_HOST}:8181" "${BOOTSTRAP}:9092" "${API_HOST}:443")
+if [[ -n "${TLS_PORT}" ]]; then JM_REACHED+=("${BOOTSTRAP}:${TLS_PORT}"); fi
+for target in "${JM_REACHED[@]}"; do
   expect_reached "JobManager -> ${target}" "$(curl_exit "${NS}" "${JM_POD}" -c flink-main-container "http://${target}/")"
 done
 if kubectl -n "${NS}" get networkpolicy flink-cluster-egress -o jsonpath='{.spec.egress[*].to[*].podSelector.matchLabels.app}' | grep -qw keycloak; then
@@ -295,8 +302,6 @@ fi
 for target in "${PG_HOST}:5432" "${LDAP_HOST}:389" "${CONNECT}:8083" "sso.${BASE_DOMAIN}:443" "1.1.1.1:443"; do
   expect_blocked "JobManager -> ${target}" "$(curl_exit "${NS}" "${JM_POD}" -c flink-main-container "http://${target}/")"
 done
-# The SCRAM TLS listener port (D-KTLS-1); empty when strimzi.scramTlsListener.enabled=false.
-TLS_PORT="$(kubectl -n "${NS}" get kafka beluga-kafka -o jsonpath='{.spec.kafka.listeners[?(@.name=="tls")].port}')"
 # D-KTLS-4: with the TLS listener Connect reaches Kafka on it only and 9092 is dropped; without it, on 9092.
 CONNECT_REACHED=("${PG_HOST}:5432")
 CONNECT_BLOCKED=("${S3_HOST}:8333" "${LK_HOST}:8181" "${API_HOST}:443" "1.1.1.1:443")

@@ -18,7 +18,7 @@ CREATE TABLE cdc_orders_source (
 ) WITH (
     'connector' = 'kafka',
     'topic' = 'cdc.shop.public.orders',
-    'properties.bootstrap.servers' = 'beluga-kafka-kafka-bootstrap:9092',
+__KAFKA_CLIENT_OPTIONS__
     'properties.group.id' = 'flink-cdc-orders-group',
     -- #350: 재제출(JM 재시작·sync 훅)마다 처음부터 다시 읽지 않도록 group.id의 커밋 오프셋에서 재개한다.
     -- 오프셋은 체크포인트 완료 시 Kafka 소스가 커밋한다(earliest-offset 모드에서도 이미 커밋됨, 라이브 확인).
