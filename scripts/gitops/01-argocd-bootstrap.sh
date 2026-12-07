@@ -547,9 +547,10 @@ SEAWEEDFS_AIRFLOW_LOG_SECRET_KEY="$(get_cred seaweedfs-airflow-log-secret-key)"
 
 log_info "Creating derived credential secrets..."
 # postgres-admin-credential: CNPG Cluster(database)의 bootstrap.initdb.secret,
-# OpenMetadata(governance)의 DB_USER_PASSWORD 외에도 D-K(이슈 #104)로 Debezium 등록 Job
-# (streaming), Lakekeeper(lakehouse), Airflow(orchestration), Superset(analytics)이
-# 모두 secretKeyRef로 참조한다. Secret은 네임스페이스 스코프라 필요한 만큼 동일 값으로 복제한다.
+# OpenMetadata(governance)의 DB_USER_PASSWORD 외에도 Lakekeeper(lakehouse), Airflow(orchestration),
+# Superset(analytics)이 secretKeyRef로 참조한다. streaming에서는 Debezium Connect가 password 키만
+# 읽기 전용 파일로 마운트해 config provider로 푼다(D-CDC-SECRET-1, #609; 등록 Job은 Secret을 읽지 않는다).
+# Secret은 네임스페이스 스코프라 필요한 만큼 동일 값으로 복제한다.
 for ns in database governance streaming lakehouse orchestration analytics; do
   kubectl create secret generic postgres-admin-credential -n "${ns}" \
     --from-literal=username=beluga_admin \
