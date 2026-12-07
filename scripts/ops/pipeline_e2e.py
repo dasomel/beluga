@@ -1,11 +1,34 @@
 """Opt-in live CDC lifecycle check. No live operations occur on import."""
+import importlib.util
 import json
 import signal
 import subprocess
 import time
 import uuid
+from pathlib import Path
 
 from live_checks import internal_query, kubectl
+
+# #613: Kafka is read by kafka_probe.py inside clickstream-gen (pure Python, the generator's listener and
+# KafkaUser), never by a Kafka CLI exec'd into a broker: each CLI is a second JVM in the broker's 2Gi cgroup.
+PROBE = Path(__file__).resolve().parents[1] / 'common' / 'kafka_probe.py'
+# Host-side margin over the probe's own watchdog, so a hang reports the probe's reason, not a kubectl timeout.
+PROBE_KUBECTL_MARGIN = 15
+
+
+def _load_probe():
+    spec = importlib.util.spec_from_file_location('kafka_probe', PROBE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)  # imports no Kafka client and does nothing at load
+    return module
+
+
+def kafka_probe(*args):
+    probe = _load_probe()
+    mode, parsed = probe.parse([str(arg) for arg in args])
+    timeout = probe.watchdog_seconds(mode, parsed) + PROBE_KUBECTL_MARGIN
+    return kubectl('-n', 'streaming', 'exec', '-i', 'deploy/clickstream-gen', '-c', 'producer', '--',
+                   'python', '-', *args, input=PROBE.read_text(encoding='utf-8'), timeout=timeout)
 
 
 def event_matches(line, order_id, marker):
@@ -64,15 +87,15 @@ def main():
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
     print(f'marker={marker}', flush=True)
-    hop = 'Kafka plaintext localhost:9092 preflight'
+    hop = 'Kafka authorization preflight'
     try:
         kafka_config = json.loads(kubectl('-n', 'streaming', 'get', 'kafka', 'beluga-kafka', '-o', 'json'))['spec']['kafka']
-        if (kafka_config.get('authorization') or not any(
-                listener.get('port') == 9092 and listener.get('tls') is False
-                and not listener.get('authentication')
-                for listener in kafka_config.get('listeners', []))):
-            raise RuntimeError('requires plaintext unauthenticated localhost:9092 without authorization; '
-                               'check strimzi.aclAuthorizer, strimzi.oauthListener and strimzi.listenerTls')
+        # The probe reads as the clickstream-gen KafkaUser; with cluster authorization its ACLs grant only Write
+        # and Describe on events.clickstream, so reading cdc.shop.public.orders would fail later, less clearly.
+        if kafka_config.get('authorization'):
+            raise RuntimeError('requires a Kafka cluster without authorization (the clickstream-gen probe user '
+                               'cannot consume any topic under ACLs); check strimzi.aclAuthorizer and '
+                               'strimzi.oauthListener')
         print(f'PASS: {hop}', flush=True)
         hop = 'Debezium connector/task'
         status = json.loads(kubectl('-n', 'streaming', 'exec', 'deploy/debezium-connect', '--',
@@ -83,13 +106,8 @@ def main():
             raise RuntimeError('connector/tasks not RUNNING')
         print(f'PASS: {hop}', flush=True)
 
-        def kafka(tool, *args, timeout=60):
-            return kubectl('-n', 'streaming', 'exec', 'beluga-kafka-mixed-0', '--',
-                           '/opt/kafka/bin/' + tool + '.sh', '--bootstrap-server',
-                           'localhost:9092', *args, timeout=timeout)
-
         hop = 'Kafka starting offsets'
-        offsets = kafka('kafka-get-offsets', '--topic', 'cdc.shop.public.orders', '--time', '-1')
+        offsets = kafka_probe('end-offsets', 'cdc.shop.public.orders')
         partitions = []
         for line in offsets.splitlines():
             topic, partition, offset = line.split(':')
@@ -115,18 +133,10 @@ def main():
             for partition, offset in partitions:
                 # D-PIPE-5: explicit pre-insert offsets avoid consumer startup races and
                 # historical false positives. Cost: bounded replay; escape: isolated demo topic.
-                args = ['kubectl', '--request-timeout=30s', '-n', 'streaming', 'exec',
-                        'beluga-kafka-mixed-0', '--', '/opt/kafka/bin/kafka-console-consumer.sh',
-                        '--bootstrap-server', 'localhost:9092', '--topic', 'cdc.shop.public.orders',
-                        '--partition', partition, '--offset', offset, '--timeout-ms', '10000',
-                        '--max-messages', '10000', '--property', 'print.key=true']
-                # Allow the 10s idle window plus up to 30s exec startup and 20s slack.
-                proc = subprocess.run(args, text=True, capture_output=True, timeout=60)
-                # Kafka console consumer exits nonzero on its idle timeout. Accept only
-                # that documented timeout or success, and still require the exact event.
-                if proc.returncode and 'TimeoutException' not in proc.stderr:
-                    raise RuntimeError('Kafka consumer failed: ' + proc.stderr[-1000:])
-                if any(event_matches(line, order_id, marker) for line in proc.stdout.splitlines()):
+                # The probe reads from the pre-insert offset up to the partition's current end and fails
+                # (a retried observation error) if it cannot reach that end within 30s.
+                out = kafka_probe('consume', 'cdc.shop.public.orders', partition, offset, '30')
+                if any(event_matches(line, order_id, marker) for line in out.splitlines()):
                     return True
             return False
 

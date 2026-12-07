@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Read-only Kafka probe run inside the clickstream-gen pod, never inside a broker (#613).
+
+Live tests used to run the Kafka CLIs (topics, get-offsets, console-consumer) inside a broker pod.
+Each one starts a second JVM in the broker's 2Gi cgroup; on 2026-12-07 one such CLI OOMKilled a broker
+(docs/mistakes-log.md). tests/test_kafka_broker_cli_guard.py keeps them out.
+
+This file is streamed on stdin to the pure-Python client already in clickstream-gen
+(kafka-python-ng from its pod-start lock):
+
+    kubectl -n streaming exec -i deploy/clickstream-gen -c producer -- python - <mode> <args> < kafka_probe.py
+
+It connects exactly as the generator does: the generator's own security_options() (loaded from its
+mounted script) and KAFKA_BOOTSTRAP, so it uses the listener, KafkaUser and CA the generator already
+has and adds no KafkaUser, ACL, RBAC or NetworkPolicy. The password stays in the pod environment and is
+never printed. Without cluster authorization (the shipped profiles) that user can describe and read
+every topic. With an ACL profile (strimzi.aclAuthorizer) its ACLs grant only Write and Describe on
+events.clickstream: end-offsets of that topic still work, while any other topic and every consume are
+denied, and the probe fails closed with an authorization error.
+
+A SIGALRM watchdog bounds every run (WATCHDOG_SECONDS, plus <seconds> for consume), so a broker that stops
+answering after the first connection fails the probe instead of hanging the calling test.
+
+Modes (each exits non-zero with a one-line reason on any failure):
+  topics <prefix>                                  topic names from broker metadata, one per line
+  end-offsets <topic>...                           <topic>:<partition>:<end offset> lines (kafka-get-offsets format)
+  consume <topic> <partition> <offset> <seconds>   <key>\t<value> lines from <offset> up to the end offset
+                                                   captured at start; fails if that end is not reached in <seconds>
+"""
+import importlib.util
+import os
+import signal
+import sys
+import time
+
+PRODUCER_SCRIPT = "/app/clickstream-producer.py"
+CLIENT_ID = "beluga-live-probe"
+WATCHDOG_SECONDS = 90
+
+
+def usage(message):
+    raise SystemExit(f"kafka_probe: {message}")
+
+
+def parse(argv):
+    """(mode, args) validated before any network access."""
+    if not argv:
+        usage("missing mode")
+    mode, args = argv[0], argv[1:]
+    if mode == "topics":
+        if len(args) != 1 or not args[0]:
+            usage("topics needs exactly one non-empty prefix")
+        return mode, args
+    if mode == "end-offsets":
+        if not args or any(not topic for topic in args):
+            usage("end-offsets needs at least one topic")
+        return mode, args
+    if mode == "consume":
+        if len(args) != 4:
+            usage("consume needs <topic> <partition> <offset> <seconds>")
+        topic, partition, offset, seconds = args
+        if not topic or not partition.isdecimal() or not offset.isdecimal() or not seconds.isdecimal():
+            usage("consume needs a topic and decimal partition, offset and seconds")
+        if not 1 <= int(seconds) <= 300:
+            usage("consume seconds must be 1..300")
+        return mode, [topic, int(partition), int(offset), int(seconds)]
+    usage(f"unknown mode {mode!r}")
+
+
+def text(raw):
+    """Record key/value as one line of text; a null (tombstone) is the literal `null` like the CLI's print.key."""
+    if raw is None:
+        return "null"
+    return raw.decode("utf-8", errors="replace").replace("\n", " ").replace("\t", " ")
+
+
+def offset_lines(topic, end_offsets):
+    """kafka-get-offsets style lines for one topic, partitions in order; a topic without partitions fails."""
+    if not end_offsets:
+        raise RuntimeError(f"topic {topic} has no partitions (missing from the cluster?)")
+    return [f"{topic}:{tp.partition}:{offset}" for tp, offset in sorted(end_offsets.items(), key=lambda i: i[0].partition)]
+
+
+def client_options():
+    spec = importlib.util.spec_from_file_location("clickstream_producer", PRODUCER_SCRIPT)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {PRODUCER_SCRIPT} (not the clickstream-gen pod?)")
+    producer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(producer)
+    return {"bootstrap_servers": os.environ["KAFKA_BOOTSTRAP"], "client_id": CLIENT_ID,
+            "request_timeout_ms": 30000, **producer.security_options()}
+
+
+def run(mode, args, out=sys.stdout):
+    from kafka import KafkaConsumer, TopicPartition  # in the pod's /pylibs; imported only for a live run
+
+    consumer = KafkaConsumer(enable_auto_commit=False, group_id=None, **client_options())
+    try:
+        # All-topic metadata first: a per-topic metadata request for a missing topic could make a broker with
+        # auto.create.topics.enable create it; listing never does.
+        existing = consumer.topics()
+        if mode == "topics":
+            for name in sorted(t for t in existing if t.startswith(args[0])):
+                print(name, file=out)
+            return
+        if mode == "end-offsets":
+            for topic in args:
+                partitions = consumer.partitions_for_topic(topic) if topic in existing else None
+                if not partitions:
+                    raise RuntimeError(f"topic {topic} not found in the cluster metadata")
+                ends = consumer.end_offsets([TopicPartition(topic, p) for p in partitions])
+                for line in offset_lines(topic, ends):
+                    print(line, file=out)
+            return
+        topic, partition, offset, seconds = args
+        tp = TopicPartition(topic, partition)
+        if topic not in existing or partition not in (consumer.partitions_for_topic(topic) or set()):
+            raise RuntimeError(f"{topic}:{partition} not found in the cluster metadata")
+        end = consumer.end_offsets([tp])[tp]
+        consumer.assign([tp])
+        consumer.seek(tp, offset)
+        deadline = time.monotonic() + seconds
+        while consumer.position(tp) < end:
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"{topic}:{partition} not read up to offset {end} within {seconds}s")
+            for record in consumer.poll(timeout_ms=1000).get(tp, []):
+                print(f"{text(record.key)}\t{text(record.value)}", file=out)
+    finally:
+        consumer.close()
+
+
+def watchdog_seconds(mode, args):
+    """Hard upper bound for one run: the client's own timeouts do not bound every metadata wait."""
+    return WATCHDOG_SECONDS + (args[3] if mode == "consume" else 0)
+
+
+# Indirection so the unit test can observe the exit without ending the test process.
+_exit = os._exit
+
+
+def arm_watchdog(mode, seconds):
+    """Exit the process when <seconds> pass. The handler must not raise: kafka-python catches TimeoutError and
+    broad exceptions around SCRAM login, TLS handshake and socket send/receive and then reconnects, and the
+    one-shot alarm would never fire again. os._exit cannot be caught; the kernel closes the sockets."""
+    def expired(signum, frame):
+        sys.stderr.write(f"kafka_probe {mode}: watchdog expired after {seconds}s (Kafka did not answer in time)\n")
+        sys.stderr.flush()
+        _exit(1)
+
+    signal.signal(signal.SIGALRM, expired)
+    signal.alarm(seconds)
+
+
+def main(argv):
+    mode, args = parse(argv)
+    arm_watchdog(mode, watchdog_seconds(mode, args))
+    try:
+        run(mode, args)
+    except SystemExit:
+        raise
+    except Exception as exc:  # one line, the exception type and message only (no client config)
+        raise SystemExit(f"kafka_probe {mode}: {type(exc).__name__}: {exc}") from None
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

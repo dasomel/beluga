@@ -14,6 +14,14 @@ if [[ -f "${KUBECONFIG_PATH}" ]]; then
   export KUBECONFIG="${KUBECONFIG_PATH}"
 fi
 
+# #613: Kafka is read by scripts/common/kafka_probe.py run in the clickstream-gen pod (pure Python, its own
+# 256Mi limit, the generator's listener and KafkaUser), never by a Kafka CLI exec'd into a broker: each CLI
+# is a second JVM in the broker's 2Gi cgroup and one OOMKilled beluga-kafka-mixed-0 on 2026-12-07.
+KAFKA_PROBE="${SCRIPT_DIR}/../scripts/common/kafka_probe.py"
+kafka_probe() {
+  kubectl -n streaming exec -i deploy/clickstream-gen -c producer -- python - "$@" < "${KAFKA_PROBE}"
+}
+
 log_info "1. Checking Kafka cluster status in namespace streaming..."
 KAFKA_PODS=$(kubectl get pods -n streaming -l app.kubernetes.io/name=kafka --no-headers 2>/dev/null | grep -c "Running" || true)
 KAFKA_PODS=${KAFKA_PODS:-0}
@@ -109,13 +117,18 @@ if [[ -n "${SECRET_PROBLEMS}" ]]; then
 fi
 log_success "shop-cdc config and tasks carry ${PW_REF}, not the DB password."
 
-log_info "4. Checking CDC topics exist (Kafka 실조회)..."
-CDC_TOPICS=$(kubectl -n streaming exec beluga-kafka-mixed-0 -- \
-  /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list 2>/dev/null \
-  | grep -c "^cdc\.shop\." || true)
-log_info "cdc.shop.* topics: ${CDC_TOPICS:-0}"
-if [[ ${CDC_TOPICS:-0} -lt 2 ]]; then
-  log_error "Expected >=2 cdc.shop.* topics (orders, customers), found ${CDC_TOPICS:-0}."
+log_info "4. Checking CDC topics exist (Kafka metadata 실조회, clickstream-gen probe)..."
+if ! CDC_TOPIC_LIST=$(kafka_probe topics cdc.shop.); then
+  log_error "Kafka metadata unreadable through the clickstream-gen probe (pod down, listener or auth problem)."
+  exit 1
+fi
+log_info "cdc.shop.* topics: $(tr '\n' ' ' <<<"${CDC_TOPIC_LIST}")"
+MISSING_TOPICS=""
+for topic in cdc.shop.public.orders cdc.shop.public.customers; do
+  grep -qxF "${topic}" <<<"${CDC_TOPIC_LIST}" || MISSING_TOPICS+="${topic} "
+done
+if [[ -n "${MISSING_TOPICS}" ]]; then
+  log_error "CDC topics missing from the Kafka cluster: ${MISSING_TOPICS}"
   exit 1
 fi
 
@@ -130,14 +143,14 @@ if [[ "${SLOT_ACTIVE}" != "t" ]]; then
   exit 1
 fi
 
+# Sum of both CDC topics' end offsets; fails (non-zero, no output) when the probe fails or a line is malformed.
 cdc_end_offsets() {
-  local total=0 topic line
-  for topic in cdc.shop.public.orders cdc.shop.public.customers; do
-    while IFS= read -r line; do
-      [[ "${line}" =~ :([0-9]+)$ ]] && total=$((total + BASH_REMATCH[1]))
-    done < <(kubectl -n streaming exec beluga-kafka-mixed-0 -- \
-      /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic "${topic}" 2>/dev/null)
-  done
+  local out line total=0
+  out=$(kafka_probe end-offsets cdc.shop.public.orders cdc.shop.public.customers) || return 1
+  while IFS= read -r line; do
+    [[ "${line}" =~ ^cdc\.shop\.public\.(orders|customers):[0-9]+:([0-9]+)$ ]] || return 1
+    total=$((total + BASH_REMATCH[2]))
+  done <<<"${out}"
   echo "${total}"
 }
 
@@ -147,9 +160,9 @@ GEN_READY=$(kubectl -n database get deploy shop-gen -o jsonpath='{.status.readyR
 if [[ "${GEN_READY:-0}" -lt 1 ]]; then
   log_warn "shop generator is not running (shop-gen ready replicas: ${GEN_READY:-0}); CDC progress not checked."
 else
-  BEFORE=$(cdc_end_offsets)
+  BEFORE=$(cdc_end_offsets) || { log_error "CDC end offsets unreadable (clickstream-gen Kafka probe)."; exit 1; }
   sleep "${WINDOW}"
-  AFTER=$(cdc_end_offsets)
+  AFTER=$(cdc_end_offsets) || { log_error "CDC end offsets unreadable (clickstream-gen Kafka probe)."; exit 1; }
   log_info "cdc.shop.public.{orders,customers} end offsets: ${BEFORE} -> ${AFTER}"
   if [[ "${AFTER}" -le "${BEFORE}" ]]; then
     log_error "CDC end offsets did not advance in ${WINDOW}s although the shop generator is writing (CDC stalled)."

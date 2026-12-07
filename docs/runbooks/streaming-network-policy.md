@@ -62,8 +62,9 @@ but every broker start does (D-NP-STREAM-API-1): Strimzi's `KubernetesSecretConf
 then while the server starts. Without `kafka-broker-kube-apiserver-egress` a restarted broker crash-loops; seen on the
 first broker roll after #574.
 Not seen in the window but configured: the cluster operator to the Kafka agent 8443 (broker rolls only), broker to
-broker 9091 (replication; every topic is RF=1 today) and 9092 (the Kafka CLI run inside a broker by `tests/02` and
-`scripts/ops/pipeline_e2e.py` reaches each partition leader there), JM <-> TM 6121/6122/6124/6125, the two Sync hook
+broker 9091 (replication; every topic is RF=1 today) and 9092 (a leftover with no client: `tests/02` and
+`scripts/ops/pipeline_e2e.py` ran the Kafka CLI inside a broker until #613 moved those reads to
+`scripts/common/kafka_probe.py` in clickstream-gen; a follow-up drops it), JM <-> TM 6121/6122/6124/6125, the two Sync hook
 Jobs (`debezium-register-shop` -> Connect 8083, `flink-sql-submit` -> Lakekeeper, Keycloak, the JobManager 8081 and
 S3; they ran at the last sync, before the window), the gateway and `manager-domain-api` to the JobManager 8081 (no
 UI or Manager pipeline view was open), and clickstream-gen to `pypi.org`/`files.pythonhosted.org` 443 (only at pod
@@ -77,7 +78,7 @@ start).
 | Kafka nodes | <- other nodes and the cluster operator 9090; <- those and the entity operator 9091; <- the cluster operator 8443 | `kafka-ingress` | KRaft quorum, replication/internal clients, Kafka agent (same peers as Strimzi's generated policy) |
 | Kafka nodes | <- `flink-cluster`, the brokers 9092; <- `clickstream-gen` (D-KTLS-2), `debezium-connect` (D-KTLS-4) and `flink-cluster` (D-KTLS-5a) on the SCRAM TLS port (9095), the first two on 9092 instead when `strimzi.scramTlsListener.enabled=false`; `flink-cluster` keeps 9092 until the owner-approved cutover of the running jobs (D-KTLS-5b) | `kafka-ingress` | the plain and TLS client listeners (9092 rule absent with `strimzi.oauthListener`) |
 | Kafka nodes | -> Kubernetes API (start-up only: the trustbundle and per-broker Secrets, in the KRaft storage-format step and during server start, D-NP-STREAM-API-1) | `kafka-broker-kube-apiserver-egress` | without it a restarted broker crash-loops with `Failed to retrieve Secret beluga-kafka-trustbundle` |
-| Kafka nodes | -> other nodes 9090/9091/9092 | `kafka-egress` | quorum, replication, Kafka CLI in a broker pod; with `strimzi.oauthListener` also `platform-system` `app=apisix` 443 (JWKS through the gateway) |
+| Kafka nodes | -> other nodes 9090/9091/9092 | `kafka-egress` | quorum, replication, 9092 a leftover since #613 (no in-broker Kafka CLI any more); with `strimzi.oauthListener` also `platform-system` `app=apisix` 443 (JWKS through the gateway) |
 | Strimzi cluster operator | -> Kafka nodes 9090/9091/8443; Kubernetes API | `strimzi-operator-egress`, `strimzi-operator-kube-apiserver-egress` | reconcile, admin client, broker state |
 | entity operator | -> Kafka nodes 9091; Kubernetes API | `kafka-entity-operator-egress`, `kafka-entity-operator-kube-apiserver-egress` | KafkaTopic/KafkaUser reconcile |
 | `debezium-connect` | <- `debezium-register-shop`, itself 8083 | `debezium-connect-ingress` | connector registration, REST forwarding to the leader |
