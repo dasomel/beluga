@@ -97,7 +97,9 @@
   (2 GB 파일을 로컬에서 다시 해시하지는 않음). 0.3.6은 라이브 Vagrant 클러스터가 쓰는 버전이다: 네 머신의 `box_meta`가 모두
   `0.3.6`/`vmware_desktop`이므로 기존 VM에는 변화가 없다. 카탈로그 최신은 0.3.7이며, 올리는 것은 별도 설계 변경이다.
   - *카탈로그 URL을 쓰는 이유:* `box_url`이 없으면 Vagrant는 이름을 Vagrant Cloud(HCP Vagrant)에서 찾는데, 그곳에는 이 박스의
-    `1.1.0`·`0.1.0`만 있고(checksum 없음) 2026-10-01부터 업로드가 막혔으며 2026-12-31 이후 모든 박스가 삭제된다. 0.3.x 계열은
+    `1.1.0`·`0.1.0`만 있고(checksum 없음) 서비스가 종료 절차에 있다(HashiCorp
+    [HCP Vagrant end-of-life 페이지](https://developer.hashicorp.com/hcp/docs/vagrant/hcp-vagrant-eol); 공지된 날짜가 바뀌어 왔으므로 특정 날짜에 의존하지 않는다).
+    고정은 종료 날짜와 무관하다: 0.3.6은 처음부터 Vagrant Cloud에 없었다. 0.3.x 계열은
     호스트에 설치된 박스를 추가한 원천인 kube-ready-box 카탈로그에만 있다.
   - *해시 강제 방식:* 카탈로그 URL이면 Vagrant는 다운로드를 카탈로그 checksum과 대조하고 `box_download_checksum`은 무시한다
     (그 설정은 `.box` 직접 URL에만 적용되며, 직접 URL에는 `box_version`을 줄 수 없다: `BoxAddDirectVersion`). 그래서
@@ -161,7 +163,7 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 
 | # | 단계 | 아티팩트 | 가져오는 주체 | 버전 선택자 | 저장소 코드로 검증? | 근거 |
 |---|---|---|---|---|---|---|
-| 1 | host-install | Vagrant box `dasomel/ubuntu-26.04-xfs` **2026-12-08 변경(D-UPS-13, 0절 참고).** | `vagrant up`(카탈로그 `BOX_URL`) | `configs/cluster.env`의 정확한 `BOX_VERSION` 0.3.6 | `scripts/up.sh`로 시작하면 **예(Yes)** (카탈로그를 잠긴 `.box` SHA-256과 대조한 뒤 Vagrant가 다운로드를 카탈로그 checksum과 대조) | [`configs/cluster.env`](../configs/cluster.env), [`Vagrantfile`](../Vagrantfile), [`vagrant-box-pin.py`](../scripts/cluster/vagrant-box-pin.py) |
+| 1 | host-install | Vagrant box `dasomel/ubuntu-26.04-xfs` **2026-12-08 변경(D-UPS-13, 0절 참고).** | `vagrant up`(카탈로그 `BOX_URL`) | `configs/cluster.env`의 정확한 `BOX_VERSION` 0.3.6 | `scripts/up.sh`로 시작하면 **예(Yes)** (카탈로그를 잠긴 `.box` SHA-256과 대조한 뒤 Vagrant가 다운로드를 카탈로그 checksum과 대조). 고정 버전이 이미 설치돼 있으면 이 점검을 건너뛰며, 그 박스는 추가될 때 카탈로그 checksum으로만 검증됐다 | [`configs/cluster.env`](../configs/cluster.env), [`Vagrantfile`](../Vagrantfile), [`vagrant-box-pin.py`](../scripts/cluster/vagrant-box-pin.py) |
 | 2 | host-install | apt 패키지 `dnsmasq` | `apt-get install` | 배포판 기본값 | 저장소 코드로는 아님 (OS 패키지 관리자에 의존; 검토하지 않음) | [`10-dnsmasq.sh:47-48`](../scripts/cluster/10-dnsmasq.sh#L47-L48) |
 | 3 | host-install | k3s 설치 스크립트, 그리고 그것이 내려받는 k3s 바이너리 **2026-12-01 변경, 0절 참고.** | `curl -sfL https://get.k3s.io \| sh -` (서버 및 에이전트) | 릴리스 **채널** `v${K8S_VERSION}` (`1.36`), 움직이는 마이너 라인 | **아니오(No)** (허용 목록) | [`02-k8s-init.sh:32`](../scripts/cluster/02-k8s-init.sh#L32), [`:61`](../scripts/cluster/02-k8s-init.sh#L61), [`check-upstream-artifacts.py:29-30`](../scripts/ci/check-upstream-artifacts.py#L29-L30) |
 | 4 | host-install | Helm 설치 스크립트 (`get-helm-3`, Helm `main` 브랜치), `helm`이 없을 때만 **2026-12-01 변경, 0절 참고.** | `curl -sfL ... \| bash` | 브랜치 `main` (가변) | **아니오(No)** (허용 목록) | [`03-cni-metallb.sh:15-17`](../scripts/cluster/03-cni-metallb.sh#L15-L17), [`check-upstream-artifacts.py:31-32`](../scripts/ci/check-upstream-artifacts.py#L31-L32) |

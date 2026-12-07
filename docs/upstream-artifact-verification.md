@@ -113,8 +113,9 @@ This section supersedes the rows and statements below where they disagree; secti
   `0.3.6`/`vmware_desktop`, so the pin changes nothing for existing VMs. The catalog's newest version is 0.3.7; moving
   to it is a separate design change.
   - *Why the catalog URL:* without `box_url` Vagrant resolves the name on Vagrant Cloud (HCP Vagrant), which only has
-    `1.1.0` and `0.1.0` of this box (no checksums), stopped accepting uploads on 2026-10-01 and deletes all boxes after
-    2026-12-31. The 0.3.x line exists only in the kube-ready-box catalog, the source the host's installed boxes were
+    `1.1.0` and `0.1.0` of this box (no checksums) and is being decommissioned (HashiCorp's
+    [HCP Vagrant end-of-life page](https://developer.hashicorp.com/hcp/docs/vagrant/hcp-vagrant-eol); its published dates have changed over time, so none is relied on here).
+    The pin does not depend on the shutdown date: 0.3.6 was never on Vagrant Cloud. The 0.3.x line exists only in the kube-ready-box catalog, the source the host's installed boxes were
     added from.
   - *How the hash is enforced:* for a catalog URL Vagrant verifies the download against the catalog's checksum and
     ignores `box_download_checksum` (that applies to a direct `.box` URL, and a direct URL cannot take a
@@ -188,7 +189,7 @@ step on mismatch. It says nothing about whether the recorded hash itself was rev
 
 | # | Phase | Artifact | Fetched by | Version selector | Verified by repo code? | Evidence |
 |---|---|---|---|---|---|---|
-| 1 | host-install | Vagrant box `dasomel/ubuntu-26.04-xfs` **Superseded 2026-12-08 (D-UPS-13, section 0).** | `vagrant up` (catalog `BOX_URL`) | exact `BOX_VERSION` 0.3.6 from `configs/cluster.env` | **Yes** when started by `scripts/up.sh` (catalog checked against the locked `.box` SHA-256, then Vagrant checks the download against the catalog checksum) | [`configs/cluster.env`](../configs/cluster.env), [`Vagrantfile`](../Vagrantfile), [`vagrant-box-pin.py`](../scripts/cluster/vagrant-box-pin.py) |
+| 1 | host-install | Vagrant box `dasomel/ubuntu-26.04-xfs` **Superseded 2026-12-08 (D-UPS-13, section 0).** | `vagrant up` (catalog `BOX_URL`) | exact `BOX_VERSION` 0.3.6 from `configs/cluster.env` | **Yes** when started by `scripts/up.sh` (catalog checked against the locked `.box` SHA-256, then Vagrant checks the download against the catalog checksum). A pinned box that is already installed skips this check; it was verified only against the catalog checksum when it was added | [`configs/cluster.env`](../configs/cluster.env), [`Vagrantfile`](../Vagrantfile), [`vagrant-box-pin.py`](../scripts/cluster/vagrant-box-pin.py) |
 | 2 | host-install | apt package `dnsmasq` | `apt-get install` | distribution default | Not by repo code (relies on the OS package manager; not examined) | [`10-dnsmasq.sh:47-48`](../scripts/cluster/10-dnsmasq.sh#L47-L48) |
 | 3 | host-install | k3s installer script, then the k3s binary it downloads **Superseded 2026-12-01, see section 0.** | `curl -sfL https://get.k3s.io \| sh -` (server and agent) | release **channel** `v${K8S_VERSION}` (`1.36`), a moving minor line | **No** (allow-listed) | [`02-k8s-init.sh:32`](../scripts/cluster/02-k8s-init.sh#L32), [`:61`](../scripts/cluster/02-k8s-init.sh#L61), [`check-upstream-artifacts.py:29-30`](../scripts/ci/check-upstream-artifacts.py#L29-L30) |
 | 4 | host-install | Helm installer script (`get-helm-3`, Helm `main` branch), only if `helm` is absent **Superseded 2026-12-01, see section 0.** | `curl -sfL ... \| bash` | branch `main` (mutable) | **No** (allow-listed) | [`03-cni-metallb.sh:15-17`](../scripts/cluster/03-cni-metallb.sh#L15-L17), [`check-upstream-artifacts.py:31-32`](../scripts/ci/check-upstream-artifacts.py#L31-L32) |
