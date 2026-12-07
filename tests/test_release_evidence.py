@@ -125,6 +125,7 @@ class Fixture(unittest.TestCase):
 
 SHA512_B64 = "A" * 86 + "=="  # 64 zero bytes
 SHA512_HEX = "00" * 64
+SHA512_FF_B64 = "/" * 85 + "w=="  # canonical base64 of 64 0xff bytes
 NPM = "https://registry.npmjs.org/"
 NPM_LOCK = {"lockfileVersion": 3, "packages": {
     "": {"name": "beluga-manager", "workspaces": ["packages/*"]},
@@ -137,7 +138,7 @@ NPM_LOCK = {"lockfileVersion": 3, "packages": {
     "node_modules/left-pad": {"version": "1.3.0", "resolved": NPM + "left-pad/-/left-pad-1.3.0.tgz",
                               "integrity": "sha512-" + SHA512_B64},
     "node_modules/@scope/dual": {"version": "2.0.0", "resolved": NPM + "@scope/dual/-/dual-2.0.0.tgz",
-                                 "integrity": "sha512-" + "/" * 86 + "==", "devOptional": True},
+                                 "integrity": "sha512-" + SHA512_FF_B64, "devOptional": True},
     "node_modules/left-pad/node_modules/@scope/opt": {
         "version": "0.1.0", "resolved": NPM + "@scope/opt/-/opt-0.1.0.tgz",
         "integrity": "sha512-" + SHA512_B64, "optional": True},
@@ -237,6 +238,31 @@ class SbomTests(Fixture):
         alias = comps["npm:node_modules/string-width-cjs"]
         self.assertEqual((alias["name"], alias["purl"]), ("string-width", "pkg:npm/string-width@4.2.3"))
 
+    def test_npm_purl_lowercases_legacy_mixed_case_names(self):
+        comps = self.npm({
+            "node_modules/JSONStream": {"version": "1.3.5", "resolved": NPM + "JSONStream/-/JSONStream-1.3.5.tgz",
+                                        "integrity": "sha512-" + SHA512_B64},
+            "node_modules/@Scope/MixedCase": {"version": "1.0.0", "resolved": NPM + "@Scope/MixedCase/-/MixedCase-1.0.0.tgz",
+                                              "integrity": "sha512-" + SHA512_B64}})
+        legacy = comps["npm:node_modules/JSONStream"]
+        self.assertEqual((legacy["name"], legacy["purl"]), ("JSONStream", "pkg:npm/jsonstream@1.3.5"))
+        scoped = comps["npm:node_modules/@Scope/MixedCase"]
+        self.assertEqual((scoped["name"], scoped["purl"]), ("@Scope/MixedCase", "pkg:npm/%40scope/mixedcase@1.0.0"))
+
+    def test_npm_invalid_package_name_rejected(self):
+        good = {"version": "1.0.0", "resolved": NPM + "a/-/a-1.0.0.tgz", "integrity": "sha512-" + SHA512_B64}
+        for key, entry in (("node_modules/bad name", good), ("node_modules/a", dict(good, name="evil/../x")),
+                           ("node_modules/a", dict(good, name=7))):
+            with self.subTest(key=key, entry=entry), self.assertRaisesRegex(sbom.SbomError, "invalid package name"):
+                self.npm({key: entry})
+
+    def test_npm_non_canonical_sri_base64_rejected(self):
+        # "/" * 86 + "==" decodes to the same 64 0xff bytes as SHA512_FF_B64 but has non-zero padding bits.
+        self.assertEqual(sbom.base64.b64decode("/" * 86 + "=="), sbom.base64.b64decode(SHA512_FF_B64))
+        entry = {"version": "1.0.0", "resolved": NPM + "a/-/a-1.0.0.tgz", "integrity": "sha512-" + "/" * 86 + "=="}
+        with self.assertRaisesRegex(sbom.SbomError, "non-canonical sha512 integrity"):
+            self.npm({"node_modules/a": entry})
+
     def test_npm_fail_closed(self):
         good = {"version": "1.0.0", "resolved": NPM + "a/-/a-1.0.0.tgz", "integrity": "sha512-" + SHA512_B64}
         cases = {
@@ -265,10 +291,10 @@ class SbomTests(Fixture):
     def test_real_manager_lock_matches_third_party_licenses_selection(self):
         lock, policy = ROOT / tpl.MANAGER_LOCK, ROOT / tpl.MANAGER_POLICY
         comps = sbom.npm_lock_components(lock)
-        deps = tpl.manager_dependencies(lock, policy)
-        self.assertEqual(len(comps), len(deps))
-        self.assertEqual(sorted((c["name"], c["version"]) for c in comps),
-                         sorted((d["package"], d["version"]) for d in deps))
+        # Keys, not names: robust to nested (a/node_modules/b) and aliased entries.
+        self.assertEqual(sorted(c["bom-ref"] for c in comps),
+                         sorted(f"npm:{key}" for key, _ in tpl.manager_production_entries(lock)))
+        self.assertEqual(len(comps), len(tpl.manager_dependencies(lock, policy)))
         self.assertTrue(all(c["purl"].startswith("pkg:npm/") and len(c["hashes"][0]["content"]) == 128 for c in comps))
 
     def test_real_dependency_inventory_includes_dbt_ci_lock_not_research(self):

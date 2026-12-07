@@ -276,11 +276,16 @@ def _npm_sha512(key: str, integrity) -> list[dict]:
         match = SRI_SHA512.fullmatch(token)
         if not match:
             raise SbomError(f"npm lock entry {key!r} has a non-sha512 integrity: {token!r}")
-        hashes.add(base64.b64decode(match.group(1), validate=True).hex())
+        raw = base64.b64decode(match.group(1), validate=True)
+        if base64.b64encode(raw).decode("ascii") != match.group(1):  # non-zero padding bits
+            raise SbomError(f"npm lock entry {key!r} has a non-canonical sha512 integrity: {token!r}")
+        hashes.add(raw.hex())
     return [{"alg": "SHA-512", "content": h} for h in sorted(hashes)]
 
 
 def _npm_purl(name: str, version: str) -> str:
+    """purl-spec npm type: the namespace and name are lowercased (the component `name` keeps its case)."""
+    name = name.lower()
     if name.startswith("@"):
         scope, _, bare = name[1:].partition("/")
         return f"pkg:npm/%40{quote(scope, safe='.-_~')}/{quote(bare, safe='.-_~')}@{quote(version, safe='.-_~')}"
