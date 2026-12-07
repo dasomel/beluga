@@ -134,14 +134,26 @@ def watchdog_seconds(mode, args):
     return WATCHDOG_SECONDS + (args[3] if mode == "consume" else 0)
 
 
-def _expired(signum, frame):
-    raise TimeoutError("watchdog expired (Kafka did not answer in time)")
+# Indirection so the unit test can observe the exit without ending the test process.
+_exit = os._exit
+
+
+def arm_watchdog(mode, seconds):
+    """Exit the process when <seconds> pass. The handler must not raise: kafka-python catches TimeoutError and
+    broad exceptions around SCRAM login, TLS handshake and socket send/receive and then reconnects, and the
+    one-shot alarm would never fire again. os._exit cannot be caught; the kernel closes the sockets."""
+    def expired(signum, frame):
+        sys.stderr.write(f"kafka_probe {mode}: watchdog expired after {seconds}s (Kafka did not answer in time)\n")
+        sys.stderr.flush()
+        _exit(1)
+
+    signal.signal(signal.SIGALRM, expired)
+    signal.alarm(seconds)
 
 
 def main(argv):
     mode, args = parse(argv)
-    signal.signal(signal.SIGALRM, _expired)
-    signal.alarm(watchdog_seconds(mode, args))
+    arm_watchdog(mode, watchdog_seconds(mode, args))
     try:
         run(mode, args)
     except SystemExit:

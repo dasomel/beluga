@@ -171,22 +171,37 @@ class KafkaProbe(unittest.TestCase):
         self.assertEqual(self.probe.text(b'{"a":\n1}\t'), '{"a": 1} ')
 
     def test_watchdog_bounds_a_hung_run(self):
-        # A Kafka call that never returns must fail the probe (non-zero, one line), not hang the calling test.
+        # A Kafka call that never returns must end the probe (exit 1, one line), not hang the calling test. The
+        # handler exits instead of raising, because kafka-python catches exceptions inside SCRAM/socket I/O.
         self.assertEqual(self.probe.watchdog_seconds("end-offsets", ["t"]), self.probe.WATCHDOG_SECONDS)
         self.assertEqual(self.probe.watchdog_seconds("consume", ["t", 0, 0, 30]), self.probe.WATCHDOG_SECONDS + 30)
-        original_run, original_seconds = self.probe.run, self.probe.watchdog_seconds
-        self.probe.run = lambda mode, args: time.sleep(5)
-        self.probe.watchdog_seconds = lambda mode, args: 1
+        exits = []
+
+        def fake_exit(code):
+            exits.append(code)
+            raise KeyboardInterrupt  # stands in for the process ending; not an Exception, like os._exit
+
+        def swallowing_run(mode, args):
+            # Mimics kafka-python: catches everything an exception-raising handler could throw, then keeps waiting.
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                try:
+                    time.sleep(0.05)
+                except Exception:
+                    pass
+
+        original = self.probe.run, self.probe.watchdog_seconds, self.probe._exit
+        self.probe.run, self.probe.watchdog_seconds, self.probe._exit = swallowing_run, (lambda mode, args: 1), fake_exit
         try:
             started = time.monotonic()
-            with self.assertRaises(SystemExit) as raised:
+            with self.assertRaises(KeyboardInterrupt):
                 self.probe.main(["topics", "cdc."])
             self.assertLess(time.monotonic() - started, 4)
-            self.assertRegex(str(raised.exception), r"^kafka_probe topics: TimeoutError: watchdog expired")
+            self.assertEqual(exits, [1])
         finally:
-            self.probe.run, self.probe.watchdog_seconds = original_run, original_seconds
+            self.probe.run, self.probe.watchdog_seconds, self.probe._exit = original
             signal.alarm(0)
-
+            signal.signal(signal.SIGALRM, signal.SIG_DFL)
 
 if __name__ == "__main__":
     unittest.main()

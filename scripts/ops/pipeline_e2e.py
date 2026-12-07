@@ -1,4 +1,5 @@
 """Opt-in live CDC lifecycle check. No live operations occur on import."""
+import importlib.util
 import json
 import signal
 import subprocess
@@ -11,9 +12,21 @@ from live_checks import internal_query, kubectl
 # #613: Kafka is read by kafka_probe.py inside clickstream-gen (pure Python, the generator's listener and
 # KafkaUser), never by a Kafka CLI exec'd into a broker: each CLI is a second JVM in the broker's 2Gi cgroup.
 PROBE = Path(__file__).resolve().parents[1] / 'common' / 'kafka_probe.py'
+# Host-side margin over the probe's own watchdog, so a hang reports the probe's reason, not a kubectl timeout.
+PROBE_KUBECTL_MARGIN = 15
 
 
-def kafka_probe(*args, timeout=60):
+def _load_probe():
+    spec = importlib.util.spec_from_file_location('kafka_probe', PROBE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)  # imports no Kafka client and does nothing at load
+    return module
+
+
+def kafka_probe(*args):
+    probe = _load_probe()
+    mode, parsed = probe.parse([str(arg) for arg in args])
+    timeout = probe.watchdog_seconds(mode, parsed) + PROBE_KUBECTL_MARGIN
     return kubectl('-n', 'streaming', 'exec', '-i', 'deploy/clickstream-gen', '-c', 'producer', '--',
                    'python', '-', *args, input=PROBE.read_text(encoding='utf-8'), timeout=timeout)
 
@@ -80,7 +93,7 @@ def main():
         # The probe reads as the clickstream-gen KafkaUser; with cluster authorization its ACLs grant only Write
         # and Describe on events.clickstream, so reading cdc.shop.public.orders would fail later, less clearly.
         if kafka_config.get('authorization'):
-            raise RuntimeError('requires a Kafka cluster without authorization (the clickstream-gen probe user may '
+            raise RuntimeError('requires a Kafka cluster without authorization (the clickstream-gen probe user '
                                'cannot consume any topic under ACLs); check strimzi.aclAuthorizer and '
                                'strimzi.oauthListener')
         print(f'PASS: {hop}', flush=True)
@@ -122,7 +135,7 @@ def main():
                 # historical false positives. Cost: bounded replay; escape: isolated demo topic.
                 # The probe reads from the pre-insert offset up to the partition's current end and fails
                 # (a retried observation error) if it cannot reach that end within 30s.
-                out = kafka_probe('consume', 'cdc.shop.public.orders', partition, offset, '30', timeout=60)
+                out = kafka_probe('consume', 'cdc.shop.public.orders', partition, offset, '30')
                 if any(event_matches(line, order_id, marker) for line in out.splitlines()):
                     return True
             return False

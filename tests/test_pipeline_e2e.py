@@ -128,6 +128,11 @@ class PipelineTests(unittest.TestCase):
                 return '{"status":{"currentPrimary":"primary-fixture"}}'
             if 'deploy/clickstream-gen' in args:
                 probes.append(args)
+                # The host-side kubectl limit must outlast the probe's in-pod watchdog, so a hang reports the probe's
+                # own reason rather than a bare kubectl timeout (#613 review).
+                probe = pipeline._load_probe()
+                mode, parsed = probe.parse(list(args[args.index('-') + 1:]))
+                self.assertGreater(kwargs['timeout'], probe.watchdog_seconds(mode, parsed))
                 self.assertEqual(kwargs['input'], pipeline.PROBE.read_text(encoding='utf-8'))
                 if 'end-offsets' in args:
                     return 'cdc.shop.public.orders:0:42'
