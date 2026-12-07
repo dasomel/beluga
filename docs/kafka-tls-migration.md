@@ -71,7 +71,7 @@ TLS listener first, then one client at a time, then the plaintext listener goes 
 | Order | Client | Where it connects | Status |
 |---|---|---|---|
 | 1 | Clickstream generator (`Deployment/streaming/clickstream-gen`) | `KAFKA_BOOTSTRAP` env | Moved (D-KTLS-2) |
-| 2 | Debezium Connect (`Deployment/streaming/debezium-connect`, CDC from PostgreSQL) | `BOOTSTRAP_SERVERS` env; `CONNECT_*`, `CONNECT_PRODUCER_*`, `CONNECT_CONSUMER_*` security settings | Moved (D-KTLS-4); CDC paused while the worker restarted |
+| 2 | Debezium Connect (`Deployment/streaming/debezium-connect`, CDC from PostgreSQL) | `BOOTSTRAP_SERVERS` env; `CONNECT_*`, `CONNECT_PRODUCER_*`, `CONNECT_CONSUMER_*` security settings | Moved in the chart (D-KTLS-4); live rollout pending until the ArgoCD sync and `tests/02`, `tests/29`, `tests/42` pass (CDC pauses while the single worker restarts) |
 | 3 | Flink SQL jobs (`ConfigMap/streaming/flink-sql-files`: `cdc_orders`, `cdc_customers`, `events_sessionization`) | `properties.bootstrap.servers` in each job | Next: the connector options need `properties.security.protocol`, `properties.sasl.*` and a truststore readable by the TaskManagers; jobs are resubmitted and resume from committed group offsets |
 | 4 | Remove `plain` (9092) | — | When the gate's client set is empty; delete the baseline entry |
 | — | External NodePort listener (9094) | opt-in only | Stays off by default; needs TLS and authentication before it may be enabled outside a lab |

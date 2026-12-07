@@ -65,7 +65,7 @@ Flink 잡이 함께 멈추므로 단계별로 진행한다. 먼저 TLS 리스너
 | 순서 | 클라이언트 | 연결 설정 위치 | 상태 |
 |---|---|---|---|
 | 1 | 클릭스트림 생성기(`Deployment/streaming/clickstream-gen`) | `KAFKA_BOOTSTRAP` 환경 변수 | 옮김(D-KTLS-2) |
-| 2 | Debezium Connect(`Deployment/streaming/debezium-connect`, PostgreSQL CDC) | `BOOTSTRAP_SERVERS` 환경 변수, `CONNECT_*`·`CONNECT_PRODUCER_*`·`CONNECT_CONSUMER_*` 보안 설정 | 옮김(D-KTLS-4). worker가 재시작하는 동안 CDC가 멈췄다 |
+| 2 | Debezium Connect(`Deployment/streaming/debezium-connect`, PostgreSQL CDC) | `BOOTSTRAP_SERVERS` 환경 변수, `CONNECT_*`·`CONNECT_PRODUCER_*`·`CONNECT_CONSUMER_*` 보안 설정 | 차트에서 옮김(D-KTLS-4). 라이브 롤아웃은 ArgoCD 동기화와 `tests/02`·`tests/29`·`tests/42` 통과 전까지 대기(단일 worker가 재시작하는 동안 CDC가 멈춘다) |
 | 3 | Flink SQL 잡(`ConfigMap/streaming/flink-sql-files`: `cdc_orders`, `cdc_customers`, `events_sessionization`) | 각 잡의 `properties.bootstrap.servers` | 다음: 커넥터 옵션에 `properties.security.protocol`, `properties.sasl.*`와 TaskManager가 읽을 수 있는 truststore가 필요하다. 잡을 다시 제출하고 커밋된 그룹 오프셋에서 이어 간다 |
 | 4 | `plain`(9092) 제거 | — | 게이트의 클라이언트 목록이 비면 진행하고 기준 항목을 지운다 |
 | — | 외부 NodePort 리스너(9094) | 명시적 활성화 때만 | 기본은 꺼져 있다. 랩 밖에서 켜려면 TLS와 인증이 먼저 필요하다 |
