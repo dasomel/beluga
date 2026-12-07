@@ -2,9 +2,13 @@
 """Generate a CycloneDX 1.5 JSON SBOM for a Beluga release (Issue #100).
 
 Scope covers VERSIONS.md, rendered chart images, and repository-pinned build/runtime
-inputs. It does not scan image contents (transitive packages). Hashes and artifact
-versions come from repository lock/source files; Python purls are deterministically
-derived from locked names and versions. Images pinned by digest carry `beluga:image-digest`.
+inputs: the upstream artifact lock, the runtime Python locks, the CI Python locks
+(requirements-ci.txt, requirements-dbt-ci.txt), the Flink connector jars and the Beluga Manager
+npm production dependencies (manager/package-lock.json, same selection as THIRD-PARTY-LICENSES).
+It does not scan image contents (transitive packages) and leaves out npm dev dependencies and
+requirements-research.txt (not release inputs). Hashes and artifact versions come from
+repository lock/source files; Python and npm purls are deterministically derived from locked
+names and versions. Images pinned by digest carry `beluga:image-digest`.
 Metadata carries the generator (`metadata.tools`), the source commit and the build identity
 (`beluga:build-*`: GitHub Actions run id, workflow ref, repository, runner; or `local`).
 No timestamp by default (determinism; the attestation carries the signing time) and no supplier
@@ -13,6 +17,7 @@ No timestamp by default (determinism; the attestation carries the signing time) 
 from __future__ import annotations
 
 import argparse
+import base64
 import importlib.util
 import json
 import re
@@ -20,12 +25,16 @@ import subprocess
 import sys
 import uuid
 from pathlib import Path
+from urllib.parse import quote
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CHARTS = ("gitops/charts/beluga-platform", "gitops/charts/beluga-data")
 UPSTREAM_LOCK = "configs/upstream-artifacts.sha256"
 PYLOCK_DIR = "gitops/charts/beluga-data/files/pylock"
 CI_REQUIREMENTS = "requirements-ci.txt"
+DBT_CI_REQUIREMENTS = "requirements-dbt-ci.txt"
+MANAGER_LOCK = "manager/package-lock.json"
+NPM_REGISTRY = "https://registry.npmjs.org/"
 FLINK_DOCKERFILE = "images/flink/Dockerfile"
 IMAGE_RE = re.compile(r"^\s*-?\s*image:\s*[\"']?([^\"'\s#]+)", re.MULTILINE)
 SPEC_VERSION = "1.5"
@@ -246,6 +255,75 @@ def python_lock_components(path: Path, source: str, scope: str) -> list[dict]:
     return comps
 
 
+def _load_third_party_licenses():
+    path = REPO_ROOT / "scripts/release/third_party_licenses.py"
+    spec = importlib.util.spec_from_file_location("release_third_party_licenses_sbom", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+SRI_SHA512 = re.compile(r"sha512-([A-Za-z0-9+/]{86}==)")
+
+
+def _npm_sha512(key: str, integrity) -> list[dict]:
+    """SRI `sha512-<base64>` (one or more, space separated) to CycloneDX SHA-512 hex; anything else fails."""
+    if not isinstance(integrity, str) or not integrity.strip():
+        raise SbomError(f"npm lock entry {key!r} has no integrity")
+    hashes = set()
+    for token in integrity.split():
+        match = SRI_SHA512.fullmatch(token)
+        if not match:
+            raise SbomError(f"npm lock entry {key!r} has a non-sha512 integrity: {token!r}")
+        raw = base64.b64decode(match.group(1), validate=True)
+        if base64.b64encode(raw).decode("ascii") != match.group(1):  # non-zero padding bits
+            raise SbomError(f"npm lock entry {key!r} has a non-canonical sha512 integrity: {token!r}")
+        hashes.add(raw.hex())
+    return [{"alg": "SHA-512", "content": h} for h in sorted(hashes)]
+
+
+def _npm_purl(name: str, version: str) -> str:
+    """purl-spec npm type: the namespace and name are lowercased (the component `name` keeps its case)."""
+    name = name.lower()
+    if name.startswith("@"):
+        scope, _, bare = name[1:].partition("/")
+        return f"pkg:npm/%40{quote(scope, safe='.-_~')}/{quote(bare, safe='.-_~')}@{quote(version, safe='.-_~')}"
+    return f"pkg:npm/{quote(name, safe='.-_~')}@{quote(version, safe='.-_~')}"
+
+
+NPM_NAME = re.compile(r"(?:@[A-Za-z0-9][A-Za-z0-9._~-]*/)?[A-Za-z0-9._~-]+")
+
+
+def npm_lock_components(path: Path) -> list[dict]:
+    """Beluga Manager npm production dependencies, selected by third_party_licenses' shared rule."""
+    try:
+        entries = list(_load_third_party_licenses().manager_production_entries(path))
+    except ValueError as exc:
+        raise SbomError(str(exc)) from exc
+    comps = []
+    for key, data in entries:
+        # npm aliases record the real package in `name`; otherwise the name is the last path segment.
+        name = data.get("name", key.rsplit("node_modules/", 1)[-1])
+        if not isinstance(name, str) or not NPM_NAME.fullmatch(name):
+            raise SbomError(f"npm lock entry {key!r} has an invalid package name: {name!r}")
+        version = data.get("version")
+        if not isinstance(version, str) or not version.strip():
+            raise SbomError(f"npm lock entry {key!r} has no version")
+        resolved = data.get("resolved")
+        if not isinstance(resolved, str) or not resolved.startswith(NPM_REGISTRY):
+            raise SbomError(f"npm lock entry {key!r} is not resolved from {NPM_REGISTRY}: {resolved!r}")
+        comps.append({"type": "library", "bom-ref": f"npm:{key}", "name": name, "version": version,
+                      "scope": "optional" if data.get("optional") is True else "required",
+                      "purl": _npm_purl(name, version), "hashes": _npm_sha512(key, data.get("integrity")),
+                      "externalReferences": [{"type": "distribution", "url": resolved}],
+                      "properties": [{"name": "beluga:scope", "value": "manager-runtime"},
+                                     {"name": "beluga:source", "value": MANAGER_LOCK}]})
+    if not comps:
+        raise SbomError(f"no npm production dependencies in {path}")
+    return comps
+
+
 def flink_jar_components(path: Path) -> list[dict]:
     text = "\n".join(line.split("#", 1)[0] for line in path.read_text(encoding="utf-8").splitlines())
     downloads = re.findall(r"curl\s+-fsSL\s+-o\s+(/opt/flink/lib/[^\s]+\.jar)\s+\\?\s*\n?\s*(https://[^\s;\\]+\.jar)", text)
@@ -289,7 +367,9 @@ def dependency_components(root: Path = REPO_ROOT) -> list[dict]:
         comps.extend(python_lock_components(path, rel, "runtime"))
     ci_path = root / CI_REQUIREMENTS
     comps.extend(python_lock_components(ci_path, CI_REQUIREMENTS, "ci"))
+    comps.extend(python_lock_components(root / DBT_CI_REQUIREMENTS, DBT_CI_REQUIREMENTS, "ci"))
     comps.extend(flink_jar_components(root / FLINK_DOCKERFILE))
+    comps.extend(npm_lock_components(root / MANAGER_LOCK))
     return sorted(comps, key=lambda c: (c["name"].lower(), c.get("version", ""), c["bom-ref"]))
 
 
