@@ -5,8 +5,9 @@
 #   every long-lived pod started after default-deny-all (so its API watches, Kafka sessions and catalog/S3
 #     connections were opened under the deny); Kafka, its topics and the FlinkDeployment Ready; the shop-cdc
 #     connector and the three beluga- Flink jobs RUNNING; the hook Jobs succeeded after the deny;
-#   data moves: the clickstream topic and the Debezium heartbeat topic grow (read by the Kafka CLI in a broker pod,
-#     which also exercises broker -> broker 9092), every Flink job completes a new checkpoint (S3, Lakekeeper,
+#   data moves: the clickstream topic and the Debezium heartbeat topic grow (end offsets read by
+#     scripts/common/kafka_probe.py in clickstream-gen over its own listener, #613: no Kafka CLI JVM in a broker
+#     pod), every Flink job completes a new checkpoint (S3, Lakekeeper,
 #     Keycloak commit path), the VictoriaMetrics flink scrape is up;
 #   egress from the JobManager, Debezium Connect, a broker and clickstream-gen: required destinations connect,
 #     everything else (other namespaces' services, the gateway host sso.<baseDomain>, an internet address, the
@@ -123,11 +124,18 @@ except OSError:
   echo "${rc}"
 }
 
-# offset_sum <topic>: sum of the latest offsets, read by the Kafka CLI inside a broker (localhost:9092 first hop).
+# offset_sum <topic>: sum of the end offsets, read by scripts/common/kafka_probe.py inside clickstream-gen over its
+# own Kafka listener (#613: never a Kafka CLI JVM in a broker's cgroup). Prints nothing and fails when the probe
+# fails or prints a malformed line, so a missing topic or a broken path cannot pass as "0 -> 0".
 offset_sum() {
-  kubectl -n "${NS}" exec beluga-kafka-mixed-0 -c kafka -- \
-    /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic "$1" --time -1 2>/dev/null |
-    awk -F: '{ s += $3 } END { print s + 0 }'
+  local out line s=0
+  out="$(kubectl -n "${NS}" exec -i deploy/clickstream-gen -c producer -- python - end-offsets "$1" \
+    < "${SCRIPT_DIR}/../scripts/common/kafka_probe.py")" || return 1
+  while IFS= read -r line; do
+    [[ "${line}" == "$1:"* && "${line##*:}" =~ ^[0-9]+$ ]] || return 1
+    s=$((s + ${line##*:}))
+  done <<<"${out}"
+  echo "${s}"
 }
 
 log_info "[TEST 42] streaming default-deny NetworkPolicy enforcement..."
@@ -253,7 +261,10 @@ log_info "4. Data moves: topics grow, every Flink job completes a new checkpoint
 # Plain "key value" lines instead of associative arrays (macOS ships bash 3.2).
 TOPICS=(events.clickstream __debezium-heartbeat.cdc.shop)
 BEFORE=""
-for topic in "${TOPICS[@]}"; do BEFORE="${BEFORE}${topic} $(offset_sum "${topic}")"$'\n'; done
+for topic in "${TOPICS[@]}"; do
+  sum="$(offset_sum "${topic}")" || { log_error "end offsets of ${topic} unreadable (clickstream-gen Kafka probe)"; exit 1; }
+  BEFORE="${BEFORE}${topic} ${sum}"$'\n'
+done
 checkpoints() { # <jid>: completed checkpoint count
   jm_rest "/jobs/$1/checkpoints" | python3 -c 'import json, sys; print(json.load(sys.stdin)["counts"]["completed"])'
 }
@@ -278,7 +289,7 @@ done
 log_success "every Flink job completed a new checkpoint (S3 state + Iceberg commit through Lakekeeper)."
 for topic in "${TOPICS[@]}"; do
   before="$(awk -v k="${topic}" '$1 == k { print $2 }' <<<"${BEFORE}")"
-  after="$(offset_sum "${topic}")"
+  after="$(offset_sum "${topic}")" || { log_error "end offsets of ${topic} unreadable (clickstream-gen Kafka probe)"; exit 1; }
   if [[ "${after}" -le "${before}" ]]; then
     log_error "topic ${topic} did not grow (${before} -> ${after}): producer or broker 9092/9095 path"
     exit 1
@@ -318,6 +329,8 @@ for target in "${CONNECT_BLOCKED[@]}"; do
   expect_blocked "debezium-connect -> ${target}" "$(curl_exit "${NS}" deploy/debezium-connect "http://${target}/")"
 done
 # ${API_HOST} 443: kafka-broker-kube-apiserver-egress (D-NP-STREAM-API-1, the start-up Secret reads).
+# broker -> broker 9092 is still rendered (kafka-egress) although its only users, the in-broker Kafka CLIs, are gone
+# (#613); this asserts the rendered policy until a follow-up drops that rule.
 for target in "beluga-kafka-mixed-1.beluga-kafka-kafka-brokers.streaming.svc 9090" \
   "beluga-kafka-mixed-1.beluga-kafka-kafka-brokers.streaming.svc 9092" "${API_HOST} 443"; do
   read -r h port <<<"${target}"

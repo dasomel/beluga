@@ -77,9 +77,13 @@ TLS_PORT = 9095
 # the running Flink SQL jobs keep their 9092 job graph until the D-KTLS-5b cutover (stop-with-savepoint and resubmit).
 # Delete this with the cutover.
 TRANSITIONAL_PLAIN = {((("app", "flink-cluster"),), 9092)}
-# Scripts that run the Kafka CLI inside a broker pod with --bootstrap-server localhost:9092: the CLI then reaches
-# each partition leader (another broker) on its advertised 9092 address.
-BROKER_CLI_SCRIPTS = ("tests/02-ingest-cdc.sh", "scripts/ops/pipeline_e2e.py")
+# #613: the brokers are admitted on, and may egress to, the plain listener because tests/02 and
+# scripts/ops/pipeline_e2e.py used to exec the Kafka CLI inside beluga-kafka-mixed-0 (--bootstrap-server
+# localhost:9092, then each partition leader's advertised 9092 address). Those reads moved to
+# scripts/common/kafka_probe.py in clickstream-gen (a broker JVM CLI OOMKilled a broker), and
+# tests/test_kafka_broker_cli_guard.py keeps them out, so the rule has no client left. It stays rendered until a
+# follow-up drops it (a policy change with its own live sync); delete this set with that follow-up.
+RETIRED_BROKER_PLAIN = {(BROKER, 9092)}
 
 
 def render(chart, release, *args):
@@ -149,8 +153,7 @@ def callers(docs, pattern):
 
 
 def kafka_clients(docs):
-    """{(pod labels, port)} of every Kafka client: pods naming the bootstrap Service, the SQL jobs, and the brokers
-    themselves when a script runs the Kafka CLI inside one."""
+    """{(pod labels, port)} of every Kafka client: pods naming the bootstrap Service and the SQL jobs."""
     clients = set()
     for (ns, name), hits in callers(docs, KAFKA_HOST).items():
         assert ns == NS, f"Kafka client outside {NS}: {ns}/{name} (needs a namespaceSelector peer)"
@@ -159,10 +162,6 @@ def kafka_clients(docs):
     if sql:
         for text in sql["data"].values():
             clients |= {(app(SQL_CONFIGMAP_OWNER), int(p)) for p in KAFKA_HOST.findall(text)}
-    for script in BROKER_CLI_SCRIPTS:
-        text = (ROOT / script).read_text(encoding="utf-8")
-        if "beluga-kafka-mixed-0" in text and "localhost:9092" in text:
-            clients.add((BROKER, 9092))
     return clients
 
 
@@ -280,13 +279,13 @@ class StreamingNetpolRender(unittest.TestCase):
             with self.subTest(profile=_name):
                 clients = kafka_clients(docs)
                 self.assertEqual({c for c, _ in clients},
-                                 {app("debezium-connect"), app("flink-cluster"), app("clickstream-gen"), BROKER})
+                                 {app("debezium-connect"), app("flink-cluster"), app("clickstream-gen")})
                 nps = self.nps(docs)
                 admitted = {(labels, port) for (ns, labels), p in flows(nps["kafka-ingress"]["spec"], "ingress")
                             if not p & tcp(9090, 9091, 8443) for _, port in p}
                 self.assertTrue(all(ns is None for (ns, _), _p in flows(nps["kafka-ingress"]["spec"], "ingress")))
-                self.assertEqual(admitted, clients | TRANSITIONAL_PLAIN)
-                for client, port in clients | TRANSITIONAL_PLAIN:
+                self.assertEqual(admitted, clients | TRANSITIONAL_PLAIN | RETIRED_BROKER_PLAIN)
+                for client, port in clients | TRANSITIONAL_PLAIN | RETIRED_BROKER_PLAIN:
                     egress = [np["spec"] for np in nps.values() if "Egress" in np["spec"]["policyTypes"]
                               and set(client) <= set(np["spec"]["podSelector"].get("matchLabels", {}).items())]
                     self.assertTrue(any(((None, BROKER), tcp(port)) in flows(spec, "egress") for spec in egress), client)
@@ -408,7 +407,7 @@ class StreamingNetpolRender(unittest.TestCase):
         nps = self.nps(docs)
         ingress = flows(nps["kafka-ingress"]["spec"], "ingress")
         self.assertEqual(kafka_clients(docs), {(app("debezium-connect"), 9092), (app("flink-cluster"), 9092),
-                                               (app("clickstream-gen"), 9092), (BROKER, 9092)})
+                                               (app("clickstream-gen"), 9092)})
         for client in ("debezium-connect", "clickstream-gen"):
             self.assertEqual({p for (_ns, labels), p in ingress if labels == app(client)}, {tcp(9092)}, client)
         self.assertIn(((None, BROKER), tcp(9092)), flows(nps["debezium-connect-egress"]["spec"], "egress"))

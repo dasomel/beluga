@@ -103,11 +103,10 @@ class PipelineTests(unittest.TestCase):
         self.assertNotIn('keycloak.iam.svc', source)
         self.assertNotIn('trino.analytics.svc', source)
 
-    def test_kafka_preflight_rejects_incompatible_listeners(self):
-        for config in ({'listeners': []},
-                       {'listeners': [{'port': 9092, 'tls': True}]},
-                       {'listeners': [{'port': 9092, 'tls': False}], 'authorization': {'type': 'simple'}},
-                       {'listeners': [{'port': 9092, 'tls': False, 'authentication': {'type': 'oauth'}}]}):
+    def test_kafka_preflight_rejects_cluster_authorization(self):
+        # #613: the probe reads as the clickstream-gen KafkaUser, whose ACLs cover only events.clickstream.
+        for config in ({'listeners': [{'port': 9092, 'tls': False}], 'authorization': {'type': 'simple'}},
+                       {'listeners': [{'port': 9095, 'tls': True}], 'authorization': {'type': 'custom'}}):
             with self.subTest(config=config), \
                     patch.object(pipeline, 'kubectl', return_value=json.dumps({'spec': {'kafka': config}})), \
                     patch.object(pipeline.signal, 'signal'):
@@ -116,7 +115,10 @@ class PipelineTests(unittest.TestCase):
 
     def lifecycle(self, fail_insert=False, fail_update=False):
         marker = 'e2e_' + 'a' * 16
+        event = json.dumps({'order_id': 7}) + '\t' + json.dumps({
+            'op': 'c', 'after': {'order_id': 7, 'status': marker}})
         statements = []
+        probes = []
         def kube(*args, **kwargs):
             if 'shop-cdc/status' in args[-1]:
                 return json.dumps({'connector': {'state': 'RUNNING'}, 'tasks': [{'state': 'RUNNING'}]})
@@ -124,8 +126,14 @@ class PipelineTests(unittest.TestCase):
                 return json.dumps({'spec': {'kafka': {'listeners': [{'port': 9092, 'tls': False}]}}})
             if 'cluster' in args:
                 return '{"status":{"currentPrimary":"primary-fixture"}}'
-            if any('kafka-get-offsets' in arg for arg in args):
-                return 'cdc.shop.public.orders:0:42'
+            if 'deploy/clickstream-gen' in args:
+                probes.append(args)
+                self.assertEqual(kwargs['input'], pipeline.PROBE.read_text(encoding='utf-8'))
+                if 'end-offsets' in args:
+                    return 'cdc.shop.public.orders:0:42'
+                if 'consume' in args:
+                    return event
+                raise AssertionError(args)
             sql = args[-1]
             statements.append(sql)
             if sql.startswith('SELECT customer_id'):
@@ -141,13 +149,9 @@ class PipelineTests(unittest.TestCase):
             if sql.startswith('DELETE'):
                 return 'DELETE 1'
             raise AssertionError(args)
-        event = json.dumps({'order_id': 7}) + '\t' + json.dumps({
-            'op': 'c', 'after': {'order_id': 7, 'status': marker}})
-        proc = subprocess.CompletedProcess([], 1, event, 'TimeoutException')
         with patch.object(pipeline, 'kubectl', side_effect=kube), \
                 patch.object(pipeline.uuid, 'uuid4', return_value=type('ID', (), {'hex': 'a' * 32})()), \
                 patch.object(pipeline.signal, 'signal'), \
-                patch.object(pipeline.subprocess, 'run', return_value=proc), \
                 patch.object(pipeline, 'internal_query', side_effect=[[[marker, '12.34']], [[marker, '56.78']], []]), \
                 patch('sys.stdout', new_callable=io.StringIO):
             if fail_insert or fail_update:
@@ -156,6 +160,13 @@ class PipelineTests(unittest.TestCase):
             else:
                 pipeline.main()
         self.assertEqual(statements[-1], f"DELETE FROM public.orders WHERE status = '{marker}'")
+        # #613: Kafka is read only through the probe in clickstream-gen, never inside a broker pod.
+        for args in probes:
+            self.assertNotIn('beluga-kafka-mixed-0', args)
+            self.assertEqual(args[args.index('--') + 1:args.index('--') + 3], ('python', '-'))
+        if not fail_insert:
+            self.assertTrue(any('consume' in args and args[-4:] == ('cdc.shop.public.orders', '0', '42', '30')
+                                for args in probes), probes)
         return statements
 
     def test_complete_lifecycle_and_cleanup(self):

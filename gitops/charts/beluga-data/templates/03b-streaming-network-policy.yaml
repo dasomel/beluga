@@ -20,9 +20,10 @@
 # Allow-list derived from the repo and checked against Hubble flows (docs/runbooks/streaming-network-policy.md):
 #   - Kafka 9092 (plain listener, absent with strimzi.oauthListener): flink-cluster (the SQL jobs submitted before
 #     D-KTLS-5a keep their 9092 job graph until the owner-approved cutover D-KTLS-5b), debezium-connect and
-#     clickstream-gen only when the SCRAM TLS listener is off; the brokers themselves, because tests/02 and
-#     scripts/ops/pipeline_e2e.py run the Kafka CLI inside beluga-kafka-mixed-0 with --bootstrap-server
-#     localhost:9092 and the CLI then talks to each partition leader on its advertised 9092 address.
+#     clickstream-gen only when the SCRAM TLS listener is off; the brokers themselves, a leftover: tests/02 and
+#     scripts/ops/pipeline_e2e.py ran the Kafka CLI inside beluga-kafka-mixed-0 (localhost:9092, then each
+#     partition leader's advertised 9092 address) until #613 moved those reads to clickstream-gen; a follow-up
+#     drops the broker peer.
 #     Kafka <scramTlsListener.port> (9095): clickstream-gen (D-KTLS-2), debezium-connect (D-KTLS-4,
 #     BOOTSTRAP_SERVERS) and flink-cluster (D-KTLS-5a: files/flink-sql/*.sql properties.bootstrap.servers as
 #     rendered now). flink-cluster holds both ports until the cutover; D-KTLS-5b drops its 9092.
@@ -42,7 +43,7 @@
 #     CiliumNetworkPolicies below; clickstream-gen's
 #     package index fetch is the FQDN CiliumNetworkPolicy below.
 #   - Not network flows: tests and ops scripts enter the pods through `kubectl exec` (the Connect status, the
-#     JobManager REST, the Kafka CLI's first hop to localhost); the bootstrap script's Connect call runs on the host. Kubelet probes (Connect 8083, entity operator 8080/8081, the
+#     JobManager REST; the Kafka probe the tests run in clickstream-gen uses that pod's own Kafka egress); the bootstrap script's Connect call runs on the host. Kubelet probes (Connect 8083, entity operator 8080/8081, the
 #     operators' health ports) come from the node and are not subject to these policies.
 # Strimzi also generates its own ingress NetworkPolicies for the brokers (beluga-kafka-network-policy-kafka)
 # and the entity operator; they are additive with these and admit every source on the client listener ports
@@ -134,7 +135,7 @@ spec:
         - protocol: TCP
           port: 8443
 {{- if $plain }}
-    # Plain client listener (the brokers: the Kafka CLI run inside a broker pod by tests and ops scripts).
+    # Plain client listener (the brokers: no client left since #613 removed the in-broker Kafka CLI; follow-up).
     - from:
         - podSelector:
             matchLabels:
@@ -173,7 +174,8 @@ spec:
 {{- end }}
 ---
 # Egress (Kafka brokers/controllers): the other nodes on the controller and replication ports, and on the plain
-# listener for the Kafka CLI run inside a broker pod (tests/02, scripts/ops/pipeline_e2e.py). The brokers
+# listener (a leftover: its only users, the Kafka CLIs tests/02 and scripts/ops/pipeline_e2e.py ran inside a broker
+# pod, moved to clickstream-gen in #613; a follow-up drops it). The brokers
 # call the Kubernetes API only at start-up (D-NP-STREAM-API-1): Strimzi's KubernetesSecretConfigProvider reads the
 # beluga-kafka-trustbundle and per-broker Secrets (storage format, then server start), which Hubble on running
 # brokers never shows; that egress is the CiliumNetworkPolicy kafka-broker-kube-apiserver-egress. With
