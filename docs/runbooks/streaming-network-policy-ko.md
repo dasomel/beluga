@@ -71,13 +71,13 @@ Keycloak, JobManager 8081, S3: 마지막 동기화 때 실행), 게이트웨이�
 |---|---|---|---|
 | 전체 | → `kube-system` `kube-dns` UDP/TCP 53 | `allow-cluster-dns` | 이름 해석 |
 | Kafka 노드 | ← 다른 노드·클러스터 오퍼레이터 9090; ← 그들과 엔티티 오퍼레이터 9091; ← 클러스터 오퍼레이터 8443 | `kafka-ingress` | KRaft 쿼럼, 복제·내부 클라이언트, Kafka 에이전트(Strimzi 생성 정책과 같은 피어) |
-| Kafka 노드 | ← `debezium-connect`, `flink-cluster`, 브로커 자신 9092; ← `clickstream-gen` SCRAM TLS 포트(9095) | `kafka-ingress` | 평문·TLS 클라이언트 리스너(`strimzi.oauthListener`면 9092 규칙 없음) |
+| Kafka 노드 | ← `flink-cluster`, 브로커 자신 9092; ← `clickstream-gen`(D-KTLS-2)과 `debezium-connect`(D-KTLS-4) SCRAM TLS 포트(9095), `strimzi.scramTlsListener.enabled=false`이면 대신 9092 | `kafka-ingress` | 평문·TLS 클라이언트 리스너(`strimzi.oauthListener`면 9092 규칙 없음) |
 | Kafka 노드 | → Kubernetes API(기동 시에만: KRaft 스토리지 포맷 단계와 서버 기동 중 trustbundle·브로커별 Secret 조회, D-NP-STREAM-API-1) | `kafka-broker-kube-apiserver-egress` | 없으면 재시작한 브로커가 `Failed to retrieve Secret beluga-kafka-trustbundle`로 크래시 루프 |
 | Kafka 노드 | → 다른 노드 9090/9091/9092 | `kafka-egress` | 쿼럼, 복제, 브로커 안 Kafka CLI; `strimzi.oauthListener`면 `platform-system` `app=apisix` 443(게이트웨이 경유 JWKS)도 |
 | Strimzi 클러스터 오퍼레이터 | → Kafka 노드 9090/9091/8443; Kubernetes API | `strimzi-operator-egress`, `strimzi-operator-kube-apiserver-egress` | 리컨실, admin 클라이언트, 브로커 상태 |
 | 엔티티 오퍼레이터 | → Kafka 노드 9091; Kubernetes API | `kafka-entity-operator-egress`, `kafka-entity-operator-kube-apiserver-egress` | KafkaTopic/KafkaUser 리컨실 |
 | `debezium-connect` | ← `debezium-register-shop`, 자기 자신 8083 | `debezium-connect-ingress` | 커넥터 등록, 리더로의 REST 전달 |
-| `debezium-connect` | → Kafka 9092, `database` `postgres-main` 5432, 자기 자신 8083 | `debezium-connect-egress` | Connect 토픽과 CDC 레코드, WAL 스트림 |
+| `debezium-connect` | → Kafka SCRAM TLS 포트(리스너가 꺼지면 9092), `database` `postgres-main` 5432, 자기 자신 8083 | `debezium-connect-egress` | Connect 토픽과 CDC 레코드, WAL 스트림 |
 | `debezium-register-shop` | → `debezium-connect` 8083 | `debezium-register-shop-egress` | 커넥터 설정 `curl PUT` |
 | `clickstream-gen` | → Kafka SCRAM TLS 포트; `pypi.org`/`files.pythonhosted.org` 443 | `clickstream-gen-egress`, `clickstream-gen-package-index-egress` | 프로듀서; 시작 시 `pip install --require-hashes` |
 | `flink-cluster` | ← VictoriaMetrics 9249; ← 게이트웨이, `manager-domain-api`, `flink-sql-submit`, Flink 오퍼레이터, 자기 자신 8081; ← 자기 자신 6121-6125 | `flink-cluster-ingress`(변경 없음, 이제 sync-wave -3) | 메트릭, REST/UI, RPC/blob/data |
@@ -93,7 +93,7 @@ Keycloak 규칙은 `lakekeeper.openfga.enabled`일 때만 있다(배포 프로�
 지원되지 않는다(대신 템플릿을 되돌린다). `tests/42-streaming-netpol.sh`는 CiliumNetworkPolicy 6개를 모두 요구한다.
 
 의도적으로 막는 것: 다른 파드→Kafka 9090/9091/8443, Connect 8083, JobManager; 브로커→S3, PostgreSQL,
-인터넷(API 서버는 `kafka-broker-kube-apiserver-egress`로만); Connect→S3, Lakekeeper, API 서버; TLS 리스너가 켜진 동안 clickstream-gen→9092; 훅 Job의 대상 외 목적지;
+인터넷(API 서버는 `kafka-broker-kube-apiserver-egress`로만); Connect→S3, Lakekeeper, API 서버; TLS 리스너가 켜진 동안 clickstream-gen·Connect→9092; 훅 Job의 대상 외 목적지;
 clickstream-gen의 인덱스 호스트 2개를 제외한 `streaming` 파드의 인터넷. `flink-sql-submit`에는 Kafka egress가 없다:
 플래너는 Kafka 소스를 만들기만 하고 여는 것은 JobManager/TaskManager다. 테스트와 운영 스크립트는 `kubectl exec`로
 파드에 들어가며, 부트스트랩 스크립트의 Connect 호출은 호스트에서 돈다. kubelet 프로브는 노드에서 오므로 영향이 없다.

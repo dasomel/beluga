@@ -79,10 +79,11 @@ spec:
     listeners:
       {{- if not .Values.strimzi.oauthListener }}
       # D22 / D24: 내부 plain(9092) 리스너 — listenerTls 플래그(기본 false)로 TLS 여부 제어.
-      # Debezium/Flink 등 남은 클러스터 내부 소비자가 아래 TLS 리스너(D-KTLS-1)로 옮겨질 때까지
-      # 평문 호환성을 유지한다. 순서: docs/kafka-tls-migration.md. clickstream-gen은 옮겨졌다(D-KTLS-2).
+      # Flink SQL 잡(남은 클러스터 내부 소비자)이 아래 TLS 리스너(D-KTLS-1)로 옮겨질 때까지
+      # 평문 호환성을 유지한다. 순서: docs/kafka-tls-migration.md. clickstream-gen(D-KTLS-2)과
+      # debezium-connect(D-KTLS-4)는 옮겨졌다(scramTlsListener.enabled=false이면 둘 다 9092로 돌아온다).
       # [주의]: oauthListener: true 시 이 리스너가 제거되어 포트 9092 바인딩이 사라지므로,
-      # 9092에 고정된 debezium-connect와 Flink SQL 잡의 연결이 거부됩니다.
+      # 9092에 고정된 Flink SQL 잡의 연결이 거부됩니다.
       - name: plain
         port: 9092
         type: internal
@@ -190,6 +191,55 @@ spec:
         limits:
           cpu: 500m
           memory: 512Mi
+{{- $tls := .Values.strimzi.scramTlsListener.enabled }}
+{{- if $tls }}
+---
+# D-KTLS-4 (#6): Debezium Connect moves from plaintext 9092 to the SCRAM-SHA-512 TLS listener. The User
+# Operator creates the Secret debezium-connect (password, sasl.jaas.config). The ACLs are attached only where
+# cluster authorization (D18 simple) is on, as for clickstream-gen: a KafkaUser that asks for ACLs on a cluster
+# without an authorizer never becomes Ready.
+# ACLs: the worker's three storage topics (Create and DescribeConfigs because the worker creates them and checks
+# their cleanup policy through its admin client), its group, and the connector's record and heartbeat topics
+# (Create because the broker auto-creates cdc.shop.* on the first produce).
+# Escape hatch: strimzi.scramTlsListener.enabled=false (KafkaUser removed, Connect back on plaintext 9092).
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: debezium-connect
+  namespace: streaming
+  labels:
+    strimzi.io/cluster: beluga-kafka
+spec:
+  authentication:
+    type: scram-sha-512
+  {{- if and (or .Values.strimzi.aclAuthorizer .Values.strimzi.oauthListener) (not .Values.strimzi.opaAuthorizer) }}
+  authorization:
+    type: simple
+    acls:
+      {{- range list "debezium-cluster-configs" "debezium-cluster-offsets" "debezium-cluster-status" }}
+      - resource:
+          type: topic
+          name: {{ . }}
+          patternType: literal
+        operations: [Read, Write, Describe, DescribeConfigs, Create]
+        host: "*"
+      {{- end }}
+      {{- range list "cdc.shop." "__debezium-heartbeat." }}
+      - resource:
+          type: topic
+          name: {{ . }}
+          patternType: prefix
+        operations: [Write, Describe, Create]
+        host: "*"
+      {{- end }}
+      - resource:
+          type: group
+          name: debezium-cluster
+          patternType: literal
+        operations: [Read]
+        host: "*"
+  {{- end }}
+{{- end }}
 ---
 # D6 수정: Debezium Connect는 Strimzi CR이 아닌 독립 Deployment.
 # Strimzi KafkaConnect CR은 Strimzi 빌드 이미지 전용 런처(/opt/kafka/kafka_connect_run.sh)를
@@ -265,8 +315,38 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: status.podIP
+            {{- if $tls }}
+            # D-KTLS-4: SCRAM-SHA-512 over TLS. The host is the bootstrap FQDN in the broker certificate SAN.
+            # The image entrypoint turns CONNECT_<X> into the worker property <x> (CONNECT_PRODUCER_<X> into
+            # producer.<x>, CONNECT_CONSUMER_<X> into consumer.<x>) and prints every value except the names in
+            # its SENSITIVE_PROPERTIES, which include CONNECT_SASL_JAAS_CONFIG, CONNECT_PRODUCER_SASL_JAAS_CONFIG
+            # and CONNECT_CONSUMER_SASL_JAAS_CONFIG but not CONNECT_ADMIN_SASL_JAAS_CONFIG. The worker settings
+            # cover its storage-topic clients and the shared admin client (built from the worker originals);
+            # the source tasks' producer reads only producer.*, and consumer.* is there for any future sink
+            # connector. No admin.* override: it would print the JAAS config and the admin client already
+            # inherits the worker settings.
+            # The PEM truststore is read at start-up only: a renewed Strimzi cluster CA needs a Connect restart.
+            - name: BOOTSTRAP_SERVERS
+              value: "beluga-kafka-kafka-bootstrap.streaming.svc.cluster.local:{{ .Values.strimzi.scramTlsListener.port }}"
+            {{- range list "CONNECT_" "CONNECT_PRODUCER_" "CONNECT_CONSUMER_" }}
+            - name: {{ . }}SECURITY_PROTOCOL
+              value: SASL_SSL
+            - name: {{ . }}SASL_MECHANISM
+              value: SCRAM-SHA-512
+            - name: {{ . }}SASL_JAAS_CONFIG
+              valueFrom:
+                secretKeyRef:
+                  name: debezium-connect
+                  key: sasl.jaas.config
+            - name: {{ . }}SSL_TRUSTSTORE_TYPE
+              value: PEM
+            - name: {{ . }}SSL_TRUSTSTORE_LOCATION
+              value: /kafka-ca/ca.crt
+            {{- end }}
+            {{- else }}
             - name: BOOTSTRAP_SERVERS
               value: "beluga-kafka-kafka-bootstrap:9092"
+            {{- end }}
             - name: GROUP_ID
               value: "debezium-cluster"
             - name: CONFIG_STORAGE_TOPIC
@@ -329,6 +409,11 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
+            {{- if $tls }}
+            - name: kafka-ca
+              mountPath: /kafka-ca
+              readOnly: true
+            {{- end }}
       volumes:
         - name: logging
           configMap:
@@ -343,6 +428,15 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 128Mi
+        {{- if $tls }}
+        # Only the Strimzi cluster CA public certificate (ca.crt), not ca.p12/ca.password from the same Secret.
+        - name: kafka-ca
+          secret:
+            secretName: beluga-kafka-cluster-ca-cert
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service

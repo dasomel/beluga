@@ -66,10 +66,13 @@ OPERATOR_MANAGED_CA_SECRETS = {
 }
 
 # D-KTLS-2 (#6): 오퍼레이터가 만든 비밀번호 Secret. TLS 인증서가 아니며 부트스트랩이 만들지도 않는다.
-# Strimzi User Operator가 KafkaUser마다 같은 이름의 Secret(password = SCRAM-SHA-512 비밀번호)을 만든다.
+# Strimzi User Operator가 KafkaUser마다 같은 이름의 Secret(password = SCRAM-SHA-512 비밀번호,
+# sasl.jaas.config = 같은 자격증명의 JAAS 설정 줄. D-KTLS-4 debezium-connect가 참조)을 만든다.
 # 형식은 BOOTSTRAP_KEYS와 같다: 이름 -> (허용 네임스페이스, 허용 키).
 OPERATOR_CREDENTIAL_KEYS = {
     "clickstream-gen": ("streaming", "password"),
+    # D-KTLS-4 (#6): 같은 Secret의 sasl.jaas.config(SCRAM 로그인 모듈 + 비밀번호)를 Kafka Connect가 그대로 쓴다.
+    "debezium-connect": ("streaming", "sasl.jaas.config"),
 }
 
 # D-MSSO-15: GitHub App 개인 키는 TLS 인증서가 아니다(GitHub가 발급, 소유자가 Secret으로 주입, JWT 서명 전용).

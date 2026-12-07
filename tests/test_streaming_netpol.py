@@ -16,6 +16,8 @@ Application):
 5. The live test is registered in tests/run-all.sh.
 6. strimzi/flink.ciliumEntityEgress=false and clickstreamGen.ciliumFqdnEgress=false drop only their
    CiliumNetworkPolicies; strimzi.oauthListener drops the 9092 rules and adds the brokers' gateway egress.
+7. Debezium Connect and the clickstream generator use only the SCRAM TLS listener while it is on (D-KTLS-2/4)
+   and fall back to 9092, ingress and egress, when strimzi.scramTlsListener.enabled=false.
 """
 import json
 import os
@@ -67,6 +69,8 @@ FLINK_REST = re.compile(r"flink-cluster-rest(?:\.streaming\.svc\.cluster\.local)
 # The Flink SQL files (ConfigMap flink-sql-files) are submitted by the hook but their Kafka sources run on the
 # JobManager/TaskManagers.
 SQL_CONFIGMAP_OWNER = "flink-cluster"
+# strimzi.scramTlsListener.port (D-KTLS-1).
+TLS_PORT = 9095
 # Scripts that run the Kafka CLI inside a broker pod with --bootstrap-server localhost:9092: the CLI then reaches
 # each partition leader (another broker) on its advertised 9092 address.
 BROKER_CLI_SCRIPTS = ("tests/02-ingest-cdc.sh", "scripts/ops/pipeline_e2e.py")
@@ -331,8 +335,9 @@ class StreamingNetpolRender(unittest.TestCase):
                     ((None, BROKER), tcp(9092))})
                 self.assertEqual(flows(nps["flink-sql-submit-egress"]["spec"], "egress"), common | {
                     ((None, app("flink-cluster")), tcp(8081))})
+                # D-KTLS-4: Connect reaches Kafka only on the SCRAM TLS listener.
                 self.assertEqual(flows(nps["debezium-connect-egress"]["spec"], "egress"), {
-                    ((None, BROKER), tcp(9092)), ((None, app("debezium-connect")), tcp(8083)),
+                    ((None, BROKER), tcp(TLS_PORT)), ((None, app("debezium-connect")), tcp(8083)),
                     (("database", (("cnpg.io/cluster", "postgres-main"),)), tcp(5432))})
                 register = by_kind(docs, "Job")["debezium-register-shop"]["spec"]["template"]["spec"]["containers"][0]["args"][0]
                 self.assertIn('"database.hostname": "postgres-main-rw.database.svc.cluster.local"', register)
@@ -385,6 +390,22 @@ class StreamingNetpolRender(unittest.TestCase):
         self.assertIn((("platform-system", app("apisix")), tcp(443)), flows(nps["kafka-egress"]["spec"], "egress"))
         listeners = {listener["port"] for listener in by_kind(docs, "Kafka")["beluga-kafka"]["spec"]["kafka"]["listeners"]}
         self.assertNotIn(9092, listeners)
+
+    def test_migrated_clients_on_the_tls_listener_only(self):
+        for _name, docs in self.profiles.items():
+            with self.subTest(profile=_name):
+                ingress = flows(self.nps(docs)["kafka-ingress"]["spec"], "ingress")
+                for client in ("debezium-connect", "clickstream-gen"):
+                    self.assertEqual({p for (_ns, labels), p in ingress if labels == app(client)}, {tcp(TLS_PORT)}, client)
+        docs = render(DATA, "beluga-data", "--set", "strimzi.scramTlsListener.enabled=false")
+        nps = self.nps(docs)
+        ingress = flows(nps["kafka-ingress"]["spec"], "ingress")
+        self.assertEqual(kafka_clients(docs), {(app("debezium-connect"), 9092), (app("flink-cluster"), 9092),
+                                               (app("clickstream-gen"), 9092), (BROKER, 9092)})
+        for client in ("debezium-connect", "clickstream-gen"):
+            self.assertEqual({p for (_ns, labels), p in ingress if labels == app(client)}, {tcp(9092)}, client)
+        self.assertIn(((None, BROKER), tcp(9092)), flows(nps["debezium-connect-egress"]["spec"], "egress"))
+        self.assertNotIn(((None, BROKER), tcp(TLS_PORT)), flows(nps["debezium-connect-egress"]["spec"], "egress"))
 
     def test_live_test_registered(self):
         run_all = (ROOT / "tests/run-all.sh").read_text(encoding="utf-8")

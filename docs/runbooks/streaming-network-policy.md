@@ -75,13 +75,13 @@ start).
 |---|---|---|---|
 | any | -> `kube-system` `kube-dns` UDP/TCP 53 | `allow-cluster-dns` | name resolution |
 | Kafka nodes | <- other nodes and the cluster operator 9090; <- those and the entity operator 9091; <- the cluster operator 8443 | `kafka-ingress` | KRaft quorum, replication/internal clients, Kafka agent (same peers as Strimzi's generated policy) |
-| Kafka nodes | <- `debezium-connect`, `flink-cluster`, the brokers 9092; <- `clickstream-gen` on the SCRAM TLS port (9095) | `kafka-ingress` | the plain and TLS client listeners (9092 rule absent with `strimzi.oauthListener`) |
+| Kafka nodes | <- `flink-cluster`, the brokers 9092; <- `clickstream-gen` (D-KTLS-2) and `debezium-connect` (D-KTLS-4) on the SCRAM TLS port (9095), on 9092 instead when `strimzi.scramTlsListener.enabled=false` | `kafka-ingress` | the plain and TLS client listeners (9092 rule absent with `strimzi.oauthListener`) |
 | Kafka nodes | -> Kubernetes API (start-up only: the trustbundle and per-broker Secrets, in the KRaft storage-format step and during server start, D-NP-STREAM-API-1) | `kafka-broker-kube-apiserver-egress` | without it a restarted broker crash-loops with `Failed to retrieve Secret beluga-kafka-trustbundle` |
 | Kafka nodes | -> other nodes 9090/9091/9092 | `kafka-egress` | quorum, replication, Kafka CLI in a broker pod; with `strimzi.oauthListener` also `platform-system` `app=apisix` 443 (JWKS through the gateway) |
 | Strimzi cluster operator | -> Kafka nodes 9090/9091/8443; Kubernetes API | `strimzi-operator-egress`, `strimzi-operator-kube-apiserver-egress` | reconcile, admin client, broker state |
 | entity operator | -> Kafka nodes 9091; Kubernetes API | `kafka-entity-operator-egress`, `kafka-entity-operator-kube-apiserver-egress` | KafkaTopic/KafkaUser reconcile |
 | `debezium-connect` | <- `debezium-register-shop`, itself 8083 | `debezium-connect-ingress` | connector registration, REST forwarding to the leader |
-| `debezium-connect` | -> Kafka 9092, `database` `postgres-main` 5432, itself 8083 | `debezium-connect-egress` | Connect topics and CDC records, WAL stream |
+| `debezium-connect` | -> Kafka SCRAM TLS port (9092 when the listener is off), `database` `postgres-main` 5432, itself 8083 | `debezium-connect-egress` | Connect topics and CDC records, WAL stream |
 | `debezium-register-shop` | -> `debezium-connect` 8083 | `debezium-register-shop-egress` | `curl PUT` of the connector config |
 | `clickstream-gen` | -> Kafka SCRAM TLS port; `pypi.org`/`files.pythonhosted.org` 443 | `clickstream-gen-egress`, `clickstream-gen-package-index-egress` | producer; start-up `pip install --require-hashes` |
 | `flink-cluster` | <- VictoriaMetrics 9249; <- gateway, `manager-domain-api`, `flink-sql-submit`, the Flink operator, itself 8081; <- itself 6121-6125 | `flink-cluster-ingress` (unchanged, now sync-wave -3) | metrics, REST/UI, RPC/blob/data |
@@ -98,7 +98,7 @@ deny, so the streaming default-deny is effectively unsupported there (revert the
 `tests/42-streaming-netpol.sh` requires all six CiliumNetworkPolicies.
 
 Not allowed on purpose: any other pod to Kafka 9090/9091/8443, Connect 8083 or the JobManager; the brokers to
-S3, PostgreSQL or the internet (the API server only through `kafka-broker-kube-apiserver-egress`); Connect to S3, Lakekeeper or the API server; clickstream-gen to 9092 when
+S3, PostgreSQL or the internet (the API server only through `kafka-broker-kube-apiserver-egress`); Connect to S3, Lakekeeper or the API server; clickstream-gen and Connect to 9092 when
 the TLS listener is on; the hook Jobs beyond their targets; any `streaming` pod to the internet except
 clickstream-gen's two index hosts. `flink-sql-submit` gets no Kafka egress: the planner builds the Kafka sources but
 the JobManager/TaskManagers open them. Tests and ops scripts enter the pods with `kubectl exec`; the bootstrap

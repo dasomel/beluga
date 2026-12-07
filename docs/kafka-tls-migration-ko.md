@@ -32,14 +32,41 @@ Flink 잡이 함께 멈추므로 단계별로 진행한다. 먼저 TLS 리스너
   리스너를 실패시키고, 동결된 항목만 예외로 둔다. 이제 동결 항목마다 담당자와 재검토 기한
   (2027-03-31)을 적어야 하고, 기한이 지나면 실패한다. 9092를 쓰는 클라이언트 목록도 정확히
   고정한다. 옮긴 클라이언트는 목록에서 빼야 하고, 9092를 쓰는 새 클라이언트가 생기면 실패한다.
+- **D-KTLS-4: Debezium Connect를 두 번째로 옮긴다.** worker는 KafkaUser `debezium-connect`
+  (SCRAM-SHA-512)로 `beluga-kafka-kafka-bootstrap.streaming.svc.cluster.local:9095`에 붙는다.
+  `CONNECT_*`(worker: 저장 토픽 클라이언트와 공유 admin 클라이언트), `CONNECT_PRODUCER_*`(소스 태스크의
+  producer), `CONNECT_CONSUMER_*`(나중의 싱크 태스크)마다 `SASL_SSL`, `SCRAM-SHA-512`, Secret 키
+  `sasl.jaas.config`의 JAAS 설정, `/kafka-ca/ca.crt`의 PEM truststore(`beluga-kafka-cluster-ca-cert`의
+  `ca.crt`만, 읽기 전용)를 둔다.
+  - **`CONNECT_ADMIN_*`을 두지 않는 이유:** 이미지 진입점(`quay.io/debezium/connect:3.6.1.Final`,
+    `/docker-entrypoint.sh`)은 `SENSITIVE_PROPERTIES`에 있는 이름을 빼고 모든 `CONNECT_*` 값을 기동 때
+    출력한다. 이 목록은 `CONNECT_SASL_JAAS_CONFIG`, `CONNECT_PRODUCER_SASL_JAAS_CONFIG`,
+    `CONNECT_CONSUMER_SASL_JAAS_CONFIG`는 가리지만 `CONNECT_ADMIN_SASL_JAAS_CONFIG`는 가리지 않는다.
+    admin 재정의도 필요 없다: connect-runtime 4.3.0의 `ConnectDistributed`는 `SharedTopicAdmin`을
+    worker 수준 설정인 `new HashMap<>(config.originals())`로 만든다(바이트코드로 확인).
+  - **ACL**(D-KTLS-2처럼 클러스터 인가가 켜진 곳에서만): `debezium-cluster-configs`,
+    `debezium-cluster-offsets`, `debezium-cluster-status`에 Read, Write, Describe, DescribeConfigs,
+    Create(worker가 만들고 cleanup policy를 확인한다); 접두사 `cdc.shop.`과 `__debezium-heartbeat.`에
+    Write, Describe, Create(새 CDC 토픽은 첫 produce 때 브로커가 자동 생성한다); 그룹
+    `debezium-cluster`에 Read.
+  - **NetworkPolicy:** 리스너가 켜진 동안 Connect의 Kafka egress와 브로커 ingress는 9095뿐이고,
+    Connect의 9092는 드롭된다(`tests/42`).
+  - **CA 갱신:** PEM truststore는 기동 때 한 번만 읽는다. Strimzi가 cluster CA를 갱신하면(현재 CA
+    만료 2027-11-27) 갱신 뒤 Connect를 재시작하고
+    (`kubectl -n streaming rollout restart deployment/debezium-connect`) `tests/02`와 `tests/29`를
+    돌린다. 클릭스트림 생성기 클라이언트가 CA 파일을 다시 읽는지는 확인하지 않았으니 함께 재시작한다.
+  - **비용:** Connect가 한 번 재시작한다(브로커 롤 없음). 기동하는 동안(약 1분) CDC가 멈췄다가
+    커밋된 오프셋에서 이어 가고, 그 사이 복제 슬롯이 WAL을 보존한다.
+  - **탈출구:** `strimzi.scramTlsListener.enabled: false`(KafkaUser 제거, Connect와 그
+    NetworkPolicy는 9092로 복귀).
 
 ## 클라이언트와 순서
 
 | 순서 | 클라이언트 | 연결 설정 위치 | 상태 |
 |---|---|---|---|
 | 1 | 클릭스트림 생성기(`Deployment/streaming/clickstream-gen`) | `KAFKA_BOOTSTRAP` 환경 변수 | 옮김(D-KTLS-2) |
-| 2 | Debezium Connect(`Deployment/streaming/debezium-connect`, PostgreSQL CDC) | `BOOTSTRAP_SERVERS` 환경 변수, producer·admin 클라이언트 설정 | 다음: `CONNECT_SECURITY_PROTOCOL`, `CONNECT_SASL_*`, 그에 맞는 `CONNECT_PRODUCER_*`/`CONNECT_CONSUMER_*` 설정과 truststore가 필요하다. worker가 재시작하는 동안 CDC가 멈춘다 |
-| 3 | Flink SQL 잡(`ConfigMap/streaming/flink-sql-files`: `cdc_orders`, `cdc_customers`, `events_sessionization`) | 각 잡의 `properties.bootstrap.servers` | Debezium 다음: 커넥터 옵션에 `properties.security.protocol`, `properties.sasl.*`와 TaskManager가 읽을 수 있는 truststore가 필요하다. 잡을 다시 제출하고 커밋된 그룹 오프셋에서 이어 간다 |
+| 2 | Debezium Connect(`Deployment/streaming/debezium-connect`, PostgreSQL CDC) | `BOOTSTRAP_SERVERS` 환경 변수, `CONNECT_*`·`CONNECT_PRODUCER_*`·`CONNECT_CONSUMER_*` 보안 설정 | 차트에서 옮김(D-KTLS-4). 라이브 롤아웃은 ArgoCD 동기화와 `tests/02`·`tests/29`·`tests/42` 통과 전까지 대기(단일 worker가 재시작하는 동안 CDC가 멈춘다) |
+| 3 | Flink SQL 잡(`ConfigMap/streaming/flink-sql-files`: `cdc_orders`, `cdc_customers`, `events_sessionization`) | 각 잡의 `properties.bootstrap.servers` | 다음: 커넥터 옵션에 `properties.security.protocol`, `properties.sasl.*`와 TaskManager가 읽을 수 있는 truststore가 필요하다. 잡을 다시 제출하고 커밋된 그룹 오프셋에서 이어 간다 |
 | 4 | `plain`(9092) 제거 | — | 게이트의 클라이언트 목록이 비면 진행하고 기준 항목을 지운다 |
 | — | 외부 NodePort 리스너(9094) | 명시적 활성화 때만 | 기본은 꺼져 있다. 랩 밖에서 켜려면 TLS와 인증이 먼저 필요하다 |
 
@@ -114,7 +141,10 @@ PersistentVolume으로 그 노드에 고정된 Kafka 브로커 `beluga-kafka-mix
 ## 동기화 뒤 확인
 
 1. `kubectl -n streaming get kafka beluga-kafka -o jsonpath='{.status.listeners}'`에 포트 9095의 `tls`가 보인다.
-2. `kubectl -n streaming get kafkauser clickstream-gen`이 Ready이고 Secret `clickstream-gen`이 있다(내용은 출력하지 않는다).
+2. `kubectl -n streaming get kafkauser clickstream-gen debezium-connect`가 Ready이고 같은 이름의 Secret이 있다(내용은 출력하지 않는다).
 3. 생성기 로그에 이벤트 생산이 보이고 평문 연결이 없으며, `events.clickstream`이 계속 늘어난다
    (`tests/03-stream-iceberg.sh`와 Flink `events_sessionization` 잡).
 4. 자격 증명 없는 클라이언트는 9095에서 거부된다(익명 접근은 fail closed).
+5. Debezium Connect(D-KTLS-4): 기동 로그에 `BOOTSTRAP_SERVERS=...:9095`와 JAAS 줄마다
+   `sasl.jaas.config=[hidden]`이 보이고, `shop-cdc`가 RUNNING이며, `tests/02`(CDC 오프셋 증가),
+   `tests/29`, `tests/42`(Connect가 9095에 닿고 9092는 드롭)가 통과한다.
