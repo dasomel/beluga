@@ -1,0 +1,146 @@
+# D-UPS-17 (#103): images brought in by the SHA-256-locked upstream artifacts the bootstrap installs
+# (configs/upstream-artifacts.sha256). check-pin-enforcement.py requires exactly one entry per lock entry with the
+# same sha256, so a new, changed or removed upstream artifact fails CI until its images are inventoried here again.
+#
+# The lock fixes the artifact bytes, so the image references below are fixed too; what the lock does not fix is
+# the content behind a tag-only reference (a registry can move a tag). Pinning these images would need an overlay or
+# --set digest overrides on the operator manifests, Helm charts and k3s system images, and that changes how the
+# bootstrap applies them: an owner decision (docs/upstream-artifact-verification.md, D-UPS-17), not part of this lock.
+#
+# Inventoried 2026-12-08 from the locked bytes (every file re-downloaded and its SHA-256 matched the lock): manifests by
+# their image fields, env values and base64 Secret values; charts with `helm template` and the bootstrap's own --set
+# flags (03-cni-metallb.sh, 01-argocd-bootstrap.sh); the k3s binary from the same release's k3s-images.txt.
+# CI does not re-download: the list is a reviewed record tied to the sha256, not a live extraction.
+artifacts:
+  - url: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml
+    sha256: a32bf36a437071a1f563ebf9e81c8a39fba9057c17db7d5d041afb7b6e3f4afe
+    images:
+      - quay.io/argoproj/argocd:v3.5.0
+      - ghcr.io/dexidp/dex:v2.45.0
+      - public.ecr.aws/docker/library/redis:8.2.3-alpine
+    note: kubectl apply in 01-argocd-bootstrap.sh; all tag-only.
+  - url: https://github.com/cert-manager/cert-manager/releases/download/v1.21.1/cert-manager.yaml
+    sha256: 5f6a499b8c1857d57f560f536e0dcc830914b45c420899fe7ad0692c8624e408
+    images:
+      - quay.io/jetstack/cert-manager-controller:v1.21.1
+      - quay.io/jetstack/cert-manager-cainjector:v1.21.1
+      - quay.io/jetstack/cert-manager-webhook:v1.21.1
+      - quay.io/jetstack/cert-manager-acmesolver:v1.21.1
+    note: kubectl apply in 01-argocd-bootstrap.sh; all tag-only (acmesolver is a controller flag, run only for ACME HTTP-01).
+  - url: https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.30.0/releases/cnpg-1.30.0.yaml
+    sha256: f8bede43fe4ee0d478c2355b204a36876b2ae4faac60f2a9452280b293da3b88
+    images:
+      - ghcr.io/cloudnative-pg/cloudnative-pg:1.30.0
+    note: >-
+      kubectl apply in 01-argocd-bootstrap.sh; tag-only (container image and OPERATOR_IMAGE_NAME). The PostgreSQL
+      operand default is compiled into the operator, but every repository Cluster sets imageName (D-UPS-15 lock).
+  - url: https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.16.0/manifest.yaml
+    sha256: aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155
+    images:
+      - ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0
+      - ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0
+    note: >-
+      Applied only through the overlay scripts/gitops/barman-cloud-plugin/, which replaces both tag-only references
+      with digests (bootstrap image lock, D-UPS-17); neither tag-only reference is deployed.
+  - url: https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.1.0/strimzi-cluster-operator-1.1.0.yaml
+    sha256: ee7e38d61452fb7b3be08a3b0fb4497ee0e38d50eb38f41fa4c2276078f68fd0
+    images:
+      - quay.io/strimzi/operator:1.1.0
+      - quay.io/strimzi/kafka:1.1.0-kafka-4.2.0
+      - quay.io/strimzi/kafka:1.1.0-kafka-4.2.1
+      - quay.io/strimzi/kafka:1.1.0-kafka-4.3.0
+      - quay.io/strimzi/kafka-bridge:1.0.0
+      - quay.io/strimzi/kaniko-executor:1.1.0
+      - quay.io/strimzi/buildah:1.1.0
+      - quay.io/strimzi/maven-builder:1.1.0
+    note: >-
+      kubectl apply in 01-argocd-bootstrap.sh; all tag-only. The operator picks the broker image from its env map:
+      the Kafka 4.3.0 brokers run quay.io/strimzi/kafka:1.1.0-kafka-4.3.0 and the entity operator runs
+      quay.io/strimzi/operator:1.1.0 (the Kafka CR sets no image). Kafka Connect sets its own digest-pinned image.
+  - url: https://raw.githubusercontent.com/apache/apisix-ingress-controller/v1.8.0/samples/deploy/crd/v1/ApisixRoute.yaml
+    sha256: fe97ba3cef1c5efaaaee587ffff34d054a57168e7f17d2100ba71eadb710eb84
+    images: []
+    note: CustomResourceDefinition only.
+  - url: https://raw.githubusercontent.com/apache/apisix-ingress-controller/v1.8.0/samples/deploy/crd/v1/ApisixUpstream.yaml
+    sha256: 78fd5d59ce42076c0695e8b265600e50e200c780e055ca5ac4c5fbd0f15ed86b
+    images: []
+    note: CustomResourceDefinition only.
+  - url: https://raw.githubusercontent.com/apache/apisix-ingress-controller/v1.8.0/samples/deploy/crd/v1/ApisixTls.yaml
+    sha256: 2cdbcf3b608173cc06da70e1fa2cd886cb7ecb73c0ced91c749c6612e7ae0141
+    images: []
+    note: CustomResourceDefinition only.
+  - url: https://raw.githubusercontent.com/apache/apisix-ingress-controller/v1.8.0/samples/deploy/crd/v1/ApisixClusterConfig.yaml
+    sha256: 6aed7fe069e5c456ea9a38c4908e7f2e9ab34e0e6db6ac7c98f32535f44e289e
+    images: []
+    note: CustomResourceDefinition only.
+  - url: https://raw.githubusercontent.com/apache/apisix-ingress-controller/v1.8.0/samples/deploy/crd/v1/ApisixConsumer.yaml
+    sha256: 29d57f76c7886f8454d45c253ffa83c5d8aa288884d093086481eb74c3041aaa
+    images: []
+    note: CustomResourceDefinition only.
+  - url: https://raw.githubusercontent.com/apache/apisix-ingress-controller/v1.8.0/samples/deploy/crd/v1/ApisixGlobalRule.yaml
+    sha256: 6ecd755216aba2d5d86d0392e4acf9e388ed7357d61df731b71f25cbfc8cf400
+    images: []
+    note: CustomResourceDefinition only.
+  - url: https://raw.githubusercontent.com/apache/apisix-ingress-controller/v1.8.0/samples/deploy/crd/v1/ApisixPluginConfig.yaml
+    sha256: 1969febfdd95e4425c69c3b8d1a1ec919df21cdca629dcb87f3abc82e06fbbd0
+    images: []
+    note: CustomResourceDefinition only.
+  - url: https://get.helm.sh/helm-v3.16.4-linux-arm64.tar.gz
+    sha256: d3f8f15b3d9ec8c8678fbf3280c3e5902efabe5912e2f9fcf29107efbc8ead69
+    images: []
+    note: Helm CLI binary.
+  - url: https://get.helm.sh/helm-v3.16.4-linux-amd64.tar.gz
+    sha256: fc307327959aa38ed8f9f7e66d45492bb022a66c3e5da6063958254b9767d179
+    images: []
+    note: Helm CLI binary.
+  - url: https://raw.githubusercontent.com/k3s-io/k3s/v1.36.6+k3s1/install.sh
+    sha256: 46177d4c99440b4c0311b67233823a8e8a2fc09693f6c89af1a7161e152fbfad
+    images: []
+    note: Installer script; run with INSTALL_K3S_SKIP_DOWNLOAD=true, it downloads nothing.
+  - url: https://github.com/k3s-io/k3s/releases/download/v1.36.6+k3s1/k3s
+    sha256: 66ceb8e67edfa547195135d74783bfadc2ecc04a91059e90ae5f70a3dbc98c15
+    images: &k3s-images
+      - docker.io/rancher/klipper-helm:v0.13.3-build20261021
+      - docker.io/rancher/klipper-lb:v0.4.17
+      - docker.io/rancher/local-path-provisioner:v0.0.37
+      - docker.io/rancher/mirrored-coredns-coredns:1.14.7
+      - docker.io/rancher/mirrored-library-busybox:1.37.0
+      - docker.io/rancher/mirrored-library-traefik:3.7.15
+      - docker.io/rancher/mirrored-metrics-server:v0.9.0
+      - docker.io/rancher/mirrored-pause:3.10.2
+    note: &k3s-note >-
+      k3s system images of this release (k3s-images.txt), all tag-only. 02-k8s-init.sh disables traefik and servicelb
+      (klipper-lb), and no HelmChart resource is used (klipper-helm); coredns, local-path-provisioner and its busybox
+      helper, metrics-server and pause run.
+  - url: https://github.com/k3s-io/k3s/releases/download/v1.36.6+k3s1/k3s-arm64
+    sha256: 49dcecdb4f64f5e92bdc52d204d407fb39729e492f09074488125ee58b6f2895
+    images: *k3s-images
+    note: *k3s-note
+  - url: https://helm.cilium.io/cilium-1.20.0.tgz
+    sha256: c5f013912360d1a334f44ef25f36da59ba3414cdb48f466ee12d0c4fdff27883
+    images:
+      - quay.io/cilium/cilium:v1.20.0@sha256:383968cd5e8873f7976fa76aa6196045643558f4cc9518a207b9335cb24a0e93
+      - quay.io/cilium/operator-generic:v1.20.0@sha256:80744a8cc7c91c2f9e6347629406844eb35d79b30a732c6d41c15b17232a74f3
+      - quay.io/cilium/cilium-envoy:v1.37.5-1782911245-7cffc778c923f68a77954a53b1a98d6b5353f004@sha256:583057dd4f7d54cd41efff3c413aa0b148ac201f522e2c3336851fa89c78b039
+    note: helm upgrade --install in 03-cni-metallb.sh; the chart's own values pin all three by digest.
+  - url: https://github.com/metallb/metallb/releases/download/metallb-chart-0.16.1/metallb-0.16.1.tgz
+    sha256: fb06bb584fcb7856f15733b2a6a2aff5b61b5c350687e341c163ae24a5938adc
+    images:
+      - quay.io/metallb/controller:v0.16.1
+      - quay.io/metallb/speaker:v0.16.1
+      - quay.io/metallb/frr-k8s:v0.0.25
+      - quay.io/frrouting/frr:10.4.3
+    note: helm upgrade --install in 03-cni-metallb.sh (Vagrant, BELUGA_LB_MODE=metallb); all tag-only.
+  - url: https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/flink-kubernetes-operator-1.15.0-helm.tgz
+    sha256: 73948033f014820b832dece5f9f3551b58de6227b8300c590a5db8a6ac7893dc
+    images:
+      - ghcr.io/apache/flink-kubernetes-operator:79d730b
+    note: helm upgrade --install in 01-argocd-bootstrap.sh (--set webhook.create=false); tag-only (commit tag, VERSIONS.md Flink K8s Operator row).
+  - url: https://github.com/dasomel/kube-ready-box/releases/download/v0.3.6/ubuntu-26.04-xfs-vmware_desktop-arm64-0.3.6.box
+    sha256: 5a2e5c6acc41c9f40867cdbd2714162d3219e886725286640cff5058eab5406c
+    images: []
+    note: Vagrant box (VM disk image); not inspected for preloaded container images (owner decision, D-UPS-17).
+  - url: https://github.com/dasomel/kube-ready-box/releases/download/v0.3.6/ubuntu-26.04-xfs-virtualbox-amd64-0.3.6.box
+    sha256: 5b02bf0598aaac5868c7442de20384bbc2c78b32f3a822b0d103cdd692d0d91c
+    images: []
+    note: Vagrant box (VM disk image); not inspected for preloaded container images (owner decision, D-UPS-17).

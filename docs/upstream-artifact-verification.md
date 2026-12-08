@@ -333,10 +333,10 @@ This section supersedes the rows and statements below where they disagree; secti
     live `argocd app set`, the bootstrap's pre-render) are not seen. *What it does not prove:* it does not fetch image bytes. CI does not pull the deployed images;
     the container runtime verifies pulled content against the digest (content addressing), which this repository
     does not test. It does not judge whether the digest in `VERSIONS.md` is the right one (that is review, plus the
-    resolution evidence in section 3.2). Not covered: the images the bootstrap scripts install outside the GitOps
-    image inventory: the Barman Cloud plugin overlay, the images that upstream operator manifests bring in, and the
-    tag-only `busybox:1.36` DNS probe pod in `scripts/cluster/10-dnsmasq.sh`. (Dockerfile `FROM` bases were checked
-    here for digest presence only; D-UPS-16 below binds them to `VERSIONS.md`.)
+    resolution evidence in section 3.2). Not covered here: the images the bootstrap scripts install outside the GitOps
+    image inventory (the Barman Cloud plugin overlay, the images that upstream operator manifests bring in, and the
+    then tag-only `busybox:1.36` DNS probe pod in `scripts/cluster/10-dnsmasq.sh`; see D-UPS-17 below). (Dockerfile
+    `FROM` bases were checked here for digest presence only; D-UPS-16 below binds them to `VERSIONS.md`.)
   - *Alternatives not chosen:* (a) resolve each digest against its registry in CI (`crane digest` /
     `docker buildx imagetools inspect`): it would detect a tag that moved upstream, but needs registry egress for 26
     images in every run, new allow-list hosts and a new tool, and a moved tag is not a substitution in the repository;
@@ -399,7 +399,96 @@ This section supersedes the rows and statements below where they disagree; secti
     digests, so it would force a version change, which this slice does not make; (c) a separate base lock file:
     `VERSIONS.md` stays the single source.
 
-**Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15 and D-UPS-16): the bytes behind declared chart image and Dockerfile base digests (the repository gates bind each deployed digest and each Dockerfile base digest to its `VERSIONS.md` record but do not fetch image bytes),
+- **D-UPS-17, bootstrap image lock and upstream image inventory (#103, 2026-12-08):** closes the last gap D-UPS-15
+  listed, the images the bootstrap and cluster scripts install outside the ArgoCD renders.
+  - *Inventory (2026-12-08), repository text.* Images written in the bootstrap's own files under `scripts/` and `csp/`:
+
+    | Where | Reference before | How it is used | State before | Pinning changes the version? |
+    |---|---|---|---|---|
+    | `scripts/cluster/10-dnsmasq.sh` | `busybox:1.36` | `kubectl run --image=` Pod DNS probe | tag-only | No: the `1.36` tag pinned to its current index digest |
+    | `scripts/ops/seaweedfs-fsync-crash-test.sh` | `docker.io/chrislusf/seaweedfs:4.41` | `IMAGE` default of the `ctr run` lab harness | tag-only | No: the deployed SeaweedFS 4.41 digest |
+    | `scripts/gitops/barman-cloud-plugin/plugin-deployment.yaml` | `ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0@sha256:6404...` | Kustomize overlay on the plugin manifest | digest; `VERSIONS.md` held a bare `@sha256:` note | No |
+    | `scripts/gitops/barman-cloud-plugin/sidecar-image.yaml` | `...plugin-barman-cloud-sidecar:v0.16.0@sha256:c669...` (base64 in a Secret) | sidecar the plugin injects | digest; bare `@sha256:` note | No |
+
+  - *Inventory, inside SHA-256-locked upstream artifacts.* The bootstrap fetches these with `fetch_verified`
+    (`configs/upstream-artifacts.sha256`). The lock fixes the bytes and so the references in them, but a tag-only
+    reference does not fix the image behind it:
+
+    | Artifact (how applied) | Images | Pinned? |
+    |---|---|---|
+    | Argo CD v3.5.0 `install.yaml` (`kubectl apply`) | `quay.io/argoproj/argocd:v3.5.0`, `ghcr.io/dexidp/dex:v2.45.0`, `public.ecr.aws/docker/library/redis:8.2.3-alpine` | tag-only |
+    | cert-manager v1.21.1 (`kubectl apply`) | `quay.io/jetstack/cert-manager-{controller,cainjector,webhook,acmesolver}:v1.21.1` | tag-only |
+    | CNPG 1.30.0 (`kubectl apply`) | `ghcr.io/cloudnative-pg/cloudnative-pg:1.30.0` (the PostgreSQL operand comes from each Cluster's digest-pinned `imageName`) | tag-only |
+    | Barman Cloud plugin v0.16.0 (Kustomize overlay) | `plugin-barman-cloud:v0.16.0`, `plugin-barman-cloud-sidecar:v0.16.0` | replaced by the overlay's digests |
+    | Strimzi 1.1.0 (`kubectl apply`) | `quay.io/strimzi/operator:1.1.0` (operator, entity operator), `quay.io/strimzi/kafka:1.1.0-kafka-4.3.0` (the brokers; 4.2.0 and 4.2.1 also listed), `kafka-bridge:1.0.0`, `kaniko-executor`, `buildah`, `maven-builder` `:1.1.0` | tag-only |
+    | APISIX Ingress Controller v1.8.0, 7 CRDs (`kubectl apply`) | none | - |
+    | Cilium 1.20.0 chart (`helm upgrade --install`) | `cilium`, `operator-generic` `:v1.20.0`, `cilium-envoy:v1.37.5-...` | digest (chart values) |
+    | MetalLB 0.16.1 chart (Vagrant only) | `quay.io/metallb/{controller,speaker}:v0.16.1`, `quay.io/metallb/frr-k8s:v0.0.25`, `quay.io/frrouting/frr:10.4.3` | tag-only |
+    | Flink Kubernetes Operator 1.15.0 chart | `ghcr.io/apache/flink-kubernetes-operator:79d730b` | tag-only (commit tag) |
+    | k3s v1.36.6+k3s1 binary (amd64, arm64) | running: `rancher/mirrored-coredns-coredns:1.14.7`, `rancher/local-path-provisioner:v0.0.37`, `rancher/mirrored-library-busybox:1.37.0`, `rancher/mirrored-metrics-server:v0.9.0`, `rancher/mirrored-pause:3.10.2`; listed but disabled or unused: `klipper-helm`, `klipper-lb`, `traefik` | tag-only |
+    | Helm CLI tarballs, k3s `install.sh`, Vagrant boxes | none pulled by the repository (the boxes are not inspected for preloaded images) | - |
+
+    Every upstream manifest and chart is fetched by `fetch_verified`, which refuses at run time a URL that is not in
+    the lock and a SHA-256 mismatch. Statically, `check-upstream-artifacts.py` matches literal URLs to the lock and
+    `tests/test_cnpg_barman_plugin.py` the Barman URL (built from `BARMAN_CLOUD_PLUGIN_VERSION`); the seven APISIX CRD
+    URLs built in a loop (`${APISIX_CRD_BASE}/${crd}.yaml`) had no static match and are now checked by
+    `tests/test_bootstrap_image_lock.py`.
+  - *Pinned (version unchanged):* `busybox:1.36` became
+    `busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662`, the OCI index digest Docker
+    Hub returned for the `1.36` tag on 2026-12-08 (`Docker-Content-Digest` of `GET /v2/library/busybox/manifests/1.36`;
+    amd64, arm64 and other platforms). The fsync harness default became
+    `docker.io/chrislusf/seaweedfs:4.41@sha256:43b768cd...`, the digest already deployed (the registry returned the same
+    digest for `4.41` that day). The next bootstrap therefore pulls the content these tags pointed to when they were
+    pinned, not whatever a tag points to later. ctr finds an image only under the exact name it was pulled with, so the
+    harness needs `k3s ctr -n k8s.io images pull` of that name first (its preflight says so; the runbook notes it).
+  - *Rule (bootstrap image lock):* `check-pin-enforcement.py` scans every `*.sh`, `*.bash`, `*.tftpl`, `*.yaml`,
+    `*.yml` and `*.json` file under `scripts/` and `csp/` except `scripts/ci/` (the gates and their fixtures). Shell
+    lines (continuations joined, comment lines skipped): `--image=`/`--image `, an assignment to an upper-case name
+    containing `IMAGE` (a literal or `${OVERRIDE:-<literal>}`), `image:`/`imageName:` lines (heredocs), `"image": "..."`
+    JSON, and `docker`/`podman`/`nerdctl`/`crictl`/`ctr` `run`/`pull`/`create` lines. YAML/JSON: `image`/`imageName`
+    keys, env entries whose name contains `IMAGE`, and Secret/ConfigMap `data`/`stringData` keys containing `IMAGE`
+    (Secret data base64-decoded, which covers the plugin sidecar). Each reference must be a literal
+    `repo:tag@sha256:<64 hex>` equal to the one record for that file, a backticked `<path> IMAGE <repo:tag@sha256:...>`
+    token in a `VERSIONS.md` table row; where the same repository and tag also has a deployed pin (D-UPS-15; `docker.io/`
+    and `docker.io/library/` normalised), the digests must agree. It fails on a tag-only, digest-only or untagged
+    reference, a different digest, an unrecorded reference, two digests recorded for one tag in one file, a record no
+    file uses (stale), a malformed record, a variable that is not a checked `*IMAGE*` assignment of the same file, a
+    runtime command with no identifiable image, a templated or undecodable value, and fewer than 4 files or 4
+    references. The records sit in the notes of the Kubernetes row (busybox: there is no busybox row, and adding one is
+    a license-policy, `NOTICE` and SBOM decision), the SeaweedFS row (harness) and the CNPG Barman Cloud Plugin row (the
+    two digests that were bare `@sha256:` notes, unchanged). The other `VERSIONS.md` readers (the deployed-image lock,
+    the version consistency check, the asset inventory) do not read these tokens.
+  - *Rule (upstream image inventory):* `scripts/ci/bootstrap-upstream-images.yaml` holds one entry per lock entry with
+    the same SHA-256, the image list above (empty when none) and a note. A new, changed or removed lock entry fails
+    until the images of the new content are inventoried again, so a new upstream artifact cannot bring images in
+    unreviewed. The list is a reviewed record taken from the locked bytes (manifest image fields, env values and base64
+    Secret values; `helm template` with the bootstrap's `--set` flags; the k3s release's `k3s-images.txt`); CI does not
+    download or re-extract it.
+  - *Tests (`make validate`):* `tests/test_bootstrap_image_lock.py` copies `scripts/`, `csp/` and `VERSIONS.md` to a
+    temporary root and runs the real scan: the repository passes with exactly the four references above; the former
+    `--image=busybox:1.36` fails as tag-only; each of the four digests flipped (the sidecar re-encoded in base64) fails as
+    a substitution and each made tag-only fails; each record flipped, removed, doubled or made tag-only fails; a record
+    for a deleted file is stale; a harness digest recorded consistently but different from the deployed SeaweedFS pin
+    fails; new tag-only references in a `kubectl debug --image`, an `*IMAGE*` variable used by `--image`, a heredoc, an
+    overlay patch, a `csp/` JSON manifest, a cloud-init `ctr images pull`, a `docker run` and a command substitution
+    each fail. Upstream: the repository inventory matches the lock; a changed, new or removed lock entry fails; the
+    APISIX loop URLs are in the lock. The gate's self-test covers the same rules on inline fixtures.
+  - *What it proves:* an image the repository's bootstrap text runs or applies cannot be tag-only or swapped for
+    another digest without a visible `VERSIONS.md` change, and every upstream artifact's images are on a reviewed list
+    tied to its SHA-256. *What it does not prove:* image bytes are not fetched (the runtime checks pulled content
+    against the digest); a run-time environment override (`FSYNC_TEST_IMAGE`) is not seen; Python and other languages
+    under `scripts/` are not parsed (none runs an image); an image name assembled at run time is caught only where a
+    rule above sees a variable; the 31 tag-only images inside upstream artifacts stay tag-only (owner decision D9 in
+    section 5); the inventory is not re-extracted in CI. `tests/` probe pods are not bootstrap and not scanned (four
+    still use the tag-only `curlimages/curl:8.21.0`: tests 08, 09, 12 and 16).
+  - *Alternatives not chosen:* (a) pin the upstream operator, chart and k3s images now (Kustomize overlays or
+    `--set` digests on Argo CD, cert-manager, CNPG, Strimzi including its Kafka image map, MetalLB and the Flink
+    operator; a k3s registry mirror or airgap image tarball): each changes how the bootstrap applies that component and
+    needs live verification, so it is D9, not this slice; (b) a `VERSIONS.md` component row for busybox: a new component
+    and license for the license policy, `NOTICE` and the SBOM; (c) re-extract the inventory in CI: needs network access
+    to every upstream host.
+
+**Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16 and D-UPS-17): the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the 31 tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (inventoried, not pinned: owner decision D9),
 and apt packages (signed by the OS package
 manager, not by this repository). The Vagrant box is pinned and checked against the lock by the `scripts/up.sh` preflight (D-UPS-13); Vagrant itself verifies the catalog checksum.
 
@@ -417,12 +506,15 @@ manager, not by this repository). The Vagrant box is pinned and checked against 
    an offline test substitutes the jars (see the D-UPS-14 bullet above).
 6. **D-UPS-15 complete (#103):** every image digest the Applications reachable from the bootstrap's root entries deploy,
    under each Application's own `valueFiles`, must equal its `VERSIONS.md` pin; a substitution test covers chart values, templates, DAGs, values
-   overlays (`values-kakao.yaml`, `gitops/values/*`) and `VERSIONS.md`. Bootstrap-installed images (Barman overlay,
-   operator manifests, the `busybox:1.36` DNS probe) are outside it (see the D-UPS-15 bullet above); Dockerfile bases
-   are covered by D-UPS-16.
+   overlays (`values-kakao.yaml`, `gitops/values/*`) and `VERSIONS.md`. Bootstrap-installed images are covered by
+   D-UPS-17; Dockerfile bases are covered by D-UPS-16.
 7. **D-UPS-16 complete (#103):** every external base of the 5 Dockerfiles (7 references) must equal its per-Dockerfile
    record in `VERSIONS.md`, and Application forms the digest lock does not render (`spec.sourceHydrator`, remote
    charts, sources without `path`, plugin options, `ApplicationSet`) fail closed (see the D-UPS-16 bullet above).
+8. **D-UPS-17 complete (#103):** the 4 image references in the bootstrap text (the `busybox:1.36` probe and the fsync
+   harness pinned without a version change; the Barman plugin and sidecar digests moved into lock records) must equal
+   their per-file `VERSIONS.md` records, and every SHA-256-locked upstream artifact has a reviewed image inventory tied
+   to its SHA-256 (see the D-UPS-17 bullet above). Pinning the 31 tag-only images inside those artifacts is D9.
 8. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
    which would remove the last exception.
 
@@ -686,7 +778,7 @@ image updates).
 | Quarantine entry that matches a rendered image or lock URL | CI fails naming the entry | New check, positive and negative fixtures |
 | Job that contacts an unlisted host with blocking egress | Job fails; the blocked endpoint is reported | Runner test on a throwaway branch |
 | Offline bundle verify with one byte changed, one file missing, one extra file | Each fails | Offline fixture |
-| Digest drift: same tag, different digest between two renders | Fails: the deployed digest differs from the `VERSIONS.md` pin | Implemented (D-UPS-15) for images deployed by the Applications reachable from the bootstrap's root entries, under each Application's `valueFiles` (`check-pin-enforcement.py` `evaluate_digest_lock`, `discover_applications`, `application_refs`; `tests/test_image_digest_lock.py`); not for bootstrap-installed images, roots applied outside the scripts, or values set outside Git |
+| Digest drift: same tag, different digest between two renders | Fails: the deployed digest differs from the `VERSIONS.md` pin | Implemented (D-UPS-15) for images deployed by the Applications reachable from the bootstrap's root entries, under each Application's `valueFiles` (`check-pin-enforcement.py` `evaluate_digest_lock`, `discover_applications`, `application_refs`; `tests/test_image_digest_lock.py`); bootstrap images in the repository's own text since D-UPS-17 (`scan_bootstrap_images`, `tests/test_bootstrap_image_lock.py`); not for the tag-only images inside upstream artifacts (inventoried, D9), roots applied outside the scripts, or values set outside Git |
 
 ## 5. Owner decisions remaining
 
@@ -700,6 +792,7 @@ image updates).
 | D6 | Whether `|| true` after verified applies stays for CNPG/Strimzi/Flink operator | Remove unless a written reason exists |
 | D7 | Whether an offline install profile is in scope now, and who maintains the bundle | Decide with the #10 and environment-profile owners; do not start before D3 |
 | D8 | ~~Pin the CI beluga-manager SHA to one value in `ci.yml` and `release.yml`~~ | Resolved by D-MONO-2: no pin remains |
+| D9 | Pin the 31 tag-only images inside the locked upstream artifacts (Argo CD, cert-manager, CNPG, Strimzi including the Kafka broker image map, MetalLB, Flink operator, k3s system images; D-UPS-17 inventory), and whether busybox gets its own `VERSIONS.md` row | Per component at its next version bump: a digest overlay or `--set` digest, verified live on the cluster; busybox stays a notes record unless the license policy adds it |
 
 ## 6. Follow-up implementation tasks (ordered, small)
 
