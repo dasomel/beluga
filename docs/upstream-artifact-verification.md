@@ -134,13 +134,18 @@ This section supersedes the rows and statements below where they disagree; secti
   - *Which catalog entries are checked (decision, 2026-12-08):* only the entry for the host's (provider,
     architecture), and that architecture must be pinned in the lock. Vagrant 2.4 downloads the exact architecture
     match, so entries for other architectures are not what this host downloads: they are logged as ignored, not
-    failed, and a catalog that later adds, say, `vmware_desktop/amd64` does not block an arm64 host. When the host
+    failed, and a catalog that later adds, say, an `i386` entry does not block an `arm64` host (an `amd64` entry on
+    Apple Silicon is the exception below). When the host
     architecture is undetermined, every pinned architecture of the provider must match and an unpinned one fails.
     Alternative not chosen: keep rejecting the whole provider when the catalog offers any unpinned architecture
-    (stricter, but it blocks hosts whose own architecture is pinned and verified, for an entry they never use).
+    (stricter, but it blocks hosts whose own architecture is pinned and verified, for an entry they never use; the
+    one entry such a host could still use, `amd64` on Apple Silicon, is covered by the exception below).
     Exceptions (review follow-up): on Apple Silicon a Vagrant running under Rosetta beside a native Python would
     pick `amd64`, so on such a host an `amd64` entry the catalog offers must also be pinned and match (unless
-    `VAGRANT_HOST_ARCHITECTURE` fixes Vagrant's choice); and a version entry that Vagrant (`Gem::Version`) treats as
+    `VAGRANT_HOST_ARCHITECTURE` fixes Vagrant's choice). This runs only when the catalog is checked: a host whose own
+    `arm64` box is already installed skips it, so a Rosetta Vagrant there that would download an offered `amd64` box
+    is not caught (known limitation, kept so an installed host needs no network; set `VAGRANT_HOST_ARCHITECTURE` or run
+    `verify-catalog` to cover it). A version entry that Vagrant (`Gem::Version`) treats as
     equal to `BOX_VERSION` but spells differently (`0.3.6.0`, ` 0.3.6 `, `0.03.6`) fails the check, because Vagrant
     could take it instead of the checked entry.
   - *Static gate (`make validate`):* `vagrant-box-pin.py check` and `tests/test_vagrant_box_pin.py` fail when the pin is
