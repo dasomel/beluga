@@ -555,7 +555,25 @@ This section supersedes the rows and statements below where they disagree; secti
     follow them, `BUILDKIT_SYNTAX` (it replaces the `# syntax=` frontend image), `--build-context`, `build-contexts`,
     Compose `additional_contexts` (each can replace a `FROM` image by name), Compose `dockerfile_inline` and `x-bake`,
     `buildx bake`/`docker bake`, `docker/bake-action` and bake files (`docker-bake*.hcl|json`, `*.bake.hcl|json`) fail
-    closed, as does an unparsable YAML file that mentions a build. Fewer than 8 build invocations fails (coverage).
+    closed, as does an unparsable YAML file that mentions a build. `--build-arg-file` (podman, buildah) and other
+    builders (`buildctl build`, kaniko `executor --dockerfile`, `img build`) fail closed too (review fix). Fewer than 8
+    build invocations fails (coverage).
+  - *Rule (Dockerfile source, review fix of the first D-UPS-18 commit):* the base lock only protects a build that reads
+    a Dockerfile it scans, and the first commit did not check which file a build reads (a review repro built
+    `file: images/dbt/build.txt`, a copy with a tag-only `FROM`, and a stdin heredoc, and both passed). Every build
+    invocation's Dockerfile must now resolve to an existing file the D-UPS-16 base lock scans: `docker`, `podman`,
+    `nerdctl` (`build`, `buildx build`, `image build`, `builder build`) and `buildah` (`bud`, `build`) commands on any
+    logical shell line (workflow `run:` blocks included) take `-f`/`--file`/`-f<path>`/`--file=<path>`, else
+    `<context>/Dockerfile`, tried relative to the repository root and the script's directory (every candidate that
+    exists must be a scanned Dockerfile); `docker/build-push-action` takes `file`, else `<context>/Dockerfile`, relative
+    to the repository root (no `context` is the repository's Git context), with `${{ matrix.X }}` expanded over the
+    job's matrix list; Compose takes `dockerfile` (default `Dockerfile`) relative to `context` relative to the Compose
+    file. A Dockerfile or context read from stdin (`-`, `-f -`, `-f-`, `--file -`, a heredoc or a pipe into `build -`),
+    a remote context (URL, `git@`), an absolute path, a variable or an expression that is not a matrix list, a command
+    without exactly one context, and a path that resolves to no file or to a file the base lock does not scan
+    (`build.txt`) all fail closed. Today 10 sources resolve (dbt 2, Flink 2, Manager 4 through the matrix, Compose 2).
+    Discovery also gains `*.containerfile`/`*.Containerfile` (`dockerfile_verified_downloads.is_dockerfile_name`, shared
+    with `check-upstream-artifacts.py`), so such a file is base-locked wherever it sits.
   - *Rule (ONBUILD):* an `ONBUILD` instruction in any scanned Dockerfile fails closed (read with the D-UPS-14 parser, so
     case and non-ASCII keyword tricks are covered). An `ONBUILD` trigger runs in a later build that uses the image as
     its base and can fetch or `COPY --from` an image that no base record covers.
@@ -568,7 +586,7 @@ This section supersedes the rows and statements below where they disagree; secti
     no component row: 13 `tests/... IMAGE curlimages/curl:8.21.0@sha256:7c12...` in the notes of the existing curl row
     and `tests/13-flink-sql-idempotent.sh IMAGE ghcr.io/dasomel/beluga-flink:...` in the Beluga Flink row (both equal the
     deployed pin, which the lock also checks). The coverage floor is now 18 files and 18 references.
-  - *Tests (`make validate`):* `tests/test_build_override_lock.py` (15 tests) copies `scripts/`, `csp/`, `tests/`,
+  - *Tests (`make validate`):* `tests/test_build_override_lock.py` (15 tests in the first commit) copies `scripts/`, `csp/`, `tests/`,
     `images/`, `demo/`, `.github/`, `manager/` and the `Makefile` to a temporary root, makes the dbt Dockerfile take its
     base from `ARG BASE=<recorded pin>` (accepted), and runs the real scans: `BASE` passed with the demo's digest, as
     tag-only or as `${{ inputs.base }}` in the dbt workflow's `build-args` fails; the recorded value passes; `--build-arg`
@@ -581,15 +599,26 @@ This section supersedes the rows and statements below where they disagree; secti
     `tests/` and expects the 18 references (each flipped, made tag-only, record flipped or removed). Run against the
     D-UPS-17 gate (origin/main `82c76c5` `check-pin-enforcement.py` and `VERSIONS.md`), the new file has 32 failures and
     2 errors (the new functions are missing); only the "no ONBUILD in the repository" fact and the "locked default passes"
-    case pass there. The gate's self-test covers the same rules on inline fixtures.
-  - *What it proves:* a build the repository defines cannot swap a locked base through a build argument, a build context,
-    a frontend override or an inline Dockerfile, a repository Dockerfile cannot carry an `ONBUILD` trigger, and every
-    live-test probe image is a digest equal to its per-file record. *What it does not prove:* builds run outside the
+    case pass there. The review fix adds 6 tests (21 in all): six stdin forms (heredoc, `-f -` with a heredoc, `-f-`,
+    `--file -`, a pipe and a `<` redirect into `build -`), the dbt workflow's `file:` pointed at a tag-only
+    `images/dbt/build.txt`, at `${{ inputs.dockerfile }}` and at a missing file, a script building a tag-only
+    `images/dbt/app.containerfile`, `build.txt` or `"${DOCKERFILE}"`, a Compose `dockerfile: packages/web/build.txt`
+    and `--build-arg-file` for buildah and podman each fail; a script building `images/dbt/Dockerfile` and
+    `images/flink` passes. Against the first D-UPS-18 commit (`6306540`) these give 11 failures (every new case except the
+    positive one). The gate's self-test covers the same rules on inline fixtures.
+  - *What it proves:* a build the repository defines reads a Dockerfile the base lock scans and cannot swap a locked base
+    through a build argument, a build context, a frontend override, a stdin or inline Dockerfile or an unscanned file, a
+    repository Dockerfile cannot carry an `ONBUILD` trigger, and every live-test probe image is a digest equal to its
+    per-file record. *What it does not prove:* builds run outside the
     repository (a developer's shell, another CI) are not seen; Python, JavaScript and other languages are not parsed for
     build commands (none builds an image today); `ONBUILD` triggers inside the locked base images are not inspected (the
-    base digests are fixed, so their triggers are fixed too, but nobody reviewed them); the test-34 copy rule trusts that
-    the copied field comes from a deployed object (the source CNPG Cluster's `imageName` is digest-locked by D-UPS-15);
-    image bytes are not fetched.
+    base digests are fixed, so their triggers are fixed too, but nobody reviewed them); the test-34 copy rule is a
+    documented trust limit: it skips any `<name>[...]["imageName"]` value and does not check where `<name>` comes from
+    (an alias such as `env = os.environ; {"imageName": env["imageName"]}` passes), so a reviewer must check that the
+    copied object is a deployed one (in test 34 it is the source CNPG Cluster read with `kubectl get -o json`, whose
+    `imageName` D-UPS-15 digest-locks); shell paths are resolved without knowing the script's working directory (both
+    the repository root and the script's directory are tried, and every existing candidate must be scanned); a
+    misparsed option of an unusual build command fails closed rather than passing; image bytes are not fetched.
   - *Alternatives not chosen:* (a) forbid `ARG` in `FROM` outright: D-UPS-16 already accepts a locked default, and the
     override check keeps that working; (b) compare a build argument only against the Dockerfile that invocation builds:
     workflow paths come from `${{ matrix }}`, so the gate compares against every Dockerfile that expands the name, which
@@ -624,7 +653,8 @@ manager, not by this repository). The Vagrant box is pinned and checked against 
    their per-file `VERSIONS.md` records, and every SHA-256-locked upstream artifact has a reviewed image inventory tied
    to its SHA-256 (see the D-UPS-17 bullet above). Pinning the 29 deployed tag-only images inside those artifacts (31 listed, 2 replaced by the Barman overlay) is D9.
 9. **D-UPS-18 complete (#103):** a repository build invocation can pass an `ARG` that a `FROM` expands only as its locked
-   default (build contexts, `BUILDKIT_SYNTAX`, inline Dockerfiles and bake fail closed), `ONBUILD` in a repository
+   default (build contexts, `BUILDKIT_SYNTAX`, `--build-arg-file`, stdin and Compose-inline Dockerfiles and bake fail
+   closed), every build must read a Dockerfile the base lock scans, `ONBUILD` in a repository
    Dockerfile fails, and `tests/` is scanned like the bootstrap: the four tag-only curl probes are pinned to the digest of
    the same tag and all 14 test files with an image are recorded per file (see the D-UPS-18 bullet above). `ONBUILD`
    triggers inside the locked base images are still not inspected.

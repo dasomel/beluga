@@ -6,7 +6,9 @@ bootstrap image to its per-file record (D-UPS-17). D-UPS-18 closes three gaps:
   1. a `FROM ${BASE}` whose ARG default is the recorded pin is rebuilt from another image by `--build-arg BASE=...`:
      every build invocation in the repository (shell and Makefile `--build-arg`, workflow `build-args`, Compose
      `build.args`) may pass such an ARG only as its locked default (scan_build_overrides); build-context overrides,
-     BUILDKIT_SYNTAX, Compose `dockerfile_inline` and bake fail closed;
+     BUILDKIT_SYNTAX, `--build-arg-file`, Compose `dockerfile_inline` and bake fail closed; and (review fix) the
+     Dockerfile each build reads (`-f`/`file:`/`dockerfile:` or `<context>/Dockerfile`) must resolve to a file the
+     base lock scans, so a stdin Dockerfile, a variable path or a build of an unscanned file fails closed;
   2. an ONBUILD instruction in a repository Dockerfile fails closed (dockerfile_bases);
   3. tests/ live-test probe pods are scanned like the bootstrap (the four tag-only `curlimages/curl:8.21.0` probes are
      pinned to the digest of the same tag and recorded per file in the curl row).
@@ -176,6 +178,73 @@ class BuildOverrideLockTests(unittest.TestCase):
                 self.edit(tmp, COMPOSE, "      dockerfile: packages/web/Dockerfile\n",
                           f"      dockerfile: packages/web/Dockerfile\n      {key}: {value}\n")
                 self.assertFails(full_scan(tmp), COMPOSE, key)
+
+    # --- review fix: the Dockerfile each build reads must be one the base lock scans ----------------------------
+    def test_stdin_dockerfile_fails_closed(self):
+        for text in ("docker build -t x - <<EOF\nFROM python:3.12-slim\nRUN true\nEOF\n",
+                     "docker build -t x -f - . <<'EOF'\nFROM python:3.12-slim\nEOF\n",
+                     "docker buildx build -f- .\n",
+                     "podman build --file - .\n",
+                     "cat images/dbt/Dockerfile | docker build -t x -\n",
+                     "docker build -t x - < images/dbt/Dockerfile\n"):
+            with self.subTest(text=text.splitlines()[0]):
+                tmp = self.copy_tree(arg_from=False)
+                self.write(tmp, "scripts/ops/stdin-build.sh", text)
+                self.assertFails(full_scan(tmp), "scripts/ops/stdin-build.sh", "stdin")
+
+    def test_workflow_file_outside_the_base_lock_fails(self):
+        """The review repro: the dbt workflow builds a copy named build.txt with a tag-only FROM."""
+        tmp = self.copy_tree(arg_from=False)
+        text = (tmp / DBT).read_text(encoding="utf-8").replace(f"FROM {DBT_BASE}", "FROM python:3.12-slim")
+        self.write(tmp, "images/dbt/build.txt", text)
+        path = tmp / WORKFLOW
+        path.write_text(path.read_text(encoding="utf-8").replace(
+            "file: images/dbt/Dockerfile", "file: images/dbt/build.txt", 1), encoding="utf-8")
+        self.assertFails(full_scan(tmp), WORKFLOW, "images/dbt/build.txt", "not a Dockerfile the base lock scans")
+        tmp = self.copy_tree(arg_from=False)
+        path = tmp / WORKFLOW
+        path.write_text(path.read_text(encoding="utf-8").replace(
+            "file: images/dbt/Dockerfile", "file: ${{ inputs.dockerfile }}", 1), encoding="utf-8")
+        self.assertFails(full_scan(tmp), WORKFLOW, "fail closed")
+        tmp = self.copy_tree(arg_from=False)
+        path = tmp / WORKFLOW
+        path.write_text(path.read_text(encoding="utf-8").replace(
+            "file: images/dbt/Dockerfile", "file: images/dbt/Missing.Dockerfile", 1), encoding="utf-8")
+        self.assertFails(full_scan(tmp), WORKFLOW, "does not resolve")
+
+    def test_shell_build_of_an_unscanned_or_unrecorded_file_fails(self):
+        tmp = self.copy_tree(arg_from=False)
+        text = (tmp / DBT).read_text(encoding="utf-8").replace(f"FROM {DBT_BASE}", "FROM python:3.12-slim")
+        self.write(tmp, "images/dbt/app.containerfile", text)
+        self.write(tmp, "scripts/ops/build.sh", "docker build -f images/dbt/app.containerfile .\n")
+        self.assertFails(full_scan(tmp), "images/dbt/app.containerfile", "must be a literal")
+        tmp = self.copy_tree(arg_from=False)
+        self.write(tmp, "images/dbt/build.txt", text)
+        self.write(tmp, "scripts/ops/build.sh", "docker build -f images/dbt/build.txt .\n")
+        self.assertFails(full_scan(tmp), "scripts/ops/build.sh", "not a Dockerfile the base lock scans")
+        tmp = self.copy_tree(arg_from=False)
+        self.write(tmp, "scripts/ops/build.sh", "docker build -f \"${DOCKERFILE}\" .\n")
+        self.assertFails(full_scan(tmp), "scripts/ops/build.sh", "variable")
+
+    def test_shell_build_of_a_scanned_dockerfile_passes(self):
+        tmp = self.copy_tree(arg_from=False)
+        self.write(tmp, "scripts/ops/build.sh", f"docker build -t beluga-dbt:local -f {DBT} .\n"
+                                                "docker buildx build --load images/flink\n")
+        self.assertEqual(full_scan(tmp), [])
+
+    def test_compose_dockerfile_outside_the_base_lock_fails(self):
+        tmp = self.copy_tree(arg_from=False)
+        self.write(tmp, "manager/packages/web/build.txt", "FROM nginx:1.31.9-alpine\n")
+        self.edit(tmp, COMPOSE, "      dockerfile: packages/web/Dockerfile\n", "      dockerfile: packages/web/build.txt\n")
+        self.assertFails(full_scan(tmp), COMPOSE, "not a Dockerfile the base lock scans")
+
+    def test_build_arg_file_fails_closed(self):
+        for text in ("buildah bud --build-arg-file=args.conf -f images/dbt/Dockerfile .\n",
+                     "podman build --build-arg-file args.conf -f images/dbt/Dockerfile .\n"):
+            with self.subTest(text=text):
+                tmp = self.copy_tree(arg_from=False)
+                self.write(tmp, "scripts/ops/argfile.sh", text)
+                self.assertFails(full_scan(tmp), "scripts/ops/argfile.sh", "--build-arg-file")
 
     def test_build_invocation_coverage_cannot_silently_vanish(self):
         tmp = self.copy_tree(arg_from=False)

@@ -83,7 +83,7 @@ ALLOWED_SYNTAX = "docker/dockerfile:1"
 SLASH_DIRECTIVE = re.compile(r"^//[ \t]*[A-Za-z][A-Za-z0-9_-]*[ \t]*=")
 CONTINUATION = re.compile(r"\\[ \t]*$")
 DOCKERFILE_GLOBS = ("Dockerfile*", "dockerfile", "dockerfile.*", "*.Dockerfile", "*.dockerfile", "Containerfile*",
-                    "containerfile", "containerfile.*")
+                    "containerfile", "containerfile.*", "*.Containerfile", "*.containerfile")  # last two: D-UPS-18
 # Go's unicode.IsSpace, which BuildKit uses to trim lines when it decides whether a line is blank or a comment
 # (isEmptyContinuationLine / isComment / trimLeadingWhitespace). The parser trims with the same set.
 GO_SPACE = ("\t\n\x0b\x0c\r \x85\xa0\u1680" + "".join(chr(c) for c in range(0x2000, 0x200b))
@@ -96,13 +96,13 @@ REJECTED_CHARACTERS = frozenset(set(GO_SPACE) - {" ", "\t", "\n", "\r"}) | {"\uf
 
 def is_dockerfile_name(name: str) -> bool:
     """Dockerfile discovery shared with the gate: Dockerfile*, dockerfile, dockerfile.*, *.Dockerfile, *.dockerfile,
-    Containerfile*, containerfile, containerfile.* (not *.dockerignore)."""
+    Containerfile*, containerfile, containerfile.*, *.Containerfile, *.containerfile (not *.dockerignore)."""
     if name.endswith(".dockerignore"):
         return False
     lower = name.lower()
     return (name.startswith("Dockerfile") or name.startswith("Containerfile")
             or lower in ("dockerfile", "containerfile") or lower.startswith(("dockerfile.", "containerfile."))
-            or lower.endswith(".dockerfile"))
+            or lower.endswith((".dockerfile", ".containerfile")))
 
 
 def decode_dockerfile(data: bytes) -> str:
