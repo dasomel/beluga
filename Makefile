@@ -142,6 +142,8 @@ validate:
 	python3 scripts/ci/check-pin-enforcement.py
 	@echo "Checking image digest substitution fails against VERSIONS.md (D-UPS-15, Issue #103)..."
 	python3 tests/test_image_digest_lock.py
+	@echo "Checking Dockerfile base digest substitution fails against VERSIONS.md (D-UPS-16, Issue #103)..."
+	python3 tests/test_dockerfile_base_lock.py
 	@echo "Checking VERSIONS.md against NOTICE consistency..."
 	python3 scripts/ci/check-notice-consistency.py
 	@echo "Checking rendered TLS certificate inventory and renewal policy..."

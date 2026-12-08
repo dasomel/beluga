@@ -10,6 +10,10 @@
    image-digest-baseline.yaml에 있는 것만 허용한다.
 3) D-UPS-15: digest로 고정된 배포 이미지는 그 digest가 VERSIONS.md 표의 `repo:tag@sha256:` 고정과 정확히
    같아야 한다(다른 유효 digest로의 치환 = FAIL). 같은 repo:tag에 digest가 둘 이상 기록돼도 FAIL.
+4) D-UPS-16: 저장소의 모든 Dockerfile(check-upstream-artifacts.py와 같은 탐색)의 외부 베이스(`FROM`,
+   `COPY --from=`, `RUN --mount=...,from=`)는 VERSIONS.md 표 행의 `<Dockerfile 경로> FROM <repo:tag@sha256:>` 기록과
+   정확히 같아야 한다(다른 digest·미기록·태그만·해석 불가 ARG = FAIL, 쓰이지 않는 기록도 FAIL). Application의
+   spec.sourceHydrator, 원격 `chart:` 소스, path 없는 소스, ApplicationSet처럼 게이트가 렌더하지 않는 형태는 FAIL.
 
 D3: 환경변수 PIN_BASE_REF(예: origin/main)가 있으면 베이스 ref의 베이스라인/천장 대비 증가를 FAIL한다.
 없으면 명시적으로 skip(로컬 실행 보호). CI는 전체 이력을 가져오고 PR 이벤트의
@@ -168,30 +172,189 @@ def scan_charts(root: Path = REPO_ROOT, mins: tuple[int, int, int] = (MIN_SHELL_
     return errors
 
 
-# D4: Enforce digest pins on literal Dockerfile base images, including Flink.
-# This costs a local file scan; named stages remain valid, dynamic FROM needs review.
-def check_dockerfile(rel: str, text: str) -> list[str]:
-    errors, stages = [], set()
+# D4 + D-UPS-16 (#103): Dockerfile base lock. Every external image a Dockerfile builds from (`FROM`, `COPY --from=`,
+# `RUN --mount=...,from=`) must be a literal `repo:tag@sha256:<64 hex>` that equals the one VERSIONS.md record for
+# that Dockerfile: a backticked `<Dockerfile path> FROM <repo:tag@sha256:...>` token in a table row (the row of the
+# image the Dockerfile builds). The record is per Dockerfile because one mutable tag is legitimately pinned to
+# different digests in different Dockerfiles (python:3.12-slim); the deployed-image lock above never reads these
+# tokens (its pin pattern needs the repository right after the backtick). Stage names and `scratch` are internal.
+# Instructions are joined with the BuildKit-faithful parser of dockerfile_verified_downloads.py (D-UPS-14), and its
+# character/directive/keyword rules apply, so this gate and BuildKit read the same `FROM` lines. A `FROM` that uses a
+# global `ARG` (`$NAME`/`${NAME}`) is accepted only when the ARG's default, declared before the first `FROM`, is a
+# literal that resolves to a recorded pin or a stage; any other expansion fails closed. Limit: a `--build-arg`
+# override at build time is not seen here (the default is what the repository records).
+def _load_verified_downloads():
+    spec = importlib.util.spec_from_file_location(
+        "dockerfile_verified_downloads_pin", Path(__file__).resolve().parent / "dockerfile_verified_downloads.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+VD = _load_verified_downloads()
+DOCKERFILE_SKIP_PARTS = {"terraform", ".terraform", "node_modules", ".git", ".claude"}  # as check-upstream-artifacts
+MIN_DOCKERFILES, MIN_EXTERNAL_BASES = 5, 7  # D-UPS-16: 5 Dockerfiles, 7 external FROM lines at landing
+IMAGE_PIN = re.compile(r"(?P<repo>[A-Za-z0-9][A-Za-z0-9./_-]*):(?P<tag>[A-Za-z0-9._-]+)@(?P<digest>sha256:[0-9a-f]{64})")
+BASE_RECORD = re.compile(r"`(?P<file>[A-Za-z0-9._/-]+) FROM (?P<ref>[^`\s]+)`")
+BASE_RECORD_LOOSE = re.compile(r"`[^`]*\bFROM\b[^`]*`")
+ARG_REF = re.compile(r"\$(?:\{(?P<b>[A-Za-z_][A-Za-z0-9_]*)\}|(?P<n>[A-Za-z_][A-Za-z0-9_]*))")
+
+
+def dockerfile_paths(root: Path = REPO_ROOT) -> list[Path]:
+    """Every Dockerfile the supply-chain gates scan (check-upstream-artifacts.py discovery, same skip set)."""
+    found = {path for pattern in VD.DOCKERFILE_GLOBS for path in root.rglob(pattern)}
+    return sorted(p for p in found if p.is_file() and VD.is_dockerfile_name(p.name)
+                  and not DOCKERFILE_SKIP_PARTS.intersection(p.relative_to(root).parts))
+
+
+def load_base_pins(text: str) -> tuple[dict[str, dict[tuple[str, str], set[str]]], list[str]]:
+    """Dockerfile path -> (repository, tag) -> recorded digests, from `<path> FROM <pin>` tokens in table rows."""
+    pins: dict[str, dict[tuple[str, str], set[str]]] = {}
+    errors = []
     for number, line in enumerate(text.splitlines(), 1):
-        match = re.match(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?\s*(?:#.*)?$", line, re.I)
-        if not match:
-            if re.match(r"^\s*FROM\b", line, re.I):
-                errors.append(f"{rel}:{number}: unparsable Dockerfile FROM")
+        if not line.startswith("|"):
             continue
-        image, stage = match.groups()
-        if image.lower() not in stages and image != "scratch":
-            if not re.fullmatch(r"[^\s@$]+:[^\s/@$]+@sha256:[a-f0-9]{64}", image):
-                errors.append(f"{rel}:{number}: Dockerfile base must use literal tag@sha256 digest")
-        if stage:
-            stages.add(stage.lower())
+        for token in BASE_RECORD_LOOSE.findall(line):
+            record = BASE_RECORD.fullmatch(token)
+            pin = IMAGE_PIN.fullmatch(record.group("ref")) if record else None
+            if not pin:
+                errors.append(f"VERSIONS.md:{number}: malformed Dockerfile base record {token} — write "
+                              "`<Dockerfile path> FROM <repo:tag@sha256:64 hex>`")
+                continue
+            pins.setdefault(record.group("file"), {}).setdefault(
+                (pin.group("repo"), pin.group("tag")), set()).add(pin.group("digest"))
+    return pins, errors
+
+
+def _expand_from(value: str, global_args: dict[str, str | None]) -> str:
+    """Resolve `$NAME`/`${NAME}` with literal global ARG defaults; anything else fails closed."""
+    if "$" not in value:
+        return value
+    if "\\" in value or "$" in ARG_REF.sub("", value):
+        raise ValueError(f"expansion form in {value!r} is not resolvable (only $NAME / ${{NAME}} of a global ARG)")
+
+    def sub(match: re.Match) -> str:
+        name = match.group("b") or match.group("n")
+        default = global_args.get(name)
+        if default is None or "$" in default:
+            raise ValueError(f"ARG {name} in {value!r} has no literal default declared before the first FROM")
+        return default
+    return ARG_REF.sub(sub, value)
+
+
+def dockerfile_bases(rel: str, text: str) -> tuple[list[tuple[int, str, str]], list[str]]:
+    """(line, instruction, external image reference) for one Dockerfile, plus parse errors (fail closed)."""
+    errors = [f"{rel}:{f}" for f in VD.common_findings(text)]
+    bases: list[tuple[int, str, str]] = []
+    stages: list[str] = []
+    global_args: dict[str, str | None] = {}
+
+    def internal(ref: str) -> bool:
+        return ref == "scratch" or ref.lower() in stages
+
+    def external(number: int, kind: str, ref: str) -> None:
+        if "$" in ref:
+            errors.append(f"{rel}:{number}: {kind} {ref!r} uses a variable — cannot verify the image (fail closed)")
+        elif not internal(ref) and not (kind != "FROM" and ref.isdigit() and int(ref) < len(stages)):
+            bases.append((number, kind, ref))
+
+    for number, keyword, args in VD.instructions(text):
+        if keyword == "ARG" and not stages:
+            try:
+                for word in shlex.split(args):
+                    name, sep, default = word.partition("=")
+                    global_args[name] = default if sep else None
+            except ValueError as exc:
+                errors.append(f"{rel}:{number}: unparsable global ARG ({exc})")
+        elif keyword == "FROM":
+            words = args.split()
+            while words and words[0].startswith("--"):
+                if not words[0].startswith("--platform="):
+                    errors.append(f"{rel}:{number}: unsupported FROM flag {words[0]!r}")
+                words.pop(0)
+            if len(words) not in (1, 3) or (len(words) == 3 and words[1].lower() != "as"):
+                errors.append(f"{rel}:{number}: unparsable Dockerfile FROM {args!r}")
+                continue
+            try:
+                image = _expand_from(words[0], global_args)
+            except ValueError as exc:
+                errors.append(f"{rel}:{number}: FROM {exc} (fail closed)")
+            else:
+                external(number, "FROM", image)
+            stages.append(words[2].lower() if len(words) == 3 else f"#{len(stages)}")
+        elif keyword == "COPY":
+            for word in args.split():
+                if not word.startswith("--"):
+                    break
+                if word.startswith("--from="):
+                    external(number, "COPY --from", word.split("=", 1)[1])
+        elif keyword == "RUN":
+            for word in args.split():
+                if not word.startswith("--"):
+                    break
+                if word.startswith("--mount="):
+                    for field_ in word.split("=", 1)[1].split(","):
+                        key, _sep, val = field_.partition("=")
+                        if key == "from":
+                            external(number, "RUN --mount from", val)
+    return bases, errors
+
+
+def evaluate_base_lock(found: dict[str, list[tuple[int, str, str]]],
+                       pins: dict[str, dict[tuple[str, str], set[str]]]) -> list[str]:
+    """Every external base must equal the one VERSIONS.md record for its Dockerfile; no record may be stale."""
+    errors, used = [], set()
+    for rel, bases in sorted(found.items()):
+        for number, kind, ref in bases:
+            match = IMAGE_PIN.fullmatch(ref)
+            if not match:
+                errors.append(f"{rel}:{number}: {kind} {ref!r} must be a literal repo:tag@sha256:<64 hex> "
+                              "(tag-only, digest-only or unparsable base) (D-UPS-16)")
+                continue
+            key = (match.group("repo"), match.group("tag"))
+            recorded = pins.get(rel, {}).get(key)
+            used.add((rel, key))
+            if not recorded:
+                errors.append(f"{rel}:{number}: base {ref} not recorded in VERSIONS.md — add `{rel} FROM {ref}` to "
+                              "the row of the image this Dockerfile builds (D-UPS-16)")
+            elif len(recorded) > 1:
+                errors.append(f"VERSIONS.md: {rel} records {len(recorded)} digests for {key[0]}:{key[1]}; record "
+                              "exactly one (D-UPS-16)")
+            elif match.group("digest") not in recorded:
+                errors.append(f"{rel}:{number}: base digest substitution — VERSIONS.md pins {key[0]}:{key[1]}@"
+                              f"{next(iter(recorded))} for this Dockerfile (D-UPS-16)")
+    for rel, records in sorted(pins.items()):
+        for key in sorted(records):
+            if (rel, key) not in used:
+                where = "is not a scanned Dockerfile" if rel not in found else "no longer uses it"
+                errors.append(f"VERSIONS.md: stale Dockerfile base record `{rel} FROM {key[0]}:{key[1]}@...` — "
+                              f"{rel} {where}; delete or correct the record (D-UPS-16)")
     return errors
 
 
-def scan_dockerfiles(root: Path = REPO_ROOT) -> list[str]:
-    errors = []
-    for directory in ("images", "demo", "manager/packages"):
-        for path in sorted((root / directory).rglob("Dockerfile")):
-            errors += check_dockerfile(str(path.relative_to(root)), path.read_text(encoding="utf-8"))
+def scan_dockerfiles(root: Path = REPO_ROOT, versions_text: str | None = None,
+                     mins: tuple[int, int] = (MIN_DOCKERFILES, MIN_EXTERNAL_BASES)) -> list[str]:
+    if versions_text is None:
+        versions_text = (root / "VERSIONS.md").read_text(encoding="utf-8")
+    pins, errors = load_base_pins(versions_text)
+    found: dict[str, list[tuple[int, str, str]]] = {}
+    for path in dockerfile_paths(root):
+        rel = str(path.relative_to(root))
+        try:
+            text = VD.read_dockerfile(path)
+        except UnicodeDecodeError as exc:
+            errors.append(f"{rel}: not valid UTF-8 ({exc})")
+            continue
+        found[rel], parse_errors = dockerfile_bases(rel, text)
+        errors += parse_errors
+    errors += evaluate_base_lock(found, pins)
+    count = sum(len(v) for v in found.values())
+    for label, got, minimum in (("Dockerfiles", len(found), mins[0]), ("external Dockerfile bases", count, mins[1])):
+        if got < minimum:
+            errors.append(f"only {got} {label} found, expected at least {minimum} — base lock coverage silently vanished")
+    print(f"Dockerfile base lock: {count} external base reference(s) in {len(found)} Dockerfile(s) checked against "
+          "VERSIONS.md (D-UPS-16)")
     return errors
 
 
@@ -309,7 +472,8 @@ def base_growth_errors(ref: str | None) -> list[str]:
 #   - any other path in this repository: an explicit `directory:` block, or no kustomization file, means ArgoCD
 #     directory semantics (*.yaml/*.yml/*.json, `recurse`, `include`/`exclude` globs); otherwise `kubectl kustomize`.
 #     Applications found there are followed in turn; other documents are scanned for images.
-#   - a remote chart (`chart:`) is a Helm pin, checked by scan_charts.
+#   - any other source form (sourceHydrator, a remote `chart:`, a source without `path`, plugin/kustomize options)
+#     and ApplicationSets fail closed (application_sources, reject_unrendered_kinds; D-UPS-16).
 # Fail closed: an unparsable or missing root entry, a path source in another repository, an unsupported helm or
 # directory option, a valueFile outside the overlay set (gitops/values/**, the chart's own values*.yaml), an overlay
 # no Application loads, a manifest file under a read directory that no source reads and no directory source excludes.
@@ -326,6 +490,49 @@ SELF_REVISION = "HEAD"  # every path source in this repository tracks HEAD (inve
 # revision would deploy content this gate never rendered
 KUSTOMIZATION_NAMES = ("kustomization.yaml", "kustomization.yml", "Kustomization")
 MIN_APPLICATION_RENDERS = 6  # Vagrant default, Vagrant full profile, Kakao: beluga-platform + beluga-data each
+# D-UPS-16: the only Application source forms the gate renders. Anything else ArgoCD would deploy without this gate
+# seeing it fails closed: spec.sourceHydrator (hydrated manifests from another branch/path), both or neither of
+# spec.source/spec.sources, a remote `chart:` source (its images are not rendered here), a source without `path`
+# (ref-only, OCI), and plugin/kustomize/directory/ref/name options on a chart path or plugin/kustomize/helm/ref/name
+# options on a manifest path. An ApplicationSet (generates Applications the gate cannot follow) also fails.
+CHART_PATH_SOURCE_KEYS = frozenset({"repoURL", "targetRevision", "path", "helm"})
+MANIFEST_PATH_SOURCE_KEYS = frozenset({"repoURL", "targetRevision", "path", "directory"})
+UNRENDERED_KINDS = frozenset({"ApplicationSet"})
+
+
+def application_sources(app: dict, label: str) -> list[dict]:
+    """The sources of one Application in a form the digest lock renders; any other form fails closed."""
+    spec = app.get("spec")
+    if not isinstance(spec, dict):
+        raise ValueError(f"{label}: Application without a spec mapping")
+    if "sourceHydrator" in spec:
+        raise ValueError(f"{label}: spec.sourceHydrator is not rendered by the digest lock (ArgoCD would deploy "
+                         "hydrated manifests the gate never sees) — use spec.source or spec.sources")
+    if ("source" in spec) == ("sources" in spec):
+        raise ValueError(f"{label}: an Application must set exactly one of spec.source and spec.sources")
+    sources = [spec["source"]] if "source" in spec else spec["sources"]
+    if not isinstance(sources, list) or not sources or not all(isinstance(s, dict) for s in sources):
+        raise ValueError(f"{label}: spec.source/spec.sources must be one or more source mappings")
+    for src in sources:
+        if "chart" in src:
+            raise ValueError(f"{label}: remote Helm chart source {src.get('chart')!r} is not rendered by the digest "
+                             "lock — vendor it under gitops/charts or teach the gate to render it")
+        path = src.get("path")
+        if not isinstance(path, str) or not path:
+            raise ValueError(f"{label}: source without a path (ref-only, OCI or plugin) is not rendered by the digest "
+                             f"lock: {sorted(src)}")
+        allowed = CHART_PATH_SOURCE_KEYS if CHART_SOURCE.fullmatch(path) else MANIFEST_PATH_SOURCE_KEYS
+        if set(src) - allowed:
+            raise ValueError(f"{label}: unsupported source option(s) {sorted(set(src) - allowed)} for {path} — the "
+                             "digest lock does not render them")
+    return sources
+
+
+def reject_unrendered_kinds(docs: list[dict], where: str) -> None:
+    for doc in docs:
+        if doc.get("kind") in UNRENDERED_KINDS:
+            raise ValueError(f"{where}: {doc.get('kind')} {(doc.get('metadata') or {}).get('name')!r} generates "
+                             "Applications the digest lock cannot follow — use plain Applications")
 
 
 def root_entries(root: Path = REPO_ROOT) -> list[Path]:
@@ -354,12 +561,15 @@ def kustomize(path: Path) -> list[dict]:
 def root_applications(entry: Path) -> list[dict]:
     """The Applications the bootstrap applies for one root entry (01-argocd-bootstrap.sh)."""
     if entry.is_dir():
-        docs = [d for d in kustomize(entry) if d.get("kind") == "Application"
+        rendered = kustomize(entry)
+        reject_unrendered_kinds(rendered, str(entry))
+        docs = [d for d in rendered if d.get("kind") == "Application"
                 and ((d.get("metadata") or {}).get("labels") or {}).get("beluga.internal/app-role") == "root"]
         if len(docs) != 1:
             raise ValueError(f"{entry}: expected exactly one root-labeled Application, found {len(docs)}")
         return docs
     docs = [d for d in yaml.safe_load_all(entry.read_text(encoding="utf-8")) if isinstance(d, dict)]
+    reject_unrendered_kinds(docs, str(entry))
     apps = [d for d in docs if d.get("kind") == "Application"]
     if not apps:
         raise ValueError(f"{entry}: root entry holds no Application")
@@ -444,8 +654,7 @@ def allowed_overlays(root: Path, chart: str) -> set[Path]:
 def application_render_args(app: dict, label: str, root: Path, tmp: Path) -> list[tuple[str, str, list[str], set[Path]]]:
     """(label, chart, helm args, value files used) for each in-repo chart source of one Application. Fails closed on
     a missing values file, a values file outside the overlay set or an unsupported helm option."""
-    spec = app.get("spec") or {}
-    sources = spec.get("sources") or ([spec["source"]] if spec.get("source") else [])
+    sources = application_sources(app, label)
     out = []
     for index, src in enumerate(sources):
         match = CHART_SOURCE.fullmatch(str(src.get("path") or ""))
@@ -498,11 +707,8 @@ def discover_applications(root: Path = REPO_ROOT) -> tuple[list[tuple[str, dict]
         seen.add(key)
         name = (app.get("metadata") or {}).get("name")
         apps.append((f"{label}>{name}", app))
-        spec = app.get("spec") or {}
-        for src in spec.get("sources") or ([spec["source"]] if spec.get("source") else []):
-            if src.get("chart"):
-                continue  # remote Helm chart: exact version enforced by scan_charts/check_application
-            path = str(src.get("path") or "")
+        for src in application_sources(app, f"{label}>{name}"):
+            path = src["path"]
             if not REPO_URL.fullmatch(str(src.get("repoURL") or "")):
                 raise ValueError(f"{label}>{name}: path source {path!r} in another repository {src.get('repoURL')!r}")
             if src.get("targetRevision") != SELF_REVISION:
@@ -514,9 +720,6 @@ def discover_applications(root: Path = REPO_ROOT) -> tuple[list[tuple[str, dict]
             directory = (root / path).resolve()
             if not directory.is_dir() or not directory.is_relative_to(root.resolve()):
                 raise ValueError(f"{label}>{name}: source path {path!r} is not a directory in the repository")
-            if set(src) - {"repoURL", "targetRevision", "path", "directory"}:
-                raise ValueError(f"{label}>{name}: unsupported source option(s) "
-                                 f"{sorted(set(src) - {'repoURL', 'targetRevision', 'path', 'directory'})} for {path}")
             has_kustomization = any((directory / n).is_file() for n in KUSTOMIZATION_NAMES)
             if "directory" in src or not has_kustomization:
                 files, skipped = directory_files(directory, src.get("directory") or {})
@@ -526,6 +729,7 @@ def discover_applications(root: Path = REPO_ROOT) -> tuple[list[tuple[str, dict]
                 files = kustomize_read_files(directory)
                 docs = kustomize(directory)
             read.setdefault(directory, set()).update(files)
+            reject_unrendered_kinds(docs, f"{label}>{name}:{path}")
             for doc in docs:
                 if doc.get("kind") == "Application":
                     queue.append((f"{label}>{name}:{path}", doc))
@@ -682,18 +886,65 @@ def self_test(imm) -> int:
     expect(check_base_growth({"a"}, 1, {"a"}, 2), "ceiling growth vs base must fail")
     expect(check_base_growth(None, None, {"a"}, 9) == [], "no base: skipped")
 
-    pin = "x:1@sha256:" + "a" * 64
-    expect(not check_dockerfile("Dockerfile", f"FROM {pin} AS build\nFROM build\n"), "pinned base and named stage pass")
-    for bad in ("x:1", "x", "${BASE}", "x:1@sha256:bad"):
-        expect(check_dockerfile("Dockerfile", f"FROM {bad}\n"), "unpinned/dynamic base fails")
+    pin, other = "x:1@sha256:" + "a" * 64, "x:1@sha256:" + "b" * 64
+    record = {"D": {("x", "1"): {"sha256:" + "a" * 64}}}
+
+    def base_errors(text: str, records=record) -> list[str]:
+        bases, errs = dockerfile_bases("D", text)
+        return errs + evaluate_base_lock({"D": bases}, records)
+    expect(base_errors(f"FROM {pin} AS Build\nFROM build\nCOPY --from=build /a /b\nCOPY --from=0 /a /b\n") == [],
+           "recorded base, named stage (case-insensitive) and stage index pass")
+    expect(base_errors(f"FROM scratch\nFROM {pin}\n") == [], "scratch is internal")
+    expect(base_errors(f"ARG BASE={pin}\nFROM ${{BASE}}\n") == [], "ARG default resolving to the recorded pin passes")
+    expect(base_errors(f"FROM {pin} AS b\nARG X=b\nFROM {pin}\n") == [], "stage ARG after FROM is ignored")
+    for label, text in {
+        "different digest": f"FROM {other}\n",
+        "tag-only": "FROM x:1\n",
+        "untagged": "FROM x\n",
+        "digest-only": "FROM x@sha256:" + "a" * 64 + "\n",
+        "malformed digest": "FROM x:1@sha256:bad\n",
+        "unrecorded repository": "FROM y:1@sha256:" + "a" * 64 + "\n",
+        "ARG without default": "ARG BASE\nFROM $BASE\n",
+        "ARG default not recorded": f"ARG BASE={other}\nFROM ${{BASE}}\n",
+        "ARG default with a nested variable": "ARG A=x\nARG BASE=$A:1\nFROM $BASE\n",
+        "ARG declared after the first FROM": f"FROM {pin}\nARG BASE={pin}\nFROM $BASE\n",
+        "other expansion form": f"ARG BASE={pin}\nFROM ${{BASE:-{pin}}}\n",
+        "undeclared variable": "FROM ${BASE}\n",
+        "COPY --from image": f"FROM {pin}\nCOPY --from={other} /a /b\n",
+        "COPY --from variable": f"FROM {pin}\nCOPY --from=$X /a /b\n",
+        "RUN --mount from image": f"FROM {pin}\nRUN --mount=type=bind,from=busybox:1.36,target=/b true\n",
+        "stage referenced before it exists": f"FROM later\nFROM {pin} AS later\n",
+        "unknown FROM flag": f"FROM --foo=1 {pin}\n",
+        "unparsable FROM": f"FROM {pin} build\n",
+        "escape directive": f"# escape=`\nFROM {pin}\n",
+        "continuation joins the base": "FROM x:\\\n1\n",
+    }.items():
+        expect(base_errors(text), f"Dockerfile base lock: {label} must fail")
+    expect(any("stale" in e for e in base_errors("FROM scratch\n")), "an unused record must fail as stale")
+    expect(any("stale" in e for e in evaluate_base_lock({}, record)), "a record for a missing Dockerfile must fail")
+    expect(any("exactly one" in e for e in base_errors(
+        f"FROM {pin}\n", {"D": {("x", "1"): {"sha256:" + "a" * 64, "sha256:" + "b" * 64}}})), "ambiguous record fails")
+    loaded, errs = load_base_pins(f"| A | 1 | `img:1@sha256:{'c' * 64}` | MIT | `d/Dockerfile FROM {pin}` |\n"
+                                  f"text `e/Dockerfile FROM {pin}` outside a table\n")
+    expect(loaded == {"d/Dockerfile": record["D"]} and not errs, f"base records come from table rows only: {loaded}")
+    expect(load_base_pins("| A | `d/Dockerfile FROM x:1` |\n")[1], "a tag-only base record is malformed")
+    expect(load_versions_pins(f"| A | `x:2@sha256:{'c' * 64}` | `d/Dockerfile FROM {pin}` |\n")
+           == {("x", "2"): {"sha256:" + "c" * 64}}, "the deployed-image lock does not read base records")
     with tempfile.TemporaryDirectory(prefix="docker-pin-selftest-") as tmp:
         root = Path(tmp)
-        path = root / "images/flink/Dockerfile"
+        path = root / "anywhere/sub/app.Dockerfile"
         path.parent.mkdir(parents=True)
         path.write_text("FROM flink:1.20.0\n")
-        expect(scan_dockerfiles(root), "new images directory is covered")
+        (root / "node_modules/x").mkdir(parents=True)
+        (root / "node_modules/x/Dockerfile").write_text("FROM y:1\n")
+        rel = "anywhere/sub/app.Dockerfile"
+        expect(any(rel in e and "must be a literal" in e for e in scan_dockerfiles(root, "", (1, 1))),
+               "a Dockerfile anywhere in the repository is covered")
+        expect(not any("node_modules" in e for e in scan_dockerfiles(root, "", (1, 1))), "node_modules is skipped")
         path.write_text(f"FROM {pin}\n")
-        expect(not scan_dockerfiles(root), "pinned images directory passes")
+        expect(scan_dockerfiles(root, f"| A | `{rel} FROM {pin}` |\n", (1, 1)) == [], "recorded base passes")
+        expect(any("coverage silently vanished" in e
+                   for e in scan_dockerfiles(root, f"| A | `{rel} FROM {pin}` |\n", (2, 1))), "minimum count fails")
 
     d_ok, d_bad = "sha256:" + "1" * 64, "sha256:" + "2" * 64
     lock = load_versions_pins(f"| X | 1 | `x.io/a:1@{d_ok}` | MIT | n |\n")
@@ -736,8 +987,35 @@ def self_test(imm) -> int:
             except ValueError:
                 continue
             raise ValueError(f"self-test failed: Application helm {bad} must fail closed")
-        remote = {"kind": "Application", "spec": {"source": {"chart": "x", "repoURL": "https://r", "targetRevision": "1.0.0"}}}
-        expect(application_render_args(remote, "t", root, root) == [], "remote chart source is not a local render")
+        chart_src = {"repoURL": "https://r", "targetRevision": "HEAD", "path": "gitops/charts/c"}
+        for label, spec in {
+            "sourceHydrator": {"sourceHydrator": {"drySource": chart_src, "syncSource": {"path": "p"}}},
+            "sourceHydrator beside source": {"source": chart_src, "sourceHydrator": {}},
+            "no source": {},
+            "source and sources": {"source": chart_src, "sources": [chart_src]},
+            "empty sources": {"sources": []},
+            "remote chart": {"source": {"chart": "x", "repoURL": "https://r", "targetRevision": "1.0.0"}},
+            "ref-only source": {"sources": [chart_src, {"repoURL": "https://r", "targetRevision": "HEAD", "ref": "v"}]},
+            "plugin on a chart path": {"source": {**chart_src, "plugin": {"name": "p"}}},
+            "kustomize on a chart path": {"source": {**chart_src, "kustomize": {}}},
+            "directory on a chart path": {"source": {**chart_src, "directory": {}}},
+            "plugin on a manifest path": {"source": {**chart_src, "path": "gitops/apps", "plugin": {}}},
+            "helm on a manifest path": {"source": {**chart_src, "path": "gitops/apps", "helm": {}}},
+        }.items():
+            try:
+                application_sources({"kind": "Application", "spec": spec}, "t")
+            except ValueError:
+                continue
+            raise ValueError(f"self-test failed: Application {label} must fail closed")
+        expect(application_sources({"spec": {"sources": [chart_src, {**chart_src, "path": "gitops/apps",
+                                                                     "directory": {"recurse": True}}]}}, "t"),
+               "chart path and manifest directory sources are rendered forms")
+        try:
+            reject_unrendered_kinds([{"kind": "ApplicationSet", "metadata": {"name": "x"}}], "t")
+        except ValueError:
+            pass
+        else:
+            raise ValueError("self-test failed: an ApplicationSet must fail closed")
         apps_dir = root / "apps"
         (apps_dir / "sub").mkdir(parents=True)
         for name in ("a.yaml", "b.yml", "c.json", "skip.yaml", "Kustomization", "sub/d.yaml"):
@@ -784,7 +1062,7 @@ def main() -> int:
     try:
         self_test(imm)
         print("Pin enforcement self-test OK", file=sys.stderr)
-        errors = scan_charts() + scan_dockerfiles()
+        errors = scan_charts() + scan_dockerfiles(REPO_ROOT, VERSIONS_PATH.read_text(encoding="utf-8"))
         refs = collect_refs(imm)
         baseline = load_baseline()
         errors += evaluate_images(refs, baseline, BASELINE_CEILING, imm)
