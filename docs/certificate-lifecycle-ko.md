@@ -88,10 +88,44 @@
 |---|---|---|
 | 모든 프로덕션 TLS 엔드포인트의 인벤토리 | **부분** | cert-manager Certificate의 정적 인벤토리는 있으나 저장되지 않음([`development.md:149-206`](development.md#L149-L206)); 소유자/목적 필드 없음; CNPG, Strimzi, k3s, Cilium 인증서는 미포함; "프로덕션 프로파일"은 아직 정의되지 않음(환경 프로파일 문서 참조) |
 | 갱신이 자동 또는 반복 가능하며 만료 전 테스트됨 | **부분** | cert-manager는 설계상 자동 갱신 [S1]; 갱신이 실행된 적 없고 강제 갱신 테스트도 없음 |
-| 만료 알림이 실행 가능 | **미충족** | 모니터링 스택 미배포; 알림 규칙 없음; preflight/릴리스에 만료 점검 없음 |
+| 만료 알림이 실행 가능 | **부분 (차트에 규칙 추가, 2026-12-08)** | cert-manager 메트릭 기반 vmalert 규칙 3개(3.1, D-ALERT-35). 아직 라이브 아님: 머지 후 `beluga-platform` ArgoCD 동기화 때 적재됨; 테스트 인증서로 알림을 발생시킨 적 없음; cert-manager 밖 인증서(C4-C7)와 preflight/릴리스 점검은 미포함 |
 | 매니페스트 수동 편집 없는 회전 | **부분(CA)** | 리프 회전은 매니페스트 편집 불필요. CA 신뢰 배포는 단일 CA로 덮어쓰는 1회성 Sync 훅 Job이라 CA 키 회전에 중첩 구간이 없음(분석이며 테스트하지 않음) |
 | 잘못된/만료 인증서가 fail closed | **부분** | 신뢰되지 않는 CA 거부는 라이브 테스트됨(`tests/10`); 만료 및 호스트명 불일치 사례는 테스트 없음 |
 | 보안 프로파일 검증이 신뢰 체인 배포를 확인 | **미충족** | 인벤토리 게이트는 발급자/호스트를 정적으로만 비교; ConfigMap 내용이나 체인의 라이브 점검 없음 |
+
+### 3.1 인증서 알림 (D-ALERT-35, 2026-12-08)
+
+[ADR-0011](adr/0011-alerting-vmalert-alertmanager-ko.md)의 vmalert 스택은 이미 cert-manager 컨트롤러(job `cert-manager`, 포트 9402)를
+스크레이프했지만 그 메트릭을 쓰는 규칙이 없었다. `gitops/charts/beluga-platform/files/observability/rules/certificates.yml`이
+4.2의 세 신호를 cert-manager가 관리하는 모든 Certificate(이 저장소가 정의하지 않는 barman-cloud 플러그인의 2개 포함)에 대해 추가한다:
+
+| 알림 | 식 | `for` | 심각도 |
+|---|---|---|---|
+| `CertificateNotReady` | `certmanager_certificate_ready_status{job="cert-manager",condition="True"} != 1` | 15m | warning |
+| `CertificateRenewalOverdue` | `time() - certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"} > 3600` | 5m | warning |
+| `CertificateExpiringSoon` | `certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"} - time() < 604800` | 5m | critical |
+
+- **메트릭 이름은 가정이 아니라 실측.** Vagrant 클러스터 VictoriaMetrics에 대한 읽기 전용 조회(cert-manager v1.21.1, 2026-12-08):
+  `ready_status`는 Certificate별·`condition`(True/False/Unknown)별 시계열, 레이블 `name`, `namespace`, `issuer_name`, `issuer_kind`;
+  `renewal_timestamp_seconds`와 `not_after_timestamp_seconds`는 발급된 Certificate마다 시계열 1개(6/6). `not_after`는 모든 시계열에서
+  이전 이름 `expiration_timestamp_seconds`와 같으며 규칙은 `not_after`를 쓴다. 컨트롤러 타깃만 내보낸다(cainjector·webhook은 아님).
+- **유예 1h (D4에 대한 구현 선택).** 클러스터 내 CA·자체서명 발급자는 즉시 서명한다. cert-manager는 실패한 발급을 기본 1h에서 32h까지
+  지수적으로 늘어나는 지연으로 재시도하고 일시적 실패는 5분 이내에 재시도하므로 [S5], `renewalTime` 후 1h + 5m은 첫 시도와 첫 재시도가 모두
+  실패했다는 뜻이다. 대안: 외부 검증이 필요한 발급자용 더 긴 유예(예: 24h). 현재 그런 발급자는 없다.
+- **하한 7d (D4에 대한 구현 선택).** 사용 중인 모든 `renewBefore`(저장소 리프 720h, CA 2920h, barman 플러그인 360h)보다 낮아 정상 갱신
+  경로에서는 발생하지 않는다. 갱신이 8일 이상 실패했거나 `renewBefore`·`duration`이 7일 미만인 인증서(현재 없음, 그런 인증서는 항상
+  발생)에서만 발생한다. 대안: 인증서별 갱신 창에 상대적인 하한. 지연 알림이 그 창을 덮으므로 불필요.
+- **식의 라이브 읽기 전용 확인(2026-12-08):** 세 식 모두 시계열 없음. 가장 가까운 갱신은 49일 뒤, 가장 가까운 `notAfter`는 79일 뒤.
+  라이브 vmalert는 아직 3개 그룹 23개 규칙을 평가한다. 4개 그룹 26개 규칙은 머지와 `beluga-platform` ArgoCD 동기화 뒤에만 나타나며
+  `tests/31`로 확인한다(이제 세 입력 시계열과 라이브 Certificate마다 `ready_status` 시계열도 요구).
+- **정적 게이트:** `check-alerting-pipeline.py`(알림별 정확한 식·창·심각도, 런북 링크, 음성 fixture 6개)와
+  `tests/test_alerting_pipeline_contract.py`. 고정된 v1.155.0 이미지의 `vmalert -dryRun`이 네 파일을 모두 파싱한다.
+- **미포함:** 컨트롤러가 멈추면 시계열이 사라진다(`up{job="cert-manager"}`의 `ScrapeTargetDown`과 테스트 31이 담당). cert-manager 밖
+  인증서(C4-C7), 소비자의 Secret 재로딩.
+
+대응: `kubectl describe certificate <name> -n <namespace>`와 최신 CertificateRequest에서 실패 조건을 확인하고, 발급자
+(`kubectl get clusterissuer beluga-internal-ca-issuer`)를 점검한다. 원인을 고친 뒤 `cmctl renew <name> -n <namespace>`로 재발급을 강제하고
+소비자가 새 인증서를 제공하는지 확인한다(4.3).
 
 ## 4. 제안 (모든 항목은 제안)
 
@@ -139,7 +173,7 @@
 | D1 | 외부 게이트웨이 인증서의 프로덕션 발급자(기업 CA, 공인 CA, 내부 CA만) | C1은 기업/공인 CA, C2는 내부 CA 유지; 프로파일 정의 후 결정 |
 | D2 | 내부 루트 보관(현재 클러스터 Secret) | 비프로덕션은 유지; 프로덕션은 오프라인/HSM 기반 루트 여부 결정 필요 |
 | D3 | CNPG 인증서를 cert-manager 아래로 이동할지 [S3] | CNPG 기본값(90일, 자동 갱신) 유지 후 모니터링 |
-| D4 | 알림 하한 및 유예 값 | 권고 수치 없음(공식 출처 없음). 저장소의 renewBefore 값(리프 720h, CA 2920h)과 소유자의 대응 시간을 기준으로 하한을 선택; 먼저 측정 |
+| D4 | 알림 하한 및 유예 값 | 권고 수치 없음(공식 출처 없음). D-ALERT-35(3.1) 이후 잠정값: 유예 1h, 하한 7d, 둘 다 사용 중 최단 renewBefore(360h)보다 낮음. 소유자가 대응 시간에 맞춰 조정 가능 |
 | D5 | 모니터링 스택(Prometheus/Alertmanager) vs 스크립트 전용 보고 | 이슈 #44/#45/#35와 함께 결정; 스택 권장 |
 | D6 | 인벤토리를 릴리스 증거로 저장할지 | 예, 릴리스 증거 번들에 포함 |
 
@@ -150,7 +184,7 @@
 3. 라이브 TLS 테스트에 만료 인증서 및 호스트명 불일치 사례 추가; 수락: 둘 다 fail closed.
 4. 소비자별 강제 갱신 및 리로드 테스트; 수락: 소비자별 결과 기록.
 5. 신뢰 번들 배포 설계 및 훈련(4.3); 수락: 핸드셰이크 실패 없는 CA 회전.
-6. D5 결정 후 알림 규칙; 수락: 하한 미만 테스트 인증서가 알림을 발생.
+6. 알림 규칙: **차트에 반영됨**(3.1, D-ALERT-35, ADR-0011의 vmalert 스택). 남은 수락: 동기화 후 `tests/31`이 26개 규칙으로 통과, 하한 미만 테스트 인증서가 알림을 발생(미실행).
 7. 이슈를 갱신할 때 오래된 배경 서술(cert-manager가 설치됨)을 정정.
 
 ## 출처
@@ -163,3 +197,4 @@
 | S2 | K3s, Certificate management: https://docs.k3s.io/cli/certificate |
 | S3 | CloudNativePG v1.30.0, Certificates: https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.30.0/docs/src/certificates.md |
 | S4 | cert-manager, Prometheus metrics: https://cert-manager.io/docs/devops-tips/prometheus-metrics/ |
+| S5 | cert-manager, FAQ (실패한 발급 재시도; 2026-12-08 접근): https://cert-manager.io/docs/faq/ |
