@@ -154,10 +154,12 @@
     `dockerfile.*`, `*.Dockerfile`, `*.dockerfile`, `Containerfile*`, `containerfile`, `containerfile.*`(`*.dockerignore`
     제외)을 `scripts/ci/dockerfile_verified_downloads.py`에 넘긴다.
     **줄·문자 규칙:** 파일을 바이트로 읽어 엄격한 UTF-8로 디코딩하고(잘못된 바이트는 실패, 앞의 UTF-8 BOM은 BuildKit처럼 버림),
-    줄은 `\n`으로만 나누며 줄 끝 `\r` 하나는 버린다(CRLF 허용). 공백은 스페이스와 탭뿐이다. Python과 BuildKit은 다른 줄바꿈·공백
-    (단독 `\r`, `\x0b`, `\x0c`, `\x1c`-`\x1f`, `\x85`, U+2028/U+2029)에서 다르게 동작하므로, 검사하는 모든 Dockerfile은 탭·줄바꿈·
-    줄 끝 `\r` 외의 제어 문자(C0, DEL, C1)와 U+2028/U+2029가 있으면 실패하고, 다운로드 `RUN`이 있는 Dockerfile은 ASCII만
-    허용한다. 이 규칙 아래에서 게이트는 BuildKit과 같이 지시어를 이어 붙인다: 줄 끝 백슬래시는 이어쓰기이고, 다음 줄은 구분자 없이
+    줄은 `\n`으로만 나누며 줄 끝 `\r` 하나는 버린다(CRLF 허용). Python과 BuildKit은 다른 줄바꿈과 공백 판정에서 다르게 동작하므로
+    (BuildKit은 빈 줄·주석 줄을 판단할 때 Go `unicode.IsSpace`로 자른다), 검사하는 모든 Dockerfile은 탭·줄바꿈·줄 끝 `\r` 외의
+    제어 문자(C0, DEL, C1), 그 밖의 Go 공백 문자(U+0085, U+00A0, U+1680, U+2000-U+200A, U+2028, U+2029, U+202F, U+205F, U+3000),
+    앞의 BOM이 아닌 U+FEFF가 있으면 실패하고, 다운로드 `RUN`이 있는 Dockerfile은 ASCII만 허용한다. 다운로드가 없는 Dockerfile의
+    한국어 주석 같은 비 ASCII 텍스트는 그대로 허용된다. 파서도 Go 공백 집합 전체로 자르므로 이 거부 목록을 나중에 완화해도
+    BuildKit과 맞는다. 이 규칙 아래에서 게이트는 BuildKit과 같이 지시어를 이어 붙인다: 줄 끝 백슬래시는 이어쓰기이고, 다음 줄은 구분자 없이
     붙으며, 이어쓰기 안의 빈 줄·주석 줄은 지시어를 끝내지 않고 건너뛴다(게이트 자신의 Dockerfile 검사도 같은 파서를 쓴다). 다운로드 `RUN`은 따옴표와
     백슬래시를 지운 뒤에도 `curl`이나 `wget`이 나오는 `RUN`이다(`c'u'rl`). 다운로드 `RUN`은 `set -e`(`-eu`, `-o errexit`)로
     시작하고 `set +e`/`set +o errexit`를 쓰지 않아야 한다. 다운로드는 `curl -f... -o <절대 경로> <url>` 또는
@@ -179,7 +181,11 @@
     지시어만 경로 표기 차단 목록으로 검사했다. 수정본(`4952f9a`)의 재검토에서는 Python의 `splitlines()`/`strip()`이 BuildKit과
     달리 단독 `\r`, 폼 피드, 수직 탭, `\x1c`, U+2028, `#` 앞의 `\x1f`에서 줄을 나누거나 잘라서
     `... | sha256sum -c - <구분자>LABEL x=1 || true`가 다시 게이트를 통과하고 BuildKit은 이를 `RUN`에 붙였다. 이제 게이트는 위의
-    줄·문자 규칙과 파일 허용 목록을 쓰며, 두 리뷰의 재현 사례는 모두 음성 픽스처이고 게이트 self-test가 빈 줄과 폼 피드 형태를 덮는다.
+    줄·문자 규칙과 파일 허용 목록을 쓴다. 세 번째 리뷰(`8501c7f`)에서는 파서가 스페이스와 탭만 잘랐지만 BuildKit은 Go
+    `unicode.IsSpace`로 자르므로, 다운로드가 없는 Dockerfile에서 `\x0b# x`, `\u3000# x`, NBSP만 있는 줄 같은 이어쓰기 줄이 게이트에서는
+    `RUN`을 끝냈고 BuildKit은 건너뛰고 다음 줄을 붙여 `curl ... | sh`(또는 jar 다운로드라 파일이 다운로드 파일로 인식조차 안 됨)를
+    숨겼다. 이제 파서는 Go 집합으로 자르고 그 문자들은 거부된다. 세 리뷰의 재현 사례는 모두 음성 픽스처이고, 게이트 self-test가 빈 줄·
+    폼 피드·전각 공백 형태를 덮는다.
   - *바꿔치기 테스트(오프라인, `make validate`에 포함):* `tests/test_dockerfile_verified_downloads.py`가 실제 Dockerfile에서
     해시 목록을 뽑고, 임시 디렉터리 아래 그 이름으로 틀린 바이트의 파일을 만든 뒤, Dockerfile 자신의
     `printf ... | sha256sum -c -` 파이프라인(경로를 바꿔 `sh`로, `sha256sum`이 있을 때)과 `hashlib` 재구현을 실행한다: 둘 다

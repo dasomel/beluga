@@ -8,12 +8,14 @@ one parser and reject any shape in which a substituted file could survive the bu
 
 Lines and instructions follow BuildKit's rules as far as this module enforces them: the file is decoded as strict
 UTF-8 (a leading BOM is dropped, as BuildKit does), lines are split on `\n` only (one line-final `\r` is dropped, so
-CRLF works), blanks are only space and tab, a trailing backslash (optionally followed by blanks) continues the
-instruction, the next line is appended as is (no separator), and comment lines and blank lines inside a continuation
-are skipped rather than ending it. Because Python and BuildKit disagree on other line breaks and whitespace (lone
-`\r`, `\x0b`, `\x0c`, `\x1c`-`\x1f`, `\x85`, U+2028/U+2029), every scanned Dockerfile must not contain a control
-character other than tab, newline and a line-final `\r` (C0, DEL, C1) or U+2028/U+2029, and a Dockerfile with a
-download `RUN` must be plain ASCII. Within those rules the parsers agree; outside them the file is rejected.
+CRLF works), blank and comment lines are recognised after trimming Go's `unicode.IsSpace` set (as BuildKit does), a
+trailing backslash (optionally followed by space/tab) continues the instruction, the next line is appended as is (no
+separator), and comment lines and blank lines inside a continuation are skipped rather than ending it. Because Python
+and BuildKit disagree on other line breaks and whitespace, every scanned Dockerfile must not contain a control
+character other than tab, newline and a line-final `\r` (C0, DEL, C1), any other Go whitespace character (U+0085,
+U+00A0, U+1680, U+2000-U+200A, U+2028, U+2029, U+202F, U+205F, U+3000) or a U+FEFF other than the leading BOM, and a
+Dockerfile with a download `RUN` must be plain ASCII. Within those rules the parsers agree; outside them the file is
+rejected.
 
 A download `RUN` is any `RUN` whose text mentions `curl`/`wget`, also after removing shell quotes and backslashes
 (`c'u'rl`, `c\\url`). Rules for each download `RUN`:
@@ -75,8 +77,14 @@ DIRECTIVE = re.compile(r"^\s*#\s*(syntax|escape|check)\s*=", re.I)
 CONTINUATION = re.compile(r"\\[ \t]*$")
 DOCKERFILE_GLOBS = ("Dockerfile*", "dockerfile", "dockerfile.*", "*.Dockerfile", "*.dockerfile", "Containerfile*",
                     "containerfile", "containerfile.*")
-BLANKS = " \t"
-LINE_SEPARATORS = frozenset({"\u2028", "\u2029"})
+# Go's unicode.IsSpace, which BuildKit uses to trim lines when it decides whether a line is blank or a comment
+# (isEmptyContinuationLine / isComment / trimLeadingWhitespace). The parser trims with the same set.
+GO_SPACE = ("\t\n\x0b\x0c\r \x85\xa0\u1680" + "".join(chr(c) for c in range(0x2000, 0x200b))
+            + "\u2028\u2029\u202f\u205f\u3000")
+BLANKS = GO_SPACE
+# Rejected in every scanned Dockerfile: Go whitespace other than space, tab, newline and a line-final CR (VT, FF and
+# a mid-line CR are control characters and rejected anyway), and U+FEFF anywhere but a leading BOM.
+REJECTED_CHARACTERS = frozenset(set(GO_SPACE) - {" ", "\t", "\n", "\r"}) | {"\ufeff"}
 
 
 def is_dockerfile_name(name: str) -> bool:
@@ -110,17 +118,19 @@ def split_lines(text: str) -> list:
 
 def character_findings(text: str, ascii_only: bool) -> list:
     """First offending character per line: control characters other than tab (after split_lines removed newlines
-    and a line-final CR), DEL, C1, U+2028/U+2029; with ascii_only also any non-ASCII character."""
+    and a line-final CR), DEL, C1, any other Go unicode.IsSpace character (U+0085, U+00A0, U+1680, U+2000-U+200A,
+    U+2028, U+2029, U+202F, U+205F, U+3000), U+FEFF (a leading BOM is removed first); with ascii_only also any
+    non-ASCII character."""
     findings = []
     for number, line in enumerate(split_lines(text), 1):
         for column, char in enumerate(line, 1):
             code = ord(char)
             if char == "\t":
                 continue
-            if code < 0x20 or code == 0x7f or 0x80 <= code <= 0x9f or char in LINE_SEPARATORS:
+            if code < 0x20 or code == 0x7f or 0x80 <= code <= 0x9f or char in REJECTED_CHARACTERS:
                 findings.append(Finding("character", number,
-                                        f"control or line-separator character U+{code:04X} at column {column}: BuildKit "
-                                        f"and this gate would split or trim the line differently"))
+                                        f"control, whitespace or BOM character U+{code:04X} at column {column}: "
+                                        f"BuildKit and Python split or trim lines differently on these"))
                 break
             if ascii_only and code > 0x7e:
                 findings.append(Finding("character", number,

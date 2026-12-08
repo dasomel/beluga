@@ -183,12 +183,15 @@ This section supersedes the rows and statements below where they disagree; secti
     `*.dockerignore`) to `scripts/ci/dockerfile_verified_downloads.py`.
     **Line and character rules:** the file is read as bytes and decoded as strict UTF-8 (invalid bytes fail; a leading
     UTF-8 BOM is dropped, as BuildKit does); lines are split on `\n` only, with one line-final `\r` dropped (CRLF is
-    fine); blanks are only space and tab. Python and BuildKit disagree on other line breaks and whitespace (lone `\r`,
-    `\x0b`, `\x0c`, `\x1c`-`\x1f`, `\x85`, U+2028/U+2029), so every scanned Dockerfile fails on a control character
-    other than tab, newline and a line-final `\r` (C0, DEL, C1) and on U+2028/U+2029, and a Dockerfile with a download
-    `RUN` must be plain ASCII. Under these rules the gate joins instructions as BuildKit does: a trailing backslash
-    continues, the next line is appended with no separator, and blank and comment lines inside a continuation are
-    skipped instead of ending it (the gate's own Dockerfile scan uses the same parser).
+    fine). Python and BuildKit disagree on other line breaks and on what counts as whitespace (BuildKit trims with Go's
+    `unicode.IsSpace` when it decides that a line is blank or a comment), so every scanned Dockerfile fails on a control
+    character other than tab, newline and a line-final `\r` (C0, DEL, C1), on any other Go whitespace character
+    (U+0085, U+00A0, U+1680, U+2000-U+200A, U+2028, U+2029, U+202F, U+205F, U+3000) and on U+FEFF other than the
+    leading BOM, and a Dockerfile with a download `RUN` must be plain ASCII. Non-ASCII text such as Korean comments
+    stays valid in Dockerfiles without a download. The parser also trims with the full Go whitespace set, so it would
+    still match BuildKit if that list were loosened. Under these rules the gate joins instructions as BuildKit does: a
+    trailing backslash continues, the next line is appended with no separator, and blank and comment lines inside a
+    continuation are skipped instead of ending it (the gate's own Dockerfile scan uses the same parser).
     A download `RUN` is a `RUN` that mentions `curl` or `wget`, also after removing quotes and backslashes (`c'u'rl`).
     Each download `RUN` must start with `set -e` (`-eu`, `-o errexit`) and never run `set +e`/`set +o errexit`; each
     download is `curl -f... -o <absolute path> <url>` or `wget -O <absolute path> <url>` with an `https` URL on
@@ -215,8 +218,12 @@ This section supersedes the rows and statements below where they disagree; secti
     `splitlines()`/`strip()` break and trim on characters BuildKit does not (lone `\r`, form feed, vertical tab,
     `\x1c`, U+2028, and `\x1f` before `#`), so `... | sha256sum -c - <sep>LABEL x=1 || true` again passed the gate
     while BuildKit joined it into the `RUN`. The gate now uses the line and character rules and the file allowlist
-    above; every repro from both reviews is a negative fixture, and the gate's self-test covers the blank-line and form-feed
-    forms.
+    above. The third review (`8501c7f`) found that the parser then trimmed only space and tab, while BuildKit trims with
+    Go's `unicode.IsSpace`: in a Dockerfile without a download, a continuation line such as `\x0b# x`, `\u3000# x` or a
+    line of only NBSP ended the `RUN` for the gate while BuildKit skipped it and joined the next line, hiding a
+    `curl ... | sh` (or a jar download, so that the file was not even treated as a download file). The parser now
+    trims with the Go set and those characters are rejected. Every repro from the three reviews is a negative fixture;
+    the gate's self-test covers the blank-line, form-feed and ideographic-space forms.
   - *Substitution test (offline, in `make validate`):* `tests/test_dockerfile_verified_downloads.py` extracts the hash
     list from the real Dockerfile, writes files with wrong bytes at those names under a temporary directory and runs the
     Dockerfile's own `printf ... | sha256sum -c -` pipeline (paths rewritten, under `sh`, when `sha256sum` exists) and a
