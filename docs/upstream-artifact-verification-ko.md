@@ -377,8 +377,16 @@
     아래의 모든 `*.sh`, `*.bash`, `*.tftpl`, `*.yaml`, `*.yml`, `*.json` 파일을 본다. 셸 줄(이어쓰기를 합치고 주석 줄은
     건너뜀): `--image=`/`--image `, `IMAGE`를 포함하는 대문자 이름으로의 대입(리터럴 또는 `${OVERRIDE:-<리터럴>}`),
     `image:`/`imageName:` 줄(heredoc), `"image": "..."` JSON, `docker`/`podman`/`nerdctl`/`crictl`/`ctr`의
-    `run`/`pull`/`create` 줄. YAML/JSON: `image`/`imageName` 키, 이름에 `IMAGE`가 든 env 항목, `IMAGE`가 든
-    Secret/ConfigMap `data`/`stringData` 키(Secret data는 base64 복호화, 플러그인 사이드카가 여기에 해당). 각 참조는 리터럴
+    `run`/`pull`/`create` 줄, `kubectl set image`와 `kustomize edit set image`의 모든 `이름=참조` 쌍(`*=참조` 포함, 리뷰
+    수정). YAML/JSON: `image`/`imageName` 키, 이름에 `IMAGE`가 든 env 항목, `IMAGE`가 든
+    Secret/ConfigMap `data`/`stringData` 키(Secret data는 base64 복호화, 플러그인 사이드카가 여기에 해당). Kustomization(`kustomization.yaml`,
+    `kustomization.yml`, `Kustomization`, 또는 `kind: Kustomization`/`Component`; 리뷰 수정): 각 `images:` 항목을
+    Kustomize가 써 넣을 참조(`newName` 또는 `name`, `newTag`, `digest`)로 풀어 다른 참조와 똑같이 검사하므로, 기록된
+    `repo:tag@sha256`가 아닌 재정의는 거부된다(리뷰 재현인 `newTag`만 있는 재정의는 태그만으로 실패); 인라인
+    `patches[].patch` 본문은 전략적 병합으로 따라가거나 `path`가 이미지를 가리키는 JSON 6902 연산으로 읽는다;
+    `replacements`, `helmCharts`, `helmGlobals`, `configurations`, `transformers`, `generators`, `components`, `vars`,
+    `openapi`, `crds`, 인라인 `patchesStrategicMerge`·`patchesJson6902` 항목, 원격 `resources` 항목, 모르는 `images` 키는
+    게이트가 따라가지 않으므로 실패한다(`patches: - path:` 파일은 같은 디렉터리의 파일이라 그 자체로 스캔된다). 각 참조는 리터럴
     `repo:tag@sha256:<64 hex>`이고 그 파일의 기록 하나, 즉 `VERSIONS.md` 표 행의 백틱 `<경로> IMAGE <repo:tag@sha256:...>`
     토큰과 같아야 한다; 같은 저장소·태그에 배포 고정(D-UPS-15; `docker.io/`·`docker.io/library/` 정규화)도 있으면 digest가
     일치해야 한다. 태그만·digest만·태그 없는 참조, 다른 digest, 기록 없는 참조, 한 파일에서 한 태그에 기록된 digest 둘,
@@ -388,7 +396,9 @@
     `@sha256:` 비고였던 두 digest, 값 불변)의 비고에 있다. 다른 `VERSIONS.md` 독자(배포 이미지 잠금, 버전 일관성 검사, 자산
     인벤토리)는 이 토큰을 읽지 않는다.
   - *규칙(업스트림 이미지 인벤토리):* `scripts/ci/bootstrap-upstream-images.yaml`은 잠금 항목마다 같은 SHA-256, 위 이미지
-    목록(없으면 빈 목록), 비고를 가진 항목 하나를 둔다. 잠금 항목이 새로 생기거나 바뀌거나 없어지면 새 내용의 이미지를 다시
+    목록(없으면 빈 목록), 비고, 선택적 `overridden_by`(나열된 참조를 적용 전에 모두 바꾸는 저장소 오버레이 디렉터리; Barman
+    플러그인 매니페스트뿐이며 디렉터리가 있어야 함)를 가진 항목 하나를 둔다. 그래서 나열된 태그만 있는 참조 31개는 배포되는
+    태그만 29개와 오버레이가 digest로 바꾸는 Barman 참조 2개다. 잠금 항목이 새로 생기거나 바뀌거나 없어지면 새 내용의 이미지를 다시
     인벤토리할 때까지 실패하므로, 새 업스트림 아티팩트가 검토 없이 이미지를 들여올 수 없다. 목록은 잠긴 바이트에서 뽑은
     검토 기록이다(매니페스트의 image 필드·env 값·base64 Secret 값; 부트스트랩의 `--set` 플래그로 `helm template`; k3s
     릴리스의 `k3s-images.txt`); CI는 내려받거나 다시 추출하지 않는다.
@@ -397,15 +407,23 @@
     바꾸면(사이드카는 base64 재인코딩) 바꿔치기로, 태그만으로 바꾸면 각각 실패; 기록을 바꾸거나 지우거나 둘로 만들거나
     태그만으로 바꾸면 실패; 삭제된 파일의 기록은 stale; 기록은 일관되지만 배포된 SeaweedFS 고정과 다른 하네스 digest는 실패;
     `kubectl debug --image`, `--image`가 쓰는 `*IMAGE*` 변수, heredoc, 오버레이 패치, `csp/` JSON 매니페스트, cloud-init
-    `ctr images pull`, `docker run`, 명령 치환의 새 태그만 있는 참조는 각각 실패. 업스트림: 저장소 인벤토리가 잠금과
+    `ctr images pull`, `docker run`, 명령 치환의 새 태그만 있는 참조는 각각 실패. 리뷰 재현: Barman `kustomization.yaml`에
+    `images: [{name: ghcr.io/cloudnative-pg/plugin-barman-cloud, newTag: v0.15.0}]`을 덧붙이면 태그만으로 실패; 맞는
+    digest를 준 같은 재정의는 기록 없음으로 실패하고 kustomization에 기록하면 통과하며, 다른 digest나 `newName`은 실패;
+    `replacements`, `helmCharts`, `components`, 인라인 `patchesJson6902`, `busybox:1.36`을 넣는 인라인 JSON 패치는 실패;
+    `scripts/common/barman-cloud-plugin.sh`의 `kubectl -n cnpg-system set image deployment/barman-cloud
+    barman-cloud=busybox:1.36`, 두 번째 쌍, `*=busybox:1.36`, 바꿔치기한 digest, v0.15.0으로의 `kustomize edit set image`는
+    각각 실패(열두 경우 모두 첫 D-UPS-17 커밋에서는 통과했다). 업스트림: 저장소 인벤토리가 잠금과
     일치; 잠금 항목 변경·추가·삭제는 실패; APISIX 반복문 URL은 잠금에 있음. 게이트 self-test가 같은 규칙을 인라인
     픽스처로 덮는다.
   - *증명하는 것:* 저장소의 부트스트랩 텍스트가 실행하거나 적용하는 이미지는 `VERSIONS.md` 변경 없이 태그만이거나 다른
     digest로 바뀔 수 없고, 모든 업스트림 아티팩트의 이미지는 그 SHA-256에 묶인 검토 목록에 있다. *증명하지 않는 것:*
     이미지 바이트를 가져오지 않는다(pull 시 런타임이 digest와 대조); 실행 시 환경 변수 재정의(`FSYNC_TEST_IMAGE`)는
     보지 못한다; `scripts/` 아래의 Python 등 다른 언어는 파싱하지 않는다(이미지를 실행하는 것은 없음); 실행 시 조립되는
-    이미지 이름은 위 규칙이 변수를 보는 곳에서만 잡힌다; 업스트림 아티팩트 안의 태그만 있는 이미지 31개는 그대로다(5절의
-    소유자 결정 D9); 인벤토리는 CI에서 다시 추출하지 않는다. `tests/`의 점검 파드는 부트스트랩이 아니라 스캔하지 않는다(네
+    이미지 이름은 위 규칙이 변수를 보는 곳에서만 잡힌다; JSON의 `value` 필드로 이미지를 바꾸는 `kubectl patch`는 읽지
+    않는다(부트스트랩 스크립트에 이미지를 바꾸는 `kubectl patch`는 없음); 게이트가 따라가지 않는 Kustomize 필드는 이해하는
+    대신 거부한다; 업스트림 아티팩트 안의 배포되는 태그만 있는 이미지 29개는 그대로다(나열 31개 중 2개는 Barman 오버레이가
+    대체; 5절의 소유자 결정 D9); 인벤토리는 CI에서 다시 추출하지 않는다. `tests/`의 점검 파드는 부트스트랩이 아니라 스캔하지 않는다(네
     개가 아직 태그만 있는 `curlimages/curl:8.21.0`: 테스트 08, 09, 12, 16).
   - *채택하지 않은 대안:* (a) 업스트림 오퍼레이터·차트·k3s 이미지를 지금 고정(Argo CD, cert-manager, CNPG, Kafka 이미지
     맵을 포함한 Strimzi, MetalLB, Flink 오퍼레이터에 Kustomize 오버레이나 `--set` digest; k3s 레지스트리 미러나 에어갭 이미지
@@ -413,7 +431,7 @@
     busybox용 `VERSIONS.md` 컴포넌트 행: 라이선스 정책·`NOTICE`·SBOM에 새 컴포넌트와 라이선스; (c) CI에서 인벤토리 재추출:
     모든 업스트림 호스트로의 네트워크 접근이 필요.
 
-**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13·D-UPS-15·D-UPS-16·D-UPS-17 이후): digest 고정된 차트 이미지·Dockerfile 베이스·부트스트랩 이미지의 바이트(저장소 게이트는 배포 digest, Dockerfile 베이스 digest, 부트스트랩 이미지 digest를 `VERSIONS.md` 기록에 묶지만 이미지 바이트를 가져오지는 않음), SHA-256으로 잠긴 업스트림 매니페스트·차트·k3s 바이너리 안의 태그만 있는 이미지 31개(인벤토리만 있고 고정 안 됨: 소유자 결정 D9),
+**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13·D-UPS-15·D-UPS-16·D-UPS-17 이후): digest 고정된 차트 이미지·Dockerfile 베이스·부트스트랩 이미지의 바이트(저장소 게이트는 배포 digest, Dockerfile 베이스 digest, 부트스트랩 이미지 digest를 `VERSIONS.md` 기록에 묶지만 이미지 바이트를 가져오지는 않음), SHA-256으로 잠긴 업스트림 매니페스트·차트·k3s 바이너리 안의 배포되는 태그만 있는 이미지 29개(나열 31개 중 2개는 Barman 오버레이가 digest로 대체; 인벤토리만 있고 고정 안 됨: 소유자 결정 D9),
 apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증). Vagrant 박스는 고정되었고 `scripts/up.sh` 사전 점검이 잠금과 대조한다(D-UPS-13). Vagrant 자체는 카탈로그 checksum을 검증한다.
 
 **다음 단계(이번 범위 밖):**
@@ -436,7 +454,7 @@ apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증
 8. **D-UPS-17 완료(#103):** 부트스트랩 텍스트의 이미지 참조 4개(`busybox:1.36` 점검과 fsync 하네스는 버전 변경 없이
    고정, Barman 플러그인·사이드카 digest는 잠금 기록으로 옮김)가 파일별 `VERSIONS.md` 기록과 같아야 하고, SHA-256으로
    잠긴 모든 업스트림 아티팩트에 그 SHA-256에 묶인 검토된 이미지 인벤토리가 있다(위 D-UPS-17 항목 참고). 그 아티팩트
-   안의 태그만 있는 이미지 31개 고정은 D9다.
+   안의 배포되는 태그만 있는 이미지 29개(나열 31개, 2개는 Barman 오버레이가 대체) 고정은 D9다.
 9. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
 
 ### D-UPS-8: Pod 시작 시 해시 검증 Python 잠금 파일 (2026-12-03)
@@ -698,7 +716,7 @@ Buildx와 기본 빌드 정책을 바꿀 수 있다; 그때 다른 호스트를 
 | D6 | 검증된 apply 뒤의 `|| true`를 CNPG/Strimzi/Flink 오퍼레이터에 유지할지 | 서면 사유가 없으면 제거 |
 | D7 | 오프라인 설치 프로파일을 지금 범위에 넣을지, 번들은 누가 유지할지 | #10 및 환경 프로파일 소유자와 함께 결정; D3 이전에는 시작하지 않음 |
 | D8 | ~~CI의 beluga-manager SHA를 `ci.yml`과 `release.yml`에서 하나의 값으로 고정~~ | D-MONO-2로 해결: pin 없음 |
-| D9 | 잠긴 업스트림 아티팩트 안의 태그만 있는 이미지 31개(Argo CD, cert-manager, CNPG, Kafka 브로커 이미지 맵을 포함한 Strimzi, MetalLB, Flink 오퍼레이터, k3s 시스템 이미지; D-UPS-17 인벤토리) 고정, busybox에 별도 `VERSIONS.md` 행을 둘지 | 컴포넌트마다 다음 버전 상향 때: digest 오버레이나 `--set` digest, 클러스터에서 라이브 검증; busybox는 라이선스 정책이 추가하지 않는 한 비고 기록으로 둔다 |
+| D9 | 잠긴 업스트림 아티팩트 안의 배포되는 태그만 있는 이미지 29개(나열 31개에서 저장소 오버레이가 digest로 바꾸는 Barman 플러그인 참조 2개를 뺀 것; Argo CD, cert-manager, CNPG, Kafka 브로커 이미지 맵을 포함한 Strimzi, MetalLB, Flink 오퍼레이터, k3s 시스템 이미지; D-UPS-17 인벤토리) 고정, busybox에 별도 `VERSIONS.md` 행을 둘지 | 컴포넌트마다 다음 버전 상향 때: digest 오버레이나 `--set` digest, 클러스터에서 라이브 검증; busybox는 라이선스 정책이 추가하지 않는 한 비고 기록으로 둔다 |
 
 ## 6. 후속 구현 작업 (순서대로, 작게)
 

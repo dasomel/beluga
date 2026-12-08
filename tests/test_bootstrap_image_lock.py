@@ -3,7 +3,8 @@
 
 Every image reference the bootstrap and cluster scripts run or apply from repository text (scripts/ and csp/: a
 `kubectl run --image=`, an `*IMAGE*=` default, heredoc `image:` lines, overlay/manifest image fields, env and Secret
-`*IMAGE*` values) must be a literal repo:tag@sha256 equal to its `<path> IMAGE <pin>` record in a VERSIONS.md table row
+`*IMAGE*` values, `kubectl set image` pairs, Kustomization `images:` entries and inline patches) must be a literal
+repo:tag@sha256 equal to its `<path> IMAGE <pin>` record in a VERSIONS.md table row
 (scripts/ci/check-pin-enforcement.py, scan_bootstrap_images). Every SHA-256-locked upstream artifact must have an
 entry with the same SHA-256 and its image list in scripts/ci/bootstrap-upstream-images.yaml (scan_upstream_images).
 These tests copy scripts/, csp/ and VERSIONS.md into a temporary root, change one reference or record, and run the
@@ -167,6 +168,72 @@ class BootstrapImageLockTests(unittest.TestCase):
                 errors = self.scan(tmp)
                 self.assertTrue(any(e.startswith(f"{rel}:") for e in errors), errors)
 
+    def test_kustomize_images_override_fails(self):
+        """Review repro (HIGH): an `images:` override in the Barman overlay rendered tag-only v0.15.0 and passed."""
+        rel = "scripts/gitops/barman-cloud-plugin/kustomization.yaml"
+        repro = "images: [{name: ghcr.io/cloudnative-pg/plugin-barman-cloud, newTag: v0.15.0}]\n"
+        tmp = self.copy_tree()
+        with (tmp / rel).open("a", encoding="utf-8") as handle:
+            handle.write(repro)
+        errors = self.scan(tmp)
+        self.assertTrue(any(e.startswith(f"{rel}:") and "ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.15.0" in e
+                            and "tag-only" in e for e in errors), errors)
+        # Same override with the digest but no record for the kustomization: unrecorded.
+        tmp = self.copy_tree()
+        digest = DIGEST.search(PLUGIN).group(0)
+        with (tmp / rel).open("a", encoding="utf-8") as handle:
+            handle.write(f"images:\n- name: ghcr.io/cloudnative-pg/plugin-barman-cloud\n  newTag: v0.16.0\n"
+                         f"  digest: {digest}\n")
+        errors = self.scan(tmp)
+        self.assertTrue(any(e.startswith(f"{rel}:") and "not recorded in VERSIONS.md" in e for e in errors), errors)
+        # Recorded for the kustomization: passes (reject unless recorded).
+        versions = VERSIONS.replace(f"`scripts/gitops/barman-cloud-plugin/plugin-deployment.yaml IMAGE {PLUGIN}`",
+                                    f"`scripts/gitops/barman-cloud-plugin/plugin-deployment.yaml IMAGE {PLUGIN}` "
+                                    f"`{rel} IMAGE {PLUGIN}`")
+        self.assertEqual(self.scan(tmp, versions), [])
+        # A recorded entry with another digest, or a newName, fails.
+        for override in (f"  newTag: v0.16.0\n  digest: {flip(digest)}\n",
+                         f"  newName: example.invalid/barman\n  newTag: v0.16.0\n  digest: {digest}\n"):
+            with self.subTest(override=override):
+                tmp = self.copy_tree()
+                with (tmp / rel).open("a", encoding="utf-8") as handle:
+                    handle.write(f"images:\n- name: ghcr.io/cloudnative-pg/plugin-barman-cloud\n{override}")
+                self.assertTrue(any(e.startswith(f"{rel}:") for e in self.scan(tmp, versions)))
+
+    def test_kustomize_fields_the_gate_does_not_follow_fail(self):
+        rel = "scripts/gitops/barman-cloud-plugin/kustomization.yaml"
+        for extra in ("replacements:\n- source: {kind: Secret, name: x}\n  targets: []\n",
+                      "helmCharts:\n- name: c\n  repo: https://example.invalid\n",
+                      "components:\n- ../c\n",
+                      "patchesJson6902:\n- target: {kind: Deployment, name: barman-cloud}\n  patch: |\n"
+                      "    - op: replace\n      path: /spec/template/spec/containers/0/image\n      value: x:1\n",
+                      "patches:\n- target: {kind: Deployment}\n  patch: |\n    - op: replace\n"
+                      "      path: /spec/template/spec/containers/0/image\n      value: busybox:1.36\n"):
+            with self.subTest(extra=extra.splitlines()[0]):
+                tmp = self.copy_tree()
+                with (tmp / rel).open("a", encoding="utf-8") as handle:
+                    handle.write(extra)
+                errors = self.scan(tmp)
+                self.assertTrue(any(e.startswith(f"{rel}") for e in errors), errors)
+
+    def test_kubectl_set_image_fails(self):
+        """Review repro (MEDIUM): `kubectl set image` in a bootstrap script passed."""
+        rel = "scripts/common/barman-cloud-plugin.sh"
+        cases = (
+            "kubectl -n cnpg-system set image deployment/barman-cloud barman-cloud=busybox:1.36\n",
+            f"kubectl -n cnpg-system set image deployment/barman-cloud a={PLUGIN} barman-cloud=busybox:1.36\n",
+            "kubectl set image deployment/barman-cloud '*=busybox:1.36'\n",
+            f"kubectl set image deployment/barman-cloud barman-cloud={PLUGIN.replace('6404', '6405')}\n",
+            "kustomize edit set image ghcr.io/cloudnative-pg/plugin-barman-cloud=ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.15.0\n",
+        )
+        for line in cases:
+            with self.subTest(line=line):
+                tmp = self.copy_tree()
+                with (tmp / rel).open("a", encoding="utf-8") as handle:
+                    handle.write(line)
+                errors = self.scan(tmp)
+                self.assertTrue(any(e.startswith(f"{rel}:") for e in errors), errors)
+
     def test_minimum_counts_fail_closed(self):
         errors = pin.scan_bootstrap_images(self.copy_tree(), VERSIONS, (len(EXPECTED) + 1, len(EXPECTED)))
         self.assertTrue(any("coverage silently vanished" in e for e in errors), errors)
@@ -204,6 +271,16 @@ class UpstreamImageInventoryTests(unittest.TestCase):
                     "quay.io/metallb/controller:v0.16.1", "ghcr.io/apache/flink-kubernetes-operator:79d730b",
                     "docker.io/rancher/mirrored-coredns-coredns:1.14.7"):
             self.assertIn(ref, images)
+
+    def test_deployed_tag_only_count_excludes_the_overlay_replaced_refs(self):
+        inventory = pin.yaml.safe_load(pin.UPSTREAM_IMAGES_PATH.read_text(encoding="utf-8"))
+        tag_only = {i for e in inventory["artifacts"] for i in e["images"] if "@sha256:" not in i}
+        replaced = {i for e in inventory["artifacts"] if e.get("overridden_by") for i in e["images"]}
+        self.assertEqual((len(tag_only), len(tag_only - replaced)), (31, 29))
+        self.assertEqual(replaced, {PLUGIN.split("@")[0], SIDECAR.split("@")[0]})
+        bad = {"artifacts": [{**e, "overridden_by": "no/such/dir"} if e.get("overridden_by") else e
+                             for e in inventory["artifacts"]]}
+        self.assertTrue(pin.evaluate_upstream_images(pin.load_upstream_lock(LOCK), bad))
 
     def test_apisix_crd_loop_urls_are_locked(self):
         """The CRD loop builds its fetch_verified URLs from variables, which check-upstream-artifacts.py cannot match

@@ -11,6 +11,8 @@
 # their image fields, env values and base64 Secret values; charts with `helm template` and the bootstrap's own --set
 # flags (03-cni-metallb.sh, 01-argocd-bootstrap.sh); the k3s binary from the same release's k3s-images.txt.
 # CI does not re-download: the list is a reviewed record tied to the sha256, not a live extraction.
+# `overridden_by` (optional) names the repository overlay that replaces every listed reference before it is applied;
+# those references are counted as replaced, not as deployed tag-only (31 tag-only listed, 29 deployed tag-only).
 artifacts:
   - url: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml
     sha256: a32bf36a437071a1f563ebf9e81c8a39fba9057c17db7d5d041afb7b6e3f4afe
@@ -39,6 +41,7 @@ artifacts:
     images:
       - ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0
       - ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0
+    overridden_by: scripts/gitops/barman-cloud-plugin
     note: >-
       Applied only through the overlay scripts/gitops/barman-cloud-plugin/, which replaces both tag-only references
       with digests (bootstrap image lock, D-UPS-17); neither tag-only reference is deployed.
