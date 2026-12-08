@@ -386,6 +386,11 @@ vagrant ssh worker-3 -c 'sudo FSYNC_TEST_CYCLES="control fsync syncattr fsync-sy
 vagrant ssh worker-3 -c 'sudo bash -s -- --cleanup' < scripts/ops/seaweedfs-fsync-crash-test.sh
 ```
 
+D-UPS-17부터 하네스 이미지 기본값은 배포된 SeaweedFS 고정을 ctr용 정식 이름으로 쓴 것이다
+(`docker.io/chrislusf/seaweedfs:4.41@sha256:43b7...`, `VERSIONS.md`에 기록). ctr는 내려받을 때 쓴 이름 그대로만
+이미지를 찾고, digest로 내려받은 파드 이미지는 그 이름으로 저장되지 않으므로, 사전 점검이 이미지가 없다고 하면 출력된
+이름으로 내려받는다(`k3s ctr -n k8s.io images pull <그 이름>`).
+
 사이클: `control`(규칙 없음), `fsync`(접두사에 `fs.configure -fsync`, #429의 규칙),
 `syncattr`(규칙 없이 데이터 디렉터리에 `chattr +S`를 걸어 새 파일을 동기 쓰기로 만든다),
 `fsync-syncattr`(둘 다). 종료 코드 0 = control이 아닌 사이클이 모두 보존했고 control은 잃었다,

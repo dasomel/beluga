@@ -14,6 +14,10 @@
    `COPY --from=`, `RUN --mount=...,from=`)는 VERSIONS.md 표 행의 `<Dockerfile 경로> FROM <repo:tag@sha256:>` 기록과
    정확히 같아야 한다(다른 digest·미기록·태그만·해석 불가 ARG = FAIL, 쓰이지 않는 기록도 FAIL). Application의
    spec.sourceHydrator, 원격 `chart:` 소스, path 없는 소스, ApplicationSet처럼 게이트가 렌더하지 않는 형태는 FAIL.
+5) D-UPS-17: scripts/·csp/의 부트스트랩 이미지(`--image=`, `*IMAGE*=` 기본값, heredoc `image:`, 오버레이·매니페스트의
+   image/env/Secret·ConfigMap *IMAGE* 값)는 VERSIONS.md 표 행의 `<경로> IMAGE <repo:tag@sha256:>` 기록과 같아야 한다(태그만·
+   다른 digest·미기록·해석 불가 변수 = FAIL, 쓰이지 않는 기록도 FAIL, 배포 고정과 다른 digest도 FAIL). 잠긴 업스트림
+   아티팩트(configs/upstream-artifacts.sha256)마다 bootstrap-upstream-images.yaml에 같은 SHA-256과 이미지 목록이 있어야 한다.
 
 D3: 환경변수 PIN_BASE_REF(예: origin/main)가 있으면 베이스 ref의 베이스라인/천장 대비 증가를 FAIL한다.
 없으면 명시적으로 skip(로컬 실행 보호). CI는 전체 이력을 가져오고 PR 이벤트의
@@ -25,6 +29,7 @@ stale로 FAIL이라 반드시 삭제(=천장 하향)해야 한다. 탈출구: di
 """
 from __future__ import annotations
 
+import base64
 import importlib.util
 import os
 import re
@@ -355,6 +360,452 @@ def scan_dockerfiles(root: Path = REPO_ROOT, versions_text: str | None = None,
             errors.append(f"only {got} {label} found, expected at least {minimum} — base lock coverage silently vanished")
     print(f"Dockerfile base lock: {count} external base reference(s) in {len(found)} Dockerfile(s) checked against "
           "VERSIONS.md (D-UPS-16)")
+    return errors
+
+
+# D-UPS-17 (#103): bootstrap image lock. The bootstrap and cluster scripts run or apply images outside the ArgoCD
+# renders: a `kubectl run --image=` probe, an `*IMAGE*=` shell default, overlays and manifests under scripts/ and csp/
+# (the CNPG Barman Cloud plugin overlay, including the sidecar reference the plugin reads base64-encoded from a Secret).
+# Every such reference must be a literal `repo:tag@sha256:<64 hex>` equal to the one VERSIONS.md record for that file:
+# a backticked `<path> IMAGE <repo:tag@sha256:...>` token in a table row (per file, like the D-UPS-16 base records, and
+# invisible to the deployed-image lock and the other VERSIONS.md readers, whose patterns need the repository right after
+# the backtick). When the same repository and tag (docker.io/ and docker.io/library/ normalised away) also has a
+# deployed pin (D-UPS-15), the digests must agree. Shell constructs scanned, per logical line (comments skipped):
+#   --image=<ref> / --image <ref>; NAME=<ref> or NAME="${OVERRIDE:-<ref>}" for upper-case NAME containing IMAGE;
+#   `image:`/`imageName:` YAML lines (heredocs) and `"image": "<ref>"` JSON; docker/podman/nerdctl/crictl/ctr
+#   run|pull|create lines (their image-shaped literal tokens, or an *IMAGE* variable; neither = fail closed);
+#   `kubectl set image` / `kustomize edit set image` name=ref pairs (including `*=ref`).
+# A variable in these places must name a checked IMAGE assignment of the same file; anything else fails closed.
+# YAML/JSON files: `image`/`imageName` keys, env entries whose name contains IMAGE, and Secret/ConfigMap data and
+# stringData keys containing IMAGE (Secret `data` base64-decoded). Kustomizations: each `images:` entry resolved to
+# the reference Kustomize writes (newName/name, newTag, digest), inline patches walked, and fields the gate does not
+# follow (`replacements`, `helmCharts`, generators/transformers, components, inline legacy patches, remote resources)
+# rejected (review fix). Limits: an environment override at run time (for
+# example FSYNC_TEST_IMAGE) is not seen; Python and other languages under scripts/ are not parsed (none runs an image);
+# scripts/ci (the gates and their fixtures) is not scanned. Images inside SHA-256-locked upstream content (operator
+# manifests, Helm chart archives, the k3s binary) are not in the repository text; they are inventoried per lock entry in
+# scripts/ci/bootstrap-upstream-images.yaml, which must list every lock entry with its current SHA-256 (fail closed on a
+# new, changed or removed lock entry, so a new upstream artifact cannot bring images in unreviewed).
+BOOTSTRAP_IMAGE_DIRS = ("scripts", "csp")
+BOOTSTRAP_IMAGE_SKIP = (("scripts", "ci"),)
+BOOTSTRAP_LINE_SUFFIXES = (".sh", ".bash", ".tftpl")
+BOOTSTRAP_YAML_SUFFIXES = (".yaml", ".yml", ".json")
+MIN_BOOTSTRAP_IMAGE_FILES, MIN_BOOTSTRAP_IMAGES = 4, 4  # D-UPS-17: dnsmasq probe, fsync harness, Barman plugin, sidecar
+IMAGE_RECORD = re.compile(r"`(?P<file>[A-Za-z0-9._/-]+) IMAGE (?P<ref>[^`\s]+)`")
+IMAGE_RECORD_LOOSE = re.compile(r"`[^`]*\bIMAGE\b[^`]*`")
+SH_IMAGE_FLAG = re.compile(r"(?:^|\s)--image(?:=|\s+)(?P<v>\"[^\"]*\"|'[^']*'|[^\s;|&)]+)")
+SH_IMAGE_ASSIGN = re.compile(r"(?:^|[\s;&(])(?:(?:export|local|readonly|declare(?:\s+-\w+)*)\s+)?"
+                             r"(?P<name>(?:[A-Z_][A-Z0-9_]*)?IMAGE[A-Z0-9_]*)=(?P<v>\"[^\"]*\"|'[^']*'|[^\s;|&)]*)")
+SH_IMAGE_KEY = re.compile(r"(?:^\s*-?\s*|\{\s*|,\s*)[\"']?(?:image|imageName)[\"']?\s*:\s*(?P<v>\"[^\"]*\"|'[^']*'|[^\s,}#]+)")
+# A container runtime run/pull/create on a literal command name (`ctr images pull`, `docker run`, ...). Its image is the
+# image-shaped literal token or an *IMAGE* variable on the line; a line with neither fails closed.
+SH_RUNTIME = re.compile(r"\b(?:docker|podman|nerdctl|crictl|ctr)\b(?:\s+-{1,2}[A-Za-z][\w.-]*(?:[= ]\S+)?)*?"
+                        r"\s+(?:images?\s+|image\s+)?(?:run|pull|create)\b(?P<rest>.*)$")
+IMAGE_SHAPED = re.compile(r"(?:[a-z0-9][a-z0-9.-]*(?::\d+)?/)?[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*"
+                          r"(?::[A-Za-z0-9][A-Za-z0-9._-]*)?(?:@sha256:[0-9A-Za-z]+)?")
+SH_VAR_ONLY = re.compile(r"\$(?:\{(?P<b>[A-Za-z_][A-Za-z0-9_]*)\}|(?P<n>[A-Za-z_][A-Za-z0-9_]*))")
+SH_DEFAULT = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?-(?P<d>[^${}]+)\}")
+IMAGE_FIELDS = frozenset({"image", "imageName"})
+KUSTOMIZE_UNFOLLOWED = ("replacements", "helmCharts", "helmGlobals", "configurations", "transformers", "generators",
+                        "components", "vars", "openapi", "crds")
+# `kubectl set image <resource> <container>=<ref> ...` and `kustomize edit set image <name>=<ref>` (review fix): every
+# name=ref pair (including `*=ref`) is a reference.
+SH_SET_IMAGE = re.compile(r"(?:\bkubectl\b.*?\bset\s+image|\bkustomize\b.*?\bedit\s+set\s+image)\b(?P<rest>.*)$")
+UPSTREAM_LOCK_PATH = REPO_ROOT / "configs" / "upstream-artifacts.sha256"
+UPSTREAM_IMAGES_PATH = Path(__file__).resolve().parent / "bootstrap-upstream-images.yaml"
+
+
+def _unquote(value: str) -> str:
+    return value[1:-1] if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'" else value
+
+
+def _logical_shell_lines(text: str):
+    """(first line number, joined line) with backslash continuations joined and full-line comments dropped."""
+    buf, start = "", 0
+    for number, raw in enumerate(text.splitlines(), 1):
+        if not buf:
+            start = number
+            if raw.lstrip().startswith("#"):
+                continue
+        if raw.endswith("\\"):
+            buf += raw[:-1] + " "
+            continue
+        yield start, buf + raw
+        buf = ""
+    if buf:
+        yield start, buf
+
+
+def shell_image_refs(rel: str, text: str) -> tuple[list[tuple[int, str, str]], list[str]]:
+    """(line, construct, literal reference) for one shell-like file, plus fail-closed errors."""
+    refs: list[tuple[int, str, str]] = []
+    errors: list[str] = []
+    assigned: set[str] = set()
+    uses: list[tuple[int, str, str]] = []
+    for number, line in _logical_shell_lines(text):
+        for match in SH_IMAGE_ASSIGN.finditer(line):
+            value = _unquote(match.group("v"))
+            default = SH_DEFAULT.fullmatch(value)
+            literal = default.group("d") if default else value
+            if not literal or "$" in literal or "`" in literal:
+                errors.append(f"{rel}:{number}: {match.group('name')}={match.group('v')} is not a literal image "
+                              "reference (or ${OVERRIDE:-<literal>}) — cannot verify it (fail closed) (D-UPS-17)")
+                continue
+            assigned.add(match.group("name"))
+            refs.append((number, f"{match.group('name')}=", literal))
+        for kind, pattern in (("--image", SH_IMAGE_FLAG), ("image:", SH_IMAGE_KEY)):
+            for match in pattern.finditer(line):
+                uses.append((number, kind, _unquote(match.group("v"))))
+        set_image = SH_SET_IMAGE.search(line)
+        if set_image:
+            pairs = [t.strip("\"'") for t in set_image.group("rest").split()]
+            pairs = [t.split("=", 1)[1] for t in pairs if "=" in t and not t.startswith("-")]
+            if not pairs:
+                errors.append(f"{rel}:{number}: set image without a literal name=image pair — cannot "
+                              "verify it (fail closed) (D-UPS-17)")
+            uses += [(number, "set image", ref) for ref in pairs]
+        runtime = SH_RUNTIME.search(line)
+        if runtime:
+            images = []
+            for token in runtime.group("rest").split():
+                token = token.strip("\"'()")
+                if token.startswith("-") or "=" in token or "://" in token:
+                    continue
+                var = SH_VAR_ONLY.fullmatch(token)
+                if var and "IMAGE" in (var.group("b") or var.group("n")):
+                    images.append(token)
+                elif "$" not in token and IMAGE_SHAPED.fullmatch(token) and (":" in token or "@" in token):
+                    images.append(token)
+            if not images:
+                errors.append(f"{rel}:{number}: container runtime command without an identifiable image (a literal "
+                              "repo:tag@sha256 or an *IMAGE* variable) — cannot verify it (fail closed) (D-UPS-17)")
+            uses += [(number, "runtime", image) for image in images]
+    for number, kind, value in uses:
+        if "$" not in value:
+            refs.append((number, kind, value))
+            continue
+        var = SH_VAR_ONLY.fullmatch(value)
+        name = var and (var.group("b") or var.group("n"))
+        if not name or name not in assigned:
+            errors.append(f"{rel}:{number}: {kind} {value!r} is not a literal and not a checked *IMAGE* assignment "
+                          "of this file — cannot verify the image (fail closed) (D-UPS-17)")
+    return refs, errors
+
+
+def _walk_bootstrap_yaml(node: object, out: list[str], errors: list[str], where: str) -> None:
+    if isinstance(node, dict):
+        kind = node.get("kind")
+        if kind in ("Secret", "ConfigMap"):
+            for section in ("data", "stringData", "binaryData"):
+                for key, value in (node.get(section) or {}).items():
+                    if "IMAGE" not in str(key).upper():
+                        continue
+                    if section == "stringData" or (kind == "ConfigMap" and section == "data"):
+                        out.append(str(value))
+                        continue
+                    try:
+                        out.append(base64.b64decode("".join(str(value).split()), validate=True).decode("utf-8"))
+                    except (ValueError, UnicodeDecodeError) as exc:
+                        errors.append(f"{where}: {kind} {section}.{key} is not base64 UTF-8 ({exc}) (fail closed)")
+        if "IMAGE" in str(node.get("name", "")).upper() and isinstance(node.get("value"), str):
+            out.append(node["value"])
+        for key, value in node.items():
+            if key in {"image", "imageName"} and isinstance(value, str):
+                out.append(value)
+            elif not (kind in ("Secret", "ConfigMap") and key in ("data", "stringData", "binaryData")):
+                _walk_bootstrap_yaml(value, out, errors, where)
+    elif isinstance(node, list):
+        for item in node:
+            _walk_bootstrap_yaml(item, out, errors, where)
+
+
+def json6902_image_refs(rel: str, ops: list, errors: list[str]) -> list[str]:
+    """Image references a JSON 6902 operation list sets (inline Kustomize patch or a patch file; review fix). An op
+    whose path ends in an image field (image, imageName) must carry a string reference; an add/replace/copy/move on
+    such a path without one fails closed; any other op's value is walked like a manifest."""
+    out: list[str] = []
+    for op in ops:
+        if not isinstance(op, dict):
+            continue
+        last = str(op.get("path", "")).rstrip("/").rsplit("/", 1)[-1]
+        if last in IMAGE_FIELDS:
+            value = op.get("value")
+            if isinstance(value, str):
+                out.append(value)
+            elif op.get("op") in ("add", "replace", "copy", "move"):
+                errors.append(f"{rel}: JSON patch op {op.get('op')!r} on {op.get('path')!r} sets an image this gate "
+                              "cannot read (fail closed) (D-UPS-17)")
+        else:
+            _walk_bootstrap_yaml(op.get("value"), out, errors, rel)
+    return out
+
+
+def is_json6902(doc: object) -> bool:
+    return isinstance(doc, list) and bool(doc) and all(isinstance(op, dict) and "op" in op and "path" in op
+                                                         for op in doc)
+
+
+def kustomization_image_refs(rel: str, doc: object, errors: list[str],
+                             patch_paths: list[str] | None = None) -> list[str]:
+    """Image references a Kustomization sets itself (review fix): each `images:` entry is resolved to the reference
+    Kustomize would write (newName or name, newTag, digest) and checked like any other reference, so an override that
+    is not a recorded repo:tag@sha256 fails. Inline patches are walked (strategic merge) or read as JSON 6902 ops whose
+    path names an image (a `path:` patch is a file of the same directory, scanned on its own). Fields that can set or
+    bring in images in ways this gate does not follow fail closed: `replacements`, `helmCharts`, `helmGlobals`,
+    `configurations`, `transformers`, `generators`, `components`, `vars`, `openapi`, `crds`, inline
+    `patchesStrategicMerge`/`patchesJson6902` and a remote `resources` entry."""
+    if not isinstance(doc, dict):
+        return []
+    out: list[str] = []
+    for key in KUSTOMIZE_UNFOLLOWED:
+        if key in doc:
+            errors.append(f"{rel}: Kustomization `{key}` can set or bring in images the bootstrap image lock does not "
+                          "follow — remove it or teach the gate (fail closed) (D-UPS-17)")
+    for res in doc.get("resources") or []:
+        if "://" in str(res) or str(res).startswith(("github.com/", "git@")):
+            errors.append(f"{rel}: remote Kustomize resource {res!r} is not scanned (fail closed) (D-UPS-17)")
+    for entry in doc.get("images") or []:
+        if not isinstance(entry, dict) or not entry.get("name"):
+            errors.append(f"{rel}: malformed Kustomize images entry {entry!r} (fail closed) (D-UPS-17)")
+            continue
+        unknown = set(entry) - {"name", "newName", "newTag", "digest"}
+        if unknown:
+            errors.append(f"{rel}: Kustomize images entry {entry['name']!r} has unknown key(s) {sorted(unknown)} "
+                          "(fail closed) (D-UPS-17)")
+        ref = str(entry.get("newName") or entry["name"])
+        if entry.get("newTag") is not None:
+            ref += f":{entry['newTag']}"
+        if entry.get("digest") is not None:
+            ref += f"@{entry['digest']}"
+        out.append(ref)
+    for patch in doc.get("patches") or []:
+        body = patch.get("patch") if isinstance(patch, dict) else None
+        if body is None:
+            continue  # a `path:` patch is a file in this directory and is scanned on its own
+        try:
+            loaded = list(yaml.safe_load_all(str(body)))
+        except yaml.YAMLError as exc:
+            errors.append(f"{rel}: unparsable inline patch ({exc}) (fail closed) (D-UPS-17)")
+            continue
+        for item in loaded:
+            if isinstance(item, list):  # JSON 6902 operations
+                out += json6902_image_refs(rel, item, errors)
+            else:
+                _walk_bootstrap_yaml(item, out, errors, rel)
+    for key in ("patches", "patchesStrategicMerge", "patchesJson6902"):
+        for patch in doc.get(key) or []:
+            target = patch.get("path") if isinstance(patch, dict) and "patch" not in patch else (
+                patch if isinstance(patch, str) and "\n" not in patch else None)
+            if isinstance(target, str) and patch_paths is not None:
+                patch_paths.append(os.path.normpath(os.path.join(os.path.dirname(rel), target)))
+            if key == "patches":
+                continue
+            if not (isinstance(patch, str) and "\n" not in patch and not patch.lstrip().startswith(("{", "["))) \
+                    and not (isinstance(patch, dict) and "path" in patch and "patch" not in patch):
+                errors.append(f"{rel}: inline `{key}` entry is not scanned — use a `patches: - path:` file "
+                              "(fail closed) (D-UPS-17)")
+    return out
+
+
+def yaml_image_refs(rel: str, text: str,
+                    patch_paths: list[str] | None = None) -> tuple[list[tuple[int, str, str]], list[str]]:
+    refs, errors = [], []
+    try:
+        docs = list(yaml.safe_load_all(text))
+    except yaml.YAMLError as exc:
+        return [], [f"{rel}: unparsable YAML/JSON ({exc}) — cannot verify its images (fail closed) (D-UPS-17)"]
+    is_kustomization = Path(rel).name in KUSTOMIZATION_NAMES
+    for doc in docs:
+        found: list[str] = []
+        if is_json6902(doc):  # a JSON 6902 patch file (`patches: - path:` target)
+            found += json6902_image_refs(rel, doc, errors)
+        else:
+            _walk_bootstrap_yaml(doc, found, errors, rel)
+        if is_kustomization or (isinstance(doc, dict) and doc.get("kind") in ("Kustomization", "Component")):
+            found += kustomization_image_refs(rel, doc, errors, patch_paths)
+        for ref in found:
+            number = next((i for i, line in enumerate(text.splitlines(), 1) if ref in line), 0)
+            if "$" in ref or "{{" in ref:
+                errors.append(f"{rel}:{number}: image {ref!r} is templated — cannot verify it (fail closed) (D-UPS-17)")
+            else:
+                refs.append((number, "manifest", ref))
+    return refs, errors
+
+
+def bootstrap_image_paths(root: Path = REPO_ROOT) -> list[Path]:
+    out = []
+    for directory in BOOTSTRAP_IMAGE_DIRS:
+        for path in sorted((root / directory).rglob("*")):
+            parts = path.relative_to(root).parts
+            if not path.is_file() or any(parts[:len(skip)] == skip for skip in BOOTSTRAP_IMAGE_SKIP):
+                continue
+            if path.name.endswith(BOOTSTRAP_LINE_SUFFIXES + BOOTSTRAP_YAML_SUFFIXES) or path.name in KUSTOMIZATION_NAMES:
+                out.append(path)
+    return out
+
+
+def is_bootstrap_yaml(name: str) -> bool:
+    return name.endswith(BOOTSTRAP_YAML_SUFFIXES) or name in KUSTOMIZATION_NAMES
+
+
+def load_image_records(text: str) -> tuple[dict[str, dict[tuple[str, str], set[str]]], list[str]]:
+    """File path -> (repository, tag) -> recorded digests, from `<path> IMAGE <pin>` tokens in table rows."""
+    records: dict[str, dict[tuple[str, str], set[str]]] = {}
+    errors = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.startswith("|"):
+            continue
+        for token in IMAGE_RECORD_LOOSE.findall(line):
+            record = IMAGE_RECORD.fullmatch(token)
+            pin = IMAGE_PIN.fullmatch(record.group("ref")) if record else None
+            if not pin:
+                errors.append(f"VERSIONS.md:{number}: malformed bootstrap image record {token} — write "
+                              "`<path> IMAGE <repo:tag@sha256:64 hex>` (D-UPS-17)")
+                continue
+            records.setdefault(record.group("file"), {}).setdefault(
+                (pin.group("repo"), pin.group("tag")), set()).add(pin.group("digest"))
+    return records, errors
+
+
+def normalise_repo(repo: str) -> str:
+    for prefix in ("docker.io/library/", "index.docker.io/library/", "docker.io/", "index.docker.io/"):
+        if repo.startswith(prefix):
+            return repo[len(prefix):]
+    return repo
+
+
+def evaluate_bootstrap_lock(found: dict[str, list[tuple[int, str, str]]],
+                            records: dict[str, dict[tuple[str, str], set[str]]],
+                            deployed: dict[tuple[str, str], set[str]]) -> list[str]:
+    errors, used = [], set()
+    for rel, refs in sorted(found.items()):
+        for number, kind, ref in refs:
+            match = IMAGE_PIN.fullmatch(ref)
+            if not match:
+                errors.append(f"{rel}:{number}: {kind} {ref!r} must be a literal repo:tag@sha256:<64 hex> (tag-only, "
+                              "digest-only or unparsable image reference) (D-UPS-17)")
+                continue
+            key, digest = (match.group("repo"), match.group("tag")), match.group("digest")
+            used.add((rel, key))
+            recorded = records.get(rel, {}).get(key)
+            if not recorded:
+                errors.append(f"{rel}:{number}: image {ref} not recorded in VERSIONS.md — add `{rel} IMAGE {ref}` to a "
+                              "table row once the digest is reviewed (D-UPS-17)")
+            elif len(recorded) > 1:
+                errors.append(f"VERSIONS.md: {rel} records {len(recorded)} digests for {key[0]}:{key[1]}; record "
+                              "exactly one (D-UPS-17)")
+            elif digest not in recorded:
+                errors.append(f"{rel}:{number}: bootstrap image digest substitution — VERSIONS.md pins {key[0]}:{key[1]}@"
+                              f"{next(iter(recorded))} for this file (D-UPS-17)")
+            pinned = deployed.get((normalise_repo(key[0]), key[1]))
+            if pinned and digest not in pinned:
+                errors.append(f"{rel}:{number}: image {ref} differs from the deployed VERSIONS.md pin "
+                              f"{normalise_repo(key[0])}:{key[1]}@{', '.join(sorted(pinned))} (D-UPS-17)")
+    for rel, keys in sorted(records.items()):
+        for key in sorted(keys):
+            if (rel, key) not in used:
+                where = "is not a scanned file" if rel not in found else "no longer uses it"
+                errors.append(f"VERSIONS.md: stale bootstrap image record `{rel} IMAGE {key[0]}:{key[1]}@...` — {rel} "
+                              f"{where}; delete or correct the record (D-UPS-17)")
+    return errors
+
+
+def scan_bootstrap_images(root: Path = REPO_ROOT, versions_text: str | None = None,
+                          mins: tuple[int, int] = (MIN_BOOTSTRAP_IMAGE_FILES, MIN_BOOTSTRAP_IMAGES)) -> list[str]:
+    if versions_text is None:
+        versions_text = (root / "VERSIONS.md").read_text(encoding="utf-8")
+    records, errors = load_image_records(versions_text)
+    deployed = load_versions_pins(versions_text)
+    found: dict[str, list[tuple[int, str, str]]] = {}
+    patch_paths: list[str] = []
+    scanned: set[str] = set()
+    for path in bootstrap_image_paths(root):
+        rel = str(path.relative_to(root))
+        scanned.add(rel)
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            errors.append(f"{rel}: not valid UTF-8 ({exc}) (fail closed) (D-UPS-17)")
+            continue
+        if is_bootstrap_yaml(path.name):
+            refs, errs = yaml_image_refs(rel, text, patch_paths)
+        else:
+            refs, errs = shell_image_refs(rel, text)
+        errors += errs
+        if refs:
+            found[rel] = refs
+    for target in sorted(set(patch_paths)):
+        if target not in scanned or not is_bootstrap_yaml(Path(target).name):
+            errors.append(f"{target}: Kustomize patch file is not a scanned YAML/JSON file under scripts/ or csp/ "
+                          "(missing, outside, or an extension the gate does not read) — cannot verify its images "
+                          "(fail closed) (D-UPS-17)")
+    errors += evaluate_bootstrap_lock(found, records, deployed)
+    count = sum(len(v) for v in found.values())
+    for label, got, minimum in (("files with bootstrap images", len(found), mins[0]),
+                                ("bootstrap image references", count, mins[1])):
+        if got < minimum:
+            errors.append(f"only {got} {label} found, expected at least {minimum} — bootstrap image lock coverage "
+                          "silently vanished (D-UPS-17)")
+    print(f"Bootstrap image lock: {count} image reference(s) in {len(found)} file(s) under scripts/ and csp/ checked "
+          "against VERSIONS.md (D-UPS-17)")
+    return errors
+
+
+def load_upstream_lock(text: str) -> dict[str, str]:
+    lock = {}
+    for line in text.splitlines():
+        if line.strip() and not line.lstrip().startswith("#"):
+            sha, url = line.split()
+            lock[url] = sha
+    return lock
+
+
+def evaluate_upstream_images(lock: dict[str, str], inventory: object) -> list[str]:
+    """Every SHA-256-locked upstream artifact has one inventory entry with the same SHA-256 and its image list."""
+    entries = inventory.get("artifacts") if isinstance(inventory, dict) else None
+    if not isinstance(entries, list):
+        return ["bootstrap-upstream-images.yaml: must contain an artifacts list (D-UPS-17)"]
+    errors, seen = [], set()
+    for entry in entries:
+        url = entry.get("url") if isinstance(entry, dict) else None
+        images = entry.get("images") if isinstance(entry, dict) else None
+        if not url or not isinstance(images, list) or not all(isinstance(i, str) and i for i in images) \
+                or not str(entry.get("note") or "").strip():
+            errors.append(f"bootstrap-upstream-images.yaml: entry {url!r} needs url, sha256, images (list, may be "
+                          "empty) and a non-empty note (D-UPS-17)")
+            continue
+        overridden = entry.get("overridden_by")
+        if overridden is not None and not (isinstance(overridden, str) and (REPO_ROOT / overridden).is_dir()):
+            errors.append(f"bootstrap-upstream-images.yaml: {url} overridden_by {overridden!r} is not a repository "
+                          "directory (D-UPS-17)")
+        if url in seen:
+            errors.append(f"bootstrap-upstream-images.yaml: duplicate entry {url} (D-UPS-17)")
+        seen.add(url)
+        if url not in lock:
+            errors.append(f"bootstrap-upstream-images.yaml: stale entry {url} is not in configs/upstream-artifacts.sha256 "
+                          "— delete it (D-UPS-17)")
+        elif entry.get("sha256") != lock[url]:
+            errors.append(f"bootstrap-upstream-images.yaml: {url} inventories SHA-256 {entry.get('sha256')} but the lock "
+                          f"pins {lock[url]} — re-inventory the images of the new content, then update sha256 (D-UPS-17)")
+    for url in sorted(set(lock) - seen):
+        errors.append(f"configs/upstream-artifacts.sha256: {url} has no entry in scripts/ci/bootstrap-upstream-images.yaml"
+                      " — list the images this artifact brings in (empty list if none) (D-UPS-17)")
+    return errors
+
+
+def scan_upstream_images(lock_path: Path = UPSTREAM_LOCK_PATH, inventory_path: Path = UPSTREAM_IMAGES_PATH) -> list[str]:
+    lock = load_upstream_lock(lock_path.read_text(encoding="utf-8"))
+    inventory = yaml.safe_load(inventory_path.read_text(encoding="utf-8"))
+    errors = evaluate_upstream_images(lock, inventory)
+    entries = inventory.get("artifacts") or [] if isinstance(inventory, dict) else []
+    images = {i for e in entries if isinstance(e, dict) for i in (e.get("images") or []) if isinstance(i, str)}
+    tag_only = sorted(i for i in images if "@sha256:" not in i)
+    overridden = {i for e in entries if isinstance(e, dict) and e.get("overridden_by")
+                  for i in (e.get("images") or []) if isinstance(i, str)}
+    deployed = sorted(set(tag_only) - overridden)
+    print(f"Upstream image inventory: {len(lock)} locked artifact(s), {len(images)} image reference(s) inside them, "
+          f"{len(tag_only)} tag-only, of which {len(tag_only) - len(deployed)} replaced by a repository overlay and "
+          f"{len(deployed)} deployed tag-only (owner decision D9, D-UPS-17)")
     return errors
 
 
@@ -946,6 +1397,127 @@ def self_test(imm) -> int:
         expect(any("coverage silently vanished" in e
                    for e in scan_dockerfiles(root, f"| A | `{rel} FROM {pin}` |\n", (2, 1))), "minimum count fails")
 
+    # D-UPS-17 bootstrap image lock
+    bpin, bother = "x:1@sha256:" + "a" * 64, "x:1@sha256:" + "b" * 64
+    brec = {"s.sh": {("x", "1"): {"sha256:" + "a" * 64}}}
+
+    def boot_errors(text: str, records=brec, deployed=None, rel="s.sh") -> list[str]:
+        scanner = yaml_image_refs if is_bootstrap_yaml(Path(rel).name) else shell_image_refs
+        refs, errs = scanner(rel, text)
+        return errs + evaluate_bootstrap_lock({rel: refs} if refs else {}, records, deployed or {})
+    for label, text in {
+        "--image=": f"kubectl run p --image={bpin} --restart=Never\n",
+        "--image space quoted": f"kubectl run p \\\n  --image \"{bpin}\" -- true\n",
+        "IMAGE default": f'IMAGE="${{OVERRIDE_IMAGE:-{bpin}}}"\nctr run "${{IMAGE}}" c\n',
+        "IMAGE literal used by --image": f"PROBE_IMAGE='{bpin}'\nkubectl run p --image=\"${{PROBE_IMAGE}}\"\n",
+        "heredoc image:": f"cat <<EOF | kubectl apply -f -\n    - image: {bpin}\nEOF\n",
+        "ctr pull of the IMAGE variable": f'IMAGE={bpin}\ndie "pull it (k3s ctr -n k8s.io images pull ${{IMAGE}})"\n',
+        "docker run literal": f"docker run --rm {bpin} true\n",
+        "kubectl set image recorded": f"kubectl -n ns set image deployment/d c={bpin}\n",
+        "kustomize edit set image recorded": f"kustomize edit set image x={bpin}\n",
+    }.items():
+        expect(boot_errors(text) == [], f"bootstrap image lock: {label} with the recorded pin passes")
+    for label, text in {
+        "tag-only --image": "kubectl run p --image=x:1 --restart=Never\n",
+        "different digest": f"kubectl run p --image={bother}\n",
+        "untagged": "kubectl run p --image=x\n",
+        "digest-only": "kubectl run p --image=x@sha256:" + "a" * 64 + "\n",
+        "unrecorded repository": "kubectl run p --image=y:1@sha256:" + "a" * 64 + "\n",
+        "tag-only IMAGE default": 'IMAGE="${OVERRIDE:-x:1}"\n',
+        "IMAGE from a command": 'IMAGE="$(get_image)"\n',
+        "IMAGE from another variable": 'IMAGE="${OTHER}"\n',
+        "--image of an unchecked variable": 'kubectl run p --image="${img}"\n',
+        "--image of an expression": f'PROBE_IMAGE={bpin}\nkubectl run p --image="${{PROBE_IMAGE}}-x"\n',
+        "heredoc tag-only": "cat <<EOF\n  image: x:1\nEOF\n",
+        "JSON override": 'kubectl run p --overrides=\'{"spec":{"containers":[{"name":"p","image":"x:1"}]}}\'\n',
+        "continuation": "kubectl run p \\\n  --image=x:1\n",
+        "docker run tag-only": "docker run --rm x:1 true\n",
+        "ctr pull tag-only": "k3s ctr -n k8s.io images pull docker.io/library/x:1\n",
+        "runtime without an image": "docker run --rm \"$NAME\"\n",
+        "runtime with an unchecked variable": "nerdctl pull \"${OTHER_IMAGE}\"\n",
+        "kubectl set image tag-only": "kubectl -n ns set image deployment/d c=x:1\n",
+        "kubectl set image second pair": f"kubectl set image deploy/d a={bpin} b=x:1\n",
+        "kubectl set image wildcard": "kubectl set image deploy/d '*=x:1'\n",
+        "kubectl set image without a pair": "kubectl set image deploy/d \"$PAIRS\"\n",
+        "kustomize edit set image tag-only": "kustomize edit set image x=x:2\n",
+    }.items():
+        expect([e for e in boot_errors(text) if "stale" not in e], f"bootstrap image lock: {label} must fail")
+    expect(boot_errors("# kubectl run p --image=x:1\n  # image: x:1\n", {}) == [], "a comment line is not an image reference")
+    expect(any("stale" in e for e in boot_errors("echo hi\n")), "an unused bootstrap image record is stale")
+    expect(any("deployed VERSIONS.md pin" in e for e in boot_errors(
+        f"kubectl run p --image=docker.io/library/{bpin}\n", {"s.sh": {("docker.io/library/x", "1"): {"sha256:" + "a" * 64}}},
+        {("x", "1"): {"sha256:" + "c" * 64}})), "a bootstrap digest other than the deployed pin fails")
+    expect(boot_errors(f"kubectl run p --image=docker.io/{bpin}\n", {"s.sh": {("docker.io/x", "1"): {"sha256:" + "a" * 64}}},
+                       {("x", "1"): {"sha256:" + "a" * 64}}) == [], "docker.io/ is normalised for the deployed pin")
+    secret = base64.b64encode(bpin.encode()).decode()
+    yrec = {"o.yaml": brec["s.sh"]}
+    expect(boot_errors(f"kind: Secret\ndata:\n  SIDECAR_IMAGE: |\n    {secret[:20]}\n    {secret[20:]}\n", yrec, rel="o.yaml")
+           == [], "a base64 Secret *IMAGE* value (folded) is decoded and checked")
+    for label, text in {
+        "Secret tag-only": "kind: Secret\ndata:\n  SIDECAR_IMAGE: " + base64.b64encode(b"x:1").decode() + "\n",
+        "Secret not base64": "kind: Secret\ndata:\n  SIDECAR_IMAGE: '!!'\n",
+        "ConfigMap tag-only": "kind: ConfigMap\ndata:\n  OPERATOR_IMAGE: x:1\n",
+        "env tag-only": "spec:\n  containers:\n  - env:\n    - name: RELATED_IMAGE_X\n      value: x:1\n",
+        "container tag-only": "spec:\n  containers:\n  - image: x:1\n",
+        "templated": "spec:\n  containers:\n  - image: '{{ .Values.image }}'\n",
+        "unparsable": "a: [\n",
+    }.items():
+        expect([e for e in boot_errors(text, yrec, rel="o.yaml") if "stale" not in e], f"bootstrap image lock (YAML): {label} must fail")
+    krec = {"kustomization.yaml": brec["s.sh"]}
+    expect(boot_errors("resources: [m.yaml]\nimages:\n- name: x\n  newTag: '1'\n  digest: sha256:" + "a" * 64 + "\n",
+                       krec, rel="kustomization.yaml") == [], "a Kustomize images entry resolving to the recorded pin passes")
+    for label, text in {
+        "images newTag only": "images:\n- name: x\n  newTag: '1'\n",
+        "images other digest": "images:\n- name: x\n  newTag: '1'\n  digest: sha256:" + "b" * 64 + "\n",
+        "images newName unrecorded": "images:\n- name: x\n  newName: y\n  newTag: '1'\n  digest: sha256:" + "a" * 64 + "\n",
+        "images unknown key": "images:\n- name: x\n  newTag: '1'\n  digest: sha256:" + "a" * 64 + "\n  tagSuffix: z\n",
+        "replacements": "replacements:\n- source: {kind: ConfigMap}\n",
+        "helmCharts": "helmCharts:\n- name: c\n",
+        "remote resource": "resources:\n- https://example.invalid/m.yaml\n",
+        "inline strategic patch": "patches:\n- patch: |\n    kind: Deployment\n    spec: {template: {spec: {containers: [{name: c, image: 'x:1'}]}}}\n",
+        "inline JSON 6902 patch": "patches:\n- patch: |\n    - op: replace\n      path: /spec/template/spec/containers/0/image\n      value: x:1\n",
+        "inline legacy patch": "patchesStrategicMerge:\n- |\n  kind: Deployment\n",
+    }.items():
+        expect([e for e in boot_errors(text, krec, rel="kustomization.yaml") if "stale" not in e],
+               f"bootstrap image lock (Kustomization): {label} must fail")
+    expect([e for e in boot_errors("images:\n- name: x\n  newTag: '1'\n", krec, rel="Kustomization") if "stale" not in e],
+           "an extensionless Kustomization file is read as a kustomization")
+    jop = "- op: replace\n  path: /spec/template/spec/containers/0/image\n  value: {}\n"
+    expect(boot_errors(jop.format(bpin), yrec, rel="o.yaml") == [], "a JSON 6902 op-list file with the recorded pin passes")
+    for label, text in {
+        "op-list tag-only": jop.format("x:1"),
+        "op-list imageName tag-only": "- op: add\n  path: /spec/imageName\n  value: x:1\n",
+        "op-list non-string image": "- op: replace\n  path: /spec/template/spec/containers/0/image\n  value: {a: b}\n",
+        "op-list nested container value": "- op: add\n  path: /spec/template/spec/containers/-\n  value: {name: c, image: 'x:1'}\n",
+        "JSON op-list": '[{"op": "replace", "path": "/spec/containers/0/image", "value": "x:1"}]',
+    }.items():
+        expect([e for e in boot_errors(text, yrec, rel="o.yaml") if "stale" not in e], f"bootstrap image lock (JSON 6902 file): {label} must fail")
+    ppaths: list[str] = []
+    yaml_image_refs("d/kustomization.yaml", "patches:\n- path: p.patch\n- path: ../e/q.yaml\npatchesStrategicMerge:\n- s.yaml\n"
+                    "patchesJson6902:\n- path: j.json\n  target: {kind: Deployment, name: x}\n", ppaths)
+    expect(sorted(ppaths) == ["d/j.json", "d/p.patch", "d/s.yaml", "e/q.yaml"],
+           f"kustomization patch files are resolved against the kustomization directory: {ppaths}")
+    brecords, berrs = load_image_records(f"| A | `s.sh IMAGE {bpin}` | `d/Dockerfile FROM {bpin}` |\ntext `t.sh IMAGE {bpin}`\n")
+    expect(brecords == brec and not berrs, f"bootstrap image records come from table rows only: {brecords}")
+    expect(load_image_records("| A | `s.sh IMAGE x:1` |\n")[1], "a tag-only bootstrap image record is malformed")
+    expect(load_base_pins(f"| A | `s.sh IMAGE {bpin}` |\n") == ({}, []) and load_versions_pins(
+        f"| A | `x:2@sha256:{'c' * 64}` | `s.sh IMAGE {bpin}` |\n") == {("x", "2"): {"sha256:" + "c" * 64}},
+        "the base lock and the deployed-image lock do not read bootstrap image records")
+    ulock = {"https://u/a.yaml": "1" * 64, "https://u/b.tgz": "2" * 64}
+    uinv = {"artifacts": [{"url": "https://u/a.yaml", "sha256": "1" * 64, "images": ["x:1"], "note": "n"},
+                          {"url": "https://u/b.tgz", "sha256": "2" * 64, "images": [], "note": "n"}]}
+    expect(evaluate_upstream_images(ulock, uinv) == [], "a complete upstream image inventory passes")
+    for label, (lk, inv) in {
+        "new lock entry": ({**ulock, "https://u/c.yaml": "3" * 64}, uinv),
+        "changed sha256": ({**ulock, "https://u/a.yaml": "9" * 64}, uinv),
+        "stale entry": ({"https://u/a.yaml": "1" * 64}, uinv),
+        "missing images": (ulock, {"artifacts": [{**uinv["artifacts"][0], "images": None}, uinv["artifacts"][1]]}),
+        "missing note": (ulock, {"artifacts": [{**uinv["artifacts"][0], "note": ""}, uinv["artifacts"][1]]}),
+        "duplicate": (ulock, {"artifacts": uinv["artifacts"] + [uinv["artifacts"][1]]}),
+        "not a list": (ulock, {"artifacts": {}}),
+    }.items():
+        expect(evaluate_upstream_images(lk, inv), f"upstream image inventory: {label} must fail")
+
     d_ok, d_bad = "sha256:" + "1" * 64, "sha256:" + "2" * 64
     lock = load_versions_pins(f"| X | 1 | `x.io/a:1@{d_ok}` | MIT | n |\n")
     expect(evaluate_digest_lock({f"x.io/a:1@{d_ok}", "x.io/t:1"}, lock, imm) == [], "recorded digest passes")
@@ -1063,6 +1635,7 @@ def main() -> int:
         self_test(imm)
         print("Pin enforcement self-test OK", file=sys.stderr)
         errors = scan_charts() + scan_dockerfiles(REPO_ROOT, VERSIONS_PATH.read_text(encoding="utf-8"))
+        errors += scan_bootstrap_images(REPO_ROOT, VERSIONS_PATH.read_text(encoding="utf-8")) + scan_upstream_images()
         refs = collect_refs(imm)
         baseline = load_baseline()
         errors += evaluate_images(refs, baseline, BASELINE_CEILING, imm)

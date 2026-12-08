@@ -402,6 +402,11 @@ vagrant ssh worker-3 -c 'sudo FSYNC_TEST_CYCLES="control fsync syncattr fsync-sy
 vagrant ssh worker-3 -c 'sudo bash -s -- --cleanup' < scripts/ops/seaweedfs-fsync-crash-test.sh
 ```
 
+Since D-UPS-17 the harness image defaults to the deployed SeaweedFS pin, fully qualified for ctr
+(`docker.io/chrislusf/seaweedfs:4.41@sha256:43b7...`, recorded in `VERSIONS.md`). ctr finds an image only under the
+exact name it was pulled with, and pods pulled by digest are not stored under that name, so if the preflight reports the
+image missing, pull it with the name it prints (`k3s ctr -n k8s.io images pull <that name>`).
+
 Cycles: `control` (no rule), `fsync` (`fs.configure -fsync` on the prefix, the #429 rule),
 `syncattr` (no rule, `chattr +S` on the data directory so new files are written synchronously),
 `fsync-syncattr` (both). Exit 0 = every non-control cycle kept everything and the control lost
