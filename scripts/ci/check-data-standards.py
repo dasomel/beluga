@@ -833,9 +833,14 @@ CONNECTOR_SCAN_GLOBS = ("gitops/**/*",)
 # Other ways to run a Kafka Connect connector or replicate topics, which the heredoc parser does not
 # read: Strimzi connector/mirror resources (the class sits in spec.class), the annotation that lets
 # KafkaConnector resources drive a Connect cluster, and Debezium or MirrorMaker class names. Any match
-# outside a parsed heredoc JSON body fails (case-insensitive).
+# outside a parsed heredoc JSON body fails (case-insensitive). The `kind` match is not anchored to a
+# block-YAML line, so JSON (`"kind": "KafkaConnector"`), flow style (`{kind: KafkaConnector, ...}`),
+# quoted keys or values and a YAML tag (`kind: !!str KafkaConnector`) are caught too (D-PII-5).
 CONNECT_RESOURCE_RES = (
-    re.compile(r"^\s*kind\s*:\s*['\"]?(?:KafkaConnector|KafkaConnect|KafkaMirrorMaker2?)['\"]?\s*$", re.I | re.M),
+    re.compile(
+        r"(?<![\w.-])['\"]?kind['\"]?\s*:\s*(?:![^\s,{}\[\]]*\s+)?['\"]?(?:KafkaConnector|KafkaConnect|KafkaMirrorMaker2?)(?![\w.-])",
+        re.I,
+    ),
     re.compile(r"strimzi\.io/use-connector-resources", re.I),
     re.compile(r"io\.debezium\.", re.I),
     re.compile(r"org\.apache\.kafka\.connect\.mirror", re.I),
@@ -870,9 +875,13 @@ FROM_ARGUMENT_FUNCTIONS = {"EXTRACT", "SUBSTRING", "SUBSTR", "TRIM", "OVERLAY", 
 # `WITH` that is part of a type or table function, not a CTE list.
 NON_CTE_WITH_RE = re.compile(r"\bWITH\s+(?:TIME\s+ZONE|LOCAL\s+TIME\s+ZONE|ORDINALITY)\b", re.I)
 CI_VALUE_RE = re.compile(r"^\{\{\s*(?P<ci>.+)\s+if\s+target\.name\s*==\s*['\"]ci['\"]\s+else\s+(['\"])(?P<prod>[A-Za-z0-9_]+)\2\s*\}\}$", re.S)
-# One Jinja token, lexed leftmost-first so a `{#` inside an expression is seen as part of it.
-JINJA_TOKEN_RE = re.compile(r"\{\{(?P<expr>.*?)\}\}|\{%(?P<stmt>.*?)%\}|\{#(?P<comment>.*?)#\}", re.S)
+# Jinja token openers -> (kind, closer). Tokens are lexed leftmost-first (jinja_tokens).
+JINJA_OPENERS = {"{{": ("expr", "}}"), "{%": ("stmt", "%}"), "{#": ("comment", "#}")}
+JINJA_OPENER_RE = re.compile(r"\{[{%#]")
 JINJA_DELIMITERS = ("{{", "}}", "{%", "%}", "{#", "#}")
+# A Jinja string literal inside a tag, as the Jinja lexer reads it (backslash escapes, may span lines).
+JINJA_STRING_RE = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"", re.S)
+JINJA_BRACKETS = {"(": ")", "[": "]", "{": "}"}
 CI_IF_RE = re.compile(r"^[-+]?\s*if\s+target\.name\s*==\s*(['\"])ci\1\s*[-+]?$")
 ENDIF_RE = re.compile(r"^[-+]?\s*endif\s*[-+]?$")
 DBT_REF_RE = re.compile(r"^ref\(\s*(['\"])(?P<model>[A-Za-z0-9_]+)\1\s*\)$")
@@ -1311,24 +1320,79 @@ def project_config_errors(config: dict, allowed: set[str], bases: list[Path], wh
     return errors
 
 
+def jinja_tokens(text: str, rel: str) -> tuple[list[tuple[str, str, int, int]], list[str]]:
+    """Lex Jinja tags the way the Jinja lexer does; return ([(kind, inner, start, end)], errors).
+
+    The next `{{`, `{%` or `{#` (leftmost) opens a token. A comment ends at the first `#}`. An
+    expression or statement ends at the first `}}` / `%}` outside a quoted string and outside
+    brackets, so a `'%}'` default argument cannot end a `{% macro %}` tag early and desynchronise the
+    block structure (D-PII-5). Fails closed on any Jinja delimiter inside a quoted string or anywhere
+    else within a tag (Jinja reads it as part of the tag, a reviewer may not), on unbalanced
+    brackets, and on an unterminated string or tag; lexing stops at the first structural error.
+    """
+    tokens: list[tuple[str, str, int, int]] = []
+    errors: list[str] = []
+    position = 0
+    while True:
+        opener = JINJA_OPENER_RE.search(text, position)
+        if not opener:
+            return tokens, errors
+        kind, closer = JINJA_OPENERS[opener.group(0)]
+        index, stack, end = opener.end(), [], -1
+        if kind == "comment":
+            end = text.find(closer, index)
+        while kind != "comment" and index < len(text):
+            if not stack and text.startswith(closer, index):
+                end = index
+                break
+            char = text[index]
+            if char in "'\"":
+                literal = JINJA_STRING_RE.match(text, index)
+                if not literal:
+                    break  # unterminated string: reported as an unterminated tag below
+                if any(delimiter in literal.group(0) for delimiter in JINJA_DELIMITERS):
+                    errors.append(f"{rel}: Jinja delimiter inside the quoted string {literal.group(0)[:40]!r} in {text[opener.start():literal.end()][:60]!r}; not parsed")
+                index = literal.end()
+                continue
+            if any(text.startswith(delimiter, index) for delimiter in JINJA_DELIMITERS):
+                errors.append(f"{rel}: Jinja delimiter inside the tag {text[opener.start():index + 2][:60]!r}; not parsed")
+            if char in JINJA_BRACKETS:
+                stack.append(JINJA_BRACKETS[char])
+            elif char in ")]}":
+                if not stack or stack.pop() != char:
+                    errors.append(f"{rel}: unbalanced {char!r} in Jinja tag {text[opener.start():index + 1][:60]!r}; not parsed")
+                    return tokens, errors
+            index += 1
+        if end < 0:
+            errors.append(f"{rel}: unterminated Jinja tag {text[opener.start():opener.start() + 40]!r}; not parsed")
+            return tokens, errors
+        tokens.append((kind, text[opener.end():end], opener.start(), end + len(closer)))
+        position = end + len(closer)
+
+
 def macro_file_errors(text: str, rel: str) -> list[str]:
     """A macro-path file may hold only `{% macro <allowed name> %} ... {% endmacro %}` blocks and comments.
 
     Every other top-level Jinja tag or expression fails, so a `{% materialization %}`, `{% test %}`,
     `{% snapshot %}`, `{% call %}`, `{% set %}`, `{% docs %}` block or a top-level `{{ ... }}` cannot
-    change how models are built. Macro bodies are not parsed.
+    change how models are built. Tags are lexed by jinja_tokens (quote- and bracket-aware), so a
+    string argument holding `%}` or `{#` cannot hide a block between two macros; `{% raw %}` fails.
+    Macro bodies are not parsed.
     """
-    errors: list[str] = []
+    tokens, errors = jinja_tokens(text, rel)
     in_macro = False
-    for token in JINJA_TOKEN_RE.finditer(text):
-        if token.group("comment") is not None:
+    for kind, inner, _, _ in tokens:
+        if kind == "comment":
             continue
-        if token.group("expr") is not None:
+        if kind == "expr":
             if not in_macro:
                 errors.append(f"{rel}: top-level Jinja expression outside a macro")
             continue
-        words = token.group("stmt").strip().strip("-+").split()
+        words = inner.strip().strip("-+").split()
         keyword = words[0] if words else ""
+        if keyword in ("raw", "endraw"):
+            errors.append(f"{rel}: {{% {keyword} %}} hides Jinja tags from this scan; not parsed")
+            continue
         if not in_macro:
             if keyword == "macro" and len(words) > 1:
                 name = re.match(r"[A-Za-z0-9_.]+", words[1])
@@ -1350,24 +1414,26 @@ def macro_file_errors(text: str, rel: str) -> list[str]:
 def render_dbt_model(text: str, rel: str, on_expression) -> tuple[str, list[str]]:
     """Lex the Jinja of one dbt model left to right; return (SQL with placeholders, errors).
 
-    Tokens are matched leftmost-first, so a `{#` inside an expression belongs to that expression
-    (and fails it) instead of opening a comment that swallows SQL. Allowed: `{# #}` comments, and
-    `{% if target.name == 'ci' %} ... {% endif %}` blocks (with -/+ modifiers) that contain no other
+    Tokens come from jinja_tokens (leftmost-first, quote- and bracket-aware, the same lexer as the
+    macro-file scan), so a `{#` inside an expression belongs to that expression (and fails it)
+    instead of opening a comment that swallows SQL, and a `%}` inside a string does not end a tag; a
+    lexer error fails the model. Allowed: `{# #}` comments, and `{% if target.name == 'ci' %} ...
+    {% endif %}` blocks (with -/+ modifiers) that contain no other
     statement; their content (CI fixture wiring) is dropped. Expressions outside them go to
     `on_expression`, which returns the replacement text. Any other statement, a nested delimiter
     inside a token, or a stray delimiter left in the SQL fails closed.
     """
-    errors: list[str] = []
+    tokens, errors = jinja_tokens(text, rel)
+    if errors:
+        return "", errors
     output: list[str] = []
     position, in_ci = 0, False
-    for token in JINJA_TOKEN_RE.finditer(text):
+    for kind, inner, start, end in tokens:
         if not in_ci:
-            output.append(text[position:token.start()])
-        position = token.end()
-        kind = "expr" if token.group("expr") is not None else "stmt" if token.group("stmt") is not None else "comment"
-        inner = token.group(kind)
+            output.append(text[position:start])
+        position = end
         if kind != "comment" and any(delimiter in inner for delimiter in JINJA_DELIMITERS):
-            errors.append(f"{rel}: Jinja delimiter inside {token.group(0)[:40]!r}; not parsed")
+            errors.append(f"{rel}: Jinja delimiter inside {text[start:end][:40]!r}; not parsed")
             continue
         if kind == "comment":
             continue
@@ -2037,6 +2103,13 @@ F, S, G, C, P = EDGE_FIXTURE_FLINK_PATH, EDGE_FIXTURE_SILVER, EDGE_FIXTURE_GOLD,
 FROM_PEOPLE = "FROM people_source;"
 FROM_PLACES = "join {{ source('lake', 'places') }} p on p.place_id = c.person_id\n"
 CONNECTOR_CLASS = '"connector.class"'
+# A `'%}{#'` default argument used to end the first macro tag early and open a comment that ran to
+# the `'#}'` in the second macro tag, hiding the materialization between them (D-PII-5).
+EDGE_FIXTURE_MACRO_STRING_HIDE = (
+    "{% macro dbt_run_audit_nodes(results, _a='%}{#') -%}x{%- endmacro %}\n"
+    "{% materialization table, adapter='trino' %}create table {{ this }} as select * from iceberg.lake.people{% endmaterialization %}\n"
+    "{% macro dbt_run_audit_relation(_b='#}') -%}y{%- endmacro %}\n"
+)
 # kind -> (file edits (path, old, new), expected error substring). Every edit hides or adds a real
 # input; the D-PII-4 review bypasses (H1-H5, M6-M8, Low) each have a case here.
 EDGE_FIXTURE_CASES = {
@@ -2156,6 +2229,26 @@ EDGE_FIXTURE_CASES = {
     "edges-seed-other-port": ([(SHOP_SEED_TEMPLATE, "psql -h", "psql -p 6432 -h")], "PostgreSQL port(s) ['6432'] differ from 5432"),
     "edges-connector-x2e-escape": ([("gitops/charts/beluga-data/files/x.yaml", None, 'cfg: "connector\\x2eclass"\n')], "mentions connector.class"),
     "edges-debezium-hidden-config": ([(C, CONNECTOR_CLASS, '"connector\\u002eclass": "x", "other": 1, ' + CONNECTOR_CLASS)], "connector.class mention(s)"),
+    # D-PII-5 (final D-PII-4 review): Jinja strings inside tags, Kafka Connect kinds in any YAML/JSON style.
+    "edges-dbt-macro-string-hides-materialization": ([("dbt/macros/audit.sql", None, EDGE_FIXTURE_MACRO_STRING_HIDE)], "top-level Jinja block {% materialization %}"),
+    "edges-dbt-macro-string-delimiter": ([("dbt/macros/audit.sql", None, EDGE_FIXTURE_MACRO_STRING_HIDE)], "Jinja delimiter inside the quoted string"),
+    "edges-dbt-macro-string-fake-endmacro": ([("dbt/macros/audit.sql", None, "{% macro dbt_audit_literal(v, _q='%}{% endmacro %}') -%}x{%- endmacro %}\n")],
+                                             "Jinja delimiter inside the quoted string"),
+    "edges-dbt-macro-double-quoted-delimiter": ([("dbt/macros/audit.sql", None, '{% macro dbt_audit_literal(v, _q="a\\"#}") -%}x{%- endmacro %}\n')],
+                                                "Jinja delimiter inside the quoted string"),
+    "edges-dbt-macro-delimiter-in-brackets": ([("dbt/macros/audit.sql", None, "{% macro dbt_audit_literal(v={'a': {}}) -%}x{%- endmacro %}\n")], "Jinja delimiter inside the tag"),
+    "edges-dbt-macro-unterminated-string": ([("dbt/macros/audit.sql", None, "{% macro dbt_audit_literal(v='x) -%}x{%- endmacro %}\n")], "unterminated Jinja tag"),
+    "edges-dbt-macro-raw": ([("dbt/macros/audit.sql", None, "{% macro dbt_audit_literal(v) -%}{% raw %}{% endmacro %}{% endraw %}{%- endmacro %}\n")], "{% raw %} hides Jinja tags"),
+    "edges-dbt-model-string-delimiter": ([(G, "{{ ref('person_visits') }}", "{{ ref('person_visits') }} {% if target.name == '%}' %}{% endif %}")], "Jinja delimiter inside the quoted string"),
+    "edges-dbt-model-unterminated-tag": ([(G, "{{ ref('person_visits') }}", "{{ ref('person_visits) }}")], "unterminated Jinja tag"),
+    "edges-kafka-connector-json": ([("gitops/charts/beluga-data/templates/99-leak.yaml", None, '{"apiVersion": "kafka.strimzi.io/v1beta2", "kind": "KafkaConnector", "spec": {"class": "x"}}\n')],
+                                   "runs or replicates Kafka Connect"),
+    "edges-kafka-connector-flow": ([("gitops/charts/beluga-data/templates/99-leak.yaml", None, "{apiVersion: kafka.strimzi.io/v1beta2, kind: KafkaConnector, spec: {class: x}}\n")],
+                                   "runs or replicates Kafka Connect"),
+    "edges-kafka-connect-json-lowercase": ([("gitops/charts/other/files/connect.json", None, '{"KIND":"kafkaconnect","spec":{}}\n')], "runs or replicates Kafka Connect"),
+    "edges-kafka-mirror-maker-quoted": ([("gitops/charts/beluga-data/templates/mm.yaml", None, "kind: 'KafkaMirrorMaker'\n")], "runs or replicates Kafka Connect"),
+    "edges-kafka-mirror-maker2-flow-quoted": ([("gitops/charts/beluga-data/templates/mm.yaml", None, "- {'kind': \"KafkaMirrorMaker2\", metadata: {name: m}}\n")], "runs or replicates Kafka Connect"),
+    "edges-kafka-connect-yaml-tag": ([("gitops/charts/beluga-data/templates/kc.yaml", None, "kind: !!str KafkaConnect\n")], "runs or replicates Kafka Connect"),
 }
 
 

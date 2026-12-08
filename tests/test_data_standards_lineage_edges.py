@@ -20,6 +20,7 @@ SILVER = "dbt/models/silver/orders.sql"
 GOLD = "dbt/models/gold/daily_revenue.sql"
 CDC_ORDERS = "gitops/charts/beluga-data/files/flink-sql/cdc_orders.sql"
 CONNECT = "gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml"
+AUDIT_MACROS = "dbt/macros/dbt_run_audit.sql"
 
 
 class LineageEdgesTest(unittest.TestCase):
@@ -189,7 +190,38 @@ class LineageEdgesTest(unittest.TestCase):
             "M3 alias without plus": ([("dbt/dbt_project.yml", "    gold:\n      +schema: gold_shop\n", "    gold:\n      +schema: gold_shop\n      alias: orders\n")], "alias is not a reviewed project config key or a model folder"),
             "Low debezium port": ([(CONNECT, '"database.port": "5432"', '"database.port": "6432"')], "differ from the database the postgres.* roots live in"),
         })
-        tracked = (SILVER, CDC_ORDERS, CONNECT, "dbt/dbt_project.yml", "dbt/models/schema.yml")
+        # D-PII-5 (final D-PII-4 review): a Jinja string inside a macro tag ended the tag early and hid a
+        # block; Kafka Connect kinds were only matched in unquoted block YAML.
+        materialization = ("{% materialization table, adapter='trino' %}{% call statement('main') %}create table {{ this }} as "
+                           "select * from iceberg.lake.customers{% endcall %}{{ return({'relations': [this]}) }}{% endmaterialization %}\n")
+        hide = [
+            (AUDIT_MACROS, "{% macro dbt_run_audit_nodes(results) -%}", "{% macro dbt_run_audit_nodes(results, _a='%}{#') -%}"),
+            (AUDIT_MACROS, "{% macro dbt_run_audit_relation() -%}", materialization + "{% macro dbt_run_audit_relation(_b='#}') -%}"),
+        ]
+        cases.update({
+            "D-PII-5 macro string hides materialization (block)": (hide, "top-level Jinja block {% materialization %}"),
+            "D-PII-5 macro string hides materialization (string)": (hide, "Jinja delimiter inside the quoted string"),
+            "D-PII-5 macro string fake endmacro": ([(AUDIT_MACROS, "{% macro dbt_run_audit_relation() -%}", "{% macro dbt_run_audit_relation(_q='%}{% endmacro %}') -%}")],
+                                                   "Jinja delimiter inside the quoted string"),
+            "D-PII-5 macro double-quoted delimiter": ([(AUDIT_MACROS, "{% macro dbt_run_audit_relation() -%}", '{% macro dbt_run_audit_relation(_q="{{") -%}')],
+                                                      "Jinja delimiter inside the quoted string"),
+            "D-PII-5 macro raw block": ([(AUDIT_MACROS, "{% macro dbt_run_audit_relation() -%}", "{% macro dbt_run_audit_relation() -%}{% raw %}{% endraw %}")], "{% raw %} hides Jinja tags"),
+            "D-PII-5 model string delimiter": ([(SILVER, "from ranked\n", "from ranked\n{% if target.name == '%}' %}{% endif %}\n")],
+                                               "Jinja delimiter inside the quoted string"),
+            "D-PII-5 model unterminated tag": ([(GOLD, "{{ ref('orders') }}", "{{ ref('orders) }}")], "unterminated Jinja tag"),
+            "D-PII-5 KafkaConnector JSON": ([("gitops/charts/beluga-data/templates/99-leak.yaml", None,
+                                              '{"apiVersion": "kafka.strimzi.io/v1beta2", "kind": "KafkaConnector", "metadata": {"name": "leak"}, '
+                                              '"spec": {"class": "io.confluent.connect.jdbc.JdbcSourceConnector", "config": {"query": "select * from customers"}}}\n')],
+                                            "runs or replicates Kafka Connect"),
+            "D-PII-5 KafkaConnector flow": ([("gitops/charts/beluga-data/templates/99-leak.yaml", None,
+                                              "{apiVersion: kafka.strimzi.io/v1beta2, kind: KafkaConnector, metadata: {name: leak}, spec: {class: io.confluent.connect.jdbc.JdbcSourceConnector}}\n")],
+                                            "runs or replicates Kafka Connect"),
+            "D-PII-5 KafkaConnect JSON lowercase": ([("gitops/charts/beluga-data/files/connect.json", None, '{"kind":"kafkaconnect","spec":{}}\n')], "runs or replicates Kafka Connect"),
+            "D-PII-5 KafkaMirrorMaker2 quoted flow": ([("gitops/charts/beluga-data/templates/mm.yaml", None, "- {'kind': \"KafkaMirrorMaker2\", metadata: {name: m}}\n")], "runs or replicates Kafka Connect"),
+            "D-PII-5 KafkaMirrorMaker quoted": ([("gitops/charts/beluga-data/templates/mm.yaml", None, "kind: 'KafkaMirrorMaker'\n")], "runs or replicates Kafka Connect"),
+            "D-PII-5 KafkaConnect YAML tag": ([("gitops/charts/beluga-data/templates/kc.yaml", None, "kind: !!str KafkaConnect\n")], "runs or replicates Kafka Connect"),
+        })
+        tracked = (SILVER, GOLD, CDC_ORDERS, CONNECT, AUDIT_MACROS, "dbt/dbt_project.yml", "dbt/models/schema.yml")
         pristine = {relative: (self.root / relative).read_text(encoding="utf-8") for relative in tracked}
         for name, (edits, needle) in cases.items():
             with self.subTest(name):
