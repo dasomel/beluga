@@ -374,19 +374,27 @@
     ctr는 내려받을 때 쓴 이름 그대로만 이미지를 찾으므로, 하네스는 먼저 그 이름으로 `k3s ctr -n k8s.io images pull`이
     필요하다(사전 점검이 안내하고 런북에 적었다).
   - *규칙(부트스트랩 이미지 잠금):* `check-pin-enforcement.py`는 `scripts/ci/`(게이트와 픽스처)를 뺀 `scripts/`와 `csp/`
-    아래의 모든 `*.sh`, `*.bash`, `*.tftpl`, `*.yaml`, `*.yml`, `*.json` 파일을 본다. 셸 줄(이어쓰기를 합치고 주석 줄은
+    아래의 모든 `*.sh`, `*.bash`, `*.tftpl`, `*.yaml`, `*.yml`, `*.json` 파일과 이름이 `Kustomization`인 모든 파일(2차 리뷰
+    수정)을 본다. 셸 줄(이어쓰기를 합치고 주석 줄은
     건너뜀): `--image=`/`--image `, `IMAGE`를 포함하는 대문자 이름으로의 대입(리터럴 또는 `${OVERRIDE:-<리터럴>}`),
     `image:`/`imageName:` 줄(heredoc), `"image": "..."` JSON, `docker`/`podman`/`nerdctl`/`crictl`/`ctr`의
     `run`/`pull`/`create` 줄, `kubectl set image`와 `kustomize edit set image`의 모든 `이름=참조` 쌍(`*=참조` 포함, 리뷰
     수정). YAML/JSON: `image`/`imageName` 키, 이름에 `IMAGE`가 든 env 항목, `IMAGE`가 든
-    Secret/ConfigMap `data`/`stringData` 키(Secret data는 base64 복호화, 플러그인 사이드카가 여기에 해당). Kustomization(`kustomization.yaml`,
+    Secret/ConfigMap `data`/`stringData` 키(Secret data는 base64 복호화, 플러그인 사이드카가 여기에 해당). JSON 6902 연산
+    목록(모든 항목에 `op`와 `path`가 있음)인 YAML/JSON 문서는 kustomization 안뿐 아니라 스캔하는 어느 파일에서든 연산으로
+    읽는다(2차 리뷰 수정): `path`가 `image`/`imageName`으로 끝나는 연산은 문자열 참조를 가져야 하며 그 참조를 다른 참조와
+    똑같이 검사한다; 그런 경로에 참조 없이 `add`/`replace`/`copy`/`move`하면 실패한다; 그 밖의 연산의 `value`는
+    매니페스트처럼 따라간다. Kustomization(`kustomization.yaml`,
     `kustomization.yml`, `Kustomization`, 또는 `kind: Kustomization`/`Component`; 리뷰 수정): 각 `images:` 항목을
     Kustomize가 써 넣을 참조(`newName` 또는 `name`, `newTag`, `digest`)로 풀어 다른 참조와 똑같이 검사하므로, 기록된
     `repo:tag@sha256`가 아닌 재정의는 거부된다(리뷰 재현인 `newTag`만 있는 재정의는 태그만으로 실패); 인라인
     `patches[].patch` 본문은 전략적 병합으로 따라가거나 `path`가 이미지를 가리키는 JSON 6902 연산으로 읽는다;
     `replacements`, `helmCharts`, `helmGlobals`, `configurations`, `transformers`, `generators`, `components`, `vars`,
     `openapi`, `crds`, 인라인 `patchesStrategicMerge`·`patchesJson6902` 항목, 원격 `resources` 항목, 모르는 `images` 키는
-    게이트가 따라가지 않으므로 실패한다(`patches: - path:` 파일은 같은 디렉터리의 파일이라 그 자체로 스캔된다). 각 참조는 리터럴
+    게이트가 따라가지 않으므로 실패한다. kustomization이 가리키는 모든 패치 파일(`patches[].path`, `patchesStrategicMerge`의
+    파일 항목, `patchesJson6902[].path`)은 kustomization 디렉터리 기준으로 풀어, 이미지를 검사하는 스캔 대상 YAML/JSON
+    파일 중 하나여야 한다; 없는 파일, `scripts/`·`csp/` 밖의 파일, 게이트가 읽지 않는 확장자(`.patch`, `.txt`)의 파일은
+    실패한다(2차 리뷰 수정). 각 참조는 리터럴
     `repo:tag@sha256:<64 hex>`이고 그 파일의 기록 하나, 즉 `VERSIONS.md` 표 행의 백틱 `<경로> IMAGE <repo:tag@sha256:...>`
     토큰과 같아야 한다; 같은 저장소·태그에 배포 고정(D-UPS-15; `docker.io/`·`docker.io/library/` 정규화)도 있으면 digest가
     일치해야 한다. 태그만·digest만·태그 없는 참조, 다른 digest, 기록 없는 참조, 한 파일에서 한 태그에 기록된 digest 둘,
@@ -413,7 +421,13 @@
     `replacements`, `helmCharts`, `components`, 인라인 `patchesJson6902`, `busybox:1.36`을 넣는 인라인 JSON 패치는 실패;
     `scripts/common/barman-cloud-plugin.sh`의 `kubectl -n cnpg-system set image deployment/barman-cloud
     barman-cloud=busybox:1.36`, 두 번째 쌍, `*=busybox:1.36`, 바꿔치기한 digest, v0.15.0으로의 `kustomize edit set image`는
-    각각 실패(열두 경우 모두 첫 D-UPS-17 커밋에서는 통과했다). 업스트림: 저장소 인벤토리가 잠금과
+    각각 실패(열두 경우 모두 첫 D-UPS-17 커밋에서는 통과했다). 2차 리뷰 재현: Barman 오버레이를 `Kustomization`으로 이름을
+    바꾸고 같은 `newTag: v0.15.0` 재정의를 넣으면 태그만으로 실패(재정의 없이 이름만 바꾸면 통과); `- op: replace`,
+    `path: /spec/template/spec/containers/0/image`, `value: busybox:1.36`을 담은 `patches: - path: image-patch.yaml`
+    파일은 태그만으로 실패하고, 고정 값은 기록 없음으로 실패하며 패치 파일에 기록하면 통과하고, 문자열이 아닌 값은
+    실패하며, `scripts/ops/` 아래의 JSON 연산 목록은 태그만으로 실패; `image.patch`라는 패치 파일, 없는 파일,
+    `scripts/` 밖의 파일, `patchesStrategicMerge`의 `image.txt`, `patchesJson6902`의 `ops.patch`는 각각 실패(두 번째
+    D-UPS-17 커밋에서는 모두 통과하거나 검사되지 않았다). 업스트림: 저장소 인벤토리가 잠금과
     일치; 잠금 항목 변경·추가·삭제는 실패; APISIX 반복문 URL은 잠금에 있음. 게이트 self-test가 같은 규칙을 인라인
     픽스처로 덮는다.
   - *증명하는 것:* 저장소의 부트스트랩 텍스트가 실행하거나 적용하는 이미지는 `VERSIONS.md` 변경 없이 태그만이거나 다른

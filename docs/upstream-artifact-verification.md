@@ -442,13 +442,18 @@ This section supersedes the rows and statements below where they disagree; secti
     pinned, not whatever a tag points to later. ctr finds an image only under the exact name it was pulled with, so the
     harness needs `k3s ctr -n k8s.io images pull` of that name first (its preflight says so; the runbook notes it).
   - *Rule (bootstrap image lock):* `check-pin-enforcement.py` scans every `*.sh`, `*.bash`, `*.tftpl`, `*.yaml`,
-    `*.yml` and `*.json` file under `scripts/` and `csp/` except `scripts/ci/` (the gates and their fixtures). Shell
+    `*.yml` and `*.json` file, and every file named `Kustomization` (round-2 review fix), under `scripts/` and `csp/`
+    except `scripts/ci/` (the gates and their fixtures). Shell
     lines (continuations joined, comment lines skipped): `--image=`/`--image `, an assignment to an upper-case name
     containing `IMAGE` (a literal or `${OVERRIDE:-<literal>}`), `image:`/`imageName:` lines (heredocs), `"image": "..."`
     JSON, `docker`/`podman`/`nerdctl`/`crictl`/`ctr` `run`/`pull`/`create` lines, and every `name=ref` pair (including
     `*=ref`) of `kubectl set image` and `kustomize edit set image` (review fix). YAML/JSON: `image`/`imageName`
     keys, env entries whose name contains `IMAGE`, and Secret/ConfigMap `data`/`stringData` keys containing `IMAGE`
-    (Secret data base64-decoded, which covers the plugin sidecar). Kustomizations (`kustomization.yaml`,
+    (Secret data base64-decoded, which covers the plugin sidecar). A YAML/JSON document that is a JSON 6902 operation
+    list (every item has `op` and `path`) is read as operations in any scanned file, not only in a kustomization
+    (round-2 review fix): an op whose `path` ends in `image`/`imageName` must carry a string reference, which is checked
+    like any other; an `add`/`replace`/`copy`/`move` on such a path without one fails closed; any other op's `value`
+    is walked like a manifest. Kustomizations (`kustomization.yaml`,
     `kustomization.yml`, `Kustomization`, or `kind: Kustomization`/`Component`; review fix): each `images:` entry is
     resolved to the reference Kustomize writes (`newName` or `name`, `newTag`, `digest`) and checked like any other
     reference, so an override is rejected unless it is a recorded `repo:tag@sha256` (a `newTag`-only override, the
@@ -456,7 +461,10 @@ This section supersedes the rows and statements below where they disagree; secti
     operations whose `path` names an image; `replacements`, `helmCharts`, `helmGlobals`, `configurations`,
     `transformers`, `generators`, `components`, `vars`, `openapi`, `crds`, inline `patchesStrategicMerge` or
     `patchesJson6902` entries, a remote `resources` entry and an unknown `images` key fail closed because the gate does
-    not follow them (a `patches: - path:` file is a file of the same directory and is scanned itself). Each reference must be a literal
+    not follow them. Every patch file a kustomization names (`patches[].path`, a `patchesStrategicMerge` file entry,
+    `patchesJson6902[].path`) is resolved against the kustomization's directory and must be one of the scanned YAML/JSON
+    files, where its images are checked; a missing file, a file outside `scripts/` and `csp/`, or one with an extension
+    the gate does not read (`.patch`, `.txt`) fails closed (round-2 review fix). Each reference must be a literal
     `repo:tag@sha256:<64 hex>` equal to the one record for that file, a backticked `<path> IMAGE <repo:tag@sha256:...>`
     token in a `VERSIONS.md` table row; where the same repository and tag also has a deployed pin (D-UPS-15; `docker.io/`
     and `docker.io/library/` normalised), the digests must agree. It fails on a tag-only, digest-only or untagged
@@ -489,7 +497,14 @@ This section supersedes the rows and statements below where they disagree; secti
     `helmCharts`, `components`, an inline `patchesJson6902` and an inline JSON patch setting `busybox:1.36` fail;
     `kubectl -n cnpg-system set image deployment/barman-cloud barman-cloud=busybox:1.36`, a second pair, `*=busybox:1.36`,
     a substituted digest and a `kustomize edit set image` to v0.15.0 in `scripts/common/barman-cloud-plugin.sh` each
-    fail (all twelve pass on the first D-UPS-17 commit). Upstream: the repository inventory matches the lock; a changed, new or removed lock entry fails; the
+    fail (all twelve pass on the first D-UPS-17 commit). Round-2 review repros: the Barman overlay renamed to
+    `Kustomization` with the same `newTag: v0.15.0` override fails as tag-only (renamed without it, it passes); a
+    `patches: - path: image-patch.yaml` file holding `- op: replace`, `path: /spec/template/spec/containers/0/image`,
+    `value: busybox:1.36` fails as tag-only, the pinned value fails as unrecorded and passes once recorded for the
+    patch file, a non-string value fails, and a JSON op list under `scripts/ops/` fails as tag-only; a patch file named
+    `image.patch`, a missing one, one outside `scripts/`, a `patchesStrategicMerge` `image.txt` and a
+    `patchesJson6902` `ops.patch` each fail closed (all pass, or are not exercised, on the second D-UPS-17 commit).
+    Upstream: the repository inventory matches the lock; a changed, new or removed lock entry fails; the
     APISIX loop URLs are in the lock. The gate's self-test covers the same rules on inline fixtures.
   - *What it proves:* an image the repository's bootstrap text runs or applies cannot be tag-only or swapped for
     another digest without a visible `VERSIONS.md` change, and every upstream artifact's images are on a reviewed list

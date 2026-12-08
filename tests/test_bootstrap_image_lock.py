@@ -72,7 +72,7 @@ class BootstrapImageLockTests(unittest.TestCase):
         found = {}
         for path in pin.bootstrap_image_paths():
             rel = str(path.relative_to(ROOT))
-            scanner = pin.yaml_image_refs if path.suffix in (".yaml", ".yml", ".json") else pin.shell_image_refs
+            scanner = pin.yaml_image_refs if pin.is_bootstrap_yaml(path.name) else pin.shell_image_refs
             refs, errors = scanner(rel, path.read_text(encoding="utf-8"))
             self.assertEqual(errors, [], rel)
             if refs:
@@ -199,6 +199,75 @@ class BootstrapImageLockTests(unittest.TestCase):
                 with (tmp / rel).open("a", encoding="utf-8") as handle:
                     handle.write(f"images:\n- name: ghcr.io/cloudnative-pg/plugin-barman-cloud\n{override}")
                 self.assertTrue(any(e.startswith(f"{rel}:") for e in self.scan(tmp, versions)))
+
+    def test_extensionless_kustomization_is_scanned(self):
+        """Review repro (round 2): the overlay renamed to `Kustomization` with a tag-only `images:` override passed."""
+        rel = "scripts/gitops/barman-cloud-plugin/kustomization.yaml"
+        new = "scripts/gitops/barman-cloud-plugin/Kustomization"
+        tmp = self.copy_tree()
+        text = (tmp / rel).read_text(encoding="utf-8")
+        (tmp / rel).unlink()
+        (tmp / new).write_text(text + "images: [{name: ghcr.io/cloudnative-pg/plugin-barman-cloud, newTag: v0.15.0}]\n",
+                               encoding="utf-8")
+        self.assertIn(tmp / new, pin.bootstrap_image_paths(tmp))
+        errors = self.scan(tmp)
+        self.assertTrue(any(e.startswith(f"{new}:") and "plugin-barman-cloud:v0.15.0" in e and "tag-only" in e
+                            for e in errors), errors)
+        # Renamed without the override: still passes (patch paths resolve against the renamed file's directory).
+        tmp = self.copy_tree()
+        (tmp / new).write_text((tmp / rel).read_text(encoding="utf-8"), encoding="utf-8")
+        (tmp / rel).unlink()
+        self.assertEqual(self.scan(tmp), [])
+
+    def test_json6902_patch_file_is_read(self):
+        """Review repro (round 2): a `patches: - path:` file holding a JSON 6902 op list set a tag-only image unread."""
+        rel = "scripts/gitops/barman-cloud-plugin/kustomization.yaml"
+        patch = "scripts/gitops/barman-cloud-plugin/image-patch.yaml"
+        op = "- op: replace\n  path: /spec/template/spec/containers/0/image\n  value: {value}\n"
+        tmp = self.copy_tree()
+        self.edit(tmp, rel, "  - path: sidecar-image.yaml\n", "  - path: sidecar-image.yaml\n  - path: image-patch.yaml\n"
+                  "    target: {kind: Deployment, name: barman-cloud}\n")
+        (tmp / patch).write_text(op.format(value="busybox:1.36"), encoding="utf-8")
+        errors = self.scan(tmp)
+        self.assertTrue(any(e.startswith(f"{patch}:") and "busybox:1.36" in e and "tag-only" in e for e in errors),
+                        errors)
+        # A pinned, recorded value passes; the same pinned value unrecorded fails.
+        (tmp / patch).write_text(op.format(value=BUSYBOX), encoding="utf-8")
+        self.assertTrue(any(e.startswith(f"{patch}:") and "not recorded in VERSIONS.md" in e for e in self.scan(tmp)))
+        versions = VERSIONS.replace(f"`scripts/cluster/10-dnsmasq.sh IMAGE {BUSYBOX}`",
+                                    f"`scripts/cluster/10-dnsmasq.sh IMAGE {BUSYBOX}` `{patch} IMAGE {BUSYBOX}`")
+        self.assertEqual(self.scan(tmp, versions), [])
+        # An op on an image path whose value is not a string fails closed.
+        (tmp / patch).write_text("- op: replace\n  path: /spec/template/spec/containers/0/image\n  value: {a: b}\n",
+                                 encoding="utf-8")
+        self.assertTrue(any(e.startswith(f"{patch}:") and "fail closed" in e for e in self.scan(tmp, versions)))
+        # A JSON op-list file anywhere under scripts/ is read too, whether or not a kustomization names it.
+        tmp = self.copy_tree()
+        (tmp / "scripts/ops/stray-patch.json").write_text(
+            '[{"op": "add", "path": "/spec/containers/0/image", "value": "busybox:1.36"}]', encoding="utf-8")
+        self.assertTrue(any(e.startswith("scripts/ops/stray-patch.json:") and "tag-only" in e for e in self.scan(tmp)))
+
+    def test_kustomization_patch_file_the_gate_does_not_read_fails_closed(self):
+        """A patch file the scanner does not collect (other extension, missing, outside scripts/ and csp/) fails."""
+        rel = "scripts/gitops/barman-cloud-plugin/kustomization.yaml"
+        for entry, create in (("  - path: image.patch\n", "scripts/gitops/barman-cloud-plugin/image.patch"),
+                              ("  - path: missing.yaml\n", None),
+                              ("  - path: ../../../gitops/x.yaml\n", None),
+                              ("patchesStrategicMerge:\n  - image.txt\n", "scripts/gitops/barman-cloud-plugin/image.txt"),
+                              ("patchesJson6902:\n  - path: ops.patch\n    target: {kind: Deployment, name: x}\n",
+                               "scripts/gitops/barman-cloud-plugin/ops.patch")):
+            with self.subTest(entry=entry):
+                tmp = self.copy_tree()
+                if entry.startswith("  "):
+                    self.edit(tmp, rel, "  - path: sidecar-image.yaml\n", "  - path: sidecar-image.yaml\n" + entry)
+                else:
+                    with (tmp / rel).open("a", encoding="utf-8") as handle:
+                        handle.write(entry)
+                if create:
+                    (tmp / create).write_text("- op: replace\n  path: /spec/template/spec/containers/0/image\n"
+                                              "  value: busybox:1.36\n", encoding="utf-8")
+                errors = self.scan(tmp)
+                self.assertTrue(any("Kustomize patch file is not a scanned" in e for e in errors), errors)
 
     def test_kustomize_fields_the_gate_does_not_follow_fail(self):
         rel = "scripts/gitops/barman-cloud-plugin/kustomization.yaml"

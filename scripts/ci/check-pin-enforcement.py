@@ -405,6 +405,7 @@ IMAGE_SHAPED = re.compile(r"(?:[a-z0-9][a-z0-9.-]*(?::\d+)?/)?[a-z0-9][a-z0-9._-
                           r"(?::[A-Za-z0-9][A-Za-z0-9._-]*)?(?:@sha256:[0-9A-Za-z]+)?")
 SH_VAR_ONLY = re.compile(r"\$(?:\{(?P<b>[A-Za-z_][A-Za-z0-9_]*)\}|(?P<n>[A-Za-z_][A-Za-z0-9_]*))")
 SH_DEFAULT = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?-(?P<d>[^${}]+)\}")
+IMAGE_FIELDS = frozenset({"image", "imageName"})
 KUSTOMIZE_UNFOLLOWED = ("replacements", "helmCharts", "helmGlobals", "configurations", "transformers", "generators",
                         "components", "vars", "openapi", "crds")
 # `kubectl set image <resource> <container>=<ref> ...` and `kustomize edit set image <name>=<ref>` (review fix): every
@@ -518,7 +519,34 @@ def _walk_bootstrap_yaml(node: object, out: list[str], errors: list[str], where:
             _walk_bootstrap_yaml(item, out, errors, where)
 
 
-def kustomization_image_refs(rel: str, doc: object, errors: list[str]) -> list[str]:
+def json6902_image_refs(rel: str, ops: list, errors: list[str]) -> list[str]:
+    """Image references a JSON 6902 operation list sets (inline Kustomize patch or a patch file; review fix). An op
+    whose path ends in an image field (image, imageName) must carry a string reference; an add/replace/copy/move on
+    such a path without one fails closed; any other op's value is walked like a manifest."""
+    out: list[str] = []
+    for op in ops:
+        if not isinstance(op, dict):
+            continue
+        last = str(op.get("path", "")).rstrip("/").rsplit("/", 1)[-1]
+        if last in IMAGE_FIELDS:
+            value = op.get("value")
+            if isinstance(value, str):
+                out.append(value)
+            elif op.get("op") in ("add", "replace", "copy", "move"):
+                errors.append(f"{rel}: JSON patch op {op.get('op')!r} on {op.get('path')!r} sets an image this gate "
+                              "cannot read (fail closed) (D-UPS-17)")
+        else:
+            _walk_bootstrap_yaml(op.get("value"), out, errors, rel)
+    return out
+
+
+def is_json6902(doc: object) -> bool:
+    return isinstance(doc, list) and bool(doc) and all(isinstance(op, dict) and "op" in op and "path" in op
+                                                         for op in doc)
+
+
+def kustomization_image_refs(rel: str, doc: object, errors: list[str],
+                             patch_paths: list[str] | None = None) -> list[str]:
     """Image references a Kustomization sets itself (review fix): each `images:` entry is resolved to the reference
     Kustomize would write (newName or name, newTag, digest) and checked like any other reference, so an override that
     is not a recorded repo:tag@sha256 fails. Inline patches are walked (strategic merge) or read as JSON 6902 ops whose
@@ -561,20 +589,17 @@ def kustomization_image_refs(rel: str, doc: object, errors: list[str]) -> list[s
             continue
         for item in loaded:
             if isinstance(item, list):  # JSON 6902 operations
-                for op in item:
-                    if isinstance(op, dict) and "image" in str(op.get("path", "")).lower():
-                        value = op.get("value")
-                        if isinstance(value, str):
-                            out.append(value)
-                        elif op.get("op") in ("add", "replace", "copy", "move"):
-                            errors.append(f"{rel}: inline JSON patch on {op.get('path')!r} sets an image this gate "
-                                          "cannot read (fail closed) (D-UPS-17)")
-                    elif isinstance(op, dict):
-                        _walk_bootstrap_yaml(op.get("value"), out, errors, rel)
+                out += json6902_image_refs(rel, item, errors)
             else:
                 _walk_bootstrap_yaml(item, out, errors, rel)
-    for key in ("patchesStrategicMerge", "patchesJson6902"):
+    for key in ("patches", "patchesStrategicMerge", "patchesJson6902"):
         for patch in doc.get(key) or []:
+            target = patch.get("path") if isinstance(patch, dict) and "patch" not in patch else (
+                patch if isinstance(patch, str) and "\n" not in patch else None)
+            if isinstance(target, str) and patch_paths is not None:
+                patch_paths.append(os.path.normpath(os.path.join(os.path.dirname(rel), target)))
+            if key == "patches":
+                continue
             if not (isinstance(patch, str) and "\n" not in patch and not patch.lstrip().startswith(("{", "["))) \
                     and not (isinstance(patch, dict) and "path" in patch and "patch" not in patch):
                 errors.append(f"{rel}: inline `{key}` entry is not scanned — use a `patches: - path:` file "
@@ -582,7 +607,8 @@ def kustomization_image_refs(rel: str, doc: object, errors: list[str]) -> list[s
     return out
 
 
-def yaml_image_refs(rel: str, text: str) -> tuple[list[tuple[int, str, str]], list[str]]:
+def yaml_image_refs(rel: str, text: str,
+                    patch_paths: list[str] | None = None) -> tuple[list[tuple[int, str, str]], list[str]]:
     refs, errors = [], []
     try:
         docs = list(yaml.safe_load_all(text))
@@ -591,9 +617,12 @@ def yaml_image_refs(rel: str, text: str) -> tuple[list[tuple[int, str, str]], li
     is_kustomization = Path(rel).name in KUSTOMIZATION_NAMES
     for doc in docs:
         found: list[str] = []
-        _walk_bootstrap_yaml(doc, found, errors, rel)
+        if is_json6902(doc):  # a JSON 6902 patch file (`patches: - path:` target)
+            found += json6902_image_refs(rel, doc, errors)
+        else:
+            _walk_bootstrap_yaml(doc, found, errors, rel)
         if is_kustomization or (isinstance(doc, dict) and doc.get("kind") in ("Kustomization", "Component")):
-            found += kustomization_image_refs(rel, doc, errors)
+            found += kustomization_image_refs(rel, doc, errors, patch_paths)
         for ref in found:
             number = next((i for i, line in enumerate(text.splitlines(), 1) if ref in line), 0)
             if "$" in ref or "{{" in ref:
@@ -610,9 +639,13 @@ def bootstrap_image_paths(root: Path = REPO_ROOT) -> list[Path]:
             parts = path.relative_to(root).parts
             if not path.is_file() or any(parts[:len(skip)] == skip for skip in BOOTSTRAP_IMAGE_SKIP):
                 continue
-            if path.name.endswith(BOOTSTRAP_LINE_SUFFIXES + BOOTSTRAP_YAML_SUFFIXES):
+            if path.name.endswith(BOOTSTRAP_LINE_SUFFIXES + BOOTSTRAP_YAML_SUFFIXES) or path.name in KUSTOMIZATION_NAMES:
                 out.append(path)
     return out
+
+
+def is_bootstrap_yaml(name: str) -> bool:
+    return name.endswith(BOOTSTRAP_YAML_SUFFIXES) or name in KUSTOMIZATION_NAMES
 
 
 def load_image_records(text: str) -> tuple[dict[str, dict[tuple[str, str], set[str]]], list[str]]:
@@ -684,18 +717,28 @@ def scan_bootstrap_images(root: Path = REPO_ROOT, versions_text: str | None = No
     records, errors = load_image_records(versions_text)
     deployed = load_versions_pins(versions_text)
     found: dict[str, list[tuple[int, str, str]]] = {}
+    patch_paths: list[str] = []
+    scanned: set[str] = set()
     for path in bootstrap_image_paths(root):
         rel = str(path.relative_to(root))
+        scanned.add(rel)
         try:
             text = path.read_text(encoding="utf-8")
         except UnicodeDecodeError as exc:
             errors.append(f"{rel}: not valid UTF-8 ({exc}) (fail closed) (D-UPS-17)")
             continue
-        scanner = yaml_image_refs if path.name.endswith(BOOTSTRAP_YAML_SUFFIXES) else shell_image_refs
-        refs, errs = scanner(rel, text)
+        if is_bootstrap_yaml(path.name):
+            refs, errs = yaml_image_refs(rel, text, patch_paths)
+        else:
+            refs, errs = shell_image_refs(rel, text)
         errors += errs
         if refs:
             found[rel] = refs
+    for target in sorted(set(patch_paths)):
+        if target not in scanned or not is_bootstrap_yaml(Path(target).name):
+            errors.append(f"{target}: Kustomize patch file is not a scanned YAML/JSON file under scripts/ or csp/ "
+                          "(missing, outside, or an extension the gate does not read) — cannot verify its images "
+                          "(fail closed) (D-UPS-17)")
     errors += evaluate_bootstrap_lock(found, records, deployed)
     count = sum(len(v) for v in found.values())
     for label, got, minimum in (("files with bootstrap images", len(found), mins[0]),
@@ -1359,7 +1402,7 @@ def self_test(imm) -> int:
     brec = {"s.sh": {("x", "1"): {"sha256:" + "a" * 64}}}
 
     def boot_errors(text: str, records=brec, deployed=None, rel="s.sh") -> list[str]:
-        scanner = yaml_image_refs if rel.endswith(BOOTSTRAP_YAML_SUFFIXES) else shell_image_refs
+        scanner = yaml_image_refs if is_bootstrap_yaml(Path(rel).name) else shell_image_refs
         refs, errs = scanner(rel, text)
         return errs + evaluate_bootstrap_lock({rel: refs} if refs else {}, records, deployed or {})
     for label, text in {
@@ -1437,6 +1480,23 @@ def self_test(imm) -> int:
     }.items():
         expect([e for e in boot_errors(text, krec, rel="kustomization.yaml") if "stale" not in e],
                f"bootstrap image lock (Kustomization): {label} must fail")
+    expect([e for e in boot_errors("images:\n- name: x\n  newTag: '1'\n", krec, rel="Kustomization") if "stale" not in e],
+           "an extensionless Kustomization file is read as a kustomization")
+    jop = "- op: replace\n  path: /spec/template/spec/containers/0/image\n  value: {}\n"
+    expect(boot_errors(jop.format(bpin), yrec, rel="o.yaml") == [], "a JSON 6902 op-list file with the recorded pin passes")
+    for label, text in {
+        "op-list tag-only": jop.format("x:1"),
+        "op-list imageName tag-only": "- op: add\n  path: /spec/imageName\n  value: x:1\n",
+        "op-list non-string image": "- op: replace\n  path: /spec/template/spec/containers/0/image\n  value: {a: b}\n",
+        "op-list nested container value": "- op: add\n  path: /spec/template/spec/containers/-\n  value: {name: c, image: 'x:1'}\n",
+        "JSON op-list": '[{"op": "replace", "path": "/spec/containers/0/image", "value": "x:1"}]',
+    }.items():
+        expect([e for e in boot_errors(text, yrec, rel="o.yaml") if "stale" not in e], f"bootstrap image lock (JSON 6902 file): {label} must fail")
+    ppaths: list[str] = []
+    yaml_image_refs("d/kustomization.yaml", "patches:\n- path: p.patch\n- path: ../e/q.yaml\npatchesStrategicMerge:\n- s.yaml\n"
+                    "patchesJson6902:\n- path: j.json\n  target: {kind: Deployment, name: x}\n", ppaths)
+    expect(sorted(ppaths) == ["d/j.json", "d/p.patch", "d/s.yaml", "e/q.yaml"],
+           f"kustomization patch files are resolved against the kustomization directory: {ppaths}")
     brecords, berrs = load_image_records(f"| A | `s.sh IMAGE {bpin}` | `d/Dockerfile FROM {bpin}` |\ntext `t.sh IMAGE {bpin}`\n")
     expect(brecords == brec and not berrs, f"bootstrap image records come from table rows only: {brecords}")
     expect(load_image_records("| A | `s.sh IMAGE x:1` |\n")[1], "a tag-only bootstrap image record is malformed")
