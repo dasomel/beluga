@@ -67,22 +67,36 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
   SQL에 남은 Jinja 구분자. 리터럴 `ref('m')`, `source('s', 't')`, 인자 없는 `dbt.type_*()` 이외의 모든 식(`var()`,
   `env_var()`, `run_query()`, `adapter.*`, 매크로, `ref()` 키워드 인자는 실패). 존재하지 않는 모델에 대한 `ref()`. 한 부분짜리
   원시 릴레이션.
-- dbt 프로젝트 표면: 매크로 경로 아래에서 현재 존재하는 7개(`generate_schema_name`과 `dbt_run_audit*`/`dbt_audit_literal`
-  6개)가 아닌 이름의 매크로(따라서 `ref`, `source`, `dbt.type_*` 디스패치 구현 `default__`/`trino__`/`duckdb__type_*`의
-  재정의는 실패). `packages.yml`, `dependencies.yml`, `package-lock.yml`, `dbt_packages/`. `dispatch:` 설정. `dbt_project.yml`에서
-  `materialized`, `schema`, `enabled`, `column_types`, `severity` 이외의 `+키`(`+alias`, `+database`, `+sql_header`, 훅은 실패).
-  속성 파일에서 `alias`, `schema`, `database`, `materialized`, `sql_header`, 훅을 가진 모델 수준 `config:`(모델 SQL의 `config()`는
-  이미 실패). Python 모델(`models/**/*.py`). 스냅숏 경로 아래의 모든 파일. 프로젝트나 모델 디렉터리 어디든 있는
-  `pre-hook`/`post-hook`. 검토된 D-DBT-16 감사 훅 3개가 아닌 `on-run-start`/`on-run-end`.
+- dbt 프로젝트 표면:
+  - 매크로 경로: 파일에는 `{% macro <name> %} ... {% endmacro %}` 블록과 Jinja 주석만 있을 수 있고, `<name>`은 현재 존재하는
+    7개(`generate_schema_name`과 `dbt_run_audit*`/`dbt_audit_literal` 6개) 중 하나여야 한다. 그 밖의 최상위 블록(`materialization`,
+    `test`, `snapshot`, `call`, `set`, `docs` 등), 최상위 `{{ ... }}`, 중첩되거나 닫히지 않은 매크로, `.sql`이 아닌 파일은 실패한다.
+    따라서 `ref`, `source`, `dbt.type_*` 디스패치 구현(`default__`/`trino__`/`duckdb__type_*`)의 재정의는 실패한다.
+  - 테스트 경로: `tests/generic` 밖의 단일 `.sql` 테스트만 허용하며, `{% %}` 태그와 `store_failures`가 없어야 한다.
+  - 스냅숏·analysis 경로 아래의 모든 파일. `packages.yml`, `dependencies.yml`, `package-lock.yml`, `dbt_packages/`.
+  - `dbt_project.yml`: 프로젝트가 현재 쓰는 15개 이외의 최상위 키(`dispatch`, `vars`, `analysis-paths`, `snapshot-paths`,
+    `docs-paths`, `query-comment`, `on-run-start` 등은 실패). `models`, `seeds`, `data_tests` 아래에는 프로젝트 자신의 이름만
+    있어야 하고, 그 아래 모든 키는 `+`가 있든 없든 허용된 설정 키(models: `materialized`, `schema`, `enabled`; seeds: `enabled`,
+    `schema`, `column_types`; data_tests: `severity`)이거나 해당 경로 아래에 실제로 있는 폴더여야 한다(`alias`, `+alias`,
+    `database`, `sql_header`, 훅은 실패). 한 폴더에 `schema`와 `+schema`가 함께 있으면 모호하므로 실패한다.
+  - 속성 파일에서 `alias`, `schema`, `database`, `materialized`, `sql_header`, 훅을 가진 모델 수준 `config:`(모델 SQL의
+    `config()`는 이미 실패). Python 모델(`models/**/*.py`). 프로젝트나 모델 디렉터리 어디든 있는 `pre-hook`/`post-hook`.
+    검토된 D-DBT-16 감사 훅 3개가 아닌 `on-run-end`.
 - Debezium: 설정을 `json.loads`로 디코드하므로(이스케이프한 키나 키 순서로 설정을 숨길 수 없다) 중복 키는 실패한다. 현재
   shop 커넥터가 쓰는 키 허용 목록 밖의 모든 키(`transforms`, predicates, `topic.naming.strategy`,
   `snapshot.select.statement.overrides`, 컬럼 필터, 사용자 정의 스냅숏 클래스)가 실패하며, PostgreSQL 커넥터가 아닌 클래스,
-  `postgres-main-rw.database.svc.cluster.local`/`shop`이 아닌 `database.hostname`/`database.dbname`, 리터럴이 아닌
+  `postgres-main-rw.database.svc.cluster.local`/`5432`/`shop`이 아닌 `database.hostname`/`database.port`/`database.dbname`, 리터럴이 아닌
   `table.include.list` 항목, `INSERT INTO <table> (<columns>) VALUES (<리터럴, NOW(), CURRENT_TIMESTAMP>)`(선택적으로
   `ON CONFLICT ... DO UPDATE SET c = EXCLUDED.c`)가 아니거나 토픽이 계보 노드인 테이블에 쓰는 `heartbeat.action.query`도
-  실패한다. `templates/02b-shop-seed.yaml`은 `/sql/schema.sql`(루트의 DDL)을 같은 호스트와 데이터베이스에 적용해야 한다.
+  실패한다. `templates/02b-shop-seed.yaml`은 `/sql/schema.sql`(루트의 DDL)을 같은 호스트와 데이터베이스에 적용해야 하고, 그 안의
+  `-p` 포트는 모두 `5432`여야 한다.
 - 커버리지: 파싱하는 `templates/*.yaml` 이외의 `gitops/` 아래 파일에 있거나, 파싱하는 파일에서 디코드된 heredoc JSON 본문
-  밖에 있는 `connector.class`(대소문자 무관, `\u002e` 이스케이프 포함)는 실패한다. `derived_from`을 선언한 모든
+  밖에 있는 `connector.class`(대소문자 무관, `connector\u002eclass`, `connector\x2eclass`, `connector\056class` 표기 포함)는
+  실패한다. 파싱된 heredoc 본문 밖 `gitops/` 아래 어디서든(대소문자 무관) `kind: KafkaConnector`, `kind: KafkaConnect`,
+  `kind: KafkaMirrorMaker`/`KafkaMirrorMaker2`, `strimzi.io/use-connector-resources` 어노테이션, `io.debezium.` 클래스 이름,
+  `org.apache.kafka.connect.mirror` 클래스 이름도 실패한다(Strimzi `KafkaConnector`는 클래스를 `connector.class`가 아니라
+  `spec.class`에 적는다). 플랫폼은 Debezium을 heredoc 훅이 등록하는 일반 Deployment로 실행하므로 현재 이 중 어느 것도 없다.
+  `derived_from`을 선언한 모든
   `kafka_topic`은 파싱된 Debezium 커넥터가 만들거나 Flink 잡이 써야 하므로, 커넥터를 `.tpl`이나 `files/*.json`으로 옮겨도
   토픽의 커버리지가 조용히 빠지지 않는다.
 
@@ -96,18 +110,22 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
 - 검사는 테이블 수준이다. 덮인 간선이 무엇을 나르는지는 검사하지 않는다: 선언된 간선 안의 컬럼 수준 주입(예: PII 값을 다른
   이름의 컬럼에 복사)은 이름 기반 전파 규칙으로만 잡히며, 이름을 바꾸면 잡히지 않는다(L4, #88).
 - dbt: 허용된 매크로 7개의 본문은 파싱하지 않는다. 특히 허용된 `on-run-end` 감사 훅 3개는 계보 노드가 아닌
-  `gold_shop.dbt_run_audit`에 쓰는 `dbt_run_audit_*` 매크로를 실행하며, 그 본문이 통제 테이블을 그곳에 복사해도 잡히지 않는다
-  (다른 SQL처럼 리뷰가 다룬다). 시드(현재 CI 전용), analyses, tests, exposures는 파싱하지 않는다.
+  `gold_shop.dbt_run_audit`에 쓰는 `dbt_run_audit_*` 매크로를 실행하고, `generate_schema_name`은 모든 모델의 스키마를 정한다.
+  본문을 바꾸면(예: 통제 테이블을 감사 테이블에 복사하거나 `gold_shop` 모델을 `lake`로 보내는 경우) 잡히지 않으며, 다른
+  SQL처럼 리뷰가 다룬다. 시드(현재 CI 전용), 단일 테스트의 SQL, exposures는 파싱하지 않는다.
+- 템플릿의 의도적인 난독화는 탐지하지 않는다: 렌더 시점에 `connector.class`나 클래스 이름을 조립하는 Helm 식(예:
+  `printf "%s.%s" "connector" "class"`)은 텍스트 스캔을 통과한다. Trino나 Flink에서 유효하지 않은 SQL은 그 자체로 거부하지
+  않는다(런타임에 실패한다).
 - Kafka: `templates/*.yaml`의 Debezium 커넥터 JSON만 파싱한다. 애플리케이션이 쓰는 토픽은 Flink 잡이 쓸 때만 덮이며, 루트
   토픽의 생산자는 신뢰한다.
 - 가정: 허용된 옵션의 모든 Flink Iceberg 카탈로그와 dbt `database`는 Trino가 `iceberg`로 제공하는 Lakekeeper 웨어하우스다
   (dbt id 규칙과 같은 가정). Debezium 토픽은 `<prefix>.<schema>.<table>`이다(기본 명명. 이를 바꾸는 설정은 모두 허용 목록 밖).
   기대하는 소스 호스트·데이터베이스와 Kafka bootstrap 이름은 검사기의 상수이며, 시드와 Flink 잡 템플릿과 대조한다.
 
-테스트: 검사기의 간선 자체 테스트 픽스처 78개(정상 1개, 부정 77개: 위의 규칙, 두 차례 D-PII-4 리뷰의 우회 각각, 빠지거나
+테스트: 검사기의 간선 자체 테스트 픽스처 97개(정상 1개, 부정 96개: 위의 규칙, 세 차례 D-PII-4 리뷰의 우회 각각, 빠지거나
 남는 간선, 도출되는 루트)와 실제 파일 사본을 변형하는 `tests/test_data_standards_lineage_edges.py`(`make validate`에 포함):
 `lake.customers`를 조인하는 silver 모델은 빠진 간선으로 실패하고, 선언하면 PII 전파로 실패한다. 리뷰의 우회를 실제 파일에
-적용하면 실패 폐쇄한다(하위 사례 33개). 증거 등급: 정적.
+적용하면 실패 폐쇄한다(하위 사례 41개). 증거 등급: 정적.
 
 관련 문서: [`medallion-architecture-ko.md`](medallion-architecture-ko.md)(5.1, 5.2, 6절), [`data-standards-ko.md`](data-standards-ko.md),
 [`data-lifecycle-policy-ko.md`](data-lifecycle-policy-ko.md)(2.6절, 카탈로그 메타데이터), [`pii-classification-enforcement-ko.md`](pii-classification-enforcement-ko.md),

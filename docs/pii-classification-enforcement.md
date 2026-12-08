@@ -55,13 +55,15 @@ D-PII-4 narrows the edge limit: for every Flink job, Flink- or dbt-built table a
 must equal the edges derived from `files/flink-sql/*.sql` (`INSERT ... SELECT`), the dbt models (`ref()`, `source()`, raw
 relations) and the Debezium connector JSON in `templates/*.yaml` (`table.include.list`). A defined list of constructs
 fails closed (hints, comma joins, `TABLE` queries, nested or quoted CTEs, CTAS, Jinja other than literal
-`ref()`/`source()`/`dbt.type_*()`, unlisted macros, packages, hooks, Python models, snapshots, Debezium keys outside an
-allowlist or another source database, connector configs outside the parsed files, ...); the exact list is in
+`ref()`/`source()`/`dbt.type_*()`, macro-path blocks other than the seven allowed macros, unreviewed `dbt_project.yml`
+keys, packages, hooks, Python models, snapshots, Debezium keys outside an allowlist or another source database, connector
+configs or Strimzi connector/mirror resources outside the parsed files, ...); the exact list is in
 [`lineage-and-metadata-quality.md`](lineage-and-metadata-quality.md), L1b. So a table-level edge the scanned sources show
 can no longer be left out: a silver model joining `lake.customers` fails as a missing edge, then as rule 2 once declared.
 Still open: roots are declared-only (PostgreSQL tables and the application-produced `events.clickstream`); the check is
 table-level, so a column-level injection inside a declared edge is caught only by name (rule 3) and the renamed-column
-limit above stays open; the bodies of the allowed dbt macros (including the audit hooks), seeds and analyses are not parsed.
+limit above stays open; the bodies of the allowed dbt macros (including the audit hooks and `generate_schema_name`) and
+seeds are not parsed, and render-time obfuscation in Helm templates is not detected.
 Real registry: `lake.customers` is `pii` (from `public.customers` through `cdc.shop.public.customers` and Flink job
 `cdc_customers`), and `silver_shop.orders`/`gold_shop.daily_revenue` derive from `lake.orders` (`internal`), so no
 `declassified_by` is needed or present. The D-DBT-17 note in `resources.yaml` agrees: silver keeps only the opaque

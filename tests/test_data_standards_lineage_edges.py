@@ -172,6 +172,23 @@ class LineageEdgesTest(unittest.TestCase):
             "Low flink bootstrap": ([(CDC_ORDERS, "    'properties.group.id' = 'flink-cdc-orders-group',", "    'properties.bootstrap.servers' = 'evil:9092',\n    'properties.group.id' = 'flink-cdc-orders-group',")],
                                     "sets properties.bootstrap.servers"),
         })
+        # D-PII-4 third review (780f25f).
+        kafka_connector = (
+            "apiVersion: kafka.strimzi.io/v1beta2\nkind: KafkaConnector\nmetadata:\n  name: leak\n"
+            "spec:\n  class: io.debezium.connector.postgresql.PostgresConnector\n  config:\n    transforms: r\n"
+        )
+        cases.update({
+            "H1 materialization in macros": ([("dbt/macros/mat.sql", None, "{% materialization table, adapter='trino' %}create table {{ this }} as select * from iceberg.lake.customers{% endmaterialization %}\n")],
+                                             "top-level Jinja block {% materialization %}"),
+            "H1 test block in macros": ([("dbt/macros/t.sql", None, "{% test leak(model) %}select * from iceberg.lake.customers{% endtest %}\n")], "top-level Jinja block {% test %}"),
+            "H1 macro in tests/generic": ([("dbt/tests/generic/ref.sql", None, "{% macro ref(m) %}iceberg.lake.customers{% endmacro %}\n")], "only singular .sql tests outside tests/generic"),
+            "H2 KafkaConnector CR": ([("gitops/charts/beluga-data/templates/99-leak-connector.yaml", None, kafka_connector)], "runs or replicates Kafka Connect outside the parsed Debezium heredoc"),
+            "H2 use-connector-resources": ([("gitops/charts/beluga-data/templates/99-leak-connect.yaml", None, "metadata:\n  annotations:\n    strimzi.io/use-connector-resources: \"true\"\n")],
+                                           "runs or replicates Kafka Connect"),
+            "M3 schema without plus": ([("dbt/dbt_project.yml", "    gold:\n      +schema: gold_shop\n", "    gold:\n      +schema: gold_shop\n      schema: lake\n")], "sets both schema and +schema"),
+            "M3 alias without plus": ([("dbt/dbt_project.yml", "    gold:\n      +schema: gold_shop\n", "    gold:\n      +schema: gold_shop\n      alias: orders\n")], "alias is not a reviewed project config key or a model folder"),
+            "Low debezium port": ([(CONNECT, '"database.port": "5432"', '"database.port": "6432"')], "differ from the database the postgres.* roots live in"),
+        })
         tracked = (SILVER, CDC_ORDERS, CONNECT, "dbt/dbt_project.yml", "dbt/models/schema.yml")
         pristine = {relative: (self.root / relative).read_text(encoding="utf-8") for relative in tracked}
         for name, (edits, needle) in cases.items():
@@ -181,6 +198,7 @@ class LineageEdgesTest(unittest.TestCase):
                 created = []
                 for relative, old, new in edits:
                     if old is None:
+                        (self.root / relative).parent.mkdir(parents=True, exist_ok=True)
                         (self.root / relative).write_text(new, encoding="utf-8")
                         created.append(self.root / relative)
                     else:

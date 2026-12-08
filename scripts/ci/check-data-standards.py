@@ -373,13 +373,21 @@ def dbt_model_schema(root: Path, properties: str, model: str) -> tuple[str | Non
     if re.search(r"\bconfig\s*\(", candidates[0].read_text(encoding="utf-8")):
         return None, f"{candidates[0].relative_to(root).as_posix()} sets config() in SQL; schema not determinable"
     config = (project.get("models") or {}).get(project.get("name"))
-    schema = config.get("+schema") if isinstance(config, dict) else None
+    schema = None
+    # D-PII-4 review: dbt accepts `schema` with or without `+`; both at one level is ambiguous.
+    levels = [config]
     for part in candidates[0].relative_to(models_dir).parent.parts:
         config = config.get(part) if isinstance(config, dict) else None
-        if isinstance(config, dict) and "+schema" in config:
-            schema = config["+schema"]
+        levels.append(config)
+    for level in levels:
+        if not isinstance(level, dict):
+            continue
+        if "+schema" in level and "schema" in level:
+            return None, f"dbt_project.yml sets both schema and +schema for {model}'s folder; schema not determinable"
+        if "+schema" in level or "schema" in level:
+            schema = level.get("+schema", level.get("schema"))
     if not isinstance(schema, str) or not schema:
-        return None, f"no +schema configured for {model}; schema not determinable"
+        return None, f"no schema or +schema configured for {model}; schema not determinable"
     return schema, None
 
 
@@ -815,11 +823,23 @@ PLATFORM_KAFKA_BOOTSTRAP_RE = re.compile(r"^beluga-kafka-kafka-bootstrap(?:\.str
 # Where the root tables live: files/shop-schema.sql is applied to this host and database by the seed
 # hook (SHOP_SEED_TEMPLATE); a Debezium connector must capture the same database.
 SHOP_SEED_TEMPLATE = "gitops/charts/beluga-data/templates/02b-shop-seed.yaml"
-DEBEZIUM_SOURCE_DATABASE = {"database.hostname": "postgres-main-rw.database.svc.cluster.local", "database.dbname": "shop"}
+DEBEZIUM_SOURCE_DATABASE = {
+    "database.hostname": "postgres-main-rw.database.svc.cluster.local", "database.port": "5432", "database.dbname": "shop",
+}
 # Every file under these globs is searched for `connector.class` (any case); a mention outside the
 # parsed DEBEZIUM_CONFIG_GLOBS fails, so moving a connector into a .tpl or files/*.json cannot drop
 # its coverage.
 CONNECTOR_SCAN_GLOBS = ("gitops/**/*",)
+# Other ways to run a Kafka Connect connector or replicate topics, which the heredoc parser does not
+# read: Strimzi connector/mirror resources (the class sits in spec.class), the annotation that lets
+# KafkaConnector resources drive a Connect cluster, and Debezium or MirrorMaker class names. Any match
+# outside a parsed heredoc JSON body fails (case-insensitive).
+CONNECT_RESOURCE_RES = (
+    re.compile(r"^\s*kind\s*:\s*['\"]?(?:KafkaConnector|KafkaConnect|KafkaMirrorMaker2?)['\"]?\s*$", re.I | re.M),
+    re.compile(r"strimzi\.io/use-connector-resources", re.I),
+    re.compile(r"io\.debezium\.", re.I),
+    re.compile(r"org\.apache\.kafka\.connect\.mirror", re.I),
+)
 FLINK_STATEMENT_RE = re.compile(
     r"^\s*(?:SET|RESET|CREATE\s+CATALOG|CREATE\s+DATABASE|CREATE\s+(?:TEMPORARY\s+)?TABLE|INSERT)\b", re.I
 )
@@ -877,9 +897,18 @@ DBT_ALLOWED_MACROS = {
     "generate_schema_name", "dbt_run_audit_nodes", "dbt_run_audit_relation", "dbt_audit_literal",
     "dbt_run_audit_schema", "dbt_run_audit_table", "dbt_run_audit_insert",
 }
-# `+config` keys dbt_project.yml may set today; anything else (alias, database, hooks, sql_header,
-# docs/meta are harmless but still listed explicitly when needed) fails closed.
-DBT_ALLOWED_PROJECT_CONFIG = {"materialized", "schema", "enabled", "column_types", "severity"}
+# dbt_project.yml: the top-level keys the project uses today (so analysis/snapshot/docs paths, vars,
+# dispatch, query-comment, ... fail), and per resource tree the config keys (with or without `+`)
+# that may appear; every other key in a tree must be a folder under that resource's paths.
+DBT_ALLOWED_PROJECT_KEYS = {
+    "name", "version", "config-version", "require-dbt-version", "profile", "model-paths", "seed-paths", "test-paths",
+    "macro-paths", "clean-targets", "on-run-end", "flags", "models", "seeds", "data_tests",
+}
+DBT_ALLOWED_PROJECT_CONFIG = {
+    "models": ({"materialized", "schema", "enabled"}, "model-paths", "models"),
+    "seeds": ({"enabled", "schema", "column_types"}, "seed-paths", "seeds"),
+    "data_tests": ({"severity"}, "test-paths", "tests"),
+}
 # Model-level `config:` keys in a properties file that change where or what a model writes.
 DBT_FORBIDDEN_MODEL_CONFIG = {"alias", "schema", "database", "pre_hook", "post_hook", "pre-hook", "post-hook", "sql_header", "materialized"}
 # The Trino catalog that serves the Lakekeeper warehouse, and therefore every Flink Iceberg REST
@@ -1197,19 +1226,41 @@ def dbt_surface_errors(root: Path, properties: str) -> list[str]:
         for macro_file in sorted((project_dir / str(macro_dir)).rglob("*")):
             if not macro_file.is_file():
                 continue
-            for name in re.findall(r"\{%-?\+?\s*macro\s+([A-Za-z0-9_.]+)", macro_file.read_text(encoding="utf-8", errors="replace")):
-                if name not in DBT_ALLOWED_MACROS:
-                    errors.append(f"{macro_file.relative_to(root).as_posix()}: macro {name} is not in the reviewed macro list (it could override ref/source/dbt.type_* or hide a relation)")
-            if macro_file.suffix not in (".sql", ".md", ".yml"):
-                errors.append(f"{macro_file.relative_to(root).as_posix()}: unexpected file under the macro paths")
+            rel = macro_file.relative_to(root).as_posix()
+            if macro_file.suffix != ".sql":
+                errors.append(f"{rel}: unexpected file under the macro paths")
+                continue
+            errors.extend(macro_file_errors(macro_file.read_text(encoding="utf-8", errors="replace"), rel))
+    for test_dir in project.get("test-paths") or ["tests"]:
+        for test_file in sorted((project_dir / str(test_dir)).rglob("*")):
+            if not test_file.is_file():
+                continue
+            rel = test_file.relative_to(root).as_posix()
+            text = test_file.read_text(encoding="utf-8", errors="replace")
+            # Singular tests are SELECTs run for failures. Jinja blocks here ({% test %}, {% macro %},
+            # {% materialization %} in tests/generic, ...) are loaded by dbt like macros, and
+            # store_failures writes a table: none exists today, so each fails closed.
+            if test_file.suffix != ".sql" or "generic" in test_file.relative_to(project_dir / str(test_dir)).parts:
+                errors.append(f"{rel}: only singular .sql tests outside tests/generic are allowed under the test paths")
+            elif "{%" in text or re.search(r"store_failures", text, re.I):
+                errors.append(f"{rel}: Jinja blocks or store_failures in a test are not parsed for lineage")
     for package_file in ("packages.yml", "dependencies.yml", "package-lock.yml", "dbt_packages"):
         if (project_dir / package_file).exists():
             errors.append(f"{(project_dir / package_file).relative_to(root).as_posix()}: dbt packages are not parsed for lineage")
     if "dispatch" in project:
         errors.append(f"{project_dir.relative_to(root).as_posix()}/dbt_project.yml: dispatch config can override builtin macros; not parsed for lineage")
-    for key in re.findall(r"(?m)^\s*\+([A-Za-z_-]+)\s*:", (project_dir / "dbt_project.yml").read_text(encoding="utf-8")):
-        if key not in DBT_ALLOWED_PROJECT_CONFIG:
-            errors.append(f"{project_dir.relative_to(root).as_posix()}/dbt_project.yml: +{key} is not a reviewed project config key")
+    project_rel = f"{project_dir.relative_to(root).as_posix()}/dbt_project.yml"
+    for key in sorted(set(project) - DBT_ALLOWED_PROJECT_KEYS):
+        errors.append(f"{project_rel}: top-level key {key} is not a reviewed project key")
+    for tree, (allowed, paths_key, default_path) in DBT_ALLOWED_PROJECT_CONFIG.items():
+        config = project.get(tree)
+        if config is None:
+            continue
+        if not isinstance(config, dict) or set(config) - {project.get("name")}:
+            errors.append(f"{project_rel}: {tree} must hold only the project's own config (packages are not parsed)")
+            continue
+        bases = [project_dir / str(path) for path in project.get(paths_key) or [default_path]]
+        errors.extend(project_config_errors(config.get(project.get("name")) or {}, allowed, bases, f"{project_rel}: {tree}.{project.get('name')}"))
     for properties_file in sorted([*models_dir.rglob("*.yml"), *models_dir.rglob("*.yaml")]):
         try:
             data = yaml.safe_load(properties_file.read_text(encoding="utf-8"))
@@ -1221,10 +1272,11 @@ def dbt_surface_errors(root: Path, properties: str) -> list[str]:
                 errors.append(f"{properties_file.relative_to(root).as_posix()}: model {model.get('name')} config {sorted(set(config) & DBT_FORBIDDEN_MODEL_CONFIG)} changes what it writes; not parsed for lineage")
             elif config is not None and not isinstance(config, dict):
                 errors.append(f"{properties_file.relative_to(root).as_posix()}: model {model.get('name')} config is not a mapping")
-    for snapshot_dir in project.get("snapshot-paths") or ["snapshots"]:
-        directory = project_dir / str(snapshot_dir)
-        if directory.is_dir() and any(item.is_file() for item in directory.rglob("*")):
-            errors.append(f"{directory.relative_to(root).as_posix()}: dbt snapshots are not parsed for lineage")
+    for path_key, default, what in (("snapshot-paths", "snapshots", "snapshots"), ("analysis-paths", "analyses", "analyses")):
+        for extra_dir in project.get(path_key) or [default]:
+            directory = project_dir / str(extra_dir)
+            if directory.is_dir() and any(item.is_file() for item in directory.rglob("*")):
+                errors.append(f"{directory.relative_to(root).as_posix()}: dbt {what} are not parsed for lineage")
     for key in ("on-run-start", "on-run-end", "on_run_start", "on_run_end"):
         if key in project:
             hooks = project[key] if isinstance(project[key], list) else [project[key]]
@@ -1238,6 +1290,60 @@ def dbt_surface_errors(root: Path, properties: str) -> list[str]:
         text = candidate.read_text(encoding="utf-8")
         if re.search(r"pre[-_]hook|post[-_]hook|on[-_]run[-_](?:start|end)", text):
             errors.append(f"{candidate.relative_to(root).as_posix()}: dbt hooks are not parsed for lineage")
+    return errors
+
+
+def project_config_errors(config: dict, allowed: set[str], bases: list[Path], where: str) -> list[str]:
+    """Every key of a dbt_project.yml resource tree is an allowed config key (with or without `+`)
+    or a folder that exists under the resource paths; recurse into folders."""
+    errors: list[str] = []
+    if not isinstance(config, dict):
+        return [f"{where} is not a mapping"]
+    for key, value in config.items():
+        name = str(key)
+        if name.lstrip("+") in allowed:
+            continue
+        folders = [base / name for base in bases if (base / name).is_dir()]
+        if name.startswith("+") or not folders or not isinstance(value, dict):
+            errors.append(f"{where}: {name} is not a reviewed project config key or a model folder ({sorted(allowed)})")
+            continue
+        errors.extend(project_config_errors(value, allowed, folders, f"{where}.{name}"))
+    return errors
+
+
+def macro_file_errors(text: str, rel: str) -> list[str]:
+    """A macro-path file may hold only `{% macro <allowed name> %} ... {% endmacro %}` blocks and comments.
+
+    Every other top-level Jinja tag or expression fails, so a `{% materialization %}`, `{% test %}`,
+    `{% snapshot %}`, `{% call %}`, `{% set %}`, `{% docs %}` block or a top-level `{{ ... }}` cannot
+    change how models are built. Macro bodies are not parsed.
+    """
+    errors: list[str] = []
+    in_macro = False
+    for token in JINJA_TOKEN_RE.finditer(text):
+        if token.group("comment") is not None:
+            continue
+        if token.group("expr") is not None:
+            if not in_macro:
+                errors.append(f"{rel}: top-level Jinja expression outside a macro")
+            continue
+        words = token.group("stmt").strip().strip("-+").split()
+        keyword = words[0] if words else ""
+        if not in_macro:
+            if keyword == "macro" and len(words) > 1:
+                name = re.match(r"[A-Za-z0-9_.]+", words[1])
+                name = name.group(0) if name else words[1]
+                if name not in DBT_ALLOWED_MACROS:
+                    errors.append(f"{rel}: macro {name} is not in the reviewed macro list (it could override ref/source/dbt.type_* or hide a relation)")
+                in_macro = True
+            else:
+                errors.append(f"{rel}: top-level Jinja block {{% {keyword} %}} is not a reviewed macro (materialization, test, snapshot, call, set, docs, ... are not parsed)")
+        elif keyword == "endmacro":
+            in_macro = False
+        elif keyword == "macro":
+            errors.append(f"{rel}: nested macro definition")
+    if in_macro:
+        errors.append(f"{rel}: unterminated macro")
     return errors
 
 
@@ -1399,6 +1505,9 @@ def dbt_edges(root: Path, properties: str, ids: set[str]) -> tuple[dict[str, dic
     return edges, set(model_nodes.values()) & ids, errors
 
 
+HEREDOC_RE = re.compile(r"<<-?\s*['\"]?(?P<tag>[A-Za-z_][A-Za-z0-9_]*)['\"]?\s*\n(?P<body>.*?)\n\s*(?P=tag)\s*\n", re.S)
+
+
 def debezium_configs(text: str, rel: str) -> tuple[list[dict], list[str]]:
     """Decode every heredoc JSON body in a template; return (connector configs, errors).
 
@@ -1413,7 +1522,7 @@ def debezium_configs(text: str, rel: str) -> tuple[list[dict], list[str]]:
             raise ValueError(f"duplicate keys {duplicates} (the last value would win)")
         return dict(pairs)
 
-    for heredoc in re.finditer(r"<<-?\s*['\"]?(?P<tag>[A-Za-z_][A-Za-z0-9_]*)['\"]?\s*\n(?P<body>.*?)\n\s*(?P=tag)\s*\n", text, re.S):
+    for heredoc in HEREDOC_RE.finditer(text):
         body = heredoc.group("body").strip()
         if not body.startswith("{"):
             continue
@@ -1450,12 +1559,29 @@ def platform_wiring_errors(root: Path) -> list[str]:
                 text = path.read_text(encoding="utf-8")
             except (OSError, UnicodeError):
                 continue  # binary files cannot hold a connector config the platform renders
-            if re.search(r"connector(?:\.|\\u002e)class", text, re.I):
+            if re.search(r"connector(?:\.|\\u002e|\\x2e|\\056)class", text, re.I):
                 errors.append(f"{path.relative_to(root).as_posix()}: mentions connector.class but is not a parsed Debezium location ({', '.join(DEBEZIUM_CONFIG_GLOBS)})")
+    for pattern in CONNECTOR_SCAN_GLOBS:
+        for path in sorted(root.glob(pattern)):
+            if not path.is_file():
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                continue
+            if path in parsed:
+                text = HEREDOC_RE.sub("", text)  # the parsed connector body itself names io.debezium.*
+            for resource in CONNECT_RESOURCE_RES:
+                match = resource.search(text)
+                if match:
+                    errors.append(f"{path.relative_to(root).as_posix()}: {match.group(0).strip()!r} runs or replicates Kafka Connect outside the parsed Debezium heredoc; not parsed for lineage")
     seed = root / SHOP_SEED_TEMPLATE
     text = seed.read_text(encoding="utf-8") if seed.is_file() else ""
     host = re.search(rf"-h\s+{re.escape(DEBEZIUM_SOURCE_DATABASE['database.hostname'])}\b", text)
     apply = re.search(rf"-d\s+{re.escape(DEBEZIUM_SOURCE_DATABASE['database.dbname'])}\s+-f\s+/sql/schema\.sql\b", text)
+    ports = set(re.findall(r"(?:^|\s)-p\s+(\d+)\b", text))
+    if ports - {DEBEZIUM_SOURCE_DATABASE["database.port"]}:
+        errors.append(f"{SHOP_SEED_TEMPLATE}: PostgreSQL port(s) {sorted(ports)} differ from {DEBEZIUM_SOURCE_DATABASE['database.port']}")
     if not host or not apply:
         errors.append(f"{SHOP_SEED_TEMPLATE}: does not apply /sql/schema.sql to {DEBEZIUM_SOURCE_DATABASE}; the postgres.* roots' database is unknown")
     jobs = root / FLINK_JOBS_TEMPLATE
@@ -2007,6 +2133,28 @@ EDGE_FIXTURE_CASES = {
     "edges-seed-other-database": ([(SHOP_SEED_TEMPLATE, "-d shop -f", "-d crm -f")], "does not apply /sql/schema.sql to"),
     "edges-flink-bootstrap-override": ([(F, "    'format' = 'debezium-json'", "    'properties.bootstrap.servers' = 'evil:9092',\n    'format' = 'debezium-json'")], "sets properties.bootstrap.servers"),
     "edges-flink-template-foreign-kafka": ([(FLINK_JOBS_TEMPLATE, "beluga-kafka-kafka-bootstrap:9092", "evil:9092")], "are not the platform Kafka"),
+    # D-PII-4 third review (780f25f).
+    "edges-dbt-materialization": ([("dbt/macros/mat.sql", None, "{% materialization table, adapter='trino' %}create table {{ this }} as select * from iceberg.lake.people{% endmaterialization %}\n")],
+                                  "top-level Jinja block {% materialization %}"),
+    "edges-dbt-test-block-in-macros": ([("dbt/macros/t.sql", None, "{% test leak(model) %}select * from iceberg.lake.people{% endtest %}\n")], "top-level Jinja block {% test %}"),
+    "edges-dbt-top-level-set": ([("dbt/macros/s.sql", None, "{% set x = run_query('select 1') %}\n")], "top-level Jinja block {% set %}"),
+    "edges-dbt-top-level-expression": ([("dbt/macros/e.sql", None, "{{ run_query('insert into iceberg.lake.places select 1') }}\n")], "top-level Jinja expression outside a macro"),
+    "edges-dbt-macro-in-tests-generic": ([("dbt/tests/generic/ref.sql", None, "{% macro ref(m) %}iceberg.lake.people{% endmacro %}\n")], "only singular .sql tests outside tests/generic"),
+    "edges-dbt-test-store-failures": ([("dbt/tests/leak.sql", None, "{{ config(store_failures=true) }}\nselect * from {{ ref('visit_totals') }}\n")], "store_failures in a test"),
+    "edges-dbt-analysis": ([("dbt/analyses/a.sql", None, "select 1\n")], "dbt analyses are not parsed"),
+    "edges-dbt-project-schema-no-plus": ([(P, "      +schema: gold_x\n", "      +schema: gold_x\n      schema: lake\n")], "sets both schema and +schema"),
+    "edges-dbt-project-alias-no-plus": ([(P, "      +schema: gold_x\n", "      +schema: gold_x\n      alias: other\n")], "alias is not a reviewed project config key or a model folder"),
+    "edges-dbt-project-unknown-top-key": ([(P, "name: fixture\n", "name: fixture\nvars: {x: 1}\n")], "top-level key vars is not a reviewed project key"),
+    "edges-dbt-project-other-package": ([(P, "models:\n  fixture:\n", "models:\n  other_pkg: {+schema: lake}\n  fixture:\n")], "models must hold only the project's own config"),
+    "edges-strimzi-kafka-connector": ([("gitops/charts/beluga-data/templates/99-leak.yaml", None, "apiVersion: kafka.strimzi.io/v1beta2\nkind: KafkaConnector\nspec:\n  class: Io.Debezium.connector.postgresql.PostgresConnector\n")],
+                                      "runs or replicates Kafka Connect outside the parsed Debezium heredoc"),
+    "edges-strimzi-use-connector-resources": ([("gitops/charts/other/templates/connect.yaml", None, "metadata:\n  annotations:\n    STRIMZI.IO/use-connector-resources: \"true\"\n")], "runs or replicates Kafka Connect"),
+    "edges-mirror-maker": ([("gitops/charts/beluga-data/templates/mm2.yaml", None, "kind: KafkaMirrorMaker2\n")], "runs or replicates Kafka Connect"),
+    "edges-mirror-class": ([("gitops/charts/beluga-data/files/mm.properties", None, "x=org.apache.kafka.connect.mirror.MirrorSourceConnector\n")], "runs or replicates Kafka Connect"),
+    "edges-debezium-class-outside-heredoc": ([(C, "args:\n", "# io.debezium.connector.mysql.MySqlConnector\nargs:\n")], "runs or replicates Kafka Connect"),
+    "edges-debezium-other-port": ([(C, '"database.port": "5432"', '"database.port": "6432"')], "differ from the database the postgres.* roots live in"),
+    "edges-seed-other-port": ([(SHOP_SEED_TEMPLATE, "psql -h", "psql -p 6432 -h")], "PostgreSQL port(s) ['6432'] differ from 5432"),
+    "edges-connector-x2e-escape": ([("gitops/charts/beluga-data/files/x.yaml", None, 'cfg: "connector\\x2eclass"\n')], "mentions connector.class"),
     "edges-debezium-hidden-config": ([(C, CONNECTOR_CLASS, '"connector\\u002eclass": "x", "other": 1, ' + CONNECTOR_CLASS)], "connector.class mention(s)"),
 }
 

@@ -71,25 +71,41 @@ neither listed here nor parsed are named under "Remaining limits".
   expression other than literal `ref('m')`, `source('s', 't')` and argument-less `dbt.type_*()` (so `var()`, `env_var()`,
   `run_query()`, `adapter.*`, macros and `ref()` keyword arguments fail); a `ref()` to a model that does not exist; a
   one-part raw relation.
-- dbt project surfaces: any macro under the macro paths whose name is not one of the seven that exist today
-  (`generate_schema_name` and the six `dbt_run_audit*`/`dbt_audit_literal` macros), which rejects overrides of `ref`,
-  `source` and `dbt.type_*` dispatch implementations (`default__`/`trino__`/`duckdb__type_*`); `packages.yml`,
-  `dependencies.yml`, `package-lock.yml` or `dbt_packages/`; a `dispatch:` config; a `+key` in `dbt_project.yml` other
-  than `materialized`, `schema`, `enabled`, `column_types`, `severity` (so `+alias`, `+database`, `+sql_header`, hooks
-  fail); a model-level `config:` with `alias`, `schema`, `database`, `materialized`, `sql_header` or hooks in a properties
-  file (`config()` in model SQL already fails); a Python model (`models/**/*.py`); any file under the snapshot paths;
-  `pre-hook`/`post-hook` anywhere in the project or model directory; `on-run-start`/`on-run-end` other than the three
-  reviewed D-DBT-16 audit hooks.
+- dbt project surfaces:
+  - Macro paths: a file may contain only `{% macro <name> %} ... {% endmacro %}` blocks and Jinja comments, and `<name>`
+    must be one of the seven macros that exist today (`generate_schema_name` and the six `dbt_run_audit*`/
+    `dbt_audit_literal` macros). Any other top-level block (`materialization`, `test`, `snapshot`, `call`, `set`, `docs`,
+    ...), a top-level `{{ ... }}`, a nested or unterminated macro, or a non-`.sql` file fails. This rejects overrides of
+    `ref`, `source` and the `dbt.type_*` dispatch implementations (`default__`/`trino__`/`duckdb__type_*`).
+  - Test paths: only singular `.sql` tests outside `tests/generic`, with no `{% %}` tag and no `store_failures`.
+  - Any file under the snapshot or analysis paths; `packages.yml`, `dependencies.yml`, `package-lock.yml` or
+    `dbt_packages/`.
+  - `dbt_project.yml`: a top-level key other than the fifteen the project uses today (so `dispatch`, `vars`,
+    `analysis-paths`, `snapshot-paths`, `docs-paths`, `query-comment`, `on-run-start`, ... fail). Under `models`, `seeds`
+    and `data_tests`, only the project's own name, and below it every key must be either an allowed config key with or
+    without `+` (models: `materialized`, `schema`, `enabled`; seeds: `enabled`, `schema`, `column_types`; data_tests:
+    `severity`) or a folder that exists under the matching paths (so `alias`, `+alias`, `database`, `sql_header` and hooks
+    fail). Both `schema` and `+schema` on one folder fail as ambiguous.
+  - A model-level `config:` with `alias`, `schema`, `database`, `materialized`, `sql_header` or hooks in a properties
+    file (`config()` in model SQL already fails); a Python model (`models/**/*.py`); `pre-hook`/`post-hook` anywhere in
+    the project or model directory; `on-run-end` other than the three reviewed D-DBT-16 audit hooks.
 - Debezium: the config is decoded with `json.loads` (escaped keys and key order cannot hide a setting) and duplicate keys
   fail. Any key outside the allowlist of the keys the shop connector uses today fails (`transforms`, predicates,
   `topic.naming.strategy`, `snapshot.select.statement.overrides`, column filters, custom snapshot classes); so do a
-  connector class other than the PostgreSQL connector, a `database.hostname`/`database.dbname` other than
-  `postgres-main-rw.database.svc.cluster.local`/`shop`, a non-literal `table.include.list` entry, and a
+  connector class other than the PostgreSQL connector, a `database.hostname`/`database.port`/`database.dbname` other than
+  `postgres-main-rw.database.svc.cluster.local`/`5432`/`shop`, a non-literal `table.include.list` entry, and a
   `heartbeat.action.query` that is not `INSERT INTO <table> (<columns>) VALUES (<literals, NOW(), CURRENT_TIMESTAMP>)`
   (optionally `ON CONFLICT ... DO UPDATE SET c = EXCLUDED.c`) or that writes a table whose topic is a lineage node.
-  `templates/02b-shop-seed.yaml` must apply `/sql/schema.sql` (the roots' DDL) to that same host and database.
-- Coverage: `connector.class` (any case, also `\u002e`-escaped) in any file under `gitops/` other than the parsed
-  `templates/*.yaml`, or in a parsed file outside a decoded heredoc JSON body, fails; and every `kafka_topic` that declares
+  `templates/02b-shop-seed.yaml` must apply `/sql/schema.sql` (the roots' DDL) to that same host and database, and any
+  `-p` port in it must be `5432`.
+- Coverage: `connector.class` (any case, also written `connector\u002eclass`, `connector\x2eclass` or
+  `connector\056class`) in any file under `gitops/` other than the parsed `templates/*.yaml`, or in a parsed file
+  outside a decoded heredoc JSON body, fails. So does any of the following anywhere under `gitops/` outside a parsed
+  heredoc body (case-insensitive): `kind: KafkaConnector`, `kind: KafkaConnect`, `kind: KafkaMirrorMaker` or
+  `KafkaMirrorMaker2`, the `strimzi.io/use-connector-resources` annotation, an `io.debezium.` class name, or an
+  `org.apache.kafka.connect.mirror` class name (the Strimzi `KafkaConnector` names its class in `spec.class`, not
+  `connector.class`). The platform runs Debezium as a plain Deployment registered by the heredoc hook, so none of these
+  appear today. Every `kafka_topic` that declares
   `derived_from` must be produced by a parsed Debezium connector or written by a Flink job, so moving the connector into a
   `.tpl` or `files/*.json` cannot silently drop a topic's coverage.
 
@@ -104,9 +120,13 @@ two dbt models, two CDC topics); the registry needed no correction.
   (for example a PII value copied into a differently named column) is caught only by the name-based propagation rule, and
   a rename is not (L4, #88).
 - dbt: the bodies of the seven allowed macros are not parsed. In particular the three allowed `on-run-end` audit hooks
-  run `dbt_run_audit_*` macros that write `gold_shop.dbt_run_audit`, which is not a lineage node; a body that copied a
-  governed table there would not be caught (review covers it like any SQL). Seeds (CI-only today), analyses, tests and
-  exposures are not parsed.
+  run `dbt_run_audit_*` macros that write `gold_shop.dbt_run_audit`, which is not a lineage node, and
+  `generate_schema_name` decides every model's schema; a changed body (for example one that copies a governed table into
+  the audit table, or sends `gold_shop` models to `lake`) is not caught; review covers it like any SQL. Seeds (CI-only
+  today), the SQL of singular tests, and exposures are not parsed.
+- Deliberate obfuscation in templates is not detected: a Helm expression that assembles `connector.class` or a class
+  name at render time (for example `printf "%s.%s" "connector" "class"`) passes the text scan. SQL that is invalid for
+  Trino or Flink is not rejected as such (it fails at runtime).
 - Kafka: only the Debezium connector JSON in `templates/*.yaml` is parsed. Topics written by applications are covered
   only when a Flink job writes them, and a root topic's producer is trusted.
 - Assumptions: every Flink Iceberg catalog with the allowed options and the dbt `database` are the Lakekeeper warehouse
@@ -115,10 +135,10 @@ two dbt models, two CDC topics); the registry needed no correction.
   source host, database and Kafka bootstrap names are constants in the checker, cross-checked against the seed and Flink
   job templates.
 
-Tests: 78 derived-edge self-test fixtures in the checker (one conforming; 77 negative: the rules above, each bypass from
-both D-PII-4 reviews, missing and extra edges, a derived root) and `tests/test_data_standards_lineage_edges.py` (in
+Tests: 97 derived-edge self-test fixtures in the checker (one conforming; 96 negative: the rules above, each bypass from
+the three D-PII-4 reviews, missing and extra edges, a derived root) and `tests/test_data_standards_lineage_edges.py` (in
 `make validate`), which edits copies of the real files: a silver model joining `lake.customers` fails as a missing edge
-and, once declared, as PII propagation; the reviews' bypasses applied to the real files fail closed (33 sub-cases).
+and, once declared, as PII propagation; the reviews' bypasses applied to the real files fail closed (41 sub-cases).
 Evidence grade: static.
 
 Related: [`medallion-architecture.md`](medallion-architecture.md) (sections 5.1, 5.2, 6), [`data-standards.md`](data-standards.md),
