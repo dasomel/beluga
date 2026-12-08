@@ -31,6 +31,7 @@ Known limits:
 - Telemetry, update checks and external integrations that exist only inside upstream images are not covered.
 - Excluded on purpose: `.github/workflows/**` (CI-only, not a platform dependency), `scripts/**/*.py`, `scripts/ci`, `scripts/release`, `research/` (developer and CI tooling), docs and tests.
 - CI egress is governed separately (D-CI-EGRESS-1): each workflow job's Harden-Runner `allowed-endpoints` list is the per-job CI host list, checked by `scripts/ci/check-harden-runner-policy.py` (G25 in [security-gates.md](security-gates.md)). Those hosts are not in this ratchet.
+- NTP (UDP 123) is not in the ratchet (#45 follow-up). The nodes reach `pool.ntp.org` and `ntp.ubuntu.com` (Vagrant) and Kakao's VPC endpoint `169.254.169.123` (Kakao nodes and bastion). These are declared in `configs/time-sync/*.sources` and kept equal to `configs/time-sync/policy.yaml` by `scripts/ci/check-time-sync.py`. Neither the files nor the hosts are seen here: the files are outside the scanned roots and have no URL. A baseline entry the scanner cannot find fails as stale, so adding them needs a gate change (see [time-synchronization.md](time-synchronization.md)).
 
 ### Live-observed, not derivable from the repository
 

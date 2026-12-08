@@ -6,15 +6,22 @@ For every managed environment this gate fails closed when:
   - the policy is malformed (unknown schema/daemon, no approved `server`/`pool` directive, a directive that
     disables its own source such as `noselect`/`offline`, thresholds that are not increasing);
   - the environment's .sources file does not carry exactly the approved directives;
-  - scripts/cluster/01-node-prep.sh does not accept exactly the managed environments, does not install the
-    environment's .sources file to the policy path, or does not enable chrony;
-  - a caller line that runs 01-node-prep.sh does not pass BELUGA_TIME_ENV=<environment>, or a caller runs none;
+  - scripts/cluster/01-node-prep.sh does not accept exactly the managed environments, lets an unknown one
+    continue (its `*)` branch must exit non-zero), drops the chrony.conf `sourcedir` guard or its failing exit,
+    can exit/return before the time block with a zero or unspecified status, does not install the environment's
+    .sources file to the policy path, or does not enable chrony and fail when it is inactive;
+  - any shell script or template under scripts/ or csp/ (plus Vagrantfile and Makefile) runs 01-node-prep.sh
+    without BELUGA_TIME_ENV=<managed environment>, or is a caller that policy.yaml does not list for that
+    environment; a listed caller that runs none also fails. Backslash continuations are joined first;
   - a cloud-init supporting VM does not install chrony, write the approved directives to the policy path or
     enable chrony;
-  - any provisioning file disables, masks, stops or removes chrony, or turns NTP off with timedatectl;
+  - any provisioning file disables, masks, stops or removes chrony, turns NTP off with timedatectl, removes or
+    purges a package or disables/masks/stops a unit named by a shell variable, or removes/purges anything within
+    three lines of a chrony mention;
   - the gross-failure threshold differs from tests/32-node-clock-sanity.sh's default or the colima guard.
 D-TIME-3 (cost): the shell checks are line/regex based, like the other static gates. A refactor that keeps
-the behavior but changes the wording fails here and must update this gate in the same change. It proves
+the behavior but changes the wording fails here and must update this gate in the same change. The variable
+rules reject some harmless indirection on purpose (escape hatch: name the unit/package literally). It proves
 the repository wiring only, never that a node is synchronized (that is tests/32 and a live `chronyc tracking`).
 """
 from __future__ import annotations
@@ -39,11 +46,21 @@ THRESHOLD_ORDER = ("steady_state_offset", "tracing", "audit_correlation", "secur
 # Files that provision nodes or supporting VMs; none of them may switch time sync off.
 PROVISIONING_GLOBS = ("Vagrantfile", "scripts/up.sh", "scripts/cluster/*.sh", "scripts/common/*.sh",
                       "csp/kakao-cloud/scripts/*.sh", "csp/kakao-cloud/terraform/**/*.tftpl")
+# Where callers of 01-node-prep.sh are discovered (in addition to the policy's node_prep_callers).
+CALLER_GLOBS = ("Vagrantfile", "Makefile", "scripts/**/*.sh", "csp/**/*.sh", "csp/**/*.tftpl")
+PKG_REMOVAL = r"\b(?:apt|apt-get|aptitude|dpkg|snap)\b[^\n#]*(?:\b(?:remove|purge|autoremove)\b|(?<!\S)(?:-r|-P|--remove|--purge)\b)"
+UNIT_OFF = r"\bsystemctl\b[^\n#]*\b(?:disable|mask|stop|kill)\b"
 DISABLE_PATTERNS = (
-    (re.compile(r"\bsystemctl\b[^\n#]*\b(?:disable|mask|stop|kill)\b[^\n#]*\bchrony(?:d)?\b"), "stops/disables chrony"),
-    (re.compile(r"\b(?:apt|apt-get|dpkg)\b[^\n#]*\b(?:remove|purge|-r|-P)\b[^\n#]*\bchrony\b"), "removes chrony"),
-    (re.compile(r"\btimedatectl\b[^\n#]*\bset-ntp\s+(?:false|no|0|off)\b"), "turns NTP off"),
+    (re.compile(UNIT_OFF + r"[^\n#]*\bchrony(?:d)?\b"), "stops/disables chrony"),
+    (re.compile(UNIT_OFF + r"[^\n#]*\$"), "stops/disables a unit named by a variable"),
+    (re.compile(PKG_REMOVAL + r"[^\n#]*\bchrony\b"), "removes chrony"),
+    (re.compile(PKG_REMOVAL + r"[^\n#]*\$"), "removes a package named by a variable"),
+    (re.compile(r"\btimedatectl\b[^\n#]*\bset-ntp\b[^\n#]*(?:\b(?:false|no|0|off)\b|\$)"), "turns NTP off"),
 )
+NEAR_CHRONY = re.compile(r"\b(?:remove|purge|autoremove)\b")
+NEAR_LINES = 3
+MESSAGE_LINE = re.compile(r"^\s*(?:echo|printf|log_\w+)\b")
+FAIL_EXIT = r"exit\s+[1-9][0-9]*\b"
 SOURCE_DIRECTIVE = re.compile(r"(server|pool)\s+\S+(?:\s+\S+)*")
 DISABLING_OPTIONS = {"noselect", "offline"}
 
@@ -59,7 +76,24 @@ def directives(text: str) -> list[str]:
 
 
 def code_lines(text: str) -> list[tuple[int, str]]:
-    return [(n, line) for n, line in enumerate(text.splitlines(), 1) if not line.lstrip().startswith("#")]
+    """Logical non-comment lines: backslash continuations are joined and numbered by their first line."""
+    out: list[tuple[int, str]] = []
+    pending: tuple[int, str] | None = None
+    for n, line in enumerate(text.splitlines(), 1):
+        if pending is None and line.lstrip().startswith("#"):
+            continue
+        if pending is not None:
+            pending = (pending[0], pending[1] + " " + line.strip())
+        else:
+            pending = (n, line)
+        if pending[1].endswith("\\"):
+            pending = (pending[0], pending[1][:-1].rstrip())
+            continue
+        out.append(pending)
+        pending = None
+    if pending is not None:
+        out.append(pending)
+    return out
 
 
 def read(root: Path, rel: str, errors: list[str]) -> str | None:
@@ -142,39 +176,73 @@ def check_node_prep(root: Path, managed: dict, installed: str, errors: list[str]
     text = read(root, NODE_PREP, errors)
     if text is None:
         return
-    code = "\n".join(line for _, line in code_lines(text))
+    lines = code_lines(text)
+    code = "\n".join(line for _, line in lines)
     case = re.search(r'case\s+"\$\{TIME_ENV\}"\s+in\s*\n\s*([A-Za-z0-9_|-]+)\)', code)
     accepted = set(case.group(1).split("|")) if case else set()
     if accepted != set(managed):
         errors.append(f"{NODE_PREP}: accepted BELUGA_TIME_ENV values {sorted(accepted)} differ from the "
                       f"managed environments {sorted(managed)}")
-    if not re.search(r'^TIME_ENV="\$\{BELUGA_TIME_ENV:-\}"', code, re.M):
+    # (a) the catch-all branch of that case must end provisioning with a non-zero status.
+    default = re.search(r'case\s+"\$\{TIME_ENV\}"\s+in\b.*?\n\s*\*\)\s*\n(.*?)\n\s*;;\s*\n\s*esac', code, re.S)
+    if not default or not re.search(r"^\s*" + FAIL_EXIT, default.group(1), re.M):
+        errors.append(f"{NODE_PREP}: an unknown BELUGA_TIME_ENV does not exit non-zero (the `*)` branch must fail closed)")
+    start = next((n for n, line in lines if re.match(r'TIME_ENV="\$\{BELUGA_TIME_ENV', line)), None)
+    if start is None or not re.search(r'^TIME_ENV="\$\{BELUGA_TIME_ENV:-\}"', code, re.M):
         errors.append(f"{NODE_PREP}: TIME_ENV must come from BELUGA_TIME_ENV without a default")
+    else:
+        # (c) nothing before the time block may leave the script successfully (or with an unknown status).
+        for n, line in lines:
+            if n >= start:
+                break
+            for match in re.finditer(r"\b(exit|return|exec)\b(\s+[^\s;|&)]+)?", line):
+                if MESSAGE_LINE.match(line) or re.fullmatch(FAIL_EXIT, match.group(0).strip()):
+                    continue
+                errors.append(f"{NODE_PREP}:{n}: `{match.group(0).strip()}` before the time block can skip time sync")
     if not re.search(r'^TIME_SOURCES_FILE="\$\{SCRIPT_DIR\}/\.\./\.\./configs/time-sync/\$\{TIME_ENV\}\.sources"', code, re.M):
         errors.append(f"{NODE_PREP}: does not read configs/time-sync/${{TIME_ENV}}.sources")
     if not re.search(r'install\b[^\n]*"\$\{TIME_SOURCES_FILE\}"\s+' + re.escape(installed) + r"\s*$", code, re.M):
         errors.append(f"{NODE_PREP}: does not install the sources file to {installed}")
     if not re.search(r"systemctl\s+enable\s+--now\s+chrony\b", code):
         errors.append(f"{NODE_PREP}: does not enable chrony")
-    if not re.search(r"if\s+!\s*systemctl\s+is-active\s+--quiet\s+chrony;\s*then\n(?:[^\n]*\n){0,2}?\s*exit 1\b", code):
+    if not re.search(r"if\s+!\s*systemctl\s+is-active\s+--quiet\s+chrony;\s*then\n(?:[^\n]*\n){0,2}?\s*" + FAIL_EXIT, code):
         errors.append(f"{NODE_PREP}: does not fail when chrony is inactive")
-    if "sourcedir" not in code:
-        errors.append(f"{NODE_PREP}: does not verify that chrony.conf reads /etc/chrony/sources.d")
+    # (b) the guard itself: a negated grep/test of chrony.conf for sourcedir, followed by a failing exit.
+    if not re.search(r"if\s+!\s*(?:grep|test|\[)\b[^\n]*sourcedir[^\n]*/etc/chrony/chrony\.conf[^\n]*;\s*then\n"
+                     r"(?:[^\n]*\n){0,2}?\s*" + FAIL_EXIT, code):
+        errors.append(f"{NODE_PREP}: does not fail when /etc/chrony/chrony.conf lacks `sourcedir /etc/chrony/sources.d`")
+
+
+def node_prep_calls(text: str) -> list[tuple[int, str]]:
+    return [(n, line) for n, line in code_lines(text)
+            if "01-node-prep.sh" in line and not MESSAGE_LINE.match(line)]
 
 
 def check_callers(root: Path, managed: dict, errors: list[str]) -> None:
+    listed: dict[str, str] = {}
     for name, env in managed.items():
         for rel in env.get("node_prep_callers") or []:
+            listed[rel] = name
             text = read(root, rel, errors)
-            if text is None:
-                continue
-            calls = [(n, line) for n, line in code_lines(text) if "01-node-prep.sh" in line]
-            if not calls:
+            if text is not None and not node_prep_calls(text):
                 errors.append(f"{rel}: runs no 01-node-prep.sh (time sync for {name} would be omitted)")
-            for n, line in calls:
+    # (d) discover every caller by scanning, so an unlisted script cannot skip BELUGA_TIME_ENV.
+    seen: set[Path] = set()
+    for pattern in CALLER_GLOBS:
+        for path in sorted(root.glob(pattern)):
+            rel = path.relative_to(root).as_posix()
+            if path in seen or not path.is_file() or rel == NODE_PREP:
+                continue
+            seen.add(path)
+            for n, line in node_prep_calls(path.read_text(encoding="utf-8")):
                 passed = re.findall(r"\bBELUGA_TIME_ENV=([A-Za-z0-9_-]+)", line)
-                if passed != [name]:
-                    errors.append(f"{rel}:{n}: 01-node-prep.sh must get BELUGA_TIME_ENV={name}, found {passed or 'none'}")
+                expected = listed.get(rel)
+                if expected is None:
+                    errors.append(f"{rel}:{n}: runs 01-node-prep.sh but is not a node_prep_caller in {POLICY}"
+                                  f" (BELUGA_TIME_ENV found: {passed or 'none'})")
+                elif passed != [expected]:
+                    errors.append(f"{rel}:{n}: 01-node-prep.sh must get BELUGA_TIME_ENV={expected}, "
+                                  f"found {passed or 'none'}")
 
 
 def check_cloud_init(root: Path, managed: dict, installed: str, errors: list[str]) -> None:
@@ -214,10 +282,19 @@ def check_no_disable(root: Path, errors: list[str]) -> None:
                 continue
             seen.add(path)
             rel = path.relative_to(root).as_posix()
-            for n, line in code_lines(path.read_text(encoding="utf-8")):
+            text = path.read_text(encoding="utf-8")
+            for n, line in code_lines(text):
                 for regex, what in DISABLE_PATTERNS:
                     if regex.search(line):
                         errors.append(f"{rel}:{n}: {what}: {line.strip()}")
+            # (e) remove/purge close to a chrony mention, even when the package name is indirect.
+            physical = [(n, line) for n, line in enumerate(text.splitlines(), 1)
+                        if not line.lstrip().startswith("#")]
+            chrony_at = [n for n, line in physical if re.search(r"\bchrony", line)]
+            for n, line in physical:
+                if NEAR_CHRONY.search(line) and not MESSAGE_LINE.match(line) and \
+                        any(abs(n - c) <= NEAR_LINES for c in chrony_at):
+                    errors.append(f"{rel}:{n}: remove/purge within {NEAR_LINES} lines of chrony: {line.strip()}")
 
 
 def check_thresholds(root: Path, policy: dict, errors: list[str]) -> None:

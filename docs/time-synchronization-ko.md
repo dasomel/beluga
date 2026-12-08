@@ -29,7 +29,7 @@
 
 | 환경 | 데몬과 소스 | 근거 |
 |---|---|---|
-| Vagrant (VMware Fusion/Desktop, VirtualBox) | 저장소는 아무것도 설정하지 않았습니다. 고정된 박스 `dasomel/ubuntu-26.04-xfs` 0.3.6([`configs/cluster.env:46-48`](../configs/cluster.env#L46-L48))이 `chrony`와 `open-vm-tools`를 설치합니다. 박스는 `/etc/chrony/sources.d/kr-ntp.sources`에 `time.bora.net`, `time.kriss.re.kr`, `ntp.kornet.net`, `ntp.ubuntu.com`(모두 `iburst`)을 쓰고, `systemd-timesyncd`를 끄고 chrony를 켭니다 | kube-ready-box 태그 `v0.3.6`, `packer/scripts/01-base.sh:96-111`(`gh api`로 읽음, 노드에서 확인하지 않음). Ubuntu 패키지 기본 `pool` 소스도 활성일 가능성이 높으나 **미검증** |
+| Vagrant (VMware Fusion/Desktop, VirtualBox) | 저장소는 아무것도 설정하지 않았습니다. 고정된 박스 `dasomel/ubuntu-26.04-xfs` 0.3.6([`configs/cluster.env:46-48`](../configs/cluster.env#L46-L48))이 `chrony`와 `open-vm-tools`를 설치합니다. 박스는 `/etc/chrony/sources.d/kr-ntp.sources`에 `time.bora.net`, `time.kriss.re.kr`, `ntp.kornet.net`, `ntp.ubuntu.com`(모두 `iburst`)을 쓰고, `systemd-timesyncd`를 끄고 chrony를 켭니다 | kube-ready-box 태그 `v0.3.6`, `packer/scripts/01-base.sh:96-111`(`gh api`로 읽음, 노드에서 확인하지 않음). Ubuntu 26.04의 chrony는 `/etc/chrony/sources.d/ubuntu-ntp-pools.sources`(`pool {1..4}.ntp.ubuntu.com iburst maxsources 1 nts prefer`)도 함께 배포함(이 변경의 독립 리뷰; Beluga 노드에서 측정하지 않음) |
 | Vagrant 하이퍼바이저 시간 | `open-vm-tools`가 설치됩니다. Vagrantfile은 `tools.syncTime`이나 `time.synchronize.*` vmx 키를 설정하지 않으므로([`Vagrantfile:98-107`](../Vagrantfile#L98-L107)) VMware 기본값이 적용됩니다: 주기 동기화는 없고, resume 같은 이벤트 때 1회 보정이 있습니다. VirtualBox Guest Additions 동기화는 확인하지 않았습니다 | 업스트림 기본값, **라이브 미검증** |
 | Kakao Cloud 노드 | 저장소는 아무것도 설정하지 않았습니다: 노드 cloud-init([`cloud-init-node.yaml.tftpl`](../csp/kakao-cloud/terraform/modules/compute/templates/cloud-init-node.yaml.tftpl))과 `01-node-prep.sh`에 시간 설정이 없었습니다. 노드는 사설이며 **NAT가 없습니다**([`network/main.tf:6`](../csp/kakao-cloud/terraform/modules/network/main.tf#L6)). 유일한 egress는 bastion의 squid이고, squid는 443으로의 `CONNECT`만 허용합니다([`cloud-init-bastion.yaml.tftpl:28-29`](../csp/kakao-cloud/terraform/templates/cloud-init-bastion.yaml.tftpl#L28-L29)). 따라서 이미지 기본 공용 NTP 소스는 노드에서 도달할 수 없습니다 | 저장소, 이미지 기본값 **미검증** |
 | Kakao Cloud bastion | 시간 설정 없음. bastion은 공인 IP가 있어 이미지 기본값이 동작할 수 있음 | 저장소 |
@@ -64,7 +64,7 @@ Kakao Cloud는 VPC NTP 엔드포인트 `169.254.169.123`을 문서화합니다. 
 
 | 환경 | 승인 소스 | 설치 주체 | 결정 |
 |---|---|---|---|
-| Vagrant | `pool ntp.ubuntu.com iburst maxsources 4`, `pool pool.ntp.org iburst maxsources 4` ([`vagrant.sources`](../configs/time-sync/vagrant.sources)) | [`01-node-prep.sh:61-102`](../scripts/cluster/01-node-prep.sh#L61-L102), [`up.sh:62-64`](../scripts/up.sh#L62-L64)가 `BELUGA_TIME_ENV=vagrant`로 호출 | D-TIME-1 |
+| Vagrant | `pool ntp.ubuntu.com iburst maxsources 4`, `pool pool.ntp.org iburst maxsources 4` ([`vagrant.sources`](../configs/time-sync/vagrant.sources)) | [`01-node-prep.sh:61-106`](../scripts/cluster/01-node-prep.sh#L61-L106), [`up.sh:62-64`](../scripts/up.sh#L62-L64)가 `BELUGA_TIME_ENV=vagrant`로 호출 | D-TIME-1 |
 | Kakao Cloud 노드 | `server 169.254.169.123 prefer iburst minpoll 4 maxpoll 4` ([`kakao.sources`](../configs/time-sync/kakao.sources)) | 같은 스크립트, [`kakao-up.sh:82,90`](../csp/kakao-cloud/scripts/kakao-up.sh#L82)가 `BELUGA_TIME_ENV=kakao`로 호출 | D-TIME-2 |
 | Kakao Cloud bastion | 같은 설정 줄 | [`cloud-init-bastion.yaml.tftpl`](../csp/kakao-cloud/terraform/templates/cloud-init-bastion.yaml.tftpl) (`packages: chrony`, `write_files`, `runcmd`) | D-TIME-2 |
 | Colima 랩 | 저장소가 관리하지 않음(timesyncd와 호스트 SyncTime); 가드 120 s | VM 로컬, [`scripts/colima/README.md`](../scripts/colima/README.md) | `managed: false`로 기록 |
@@ -81,9 +81,11 @@ Kakao Cloud는 VPC NTP 엔드포인트 `169.254.169.123`을 문서화합니다. 
   `chrony.conf`가 `/etc/chrony/sources.d`를 읽지 않음, 설정 후 chrony 비활성. 첫 동기화가 30 s 안에
   끝났는지(`chronyc waitsync`)는 *보고만* 합니다. 느린 첫 동기화가 클러스터 부트스트랩을 중단시키면 안 되며,
   라이브 게이트는 테스트 32입니다.
-- **이미지가 제공한 소스는 남습니다.** 우리 파일은 박스의 `kr-ntp.sources`와 Ubuntu 기본값 옆에 추가됩니다.
-  Kakao에서는 도달할 수 없는 공용 소스가 무시되고 `prefer`가 제공자 엔드포인트를 선택합니다. 승인 목록을 배타적으로
-  만들지는 미결 결정 D-TIME-5입니다.
+- **승인 소스는 추가될 뿐 배타적이지 않습니다.** 우리 파일은 박스의 `kr-ntp.sources`와 Ubuntu의
+  `ubuntu-ntp-pools.sources`(`pool {1..4}.ntp.ubuntu.com iburst maxsources 1 nts prefer`) 옆에 놓입니다. `prefer` 때문에
+  chrony는 도달 가능한 동안 그 NTS 풀을 선택하므로, 현재 **Vagrant에서 승인 풀은 대체(fallback) 소스일 뿐**입니다.
+  Kakao에서는 공용 풀에 도달할 수 없어(NAT 없음) 우리 `prefer` 엔드포인트가 선택됩니다. 승인 목록을 배타적으로
+  만들지는 미결 결정 D-TIME-5이며, 이 변경은 이미지의 소스를 바꾸지 않습니다.
 - **다음 프로비저닝부터만 적용됩니다.** 기존 VM은 `01-node-prep.sh`가 다시 돌 때까지 현재 설정을 유지합니다.
   Terraform은 `user_data` 변경만으로 기존 bastion을 교체하지 않으므로 `-replace`를 씁니다.
 
@@ -158,7 +160,7 @@ Kakao Cloud는 VPC NTP 엔드포인트 `169.254.169.123`을 문서화합니다. 
 | ID | 결정 | 권고 |
 |---|---|---|
 | D-TIME-4 | 내부 또는 에어갭 NTP 소스(공용 풀/제공자 엔드포인트 대체) | 제한 프로파일이 요구할 때만; `policy.yaml`에 추가 |
-| D-TIME-5 | 승인 목록을 배타적으로(이미지나 Ubuntu 기본 소스 제거) | Kakao는 이미지 `sources.d`를 라이브 확인한 뒤 예; Vagrant는 측정 전까지 변경 없음 |
+| D-TIME-5 | 승인 목록을 배타적으로(박스의 `kr-ntp.sources`와, 현재 Vagrant에서 `nts prefer`로 우선 선택되는 Ubuntu `ubuntu-ntp-pools.sources`를 제거하거나 덮어씀) | NTS 인증 Ubuntu 풀(D-TIME-9)을 Vagrant 승인 소스로 바꿀지 결정; Kakao는 먼저 이미지 `sources.d`를 라이브 확인 |
 | D-TIME-6 | 노드별 오프셋 메트릭과 알림(node_exporter `timex` 또는 chrony 스크레이프) | 수집기 결정 후 1 s 한계를 warning으로 추가 |
 | D-TIME-7~10 | 신뢰 가능한 이벤트 타임스탬프 | 7절 |
 

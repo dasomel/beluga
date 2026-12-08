@@ -31,7 +31,7 @@ Section 8 maps each acceptance criterion to its status.
 
 | Environment | Daemon and sources | Evidence |
 |---|---|---|
-| Vagrant (VMware Fusion/Desktop, VirtualBox) | The repository configured nothing. The pinned box `dasomel/ubuntu-26.04-xfs` 0.3.6 ([`configs/cluster.env:46-48`](../configs/cluster.env#L46-L48)) installs `chrony` and `open-vm-tools`. It writes `/etc/chrony/sources.d/kr-ntp.sources` with `time.bora.net`, `time.kriss.re.kr`, `ntp.kornet.net` and `ntp.ubuntu.com` (all `iburst`), disables `systemd-timesyncd` and enables chrony | kube-ready-box tag `v0.3.6`, `packer/scripts/01-base.sh:96-111` (read with `gh api`, not on a node). The Ubuntu package's default `pool` sources are probably also active; **not verified** |
+| Vagrant (VMware Fusion/Desktop, VirtualBox) | The repository configured nothing. The pinned box `dasomel/ubuntu-26.04-xfs` 0.3.6 ([`configs/cluster.env:46-48`](../configs/cluster.env#L46-L48)) installs `chrony` and `open-vm-tools`. It writes `/etc/chrony/sources.d/kr-ntp.sources` with `time.bora.net`, `time.kriss.re.kr`, `ntp.kornet.net` and `ntp.ubuntu.com` (all `iburst`), disables `systemd-timesyncd` and enables chrony | kube-ready-box tag `v0.3.6`, `packer/scripts/01-base.sh:96-111` (read with `gh api`, not on a node). Ubuntu 26.04's chrony also ships `/etc/chrony/sources.d/ubuntu-ntp-pools.sources` with `pool {1..4}.ntp.ubuntu.com iburst maxsources 1 nts prefer` (independent review of this change; not measured on a Beluga node) |
 | Vagrant hypervisor time | `open-vm-tools` is installed. The Vagrantfile sets no `tools.syncTime` or `time.synchronize.*` vmx key ([`Vagrantfile:98-107`](../Vagrantfile#L98-L107)), so VMware's defaults apply: no periodic tools sync, but one-shot corrections on events such as resume. VirtualBox Guest Additions sync was not checked | upstream defaults; **not verified live** |
 | Kakao Cloud nodes | The repository configured nothing: the node cloud-init ([`cloud-init-node.yaml.tftpl`](../csp/kakao-cloud/terraform/modules/compute/templates/cloud-init-node.yaml.tftpl)) and `01-node-prep.sh` had no time setting. The nodes are private with **no NAT** ([`network/main.tf:6`](../csp/kakao-cloud/terraform/modules/network/main.tf#L6)). Their only egress is the bastion's squid, which allows `CONNECT` to 443 only ([`cloud-init-bastion.yaml.tftpl:28-29`](../csp/kakao-cloud/terraform/templates/cloud-init-bastion.yaml.tftpl#L28-L29)). So any image-default public NTP source is unreachable from the nodes | repository; image defaults **not verified** |
 | Kakao Cloud bastion | No time setting; the bastion has a public IP, so image defaults may work | repository |
@@ -66,7 +66,7 @@ the box already uses. Provisioning installs the environment's file as `/etc/chro
 
 | Environment | Approved sources | Installed by | Decision |
 |---|---|---|---|
-| Vagrant | `pool ntp.ubuntu.com iburst maxsources 4`, `pool pool.ntp.org iburst maxsources 4` ([`vagrant.sources`](../configs/time-sync/vagrant.sources)) | [`01-node-prep.sh:61-102`](../scripts/cluster/01-node-prep.sh#L61-L102), called with `BELUGA_TIME_ENV=vagrant` from [`up.sh:62-64`](../scripts/up.sh#L62-L64) | D-TIME-1 |
+| Vagrant | `pool ntp.ubuntu.com iburst maxsources 4`, `pool pool.ntp.org iburst maxsources 4` ([`vagrant.sources`](../configs/time-sync/vagrant.sources)) | [`01-node-prep.sh:61-106`](../scripts/cluster/01-node-prep.sh#L61-L106), called with `BELUGA_TIME_ENV=vagrant` from [`up.sh:62-64`](../scripts/up.sh#L62-L64) | D-TIME-1 |
 | Kakao Cloud nodes | `server 169.254.169.123 prefer iburst minpoll 4 maxpoll 4` ([`kakao.sources`](../configs/time-sync/kakao.sources)) | same script, called with `BELUGA_TIME_ENV=kakao` from [`kakao-up.sh:82,90`](../csp/kakao-cloud/scripts/kakao-up.sh#L82) | D-TIME-2 |
 | Kakao Cloud bastion | same directive | [`cloud-init-bastion.yaml.tftpl`](../csp/kakao-cloud/terraform/templates/cloud-init-bastion.yaml.tftpl) (`packages: chrony`, `write_files`, `runcmd`) | D-TIME-2 |
 | Colima lab | not managed by the repository (timesyncd plus host SyncTime); guard at 120 s | VM-local, [`scripts/colima/README.md`](../scripts/colima/README.md) | recorded as `managed: false` |
@@ -83,9 +83,11 @@ the box already uses. Provisioning installs the environment's file as `/etc/chro
   `chrony.conf` does not read `/etc/chrony/sources.d`, or when chrony is inactive afterwards. It only *reports* whether
   the first sync completed within 30 s (`chronyc waitsync`). A slow first sync must not abort a cluster bootstrap;
   test 32 is the live gate.
-- **Image-provided sources stay.** Our file is added next to the box's `kr-ntp.sources` and the Ubuntu defaults. On
-  Kakao, unreachable public sources are ignored, and `prefer` selects the provider endpoint. Making the approved list
-  exclusive is open decision D-TIME-5.
+- **The approved sources are added, not exclusive.** Our file sits next to the box's `kr-ntp.sources` and Ubuntu's
+  `ubuntu-ntp-pools.sources` (`pool {1..4}.ntp.ubuntu.com iburst maxsources 1 nts prefer`). Because of `prefer`, chrony
+  selects those NTS pools while they are reachable, so **on Vagrant the approved pools are only a fallback** today.
+  On Kakao the public pools are unreachable (no NAT), and our `prefer` endpoint is selected. Making the approved list
+  exclusive is open decision D-TIME-5; this change does not alter the image's sources.
 - **Applies on the next provision only.** Existing VMs keep their current configuration until `01-node-prep.sh` runs
   again. Terraform does not replace an existing bastion for a `user_data` change; use `-replace`.
 
@@ -162,7 +164,7 @@ No implementation in this slice: each item needs an owner decision.
 | ID | Decision | Recommendation |
 |---|---|---|
 | D-TIME-4 | Internal or air-gapped NTP source (replaces public pools / provider endpoint) | Only if a restricted profile requires it; add it to `policy.yaml` |
-| D-TIME-5 | Make the approved list exclusive (remove image or Ubuntu default sources) | Yes for Kakao after a live check of the image's `sources.d`; no change for Vagrant until measured |
+| D-TIME-5 | Make the approved list exclusive (remove or override the box's `kr-ntp.sources` and Ubuntu's `ubuntu-ntp-pools.sources`, whose `nts prefer` pools win on Vagrant today) | Decide whether NTS-authenticated Ubuntu pools (D-TIME-9) should become the approved Vagrant source instead; for Kakao, confirm the image's `sources.d` live first |
 | D-TIME-6 | Per-node offset metrics and alert (node_exporter `timex`, or chrony scraping) | Add with the 1 s bound as warning, once the collector decision is made |
 | D-TIME-7 to 10 | Trusted event timestamps | Section 7 |
 

@@ -13,7 +13,13 @@ gate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gate)
 
 COPY_GLOBS = ("configs/time-sync/*", "tests/32-node-clock-sanity.sh", "scripts/colima/beluga-clock-guard.sh",
-              *gate.PROVISIONING_GLOBS)
+              *gate.PROVISIONING_GLOBS, *gate.CALLER_GLOBS)
+SOURCEDIR_GUARD = (
+    "if ! grep -Eq '^[[:space:]]*sourcedir[[:space:]]+/etc/chrony/sources\\.d/?[[:space:]]*$' /etc/chrony/chrony.conf; then\n"
+    "  log_error \"/etc/chrony/chrony.conf does not read /etc/chrony/sources.d; the Beluga time sources would be ignored.\"\n"
+    "  exit 1\n"
+    "fi\n")
+UP_WORKER = 'vagrant ssh "${worker}" -c "sudo BELUGA_TIME_ENV=vagrant bash /vagrant/scripts/cluster/01-node-prep.sh'
 BASTION = "csp/kakao-cloud/terraform/templates/cloud-init-bastion.yaml.tftpl"
 KAKAO_DIRECTIVE = "server 169.254.169.123 prefer iburst minpoll 4 maxpoll 4"
 
@@ -137,6 +143,101 @@ class TimeSyncGate(unittest.TestCase):
         self.edit("tests/32-node-clock-sanity.sh", "'NODE_CLOCK_MAX_SKEW_SECONDS', '120'",
                   "'NODE_CLOCK_MAX_SKEW_SECONDS', '300'")
         self.assertFails("must equal gross_failure")
+
+    def write(self, rel, text):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    # M2 (a): the unknown-environment branch must exit non-zero.
+    def test_unknown_environment_branch_without_exit_fails(self):
+        self.edit(gate.NODE_PREP, "docs/time-synchronization.md\"\n    exit 1\n    ;;", "docs/time-synchronization.md\"\n    ;;")
+        self.assertFails("unknown BELUGA_TIME_ENV does not exit non-zero")
+
+    def test_unknown_environment_branch_exit_zero_fails(self):
+        self.edit(gate.NODE_PREP, "docs/time-synchronization.md\"\n    exit 1\n    ;;", "docs/time-synchronization.md\"\n    exit 0\n    ;;")
+        self.assertFails("unknown BELUGA_TIME_ENV does not exit non-zero")
+
+    # M2 (b): the sourcedir guard itself, not just the word.
+    def test_sourcedir_guard_removed_fails(self):
+        self.edit(gate.NODE_PREP, SOURCEDIR_GUARD, "# sourcedir check dropped\n")
+        self.assertFails("lacks `sourcedir /etc/chrony/sources.d`")
+
+    def test_sourcedir_guard_without_exit_fails(self):
+        self.edit(gate.NODE_PREP, "would be ignored.\"\n  exit 1\n", "would be ignored.\"\n")
+        self.assertFails("lacks `sourcedir /etc/chrony/sources.d`")
+
+    def test_sourcedir_word_only_fails(self):
+        self.edit(gate.NODE_PREP, SOURCEDIR_GUARD, "echo sourcedir /etc/chrony/chrony.conf\n")
+        self.assertFails("lacks `sourcedir /etc/chrony/sources.d`")
+
+    # M2 (c): no early successful exit before the time block.
+    def test_exit_zero_before_time_block_fails(self):
+        self.edit(gate.NODE_PREP, 'TIME_ENV="${BELUGA_TIME_ENV:-}"', 'exit 0\nTIME_ENV="${BELUGA_TIME_ENV:-}"')
+        self.assertFails("`exit 0` before the time block")
+
+    def test_return_zero_before_time_block_fails(self):
+        self.edit(gate.NODE_PREP, 'TIME_ENV="${BELUGA_TIME_ENV:-}"', '[ -n "${SKIP:-}" ] && return 0\nTIME_ENV="${BELUGA_TIME_ENV:-}"')
+        self.assertFails("`return 0` before the time block")
+
+    def test_bare_exit_before_time_block_fails(self):
+        self.edit(gate.NODE_PREP, "sudo modprobe overlay || true", "sudo modprobe overlay || exit")
+        self.assertFails("before the time block")
+
+    # M2 (d): callers are discovered by scanning, not only from the policy list.
+    def test_unlisted_caller_without_environment_fails(self):
+        self.write("scripts/cluster/99-reprep.sh", "#!/usr/bin/env bash\nsudo bash scripts/cluster/01-node-prep.sh\n")
+        self.assertFails("scripts/cluster/99-reprep.sh:2: runs 01-node-prep.sh but is not a node_prep_caller")
+
+    def test_unlisted_caller_with_environment_fails(self):
+        self.write("csp/kakao-cloud/scripts/reprep.sh",
+                   "#!/usr/bin/env bash\nremote_root w1 BELUGA_TIME_ENV=kakao bash /opt/beluga/scripts/cluster/01-node-prep.sh\n")
+        self.assertFails("csp/kakao-cloud/scripts/reprep.sh:2: runs 01-node-prep.sh but is not a node_prep_caller")
+
+    def test_message_mentioning_node_prep_is_ignored(self):
+        self.write("scripts/cluster/99-note.sh", "#!/usr/bin/env bash\nlog_info \"run 01-node-prep.sh first\"\n")
+        self.assertEqual(gate.check(self.root), [])
+
+    # L3: backslash continuations are joined before the caller check.
+    def test_continued_caller_with_environment_passes(self):
+        self.edit("scripts/up.sh", UP_WORKER,
+                  'vagrant ssh "${worker}" -c \\\n    "sudo BELUGA_TIME_ENV=vagrant \\\n    bash /vagrant/scripts/cluster/01-node-prep.sh')
+        self.assertEqual(gate.check(self.root), [])
+
+    def test_continued_caller_without_environment_fails(self):
+        self.edit("scripts/up.sh", UP_WORKER,
+                  'vagrant ssh "${worker}" -c \\\n    "sudo \\\n    bash /vagrant/scripts/cluster/01-node-prep.sh')
+        self.assertFails("must get BELUGA_TIME_ENV=vagrant, found none")
+
+    # M2 (e): removal or disabling through variables.
+    def test_purge_variable_package_fails(self):
+        self.edit("scripts/cluster/02-k8s-init.sh", "set -euo pipefail\n",
+                  "set -euo pipefail\nsudo apt-get purge -y \"${TIME_PKG}\"\n")
+        self.assertFails("removes a package named by a variable")
+
+    def test_remove_variable_package_fails(self):
+        self.edit(BASTION, "  - systemctl restart ssh\n", "  - systemctl restart ssh\n  - apt-get remove -y $PKG\n")
+        self.assertFails("removes a package named by a variable")
+
+    def test_disable_variable_unit_fails(self):
+        self.edit("scripts/cluster/02-k8s-init.sh", "set -euo pipefail\n",
+                  "set -euo pipefail\nsudo systemctl disable --now \"${TIME_UNIT}\"\n")
+        self.assertFails("stops/disables a unit named by a variable")
+
+    def test_remove_near_chrony_fails(self):
+        self.edit("scripts/cluster/02-k8s-init.sh", "set -euo pipefail\n",
+                  "set -euo pipefail\nNAME=chrony\nsudo pkgctl remove NAME\n")
+        self.assertFails("remove/purge within 3 lines of chrony")
+
+    def test_timedatectl_variable_fails(self):
+        self.edit("scripts/cluster/02-k8s-init.sh", "set -euo pipefail\n",
+                  "set -euo pipefail\ntimedatectl set-ntp \"${NTP_ON}\"\n")
+        self.assertFails("turns NTP off")
+
+    def test_continued_disable_fails(self):
+        self.edit("scripts/cluster/02-k8s-init.sh", "set -euo pipefail\n",
+                  "set -euo pipefail\nsudo systemctl \\\n  mask chrony\n")
+        self.assertFails("stops/disables chrony")
 
     def test_decreasing_thresholds_fail(self):
         self.edit("configs/time-sync/policy.yaml", "  tracing: 0.2\n", "  tracing: 5\n")

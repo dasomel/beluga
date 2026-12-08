@@ -58,13 +58,17 @@ if [ -e "${AA_UNCONFINED_KEY}" ]; then
   log_info "AppArmor: restrict_unprivileged_unconfined=0 (verified)."
 fi
 
-# D-TIME-1/2 (#45): chrony synchronizes to the approved sources of this environment
+# D-TIME-1/2 (#45): add this environment's approved sources to chrony
 # (configs/time-sync/policy.yaml, docs/time-synchronization.md). The caller names the environment
 # (up.sh: vagrant, kakao-up.sh: kakao). Fail closed: an unknown environment, a missing sources file,
 # a chrony.conf without `sourcedir /etc/chrony/sources.d` (the file would be ignored) or an inactive
 # chrony stop provisioning. The first sync is only reported: tests/32-node-clock-sanity.sh is the live gate.
-# Sources from the box image (kube-ready-box writes kr-ntp.sources) and the Ubuntu defaults stay
-# in place next to ours (open decision D-TIME-5). Cost: one apt install where chrony is missing.
+# The approved sources are ADDED, not exclusive. Other files in sources.d stay: the box's kr-ntp.sources
+# and Ubuntu 26.04's ubuntu-ntp-pools.sources (`pool {1..4}.ntp.ubuntu.com iburst maxsources 1 nts prefer`).
+# Because of `prefer`, chrony selects those NTS pools while they are reachable, so on Vagrant the
+# approved pools are only a fallback. On Kakao the public pools are unreachable (no NAT) and our `prefer`
+# endpoint is selected. Making the list exclusive is open decision D-TIME-5.
+# Cost: one apt install where chrony is missing.
 # Escape hatch: BELUGA_TIME_ENV picks another configs/time-sync/<env>.sources after a policy change.
 TIME_ENV="${BELUGA_TIME_ENV:-}"
 case "${TIME_ENV}" in
