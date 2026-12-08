@@ -99,13 +99,32 @@
   - *카탈로그 URL을 쓰는 이유:* `box_url`이 없으면 Vagrant는 이름을 Vagrant Cloud(HCP Vagrant)에서 찾는데, 그곳에는 이 박스의
     `1.1.0`·`0.1.0`만 있고(checksum 없음) 서비스가 종료 절차에 있다(HashiCorp
     [HCP Vagrant end-of-life 페이지](https://developer.hashicorp.com/hcp/docs/vagrant/hcp-vagrant-eol); 공지된 날짜가 바뀌어 왔으므로 특정 날짜에 의존하지 않는다).
-    고정은 종료 날짜와 무관하다: 0.3.6은 처음부터 Vagrant Cloud에 없었다. 0.3.x 계열은
-    호스트에 설치된 박스를 추가한 원천인 kube-ready-box 카탈로그에만 있다.
+    고정은 종료 날짜와 무관하다: 0.3.6은 Vagrant Cloud에 없다(2026-12-08 확인). 0.3.x 계열은
+    호스트에 설치된 박스를 추가한 원천인 kube-ready-box 카탈로그에 게시되어 있다.
   - *해시 강제 방식:* 카탈로그 URL이면 Vagrant는 다운로드를 카탈로그 checksum과 대조하고 `box_download_checksum`은 무시한다
     (그 설정은 `.box` 직접 URL에만 적용되며, 직접 URL에는 `box_version`을 줄 수 없다: `BoxAddDirectVersion`). 그래서
-    `scripts/up.sh`는 고정 버전이 해당 provider로 설치되어 있지 않을 때 `vagrant up` 전에
-    `scripts/cluster/vagrant-box-pin.py verify-catalog`를 실행한다. 카탈로그를 HTTPS로 받아 `BOX_VERSION` 항목이 아키텍처별로
-    잠긴 URL·SHA-256과 정확히 같지 않으면 멈춘다. 박스가 이미 설치된 호스트는 이 단계에서 네트워크가 필요 없다.
+    `scripts/up.sh`는 `vagrant up` 전에 `scripts/cluster/vagrant-box-pin.py preflight`를 실행한다. 이 명령은 `vagrant box list`를
+    읽어 고정 버전이 해당 provider **및** 호스트 아키텍처로 설치되어 있지 않으면 `verify-catalog`를 실행한다. 카탈로그를 HTTPS로
+    받아 그 provider·아키텍처의 `BOX_VERSION` 항목이 정확히 하나이고 잠긴 URL·SHA-256과 같지 않으면 멈춘다. 박스가 자기
+    아키텍처로 이미 설치된 호스트는 이 단계에서 네트워크가 필요 없다.
+  - *호스트 아키텍처(후속, 2026-12-08):* 헬퍼는 Vagrant 2.4가 기본값 `box_architecture :auto`에 쓰는 방식대로 아키텍처를 구한다
+    (`VAGRANT_HOST_ARCHITECTURE`가 있으면 그 값, 없으면 CPU 이름을 `amd64`/`i386`/`arm64`로 대응). 그리고 `vagrant box list`가
+    출력하는 `(arch, ...)`와 대조한다. 아키텍처 없이 표시된 박스, 알 수 없는 CPU 이름, Rosetta 아래에서 도는 Python은 판단
+    불가로 보고 카탈로그를 검사한다(fail closed). 이 후속 전에는 설치 확인이 이름·버전·provider만 맞춰, 다른 아키텍처로 설치된
+    0.3.6이 있으면 검사를 건너뛰고 Vagrant가 호스트 아키텍처 박스를 검증 없이 내려받을 수 있었다.
+  - *검사하는 카탈로그 항목(결정, 2026-12-08):* 호스트의 (provider, 아키텍처) 항목만 검사하며, 그 아키텍처는 잠금에 고정되어
+    있어야 한다. Vagrant 2.4는 아키텍처가 정확히 일치하는 항목을 내려받으므로 다른 아키텍처 항목은 이 호스트가 받는 것이 아니다:
+    실패가 아니라 무시로 기록하며, 카탈로그에 나중에 `i386` 같은 항목이 추가되어도 `arm64` 호스트를 막지 않는다(Apple Silicon의 `amd64` 항목은 아래 예외).
+    호스트 아키텍처를 판단할 수 없으면 그 provider의 고정된 아키텍처가 모두 일치해야 하고 고정되지 않은 아키텍처가 있으면 실패한다.
+    택하지 않은 대안: 카탈로그가 고정되지 않은 아키텍처를 하나라도 내놓으면 provider 전체를 거부(더 엄격하지만, 자기 아키텍처가
+    고정·검증된 호스트를 쓰지도 않는 항목 때문에 막는다. 그런 호스트가 쓸 수 있는 유일한 항목인 Apple Silicon의 `amd64`는 아래
+    예외가 다룬다).
+    예외(리뷰 후속): Apple Silicon에서 네이티브 Python 옆의 Vagrant가 Rosetta로 돌면 `amd64`를 고르므로, 그런 호스트에서는
+    카탈로그가 내놓은 `amd64` 항목도 고정되어 있고 일치해야 한다(`VAGRANT_HOST_ARCHITECTURE`로 Vagrant의 선택을 정한 경우 제외).
+    이 검사는 카탈로그를 검사할 때만 돈다: 자기 `arm64` 박스가 이미 설치된 호스트는 건너뛰므로, 거기서 Rosetta Vagrant가 카탈로그의
+    `amd64` 박스를 내려받는 경우는 잡지 못한다(알려진 한계. 설치된 호스트가 네트워크 없이 동작하도록 유지했다.
+    `VAGRANT_HOST_ARCHITECTURE`를 정하거나 `verify-catalog`를 돌리면 다룬다). 또 Vagrant(`Gem::Version`)가 `BOX_VERSION`과 같다고 보지만 표기가 다른 버전 항목(`0.3.6.0`, ` 0.3.6 `, `0.03.6`)은 검사에
+    실패한다. Vagrant가 검사한 항목 대신 그 항목을 고를 수 있기 때문이다.
   - *정적 게이트(`make validate`):* `vagrant-box-pin.py check`와 `tests/test_vagrant_box_pin.py`는 고정이 빠지거나 느슨할 때
     (제약식, 범위, 두 자리 버전), Vagrantfile이 리터럴·추가 박스 설정(`box_download_checksum`, `box_download_insecure`, 머신별 박스,
     `ENV` 덮어쓰기)을 둘 때, 잠금에 기본 provider의 `.box`가 없거나 다른 버전·다른 박스의 `.box`가 있을 때, `VERSIONS.md`의
@@ -163,7 +182,7 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 
 | # | 단계 | 아티팩트 | 가져오는 주체 | 버전 선택자 | 저장소 코드로 검증? | 근거 |
 |---|---|---|---|---|---|---|
-| 1 | host-install | Vagrant box `dasomel/ubuntu-26.04-xfs` **2026-12-08 변경(D-UPS-13, 0절 참고).** | `vagrant up`(카탈로그 `BOX_URL`) | `configs/cluster.env`의 정확한 `BOX_VERSION` 0.3.6 | `scripts/up.sh`로 시작하면 **예(Yes)** (카탈로그를 잠긴 `.box` SHA-256과 대조한 뒤 Vagrant가 다운로드를 카탈로그 checksum과 대조). 고정 버전이 이미 설치돼 있으면 이 점검을 건너뛰며, 그 박스는 추가될 때 카탈로그 checksum으로만 검증됐다 | [`configs/cluster.env`](../configs/cluster.env), [`Vagrantfile`](../Vagrantfile), [`vagrant-box-pin.py`](../scripts/cluster/vagrant-box-pin.py) |
+| 1 | host-install | Vagrant box `dasomel/ubuntu-26.04-xfs` **2026-12-08 변경(D-UPS-13, 0절 참고).** | `vagrant up`(카탈로그 `BOX_URL`) | `configs/cluster.env`의 정확한 `BOX_VERSION` 0.3.6 | `scripts/up.sh`로 시작하면 **예(Yes)** (카탈로그를 잠긴 `.box` SHA-256과 대조한 뒤 Vagrant가 다운로드를 카탈로그 checksum과 대조). 고정 버전이 해당 provider·호스트 아키텍처로 이미 설치돼 있으면 이 점검을 건너뛰며, 그 박스는 추가될 때 카탈로그 checksum으로만 검증됐다 | [`configs/cluster.env`](../configs/cluster.env), [`Vagrantfile`](../Vagrantfile), [`vagrant-box-pin.py`](../scripts/cluster/vagrant-box-pin.py) |
 | 2 | host-install | apt 패키지 `dnsmasq` | `apt-get install` | 배포판 기본값 | 저장소 코드로는 아님 (OS 패키지 관리자에 의존; 검토하지 않음) | [`10-dnsmasq.sh:47-48`](../scripts/cluster/10-dnsmasq.sh#L47-L48) |
 | 3 | host-install | k3s 설치 스크립트, 그리고 그것이 내려받는 k3s 바이너리 **2026-12-01 변경, 0절 참고.** | `curl -sfL https://get.k3s.io \| sh -` (서버 및 에이전트) | 릴리스 **채널** `v${K8S_VERSION}` (`1.36`), 움직이는 마이너 라인 | **아니오(No)** (허용 목록) | [`02-k8s-init.sh:32`](../scripts/cluster/02-k8s-init.sh#L32), [`:61`](../scripts/cluster/02-k8s-init.sh#L61), [`check-upstream-artifacts.py:29-30`](../scripts/ci/check-upstream-artifacts.py#L29-L30) |
 | 4 | host-install | Helm 설치 스크립트 (`get-helm-3`, Helm `main` 브랜치), `helm`이 없을 때만 **2026-12-01 변경, 0절 참고.** | `curl -sfL ... \| bash` | 브랜치 `main` (가변) | **아니오(No)** (허용 목록) | [`03-cni-metallb.sh:15-17`](../scripts/cluster/03-cni-metallb.sh#L15-L17), [`check-upstream-artifacts.py:31-32`](../scripts/ci/check-upstream-artifacts.py#L31-L32) |

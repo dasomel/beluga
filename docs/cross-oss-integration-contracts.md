@@ -80,9 +80,9 @@ replication contract (stable release tags resolved via `0.2.0`).
 
 ## 2. kube-ready-box ↔ Beluga — `partial`
 
-Beluga only consumes the `dasomel/ubuntu-26.04-xfs` box (`Vagrantfile:25,27`,
-`configs/cluster.env:22`). No Packer/box-build files exist in this repo (zero
-`*.pkr.hcl` hits). `VERSIONS.md:15` already delegates license/NOTICE
+Beluga only consumes the `dasomel/ubuntu-26.04-xfs` box (`Vagrantfile` `config.vm.box`/`box_version`/`box_url`,
+from `configs/cluster.env` `BOX_NAME`/`BOX_VERSION`/`BOX_URL`, D-UPS-13). No Packer/box-build files exist in this repo (zero
+`*.pkr.hcl` hits). The `VERSIONS.md` "Ubuntu Box" row already delegates license/NOTICE
 ownership to the kube-ready-box repo — that boundary is already correctly
 drawn.
 

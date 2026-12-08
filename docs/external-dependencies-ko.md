@@ -44,7 +44,7 @@ URL은 `http(s)`, `ftp`, `ssh` 스킴과 `git@host:` clone 형식을 매칭하�
 
 | 호스트 | 종류 | 근거(file:line) |
 |---|---|---|
-| `dasomel.github.io` | Vagrant 박스 카탈로그(`config.vm.box_url`, `cne.io.kr`로 리다이렉트, `.box`는 `github.com` 릴리스에서 SHA-256 고정, D-UPS-13) | `configs/cluster.env:48` |
+| `dasomel.github.io` | Vagrant 박스 카탈로그(`config.vm.box_url`, `cne.io.kr`로 리다이렉트, `.box`는 `github.com` 릴리스(`release-assets.githubusercontent.com`으로 리다이렉트)에서 SHA-256 고정, D-UPS-13) | `configs/cluster.env:48` |
 | `apt-os-mirrors` | OS 패키지(암묵 자리표시자, 호스트명 아님) | `scripts/cluster/10-dnsmasq.sh:47`<br>`scripts/cluster/10-dnsmasq.sh:48` |
 | `get.helm.sh` | 릴리스 tarball(검증) | `scripts/cluster/03-cni-metallb.sh:32`<br>`scripts/cluster/03-cni-metallb.sh:33` |
 | `github.com` | 검증된 MetalLB 차트 아카이브, k3s 릴리스 및 Barman Cloud Plugin 매니페스트 | `scripts/cluster/03-cni-metallb.sh:88`<br>`scripts/cluster/02-k8s-init.sh:48`<br>`scripts/cluster/02-k8s-init.sh:49`<br>`scripts/common/barman-cloud-plugin.sh:15` |

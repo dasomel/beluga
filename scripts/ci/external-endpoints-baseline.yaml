@@ -6,7 +6,7 @@
 endpoints:
 - host: dasomel.github.io
   phase: host-install
-  reason: "kube-ready-box Vagrant box catalog (configs/cluster.env BOX_URL, config.vm.box_url) at vagrant up and in the scripts/up.sh preflight (D-UPS-13); it redirects to the project's Pages domain cne.io.kr, and the .box file itself comes from the github.com release (SHA-256 pinned in configs/upstream-artifacts.sha256)"
+  reason: "kube-ready-box Vagrant box catalog (configs/cluster.env BOX_URL, config.vm.box_url) at vagrant up and in the scripts/up.sh preflight (D-UPS-13); it redirects to the project's Pages domain cne.io.kr, and the .box file itself comes from the github.com release, which GitHub redirects to its release-asset host (SHA-256 pinned in configs/upstream-artifacts.sha256). Redirect targets are not separate entries: this inventory lists only hosts literal in the repository (a baseline host not found there fails as stale)"
 - host: apt-os-mirrors
   phase: host-install
   reason: "(implicit, NOT a hostname: reserved placeholder) apt-get update/install dnsmasq on the host/nodes; mirror hosts come from the OS apt sources, not from this repo"
