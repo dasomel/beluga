@@ -328,21 +328,78 @@ This section supersedes the rows and statements below where they disagree; secti
     tracked through `resources` only (a file used by a generator or component is not in the read set, so it fails that
     rule rather than passing silently), while the Applications themselves come from the full `kubectl kustomize`
     output; Jsonnet is not evaluated (a `*.jsonnet` file a directory source would read fails, a `directory.jsonnet`
-    option is rejected) and plugin sources are rejected as unsupported options; values supplied outside Git (a
+    option is rejected) and plugin sources are rejected as unsupported options (on a `gitops/charts/<chart>` path only
+    since D-UPS-16, see below); values supplied outside Git (a
     live `argocd app set`, the bootstrap's pre-render) are not seen. *What it does not prove:* it does not fetch image bytes. CI does not pull the deployed images;
     the container runtime verifies pulled content against the digest (content addressing), which this repository
     does not test. It does not judge whether the digest in `VERSIONS.md` is the right one (that is review, plus the
-    resolution evidence in section 3.2). Not covered: Dockerfile `FROM` bases (`images/*`, `manager/packages/*`; digest
-    presence only, `check-pin-enforcement.py` `check_dockerfile`), and the images the bootstrap scripts install
-    outside the GitOps image inventory: the Barman Cloud plugin overlay, the images that upstream operator manifests
-    bring in, and the tag-only `busybox:1.36` DNS probe pod in `scripts/cluster/10-dnsmasq.sh`.
+    resolution evidence in section 3.2). Not covered: the images the bootstrap scripts install outside the GitOps
+    image inventory: the Barman Cloud plugin overlay, the images that upstream operator manifests bring in, and the
+    tag-only `busybox:1.36` DNS probe pod in `scripts/cluster/10-dnsmasq.sh`. (Dockerfile `FROM` bases were checked
+    here for digest presence only; D-UPS-16 below binds them to `VERSIONS.md`.)
   - *Alternatives not chosen:* (a) resolve each digest against its registry in CI (`crane digest` /
     `docker buildx imagetools inspect`): it would detect a tag that moved upstream, but needs registry egress for 26
     images in every run, new allow-list hosts and a new tool, and a moved tag is not a substitution in the repository;
     (b) pull every image by digest in CI: heavy (several GB) and proves the runtime's digest check, not the repository
     pin; (c) a separate digest lock file: `VERSIONS.md` is already the single source and already held most digests.
 
-**Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13 and D-UPS-15): the bytes behind declared chart image digests (the repository gate binds each deployed digest to the `VERSIONS.md` pin but does not fetch image bytes),
+- **D-UPS-16, Dockerfile base lock and unrendered Application forms (#103, 2026-12-08):** two gaps that D-UPS-15
+  listed are closed.
+  - *Gap closed (bases):* `check-pin-enforcement.py` checked only that a Dockerfile `FROM` carried a literal
+    `tag@sha256:` digest, in files named exactly `Dockerfile` under `images/`, `demo/` and `manager/packages/`.
+    Replacing a base digest with another well-formed digest passed CI. `VERSIONS.md` held none of the five Dockerfiles'
+    base digests (`python:3.12-slim` had only the GitOps manifests' digest, which differs from both Dockerfile digests).
+  - *Rule (bases):* every Dockerfile the supply-chain gate scans (`check-upstream-artifacts.py` discovery:
+    `Dockerfile*`, `dockerfile`, `dockerfile.*`, `*.Dockerfile`, `*.dockerfile`, `Containerfile*`, `containerfile`,
+    `containerfile.*`, not `*.dockerignore`, anywhere outside `terraform`, `.terraform`, `node_modules`, `.git`,
+    `.claude`) is read with the BuildKit-faithful parser of `dockerfile_verified_downloads.py` (D-UPS-14), and its
+    character, directive and keyword rules apply. Each external image it builds from, in `FROM`, `COPY --from=` and
+    `RUN --mount=...,from=`, must be a literal `repo:tag@sha256:<64 hex>` equal to the one record for that Dockerfile in
+    a `VERSIONS.md` table row, written as a backticked `<Dockerfile path> FROM <repo:tag@sha256:...>` token. The record
+    is per Dockerfile because one mutable tag is pinned to different digests in different files (`python:3.12-slim`:
+    the GitOps manifests, `demo/clickstream-gen/Dockerfile` and `images/dbt/Dockerfile` each use another digest). Stage
+    names (case-insensitive, earlier stages only), stage indexes in `COPY --from=` and `scratch` are internal. It fails
+    on: a different digest ("base digest substitution"), including a digest recorded only for another Dockerfile; an
+    unrecorded base; a tag-only, digest-only or unparsable base; a variable in `COPY --from=` or a mount `from=`; a
+    `FROM` variable other than `$NAME`/`${NAME}` of a global `ARG` (declared before the first `FROM`) with a literal
+    default (the resolved default must then pass the same rule); a `FROM` flag other than `--platform=`; a malformed
+    record; two digests recorded for one tag in one Dockerfile; a record no Dockerfile uses (stale); fewer than 5
+    Dockerfiles or 7 external bases. The deployed-image lock (D-UPS-15) does not read these tokens.
+  - *Records added (no value changed):* the tokens sit in the notes column of the row of the image each Dockerfile
+    builds, with the digests copied from the Dockerfiles: Beluga Flink (`images/flink/Dockerfile`,
+    `flink:1.20.0-scala_2.12-java17`), Beluga dbt (`images/dbt/Dockerfile`, `python:3.12-slim`), Beluga Manager
+    domain-api (`node:22-alpine`, build and runtime stages), Beluga Manager web (`node:22-alpine` build,
+    `nginx:1.31.9-alpine` runtime) and Python (`demo/clickstream-gen/Dockerfile`, `python:3.12-slim`). No component
+    row was added: a new row would be a new component for the license policy, the license-change review, `NOTICE` and
+    the release SBOM (Node.js and nginx carry licenses the policy does not list), which is an owner decision, not part
+    of this lock.
+  - *Rule (Application forms):* every Application reachable from the root entries must use a form the gate renders:
+    exactly one of `spec.source` and `spec.sources`, each source with a `path` in this repository; a
+    `gitops/charts/<chart>` path may carry only `repoURL`, `targetRevision`, `path`, `helm`, any other path only
+    `repoURL`, `targetRevision`, `path`, `directory`. `spec.sourceHydrator` (ArgoCD would deploy hydrated manifests from
+    another branch or path), a remote `chart:` source (its images were never rendered), a source without `path`
+    (ref-only, OCI), `plugin`, `kustomize`, `directory` or `ref` on a chart path (before, a chart path skipped the
+    option check) and an `ApplicationSet` in a root entry or a read directory fail closed. None is used today.
+  - *Tests (`make validate`):* `tests/test_dockerfile_base_lock.py` copies the five Dockerfiles and `VERSIONS.md` to a
+    temporary root and runs the real scan: the repository passes with 7 bases in 5 Dockerfiles; each of the 7 `FROM`
+    digests flipped fails naming that file and line; the demo digest in `images/dbt/Dockerfile` fails; a tag-only base
+    fails; an `ARG` default equal to the record passes, a flipped default, an `ARG` without default and `${BASE:-x}`
+    fail; a flipped or deleted `VERSIONS.md` record fails; a new `images/extra/Containerfile` fails as unrecorded; a
+    record for a deleted Dockerfile fails as stale; `COPY --from=nginx:1.31.9-alpine` fails. `tests/test_image_digest_lock.py`
+    adds `spec.sourceHydrator` on a child (default and Kakao) and on the Kakao root, a remote chart, a `plugin` option
+    and `source` with `sources` on real Applications, and an `ApplicationSet` in `gitops/apps` and
+    `csp/kakao-cloud/gitops/apps`; each fails. The gate's self-test covers the same rules on inline fixtures.
+  - *What it proves:* changing a base digest in a Dockerfile needs the same change in `VERSIONS.md`, which a reviewer
+    sees, and an Application form the gate does not render cannot be deployed past it. *What it does not prove:* it
+    does not pull base images (BuildKit checks the pulled content against the digest when the image is built); a
+    `--build-arg` override at build time is not seen (none of the 5 Dockerfiles uses an `ARG` in `FROM` today); an
+    `ONBUILD` trigger of a base image is not inspected; the records do not say whether a digest is the right one.
+  - *Alternatives not chosen:* (a) one component row per base image: see above (license policy, `NOTICE`, SBOM); (b) a
+    single pin per `repo:tag` shared with the deployed-image lock: `python:3.12-slim` is legitimately pinned to three
+    digests, so it would force a version change, which this slice does not make; (c) a separate base lock file:
+    `VERSIONS.md` stays the single source.
+
+**Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15 and D-UPS-16): the bytes behind declared chart image and Dockerfile base digests (the repository gates bind each deployed digest and each Dockerfile base digest to its `VERSIONS.md` record but do not fetch image bytes),
 and apt packages (signed by the OS package
 manager, not by this repository). The Vagrant box is pinned and checked against the lock by the `scripts/up.sh` preflight (D-UPS-13); Vagrant itself verifies the catalog checksum.
 
@@ -361,9 +418,12 @@ manager, not by this repository). The Vagrant box is pinned and checked against 
 6. **D-UPS-15 complete (#103):** every image digest the Applications reachable from the bootstrap's root entries deploy,
    under each Application's own `valueFiles`, must equal its `VERSIONS.md` pin; a substitution test covers chart values, templates, DAGs, values
    overlays (`values-kakao.yaml`, `gitops/values/*`) and `VERSIONS.md`. Bootstrap-installed images (Barman overlay,
-   operator manifests, the `busybox:1.36` DNS probe) and Dockerfile `FROM` bases are outside it (see the D-UPS-15
-   bullet above).
-7. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
+   operator manifests, the `busybox:1.36` DNS probe) are outside it (see the D-UPS-15 bullet above); Dockerfile bases
+   are covered by D-UPS-16.
+7. **D-UPS-16 complete (#103):** every external base of the 5 Dockerfiles (7 references) must equal its per-Dockerfile
+   record in `VERSIONS.md`, and Application forms the digest lock does not render (`spec.sourceHydrator`, remote
+   charts, sources without `path`, plugin options, `ApplicationSet`) fail closed (see the D-UPS-16 bullet above).
+8. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
    which would remove the last exception.
 
 ### D-UPS-8: hashed pod-start Python locks (2026-12-03)
@@ -465,13 +525,13 @@ observation, not a stable fact.
 | Acceptance criterion | Status | Why (section 1 rows) |
 |---|---|---|
 | All release inputs are immutable and auditable | **Partial** | Immutable and recorded: 11 manifests, 4 jars, 3 Helm chart archives, CI PyYAML, SHA-pinned actions, 4 runtime Python locks (D-UPS-8), and 18 chart image repositories newly pinned by digest (D-UPS-10). Not immutable: runner image, Node minor. The Vagrant box is pinned to an exact version and `.box` SHA-256 (D-UPS-13) |
-| Dependency integrity mismatch fails CI | **Partial** | Manifest mismatch is tested offline with fixtures (G15), and remote Helm chart references are rejected. Flink jars (D-UPS-14): a real hash mismatch fails the image build at build time on PRs that touch `images/flink/**` (Flink Image workflow, path-filtered); on every PR `make validate` holds the Dockerfile to the fail-closed shape (one hash line per download, `sha256sum -c` after the downloads in the same `set -e` `RUN`, not masked) and to a file allowlist (one digest-pinned stage with only `ARG`, `LABEL`, `USER` and verified-download `RUN`s, so nothing runs before or writes after the check), and an offline test substitutes the jars and shows the check fails. Images (D-UPS-15): on every PR, each of the 26 deployed image references, rendered with the own `valueFiles` of every Application reachable from the bootstrap's root entries (Vagrant default, full profile, Kakao, followed with ArgoCD's directory or Kustomize semantics), must carry exactly the digest pinned in `VERSIONS.md`, and a test substitutes a digest in a chart value, a template, a DAG, a values overlay (`values-kakao.yaml`, `gitops/values/*`) and `VERSIONS.md` and shows the gate fails. Still open: image bytes are not fetched in CI (the runtime checks them against the digest at pull), the Flink jar bytes are compared only by the path-filtered image build, and Dockerfile `FROM` bases and bootstrap-installed images (Barman overlay, operator manifests, the `busybox:1.36` DNS probe) are checked for digest presence only or not at all |
+| Dependency integrity mismatch fails CI | **Partial** | Manifest mismatch is tested offline with fixtures (G15), and remote Helm chart references are rejected. Flink jars (D-UPS-14): a real hash mismatch fails the image build at build time on PRs that touch `images/flink/**` (Flink Image workflow, path-filtered); on every PR `make validate` holds the Dockerfile to the fail-closed shape (one hash line per download, `sha256sum -c` after the downloads in the same `set -e` `RUN`, not masked) and to a file allowlist (one digest-pinned stage with only `ARG`, `LABEL`, `USER` and verified-download `RUN`s, so nothing runs before or writes after the check), and an offline test substitutes the jars and shows the check fails. Images (D-UPS-15): on every PR, each of the 26 deployed image references, rendered with the own `valueFiles` of every Application reachable from the bootstrap's root entries (Vagrant default, full profile, Kakao, followed with ArgoCD's directory or Kustomize semantics), must carry exactly the digest pinned in `VERSIONS.md`, and a test substitutes a digest in a chart value, a template, a DAG, a values overlay (`values-kakao.yaml`, `gitops/values/*`) and `VERSIONS.md` and shows the gate fails. Dockerfile bases (D-UPS-16): each of the 7 external bases of the 5 Dockerfiles must equal its per-Dockerfile record in `VERSIONS.md`, and a test substitutes each digest and fails. Still open: image bytes are not fetched in CI (the runtime and BuildKit check them against the digest at pull), the Flink jar bytes are compared only by the path-filtered image build, and bootstrap-installed images (Barman overlay, operator manifests, the `busybox:1.36` DNS probe) are outside the digest lock |
 | A malicious package or build script cannot use unrestricted CI egress | **Partial** | D-CI-EGRESS-1: every non-release job blocks egress outside its allow-list (G25). The lists are statically derived and are first proven by the jobs' own runs; the `release.yml` lists come from two audited release runs and are first proven in block mode by the next release. An allowed host (for example `registry.npmjs.org` or `ghcr.io`) can still carry data out |
 | Build-time dependency inventory is in the release SBOM | **Partial** | D-UPS-11 adds the upstream manifest/chart archive lock, four Flink jars, runtime Python locks and CI requirements; D-UPS-12 adds the Manager npm production dependencies (`manager/package-lock.json`) and the dbt CI lock. Still not enumerated: image contents/transitive packages, installer-downloaded artifacts, apt packages and the Vagrant box's contents (the box file itself is listed since D-UPS-13), and npm dev dependencies (`requirements-research.txt` is not a release input). `subject-checksums` attests the files listed in `SHA256SUMS`, including `sbom.cdx.json`; `SHA256SUMS` itself is not attested. |
 | Provenance links source -> dependency set -> builder -> artifact digest | **Not met** | The attested subjects are the evidence files listed in `SHA256SUMS` via `subject-checksums` (`SHA256SUMS` itself is not attested) ([`release.yml:200-203`](../.github/workflows/release.yml#L200-L203)); no dependency set, no deployed-image digest. See the #100 and #10 proposals |
 | Compromised-package rollback is reproducible | **Not met** | Rollback is `git revert` plus an Argo CD sync ([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); no quarantine list, no procedure for yanked versions, images brought in by upstream manifests and charts are not enumerated or digest-pinned by the repository (the charts' own images are digest-pinned since D-UPS-10); runtime Python packages now use hash-verified locks (D-UPS-8) |
 | Offline / air-gapped profile consumes only an approved bundle | **Not met** | No such profile exists; every phase in section 1 reaches the network. Evidence-bundle verification is offline, artifact acquisition is not |
-| Negative tests: dependency substitution, yanked version, unexpected egress | **Partial** | Substitution for the manifest helper (7 negative fixtures), the Flink jars (D-UPS-14: wrong bytes, missing file, one flipped byte) and deployed image digests (D-UPS-15: each of 26 references, plus chart value, template, DAG, values overlay and `VERSIONS.md` edits through the real render of every Application); nothing for yanked versions or egress |
+| Negative tests: dependency substitution, yanked version, unexpected egress | **Partial** | Substitution for the manifest helper (7 negative fixtures), the Flink jars (D-UPS-14: wrong bytes, missing file, one flipped byte) and deployed image digests (D-UPS-15: each of 26 references, plus chart value, template, DAG, values overlay and `VERSIONS.md` edits through the real render of every Application) and Dockerfile base digests (D-UPS-16: each of 7 bases, an `ARG` default and a `VERSIONS.md` record edit); nothing for yanked versions or egress |
 
 Requirements of the issue not tied to one criterion: "remove/flag `latest`" is met for charts (G16, G15); "dependency cooling"
 exists for Actions only (G17); "integrate with #10, #31, #37, #100" is done here by citing gate ids and splitting ownership.

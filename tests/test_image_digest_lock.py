@@ -205,6 +205,56 @@ class ImageDigestLockTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "beluga-extra.jsonnet.*does not evaluate Jsonnet"):
                     self.collect(tmp)
 
+    def test_unrendered_application_source_forms_fail(self):
+        """D-UPS-16: forms ArgoCD would deploy but the lock does not render must fail closed, at every level."""
+        def hydrator(doc):
+            src = doc["spec"].pop("source", None) or doc["spec"].pop("sources")[0]
+            doc["spec"]["sourceHydrator"] = {
+                "drySource": {k: src[k] for k in ("repoURL", "targetRevision", "path")},
+                "syncSource": {"targetBranch": "environments/dev", "path": "hydrated"}}
+
+        def remote_chart(doc):
+            doc["spec"]["source"] = {"repoURL": "https://grafana.github.io/helm-charts", "chart": "grafana",
+                                     "targetRevision": "10.1.0"}
+
+        def plugin(doc):
+            doc["spec"]["source"]["plugin"] = {"name": "envsubst"}
+
+        def both(doc):
+            doc["spec"]["sources"] = [doc["spec"]["source"]]
+        cases = (
+            ("gitops/apps/beluga-platform.yaml", hydrator, "spec.sourceHydrator is not rendered"),
+            ("csp/kakao-cloud/gitops/apps/beluga-platform.yaml", hydrator, "spec.sourceHydrator is not rendered"),
+            # gitops/apps/app-of-apps.yaml and beluga-data.yaml are patched by the full profile's Kustomization, so
+            # replacing their source makes kubectl kustomize fail first; the Kakao root and child read them as is.
+            ("csp/kakao-cloud/gitops/app-of-apps-kakao.yaml", hydrator, "spec.sourceHydrator is not rendered"),
+            ("csp/kakao-cloud/gitops/apps/beluga-data.yaml", remote_chart, "remote Helm chart source 'grafana' is not rendered"),
+            ("gitops/apps/beluga-platform.yaml", plugin, r"unsupported source option\(s\) \['plugin'\]"),
+            ("gitops/apps/beluga-platform.yaml", both, "exactly one of spec.source and spec.sources"),
+        )
+        for rel, mutate, message in cases:
+            with self.subTest(application=rel, change=mutate.__name__):
+                tmp = self.copy_tree()
+                path = tmp / rel
+                docs = list(yaml.safe_load_all(path.read_text(encoding="utf-8")))
+                app = next(d for d in docs if isinstance(d, dict) and d.get("kind") == "Application")
+                mutate(app)
+                path.write_text(yaml.safe_dump_all(docs), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, message):
+                    self.collect(tmp)
+
+    def test_applicationset_a_source_reads_fails(self):
+        """D-UPS-16: an ApplicationSet generates Applications the lock cannot follow."""
+        appset = {"apiVersion": "argoproj.io/v1alpha1", "kind": "ApplicationSet", "metadata": {"name": "beluga-extra"},
+                  "spec": {"generators": [{"list": {"elements": [{"x": "1"}]}}],
+                           "template": yaml.safe_load(self.extra_application(["values.yaml"], "yaml"))}}
+        for rel in ("gitops/apps/beluga-extra.yml", "csp/kakao-cloud/gitops/apps/beluga-extra.yaml"):
+            with self.subTest(file=rel):
+                tmp = self.copy_tree()
+                (tmp / rel).write_text(yaml.safe_dump(appset), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "ApplicationSet 'beluga-extra' generates Applications"):
+                    self.collect(tmp)
+
     def test_manifest_no_source_reads_fails(self):
         tmp = self.copy_tree()
         (tmp / "gitops/apps/sub").mkdir()
