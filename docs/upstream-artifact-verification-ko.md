@@ -229,13 +229,24 @@
     위해 둔 것)만 보고 실제 배포 리터럴은 보지 못했다.
   - *모든 Application의 values 계층(리뷰 수정):* 고정 렌더는 차트 기본값과 `--set`만 써서, 일부 Application만 읽는 values
     파일(`values-kakao.yaml`, `gitops/values/*`)의 오버라이드는 렌더되지 않았다; 첫 리뷰가 Kakao `beluga-platform`
-    Application이 배포하는 `values-kakao.yaml`에서 Grafana digest를 바꿔치기해도 게이트가 통과함을 재현했다. 이제 게이트는
-    실제 Application마다 저장소 안 차트 소스를 그 Application의 `helm.valueFiles`(및 `parameters`, `values`, `valuesObject`)
-    순서대로 함께 렌더한다. Application은 `gitops/apps`와 `gitops/profiles/*`(`kubectl kustomize`로 렌더하므로 full
-    프로파일이 패치한 `valueFiles`도 반영)와 `csp/*/gitops/apps`에서 읽는다: 현재 차트 렌더 6개(Vagrant 기본, Vagrant full
-    프로파일, Kakao, 각각 `beluga-platform`과 `beluga-data`). `valueFiles` 항목이 없거나 저장소 밖이면, Application이 다른
-    `helm` 옵션을 쓰면, 렌더가 6개보다 적으면, 그리고 values 오버레이(`gitops/values/*`, 또는 차트의 `values.yaml`이 아닌
-    `values*.yaml`)를 어떤 Application도 쓰지 않으면 실패한다(fail closed).
+    Application이 배포하는 `values-kakao.yaml`에서 Grafana digest를 바꿔치기해도 게이트가 통과함을 재현했다. 이어 두 번째
+    리뷰는 고정 디렉터리 읽기가 Application을 놓침을 보였다: Kakao 루트는 `gitops/apps`를 (Kustomization이 아닌) 평범한
+    ArgoCD 디렉터리 소스로 읽고 ArgoCD는 `.json`도 읽으므로, `ci/digest.yaml`을 읽는 `gitops/apps/beluga-extra.yml`이나
+    `csp/kakao-cloud/gitops/apps/beluga-extra.json`이 통과했다. 이제 게이트는 루트 Application이 실제로 배포하는 것을
+    찾는다. app-of-apps 루트 진입점을 부트스트랩 스크립트에서 가져와(`scripts/gitops/01-argocd-bootstrap.sh`의
+    `DEFAULT_APP_OF_APPS`, `csp/*/scripts/*.sh`의 `BELUGA_APP_OF_APPS`; 현재 `gitops/apps/app-of-apps.yaml`,
+    `gitops/profiles/full`, `csp/kakao-cloud/gitops/app-of-apps-kakao.yaml`) 부트스트랩과 같이 읽는다(디렉터리는
+    `kubectl kustomize` 후 root 라벨 Application 하나, 파일은 그대로). 모든 Application의 각 소스를 따라간다:
+    `gitops/charts/<chart>` 경로는 그 소스의 `helm.valueFiles`(및 `parameters`, `values`, `valuesObject`)를 순서대로 써서
+    렌더하고, 다른 경로는 ArgoCD 의미로 읽는다 — 디렉터리에 kustomization이 있고 명시적 `directory:` 블록이 없으면
+    `kubectl kustomize`, 아니면 디렉터리 의미(`*.yaml`, `*.yml`, `*.json`, `recurse`, `{a,b}` 중괄호를 포함한
+    `include`/`exclude` glob) — 거기서 찾은 Application을 다시 따라간다(그 밖의 문서는 이미지를 스캔). 현재 차트 렌더
+    6개(Vagrant 기본, Vagrant full 프로파일, Kakao, 각각 `beluga-platform`과 `beluga-data`). 다음이면 실패한다(fail
+    closed): 루트 진입점이 없거나 디렉터리 진입점에 root Application이 정확히 하나가 아님; 루트 진입점이 3개보다, 렌더가
+    6개보다 적음; 경로 소스가 다른 저장소를 가리킴; 게이트가 렌더하지 않는 source·`helm`·`directory` 옵션; `valueFiles`
+    항목이 없거나 오버레이 집합(`gitops/values/**`와 그 차트 자신의 `values*.yaml`, 그래서 `ci/*.yaml` 등 다른 차트 파일은
+    거부) 밖; 그 집합의 오버레이(차트의 `values.yaml` 제외)를 어떤 Application도 읽지 않음; 어떤 소스가 읽는 디렉터리 아래의
+    `*.yaml`·`*.yml`·`*.json` 파일을 어느 소스도 읽지 않고 어느 디렉터리 소스도 제외하지 않음.
   - *바꿔치기 테스트(`make validate`):* `tests/test_image_digest_lock.py`가 (a) 저장소에서 통과하고, (b) 배포 참조 26개
     각각의 digest를 바꿔 그 이미지를 지목하는 바꿔치기 오류를 기대하며, (c) `gitops/`를 임시 디렉터리로 복사해 차트 값
     (Grafana, Trino), 차트 템플릿(Flink 두 위치 중 하나), DAG 리터럴(dbt)의 digest 하나를 바꾸고 실제 수집 경로(helm 렌더,
@@ -243,13 +254,19 @@
     지우기(Grafana), 배포 태그에 두 번째 digest 추가가 각각 실패함을 기대하며, (e) `values-kakao.yaml`(Grafana),
     `gitops/values/domain-kakao.yaml`, `gitops/values/shop-generator-lab.yaml`(Trino)에 이미지 오버라이드를 덧붙여 그
     오버라이드가 렌더되고 게이트가 실패함을 기대하고, (f) 어떤 Application도 읽지 않는 오버레이와 존재하지 않는
-    `valueFiles` 항목이 실패하며, (g) Application 렌더 수가 발견된 Application의 저장소 안 차트 소스 수와 같음을 확인한다.
+    `valueFiles` 항목이 실패하며, (g) Application 렌더 수가 발견된 Application의 저장소 안 차트 소스 수와 같고 루트 진입점
+    세 개가 발견됨을 확인하고, (h) 두 번째 리뷰의 재현: `ci/digest.yaml`을 읽는 추가 Application을
+    `gitops/apps/beluga-extra.yml`(Kakao 디렉터리 소스만 읽음)과 `csp/kakao-cloud/gitops/apps/beluga-extra.json`으로 두면
+    오버레이 집합 밖으로 실패하고, 같은 Application에 `parameters` digest 오버라이드를 주면 렌더되어 잠금이 실패하며,
+    (i) 어느 소스도 읽지 않는 하위 디렉터리의 매니페스트가 실패한다.
   - *증명하는 것:* 단일 원천에 검토되어 들어가지 않은 배포 digest는 저장소의 Application이 쓰는 모든 values 계층에서 CI를
     실패시키므로, 차트 값·템플릿·DAG·그 Application이 읽는 values 오버레이에서의 바꿔치기는 더 이상 values만의 수정일 수
-    없다; digest를 바꾸려면 `VERSIONS.md`도 같이 바꿔야 하고 리뷰어가 그것을 본다. 한계: `gitops/apps`, `gitops/profiles/*`,
-    `csp/*/gitops/apps` 밖에 둔 Application은 발견하지 못한다(그 Application이 읽을 새 values 파일은 오버레이 규칙이 잡지만,
-    그런 Application의 `parameters` 오버라이드는 못 잡음); Git 밖에서 주는 값(라이브 `argocd app set`, 부트스트랩
-    사전 렌더)은 보지 못한다. *증명하지 않는 것:* 이미지
+    없다; digest를 바꾸려면 `VERSIONS.md`도 같이 바꿔야 하고 리뷰어가 그것을 본다. 한계: 스크립트가
+    `DEFAULT_APP_OF_APPS`/`BELUGA_APP_OF_APPS`로 지정하지 않은 경로로 적용한 루트(예: 손으로 한 `kubectl apply`)는 발견하지
+    못한다; ArgoCD glob 일치는 `fnmatch`와 `{a,b}` 중괄호로 근사한다; 읽기-또는-제외 규칙에서 Kustomize 입력은 `resources`로만
+    추적한다(생성기나 컴포넌트가 쓰는 파일은 읽기 집합에 없어 조용히 통과하지 않고 그 규칙에 걸린다), Application 자체는
+    `kubectl kustomize` 전체 출력에서 가져온다; Jsonnet·플러그인 소스는
+    렌더하지 않고 거부한다; Git 밖에서 주는 값(라이브 `argocd app set`, 부트스트랩 사전 렌더)은 보지 못한다. *증명하지 않는 것:* 이미지
     바이트를 가져오지 않는다. CI는 배포 이미지를 pull하지 않는다; pull한 내용을 digest와 대조하는 것은 컨테이너 런타임(내용
     주소 지정)이며 이 저장소는 그것을 테스트하지 않는다. `VERSIONS.md`의 digest가 맞는 값인지는 판단하지 않는다(리뷰와 3.2절의
     해석 증거의 몫). 범위 밖: Dockerfile `FROM` 베이스(`images/*`, `manager/packages/*`; digest 존재만 검사,
@@ -276,7 +293,7 @@ apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증
 4. **D-UPS-13 완료(#103):** Vagrant 박스를 정확한 버전으로 고정하고, provider별 `.box` SHA-256을 잠금에 두고, `scripts/up.sh`의 카탈로그 사전 점검, 정적 게이트, 릴리스 SBOM 컴포넌트를 추가했다(위 D-UPS-13 항목 참고).
 5. **D-UPS-14 완료(#103):** Flink 이미지의 검증 다운로드 `RUN`을 모든 PR에서 fail-closed 형태로 묶고, 오프라인
    테스트가 jar를 바꿔치기한다(위 D-UPS-14 항목 참고).
-6. **D-UPS-15 완료(#103):** 저장소의 Application이 각자의 `valueFiles`로 배포하는 모든 이미지 digest가 `VERSIONS.md` 고정과
+6. **D-UPS-15 완료(#103):** 부트스트랩 루트 진입점에서 닿는 Application이 각자의 `valueFiles`로 배포하는 모든 이미지 digest가 `VERSIONS.md` 고정과
    같아야 하며, 바꿔치기 테스트가 차트 값·템플릿·DAG·values 오버레이(`values-kakao.yaml`, `gitops/values/*`)·`VERSIONS.md`를
    덮는다. 부트스트랩 설치 이미지(Barman 오버레이, 오퍼레이터 매니페스트, `busybox:1.36` DNS 점검)와 Dockerfile `FROM`
    베이스는 범위 밖이다(위 D-UPS-15 항목 참고).
@@ -374,7 +391,7 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 | 인수 기준 | 상태 | 이유 (1절의 행) |
 |---|---|---|
 | 모든 릴리스 입력이 불변이며 감사 가능하다 | **부분(Partial)** | 불변이며 기록됨: 매니페스트 11개, jar 4개, Helm 차트 3개, CI PyYAML, SHA 고정 actions, D-UPS-8 런타임 Python 잠금 4개, 이전에 태그만 있던 차트 이미지 저장소 18개(D-UPS-10). 불변이 아님: 러너 이미지, Node 마이너. Vagrant 박스는 정확한 버전과 `.box` SHA-256으로 고정됨(D-UPS-13) |
-| 의존성 무결성 불일치가 CI를 실패시킨다 | **부분(Partial)** | 매니페스트 불일치는 픽스처로 오프라인 테스트됨(G15), 원격 Helm 차트 참조는 게이트가 거부함. Flink jar(D-UPS-14): 실제 해시 불일치는 `images/flink/**`를 바꾸는 PR에서 이미지 빌드가 빌드 시점에 실패시킴(Flink Image 워크플로, 경로 필터); 모든 PR에서 `make validate`가 Dockerfile을 fail-closed 형태(다운로드마다 해시 줄 하나, 같은 `set -e` `RUN`에서 다운로드 뒤 `sha256sum -c`, 무력화 없음)와 파일 허용 목록(`ARG`·`LABEL`·`USER`·검증 다운로드 `RUN`만 있는 digest 고정 단일 스테이지, 그래서 검사 앞에 실행되거나 뒤에 쓰는 것이 없음)으로 묶고, 오프라인 테스트가 jar를 바꿔치기해 검사가 실패함을 보임. 이미지(D-UPS-15): 모든 PR에서 모든 Application의 자체 `valueFiles`(Vagrant 기본, full 프로파일, Kakao)로 렌더한 배포 이미지 참조 26개 각각이 `VERSIONS.md`에 고정된 digest를 정확히 가져야 하며, 테스트가 차트 값·템플릿·DAG·values 오버레이(`values-kakao.yaml`, `gitops/values/*`)·`VERSIONS.md`의 digest를 바꿔 게이트가 실패함을 보임. 남은 것: CI는 이미지 바이트를 가져오지 않음(pull 시 런타임이 digest와 대조), Flink jar 바이트는 경로 필터 이미지 빌드에서만 대조, Dockerfile `FROM` 베이스와 부트스트랩 설치 이미지(Barman 오버레이, 오퍼레이터 매니페스트, `busybox:1.36` DNS 점검)는 digest 존재만 검사하거나 검사하지 않음 |
+| 의존성 무결성 불일치가 CI를 실패시킨다 | **부분(Partial)** | 매니페스트 불일치는 픽스처로 오프라인 테스트됨(G15), 원격 Helm 차트 참조는 게이트가 거부함. Flink jar(D-UPS-14): 실제 해시 불일치는 `images/flink/**`를 바꾸는 PR에서 이미지 빌드가 빌드 시점에 실패시킴(Flink Image 워크플로, 경로 필터); 모든 PR에서 `make validate`가 Dockerfile을 fail-closed 형태(다운로드마다 해시 줄 하나, 같은 `set -e` `RUN`에서 다운로드 뒤 `sha256sum -c`, 무력화 없음)와 파일 허용 목록(`ARG`·`LABEL`·`USER`·검증 다운로드 `RUN`만 있는 digest 고정 단일 스테이지, 그래서 검사 앞에 실행되거나 뒤에 쓰는 것이 없음)으로 묶고, 오프라인 테스트가 jar를 바꿔치기해 검사가 실패함을 보임. 이미지(D-UPS-15): 모든 PR에서 부트스트랩 루트 진입점에서 닿는 모든 Application의 자체 `valueFiles`(Vagrant 기본, full 프로파일, Kakao; ArgoCD 디렉터리·Kustomize 의미로 추적)로 렌더한 배포 이미지 참조 26개 각각이 `VERSIONS.md`에 고정된 digest를 정확히 가져야 하며, 테스트가 차트 값·템플릿·DAG·values 오버레이(`values-kakao.yaml`, `gitops/values/*`)·`VERSIONS.md`의 digest를 바꿔 게이트가 실패함을 보임. 남은 것: CI는 이미지 바이트를 가져오지 않음(pull 시 런타임이 digest와 대조), Flink jar 바이트는 경로 필터 이미지 빌드에서만 대조, Dockerfile `FROM` 베이스와 부트스트랩 설치 이미지(Barman 오버레이, 오퍼레이터 매니페스트, `busybox:1.36` DNS 점검)는 digest 존재만 검사하거나 검사하지 않음 |
 | 악성 패키지나 빌드 스크립트가 제한 없는 CI 이그레스를 쓸 수 없다 | **부분(Partial)** | D-CI-EGRESS-1: 릴리스 외 모든 잡이 허용 목록 밖 이그레스를 차단(G25). 목록은 정적으로 도출했고 잡 자신의 실행으로 처음 검증된다; `release.yml` 목록은 audit 모드 릴리스 실행 두 건에서 가져왔고 block 모드로는 다음 릴리스에서 처음 검증된다. 허용된 호스트(예: `registry.npmjs.org`, `ghcr.io`)로는 여전히 데이터를 내보낼 수 있음 |
 | 빌드 시점 의존성 목록이 릴리스 SBOM에 포함된다 | **부분(Partial)** | D-UPS-11은 업스트림 매니페스트/차트 아카이브 잠금, Flink jar 4개, 런타임 Python 잠금 및 CI requirements를 추가하고, D-UPS-12는 Manager npm 프로덕션 의존성(`manager/package-lock.json`)과 dbt CI 락을 추가한다. 아직 열거하지 않는 것: 이미지 내용/전이 패키지, 설치 프로그램이 내려받는 아티팩트, apt 패키지와 Vagrant 박스 내부(박스 파일 자체는 D-UPS-13부터 열거), npm dev 의존성(`requirements-research.txt`는 릴리스 입력이 아님). `subject-checksums`는 `SHA256SUMS`에 나열된 파일(`sbom.cdx.json` 포함)을 증명하며, `SHA256SUMS` 자체는 증명하지 않는다. |
 | 출처(provenance)가 소스 -> 의존성 집합 -> 빌더 -> 아티팩트 다이제스트를 잇는다 | **미충족(Not met)** | 증명(attestation) 대상은 `subject-checksums`로 `SHA256SUMS`에 나열된 증거 파일이다(`SHA256SUMS` 자체는 증명 대상이 아님) ([`release.yml:200-203`](../.github/workflows/release.yml#L200-L203)); 의존성 집합도, 배포된 이미지 다이제스트도 없음. #100 및 #10 제안 참고 |
@@ -527,7 +544,7 @@ Buildx와 기본 빌드 정책을 바꿀 수 있다; 그때 다른 호스트를 
 | 렌더링된 이미지나 락 URL과 일치하는 격리 항목 | 항목을 지명하며 CI 실패 | 새 검사, 양성 및 음성 픽스처 |
 | 차단 이그레스에서 목록에 없는 호스트에 접속하는 잡 | 잡이 실패하고 차단된 엔드포인트가 보고됨 | 임시 브랜치에서의 러너 테스트 |
 | 한 바이트 변경, 파일 하나 누락, 파일 하나 추가한 오프라인 번들 검증 | 각각 실패 | 오프라인 픽스처 |
-| 다이제스트 드리프트: 두 번의 렌더링 사이에 같은 태그, 다른 다이제스트 | 실패: 배포 digest가 `VERSIONS.md` 고정과 다름 | 모든 Application의 `valueFiles`로 GitOps가 배포하는 이미지에 대해 구현됨(D-UPS-15; `check-pin-enforcement.py` `evaluate_digest_lock`, `application_refs`; `tests/test_image_digest_lock.py`); 부트스트랩 설치 이미지와 Git 밖에서 준 값은 아님 |
+| 다이제스트 드리프트: 두 번의 렌더링 사이에 같은 태그, 다른 다이제스트 | 실패: 배포 digest가 `VERSIONS.md` 고정과 다름 | 부트스트랩 루트 진입점에서 닿는 Application이 각자의 `valueFiles`로 배포하는 이미지에 대해 구현됨(D-UPS-15; `check-pin-enforcement.py` `evaluate_digest_lock`, `discover_applications`, `application_refs`; `tests/test_image_digest_lock.py`); 부트스트랩 설치 이미지, 스크립트 밖에서 적용한 루트, Git 밖에서 준 값은 아님 |
 
 ## 5. 남은 소유자 결정 사항
 

@@ -12,6 +12,7 @@ Evidence class: static/render only. The gate binds the deployed digest to the re
 bytes. Byte integrity at pull time is enforced by the container runtime (content-addressed digest), not by this test.
 """
 import importlib.util
+import json
 import re
 import shutil
 import sys
@@ -19,6 +20,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("pin_enforcement_lock", ROOT / "scripts/ci/check-pin-enforcement.py")
@@ -61,12 +64,12 @@ class ImageDigestLockTests(unittest.TestCase):
         return pin.evaluate_digest_lock(refs, pin.load_versions_pins(versions_text), imm)
 
     def copy_tree(self) -> Path:
-        """A temporary root with gitops/ and every CSP gitops/ tree (the Application roots)."""
+        """A temporary root with gitops/, csp/ and the shell scripts that name the app-of-apps root entries."""
         tmp = Path(tempfile.mkdtemp(prefix="digest-lock-"))
         self.addCleanup(shutil.rmtree, tmp, True)
         shutil.copytree(ROOT / "gitops", tmp / "gitops")
-        for csp in sorted((ROOT / "csp").glob("*/gitops")):
-            shutil.copytree(csp, tmp / csp.relative_to(ROOT))
+        shutil.copytree(ROOT / "csp", tmp / "csp")
+        shutil.copytree(ROOT / "scripts", tmp / "scripts", ignore=shutil.ignore_patterns("*.py", "*.pyc", "__pycache__"))
         return tmp
 
     def collect(self, tmp: Path):
@@ -139,11 +142,53 @@ class ImageDigestLockTests(unittest.TestCase):
 
     def test_every_real_application_is_rendered(self):
         _refs, renders = pin.application_refs(imm)
-        apps = sum(1 for app_root in pin.application_roots() for _ in pin.application_docs(app_root)
-                   if any(pin.CHART_SOURCE.fullmatch(str(src.get("path") or ""))
-                          for src in (_["spec"].get("sources") or [_["spec"].get("source") or {}])))
-        self.assertEqual(renders, apps)
+        apps, _others = pin.discover_applications()
+        chart_sources = sum(1 for _label, app in apps
+                            for src in (app["spec"].get("sources") or [app["spec"].get("source") or {}])
+                            if pin.CHART_SOURCE.fullmatch(str(src.get("path") or "")))
+        self.assertEqual(renders, chart_sources)
         self.assertGreaterEqual(renders, 6)
+        entries = {str(e.relative_to(ROOT)) for e in pin.root_entries()}
+        self.assertTrue({"gitops/apps/app-of-apps.yaml", "gitops/profiles/full",
+                         "csp/kakao-cloud/gitops/app-of-apps-kakao.yaml"} <= entries, entries)
+
+    def extra_application(self, values_files, fmt):
+        app = {"apiVersion": "argoproj.io/v1alpha1", "kind": "Application",
+               "metadata": {"name": "beluga-extra", "namespace": "argocd"},
+               "spec": {"project": "default",
+                        "source": {"repoURL": "https://github.com/dasomel/beluga.git", "targetRevision": "HEAD",
+                                   "path": "gitops/charts/beluga-platform", "helm": {"valueFiles": values_files}},
+                        "destination": {"server": "https://kubernetes.default.svc", "namespace": "platform-system"}}}
+        return json.dumps(app) if fmt == "json" else yaml.safe_dump(app)
+
+    def test_application_only_the_kakao_directory_source_reads_is_rendered(self):
+        """Review repro A/B: Kakao's root reads gitops/apps as a plain directory (yaml/yml/json), not via Kustomize."""
+        override = "observability:\n  grafana:\n    image: grafana/grafana:13.3.0@" + OTHER + "\n"
+        cases = (("gitops/apps/beluga-extra.yml", "yaml"), ("csp/kakao-cloud/gitops/apps/beluga-extra.json", "json"))
+        for rel, fmt in cases:
+            with self.subTest(application=rel, values="ci/digest.yaml"):
+                tmp = self.copy_tree()
+                (tmp / "gitops/charts/beluga-platform/ci").mkdir()
+                (tmp / "gitops/charts/beluga-platform/ci/digest.yaml").write_text(override, encoding="utf-8")
+                (tmp / rel).write_text(self.extra_application(["values.yaml", "ci/digest.yaml"], fmt), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "beluga-extra.*ci/digest.yaml.*outside the overlay set"):
+                    self.collect(tmp)
+            with self.subTest(application=rel, values="parameters"):
+                tmp = self.copy_tree()
+                doc = yaml.safe_load(self.extra_application(["values.yaml"], "yaml"))
+                doc["spec"]["source"]["helm"]["parameters"] = [
+                    {"name": "observability.grafana.image", "value": "grafana/grafana:13.3.0@" + OTHER}]
+                (tmp / rel).write_text(json.dumps(doc) if fmt == "json" else yaml.safe_dump(doc), encoding="utf-8")
+                refs = self.collect(tmp)
+                self.assertTrue(any(OTHER in ref for ref in refs), f"{rel}: Application was not rendered")
+                self.assertTrue(any(OTHER in e and "digest substitution" in e for e in self.lock_errors(refs)))
+
+    def test_manifest_no_source_reads_fails(self):
+        tmp = self.copy_tree()
+        (tmp / "gitops/apps/sub").mkdir()
+        (tmp / "gitops/apps/sub/hidden.yaml").write_text(self.extra_application(["values.yaml"], "yaml"))
+        with self.assertRaisesRegex(ValueError, "hidden.yaml: manifest under an Application source directory"):
+            self.collect(tmp)
 
     def test_versions_only_digest_change_fails(self):
         trino = next(ref for ref in self.refs if ref.startswith("trinodb/trino:"))
