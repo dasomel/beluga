@@ -326,8 +326,8 @@
   - *증명하는 것:* Dockerfile의 베이스 digest를 바꾸려면 리뷰어가 보는 `VERSIONS.md`도 같이 바꿔야 하고, 게이트가 렌더하지
     않는 Application 형태는 게이트를 지나 배포될 수 없다. *증명하지 않는 것:* 베이스 이미지를 pull하지 않는다(이미지 빌드
     시 BuildKit이 pull한 내용을 digest와 대조); 빌드 시점의 `--build-arg` 재정의는 보지 못한다(현재 다섯 Dockerfile 중
-    `FROM`에 `ARG`를 쓰는 것은 없음); 베이스 이미지의 `ONBUILD` 트리거는 검사하지 않는다; 기록된 digest가 맞는 값인지는
-    판단하지 않는다.
+    `FROM`에 `ARG`를 쓰는 것은 없음; 저장소의 빌드 호출은 아래 D-UPS-18이 검사); 베이스 이미지의 `ONBUILD` 트리거는
+    검사하지 않는다(저장소 자체 Dockerfile의 ONBUILD는 D-UPS-18이 거부); 기록된 digest가 맞는 값인지는 판단하지 않는다.
   - *채택하지 않은 대안:* (a) 베이스 이미지마다 컴포넌트 행: 위 참고(라이선스 정책, `NOTICE`, SBOM); (b) 배포 이미지
     잠금과 공유하는 `repo:tag`당 단일 고정: `python:3.12-slim`은 정당하게 세 digest로 고정되어 있어 버전 변경을 강요하며,
     이 단계는 버전을 바꾸지 않는다; (c) 별도 베이스 잠금 파일: `VERSIONS.md`가 단일 원천으로 남는다.
@@ -437,15 +437,79 @@
     이미지 이름은 위 규칙이 변수를 보는 곳에서만 잡힌다; JSON의 `value` 필드로 이미지를 바꾸는 `kubectl patch`는 읽지
     않는다(부트스트랩 스크립트에 이미지를 바꾸는 `kubectl patch`는 없음); 게이트가 따라가지 않는 Kustomize 필드는 이해하는
     대신 거부한다; 업스트림 아티팩트 안의 배포되는 태그만 있는 이미지 29개는 그대로다(나열 31개 중 2개는 Barman 오버레이가
-    대체; 5절의 소유자 결정 D9); 인벤토리는 CI에서 다시 추출하지 않는다. `tests/`의 점검 파드는 부트스트랩이 아니라 스캔하지 않는다(네
-    개가 아직 태그만 있는 `curlimages/curl:8.21.0`: 테스트 08, 09, 12, 16).
+    대체; 5절의 소유자 결정 D9); 인벤토리는 CI에서 다시 추출하지 않는다. `tests/`의 점검 파드는 스캔하지 않았다(네
+    개가 태그만 있는 `curlimages/curl:8.21.0`을 썼다: 테스트 08, 09, 12, 16; 아래 D-UPS-18이 닫음).
   - *채택하지 않은 대안:* (a) 업스트림 오퍼레이터·차트·k3s 이미지를 지금 고정(Argo CD, cert-manager, CNPG, Kafka 이미지
     맵을 포함한 Strimzi, MetalLB, Flink 오퍼레이터에 Kustomize 오버레이나 `--set` digest; k3s 레지스트리 미러나 에어갭 이미지
     tarball): 각각 그 컴포넌트를 부트스트랩이 적용하는 방식을 바꾸고 라이브 검증이 필요해 이 단계가 아니라 D9다; (b)
     busybox용 `VERSIONS.md` 컴포넌트 행: 라이선스 정책·`NOTICE`·SBOM에 새 컴포넌트와 라이선스; (c) CI에서 인벤토리 재추출:
     모든 업스트림 호스트로의 네트워크 접근이 필요.
 
-**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13·D-UPS-15·D-UPS-16·D-UPS-17 이후): digest 고정된 차트 이미지·Dockerfile 베이스·부트스트랩 이미지의 바이트(저장소 게이트는 배포 digest, Dockerfile 베이스 digest, 부트스트랩 이미지 digest를 `VERSIONS.md` 기록에 묶지만 이미지 바이트를 가져오지는 않음), SHA-256으로 잠긴 업스트림 매니페스트·차트·k3s 바이너리 안의 배포되는 태그만 있는 이미지 29개(나열 31개 중 2개는 Barman 오버레이가 digest로 대체; 인벤토리만 있고 고정 안 됨: 소유자 결정 D9),
+- **D-UPS-18, 빌드 시점 베이스 재정의·ONBUILD·테스트 점검 이미지 고정(#103, 2026-12-08):** D-UPS-16과 D-UPS-17이
+  증명하지 않는 것으로 남긴 공백 세 가지를 닫는다.
+  - *확인한 것(저장소 텍스트, 2026-12-08):* (1) `ARG` 기반 `FROM`: D-UPS-16이 이미 `FROM`이 쓰는 전역 `ARG` 기본값을
+    해석해 기록과 같기를 요구하므로 그 절반은 닫혀 있었다. 저장소 Dockerfile 중 `FROM`에 `ARG`를 쓰는 것은 없다(전역
+    `ARG`는 `images/dbt`·`images/flink`의 `VCS_REF`뿐이며 라벨에 쓰인다). 재정의 쪽은 열려 있었다: 빌드 호출을 읽는
+    게이트가 없었다. 저장소의 이미지 빌드는 `docker/build-push-action` 스텝 6개(`dbt-image.yml`, `flink-image.yml`,
+    `manager-images.yml` 각 2개; 4개가 `build-args: VCS_REF=${{ github.sha }}`를 넘김)와 Compose 빌드 2개
+    (`manager/compose.yaml`, `args` 없음)이며, 셸·Makefile의 `--build-arg`, `--build-context`, bake 파일·명령은 없다.
+    (2) `ONBUILD`: 다섯 Dockerfile 어디에도 없다. `images/flink/Dockerfile`만 금지돼 있었고(D-UPS-14 명령 허용 목록)
+    나머지 넷은 검사하지 않았다. (3) 테스트 점검 파드: 테스트 08·09·12는 `--image=curlimages/curl:8.21.0`, 테스트 16은
+    `PROBE_IMAGE="curlimages/curl:8.21.0"`(태그만)을 썼다. 테스트 39-47은 이미 `curlimages/curl:8.21.0@sha256:7c12af72...`를
+    썼지만 이를 대조하는 게이트가 없었다. 테스트 13은 `FLINK_IMAGE`에 Beluga Flink 고정을 두고, 테스트 34는 라이브 원본
+    Cluster의 `imageName`을 복구 훈련 Cluster에 복사한다. `tests/` 아래에 busybox나 kubectl 이미지는 없다.
+  - *고정(버전 변경 없음):* 태그만이던 점검 네 곳을
+    `curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13`로 바꿨다. 2026-12-08에
+    Docker Hub가 `8.21.0` 태그에 돌려준 digest다(익명 pull 토큰으로 `HEAD /v2/curlimages/curl/manifests/8.21.0`의
+    `Docker-Content-Digest`, `Content-Type: application/vnd.docker.distribution.manifest.list.v2+json`; 플랫폼 linux/386,
+    amd64, arm64/v8, arm/v7, ppc64le). curl 행 이미지 열과 테스트 39-47에 이미 있던 digest와 같다.
+  - *규칙(빌드 재정의):* `check-pin-enforcement.py`의 `scan_build_overrides`는 스캔하는 모든 Dockerfile(D-UPS-16 탐색)에서
+    `FROM`이 확장하는 전역 `ARG`를 모으고, `.git`·`node_modules`·`.terraform`·`.claude` 밖의 모든 `*.sh`, `*.bash`,
+    `*.tftpl`, `*.mk`, `Makefile`, `*.yaml`, `*.yml`, `*.json`, `*.hcl` 파일을 읽는다(워크플로 `run:` 블록은 YAML 텍스트에
+    있다): 논리 셸 줄의 `--build-arg NAME=VALUE`와 `--build-arg NAME`(값은 환경에서 옴), YAML 매핑 키 `build-args`(줄마다
+    `NAME=VALUE`), Compose `services.*.build` 매핑의 `args`(매핑 또는 목록). `FROM`이 확장하는 `ARG`는 그것을 확장하는 모든
+    Dockerfile의 기본값과 같은 리터럴로만 넘길 수 있다. 다른 값, 변수, `${{ }}`, 환경 전달은 실패("base override")이고,
+    리터럴이 아닌 이름도 실패다. 게이트가 따라가지 않으므로 `BUILDKIT_SYNTAX`(`# syntax=` 프런트엔드 이미지를 바꿈),
+    `--build-context`, `build-contexts`, Compose `additional_contexts`(각각 이름으로 `FROM` 이미지를 바꿀 수 있음), Compose
+    `dockerfile_inline`과 `x-bake`, `buildx bake`/`docker bake`, `docker/bake-action`, bake 파일(`docker-bake*.hcl|json`,
+    `*.bake.hcl|json`)은 fail closed이며, 빌드를 언급하는 YAML이 파싱되지 않아도 실패다. 빌드 호출이 8개 미만이면 실패다
+    (커버리지).
+  - *규칙(ONBUILD):* 스캔하는 Dockerfile의 `ONBUILD` 명령은 fail closed다(D-UPS-14 파서로 읽으므로 대소문자·비ASCII
+    키워드 꼼수도 덮는다). `ONBUILD` 트리거는 그 이미지를 베이스로 쓰는 나중 빌드에서 실행되며 어떤 베이스 기록도 덮지
+    않는 이미지를 받아오거나 `COPY --from` 할 수 있다.
+  - *규칙(tests/ 점검):* `tests/`는 D-UPS-17 부트스트랩 이미지 잠금의 세 번째 스캔 루트이며 파일 종류, 구문,
+    `<경로> IMAGE <pin>` 기록 형식이 같다. 라이브 테스트가 쓰는 구문 두 가지를 더했다: `printf` 형식 안의 `"image":"%s"`
+    자리표시자(테스트 39-47의 `kubectl run --overrides` JSON)는 같은 위치의 printf 인자로 해석되며 그 인자는 리터럴이거나
+    검사된 `*IMAGE*` 대입이어야 한다(인자 없음, 검사되지 않은 변수, 감싸는 printf 없음은 fail closed); 다른 객체의 같은
+    필드를 복사하는 이미지 필드(테스트 34의 내장 Python `"imageName": spec["imageName"]`)는 이미지를 새로 지정하지 않으므로
+    건너뛴다. 컴포넌트 행 없이 기록 14개를 더했다: 기존 curl 행 비고에 `tests/... IMAGE curlimages/curl:8.21.0@sha256:7c12...`
+    13개, Beluga Flink 행에 `tests/13-flink-sql-idempotent.sh IMAGE ghcr.io/dasomel/beluga-flink:...`(둘 다 배포 고정과
+    같으며 잠금이 이를 함께 검사). 커버리지 하한은 이제 파일 18개, 참조 18개다.
+  - *테스트(`make validate`):* `tests/test_build_override_lock.py`(테스트 15개)는 `scripts/`, `csp/`, `tests/`, `images/`,
+    `demo/`, `.github/`, `manager/`, `Makefile`을 임시 루트로 복사하고, dbt Dockerfile이 `ARG BASE=<기록된 pin>`에서 베이스를
+    받게 바꾼 뒤(허용) 실제 스캔을 돌린다: dbt 워크플로 `build-args`에 데모 digest, 태그만, `${{ inputs.base }}`로 `BASE`를
+    넘기면 실패, 기록된 값은 통과; 스크립트(환경 전달 포함 세 표기), `csp/` 스크립트, `.mk` 파일의 `--build-arg`는 실패;
+    Compose `args` 매핑과 값 없는 목록 항목은 실패; `BUILDKIT_SYNTAX`, `--build-context`, `buildx bake`, `docker-bake.hcl`,
+    `docker/bake-action`, `build-contexts`, Compose `dockerfile_inline`·`additional_contexts`는 실패; `.github/` 삭제는
+    커버리지 실패; 다섯 Dockerfile 각각에 덧붙인 `ONBUILD`는 실패; 예전의 태그만 점검 네 곳 각각 실패; 테스트 45 digest
+    뒤집기, 새 태그만 점검, 태그만 printf 인자, 검사되지 않은 printf 변수, 테스트 34 Python의 태그만 리터럴은 실패.
+    `tests/test_bootstrap_image_lock.py`는 이제 `tests/`도 복사하고 참조 18개를 기대한다(각각 뒤집기, 태그만, 기록 뒤집기·
+    삭제). D-UPS-17 게이트(origin/main `82c76c5`의 `check-pin-enforcement.py`와 `VERSIONS.md`)에 돌리면 새 파일은 실패 32개와
+    오류 2개(새 함수 없음)이며, 거기서 통과하는 것은 "저장소에 ONBUILD 없음" 사실 확인과 "고정된 기본값 통과" 경우뿐이다.
+    게이트 자체 테스트도 인라인 픽스처로 같은 규칙을 덮는다.
+  - *증명하는 것:* 저장소가 정의하는 빌드는 빌드 인자, 빌드 컨텍스트, 프런트엔드 재정의, 인라인 Dockerfile로 고정된
+    베이스를 바꿀 수 없고, 저장소 Dockerfile은 `ONBUILD` 트리거를 가질 수 없으며, 모든 라이브 테스트 점검 이미지는 파일별
+    기록과 같은 digest다. *증명하지 않는 것:* 저장소 밖에서 돈 빌드(개발자 셸, 다른 CI)는 보지 못한다; Python, JavaScript
+    등 다른 언어의 빌드 명령은 파싱하지 않는다(현재 이미지를 빌드하는 것은 없음); 고정된 베이스 이미지 안의 `ONBUILD`
+    트리거는 검사하지 않는다(베이스 digest가 고정이라 트리거도 고정이지만 아무도 검토하지 않았다); 테스트 34의 복사 규칙은
+    복사되는 필드가 배포된 객체에서 온다고 믿는다(원본 CNPG Cluster의 `imageName`은 D-UPS-15가 digest로 잠금); 이미지
+    바이트는 가져오지 않는다.
+  - *채택하지 않은 대안:* (a) `FROM`의 `ARG`를 아예 금지: D-UPS-16이 이미 고정된 기본값을 허용하고 재정의 검사가 그것을
+    유지한다; (b) 빌드 인자를 그 호출이 빌드하는 Dockerfile하고만 비교: 워크플로 경로가 `${{ matrix }}`에서 오므로 게이트는
+    그 이름을 확장하는 모든 Dockerfile과 비교하며 이쪽이 더 엄격하다; (c) 테스트 점검 이미지용 `VERSIONS.md` 행: curl 행이
+    이미 있고 그 digest가 점검이 쓰는 digest다.
+
+**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13·D-UPS-15·D-UPS-16·D-UPS-17·D-UPS-18 이후): digest 고정된 차트 이미지·Dockerfile 베이스·부트스트랩 이미지의 바이트(저장소 게이트는 배포 digest, Dockerfile 베이스 digest, 부트스트랩 이미지 digest를 `VERSIONS.md` 기록에 묶지만 이미지 바이트를 가져오지는 않음), SHA-256으로 잠긴 업스트림 매니페스트·차트·k3s 바이너리 안의 배포되는 태그만 있는 이미지 29개(나열 31개 중 2개는 Barman 오버레이가 digest로 대체; 인벤토리만 있고 고정 안 됨: 소유자 결정 D9),
 apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증). Vagrant 박스는 고정되었고 `scripts/up.sh` 사전 점검이 잠금과 대조한다(D-UPS-13). Vagrant 자체는 카탈로그 checksum을 검증한다.
 
 **다음 단계(이번 범위 밖):**
@@ -469,7 +533,11 @@ apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증
    고정, Barman 플러그인·사이드카 digest는 잠금 기록으로 옮김)가 파일별 `VERSIONS.md` 기록과 같아야 하고, SHA-256으로
    잠긴 모든 업스트림 아티팩트에 그 SHA-256에 묶인 검토된 이미지 인벤토리가 있다(위 D-UPS-17 항목 참고). 그 아티팩트
    안의 배포되는 태그만 있는 이미지 29개(나열 31개, 2개는 Barman 오버레이가 대체) 고정은 D9다.
-9. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
+9. **D-UPS-18 완료(#103):** 저장소 빌드 호출은 `FROM`이 확장하는 `ARG`를 고정된 기본값으로만 넘길 수 있고(빌드 컨텍스트,
+   `BUILDKIT_SYNTAX`, 인라인 Dockerfile, bake는 fail closed), 저장소 Dockerfile의 `ONBUILD`는 실패하며, `tests/`를
+   부트스트랩처럼 스캔한다: 태그만이던 curl 점검 네 곳은 같은 태그의 digest로 고정했고 이미지를 쓰는 테스트 파일 14개 모두
+   파일별로 기록했다(위 D-UPS-18 항목 참고). 고정된 베이스 이미지 안의 `ONBUILD` 트리거는 여전히 검사하지 않는다.
+10. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
 
 ### D-UPS-8: Pod 시작 시 해시 검증 Python 잠금 파일 (2026-12-03)
 
@@ -716,7 +784,7 @@ Buildx와 기본 빌드 정책을 바꿀 수 있다; 그때 다른 호스트를 
 | 렌더링된 이미지나 락 URL과 일치하는 격리 항목 | 항목을 지명하며 CI 실패 | 새 검사, 양성 및 음성 픽스처 |
 | 차단 이그레스에서 목록에 없는 호스트에 접속하는 잡 | 잡이 실패하고 차단된 엔드포인트가 보고됨 | 임시 브랜치에서의 러너 테스트 |
 | 한 바이트 변경, 파일 하나 누락, 파일 하나 추가한 오프라인 번들 검증 | 각각 실패 | 오프라인 픽스처 |
-| 다이제스트 드리프트: 두 번의 렌더링 사이에 같은 태그, 다른 다이제스트 | 실패: 배포 digest가 `VERSIONS.md` 고정과 다름 | 부트스트랩 루트 진입점에서 닿는 Application이 각자의 `valueFiles`로 배포하는 이미지에 대해 구현됨(D-UPS-15; `check-pin-enforcement.py` `evaluate_digest_lock`, `discover_applications`, `application_refs`; `tests/test_image_digest_lock.py`); 저장소 자체 텍스트의 부트스트랩 이미지는 D-UPS-17부터(`scan_bootstrap_images`, `tests/test_bootstrap_image_lock.py`); 업스트림 아티팩트 안의 태그만 있는 이미지(인벤토리만, D9), 스크립트 밖에서 적용한 루트, Git 밖에서 준 값은 아님 |
+| 다이제스트 드리프트: 두 번의 렌더링 사이에 같은 태그, 다른 다이제스트 | 실패: 배포 digest가 `VERSIONS.md` 고정과 다름 | 부트스트랩 루트 진입점에서 닿는 Application이 각자의 `valueFiles`로 배포하는 이미지에 대해 구현됨(D-UPS-15; `check-pin-enforcement.py` `evaluate_digest_lock`, `discover_applications`, `application_refs`; `tests/test_image_digest_lock.py`); 저장소 자체 텍스트의 부트스트랩 이미지는 D-UPS-17부터(`scan_bootstrap_images`, `tests/test_bootstrap_image_lock.py`), `tests/` 점검 파드 이미지는 D-UPS-18부터(`tests/test_build_override_lock.py`); 업스트림 아티팩트 안의 태그만 있는 이미지(인벤토리만, D9), 스크립트 밖에서 적용한 루트, Git 밖에서 준 값은 아님 |
 
 ## 5. 남은 소유자 결정 사항
 

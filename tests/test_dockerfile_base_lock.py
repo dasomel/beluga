@@ -7,7 +7,8 @@ the `<Dockerfile path> FROM <repo:tag@sha256:...>` record in a VERSIONS.md table
 temporary root, change one base or one record, and run the real scan.
 
 Evidence class: static only. The gate binds the Dockerfile text to the reviewed record; it does not pull the base
-image. BuildKit verifies pulled content against the digest at build time; a `--build-arg` override is not seen here.
+image. BuildKit verifies pulled content against the digest at build time. `--build-arg` overrides passed by repository
+build invocations and ONBUILD are covered by tests/test_build_override_lock.py (D-UPS-18).
 """
 import importlib.util
 import re

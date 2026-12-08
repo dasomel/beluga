@@ -392,8 +392,9 @@ This section supersedes the rows and statements below where they disagree; secti
   - *What it proves:* changing a base digest in a Dockerfile needs the same change in `VERSIONS.md`, which a reviewer
     sees, and an Application form the gate does not render cannot be deployed past it. *What it does not prove:* it
     does not pull base images (BuildKit checks the pulled content against the digest when the image is built); a
-    `--build-arg` override at build time is not seen (none of the 5 Dockerfiles uses an `ARG` in `FROM` today); an
-    `ONBUILD` trigger of a base image is not inspected; the records do not say whether a digest is the right one.
+    `--build-arg` override at build time is not seen (none of the 5 Dockerfiles uses an `ARG` in `FROM` today; D-UPS-18
+    below checks the repository's build invocations); an `ONBUILD` trigger of a base image is not inspected (D-UPS-18
+    rejects ONBUILD in the repository's own Dockerfiles); the records do not say whether a digest is the right one.
   - *Alternatives not chosen:* (a) one component row per base image: see above (license policy, `NOTICE`, SBOM); (b) a
     single pin per `repo:tag` shared with the deployed-image lock: `python:3.12-slim` is legitimately pinned to three
     digests, so it would force a version change, which this slice does not make; (c) a separate base lock file:
@@ -514,8 +515,8 @@ This section supersedes the rows and statements below where they disagree; secti
     rule above sees a variable; a `kubectl patch` whose JSON sets an image through a `value` field is not read (no
     bootstrap script uses `kubectl patch` on an image); Kustomize fields the gate does not follow are rejected rather
     than understood; the 29 deployed tag-only images inside upstream artifacts stay tag-only (31 listed, 2 replaced by
-    the Barman overlay; owner decision D9 in section 5); the inventory is not re-extracted in CI. `tests/` probe pods are not bootstrap and not scanned (four
-    still use the tag-only `curlimages/curl:8.21.0`: tests 08, 09, 12 and 16).
+    the Barman overlay; owner decision D9 in section 5); the inventory is not re-extracted in CI. `tests/` probe pods were not scanned (four
+    used the tag-only `curlimages/curl:8.21.0`: tests 08, 09, 12 and 16; closed by D-UPS-18 below).
   - *Alternatives not chosen:* (a) pin the upstream operator, chart and k3s images now (Kustomize overlays or
     `--set` digests on Argo CD, cert-manager, CNPG, Strimzi including its Kafka image map, MetalLB and the Flink
     operator; a k3s registry mirror or airgap image tarball): each changes how the bootstrap applies that component and
@@ -523,7 +524,79 @@ This section supersedes the rows and statements below where they disagree; secti
     and license for the license policy, `NOTICE` and the SBOM; (c) re-extract the inventory in CI: needs network access
     to every upstream host.
 
-**Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16 and D-UPS-17): the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the 29 deployed tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (31 listed, of which the Barman overlay replaces 2 with digests; inventoried, not pinned: owner decision D9),
+- **D-UPS-18, build-time base overrides, ONBUILD and test probe pins (#103, 2026-12-08):** closes the three gaps
+  D-UPS-16 and D-UPS-17 listed as not proved.
+  - *Found (repository text, 2026-12-08):* (1) `ARG`-driven `FROM`: D-UPS-16 already resolves a global `ARG` default a
+    `FROM` uses and requires it to equal the record, so that half was closed; no repository Dockerfile uses an `ARG` in
+    `FROM` (the only global `ARG`s are `VCS_REF` in `images/dbt` and `images/flink`, used in labels). The override half
+    was open: no gate read a build invocation. The repository builds images in 6 `docker/build-push-action` steps
+    (`dbt-image.yml`, `flink-image.yml`, `manager-images.yml`, two each; 4 pass `build-args: VCS_REF=${{ github.sha }}`)
+    and 2 Compose builds (`manager/compose.yaml`, no `args`); no shell or Makefile `--build-arg`, `--build-context`,
+    bake file or bake command exists. (2) `ONBUILD`: none in the 5 Dockerfiles; only `images/flink/Dockerfile` was
+    barred from it (the D-UPS-14 instruction allowlist), the other four were not checked. (3) Test probes: tests 08, 09
+    and 12 ran `--image=curlimages/curl:8.21.0` and test 16 `PROBE_IMAGE="curlimages/curl:8.21.0"` (tag-only); tests
+    39-47 already used `curlimages/curl:8.21.0@sha256:7c12af72...` but no gate compared it; test 13 holds the Beluga
+    Flink pin in `FLINK_IMAGE`; test 34 copies the live source Cluster's `imageName` into its restore drill. No busybox
+    or kubectl image is used under `tests/`.
+  - *Pinned (version unchanged):* the four tag-only probes became
+    `curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13`, the digest Docker
+    Hub returned for the `8.21.0` tag on 2026-12-08 (`Docker-Content-Digest` of `HEAD /v2/curlimages/curl/manifests/8.21.0`
+    with an anonymous pull token, `Content-Type: application/vnd.docker.distribution.manifest.list.v2+json`; platforms
+    linux/386, amd64, arm64/v8, arm/v7, ppc64le). It is the digest already in the curl row's image column and in tests
+    39-47.
+  - *Rule (build overrides):* `scan_build_overrides` in `check-pin-enforcement.py` collects every global `ARG` a `FROM`
+    expands in any scanned Dockerfile (the D-UPS-16 discovery) and scans every `*.sh`, `*.bash`, `*.tftpl`, `*.mk`,
+    `Makefile`, `*.yaml`, `*.yml`, `*.json` and `*.hcl` file outside `.git`, `node_modules`, `.terraform` and `.claude`
+    (workflow `run:` blocks are in the YAML text): `--build-arg NAME=VALUE` and `--build-arg NAME` (the value comes from
+    the environment) on any logical shell line, every YAML mapping key `build-args` (one `NAME=VALUE` per line), and
+    every Compose `services.*.build` mapping's `args` (mapping or list). An `ARG` a `FROM` expands may be passed only as a
+    literal equal to its default in every Dockerfile that expands it; another value, a variable, `${{ }}` or an
+    environment pass-through fails ("base override"), and so does a name that is not a literal. Because the gate does not
+    follow them, `BUILDKIT_SYNTAX` (it replaces the `# syntax=` frontend image), `--build-context`, `build-contexts`,
+    Compose `additional_contexts` (each can replace a `FROM` image by name), Compose `dockerfile_inline` and `x-bake`,
+    `buildx bake`/`docker bake`, `docker/bake-action` and bake files (`docker-bake*.hcl|json`, `*.bake.hcl|json`) fail
+    closed, as does an unparsable YAML file that mentions a build. Fewer than 8 build invocations fails (coverage).
+  - *Rule (ONBUILD):* an `ONBUILD` instruction in any scanned Dockerfile fails closed (read with the D-UPS-14 parser, so
+    case and non-ASCII keyword tricks are covered). An `ONBUILD` trigger runs in a later build that uses the image as
+    its base and can fetch or `COPY --from` an image that no base record covers.
+  - *Rule (tests/ probes):* `tests/` is a third scan root of the D-UPS-17 bootstrap image lock, with the same file types,
+    constructs and `<path> IMAGE <pin>` record format. Two constructs the live tests use were added: an `"image":"%s"`
+    placeholder in a `printf` format (the `kubectl run --overrides` JSON of tests 39-47) is resolved to the printf
+    argument at the same position, which must be a literal or a checked `*IMAGE*` assignment (no argument, an unchecked
+    variable or no enclosing printf fails closed); an image field whose value copies the same field of another object
+    (`"imageName": spec["imageName"]` in test 34's embedded Python) names no image and is skipped. 14 records were added,
+    no component row: 13 `tests/... IMAGE curlimages/curl:8.21.0@sha256:7c12...` in the notes of the existing curl row
+    and `tests/13-flink-sql-idempotent.sh IMAGE ghcr.io/dasomel/beluga-flink:...` in the Beluga Flink row (both equal the
+    deployed pin, which the lock also checks). The coverage floor is now 18 files and 18 references.
+  - *Tests (`make validate`):* `tests/test_build_override_lock.py` (15 tests) copies `scripts/`, `csp/`, `tests/`,
+    `images/`, `demo/`, `.github/`, `manager/` and the `Makefile` to a temporary root, makes the dbt Dockerfile take its
+    base from `ARG BASE=<recorded pin>` (accepted), and runs the real scans: `BASE` passed with the demo's digest, as
+    tag-only or as `${{ inputs.base }}` in the dbt workflow's `build-args` fails; the recorded value passes; `--build-arg`
+    in a script (three spellings, including an environment pass-through), a `csp/` script and a `.mk` file fails; Compose
+    `args` as a mapping and as a bare list entry fails; `BUILDKIT_SYNTAX`, `--build-context`, `buildx bake`, a
+    `docker-bake.hcl`, `docker/bake-action`, `build-contexts`, Compose `dockerfile_inline` and `additional_contexts` fail;
+    removing `.github/` fails coverage; an `ONBUILD` appended to each of the 5 Dockerfiles fails; each of the four former
+    tag-only probes fails; a flipped test-45 digest, a new tag-only probe, a tag-only printf argument, an unchecked printf
+    variable and a tag-only literal in test 34's Python fail. `tests/test_bootstrap_image_lock.py` now also copies
+    `tests/` and expects the 18 references (each flipped, made tag-only, record flipped or removed). Run against the
+    D-UPS-17 gate (origin/main `82c76c5` `check-pin-enforcement.py` and `VERSIONS.md`), the new file has 32 failures and
+    2 errors (the new functions are missing); only the "no ONBUILD in the repository" fact and the "locked default passes"
+    case pass there. The gate's self-test covers the same rules on inline fixtures.
+  - *What it proves:* a build the repository defines cannot swap a locked base through a build argument, a build context,
+    a frontend override or an inline Dockerfile, a repository Dockerfile cannot carry an `ONBUILD` trigger, and every
+    live-test probe image is a digest equal to its per-file record. *What it does not prove:* builds run outside the
+    repository (a developer's shell, another CI) are not seen; Python, JavaScript and other languages are not parsed for
+    build commands (none builds an image today); `ONBUILD` triggers inside the locked base images are not inspected (the
+    base digests are fixed, so their triggers are fixed too, but nobody reviewed them); the test-34 copy rule trusts that
+    the copied field comes from a deployed object (the source CNPG Cluster's `imageName` is digest-locked by D-UPS-15);
+    image bytes are not fetched.
+  - *Alternatives not chosen:* (a) forbid `ARG` in `FROM` outright: D-UPS-16 already accepts a locked default, and the
+    override check keeps that working; (b) compare a build argument only against the Dockerfile that invocation builds:
+    workflow paths come from `${{ matrix }}`, so the gate compares against every Dockerfile that expands the name, which
+    is stricter; (c) a `VERSIONS.md` row for the test probe image: the curl row already exists and its digest is the one
+    the probes use.
+
+**Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16, D-UPS-17 and D-UPS-18): the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the 29 deployed tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (31 listed, of which the Barman overlay replaces 2 with digests; inventoried, not pinned: owner decision D9),
 and apt packages (signed by the OS package
 manager, not by this repository). The Vagrant box is pinned and checked against the lock by the `scripts/up.sh` preflight (D-UPS-13); Vagrant itself verifies the catalog checksum.
 
@@ -550,7 +623,12 @@ manager, not by this repository). The Vagrant box is pinned and checked against 
    harness pinned without a version change; the Barman plugin and sidecar digests moved into lock records) must equal
    their per-file `VERSIONS.md` records, and every SHA-256-locked upstream artifact has a reviewed image inventory tied
    to its SHA-256 (see the D-UPS-17 bullet above). Pinning the 29 deployed tag-only images inside those artifacts (31 listed, 2 replaced by the Barman overlay) is D9.
-8. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
+9. **D-UPS-18 complete (#103):** a repository build invocation can pass an `ARG` that a `FROM` expands only as its locked
+   default (build contexts, `BUILDKIT_SYNTAX`, inline Dockerfiles and bake fail closed), `ONBUILD` in a repository
+   Dockerfile fails, and `tests/` is scanned like the bootstrap: the four tag-only curl probes are pinned to the digest of
+   the same tag and all 14 test files with an image are recorded per file (see the D-UPS-18 bullet above). `ONBUILD`
+   triggers inside the locked base images are still not inspected.
+10. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
    which would remove the last exception.
 
 ### D-UPS-8: hashed pod-start Python locks (2026-12-03)
@@ -813,7 +891,7 @@ image updates).
 | Quarantine entry that matches a rendered image or lock URL | CI fails naming the entry | New check, positive and negative fixtures |
 | Job that contacts an unlisted host with blocking egress | Job fails; the blocked endpoint is reported | Runner test on a throwaway branch |
 | Offline bundle verify with one byte changed, one file missing, one extra file | Each fails | Offline fixture |
-| Digest drift: same tag, different digest between two renders | Fails: the deployed digest differs from the `VERSIONS.md` pin | Implemented (D-UPS-15) for images deployed by the Applications reachable from the bootstrap's root entries, under each Application's `valueFiles` (`check-pin-enforcement.py` `evaluate_digest_lock`, `discover_applications`, `application_refs`; `tests/test_image_digest_lock.py`); bootstrap images in the repository's own text since D-UPS-17 (`scan_bootstrap_images`, `tests/test_bootstrap_image_lock.py`); not for the tag-only images inside upstream artifacts (inventoried, D9), roots applied outside the scripts, or values set outside Git |
+| Digest drift: same tag, different digest between two renders | Fails: the deployed digest differs from the `VERSIONS.md` pin | Implemented (D-UPS-15) for images deployed by the Applications reachable from the bootstrap's root entries, under each Application's `valueFiles` (`check-pin-enforcement.py` `evaluate_digest_lock`, `discover_applications`, `application_refs`; `tests/test_image_digest_lock.py`); bootstrap images in the repository's own text since D-UPS-17 (`scan_bootstrap_images`, `tests/test_bootstrap_image_lock.py`) and `tests/` probe images since D-UPS-18 (`tests/test_build_override_lock.py`); not for the tag-only images inside upstream artifacts (inventoried, D9), roots applied outside the scripts, or values set outside Git |
 
 ## 5. Owner decisions remaining
 

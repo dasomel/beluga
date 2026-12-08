@@ -32,7 +32,7 @@ trap 'kubectl -n "${PROBE_NS}" delete pod "${PROBE_POD}" --ignore-not-found --wa
 # 차단을 증명하지 못하므로 FAIL이다 — 파드 미완료·로그 없음도 FAIL이다.
 # 라벨 beluga-test=08은 어떤 Service/NetworkPolicy도 선택하지 않는다(default 네임스페이스 신원은 그대로).
 kubectl -n "${PROBE_NS}" run "${PROBE_POD}" --restart=Never \
-  --image=curlimages/curl:8.21.0 --labels="beluga-test=08" \
+  --image=curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13 --labels="beluga-test=08" \
   --command -- sh -c "curl -s --max-time 8 -o /dev/null -w '%{http_code}' http://apisix-admin.platform-system.svc.cluster.local:9180/apisix/admin/routes; echo \" rc=\$?\"" >/dev/null
 
 PHASE=""
