@@ -62,16 +62,22 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
   `FROM` 없이 `t`를 읽는 쿼리다). `LATERAL`, `UNNEST`, `VALUES`. 쿼리 맨 앞의 한 번이 아닌 `WITH`(CTE는 쿼리 전체 범위이며
   범위를 따로 계산하지 않는다). 따옴표나 점이 든 CTE 이름. 가릴 테이블과 같은 이름의 CTE(Flink 커넥터 테이블, dbt는 모든
   모델·소스 테이블·등록 테이블 이름).
-- dbt Jinja(왼쪽부터 렉싱하므로 식 안의 `{#`는 그 식에 속한다): 다른 문을 담지 않은 `{% if target.name == 'ci' %} ... {% endif %}`
-  (`-`/`+` 수식자 허용) 이외의 모든 문(그 내용인 CI 시드 배선은 버리고, `else`/`elif`/`raw`/중첩 태그는 실패). 태그 안이나
-  SQL에 남은 Jinja 구분자. 리터럴 `ref('m')`, `source('s', 't')`, 인자 없는 `dbt.type_*()` 이외의 모든 식(`var()`,
+- dbt Jinja(Jinja와 같은 방식으로 왼쪽부터 렉싱하며 모델과 매크로 경로가 같은 렉서를 쓴다. 식 안의 `{#`는 그 식에 속하고,
+  태그는 따옴표 문자열과 괄호 밖의 `}}`/`%}`에서만 끝나므로 문자열 안의 `'%}'`가 태그를 일찍 끝내지 못한다). 실패: 다른 문을
+  담지 않은 `{% if target.name == 'ci' %} ... {% endif %}`
+  (`-`/`+` 수식자 허용) 이외의 모든 문(그 내용인 CI 시드 배선은 버리고, `else`/`elif`/`raw`/중첩 태그는 실패). 따옴표 문자열
+  안을 포함해 태그 안 어디든, 또는 SQL에 남은 Jinja 구분자(`{{`, `}}`, `{%`, `%}`, `{#`, `#}`). 닫히지 않은 태그나 문자열. 리터럴 `ref('m')`, `source('s', 't')`, 인자 없는 `dbt.type_*()` 이외의 모든 식(`var()`,
   `env_var()`, `run_query()`, `adapter.*`, 매크로, `ref()` 키워드 인자는 실패). 존재하지 않는 모델에 대한 `ref()`. 한 부분짜리
   원시 릴레이션.
 - dbt 프로젝트 표면:
   - 매크로 경로: 파일에는 `{% macro <name> %} ... {% endmacro %}` 블록과 Jinja 주석만 있을 수 있고, `<name>`은 현재 존재하는
     7개(`generate_schema_name`과 `dbt_run_audit*`/`dbt_audit_literal` 6개) 중 하나여야 한다. 그 밖의 최상위 블록(`materialization`,
-    `test`, `snapshot`, `call`, `set`, `docs` 등), 최상위 `{{ ... }}`, 중첩되거나 닫히지 않은 매크로, `.sql`이 아닌 파일은 실패한다.
-    따라서 `ref`, `source`, `dbt.type_*` 디스패치 구현(`default__`/`trino__`/`duckdb__type_*`)의 재정의는 실패한다.
+    `test`, `snapshot`, `call`, `set`, `docs` 등), 최상위 `{{ ... }}`, 중첩되거나 닫히지 않은 매크로, `{% raw %}`, `.sql`이 아닌
+    파일은 실패한다. 따라서 `ref`, `source`, `dbt.type_*` 디스패치 구현(`default__`/`trino__`/`duckdb__type_*`)의 재정의는
+    실패한다. 파일은 모델과 같은 따옴표·괄호 인식 렉서로 읽으며, 따옴표 문자열 안(또는 태그 안 어디든)의 Jinja 구분자, 닫히지
+    않은 태그나 문자열, 짝이 맞지 않는 괄호는 실패한다. 따라서 `_a='%}{#'` 같은 기본 인자가 `{% macro %}` 태그를 일찍 끝내고
+    주석을 열어 다음 매크로 앞에 둔 블록을 숨길 수 없다. 검사하는 것은 이 최상위 구조(어떤 블록이 있는지와 매크로 이름)뿐이며,
+    매크로 본문은 파싱하지 않는다("남은 한계" 참고).
   - 테스트 경로: `tests/generic` 밖의 단일 `.sql` 테스트만 허용하며, `{% %}` 태그와 `store_failures`가 없어야 한다.
   - 스냅숏·analysis 경로 아래의 모든 파일. `packages.yml`, `dependencies.yml`, `package-lock.yml`, `dbt_packages/`.
   - `dbt_project.yml`: 프로젝트가 현재 쓰는 15개 이외의 최상위 키(`dispatch`, `vars`, `analysis-paths`, `snapshot-paths`,
@@ -93,7 +99,9 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
 - 커버리지: 파싱하는 `templates/*.yaml` 이외의 `gitops/` 아래 파일에 있거나, 파싱하는 파일에서 디코드된 heredoc JSON 본문
   밖에 있는 `connector.class`(대소문자 무관, `connector\u002eclass`, `connector\x2eclass`, `connector\056class` 표기 포함)는
   실패한다. 파싱된 heredoc 본문 밖 `gitops/` 아래 어디서든(대소문자 무관) `kind: KafkaConnector`, `kind: KafkaConnect`,
-  `kind: KafkaMirrorMaker`/`KafkaMirrorMaker2`, `strimzi.io/use-connector-resources` 어노테이션, `io.debezium.` 클래스 이름,
+  `kind: KafkaMirrorMaker`/`KafkaMirrorMaker2`(다음 표기 중 하나로 쓴 경우: 블록 `kind: KafkaConnector`(목록 항목
+  `- kind: ...`나 값이 다음 줄에 있는 경우 포함), JSON `"kind": "KafkaConnector"`, 플로 `{kind: KafkaConnector, ...}`, 따옴표
+  친 키나 값, `!!str` 태그. 그 밖의 형태는 "남은 한계" 참고), `strimzi.io/use-connector-resources` 어노테이션, `io.debezium.` 클래스 이름,
   `org.apache.kafka.connect.mirror` 클래스 이름도 실패한다(Strimzi `KafkaConnector`는 클래스를 `connector.class`가 아니라
   `spec.class`에 적는다). 플랫폼은 Debezium을 heredoc 훅이 등록하는 일반 Deployment로 실행하므로 현재 이 중 어느 것도 없다.
   `derived_from`을 선언한 모든
@@ -109,23 +117,32 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
   Debezium 하트비트 토픽 `cdc.shop.public.cdc_heartbeat`는 아무도 읽지 않아 계보 노드가 아니다.
 - 검사는 테이블 수준이다. 덮인 간선이 무엇을 나르는지는 검사하지 않는다: 선언된 간선 안의 컬럼 수준 주입(예: PII 값을 다른
   이름의 컬럼에 복사)은 이름 기반 전파 규칙으로만 잡히며, 이름을 바꾸면 잡히지 않는다(L4, #88).
-- dbt: 허용된 매크로 7개의 본문은 파싱하지 않는다. 특히 허용된 `on-run-end` 감사 훅 3개는 계보 노드가 아닌
+- 스캔하는 원천 밖의 쓰기 주체는 범위 밖이다. Flink SQL 파일, dbt 프로젝트, Debezium heredoc만 스캔하므로, 다른 쓰기 주체가
+  만든 간선은 빠진 간선으로도 PII 전파로도 잡히지 않는다: Airflow DAG 안의 SQL(예: `lake.customers`에서 gold 테이블로
+  `INSERT ... SELECT` 하는 `TrinoOperator`), Flink jar 잡(`files/flink-sql/*.sql`에 없는 모든 잡), 임시(ad-hoc) Trino 쓰기(Trino
+  CLI, Superset SQL Lab 등 어떤 클라이언트에서든 `INSERT`, CTAS, `MERGE`). 이들은 접근 통제와 리뷰로만 제한된다.
+- dbt 매크로 경로: 각 파일의 최상위 구조(허용된 이름 7개의 `{% macro %}` 블록과 주석만 있는지)만 검사하며, 허용된 매크로
+  7개의 본문은 파싱하지 않는다. 특히 허용된 `on-run-end` 감사 훅 3개는 계보 노드가 아닌
   `gold_shop.dbt_run_audit`에 쓰는 `dbt_run_audit_*` 매크로를 실행하고, `generate_schema_name`은 모든 모델의 스키마를 정한다.
   본문을 바꾸면(예: 통제 테이블을 감사 테이블에 복사하거나 `gold_shop` 모델을 `lake`로 보내는 경우) 잡히지 않으며, 다른
   SQL처럼 리뷰가 다룬다. 시드(현재 CI 전용), 단일 테스트의 SQL, exposures는 파싱하지 않는다.
-- 템플릿의 의도적인 난독화는 탐지하지 않는다: 렌더 시점에 `connector.class`나 클래스 이름을 조립하는 Helm 식(예:
-  `printf "%s.%s" "connector" "class"`)은 텍스트 스캔을 통과한다. Trino나 Flink에서 유효하지 않은 SQL은 그 자체로 거부하지
-  않는다(런타임에 실패한다).
+- 텍스트를 나중에 조립하거나 디코드하는 의도적인 난독화는 탐지하지 않는다: 렌더 시점에 `connector.class`, 클래스 이름,
+  Kafka Connect `kind`를 조립하는 Helm 식(예: `printf "%s.%s" "connector" "class"`, `kind: {{ printf "Kafka%s" "Connector" }}`),
+  큰따옴표 값 안의 YAML 이스케이프(`"Kafka\x43onnector"`), YAML 복합 키(`? kind`), 블록 스칼라(`kind: >-` 다음 줄에 값), 앵커·별칭(`kind: *k`)은 텍스트 스캔을 통과한다. 허용된 dbt 매크로
+  본문 안의 Jinja 문자열 기법도 탐지하지 않는다: 문자열로 조립한 릴레이션 이름(`'lake.' ~ 'customers'`), 문자열 이스케이프,
+  `replace` 같은 필터, 그런 문자열에 대한 `run_query()`. (모든 태그에서 문자열 안의 Jinja 구분자와, 리터럴
+  `ref()`/`source()`/`dbt.type_*()` 이외의 모든 모델 식은 이미 실패한다.) Trino나 Flink에서 유효하지 않은 SQL은 그 자체로
+  거부하지 않는다(런타임에 실패한다).
 - Kafka: `templates/*.yaml`의 Debezium 커넥터 JSON만 파싱한다. 애플리케이션이 쓰는 토픽은 Flink 잡이 쓸 때만 덮이며, 루트
   토픽의 생산자는 신뢰한다.
 - 가정: 허용된 옵션의 모든 Flink Iceberg 카탈로그와 dbt `database`는 Trino가 `iceberg`로 제공하는 Lakekeeper 웨어하우스다
   (dbt id 규칙과 같은 가정). Debezium 토픽은 `<prefix>.<schema>.<table>`이다(기본 명명. 이를 바꾸는 설정은 모두 허용 목록 밖).
   기대하는 소스 호스트·데이터베이스와 Kafka bootstrap 이름은 검사기의 상수이며, 시드와 Flink 잡 템플릿과 대조한다.
 
-테스트: 검사기의 간선 자체 테스트 픽스처 97개(정상 1개, 부정 96개: 위의 규칙, 세 차례 D-PII-4 리뷰의 우회 각각, 빠지거나
+테스트: 검사기의 간선 자체 테스트 픽스처 112개(정상 1개, 부정 111개: 위의 규칙, 네 차례 D-PII-4/D-PII-5 리뷰의 우회 각각, 빠지거나
 남는 간선, 도출되는 루트)와 실제 파일 사본을 변형하는 `tests/test_data_standards_lineage_edges.py`(`make validate`에 포함):
 `lake.customers`를 조인하는 silver 모델은 빠진 간선으로 실패하고, 선언하면 PII 전파로 실패한다. 리뷰의 우회를 실제 파일에
-적용하면 실패 폐쇄한다(하위 사례 41개). 증거 등급: 정적.
+적용하면 실패 폐쇄한다(하위 사례 54개). 증거 등급: 정적.
 
 관련 문서: [`medallion-architecture-ko.md`](medallion-architecture-ko.md)(5.1, 5.2, 6절), [`data-standards-ko.md`](data-standards-ko.md),
 [`data-lifecycle-policy-ko.md`](data-lifecycle-policy-ko.md)(2.6절, 카탈로그 메타데이터), [`pii-classification-enforcement-ko.md`](pii-classification-enforcement-ko.md),

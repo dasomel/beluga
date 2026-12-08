@@ -65,9 +65,12 @@ neither listed here nor parsed are named under "Remaining limits".
   is a query that reads `t` without `FROM`). `LATERAL`, `UNNEST`, `VALUES`. `WITH` anywhere but once at the start of the
   query (so CTEs are query-wide and never scoped); a quoted or dotted CTE name; a CTE named like a table it would shadow
   (a Flink connector table, or for dbt any model, source table or registered table name).
-- dbt Jinja, lexed left to right so a `{#` inside an expression belongs to the expression: any statement other than
+- dbt Jinja, lexed left to right the way Jinja lexes it (one lexer for models and macro paths): a `{#` inside an
+  expression belongs to the expression, and a tag ends only at a `}}`/`%}` outside quoted strings and brackets, so a
+  `'%}'` inside a string cannot end a tag early. Fails: any statement other than
   `{% if target.name == 'ci' %} ... {% endif %}` (with `-`/`+` modifiers) holding no other statement (its content, CI seed
-  wiring, is dropped; `else`/`elif`/`raw`/nested tags fail); a Jinja delimiter inside a tag or left over in the SQL; any
+  wiring, is dropped; `else`/`elif`/`raw`/nested tags fail); a Jinja delimiter (`{{`, `}}`, `{%`, `%}`, `{#`, `#}`)
+  anywhere inside a tag, including inside a quoted string, or left over in the SQL; an unterminated tag or string; any
   expression other than literal `ref('m')`, `source('s', 't')` and argument-less `dbt.type_*()` (so `var()`, `env_var()`,
   `run_query()`, `adapter.*`, macros and `ref()` keyword arguments fail); a `ref()` to a model that does not exist; a
   one-part raw relation.
@@ -75,8 +78,13 @@ neither listed here nor parsed are named under "Remaining limits".
   - Macro paths: a file may contain only `{% macro <name> %} ... {% endmacro %}` blocks and Jinja comments, and `<name>`
     must be one of the seven macros that exist today (`generate_schema_name` and the six `dbt_run_audit*`/
     `dbt_audit_literal` macros). Any other top-level block (`materialization`, `test`, `snapshot`, `call`, `set`, `docs`,
-    ...), a top-level `{{ ... }}`, a nested or unterminated macro, or a non-`.sql` file fails. This rejects overrides of
-    `ref`, `source` and the `dbt.type_*` dispatch implementations (`default__`/`trino__`/`duckdb__type_*`).
+    ...), a top-level `{{ ... }}`, a nested or unterminated macro, `{% raw %}`, or a non-`.sql` file fails. This rejects
+    overrides of `ref`, `source` and the `dbt.type_*` dispatch implementations (`default__`/`trino__`/`duckdb__type_*`).
+    The file is lexed with the same quote- and bracket-aware lexer as the models, and a Jinja delimiter inside a quoted
+    string (or anywhere else inside a tag), an unterminated tag or string, or unbalanced brackets fail, so a default
+    argument such as `_a='%}{#'` cannot end a `{% macro %}` tag early and open a comment that hides a block placed
+    before the next macro. Only this top-level structure (which blocks exist, and the macro names) is checked; the
+    macro bodies are not parsed (see "Remaining limits").
   - Test paths: only singular `.sql` tests outside `tests/generic`, with no `{% %}` tag and no `store_failures`.
   - Any file under the snapshot or analysis paths; `packages.yml`, `dependencies.yml`, `package-lock.yml` or
     `dbt_packages/`.
@@ -102,7 +110,11 @@ neither listed here nor parsed are named under "Remaining limits".
   `connector\056class`) in any file under `gitops/` other than the parsed `templates/*.yaml`, or in a parsed file
   outside a decoded heredoc JSON body, fails. So does any of the following anywhere under `gitops/` outside a parsed
   heredoc body (case-insensitive): `kind: KafkaConnector`, `kind: KafkaConnect`, `kind: KafkaMirrorMaker` or
-  `KafkaMirrorMaker2`, the `strimzi.io/use-connector-resources` annotation, an `io.debezium.` class name, or an
+  `KafkaMirrorMaker2` written in one of these styles: block (`kind: KafkaConnector`, also as a list item
+  `- kind: ...` or with the value on the next line), JSON (`"kind": "KafkaConnector"`), flow
+  (`{kind: KafkaConnector, ...}`), a quoted key or value, or a `!!str` tag (other forms are listed under "Remaining
+  limits"); the `strimzi.io/use-connector-resources` annotation,
+  an `io.debezium.` class name, or an
   `org.apache.kafka.connect.mirror` class name (the Strimzi `KafkaConnector` names its class in `spec.class`, not
   `connector.class`). The platform runs Debezium as a plain Deployment registered by the heredoc hook, so none of these
   appear today. Every `kafka_topic` that declares
@@ -119,14 +131,27 @@ two dbt models, two CDC topics); the registry needed no correction.
 - The check is table-level. What a covered edge carries is not checked: a column-level injection inside a declared edge
   (for example a PII value copied into a differently named column) is caught only by the name-based propagation rule, and
   a rename is not (L4, #88).
-- dbt: the bodies of the seven allowed macros are not parsed. In particular the three allowed `on-run-end` audit hooks
+- Writers outside the scanned sources are out of scope. Only the Flink SQL files, the dbt project and the Debezium
+  heredoc are scanned, so an edge created by any other writer is caught neither as a missing edge nor by PII
+  propagation: SQL in Airflow DAGs (for example a `TrinoOperator` `INSERT ... SELECT` from `lake.customers` into a gold
+  table), Flink jar jobs (anything not in `files/flink-sql/*.sql`), and ad-hoc Trino writes (`INSERT`, CTAS, `MERGE` from
+  the Trino CLI, Superset SQL Lab or any client). Only access control and review bound them.
+- dbt macro paths: only the top-level structure of each file is checked (that it holds nothing but `{% macro %}` blocks
+  with the seven allowed names, and comments); the bodies of the seven allowed macros are not parsed. In particular the
+  three allowed `on-run-end` audit hooks
   run `dbt_run_audit_*` macros that write `gold_shop.dbt_run_audit`, which is not a lineage node, and
   `generate_schema_name` decides every model's schema; a changed body (for example one that copies a governed table into
   the audit table, or sends `gold_shop` models to `lake`) is not caught; review covers it like any SQL. Seeds (CI-only
   today), the SQL of singular tests, and exposures are not parsed.
-- Deliberate obfuscation in templates is not detected: a Helm expression that assembles `connector.class` or a class
-  name at render time (for example `printf "%s.%s" "connector" "class"`) passes the text scan. SQL that is invalid for
-  Trino or Flink is not rejected as such (it fails at runtime).
+- Deliberate obfuscation is not detected where the text is assembled or decoded later: a Helm expression that builds
+  `connector.class`, a class name or a Kafka Connect `kind` at render time (for example
+  `printf "%s.%s" "connector" "class"` or `kind: {{ printf "Kafka%s" "Connector" }}`), a YAML escape in a double-quoted
+  value (`"Kafka\x43onnector"`), a YAML complex key (`? kind`), a block scalar (`kind: >-` with the value on the
+  next line) or an anchor/alias (`kind: *k`) passes the text scan. Jinja string tricks inside the
+  bodies of the allowed dbt macros are not detected either: a relation name assembled from strings
+  (`'lake.' ~ 'customers'`), string escapes, filters such as `replace`, or `run_query()` on such a string. (A Jinja
+  delimiter inside a string in any tag, and every model expression other than literal `ref()`/`source()`/`dbt.type_*()`,
+  already fail.) SQL that is invalid for Trino or Flink is not rejected as such (it fails at runtime).
 - Kafka: only the Debezium connector JSON in `templates/*.yaml` is parsed. Topics written by applications are covered
   only when a Flink job writes them, and a root topic's producer is trusted.
 - Assumptions: every Flink Iceberg catalog with the allowed options and the dbt `database` are the Lakekeeper warehouse
@@ -135,10 +160,11 @@ two dbt models, two CDC topics); the registry needed no correction.
   source host, database and Kafka bootstrap names are constants in the checker, cross-checked against the seed and Flink
   job templates.
 
-Tests: 97 derived-edge self-test fixtures in the checker (one conforming; 96 negative: the rules above, each bypass from
-the three D-PII-4 reviews, missing and extra edges, a derived root) and `tests/test_data_standards_lineage_edges.py` (in
-`make validate`), which edits copies of the real files: a silver model joining `lake.customers` fails as a missing edge
-and, once declared, as PII propagation; the reviews' bypasses applied to the real files fail closed (41 sub-cases).
+Tests: 112 derived-edge self-test fixtures in the checker (one conforming; 111 negative: the rules above, each bypass
+from the four D-PII-4/D-PII-5 reviews, missing and extra edges, a derived root) and
+`tests/test_data_standards_lineage_edges.py` (in `make validate`), which edits copies of the real files: a silver model
+joining `lake.customers` fails as a missing edge and, once declared, as PII propagation; the reviews' bypasses applied to
+the real files fail closed (54 sub-cases).
 Evidence grade: static.
 
 Related: [`medallion-architecture.md`](medallion-architecture.md) (sections 5.1, 5.2, 6), [`data-standards.md`](data-standards.md),
