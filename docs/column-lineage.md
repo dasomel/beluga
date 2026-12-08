@@ -3,9 +3,10 @@
 저장소의 실제 SQL을 분석하는 오프라인 도구다. stdlib Python만 사용하며 SQL을
 실행하거나 클러스터·카탈로그에 접근하지 않는다. 기존
 [lineage 제안](lineage-and-metadata-quality.md)의 L4에 대한 제한된 첫 구현이다.
-현재 별도의 lineage 레지스트리는 없으며 `policies/data-standards.yaml`은
+별도의 lineage 레지스트리는 없으며 `policies/data-standards.yaml`은
 거버넌스 메타데이터 원천으로 그대로 유지한다. 해당 레지스트리나 소비자의
-계약을 변경하지 않는다.
+계약을 변경하지 않는다. 그 레지스트리의 테이블 수준 선언형 계보(L1,
+`derived_from`/`transport_sources`, D-PII-3)와 이 보고서는 서로를 읽지 않는다.
 
 ```sh
 python3 scripts/ci/check-column-lineage.py > /tmp/column-lineage.json

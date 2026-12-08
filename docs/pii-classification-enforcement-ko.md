@@ -13,7 +13,7 @@
 
 ## 구현됨 (2026-12-01)
 
-후속 작업 1과 2를 마쳤고, 마스킹 동작을 정책 엔진 수준에서 테스트한다. 접근은 넓히지 **않았다**.
+후속 작업 1, 2, 5, 7을 마쳤고(5와 7은 D-PII-3, 2026-12-08), 마스킹 동작을 정책 엔진 수준에서 테스트한다. 접근은 넓히지 **않았다**.
 분석가는 여전히 `lake.customers`에서 거부된다(소유자 결정 D3을 권고대로 유지). 이 문서의 나머지는 원래의
 제안이며 기록으로 남긴다.
 
@@ -23,6 +23,25 @@
 | F1, F2 / 작업 2 | D-PII-1 | `scripts/ci/check-data-standards.py`가 `make validate`마다 `policies/resources.yaml`을 레지스트리와 대조한다. 분류가 같아야 하고, `sensitiveColumns`가 레지스트리의 `pii` 컬럼과 같아야 하며, 레지스트리 항목이 없는 `pii` 리소스는 실패한다. 리소스가 없는 레지스트리 `pii` 테이블은 허용한다(기본 거부 상태로 남는다). 각 실패 경우를 자체 검증 픽스처로 다룬다. |
 | F3 / 작업 2 | D-PII-1 | `files/flink-sql/` 아래 파일이 영속 `lakekeeper.*` 테이블을 만드는데 레지스트리 스키마 원천이 아니면 같은 검사가 실패한다. |
 | G3(정적) / G4 | D-PII-2 | `tests/test_trino_opa_policy.py`(`make validate`에 포함)가 차트의 OPA 이미지(1.19.0)로 `opa test`를 실행한다. **배포된** `trino.rego`에서: 분석가는 `lake.customers`에서 거부되고, 엔지니어와 관리자는 허용되며, 분석가는 `lake.orders`, `lake.events_enriched`, `silver_shop.orders`, `gold_shop.daily_revenue`를 읽고, `resources.yaml`에 선언되지 않은 테이블은 모든 그룹에 거부되며, 컬럼 마스크가 나오지 않는다. 컴파일러의 **골든** 출력(분석가 그랜트에 `columnMask: {email: hash}`와 행 필터, 컴파일러 테스트가 바이트 단위로 고정)에서: 분석가는 마스크 식과 행 필터를 받고, `allowUnmasked` 엔지니어는(토큰에 `analysts`가 있어도) 둘 다 받지 않으며, 민감하지 않은 컬럼은 마스킹되지 않는다. |
+
+| G6(레지스트리 부분) / 작업 5 | D-PII-3 | `steward`가 `policies/data-standards.yaml`의 필수 테이블 필드다(`metadata.table_required`). 없으면 `make validate`가 실패한다. D2는 **권고안대로 채택**했다(운영 규칙: 권고 옵션을 택한다. 명시적 소유자 승인이 아니다). 값은 `owner`와 같은 팀 식별자이며, 모든 테이블이 현재 유일한 팀인 `steward: data-platform`을 갖는다. OpenMetadata로 동기화되는 것은 없으므로(작업 6 남음) G6은 일부만 닫혔다. |
+| G7 / 작업 7 | D-PII-3 | 선언형 계보([`lineage-and-metadata-quality-ko.md`](lineage-and-metadata-quality-ko.md) L1)와 같은 검사기 안의 전파 검사. 정확한 규칙은 아래에 있다. 파생 데이터셋이 포함되도록 dbt 출력 `silver_shop.orders`와 `gold_shop.daily_revenue`를 등록했다. |
+
+**전파 규칙(D-PII-3).** 계보 노드는 레지스트리 테이블과 `transport_sources`(Kafka 토픽, Flink 잡)다. 모든 노드가
+분류를 가지므로 규칙은 간선마다 검사되고, 따라서 전이적으로 성립한다.
+
+1. `pii` 입력을 직접 가진 노드는 `pii`여야 한다. 예외는 PII를 제거한 변환을 설명하는 비어 있지 않은 `declassified_by`
+   메모를 가진 **테이블**뿐이다. 전송 노드는 레코드를 그대로 나르므로 결코 분류를 낮출 수 없다.
+2. "상위 `pii` 컬럼"은 전송 노드를 건너 가장 가까운 입력 테이블들의 `pii` 컬럼이다. `pii` 테이블은 이름이 같은 컬럼을
+   `pii`보다 낮게 분류할 수 없고, 분류를 낮춘 테이블은 이름이 같은 컬럼을 아예 가질 수 없다.
+3. 여전히 `pii`이거나 `pii` 입력이 없는 테이블의 `declassified_by`는 쓰이지 않는 것이므로 실패한다(낡은 baseline과 같다).
+
+실패 폐쇄의 한계: 이름만이 컬럼 계보 신호이므로 이름을 바꾼 통과 컬럼(예: `email AS contact`)은 탐지하지 **않는다**
+(#88의 정적 컬럼 계보 보고서 [`column-lineage.md`](column-lineage.md)는 이 검사가 읽지 않는다). 리뷰어가 메모를 변환과 대조해야 한다.
+실제 레지스트리: `lake.customers`는 `pii`이고(`public.customers`에서 `cdc.shop.public.customers`와 Flink 잡
+`cdc_customers`를 거쳐), `silver_shop.orders`/`gold_shop.daily_revenue`는 `lake.orders`(`internal`)에서 파생되므로
+`declassified_by`가 필요 없고 없다. `resources.yaml`의 D-DBT-17 메모와도 일치한다: silver는 불투명한 `customer_id`만
+유지하며, 이 컬럼은 모든 customers 테이블에서 `internal`이다.
 
 증거 등급: 정적 검사와 정책 엔진(OPA) 평가. 보이지 않은 것: 라이브 Trino 쿼리를 통한 마스킹. 마스킹 그랜트(D3)가
 필요하며 소유자가 승인하기 전까지는 범위 밖이다. 라이브 테스트 07은 여전히 분석가의 `lake.customers` 거부를 확인한다.
@@ -211,7 +230,7 @@ PII는 명시적이고 검토된 grant를 통해서만 롤에 도달한다.
 | ID | 결정 | 권고 |
 |---|---|---|
 | D1 | `public` 또는 비PII `confidential` 값 추가 | 지금은 아니오; `internal\|pii` 유지 |
-| D2 | 필수 `steward` 필드 추가 | 예 |
+| D2 | 필수 `steward` 필드 추가 | **2026-12-08 권고안대로 결정(D-PII-3, 명시적 소유자 승인 아님):** 예, 필수. 팀 식별자이며 현재 `data-platform` |
 | D3 | 분석가에게 `lake.customers` 마스킹 접근 부여 | **2026-12-01 결정(소유자: 권장안):** 분석가 거부 유지, 분석가 마스킹 grant 없음 |
 | D4 | 컬럼별 마스크 종류 | **2026-12-01 결정(소유자: 권장안):** 기본은 `null`; `hash`는 별도로 승인된 예외(필요한 조인 키, 또는 품질 D2와 함께 승인되는 품질 러너 확장, 4.8절)에만 쓴다. 솔트 없는 이메일 해시는 사전 대입으로 되돌릴 수 있다 |
 | D5 | `pii` 테이블의 컬럼/테이블 탐색 제한 | 보류; 위험 낮음(이름만) |
@@ -224,9 +243,9 @@ PII는 명시적이고 검토된 grant를 통해서만 롤에 도달한다.
 2. `scripts/ci/check-data-standards.py`에 레지스트리-`resources.yaml` 교차 검사와 `schema_sources` 완전성 검사를 픽스처와 함께 추가. 테스트: 부정 픽스처 실패.
 3. 새 Iceberg 테이블 거부 케이스를 라이브 스위트에 추가. 테스트: 분석가와 엔지니어 `SELECT` 거부.
 4. (D3 승인 시) 분석가 마스킹 grant와 라이브 마스킹 select 테스트 추가. 테스트: 분석가는 마스킹 값, 엔지니어는 원문.
-5. 레지스트리와 검증기에 `steward` 추가. 테스트: steward 누락 시 실패.
+5. **완료(D-PII-3).** 레지스트리와 검증기에 `steward` 추가. 테스트: steward 누락 시 실패.
 6. 태그/소유자/steward용 OpenMetadata reconcile 잡(활성 시에만). 테스트: `customers`에 라벨 표시; OpenMetadata에서 지운 태그가 다음 실행에서 복구.
-7. `derived_from`을 쓰는 파생 테이블 검사(리니지 문서 참고). 테스트: `pii` 입력의 파생 테이블이 `internal`로 표시되면 실패.
+7. **완료(D-PII-3).** `derived_from`을 쓰는 파생 테이블 검사(리니지 문서 참고). 테스트: `pii` 입력의 파생 테이블이 `internal`로 표시되면 실패.
 
 ## 출처
 

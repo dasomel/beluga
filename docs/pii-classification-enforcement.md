@@ -12,7 +12,7 @@ Refs issue #8 ("Make PII/data classification enforceable across catalog and quer
 
 ## Implemented (2026-12-01)
 
-Follow-up tasks 1 and 2 are done, and the masking machinery is now tested at the policy-engine level.
+Follow-up tasks 1, 2, 5 and 7 are done (5 and 7 by D-PII-3, 2026-12-08), and the masking machinery is now tested at the policy-engine level.
 Access is **not** widened: analysts remain denied on `lake.customers` (owner decision D3 kept at its
 recommendation). The rest of this document is the original proposal, kept as the record.
 
@@ -22,6 +22,25 @@ recommendation). The rest of this document is the original proposal, kept as the
 | F1, F2 / task 2 | D-PII-1 | `scripts/ci/check-data-standards.py` cross-checks `policies/resources.yaml` against the registry on every `make validate`: classification must be equal, `sensitiveColumns` must equal the registry's `pii` columns, and a `pii` resource without a registry entry fails. A registry `pii` table without a resource is allowed (it stays default-denied). Self-test fixtures cover each failure. |
 | F3 / task 2 | D-PII-1 | The same checker fails when a file under `files/flink-sql/` creates a durable `lakekeeper.*` table but is not a registry schema source. |
 | G3 (static) / G4 | D-PII-2 | `tests/test_trino_opa_policy.py` (in `make validate`) runs `opa test` in the chart's own OPA image (1.19.0). On the **deployed** `trino.rego`: analysts are denied on `lake.customers`, engineers and admins are allowed, analysts read `lake.orders`, `lake.events_enriched`, `silver_shop.orders` and `gold_shop.daily_revenue`, a table not declared in `resources.yaml` is denied to every group, and no column mask is emitted. On the compiler's **golden** output (an analyst grant with `columnMask: {email: hash}` and a row filter, pinned byte-for-byte by the compiler test): analysts receive the mask expression and row filter, an engineer with `allowUnmasked` receives neither (even with `analysts` in the token), and a non-sensitive column is not masked. |
+
+| G6 (registry part) / task 5 | D-PII-3 | `steward` is a required table field in `policies/data-standards.yaml` (`metadata.table_required`); a table without it fails `make validate`. D2 was **taken at its recommendation** (operating rule: take the recommended option; not an explicit owner approval). The value is a team identifier like `owner`; every table has `steward: data-platform`, the only team that exists. Nothing is synchronised to OpenMetadata (task 6 remains), so G6 is only partly closed. |
+| G7 / task 7 | D-PII-3 | Declared lineage ([`lineage-and-metadata-quality.md`](lineage-and-metadata-quality.md) L1) plus a propagation check in the same checker; exact rule below. The dbt outputs `silver_shop.orders` and `gold_shop.daily_revenue` are registered so the derived datasets are covered. |
+
+**Propagation rule (D-PII-3).** Lineage nodes are registry tables and `transport_sources` (Kafka topics, Flink jobs).
+Each node is classified, so the rule is checked per edge and therefore holds transitively:
+
+1. A node with a direct `pii` input must be `pii`, unless it is a **table** with a non-empty `declassified_by` note
+   describing the transformation that removed the PII. Transports can never declassify: they carry records unchanged.
+2. "Upstream `pii` columns" are the `pii` columns of the nearest input tables, looking through transports. A `pii` table
+   may not classify a same-named column below `pii`; a declassified table may not contain a same-named column at all.
+3. `declassified_by` on a table that is still `pii`, or that has no `pii` input, is stale and fails (like a stale baseline).
+
+Fail-closed limits: names are the only column-lineage signal, so a renamed pass-through (for example `email AS contact`)
+is **not** detected (the static column-lineage report of #88, [`column-lineage.md`](column-lineage.md), is not read by this check); a reviewer must check the note against the transformation.
+Real registry: `lake.customers` is `pii` (from `public.customers` through `cdc.shop.public.customers` and Flink job
+`cdc_customers`), and `silver_shop.orders`/`gold_shop.daily_revenue` derive from `lake.orders` (`internal`), so no
+`declassified_by` is needed or present. The D-DBT-17 note in `resources.yaml` agrees: silver keeps only the opaque
+`customer_id`, which is `internal` in every customers table.
 
 Evidence grade: static and policy-engine (OPA) evaluation. Not shown: masking through a live Trino
 query, which needs a masked grant (D3) and is out of scope until an owner approves one. Live test 07
@@ -188,7 +207,7 @@ Each `pii` table's `retention` in the registry is the hook already defined by [`
 | ID | Decision | Recommendation |
 |---|---|---|
 | D1 | Add `public` or a non-PII `confidential` value | Not now; keep `internal\|pii` |
-| D2 | Add required `steward` field | Yes |
+| D2 | Add required `steward` field | **Decided 2026-12-08 by recommendation (D-PII-3, not an explicit owner approval):** yes, required; team identifier, currently `data-platform` |
 | D3 | Give analysts masked access to `lake.customers` | **Decided 2026-12-01 (owner: recommended option):** keep analysts denied; no masked analyst grant |
 | D4 | Mask kind per column | **Decided 2026-12-01 (owner: recommended option):** `null` by default; `hash` only by a separately approved exception (a required join key, or the quality-runner extension approved together with quality D2, section 4.8). An unsalted hash of email is reversible by dictionary guessing |
 | D5 | Restrict column/table browsing for `pii` tables | Defer; low risk (names only) |
@@ -201,9 +220,9 @@ Each `pii` table's `retention` in the registry is the hook already defined by [`
 2. Add the registry-vs-`resources.yaml` cross-check and the `schema_sources` completeness check to `scripts/ci/check-data-standards.py` with fixtures. Test: negative fixtures fail.
 3. Add the new-Iceberg-table denial case to the live suite. Test: `SELECT` denied for analyst and engineer.
 4. (If D3 approved) Add the masked analyst grant and the live masked-select test. Test: masked values for analyst, raw for engineer.
-5. Add `steward` to the registry and validator. Test: missing steward fails.
+5. **Done (D-PII-3).** Add `steward` to the registry and validator. Test: missing steward fails.
 6. OpenMetadata reconcile job for tags/owner/steward (only when enabled). Test: labels appear on `customers`; removing a tag in OpenMetadata is restored on the next run.
-7. Derived-table check using `derived_from` (see lineage document). Test: derived table of a `pii` input marked `internal` fails.
+7. **Done (D-PII-3).** Derived-table check using `derived_from` (see lineage document). Test: derived table of a `pii` input marked `internal` fails.
 
 ## Sources
 

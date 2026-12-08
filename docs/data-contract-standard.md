@@ -71,7 +71,7 @@ Correction to the issue's reference: the link `github.com/datacontract/datacontr
 |---|---|---|---|
 | Table schema (names, types, key, required) | DDL in Git | `schema[].name`, `physicalName`, schema properties (the nesting key name was not read), `primaryKey`, `required`, `unique` | CI: contract equals DDL |
 | Classification | registry, enforced by `resources.yaml` | property `classification`, object `tags` | CI: equal to registry; value vocabulary is not defined by ODCS on the page read, so Beluga values `internal`, `pii` are used verbatim |
-| Owner / steward | registry (`owner`, Proposed `steward`) | `team.members[]` with `role` | CI: equal |
+| Owner / steward | registry (`owner`, `steward` required since D-PII-3) | `team.members[]` with `role` | CI: equal |
 | Retention | registry | `slaProperties` property `retention` | CI: equal to registry `retention`, using only the day-form rule below |
 | Freshness target | registry `freshness` | `slaProperties` property `latency` | Equality check **not enabled** until D8 defines a duration conversion (`PT5M` to a `latency` value and unit is unverified: unit spelling for minutes not confirmed on the page read); until then the value is recorded and reviewed manually |
 | Quality expectations | rule files ([`data-quality-framework.md`](data-quality-framework.md)) | `quality[]` (`type`, `dimension`, `severity`, `schedule`) | rule ids referenced, not copied |
