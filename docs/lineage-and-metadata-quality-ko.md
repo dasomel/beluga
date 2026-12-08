@@ -31,34 +31,61 @@
 
 ## 구현됨 (2026-12-08): L1b 선언 간선을 원천과 대조 (D-PII-4)
 
-D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"는 저장소에서 정적으로 도출할 수 있는 모든 간선에 대해 닫혔다.
-`scripts/ci/check-data-standards.py`의 `derived_edge_errors`(`make validate`)가 실제 원천에서 간선을 도출하고, 대상 노드의
+D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장소에서 정적으로 도출할 수 있는 간선으로 좁혔다.
+`scripts/ci/check-data-standards.py`의 `derived_edge_errors`(`make validate`)가 세 곳을 스캔해 간선을 도출하고, 대상 노드의
 `derived_from`이 그것과 **같아야** 한다(빠진 간선도, 남는 간선도 실패).
 
-| 대상 노드 | 도출 원천 | 파싱하는 형태 |
+| 대상 노드 | 스캔 경로 | 도출 원천 |
 |---|---|---|
-| Flink 잡 `<name>`(모든 `flink_job` 전송 노드) | `files/flink-sql/<name>.sql`의 `INSERT ... SELECT`가 읽는 릴레이션 | `FROM`/`JOIN` 항목, CTE 이름, Flink 윈도 TVF `TABLE(TUMBLE(TABLE t, ...))`. 커넥터 테이블은 `'topic'`을 통해 `kafka_topic` 전송 노드로, 파일 안에서 만든 Iceberg 카탈로그의 `<catalog>.<db>.<table>`은 `iceberg.<db>.<table>`로 풀린다 |
-| 스키마 원천이 Flink SQL 파일인 테이블 | 그 테이블로 `INSERT INTO` 하는 파일의 잡 | 위와 같음 |
-| dbt 모델 테이블 | `ref()`, `source()`(`sources.yml`로 풀고 `target.name == 'ci'` 분기는 운영 값 사용), 원시 `schema.table` 릴레이션 | `{% if target.name == 'ci' %}` 블록(CI 시드 배선)은 버린다. dbt처럼 `-- depends_on:` 주석 안의 ref도 센다 |
-| Debezium `topic.prefix` 아래의 `kafka_topic` | `table.include.list` 항목의 `postgres.<schema>.<table>` | `templates/03-strimzi-kafka.yaml`의 커넥터 JSON |
+| Flink 잡 `<name>`(모든 `flink_job` 전송 노드) | `gitops/charts/beluga-data/files/flink-sql/<name>.sql` | `INSERT ... SELECT`가 읽는 릴레이션: `FROM`/`JOIN` 항목, 서브쿼리, 윈도 형태 `TABLE(TUMBLE(TABLE t, ...))`. Kafka 커넥터 테이블은 `'topic'`을 통해 `kafka_topic` 전송 노드로, 파일의 Iceberg 카탈로그의 `<catalog>.<db>.<table>`은 `iceberg.<db>.<table>`로 풀린다 |
+| 스키마 원천이 Flink SQL 파일인 테이블 | 같은 파일 | 그 테이블로 `INSERT INTO` 하는 파일의 잡 |
+| dbt 모델 테이블 | `dbt_models` 스키마 원천의 모델 디렉터리(`dbt/models/`) 아래 `*.sql`과 `*.yml`, 그리고 `dbt/dbt_project.yml` | 리터럴 `ref()`와 `source()`(속성 파일로 풀고 `target.name == 'ci'` 분기는 운영 값 사용. dbt처럼 `-- depends_on:` 주석 안의 ref도 센다)와 원시 `schema.table` / `catalog.schema.table` 릴레이션 |
+| Debezium `topic.prefix` 아래의 `kafka_topic` | `gitops/charts/beluga-data/templates/*.yaml`의 heredoc JSON 본문(`json.loads`로 디코드) | `table.include.list` 항목의 `postgres.<schema>.<table>` |
 
-도출된 간선이 가리키는 그 밖의 노드는 그 간선을 나열해야 한다. 파싱 형태 밖의 모든 것은 파일과 구문을 밝히며 **실패 폐쇄**한다:
-`SET`/`RESET`/`CREATE CATALOG|DATABASE|TABLE`/`INSERT` 이외의 문(뷰, 함수, `USE`, statement set), 콤마 조인,
-`LATERAL`/`UNNEST`/`VALUES`, 풀 수 없는 릴레이션, Iceberg가 아닌 카탈로그, `kafka`/`upsert-kafka`가 아니거나 `'topic'`이
-정확히 하나가 아닌 커넥터, CI 블록 이외의 Jinja 문(또는 `else`가 있는 CI 블록), 매크로 호출이나 리터럴이 아닌
-`ref()`/`source()`, `transforms`나 `topic.naming.strategy`가 있는 Debezium 커넥터, 정규식 include 항목, SQL 파일이 없는
-Flink 잡(또는 그 반대).
+도출된 간선이 가리키는 그 밖의 노드는 그 간선을 나열해야 한다(그 노드의 다른 간선은 선언 전용).
 
-실제 저장소 결과: 선언된 간선 10개(Flink 잡 3, Flink 테이블 3, dbt 모델 2, CDC 토픽 2)가 모두 정확히 도출되며, 레지스트리는
-고칠 것이 없었다. 여전히 **선언 전용**: 루트(PostgreSQL 테이블 3개, 파싱하지 않는 `clickstream-producer.py`가 생산하는
-`events.clickstream`), 그리고 아무도 읽지 않아 계보 노드가 아닌 Debezium 하트비트 토픽 `cdc.shop.public.cdc_heartbeat`.
-가정: 모든 Flink Iceberg REST 카탈로그와 dbt `database`는 Trino가 `iceberg`로 제공하는 Lakekeeper 웨어하우스다(dbt id
-규칙과 같은 가정). Debezium 토픽은 `<prefix>.<schema>.<table>`이다(기본 명명. 이를 바꾸는 설정은 실패 폐쇄).
-테스트: 검사기의 자체 테스트 픽스처(빠진 간선, 남는 간선, 선언되지 않은 토픽을 읽는 Flink, 선언됐지만 나열되지 않은 Flink
-입력, 나열되지 않은 dbt `source()`, 원시 dbt 릴레이션, 알 수 없는 `ref()`, 매크로, CI `else` 분기, 콤마 조인, 뷰, 알 수 없는
-릴레이션, Debezium include와 transforms, 도출되는데 루트인 노드)와 실제 파일 사본을 변형하는
-`tests/test_data_standards_lineage_edges.py`: `lake.customers`를 조인하는 silver 모델은 빠진 간선으로 실패하고, 선언하면
-PII 전파로 실패한다. 컬럼 계보(이름 바꾼 통과 컬럼)는 그대로다(L4, #88). 증거 등급: 정적.
+**실패 폐쇄**(파일과 구문을 밝힌다. 원칙은 "해석하지 말고 거부"):
+
+- Flink: 모든 SQL 힌트 `/*+ ... */`(테이블의 `'topic'`을 덮어쓸 수 있다). `SET`, `RESET`, `CREATE CATALOG`,
+  `CREATE DATABASE`, `CREATE [TEMPORARY] TABLE`, `INSERT` 이외의 문(뷰, 함수, `USE`, statement set). `CREATE TABLE ... AS`(CTAS)와
+  `... LIKE`. 두 번 정의된 테이블(대소문자만 다른 이름이나 `TEMPORARY` 재정의 포함). 두 번째 카탈로그, 또는
+  `type`/`catalog-type`/`warehouse`가 `iceberg`/`rest`/`lake`가 아닌 카탈로그. `kafka`/`upsert-kafka`가 아닌 커넥터,
+  `'topic-pattern'`, `'topic'`이 정확히 하나가 아닌 경우. 커넥터 테이블도 파일 카탈로그의 테이블도 아닌 릴레이션.
+  `flink_job` 전송 노드가 없는 Flink SQL 파일, 또는 그 반대.
+- Flink·dbt 쿼리: `FROM` 절의 같은 괄호 깊이에 있는 모든 콤마(이름, 서브쿼리, 윈도 함수, `FOR SYSTEM_TIME AS OF` 뒤 모두).
+  `LATERAL`, `UNNEST`, `VALUES`. 쿼리 맨 앞의 한 번이 아닌 `WITH`(CTE는 쿼리 전체 범위이며 범위를 따로 계산하지 않는다).
+  따옴표나 점이 든 CTE 이름. 가릴 테이블과 같은 이름의 CTE(Flink 커넥터 테이블, dbt는 모든 모델·소스 테이블·등록 테이블 이름).
+- dbt Jinja(왼쪽부터 렉싱하므로 식 안의 `{#`는 그 식에 속한다): 다른 문을 담지 않은 `{% if target.name == 'ci' %} ... {% endif %}`
+  (`-`/`+` 수식자 허용) 이외의 모든 문(그 내용인 CI 시드 배선은 버리고, `else`/`elif`/중첩 태그는 실패). 태그 안이나 SQL에
+  남은 Jinja 구분자. 리터럴 `ref('m')`, `source('s', 't')`, 인자 없는 `dbt.type_*()` 이외의 모든 식(`var()`, `env_var()`,
+  `run_query()`, `adapter.*`, 매크로, `ref()` 키워드 인자는 실패). 존재하지 않는 모델에 대한 `ref()`. 한 부분짜리 원시 릴레이션.
+- 모델 SQL 밖의 dbt 표면: Python 모델(`models/**/*.py`), 스냅숏 경로 아래의 모든 파일, `dbt_project.yml`이나 모델 디렉터리의
+  `pre-hook`/`post-hook`, 검토된 D-DBT-16 감사 훅 3개가 아닌 `on-run-start`/`on-run-end`.
+- Debezium: 현재 shop 커넥터가 쓰는 키 허용 목록 밖의 모든 설정 키(`transforms`, predicates, `topic.naming.strategy`,
+  `snapshot.select.statement.overrides`, 컬럼 필터, 사용자 정의 스냅숏 클래스는 JSON 이스케이프로 쓰거나 `connector.class`
+  앞에 두어도 실패). PostgreSQL 커넥터가 아닌 커넥터 클래스. 디코드된 heredoc JSON 본문에 속하지 않는 `connector.class`
+  언급. 리터럴이 아닌 `table.include.list` 항목. 리터럴 `INSERT ... VALUES`(선택적으로 `ON CONFLICT ... DO UPDATE SET c =
+  EXCLUDED.c`)가 아니거나, 토픽이 계보 노드인 테이블에 쓰는 `heartbeat.action.query`.
+
+실제 저장소 결과: 루트가 아닌 선언 간선 10개(Flink 잡 3, Flink 테이블 3, dbt 모델 2, CDC 토픽 2)가 모두 정확히 도출되며,
+레지스트리는 고칠 것이 없었다.
+
+**남은 한계**(선언 전용이거나 범위 밖):
+
+- 루트는 선언 전용이다: PostgreSQL 테이블 3개와, 파싱하지 않는 `clickstream-producer.py`가 생산하는 `events.clickstream`.
+  Debezium 하트비트 토픽 `cdc.shop.public.cdc_heartbeat`는 아무도 읽지 않아 계보 노드가 아니다.
+- 검사는 테이블 수준이다. 덮인 간선이 무엇을 나르는지는 검사하지 않는다: 선언된 간선 안의 컬럼 수준 주입(예: PII 값을 다른
+  이름의 컬럼에 복사)은 이름 기반 전파 규칙으로만 잡히며, 이름을 바꾸면 잡히지 않는다(L4, #88).
+- 파싱하지 않는 dbt 표면: `dbt/macros`의 매크로 본문(허용된 감사 훅 포함), 시드(현재 CI 전용), analyses, tests, exposures,
+  packages. Debezium은 `templates/*.yaml`의 커넥터 JSON만 스캔한다. 애플리케이션이나 다른 템플릿이 쓰는 Kafka 토픽은 Flink
+  잡이 쓸 때만 덮인다.
+- 가정: 허용된 옵션의 모든 Flink Iceberg 카탈로그와 dbt `database`는 Trino가 `iceberg`로 제공하는 Lakekeeper 웨어하우스다
+  (dbt id 규칙과 같은 가정). Debezium 토픽은 `<prefix>.<schema>.<table>`이다(기본 명명. 이를 바꾸는 설정은 모두 허용 목록 밖).
+
+테스트: 검사기의 간선 자체 테스트 픽스처 51개(정상 1개, 부정 50개: 위의 실패 폐쇄 규칙, D-PII-4 리뷰 우회 각각, 빠지거나
+남는 간선, 도출되는 루트)와 실제 파일 사본을 변형하는 `tests/test_data_standards_lineage_edges.py`(`make validate`에 포함):
+`lake.customers`를 조인하는 silver 모델은 빠진 간선으로 실패하고, 선언하면 PII 전파로 실패한다. 리뷰의 우회를 실제 파일에
+적용하면 실패 폐쇄한다. 증거 등급: 정적.
 
 관련 문서: [`medallion-architecture-ko.md`](medallion-architecture-ko.md)(5.1, 5.2, 6절), [`data-standards-ko.md`](data-standards-ko.md),
 [`data-lifecycle-policy-ko.md`](data-lifecycle-policy-ko.md)(2.6절, 카탈로그 메타데이터), [`pii-classification-enforcement-ko.md`](pii-classification-enforcement-ko.md),
@@ -181,7 +208,7 @@ PII 전파로 실패한다. 컬럼 계보(이름 바꾼 통과 컬럼)는 그대
 | 테스트 | 유형 | 통과 조건 |
 |---|---|---|
 | `derived_from` id 존재 / 순환 없음 | 정적, `make validate` | 끊어진 id에서 실패(**구현됨**, D-PII-3 픽스처) |
-| `derived_from`이 Flink SQL·dbt·Debezium 간선과 같음 | 정적, `make validate` | 빠지거나 남는 간선, 파싱 못 한 SQL에서 실패(**구현됨**, D-PII-4 픽스처와 실제 파일 변형) |
+| `derived_from`이 Flink SQL·dbt·Debezium 커넥터 JSON에서 도출한 간선과 같음 | 정적, `make validate` | 빠지거나 남는 간선에서 실패, 파싱 못 한 모든 구문에서 실패 폐쇄(**구현됨**, D-PII-4 픽스처와 실제 파일 변형) |
 | `steward`/`layer`가 없는 레지스트리 테이블 | 정적 부정 | 실패(**`steward`는 구현됨**, `layer`는 아직) |
 | 테스트 Iceberg 테이블에 컬럼 추가 | 라이브 | 드리프트 검사가 추가 경고를 보고; 컬럼 삭제는 실패를 보고 |
 | 테스트 테이블의 Flink 잡 중지 | 라이브 | 선언된 목표와 유예 이후 최신성 상태가 stale이 됨 |

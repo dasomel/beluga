@@ -26,7 +26,7 @@
 
 | G6(레지스트리 부분) / 작업 5 | D-PII-3 | `steward`가 `policies/data-standards.yaml`의 필수 테이블 필드다(`metadata.table_required`). 없으면 `make validate`가 실패한다. D2는 **권고안대로 채택**했다(운영 규칙: 권고 옵션을 택한다. 명시적 소유자 승인이 아니다). 값은 `owner`와 같은 팀 식별자이며, 모든 테이블이 현재 유일한 팀인 `steward: data-platform`을 갖는다. OpenMetadata로 동기화되는 것은 없으므로(작업 6 남음) G6은 일부만 닫혔다. |
 | G7 / 작업 7 | D-PII-3 | 선언형 계보([`lineage-and-metadata-quality-ko.md`](lineage-and-metadata-quality-ko.md) L1)와 같은 검사기 안의 전파 검사. 정확한 규칙은 아래에 있다. 파생 데이터셋이 포함되도록 dbt 출력 `silver_shop.orders`와 `gold_shop.daily_revenue`를 등록했다. |
-| G7 / 작업 7 (간선) | D-PII-4 | 선언된 간선을 Flink SQL, dbt, Debezium 커넥터 설정에서 도출한 간선과 비교한다(정확히 일치, 실패 폐쇄 파싱). 아래 참고. |
+| G7 / 작업 7 (간선) | D-PII-4 | 선언된 테이블 수준 간선은 Flink SQL 파일, dbt 모델, Debezium 커넥터 JSON에서 도출한 간선과 같아야 한다(정확히 일치, 파싱 못 한 구문은 실패 폐쇄). 남은 한계는 아래 참고. |
 
 **전파 규칙(D-PII-3).** 계보 노드는 레지스트리 테이블과 `transport_sources`(Kafka 토픽, Flink 잡)다. 모든 노드가
 분류를 가지므로 규칙은 간선마다 검사되고, 따라서 전이적으로 성립한다.
@@ -51,13 +51,15 @@ D-PII-3 첫 판의 독립 리뷰에서 규칙 1과 3이 빠진 것이 발견됐�
 
 실패 폐쇄의 한계: 이름만이 컬럼 계보 신호이므로 이름을 바꾼 통과 컬럼(예: `email AS contact`)은 탐지하지 **않는다**
 (#88의 정적 컬럼 계보 보고서 [`column-lineage.md`](column-lineage.md)는 이 검사가 읽지 않는다). 리뷰어가 메모를 변환과 대조해야 한다.
-D-PII-4가 간선 한계를 좁혔다: 선언된 간선은 이제 Flink SQL `INSERT ... SELECT` 문, dbt `ref()`/`source()`/원시 릴레이션,
-Debezium `table.include.list`에서 도출한 간선과 같아야 하고, 파싱하지 못한 SQL은 실패 폐쇄한다
-([`lineage-and-metadata-quality-ko.md`](lineage-and-metadata-quality-ko.md), L1b). 존재하는 노드 사이의 틀린 간선은 이제
-모든 Flink 잡, Flink·dbt가 만드는 테이블, CDC 토픽에서 실패하므로, SQL에 드러나는 간선을 통해 내부 입력에서만 파생된다고
-선언된 테이블로 PII가 흘러들 수 없다(예: `lake.customers`를 조인하는 silver 모델은 빠진 간선으로 실패하고, 선언하면 규칙 2로
-실패한다). 여전히 선언 전용: 루트(PostgreSQL 테이블과 애플리케이션이 생산하는 `events.clickstream`). 위의 이름 바꾼 컬럼
-한계는 여전히 열려 있다.
+D-PII-4가 간선 한계를 좁혔다: 모든 Flink 잡, Flink·dbt가 만드는 테이블, Debezium CDC 토픽에서 선언된 간선은
+`files/flink-sql/*.sql`(`INSERT ... SELECT`), dbt 모델(`ref()`, `source()`, 원시 릴레이션), `templates/*.yaml`의 Debezium 커넥터
+JSON(`table.include.list`)에서 도출한 간선과 같아야 한다. 파서가 이해하지 못하는 구문(힌트, 콤마 조인, 중첩·따옴표 CTE, CTAS,
+검토되지 않은 Jinja, 훅, Python 모델, 스냅숏, 허용 목록 밖의 Debezium 키 등)은 실패 폐쇄하며, 전체 목록은
+[`lineage-and-metadata-quality-ko.md`](lineage-and-metadata-quality-ko.md) L1b에 있다. 따라서 스캔한 원천에 드러나는 테이블
+수준 간선은 더 이상 빠뜨릴 수 없다: `lake.customers`를 조인하는 silver 모델은 빠진 간선으로 실패하고, 선언하면 규칙 2로
+실패한다. 여전히 열려 있는 것: 루트는 선언 전용이다(PostgreSQL 테이블과 애플리케이션이 생산하는 `events.clickstream`). 검사가
+테이블 수준이라 선언된 간선 안의 컬럼 수준 주입은 이름으로만 잡히며(규칙 3) 위의 이름 바꾼 컬럼 한계는 그대로다. dbt 매크로
+본문, 시드, analyses, packages는 파싱하지 않는다.
 실제 레지스트리: `lake.customers`는 `pii`이고(`public.customers`에서 `cdc.shop.public.customers`와 Flink 잡
 `cdc_customers`를 거쳐), `silver_shop.orders`/`gold_shop.daily_revenue`는 `lake.orders`(`internal`)에서 파생되므로
 `declassified_by`가 필요 없고 없다. `resources.yaml`의 D-DBT-17 메모와도 일치한다: silver는 불투명한 `customer_id`만

@@ -3,6 +3,7 @@
 
 import argparse
 import fnmatch
+import json
 import re
 import sys
 import tempfile
@@ -780,9 +781,28 @@ def lineage_errors(root: Path, policy: dict) -> list[str]:
 
 # D-PII-4 (issues #8 G7, #19 L1b): declared edges are compared with edges derived from the real
 # sources. Parsing is regex/line based on the forms this repo uses and fails closed on anything
-# else, so an unparsed construct can never hide an input.
+# else, so an unparsed construct can never hide an input. Review of the first revision found 15
+# bypasses (hints, comma joins after subqueries, Jinja modifiers, JSON escapes, CTE shadowing, ...);
+# the rules below prefer rejecting a construct over interpreting it.
 DEBEZIUM_CONFIG_GLOBS = ("gitops/charts/beluga-data/templates/*.yaml",)
 DEBEZIUM_POSTGRES_CLASS = "io.debezium.connector.postgresql.PostgresConnector"
+# Every key of a parsed Debezium config must be in this list. Anything else (transforms, predicates,
+# topic.naming.strategy, snapshot.select.statement.overrides, column/message-key options, a custom
+# snapshot mode class, ...) can change which rows land in which topic, so it fails closed.
+DEBEZIUM_ALLOWED_KEYS = {
+    "connector.class", "database.hostname", "database.port", "database.user", "database.password",
+    "database.dbname", "topic.prefix", "plugin.name", "slot.name", "table.include.list",
+    "publication.name", "publication.autocreate.mode", "heartbeat.interval.ms", "heartbeat.action.query",
+    "topic.heartbeat.prefix", "decimal.handling.mode", "snapshot.mode",
+}
+DEBEZIUM_SNAPSHOT_MODES = {"initial", "initial_only", "when_needed", "no_data", "never", "always"}
+# heartbeat.action.query may only write literal values into one table: no SELECT/FROM/WITH/COPY that
+# could copy rows of a captured table into another captured table's topic.
+HEARTBEAT_QUERY_RE = re.compile(
+    r"^\s*INSERT\s+INTO\s+(?P<table>[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*)\s*\([^()]*\)\s*VALUES\s*\((?:[^()']|'[^']*'|\(\s*\))*\)"
+    r"(?:\s*ON\s+CONFLICT\s*\([^()]*\)\s*DO\s+UPDATE\s+SET\s+[a-z_]+\s*=\s*EXCLUDED\.[a-z_]+(?:\s*,\s*[a-z_]+\s*=\s*EXCLUDED\.[a-z_]+)*)?\s*;?\s*$",
+    re.I,
+)
 FLINK_KAFKA_CONNECTORS = ("kafka", "upsert-kafka")
 FLINK_STATEMENT_RE = re.compile(
     r"^\s*(?:SET|RESET|CREATE\s+CATALOG|CREATE\s+DATABASE|CREATE\s+(?:TEMPORARY\s+)?TABLE|INSERT)\b", re.I
@@ -794,33 +814,58 @@ INSERT_RE = re.compile(
 CREATE_CATALOG_RE = re.compile(rf"^\s*CREATE\s+CATALOG\s+(?P<name>{SQL_IDENTIFIER})\s+WITH\s*\((?P<options>.*)\)\s*$", re.I | re.S)
 WITH_OPTION_RE = re.compile(r"'((?:[^']|'')*)'\s*=\s*'((?:[^']|'')*)'")
 RELATION_NAME_RE = re.compile(rf"{SQL_IDENTIFIER}(?:\s*\.\s*{SQL_IDENTIFIER})*")
+PLAIN_IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # Words that end a FROM/JOIN item instead of aliasing it.
 RELATION_FOLLOWERS = {
     "WHERE", "GROUP", "ORDER", "HAVING", "LIMIT", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS",
     "OUTER", "ON", "USING", "UNION", "EXCEPT", "INTERSECT", "MINUS", "WINDOW", "FOR", "NATURAL",
     "LATERAL", "QUALIFY", "OFFSET", "FETCH", "MATCH_RECOGNIZE", "TABLESAMPLE", "SELECT",
 }
+# Keywords that end a FROM clause at its own bracket depth (used by the comma-join check).
+FROM_CLAUSE_END = {"WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "UNION", "EXCEPT", "INTERSECT", "MINUS", "WINDOW", "QUALIFY", "OFFSET", "FETCH"}
 # Relation-position keywords this parser does not resolve; meeting one fails closed.
 UNSUPPORTED_RELATIONS = {"LATERAL", "UNNEST", "VALUES", "SELECT", "ONLY"}
 # `FROM` inside these functions is an argument separator, not a relation (EXTRACT(YEAR FROM ts)).
 FROM_ARGUMENT_FUNCTIONS = {"EXTRACT", "SUBSTRING", "SUBSTR", "TRIM", "OVERLAY", "POSITION"}
-CI_BLOCK_RE = re.compile(
-    r"\{%-?\s*if\s+target\.name\s*==\s*['\"]ci['\"]\s*-?%\}(?P<body>.*?)\{%-?\s*endif\s*-?%\}", re.S
-)
+# `WITH` that is part of a type or table function, not a CTE list.
+NON_CTE_WITH_RE = re.compile(r"\bWITH\s+(?:TIME\s+ZONE|LOCAL\s+TIME\s+ZONE|ORDINALITY)\b", re.I)
 CI_VALUE_RE = re.compile(r"^\{\{\s*(?P<ci>.+)\s+if\s+target\.name\s*==\s*['\"]ci['\"]\s+else\s+(['\"])(?P<prod>[A-Za-z0-9_]+)\2\s*\}\}$", re.S)
-JINJA_EXPRESSION_RE = re.compile(r"\{\{(?P<inner>.*?)\}\}", re.S)
+# One Jinja token, lexed leftmost-first so a `{#` inside an expression is seen as part of it.
+JINJA_TOKEN_RE = re.compile(r"\{\{(?P<expr>.*?)\}\}|\{%(?P<stmt>.*?)%\}|\{#(?P<comment>.*?)#\}", re.S)
+JINJA_DELIMITERS = ("{{", "}}", "{%", "%}", "{#", "#}")
+CI_IF_RE = re.compile(r"^[-+]?\s*if\s+target\.name\s*==\s*(['\"])ci\1\s*[-+]?$")
+ENDIF_RE = re.compile(r"^[-+]?\s*endif\s*[-+]?$")
 DBT_REF_RE = re.compile(r"^ref\(\s*(['\"])(?P<model>[A-Za-z0-9_]+)\1\s*\)$")
 DBT_SOURCE_RE = re.compile(r"^source\(\s*(['\"])(?P<source>[A-Za-z0-9_]+)\1\s*,\s*(['\"])(?P<table>[A-Za-z0-9_]+)\3\s*\)$")
-# Jinja expressions that render text but cannot introduce a relation.
-DBT_INERT_EXPRESSION_RE = re.compile(r"^(?:dbt\.[A-Za-z_]+\s*\([^(){}]*\)|var\s*\([^(){}]*\)|env_var\s*\([^(){}]*\)|target\.[A-Za-z_]+)$")
+# Jinja expressions that render text but cannot introduce a relation: only the argument-less
+# cross-database type macros. var(), env_var(), run_query(), adapter.* and every other call fail.
+DBT_INERT_EXPRESSION_RE = re.compile(r"^dbt\.type_[a-z_]+\(\s*\)$")
+# The on-run-end hooks the project has today (D-DBT-16): they write dbt run metadata from `results`
+# into gold_shop.dbt_run_audit and read no governed table. Any other hook fails closed. Cost: the
+# macro bodies in dbt/macros are not parsed; a change there is reviewed like any SQL.
+DBT_ALLOWED_PROJECT_HOOKS = {
+    "on-run-end": [
+        "{{ dbt_run_audit_schema(results) }}",
+        "{{ dbt_run_audit_table(results) }}",
+        "{{ dbt_run_audit_insert(results) }}",
+    ],
+}
 # The Trino catalog that serves the Lakekeeper warehouse, and therefore every Flink Iceberg REST
 # catalog and every dbt relation in this repo (dbt/profiles.yml `database: iceberg`).
 ICEBERG_CATALOG = "iceberg"
+# Every Flink file must create its Iceberg catalog with these values, so a second catalog pointing at
+# another warehouse cannot be read as `iceberg.<db>.<table>`.
+FLINK_ICEBERG_CATALOG_OPTIONS = {"type": "iceberg", "catalog-type": "rest", "warehouse": "lake"}
 
 
 def blank_literals(sql: str) -> str:
     """Blank single-quoted literal contents so keywords inside strings are not scanned."""
     return re.sub(r"'(?:[^']|'')*'", lambda match: "'" + " " * (len(match.group(0)) - 2) + "'", sql)
+
+
+def opaque_identifiers(sql: str) -> str:
+    """Replace quoted identifier contents with `x`, keeping offsets, for depth and comma scans."""
+    return re.sub(r"`[^`]*`|\"(?:[^\"]|\"\")*\"", lambda match: match.group(0)[0] + "x" * (len(match.group(0)) - 2) + match.group(0)[-1], sql)
 
 
 def matching_paren(sql: str, open_index: int) -> int:
@@ -835,25 +880,61 @@ def matching_paren(sql: str, open_index: int) -> int:
     raise ValueError("unbalanced parentheses")
 
 
-def relation_references(sql: str) -> tuple[list[str], set[str]]:
-    """Return (relation names read by FROM/JOIN, CTE names) from comment-free, literal-blanked SQL.
+def from_clause_comma(opaque: str, start: int) -> bool:
+    """True when the FROM clause starting at `start` has a comma at its own bracket depth.
 
-    Raises ValueError for any relation position it cannot resolve to a name: comma joins,
-    LATERAL/UNNEST/VALUES, or a FROM/JOIN followed by something that is not a name or a subquery.
-    Subqueries are not skipped: their own FROM/JOIN items are scanned in turn.
+    The clause ends at a closing bracket of its depth, a clause keyword (WHERE, GROUP, ...) at its
+    depth, or the end of the statement. Any comma at depth 0 inside it is a comma join, whatever
+    precedes it (a name, a subquery, a window TVF, FOR SYSTEM_TIME AS OF ...).
     """
-    ctes: set[str] = set()
-    if re.search(r"\bWITH\b", sql, re.I):
-        for match in re.finditer(
-            rf"(?:\bWITH\s+(?:RECURSIVE\s+)?|,\s*)(?P<name>{SQL_IDENTIFIER})\s*(?:\([^()]*\)\s*)?AS\s*\(", sql, re.I
-        ):
-            ctes.add(normalize_identifier(match.group("name")).lower())
-    names: list[str] = []
-    stack: list[str] = []
-    for token in re.finditer(r"\(|\)|\b(?:FROM|JOIN)\b", sql, re.I):
+    depth = 0
+    for token in re.finditer(r"\(|\)|,|;|\b[A-Za-z_]+\b", opaque[start:]):
         text = token.group(0)
         if text == "(":
-            before = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*$", sql[:token.start()])
+            depth += 1
+        elif text == ")":
+            depth -= 1
+            if depth < 0:
+                return False
+        elif text == ";":
+            return False
+        elif text == ",":
+            if depth == 0:
+                return True
+        elif depth == 0 and text.upper() in FROM_CLAUSE_END:
+            return False
+    return False
+
+
+def relation_references(sql: str, reserved: set[str] = frozenset()) -> tuple[list[str], set[str]]:
+    """Return (relation names read by FROM/JOIN, CTE names) from comment-free, literal-blanked SQL.
+
+    Raises ValueError for any relation position it cannot resolve to a name, and for CTE forms it
+    does not scope: WITH must open the query (once, so CTEs are query-wide); CTE names must be plain
+    identifiers that do not equal a name in `reserved` (a table they would shadow). Comma joins fail
+    wherever they appear; subqueries are not skipped (their own FROM/JOIN items are scanned).
+    """
+    opaque = opaque_identifiers(sql)
+    ctes: set[str] = set()
+    with_positions = [match for match in re.finditer(r"\bWITH\b", opaque, re.I) if not NON_CTE_WITH_RE.match(opaque, match.start())]
+    if with_positions:
+        if len(with_positions) > 1 or opaque[:with_positions[0].start()].strip(" \t\r\n(") != "":
+            raise ValueError("WITH is supported only once, at the start of the query (nested or repeated CTEs are not scoped)")
+        for match in re.finditer(
+            rf"(?:\bWITH\s+(?:RECURSIVE\s+)?|,\s*)(?P<name>{SQL_IDENTIFIER}(?:\s*\.\s*{SQL_IDENTIFIER})*)\s*(?:\([^()]*\)\s*)?AS\s*\(", sql, re.I
+        ):
+            name = match.group("name")
+            if not PLAIN_IDENTIFIER_RE.fullmatch(name):
+                raise ValueError(f"CTE name {name} must be a plain unquoted identifier")
+            if name.lower() in reserved:
+                raise ValueError(f"CTE name {name} shadows a table of the same name")
+            ctes.add(name.lower())
+    names: list[str] = []
+    stack: list[str] = []
+    for token in re.finditer(r"\(|\)|\b(?:FROM|JOIN)\b", opaque, re.I):
+        text = token.group(0)
+        if text == "(":
+            before = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*$", opaque[:token.start()])
             stack.append(before.group(1).upper() if before else "")
             continue
         if text == ")":
@@ -863,8 +944,10 @@ def relation_references(sql: str) -> tuple[list[str], set[str]]:
         if text.upper() == "FROM":
             if stack and stack[-1] in FROM_ARGUMENT_FUNCTIONS:
                 continue
-            if re.search(r"\bDISTINCT\s+$", sql[:token.start()], re.I):
+            if re.search(r"\bDISTINCT\s+$", opaque[:token.start()], re.I):
                 continue  # IS [NOT] DISTINCT FROM
+            if from_clause_comma(opaque, token.end()):
+                raise ValueError("comma join in a FROM clause is not supported; use an explicit JOIN")
         rest_start = token.end() + len(sql[token.end():]) - len(sql[token.end():].lstrip())
         rest = sql[rest_start:]
         if rest.startswith("("):
@@ -873,7 +956,7 @@ def relation_references(sql: str) -> tuple[list[str], set[str]]:
         if tvf:
             # Flink window TVF: FROM TABLE(TUMBLE(TABLE t, DESCRIPTOR(ts), ...)).
             open_index = rest_start + tvf.end() - 1
-            inner = sql[open_index:matching_paren(sql, open_index) + 1]
+            inner = sql[open_index:matching_paren(opaque, open_index) + 1]
             found = [normalize_identifier(item.group(1)) for item in re.finditer(rf"\bTABLE\s+({SQL_IDENTIFIER}(?:\s*\.\s*{SQL_IDENTIFIER})*)", inner, re.I)]
             if not found:
                 raise ValueError("cannot resolve the input of a FROM TABLE(...) function")
@@ -885,12 +968,6 @@ def relation_references(sql: str) -> tuple[list[str], set[str]]:
         name = normalize_identifier(name_match.group(0))
         if name.upper() in UNSUPPORTED_RELATIONS or name.upper() == "TABLE":
             raise ValueError(f"unsupported relation form after {text.upper()}: {name.upper()}")
-        after = rest[name_match.end():]
-        alias = re.match(rf"\s*(?:AS\s+)?({SQL_IDENTIFIER})", after, re.I)
-        if alias and alias.group(1).upper() not in RELATION_FOLLOWERS:
-            after = after[alias.end():]
-        if after.lstrip().startswith(","):
-            raise ValueError(f"comma join after {name} is not supported; use an explicit JOIN")
         names.append(name)
     return names, ctes
 
@@ -914,19 +991,35 @@ def flink_file_edges(path: Path, relative: str, ids: set[str], topics: dict[str,
     """Return (job inputs, INSERT targets, errors) for one Flink SQL job file.
 
     Connector tables (`'connector' = 'kafka'`) resolve to the kafka_topic transport named by their
-    `'topic'`; `<catalog>.<database>.<table>` with an Iceberg catalog created in the file resolves to
-    `iceberg.<database>.<table>`. Any other statement kind (views, functions, USE, statement sets)
-    or relation form fails closed.
+    `'topic'`; `<catalog>.<database>.<table>` with the one Iceberg catalog created in the file resolves
+    to `iceberg.<database>.<table>`. Fails closed on: SQL hints (`/*+ ... */`, which can override a
+    table's options such as its topic), statement kinds other than SET/RESET/CREATE CATALOG|DATABASE|
+    TABLE/INSERT (views, functions, USE, statement sets), CTAS, LIKE, a second catalog or one whose
+    options differ from FLINK_ICEBERG_CATALOG_OPTIONS, table names defined twice (also when they differ
+    only in case or one is TEMPORARY), and any relation form relation_references rejects.
     """
     errors: list[str] = []
     try:
-        sql = strip_sql_comments(path.read_text(encoding="utf-8"), path)
+        raw = path.read_text(encoding="utf-8")
+        sql = strip_sql_comments(raw, path)
     except (OSError, UnicodeError, ValueError) as exc:
         return set(), set(), [f"{relative}: cannot read Flink SQL: {exc}"]
+    if "/*+" in raw:
+        errors.append(f"{relative}: SQL hints (/*+ ... */) can override table options such as 'topic'; not supported for lineage")
     statements = [item for item in split_sql_statements(sql) if item.strip()]
     catalogs: set[str] = set()
+    defined: dict[str, str] = {}
     connector_tables: dict[str, str] = {}
     inserts: list[tuple[str, str]] = []
+
+    def define(name: str) -> bool:
+        key = name.lower()
+        if key in defined:
+            errors.append(f"{relative}: table {name} is defined twice (as {defined[key]} and {name}); redefinitions and case variants are not supported")
+            return False
+        defined[key] = name
+        return True
+
     for statement in statements:
         head = " ".join(statement.split())[:60]
         if not FLINK_STATEMENT_RE.match(statement):
@@ -934,38 +1027,48 @@ def flink_file_edges(path: Path, relative: str, ids: set[str], topics: dict[str,
             continue
         catalog = CREATE_CATALOG_RE.match(statement)
         if catalog:
+            name = normalize_identifier(catalog.group("name"))
             options = {key.lower(): value for key, value in WITH_OPTION_RE.findall(catalog.group("options"))}
-            if options.get("type") != "iceberg":
-                errors.append(f"{relative}: catalog {normalize_identifier(catalog.group('name'))} is not an Iceberg catalog")
+            mismatched = sorted(key for key, value in FLINK_ICEBERG_CATALOG_OPTIONS.items() if options.get(key) != value)
+            if mismatched:
+                errors.append(f"{relative}: catalog {name} options {mismatched} differ from the Lakekeeper Iceberg catalog {FLINK_ICEBERG_CATALOG_OPTIONS}")
+            elif catalogs:
+                errors.append(f"{relative}: a second catalog {name} is not supported for lineage")
             else:
-                catalogs.add(normalize_identifier(catalog.group("name")).lower())
+                catalogs.add(name.lower())
             continue
         if re.match(r"^\s*CREATE\s+CATALOG\b", statement, re.I):
             errors.append(f"{relative}: cannot parse CREATE CATALOG statement: {head!r}")
             continue
         table = CREATE_TABLE_RE.match(statement)
         if table:
-            name = normalize_identifier(table.group("name")).lower()
+            raw_name = normalize_identifier(table.group("name"))
+            name = raw_name.lower()
             body = table.group("body").lstrip()
             if not body.startswith("("):
-                errors.append(f"{relative}: CREATE TABLE {name} without a column list is not supported for lineage")
+                errors.append(f"{relative}: CREATE TABLE {raw_name} without a column list is not supported for lineage")
                 continue
-            suffix = body[table_body(body, 0)[1] + 1:]
+            suffix = blank_literals(body[table_body(body, 0)[1] + 1:])
             if re.search(r"\bLIKE\b", suffix, re.I):
-                errors.append(f"{relative}: CREATE TABLE {name} ... LIKE is not supported for lineage")
+                errors.append(f"{relative}: CREATE TABLE {raw_name} ... LIKE is not supported for lineage")
                 continue
-            options = {key.lower(): value for key, value in WITH_OPTION_RE.findall(suffix)}
+            if re.search(r"\bAS\b", suffix, re.I):
+                errors.append(f"{relative}: CREATE TABLE {raw_name} ... AS (CTAS) writes data; not supported for lineage")
+                continue
+            if not define(raw_name):
+                continue
+            options = {key.lower(): value for key, value in WITH_OPTION_RE.findall(body[table_body(body, 0)[1] + 1:])}
             if len(name.split(".")) == 3:
-                if name.split(".")[0] not in catalogs:
-                    errors.append(f"{relative}: table {name} is in a catalog not created as Iceberg in this file")
+                if table.group("temporary") or name.split(".")[0] not in catalogs:
+                    errors.append(f"{relative}: table {raw_name} must be a permanent table in the Iceberg catalog created in this file")
                 continue
             connector = options.get("connector")
             if len(name.split(".")) != 1 or connector not in FLINK_KAFKA_CONNECTORS:
-                errors.append(f"{relative}: table {name} must be a Kafka connector table or <iceberg catalog>.<db>.<table> (connector {connector!r})")
+                errors.append(f"{relative}: table {raw_name} must be a Kafka connector table or <iceberg catalog>.<db>.<table> (connector {connector!r})")
                 continue
             topic = options.get("topic")
             if "topic-pattern" in options or not topic or ";" in topic:
-                errors.append(f"{relative}: connector table {name} must name exactly one 'topic'")
+                errors.append(f"{relative}: connector table {raw_name} must name exactly one 'topic'")
                 continue
             connector_tables[name] = topic
             continue
@@ -1004,7 +1107,7 @@ def flink_file_edges(path: Path, relative: str, ids: set[str], topics: dict[str,
         errors.append(f"{relative}: no INSERT statement; the job's lineage cannot be derived")
     for target, query in inserts:
         try:
-            names, ctes = relation_references(blank_literals(query))
+            names, ctes = relation_references(blank_literals(query), set(connector_tables))
         except ValueError as exc:
             errors.append(f"{relative}: INSERT INTO {target}: {exc}")
             continue
@@ -1024,12 +1127,89 @@ def production_value(value, what: str) -> tuple[str | None, str | None]:
     """Resolve a dbt property to its production value: a literal, or the else-branch of a CI switch."""
     if not isinstance(value, str) or not value:
         return None, f"{what} is not a non-empty string"
-    if "{{" not in value and "{%" not in value:
+    if not any(delimiter in value for delimiter in JINJA_DELIMITERS):
         return value, None
     match = CI_VALUE_RE.match(value.strip())
-    if not match or "{{" in match.group("ci"):
+    if not match or any(delimiter in match.group("ci") for delimiter in JINJA_DELIMITERS):
         return None, f"{what} {value!r} is not a literal or a `<ci> if target.name == 'ci' else '<literal>'` switch"
     return match.group("prod"), None
+
+
+def dbt_surface_errors(root: Path, properties: str) -> list[str]:
+    """Fail closed on dbt surfaces outside the parsed model SQL: Python models, snapshots, hooks."""
+    errors: list[str] = []
+    models_dir = (root / properties).parent
+    project_dir = models_dir.parent
+    for python_model in sorted(models_dir.rglob("*.py")):
+        errors.append(f"{python_model.relative_to(root).as_posix()}: dbt Python models are not parsed for lineage")
+    try:
+        project = yaml.safe_load((project_dir / "dbt_project.yml").read_text(encoding="utf-8")) or {}
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        return errors + [f"cannot read dbt_project.yml: {exc}"]
+    for snapshot_dir in project.get("snapshot-paths") or ["snapshots"]:
+        directory = project_dir / str(snapshot_dir)
+        if directory.is_dir() and any(item.is_file() for item in directory.rglob("*")):
+            errors.append(f"{directory.relative_to(root).as_posix()}: dbt snapshots are not parsed for lineage")
+    for key in ("on-run-start", "on-run-end", "on_run_start", "on_run_end"):
+        if key in project:
+            hooks = project[key] if isinstance(project[key], list) else [project[key]]
+            if hooks != DBT_ALLOWED_PROJECT_HOOKS.get(key):
+                errors.append(f"{project_dir.relative_to(root).as_posix()}/dbt_project.yml: {key} hooks {hooks} differ from the reviewed audit hooks; hooks are not parsed for lineage")
+    project_text = (project_dir / "dbt_project.yml").read_text(encoding="utf-8")
+    without_run_hooks = re.sub(r"(?m)^on-run-end:\n(?:\s+-.*\n)*", "", project_text)
+    if re.search(r"pre[-_]hook|post[-_]hook", without_run_hooks):
+        errors.append(f"{project_dir.relative_to(root).as_posix()}/dbt_project.yml: pre-/post-hooks are not parsed for lineage")
+    for candidate in sorted([*models_dir.rglob("*.yml"), *models_dir.rglob("*.yaml"), *models_dir.rglob("*.sql")]):
+        text = candidate.read_text(encoding="utf-8")
+        if re.search(r"pre[-_]hook|post[-_]hook|on[-_]run[-_](?:start|end)", text):
+            errors.append(f"{candidate.relative_to(root).as_posix()}: dbt hooks are not parsed for lineage")
+    return errors
+
+
+def render_dbt_model(text: str, rel: str, on_expression) -> tuple[str, list[str]]:
+    """Lex the Jinja of one dbt model left to right; return (SQL with placeholders, errors).
+
+    Tokens are matched leftmost-first, so a `{#` inside an expression belongs to that expression
+    (and fails it) instead of opening a comment that swallows SQL. Allowed: `{# #}` comments, and
+    `{% if target.name == 'ci' %} ... {% endif %}` blocks (with -/+ modifiers) that contain no other
+    statement; their content (CI fixture wiring) is dropped. Expressions outside them go to
+    `on_expression`, which returns the replacement text. Any other statement, a nested delimiter
+    inside a token, or a stray delimiter left in the SQL fails closed.
+    """
+    errors: list[str] = []
+    output: list[str] = []
+    position, in_ci = 0, False
+    for token in JINJA_TOKEN_RE.finditer(text):
+        if not in_ci:
+            output.append(text[position:token.start()])
+        position = token.end()
+        kind = "expr" if token.group("expr") is not None else "stmt" if token.group("stmt") is not None else "comment"
+        inner = token.group(kind)
+        if kind != "comment" and any(delimiter in inner for delimiter in JINJA_DELIMITERS):
+            errors.append(f"{rel}: Jinja delimiter inside {token.group(0)[:40]!r}; not parsed")
+            continue
+        if kind == "comment":
+            continue
+        if kind == "stmt":
+            if CI_IF_RE.match(inner.strip()) and not in_ci:
+                in_ci = True
+            elif ENDIF_RE.match(inner.strip()) and in_ci:
+                in_ci = False
+            else:
+                errors.append(f"{rel}: unsupported Jinja statement {{%{inner}%}} (only `{{% if target.name == 'ci' %}}` blocks without else/elif or nested tags are parsed)")
+            continue
+        if not in_ci:
+            output.append(on_expression(inner.strip().strip("-+").strip()))
+    if in_ci:
+        errors.append(f"{rel}: unterminated `{{% if target.name == 'ci' %}}` block")
+    else:
+        output.append(text[position:])
+    rendered = "".join(output)
+    for delimiter in JINJA_DELIMITERS:
+        if delimiter in rendered:
+            errors.append(f"{rel}: stray Jinja delimiter {delimiter!r}; not parsed")
+            break
+    return rendered, errors
 
 
 def dbt_edges(root: Path, properties: str, ids: set[str]) -> tuple[dict[str, dict[str, str]], set[str], list[str]]:
@@ -1037,10 +1217,11 @@ def dbt_edges(root: Path, properties: str, ids: set[str]) -> tuple[dict[str, dic
 
     Inputs are `ref()`/`source()` calls anywhere in the model, including `-- depends_on:` comments
     (dbt itself reads those), plus raw FROM/JOIN relations (`schema.table` resolves to
-    `iceberg.schema.table`). Blocks guarded by `{% if target.name == 'ci' %}` are CI fixture wiring
-    and are dropped; any other Jinja statement, macro call or non-literal ref/source fails closed.
+    `iceberg.schema.table`). CI-only blocks are dropped (render_dbt_model); any other Jinja statement,
+    a call other than literal ref()/source()/argument-less dbt.type_*(), a Python model, a snapshot or
+    an unreviewed hook fails closed (dbt_surface_errors).
     """
-    errors: list[str] = []
+    errors: list[str] = dbt_surface_errors(root, properties)
     models_dir = (root / properties).parent
     sources: dict[tuple[str, str], str] = {}
     for yml in sorted([*models_dir.rglob("*.yml"), *models_dir.rglob("*.yaml")]):
@@ -1079,6 +1260,8 @@ def dbt_edges(root: Path, properties: str, ids: set[str]) -> tuple[dict[str, dic
             errors.append(f"{model_file.relative_to(root).as_posix()}: {problem}")
             continue
         model_nodes[model_file.stem] = f"{ICEBERG_CATALOG}.{schema}.{model_file.stem}"
+    # Names a CTE may not take: every model, source table and registered table name.
+    reserved = set(model_nodes) | {key[1] for key in sources} | {node.split(".")[-1] for node in ids}
 
     edges: dict[str, dict[str, str]] = {}
     for model_file in sorted(models_dir.rglob("*.sql")):
@@ -1091,17 +1274,8 @@ def dbt_edges(root: Path, properties: str, ids: set[str]) -> tuple[dict[str, dic
             errors.append(f"{rel}: dbt model {model} builds {node}, which is not a lineage node")
             continue
         found: dict[str, str] = {}
-        text = re.sub(r"\{#.*?#\}", " ", model_file.read_text(encoding="utf-8"), flags=re.S)
-        for block in CI_BLOCK_RE.finditer(text):
-            if re.search(r"\{%-?\s*(?:else|elif)\b", block.group("body")):
-                errors.append(f"{rel}: a target.name == 'ci' block with else/elif would hide a production branch")
-        text = CI_BLOCK_RE.sub(" ", text)
-        if "{%" in text:
-            errors.append(f"{rel}: unsupported Jinja statement (only `{{% if target.name == 'ci' %}}` blocks are parsed)")
-            continue
 
-        def substitute(match: re.Match) -> str:
-            inner = match.group("inner").strip().strip("-").strip()
+        def substitute(inner: str) -> str:
             ref, source = DBT_REF_RE.match(inner), DBT_SOURCE_RE.match(inner)
             if ref:
                 target = model_nodes.get(ref.group("model"))
@@ -1118,13 +1292,16 @@ def dbt_edges(root: Path, properties: str, ids: set[str]) -> tuple[dict[str, dic
                     found[sources[key]] = f"{rel} source('{key[0]}', '{key[1]}')"
                 return " __dbt_relation__ "
             if DBT_INERT_EXPRESSION_RE.match(inner):
-                return " __dbt_expression__ "
-            errors.append(f"{rel}: unsupported Jinja expression {{{{ {inner} }}}} (a macro could hide a relation)")
+                return " varchar "
+            errors.append(f"{rel}: unsupported Jinja expression {{{{ {inner} }}}} (only literal ref()/source() and dbt.type_*() are parsed)")
             return " __dbt_expression__ "
 
-        rendered = JINJA_EXPRESSION_RE.sub(substitute, text)
+        rendered, render_errors = render_dbt_model(model_file.read_text(encoding="utf-8"), rel, substitute)
+        if render_errors:
+            errors.extend(render_errors)
+            continue
         try:
-            names, ctes = relation_references(blank_literals(strip_sql_comments(rendered, model_file)))
+            names, ctes = relation_references(blank_literals(strip_sql_comments(rendered, model_file)), reserved)
         except ValueError as exc:
             errors.append(f"{rel}: {exc}")
             continue
@@ -1147,14 +1324,39 @@ def dbt_edges(root: Path, properties: str, ids: set[str]) -> tuple[dict[str, dic
     return edges, set(model_nodes.values()) & ids, errors
 
 
+def debezium_configs(text: str, rel: str) -> tuple[list[dict], list[str]]:
+    """Decode every heredoc JSON body in a template; return (connector configs, errors).
+
+    The body is decoded with json.loads, so escaped keys (`transform\\u0073`) and key order cannot
+    hide a setting. Every `connector.class` mention must belong to a decoded config.
+    """
+    configs, errors = [], []
+    for heredoc in re.finditer(r"<<-?\s*'?(?P<tag>[A-Z_]+)'?\s*\n(?P<body>.*?)\n\s*(?P=tag)\s*\n", text, re.S):
+        body = heredoc.group("body").strip()
+        if not body.startswith("{"):
+            continue
+        try:
+            decoded = json.loads(body)
+        except json.JSONDecodeError as exc:
+            errors.append(f"{rel}: heredoc JSON body cannot be decoded ({exc}); not parsed for lineage")
+            continue
+        if isinstance(decoded, dict) and "connector.class" in decoded:
+            configs.append(decoded)
+    mentions = len(re.findall(r"connector\.class|connector\\u002eclass", text, re.I))
+    if mentions != len(configs):
+        errors.append(f"{rel}: {mentions} connector.class mention(s) but {len(configs)} decoded connector config(s); not parsed for lineage")
+    return configs, errors
+
+
 def debezium_edges(root: Path, ids: set[str], topics: dict[str, str]) -> tuple[dict[str, dict[str, str]], set[str], list[str]]:
     """Return (topic node -> {postgres node: evidence}, covered topic nodes, errors).
 
-    Reads statically rendered Debezium PostgreSQL connector configs (`"topic.prefix"`,
-    `"table.include.list"`); topic `<prefix>.<schema>.<table>` is derived from
+    Reads statically rendered Debezium PostgreSQL connector configs in DEBEZIUM_CONFIG_GLOBS
+    (`topic.prefix`, `table.include.list`); topic `<prefix>.<schema>.<table>` is derived from
     `postgres.<schema>.<table>`. Every declared kafka_topic under a prefix is covered, so a topic the
-    include list does not produce fails. Transforms, a topic naming strategy or a regex include
-    entry fail closed (each can change the topic a table lands in).
+    include list does not produce fails. Any key outside DEBEZIUM_ALLOWED_KEYS, a regex include entry,
+    an unknown snapshot mode, or a heartbeat query that is not a literal INSERT ... VALUES into an
+    uncovered table fails closed (each can change which rows land in which topic).
     """
     edges: dict[str, dict[str, str]] = {}
     covered: set[str] = set()
@@ -1162,36 +1364,48 @@ def debezium_edges(root: Path, ids: set[str], topics: dict[str, str]) -> tuple[d
     for pattern in DEBEZIUM_CONFIG_GLOBS:
         for path in sorted(root.glob(pattern)):
             rel = path.relative_to(root).as_posix()
-            text = path.read_text(encoding="utf-8")
-            starts = list(re.finditer(r'"connector\.class"\s*:\s*"([^"]+)"', text))
-            for position, start in enumerate(starts):
-                if start.group(1) != DEBEZIUM_POSTGRES_CLASS:
-                    errors.append(f"{rel}: connector class {start.group(1)} is not parsed for lineage")
+            configs, config_errors = debezium_configs(path.read_text(encoding="utf-8"), rel)
+            errors.extend(config_errors)
+            for config in configs:
+                if config.get("connector.class") != DEBEZIUM_POSTGRES_CLASS:
+                    errors.append(f"{rel}: connector class {config.get('connector.class')} is not parsed for lineage")
                     continue
-                end = starts[position + 1].start() if position + 1 < len(starts) else len(text)
-                eof = re.search(r"(?m)^\s*EOF\s*$", text[start.end():end])
-                segment = text[start.end():start.end() + eof.start()] if eof else text[start.end():end]
-                if re.search(r'"(?:transforms|topic\.naming\.strategy)"\s*:', segment):
-                    errors.append(f"{rel}: Debezium transforms or topic.naming.strategy change topic names; lineage cannot be derived")
+                unknown = sorted(set(config) - DEBEZIUM_ALLOWED_KEYS)
+                if unknown:
+                    errors.append(f"{rel}: Debezium keys {unknown} can change topic contents or names; not parsed for lineage")
                     continue
-                prefix = re.findall(r'"topic\.prefix"\s*:\s*"([^"]*)"', segment)
-                include = re.findall(r'"table\.include\.list"\s*:\s*"([^"]*)"', segment)
-                if len(prefix) != 1 or len(include) != 1 or not prefix[0]:
-                    errors.append(f"{rel}: Debezium connector needs exactly one topic.prefix and one table.include.list")
+                prefix, include = config.get("topic.prefix"), config.get("table.include.list")
+                if not isinstance(prefix, str) or not prefix or not isinstance(include, str):
+                    errors.append(f"{rel}: Debezium connector needs a topic.prefix and a table.include.list")
                     continue
-                for entry in (item.strip() for item in include[0].split(",")):
-                    if not re.fullmatch(r"[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*", entry):
-                        errors.append(f"{rel}: table.include.list entry {entry!r} is not a literal schema.table")
+                if config.get("snapshot.mode", "initial") not in DEBEZIUM_SNAPSHOT_MODES:
+                    errors.append(f"{rel}: Debezium snapshot.mode {config.get('snapshot.mode')!r} is not parsed for lineage")
+                    continue
+                entries = [item.strip() for item in include.split(",")]
+                bad = [entry for entry in entries if not re.fullmatch(r"[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*", entry)]
+                if bad:
+                    errors.append(f"{rel}: table.include.list entries {bad} are not literal schema.table names")
+                    continue
+                covered_tables = {entry for entry in entries if f"{prefix}.{entry}" in topics}
+                heartbeat = config.get("heartbeat.action.query")
+                if heartbeat is not None:
+                    match = HEARTBEAT_QUERY_RE.match(heartbeat) if isinstance(heartbeat, str) else None
+                    if not match or re.search(r"\b(?:SELECT|FROM|WITH|COPY)\b", heartbeat, re.I):
+                        errors.append(f"{rel}: heartbeat.action.query is not a literal INSERT ... VALUES; it could copy rows between captured tables")
                         continue
-                    topic = f"{prefix[0]}.{entry}"
+                    if match.group("table").lower() in covered_tables:
+                        errors.append(f"{rel}: heartbeat.action.query writes {match.group('table')}, whose topic is a lineage node")
+                        continue
+                for entry in entries:
+                    topic = f"{prefix}.{entry}"
                     if topic not in topics:
                         continue  # not a declared node (e.g. the heartbeat topic); nothing reads it
                     source = f"postgres.{entry}"
                     if source not in ids:
                         errors.append(f"{rel}: Debezium table {entry} has no lineage node {source}")
                         continue
-                    edges.setdefault(topics[topic], {})[source] = f"{rel} Debezium {prefix[0]} table.include.list"
-                covered.update(node for name, node in topics.items() if name.startswith(prefix[0] + "."))
+                    edges.setdefault(topics[topic], {})[source] = f"{rel} Debezium {prefix} table.include.list"
+                covered.update(node for name, node in topics.items() if name.startswith(prefix + "."))
     return edges, covered, errors
 
 
@@ -1505,9 +1719,16 @@ def lineage_fixture_errors(kind: str) -> list[str]:
         return lineage_errors(root, policy)
 
 
-EDGE_FIXTURE_FLINK = """\
+EDGE_FIXTURE_FLINK_PATH = "gitops/charts/beluga-data/files/flink-sql/people.sql"
+EDGE_FIXTURE_CONNECT_PATH = "gitops/charts/beluga-data/templates/connect.yaml"
+EDGE_FIXTURE_SILVER = "dbt/models/silver/person_visits.sql"
+EDGE_FIXTURE_GOLD = "dbt/models/gold/visit_totals.sql"
+EDGE_FIXTURE_PROJECT = "dbt/dbt_project.yml"
+EDGE_FIXTURE_EVENTS_TABLE = "CREATE TABLE events_source (person_id INT) WITH ('connector' = 'kafka', 'topic' = 'events');\n"
+EDGE_FIXTURE_FILES = {
+    EDGE_FIXTURE_FLINK_PATH: """\
 SET 'pipeline.name' = 'beluga-people';
-CREATE CATALOG lakekeeper WITH ('type' = 'iceberg', 'warehouse' = 'lake');
+CREATE CATALOG lakekeeper WITH ('type' = 'iceberg', 'catalog-type' = 'rest', 'warehouse' = 'lake');
 CREATE DATABASE IF NOT EXISTS lakekeeper.lake;
 CREATE TABLE people_source (person_id INT, email STRING) WITH (
     'connector' = 'kafka',
@@ -1518,22 +1739,114 @@ __KAFKA_CLIENT_OPTIONS__
 CREATE TABLE IF NOT EXISTS lakekeeper.lake.people (person_id INT, email STRING) WITH ('format-version' = '2');
 -- INSERT INTO lakekeeper.lake.people SELECT * FROM commented_out_source;
 INSERT INTO lakekeeper.lake.people
-SELECT person_id, email FROM people_source{join};
-"""
-EDGE_FIXTURE_MODEL = """\
-{{% if target.name == 'ci' %}}
--- depends_on: {{{{ ref('people_fixture') }}}}
-{{% endif %}}
+SELECT person_id, email FROM people_source;
+""",
+    EDGE_FIXTURE_SILVER: """\
+{% if target.name == 'ci' %}
+-- depends_on: {{ ref('people_fixture') }}
+{% endif %}
+{# a Jinja comment #}
 with typed as (
-  select cast(person_id as integer) as person_id, cast('FROM x' as {{{{ dbt.type_string() }}}}) as note
-  from {{{{ source('lake', 'people') }}}}
+  select cast(person_id as integer) as person_id, cast('FROM x, y' as {{ dbt.type_string() }}) as note
+  from {{ source('lake', 'people') }}
 ), counted as (
   select person_id, count(*) as visit_count from typed group by person_id
 )
 select c.person_id, c.visit_count, extract(year from current_date) as visit_year
 from counted c
-join {{{{ source('lake', 'places') }}}} p on p.place_id = c.person_id{extra}
-"""
+join {{ source('lake', 'places') }} p on p.place_id = c.person_id
+""",
+    EDGE_FIXTURE_GOLD: "select count(*) as visit_total from {{ ref('person_visits') }}\n",
+    EDGE_FIXTURE_PROJECT: "name: fixture\nmodel-paths: [models]\nmodels:\n  fixture:\n    silver:\n      +schema: silver_x\n    gold:\n      +schema: gold_x\n",
+    "dbt/models/sources.yml": (
+        "version: 2\nsources:\n  - name: lake\n"
+        "    database: \"{{ target.database if target.name == 'ci' else 'iceberg' }}\"\n"
+        "    schema: \"{{ 'fixtures' if target.name == 'ci' else 'lake' }}\"\n"
+        "    tables:\n      - name: people\n"
+        "        identifier: \"{{ ('people_bad' if var('neg', false) else 'people_fixture') if target.name == 'ci' else 'people' }}\"\n"
+        "      - name: places\n"
+    ),
+    "dbt/models/schema.yml": "version: 2\nmodels:\n  - name: person_visits\n  - name: visit_totals\n",
+    EDGE_FIXTURE_CONNECT_PATH: "args:\n  - |\n    BODY=$(cat <<'EOF'\n" + json.dumps({
+        "connector.class": DEBEZIUM_POSTGRES_CLASS,
+        "topic.prefix": "cdc.app",
+        "table.include.list": "public.people,public.heartbeat",
+        "heartbeat.action.query": "INSERT INTO public.heartbeat (id, updated_at) VALUES (1, NOW()) ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at",
+        "snapshot.mode": "when_needed",
+    }, indent=2) + "\n    EOF\n    )\n",
+}
+F, S, G, C, P = EDGE_FIXTURE_FLINK_PATH, EDGE_FIXTURE_SILVER, EDGE_FIXTURE_GOLD, EDGE_FIXTURE_CONNECT_PATH, EDGE_FIXTURE_PROJECT
+FROM_PEOPLE = "FROM people_source;"
+FROM_PLACES = "join {{ source('lake', 'places') }} p on p.place_id = c.person_id\n"
+CONNECTOR_CLASS = '"connector.class"'
+# kind -> (file edits (path, old, new), expected error substring). Every edit hides or adds a real
+# input; the D-PII-4 review bypasses (H1-H5, M6-M8, Low) each have a case here.
+EDGE_FIXTURE_CASES = {
+    "edges-conforming": ([], None),
+    "edges-flink-undeclared-topic": ([(F, FROM_PEOPLE, "FROM people_source JOIN other_source o ON o.person_id = people_source.person_id;\nCREATE TABLE other_source (person_id INT) WITH ('connector' = 'kafka', 'topic' = 'unknown.topic');")],
+                                     "reads Kafka topic 'unknown.topic', which is not a declared kafka_topic transport"),
+    "edges-flink-unlisted-source": ([(F, FROM_PEOPLE, "FROM people_source JOIN events_source e ON e.person_id = people_source.person_id;\n" + EDGE_FIXTURE_EVENTS_TABLE)],
+                                    "flink.people derived_from is missing kafka.events"),
+    "edges-flink-scalar-subquery": ([(F, "SELECT person_id, email", "SELECT person_id, (SELECT MAX(person_id) FROM events_source)"), (F, FROM_PEOPLE, FROM_PEOPLE + "\n" + EDGE_FIXTURE_EVENTS_TABLE)],
+                                    "flink.people derived_from is missing kafka.events"),
+    "edges-flink-hint": ([(F, FROM_PEOPLE, "FROM people_source /*+ OPTIONS('topic'='events') */;")], "SQL hints (/*+ ... */) can override table options"),
+    "edges-flink-comma-join": ([(F, FROM_PEOPLE, "FROM people_source, events_source;\n" + EDGE_FIXTURE_EVENTS_TABLE)], "comma join in a FROM clause"),
+    "edges-flink-comma-after-subquery": ([(F, FROM_PEOPLE, "FROM (SELECT * FROM people_source) p, events_source e;\n" + EDGE_FIXTURE_EVENTS_TABLE)], "comma join in a FROM clause"),
+    "edges-flink-comma-after-tvf": ([(F, FROM_PEOPLE, "FROM TABLE(TUMBLE(TABLE people_source, DESCRIPTOR(ts), INTERVAL '1' MINUTE)) w, events_source e;\n" + EDGE_FIXTURE_EVENTS_TABLE)], "comma join in a FROM clause"),
+    "edges-flink-comma-after-temporal": ([(F, FROM_PEOPLE, "FROM people_source FOR SYSTEM_TIME AS OF PROCTIME(), events_source e;\n" + EDGE_FIXTURE_EVENTS_TABLE)], "comma join in a FROM clause"),
+    "edges-flink-nested-cte-shadow": ([(F, FROM_PEOPLE, "FROM people_source p JOIN events_source e ON e.person_id = p.person_id WHERE p.person_id IN (WITH events_source AS (SELECT person_id FROM people_source) SELECT person_id FROM events_source);\n" + EDGE_FIXTURE_EVENTS_TABLE)],
+                                      "WITH is supported only once, at the start of the query"),
+    "edges-flink-cte-shadow": ([(F, "INSERT INTO lakekeeper.lake.people\nSELECT", "INSERT INTO lakekeeper.lake.people\nWITH events_source AS (SELECT 1 AS z) SELECT"), (F, FROM_PEOPLE, "FROM people_source JOIN events_source e ON true;\n" + EDGE_FIXTURE_EVENTS_TABLE)],
+                               "CTE name events_source shadows a table"),
+    "edges-flink-quoted-dotted-cte": ([(F, "INSERT INTO lakekeeper.lake.people\nSELECT", "INSERT INTO lakekeeper.lake.people\nWITH `lakekeeper.lake.places` AS (SELECT 1 AS z) SELECT"), (F, FROM_PEOPLE, "FROM people_source JOIN lakekeeper.lake.places x ON true;")],
+                                      "must be a plain unquoted identifier"),
+    "edges-flink-case-variant": ([(F, "CREATE TABLE people_source (", "CREATE TABLE PEOPLE_SOURCE (person_id INT) WITH ('connector' = 'kafka', 'topic' = 'events');\nCREATE TABLE people_source (")],
+                                 "is defined twice"),
+    "edges-flink-temporary-redefinition": ([(F, "CREATE TABLE people_source (", "CREATE TEMPORARY TABLE people_source (person_id INT) WITH ('connector' = 'kafka', 'topic' = 'events');\nCREATE TABLE people_source (")],
+                                           "is defined twice"),
+    "edges-flink-ctas-connector": ([(F, "INSERT INTO lakekeeper.lake.people\n", "CREATE TABLE leak (person_id INT) WITH ('connector' = 'kafka', 'topic' = 'events') AS SELECT person_id FROM people_source;\nINSERT INTO lakekeeper.lake.people\n")],
+                                   "AS (CTAS) writes data"),
+    "edges-flink-ctas-iceberg": ([(F, "INSERT INTO lakekeeper.lake.people\n", "CREATE TABLE IF NOT EXISTS lakekeeper.lake.other (person_id INT) AS SELECT person_id FROM people_source;\nINSERT INTO lakekeeper.lake.people\n")],
+                                 "AS (CTAS) writes data"),
+    "edges-flink-second-catalog": ([(F, "CREATE DATABASE IF NOT EXISTS lakekeeper.lake;", "CREATE DATABASE IF NOT EXISTS lakekeeper.lake;\nCREATE CATALOG other WITH ('type' = 'iceberg', 'catalog-type' = 'rest', 'warehouse' = 'lake');")],
+                                   "a second catalog other is not supported"),
+    "edges-flink-foreign-warehouse": ([(F, "'warehouse' = 'lake'", "'warehouse' = 'elsewhere'")], "differ from the Lakekeeper Iceberg catalog"),
+    "edges-flink-view": ([(F, FROM_PEOPLE, "FROM people_source;\nCREATE TEMPORARY VIEW hidden AS SELECT * FROM people_source;")], "unsupported Flink SQL statement for lineage derivation: 'CREATE TEMPORARY VIEW"),
+    "edges-flink-statement-set": ([(F, "INSERT INTO lakekeeper.lake.people\n", "EXECUTE STATEMENT SET BEGIN\nINSERT INTO lakekeeper.lake.people\n"), (F, FROM_PEOPLE, FROM_PEOPLE + "\nEND;")], "unsupported Flink SQL statement"),
+    "edges-flink-unknown-relation": ([(F, FROM_PEOPLE, "FROM people_source JOIN mystery m ON true;")], "relation mystery is not a connector table or Iceberg catalog table created in this file"),
+    "edges-dbt-missing-edge": ([(S, FROM_PLACES, "")], "iceberg.silver_x.person_visits derived_from lists iceberg.lake.places, which the Flink SQL"),
+    "edges-dbt-ref-undeclared": ([(G, "{{ ref('person_visits') }}", "{{ ref('person_visits') }} v join {{-  source( \"lake\" ,\"people\" )  -}} p on true")],
+                                 "iceberg.gold_x.visit_totals derived_from is missing iceberg.lake.people"),
+    "edges-dbt-raw-relation": ([(G, "{{ ref('person_visits') }}", "{{ ref('person_visits') }} v join lake.people raw on raw.person_id = v.person_id")],
+                               "iceberg.gold_x.visit_totals derived_from is missing iceberg.lake.people, derived from dbt/models/gold/visit_totals.sql FROM/JOIN lake.people"),
+    "edges-dbt-unknown-ref": ([(G, "ref('person_visits')", "ref('missing_model')")], "ref('missing_model') is not a model of this project"),
+    "edges-dbt-ref-kwarg": ([(G, "ref('person_visits')", "ref('person_visits', v=1)")], "unsupported Jinja expression"),
+    "edges-dbt-macro": ([(G, "{{ ref('person_visits') }}", "{{ ref('person_visits') }} {{ hidden_join() }}")], "unsupported Jinja expression {{ hidden_join() }}"),
+    "edges-dbt-adapter": ([(G, "{{ ref('person_visits') }}", "{{ ref('person_visits') }} join {{ adapter.get_relation('iceberg', 'lake', 'people') }} x on true")], "unsupported Jinja expression"),
+    "edges-dbt-var": ([(S, "select c.person_id,", "select {{ var('expr') }} as person_id,")], "unsupported Jinja expression {{ var('expr') }}"),
+    "edges-dbt-env-var": ([(S, "select c.person_id,", "select {{ env_var('EXPR') }} as person_id,")], "unsupported Jinja expression {{ env_var('EXPR') }}"),
+    "edges-dbt-run-query": ([(S, "select c.person_id,", "select '{{ dbt.run_query(\"select 1\") }}' as junk, c.person_id,")], "unsupported Jinja expression"),
+    "edges-dbt-ci-else": ([(S, FROM_PLACES, FROM_PLACES + "{% if target.name == 'ci' %}{%+ else %}join lake.people x on true{% endif %}\n")], "unsupported Jinja statement"),
+    "edges-dbt-ci-plus-endif": ([(G, "{{ ref('person_visits') }}\n", "{{ ref('person_visits') }} v\n{% if target.name == 'ci' %}-- x\n{%+ endif %}join lake.people x on true\n{% if target.name == 'ci' %}{% endif %}\n")],
+                                "iceberg.gold_x.visit_totals derived_from is missing iceberg.lake.people"),
+    "edges-dbt-comment-in-expression": ([(S, FROM_PLACES, FROM_PLACES + "-- {{ env_var('A', '{#') }}\njoin lake.people x on true\n-- {{ env_var('B', '#}') }}\n")], "Jinja delimiter inside"),
+    "edges-dbt-quoted-dotted-cte": ([(S, "with typed as (", 'with "lake.people" as (select 1 as z), typed as ('), (S, FROM_PLACES, FROM_PLACES + "join lake.people x on true\n")],
+                                    "must be a plain unquoted identifier"),
+    "edges-dbt-cte-shadow": ([(S, "), counted as (", "), places as (select 1 as z), counted as (")], "CTE name places shadows a table"),
+    "edges-dbt-comma-after-subquery": ([(S, "from counted c\n" + FROM_PLACES, "from (select * from counted) c, lake.people x\n" + FROM_PLACES)], "comma join in a FROM clause"),
+    "edges-dbt-python-model": ([("dbt/models/silver/py_model.py", None, "def model(dbt, session):\n    return dbt.source('lake', 'people')\n")], "dbt Python models are not parsed"),
+    "edges-dbt-snapshot": ([("dbt/snapshots/people_snapshot.sql", None, "{% snapshot people_snapshot %}select 1{% endsnapshot %}\n")], "dbt snapshots are not parsed"),
+    "edges-dbt-post-hook": ([(P, "      +schema: silver_x\n", "      +schema: silver_x\n      +post-hook: \"insert into iceberg.lake.places select 1\"\n")], "pre-/post-hooks are not parsed"),
+    "edges-dbt-on-run-start": ([(P, "name: fixture\n", "name: fixture\non-run-start:\n  - \"{{ copy_people() }}\"\n")], "on-run-start hooks"),
+    "edges-debezium-not-captured": ([(C, "public.people,", "")], "kafka.cdc.app.public.people derived_from lists postgres.public.people, which the Flink SQL"),
+    "edges-debezium-include-regex": ([(C, "public.people,", "public\\\\.peo.*,")], "are not literal schema.table names"),
+    "edges-debezium-transforms-first": ([(C, CONNECTOR_CLASS, '"transforms": "r", "transforms.r.type": "org.apache.kafka.connect.transforms.RegexRouter", ' + CONNECTOR_CLASS)], "Debezium keys ['transforms', 'transforms.r.type']"),
+    "edges-debezium-escaped-key": ([(C, CONNECTOR_CLASS, '"transform\\u0073": "r", ' + CONNECTOR_CLASS)], "Debezium keys ['transforms']"),
+    "edges-debezium-snapshot-override": ([(C, CONNECTOR_CLASS, '"snapshot.select.statement.overrides": "public.people", ' + CONNECTOR_CLASS)], "Debezium keys ['snapshot.select.statement.overrides']"),
+    "edges-debezium-heartbeat-select": ([(C, "VALUES (1, NOW()) ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at", "SELECT person_id, NOW() FROM public.people")], "heartbeat.action.query is not a literal INSERT ... VALUES"),
+    "edges-debezium-heartbeat-captured": ([(C, "INSERT INTO public.heartbeat", "INSERT INTO public.people")], "heartbeat.action.query writes public.people"),
+    "edges-debezium-hidden-config": ([(C, CONNECTOR_CLASS, '"connector\\u002eclass": "x", "other": 1, ' + CONNECTOR_CLASS)], "connector.class mention(s)"),
+}
 
 
 def edge_fixture_errors(kind: str) -> list[str]:
@@ -1542,8 +1855,8 @@ def edge_fixture_errors(kind: str) -> list[str]:
     Conforming graph: postgres.public.people -> kafka.cdc.app.public.people (Debezium) ->
     flink.people -> iceberg.lake.people; iceberg.lake.people + iceberg.lake.places ->
     iceberg.silver_x.person_visits (dbt source() calls inside CTEs) -> iceberg.gold_x.visit_totals (ref).
+    Registry-only cases (extra edge, root that is derived) mutate the policy instead of the files.
     """
-    flink_path = "gitops/charts/beluga-data/files/flink-sql/people.sql"
     properties = "dbt/models/schema.yml"
 
     def node(node_id: str, **lineage) -> dict:
@@ -1552,7 +1865,7 @@ def edge_fixture_errors(kind: str) -> list[str]:
     tables = {
         "postgres.public.people": node("postgres.public.people", source="shop.sql", root="System of record."),
         "iceberg.lake.places": node("iceberg.lake.places", source="shop.sql", root="Reference data."),
-        "iceberg.lake.people": node("iceberg.lake.people", source=flink_path, derived_from=["flink.people"]),
+        "iceberg.lake.people": node("iceberg.lake.people", source=EDGE_FIXTURE_FLINK_PATH, derived_from=["flink.people"]),
         "iceberg.silver_x.person_visits": node(
             "iceberg.silver_x.person_visits", source=properties, derived_from=["iceberg.lake.people", "iceberg.lake.places"]
         ),
@@ -1564,78 +1877,31 @@ def edge_fixture_errors(kind: str) -> list[str]:
         "kafka.events": {"id": "kafka.events", "kind": "kafka_topic", "name": "events", "root": "Application producer."},
         "flink.people": {"id": "flink.people", "kind": "flink_job", "name": "people", "derived_from": ["kafka.cdc.app.public.people"]},
     }
-    flink_join, model_extra, gold = "", "", "select count(*) as visit_total from {{ ref('person_visits') }}\n"
-    debezium = (
-        '"connector.class": "io.debezium.connector.postgresql.PostgresConnector",\n'
-        '"topic.prefix": "cdc.app",\n"table.include.list": "public.people,public.heartbeat",\n'
-    )
-    if kind == "edges-conforming":
-        pass
-    elif kind == "edges-missing-edge":
-        tables["iceberg.silver_x.person_visits"]["derived_from"] = ["iceberg.lake.people"]
-    elif kind == "edges-extra-edge":
+    edits: list = []
+    if kind == "edges-extra-edge":
         tables["iceberg.lake.people"]["derived_from"] = ["flink.people", "iceberg.lake.places"]
-    elif kind == "edges-flink-undeclared-topic":
-        flink_join = " JOIN other_source o ON o.person_id = people_source.person_id"
-        extra = "CREATE TABLE other_source (person_id INT) WITH ('connector' = 'kafka', 'topic' = 'unknown.topic');\n"
-        return _edge_fixture_run(tables, transports, extra + EDGE_FIXTURE_FLINK.format(join=flink_join), EDGE_FIXTURE_MODEL.format(extra=model_extra), gold, debezium)
-    elif kind == "edges-flink-unlisted-source":
-        flink_join = " JOIN events_source e ON e.person_id = people_source.person_id"
-        extra = "CREATE TABLE events_source (person_id INT) WITH ('connector' = 'kafka', 'topic' = 'events');\n"
-        return _edge_fixture_run(tables, transports, extra + EDGE_FIXTURE_FLINK.format(join=flink_join), EDGE_FIXTURE_MODEL.format(extra=model_extra), gold, debezium)
-    elif kind == "edges-dbt-ref-undeclared":
-        gold = "select count(*) as visit_total from {{ ref('person_visits') }} v join {{ source('lake', 'people') }} p on p.person_id = v.person_id\n"
-    elif kind == "edges-dbt-raw-relation":
-        model_extra = "\njoin lake.people raw on raw.person_id = c.person_id"
-        tables["iceberg.silver_x.person_visits"]["derived_from"] = ["iceberg.lake.places"]
-    elif kind == "edges-dbt-unknown-ref":
-        gold = "select count(*) as visit_total from {{ ref('missing_model') }}\n"
-    elif kind == "edges-dbt-macro":
-        gold = "select count(*) as visit_total from {{ ref('person_visits') }} {{ hidden_join() }}\n"
-    elif kind == "edges-dbt-ci-else":
-        gold = "{% if target.name == 'ci' %}select 1{% else %}select 2 from lake.people{% endif %}\nselect 1 as v from {{ ref('person_visits') }}\n"
-    elif kind == "edges-flink-comma-join":
-        flink_join = ", lakekeeper.lake.people"
-    elif kind == "edges-flink-view":
-        flink_join = ";\nCREATE TEMPORARY VIEW hidden AS SELECT * FROM people_source"
-    elif kind == "edges-flink-unknown-relation":
-        flink_join = " JOIN mystery m ON m.person_id = people_source.person_id"
-    elif kind == "edges-debezium-not-captured":
-        debezium = debezium.replace("public.people,", "")
-    elif kind == "edges-debezium-transforms":
-        debezium += '"transforms": "route",\n'
     elif kind == "edges-root-but-derived":
         transports["kafka.cdc.app.public.people"].pop("derived_from")
         transports["kafka.cdc.app.public.people"]["root"] = "Claimed producer."
+    elif kind in EDGE_FIXTURE_CASES:
+        edits = EDGE_FIXTURE_CASES[kind][0]
     else:
         raise ValueError(f"unknown fixture: {kind}")
-    return _edge_fixture_run(tables, transports, EDGE_FIXTURE_FLINK.format(join=flink_join), EDGE_FIXTURE_MODEL.format(extra=model_extra), gold, debezium)
-
-
-def _edge_fixture_run(tables: dict, transports: dict, flink: str, model: str, gold: str, debezium: str) -> list[str]:
+    files = dict(EDGE_FIXTURE_FILES)
+    for path, old, new in edits:
+        if old is None:
+            files[path] = new
+            continue
+        if files[path].count(old) != 1:
+            raise ValueError(f"fixture {kind}: {old!r} must occur once in {path}")
+        files[path] = files[path].replace(old, new)
     policy = {
-        "schema_sources": [{"path": "dbt/models/schema.yml", "kind": "dbt_models"}],
+        "schema_sources": [{"path": properties, "kind": "dbt_models"}],
         "tables": list(tables.values()),
         "transport_sources": list(transports.values()),
     }
     with tempfile.TemporaryDirectory(prefix="beluga-data-standards-") as tmp:
         root = Path(tmp)
-        files = {
-            "gitops/charts/beluga-data/files/flink-sql/people.sql": flink,
-            "gitops/charts/beluga-data/templates/connect.yaml": f"args:\n  - |\n    BODY=$(cat <<'EOF'\n    {{\n{debezium}    }}\n    EOF\n    )\n",
-            "dbt/dbt_project.yml": "name: fixture\nmodel-paths: [models]\nmodels:\n  fixture:\n    silver:\n      +schema: silver_x\n    gold:\n      +schema: gold_x\n",
-            "dbt/models/sources.yml": (
-                "version: 2\nsources:\n  - name: lake\n"
-                "    database: \"{{ target.database if target.name == 'ci' else 'iceberg' }}\"\n"
-                "    schema: \"{{ 'fixtures' if target.name == 'ci' else 'lake' }}\"\n"
-                "    tables:\n      - name: people\n"
-                "        identifier: \"{{ ('people_bad' if var('neg', false) else 'people_fixture') if target.name == 'ci' else 'people' }}\"\n"
-                "      - name: places\n"
-            ),
-            "dbt/models/schema.yml": "version: 2\nmodels:\n  - name: person_visits\n  - name: visit_totals\n",
-            "dbt/models/silver/person_visits.sql": model,
-            "dbt/models/gold/visit_totals.sql": gold,
-        }
         for relative, content in files.items():
             (root / relative).parent.mkdir(parents=True, exist_ok=True)
             (root / relative).write_text(content, encoding="utf-8")
@@ -1644,24 +1910,11 @@ def _edge_fixture_run(tables: dict, transports: dict, flink: str, model: str, go
 
 def self_test() -> None:
     """Run conforming and required negative fixtures on every invocation."""
-    edge_expectations = {
-        "edges-conforming": None,
-        "edges-missing-edge": "iceberg.silver_x.person_visits derived_from is missing iceberg.lake.places, derived from dbt/models/silver/person_visits.sql source('lake', 'places')",
+    edge_expectations = {kind: expected for kind, (_, expected) in EDGE_FIXTURE_CASES.items()}
+    edge_expectations.update({
         "edges-extra-edge": "iceberg.lake.people derived_from lists iceberg.lake.places, which the Flink SQL, dbt and Debezium sources do not show",
-        "edges-flink-undeclared-topic": "reads Kafka topic 'unknown.topic', which is not a declared kafka_topic transport",
-        "edges-flink-unlisted-source": "flink.people derived_from is missing kafka.events",
-        "edges-dbt-ref-undeclared": "iceberg.gold_x.visit_totals derived_from is missing iceberg.lake.people",
-        "edges-dbt-raw-relation": "iceberg.silver_x.person_visits derived_from is missing iceberg.lake.people, derived from dbt/models/silver/person_visits.sql FROM/JOIN lake.people",
-        "edges-dbt-unknown-ref": "ref('missing_model') is not a model of this project",
-        "edges-dbt-macro": "unsupported Jinja expression {{ hidden_join() }}",
-        "edges-dbt-ci-else": "with else/elif would hide a production branch",
-        "edges-flink-comma-join": "comma join after people_source is not supported",
-        "edges-flink-view": "unsupported Flink SQL statement for lineage derivation: 'CREATE TEMPORARY VIEW",
-        "edges-flink-unknown-relation": "relation mystery is not a connector table or Iceberg catalog table created in this file",
-        "edges-debezium-not-captured": "kafka.cdc.app.public.people derived_from lists postgres.public.people, which the Flink SQL",
-        "edges-debezium-transforms": "Debezium transforms or topic.naming.strategy change topic names",
         "edges-root-but-derived": "kafka.cdc.app.public.people declares root but is derived from postgres.public.people",
-    }
+    })
     for kind, expected in edge_expectations.items():
         errors = edge_fixture_errors(kind)
         if expected is None and errors:

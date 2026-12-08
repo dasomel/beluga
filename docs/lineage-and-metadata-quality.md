@@ -31,36 +31,69 @@ proposal, kept as the record; its "current state" and "five tables" statements d
 
 ## Implemented (2026-12-08): L1b declared edges verified against the sources (D-PII-4)
 
-The D-PII-3 limit "a wrong but existing edge passes" is closed for every edge the repository can derive statically.
-`derived_edge_errors` in `scripts/ci/check-data-standards.py` (`make validate`) derives edges from the real sources and
-requires `derived_from` to **equal** them for the covered nodes (a missing edge fails, an extra edge fails):
+The D-PII-3 limit "a wrong but existing edge passes" is narrowed to the edges the repository can derive statically.
+`derived_edge_errors` in `scripts/ci/check-data-standards.py` (`make validate`) derives edges from three scanned
+locations and requires `derived_from` to **equal** them for the covered nodes (a missing edge fails, an extra edge fails):
 
-| Covered node | Derived from | Parsed form |
+| Covered node | Scanned path | Derived from |
 |---|---|---|
-| Flink job `<name>` (every `flink_job` transport) | the relations its `INSERT ... SELECT` reads in `files/flink-sql/<name>.sql` | `FROM`/`JOIN` items, CTE names, Flink window TVF `TABLE(TUMBLE(TABLE t, ...))`; a connector table resolves through its `'topic'` to the `kafka_topic` transport, `<catalog>.<db>.<table>` of an Iceberg catalog created in the file to `iceberg.<db>.<table>` |
-| Table whose schema source is a Flink SQL file | the jobs whose file has `INSERT INTO` it | as above |
-| dbt model table | its `ref()`, `source()` (resolved through `sources.yml`, production branch of `target.name == 'ci'` switches) and raw `schema.table` relations | `{% if target.name == 'ci' %}` blocks (CI seed wiring) are dropped; refs in `-- depends_on:` comments count, as in dbt |
-| `kafka_topic` under a Debezium `topic.prefix` | `postgres.<schema>.<table>` of its `table.include.list` entry | the connector JSON in `templates/03-strimzi-kafka.yaml` |
+| Flink job `<name>` (every `flink_job` transport) | `gitops/charts/beluga-data/files/flink-sql/<name>.sql` | the relations its `INSERT ... SELECT` statements read: `FROM`/`JOIN` items, subqueries, the window form `TABLE(TUMBLE(TABLE t, ...))`; a Kafka connector table resolves through its `'topic'` to the `kafka_topic` transport, `<catalog>.<db>.<table>` of the file's Iceberg catalog to `iceberg.<db>.<table>` |
+| Table whose schema source is a Flink SQL file | same files | the jobs whose file has `INSERT INTO` it |
+| dbt model table | `*.sql` and `*.yml` under the model directory of the `dbt_models` schema source (`dbt/models/`), plus `dbt/dbt_project.yml` | literal `ref()` and `source()` (resolved through the properties files, production branch of `target.name == 'ci'` switches; refs in `-- depends_on:` comments count, as in dbt) and raw `schema.table` / `catalog.schema.table` relations |
+| `kafka_topic` under a Debezium `topic.prefix` | heredoc JSON bodies in `gitops/charts/beluga-data/templates/*.yaml`, decoded with `json.loads` | `postgres.<schema>.<table>` of its `table.include.list` entry |
 
-Any other node that a derived edge points into must list that edge. Everything outside the parsed forms **fails closed**
-with the file and construct named: statements other than `SET`/`RESET`/`CREATE CATALOG|DATABASE|TABLE`/`INSERT` (views,
-functions, `USE`, statement sets), comma joins, `LATERAL`/`UNNEST`/`VALUES`, an unresolvable relation, a non-Iceberg
-catalog, a connector other than `kafka`/`upsert-kafka` or without exactly one `'topic'`, a Jinja statement other than the CI
-block (or a CI block with `else`), a macro call or non-literal `ref()`/`source()`, a Debezium connector with `transforms` or
-`topic.naming.strategy`, a regex include entry, and a Flink job without its SQL file (or the reverse).
+Any other node that a derived edge points into must list that edge (extra edges on it stay declared-only).
 
-Result on the real repository: all ten declared edges are derived exactly (three Flink jobs, three Flink tables, two
-dbt models, two CDC topics); the registry needed no correction. Still **declared-only**: the roots (three PostgreSQL tables,
-`events.clickstream`, produced by `clickstream-producer.py`, which is not parsed), and the Debezium heartbeat topic
-`cdc.shop.public.cdc_heartbeat`, which is not a lineage node because nothing reads it. Assumptions: every Flink Iceberg REST
-catalog and the dbt `database` are the Lakekeeper warehouse that Trino serves as `iceberg` (the same assumption as the
-dbt id rule); a Debezium topic is `<prefix>.<schema>.<table>` (default naming; anything that changes it fails closed).
-Tests: self-test fixtures in the checker (missing edge, extra edge, Flink read of an undeclared topic, a declared but
-unlisted Flink source, an unlisted dbt `source()`, a raw dbt relation, an unknown `ref()`, a macro, a CI `else` branch,
-comma join, view, unknown relation, Debezium include and transforms, root that is derived), and
-`tests/test_data_standards_lineage_edges.py`, which mutates copies of the real files: a silver model joining
-`lake.customers` fails as a missing edge and, once declared, as PII propagation. Column lineage (renamed pass-through) is
-unchanged (L4, #88). Evidence grade: static.
+**Fails closed** (the file and construct are named; the rule is "reject, do not interpret"):
+
+- Flink: any SQL hint `/*+ ... */` (it can override a table's `'topic'`); statements other than `SET`, `RESET`,
+  `CREATE CATALOG`, `CREATE DATABASE`, `CREATE [TEMPORARY] TABLE`, `INSERT` (views, functions, `USE`, statement sets);
+  `CREATE TABLE ... AS` (CTAS) and `... LIKE`; a table defined twice, including names that differ only in case or a
+  `TEMPORARY` redefinition; a second catalog, or a catalog whose `type`/`catalog-type`/`warehouse` is not
+  `iceberg`/`rest`/`lake`; a connector other than `kafka`/`upsert-kafka`, `'topic-pattern'`, or not exactly one `'topic'`;
+  a relation that is neither a connector table nor a table of the file's catalog; a Flink SQL file without its
+  `flink_job` transport, or the reverse.
+- Flink and dbt queries: a comma anywhere in a `FROM` clause at that clause's bracket depth (after a name, subquery,
+  window function or `FOR SYSTEM_TIME AS OF`); `LATERAL`, `UNNEST`, `VALUES`; `WITH` anywhere but once at the start of the
+  query (so CTEs are query-wide and never scoped); a quoted or dotted CTE name; a CTE named like a table it would shadow
+  (a Flink connector table, or for dbt any model, source table or registered table name).
+- dbt Jinja, lexed left to right so a `{#` inside an expression belongs to the expression: any statement other than
+  `{% if target.name == 'ci' %} ... {% endif %}` (with `-`/`+` modifiers) holding no other statement (its content, CI seed
+  wiring, is dropped; `else`/`elif`/nested tags fail); a Jinja delimiter inside a tag or left over in the SQL; any
+  expression other than literal `ref('m')`, `source('s', 't')` and argument-less `dbt.type_*()` (so `var()`, `env_var()`,
+  `run_query()`, `adapter.*`, macros and `ref()` keyword arguments fail); a `ref()` to a model that does not exist; a
+  one-part raw relation.
+- dbt surfaces outside model SQL: a Python model (`models/**/*.py`), any file under the snapshot paths, `pre-hook`/
+  `post-hook` in `dbt_project.yml` or the model directory, and `on-run-start`/`on-run-end` other than the three reviewed
+  D-DBT-16 audit hooks.
+- Debezium: any config key outside the allowlist of the keys the shop connector uses today (so `transforms`, predicates,
+  `topic.naming.strategy`, `snapshot.select.statement.overrides`, column filters and custom snapshot classes fail, also when
+  written with JSON escapes or before `connector.class`); a connector class other than the PostgreSQL connector; a
+  `connector.class` mention that is not in a decoded heredoc JSON body; a non-literal `table.include.list` entry; a
+  `heartbeat.action.query` that is not a literal `INSERT ... VALUES` (optionally `ON CONFLICT ... DO UPDATE SET c =
+  EXCLUDED.c`) or that writes a table whose topic is a lineage node.
+
+Result on the real repository: all ten declared non-root edges are derived exactly (three Flink jobs, three Flink tables,
+two dbt models, two CDC topics); the registry needed no correction.
+
+**Remaining limits** (declared-only or out of scope):
+
+- Roots are declared-only: the three PostgreSQL tables and `events.clickstream`, produced by `clickstream-producer.py`,
+  which is not parsed. The Debezium heartbeat topic `cdc.shop.public.cdc_heartbeat` is not a lineage node (nothing reads it).
+- The check is table-level. What a covered edge carries is not checked: a column-level injection inside a declared edge
+  (for example a PII value copied into a differently named column) is caught only by the name-based propagation rule, and
+  a rename is not (L4, #88).
+- dbt surfaces not parsed: macro bodies under `dbt/macros` (including the allowed audit hooks), seeds (CI-only today),
+  analyses, tests, exposures and packages. Only the Debezium connector JSON in `templates/*.yaml` is scanned; Kafka topics
+  written by applications or other templates are covered only if a Flink job writes them.
+- Assumptions: every Flink Iceberg catalog with the allowed options and the dbt `database` are the Lakekeeper warehouse that
+  Trino serves as `iceberg` (the same assumption as the dbt id rule); a Debezium topic is `<prefix>.<schema>.<table>`
+  (default naming; every setting that changes it is outside the allowlist).
+
+Tests: 51 derived-edge self-test fixtures in the checker (one conforming; 50 negative: the fail-closed rules above, each D-PII-4 review bypass, missing
+and extra edges, a derived root) and `tests/test_data_standards_lineage_edges.py` (in `make validate`), which edits copies
+of the real files: a silver model joining `lake.customers` fails as a missing edge and, once declared, as PII propagation;
+the review's bypasses on the real files fail closed. Evidence grade: static.
 
 Related: [`medallion-architecture.md`](medallion-architecture.md) (sections 5.1, 5.2, 6), [`data-standards.md`](data-standards.md),
 [`data-lifecycle-policy.md`](data-lifecycle-policy.md) (section 2.6, catalog metadata), [`pii-classification-enforcement.md`](pii-classification-enforcement.md),
@@ -178,7 +211,7 @@ A read-only generated report (JSON, attached to the release evidence like other 
 | Test | Type | Pass condition |
 |---|---|---|
 | `derived_from` id exists / cycle-free | static, `make validate` | fails on dangling id (**implemented**, D-PII-3 fixtures) |
-| `derived_from` equals the Flink SQL, dbt and Debezium edges | static, `make validate` | fails on a missing or extra edge and on unparsed SQL (**implemented**, D-PII-4 fixtures and real-file mutations) |
+| `derived_from` equals the edges derived from Flink SQL, dbt and the Debezium connector JSON | static, `make validate` | fails on a missing or extra edge and closed on every unparsed construct (**implemented**, D-PII-4 fixtures and real-file mutations) |
 | Registry table without `steward`/`layer` | static negative | fails (**implemented for `steward`**; `layer` not yet) |
 | Add a column to a test Iceberg table | live | drift check reports additive warning; drop column reports failure |
 | Stop the Flink job for a test table | live | freshness status becomes stale after the declared target plus grace |

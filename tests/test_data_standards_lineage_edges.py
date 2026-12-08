@@ -124,6 +124,41 @@ class LineageEdgesTest(unittest.TestCase):
         self.replace(CDC_ORDERS, "FROM cdc_orders_source;", "FROM cdc_orders_source;\nCREATE TEMPORARY VIEW v AS SELECT * FROM cdc_orders_source;")
         self.assertReports(checker.derived_edge_errors(self.root, self.policy()), "unsupported Flink SQL statement")
 
+    def test_review_bypasses_on_real_files_fail_closed(self):
+        # D-PII-4 review (655b334): each edit routed customer data into an internal node and passed.
+        cust = "CREATE TABLE cust_src (customer_id INT, email STRING) WITH ('connector' = 'kafka', 'topic' = 'cdc.shop.public.customers');\n"
+        cases = {
+            "H1 hint": ([(CDC_ORDERS, "FROM cdc_orders_source;", "FROM cdc_orders_source /*+ OPTIONS('topic'='cdc.shop.public.customers') */;")], "SQL hints"),
+            "H2 flink comma after subquery": ([(CDC_ORDERS, "FROM cdc_orders_source;", "FROM (SELECT * FROM cdc_orders_source) o, cust_src c;\n" + cust)], "comma join"),
+            "H2 flink comma after temporal": ([(CDC_ORDERS, "FROM cdc_orders_source;", "FROM cdc_orders_source FOR SYSTEM_TIME AS OF PROCTIME(), cust_src c;\n" + cust)], "comma join"),
+            "H2 dbt comma after subquery": ([(SILVER, "from ranked\n", "from (select * from ranked) r, lake.customers c\n")], "comma join"),
+            "H3 plus else": ([(SILVER, "from ranked\n", "from ranked\n{% if target.name == 'ci' %}{%+ else %}join lake.customers c on true{% endif %}\n")], "unsupported Jinja statement"),
+            "H3 plus endif": ([(SILVER, "from ranked\n", "from ranked\n{% if target.name == 'ci' %}-- x\n{%+ endif %}join lake.customers c on true\n{% if target.name == 'ci' %}{% endif %}\n")],
+                              "iceberg.silver_shop.orders derived_from is missing iceberg.lake.customers"),
+            "H4 transforms first": ([(CONNECT, '"connector.class": "io.debezium', '"transforms": "r",\n                "connector.class": "io.debezium')], "Debezium keys ['transforms']"),
+            "H4 escaped key": ([(CONNECT, '"decimal.handling.mode"', '"transform\\u0073": "r", "decimal.handling.mode"')], "Debezium keys ['transforms']"),
+            "H5 flink nested CTE": ([(CDC_ORDERS, "FROM cdc_orders_source;", "FROM cdc_orders_source o JOIN cust_src c ON true WHERE o.order_id IN (WITH cust_src AS (SELECT order_id FROM cdc_orders_source) SELECT order_id FROM cust_src);\n" + cust)],
+                                    "WITH is supported only once"),
+            "H5 dbt quoted CTE": ([(SILVER, "with typed as (", 'with "lake.customers" as (select 1 as z), typed as ('), (SILVER, "from ranked\n", "from ranked\njoin lake.customers c on true\n")], "plain unquoted identifier"),
+            "M6 var": ([(SILVER, "select order_id, customer_id,", "select order_id, {{ var('cust_expr') }} as customer_id,")], "unsupported Jinja expression"),
+            "M6 run_query": ([(SILVER, "select order_id, customer_id,", "select order_id, '{{ dbt.run_query(\"select 1\") }}' as junk, customer_id,")], "unsupported Jinja expression"),
+            "M7 comment in expression": ([(SILVER, "from ranked\n", "from ranked\n-- {{ env_var('A', '{#') }}\njoin lake.customers c on true\n-- {{ env_var('B', '#}') }}\n")], "Jinja delimiter inside"),
+            "M8 case variant": ([(CDC_ORDERS, "CREATE TABLE cdc_orders_source (", "CREATE TABLE CDC_ORDERS_SOURCE (order_id INT) WITH ('connector' = 'kafka', 'topic' = 'cdc.shop.public.customers');\nCREATE TABLE cdc_orders_source (")],
+                                "is defined twice"),
+            "Low CTAS": ([(CDC_ORDERS, "INSERT INTO lakekeeper.lake.orders", "CREATE TABLE leak (customer_id INT) WITH ('connector' = 'kafka', 'topic' = 'events.clickstream') AS SELECT customer_id FROM cust_src;\n" + cust + "INSERT INTO lakekeeper.lake.orders")],
+                         "AS (CTAS) writes data"),
+            "Low snapshot override": ([(CONNECT, '"decimal.handling.mode"', '"snapshot.select.statement.overrides": "public.orders", "decimal.handling.mode"')], "snapshot.select.statement.overrides"),
+            "Low post-hook": ([("dbt/dbt_project.yml", "      +schema: silver_shop\n", "      +schema: silver_shop\n      +post-hook: \"insert into iceberg.silver_shop.orders select 1\"\n")], "pre-/post-hooks"),
+        }
+        pristine = {relative: (self.root / relative).read_text(encoding="utf-8") for relative in (SILVER, CDC_ORDERS, CONNECT, "dbt/dbt_project.yml")}
+        for name, (edits, needle) in cases.items():
+            with self.subTest(name):
+                for relative, text in pristine.items():
+                    (self.root / relative).write_text(text, encoding="utf-8")
+                for relative, old, new in edits:
+                    self.replace(relative, old, new)
+                self.assertReports(checker.derived_edge_errors(self.root, self.policy()), needle)
+
     def test_registry_file_is_unchanged_by_the_copy(self):
         # Guard against a test silently editing the real registry.
         self.assertEqual(
