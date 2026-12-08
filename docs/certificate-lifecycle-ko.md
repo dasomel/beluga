@@ -102,12 +102,14 @@
 | 알림 | 식 | `for` | 심각도 |
 |---|---|---|---|
 | `CertificateNotReady` | `certmanager_certificate_ready_status{job="cert-manager",condition="True"} != 1` | 15m | warning |
-| `CertificateRenewalOverdue` | `time() - certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"} > 3600` | 5m | warning |
-| `CertificateExpiringSoon` | `certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"} - time() < 604800` | 5m | critical |
+| `CertificateRenewalOverdue` | `time() - (certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"} > 0) > 3600` | 5m | warning |
+| `CertificateExpiringSoon` | `(certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"} > 0) - time() < 604800` | 5m | critical |
 
 - **메트릭 이름은 가정이 아니라 실측.** Vagrant 클러스터 VictoriaMetrics에 대한 읽기 전용 조회(cert-manager v1.21.1, 2026-12-08):
   `ready_status`는 Certificate별·`condition`(True/False/Unknown)별 시계열, 레이블 `name`, `namespace`, `issuer_name`, `issuer_kind`;
-  `renewal_timestamp_seconds`와 `not_after_timestamp_seconds`는 발급된 Certificate마다 시계열 1개(6/6). `not_after`는 모든 시계열에서
+  `renewal_timestamp_seconds`와 `not_after_timestamp_seconds`는 Certificate마다 시계열 1개(6/6). 해당 상태가 없는(한 번도 발급되지 않은)
+  Certificate는 값 0으로 내보내므로(업스트림 v1.21.1 `pkg/metrics/certificates_test.go`) 두 타임스탬프 규칙은 `> 0` 샘플만 쓰고, 미발급
+  Certificate는 `CertificateNotReady`에 맡긴다. `not_after`는 모든 시계열에서
   이전 이름 `expiration_timestamp_seconds`와 같으며 규칙은 `not_after`를 쓴다. 컨트롤러 타깃만 내보낸다(cainjector·webhook은 아님).
 - **유예 1h (D4에 대한 구현 선택).** 클러스터 내 CA·자체서명 발급자는 즉시 서명한다. cert-manager는 실패한 발급을 기본 1h에서 32h까지
   지수적으로 늘어나는 지연으로 재시도하고 일시적 실패는 5분 이내에 재시도하므로 [S5], `renewalTime` 후 1h + 5m은 첫 시도와 첫 재시도가 모두
@@ -115,11 +117,13 @@
 - **하한 7d (D4에 대한 구현 선택).** 사용 중인 모든 `renewBefore`(저장소 리프 720h, CA 2920h, barman 플러그인 360h)보다 낮아 정상 갱신
   경로에서는 발생하지 않는다. 갱신이 8일 이상 실패했거나 `renewBefore`·`duration`이 7일 미만인 인증서(현재 없음, 그런 인증서는 항상
   발생)에서만 발생한다. 대안: 인증서별 갱신 창에 상대적인 하한. 지연 알림이 그 창을 덮으므로 불필요.
-- **식의 라이브 읽기 전용 확인(2026-12-08):** 세 식 모두 시계열 없음. 가장 가까운 갱신은 49일 뒤, 가장 가까운 `notAfter`는 79일 뒤.
+- **식의 라이브 읽기 전용 확인(2026-12-08):** 세 식 모두 시계열 없음. 타임스탬프를 0으로 바꾼 경우(`* 0`, 미발급 상황)에도 가드한 두 식은 시계열을 반환하지 않는다. 가장 가까운 갱신은 49일 뒤, 가장 가까운 `notAfter`는 79일 뒤.
   라이브 vmalert는 아직 3개 그룹 23개 규칙을 평가한다. 4개 그룹 26개 규칙은 머지와 `beluga-platform` ArgoCD 동기화 뒤에만 나타나며
   `tests/31`로 확인한다(이제 세 입력 시계열과 라이브 Certificate마다 `ready_status` 시계열도 요구).
 - **정적 게이트:** `check-alerting-pipeline.py`(알림별 정확한 식·창·심각도, 런북 링크, 음성 fixture 6개)와
   `tests/test_alerting_pipeline_contract.py`. 고정된 v1.155.0 이미지의 `vmalert -dryRun`이 네 파일을 모두 파싱한다.
+- **중복 통지:** 하한 미만 인증서는 갱신 지연이기도 하므로, Alertmanager는 같은 `namespace`·`name`에 `CertificateExpiringSoon`이
+  발생하는 동안 `CertificateRenewalOverdue`를 억제한다(`observability.alertmanager.config.inhibit_rules`, D-ALERT-27 메모리 억제 옆).
 - **미포함:** 컨트롤러가 멈추면 시계열이 사라진다(`up{job="cert-manager"}`의 `ScrapeTargetDown`과 테스트 31이 담당). cert-manager 밖
   인증서(C4-C7), 소비자의 Secret 재로딩.
 

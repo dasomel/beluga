@@ -300,6 +300,11 @@ def self_test(docs, config):
         lambda d: corrupt_certificates(d, '> 3600', '> 86400'),
         lambda d: corrupt_certificates(d, '< 604800', '< 86400'),
         lambda d: corrupt_certificates(d, ',condition="True"', ''),
+        # cert-manager exports 0 for a never-issued Certificate; the `> 0` guards must stay.
+        lambda d: corrupt_certificates(d, '(certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"} > 0)',
+                                       'certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"}'),
+        lambda d: corrupt_certificates(d, '(certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"} > 0)',
+                                       'certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"}'),
         lambda d: corrupt_certificates(d, 'severity: critical', 'severity: warning'),
         lambda d: corrupt_certificates(d, 'certificate-lifecycle.md', 'cdc-slot-wal-retention.md'),
         lambda d: find(d, 'ConfigMap', 'vmalert-rules')['data'].pop('certificates.yml'),

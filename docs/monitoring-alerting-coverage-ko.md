@@ -10,7 +10,8 @@
   `CertificateRenewalOverdue`(warning, `renewalTime` 후 1h 초과, `for: 5m`), `CertificateExpiringSoon`
   (critical, `notAfter`까지 7일 미만, `for: 5m`)을 `certmanager_certificate_ready_status{condition="True"}`,
   `certmanager_certificate_renewal_timestamp_seconds`, `certmanager_certificate_not_after_timestamp_seconds`로 추가한다.
-  링크는 [인증서 수명주기 3.1](certificate-lifecycle-ko.md#31-인증서-알림-d-alert-35-2026-12-08)이며, 유예·하한 근거(그 문서 D4의 잠정값)와
+  타임스탬프 규칙은 cert-manager가 미발급 Certificate에 내보내는 0 샘플을 무시하고, `CertificateExpiringSoon`이 같은 `namespace`/`name`의
+  `CertificateRenewalOverdue`를 억제한다. 링크는 [인증서 수명주기 3.1](certificate-lifecycle-ko.md#31-인증서-알림-d-alert-35-2026-12-08)이며, 유예·하한 근거(그 문서 D4의 잠정값)와
   대응 절차가 거기 있다.
 - **증거.** 메트릭 이름·레이블은 Vagrant 클러스터에서 읽기 전용으로 실측(cert-manager v1.21.1, Certificate 6개, 2026-12-08). 세 식은
   거기서 시계열을 반환하지 않는다. 정적: `check-alerting-pipeline.py`, `tests/test_alerting_pipeline_contract.py`, `vmalert -dryRun`(v1.155.0).

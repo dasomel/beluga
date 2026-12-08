@@ -206,11 +206,13 @@ and Alertmanager over Grafana-managed evaluation. ADR-0010 is occupied; use 0011
 - **D-ALERT-35 — certificate alerts (2026-12-08, #47).** The `cert-manager` job was scraped but unused. A fourth rule
   file `certificates.yml` (group `certificates`) adds `CertificateNotReady`
   (`certmanager_certificate_ready_status{job="cert-manager",condition="True"} != 1`, `15m`, warning),
-  `CertificateRenewalOverdue` (`time() - certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"} > 3600`,
+  `CertificateRenewalOverdue` (`time() - (certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"} > 0) > 3600`,
   `5m`, warning) and `CertificateExpiringSoon`
-  (`certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"} - time() < 604800`, `5m`, critical), linked
+  (`(certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"} > 0) - time() < 604800`, `5m`, critical), linked
   to [certificate lifecycle](../certificate-lifecycle.md) 3.1. Metric names and labels were measured read-only on the
-  live cert-manager v1.21.1 controller. The 1h grace covers cert-manager's first 1h retry of a failed issuance; the
+  live cert-manager v1.21.1 controller; the two timestamp gauges exist with value 0 for a never-issued Certificate,
+  so both rules keep only samples `> 0` and leave that case to `CertificateNotReady`. An inhibit rule suppresses
+  `CertificateRenewalOverdue` while `CertificateExpiringSoon` fires for the same `namespace`/`name`. The 1h grace covers cert-manager's first 1h retry of a failed issuance; the
   7d floor is below every renewBefore in use (shortest 360h, barman plugin), so it is a backstop after renewal has
   failed for days. Both are interim values for that document's owner decision D4. Cost: a certificate with
   `renewBefore` or `duration` under 7d would always fire; a stopped controller removes the series (left to

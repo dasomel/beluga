@@ -185,11 +185,13 @@ Alertmanager를 선택했다. ADR-0010이 사용 중이므로 0011을 쓴다.
 - **D-ALERT-35 — 인증서 경보 (2026-12-08, #47).** `cert-manager` job은 스크레이프되지만 쓰이지 않았다. 네 번째 규칙 파일
   `certificates.yml`(그룹 `certificates`)이 `CertificateNotReady`
   (`certmanager_certificate_ready_status{job="cert-manager",condition="True"} != 1`, `15m`, warning),
-  `CertificateRenewalOverdue`(`time() - certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"} > 3600`,
+  `CertificateRenewalOverdue`(`time() - (certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"} > 0) > 3600`,
   `5m`, warning), `CertificateExpiringSoon`
-  (`certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"} - time() < 604800`, `5m`, critical)을 추가하고
+  (`(certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"} > 0) - time() < 604800`, `5m`, critical)을 추가하고
   [인증서 수명주기](../certificate-lifecycle-ko.md) 3.1에 연결한다. 메트릭 이름·레이블은 라이브 cert-manager v1.21.1 컨트롤러에서
-  읽기 전용으로 실측했다. 1h 유예는 실패한 발급에 대한 cert-manager의 첫 1h 재시도를 덮고, 7d 하한은 사용 중인 모든
+  읽기 전용으로 실측했다. 두 타임스탬프 게이지는 미발급 Certificate에도 값 0으로 존재하므로 두 규칙은 `> 0` 샘플만 쓰고 그 경우는
+  `CertificateNotReady`에 맡긴다. 같은 `namespace`/`name`에 `CertificateExpiringSoon`이 발생하는 동안 억제 규칙이
+  `CertificateRenewalOverdue`를 누른다. 1h 유예는 실패한 발급에 대한 cert-manager의 첫 1h 재시도를 덮고, 7d 하한은 사용 중인 모든
   renewBefore(최단 360h, barman 플러그인)보다 낮아 갱신이 며칠 실패한 뒤의 백스톱이다. 둘 다 그 문서의 소유자 결정 D4에 대한
   잠정값이다. 비용: `renewBefore`나 `duration`이 7d 미만인 인증서는 항상 발생; 컨트롤러가 멈추면 시계열이 사라진다
   (`ScrapeTargetDown`과 테스트 31 담당). 탈출구: 규칙 파일과 검사기의 값을 함께 조정. 증거: `check-alerting-pipeline.py`,

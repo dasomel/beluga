@@ -107,13 +107,15 @@ repository does not define):
 | Alert | Expression | `for` | Severity |
 |---|---|---|---|
 | `CertificateNotReady` | `certmanager_certificate_ready_status{job="cert-manager",condition="True"} != 1` | 15m | warning |
-| `CertificateRenewalOverdue` | `time() - certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"} > 3600` | 5m | warning |
-| `CertificateExpiringSoon` | `certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"} - time() < 604800` | 5m | critical |
+| `CertificateRenewalOverdue` | `time() - (certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"} > 0) > 3600` | 5m | warning |
+| `CertificateExpiringSoon` | `(certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"} > 0) - time() < 604800` | 5m | critical |
 
 - **Metric names are measured, not assumed.** Read-only queries against VictoriaMetrics on the Vagrant cluster
   (cert-manager v1.21.1, 2026-12-08): `ready_status` has one series per Certificate and `condition` (True/False/Unknown),
   labels `name`, `namespace`, `issuer_name`, `issuer_kind`; `renewal_timestamp_seconds` and `not_after_timestamp_seconds`
-  have one series per issued Certificate (6 of 6). `not_after` equals the older `expiration_timestamp_seconds` on every
+  have one series per Certificate (6 of 6). For a Certificate without that status (never issued) cert-manager exports the
+  series with value 0 (upstream `pkg/metrics/certificates_test.go` at v1.21.1), so both timestamp rules keep only samples
+  `> 0`; a never-issued Certificate is left to `CertificateNotReady`. `not_after` equals the older `expiration_timestamp_seconds` on every
   series; the rules use `not_after`. Only the controller target exports them (cainjector and webhook do not).
 - **Grace 1h (implementation choice for D4).** The in-cluster CA and self-signed issuers sign at once; cert-manager retries
   a failed issuance with a delay growing exponentially from 1h to 32h by default, and ephemeral failures within 5 minutes [S5], so 1h + 5m past `renewalTime` means the first attempt
@@ -122,12 +124,15 @@ repository does not define):
   barman plugin 360h), so on a working renewal path it never fires; it fires only after renewal has failed for 8 or more days,
   or for a certificate whose `renewBefore` or `duration` is under 7 days (none today; such a certificate would always fire).
   Alternative: a floor relative to each certificate's own renewal window; not needed while the overdue alert covers that window.
-- **Live read-only check of the expressions (2026-12-08):** all three return no series; the nearest renewal is 49 days
+- **Live read-only check of the expressions (2026-12-08):** all three return no series, and with the timestamps replaced by 0 (`* 0`, the never-issued case) the two guarded expressions still return none; the nearest renewal is 49 days
   away and the nearest `notAfter` 79 days away. The live vmalert still evaluates 23 rules in 3 groups; the 26 rules in 4 groups
   appear only after merge and the ArgoCD sync of `beluga-platform`, confirmed by `tests/31` (which now also requires the three
   input series and one `ready_status` series per live Certificate).
 - **Static gates:** `check-alerting-pipeline.py` (exact expression, window and severity per alert, runbook link, six negative
   fixtures) and `tests/test_alerting_pipeline_contract.py`; `vmalert -dryRun` with the pinned v1.155.0 image parses all four files.
+- **Duplicate notification:** a certificate under the floor is also overdue; Alertmanager inhibits
+  `CertificateRenewalOverdue` while `CertificateExpiringSoon` fires for the same `namespace` and `name`
+  (`observability.alertmanager.config.inhibit_rules`, next to the D-ALERT-27 memory inhibition).
 - **Not covered:** a stopped controller removes the series (`ScrapeTargetDown` on `up{job="cert-manager"}` and test 31 cover it);
   certificates outside cert-manager (C4-C7); Secret reload by consumers.
 

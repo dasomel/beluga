@@ -207,8 +207,8 @@ def check():
                 require({v['metric'].get('cluster') for v in samples} == {'postgres-main', 'manager-db'},
                         'WAL metric missing on a CNPG cluster: ' + expr)
             elif expr.startswith('certmanager_certificate_ready_status'):
-                # Every live Certificate must be visible to CertificateNotReady (the timestamps need an
-                # issued certificate, so a not-Ready one may lack them; CertificateNotReady covers it).
+                # Every live Certificate must be visible to CertificateNotReady. The timestamp series exist
+                # for every Certificate too, with value 0 until it is issued (the rules ignore 0 samples).
                 certs = {(c['metadata']['namespace'], c['metadata']['name'])
                          for c in kubectl('get', 'certificates.cert-manager.io', '-A', '-o', 'json')['items']}
                 seen = {(v['metric'].get('namespace'), v['metric'].get('name')) for v in samples}

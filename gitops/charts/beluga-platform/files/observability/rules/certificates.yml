@@ -5,6 +5,10 @@
 # (barman-cloud plugin, renewBefore 360h). A stopped controller removes the series: ScrapeTargetDown
 # and test 31 (series required) cover that. Cost: grace and floor below are implementation choices for
 # certificate-lifecycle D4, not owner-tuned. Escape: tune them in this file once D4 is decided.
+# v1.21.1 exports the renewal and notAfter gauges as 0 for a Certificate without that status (never
+# issued; pkg/metrics/certificates_test.go), so both timestamp rules keep only `> 0` samples and a
+# never-issued Certificate is left to CertificateNotReady. CertificateExpiringSoon inhibits
+# CertificateRenewalOverdue for the same namespace/name in Alertmanager (values.yaml).
 groups:
 - name: certificates
   interval: 30s
@@ -22,7 +26,7 @@ groups:
   # issuance after 1h (then exponentially), so 1h + 5m past renewalTime means the first attempt failed
   # and its first retry did not succeed. With the shortest live renewBefore (360h) at least ~14 days remain.
   - alert: CertificateRenewalOverdue
-    expr: time() - certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"} > 3600
+    expr: time() - (certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"} > 0) > 3600
     for: 5m
     labels:
       severity: warning
@@ -34,7 +38,7 @@ groups:
   # working renewal path it cannot fire; it fires only after renewal has failed for 8+ days, or for a
   # certificate whose renewBefore or duration is under 7d. Cost: such a short-lived certificate always fires.
   - alert: CertificateExpiringSoon
-    expr: certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"} - time() < 604800
+    expr: (certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"} > 0) - time() < 604800
     for: 5m
     labels:
       severity: critical

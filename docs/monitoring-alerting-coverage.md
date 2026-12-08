@@ -10,7 +10,9 @@
   `CertificateRenewalOverdue` (warning, more than 1h past `renewalTime`, `for: 5m`) and `CertificateExpiringSoon`
   (critical, `notAfter` under 7 days, `for: 5m`) on `certmanager_certificate_ready_status{condition="True"}`,
   `certmanager_certificate_renewal_timestamp_seconds` and `certmanager_certificate_not_after_timestamp_seconds`, linked to
-  [certificate lifecycle 3.1](certificate-lifecycle.md#31-certificate-alerts-d-alert-35-2026-12-08), which records the grace
+  [certificate lifecycle 3.1](certificate-lifecycle.md#31-certificate-alerts-d-alert-35-2026-12-08). The timestamp rules ignore the 0
+  samples cert-manager exports for a never-issued Certificate, and `CertificateExpiringSoon` inhibits
+  `CertificateRenewalOverdue` for the same `namespace`/`name`. That section records the grace
   and floor rationale (interim values for its D4) and the response steps.
 - **Evidence.** Metric names and labels measured read-only on the Vagrant cluster (cert-manager v1.21.1, 6 Certificates,
   2026-12-08); the three expressions return no series there. Static: `check-alerting-pipeline.py`,

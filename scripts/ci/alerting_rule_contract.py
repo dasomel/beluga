@@ -122,9 +122,9 @@ CERTIFICATE_RULES = {
     'CertificateNotReady': (
         'certmanager_certificate_ready_status{job="cert-manager",condition="True"} != 1', '15m', 'warning'),
     'CertificateRenewalOverdue': (
-        'time() - certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"} > 3600', '5m', 'warning'),
+        'time() - (certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"} > 0) > 3600', '5m', 'warning'),
     'CertificateExpiringSoon': (
-        'certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"} - time() < 604800', '5m', 'critical'),
+        '(certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"} > 0) - time() < 604800', '5m', 'critical'),
 }
 
 
@@ -207,6 +207,13 @@ def validate_memory_inhibition(config):
         'equal': ['node'],
     }
     require(expected in config.get('inhibit_rules', []), 'node memory inhibition missing or drifted')
+    # D-ALERT-35: one notification for a certificate that is both under the floor and renewal-overdue.
+    certificate = {
+        'source_matchers': ['alertname="CertificateExpiringSoon"'],
+        'target_matchers': ['alertname="CertificateRenewalOverdue"'],
+        'equal': ['namespace', 'name'],
+    }
+    require(certificate in config.get('inhibit_rules', []), 'certificate inhibition missing or drifted')
 
 
 RECEIVER_URL_FILE = '/etc/alertmanager-receiver/url'
