@@ -340,6 +340,12 @@ class StructuralRules(unittest.TestCase):
                      "# note\n# escape=`\nFROM x\n"):
             with self.subTest(text):
                 self.assertIn("directive", {f.code for f in vd.common_findings(text)})
+        # L-1 (review of 769443d): BuildKit's other syntax-detection forms
+        for text in ("// syntax=docker.io/evil/fe:1\nFROM x\n", "#!/x\n// syntax=docker.io/evil/fe:1\nFROM x\n",
+                     "//SYNTAX = docker/dockerfile:1\nFROM x\n", '{"syntax": "docker.io/evil/fe:1"}',
+                     '{"Syntax": "docker/dockerfile:1", "x": 1}\n'):
+            with self.subTest(text):
+                self.assertIn("directive", {f.code for f in vd.common_findings(text)})
         for text in ("# syntax=docker/dockerfile:1\nFROM x\n", "#SYNTAX = docker/dockerfile:1\nFROM x\n",
                      "FROM x\n# escape=`\n"):  # after the first instruction it is an ordinary comment
             with self.subTest(text):

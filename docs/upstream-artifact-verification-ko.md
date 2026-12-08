@@ -160,7 +160,9 @@
     앞의 BOM이 아닌 U+FEFF가 있으면 실패하고, 다운로드 `RUN`이 있는 Dockerfile은 ASCII만 허용한다. 다운로드가 없는 Dockerfile의
     한국어 주석 같은 비 ASCII 텍스트는 그대로 허용된다. 검사하는 모든 Dockerfile은 또한 `escape`·`check` 파서 지시어와, 정확히
     `docker/dockerfile:1`(Manager 이미지 두 개가 사용)이 아닌 `syntax` 지시어가 있으면 실패하며(앞쪽 주석 블록에서 키는 대소문자
-    무시, `=` 앞뒤 공백 허용으로 찾음), 순수 ASCII가 아닌 지시어 키워드도 실패한다(BuildKit은 Go `strings.ToLower`로 키워드를
+    무시, `=` 앞뒤 공백 허용으로 찾음; 고정된 다른 `docker/dockerfile` 버전을 포함해 다른 `syntax` 값은 설계상 거부하며, 바꾸려면
+    `ALLOWED_SYNTAX`를 검토된 변경으로 고친다), 앞쪽의 `//` 지시어 줄(BuildKit은 `#!` 줄 뒤의 `// syntax=`도 읽는다)과 `syntax` 키가
+    있는 JSON 객체 파일(BuildKit의 또 다른 syntax 감지 형태)도 실패한다. 순수 ASCII가 아닌 지시어 키워드도 실패한다(BuildKit은 Go `strings.ToLower`로 키워드를
     소문자화하며 U+0130은 `i`, U+212A는 `k`가 된다). 파서도 Go 공백 집합 전체로 자르므로 이 거부 목록을 나중에 완화해도
     BuildKit과 맞는다. 이 규칙 아래에서 게이트는 BuildKit과 같이 지시어를 이어 붙인다: 줄 끝 백슬래시는 이어쓰기이고, 다음 줄은 구분자 없이
     붙으며, 이어쓰기 안의 빈 줄·주석 줄은 지시어를 끝내지 않고 건너뛴다(게이트 자신의 Dockerfile 검사도 같은 파서를 쓴다). 다운로드 `RUN`은 따옴표와

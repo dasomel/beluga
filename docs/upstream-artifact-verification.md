@@ -190,7 +190,10 @@ This section supersedes the rows and statements below where they disagree; secti
     leading BOM, and a Dockerfile with a download `RUN` must be plain ASCII. Non-ASCII text such as Korean comments
     stays valid in Dockerfiles without a download. Every scanned Dockerfile also fails on the `escape` and `check`
     parser directives and on a `syntax` directive other than exactly `docker/dockerfile:1` (used by the two Manager
-    images), found in the leading comment block with case-insensitive keys and blanks around `=`; and on an
+    images), found in the leading comment block with case-insensitive keys and blanks around `=` (any other `syntax`
+    value, including another pinned `docker/dockerfile` version, is rejected by design; changing it is a reviewed edit
+    of `ALLOWED_SYNTAX`); on a leading `//` directive line (BuildKit also reads `// syntax=`, also after a `#!` line)
+    and on a file that is a JSON object with a `syntax` key (BuildKit's other syntax-detection form); and on an
     instruction keyword that is not plain ASCII (BuildKit lower-cases keywords with Go's `strings.ToLower`, which
     folds U+0130 to `i` and U+212A to `k`). The parser also trims with the full Go whitespace set, so it would
     still match BuildKit if that list were loosened. Under these rules the gate joins instructions as BuildKit does: a
