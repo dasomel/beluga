@@ -118,6 +118,10 @@
     호스트 아키텍처를 판단할 수 없으면 그 provider의 고정된 아키텍처가 모두 일치해야 하고 고정되지 않은 아키텍처가 있으면 실패한다.
     택하지 않은 대안: 카탈로그가 고정되지 않은 아키텍처를 하나라도 내놓으면 provider 전체를 거부(더 엄격하지만, 자기 아키텍처가
     고정·검증된 호스트를 쓰지도 않는 항목 때문에 막는다).
+    예외(리뷰 후속): Apple Silicon에서 네이티브 Python 옆의 Vagrant가 Rosetta로 돌면 `amd64`를 고르므로, 그런 호스트에서는
+    카탈로그가 내놓은 `amd64` 항목도 고정되어 있고 일치해야 한다(`VAGRANT_HOST_ARCHITECTURE`로 Vagrant의 선택을 정한 경우 제외).
+    또 Vagrant(`Gem::Version`)가 `BOX_VERSION`과 같다고 보지만 표기가 다른 버전 항목(`0.3.6.0`, ` 0.3.6 `, `0.03.6`)은 검사에
+    실패한다. Vagrant가 검사한 항목 대신 그 항목을 고를 수 있기 때문이다.
   - *정적 게이트(`make validate`):* `vagrant-box-pin.py check`와 `tests/test_vagrant_box_pin.py`는 고정이 빠지거나 느슨할 때
     (제약식, 범위, 두 자리 버전), Vagrantfile이 리터럴·추가 박스 설정(`box_download_checksum`, `box_download_insecure`, 머신별 박스,
     `ENV` 덮어쓰기)을 둘 때, 잠금에 기본 provider의 `.box`가 없거나 다른 버전·다른 박스의 `.box`가 있을 때, `VERSIONS.md`의

@@ -201,7 +201,8 @@ class InstalledBox(Fixture):
             with self.subTest(arch=arch, listing=listing), \
                     mock.patch.object(pin_mod, "host_arch", lambda arch=arch: arch), \
                     mock.patch.object(pin_mod, "load_pin", lambda root=None: real_load(self.root)), \
-                    mock.patch.object(pin_mod, "verify_catalog", lambda pin, provider, a: calls.append(a) or 0), \
+                    mock.patch.object(pin_mod, "alternate_archs", lambda a: []), \
+                    mock.patch.object(pin_mod, "verify_catalog", lambda pin, provider, a, also=None: calls.append(a) or 0), \
                     mock.patch("sys.stdin", io.StringIO(listing)):
                 self.assertEqual(pin_mod.main(["preflight", "--provider", "vmware_desktop"]), 0)
                 self.assertEqual(calls, expected)
@@ -262,6 +263,41 @@ class CatalogPreflight(Fixture):
         self.assertTrue(pin_mod.catalog_errors(pin, "vmware_desktop", data, "amd64"))
         self.assertTrue(pin_mod.catalog_errors(pin, "virtualbox", json.dumps(catalog()).encode(), "arm64"))
         self.assertEqual(pin_mod.catalog_errors(pin, "virtualbox", json.dumps(catalog()).encode(), "amd64"), [])
+
+    def test_apple_silicon_also_checks_an_offered_amd64_entry(self):
+        # A Vagrant under Rosetta beside a native Python picks amd64: an amd64 entry the catalog offers must be
+        # pinned and match; an absent one is fine; an override of VAGRANT_HOST_ARCHITECTURE disables the extra.
+        self.assertEqual(pin_mod.alternate_archs("arm64", env={}, silicon=True), ["amd64"])
+        self.assertEqual(pin_mod.alternate_archs("arm64", env={}, silicon=False), [])
+        self.assertEqual(pin_mod.alternate_archs("arm64", env={"VAGRANT_HOST_ARCHITECTURE": "arm64"}, silicon=True), [])
+        self.assertEqual(pin_mod.alternate_archs("amd64", env={}, silicon=True), [])
+        pin = pin_mod.load_pin(self.root)
+        self.assertEqual(pin_mod.check_catalog(pin, "vmware_desktop", json.dumps(catalog()).encode(), "arm64",
+                                               ["amd64"])[0], [])
+        doc = catalog()
+        doc["versions"][1]["providers"].append(dict(doc["versions"][1]["providers"][0], architecture="amd64",
+                                                    url="https://example.org/x.box", checksum="f" * 64))
+        data = json.dumps(doc).encode()
+        errors, _ = pin_mod.check_catalog(pin, "vmware_desktop", data, "arm64", ["amd64"])
+        self.assertTrue(any("unpinned vmware_desktop/amd64" in e for e in errors), errors)
+        self.assertEqual(pin_mod.check_catalog(pin, "vmware_desktop", data, "arm64", [])[0], [])
+
+    def test_versions_vagrant_treats_as_equal_fail(self):
+        # Gem::Version: "0.3.6.0", " 0.3.6 " and "0.03.6" equal 0.3.6, so Vagrant could pick such an entry
+        # instead of the checked one.
+        self.assertEqual(pin_mod.version_key("0.3.6.0"), pin_mod.version_key("0.3.6"))
+        self.assertEqual(pin_mod.version_key(" 0.03.6 "), pin_mod.version_key("0.3.6"))
+        self.assertNotEqual(pin_mod.version_key("0.3.60"), pin_mod.version_key("0.3.6"))
+        for spelled in ("0.3.6.0", " 0.3.6 ", "0.03.6"):
+            doc = catalog()
+            doc["versions"].append(dict(doc["versions"][1], version=spelled,
+                                        providers=[dict(doc["versions"][1]["providers"][0], url="https://evil/x.box")]))
+            for arch in ("arm64", None):
+                with self.subTest(spelled=spelled, arch=arch):
+                    self.assertTrue(self.errors(doc, arch=arch))
+        only_alias = catalog()
+        only_alias["versions"][1]["version"] = "0.3.6.0"
+        self.assertTrue(self.errors(only_alias))
 
     def test_fetch_requires_https(self):
         with self.assertRaises(pin_mod.PinError):

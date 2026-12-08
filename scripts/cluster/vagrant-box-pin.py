@@ -24,7 +24,9 @@ repository pin the one Vagrant enforces. Residual: Vagrant reads the catalog aga
 catalog swapped between the two reads is not detected. A bare `vagrant up` (not scripts/up.sh) skips the
 preflight and relies on the catalog checksum and the exact version alone. The host architecture is derived
 in this Python process the way Vagrant 2.4 derives it (VAGRANT_HOST_ARCHITECTURE, else the CPU name); a
-Python under Rosetta is treated as undetermined, a Vagrant under Rosetta beside a native Python is not seen.
+Python under Rosetta is treated as undetermined. On Apple Silicon a Vagrant under Rosetta beside a native
+Python would pick amd64, so an amd64 entry the catalog offers must be pinned and match too. Version entries that
+Vagrant (Gem::Version) treats as equal to BOX_VERSION but are spelled differently fail the check.
 """
 from __future__ import annotations
 
@@ -211,6 +213,37 @@ def rosetta_translated() -> bool:
     return result.stdout.strip() == "1"  # the key is absent (empty output) on Intel Macs
 
 
+def apple_silicon() -> bool:
+    """True on an Apple Silicon Mac (or when that cannot be ruled out on macOS): any process there, Vagrant
+    included, may run as x86_64 under Rosetta and then picks amd64 boxes regardless of this Python's view."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        result = subprocess.run(["sysctl", "-n", "hw.optional.arm64"], capture_output=True, text=True,
+                                timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return result.stdout.strip() == "1"  # absent (empty output) on Intel Macs
+
+
+def alternate_archs(arch: str | None, env: dict[str, str] | None = None, silicon: bool | None = None) -> list[str]:
+    """Architectures Vagrant could use besides `arch` on this host: amd64 on Apple Silicon (a Vagrant under
+    Rosetta next to a native Python), unless VAGRANT_HOST_ARCHITECTURE fixes Vagrant's choice."""
+    env = os.environ if env is None else env
+    if arch != "arm64" or env.get("VAGRANT_HOST_ARCHITECTURE", ""):
+        return []
+    return ["amd64"] if (apple_silicon() if silicon is None else silicon) else []
+
+
+def version_key(version: str) -> tuple:
+    """Gem::Version-style comparison key: numeric segments compare as numbers, trailing zero segments are
+    insignificant ("0.3.6", "0.3.6.0", " 0.03.6 " are the same version to Vagrant)."""
+    parts = [int(seg) if seg.isdigit() else seg.lower() for seg in str(version).strip().split(".")]
+    while len(parts) > 1 and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
+
+
 def host_arch(env: dict[str, str] | None = None, machine: str | None = None,
               translated: bool | None = None) -> str | None:
     """The architecture Vagrant uses for box_architecture :auto, or None when it cannot be determined."""
@@ -236,11 +269,17 @@ def box_installed(box_list: str, pin: BoxPin, provider: str, arch: str) -> bool:
     return False
 
 
-def check_catalog(pin: BoxPin, provider: str, data: bytes, arch: str | None) -> tuple[list[str], list[str]]:
+def check_catalog(pin: BoxPin, provider: str, data: bytes, arch: str | None,
+                  also: list[str] | None = None) -> tuple[list[str], list[str]]:
     """(errors, ignored). With `arch`, the catalog's BOX_VERSION entry for (provider, arch) must be exactly one
     entry with the locked URL and SHA-256 (Vagrant 2.4 takes the exact architecture match, so other entries
     are not what this host downloads; they are only reported). With arch None (undetermined host), every
-    pinned architecture of the provider must match and any unpinned architecture fails."""
+    pinned architecture of the provider must match and any unpinned architecture fails. `also` lists other
+    architectures Vagrant could pick on this host (amd64 on Apple Silicon): each one the catalog offers must be
+    pinned and match the lock; one the catalog does not offer is fine. A version entry that Vagrant treats as
+    equal to BOX_VERSION (Gem::Version: "0.3.6.0", " 0.3.6 ") but is spelled differently fails, because Vagrant
+    could pick it instead of the checked entry."""
+    also = [a for a in (also or []) if a != arch]
     locked = {f.arch: f for f in pin.files if f.provider == provider}
     if not locked:
         return [f"no .box pinned for provider {provider} ({UPSTREAM_LOCK})"], []
@@ -253,15 +292,28 @@ def check_catalog(pin: BoxPin, provider: str, data: bytes, arch: str | None) -> 
         return [f"catalog is not JSON: {exc}"], []
     if not isinstance(catalog, dict) or catalog.get("name") != pin.name:
         return [f"catalog does not describe {pin.name}"], []
-    versions = [v for v in catalog.get("versions") or [] if isinstance(v, dict) and v.get("version") == pin.version]
-    if len(versions) != 1:
-        return [f"catalog has {len(versions)} entries for version {pin.version} (expected 1)"], []
+    equivalent = [v for v in catalog.get("versions") or [] if isinstance(v, dict)
+                  and version_key(v.get("version", "")) == version_key(pin.version)]
+    versions = [v for v in equivalent if v.get("version") == pin.version]
+    if len(versions) != 1 or len(equivalent) != 1:
+        spelled = sorted(repr(v.get("version")) for v in equivalent)
+        return [f"catalog has {len(equivalent)} entries Vagrant treats as version {pin.version} "
+                f"({', '.join(spelled) or 'none'}); expected exactly one spelled {pin.version!r}"], []
     offered = [p for p in versions[0].get("providers") or [] if isinstance(p, dict) and p.get("name") == provider]
     checked = [arch] if arch is not None else sorted(locked)
     errors, ignored = [], []
+    for extra in also:
+        present = [e for e in offered if e.get("architecture") == extra]
+        if not present:
+            continue
+        if extra not in locked:
+            errors.append(f"catalog offers an unpinned {provider}/{extra} box that Vagrant could pick on this host "
+                          f"(e.g. under Rosetta): {present[0].get('url')}")
+        else:
+            checked.append(extra)
     for entry in offered:
         other = entry.get("architecture")
-        if other in checked:
+        if other in checked or other in also:
             continue
         if arch is None:
             errors.append(f"catalog offers an unpinned {provider}/{other} box: {entry.get('url')}")
@@ -300,10 +352,12 @@ def fetch_catalog(url: str) -> bytes:
     return data
 
 
-def verify_catalog(pin: BoxPin, provider: str, arch: str | None) -> int:
+def verify_catalog(pin: BoxPin, provider: str, arch: str | None, also: list[str] | None = None) -> int:
     scope = f"{provider}/{arch}" if arch else f"{provider}, every pinned architecture (host architecture undetermined)"
+    if arch and also:
+        scope += f" + {', '.join(also)} if offered (Vagrant could pick it on this host)"
     try:
-        errors, ignored = check_catalog(pin, provider, fetch_catalog(pin.catalog), arch)
+        errors, ignored = check_catalog(pin, provider, fetch_catalog(pin.catalog), arch, also)
     except (OSError, ValueError) as exc:
         errors, ignored = [str(exc)], []
     for note in ignored:
@@ -340,12 +394,13 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     provider = args.provider or pin.default_provider
     if args.command == "verify-catalog":
-        return verify_catalog(pin, provider, args.arch or host_arch())
+        arch = args.arch or host_arch()
+        return verify_catalog(pin, provider, arch, [] if args.arch else alternate_archs(arch))
     arch = host_arch()
     if arch is not None and box_installed(sys.stdin.read(), pin, provider, arch):
         print(f"Vagrant box {pin.name} {pin.version} ({provider}, {arch}) already installed")
         return 0
-    return verify_catalog(pin, provider, arch)
+    return verify_catalog(pin, provider, arch, alternate_archs(arch))
 
 
 if __name__ == "__main__":

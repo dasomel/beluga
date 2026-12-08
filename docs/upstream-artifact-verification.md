@@ -138,6 +138,11 @@ This section supersedes the rows and statements below where they disagree; secti
     architecture is undetermined, every pinned architecture of the provider must match and an unpinned one fails.
     Alternative not chosen: keep rejecting the whole provider when the catalog offers any unpinned architecture
     (stricter, but it blocks hosts whose own architecture is pinned and verified, for an entry they never use).
+    Exceptions (review follow-up): on Apple Silicon a Vagrant running under Rosetta beside a native Python would
+    pick `amd64`, so on such a host an `amd64` entry the catalog offers must also be pinned and match (unless
+    `VAGRANT_HOST_ARCHITECTURE` fixes Vagrant's choice); and a version entry that Vagrant (`Gem::Version`) treats as
+    equal to `BOX_VERSION` but spells differently (`0.3.6.0`, ` 0.3.6 `, `0.03.6`) fails the check, because Vagrant
+    could take it instead of the checked entry.
   - *Static gate (`make validate`):* `vagrant-box-pin.py check` and `tests/test_vagrant_box_pin.py` fail when the pin is
     incomplete or loose (constraint, range, two-part version), when the Vagrantfile sets a literal or extra box
     setting (`box_download_checksum`, `box_download_insecure`, a per-machine box, an `ENV` override), when the lock has
