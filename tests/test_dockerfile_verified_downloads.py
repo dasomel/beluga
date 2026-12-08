@@ -383,7 +383,8 @@ class StructuralRules(unittest.TestCase):
 
     def test_dockerfile_discovery_names(self):
         for name in ("Dockerfile", "Dockerfile.dev", "app.Dockerfile", "x.dockerfile", "Containerfile",
-                     "Containerfile.ci", "dockerfile", "dockerfile.dev", "containerfile"):
+                     "Containerfile.ci", "dockerfile", "dockerfile.dev", "containerfile", "app.containerfile",
+                     "app.Containerfile"):
             self.assertTrue(vd.is_dockerfile_name(name), name)
         for name in ("Dockerfile.dockerignore", "docker-compose.yml", "README.md", "dockerfile_verified_downloads.py"):
             self.assertFalse(vd.is_dockerfile_name(name), name)

@@ -35,12 +35,22 @@ SEAWEED = "docker.io/chrislusf/seaweedfs:4.41@sha256:43b768cd62b00d132439cda881b
 PLUGIN = "ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0@sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882"
 SIDECAR = ("ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0@sha256:"
            "c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0")
-# The image references present when D-UPS-17 landed (file -> literal reference).
+CURL = "curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13"
+FLINK = ("ghcr.io/dasomel/beluga-flink:sha-7b897d214759c3c0989b4338fa91b4bac05c3dab@sha256:"
+         "d3a9b60ac8e0ae919787d67da21ab10aaeea2aa06fba3c6d2d489e088eb030c7")
+# The image references present when D-UPS-17 landed (file -> literal reference), plus the tests/ probe images D-UPS-18
+# added to the scan (the curl probe in 13 live tests, the Flink image test 13 expects).
 EXPECTED = {
     "scripts/cluster/10-dnsmasq.sh": BUSYBOX,
     "scripts/ops/seaweedfs-fsync-crash-test.sh": SEAWEED,
     "scripts/gitops/barman-cloud-plugin/plugin-deployment.yaml": PLUGIN,
     "scripts/gitops/barman-cloud-plugin/sidecar-image.yaml": SIDECAR,
+    "tests/13-flink-sql-idempotent.sh": FLINK,
+    **{f"tests/{name}.sh": CURL for name in (
+        "08-apisix-admin-restrict", "09-seaweedfs-authz-live", "12-gateway-route-consistency", "16-lakehouse-netpol",
+        "39-orchestration-netpol", "40-analytics-netpol", "41-database-netpol", "42-streaming-netpol",
+        "43-cert-manager-netpol", "44-argocd-netpol", "45-iam-netpol", "46-platform-system-netpol",
+        "47-storage-netpol")},
 }
 SIDECAR_B64 = base64.b64encode(SIDECAR.encode()).decode()
 
@@ -53,7 +63,7 @@ class BootstrapImageLockTests(unittest.TestCase):
     def copy_tree(self) -> Path:
         tmp = Path(tempfile.mkdtemp(prefix="bootstrap-lock-"))
         self.addCleanup(shutil.rmtree, tmp, True)
-        for top in ("scripts", "csp"):
+        for top in ("scripts", "csp", "tests"):
             shutil.copytree(ROOT / top, tmp / top, ignore=shutil.ignore_patterns("__pycache__", ".terraform"))
         return tmp
 

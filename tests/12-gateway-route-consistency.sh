@@ -33,7 +33,7 @@ trap 'kubectl -n "${PROBE_NS}" delete pod "${PROBE_POD}" --ignore-not-found --wa
 # 프로브는 HTTP 코드를 마지막 줄에 덧붙여 "무응답 / HTTP 오류 / 개수 불일치"를 구분한다.
 # 라벨 app=apisix-ingress-controller는 어떤 Service도 선택하지 않음(실측)이라 엔드포인트에 섞이지 않는다.
 kubectl -n "${PROBE_NS}" run "${PROBE_POD}" --restart=Never \
-  --image=curlimages/curl:8.21.0 \
+  --image=curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13 \
   --labels="app=apisix-ingress-controller,beluga-test=12" \
   --command -- sh -c "curl -s --max-time 8 -w '\n%{http_code}' -H 'X-API-KEY: ${ADMIN_KEY}' http://apisix-admin.platform-system.svc.cluster.local:9180/apisix/admin/routes" >/dev/null
 
