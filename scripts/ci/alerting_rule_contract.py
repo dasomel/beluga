@@ -51,6 +51,7 @@ def validate_rule_inputs(data, selectors, jobs):
             # D-ALERT-33: per backup_path, lag over 15 min, or scraped without any offset; exact text, window, severity.
             require(rule['expr'] == '(time() - max by (backup_path) (SeaweedFS_filerSync_sync_offset{job="seaweedfs-backup-sync"}) / 1e9 > 900) or on(backup_path) (up{job="seaweedfs-backup-sync"} == 1 unless on(backup_path) SeaweedFS_filerSync_sync_offset{job="seaweedfs-backup-sync"})' and
                     rule['for'] == '10m' and rule['labels']['severity'] == 'warning', 'backup copy sync rule drift')
+    validate_certificate_rules(data)
     require(jobs['kubelet']['metric_relabel_configs'] == [
         {'source_labels': ['__name__'], 'action': 'keep',
          'regex': 'kubelet_volume_stats_(used|capacity|available)_bytes|kubelet_evictions'},
@@ -113,6 +114,31 @@ def validate_rule_inputs(data, selectors, jobs):
             pipeline_rules['FlinkJobMissing']['for'] == '10m' and
             pipeline_rules['FlinkJobMissing']['labels']['severity'] == 'critical',
             'FlinkJobMissing rule drift')
+
+
+# D-ALERT-35 (#47): exact expression, window and severity per certificate alert. The 1h grace and the 7d floor
+# must stay below the shortest renewBefore in use (360h, barman plugin); see certificate-lifecycle.md 3.1.
+CERTIFICATE_RULES = {
+    'CertificateNotReady': (
+        'certmanager_certificate_ready_status{job="cert-manager",condition="True"} != 1', '15m', 'warning'),
+    'CertificateRenewalOverdue': (
+        'time() - (certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"} > 0) > 3600', '5m', 'warning'),
+    'CertificateExpiringSoon': (
+        '(certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"} > 0) - time() < 604800', '5m', 'critical'),
+}
+
+
+def validate_certificate_rules(data):
+    require('certificates.yml' in data, 'certificate rule file missing')
+    groups = yaml.safe_load(data['certificates.yml'])['groups']
+    require([g['name'] for g in groups] == ['certificates'], 'certificate rule group drift')
+    rules = {r['alert']: r for r in groups[0]['rules']}
+    require(set(rules) == set(CERTIFICATE_RULES) and len(groups[0]['rules']) == len(CERTIFICATE_RULES),
+            'certificate alerts missing or duplicated')
+    for name, (expr, window, severity) in CERTIFICATE_RULES.items():
+        rule = rules[name]
+        require(rule['expr'] == expr and rule['for'] == window and rule['labels']['severity'] == severity,
+                f'{name} rule drift')
 
 
 def validate_wiring(docs, find, chart):
@@ -181,6 +207,13 @@ def validate_memory_inhibition(config):
         'equal': ['node'],
     }
     require(expected in config.get('inhibit_rules', []), 'node memory inhibition missing or drifted')
+    # D-ALERT-35: one notification for a certificate that is both under the floor and renewal-overdue.
+    certificate = {
+        'source_matchers': ['alertname="CertificateExpiringSoon"'],
+        'target_matchers': ['alertname="CertificateRenewalOverdue"'],
+        'equal': ['namespace', 'name'],
+    }
+    require(certificate in config.get('inhibit_rules', []), 'certificate inhibition missing or drifted')
 
 
 RECEIVER_URL_FILE = '/etc/alertmanager-receiver/url'

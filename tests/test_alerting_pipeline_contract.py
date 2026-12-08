@@ -90,6 +90,52 @@ class AlertingPipelineContractTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'keep filter'):
             self.validate()
 
+    def test_certificate_rule_drift_rejected(self):
+        # D-ALERT-35 (#47): grace, floor, Ready selector, window and severity are exact; the file must exist.
+        original = yaml.safe_load(self.data['certificates.yml'])
+        for alert, field, value in (
+                ('CertificateNotReady', 'expr', 'certmanager_certificate_ready_status{job="cert-manager"} != 1'),
+                ('CertificateNotReady', 'for', '1h'),
+                ('CertificateRenewalOverdue', 'expr',
+                 'time() - (certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"} > 0) > 86400'),
+                ('CertificateExpiringSoon', 'expr',
+                 '(certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"} > 0) - time() < 86400'),
+                ('CertificateExpiringSoon', 'labels', {'severity': 'warning'}),
+                # Unguarded: cert-manager exports 0 for a never-issued Certificate, so these would fire at once.
+                ('CertificateRenewalOverdue', 'expr',
+                 'time() - certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"} > 3600'),
+                ('CertificateExpiringSoon', 'expr',
+                 'certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"} - time() < 604800')):
+            with self.subTest(alert=alert, field=field):
+                bad = copy.deepcopy(original)
+                next(r for r in bad['groups'][0]['rules'] if r['alert'] == alert)[field] = value
+                self.data['certificates.yml'] = yaml.safe_dump(bad)
+                with self.assertRaises(ValueError):
+                    self.validate()
+        bad = copy.deepcopy(original)
+        bad['groups'][0]['rules'].pop()
+        self.data['certificates.yml'] = yaml.safe_dump(bad)
+        with self.assertRaisesRegex(ValueError, 'certificate alerts'):
+            self.validate()
+        self.data.pop('certificates.yml')
+        with self.assertRaisesRegex(ValueError, 'certificate rule file missing'):
+            self.validate()
+        self.data['certificates.yml'] = yaml.safe_dump(original)
+        self.validate()
+
+    def test_certificate_inhibition_drift_rejected(self):
+        # D-ALERT-35: ExpiringSoon inhibits RenewalOverdue for the same certificate only.
+        for value in (['namespace'], ['name'], []):
+            with self.subTest(equal=value):
+                bad = copy.deepcopy(self.config)
+                bad['inhibit_rules'][1]['equal'] = value
+                with self.assertRaisesRegex(ValueError, 'certificate inhibition'):
+                    validate_memory_inhibition(bad)
+        bad = copy.deepcopy(self.config)
+        bad['inhibit_rules'].pop(1)
+        with self.assertRaisesRegex(ValueError, 'certificate inhibition'):
+            validate_memory_inhibition(bad)
+
     def test_inhibition_required_even_with_matching_values_override(self):
         # D-ALERT-28: check semantics separately from values equality; cost: fixed
         # memory contract; escape: review together with a future aggregation change.

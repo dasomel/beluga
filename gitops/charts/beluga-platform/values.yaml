@@ -126,6 +126,10 @@ observability:
         - source_matchers: ['alertname="NodeMemoryLow"', 'severity="critical"']
           target_matchers: ['alertname="NodeMemoryLow"', 'severity="warning"']
           equal: [node]
+        # D-ALERT-35: a certificate under the 7d floor is also renewal-overdue; notify once (critical).
+        - source_matchers: ['alertname="CertificateExpiringSoon"']
+          target_matchers: ['alertname="CertificateRenewalOverdue"']
+          equal: [namespace, name]
       receivers:
         - name: "null"
   grafana:

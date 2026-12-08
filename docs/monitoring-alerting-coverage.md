@@ -1,6 +1,25 @@
 # Service-Level Monitoring, Alerting and Incident Response Coverage (Proposal)
 
 
+## Certificate alerts (2026-12-08, #47)
+
+26 rules in 4 groups across the same 14 scrape jobs: one new rule file, no scrape job, component, RBAC or network change.
+
+- **D-ALERT-35:** cert-manager was already scraped (job `cert-manager`, 9402) but no rule used it.
+  `rules/certificates.yml` (group `certificates`) adds `CertificateNotReady` (warning, `Ready != True` for 15m),
+  `CertificateRenewalOverdue` (warning, more than 1h past `renewalTime`, `for: 5m`) and `CertificateExpiringSoon`
+  (critical, `notAfter` under 7 days, `for: 5m`) on `certmanager_certificate_ready_status{condition="True"}`,
+  `certmanager_certificate_renewal_timestamp_seconds` and `certmanager_certificate_not_after_timestamp_seconds`, linked to
+  [certificate lifecycle 3.1](certificate-lifecycle.md#31-certificate-alerts-d-alert-35-2026-12-08). The timestamp rules ignore the 0
+  samples cert-manager exports for a never-issued Certificate, and `CertificateExpiringSoon` inhibits
+  `CertificateRenewalOverdue` for the same `namespace`/`name`. That section records the grace
+  and floor rationale (interim values for its D4) and the response steps.
+- **Evidence.** Metric names and labels measured read-only on the Vagrant cluster (cert-manager v1.21.1, 6 Certificates,
+  2026-12-08); the three expressions return no series there. Static: `check-alerting-pipeline.py`,
+  `tests/test_alerting_pipeline_contract.py`, `vmalert -dryRun` (v1.155.0). **Not live yet:** the rules load only after merge
+  and the ArgoCD sync of `beluga-platform`; `tests/31` then expects 26 rules in 4 groups and one `ready_status` series per
+  live Certificate. Firing is not verified.
+
 ## Internal portal receiver: Beluga Manager (2026-12-03)
 
 Owner decision: for now Alertmanager notifies the internal portal, Beluga Manager, instead of an external channel.
@@ -313,7 +332,7 @@ Metric names are quoted only where an official page was read; other rows say "co
 | Trino | coordinator unavailable; queued/failed query ratio (saturation) | Trino JMX/metrics: **not verified**, confirm | warning |
 | Object storage | volume capacity (PVCs are 5Gi), S3 endpoint availability | kubelet volume stats via kube-prometheus-stack (confirm), blackbox probe | critical at high fill |
 | Identity | Keycloak/OpenLDAP down, login probe failing | blackbox/synthetic probe (reuse tests 06/07/10 logic) | critical |
-| Certificates | expiry inside the renewal window | cert-manager serves metrics on port 9402 [S7]; exact metric names were not on the page read: confirm | warning |
+| Certificates | not Ready (`CertificateNotReady`), renewal overdue (`CertificateRenewalOverdue`), expiry under 7 days (`CertificateExpiringSoon`, D-ALERT-35) | cert-manager controller on port 9402 [S7]: `certmanager_certificate_ready_status`, `certmanager_certificate_renewal_timestamp_seconds`, `certmanager_certificate_not_after_timestamp_seconds` (measured live 2026-12-08; [certificate lifecycle 3.1](certificate-lifecycle.md#31-certificate-alerts-d-alert-35-2026-12-08)) | warning (not Ready 15m, overdue 1h) / critical (under 7 days) |
 | Platform | pod restart rate, node memory/disk pressure, PDB at 0 allowed disruptions | kube-state-metrics / node-exporter of the stack (confirm) | warning |
 
 ### 4.3 Severity and response targets (options, **Owner decision**)

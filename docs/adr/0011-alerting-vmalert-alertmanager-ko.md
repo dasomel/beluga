@@ -70,7 +70,7 @@ Alertmanager를 선택했다. ADR-0010이 사용 중이므로 0011을 쓴다.
   동일 라벨 selector(용량 비교 없음)의 전체 부재 경보와 테스트 31이 보완한다.
   테스트 31은 노드마다 선택된 용량 >1 GiB 시리즈를 요구하고 장치를 출력한다.
   탈출구: mountpoint 라벨이 있는 node-exporter. 경보 이름은 유지한다.
-  `NodeRootFilesystemMetricAbsent`는 15m 후 warning; 규칙은 총 23개(스크레이프 job 14개. D-ALERT-33 전 13개이며 `seaweedfs-backup-sync` job은 백업 사본을 켠 동안에만 있다. D-ALERT-29 Flink 신선도 경보 2개 추가 전 18개, D-ALERT-30 전 20개, D-ALERT-31 kubelet 퇴거 경보 전 21개, D-ALERT-33 백업 사본 경보 전 22개)다.
+  `NodeRootFilesystemMetricAbsent`는 15m 후 warning; 규칙은 총 26개(스크레이프 job 14개. D-ALERT-33 전 13개이며 `seaweedfs-backup-sync` job은 백업 사본을 켠 동안에만 있다. D-ALERT-29 Flink 신선도 경보 2개 추가 전 18개, D-ALERT-30 전 20개, D-ALERT-31 kubelet 퇴거 경보 전 21개, D-ALERT-33 백업 사본 경보 전 22개, D-ALERT-35 인증서 경보 전 23개)다.
   kubelet은 volume stats·node/pod CPU/memory resource(및 Flink 재시작 탐지용
   `container_start_time_seconds`, D-ALERT-21)만 보존한다.
   local-path available bytes는 PVC quota가 아니라 공유 data filesystem 신호다.
@@ -182,6 +182,22 @@ Alertmanager를 선택했다. ADR-0010이 사용 중이므로 0011을 쓴다.
   `amtool check-config`, 고정 Alertmanager에서 실제 Manager 앱·Postgres로의 로컬 전달 실행. 라이브 클러스터 전달은
   아직 확인하지 않았다.
 
+- **D-ALERT-35 — 인증서 경보 (2026-12-08, #47).** `cert-manager` job은 스크레이프되지만 쓰이지 않았다. 네 번째 규칙 파일
+  `certificates.yml`(그룹 `certificates`)이 `CertificateNotReady`
+  (`certmanager_certificate_ready_status{job="cert-manager",condition="True"} != 1`, `15m`, warning),
+  `CertificateRenewalOverdue`(`time() - (certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"} > 0) > 3600`,
+  `5m`, warning), `CertificateExpiringSoon`
+  (`(certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"} > 0) - time() < 604800`, `5m`, critical)을 추가하고
+  [인증서 수명주기](../certificate-lifecycle-ko.md) 3.1에 연결한다. 메트릭 이름·레이블은 라이브 cert-manager v1.21.1 컨트롤러에서
+  읽기 전용으로 실측했다. 두 타임스탬프 게이지는 미발급 Certificate에도 값 0으로 존재하므로 두 규칙은 `> 0` 샘플만 쓰고 그 경우는
+  `CertificateNotReady`에 맡긴다. 같은 `namespace`/`name`에 `CertificateExpiringSoon`이 발생하는 동안 억제 규칙이
+  `CertificateRenewalOverdue`를 누른다. 1h 유예는 실패한 발급에 대한 cert-manager의 첫 1h 재시도를 덮고, 7d 하한은 사용 중인 모든
+  renewBefore(최단 360h, barman 플러그인)보다 낮아 갱신이 며칠 실패한 뒤의 백스톱이다. 둘 다 그 문서의 소유자 결정 D4에 대한
+  잠정값이다. 비용: `renewBefore`나 `duration`이 7d 미만인 인증서는 항상 발생; 컨트롤러가 멈추면 시계열이 사라진다
+  (`ScrapeTargetDown`과 테스트 31 담당). 탈출구: 규칙 파일과 검사기의 값을 함께 조정. 증거: `check-alerting-pipeline.py`,
+  `tests/test_alerting_pipeline_contract.py`, `vmalert -dryRun`, 식의 읽기 전용 라이브 조회(시계열 없음). `beluga-platform`
+  동기화 뒤에만 적재되며 발생은 검증되지 않았다.
+
 ## 노드 보호 후속 작업 (#45 / #408)
 
 D-ALERT-22는 working-set 여유 <15%/5m warning·<10%/2m critical을 추가하며
@@ -192,7 +208,7 @@ Job은 제외하며 커스텀/오퍼레이터 커버리지는 제한된다. D-AL
 확인 불가 시 실패). 가짜 내부 시계 기준 규칙·컴포넌트·RBAC는 추가하지 않는다.
 비용·탈출구·업스트림 확인 메트릭·배포 지원 추론·라이브 확인 항목은
 [커버리지와 대응 절차](../monitoring-alerting-coverage-ko.md)에 기록했다.
-총 규칙은 D-ALERT-29([데이터 신선도](../monitoring-alerting-coverage-ko.md#데이터-신선도-flink-체크포인트-경보-2026-11-28))와 D-ALERT-30, D-ALERT-31([파드 퇴거](../monitoring-alerting-coverage-ko.md#파드-퇴거-경보-2026-11-30-408)), D-ALERT-33([백업 사본 신선도](../monitoring-alerting-coverage-ko.md#백업-사본-신선도-경보-2026-12-02-5)) 이후 23개이며 정적 검사는 라이브 평가나 외부 알림 전달을 입증하지 않는다.
+총 규칙은 D-ALERT-29([데이터 신선도](../monitoring-alerting-coverage-ko.md#데이터-신선도-flink-체크포인트-경보-2026-11-28))와 D-ALERT-30, D-ALERT-31([파드 퇴거](../monitoring-alerting-coverage-ko.md#파드-퇴거-경보-2026-11-30-408)), D-ALERT-33([백업 사본 신선도](../monitoring-alerting-coverage-ko.md#백업-사본-신선도-경보-2026-12-02-5)), D-ALERT-35([인증서 경보](../monitoring-alerting-coverage-ko.md#인증서-경보-2026-12-08-47)) 이후 26개이며 정적 검사는 라이브 평가나 외부 알림 전달을 입증하지 않는다.
 
 ## 검증·미결정
 

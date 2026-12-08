@@ -89,6 +89,9 @@ class ExtractionTest(unittest.TestCase):
         self.assertEqual(self.hosts(rel, link), set())
         coverage = link.replace('runbooks/cdc-slot-wal-retention', 'monitoring-alerting-coverage')
         self.assertEqual(self.hosts(rel, coverage), set())
+        lifecycle = link.replace('runbooks/cdc-slot-wal-retention', 'certificate-lifecycle')
+        self.assertEqual(self.hosts(rel, lifecycle), set())
+        self.assertEqual(self.hosts(rel, lifecycle.replace('.md', '-ko.md')), {('github.com', 'pod-runtime')})
         self.assertEqual(self.hosts('scripts/a.sh', coverage), {('github.com', 'host-install')})
         # The exception is only the declared annotation, never a fetch in that file
         # or a similarly named key in an executable/bootstrap source.

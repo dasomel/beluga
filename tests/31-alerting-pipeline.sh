@@ -171,6 +171,10 @@ def check():
             'flink_jobmanager_job_numberOfCompletedCheckpoints{job="flink",job_name="beluga_cdc_orders"}',
             'flink_jobmanager_job_numberOfCompletedCheckpoints{job="flink",job_name="beluga_cdc_customers"}',
             'flink_jobmanager_job_numberOfCompletedCheckpoints{job="flink",job_name="beluga_events_sessionization"}',
+            # D-ALERT-35 (#47): the internal CA Certificate always exists, so these are never empty.
+            'certmanager_certificate_ready_status{job="cert-manager",condition="True"}',
+            'certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"}',
+            'certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"}',
         )
         # D-ALERT-31: inputs with no samples until the event occurs. Listed for the static
         # selector contract only; presence cannot be required on a healthy cluster.
@@ -202,11 +206,18 @@ def check():
             elif expr.startswith('cnpg_collector_'):
                 require({v['metric'].get('cluster') for v in samples} == {'postgres-main', 'manager-db'},
                         'WAL metric missing on a CNPG cluster: ' + expr)
-        print('PASS all rule input series; host filesystem on every node; slot on postgres-main')
+            elif expr.startswith('certmanager_certificate_ready_status'):
+                # Every live Certificate must be visible to CertificateNotReady. The timestamp series exist
+                # for every Certificate too, with value 0 until it is issued (the rules ignore 0 samples).
+                certs = {(c['metadata']['namespace'], c['metadata']['name'])
+                         for c in kubectl('get', 'certificates.cert-manager.io', '-A', '-o', 'json')['items']}
+                seen = {(v['metric'].get('namespace'), v['metric'].get('name')) for v in samples}
+                require(certs <= seen, f'{expr}: no series for Certificates {sorted(certs - seen)}')
+        print('PASS all rule input series; host filesystem on every node; slot on postgres-main; every Certificate')
         groups = get(va, '/api/v1/rules')['data']['groups']
-        require({g['name'] for g in groups} == {'storage', 'cdc-wal', 'pipeline'}, 'rule groups missing')
+        require({g['name'] for g in groups} == {'storage', 'cdc-wal', 'pipeline', 'certificates'}, 'rule groups missing')
         rules = [r for g in groups for r in g['rules']]
-        require(len(rules) == 23, 'expected 23 rules')
+        require(len(rules) == 26, 'expected 26 rules')
         for rule in rules:
             require(rule.get('health') == 'ok' and not rule.get('lastError'), 'rule evaluation error')
             # BEGIN ALERT_TIMESTAMP
@@ -224,7 +235,7 @@ def check():
         received = get(am, '/api/v2/alerts')
         require(any(a['labels'].get('alertname') == 'Watchdog' and a['status']['state'] in
                     ('active', 'suppressed') for a in received), 'Watchdog absent from Alertmanager')
-        print(f'PASS 3 groups/{len(rules)} healthy evaluated rules; Watchdog firing and delivered to Alertmanager')
+        print(f'PASS 4 groups/{len(rules)} healthy evaluated rules; Watchdog firing and delivered to Alertmanager')
         check_portal(am)
 
 

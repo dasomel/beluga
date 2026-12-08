@@ -1,6 +1,23 @@
 # 서비스 수준 모니터링, 알림 및 인시던트 대응 커버리지 (제안)
 
 
+## 인증서 경보 (2026-12-08, #47)
+
+규칙 26개(그룹 4개), scrape job은 그대로 14개: 규칙 파일 하나 추가. scrape job·컴포넌트·RBAC·네트워크 변경 없음.
+
+- **D-ALERT-35:** cert-manager는 이미 스크레이프되고 있었지만(job `cert-manager`, 9402) 이를 쓰는 규칙이 없었다.
+  `rules/certificates.yml`(그룹 `certificates`)이 `CertificateNotReady`(warning, `Ready != True` 15m),
+  `CertificateRenewalOverdue`(warning, `renewalTime` 후 1h 초과, `for: 5m`), `CertificateExpiringSoon`
+  (critical, `notAfter`까지 7일 미만, `for: 5m`)을 `certmanager_certificate_ready_status{condition="True"}`,
+  `certmanager_certificate_renewal_timestamp_seconds`, `certmanager_certificate_not_after_timestamp_seconds`로 추가한다.
+  타임스탬프 규칙은 cert-manager가 미발급 Certificate에 내보내는 0 샘플을 무시하고, `CertificateExpiringSoon`이 같은 `namespace`/`name`의
+  `CertificateRenewalOverdue`를 억제한다. 링크는 [인증서 수명주기 3.1](certificate-lifecycle-ko.md#31-인증서-알림-d-alert-35-2026-12-08)이며, 유예·하한 근거(그 문서 D4의 잠정값)와
+  대응 절차가 거기 있다.
+- **증거.** 메트릭 이름·레이블은 Vagrant 클러스터에서 읽기 전용으로 실측(cert-manager v1.21.1, Certificate 6개, 2026-12-08). 세 식은
+  거기서 시계열을 반환하지 않는다. 정적: `check-alerting-pipeline.py`, `tests/test_alerting_pipeline_contract.py`, `vmalert -dryRun`(v1.155.0).
+  **아직 라이브 아님:** 규칙은 머지와 `beluga-platform` ArgoCD 동기화 뒤에만 적재된다. 그 뒤 `tests/31`은 4개 그룹 26개 규칙과 라이브
+  Certificate마다 `ready_status` 시계열 하나를 기대한다. 발생(firing)은 검증되지 않았다.
+
 ## 내부 포털 수신자: Beluga Manager (2026-12-03)
 
 소유자 결정: 당분간 Alertmanager는 외부 채널 대신 내부 포털인 Beluga Manager로 통지한다. D-ALERT-34
@@ -300,7 +317,7 @@ Date를 읽고 미래 heartbeat/시차를 거부해야 한다. 별도 승인된 
 | Trino | 코디네이터 사용 불가. 큐 대기/실패 쿼리 비율(포화) | Trino JMX/메트릭: **미검증**, 확인 | warning |
 | 오브젝트 스토리지 | 볼륨 용량(PVC는 5Gi), S3 엔드포인트 가용성 | kube-prometheus-stack의 kubelet 볼륨 통계(확인), blackbox 프로브 | 사용률이 높으면 critical |
 | 인증/ID | Keycloak/OpenLDAP 다운, 로그인 프로브 실패 | blackbox/synthetic 프로브(tests 06/07/10 로직 재사용) | critical |
-| 인증서 | 갱신 윈도우 안에서 만료 임박 | cert-manager는 포트 9402에서 메트릭 제공 [S7]. 정확한 메트릭 이름은 읽은 페이지에 없었음: 확인 | warning |
+| 인증서 | Ready 아님(`CertificateNotReady`), 갱신 지연(`CertificateRenewalOverdue`), 만료 7일 미만(`CertificateExpiringSoon`, D-ALERT-35) | 포트 9402의 cert-manager 컨트롤러 [S7]: `certmanager_certificate_ready_status`, `certmanager_certificate_renewal_timestamp_seconds`, `certmanager_certificate_not_after_timestamp_seconds`(2026-12-08 라이브 실측; [인증서 수명주기 3.1](certificate-lifecycle-ko.md#31-인증서-알림-d-alert-35-2026-12-08)) | warning(Ready 아님 15m, 지연 1h) / critical(7일 미만) |
 | 플랫폼 | 파드 재시작 비율, 노드 메모리/디스크 압박, 허용 중단 0인 PDB | 스택의 kube-state-metrics / node-exporter(확인) | warning |
 
 ### 4.3 심각도와 대응 목표 (선택지, **Owner decision**)

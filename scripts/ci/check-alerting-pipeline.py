@@ -33,6 +33,9 @@ METRICS = {
     'flink_jobmanager_Status_JVM_CPU_Time', 'container_start_time_seconds',
     'flink_jobmanager_job_numberOfCompletedCheckpoints', 'flink_jobmanager_job_numberOfFailedCheckpoints',
     'kubelet_evictions', 'SeaweedFS_filerSync_sync_offset',
+    # D-ALERT-35 (#47): cert-manager v1.21.1 controller metrics, measured live 2026-12-08.
+    'certmanager_certificate_ready_status', 'certmanager_certificate_renewal_timestamp_seconds',
+    'certmanager_certificate_not_after_timestamp_seconds',
 }
 # D-ALERT-10: deliberately bounded lexer rejects unreviewed metric/function names.
 # Cost: new PromQL syntax needs a reviewed extension; escape: use a real offline evaluator.
@@ -40,10 +43,11 @@ FUNCTIONS = {'vector', 'time', 'absent', 'absent_over_time', 'rate', 'min', 'max
 OPERATORS = {'and', 'or', 'unless', 'bool'}
 FLINK_ALERTS = {'FlinkNoRunningJobs', 'FlinkJobManagerRestarting', 'FlinkCheckpointsStalled', 'FlinkCheckpointsFailing',
                 'FlinkJobMissing'}
+CERT_ALERTS = {'CertificateNotReady', 'CertificateRenewalOverdue', 'CertificateExpiringSoon'}
 ALERTS = {'NodeRootFilesystemMetricAbsent', 'NodeRootFilesystemLow', 'DataFilesystemLow', 'ReplicationSlotRetainedWALHigh',
           'ReplicationSlotInactive', 'PgWalDirectoryLarge', 'WalArchiveBacklog',
           'ScrapeTargetDown', 'Watchdog', 'NodeMemoryLow', 'NodeMemoryMetricsMissing', 'ContainerRestartingFrequently',
-          'KubeletPodEvictions', 'BackupCopySyncStalled'} | FLINK_ALERTS
+          'KubeletPodEvictions', 'BackupCopySyncStalled'} | FLINK_ALERTS | CERT_ALERTS
 # Alerts shipped as a warning + critical pair; every other alert has exactly one rule.
 TWO_TIER_ALERTS = {'NodeRootFilesystemLow', 'DataFilesystemLow', 'ReplicationSlotRetainedWALHigh', 'NodeMemoryLow'}
 
@@ -71,7 +75,7 @@ def auth(config):
 
 def validate(docs, expected_config):
     data = find(docs, 'ConfigMap', 'vmalert-rules')['data']
-    require(set(data) == {'storage.yml', 'cdc-wal.yml', 'pipeline.yml'}, 'rule ConfigMap keys drift')
+    require(set(data) == {'storage.yml', 'cdc-wal.yml', 'pipeline.yml', 'certificates.yml'}, 'rule ConfigMap keys drift')
     selectors = live_selectors(ROOT)
     covered_metrics = {s.split("{", 1)[0] for s in selectors} | {"up"}
     names = set()
@@ -99,7 +103,9 @@ def validate(docs, expected_config):
                                                 'KubeletPodEvictions'} else
                                     '/docs/runbooks/flink-ha-broken-checkpoint.md'
                                     if name in FLINK_ALERTS else
-                                    '/docs/ha-dr-objectives.md' if name == 'BackupCopySyncStalled' else '/docs/runbooks/cdc-slot-wal-retention.md')
+                                    '/docs/ha-dr-objectives.md' if name == 'BackupCopySyncStalled' else
+                                    '/docs/certificate-lifecycle.md' if name in CERT_ALERTS else
+                                    '/docs/runbooks/cdc-slot-wal-retention.md')
                 require(annotations['runbook_url'].endswith(expected_runbook),
                         'runbook path drift')
                 expr = rule.get('expr')
@@ -244,6 +250,11 @@ def self_test(docs, config):
         if replacement is not None:
             args.append(f'-{flag}={replacement}')
 
+    def corrupt_certificates(d, old, new):
+        data = find(d, 'ConfigMap', 'vmalert-rules')['data']
+        require(old in data['certificates.yml'], f'fixture anchor missing: {old}')
+        data['certificates.yml'] = data['certificates.yml'].replace(old, new)
+
     def corrupt_node(d, old, new):
         cm = find(d, 'ConfigMap', 'vmalert-rules')['data']
         cm['pipeline.yml'] = cm['pipeline.yml'].replace(old, new)
@@ -285,6 +296,18 @@ def self_test(docs, config):
                 '|container_start_time_seconds', '')}),
         lambda d: corrupt_filesystem(d, '> 900', '> 86400'),
         lambda d: corrupt_filesystem(d, 'max by (backup_path)', 'max'),
+        # D-ALERT-35: certificate grace, floor, Ready selector and the rule file itself.
+        lambda d: corrupt_certificates(d, '> 3600', '> 86400'),
+        lambda d: corrupt_certificates(d, '< 604800', '< 86400'),
+        lambda d: corrupt_certificates(d, ',condition="True"', ''),
+        # cert-manager exports 0 for a never-issued Certificate; the `> 0` guards must stay.
+        lambda d: corrupt_certificates(d, '(certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"} > 0)',
+                                       'certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"}'),
+        lambda d: corrupt_certificates(d, '(certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"} > 0)',
+                                       'certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"}'),
+        lambda d: corrupt_certificates(d, 'severity: critical', 'severity: warning'),
+        lambda d: corrupt_certificates(d, 'certificate-lifecycle.md', 'cdc-slot-wal-retention.md'),
+        lambda d: find(d, 'ConfigMap', 'vmalert-rules')['data'].pop('certificates.yml'),
     ]
     # D-ALERT-33: follower fixtures only where beluga-data renders the follower (a single-node lab
     # disables the copy and its scrape job, e.g. `--values` with the Colima settings), and the
@@ -333,7 +356,7 @@ def self_test(docs, config):
     good = copy.deepcopy(docs)
     find(good, 'ConfigMap', 'alertmanager-config')['data']['alertmanager.yml'] = yaml.safe_dump(override)
     validate(good, override)
-    print(f'PASS: {len(mutations) + 2} negative fixtures rejected (rules, YAML, RBAC, auth/TLS, pin, receiver, Flink'
+    print(f'PASS: {len(mutations) + 2} negative fixtures rejected (rules, YAML, RBAC, auth/TLS, pin, receiver, Flink, certificates'
           f'{", backup copy" if sync_containers else ""}); receiver override accepted')
 
 

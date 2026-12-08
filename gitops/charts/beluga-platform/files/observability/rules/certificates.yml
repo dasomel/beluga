@@ -1,0 +1,48 @@
+# D-ALERT-35 (#47): cert-manager certificate health, renewal and expiry. Only the controller target
+# (cert-manager:9402, job cert-manager) exports certmanager_certificate_* (labels name, namespace,
+# issuer_name, issuer_kind; ready_status also condition); measured live on v1.21.1, 2026-12-08.
+# Every Certificate cert-manager manages is covered, including ones the repository does not define
+# (barman-cloud plugin, renewBefore 360h). A stopped controller removes the series: ScrapeTargetDown
+# and test 31 (series required) cover that. Cost: grace and floor below are implementation choices for
+# certificate-lifecycle D4, not owner-tuned. Escape: tune them in this file once D4 is decided.
+# v1.21.1 exports the renewal and notAfter gauges as 0 for a Certificate without that status (never
+# issued; pkg/metrics/certificates_test.go), so both timestamp rules keep only `> 0` samples and a
+# never-issued Certificate is left to CertificateNotReady. CertificateExpiringSoon inhibits
+# CertificateRenewalOverdue for the same namespace/name in Alertmanager (values.yaml).
+groups:
+- name: certificates
+  interval: 30s
+  rules:
+  - alert: CertificateNotReady
+    expr: certmanager_certificate_ready_status{job="cert-manager",condition="True"} != 1
+    for: 15m
+    labels:
+      severity: warning
+    annotations:
+      summary: Certificate {{ $labels.namespace }}/{{ $labels.name }} not Ready
+      description: cert-manager reports Ready != True for 15m (issuer {{ $labels.issuer_kind }}/{{ $labels.issuer_name }}). Issuance or validation is failing; the Secret may hold an old or no certificate. Check kubectl describe certificate and its CertificateRequest.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/certificate-lifecycle.md
+  # Grace 1h: the in-cluster CA and self-signed issuers sign at once, and cert-manager retries a failed
+  # issuance after 1h (then exponentially), so 1h + 5m past renewalTime means the first attempt failed
+  # and its first retry did not succeed. With the shortest live renewBefore (360h) at least ~14 days remain.
+  - alert: CertificateRenewalOverdue
+    expr: time() - (certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"} > 0) > 3600
+    for: 5m
+    labels:
+      severity: warning
+    annotations:
+      summary: Certificate {{ $labels.namespace }}/{{ $labels.name }} renewal overdue
+      description: Automatic renewal was due {{ $value }}s ago (>1h) and has not completed. The current certificate is still valid; check the Certificate Issuing condition, CertificateRequest events and the issuer {{ $labels.issuer_kind }}/{{ $labels.issuer_name }}.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/certificate-lifecycle.md
+  # Backstop floor 7d: below every renewBefore in use (repository 720h, barman plugin 360h), so on a
+  # working renewal path it cannot fire; it fires only after renewal has failed for 8+ days, or for a
+  # certificate whose renewBefore or duration is under 7d. Cost: such a short-lived certificate always fires.
+  - alert: CertificateExpiringSoon
+    expr: (certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"} > 0) - time() < 604800
+    for: 5m
+    labels:
+      severity: critical
+    annotations:
+      summary: Certificate {{ $labels.namespace }}/{{ $labels.name }} expires in under 7 days
+      description: notAfter is {{ $value }}s away (<7d) and renewal has not replaced it. Clients will fail TLS at expiry. Fix the issuer, then cmctl renew {{ $labels.name }} -n {{ $labels.namespace }} and verify the consumer reloaded the Secret.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/certificate-lifecycle.md

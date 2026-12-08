@@ -92,10 +92,53 @@ Every external fact below carries its source ID; URLs and access date (2026-10-0
 |---|---|---|
 | Inventory for all production TLS endpoints | **Partial** | Static inventory of cert-manager Certificates exists and is not persisted ([`development.md:149-206`](development.md#L149-L206)); no owner/purpose field; CNPG, Strimzi, k3s, Cilium certificates are not in it; "production profile" is not defined yet (see environment profiles) |
 | Renewal automated or repeatable, tested before expiry | **Partial** | cert-manager renews automatically by design [S1]; no renewal has been exercised, and no test forces one |
-| Expiry alerts actionable | **Not met** | No monitoring stack deployed; no alert rule; no expiry check in preflight/release |
+| Expiry alerts actionable | **Partial (rules in the chart, 2026-12-08)** | Three vmalert rules on cert-manager metrics (3.1, D-ALERT-35). Not yet live: they load only after merge and the ArgoCD sync of `beluga-platform`; no alert has been fired by a test certificate; certificates outside cert-manager (C4-C7) and preflight/release checks are not covered |
 | Rotation without manual manifest editing | **Partial (CA)** | Leaf rotation needs no manifest edit. CA trust distribution is a one-shot Sync-hook Job that overwrites with a single CA, so a CA key rotation has no overlap window (analysis, not tested) |
 | Invalid/expired certificates fail closed | **Partial** | Untrusted-CA rejection is tested live (`tests/10`); expired and hostname-mismatch cases have no test |
 | Secure-profile validation verifies trust-chain distribution | **Not met** | Inventory gate compares issuers/hosts statically only; no live check of ConfigMap contents or chain |
+
+### 3.1 Certificate alerts (D-ALERT-35, 2026-12-08)
+
+The vmalert stack of [ADR-0011](adr/0011-alerting-vmalert-alertmanager.md) already scraped the cert-manager controller
+(job `cert-manager`, port 9402), but no rule used its metrics. `gitops/charts/beluga-platform/files/observability/rules/certificates.yml`
+adds the three signals of 4.2 for every Certificate cert-manager manages (including the barman-cloud plugin's two, which this
+repository does not define):
+
+| Alert | Expression | `for` | Severity |
+|---|---|---|---|
+| `CertificateNotReady` | `certmanager_certificate_ready_status{job="cert-manager",condition="True"} != 1` | 15m | warning |
+| `CertificateRenewalOverdue` | `time() - (certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"} > 0) > 3600` | 5m | warning |
+| `CertificateExpiringSoon` | `(certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"} > 0) - time() < 604800` | 5m | critical |
+
+- **Metric names are measured, not assumed.** Read-only queries against VictoriaMetrics on the Vagrant cluster
+  (cert-manager v1.21.1, 2026-12-08): `ready_status` has one series per Certificate and `condition` (True/False/Unknown),
+  labels `name`, `namespace`, `issuer_name`, `issuer_kind`; `renewal_timestamp_seconds` and `not_after_timestamp_seconds`
+  have one series per Certificate (6 of 6). For a Certificate without that status (never issued) cert-manager exports the
+  series with value 0 (upstream `pkg/metrics/certificates_test.go` at v1.21.1), so both timestamp rules keep only samples
+  `> 0`; a never-issued Certificate is left to `CertificateNotReady`. `not_after` equals the older `expiration_timestamp_seconds` on every
+  series; the rules use `not_after`. Only the controller target exports them (cainjector and webhook do not).
+- **Grace 1h (implementation choice for D4).** The in-cluster CA and self-signed issuers sign at once; cert-manager retries
+  a failed issuance with a delay growing exponentially from 1h to 32h by default, and ephemeral failures within 5 minutes [S5], so 1h + 5m past `renewalTime` means the first attempt
+  and its first retry both failed. Alternative: a longer grace (for example 24h) for issuers that need external validation; none is used here.
+- **Floor 7d (implementation choice for D4).** It sits below every `renewBefore` in use (repository leaves 720h, CA 2920h,
+  barman plugin 360h), so on a working renewal path it never fires; it fires only after renewal has failed for 8 or more days,
+  or for a certificate whose `renewBefore` or `duration` is under 7 days (none today; such a certificate would always fire).
+  Alternative: a floor relative to each certificate's own renewal window; not needed while the overdue alert covers that window.
+- **Live read-only check of the expressions (2026-12-08):** all three return no series, and with the timestamps replaced by 0 (`* 0`, the never-issued case) the two guarded expressions still return none; the nearest renewal is 49 days
+  away and the nearest `notAfter` 79 days away. The live vmalert still evaluates 23 rules in 3 groups; the 26 rules in 4 groups
+  appear only after merge and the ArgoCD sync of `beluga-platform`, confirmed by `tests/31` (which now also requires the three
+  input series and one `ready_status` series per live Certificate).
+- **Static gates:** `check-alerting-pipeline.py` (exact expression, window and severity per alert, runbook link, six negative
+  fixtures) and `tests/test_alerting_pipeline_contract.py`; `vmalert -dryRun` with the pinned v1.155.0 image parses all four files.
+- **Duplicate notification:** a certificate under the floor is also overdue; Alertmanager inhibits
+  `CertificateRenewalOverdue` while `CertificateExpiringSoon` fires for the same `namespace` and `name`
+  (`observability.alertmanager.config.inhibit_rules`, next to the D-ALERT-27 memory inhibition).
+- **Not covered:** a stopped controller removes the series (`ScrapeTargetDown` on `up{job="cert-manager"}` and test 31 cover it);
+  certificates outside cert-manager (C4-C7); Secret reload by consumers.
+
+Response: `kubectl describe certificate <name> -n <namespace>` and its latest CertificateRequest show the failing
+condition; check the issuer (`kubectl get clusterissuer beluga-internal-ca-issuer`); after the cause is fixed,
+`cmctl renew <name> -n <namespace>` forces a new issuance, then confirm the consumer serves the new certificate (4.3).
 
 ## 4. Proposal (all items Proposed)
 
@@ -143,7 +186,7 @@ without one, a read-only `kubectl` report script is the only mechanism.
 | D1 | Production issuer for external gateway certificates (enterprise CA, public CA, or internal CA only) | Enterprise/public CA for C1 with the internal CA kept for C2; decide after the profile definition |
 | D2 | Custody of the internal root (cluster Secret today) | Keep for non-production; production needs a decision on offline/HSM-backed root |
 | D3 | Whether CNPG certificates move under cert-manager [S3] | Keep CNPG defaults (90d, auto renewal) and monitor them |
-| D4 | Alert floor and grace values | No recommended number (no official source). Choose the floor relative to the repository's renewBefore values (720h leaves, 2920h CA) and the owner's response time; measure first |
+| D4 | Alert floor and grace values | No recommended number (no official source). Interim since D-ALERT-35 (3.1): grace 1h, floor 7d, both below the shortest renewBefore in use (360h); the owner may tune them to their response time |
 | D5 | Monitoring stack (Prometheus/Alertmanager) vs script-only reporting | Decide together with issues #44/#45/#35; recommend a stack |
 | D6 | Whether the inventory is persisted as release evidence | Yes, into the release evidence bundle |
 
@@ -154,7 +197,7 @@ without one, a read-only `kubectl` report script is the only mechanism.
 3. Add expired-certificate and hostname-mismatch cases to the live TLS test; acceptance: both fail closed.
 4. Forced-renewal and consumer-reload test per consumer; acceptance: recorded result per consumer.
 5. Trust-bundle distribution design + drill (4.3); acceptance: CA rotation without a failed handshake.
-6. Alert rules, once D5 is decided; acceptance: a test certificate under the floor raises the alert.
+6. Alert rules: **done in the chart** (3.1, D-ALERT-35, on the vmalert stack of ADR-0011). Remaining acceptance: after the sync, `tests/31` passes with 26 rules, and a test certificate under the floor raises the alert (not exercised).
 7. Fix stale Background statement in the issue (cert-manager is installed) when updating the issue.
 
 ## Sources
@@ -167,3 +210,4 @@ All accessed 2026-10-07.
 | S2 | K3s, Certificate management: https://docs.k3s.io/cli/certificate |
 | S3 | CloudNativePG v1.30.0, Certificates: https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.30.0/docs/src/certificates.md |
 | S4 | cert-manager, Prometheus metrics: https://cert-manager.io/docs/devops-tips/prometheus-metrics/ |
+| S5 | cert-manager, FAQ (failed issuance retries; accessed 2026-12-08): https://cert-manager.io/docs/faq/ |
