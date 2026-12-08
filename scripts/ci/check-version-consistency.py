@@ -8,7 +8,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 VERSIONS_MD = REPO_ROOT / "VERSIONS.md"
 IMAGE_ROW_RE = re.compile(r"`([a-zA-Z0-9./_-]+(?:\.[a-zA-Z0-9./_-]+)*):([A-Za-z0-9._-]+)(?:@(sha256:[a-f0-9]{64}))?`")
-IMAGE_LINE_RE = re.compile(r"\b(?:image|imageName):\s*\"?([a-zA-Z0-9./_-]+(?:\.[a-zA-Z0-9./_-]+)*):([A-Za-z0-9._-]+)(?:@(sha256:[a-f0-9]{64}))?\"?")
+# `image: x` (YAML) and `image="x"` (an Airflow DAG kwarg inside a rendered ConfigMap, D-UPS-15). Comment lines are
+# skipped: a commented reference is not deployed, and the dbt DAGs' tag-only comment would otherwise hide the digest.
+IMAGE_LINE_RE = re.compile(r"\b(?:image|imageName)(?::\s*|\s*=\s*)[\"']?([a-zA-Z0-9./_-]+(?:\.[a-zA-Z0-9./_-]+)*):([A-Za-z0-9._-]+)(?:@(sha256:[a-f0-9]{64}))?[\"']?")
 
 # Optional LDAP UI is documented but not deployed. Operators are verified against
 # their bootstrap pins below instead of being exempted from version checking.
@@ -69,6 +71,8 @@ def inspect(expected: dict[str, tuple[str, str, str | None]], manifest_text: str
         source = re.match(r"^# Source: (.+)$", line)
         if source:
             current_location = source.group(1)
+        if line.lstrip().startswith("#"):
+            continue
         for repo, tag, digest in IMAGE_LINE_RE.findall(line):
             found.setdefault(repo, {}).setdefault((tag, digest), set()).add(current_location)
 
@@ -138,6 +142,13 @@ def self_test() -> None:
     _, errors = inspect(digest_expected, "imageName: example/image:1.2@sha256:" + "b" * 64 + "\n", {})
     if not any("expected digest" in error for error in errors):
         raise AssertionError("rendered imageName digest mismatch should fail")
+    pinned = "image: example/image:1.2@sha256:" + "a" * 64 + "\n"
+    _, errors = inspect(digest_expected, pinned + '        image="example/image:1.2@sha256:' + "b" * 64 + '",\n', {})
+    if not any("expected digest" in error for error in errors):
+        raise AssertionError("a DAG image= kwarg digest mismatch should fail")
+    _, errors = inspect(digest_expected, pinned + "        # Deployment image: example/image:1.2\n", {})
+    if errors:
+        raise AssertionError(f"a commented tag-only reference must not count as deployed: {errors}")
     pin_expected = {
         "strimzi/operator": ("1.2", "Strimzi Kafka Operator", None),
         "cnpg/operator": ("1.3", "CNPG PostgreSQL", None),

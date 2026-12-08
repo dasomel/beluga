@@ -8,6 +8,8 @@
 2) 이미지: 렌더된 차트/평문 매니페스트/Airflow DAG의 모든 이미지는 명시적 non-latest 태그여야 하며
    (분류는 check-image-tag-immutability.py를 재사용), digest 없는 저장소는 보고하되
    image-digest-baseline.yaml에 있는 것만 허용한다.
+3) D-UPS-15: digest로 고정된 배포 이미지는 그 digest가 VERSIONS.md 표의 `repo:tag@sha256:` 고정과 정확히
+   같아야 한다(다른 유효 digest로의 치환 = FAIL). 같은 repo:tag에 digest가 둘 이상 기록돼도 FAIL.
 
 D3: 환경변수 PIN_BASE_REF(예: origin/main)가 있으면 베이스 ref의 베이스라인/천장 대비 증가를 FAIL한다.
 없으면 명시적으로 skip(로컬 실행 보호). CI는 전체 이력을 가져오고 PR 이벤트의
@@ -229,6 +231,45 @@ def evaluate_images(refs: set[str], baseline: dict[str, str], ceiling: int, imm)
     return errors
 
 
+# D-UPS-15 (#103): the deployed digest must be the one recorded in the single source of truth. A digest present in a
+# chart value, template or DAG is not enough: a substituted digest (a different, well-formed sha256) would otherwise
+# pass every gate. VERSIONS.md records `repo:tag@sha256:<64 hex>` in a table row; the deployed (tag, digest) must be
+# exactly one recorded pin. The runtime (containerd) verifies the pulled bytes against the digest; this gate binds
+# the digest to the reviewed source so a substitution is a visible VERSIONS.md change, not a values-only edit.
+VERSIONS_PATH = REPO_ROOT / "VERSIONS.md"
+VERSIONS_PIN = re.compile(r"`([A-Za-z0-9][A-Za-z0-9./_-]*):([A-Za-z0-9._-]+)@(sha256:[0-9a-f]{64})`")
+
+
+def load_versions_pins(text: str) -> dict[tuple[str, str], set[str]]:
+    """(repository, tag) -> recorded digests, from every backticked tag@digest pin in VERSIONS.md table rows."""
+    pins: dict[tuple[str, str], set[str]] = {}
+    for line in text.splitlines():
+        if line.startswith("|"):
+            for repo, tag, digest in VERSIONS_PIN.findall(line):
+                pins.setdefault((repo, tag), set()).add(digest)
+    if not pins:
+        raise ValueError("VERSIONS.md: no repo:tag@sha256 pin found — digest lock coverage silently vanished")
+    return pins
+
+
+def evaluate_digest_lock(refs: set[str], pins: dict[tuple[str, str], set[str]], imm) -> list[str]:
+    """Every digest-pinned deployed reference must equal the one VERSIONS.md pin for its repo:tag."""
+    errors = [f"VERSIONS.md: {repo}:{tag} has {len(digests)} different digests ({', '.join(sorted(digests))}); "
+              "record exactly one" for (repo, tag), digests in sorted(pins.items()) if len(digests) > 1]
+    for ref in sorted(refs):
+        repo, tag, digest = imm.parse_ref(ref)
+        if not digest:
+            continue  # tag-only references are the baseline ratchet's job (evaluate_images)
+        recorded = pins.get((repo, tag or ""))
+        if not recorded:
+            errors.append(f"image {ref}: digest not recorded in VERSIONS.md — the image column must read "
+                          f"`{repo}:{tag}@{digest}` once the digest is reviewed (D-UPS-15)")
+        elif digest not in recorded:
+            errors.append(f"image {ref}: digest substitution — VERSIONS.md pins {repo}:{tag}@"
+                          f"{', '.join(sorted(recorded))} (D-UPS-15)")
+    return errors
+
+
 def check_base_growth(base_repos: set[str] | None, base_ceiling: int | None, cur_repos: set[str], cur_ceiling: int) -> list[str]:
     """Pure: baseline entries/ceiling must not grow relative to the base ref."""
     if base_repos is None or base_ceiling is None:
@@ -377,6 +418,27 @@ def self_test(imm) -> int:
         path.write_text(f"FROM {pin}\n")
         expect(not scan_dockerfiles(root), "pinned images directory passes")
 
+    d_ok, d_bad = "sha256:" + "1" * 64, "sha256:" + "2" * 64
+    lock = load_versions_pins(f"| X | 1 | `x.io/a:1@{d_ok}` | MIT | n |\n")
+    expect(evaluate_digest_lock({f"x.io/a:1@{d_ok}", "x.io/t:1"}, lock, imm) == [], "recorded digest passes")
+    expect(any("digest substitution" in e for e in evaluate_digest_lock({f"x.io/a:1@{d_bad}"}, lock, imm)),
+           "substituted digest must fail")
+    expect(any("not recorded" in e for e in evaluate_digest_lock({f"x.io/a:2@{d_ok}"}, lock, imm)),
+           "same digest under another tag must fail")
+    expect(any("not recorded" in e for e in evaluate_digest_lock({f"x.io/z:1@{d_ok}"}, lock, imm)),
+           "digest of a repository without a VERSIONS.md pin must fail")
+    two = load_versions_pins(f"| X | 1 | `x.io/a:1@{d_ok}` | MIT | `x.io/a:1@{d_bad}` |\n")
+    expect(any("different digests" in e for e in evaluate_digest_lock({f"x.io/a:1@{d_ok}"}, two, imm)),
+           "two recorded digests for one repo:tag must fail")
+    expect(load_versions_pins(f"text `x.io/a:1@{d_ok}` outside a table\n| r | `x.io/b:1@{d_ok}` |\n")
+           == {("x.io/b", "1"): {d_ok}}, "only table rows are pins")
+    try:
+        load_versions_pins("| no pins |\n")
+    except ValueError:
+        pass
+    else:
+        raise ValueError("self-test failed: a VERSIONS.md without pins must fail closed")
+
     base = {"docker.io/a/b": "r"}
     ok = {"docker.io/a/b:1.0", "docker.io/c/d:2@sha256:" + "0" * 64}
     expect(evaluate_images({"docker.io/c/d:2@sha256:" + "0" * 64}, {}, 0, imm) == [],
@@ -401,6 +463,7 @@ def main() -> int:
         refs = collect_refs(imm)
         baseline = load_baseline()
         errors += evaluate_images(refs, baseline, BASELINE_CEILING, imm)
+        errors += evaluate_digest_lock(refs, load_versions_pins(VERSIONS_PATH.read_text(encoding="utf-8")), imm)
         errors += base_growth_errors(os.environ.get("PIN_BASE_REF"))
     except (ValueError, RuntimeError, OSError, yaml.YAMLError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
@@ -417,6 +480,7 @@ def main() -> int:
         print("\nPin enforcement FAIL:")
         print("\n".join(f"- {e}" for e in errors))
         return 1
+    print(f"Digest lock: {sum(1 for r in refs if imm.parse_ref(r)[2])} digest-pinned reference(s) match VERSIONS.md (D-UPS-15)")
     print("Pin enforcement OK")
     return 0
 

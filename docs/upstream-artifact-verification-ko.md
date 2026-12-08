@@ -205,13 +205,47 @@
     바꾸는 것은 여전히 알아채지 못한다; (b) 별도 검사 스크립트나 워크플로: `Dockerfile*`을 이미 담당하는 업스트림 아티팩트
     게이트에 Dockerfile 규칙을 두어 `RUN` 다운로드 허용 여부를 한 곳에서 결정한다.
   - *남은 공백:* Dockerfile 텍스트에 대한 정적 검사다. 바이트 대조는 이미지를 빌드할 때(경로 필터 워크플로)만 일어난다. 이미지
-    바꿔치기(차트가 고정한 이미지의 다른 digest)는 바꿔치기 테스트가 없다; 차트는 이미지를 digest로 고정하고 새 digest는 별도
+    바꿔치기(차트가 고정한 이미지의 다른 digest)는 아래 D-UPS-15가 덮는다; 새 digest는 VERSIONS.md도 함께 고치는 별도
     차트 PR에서 채택한다. 실행 시점에 이름을 조립한 다운로더(`c${x}url`)나 다른 언어 안의 다운로드는 다운로드 `RUN`으로 인식하지
     못하므로, 그런 다운로드만 있는 Dockerfile은 이 검사 밖이다(인식된 다운로드 `RUN`이 있는 파일에서는 허용 목록에 걸려 실패).
     호스트 허용 목록은 한 항목이며, 새 호스트·지시어·`ARG` 이름은 `ALLOWED_HOSTS`, `ALLOWED_INSTRUCTIONS`, `ALLOWED_ARGS`의 검토된
     수정이다.
 
-**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13 이후): digest 고정된 차트 이미지의 바이트(저장소 게이트는 digest 존재를 검사하지만 이미지 바이트를 가져오지는 않음),
+- **D-UPS-15, 이미지 digest 바꿔치기 게이트(#103, 2026-12-08):** 배포 이미지 digest는 이제 존재만이 아니라
+  `VERSIONS.md`에 기록된 값과 같아야 한다.
+  - *닫은 공백:* 이전에는 `check-pin-enforcement.py`가 배포 이미지마다 형식이 맞는 digest가 있는지만 보고,
+    `check-version-consistency.py`는 이미지 열에 `repo:tag@sha256:`가 있는 행에 대해서만 렌더된 digest를 `VERSIONS.md`와
+    비교했다. 8개 행(VictoriaMetrics, vmalert, Alertmanager, Grafana, Beluga Flink, Beluga dbt, Manager domain-api,
+    Manager web)은 digest를 비고 문장에만 두었고, dbt DAG 참조 두 곳(`image="...@sha256:..."`)은 버전 검사가 아예 읽지
+    않았다. 그래서 차트 값·템플릿·DAG에서 그 digest를 형식이 맞는 다른 digest로 바꿔도 CI를 통과했다(변경 전
+    `origin/main`에서 Grafana로 재현: `Pin enforcement OK`, 버전 일치 오류 없음).
+  - *규칙:* `check-pin-enforcement.py`(`make validate`, 모든 PR)가 이미 모으는 모든 이미지 참조(48/64GB 프로파일을 포함한
+    두 차트 렌더, 평문 GitOps 매니페스트, Airflow DAG `image=` 리터럴: 현재 26개, 모두 digest 고정)에 대해 각
+    `repo:tag@digest`가 `VERSIONS.md` 표 행의 백틱 `repo:tag@sha256:<64 hex>` 고정과 같기를 요구한다. 고정과 다른 digest는
+    "digest substitution", repo:tag에 고정이 없는 digest 고정 이미지는 "not recorded", 한 repo:tag에 digest가 둘 이상
+    기록되면 모호함으로 실패한다. 위 8개 행은 이제 digest를 이미지 열에 두고(비고는 더 이상 반복하지 않음), 그래서
+    `check-version-consistency.py`도 렌더된 차트에 대해 이들을 비교한다. 그 검사는 이제 DAG kwarg 형태
+    `image="..."`도 읽고 주석 줄은 건너뛴다; 이전에는 dbt DAG의 태그만 있는 주석(`# Deployment image: ...`, 그 검사기를
+    위해 둔 것)만 보고 실제 배포 리터럴은 보지 못했다.
+  - *바꿔치기 테스트(`make validate`):* `tests/test_image_digest_lock.py`가 (a) 저장소에서 통과하고, (b) 배포 참조 26개
+    각각의 digest를 바꿔 그 이미지를 지목하는 바꿔치기 오류를 기대하며, (c) `gitops/`를 임시 디렉터리로 복사해 차트 값
+    (Grafana, Trino), 차트 템플릿(Flink 두 위치 중 하나), DAG 리터럴(dbt)의 digest 하나를 바꾸고 실제 수집 경로(helm 렌더,
+    평문 매니페스트, DAG ast 스캔)를 돌려 게이트 실패를 기대하고, (d) `VERSIONS.md` 고정만 바꾸기(Trino), 행의 digest
+    지우기(Grafana), 배포 태그에 두 번째 digest 추가가 각각 실패함을 기대한다.
+  - *증명하는 것:* 단일 원천에 검토되어 들어가지 않은 배포 digest는 CI를 실패시키므로 바꿔치기가 더 이상 values만의
+    수정일 수 없다; digest를 바꾸려면 `VERSIONS.md`도 같이 바꿔야 하고 리뷰어가 그것을 본다. *증명하지 않는 것:* 이미지
+    바이트를 가져오지 않는다. CI는 배포 이미지를 pull하지 않는다; pull한 내용을 digest와 대조하는 것은 컨테이너 런타임(내용
+    주소 지정)이며 이 저장소는 그것을 테스트하지 않는다. `VERSIONS.md`의 digest가 맞는 값인지는 판단하지 않는다(리뷰와 3.2절의
+    해석 증거의 몫). 범위 밖: Dockerfile `FROM` 베이스(`images/*`, `manager/packages/*`; digest 존재만 검사,
+    `check-pin-enforcement.py` `check_dockerfile`), Barman Cloud 플러그인 오버레이, 업스트림 오퍼레이터 매니페스트가 들여오는
+    이미지(부트스트랩 스크립트가 설치하며 GitOps 이미지 인벤토리 밖).
+  - *채택하지 않은 대안:* (a) CI에서 각 digest를 레지스트리에 해석(`crane digest` / `docker buildx imagetools inspect`):
+    업스트림에서 움직인 태그는 잡겠지만 매 실행 26개 이미지의 레지스트리 이그레스, 새 허용 목록 호스트와 새 도구가 필요하고,
+    움직인 태그는 저장소 안의 바꿔치기가 아니다; (b) CI에서 모든 이미지를 digest로 pull: 무겁고(수 GB) 저장소 고정이 아니라
+    런타임의 digest 검사를 증명한다; (c) 별도 digest 잠금 파일: `VERSIONS.md`가 이미 단일 원천이고 대부분의 digest를 이미
+    담고 있었다.
+
+**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13·D-UPS-15 이후): digest 고정된 차트 이미지의 바이트(저장소 게이트는 배포 digest를 `VERSIONS.md` 고정에 묶지만 이미지 바이트를 가져오지는 않음),
 apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증). Vagrant 박스는 고정되었고 `scripts/up.sh` 사전 점검이 잠금과 대조한다(D-UPS-13). Vagrant 자체는 카탈로그 checksum을 검증한다.
 
 **다음 단계(이번 범위 밖):**
@@ -225,7 +259,9 @@ apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증
 4. **D-UPS-13 완료(#103):** Vagrant 박스를 정확한 버전으로 고정하고, provider별 `.box` SHA-256을 잠금에 두고, `scripts/up.sh`의 카탈로그 사전 점검, 정적 게이트, 릴리스 SBOM 컴포넌트를 추가했다(위 D-UPS-13 항목 참고).
 5. **D-UPS-14 완료(#103):** Flink 이미지의 검증 다운로드 `RUN`을 모든 PR에서 fail-closed 형태로 묶고, 오프라인
    테스트가 jar를 바꿔치기한다(위 D-UPS-14 항목 참고).
-6. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
+6. **D-UPS-15 완료(#103):** 모든 배포 이미지 digest가 `VERSIONS.md` 고정과 같아야 하며, 바꿔치기 테스트가 차트 값·템플릿·
+   DAG·`VERSIONS.md`를 덮는다(위 D-UPS-15 항목 참고).
+7. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
 
 ### D-UPS-8: Pod 시작 시 해시 검증 Python 잠금 파일 (2026-12-03)
 
@@ -319,13 +355,13 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 | 인수 기준 | 상태 | 이유 (1절의 행) |
 |---|---|---|
 | 모든 릴리스 입력이 불변이며 감사 가능하다 | **부분(Partial)** | 불변이며 기록됨: 매니페스트 11개, jar 4개, Helm 차트 3개, CI PyYAML, SHA 고정 actions, D-UPS-8 런타임 Python 잠금 4개, 이전에 태그만 있던 차트 이미지 저장소 18개(D-UPS-10). 불변이 아님: 러너 이미지, Node 마이너. Vagrant 박스는 정확한 버전과 `.box` SHA-256으로 고정됨(D-UPS-13) |
-| 의존성 무결성 불일치가 CI를 실패시킨다 | **부분(Partial)** | 매니페스트 불일치는 픽스처로 오프라인 테스트됨(G15), 원격 Helm 차트 참조는 게이트가 거부함. Flink jar(D-UPS-14): 실제 해시 불일치는 `images/flink/**`를 바꾸는 PR에서 이미지 빌드가 빌드 시점에 실패시킴(Flink Image 워크플로, 경로 필터); 모든 PR에서 `make validate`가 Dockerfile을 fail-closed 형태(다운로드마다 해시 줄 하나, 같은 `set -e` `RUN`에서 다운로드 뒤 `sha256sum -c`, 무력화 없음)와 파일 허용 목록(`ARG`·`LABEL`·`USER`·검증 다운로드 `RUN`만 있는 digest 고정 단일 스테이지, 그래서 검사 앞에 실행되거나 뒤에 쓰는 것이 없음)으로 묶고, 오프라인 테스트가 jar를 바꿔치기해 검사가 실패함을 보임. 이미지(고정 이미지의 다른 digest)를 바꿔치기하는 테스트는 없음 |
+| 의존성 무결성 불일치가 CI를 실패시킨다 | **부분(Partial)** | 매니페스트 불일치는 픽스처로 오프라인 테스트됨(G15), 원격 Helm 차트 참조는 게이트가 거부함. Flink jar(D-UPS-14): 실제 해시 불일치는 `images/flink/**`를 바꾸는 PR에서 이미지 빌드가 빌드 시점에 실패시킴(Flink Image 워크플로, 경로 필터); 모든 PR에서 `make validate`가 Dockerfile을 fail-closed 형태(다운로드마다 해시 줄 하나, 같은 `set -e` `RUN`에서 다운로드 뒤 `sha256sum -c`, 무력화 없음)와 파일 허용 목록(`ARG`·`LABEL`·`USER`·검증 다운로드 `RUN`만 있는 digest 고정 단일 스테이지, 그래서 검사 앞에 실행되거나 뒤에 쓰는 것이 없음)으로 묶고, 오프라인 테스트가 jar를 바꿔치기해 검사가 실패함을 보임. 이미지(D-UPS-15): 모든 PR에서 배포 이미지 참조 26개 각각이 `VERSIONS.md`에 고정된 digest를 정확히 가져야 하며, 테스트가 차트 값·템플릿·DAG·`VERSIONS.md`의 digest를 바꿔 게이트가 실패함을 보임. 남은 것: CI는 이미지 바이트를 가져오지 않음(pull 시 런타임이 digest와 대조), Flink jar 바이트는 경로 필터 이미지 빌드에서만 대조, Dockerfile `FROM` 베이스와 부트스트랩 설치 이미지는 digest 존재만 검사하거나 검사하지 않음 |
 | 악성 패키지나 빌드 스크립트가 제한 없는 CI 이그레스를 쓸 수 없다 | **부분(Partial)** | D-CI-EGRESS-1: 릴리스 외 모든 잡이 허용 목록 밖 이그레스를 차단(G25). 목록은 정적으로 도출했고 잡 자신의 실행으로 처음 검증된다; `release.yml` 목록은 audit 모드 릴리스 실행 두 건에서 가져왔고 block 모드로는 다음 릴리스에서 처음 검증된다. 허용된 호스트(예: `registry.npmjs.org`, `ghcr.io`)로는 여전히 데이터를 내보낼 수 있음 |
 | 빌드 시점 의존성 목록이 릴리스 SBOM에 포함된다 | **부분(Partial)** | D-UPS-11은 업스트림 매니페스트/차트 아카이브 잠금, Flink jar 4개, 런타임 Python 잠금 및 CI requirements를 추가하고, D-UPS-12는 Manager npm 프로덕션 의존성(`manager/package-lock.json`)과 dbt CI 락을 추가한다. 아직 열거하지 않는 것: 이미지 내용/전이 패키지, 설치 프로그램이 내려받는 아티팩트, apt 패키지와 Vagrant 박스 내부(박스 파일 자체는 D-UPS-13부터 열거), npm dev 의존성(`requirements-research.txt`는 릴리스 입력이 아님). `subject-checksums`는 `SHA256SUMS`에 나열된 파일(`sbom.cdx.json` 포함)을 증명하며, `SHA256SUMS` 자체는 증명하지 않는다. |
 | 출처(provenance)가 소스 -> 의존성 집합 -> 빌더 -> 아티팩트 다이제스트를 잇는다 | **미충족(Not met)** | 증명(attestation) 대상은 `subject-checksums`로 `SHA256SUMS`에 나열된 증거 파일이다(`SHA256SUMS` 자체는 증명 대상이 아님) ([`release.yml:200-203`](../.github/workflows/release.yml#L200-L203)); 의존성 집합도, 배포된 이미지 다이제스트도 없음. #100 및 #10 제안 참고 |
 | 침해된 패키지의 롤백이 재현 가능하다 | **미충족(Not met)** | 롤백은 `git revert`와 Argo CD 동기화([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); 격리 목록도, yank된 버전 절차도 없고, 업스트림 매니페스트·차트가 들여오는 이미지는 저장소가 열거하거나 digest로 고정하지 않음(차트 자체 이미지는 D-UPS-10부터 digest 고정); 런타임 Python 패키지는 D-UPS-8 해시 잠금을 사용 |
 | 오프라인 / 에어갭 프로파일이 승인된 번들만 사용한다 | **미충족(Not met)** | 그런 프로파일이 없음; 1절의 모든 단계가 네트워크에 접근함. 증거 번들 검증은 오프라인이지만 아티팩트 확보는 아님 |
-| 음성 테스트: 의존성 바꿔치기, yank된 버전, 예기치 않은 이그레스 | **부분(Partial)** | 바꿔치기는 매니페스트 헬퍼(음성 픽스처 7개)와 Flink jar(D-UPS-14: 틀린 바이트, 파일 없음, 한 바이트 뒤집기); 이미지, yank된 버전과 이그레스는 없음 |
+| 음성 테스트: 의존성 바꿔치기, yank된 버전, 예기치 않은 이그레스 | **부분(Partial)** | 바꿔치기는 매니페스트 헬퍼(음성 픽스처 7개), Flink jar(D-UPS-14: 틀린 바이트, 파일 없음, 한 바이트 뒤집기), 배포 이미지 digest(D-UPS-15: 참조 26개 각각, 그리고 실제 렌더를 거친 차트 값·템플릿·DAG·`VERSIONS.md` 수정); yank된 버전과 이그레스는 없음 |
 
 단일 기준에 묶이지 않는 이슈의 요구사항: "`latest` 제거/표시"는 차트에 대해 충족(Met)됨(G16, G15); "의존성 쿨링"은 Actions에만
 존재함(G17); "#10, #31, #37, #100과 통합"은 여기서 게이트 id를 인용하고 소유권을 나누는 것으로 수행했다.
@@ -472,7 +508,7 @@ Buildx와 기본 빌드 정책을 바꿀 수 있다; 그때 다른 호스트를 
 | 렌더링된 이미지나 락 URL과 일치하는 격리 항목 | 항목을 지명하며 CI 실패 | 새 검사, 양성 및 음성 픽스처 |
 | 차단 이그레스에서 목록에 없는 호스트에 접속하는 잡 | 잡이 실패하고 차단된 엔드포인트가 보고됨 | 임시 브랜치에서의 러너 테스트 |
 | 한 바이트 변경, 파일 하나 누락, 파일 하나 추가한 오프라인 번들 검증 | 각각 실패 | 오프라인 픽스처 |
-| 다이제스트 드리프트: 두 번의 렌더링 사이에 같은 태그, 다른 다이제스트 | 실패 (#10 다이제스트 락 필요) | 문서 간 |
+| 다이제스트 드리프트: 두 번의 렌더링 사이에 같은 태그, 다른 다이제스트 | 실패: 배포 digest가 `VERSIONS.md` 고정과 다름 | 구현됨(D-UPS-15): `check-pin-enforcement.py` `evaluate_digest_lock`, `tests/test_image_digest_lock.py` |
 
 ## 5. 남은 소유자 결정 사항
 
