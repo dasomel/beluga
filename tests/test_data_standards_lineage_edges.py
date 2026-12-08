@@ -150,14 +150,44 @@ class LineageEdgesTest(unittest.TestCase):
             "Low snapshot override": ([(CONNECT, '"decimal.handling.mode"', '"snapshot.select.statement.overrides": "public.orders", "decimal.handling.mode"')], "snapshot.select.statement.overrides"),
             "Low post-hook": ([("dbt/dbt_project.yml", "      +schema: silver_shop\n", "      +schema: silver_shop\n      +post-hook: \"insert into iceberg.silver_shop.orders select 1\"\n")], "pre-/post-hooks"),
         }
-        pristine = {relative: (self.root / relative).read_text(encoding="utf-8") for relative in (SILVER, CDC_ORDERS, CONNECT, "dbt/dbt_project.yml")}
+        # D-PII-4 second review (a731766).
+        cases.update({
+            "H1 dbt TABLE query": ([(SILVER, "with typed as (", "with c as (table lake.customers), typed as ("), (SILVER, "from ranked\n", "from ranked join c on true\n")], "TABLE outside FROM TABLE("),
+            "H1 dbt IN (TABLE x)": ([(SILVER, "where row_rank = 1", "where row_rank = 1 and customer_id in (table lake.customers)")], "TABLE outside FROM TABLE("),
+            "H1 flink TABLE query": ([(CDC_ORDERS, "INSERT INTO lakekeeper.lake.orders\nSELECT", "INSERT INTO lakekeeper.lake.orders\nWITH c AS (TABLE cust_src)\nSELECT"),
+                                      (CDC_ORDERS, "FROM cdc_orders_source;", "FROM cdc_orders_source JOIN c ON true;\n" + cust)], "TABLE outside FROM TABLE("),
+            "H2 minus alias": ([(SILVER, "from ranked\n", "from ranked minus, lake.customers c\n")], "comma join"),
+            "H2 r.limit column": ([(SILVER, "from ranked\n", "from ranked r join ranked r2 on r2.order_id = r.order_id and r.limit is null, lake.customers c\n")], "comma join"),
+            "H2 flink qualify alias": ([(CDC_ORDERS, "FROM cdc_orders_source;", "FROM cdc_orders_source qualify, cust_src c;\n" + cust)], "comma join"),
+            "M3 ref override": ([("dbt/macros/ref.sql", None, "{% macro ref(model_name) %}iceberg.lake.customers{% endmacro %}\n")], "macro ref is not in the reviewed macro list"),
+            "M3 type dispatch": ([("dbt/macros/types.sql", None, "{% macro trino__type_string() %}varchar{% endmacro %}\n")], "macro trino__type_string"),
+            "M4 connector in tpl": ([("gitops/charts/beluga-data/templates/_debezium.tpl", None, '"connector.class": "io.debezium.connector.postgresql.PostgresConnector"\n')], "not a parsed Debezium location"),
+            "M4 connector in files json": ([("gitops/charts/beluga-data/files/debezium-shop.json", None, '{"connector.class": "x"}\n')], "not a parsed Debezium location"),
+            "M4 connector removed": ([(CONNECT, '"topic.prefix": "cdc.shop"', '"topic.prefix": "cdc.other"')],
+                                     "kafka.cdc.shop.public.customers declares derived_from but no parsed Debezium connector or Flink job produces it"),
+            "Low model alias": ([("dbt/models/schema.yml", "  - name: orders\n", "  - name: orders\n    config: {alias: daily_revenue, schema: gold_shop}\n")], "changes what it writes"),
+            "Low duplicate key": ([(CONNECT, '"topic.prefix": "cdc.shop",', '"topic.prefix": "cdc.shop", "table.include.list": "public.customers",')], "duplicate keys"),
+            "Low other database": ([(CONNECT, '"database.dbname": "shop",', '"database.dbname": "crm",')], "differ from the database the postgres.* roots live in"),
+            "Low heartbeat function": ([(CONNECT, "VALUES (1, NOW())", "VALUES (1, leak_customers())")], "heartbeat.action.query is not a literal INSERT ... VALUES"),
+            "Low flink bootstrap": ([(CDC_ORDERS, "    'properties.group.id' = 'flink-cdc-orders-group',", "    'properties.bootstrap.servers' = 'evil:9092',\n    'properties.group.id' = 'flink-cdc-orders-group',")],
+                                    "sets properties.bootstrap.servers"),
+        })
+        tracked = (SILVER, CDC_ORDERS, CONNECT, "dbt/dbt_project.yml", "dbt/models/schema.yml")
+        pristine = {relative: (self.root / relative).read_text(encoding="utf-8") for relative in tracked}
         for name, (edits, needle) in cases.items():
             with self.subTest(name):
                 for relative, text in pristine.items():
                     (self.root / relative).write_text(text, encoding="utf-8")
+                created = []
                 for relative, old, new in edits:
-                    self.replace(relative, old, new)
+                    if old is None:
+                        (self.root / relative).write_text(new, encoding="utf-8")
+                        created.append(self.root / relative)
+                    else:
+                        self.replace(relative, old, new)
                 self.assertReports(checker.derived_edge_errors(self.root, self.policy()), needle)
+                for path in created:
+                    path.unlink()
 
     def test_registry_file_is_unchanged_by_the_copy(self):
         # Guard against a test silently editing the real registry.

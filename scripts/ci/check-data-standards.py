@@ -797,13 +797,29 @@ DEBEZIUM_ALLOWED_KEYS = {
 }
 DEBEZIUM_SNAPSHOT_MODES = {"initial", "initial_only", "when_needed", "no_data", "never", "always"}
 # heartbeat.action.query may only write literal values into one table: no SELECT/FROM/WITH/COPY that
-# could copy rows of a captured table into another captured table's topic.
+# could copy rows of a captured table into another captured table's topic, and no function call other
+# than NOW() (a user-defined function could have side effects).
+HEARTBEAT_VALUE = r"(?:-?\d+(?:\.\d+)?|'[^'$\\]*'|NOW\(\)|CURRENT_TIMESTAMP|TRUE|FALSE|NULL)"
 HEARTBEAT_QUERY_RE = re.compile(
-    r"^\s*INSERT\s+INTO\s+(?P<table>[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*)\s*\([^()]*\)\s*VALUES\s*\((?:[^()']|'[^']*'|\(\s*\))*\)"
+    r"^\s*INSERT\s+INTO\s+(?P<table>[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*)\s*\([a-z0-9_,\s]*\)\s*VALUES\s*\(\s*"
+    + HEARTBEAT_VALUE + r"(?:\s*,\s*" + HEARTBEAT_VALUE + r")*\s*\)"
     r"(?:\s*ON\s+CONFLICT\s*\([^()]*\)\s*DO\s+UPDATE\s+SET\s+[a-z_]+\s*=\s*EXCLUDED\.[a-z_]+(?:\s*,\s*[a-z_]+\s*=\s*EXCLUDED\.[a-z_]+)*)?\s*;?\s*$",
     re.I,
 )
 FLINK_KAFKA_CONNECTORS = ("kafka", "upsert-kafka")
+# The Kafka client options (bootstrap servers, SASL) are injected by the chart in place of
+# __KAFKA_CLIENT_OPTIONS__; a SQL file that sets its own bootstrap servers could read another cluster's
+# topic of the same name. The chart template must point every bootstrap value at the platform Kafka.
+FLINK_JOBS_TEMPLATE = "gitops/charts/beluga-data/templates/14-flink-jobs.yaml"
+PLATFORM_KAFKA_BOOTSTRAP_RE = re.compile(r"^beluga-kafka-kafka-bootstrap(?:\.streaming\.svc\.cluster\.local)?:")
+# Where the root tables live: files/shop-schema.sql is applied to this host and database by the seed
+# hook (SHOP_SEED_TEMPLATE); a Debezium connector must capture the same database.
+SHOP_SEED_TEMPLATE = "gitops/charts/beluga-data/templates/02b-shop-seed.yaml"
+DEBEZIUM_SOURCE_DATABASE = {"database.hostname": "postgres-main-rw.database.svc.cluster.local", "database.dbname": "shop"}
+# Every file under these globs is searched for `connector.class` (any case); a mention outside the
+# parsed DEBEZIUM_CONFIG_GLOBS fails, so moving a connector into a .tpl or files/*.json cannot drop
+# its coverage.
+CONNECTOR_SCAN_GLOBS = ("gitops/**/*",)
 FLINK_STATEMENT_RE = re.compile(
     r"^\s*(?:SET|RESET|CREATE\s+CATALOG|CREATE\s+DATABASE|CREATE\s+(?:TEMPORARY\s+)?TABLE|INSERT)\b", re.I
 )
@@ -821,8 +837,12 @@ RELATION_FOLLOWERS = {
     "OUTER", "ON", "USING", "UNION", "EXCEPT", "INTERSECT", "MINUS", "WINDOW", "FOR", "NATURAL",
     "LATERAL", "QUALIFY", "OFFSET", "FETCH", "MATCH_RECOGNIZE", "TABLESAMPLE", "SELECT",
 }
-# Keywords that end a FROM clause at its own bracket depth (used by the comma-join check).
-FROM_CLAUSE_END = {"WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "UNION", "EXCEPT", "INTERSECT", "MINUS", "WINDOW", "QUALIFY", "OFFSET", "FETCH"}
+# Words that end a FROM clause at its own bracket depth (used by the comma-join check). Only words
+# reserved in both Trino and Flink (Calcite) count, so none can be an alias or a bare column name;
+# GROUP and ORDER count only when followed by BY, and no word counts after a `.`. Anything else
+# (LIMIT, QUALIFY, WINDOW, MINUS, ...) keeps the clause open, so a later comma still fails.
+FROM_CLAUSE_END = {"WHERE", "HAVING", "UNION", "EXCEPT", "INTERSECT"}
+FROM_CLAUSE_END_WITH_BY = {"GROUP", "ORDER"}
 # Relation-position keywords this parser does not resolve; meeting one fails closed.
 UNSUPPORTED_RELATIONS = {"LATERAL", "UNNEST", "VALUES", "SELECT", "ONLY"}
 # `FROM` inside these functions is an argument separator, not a relation (EXTRACT(YEAR FROM ts)).
@@ -850,6 +870,18 @@ DBT_ALLOWED_PROJECT_HOOKS = {
         "{{ dbt_run_audit_insert(results) }}",
     ],
 }
+# Project macros that exist today (dbt/macros). Any other macro name fails, which also rejects
+# overrides of ref/source, dbt.type_* dispatch implementations (default__/trino__/duckdb__type_*) and
+# new builtins. Cost: the bodies of these macros are not parsed; editing them is reviewed like SQL.
+DBT_ALLOWED_MACROS = {
+    "generate_schema_name", "dbt_run_audit_nodes", "dbt_run_audit_relation", "dbt_audit_literal",
+    "dbt_run_audit_schema", "dbt_run_audit_table", "dbt_run_audit_insert",
+}
+# `+config` keys dbt_project.yml may set today; anything else (alias, database, hooks, sql_header,
+# docs/meta are harmless but still listed explicitly when needed) fails closed.
+DBT_ALLOWED_PROJECT_CONFIG = {"materialized", "schema", "enabled", "column_types", "severity"}
+# Model-level `config:` keys in a properties file that change where or what a model writes.
+DBT_FORBIDDEN_MODEL_CONFIG = {"alias", "schema", "database", "pre_hook", "post_hook", "pre-hook", "post-hook", "sql_header", "materialized"}
 # The Trino catalog that serves the Lakekeeper warehouse, and therefore every Flink Iceberg REST
 # catalog and every dbt relation in this repo (dbt/profiles.yml `database: iceberg`).
 ICEBERG_CATALOG = "iceberg"
@@ -888,7 +920,8 @@ def from_clause_comma(opaque: str, start: int) -> bool:
     precedes it (a name, a subquery, a window TVF, FOR SYSTEM_TIME AS OF ...).
     """
     depth = 0
-    for token in re.finditer(r"\(|\)|,|;|\b[A-Za-z_]+\b", opaque[start:]):
+    segment = opaque[start:]
+    for token in re.finditer(r"\(|\)|,|;|\b[A-Za-z_][A-Za-z0-9_]*\b", segment):
         text = token.group(0)
         if text == "(":
             depth += 1
@@ -901,8 +934,12 @@ def from_clause_comma(opaque: str, start: int) -> bool:
         elif text == ",":
             if depth == 0:
                 return True
-        elif depth == 0 and text.upper() in FROM_CLAUSE_END:
-            return False
+        elif depth == 0 and not re.search(r"\.\s*$", segment[:token.start()]):
+            word = text.upper()
+            if word in FROM_CLAUSE_END:
+                return False
+            if word in FROM_CLAUSE_END_WITH_BY and re.match(r"\s+BY\b", segment[token.end():], re.I):
+                return False
     return False
 
 
@@ -931,6 +968,7 @@ def relation_references(sql: str, reserved: set[str] = frozenset()) -> tuple[lis
             ctes.add(name.lower())
     names: list[str] = []
     stack: list[str] = []
+    tvf_spans: list[tuple[int, int]] = []
     for token in re.finditer(r"\(|\)|\b(?:FROM|JOIN)\b", opaque, re.I):
         text = token.group(0)
         if text == "(":
@@ -956,7 +994,9 @@ def relation_references(sql: str, reserved: set[str] = frozenset()) -> tuple[lis
         if tvf:
             # Flink window TVF: FROM TABLE(TUMBLE(TABLE t, DESCRIPTOR(ts), ...)).
             open_index = rest_start + tvf.end() - 1
-            inner = sql[open_index:matching_paren(opaque, open_index) + 1]
+            close_index = matching_paren(opaque, open_index)
+            tvf_spans.append((rest_start, close_index))
+            inner = sql[open_index:close_index + 1]
             found = [normalize_identifier(item.group(1)) for item in re.finditer(rf"\bTABLE\s+({SQL_IDENTIFIER}(?:\s*\.\s*{SQL_IDENTIFIER})*)", inner, re.I)]
             if not found:
                 raise ValueError("cannot resolve the input of a FROM TABLE(...) function")
@@ -969,6 +1009,11 @@ def relation_references(sql: str, reserved: set[str] = frozenset()) -> tuple[lis
         if name.upper() in UNSUPPORTED_RELATIONS or name.upper() == "TABLE":
             raise ValueError(f"unsupported relation form after {text.upper()}: {name.upper()}")
         names.append(name)
+    # `TABLE t` is a query that reads t without FROM/JOIN (Trino and Calcite); it is accepted only
+    # inside the window form FROM TABLE(TUMBLE(TABLE t, ...)).
+    for match in re.finditer(r"\bTABLE\b", opaque, re.I):
+        if not any(start <= match.start() <= end for start, end in tvf_spans):
+            raise ValueError("TABLE outside FROM TABLE(<window function>(TABLE t, ...)) reads a relation without FROM/JOIN; not supported")
     return names, ctes
 
 
@@ -1006,6 +1051,8 @@ def flink_file_edges(path: Path, relative: str, ids: set[str], topics: dict[str,
         return set(), set(), [f"{relative}: cannot read Flink SQL: {exc}"]
     if "/*+" in raw:
         errors.append(f"{relative}: SQL hints (/*+ ... */) can override table options such as 'topic'; not supported for lineage")
+    if re.search(r"properties\.bootstrap\.servers", raw, re.I):
+        errors.append(f"{relative}: sets properties.bootstrap.servers; Kafka client options must come from __KAFKA_CLIENT_OPTIONS__ (the platform Kafka)")
     statements = [item for item in split_sql_statements(sql) if item.strip()]
     catalogs: set[str] = set()
     defined: dict[str, str] = {}
@@ -1146,6 +1193,34 @@ def dbt_surface_errors(root: Path, properties: str) -> list[str]:
         project = yaml.safe_load((project_dir / "dbt_project.yml").read_text(encoding="utf-8")) or {}
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
         return errors + [f"cannot read dbt_project.yml: {exc}"]
+    for macro_dir in project.get("macro-paths") or ["macros"]:
+        for macro_file in sorted((project_dir / str(macro_dir)).rglob("*")):
+            if not macro_file.is_file():
+                continue
+            for name in re.findall(r"\{%-?\+?\s*macro\s+([A-Za-z0-9_.]+)", macro_file.read_text(encoding="utf-8", errors="replace")):
+                if name not in DBT_ALLOWED_MACROS:
+                    errors.append(f"{macro_file.relative_to(root).as_posix()}: macro {name} is not in the reviewed macro list (it could override ref/source/dbt.type_* or hide a relation)")
+            if macro_file.suffix not in (".sql", ".md", ".yml"):
+                errors.append(f"{macro_file.relative_to(root).as_posix()}: unexpected file under the macro paths")
+    for package_file in ("packages.yml", "dependencies.yml", "package-lock.yml", "dbt_packages"):
+        if (project_dir / package_file).exists():
+            errors.append(f"{(project_dir / package_file).relative_to(root).as_posix()}: dbt packages are not parsed for lineage")
+    if "dispatch" in project:
+        errors.append(f"{project_dir.relative_to(root).as_posix()}/dbt_project.yml: dispatch config can override builtin macros; not parsed for lineage")
+    for key in re.findall(r"(?m)^\s*\+([A-Za-z_-]+)\s*:", (project_dir / "dbt_project.yml").read_text(encoding="utf-8")):
+        if key not in DBT_ALLOWED_PROJECT_CONFIG:
+            errors.append(f"{project_dir.relative_to(root).as_posix()}/dbt_project.yml: +{key} is not a reviewed project config key")
+    for properties_file in sorted([*models_dir.rglob("*.yml"), *models_dir.rglob("*.yaml")]):
+        try:
+            data = yaml.safe_load(properties_file.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, yaml.YAMLError):
+            continue  # dbt_edges reports unreadable properties
+        for model in (data.get("models") if isinstance(data, dict) else None) or []:
+            config = model.get("config") if isinstance(model, dict) else None
+            if isinstance(config, dict) and set(config) & DBT_FORBIDDEN_MODEL_CONFIG:
+                errors.append(f"{properties_file.relative_to(root).as_posix()}: model {model.get('name')} config {sorted(set(config) & DBT_FORBIDDEN_MODEL_CONFIG)} changes what it writes; not parsed for lineage")
+            elif config is not None and not isinstance(config, dict):
+                errors.append(f"{properties_file.relative_to(root).as_posix()}: model {model.get('name')} config is not a mapping")
     for snapshot_dir in project.get("snapshot-paths") or ["snapshots"]:
         directory = project_dir / str(snapshot_dir)
         if directory.is_dir() and any(item.is_file() for item in directory.rglob("*")):
@@ -1331,13 +1406,20 @@ def debezium_configs(text: str, rel: str) -> tuple[list[dict], list[str]]:
     hide a setting. Every `connector.class` mention must belong to a decoded config.
     """
     configs, errors = [], []
-    for heredoc in re.finditer(r"<<-?\s*'?(?P<tag>[A-Z_]+)'?\s*\n(?P<body>.*?)\n\s*(?P=tag)\s*\n", text, re.S):
+    def unique_keys(pairs: list) -> dict:
+        keys = [key for key, _ in pairs]
+        duplicates = sorted({key for key in keys if keys.count(key) > 1})
+        if duplicates:
+            raise ValueError(f"duplicate keys {duplicates} (the last value would win)")
+        return dict(pairs)
+
+    for heredoc in re.finditer(r"<<-?\s*['\"]?(?P<tag>[A-Za-z_][A-Za-z0-9_]*)['\"]?\s*\n(?P<body>.*?)\n\s*(?P=tag)\s*\n", text, re.S):
         body = heredoc.group("body").strip()
         if not body.startswith("{"):
             continue
         try:
-            decoded = json.loads(body)
-        except json.JSONDecodeError as exc:
+            decoded = json.loads(body, object_pairs_hook=unique_keys)
+        except (json.JSONDecodeError, ValueError) as exc:
             errors.append(f"{rel}: heredoc JSON body cannot be decoded ({exc}); not parsed for lineage")
             continue
         if isinstance(decoded, dict) and "connector.class" in decoded:
@@ -1346,6 +1428,42 @@ def debezium_configs(text: str, rel: str) -> tuple[list[dict], list[str]]:
     if mentions != len(configs):
         errors.append(f"{rel}: {mentions} connector.class mention(s) but {len(configs)} decoded connector config(s); not parsed for lineage")
     return configs, errors
+
+
+def platform_wiring_errors(root: Path) -> list[str]:
+    """D-PII-4 review M4/Low: connector configs outside the parsed files, and the source wiring.
+
+    - `connector.class` (any case) in a file under CONNECTOR_SCAN_GLOBS that DEBEZIUM_CONFIG_GLOBS
+      does not parse fails, so a connector moved into a .tpl, files/*.json or another chart is not
+      silently dropped from coverage.
+    - SHOP_SEED_TEMPLATE must apply /sql/schema.sql to DEBEZIUM_SOURCE_DATABASE (the database the
+      postgres.* roots describe), and every bootstrap server in FLINK_JOBS_TEMPLATE must be the
+      platform Kafka.
+    """
+    errors: list[str] = []
+    parsed = {path for pattern in DEBEZIUM_CONFIG_GLOBS for path in root.glob(pattern)}
+    for pattern in CONNECTOR_SCAN_GLOBS:
+        for path in sorted(root.glob(pattern)):
+            if not path.is_file() or path in parsed:
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                continue  # binary files cannot hold a connector config the platform renders
+            if re.search(r"connector(?:\.|\\u002e)class", text, re.I):
+                errors.append(f"{path.relative_to(root).as_posix()}: mentions connector.class but is not a parsed Debezium location ({', '.join(DEBEZIUM_CONFIG_GLOBS)})")
+    seed = root / SHOP_SEED_TEMPLATE
+    text = seed.read_text(encoding="utf-8") if seed.is_file() else ""
+    host = re.search(rf"-h\s+{re.escape(DEBEZIUM_SOURCE_DATABASE['database.hostname'])}\b", text)
+    apply = re.search(rf"-d\s+{re.escape(DEBEZIUM_SOURCE_DATABASE['database.dbname'])}\s+-f\s+/sql/schema\.sql\b", text)
+    if not host or not apply:
+        errors.append(f"{SHOP_SEED_TEMPLATE}: does not apply /sql/schema.sql to {DEBEZIUM_SOURCE_DATABASE}; the postgres.* roots' database is unknown")
+    jobs = root / FLINK_JOBS_TEMPLATE
+    servers = re.findall(r"'properties\.bootstrap\.servers'\s*=\s*'([^']*)'", jobs.read_text(encoding="utf-8") if jobs.is_file() else "")
+    foreign = [server for server in servers if not all(PLATFORM_KAFKA_BOOTSTRAP_RE.match(item.strip()) for item in server.split(","))]
+    if not servers or foreign:
+        errors.append(f"{FLINK_JOBS_TEMPLATE}: Flink Kafka bootstrap servers {foreign or 'missing'} are not the platform Kafka")
+    return errors
 
 
 def debezium_edges(root: Path, ids: set[str], topics: dict[str, str]) -> tuple[dict[str, dict[str, str]], set[str], list[str]]:
@@ -1360,7 +1478,7 @@ def debezium_edges(root: Path, ids: set[str], topics: dict[str, str]) -> tuple[d
     """
     edges: dict[str, dict[str, str]] = {}
     covered: set[str] = set()
-    errors: list[str] = []
+    errors: list[str] = list(platform_wiring_errors(root))
     for pattern in DEBEZIUM_CONFIG_GLOBS:
         for path in sorted(root.glob(pattern)):
             rel = path.relative_to(root).as_posix()
@@ -1373,6 +1491,10 @@ def debezium_edges(root: Path, ids: set[str], topics: dict[str, str]) -> tuple[d
                 unknown = sorted(set(config) - DEBEZIUM_ALLOWED_KEYS)
                 if unknown:
                     errors.append(f"{rel}: Debezium keys {unknown} can change topic contents or names; not parsed for lineage")
+                    continue
+                wrong_source = sorted(key for key, value in DEBEZIUM_SOURCE_DATABASE.items() if config.get(key) != value)
+                if wrong_source:
+                    errors.append(f"{rel}: Debezium {wrong_source} differ from the database the postgres.* roots live in {DEBEZIUM_SOURCE_DATABASE}")
                     continue
                 prefix, include = config.get("topic.prefix"), config.get("table.include.list")
                 if not isinstance(prefix, str) or not prefix or not isinstance(include, str):
@@ -1462,6 +1584,12 @@ def derived_edge_errors(root: Path, policy: dict) -> list[str]:
     for node, found in edges.items():
         derived.setdefault(node, {}).update(found)
 
+    # D-PII-4 review M4: a kafka_topic that declares inputs must have them derived, either because a
+    # Flink job writes it or because a parsed Debezium connector produces it.
+    for transport in policy.get("transport_sources") or []:
+        if (isinstance(transport, dict) and transport.get("kind") == "kafka_topic" and transport.get("derived_from") is not None
+                and transport.get("id") not in covered and transport.get("id") not in derived):
+            errors.append(f"{transport.get('id')} declares derived_from but no parsed Debezium connector or Flink job produces it; its edges cannot be verified")
     declared: dict[str, tuple[set[str], bool]] = {}
     for item in [*policy["tables"], *(policy.get("transport_sources") or [])]:
         if isinstance(item, dict) and isinstance(item.get("id"), str):
@@ -1769,11 +1897,15 @@ join {{ source('lake', 'places') }} p on p.place_id = c.person_id
     "dbt/models/schema.yml": "version: 2\nmodels:\n  - name: person_visits\n  - name: visit_totals\n",
     EDGE_FIXTURE_CONNECT_PATH: "args:\n  - |\n    BODY=$(cat <<'EOF'\n" + json.dumps({
         "connector.class": DEBEZIUM_POSTGRES_CLASS,
+        **DEBEZIUM_SOURCE_DATABASE,
         "topic.prefix": "cdc.app",
         "table.include.list": "public.people,public.heartbeat",
         "heartbeat.action.query": "INSERT INTO public.heartbeat (id, updated_at) VALUES (1, NOW()) ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at",
         "snapshot.mode": "when_needed",
     }, indent=2) + "\n    EOF\n    )\n",
+    SHOP_SEED_TEMPLATE: "args:\n  - psql -h postgres-main-rw.database.svc.cluster.local \\\n      -U admin -d shop -f /sql/schema.sql\n",
+    FLINK_JOBS_TEMPLATE: "{{- $kafkaOptions := \"    'properties.bootstrap.servers' = 'beluga-kafka-kafka-bootstrap:9092',\" }}\n",
+    "dbt/macros/generate_schema_name.sql": "{% macro generate_schema_name(custom_schema_name, node) -%}{{ custom_schema_name | trim }}{%- endmacro %}\n",
 }
 F, S, G, C, P = EDGE_FIXTURE_FLINK_PATH, EDGE_FIXTURE_SILVER, EDGE_FIXTURE_GOLD, EDGE_FIXTURE_CONNECT_PATH, EDGE_FIXTURE_PROJECT
 FROM_PEOPLE = "FROM people_source;"
@@ -1845,6 +1977,36 @@ EDGE_FIXTURE_CASES = {
     "edges-debezium-snapshot-override": ([(C, CONNECTOR_CLASS, '"snapshot.select.statement.overrides": "public.people", ' + CONNECTOR_CLASS)], "Debezium keys ['snapshot.select.statement.overrides']"),
     "edges-debezium-heartbeat-select": ([(C, "VALUES (1, NOW()) ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at", "SELECT person_id, NOW() FROM public.people")], "heartbeat.action.query is not a literal INSERT ... VALUES"),
     "edges-debezium-heartbeat-captured": ([(C, "INSERT INTO public.heartbeat", "INSERT INTO public.people")], "heartbeat.action.query writes public.people"),
+    # D-PII-4 second review (a731766).
+    "edges-dbt-table-query": ([(S, "with typed as (", "with leak as (table lake.people), typed as (")], "TABLE outside FROM TABLE("),
+    "edges-dbt-in-table": ([(S, FROM_PLACES, FROM_PLACES + "where c.person_id in (table lake.people)\n")], "TABLE outside FROM TABLE("),
+    "edges-flink-table-query": ([(F, "INSERT INTO lakekeeper.lake.people\nSELECT", "INSERT INTO lakekeeper.lake.people\nWITH e AS (TABLE events_source)\nSELECT"), (F, FROM_PEOPLE, "FROM people_source JOIN e ON true;\n" + EDGE_FIXTURE_EVENTS_TABLE)],
+                                "TABLE outside FROM TABLE("),
+    "edges-dbt-comma-after-minus-alias": ([(S, "from counted c\n", "from counted minus, lake.people x\n")], "comma join in a FROM clause"),
+    "edges-dbt-comma-after-limit-column": ([(S, FROM_PLACES, "join {{ source('lake', 'places') }} p on p.place_id = c.person_id and c.limit is null, lake.people x\n")], "comma join in a FROM clause"),
+    "edges-dbt-comma-after-dotted-where": ([(S, FROM_PLACES, "join {{ source('lake', 'places') }} p on p.where = 1, lake.people x\n")], "comma join in a FROM clause"),
+    "edges-flink-comma-after-qualify-alias": ([(F, FROM_PEOPLE, "FROM people_source qualify, events_source e;\n" + EDGE_FIXTURE_EVENTS_TABLE)], "comma join in a FROM clause"),
+    "edges-flink-comma-after-window-alias": ([(F, FROM_PEOPLE, "FROM people_source window, events_source e;\n" + EDGE_FIXTURE_EVENTS_TABLE)], "comma join in a FROM clause"),
+    "edges-dbt-macro-ref-override": ([("dbt/macros/ref.sql", None, "{% macro ref(model_name) %}iceberg.lake.people{% endmacro %}\n")], "macro ref is not in the reviewed macro list"),
+    "edges-dbt-macro-source-override": ([("dbt/macros/source.sql", None, "{% macro source(s, t) %}iceberg.lake.people{% endmacro %}\n")], "macro source is not in the reviewed macro list"),
+    "edges-dbt-macro-type-dispatch": ([("dbt/macros/types.sql", None, "{% macro trino__type_string() %}varchar{% endmacro %}\n")], "macro trino__type_string is not in the reviewed macro list"),
+    "edges-dbt-packages": ([("dbt/packages.yml", None, "packages: []\n")], "dbt packages are not parsed"),
+    "edges-dbt-dispatch": ([(P, "name: fixture\n", "name: fixture\ndispatch:\n  - macro_namespace: dbt\n    search_order: [fixture, dbt]\n")], "dispatch config can override builtin macros"),
+    "edges-dbt-model-alias": ([("dbt/models/schema.yml", "  - name: person_visits\n", "  - name: person_visits\n    config: {alias: visit_totals, schema: gold_x}\n")], "changes what it writes"),
+    "edges-dbt-project-alias": ([(P, "      +schema: silver_x\n", "      +schema: silver_x\n      +alias: other\n")], "+alias is not a reviewed project config key"),
+    "edges-dbt-sql-header": ([(P, "      +schema: silver_x\n", "      +schema: silver_x\n      +sql_header: \"select 1\"\n")], "+sql_header is not a reviewed project config key"),
+    "edges-connector-in-tpl": ([("gitops/charts/beluga-data/templates/_debezium.tpl", None, '{"connector.class": "io.debezium.connector.postgresql.PostgresConnector", "transforms": "r"}\n')],
+                               "mentions connector.class but is not a parsed Debezium location"),
+    "edges-connector-in-files-json": ([("gitops/charts/beluga-data/files/debezium-shop.json", None, '{"CONNECTOR.CLASS": "x"}\n')], "mentions connector.class but is not a parsed Debezium location"),
+    "edges-topic-uncovered": ([(C, '"topic.prefix": "cdc.app"', '"topic.prefix": "cdc.other"')], "kafka.cdc.app.public.people declares derived_from but no parsed Debezium connector or Flink job produces it"),
+    "edges-debezium-duplicate-key": ([(C, CONNECTOR_CLASS, '"table.include.list": "public.heartbeat", ' + CONNECTOR_CLASS)], "duplicate keys ['table.include.list']"),
+    "edges-debezium-other-database": ([(C, '"database.dbname": "shop"', '"database.dbname": "crm"')], "differ from the database the postgres.* roots live in"),
+    "edges-debezium-heartbeat-function": ([(C, "VALUES (1, NOW())", "VALUES (1, leak_people())")], "heartbeat.action.query is not a literal INSERT ... VALUES"),
+    "edges-debezium-heartbeat-dollar": ([(C, "VALUES (1, NOW())", "VALUES (1, $$x$$)")], "heartbeat.action.query is not a literal INSERT ... VALUES"),
+    "edges-debezium-heartbeat-multi": ([(C, "SET updated_at = EXCLUDED.updated_at", "SET updated_at = EXCLUDED.updated_at; UPDATE public.people SET email = 'x'")], "heartbeat.action.query is not a literal INSERT ... VALUES"),
+    "edges-seed-other-database": ([(SHOP_SEED_TEMPLATE, "-d shop -f", "-d crm -f")], "does not apply /sql/schema.sql to"),
+    "edges-flink-bootstrap-override": ([(F, "    'format' = 'debezium-json'", "    'properties.bootstrap.servers' = 'evil:9092',\n    'format' = 'debezium-json'")], "sets properties.bootstrap.servers"),
+    "edges-flink-template-foreign-kafka": ([(FLINK_JOBS_TEMPLATE, "beluga-kafka-kafka-bootstrap:9092", "evil:9092")], "are not the platform Kafka"),
     "edges-debezium-hidden-config": ([(C, CONNECTOR_CLASS, '"connector\\u002eclass": "x", "other": 1, ' + CONNECTOR_CLASS)], "connector.class mention(s)"),
 }
 

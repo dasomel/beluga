@@ -53,14 +53,15 @@ Fail-closed limits: names are the only column-lineage signal, so a renamed pass-
 is **not** detected (the static column-lineage report of #88, [`column-lineage.md`](column-lineage.md), is not read by this check); a reviewer must check the note against the transformation.
 D-PII-4 narrows the edge limit: for every Flink job, Flink- or dbt-built table and Debezium CDC topic, declared edges
 must equal the edges derived from `files/flink-sql/*.sql` (`INSERT ... SELECT`), the dbt models (`ref()`, `source()`, raw
-relations) and the Debezium connector JSON in `templates/*.yaml` (`table.include.list`). Constructs the parser does not
-understand (hints, comma joins, nested or quoted CTEs, CTAS, unreviewed Jinja, hooks, Python models, snapshots, Debezium
-keys outside an allowlist, ...) fail closed; the full list is in
+relations) and the Debezium connector JSON in `templates/*.yaml` (`table.include.list`). A defined list of constructs
+fails closed (hints, comma joins, `TABLE` queries, nested or quoted CTEs, CTAS, Jinja other than literal
+`ref()`/`source()`/`dbt.type_*()`, unlisted macros, packages, hooks, Python models, snapshots, Debezium keys outside an
+allowlist or another source database, connector configs outside the parsed files, ...); the exact list is in
 [`lineage-and-metadata-quality.md`](lineage-and-metadata-quality.md), L1b. So a table-level edge the scanned sources show
 can no longer be left out: a silver model joining `lake.customers` fails as a missing edge, then as rule 2 once declared.
 Still open: roots are declared-only (PostgreSQL tables and the application-produced `events.clickstream`); the check is
 table-level, so a column-level injection inside a declared edge is caught only by name (rule 3) and the renamed-column
-limit above stays open; dbt macro bodies, seeds, analyses and packages are not parsed.
+limit above stays open; the bodies of the allowed dbt macros (including the audit hooks), seeds and analyses are not parsed.
 Real registry: `lake.customers` is `pii` (from `public.customers` through `cdc.shop.public.customers` and Flink job
 `cdc_customers`), and `silver_shop.orders`/`gold_shop.daily_revenue` derive from `lake.orders` (`internal`), so no
 `declassified_by` is needed or present. The D-DBT-17 note in `resources.yaml` agrees: silver keeps only the opaque
