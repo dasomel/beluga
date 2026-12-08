@@ -17,8 +17,10 @@
    (set -e, 다운로드마다 정확히 하나의 SHA-256 줄, 같은 RUN 안에서 다운로드 뒤 `printf ... | sha256sum -c -`, 무력화
    금지, repo1.maven.org https URL과 basename 일치). 그런 파일은 단일 스테이지(digest 고정 FROM)에 ARG(허용 이름)·LABEL·
    USER·검증 다운로드 RUN만 둘 수 있고 heredoc·파서 지시어는 금지(허용 목록). 이 경로는 예전의 느슨한 inline_verified
-   판정을 Dockerfile에서 대체한다(셸 스크립트에서는 그대로). Dockerfile 지시어는 BuildKit처럼 이어 붙인다(이어쓰기 안의
-   빈 줄·주석 줄은 건너뜀). 검사 대상 파일: Dockerfile*, *.Dockerfile, *.dockerfile, Containerfile*(.dockerignore 제외).
+   판정을 Dockerfile에서 대체한다(셸 스크립트에서는 그대로). Dockerfile은 엄격한 UTF-8로 읽고 줄을 \n으로만 나누며(CRLF·BOM
+   허용) 탭 외 제어 문자·U+2028/9를 거부하고(다운로드 RUN이 있으면 ASCII만), 그 규칙 아래에서 BuildKit처럼 이어 붙인다(이어쓰기
+   안의 빈 줄·주석 줄은 건너뜀). 검사 대상: Dockerfile*, dockerfile(.*), *.Dockerfile, *.dockerfile, Containerfile*,
+   containerfile(.*)(.dockerignore 제외).
 8) Helm charts in scripts/ and csp/ must be fetched by fetch_verified and installed from a local archive (D-UPS-9).
    Shell-token parsing recognizes global Helm flags and rejects repository adds, pulls/fetches, --repo and remote
    chart references; only versioned FETCH_DIR archives and explicit relative local paths pass.
@@ -361,11 +363,14 @@ def strip_shell_comment(body: str) -> str:
 def scan_dockerfile(rel: str, text: str) -> list[str]:
     # D-UPS-14: a RUN that downloads is accepted only when the strict structural check passes for it
     # (shared with generate_sbom.py); its findings are reported here, and a RUN that fails it also hits file-download.
-    # Instructions are joined the way BuildKit joins them (blank and comment lines inside a continuation are skipped,
-    # not terminators), by the same parser the verified-download check uses.
+    # Same parser as the verified-download check: lines split on \n only, control characters rejected, and under those
+    # rules instructions joined as BuildKit joins them (blank and comment lines inside a continuation are skipped).
     report = verified_downloads.check_dockerfile(text)
     errors = [f"{rel}:{finding.line}: [verified-download:{finding.code}] {finding.message}" for finding in report.findings]
     verified_lines = {run.line for run in report.runs if run.ok}
+    if not report.runs:  # with a download RUN, check_dockerfile already applied the stricter ASCII-only rule
+        errors += [f"{rel}:{finding.line}: [verified-download:{finding.code}] {finding.message}"
+                   for finding in verified_downloads.character_findings(text, ascii_only=False)]
     for number, keyword, args in verified_downloads.instructions(text):
         code = f"{keyword} {args}" if keyword else args
         if DOCKER_ADD_URL.search(code):
@@ -471,7 +476,12 @@ def scan_repo(lock: dict[str, str]) -> list[str]:
         rel = path.relative_to(REPO_ROOT)
         if SKIP_PARTS.intersection(rel.parts) or not path.is_file() or not verified_downloads.is_dockerfile_name(path.name):
             continue
-        errors += scan_dockerfile(str(rel), path.read_text(encoding="utf-8"))
+        try:
+            dockerfile_text = verified_downloads.read_dockerfile(path)
+        except UnicodeDecodeError as exc:
+            errors.append(f"{rel}: [verified-download:character] not valid UTF-8: {exc}")
+            continue
+        errors += scan_dockerfile(str(rel), dockerfile_text)
     errors += check_exceptions(EXCEPTIONS, used)
     errors += stale_helm_lines(HELM_LINES, helm_used)
     errors += check_version_rows(lock, VERSIONS.read_text(encoding="utf-8"))
@@ -768,6 +778,9 @@ def self_test() -> None:
         "docker verified download then COPY into lib": VERIFIED_RUN + "COPY a.jar /opt/flink/lib/a.jar\n",
         "docker verified download, shim before it": VERIFIED_RUN.replace(
             "\nRUN set -eu;", "\nRUN ln -sf /bin/true /usr/local/bin/sha256sum\nRUN set -eu;"),
+        "docker verified download, form feed as a line break": VERIFIED_RUN.replace(
+            "chmod 0644 /opt/flink/lib/a-1.0.jar\n", "chmod 0644 /opt/flink/lib/a-1.0.jar\x0cLABEL x=1 || true\n"),
+        "docker control character in a non-download Dockerfile": "FROM x\nRUN echo a\rLABEL b\n",
         "docker verified download, blank line ends continuation early": VERIFIED_RUN.replace(
             "chmod 0644 /opt/flink/lib/a-1.0.jar\n", "chmod 0644 /opt/flink/lib/a-1.0.jar \\\n   \nLABEL x=1 || true\n"),
     }.items():

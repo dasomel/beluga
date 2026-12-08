@@ -178,11 +178,17 @@ This section supersedes the rows and statements below where they disagree; secti
   requests and `main` pushes that touch `images/flink/**`) therefore fails on a hash mismatch at build time. Nothing in
   the always-on CI guaranteed that structure, though: an edit could add a download without a hash line, move or drop
   the check, or mask it with `|| true`, and only the path-filtered build would notice, or nothing would.
-  - *Static gate (every PR, `make validate`):* `check-upstream-artifacts.py` passes every `Dockerfile*`,
-    `*.Dockerfile`, `*.dockerfile` and `Containerfile*` (not `*.dockerignore`) to
-    `scripts/ci/dockerfile_verified_downloads.py`. Instructions are joined the way BuildKit joins them: a trailing
-    backslash continues, the next line is appended with no separator, and blank, whitespace-only and comment lines
-    inside a continuation are skipped instead of ending it (the gate's own Dockerfile scan uses the same parser).
+  - *Static gate (every PR, `make validate`):* `check-upstream-artifacts.py` passes every `Dockerfile*`, `dockerfile`,
+    `dockerfile.*`, `*.Dockerfile`, `*.dockerfile`, `Containerfile*`, `containerfile` and `containerfile.*` (not
+    `*.dockerignore`) to `scripts/ci/dockerfile_verified_downloads.py`.
+    **Line and character rules:** the file is read as bytes and decoded as strict UTF-8 (invalid bytes fail; a leading
+    UTF-8 BOM is dropped, as BuildKit does); lines are split on `\n` only, with one line-final `\r` dropped (CRLF is
+    fine); blanks are only space and tab. Python and BuildKit disagree on other line breaks and whitespace (lone `\r`,
+    `\x0b`, `\x0c`, `\x1c`-`\x1f`, `\x85`, U+2028/U+2029), so every scanned Dockerfile fails on a control character
+    other than tab, newline and a line-final `\r` (C0, DEL, C1) and on U+2028/U+2029, and a Dockerfile with a download
+    `RUN` must be plain ASCII. Under these rules the gate joins instructions as BuildKit does: a trailing backslash
+    continues, the next line is appended with no separator, and blank and comment lines inside a continuation are
+    skipped instead of ending it (the gate's own Dockerfile scan uses the same parser).
     A download `RUN` is a `RUN` that mentions `curl` or `wget`, also after removing quotes and backslashes (`c'u'rl`).
     Each download `RUN` must start with `set -e` (`-eu`, `-o errexit`) and never run `set +e`/`set +o errexit`; each
     download is `curl -f... -o <absolute path> <url>` or `wget -O <absolute path> <url>` with an `https` URL on
@@ -198,21 +204,26 @@ This section supersedes the rows and statements below where they disagree; secti
     argument is an environment variable of `RUN`, for example `PATH`), `LABEL`, `USER` and download `RUN`s. Any other
     instruction (`ENV`, `COPY`, `ADD`, `WORKDIR`, another `RUN`, `ONBUILD`, `SHELL`, `HEALTHCHECK`, `VOLUME`, ...), a
     second stage, a heredoc (`<<`) anywhere and a parser directive (`# syntax=`, `# escape=`, `# check=`) fail with a
-    message that the gate must be extended in a reviewed change. This rules out, by construction, a shim before the
-    download (a fake `sha256sum`, a `PATH` change, a `.curlrc`, a jar copied in first) and any write into
-    `/opt/flink/lib` after it, however the path is spelled. For `Dockerfile*` this replaces the looser acceptance
+    message that the gate must be extended in a reviewed change. For a file that passes the line and character
+    rules, this leaves no instruction that could place a shim before the download (a fake `sha256sum`, a `PATH`
+    change, a `.curlrc`, a jar copied in first) or write into `/opt/flink/lib` after it, however the path is spelled. For `Dockerfile*` this replaces the looser acceptance
     (every output has a hash line and `sha256sum -c` appears somewhere in the command); shell scripts keep their rule.
   - *Review follow-up (2026-12-08):* the first version of this gate (commit `bf810c2`) joined a whitespace-only line
     inside a continuation as the end of the instruction (BuildKit skips it, so `... | sha256sum -c - \` + blank line
     + `LABEL x=1 || true` passed the gate and built with the check masked), and it checked only instructions after the
-    download through a blocklist of path spellings. It now joins like BuildKit and uses the file allowlist above; the
-    review's repros are negative fixtures.
+    download through a blocklist of path spellings. The re-review of the fix (`4952f9a`) found that Python's
+    `splitlines()`/`strip()` break and trim on characters BuildKit does not (lone `\r`, form feed, vertical tab,
+    `\x1c`, U+2028, and `\x1f` before `#`), so `... | sha256sum -c - <sep>LABEL x=1 || true` again passed the gate
+    while BuildKit joined it into the `RUN`. The gate now uses the line and character rules and the file allowlist
+    above; every repro from both reviews is a negative fixture, and the gate's self-test covers the blank-line and form-feed
+    forms.
   - *Substitution test (offline, in `make validate`):* `tests/test_dockerfile_verified_downloads.py` extracts the hash
     list from the real Dockerfile, writes files with wrong bytes at those names under a temporary directory and runs the
     Dockerfile's own `printf ... | sha256sum -c -` pipeline (paths rewritten, under `sh`, when `sha256sum` exists) and a
     `hashlib` re-implementation: both fail, also for a missing file. With fixture jars whose hashes are injected into the
     Dockerfile text, the gate still passes and both checks pass; flipping one byte fails and names that jar. 76 negative
-    fixtures cover the rules above, including each repro from the independent review.
+    fixtures in the rule table plus tests for line separators, control characters, encodings and quoted downloaders
+    cover the rules above, including each repro from both independent reviews.
   - *One parser:* `generate_sbom.py` reads the Flink jar components through the same module (without the host
     allow-list, which is the gate's job), so the SBOM and the gate cannot read the Dockerfile differently. The SBOM
     components for the current Dockerfile are unchanged.

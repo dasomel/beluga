@@ -150,10 +150,15 @@
   빌드(`.github/workflows/flink-image.yml`, `images/flink/**`를 바꾸는 PR과 `main` push)는 해시 불일치 시 빌드 시점에
   실패한다. 그러나 상시 CI에는 이 구조를 보장하는 것이 없었다: 해시 줄 없는 다운로드를 추가하거나, 검사를 옮기거나 지우거나,
   `|| true`로 가려도 경로 필터가 걸린 빌드만 알아채거나 아무것도 알아채지 못했다.
-  - *정적 게이트(모든 PR, `make validate`):* `check-upstream-artifacts.py`가 모든 `Dockerfile*`, `*.Dockerfile`,
-    `*.dockerfile`, `Containerfile*`(`*.dockerignore` 제외)을 `scripts/ci/dockerfile_verified_downloads.py`에 넘긴다.
-    지시어는 BuildKit과 같이 이어 붙인다: 줄 끝 백슬래시는 이어쓰기이고, 다음 줄은 구분자 없이 붙으며, 이어쓰기 안의 빈 줄·공백만
-    있는 줄·주석 줄은 지시어를 끝내지 않고 건너뛴다(게이트 자신의 Dockerfile 검사도 같은 파서를 쓴다). 다운로드 `RUN`은 따옴표와
+  - *정적 게이트(모든 PR, `make validate`):* `check-upstream-artifacts.py`가 모든 `Dockerfile*`, `dockerfile`,
+    `dockerfile.*`, `*.Dockerfile`, `*.dockerfile`, `Containerfile*`, `containerfile`, `containerfile.*`(`*.dockerignore`
+    제외)을 `scripts/ci/dockerfile_verified_downloads.py`에 넘긴다.
+    **줄·문자 규칙:** 파일을 바이트로 읽어 엄격한 UTF-8로 디코딩하고(잘못된 바이트는 실패, 앞의 UTF-8 BOM은 BuildKit처럼 버림),
+    줄은 `\n`으로만 나누며 줄 끝 `\r` 하나는 버린다(CRLF 허용). 공백은 스페이스와 탭뿐이다. Python과 BuildKit은 다른 줄바꿈·공백
+    (단독 `\r`, `\x0b`, `\x0c`, `\x1c`-`\x1f`, `\x85`, U+2028/U+2029)에서 다르게 동작하므로, 검사하는 모든 Dockerfile은 탭·줄바꿈·
+    줄 끝 `\r` 외의 제어 문자(C0, DEL, C1)와 U+2028/U+2029가 있으면 실패하고, 다운로드 `RUN`이 있는 Dockerfile은 ASCII만
+    허용한다. 이 규칙 아래에서 게이트는 BuildKit과 같이 지시어를 이어 붙인다: 줄 끝 백슬래시는 이어쓰기이고, 다음 줄은 구분자 없이
+    붙으며, 이어쓰기 안의 빈 줄·주석 줄은 지시어를 끝내지 않고 건너뛴다(게이트 자신의 Dockerfile 검사도 같은 파서를 쓴다). 다운로드 `RUN`은 따옴표와
     백슬래시를 지운 뒤에도 `curl`이나 `wget`이 나오는 `RUN`이다(`c'u'rl`). 다운로드 `RUN`은 `set -e`(`-eu`, `-o errexit`)로
     시작하고 `set +e`/`set +o errexit`를 쓰지 않아야 한다. 다운로드는 `curl -f... -o <절대 경로> <url>` 또는
     `wget -O <절대 경로> <url>`이며 URL은 `repo1.maven.org`의 `https`(userinfo·포트·쿼리·프래그먼트 없음)이고 basename이 출력
@@ -166,18 +171,20 @@
     `ARG`(`ALLOWED_ARGS`의 이름, 현재 `VCS_REF`; 빌드 인자는 `RUN`의 환경 변수가 되므로, 예: `PATH`), `LABEL`, `USER`, 다운로드
     `RUN`만 허용한다. 다른 지시어(`ENV`, `COPY`, `ADD`, `WORKDIR`, 다른 `RUN`, `ONBUILD`, `SHELL`, `HEALTHCHECK`, `VOLUME` 등), 두 번째
     스테이지, 어디서든 heredoc(`<<`), 파서 지시어(`# syntax=`, `# escape=`, `# check=`)는 검토된 변경으로 게이트를 넓혀야 한다는
-    메시지와 함께 실패한다. 그래서 다운로드 앞의 심(가짜 `sha256sum`, `PATH` 변경, `.curlrc`, 먼저 복사한 jar)과, 경로를 어떻게
-    쓰든 이후 `/opt/flink/lib`에 쓰는 것이 구조적으로 막힌다. `Dockerfile*`에서는 예전의 느슨한 허용(모든 출력에 해시 줄이 있고 명령
+    메시지와 함께 실패한다. 줄·문자 규칙을 통과한 파일에는 다운로드 앞에 심(가짜 `sha256sum`, `PATH` 변경, `.curlrc`, 먼저
+    복사한 jar)을 두거나, 경로를 어떻게 쓰든 이후 `/opt/flink/lib`에 쓸 수 있는 지시어가 남지 않는다. `Dockerfile*`에서는 예전의 느슨한 허용(모든 출력에 해시 줄이 있고 명령
     어딘가에 `sha256sum -c`가 있음)을 대체한다. 셸 스크립트 규칙은 그대로다.
   - *리뷰 후속(2026-12-08):* 이 게이트의 첫 버전(커밋 `bf810c2`)은 이어쓰기 안의 공백만 있는 줄을 지시어의 끝으로 보았고(BuildKit은
     건너뛰므로 `... | sha256sum -c - \` + 빈 줄 + `LABEL x=1 || true`가 게이트를 통과하고 검사가 가려진 채 빌드됨), 다운로드 뒤
-    지시어만 경로 표기 차단 목록으로 검사했다. 이제 BuildKit처럼 이어 붙이고 위 파일 허용 목록을 쓰며, 리뷰의 재현 사례는 음성
-    픽스처다.
+    지시어만 경로 표기 차단 목록으로 검사했다. 수정본(`4952f9a`)의 재검토에서는 Python의 `splitlines()`/`strip()`이 BuildKit과
+    달리 단독 `\r`, 폼 피드, 수직 탭, `\x1c`, U+2028, `#` 앞의 `\x1f`에서 줄을 나누거나 잘라서
+    `... | sha256sum -c - <구분자>LABEL x=1 || true`가 다시 게이트를 통과하고 BuildKit은 이를 `RUN`에 붙였다. 이제 게이트는 위의
+    줄·문자 규칙과 파일 허용 목록을 쓰며, 두 리뷰의 재현 사례는 모두 음성 픽스처이고 게이트 self-test가 빈 줄과 폼 피드 형태를 덮는다.
   - *바꿔치기 테스트(오프라인, `make validate`에 포함):* `tests/test_dockerfile_verified_downloads.py`가 실제 Dockerfile에서
     해시 목록을 뽑고, 임시 디렉터리 아래 그 이름으로 틀린 바이트의 파일을 만든 뒤, Dockerfile 자신의
     `printf ... | sha256sum -c -` 파이프라인(경로를 바꿔 `sh`로, `sha256sum`이 있을 때)과 `hashlib` 재구현을 실행한다: 둘 다
     실패하고, 파일이 없을 때도 실패한다. 픽스처 jar의 해시를 Dockerfile 텍스트에 주입하면 게이트는 여전히 통과하고 두 검사도
-    통과하며, 한 바이트를 뒤집으면 그 jar를 지목하며 실패한다. 독립 리뷰의 재현 사례를 포함한 음성 픽스처 76개가 위 규칙을 덮는다.
+    통과하며, 한 바이트를 뒤집으면 그 jar를 지목하며 실패한다. 규칙 표의 음성 픽스처 76개와 줄 구분자·제어 문자·인코딩·따옴표 다운로더 테스트가 두 독립 리뷰의 재현 사례를 포함해 위 규칙을 덮는다.
   - *파서 하나:* `generate_sbom.py`가 같은 모듈로 Flink jar 컴포넌트를 읽는다(호스트 허용 목록은 게이트 몫이라 적용하지
     않음). 그래서 SBOM과 게이트가 Dockerfile을 다르게 읽을 수 없다. 현재 Dockerfile의 SBOM 컴포넌트는 바뀌지 않았다.
   - *채택하지 않은 대안:* (a) 모든 PR에서 Flink 이미지를 빌드(경로 필터 제거): 실제 바이트를 매번 대조하지만 PR마다 베이스

@@ -6,9 +6,14 @@ only the path-filtered Flink Image workflow builds it. This module lets the alwa
 (`check-upstream-artifacts.py`, `make validate`) and the release SBOM (`generate_sbom.py`) read that structure from
 one parser and reject any shape in which a substituted file could survive the build.
 
-Instructions are joined the way BuildKit joins them: a trailing backslash (optionally followed by blanks) continues
-the instruction, the next line is appended as is (no separator), and comment lines and blank or whitespace-only lines
-inside a continuation are skipped rather than ending it.
+Lines and instructions follow BuildKit's rules as far as this module enforces them: the file is decoded as strict
+UTF-8 (a leading BOM is dropped, as BuildKit does), lines are split on `\n` only (one line-final `\r` is dropped, so
+CRLF works), blanks are only space and tab, a trailing backslash (optionally followed by blanks) continues the
+instruction, the next line is appended as is (no separator), and comment lines and blank lines inside a continuation
+are skipped rather than ending it. Because Python and BuildKit disagree on other line breaks and whitespace (lone
+`\r`, `\x0b`, `\x0c`, `\x1c`-`\x1f`, `\x85`, U+2028/U+2029), every scanned Dockerfile must not contain a control
+character other than tab, newline and a line-final `\r` (C0, DEL, C1) or U+2028/U+2029, and a Dockerfile with a
+download `RUN` must be plain ASCII. Within those rules the parsers agree; outside them the file is rejected.
 
 A download `RUN` is any `RUN` whose text mentions `curl`/`wget`, also after removing shell quotes and backslashes
 (`c'u'rl`, `c\\url`). Rules for each download `RUN`:
@@ -32,8 +37,9 @@ File-level allowlist (when the file has a download `RUN`): exactly one stage, wh
 environment variables of `RUN`, e.g. `PATH`), `LABEL`, `USER` and download `RUN`s. Any other instruction (`ENV`,
 `COPY`, `ADD`, `WORKDIR`, another `RUN`, `ONBUILD`, `SHELL`, `HEALTHCHECK`, `VOLUME`, ...), a heredoc (`<<`) anywhere,
 and a parser directive (`# syntax=`, `# escape=`, `# check=`) fail: the gate must be extended in a reviewed change.
-This closes, by construction, a shim placed before the download (a fake `sha256sum`, `PATH`, a `.curlrc`, a jar
-copied in first) and a write into the verified directory after it.
+For a file that also passes the line and character rules above, no instruction is left that could place a shim
+before the download (a fake `sha256sum`, `PATH`, a `.curlrc`, a jar copied in first) or write into the verified
+directory after it.
 
 It is a static check of the Dockerfile text, not of the image: the bytes are checked by `sha256sum -c` when the
 image is built, and a different image digest is not detected here. A downloader name assembled at run time
@@ -59,7 +65,7 @@ CURL_LONG = {"--fail", "--silent", "--show-error", "--location"}
 WGET_FLAGS = {"-q", "--quiet", "--https-only"}
 SHA_ARGS = {"-c", "--check", "-", "--strict", "--quiet", "--status"}
 ALLOWED_OPS = {";", "&&", "|"}
-INSTRUCTION = re.compile(r"^\s*([A-Za-z]+)(?:\s+(.*))?$", re.S)
+INSTRUCTION = re.compile(r"^[ \t]*([A-Za-z]+)(?:[ \t]+(.*))?$", re.S)
 # File-level allowlist for a Dockerfile with verified downloads; extend only in a reviewed change.
 ALLOWED_INSTRUCTIONS = frozenset({"FROM", "ARG", "LABEL", "USER", "RUN"})
 ALLOWED_ARGS = frozenset({"VCS_REF"})
@@ -67,15 +73,61 @@ PINNED_FROM = re.compile(r"^(?:--platform=[A-Za-z0-9_/.-]+\s+)?[A-Za-z0-9][A-Za-
                          r"(?:\s+[Aa][Ss]\s+[A-Za-z][A-Za-z0-9_.-]*)?$")
 DIRECTIVE = re.compile(r"^\s*#\s*(syntax|escape|check)\s*=", re.I)
 CONTINUATION = re.compile(r"\\[ \t]*$")
-DOCKERFILE_GLOBS = ("Dockerfile*", "*.Dockerfile", "*.dockerfile", "Containerfile*")
+DOCKERFILE_GLOBS = ("Dockerfile*", "dockerfile", "dockerfile.*", "*.Dockerfile", "*.dockerfile", "Containerfile*",
+                    "containerfile", "containerfile.*")
+BLANKS = " \t"
+LINE_SEPARATORS = frozenset({"\u2028", "\u2029"})
 
 
 def is_dockerfile_name(name: str) -> bool:
-    """Dockerfile discovery shared with the gate: Dockerfile*, *.Dockerfile, Containerfile* (not *.dockerignore)."""
+    """Dockerfile discovery shared with the gate: Dockerfile*, dockerfile, dockerfile.*, *.Dockerfile, *.dockerfile,
+    Containerfile*, containerfile, containerfile.* (not *.dockerignore)."""
     if name.endswith(".dockerignore"):
         return False
+    lower = name.lower()
     return (name.startswith("Dockerfile") or name.startswith("Containerfile")
-            or name.endswith(".Dockerfile") or name.endswith(".dockerfile"))
+            or lower in ("dockerfile", "containerfile") or lower.startswith(("dockerfile.", "containerfile."))
+            or lower.endswith(".dockerfile"))
+
+
+def decode_dockerfile(data: bytes) -> str:
+    """Strict UTF-8 (UnicodeDecodeError on invalid bytes); a leading BOM is dropped like BuildKit does."""
+    text = data.decode("utf-8", errors="strict")
+    return text[1:] if text.startswith("\ufeff") else text
+
+
+def read_dockerfile(path) -> str:
+    with open(path, "rb") as handle:
+        return decode_dockerfile(handle.read())
+
+
+def split_lines(text: str) -> list:
+    """Split like BuildKit: on `\n` only, dropping one line-final `\r` (CRLF)."""
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    return [line[:-1] if line.endswith("\r") else line for line in text.split("\n")]
+
+
+def character_findings(text: str, ascii_only: bool) -> list:
+    """First offending character per line: control characters other than tab (after split_lines removed newlines
+    and a line-final CR), DEL, C1, U+2028/U+2029; with ascii_only also any non-ASCII character."""
+    findings = []
+    for number, line in enumerate(split_lines(text), 1):
+        for column, char in enumerate(line, 1):
+            code = ord(char)
+            if char == "\t":
+                continue
+            if code < 0x20 or code == 0x7f or 0x80 <= code <= 0x9f or char in LINE_SEPARATORS:
+                findings.append(Finding("character", number,
+                                        f"control or line-separator character U+{code:04X} at column {column}: BuildKit "
+                                        f"and this gate would split or trim the line differently"))
+                break
+            if ascii_only and code > 0x7e:
+                findings.append(Finding("character", number,
+                                        f"non-ASCII character U+{code:04X} at column {column} in a Dockerfile with "
+                                        f"verified downloads (only ASCII is allowed there)"))
+                break
+    return findings
 
 
 @dataclass(frozen=True)
@@ -116,12 +168,12 @@ def instructions(text: str):
     a trailing backslash (plus blanks) continues, continuation lines are appended unchanged with no separator, and
     comment lines and blank/whitespace-only lines inside a continuation are skipped (they do not end it)."""
     buffer, start = None, 0
-    for number, line in enumerate(text.splitlines(), 1):
-        stripped = line.strip()
+    for number, line in enumerate(split_lines(text), 1):
+        stripped = line.strip(BLANKS)
         if buffer is None:
             if not stripped or stripped.startswith("#"):
                 continue
-            start, part = number, line.lstrip()
+            start, part = number, line.lstrip(BLANKS)
         else:
             if not stripped or stripped.startswith("#"):
                 continue
@@ -136,11 +188,11 @@ def instructions(text: str):
 
 
 def _split(start: int, code: str):
-    code = code.strip()
+    code = code.strip(BLANKS)
     match = INSTRUCTION.match(code)
     if not match:
         return start, "", code
-    return start, match.group(1).upper(), (match.group(2) or "").strip()
+    return start, match.group(1).upper(), (match.group(2) or "").strip(BLANKS)
 
 
 def is_download_run(args: str) -> bool:
@@ -410,6 +462,7 @@ def check_dockerfile(text: str, allowed_hosts=ALLOWED_HOSTS, file_allowlist: boo
     if not file_allowlist:
         return report
 
+    report.findings.extend(character_findings(text, ascii_only=True))
     for number, line in enumerate(text.splitlines(), 1):
         if DIRECTIVE.match(line):
             report.findings.append(Finding("dockerfile-shape", number,

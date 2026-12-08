@@ -289,11 +289,38 @@ class StructuralRules(unittest.TestCase):
                 text = f"FROM x@sha256:{'f' * 64}\nRUN set -eu; {body}\n"
                 self.assertIn("verify-shape", codes(text))  # in scope, and rejected without a verification
 
+    def test_line_separator_and_control_character_repros(self):
+        """Re-review of 4952f9a: Python splits/trims on characters BuildKit does not (H1-bis)."""
+        head = BASE[:BASE.index("  chown flink:flink")].replace("    | sha256sum -c -; \\\n", "    | sha256sum -c - ")
+        for name, sep in {"lone CR": "\r", "form feed": "\x0c", "vertical tab": "\x0b", "file separator": "\x1c",
+                          "U+2028": "\u2028", "U+0085": "\x85"}.items():
+            with self.subTest(name):
+                text = head + sep + "LABEL x=1 || true\nUSER flink\n"
+                found = codes(text)
+                self.assertIn("character", found)
+                self.assertTrue(found & {"neutralised", "run-shape"}, found)  # the LABEL text joins the RUN
+        # \x1f is whitespace to Python, not to BuildKit: this line is shell text, not a comment
+        text = BASE.replace("    | sha256sum -c -; \\\n", "    | sha256sum -c - \\\n\x1f# || true\n  ; \\\n")
+        self.assertIn("character", codes(text))
+        self.assertIn("neutralised", codes(text))  # the `|| true` joins the RUN instead of being a comment
+
+    def test_encodings_that_buildkit_accepts(self):
+        self.assertEqual(codes(BASE.replace("\n", "\r\n")), set())  # CRLF
+        self.assertEqual(vd.decode_dockerfile(b"\xef\xbb\xbf" + BASE.encode()), BASE)  # BOM dropped
+        self.assertEqual(codes("\ufeff" + BASE), set())
+        with self.assertRaises(UnicodeDecodeError):
+            vd.decode_dockerfile(BASE.encode() + b"\xff")
+        self.assertIn("character", codes(BASE.replace("USER flink", "# \u2014 note\nUSER flink")))  # ASCII only
+        # files without downloads: control characters fail, other non-ASCII (comments) is fine
+        self.assertEqual(vd.character_findings("# \uc124\uba85 \u2014\nFROM x\n", ascii_only=False), [])
+        self.assertTrue(vd.character_findings("FROM x\nRUN a\x0cb\n", ascii_only=False))
+        self.assertTrue(vd.character_findings("FROM x\n\x7f\n", ascii_only=False))
+
     def test_dockerfile_discovery_names(self):
         for name in ("Dockerfile", "Dockerfile.dev", "app.Dockerfile", "x.dockerfile", "Containerfile",
-                     "Containerfile.ci"):
+                     "Containerfile.ci", "dockerfile", "dockerfile.dev", "containerfile"):
             self.assertTrue(vd.is_dockerfile_name(name), name)
-        for name in ("Dockerfile.dockerignore", "docker-compose.yml", "README.md"):
+        for name in ("Dockerfile.dockerignore", "docker-compose.yml", "README.md", "dockerfile_verified_downloads.py"):
             self.assertFalse(vd.is_dockerfile_name(name), name)
 
     def test_host_check_is_skipped_for_sbom_parsing(self):
