@@ -39,9 +39,11 @@ metadata:
 
 # D-PII-3 (#19 L1, #8 G7): declared lineage. Every table and transport declares
 # either `root: <reason>` or `derived_from: [<table or transport id>, ...]`.
-# The checker verifies ids exist, the graph is acyclic, and PII propagates: a
-# node with a `pii` input is `pii` unless a table carries a reviewed
-# `declassified_by` note and keeps no same-named pii column (see
+# The checker verifies ids exist, the graph is acyclic, Flink/dbt-built nodes
+# are not roots, and PII propagates: a table with a pii column is pii; a node
+# with a `pii` input is `pii` unless a table carries a reviewed
+# `declassified_by` note; every derived table keeps a same-named upstream pii
+# column as pii (and a declassified table keeps none) (see
 # docs/pii-classification-enforcement.md, "Implemented").
 tables:
   - id: postgres.public.customers

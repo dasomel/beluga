@@ -19,11 +19,11 @@ proposal, kept as the record; its "current state" and "five tables" statements d
   `data-platform` today) and declares lineage: each table, and each entry of the new `transport_sources` list (Kafka topics
   `cdc.shop.public.customers`, `cdc.shop.public.orders`, `events.clickstream`; Flink jobs `cdc_customers`, `cdc_orders`,
   `events_sessionization`), carries either `root: <reason>` or `derived_from: [<ids>]`. Roots: the three PostgreSQL tables
-  (systems of record) and the clickstream topic (produced by the generator). The dbt outputs `silver_shop.orders` and
+  (systems of record) and the clickstream topic (produced by the generator). Flink jobs and Flink- or dbt-built tables cannot be roots. The dbt outputs `silver_shop.orders` and
   `gold_shop.daily_revenue` are registered (columns from `dbt/models/schema.yml`), so the chain
   `public.orders -> cdc.shop.public.orders -> cdc_orders -> lake.orders -> silver_shop.orders -> gold_shop.daily_revenue` is declared.
 - `scripts/ci/check-data-standards.py` (`make validate`) fails on a missing `steward`, an undeclared id, a cycle, a node with
-  neither `root` nor `derived_from` (or both), a transport whose `name` does not appear in its `evidence` file, and on the
+  neither `root` nor `derived_from` (or both), a transport whose `name` is not an exact quoted token or `name:`/`topicName:` value in its `evidence` file, a dbt-registered id that is not `iceberg.<+schema>.<model>`, and on the
   PII propagation rule of [`pii-classification-enforcement.md`](pii-classification-enforcement.md) (Implemented section).
   Self-test fixtures cover each case.
 - Not done: `layer`, the governance report (task 2), any runtime or OpenMetadata lineage (L2, L3), and any link to the static column-lineage report of #88 ([`column-lineage.md`](column-lineage.md), a first L4 slice for Flink SQL), which the propagation check does not read.
@@ -108,7 +108,7 @@ The same fields feed the data contract; the contract must not redefine them.
 
 ### 4.2 Lineage
 
-- **L1, declared lineage (first deliverable).** `derived_from` per table plus a small `transport_sources` list (Kafka topics and Flink job names as non-dataset nodes). A static check verifies every referenced id exists. This gives table-level lineage for all five tables without runtime tooling and works with Flink 1.20 SQL. **Implemented (D-PII-3)** for all eight registered tables, with a cycle check.
+- **L1, declared lineage (first deliverable).** `derived_from` per table plus a small `transport_sources` list (Kafka topics and Flink job names as non-dataset nodes). A static check verifies every referenced id exists. This gives table-level lineage for every registered table without runtime tooling and works with Flink 1.20 SQL. **Implemented (D-PII-3)** for all eight registered tables (the original proposal counted five), with a cycle check.
 - **L2, catalog visibility.** A reconcile job pushes L1 edges to OpenMetadata when it is enabled (via its lineage API or the UI-supported path; the API endpoint is **not documented on the page read** [S1] and must be confirmed against 1.13.3 before implementation).
 - **L3, runtime events (optional).** Airflow OpenLineage provider to OpenMetadata's OpenLineage connector, only after Airflow 3.3.0 support is confirmed [S3, S5]. Flink runtime lineage waits for a Flink version with SQL support [S4].
 - **L4, column-level lineage:** out of scope here (issue #88).

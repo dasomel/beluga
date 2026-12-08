@@ -29,14 +29,29 @@ recommendation). The rest of this document is the original proposal, kept as the
 **Propagation rule (D-PII-3).** Lineage nodes are registry tables and `transport_sources` (Kafka topics, Flink jobs).
 Each node is classified, so the rule is checked per edge and therefore holds transitively:
 
-1. A node with a direct `pii` input must be `pii`, unless it is a **table** with a non-empty `declassified_by` note
+1. A table with any `pii` column must itself be classified `pii`, so a `pii` column cannot hide in an `internal` table.
+2. A node with a direct `pii` input must be `pii`, unless it is a **table** with a non-empty `declassified_by` note
    describing the transformation that removed the PII. Transports can never declassify: they carry records unchanged.
-2. "Upstream `pii` columns" are the `pii` columns of the nearest input tables, looking through transports. A `pii` table
-   may not classify a same-named column below `pii`; a declassified table may not contain a same-named column at all.
-3. `declassified_by` on a table that is still `pii`, or that has no `pii` input, is stale and fails (like a stale baseline).
+3. "Upstream `pii` columns" are the `pii` columns of the nearest input tables (whatever those tables' own classification),
+   looking through transports. On **every** derived table, whatever its own classification, a same-named column must be
+   `pii`; a declassified table (rule 2 exception) may not contain a same-named column at all.
+4. `declassified_by` on a table that is still `pii`, or that has no `pii` input, is stale and fails (like a stale baseline).
+
+Lineage shape: Flink jobs, and tables whose schema source is a Flink SQL file or the dbt properties file, cannot be
+`root`. A transport's `name` must appear in its `evidence` file as a whole quoted token or as the whole value of a
+`name:`/`topicName:` key (fragments such as `cdc` or `customers` fail). A dbt-registered id must equal
+`iceberg.<schema>.<model>`, where the schema is the folder's `+schema` in `dbt/dbt_project.yml`; a model that sets
+`config()` in its SQL fails as not determinable. This relies on the project's `generate_schema_name` macro using the
+custom schema verbatim (D-DBT-1).
+
+Independent review of the first D-PII-3 revision found that rules 1 and 3 were missing: an `internal` `lake.orders` with a
+`pii` `customer_id` let `silver_shop.orders.customer_id` (analyst-readable) stay `internal`. That case is now a
+self-test fixture and fails on both rules.
 
 Fail-closed limits: names are the only column-lineage signal, so a renamed pass-through (for example `email AS contact`)
 is **not** detected (the static column-lineage report of #88, [`column-lineage.md`](column-lineage.md), is not read by this check); a reviewer must check the note against the transformation.
+Declared edges are checked for existence and acyclicity only, not against the Flink SQL or the dbt `ref()` graph, so a
+wrong edge between existing nodes passes; reviewers check edges like any other registry value.
 Real registry: `lake.customers` is `pii` (from `public.customers` through `cdc.shop.public.customers` and Flink job
 `cdc_customers`), and `silver_shop.orders`/`gold_shop.daily_revenue` derive from `lake.orders` (`internal`), so no
 `declassified_by` is needed or present. The D-DBT-17 note in `resources.yaml` agrees: silver keeps only the opaque

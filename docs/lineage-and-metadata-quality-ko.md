@@ -20,11 +20,11 @@
   요구하고 계보를 선언한다: 각 테이블과 새 `transport_sources` 목록의 각 항목(Kafka 토픽 `cdc.shop.public.customers`,
   `cdc.shop.public.orders`, `events.clickstream`; Flink 잡 `cdc_customers`, `cdc_orders`, `events_sessionization`)은
   `root: <사유>` 또는 `derived_from: [<id>]` 중 하나를 갖는다. 루트는 PostgreSQL 테이블 3개(기록 시스템)와 clickstream
-  토픽(생성기가 생산)이다. dbt 출력 `silver_shop.orders`와 `gold_shop.daily_revenue`를 등록했으므로(컬럼은
+  토픽(생성기가 생산)이다. Flink 잡과 Flink·dbt가 만드는 테이블은 루트가 될 수 없다. dbt 출력 `silver_shop.orders`와 `gold_shop.daily_revenue`를 등록했으므로(컬럼은
   `dbt/models/schema.yml`에서 읽음) `public.orders -> cdc.shop.public.orders -> cdc_orders -> lake.orders -> silver_shop.orders -> gold_shop.daily_revenue`
   사슬이 선언된다.
 - `scripts/ci/check-data-standards.py`(`make validate`)는 `steward` 누락, 선언되지 않은 id, 순환, `root`와 `derived_from`이
-  둘 다 없거나 둘 다 있는 노드, `name`이 `evidence` 파일에 없는 전송 노드, 그리고
+  둘 다 없거나 둘 다 있는 노드, `name`이 `evidence` 파일에서 따옴표로 둘러싼 온전한 토큰이나 `name:`/`topicName:` 값이 아닌 전송 노드, `iceberg.<+schema>.<모델>`이 아닌 dbt 등록 id, 그리고
   [`pii-classification-enforcement-ko.md`](pii-classification-enforcement-ko.md)(구현됨 절)의 PII 전파 규칙 위반에서 실패한다.
   각 경우를 자체 테스트 픽스처가 다룬다.
 - 하지 않은 것: `layer`, 거버넌스 보고서(작업 2), 런타임·OpenMetadata 계보(L2, L3), 그리고 #88의 정적 컬럼 계보 보고서([`column-lineage.md`](column-lineage.md), Flink SQL 대상 L4의 첫 슬라이스)와의 연결(전파 검사는 그 보고서를 읽지 않는다). 선언된 간선은 존재와
@@ -109,7 +109,7 @@
 
 ### 4.2 리니지
 
-- **L1, 선언된 리니지(첫 산출물).** 테이블별 `derived_from`과 작은 `transport_sources` 목록(데이터셋이 아닌 노드로서의 Kafka 토픽과 Flink 잡 이름). 정적 검사가 참조된 모든 id의 존재를 확인한다. 등록된 테이블 8개 모두에 순환 검사와 함께 **구현됨(D-PII-3)**.
+- **L1, 선언된 리니지(첫 산출물).** 테이블별 `derived_from`과 작은 `transport_sources` 목록(데이터셋이 아닌 노드로서의 Kafka 토픽과 Flink 잡 이름). 정적 검사가 참조된 모든 id의 존재를 확인한다. 등록된 테이블 8개 모두(원래 제안은 5개로 셌다)에 순환 검사와 함께 **구현됨(D-PII-3)**.
   런타임 도구 없이 5개 테이블 전부의 테이블 단위 리니지를 제공하며 Flink 1.20 SQL에서도 동작한다.
 - **L2, 카탈로그 가시성.** OpenMetadata가 활성일 때 reconcile 잡이 L1 간선을 푸시한다(리니지 API 또는 UI가 지원하는 경로; API 엔드포인트는 **읽은 페이지에 문서화되어 있지 않으므로** [S1] 구현 전에 1.13.3 기준으로 확인해야 한다).
 - **L3, 런타임 이벤트(선택).** Airflow OpenLineage 프로바이더에서 OpenMetadata의 OpenLineage 커넥터로, Airflow 3.3.0 지원이 확인된 뒤에만 [S3, S5]. Flink 런타임 리니지는 SQL을 지원하는 Flink 버전을 기다린다 [S4].

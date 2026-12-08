@@ -30,14 +30,28 @@
 **전파 규칙(D-PII-3).** 계보 노드는 레지스트리 테이블과 `transport_sources`(Kafka 토픽, Flink 잡)다. 모든 노드가
 분류를 가지므로 규칙은 간선마다 검사되고, 따라서 전이적으로 성립한다.
 
-1. `pii` 입력을 직접 가진 노드는 `pii`여야 한다. 예외는 PII를 제거한 변환을 설명하는 비어 있지 않은 `declassified_by`
+1. `pii` 컬럼을 하나라도 가진 테이블은 그 자체가 `pii`로 분류되어야 한다. `pii` 컬럼이 `internal` 테이블 안에 숨을 수 없다.
+2. `pii` 입력을 직접 가진 노드는 `pii`여야 한다. 예외는 PII를 제거한 변환을 설명하는 비어 있지 않은 `declassified_by`
    메모를 가진 **테이블**뿐이다. 전송 노드는 레코드를 그대로 나르므로 결코 분류를 낮출 수 없다.
-2. "상위 `pii` 컬럼"은 전송 노드를 건너 가장 가까운 입력 테이블들의 `pii` 컬럼이다. `pii` 테이블은 이름이 같은 컬럼을
-   `pii`보다 낮게 분류할 수 없고, 분류를 낮춘 테이블은 이름이 같은 컬럼을 아예 가질 수 없다.
-3. 여전히 `pii`이거나 `pii` 입력이 없는 테이블의 `declassified_by`는 쓰이지 않는 것이므로 실패한다(낡은 baseline과 같다).
+3. "상위 `pii` 컬럼"은 전송 노드를 건너 가장 가까운 입력 테이블들의 `pii` 컬럼이다(그 테이블 자체의 분류와 무관).
+   자기 분류와 상관없이 **모든** 파생 테이블에서 이름이 같은 컬럼은 `pii`여야 하고, 분류를 낮춘 테이블(규칙 2의 예외)은
+   이름이 같은 컬럼을 아예 가질 수 없다.
+4. 여전히 `pii`이거나 `pii` 입력이 없는 테이블의 `declassified_by`는 쓰이지 않는 것이므로 실패한다(낡은 baseline과 같다).
+
+계보 형태: Flink 잡, 그리고 스키마 원천이 Flink SQL 파일이나 dbt 속성 파일인 테이블은 `root`가 될 수 없다. 전송 노드의
+`name`은 `evidence` 파일에 따옴표로 둘러싼 온전한 토큰이나 `name:`/`topicName:` 키의 온전한 값으로 나타나야 한다
+(`cdc`, `customers` 같은 조각은 실패). dbt로 등록된 id는 `iceberg.<스키마>.<모델>`과 같아야 하며, 스키마는
+`dbt/dbt_project.yml`에서 폴더의 `+schema`다. SQL 안에서 `config()`를 설정한 모델은 판정할 수 없어 실패한다. 이는
+프로젝트의 `generate_schema_name` 매크로가 사용자 지정 스키마를 그대로 쓴다는 점(D-DBT-1)에 의존한다.
+
+D-PII-3 첫 판의 독립 리뷰에서 규칙 1과 3이 빠진 것이 발견됐다: `pii` `customer_id`를 가진 `internal` `lake.orders`가
+있으면 (분석가가 읽을 수 있는) `silver_shop.orders.customer_id`가 `internal`로 남아도 통과했다. 이 경우는 이제 자체
+테스트 픽스처이며 두 규칙 모두에서 실패한다.
 
 실패 폐쇄의 한계: 이름만이 컬럼 계보 신호이므로 이름을 바꾼 통과 컬럼(예: `email AS contact`)은 탐지하지 **않는다**
 (#88의 정적 컬럼 계보 보고서 [`column-lineage.md`](column-lineage.md)는 이 검사가 읽지 않는다). 리뷰어가 메모를 변환과 대조해야 한다.
+선언된 간선은 존재와 비순환만 검사하며 Flink SQL이나 dbt `ref()` 그래프와 대조하지 않으므로, 존재하는 노드 사이의 틀린
+간선은 통과한다. 리뷰어가 다른 레지스트리 값처럼 간선을 검토한다.
 실제 레지스트리: `lake.customers`는 `pii`이고(`public.customers`에서 `cdc.shop.public.customers`와 Flink 잡
 `cdc_customers`를 거쳐), `silver_shop.orders`/`gold_shop.daily_revenue`는 `lake.orders`(`internal`)에서 파생되므로
 `declassified_by`가 필요 없고 없다. `resources.yaml`의 D-DBT-17 메모와도 일치한다: silver는 불투명한 `customer_id`만
