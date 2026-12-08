@@ -607,8 +607,9 @@ def lineage_errors(root: Path, policy: dict) -> list[str]:
       tables' own classification), looking through transports. On every derived table a
       same-named column must be `pii`; a declassified table may not contain one at all;
     - `declassified_by` on a table that is `pii` or has no `pii` input is stale and fails.
-    Cost: names are the only column-lineage signal (a renamed pass-through is not caught, L4/#88),
-    and declared edges are not compared with the SQL or dbt graph (a wrong existing edge passes).
+    Cost: names are the only column-lineage signal (a renamed pass-through is not caught, L4/#88).
+    The declared edges themselves are compared with the Flink SQL, dbt and Debezium sources by
+    derived_edge_errors (D-PII-4); this function trusts them.
     Escape hatch: `declassified_by`, which is reviewed with the transformation it describes.
     """
     errors: list[str] = []
@@ -774,6 +775,495 @@ def lineage_errors(root: Path, policy: dict) -> list[str]:
                     f"{node_id}.{column} passes through pii column {owner}.{column} "
                     f"but is classified {node['columns'][column]!r}"
                 )
+    return errors
+
+
+# D-PII-4 (issues #8 G7, #19 L1b): declared edges are compared with edges derived from the real
+# sources. Parsing is regex/line based on the forms this repo uses and fails closed on anything
+# else, so an unparsed construct can never hide an input.
+DEBEZIUM_CONFIG_GLOBS = ("gitops/charts/beluga-data/templates/*.yaml",)
+DEBEZIUM_POSTGRES_CLASS = "io.debezium.connector.postgresql.PostgresConnector"
+FLINK_KAFKA_CONNECTORS = ("kafka", "upsert-kafka")
+FLINK_STATEMENT_RE = re.compile(
+    r"^\s*(?:SET|RESET|CREATE\s+CATALOG|CREATE\s+DATABASE|CREATE\s+(?:TEMPORARY\s+)?TABLE|INSERT)\b", re.I
+)
+INSERT_RE = re.compile(
+    rf"^\s*INSERT\s+(?:INTO|OVERWRITE)\s+(?:TABLE\s+)?(?P<target>{SQL_IDENTIFIER}(?:\s*\.\s*{SQL_IDENTIFIER})*)(?P<query>.*)$",
+    re.I | re.S,
+)
+CREATE_CATALOG_RE = re.compile(rf"^\s*CREATE\s+CATALOG\s+(?P<name>{SQL_IDENTIFIER})\s+WITH\s*\((?P<options>.*)\)\s*$", re.I | re.S)
+WITH_OPTION_RE = re.compile(r"'((?:[^']|'')*)'\s*=\s*'((?:[^']|'')*)'")
+RELATION_NAME_RE = re.compile(rf"{SQL_IDENTIFIER}(?:\s*\.\s*{SQL_IDENTIFIER})*")
+# Words that end a FROM/JOIN item instead of aliasing it.
+RELATION_FOLLOWERS = {
+    "WHERE", "GROUP", "ORDER", "HAVING", "LIMIT", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS",
+    "OUTER", "ON", "USING", "UNION", "EXCEPT", "INTERSECT", "MINUS", "WINDOW", "FOR", "NATURAL",
+    "LATERAL", "QUALIFY", "OFFSET", "FETCH", "MATCH_RECOGNIZE", "TABLESAMPLE", "SELECT",
+}
+# Relation-position keywords this parser does not resolve; meeting one fails closed.
+UNSUPPORTED_RELATIONS = {"LATERAL", "UNNEST", "VALUES", "SELECT", "ONLY"}
+# `FROM` inside these functions is an argument separator, not a relation (EXTRACT(YEAR FROM ts)).
+FROM_ARGUMENT_FUNCTIONS = {"EXTRACT", "SUBSTRING", "SUBSTR", "TRIM", "OVERLAY", "POSITION"}
+CI_BLOCK_RE = re.compile(
+    r"\{%-?\s*if\s+target\.name\s*==\s*['\"]ci['\"]\s*-?%\}(?P<body>.*?)\{%-?\s*endif\s*-?%\}", re.S
+)
+CI_VALUE_RE = re.compile(r"^\{\{\s*(?P<ci>.+)\s+if\s+target\.name\s*==\s*['\"]ci['\"]\s+else\s+(['\"])(?P<prod>[A-Za-z0-9_]+)\2\s*\}\}$", re.S)
+JINJA_EXPRESSION_RE = re.compile(r"\{\{(?P<inner>.*?)\}\}", re.S)
+DBT_REF_RE = re.compile(r"^ref\(\s*(['\"])(?P<model>[A-Za-z0-9_]+)\1\s*\)$")
+DBT_SOURCE_RE = re.compile(r"^source\(\s*(['\"])(?P<source>[A-Za-z0-9_]+)\1\s*,\s*(['\"])(?P<table>[A-Za-z0-9_]+)\3\s*\)$")
+# Jinja expressions that render text but cannot introduce a relation.
+DBT_INERT_EXPRESSION_RE = re.compile(r"^(?:dbt\.[A-Za-z_]+\s*\([^(){}]*\)|var\s*\([^(){}]*\)|env_var\s*\([^(){}]*\)|target\.[A-Za-z_]+)$")
+# The Trino catalog that serves the Lakekeeper warehouse, and therefore every Flink Iceberg REST
+# catalog and every dbt relation in this repo (dbt/profiles.yml `database: iceberg`).
+ICEBERG_CATALOG = "iceberg"
+
+
+def blank_literals(sql: str) -> str:
+    """Blank single-quoted literal contents so keywords inside strings are not scanned."""
+    return re.sub(r"'(?:[^']|'')*'", lambda match: "'" + " " * (len(match.group(0)) - 2) + "'", sql)
+
+
+def matching_paren(sql: str, open_index: int) -> int:
+    depth = 0
+    for index in range(open_index, len(sql)):
+        if sql[index] == "(":
+            depth += 1
+        elif sql[index] == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+    raise ValueError("unbalanced parentheses")
+
+
+def relation_references(sql: str) -> tuple[list[str], set[str]]:
+    """Return (relation names read by FROM/JOIN, CTE names) from comment-free, literal-blanked SQL.
+
+    Raises ValueError for any relation position it cannot resolve to a name: comma joins,
+    LATERAL/UNNEST/VALUES, or a FROM/JOIN followed by something that is not a name or a subquery.
+    Subqueries are not skipped: their own FROM/JOIN items are scanned in turn.
+    """
+    ctes: set[str] = set()
+    if re.search(r"\bWITH\b", sql, re.I):
+        for match in re.finditer(
+            rf"(?:\bWITH\s+(?:RECURSIVE\s+)?|,\s*)(?P<name>{SQL_IDENTIFIER})\s*(?:\([^()]*\)\s*)?AS\s*\(", sql, re.I
+        ):
+            ctes.add(normalize_identifier(match.group("name")).lower())
+    names: list[str] = []
+    stack: list[str] = []
+    for token in re.finditer(r"\(|\)|\b(?:FROM|JOIN)\b", sql, re.I):
+        text = token.group(0)
+        if text == "(":
+            before = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*$", sql[:token.start()])
+            stack.append(before.group(1).upper() if before else "")
+            continue
+        if text == ")":
+            if stack:
+                stack.pop()
+            continue
+        if text.upper() == "FROM":
+            if stack and stack[-1] in FROM_ARGUMENT_FUNCTIONS:
+                continue
+            if re.search(r"\bDISTINCT\s+$", sql[:token.start()], re.I):
+                continue  # IS [NOT] DISTINCT FROM
+        rest_start = token.end() + len(sql[token.end():]) - len(sql[token.end():].lstrip())
+        rest = sql[rest_start:]
+        if rest.startswith("("):
+            continue  # subquery: its own FROM/JOIN items are scanned
+        tvf = re.match(r"TABLE\s*\(", rest, re.I)
+        if tvf:
+            # Flink window TVF: FROM TABLE(TUMBLE(TABLE t, DESCRIPTOR(ts), ...)).
+            open_index = rest_start + tvf.end() - 1
+            inner = sql[open_index:matching_paren(sql, open_index) + 1]
+            found = [normalize_identifier(item.group(1)) for item in re.finditer(rf"\bTABLE\s+({SQL_IDENTIFIER}(?:\s*\.\s*{SQL_IDENTIFIER})*)", inner, re.I)]
+            if not found:
+                raise ValueError("cannot resolve the input of a FROM TABLE(...) function")
+            names.extend(found)
+            continue
+        name_match = RELATION_NAME_RE.match(rest)
+        if not name_match:
+            raise ValueError(f"cannot parse the relation after {text.upper()}: {rest[:40]!r}")
+        name = normalize_identifier(name_match.group(0))
+        if name.upper() in UNSUPPORTED_RELATIONS or name.upper() == "TABLE":
+            raise ValueError(f"unsupported relation form after {text.upper()}: {name.upper()}")
+        after = rest[name_match.end():]
+        alias = re.match(rf"\s*(?:AS\s+)?({SQL_IDENTIFIER})", after, re.I)
+        if alias and alias.group(1).upper() not in RELATION_FOLLOWERS:
+            after = after[alias.end():]
+        if after.lstrip().startswith(","):
+            raise ValueError(f"comma join after {name} is not supported; use an explicit JOIN")
+        names.append(name)
+    return names, ctes
+
+
+def lineage_nodes(policy: dict) -> tuple[set[str], dict[str, str], dict[str, str]]:
+    """Return (all node ids, kafka topic name -> id, flink job name -> id) from the registry."""
+    ids = {table["id"] for table in policy["tables"] if isinstance(table, dict) and isinstance(table.get("id"), str)}
+    topics, jobs = {}, {}
+    for transport in policy.get("transport_sources") or []:
+        if not isinstance(transport, dict) or not isinstance(transport.get("id"), str):
+            continue
+        ids.add(transport["id"])
+        if transport.get("kind") == "kafka_topic" and isinstance(transport.get("name"), str):
+            topics[transport["name"]] = transport["id"]
+        elif transport.get("kind") == "flink_job" and isinstance(transport.get("name"), str):
+            jobs[transport["name"]] = transport["id"]
+    return ids, topics, jobs
+
+
+def flink_file_edges(path: Path, relative: str, ids: set[str], topics: dict[str, str]) -> tuple[set[str], set[str], list[str]]:
+    """Return (job inputs, INSERT targets, errors) for one Flink SQL job file.
+
+    Connector tables (`'connector' = 'kafka'`) resolve to the kafka_topic transport named by their
+    `'topic'`; `<catalog>.<database>.<table>` with an Iceberg catalog created in the file resolves to
+    `iceberg.<database>.<table>`. Any other statement kind (views, functions, USE, statement sets)
+    or relation form fails closed.
+    """
+    errors: list[str] = []
+    try:
+        sql = strip_sql_comments(path.read_text(encoding="utf-8"), path)
+    except (OSError, UnicodeError, ValueError) as exc:
+        return set(), set(), [f"{relative}: cannot read Flink SQL: {exc}"]
+    statements = [item for item in split_sql_statements(sql) if item.strip()]
+    catalogs: set[str] = set()
+    connector_tables: dict[str, str] = {}
+    inserts: list[tuple[str, str]] = []
+    for statement in statements:
+        head = " ".join(statement.split())[:60]
+        if not FLINK_STATEMENT_RE.match(statement):
+            errors.append(f"{relative}: unsupported Flink SQL statement for lineage derivation: {head!r}")
+            continue
+        catalog = CREATE_CATALOG_RE.match(statement)
+        if catalog:
+            options = {key.lower(): value for key, value in WITH_OPTION_RE.findall(catalog.group("options"))}
+            if options.get("type") != "iceberg":
+                errors.append(f"{relative}: catalog {normalize_identifier(catalog.group('name'))} is not an Iceberg catalog")
+            else:
+                catalogs.add(normalize_identifier(catalog.group("name")).lower())
+            continue
+        if re.match(r"^\s*CREATE\s+CATALOG\b", statement, re.I):
+            errors.append(f"{relative}: cannot parse CREATE CATALOG statement: {head!r}")
+            continue
+        table = CREATE_TABLE_RE.match(statement)
+        if table:
+            name = normalize_identifier(table.group("name")).lower()
+            body = table.group("body").lstrip()
+            if not body.startswith("("):
+                errors.append(f"{relative}: CREATE TABLE {name} without a column list is not supported for lineage")
+                continue
+            suffix = body[table_body(body, 0)[1] + 1:]
+            if re.search(r"\bLIKE\b", suffix, re.I):
+                errors.append(f"{relative}: CREATE TABLE {name} ... LIKE is not supported for lineage")
+                continue
+            options = {key.lower(): value for key, value in WITH_OPTION_RE.findall(suffix)}
+            if len(name.split(".")) == 3:
+                if name.split(".")[0] not in catalogs:
+                    errors.append(f"{relative}: table {name} is in a catalog not created as Iceberg in this file")
+                continue
+            connector = options.get("connector")
+            if len(name.split(".")) != 1 or connector not in FLINK_KAFKA_CONNECTORS:
+                errors.append(f"{relative}: table {name} must be a Kafka connector table or <iceberg catalog>.<db>.<table> (connector {connector!r})")
+                continue
+            topic = options.get("topic")
+            if "topic-pattern" in options or not topic or ";" in topic:
+                errors.append(f"{relative}: connector table {name} must name exactly one 'topic'")
+                continue
+            connector_tables[name] = topic
+            continue
+        if re.match(r"^\s*CREATE\b", statement, re.I) and re.search(r"\bTABLE\b", statement, re.I):
+            errors.append(f"{relative}: cannot parse CREATE TABLE statement: {head!r}")
+            continue
+        insert = INSERT_RE.match(statement)
+        if insert:
+            inserts.append((normalize_identifier(insert.group("target")).lower(), insert.group("query")))
+        elif re.match(r"^\s*INSERT\b", statement, re.I):
+            errors.append(f"{relative}: cannot parse INSERT statement: {head!r}")
+
+    def resolve(name: str, ctes: set[str]) -> str | None:
+        if name in ctes:
+            return None
+        parts = name.split(".")
+        if len(parts) == 3 and parts[0] in catalogs:
+            node = f"{ICEBERG_CATALOG}.{parts[1]}.{parts[2]}"
+        elif len(parts) == 1 and name in connector_tables:
+            topic = connector_tables[name]
+            if topic not in topics:
+                errors.append(f"{relative}: table {name} reads Kafka topic {topic!r}, which is not a declared kafka_topic transport")
+                return None
+            node = topics[topic]
+        else:
+            errors.append(f"{relative}: relation {name} is not a connector table or Iceberg catalog table created in this file")
+            return None
+        if node not in ids:
+            errors.append(f"{relative}: relation {name} resolves to {node}, which is not a lineage node")
+            return None
+        return node
+
+    inputs: set[str] = set()
+    targets: set[str] = set()
+    if not inserts and not errors:
+        errors.append(f"{relative}: no INSERT statement; the job's lineage cannot be derived")
+    for target, query in inserts:
+        try:
+            names, ctes = relation_references(blank_literals(query))
+        except ValueError as exc:
+            errors.append(f"{relative}: INSERT INTO {target}: {exc}")
+            continue
+        if not names:
+            errors.append(f"{relative}: INSERT INTO {target} reads no relation; its lineage cannot be derived")
+        for name in names:
+            node = resolve(name.lower(), ctes)
+            if node:
+                inputs.add(node)
+        node = resolve(target, set())
+        if node:
+            targets.add(node)
+    return inputs, targets, errors
+
+
+def production_value(value, what: str) -> tuple[str | None, str | None]:
+    """Resolve a dbt property to its production value: a literal, or the else-branch of a CI switch."""
+    if not isinstance(value, str) or not value:
+        return None, f"{what} is not a non-empty string"
+    if "{{" not in value and "{%" not in value:
+        return value, None
+    match = CI_VALUE_RE.match(value.strip())
+    if not match or "{{" in match.group("ci"):
+        return None, f"{what} {value!r} is not a literal or a `<ci> if target.name == 'ci' else '<literal>'` switch"
+    return match.group("prod"), None
+
+
+def dbt_edges(root: Path, properties: str, ids: set[str]) -> tuple[dict[str, dict[str, str]], set[str], list[str]]:
+    """Return (model node -> {input node: evidence}, model nodes, errors) for one dbt project.
+
+    Inputs are `ref()`/`source()` calls anywhere in the model, including `-- depends_on:` comments
+    (dbt itself reads those), plus raw FROM/JOIN relations (`schema.table` resolves to
+    `iceberg.schema.table`). Blocks guarded by `{% if target.name == 'ci' %}` are CI fixture wiring
+    and are dropped; any other Jinja statement, macro call or non-literal ref/source fails closed.
+    """
+    errors: list[str] = []
+    models_dir = (root / properties).parent
+    sources: dict[tuple[str, str], str] = {}
+    for yml in sorted([*models_dir.rglob("*.yml"), *models_dir.rglob("*.yaml")]):
+        rel = yml.relative_to(root).as_posix()
+        try:
+            data = yaml.safe_load(yml.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, yaml.YAMLError) as exc:
+            errors.append(f"{rel}: cannot load dbt properties: {exc}")
+            continue
+        for source in (data.get("sources") if isinstance(data, dict) else None) or []:
+            if not isinstance(source, dict) or not isinstance(source.get("name"), str):
+                errors.append(f"{rel}: every dbt source requires a name")
+                continue
+            for table in source.get("tables") or []:
+                if not isinstance(table, dict) or not isinstance(table.get("name"), str):
+                    errors.append(f"{rel}: every table of source {source['name']} requires a name")
+                    continue
+                where = f"{rel}: source {source['name']}.{table['name']}"
+                database, problem_db = production_value(table.get("database", source.get("database")), f"{where} database")
+                schema, problem_schema = production_value(table.get("schema", source.get("schema", source["name"])), f"{where} schema")
+                identifier, problem_id = production_value(table.get("identifier", table["name"]), f"{where} identifier")
+                problems = [item for item in (problem_db, problem_schema, problem_id) if item]
+                if problems:
+                    errors.extend(problems)
+                    continue
+                node = f"{database}.{schema}.{identifier}"
+                if node not in ids:
+                    errors.append(f"{where} resolves to {node}, which is not a lineage node")
+                    continue
+                sources[(source["name"], table["name"])] = node
+
+    model_nodes: dict[str, str] = {}
+    for model_file in sorted(models_dir.rglob("*.sql")):
+        schema, problem = dbt_model_schema(root, properties, model_file.stem)
+        if problem:
+            errors.append(f"{model_file.relative_to(root).as_posix()}: {problem}")
+            continue
+        model_nodes[model_file.stem] = f"{ICEBERG_CATALOG}.{schema}.{model_file.stem}"
+
+    edges: dict[str, dict[str, str]] = {}
+    for model_file in sorted(models_dir.rglob("*.sql")):
+        rel = model_file.relative_to(root).as_posix()
+        model = model_file.stem
+        if model not in model_nodes:
+            continue
+        node = model_nodes[model]
+        if node not in ids:
+            errors.append(f"{rel}: dbt model {model} builds {node}, which is not a lineage node")
+            continue
+        found: dict[str, str] = {}
+        text = re.sub(r"\{#.*?#\}", " ", model_file.read_text(encoding="utf-8"), flags=re.S)
+        for block in CI_BLOCK_RE.finditer(text):
+            if re.search(r"\{%-?\s*(?:else|elif)\b", block.group("body")):
+                errors.append(f"{rel}: a target.name == 'ci' block with else/elif would hide a production branch")
+        text = CI_BLOCK_RE.sub(" ", text)
+        if "{%" in text:
+            errors.append(f"{rel}: unsupported Jinja statement (only `{{% if target.name == 'ci' %}}` blocks are parsed)")
+            continue
+
+        def substitute(match: re.Match) -> str:
+            inner = match.group("inner").strip().strip("-").strip()
+            ref, source = DBT_REF_RE.match(inner), DBT_SOURCE_RE.match(inner)
+            if ref:
+                target = model_nodes.get(ref.group("model"))
+                if target is None:
+                    errors.append(f"{rel}: ref('{ref.group('model')}') is not a model of this project")
+                else:
+                    found[target] = f"{rel} ref('{ref.group('model')}')"
+                return " __dbt_relation__ "
+            if source:
+                key = (source.group("source"), source.group("table"))
+                if key not in sources:
+                    errors.append(f"{rel}: source('{key[0]}', '{key[1]}') is not declared in a properties file")
+                else:
+                    found[sources[key]] = f"{rel} source('{key[0]}', '{key[1]}')"
+                return " __dbt_relation__ "
+            if DBT_INERT_EXPRESSION_RE.match(inner):
+                return " __dbt_expression__ "
+            errors.append(f"{rel}: unsupported Jinja expression {{{{ {inner} }}}} (a macro could hide a relation)")
+            return " __dbt_expression__ "
+
+        rendered = JINJA_EXPRESSION_RE.sub(substitute, text)
+        try:
+            names, ctes = relation_references(blank_literals(strip_sql_comments(rendered, model_file)))
+        except ValueError as exc:
+            errors.append(f"{rel}: {exc}")
+            continue
+        for name in names:
+            lowered = name.lower()
+            if lowered == "__dbt_relation__" or lowered in ctes:
+                continue
+            parts = lowered.split(".")
+            if len(parts) not in (2, 3):
+                errors.append(f"{rel}: relation {name} is neither ref(), source(), a CTE nor schema-qualified")
+                continue
+            raw = ".".join([ICEBERG_CATALOG, *parts] if len(parts) == 2 else parts)
+            if raw not in ids:
+                errors.append(f"{rel}: relation {name} resolves to {raw}, which is not a lineage node")
+                continue
+            found[raw] = f"{rel} FROM/JOIN {name}"
+        if not found:
+            errors.append(f"{rel}: dbt model {model} reads no resolvable input")
+        edges[node] = found
+    return edges, set(model_nodes.values()) & ids, errors
+
+
+def debezium_edges(root: Path, ids: set[str], topics: dict[str, str]) -> tuple[dict[str, dict[str, str]], set[str], list[str]]:
+    """Return (topic node -> {postgres node: evidence}, covered topic nodes, errors).
+
+    Reads statically rendered Debezium PostgreSQL connector configs (`"topic.prefix"`,
+    `"table.include.list"`); topic `<prefix>.<schema>.<table>` is derived from
+    `postgres.<schema>.<table>`. Every declared kafka_topic under a prefix is covered, so a topic the
+    include list does not produce fails. Transforms, a topic naming strategy or a regex include
+    entry fail closed (each can change the topic a table lands in).
+    """
+    edges: dict[str, dict[str, str]] = {}
+    covered: set[str] = set()
+    errors: list[str] = []
+    for pattern in DEBEZIUM_CONFIG_GLOBS:
+        for path in sorted(root.glob(pattern)):
+            rel = path.relative_to(root).as_posix()
+            text = path.read_text(encoding="utf-8")
+            starts = list(re.finditer(r'"connector\.class"\s*:\s*"([^"]+)"', text))
+            for position, start in enumerate(starts):
+                if start.group(1) != DEBEZIUM_POSTGRES_CLASS:
+                    errors.append(f"{rel}: connector class {start.group(1)} is not parsed for lineage")
+                    continue
+                end = starts[position + 1].start() if position + 1 < len(starts) else len(text)
+                eof = re.search(r"(?m)^\s*EOF\s*$", text[start.end():end])
+                segment = text[start.end():start.end() + eof.start()] if eof else text[start.end():end]
+                if re.search(r'"(?:transforms|topic\.naming\.strategy)"\s*:', segment):
+                    errors.append(f"{rel}: Debezium transforms or topic.naming.strategy change topic names; lineage cannot be derived")
+                    continue
+                prefix = re.findall(r'"topic\.prefix"\s*:\s*"([^"]*)"', segment)
+                include = re.findall(r'"table\.include\.list"\s*:\s*"([^"]*)"', segment)
+                if len(prefix) != 1 or len(include) != 1 or not prefix[0]:
+                    errors.append(f"{rel}: Debezium connector needs exactly one topic.prefix and one table.include.list")
+                    continue
+                for entry in (item.strip() for item in include[0].split(",")):
+                    if not re.fullmatch(r"[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*", entry):
+                        errors.append(f"{rel}: table.include.list entry {entry!r} is not a literal schema.table")
+                        continue
+                    topic = f"{prefix[0]}.{entry}"
+                    if topic not in topics:
+                        continue  # not a declared node (e.g. the heartbeat topic); nothing reads it
+                    source = f"postgres.{entry}"
+                    if source not in ids:
+                        errors.append(f"{rel}: Debezium table {entry} has no lineage node {source}")
+                        continue
+                    edges.setdefault(topics[topic], {})[source] = f"{rel} Debezium {prefix[0]} table.include.list"
+                covered.update(node for name, node in topics.items() if name.startswith(prefix[0] + "."))
+    return edges, covered, errors
+
+
+def derived_edge_errors(root: Path, policy: dict) -> list[str]:
+    """D-PII-4 (issues #8 G7, #19 L1b): declared `derived_from` must equal the derived edges.
+
+    Covered (exact equality, so a missing or an extra edge fails):
+    - every flink_job transport: inputs of the INSERTs in files/flink-sql/<name>.sql;
+    - every table whose schema source is a Flink SQL file: the jobs that INSERT INTO it;
+    - every dbt model table: its ref()/source()/raw relations;
+    - every kafka_topic under a Debezium topic.prefix: the PostgreSQL table it captures.
+    Any other node that a derived edge points into must list that edge (missing fails); its other
+    edges stay declared-only (for example a topic produced by an application, a root).
+    Cost: only the parsed forms are understood, and everything else fails closed.
+    """
+    errors: list[str] = []
+    ids, topics, jobs = lineage_nodes(policy)
+    derived: dict[str, dict[str, str]] = {}
+    covered: set[str] = set(jobs.values())
+    flink_files: dict[str, Path] = {}
+    for pattern in DURABLE_DDL_GLOBS:
+        for path in sorted(root.glob(pattern)):
+            flink_files[path.stem] = path
+    for name, job in sorted(jobs.items()):
+        if name not in flink_files:
+            errors.append(f"flink_job {job} has no Flink SQL file {name}.sql under {', '.join(DURABLE_DDL_GLOBS)}")
+    built_by_flink = {path.relative_to(root).as_posix() for path in flink_files.values()}
+    for table in policy["tables"]:
+        if isinstance(table, dict) and table.get("source") in built_by_flink and isinstance(table.get("id"), str):
+            covered.add(table["id"])
+            derived.setdefault(table["id"], {})
+    for stem, path in sorted(flink_files.items()):
+        relative = path.relative_to(root).as_posix()
+        inputs, targets, file_errors = flink_file_edges(path, relative, ids, topics)
+        errors.extend(file_errors)
+        job = jobs.get(stem)
+        if job is None:
+            errors.append(f"{relative}: no flink_job transport named {stem!r}; declare the job as a lineage node")
+            continue
+        for node in inputs:
+            derived.setdefault(job, {})[node] = f"{relative} FROM/JOIN"
+        for node in targets:
+            derived.setdefault(node, {})[job] = f"{relative} INSERT INTO"
+    for source in policy["schema_sources"]:
+        if isinstance(source, dict) and source.get("kind") == "dbt_models" and isinstance(source.get("path"), str):
+            edges, models, dbt_errors = dbt_edges(root, source["path"], ids)
+            errors.extend(dbt_errors)
+            covered.update(models)
+            for node, found in edges.items():
+                derived.setdefault(node, {}).update(found)
+    edges, topic_nodes, debezium_errors = debezium_edges(root, ids, topics)
+    errors.extend(debezium_errors)
+    covered.update(topic_nodes)
+    for node, found in edges.items():
+        derived.setdefault(node, {}).update(found)
+
+    declared: dict[str, tuple[set[str], bool]] = {}
+    for item in [*policy["tables"], *(policy.get("transport_sources") or [])]:
+        if isinstance(item, dict) and isinstance(item.get("id"), str):
+            refs = item.get("derived_from")
+            declared[item["id"]] = ({ref for ref in refs if isinstance(ref, str)} if isinstance(refs, list) else set(), item.get("root") is not None)
+    for node in sorted(set(derived) | covered):
+        found = derived.get(node, {})
+        listed, is_root = declared.get(node, (set(), False))
+        if is_root and found:
+            errors.append(f"{node} declares root but is derived from {', '.join(sorted(found))} ({'; '.join(found[ref] for ref in sorted(found))})")
+            continue
+        for ref in sorted(set(found) - listed):
+            errors.append(f"{node} derived_from is missing {ref}, derived from {found[ref]}")
+        if node in covered:
+            for ref in sorted(listed - set(found)):
+                errors.append(f"{node} derived_from lists {ref}, which the Flink SQL, dbt and Debezium sources do not show")
     return errors
 
 
@@ -1015,8 +1505,169 @@ def lineage_fixture_errors(kind: str) -> list[str]:
         return lineage_errors(root, policy)
 
 
+EDGE_FIXTURE_FLINK = """\
+SET 'pipeline.name' = 'beluga-people';
+CREATE CATALOG lakekeeper WITH ('type' = 'iceberg', 'warehouse' = 'lake');
+CREATE DATABASE IF NOT EXISTS lakekeeper.lake;
+CREATE TABLE people_source (person_id INT, email STRING) WITH (
+    'connector' = 'kafka',
+    'topic' = 'cdc.app.public.people',
+__KAFKA_CLIENT_OPTIONS__
+    'format' = 'debezium-json'
+);
+CREATE TABLE IF NOT EXISTS lakekeeper.lake.people (person_id INT, email STRING) WITH ('format-version' = '2');
+-- INSERT INTO lakekeeper.lake.people SELECT * FROM commented_out_source;
+INSERT INTO lakekeeper.lake.people
+SELECT person_id, email FROM people_source{join};
+"""
+EDGE_FIXTURE_MODEL = """\
+{{% if target.name == 'ci' %}}
+-- depends_on: {{{{ ref('people_fixture') }}}}
+{{% endif %}}
+with typed as (
+  select cast(person_id as integer) as person_id, cast('FROM x' as {{{{ dbt.type_string() }}}}) as note
+  from {{{{ source('lake', 'people') }}}}
+), counted as (
+  select person_id, count(*) as visit_count from typed group by person_id
+)
+select c.person_id, c.visit_count, extract(year from current_date) as visit_year
+from counted c
+join {{{{ source('lake', 'places') }}}} p on p.place_id = c.person_id{extra}
+"""
+
+
+def edge_fixture_errors(kind: str) -> list[str]:
+    """Synthetic repos for the D-PII-4 derived-edge self-tests (Flink SQL, dbt, Debezium).
+
+    Conforming graph: postgres.public.people -> kafka.cdc.app.public.people (Debezium) ->
+    flink.people -> iceberg.lake.people; iceberg.lake.people + iceberg.lake.places ->
+    iceberg.silver_x.person_visits (dbt source() calls inside CTEs) -> iceberg.gold_x.visit_totals (ref).
+    """
+    flink_path = "gitops/charts/beluga-data/files/flink-sql/people.sql"
+    properties = "dbt/models/schema.yml"
+
+    def node(node_id: str, **lineage) -> dict:
+        return {"id": node_id, "metadata": {"classification": "internal"}, "columns": {}, **lineage}
+
+    tables = {
+        "postgres.public.people": node("postgres.public.people", source="shop.sql", root="System of record."),
+        "iceberg.lake.places": node("iceberg.lake.places", source="shop.sql", root="Reference data."),
+        "iceberg.lake.people": node("iceberg.lake.people", source=flink_path, derived_from=["flink.people"]),
+        "iceberg.silver_x.person_visits": node(
+            "iceberg.silver_x.person_visits", source=properties, derived_from=["iceberg.lake.people", "iceberg.lake.places"]
+        ),
+        "iceberg.gold_x.visit_totals": node("iceberg.gold_x.visit_totals", source=properties, derived_from=["iceberg.silver_x.person_visits"]),
+    }
+    transports = {
+        "kafka.cdc.app.public.people": {"id": "kafka.cdc.app.public.people", "kind": "kafka_topic", "name": "cdc.app.public.people",
+                                        "derived_from": ["postgres.public.people"]},
+        "kafka.events": {"id": "kafka.events", "kind": "kafka_topic", "name": "events", "root": "Application producer."},
+        "flink.people": {"id": "flink.people", "kind": "flink_job", "name": "people", "derived_from": ["kafka.cdc.app.public.people"]},
+    }
+    flink_join, model_extra, gold = "", "", "select count(*) as visit_total from {{ ref('person_visits') }}\n"
+    debezium = (
+        '"connector.class": "io.debezium.connector.postgresql.PostgresConnector",\n'
+        '"topic.prefix": "cdc.app",\n"table.include.list": "public.people,public.heartbeat",\n'
+    )
+    if kind == "edges-conforming":
+        pass
+    elif kind == "edges-missing-edge":
+        tables["iceberg.silver_x.person_visits"]["derived_from"] = ["iceberg.lake.people"]
+    elif kind == "edges-extra-edge":
+        tables["iceberg.lake.people"]["derived_from"] = ["flink.people", "iceberg.lake.places"]
+    elif kind == "edges-flink-undeclared-topic":
+        flink_join = " JOIN other_source o ON o.person_id = people_source.person_id"
+        extra = "CREATE TABLE other_source (person_id INT) WITH ('connector' = 'kafka', 'topic' = 'unknown.topic');\n"
+        return _edge_fixture_run(tables, transports, extra + EDGE_FIXTURE_FLINK.format(join=flink_join), EDGE_FIXTURE_MODEL.format(extra=model_extra), gold, debezium)
+    elif kind == "edges-flink-unlisted-source":
+        flink_join = " JOIN events_source e ON e.person_id = people_source.person_id"
+        extra = "CREATE TABLE events_source (person_id INT) WITH ('connector' = 'kafka', 'topic' = 'events');\n"
+        return _edge_fixture_run(tables, transports, extra + EDGE_FIXTURE_FLINK.format(join=flink_join), EDGE_FIXTURE_MODEL.format(extra=model_extra), gold, debezium)
+    elif kind == "edges-dbt-ref-undeclared":
+        gold = "select count(*) as visit_total from {{ ref('person_visits') }} v join {{ source('lake', 'people') }} p on p.person_id = v.person_id\n"
+    elif kind == "edges-dbt-raw-relation":
+        model_extra = "\njoin lake.people raw on raw.person_id = c.person_id"
+        tables["iceberg.silver_x.person_visits"]["derived_from"] = ["iceberg.lake.places"]
+    elif kind == "edges-dbt-unknown-ref":
+        gold = "select count(*) as visit_total from {{ ref('missing_model') }}\n"
+    elif kind == "edges-dbt-macro":
+        gold = "select count(*) as visit_total from {{ ref('person_visits') }} {{ hidden_join() }}\n"
+    elif kind == "edges-dbt-ci-else":
+        gold = "{% if target.name == 'ci' %}select 1{% else %}select 2 from lake.people{% endif %}\nselect 1 as v from {{ ref('person_visits') }}\n"
+    elif kind == "edges-flink-comma-join":
+        flink_join = ", lakekeeper.lake.people"
+    elif kind == "edges-flink-view":
+        flink_join = ";\nCREATE TEMPORARY VIEW hidden AS SELECT * FROM people_source"
+    elif kind == "edges-flink-unknown-relation":
+        flink_join = " JOIN mystery m ON m.person_id = people_source.person_id"
+    elif kind == "edges-debezium-not-captured":
+        debezium = debezium.replace("public.people,", "")
+    elif kind == "edges-debezium-transforms":
+        debezium += '"transforms": "route",\n'
+    elif kind == "edges-root-but-derived":
+        transports["kafka.cdc.app.public.people"].pop("derived_from")
+        transports["kafka.cdc.app.public.people"]["root"] = "Claimed producer."
+    else:
+        raise ValueError(f"unknown fixture: {kind}")
+    return _edge_fixture_run(tables, transports, EDGE_FIXTURE_FLINK.format(join=flink_join), EDGE_FIXTURE_MODEL.format(extra=model_extra), gold, debezium)
+
+
+def _edge_fixture_run(tables: dict, transports: dict, flink: str, model: str, gold: str, debezium: str) -> list[str]:
+    policy = {
+        "schema_sources": [{"path": "dbt/models/schema.yml", "kind": "dbt_models"}],
+        "tables": list(tables.values()),
+        "transport_sources": list(transports.values()),
+    }
+    with tempfile.TemporaryDirectory(prefix="beluga-data-standards-") as tmp:
+        root = Path(tmp)
+        files = {
+            "gitops/charts/beluga-data/files/flink-sql/people.sql": flink,
+            "gitops/charts/beluga-data/templates/connect.yaml": f"args:\n  - |\n    BODY=$(cat <<'EOF'\n    {{\n{debezium}    }}\n    EOF\n    )\n",
+            "dbt/dbt_project.yml": "name: fixture\nmodel-paths: [models]\nmodels:\n  fixture:\n    silver:\n      +schema: silver_x\n    gold:\n      +schema: gold_x\n",
+            "dbt/models/sources.yml": (
+                "version: 2\nsources:\n  - name: lake\n"
+                "    database: \"{{ target.database if target.name == 'ci' else 'iceberg' }}\"\n"
+                "    schema: \"{{ 'fixtures' if target.name == 'ci' else 'lake' }}\"\n"
+                "    tables:\n      - name: people\n"
+                "        identifier: \"{{ ('people_bad' if var('neg', false) else 'people_fixture') if target.name == 'ci' else 'people' }}\"\n"
+                "      - name: places\n"
+            ),
+            "dbt/models/schema.yml": "version: 2\nmodels:\n  - name: person_visits\n  - name: visit_totals\n",
+            "dbt/models/silver/person_visits.sql": model,
+            "dbt/models/gold/visit_totals.sql": gold,
+        }
+        for relative, content in files.items():
+            (root / relative).parent.mkdir(parents=True, exist_ok=True)
+            (root / relative).write_text(content, encoding="utf-8")
+        return derived_edge_errors(root, policy)
+
+
 def self_test() -> None:
     """Run conforming and required negative fixtures on every invocation."""
+    edge_expectations = {
+        "edges-conforming": None,
+        "edges-missing-edge": "iceberg.silver_x.person_visits derived_from is missing iceberg.lake.places, derived from dbt/models/silver/person_visits.sql source('lake', 'places')",
+        "edges-extra-edge": "iceberg.lake.people derived_from lists iceberg.lake.places, which the Flink SQL, dbt and Debezium sources do not show",
+        "edges-flink-undeclared-topic": "reads Kafka topic 'unknown.topic', which is not a declared kafka_topic transport",
+        "edges-flink-unlisted-source": "flink.people derived_from is missing kafka.events",
+        "edges-dbt-ref-undeclared": "iceberg.gold_x.visit_totals derived_from is missing iceberg.lake.people",
+        "edges-dbt-raw-relation": "iceberg.silver_x.person_visits derived_from is missing iceberg.lake.people, derived from dbt/models/silver/person_visits.sql FROM/JOIN lake.people",
+        "edges-dbt-unknown-ref": "ref('missing_model') is not a model of this project",
+        "edges-dbt-macro": "unsupported Jinja expression {{ hidden_join() }}",
+        "edges-dbt-ci-else": "with else/elif would hide a production branch",
+        "edges-flink-comma-join": "comma join after people_source is not supported",
+        "edges-flink-view": "unsupported Flink SQL statement for lineage derivation: 'CREATE TEMPORARY VIEW",
+        "edges-flink-unknown-relation": "relation mystery is not a connector table or Iceberg catalog table created in this file",
+        "edges-debezium-not-captured": "kafka.cdc.app.public.people derived_from lists postgres.public.people, which the Flink SQL",
+        "edges-debezium-transforms": "Debezium transforms or topic.naming.strategy change topic names",
+        "edges-root-but-derived": "kafka.cdc.app.public.people declares root but is derived from postgres.public.people",
+    }
+    for kind, expected in edge_expectations.items():
+        errors = edge_fixture_errors(kind)
+        if expected is None and errors:
+            raise ValueError(f"self-test rejected conforming fixture {kind}: {errors}")
+        if expected is not None and not any(expected in error for error in errors):
+            raise ValueError(f"self-test accepted {kind} fixture (missing {expected!r}): {errors}")
     lineage_expectations = {
         "lineage-conforming": None,
         "lineage-dangling": "references undeclared lineage id: flink.missing_job",
@@ -1116,6 +1767,7 @@ def main() -> int:
             raise ValueError(f"cannot load resources policy {resources_path}: {exc}") from exc
         errors += classification_errors(policy, resources)
         errors += lineage_errors(args.root.resolve(), policy)
+        errors += derived_edge_errors(args.root.resolve(), policy)
     except (OSError, ValueError) as exc:
         print(f"data standards check FAIL: {exc}", file=sys.stderr)
         return 1

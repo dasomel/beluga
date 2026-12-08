@@ -4,7 +4,7 @@
 
 이슈 #19("데이터 리니지와 메타데이터 품질 통제 수립")를 참조한다.
 
-> **상태: 제안(PROPOSAL), 일부 구현됨**([구현됨](#구현됨-2026-12-08-l1-선언형-계보와-steward-d-pii-3) 참고).
+> **상태: 제안(PROPOSAL), 일부 구현됨**([구현됨](#구현됨-2026-12-08-l1-선언형-계보와-steward-d-pii-3), [L1b](#구현됨-2026-12-08-l1b-선언-간선을-원천과-대조-d-pii-4) 참고).
 > 제안 절들은 매니페스트, DAG, 스크립트, 정책, `VERSIONS.md` 값을 변경하지 않았다.
 > 저장소에 관한 서술은 커밋 `9f74c2b`에서 읽은 `file:line`을 붙였다. "라이브" 서술은 2026-10-07에 읽기 전용
 > `kubectl`로 확인한 값이며, 그 밖의 런타임 사실은 **라이브 미검증**으로 표시한다. 외부 사실은 `[S#]`로 인용하며
@@ -27,8 +27,38 @@
   둘 다 없거나 둘 다 있는 노드, `name`이 `evidence` 파일에서 따옴표로 둘러싼 온전한 토큰이나 `name:`/`topicName:` 값이 아닌 전송 노드, `iceberg.<+schema>.<모델>`이 아닌 dbt 등록 id, 그리고
   [`pii-classification-enforcement-ko.md`](pii-classification-enforcement-ko.md)(구현됨 절)의 PII 전파 규칙 위반에서 실패한다.
   각 경우를 자체 테스트 픽스처가 다룬다.
-- 하지 않은 것: `layer`, 거버넌스 보고서(작업 2), 런타임·OpenMetadata 계보(L2, L3), 그리고 #88의 정적 컬럼 계보 보고서([`column-lineage.md`](column-lineage.md), Flink SQL 대상 L4의 첫 슬라이스)와의 연결(전파 검사는 그 보고서를 읽지 않는다). 선언된 간선은 존재와
-  비순환만 검사한다. Flink SQL이나 dbt `ref()` 그래프와 비교하지 않으므로 틀렸지만 존재하는 간선은 통과한다. 증거 등급: 정적.
+- 하지 않은 것: `layer`, 거버넌스 보고서(작업 2), 런타임·OpenMetadata 계보(L2, L3), 그리고 #88의 정적 컬럼 계보 보고서([`column-lineage.md`](column-lineage.md), Flink SQL 대상 L4의 첫 슬라이스)와의 연결(전파 검사는 그 보고서를 읽지 않는다). 증거 등급: 정적.
+
+## 구현됨 (2026-12-08): L1b 선언 간선을 원천과 대조 (D-PII-4)
+
+D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"는 저장소에서 정적으로 도출할 수 있는 모든 간선에 대해 닫혔다.
+`scripts/ci/check-data-standards.py`의 `derived_edge_errors`(`make validate`)가 실제 원천에서 간선을 도출하고, 대상 노드의
+`derived_from`이 그것과 **같아야** 한다(빠진 간선도, 남는 간선도 실패).
+
+| 대상 노드 | 도출 원천 | 파싱하는 형태 |
+|---|---|---|
+| Flink 잡 `<name>`(모든 `flink_job` 전송 노드) | `files/flink-sql/<name>.sql`의 `INSERT ... SELECT`가 읽는 릴레이션 | `FROM`/`JOIN` 항목, CTE 이름, Flink 윈도 TVF `TABLE(TUMBLE(TABLE t, ...))`. 커넥터 테이블은 `'topic'`을 통해 `kafka_topic` 전송 노드로, 파일 안에서 만든 Iceberg 카탈로그의 `<catalog>.<db>.<table>`은 `iceberg.<db>.<table>`로 풀린다 |
+| 스키마 원천이 Flink SQL 파일인 테이블 | 그 테이블로 `INSERT INTO` 하는 파일의 잡 | 위와 같음 |
+| dbt 모델 테이블 | `ref()`, `source()`(`sources.yml`로 풀고 `target.name == 'ci'` 분기는 운영 값 사용), 원시 `schema.table` 릴레이션 | `{% if target.name == 'ci' %}` 블록(CI 시드 배선)은 버린다. dbt처럼 `-- depends_on:` 주석 안의 ref도 센다 |
+| Debezium `topic.prefix` 아래의 `kafka_topic` | `table.include.list` 항목의 `postgres.<schema>.<table>` | `templates/03-strimzi-kafka.yaml`의 커넥터 JSON |
+
+도출된 간선이 가리키는 그 밖의 노드는 그 간선을 나열해야 한다. 파싱 형태 밖의 모든 것은 파일과 구문을 밝히며 **실패 폐쇄**한다:
+`SET`/`RESET`/`CREATE CATALOG|DATABASE|TABLE`/`INSERT` 이외의 문(뷰, 함수, `USE`, statement set), 콤마 조인,
+`LATERAL`/`UNNEST`/`VALUES`, 풀 수 없는 릴레이션, Iceberg가 아닌 카탈로그, `kafka`/`upsert-kafka`가 아니거나 `'topic'`이
+정확히 하나가 아닌 커넥터, CI 블록 이외의 Jinja 문(또는 `else`가 있는 CI 블록), 매크로 호출이나 리터럴이 아닌
+`ref()`/`source()`, `transforms`나 `topic.naming.strategy`가 있는 Debezium 커넥터, 정규식 include 항목, SQL 파일이 없는
+Flink 잡(또는 그 반대).
+
+실제 저장소 결과: 선언된 간선 10개(Flink 잡 3, Flink 테이블 3, dbt 모델 2, CDC 토픽 2)가 모두 정확히 도출되며, 레지스트리는
+고칠 것이 없었다. 여전히 **선언 전용**: 루트(PostgreSQL 테이블 3개, 파싱하지 않는 `clickstream-producer.py`가 생산하는
+`events.clickstream`), 그리고 아무도 읽지 않아 계보 노드가 아닌 Debezium 하트비트 토픽 `cdc.shop.public.cdc_heartbeat`.
+가정: 모든 Flink Iceberg REST 카탈로그와 dbt `database`는 Trino가 `iceberg`로 제공하는 Lakekeeper 웨어하우스다(dbt id
+규칙과 같은 가정). Debezium 토픽은 `<prefix>.<schema>.<table>`이다(기본 명명. 이를 바꾸는 설정은 실패 폐쇄).
+테스트: 검사기의 자체 테스트 픽스처(빠진 간선, 남는 간선, 선언되지 않은 토픽을 읽는 Flink, 선언됐지만 나열되지 않은 Flink
+입력, 나열되지 않은 dbt `source()`, 원시 dbt 릴레이션, 알 수 없는 `ref()`, 매크로, CI `else` 분기, 콤마 조인, 뷰, 알 수 없는
+릴레이션, Debezium include와 transforms, 도출되는데 루트인 노드)와 실제 파일 사본을 변형하는
+`tests/test_data_standards_lineage_edges.py`: `lake.customers`를 조인하는 silver 모델은 빠진 간선으로 실패하고, 선언하면
+PII 전파로 실패한다. 컬럼 계보(이름 바꾼 통과 컬럼)는 그대로다(L4, #88). 증거 등급: 정적.
 
 관련 문서: [`medallion-architecture-ko.md`](medallion-architecture-ko.md)(5.1, 5.2, 6절), [`data-standards-ko.md`](data-standards-ko.md),
 [`data-lifecycle-policy-ko.md`](data-lifecycle-policy-ko.md)(2.6절, 카탈로그 메타데이터), [`pii-classification-enforcement-ko.md`](pii-classification-enforcement-ko.md),
@@ -151,6 +181,7 @@
 | 테스트 | 유형 | 통과 조건 |
 |---|---|---|
 | `derived_from` id 존재 / 순환 없음 | 정적, `make validate` | 끊어진 id에서 실패(**구현됨**, D-PII-3 픽스처) |
+| `derived_from`이 Flink SQL·dbt·Debezium 간선과 같음 | 정적, `make validate` | 빠지거나 남는 간선, 파싱 못 한 SQL에서 실패(**구현됨**, D-PII-4 픽스처와 실제 파일 변형) |
 | `steward`/`layer`가 없는 레지스트리 테이블 | 정적 부정 | 실패(**`steward`는 구현됨**, `layer`는 아직) |
 | 테스트 Iceberg 테이블에 컬럼 추가 | 라이브 | 드리프트 검사가 추가 경고를 보고; 컬럼 삭제는 실패를 보고 |
 | 테스트 테이블의 Flink 잡 중지 | 라이브 | 선언된 목표와 유예 이후 최신성 상태가 stale이 됨 |

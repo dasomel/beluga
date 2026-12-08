@@ -82,6 +82,7 @@ validate:
 	python3 scripts/ci/check-data-contracts.py --self-test
 	@echo "Checking representative data schema standards (Issue #33)..."
 	python3 scripts/ci/check-data-standards.py
+	python3 tests/test_data_standards_lineage_edges.py
 	@echo "Checking mock OpenAPI response contract drift and negative fixtures (Issue #78)..."
 	python3 scripts/ci/check-api-contract-drift.py
 	python3 tests/test_api_contract_drift.py

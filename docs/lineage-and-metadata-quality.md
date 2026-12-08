@@ -4,7 +4,7 @@ English | [한국어](lineage-and-metadata-quality-ko.md)
 
 Refs issue #19 ("Establish data lineage and metadata quality controls").
 
-> **Status: PROPOSAL, partly implemented** (see [Implemented](#implemented-2026-12-08-l1-declared-lineage-and-steward-d-pii-3)).
+> **Status: PROPOSAL, partly implemented** (see [Implemented](#implemented-2026-12-08-l1-declared-lineage-and-steward-d-pii-3) and [L1b](#implemented-2026-12-08-l1b-declared-edges-verified-against-the-sources-d-pii-4)).
 > The proposal sections changed no manifest, DAG, script, policy or `VERSIONS.md` value. Repository statements carry a `file:line` read at commit `9f74c2b`. "Live" statements were read with
 > read-only `kubectl` on 2026-10-07; other runtime facts are marked **not verified live**. External facts cite `[S#]`
 > (see [Sources](#sources), accessed 2026-10-07); where upstream is silent the text says **no official recommendation**
@@ -27,8 +27,40 @@ proposal, kept as the record; its "current state" and "five tables" statements d
   PII propagation rule of [`pii-classification-enforcement.md`](pii-classification-enforcement.md) (Implemented section).
   Self-test fixtures cover each case.
 - Not done: `layer`, the governance report (task 2), any runtime or OpenMetadata lineage (L2, L3), and any link to the static column-lineage report of #88 ([`column-lineage.md`](column-lineage.md), a first L4 slice for Flink SQL), which the propagation check does not read.
-  The declared edges are checked for existence and acyclicity only; nothing compares them with the Flink SQL or dbt `ref()`
-  graph, so a wrong but existing edge passes. Evidence grade: static.
+  Evidence grade: static.
+
+## Implemented (2026-12-08): L1b declared edges verified against the sources (D-PII-4)
+
+The D-PII-3 limit "a wrong but existing edge passes" is closed for every edge the repository can derive statically.
+`derived_edge_errors` in `scripts/ci/check-data-standards.py` (`make validate`) derives edges from the real sources and
+requires `derived_from` to **equal** them for the covered nodes (a missing edge fails, an extra edge fails):
+
+| Covered node | Derived from | Parsed form |
+|---|---|---|
+| Flink job `<name>` (every `flink_job` transport) | the relations its `INSERT ... SELECT` reads in `files/flink-sql/<name>.sql` | `FROM`/`JOIN` items, CTE names, Flink window TVF `TABLE(TUMBLE(TABLE t, ...))`; a connector table resolves through its `'topic'` to the `kafka_topic` transport, `<catalog>.<db>.<table>` of an Iceberg catalog created in the file to `iceberg.<db>.<table>` |
+| Table whose schema source is a Flink SQL file | the jobs whose file has `INSERT INTO` it | as above |
+| dbt model table | its `ref()`, `source()` (resolved through `sources.yml`, production branch of `target.name == 'ci'` switches) and raw `schema.table` relations | `{% if target.name == 'ci' %}` blocks (CI seed wiring) are dropped; refs in `-- depends_on:` comments count, as in dbt |
+| `kafka_topic` under a Debezium `topic.prefix` | `postgres.<schema>.<table>` of its `table.include.list` entry | the connector JSON in `templates/03-strimzi-kafka.yaml` |
+
+Any other node that a derived edge points into must list that edge. Everything outside the parsed forms **fails closed**
+with the file and construct named: statements other than `SET`/`RESET`/`CREATE CATALOG|DATABASE|TABLE`/`INSERT` (views,
+functions, `USE`, statement sets), comma joins, `LATERAL`/`UNNEST`/`VALUES`, an unresolvable relation, a non-Iceberg
+catalog, a connector other than `kafka`/`upsert-kafka` or without exactly one `'topic'`, a Jinja statement other than the CI
+block (or a CI block with `else`), a macro call or non-literal `ref()`/`source()`, a Debezium connector with `transforms` or
+`topic.naming.strategy`, a regex include entry, and a Flink job without its SQL file (or the reverse).
+
+Result on the real repository: all ten declared edges are derived exactly (three Flink jobs, three Flink tables, two
+dbt models, two CDC topics); the registry needed no correction. Still **declared-only**: the roots (three PostgreSQL tables,
+`events.clickstream`, produced by `clickstream-producer.py`, which is not parsed), and the Debezium heartbeat topic
+`cdc.shop.public.cdc_heartbeat`, which is not a lineage node because nothing reads it. Assumptions: every Flink Iceberg REST
+catalog and the dbt `database` are the Lakekeeper warehouse that Trino serves as `iceberg` (the same assumption as the
+dbt id rule); a Debezium topic is `<prefix>.<schema>.<table>` (default naming; anything that changes it fails closed).
+Tests: self-test fixtures in the checker (missing edge, extra edge, Flink read of an undeclared topic, a declared but
+unlisted Flink source, an unlisted dbt `source()`, a raw dbt relation, an unknown `ref()`, a macro, a CI `else` branch,
+comma join, view, unknown relation, Debezium include and transforms, root that is derived), and
+`tests/test_data_standards_lineage_edges.py`, which mutates copies of the real files: a silver model joining
+`lake.customers` fails as a missing edge and, once declared, as PII propagation. Column lineage (renamed pass-through) is
+unchanged (L4, #88). Evidence grade: static.
 
 Related: [`medallion-architecture.md`](medallion-architecture.md) (sections 5.1, 5.2, 6), [`data-standards.md`](data-standards.md),
 [`data-lifecycle-policy.md`](data-lifecycle-policy.md) (section 2.6, catalog metadata), [`pii-classification-enforcement.md`](pii-classification-enforcement.md),
@@ -146,6 +178,7 @@ A read-only generated report (JSON, attached to the release evidence like other 
 | Test | Type | Pass condition |
 |---|---|---|
 | `derived_from` id exists / cycle-free | static, `make validate` | fails on dangling id (**implemented**, D-PII-3 fixtures) |
+| `derived_from` equals the Flink SQL, dbt and Debezium edges | static, `make validate` | fails on a missing or extra edge and on unparsed SQL (**implemented**, D-PII-4 fixtures and real-file mutations) |
 | Registry table without `steward`/`layer` | static negative | fails (**implemented for `steward`**; `layer` not yet) |
 | Add a column to a test Iceberg table | live | drift check reports additive warning; drop column reports failure |
 | Stop the Flink job for a test table | live | freshness status becomes stale after the declared target plus grace |
