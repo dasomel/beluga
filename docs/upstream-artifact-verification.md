@@ -251,14 +251,98 @@ This section supersedes the rows and statements below where they disagree; secti
     separate checker script or workflow: the Dockerfile rules stay in the upstream-artifact gate that already owns
     `Dockerfile*`, so one place decides whether a `RUN` download is accepted.
   - *Residual:* this is a static check of the Dockerfile text; the bytes are compared only when the image is built (the
-    path-filtered workflow). Image substitution (a different digest for the chart's pinned image) has no substitution
-    test; the chart pins the image by digest and a new digest is adopted in a separate chart PR. A downloader whose
+    path-filtered workflow). Image substitution (a different digest for the chart's pinned image) is covered by
+    D-UPS-15 below; a new digest is adopted in a separate chart PR that also updates VERSIONS.md. A downloader whose
     name is assembled at run time (`c${x}url`) or a download from another language is not recognised as a download
     `RUN`, so a Dockerfile containing only such a download is outside this check (in a file with a recognised download
     `RUN`, it fails the allowlist). The host allow-list has one entry; a new host, instruction or `ARG` name is a
     reviewed edit of `ALLOWED_HOSTS`, `ALLOWED_INSTRUCTIONS` or `ALLOWED_ARGS`.
 
-**Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10 and D-UPS-13): declared chart image digests (the repository gate checks digest presence but does not fetch image bytes),
+- **D-UPS-15, image digest substitution gate (#103, 2026-12-08):** a deployed image digest must now be the one
+  recorded in `VERSIONS.md`, not only present.
+  - *Gap closed:* before this, `check-pin-enforcement.py` checked that each deployed image had a well-formed digest,
+    and `check-version-consistency.py` compared the rendered digest with `VERSIONS.md` only for rows whose image
+    column carried `repo:tag@sha256:`. Eight rows (VictoriaMetrics, vmalert, Alertmanager, Grafana, Beluga Flink,
+    Beluga dbt, Manager domain-api, Manager web) kept the digest only in the notes text, and the two dbt DAG
+    references (`image="...@sha256:..."`) were not read by the version check at all. Replacing one of those digests
+    with another well-formed digest in a chart value, a template or a DAG passed CI (reproduced for Grafana against
+    `origin/main` before the change: `Pin enforcement OK`, no version-consistency error).
+  - *Rule:* `check-pin-enforcement.py` (`make validate`, every PR) takes every image reference it already collects
+    (both chart renders including the 48/64GB profile, plain GitOps manifests, Airflow DAG `image=` literals: 26
+    references today, all digest-pinned) and requires each `repo:tag@digest` to equal a backticked
+    `repo:tag@sha256:<64 hex>` pin in a `VERSIONS.md` table row. A digest that differs from the pin fails as a
+    "digest substitution"; a digest-pinned image whose repo:tag has no pin fails as "not recorded"; one repo:tag with
+    two recorded digests fails as ambiguous. The eight rows above now carry the digest in the image column (the notes
+    no longer repeat it), so `check-version-consistency.py` also compares them for the rendered charts. That check
+    now also reads the DAG kwarg form `image="..."` and skips comment lines; before, it saw only the dbt DAGs'
+    tag-only comment (`# Deployment image: ...`, kept for that checker) and never the deployed literal.
+  - *Every Application's values layering (review fix):* the fixed renders use chart defaults plus `--set` only, so an
+    override in a values file that only some Applications load (`values-kakao.yaml`, `gitops/values/*`) was never
+    rendered; the first review reproduced a substituted Grafana digest in `values-kakao.yaml` that the Kakao
+    `beluga-platform` Application deploys and the gate passed. A second review then showed that reading fixed
+    directories missed Applications: the Kakao root reads `gitops/apps` as a plain ArgoCD directory source (not through
+    its Kustomization) and ArgoCD reads `.json` too, so a `gitops/apps/beluga-extra.yml` or a
+    `csp/kakao-cloud/gitops/apps/beluga-extra.json` loading `ci/digest.yaml` passed. The gate now discovers what the
+    root Applications actually deploy. It takes the app-of-apps root entries from the bootstrap scripts
+    (`DEFAULT_APP_OF_APPS` in `scripts/gitops/01-argocd-bootstrap.sh`, `BELUGA_APP_OF_APPS` in `csp/*/scripts/*.sh`;
+    today `gitops/apps/app-of-apps.yaml`, `gitops/profiles/full`, `csp/kakao-cloud/gitops/app-of-apps-kakao.yaml`) and
+    reads each as the bootstrap does (a directory with `kubectl kustomize`, keeping the one root-labeled Application; a
+    file as is). From every Application it follows each source: a `gitops/charts/<chart>` path is rendered with that
+    source's own `helm.valueFiles` (and `parameters`, `values`, `valuesObject`) in order; any other path is read with
+    ArgoCD semantics, `kubectl kustomize` when the directory has a kustomization and no explicit `directory:` block,
+    otherwise directory semantics (`*.yaml`, `*.yml` and `*.json` are read; `*.jsonnet`, which ArgoCD would evaluate,
+    fails closed unless excluded; `recurse`, `include`/`exclude` globs with `{a,b}` braces), and the Applications found
+    there are followed in turn (other documents found there are scanned for
+    images). 6 chart renders today (Vagrant default, Vagrant full profile, Kakao, each `beluga-platform` and
+    `beluga-data`). It fails closed when: a root entry is missing or a directory entry has not exactly one root
+    Application; fewer than 3 root entries or 6 renders result; a path source names another repository; a path source
+    in this repository, at any level (root, child or nested), has a `targetRevision` other than `HEAD` (every one is
+    `HEAD` today; another revision would deploy a tree the gate never rendered); a source,
+    `helm` or `directory` option is not one the gate renders; a `valueFiles` entry is missing or outside the overlay set
+    (`gitops/values/**` and the chart's own `values*.yaml`, so `ci/*.yaml` and any other chart file are rejected); an
+    overlay in that set (other than a chart's `values.yaml`) is loaded by no Application; or a `*.yaml`, `*.yml`,
+    `*.json` or `*.jsonnet` file under a directory some source reads is neither read by any source nor excluded by a
+    directory source.
+  - *Substitution test (`make validate`):* `tests/test_image_digest_lock.py` (a) passes on the repository; (b) for each
+    of the 26 deployed references, changes the digest and expects a substitution error naming that image; (c) copies
+    `gitops/` to a temporary directory, changes one digest in a chart value (Grafana, Trino), a chart template (one of
+    the two Flink sites) and a DAG literal (dbt), runs the real collection path (helm render, plain manifests, DAG ast
+    scan) and expects the gate to fail; (d) changes only the `VERSIONS.md` pin (Trino), removes a row's digest
+    (Grafana) and adds a second digest for a deployed tag, and expects each to fail; (e) appends an image override to
+    `values-kakao.yaml` (Grafana), `gitops/values/domain-kakao.yaml` and `gitops/values/shop-generator-lab.yaml` (Trino)
+    and expects the override to be rendered and the gate to fail; (f) an overlay no Application loads, and a
+    `valueFiles` entry that does not exist, fail; (g) the number of Application renders equals the number of in-repo
+    chart sources of the discovered Applications, and the three root entries are found; (h) the second review's repros:
+    an extra Application as `gitops/apps/beluga-extra.yml` (read only by the Kakao directory source) and as
+    `csp/kakao-cloud/gitops/apps/beluga-extra.json`, each loading `ci/digest.yaml`, fails as outside the overlay set, and
+    the same Applications with a `parameters` digest override are rendered and fail the lock; (i) a manifest in a
+    subdirectory no source reads fails; (j) a 40-hex `targetRevision` on a root (`gitops/apps/app-of-apps.yaml`,
+    `app-of-apps-kakao.yaml`) or a child (`beluga-platform.yaml`, default and Kakao) fails; (k) a `beluga-extra.jsonnet`
+    in `gitops/apps` (read by the Kakao directory source) or in `csp/kakao-cloud/gitops/apps` fails.
+  - *What it proves:* a deployed digest that was not reviewed into the single source of truth fails CI for every
+    values layering the repository's Applications use, so a substitution in a chart value, template, DAG or any values
+    overlay those Applications load can no longer be a values-only edit; changing a digest needs the same change in
+    `VERSIONS.md`, which a reviewer sees. Limits: a root applied by a path the scripts do not name through
+    `DEFAULT_APP_OF_APPS`/`BELUGA_APP_OF_APPS` (for example a hand-run `kubectl apply`) is not discovered; ArgoCD's glob
+    matching is approximated with `fnmatch` plus `{a,b}` braces; for the read-or-excluded rule, Kustomize inputs are
+    tracked through `resources` only (a file used by a generator or component is not in the read set, so it fails that
+    rule rather than passing silently), while the Applications themselves come from the full `kubectl kustomize`
+    output; Jsonnet is not evaluated (a `*.jsonnet` file a directory source would read fails, a `directory.jsonnet`
+    option is rejected) and plugin sources are rejected as unsupported options; values supplied outside Git (a
+    live `argocd app set`, the bootstrap's pre-render) are not seen. *What it does not prove:* it does not fetch image bytes. CI does not pull the deployed images;
+    the container runtime verifies pulled content against the digest (content addressing), which this repository
+    does not test. It does not judge whether the digest in `VERSIONS.md` is the right one (that is review, plus the
+    resolution evidence in section 3.2). Not covered: Dockerfile `FROM` bases (`images/*`, `manager/packages/*`; digest
+    presence only, `check-pin-enforcement.py` `check_dockerfile`), and the images the bootstrap scripts install
+    outside the GitOps image inventory: the Barman Cloud plugin overlay, the images that upstream operator manifests
+    bring in, and the tag-only `busybox:1.36` DNS probe pod in `scripts/cluster/10-dnsmasq.sh`.
+  - *Alternatives not chosen:* (a) resolve each digest against its registry in CI (`crane digest` /
+    `docker buildx imagetools inspect`): it would detect a tag that moved upstream, but needs registry egress for 26
+    images in every run, new allow-list hosts and a new tool, and a moved tag is not a substitution in the repository;
+    (b) pull every image by digest in CI: heavy (several GB) and proves the runtime's digest check, not the repository
+    pin; (c) a separate digest lock file: `VERSIONS.md` is already the single source and already held most digests.
+
+**Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13 and D-UPS-15): the bytes behind declared chart image digests (the repository gate binds each deployed digest to the `VERSIONS.md` pin but does not fetch image bytes),
 and apt packages (signed by the OS package
 manager, not by this repository). The Vagrant box is pinned and checked against the lock by the `scripts/up.sh` preflight (D-UPS-13); Vagrant itself verifies the catalog checksum.
 
@@ -274,7 +358,12 @@ manager, not by this repository). The Vagrant box is pinned and checked against 
 4. **D-UPS-13 complete (#103):** the Vagrant box is pinned to an exact version with per-provider `.box` SHA-256 in the lock, a catalog preflight in `scripts/up.sh`, a static gate and a release SBOM component (see the D-UPS-13 bullet above).
 5. **D-UPS-14 complete (#103):** the Flink image's verified-download `RUN` is held to a fail-closed shape on every PR, and
    an offline test substitutes the jars (see the D-UPS-14 bullet above).
-6. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
+6. **D-UPS-15 complete (#103):** every image digest the Applications reachable from the bootstrap's root entries deploy,
+   under each Application's own `valueFiles`, must equal its `VERSIONS.md` pin; a substitution test covers chart values, templates, DAGs, values
+   overlays (`values-kakao.yaml`, `gitops/values/*`) and `VERSIONS.md`. Bootstrap-installed images (Barman overlay,
+   operator manifests, the `busybox:1.36` DNS probe) and Dockerfile `FROM` bases are outside it (see the D-UPS-15
+   bullet above).
+7. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
    which would remove the last exception.
 
 ### D-UPS-8: hashed pod-start Python locks (2026-12-03)
@@ -311,7 +400,7 @@ step on mismatch. It says nothing about whether the recorded hash itself was rev
 | 6 | host-install | Helm chart `metallb/metallb` | exact `.tgz` URL via `fetch_verified`, then local archive install | exact chart version 0.16.1 | **Yes**, fail-closed (archive SHA-256 in lock; index digest agrees) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`03-cni-metallb.sh`](../scripts/cluster/03-cni-metallb.sh) |
 | 7-17 | deploy-bootstrap | 11 upstream manifests: Argo CD `install.yaml` v3.5.0, cert-manager v1.21.1, CloudNativePG v1.30.0, Strimzi 1.1.0, 7 APISIX CRDs v1.8.0 | `fetch_verified` (curl, `--proto =https`, SHA-256 against the lock, temp file then `mv`) | exact tag in the URL (branch-like URL segments rejected by the lock loader) | **Yes**, fail-closed | [`configs/upstream-artifacts.sha256:3-13`](../configs/upstream-artifacts.sha256#L3-L13), [`verified-fetch.sh:17-42`](../scripts/common/verified-fetch.sh#L17-L42), [`01-argocd-bootstrap.sh:23`](../scripts/gitops/01-argocd-bootstrap.sh#L23), [`:299`](../scripts/gitops/01-argocd-bootstrap.sh#L299), [`:306`](../scripts/gitops/01-argocd-bootstrap.sh#L306), [`:313`](../scripts/gitops/01-argocd-bootstrap.sh#L313), [`:334`](../scripts/gitops/01-argocd-bootstrap.sh#L334) |
 | 18 | deploy-bootstrap | Helm chart `flink-kubernetes-operator` 1.15.0 from `archive.apache.org` | exact `.tgz` URL via `fetch_verified`, then local archive install | exact chart version 1.15.0 | **Yes**, fail-closed (archive SHA-256 in lock; Apache `.sha512` and `.asc` also published) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`01-argocd-bootstrap.sh`](../scripts/gitops/01-argocd-bootstrap.sh) |
-| 19 | gitops-sync | This repository itself, synced by Argo CD | Argo CD Applications | `targetRevision: HEAD` (self-reference, excluded on purpose from the pin gate) | n/a (own repo) | [`gitops/apps/beluga-data.yaml:9-10`](../gitops/apps/beluga-data.yaml#L9-L10), [`check-pin-enforcement.py:5-6`](../scripts/ci/check-pin-enforcement.py#L5-L6) |
+| 19 | gitops-sync | This repository itself, synced by Argo CD | Argo CD Applications | `targetRevision: HEAD` (self-reference; excluded on purpose from the exact-version rule of the pin gate, and since D-UPS-15 required to be `HEAD` on every path source in this repository so the deployed tree is the one the digest lock renders) | n/a (own repo) | [`gitops/apps/beluga-data.yaml:9-10`](../gitops/apps/beluga-data.yaml#L9-L10), [`check-pin-enforcement.py:5-6`](../scripts/ci/check-pin-enforcement.py#L5-L6) |
 | 20-38 | image-registry | **19 distinct container images** declared by the two charts (18 formerly tag-only repositories are now digest-pinned; the other image repositories already had digests) | kubelet pull | tag + OCI index digest | all 18 index digests resolved twice over HTTPS on 2026-12-03; etcd index digest `sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39` confirmed | [`platform-asset-inventory.md:104`](platform-asset-inventory.md#L104), [`image-digest-baseline.yaml`](../scripts/ci/image-digest-baseline.yaml), [`check-pin-enforcement.py:40`](../scripts/ci/check-pin-enforcement.py#L40) |
 | 39-42 | pod-runtime | 4 Flink jars from `repo1.maven.org` (Kafka SQL connector 3.4.0-1.20, iceberg-flink-runtime 1.7.1, iceberg-aws-bundle 1.7.1, flink-shaded-hadoop-2-uber 2.8.3-10.0); downloaded at **two** sites **Superseded: baked into `images/flink/Dockerfile` at image build (D-UPS-14, section 0).** | `curl` + `sha256sum -c` in an initContainer and in the SQL-submit job; script runs under `set -e` / `set -eu` | exact versions in the URL | **Yes**, fail-closed (hash recorded in the chart) | [`05-flink-operator.yaml:45-56`](../gitops/charts/beluga-data/templates/05-flink-operator.yaml#L45-L56), [`14-flink-jobs.yaml:84`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L84), [`:98-108`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L98-L108) |
 | 43 | pod-runtime | Airflow PyPI requirements and complete transitive closure | `pip install --no-index --require-hashes -r /pylock/airflow.txt` | exact versions + universal SHA-256 lock; offline, every pin already in the pinned image | **Yes**, static contract plus native linux/arm64 dry-run; `--network none` install in the pinned image, run in CI by `make airflow-lock-offline` (D-NP-ORCH-2) | D-UPS-8; `files/pylock/airflow.txt` |
@@ -376,13 +465,13 @@ observation, not a stable fact.
 | Acceptance criterion | Status | Why (section 1 rows) |
 |---|---|---|
 | All release inputs are immutable and auditable | **Partial** | Immutable and recorded: 11 manifests, 4 jars, 3 Helm chart archives, CI PyYAML, SHA-pinned actions, 4 runtime Python locks (D-UPS-8), and 18 chart image repositories newly pinned by digest (D-UPS-10). Not immutable: runner image, Node minor. The Vagrant box is pinned to an exact version and `.box` SHA-256 (D-UPS-13) |
-| Dependency integrity mismatch fails CI | **Partial** | Manifest mismatch is tested offline with fixtures (G15), and remote Helm chart references are rejected. Flink jars (D-UPS-14): a real hash mismatch fails the image build at build time on PRs that touch `images/flink/**` (Flink Image workflow, path-filtered); on every PR `make validate` holds the Dockerfile to the fail-closed shape (one hash line per download, `sha256sum -c` after the downloads in the same `set -e` `RUN`, not masked) and to a file allowlist (one digest-pinned stage with only `ARG`, `LABEL`, `USER` and verified-download `RUN`s, so nothing runs before or writes after the check), and an offline test substitutes the jars and shows the check fails. No test substitutes an image (a different digest for a pinned image) |
+| Dependency integrity mismatch fails CI | **Partial** | Manifest mismatch is tested offline with fixtures (G15), and remote Helm chart references are rejected. Flink jars (D-UPS-14): a real hash mismatch fails the image build at build time on PRs that touch `images/flink/**` (Flink Image workflow, path-filtered); on every PR `make validate` holds the Dockerfile to the fail-closed shape (one hash line per download, `sha256sum -c` after the downloads in the same `set -e` `RUN`, not masked) and to a file allowlist (one digest-pinned stage with only `ARG`, `LABEL`, `USER` and verified-download `RUN`s, so nothing runs before or writes after the check), and an offline test substitutes the jars and shows the check fails. Images (D-UPS-15): on every PR, each of the 26 deployed image references, rendered with the own `valueFiles` of every Application reachable from the bootstrap's root entries (Vagrant default, full profile, Kakao, followed with ArgoCD's directory or Kustomize semantics), must carry exactly the digest pinned in `VERSIONS.md`, and a test substitutes a digest in a chart value, a template, a DAG, a values overlay (`values-kakao.yaml`, `gitops/values/*`) and `VERSIONS.md` and shows the gate fails. Still open: image bytes are not fetched in CI (the runtime checks them against the digest at pull), the Flink jar bytes are compared only by the path-filtered image build, and Dockerfile `FROM` bases and bootstrap-installed images (Barman overlay, operator manifests, the `busybox:1.36` DNS probe) are checked for digest presence only or not at all |
 | A malicious package or build script cannot use unrestricted CI egress | **Partial** | D-CI-EGRESS-1: every non-release job blocks egress outside its allow-list (G25). The lists are statically derived and are first proven by the jobs' own runs; the `release.yml` lists come from two audited release runs and are first proven in block mode by the next release. An allowed host (for example `registry.npmjs.org` or `ghcr.io`) can still carry data out |
 | Build-time dependency inventory is in the release SBOM | **Partial** | D-UPS-11 adds the upstream manifest/chart archive lock, four Flink jars, runtime Python locks and CI requirements; D-UPS-12 adds the Manager npm production dependencies (`manager/package-lock.json`) and the dbt CI lock. Still not enumerated: image contents/transitive packages, installer-downloaded artifacts, apt packages and the Vagrant box's contents (the box file itself is listed since D-UPS-13), and npm dev dependencies (`requirements-research.txt` is not a release input). `subject-checksums` attests the files listed in `SHA256SUMS`, including `sbom.cdx.json`; `SHA256SUMS` itself is not attested. |
 | Provenance links source -> dependency set -> builder -> artifact digest | **Not met** | The attested subjects are the evidence files listed in `SHA256SUMS` via `subject-checksums` (`SHA256SUMS` itself is not attested) ([`release.yml:200-203`](../.github/workflows/release.yml#L200-L203)); no dependency set, no deployed-image digest. See the #100 and #10 proposals |
 | Compromised-package rollback is reproducible | **Not met** | Rollback is `git revert` plus an Argo CD sync ([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); no quarantine list, no procedure for yanked versions, images brought in by upstream manifests and charts are not enumerated or digest-pinned by the repository (the charts' own images are digest-pinned since D-UPS-10); runtime Python packages now use hash-verified locks (D-UPS-8) |
 | Offline / air-gapped profile consumes only an approved bundle | **Not met** | No such profile exists; every phase in section 1 reaches the network. Evidence-bundle verification is offline, artifact acquisition is not |
-| Negative tests: dependency substitution, yanked version, unexpected egress | **Partial** | Substitution for the manifest helper (7 negative fixtures) and the Flink jars (D-UPS-14: wrong bytes, missing file, one flipped byte); nothing for images, yanked versions or egress |
+| Negative tests: dependency substitution, yanked version, unexpected egress | **Partial** | Substitution for the manifest helper (7 negative fixtures), the Flink jars (D-UPS-14: wrong bytes, missing file, one flipped byte) and deployed image digests (D-UPS-15: each of 26 references, plus chart value, template, DAG, values overlay and `VERSIONS.md` edits through the real render of every Application); nothing for yanked versions or egress |
 
 Requirements of the issue not tied to one criterion: "remove/flag `latest`" is met for charts (G16, G15); "dependency cooling"
 exists for Actions only (G17); "integrate with #10, #31, #37, #100" is done here by citing gate ids and splitting ownership.
@@ -537,7 +626,7 @@ image updates).
 | Quarantine entry that matches a rendered image or lock URL | CI fails naming the entry | New check, positive and negative fixtures |
 | Job that contacts an unlisted host with blocking egress | Job fails; the blocked endpoint is reported | Runner test on a throwaway branch |
 | Offline bundle verify with one byte changed, one file missing, one extra file | Each fails | Offline fixture |
-| Digest drift: same tag, different digest between two renders | Fails (needs the #10 digest lock) | Cross-document |
+| Digest drift: same tag, different digest between two renders | Fails: the deployed digest differs from the `VERSIONS.md` pin | Implemented (D-UPS-15) for images deployed by the Applications reachable from the bootstrap's root entries, under each Application's `valueFiles` (`check-pin-enforcement.py` `evaluate_digest_lock`, `discover_applications`, `application_refs`; `tests/test_image_digest_lock.py`); not for bootstrap-installed images, roots applied outside the scripts, or values set outside Git |
 
 ## 5. Owner decisions remaining
 

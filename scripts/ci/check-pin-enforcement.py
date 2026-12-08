@@ -8,6 +8,8 @@
 2) 이미지: 렌더된 차트/평문 매니페스트/Airflow DAG의 모든 이미지는 명시적 non-latest 태그여야 하며
    (분류는 check-image-tag-immutability.py를 재사용), digest 없는 저장소는 보고하되
    image-digest-baseline.yaml에 있는 것만 허용한다.
+3) D-UPS-15: digest로 고정된 배포 이미지는 그 digest가 VERSIONS.md 표의 `repo:tag@sha256:` 고정과 정확히
+   같아야 한다(다른 유효 digest로의 치환 = FAIL). 같은 repo:tag에 digest가 둘 이상 기록돼도 FAIL.
 
 D3: 환경변수 PIN_BASE_REF(예: origin/main)가 있으면 베이스 ref의 베이스라인/천장 대비 증가를 FAIL한다.
 없으면 명시적으로 skip(로컬 실행 보호). CI는 전체 이력을 가져오고 PR 이벤트의
@@ -229,6 +231,45 @@ def evaluate_images(refs: set[str], baseline: dict[str, str], ceiling: int, imm)
     return errors
 
 
+# D-UPS-15 (#103): the deployed digest must be the one recorded in the single source of truth. A digest present in a
+# chart value, template or DAG is not enough: a substituted digest (a different, well-formed sha256) would otherwise
+# pass every gate. VERSIONS.md records `repo:tag@sha256:<64 hex>` in a table row; the deployed (tag, digest) must be
+# exactly one recorded pin. The runtime (containerd) verifies the pulled bytes against the digest; this gate binds
+# the digest to the reviewed source so a substitution is a visible VERSIONS.md change, not a values-only edit.
+VERSIONS_PATH = REPO_ROOT / "VERSIONS.md"
+VERSIONS_PIN = re.compile(r"`([A-Za-z0-9][A-Za-z0-9./_-]*):([A-Za-z0-9._-]+)@(sha256:[0-9a-f]{64})`")
+
+
+def load_versions_pins(text: str) -> dict[tuple[str, str], set[str]]:
+    """(repository, tag) -> recorded digests, from every backticked tag@digest pin in VERSIONS.md table rows."""
+    pins: dict[tuple[str, str], set[str]] = {}
+    for line in text.splitlines():
+        if line.startswith("|"):
+            for repo, tag, digest in VERSIONS_PIN.findall(line):
+                pins.setdefault((repo, tag), set()).add(digest)
+    if not pins:
+        raise ValueError("VERSIONS.md: no repo:tag@sha256 pin found — digest lock coverage silently vanished")
+    return pins
+
+
+def evaluate_digest_lock(refs: set[str], pins: dict[tuple[str, str], set[str]], imm) -> list[str]:
+    """Every digest-pinned deployed reference must equal the one VERSIONS.md pin for its repo:tag."""
+    errors = [f"VERSIONS.md: {repo}:{tag} has {len(digests)} different digests ({', '.join(sorted(digests))}); "
+              "record exactly one" for (repo, tag), digests in sorted(pins.items()) if len(digests) > 1]
+    for ref in sorted(refs):
+        repo, tag, digest = imm.parse_ref(ref)
+        if not digest:
+            continue  # tag-only references are the baseline ratchet's job (evaluate_images)
+        recorded = pins.get((repo, tag or ""))
+        if not recorded:
+            errors.append(f"image {ref}: digest not recorded in VERSIONS.md — the image column must read "
+                          f"`{repo}:{tag}@{digest}` once the digest is reviewed (D-UPS-15)")
+        elif digest not in recorded:
+            errors.append(f"image {ref}: digest substitution — VERSIONS.md pins {repo}:{tag}@"
+                          f"{', '.join(sorted(recorded))} (D-UPS-15)")
+    return errors
+
+
 def check_base_growth(base_repos: set[str] | None, base_ceiling: int | None, cur_repos: set[str], cur_ceiling: int) -> list[str]:
     """Pure: baseline entries/ceiling must not grow relative to the base ref."""
     if base_repos is None or base_ceiling is None:
@@ -260,13 +301,290 @@ def base_growth_errors(ref: str | None) -> list[str]:
     return check_base_growth(base_repos, int(m.group(1)), set(load_baseline()), BASELINE_CEILING)
 
 
-def collect_refs(imm) -> set[str]:
+# D-UPS-15 review: render what the real root Applications deploy, the way ArgoCD reads it. The roots are the
+# app-of-apps entries the bootstrap applies (`DEFAULT_APP_OF_APPS` in scripts/, `BELUGA_APP_OF_APPS` handed over by
+# the CSP up scripts); a directory entry is rendered with `kubectl kustomize` and its root-labeled Application taken,
+# a file entry is applied as is (01-argocd-bootstrap.sh). From each Application every source is followed:
+#   - a path under gitops/charts/<chart>: helm render with that source's own valueFiles/parameters/values/valuesObject;
+#   - any other path in this repository: an explicit `directory:` block, or no kustomization file, means ArgoCD
+#     directory semantics (*.yaml/*.yml/*.json, `recurse`, `include`/`exclude` globs); otherwise `kubectl kustomize`.
+#     Applications found there are followed in turn; other documents are scanned for images.
+#   - a remote chart (`chart:`) is a Helm pin, checked by scan_charts.
+# Fail closed: an unparsable or missing root entry, a path source in another repository, an unsupported helm or
+# directory option, a valueFile outside the overlay set (gitops/values/**, the chart's own values*.yaml), an overlay
+# no Application loads, a manifest file under a read directory that no source reads and no directory source excludes.
+ROOT_ENTRY = re.compile(r"\b(?:DEFAULT_APP_OF_APPS|BELUGA_APP_OF_APPS)=[\"']?\$\{?(?:BELUGA_ROOT|REMOTE_SRC)\}?/"
+                        r"(?P<path>[A-Za-z0-9._/-]+?)[\"']?(?=[\s\\\"']|$)")
+ROOT_ENTRY_SCRIPTS = ("scripts", "csp")
+MIN_ROOT_ENTRIES = 3  # Vagrant default, Vagrant full profile, Kakao
+REPO_URL = re.compile(r"https://github\.com/dasomel/beluga(?:\.git)?/?")
+CHART_SOURCE = re.compile(r"gitops/charts/(?P<chart>[A-Za-z0-9][A-Za-z0-9._-]*)/?")
+HELM_KEYS = {"valueFiles", "parameters", "values", "valuesObject"}
+DIRECTORY_KEYS = {"recurse", "include", "exclude"}
+MANIFEST_SUFFIXES = (".yaml", ".yml", ".json", ".jsonnet")  # what an ArgoCD directory source reads
+SELF_REVISION = "HEAD"  # every path source in this repository tracks HEAD (inventory row 19); a pinned or other
+# revision would deploy content this gate never rendered
+KUSTOMIZATION_NAMES = ("kustomization.yaml", "kustomization.yml", "Kustomization")
+MIN_APPLICATION_RENDERS = 6  # Vagrant default, Vagrant full profile, Kakao: beluga-platform + beluga-data each
+
+
+def root_entries(root: Path = REPO_ROOT) -> list[Path]:
+    entries: set[Path] = set()
+    for directory in ROOT_ENTRY_SCRIPTS:
+        for script in sorted((root / directory).rglob("*.sh")):
+            for match in ROOT_ENTRY.finditer(script.read_text(encoding="utf-8")):
+                path = root / match.group("path")
+                if not path.exists():
+                    raise ValueError(f"{script.relative_to(root)}: root entry {match.group('path')} does not exist")
+                entries.add(path)
+    if len(entries) < MIN_ROOT_ENTRIES:
+        raise RuntimeError(f"found {len(entries)} app-of-apps root entries in the bootstrap scripts, expected at least "
+                           f"{MIN_ROOT_ENTRIES} — digest lock coverage silently vanished")
+    return sorted(entries)
+
+
+def kustomize(path: Path) -> list[dict]:
+    result = subprocess.run(["kubectl", "kustomize", str(path)], capture_output=True, text=True,
+                            env={**os.environ, "KUBECONFIG": os.devnull})
+    if result.returncode != 0:
+        raise RuntimeError(f"kubectl kustomize {path} failed: {result.stderr.strip()}")
+    return [d for d in yaml.safe_load_all(result.stdout) if isinstance(d, dict)]
+
+
+def root_applications(entry: Path) -> list[dict]:
+    """The Applications the bootstrap applies for one root entry (01-argocd-bootstrap.sh)."""
+    if entry.is_dir():
+        docs = [d for d in kustomize(entry) if d.get("kind") == "Application"
+                and ((d.get("metadata") or {}).get("labels") or {}).get("beluga.internal/app-role") == "root"]
+        if len(docs) != 1:
+            raise ValueError(f"{entry}: expected exactly one root-labeled Application, found {len(docs)}")
+        return docs
+    docs = [d for d in yaml.safe_load_all(entry.read_text(encoding="utf-8")) if isinstance(d, dict)]
+    apps = [d for d in docs if d.get("kind") == "Application"]
+    if not apps:
+        raise ValueError(f"{entry}: root entry holds no Application")
+    return apps
+
+
+def expand_braces(pattern: str) -> list[str]:
+    match = re.search(r"\{([^{}]*)\}", pattern)
+    if not match:
+        return [pattern]
+    return [expanded for option in match.group(1).split(",")
+            for expanded in expand_braces(pattern[:match.start()] + option + pattern[match.end():])]
+
+
+def glob_match(pattern: str, rel: str) -> bool:
+    import fnmatch
+    return any(fnmatch.fnmatchcase(rel, p) for p in expand_braces(pattern))
+
+
+def kustomize_read_files(directory: Path, seen: set[Path] | None = None) -> set[Path]:
+    """Files a kustomization reads as resources (recursively through directory resources)."""
+    seen = seen if seen is not None else set()
+    directory = directory.resolve()
+    if directory in seen:
+        return set()
+    seen.add(directory)
+    names = [directory / n for n in KUSTOMIZATION_NAMES if (directory / n).is_file()]
+    if not names:
+        raise ValueError(f"{directory}: kustomize resource directory without a kustomization")
+    read = {names[0]}
+    doc = yaml.safe_load(names[0].read_text(encoding="utf-8")) or {}
+    for res in doc.get("resources") or []:
+        path = (directory / str(res)).resolve()
+        if path.is_dir():
+            read |= kustomize_read_files(path, seen)
+        elif path.is_file():
+            read.add(path)
+    return read
+
+
+def directory_files(directory: Path, src_dir: dict) -> tuple[set[Path], set[Path]]:
+    """(read, excluded) manifest files of an ArgoCD directory source."""
+    unknown = set(src_dir) - DIRECTORY_KEYS
+    if unknown:
+        raise ValueError(f"{directory}: unsupported directory option(s) {sorted(unknown)}")
+    recurse = bool(src_dir.get("recurse"))
+    include, exclude = str(src_dir.get("include") or ""), str(src_dir.get("exclude") or "")
+    read, excluded = set(), set()
+    candidates = directory.rglob("*") if recurse else directory.glob("*")
+    for path in sorted(candidates):
+        if not path.is_file() or path.suffix not in MANIFEST_SUFFIXES:
+            continue
+        rel = str(path.relative_to(directory))
+        if (include and not glob_match(include, rel)) or (exclude and glob_match(exclude, rel)):
+            excluded.add(path.resolve())
+        elif path.suffix == ".jsonnet":
+            raise ValueError(f"{path}: a directory source would evaluate this Jsonnet file; the digest lock does not "
+                             "evaluate Jsonnet — exclude it or convert it to YAML")
+        else:
+            read.add(path.resolve())
+    return read, excluded
+
+
+def load_manifests(paths: set[Path]) -> list[dict]:
+    docs = []
+    for path in sorted(paths):
+        loaded = yaml.safe_load_all(path.read_text(encoding="utf-8"))
+        for doc in loaded:
+            if isinstance(doc, list):
+                docs.extend(d for d in doc if isinstance(d, dict))
+            elif isinstance(doc, dict):
+                docs.append(doc)
+    return docs
+
+
+def allowed_overlays(root: Path, chart: str) -> set[Path]:
+    values = {p.resolve() for p in (root / "gitops" / "values").rglob("*") if p.suffix in (".yaml", ".yml")}
+    own = {p.resolve() for p in (root / "gitops" / "charts" / chart).glob("values*.y*ml")}
+    return values | own
+
+
+def application_render_args(app: dict, label: str, root: Path, tmp: Path) -> list[tuple[str, str, list[str], set[Path]]]:
+    """(label, chart, helm args, value files used) for each in-repo chart source of one Application. Fails closed on
+    a missing values file, a values file outside the overlay set or an unsupported helm option."""
+    spec = app.get("spec") or {}
+    sources = spec.get("sources") or ([spec["source"]] if spec.get("source") else [])
+    out = []
+    for index, src in enumerate(sources):
+        match = CHART_SOURCE.fullmatch(str(src.get("path") or ""))
+        if not match:
+            continue  # remote chart (Helm pins are checked above) or a directory of manifests
+        chart = match.group("chart")
+        chart_dir = root / "gitops" / "charts" / chart
+        helm = src.get("helm") or {}
+        unknown = set(helm) - HELM_KEYS
+        if unknown:
+            raise ValueError(f"{label}: unsupported helm option(s) {sorted(unknown)} — teach the digest lock to render them")
+        args, used = [], set()
+        overlays = allowed_overlays(root, chart)
+        for vf in helm.get("valueFiles") or []:
+            path = (chart_dir / str(vf)).resolve()
+            if not path.is_file():
+                raise ValueError(f"{label}: valueFiles entry {vf!r} is not a file in the repository")
+            if path not in overlays:
+                raise ValueError(f"{label}: valueFiles entry {vf!r} is outside the overlay set (gitops/values/**, "
+                                 f"gitops/charts/{chart}/values*.yaml)")
+            args += ["-f", str(path)]
+            used.add(path)
+        for key in ("values", "valuesObject"):
+            if key in helm:
+                inline = tmp / f"{re.sub(r'[^A-Za-z0-9._-]', '_', label)}-{index}-{key}.yaml"
+                body = helm[key] if isinstance(helm[key], str) else yaml.safe_dump(helm[key])
+                inline.write_text(body, encoding="utf-8")
+                args += ["-f", str(inline)]
+        for param in helm.get("parameters") or []:
+            flag = "--set-string" if param.get("forceString") else "--set"
+            args += [flag, f"{param['name']}={param['value']}"]
+        out.append((f"{label}/{chart}", chart, args, used))
+    return out
+
+
+def discover_applications(root: Path = REPO_ROOT) -> tuple[list[tuple[str, dict]], list[dict]]:
+    """(label, Application) for every Application the roots deploy, and the other documents their directory or
+    Kustomize sources deploy. Also enforces the read-or-excluded rule on every directory read."""
+    apps: list[tuple[str, dict]] = []
+    others: list[dict] = []
+    read: dict[Path, set[Path]] = {}
+    excluded: dict[Path, set[Path]] = {}
+    seen: set[tuple[str, str]] = set()  # per root entry: stops a self-managing root (it lists itself) from looping
+    queue = [(f"root:{entry.relative_to(root)}", app) for entry in root_entries(root) for app in root_applications(entry)]
+    while queue:
+        label, app = queue.pop(0)
+        key = (label.split(">", 1)[0], yaml.safe_dump(app, sort_keys=True))
+        if key in seen:
+            continue
+        seen.add(key)
+        name = (app.get("metadata") or {}).get("name")
+        apps.append((f"{label}>{name}", app))
+        spec = app.get("spec") or {}
+        for src in spec.get("sources") or ([spec["source"]] if spec.get("source") else []):
+            if src.get("chart"):
+                continue  # remote Helm chart: exact version enforced by scan_charts/check_application
+            path = str(src.get("path") or "")
+            if not REPO_URL.fullmatch(str(src.get("repoURL") or "")):
+                raise ValueError(f"{label}>{name}: path source {path!r} in another repository {src.get('repoURL')!r}")
+            if src.get("targetRevision") != SELF_REVISION:
+                raise ValueError(f"{label}>{name}: path source {path!r} has targetRevision "
+                                 f"{src.get('targetRevision')!r}; this repository's sources must track "
+                                 f"{SELF_REVISION} (the digest lock renders the checked-out tree only)")
+            if CHART_SOURCE.fullmatch(path):
+                continue  # rendered by application_render_args
+            directory = (root / path).resolve()
+            if not directory.is_dir() or not directory.is_relative_to(root.resolve()):
+                raise ValueError(f"{label}>{name}: source path {path!r} is not a directory in the repository")
+            if set(src) - {"repoURL", "targetRevision", "path", "directory"}:
+                raise ValueError(f"{label}>{name}: unsupported source option(s) "
+                                 f"{sorted(set(src) - {'repoURL', 'targetRevision', 'path', 'directory'})} for {path}")
+            has_kustomization = any((directory / n).is_file() for n in KUSTOMIZATION_NAMES)
+            if "directory" in src or not has_kustomization:
+                files, skipped = directory_files(directory, src.get("directory") or {})
+                docs = load_manifests(files)
+                excluded.setdefault(directory, set()).update(skipped)
+            else:
+                files = kustomize_read_files(directory)
+                docs = kustomize(directory)
+            read.setdefault(directory, set()).update(files)
+            for doc in docs:
+                if doc.get("kind") == "Application":
+                    queue.append((f"{label}>{name}:{path}", doc))
+                else:
+                    others.append(doc)
+    for directory, files in sorted(read.items()):
+        for path in sorted(directory.rglob("*")):
+            if path.is_file() and path.suffix in MANIFEST_SUFFIXES:
+                p = path.resolve()
+                if p not in files and p not in excluded.get(directory, set()):
+                    raise ValueError(f"{path.relative_to(root.resolve())}: manifest under an Application source "
+                                     f"directory that no source reads and none excludes — reference or exclude it")
+    return apps, others
+
+
+def application_refs(imm, root: Path = REPO_ROOT) -> tuple[set[str], int]:
+    """Images of every chart render the deployed Applications produce with their own values layering, plus images
+    in other documents their sources deploy. Every values overlay must be loaded by at least one Application."""
+    refs: set[str] = set()
+    used: set[Path] = set()
+    renders = 0
+    cache: dict[tuple, list[str]] = {}
+    apps, others = discover_applications(root)
+    for doc in others:
+        refs.update(imm.extract_images_from_yaml(yaml.safe_dump(doc)))
+    with tempfile.TemporaryDirectory(prefix="digest-lock-apps-") as tmp:
+        for label, app in apps:
+            for name, chart, args, files in application_render_args(app, label, root, Path(tmp)):
+                key = (chart, tuple(args))
+                if key not in cache:
+                    result = subprocess.run(["helm", "template", chart, str(root / "gitops" / "charts" / chart), *args],
+                                            capture_output=True, text=True, check=True,
+                                            env={**os.environ, "KUBECONFIG": os.devnull})
+                    cache[key] = imm.extract_images_from_yaml(result.stdout)
+                if not cache[key]:
+                    raise RuntimeError(f"{name}: rendered zero images — coverage silently vanished")
+                refs.update(cache[key])
+                used |= files
+                renders += 1
+    if renders < MIN_APPLICATION_RENDERS:
+        raise RuntimeError(f"only {renders} Application chart render(s), expected at least {MIN_APPLICATION_RENDERS}")
+    overlays = {p.resolve() for p in (root / "gitops" / "values").rglob("*") if p.suffix in (".yaml", ".yml")}
+    overlays |= {p.resolve() for p in (root / "gitops" / "charts").glob("*/values*.y*ml") if p.name != "values.yaml"}
+    for path in sorted(overlays - used):
+        raise ValueError(f"values file {path.relative_to(root.resolve())} is not used by any Application, so the "
+                         "digest lock does not render it — reference it from an Application or delete it")
+    return refs, renders
+
+
+def collect_refs(imm, root: Path = REPO_ROOT) -> set[str]:
     refs: set[str] = set()
     for _label, chart, overrides in imm.RENDER_COMBOS:
         found = imm.extract_images_from_yaml(imm.render(chart, overrides))
         if not found:
             raise RuntimeError(f"{chart}: rendered zero images — coverage silently vanished")
         refs.update(found)
+    app_refs, renders = application_refs(imm, root)
+    print(f"Digest lock: {renders} Application chart render(s) with their own valueFiles (D-UPS-15)")
+    refs.update(app_refs)
     for path in imm.plain_manifest_paths():
         refs.update(imm.extract_images_from_yaml(path.read_text(encoding="utf-8")))
     for py in imm.dag_paths():
@@ -377,6 +695,75 @@ def self_test(imm) -> int:
         path.write_text(f"FROM {pin}\n")
         expect(not scan_dockerfiles(root), "pinned images directory passes")
 
+    d_ok, d_bad = "sha256:" + "1" * 64, "sha256:" + "2" * 64
+    lock = load_versions_pins(f"| X | 1 | `x.io/a:1@{d_ok}` | MIT | n |\n")
+    expect(evaluate_digest_lock({f"x.io/a:1@{d_ok}", "x.io/t:1"}, lock, imm) == [], "recorded digest passes")
+    expect(any("digest substitution" in e for e in evaluate_digest_lock({f"x.io/a:1@{d_bad}"}, lock, imm)),
+           "substituted digest must fail")
+    expect(any("not recorded" in e for e in evaluate_digest_lock({f"x.io/a:2@{d_ok}"}, lock, imm)),
+           "same digest under another tag must fail")
+    expect(any("not recorded" in e for e in evaluate_digest_lock({f"x.io/z:1@{d_ok}"}, lock, imm)),
+           "digest of a repository without a VERSIONS.md pin must fail")
+    two = load_versions_pins(f"| X | 1 | `x.io/a:1@{d_ok}` | MIT | `x.io/a:1@{d_bad}` |\n")
+    expect(any("different digests" in e for e in evaluate_digest_lock({f"x.io/a:1@{d_ok}"}, two, imm)),
+           "two recorded digests for one repo:tag must fail")
+    expect(load_versions_pins(f"text `x.io/a:1@{d_ok}` outside a table\n| r | `x.io/b:1@{d_ok}` |\n")
+           == {("x.io/b", "1"): {d_ok}}, "only table rows are pins")
+    try:
+        load_versions_pins("| no pins |\n")
+    except ValueError:
+        pass
+    else:
+        raise ValueError("self-test failed: a VERSIONS.md without pins must fail closed")
+
+    with tempfile.TemporaryDirectory(prefix="app-args-selftest-") as tmp:
+        root = Path(tmp)
+        (root / "gitops/charts/c").mkdir(parents=True)
+        (root / "gitops/values").mkdir()
+        (root / "gitops/values/v.yaml").write_text("a: 1\n")
+        app = lambda helm: {"kind": "Application", "spec": {"source": {"path": "gitops/charts/c", "helm": helm}}}
+        [(_n, chart, args, used)] = application_render_args(
+            app({"valueFiles": ["../../values/v.yaml"], "parameters": [{"name": "x", "value": "1"}],
+                 "valuesObject": {"y": 2}}), "t", root, root)
+        expect(chart == "c" and args[:2] == ["-f", str((root / "gitops/values/v.yaml").resolve())]
+               and "--set" in args and "x=1" in args and len(used) == 1, f"application args: {args}")
+        (root / "gitops/charts/c/ci").mkdir()
+        (root / "gitops/charts/c/ci/digest.yaml").write_text("a: 2\n")
+        for bad in ({"valueFiles": ["../../values/missing.yaml"]}, {"valueFiles": ["../../../../../etc/hosts"]},
+                    {"valueFiles": ["ci/digest.yaml"]}, {"fileParameters": []}, {"ignoreMissingValueFiles": True}):
+            try:
+                application_render_args(app(bad), "t", root, root)
+            except ValueError:
+                continue
+            raise ValueError(f"self-test failed: Application helm {bad} must fail closed")
+        remote = {"kind": "Application", "spec": {"source": {"chart": "x", "repoURL": "https://r", "targetRevision": "1.0.0"}}}
+        expect(application_render_args(remote, "t", root, root) == [], "remote chart source is not a local render")
+        apps_dir = root / "apps"
+        (apps_dir / "sub").mkdir(parents=True)
+        for name in ("a.yaml", "b.yml", "c.json", "skip.yaml", "Kustomization", "sub/d.yaml"):
+            (apps_dir / name).write_text("{}\n")
+        read, excluded = directory_files(apps_dir, {"exclude": "{skip.yaml,x.yaml}"})
+        expect({p.name for p in read} == {"a.yaml", "b.yml", "c.json"} and {p.name for p in excluded} == {"skip.yaml"},
+               f"directory source semantics: {read} {excluded}")
+        read, _ = directory_files(apps_dir, {"recurse": True, "include": "*.json"})
+        expect({p.name for p in read} == {"c.json"}, "include glob limits the directory source")
+        expect(len(directory_files(apps_dir, {"recurse": True})[0]) == 5, "recurse reads subdirectories")
+        (apps_dir / "x.jsonnet").write_text("{}\n")
+        try:
+            directory_files(apps_dir, {})
+        except ValueError:
+            pass
+        else:
+            raise ValueError("self-test failed: a Jsonnet file a directory source reads must fail closed")
+        expect("x.jsonnet" not in {p.name for p in directory_files(apps_dir, {"exclude": "*.jsonnet"})[0]},
+               "an excluded Jsonnet file is not read")
+        try:
+            directory_files(apps_dir, {"jsonnet": {}})
+        except ValueError:
+            pass
+        else:
+            raise ValueError("self-test failed: an unsupported directory option must fail closed")
+
     base = {"docker.io/a/b": "r"}
     ok = {"docker.io/a/b:1.0", "docker.io/c/d:2@sha256:" + "0" * 64}
     expect(evaluate_images({"docker.io/c/d:2@sha256:" + "0" * 64}, {}, 0, imm) == [],
@@ -401,6 +788,7 @@ def main() -> int:
         refs = collect_refs(imm)
         baseline = load_baseline()
         errors += evaluate_images(refs, baseline, BASELINE_CEILING, imm)
+        errors += evaluate_digest_lock(refs, load_versions_pins(VERSIONS_PATH.read_text(encoding="utf-8")), imm)
         errors += base_growth_errors(os.environ.get("PIN_BASE_REF"))
     except (ValueError, RuntimeError, OSError, yaml.YAMLError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
@@ -417,6 +805,7 @@ def main() -> int:
         print("\nPin enforcement FAIL:")
         print("\n".join(f"- {e}" for e in errors))
         return 1
+    print(f"Digest lock: {sum(1 for r in refs if imm.parse_ref(r)[2])} digest-pinned reference(s) match VERSIONS.md (D-UPS-15)")
     print("Pin enforcement OK")
     return 0
 
