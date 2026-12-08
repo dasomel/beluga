@@ -574,6 +574,33 @@ This section supersedes the rows and statements below where they disagree; secti
     (`build.txt`) all fail closed. Today 10 sources resolve (dbt 2, Flink 2, Manager 4 through the matrix, Compose 2).
     Discovery also gains `*.containerfile`/`*.Containerfile` (`dockerfile_verified_downloads.is_dockerfile_name`, shared
     with `check-upstream-artifacts.py`), so such a file is base-locked wherever it sits.
+  - *Rule (content-based base lock, second review fix):* recognising build invocations kept leaking (a re-review built a
+    tag-only `images/dbt/build.txt` through `$(DOCKER) build`, `"${DOCKER:-docker}" build`, `$ENGINE build`,
+    `/usr/bin/docker build`, `docker --tlscacert ca.pem build`, `podman --cgroup-manager cgroupfs build`,
+    `docker build -qf`, `docker-buildx build` and `redhat-actions/buildah-build` `containerfiles:`, and all passed). The
+    base lock no longer depends on that: every file outside `.git`, `node_modules`, `.terraform` and `.claude` (Git
+    internals, vendored npm packages locked by D-UPS-12, the untracked provider cache, untracked agent worktrees) whose
+    text parses as a Dockerfile is base-locked whatever its name. "Parses as a Dockerfile" means: read with the D-UPS-14
+    parser (comments, blank lines and parser directives skipped, keywords in any case), the first instruction is `FROM`,
+    or one or more `ARG` then `FROM`, and that `FROM` has the Dockerfile shape (optional `--` flags, one image word,
+    optional `AS name`), so `from x import y` (Python) and SQL do not match. Such a file needs its
+    `<path> FROM <pin>` record like any Dockerfile; `build.txt` with a tag-only `FROM` therefore fails however it is
+    built. The `terraform` directory skip of D-UPS-16 is dropped. Inline Dockerfiles in scanned shell, Makefile and
+    YAML/JSON files fail closed as well: a line that is a Dockerfile-shaped `FROM` (any case; heredoc bodies, block
+    scalars) and an upper-case `FROM` right after a quote, a literal `\n` or `<<<` whose image word has `:`, `@` or `/`
+    or is followed by a literal `\n` (one-line Dockerfile strings; SQL such as `'... FROM table WHERE ...'` does not
+    match). The repository has no such line; the 5 Dockerfiles are still the only files that parse as Dockerfiles.
+  - *Rule (invocation parsing, defence in depth, second review fix):* the command word of a shell build may be a path
+    (`/usr/bin/docker`), `docker-buildx`, a Makefile recipe prefix (`@docker`), a variable resolved from the file's own
+    assignments (`DOCKER ?= docker`, `ENGINE=docker`, `${DOCKER:-docker}`), or a word the gate cannot resolve (an
+    unassigned variable, a command substitution), which is treated as a build tool when `build`/`bud` follows; wrapper
+    commands (`sudo`, `env`, `timeout 60`, ...) and leading assignments are skipped. An unknown option before the
+    subcommand may take the next word as its value, so `docker --tlscacert ca.pem build` is a build. Combined short
+    options are read when only `q` precedes `f` (`-qf <file>`, `-qf<file>`); any other combination with `f` (`-tf`)
+    fails closed. Any GitHub Action other than `docker/build-push-action` with a `containerfiles`, `containerfile`,
+    `dockerfiles`, `dockerfile` or `file` input has each listed path resolved like `file:`; an image-builder action
+    (`buildah`, `kaniko`, `podman`, `docker-build`, `image-build`, `build-image`, `buildpack` in its name) without such
+    an input fails closed. Any YAML file with a `uses:` key or a Dockerfile/Containerfile mention is now parsed for this.
   - *Rule (ONBUILD):* an `ONBUILD` instruction in any scanned Dockerfile fails closed (read with the D-UPS-14 parser, so
     case and non-ASCII keyword tricks are covered). An `ONBUILD` trigger runs in a later build that uses the image as
     its base and can fetch or `COPY --from` an image that no base record covers.
@@ -605,11 +632,25 @@ This section supersedes the rows and statements below where they disagree; secti
     `images/dbt/app.containerfile`, `build.txt` or `"${DOCKERFILE}"`, a Compose `dockerfile: packages/web/build.txt`
     and `--build-arg-file` for buildah and podman each fail; a script building `images/dbt/Dockerfile` and
     `images/flink` passes. Against the first D-UPS-18 commit (`6306540`) these give 11 failures (every new case except the
-    positive one). The gate's self-test covers the same rules on inline fixtures.
-  - *What it proves:* a build the repository defines reads a Dockerfile the base lock scans and cannot swap a locked base
-    through a build argument, a build context, a frontend override, a stdin or inline Dockerfile or an unscanned file, a
-    repository Dockerfile cannot carry an `ONBUILD` trigger, and every live-test probe image is a digest equal to its
-    per-file record. *What it does not prove:* builds run outside the
+    positive one). The second review fix adds 5 tests (26 in all): each of the nine re-review repros (P2, P3, P3b, P4,
+    P5, P6, P11, P16, P14b) with a tag-only `images/dbt/build.txt` fails through the content-based lock, and with a
+    `build.txt` that is not a Dockerfile fails at the invocation as an unscanned source; a Dockerfile-shaped file named
+    `docs/recipes/notes.txt`, `scripts/ops/recipe` or `csp/kakao-cloud/terraform/image.tpl` fails as unrecorded; an
+    inline heredoc, a `printf` one-liner and a workflow `run:` heredoc fail; a Markdown `FROM` code block, Python
+    `from` imports and a quoted SQL `FROM` pass. Three earlier tests now expect the content-based error for `build.txt`.
+    Against the second D-UPS-18 commit (`9fad053`) the file gives 27 failures: the 24 new repro, naming and inline
+    subtests and the 3 changed `build.txt` assertions (only the no-false-positive test passes there). The gate's
+    self-test covers the same rules on inline fixtures.
+  - *What it proves:* every file in the repository (outside the four skipped directories) that parses as a Dockerfile,
+    whatever its name, has every external base equal to its `VERSIONS.md` record, so a build of any such file uses a
+    locked base however the build is invoked; a Dockerfile-shaped `FROM` line or one-line Dockerfile string in a scanned
+    shell, Makefile or YAML/JSON file fails; build invocations the gate recognises (above) read a scanned Dockerfile and
+    cannot override a locked base through a build argument, a build context, a frontend override or a stdin Dockerfile;
+    a repository Dockerfile cannot carry an `ONBUILD` trigger; and every live-test probe image is a digest equal to its
+    per-file record. *What it does not prove:* a Dockerfile assembled at run time from pieces the rules above do not
+    match (for example `echo "FR""OM x"`, base64, a file downloaded during the build job) is not seen, and a build
+    invocation the parser does not recognise (a shell function or alias wrapping `docker`, a tool name outside the
+    list) can still feed it to a builder; builds run outside the
     repository (a developer's shell, another CI) are not seen; Python, JavaScript and other languages are not parsed for
     build commands (none builds an image today); `ONBUILD` triggers inside the locked base images are not inspected (the
     base digests are fixed, so their triggers are fixed too, but nobody reviewed them); the test-34 copy rule is a
@@ -617,8 +658,13 @@ This section supersedes the rows and statements below where they disagree; secti
     (an alias such as `env = os.environ; {"imageName": env["imageName"]}` passes), so a reviewer must check that the
     copied object is a deployed one (in test 34 it is the source CNPG Cluster read with `kubectl get -o json`, whose
     `imageName` D-UPS-15 digest-locks); shell paths are resolved without knowing the script's working directory (both
-    the repository root and the script's directory are tried, and every existing candidate must be scanned); a
-    misparsed option of an unusual build command fails closed rather than passing; image bytes are not fetched.
+    the repository root and the script's directory are tried, and every existing candidate must be scanned); inside a
+    recognised build, an option the gate does not know is assumed to take a value, which can swallow the context and
+    then fails closed as "no identifiable context", but a misread can also pick the wrong positional as context when
+    no `-f` is given (the content-based lock still applies to whatever Dockerfile is built); the rules are heuristics
+    that may also fail closed on non-builds (an unresolvable command word followed by `build`, such as
+    `"$PYTHON" -m build`; a `file:` input of a non-builder action; SQL on a line of its own reading `FROM t`); image bytes
+    are not fetched.
   - *Alternatives not chosen:* (a) forbid `ARG` in `FROM` outright: D-UPS-16 already accepts a locked default, and the
     override check keeps that working; (b) compare a build argument only against the Dockerfile that invocation builds:
     workflow paths come from `${{ matrix }}`, so the gate compares against every Dockerfile that expands the name, which
@@ -654,7 +700,8 @@ manager, not by this repository). The Vagrant box is pinned and checked against 
    to its SHA-256 (see the D-UPS-17 bullet above). Pinning the 29 deployed tag-only images inside those artifacts (31 listed, 2 replaced by the Barman overlay) is D9.
 9. **D-UPS-18 complete (#103):** a repository build invocation can pass an `ARG` that a `FROM` expands only as its locked
    default (build contexts, `BUILDKIT_SYNTAX`, `--build-arg-file`, stdin and Compose-inline Dockerfiles and bake fail
-   closed), every build must read a Dockerfile the base lock scans, `ONBUILD` in a repository
+   closed), every file that parses as a Dockerfile is base-locked whatever its name, inline Dockerfile lines fail
+   closed, every recognised build must read a Dockerfile the base lock scans, `ONBUILD` in a repository
    Dockerfile fails, and `tests/` is scanned like the bootstrap: the four tag-only curl probes are pinned to the digest of
    the same tag and all 14 test files with an image are recorded per file (see the D-UPS-18 bullet above). `ONBUILD`
    triggers inside the locked base images are still not inspected.

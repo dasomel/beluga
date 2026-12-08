@@ -489,6 +489,30 @@
     모두 fail closed다. 현재 출처 10개가 해석된다(dbt 2, Flink 2, matrix로 Manager 4, Compose 2). 탐색에
     `*.containerfile`/`*.Containerfile`도 더해(`dockerfile_verified_downloads.is_dockerfile_name`, `check-upstream-artifacts.py`와
     공유) 그런 파일은 어디 있든 베이스 잠금을 받는다.
+  - *규칙(내용 기반 베이스 잠금, 2차 리뷰 수정):* 빌드 호출 인식은 계속 샜다(재리뷰가 태그만 `images/dbt/build.txt`를
+    `$(DOCKER) build`, `"${DOCKER:-docker}" build`, `$ENGINE build`, `/usr/bin/docker build`, `docker --tlscacert ca.pem
+    build`, `podman --cgroup-manager cgroupfs build`, `docker build -qf`, `docker-buildx build`, `redhat-actions/buildah-build`
+    `containerfiles:`로 빌드했고 모두 통과). 이제 베이스 잠금은 그것에 기대지 않는다: `.git`, `node_modules`, `.terraform`,
+    `.claude`(Git 내부, D-UPS-12가 잠그는 벤더 npm 패키지, 추적되지 않는 프로바이더 캐시, 추적되지 않는 에이전트 worktree)
+    밖에서 텍스트가 Dockerfile로 파싱되는 모든 파일은 이름과 관계없이 베이스 잠금을 받는다. "Dockerfile로 파싱"은 D-UPS-14
+    파서로 읽어(주석, 빈 줄, 파서 지시문은 건너뛰고 키워드 대소문자 무관) 첫 명령이 `FROM`이거나 `ARG` 하나 이상 뒤의
+    `FROM`이며 그 `FROM`이 Dockerfile 형태(선택적 `--` 플래그, 이미지 단어 하나, 선택적 `AS 이름`)라는 뜻이므로 Python의
+    `from x import y`와 SQL은 맞지 않는다. 그런 파일은 다른 Dockerfile처럼 `<경로> FROM <pin>` 기록이 필요하므로, 태그만
+    `FROM`을 가진 `build.txt`는 어떻게 빌드하든 실패한다. D-UPS-16의 `terraform` 디렉터리 제외는 없앴다. 스캔하는 셸,
+    Makefile, YAML/JSON 파일의 인라인 Dockerfile도 fail closed다: Dockerfile 형태의 `FROM` 줄(대소문자 무관; heredoc 본문,
+    블록 스칼라)과, 따옴표·리터럴 `\n`·`<<<` 바로 뒤의 대문자 `FROM`으로 이미지 단어에 `:`, `@`, `/`가 있거나 뒤에 리터럴
+    `\n`이 오는 것(한 줄 Dockerfile 문자열; `'... FROM table WHERE ...'` 같은 SQL은 맞지 않음). 저장소에는 그런 줄이 없고,
+    Dockerfile로 파싱되는 파일은 여전히 Dockerfile 5개뿐이다.
+  - *규칙(호출 파싱, 심층 방어, 2차 리뷰 수정):* 셸 빌드의 명령 단어는 경로(`/usr/bin/docker`), `docker-buildx`, Makefile
+    레시피 접두사(`@docker`), 파일 자신의 대입으로 해석되는 변수(`DOCKER ?= docker`, `ENGINE=docker`,
+    `${DOCKER:-docker}`), 또는 게이트가 해석할 수 없는 단어(대입되지 않은 변수, 명령 치환)일 수 있으며, 마지막 것은 뒤에
+    `build`/`bud`가 오면 빌드 도구로 다룬다; 래퍼 명령(`sudo`, `env`, `timeout 60` 등)과 앞의 대입은 건너뛴다. 하위 명령 앞의
+    모르는 옵션은 다음 단어를 값으로 가질 수 있다고 보므로 `docker --tlscacert ca.pem build`는 빌드다. 묶인 짧은 옵션은
+    `f` 앞에 `q`만 있을 때 읽고(`-qf <파일>`, `-qf<파일>`) `f`가 든 다른 조합(`-tf`)은 fail closed다. `docker/build-push-action`
+    외의 GitHub Action이 `containerfiles`, `containerfile`, `dockerfiles`, `dockerfile`, `file` 입력을 가지면 나열된 경로를
+    각각 `file:`처럼 해석하고, 그런 입력이 없는 이미지 빌더 액션(이름에 `buildah`, `kaniko`, `podman`, `docker-build`,
+    `image-build`, `build-image`, `buildpack`)은 fail closed다. 이를 위해 `uses:` 키나 Dockerfile/Containerfile 언급이 있는
+    모든 YAML 파일을 파싱한다.
   - *규칙(ONBUILD):* 스캔하는 Dockerfile의 `ONBUILD` 명령은 fail closed다(D-UPS-14 파서로 읽으므로 대소문자·비ASCII
     키워드 꼼수도 덮는다). `ONBUILD` 트리거는 그 이미지를 베이스로 쓰는 나중 빌드에서 실행되며 어떤 베이스 기록도 덮지
     않는 이미지를 받아오거나 `COPY --from` 할 수 있다.
@@ -516,18 +540,32 @@
     파일로 바꾼 경우, 스크립트가 태그만 `images/dbt/app.containerfile`, `build.txt`, `"${DOCKERFILE}"`을 빌드하는 경우, Compose
     `dockerfile: packages/web/build.txt`, buildah·podman의 `--build-arg-file`은 각각 실패하고, `images/dbt/Dockerfile`과
     `images/flink`을 빌드하는 스크립트는 통과한다. 첫 D-UPS-18 커밋(`6306540`)에서 이들은 실패 11개다(양성 경우를 뺀 새
-    경우 전부). 게이트 자체 테스트도 인라인 픽스처로 같은 규칙을 덮는다.
-  - *증명하는 것:* 저장소가 정의하는 빌드는 베이스 잠금이 스캔하는 Dockerfile을 읽으며, 빌드 인자, 빌드 컨텍스트,
-    프런트엔드 재정의, stdin·인라인 Dockerfile, 스캔되지 않는 파일로 고정된 베이스를 바꿀 수 없고, 저장소 Dockerfile은 `ONBUILD` 트리거를 가질 수 없으며, 모든 라이브 테스트 점검 이미지는 파일별
-    기록과 같은 digest다. *증명하지 않는 것:* 저장소 밖에서 돈 빌드(개발자 셸, 다른 CI)는 보지 못한다; Python, JavaScript
+    경우 전부). 2차 리뷰 수정은 테스트 5개를 더한다(모두 26개): 재리뷰 재현 아홉 가지(P2, P3, P3b, P4, P5, P6, P11, P16,
+    P14b) 각각이 태그만 `images/dbt/build.txt`로는 내용 기반 잠금에서, Dockerfile이 아닌 `build.txt`로는 호출에서 스캔되지
+    않는 출처로 실패한다; `docs/recipes/notes.txt`, `scripts/ops/recipe`, `csp/kakao-cloud/terraform/image.tpl`이라는 이름의
+    Dockerfile 형태 파일은 미기록으로 실패한다; 인라인 heredoc, `printf` 한 줄, 워크플로 `run:` heredoc은 실패하고, Markdown
+    `FROM` 코드 블록, Python `from` import, 따옴표 안 SQL `FROM`은 통과한다. 앞선 테스트 3개는 이제 `build.txt`에 대해 내용
+    기반 오류를 기대한다. 두 번째 D-UPS-18 커밋(`9fad053`)에서 이 파일은 실패 27개다: 새 재현·이름·인라인 하위 테스트 24개와
+    바뀐 `build.txt` 단언 3개(거기서 통과하는 것은 오탐 없음 테스트뿐). 게이트 자체 테스트도 인라인 픽스처로 같은 규칙을 덮는다.
+  - *증명하는 것:* 저장소에서(건너뛰는 네 디렉터리 밖) Dockerfile로 파싱되는 모든 파일은 이름과 관계없이 모든 외부
+    베이스가 `VERSIONS.md` 기록과 같으므로, 그런 파일의 빌드는 어떻게 호출하든 고정된 베이스를 쓴다; 스캔하는 셸, Makefile,
+    YAML/JSON 파일의 Dockerfile 형태 `FROM` 줄이나 한 줄 Dockerfile 문자열은 실패한다; 게이트가 인식하는 빌드 호출(위)은
+    스캔되는 Dockerfile을 읽으며 빌드 인자, 빌드 컨텍스트, 프런트엔드 재정의, stdin Dockerfile로 고정된 베이스를 바꿀 수
+    없다; 저장소 Dockerfile은 `ONBUILD` 트리거를 가질 수 없다; 모든 라이브 테스트 점검 이미지는 파일별 기록과 같은 digest다.
+    *증명하지 않는 것:* 위 규칙이 맞추지 못하는 조각으로 실행 시 조립한 Dockerfile(예: `echo "FR""OM x"`, base64, 빌드 잡
+    중 내려받은 파일)은 보지 못하며, 파서가 인식하지 못하는 빌드 호출(`docker`를 감싼 셸 함수나 alias, 목록 밖 도구 이름)은
+    그것을 빌더에 넘길 수 있다; 저장소 밖에서 돈 빌드(개발자 셸, 다른 CI)는 보지 못한다; Python, JavaScript
     등 다른 언어의 빌드 명령은 파싱하지 않는다(현재 이미지를 빌드하는 것은 없음); 고정된 베이스 이미지 안의 `ONBUILD`
     트리거는 검사하지 않는다(베이스 digest가 고정이라 트리거도 고정이지만 아무도 검토하지 않았다); 테스트 34의 복사 규칙은
     문서화된 신뢰 한계다: 어떤 `<이름>[...]["imageName"]` 값이든 건너뛰고 `<이름>`의 출처는 검사하지 않으므로(별칭
     `env = os.environ; {"imageName": env["imageName"]}`도 통과) 복사되는 객체가 배포된 것인지는 리뷰어가 확인해야 한다
     (테스트 34에서는 `kubectl get -o json`으로 읽은 원본 CNPG Cluster이며 그 `imageName`은 D-UPS-15가 digest로 잠금); 셸
     경로는 스크립트의 작업 디렉터리를 모른 채 해석한다(저장소 루트와 스크립트 디렉터리를 모두 시도하고 존재하는 후보는 모두
-    스캔 대상이어야 함); 특이한 빌드 명령의 옵션을 잘못 읽으면 통과가 아니라 fail closed가 된다; 이미지 바이트는 가져오지
-    않는다.
+    스캔 대상이어야 함); 인식한 빌드 안에서 게이트가 모르는 옵션은 값을 가진다고 보므로 컨텍스트를 삼키면 "식별 가능한
+    컨텍스트 없음"으로 fail closed가 되지만, `-f`가 없으면 잘못 읽어 다른 위치 인자를 컨텍스트로 고를 수도 있다(빌드되는
+    Dockerfile에는 여전히 내용 기반 잠금이 적용됨); 규칙은 휴리스틱이라 빌드가 아닌 것에서도 fail closed가 될 수 있다(뒤에
+    `build`가 오는 해석 불가 명령 단어, 예: `"$PYTHON" -m build`; 빌더가 아닌 액션의 `file:` 입력; 한 줄에 `FROM t`만 있는
+    SQL); 이미지 바이트는 가져오지 않는다.
   - *채택하지 않은 대안:* (a) `FROM`의 `ARG`를 아예 금지: D-UPS-16이 이미 고정된 기본값을 허용하고 재정의 검사가 그것을
     유지한다; (b) 빌드 인자를 그 호출이 빌드하는 Dockerfile하고만 비교: 워크플로 경로가 `${{ matrix }}`에서 오므로 게이트는
     그 이름을 확장하는 모든 Dockerfile과 비교하며 이쪽이 더 엄격하다; (c) 테스트 점검 이미지용 `VERSIONS.md` 행: curl 행이
@@ -558,7 +596,8 @@ apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증
    잠긴 모든 업스트림 아티팩트에 그 SHA-256에 묶인 검토된 이미지 인벤토리가 있다(위 D-UPS-17 항목 참고). 그 아티팩트
    안의 배포되는 태그만 있는 이미지 29개(나열 31개, 2개는 Barman 오버레이가 대체) 고정은 D9다.
 9. **D-UPS-18 완료(#103):** 저장소 빌드 호출은 `FROM`이 확장하는 `ARG`를 고정된 기본값으로만 넘길 수 있고(빌드 컨텍스트,
-   `BUILDKIT_SYNTAX`, `--build-arg-file`, stdin·Compose 인라인 Dockerfile, bake는 fail closed), 모든 빌드는 베이스 잠금이
+   `BUILDKIT_SYNTAX`, `--build-arg-file`, stdin·Compose 인라인 Dockerfile, bake는 fail closed), Dockerfile로 파싱되는 모든
+   파일은 이름과 관계없이 베이스 잠금을 받고, 인라인 Dockerfile 줄은 fail closed이며, 인식된 모든 빌드는 베이스 잠금이
    스캔하는 Dockerfile을 읽어야 하고, 저장소 Dockerfile의 `ONBUILD`는 실패하며, `tests/`를
    부트스트랩처럼 스캔한다: 태그만이던 curl 점검 네 곳은 같은 태그의 digest로 고정했고 이미지를 쓰는 테스트 파일 14개 모두
    파일별로 기록했다(위 D-UPS-18 항목 참고). 고정된 베이스 이미지 안의 `ONBUILD` 트리거는 여전히 검사하지 않는다.

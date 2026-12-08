@@ -203,7 +203,6 @@ def _load_verified_downloads():
 
 
 VD = _load_verified_downloads()
-DOCKERFILE_SKIP_PARTS = {"terraform", ".terraform", "node_modules", ".git", ".claude"}  # as check-upstream-artifacts
 MIN_DOCKERFILES, MIN_EXTERNAL_BASES = 5, 7  # D-UPS-16: 5 Dockerfiles, 7 external FROM lines at landing
 IMAGE_PIN = re.compile(r"(?P<repo>[A-Za-z0-9][A-Za-z0-9./_-]*):(?P<tag>[A-Za-z0-9._-]+)@(?P<digest>sha256:[0-9a-f]{64})")
 BASE_RECORD = re.compile(r"`(?P<file>[A-Za-z0-9._/-]+) FROM (?P<ref>[^`\s]+)`")
@@ -211,11 +210,57 @@ BASE_RECORD_LOOSE = re.compile(r"`[^`]*\bFROM\b[^`]*`")
 ARG_REF = re.compile(r"\$(?:\{(?P<b>[A-Za-z_][A-Za-z0-9_]*)\}|(?P<n>[A-Za-z_][A-Za-z0-9_]*))")
 
 
+# D-UPS-18 (second review fix): discovery is content-based as well as name-based. Any file whose text parses as a
+# Dockerfile (its first instruction after comments, blank lines and parser directives is FROM, or one or more ARG
+# followed by FROM, with a Dockerfile-shaped FROM: optional --flags, one image word, optional `AS name`) is under the
+# base lock whatever its name, so a build of `build.txt` or of a stdin-fed copy saved under another name cannot escape
+# it. Skipped directories, each justified: `.git` (Git internals), `node_modules` (vendored npm packages, locked by
+# package-lock integrity, D-UPS-12), `.terraform` (the untracked provider cache) and `.claude` (untracked agent
+# settings and other sessions' worktrees). A `terraform` directory is no longer skipped (D-UPS-16 skipped it).
+DOCKERFILE_SKIP_PARTS = {".terraform", "node_modules", ".git", ".claude"}
+DOCKERFILE_CONTENT_MAX_BYTES = 4 * 1024 * 1024
+FROM_IMAGE_WORD = re.compile(r"[A-Za-z0-9$_{][^\s]*")
+
+
+def _dockerfile_shaped_from(args: str) -> bool:
+    words = args.split()
+    while words and words[0].startswith("--"):
+        words.pop(0)
+    return bool(words) and bool(FROM_IMAGE_WORD.fullmatch(words[0])) and (
+        len(words) == 1 or (len(words) == 3 and words[1].lower() == "as"))
+
+
+def is_dockerfile_content(text: str) -> bool:
+    """True when the text parses as a Dockerfile: its first instruction is FROM, or ARG(s) then FROM."""
+    for _number, keyword, args in VD.instructions(text):
+        if keyword == "ARG":
+            continue
+        return keyword == "FROM" and _dockerfile_shaped_from(args)
+    return False
+
+
 def dockerfile_paths(root: Path = REPO_ROOT) -> list[Path]:
-    """Every Dockerfile the supply-chain gates scan (check-upstream-artifacts.py discovery, same skip set)."""
-    found = {path for pattern in VD.DOCKERFILE_GLOBS for path in root.rglob(pattern)}
-    return sorted(p for p in found if p.is_file() and VD.is_dockerfile_name(p.name)
-                  and not DOCKERFILE_SKIP_PARTS.intersection(p.relative_to(root).parts))
+    """Every file the base lock scans: Dockerfile names (check-upstream-artifacts.py discovery) and every other file
+    whose content parses as a Dockerfile (D-UPS-18), outside DOCKERFILE_SKIP_PARTS."""
+    out = []
+    for directory, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in DOCKERFILE_SKIP_PARTS)
+        for name in sorted(files):
+            path = Path(directory) / name
+            if not path.is_file():
+                continue
+            if VD.is_dockerfile_name(name):
+                out.append(path)
+                continue
+            try:
+                if path.stat().st_size > DOCKERFILE_CONTENT_MAX_BYTES:
+                    continue
+                text = VD.read_dockerfile(path)
+            except (OSError, UnicodeDecodeError):
+                continue  # not text: not a Dockerfile BuildKit would parse
+            if is_dockerfile_content(text):
+                out.append(path)
+    return sorted(out)
 
 
 def load_base_pins(text: str) -> tuple[dict[str, dict[tuple[str, str], set[str]]], list[str]]:
@@ -403,17 +448,17 @@ def scan_dockerfiles(root: Path = REPO_ROOT, versions_text: str | None = None,
 # Limits: Python, JavaScript and other languages are not parsed (none builds an image today); a build run outside the
 # repository (a developer's shell) is not seen; ONBUILD triggers inside the locked base images are not inspected
 # (repository Dockerfiles may not contain ONBUILD, see dockerfile_bases).
-BUILD_SCAN_SKIP_PARTS = DOCKERFILE_SKIP_PARTS - {"terraform"}  # csp/*/terraform cloud-init templates are scanned
+BUILD_SCAN_SKIP_PARTS = DOCKERFILE_SKIP_PARTS
 BUILD_SCAN_SUFFIXES = (".sh", ".bash", ".tftpl", ".mk", ".yaml", ".yml", ".json", ".hcl")
 BUILD_SCAN_NAMES = ("Makefile", "makefile", "GNUmakefile")
 BUILD_YAML_SUFFIXES = (".yaml", ".yml")
-BUILD_YAML_TRIGGER = re.compile(r"build-args|build-contexts|build-push-action|bake-action|^\s*build\s*:", re.M)
+BUILD_YAML_TRIGGER = re.compile(r"build-args|build-contexts|build-push-action|bake-action|^\s*build\s*:|"
+                                r"^\s*-?\s*uses\s*:|(?i:containerfile|dockerfile)", re.M)
 BAKE_FILE = re.compile(r"(?:docker-bake(?:\.[A-Za-z0-9_-]+)*|[A-Za-z0-9_.-]+\.bake)\.(?:hcl|json)")
 SH_BUILD_ARG = re.compile(r"(?:^|[\s(\[\"',])--build-arg(?:=|\s+)(?P<v>\"[^\"]*\"|'[^']*'|[^\s;|&)\]]+)")
 SH_BUILD_ARG_FILE = re.compile(r"(?:^|[\s(\[\"',])--build-arg-file\b")
 SH_BUILD_CONTEXT = re.compile(r"(?:^|[\s(\[\"',])--build-context\b")
 SH_BAKE = re.compile(r"\b(?:buildx|docker)\b(?:\s+-{1,2}[A-Za-z][\w.-]*(?:[= ]\S+)?)*?\s+bake\b")
-SH_BUILD_TOOL = re.compile(r"(?<![\w./-])(?:docker|podman|nerdctl|buildah)(?![\w.-])")
 SH_OTHER_BUILDER = re.compile(r"(?<![\w.-])(?:buildctl(?:-daemonless\.sh)?\s+(?:-{1,2}\S+\s+)*build|"
                               r"(?:/kaniko/)?executor\s+(?:-{1,2}\S+\s+)*--dockerfile|img\s+build)\b")
 # Tool-level options that take a value before the subcommand (docker -H/--host/--context/--config/-l, podman
@@ -426,6 +471,33 @@ TOOL_VALUE_OPTIONS = frozenset({"-H", "--host", "-c", "--context", "--config", "
 BUILD_BOOL_OPTIONS = frozenset({"--push", "--load", "--pull", "--no-cache", "--rm", "--force-rm", "-q", "--quiet",
                                 "--squash", "--squash-all", "--compress", "--check", "--layers", "--no-hosts",
                                 "--disable-content-trust", "--debug", "-D"})
+# Second review fix: the command word of a build may be a path (/usr/bin/docker), docker-buildx, a Makefile or shell
+# variable ($(DOCKER), ${DOCKER:-docker}, $ENGINE) resolved from the file's own assignments, or unresolvable (a command
+# substitution, an unassigned variable), which is treated as a build tool when a build/bud subcommand follows.
+BUILD_TOOLS = frozenset({"docker", "podman", "nerdctl", "buildah", "docker-buildx"})
+SH_WRAPPERS = frozenset({"sudo", "doas", "exec", "command", "env", "time", "nice", "nohup", "timeout", "stdbuf"})
+SH_DURATION = re.compile(r"[0-9.]+[smhd]?")
+SH_ASSIGN_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
+SH_ASSIGNMENT = re.compile(r"(?:^|[;&(]|&&|\|\|)[ \t]*(?:(?:export|local|readonly|override|declare(?:[ \t]+-\w+)*)[ \t]+)?"
+                           r"(?P<n>[A-Za-z_][A-Za-z0-9_]*)[ \t]*(?:\?=|::=|:=|\+=|=)(?P<v>[^\n;&|]*)", re.M)
+SH_FIRST_WORD = re.compile(r"[ \t]*(\"[^\"]*\"|'[^']*'|[^\s;&|)]+)")
+SH_MAKE_VAR = re.compile(r"\$\(([A-Za-z_][A-Za-z0-9_]*)\)")
+SH_VAR_WORD = re.compile(r"\$(?:\{(?P<b>[A-Za-z_][A-Za-z0-9_]*)(?::?[-=](?P<d>[^}]*))?\}|(?P<n>[A-Za-z_][A-Za-z0-9_]*))")
+MAKE_BUILTIN_COMMANDS = {"MAKE": "make"}
+SHORT_COMBINED = re.compile(r"-([A-Za-z]{2,})")
+SHORT_BOOL_LETTERS = frozenset({"q"})
+# Inline Dockerfiles: a Dockerfile-shaped FROM line (any case, as BuildKit reads keywords) in a scanned shell, Makefile
+# or YAML/JSON file (heredoc bodies, block scalars), or an upper-case FROM embedded after a quote, `\n` or `<<<` whose
+# image word carries a tag, digest or registry path (`:`, `@`, `/`) or is followed by a literal `\n` (a one-line
+# Dockerfile string). SQL `FROM table` inside quoted strings has none of these and is not flagged.
+INLINE_FROM_LINE = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*[A-Za-z0-9$_{][^\s]*(?:\s+AS\s+\S+)?\s*$", re.I)
+INLINE_FROM_EMBEDDED = re.compile(r"(?:\\n|[\"'`]|<<<\s*)FROM\s+(?:--\S+\s+)*(?:[A-Za-z0-9$_{][^\s'\"`\\]*[:@/]|"
+                                  r"[A-Za-z0-9$_{][^\s'\"`\\]*(?:\s+AS\s+\S+)?\\n)")
+# GitHub Actions other than docker/build-push-action: a Dockerfile input is resolved like `file:`; a builder action
+# without one fails closed.
+ACTION_DOCKERFILE_KEYS = frozenset({"containerfiles", "containerfile", "dockerfiles", "dockerfile", "file"})
+ACTION_BUILDER = re.compile(r"(?i)buildah|kaniko|podman|img-build|image-build|docker-build|container-build|"
+                            r"build-image|buildpack")
 BUILD_ARG_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 FORBIDDEN_BUILD_ARGS = frozenset({"BUILDKIT_SYNTAX"})
 GH_MATRIX = re.compile(r"\$\{\{\s*matrix\.(?P<k>[A-Za-z0-9_-]+)\s*\}\}")
@@ -479,6 +551,7 @@ def _shell_build_command(where: str, words: list[str], bases: list[str],
     dockerfile, positionals, i = None, [], 0
     while i < len(words):
         word = words[i]
+        combined = SHORT_COMBINED.fullmatch(word)
         if word in ("-f", "--file"):
             dockerfile = words[i + 1] if i + 1 < len(words) else "-"
             i += 2
@@ -487,6 +560,19 @@ def _shell_build_command(where: str, words: list[str], bases: list[str],
             dockerfile = word.split("=", 1)[1]
         elif word.startswith("-f") and not word.startswith("--"):
             dockerfile = word[2:].lstrip("=")
+        elif combined and "f" in combined.group(1):
+            letters = combined.group(1)
+            if not set(letters[:letters.index("f")]) <= SHORT_BOOL_LETTERS:
+                errors.append(f"{where}: combined short options {word!r} with -f cannot be read unambiguously "
+                              "(fail closed) (D-UPS-18)")
+                return
+            rest = letters[letters.index("f") + 1:]
+            if rest:
+                dockerfile = rest
+            else:
+                dockerfile = words[i + 1] if i + 1 < len(words) else "-"
+                i += 2
+                continue
         elif word.startswith("-") and word != "-":
             if "=" not in word and word not in BUILD_BOOL_OPTIONS:
                 i += 1  # the option's value
@@ -509,11 +595,113 @@ def _shell_build_command(where: str, words: list[str], bases: list[str],
         _source(where, bases, dockerfile, "Dockerfile", sources, errors)
 
 
+def _shell_assignments(text: str) -> dict[str, list[str]]:
+    """NAME -> first words of every literal value assigned to it in the file (shell and Makefile forms)."""
+    out: dict[str, list[str]] = {}
+    for match in SH_ASSIGNMENT.finditer(text):
+        first = SH_FIRST_WORD.match(match.group("v"))
+        out.setdefault(match.group("n"), []).append(_unquote(first.group(1)) if first else "")
+    return out
+
+
+def _is_build_tool(word: str) -> bool:
+    return os.path.basename(word.strip("\"'")).removesuffix(".exe") in BUILD_TOOLS
+
+
+def _command_kind(word: str, assigns: dict[str, list[str]]) -> str | None:
+    """'tool' for a container build tool, 'var' for a command word the gate cannot resolve, None otherwise."""
+    word = word.lstrip("@+-") or word  # Makefile recipe prefixes (@ silent, - ignore errors, + always)
+    if "$" not in word and "`" not in word:
+        return "tool" if _is_build_tool(word) else None
+    match = SH_VAR_WORD.fullmatch(word)
+    if not match:
+        return "var"  # command substitution, concatenation, ...
+    name = match.group("b") or match.group("n")
+    values = list(assigns.get(name, [])) + ([match.group("d")] if match.group("d") else [])
+    if not values and name in MAKE_BUILTIN_COMMANDS:
+        values = [MAKE_BUILTIN_COMMANDS[name]]
+    if not values or any("$" in v or "`" in v or not v for v in values):
+        return "var"
+    return "tool" if any(_is_build_tool(v) for v in values) else None
+
+
+def _lex_words(line: str) -> list[str]:
+    """Shell words with operators as separate tokens; `$( ... )` collapsed into one word."""
+    lexer = shlex.shlex(SH_MAKE_VAR.sub(r"${\1}", line), posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        tokens = line.split()
+    out, i = [], 0
+    while i < len(tokens):
+        if tokens[i] == "$" and i + 1 < len(tokens) and tokens[i + 1].startswith("("):
+            depth, j, parts = 0, i + 1, []
+            while j < len(tokens):
+                depth += tokens[j].count("(") - tokens[j].count(")")
+                parts.append(tokens[j])
+                j += 1
+                if depth <= 0:
+                    break
+            out.append("$" + " ".join(parts))
+            i = j
+            continue
+        out.append(tokens[i])
+        i += 1
+    return out
+
+
+def _shell_builds(where: str, line: str, assigns: dict[str, list[str]], bases: list[str],
+                  sources: list | None, errors: list[str]) -> None:
+    """Every simple command on the line whose command word is (or may be) a build tool and whose subcommand is
+    build/bud; an unknown option before the subcommand may take a value and is never a reason to stop looking."""
+    command: list[str] = []
+    for token in _lex_words(line) + [";"]:
+        if token and all(ch in "();<>|&" for ch in token):
+            words, command = command, []
+            i = 0
+            wrapped = False
+            while i < len(words) and (SH_ASSIGN_WORD.match(words[i]) or words[i] in SH_WRAPPERS
+                                      or (wrapped and (words[i].startswith("-") or SH_DURATION.fullmatch(words[i])))):
+                wrapped = wrapped or words[i] in SH_WRAPPERS
+                i += 1
+            if i >= len(words) or not _command_kind(words[i], assigns):
+                continue
+            rest, j, pending = words[i + 1:], 0, False
+            while j < len(rest):
+                word = rest[j]
+                if word.startswith("-") and word != "-":
+                    if "=" not in word and word in TOOL_VALUE_OPTIONS:
+                        j += 2
+                        continue
+                    pending = "=" not in word  # an unknown option may take the next word as its value
+                elif word in ("buildx", "image", "builder"):
+                    pending = False
+                elif word in ("build", "bud"):
+                    _shell_build_command(where, rest[j + 1:], bases, sources, errors)
+                    break
+                elif pending:
+                    pending = False
+                else:
+                    break  # another subcommand (run, compose, push, ...)
+                j += 1
+            continue
+        command.append(token)
+
+
 def shell_build_overrides(rel: str, text: str,
                           sources: list | None = None) -> tuple[list[tuple[str, str, str | None]], list[str]]:
     """Build arguments on shell-like lines, fail-closed errors; build commands' Dockerfile candidates into sources."""
     overrides, errors = [], []
     bases = sorted({"", os.path.dirname(rel)})
+    assigns = _shell_assignments(text)
+    for number, raw in enumerate(text.splitlines(), 1):
+        if raw.lstrip().startswith("#"):
+            continue
+        if INLINE_FROM_LINE.match(raw) or INLINE_FROM_EMBEDDED.search(raw):
+            errors.append(f"{rel}:{number}: Dockerfile-shaped FROM line {raw.strip()[:80]!r} — an inline Dockerfile "
+                          "(heredoc, string) is outside the base lock; keep Dockerfiles in files (fail closed) "
+                          "(D-UPS-18)")
     for number, line in _logical_shell_lines(text):
         where = f"{rel}:{number}"
         for match in SH_BUILD_ARG.finditer(line):
@@ -524,26 +712,7 @@ def shell_build_overrides(rel: str, text: str,
                                  (SH_OTHER_BUILDER, "this builder (buildctl, kaniko, img) reads a Dockerfile")):
             if pattern.search(line):
                 errors.append(f"{where}: {message} — not followed by the base lock (fail closed) (D-UPS-18)")
-        for match in SH_BUILD_TOOL.finditer(line):
-            lexer = shlex.shlex(line[match.start():], posix=True, punctuation_chars=True)
-            lexer.whitespace_split = True
-            try:
-                tokens = list(lexer)
-            except ValueError:
-                tokens = line[match.start():].split()
-            words = []
-            for token in tokens[1:]:
-                if token and all(ch in "();<>|&" for ch in token):
-                    break
-                words.append(token)
-            i = 0
-            while i < len(words) and words[i].startswith("-"):
-                i += 2 if "=" not in words[i] and words[i] in TOOL_VALUE_OPTIONS else 1
-            command = words[i:]
-            if command[:1] in (["buildx"], ["image"], ["builder"]):
-                command = command[1:]
-            if command[:1] in (["build"], ["bud"]):
-                _shell_build_command(where, command[1:], bases, sources, errors)
+        _shell_builds(where, line, assigns, bases, sources, errors)
     return overrides, errors
 
 
@@ -623,6 +792,29 @@ def yaml_build_overrides(rel: str, text: str,
             for path in _expand_matrix(str(file), matrix) or [str(file)]:
                 _source(where, [""], path, "file", sources, errors)
 
+    def other_action(step: dict, uses: str, matrix: dict) -> None:
+        nonlocal count
+        where = f"{rel}:{_yaml_line(text, uses)}"
+        options = step.get("with") if isinstance(step.get("with"), dict) else {}
+        keys = [k for k in options if str(k).lower() in ACTION_DOCKERFILE_KEYS]
+        if not keys:
+            if ACTION_BUILDER.search(uses):
+                errors.append(f"{where}: image builder action {uses} without a Dockerfile input the gate can "
+                              "resolve (fail closed) (D-UPS-18)")
+            return
+        count += 1
+        for key in keys:
+            for path in re.split(r"[\s,]+", str(options[key]).strip()):
+                if not path:
+                    continue
+                expanded = _expand_matrix(path, matrix) if "${{" in path else [path]
+                if expanded is None:
+                    errors.append(f"{where}: action input {key}: {path!r} is an expression the gate cannot expand "
+                                  "(fail closed) (D-UPS-18)")
+                    continue
+                for item in expanded:
+                    _source(where, [""], item, key, sources, errors)
+
     def walk(node: object, matrix: dict) -> None:
         nonlocal count
         if isinstance(node, list):
@@ -638,6 +830,8 @@ def yaml_build_overrides(rel: str, text: str,
         if isinstance(uses, str) and "docker/build-push-action" in uses:
             count += 1
             build_push(node, matrix)
+        elif isinstance(uses, str) and "docker/bake-action" not in uses:
+            other_action(node, uses, matrix)
         if isinstance(uses, str) and "docker/bake-action" in uses:
             errors.append(f"{rel}:{_yaml_line(text, uses)}: docker/bake-action reads build definitions the base lock "
                           "does not follow (fail closed) (D-UPS-18)")
@@ -2137,6 +2331,41 @@ def self_test(imm) -> int:
         expect(evaluate_build_sources([("w", ["d/Dockerfile"])], scanned, root) == [], "a scanned Dockerfile passes")
         for candidates in (["d/build.txt"], ["d/missing"], ["../d/Dockerfile"], ["d/Dockerfile", "d/build.txt"]):
             expect(evaluate_build_sources([("w", candidates)], scanned, root), f"build source {candidates} must fail")
+    # D-UPS-18 second review fix: content-based discovery, command words, inline Dockerfiles, other build actions
+    for text in ("FROM x:1\n", "# syntax=docker/dockerfile:1\nARG B=x\nFROM $B AS b\n", "from x:1 as b\nRUN true\n",
+                 "\n# c\nFROM --platform=$P x:1\n"):
+        expect(is_dockerfile_content(text), f"Dockerfile content must be detected: {text!r}")
+    for text in ("from __future__ import annotations\n", "from x import (a,\n", "# FROM x\nRUN y\n", "RUN x\n",
+                 "SELECT *\nFROM t\n", "ARG x\n", "---\nFROM: x\n", '"""FROM x"""\n'):
+        expect(not is_dockerfile_content(text), f"non-Dockerfile content must not be detected: {text!r}")
+    assigns = _shell_assignments("DOCKER ?= docker\nENGINE=podman; X=echo\nE=\nexport D2=\"/usr/bin/nerdctl\"\n")
+    for word, kind in (("docker", "tool"), ("/usr/bin/docker", "tool"), ("docker-buildx", "tool"), ("@docker", "tool"),
+                       ("${DOCKER}", "tool"), ("$ENGINE", "tool"), ("$D2", "tool"), ("${UNSET:-docker}", "tool"),
+                       ("$X", None), ("${MAKE}", None), ("$UNSET", "var"), ("$E", "var"), ("$(which docker)", "var"),
+                       ("npm", None), ("dockerd", None)):
+        expect(_command_kind(word, assigns) == kind, f"command word {word!r} must be {kind}")
+    for line in ("docker --tlscacert ca.pem build -f d/build.txt .\n", "podman --cgroup-manager x build -f d/build.txt .\n",
+                 "$(DOCKER) build -f d/build.txt .\n", "docker build -qf d/build.txt .\n",
+                 "sudo -E timeout 60 docker-buildx build -f d/build.txt .\n"):
+        got: list = []
+        shell_build_overrides("s.sh", line, got)
+        expect([c for _w, c in got] == [["d/build.txt"]], f"build command must resolve its Dockerfile: {line.strip()}")
+    for line in ("docker run --rm img npm run build\n", "docker compose build\n", "npm run build\n", "go build ./...\n"):
+        got = []
+        expect(shell_build_overrides("s.sh", line, got)[1] == [] and got == [], f"not a build: {line.strip()}")
+    expect(shell_build_overrides("s.sh", "docker build -tf x d/Dockerfile .\n", [])[1], "-tf fails closed")
+    for text in ("cat <<EOF > D\nFROM busybox\nEOF\n", "printf 'FROM busybox:1.36\\nRUN x' > D\n",
+                 "script: |\n  from alpine AS b\n", 'x: "FROM ghcr.io/x/y:1"\n'):
+        expect(any("Dockerfile-shaped" in e for e in shell_build_overrides("s.sh", text, [])[1]),
+               f"inline Dockerfile must fail closed: {text!r}")
+    for text in ("q = 'SELECT a FROM t WHERE x'\n", 'echo "copy FROM here"\n', "from x import y\n"):
+        expect(not shell_build_overrides("s.sh", text, [])[1], f"not an inline Dockerfile: {text!r}")
+    got = []
+    errs = yaml_build_overrides("w.yml", "steps:\n  - uses: redhat-actions/buildah-build@v2\n    with:\n"
+                                "      containerfiles: |\n        a/Containerfile\n        b/build.txt\n", got)[1]
+    expect(not errs and [c for _w, c in got] == [["a/Containerfile"], ["b/build.txt"]], f"action inputs: {got} {errs}")
+    expect(yaml_build_overrides("w.yml", "steps:\n  - uses: redhat-actions/buildah-build@v2\n    with:\n"
+                                "      base-image: python:3.12\n", [])[1], "a builder action without a Dockerfile fails")
     expect(BAKE_FILE.fullmatch("docker-bake.hcl") and BAKE_FILE.fullmatch("docker-bake.override.json")
            and BAKE_FILE.fullmatch("release.bake.hcl") and not BAKE_FILE.fullmatch("main.hcl"), "bake file names")
     printf = (f"PROBE_IMAGE=\"{bpin}\"\nkubectl run p --image=\"${{PROBE_IMAGE}}\" --overrides=\"$(printf "

@@ -200,7 +200,8 @@ class BuildOverrideLockTests(unittest.TestCase):
         path = tmp / WORKFLOW
         path.write_text(path.read_text(encoding="utf-8").replace(
             "file: images/dbt/Dockerfile", "file: images/dbt/build.txt", 1), encoding="utf-8")
-        self.assertFails(full_scan(tmp), WORKFLOW, "images/dbt/build.txt", "not a Dockerfile the base lock scans")
+        # build.txt parses as a Dockerfile, so the content-based base lock rejects its tag-only FROM
+        self.assertFails(full_scan(tmp), "images/dbt/build.txt", "must be a literal")
         tmp = self.copy_tree(arg_from=False)
         path = tmp / WORKFLOW
         path.write_text(path.read_text(encoding="utf-8").replace(
@@ -221,6 +222,10 @@ class BuildOverrideLockTests(unittest.TestCase):
         tmp = self.copy_tree(arg_from=False)
         self.write(tmp, "images/dbt/build.txt", text)
         self.write(tmp, "scripts/ops/build.sh", "docker build -f images/dbt/build.txt .\n")
+        self.assertFails(full_scan(tmp), "images/dbt/build.txt", "must be a literal")
+        tmp = self.copy_tree(arg_from=False)
+        self.write(tmp, "images/dbt/build.txt", "not a Dockerfile\n")
+        self.write(tmp, "scripts/ops/build.sh", "docker build -f images/dbt/build.txt .\n")
         self.assertFails(full_scan(tmp), "scripts/ops/build.sh", "not a Dockerfile the base lock scans")
         tmp = self.copy_tree(arg_from=False)
         self.write(tmp, "scripts/ops/build.sh", "docker build -f \"${DOCKERFILE}\" .\n")
@@ -236,7 +241,7 @@ class BuildOverrideLockTests(unittest.TestCase):
         tmp = self.copy_tree(arg_from=False)
         self.write(tmp, "manager/packages/web/build.txt", "FROM nginx:1.31.9-alpine\n")
         self.edit(tmp, COMPOSE, "      dockerfile: packages/web/Dockerfile\n", "      dockerfile: packages/web/build.txt\n")
-        self.assertFails(full_scan(tmp), COMPOSE, "not a Dockerfile the base lock scans")
+        self.assertFails(full_scan(tmp), "manager/packages/web/build.txt", "must be a literal")
 
     def test_build_arg_file_fails_closed(self):
         for text in ("buildah bud --build-arg-file=args.conf -f images/dbt/Dockerfile .\n",
@@ -245,6 +250,72 @@ class BuildOverrideLockTests(unittest.TestCase):
                 tmp = self.copy_tree(arg_from=False)
                 self.write(tmp, "scripts/ops/argfile.sh", text)
                 self.assertFails(full_scan(tmp), "scripts/ops/argfile.sh", "--build-arg-file")
+
+    # --- second review fix: content-based base lock + fail-closed invocation parsing ---------------------------
+    REPROS = {
+        "P2 Makefile variable": ("images/dbt/build.mk",
+                                 "DOCKER ?= docker\nimg:\n\t$(DOCKER) build -f images/dbt/build.txt images/dbt\n"),
+        "P3 default expansion": ("scripts/ops/p3.sh", '"${DOCKER:-docker}" build -f images/dbt/build.txt .\n'),
+        "P3b engine variable": ("scripts/ops/p3b.sh", "ENGINE=docker; $ENGINE build -f images/dbt/build.txt .\n"),
+        "P4 absolute tool path": ("scripts/ops/p4.sh", "/usr/bin/docker build -f images/dbt/build.txt .\n"),
+        "P5 unknown global option": ("scripts/ops/p5.sh",
+                                     "docker --tlscacert ca.pem build -f images/dbt/build.txt .\n"),
+        "P6 unknown podman option": ("scripts/ops/p6.sh",
+                                     "podman --cgroup-manager cgroupfs build -f images/dbt/build.txt .\n"),
+        "P11 combined short flags": ("scripts/ops/p11.sh", "docker build -qf images/dbt/build.txt .\n"),
+        "P16 docker-buildx binary": ("scripts/ops/p16.sh", "docker-buildx build -f images/dbt/build.txt .\n"),
+        "P14b buildah-build action": (".github/workflows/buildah.yml",
+                                      "on: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n"
+                                      "      - uses: redhat-actions/buildah-build@v2\n        with:\n"
+                                      "          containerfiles: |\n            images/dbt/build.txt\n"),
+    }
+
+    def test_second_review_repros_with_a_tag_only_build_txt_fail(self):
+        """Each repro builds images/dbt/build.txt, a copy of the dbt Dockerfile with a tag-only FROM."""
+        for label, (rel, text) in self.REPROS.items():
+            with self.subTest(repro=label):
+                tmp = self.copy_tree(arg_from=False)
+                copy = (tmp / DBT).read_text(encoding="utf-8").replace(f"FROM {DBT_BASE}", "FROM python:3.12-slim")
+                self.write(tmp, "images/dbt/build.txt", copy)
+                self.write(tmp, rel, text)
+                self.assertFails(full_scan(tmp), "images/dbt/build.txt", "must be a literal")
+
+    def test_second_review_repros_are_recognised_as_builds(self):
+        """Defence in depth: with a build.txt that is not a Dockerfile, the invocation itself fails closed."""
+        for label, (rel, text) in self.REPROS.items():
+            with self.subTest(repro=label):
+                tmp = self.copy_tree(arg_from=False)
+                self.write(tmp, "images/dbt/build.txt", "not a Dockerfile\n")
+                self.write(tmp, rel, text)
+                self.assertFails(full_scan(tmp), rel, "images/dbt/build.txt", "not a Dockerfile the base lock scans")
+
+    def test_a_dockerfile_under_any_name_is_base_locked(self):
+        for rel in ("docs/recipes/notes.txt", "scripts/ops/recipe", "csp/kakao-cloud/terraform/image.tpl"):
+            with self.subTest(file=rel):
+                tmp = self.copy_tree(arg_from=False)
+                self.write(tmp, rel, f"# image recipe\nARG X=1\nFROM {OTHER_BASE}\nRUN true\n")
+                self.assertFails(full_scan(tmp), rel, "not recorded in VERSIONS.md")
+
+    def test_inline_dockerfile_in_a_script_or_workflow_fails_closed(self):
+        cases = {
+            "scripts/ops/inline.sh": "cat > /tmp/Dockerfile <<'EOF'\nFROM busybox\nRUN true\nEOF\n",
+            "scripts/ops/oneline.sh": "printf 'FROM busybox:1.36\\nRUN true\\n' > /tmp/Dockerfile\n",
+            ".github/workflows/inline.yml": ("on: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n"
+                                             "      - run: |\n          cat > Dockerfile.tmp <<EOF\n"
+                                             "          FROM alpine:3.20\n          EOF\n"),
+        }
+        for rel, text in cases.items():
+            with self.subTest(file=rel):
+                tmp = self.copy_tree(arg_from=False)
+                self.write(tmp, rel, text)
+                self.assertFails(full_scan(tmp), rel, "Dockerfile-shaped FROM")
+
+    def test_documentation_and_python_are_not_dockerfiles(self):
+        tmp = self.copy_tree(arg_from=False)
+        self.write(tmp, "docs/example.md", "# Example\n\n```dockerfile\nFROM busybox\n```\n")
+        self.write(tmp, "scripts/ops/tool.py", "from pathlib import Path\nfrom os import (path,\n  sep)\n")
+        self.write(tmp, "scripts/ops/query.sh", "trino --execute 'SELECT a FROM iceberg.shop.orders WHERE x'\n")
+        self.assertEqual(full_scan(tmp), [])
 
     def test_build_invocation_coverage_cannot_silently_vanish(self):
         tmp = self.copy_tree(arg_from=False)
