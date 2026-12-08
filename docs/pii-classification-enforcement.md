@@ -58,7 +58,8 @@ fails closed (hints, comma joins, `TABLE` queries, nested or quoted CTEs, CTAS, 
 `ref()`/`source()`/`dbt.type_*()`, a Jinja delimiter inside a quoted string or elsewhere inside a tag, macro-path blocks
 other than the seven allowed macros, unreviewed `dbt_project.yml`
 keys, packages, hooks, Python models, snapshots, Debezium keys outside an allowlist or another source database, connector
-configs or Strimzi connector/mirror resources in any YAML or JSON style outside the parsed files, ...); the exact list is in
+configs or Strimzi connector/mirror resources (block, JSON, flow, quoted or `!!str` `kind`) outside the parsed files, ...);
+the exact list is in
 [`lineage-and-metadata-quality.md`](lineage-and-metadata-quality.md), L1b. So a table-level edge the scanned sources show
 can no longer be left out: a silver model joining `lake.customers` fails as a missing edge, then as rule 2 once declared.
 Still open: roots are declared-only (PostgreSQL tables and the application-produced `events.clickstream`); the check is
@@ -67,7 +68,7 @@ limit above stays open; writers outside the scanned sources are out of scope (SQ
 ad-hoc Trino writes from any client), so an edge they create is caught neither as a missing edge nor by rule 2; for dbt
 macro paths only the top-level structure is checked, so the bodies of the allowed macros (including the audit hooks and
 `generate_schema_name`) and seeds are not parsed; and obfuscation is not detected where text is assembled later
-(render-time Helm expressions, YAML escapes, and Jinja string tricks such as `'lake.' ~ 'customers'` inside the allowed
+(render-time Helm expressions, YAML escapes, complex keys, block scalars and anchors/aliases, and Jinja string tricks such as `'lake.' ~ 'customers'` inside the allowed
 macro bodies).
 Real registry: `lake.customers` is `pii` (from `public.customers` through `cdc.shop.public.customers` and Flink job
 `cdc_customers`), and `silver_shop.orders`/`gold_shop.daily_revenue` derive from `lake.orders` (`internal`), so no

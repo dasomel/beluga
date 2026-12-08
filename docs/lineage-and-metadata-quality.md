@@ -110,8 +110,10 @@ neither listed here nor parsed are named under "Remaining limits".
   `connector\056class`) in any file under `gitops/` other than the parsed `templates/*.yaml`, or in a parsed file
   outside a decoded heredoc JSON body, fails. So does any of the following anywhere under `gitops/` outside a parsed
   heredoc body (case-insensitive): `kind: KafkaConnector`, `kind: KafkaConnect`, `kind: KafkaMirrorMaker` or
-  `KafkaMirrorMaker2` in any YAML or JSON style (block, flow `{kind: KafkaConnector, ...}`, JSON
-  `"kind": "KafkaConnector"`, quoted key or value, a `!!str` tag), the `strimzi.io/use-connector-resources` annotation,
+  `KafkaMirrorMaker2` written in one of these styles: block (`kind: KafkaConnector`, also as a list item
+  `- kind: ...` or with the value on the next line), JSON (`"kind": "KafkaConnector"`), flow
+  (`{kind: KafkaConnector, ...}`), a quoted key or value, or a `!!str` tag (other forms are listed under "Remaining
+  limits"); the `strimzi.io/use-connector-resources` annotation,
   an `io.debezium.` class name, or an
   `org.apache.kafka.connect.mirror` class name (the Strimzi `KafkaConnector` names its class in `spec.class`, not
   `connector.class`). The platform runs Debezium as a plain Deployment registered by the heredoc hook, so none of these
@@ -144,7 +146,8 @@ two dbt models, two CDC topics); the registry needed no correction.
 - Deliberate obfuscation is not detected where the text is assembled or decoded later: a Helm expression that builds
   `connector.class`, a class name or a Kafka Connect `kind` at render time (for example
   `printf "%s.%s" "connector" "class"` or `kind: {{ printf "Kafka%s" "Connector" }}`), a YAML escape in a double-quoted
-  value (`"Kafka\x43onnector"`) or a YAML complex key (`? kind`) passes the text scan. Jinja string tricks inside the
+  value (`"Kafka\x43onnector"`), a YAML complex key (`? kind`), a block scalar (`kind: >-` with the value on the
+  next line) or an anchor/alias (`kind: *k`) passes the text scan. Jinja string tricks inside the
   bodies of the allowed dbt macros are not detected either: a relation name assembled from strings
   (`'lake.' ~ 'customers'`), string escapes, filters such as `replace`, or `run_query()` on such a string. (A Jinja
   delimiter inside a string in any tag, and every model expression other than literal `ref()`/`source()`/`dbt.type_*()`,

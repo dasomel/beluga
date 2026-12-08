@@ -99,8 +99,9 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
 - 커버리지: 파싱하는 `templates/*.yaml` 이외의 `gitops/` 아래 파일에 있거나, 파싱하는 파일에서 디코드된 heredoc JSON 본문
   밖에 있는 `connector.class`(대소문자 무관, `connector\u002eclass`, `connector\x2eclass`, `connector\056class` 표기 포함)는
   실패한다. 파싱된 heredoc 본문 밖 `gitops/` 아래 어디서든(대소문자 무관) `kind: KafkaConnector`, `kind: KafkaConnect`,
-  `kind: KafkaMirrorMaker`/`KafkaMirrorMaker2`(어떤 YAML·JSON 표기든: 블록, 플로 `{kind: KafkaConnector, ...}`, JSON
-  `"kind": "KafkaConnector"`, 따옴표 친 키나 값, `!!str` 태그), `strimzi.io/use-connector-resources` 어노테이션, `io.debezium.` 클래스 이름,
+  `kind: KafkaMirrorMaker`/`KafkaMirrorMaker2`(다음 표기 중 하나로 쓴 경우: 블록 `kind: KafkaConnector`(목록 항목
+  `- kind: ...`나 값이 다음 줄에 있는 경우 포함), JSON `"kind": "KafkaConnector"`, 플로 `{kind: KafkaConnector, ...}`, 따옴표
+  친 키나 값, `!!str` 태그. 그 밖의 형태는 "남은 한계" 참고), `strimzi.io/use-connector-resources` 어노테이션, `io.debezium.` 클래스 이름,
   `org.apache.kafka.connect.mirror` 클래스 이름도 실패한다(Strimzi `KafkaConnector`는 클래스를 `connector.class`가 아니라
   `spec.class`에 적는다). 플랫폼은 Debezium을 heredoc 훅이 등록하는 일반 Deployment로 실행하므로 현재 이 중 어느 것도 없다.
   `derived_from`을 선언한 모든
@@ -127,7 +128,7 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
   SQL처럼 리뷰가 다룬다. 시드(현재 CI 전용), 단일 테스트의 SQL, exposures는 파싱하지 않는다.
 - 텍스트를 나중에 조립하거나 디코드하는 의도적인 난독화는 탐지하지 않는다: 렌더 시점에 `connector.class`, 클래스 이름,
   Kafka Connect `kind`를 조립하는 Helm 식(예: `printf "%s.%s" "connector" "class"`, `kind: {{ printf "Kafka%s" "Connector" }}`),
-  큰따옴표 값 안의 YAML 이스케이프(`"Kafka\x43onnector"`), YAML 복합 키(`? kind`)는 텍스트 스캔을 통과한다. 허용된 dbt 매크로
+  큰따옴표 값 안의 YAML 이스케이프(`"Kafka\x43onnector"`), YAML 복합 키(`? kind`), 블록 스칼라(`kind: >-` 다음 줄에 값), 앵커·별칭(`kind: *k`)은 텍스트 스캔을 통과한다. 허용된 dbt 매크로
   본문 안의 Jinja 문자열 기법도 탐지하지 않는다: 문자열로 조립한 릴레이션 이름(`'lake.' ~ 'customers'`), 문자열 이스케이프,
   `replace` 같은 필터, 그런 문자열에 대한 `run_query()`. (모든 태그에서 문자열 안의 Jinja 구분자와, 리터럴
   `ref()`/`source()`/`dbt.type_*()` 이외의 모든 모델 식은 이미 실패한다.) Trino나 Flink에서 유효하지 않은 SQL은 그 자체로

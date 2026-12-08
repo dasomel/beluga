@@ -57,7 +57,7 @@ JSON(`table.include.list`)에서 도출한 간선과 같아야 한다. 정해진
 CTAS, 리터럴 `ref()`/`source()`/`dbt.type_*()` 이외의 Jinja, 따옴표 문자열 안이나 태그 안 어디든 있는 Jinja 구분자, 허용된
 매크로 7개 이외의 매크로 경로 블록, 검토되지 않은
 `dbt_project.yml` 키, packages, 훅, Python 모델, 스냅숏, 허용 목록 밖의 Debezium 키나 다른 소스 데이터베이스, 파싱하는 파일 밖의
-커넥터 설정이나 어떤 YAML·JSON 표기든 Strimzi 커넥터·미러 리소스 등)은 실패 폐쇄하며, 정확한 목록은
+커넥터 설정이나 Strimzi 커넥터·미러 리소스(블록, JSON, 플로, 따옴표, `!!str` 표기의 `kind`) 등)은 실패 폐쇄하며, 정확한 목록은
 [`lineage-and-metadata-quality-ko.md`](lineage-and-metadata-quality-ko.md) L1b에 있다. 따라서 스캔한 원천에 드러나는 테이블
 수준 간선은 더 이상 빠뜨릴 수 없다: `lake.customers`를 조인하는 silver 모델은 빠진 간선으로 실패하고, 선언하면 규칙 2로
 실패한다. 여전히 열려 있는 것: 루트는 선언 전용이다(PostgreSQL 테이블과 애플리케이션이 생산하는 `events.clickstream`). 검사가
@@ -65,7 +65,7 @@ CTAS, 리터럴 `ref()`/`source()`/`dbt.type_*()` 이외의 Jinja, 따옴표 문
 원천 밖의 쓰기 주체(Airflow DAG 안의 SQL, Flink jar 잡, 어떤 클라이언트에서든 임시 Trino 쓰기)는 범위 밖이므로, 이들이 만든
 간선은 빠진 간선으로도 규칙 2로도 잡히지 않는다. dbt 매크로 경로는 최상위 구조만 검사하므로 허용된 매크로(감사 훅과
 `generate_schema_name` 포함)의 본문과 시드는 파싱하지 않는다. 텍스트를 나중에 조립하는 난독화(렌더 시점 Helm 식, YAML
-이스케이프, 허용된 매크로 본문 안의 `'lake.' ~ 'customers'` 같은 Jinja 문자열 기법)는 탐지하지 않는다.
+이스케이프·복합 키·블록 스칼라·앵커와 별칭, 허용된 매크로 본문 안의 `'lake.' ~ 'customers'` 같은 Jinja 문자열 기법)는 탐지하지 않는다.
 실제 레지스트리: `lake.customers`는 `pii`이고(`public.customers`에서 `cdc.shop.public.customers`와 Flink 잡
 `cdc_customers`를 거쳐), `silver_shop.orders`/`gold_shop.daily_revenue`는 `lake.orders`(`internal`)에서 파생되므로
 `declassified_by`가 필요 없고 없다. `resources.yaml`의 D-DBT-17 메모와도 일치한다: silver는 불투명한 `customer_id`만
