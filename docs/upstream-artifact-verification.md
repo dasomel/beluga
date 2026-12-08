@@ -115,14 +115,29 @@ This section supersedes the rows and statements below where they disagree; secti
   - *Why the catalog URL:* without `box_url` Vagrant resolves the name on Vagrant Cloud (HCP Vagrant), which only has
     `1.1.0` and `0.1.0` of this box (no checksums) and is being decommissioned (HashiCorp's
     [HCP Vagrant end-of-life page](https://developer.hashicorp.com/hcp/docs/vagrant/hcp-vagrant-eol); its published dates have changed over time, so none is relied on here).
-    The pin does not depend on the shutdown date: 0.3.6 was never on Vagrant Cloud. The 0.3.x line exists only in the kube-ready-box catalog, the source the host's installed boxes were
-    added from.
+    The pin does not depend on the shutdown date: 0.3.6 is not on Vagrant Cloud (checked 2026-12-08). The 0.3.x line is
+    published in the kube-ready-box catalog, the source the host's installed boxes were added from.
   - *How the hash is enforced:* for a catalog URL Vagrant verifies the download against the catalog's checksum and
     ignores `box_download_checksum` (that applies to a direct `.box` URL, and a direct URL cannot take a
     `box_version`: Vagrant raises `BoxAddDirectVersion`). So `scripts/up.sh` runs
-    `scripts/cluster/vagrant-box-pin.py verify-catalog` before `vagrant up` when the pinned version is not installed
-    for the provider: it fetches the catalog over HTTPS and stops unless its entry for `BOX_VERSION` lists exactly the
-    locked URL and SHA-256 per architecture. An existing host with the box installed does not need the network for this.
+    `scripts/cluster/vagrant-box-pin.py preflight` before `vagrant up`: it reads `vagrant box list` and, unless the
+    pinned version is installed for the provider **and** the host's architecture, runs `verify-catalog`, which fetches
+    the catalog over HTTPS and stops unless its `BOX_VERSION` entry for that provider and architecture is exactly one
+    entry with the locked URL and SHA-256. An existing host with the box installed for its architecture does not need
+    the network for this.
+  - *Host architecture (follow-up, 2026-12-08):* the helper derives it the way Vagrant 2.4 does for the default
+    `box_architecture :auto` (`VAGRANT_HOST_ARCHITECTURE` if set, else the CPU name mapped to `amd64`/`i386`/`arm64`)
+    and matches it against the `(arch, ...)` that `vagrant box list` prints. A box listed without an architecture, an
+    unknown CPU name or a Python running under Rosetta counts as undetermined, and then the catalog is checked (fail
+    closed). Before this follow-up the installed check matched name, version and provider only, so a 0.3.6 box
+    installed for another architecture skipped the check while Vagrant downloaded the host's architecture.
+  - *Which catalog entries are checked (decision, 2026-12-08):* only the entry for the host's (provider,
+    architecture), and that architecture must be pinned in the lock. Vagrant 2.4 downloads the exact architecture
+    match, so entries for other architectures are not what this host downloads: they are logged as ignored, not
+    failed, and a catalog that later adds, say, `vmware_desktop/amd64` does not block an arm64 host. When the host
+    architecture is undetermined, every pinned architecture of the provider must match and an unpinned one fails.
+    Alternative not chosen: keep rejecting the whole provider when the catalog offers any unpinned architecture
+    (stricter, but it blocks hosts whose own architecture is pinned and verified, for an entry they never use).
   - *Static gate (`make validate`):* `vagrant-box-pin.py check` and `tests/test_vagrant_box_pin.py` fail when the pin is
     incomplete or loose (constraint, range, two-part version), when the Vagrantfile sets a literal or extra box
     setting (`box_download_checksum`, `box_download_insecure`, a per-machine box, an `ENV` override), when the lock has
@@ -189,7 +204,7 @@ step on mismatch. It says nothing about whether the recorded hash itself was rev
 
 | # | Phase | Artifact | Fetched by | Version selector | Verified by repo code? | Evidence |
 |---|---|---|---|---|---|---|
-| 1 | host-install | Vagrant box `dasomel/ubuntu-26.04-xfs` **Superseded 2026-12-08 (D-UPS-13, section 0).** | `vagrant up` (catalog `BOX_URL`) | exact `BOX_VERSION` 0.3.6 from `configs/cluster.env` | **Yes** when started by `scripts/up.sh` (catalog checked against the locked `.box` SHA-256, then Vagrant checks the download against the catalog checksum). A pinned box that is already installed skips this check; it was verified only against the catalog checksum when it was added | [`configs/cluster.env`](../configs/cluster.env), [`Vagrantfile`](../Vagrantfile), [`vagrant-box-pin.py`](../scripts/cluster/vagrant-box-pin.py) |
+| 1 | host-install | Vagrant box `dasomel/ubuntu-26.04-xfs` **Superseded 2026-12-08 (D-UPS-13, section 0).** | `vagrant up` (catalog `BOX_URL`) | exact `BOX_VERSION` 0.3.6 from `configs/cluster.env` | **Yes** when started by `scripts/up.sh` (catalog checked against the locked `.box` SHA-256, then Vagrant checks the download against the catalog checksum). A pinned box already installed for the provider and the host's architecture skips this check; it was verified only against the catalog checksum when it was added | [`configs/cluster.env`](../configs/cluster.env), [`Vagrantfile`](../Vagrantfile), [`vagrant-box-pin.py`](../scripts/cluster/vagrant-box-pin.py) |
 | 2 | host-install | apt package `dnsmasq` | `apt-get install` | distribution default | Not by repo code (relies on the OS package manager; not examined) | [`10-dnsmasq.sh:47-48`](../scripts/cluster/10-dnsmasq.sh#L47-L48) |
 | 3 | host-install | k3s installer script, then the k3s binary it downloads **Superseded 2026-12-01, see section 0.** | `curl -sfL https://get.k3s.io \| sh -` (server and agent) | release **channel** `v${K8S_VERSION}` (`1.36`), a moving minor line | **No** (allow-listed) | [`02-k8s-init.sh:32`](../scripts/cluster/02-k8s-init.sh#L32), [`:61`](../scripts/cluster/02-k8s-init.sh#L61), [`check-upstream-artifacts.py:29-30`](../scripts/ci/check-upstream-artifacts.py#L29-L30) |
 | 4 | host-install | Helm installer script (`get-helm-3`, Helm `main` branch), only if `helm` is absent **Superseded 2026-12-01, see section 0.** | `curl -sfL ... \| bash` | branch `main` (mutable) | **No** (allow-listed) | [`03-cni-metallb.sh:15-17`](../scripts/cluster/03-cni-metallb.sh#L15-L17), [`check-upstream-artifacts.py:31-32`](../scripts/ci/check-upstream-artifacts.py#L31-L32) |

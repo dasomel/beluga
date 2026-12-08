@@ -22,13 +22,12 @@ cd "${BELUGA_ROOT}"
 
 # D-UPS-13 (#103): the box is pinned (configs/cluster.env BOX_NAME/BOX_VERSION/BOX_URL, .box SHA-256 in
 # configs/upstream-artifacts.sha256). Before Vagrant downloads it, check that the catalog's checksum for the
-# pinned version is the locked one (Vagrant then verifies the download against that checksum). Skipped when
-# the pinned version is already installed for the provider, so an existing host needs no network here.
+# pinned version and this host's architecture is the locked one (Vagrant then verifies the download against
+# that checksum). The helper skips the catalog only when `vagrant box list` shows the pinned version installed
+# for the provider AND the architecture Vagrant would pick on this host; otherwise (including an undetermined
+# architecture or a failing `vagrant box list`) it verifies the catalog.
 box_provider="${VAGRANT_PROVIDER:-vmware_desktop}"
-box_installed_re="^${BOX_NAME//./\\.} \\(${box_provider}, ${BOX_VERSION//./\\.}[,)]"
-if vagrant box list 2>/dev/null | grep -qE "${box_installed_re}"; then
-  log_info "Vagrant box ${BOX_NAME} ${BOX_VERSION} (${box_provider}) already installed"
-elif ! python3 "${SCRIPT_DIR}/cluster/vagrant-box-pin.py" verify-catalog --provider "${box_provider}"; then
+if ! { vagrant box list 2>/dev/null || true; } | python3 "${SCRIPT_DIR}/cluster/vagrant-box-pin.py" preflight --provider "${box_provider}"; then
   log_error "Vagrant box catalog does not match the pinned SHA-256 — refusing to download (docs/upstream-artifact-verification.md, D-UPS-13)"
   exit 1
 fi

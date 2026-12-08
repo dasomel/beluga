@@ -8,22 +8,32 @@ configs/upstream-artifacts.sha256, next to every other upstream artifact.
   check                          static gate (`make validate`, no network): the pin is complete and exact,
                                  the Vagrantfile takes box/box_version/box_url from it with no default, and
                                  the lock and VERSIONS.md "Ubuntu Box" row name the same box and version.
-  verify-catalog [--provider P]  online preflight (scripts/up.sh, only when the pinned box is not installed):
-                                 fetch BOX_URL and fail unless its BOX_VERSION entry for provider P lists
-                                 exactly the locked .box URLs and SHA-256s.
+  preflight [--provider P]       scripts/up.sh, `vagrant box list` output on stdin: pass when the pinned box is
+                                 installed for provider P AND this host's architecture, else verify-catalog.
+  verify-catalog [--provider P] [--arch A]
+                                 online check: fetch BOX_URL and fail unless its BOX_VERSION entry for provider
+                                 P and architecture A (default: this host's, derived as Vagrant does) is exactly
+                                 one entry with the locked .box URL and SHA-256. Entries for other architectures
+                                 are ignored and logged. When the host architecture cannot be determined, every
+                                 pinned architecture of P is checked and an unpinned one fails (fail closed).
 
 Why a preflight: for a catalog URL Vagrant verifies the downloaded .box against the checksum the catalog
 publishes and ignores config.vm.box_download_checksum (that applies to a direct .box URL only, and a direct
 URL cannot carry a box version: BoxAddDirectVersion). Checking the catalog against the lock first makes the
 repository pin the one Vagrant enforces. Residual: Vagrant reads the catalog again after this check; a
 catalog swapped between the two reads is not detected. A bare `vagrant up` (not scripts/up.sh) skips the
-preflight and relies on the catalog checksum and the exact version alone.
+preflight and relies on the catalog checksum and the exact version alone. The host architecture is derived
+in this Python process the way Vagrant 2.4 derives it (VAGRANT_HOST_ARCHITECTURE, else the CPU name); a
+Python under Rosetta is treated as undetermined, a Vagrant under Rosetta beside a native Python is not seen.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import platform
 import re
+import subprocess
 import sys
 import urllib.request
 from pathlib import Path
@@ -50,6 +60,13 @@ VAGRANT_EXPECTED = {"config.vm.box = box_name", "config.vm.box_version = box_ver
 VAGRANT_REQUIRED = ("box_name, box_version, box_url = %w[BOX_NAME BOX_VERSION BOX_URL].map do |key|",
                     r"box_version.match?(/\A\d+\.\d+\.\d+\z/)")
 CATALOG_MAX_BYTES = 1 << 20
+# Vagrant 2.4 Util::Platform.architecture: RbConfig target_cpu mapped like this, unknown CPUs passed through
+# (here: undetermined, so the preflight fails closed); config.vm.box_architecture defaults to :auto = this value.
+VAGRANT_ARCH = {"amd64": "amd64", "x86_64": "amd64", "x64": "amd64", "386": "i386", "i386": "i386", "x86": "i386",
+                "arm64": "arm64", "aarch64": "arm64"}
+# `vagrant box list` line: name padded to the longest installed name, then (provider, version[, (arch, ...)]).
+BOX_LIST_LINE = re.compile(r"(?P<name>\S+)\s+\((?P<provider>[^,()\s]+), (?P<version>[^,()\s]+)"
+                           r"(?:, \((?P<archs>[^()]*)\))?\)")
 
 
 class PinError(ValueError):
@@ -182,37 +199,92 @@ def static_errors(root: Path = REPO_ROOT) -> list[str]:
             + versions_errors((root / VERSIONS_MD).read_text(encoding="utf-8"), pin))
 
 
-def catalog_errors(pin: BoxPin, provider: str, data: bytes) -> list[str]:
-    """The catalog's BOX_VERSION entry for `provider` must list exactly the locked files and hashes."""
+def rosetta_translated() -> bool:
+    """True when this process runs under Rosetta (its CPU name is not the host's) or that cannot be ruled out."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        result = subprocess.run(["sysctl", "-n", "sysctl.proc_translated"], capture_output=True, text=True,
+                                timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return result.stdout.strip() == "1"  # the key is absent (empty output) on Intel Macs
+
+
+def host_arch(env: dict[str, str] | None = None, machine: str | None = None,
+              translated: bool | None = None) -> str | None:
+    """The architecture Vagrant uses for box_architecture :auto, or None when it cannot be determined."""
+    env = os.environ if env is None else env
+    override = env.get("VAGRANT_HOST_ARCHITECTURE", "")
+    if override:
+        return override
+    arch = VAGRANT_ARCH.get((platform.machine() if machine is None else machine).lower())
+    if arch is None or (rosetta_translated() if translated is None else translated):
+        return None
+    return arch
+
+
+def box_installed(box_list: str, pin: BoxPin, provider: str, arch: str) -> bool:
+    """`vagrant box list` shows pin.name at pin.version for this provider AND architecture (no architecture
+    shown, an unparsable line or another architecture all count as not installed)."""
+    for line in box_list.splitlines():
+        match = BOX_LIST_LINE.fullmatch(line.strip())
+        if (match and match.group("name") == pin.name and match.group("provider") == provider
+                and match.group("version") == pin.version and match.group("archs")
+                and arch in [a.strip() for a in match.group("archs").split(",")]):
+            return True
+    return False
+
+
+def check_catalog(pin: BoxPin, provider: str, data: bytes, arch: str | None) -> tuple[list[str], list[str]]:
+    """(errors, ignored). With `arch`, the catalog's BOX_VERSION entry for (provider, arch) must be exactly one
+    entry with the locked URL and SHA-256 (Vagrant 2.4 takes the exact architecture match, so other entries
+    are not what this host downloads; they are only reported). With arch None (undetermined host), every
+    pinned architecture of the provider must match and any unpinned architecture fails."""
     locked = {f.arch: f for f in pin.files if f.provider == provider}
     if not locked:
-        return [f"no .box pinned for provider {provider} ({UPSTREAM_LOCK})"]
+        return [f"no .box pinned for provider {provider} ({UPSTREAM_LOCK})"], []
+    if arch is not None and arch not in locked:
+        return [f"no .box pinned for {provider}/{arch} (this host's architecture) in {UPSTREAM_LOCK}; "
+                f"pinned: {', '.join(sorted(locked))}"], []
     try:
         catalog = json.loads(data)
     except (UnicodeError, ValueError) as exc:
-        return [f"catalog is not JSON: {exc}"]
+        return [f"catalog is not JSON: {exc}"], []
     if not isinstance(catalog, dict) or catalog.get("name") != pin.name:
-        return [f"catalog does not describe {pin.name}"]
+        return [f"catalog does not describe {pin.name}"], []
     versions = [v for v in catalog.get("versions") or [] if isinstance(v, dict) and v.get("version") == pin.version]
     if len(versions) != 1:
-        return [f"catalog has {len(versions)} entries for version {pin.version} (expected 1)"]
+        return [f"catalog has {len(versions)} entries for version {pin.version} (expected 1)"], []
     offered = [p for p in versions[0].get("providers") or [] if isinstance(p, dict) and p.get("name") == provider]
-    errors, seen = [], set()
+    checked = [arch] if arch is not None else sorted(locked)
+    errors, ignored = [], []
     for entry in offered:
-        arch = entry.get("architecture")
-        want = locked.get(arch)
-        if want is None:
-            errors.append(f"catalog offers an unpinned {provider}/{arch} box: {entry.get('url')}")
+        other = entry.get("architecture")
+        if other in checked:
             continue
-        seen.add(arch)
+        if arch is None:
+            errors.append(f"catalog offers an unpinned {provider}/{other} box: {entry.get('url')}")
+        else:
+            ignored.append(f"{provider}/{other} {entry.get('url')} (not this host's architecture {arch})")
+    for want_arch in checked:
+        want = locked[want_arch]
+        entries = [e for e in offered if e.get("architecture") == want_arch]
+        if len(entries) != 1:
+            errors.append(f"catalog lists {len(entries)} {provider}/{want_arch} boxes for {pin.version} (expected 1)")
+            continue
+        entry = entries[0]
         if entry.get("url") != want.url:
-            errors.append(f"catalog {provider}/{arch} url {entry.get('url')!r} != locked {want.url}")
+            errors.append(f"catalog {provider}/{want_arch} url {entry.get('url')!r} != locked {want.url}")
         if str(entry.get("checksum_type", "")).lower() != "sha256":
-            errors.append(f"catalog {provider}/{arch} checksum_type {entry.get('checksum_type')!r} is not sha256")
+            errors.append(f"catalog {provider}/{want_arch} checksum_type {entry.get('checksum_type')!r} is not sha256")
         if str(entry.get("checksum", "")).lower() != want.sha256:
-            errors.append(f"catalog {provider}/{arch} checksum {entry.get('checksum')!r} != locked {want.sha256}")
-    errors += [f"catalog lists no {provider}/{arch} box for {pin.version}" for arch in sorted(set(locked) - seen)]
-    return errors
+            errors.append(f"catalog {provider}/{want_arch} checksum {entry.get('checksum')!r} != locked {want.sha256}")
+    return errors, ignored
+
+
+def catalog_errors(pin: BoxPin, provider: str, data: bytes, arch: str | None = None) -> list[str]:
+    return check_catalog(pin, provider, data, arch)[0]
 
 
 def fetch_catalog(url: str) -> bytes:
@@ -228,12 +300,30 @@ def fetch_catalog(url: str) -> bytes:
     return data
 
 
+def verify_catalog(pin: BoxPin, provider: str, arch: str | None) -> int:
+    scope = f"{provider}/{arch}" if arch else f"{provider}, every pinned architecture (host architecture undetermined)"
+    try:
+        errors, ignored = check_catalog(pin, provider, fetch_catalog(pin.catalog), arch)
+    except (OSError, ValueError) as exc:
+        errors, ignored = [str(exc)], []
+    for note in ignored:
+        print(f"Vagrant box catalog: ignoring {note}")
+    if errors:
+        print(f"Vagrant box catalog verification FAIL ({scope}):\n  " + "\n  ".join(errors), file=sys.stderr)
+        return 1
+    print(f"Vagrant box catalog matches the lock: {pin.name} {pin.version} ({scope})")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("check")
+    preflight = sub.add_parser("preflight")
+    preflight.add_argument("--provider")
     verify = sub.add_parser("verify-catalog")
     verify.add_argument("--provider")
+    verify.add_argument("--arch")
     args = parser.parse_args(argv)
     if args.command == "check":
         errors = static_errors()
@@ -245,15 +335,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     try:
         pin = load_pin()
-        provider = args.provider or pin.default_provider
-        errors = catalog_errors(pin, provider, fetch_catalog(pin.catalog))
     except (OSError, ValueError) as exc:
-        errors = [str(exc)]
-    if errors:
-        print("Vagrant box catalog verification FAIL:\n  " + "\n  ".join(errors), file=sys.stderr)
+        print(f"Vagrant box pin FAIL: {exc}", file=sys.stderr)
         return 1
-    print(f"Vagrant box catalog matches the lock: {pin.name} {pin.version} ({provider})")
-    return 0
+    provider = args.provider or pin.default_provider
+    if args.command == "verify-catalog":
+        return verify_catalog(pin, provider, args.arch or host_arch())
+    arch = host_arch()
+    if arch is not None and box_installed(sys.stdin.read(), pin, provider, arch):
+        print(f"Vagrant box {pin.name} {pin.version} ({provider}, {arch}) already installed")
+        return 0
+    return verify_catalog(pin, provider, arch)
 
 
 if __name__ == "__main__":

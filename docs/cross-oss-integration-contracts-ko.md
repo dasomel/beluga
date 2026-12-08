@@ -79,9 +79,9 @@ Beluga가 `gitops/charts/beluga-platform/templates/openldap.yaml`에서 소유�
 
 ## 2. kube-ready-box ↔ Beluga — `partial`
 
-Beluga는 `dasomel/ubuntu-26.04-xfs` 박스만 소비한다(`Vagrantfile:25,27`,
-`configs/cluster.env:22`). 이 저장소에는 Packer/박스 빌드 파일이 없다
-(`*.pkr.hcl` 0건). `VERSIONS.md:15`는 이미 라이선스/NOTICE 소유권을
+Beluga는 `dasomel/ubuntu-26.04-xfs` 박스만 소비한다(`Vagrantfile`의 `config.vm.box`/`box_version`/`box_url`,
+원천은 `configs/cluster.env`의 `BOX_NAME`/`BOX_VERSION`/`BOX_URL`, D-UPS-13). 이 저장소에는 Packer/박스 빌드 파일이 없다
+(`*.pkr.hcl` 0건). `VERSIONS.md`의 "Ubuntu Box" 행은 이미 라이선스/NOTICE 소유권을
 kube-ready-box 저장소로 위임하고 있으며 — 이 경계는 이미 올바르게
 그어져 있다.
 
