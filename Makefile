@@ -228,6 +228,9 @@ validate:
 	python3 tests/test_infra_limitranges.py
 	python3 tests/test_bootstrap_namespace_labels.py
 	python3 tests/test_node_clock_sanity.py
+	@echo "Checking node time sync provisioning against the approved sources (Issue #45)..."
+	python3 scripts/ci/check-time-sync.py
+	python3 tests/test_time_sync_policy.py
 	python3 tests/test_pipeline_e2e.py
 	@echo "Checking release SBOM/evidence bundle fail-closed tests and dry-run (Issue #100)..."
 	python3 tests/test_release_evidence.py

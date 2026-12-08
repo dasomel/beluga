@@ -22,6 +22,7 @@ bootcmd:
 packages:
   - squid
   - dnsmasq
+  - chrony
 
 write_files:
   # Ubuntu 기본 squid.conf 는 Safe_ports/SSL_ports 거부 규칙 뒤에서 conf.d 를 include 한다 →
@@ -48,6 +49,13 @@ write_files:
       domain-needed
       bogus-priv
       resolv-file=/run/systemd/resolve/resolv.conf
+  # D-TIME-2 (#45): Kakao Cloud's documented VPC NTP endpoint, the same directive as configs/time-sync/kakao.sources
+  # (scripts/ci/check-time-sync.py keeps them equal). The bastion's SSH and proxy logs are audit evidence.
+  # Not verified live: user_data applies only to a new or replaced bastion (-replace).
+  - path: /etc/chrony/sources.d/beluga.sources
+    permissions: "0644"
+    content: |
+      server 169.254.169.123 prefer iburst minpoll 4 maxpoll 4
   - path: /etc/ssh/sshd_config.d/99-beluga.conf
     permissions: "0644"
     content: |
@@ -63,4 +71,6 @@ runcmd:
   - systemctl restart dnsmasq
   - systemctl enable --now squid
   - systemctl restart squid
+  - systemctl enable --now chrony
+  - chronyc reload sources || systemctl restart chrony
   - echo "cloud-init completed" > /var/lib/cloud/beluga-init-done

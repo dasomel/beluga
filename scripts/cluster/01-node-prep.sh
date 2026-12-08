@@ -58,4 +58,47 @@ if [ -e "${AA_UNCONFINED_KEY}" ]; then
   log_info "AppArmor: restrict_unprivileged_unconfined=0 (verified)."
 fi
 
+# D-TIME-1/2 (#45): chrony synchronizes to the approved sources of this environment
+# (configs/time-sync/policy.yaml, docs/time-synchronization.md). The caller names the environment
+# (up.sh: vagrant, kakao-up.sh: kakao). Fail closed: an unknown environment, a missing sources file,
+# a chrony.conf without `sourcedir /etc/chrony/sources.d` (the file would be ignored) or an inactive
+# chrony stop provisioning. The first sync is only reported: tests/32-node-clock-sanity.sh is the live gate.
+# Sources from the box image (kube-ready-box writes kr-ntp.sources) and the Ubuntu defaults stay
+# in place next to ours (open decision D-TIME-5). Cost: one apt install where chrony is missing.
+# Escape hatch: BELUGA_TIME_ENV picks another configs/time-sync/<env>.sources after a policy change.
+TIME_ENV="${BELUGA_TIME_ENV:-}"
+case "${TIME_ENV}" in
+  vagrant|kakao) ;;
+  *)
+    log_error "BELUGA_TIME_ENV must be vagrant or kakao (got '${TIME_ENV}'); see docs/time-synchronization.md"
+    exit 1
+    ;;
+esac
+TIME_SOURCES_FILE="${SCRIPT_DIR}/../../configs/time-sync/${TIME_ENV}.sources"
+if [ ! -f "${TIME_SOURCES_FILE}" ]; then
+  log_error "Time sources file ${TIME_SOURCES_FILE} is missing."
+  exit 1
+fi
+if ! command -v chronyd > /dev/null 2>&1; then
+  sudo apt-get update -qq
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq chrony > /dev/null
+fi
+if ! grep -Eq '^[[:space:]]*sourcedir[[:space:]]+/etc/chrony/sources\.d/?[[:space:]]*$' /etc/chrony/chrony.conf; then
+  log_error "/etc/chrony/chrony.conf does not read /etc/chrony/sources.d; the Beluga time sources would be ignored."
+  exit 1
+fi
+sudo install -d -m 0755 /etc/chrony/sources.d
+sudo install -m 0644 "${TIME_SOURCES_FILE}" /etc/chrony/sources.d/beluga.sources
+sudo systemctl enable --now chrony
+sudo chronyc reload sources > /dev/null 2>&1 || sudo systemctl restart chrony
+if ! systemctl is-active --quiet chrony; then
+  log_error "chrony is not active after configuration."
+  exit 1
+fi
+if chronyc waitsync 6 0 0 5 > /dev/null 2>&1; then
+  log_info "Time sync: chrony synchronized (sources: ${TIME_ENV})."
+else
+  log_warn "Time sync: chrony configured for ${TIME_ENV} but not yet synchronized after 30s; check 'chronyc sources' and run tests/32-node-clock-sanity.sh."
+fi
+
 log_success "Node preparation completed successfully."

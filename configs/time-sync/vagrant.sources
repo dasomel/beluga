@@ -1,0 +1,6 @@
+# Beluga time sources, Vagrant environment (#45, D-TIME-1). scripts/cluster/01-node-prep.sh installs this
+# file as /etc/chrony/sources.d/beluga.sources. It must match configs/time-sync/policy.yaml
+# (scripts/ci/check-time-sync.py). Public pools: the VMs reach the internet through the hypervisor NAT.
+# Not verified live: it applies from the next provision.
+pool ntp.ubuntu.com iburst maxsources 4
+pool pool.ntp.org iburst maxsources 4

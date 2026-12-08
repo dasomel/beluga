@@ -1,0 +1,6 @@
+# Beluga time sources, Kakao Cloud environment (#45, D-TIME-2). scripts/cluster/01-node-prep.sh installs this
+# file on the nodes, and the bastion cloud-init writes the same directive, as /etc/chrony/sources.d/beluga.sources.
+# It must match configs/time-sync/policy.yaml (scripts/ci/check-time-sync.py). This is the VPC NTP endpoint
+# that Kakao Cloud documents. The nodes have no NAT, so public pools are unreachable from them.
+# Not verified live: it applies from the next provision.
+server 169.254.169.123 prefer iburst minpoll 4 maxpoll 4
