@@ -148,6 +148,8 @@ validate:
 	python3 tests/test_bootstrap_image_lock.py
 	@echo "Checking build-time base overrides, ONBUILD and tests/ probe image pins (D-UPS-18, Issue #103)..."
 	python3 tests/test_build_override_lock.py
+	@echo "Checking content-lock detection escapes (D-UPS-19, Issue #103)..."
+	python3 tests/test_content_lock_escapes.py
 	@echo "Checking VERSIONS.md against NOTICE consistency..."
 	python3 scripts/ci/check-notice-consistency.py
 	@echo "Checking rendered TLS certificate inventory and renewal policy..."

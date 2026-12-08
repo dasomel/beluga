@@ -290,7 +290,9 @@
     GitOps 매니페스트용 digest만 있었고, 두 Dockerfile의 digest와 모두 다르다).
   - *규칙(베이스):* 공급망 게이트가 검사하는 모든 Dockerfile(`check-upstream-artifacts.py`의 탐색: `Dockerfile*`,
     `dockerfile`, `dockerfile.*`, `*.Dockerfile`, `*.dockerfile`, `Containerfile*`, `containerfile`, `containerfile.*`,
-    `*.dockerignore` 제외, `terraform`·`.terraform`·`node_modules`·`.git`·`.claude` 밖의 어디든)을
+    `*.dockerignore` 제외, D-UPS-16 당시 `terraform`·`.terraform`·`node_modules`·`.git`·`.claude` 밖의 어디든; 이후 베이스
+    잠금의 탐색은 바뀌었다: D-UPS-18이 `terraform` 제외를 없애고 내용 기반 탐지를 더했으며, D-UPS-19가 디렉터리 건너뛰기
+    목록을 Git의 무시 규칙으로 바꿨다. `check-upstream-artifacts.py` 자체는 여전히 이 목록을 쓴다)을
     `dockerfile_verified_downloads.py`(D-UPS-14)의 BuildKit 일치 파서로 읽고, 그 문자·지시어·키워드 규칙을 적용한다.
     `FROM`, `COPY --from=`, `RUN --mount=...,from=`에서 빌드 입력으로 쓰는 외부 이미지는 각각 리터럴
     `repo:tag@sha256:<64 hex>`이어야 하며, `VERSIONS.md` 표 행에 백틱 토큰 `<Dockerfile 경로> FROM <repo:tag@sha256:...>`로
@@ -493,7 +495,8 @@
     `$(DOCKER) build`, `"${DOCKER:-docker}" build`, `$ENGINE build`, `/usr/bin/docker build`, `docker --tlscacert ca.pem
     build`, `podman --cgroup-manager cgroupfs build`, `docker build -qf`, `docker-buildx build`, `redhat-actions/buildah-build`
     `containerfiles:`로 빌드했고 모두 통과). 이제 베이스 잠금은 그것에 기대지 않는다: `.git`, `node_modules`, `.terraform`,
-    `.claude`(Git 내부, D-UPS-12가 잠그는 벤더 npm 패키지, 추적되지 않는 프로바이더 캐시, 추적되지 않는 에이전트 worktree)
+    `.claude`(Git 내부, D-UPS-12가 잠그는 벤더 npm 패키지, 추적되지 않는 프로바이더 캐시, 추적되지 않는 에이전트 worktree;
+    D-UPS-19가 Git이 무시하는 경로로 좁힘)
     밖에서 텍스트가 Dockerfile로 파싱되는 모든 파일은 이름과 관계없이 베이스 잠금을 받는다. "Dockerfile로 파싱"은 D-UPS-14
     파서로 읽어(주석, 빈 줄, 파서 지시문은 건너뛰고 키워드 대소문자 무관) 첫 명령이 `FROM`이거나 `ARG` 하나 이상 뒤의
     `FROM`이며 그 `FROM`이 Dockerfile 형태(선택적 `--` 플래그, 이미지 단어 하나, 선택적 `AS 이름`)라는 뜻이므로 Python의
@@ -547,7 +550,7 @@
     `FROM` 코드 블록, Python `from` import, 따옴표 안 SQL `FROM`은 통과한다. 앞선 테스트 3개는 이제 `build.txt`에 대해 내용
     기반 오류를 기대한다. 두 번째 D-UPS-18 커밋(`9fad053`)에서 이 파일은 실패 27개다: 새 재현·이름·인라인 하위 테스트 24개와
     바뀐 `build.txt` 단언 3개(거기서 통과하는 것은 오탐 없음 테스트뿐). 게이트 자체 테스트도 인라인 픽스처로 같은 규칙을 덮는다.
-  - *증명하는 것:* 저장소에서(건너뛰는 네 디렉터리 밖) Dockerfile로 파싱되는 모든 파일은 이름과 관계없이 모든 외부
+  - *증명하는 것:* 저장소에서(건너뛰는 네 디렉터리 밖; D-UPS-19부터 Git이 무시하는 경로 밖) Dockerfile로 파싱되는 모든 파일은 이름과 관계없이 모든 외부
     베이스가 `VERSIONS.md` 기록과 같으므로, 그런 파일의 빌드는 어떻게 호출하든 고정된 베이스를 쓴다; 스캔하는 셸, Makefile,
     YAML/JSON 파일의 Dockerfile 형태 `FROM` 줄이나 한 줄 Dockerfile 문자열은 실패한다; 게이트가 인식하는 빌드 호출(위)은
     스캔되는 Dockerfile을 읽으며 빌드 인자, 빌드 컨텍스트, 프런트엔드 재정의, stdin Dockerfile로 고정된 베이스를 바꿀 수
@@ -571,7 +574,49 @@
     그 이름을 확장하는 모든 Dockerfile과 비교하며 이쪽이 더 엄격하다; (c) 테스트 점검 이미지용 `VERSIONS.md` 행: curl 행이
     이미 있고 그 digest가 점검이 쓰는 digest다.
 
-**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13·D-UPS-15·D-UPS-16·D-UPS-17·D-UPS-18 이후): digest 고정된 차트 이미지·Dockerfile 베이스·부트스트랩 이미지의 바이트(저장소 게이트는 배포 digest, Dockerfile 베이스 digest, 부트스트랩 이미지 digest를 `VERSIONS.md` 기록에 묶지만 이미지 바이트를 가져오지는 않음), SHA-256으로 잠긴 업스트림 매니페스트·차트·k3s 바이너리 안의 배포되는 태그만 있는 이미지 29개(나열 31개 중 2개는 Barman 오버레이가 digest로 대체; 인벤토리만 있고 고정 안 됨: 소유자 결정 D9),
+- **D-UPS-19, 내용 잠금 탐지 우회(#103, 2026-12-08):** D-UPS-18 리뷰의 Low 지적 네 가지를 닫는다. 모두 BuildKit이
+  Dockerfile로 빌드할 파일을 내용 기반 베이스 잠금이 스캔하지 않던 경우다.
+  - *닫은 빈틈:* (1) 맨 앞의 `# escape=` 지시문: "# escape=`"이면 "FROM `"과 "  python:3.12-slim"은 BuildKit에게 `FROM`
+    하나지만, 탐지는 백슬래시로만 줄을 이어 이미지 단어 없는 `FROM`으로 보았다; (2) 유효한 UTF-8이 아닌 파일은 건너뛰었다
+    (BuildKit은 인코딩을 검사하지 않음); (3) 4 MiB 탐지 상한을 넘는 파일은 읽지 않고 건너뛰었다; (4) `node_modules`,
+    `.terraform`, `.claude`, `.git`이라는 이름의 디렉터리 아래 경로는 모두 건너뛰어, 커밋된 `images/node_modules/build.txt`도
+    스캔하지 않았다.
+  - *규칙(`check-pin-enforcement.py` `repo_files`, `file_is_dockerfile_content`):* (1) 앞쪽 주석 블록에 `# escape=`
+    지시문(대소문자 무관, `=` 앞뒤 공백, 앞 공백 허용)이 있으면 탐지는 백틱으로도 줄을 이어 읽고, 둘 중 하나라도
+    Dockerfile이면 잠근다; 베이스 잠금은 지시문 자체를 거부하므로(D-UPS-14 규칙) 그런 파일은 언제나 실패한다. (2) 유효한
+    UTF-8이 아닌 파일은 탐지용으로 `surrogateescape`로 디코드하고, Dockerfile로 파싱되면 잠그며 베이스 잠금이 "not valid
+    UTF-8"으로 실패시킨다. (3) 상한을 넘는 파일은 처음 4 MiB로 판단한다: 완전한 첫 비`ARG` 명령이 있으면 그것이 정하고,
+    첫 비`ARG` 명령이 잘려서 아직 `ARG`나 `FROM`일 수 있거나 그 구간에 주석·빈 줄·`ARG`만 있으면 Dockerfile로 다루며
+    (fail closed) 베이스 잠금이 전체를 읽는다. (4) 스캔 파일 집합은 `git ls-files --cached --others --exclude-standard`
+    (추적 파일과 Git이 무시하지 않는 추적 안 된 파일)이고, 베이스 잠금과 빌드 호출 스캔이 함께 쓴다. Git이 무시하는 경로만
+    건너뛴다: `manager/node_modules/`(`manager/.gitignore`), `.terraform/`(`csp/kakao-cloud/terraform/.gitignore`),
+    `.claude/`(루트 `.gitignore`)는 무시되기 때문에 건너뛰고, `.git`은 목록에 나오지 않으며, 그런 이름 아래에 커밋되거나
+    강제 추가된 파일은 스캔한다. CI(`CI` 또는 `GITHUB_ACTIONS` 설정)에서 Git이 저장소 루트를 나열하지 못하면 게이트가
+    실패한다. CI 밖이거나 루트가 Git 작업 트리의 최상위가 아니면(테스트 픽스처, worktree의 Git 디렉터리를 보지 못하는
+    컨테이너) 예전 네 이름 건너뛰기로 트리를 훑고 그렇다고 출력한다.
+  - *테스트(`make validate`):* `tests/test_content_lock_escapes.py`(테스트 7개)는 기록 없는 태그만 `FROM`을 쓴다: escape
+    재현과 변형 넷(대소문자·공백, CRLF, 백틱 이어쓰기로 쪼갠 키워드, `ARG` 뒤), UTF-8이 아닌 파일 셋, 실제 상한을 넘는
+    파일과 상한을 낮춘 채 `FROM`이 상한 뒤에 오는 파일(주석, `ARG`, 이어진 `FROM`), 새 Git 저장소에서 커밋된
+    `images/node_modules/build.txt`, `x/.claude/build.txt`, `x/.terraform/build.txt`, 무시된 디렉터리 아래 강제 추가 파일,
+    `untracked/node_modules/` 아래 추적 안 된 파일은 각각 실패한다; 무시되고 추적 안 된 `manager/node_modules/pkg/Dockerfile`은
+    건너뛴다; CI에서 나열할 수 없는 저장소 루트는 실패한다. 큰 Markdown·SQL·PNG·바이너리 파일은 잠기지 않고, 실제 저장소는
+    여전히 Dockerfile 5개뿐이다. D-UPS-18 머지(`3dee9e7`)에서 이 파일은 실패 14개다(크기 테스트는 첫 단언에서 멈춤); 오탐
+    없음 테스트 둘은 거기서도 통과한다. 게이트 자체 테스트도 escape·인코딩·잘림 규칙을 인라인으로 덮는다.
+  - *증명하는 것:* Git이 추적하거나 추가할 파일 중(Git 없이 CI 밖에서 돌면 네 이름을 뺀 훑은 트리), 어느 escape 문자로
+    읽든, 인코딩과 크기에 관계없이 텍스트가 Dockerfile 형태의 `FROM`(또는 `ARG` 뒤 `FROM`)으로 시작하는 모든 파일은 베이스
+    잠금을 받는다. *증명하지 않는 것:* 탐지는 첫 명령에 대한 휴리스틱이며 알려진 오탐이 있고, 모두 fail closed라 파일을
+    고치거나 기록해야 한다: `#` 제목이 아닌 첫 줄(제목은 주석으로 읽힘)이 "From scratch"나 "From docs:latest" 같은 문단인
+    Markdown 파일; "FROM t"로 시작하는 `.txt` 등의 파일; 스캔하는 셸·Makefile·YAML/JSON 파일의 heredoc·블록 스칼라 안에서
+    한 줄에 홀로 있는 SQL `FROM`(D-UPS-18 인라인 규칙). 빌더는 어떤 파일이든 읽을 수 있으므로(`docker build -f README.md .`)
+    Markdown도 내용 탐지를 유지한다; 지금 저장소의 Markdown 중 맞는 것은 없다. 실행 시 조립한 Dockerfile, 파서가 인식하지
+    못하는 빌드 호출, 저장소 밖 빌드는 D-UPS-18에 적은 대로 남는다. 로컬 훑기 대체 경로는 예전 건너뛰기 목록을 쓰므로 Git
+    없는 로컬 실행은 네 이름 아래 커밋된 파일을 놓칠 수 있다; CI는 그렇지 않다.
+  - *택하지 않은 대안:* (a) 백틱만 따르고 다른 escape 값은 fail closed: BuildKit은 백슬래시와 백틱만 받으므로 둘 다 시도하면
+    BuildKit이 빌드할 모든 파일을 덮는다; (b) `*.md`를 탐지에서 제외: 빌더가 Markdown 파일을 Dockerfile로 읽을 수 있으므로
+    유지하고 오탐을 공개했다; (c) 크기 무관하게 전체 읽기: 상한은 큰 바이너리에서 CI 시간을 묶고, 앞 구간 규칙은 답이 그
+    구간에 없으면 언제나 fail closed다.
+
+**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13·D-UPS-15·D-UPS-16·D-UPS-17·D-UPS-18·D-UPS-19 이후): digest 고정된 차트 이미지·Dockerfile 베이스·부트스트랩 이미지의 바이트(저장소 게이트는 배포 digest, Dockerfile 베이스 digest, 부트스트랩 이미지 digest를 `VERSIONS.md` 기록에 묶지만 이미지 바이트를 가져오지는 않음), SHA-256으로 잠긴 업스트림 매니페스트·차트·k3s 바이너리 안의 배포되는 태그만 있는 이미지 29개(나열 31개 중 2개는 Barman 오버레이가 digest로 대체; 인벤토리만 있고 고정 안 됨: 소유자 결정 D9),
 apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증). Vagrant 박스는 고정되었고 `scripts/up.sh` 사전 점검이 잠금과 대조한다(D-UPS-13). Vagrant 자체는 카탈로그 checksum을 검증한다.
 
 **다음 단계(이번 범위 밖):**
@@ -601,7 +646,10 @@ apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증
    스캔하는 Dockerfile을 읽어야 하고, 저장소 Dockerfile의 `ONBUILD`는 실패하며, `tests/`를
    부트스트랩처럼 스캔한다: 태그만이던 curl 점검 네 곳은 같은 태그의 digest로 고정했고 이미지를 쓰는 테스트 파일 14개 모두
    파일별로 기록했다(위 D-UPS-18 항목 참고). 고정된 베이스 이미지 안의 `ONBUILD` 트리거는 여전히 검사하지 않는다.
-10. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
+10. **D-UPS-19 완료(#103):** 내용 기반 잠금은 `# escape=` 지시문을 따르고, UTF-8이 아닌 파일과 상한을 넘는 파일을
+   탐지하며(첫 명령이 상한 뒤면 fail closed), Git이 무시하지 않는 모든 경로를 스캔하므로 `node_modules`, `.terraform`,
+   `.claude` 아래 커밋된 파일도 잠긴다; 알려진 휴리스틱 오탐은 공개했다(위 D-UPS-19 항목 참고).
+11. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
 
 ### D-UPS-8: Pod 시작 시 해시 검증 Python 잠금 파일 (2026-12-03)
 

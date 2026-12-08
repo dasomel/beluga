@@ -352,7 +352,9 @@ This section supersedes the rows and statements below where they disagree; secti
   - *Rule (bases):* every Dockerfile the supply-chain gate scans (`check-upstream-artifacts.py` discovery:
     `Dockerfile*`, `dockerfile`, `dockerfile.*`, `*.Dockerfile`, `*.dockerfile`, `Containerfile*`, `containerfile`,
     `containerfile.*`, not `*.dockerignore`, anywhere outside `terraform`, `.terraform`, `node_modules`, `.git`,
-    `.claude`) is read with the BuildKit-faithful parser of `dockerfile_verified_downloads.py` (D-UPS-14), and its
+    `.claude` at D-UPS-16; the base lock's discovery has changed since: D-UPS-18 dropped the `terraform` skip and added
+    content-based detection, and D-UPS-19 replaced the directory skip list with Git's ignore rules, while
+    `check-upstream-artifacts.py` itself still uses this list) is read with the BuildKit-faithful parser of `dockerfile_verified_downloads.py` (D-UPS-14), and its
     character, directive and keyword rules apply. Each external image it builds from, in `FROM`, `COPY --from=` and
     `RUN --mount=...,from=`, must be a literal `repo:tag@sha256:<64 hex>` equal to the one record for that Dockerfile in
     a `VERSIONS.md` table row, written as a backticked `<Dockerfile path> FROM <repo:tag@sha256:...>` token. The record
@@ -579,8 +581,8 @@ This section supersedes the rows and statements below where they disagree; secti
     `/usr/bin/docker build`, `docker --tlscacert ca.pem build`, `podman --cgroup-manager cgroupfs build`,
     `docker build -qf`, `docker-buildx build` and `redhat-actions/buildah-build` `containerfiles:`, and all passed). The
     base lock no longer depends on that: every file outside `.git`, `node_modules`, `.terraform` and `.claude` (Git
-    internals, vendored npm packages locked by D-UPS-12, the untracked provider cache, untracked agent worktrees) whose
-    text parses as a Dockerfile is base-locked whatever its name. "Parses as a Dockerfile" means: read with the D-UPS-14
+    internals, vendored npm packages locked by D-UPS-12, the untracked provider cache, untracked agent worktrees;
+    D-UPS-19 narrows this to Git-ignored paths) whose text parses as a Dockerfile is base-locked whatever its name. "Parses as a Dockerfile" means: read with the D-UPS-14
     parser (comments, blank lines and parser directives skipped, keywords in any case), the first instruction is `FROM`,
     or one or more `ARG` then `FROM`, and that `FROM` has the Dockerfile shape (optional `--` flags, one image word,
     optional `AS name`), so `from x import y` (Python) and SQL do not match. Such a file needs its
@@ -641,7 +643,8 @@ This section supersedes the rows and statements below where they disagree; secti
     Against the second D-UPS-18 commit (`9fad053`) the file gives 27 failures: the 24 new repro, naming and inline
     subtests and the 3 changed `build.txt` assertions (only the no-false-positive test passes there). The gate's
     self-test covers the same rules on inline fixtures.
-  - *What it proves:* every file in the repository (outside the four skipped directories) that parses as a Dockerfile,
+  - *What it proves:* every file in the repository (outside the four skipped directories; outside Git-ignored paths
+    since D-UPS-19) that parses as a Dockerfile,
     whatever its name, has every external base equal to its `VERSIONS.md` record, so a build of any such file uses a
     locked base however the build is invoked; a Dockerfile-shaped `FROM` line or one-line Dockerfile string in a scanned
     shell, Makefile or YAML/JSON file fails; build invocations the gate recognises (above) read a scanned Dockerfile and
@@ -671,7 +674,57 @@ This section supersedes the rows and statements below where they disagree; secti
     is stricter; (c) a `VERSIONS.md` row for the test probe image: the curl row already exists and its digest is the one
     the probes use.
 
-**Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16, D-UPS-17 and D-UPS-18): the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the 29 deployed tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (31 listed, of which the Barman overlay replaces 2 with digests; inventoried, not pinned: owner decision D9),
+- **D-UPS-19, content-lock detection escapes (#103, 2026-12-08):** closes the four Low notes of the D-UPS-18 review.
+  Each was a file BuildKit would build as a Dockerfile that the content-based base lock did not scan.
+  - *Gaps closed:* (1) a leading `# escape=` directive: with "# escape=`", the lines "FROM `" and
+    "  python:3.12-slim" are one `FROM` to BuildKit, but detection joined lines only on a backslash and saw `FROM` with
+    no image word; (2) a file that is not valid UTF-8 was skipped (BuildKit does not check the encoding); (3) a file
+    over the 4 MiB detection cap was skipped unread; (4) every path under a directory named `node_modules`, `.terraform`,
+    `.claude` or `.git` was skipped, so a committed `images/node_modules/build.txt` was not scanned.
+  - *Rules (`check-pin-enforcement.py` `repo_files`, `file_is_dockerfile_content`):* (1) when the leading comment block
+    has an `# escape=` directive (any case, blanks around `=`, leading blanks), detection also joins lines on a backtick,
+    and the file is locked when either reading gives a Dockerfile; the base lock then rejects the directive itself
+    (D-UPS-14 rule), so such a file always fails. (2) A file that is not valid UTF-8 is decoded with `surrogateescape`
+    for detection; if it parses as a Dockerfile it is locked and the base lock fails it as "not valid UTF-8". (3) A file
+    over the cap is judged by its first 4 MiB: a complete first non-`ARG` instruction decides; when the first non-`ARG`
+    instruction could still be `ARG` or `FROM` but is cut off, or the region holds only comments, blank lines and `ARG`s,
+    the file is treated as a Dockerfile (fail closed) and the base lock reads all of it. (4) The scanned file set is
+    `git ls-files --cached --others --exclude-standard` (tracked files plus untracked files Git does not ignore), used by
+    both the base lock and the build-invocation scan. Only Git-ignored paths are skipped: `manager/node_modules/`
+    (`manager/.gitignore`), `.terraform/` (`csp/kakao-cloud/terraform/.gitignore`) and `.claude/` (root `.gitignore`)
+    are skipped because they are ignored, `.git` is never listed, and a committed or force-added file under any such
+    name is scanned. Under CI (`CI` or `GITHUB_ACTIONS` set) a repository root Git cannot list fails the gate. Outside
+    CI, and for a root that is not the top of a Git work tree (test fixtures; a container that cannot see a worktree's
+    Git directory), the gate walks the tree with the old four-name skip list and prints a note saying so.
+  - *Tests (`make validate`):* `tests/test_content_lock_escapes.py` (7 tests) writes a tag-only `FROM` with no record:
+    the escape repro and four variants (case and spacing, CRLF, a keyword split across a backtick continuation, after
+    an `ARG`), three non-UTF-8 files, a file over the real cap and, with the cap lowered, files whose `FROM` comes after
+    the cap (comments, `ARG`s, a continued `FROM`), and in a fresh Git repository a committed
+    `images/node_modules/build.txt`, `x/.claude/build.txt`, `x/.terraform/build.txt`, a force-added file under an
+    ignored directory and an untracked file under `untracked/node_modules/` each fail; an ignored, untracked
+    `manager/node_modules/pkg/Dockerfile` is skipped; an unlistable repository root under CI raises. Large Markdown,
+    SQL, PNG and binary files are not locked, and the real repository still has exactly the 5 Dockerfiles. Against the
+    D-UPS-18 merge (`3dee9e7`) the file gives 14 failures (the size test stops at its first assertion); the two
+    no-false-positive tests pass there. The gate's self-test covers the escape, encoding and truncation rules inline.
+  - *What it proves:* among the files Git tracks or would add (and, for a run without Git outside CI, the walked tree
+    minus the four names), every file whose text, under either escape character and whatever its encoding or size,
+    starts with `FROM` (or `ARG`s then `FROM`) in Dockerfile shape is base-locked. *What it does not prove:* detection
+    is a heuristic over the first instruction and has known false positives, each of which fails closed and needs the
+    file changed or recorded: a Markdown file whose first line that is not a `#` heading (headings read as comments) is
+    a paragraph like "From scratch" or "From docs:latest"; a `.txt` or other file starting "FROM t"; and, in scanned
+    shell, Makefile and YAML/JSON files, a SQL `FROM` on a line of its own inside a heredoc or block scalar (the inline
+    rule of D-UPS-18). Markdown stays content-detected because a builder can be pointed at any file (`docker build -f
+    README.md .`); no Markdown file in the repository matches today. A Dockerfile assembled at run time, a build
+    invocation the parser does not recognise, and builds outside the repository remain as listed under D-UPS-18. The
+    local walk fallback keeps the old skip list, so a local run without Git can miss a committed file under one of the
+    four names; CI cannot.
+  - *Alternatives not chosen:* (a) honour only the backtick and fail closed on any other escape value: BuildKit accepts
+    only backslash and backtick, so trying both covers every file it would build; (b) skip `*.md` from detection: a
+    builder can read a Markdown file as a Dockerfile, so it was kept and its false positive disclosed; (c) read whole
+    files of any size: the cap bounds CI time on large binaries, and the leading-region rule fails closed whenever the
+    answer is not in that region.
+
+**Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16, D-UPS-17, D-UPS-18 and D-UPS-19): the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the 29 deployed tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (31 listed, of which the Barman overlay replaces 2 with digests; inventoried, not pinned: owner decision D9),
 and apt packages (signed by the OS package
 manager, not by this repository). The Vagrant box is pinned and checked against the lock by the `scripts/up.sh` preflight (D-UPS-13); Vagrant itself verifies the catalog checksum.
 
@@ -705,7 +758,11 @@ manager, not by this repository). The Vagrant box is pinned and checked against 
    Dockerfile fails, and `tests/` is scanned like the bootstrap: the four tag-only curl probes are pinned to the digest of
    the same tag and all 14 test files with an image are recorded per file (see the D-UPS-18 bullet above). `ONBUILD`
    triggers inside the locked base images are still not inspected.
-10. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
+10. **D-UPS-19 complete (#103):** the content-based lock honours a `# escape=` directive, detects non-UTF-8 and
+   oversized files (fail closed when the first instruction is past the cap), and scans every path Git does not ignore,
+   so a committed file under `node_modules`, `.terraform` or `.claude` is locked; known heuristic false positives are
+   disclosed (see the D-UPS-19 bullet above).
+11. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
    which would remove the last exception.
 
 ### D-UPS-8: hashed pod-start Python locks (2026-12-03)
