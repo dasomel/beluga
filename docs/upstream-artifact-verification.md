@@ -188,7 +188,11 @@ This section supersedes the rows and statements below where they disagree; secti
     character other than tab, newline and a line-final `\r` (C0, DEL, C1), on any other Go whitespace character
     (U+0085, U+00A0, U+1680, U+2000-U+200A, U+2028, U+2029, U+202F, U+205F, U+3000) and on U+FEFF other than the
     leading BOM, and a Dockerfile with a download `RUN` must be plain ASCII. Non-ASCII text such as Korean comments
-    stays valid in Dockerfiles without a download. The parser also trims with the full Go whitespace set, so it would
+    stays valid in Dockerfiles without a download. Every scanned Dockerfile also fails on the `escape` and `check`
+    parser directives and on a `syntax` directive other than exactly `docker/dockerfile:1` (used by the two Manager
+    images), found in the leading comment block with case-insensitive keys and blanks around `=`; and on an
+    instruction keyword that is not plain ASCII (BuildKit lower-cases keywords with Go's `strings.ToLower`, which
+    folds U+0130 to `i` and U+212A to `k`). The parser also trims with the full Go whitespace set, so it would
     still match BuildKit if that list were loosened. Under these rules the gate joins instructions as BuildKit does: a
     trailing backslash continues, the next line is appended with no separator, and blank and comment lines inside a
     continuation are skipped instead of ending it (the gate's own Dockerfile scan uses the same parser).
@@ -222,8 +226,12 @@ This section supersedes the rows and statements below where they disagree; secti
     Go's `unicode.IsSpace`: in a Dockerfile without a download, a continuation line such as `\x0b# x`, `\u3000# x` or a
     line of only NBSP ended the `RUN` for the gate while BuildKit skipped it and joined the next line, hiding a
     `curl ... | sh` (or a jar download, so that the file was not even treated as a download file). The parser now
-    trims with the Go set and those characters are rejected. Every repro from the three reviews is a negative fixture;
-    the gate's self-test covers the blank-line, form-feed and ideographic-space forms.
+    trims with the Go set and those characters are rejected. The fourth review (`f72d3a6`) found that a Dockerfile
+    without a download could still declare `` # escape=` ``, so BuildKit joined lines on a backtick while the gate joined
+    on `\` and a `curl ... | sh` was hidden (also on `main`), and that a keyword such as `ONBU\u0130LD` is a real
+    instruction to BuildKit; the directive and keyword rules above now apply to every scanned Dockerfile. Every repro
+    from the four reviews is a negative fixture; the gate's self-test covers the blank-line, form-feed,
+    ideographic-space and backtick-escape forms.
   - *Substitution test (offline, in `make validate`):* `tests/test_dockerfile_verified_downloads.py` extracts the hash
     list from the real Dockerfile, writes files with wrong bytes at those names under a temporary directory and runs the
     Dockerfile's own `printf ... | sha256sum -c -` pipeline (paths rewritten, under `sh`, when `sha256sum` exists) and a

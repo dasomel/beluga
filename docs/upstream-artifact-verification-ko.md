@@ -158,7 +158,10 @@
     (BuildKit은 빈 줄·주석 줄을 판단할 때 Go `unicode.IsSpace`로 자른다), 검사하는 모든 Dockerfile은 탭·줄바꿈·줄 끝 `\r` 외의
     제어 문자(C0, DEL, C1), 그 밖의 Go 공백 문자(U+0085, U+00A0, U+1680, U+2000-U+200A, U+2028, U+2029, U+202F, U+205F, U+3000),
     앞의 BOM이 아닌 U+FEFF가 있으면 실패하고, 다운로드 `RUN`이 있는 Dockerfile은 ASCII만 허용한다. 다운로드가 없는 Dockerfile의
-    한국어 주석 같은 비 ASCII 텍스트는 그대로 허용된다. 파서도 Go 공백 집합 전체로 자르므로 이 거부 목록을 나중에 완화해도
+    한국어 주석 같은 비 ASCII 텍스트는 그대로 허용된다. 검사하는 모든 Dockerfile은 또한 `escape`·`check` 파서 지시어와, 정확히
+    `docker/dockerfile:1`(Manager 이미지 두 개가 사용)이 아닌 `syntax` 지시어가 있으면 실패하며(앞쪽 주석 블록에서 키는 대소문자
+    무시, `=` 앞뒤 공백 허용으로 찾음), 순수 ASCII가 아닌 지시어 키워드도 실패한다(BuildKit은 Go `strings.ToLower`로 키워드를
+    소문자화하며 U+0130은 `i`, U+212A는 `k`가 된다). 파서도 Go 공백 집합 전체로 자르므로 이 거부 목록을 나중에 완화해도
     BuildKit과 맞는다. 이 규칙 아래에서 게이트는 BuildKit과 같이 지시어를 이어 붙인다: 줄 끝 백슬래시는 이어쓰기이고, 다음 줄은 구분자 없이
     붙으며, 이어쓰기 안의 빈 줄·주석 줄은 지시어를 끝내지 않고 건너뛴다(게이트 자신의 Dockerfile 검사도 같은 파서를 쓴다). 다운로드 `RUN`은 따옴표와
     백슬래시를 지운 뒤에도 `curl`이나 `wget`이 나오는 `RUN`이다(`c'u'rl`). 다운로드 `RUN`은 `set -e`(`-eu`, `-o errexit`)로
@@ -184,8 +187,10 @@
     줄·문자 규칙과 파일 허용 목록을 쓴다. 세 번째 리뷰(`8501c7f`)에서는 파서가 스페이스와 탭만 잘랐지만 BuildKit은 Go
     `unicode.IsSpace`로 자르므로, 다운로드가 없는 Dockerfile에서 `\x0b# x`, `\u3000# x`, NBSP만 있는 줄 같은 이어쓰기 줄이 게이트에서는
     `RUN`을 끝냈고 BuildKit은 건너뛰고 다음 줄을 붙여 `curl ... | sh`(또는 jar 다운로드라 파일이 다운로드 파일로 인식조차 안 됨)를
-    숨겼다. 이제 파서는 Go 집합으로 자르고 그 문자들은 거부된다. 세 리뷰의 재현 사례는 모두 음성 픽스처이고, 게이트 self-test가 빈 줄·
-    폼 피드·전각 공백 형태를 덮는다.
+    숨겼다. 이제 파서는 Go 집합으로 자르고 그 문자들은 거부된다. 네 번째 리뷰(`f72d3a6`)에서는 다운로드가 없는 Dockerfile이 여전히
+    `` # escape=` ``를 선언할 수 있어 BuildKit은 백틱으로, 게이트는 `\`로 줄을 이어 `curl ... | sh`가 숨겨졌고(`main`에도 있던 문제),
+    `ONBU\u0130LD` 같은 키워드가 BuildKit에는 실제 지시어였다. 이제 위의 지시어·키워드 규칙이 검사하는 모든 Dockerfile에 적용된다.
+    네 리뷰의 재현 사례는 모두 음성 픽스처이고, 게이트 self-test가 빈 줄·폼 피드·전각 공백·백틱 escape 형태를 덮는다.
   - *바꿔치기 테스트(오프라인, `make validate`에 포함):* `tests/test_dockerfile_verified_downloads.py`가 실제 Dockerfile에서
     해시 목록을 뽑고, 임시 디렉터리 아래 그 이름으로 틀린 바이트의 파일을 만든 뒤, Dockerfile 자신의
     `printf ... | sha256sum -c -` 파이프라인(경로를 바꿔 `sh`로, `sha256sum`이 있을 때)과 `hashlib` 재구현을 실행한다: 둘 다

@@ -14,7 +14,9 @@ separator), and comment lines and blank lines inside a continuation are skipped 
 and BuildKit disagree on other line breaks and whitespace, every scanned Dockerfile must not contain a control
 character other than tab, newline and a line-final `\r` (C0, DEL, C1), any other Go whitespace character (U+0085,
 U+00A0, U+1680, U+2000-U+200A, U+2028, U+2029, U+202F, U+205F, U+3000) or a U+FEFF other than the leading BOM, and a
-Dockerfile with a download `RUN` must be plain ASCII. Within those rules the parsers agree; outside them the file is
+Dockerfile with a download `RUN` must be plain ASCII. Every scanned Dockerfile also rejects the `escape` and `check`
+parser directives, a `syntax` directive other than `docker/dockerfile:1`, and a non-ASCII instruction keyword. Within
+those rules the parsers agree; outside them the file is
 rejected.
 
 A download `RUN` is any `RUN` whose text mentions `curl`/`wget`, also after removing shell quotes and backslashes
@@ -74,6 +76,9 @@ ALLOWED_ARGS = frozenset({"VCS_REF"})
 PINNED_FROM = re.compile(r"^(?:--platform=[A-Za-z0-9_/.-]+\s+)?[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}"
                          r"(?:\s+[Aa][Ss]\s+[A-Za-z][A-Za-z0-9_.-]*)?$")
 DIRECTIVE = re.compile(r"^\s*#\s*(syntax|escape|check)\s*=", re.I)
+# Leading parser-directive block (BuildKit: `# key=value`, key case-insensitive, blanks around `=` allowed).
+DIRECTIVE_LINE = re.compile(r"^#[ \t]*([A-Za-z][A-Za-z0-9_-]*)[ \t]*=[ \t]*(.*?)[ \t]*$")
+ALLOWED_SYNTAX = "docker/dockerfile:1"
 CONTINUATION = re.compile(r"\\[ \t]*$")
 DOCKERFILE_GLOBS = ("Dockerfile*", "dockerfile", "dockerfile.*", "*.Dockerfile", "*.dockerfile", "Containerfile*",
                     "containerfile", "containerfile.*")
@@ -195,6 +200,50 @@ def instructions(text: str):
         buffer = None
     if buffer is not None:
         yield _split(start, buffer)
+
+
+def directive_findings(text: str) -> list:
+    """Parser directives in the leading comment block of any scanned Dockerfile: `escape` (BuildKit would join lines on
+    another character than this parser) and `check` fail, and `syntax` is allowed only as exactly
+    `docker/dockerfile:1`. The scan continues over every leading comment and blank line (BuildKit stops earlier), which
+    can only find more."""
+    findings = []
+    for number, line in enumerate(split_lines(text), 1):
+        stripped = line.strip(GO_SPACE)
+        if not stripped:
+            continue
+        if not stripped.startswith("#"):
+            break
+        match = DIRECTIVE_LINE.match(stripped)
+        if not match:
+            continue
+        key, value = match.group(1).lower(), match.group(2)
+        if key in ("escape", "check"):
+            findings.append(Finding("directive", number, f"`# {key}=` parser directive is not allowed: it changes how "
+                                                         f"BuildKit reads the file compared with this gate"))
+        elif key == "syntax" and value != ALLOWED_SYNTAX:
+            findings.append(Finding("directive", number, f"`# syntax={value}` is not allowed: only "
+                                                         f"`# syntax={ALLOWED_SYNTAX}` (a custom frontend parses the "
+                                                         f"file its own way)"))
+    return findings
+
+
+def keyword_findings(text: str) -> list:
+    """An instruction keyword must be ASCII letters: BuildKit lower-cases keywords with Go's strings.ToLower, which
+    folds U+0130 to `i` and U+212A to `k`, so `ONBUİLD` or `WORKDİR` are real instructions to Docker."""
+    findings = []
+    for number, keyword, args in instructions(text):
+        if keyword:
+            continue
+        token = args.split(None, 1)[0] if args.split() else args
+        if not token.isascii():
+            findings.append(Finding("keyword", number, f"instruction keyword {token!r} is not plain ASCII"))
+    return findings
+
+
+def common_findings(text: str) -> list:
+    """Rules for every scanned Dockerfile (download files get the stricter ones in check_dockerfile)."""
+    return character_findings(text, ascii_only=False) + directive_findings(text) + keyword_findings(text)
 
 
 def _split(start: int, code: str):
