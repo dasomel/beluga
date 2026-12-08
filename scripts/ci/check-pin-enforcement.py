@@ -301,13 +301,114 @@ def base_growth_errors(ref: str | None) -> list[str]:
     return check_base_growth(base_repos, int(m.group(1)), set(load_baseline()), BASELINE_CEILING)
 
 
-def collect_refs(imm) -> set[str]:
+# D-UPS-15 review: the values layering every real Application uses. Roots: the Vagrant default set, each profile
+# overlay (Kustomize, patches Application valueFiles) and each CSP directory source. A root with a Kustomization file
+# is rendered with `kubectl kustomize`; any other root is read as plain Application YAML.
+APP_ROOT_GLOBS = ("gitops/apps", "gitops/profiles/*", "csp/*/gitops/apps")
+CHART_SOURCE = re.compile(r"gitops/charts/(?P<chart>[A-Za-z0-9][A-Za-z0-9._-]*)/?")
+HELM_KEYS = {"valueFiles", "parameters", "values", "valuesObject"}
+MIN_APPLICATION_RENDERS = 6  # Vagrant default, Vagrant full profile, Kakao: beluga-platform + beluga-data each
+
+
+def application_roots(root: Path = REPO_ROOT) -> list[Path]:
+    roots = sorted({d for pattern in APP_ROOT_GLOBS for d in root.glob(pattern) if d.is_dir()})
+    if not roots:
+        raise RuntimeError("no Application roots found — digest lock coverage silently vanished")
+    return roots
+
+
+def application_docs(app_root: Path) -> list[dict]:
+    kustomization = [app_root / n for n in ("Kustomization", "kustomization.yaml", "kustomization.yml")
+                     if (app_root / n).is_file()]
+    if kustomization:
+        result = subprocess.run(["kubectl", "kustomize", str(app_root)], capture_output=True, text=True,
+                                env={**os.environ, "KUBECONFIG": os.devnull})
+        if result.returncode != 0:
+            raise RuntimeError(f"kubectl kustomize {app_root} failed: {result.stderr.strip()}")
+        text = result.stdout
+    else:
+        text = "\n---\n".join(path.read_text(encoding="utf-8")
+                              for path in sorted(app_root.glob("*.y*ml")))
+    return [d for d in yaml.safe_load_all(text) if isinstance(d, dict) and d.get("kind") == "Application"]
+
+
+def application_render_args(app: dict, label: str, root: Path, tmp: Path) -> list[tuple[str, str, list[str], set[Path]]]:
+    """(label, chart, helm args, value files used) for each in-repo chart source of one Application. Fails closed on
+    a missing values file, a values file outside the repository or an unsupported helm option."""
+    spec = app.get("spec") or {}
+    sources = spec.get("sources") or ([spec["source"]] if spec.get("source") else [])
+    out = []
+    for index, src in enumerate(sources):
+        match = CHART_SOURCE.fullmatch(str(src.get("path") or ""))
+        if not match:
+            continue  # remote chart (Helm pins are checked above) or a directory of Applications
+        chart = match.group("chart")
+        chart_dir = root / "gitops" / "charts" / chart
+        helm = src.get("helm") or {}
+        unknown = set(helm) - HELM_KEYS
+        if unknown:
+            raise ValueError(f"{label}: unsupported helm option(s) {sorted(unknown)} — teach the digest lock to render them")
+        args, used = [], set()
+        for vf in helm.get("valueFiles") or []:
+            path = (chart_dir / str(vf)).resolve()
+            if not path.is_relative_to(root.resolve()) or not path.is_file():
+                raise ValueError(f"{label}: valueFiles entry {vf!r} is not a file in the repository")
+            args += ["-f", str(path)]
+            used.add(path)
+        for key in ("values", "valuesObject"):
+            if key in helm:
+                inline = tmp / f"{label.replace('/', '_')}-{index}-{key}.yaml"
+                body = helm[key] if isinstance(helm[key], str) else yaml.safe_dump(helm[key])
+                inline.write_text(body, encoding="utf-8")
+                args += ["-f", str(inline)]
+        for param in helm.get("parameters") or []:
+            flag = "--set-string" if param.get("forceString") else "--set"
+            args += [flag, f"{param['name']}={param['value']}"]
+        out.append((f"{label}/{chart}", chart, args, used))
+    return out
+
+
+def application_refs(imm, root: Path = REPO_ROOT) -> tuple[set[str], int]:
+    """Images of every chart render a real Application produces, with its own values layering. Every values overlay
+    in the charts (other than the chart default values.yaml) and every gitops/values file must be used by at least
+    one Application, so a new overlay cannot ship unrendered."""
+    refs: set[str] = set()
+    used: set[Path] = set()
+    renders = 0
+    with tempfile.TemporaryDirectory(prefix="digest-lock-apps-") as tmp:
+        for app_root in application_roots(root):
+            for app in application_docs(app_root):
+                label = f"{app_root.relative_to(root)}:{(app.get('metadata') or {}).get('name')}"
+                for name, chart, args, files in application_render_args(app, label, root, Path(tmp)):
+                    result = subprocess.run(["helm", "template", chart, str(root / "gitops" / "charts" / chart), *args],
+                                            capture_output=True, text=True, check=True,
+                                            env={**os.environ, "KUBECONFIG": os.devnull})
+                    found = imm.extract_images_from_yaml(result.stdout)
+                    if not found:
+                        raise RuntimeError(f"{name}: rendered zero images — coverage silently vanished")
+                    refs.update(found)
+                    used |= files
+                    renders += 1
+    if renders < MIN_APPLICATION_RENDERS:
+        raise RuntimeError(f"only {renders} Application chart render(s), expected at least {MIN_APPLICATION_RENDERS}")
+    overlays = {p.resolve() for p in (root / "gitops" / "values").glob("*.y*ml")}
+    overlays |= {p.resolve() for p in (root / "gitops" / "charts").glob("*/values*.y*ml") if p.name != "values.yaml"}
+    for path in sorted(overlays - used):
+        raise ValueError(f"values file {path.relative_to(root.resolve())} is not used by any Application, so the "
+                         "digest lock does not render it — reference it from an Application or delete it")
+    return refs, renders
+
+
+def collect_refs(imm, root: Path = REPO_ROOT) -> set[str]:
     refs: set[str] = set()
     for _label, chart, overrides in imm.RENDER_COMBOS:
         found = imm.extract_images_from_yaml(imm.render(chart, overrides))
         if not found:
             raise RuntimeError(f"{chart}: rendered zero images — coverage silently vanished")
         refs.update(found)
+    app_refs, renders = application_refs(imm, root)
+    print(f"Digest lock: {renders} Application chart render(s) with their own valueFiles (D-UPS-15)")
+    refs.update(app_refs)
     for path in imm.plain_manifest_paths():
         refs.update(imm.extract_images_from_yaml(path.read_text(encoding="utf-8")))
     for py in imm.dag_paths():
@@ -438,6 +539,27 @@ def self_test(imm) -> int:
         pass
     else:
         raise ValueError("self-test failed: a VERSIONS.md without pins must fail closed")
+
+    with tempfile.TemporaryDirectory(prefix="app-args-selftest-") as tmp:
+        root = Path(tmp)
+        (root / "gitops/charts/c").mkdir(parents=True)
+        (root / "gitops/values").mkdir()
+        (root / "gitops/values/v.yaml").write_text("a: 1\n")
+        app = lambda helm: {"kind": "Application", "spec": {"source": {"path": "gitops/charts/c", "helm": helm}}}
+        [(_n, chart, args, used)] = application_render_args(
+            app({"valueFiles": ["../../values/v.yaml"], "parameters": [{"name": "x", "value": "1"}],
+                 "valuesObject": {"y": 2}}), "t", root, root)
+        expect(chart == "c" and args[:2] == ["-f", str((root / "gitops/values/v.yaml").resolve())]
+               and "--set" in args and "x=1" in args and len(used) == 1, f"application args: {args}")
+        for bad in ({"valueFiles": ["../../values/missing.yaml"]}, {"valueFiles": ["../../../../../etc/hosts"]},
+                    {"fileParameters": []}, {"ignoreMissingValueFiles": True}):
+            try:
+                application_render_args(app(bad), "t", root, root)
+            except ValueError:
+                continue
+            raise ValueError(f"self-test failed: Application helm {bad} must fail closed")
+        remote = {"kind": "Application", "spec": {"source": {"chart": "x", "repoURL": "https://r", "targetRevision": "1.0.0"}}}
+        expect(application_render_args(remote, "t", root, root) == [], "remote chart source is not a local render")
 
     base = {"docker.io/a/b": "r"}
     ok = {"docker.io/a/b:1.0", "docker.io/c/d:2@sha256:" + "0" * 64}

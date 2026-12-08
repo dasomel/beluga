@@ -2,9 +2,11 @@
 """D-UPS-15 (#103): substituting a pinned image digest fails CI.
 
 Every digest-pinned image the charts, plain GitOps manifests and Airflow DAGs deploy must carry the exact
-`repo:tag@sha256:` pin recorded in VERSIONS.md (scripts/ci/check-pin-enforcement.py, evaluate_digest_lock). These
-tests run the real collection path (helm render of both charts, plain manifests, DAG ast scan) on a temporary copy of
-gitops/ in which one digest is replaced by another well-formed digest, and assert that the gate fails.
+`repo:tag@sha256:` pin recorded in VERSIONS.md (scripts/ci/check-pin-enforcement.py, evaluate_digest_lock). The charts
+are rendered both with the fixed combos and with the valueFiles of every real Application (Vagrant default, the full
+profile overlay, Kakao). These tests run that real collection path on a temporary copy of gitops/ and the CSP
+Application roots in which one digest is replaced or overridden by another well-formed digest, and assert that the gate
+fails.
 
 Evidence class: static/render only. The gate binds the deployed digest to the reviewed source; it does not pull image
 bytes. Byte integrity at pull time is enforced by the container runtime (content-addressed digest), not by this test.
@@ -35,6 +37,12 @@ SITES = (
     ("charts/beluga-data/templates/14-flink-jobs.yaml", "ghcr.io/dasomel/beluga-flink:"),
     ("charts/beluga-data/files/dags/dbt_shop_medallion.py", 'image="ghcr.io/dasomel/beluga-dbt:'),
 )
+# Overlays that only some Applications load: an override appended there reaches only those renders.
+OVERRIDES = (
+    ("charts/beluga-platform/values-kakao.yaml", "observability:\n  grafana:\n    image: grafana/grafana:13.3.0@{d}\n"),
+    ("values/domain-kakao.yaml", "trino:\n  image: trinodb/trino:483@{d}\n"),
+    ("values/shop-generator-lab.yaml", "trino:\n  image: trinodb/trino:483@{d}\n"),
+)
 
 
 def flip(digest: str) -> str:
@@ -52,11 +60,22 @@ class ImageDigestLockTests(unittest.TestCase):
     def lock_errors(self, refs, versions_text=VERSIONS):
         return pin.evaluate_digest_lock(refs, pin.load_versions_pins(versions_text), imm)
 
-    def collect_from_copy(self, rel: str, marker: str):
-        """Copy gitops/, substitute the first digest after `marker` in `rel`, return (refs, old, new)."""
+    def copy_tree(self) -> Path:
+        """A temporary root with gitops/ and every CSP gitops/ tree (the Application roots)."""
         tmp = Path(tempfile.mkdtemp(prefix="digest-lock-"))
         self.addCleanup(shutil.rmtree, tmp, True)
         shutil.copytree(ROOT / "gitops", tmp / "gitops")
+        for csp in sorted((ROOT / "csp").glob("*/gitops")):
+            shutil.copytree(csp, tmp / csp.relative_to(ROOT))
+        return tmp
+
+    def collect(self, tmp: Path):
+        with patch.object(imm, "GITOPS_ROOT", tmp / "gitops"):
+            return pin.collect_refs(imm, tmp)
+
+    def collect_from_copy(self, rel: str, marker: str):
+        """Copy the trees, substitute the first digest after `marker` in gitops/`rel`, return (refs, old, new)."""
+        tmp = self.copy_tree()
         path = tmp / "gitops" / rel
         text = path.read_text(encoding="utf-8")
         start = text.index(marker)
@@ -66,8 +85,7 @@ class ImageDigestLockTests(unittest.TestCase):
         new = flip(old)
         at = text.index(old, start)
         path.write_text(text[:at] + new + text[at + len(old):], encoding="utf-8")
-        with patch.object(imm, "GITOPS_ROOT", tmp / "gitops"):
-            return pin.collect_refs(imm), old, new
+        return self.collect(tmp), old, new
 
     def test_repository_passes_and_every_deployed_image_is_digest_locked(self):
         self.assertGreaterEqual(len(self.refs), 26)
@@ -90,6 +108,42 @@ class ImageDigestLockTests(unittest.TestCase):
                 errors = self.lock_errors(refs)
                 self.assertTrue(any(new in e and "digest substitution" in e for e in errors), errors)
                 self.assertFalse(any(old in e and "substitution" not in e for e in errors), errors)
+
+    def test_override_in_an_application_values_overlay_fails(self):
+        """values-kakao.yaml and gitops/values/* reach only the Applications that list them (review finding)."""
+        for rel, body in OVERRIDES:
+            with self.subTest(overlay=rel):
+                tmp = self.copy_tree()
+                path = tmp / "gitops" / rel
+                path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + body.format(d=OTHER),
+                                encoding="utf-8")
+                refs = self.collect(tmp)
+                self.assertTrue(any(OTHER in ref for ref in refs), f"{rel}: override was not rendered")
+                errors = self.lock_errors(refs)
+                self.assertTrue(any(OTHER in e and "digest substitution" in e for e in errors), errors)
+
+    def test_values_overlay_no_application_renders_fails(self):
+        tmp = self.copy_tree()
+        (tmp / "gitops/values/unused-overlay.yaml").write_text("trino:\n  image: trinodb/trino:483@" + OTHER + "\n")
+        with self.assertRaisesRegex(ValueError, "unused-overlay.yaml is not used by any Application"):
+            self.collect(tmp)
+
+    def test_application_values_file_that_is_missing_fails(self):
+        tmp = self.copy_tree()
+        app = tmp / "csp/kakao-cloud/gitops/apps/beluga-data.yaml"
+        app.write_text(app.read_text(encoding="utf-8").replace(
+            "        - ../../values/profile-full.yaml\n",
+            "        - ../../values/profile-full.yaml\n        - ../../values/not-there.yaml\n"), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "not-there.yaml"):
+            self.collect(tmp)
+
+    def test_every_real_application_is_rendered(self):
+        _refs, renders = pin.application_refs(imm)
+        apps = sum(1 for app_root in pin.application_roots() for _ in pin.application_docs(app_root)
+                   if any(pin.CHART_SOURCE.fullmatch(str(src.get("path") or ""))
+                          for src in (_["spec"].get("sources") or [_["spec"].get("source") or {}])))
+        self.assertEqual(renders, apps)
+        self.assertGreaterEqual(renders, 6)
 
     def test_versions_only_digest_change_fails(self):
         trino = next(ref for ref in self.refs if ref.startswith("trinodb/trino:"))
