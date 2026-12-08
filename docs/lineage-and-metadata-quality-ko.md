@@ -4,11 +4,31 @@
 
 이슈 #19("데이터 리니지와 메타데이터 품질 통제 수립")를 참조한다.
 
-> **상태: 제안(PROPOSAL). 문서 전용.** 이 문서는 매니페스트, DAG, 스크립트, 정책, `VERSIONS.md` 값을 변경하지 않는다.
+> **상태: 제안(PROPOSAL), 일부 구현됨**([구현됨](#구현됨-2026-12-08-l1-선언형-계보와-steward-d-pii-3) 참고).
+> 제안 절들은 매니페스트, DAG, 스크립트, 정책, `VERSIONS.md` 값을 변경하지 않았다.
 > 저장소에 관한 서술은 커밋 `9f74c2b`에서 읽은 `file:line`을 붙였다. "라이브" 서술은 2026-10-07에 읽기 전용
 > `kubectl`로 확인한 값이며, 그 밖의 런타임 사실은 **라이브 미검증**으로 표시한다. 외부 사실은 `[S#]`로 인용하며
 > ([출처](#출처) 참고, 접근일 2026-10-07), 업스트림이 침묵하는 곳은 **공식 권고 없음** 또는
 > **읽은 페이지에 없음**으로 적는다. **제안**으로 표시한 항목은 구현되지 않았다.
+
+## 구현됨 (2026-12-08): L1 선언형 계보와 `steward` (D-PII-3)
+
+후속 작업 1을 **`layer`를 빼고** 마쳤다(`layer`는 메달리온 Q1을 기다린다). 이 문서의 나머지는 원래 제안이며 기록으로
+남긴다. 그 안의 "현재 상태"와 "다섯 테이블" 서술은 커밋 `9f74c2b` 기준이다.
+
+- [`policies/data-standards.yaml`](../policies/data-standards.yaml)은 테이블마다 `steward`(팀 식별자, 현재 `data-platform`)를
+  요구하고 계보를 선언한다: 각 테이블과 새 `transport_sources` 목록의 각 항목(Kafka 토픽 `cdc.shop.public.customers`,
+  `cdc.shop.public.orders`, `events.clickstream`; Flink 잡 `cdc_customers`, `cdc_orders`, `events_sessionization`)은
+  `root: <사유>` 또는 `derived_from: [<id>]` 중 하나를 갖는다. 루트는 PostgreSQL 테이블 3개(기록 시스템)와 clickstream
+  토픽(생성기가 생산)이다. Flink 잡과 Flink·dbt가 만드는 테이블은 루트가 될 수 없다. dbt 출력 `silver_shop.orders`와 `gold_shop.daily_revenue`를 등록했으므로(컬럼은
+  `dbt/models/schema.yml`에서 읽음) `public.orders -> cdc.shop.public.orders -> cdc_orders -> lake.orders -> silver_shop.orders -> gold_shop.daily_revenue`
+  사슬이 선언된다.
+- `scripts/ci/check-data-standards.py`(`make validate`)는 `steward` 누락, 선언되지 않은 id, 순환, `root`와 `derived_from`이
+  둘 다 없거나 둘 다 있는 노드, `name`이 `evidence` 파일에서 따옴표로 둘러싼 온전한 토큰이나 `name:`/`topicName:` 값이 아닌 전송 노드, `iceberg.<+schema>.<모델>`이 아닌 dbt 등록 id, 그리고
+  [`pii-classification-enforcement-ko.md`](pii-classification-enforcement-ko.md)(구현됨 절)의 PII 전파 규칙 위반에서 실패한다.
+  각 경우를 자체 테스트 픽스처가 다룬다.
+- 하지 않은 것: `layer`, 거버넌스 보고서(작업 2), 런타임·OpenMetadata 계보(L2, L3), 그리고 #88의 정적 컬럼 계보 보고서([`column-lineage.md`](column-lineage.md), Flink SQL 대상 L4의 첫 슬라이스)와의 연결(전파 검사는 그 보고서를 읽지 않는다). 선언된 간선은 존재와
+  비순환만 검사한다. Flink SQL이나 dbt `ref()` 그래프와 비교하지 않으므로 틀렸지만 존재하는 간선은 통과한다. 증거 등급: 정적.
 
 관련 문서: [`medallion-architecture-ko.md`](medallion-architecture-ko.md)(5.1, 5.2, 6절), [`data-standards-ko.md`](data-standards-ko.md),
 [`data-lifecycle-policy-ko.md`](data-lifecycle-policy-ko.md)(2.6절, 카탈로그 메타데이터), [`pii-classification-enforcement-ko.md`](pii-classification-enforcement-ko.md),
@@ -80,16 +100,16 @@
 |---|---|---|
 | `owner`, `classification`, `description`, `retention`, `freshness` | 테이블 | 존재 |
 | `description`, `classification` | 컬럼 | 존재 |
-| `steward` | 테이블 | 제안(필수) |
+| `steward` | 테이블 | **구현됨**(필수, D-PII-3) |
 | `layer` (`bronze|silver|gold`, 메달리온 기준) | 테이블 | 제안; 메달리온 Q1이 결정되기 전까지 현재 `lake` 네임스페이스는 `legacy` |
-| `derived_from` (레지스트리 테이블 id 또는 선언된 전송 원천의 목록) | 테이블 | 제안 |
+| `derived_from` (레지스트리 테이블 id 또는 선언된 전송 원천의 목록) | 테이블 | **구현됨**(D-PII-3; 또는 `root: <사유>`) |
 | 스키마 | 테이블 | DDL에서 도출(존재); 버전 번호는 여기서 제안하지 **않으며** 계약([`data-contract-standard-ko.md`](data-contract-standard-ko.md))에 속한다 |
 
 같은 필드가 데이터 계약에 공급되며, 계약은 이를 재정의해서는 안 된다.
 
 ### 4.2 리니지
 
-- **L1, 선언된 리니지(첫 산출물).** 테이블별 `derived_from`과 작은 `transport_sources` 목록(데이터셋이 아닌 노드로서의 Kafka 토픽과 Flink 잡 이름). 정적 검사가 참조된 모든 id의 존재를 확인한다.
+- **L1, 선언된 리니지(첫 산출물).** 테이블별 `derived_from`과 작은 `transport_sources` 목록(데이터셋이 아닌 노드로서의 Kafka 토픽과 Flink 잡 이름). 정적 검사가 참조된 모든 id의 존재를 확인한다. 등록된 테이블 8개 모두(원래 제안은 5개로 셌다)에 순환 검사와 함께 **구현됨(D-PII-3)**.
   런타임 도구 없이 5개 테이블 전부의 테이블 단위 리니지를 제공하며 Flink 1.20 SQL에서도 동작한다.
 - **L2, 카탈로그 가시성.** OpenMetadata가 활성일 때 reconcile 잡이 L1 간선을 푸시한다(리니지 API 또는 UI가 지원하는 경로; API 엔드포인트는 **읽은 페이지에 문서화되어 있지 않으므로** [S1] 구현 전에 1.13.3 기준으로 확인해야 한다).
 - **L3, 런타임 이벤트(선택).** Airflow OpenLineage 프로바이더에서 OpenMetadata의 OpenLineage 커넥터로, Airflow 3.3.0 지원이 확인된 뒤에만 [S3, S5]. Flink 런타임 리니지는 SQL을 지원하는 Flink 버전을 기다린다 [S4].
@@ -130,8 +150,8 @@
 
 | 테스트 | 유형 | 통과 조건 |
 |---|---|---|
-| `derived_from` id 존재 / 순환 없음 | 정적, `make validate` | 끊어진 id에서 실패 |
-| `steward`/`layer`가 없는 레지스트리 테이블 | 정적 부정 | 실패 |
+| `derived_from` id 존재 / 순환 없음 | 정적, `make validate` | 끊어진 id에서 실패(**구현됨**, D-PII-3 픽스처) |
+| `steward`/`layer`가 없는 레지스트리 테이블 | 정적 부정 | 실패(**`steward`는 구현됨**, `layer`는 아직) |
 | 테스트 Iceberg 테이블에 컬럼 추가 | 라이브 | 드리프트 검사가 추가 경고를 보고; 컬럼 삭제는 실패를 보고 |
 | 테스트 테이블의 Flink 잡 중지 | 라이브 | 선언된 목표와 유예 이후 최신성 상태가 stale이 됨 |
 | Lakekeeper에서 테스트 테이블 삭제 | 라이브 | 오래된 레지스트리 항목으로 보고; OpenMetadata 고아 보고(활성 시) |
@@ -151,7 +171,7 @@
 
 ## 후속 구현 작업 (순서대로)
 
-1. 레지스트리와 검사기에 `steward`, `layer`, `derived_from`, `transport_sources` 추가. 테스트: 부정 픽스처 실패.
+1. **`layer`를 빼고 완료(D-PII-3).** 레지스트리와 검사기에 `steward`, `layer`, `derived_from`, `transport_sources` 추가. 테스트: 부정 픽스처 실패.
 2. 레지스트리로부터 거버넌스 보고서 생성(owner, classification, 리니지, 최신성 목표). 테스트: 보고서가 5개 테이블 모두 나열.
 3. Trino `information_schema`를 통한 라이브 스키마 드리프트 검사. 테스트: 위의 컬럼 추가/삭제 케이스.
 4. `operation` 필터를 둔 `$snapshots` 기반 최신성 검사. 테스트: 잡 중지 케이스.

@@ -44,7 +44,7 @@ def load_policy(path: Path) -> dict:
         raise ValueError(f"cannot load data standards policy {path}: {exc}") from exc
     if not isinstance(data, dict):
         raise ValueError("policy must be a mapping")
-    for key in ("schema_sources", "tables", "baselines"):
+    for key in ("schema_sources", "tables", "transport_sources", "baselines"):
         if not isinstance(data.get(key), list):
             raise ValueError(f"policy {key} must be a list")
     naming, metadata = data.get("naming"), data.get("metadata")
@@ -323,11 +323,80 @@ def metadata_score(table: dict, table_required: list[str], column_required: list
     return present, total, (100 * present / total if total else 0), missing
 
 
-def matching_objects(root: Path, sources: list[dict]) -> dict[tuple[str, str], tuple[dict[str, str], str | None]]:
+def parse_dbt_models(path: Path) -> dict[str, tuple[dict[str, str | None], str | None]]:
+    """D-PII-3: read dbt model outputs and their declared columns from a dbt properties file.
+
+    dbt models are SELECTs, not DDL, so their governed columns are the ones declared in the
+    properties file (`models[].columns[].name`). Column types are not declared there, so each
+    type is None and the suffix-type rule is skipped for it. Cost: the check trusts the declared
+    column list, not the compiled relation (check-dbt-project.py owns model behaviour).
+    """
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        raise ValueError(f"cannot load dbt properties {path}: {exc}") from exc
+    models = data.get("models") if isinstance(data, dict) else None
+    if not isinstance(models, list):
+        raise ValueError(f"{path}: dbt properties file has no models list")
+    found = {}
+    for model in models:
+        if not isinstance(model, dict) or not isinstance(model.get("name"), str):
+            raise ValueError(f"{path}: every dbt model requires a name")
+        columns = model.get("columns")
+        names = [item.get("name") for item in columns or [] if isinstance(item, dict)]
+        if not names or not all(isinstance(name, str) and name for name in names):
+            found[model["name"]] = {}, "unsupported dbt model: no declared column names"
+            continue
+        found[model["name"]] = {name: None for name in names}, None
+    return found
+
+
+def dbt_model_schema(root: Path, properties: str, model: str) -> tuple[str | None, str | None]:
+    """D-PII-3: return (schema, error) for a dbt model from its folder's `+schema` in dbt_project.yml.
+
+    Assumes the properties file sits in the project's model directory and that the project's
+    generate_schema_name macro uses the custom schema verbatim (dbt/macros, D-DBT-1). A model that
+    sets `config(...)` in its SQL, or has no folder-level `+schema`, is not determinable and fails.
+    """
+    models_dir = (root / properties).parent
+    project_file = models_dir.parent / "dbt_project.yml"
+    try:
+        project = yaml.safe_load(project_file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError):
+        return None, f"cannot read {project_file.relative_to(root).as_posix()}"
+    if not isinstance(project, dict) or models_dir.name not in (project.get("model-paths") or ["models"]):
+        return None, f"{properties} is not in a model-paths directory of its dbt_project.yml"
+    candidates = sorted(models_dir.rglob(f"{model}.sql"))
+    if len(candidates) != 1:
+        return None, f"expected exactly one model file {model}.sql under {models_dir.relative_to(root).as_posix()}, found {len(candidates)}"
+    if re.search(r"\bconfig\s*\(", candidates[0].read_text(encoding="utf-8")):
+        return None, f"{candidates[0].relative_to(root).as_posix()} sets config() in SQL; schema not determinable"
+    config = (project.get("models") or {}).get(project.get("name"))
+    schema = config.get("+schema") if isinstance(config, dict) else None
+    for part in candidates[0].relative_to(models_dir).parent.parts:
+        config = config.get(part) if isinstance(config, dict) else None
+        if isinstance(config, dict) and "+schema" in config:
+            schema = config["+schema"]
+    if not isinstance(schema, str) or not schema:
+        return None, f"no +schema configured for {model}; schema not determinable"
+    return schema, None
+
+
+def matching_objects(root: Path, sources: list[dict]) -> dict[tuple[str, str], tuple[dict[str, str | None], str | None]]:
     found = {}
     for source in sources:
         if not isinstance(source, dict) or not isinstance(source.get("path"), str):
             raise ValueError("each schema_sources item requires path")
+        kind = source.get("kind", "ddl")
+        if kind == "dbt_models":
+            path = root / source["path"]
+            if not path.is_file():
+                raise ValueError(f"schema source does not exist: {source['path']}")
+            for model_name, table in parse_dbt_models(path).items():
+                found[(source["path"], model_name)] = table
+            continue
+        if kind != "ddl":
+            raise ValueError(f"schema source {source['path']} has unknown kind {kind!r}")
         patterns = source.get("include_ddl")
         if not isinstance(patterns, list) or not patterns or not all(isinstance(item, str) for item in patterns):
             raise ValueError(f"schema source {source['path']} requires non-empty include_ddl")
@@ -344,6 +413,7 @@ def validate(root: Path, policy: dict) -> tuple[list[str], list[str]]:
     errors, scores = [], []
     metadata, naming = policy["metadata"], policy["naming"]
     objects = matching_objects(root, policy["schema_sources"])
+    dbt_sources = {item["path"] for item in policy["schema_sources"] if isinstance(item, dict) and item.get("kind") == "dbt_models"}
     declared = {}
     ids = set()
     violations = set()
@@ -383,6 +453,12 @@ def validate(root: Path, policy: dict) -> tuple[list[str], list[str]]:
         columns, unsupported = objects[key]
         if unsupported:
             continue
+        if key[0] in dbt_sources:
+            schema, problem = dbt_model_schema(root, key[0], key[1])
+            if problem:
+                errors.append(f"{table['id']}: {problem}")
+            elif table["id"] != f"iceberg.{schema}.{key[1]}":
+                errors.append(f"{table['id']} does not match dbt model {key[1]} built in schema {schema} (expected iceberg.{schema}.{key[1]})")
         pattern = re.compile(naming["identifier_pattern"])
         for identifier in key[1].split(".") + list(columns):
             if not pattern.fullmatch(identifier):
@@ -408,6 +484,8 @@ def validate(root: Path, policy: dict) -> tuple[list[str], list[str]]:
         for name, type_expression in columns.items():
             if name in naming.get("reserved_identifiers", []):
                 violations.add(f"{table['id']}:column:{name}:reserved_identifier")
+            if type_expression is None:
+                continue  # dbt model column: no declared type to check (parse_dbt_models)
             for suffix, allowed_types in naming.get("suffix_types", {}).items():
                 if name.endswith(suffix) and not any(type_expression.startswith(value.upper()) for value in allowed_types):
                     violations.add(f"{table['id']}:column:{name}:{suffix}_type")
@@ -496,13 +574,217 @@ def coverage_errors(root: Path, policy: dict) -> list[str]:
     return errors
 
 
+TRANSPORT_KINDS = ("kafka_topic", "flink_job")
+
+
+def evidence_declares(text: str, name: str) -> bool:
+    """True when `name` is a whole quoted token or the whole value of a `name:`/`topicName:` key.
+
+    A substring match would accept fragments such as `cdc` or `customers`; this requires the
+    exact identifier. Cost: an unquoted mention elsewhere does not count as evidence.
+    """
+    escaped = re.escape(name)
+    if re.search(rf"[\"']{escaped}[\"']", text):
+        return True
+    return re.search(rf"(?m)^\s*(?:-\s*)?(?:name|topicName)\s*:\s*{escaped}\s*(?:#.*)?$", text) is not None
+
+
+def lineage_errors(root: Path, policy: dict) -> list[str]:
+    """D-PII-3 (issues #8 G7, #19 L1): declared lineage and PII propagation over the registry.
+
+    Nodes are registry tables plus `transport_sources` (Kafka topics, Flink jobs: carriers, not
+    governed datasets). Every node declares either `root: <reason>` (a system of record or an
+    external producer) or a non-empty `derived_from` list of node ids; ids must exist and the
+    graph must be acyclic. Flink jobs and tables built by a Flink SQL file or a dbt model cannot be
+    roots. A transport must name an `evidence` file that declares its exact `name`
+    (evidence_declares).
+
+    Propagation, checked edge by edge (so it holds transitively, every node being classified):
+    - a table with any `pii` column must itself be `pii`;
+    - a node with a direct `pii` input must be `pii`, unless it is a table with a non-empty
+      `declassified_by` note; transports can never declassify (they carry records unchanged);
+    - "upstream pii columns" are the `pii` columns of the nearest input tables (whatever those
+      tables' own classification), looking through transports. On every derived table a
+      same-named column must be `pii`; a declassified table may not contain one at all;
+    - `declassified_by` on a table that is `pii` or has no `pii` input is stale and fails.
+    Cost: names are the only column-lineage signal (a renamed pass-through is not caught, L4/#88),
+    and declared edges are not compared with the SQL or dbt graph (a wrong existing edge passes).
+    Escape hatch: `declassified_by`, which is reviewed with the transformation it describes.
+    """
+    errors: list[str] = []
+    allowed = set(policy["metadata"]["classifications"])
+    nodes: dict[str, dict] = {}
+    # Tables whose schema source is a Flink SQL job or a dbt model are built from other data by
+    # construction, so they can never be lineage roots.
+    built_sources = {
+        item.get("path") for item in policy.get("schema_sources") or []
+        if isinstance(item, dict) and isinstance(item.get("path"), str) and (
+            item.get("kind") == "dbt_models"
+            or any(fnmatch.fnmatchcase(item["path"], pattern) for pattern in DURABLE_DDL_GLOBS)
+        )
+    }
+    for table in policy["tables"]:
+        if not isinstance(table, dict) or not isinstance(table.get("id"), str):
+            continue  # validate() reports malformed table entries
+        metadata = table.get("metadata") if isinstance(table.get("metadata"), dict) else {}
+        columns = table.get("columns") if isinstance(table.get("columns"), dict) else {}
+        nodes[table["id"]] = {
+            "table": True,
+            "classification": metadata.get("classification"),
+            "columns": {name: (meta or {}).get("classification") if isinstance(meta, dict) else None for name, meta in columns.items()},
+            "derived_from": table.get("derived_from"),
+            "root": table.get("root"),
+            "declassified_by": table.get("declassified_by"),
+            "built": table.get("source") in built_sources,
+        }
+    for transport in policy.get("transport_sources") or []:
+        if not isinstance(transport, dict) or not isinstance(transport.get("id"), str) or not transport["id"]:
+            errors.append("transport_sources items require a non-empty id")
+            continue
+        transport_id = transport["id"]
+        if transport_id in nodes:
+            errors.append(f"duplicate lineage node id: {transport_id}")
+            continue
+        if transport.get("kind") not in TRANSPORT_KINDS:
+            errors.append(f"transport {transport_id} kind must be one of {list(TRANSPORT_KINDS)}")
+        if transport.get("classification") not in allowed:
+            errors.append(f"transport {transport_id} has invalid classification: {transport.get('classification')!r}")
+        if not isinstance(transport.get("description"), str) or not transport["description"].strip():
+            errors.append(f"transport {transport_id} requires a description")
+        if "declassified_by" in transport:
+            errors.append(f"transport {transport_id} cannot declare declassified_by: transports carry records unchanged")
+        name, evidence = transport.get("name"), transport.get("evidence")
+        if not isinstance(name, str) or not name or not isinstance(evidence, str) or not evidence:
+            errors.append(f"transport {transport_id} requires name and evidence")
+        else:
+            path = root / evidence
+            try:
+                text = path.read_text(encoding="utf-8") if path.is_file() else None
+            except (OSError, UnicodeError):
+                text = None
+            if text is None:
+                errors.append(f"transport {transport_id} evidence file does not exist: {evidence}")
+            elif not evidence_declares(text, name):
+                errors.append(f"transport {transport_id} name {name!r} is not declared in its evidence file {evidence}")
+        nodes[transport_id] = {
+            "table": False,
+            "classification": transport.get("classification"),
+            "columns": {},
+            "derived_from": transport.get("derived_from"),
+            "root": transport.get("root"),
+            "declassified_by": None,
+            "built": transport.get("kind") == "flink_job",
+        }
+
+    inputs: dict[str, list[str]] = {}
+    for node_id, node in nodes.items():
+        derived, root_reason = node["derived_from"], node["root"]
+        inputs[node_id] = []
+        if root_reason is not None:
+            if node["built"]:
+                errors.append(f"{node_id} cannot be a lineage root: a Flink job or a Flink/dbt-built table always has an input")
+            if not isinstance(root_reason, str) or not root_reason.strip():
+                errors.append(f"{node_id} root must be a non-empty reason")
+            if derived is not None:
+                errors.append(f"{node_id} declares both root and derived_from")
+            continue
+        if not isinstance(derived, list) or not derived or not all(isinstance(ref, str) and ref for ref in derived):
+            errors.append(f"{node_id} must declare derived_from (non-empty list of lineage ids) or root")
+            continue
+        if len(set(derived)) != len(derived):
+            errors.append(f"{node_id} derived_from lists an id twice")
+        for ref in derived:
+            if ref not in nodes:
+                errors.append(f"{node_id} derived_from references undeclared lineage id: {ref}")
+            elif ref not in inputs[node_id]:
+                inputs[node_id].append(ref)
+
+    # Kahn's algorithm: whatever cannot be ordered sits on (or behind) a cycle.
+    pending = {node_id: len(refs) for node_id, refs in inputs.items()}
+    children: dict[str, list[str]] = {node_id: [] for node_id in nodes}
+    for node_id, refs in inputs.items():
+        for ref in refs:
+            children[ref].append(node_id)
+    ready = [node_id for node_id, count in pending.items() if count == 0]
+    ordered = []
+    while ready:
+        current = ready.pop()
+        ordered.append(current)
+        for child in children[current]:
+            pending[child] -= 1
+            if pending[child] == 0:
+                ready.append(child)
+    if len(ordered) != len(nodes):
+        errors.append(f"lineage cycle among: {', '.join(sorted(set(nodes) - set(ordered)))}")
+        return errors  # propagation over a cyclic graph is undefined; fail before it
+
+    def upstream_pii_columns(node_id: str) -> dict[str, str]:
+        found: dict[str, str] = {}
+        for ref in inputs[node_id]:
+            if nodes[ref]["table"]:
+                for column, classification in nodes[ref]["columns"].items():
+                    if classification == "pii":
+                        found.setdefault(column, ref)
+            else:
+                for column, owner in upstream_pii_columns(ref).items():
+                    found.setdefault(column, owner)
+        return found
+
+    for node_id in ordered:
+        node = nodes[node_id]
+        pii_inputs = sorted(ref for ref in inputs[node_id] if nodes[ref]["classification"] == "pii")
+        note = node["declassified_by"]
+        justified = isinstance(note, str) and bool(note.strip())
+        if note is not None and not justified:
+            errors.append(f"{node_id} declassified_by must be a non-empty transformation note")
+        # Rule 1: a table holding any pii column is itself pii, so a pii column can never hide
+        # inside an `internal` table (and escape the table-level propagation below).
+        own_pii = sorted(column for column, value in node["columns"].items() if value == "pii")
+        if node["table"] and own_pii and node["classification"] != "pii":
+            errors.append(
+                f"{node_id} has pii column(s) {', '.join(own_pii)} but is classified {node['classification']!r}"
+            )
+        # Rule 2: table-level propagation.
+        declassified = False
+        if node["classification"] == "pii":
+            if note is not None:
+                errors.append(f"{node_id} declassified_by is stale: the table is still classified pii")
+        elif not pii_inputs:
+            if note is not None:
+                errors.append(f"{node_id} declassified_by is stale: no input is classified pii")
+        elif not node["table"] or not justified:
+            errors.append(
+                f"{node_id} is derived from pii input(s) {', '.join(pii_inputs)} but classified "
+                f"{node['classification']!r} without a declassified_by justification"
+            )
+        else:
+            declassified = True
+        # Rule 3: same-named upstream pii columns, on every derived table whatever its classification.
+        if not node["table"]:
+            continue
+        for column, owner in sorted(upstream_pii_columns(node_id).items()):
+            if column not in node["columns"]:
+                continue
+            if declassified:
+                errors.append(
+                    f"{node_id} is declassified but keeps column {column}, a pass-through of pii column {owner}.{column}"
+                )
+            elif node["columns"][column] != "pii":
+                errors.append(
+                    f"{node_id}.{column} passes through pii column {owner}.{column} "
+                    f"but is classified {node['columns'][column]!r}"
+                )
+    return errors
+
+
 def fixture_errors(kind: str) -> list[str]:
     """Return diagnostics for an isolated synthetic fixture used by self-tests."""
     policy = {
         "schema_sources": [{"path": "schema.sql", "include_ddl": ["*"]}],
         "naming": {"identifier_pattern": "^[a-z][a-z0-9_]*$", "reserved_identifiers": [], "suffix_types": {"_at": ["timestamp"]}},
-        "metadata": {"table_required": ["owner", "classification", "description", "retention", "freshness"], "column_required": ["description"], "classifications": ["internal"], "duration_pattern": "^P(?=\\d|T\\d)(?:\\d+[YMWD])*(?:T(?:\\d+H)?(?:\\d+M)?(?:\\d+(?:\\.\\d+)?S)?)?$", "completeness_threshold_percent": 100},
-        "tables": [{"id": "test.good_table", "source": "schema.sql", "ddl_object": "good_table", "metadata": {"owner": "team", "classification": "internal", "description": "Good.", "retention": "P7D", "freshness": "PT5M"}, "columns": {"record_id": {"description": "ID.", "classification": "internal"}, "created_at": {"description": "When.", "classification": "internal"}}}],
+        "metadata": {"table_required": ["owner", "steward", "classification", "description", "retention", "freshness"], "column_required": ["description"], "classifications": ["internal"], "duration_pattern": "^P(?=\\d|T\\d)(?:\\d+[YMWD])*(?:T(?:\\d+H)?(?:\\d+M)?(?:\\d+(?:\\.\\d+)?S)?)?$", "completeness_threshold_percent": 100},
+        "tables": [{"id": "test.good_table", "source": "schema.sql", "ddl_object": "good_table", "metadata": {"owner": "team", "steward": "team", "classification": "internal", "description": "Good.", "retention": "P7D", "freshness": "PT5M"}, "columns": {"record_id": {"description": "ID.", "classification": "internal"}, "created_at": {"description": "When.", "classification": "internal"}}}],
+        "transport_sources": [],
         "baselines": [],
     }
     with tempfile.TemporaryDirectory(prefix="beluga-data-standards-") as tmp:
@@ -518,6 +800,33 @@ def fixture_errors(kind: str) -> list[str]:
             policy["tables"][0]["metadata"].pop("description")
         elif kind == "low-completeness":
             policy["tables"][0]["metadata"].pop("description")
+        elif kind == "missing-steward":
+            policy["tables"][0]["metadata"].pop("steward")
+        elif kind in ("dbt-model-registered", "dbt-wrong-namespace", "dbt-config-in-sql", "unregistered-dbt-model"):
+            models = root / "dbt/models"
+            (models / "silver").mkdir(parents=True)
+            (root / "dbt/dbt_project.yml").write_text(
+                "name: fixture\nmodel-paths: [models]\nmodels:\n  fixture:\n    silver:\n      +schema: silver_x\n",
+                encoding="utf-8",
+            )
+            model = "new_model" if kind == "unregistered-dbt-model" else "good_model"
+            (models / f"silver/{model}.sql").write_text(
+                "{{ config(schema='elsewhere') }}\nselect 1 as record_id" if kind == "dbt-config-in-sql" else "select 1 as record_id",
+                encoding="utf-8",
+            )
+            (models / "schema.yml").write_text(
+                f"version: 2\nmodels:\n  - name: {model}\n    columns:\n      - {{name: record_id}}\n      - {{name: created_at}}\n",
+                encoding="utf-8",
+            )
+            policy["schema_sources"].append({"path": "dbt/models/schema.yml", "kind": "dbt_models"})
+            if kind != "unregistered-dbt-model":
+                policy["tables"].append({
+                    "id": "iceberg.gold_x.good_model" if kind == "dbt-wrong-namespace" else "iceberg.silver_x.good_model",
+                    "source": "dbt/models/schema.yml",
+                    "ddl_object": "good_model",
+                    "metadata": dict(policy["tables"][0]["metadata"]),
+                    "columns": {"record_id": {"description": "ID.", "classification": "internal"}, "created_at": {"description": "When.", "classification": "internal"}},
+                })
         elif kind == "stale-baseline":
             policy["baselines"] = [{"id": "test.good_table:column:gone:reserved_identifier", "reason": "fixture", "issue": 33}]
         elif kind == "bad-duration":
@@ -613,8 +922,131 @@ def classification_fixture_errors(kind: str) -> list[str]:
     return classification_errors(policy, {"resources": [resource]})
 
 
+def lineage_fixture_errors(kind: str) -> list[str]:
+    """Synthetic lineage graphs for the D-PII-3 lineage and PII-propagation self-tests.
+
+    Conforming graph: src.people (pii root) -> kafka.people -> flink.people_job -> lake.people
+    (pii) -> lake.counts (internal, declassified by an aggregate with no person column), plus the
+    all-internal chain src.orders -> lake.orders -> silver.orders used by the review M1 repro.
+    """
+    flink_sql = "gitops/charts/beluga-data/files/flink-sql/people.sql"
+    dbt_properties = "dbt/models/schema.yml"
+    def table(table_id: str, classification: str, columns: dict[str, str], **lineage) -> dict:
+        return {
+            "id": table_id,
+            "metadata": {"classification": classification},
+            "columns": {name: {"classification": value} for name, value in columns.items()},
+            **lineage,
+        }
+
+    policy = {
+        "metadata": {"classifications": ["internal", "pii"]},
+        "schema_sources": [
+            {"path": "shop.sql", "include_ddl": ["*"]},
+            {"path": flink_sql, "include_ddl": ["lakekeeper.*"]},
+            {"path": dbt_properties, "kind": "dbt_models"},
+        ],
+        "tables": [
+            table("src.people", "pii", {"person_id": "internal", "email": "pii"}, source="shop.sql", root="System of record."),
+            table("lake.people", "pii", {"person_id": "internal", "email": "pii"}, source=flink_sql, derived_from=["flink.people_job"]),
+            table(
+                "lake.counts", "internal", {"day": "internal", "person_count": "internal"}, source=dbt_properties,
+                derived_from=["lake.people"], declassified_by="Daily count; no person attribute survives.",
+            ),
+            table("src.orders", "internal", {"order_id": "internal", "customer_id": "internal"}, source="shop.sql", root="System of record."),
+            table("lake.orders", "internal", {"order_id": "internal", "customer_id": "internal"}, source=flink_sql, derived_from=["src.orders"]),
+            table("silver.orders", "internal", {"order_id": "internal", "customer_id": "internal"}, source=dbt_properties, derived_from=["lake.orders"]),
+        ],
+        "transport_sources": [
+            {"id": "kafka.people", "kind": "kafka_topic", "name": "people.topic", "evidence": "job.sql",
+             "classification": "pii", "description": "CDC topic.", "derived_from": ["src.people"]},
+            {"id": "flink.people_job", "kind": "flink_job", "name": "people_job", "evidence": "job.sql",
+             "classification": "pii", "description": "CDC job.", "derived_from": ["kafka.people"]},
+        ],
+    }
+    tables = {item["id"]: item for item in policy["tables"]}
+    transports = {item["id"]: item for item in policy["transport_sources"]}
+    evidence = "jobs: ['people_job']  # reads 'topic' = 'people.topic'"
+    if kind == "lineage-conforming":
+        pass
+    elif kind == "lineage-dangling":
+        tables["lake.people"]["derived_from"] = ["flink.missing_job"]
+    elif kind == "lineage-undeclared-transport":
+        policy["transport_sources"] = [transports["flink.people_job"]]
+    elif kind == "lineage-cycle":
+        transports["kafka.people"]["derived_from"] = ["flink.people_job"]
+    elif kind == "lineage-missing":
+        tables["lake.people"].pop("derived_from")
+    elif kind == "lineage-root-and-derived":
+        tables["src.people"]["derived_from"] = ["kafka.people"]
+    elif kind == "transport-evidence-missing":
+        evidence = "jobs: ['people_job']  # the topic is not declared"
+    elif kind == "pii-downgrade":
+        tables["lake.counts"].pop("declassified_by")
+    elif kind == "pii-transport-downgrade":
+        transports["flink.people_job"]["classification"] = "internal"
+    elif kind == "pii-passthrough":
+        tables["lake.counts"]["columns"]["email"] = {"classification": "internal"}
+    elif kind == "pii-column-downgrade":
+        tables["lake.people"]["columns"]["email"] = {"classification": "internal"}
+    elif kind == "stale-declassification":
+        tables["lake.people"]["declassified_by"] = "Not actually lowered."
+    elif kind == "pii-hidden-in-internal-table":
+        # Review M1 repro: a pii column inside an `internal` table, passed through unchanged.
+        tables["lake.orders"]["columns"]["customer_id"] = {"classification": "pii"}
+    elif kind == "root-flink-table":
+        tables["lake.people"].pop("derived_from")
+        tables["lake.people"]["root"] = "Claimed source."
+    elif kind == "root-dbt-table":
+        tables["lake.counts"].pop("derived_from")
+        tables["lake.counts"]["root"] = "Claimed source."
+    elif kind == "root-flink-job":
+        transports["flink.people_job"].pop("derived_from")
+        transports["flink.people_job"]["root"] = "Claimed source."
+    elif kind == "evidence-fragment":
+        transports["kafka.people"]["name"] = "people"
+    elif kind == "evidence-yaml-key":
+        evidence = "spec:\n  topicName: people.topic\njobs: ['people_job']\n"
+    else:
+        raise ValueError(f"unknown fixture: {kind}")
+    with tempfile.TemporaryDirectory(prefix="beluga-data-standards-") as tmp:
+        root = Path(tmp)
+        (root / "job.sql").write_text(evidence, encoding="utf-8")
+        return lineage_errors(root, policy)
+
+
 def self_test() -> None:
     """Run conforming and required negative fixtures on every invocation."""
+    lineage_expectations = {
+        "lineage-conforming": None,
+        "lineage-dangling": "references undeclared lineage id: flink.missing_job",
+        "lineage-undeclared-transport": "references undeclared lineage id: kafka.people",
+        "lineage-cycle": "lineage cycle among: flink.people_job, kafka.people",
+        "lineage-missing": "lake.people must declare derived_from",
+        "lineage-root-and-derived": "declares both root and derived_from",
+        "transport-evidence-missing": "is not declared in its evidence file",
+        "pii-downgrade": "lake.counts is derived from pii input(s) lake.people but classified 'internal' without a declassified_by",
+        "pii-transport-downgrade": "flink.people_job is derived from pii input(s) kafka.people",
+        "pii-passthrough": "lake.counts is declassified but keeps column email",
+        "pii-column-downgrade": "lake.people.email passes through pii column src.people.email",
+        "stale-declassification": "lake.people declassified_by is stale",
+        "pii-hidden-in-internal-table": (
+            "lake.orders has pii column(s) customer_id but is classified 'internal'",
+            "silver.orders.customer_id passes through pii column lake.orders.customer_id but is classified 'internal'",
+        ),
+        "root-flink-table": "lake.people cannot be a lineage root",
+        "root-dbt-table": "lake.counts cannot be a lineage root",
+        "root-flink-job": "flink.people_job cannot be a lineage root",
+        "evidence-fragment": "transport kafka.people name 'people' is not declared in its evidence file",
+        "evidence-yaml-key": None,
+    }
+    for kind, expected in lineage_expectations.items():
+        errors = lineage_fixture_errors(kind)
+        if expected is None and errors:
+            raise ValueError(f"self-test rejected conforming fixture {kind}: {errors}")
+        for needle in (expected,) if isinstance(expected, str) else expected or ():
+            if not any(needle in error for error in errors):
+                raise ValueError(f"self-test accepted {kind} fixture (missing {needle!r}): {errors}")
     classification_expectations = {
         "classification-conforming": None,
         "classification-missing-pii-column": "differ from registry",
@@ -634,6 +1066,11 @@ def self_test() -> None:
         "bad-name": "snake_case",
         "missing-metadata": "metadata missing",
         "low-completeness": "below 100%",
+        "missing-steward": "metadata missing: table.steward",
+        "dbt-model-registered": None,
+        "unregistered-dbt-model": "unregistered representative DDL: dbt/models/schema.yml:new_model",
+        "dbt-wrong-namespace": "does not match dbt model good_model built in schema silver_x",
+        "dbt-config-in-sql": "sets config() in SQL; schema not determinable",
         "stale-baseline": "stale baseline",
         "bad-duration": "not an ISO-8601 duration",
         "unregistered-column-list": "unregistered representative DDL",
@@ -658,7 +1095,7 @@ def main() -> int:
     parser.add_argument("--resources", type=Path, default=DEFAULT_RESOURCES, help="enforcement policy (policies/resources.yaml)")
     parser.add_argument(
         "--fixture",
-        choices=["bad-name", "missing-metadata", "low-completeness", "stale-baseline", "bad-duration", "unregistered-column-list", "unregistered-ctas", "stale-registry", "commented-out-ddl", "dollar-quoted-literal", "unsupported-ddl"],
+        choices=["bad-name", "missing-metadata", "low-completeness", "missing-steward", "unregistered-dbt-model", "dbt-wrong-namespace", "dbt-config-in-sql","stale-baseline", "bad-duration", "unregistered-column-list", "unregistered-ctas", "stale-registry", "commented-out-ddl", "dollar-quoted-literal", "unsupported-ddl"],
         help="run one synthetic fixture",
     )
     args = parser.parse_args()
@@ -678,6 +1115,7 @@ def main() -> int:
         except (OSError, UnicodeError, yaml.YAMLError) as exc:
             raise ValueError(f"cannot load resources policy {resources_path}: {exc}") from exc
         errors += classification_errors(policy, resources)
+        errors += lineage_errors(args.root.resolve(), policy)
     except (OSError, ValueError) as exc:
         print(f"data standards check FAIL: {exc}", file=sys.stderr)
         return 1

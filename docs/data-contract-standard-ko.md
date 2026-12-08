@@ -76,7 +76,7 @@
 |---|---|---|---|
 | 테이블 스키마(이름, 타입, 키, required) | Git의 DDL | `schema[].name`, `physicalName`, 스키마 속성(중첩 키 이름은 읽지 않음), `primaryKey`, `required`, `unique` | CI: 계약이 DDL과 같음 |
 | 분류 | 레지스트리, `resources.yaml`이 집행 | 속성 `classification`, 객체 `tags` | CI: 레지스트리와 같음; 읽은 페이지에서 ODCS는 값 어휘를 정의하지 않으므로 Beluga 값 `internal`, `pii`를 그대로 사용 |
-| 소유자 / steward | 레지스트리(`owner`, 제안 `steward`) | `role`을 가진 `team.members[]` | CI: 같음 |
+| 소유자 / steward | 레지스트리(`owner`, D-PII-3부터 필수인 `steward`) | `role`을 가진 `team.members[]` | CI: 같음 |
 | 보존 | 레지스트리 | `slaProperties`의 속성 `retention` | CI: 레지스트리 `retention`과 같음(아래 일 단위 규칙만 사용) |
 | 최신성 목표 | 레지스트리 `freshness` | `slaProperties`의 속성 `latency` | D8이 기간 변환을 정의하기 전까지 동일성 검사는 **활성화하지 않음**(`PT5M`에서 `latency` 값과 단위로의 변환은 미검증: 분 단위 표기는 읽은 페이지에서 확인되지 않음); 그때까지는 값을 기록하고 수동 검토 |
 | 품질 기대치 | 규칙 파일([`data-quality-framework-ko.md`](data-quality-framework-ko.md)) | `quality[]`(`type`, `dimension`, `severity`, `schedule`) | 규칙 id를 참조하며 복사하지 않음 |

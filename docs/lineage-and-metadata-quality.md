@@ -4,11 +4,31 @@ English | [한국어](lineage-and-metadata-quality-ko.md)
 
 Refs issue #19 ("Establish data lineage and metadata quality controls").
 
-> **Status: PROPOSAL. Documentation only.** No manifest, DAG, script, policy or `VERSIONS.md` value is changed by this
-> document. Repository statements carry a `file:line` read at commit `9f74c2b`. "Live" statements were read with
+> **Status: PROPOSAL, partly implemented** (see [Implemented](#implemented-2026-12-08-l1-declared-lineage-and-steward-d-pii-3)).
+> The proposal sections changed no manifest, DAG, script, policy or `VERSIONS.md` value. Repository statements carry a `file:line` read at commit `9f74c2b`. "Live" statements were read with
 > read-only `kubectl` on 2026-10-07; other runtime facts are marked **not verified live**. External facts cite `[S#]`
 > (see [Sources](#sources), accessed 2026-10-07); where upstream is silent the text says **no official recommendation**
 > or **not on the page read**. Items labelled **Proposed** are not implemented.
+
+## Implemented (2026-12-08): L1 declared lineage and `steward` (D-PII-3)
+
+Follow-up task 1 is done **except `layer`** (it waits for medallion Q1). The rest of this document is the original
+proposal, kept as the record; its "current state" and "five tables" statements describe commit `9f74c2b`.
+
+- [`policies/data-standards.yaml`](../policies/data-standards.yaml) requires `steward` per table (a team identifier;
+  `data-platform` today) and declares lineage: each table, and each entry of the new `transport_sources` list (Kafka topics
+  `cdc.shop.public.customers`, `cdc.shop.public.orders`, `events.clickstream`; Flink jobs `cdc_customers`, `cdc_orders`,
+  `events_sessionization`), carries either `root: <reason>` or `derived_from: [<ids>]`. Roots: the three PostgreSQL tables
+  (systems of record) and the clickstream topic (produced by the generator). Flink jobs and Flink- or dbt-built tables cannot be roots. The dbt outputs `silver_shop.orders` and
+  `gold_shop.daily_revenue` are registered (columns from `dbt/models/schema.yml`), so the chain
+  `public.orders -> cdc.shop.public.orders -> cdc_orders -> lake.orders -> silver_shop.orders -> gold_shop.daily_revenue` is declared.
+- `scripts/ci/check-data-standards.py` (`make validate`) fails on a missing `steward`, an undeclared id, a cycle, a node with
+  neither `root` nor `derived_from` (or both), a transport whose `name` is not an exact quoted token or `name:`/`topicName:` value in its `evidence` file, a dbt-registered id that is not `iceberg.<+schema>.<model>`, and on the
+  PII propagation rule of [`pii-classification-enforcement.md`](pii-classification-enforcement.md) (Implemented section).
+  Self-test fixtures cover each case.
+- Not done: `layer`, the governance report (task 2), any runtime or OpenMetadata lineage (L2, L3), and any link to the static column-lineage report of #88 ([`column-lineage.md`](column-lineage.md), a first L4 slice for Flink SQL), which the propagation check does not read.
+  The declared edges are checked for existence and acyclicity only; nothing compares them with the Flink SQL or dbt `ref()`
+  graph, so a wrong but existing edge passes. Evidence grade: static.
 
 Related: [`medallion-architecture.md`](medallion-architecture.md) (sections 5.1, 5.2, 6), [`data-standards.md`](data-standards.md),
 [`data-lifecycle-policy.md`](data-lifecycle-policy.md) (section 2.6, catalog metadata), [`pii-classification-enforcement.md`](pii-classification-enforcement.md),
@@ -79,16 +99,16 @@ Principle: **Git is the authority for governance fields (owner, steward, classif
 |---|---|---|
 | `owner`, `classification`, `description`, `retention`, `freshness` | table | exists |
 | `description`, `classification` | column | exists |
-| `steward` | table | Proposed (required) |
+| `steward` | table | **Implemented** (required, D-PII-3) |
 | `layer` (`bronze|silver|gold`, per medallion) | table | Proposed; `legacy` for the current `lake` namespace until medallion Q1 is decided |
-| `derived_from` (list of registry table ids or declared transport sources) | table | Proposed |
+| `derived_from` (list of registry table ids or declared transport sources) | table | **Implemented** (D-PII-3; or `root: <reason>`) |
 | Schema | table | derived from DDL (exists); a version number is **not** proposed here, it belongs to the contract ([`data-contract-standard.md`](data-contract-standard.md)) |
 
 The same fields feed the data contract; the contract must not redefine them.
 
 ### 4.2 Lineage
 
-- **L1, declared lineage (first deliverable).** `derived_from` per table plus a small `transport_sources` list (Kafka topics and Flink job names as non-dataset nodes). A static check verifies every referenced id exists. This gives table-level lineage for all five tables without runtime tooling and works with Flink 1.20 SQL.
+- **L1, declared lineage (first deliverable).** `derived_from` per table plus a small `transport_sources` list (Kafka topics and Flink job names as non-dataset nodes). A static check verifies every referenced id exists. This gives table-level lineage for every registered table without runtime tooling and works with Flink 1.20 SQL. **Implemented (D-PII-3)** for all eight registered tables (the original proposal counted five), with a cycle check.
 - **L2, catalog visibility.** A reconcile job pushes L1 edges to OpenMetadata when it is enabled (via its lineage API or the UI-supported path; the API endpoint is **not documented on the page read** [S1] and must be confirmed against 1.13.3 before implementation).
 - **L3, runtime events (optional).** Airflow OpenLineage provider to OpenMetadata's OpenLineage connector, only after Airflow 3.3.0 support is confirmed [S3, S5]. Flink runtime lineage waits for a Flink version with SQL support [S4].
 - **L4, column-level lineage:** out of scope here (issue #88).
@@ -125,8 +145,8 @@ A read-only generated report (JSON, attached to the release evidence like other 
 
 | Test | Type | Pass condition |
 |---|---|---|
-| `derived_from` id exists / cycle-free | static, `make validate` | fails on dangling id |
-| Registry table without `steward`/`layer` | static negative | fails |
+| `derived_from` id exists / cycle-free | static, `make validate` | fails on dangling id (**implemented**, D-PII-3 fixtures) |
+| Registry table without `steward`/`layer` | static negative | fails (**implemented for `steward`**; `layer` not yet) |
 | Add a column to a test Iceberg table | live | drift check reports additive warning; drop column reports failure |
 | Stop the Flink job for a test table | live | freshness status becomes stale after the declared target plus grace |
 | Delete a test table in Lakekeeper | live | reported as stale registry entry; OpenMetadata orphan reported (if enabled) |
@@ -146,7 +166,7 @@ A read-only generated report (JSON, attached to the release evidence like other 
 
 ## Follow-up implementation tasks (ordered)
 
-1. Add `steward`, `layer`, `derived_from`, `transport_sources` to the registry and checker. Test: negative fixtures fail.
+1. **Done except `layer` (D-PII-3).** Add `steward`, `layer`, `derived_from`, `transport_sources` to the registry and checker. Test: negative fixtures fail.
 2. Generate the governance report from the registry (owner, classification, lineage, freshness target). Test: report lists all five tables.
 3. Live schema-drift check through Trino `information_schema`. Test: add/drop column cases above.
 4. Freshness check from `$snapshots` with `operation` filter. Test: stopped-job case.

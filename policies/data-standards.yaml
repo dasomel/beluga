@@ -5,6 +5,9 @@ version: 1
 
 # D1: Only persistent PostgreSQL and Iceberg tables are representative in this
 # slice.  Connector-local Flink source tables model wire formats, not datasets.
+# D-PII-3 (#8): the dbt Silver/Gold outputs are governed datasets too (they are
+# declared in policies/resources.yaml); their columns come from the dbt
+# properties file because dbt models are SELECTs, not DDL.
 schema_sources:
   - path: gitops/charts/beluga-data/files/shop-schema.sql
     include_ddl: ["*"]
@@ -14,6 +17,8 @@ schema_sources:
     include_ddl: ["lakekeeper.lake.*"]
   - path: gitops/charts/beluga-data/files/flink-sql/events_sessionization.sql
     include_ddl: ["lakekeeper.lake.*"]
+  - path: dbt/models/schema.yml
+    kind: dbt_models
 
 naming:
   identifier_pattern: "^[a-z][a-z0-9_]*$"
@@ -23,19 +28,31 @@ naming:
     _date: [date]
 
 metadata:
-  table_required: [owner, classification, description, retention, freshness]
+  # D-PII-3 (#8 D2, taken by recommendation): steward is required beside owner.
+  # Both are team identifiers; data-platform is the only team that exists today.
+  table_required: [owner, steward, classification, description, retention, freshness]
   column_required: [description, classification]
   classifications: [internal, pii]
   # ISO-8601 duration subset used for table retention and freshness targets.
   duration_pattern: '^P(?=\d|T\d)(?:\d+[YMWD])*(?:T(?:\d+H)?(?:\d+M)?(?:\d+(?:\.\d+)?S)?)?$'
   completeness_threshold_percent: 100
 
+# D-PII-3 (#19 L1, #8 G7): declared lineage. Every table and transport declares
+# either `root: <reason>` or `derived_from: [<table or transport id>, ...]`.
+# The checker verifies ids exist, the graph is acyclic, Flink/dbt-built nodes
+# are not roots, and PII propagates: a table with a pii column is pii; a node
+# with a `pii` input is `pii` unless a table carries a reviewed
+# `declassified_by` note; every derived table keeps a same-named upstream pii
+# column as pii (and a declassified table keeps none) (see
+# docs/pii-classification-enforcement.md, "Implemented").
 tables:
   - id: postgres.public.customers
     source: gitops/charts/beluga-data/files/shop-schema.sql
     ddl_object: customers
+    root: System of record for customers in the shop PostgreSQL source database.
     metadata:
       owner: data-platform
+      steward: data-platform
       classification: pii
       description: Customer master records in the shop PostgreSQL source database.
       retention: P365D
@@ -50,8 +67,10 @@ tables:
   - id: postgres.public.orders
     source: gitops/charts/beluga-data/files/shop-schema.sql
     ddl_object: orders
+    root: System of record for orders in the shop PostgreSQL source database.
     metadata:
       owner: data-platform
+      steward: data-platform
       classification: internal
       description: Customer orders in the shop PostgreSQL source database.
       retention: P365D
@@ -66,8 +85,10 @@ tables:
   - id: postgres.public.cdc_heartbeat
     source: gitops/charts/beluga-data/files/shop-schema.sql
     ddl_object: cdc_heartbeat
+    root: CDC liveness marker written by the heartbeat job; no business data.
     metadata:
       owner: data-platform
+      steward: data-platform
       classification: internal
       description: Singleton CDC liveness marker overwritten every 10 seconds; Kafka history retained one day.
       retention: P1D
@@ -79,8 +100,10 @@ tables:
   - id: iceberg.lake.customers
     source: gitops/charts/beluga-data/files/flink-sql/cdc_customers.sql
     ddl_object: lakekeeper.lake.customers
+    derived_from: [flink.cdc_customers]
     metadata:
       owner: data-platform
+      steward: data-platform
       classification: pii
       description: CDC-mirrored Iceberg customer records for governed analytics.
       retention: P365D
@@ -95,8 +118,10 @@ tables:
   - id: iceberg.lake.orders
     source: gitops/charts/beluga-data/files/flink-sql/cdc_orders.sql
     ddl_object: lakekeeper.lake.orders
+    derived_from: [flink.cdc_orders]
     metadata:
       owner: data-platform
+      steward: data-platform
       classification: internal
       description: CDC-mirrored Iceberg order records for governed analytics.
       retention: P365D
@@ -111,8 +136,10 @@ tables:
   - id: iceberg.lake.events_enriched
     source: gitops/charts/beluga-data/files/flink-sql/events_sessionization.sql
     ddl_object: lakekeeper.lake.events_enriched
+    derived_from: [flink.events_sessionization]
     metadata:
       owner: data-platform
+      steward: data-platform
       classification: internal
       description: Windowed clickstream session aggregates in the Iceberg lake.
       retention: P90D
@@ -123,6 +150,90 @@ tables:
       window_end: {description: Exclusive aggregation-window end timestamp., classification: internal}
       event_count: {description: Events observed in the aggregation window., classification: internal}
       total_duration_ms: {description: Total event duration in milliseconds., classification: internal}
+
+  # D-PII-3: the dbt outputs (D-DBT-17 in policies/resources.yaml). Retention follows the
+  # input lake.orders (each run is a full rebuild of it); freshness is the daily schedule of
+  # the dbt_shop_medallion DAG. Neither is enforced physically (docs/data-standards.md).
+  - id: iceberg.silver_shop.orders
+    source: dbt/models/schema.yml
+    ddl_object: orders
+    derived_from: [iceberg.lake.orders]
+    metadata:
+      owner: data-platform
+      steward: data-platform
+      classification: internal
+      description: Latest order state per order_id built by dbt from lake.orders; no customer attributes.
+      retention: P365D
+      freshness: P1D
+    columns:
+      order_id: {description: Order business identifier., classification: internal}
+      customer_id: {description: Opaque referenced customer identifier; no customer attributes are read., classification: internal}
+      total_amount: {description: Monetary order total., classification: internal}
+      status: {description: Lower-case trimmed order lifecycle state., classification: internal}
+      updated_at: {description: Latest order update timestamp., classification: internal}
+
+  - id: iceberg.gold_shop.daily_revenue
+    source: dbt/models/schema.yml
+    ddl_object: daily_revenue
+    derived_from: [iceberg.silver_shop.orders]
+    metadata:
+      owner: data-platform
+      steward: data-platform
+      classification: internal
+      description: Daily order counts and completed revenue aggregated by dbt from silver_shop.orders.
+      retention: P365D
+      freshness: P1D
+    columns:
+      order_date: {description: UTC calendar date of the latest order update., classification: internal}
+      order_count: {description: Latest-state orders on that date., classification: internal}
+      completed_order_count: {description: Latest-state completed orders on that date., classification: internal}
+      completed_revenue: {description: Sum of completed order totals on that date., classification: internal}
+
+# D-PII-3 (#19 L1): non-dataset lineage nodes. `name` must appear in `evidence`.
+# Transports carry records unchanged, so they can never declassify.
+transport_sources:
+  - id: kafka.cdc.shop.public.customers
+    kind: kafka_topic
+    name: cdc.shop.public.customers
+    evidence: gitops/charts/beluga-data/templates/03-source-topics.yaml
+    classification: pii
+    description: Debezium change events for public.customers, including name, email and city.
+    derived_from: [postgres.public.customers]
+  - id: kafka.cdc.shop.public.orders
+    kind: kafka_topic
+    name: cdc.shop.public.orders
+    evidence: gitops/charts/beluga-data/templates/03-source-topics.yaml
+    classification: internal
+    description: Debezium change events for public.orders.
+    derived_from: [postgres.public.orders]
+  - id: kafka.events.clickstream
+    kind: kafka_topic
+    name: events.clickstream
+    evidence: gitops/charts/beluga-data/templates/03-source-topics.yaml
+    classification: internal
+    description: Synthetic clickstream events with generated user_N identifiers.
+    root: Produced by the clickstream generator (files/clickstream-producer.py); no upstream dataset.
+  - id: flink.cdc_customers
+    kind: flink_job
+    name: cdc_customers
+    evidence: gitops/charts/beluga-data/templates/14-flink-jobs.yaml
+    classification: pii
+    description: Flink SQL job mirroring customer CDC events into lake.customers.
+    derived_from: [kafka.cdc.shop.public.customers]
+  - id: flink.cdc_orders
+    kind: flink_job
+    name: cdc_orders
+    evidence: gitops/charts/beluga-data/templates/14-flink-jobs.yaml
+    classification: internal
+    description: Flink SQL job mirroring order CDC events into lake.orders.
+    derived_from: [kafka.cdc.shop.public.orders]
+  - id: flink.events_sessionization
+    kind: flink_job
+    name: events_sessionization
+    evidence: gitops/charts/beluga-data/templates/14-flink-jobs.yaml
+    classification: internal
+    description: Flink SQL job aggregating clickstream events into lake.events_enriched windows.
+    derived_from: [kafka.events.clickstream]
 
 # D2: This is a ratchet, not a waiver list. A listed violation must still be
 # observed or the checker fails it as stale; new violations never self-baseline.
