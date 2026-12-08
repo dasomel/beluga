@@ -7,7 +7,8 @@
    names (paths rewritten from /opt/flink/lib to a temp dir), and the Dockerfile's own `printf ... | sha256sum -c -`
    pipeline (run by `sh` when `sha256sum` exists) and a hashlib re-implementation both fail; with fixture jars whose
    hashes are injected into the Dockerfile text, the gate still passes and both checks pass, and one flipped byte fails.
-3. Negative fixtures: each structural rule rejects its bypass.
+3. Negative fixtures: each structural rule rejects its bypass, including the independent-review repros (a blank line
+   inside a continuation, shims before the download, writes after it, heredocs, directives, quoted downloaders).
 """
 import hashlib
 import re
@@ -43,9 +44,11 @@ RUN set -eu; \\
     | sha256sum -c -; \\
   chown flink:flink /opt/flink/lib/a-1.0.jar /opt/flink/lib/b-2.0.jar; \\
   chmod 0644 /opt/flink/lib/a-1.0.jar /opt/flink/lib/b-2.0.jar
-COPY conf.yaml /opt/flink/conf/
 USER flink
 """
+
+
+CHMOD_TAIL = "  chmod 0644 /opt/flink/lib/a-1.0.jar /opt/flink/lib/b-2.0.jar\n"
 
 
 def codes(text, allowed_hosts=vd.ALLOWED_HOSTS):
@@ -211,34 +214,87 @@ class StructuralRules(unittest.TestCase):
                              f"curl -fsSL -o /opt/flink/lib/b-2.0.jar {URL_B}; chown flink:flink"),
                 "verify-order"),
             # nothing writes into the verified directory afterwards
-            "COPY into lib": (BASE + "COPY x.jar /opt/flink/lib/\n", "after-verify"),
-            "COPY --from into lib": (BASE + "COPY --from=build /x.jar /opt/flink/lib/a-1.0.jar\n", "after-verify"),
-            "COPY into an ancestor": (BASE + "COPY lib/ /opt/flink/\n", "after-verify"),
-            "COPY to root": (BASE + "COPY . /\n", "after-verify"),
-            "COPY relative destination": (BASE + "COPY x.jar lib/\n", "after-verify"),
-            "COPY json form into lib": (BASE + 'COPY ["x.jar", "/opt/flink/lib/"]\n', "after-verify"),
-            "ADD URL": (BASE + f"ADD --checksum=sha256:{A} {URL_A} /tmp/a.jar\n", "after-verify"),
-            "RUN cp into lib": (BASE + "RUN cp /tmp/x.jar /opt/flink/lib/a-1.0.jar\n", "after-verify"),
-            "RUN relative lib path": (BASE + "RUN cp /tmp/x.jar lib/a-1.0.jar\n", "after-verify"),
-            "RUN into an ancestor": (BASE + "RUN cd /opt/flink && cp -r /tmp/lib .\n", "after-verify"),
+            "COPY into lib": (BASE + "COPY x.jar /opt/flink/lib/\n", "not-allowed"),
+            "COPY --from into lib": (BASE + "COPY --from=build /x.jar /opt/flink/lib/a-1.0.jar\n", "not-allowed"),
+            "COPY into an ancestor": (BASE + "COPY lib/ /opt/flink/\n", "not-allowed"),
+            "COPY to root": (BASE + "COPY . /\n", "not-allowed"),
+            "COPY relative destination": (BASE + "COPY x.jar lib/\n", "not-allowed"),
+            "COPY json form into lib": (BASE + 'COPY ["x.jar", "/opt/flink/lib/"]\n', "not-allowed"),
+            "ADD URL": (BASE + f"ADD --checksum=sha256:{A} {URL_A} /tmp/a.jar\n", "not-allowed"),
+            "RUN cp into lib": (BASE + "RUN cp /tmp/x.jar /opt/flink/lib/a-1.0.jar\n", "not-allowed"),
+            "RUN relative lib path": (BASE + "RUN cp /tmp/x.jar lib/a-1.0.jar\n", "not-allowed"),
+            "RUN into an ancestor": (BASE + "RUN cd /opt/flink && cp -r /tmp/lib .\n", "not-allowed"),
             "second download RUN into lib": (BASE + f"RUN set -eu; curl -fsSL -o /opt/flink/lib/a-1.0.jar {URL_A}; "
                                                     f"printf '%s\\n' '{A}  /opt/flink/lib/a-1.0.jar' | sha256sum -c -\n",
-                                             "after-verify"),
-            "WORKDIR into lib": (BASE + "WORKDIR /opt/flink/lib\n", "after-verify"),
-            "later stage": (BASE + "FROM flink:1\n", "final-stage"),
-            "SHELL": (BASE.replace("USER root", 'SHELL ["/bin/bash", "-c"]'), "dockerfile-shape"),
+                                             "duplicate-download"),
+            "WORKDIR into lib": (BASE + "WORKDIR /opt/flink/lib\n", "not-allowed"),
+            "later stage": (BASE + f"FROM flink:1@sha256:{'f' * 64}\n", "not-allowed"),
+            "SHELL": (BASE.replace("USER root", 'SHELL ["/bin/bash", "-c"]'), "not-allowed"),
             "escape directive": ("# escape=`\n" + BASE, "dockerfile-shape"),
+            # independent review of bf810c2: H1, a whitespace-only line inside a continuation does not end it
+            "H1 blank line then || true": (BASE.replace(CHMOD_TAIL, CHMOD_TAIL[:-1] + " \\\n   \n  LABEL x=1 || true\n"),
+                                           "neutralised"),
+            "H1 empty line then || true": (BASE.replace(CHMOD_TAIL, CHMOD_TAIL[:-1] + " \\\n\nLABEL x=1 || true\n"),
+                                           "neutralised"),
+            # M1: anything before the download
+            "M1 sha256sum shim": (BASE.replace("USER root\n", "USER root\nRUN ln -sf /bin/true /usr/local/bin/sha256sum\n"),
+                                  "not-allowed"),
+            "M1 PATH shim": (BASE.replace("USER root\n", "COPY fake /shim/sha256sum\nENV PATH=/shim:$PATH\nUSER root\n"),
+                             "not-allowed"),
+            "M1 curlrc": (BASE.replace("USER root\n", "COPY curlrc /root/.curlrc\nUSER root\n"), "not-allowed"),
+            "M1 jar copied in first": (BASE.replace("USER root\n", "COPY evil.jar /opt/flink/lib/evil.jar\nUSER root\n"),
+                                       "not-allowed"),
+            "M1 ARG PATH": (BASE.replace("USER root\n", "ARG PATH=/shim\nUSER root\n"), "not-allowed"),
+            "M1 unpinned FROM": (BASE.replace(f"FROM flink:1@sha256:{'f' * 64}", "FROM flink:1"), "not-allowed"),
+            "M1 variable FROM": (BASE.replace(f"FROM flink:1@sha256:{'f' * 64}", "FROM ${BASE}"), "not-allowed"),
+            "M1 earlier stage": (f"FROM busybox@sha256:{'e' * 64} AS tools\n" + BASE, "not-allowed"),
+            # M2: literal or indirect paths into the verified directory afterwards
+            "M2 dot segment": (BASE + "RUN cp /tmp/x.jar /opt/flink/./lib/a-1.0.jar\n", "not-allowed"),
+            "M2 double slash": (BASE + "RUN cp /tmp/x.jar /opt//flink/lib/a-1.0.jar\n", "not-allowed"),
+            "M2 WORKDIR /opt": (BASE + "WORKDIR /opt\nRUN cp /tmp/x.jar flink/lib/a-1.0.jar\n", "not-allowed"),
+            "M2 ENV variable": (BASE + "ENV D=/opt/flink/lib\nRUN cp /tmp/x.jar $D/a-1.0.jar\n", "not-allowed"),
+            "M2 glob": (BASE + "RUN cp /tmp/x.jar /opt/flink/l?b/a-1.0.jar\n", "not-allowed"),
+            "M2 python": (BASE + "RUN python3 -c 'open(\"/opt/flink/lib/a-1.0.jar\", \"wb\").write(b\"x\")'\n",
+                          "not-allowed"),
+            "M2 heredoc named USER": (BASE + "RUN <<USER\ncp /tmp/x.jar /opt/flink/lib/a-1.0.jar\nUSER\n",
+                                      "dockerfile-shape"),
+            # L1: parser directives
+            "L1 syntax directive": ("# syntax=docker/dockerfile:1\n" + BASE, "dockerfile-shape"),
+            "L1 check directive": ("# check=skip=all\n" + BASE, "dockerfile-shape"),
         }
         for name, (text, code) in cases.items():
             with self.subTest(name):
                 self.assertNotEqual(text, BASE, "fixture mutation did not apply")
                 self.assertIn(code, codes(text), [str(f) for f in vd.check_dockerfile(text).findings])
 
-    def test_harmless_later_instructions_pass(self):
-        for tail in ("COPY conf.yaml /opt/flink/conf/flink-conf.yaml\n", "RUN mkdir -p /opt/flink/plugins/s3\n",
-                     "RUN apt-get update\n", "USER flink\n", "WORKDIR /opt/flink\n"):
-            with self.subTest(tail):
-                self.assertEqual(codes(BASE + tail), set())
+    def test_allowlisted_instructions_pass(self):
+        for extra in ("USER flink\n", 'LABEL a="b"\n', "ARG VCS_REF\n", "ARG VCS_REF=x\n"):
+            with self.subTest(extra):
+                self.assertEqual(codes(BASE + extra), set())
+        self.assertEqual(codes("ARG VCS_REF\n" + BASE), set())
+        self.assertEqual(codes(BASE.replace("FROM flink", "FROM --platform=linux/amd64 flink")), set())
+
+    def test_buildkit_continuation_joining(self):
+        text = "RUN a \\\n   \n\n  # c\n  b \\  \n  c\nUSER x\n"
+        self.assertEqual(list(vd.instructions(text)), [(1, "RUN", "a   b   c"), (7, "USER", "x")])
+        # no separator is inserted: `c\` + `url` is `curl`
+        self.assertEqual(list(vd.instructions("RUN c\\\nurl x\n")), [(1, "RUN", "curl x")])
+
+    def test_quoted_downloader_is_a_download_run(self):
+        for body in ("c'u'rl -fsSL -o /opt/x/a.jar https://repo1.maven.org/a/1/a.jar",
+                     'w"g"et -q -O /opt/x/a.jar https://repo1.maven.org/a/1/a.jar',
+                     "c\\url -fsSL -o /opt/x/a.jar https://repo1.maven.org/a/1/a.jar",
+                     "c\\\nurl -fsSL -o /opt/x/a.jar https://repo1.maven.org/a/1/a.jar"):
+            with self.subTest(body):
+                text = f"FROM x@sha256:{'f' * 64}\nRUN set -eu; {body}\n"
+                self.assertIn("verify-shape", codes(text))  # in scope, and rejected without a verification
+
+    def test_dockerfile_discovery_names(self):
+        for name in ("Dockerfile", "Dockerfile.dev", "app.Dockerfile", "x.dockerfile", "Containerfile",
+                     "Containerfile.ci"):
+            self.assertTrue(vd.is_dockerfile_name(name), name)
+        for name in ("Dockerfile.dockerignore", "docker-compose.yml", "README.md"):
+            self.assertFalse(vd.is_dockerfile_name(name), name)
 
     def test_host_check_is_skipped_for_sbom_parsing(self):
         text = BASE.replace("repo1.maven.org", "repo.example")

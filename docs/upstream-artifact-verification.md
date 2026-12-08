@@ -178,27 +178,41 @@ This section supersedes the rows and statements below where they disagree; secti
   requests and `main` pushes that touch `images/flink/**`) therefore fails on a hash mismatch at build time. Nothing in
   the always-on CI guaranteed that structure, though: an edit could add a download without a hash line, move or drop
   the check, or mask it with `|| true`, and only the path-filtered build would notice, or nothing would.
-  - *Static gate (every PR, `make validate`):* `check-upstream-artifacts.py` passes every `Dockerfile*` in the repository
-    to `scripts/ci/dockerfile_verified_downloads.py`. A `RUN` that mentions `curl` or `wget` must start with `set -e`
-    (`-eu`, `-o errexit`) and never run `set +e`/`set +o errexit`; each download is `curl -f... -o <absolute path> <url>`
-    or `wget -O <absolute path> <url>` with an `https` URL on `repo1.maven.org` (no userinfo, port, query or fragment)
-    whose basename equals the output name; exactly one `printf '%s\n' ... | sha256sum -c -` pipeline follows all
-    downloads and stands alone between `;` separators (no `&&` or `||` around it, no later pipe stage, no
-    `--ignore-missing`); every download has exactly one 64-hex line and every line names a download (no orphan, no
-    duplicate). Only the reviewed commands `set`, `curl`, `wget`, `printf`, `sha256sum`, `mkdir`, `chown` and `chmod`
-    may appear, so `true`, `:`, `exit`, `mv`, `cp` and redirections fail, as do `$`/backtick expansion, comments, heredocs
-    and the exec form. The `RUN` must be in the final stage, the file must not use `SHELL` or `# escape=`, and no later
-    instruction may write into the verified directory (`/opt/flink/lib`): a `COPY`/`ADD` destination inside it or on an
-    ancestor (including `/`), a relative or variable destination, a later `RUN` that names it, an ancestor other than
-    `/` or a relative `lib/...` path, `WORKDIR` into it and `ADD` from a URL all fail. For `Dockerfile*` this replaces the
-    looser acceptance (every output has a hash line and `sha256sum -c` appears somewhere in the command); shell scripts
-    keep their rule.
+  - *Static gate (every PR, `make validate`):* `check-upstream-artifacts.py` passes every `Dockerfile*`,
+    `*.Dockerfile`, `*.dockerfile` and `Containerfile*` (not `*.dockerignore`) to
+    `scripts/ci/dockerfile_verified_downloads.py`. Instructions are joined the way BuildKit joins them: a trailing
+    backslash continues, the next line is appended with no separator, and blank, whitespace-only and comment lines
+    inside a continuation are skipped instead of ending it (the gate's own Dockerfile scan uses the same parser).
+    A download `RUN` is a `RUN` that mentions `curl` or `wget`, also after removing quotes and backslashes (`c'u'rl`).
+    Each download `RUN` must start with `set -e` (`-eu`, `-o errexit`) and never run `set +e`/`set +o errexit`; each
+    download is `curl -f... -o <absolute path> <url>` or `wget -O <absolute path> <url>` with an `https` URL on
+    `repo1.maven.org` (no userinfo, port, query or fragment) whose basename equals the output name; exactly one
+    `printf '%s\n' ... | sha256sum -c -` pipeline follows all downloads and stands alone between `;` separators (no
+    `&&` or `||` around it, no later pipe stage, no `--ignore-missing`; `pipefail` is not required because
+    `sha256sum` is the last stage); every download has exactly one 64-hex line and every line names a download (no
+    orphan, no duplicate, no file downloaded by two `RUN`s). Only `set`, `curl`, `wget`, `printf`, `sha256sum`,
+    `mkdir`, `chown` and `chmod` may appear (only the last three after the check), so `true`, `:`, `exit`, `mv`, `cp`,
+    redirections, `$`/backtick expansion, comments, heredocs and the exec form fail.
+    **File allowlist:** a file with a download `RUN` may contain exactly one stage whose `FROM` is a literal
+    `image@sha256:<64 hex>`, and otherwise only `ARG` (names in `ALLOWED_ARGS`, now `VCS_REF`, because a build
+    argument is an environment variable of `RUN`, for example `PATH`), `LABEL`, `USER` and download `RUN`s. Any other
+    instruction (`ENV`, `COPY`, `ADD`, `WORKDIR`, another `RUN`, `ONBUILD`, `SHELL`, `HEALTHCHECK`, `VOLUME`, ...), a
+    second stage, a heredoc (`<<`) anywhere and a parser directive (`# syntax=`, `# escape=`, `# check=`) fail with a
+    message that the gate must be extended in a reviewed change. This rules out, by construction, a shim before the
+    download (a fake `sha256sum`, a `PATH` change, a `.curlrc`, a jar copied in first) and any write into
+    `/opt/flink/lib` after it, however the path is spelled. For `Dockerfile*` this replaces the looser acceptance
+    (every output has a hash line and `sha256sum -c` appears somewhere in the command); shell scripts keep their rule.
+  - *Review follow-up (2026-12-08):* the first version of this gate (commit `bf810c2`) joined a whitespace-only line
+    inside a continuation as the end of the instruction (BuildKit skips it, so `... | sha256sum -c - \` + blank line
+    + `LABEL x=1 || true` passed the gate and built with the check masked), and it checked only instructions after the
+    download through a blocklist of path spellings. It now joins like BuildKit and uses the file allowlist above; the
+    review's repros are negative fixtures.
   - *Substitution test (offline, in `make validate`):* `tests/test_dockerfile_verified_downloads.py` extracts the hash
     list from the real Dockerfile, writes files with wrong bytes at those names under a temporary directory and runs the
     Dockerfile's own `printf ... | sha256sum -c -` pipeline (paths rewritten, under `sh`, when `sha256sum` exists) and a
     `hashlib` re-implementation: both fail, also for a missing file. With fixture jars whose hashes are injected into the
-    Dockerfile text, the gate still passes and both checks pass; flipping one byte fails and names that jar. 57 negative
-    fixtures cover the rules above.
+    Dockerfile text, the gate still passes and both checks pass; flipping one byte fails and names that jar. 76 negative
+    fixtures cover the rules above, including each repro from the independent review.
   - *One parser:* `generate_sbom.py` reads the Flink jar components through the same module (without the host
     allow-list, which is the gate's job), so the SBOM and the gate cannot read the Dockerfile differently. The SBOM
     components for the current Dockerfile are unchanged.
@@ -209,9 +223,11 @@ This section supersedes the rows and statements below where they disagree; secti
     `Dockerfile*`, so one place decides whether a `RUN` download is accepted.
   - *Residual:* this is a static check of the Dockerfile text; the bytes are compared only when the image is built (the
     path-filtered workflow). Image substitution (a different digest for the chart's pinned image) has no substitution
-    test; the chart pins the image by digest and a new digest is adopted in a separate chart PR. A later `RUN` that
-    reaches the directory through a path assembled at run time is not detected; review remains the control. The host
-    allow-list has one entry; a new host is a reviewed edit of `ALLOWED_HOSTS`.
+    test; the chart pins the image by digest and a new digest is adopted in a separate chart PR. A downloader whose
+    name is assembled at run time (`c${x}url`) or a download from another language is not recognised as a download
+    `RUN`, so a Dockerfile containing only such a download is outside this check (in a file with a recognised download
+    `RUN`, it fails the allowlist). The host allow-list has one entry; a new host, instruction or `ARG` name is a
+    reviewed edit of `ALLOWED_HOSTS`, `ALLOWED_INSTRUCTIONS` or `ALLOWED_ARGS`.
 
 **Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10 and D-UPS-13): declared chart image digests (the repository gate checks digest presence but does not fetch image bytes),
 and apt packages (signed by the OS package
@@ -331,7 +347,7 @@ observation, not a stable fact.
 | Acceptance criterion | Status | Why (section 1 rows) |
 |---|---|---|
 | All release inputs are immutable and auditable | **Partial** | Immutable and recorded: 11 manifests, 4 jars, 3 Helm chart archives, CI PyYAML, SHA-pinned actions, 4 runtime Python locks (D-UPS-8), and 18 chart image repositories newly pinned by digest (D-UPS-10). Not immutable: runner image, Node minor. The Vagrant box is pinned to an exact version and `.box` SHA-256 (D-UPS-13) |
-| Dependency integrity mismatch fails CI | **Partial** | Manifest mismatch is tested offline with fixtures (G15), and remote Helm chart references are rejected. Flink jars (D-UPS-14): a real hash mismatch fails the image build at build time on PRs that touch `images/flink/**` (Flink Image workflow, path-filtered); on every PR `make validate` holds the Dockerfile to the fail-closed shape (one hash line per download, `sha256sum -c` after the downloads in the same `set -e` `RUN`, not masked, nothing written into `/opt/flink/lib` afterwards), and an offline test substitutes the jars and shows the check fails. No test substitutes an image (a different digest for a pinned image) |
+| Dependency integrity mismatch fails CI | **Partial** | Manifest mismatch is tested offline with fixtures (G15), and remote Helm chart references are rejected. Flink jars (D-UPS-14): a real hash mismatch fails the image build at build time on PRs that touch `images/flink/**` (Flink Image workflow, path-filtered); on every PR `make validate` holds the Dockerfile to the fail-closed shape (one hash line per download, `sha256sum -c` after the downloads in the same `set -e` `RUN`, not masked) and to a file allowlist (one digest-pinned stage with only `ARG`, `LABEL`, `USER` and verified-download `RUN`s, so nothing runs before or writes after the check), and an offline test substitutes the jars and shows the check fails. No test substitutes an image (a different digest for a pinned image) |
 | A malicious package or build script cannot use unrestricted CI egress | **Partial** | D-CI-EGRESS-1: every non-release job blocks egress outside its allow-list (G25). The lists are statically derived and are first proven by the jobs' own runs; the `release.yml` lists come from two audited release runs and are first proven in block mode by the next release. An allowed host (for example `registry.npmjs.org` or `ghcr.io`) can still carry data out |
 | Build-time dependency inventory is in the release SBOM | **Partial** | D-UPS-11 adds the upstream manifest/chart archive lock, four Flink jars, runtime Python locks and CI requirements; D-UPS-12 adds the Manager npm production dependencies (`manager/package-lock.json`) and the dbt CI lock. Still not enumerated: image contents/transitive packages, installer-downloaded artifacts, apt packages and the Vagrant box's contents (the box file itself is listed since D-UPS-13), and npm dev dependencies (`requirements-research.txt` is not a release input). `subject-checksums` attests the files listed in `SHA256SUMS`, including `sbom.cdx.json`; `SHA256SUMS` itself is not attested. |
 | Provenance links source -> dependency set -> builder -> artifact digest | **Not met** | The attested subjects are the evidence files listed in `SHA256SUMS` via `subject-checksums` (`SHA256SUMS` itself is not attested) ([`release.yml:200-203`](../.github/workflows/release.yml#L200-L203)); no dependency set, no deployed-image digest. See the #100 and #10 proposals |

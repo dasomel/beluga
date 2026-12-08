@@ -4,28 +4,41 @@ The Flink image (`images/flink/Dockerfile`) bakes connector jars with `curl -o <
 `printf '%s\\n' '<sha256>  <file>' ... | sha256sum -c -` in the same `RUN`. The image build enforces the hashes, but
 only the path-filtered Flink Image workflow builds it. This module lets the always-on gate
 (`check-upstream-artifacts.py`, `make validate`) and the release SBOM (`generate_sbom.py`) read that structure from
-one parser and reject any shape in which a substituted file could survive the build:
+one parser and reject any shape in which a substituted file could survive the build.
 
-* every `RUN` that mentions `curl`/`wget` is a download `RUN` and must be fully parseable: only `;`, `&&` and the one
-  verification pipe; no `||`, `&`, subshells, redirections, `$`/backtick expansion, comments, heredocs or exec form;
+Instructions are joined the way BuildKit joins them: a trailing backslash (optionally followed by blanks) continues
+the instruction, the next line is appended as is (no separator), and comment lines and blank or whitespace-only lines
+inside a continuation are skipped rather than ending it.
+
+A download `RUN` is any `RUN` whose text mentions `curl`/`wget`, also after removing shell quotes and backslashes
+(`c'u'rl`, `c\\url`). Rules for each download `RUN`:
+
+* fully parseable: only `;`, `&&` and the one verification pipe; no `||`, `&`, subshells, redirections,
+  `$`/backtick expansion, comments, heredocs or exec form;
 * it starts with `set` enabling errexit (`-e`, `-eu`, `-o errexit`) and never disables it (`+e`, `+o errexit`);
+  `pipefail` is not required because `sha256sum` must be the last stage of the only pipeline;
 * each download is `curl` (`-f` required; flags from `-fsSL`) or `wget` with exactly one output and one URL; the URL is
   `https`, from an allowed host (gate: `repo1.maven.org`), without userinfo, port, query, fragment or `..`, and the
   output is a normalized absolute path whose basename equals the URL basename;
 * exactly one `printf '%s\\n' '<64 hex>  <path>' ... | sha256sum -c|--check [-]` pipeline, after every download,
   standing alone between `;` separators (so `&& x`, `|| true` or a later pipe stage cannot mask its status); no
   `--ignore-missing`; every download has exactly one hash line and every hash line names a download (no orphan, no
-  duplicate);
-* only reviewed commands may appear (`set`, `curl`, `wget`, `printf`, `sha256sum`, `mkdir`, `chown`, `chmod`), so no
-  `true`/`:`/`exit`/`mv`/`cp` can neutralise the check or replace a file; no download after the verification;
-* the download `RUN` is in the final stage, the file has no `SHELL` instruction and no `# escape=` directive, and no
-  later `RUN`, `COPY` or `ADD` writes into a verified directory (a destination that is the directory, inside it, an
-  ancestor of it, relative, or built from a variable fails; a later `RUN` that names the directory, an ancestor other
-  than `/`, or a relative `lib/...`-style path fails); a later `ADD` from a URL fails.
+  duplicate, no output downloaded by two RUNs);
+* only reviewed commands (`set`, `curl`, `wget`, `printf`, `sha256sum`, `mkdir`, `chown`, `chmod`); after the
+  verification only `chown`, `chmod`, `mkdir`.
+
+File-level allowlist (when the file has a download `RUN`): exactly one stage, whose `FROM` is a literal
+`image@sha256:<64 hex>` (no variables); besides it only `ARG` (names in ALLOWED_ARGS, because build arguments become
+environment variables of `RUN`, e.g. `PATH`), `LABEL`, `USER` and download `RUN`s. Any other instruction (`ENV`,
+`COPY`, `ADD`, `WORKDIR`, another `RUN`, `ONBUILD`, `SHELL`, `HEALTHCHECK`, `VOLUME`, ...), a heredoc (`<<`) anywhere,
+and a parser directive (`# syntax=`, `# escape=`, `# check=`) fail: the gate must be extended in a reviewed change.
+This closes, by construction, a shim placed before the download (a fake `sha256sum`, `PATH`, a `.curlrc`, a jar
+copied in first) and a write into the verified directory after it.
 
 It is a static check of the Dockerfile text, not of the image: the bytes are checked by `sha256sum -c` when the
-image is built, and a different image digest is not detected here. A later `RUN` that reaches the directory through
-`cd` plus a path built at run time is a known heuristic limit (review remains the control).
+image is built, and a different image digest is not detected here. A downloader name assembled at run time
+(`c${x}url`) or a download from another language is not recognised as a download `RUN`; in a file that has a
+recognised download `RUN`, such a `RUN` still fails the allowlist.
 """
 import posixpath
 import re
@@ -47,9 +60,22 @@ WGET_FLAGS = {"-q", "--quiet", "--https-only"}
 SHA_ARGS = {"-c", "--check", "-", "--strict", "--quiet", "--status"}
 ALLOWED_OPS = {";", "&&", "|"}
 INSTRUCTION = re.compile(r"^\s*([A-Za-z]+)(?:\s+(.*))?$", re.S)
-KNOWN = {"FROM", "RUN", "CMD", "LABEL", "MAINTAINER", "EXPOSE", "ENV", "ADD", "COPY", "ENTRYPOINT", "VOLUME", "USER",
-         "WORKDIR", "ARG", "ONBUILD", "STOPSIGNAL", "HEALTHCHECK", "SHELL"}
-REMOTE_SOURCE = re.compile(r"^(?:https?://|git@|git://|ssh://)", re.I)
+# File-level allowlist for a Dockerfile with verified downloads; extend only in a reviewed change.
+ALLOWED_INSTRUCTIONS = frozenset({"FROM", "ARG", "LABEL", "USER", "RUN"})
+ALLOWED_ARGS = frozenset({"VCS_REF"})
+PINNED_FROM = re.compile(r"^(?:--platform=[A-Za-z0-9_/.-]+\s+)?[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}"
+                         r"(?:\s+[Aa][Ss]\s+[A-Za-z][A-Za-z0-9_.-]*)?$")
+DIRECTIVE = re.compile(r"^\s*#\s*(syntax|escape|check)\s*=", re.I)
+CONTINUATION = re.compile(r"\\[ \t]*$")
+DOCKERFILE_GLOBS = ("Dockerfile*", "*.Dockerfile", "*.dockerfile", "Containerfile*")
+
+
+def is_dockerfile_name(name: str) -> bool:
+    """Dockerfile discovery shared with the gate: Dockerfile*, *.Dockerfile, Containerfile* (not *.dockerignore)."""
+    if name.endswith(".dockerignore"):
+        return False
+    return (name.startswith("Dockerfile") or name.startswith("Containerfile")
+            or name.endswith(".Dockerfile") or name.endswith(".dockerfile"))
 
 
 @dataclass(frozen=True)
@@ -75,10 +101,6 @@ class VerifiedRun:
     entries: list = field(default_factory=list)    # list[(digest, path)] in Dockerfile order
     ok: bool = False
 
-    @property
-    def directories(self) -> set:
-        return {posixpath.dirname(d.output) for d in self.downloads}
-
 
 @dataclass
 class Report:
@@ -90,32 +112,40 @@ class Report:
 
 
 def instructions(text: str):
-    """Yield (first line number, keyword, arguments) the way `check-upstream-artifacts.logical_lines` joins them:
-    whole-line comments are dropped, backslash continuations joined with one space."""
-    buffer, start = [], 0
+    """Yield (first line number, KEYWORD, arguments) joined like BuildKit: the first line's leading blanks are dropped,
+    a trailing backslash (plus blanks) continues, continuation lines are appended unchanged with no separator, and
+    comment lines and blank/whitespace-only lines inside a continuation are skipped (they do not end it)."""
+    buffer, start = None, 0
     for number, line in enumerate(text.splitlines(), 1):
-        if line.lstrip().startswith("#"):
-            continue
-        if not buffer:
-            if not line.strip():
+        stripped = line.strip()
+        if buffer is None:
+            if not stripped or stripped.startswith("#"):
                 continue
-            start = number
-        if line.rstrip().endswith("\\"):
-            buffer.append(line.rstrip()[:-1])
+            start, part = number, line.lstrip()
+        else:
+            if not stripped or stripped.startswith("#"):
+                continue
+            part = line
+        if CONTINUATION.search(part):
+            buffer = (buffer or "") + CONTINUATION.sub("", part)
             continue
-        buffer.append(line)
-        yield _split(start, buffer)
-        buffer = []
-    if buffer:
+        yield _split(start, (buffer or "") + part)
+        buffer = None
+    if buffer is not None:
         yield _split(start, buffer)
 
 
-def _split(start: int, buffer: list):
-    code = " ".join(part.strip() for part in buffer).strip()
+def _split(start: int, code: str):
+    code = code.strip()
     match = INSTRUCTION.match(code)
     if not match:
         return start, "", code
     return start, match.group(1).upper(), (match.group(2) or "").strip()
+
+
+def is_download_run(args: str) -> bool:
+    """A RUN is a download RUN when curl/wget appears in its text, also after removing shell quoting and backslashes."""
+    return bool(DL_WORD.search(args) or DL_WORD.search(re.sub(r"[\"'\\]", "", args)))
 
 
 def _tokens(body: str):
@@ -357,115 +387,67 @@ def verify_run(body: str, line: int = 0, allowed_hosts=ALLOWED_HOSTS):
     return run, findings
 
 
-def _within(path: str, directory: str) -> bool:
-    return path == directory or path.startswith(directory.rstrip("/") + "/")
+def check_dockerfile(text: str, allowed_hosts=ALLOWED_HOSTS, file_allowlist: bool = True) -> Report:
+    """Analyse a whole Dockerfile. With no download RUN the report is empty.
 
-
-def _copy_destination(args: str):
-    """Return (sources, destination) of a COPY/ADD, or None when it cannot be read."""
-    stripped = args.strip()
-    if stripped.startswith("["):
-        import json
-        try:
-            items = json.loads(stripped)
-        except ValueError:
-            return None
-        if not isinstance(items, list) or len(items) < 2 or not all(isinstance(i, str) for i in items):
-            return None
-        return items[:-1], items[-1]
-    try:
-        words = shlex.split(stripped)
-    except ValueError:
-        return None
-    words = [w for w in words if not w.startswith("--")]
-    if len(words) < 2:
-        return None
-    return words[:-1], words[-1]
-
-
-def _ancestors(directory: str) -> set:
-    found, current = set(), directory
-    while current not in ("/", ""):
-        current = posixpath.dirname(current)
-        found.add(current)
-    return found
-
-
-def check_dockerfile(text: str, allowed_hosts=ALLOWED_HOSTS) -> Report:
-    """Analyse a whole Dockerfile. With no download RUN the report is empty."""
+    file_allowlist=False (release SBOM) checks only the download RUNs; the gate always uses the file allowlist."""
     report = Report()
     parsed = list(instructions(text))
-    download_runs = [item for item in parsed if item[1] == "RUN" and DL_WORD.search(item[2])]
-    if not download_runs:
+    if not any(keyword == "RUN" and is_download_run(args) for _, keyword, args in parsed):
         return report
-    for number, line in enumerate(text.splitlines(), 1):
-        if not line.strip():
-            continue
-        if re.match(r"^\s*#\s*escape\s*=", line, re.I):
-            report.findings.append(Finding("dockerfile-shape", number, "`# escape=` directive in a Dockerfile with "
-                                                                       "verified downloads"))
-        if not line.lstrip().startswith("#"):
-            break
+    seen_outputs: dict = {}
     for number, keyword, args in parsed:
-        if keyword not in KNOWN:
-            report.findings.append(Finding("dockerfile-shape", number, f"unparseable instruction: {keyword or args!r}"))
-        if keyword == "SHELL":
-            report.findings.append(Finding("dockerfile-shape", number,
-                                           "SHELL changes how a verifying RUN executes; not allowed here"))
-    last_from = max((number for number, keyword, _ in parsed if keyword == "FROM"), default=0)
-    protected: set = set()
-    first_verified = None
-    for number, keyword, args in parsed:
-        if keyword == "RUN" and DL_WORD.search(args):
+        if keyword == "RUN" and is_download_run(args):
             run, findings = verify_run(args, number, allowed_hosts)
             report.runs.append(run)
             report.findings.extend(findings)
-            if number < last_from:
-                report.findings.append(Finding("final-stage", number,
-                                               "verified downloads must be in the final build stage"))
-            if first_verified is not None and run.directories & protected:
-                report.findings.append(Finding("after-verify", number,
-                                               f"a second download RUN writes into {sorted(run.directories & protected)}"))
-            protected |= run.directories
-            if first_verified is None:
-                first_verified = number
-            continue
-        if first_verified is None or not protected:
-            continue
-        ancestors = set().union(*(_ancestors(d) for d in protected))
-        if keyword in ("COPY", "ADD"):
-            parsed_copy = _copy_destination(args)
-            if parsed_copy is None:
-                report.findings.append(Finding("after-verify", number, f"{keyword} after the verification is not "
-                                                                       f"parseable: {args}"))
-                continue
-            sources, dest = parsed_copy
-            if keyword == "ADD" and any(REMOTE_SOURCE.match(s) for s in sources):
-                report.findings.append(Finding("after-verify", number, f"ADD from a URL after verified downloads: {args}"))
-            norm = posixpath.normpath(dest) if dest.startswith("/") else None
-            if norm is None or "$" in dest or any(_within(norm, d) for d in protected) or norm in ancestors:
-                report.findings.append(Finding("after-verify", number,
-                                               f"{keyword} destination {dest!r} may write into verified "
-                                               f"{sorted(protected)}"))
-        elif keyword == "RUN":
+            for download in run.downloads:
+                if download.output in seen_outputs and seen_outputs[download.output] != number:
+                    report.findings.append(Finding("duplicate-download", number,
+                                                   f"{download.output} is already downloaded by the RUN at line "
+                                                   f"{seen_outputs[download.output]}"))
+                seen_outputs.setdefault(download.output, number)
+    if not file_allowlist:
+        return report
+
+    for number, line in enumerate(text.splitlines(), 1):
+        if DIRECTIVE.match(line):
+            report.findings.append(Finding("dockerfile-shape", number,
+                                           "parser directive (`# syntax=`/`# escape=`/`# check=`) in a Dockerfile "
+                                           "with verified downloads"))
+        if "<<" in line and not line.lstrip().startswith("#"):
+            report.findings.append(Finding("dockerfile-shape", number,
+                                           "heredoc (`<<`) in a Dockerfile with verified downloads"))
+    froms = [(number, args) for number, keyword, args in parsed if keyword == "FROM"]
+    if len(froms) != 1:
+        report.findings.append(Finding("not-allowed", froms[1][0] if len(froms) > 1 else 1,
+                                       "a Dockerfile with verified downloads must have exactly one stage "
+                                       "(one FROM, no multi-stage build)"))
+    for number, args in froms:
+        if not PINNED_FROM.match(args):
+            report.findings.append(Finding("not-allowed", number,
+                                           f"FROM must be a literal image@sha256:<64 hex> digest: {args!r}"))
+    for number, keyword, args in parsed:
+        if keyword not in ALLOWED_INSTRUCTIONS:
+            report.findings.append(Finding("not-allowed", number,
+                                           f"{keyword or args!r} is not allowed in a Dockerfile with verified "
+                                           f"downloads (allowed: {', '.join(sorted(ALLOWED_INSTRUCTIONS))}); "
+                                           f"extend the gate in a reviewed change"))
+        elif keyword == "RUN" and not is_download_run(args):
+            report.findings.append(Finding("not-allowed", number,
+                                           "only verified-download RUNs are allowed in a Dockerfile with verified "
+                                           "downloads; extend the gate in a reviewed change"))
+        elif keyword == "ARG":
             try:
-                words = _tokens(args)
+                words = shlex.split(args)
             except ValueError:
-                words = args.split()
-            for word in words:
-                path = word.rstrip("/") or word
-                rel_bases = {posixpath.basename(d) for d in protected}
-                hit = (any(_within(path, d) for d in protected)
-                       or (path in ancestors and path != "/")
-                       or any(path == b or path.startswith(b + "/") or path in (f"./{b}",) for b in rel_bases))
-                if hit:
-                    report.findings.append(Finding("after-verify", number,
-                                                   f"RUN after the verification touches {word!r} "
-                                                   f"(verified {sorted(protected)})"))
-                    break
-        elif keyword == "WORKDIR":
-            if any(_within(posixpath.normpath(args), d) for d in protected):
-                report.findings.append(Finding("after-verify", number, f"WORKDIR into verified {args!r}"))
+                words = [args]
+            for word in words or [""]:
+                name = word.split("=", 1)[0]
+                if name not in ALLOWED_ARGS:
+                    report.findings.append(Finding("not-allowed", number,
+                                                   f"ARG {name!r} is not in {sorted(ALLOWED_ARGS)} (build arguments "
+                                                   f"are environment variables of RUN); extend in a reviewed change"))
     return report
 
 

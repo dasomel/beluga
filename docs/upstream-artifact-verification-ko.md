@@ -150,24 +150,34 @@
   빌드(`.github/workflows/flink-image.yml`, `images/flink/**`를 바꾸는 PR과 `main` push)는 해시 불일치 시 빌드 시점에
   실패한다. 그러나 상시 CI에는 이 구조를 보장하는 것이 없었다: 해시 줄 없는 다운로드를 추가하거나, 검사를 옮기거나 지우거나,
   `|| true`로 가려도 경로 필터가 걸린 빌드만 알아채거나 아무것도 알아채지 못했다.
-  - *정적 게이트(모든 PR, `make validate`):* `check-upstream-artifacts.py`가 저장소의 모든 `Dockerfile*`을
-    `scripts/ci/dockerfile_verified_downloads.py`에 넘긴다. `curl`이나 `wget`이 나오는 `RUN`은 `set -e`(`-eu`,
-    `-o errexit`)로 시작하고 `set +e`/`set +o errexit`를 쓰지 않아야 한다. 다운로드는 `curl -f... -o <절대 경로> <url>` 또는
-    `wget -O <절대 경로> <url>`이며 URL은 `repo1.maven.org`의 `https`(userinfo·포트·쿼리·프래그먼트 없음)이고 basename이
-    출력 이름과 같아야 한다. 모든 다운로드 뒤에 `printf '%s\n' ... | sha256sum -c -` 파이프라인이 정확히 하나 있고 `;`
-    사이에 단독으로 서야 한다(앞뒤 `&&`·`||` 금지, 뒤에 파이프 단계 금지, `--ignore-missing` 금지). 다운로드마다 64 hex 줄이
-    정확히 하나이고 모든 줄이 다운로드를 가리킨다(고아·중복 금지). 검토된 명령 `set`, `curl`, `wget`, `printf`,
-    `sha256sum`, `mkdir`, `chown`, `chmod`만 허용하므로 `true`, `:`, `exit`, `mv`, `cp`, 리다이렉션, `$`/백틱 확장, 주석,
-    heredoc, exec 형식은 실패한다. 이 `RUN`은 마지막 스테이지에 있어야 하고, 파일은 `SHELL`이나 `# escape=`를 쓰지 않아야
-    하며, 이후 어떤 지시어도 검증된 디렉터리(`/opt/flink/lib`)에 쓰면 안 된다: 그 안이나 조상(`/` 포함)을 대상으로 하는
-    `COPY`/`ADD`, 상대·변수 대상, 그 디렉터리나 `/`가 아닌 조상이나 상대 `lib/...` 경로를 적은 이후 `RUN`, 그 안으로의
-    `WORKDIR`, URL `ADD`는 모두 실패한다. `Dockerfile*`에서는 예전의 느슨한 허용(모든 출력에 해시 줄이 있고 명령 어딘가에
-    `sha256sum -c`가 있음)을 대체한다. 셸 스크립트 규칙은 그대로다.
+  - *정적 게이트(모든 PR, `make validate`):* `check-upstream-artifacts.py`가 모든 `Dockerfile*`, `*.Dockerfile`,
+    `*.dockerfile`, `Containerfile*`(`*.dockerignore` 제외)을 `scripts/ci/dockerfile_verified_downloads.py`에 넘긴다.
+    지시어는 BuildKit과 같이 이어 붙인다: 줄 끝 백슬래시는 이어쓰기이고, 다음 줄은 구분자 없이 붙으며, 이어쓰기 안의 빈 줄·공백만
+    있는 줄·주석 줄은 지시어를 끝내지 않고 건너뛴다(게이트 자신의 Dockerfile 검사도 같은 파서를 쓴다). 다운로드 `RUN`은 따옴표와
+    백슬래시를 지운 뒤에도 `curl`이나 `wget`이 나오는 `RUN`이다(`c'u'rl`). 다운로드 `RUN`은 `set -e`(`-eu`, `-o errexit`)로
+    시작하고 `set +e`/`set +o errexit`를 쓰지 않아야 한다. 다운로드는 `curl -f... -o <절대 경로> <url>` 또는
+    `wget -O <절대 경로> <url>`이며 URL은 `repo1.maven.org`의 `https`(userinfo·포트·쿼리·프래그먼트 없음)이고 basename이 출력
+    이름과 같아야 한다. 모든 다운로드 뒤에 `printf '%s\n' ... | sha256sum -c -` 파이프라인이 정확히 하나 있고 `;` 사이에 단독으로
+    서야 한다(앞뒤 `&&`·`||` 금지, 뒤 파이프 단계 금지, `--ignore-missing` 금지; `sha256sum`이 마지막 단계라 `pipefail`은 요구하지
+    않음). 다운로드마다 64 hex 줄이 정확히 하나이고 모든 줄이 다운로드를 가리킨다(고아·중복 금지, 두 `RUN`이 같은 파일을 받는 것도
+    금지). `set`, `curl`, `wget`, `printf`, `sha256sum`, `mkdir`, `chown`, `chmod`만 허용하고(검사 뒤에는 마지막 셋만),
+    `true`, `:`, `exit`, `mv`, `cp`, 리다이렉션, `$`/백틱 확장, 주석, heredoc, exec 형식은 실패한다.
+    **파일 허용 목록:** 다운로드 `RUN`이 있는 파일은 `FROM`이 리터럴 `image@sha256:<64 hex>`인 스테이지 하나만 가질 수 있고, 그 밖에는
+    `ARG`(`ALLOWED_ARGS`의 이름, 현재 `VCS_REF`; 빌드 인자는 `RUN`의 환경 변수가 되므로, 예: `PATH`), `LABEL`, `USER`, 다운로드
+    `RUN`만 허용한다. 다른 지시어(`ENV`, `COPY`, `ADD`, `WORKDIR`, 다른 `RUN`, `ONBUILD`, `SHELL`, `HEALTHCHECK`, `VOLUME` 등), 두 번째
+    스테이지, 어디서든 heredoc(`<<`), 파서 지시어(`# syntax=`, `# escape=`, `# check=`)는 검토된 변경으로 게이트를 넓혀야 한다는
+    메시지와 함께 실패한다. 그래서 다운로드 앞의 심(가짜 `sha256sum`, `PATH` 변경, `.curlrc`, 먼저 복사한 jar)과, 경로를 어떻게
+    쓰든 이후 `/opt/flink/lib`에 쓰는 것이 구조적으로 막힌다. `Dockerfile*`에서는 예전의 느슨한 허용(모든 출력에 해시 줄이 있고 명령
+    어딘가에 `sha256sum -c`가 있음)을 대체한다. 셸 스크립트 규칙은 그대로다.
+  - *리뷰 후속(2026-12-08):* 이 게이트의 첫 버전(커밋 `bf810c2`)은 이어쓰기 안의 공백만 있는 줄을 지시어의 끝으로 보았고(BuildKit은
+    건너뛰므로 `... | sha256sum -c - \` + 빈 줄 + `LABEL x=1 || true`가 게이트를 통과하고 검사가 가려진 채 빌드됨), 다운로드 뒤
+    지시어만 경로 표기 차단 목록으로 검사했다. 이제 BuildKit처럼 이어 붙이고 위 파일 허용 목록을 쓰며, 리뷰의 재현 사례는 음성
+    픽스처다.
   - *바꿔치기 테스트(오프라인, `make validate`에 포함):* `tests/test_dockerfile_verified_downloads.py`가 실제 Dockerfile에서
     해시 목록을 뽑고, 임시 디렉터리 아래 그 이름으로 틀린 바이트의 파일을 만든 뒤, Dockerfile 자신의
     `printf ... | sha256sum -c -` 파이프라인(경로를 바꿔 `sh`로, `sha256sum`이 있을 때)과 `hashlib` 재구현을 실행한다: 둘 다
     실패하고, 파일이 없을 때도 실패한다. 픽스처 jar의 해시를 Dockerfile 텍스트에 주입하면 게이트는 여전히 통과하고 두 검사도
-    통과하며, 한 바이트를 뒤집으면 그 jar를 지목하며 실패한다. 음성 픽스처 57개가 위 규칙을 덮는다.
+    통과하며, 한 바이트를 뒤집으면 그 jar를 지목하며 실패한다. 독립 리뷰의 재현 사례를 포함한 음성 픽스처 76개가 위 규칙을 덮는다.
   - *파서 하나:* `generate_sbom.py`가 같은 모듈로 Flink jar 컴포넌트를 읽는다(호스트 허용 목록은 게이트 몫이라 적용하지
     않음). 그래서 SBOM과 게이트가 Dockerfile을 다르게 읽을 수 없다. 현재 Dockerfile의 SBOM 컴포넌트는 바뀌지 않았다.
   - *채택하지 않은 대안:* (a) 모든 PR에서 Flink 이미지를 빌드(경로 필터 제거): 실제 바이트를 매번 대조하지만 PR마다 베이스
@@ -176,8 +186,10 @@
     게이트에 Dockerfile 규칙을 두어 `RUN` 다운로드 허용 여부를 한 곳에서 결정한다.
   - *남은 공백:* Dockerfile 텍스트에 대한 정적 검사다. 바이트 대조는 이미지를 빌드할 때(경로 필터 워크플로)만 일어난다. 이미지
     바꿔치기(차트가 고정한 이미지의 다른 digest)는 바꿔치기 테스트가 없다; 차트는 이미지를 digest로 고정하고 새 digest는 별도
-    차트 PR에서 채택한다. 실행 시점에 조립한 경로로 디렉터리에 닿는 이후 `RUN`은 잡지 못한다; 리뷰가 통제 수단이다. 호스트
-    허용 목록은 한 항목이며, 새 호스트는 `ALLOWED_HOSTS`의 검토된 수정이다.
+    차트 PR에서 채택한다. 실행 시점에 이름을 조립한 다운로더(`c${x}url`)나 다른 언어 안의 다운로드는 다운로드 `RUN`으로 인식하지
+    못하므로, 그런 다운로드만 있는 Dockerfile은 이 검사 밖이다(인식된 다운로드 `RUN`이 있는 파일에서는 허용 목록에 걸려 실패).
+    호스트 허용 목록은 한 항목이며, 새 호스트·지시어·`ARG` 이름은 `ALLOWED_HOSTS`, `ALLOWED_INSTRUCTIONS`, `ALLOWED_ARGS`의 검토된
+    수정이다.
 
 **여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13 이후): digest 고정된 차트 이미지의 바이트(저장소 게이트는 digest 존재를 검사하지만 이미지 바이트를 가져오지는 않음),
 apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증). Vagrant 박스는 고정되었고 `scripts/up.sh` 사전 점검이 잠금과 대조한다(D-UPS-13). Vagrant 자체는 카탈로그 checksum을 검증한다.
@@ -287,7 +299,7 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 | 인수 기준 | 상태 | 이유 (1절의 행) |
 |---|---|---|
 | 모든 릴리스 입력이 불변이며 감사 가능하다 | **부분(Partial)** | 불변이며 기록됨: 매니페스트 11개, jar 4개, Helm 차트 3개, CI PyYAML, SHA 고정 actions, D-UPS-8 런타임 Python 잠금 4개, 이전에 태그만 있던 차트 이미지 저장소 18개(D-UPS-10). 불변이 아님: 러너 이미지, Node 마이너. Vagrant 박스는 정확한 버전과 `.box` SHA-256으로 고정됨(D-UPS-13) |
-| 의존성 무결성 불일치가 CI를 실패시킨다 | **부분(Partial)** | 매니페스트 불일치는 픽스처로 오프라인 테스트됨(G15), 원격 Helm 차트 참조는 게이트가 거부함. Flink jar(D-UPS-14): 실제 해시 불일치는 `images/flink/**`를 바꾸는 PR에서 이미지 빌드가 빌드 시점에 실패시킴(Flink Image 워크플로, 경로 필터); 모든 PR에서 `make validate`가 Dockerfile을 fail-closed 형태(다운로드마다 해시 줄 하나, 같은 `set -e` `RUN`에서 다운로드 뒤 `sha256sum -c`, 무력화 없음, 이후 `/opt/flink/lib`에 쓰기 없음)로 묶고, 오프라인 테스트가 jar를 바꿔치기해 검사가 실패함을 보임. 이미지(고정 이미지의 다른 digest)를 바꿔치기하는 테스트는 없음 |
+| 의존성 무결성 불일치가 CI를 실패시킨다 | **부분(Partial)** | 매니페스트 불일치는 픽스처로 오프라인 테스트됨(G15), 원격 Helm 차트 참조는 게이트가 거부함. Flink jar(D-UPS-14): 실제 해시 불일치는 `images/flink/**`를 바꾸는 PR에서 이미지 빌드가 빌드 시점에 실패시킴(Flink Image 워크플로, 경로 필터); 모든 PR에서 `make validate`가 Dockerfile을 fail-closed 형태(다운로드마다 해시 줄 하나, 같은 `set -e` `RUN`에서 다운로드 뒤 `sha256sum -c`, 무력화 없음)와 파일 허용 목록(`ARG`·`LABEL`·`USER`·검증 다운로드 `RUN`만 있는 digest 고정 단일 스테이지, 그래서 검사 앞에 실행되거나 뒤에 쓰는 것이 없음)으로 묶고, 오프라인 테스트가 jar를 바꿔치기해 검사가 실패함을 보임. 이미지(고정 이미지의 다른 digest)를 바꿔치기하는 테스트는 없음 |
 | 악성 패키지나 빌드 스크립트가 제한 없는 CI 이그레스를 쓸 수 없다 | **부분(Partial)** | D-CI-EGRESS-1: 릴리스 외 모든 잡이 허용 목록 밖 이그레스를 차단(G25). 목록은 정적으로 도출했고 잡 자신의 실행으로 처음 검증된다; `release.yml` 목록은 audit 모드 릴리스 실행 두 건에서 가져왔고 block 모드로는 다음 릴리스에서 처음 검증된다. 허용된 호스트(예: `registry.npmjs.org`, `ghcr.io`)로는 여전히 데이터를 내보낼 수 있음 |
 | 빌드 시점 의존성 목록이 릴리스 SBOM에 포함된다 | **부분(Partial)** | D-UPS-11은 업스트림 매니페스트/차트 아카이브 잠금, Flink jar 4개, 런타임 Python 잠금 및 CI requirements를 추가하고, D-UPS-12는 Manager npm 프로덕션 의존성(`manager/package-lock.json`)과 dbt CI 락을 추가한다. 아직 열거하지 않는 것: 이미지 내용/전이 패키지, 설치 프로그램이 내려받는 아티팩트, apt 패키지와 Vagrant 박스 내부(박스 파일 자체는 D-UPS-13부터 열거), npm dev 의존성(`requirements-research.txt`는 릴리스 입력이 아님). `subject-checksums`는 `SHA256SUMS`에 나열된 파일(`sbom.cdx.json` 포함)을 증명하며, `SHA256SUMS` 자체는 증명하지 않는다. |
 | 출처(provenance)가 소스 -> 의존성 집합 -> 빌더 -> 아티팩트 다이제스트를 잇는다 | **미충족(Not met)** | 증명(attestation) 대상은 `subject-checksums`로 `SHA256SUMS`에 나열된 증거 파일이다(`SHA256SUMS` 자체는 증명 대상이 아님) ([`release.yml:200-203`](../.github/workflows/release.yml#L200-L203)); 의존성 집합도, 배포된 이미지 다이제스트도 없음. #100 및 #10 제안 참고 |

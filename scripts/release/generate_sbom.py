@@ -342,9 +342,10 @@ def _load_verified_downloads():
 
 
 def flink_jar_components(path: Path) -> list[dict]:
-    """Flink connector jars from the image's verified-download RUN (D-UPS-14 shared parser; the host allow-list is the
-    gate's job, so it is not applied here)."""
-    report = _load_verified_downloads().check_dockerfile(path.read_text(encoding="utf-8"), allowed_hosts=None)
+    """Flink connector jars from the image's verified-download RUN (D-UPS-14 shared parser; the host and file
+    allowlists are the gate's job, so they are not applied here)."""
+    report = _load_verified_downloads().check_dockerfile(path.read_text(encoding="utf-8"), allowed_hosts=None,
+                                                       file_allowlist=False)
     codes = {finding.code for finding in report.findings}
     detail = "; ".join(str(finding) for finding in report.findings)
     if "duplicate-hash" in codes:

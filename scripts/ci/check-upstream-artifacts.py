@@ -15,8 +15,10 @@
 7) scripts/common/verified-fetch.sh의 fail-closed 동작을 file:// URL로 실측(음성 fixture)
 4a) D-UPS-14: Dockerfile RUN이 curl/wget을 쓰면 dockerfile_verified_downloads.py의 엄격한 구조 검사를 통과해야 한다
    (set -e, 다운로드마다 정확히 하나의 SHA-256 줄, 같은 RUN 안에서 다운로드 뒤 `printf ... | sha256sum -c -`, 무력화
-   금지, repo1.maven.org https URL과 basename 일치, 검증 뒤 그 디렉터리에 쓰는 RUN/COPY/ADD 금지). 이 경로는 예전의
-   느슨한 inline_verified 판정을 Dockerfile에서 대체한다(셸 스크립트에서는 그대로).
+   금지, repo1.maven.org https URL과 basename 일치). 그런 파일은 단일 스테이지(digest 고정 FROM)에 ARG(허용 이름)·LABEL·
+   USER·검증 다운로드 RUN만 둘 수 있고 heredoc·파서 지시어는 금지(허용 목록). 이 경로는 예전의 느슨한 inline_verified
+   판정을 Dockerfile에서 대체한다(셸 스크립트에서는 그대로). Dockerfile 지시어는 BuildKit처럼 이어 붙인다(이어쓰기 안의
+   빈 줄·주석 줄은 건너뜀). 검사 대상 파일: Dockerfile*, *.Dockerfile, *.dockerfile, Containerfile*(.dockerignore 제외).
 8) Helm charts in scripts/ and csp/ must be fetched by fetch_verified and installed from a local archive (D-UPS-9).
    Shell-token parsing recognizes global Helm flags and rejects repository adds, pulls/fetches, --repo and remote
    chart references; only versioned FETCH_DIR archives and explicit relative local paths pass.
@@ -359,10 +361,13 @@ def strip_shell_comment(body: str) -> str:
 def scan_dockerfile(rel: str, text: str) -> list[str]:
     # D-UPS-14: a RUN that downloads is accepted only when the strict structural check passes for it
     # (shared with generate_sbom.py); its findings are reported here, and a RUN that fails it also hits file-download.
+    # Instructions are joined the way BuildKit joins them (blank and comment lines inside a continuation are skipped,
+    # not terminators), by the same parser the verified-download check uses.
     report = verified_downloads.check_dockerfile(text)
     errors = [f"{rel}:{finding.line}: [verified-download:{finding.code}] {finding.message}" for finding in report.findings]
     verified_lines = {run.line for run in report.runs if run.ok}
-    for number, code in logical_lines(text):
+    for number, keyword, args in verified_downloads.instructions(text):
+        code = f"{keyword} {args}" if keyword else args
         if DOCKER_ADD_URL.search(code):
             errors.append(f"{rel}:{number}: [docker-add-url] ADD from a URL without --checksum: {code.strip()}")
         if not re.match(r"^\s*RUN\b", code, re.I):
@@ -460,9 +465,11 @@ def scan_repo(lock: dict[str, str]) -> list[str]:
             text = path.read_text(encoding="utf-8")
             errors += scan_script(str(rel), text, lock, EXCEPTIONS, used)
             errors += helm_line_errors(str(rel), text, set(HELM_LINES), helm_used)
-    for path in sorted(REPO_ROOT.rglob("Dockerfile*")):
+    # D-UPS-14: Dockerfile*, *.Dockerfile, *.dockerfile and Containerfile* (not *.dockerignore).
+    dockerfiles = {path for pattern in verified_downloads.DOCKERFILE_GLOBS for path in REPO_ROOT.rglob(pattern)}
+    for path in sorted(dockerfiles):
         rel = path.relative_to(REPO_ROOT)
-        if SKIP_PARTS.intersection(rel.parts):
+        if SKIP_PARTS.intersection(rel.parts) or not path.is_file() or not verified_downloads.is_dockerfile_name(path.name):
             continue
         errors += scan_dockerfile(str(rel), path.read_text(encoding="utf-8"))
     errors += check_exceptions(EXCEPTIONS, used)
@@ -759,6 +766,10 @@ def self_test() -> None:
         "docker verified download masked by || true": VERIFIED_RUN.replace("sha256sum -c -", "sha256sum -c - || true"),
         "docker verified download from another host": VERIFIED_RUN.replace("repo1.maven.org", "example.com"),
         "docker verified download then COPY into lib": VERIFIED_RUN + "COPY a.jar /opt/flink/lib/a.jar\n",
+        "docker verified download, shim before it": VERIFIED_RUN.replace(
+            "\nRUN set -eu;", "\nRUN ln -sf /bin/true /usr/local/bin/sha256sum\nRUN set -eu;"),
+        "docker verified download, blank line ends continuation early": VERIFIED_RUN.replace(
+            "chmod 0644 /opt/flink/lib/a-1.0.jar\n", "chmod 0644 /opt/flink/lib/a-1.0.jar \\\n   \nLABEL x=1 || true\n"),
     }.items():
         if not scan_dockerfile("Dockerfile", text):
             raise AssertionError(f"self-test '{name}' was not rejected")
