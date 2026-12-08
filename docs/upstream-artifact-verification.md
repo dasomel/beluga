@@ -57,8 +57,8 @@ This section supersedes the rows and statements below where they disagree; secti
     `--output`, `>`/`>>`), `wget` saving a file, either piped into an unpacker (`tar`, `unzip`, `tee`,
     ...). Output to `/dev/null` (connectivity probe) and loopback test traffic are allowed. A download
     is also allowed when every file it writes is checked against a literal hash in the same command
-    with `sha256sum -c` (the Flink image pattern). `fetch_verified` itself is the one implementation
-    file exempt from this rule;
+    with `sha256sum -c` (the Flink image pattern; in `Dockerfile*` only in the strict D-UPS-14 shape below).
+    `fetch_verified` itself is the one implementation file exempt from this rule;
   - `Dockerfile*`: each `&&`/`;`/`|` segment of a `RUN` must use `--require-hashes` for a Python
     package install (comments do not count), `RUN` must not hit either rule above, and `ADD` from a
     URL needs `--checksum=sha256:<64 hex>`;
@@ -171,6 +171,48 @@ This section supersedes the rows and statements below where they disagree; secti
     row. The gate fails until all of them agree. A version bump is a design change; existing VMs keep their box until
     they are recreated.
 
+- **D-UPS-14, Flink jar substitution gate (#103, 2026-12-08):** the four Flink connector jars are no longer
+  downloaded by the chart at pod start. `images/flink/Dockerfile` bakes them with `curl -fsSL -o /opt/flink/lib/<jar>
+  <repo1.maven.org URL>` and checks them in the same `RUN`, under `set -eu`, with
+  `printf '%s\n' '<sha256>  <path>' ... | sha256sum -c -`. The image build (`.github/workflows/flink-image.yml`, on pull
+  requests and `main` pushes that touch `images/flink/**`) therefore fails on a hash mismatch at build time. Nothing in
+  the always-on CI guaranteed that structure, though: an edit could add a download without a hash line, move or drop
+  the check, or mask it with `|| true`, and only the path-filtered build would notice, or nothing would.
+  - *Static gate (every PR, `make validate`):* `check-upstream-artifacts.py` passes every `Dockerfile*` in the repository
+    to `scripts/ci/dockerfile_verified_downloads.py`. A `RUN` that mentions `curl` or `wget` must start with `set -e`
+    (`-eu`, `-o errexit`) and never run `set +e`/`set +o errexit`; each download is `curl -f... -o <absolute path> <url>`
+    or `wget -O <absolute path> <url>` with an `https` URL on `repo1.maven.org` (no userinfo, port, query or fragment)
+    whose basename equals the output name; exactly one `printf '%s\n' ... | sha256sum -c -` pipeline follows all
+    downloads and stands alone between `;` separators (no `&&` or `||` around it, no later pipe stage, no
+    `--ignore-missing`); every download has exactly one 64-hex line and every line names a download (no orphan, no
+    duplicate). Only the reviewed commands `set`, `curl`, `wget`, `printf`, `sha256sum`, `mkdir`, `chown` and `chmod`
+    may appear, so `true`, `:`, `exit`, `mv`, `cp` and redirections fail, as do `$`/backtick expansion, comments, heredocs
+    and the exec form. The `RUN` must be in the final stage, the file must not use `SHELL` or `# escape=`, and no later
+    instruction may write into the verified directory (`/opt/flink/lib`): a `COPY`/`ADD` destination inside it or on an
+    ancestor (including `/`), a relative or variable destination, a later `RUN` that names it, an ancestor other than
+    `/` or a relative `lib/...` path, `WORKDIR` into it and `ADD` from a URL all fail. For `Dockerfile*` this replaces the
+    looser acceptance (every output has a hash line and `sha256sum -c` appears somewhere in the command); shell scripts
+    keep their rule.
+  - *Substitution test (offline, in `make validate`):* `tests/test_dockerfile_verified_downloads.py` extracts the hash
+    list from the real Dockerfile, writes files with wrong bytes at those names under a temporary directory and runs the
+    Dockerfile's own `printf ... | sha256sum -c -` pipeline (paths rewritten, under `sh`, when `sha256sum` exists) and a
+    `hashlib` re-implementation: both fail, also for a missing file. With fixture jars whose hashes are injected into the
+    Dockerfile text, the gate still passes and both checks pass; flipping one byte fails and names that jar. 57 negative
+    fixtures cover the rules above.
+  - *One parser:* `generate_sbom.py` reads the Flink jar components through the same module (without the host
+    allow-list, which is the gate's job), so the SBOM and the gate cannot read the Dockerfile differently. The SBOM
+    components for the current Dockerfile are unchanged.
+  - *Alternatives not chosen:* (a) build the Flink image on every PR (drop the path filter): it would compare the real
+    bytes every time, but it downloads the base image and the jars on every PR, needs Maven and registry egress in
+    every run, and still would not notice a later layer that replaces a verified jar after the check passed; (b) a
+    separate checker script or workflow: the Dockerfile rules stay in the upstream-artifact gate that already owns
+    `Dockerfile*`, so one place decides whether a `RUN` download is accepted.
+  - *Residual:* this is a static check of the Dockerfile text; the bytes are compared only when the image is built (the
+    path-filtered workflow). Image substitution (a different digest for the chart's pinned image) has no substitution
+    test; the chart pins the image by digest and a new digest is adopted in a separate chart PR. A later `RUN` that
+    reaches the directory through a path assembled at run time is not detected; review remains the control. The host
+    allow-list has one entry; a new host is a reviewed edit of `ALLOWED_HOSTS`.
+
 **Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10 and D-UPS-13): declared chart image digests (the repository gate checks digest presence but does not fetch image bytes),
 and apt packages (signed by the OS package
 manager, not by this repository). The Vagrant box is pinned and checked against the lock by the `scripts/up.sh` preflight (D-UPS-13); Vagrant itself verifies the catalog checksum.
@@ -185,7 +227,9 @@ manager, not by this repository). The Vagrant box is pinned and checked against 
 2. **D-UPS-11 complete:** add the upstream SHA-256 lock, four Dockerfile-pinned Flink jars, runtime Python locks and hashed CI requirements to the release SBOM. `release.yml` uses `subject-checksums` to attest the files listed in `SHA256SUMS`, including `sbom.cdx.json`; `SHA256SUMS` itself is not attested. Image contents and installer-downloaded artifacts are still not enumerated.
 3. **D-UPS-12 complete (#103):** the release SBOM also enumerates the Beluga Manager npm production dependencies from `manager/package-lock.json` (73 at this commit; the same selection as `THIRD-PARTY-LICENSES`: not `dev`, not `link`, not `@beluga-manager/*`) with `pkg:npm` purls, the lock's SHA-512 integrity as hex, the `registry.npmjs.org` tarball URL and `beluga:scope=manager-runtime`, and the dbt CI lock `requirements-dbt-ci.txt` (`beluga:scope=ci`). Purls lowercase the npm name; optional and `devOptional` packages get `scope: optional`. Generation fails closed on a missing or non-SHA-512 integrity, a non-canonical SRI base64 encoding, a missing version, an invalid package name, or a tarball not resolved from `https://registry.npmjs.org/`. npm dev dependencies and `requirements-research.txt` are not release inputs and stay out. The `cyclonedx-npm` SBOM that `manager-ci.yml` generates is a CI artifact, not part of the release evidence bundle.
 4. **D-UPS-13 complete (#103):** the Vagrant box is pinned to an exact version with per-provider `.box` SHA-256 in the lock, a catalog preflight in `scripts/up.sh`, a static gate and a release SBOM component (see the D-UPS-13 bullet above).
-5. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
+5. **D-UPS-14 complete (#103):** the Flink image's verified-download `RUN` is held to a fail-closed shape on every PR, and
+   an offline test substitutes the jars (see the D-UPS-14 bullet above).
+6. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
    which would remove the last exception.
 
 ### D-UPS-8: hashed pod-start Python locks (2026-12-03)
@@ -224,7 +268,7 @@ step on mismatch. It says nothing about whether the recorded hash itself was rev
 | 18 | deploy-bootstrap | Helm chart `flink-kubernetes-operator` 1.15.0 from `archive.apache.org` | exact `.tgz` URL via `fetch_verified`, then local archive install | exact chart version 1.15.0 | **Yes**, fail-closed (archive SHA-256 in lock; Apache `.sha512` and `.asc` also published) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`01-argocd-bootstrap.sh`](../scripts/gitops/01-argocd-bootstrap.sh) |
 | 19 | gitops-sync | This repository itself, synced by Argo CD | Argo CD Applications | `targetRevision: HEAD` (self-reference, excluded on purpose from the pin gate) | n/a (own repo) | [`gitops/apps/beluga-data.yaml:9-10`](../gitops/apps/beluga-data.yaml#L9-L10), [`check-pin-enforcement.py:5-6`](../scripts/ci/check-pin-enforcement.py#L5-L6) |
 | 20-38 | image-registry | **19 distinct container images** declared by the two charts (18 formerly tag-only repositories are now digest-pinned; the other image repositories already had digests) | kubelet pull | tag + OCI index digest | all 18 index digests resolved twice over HTTPS on 2026-12-03; etcd index digest `sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39` confirmed | [`platform-asset-inventory.md:104`](platform-asset-inventory.md#L104), [`image-digest-baseline.yaml`](../scripts/ci/image-digest-baseline.yaml), [`check-pin-enforcement.py:40`](../scripts/ci/check-pin-enforcement.py#L40) |
-| 39-42 | pod-runtime | 4 Flink jars from `repo1.maven.org` (Kafka SQL connector 3.4.0-1.20, iceberg-flink-runtime 1.7.1, iceberg-aws-bundle 1.7.1, flink-shaded-hadoop-2-uber 2.8.3-10.0); downloaded at **two** sites | `curl` + `sha256sum -c` in an initContainer and in the SQL-submit job; script runs under `set -e` / `set -eu` | exact versions in the URL | **Yes**, fail-closed (hash recorded in the chart) | [`05-flink-operator.yaml:45-56`](../gitops/charts/beluga-data/templates/05-flink-operator.yaml#L45-L56), [`14-flink-jobs.yaml:84`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L84), [`:98-108`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L98-L108) |
+| 39-42 | pod-runtime | 4 Flink jars from `repo1.maven.org` (Kafka SQL connector 3.4.0-1.20, iceberg-flink-runtime 1.7.1, iceberg-aws-bundle 1.7.1, flink-shaded-hadoop-2-uber 2.8.3-10.0); downloaded at **two** sites **Superseded: baked into `images/flink/Dockerfile` at image build (D-UPS-14, section 0).** | `curl` + `sha256sum -c` in an initContainer and in the SQL-submit job; script runs under `set -e` / `set -eu` | exact versions in the URL | **Yes**, fail-closed (hash recorded in the chart) | [`05-flink-operator.yaml:45-56`](../gitops/charts/beluga-data/templates/05-flink-operator.yaml#L45-L56), [`14-flink-jobs.yaml:84`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L84), [`:98-108`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L98-L108) |
 | 43 | pod-runtime | Airflow PyPI requirements and complete transitive closure | `pip install --no-index --require-hashes -r /pylock/airflow.txt` | exact versions + universal SHA-256 lock; offline, every pin already in the pinned image | **Yes**, static contract plus native linux/arm64 dry-run; `--network none` install in the pinned image, run in CI by `make airflow-lock-offline` (D-NP-ORCH-2) | D-UPS-8; `files/pylock/airflow.txt` |
 | 44 | pod-runtime | Superset authlib, Trino, PostgreSQL driver and complete transitive closure | `uv pip install --require-hashes --no-deps --requirement /pylock/superset.txt` | exact versions + universal SHA-256 lock | **Yes**, static contract plus native linux/arm64 dry-run | D-UPS-8; `files/pylock/superset.txt` |
 | 45 | pod-runtime | Clickstream `kafka-python-ng` and shop `psycopg2-binary` requirements | `pip install --require-hashes` from `/pylock/clickstream.txt` and `/pylock/shop.txt` | exact versions + universal SHA-256 locks | **Yes**, static contract plus native linux/arm64 dry-run | D-UPS-8; `files/pylock/{clickstream,shop}.txt` |
@@ -287,13 +331,13 @@ observation, not a stable fact.
 | Acceptance criterion | Status | Why (section 1 rows) |
 |---|---|---|
 | All release inputs are immutable and auditable | **Partial** | Immutable and recorded: 11 manifests, 4 jars, 3 Helm chart archives, CI PyYAML, SHA-pinned actions, 4 runtime Python locks (D-UPS-8), and 18 chart image repositories newly pinned by digest (D-UPS-10). Not immutable: runner image, Node minor. The Vagrant box is pinned to an exact version and `.box` SHA-256 (D-UPS-13) |
-| Dependency integrity mismatch fails CI | **Partial** | Manifest mismatch is tested offline with fixtures (G15), and remote Helm chart references are rejected. Flink jar hash mismatch is enforced at pod start, not in CI. No CI test substitutes a jar or image |
+| Dependency integrity mismatch fails CI | **Partial** | Manifest mismatch is tested offline with fixtures (G15), and remote Helm chart references are rejected. Flink jars (D-UPS-14): a real hash mismatch fails the image build at build time on PRs that touch `images/flink/**` (Flink Image workflow, path-filtered); on every PR `make validate` holds the Dockerfile to the fail-closed shape (one hash line per download, `sha256sum -c` after the downloads in the same `set -e` `RUN`, not masked, nothing written into `/opt/flink/lib` afterwards), and an offline test substitutes the jars and shows the check fails. No test substitutes an image (a different digest for a pinned image) |
 | A malicious package or build script cannot use unrestricted CI egress | **Partial** | D-CI-EGRESS-1: every non-release job blocks egress outside its allow-list (G25). The lists are statically derived and are first proven by the jobs' own runs; the `release.yml` lists come from two audited release runs and are first proven in block mode by the next release. An allowed host (for example `registry.npmjs.org` or `ghcr.io`) can still carry data out |
 | Build-time dependency inventory is in the release SBOM | **Partial** | D-UPS-11 adds the upstream manifest/chart archive lock, four Flink jars, runtime Python locks and CI requirements; D-UPS-12 adds the Manager npm production dependencies (`manager/package-lock.json`) and the dbt CI lock. Still not enumerated: image contents/transitive packages, installer-downloaded artifacts, apt packages and the Vagrant box's contents (the box file itself is listed since D-UPS-13), and npm dev dependencies (`requirements-research.txt` is not a release input). `subject-checksums` attests the files listed in `SHA256SUMS`, including `sbom.cdx.json`; `SHA256SUMS` itself is not attested. |
 | Provenance links source -> dependency set -> builder -> artifact digest | **Not met** | The attested subjects are the evidence files listed in `SHA256SUMS` via `subject-checksums` (`SHA256SUMS` itself is not attested) ([`release.yml:200-203`](../.github/workflows/release.yml#L200-L203)); no dependency set, no deployed-image digest. See the #100 and #10 proposals |
 | Compromised-package rollback is reproducible | **Not met** | Rollback is `git revert` plus an Argo CD sync ([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); no quarantine list, no procedure for yanked versions, images brought in by upstream manifests and charts are not enumerated or digest-pinned by the repository (the charts' own images are digest-pinned since D-UPS-10); runtime Python packages now use hash-verified locks (D-UPS-8) |
 | Offline / air-gapped profile consumes only an approved bundle | **Not met** | No such profile exists; every phase in section 1 reaches the network. Evidence-bundle verification is offline, artifact acquisition is not |
-| Negative tests: dependency substitution, yanked version, unexpected egress | **Partial** | Substitution only for the manifest helper (7 negative fixtures); nothing for yanked versions or egress |
+| Negative tests: dependency substitution, yanked version, unexpected egress | **Partial** | Substitution for the manifest helper (7 negative fixtures) and the Flink jars (D-UPS-14: wrong bytes, missing file, one flipped byte); nothing for images, yanked versions or egress |
 
 Requirements of the issue not tied to one criterion: "remove/flag `latest`" is met for charts (G16, G15); "dependency cooling"
 exists for Actions only (G17); "integrate with #10, #31, #37, #100" is done here by citing gate ids and splitting ownership.
@@ -443,7 +487,7 @@ image updates).
 | Test | Expected | Kind |
 |---|---|---|
 | Replace a pinned manifest, a chart `.tgz` and a jar with a same-named different file in a fixture | Each acquisition path exits non-zero and leaves no file | Offline fixture (extends the 7 existing negative cases) |
-| Render charts with a jar hash edited | CI check fails before pod start | New static check on templates |
+| ~~Render charts with a jar hash edited~~ Superseded by D-UPS-14: the jars are baked into `images/flink/Dockerfile`; edit a hash line, drop or mask the check, or substitute the jar bytes | The structure gate fails on a download without a hash line, an orphan line or a weakened check; the offline substitution test fails on wrong bytes; the image build fails on a real mismatch | Implemented: `check-upstream-artifacts.py` with `dockerfile_verified_downloads.py`, `tests/test_dockerfile_verified_downloads.py` |
 | Add a `curl | sh` line anywhere under `scripts/` or an unpinned `pip install` in a template | CI fails; allow-list has 0 entries after 3.1 | Existing check, extended scope |
 | Quarantine entry that matches a rendered image or lock URL | CI fails naming the entry | New check, positive and negative fixtures |
 | Job that contacts an unlisted host with blocking egress | Job fails; the blocked endpoint is reported | Runner test on a throwaway branch |

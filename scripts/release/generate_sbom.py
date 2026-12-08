@@ -332,24 +332,34 @@ def npm_lock_components(path: Path) -> list[dict]:
     return comps
 
 
+def _load_verified_downloads():
+    path = REPO_ROOT / "scripts/ci/dockerfile_verified_downloads.py"
+    spec = importlib.util.spec_from_file_location("dockerfile_verified_downloads_sbom", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def flink_jar_components(path: Path) -> list[dict]:
-    text = "\n".join(line.split("#", 1)[0] for line in path.read_text(encoding="utf-8").splitlines())
-    downloads = re.findall(r"curl\s+-fsSL\s+-o\s+(/opt/flink/lib/[^\s]+\.jar)\s+\\?\s*\n?\s*(https://[^\s;\\]+\.jar)", text)
-    hashes = re.findall(r"'([0-9a-f]{64})\s+(/opt/flink/lib/[^\s']+\.jar)'", text)
-    if len(downloads) != 4 or len(hashes) != 4:
+    """Flink connector jars from the image's verified-download RUN (D-UPS-14 shared parser; the host allow-list is the
+    gate's job, so it is not applied here)."""
+    report = _load_verified_downloads().check_dockerfile(path.read_text(encoding="utf-8"), allowed_hosts=None)
+    codes = {finding.code for finding in report.findings}
+    detail = "; ".join(str(finding) for finding in report.findings)
+    if "duplicate-hash" in codes:
+        raise SbomError(f"{path}: duplicate Flink jar hash ({detail})")
+    if report.findings:
+        raise SbomError(f"{path}: Flink jar URL/output/hash mismatch ({detail})")
+    downloads = [(d.output, d.url) for run in report.runs for d in run.downloads]
+    hash_by_name = report.hash_by_output()
+    if len(downloads) != 4 or len(hash_by_name) != 4:
         raise SbomError(f"{path}: expected exactly four Flink jar downloads and SHA-256 entries")
-    hash_by_name = {}
-    for digest, target in hashes:
-        if target in hash_by_name:
-            raise SbomError(f"{path}: duplicate Flink jar hash for {target}")
-        hash_by_name[target] = digest
     comps = []
-    seen = set()
     for output_path, url in downloads:
         filename = url.rsplit("/", 1)[-1]
-        if output_path != f"/opt/flink/lib/{filename}" or output_path not in hash_by_name or output_path in seen:
+        if output_path != f"/opt/flink/lib/{filename}":
             raise SbomError(f"{path}: Flink jar URL/output/hash mismatch for {filename}")
-        seen.add(output_path)
         pieces = url.split("/")
         name, version = filename[:-4], pieces[-2]
         # Maven filenames repeat the version; trim it to the artifact name where possible.
