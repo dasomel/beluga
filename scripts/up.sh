@@ -59,9 +59,9 @@ else
 fi
 
 log_info "2/5 Running Node Preparation & K8s Initialization..."
-vagrant ssh master-1 -c "sudo bash /vagrant/scripts/cluster/01-node-prep.sh && sudo bash /vagrant/scripts/cluster/02-k8s-init.sh"
+vagrant ssh master-1 -c "sudo BELUGA_TIME_ENV=vagrant bash /vagrant/scripts/cluster/01-node-prep.sh && sudo bash /vagrant/scripts/cluster/02-k8s-init.sh"
 for worker in worker-1 worker-2 worker-3; do
-  vagrant ssh "${worker}" -c "sudo bash /vagrant/scripts/cluster/01-node-prep.sh && sudo bash /vagrant/scripts/cluster/02-k8s-init.sh"
+  vagrant ssh "${worker}" -c "sudo BELUGA_TIME_ENV=vagrant bash /vagrant/scripts/cluster/01-node-prep.sh && sudo bash /vagrant/scripts/cluster/02-k8s-init.sh"
 done
 
 log_info "3/5 Installing CNI (Cilium) & LoadBalancer (MetalLB)..."

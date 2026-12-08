@@ -13,7 +13,7 @@ A static, repository-derived map from security control areas to the script, test
 - `partial`: a verifier covers only part of the area, or only a live-cluster test (not run in CI) exists.
 - `gap`: no automated verifier exists in this repository.
 
-Currently 5 implemented, 13 partial, 4 gap.
+Currently 5 implemented, 14 partial, 4 gap.
 
 ## Controls
 
@@ -42,6 +42,7 @@ Currently 5 implemented, 13 partial, 4 gap.
 | C20 | External network dependency inventory (deployment boundary) | `scripts/ci/check-external-endpoints.py` `tests/test_external_endpoints.py` | `validate` | Gate output in CI log; docs/external-dependencies.md and scripts/ci/external-endpoints-baseline.yaml. Inventory of reached hosts only: no restricted-profile allowlist, no data-residency policy, no runtime egress enforcement | partial |
 | C21 | Storage/CDC alerting and discovery RBAC | `scripts/ci/check-alerting-pipeline.py` | `validate` | Rendered rules/scrapes, known metric names, null receiver, RBAC and 25 rule/auth/wiring plus 32 network negative fixtures in CI log; host-clock stub tests run in validate; live tests 31/32 are separate | partial |
 | C22 | CI build egress restriction (D-CI-EGRESS-1, #103) | `scripts/ci/check-harden-runner-policy.py` `tests/test_harden_runner_policy.py` | `validate` | Gate output in CI log; scripts/ci/harden-runner-baseline.yaml (empty). Static shape check only: allow-lists are derived statically (release.yml: from two audited release runs), run-time blocking is enforced by Harden-Runner in each job and first proven by those runs (release.yml: by the next release); allowed hosts and root steps (no `disable-sudo`) remain bypasses | partial |
+| C23 | Platform time synchronization (D-TIME-1/2/3, #45) | `scripts/ci/check-time-sync.py` `tests/test_time_sync_policy.py` | `validate` | Gate output in CI log; approved sources and thresholds in configs/time-sync/policy.yaml (docs/time-synchronization.md). Static only: provisioning wiring, not node sync state; live gross-skew check is tests/32-node-clock-sanity.sh under `make test`; no per-node offset alert | partial |
 <!-- controls:end -->
 
 `make test` (live-cluster E2E) is listed where a live test exists; CI does not run it.

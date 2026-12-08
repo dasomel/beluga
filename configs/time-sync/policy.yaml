@@ -1,0 +1,41 @@
+# Issue #45 time-source policy. This file is the single source of truth for scripts/ci/check-time-sync.py.
+# The normative text is docs/time-synchronization.md (sections 3-5). A change to a source or a threshold is a
+# design change (AGENTS.md "Boundaries"): update the doc pair, the .sources files and the callers together.
+schema: beluga-time-sync/v1
+daemon: chrony
+# chrony reads every *.sources file in this directory (the `sourcedir` line in the Ubuntu/Debian chrony.conf).
+installed_path: /etc/chrony/sources.d/beluga.sources
+environments:
+  vagrant:
+    managed: true
+    sources_file: configs/time-sync/vagrant.sources
+    approved:
+      - pool ntp.ubuntu.com iburst maxsources 4
+      - pool pool.ntp.org iburst maxsources 4
+    # In these files, every line that runs 01-node-prep.sh must pass BELUGA_TIME_ENV=<this environment>.
+    node_prep_callers:
+      - scripts/up.sh
+  kakao:
+    managed: true
+    sources_file: configs/time-sync/kakao.sources
+    approved:
+      - server 169.254.169.123 prefer iburst minpoll 4 maxpoll 4
+    node_prep_callers:
+      - csp/kakao-cloud/scripts/kakao-up.sh
+    # Supporting VMs that cloud-init provisions. Each one must install chrony and write the approved directives.
+    cloud_init:
+      - csp/kakao-cloud/terraform/templates/cloud-init-bastion.yaml.tftpl
+  colima:
+    managed: false
+    reason: >-
+      Single-node lab. The Lima image and its time sync (systemd-timesyncd plus the lima-guestagent
+      host SyncTime) are outside repository provisioning. The gross-skew guard is scripts/colima/beluga-clock-guard.sh.
+# Seconds. These are the skew bounds in docs/time-synchronization.md section 4. Only gross_failure is measured
+# today (tests/32-node-clock-sanity.sh and scripts/colima/beluga-clock-guard.sh). The others are declared only.
+thresholds_seconds:
+  steady_state_offset: 0.1
+  tracing: 0.2
+  audit_correlation: 1
+  security_correlation: 1
+  sla_measurement: 1
+  gross_failure: 120

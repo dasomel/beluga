@@ -1,137 +1,184 @@
-# Time Synchronization and Trusted Event Timestamps (Proposal)
+# Time Synchronization and Trusted Event Timestamps
 
 English | [한국어](time-synchronization-ko.md)
 
 Refs issue [#45](https://github.com/dasomel/beluga/issues/45) ("Establish platform time synchronization and trusted event timestamps").
 
-> **Status: PROPOSAL. Documentation only.** No manifest, script, `VERSIONS.md` entry or policy is changed by this
-> document. Every statement about the repository carries a `file:line` read at commit `9f74c2b`. Every statement about
-> the live cluster comes from a read-only `kubectl` command run on 2026-10-07 ([section 2.2](#22-live-state-measured-2026-10-07)) or is marked
-> **not verified live**. Node shell access (`vagrant ssh`) was deliberately not used, so node-level time-sync state could **not** be measured.
-> External facts cite [Sources](#sources) (accessed 2026-10-07). Numbers marked **Proposed** or **Owner decision** have no repository or upstream basis.
+> **Status: policy, partly implemented (2026-12-08).** Sections 3 to 5 are normative. The approved sources and
+> thresholds live in one file, [`configs/time-sync/policy.yaml`](../configs/time-sync/policy.yaml). The static gate
+> [`scripts/ci/check-time-sync.py`](../scripts/ci/check-time-sync.py) (part of `make validate`) keeps provisioning
+> aligned with that file. **Evidence grade: static only.** The chrony configuration that provisioning writes is
+> **not verified live**: it applies from the next `scripts/up.sh` or `kakao-up.sh` run and the next bastion
+> creation, and no VM or cluster was touched to write this page. Trusted event timestamps (section 7) are still
+> open decisions. File references are to the commit that last changed this page. The live measurement in section 2.3
+> dates from 2026-10-07 (an earlier revision of this page).
 
-Related: [`docs/audit-retention.md`](audit-retention.md) (issue #35, time requirements for retained evidence),
-[`docs/privileged-access-logging.md`](privileged-access-logging.md) (issue #44), [`docs/certificate-lifecycle.md`](certificate-lifecycle.md) (issue #47, validity windows depend on clocks),
-[`docs/environment-profiles.md`](environment-profiles.md).
+Related: [`docs/audit-retention.md`](audit-retention.md) (issue #35), [`docs/privileged-access-logging.md`](privileged-access-logging.md) (issue #44),
+[`docs/certificate-lifecycle.md`](certificate-lifecycle.md) (issue #47; validity windows depend on clocks),
+[`docs/monitoring-alerting-coverage.md`](monitoring-alerting-coverage.md#node-memory-restarts-and-clock-checks-2026-11-16-45--408) (test 32),
+[ADR-0011](adr/0011-alerting-vmalert-alertmanager.md#node-safeguards-follow-up-45--408), and the
+[2026-11-16 VM clock-jump incident](../research/incidents/2026-11-16-vm-clock-jump/README.md).
 
 ## 1. Purpose and issue mapping
 
-Issue #45 asks for approved time sources, node synchronization, an acceptable skew, drift detection and alerting, a documented timestamp and time-zone convention,
-and preflight/release clock checks. This document records what the repository and the live cluster show, and proposes a baseline.
+Issue #45 asks for six things: approved time sources, node synchronization, an acceptable skew, drift detection and
+alerting, a timestamp and time-zone convention, and preflight or release clock checks. This page defines the policy.
+Section 8 maps each acceptance criterion to its status.
 
-## 2. Current state (verified)
+## 2. How time is synchronized today (findings)
 
-### 2.1 What the repository defines
+### 2.1 Per environment, before this change
+
+| Environment | Daemon and sources | Evidence |
+|---|---|---|
+| Vagrant (VMware Fusion/Desktop, VirtualBox) | The repository configured nothing. The pinned box `dasomel/ubuntu-26.04-xfs` 0.3.6 ([`configs/cluster.env:46-48`](../configs/cluster.env#L46-L48)) installs `chrony` and `open-vm-tools`. It writes `/etc/chrony/sources.d/kr-ntp.sources` with `time.bora.net`, `time.kriss.re.kr`, `ntp.kornet.net` and `ntp.ubuntu.com` (all `iburst`), disables `systemd-timesyncd` and enables chrony | kube-ready-box tag `v0.3.6`, `packer/scripts/01-base.sh:96-111` (read with `gh api`, not on a node). Ubuntu 26.04's chrony also ships `/etc/chrony/sources.d/ubuntu-ntp-pools.sources` with `pool {1..4}.ntp.ubuntu.com iburst maxsources 1 nts prefer` (independent review of this change; not measured on a Beluga node) |
+| Vagrant hypervisor time | `open-vm-tools` is installed. The Vagrantfile sets no `tools.syncTime` or `time.synchronize.*` vmx key ([`Vagrantfile:98-107`](../Vagrantfile#L98-L107)), so VMware's defaults apply: no periodic tools sync, but one-shot corrections on events such as resume. VirtualBox Guest Additions sync was not checked | upstream defaults; **not verified live** |
+| Kakao Cloud nodes | The repository configured nothing: the node cloud-init ([`cloud-init-node.yaml.tftpl`](../csp/kakao-cloud/terraform/modules/compute/templates/cloud-init-node.yaml.tftpl)) and `01-node-prep.sh` had no time setting. The nodes are private with **no NAT** ([`network/main.tf:6`](../csp/kakao-cloud/terraform/modules/network/main.tf#L6)). Their only egress is the bastion's squid, which allows `CONNECT` to 443 only ([`cloud-init-bastion.yaml.tftpl:28-29`](../csp/kakao-cloud/terraform/templates/cloud-init-bastion.yaml.tftpl#L28-L29)). So any image-default public NTP source is unreachable from the nodes | repository; image defaults **not verified** |
+| Kakao Cloud bastion | No time setting; the bastion has a public IP, so image defaults may work | repository |
+| Colima lab (single node) | `systemd-timesyncd` plus `lima-guestagent` `SyncTime` from the macOS host. Outside repository provisioning. A VM-local guard ([`beluga-clock-guard.sh:12`](../scripts/colima/beluga-clock-guard.sh#L12)) resets the clock from the RTC above 120 s and reboots if that fails | incident [raw/03](../research/incidents/2026-11-16-vm-clock-jump/raw/03-timesyncd-journal.txt), [raw/13](../research/incidents/2026-11-16-vm-clock-jump/raw/13-lima-guestagent.txt); vCPU-stall incident [raw/11](../research/incidents/2026-11-16-vm-vcpu-stall/raw/11-time-events.txt) (host drift ~0.12-0.15 s corrected by SyncTime) |
+
+Kakao Cloud documents a VPC NTP endpoint at `169.254.169.123`. The documented chrony line is
+`server 169.254.169.123 prefer iburst minpoll 4 maxpoll 4`. VPCs created before 2024-02-21 do not provide the
+endpoint [S5]. Beluga's terraform creates its own VPC, so the endpoint should exist; this is **not verified live**.
+
+### 2.2 Other repository facts
 
 | Area | Fact | Source |
 |---|---|---|
-| Time-sync configuration | Searched `Vagrantfile`, `scripts/`, `gitops/`, `tests/`, `policies/`, `docs/*.md` (case-insensitive) for `chrony`, `ntp`, `timesyncd`, `timedatectl`, `clock skew`, `clock drift`, `time sync`, `leeway`, `timezone`, `TZ`, `log_timezone`, `default_timezone`, `local-time-zone`: **no configuration match** (only Python `datetime.timezone` usages and argparse noise). The repository declares no time source, no daemon setting and no skew threshold in those paths | search on this commit |
-| Node image | VM box `dasomel/ubuntu-26.04-xfs`; time-sync behavior depends on the image, not on anything in this repository | [`configs/cluster.env:46`](../configs/cluster.env#L46) |
-| k3s start | k3s is installed with no time-related option | [`02-k8s-init.sh:27`](../scripts/cluster/02-k8s-init.sh#L27) |
-| Workload time zone | No pod in the cluster sets a `TZ` environment variable (live, 2.2) | live |
-| Timestamp convention in code | Two Python tools already emit UTC with `Z`: the operations agent and the research evidence recorder | [`operations_agent.py:96`](../scripts/agent/operations_agent.py#L96), [`record-evidence.py:117`](../scripts/research/record-evidence.py#L117) |
-| Schedule time basis | PostgreSQL backup cron is documented as UTC (02:00) | [`02-cnpg.yaml:79-81`](../gitops/charts/beluga-data/templates/02-cnpg.yaml#L79-L81) |
-| Release evidence | Searched `scripts/release/evidence_bundle.py` (case-insensitive) for `time`, `date`, `SOURCE_DATE`: only unrelated matches; no timestamp or trusted-time field was found in the bundle builder | search on this commit |
-| Clock-dependent features present | cert-manager validity windows (see the certificate document), OIDC tokens via Keycloak, and CNPG/Kafka/Flink timeouts all depend on consistent clocks; their tolerance is not configured in this repository | analysis, no repository setting found |
-| Monitoring | No Prometheus/Grafana workload is deployed from this repository; see [`certificate-lifecycle.md`](certificate-lifecycle.md) section 2.1 | [`platform-services.yaml:8-23`](../gitops/charts/beluga-platform/templates/platform-services.yaml#L8-L23) |
+| Existing clock check | `tests/32-node-clock-sanity.sh` compares the API server's HTTP `Date` with the operator host and rejects Ready heartbeats in the future. The default bound is 120 s | [`32-node-clock-sanity.sh:27`](../tests/32-node-clock-sanity.sh#L27) |
+| In-cluster alert | No vmalert rule can detect a node clock jump, because node, exporter and evaluator share that clock (D-ALERT-24/25) | [ADR-0011](adr/0011-alerting-vmalert-alertmanager.md#node-safeguards-follow-up-45--408) |
+| Timestamp convention in code | Two tools emit UTC with `Z`: the operations agent and the research evidence recorder | [`operations_agent.py:96`](../scripts/agent/operations_agent.py#L96), [`record-evidence.py:117`](../scripts/research/record-evidence.py#L117) |
+| Schedules | The PostgreSQL backup cron is documented as UTC | [`02-cnpg.yaml`](../gitops/charts/beluga-data/templates/02-cnpg.yaml) |
+| Kafka event time | No topic or broker sets `message.timestamp.type`, so Kafka keeps its default `CreateTime`: the producer's clock (search of `gitops/`) | search |
+| Workload time zone | No pod set `TZ` (live, 2026-10-07) | section 2.3 |
 
-### 2.2 Live state (measured 2026-10-07)
+### 2.3 Live state measured 2026-10-07 (historical)
 
-| Measurement | Command | Result |
+Four nodes ran Ubuntu 26.04, kernel 7.0.0-22. The API server `Date` header agreed with the operator workstation to
+1 s. Node Lease `renewTime` values were 5 to 8 s old. None of 76 pods set `TZ`. The per-node daemon and offset were not
+measurable with `kubectl` and remain **not verified live**. Test 32 (#428) has since made the API and heartbeat checks
+repeatable. It still detects only gross skew.
+
+## 3. Approved time sources (policy)
+
+Source of truth: [`configs/time-sync/policy.yaml`](../configs/time-sync/policy.yaml). Daemon: **chrony**, the daemon
+the box already uses. Provisioning installs the environment's file as `/etc/chrony/sources.d/beluga.sources`.
+
+| Environment | Approved sources | Installed by | Decision |
+|---|---|---|---|
+| Vagrant | `pool ntp.ubuntu.com iburst maxsources 4`, `pool pool.ntp.org iburst maxsources 4` ([`vagrant.sources`](../configs/time-sync/vagrant.sources)) | [`01-node-prep.sh:61-106`](../scripts/cluster/01-node-prep.sh#L61-L106), called with `BELUGA_TIME_ENV=vagrant` from [`up.sh:62-64`](../scripts/up.sh#L62-L64) | D-TIME-1 |
+| Kakao Cloud nodes | `server 169.254.169.123 prefer iburst minpoll 4 maxpoll 4` ([`kakao.sources`](../configs/time-sync/kakao.sources)) | same script, called with `BELUGA_TIME_ENV=kakao` from [`kakao-up.sh:82,90`](../csp/kakao-cloud/scripts/kakao-up.sh#L82) | D-TIME-2 |
+| Kakao Cloud bastion | same directive | [`cloud-init-bastion.yaml.tftpl`](../csp/kakao-cloud/terraform/templates/cloud-init-bastion.yaml.tftpl) (`packages: chrony`, `write_files`, `runcmd`) | D-TIME-2 |
+| Colima lab | not managed by the repository (timesyncd plus host SyncTime); guard at 120 s | VM-local, [`scripts/colima/README.md`](../scripts/colima/README.md) | recorded as `managed: false` |
+
+- **D-TIME-1 (Vagrant: public pools).** The VMs reach the internet through the hypervisor NAT. Public pools need no
+  owner-run infrastructure. *Alternatives:* adopt the box's Korean list (KRISS, the national time standard), or an
+  internal NTP server (open decision D-TIME-4). *Cost:* unauthenticated NTP from the public internet. *Escape hatch:*
+  edit `policy.yaml` and `vagrant.sources` together; the gate fails if they differ.
+- **D-TIME-2 (Kakao: the provider endpoint).** It is the only source the private nodes can reach without new egress,
+  and Kakao documents it [S5]. *Alternatives:* route UDP 123 through a NAT gateway or the bastion (new egress, a
+  design change), or an internal server. *Cost:* one provider-operated source with no peer for cross-checking; VPCs
+  older than 2024-02-21 lack it. *Escape hatch:* same as D-TIME-1.
+- Provisioning **fails closed** when `BELUGA_TIME_ENV` is missing or unknown, when the sources file is missing, when
+  `chrony.conf` does not read `/etc/chrony/sources.d`, or when chrony is inactive afterwards. It only *reports* whether
+  the first sync completed within 30 s (`chronyc waitsync`). A slow first sync must not abort a cluster bootstrap;
+  test 32 is the live gate.
+- **The approved sources are added, not exclusive.** Our file sits next to the box's `kr-ntp.sources` and Ubuntu's
+  `ubuntu-ntp-pools.sources` (`pool {1..4}.ntp.ubuntu.com iburst maxsources 1 nts prefer`). Because of `prefer`, chrony
+  selects those NTS pools while they are reachable, so **on Vagrant the approved pools are only a fallback** today.
+  On Kakao the public pools are unreachable (no NAT), and our `prefer` endpoint is selected. Making the approved list
+  exclusive is open decision D-TIME-5; this change does not alter the image's sources.
+- **Applies on the next provision only.** Existing VMs keep their current configuration until `01-node-prep.sh` runs
+  again. Terraform does not replace an existing bastion for a `user_data` change; use `-replace`.
+
+## 4. Skew thresholds
+
+Values are in `policy.yaml` (`thresholds_seconds`). "Skew" means the difference between two platform clocks. Each
+node's offset to its source must stay within half the inter-node bound.
+
+| Purpose | Bound (inter-node) | Why | Measured today? |
+|---|---|---|---|
+| Steady state per node (offset to source) | 0.1 s | chrony on a LAN or a provider endpoint normally holds milliseconds; 0.1 s leaves margin for public pools over NAT | no |
+| Tracing (span order across nodes) | 0.2 s | 2 x steady state. Within one trace, parent-child links order spans; clocks matter only between services | no |
+| Audit correlation | 1 s | Many component logs record whole seconds; 1 s keeps cross-node ordering correct at that granularity | no |
+| Security-event correlation (incl. token `iat`/`exp`) | 1 s | Far below the "few minutes" JWT leeway [S1]; the applications' actual leeway is still unverified (section 9) | no |
+| SLA measurement | 1 s | Below 0.4% of a 5-minute SLA window | no |
+| **Gross failure (preflight, release, guard)** | **120 s** | Matches test 32's default and the Colima guard (the gate enforces both). The HTTP `Date` check has 1 s resolution plus request latency, so it cannot resolve the finer bounds. 120 s still catches failures such as the 2026-11-16 jump (95 years) with margin | **yes**: test 32 (live, point in time) |
+
+The sub-second and 1 s bounds are declared, not enforced. Enforcing them needs a per-node offset source (section 6).
+
+## 5. Timestamp conventions
+
+1. **Machine-written evidence, audit records and logs that Beluga code writes:** UTC, RFC 3339 / ISO 8601 with a `Z`
+   suffix and at least millisecond precision, for example `2026-12-08T03:04:05.123Z`. The two existing tools in 2.2
+   already comply.
+2. **Metrics:** Unix epoch (Prometheus/VictoriaMetrics sample time in milliseconds; seconds in `*_seconds` gauges such
+   as `*_timestamp_seconds`). Never a local-zone string.
+3. **Schedules (cron, Airflow, CNPG backups):** written and documented in UTC.
+4. **Human displays (Grafana, Superset, consoles):** may use a local zone (KST, UTC+09:00) but must show the zone.
+   Incident timelines give KST with the UTC equivalent, as the 2026-11-16 incident does.
+5. **Containers** keep the image default (UTC). Do not set `TZ` to a local zone on workloads.
+6. **Event-time fields** (Kafka record timestamp, Debezium `source.ts_ms`, Flink watermarks) are epoch milliseconds,
+   and their source clock must be named when they are used as evidence (section 7).
+
+## 6. Drift detection and known limits
+
+| Mechanism | What it detects | Limit |
 |---|---|---|
-| Nodes | `kubectl get nodes -o wide` | 4 nodes (`master-1`, `worker-1..3`), Ubuntu 26.04 LTS, kernel 7.0.0-22-generic |
-| API server clock vs operator workstation | `date -u` then `kubectl get --raw /readyz -v=9` (response `Date` header) then `date -u` | workstation 14:13:17Z / API server `Date: ... 14:13:18 GMT` / workstation 14:13:18Z: agree to the 1 s resolution of the header. The workstation is **not** a platform node and its own sync state is unknown |
-| Node Lease renewTime | `kubectl get lease -n kube-node-lease -o custom-columns=...` | all four renewTimes were 5-8 s before the sample (`leaseDurationSeconds` 40) |
-| Pod time zone env | `kubectl get pods -A -o jsonpath` for `TZ` | none of 76 pods sets it |
-| Per-node sync daemon and offset | not measurable with `kubectl` | **not verified live** |
+| `make validate`: `check-time-sync.py` | Provisioning omits time sync, disables chrony or turns NTP off, sources differ from `policy.yaml`, a caller does not pass the environment, thresholds drift from test 32 or the guard | Static only. It cannot see image-provided sources, reachability or the actual offset. Its shell checks are regex-based (D-TIME-3). |
+| Provisioning (`01-node-prep.sh`) | chrony missing, inactive or not reading `sources.d` | Reports the first sync but does not wait for it |
+| `tests/32-node-clock-sanity.sh` (`make test`, live) | API server clock vs the trusted operator host above 120 s; future Ready heartbeats | Point in time; 1 s resolution; only the API host's clock is compared directly; it trusts the operator host's own sync |
+| Colima guard (VM-local) | Guest system time vs RTC above 120 s | Lab only; assumes a correct RTC; reboot path for a real counter jump unproven (incident) |
+| In-cluster alert | **None.** A shared clock cannot detect its own jump (ADR-0011) | Per-node offset alerts need node_exporter `timex` metrics or chrony scraping (open decision D-TIME-6) |
 
-What these measurements prove: gross drift (more than about a lease interval) between the API server host and the observer is absent right now. What they do **not** prove: sub-second skew between nodes, the sync daemon, the
-configured sources, or any drift history. The Lease/`Date` checks have a resolution of seconds and are not a skew measurement.
+Not covered: continuous per-node offset, sub-second skew, a source going unreachable while the clock coasts, and
+clock state before the first test 32 run after an incident.
 
-### 2.3 Upstream facts used
+## 7. Trusted event timestamps (open decisions)
 
-- JWT (RFC 7519, sections 4.1.4 and 4.1.5): implementers MAY provide "some small leeway, usually no more than a few minutes, to account for clock skew" [S1]. This is the only skew figure from a standard that applies to Beluga's OIDC flows; it is a tolerance, not a target.
-- RFC 3161: a time-stamping service supports assertions of proof that a datum existed before a particular time; it defines the request/response to a Time Stamping Authority [S2].
-- Prometheus node_exporter has `timex` (adjtimex statistics, enabled by default, Linux) and `time` collectors [S3]. The README table read does not list metric names; they must be confirmed from a running exporter.
-- Ubuntu's default time-sync daemon for 26.04: **not verified** (the official page was unavailable at fetch time, HTTP 503) [S4].
-- Acceptable skew for audit, tracing, SLA correlation: **no official recommendation** found in the sources read.
+No implementation in this slice: each item needs an owner decision.
 
-## 3. Gaps against the acceptance criteria
+- **D-TIME-7 Authoritative event time.** Kafka's default `CreateTime` stores the producer's clock (2.2). Options: keep
+  it and also record ingest time; switch audit-relevant topics to `LogAppendTime` (the broker clock, which this
+  policy governs); or treat Debezium `source.ts_ms` (the source database commit clock) as event time. This affects
+  Flink watermarks and late-data handling.
+- **D-TIME-8 RFC 3161 time-stamp tokens** over the release evidence manifest hash [S2] (was D5). Which TSA, and
+  whether audit retention (#35) requires it.
+- **D-TIME-9 Authenticated time (NTS).** The approved sources are plain NTP. Ubuntu operates NTS servers; whether the
+  Kakao endpoint supports NTS is unknown.
+- **D-TIME-10 Records written during a clock fault.** How to mark or quarantine records with future timestamps
+  written during an incident like 2026-11-16 (Kafka, PostgreSQL, logs).
 
-| Acceptance criterion | Status | Why |
+## 8. Acceptance criteria status
+
+| Criterion | Status | Evidence |
 |---|---|---|
-| Approved time sources and synchronization policy documented | **Not met** | No source or policy in the repository (2.1) |
-| Node clock skew measurable and within a defined threshold | **Not met** | No threshold defined; per-node offset not measured (2.2); no collector deployed |
-| Excessive drift generates an operational alert | **Not met** | No monitoring stack, no rule |
-| Security/audit evidence uses a documented timestamp convention | **Partial** | Two tools emit UTC `Z` (2.1); no written convention covering logs, evidence and displays |
-| Preflight can detect unacceptable time skew | **Not met** | No clock check in the preflight/validate paths searched |
+| Approved time sources and synchronization policy documented | **Met (static)** | Sections 3-5, `policy.yaml`, `check-time-sync.py`; live chrony state not verified |
+| Node clock skew measurable and within the defined threshold | **Partial** | 120 s bound measured by test 32; per-node sub-second offset not measured |
+| Excessive drift generates an operational alert | **Not met** | No in-cluster alert can detect a jump (ADR-0011); per-node offset alert pending D-TIME-6 |
+| Security/audit evidence uses a documented timestamp convention | **Met (documented)** | Section 5; not every component is verified to follow it |
+| Preflight can detect unacceptable time skew | **Partial** | Test 32 (live, gross); `make validate` checks only configuration |
 
-## 4. Proposal (all items Proposed)
-
-### 4.1 Time sources and node policy
-
-- Authoritative source: an organization-approved NTP source list, plus a fallback; the list itself is **Owner decision D1** (no source is chosen here).
-- Nodes and supporting VMs synchronize to the approved list using the OS time daemon; **verify which daemon the image ships** before writing configuration (S4 unavailable).
-- In-cluster workloads inherit the node clock; no per-pod time daemon.
-- Keep the cluster's API server host and all nodes on the same list so the skew between them is bounded by the daemon, not by different sources.
-
-### 4.2 Skew thresholds (owner values)
-
-| Threshold | Purpose | Value |
-|---|---|---|
-| Warn / critical node offset | audit and trace correlation | **Owner decision D2**, to be chosen after the baseline measurement in follow-up task 1 |
-| Upper bound relative to token leeway | OIDC validation | must be well below the JWT leeway the applications configure (a few minutes is the standard's wording [S1]); the applications' actual leeway is **not verified** |
-| Drift persistence before alert | avoid flapping | **Owner decision D3** |
-
-### 4.3 Detection
-
-Preferred: node_exporter `timex` collector [S3] scraped by a Prometheus stack, alert on offset and on sync status (metric names to be confirmed from the running exporter). This requires the monitoring-stack decision (D4).
-Without a stack: a preflight script on the operator side that reads each node's sync state through an approved channel (node access is **not** used in this proposal's research). A kubectl-only check (API `Date` header against Lease `renewTime`) can only detect gross drift of the order of seconds and should be labelled as such.
-
-### 4.4 Timestamp convention
-
-**Proposed**: all machine-written evidence and logs use UTC, RFC 3339 / ISO 8601 with a `Z` suffix and at least millisecond precision (as the two existing tools already do, 2.1); schedules are documented in UTC;
-human-facing displays may use a local zone but must show the zone; every audit record carries the source host clock reading and a correlation id (shared with issues #44 and #35).
-
-### 4.5 Trusted timestamps for evidence
-
-For retained evidence (issue #35) a trusted external timestamp is optional: an RFC 3161 TSA token over the evidence manifest hash [S2]. Whether the organization needs it, and which TSA, is **Owner decision D5**; without it, evidence time rests on the platform's own clocks and the object-store retention clock.
-
-## 5. Verification and test ideas
-
-1. Baseline: record `chronyc tracking`-equivalent offset for each node on a disposable cluster (via the approved channel) for a defined period; acceptance: table of observed offsets.
-2. Skew injection on a disposable cluster: step one node's clock by a known amount and assert (a) the alert fires and (b) the preflight fails.
-3. Token tolerance: with a skew just below and just above the configured OIDC leeway, assert login success and failure respectively.
-4. Convention check: a static test that new evidence-producing scripts emit UTC `Z` timestamps (grep-based fixture).
-5. Release preflight: negative fixture where the clock-report input exceeds the threshold exits non-zero.
-
-## 6. Owner decisions remaining
+## 9. Open decisions and follow-ups
 
 | ID | Decision | Recommendation |
 |---|---|---|
-| D1 | Approved time sources and fallback | Use the organization's internal NTP where one exists; otherwise a public pool decided by the owner |
-| D2 | Warn/critical offset thresholds | Measure the baseline first (task 1), then choose with audit correlation needs in view |
-| D3 | Drift persistence before alerting | Short enough to catch step changes; value after baseline |
-| D4 | Monitoring stack vs script-only detection | Stack, shared with certificate, audit and privileged-access alerts |
-| D5 | RFC 3161 trusted timestamping for evidence | Defer until the audit-retention decisions; low cost to add later |
-| D6 | UTC `Z`/millisecond as the written convention | Accept |
+| D-TIME-4 | Internal or air-gapped NTP source (replaces public pools / provider endpoint) | Only if a restricted profile requires it; add it to `policy.yaml` |
+| D-TIME-5 | Make the approved list exclusive (remove or override the box's `kr-ntp.sources` and Ubuntu's `ubuntu-ntp-pools.sources`, whose `nts prefer` pools win on Vagrant today) | Decide whether NTS-authenticated Ubuntu pools (D-TIME-9) should become the approved Vagrant source instead; for Kakao, confirm the image's `sources.d` live first |
+| D-TIME-6 | Per-node offset metrics and alert (node_exporter `timex`, or chrony scraping) | Add with the 1 s bound as warning, once the collector decision is made |
+| D-TIME-7 to 10 | Trusted event timestamps | Section 7 |
 
-## 7. Follow-up implementation tasks (ordered)
-
-1. Measure and document the per-node sync daemon, sources and offset via an approved procedure; acceptance: table with command and output per node.
-2. Write the convention (4.4) into a short normative doc and link it from the evidence docs; acceptance: docs-check passes, pair exists.
-3. Add the offset/sync-status rules once D4 is decided; acceptance: skew-injection test 5.2.
-4. Add a preflight clock check with a negative fixture; acceptance: test 5.5.
-5. Verify applications' effective token leeway (Keycloak, Lakekeeper, Trino, Superset, Airflow); acceptance: table of values and test 5.3.
-6. Optional TSA step for the evidence bundle (D5).
+Follow-ups that need no decision: (1) on the next provision, record `chronyc tracking` and `chronyc sources` per node
+in both environments as live evidence; (2) verify each application's JWT leeway (Keycloak, Lakekeeper, Trino,
+Superset, Airflow); (3) add NTP (UDP 123) to the external-endpoint inventory (#36). Its gate derives hosts from URLs
+only, so it does not see these sources.
 
 ## Sources
 
-All accessed 2026-10-07.
-
-| ID | Source |
+| ID | Source (accessed) |
 |---|---|
-| S1 | RFC 7519, JSON Web Token: https://www.rfc-editor.org/rfc/rfc7519.html |
-| S2 | RFC 3161, Time-Stamp Protocol: https://www.rfc-editor.org/rfc/rfc3161.html |
-| S3 | Prometheus node_exporter README (collectors): https://github.com/prometheus/node_exporter |
-| S4 | Ubuntu Server docs, chrony: https://ubuntu.com/server/docs/how-to/networking/serve-ntp-with-chrony/ (HTTP 503 at fetch time; not read) |
+| S1 | RFC 7519, JSON Web Token, sections 4.1.4-4.1.5: https://www.rfc-editor.org/rfc/rfc7519.html (2026-10-07) |
+| S2 | RFC 3161, Time-Stamp Protocol: https://www.rfc-editor.org/rfc/rfc3161.html (2026-10-07) |
+| S3 | Prometheus node_exporter collectors (`timex`, `time`): https://github.com/prometheus/node_exporter (2026-10-07) |
+| S4 | kube-ready-box `packer/scripts/01-base.sh` at tag `v0.3.6` (chrony and Korean NTP sources): https://github.com/dasomel/kube-ready-box (2026-12-08) |
+| S5 | KakaoCloud Virtual Machine, "Manage instance", time reference (`169.254.169.123`, VPC date limit, chrony line): https://docs.kakaocloud.com/en/service/bcs/vm/how-to-guides/vm-manage-instance (2026-12-08) |

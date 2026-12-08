@@ -79,7 +79,7 @@ done
 SRC_ENV="BELUGA_SRC=${REMOTE_SRC}"
 
 log_info "3/7 Node preparation + k3s on master-1, then workers..."
-remote_root master-1 "${SRC_ENV}" bash "${REMOTE_SRC}/scripts/cluster/01-node-prep.sh"
+remote_root master-1 "${SRC_ENV}" BELUGA_TIME_ENV=kakao bash "${REMOTE_SRC}/scripts/cluster/01-node-prep.sh"
 remote_root master-1 "${SRC_ENV}" bash "${REMOTE_SRC}/scripts/cluster/02-k8s-init.sh"
 
 # 조인 토큰: master 가 ${REMOTE_SRC}/.kube/node-token 에 썼다. 워커의 같은 경로로 옮긴다
@@ -87,7 +87,7 @@ remote_root master-1 "${SRC_ENV}" bash "${REMOTE_SRC}/scripts/cluster/02-k8s-ini
 for worker in "${WORKERS[@]}"; do
   ssh_host master-1 sudo cat "${REMOTE_SRC}/.kube/node-token" \
     | ssh_host "${worker}" "umask 077; sudo tee ${REMOTE_SRC}/.kube/node-token >/dev/null"
-  remote_root "${worker}" "${SRC_ENV}" bash "${REMOTE_SRC}/scripts/cluster/01-node-prep.sh"
+  remote_root "${worker}" "${SRC_ENV}" BELUGA_TIME_ENV=kakao bash "${REMOTE_SRC}/scripts/cluster/01-node-prep.sh"
   remote_root "${worker}" "${SRC_ENV}" bash "${REMOTE_SRC}/scripts/cluster/02-k8s-init.sh"
 done
 

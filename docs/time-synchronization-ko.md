@@ -1,136 +1,179 @@
-# 시간 동기화 및 신뢰 가능한 이벤트 타임스탬프 (제안)
+# 시간 동기화 및 신뢰 가능한 이벤트 타임스탬프
 
 [English](time-synchronization.md) | 한국어
 
 이슈 [#45](https://github.com/dasomel/beluga/issues/45) ("Establish platform time synchronization and trusted event timestamps") 관련.
 
-> **상태: 제안. 문서만 변경.** 이 문서는 매니페스트, 스크립트, `VERSIONS.md` 항목, 정책을 변경하지 않습니다. 저장소에 대한 모든 서술은
-> 커밋 `9f74c2b`에서 읽은 `file:line`을 가집니다. 라이브 클러스터에 대한 서술은 2026-10-07에 실행한 읽기 전용 `kubectl` 명령
-> ([2.2절](#22-라이브-상태-2026-10-07-실측))에서 나왔거나 **라이브 미검증**으로 표시했습니다. 노드 셸 접근(`vagrant ssh`)은 의도적으로 사용하지 않았으므로 노드 수준 시간 동기화 상태는 **측정하지 못했습니다**.
-> 외부 사실은 [출처](#출처)(접근일 2026-10-07)를 인용합니다. **제안** 또는 **소유자 결정**으로 표시한 수치는 저장소/업스트림 근거가 없습니다.
+> **상태: 정책, 일부 구현 (2026-12-08).** 3~5절이 규범입니다. 승인 소스와 임계값은 한 파일
+> [`configs/time-sync/policy.yaml`](../configs/time-sync/policy.yaml)에 있습니다. 정적 게이트
+> [`scripts/ci/check-time-sync.py`](../scripts/ci/check-time-sync.py)(`make validate`에 포함)가 프로비저닝을 그
+> 파일과 일치시킵니다. **증거 등급: 정적만.** 프로비저닝이 쓰는 chrony 설정은 **라이브 미검증**입니다. 다음
+> `scripts/up.sh` 또는 `kakao-up.sh` 실행과 다음 bastion 생성부터 적용되며, 이 문서를 쓰는 동안 VM이나 클러스터는
+> 건드리지 않았습니다. 신뢰 가능한 이벤트 타임스탬프(7절)는 아직 미결 결정입니다. 파일 참조는 이 문서를 마지막으로
+> 바꾼 커밋 기준입니다. 2.3절의 라이브 측정은 2026-10-07(이 문서의 이전 판)의 것입니다.
 
-관련 문서: [`docs/audit-retention.md`](audit-retention.md) (이슈 #35, 보존 증거의 시간 요구),
-[`docs/privileged-access-logging.md`](privileged-access-logging.md) (이슈 #44), [`docs/certificate-lifecycle.md`](certificate-lifecycle.md) (이슈 #47, 유효기간은 시계에 의존),
-[`docs/environment-profiles.md`](environment-profiles.md).
+관련 문서: [`docs/audit-retention.md`](audit-retention.md) (이슈 #35), [`docs/privileged-access-logging.md`](privileged-access-logging.md) (이슈 #44),
+[`docs/certificate-lifecycle.md`](certificate-lifecycle.md) (이슈 #47, 유효기간은 시계에 의존),
+[`docs/monitoring-alerting-coverage.md`](monitoring-alerting-coverage.md#node-memory-restarts-and-clock-checks-2026-11-16-45--408) (테스트 32),
+[ADR-0011](adr/0011-alerting-vmalert-alertmanager.md#node-safeguards-follow-up-45--408),
+[2026-11-16 VM 시계 점프 장애](../research/incidents/2026-11-16-vm-clock-jump/README.md).
 
 ## 1. 목적과 이슈 매핑
 
-이슈 #45는 승인된 시간 소스, 노드 동기화, 허용 편차, 드리프트 탐지와 알림, 문서화된 타임스탬프 및 시간대 규약, preflight/릴리스 시계 점검을 요구합니다.
-이 문서는 저장소와 라이브 클러스터가 보여 주는 것을 기록하고 기준선을 제안합니다.
+이슈 #45는 여섯 가지를 요구합니다: 승인 시간 소스, 노드 동기화, 허용 편차, 드리프트 탐지와 알림, 타임스탬프 및
+시간대 규약, preflight 또는 릴리스 시계 점검. 이 문서는 정책을 정의하며, 8절이 각 수용 기준의 상태를 대응시킵니다.
 
-## 2. 현재 상태 (검증됨)
+## 2. 현재 시간 동기화 방식 (조사 결과)
 
-### 2.1 저장소가 정의하는 것
+### 2.1 환경별 상태 (이 변경 이전)
+
+| 환경 | 데몬과 소스 | 근거 |
+|---|---|---|
+| Vagrant (VMware Fusion/Desktop, VirtualBox) | 저장소는 아무것도 설정하지 않았습니다. 고정된 박스 `dasomel/ubuntu-26.04-xfs` 0.3.6([`configs/cluster.env:46-48`](../configs/cluster.env#L46-L48))이 `chrony`와 `open-vm-tools`를 설치합니다. 박스는 `/etc/chrony/sources.d/kr-ntp.sources`에 `time.bora.net`, `time.kriss.re.kr`, `ntp.kornet.net`, `ntp.ubuntu.com`(모두 `iburst`)을 쓰고, `systemd-timesyncd`를 끄고 chrony를 켭니다 | kube-ready-box 태그 `v0.3.6`, `packer/scripts/01-base.sh:96-111`(`gh api`로 읽음, 노드에서 확인하지 않음). Ubuntu 26.04의 chrony는 `/etc/chrony/sources.d/ubuntu-ntp-pools.sources`(`pool {1..4}.ntp.ubuntu.com iburst maxsources 1 nts prefer`)도 함께 배포함(이 변경의 독립 리뷰; Beluga 노드에서 측정하지 않음) |
+| Vagrant 하이퍼바이저 시간 | `open-vm-tools`가 설치됩니다. Vagrantfile은 `tools.syncTime`이나 `time.synchronize.*` vmx 키를 설정하지 않으므로([`Vagrantfile:98-107`](../Vagrantfile#L98-L107)) VMware 기본값이 적용됩니다: 주기 동기화는 없고, resume 같은 이벤트 때 1회 보정이 있습니다. VirtualBox Guest Additions 동기화는 확인하지 않았습니다 | 업스트림 기본값, **라이브 미검증** |
+| Kakao Cloud 노드 | 저장소는 아무것도 설정하지 않았습니다: 노드 cloud-init([`cloud-init-node.yaml.tftpl`](../csp/kakao-cloud/terraform/modules/compute/templates/cloud-init-node.yaml.tftpl))과 `01-node-prep.sh`에 시간 설정이 없었습니다. 노드는 사설이며 **NAT가 없습니다**([`network/main.tf:6`](../csp/kakao-cloud/terraform/modules/network/main.tf#L6)). 유일한 egress는 bastion의 squid이고, squid는 443으로의 `CONNECT`만 허용합니다([`cloud-init-bastion.yaml.tftpl:28-29`](../csp/kakao-cloud/terraform/templates/cloud-init-bastion.yaml.tftpl#L28-L29)). 따라서 이미지 기본 공용 NTP 소스는 노드에서 도달할 수 없습니다 | 저장소, 이미지 기본값 **미검증** |
+| Kakao Cloud bastion | 시간 설정 없음. bastion은 공인 IP가 있어 이미지 기본값이 동작할 수 있음 | 저장소 |
+| Colima 랩 (단일 노드) | `systemd-timesyncd`와 macOS 호스트의 `lima-guestagent` `SyncTime`. 저장소 프로비저닝 밖. VM 로컬 가드([`beluga-clock-guard.sh:12`](../scripts/colima/beluga-clock-guard.sh#L12))가 120 s를 넘으면 RTC에서 시계를 재설정하고, 실패하면 재부팅 | 장애 [raw/03](../research/incidents/2026-11-16-vm-clock-jump/raw/03-timesyncd-journal.txt), [raw/13](../research/incidents/2026-11-16-vm-clock-jump/raw/13-lima-guestagent.txt); vCPU 정지 장애 [raw/11](../research/incidents/2026-11-16-vm-vcpu-stall/raw/11-time-events.txt)(호스트 드리프트 약 0.12~0.15 s를 SyncTime이 보정) |
+
+Kakao Cloud는 VPC NTP 엔드포인트 `169.254.169.123`을 문서화합니다. 문서의 chrony 설정 줄은
+`server 169.254.169.123 prefer iburst minpoll 4 maxpoll 4`입니다. 2024-02-21 이전에 만든 VPC는 이 엔드포인트를
+제공하지 않습니다 [S5]. Beluga terraform은 자체 VPC를 만들므로 엔드포인트가 있어야 하지만 **라이브 미검증**입니다.
+
+### 2.2 기타 저장소 사실
 
 | 영역 | 사실 | 출처 |
 |---|---|---|
-| 시간 동기화 설정 | `Vagrantfile`, `scripts/`, `gitops/`, `tests/`, `policies/`, `docs/*.md`에서 (대소문자 무시) `chrony`, `ntp`, `timesyncd`, `timedatectl`, `clock skew`, `clock drift`, `time sync`, `leeway`, `timezone`, `TZ`, `log_timezone`, `default_timezone`, `local-time-zone` 검색: **설정 일치 없음**(Python `datetime.timezone` 사용과 argparse 잡음만). 해당 경로에서 저장소는 시간 소스, 데몬 설정, 편차 임계값을 선언하지 않음 | 이 커밋 기준 검색 |
-| 노드 이미지 | VM 박스 `dasomel/ubuntu-26.04-xfs`; 시간 동기화 동작은 이 저장소가 아니라 이미지에 달려 있음 | [`configs/cluster.env:46`](../configs/cluster.env#L46) |
-| k3s 시작 | k3s는 시간 관련 옵션 없이 설치됨 | [`02-k8s-init.sh:27`](../scripts/cluster/02-k8s-init.sh#L27) |
-| 워크로드 시간대 | 클러스터의 어떤 파드도 `TZ` 환경 변수를 설정하지 않음(라이브, 2.2) | 라이브 |
-| 코드의 타임스탬프 규약 | 두 Python 도구가 이미 `Z` 접미사의 UTC를 출력: 운영 에이전트와 리서치 증거 기록기 | [`operations_agent.py:96`](../scripts/agent/operations_agent.py#L96), [`record-evidence.py:117`](../scripts/research/record-evidence.py#L117) |
-| 스케줄 시간 기준 | PostgreSQL 백업 cron은 UTC(02:00)로 문서화됨 | [`02-cnpg.yaml:79-81`](../gitops/charts/beluga-data/templates/02-cnpg.yaml#L79-L81) |
-| 릴리스 증거 | `scripts/release/evidence_bundle.py`에서 (대소문자 무시) `time`, `date`, `SOURCE_DATE` 검색: 무관한 일치만; 번들 빌더에서 타임스탬프나 신뢰 시간 필드를 찾지 못함 | search on this commit |
-| 시계 의존 기능 | cert-manager 유효기간(인증서 문서 참조), Keycloak OIDC 토큰, CNPG/Kafka/Flink 타임아웃은 모두 일관된 시계에 의존; 이 저장소에는 허용 오차가 설정되어 있지 않음 | 분석, 저장소 설정 없음 |
-| 모니터링 | 이 저장소에서 배포되는 Prometheus/Grafana 워크로드 없음; [`certificate-lifecycle.md`](certificate-lifecycle.md) 2.1절 참조 | [`platform-services.yaml:8-23`](../gitops/charts/beluga-platform/templates/platform-services.yaml#L8-L23) |
+| 기존 시계 점검 | `tests/32-node-clock-sanity.sh`가 API 서버 HTTP `Date`를 운영자 호스트와 비교하고, 미래의 Ready 하트비트를 거부합니다. 기본 한계는 120 s | [`32-node-clock-sanity.sh:27`](../tests/32-node-clock-sanity.sh#L27) |
+| 클러스터 내부 알림 | 노드, exporter, 평가기가 같은 시계를 공유하므로 어떤 vmalert 규칙도 노드 시계 점프를 탐지할 수 없음(D-ALERT-24/25) | [ADR-0011](adr/0011-alerting-vmalert-alertmanager.md#node-safeguards-follow-up-45--408) |
+| 코드의 타임스탬프 규약 | 두 도구가 UTC `Z`를 출력: operations agent, research evidence recorder | [`operations_agent.py:96`](../scripts/agent/operations_agent.py#L96), [`record-evidence.py:117`](../scripts/research/record-evidence.py#L117) |
+| 스케줄 | PostgreSQL 백업 cron은 UTC로 문서화됨 | [`02-cnpg.yaml`](../gitops/charts/beluga-data/templates/02-cnpg.yaml) |
+| Kafka 이벤트 시간 | 어떤 토픽이나 브로커도 `message.timestamp.type`을 설정하지 않으므로 Kafka 기본값 `CreateTime`(프로듀서 시계)을 유지함(`gitops/` 검색) | 검색 |
+| 워크로드 시간대 | `TZ`를 설정한 파드 없음(라이브, 2026-10-07) | 2.3절 |
 
-### 2.2 라이브 상태 (2026-10-07 실측)
+### 2.3 2026-10-07 라이브 측정 (이력)
 
-| 측정 | 명령 | 결과 |
+노드 4개가 Ubuntu 26.04, 커널 7.0.0-22였습니다. API 서버 `Date` 헤더는 운영자 워크스테이션과 1 s 이내로
+일치했습니다. 노드 Lease `renewTime`은 5~8 s 전이었고, 76개 파드 중 `TZ`를 설정한 것은 없었습니다. 노드별 데몬과
+오프셋은 `kubectl`로 측정할 수 없었으며 여전히 **라이브 미검증**입니다. 이후 테스트 32(#428)가 API와 하트비트 점검을
+반복 가능하게 만들었지만, 여전히 큰 편차만 탐지합니다.
+
+## 3. 승인 시간 소스 (정책)
+
+원천: [`configs/time-sync/policy.yaml`](../configs/time-sync/policy.yaml). 데몬: 박스가 이미 쓰는 **chrony**.
+프로비저닝은 환경별 파일을 `/etc/chrony/sources.d/beluga.sources`로 설치합니다.
+
+| 환경 | 승인 소스 | 설치 주체 | 결정 |
+|---|---|---|---|
+| Vagrant | `pool ntp.ubuntu.com iburst maxsources 4`, `pool pool.ntp.org iburst maxsources 4` ([`vagrant.sources`](../configs/time-sync/vagrant.sources)) | [`01-node-prep.sh:61-106`](../scripts/cluster/01-node-prep.sh#L61-L106), [`up.sh:62-64`](../scripts/up.sh#L62-L64)가 `BELUGA_TIME_ENV=vagrant`로 호출 | D-TIME-1 |
+| Kakao Cloud 노드 | `server 169.254.169.123 prefer iburst minpoll 4 maxpoll 4` ([`kakao.sources`](../configs/time-sync/kakao.sources)) | 같은 스크립트, [`kakao-up.sh:82,90`](../csp/kakao-cloud/scripts/kakao-up.sh#L82)가 `BELUGA_TIME_ENV=kakao`로 호출 | D-TIME-2 |
+| Kakao Cloud bastion | 같은 설정 줄 | [`cloud-init-bastion.yaml.tftpl`](../csp/kakao-cloud/terraform/templates/cloud-init-bastion.yaml.tftpl) (`packages: chrony`, `write_files`, `runcmd`) | D-TIME-2 |
+| Colima 랩 | 저장소가 관리하지 않음(timesyncd와 호스트 SyncTime); 가드 120 s | VM 로컬, [`scripts/colima/README.md`](../scripts/colima/README.md) | `managed: false`로 기록 |
+
+- **D-TIME-1 (Vagrant: 공용 풀).** VM은 하이퍼바이저 NAT로 인터넷에 나갑니다. 공용 풀은 소유자가 운영할 인프라가
+  필요 없습니다. *대안:* 박스의 한국 목록(국가 표준시인 KRISS 포함)을 채택하거나 내부 NTP 서버를 씁니다(미결 결정
+  D-TIME-4). *비용:* 공용 인터넷의 인증 없는 NTP. *탈출구:* `policy.yaml`과 `vagrant.sources`를 함께 고칩니다.
+  둘이 다르면 게이트가 실패합니다.
+- **D-TIME-2 (Kakao: 제공자 엔드포인트).** 새 egress 없이 사설 노드가 도달할 수 있는 유일한 소스이고, Kakao가
+  문서화했습니다 [S5]. *대안:* NAT 게이트웨이나 bastion을 거쳐 UDP 123을 라우팅(새 egress, 설계 변경)하거나 내부
+  서버를 씁니다. *비용:* 교차 확인할 짝이 없는 제공자 운영 단일 소스이며, 2024-02-21 이전 VPC에는 없습니다.
+  *탈출구:* D-TIME-1과 같습니다.
+- 프로비저닝은 다음 경우 **실패로 닫힙니다(fail closed)**: `BELUGA_TIME_ENV`가 없거나 알 수 없음, 소스 파일 없음,
+  `chrony.conf`가 `/etc/chrony/sources.d`를 읽지 않음, 설정 후 chrony 비활성. 첫 동기화가 30 s 안에
+  끝났는지(`chronyc waitsync`)는 *보고만* 합니다. 느린 첫 동기화가 클러스터 부트스트랩을 중단시키면 안 되며,
+  라이브 게이트는 테스트 32입니다.
+- **승인 소스는 추가될 뿐 배타적이지 않습니다.** 우리 파일은 박스의 `kr-ntp.sources`와 Ubuntu의
+  `ubuntu-ntp-pools.sources`(`pool {1..4}.ntp.ubuntu.com iburst maxsources 1 nts prefer`) 옆에 놓입니다. `prefer` 때문에
+  chrony는 도달 가능한 동안 그 NTS 풀을 선택하므로, 현재 **Vagrant에서 승인 풀은 대체(fallback) 소스일 뿐**입니다.
+  Kakao에서는 공용 풀에 도달할 수 없어(NAT 없음) 우리 `prefer` 엔드포인트가 선택됩니다. 승인 목록을 배타적으로
+  만들지는 미결 결정 D-TIME-5이며, 이 변경은 이미지의 소스를 바꾸지 않습니다.
+- **다음 프로비저닝부터만 적용됩니다.** 기존 VM은 `01-node-prep.sh`가 다시 돌 때까지 현재 설정을 유지합니다.
+  Terraform은 `user_data` 변경만으로 기존 bastion을 교체하지 않으므로 `-replace`를 씁니다.
+
+## 4. 편차 임계값
+
+값은 `policy.yaml`(`thresholds_seconds`)에 있습니다. "편차(skew)"는 두 플랫폼 시계의 차이입니다. 각 노드의 소스
+대비 오프셋은 노드 간 한계의 절반 안에 있어야 합니다.
+
+| 용도 | 한계(노드 간) | 근거 | 현재 측정? |
+|---|---|---|---|
+| 노드별 정상 상태(소스 대비 오프셋) | 0.1 s | LAN이나 제공자 엔드포인트의 chrony는 보통 밀리초를 유지; 0.1 s는 NAT 뒤 공용 풀에도 여유 | 아니오 |
+| 트레이싱(노드 간 스팬 순서) | 0.2 s | 정상 상태의 2배. 한 트레이스 안에서는 부모-자식 링크가 스팬 순서를 정하고, 시계는 서비스 간에만 영향 | 아니오 |
+| 감사 상관 | 1 s | 많은 컴포넌트 로그가 초 단위로 기록하므로, 1 s면 그 해상도에서 노드 간 순서가 맞음 | 아니오 |
+| 보안 이벤트 상관(토큰 `iat`/`exp` 포함) | 1 s | JWT 허용 오차 "수 분" [S1]보다 훨씬 작음. 애플리케이션의 실제 허용 오차는 미검증(9절) | 아니오 |
+| SLA 측정 | 1 s | 5분 SLA 창의 0.4% 미만 | 아니오 |
+| **큰 장애(preflight, 릴리스, 가드)** | **120 s** | 테스트 32 기본값 및 Colima 가드와 일치(게이트가 둘 다 강제). HTTP `Date` 점검은 1 s 해상도에 요청 지연이 더해져 더 작은 한계를 판별할 수 없음. 120 s도 2026-11-16 점프(95년) 같은 장애는 넉넉히 잡음 | **예**: 테스트 32(라이브, 시점 점검) |
+
+초 미만 및 1 s 한계는 선언만 되었고 강제되지 않습니다. 강제하려면 노드별 오프셋 소스가 필요합니다(6절).
+
+## 5. 타임스탬프 규약
+
+1. **Beluga 코드가 쓰는 기계 기록 증거, 감사 레코드, 로그:** UTC, RFC 3339 / ISO 8601, `Z` 접미사, 최소 밀리초
+   정밀도. 예: `2026-12-08T03:04:05.123Z`. 2.2절의 두 도구는 이미 따릅니다.
+2. **메트릭:** Unix epoch(Prometheus/VictoriaMetrics 샘플 시각은 밀리초, `*_timestamp_seconds` 같은 게이지는 초).
+   로컬 시간대 문자열은 쓰지 않습니다.
+3. **스케줄(cron, Airflow, CNPG 백업):** UTC로 작성하고 문서화합니다.
+4. **사람용 화면(Grafana, Superset, 콘솔):** 로컬 시간대(KST, UTC+09:00)를 써도 되지만 시간대를 표시해야 합니다.
+   장애 타임라인은 2026-11-16 장애처럼 KST와 UTC 환산값을 함께 적습니다.
+5. **컨테이너**는 이미지 기본값(UTC)을 유지합니다. 워크로드에 로컬 시간대 `TZ`를 설정하지 않습니다.
+6. **이벤트 시간 필드**(Kafka 레코드 타임스탬프, Debezium `source.ts_ms`, Flink 워터마크)는 epoch 밀리초이며,
+   증거로 쓸 때 출처 시계를 명시해야 합니다(7절).
+
+## 6. 드리프트 탐지와 알려진 한계
+
+| 장치 | 탐지 대상 | 한계 |
 |---|---|---|
-| 노드 | `kubectl get nodes -o wide` | 노드 4개(`master-1`, `worker-1..3`), Ubuntu 26.04 LTS, 커널 7.0.0-22-generic |
-| API 서버 시계 vs 운영자 워크스테이션 | `date -u`, `kubectl get --raw /readyz -v=9`(응답 `Date` 헤더), 다시 `date -u` | 워크스테이션 14:13:17Z / API 서버 `Date: ... 14:13:18 GMT` / 워크스테이션 14:13:18Z: 헤더 해상도 1초 내에서 일치. 워크스테이션은 플랫폼 노드가 **아니며** 자체 동기화 상태는 미상 |
-| 노드 Lease renewTime | `kubectl get lease -n kube-node-lease -o custom-columns=...` | 네 노드 모두 renewTime이 샘플 5-8초 전(`leaseDurationSeconds` 40) |
-| 파드 시간대 env | `TZ`에 대한 `kubectl get pods -A -o jsonpath` | 76개 파드 중 설정한 것 없음 |
-| 노드별 동기화 데몬과 오프셋 | `kubectl`로 측정 불가 | **라이브 미검증** |
+| `make validate`: `check-time-sync.py` | 프로비저닝의 시간 동기화 누락, chrony 비활성화 또는 NTP 끄기, `policy.yaml`과 다른 소스, 환경을 넘기지 않는 호출자, 테스트 32나 가드와 어긋난 임계값 | 정적일 뿐. 이미지 제공 소스, 도달성, 실제 오프셋은 보지 못함. 셸 점검은 정규식 기반(D-TIME-3) |
+| 프로비저닝(`01-node-prep.sh`) | chrony 없음, 비활성, `sources.d` 미참조 | 첫 동기화는 보고만 하고 기다리지 않음 |
+| `tests/32-node-clock-sanity.sh` (`make test`, 라이브) | 신뢰 운영자 호스트 대비 API 서버 시계 120 s 초과, 미래 Ready 하트비트 | 시점 점검, 1 s 해상도, 직접 비교는 API 호스트 시계뿐, 운영자 호스트 자체 동기화를 신뢰 |
+| Colima 가드(VM 로컬) | 게스트 시스템 시간 대 RTC 120 s 초과 | 랩 전용, RTC가 정확하다고 가정, 실제 카운터 점프 시 재부팅 경로 미입증(장애 기록) |
+| 클러스터 내부 알림 | **없음.** 공유 시계는 자신의 점프를 탐지할 수 없음(ADR-0011) | 노드별 오프셋 알림에는 node_exporter `timex` 메트릭이나 chrony 스크레이프가 필요(미결 결정 D-TIME-6) |
 
-이 측정이 증명하는 것: API 서버 호스트와 관찰자 사이에 Lease 주기(약 10초)를 넘는 큰 드리프트가 지금은 없습니다. 증명하지 **않는** 것: 노드 간 1초 미만 편차, 동기화 데몬, 설정된 소스, 드리프트 이력.
-Lease/`Date` 점검은 초 단위 해상도이며 편차 측정이 아닙니다.
+다루지 못하는 것: 노드별 연속 오프셋, 초 미만 편차, 소스가 끊긴 채 시계가 자체 진행하는 상태, 장애 뒤 첫 테스트 32
+실행 이전의 시계 상태.
 
-### 2.3 사용한 업스트림 사실
+## 7. 신뢰 가능한 이벤트 타임스탬프 (미결 결정)
 
-- JWT(RFC 7519 4.1.4, 4.1.5절): 구현자는 시계 편차를 고려해 "some small leeway, usually no more than a few minutes"를 둘 수 있음(MAY) [S1]. Beluga의 OIDC 흐름에 적용되는 표준의 유일한 편차 수치이며 목표가 아니라 허용 오차입니다.
-- RFC 3161: 타임스탬프 서비스는 데이터가 특정 시점 이전에 존재했다는 증명을 지원; 타임스탬프 기관(TSA)에 대한 요청/응답을 정의 [S2].
-- Prometheus node_exporter에는 `timex`(adjtimex 통계, 기본 활성, Linux)와 `time` 수집기가 있음 [S3]. 읽은 README 표에는 메트릭 이름이 없으므로 실행 중인 exporter에서 확인해야 합니다.
-- 26.04의 Ubuntu 기본 시간 동기화 데몬: **미검증**(가져올 때 공식 페이지를 사용할 수 없었음, HTTP 503) [S4].
-- 감사, 추적, SLA 상관관계의 허용 편차: 읽은 출처에서 **공식 권고를 찾지 못함**.
+이번 슬라이스에서는 구현하지 않습니다. 각 항목에 소유자 결정이 필요합니다.
 
-## 3. 수락 기준 대비 간극
+- **D-TIME-7 권위 있는 이벤트 시간.** Kafka 기본 `CreateTime`은 프로듀서 시계를 저장합니다(2.2). 선택지: 유지하고
+  수집 시간도 기록; 감사 관련 토픽을 `LogAppendTime`(이 정책이 관리하는 브로커 시계)으로 전환; Debezium
+  `source.ts_ms`(원천 DB 커밋 시계)를 이벤트 시간으로 사용. Flink 워터마크와 지연 데이터 처리에 영향이 있습니다.
+- **D-TIME-8 RFC 3161 타임스탬프 토큰**을 릴리스 증거 매니페스트 해시에 부여 [S2] (이전 D5). 어떤 TSA를 쓸지,
+  감사 보존(#35)이 요구하는지.
+- **D-TIME-9 인증된 시간(NTS).** 승인 소스는 일반 NTP입니다. Ubuntu는 NTS 서버를 운영하고, Kakao 엔드포인트의 NTS
+  지원 여부는 알 수 없습니다.
+- **D-TIME-10 시계 장애 중 기록된 레코드.** 2026-11-16 같은 장애 동안 미래 타임스탬프로 기록된 레코드(Kafka,
+  PostgreSQL, 로그)를 어떻게 표시하거나 격리할지.
 
-| 수락 기준 | 상태 | 이유 |
+## 8. 수용 기준 상태
+
+| 기준 | 상태 | 근거 |
 |---|---|---|
-| 승인된 시간 소스와 동기화 정책 문서화 | **미충족** | 저장소에 소스나 정책 없음(2.1) |
-| 노드 시계 편차가 측정 가능하며 정의된 임계값 이내 | **미충족** | 임계값 미정의; 노드별 오프셋 미측정(2.2); 수집기 미배포 |
-| 과도한 드리프트가 운영 알림을 발생 | **미충족** | 모니터링 스택과 규칙 없음 |
-| 보안/감사 증거가 문서화된 타임스탬프 규약을 사용 | **부분** | 두 도구가 UTC `Z`를 출력(2.1); 로그, 증거, 표시를 아우르는 서면 규약 없음 |
-| Preflight가 허용할 수 없는 시간 편차를 탐지 | **미충족** | 검색한 preflight/validate 경로에 시계 점검 없음 |
+| 승인 시간 소스와 동기화 정책 문서화 | **충족(정적)** | 3~5절, `policy.yaml`, `check-time-sync.py`; 라이브 chrony 상태 미검증 |
+| 노드 시계 편차 측정 가능, 정의된 임계값 이내 | **부분** | 120 s 한계는 테스트 32로 측정; 노드별 초 미만 오프셋 미측정 |
+| 과도한 드리프트 시 운영 알림 | **미충족** | 클러스터 내부 알림은 점프를 탐지할 수 없음(ADR-0011); 노드별 오프셋 알림은 D-TIME-6 대기 |
+| 보안/감사 증거가 문서화된 타임스탬프 규약 사용 | **충족(문서)** | 5절; 모든 컴포넌트의 준수는 미검증 |
+| preflight가 허용 불가 편차 탐지 | **부분** | 테스트 32(라이브, 큰 편차); `make validate`는 설정만 점검 |
 
-## 4. 제안 (모든 항목은 제안)
-
-### 4.1 시간 소스와 노드 정책
-
-- 권위 있는 소스: 조직이 승인한 NTP 소스 목록과 대체 소스; 목록 자체는 **소유자 결정 D1**(여기서 소스를 선택하지 않음).
-- 노드와 지원 VM은 OS 시간 데몬으로 승인된 목록에 동기화; 설정을 쓰기 전에 **이미지가 어떤 데몬을 제공하는지 확인**(S4 사용 불가).
-- 클러스터 내 워크로드는 노드 시계를 상속; 파드별 시간 데몬 없음.
-- API 서버 호스트와 모든 노드를 같은 목록에 두어 노드 간 편차가 서로 다른 소스가 아니라 데몬으로 한정되도록 함.
-
-### 4.2 편차 임계값 (소유자 값)
-
-| 임계값 | 목적 | 값 |
-|---|---|---|
-| 노드 오프셋 경고 / 위험 | 감사 및 추적 상관관계 | **소유자 결정 D2**, 후속 작업 1의 기준선 측정 후 선택 |
-| 토큰 leeway 대비 상한 | OIDC 검증 | 애플리케이션이 설정한 JWT leeway보다 충분히 작아야 함(표준 표현은 수 분 [S1]); 애플리케이션의 실제 leeway는 **미검증** |
-| 알림 전 드리프트 지속 시간 | 깜빡임 방지 | **소유자 결정 D3** |
-
-### 4.3 탐지
-
-권장: Prometheus 스택이 수집하는 node_exporter `timex` 수집기 [S3]로 오프셋과 동기화 상태에 알림(메트릭 이름은 실행 중인 exporter에서 확인). 모니터링 스택 결정(D4)이 필요합니다.
-스택이 없으면: 승인된 채널로 각 노드의 동기화 상태를 읽는 운영자 측 preflight 스크립트(이 제안의 조사에서는 노드 접근을 사용하지 않음). kubectl만 쓰는 점검(API `Date` 헤더 대 Lease `renewTime`)은 초 단위의 큰 드리프트만 탐지할 수 있으며 그렇게 표기해야 합니다.
-
-### 4.4 타임스탬프 규약
-
-**제안**: 기계가 작성하는 모든 증거와 로그는 UTC, `Z` 접미사의 RFC 3339 / ISO 8601, 최소 밀리초 정밀도를 사용(기존 두 도구가 이미 그렇게 함, 2.1); 스케줄은 UTC로 문서화;
-사람용 표시는 로컬 시간대를 쓸 수 있으나 시간대를 표시해야 함; 모든 감사 레코드는 소스 호스트 시계 값과 상관 ID를 포함(이슈 #44, #35와 공유).
-
-### 4.5 증거용 신뢰 타임스탬프
-
-보존 증거(이슈 #35)에는 외부 신뢰 타임스탬프가 선택 사항: 증거 매니페스트 해시에 대한 RFC 3161 TSA 토큰 [S2]. 조직에 필요한지와 어떤 TSA를 쓸지는 **소유자 결정 D5**이며, 없으면 증거 시간은 플랫폼 자체 시계와 오브젝트 스토어 보존 시계에 의존합니다.
-
-## 5. 검증 및 테스트 아이디어
-
-1. 기준선: 폐기 가능 클러스터에서 승인된 채널로 정해진 기간 동안 각 노드의 `chronyc tracking` 상당 오프셋 기록; 수락: 관찰된 오프셋 표.
-2. 폐기 가능 클러스터에서 편차 주입: 한 노드의 시계를 알려진 양만큼 이동시키고 (a) 알림이 발생하고 (b) preflight가 실패함을 단언.
-3. 토큰 허용 오차: 설정된 OIDC leeway 바로 아래와 바로 위 편차에서 각각 로그인 성공과 실패를 단언.
-4. 규약 점검: 새 증거 생성 스크립트가 UTC `Z` 타임스탬프를 출력하는지 정적 테스트(grep 기반 픽스처).
-5. 릴리스 preflight: 시계 보고 입력이 임계값을 초과하는 부정 픽스처가 0이 아닌 코드로 종료.
-
-## 6. 남은 소유자 결정
+## 9. 미결 결정과 후속 작업
 
 | ID | 결정 | 권고 |
 |---|---|---|
-| D1 | 승인된 시간 소스와 대체 소스 | 조직 내부 NTP가 있으면 사용; 없으면 소유자가 정하는 공개 풀 |
-| D2 | 오프셋 경고/위험 임계값 | 먼저 기준선을 측정(작업 1)한 후 감사 상관관계 요구를 고려해 선택 |
-| D3 | 알림 전 드리프트 지속 시간 | 단계적 변화를 잡을 만큼 짧게; 값은 기준선 이후 |
-| D4 | 모니터링 스택 vs 스크립트 전용 탐지 | 스택, 인증서·감사·권한 접근 알림과 공유 |
-| D5 | 증거용 RFC 3161 신뢰 타임스탬프 | 감사 보존 결정 이후로 연기; 나중에 추가하는 비용이 낮음 |
-| D6 | UTC `Z`/밀리초를 서면 규약으로 | 수용 |
+| D-TIME-4 | 내부 또는 에어갭 NTP 소스(공용 풀/제공자 엔드포인트 대체) | 제한 프로파일이 요구할 때만; `policy.yaml`에 추가 |
+| D-TIME-5 | 승인 목록을 배타적으로(박스의 `kr-ntp.sources`와, 현재 Vagrant에서 `nts prefer`로 우선 선택되는 Ubuntu `ubuntu-ntp-pools.sources`를 제거하거나 덮어씀) | NTS 인증 Ubuntu 풀(D-TIME-9)을 Vagrant 승인 소스로 바꿀지 결정; Kakao는 먼저 이미지 `sources.d`를 라이브 확인 |
+| D-TIME-6 | 노드별 오프셋 메트릭과 알림(node_exporter `timex` 또는 chrony 스크레이프) | 수집기 결정 후 1 s 한계를 warning으로 추가 |
+| D-TIME-7~10 | 신뢰 가능한 이벤트 타임스탬프 | 7절 |
 
-## 7. 후속 구현 작업 (순서대로)
-
-1. 승인된 절차로 노드별 동기화 데몬, 소스, 오프셋을 측정하고 문서화; 수락: 노드별 명령과 출력을 담은 표.
-2. 규약(4.4)을 짧은 규범 문서로 작성하고 증거 문서에서 링크; 수락: docs-check 통과, 쌍 존재.
-3. D4 결정 후 오프셋/동기화 상태 규칙 추가; 수락: 편차 주입 테스트 5.2.
-4. 부정 픽스처를 포함한 preflight 시계 점검 추가; 수락: 테스트 5.5.
-5. 애플리케이션(Keycloak, Lakekeeper, Trino, Superset, Airflow)의 실제 토큰 leeway 확인; 수락: 값 표와 테스트 5.3.
-6. 증거 번들용 선택적 TSA 단계(D5).
+결정이 필요 없는 후속 작업: (1) 다음 프로비저닝 때 두 환경의 노드별 `chronyc tracking`과 `chronyc sources`를 라이브
+증거로 기록, (2) 애플리케이션별 JWT 허용 오차 확인(Keycloak, Lakekeeper, Trino, Superset, Airflow), (3) NTP(UDP 123)를
+외부 엔드포인트 인벤토리(#36)에 추가. 그 게이트는 URL에서만 호스트를 도출하므로 이 소스들을 보지 못합니다.
 
 ## 출처
 
-모두 2026-10-07 접근.
-
-| ID | 출처 |
+| ID | 출처 (접근일) |
 |---|---|
-| S1 | RFC 7519, JSON Web Token: https://www.rfc-editor.org/rfc/rfc7519.html |
-| S2 | RFC 3161, Time-Stamp Protocol: https://www.rfc-editor.org/rfc/rfc3161.html |
-| S3 | Prometheus node_exporter README (collectors): https://github.com/prometheus/node_exporter |
-| S4 | Ubuntu Server docs, chrony: https://ubuntu.com/server/docs/how-to/networking/serve-ntp-with-chrony/ (가져올 때 HTTP 503; 읽지 못함) |
+| S1 | RFC 7519, JSON Web Token, 4.1.4~4.1.5절: https://www.rfc-editor.org/rfc/rfc7519.html (2026-10-07) |
+| S2 | RFC 3161, Time-Stamp Protocol: https://www.rfc-editor.org/rfc/rfc3161.html (2026-10-07) |
+| S3 | Prometheus node_exporter 수집기(`timex`, `time`): https://github.com/prometheus/node_exporter (2026-10-07) |
+| S4 | kube-ready-box 태그 `v0.3.6`의 `packer/scripts/01-base.sh`(chrony와 한국 NTP 소스): https://github.com/dasomel/kube-ready-box (2026-12-08) |
+| S5 | KakaoCloud Virtual Machine "Manage instance", 시간 기준(`169.254.169.123`, VPC 날짜 제한, chrony 설정 줄): https://docs.kakaocloud.com/en/service/bcs/vm/how-to-guides/vm-manage-instance (2026-12-08) |

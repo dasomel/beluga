@@ -31,6 +31,7 @@ URL은 `http(s)`, `ftp`, `ssh` 스킴과 `git@host:` clone 형식을 매칭하�
 - 업스트림 이미지 내부에만 있는 텔레메트리, 업데이트 확인, 외부 연동은 다루지 않습니다.
 - 의도적 제외: `.github/workflows/**`(CI 전용, 플랫폼 의존성 아님), `scripts/**/*.py`, `scripts/ci`, `scripts/release`, `research/`(개발·CI 도구), 문서와 테스트.
 - CI 이그레스는 별도로 관리한다(D-CI-EGRESS-1): 각 워크플로 잡의 Harden-Runner `allowed-endpoints` 목록이 잡별 CI 호스트 목록이며 `scripts/ci/check-harden-runner-policy.py`가 검사한다([security-gates-ko.md](security-gates-ko.md)의 G25). 이 호스트들은 이 래칫에 포함되지 않는다.
+- NTP(UDP 123)는 래칫에 포함되지 않습니다(#45 후속 작업). 노드는 `pool.ntp.org`, `ntp.ubuntu.com`(Vagrant)과 Kakao VPC 엔드포인트 `169.254.169.123`(Kakao 노드와 bastion)에 접근합니다. 이 소스는 `configs/time-sync/*.sources`에 선언되며, `scripts/ci/check-time-sync.py`가 `configs/time-sync/policy.yaml`과 일치시킵니다. 이 파일들은 스캔 루트 밖에 있고 URL도 없어서 이 게이트는 파일도 호스트도 보지 못합니다. 스캐너가 찾지 못하는 baseline 항목은 stale로 실패하므로, 추가하려면 게이트를 바꿔야 합니다([time-synchronization-ko.md](time-synchronization-ko.md) 참고).
 
 ### 라이브 관측, 저장소에서 도출 불가
 
