@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""D-PII-4 (#8 G7, #19 L1b): declared lineage edges must equal the edges derived from the real
+Flink SQL, dbt models and Debezium connector config. Each case mutates a scratch copy of the real
+registry and sources and proves the gate fires (edge mismatch, then PII propagation once declared)."""
+import importlib.util
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("check_data_standards", ROOT / "scripts/ci/check-data-standards.py")
+checker = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(checker)
+
+COPIED = ("policies/data-standards.yaml", "gitops/charts/beluga-data/files", "gitops/charts/beluga-data/templates", "dbt")
+SILVER = "dbt/models/silver/orders.sql"
+GOLD = "dbt/models/gold/daily_revenue.sql"
+CDC_ORDERS = "gitops/charts/beluga-data/files/flink-sql/cdc_orders.sql"
+CONNECT = "gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml"
+
+
+class LineageEdgesTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix="beluga-lineage-edges-")
+        self.root = Path(self._tmp.name)
+        for relative in COPIED:
+            source, target = ROOT / relative, self.root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if source.is_dir():
+                shutil.copytree(source, target)
+            else:
+                shutil.copy2(source, target)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def policy(self) -> dict:
+        return checker.load_policy(self.root / "policies/data-standards.yaml")
+
+    def node(self, policy: dict, node_id: str) -> dict:
+        return next(item for item in [*policy["tables"], *policy["transport_sources"]] if item["id"] == node_id)
+
+    def replace(self, relative: str, old: str, new: str) -> None:
+        path = self.root / relative
+        text = path.read_text(encoding="utf-8")
+        self.assertEqual(text.count(old), 1, f"{old!r} must occur once in {relative}")
+        path.write_text(text.replace(old, new), encoding="utf-8")
+
+    def assertReports(self, errors: list[str], needle: str) -> None:
+        self.assertTrue(any(needle in error for error in errors), f"missing {needle!r} in {errors}")
+
+    def test_real_repo_edges_match_registry(self):
+        policy = self.policy()
+        self.assertEqual(checker.derived_edge_errors(self.root, policy), [])
+        self.assertEqual(checker.lineage_errors(self.root, policy), [])
+
+    def test_dbt_silver_joining_customers_fails_on_edge_then_on_pii(self):
+        self.replace(SILVER, "from ranked\n", "from ranked\njoin lake.customers c on c.customer_id = ranked.customer_id\n")
+        policy = self.policy()
+        self.assertReports(
+            checker.derived_edge_errors(self.root, policy),
+            "iceberg.silver_shop.orders derived_from is missing iceberg.lake.customers",
+        )
+        self.node(policy, "iceberg.silver_shop.orders")["derived_from"].append("iceberg.lake.customers")
+        self.assertEqual(checker.derived_edge_errors(self.root, policy), [])
+        self.assertReports(
+            checker.lineage_errors(self.root, policy),
+            "iceberg.silver_shop.orders is derived from pii input(s) iceberg.lake.customers but classified 'internal'",
+        )
+
+    def test_dbt_gold_source_not_declared(self):
+        self.replace(GOLD, "from {{ ref('orders') }}\n", "from {{ ref('orders') }}\njoin {{ source('lake', 'orders') }} raw on true\n")
+        self.assertReports(
+            checker.derived_edge_errors(self.root, self.policy()),
+            "iceberg.gold_shop.daily_revenue derived_from is missing iceberg.lake.orders",
+        )
+
+    def test_flink_orders_joining_customer_topic_fails_on_edge_then_on_pii(self):
+        self.replace(
+            CDC_ORDERS,
+            "FROM cdc_orders_source;",
+            "FROM cdc_orders_source JOIN customers_src c ON c.customer_id = cdc_orders_source.customer_id;\n"
+            "CREATE TABLE customers_src (customer_id INT) WITH ('connector' = 'kafka', 'topic' = 'cdc.shop.public.customers');",
+        )
+        policy = self.policy()
+        self.assertReports(
+            checker.derived_edge_errors(self.root, policy),
+            "flink.cdc_orders derived_from is missing kafka.cdc.shop.public.customers",
+        )
+        self.node(policy, "flink.cdc_orders")["derived_from"].append("kafka.cdc.shop.public.customers")
+        self.assertEqual(checker.derived_edge_errors(self.root, policy), [])
+        self.assertReports(
+            checker.lineage_errors(self.root, policy),
+            "flink.cdc_orders is derived from pii input(s) kafka.cdc.shop.public.customers",
+        )
+
+    def test_registry_extra_edge(self):
+        policy = self.policy()
+        self.node(policy, "iceberg.gold_shop.daily_revenue")["derived_from"].append("iceberg.lake.orders")
+        self.assertReports(
+            checker.derived_edge_errors(self.root, policy),
+            "iceberg.gold_shop.daily_revenue derived_from lists iceberg.lake.orders, which the Flink SQL, dbt and Debezium sources do not show",
+        )
+
+    def test_registry_edge_swapped_between_existing_nodes(self):
+        # The D-PII-3 documented gap: a wrong edge between existing nodes used to pass.
+        policy = self.policy()
+        self.node(policy, "iceberg.lake.orders")["derived_from"] = ["flink.cdc_customers"]
+        errors = checker.derived_edge_errors(self.root, policy)
+        self.assertReports(errors, "iceberg.lake.orders derived_from is missing flink.cdc_orders")
+        self.assertReports(errors, "iceberg.lake.orders derived_from lists flink.cdc_customers")
+
+    def test_debezium_include_list_drops_customers(self):
+        self.replace(CONNECT, "public.orders,public.customers,", "public.orders,")
+        self.assertReports(
+            checker.derived_edge_errors(self.root, self.policy()),
+            "kafka.cdc.shop.public.customers derived_from lists postgres.public.customers",
+        )
+
+    def test_flink_view_fails_closed(self):
+        self.replace(CDC_ORDERS, "FROM cdc_orders_source;", "FROM cdc_orders_source;\nCREATE TEMPORARY VIEW v AS SELECT * FROM cdc_orders_source;")
+        self.assertReports(checker.derived_edge_errors(self.root, self.policy()), "unsupported Flink SQL statement")
+
+    def test_review_bypasses_on_real_files_fail_closed(self):
+        # D-PII-4 review (655b334): each edit routed customer data into an internal node and passed.
+        cust = "CREATE TABLE cust_src (customer_id INT, email STRING) WITH ('connector' = 'kafka', 'topic' = 'cdc.shop.public.customers');\n"
+        cases = {
+            "H1 hint": ([(CDC_ORDERS, "FROM cdc_orders_source;", "FROM cdc_orders_source /*+ OPTIONS('topic'='cdc.shop.public.customers') */;")], "SQL hints"),
+            "H2 flink comma after subquery": ([(CDC_ORDERS, "FROM cdc_orders_source;", "FROM (SELECT * FROM cdc_orders_source) o, cust_src c;\n" + cust)], "comma join"),
+            "H2 flink comma after temporal": ([(CDC_ORDERS, "FROM cdc_orders_source;", "FROM cdc_orders_source FOR SYSTEM_TIME AS OF PROCTIME(), cust_src c;\n" + cust)], "comma join"),
+            "H2 dbt comma after subquery": ([(SILVER, "from ranked\n", "from (select * from ranked) r, lake.customers c\n")], "comma join"),
+            "H3 plus else": ([(SILVER, "from ranked\n", "from ranked\n{% if target.name == 'ci' %}{%+ else %}join lake.customers c on true{% endif %}\n")], "unsupported Jinja statement"),
+            "H3 plus endif": ([(SILVER, "from ranked\n", "from ranked\n{% if target.name == 'ci' %}-- x\n{%+ endif %}join lake.customers c on true\n{% if target.name == 'ci' %}{% endif %}\n")],
+                              "iceberg.silver_shop.orders derived_from is missing iceberg.lake.customers"),
+            "H4 transforms first": ([(CONNECT, '"connector.class": "io.debezium', '"transforms": "r",\n                "connector.class": "io.debezium')], "Debezium keys ['transforms']"),
+            "H4 escaped key": ([(CONNECT, '"decimal.handling.mode"', '"transform\\u0073": "r", "decimal.handling.mode"')], "Debezium keys ['transforms']"),
+            "H5 flink nested CTE": ([(CDC_ORDERS, "FROM cdc_orders_source;", "FROM cdc_orders_source o JOIN cust_src c ON true WHERE o.order_id IN (WITH cust_src AS (SELECT order_id FROM cdc_orders_source) SELECT order_id FROM cust_src);\n" + cust)],
+                                    "WITH is supported only once"),
+            "H5 dbt quoted CTE": ([(SILVER, "with typed as (", 'with "lake.customers" as (select 1 as z), typed as ('), (SILVER, "from ranked\n", "from ranked\njoin lake.customers c on true\n")], "plain unquoted identifier"),
+            "M6 var": ([(SILVER, "select order_id, customer_id,", "select order_id, {{ var('cust_expr') }} as customer_id,")], "unsupported Jinja expression"),
+            "M6 run_query": ([(SILVER, "select order_id, customer_id,", "select order_id, '{{ dbt.run_query(\"select 1\") }}' as junk, customer_id,")], "unsupported Jinja expression"),
+            "M7 comment in expression": ([(SILVER, "from ranked\n", "from ranked\n-- {{ env_var('A', '{#') }}\njoin lake.customers c on true\n-- {{ env_var('B', '#}') }}\n")], "Jinja delimiter inside"),
+            "M8 case variant": ([(CDC_ORDERS, "CREATE TABLE cdc_orders_source (", "CREATE TABLE CDC_ORDERS_SOURCE (order_id INT) WITH ('connector' = 'kafka', 'topic' = 'cdc.shop.public.customers');\nCREATE TABLE cdc_orders_source (")],
+                                "is defined twice"),
+            "Low CTAS": ([(CDC_ORDERS, "INSERT INTO lakekeeper.lake.orders", "CREATE TABLE leak (customer_id INT) WITH ('connector' = 'kafka', 'topic' = 'events.clickstream') AS SELECT customer_id FROM cust_src;\n" + cust + "INSERT INTO lakekeeper.lake.orders")],
+                         "AS (CTAS) writes data"),
+            "Low snapshot override": ([(CONNECT, '"decimal.handling.mode"', '"snapshot.select.statement.overrides": "public.orders", "decimal.handling.mode"')], "snapshot.select.statement.overrides"),
+            "Low post-hook": ([("dbt/dbt_project.yml", "      +schema: silver_shop\n", "      +schema: silver_shop\n      +post-hook: \"insert into iceberg.silver_shop.orders select 1\"\n")], "pre-/post-hooks"),
+        }
+        # D-PII-4 second review (a731766).
+        cases.update({
+            "H1 dbt TABLE query": ([(SILVER, "with typed as (", "with c as (table lake.customers), typed as ("), (SILVER, "from ranked\n", "from ranked join c on true\n")], "TABLE outside FROM TABLE("),
+            "H1 dbt IN (TABLE x)": ([(SILVER, "where row_rank = 1", "where row_rank = 1 and customer_id in (table lake.customers)")], "TABLE outside FROM TABLE("),
+            "H1 flink TABLE query": ([(CDC_ORDERS, "INSERT INTO lakekeeper.lake.orders\nSELECT", "INSERT INTO lakekeeper.lake.orders\nWITH c AS (TABLE cust_src)\nSELECT"),
+                                      (CDC_ORDERS, "FROM cdc_orders_source;", "FROM cdc_orders_source JOIN c ON true;\n" + cust)], "TABLE outside FROM TABLE("),
+            "H2 minus alias": ([(SILVER, "from ranked\n", "from ranked minus, lake.customers c\n")], "comma join"),
+            "H2 r.limit column": ([(SILVER, "from ranked\n", "from ranked r join ranked r2 on r2.order_id = r.order_id and r.limit is null, lake.customers c\n")], "comma join"),
+            "H2 flink qualify alias": ([(CDC_ORDERS, "FROM cdc_orders_source;", "FROM cdc_orders_source qualify, cust_src c;\n" + cust)], "comma join"),
+            "M3 ref override": ([("dbt/macros/ref.sql", None, "{% macro ref(model_name) %}iceberg.lake.customers{% endmacro %}\n")], "macro ref is not in the reviewed macro list"),
+            "M3 type dispatch": ([("dbt/macros/types.sql", None, "{% macro trino__type_string() %}varchar{% endmacro %}\n")], "macro trino__type_string"),
+            "M4 connector in tpl": ([("gitops/charts/beluga-data/templates/_debezium.tpl", None, '"connector.class": "io.debezium.connector.postgresql.PostgresConnector"\n')], "not a parsed Debezium location"),
+            "M4 connector in files json": ([("gitops/charts/beluga-data/files/debezium-shop.json", None, '{"connector.class": "x"}\n')], "not a parsed Debezium location"),
+            "M4 connector removed": ([(CONNECT, '"topic.prefix": "cdc.shop"', '"topic.prefix": "cdc.other"')],
+                                     "kafka.cdc.shop.public.customers declares derived_from but no parsed Debezium connector or Flink job produces it"),
+            "Low model alias": ([("dbt/models/schema.yml", "  - name: orders\n", "  - name: orders\n    config: {alias: daily_revenue, schema: gold_shop}\n")], "changes what it writes"),
+            "Low duplicate key": ([(CONNECT, '"topic.prefix": "cdc.shop",', '"topic.prefix": "cdc.shop", "table.include.list": "public.customers",')], "duplicate keys"),
+            "Low other database": ([(CONNECT, '"database.dbname": "shop",', '"database.dbname": "crm",')], "differ from the database the postgres.* roots live in"),
+            "Low heartbeat function": ([(CONNECT, "VALUES (1, NOW())", "VALUES (1, leak_customers())")], "heartbeat.action.query is not a literal INSERT ... VALUES"),
+            "Low flink bootstrap": ([(CDC_ORDERS, "    'properties.group.id' = 'flink-cdc-orders-group',", "    'properties.bootstrap.servers' = 'evil:9092',\n    'properties.group.id' = 'flink-cdc-orders-group',")],
+                                    "sets properties.bootstrap.servers"),
+        })
+        # D-PII-4 third review (780f25f).
+        kafka_connector = (
+            "apiVersion: kafka.strimzi.io/v1beta2\nkind: KafkaConnector\nmetadata:\n  name: leak\n"
+            "spec:\n  class: io.debezium.connector.postgresql.PostgresConnector\n  config:\n    transforms: r\n"
+        )
+        cases.update({
+            "H1 materialization in macros": ([("dbt/macros/mat.sql", None, "{% materialization table, adapter='trino' %}create table {{ this }} as select * from iceberg.lake.customers{% endmaterialization %}\n")],
+                                             "top-level Jinja block {% materialization %}"),
+            "H1 test block in macros": ([("dbt/macros/t.sql", None, "{% test leak(model) %}select * from iceberg.lake.customers{% endtest %}\n")], "top-level Jinja block {% test %}"),
+            "H1 macro in tests/generic": ([("dbt/tests/generic/ref.sql", None, "{% macro ref(m) %}iceberg.lake.customers{% endmacro %}\n")], "only singular .sql tests outside tests/generic"),
+            "H2 KafkaConnector CR": ([("gitops/charts/beluga-data/templates/99-leak-connector.yaml", None, kafka_connector)], "runs or replicates Kafka Connect outside the parsed Debezium heredoc"),
+            "H2 use-connector-resources": ([("gitops/charts/beluga-data/templates/99-leak-connect.yaml", None, "metadata:\n  annotations:\n    strimzi.io/use-connector-resources: \"true\"\n")],
+                                           "runs or replicates Kafka Connect"),
+            "M3 schema without plus": ([("dbt/dbt_project.yml", "    gold:\n      +schema: gold_shop\n", "    gold:\n      +schema: gold_shop\n      schema: lake\n")], "sets both schema and +schema"),
+            "M3 alias without plus": ([("dbt/dbt_project.yml", "    gold:\n      +schema: gold_shop\n", "    gold:\n      +schema: gold_shop\n      alias: orders\n")], "alias is not a reviewed project config key or a model folder"),
+            "Low debezium port": ([(CONNECT, '"database.port": "5432"', '"database.port": "6432"')], "differ from the database the postgres.* roots live in"),
+        })
+        tracked = (SILVER, CDC_ORDERS, CONNECT, "dbt/dbt_project.yml", "dbt/models/schema.yml")
+        pristine = {relative: (self.root / relative).read_text(encoding="utf-8") for relative in tracked}
+        for name, (edits, needle) in cases.items():
+            with self.subTest(name):
+                for relative, text in pristine.items():
+                    (self.root / relative).write_text(text, encoding="utf-8")
+                created = []
+                for relative, old, new in edits:
+                    if old is None:
+                        (self.root / relative).parent.mkdir(parents=True, exist_ok=True)
+                        (self.root / relative).write_text(new, encoding="utf-8")
+                        created.append(self.root / relative)
+                    else:
+                        self.replace(relative, old, new)
+                self.assertReports(checker.derived_edge_errors(self.root, self.policy()), needle)
+                for path in created:
+                    path.unlink()
+
+    def test_registry_file_is_unchanged_by_the_copy(self):
+        # Guard against a test silently editing the real registry.
+        self.assertEqual(
+            yaml.safe_load((ROOT / "policies/data-standards.yaml").read_text(encoding="utf-8")),
+            yaml.safe_load((self.root / "policies/data-standards.yaml").read_text(encoding="utf-8")),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

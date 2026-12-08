@@ -4,7 +4,7 @@ English | [한국어](lineage-and-metadata-quality-ko.md)
 
 Refs issue #19 ("Establish data lineage and metadata quality controls").
 
-> **Status: PROPOSAL, partly implemented** (see [Implemented](#implemented-2026-12-08-l1-declared-lineage-and-steward-d-pii-3)).
+> **Status: PROPOSAL, partly implemented** (see [Implemented](#implemented-2026-12-08-l1-declared-lineage-and-steward-d-pii-3) and [L1b](#implemented-2026-12-08-l1b-declared-edges-verified-against-the-sources-d-pii-4)).
 > The proposal sections changed no manifest, DAG, script, policy or `VERSIONS.md` value. Repository statements carry a `file:line` read at commit `9f74c2b`. "Live" statements were read with
 > read-only `kubectl` on 2026-10-07; other runtime facts are marked **not verified live**. External facts cite `[S#]`
 > (see [Sources](#sources), accessed 2026-10-07); where upstream is silent the text says **no official recommendation**
@@ -27,8 +27,119 @@ proposal, kept as the record; its "current state" and "five tables" statements d
   PII propagation rule of [`pii-classification-enforcement.md`](pii-classification-enforcement.md) (Implemented section).
   Self-test fixtures cover each case.
 - Not done: `layer`, the governance report (task 2), any runtime or OpenMetadata lineage (L2, L3), and any link to the static column-lineage report of #88 ([`column-lineage.md`](column-lineage.md), a first L4 slice for Flink SQL), which the propagation check does not read.
-  The declared edges are checked for existence and acyclicity only; nothing compares them with the Flink SQL or dbt `ref()`
-  graph, so a wrong but existing edge passes. Evidence grade: static.
+  Evidence grade: static.
+
+## Implemented (2026-12-08): L1b declared edges verified against the sources (D-PII-4)
+
+The D-PII-3 limit "a wrong but existing edge passes" is narrowed to the edges the repository can derive statically.
+`derived_edge_errors` in `scripts/ci/check-data-standards.py` (`make validate`) derives edges from three scanned
+locations and requires `derived_from` to **equal** them for the covered nodes (a missing edge fails, an extra edge fails):
+
+| Covered node | Scanned path | Derived from |
+|---|---|---|
+| Flink job `<name>` (every `flink_job` transport) | `gitops/charts/beluga-data/files/flink-sql/<name>.sql` | the relations its `INSERT ... SELECT` statements read: `FROM`/`JOIN` items, subqueries, the window form `TABLE(TUMBLE(TABLE t, ...))`; a Kafka connector table resolves through its `'topic'` to the `kafka_topic` transport, `<catalog>.<db>.<table>` of the file's Iceberg catalog to `iceberg.<db>.<table>` |
+| Table whose schema source is a Flink SQL file | same files | the jobs whose file has `INSERT INTO` it |
+| dbt model table | `*.sql` and `*.yml` under the model directory of the `dbt_models` schema source (`dbt/models/`), plus `dbt/dbt_project.yml` | literal `ref()` and `source()` (resolved through the properties files, production branch of `target.name == 'ci'` switches; refs in `-- depends_on:` comments count, as in dbt) and raw `schema.table` / `catalog.schema.table` relations |
+| `kafka_topic` under a Debezium `topic.prefix` | heredoc JSON bodies in `gitops/charts/beluga-data/templates/*.yaml`, decoded with `json.loads` | `postgres.<schema>.<table>` of its `table.include.list` entry |
+
+Any other node that a derived edge points into must list that edge (extra edges on it stay declared-only).
+
+**Fails closed.** The parser does not accept "everything it does not understand" in general; it rejects the specific
+constructs below (each with the file and construct named) and accepts only the listed forms. Constructs that are
+neither listed here nor parsed are named under "Remaining limits".
+
+- Flink files: any SQL hint `/*+ ... */` (it can override a table's `'topic'`); any `properties.bootstrap.servers` in the
+  SQL (client options must come from the chart's `__KAFKA_CLIENT_OPTIONS__`); statements other than `SET`, `RESET`,
+  `CREATE CATALOG`, `CREATE DATABASE`, `CREATE [TEMPORARY] TABLE`, `INSERT` (views, functions, `USE`, statement sets);
+  `CREATE TABLE ... AS` (CTAS) and `... LIKE`; a table defined twice, including names that differ only in case or a
+  `TEMPORARY` redefinition; a second catalog, or a catalog whose `type`/`catalog-type`/`warehouse` is not
+  `iceberg`/`rest`/`lake`; a connector other than `kafka`/`upsert-kafka`, `'topic-pattern'`, or not exactly one `'topic'`;
+  a relation that is neither a connector table nor a table of the file's catalog; a Flink SQL file without its
+  `flink_job` transport, or the reverse. In `templates/14-flink-jobs.yaml`, every `properties.bootstrap.servers` must be
+  `beluga-kafka-kafka-bootstrap[.streaming.svc.cluster.local]:<port>`.
+- Flink and dbt queries: any comma at the bracket depth of a `FROM` clause before the clause ends. The clause ends only at
+  `WHERE`, `HAVING`, `UNION`, `INTERSECT`, `EXCEPT`, `GROUP BY`, `ORDER BY` (words reserved in both Trino and Flink, and
+  not after a `.`), a closing bracket, or the end of the statement; `LIMIT`, `QUALIFY`, `WINDOW`, `MINUS` and other words
+  do not end it, so a comma after an alias or column with such a name still fails (and a Flink `WINDOW w1 AS (...), w2`
+  clause fails too). The `TABLE` keyword anywhere except inside `FROM TABLE(<window function>(TABLE t, ...))` (`TABLE t`
+  is a query that reads `t` without `FROM`). `LATERAL`, `UNNEST`, `VALUES`. `WITH` anywhere but once at the start of the
+  query (so CTEs are query-wide and never scoped); a quoted or dotted CTE name; a CTE named like a table it would shadow
+  (a Flink connector table, or for dbt any model, source table or registered table name).
+- dbt Jinja, lexed left to right so a `{#` inside an expression belongs to the expression: any statement other than
+  `{% if target.name == 'ci' %} ... {% endif %}` (with `-`/`+` modifiers) holding no other statement (its content, CI seed
+  wiring, is dropped; `else`/`elif`/`raw`/nested tags fail); a Jinja delimiter inside a tag or left over in the SQL; any
+  expression other than literal `ref('m')`, `source('s', 't')` and argument-less `dbt.type_*()` (so `var()`, `env_var()`,
+  `run_query()`, `adapter.*`, macros and `ref()` keyword arguments fail); a `ref()` to a model that does not exist; a
+  one-part raw relation.
+- dbt project surfaces:
+  - Macro paths: a file may contain only `{% macro <name> %} ... {% endmacro %}` blocks and Jinja comments, and `<name>`
+    must be one of the seven macros that exist today (`generate_schema_name` and the six `dbt_run_audit*`/
+    `dbt_audit_literal` macros). Any other top-level block (`materialization`, `test`, `snapshot`, `call`, `set`, `docs`,
+    ...), a top-level `{{ ... }}`, a nested or unterminated macro, or a non-`.sql` file fails. This rejects overrides of
+    `ref`, `source` and the `dbt.type_*` dispatch implementations (`default__`/`trino__`/`duckdb__type_*`).
+  - Test paths: only singular `.sql` tests outside `tests/generic`, with no `{% %}` tag and no `store_failures`.
+  - Any file under the snapshot or analysis paths; `packages.yml`, `dependencies.yml`, `package-lock.yml` or
+    `dbt_packages/`.
+  - `dbt_project.yml`: a top-level key other than the fifteen the project uses today (so `dispatch`, `vars`,
+    `analysis-paths`, `snapshot-paths`, `docs-paths`, `query-comment`, `on-run-start`, ... fail). Under `models`, `seeds`
+    and `data_tests`, only the project's own name, and below it every key must be either an allowed config key with or
+    without `+` (models: `materialized`, `schema`, `enabled`; seeds: `enabled`, `schema`, `column_types`; data_tests:
+    `severity`) or a folder that exists under the matching paths (so `alias`, `+alias`, `database`, `sql_header` and hooks
+    fail). Both `schema` and `+schema` on one folder fail as ambiguous.
+  - A model-level `config:` with `alias`, `schema`, `database`, `materialized`, `sql_header` or hooks in a properties
+    file (`config()` in model SQL already fails); a Python model (`models/**/*.py`); `pre-hook`/`post-hook` anywhere in
+    the project or model directory; `on-run-end` other than the three reviewed D-DBT-16 audit hooks.
+- Debezium: the config is decoded with `json.loads` (escaped keys and key order cannot hide a setting) and duplicate keys
+  fail. Any key outside the allowlist of the keys the shop connector uses today fails (`transforms`, predicates,
+  `topic.naming.strategy`, `snapshot.select.statement.overrides`, column filters, custom snapshot classes); so do a
+  connector class other than the PostgreSQL connector, a `database.hostname`/`database.port`/`database.dbname` other than
+  `postgres-main-rw.database.svc.cluster.local`/`5432`/`shop`, a non-literal `table.include.list` entry, and a
+  `heartbeat.action.query` that is not `INSERT INTO <table> (<columns>) VALUES (<literals, NOW(), CURRENT_TIMESTAMP>)`
+  (optionally `ON CONFLICT ... DO UPDATE SET c = EXCLUDED.c`) or that writes a table whose topic is a lineage node.
+  `templates/02b-shop-seed.yaml` must apply `/sql/schema.sql` (the roots' DDL) to that same host and database, and any
+  `-p` port in it must be `5432`.
+- Coverage: `connector.class` (any case, also written `connector\u002eclass`, `connector\x2eclass` or
+  `connector\056class`) in any file under `gitops/` other than the parsed `templates/*.yaml`, or in a parsed file
+  outside a decoded heredoc JSON body, fails. So does any of the following anywhere under `gitops/` outside a parsed
+  heredoc body (case-insensitive): `kind: KafkaConnector`, `kind: KafkaConnect`, `kind: KafkaMirrorMaker` or
+  `KafkaMirrorMaker2`, the `strimzi.io/use-connector-resources` annotation, an `io.debezium.` class name, or an
+  `org.apache.kafka.connect.mirror` class name (the Strimzi `KafkaConnector` names its class in `spec.class`, not
+  `connector.class`). The platform runs Debezium as a plain Deployment registered by the heredoc hook, so none of these
+  appear today. Every `kafka_topic` that declares
+  `derived_from` must be produced by a parsed Debezium connector or written by a Flink job, so moving the connector into a
+  `.tpl` or `files/*.json` cannot silently drop a topic's coverage.
+
+Result on the real repository: all ten declared non-root edges are derived exactly (three Flink jobs, three Flink tables,
+two dbt models, two CDC topics); the registry needed no correction.
+
+**Remaining limits** (declared-only, not parsed, or out of scope):
+
+- Roots are declared-only: the three PostgreSQL tables and `events.clickstream`, produced by `clickstream-producer.py`,
+  which is not parsed. The Debezium heartbeat topic `cdc.shop.public.cdc_heartbeat` is not a lineage node (nothing reads it).
+- The check is table-level. What a covered edge carries is not checked: a column-level injection inside a declared edge
+  (for example a PII value copied into a differently named column) is caught only by the name-based propagation rule, and
+  a rename is not (L4, #88).
+- dbt: the bodies of the seven allowed macros are not parsed. In particular the three allowed `on-run-end` audit hooks
+  run `dbt_run_audit_*` macros that write `gold_shop.dbt_run_audit`, which is not a lineage node, and
+  `generate_schema_name` decides every model's schema; a changed body (for example one that copies a governed table into
+  the audit table, or sends `gold_shop` models to `lake`) is not caught; review covers it like any SQL. Seeds (CI-only
+  today), the SQL of singular tests, and exposures are not parsed.
+- Deliberate obfuscation in templates is not detected: a Helm expression that assembles `connector.class` or a class
+  name at render time (for example `printf "%s.%s" "connector" "class"`) passes the text scan. SQL that is invalid for
+  Trino or Flink is not rejected as such (it fails at runtime).
+- Kafka: only the Debezium connector JSON in `templates/*.yaml` is parsed. Topics written by applications are covered
+  only when a Flink job writes them, and a root topic's producer is trusted.
+- Assumptions: every Flink Iceberg catalog with the allowed options and the dbt `database` are the Lakekeeper warehouse
+  that Trino serves as `iceberg` (the same assumption as the dbt id rule); a Debezium topic is
+  `<prefix>.<schema>.<table>` (default naming; every setting that changes it is outside the allowlist); the expected
+  source host, database and Kafka bootstrap names are constants in the checker, cross-checked against the seed and Flink
+  job templates.
+
+Tests: 97 derived-edge self-test fixtures in the checker (one conforming; 96 negative: the rules above, each bypass from
+the three D-PII-4 reviews, missing and extra edges, a derived root) and `tests/test_data_standards_lineage_edges.py` (in
+`make validate`), which edits copies of the real files: a silver model joining `lake.customers` fails as a missing edge
+and, once declared, as PII propagation; the reviews' bypasses applied to the real files fail closed (41 sub-cases).
+Evidence grade: static.
 
 Related: [`medallion-architecture.md`](medallion-architecture.md) (sections 5.1, 5.2, 6), [`data-standards.md`](data-standards.md),
 [`data-lifecycle-policy.md`](data-lifecycle-policy.md) (section 2.6, catalog metadata), [`pii-classification-enforcement.md`](pii-classification-enforcement.md),
@@ -146,6 +257,7 @@ A read-only generated report (JSON, attached to the release evidence like other 
 | Test | Type | Pass condition |
 |---|---|---|
 | `derived_from` id exists / cycle-free | static, `make validate` | fails on dangling id (**implemented**, D-PII-3 fixtures) |
+| `derived_from` equals the edges derived from Flink SQL, dbt and the Debezium connector JSON | static, `make validate` | fails on a missing or extra edge and closed on every unparsed construct (**implemented**, D-PII-4 fixtures and real-file mutations) |
 | Registry table without `steward`/`layer` | static negative | fails (**implemented for `steward`**; `layer` not yet) |
 | Add a column to a test Iceberg table | live | drift check reports additive warning; drop column reports failure |
 | Stop the Flink job for a test table | live | freshness status becomes stale after the declared target plus grace |

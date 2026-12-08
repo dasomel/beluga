@@ -25,6 +25,7 @@ recommendation). The rest of this document is the original proposal, kept as the
 
 | G6 (registry part) / task 5 | D-PII-3 | `steward` is a required table field in `policies/data-standards.yaml` (`metadata.table_required`); a table without it fails `make validate`. D2 was **taken at its recommendation** (operating rule: take the recommended option; not an explicit owner approval). The value is a team identifier like `owner`; every table has `steward: data-platform`, the only team that exists. Nothing is synchronised to OpenMetadata (task 6 remains), so G6 is only partly closed. |
 | G7 / task 7 | D-PII-3 | Declared lineage ([`lineage-and-metadata-quality.md`](lineage-and-metadata-quality.md) L1) plus a propagation check in the same checker; exact rule below. The dbt outputs `silver_shop.orders` and `gold_shop.daily_revenue` are registered so the derived datasets are covered. |
+| G7 / task 7 (edges) | D-PII-4 | Declared table-level edges must equal the edges derived from the Flink SQL files, the dbt models and the Debezium connector JSON (exact equality; unparsed constructs fail closed); see below for what stays open. |
 
 **Propagation rule (D-PII-3).** Lineage nodes are registry tables and `transport_sources` (Kafka topics, Flink jobs).
 Each node is classified, so the rule is checked per edge and therefore holds transitively:
@@ -50,8 +51,19 @@ self-test fixture and fails on both rules.
 
 Fail-closed limits: names are the only column-lineage signal, so a renamed pass-through (for example `email AS contact`)
 is **not** detected (the static column-lineage report of #88, [`column-lineage.md`](column-lineage.md), is not read by this check); a reviewer must check the note against the transformation.
-Declared edges are checked for existence and acyclicity only, not against the Flink SQL or the dbt `ref()` graph, so a
-wrong edge between existing nodes passes; reviewers check edges like any other registry value.
+D-PII-4 narrows the edge limit: for every Flink job, Flink- or dbt-built table and Debezium CDC topic, declared edges
+must equal the edges derived from `files/flink-sql/*.sql` (`INSERT ... SELECT`), the dbt models (`ref()`, `source()`, raw
+relations) and the Debezium connector JSON in `templates/*.yaml` (`table.include.list`). A defined list of constructs
+fails closed (hints, comma joins, `TABLE` queries, nested or quoted CTEs, CTAS, Jinja other than literal
+`ref()`/`source()`/`dbt.type_*()`, macro-path blocks other than the seven allowed macros, unreviewed `dbt_project.yml`
+keys, packages, hooks, Python models, snapshots, Debezium keys outside an allowlist or another source database, connector
+configs or Strimzi connector/mirror resources outside the parsed files, ...); the exact list is in
+[`lineage-and-metadata-quality.md`](lineage-and-metadata-quality.md), L1b. So a table-level edge the scanned sources show
+can no longer be left out: a silver model joining `lake.customers` fails as a missing edge, then as rule 2 once declared.
+Still open: roots are declared-only (PostgreSQL tables and the application-produced `events.clickstream`); the check is
+table-level, so a column-level injection inside a declared edge is caught only by name (rule 3) and the renamed-column
+limit above stays open; the bodies of the allowed dbt macros (including the audit hooks and `generate_schema_name`) and
+seeds are not parsed, and render-time obfuscation in Helm templates is not detected.
 Real registry: `lake.customers` is `pii` (from `public.customers` through `cdc.shop.public.customers` and Flink job
 `cdc_customers`), and `silver_shop.orders`/`gold_shop.daily_revenue` derive from `lake.orders` (`internal`), so no
 `declassified_by` is needed or present. The D-DBT-17 note in `resources.yaml` agrees: silver keeps only the opaque
