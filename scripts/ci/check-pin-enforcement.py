@@ -23,6 +23,9 @@
    한다(다른 값·변수·환경 전달 = FAIL). `BUILDKIT_SYNTAX`, `--build-context`/`build-contexts`/`additional_contexts`,
    `dockerfile_inline`, bake(명령·액션·파일)는 게이트가 따라가지 않으므로 FAIL. D-UPS-17 스캔 루트에 tests/를 더해
    라이브 테스트 프로브 이미지도 같은 `<경로> IMAGE <pin>` 기록과 같아야 한다.
+7) D-UPS-19: 내용 기반 Dockerfile 탐지는 `# escape=` 지시문(백틱 이어쓰기), UTF-8이 아닌 파일, 4 MiB 상한 초과 파일
+   (첫 명령을 정할 수 없으면 fail closed)도 덮고, 스캔 파일 집합은 Git 목록(추적 + 무시되지 않은 미추적)이다. CI에서
+   Git이 저장소를 나열하지 못하면 FAIL.
 
 D3: 환경변수 PIN_BASE_REF(예: origin/main)가 있으면 베이스 ref의 베이스라인/천장 대비 증가를 FAIL한다.
 없으면 명시적으로 skip(로컬 실행 보호). CI는 전체 이력을 가져오고 PR 이벤트의
@@ -214,12 +217,26 @@ ARG_REF = re.compile(r"\$(?:\{(?P<b>[A-Za-z_][A-Za-z0-9_]*)\}|(?P<n>[A-Za-z_][A-
 # Dockerfile (its first instruction after comments, blank lines and parser directives is FROM, or one or more ARG
 # followed by FROM, with a Dockerfile-shaped FROM: optional --flags, one image word, optional `AS name`) is under the
 # base lock whatever its name, so a build of `build.txt` or of a stdin-fed copy saved under another name cannot escape
-# it. Skipped directories, each justified: `.git` (Git internals), `node_modules` (vendored npm packages, locked by
-# package-lock integrity, D-UPS-12), `.terraform` (the untracked provider cache) and `.claude` (untracked agent
-# settings and other sessions' worktrees). A `terraform` directory is no longer skipped (D-UPS-16 skipped it).
-DOCKERFILE_SKIP_PARTS = {".terraform", "node_modules", ".git", ".claude"}
+# it. A `terraform` directory is no longer skipped (D-UPS-16 skipped it).
+# D-UPS-19 (review Low notes) closes four detection escapes, each fail closed:
+# - file set: the files Git tracks plus untracked files Git does not ignore (`git ls-files --cached --others
+#   --exclude-standard`), so only Git-ignored paths are skipped. `.git` is never listed; `.terraform/` (the provider
+#   cache), `.claude/` (agent settings and worktrees) and `manager/node_modules/` are skipped only because they are
+#   ignored, and a committed file under any of them (`images/node_modules/build.txt`) is scanned. When Git cannot list
+#   the repository root under CI (CI or GITHUB_ACTIONS set) the gate fails; outside CI, or for a root that is not a
+#   Git work tree (test fixtures, a container that cannot see the worktree's Git directory), it walks the tree and
+#   skips the four directory names in LOCAL_FALLBACK_SKIP_PARTS instead, and says so.
+# - escape directive: a leading `# escape=` directive (any case or spacing) makes detection also join lines on a
+#   backtick, so "# escape=`" + "FROM `" + "  python:3.12-slim" is detected; the base lock then rejects the directive.
+# - encoding: a file that is not valid UTF-8 is decoded with surrogateescape for detection (BuildKit does not check
+#   the encoding), and if it parses as a Dockerfile the base lock fails it as not valid UTF-8.
+# - size: a file over DOCKERFILE_CONTENT_MAX_BYTES is judged by its leading region; when its first non-ARG
+#   instruction is not complete within that region it is treated as a Dockerfile (the base lock then reads all of it).
+LOCAL_FALLBACK_SKIP_PARTS = {".terraform", "node_modules", ".git", ".claude"}
+DOCKERFILE_SKIP_PARTS = LOCAL_FALLBACK_SKIP_PARTS  # name kept for callers; applies to the non-Git fallback only
 DOCKERFILE_CONTENT_MAX_BYTES = 4 * 1024 * 1024
 FROM_IMAGE_WORD = re.compile(r"[A-Za-z0-9$_{][^\s]*")
+ESCAPE_CHARS = ("\\", "`")
 
 
 def _dockerfile_shaped_from(args: str) -> bool:
@@ -230,36 +247,158 @@ def _dockerfile_shaped_from(args: str) -> bool:
         len(words) == 1 or (len(words) == 3 and words[1].lower() == "as"))
 
 
+def _has_escape_directive(text: str) -> bool:
+    """A `# escape=` line in the leading comment/blank block (scanned like VD.directive_findings, which goes further
+    than BuildKit, so it can only find more)."""
+    for line in VD.split_lines(text):
+        stripped = line.strip(VD.GO_SPACE)
+        if not stripped:
+            continue
+        if not stripped.startswith("#"):
+            return False
+        match = VD.DIRECTIVE_LINE.match(stripped)
+        if match and match.group(1).lower() == "escape":
+            return True
+    return False
+
+
+def _instructions(text: str, escape: str):
+    """VD.instructions with a chosen line-continuation character (BuildKit `# escape=`, backslash by default); yields
+    (complete, KEYWORD, args), where complete is False for a continuation still open at the end of the text."""
+    continuation = re.compile(re.escape(escape) + r"[ \t]*$")
+    buffer = None
+    for line in VD.split_lines(text):
+        stripped = line.strip(VD.BLANKS)
+        if not stripped or stripped.startswith("#"):
+            continue
+        part = line.lstrip(VD.BLANKS) if buffer is None else line
+        if continuation.search(part):
+            buffer = (buffer or "") + continuation.sub("", part)
+            continue
+        _n, keyword, args = VD._split(0, (buffer or "") + part)
+        yield True, keyword, args
+        buffer = None
+    if buffer is not None:
+        _n, keyword, args = VD._split(0, buffer)
+        yield False, keyword, args
+
+
+LEADING_LETTERS = re.compile(r"[A-Za-z]*")
+
+
+def _may_be_dockerfile_start(keyword: str, args: str) -> bool:
+    """For an instruction cut short at the end of the region read: could it still be ARG or FROM?"""
+    code = (keyword + (" " + args if args else "")) if keyword else args
+    lead = LEADING_LETTERS.match(code).group().upper()
+    if len(lead) < len(code):  # the keyword is complete
+        return lead in ("ARG", "FROM")
+    return "FROM".startswith(lead) or "ARG".startswith(lead)
+
+
+def _content_verdict(text: str, truncated: bool = False) -> bool:
+    """True when the text parses as a Dockerfile with any applicable escape character; with truncated (only the
+    leading region was read) a first instruction that cannot be decided within the region also counts as True."""
+    escapes = ESCAPE_CHARS if _has_escape_directive(text) else ("\\",)
+    for escape in escapes:
+        items = list(_instructions(text, escape))
+        if truncated and items:
+            items[-1] = (False, items[-1][1], items[-1][2])  # the last line may be cut short
+        for complete, keyword, args in items:
+            if truncated and not complete:
+                if _may_be_dockerfile_start(keyword, args):
+                    return True  # fail closed: the first non-ARG instruction is not decidable here
+                break
+            if keyword == "ARG":
+                continue
+            if keyword == "FROM" and _dockerfile_shaped_from(args):
+                return True
+            break
+        else:
+            if truncated:
+                return True  # no non-ARG instruction within the region read
+    return False
+
+
 def is_dockerfile_content(text: str) -> bool:
     """True when the text parses as a Dockerfile: its first instruction is FROM, or ARG(s) then FROM."""
-    for _number, keyword, args in VD.instructions(text):
-        if keyword == "ARG":
-            continue
-        return keyword == "FROM" and _dockerfile_shaped_from(args)
-    return False
+    return _content_verdict(text)
+
+
+def _decode_for_detection(data: bytes) -> str:
+    try:
+        return VD.decode_dockerfile(data)
+    except UnicodeDecodeError:
+        text = data.decode("utf-8", errors="surrogateescape")
+        return text[1:] if text.startswith("﻿") else text
+
+
+def file_is_dockerfile_content(path: Path) -> bool:
+    with open(path, "rb") as handle:
+        data = handle.read(DOCKERFILE_CONTENT_MAX_BYTES + 1)
+    truncated = len(data) > DOCKERFILE_CONTENT_MAX_BYTES
+    return _content_verdict(_decode_for_detection(data[:DOCKERFILE_CONTENT_MAX_BYTES]), truncated)
+
+
+def _in_ci() -> bool:
+    return bool(os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"))
+
+
+def git_listed_files(root: Path) -> list[Path] | None:
+    """Tracked plus untracked-not-ignored files under root, or None when root is not the top of a Git work tree."""
+    try:
+        top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"], capture_output=True,
+                             text=True, timeout=60)
+        if top.returncode != 0 or Path(top.stdout.strip()).resolve() != Path(root).resolve():
+            return None
+        listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others",
+                                 "--exclude-standard"], capture_output=True, timeout=300)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if listed.returncode != 0:
+        return None
+    names = sorted({n for n in listed.stdout.decode("utf-8", "surrogateescape").split("\0") if n})
+    return [Path(root) / name for name in names]
+
+
+_REPO_FILES_CACHE: dict[str, list[Path]] = {}
+
+
+def repo_files(root: Path = REPO_ROOT) -> list[Path]:
+    """The scanned file set (D-UPS-19): Git's listing, or the local walk fallback (see the comment above)."""
+    key = str(Path(root).resolve())
+    if key in _REPO_FILES_CACHE:  # only the repository root is cached (fixtures change between scans)
+        return _REPO_FILES_CACHE[key]
+    listed = git_listed_files(root)
+    if listed is None:
+        if Path(root).resolve() == REPO_ROOT.resolve() and _in_ci():
+            raise SystemExit("FAIL: git cannot list the repository files under CI, so the content-based base lock "
+                             "cannot tell ignored from committed paths (fail closed) (D-UPS-19)")
+        if Path(root).resolve() == REPO_ROOT.resolve():
+            print("note: git cannot list the repository here; content scan falls back to walking the tree and "
+                  f"skipping {sorted(LOCAL_FALLBACK_SKIP_PARTS)} (CI uses git) (D-UPS-19)")
+        listed = []
+        for directory, dirs, files in os.walk(root):
+            dirs[:] = sorted(d for d in dirs if d not in LOCAL_FALLBACK_SKIP_PARTS)
+            listed += [Path(directory) / name for name in sorted(files)]
+    files = sorted(p for p in listed if p.is_file())
+    if key == str(REPO_ROOT.resolve()):
+        _REPO_FILES_CACHE[key] = files
+    return files
 
 
 def dockerfile_paths(root: Path = REPO_ROOT) -> list[Path]:
     """Every file the base lock scans: Dockerfile names (check-upstream-artifacts.py discovery) and every other file
-    whose content parses as a Dockerfile (D-UPS-18), outside DOCKERFILE_SKIP_PARTS."""
+    whose content parses as a Dockerfile (D-UPS-18), among repo_files (D-UPS-19)."""
     out = []
-    for directory, dirs, files in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if d not in DOCKERFILE_SKIP_PARTS)
-        for name in sorted(files):
-            path = Path(directory) / name
-            if not path.is_file():
-                continue
-            if VD.is_dockerfile_name(name):
+    for path in repo_files(root):
+        if VD.is_dockerfile_name(path.name):
+            out.append(path)
+            continue
+        try:
+            if file_is_dockerfile_content(path):
                 out.append(path)
-                continue
-            try:
-                if path.stat().st_size > DOCKERFILE_CONTENT_MAX_BYTES:
-                    continue
-                text = VD.read_dockerfile(path)
-            except (OSError, UnicodeDecodeError):
-                continue  # not text: not a Dockerfile BuildKit would parse
-            if is_dockerfile_content(text):
-                out.append(path)
+        except OSError:
+            continue  # unreadable (a socket or a permission error): nothing a build could read either
     return sorted(out)
 
 
@@ -505,13 +644,7 @@ MIN_BUILD_INVOCATIONS = 8  # D-UPS-18: 6 docker/build-push-action steps (dbt, Fl
 
 
 def build_scan_paths(root: Path = REPO_ROOT) -> list[Path]:
-    out = []
-    for directory, dirs, files in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if d not in BUILD_SCAN_SKIP_PARTS)
-        for name in sorted(files):
-            if name.endswith(BUILD_SCAN_SUFFIXES) or name in BUILD_SCAN_NAMES:
-                out.append(Path(directory) / name)
-    return out
+    return [p for p in repo_files(root) if p.name.endswith(BUILD_SCAN_SUFFIXES) or p.name in BUILD_SCAN_NAMES]
 
 
 def _build_arg(where: str, word: str) -> tuple[str, str, str | None]:
@@ -2338,6 +2471,16 @@ def self_test(imm) -> int:
     for text in ("from __future__ import annotations\n", "from x import (a,\n", "# FROM x\nRUN y\n", "RUN x\n",
                  "SELECT *\nFROM t\n", "ARG x\n", "---\nFROM: x\n", '"""FROM x"""\n'):
         expect(not is_dockerfile_content(text), f"non-Dockerfile content must not be detected: {text!r}")
+    # D-UPS-19: escape directive, encoding, size cap
+    for text in ("# escape=`\nFROM `\n  python:3.12-slim\nRUN true\n", "  #  ESCAPE = `\r\nFR`\r\nOM x:1\r\n",
+                 "# escape=\\\nFR\\\nOM x:1\n"):
+        expect(is_dockerfile_content(text), f"escape-directive Dockerfile must be detected: {text!r}")
+    expect(not is_dockerfile_content("# escape=`\nRUN `\n  true\n"), "an escape file without FROM is not a Dockerfile")
+    expect(_content_verdict(_decode_for_detection(b"FROM x:1\n# caf\xe9\n")), "non-UTF-8 Dockerfile must be detected")
+    for region, verdict in (("FROM x:1\nRUN a\n", True), ("# c\n" * 3, True), ("ARG A=1\nFRO", True),
+                            ("FROM x:1 \\\n", True), ("RUN a\n# c\n", False), ("hello world\n", False),
+                            ("\x89PNG\x00\x01", False)):
+        expect(_content_verdict(region, truncated=True) is verdict, f"truncated region {region!r} -> {verdict}")
     assigns = _shell_assignments("DOCKER ?= docker\nENGINE=podman; X=echo\nE=\nexport D2=\"/usr/bin/nerdctl\"\n")
     for word, kind in (("docker", "tool"), ("/usr/bin/docker", "tool"), ("docker-buildx", "tool"), ("@docker", "tool"),
                        ("${DOCKER}", "tool"), ("$ENGINE", "tool"), ("$D2", "tool"), ("${UNSET:-docker}", "tool"),
