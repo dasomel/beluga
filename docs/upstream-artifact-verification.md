@@ -290,16 +290,19 @@ This section supersedes the rows and statements below where they disagree; secti
     file as is). From every Application it follows each source: a `gitops/charts/<chart>` path is rendered with that
     source's own `helm.valueFiles` (and `parameters`, `values`, `valuesObject`) in order; any other path is read with
     ArgoCD semantics, `kubectl kustomize` when the directory has a kustomization and no explicit `directory:` block,
-    otherwise directory semantics (`*.yaml`, `*.yml`, `*.json`, `recurse`, `include`/`exclude` globs with `{a,b}`
-    braces), and the Applications found there are followed in turn (other documents found there are scanned for
+    otherwise directory semantics (`*.yaml`, `*.yml` and `*.json` are read; `*.jsonnet`, which ArgoCD would evaluate,
+    fails closed unless excluded; `recurse`, `include`/`exclude` globs with `{a,b}` braces), and the Applications found
+    there are followed in turn (other documents found there are scanned for
     images). 6 chart renders today (Vagrant default, Vagrant full profile, Kakao, each `beluga-platform` and
     `beluga-data`). It fails closed when: a root entry is missing or a directory entry has not exactly one root
-    Application; fewer than 3 root entries or 6 renders result; a path source names another repository; a source,
+    Application; fewer than 3 root entries or 6 renders result; a path source names another repository; a path source
+    in this repository, at any level (root, child or nested), has a `targetRevision` other than `HEAD` (every one is
+    `HEAD` today; another revision would deploy a tree the gate never rendered); a source,
     `helm` or `directory` option is not one the gate renders; a `valueFiles` entry is missing or outside the overlay set
     (`gitops/values/**` and the chart's own `values*.yaml`, so `ci/*.yaml` and any other chart file are rejected); an
-    overlay in that set (other than a chart's `values.yaml`) is loaded by no Application; or a `*.yaml`, `*.yml` or
-    `*.json` file under a directory some source reads is neither read by any source nor excluded by a directory
-    source.
+    overlay in that set (other than a chart's `values.yaml`) is loaded by no Application; or a `*.yaml`, `*.yml`,
+    `*.json` or `*.jsonnet` file under a directory some source reads is neither read by any source nor excluded by a
+    directory source.
   - *Substitution test (`make validate`):* `tests/test_image_digest_lock.py` (a) passes on the repository; (b) for each
     of the 26 deployed references, changes the digest and expects a substitution error naming that image; (c) copies
     `gitops/` to a temporary directory, changes one digest in a chart value (Grafana, Trino), a chart template (one of
@@ -313,7 +316,9 @@ This section supersedes the rows and statements below where they disagree; secti
     an extra Application as `gitops/apps/beluga-extra.yml` (read only by the Kakao directory source) and as
     `csp/kakao-cloud/gitops/apps/beluga-extra.json`, each loading `ci/digest.yaml`, fails as outside the overlay set, and
     the same Applications with a `parameters` digest override are rendered and fail the lock; (i) a manifest in a
-    subdirectory no source reads fails.
+    subdirectory no source reads fails; (j) a 40-hex `targetRevision` on a root (`gitops/apps/app-of-apps.yaml`,
+    `app-of-apps-kakao.yaml`) or a child (`beluga-platform.yaml`, default and Kakao) fails; (k) a `beluga-extra.jsonnet`
+    in `gitops/apps` (read by the Kakao directory source) or in `csp/kakao-cloud/gitops/apps` fails.
   - *What it proves:* a deployed digest that was not reviewed into the single source of truth fails CI for every
     values layering the repository's Applications use, so a substitution in a chart value, template, DAG or any values
     overlay those Applications load can no longer be a values-only edit; changing a digest needs the same change in
@@ -322,7 +327,8 @@ This section supersedes the rows and statements below where they disagree; secti
     matching is approximated with `fnmatch` plus `{a,b}` braces; for the read-or-excluded rule, Kustomize inputs are
     tracked through `resources` only (a file used by a generator or component is not in the read set, so it fails that
     rule rather than passing silently), while the Applications themselves come from the full `kubectl kustomize`
-    output; Jsonnet and plugin sources are rejected, not rendered; values supplied outside Git (a
+    output; Jsonnet is not evaluated (a `*.jsonnet` file a directory source would read fails, a `directory.jsonnet`
+    option is rejected) and plugin sources are rejected as unsupported options; values supplied outside Git (a
     live `argocd app set`, the bootstrap's pre-render) are not seen. *What it does not prove:* it does not fetch image bytes. CI does not pull the deployed images;
     the container runtime verifies pulled content against the digest (content addressing), which this repository
     does not test. It does not judge whether the digest in `VERSIONS.md` is the right one (that is review, plus the
@@ -394,7 +400,7 @@ step on mismatch. It says nothing about whether the recorded hash itself was rev
 | 6 | host-install | Helm chart `metallb/metallb` | exact `.tgz` URL via `fetch_verified`, then local archive install | exact chart version 0.16.1 | **Yes**, fail-closed (archive SHA-256 in lock; index digest agrees) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`03-cni-metallb.sh`](../scripts/cluster/03-cni-metallb.sh) |
 | 7-17 | deploy-bootstrap | 11 upstream manifests: Argo CD `install.yaml` v3.5.0, cert-manager v1.21.1, CloudNativePG v1.30.0, Strimzi 1.1.0, 7 APISIX CRDs v1.8.0 | `fetch_verified` (curl, `--proto =https`, SHA-256 against the lock, temp file then `mv`) | exact tag in the URL (branch-like URL segments rejected by the lock loader) | **Yes**, fail-closed | [`configs/upstream-artifacts.sha256:3-13`](../configs/upstream-artifacts.sha256#L3-L13), [`verified-fetch.sh:17-42`](../scripts/common/verified-fetch.sh#L17-L42), [`01-argocd-bootstrap.sh:23`](../scripts/gitops/01-argocd-bootstrap.sh#L23), [`:299`](../scripts/gitops/01-argocd-bootstrap.sh#L299), [`:306`](../scripts/gitops/01-argocd-bootstrap.sh#L306), [`:313`](../scripts/gitops/01-argocd-bootstrap.sh#L313), [`:334`](../scripts/gitops/01-argocd-bootstrap.sh#L334) |
 | 18 | deploy-bootstrap | Helm chart `flink-kubernetes-operator` 1.15.0 from `archive.apache.org` | exact `.tgz` URL via `fetch_verified`, then local archive install | exact chart version 1.15.0 | **Yes**, fail-closed (archive SHA-256 in lock; Apache `.sha512` and `.asc` also published) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`01-argocd-bootstrap.sh`](../scripts/gitops/01-argocd-bootstrap.sh) |
-| 19 | gitops-sync | This repository itself, synced by Argo CD | Argo CD Applications | `targetRevision: HEAD` (self-reference, excluded on purpose from the pin gate) | n/a (own repo) | [`gitops/apps/beluga-data.yaml:9-10`](../gitops/apps/beluga-data.yaml#L9-L10), [`check-pin-enforcement.py:5-6`](../scripts/ci/check-pin-enforcement.py#L5-L6) |
+| 19 | gitops-sync | This repository itself, synced by Argo CD | Argo CD Applications | `targetRevision: HEAD` (self-reference; excluded on purpose from the exact-version rule of the pin gate, and since D-UPS-15 required to be `HEAD` on every path source in this repository so the deployed tree is the one the digest lock renders) | n/a (own repo) | [`gitops/apps/beluga-data.yaml:9-10`](../gitops/apps/beluga-data.yaml#L9-L10), [`check-pin-enforcement.py:5-6`](../scripts/ci/check-pin-enforcement.py#L5-L6) |
 | 20-38 | image-registry | **19 distinct container images** declared by the two charts (18 formerly tag-only repositories are now digest-pinned; the other image repositories already had digests) | kubelet pull | tag + OCI index digest | all 18 index digests resolved twice over HTTPS on 2026-12-03; etcd index digest `sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39` confirmed | [`platform-asset-inventory.md:104`](platform-asset-inventory.md#L104), [`image-digest-baseline.yaml`](../scripts/ci/image-digest-baseline.yaml), [`check-pin-enforcement.py:40`](../scripts/ci/check-pin-enforcement.py#L40) |
 | 39-42 | pod-runtime | 4 Flink jars from `repo1.maven.org` (Kafka SQL connector 3.4.0-1.20, iceberg-flink-runtime 1.7.1, iceberg-aws-bundle 1.7.1, flink-shaded-hadoop-2-uber 2.8.3-10.0); downloaded at **two** sites **Superseded: baked into `images/flink/Dockerfile` at image build (D-UPS-14, section 0).** | `curl` + `sha256sum -c` in an initContainer and in the SQL-submit job; script runs under `set -e` / `set -eu` | exact versions in the URL | **Yes**, fail-closed (hash recorded in the chart) | [`05-flink-operator.yaml:45-56`](../gitops/charts/beluga-data/templates/05-flink-operator.yaml#L45-L56), [`14-flink-jobs.yaml:84`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L84), [`:98-108`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L98-L108) |
 | 43 | pod-runtime | Airflow PyPI requirements and complete transitive closure | `pip install --no-index --require-hashes -r /pylock/airflow.txt` | exact versions + universal SHA-256 lock; offline, every pin already in the pinned image | **Yes**, static contract plus native linux/arm64 dry-run; `--network none` install in the pinned image, run in CI by `make airflow-lock-offline` (D-NP-ORCH-2) | D-UPS-8; `files/pylock/airflow.txt` |

@@ -239,14 +239,15 @@
     `kubectl kustomize` 후 root 라벨 Application 하나, 파일은 그대로). 모든 Application의 각 소스를 따라간다:
     `gitops/charts/<chart>` 경로는 그 소스의 `helm.valueFiles`(및 `parameters`, `values`, `valuesObject`)를 순서대로 써서
     렌더하고, 다른 경로는 ArgoCD 의미로 읽는다 — 디렉터리에 kustomization이 있고 명시적 `directory:` 블록이 없으면
-    `kubectl kustomize`, 아니면 디렉터리 의미(`*.yaml`, `*.yml`, `*.json`, `recurse`, `{a,b}` 중괄호를 포함한
-    `include`/`exclude` glob) — 거기서 찾은 Application을 다시 따라간다(그 밖의 문서는 이미지를 스캔). 현재 차트 렌더
+    `kubectl kustomize`, 아니면 디렉터리 의미(`*.yaml`, `*.yml`, `*.json`을 읽고, ArgoCD가 평가할 `*.jsonnet`은 제외되지
+    않으면 실패; `recurse`, `{a,b}` 중괄호를 포함한 `include`/`exclude` glob) — 거기서 찾은 Application을 다시 따라간다(그 밖의 문서는 이미지를 스캔). 현재 차트 렌더
     6개(Vagrant 기본, Vagrant full 프로파일, Kakao, 각각 `beluga-platform`과 `beluga-data`). 다음이면 실패한다(fail
     closed): 루트 진입점이 없거나 디렉터리 진입점에 root Application이 정확히 하나가 아님; 루트 진입점이 3개보다, 렌더가
-    6개보다 적음; 경로 소스가 다른 저장소를 가리킴; 게이트가 렌더하지 않는 source·`helm`·`directory` 옵션; `valueFiles`
+    6개보다 적음; 경로 소스가 다른 저장소를 가리킴; 이 저장소의 경로 소스가 어느 수준(루트, 자식, 중첩)에서든
+    `HEAD`가 아닌 `targetRevision`을 가짐(현재 모두 `HEAD`; 다른 리비전은 게이트가 렌더하지 않은 트리를 배포함); 게이트가 렌더하지 않는 source·`helm`·`directory` 옵션; `valueFiles`
     항목이 없거나 오버레이 집합(`gitops/values/**`와 그 차트 자신의 `values*.yaml`, 그래서 `ci/*.yaml` 등 다른 차트 파일은
     거부) 밖; 그 집합의 오버레이(차트의 `values.yaml` 제외)를 어떤 Application도 읽지 않음; 어떤 소스가 읽는 디렉터리 아래의
-    `*.yaml`·`*.yml`·`*.json` 파일을 어느 소스도 읽지 않고 어느 디렉터리 소스도 제외하지 않음.
+    `*.yaml`·`*.yml`·`*.json`·`*.jsonnet` 파일을 어느 소스도 읽지 않고 어느 디렉터리 소스도 제외하지 않음.
   - *바꿔치기 테스트(`make validate`):* `tests/test_image_digest_lock.py`가 (a) 저장소에서 통과하고, (b) 배포 참조 26개
     각각의 digest를 바꿔 그 이미지를 지목하는 바꿔치기 오류를 기대하며, (c) `gitops/`를 임시 디렉터리로 복사해 차트 값
     (Grafana, Trino), 차트 템플릿(Flink 두 위치 중 하나), DAG 리터럴(dbt)의 digest 하나를 바꾸고 실제 수집 경로(helm 렌더,
@@ -258,15 +259,17 @@
     세 개가 발견됨을 확인하고, (h) 두 번째 리뷰의 재현: `ci/digest.yaml`을 읽는 추가 Application을
     `gitops/apps/beluga-extra.yml`(Kakao 디렉터리 소스만 읽음)과 `csp/kakao-cloud/gitops/apps/beluga-extra.json`으로 두면
     오버레이 집합 밖으로 실패하고, 같은 Application에 `parameters` digest 오버라이드를 주면 렌더되어 잠금이 실패하며,
-    (i) 어느 소스도 읽지 않는 하위 디렉터리의 매니페스트가 실패한다.
+    (i) 어느 소스도 읽지 않는 하위 디렉터리의 매니페스트가 실패하고, (j) 루트(`gitops/apps/app-of-apps.yaml`,
+    `app-of-apps-kakao.yaml`)나 자식(`beluga-platform.yaml`, 기본과 Kakao)의 40자 hex `targetRevision`이 실패하며,
+    (k) `gitops/apps`(Kakao 디렉터리 소스가 읽음)나 `csp/kakao-cloud/gitops/apps`의 `beluga-extra.jsonnet`이 실패한다.
   - *증명하는 것:* 단일 원천에 검토되어 들어가지 않은 배포 digest는 저장소의 Application이 쓰는 모든 values 계층에서 CI를
     실패시키므로, 차트 값·템플릿·DAG·그 Application이 읽는 values 오버레이에서의 바꿔치기는 더 이상 values만의 수정일 수
     없다; digest를 바꾸려면 `VERSIONS.md`도 같이 바꿔야 하고 리뷰어가 그것을 본다. 한계: 스크립트가
     `DEFAULT_APP_OF_APPS`/`BELUGA_APP_OF_APPS`로 지정하지 않은 경로로 적용한 루트(예: 손으로 한 `kubectl apply`)는 발견하지
     못한다; ArgoCD glob 일치는 `fnmatch`와 `{a,b}` 중괄호로 근사한다; 읽기-또는-제외 규칙에서 Kustomize 입력은 `resources`로만
     추적한다(생성기나 컴포넌트가 쓰는 파일은 읽기 집합에 없어 조용히 통과하지 않고 그 규칙에 걸린다), Application 자체는
-    `kubectl kustomize` 전체 출력에서 가져온다; Jsonnet·플러그인 소스는
-    렌더하지 않고 거부한다; Git 밖에서 주는 값(라이브 `argocd app set`, 부트스트랩 사전 렌더)은 보지 못한다. *증명하지 않는 것:* 이미지
+    `kubectl kustomize` 전체 출력에서 가져온다; Jsonnet은 평가하지 않는다(디렉터리 소스가 읽을
+    `*.jsonnet` 파일은 실패, `directory.jsonnet` 옵션은 거부), 플러그인 소스는 지원하지 않는 옵션으로 거부한다; Git 밖에서 주는 값(라이브 `argocd app set`, 부트스트랩 사전 렌더)은 보지 못한다. *증명하지 않는 것:* 이미지
     바이트를 가져오지 않는다. CI는 배포 이미지를 pull하지 않는다; pull한 내용을 digest와 대조하는 것은 컨테이너 런타임(내용
     주소 지정)이며 이 저장소는 그것을 테스트하지 않는다. `VERSIONS.md`의 digest가 맞는 값인지는 판단하지 않는다(리뷰와 3.2절의
     해석 증거의 몫). 범위 밖: Dockerfile `FROM` 베이스(`images/*`, `manager/packages/*`; digest 존재만 검사,
@@ -331,7 +334,7 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 | 6 | host-install | Helm 차트 `metallb/metallb` | 정확한 `.tgz` URL을 `fetch_verified`로 받고 로컬 아카이브 설치 | 정확한 차트 버전 0.16.1 | **예(Yes)**, fail-closed (락의 아카이브 SHA-256; index digest와 일치) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`03-cni-metallb.sh`](../scripts/cluster/03-cni-metallb.sh) |
 | 7-17 | deploy-bootstrap | 업스트림 매니페스트 11개: Argo CD `install.yaml` v3.5.0, cert-manager v1.21.1, CloudNativePG v1.30.0, Strimzi 1.1.0, APISIX CRD 7개 v1.8.0 | `fetch_verified` (curl, `--proto =https`, 락 대비 SHA-256, 임시 파일 후 `mv`) | URL의 정확한 태그 (브랜치 형태의 URL 세그먼트는 락 로더가 거부) | **예(Yes)**, fail-closed | [`configs/upstream-artifacts.sha256:3-13`](../configs/upstream-artifacts.sha256#L3-L13), [`verified-fetch.sh:17-42`](../scripts/common/verified-fetch.sh#L17-L42), [`01-argocd-bootstrap.sh:23`](../scripts/gitops/01-argocd-bootstrap.sh#L23), [`:299`](../scripts/gitops/01-argocd-bootstrap.sh#L299), [`:306`](../scripts/gitops/01-argocd-bootstrap.sh#L306), [`:313`](../scripts/gitops/01-argocd-bootstrap.sh#L313), [`:334`](../scripts/gitops/01-argocd-bootstrap.sh#L334) |
 | 18 | deploy-bootstrap | `archive.apache.org`의 Helm 차트 `flink-kubernetes-operator` 1.15.0 | 정확한 `.tgz` URL을 `fetch_verified`로 받고 로컬 아카이브 설치 | 정확한 차트 버전 1.15.0 | **예(Yes)**, fail-closed (락의 아카이브 SHA-256; Apache `.sha512`와 `.asc`도 게시됨) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`01-argocd-bootstrap.sh`](../scripts/gitops/01-argocd-bootstrap.sh) |
-| 19 | gitops-sync | 이 저장소 자체, Argo CD가 동기화 | Argo CD Applications | `targetRevision: HEAD` (자기 참조, 고정 게이트에서 의도적으로 제외) | 해당 없음 (자체 저장소) | [`gitops/apps/beluga-data.yaml:9-10`](../gitops/apps/beluga-data.yaml#L9-L10), [`check-pin-enforcement.py:5-6`](../scripts/ci/check-pin-enforcement.py#L5-L6) |
+| 19 | gitops-sync | 이 저장소 자체, Argo CD가 동기화 | Argo CD Applications | `targetRevision: HEAD` (자기 참조; 고정 게이트의 정확한 버전 규칙에서는 의도적으로 제외하며, D-UPS-15부터 이 저장소의 모든 경로 소스는 digest 잠금이 렌더하는 트리가 배포되도록 `HEAD`여야 함) | 해당 없음 (자체 저장소) | [`gitops/apps/beluga-data.yaml:9-10`](../gitops/apps/beluga-data.yaml#L9-L10), [`check-pin-enforcement.py:5-6`](../scripts/ci/check-pin-enforcement.py#L5-L6) |
 | 20-38 | image-registry | 두 차트가 선언한 **고유 컨테이너 이미지 19개** (이전에 태그만 있던 저장소 18개 모두 digest 고정, 나머지는 기존 digest 고정) | kubelet pull | 태그 + OCI index digest | 18개 index digest를 2026-12-03 HTTPS로 두 번 조회; etcd digest `sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39` 확인 | [`platform-asset-inventory.md:104`](platform-asset-inventory.md#L104), [`image-digest-baseline.yaml`](../scripts/ci/image-digest-baseline.yaml), [`check-pin-enforcement.py:40`](../scripts/ci/check-pin-enforcement.py#L40) |
 | 39-42 | pod-runtime | `repo1.maven.org`의 Flink jar 4개 (Kafka SQL connector 3.4.0-1.20, iceberg-flink-runtime 1.7.1, iceberg-aws-bundle 1.7.1, flink-shaded-hadoop-2-uber 2.8.3-10.0); **두** 곳에서 다운로드 **변경: 이미지 빌드 때 `images/flink/Dockerfile`에 포함(D-UPS-14, 0절 참고).** | initContainer와 SQL 제출 잡에서 `curl` + `sha256sum -c`; 스크립트는 `set -e` / `set -eu`로 실행 | URL의 정확한 버전 | **예(Yes)**, fail-closed (해시는 차트에 기록) | [`05-flink-operator.yaml:45-56`](../gitops/charts/beluga-data/templates/05-flink-operator.yaml#L45-L56), [`14-flink-jobs.yaml:84`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L84), [`:98-108`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L98-L108) |
 | 43 | pod-runtime | Airflow PyPI 요구사항 및 전이 의존성 전체 | `pip install --no-index --require-hashes -r /pylock/airflow.txt` | 정확한 버전 + universal SHA-256 잠금, 오프라인(고정 이미지에 모든 핀이 이미 있음) | **예(Yes)**, 정적 검사 및 native linux/arm64 dry-run, 고정 이미지에서 `--network none` 설치, CI에서 `make airflow-lock-offline`로 실행(D-NP-ORCH-2) | D-UPS-8; `files/pylock/airflow.txt` |

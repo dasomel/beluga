@@ -321,7 +321,9 @@ REPO_URL = re.compile(r"https://github\.com/dasomel/beluga(?:\.git)?/?")
 CHART_SOURCE = re.compile(r"gitops/charts/(?P<chart>[A-Za-z0-9][A-Za-z0-9._-]*)/?")
 HELM_KEYS = {"valueFiles", "parameters", "values", "valuesObject"}
 DIRECTORY_KEYS = {"recurse", "include", "exclude"}
-MANIFEST_SUFFIXES = (".yaml", ".yml", ".json")
+MANIFEST_SUFFIXES = (".yaml", ".yml", ".json", ".jsonnet")  # what an ArgoCD directory source reads
+SELF_REVISION = "HEAD"  # every path source in this repository tracks HEAD (inventory row 19); a pinned or other
+# revision would deploy content this gate never rendered
 KUSTOMIZATION_NAMES = ("kustomization.yaml", "kustomization.yml", "Kustomization")
 MIN_APPLICATION_RENDERS = 6  # Vagrant default, Vagrant full profile, Kakao: beluga-platform + beluga-data each
 
@@ -413,6 +415,9 @@ def directory_files(directory: Path, src_dir: dict) -> tuple[set[Path], set[Path
         rel = str(path.relative_to(directory))
         if (include and not glob_match(include, rel)) or (exclude and glob_match(exclude, rel)):
             excluded.add(path.resolve())
+        elif path.suffix == ".jsonnet":
+            raise ValueError(f"{path}: a directory source would evaluate this Jsonnet file; the digest lock does not "
+                             "evaluate Jsonnet — exclude it or convert it to YAML")
         else:
             read.add(path.resolve())
     return read, excluded
@@ -500,6 +505,10 @@ def discover_applications(root: Path = REPO_ROOT) -> tuple[list[tuple[str, dict]
             path = str(src.get("path") or "")
             if not REPO_URL.fullmatch(str(src.get("repoURL") or "")):
                 raise ValueError(f"{label}>{name}: path source {path!r} in another repository {src.get('repoURL')!r}")
+            if src.get("targetRevision") != SELF_REVISION:
+                raise ValueError(f"{label}>{name}: path source {path!r} has targetRevision "
+                                 f"{src.get('targetRevision')!r}; this repository's sources must track "
+                                 f"{SELF_REVISION} (the digest lock renders the checked-out tree only)")
             if CHART_SOURCE.fullmatch(path):
                 continue  # rendered by application_render_args
             directory = (root / path).resolve()
@@ -739,6 +748,15 @@ def self_test(imm) -> int:
         read, _ = directory_files(apps_dir, {"recurse": True, "include": "*.json"})
         expect({p.name for p in read} == {"c.json"}, "include glob limits the directory source")
         expect(len(directory_files(apps_dir, {"recurse": True})[0]) == 5, "recurse reads subdirectories")
+        (apps_dir / "x.jsonnet").write_text("{}\n")
+        try:
+            directory_files(apps_dir, {})
+        except ValueError:
+            pass
+        else:
+            raise ValueError("self-test failed: a Jsonnet file a directory source reads must fail closed")
+        expect("x.jsonnet" not in {p.name for p in directory_files(apps_dir, {"exclude": "*.jsonnet"})[0]},
+               "an excluded Jsonnet file is not read")
         try:
             directory_files(apps_dir, {"jsonnet": {}})
         except ValueError:

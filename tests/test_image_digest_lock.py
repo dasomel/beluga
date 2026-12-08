@@ -183,6 +183,28 @@ class ImageDigestLockTests(unittest.TestCase):
                 self.assertTrue(any(OTHER in ref for ref in refs), f"{rel}: Application was not rendered")
                 self.assertTrue(any(OTHER in e and "digest substitution" in e for e in self.lock_errors(refs)))
 
+    def test_path_source_not_tracking_head_fails(self):
+        """Review: a pinned/other targetRevision would deploy a tree the lock never rendered (root, child, nested)."""
+        for rel in ("gitops/apps/beluga-platform.yaml", "csp/kakao-cloud/gitops/apps/beluga-platform.yaml",
+                    "gitops/apps/app-of-apps.yaml", "csp/kakao-cloud/gitops/app-of-apps-kakao.yaml"):
+            with self.subTest(application=rel):
+                tmp = self.copy_tree()
+                path = tmp / rel
+                text = path.read_text(encoding="utf-8")
+                self.assertIn("targetRevision: HEAD", text)
+                path.write_text(text.replace("targetRevision: HEAD", "targetRevision: " + "a" * 40, 1), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "targetRevision 'a{40}'.*must track HEAD"):
+                    self.collect(tmp)
+
+    def test_jsonnet_a_directory_source_reads_fails(self):
+        """Review: ArgoCD directory sources evaluate *.jsonnet; the lock does not, so it must refuse them."""
+        for rel in ("gitops/apps/beluga-extra.jsonnet", "csp/kakao-cloud/gitops/apps/beluga-extra.jsonnet"):
+            with self.subTest(file=rel):
+                tmp = self.copy_tree()
+                (tmp / rel).write_text("{}\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "beluga-extra.jsonnet.*does not evaluate Jsonnet"):
+                    self.collect(tmp)
+
     def test_manifest_no_source_reads_fails(self):
         tmp = self.copy_tree()
         (tmp / "gitops/apps/sub").mkdir()
