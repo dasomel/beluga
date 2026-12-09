@@ -3,6 +3,7 @@
 
 import argparse
 import fnmatch
+import hashlib
 import json
 import re
 import sys
@@ -890,8 +891,8 @@ DBT_SOURCE_RE = re.compile(r"^source\(\s*(['\"])(?P<source>[A-Za-z0-9_]+)\1\s*,\
 # cross-database type macros. var(), env_var(), run_query(), adapter.* and every other call fail.
 DBT_INERT_EXPRESSION_RE = re.compile(r"^dbt\.type_[a-z_]+\(\s*\)$")
 # The on-run-end hooks the project has today (D-DBT-16): they write dbt run metadata from `results`
-# into gold_shop.dbt_run_audit and read no governed table. Any other hook fails closed. Cost: the
-# macro bodies in dbt/macros are not parsed; a change there is reviewed like any SQL.
+# into gold_shop.dbt_run_audit and read no governed table. Any other hook fails closed. The macro
+# bodies they run are pinned below (DBT_REVIEWED_MACRO_BODIES, D-PII-6).
 DBT_ALLOWED_PROJECT_HOOKS = {
     "on-run-end": [
         "{{ dbt_run_audit_schema(results) }}",
@@ -901,11 +902,67 @@ DBT_ALLOWED_PROJECT_HOOKS = {
 }
 # Project macros that exist today (dbt/macros). Any other macro name fails, which also rejects
 # overrides of ref/source, dbt.type_* dispatch implementations (default__/trino__/duckdb__type_*) and
-# new builtins. Cost: the bodies of these macros are not parsed; editing them is reviewed like SQL.
+# new builtins. Their bodies are checked by macro_body_errors (D-PII-6).
 DBT_ALLOWED_MACROS = {
     "generate_schema_name", "dbt_run_audit_nodes", "dbt_run_audit_relation", "dbt_audit_literal",
     "dbt_run_audit_schema", "dbt_run_audit_table", "dbt_run_audit_insert",
 }
+# D-PII-6: the reviewed body of each allowed macro, as sha256 of macro_body_shape() (signature and
+# body with Jinja comments dropped and whitespace collapsed). Any other body fails closed, so a hook
+# that starts copying a governed table, or a generate_schema_name that stops using the custom schema
+# verbatim, cannot pass. What the reviewed bodies do: generate_schema_name returns the custom schema
+# verbatim (else target.schema); dbt_run_audit_nodes filters `results`; dbt_run_audit_relation builds
+# the constant relation <target.database>.gold_shop.dbt_run_audit; dbt_audit_literal quotes a value;
+# the three hook macros create that schema and table and insert one row of run metadata per node
+# (env_var values only through dbt_audit_literal). None reads a table. Editing a body means reviewing
+# it and updating its hash here (the checker change is reviewed with it); macro_body_errors still
+# rejects the relation constructs below whatever the hash says.
+DBT_REVIEWED_MACRO_BODIES = {
+    "generate_schema_name": "b944ab210aeeb9e27fe1aa00871214eaabc082bfc91d7fb4626368c81454660f",
+    "dbt_run_audit_nodes": "7829c8b7dbd64fb008231b16e9350473332ebc9b2e01156008f360a3038dd9a1",
+    "dbt_run_audit_relation": "1338d63094a556f601e350a0b973eb3a106e99dfc4861f138973351529012950",
+    "dbt_audit_literal": "a8a62698aa5df2927fed37294c992756e9a3d7d242ad3a97f8aebde499e347fa",
+    "dbt_run_audit_schema": "0a7c38f7e2f296455928ff6b4a3aeee10db2bd4636600bb04376c27efcec3c66",
+    "dbt_run_audit_table": "0fa663d73d87be73ac8996573b68aa54469120096ee0977d3853fbc82ddeb2d9",
+    "dbt_run_audit_insert": "73c2493fe159b05194e0aac22a8beb6ca15f4044f6f809146c29a759c7fd5b89",
+}
+# Construct allowlist for the allowed macro bodies (independent of the pin): the Jinja statements and
+# calls those bodies use today. ref/source/var/run_query/statement/adapter.*/load_relation, a
+# {% call %} block and every other call fail; api.Relation.create only with the reviewed arguments;
+# env_var only as dbt_audit_literal(env_var(...)), so its value is emitted as a quoted SQL literal.
+DBT_MACRO_BODY_STATEMENTS = {"set", "if", "elif", "else", "endif", "for", "endfor", "do"}
+DBT_MACRO_BODY_CALLS = {
+    "return", "api.Relation.create", "dbt_run_audit_nodes", "dbt_run_audit_relation", ".without_identifier",
+    "dbt_audit_literal", "env_var", "nodes.append", "result.adapter_response.get", "run_started_at.strftime",
+    ".replace", "join",
+}
+DBT_AUDIT_RELATION_RE = re.compile(
+    r"api\.Relation\.create\(\s*database\s*=\s*target\.database\s*,\s*schema\s*=\s*'gold_shop'\s*,\s*identifier\s*=\s*'dbt_run_audit'\s*\)"
+)
+# SQL text of a macro body (outside Jinja) may write only through these forms, and their target must
+# be `{{ dbt_run_audit_relation() }}` (or `.without_identifier()` for the schema); it may not name a
+# dotted relation or use a reading or other DDL/DML keyword.
+DBT_MACRO_SQL_WRITE_RE = re.compile(r"\b(insert\s+into|create\s+(?:table|schema)(?:\s+if\s+not\s+exists)?)\s+(\S+)", re.I)
+DBT_MACRO_SQL_FORBIDDEN_RE = re.compile(
+    r"\b(select|from|join|using|with|update|merge|delete|drop|alter|truncate|grant|revoke|call|execute|copy|unload|table|view|into|create|insert)\b", re.I
+)
+DBT_AUDIT_TARGET_RE = re.compile(r"^dbt_run_audit_relation\(\)(?:\.without_identifier\(\))?$")
+# A Jinja string literal in a macro body that holds a dotted identifier fragment (`'lake.'`,
+# `'.customers'`, `'a.b'`) or a SQL keyword could assemble a relation or a statement with `~`.
+DBT_MACRO_STRING_RELATION_RE = re.compile(
+    r"[A-Za-z_][A-Za-z0-9_]*\s*\.\s*(?:[A-Za-z_\"`]|$)|^\s*\.\s*[A-Za-z_\"`]|\b(?:select|from|join|into|insert|update|delete|merge|create|drop|alter|table|truncate)\b",
+    re.I,
+)
+# Singular tests (D-PII-6): the only Jinja expressions are literal ref()/source()/dbt.type_*() and a
+# `config()` with these keys and values, so store_failures, schema, alias, materialized, hooks,
+# run_query and macros fail; the SQL must be one SELECT/WITH query (dbt wraps it in a subquery).
+DBT_TEST_CONFIG_RE = re.compile(r"^config\((?P<args>[^()]*)\)$", re.S)
+DBT_TEST_CONFIG_VALUES = {
+    "enabled": re.compile(r"^(?:target\.name\s*[!=]=\s*(['\"])ci\1|[Tt]rue|[Ff]alse)$"),
+    "severity": re.compile(r"^(['\"])(?:error|warn|ERROR|WARN)\1$"),
+}
+# Seeds (D-PII-6): the production value of `enabled` that keeps a seed out of production builds.
+DBT_CI_ONLY_ENABLED_RE = re.compile(r"^\{\{\s*target\.name\s*==\s*(['\"])ci\1\s*\}\}$")
 # dbt_project.yml: the top-level keys the project uses today (so analysis/snapshot/docs paths, vars,
 # dispatch, query-comment, ... fail), and per resource tree the config keys (with or without `+`)
 # that may appear; every other key in a tree must be a folder under that resource's paths.
@@ -1231,6 +1288,7 @@ def dbt_surface_errors(root: Path, properties: str) -> list[str]:
         project = yaml.safe_load((project_dir / "dbt_project.yml").read_text(encoding="utf-8")) or {}
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
         return errors + [f"cannot read dbt_project.yml: {exc}"]
+    defined: list[str] = []
     for macro_dir in project.get("macro-paths") or ["macros"]:
         for macro_file in sorted((project_dir / str(macro_dir)).rglob("*")):
             if not macro_file.is_file():
@@ -1239,7 +1297,14 @@ def dbt_surface_errors(root: Path, properties: str) -> list[str]:
             if macro_file.suffix != ".sql":
                 errors.append(f"{rel}: unexpected file under the macro paths")
                 continue
-            errors.extend(macro_file_errors(macro_file.read_text(encoding="utf-8", errors="replace"), rel))
+            errors.extend(macro_file_errors(macro_file.read_text(encoding="utf-8", errors="replace"), rel, defined))
+    # dbt_model_schema and the seed schema rule rely on the reviewed generate_schema_name (dbt's
+    # builtin prefixes target.schema); a duplicate definition is ambiguous.
+    for name in sorted(set(defined)):
+        if defined.count(name) > 1:
+            errors.append(f"{project_dir.relative_to(root).as_posix()}: macro {name} is defined {defined.count(name)} times under the macro paths")
+    if "generate_schema_name" not in defined:
+        errors.append(f"{project_dir.relative_to(root).as_posix()}: no reviewed generate_schema_name macro; dbt's builtin prefixes target.schema, so model and seed schemas are not determinable")
     for test_dir in project.get("test-paths") or ["tests"]:
         for test_file in sorted((project_dir / str(test_dir)).rglob("*")):
             if not test_file.is_file():
@@ -1251,8 +1316,25 @@ def dbt_surface_errors(root: Path, properties: str) -> list[str]:
             # store_failures writes a table: none exists today, so each fails closed.
             if test_file.suffix != ".sql" or "generic" in test_file.relative_to(project_dir / str(test_dir)).parts:
                 errors.append(f"{rel}: only singular .sql tests outside tests/generic are allowed under the test paths")
-            elif "{%" in text or re.search(r"store_failures", text, re.I):
-                errors.append(f"{rel}: Jinja blocks or store_failures in a test are not parsed for lineage")
+            elif re.search(r"store_failures", text, re.I):
+                errors.append(f"{rel}: store_failures in a test writes a table; not parsed for lineage")
+            else:
+                errors.extend(singular_test_errors(text, rel, test_file))
+    # Seed properties and test configs in properties files (D-PII-6): seed configs are resolved from
+    # dbt_project.yml only (dbt_seed_nodes), and store_failures writes a table.
+    for properties_file in sorted([*models_dir.rglob("*.yml"), *models_dir.rglob("*.yaml")]):
+        rel = properties_file.relative_to(root).as_posix()
+        text = properties_file.read_text(encoding="utf-8", errors="replace")
+        if re.search(r"store_failures", text, re.I):
+            errors.append(f"{rel}: store_failures writes test failures to a table; not parsed for lineage")
+        try:
+            data = yaml.safe_load(text)
+        except yaml.YAMLError:
+            continue  # dbt_edges reports unreadable properties
+        if isinstance(data, dict) and "seeds" in data:
+            errors.append(f"{rel}: seed properties can change a seed's schema, alias or enabled state; not parsed for lineage")
+    if re.search(r"store_failures", (project_dir / "dbt_project.yml").read_text(encoding="utf-8", errors="replace"), re.I):
+        errors.append(f"{project_dir.relative_to(root).as_posix()}/dbt_project.yml: store_failures writes test failures to a table; not parsed for lineage")
     for package_file in ("packages.yml", "dependencies.yml", "package-lock.yml", "dbt_packages"):
         if (project_dir / package_file).exists():
             errors.append(f"{(project_dir / package_file).relative_to(root).as_posix()}: dbt packages are not parsed for lineage")
@@ -1320,6 +1402,109 @@ def project_config_errors(config: dict, allowed: set[str], bases: list[Path], wh
     return errors
 
 
+def singular_test_errors(text: str, rel: str, path: Path) -> list[str]:
+    """D-PII-6: a singular test may only read. Its Jinja is lexed by jinja_tokens; every statement
+    fails, and the only expressions are literal ref()/source()/dbt.type_*() and `config()` with the
+    keys in DBT_TEST_CONFIG_VALUES (so store_failures, schema, alias, materialized, hooks, run_query,
+    var and macros fail). The SQL must be one SELECT or WITH query: dbt wraps it in a subquery, so a
+    write can only come from Jinja or store_failures, both rejected."""
+    tokens, errors = jinja_tokens(text, rel)
+    if errors:
+        return errors
+    output: list[str] = []
+    position = 0
+    for kind, inner, start, end in tokens:
+        output.append(text[position:start])
+        position = end
+        body = inner.strip().strip("-+").strip()
+        if kind == "comment":
+            output.append(" ")
+        elif kind == "stmt":
+            errors.append(f"{rel}: Jinja statement {{% {(body.split() or [''])[0]} %}} in a test is not parsed for lineage")
+        elif DBT_REF_RE.match(body) or DBT_SOURCE_RE.match(body):
+            output.append(" __dbt_relation__ ")
+        elif DBT_INERT_EXPRESSION_RE.match(body):
+            output.append(" varchar ")
+        elif (config := DBT_TEST_CONFIG_RE.match(body)):
+            for argument in config.group("args").split(","):
+                key, _, value = argument.partition("=")
+                pattern = DBT_TEST_CONFIG_VALUES.get(key.strip())
+                if not _ or pattern is None or not pattern.match(value.strip()):
+                    errors.append(f"{rel}: test config {argument.strip()!r} is not reviewed (only {sorted(DBT_TEST_CONFIG_VALUES)} with literal values; store_failures, schema, alias, materialized and hooks write or move tables)")
+        else:
+            errors.append(f"{rel}: unsupported Jinja expression {{{{ {body} }}}} in a test (only literal ref()/source()/dbt.type_*() and a reviewed config() are parsed)")
+    output.append(text[position:])
+    try:
+        sql = blank_literals(strip_sql_comments("".join(output), path)).strip()
+    except ValueError as exc:
+        return errors + [f"{rel}: {exc}"]
+    if not re.match(r"(?is)^\(*\s*(?:select|with)\b", sql) or ";" in sql.rstrip().rstrip(";"):
+        errors.append(f"{rel}: a singular test must be one SELECT or WITH query (no other statement); not parsed for lineage")
+    return errors
+
+
+def dbt_seed_nodes(root: Path, project_dir: Path, project: dict, ids: set[str]) -> tuple[dict[str, str], list[str]]:
+    """D-PII-6: return ({seed name: lineage node} for seeds that build in production, errors).
+
+    Seeds are the `.csv` files under `seed-paths` (default `seeds`); any other file there fails (a YAML
+    file there is a properties file, which dbt_surface_errors also rejects under the model paths). Each
+    seed's `enabled` and `schema` are resolved from `seeds.<project>` in dbt_project.yml, most specific
+    folder wins (`x` and `+x` on one level fail as ambiguous); alias, database and every other key
+    already fail in project_config_errors. A seed whose production `enabled` is `false` or exactly
+    `{{ target.name == 'ci' }}` is a CI fixture and builds nothing in production. Every other seed
+    builds `iceberg.<schema>.<seed>` (generate_schema_name is pinned to use the schema verbatim): the
+    schema must be a literal (or the else-branch of a CI switch), the node must be registered, and
+    derived_edge_errors requires it to be a `root`. Otherwise the seed fails closed.
+    """
+    errors: list[str] = []
+    nodes: dict[str, str] = {}
+    project_rel = f"{project_dir.relative_to(root).as_posix()}/dbt_project.yml"
+    seed_paths = project.get("seed-paths") or ["seeds"]
+    if not isinstance(seed_paths, list) or not all(isinstance(path, str) and path for path in seed_paths):
+        return nodes, [f"{project_rel}: seed-paths is not a list of paths"]
+    tree = project.get("seeds") or {}
+    tree = tree.get(project.get("name")) if isinstance(tree, dict) else None
+    for seed_dir in seed_paths:
+        base = project_dir / seed_dir
+        for seed_file in sorted(base.rglob("*")):
+            if not seed_file.is_file():
+                continue
+            rel = seed_file.relative_to(root).as_posix()
+            if seed_file.suffix.lower() != ".csv":
+                errors.append(f"{rel}: unexpected file under the seed paths (seed properties are not parsed for lineage)")
+                continue
+            name = seed_file.stem
+            levels = [tree]
+            for part in seed_file.relative_to(base).parent.parts:
+                levels.append(levels[-1].get(part) if isinstance(levels[-1], dict) else None)
+            resolved: dict[str, object] = {}
+            for level in levels:
+                if not isinstance(level, dict):
+                    continue
+                for key in ("enabled", "schema"):
+                    if key in level and f"+{key}" in level:
+                        errors.append(f"{rel}: dbt_project.yml sets both {key} and +{key} for seed {name}'s folder; not determinable")
+                    if key in level or f"+{key}" in level:
+                        resolved[key] = level.get(f"+{key}", level.get(key))
+            enabled = resolved.get("enabled", True)
+            if enabled is False or (isinstance(enabled, str) and DBT_CI_ONLY_ENABLED_RE.match(enabled.strip())):
+                continue  # CI fixture: not built by the production target
+            if enabled is not True:
+                errors.append(f"{rel}: seed {name} enabled {enabled!r} is not true, false or `{{{{ target.name == 'ci' }}}}`; not determinable")
+                continue
+            schema, problem = production_value(resolved.get("schema"), f"seed {name} schema")
+            if problem:
+                errors.append(f"{rel}: {problem}; a seed built in production needs a literal schema")
+                continue
+            node = f"{ICEBERG_CATALOG}.{schema}.{name}"
+            if name in nodes:
+                errors.append(f"{rel}: seed {name} is defined twice under the seed paths")
+            elif node not in ids:
+                errors.append(f"{rel}: seed {name} builds {node} in production, which is not a lineage node; register it as a root with a classification")
+            nodes[name] = node
+    return nodes, errors
+
+
 def jinja_tokens(text: str, rel: str) -> tuple[list[tuple[str, str, int, int]], list[str]]:
     """Lex Jinja tags the way the Jinja lexer does; return ([(kind, inner, start, end)], errors).
 
@@ -1370,23 +1555,31 @@ def jinja_tokens(text: str, rel: str) -> tuple[list[tuple[str, str, int, int]], 
         position = end + len(closer)
 
 
-def macro_file_errors(text: str, rel: str) -> list[str]:
+def macro_file_errors(text: str, rel: str, defined: list[str] | None = None) -> list[str]:
     """A macro-path file may hold only `{% macro <allowed name> %} ... {% endmacro %}` blocks and comments.
 
     Every other top-level Jinja tag or expression fails, so a `{% materialization %}`, `{% test %}`,
     `{% snapshot %}`, `{% call %}`, `{% set %}`, `{% docs %}` block or a top-level `{{ ... }}` cannot
     change how models are built. Tags are lexed by jinja_tokens (quote- and bracket-aware), so a
     string argument holding `%}` or `{#` cannot hide a block between two macros; `{% raw %}` fails.
-    Macro bodies are not parsed.
+    Each allowed macro's body is checked by macro_body_errors (D-PII-6); the names defined are
+    appended to `defined`.
     """
     tokens, errors = jinja_tokens(text, rel)
     in_macro = False
-    for kind, inner, _, _ in tokens:
+    current: tuple[str, str, int] | None = None
+    body_tokens: list[tuple[str, str, int, int]] = []
+    for token in tokens:
+        kind, inner, start, end = token
         if kind == "comment":
+            if in_macro:
+                body_tokens.append(token)
             continue
         if kind == "expr":
             if not in_macro:
                 errors.append(f"{rel}: top-level Jinja expression outside a macro")
+            else:
+                body_tokens.append(token)
             continue
         words = inner.strip().strip("-+").split()
         keyword = words[0] if words else ""
@@ -1400,14 +1593,108 @@ def macro_file_errors(text: str, rel: str) -> list[str]:
                 if name not in DBT_ALLOWED_MACROS:
                     errors.append(f"{rel}: macro {name} is not in the reviewed macro list (it could override ref/source/dbt.type_* or hide a relation)")
                 in_macro = True
+                current, body_tokens = (name, inner, end), []
+                if defined is not None:
+                    defined.append(name)
             else:
                 errors.append(f"{rel}: top-level Jinja block {{% {keyword} %}} is not a reviewed macro (materialization, test, snapshot, call, set, docs, ... are not parsed)")
         elif keyword == "endmacro":
             in_macro = False
+            if current and current[0] in DBT_ALLOWED_MACROS:
+                errors.extend(macro_body_errors(text, current[0], current[1], current[2], start, body_tokens, rel))
+            current = None
         elif keyword == "macro":
             errors.append(f"{rel}: nested macro definition")
+        else:
+            body_tokens.append(token)
     if in_macro:
         errors.append(f"{rel}: unterminated macro")
+    return errors
+
+
+def macro_body_shape(text: str, signature: str, body_start: int, body_end: int, tokens: list[tuple[str, str, int, int]]) -> str:
+    """Normalise one macro for the D-PII-6 pin: its signature and body with Jinja comments dropped
+    and runs of whitespace collapsed (in SQL text and inside tags); tags keep their delimiters."""
+    parts = ["macro " + " ".join(signature.strip().strip("-+").split()[1:])]
+    position = body_start
+    for kind, inner, start, end in tokens:
+        parts.append(" ".join(text[position:start].split()))
+        if kind != "comment":
+            parts.append(text[start:start + 2] + " ".join(inner.split()) + text[end - 2:end])
+        position = end
+    parts.append(" ".join(text[position:body_end].split()))
+    return "\n".join(part for part in parts if part)
+
+
+def macro_body_errors(text: str, name: str, signature: str, body_start: int, body_end: int,
+                      tokens: list[tuple[str, str, int, int]], rel: str) -> list[str]:
+    """D-PII-6: an allowed macro's body must be its reviewed body, and must use only reviewed constructs.
+
+    1. Pin: sha256 of macro_body_shape() must equal DBT_REVIEWED_MACRO_BODIES[name].
+    2. Constructs (checked even when the pin matches, so a reviewed pin update cannot add them): Jinja
+       statements other than set/if/for/do (a `{% call statement() %}` block fails); a call outside
+       DBT_MACRO_BODY_CALLS (ref, source, var, run_query, adapter.*, load_relation, macros, ...);
+       api.Relation.create other than the audit relation; env_var outside dbt_audit_literal(); a Jinja
+       string literal holding a dotted identifier fragment or SQL keyword (`'lake.' ~ 'customers'`);
+       in the SQL text outside Jinja, a dotted relation, a write whose target is not
+       `{{ dbt_run_audit_relation() }}`, or any reading or other DDL/DML keyword.
+    Not detected by step 2 alone: a relation assembled from fragments without a dot or keyword
+    (`'lake' ~ '.' ~ 'customers'`) or carried in a variable; the pin rejects every such edit.
+    """
+    errors: list[str] = []
+    where = f"{rel}: macro {name}"
+    shape = macro_body_shape(text, signature, body_start, body_end, tokens)
+    digest = hashlib.sha256(shape.encode("utf-8")).hexdigest()
+    if digest != DBT_REVIEWED_MACRO_BODIES.get(name):
+        errors.append(f"{where} body differs from the reviewed body (sha256 {digest}); a changed macro body is not parsed for lineage. "
+                      "Review it and update DBT_REVIEWED_MACRO_BODIES in scripts/ci/check-data-standards.py")
+    rendered: list[str] = []
+    placeholders: dict[str, str] = {}
+    position = body_start
+    for kind, inner, start, end in tokens:
+        rendered.append(text[position:start])
+        position = end
+        if kind == "comment":
+            rendered.append(" ")
+            continue
+        body = inner.strip().strip("-+").strip()
+        literals = JINJA_STRING_RE.findall(body)
+        for literal in literals:
+            if DBT_MACRO_STRING_RELATION_RE.search(literal[1:-1]):
+                errors.append(f"{where}: Jinja string {literal[:40]!r} can assemble a relation or SQL statement; not parsed")
+        blanked = JINJA_STRING_RE.sub("''", body)
+        if kind == "stmt":
+            keyword = (blanked.split() or [""])[0]
+            if keyword not in DBT_MACRO_BODY_STATEMENTS:
+                errors.append(f"{where}: Jinja statement {{% {keyword} %}} is not a reviewed macro-body construct (call/statement blocks, filter, import, include, ... are not parsed)")
+            rendered.append(" ")
+        else:
+            placeholder = f"__jinja_{len(placeholders)}__"
+            placeholders[placeholder] = re.sub(r"\s+", "", body)
+            rendered.append(f" {placeholder} ")
+        for match in re.finditer(r"(\)\s*\.\s*|(?<![\w.]))([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\(", blanked):
+            call = ("." if match.group(1) else "") + re.sub(r"\s+", "", match.group(2))
+            if call in DBT_MACRO_BODY_CALLS or re.fullmatch(r"dbt\.type_[a-z_]+", call):
+                continue
+            errors.append(f"{where}: call {call}() is not a reviewed macro-body construct (ref/source/var/run_query/adapter.*/load_relation and macros can read or name a relation)")
+        if "api.Relation.create" in re.sub(r"\s+", "", blanked) and not DBT_AUDIT_RELATION_RE.search(body):
+            errors.append(f"{where}: api.Relation.create builds a relation other than the reviewed <database>.gold_shop.dbt_run_audit")
+        if len(re.findall(r"\benv_var\s*\(", blanked)) != len(re.findall(r"\bdbt_audit_literal\(\s*env_var\s*\(", blanked)):
+            errors.append(f"{where}: env_var() outside dbt_audit_literal() can emit SQL text; not parsed")
+    rendered.append(text[position:body_end])
+    sql = blank_literals("".join(rendered))
+    for match in DBT_MACRO_SQL_WRITE_RE.finditer(sql):
+        target = placeholders.get(match.group(2))
+        if target is None or not DBT_AUDIT_TARGET_RE.match(target):
+            errors.append(f"{where}: SQL `{' '.join(match.group(1).split())} {match.group(2)}` writes a relation other than {{{{ dbt_run_audit_relation() }}}}")
+    remainder = DBT_MACRO_SQL_WRITE_RE.sub(" ", sql)
+    part = r"(?:[A-Za-z_]\w*|\"[^\"]*\"|`[^`]*`)"
+    dotted = re.search(rf"{part}(?:\s*\.\s*{part})+", remainder)
+    if dotted:
+        errors.append(f"{where}: SQL names the dotted relation {dotted.group(0)!r}; only {{{{ dbt_run_audit_relation() }}}} is reviewed")
+    keyword = DBT_MACRO_SQL_FORBIDDEN_RE.search(remainder)
+    if keyword:
+        errors.append(f"{where}: SQL keyword {keyword.group(0)!r} outside the reviewed audit writes; not parsed for lineage")
     return errors
 
 
@@ -1459,14 +1746,15 @@ def render_dbt_model(text: str, rel: str, on_expression) -> tuple[str, list[str]
     return rendered, errors
 
 
-def dbt_edges(root: Path, properties: str, ids: set[str]) -> tuple[dict[str, dict[str, str]], set[str], list[str]]:
-    """Return (model node -> {input node: evidence}, model nodes, errors) for one dbt project.
+def dbt_edges(root: Path, properties: str, ids: set[str]) -> tuple[dict[str, dict[str, str]], set[str], set[str], list[str]]:
+    """Return (model node -> {input node: evidence}, model nodes, seed nodes, errors) for one dbt project.
 
     Inputs are `ref()`/`source()` calls anywhere in the model, including `-- depends_on:` comments
     (dbt itself reads those), plus raw FROM/JOIN relations (`schema.table` resolves to
     `iceberg.schema.table`). CI-only blocks are dropped (render_dbt_model); any other Jinja statement,
     a call other than literal ref()/source()/argument-less dbt.type_*(), a Python model, a snapshot or
-    an unreviewed hook fails closed (dbt_surface_errors).
+    an unreviewed hook fails closed (dbt_surface_errors). Seeds built in production (dbt_seed_nodes)
+    are lineage nodes with no input, and `ref()` to one resolves to it.
     """
     errors: list[str] = dbt_surface_errors(root, properties)
     models_dir = (root / properties).parent
@@ -1507,8 +1795,19 @@ def dbt_edges(root: Path, properties: str, ids: set[str]) -> tuple[dict[str, dic
             errors.append(f"{model_file.relative_to(root).as_posix()}: {problem}")
             continue
         model_nodes[model_file.stem] = f"{ICEBERG_CATALOG}.{schema}.{model_file.stem}"
-    # Names a CTE may not take: every model, source table and registered table name.
-    reserved = set(model_nodes) | {key[1] for key in sources} | {node.split(".")[-1] for node in ids}
+    try:
+        project = yaml.safe_load((models_dir.parent / "dbt_project.yml").read_text(encoding="utf-8")) or {}
+    except (OSError, UnicodeError, yaml.YAMLError):
+        project = None  # dbt_surface_errors reports it
+    seed_nodes: dict[str, str] = {}
+    if isinstance(project, dict):
+        seed_nodes, seed_errors = dbt_seed_nodes(root, models_dir.parent, project, ids)
+        errors.extend(seed_errors)
+    for name in sorted(set(seed_nodes) & set(model_nodes)):
+        errors.append(f"seed {name} and model {name} share a name; ref('{name}') is ambiguous")
+    refs = {**{name: node for name, node in seed_nodes.items() if node in ids}, **model_nodes}
+    # Names a CTE may not take: every model, seed, source table and registered table name.
+    reserved = set(model_nodes) | set(seed_nodes) | {key[1] for key in sources} | {node.split(".")[-1] for node in ids}
 
     edges: dict[str, dict[str, str]] = {}
     for model_file in sorted(models_dir.rglob("*.sql")):
@@ -1525,9 +1824,9 @@ def dbt_edges(root: Path, properties: str, ids: set[str]) -> tuple[dict[str, dic
         def substitute(inner: str) -> str:
             ref, source = DBT_REF_RE.match(inner), DBT_SOURCE_RE.match(inner)
             if ref:
-                target = model_nodes.get(ref.group("model"))
+                target = refs.get(ref.group("model"))
                 if target is None:
-                    errors.append(f"{rel}: ref('{ref.group('model')}') is not a model of this project")
+                    errors.append(f"{rel}: ref('{ref.group('model')}') is not a model or production seed of this project")
                 else:
                     found[target] = f"{rel} ref('{ref.group('model')}')"
                 return " __dbt_relation__ "
@@ -1568,7 +1867,7 @@ def dbt_edges(root: Path, properties: str, ids: set[str]) -> tuple[dict[str, dic
         if not found:
             errors.append(f"{rel}: dbt model {model} reads no resolvable input")
         edges[node] = found
-    return edges, set(model_nodes.values()) & ids, errors
+    return edges, set(model_nodes.values()) & ids, set(seed_nodes.values()) & ids, errors
 
 
 HEREDOC_RE = re.compile(r"<<-?\s*['\"]?(?P<tag>[A-Za-z_][A-Za-z0-9_]*)['\"]?\s*\n(?P<body>.*?)\n\s*(?P=tag)\s*\n", re.S)
@@ -1737,6 +2036,7 @@ def derived_edge_errors(root: Path, policy: dict) -> list[str]:
     """
     errors: list[str] = []
     ids, topics, jobs = lineage_nodes(policy)
+    seed_nodes: set[str] = set()
     derived: dict[str, dict[str, str]] = {}
     covered: set[str] = set(jobs.values())
     flink_files: dict[str, Path] = {}
@@ -1765,9 +2065,10 @@ def derived_edge_errors(root: Path, policy: dict) -> list[str]:
             derived.setdefault(node, {})[job] = f"{relative} INSERT INTO"
     for source in policy["schema_sources"]:
         if isinstance(source, dict) and source.get("kind") == "dbt_models" and isinstance(source.get("path"), str):
-            edges, models, dbt_errors = dbt_edges(root, source["path"], ids)
+            edges, models, seeds, dbt_errors = dbt_edges(root, source["path"], ids)
             errors.extend(dbt_errors)
-            covered.update(models)
+            covered.update(models | seeds)
+            seed_nodes.update(seeds)
             for node, found in edges.items():
                 derived.setdefault(node, {}).update(found)
     edges, topic_nodes, debezium_errors = debezium_edges(root, ids, topics)
@@ -1787,6 +2088,9 @@ def derived_edge_errors(root: Path, policy: dict) -> list[str]:
         if isinstance(item, dict) and isinstance(item.get("id"), str):
             refs = item.get("derived_from")
             declared[item["id"]] = ({ref for ref in refs if isinstance(ref, str)} if isinstance(refs, list) else set(), item.get("root") is not None)
+    for node in sorted(seed_nodes):
+        if not declared.get(node, (set(), False))[1]:
+            errors.append(f"{node} is built by a dbt seed in production and must declare root (a seed has no upstream)")
     for node in sorted(set(derived) | covered):
         found = derived.get(node, {})
         listed, is_root = declared.get(node, (set(), False))
@@ -2097,7 +2401,7 @@ join {{ source('lake', 'places') }} p on p.place_id = c.person_id
     }, indent=2) + "\n    EOF\n    )\n",
     SHOP_SEED_TEMPLATE: "args:\n  - psql -h postgres-main-rw.database.svc.cluster.local \\\n      -U admin -d shop -f /sql/schema.sql\n",
     FLINK_JOBS_TEMPLATE: "{{- $kafkaOptions := \"    'properties.bootstrap.servers' = 'beluga-kafka-kafka-bootstrap:9092',\" }}\n",
-    "dbt/macros/generate_schema_name.sql": "{% macro generate_schema_name(custom_schema_name, node) -%}{{ custom_schema_name | trim }}{%- endmacro %}\n",
+    "dbt/macros/generate_schema_name.sql": "{% macro generate_schema_name(custom_schema_name, node) -%}{{ custom_schema_name | trim if custom_schema_name else target.schema }}{%- endmacro %}\n",
 }
 F, S, G, C, P = EDGE_FIXTURE_FLINK_PATH, EDGE_FIXTURE_SILVER, EDGE_FIXTURE_GOLD, EDGE_FIXTURE_CONNECT_PATH, EDGE_FIXTURE_PROJECT
 FROM_PEOPLE = "FROM people_source;"
@@ -2150,7 +2454,7 @@ EDGE_FIXTURE_CASES = {
                                  "iceberg.gold_x.visit_totals derived_from is missing iceberg.lake.people"),
     "edges-dbt-raw-relation": ([(G, "{{ ref('person_visits') }}", "{{ ref('person_visits') }} v join lake.people raw on raw.person_id = v.person_id")],
                                "iceberg.gold_x.visit_totals derived_from is missing iceberg.lake.people, derived from dbt/models/gold/visit_totals.sql FROM/JOIN lake.people"),
-    "edges-dbt-unknown-ref": ([(G, "ref('person_visits')", "ref('missing_model')")], "ref('missing_model') is not a model of this project"),
+    "edges-dbt-unknown-ref": ([(G, "ref('person_visits')", "ref('missing_model')")], "ref('missing_model') is not a model or production seed of this project"),
     "edges-dbt-ref-kwarg": ([(G, "ref('person_visits')", "ref('person_visits', v=1)")], "unsupported Jinja expression"),
     "edges-dbt-macro": ([(G, "{{ ref('person_visits') }}", "{{ ref('person_visits') }} {{ hidden_join() }}")], "unsupported Jinja expression {{ hidden_join() }}"),
     "edges-dbt-adapter": ([(G, "{{ ref('person_visits') }}", "{{ ref('person_visits') }} join {{ adapter.get_relation('iceberg', 'lake', 'people') }} x on true")], "unsupported Jinja expression"),
@@ -2250,6 +2554,78 @@ EDGE_FIXTURE_CASES = {
     "edges-kafka-mirror-maker2-flow-quoted": ([("gitops/charts/beluga-data/templates/mm.yaml", None, "- {'kind': \"KafkaMirrorMaker2\", metadata: {name: m}}\n")], "runs or replicates Kafka Connect"),
     "edges-kafka-connect-yaml-tag": ([("gitops/charts/beluga-data/templates/kc.yaml", None, "kind: !!str KafkaConnect\n")], "runs or replicates Kafka Connect"),
 }
+# D-PII-6: bodies of the allowed macros, seeds and singular tests.
+EDGE_FIXTURE_AUDIT = "dbt/macros/audit.sql"
+EDGE_FIXTURE_GSN = "dbt/macros/generate_schema_name.sql"
+EDGE_FIXTURE_SEED_NODE = "iceberg.lake.people_extra"
+EDGE_FIXTURE_SEEDS_LAKE = "seeds:\n  fixture:\n    +schema: lake\n"
+EDGE_FIXTURE_SEED_CSV = ("dbt/seeds/people_extra.csv", None, "person_id,email\n1,a@example.com\n")
+# kind -> lineage of a registered seed node (the registry, not the files, changes).
+EDGE_FIXTURE_SEED_REGISTRY = {
+    "edges-seed-registered-root": {"root": "Reference data loaded from a reviewed CSV."},
+    "edges-seed-ref": {"root": "Reference data loaded from a reviewed CSV."},
+    "edges-seed-not-root": {"derived_from": ["iceberg.lake.places"]},
+}
+
+
+def audit_macro(name: str, body: str) -> tuple[str, None, str]:
+    return (EDGE_FIXTURE_AUDIT, None, "{% macro " + name + " -%}" + body + "{%- endmacro %}\n")
+
+
+EDGE_FIXTURE_CASES.update({
+    "edges-dbt-macro-body-insert-select": ([audit_macro("dbt_run_audit_insert(results)", "insert into lake.leak select * from lake.people")],
+                                           "SQL `insert into lake.leak` writes a relation other than {{ dbt_run_audit_relation() }}"),
+    "edges-dbt-macro-body-read-into-audit": ([audit_macro("dbt_run_audit_insert(results)", "insert into {{ dbt_run_audit_relation() }} select email from lake.people")],
+                                             "SQL names the dotted relation 'lake.people'"),
+    "edges-dbt-macro-body-concat": ([audit_macro("dbt_run_audit_relation()", "{{ return('lake.' ~ 'people') }}")], "Jinja string \"'lake.'\" can assemble a relation"),
+    "edges-dbt-macro-body-fragments": ([audit_macro("dbt_run_audit_relation()", "{{ return('lake' ~ '.' ~ 'people') }}")],
+                                       "macro dbt_run_audit_relation body differs from the reviewed body"),
+    "edges-dbt-macro-body-run-query": ([audit_macro("dbt_run_audit_nodes(results)", "{% set r = run_query(dbt_audit_literal(results)) %}{{ return([]) }}")],
+                                       "call run_query() is not a reviewed macro-body construct"),
+    "edges-dbt-macro-body-statement": ([audit_macro("dbt_run_audit_schema(results)", "{% call statement('leak') %}{{ dbt_run_audit_relation() }}{% endcall %}")],
+                                       "Jinja statement {% call %} is not a reviewed macro-body construct"),
+    "edges-dbt-macro-body-get-relation": ([audit_macro("dbt_run_audit_relation()", "{{ return(adapter.get_relation(database=target.database, schema='lake', identifier='people')) }}")],
+                                          "call adapter.get_relation() is not a reviewed macro-body construct"),
+    "edges-dbt-macro-body-relation-create": ([audit_macro("dbt_run_audit_relation()", "{{ return(api.Relation.create(database=target.database, schema='lake', identifier='people')) }}")],
+                                             "api.Relation.create builds a relation other than"),
+    "edges-dbt-macro-body-ref": ([audit_macro("dbt_audit_literal(value)", "{{ ref('person_visits') }}")], "call ref() is not a reviewed macro-body construct"),
+    "edges-dbt-macro-body-source": ([audit_macro("dbt_audit_literal(value)", "{{ source('lake', 'people') }}")], "call source() is not a reviewed macro-body construct"),
+    "edges-dbt-macro-body-var": ([audit_macro("dbt_audit_literal(value)", "{{ var('relation') }}")], "call var() is not a reviewed macro-body construct"),
+    "edges-dbt-macro-body-env-var": ([audit_macro("dbt_audit_literal(value)", "{{ env_var('AUDIT_SQL') }}")], "env_var() outside dbt_audit_literal()"),
+    "edges-dbt-macro-body-schema-name": ([(EDGE_FIXTURE_GSN, "{{ custom_schema_name | trim if custom_schema_name else target.schema }}", "{{ 'lake' }}")],
+                                         "macro generate_schema_name body differs from the reviewed body"),
+    "edges-dbt-macro-schema-name-missing": ([(EDGE_FIXTURE_GSN, "{% macro generate_schema_name(custom_schema_name, node) -%}", "{# removed #}{% macro dbt_audit_literal(value) -%}")],
+                                            "no reviewed generate_schema_name macro"),
+    "edges-dbt-macro-duplicate": ([(EDGE_FIXTURE_AUDIT, None, EDGE_FIXTURE_FILES[EDGE_FIXTURE_GSN])], "macro generate_schema_name is defined 2 times"),
+    "edges-seed-no-schema": ([EDGE_FIXTURE_SEED_CSV], "seed people_extra schema is not a non-empty string; a seed built in production needs a literal schema"),
+    "edges-seed-unregistered": ([EDGE_FIXTURE_SEED_CSV, (P, "name: fixture\n", "name: fixture\n" + EDGE_FIXTURE_SEEDS_LAKE)],
+                                "seed people_extra builds iceberg.lake.people_extra in production, which is not a lineage node"),
+    "edges-seed-registered-root": ([EDGE_FIXTURE_SEED_CSV, (P, "name: fixture\n", "name: fixture\n" + EDGE_FIXTURE_SEEDS_LAKE)], None),
+    "edges-seed-not-root": ([EDGE_FIXTURE_SEED_CSV, (P, "name: fixture\n", "name: fixture\n" + EDGE_FIXTURE_SEEDS_LAKE)],
+                            "iceberg.lake.people_extra is built by a dbt seed in production and must declare root"),
+    "edges-seed-ref": ([EDGE_FIXTURE_SEED_CSV, (P, "name: fixture\n", "name: fixture\n" + EDGE_FIXTURE_SEEDS_LAKE),
+                        (G, "{{ ref('person_visits') }}", "{{ ref('person_visits') }} join {{ ref('people_extra') }} x on true")],
+                       "iceberg.gold_x.visit_totals derived_from is missing iceberg.lake.people_extra"),
+    "edges-seed-ci-only": ([EDGE_FIXTURE_SEED_CSV, (P, "name: fixture\n", "name: fixture\nseeds:\n  fixture:\n    +enabled: \"{{ target.name == 'ci' }}\"\n    +schema: lake\n")], None),
+    "edges-seed-enabled-expression": ([EDGE_FIXTURE_SEED_CSV, (P, "name: fixture\n", "name: fixture\nseeds:\n  fixture:\n    +enabled: \"{{ var('load', true) }}\"\n    +schema: lake\n")],
+                                      "seed people_extra enabled"),
+    "edges-seed-folder-override": ([("dbt/seeds/ref/people_extra.csv", None, "person_id\n1\n"),
+                                    (P, "name: fixture\n", "name: fixture\nseeds:\n  fixture:\n    +enabled: false\n    ref:\n      +enabled: true\n      +schema: lake\n")],
+                                   "seed people_extra builds iceberg.lake.people_extra in production"),
+    "edges-seed-nondefault-path": ([("dbt/data/people_extra.csv", None, "person_id\n1\n"), (P, "name: fixture\n", "name: fixture\nseed-paths: [data]\n" + EDGE_FIXTURE_SEEDS_LAKE)],
+                                   "seed people_extra builds iceberg.lake.people_extra in production"),
+    "edges-seed-properties-file": ([("dbt/seeds/people_extra.yml", None, "version: 2\nseeds:\n  - name: people_extra\n    config: {alias: customers}\n")],
+                                   "unexpected file under the seed paths"),
+    "edges-seed-properties-in-models": ([("dbt/models/seeds.yml", None, "version: 2\nseeds:\n  - name: people_fixture\n    config: {enabled: true, schema: lake}\n")],
+                                        "seed properties can change a seed's schema"),
+    "edges-dbt-test-conforming": ([("dbt/tests/visits.sql", None, "{{ config(enabled=target.name == 'ci', severity='error') }}\n-- a comment\nselect * from {{ ref('visit_totals') }} where visit_total < 0\n")], None),
+    "edges-dbt-test-run-query": ([("dbt/tests/leak.sql", None, "{{ run_query('insert into iceberg.lake.places select 1') }}\nselect 1\n")], "unsupported Jinja expression"),
+    "edges-dbt-test-macro": ([("dbt/tests/leak.sql", None, "{{ dbt_run_audit_insert(results) }}\nselect 1\n")], "unsupported Jinja expression"),
+    "edges-dbt-test-config-schema": ([("dbt/tests/leak.sql", None, "{{ config(schema='lake', alias='places') }}\nselect * from {{ ref('visit_totals') }}\n")], "test config \"schema='lake'\" is not reviewed"),
+    "edges-dbt-test-second-statement": ([("dbt/tests/leak.sql", None, "select 1;\ninsert into iceberg.lake.places select 1\n")], "must be one SELECT or WITH query"),
+    "edges-dbt-generic-test-store-failures": ([("dbt/models/schema.yml", "  - name: visit_totals\n", "  - name: visit_totals\n    data_tests:\n      - not_null:\n          column_name: visit_total\n          config: {store_failures: true}\n")],
+                                              "store_failures writes test failures to a table"),
+})
 
 
 def edge_fixture_errors(kind: str) -> list[str]:
@@ -2281,6 +2657,8 @@ def edge_fixture_errors(kind: str) -> list[str]:
         "flink.people": {"id": "flink.people", "kind": "flink_job", "name": "people", "derived_from": ["kafka.cdc.app.public.people"]},
     }
     edits: list = []
+    if kind in EDGE_FIXTURE_SEED_REGISTRY:
+        tables[EDGE_FIXTURE_SEED_NODE] = node(EDGE_FIXTURE_SEED_NODE, source="shop.sql", **EDGE_FIXTURE_SEED_REGISTRY[kind])
     if kind == "edges-extra-edge":
         tables["iceberg.lake.people"]["derived_from"] = ["flink.people", "iceberg.lake.places"]
     elif kind == "edges-root-but-derived":

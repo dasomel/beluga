@@ -76,9 +76,31 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
     파일은 실패한다. 따라서 `ref`, `source`, `dbt.type_*` 디스패치 구현(`default__`/`trino__`/`duckdb__type_*`)의 재정의는
     실패한다. 파일은 모델과 같은 따옴표·괄호 인식 렉서로 읽으며, 따옴표 문자열 안(또는 태그 안 어디든)의 Jinja 구분자, 닫히지
     않은 태그나 문자열, 짝이 맞지 않는 괄호는 실패한다. 따라서 `_a='%}{#'` 같은 기본 인자가 `{% macro %}` 태그를 일찍 끝내고
-    주석을 열어 다음 매크로 앞에 둔 블록을 숨길 수 없다. 검사하는 것은 이 최상위 구조(어떤 블록이 있는지와 매크로 이름)뿐이며,
-    매크로 본문은 파싱하지 않는다("남은 한계" 참고).
-  - 테스트 경로: `tests/generic` 밖의 단일 `.sql` 테스트만 허용하며, `{% %}` 태그와 `store_failures`가 없어야 한다.
+    주석을 열어 다음 매크로 앞에 둔 블록을 숨길 수 없다.
+  - 매크로 본문(D-PII-6): 허용된 각 매크로의 시그니처와 본문(Jinja 주석 제거, 공백 축약)의 sha256이
+    `DBT_REVIEWED_MACRO_BODIES`의 검토된 값과 같아야 하므로, 본문을 고치면 검사기를 함께 고치기 전까지 실패한다. 검토된 본문이
+    하는 일: `generate_schema_name`은 사용자 지정 스키마를 그대로(없으면 `target.schema`) 돌려준다. `dbt_run_audit_relation`은
+    `api.Relation.create`로 상수 `<target.database>.gold_shop.dbt_run_audit`을 만든다. 훅 매크로 3개는 그 스키마와 테이블을
+    만들고 `results`에서 노드마다 실행 메타데이터 한 행을 넣는다(`env_var` 값은 따옴표 리터럴을 내는 `dbt_audit_literal`을
+    통해서만). 어느 것도 테이블을 읽지 않는다. 해시와 별개로 본문은 다음에서 실패한다: `set`/`if`/`elif`/`else`/`for`/`do`
+    이외의 Jinja 문(따라서 `{% call statement() %}` 실패), 현재 본문이 쓰는 호출 이외의 호출(따라서 `ref`, `source`, `var`,
+    `run_query`, `adapter.*`, `load_relation`, 다른 매크로 실패), 다른 인자의 `api.Relation.create`, `dbt_audit_literal()` 밖의
+    `env_var()`, 점이 든 식별자 조각이나 SQL 키워드를 담은 Jinja 문자열(`'lake.' ~ 'customers'`), 그리고 Jinja 밖 SQL 텍스트의
+    점 표기 릴레이션, 대상이 `{{ dbt_run_audit_relation() }}`가 아닌 `insert into`/`create table`/`create schema`, 그 밖의 읽기나
+    DDL/DML 키워드. `generate_schema_name`은 정의되어 있어야 하고(dbt 내장은 `target.schema`를 앞에 붙이며 위 스키마 규칙은
+    이를 모델링하지 않는다) 같은 매크로를 두 번 정의할 수 없다.
+  - 시드(D-PII-6): `seed-paths`(기본 `seeds`, 기본이 아닌 경로 포함) 아래 모든 파일은 `.csv`여야 하고(그곳의 YAML 속성
+    파일은 실패), 모델 속성 파일의 `seeds:` 블록도 실패하므로 시드 설정은 `dbt_project.yml`의 `seeds.<project>`에서만 오며,
+    그곳에서 `alias`, `database` 등 다른 키는 이미 실패한다. 각 시드의 `enabled`와 `schema`는 가장 구체적인 폴더가 이기는
+    방식으로 해석한다(한 수준에 `x`와 `+x`가 함께 있으면 실패). `enabled: false`이거나 정확히 `"{{ target.name == 'ci' }}"`인
+    시드는 CI 픽스처이며 프로덕션에서 아무것도 만들지 않는다(현재 시드 2개). 그 밖의 시드는 `iceberg.<schema>.<seed>`를 만든다:
+    스키마는 리터럴(또는 CI 스위치의 프로덕션 분기)이어야 하고, 노드가 등록되어(따라서 분류를 가지고) `root`를 선언해야 하며,
+    그 시드에 대한 `ref()`는 도출 간선이다. 다른 `enabled` 값은 실패한다.
+  - 테스트 경로: `tests/generic` 밖의 단일 `.sql` 테스트만 허용하며 `store_failures`가 없어야 한다. Jinja는 같은 렉서로 읽는다:
+    모든 문은 실패하고, 식은 리터럴 `ref()`/`source()`/`dbt.type_*()`와 `enabled`(`target.name == 'ci'` 또는 불리언)·`severity`
+    (`'error'`/`'warn'`)만 가진 `config()`뿐이다. 따라서 `store_failures`, `schema`, `alias`, `materialized`, 훅, `run_query`,
+    `var`, 매크로는 실패한다. SQL은 `SELECT`/`WITH` 쿼리 하나여야 한다(dbt가 하위 쿼리로 실행하므로 쓸 수 없다). 모델 속성
+    파일(일반 테스트 `config:`)이나 `dbt_project.yml` 어디든 있는 `store_failures`는 실패한다.
   - 스냅숏·analysis 경로 아래의 모든 파일. `packages.yml`, `dependencies.yml`, `package-lock.yml`, `dbt_packages/`.
   - `dbt_project.yml`: 프로젝트가 현재 쓰는 15개 이외의 최상위 키(`dispatch`, `vars`, `analysis-paths`, `snapshot-paths`,
     `docs-paths`, `query-comment`, `on-run-start` 등은 실패). `models`, `seeds`, `data_tests` 아래에는 프로젝트 자신의 이름만
@@ -121,16 +143,18 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
   만든 간선은 빠진 간선으로도 PII 전파로도 잡히지 않는다: Airflow DAG 안의 SQL(예: `lake.customers`에서 gold 테이블로
   `INSERT ... SELECT` 하는 `TrinoOperator`), Flink jar 잡(`files/flink-sql/*.sql`에 없는 모든 잡), 임시(ad-hoc) Trino 쓰기(Trino
   CLI, Superset SQL Lab 등 어떤 클라이언트에서든 `INSERT`, CTAS, `MERGE`). 이들은 접근 통제와 리뷰로만 제한된다.
-- dbt 매크로 경로: 각 파일의 최상위 구조(허용된 이름 7개의 `{% macro %}` 블록과 주석만 있는지)만 검사하며, 허용된 매크로
-  7개의 본문은 파싱하지 않는다. 특히 허용된 `on-run-end` 감사 훅 3개는 계보 노드가 아닌
-  `gold_shop.dbt_run_audit`에 쓰는 `dbt_run_audit_*` 매크로를 실행하고, `generate_schema_name`은 모든 모델의 스키마를 정한다.
-  본문을 바꾸면(예: 통제 테이블을 감사 테이블에 복사하거나 `gold_shop` 모델을 `lake`로 보내는 경우) 잡히지 않으며, 다른
-  SQL처럼 리뷰가 다룬다. 시드(현재 CI 전용), 단일 테스트의 SQL, exposures는 파싱하지 않는다.
+- dbt 매크로 본문(D-PII-6): 허용된 매크로 본문을 바꾸면 이제 실패하고(해시 고정), 위의 릴레이션 구문은 고정값을 갱신해도
+  실패한다. 여전히 열려 있는 것: 고정값은 본문이 검토된 본문임을 증명할 뿐이며, 그 본문이 하는 일은 읽어서 확인했다. 감사 훅은
+  `gold_shop.dbt_run_audit`(실행 메타데이터, 계보 노드 아님)에 쓴다. 점이나 키워드 없이 조각으로 조립한 릴레이션
+  (`'lake' ~ '.' ~ 'customers'`)이나 변수에 담은 릴레이션은 구문 스캔만으로는 탐지하지 않으며 고정값만 거부하므로, 해시를
+  갱신하는 리뷰어는 본문을 읽어야 한다. 시드: 프로덕션 시드는 `dbt_project.yml`에서만 해석한다. 프로덕션 타깃 이름이 `ci`가
+  아니라고 가정하며(DAG가 `--target trino`를 넘기지만 여기서 검사하지 않는다), 오케스트레이터 명령의 CLI `--vars`,
+  `--select`/`--exclude`, `--store-failures` 플래그는 범위 밖이다(스캔하는 원천 밖의 쓰기 주체). 단일 테스트의 SQL은
+  릴레이션을 파싱하지 않는다(읽기만 한다). exposures는 파싱하지 않는다(아무것도 쓰지 않는다).
 - 텍스트를 나중에 조립하거나 디코드하는 의도적인 난독화는 탐지하지 않는다: 렌더 시점에 `connector.class`, 클래스 이름,
   Kafka Connect `kind`를 조립하는 Helm 식(예: `printf "%s.%s" "connector" "class"`, `kind: {{ printf "Kafka%s" "Connector" }}`),
   큰따옴표 값 안의 YAML 이스케이프(`"Kafka\x43onnector"`), YAML 복합 키(`? kind`), 블록 스칼라(`kind: >-` 다음 줄에 값), 앵커·별칭(`kind: *k`)은 텍스트 스캔을 통과한다. 허용된 dbt 매크로
-  본문 안의 Jinja 문자열 기법도 탐지하지 않는다: 문자열로 조립한 릴레이션 이름(`'lake.' ~ 'customers'`), 문자열 이스케이프,
-  `replace` 같은 필터, 그런 문자열에 대한 `run_query()`. (모든 태그에서 문자열 안의 Jinja 구분자와, 리터럴
+  본문 안의 Jinja 문자열 기법은 본문을 파싱해서가 아니라 본문 고정값(D-PII-6)으로 잡는다(위 참고). (모든 태그에서 문자열 안의 Jinja 구분자와, 리터럴
   `ref()`/`source()`/`dbt.type_*()` 이외의 모든 모델 식은 이미 실패한다.) Trino나 Flink에서 유효하지 않은 SQL은 그 자체로
   거부하지 않는다(런타임에 실패한다).
 - Kafka: `templates/*.yaml`의 Debezium 커넥터 JSON만 파싱한다. 애플리케이션이 쓰는 토픽은 Flink 잡이 쓸 때만 덮이며, 루트
@@ -139,10 +163,12 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
   (dbt id 규칙과 같은 가정). Debezium 토픽은 `<prefix>.<schema>.<table>`이다(기본 명명. 이를 바꾸는 설정은 모두 허용 목록 밖).
   기대하는 소스 호스트·데이터베이스와 Kafka bootstrap 이름은 검사기의 상수이며, 시드와 Flink 잡 템플릿과 대조한다.
 
-테스트: 검사기의 간선 자체 테스트 픽스처 112개(정상 1개, 부정 111개: 위의 규칙, 네 차례 D-PII-4/D-PII-5 리뷰의 우회 각각, 빠지거나
-남는 간선, 도출되는 루트)와 실제 파일 사본을 변형하는 `tests/test_data_standards_lineage_edges.py`(`make validate`에 포함):
-`lake.customers`를 조인하는 silver 모델은 빠진 간선으로 실패하고, 선언하면 PII 전파로 실패한다. 리뷰의 우회를 실제 파일에
-적용하면 실패 폐쇄한다(하위 사례 54개). 증거 등급: 정적.
+테스트: 검사기의 간선 자체 테스트 픽스처 144개(정상 4개, 부정 140개: 위의 규칙, 네 차례 D-PII-4/D-PII-5 리뷰의 우회 각각, 빠지거나
+남는 간선, 도출되는 루트, 매크로 본문·시드·단일 테스트에 대한 D-PII-6 사례 29개)와 실제 파일 사본을 변형하는
+`tests/test_data_standards_lineage_edges.py`(`make validate`에 포함): `lake.customers`를 조인하는 silver 모델은 빠진 간선으로
+실패하고, 선언하면 PII 전파로 실패한다. 리뷰의 우회를 실제 파일에 적용하면 실패 폐쇄한다(하위 사례 54개). 실제 매크로 본문,
+시드 설정, 테스트에 대한 D-PII-6 편집은 실패 폐쇄하며(하위 사례 18개, 모두 origin/main 검사기는 통과시켰다), 등록된 프로덕션
+시드는 루트일 때만 통과한다. 증거 등급: 정적.
 
 관련 문서: [`medallion-architecture-ko.md`](medallion-architecture-ko.md)(5.1, 5.2, 6절), [`data-standards-ko.md`](data-standards-ko.md),
 [`data-lifecycle-policy-ko.md`](data-lifecycle-policy-ko.md)(2.6절, 카탈로그 메타데이터), [`pii-classification-enforcement-ko.md`](pii-classification-enforcement-ko.md),
