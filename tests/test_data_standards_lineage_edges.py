@@ -283,6 +283,19 @@ class LineageEdgesTest(unittest.TestCase):
                                          "test config \"schema='lake'\" is not reviewed"),
             "generic test store_failures": ([("dbt/models/schema.yml", "                severity: error\n", "                severity: error\n                store_failures: true\n")],
                                             "store_failures writes test failures to a table"),
+            # D-PII-6 independent review.
+            "audit subscript call": ([(AUDIT_MACROS, "{{ return(nodes) }}", "{{ return(adapter['get_relation'](database='iceberg', schema='lake', identifier='customers')) }}")],
+                                     "call through a subscript or parenthesised expression"),
+            "audit parenthesised call": ([(AUDIT_MACROS, "{{ return(nodes) }}", "{{ return((adapter.get_relation)(database='iceberg', schema='lake', identifier='customers')) }}")],
+                                         "call through a subscript or parenthesised expression"),
+            "seed config under a same-name folder": ([(project, "    +schema: fixtures\n", "    +schema: fixtures\n    ref:\n      ref:\n        +enabled: true\n        +schema: lake\n"),
+                                                      ("dbt/seeds/ref/ref.csv", None, "customer_id\n1\n"), ("dbt/seeds/ref/ref/w.csv", None, "a\n1\n")],
+                                                     "seed ref builds iceberg.lake.ref in production, which is not a lineage node"),
+            "model config under a same-name folder": ([(project, "      +schema: silver_shop\n", "      +schema: silver_shop\n      orders:\n        +schema: gold_shop\n"),
+                                                       ("dbt/models/silver/orders/README.md", None, "notes\n")],
+                                                      "dbt model orders builds iceberg.gold_shop.orders, which is not a lineage node"),
+            "test write after WITH": ([("dbt/tests/leak.sql", None, "with x as (select 1 as a) insert into iceberg.gold_shop.leak select a from x\n")],
+                                      "a singular test may only read"),
         }
         tracked = (AUDIT_MACROS, schema_name, project, "dbt/models/schema.yml")
         pristine = {relative: (self.root / relative).read_text(encoding="utf-8") for relative in tracked}

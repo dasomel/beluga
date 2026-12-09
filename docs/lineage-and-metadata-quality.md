@@ -93,7 +93,10 @@ neither listed here nor parsed are named under "Remaining limits".
     `dbt_audit_literal`, which emits a quoted literal); none reads a table. Independently of the hash, a body fails on: a
     Jinja statement other than `set`/`if`/`elif`/`else`/`for`/`do` (so `{% call statement() %}` fails); a call outside
     the calls these bodies use today (so `ref`, `source`, `var`, `run_query`, `adapter.*`, `load_relation` and other
-    macros fail); `api.Relation.create` with other arguments; `env_var()` outside `dbt_audit_literal()`; a Jinja string
+    macros fail); a call through a subscript or a parenthesised expression (`adapter['get_relation'](...)`,
+    `(adapter.get_relation)(...)`), a string-keyed subscript or the `attr` filter; any reference to `adapter`, `api`,
+    `context`, `builtins`, `modules`, `exceptions` or `graph` other than the audit `api.Relation.create`;
+    `api.Relation.create` with other arguments; `env_var()` outside `dbt_audit_literal()`; a Jinja string
     holding a dotted identifier fragment or a SQL keyword (`'lake.' ~ 'customers'`); and, in the SQL text outside Jinja,
     a dotted relation, an `insert into`/`create table`/`create schema` whose target is not
     `{{ dbt_run_audit_relation() }}`, or any other reading or DDL/DML keyword. `generate_schema_name` must be defined
@@ -101,7 +104,10 @@ neither listed here nor parsed are named under "Remaining limits".
   - Seeds (D-PII-6): every file under `seed-paths` (default `seeds`, non-default paths included) must be a `.csv`
     (a YAML properties file there fails), and a `seeds:` properties block in a model properties file fails, so a seed's
     config comes only from `seeds.<project>` in `dbt_project.yml`, where `alias`, `database` and other keys already fail.
-    Each seed's `enabled` and `schema` are resolved most-specific-folder-wins (`x` and `+x` on one level fail). A seed
+    Each seed's `enabled` and `schema` are resolved as dbt matches the config tree, along the fqn
+    `[project, *folders, seed name]` with the deepest match winning, so a key equal to the seed's name under a
+    same-name folder applies too (`x` and `+x` on one level fail). The model `+schema` lookup follows the same fqn rule
+    (`[project, *folders, model name]`). A seed
     with `enabled: false` or exactly `"{{ target.name == 'ci' }}"` is a CI fixture and builds nothing in production (the
     two seeds today). Every other seed builds `iceberg.<schema>.<seed>`: its schema must be a literal (or the production
     branch of a CI switch), the node must be registered (and so carries a classification), it must declare `root`, and a
@@ -110,7 +116,10 @@ neither listed here nor parsed are named under "Remaining limits".
     the same lexer: any statement fails, and the only expressions are literal `ref()`/`source()`/`dbt.type_*()` and
     `config()` with `enabled` (`target.name == 'ci'` or a boolean) and `severity` (`'error'`/`'warn'`), so
     `store_failures`, `schema`, `alias`, `materialized`, hooks, `run_query`, `var` and macros fail. The SQL must be one
-    `SELECT`/`WITH` query (dbt runs it as a subquery, so it cannot write). `store_failures` anywhere in a model
+    `SELECT`/`WITH` query (dbt runs it as a subquery, so it cannot write), and a DML/DDL word anywhere in it (`insert`,
+    `update`, `delete`, `merge`, `create`, `drop`, `alter`, `truncate`, `grant`, `revoke`, `call`, `execute`, `copy`,
+    `unload`, outside literals and quoted identifiers) fails too, so `with x as (...) insert into ...` does not pass on
+    shape alone. `store_failures` anywhere in a model
     properties file (a generic test `config:`) or in `dbt_project.yml` fails.
   - Any file under the snapshot or analysis paths; `packages.yml`, `dependencies.yml`, `package-lock.yml` or
     `dbt_packages/`.
@@ -165,8 +174,9 @@ two dbt models, two CDC topics); the registry needed no correction.
 - dbt macro bodies (D-PII-6): a changed body of an allowed macro now fails (hash pin) and the relation constructs
   above fail even under an updated pin. Still open: the pin proves only that a body is the reviewed one; what it does
   was established by reading it. The audit hooks write `gold_shop.dbt_run_audit` (run metadata, not a lineage node). A
-  relation assembled from fragments without a dot or keyword (`'lake' ~ '.' ~ 'customers'`) or carried in a variable is
-  not detected by the construct scan alone; only the pin rejects it, so a reviewer who updates a hash must read the
+  relation assembled from fragments without a dot or keyword (`'lake' ~ '.' ~ 'customers'`, or
+  `['lake', 'people'] | join('.')`; `join` stays allowed because the audit insert uses it to format a relation name
+  inside a quoted literal) or carried in a variable is not detected by the construct scan alone; only the pin rejects it, so a reviewer who updates a hash must read the
   body. Seeds: production seeds are resolved from `dbt_project.yml` only; the production target is assumed not to be
   named `ci` (the DAG passes `--target trino`, not checked here), and a CLI `--vars`, `--select`/`--exclude` or
   `--store-failures` flag in the orchestrator command is out of scope (writers outside the scanned sources). The SQL of a
@@ -187,13 +197,14 @@ two dbt models, two CDC topics); the registry needed no correction.
   source host, database and Kafka bootstrap names are constants in the checker, cross-checked against the seed and Flink
   job templates.
 
-Tests: 144 derived-edge self-test fixtures in the checker (four conforming; 140 negative: the rules above, each bypass
-from the four D-PII-4/D-PII-5 reviews, missing and extra edges, a derived root, and 29 D-PII-6 cases for macro bodies,
-seeds and singular tests) and
+Tests: 151 derived-edge self-test fixtures in the checker (four conforming; 147 negative: the rules above, each bypass
+from the four D-PII-4/D-PII-5 reviews, missing and extra edges, a derived root, and 36 D-PII-6 cases for macro bodies,
+seeds and singular tests, seven of them from its independent review) and
 `tests/test_data_standards_lineage_edges.py` (in `make validate`), which edits copies of the real files: a silver model
 joining `lake.customers` fails as a missing edge and, once declared, as PII propagation; the reviews' bypasses applied to
 the real files fail closed (54 sub-cases); D-PII-6 edits to the real macro bodies, seed config and tests fail closed
-(18 sub-cases, every one accepted by the origin/main checker), and a registered production seed passes only as a root.
+(23 sub-cases: the first 18 all accepted by the origin/main checker; the 5 review cases accepted by the first D-PII-6
+commit `f44cc77`, the two macro ones apart from its hash pin), and a registered production seed passes only as a root.
 Evidence grade: static.
 
 Related: [`medallion-architecture.md`](medallion-architecture.md) (sections 5.1, 5.2, 6), [`data-standards.md`](data-standards.md),

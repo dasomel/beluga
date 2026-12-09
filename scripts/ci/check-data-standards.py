@@ -377,7 +377,9 @@ def dbt_model_schema(root: Path, properties: str, model: str) -> tuple[str | Non
     schema = None
     # D-PII-4 review: dbt accepts `schema` with or without `+`; both at one level is ambiguous.
     levels = [config]
-    for part in candidates[0].relative_to(models_dir).parent.parts:
+    # dbt matches the config tree along the fqn [project, *folders, model name], deepest wins, so a
+    # key equal to the model's name under its folder applies to it too (D-PII-6 review).
+    for part in [*candidates[0].relative_to(models_dir).parent.parts, model]:
         config = config.get(part) if isinstance(config, dict) else None
         levels.append(config)
     for level in levels:
@@ -1440,6 +1442,11 @@ def singular_test_errors(text: str, rel: str, path: Path) -> list[str]:
         return errors + [f"{rel}: {exc}"]
     if not re.match(r"(?is)^\(*\s*(?:select|with)\b", sql) or ";" in sql.rstrip().rstrip(";"):
         errors.append(f"{rel}: a singular test must be one SELECT or WITH query (no other statement); not parsed for lineage")
+    # dbt runs the test as a subquery, so a write cannot execute; still reject a DML/DDL word anywhere
+    # (`with x as (select 1) insert into ...`) so the shape check is not the only guard.
+    write = re.search(r"\b(insert|update|delete|merge|create|drop|alter|truncate|grant|revoke|call|execute|copy|unload)\b", opaque_identifiers(sql), re.I)
+    if write:
+        errors.append(f"{rel}: a singular test may only read; {write.group(0)!r} is not parsed for lineage")
     return errors
 
 
@@ -1475,7 +1482,9 @@ def dbt_seed_nodes(root: Path, project_dir: Path, project: dict, ids: set[str]) 
                 continue
             name = seed_file.stem
             levels = [tree]
-            for part in seed_file.relative_to(base).parent.parts:
+            # dbt matches the config tree along the fqn [project, *folders, seed name], deepest wins,
+            # so a key equal to the seed's name under its folder applies to it too (D-PII-6 review).
+            for part in [*seed_file.relative_to(base).parent.parts, name]:
                 levels.append(levels[-1].get(part) if isinstance(levels[-1], dict) else None)
             resolved: dict[str, object] = {}
             for level in levels:
@@ -1681,6 +1690,17 @@ def macro_body_errors(text: str, name: str, signature: str, body_start: int, bod
             errors.append(f"{where}: api.Relation.create builds a relation other than the reviewed <database>.gold_shop.dbt_run_audit")
         if len(re.findall(r"\benv_var\s*\(", blanked)) != len(re.findall(r"\bdbt_audit_literal\(\s*env_var\s*\(", blanked)):
             errors.append(f"{where}: env_var() outside dbt_audit_literal() can emit SQL text; not parsed")
+        # Indirect calls the call scan above cannot name: through a subscript or a parenthesised
+        # expression (`adapter['get_relation'](...)`, `(adapter.get_relation)(...)`), a string-keyed
+        # subscript, or the `attr` filter; and any reference to a dbt context object that can run SQL
+        # or build relations, other than the reviewed api.Relation.create audit use.
+        if re.search(r"[\])]\s*\(", blanked):
+            errors.append(f"{where}: call through a subscript or parenthesised expression is not a reviewed macro-body construct")
+        if re.search(r"\[\s*''\s*\]", blanked) or re.search(r"\|\s*attr\b", blanked):
+            errors.append(f"{where}: string-keyed subscript or the attr filter can reach any attribute (adapter['get_relation']); not parsed")
+        for context in re.finditer(r"(?<![\w.])(adapter|api|context|builtins|modules|exceptions|graph)\b", blanked):
+            if not re.match(r"api\s*\.\s*Relation\s*\.\s*create\s*\(", blanked[context.start():]):
+                errors.append(f"{where}: reference to the dbt context object {context.group(1)!r} is not a reviewed macro-body construct")
     rendered.append(text[position:body_end])
     sql = blank_literals("".join(rendered))
     for match in DBT_MACRO_SQL_WRITE_RE.finditer(sql):
@@ -2625,6 +2645,25 @@ EDGE_FIXTURE_CASES.update({
     "edges-dbt-test-second-statement": ([("dbt/tests/leak.sql", None, "select 1;\ninsert into iceberg.lake.places select 1\n")], "must be one SELECT or WITH query"),
     "edges-dbt-generic-test-store-failures": ([("dbt/models/schema.yml", "  - name: visit_totals\n", "  - name: visit_totals\n    data_tests:\n      - not_null:\n          column_name: visit_total\n          config: {store_failures: true}\n")],
                                               "store_failures writes test failures to a table"),
+    # D-PII-6 independent review: indirect calls the call scan could not name, a config key equal to a
+    # seed or model name under a same-name folder (dbt matches the fqn), and a write after WITH.
+    "edges-dbt-macro-body-subscript-call": ([audit_macro("dbt_run_audit_relation()", "{{ return(adapter['get_relation'](database=target.database, schema='lake', identifier='people')) }}")],
+                                            "call through a subscript or parenthesised expression"),
+    "edges-dbt-macro-body-paren-call": ([audit_macro("dbt_run_audit_relation()", "{{ return((adapter.get_relation)(database=target.database, schema='lake', identifier='people')) }}")],
+                                        "call through a subscript or parenthesised expression"),
+    "edges-dbt-macro-body-string-subscript": ([audit_macro("dbt_run_audit_relation()", "{% set g = adapter['get_relation'] %}{{ return(g) }}")],
+                                              "string-keyed subscript or the attr filter"),
+    "edges-dbt-macro-body-bare-adapter": ([audit_macro("dbt_run_audit_relation()", "{% set a = adapter %}{{ return(a) }}")],
+                                          "reference to the dbt context object 'adapter'"),
+    "edges-seed-same-name-folder": ([("dbt/seeds/x/x.csv", None, "a\n1\n"), ("dbt/seeds/x/x/z/w.csv", None, "a\n1\n"),
+                                     (P, "name: fixture\n", "name: fixture\nseeds:\n  fixture:\n    +enabled: false\n    +schema: lake\n"
+                                      "    x:\n      x:\n        +enabled: true\n        z:\n          +enabled: false\n")],
+                                    "seed x builds iceberg.lake.x in production, which is not a lineage node"),
+    "edges-dbt-model-name-key": ([("dbt/models/silver/person_visits/README.md", None, "notes\n"),
+                                  (P, "      +schema: silver_x\n", "      +schema: silver_x\n      person_visits:\n        +schema: lake\n")],
+                                 "dbt model person_visits builds iceberg.lake.person_visits, which is not a lineage node"),
+    "edges-dbt-test-write-after-with": ([("dbt/tests/leak.sql", None, "with x as (select 1 as a) insert into iceberg.lake.places select a from x\n")],
+                                        "a singular test may only read; 'insert'"),
 })
 
 
