@@ -130,6 +130,16 @@ neither listed here nor parsed are named under "Remaining limits".
     `version`, `models` and `sources`. So `snapshots`, `seeds`, `unit_tests`, `exposures`, `semantic_models`,
     `metrics`, `saved_queries`, `groups`, `analyses` and `macros` fail closed, and `model-paths` must be exactly the one
     parsed model directory.
+  - Extensions (D-PII-6 review): dbt matches file extensions case-insensitively, while every discovery in this gate
+    uses lowercase globs. Any file under the dbt project (outside the `target`/`logs` output directories) whose
+    extension case-folds to one dbt parses (`.sql`, `.py`, `.yml`, `.yaml`, `.csv`, `.md`) but is not lowercase fails
+    closed (`leak.SQL`, `snap.YML`; none exists today), so "`.yml`/`.yaml`" and "`.sql`" in the rules above cover
+    every case. The model path may hold only `.sql`, `.yml`, `.yaml` and `.md` files (a `{% docs %}` block writes
+    nothing; `.py` fails as a Python model); any other file there fails. Files dbt ignores by name (`.`, `#`, `~`
+    prefixes) are still scanned, which is stricter than dbt. Flink SQL and Debezium templates do not need this rule:
+    `14-flink-jobs.yaml` loads exactly `files/flink-sql/<job>.sql` for a fixed job list with `.Files.Get` (exact
+    names), and a `connector.class` in any file under `gitops/` other than a parsed `templates/*.yaml` already fails
+    (so a `templates/x.YAML` that Helm would render is covered).
   - `dbt_project.yml`: a top-level key other than the fifteen the project uses today (so `dispatch`, `vars`,
     `analysis-paths`, `snapshot-paths`, `docs-paths`, `query-comment`, `on-run-start`, ... fail). Under `models`, `seeds`
     and `data_tests`, only the project's own name, and below it every key must be either an allowed config key with or
@@ -211,16 +221,16 @@ two dbt models, two CDC topics); the registry needed no correction.
   source host, database and Kafka bootstrap names are constants in the checker, cross-checked against the seed and Flink
   job templates.
 
-Tests: 157 derived-edge self-test fixtures in the checker (four conforming; 153 negative: the rules above, each bypass
-from the four D-PII-4/D-PII-5 reviews, missing and extra edges, a derived root, and 42 D-PII-6 cases for macro bodies,
-seeds, singular tests, model properties and property files, 13 of them from its reviews) and
+Tests: 162 derived-edge self-test fixtures in the checker (four conforming; 158 negative: the rules above, each bypass
+from the four D-PII-4/D-PII-5 reviews, missing and extra edges, a derived root, and 47 D-PII-6 cases for macro bodies,
+seeds, singular tests, model properties, property files and extension case, 18 of them from its reviews) and
 `tests/test_data_standards_lineage_edges.py` (in `make validate`), which edits copies of the real files: a silver model
 joining `lake.customers` fails as a missing edge and, once declared, as PII propagation; the reviews' bypasses applied to
 the real files fail closed (54 sub-cases); D-PII-6 edits to the real macro bodies, seed config and tests fail closed
-(25 sub-cases: the first 18 all accepted by the origin/main checker; the 5 review cases accepted by the first D-PII-6
+(27 sub-cases: the first 18 all accepted by the origin/main checker; the 5 review cases accepted by the first D-PII-6
 commit `f44cc77`, the two macro ones apart from its hash pin; a versioned model with its own `schema`/`alias`, accepted
 by `89d2900` and every earlier commit; a YAML snapshot in a property file, accepted by `211c969` and every earlier
-commit), and a registered production seed passes only as a root.
+commit; a `.SQL` model and a `.YML` snapshot, accepted by `27c7bf6` and every earlier commit), and a registered production seed passes only as a root.
 Evidence grade: static.
 
 Related: [`medallion-architecture.md`](medallion-architecture.md) (sections 5.1, 5.2, 6), [`data-standards.md`](data-standards.md),

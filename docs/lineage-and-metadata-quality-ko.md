@@ -114,6 +114,15 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
     `target`/`logs` 제외)은 현재 쓰는 최상위 키 `version`, `models`, `sources`만 가질 수 있다. 따라서 `snapshots`, `seeds`,
     `unit_tests`, `exposures`, `semantic_models`, `metrics`, `saved_queries`, `groups`, `analyses`, `macros`는 실패 폐쇄하며,
     `model-paths`는 파싱하는 모델 디렉터리 하나와 정확히 같아야 한다.
+  - 확장자(D-PII-6 리뷰): dbt는 파일 확장자를 대소문자 구분 없이 맞추지만 이 게이트의 탐색은 모두 소문자 glob이다. dbt
+    프로젝트 아래(`target`/`logs` 출력 디렉터리 밖) 파일 중 확장자를 소문자로 바꾸면 dbt가 파싱하는 확장자(`.sql`, `.py`,
+    `.yml`, `.yaml`, `.csv`, `.md`)이지만 소문자가 아닌 파일은 실패 폐쇄한다(`leak.SQL`, `snap.YML`. 현재 없음). 따라서 위
+    규칙의 "`.yml`/`.yaml`", "`.sql`"은 모든 경우를 덮는다. 모델 경로에는 `.sql`, `.yml`, `.yaml`, `.md` 파일만 둘 수 있고
+    (`{% docs %}` 블록은 아무것도 쓰지 않으며 `.py`는 Python 모델로 실패), 그 밖의 파일은 실패한다. dbt가 이름으로 무시하는
+    파일(`.`, `#`, `~` 접두사)도 스캔하므로 dbt보다 엄격하다. Flink SQL과 Debezium 템플릿에는 이 규칙이 필요 없다:
+    `14-flink-jobs.yaml`은 고정된 잡 목록에 대해 `.Files.Get`(정확한 이름)으로 `files/flink-sql/<job>.sql`만 읽고, 파싱하는
+    `templates/*.yaml` 이외의 `gitops/` 아래 파일에 있는 `connector.class`는 이미 실패한다(Helm이 렌더할 `templates/x.YAML`도
+    덮인다).
   - `dbt_project.yml`: 프로젝트가 현재 쓰는 15개 이외의 최상위 키(`dispatch`, `vars`, `analysis-paths`, `snapshot-paths`,
     `docs-paths`, `query-comment`, `on-run-start` 등은 실패). `models`, `seeds`, `data_tests` 아래에는 프로젝트 자신의 이름만
     있어야 하고, 그 아래 모든 키는 `+`가 있든 없든 허용된 설정 키(models: `materialized`, `schema`, `enabled`; seeds: `enabled`,
@@ -182,13 +191,13 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
   (dbt id 규칙과 같은 가정). Debezium 토픽은 `<prefix>.<schema>.<table>`이다(기본 명명. 이를 바꾸는 설정은 모두 허용 목록 밖).
   기대하는 소스 호스트·데이터베이스와 Kafka bootstrap 이름은 검사기의 상수이며, 시드와 Flink 잡 템플릿과 대조한다.
 
-테스트: 검사기의 간선 자체 테스트 픽스처 157개(정상 4개, 부정 153개: 위의 규칙, 네 차례 D-PII-4/D-PII-5 리뷰의 우회 각각, 빠지거나
-남는 간선, 도출되는 루트, 매크로 본문·시드·단일 테스트·모델 속성·속성 파일에 대한 D-PII-6 사례 42개, 그중 13개는 리뷰에서 나옴)와 실제 파일 사본을 변형하는
+테스트: 검사기의 간선 자체 테스트 픽스처 162개(정상 4개, 부정 158개: 위의 규칙, 네 차례 D-PII-4/D-PII-5 리뷰의 우회 각각, 빠지거나
+남는 간선, 도출되는 루트, 매크로 본문·시드·단일 테스트·모델 속성·속성 파일·확장자 대소문자에 대한 D-PII-6 사례 47개, 그중 18개는 리뷰에서 나옴)와 실제 파일 사본을 변형하는
 `tests/test_data_standards_lineage_edges.py`(`make validate`에 포함): `lake.customers`를 조인하는 silver 모델은 빠진 간선으로
 실패하고, 선언하면 PII 전파로 실패한다. 리뷰의 우회를 실제 파일에 적용하면 실패 폐쇄한다(하위 사례 54개). 실제 매크로 본문,
-시드 설정, 테스트에 대한 D-PII-6 편집은 실패 폐쇄하며(하위 사례 25개: 앞의 18개는 모두 origin/main 검사기가 통과시켰고, 리뷰
+시드 설정, 테스트에 대한 D-PII-6 편집은 실패 폐쇄하며(하위 사례 27개: 앞의 18개는 모두 origin/main 검사기가 통과시켰고, 리뷰
 사례 5개는 첫 D-PII-6 커밋 `f44cc77`이 통과시켰다(매크로 2개는 해시 고정을 빼면). 자체 `schema`/`alias`를 가진 버전 모델은
-`89d2900`과 그 이전 모든 커밋이, 속성 파일의 YAML 스냅숏은 `211c969`와 그 이전 모든 커밋이 통과시켰다), 등록된 프로덕션
+`89d2900`과 그 이전 모든 커밋이, 속성 파일의 YAML 스냅숏은 `211c969`와 그 이전 모든 커밋이, `.SQL` 모델과 `.YML` 스냅숏은 `27c7bf6`과 그 이전 모든 커밋이 통과시켰다), 등록된 프로덕션
 시드는 루트일 때만 통과한다. 증거 등급: 정적.
 
 관련 문서: [`medallion-architecture-ko.md`](medallion-architecture-ko.md)(5.1, 5.2, 6절), [`data-standards-ko.md`](data-standards-ko.md),

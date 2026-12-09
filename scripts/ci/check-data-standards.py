@@ -995,6 +995,10 @@ DBT_ALLOWED_MODEL_CONFIG = {"enabled", "tags", "meta", "docs", "persist_docs", "
 DBT_ALLOWED_PROPERTY_FILE_KEYS = {"version", "models", "sources"}
 # clean-targets entries whose contents are dbt output, not project input (skipped by the YAML scan).
 DBT_CLEAN_TARGET_DIRS = {"target", "logs"}
+# Extensions dbt parses somewhere in a project (models, macros, tests, snapshots, analyses: .sql;
+# Python models: .py; properties: .yml/.yaml; seeds: .csv; docs blocks: .md).
+DBT_PARSED_SUFFIXES = {".sql", ".py", ".yml", ".yaml", ".csv", ".md"}
+DBT_MODEL_DIR_SUFFIXES = {".sql", ".yml", ".yaml", ".md"}
 # The Trino catalog that serves the Lakekeeper warehouse, and therefore every Flink Iceberg REST
 # catalog and every dbt relation in this repo (dbt/profiles.yml `database: iceberg`).
 ICEBERG_CATALOG = "iceberg"
@@ -1304,6 +1308,21 @@ def dbt_surface_errors(root: Path, properties: str) -> list[str]:
     project_dir = models_dir.parent
     for python_model in sorted(models_dir.rglob("*.py")):
         errors.append(f"{python_model.relative_to(root).as_posix()}: dbt Python models are not parsed for lineage")
+    # D-PII-6 re-review: dbt matches file extensions case-insensitively (find_matching uses
+    # re.IGNORECASE), while every discovery in this gate uses lowercase globs, so `leak.SQL` or
+    # `snap.YML` would be built or parsed by dbt and skipped here. Any file under the project whose
+    # extension case-folds to one dbt parses but is not lowercase fails closed (none exists today);
+    # dbt output directories are skipped. Model paths may hold only .sql models, .yml/.yaml properties
+    # and .md docs (a `{% docs %}` block writes nothing); .py fails above, anything else fails here.
+    output_dirs = [project_dir / name for name in DBT_CLEAN_TARGET_DIRS]
+    for path in sorted(project_dir.rglob("*")):
+        if not path.is_file() or any(base in path.parents for base in output_dirs):
+            continue
+        rel = path.relative_to(root).as_posix()
+        if path.suffix.lower() in DBT_PARSED_SUFFIXES and path.suffix != path.suffix.lower():
+            errors.append(f"{rel}: extension {path.suffix!r} is not lowercase; dbt matches extensions case-insensitively, so this file would be parsed but is not checked")
+        elif models_dir in path.parents and path.suffix not in DBT_MODEL_DIR_SUFFIXES and path.suffix.lower() != ".py":
+            errors.append(f"{rel}: unexpected file under the model paths (only .sql, .yml, .yaml and .md are reviewed)")
     try:
         project = yaml.safe_load((project_dir / "dbt_project.yml").read_text(encoding="utf-8")) or {}
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
@@ -2730,6 +2749,14 @@ EDGE_FIXTURE_CASES.update({
     "edges-dbt-unit-tests": ([("dbt/models/unit.yml", None, "unit_tests:\n  - name: t\n    model: visit_totals\n")], "top-level property key unit_tests is not reviewed"),
     "edges-dbt-second-model-path": ([(P, "model-paths: [models]", "model-paths: [models, more]"), ("dbt/more/snap.yml", None, "version: 2\n")],
                                     "must be exactly the one parsed model directory"),
+    # D-PII-6 re-review: dbt matches extensions case-insensitively.
+    "edges-dbt-model-uppercase-sql": ([("dbt/models/gold/leak.SQL", None, "select * from {{ source('lake', 'people') }}\n")], "extension '.SQL' is not lowercase"),
+    "edges-dbt-model-mixedcase-sql": ([("dbt/models/silver/leak.Sql", None, "select * from lake.people\n")], "extension '.Sql' is not lowercase"),
+    "edges-dbt-yaml-snapshot-uppercase": ([("dbt/models/snap.YML", None, "snapshots:\n  - name: people_snap\n    relation: source('lake', 'people')\n")],
+                                          "extension '.YML' is not lowercase"),
+    "edges-dbt-yaml-other-mixedcase": ([("dbt/other/snap.Yaml", None, "snapshots:\n  - name: people_snap\n    relation: source('lake', 'people')\n")],
+                                       "extension '.Yaml' is not lowercase"),
+    "edges-dbt-model-unexpected-file": ([("dbt/models/silver/leak.txt", None, "select 1\n")], "unexpected file under the model paths"),
 })
 
 

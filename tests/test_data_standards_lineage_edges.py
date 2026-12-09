@@ -305,6 +305,11 @@ class LineageEdgesTest(unittest.TestCase):
             "YAML snapshot": ([("dbt/models/snap.yml", None, "version: 2\nsnapshots:\n  - name: customers_snap\n    relation: source('lake', 'orders')\n"
                                 "    config: {schema: lake, database: iceberg, unique_key: order_id, strategy: check, check_cols: all}\n")],
                               "dbt/models/snap.yml: top-level property key snapshots is not reviewed"),
+            # D-PII-6 re-review: dbt matches extensions case-insensitively.
+            "uppercase .SQL model": ([("dbt/models/gold/leak.SQL", None, "select * from {{ source('lake', 'orders') }} join lake.customers c on true\n")],
+                                     "extension '.SQL' is not lowercase"),
+            "uppercase .YML snapshot": ([("dbt/models/snap.YML", None, "snapshots:\n  - name: customers_snap\n    relation: source('lake', 'orders')\n")],
+                                        "extension '.YML' is not lowercase"),
         }
         tracked = (AUDIT_MACROS, schema_name, project, "dbt/models/schema.yml")
         pristine = {relative: (self.root / relative).read_text(encoding="utf-8") for relative in tracked}
