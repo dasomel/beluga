@@ -239,6 +239,111 @@ class LineageEdgesTest(unittest.TestCase):
                 for path in created:
                     path.unlink()
 
+    def test_macro_bodies_seeds_and_singular_tests_fail_closed(self):
+        # D-PII-6: bodies of the allowed macros, seeds and singular tests were not parsed, so each of
+        # these edits on the real files used to pass derived_edge_errors.
+        project = "dbt/dbt_project.yml"
+        schema_name = "dbt/macros/generate_schema_name.sql"
+        ci_only = "    +enabled: \"{{ target.name == 'ci' }}\"\n"
+        cases = {
+            "audit hook copies customers": ([(AUDIT_MACROS, "{% set nodes = dbt_run_audit_nodes(results) %}",
+                                              "{% set nodes = dbt_run_audit_nodes(results) %}\n  insert into iceberg.lake.leak select * from iceberg.lake.customers;")],
+                                            "writes a relation other than {{ dbt_run_audit_relation() }}"),
+            "audit row reads customers": ([(AUDIT_MACROS, "{{ dbt_audit_literal(message[:512]) }}", "(select max(email) from iceberg.lake.customers)")],
+                                          "SQL names the dotted relation 'iceberg.lake.customers'"),
+            "audit relation retargeted": ([(AUDIT_MACROS, "schema='gold_shop'", "schema='lake'")], "api.Relation.create builds a relation other than"),
+            "audit relation concatenated": ([(AUDIT_MACROS, "identifier='dbt_run_audit'", "identifier='lake.' ~ 'customers'")], "can assemble a relation"),
+            "audit relation from fragments": ([(AUDIT_MACROS, "{% set nodes = [] %}", "{% set nodes = [] %}{% set t = 'lake' ~ '.' ~ 'customers' %}")],
+                                              "macro dbt_run_audit_nodes body differs from the reviewed body"),
+            "audit run_query": ([(AUDIT_MACROS, "{% set affected = result.adapter_response.get('rows_affected') %}",
+                                  "{% set affected = run_query(dbt_audit_literal(node.unique_id)) %}")], "call run_query() is not a reviewed macro-body construct"),
+            "audit statement block": ([(AUDIT_MACROS, "{% set nodes = dbt_run_audit_nodes(results) %}",
+                                        "{% call statement('leak') %}{{ dbt_run_audit_relation() }}{% endcall %}{% set nodes = dbt_run_audit_nodes(results) %}")],
+                                      "Jinja statement {% call %}"),
+            "audit get_relation": ([(AUDIT_MACROS, "{{ return(nodes) }}", "{{ return(adapter.get_relation(database='iceberg', schema='lake', identifier='customers')) }}")],
+                                   "call adapter.get_relation()"),
+            "audit raw env_var": ([(AUDIT_MACROS, "{{ dbt_audit_literal(message[:512]) }}", "{{ env_var('AUDIT_EXPR', 'null') }}")], "env_var() outside dbt_audit_literal()"),
+            "schema name sends models to lake": ([(schema_name, "{{ custom_schema_name | trim if custom_schema_name else target.schema }}", "{{ 'lake' }}")],
+                                                 "macro generate_schema_name body differs from the reviewed body"),
+            "schema name macro removed": ([(schema_name, "{% macro generate_schema_name(custom_schema_name, node) -%}", "{% macro dbt_audit_literal(value) -%}")],
+                                          "no reviewed generate_schema_name macro"),
+            "seeds enabled in production": ([(project, ci_only, "    +enabled: true\n")],
+                                            "seed orders_fixture builds iceberg.fixtures.orders_fixture in production, which is not a lineage node"),
+            "seed folder enabled in production": ([(project, "    +schema: fixtures\n", "    +schema: fixtures\n    prod:\n      +enabled: true\n      +schema: lake\n"),
+                                                   ("dbt/seeds/prod/customers_ref.csv", None, "customer_id,email\n1,a@example.com\n")],
+                                                  "seed customers_ref builds iceberg.lake.customers_ref in production"),
+            "seed in a non-default path": ([(project, "seed-paths: [seeds]", "seed-paths: [reference]"), (project, ci_only, ""),
+                                            ("dbt/reference/customers_ref.csv", None, "customer_id\n1\n")],
+                                           "seed customers_ref builds iceberg.fixtures.customers_ref in production"),
+            "seed properties": ([("dbt/models/seeds.yml", None, "version: 2\nseeds:\n  - name: orders_fixture\n    config: {enabled: true, schema: lake, alias: customers}\n")],
+                                "seed properties can change a seed's schema"),
+            "test run_query": ([("dbt/tests/leak.sql", None, "{{ run_query('insert into iceberg.gold_shop.leak select * from iceberg.lake.customers') }}\nselect 1 where false\n")],
+                               "unsupported Jinja expression"),
+            "test config materializes": ([("dbt/tests/leak.sql", None, "{{ config(schema='lake', materialized='table') }}\nselect * from {{ ref('orders') }} where false\n")],
+                                         "test config \"schema='lake'\" is not reviewed"),
+            "generic test store_failures": ([("dbt/models/schema.yml", "                severity: error\n", "                severity: error\n                store_failures: true\n")],
+                                            "store_failures writes test failures to a table"),
+            # D-PII-6 independent review.
+            "audit subscript call": ([(AUDIT_MACROS, "{{ return(nodes) }}", "{{ return(adapter['get_relation'](database='iceberg', schema='lake', identifier='customers')) }}")],
+                                     "call through a subscript or parenthesised expression"),
+            "audit parenthesised call": ([(AUDIT_MACROS, "{{ return(nodes) }}", "{{ return((adapter.get_relation)(database='iceberg', schema='lake', identifier='customers')) }}")],
+                                         "call through a subscript or parenthesised expression"),
+            "seed config under a same-name folder": ([(project, "    +schema: fixtures\n", "    +schema: fixtures\n    ref:\n      ref:\n        +enabled: true\n        +schema: lake\n"),
+                                                      ("dbt/seeds/ref/ref.csv", None, "customer_id\n1\n"), ("dbt/seeds/ref/ref/w.csv", None, "a\n1\n")],
+                                                     "seed ref builds iceberg.lake.ref in production, which is not a lineage node"),
+            "model config under a same-name folder": ([(project, "      +schema: silver_shop\n", "      +schema: silver_shop\n      orders:\n        +schema: gold_shop\n"),
+                                                       ("dbt/models/silver/orders/README.md", None, "notes\n")],
+                                                      "dbt model orders builds iceberg.gold_shop.orders, which is not a lineage node"),
+            "test write after WITH": ([("dbt/tests/leak.sql", None, "with x as (select 1 as a) insert into iceberg.gold_shop.leak select a from x\n")],
+                                      "a singular test may only read"),
+            # D-PII-6 delta review: versioned model with its own schema/alias.
+            "versioned model": ([("dbt/models/schema.yml", "  - name: daily_revenue\n",
+                                  "  - name: daily_revenue\n    latest_version: 2\n    versions:\n      - v: 2\n        defined_in: daily_revenue\n"
+                                  "        config: {schema: lake, alias: people_copy}\n")],
+                                "model daily_revenue property latest_version is not reviewed"),
+            # D-PII-6 re-review: a YAML snapshot copying lake.customers into an unregistered table.
+            "YAML snapshot": ([("dbt/models/snap.yml", None, "version: 2\nsnapshots:\n  - name: customers_snap\n    relation: source('lake', 'orders')\n"
+                                "    config: {schema: lake, database: iceberg, unique_key: order_id, strategy: check, check_cols: all}\n")],
+                              "dbt/models/snap.yml: top-level property key snapshots is not reviewed"),
+            # D-PII-6 re-review: dbt matches extensions case-insensitively.
+            "uppercase .SQL model": ([("dbt/models/gold/leak.SQL", None, "select * from {{ source('lake', 'orders') }} join lake.customers c on true\n")],
+                                     "extension '.SQL' is not lowercase"),
+            "uppercase .YML snapshot": ([("dbt/models/snap.YML", None, "snapshots:\n  - name: customers_snap\n    relation: source('lake', 'orders')\n")],
+                                        "extension '.YML' is not lowercase"),
+        }
+        tracked = (AUDIT_MACROS, schema_name, project, "dbt/models/schema.yml")
+        pristine = {relative: (self.root / relative).read_text(encoding="utf-8") for relative in tracked}
+        for name, (edits, needle) in cases.items():
+            with self.subTest(name):
+                for relative, text in pristine.items():
+                    (self.root / relative).write_text(text, encoding="utf-8")
+                created = []
+                for relative, old, new in edits:
+                    if old is None:
+                        (self.root / relative).parent.mkdir(parents=True, exist_ok=True)
+                        (self.root / relative).write_text(new, encoding="utf-8")
+                        created.append(self.root / relative)
+                    else:
+                        self.replace(relative, old, new)
+                self.assertReports(checker.derived_edge_errors(self.root, self.policy()), needle)
+                for path in created:
+                    path.unlink()
+
+    def test_registered_production_seed_must_be_a_root(self):
+        # D-PII-6: a production seed is accepted only as a registered root; a ref() to it is an edge.
+        self.replace("dbt/dbt_project.yml", "    +schema: fixtures\n", "    +schema: fixtures\n    prod:\n      +enabled: true\n      +schema: lake\n")
+        (self.root / "dbt/seeds/prod").mkdir(parents=True)
+        (self.root / "dbt/seeds/prod/regions.csv").write_text("region_id,name\n1,north\n", encoding="utf-8")
+        policy = self.policy()
+        seed = {"id": "iceberg.lake.regions", "metadata": {"classification": "internal"}, "columns": {}, "root": "Reviewed reference CSV."}
+        policy["tables"].append(seed)
+        self.assertEqual(checker.derived_edge_errors(self.root, policy), [])
+        self.replace(GOLD, "from {{ ref('orders') }}\n", "from {{ ref('orders') }}\njoin {{ ref('regions') }} r on true\n")
+        self.assertReports(checker.derived_edge_errors(self.root, policy), "iceberg.gold_shop.daily_revenue derived_from is missing iceberg.lake.regions")
+        seed.pop("root")
+        seed["derived_from"] = ["iceberg.lake.customers"]
+        self.assertReports(checker.derived_edge_errors(self.root, policy), "iceberg.lake.regions is built by a dbt seed in production and must declare root")
+
     def test_registry_file_is_unchanged_by_the_copy(self):
         # Guard against a test silently editing the real registry.
         self.assertEqual(

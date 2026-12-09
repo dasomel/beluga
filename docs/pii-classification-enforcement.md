@@ -56,7 +56,9 @@ must equal the edges derived from `files/flink-sql/*.sql` (`INSERT ... SELECT`),
 relations) and the Debezium connector JSON in `templates/*.yaml` (`table.include.list`). A defined list of constructs
 fails closed (hints, comma joins, `TABLE` queries, nested or quoted CTEs, CTAS, Jinja other than literal
 `ref()`/`source()`/`dbt.type_*()`, a Jinja delimiter inside a quoted string or elsewhere inside a tag, macro-path blocks
-other than the seven allowed macros, unreviewed `dbt_project.yml`
+other than the seven allowed macros, a body of an allowed macro other than its reviewed (hash-pinned) body or holding a
+relation construct, a seed that builds in production without being a registered root, a singular test with Jinja other
+than `ref()`/`source()`/a reviewed `config()` or with `store_failures`, unreviewed `dbt_project.yml`
 keys, packages, hooks, Python models, snapshots, Debezium keys outside an allowlist or another source database, connector
 configs or Strimzi connector/mirror resources (block, JSON, flow, quoted or `!!str` `kind`) outside the parsed files, ...);
 the exact list is in
@@ -65,11 +67,13 @@ can no longer be left out: a silver model joining `lake.customers` fails as a mi
 Still open: roots are declared-only (PostgreSQL tables and the application-produced `events.clickstream`); the check is
 table-level, so a column-level injection inside a declared edge is caught only by name (rule 3) and the renamed-column
 limit above stays open; writers outside the scanned sources are out of scope (SQL in Airflow DAGs, Flink jar jobs,
-ad-hoc Trino writes from any client), so an edge they create is caught neither as a missing edge nor by rule 2; for dbt
-macro paths only the top-level structure is checked, so the bodies of the allowed macros (including the audit hooks and
-`generate_schema_name`) and seeds are not parsed; and obfuscation is not detected where text is assembled later
-(render-time Helm expressions, YAML escapes, complex keys, block scalars and anchors/aliases, and Jinja string tricks such as `'lake.' ~ 'customers'` inside the allowed
-macro bodies).
+ad-hoc Trino writes from any client), so an edge they create is caught neither as a missing edge nor by rule 2; the
+allowed dbt macro bodies (including the audit hooks and `generate_schema_name`) are pinned to their reviewed text and
+scanned for relation constructs (D-PII-6), not interpreted, so what a reviewed body does rests on the review that set
+its hash (a relation assembled from fragments without a dot or keyword is rejected only by the pin); production seeds
+are resolved from `dbt_project.yml` only, assuming the production target is not named `ci`; and obfuscation is not
+detected where text is assembled later (render-time Helm expressions, YAML escapes, complex keys, block scalars and
+anchors/aliases).
 Real registry: `lake.customers` is `pii` (from `public.customers` through `cdc.shop.public.customers` and Flink job
 `cdc_customers`), and `silver_shop.orders`/`gold_shop.daily_revenue` derive from `lake.orders` (`internal`), so no
 `declassified_by` is needed or present. The D-DBT-17 note in `resources.yaml` agrees: silver keeps only the opaque

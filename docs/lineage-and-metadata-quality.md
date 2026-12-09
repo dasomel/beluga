@@ -83,11 +83,63 @@ neither listed here nor parsed are named under "Remaining limits".
     The file is lexed with the same quote- and bracket-aware lexer as the models, and a Jinja delimiter inside a quoted
     string (or anywhere else inside a tag), an unterminated tag or string, or unbalanced brackets fail, so a default
     argument such as `_a='%}{#'` cannot end a `{% macro %}` tag early and open a comment that hides a block placed
-    before the next macro. Only this top-level structure (which blocks exist, and the macro names) is checked; the
-    macro bodies are not parsed (see "Remaining limits").
-  - Test paths: only singular `.sql` tests outside `tests/generic`, with no `{% %}` tag and no `store_failures`.
+    before the next macro.
+  - Macro bodies (D-PII-6): each allowed macro's signature and body, with Jinja comments dropped and whitespace
+    collapsed, must hash (sha256) to its reviewed value in `DBT_REVIEWED_MACRO_BODIES`, so any edit to a body fails until
+    the checker is updated with it. What the reviewed bodies do: `generate_schema_name` returns the custom schema
+    verbatim (else `target.schema`); `dbt_run_audit_relation` builds the constant
+    `<target.database>.gold_shop.dbt_run_audit` with `api.Relation.create`; the three hook macros create that schema and
+    table and insert one row of run metadata per node from `results` (`env_var` values only through
+    `dbt_audit_literal`, which emits a quoted literal); none reads a table. Independently of the hash, a body fails on: a
+    Jinja statement other than `set`/`if`/`elif`/`else`/`for`/`do` (so `{% call statement() %}` fails); a call outside
+    the calls these bodies use today (so `ref`, `source`, `var`, `run_query`, `adapter.*`, `load_relation` and other
+    macros fail); a call through a subscript or a parenthesised expression (`adapter['get_relation'](...)`,
+    `(adapter.get_relation)(...)`), a string-keyed subscript or the `attr` filter; any reference to `adapter`, `api`,
+    `context`, `builtins`, `modules`, `exceptions` or `graph` other than the audit `api.Relation.create`;
+    `api.Relation.create` with other arguments; `env_var()` outside `dbt_audit_literal()`; a Jinja string
+    holding a dotted identifier fragment or a SQL keyword (`'lake.' ~ 'customers'`); and, in the SQL text outside Jinja,
+    a dotted relation, an `insert into`/`create table`/`create schema` whose target is not
+    `{{ dbt_run_audit_relation() }}`, or any other reading or DDL/DML keyword. `generate_schema_name` must be defined
+    (dbt's builtin prefixes `target.schema`, which the schema rules above do not model) and no macro may be defined twice.
+  - Seeds (D-PII-6): every file under `seed-paths` (default `seeds`, non-default paths included) must be a `.csv`
+    (a YAML properties file there fails), and a `seeds:` properties block in a model properties file fails, so a seed's
+    config comes only from `seeds.<project>` in `dbt_project.yml`, where `alias`, `database` and other keys already fail.
+    Each seed's `enabled` and `schema` are resolved as dbt matches the config tree, along the fqn
+    `[project, *folders, seed name]` with the deepest match winning, so a key equal to the seed's name under a
+    same-name folder applies too (`x` and `+x` on one level fail). The model `+schema` lookup follows the same fqn rule
+    (`[project, *folders, model name]`). A seed
+    with `enabled: false` or exactly `"{{ target.name == 'ci' }}"` is a CI fixture and builds nothing in production (the
+    two seeds today). Every other seed builds `iceberg.<schema>.<seed>`: its schema must be a literal (or the production
+    branch of a CI switch), the node must be registered (and so carries a classification), it must declare `root`, and a
+    `ref()` to it is a derived edge. Any other `enabled` value fails.
+  - Test paths: only singular `.sql` tests outside `tests/generic`, with no `store_failures`. Their Jinja is lexed with
+    the same lexer: any statement fails, and the only expressions are literal `ref()`/`source()`/`dbt.type_*()` and
+    `config()` with `enabled` (`target.name == 'ci'` or a boolean) and `severity` (`'error'`/`'warn'`), so
+    `store_failures`, `schema`, `alias`, `materialized`, hooks, `run_query`, `var` and macros fail. The SQL must be one
+    `SELECT`/`WITH` query (dbt runs it as a subquery, so it cannot write), and a DML/DDL word anywhere in it (`insert`,
+    `update`, `delete`, `merge`, `create`, `drop`, `alter`, `truncate`, `grant`, `revoke`, `call`, `execute`, `copy`,
+    `unload`, outside literals and quoted identifiers) fails too, so `with x as (...) insert into ...` does not pass on
+    shape alone. `store_failures` anywhere in a model
+    properties file (a generic test `config:`) or in `dbt_project.yml` fails.
   - Any file under the snapshot or analysis paths; `packages.yml`, `dependencies.yml`, `package-lock.yml` or
     `dbt_packages/`.
+  - Property YAML (D-PII-6 review): dbt parses property files in every resource path, and dbt-core 1.9+ builds a
+    `snapshots:` entry from any of them (a YAML snapshot writes a table). The seed, test, macro, snapshot and analysis
+    paths already reject YAML files; every other `.yml`/`.yaml` under the dbt project directory (except
+    `dbt_project.yml`, `profiles.yml` and the `target`/`logs` clean targets) may hold only the top-level keys used today,
+    `version`, `models` and `sources`. So `snapshots`, `seeds`, `unit_tests`, `exposures`, `semantic_models`,
+    `metrics`, `saved_queries`, `groups`, `analyses` and `macros` fail closed, and `model-paths` must be exactly the one
+    parsed model directory.
+  - Extensions (D-PII-6 review): dbt matches file extensions case-insensitively, while every discovery in this gate
+    uses lowercase globs. Any file under the dbt project (outside the `target`/`logs` output directories) whose
+    extension case-folds to one dbt parses (`.sql`, `.py`, `.yml`, `.yaml`, `.csv`, `.md`) but is not lowercase fails
+    closed (`leak.SQL`, `snap.YML`; none exists today), so "`.yml`/`.yaml`" and "`.sql`" in the rules above cover
+    every case. The model path may hold only `.sql`, `.yml`, `.yaml` and `.md` files (a `{% docs %}` block writes
+    nothing; `.py` fails as a Python model); any other file there fails. Files dbt ignores by name (`.`, `#`, `~`
+    prefixes) are still scanned, which is stricter than dbt. Flink SQL and Debezium templates do not need this rule:
+    `14-flink-jobs.yaml` loads exactly `files/flink-sql/<job>.sql` for a fixed job list with `.Files.Get` (exact
+    names), and a `connector.class` in any file under `gitops/` other than a parsed `templates/*.yaml` already fails
+    (so a `templates/x.YAML` that Helm would render is covered).
   - `dbt_project.yml`: a top-level key other than the fifteen the project uses today (so `dispatch`, `vars`,
     `analysis-paths`, `snapshot-paths`, `docs-paths`, `query-comment`, `on-run-start`, ... fail). Under `models`, `seeds`
     and `data_tests`, only the project's own name, and below it every key must be either an allowed config key with or
@@ -95,7 +147,14 @@ neither listed here nor parsed are named under "Remaining limits".
     `severity`) or a folder that exists under the matching paths (so `alias`, `+alias`, `database`, `sql_header` and hooks
     fail). Both `schema` and `+schema` on one folder fail as ambiguous.
   - A model-level `config:` with `alias`, `schema`, `database`, `materialized`, `sql_header` or hooks in a properties
-    file (`config()` in model SQL already fails); a Python model (`models/**/*.py`); `pre-hook`/`post-hook` anywhere in
+    file (`config()` in model SQL already fails). Model properties are allowlisted (D-PII-6 review): a model entry may
+    hold only `name`, `description`, `columns`, `data_tests`/`tests`, `config`, `meta`, `docs`, `tags`, `access`,
+    `group`, `contract`, `constraints` and `deprecation_date` (none changes which relation it writes; `constraints` and
+    `contract` add DDL constraints to the same relation), so `versions`/`latest_version` fail (a versioned model builds
+    `<model>_v<N>` with its own config, alias and schema; none is used today), and a model-level `config:` may hold only
+    `enabled`, `tags`, `meta`, `docs`, `persist_docs`, `contract`, `access` and `group` (so `catalog_name`, `properties`,
+    incremental settings and `grants` fail). Column entries (`columns[]`, including a column `config:`) are not checked:
+    they describe or test a column and cannot change the relation a model writes. A Python model (`models/**/*.py`); `pre-hook`/`post-hook` anywhere in
     the project or model directory; `on-run-end` other than the three reviewed D-DBT-16 audit hooks.
 - Debezium: the config is decoded with `json.loads` (escaped keys and key order cannot hide a setting) and duplicate keys
   fail. Any key outside the allowlist of the keys the shop connector uses today fails (`transforms`, predicates,
@@ -136,20 +195,22 @@ two dbt models, two CDC topics); the registry needed no correction.
   propagation: SQL in Airflow DAGs (for example a `TrinoOperator` `INSERT ... SELECT` from `lake.customers` into a gold
   table), Flink jar jobs (anything not in `files/flink-sql/*.sql`), and ad-hoc Trino writes (`INSERT`, CTAS, `MERGE` from
   the Trino CLI, Superset SQL Lab or any client). Only access control and review bound them.
-- dbt macro paths: only the top-level structure of each file is checked (that it holds nothing but `{% macro %}` blocks
-  with the seven allowed names, and comments); the bodies of the seven allowed macros are not parsed. In particular the
-  three allowed `on-run-end` audit hooks
-  run `dbt_run_audit_*` macros that write `gold_shop.dbt_run_audit`, which is not a lineage node, and
-  `generate_schema_name` decides every model's schema; a changed body (for example one that copies a governed table into
-  the audit table, or sends `gold_shop` models to `lake`) is not caught; review covers it like any SQL. Seeds (CI-only
-  today), the SQL of singular tests, and exposures are not parsed.
+- dbt macro bodies (D-PII-6): a changed body of an allowed macro now fails (hash pin) and the relation constructs
+  above fail even under an updated pin. Still open: the pin proves only that a body is the reviewed one; what it does
+  was established by reading it. The audit hooks write `gold_shop.dbt_run_audit` (run metadata, not a lineage node). A
+  relation assembled from fragments without a dot or keyword (`'lake' ~ '.' ~ 'customers'`, or
+  `['lake', 'people'] | join('.')`; `join` stays allowed because the audit insert uses it to format a relation name
+  inside a quoted literal) or carried in a variable is not detected by the construct scan alone; only the pin rejects it, so a reviewer who updates a hash must read the
+  body. Seeds: production seeds are resolved from `dbt_project.yml` only; the production target is assumed not to be
+  named `ci` (the DAG passes `--target trino`, not checked here), and a CLI `--vars`, `--select`/`--exclude` or
+  `--store-failures` flag in the orchestrator command is out of scope (writers outside the scanned sources). The SQL of a
+  singular test is not parsed for relations (it only reads). Exposures are not parsed (they write nothing).
 - Deliberate obfuscation is not detected where the text is assembled or decoded later: a Helm expression that builds
   `connector.class`, a class name or a Kafka Connect `kind` at render time (for example
   `printf "%s.%s" "connector" "class"` or `kind: {{ printf "Kafka%s" "Connector" }}`), a YAML escape in a double-quoted
   value (`"Kafka\x43onnector"`), a YAML complex key (`? kind`), a block scalar (`kind: >-` with the value on the
   next line) or an anchor/alias (`kind: *k`) passes the text scan. Jinja string tricks inside the
-  bodies of the allowed dbt macros are not detected either: a relation name assembled from strings
-  (`'lake.' ~ 'customers'`), string escapes, filters such as `replace`, or `run_query()` on such a string. (A Jinja
+  bodies of the allowed dbt macros are caught by the body pin (D-PII-6), not by parsing them (see above). (A Jinja
   delimiter inside a string in any tag, and every model expression other than literal `ref()`/`source()`/`dbt.type_*()`,
   already fail.) SQL that is invalid for Trino or Flink is not rejected as such (it fails at runtime).
 - Kafka: only the Debezium connector JSON in `templates/*.yaml` is parsed. Topics written by applications are covered
@@ -160,11 +221,16 @@ two dbt models, two CDC topics); the registry needed no correction.
   source host, database and Kafka bootstrap names are constants in the checker, cross-checked against the seed and Flink
   job templates.
 
-Tests: 112 derived-edge self-test fixtures in the checker (one conforming; 111 negative: the rules above, each bypass
-from the four D-PII-4/D-PII-5 reviews, missing and extra edges, a derived root) and
+Tests: 162 derived-edge self-test fixtures in the checker (four conforming; 158 negative: the rules above, each bypass
+from the four D-PII-4/D-PII-5 reviews, missing and extra edges, a derived root, and 47 D-PII-6 cases for macro bodies,
+seeds, singular tests, model properties, property files and extension case, 18 of them from its reviews) and
 `tests/test_data_standards_lineage_edges.py` (in `make validate`), which edits copies of the real files: a silver model
 joining `lake.customers` fails as a missing edge and, once declared, as PII propagation; the reviews' bypasses applied to
-the real files fail closed (54 sub-cases).
+the real files fail closed (54 sub-cases); D-PII-6 edits to the real macro bodies, seed config and tests fail closed
+(27 sub-cases: the first 18 all accepted by the origin/main checker; the 5 review cases accepted by the first D-PII-6
+commit `f44cc77`, the two macro ones apart from its hash pin; a versioned model with its own `schema`/`alias`, accepted
+by `89d2900` and every earlier commit; a YAML snapshot in a property file, accepted by `211c969` and every earlier
+commit; a `.SQL` model and a `.YML` snapshot, accepted by `27c7bf6` and every earlier commit), and a registered production seed passes only as a root.
 Evidence grade: static.
 
 Related: [`medallion-architecture.md`](medallion-architecture.md) (sections 5.1, 5.2, 6), [`data-standards.md`](data-standards.md),
