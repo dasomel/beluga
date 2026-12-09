@@ -114,7 +114,13 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
     `schema`, `column_types`; data_tests: `severity`)이거나 해당 경로 아래에 실제로 있는 폴더여야 한다(`alias`, `+alias`,
     `database`, `sql_header`, 훅은 실패). 한 폴더에 `schema`와 `+schema`가 함께 있으면 모호하므로 실패한다.
   - 속성 파일에서 `alias`, `schema`, `database`, `materialized`, `sql_header`, 훅을 가진 모델 수준 `config:`(모델 SQL의
-    `config()`는 이미 실패). Python 모델(`models/**/*.py`). 프로젝트나 모델 디렉터리 어디든 있는 `pre-hook`/`post-hook`.
+    `config()`는 이미 실패). 모델 속성은 허용 목록으로 검사한다(D-PII-6 리뷰): 모델 항목에는 `name`, `description`, `columns`,
+    `data_tests`/`tests`, `config`, `meta`, `docs`, `tags`, `access`, `group`, `contract`, `constraints`,
+    `deprecation_date`만 둘 수 있으므로(어느 것도 모델이 쓰는 릴레이션을 바꾸지 않는다. `constraints`와 `contract`는 같은
+    릴레이션에 DDL 제약을 더한다) `versions`/`latest_version`은 실패하고(버전 모델은 자체 config·alias·schema로
+    `<model>_v<N>`을 만든다. 현재 쓰지 않는다), 모델 수준 `config:`에는 `enabled`, `tags`, `meta`, `docs`, `persist_docs`,
+    `contract`, `access`, `group`만 둘 수 있다(따라서 `catalog_name`, `properties`, 증분 설정, `grants`는 실패). 컬럼 항목
+    (`columns[]`, 컬럼 `config:` 포함)은 검사하지 않는다: 컬럼을 설명·테스트할 뿐 모델이 쓰는 릴레이션을 바꿀 수 없다. Python 모델(`models/**/*.py`). 프로젝트나 모델 디렉터리 어디든 있는 `pre-hook`/`post-hook`.
     검토된 D-DBT-16 감사 훅 3개가 아닌 `on-run-end`.
 - Debezium: 설정을 `json.loads`로 디코드하므로(이스케이프한 키나 키 순서로 설정을 숨길 수 없다) 중복 키는 실패한다. 현재
   shop 커넥터가 쓰는 키 허용 목록 밖의 모든 키(`transforms`, predicates, `topic.naming.strategy`,
@@ -170,12 +176,13 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
   (dbt id 규칙과 같은 가정). Debezium 토픽은 `<prefix>.<schema>.<table>`이다(기본 명명. 이를 바꾸는 설정은 모두 허용 목록 밖).
   기대하는 소스 호스트·데이터베이스와 Kafka bootstrap 이름은 검사기의 상수이며, 시드와 Flink 잡 템플릿과 대조한다.
 
-테스트: 검사기의 간선 자체 테스트 픽스처 151개(정상 4개, 부정 147개: 위의 규칙, 네 차례 D-PII-4/D-PII-5 리뷰의 우회 각각, 빠지거나
-남는 간선, 도출되는 루트, 매크로 본문·시드·단일 테스트에 대한 D-PII-6 사례 36개, 그중 7개는 독립 리뷰에서 나옴)와 실제 파일 사본을 변형하는
+테스트: 검사기의 간선 자체 테스트 픽스처 153개(정상 4개, 부정 149개: 위의 규칙, 네 차례 D-PII-4/D-PII-5 리뷰의 우회 각각, 빠지거나
+남는 간선, 도출되는 루트, 매크로 본문·시드·단일 테스트·모델 속성에 대한 D-PII-6 사례 38개, 그중 9개는 리뷰에서 나옴)와 실제 파일 사본을 변형하는
 `tests/test_data_standards_lineage_edges.py`(`make validate`에 포함): `lake.customers`를 조인하는 silver 모델은 빠진 간선으로
 실패하고, 선언하면 PII 전파로 실패한다. 리뷰의 우회를 실제 파일에 적용하면 실패 폐쇄한다(하위 사례 54개). 실제 매크로 본문,
-시드 설정, 테스트에 대한 D-PII-6 편집은 실패 폐쇄하며(하위 사례 23개: 앞의 18개는 모두 origin/main 검사기가 통과시켰고, 리뷰
-사례 5개는 첫 D-PII-6 커밋 `f44cc77`이 통과시켰다. 매크로 2개는 해시 고정을 빼면), 등록된 프로덕션
+시드 설정, 테스트에 대한 D-PII-6 편집은 실패 폐쇄하며(하위 사례 24개: 앞의 18개는 모두 origin/main 검사기가 통과시켰고, 리뷰
+사례 5개는 첫 D-PII-6 커밋 `f44cc77`이 통과시켰다(매크로 2개는 해시 고정을 빼면). 자체 `schema`/`alias`를 가진 버전 모델은
+`89d2900`과 그 이전 모든 커밋이 통과시켰다), 등록된 프로덕션
 시드는 루트일 때만 통과한다. 증거 등급: 정적.
 
 관련 문서: [`medallion-architecture-ko.md`](medallion-architecture-ko.md)(5.1, 5.2, 6절), [`data-standards-ko.md`](data-standards-ko.md),

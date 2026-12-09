@@ -296,6 +296,11 @@ class LineageEdgesTest(unittest.TestCase):
                                                       "dbt model orders builds iceberg.gold_shop.orders, which is not a lineage node"),
             "test write after WITH": ([("dbt/tests/leak.sql", None, "with x as (select 1 as a) insert into iceberg.gold_shop.leak select a from x\n")],
                                       "a singular test may only read"),
+            # D-PII-6 delta review: versioned model with its own schema/alias.
+            "versioned model": ([("dbt/models/schema.yml", "  - name: daily_revenue\n",
+                                  "  - name: daily_revenue\n    latest_version: 2\n    versions:\n      - v: 2\n        defined_in: daily_revenue\n"
+                                  "        config: {schema: lake, alias: people_copy}\n")],
+                                "model daily_revenue property latest_version is not reviewed"),
         }
         tracked = (AUDIT_MACROS, schema_name, project, "dbt/models/schema.yml")
         pristine = {relative: (self.root / relative).read_text(encoding="utf-8") for relative in tracked}

@@ -979,6 +979,17 @@ DBT_ALLOWED_PROJECT_CONFIG = {
 }
 # Model-level `config:` keys in a properties file that change where or what a model writes.
 DBT_FORBIDDEN_MODEL_CONFIG = {"alias", "schema", "database", "pre_hook", "post_hook", "pre-hook", "post-hook", "sql_header", "materialized"}
+# D-PII-6 review: model properties are allowlisted. These keys describe, test, document or govern a
+# model and do not change which relation it writes or what it reads (`constraints`/`contract` add
+# DDL constraints to the same relation). `versions`/`latest_version` (versioned relations with their
+# own config) and every other key fail closed; none is used today.
+DBT_ALLOWED_MODEL_PROPERTY_KEYS = {
+    "name", "description", "columns", "data_tests", "tests", "config", "meta", "docs", "tags",
+    "access", "group", "contract", "constraints", "deprecation_date",
+}
+# Model-level `config:` keys allowed besides the forbidden ones failing above: metadata only. Anything
+# else (catalog_name, properties/location, incremental settings, grants, ...) fails closed.
+DBT_ALLOWED_MODEL_CONFIG = {"enabled", "tags", "meta", "docs", "persist_docs", "contract", "access", "group"}
 # The Trino catalog that serves the Lakekeeper warehouse, and therefore every Flink Iceberg REST
 # catalog and every dbt relation in this repo (dbt/profiles.yml `database: iceberg`).
 ICEBERG_CATALOG = "iceberg"
@@ -1360,11 +1371,22 @@ def dbt_surface_errors(root: Path, properties: str) -> list[str]:
         except (OSError, UnicodeError, yaml.YAMLError):
             continue  # dbt_edges reports unreadable properties
         for model in (data.get("models") if isinstance(data, dict) else None) or []:
-            config = model.get("config") if isinstance(model, dict) else None
+            rel = properties_file.relative_to(root).as_posix()
+            if not isinstance(model, dict):
+                errors.append(f"{rel}: a model entry is not a mapping")
+                continue
+            # D-PII-6 review: `versions`/`latest_version` build other relations (`<model>_v<N>`, with
+            # their own per-version config, alias and schema) that the edge derivation does not model,
+            # and any other unreviewed key fails closed.
+            for key in sorted(set(model) - DBT_ALLOWED_MODEL_PROPERTY_KEYS, key=str):
+                errors.append(f"{rel}: model {model.get('name')} property {key} is not reviewed (versions/latest_version build other relations); not parsed for lineage")
+            config = model.get("config")
             if isinstance(config, dict) and set(config) & DBT_FORBIDDEN_MODEL_CONFIG:
-                errors.append(f"{properties_file.relative_to(root).as_posix()}: model {model.get('name')} config {sorted(set(config) & DBT_FORBIDDEN_MODEL_CONFIG)} changes what it writes; not parsed for lineage")
+                errors.append(f"{rel}: model {model.get('name')} config {sorted(set(config) & DBT_FORBIDDEN_MODEL_CONFIG)} changes what it writes; not parsed for lineage")
+            elif isinstance(config, dict) and set(config) - DBT_ALLOWED_MODEL_CONFIG:
+                errors.append(f"{rel}: model {model.get('name')} config {sorted(set(config) - DBT_ALLOWED_MODEL_CONFIG, key=str)} is not reviewed and may change what it writes; not parsed for lineage")
             elif config is not None and not isinstance(config, dict):
-                errors.append(f"{properties_file.relative_to(root).as_posix()}: model {model.get('name')} config is not a mapping")
+                errors.append(f"{rel}: model {model.get('name')} config is not a mapping")
     for path_key, default, what in (("snapshot-paths", "snapshots", "snapshots"), ("analysis-paths", "analyses", "analyses")):
         for extra_dir in project.get(path_key) or [default]:
             directory = project_dir / str(extra_dir)
@@ -2664,6 +2686,13 @@ EDGE_FIXTURE_CASES.update({
                                  "dbt model person_visits builds iceberg.lake.person_visits, which is not a lineage node"),
     "edges-dbt-test-write-after-with": ([("dbt/tests/leak.sql", None, "with x as (select 1 as a) insert into iceberg.lake.places select a from x\n")],
                                         "a singular test may only read; 'insert'"),
+    # D-PII-6 delta review: a versioned model builds `<model>_v<N>` with its own config.
+    "edges-dbt-model-versions": ([("dbt/models/schema.yml", "  - name: visit_totals\n",
+                                   "  - name: visit_totals\n    latest_version: 2\n    versions:\n      - v: 2\n        defined_in: visit_totals\n"
+                                   "        config: {schema: lake, alias: people_copy}\n")],
+                                 "model visit_totals property latest_version is not reviewed"),
+    "edges-dbt-model-unreviewed-config": ([("dbt/models/schema.yml", "  - name: visit_totals\n", "  - name: visit_totals\n    config: {catalog_name: other}\n")],
+                                          "config ['catalog_name'] is not reviewed"),
 })
 
 

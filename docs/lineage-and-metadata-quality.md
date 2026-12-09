@@ -130,7 +130,14 @@ neither listed here nor parsed are named under "Remaining limits".
     `severity`) or a folder that exists under the matching paths (so `alias`, `+alias`, `database`, `sql_header` and hooks
     fail). Both `schema` and `+schema` on one folder fail as ambiguous.
   - A model-level `config:` with `alias`, `schema`, `database`, `materialized`, `sql_header` or hooks in a properties
-    file (`config()` in model SQL already fails); a Python model (`models/**/*.py`); `pre-hook`/`post-hook` anywhere in
+    file (`config()` in model SQL already fails). Model properties are allowlisted (D-PII-6 review): a model entry may
+    hold only `name`, `description`, `columns`, `data_tests`/`tests`, `config`, `meta`, `docs`, `tags`, `access`,
+    `group`, `contract`, `constraints` and `deprecation_date` (none changes which relation it writes; `constraints` and
+    `contract` add DDL constraints to the same relation), so `versions`/`latest_version` fail (a versioned model builds
+    `<model>_v<N>` with its own config, alias and schema; none is used today), and a model-level `config:` may hold only
+    `enabled`, `tags`, `meta`, `docs`, `persist_docs`, `contract`, `access` and `group` (so `catalog_name`, `properties`,
+    incremental settings and `grants` fail). Column entries (`columns[]`, including a column `config:`) are not checked:
+    they describe or test a column and cannot change the relation a model writes. A Python model (`models/**/*.py`); `pre-hook`/`post-hook` anywhere in
     the project or model directory; `on-run-end` other than the three reviewed D-DBT-16 audit hooks.
 - Debezium: the config is decoded with `json.loads` (escaped keys and key order cannot hide a setting) and duplicate keys
   fail. Any key outside the allowlist of the keys the shop connector uses today fails (`transforms`, predicates,
@@ -197,14 +204,15 @@ two dbt models, two CDC topics); the registry needed no correction.
   source host, database and Kafka bootstrap names are constants in the checker, cross-checked against the seed and Flink
   job templates.
 
-Tests: 151 derived-edge self-test fixtures in the checker (four conforming; 147 negative: the rules above, each bypass
-from the four D-PII-4/D-PII-5 reviews, missing and extra edges, a derived root, and 36 D-PII-6 cases for macro bodies,
-seeds and singular tests, seven of them from its independent review) and
+Tests: 153 derived-edge self-test fixtures in the checker (four conforming; 149 negative: the rules above, each bypass
+from the four D-PII-4/D-PII-5 reviews, missing and extra edges, a derived root, and 38 D-PII-6 cases for macro bodies,
+seeds, singular tests and model properties, nine of them from its reviews) and
 `tests/test_data_standards_lineage_edges.py` (in `make validate`), which edits copies of the real files: a silver model
 joining `lake.customers` fails as a missing edge and, once declared, as PII propagation; the reviews' bypasses applied to
 the real files fail closed (54 sub-cases); D-PII-6 edits to the real macro bodies, seed config and tests fail closed
-(23 sub-cases: the first 18 all accepted by the origin/main checker; the 5 review cases accepted by the first D-PII-6
-commit `f44cc77`, the two macro ones apart from its hash pin), and a registered production seed passes only as a root.
+(24 sub-cases: the first 18 all accepted by the origin/main checker; the 5 review cases accepted by the first D-PII-6
+commit `f44cc77`, the two macro ones apart from its hash pin; a versioned model with its own `schema`/`alias`, accepted
+by `89d2900` and every earlier commit), and a registered production seed passes only as a root.
 Evidence grade: static.
 
 Related: [`medallion-architecture.md`](medallion-architecture.md) (sections 5.1, 5.2, 6), [`data-standards.md`](data-standards.md),
