@@ -108,6 +108,12 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
     `revoke`, `call`, `execute`, `copy`, `unload`)가 있어도 실패하므로 `with x as (...) insert into ...`가 모양만으로 통과하지 않는다. 모델 속성
     파일(일반 테스트 `config:`)이나 `dbt_project.yml` 어디든 있는 `store_failures`는 실패한다.
   - 스냅숏·analysis 경로 아래의 모든 파일. `packages.yml`, `dependencies.yml`, `package-lock.yml`, `dbt_packages/`.
+  - 속성 YAML(D-PII-6 리뷰): dbt는 모든 리소스 경로의 속성 파일을 파싱하며, dbt-core 1.9+는 그 어느 파일의 `snapshots:`
+    항목으로도 스냅숏을 만든다(YAML 스냅숏은 테이블을 쓴다). 시드·테스트·매크로·스냅숏·analysis 경로는 이미 YAML 파일을
+    거부하고, dbt 프로젝트 디렉터리 아래 그 밖의 모든 `.yml`/`.yaml`(`dbt_project.yml`, `profiles.yml`, clean target인
+    `target`/`logs` 제외)은 현재 쓰는 최상위 키 `version`, `models`, `sources`만 가질 수 있다. 따라서 `snapshots`, `seeds`,
+    `unit_tests`, `exposures`, `semantic_models`, `metrics`, `saved_queries`, `groups`, `analyses`, `macros`는 실패 폐쇄하며,
+    `model-paths`는 파싱하는 모델 디렉터리 하나와 정확히 같아야 한다.
   - `dbt_project.yml`: 프로젝트가 현재 쓰는 15개 이외의 최상위 키(`dispatch`, `vars`, `analysis-paths`, `snapshot-paths`,
     `docs-paths`, `query-comment`, `on-run-start` 등은 실패). `models`, `seeds`, `data_tests` 아래에는 프로젝트 자신의 이름만
     있어야 하고, 그 아래 모든 키는 `+`가 있든 없든 허용된 설정 키(models: `materialized`, `schema`, `enabled`; seeds: `enabled`,
@@ -176,13 +182,13 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
   (dbt id 규칙과 같은 가정). Debezium 토픽은 `<prefix>.<schema>.<table>`이다(기본 명명. 이를 바꾸는 설정은 모두 허용 목록 밖).
   기대하는 소스 호스트·데이터베이스와 Kafka bootstrap 이름은 검사기의 상수이며, 시드와 Flink 잡 템플릿과 대조한다.
 
-테스트: 검사기의 간선 자체 테스트 픽스처 153개(정상 4개, 부정 149개: 위의 규칙, 네 차례 D-PII-4/D-PII-5 리뷰의 우회 각각, 빠지거나
-남는 간선, 도출되는 루트, 매크로 본문·시드·단일 테스트·모델 속성에 대한 D-PII-6 사례 38개, 그중 9개는 리뷰에서 나옴)와 실제 파일 사본을 변형하는
+테스트: 검사기의 간선 자체 테스트 픽스처 157개(정상 4개, 부정 153개: 위의 규칙, 네 차례 D-PII-4/D-PII-5 리뷰의 우회 각각, 빠지거나
+남는 간선, 도출되는 루트, 매크로 본문·시드·단일 테스트·모델 속성·속성 파일에 대한 D-PII-6 사례 42개, 그중 13개는 리뷰에서 나옴)와 실제 파일 사본을 변형하는
 `tests/test_data_standards_lineage_edges.py`(`make validate`에 포함): `lake.customers`를 조인하는 silver 모델은 빠진 간선으로
 실패하고, 선언하면 PII 전파로 실패한다. 리뷰의 우회를 실제 파일에 적용하면 실패 폐쇄한다(하위 사례 54개). 실제 매크로 본문,
-시드 설정, 테스트에 대한 D-PII-6 편집은 실패 폐쇄하며(하위 사례 24개: 앞의 18개는 모두 origin/main 검사기가 통과시켰고, 리뷰
+시드 설정, 테스트에 대한 D-PII-6 편집은 실패 폐쇄하며(하위 사례 25개: 앞의 18개는 모두 origin/main 검사기가 통과시켰고, 리뷰
 사례 5개는 첫 D-PII-6 커밋 `f44cc77`이 통과시켰다(매크로 2개는 해시 고정을 빼면). 자체 `schema`/`alias`를 가진 버전 모델은
-`89d2900`과 그 이전 모든 커밋이 통과시켰다), 등록된 프로덕션
+`89d2900`과 그 이전 모든 커밋이, 속성 파일의 YAML 스냅숏은 `211c969`와 그 이전 모든 커밋이 통과시켰다), 등록된 프로덕션
 시드는 루트일 때만 통과한다. 증거 등급: 정적.
 
 관련 문서: [`medallion-architecture-ko.md`](medallion-architecture-ko.md)(5.1, 5.2, 6절), [`data-standards-ko.md`](data-standards-ko.md),

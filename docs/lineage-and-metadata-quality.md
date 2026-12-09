@@ -123,6 +123,13 @@ neither listed here nor parsed are named under "Remaining limits".
     properties file (a generic test `config:`) or in `dbt_project.yml` fails.
   - Any file under the snapshot or analysis paths; `packages.yml`, `dependencies.yml`, `package-lock.yml` or
     `dbt_packages/`.
+  - Property YAML (D-PII-6 review): dbt parses property files in every resource path, and dbt-core 1.9+ builds a
+    `snapshots:` entry from any of them (a YAML snapshot writes a table). The seed, test, macro, snapshot and analysis
+    paths already reject YAML files; every other `.yml`/`.yaml` under the dbt project directory (except
+    `dbt_project.yml`, `profiles.yml` and the `target`/`logs` clean targets) may hold only the top-level keys used today,
+    `version`, `models` and `sources`. So `snapshots`, `seeds`, `unit_tests`, `exposures`, `semantic_models`,
+    `metrics`, `saved_queries`, `groups`, `analyses` and `macros` fail closed, and `model-paths` must be exactly the one
+    parsed model directory.
   - `dbt_project.yml`: a top-level key other than the fifteen the project uses today (so `dispatch`, `vars`,
     `analysis-paths`, `snapshot-paths`, `docs-paths`, `query-comment`, `on-run-start`, ... fail). Under `models`, `seeds`
     and `data_tests`, only the project's own name, and below it every key must be either an allowed config key with or
@@ -204,15 +211,16 @@ two dbt models, two CDC topics); the registry needed no correction.
   source host, database and Kafka bootstrap names are constants in the checker, cross-checked against the seed and Flink
   job templates.
 
-Tests: 153 derived-edge self-test fixtures in the checker (four conforming; 149 negative: the rules above, each bypass
-from the four D-PII-4/D-PII-5 reviews, missing and extra edges, a derived root, and 38 D-PII-6 cases for macro bodies,
-seeds, singular tests and model properties, nine of them from its reviews) and
+Tests: 157 derived-edge self-test fixtures in the checker (four conforming; 153 negative: the rules above, each bypass
+from the four D-PII-4/D-PII-5 reviews, missing and extra edges, a derived root, and 42 D-PII-6 cases for macro bodies,
+seeds, singular tests, model properties and property files, 13 of them from its reviews) and
 `tests/test_data_standards_lineage_edges.py` (in `make validate`), which edits copies of the real files: a silver model
 joining `lake.customers` fails as a missing edge and, once declared, as PII propagation; the reviews' bypasses applied to
 the real files fail closed (54 sub-cases); D-PII-6 edits to the real macro bodies, seed config and tests fail closed
-(24 sub-cases: the first 18 all accepted by the origin/main checker; the 5 review cases accepted by the first D-PII-6
+(25 sub-cases: the first 18 all accepted by the origin/main checker; the 5 review cases accepted by the first D-PII-6
 commit `f44cc77`, the two macro ones apart from its hash pin; a versioned model with its own `schema`/`alias`, accepted
-by `89d2900` and every earlier commit), and a registered production seed passes only as a root.
+by `89d2900` and every earlier commit; a YAML snapshot in a property file, accepted by `211c969` and every earlier
+commit), and a registered production seed passes only as a root.
 Evidence grade: static.
 
 Related: [`medallion-architecture.md`](medallion-architecture.md) (sections 5.1, 5.2, 6), [`data-standards.md`](data-standards.md),

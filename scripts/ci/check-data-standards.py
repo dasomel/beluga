@@ -990,6 +990,11 @@ DBT_ALLOWED_MODEL_PROPERTY_KEYS = {
 # Model-level `config:` keys allowed besides the forbidden ones failing above: metadata only. Anything
 # else (catalog_name, properties/location, incremental settings, grants, ...) fails closed.
 DBT_ALLOWED_MODEL_CONFIG = {"enabled", "tags", "meta", "docs", "persist_docs", "contract", "access", "group"}
+# Top-level keys of a dbt property YAML file that the project uses today (D-PII-6 review); every
+# other key (snapshots, seeds, unit_tests, exposures, semantic_models, metrics, ...) fails closed.
+DBT_ALLOWED_PROPERTY_FILE_KEYS = {"version", "models", "sources"}
+# clean-targets entries whose contents are dbt output, not project input (skipped by the YAML scan).
+DBT_CLEAN_TARGET_DIRS = {"target", "logs"}
 # The Trino catalog that serves the Lakekeeper warehouse, and therefore every Flink Iceberg REST
 # catalog and every dbt relation in this repo (dbt/profiles.yml `database: iceberg`).
 ICEBERG_CATALOG = "iceberg"
@@ -1291,7 +1296,9 @@ def production_value(value, what: str) -> tuple[str | None, str | None]:
 
 
 def dbt_surface_errors(root: Path, properties: str) -> list[str]:
-    """Fail closed on dbt surfaces outside the parsed model SQL: Python models, snapshots, hooks."""
+    """Fail closed on dbt surfaces outside the parsed model SQL: Python models, snapshot and analysis
+    files, YAML snapshots and other unreviewed property-file keys anywhere in the project, hooks,
+    packages, unreviewed project keys, macro bodies and singular tests."""
     errors: list[str] = []
     models_dir = (root / properties).parent
     project_dir = models_dir.parent
@@ -1333,9 +1340,22 @@ def dbt_surface_errors(root: Path, properties: str) -> list[str]:
                 errors.append(f"{rel}: store_failures in a test writes a table; not parsed for lineage")
             else:
                 errors.extend(singular_test_errors(text, rel, test_file))
-    # Seed properties and test configs in properties files (D-PII-6): seed configs are resolved from
-    # dbt_project.yml only (dbt_seed_nodes), and store_failures writes a table.
-    for properties_file in sorted([*models_dir.rglob("*.yml"), *models_dir.rglob("*.yaml")]):
+    # Property files (D-PII-6): dbt parses property YAML in every resource path (model, seed, test,
+    # analysis, macro, snapshot paths) and dbt-core >= 1.9 builds `snapshots:` entries from any of
+    # them. The seed, test, macro, snapshot and analysis paths already reject YAML files; here every
+    # other YAML file under the project directory (except dbt_project.yml and profiles.yml, and the
+    # clean-target directories) must hold only the top-level keys used today. `seeds` would move seed
+    # config out of dbt_project.yml; `snapshots` builds tables; `unit_tests`, `exposures`,
+    # `semantic_models`, `metrics`, `saved_queries`, `groups`, `analyses` and `macros` are not used
+    # and fail closed too. store_failures writes a table.
+    model_paths = project.get("model-paths") or ["models"]
+    if not isinstance(model_paths, list) or [str(path).strip("/") for path in model_paths] != [models_dir.relative_to(project_dir).as_posix()]:
+        errors.append(f"{project_dir.relative_to(root).as_posix()}/dbt_project.yml: model-paths {model_paths!r} must be exactly the one parsed model directory")
+    skipped = {project_dir / "dbt_project.yml", project_dir / "profiles.yml"}
+    clean = [project_dir / str(path) for path in project.get("clean-targets") or [] if str(path) in DBT_CLEAN_TARGET_DIRS]
+    for properties_file in sorted([*project_dir.rglob("*.yml"), *project_dir.rglob("*.yaml")]):
+        if properties_file in skipped or any(base in properties_file.parents for base in clean):
+            continue
         rel = properties_file.relative_to(root).as_posix()
         text = properties_file.read_text(encoding="utf-8", errors="replace")
         if re.search(r"store_failures", text, re.I):
@@ -1343,9 +1363,17 @@ def dbt_surface_errors(root: Path, properties: str) -> list[str]:
         try:
             data = yaml.safe_load(text)
         except yaml.YAMLError:
-            continue  # dbt_edges reports unreadable properties
-        if isinstance(data, dict) and "seeds" in data:
+            errors.append(f"{rel}: cannot load dbt property file")
+            continue
+        if data is None:
+            continue
+        if not isinstance(data, dict):
+            errors.append(f"{rel}: dbt property file is not a mapping")
+            continue
+        if "seeds" in data:
             errors.append(f"{rel}: seed properties can change a seed's schema, alias or enabled state; not parsed for lineage")
+        for key in sorted(set(data) - DBT_ALLOWED_PROPERTY_FILE_KEYS - {"seeds"}, key=str):
+            errors.append(f"{rel}: top-level property key {key} is not reviewed (snapshots build tables; unit_tests, exposures, metrics, ... are not parsed for lineage)")
     if re.search(r"store_failures", (project_dir / "dbt_project.yml").read_text(encoding="utf-8", errors="replace"), re.I):
         errors.append(f"{project_dir.relative_to(root).as_posix()}/dbt_project.yml: store_failures writes test failures to a table; not parsed for lineage")
     for package_file in ("packages.yml", "dependencies.yml", "package-lock.yml", "dbt_packages"):
@@ -2693,6 +2721,15 @@ EDGE_FIXTURE_CASES.update({
                                  "model visit_totals property latest_version is not reviewed"),
     "edges-dbt-model-unreviewed-config": ([("dbt/models/schema.yml", "  - name: visit_totals\n", "  - name: visit_totals\n    config: {catalog_name: other}\n")],
                                           "config ['catalog_name'] is not reviewed"),
+    # D-PII-6 re-review: dbt-core >= 1.9 builds YAML snapshots from any property file.
+    "edges-dbt-yaml-snapshot": ([("dbt/models/snap.yml", None, "version: 2\nsnapshots:\n  - name: people_snap\n    relation: source('lake', 'people')\n"
+                                  "    config: {schema: lake, database: iceberg, unique_key: person_id, strategy: check, check_cols: all}\n")],
+                                "dbt/models/snap.yml: top-level property key snapshots is not reviewed"),
+    "edges-dbt-yaml-snapshot-outside-models": ([("dbt/other/snap.yml", None, "snapshots:\n  - name: people_snap\n    relation: source('lake', 'people')\n")],
+                                               "dbt/other/snap.yml: top-level property key snapshots is not reviewed"),
+    "edges-dbt-unit-tests": ([("dbt/models/unit.yml", None, "unit_tests:\n  - name: t\n    model: visit_totals\n")], "top-level property key unit_tests is not reviewed"),
+    "edges-dbt-second-model-path": ([(P, "model-paths: [models]", "model-paths: [models, more]"), ("dbt/more/snap.yml", None, "version: 2\n")],
+                                    "must be exactly the one parsed model directory"),
 })
 
 

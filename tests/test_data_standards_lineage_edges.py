@@ -301,6 +301,10 @@ class LineageEdgesTest(unittest.TestCase):
                                   "  - name: daily_revenue\n    latest_version: 2\n    versions:\n      - v: 2\n        defined_in: daily_revenue\n"
                                   "        config: {schema: lake, alias: people_copy}\n")],
                                 "model daily_revenue property latest_version is not reviewed"),
+            # D-PII-6 re-review: a YAML snapshot copying lake.customers into an unregistered table.
+            "YAML snapshot": ([("dbt/models/snap.yml", None, "version: 2\nsnapshots:\n  - name: customers_snap\n    relation: source('lake', 'orders')\n"
+                                "    config: {schema: lake, database: iceberg, unique_key: order_id, strategy: check, check_cols: all}\n")],
+                              "dbt/models/snap.yml: top-level property key snapshots is not reviewed"),
         }
         tracked = (AUDIT_MACROS, schema_name, project, "dbt/models/schema.yml")
         pristine = {relative: (self.root / relative).read_text(encoding="utf-8") for relative in tracked}
