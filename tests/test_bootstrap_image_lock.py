@@ -82,7 +82,8 @@ class BootstrapImageLockTests(unittest.TestCase):
         found = {}
         for path in pin.bootstrap_image_paths():
             rel = str(path.relative_to(ROOT))
-            scanner = pin.yaml_image_refs if pin.is_bootstrap_yaml(path.name) else pin.shell_image_refs
+            scanner = pin.yaml_image_refs if pin.is_bootstrap_yaml(path.name) else (
+                pin.python_image_refs if path.name.endswith(".py") else pin.shell_image_refs)  # D-UPS-20: Python
             refs, errors = scanner(rel, path.read_text(encoding="utf-8"))
             self.assertEqual(errors, [], rel)
             if refs:

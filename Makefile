@@ -150,6 +150,8 @@ validate:
 	python3 tests/test_build_override_lock.py
 	@echo "Checking content-lock detection escapes (D-UPS-19, Issue #103)..."
 	python3 tests/test_content_lock_escapes.py
+	@echo "Checking bootstrap image lock follow-ups: kubectl patch, env overrides, Python, Kustomize resources, submodules (D-UPS-20, Issue #103)..."
+	python3 tests/test_image_lock_followups.py
 	@echo "Checking VERSIONS.md against NOTICE consistency..."
 	python3 scripts/ci/check-notice-consistency.py
 	@echo "Checking rendered TLS certificate inventory and renewal policy..."

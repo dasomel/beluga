@@ -378,14 +378,15 @@
   - *규칙(부트스트랩 이미지 잠금):* `check-pin-enforcement.py`는 `scripts/ci/`(게이트와 픽스처)를 뺀 `scripts/`와 `csp/`
     아래의 모든 `*.sh`, `*.bash`, `*.tftpl`, `*.yaml`, `*.yml`, `*.json` 파일과 이름이 `Kustomization`인 모든 파일(2차 리뷰
     수정)을 본다. 셸 줄(이어쓰기를 합치고 주석 줄은
-    건너뜀): `--image=`/`--image `, `IMAGE`를 포함하는 대문자 이름으로의 대입(리터럴 또는 `${OVERRIDE:-<리터럴>}`),
+    건너뜀): `--image=`/`--image `, `IMAGE`를 포함하는 대문자 이름으로의 대입(리터럴; `${OVERRIDE:-<리터럴>}`은 D-UPS-20 전까지 허용),
     `image:`/`imageName:` 줄(heredoc), `"image": "..."` JSON, `docker`/`podman`/`nerdctl`/`crictl`/`ctr`의
     `run`/`pull`/`create` 줄, `kubectl set image`와 `kustomize edit set image`의 모든 `이름=참조` 쌍(`*=참조` 포함, 리뷰
     수정). YAML/JSON: `image`/`imageName` 키, 이름에 `IMAGE`가 든 env 항목, `IMAGE`가 든
     Secret/ConfigMap `data`/`stringData` 키(Secret data는 base64 복호화, 플러그인 사이드카가 여기에 해당). JSON 6902 연산
     목록(모든 항목에 `op`와 `path`가 있음)인 YAML/JSON 문서는 kustomization 안뿐 아니라 스캔하는 어느 파일에서든 연산으로
     읽는다(2차 리뷰 수정): `path`가 `image`/`imageName`으로 끝나는 연산은 문자열 참조를 가져야 하며 그 참조를 다른 참조와
-    똑같이 검사한다; 그런 경로에 참조 없이 `add`/`replace`/`copy`/`move`하면 실패한다; 그 밖의 연산의 `value`는
+    똑같이 검사한다; 그런 경로에 참조 없이 `add`/`replace`하면 실패한다(D-UPS-20부터 모든 `copy`/`move`는
+    실패); 그 밖의 연산의 `value`는
     매니페스트처럼 따라간다. Kustomization(`kustomization.yaml`,
     `kustomization.yml`, `Kustomization`, 또는 `kind: Kustomization`/`Component`; 리뷰 수정): 각 `images:` 항목을
     Kustomize가 써 넣을 참조(`newName` 또는 `name`, `newTag`, `digest`)로 풀어 다른 참조와 똑같이 검사하므로, 기록된
@@ -434,11 +435,10 @@
     픽스처로 덮는다.
   - *증명하는 것:* 저장소의 부트스트랩 텍스트가 실행하거나 적용하는 이미지는 `VERSIONS.md` 변경 없이 태그만이거나 다른
     digest로 바뀔 수 없고, 모든 업스트림 아티팩트의 이미지는 그 SHA-256에 묶인 검토 목록에 있다. *증명하지 않는 것:*
-    이미지 바이트를 가져오지 않는다(pull 시 런타임이 digest와 대조); 실행 시 환경 변수 재정의(`FSYNC_TEST_IMAGE`)는
-    보지 못한다; `scripts/` 아래의 Python 등 다른 언어는 파싱하지 않는다(이미지를 실행하는 것은 없음); 실행 시 조립되는
-    이미지 이름은 위 규칙이 변수를 보는 곳에서만 잡힌다; JSON의 `value` 필드로 이미지를 바꾸는 `kubectl patch`는 읽지
-    않는다(부트스트랩 스크립트에 이미지를 바꾸는 `kubectl patch`는 없음); 게이트가 따라가지 않는 Kustomize 필드는 이해하는
-    대신 거부한다; 업스트림 아티팩트 안의 배포되는 태그만 있는 이미지 29개는 그대로다(나열 31개 중 2개는 Barman 오버레이가
+    이미지 바이트를 가져오지 않는다(pull 시 런타임이 digest와 대조); 실행 시 조립되는 이미지 이름은 위 규칙이 변수를 보는
+    곳에서만 잡힌다; 게이트가 따라가지 않는 Kustomize 필드는 이해하는 대신 거부한다; D-UPS-20(아래) 전까지는 실행 시 환경
+    변수 재정의(`FSYNC_TEST_IMAGE`), `scripts/` 아래 Python, JSON `value`로 이미지를 바꾸는 `kubectl patch`, 로컬
+    Kustomize `resources`, JSON 6902 `copy`/`move`를 보지 못했다; 업스트림 아티팩트 안의 배포되는 태그만 있는 이미지 29개는 그대로다(나열 31개 중 2개는 Barman 오버레이가
     대체; 5절의 소유자 결정 D9); 인벤토리는 CI에서 다시 추출하지 않는다. `tests/`의 점검 파드는 스캔하지 않았다(네
     개가 태그만 있는 `curlimages/curl:8.21.0`을 썼다: 테스트 08, 09, 12, 16; 아래 D-UPS-18이 닫음).
   - *채택하지 않은 대안:* (a) 업스트림 오퍼레이터·차트·k3s 이미지를 지금 고정(Argo CD, cert-manager, CNPG, Kafka 이미지
@@ -616,7 +616,72 @@
     유지하고 오탐을 공개했다; (c) 크기 무관하게 전체 읽기: 상한은 큰 바이너리에서 CI 시간을 묶고, 앞 구간 규칙은 답이 그
     구간에 없으면 언제나 fail closed다.
 
-**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13·D-UPS-15·D-UPS-16·D-UPS-17·D-UPS-18·D-UPS-19 이후): digest 고정된 차트 이미지·Dockerfile 베이스·부트스트랩 이미지의 바이트(저장소 게이트는 배포 digest, Dockerfile 베이스 digest, 부트스트랩 이미지 digest를 `VERSIONS.md` 기록에 묶지만 이미지 바이트를 가져오지는 않음), SHA-256으로 잠긴 업스트림 매니페스트·차트·k3s 바이너리 안의 배포되는 태그만 있는 이미지 29개(나열 31개 중 2개는 Barman 오버레이가 digest로 대체; 인벤토리만 있고 고정 안 됨: 소유자 결정 D9),
+- **D-UPS-20, 부트스트랩 이미지 잠금 후속(#103, 2026-12-10):** D-UPS-17이 적어 둔 한계와 D-UPS-19 리뷰의 Low 지적
+  세 가지를 닫는다. 모두 fail closed이며, 버전·태그·digest 변경도 `VERSIONS.md` 행 추가도 없다.
+  - *닫은 빈틈:* (1) JSON 6902 `value`나 Secret/ConfigMap의 `*IMAGE*` 데이터 키로 이미지를 바꾸는 `kubectl patch`를 읽지
+    않았다; (2) `IMAGE="${FSYNC_TEST_IMAGE:-<pin>}"`이면 운영자가 저장소 변경 없이 다른 이미지를 돌릴 수 있었고, `if` 안·`||`
+    뒤·사용 뒤에 대입된 이미지 변수는 환경 변수에 맡겨졌다; (3) `scripts/` 아래 Python은 파싱하지 않았다; (4) 로컬
+    Kustomize `resources` 항목을 따라가지 않았고(태그만 이미지가 든 `- ../../../gitops/x.yaml`이 통과) 컨테이너 전체를
+    옮기는 JSON 6902 `copy`/`move`를 보지 못했다; (5) 서브모듈의 파일은 Git 목록에 없고, 맨 앞에 서드파티 `# syntax=`
+    프런트엔드가 있고 본문이 Dockerfile이 아닌 파일은 내용 탐지되지 않았으며, `shlex.split`은 긴 단어 하나에 이차 시간이다
+    (작성자 머신에서 1 MB `ARG` 줄에 5.3초).
+  - *규칙(`check-pin-enforcement.py`):* (1) 스캔하는 논리 줄의 모든 `kubectl ... patch`(`$( ... )` 안 포함): `-p`/`--patch`
+    본문을 YAML/JSON으로 파싱한다; `--type json` 본문은 JSON 6902 연산 목록이어야 하며 패치 파일처럼 읽고,
+    merge/strategic 본문은 매니페스트처럼 따라가며, 대상이 `secret`/`configmap`/`cm`이면 그 kind로 읽어 `*IMAGE*` 데이터
+    키도 센다(Secret data는 base64 복호화). 게이트가 읽을 수 없는 본문은 실패한다: `--patch-file`(파일 또는 stdin), 변수,
+    명령 치환, heredoc, 모르는 `--type`, 연산 목록이 아닌 JSON 본문. 예외는 부트스트랩이 자격 증명을 argv 밖으로 넘기는
+    방식 하나다: 같은 논리 줄에서 `printf '<리터럴 {...} 형식>'`이 파이프로 넣는 stdin을 읽는 Secret/ConfigMap 패치이며 그
+    줄에 `image`가 없어야 한다(`01-argocd-bootstrap.sh`의 그런 패치 여섯 개). (2) `*IMAGE*` 변수는 게이트가 검사하는 리터럴
+    대입의 값만 가질 수 있다: `NAME="${OVERRIDE:-<리터럴>}"`과, `IMAGE`가 든 대문자 이름의 `${X:-}`, `${X:=}`, `${X-}`,
+    `${X=}`, `${X:+}`, `${X+}`는 모두 실패한다; `$NAME` 사용은 무조건 대입(혼자인 문장, 앞에 `export`/`local`/`readonly`/
+    `declare` 허용; `if`/`while`/`until`/`for`/`select`/`case`나 중괄호 그룹 안이 아니고, `&&`/`||` 뒤가 아니며, `NAME=x cmd`
+    접두가 아니고, heredoc 안이 아님)에 대해서만 검사하며, 함수 본문 밖의 사용은 그 대입 뒤에 와야 한다. 그런 이름에 대한
+    Python `os.environ`/`os.getenv` 조회도 실패한다. `scripts/ops/seaweedfs-fsync-crash-test.sh`는 이제 고정값을 직접
+    대입한다(`FSYNC_TEST_IMAGE`는 더 읽지 않음; digest는 같음). (3) `scripts/`와 `csp/` 아래 Python(`scripts/ci/`와
+    `tests/`의 게이트 테스트 제외)은 구문 트리로 읽는다: 문자열 상수(docstring 제외)는 셸 텍스트처럼 스캔하고, 첫 항목이
+    명령(`kubectl`, `docker`, `podman`, `nerdctl`, `crictl`, `ctr`, `kustomize`, `k3s`, `helm`, `sudo`)인 리스트는 셸 한
+    줄로 합치며(이름은 `${name}`, 그 밖의 식은 `$PYEXPR`), 대문자 `*IMAGE*` 문자열 상수는 검사되는 참조이고,
+    `image`/`imageName` dict 키와 키워드 인자는 리터럴, 검사된 상수, 다른 객체의 같은 필드여야 한다(dict 키는 컨테이너
+    형태의 dict일 때만). (4) 모든 로컬 `resources`와 레거시 `bases` 항목을 해석한다: 저장소 어디에 있든 파일이나 디렉터리의
+    kustomization은 YAML 규칙으로 스캔하고(`scripts/`·`csp/`·`tests/` 밖의 파일은 자기 `<경로> IMAGE <pin>` 기록이 필요)
+    그 resources도 차례로 따라간다(그 패치 파일은 이전처럼 스캔 루트 아래의 스캔되는 파일이어야 함); 저장소 밖 항목, kustomization 없는 디렉터리, 게이트가 읽지 않는 확장자, 없는 파일은
+    실패한다. 허용하는 없는 파일은 오버레이의 바탕인 기록된 업스트림 아티팩트 하나뿐이다:
+    `scripts/ci/bootstrap-upstream-images.yaml`의 Barman 항목에 있는 `fetched_as: manifest.yaml`(`overridden_by`가 있어야
+    하고, 평범한 YAML 파일 이름이며, 저장소에 그 파일이 없어야 함). JSON 6902 `copy`와 `move`는 경로와 관계없이 실패한다.
+    (5) `.gitmodules` 파일, gitlink(mode 160000), 추적 안 된 중첩 저장소는 베이스 잠금을 실패시킨다; `docker/dockerfile:1`이
+    아닌 맨 앞 `# syntax=`/`// syntax=` 줄이나 `syntax` 키가 있는 JSON 객체는 파일을 Dockerfile 형태로 만든다(그러면 베이스
+    잠금이 지시문을 거부); 64 KiB보다 긴 전역 `ARG`와 스캔하는 셸 논리 줄은 나누지 않고 바로 실패한다(지금 가장 긴 스캔
+    줄은 약 4 KiB).
+  - *(2)의 설계 결정:* 재정의를 금지한다. 대안: (a) `${X:-<pin>}`을 두고 기본값만 잠금(D-UPS-17 상태: 실행 시 이미지는
+    호출자가 export한 값이며 리뷰에 보이지 않음); (b) 스크립트가 고정값 외의 값을 스스로 거부할 때만 재정의 허용(그러면
+    재정의는 기본값과 같을 수밖에 없어 게이트가 이해해야 할 코드만 늘어남); (c) digest 형태의 재정의 허용(공격자가 고른
+    digest도 리뷰되지 않음). 따라서 다른 SeaweedFS 이미지를 시험하려면 다른 부트스트랩 이미지처럼 대입문과 그
+    `VERSIONS.md` 기록을 리뷰된 변경으로 바꿔야 한다.
+  - *테스트(`make validate`):* `tests/test_image_lock_followups.py`(테스트 26개): 태그만이거나 읽을 수 없는 `kubectl patch`
+    본문(JSON `value`, `--patch=`, YAML flow 본문, 추가된 컨테이너, Secret base64·ConfigMap 데이터, `/data/SIDECAR_IMAGE`의
+    JSON 연산, `--patch-file`, `cat`/`echo`/리터럴이 아닌 printf/heredoc에서 온 stdin, `-p "$PATCH"`, `$(...)`, `-f` 대상,
+    `copy` 연산, 목록이 아닌 JSON 본문); fsync 재정의와 셸 재정의 형태 열한 가지(여러 줄 문자열 안의 가짜 `fi`, 명령 접두, heredoc 포함); Python 환경 변수 조회, 명령 리스트, 셸
+    문자열, 상수, 매니페스트, dict, 키워드 인자와 검증할 수 없는 변형; 따라간 바깥 resources(파일, 디렉터리, 그
+    `images:`와 `replacements`), `bases`, 따라갈 수 없는 resources, `fetched_as` 기록 제거, `copy`/`move` 패치 파일; gitlink,
+    `.gitmodules`, 프런트엔드 선택 넷, 2 MB `ARG`와 셸 줄(5초 안에 끝남). 고정·기록된 변형은 통과하고, 저장소와 그 실제
+    printf Secret 패치, 무조건 대입도 통과한다. D-UPS-19 머지(`a808cfc`)에서 이 파일은 실패 72개이고, 오탐 없음 테스트
+    셋은 거기서도 통과한다. `tests/test_bootstrap_image_lock.py`는 이제 Python 파일을 Python 스캐너로 읽는다.
+  - *증명하는 것:* `scripts/`, `csp/`, `tests/` 안에서 `kubectl patch`, Python 스크립트, 로컬 Kustomize resource로 정하는
+    이미지도 다른 부트스트랩 이미지와 같은 파일별 기록을 따라야 하고, 이미지 변수는 위 형태로 환경 변수에서 값을 받을 수
+    없다. *증명하지 않는 것:* 셸 블록 구조는 논리 줄 단위 휴리스틱이다(키워드를 읽기 전에 따옴표
+    안 텍스트(여러 줄 포함)·주석·heredoc 본문을 가림; `eval`, `source`한 파일, alias는 따라가지 않음);
+    이미지 변수를 쓰는 함수가 최상위 대입보다 먼저 호출되는 경우는 잡지 못한다; 허용된 Secret/ConfigMap stdin 패치에서
+    printf 인자가 채우는 키와 값은 추적하지 않는다; 이 형태들이 드러내지 않는 코드로 조립한 Python 이미지(컨테이너 키 없는
+    dict를 나중에 적용, 실행 시 읽은 값)는 보지 못한다; 허용된 `fetched_as` 파일은 잠긴 업스트림 아티팩트라고 믿는다
+    (부트스트랩 시 `fetch_verified`가 SHA-256 검사)고 그 이미지는 오버레이가 대체하는 인벤토리 목록이다;
+    `# syntax=docker/dockerfile:1`에 본문이 Dockerfile이 아닌 파일은 잠그지 않는다(표준 프런트엔드는 빌드할 수 없음); 이미지
+    바이트는 가져오지 않는다.
+  - *택하지 않은 대안:* (a) stdin에서 읽는 모든 `kubectl patch`를 실패: 부트스트랩이 자격 증명을 argv에 올려야 한다;
+    (b) Python의 모든 dict `image` 키를 스캔: 자산 인벤토리와 SBOM 생성기가 렌더된 차트에서 `image` 필드가 있는 보고서
+    행을 만든다; (c) `scripts/`·`csp/`·`tests/` 밖의 로컬 resource를 따라가지 않고 모두 거부: 따라가면 정당한 공유 베이스를
+    쓸 수 있으면서도 그 이미지를 검사한다.
+
+**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13·D-UPS-15·D-UPS-16·D-UPS-17·D-UPS-18·D-UPS-19·D-UPS-20 이후): digest 고정된 차트 이미지·Dockerfile 베이스·부트스트랩 이미지의 바이트(저장소 게이트는 배포 digest, Dockerfile 베이스 digest, 부트스트랩 이미지 digest를 `VERSIONS.md` 기록에 묶지만 이미지 바이트를 가져오지는 않음), SHA-256으로 잠긴 업스트림 매니페스트·차트·k3s 바이너리 안의 배포되는 태그만 있는 이미지 29개(나열 31개 중 2개는 Barman 오버레이가 digest로 대체; 인벤토리만 있고 고정 안 됨: 소유자 결정 D9),
 apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증). Vagrant 박스는 고정되었고 `scripts/up.sh` 사전 점검이 잠금과 대조한다(D-UPS-13). Vagrant 자체는 카탈로그 checksum을 검증한다.
 
 **다음 단계(이번 범위 밖):**
@@ -649,7 +714,11 @@ apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증
 10. **D-UPS-19 완료(#103):** 내용 기반 잠금은 `# escape=` 지시문을 따르고, UTF-8이 아닌 파일과 상한을 넘는 파일을
    탐지하며(첫 명령이 상한 뒤면 fail closed), Git이 무시하지 않는 모든 경로를 스캔하므로 `node_modules`, `.terraform`,
    `.claude` 아래 커밋된 파일도 잠긴다; 알려진 휴리스틱 오탐은 공개했다(위 D-UPS-19 항목 참고).
-11. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
+11. **D-UPS-20 완료(#103):** `kubectl patch` 본문, `scripts/`·`csp/` 아래 Python, 로컬 Kustomize resources가 부트스트랩
+   이미지 잠금 아래에 들어오고, 이미지 변수는 환경 변수로 재정의할 수 없으며(fsync 하네스는 `FSYNC_TEST_IMAGE`를 더 읽지
+   않음), JSON 6902 `copy`/`move`는 fail closed이고, 베이스 잠금은 서브모듈, 서드파티 `# syntax=` 프런트엔드, 너무 긴 줄에
+   fail closed다(위 D-UPS-20 항목 참고).
+12. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
 
 ### D-UPS-8: Pod 시작 시 해시 검증 Python 잠금 파일 (2026-12-03)
 

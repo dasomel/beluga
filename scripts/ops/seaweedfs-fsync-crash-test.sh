@@ -45,7 +45,9 @@ set -euo pipefail
 
 # D-UPS-17 (#103): the deployed SeaweedFS pin (VERSIONS.md), fully qualified for ctr. ctr stores and matches the
 # image under exactly this name, so pull it with that name first (the preflight below says how).
-IMAGE="${FSYNC_TEST_IMAGE:-docker.io/chrislusf/seaweedfs:4.41@sha256:43b768cd62b00d132439cda881b93fd1adebf1b315e996e794087743821d771d}"
+# D-UPS-20: not overridable from the environment (FSYNC_TEST_IMAGE is no longer read); testing another image is a
+# reviewed change of this line and its VERSIONS.md record.
+IMAGE="docker.io/chrislusf/seaweedfs:4.41@sha256:43b768cd62b00d132439cda881b93fd1adebf1b315e996e794087743821d771d"
 WORKDIR="${FSYNC_TEST_WORKDIR:-/var/tmp/beluga-fsync-crash-test}"
 OBJECTS="${FSYNC_TEST_OBJECTS:-20}"
 OBJECT_BYTES="${FSYNC_TEST_OBJECT_BYTES:-6640}"   # size of the HA handle lost in #412

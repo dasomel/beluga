@@ -448,14 +448,15 @@ This section supersedes the rows and statements below where they disagree; secti
     `*.yml` and `*.json` file, and every file named `Kustomization` (round-2 review fix), under `scripts/` and `csp/`
     except `scripts/ci/` (the gates and their fixtures). Shell
     lines (continuations joined, comment lines skipped): `--image=`/`--image `, an assignment to an upper-case name
-    containing `IMAGE` (a literal or `${OVERRIDE:-<literal>}`), `image:`/`imageName:` lines (heredocs), `"image": "..."`
+    containing `IMAGE` (a literal; `${OVERRIDE:-<literal>}` was accepted until D-UPS-20), `image:`/`imageName:` lines (heredocs), `"image": "..."`
     JSON, `docker`/`podman`/`nerdctl`/`crictl`/`ctr` `run`/`pull`/`create` lines, and every `name=ref` pair (including
     `*=ref`) of `kubectl set image` and `kustomize edit set image` (review fix). YAML/JSON: `image`/`imageName`
     keys, env entries whose name contains `IMAGE`, and Secret/ConfigMap `data`/`stringData` keys containing `IMAGE`
     (Secret data base64-decoded, which covers the plugin sidecar). A YAML/JSON document that is a JSON 6902 operation
     list (every item has `op` and `path`) is read as operations in any scanned file, not only in a kustomization
     (round-2 review fix): an op whose `path` ends in `image`/`imageName` must carry a string reference, which is checked
-    like any other; an `add`/`replace`/`copy`/`move` on such a path without one fails closed; any other op's `value`
+    like any other; an `add`/`replace` on such a path without one fails closed (since D-UPS-20 every `copy`/`move`
+    fails closed); any other op's `value`
     is walked like a manifest. Kustomizations (`kustomization.yaml`,
     `kustomization.yml`, `Kustomization`, or `kind: Kustomization`/`Component`; review fix): each `images:` entry is
     resolved to the reference Kustomize writes (`newName` or `name`, `newTag`, `digest`) and checked like any other
@@ -512,11 +513,10 @@ This section supersedes the rows and statements below where they disagree; secti
   - *What it proves:* an image the repository's bootstrap text runs or applies cannot be tag-only or swapped for
     another digest without a visible `VERSIONS.md` change, and every upstream artifact's images are on a reviewed list
     tied to its SHA-256. *What it does not prove:* image bytes are not fetched (the runtime checks pulled content
-    against the digest); a run-time environment override (`FSYNC_TEST_IMAGE`) is not seen; Python and other languages
-    under `scripts/` are not parsed (none runs an image); an image name assembled at run time is caught only where a
-    rule above sees a variable; a `kubectl patch` whose JSON sets an image through a `value` field is not read (no
-    bootstrap script uses `kubectl patch` on an image); Kustomize fields the gate does not follow are rejected rather
-    than understood; the 29 deployed tag-only images inside upstream artifacts stay tag-only (31 listed, 2 replaced by
+    against the digest); an image name assembled at run time is caught only where a rule above sees a variable;
+    Kustomize fields the gate does not follow are rejected rather than understood; until D-UPS-20 (below) a run-time
+    environment override (`FSYNC_TEST_IMAGE`), Python under `scripts/`, a `kubectl patch` that sets an image through a
+    JSON `value`, local Kustomize `resources` and JSON 6902 `copy`/`move` were not seen; the 29 deployed tag-only images inside upstream artifacts stay tag-only (31 listed, 2 replaced by
     the Barman overlay; owner decision D9 in section 5); the inventory is not re-extracted in CI. `tests/` probe pods were not scanned (four
     used the tag-only `curlimages/curl:8.21.0`: tests 08, 09, 12 and 16; closed by D-UPS-18 below).
   - *Alternatives not chosen:* (a) pin the upstream operator, chart and k3s images now (Kustomize overlays or
@@ -724,7 +724,83 @@ This section supersedes the rows and statements below where they disagree; secti
     files of any size: the cap bounds CI time on large binaries, and the leading-region rule fails closed whenever the
     answer is not in that region.
 
-**Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16, D-UPS-17, D-UPS-18 and D-UPS-19): the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the 29 deployed tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (31 listed, of which the Barman overlay replaces 2 with digests; inventoried, not pinned: owner decision D9),
+- **D-UPS-20, bootstrap image lock follow-ups (#103, 2026-12-10):** closes the limits D-UPS-17 documented and the
+  three Low notes of the D-UPS-19 review. Each is fail closed; no version, tag or digest changes and no `VERSIONS.md`
+  row is added.
+  - *Gaps closed:* (1) a `kubectl patch` that sets an image through a JSON 6902 `value`, or a Secret/ConfigMap
+    `*IMAGE*` data key, was not read; (2) `IMAGE="${FSYNC_TEST_IMAGE:-<pin>}"` let an operator run another image with
+    no repository change, and an image variable assigned inside `if`, after `||` or after its use was left to the
+    environment; (3) Python under `scripts/` was not parsed; (4) a local Kustomize `resources` entry was not followed
+    (a `- ../../../gitops/x.yaml` with a tag-only image passed) and a JSON 6902 `copy`/`move` of a whole container was
+    not seen; (5) a submodule's files are not in Git's listing, a file with a leading third-party `# syntax=` frontend
+    and a non-Dockerfile body was not content-detected, and `shlex.split` is quadratic on one long word (5.3 s for a
+    1 MB `ARG` line on the author's machine).
+  - *Rules (`check-pin-enforcement.py`):* (1) every `kubectl ... patch` on a scanned logical line (also inside
+    `$( ... )`): the `-p`/`--patch` body is parsed as YAML/JSON; a `--type json` body must be a JSON 6902 op list read
+    like a patch file, a merge/strategic body is walked like a manifest, and for a `secret`/`configmap`/`cm` target the
+    body is read under that kind, so `*IMAGE*` data keys count (Secret data base64-decoded). A body the gate cannot read
+    fails: `--patch-file` (a file or stdin), a variable, a command substitution, a heredoc, an unknown `--type`, a
+    non-op-list JSON body. The one exception is how the bootstrap passes credentials off argv: a Secret/ConfigMap patch
+    from stdin that `printf '<literal {...} format>'` pipes in on the same logical line, with no `image` on that line
+    (the six such patches in `01-argocd-bootstrap.sh`). (2) An `*IMAGE*` variable may only take the value of a
+    literal assignment the gate checks: `NAME="${OVERRIDE:-<literal>}"` and any `${X:-}`, `${X:=}`, `${X-}`, `${X=}`,
+    `${X:+}`, `${X+}` of an upper-case name containing `IMAGE` fail; a `$NAME` use is checked only against an
+    unconditional assignment (a statement of its own, optionally after `export`/`local`/`readonly`/`declare`; not
+    inside `if`/`while`/`until`/`for`/`select`/`case` or a brace group, not after `&&`/`||`, not a `NAME=x cmd`
+    prefix, not in a heredoc), and a use outside a function body must come after it. Python `os.environ`/`os.getenv`
+    lookups of such a name fail. `scripts/ops/seaweedfs-fsync-crash-test.sh` now assigns the pin directly
+    (`FSYNC_TEST_IMAGE` is no longer read; same digest). (3) Python under `scripts/` and `csp/` (not `scripts/ci/`, not
+    the `tests/` gate tests) is read from its syntax tree: string constants (not docstrings) are scanned like shell
+    text, a list whose first item is a command (`kubectl`, `docker`, `podman`, `nerdctl`, `crictl`, `ctr`,
+    `kustomize`, `k3s`, `helm`, `sudo`) is joined into a shell line (a name becomes `${name}`, other expressions
+    `$PYEXPR`), an upper-case `*IMAGE*` string constant is a checked reference, and `image`/`imageName` dict keys and
+    keyword arguments must be a literal, a checked constant or the same field of another object (dict keys only when
+    the dict is container-shaped). (4) Every local `resources` and legacy `bases` entry is resolved: a file or a
+    directory's kustomization anywhere in the repository is scanned with the YAML rules (one outside `scripts/`,
+    `csp/` and `tests/` needs its own `<path> IMAGE <pin>` record) and its own resources are followed in turn (its
+    patch files must, as before, be scanned files under the scan roots); an
+    entry outside the repository, a directory without a kustomization, an extension the gate does not read and a
+    missing file fail. The only missing file accepted is the recorded upstream artifact an overlay is built on:
+    `fetched_as: manifest.yaml` on the Barman entry of `scripts/ci/bootstrap-upstream-images.yaml` (needs
+    `overridden_by`, a plain YAML name, and no such file in the repository). JSON 6902 `copy` and `move` fail whatever
+    their paths. (5) A `.gitmodules` file, a gitlink (mode 160000) and an untracked nested repository fail the base
+    lock; a leading `# syntax=`/`// syntax=` line other than `docker/dockerfile:1`, or a JSON object with a `syntax`
+    key, makes a file Dockerfile-shaped (the base lock then rejects the directive); a global `ARG` and a scanned shell
+    logical line longer than 64 KiB are not split and fail at once (the longest scanned line today is about 4 KiB).
+  - *Design decision for (2):* forbid the override. Alternatives: (a) keep `${X:-<pin>}` and lock only the default
+    (the D-UPS-17 state: the run-time image is whatever the caller exports, invisible to review); (b) allow an
+    override only when the script itself refuses any value other than the pin (then the override can only ever equal
+    the default, so it adds nothing but code the gate must understand); (c) allow an override that is digest-shaped
+    (an attacker-chosen digest is still unreviewed). Testing another SeaweedFS image is therefore a reviewed change of
+    the assignment and its `VERSIONS.md` record, like every other bootstrap image.
+  - *Tests (`make validate`):* `tests/test_image_lock_followups.py` (26 tests): tag-only or unreadable `kubectl patch`
+    bodies (JSON `value`, `--patch=`, YAML flow body, added container, Secret base64 and ConfigMap data, JSON op on
+    `/data/SIDECAR_IMAGE`, `--patch-file`, stdin from `cat`/`echo`/a non-literal printf/a heredoc, `-p "$PATCH"`,
+    `$(...)`, `-f` target, `copy` op, non-list JSON body); the fsync override and eleven shell override forms (a fake `fi` inside a multi-line string, a command prefix and a heredoc among them); Python
+    environment lookups, command lists, shell strings, constants, manifests, dicts, keyword arguments and unverifiable
+    variants; followed outside resources (file, directory, its `images:` and `replacements`), `bases`, unfollowable
+    resources, the `fetched_as` record removed, `copy`/`move` patch files; a gitlink, `.gitmodules`, four frontend
+    selectors and a 2 MB `ARG` and shell line (bounded under 5 s). Pinned and recorded variants pass, and the
+    repository, its real printf Secret patches and unconditional assignments pass. Against the D-UPS-19 merge
+    (`a808cfc`) the file gives 72 failures; the three no-false-positive tests pass there.
+    `tests/test_bootstrap_image_lock.py` now reads Python files with the Python scanner.
+  - *What it proves:* among `scripts/`, `csp/` and `tests/`, an image set through `kubectl patch`, a Python script or
+    a local Kustomize resource is held to the same per-file record as any other bootstrap image, and an image variable
+    cannot take its value from the environment through the forms above. *What it does not prove:* the shell block
+    structure is a heuristic over logical lines (quoted text, also across lines, comments and heredoc bodies are masked
+    before keywords are read; `eval`, `source`d files and aliases are not followed); a function that uses an image
+    variable and is called before the top-level assignment is not detected; keys and values that
+    the printf arguments of an allowed Secret/ConfigMap stdin patch fill in are not traced; Python images assembled by
+    code these forms do not show (a dict without container keys that is later applied, a value read at run time) are
+    not seen; the accepted `fetched_as` file is trusted to be the locked upstream artifact (`fetch_verified` checks its
+    SHA-256 at bootstrap time) and its images are the inventoried list the overlay replaces; a `# syntax=docker/dockerfile:1`
+    file with a non-Dockerfile body is not locked (the standard frontend cannot build it); image bytes are not fetched.
+  - *Alternatives not chosen:* (a) fail every `kubectl patch` read from stdin: it would force the bootstrap to put
+    credentials on argv; (b) scan every dict `image` key in Python: the asset inventory and SBOM generators build report
+    rows with an `image` field from rendered charts; (c) reject every local resource outside `scripts/`, `csp/` and
+    `tests/` instead of following it: following keeps a legitimate shared base usable and still checks its images.
+
+**Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16, D-UPS-17, D-UPS-18, D-UPS-19 and D-UPS-20): the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the 29 deployed tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (31 listed, of which the Barman overlay replaces 2 with digests; inventoried, not pinned: owner decision D9),
 and apt packages (signed by the OS package
 manager, not by this repository). The Vagrant box is pinned and checked against the lock by the `scripts/up.sh` preflight (D-UPS-13); Vagrant itself verifies the catalog checksum.
 
@@ -762,7 +838,11 @@ manager, not by this repository). The Vagrant box is pinned and checked against 
    oversized files (fail closed when the first instruction is past the cap), and scans every path Git does not ignore,
    so a committed file under `node_modules`, `.terraform` or `.claude` is locked; known heuristic false positives are
    disclosed (see the D-UPS-19 bullet above).
-11. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
+11. **D-UPS-20 complete (#103):** `kubectl patch` bodies, Python under `scripts/` and `csp/` and local Kustomize
+   resources are under the bootstrap image lock, image variables cannot be overridden from the environment (the fsync
+   harness no longer reads `FSYNC_TEST_IMAGE`), JSON 6902 `copy`/`move` fail closed, and the base lock fails closed on
+   submodules, third-party `# syntax=` frontends and overlong lines (see the D-UPS-20 bullet above).
+12. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
    which would remove the last exception.
 
 ### D-UPS-8: hashed pod-start Python locks (2026-12-03)

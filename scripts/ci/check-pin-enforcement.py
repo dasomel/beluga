@@ -26,6 +26,11 @@
 7) D-UPS-19: 내용 기반 Dockerfile 탐지는 `# escape=` 지시문(백틱 이어쓰기), UTF-8이 아닌 파일, 4 MiB 상한 초과 파일
    (첫 명령을 정할 수 없으면 fail closed)도 덮고, 스캔 파일 집합은 Git 목록(추적 + 무시되지 않은 미추적)이다. CI에서
    Git이 저장소를 나열하지 못하면 FAIL.
+8) D-UPS-20: 부트스트랩 이미지 잠금의 남은 한계를 닫는다(모두 fail closed). `kubectl patch` 본문(-p, JSON 6902 value,
+   Secret/ConfigMap의 *IMAGE* 데이터)을 읽고 읽을 수 없는 본문은 FAIL; *IMAGE* 변수의 환경 변수 재정의(`${X:-기본값}` 등)와
+   조건부·사용 뒤 대입은 FAIL; scripts/·csp/의 Python도 같은 규칙으로 스캔; Kustomize 로컬 `resources`/`bases`를 따라가
+   스캔하고 JSON 6902 copy/move는 FAIL. 베이스 잠금은 `.gitmodules`·gitlink, 서드파티 `# syntax=` 프런트엔드 파일,
+   SHLEX_MAX_CHARS를 넘는 줄(shlex가 이차 시간)도 fail closed.
 
 D3: 환경변수 PIN_BASE_REF(예: origin/main)가 있으면 베이스 ref의 베이스라인/천장 대비 증가를 FAIL한다.
 없으면 명시적으로 skip(로컬 실행 보호). CI는 전체 이력을 가져오고 PR 이벤트의
@@ -37,8 +42,10 @@ stale로 FAIL이라 반드시 삭제(=천장 하향)해야 한다. 탈출구: di
 """
 from __future__ import annotations
 
+import ast
 import base64
 import importlib.util
+import json
 import os
 import re
 import shlex
@@ -237,6 +244,37 @@ DOCKERFILE_SKIP_PARTS = LOCAL_FALLBACK_SKIP_PARTS  # name kept for callers; appl
 DOCKERFILE_CONTENT_MAX_BYTES = 4 * 1024 * 1024
 FROM_IMAGE_WORD = re.compile(r"[A-Za-z0-9$_{][^\s]*")
 ESCAPE_CHARS = ("\\", "`")
+# D-UPS-20 (#103, D-UPS-19 Low notes): (a) a file that selects a BuildKit frontend other than the allowed
+# `docker/dockerfile:1` (a leading `# syntax=<ref>` or `// syntax=<ref>` comment line, or a JSON object with a "syntax"
+# key, read like VD.directive_findings) is Dockerfile-shaped whatever its body, because that frontend, not the
+# Dockerfile parser, decides what the body means; the base lock then rejects the directive. (b) shlex is quadratic on
+# one long word, so a global ARG line (and a scanned shell line, see the bootstrap image lock) longer than
+# SHLEX_MAX_CHARS is not split but fails closed at once (the longest scanned line in the repository is about 4 KiB).
+# (c) a `.gitmodules` file or a gitlink (or an untracked nested repository) fails the base lock: Git lists the gitlink
+# itself, not the files inside it, so they would not be scanned.
+SYNTAX_DIRECTIVE = re.compile(r"^(?P<lead>#|//)[ \t]*syntax[ \t]*=[ \t]*(?P<v>.*?)[ \t]*$", re.I)
+SHLEX_MAX_CHARS = 64 * 1024
+
+
+def _selects_frontend(text: str) -> bool:
+    """True when a leading comment line or a JSON "syntax" key selects a frontend other than docker/dockerfile:1."""
+    if text.lstrip("﻿ \t\r\n")[:1] == "{":
+        try:
+            document = json.loads(text)
+        except ValueError:
+            document = None
+        if isinstance(document, dict) and any(str(key).lower() == "syntax" for key in document):
+            return True
+    for line in VD.split_lines(text):
+        stripped = line.strip(VD.GO_SPACE)
+        if not stripped:
+            continue
+        if not stripped.startswith(("#", "//")):
+            return False
+        match = SYNTAX_DIRECTIVE.match(stripped)
+        if match and (match.group("lead") == "//" or match.group("v") != VD.ALLOWED_SYNTAX):
+            return True
+    return False
 
 
 def _dockerfile_shaped_from(args: str) -> bool:
@@ -298,7 +336,9 @@ def _may_be_dockerfile_start(keyword: str, args: str) -> bool:
 def _content_verdict(text: str, truncated: bool = False) -> bool:
     """True when the text parses as a Dockerfile with any applicable escape character; with truncated (only the
     leading region was read) a first instruction that cannot be decided within the region also counts as True."""
-    escapes = ESCAPE_CHARS if _has_escape_directive(text) else ("\\",)
+    if _selects_frontend(text):
+        return True  # D-UPS-20: a third-party frontend reads the body its own way
+    escapes =ESCAPE_CHARS if _has_escape_directive(text) else ("\\",)
     for escape in escapes:
         items = list(_instructions(text, escape))
         if truncated and items:
@@ -357,7 +397,34 @@ def git_listed_files(root: Path) -> list[Path] | None:
     if listed.returncode != 0:
         return None
     names = sorted({n for n in listed.stdout.decode("utf-8", "surrogateescape").split("\0") if n})
+    # D-UPS-20: a gitlink (mode 160000, a submodule) and an untracked nested repository (listed as `dir/`) stand for
+    # files Git does not list; remember them so the base lock can fail closed on them.
+    try:
+        staged = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--stage"], capture_output=True, timeout=300)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if staged.returncode != 0:
+        return None
+    links = {entry.split("\t", 1)[1] for entry in staged.stdout.decode("utf-8", "surrogateescape").split("\0")
+             if entry.startswith("160000 ") and "\t" in entry}
+    _GITLINKS[str(Path(root).resolve())] = sorted(links | {n.rstrip("/") for n in names if n.endswith("/")})
     return [Path(root) / name for name in names]
+
+
+_GITLINKS: dict[str, list[str]] = {}
+
+
+def submodule_errors(root: Path = REPO_ROOT) -> list[str]:
+    """D-UPS-20: fail closed on `.gitmodules` and on gitlinks / nested repositories in Git's listing."""
+    errors = []
+    if (Path(root) / ".gitmodules").exists():
+        errors.append(".gitmodules: Git submodules are not scanned (their files are not in the listing) — vendor the "
+                      "files or teach the gate (fail closed) (D-UPS-20)")
+    repo_files(root)  # fills _GITLINKS for a Git root
+    for link in _GITLINKS.get(str(Path(root).resolve()), []):
+        errors.append(f"{link}: gitlink (submodule) or nested Git repository — its files are not listed, so the "
+                      "content-based base lock cannot scan them (fail closed) (D-UPS-20)")
+    return errors
 
 
 _REPO_FILES_CACHE: dict[str, list[Path]] = {}
@@ -458,7 +525,10 @@ def dockerfile_bases(rel: str, text: str,
             bases.append((number, kind, ref))
 
     for number, keyword, args in VD.instructions(text):
-        if keyword == "ARG" and not stages:
+        if keyword == "ARG" and not stages and len(args) > SHLEX_MAX_CHARS:
+            errors.append(f"{rel}:{number}: global ARG of {len(args)} characters is longer than {SHLEX_MAX_CHARS} — "
+                          "not parsed (fail closed) (D-UPS-20)")
+        elif keyword == "ARG" and not stages:
             try:
                 for word in shlex.split(args):
                     name, sep, default = word.partition("=")
@@ -543,6 +613,7 @@ def scan_dockerfiles(root: Path = REPO_ROOT, versions_text: str | None = None,
     if versions_text is None:
         versions_text = (root / "VERSIONS.md").read_text(encoding="utf-8")
     pins, errors = load_base_pins(versions_text)
+    errors += submodule_errors(root)
     found: dict[str, list[tuple[int, str, str]]] = {}
     for path in dockerfile_paths(root):
         rel = str(path.relative_to(root))
@@ -837,6 +908,10 @@ def shell_build_overrides(rel: str, text: str,
                           "(D-UPS-18)")
     for number, line in _logical_shell_lines(text):
         where = f"{rel}:{number}"
+        if len(line) > SHLEX_MAX_CHARS:
+            errors.append(f"{where}: logical line of {len(line)} characters is longer than {SHLEX_MAX_CHARS} — not "
+                          "split (fail closed) (D-UPS-20)")
+            continue
         for match in SH_BUILD_ARG.finditer(line):
             overrides.append(_build_arg(where, _unquote(match.group("v"))))
         for pattern, message in ((SH_BUILD_ARG_FILE, "--build-arg-file reads build arguments from a file"),
@@ -1096,7 +1171,8 @@ def scan_build_overrides(root: Path = REPO_ROOT, minimum: int = MIN_BUILD_INVOCA
 # invisible to the deployed-image lock and the other VERSIONS.md readers, whose patterns need the repository right after
 # the backtick). When the same repository and tag (docker.io/ and docker.io/library/ normalised away) also has a
 # deployed pin (D-UPS-15), the digests must agree. Shell constructs scanned, per logical line (comments skipped):
-#   --image=<ref> / --image <ref>; NAME=<ref> or NAME="${OVERRIDE:-<ref>}" for upper-case NAME containing IMAGE;
+#   --image=<ref> / --image <ref>; NAME=<ref> for upper-case NAME containing IMAGE (D-UPS-17 also accepted
+#   NAME="${OVERRIDE:-<ref>}"; D-UPS-20 rejects it, see below);
 #   `image:`/`imageName:` YAML lines (heredocs) and `"image": "<ref>"` JSON; docker/podman/nerdctl/crictl/ctr
 #   run|pull|create lines (their image-shaped literal tokens, or an *IMAGE* variable; neither = fail closed);
 #   `kubectl set image` / `kustomize edit set image` name=ref pairs (including `*=ref`).
@@ -1107,9 +1183,11 @@ def scan_build_overrides(root: Path = REPO_ROOT, minimum: int = MIN_BUILD_INVOCA
 # follow (`replacements`, `helmCharts`, generators/transformers, components, inline legacy patches, remote resources)
 # rejected (review fix). D-UPS-18 adds tests/ (live-test probe pods; same rules and record format), resolves an
 # `"image":"%s"` printf placeholder to its printf argument, and accepts an image field copied from the same field of
-# another object (`spec["imageName"]`), which names no image of its own. Limits: an environment override at run time
-# (for example FSYNC_TEST_IMAGE) is not seen; Python and other languages under scripts/ are not parsed (none runs an image);
-# scripts/ci (the gates and their fixtures) is not scanned. Images inside SHA-256-locked upstream content (operator
+# another object (`spec["imageName"]`), which names no image of its own. D-UPS-20 closes the limits this slice left
+# (environment overrides such as FSYNC_TEST_IMAGE, `kubectl patch` values, Python under scripts/, local Kustomize
+# resources, JSON 6902 copy/move; see the D-UPS-20 comment below). scripts/ci (the gates and their fixtures) is not
+# scanned; other languages than shell, YAML/JSON and Python are not parsed (under scripts/ and csp/ that is Terraform,
+# which names VM images, not container images). Images inside SHA-256-locked upstream content (operator
 # manifests, Helm chart archives, the k3s binary) are not in the repository text; they are inventoried per lock entry in
 # scripts/ci/bootstrap-upstream-images.yaml, which must list every lock entry with its current SHA-256 (fail closed on a
 # new, changed or removed lock entry, so a new upstream artifact cannot bring images in unreviewed).
@@ -1153,6 +1231,46 @@ KUSTOMIZE_UNFOLLOWED = ("replacements", "helmCharts", "helmGlobals", "configurat
 SH_SET_IMAGE = re.compile(r"(?:\bkubectl\b.*?\bset\s+image|\bkustomize\b.*?\bedit\s+set\s+image)\b(?P<rest>.*)$")
 UPSTREAM_LOCK_PATH = REPO_ROOT / "configs" / "upstream-artifacts.sha256"
 UPSTREAM_IMAGES_PATH = Path(__file__).resolve().parent / "bootstrap-upstream-images.yaml"
+# D-UPS-20 (#103): follow-ups that close the D-UPS-17 limits, each fail closed.
+# - Run-time overrides: an image variable may only take the value of a literal assignment the gate checks.
+#   `NAME="${OVERRIDE:-<literal>}"` (accepted by D-UPS-17) and every `${X:-..}`, `${X:=..}`, `${X-..}`, `${X=..}`,
+#   `${X:+..}`, `${X+..}` of a name containing IMAGE fail; a `$NAME` use is checked only against an unconditional
+#   literal assignment of the same file (a statement of its own, optionally after export/local/readonly/declare; not
+#   inside if/while/until/for/select/case or a brace group, not after && or ||, not a `NAME=x cmd` prefix, not in a
+#   heredoc) and, for a use outside any function body, on an earlier line. Python `os.environ`/`os.getenv` lookups of
+#   a name containing IMAGE fail. The block structure is a heuristic over logical lines (_shell_structure: quoted text,
+#   also across lines, trailing comments and heredoc bodies are masked before keywords are read); `eval`, `source`d
+#   files and aliases are not followed, and a function that uses the variable and is called before the top-level
+#   assignment is not detected.
+# - `kubectl patch` (also inside `$( ... )`): the `-p`/`--patch` body is parsed (YAML/JSON); `--type json` op lists are
+#   read like JSON 6902 patch files, merge/strategic bodies are walked like manifests, and for a Secret/ConfigMap target
+#   `*IMAGE*` data keys are read (Secret data base64-decoded). A body the gate cannot read fails: `--patch-file` (a
+#   file or stdin), a variable, a command substitution, `-f`/`-k` targets with such a body, an unknown `--type`, a
+#   heredoc. The one exception is the bootstrap's way of passing credentials off argv: a Secret/ConfigMap patch read
+#   from stdin that `printf '<literal {...} format>' ...` pipes in on the same logical line, with no `image` anywhere
+#   on that line (no heredoc). Keys and values its arguments fill in are not traced (credentials and URLs today), so
+#   a printf argument that brings in an `*IMAGE*` key under another spelling is a known limit.
+# - Kustomize: local `resources`/`bases` are followed (follow_kustomize_resources); JSON 6902 `copy`/`move` fail closed.
+# - Python under scripts/ and csp/ (not scripts/ci/): see python_image_refs.
+IMAGE_VAR_NAME = re.compile(r"(?:[A-Z_][A-Z0-9_]*)?IMAGE[A-Z0-9_]*")  # the upper-case names SH_IMAGE_ASSIGN checks
+SH_IMAGE_ENV_OVERRIDE = re.compile(r"\$\{(?P<n>[A-Za-z_][A-Za-z0-9_]*)(?P<op>:?[-=+])")
+SH_ASSIGN_PREFIX = re.compile(r"\s*(?:(?:export|local|readonly|declare(?:\s+-\w+)*)\s+)?")
+SH_HEREDOC_START = re.compile(r"(?<![<\w])<<(?!<)(?P<dash>-?)[ \t]*(?P<q>['\"]?)(?P<w>[A-Za-z_][A-Za-z0-9_]*)(?P=q)")
+SH_FUNCTION_HEADER = re.compile(r"\s*(?:function\s+[A-Za-z_][\w:.-]*(?:\s*\(\s*\))?|[A-Za-z_][\w:.-]*\s*\(\s*\))"
+                                r"\s*(?P<brace>\{)?\s*$")
+SH_INLINE_FUNCTION = re.compile(r"\s*(?:function\s+[A-Za-z_][\w:.-]*(?:\s*\(\s*\))?|[A-Za-z_][\w:.-]*\s*\(\s*\))\s*\{")
+SH_SEGMENT_SPLIT = re.compile(r";;|&&|\|\||[;&|]")
+SH_CONTROL_OPEN = frozenset({"if", "while", "until", "for", "select", "case"})
+SH_CONTROL_CLOSE = frozenset({"fi", "done", "esac"})
+KUBECTL_PATCH_HINT = re.compile(r"\bkubectl\b.*\bpatch\b")
+KUBECTL_VALUE_FLAGS = frozenset({
+    "-n", "--namespace", "--context", "--kubeconfig", "--cluster", "--user", "-s", "--server", "--token", "--as",
+    "--as-group", "--as-uid", "--request-timeout", "--field-manager", "--subresource", "-o", "--output", "--template",
+    "-l", "--selector", "--type", "-p", "--patch", "--patch-file", "-f", "--filename", "-k", "--kustomize",
+    "--certificate-authority", "--client-certificate", "--client-key", "--tls-server-name", "--cache-dir", "-v",
+    "--v", "--username", "--password"})
+KUBECTL_DATA_KINDS = {"secret": "Secret", "secrets": "Secret", "configmap": "ConfigMap", "configmaps": "ConfigMap",
+                      "cm": "ConfigMap"}
 
 
 def _unquote(value: str) -> str:
@@ -1191,26 +1309,215 @@ def _printf_argument(line: str, position: int) -> str | None:
     return None
 
 
-def shell_image_refs(rel: str, text: str) -> tuple[list[tuple[int, str, str]], list[str]]:
-    """(line, construct, literal reference) for one shell-like file, plus fail-closed errors."""
+def _mask_shell_quotes(line: str, quote: str | None) -> tuple[str, str | None]:
+    """The line with quoted characters replaced by `_` (quote marks kept) and a trailing comment dropped, plus the quote
+    still open at its end (a string that continues on the next line); quote is the one open at its start."""
+    out, i = [], 0
+    while i < len(line):
+        c = line[i]
+        if c == "\\" and quote != "'" and i + 1 < len(line):
+            out.append("__")
+            i += 2
+            continue
+        if quote:
+            out.append(c if c == quote else "_")
+            quote = None if c == quote else quote
+        elif c == "#" and (i == 0 or line[i - 1].isspace()):
+            break
+        else:
+            out.append(c)
+            quote = c if c in "'\"" else None
+        i += 1
+    return "".join(out), quote
+
+
+def _shell_structure(text: str) -> dict[int, tuple[bool, bool, bool]]:
+    """Logical line number -> (inside a heredoc body, inside a conditional block, inside a function body) (D-UPS-20).
+    A heuristic over logical lines: if/while/until/for/select/case open a conditional block and fi/done/esac close
+    it; a `{` word opens a brace group (a function body when the line is a function header) and `}` closes it."""
+    out: dict[int, tuple[bool, bool, bool]] = {}
+    stack: list[str] = []
+    heredocs: list[tuple[bool, str]] = []
+    pending_function, quote = False, None
+    for number, raw in _logical_shell_lines(text):
+        state = ("ctl" in stack, "fn" in stack)
+        if heredocs:
+            out[number] = (True, *state)
+            dash, word = heredocs[0]
+            if (raw.lstrip("\t") if dash else raw) == word:
+                heredocs.pop(0)
+            continue
+        out[number] = (False, *state)
+        line, quote = _mask_shell_quotes(raw, quote)  # keywords inside quotes (also across lines) and comments vanish
+        heredocs += [(bool(m.group("dash")), m.group("w")) for m in SH_HEREDOC_START.finditer(raw)
+                     if line[m.start():m.start() + 2] == "<<"]
+        header = SH_FUNCTION_HEADER.match(line)
+        if header:
+            if header.group("brace"):
+                stack.append("fn")
+            else:
+                pending_function = True
+            continue
+        for segment in SH_SEGMENT_SPLIT.split(line):
+            words = segment.split()
+            if not words:
+                continue
+            if pending_function and words[0] == "{":
+                stack.append("fn")
+                words = words[1:]
+            pending_function = False
+            inline_function = SH_INLINE_FUNCTION.match(segment)
+            if inline_function:
+                stack.append("fn")
+                words = segment[inline_function.end():].split()
+            if words and (words[0] in SH_CONTROL_CLOSE or words[0] == "}"):
+                if stack:
+                    stack.pop()
+                words = words[1:]
+            if words and words[0] in ("then", "do", "else", "elif"):
+                words = words[1:]
+            if words and words[0] in SH_CONTROL_OPEN:
+                stack.append("ctl")
+            stack.extend("ctl" for word in words if word == "{")
+    return out
+
+
+def _is_operator(word: str) -> bool:
+    return bool(word) and all(c in "();<>|&" for c in word)
+
+
+def _stdin_producer(words: list[str], start: int) -> int | None:
+    """Index of the command word piped into the command at words[start] (`printf ... | kubectl ...`), or None."""
+    j = start - 1
+    while j >= 0 and words[j] in SH_WRAPPERS:
+        j -= 1
+    if j < 0 or words[j] != "|":
+        return None
+    j -= 1
+    while j >= 0 and not _is_operator(words[j]):
+        j -= 1
+    return j + 1 if j + 1 < start else None
+
+
+def _kubectl_patch(where: str, line: str, words: list[str], start: int, args: list[str],
+                   errors: list[str]) -> list[str]:
+    """Image references one `kubectl patch` sets (D-UPS-20); an unreadable body fails closed (see the rule comment)."""
+    body = body_flag = None
+    patch_type, from_file, positionals, k = "strategic", False, [], 0
+    while k < len(args):
+        word = args[k]
+        flag, eq, inline = word.partition("=") if word.startswith("-") else (word, "", "")
+        if flag in KUBECTL_VALUE_FLAGS:
+            value = inline if eq else (args[k + 1] if k + 1 < len(args) else None)
+            k += 1 if eq else 2
+            if flag in ("-p", "--patch", "--patch-file"):
+                body, body_flag = value, flag
+            elif flag == "--type":
+                patch_type = value or ""
+            elif flag in ("-f", "--filename", "-k", "--kustomize"):
+                from_file = True
+            continue
+        if not word.startswith("-"):
+            positionals.append(word)
+        k += 1
+    resource = None if from_file or not positionals else positionals[0].split("/")[0].split(".")[0].lower()
+    data_kind = KUBECTL_DATA_KINDS.get(resource or "")
+
+    def unreadable(reason: str) -> list[str]:
+        index = _stdin_producer(words, start)
+        producer = os.path.basename(words[index]) if index is not None else None
+        fmt = words[index + 1] if producer == "printf" and index + 1 < start else ""
+        if data_kind and body_flag == "--patch-file" and body in ("/dev/stdin", "-") and producer == "printf" \
+                and fmt.startswith("{") and "$" not in fmt and "`" not in fmt \
+                and "image" not in line.lower() and not any(w.startswith("<<") for w in words):
+            return []  # a literal printf format piped into a Secret/ConfigMap patch, no image named on the line
+        errors.append(f"{where}: kubectl patch {reason} — the gate cannot read the image it may set (fail closed) "
+                      "(D-UPS-20)")
+        return []
+    if body is None:
+        return unreadable("without a -p/--patch body")
+    if body_flag == "--patch-file":
+        return unreadable(f"--patch-file {body!r} (a file or stdin)")
+    if patch_type not in ("strategic", "merge", "json"):
+        return unreadable(f"--type {patch_type!r}")
+    if "$(" in body or "`" in body:
+        return unreadable("body built by a command substitution")
+    try:
+        doc = yaml.safe_load(body)
+    except yaml.YAMLError:
+        return unreadable("body that does not parse as YAML/JSON")
+    out: list[str] = []
+    if patch_type == "json":
+        if not is_json6902(doc):
+            return unreadable("--type json body that is not a JSON 6902 op list")
+        return json6902_image_refs(where, doc, errors, data_kind)
+    if not isinstance(doc, dict):
+        return unreadable("body that is not a mapping")
+    _walk_bootstrap_yaml({**doc, "kind": data_kind} if data_kind else doc, out, errors, where)
+    return out
+
+
+def _kubectl_patch_refs(rel: str, number: int, line: str, errors: list[str]) -> list[str]:
+    """Image references of every `kubectl ... patch` on a logical line, also inside `$( ... )`."""
+    if not KUBECTL_PATCH_HINT.search(line):
+        return []
+    words, out = _lex_words(line), []
+    for i, word in enumerate(words):
+        if word.startswith("$(") and word.endswith(")"):
+            out += _kubectl_patch_refs(rel, number, word[2:-1], errors)
+            continue
+        if os.path.basename(word) != "kubectl":
+            continue
+        end = i + 1
+        while end < len(words) and not _is_operator(words[end]):
+            end += 1
+        args, k = words[i + 1:end], 0
+        while k < len(args) and args[k].startswith("-"):
+            k += 2 if "=" not in args[k] and args[k] in KUBECTL_VALUE_FLAGS else 1
+        if k < len(args) and args[k] == "patch":
+            out += _kubectl_patch(f"{rel}:{number}", line, words, i, args[k + 1:], errors)
+    return out
+
+
+def shell_image_refs(rel: str, text: str,
+                     python_strings: bool = False) -> tuple[list[tuple[int, str, str]], list[str]]:
+    """(line, construct, literal reference) for one shell-like file, plus fail-closed errors. With python_strings (the
+    string constants of a Python file, D-UPS-20) an unquoted `image:` needs a blank after the colon to count as a YAML
+    key, so an identifier such as f"image:{ref}" (a CycloneDX bom-ref) is not read as one."""
     refs: list[tuple[int, str, str]] = []
     errors: list[str] = []
-    assigned: set[str] = set()
-    uses: list[tuple[int, str, str]] = []
+    assigned: dict[str, int] = {}  # name -> line of its first unconditional literal assignment (D-UPS-20)
+    uses: list[tuple[int, str, str, bool]] = []
+    structure = _shell_structure(text)
     for number, line in _logical_shell_lines(text):
+        in_heredoc, conditional, in_function = structure.get(number, (False, False, False))
+        if len(line) > SHLEX_MAX_CHARS:
+            errors.append(f"{rel}:{number}: logical line of {len(line)} characters is longer than {SHLEX_MAX_CHARS} — "
+                          "not scanned (fail closed) (D-UPS-20)")
+            continue
+        for match in SH_IMAGE_ENV_OVERRIDE.finditer(line):
+            if IMAGE_VAR_NAME.fullmatch(match.group("n")):  # the upper-case *IMAGE* names SH_IMAGE_ASSIGN checks
+                errors.append(f"{rel}:{number}: ${{{match.group('n')}{match.group('op')}...}} lets the environment "
+                              "supply or replace an image variable — assign a literal instead (fail closed) (D-UPS-20)")
         for match in SH_IMAGE_ASSIGN.finditer(line):
-            value = _unquote(match.group("v"))
-            default = SH_DEFAULT.fullmatch(value)
-            literal = default.group("d") if default else value
-            if not literal or "$" in literal or "`" in literal:
-                errors.append(f"{rel}:{number}: {match.group('name')}={match.group('v')} is not a literal image "
-                              "reference (or ${OVERRIDE:-<literal>}) — cannot verify it (fail closed) (D-UPS-17)")
+            value, name = _unquote(match.group("v")), match.group("name")
+            if not value or "$" in value or "`" in value:
+                errors.append(f"{rel}:{number}: {name}={match.group('v')} is not a literal image reference — cannot "
+                              "verify it, and an environment override such as ${X:-<literal>} is not accepted "
+                              "(fail closed) (D-UPS-17, D-UPS-20)")
                 continue
-            assigned.add(match.group("name"))
-            refs.append((number, f"{match.group('name')}=", literal))
+            refs.append((number, f"{name}=", value))
+            rest = line[match.end():].lstrip()
+            statement = not rest or rest[0] in ";&|#)" or SH_ASSIGN_WORD.match(rest)
+            if not in_heredoc and not conditional and statement \
+                    and SH_ASSIGN_PREFIX.fullmatch(line[:match.start("name")]):
+                assigned.setdefault(name, number)
         for match in SH_IMAGE_FLAG.finditer(line):
-            uses.append((number, "--image", _unquote(match.group("v"))))
+            uses.append((number, "--image", _unquote(match.group("v")), in_function))
         for match in SH_IMAGE_KEY.finditer(line):
+            if python_strings and line[match.start("k") - 1:match.start("k")] not in ("'", '"') \
+                    and not re.search(r":\s", line[match.end("k"):match.start("v") + 1]):
+                continue  # `image:x` is not a YAML key
             value = _unquote(match.group("v"))
             copy = SH_IMAGE_COPY.fullmatch(value)
             if copy and copy.group("f") == match.group("k"):
@@ -1221,7 +1528,7 @@ def shell_image_refs(rel: str, text: str) -> tuple[list[tuple[int, str, str]], l
                     errors.append(f"{rel}:{number}: image: placeholder {match.group('v')} has no printf argument the "
                                   "gate can resolve — cannot verify the image (fail closed) (D-UPS-18)")
                     continue
-            uses.append((number, "image:", value))
+            uses.append((number, "image:", value, in_function))
         set_image = SH_SET_IMAGE.search(line)
         if set_image:
             pairs = [t.strip("\"'") for t in set_image.group("rest").split()]
@@ -1229,7 +1536,7 @@ def shell_image_refs(rel: str, text: str) -> tuple[list[tuple[int, str, str]], l
             if not pairs:
                 errors.append(f"{rel}:{number}: set image without a literal name=image pair — cannot "
                               "verify it (fail closed) (D-UPS-17)")
-            uses += [(number, "set image", ref) for ref in pairs]
+            uses += [(number, "set image", ref, in_function) for ref in pairs]
         runtime = SH_RUNTIME.search(line)
         if runtime:
             images = []
@@ -1245,8 +1552,9 @@ def shell_image_refs(rel: str, text: str) -> tuple[list[tuple[int, str, str]], l
             if not images:
                 errors.append(f"{rel}:{number}: container runtime command without an identifiable image (a literal "
                               "repo:tag@sha256 or an *IMAGE* variable) — cannot verify it (fail closed) (D-UPS-17)")
-            uses += [(number, "runtime", image) for image in images]
-    for number, kind, value in uses:
+            uses += [(number, "runtime", image, in_function) for image in images]
+        uses += [(number, "kubectl patch", ref, in_function) for ref in _kubectl_patch_refs(rel, number, line, errors)]
+    for number, kind, value, in_function in uses:
         if "$" not in value:
             refs.append((number, kind, value))
             continue
@@ -1254,7 +1562,12 @@ def shell_image_refs(rel: str, text: str) -> tuple[list[tuple[int, str, str]], l
         name = var and (var.group("b") or var.group("n"))
         if not name or name not in assigned:
             errors.append(f"{rel}:{number}: {kind} {value!r} is not a literal and not a checked *IMAGE* assignment "
-                          "of this file — cannot verify the image (fail closed) (D-UPS-17)")
+                          "of this file (an unconditional literal assignment: not inside if/while/case or a brace "
+                          "group, not after &&/||, not a command prefix, not in a heredoc; otherwise the environment "
+                          "can supply the value) — cannot verify the image (fail closed) (D-UPS-17, D-UPS-20)")
+        elif not in_function and assigned[name] > number:
+            errors.append(f"{rel}:{number}: {kind} {value!r} is used before its assignment on line {assigned[name]} — "
+                          "until then the environment supplies the value (fail closed) (D-UPS-20)")
     return refs, errors
 
 
@@ -1285,22 +1598,35 @@ def _walk_bootstrap_yaml(node: object, out: list[str], errors: list[str], where:
             _walk_bootstrap_yaml(item, out, errors, where)
 
 
-def json6902_image_refs(rel: str, ops: list, errors: list[str]) -> list[str]:
-    """Image references a JSON 6902 operation list sets (inline Kustomize patch or a patch file; review fix). An op
-    whose path ends in an image field (image, imageName) must carry a string reference; an add/replace/copy/move on
-    such a path without one fails closed; any other op's value is walked like a manifest."""
+def json6902_image_refs(rel: str, ops: list, errors: list[str], data_kind: str | None = None) -> list[str]:
+    """Image references a JSON 6902 operation list sets (inline Kustomize patch, a patch file, or a `kubectl patch
+    --type json` body; review fix). An op whose path ends in an image field (image, imageName) must carry a string
+    reference; an add/replace on such a path without one fails closed; any other op's value is walked like a manifest.
+    `copy` and `move` fail closed whatever their paths (D-UPS-20): they duplicate or relocate whatever the target holds
+    at `from` (a whole container, an image), which is not in the patch. With data_kind (a `kubectl patch` of a Secret or
+    ConfigMap) the value is placed at its path under that kind, so `*IMAGE*` data keys are read (D-UPS-20)."""
     out: list[str] = []
     for op in ops:
         if not isinstance(op, dict):
             continue
-        last = str(op.get("path", "")).rstrip("/").rsplit("/", 1)[-1]
+        if op.get("op") in ("copy", "move"):
+            errors.append(f"{rel}: JSON patch op {op.get('op')!r} from {op.get('from')!r} to {op.get('path')!r} can "
+                          "copy or move a container or image that is not in the patch (fail closed) (D-UPS-20)")
+            continue
+        path = str(op.get("path", ""))
+        last = path.rstrip("/").rsplit("/", 1)[-1]
         if last in IMAGE_FIELDS:
             value = op.get("value")
             if isinstance(value, str):
                 out.append(value)
-            elif op.get("op") in ("add", "replace", "copy", "move"):
+            elif op.get("op") in ("add", "replace"):
                 errors.append(f"{rel}: JSON patch op {op.get('op')!r} on {op.get('path')!r} sets an image this gate "
                               "cannot read (fail closed) (D-UPS-17)")
+        elif data_kind and op.get("op") in ("add", "replace"):
+            node = op.get("value")
+            for segment in reversed([s for s in path.split("/") if s]):
+                node = {segment.replace("~1", "/").replace("~0", "~"): node}
+            _walk_bootstrap_yaml({**node, "kind": data_kind} if isinstance(node, dict) else node, out, errors, rel)
         else:
             _walk_bootstrap_yaml(op.get("value"), out, errors, rel)
     return out
@@ -1311,15 +1637,16 @@ def is_json6902(doc: object) -> bool:
                                                          for op in doc)
 
 
-def kustomization_image_refs(rel: str, doc: object, errors: list[str],
-                             patch_paths: list[str] | None = None) -> list[str]:
+def kustomization_image_refs(rel: str, doc: object, errors: list[str], patch_paths: list[str] | None = None,
+                             resource_paths: list[tuple[str, str]] | None = None) -> list[str]:
     """Image references a Kustomization sets itself (review fix): each `images:` entry is resolved to the reference
     Kustomize would write (newName or name, newTag, digest) and checked like any other reference, so an override that
     is not a recorded repo:tag@sha256 fails. Inline patches are walked (strategic merge) or read as JSON 6902 ops whose
     path names an image (a `path:` patch is a file of the same directory, scanned on its own). Fields that can set or
     bring in images in ways this gate does not follow fail closed: `replacements`, `helmCharts`, `helmGlobals`,
     `configurations`, `transformers`, `generators`, `components`, `vars`, `openapi`, `crds`, inline
-    `patchesStrategicMerge`/`patchesJson6902` and a remote `resources` entry."""
+    `patchesStrategicMerge`/`patchesJson6902` and a remote `resources` entry. D-UPS-20: every local `resources` and
+    (legacy) `bases` entry is collected into resource_paths and followed by scan_bootstrap_images."""
     if not isinstance(doc, dict):
         return []
     out: list[str] = []
@@ -1327,9 +1654,12 @@ def kustomization_image_refs(rel: str, doc: object, errors: list[str],
         if key in doc:
             errors.append(f"{rel}: Kustomization `{key}` can set or bring in images the bootstrap image lock does not "
                           "follow — remove it or teach the gate (fail closed) (D-UPS-17)")
-    for res in doc.get("resources") or []:
-        if "://" in str(res) or str(res).startswith(("github.com/", "git@")):
-            errors.append(f"{rel}: remote Kustomize resource {res!r} is not scanned (fail closed) (D-UPS-17)")
+    for key in ("resources", "bases"):
+        for res in doc.get(key) or []:
+            if "://" in str(res) or str(res).startswith(("github.com/", "git@")):
+                errors.append(f"{rel}: remote Kustomize resource {res!r} is not scanned (fail closed) (D-UPS-17)")
+            elif resource_paths is not None:
+                resource_paths.append((rel, str(res)))
     for entry in doc.get("images") or []:
         if not isinstance(entry, dict) or not entry.get("name"):
             errors.append(f"{rel}: malformed Kustomize images entry {entry!r} (fail closed) (D-UPS-17)")
@@ -1373,8 +1703,8 @@ def kustomization_image_refs(rel: str, doc: object, errors: list[str],
     return out
 
 
-def yaml_image_refs(rel: str, text: str,
-                    patch_paths: list[str] | None = None) -> tuple[list[tuple[int, str, str]], list[str]]:
+def yaml_image_refs(rel: str, text: str, patch_paths: list[str] | None = None,
+                    resource_paths: list[tuple[str, str]] | None = None) -> tuple[list[tuple[int, str, str]], list[str]]:
     refs, errors = [], []
     try:
         docs = list(yaml.safe_load_all(text))
@@ -1388,7 +1718,7 @@ def yaml_image_refs(rel: str, text: str,
         else:
             _walk_bootstrap_yaml(doc, found, errors, rel)
         if is_kustomization or (isinstance(doc, dict) and doc.get("kind") in ("Kustomization", "Component")):
-            found += kustomization_image_refs(rel, doc, errors, patch_paths)
+            found += kustomization_image_refs(rel, doc, errors, patch_paths, resource_paths)
         for ref in found:
             number = next((i for i, line in enumerate(text.splitlines(), 1) if ref in line), 0)
             if "$" in ref or "{{" in ref:
@@ -1405,9 +1735,216 @@ def bootstrap_image_paths(root: Path = REPO_ROOT) -> list[Path]:
             parts = path.relative_to(root).parts
             if not path.is_file() or any(parts[:len(skip)] == skip for skip in BOOTSTRAP_IMAGE_SKIP):
                 continue
-            if path.name.endswith(BOOTSTRAP_LINE_SUFFIXES + BOOTSTRAP_YAML_SUFFIXES) or path.name in KUSTOMIZATION_NAMES:
+            if path.name.endswith(BOOTSTRAP_LINE_SUFFIXES + BOOTSTRAP_YAML_SUFFIXES) or path.name in KUSTOMIZATION_NAMES \
+                    or (path.name.endswith(".py") and directory in BOOTSTRAP_PY_DIRS):
                 out.append(path)
     return out
+
+
+# D-UPS-20 (#103): Python under scripts/ and csp/ (not scripts/ci/, the gates; not tests/, whose Python files are the
+# gate tests and their fixtures) is scanned with the shell rules plus a few Python forms, from its syntax tree:
+#   every string constant except docstrings (an f-string with `$PYEXPR` for each hole) is scanned like shell text (a
+#   `kubectl run --image=`, an embedded manifest's `image:` line, a JSON `"image": "..."`, a runtime command line,
+#   a `kubectl patch` string); a list or tuple whose first item names a command (kubectl, docker, podman, nerdctl,
+#   crictl, ctr, kustomize, k3s, helm, sudo) is joined into one shell line, a name as `${name}` and any other
+#   expression as `$PYEXPR`, so `["kubectl", "run", "p", "--image", image]` needs a checked constant;
+#   an assignment to an upper-case name containing IMAGE: a string constant is a reference and the name a checked
+#   constant (usable as `${NAME}` above, or as a dict/keyword value); a computed string (f-string, concatenation,
+#   another name, an environment lookup) fails; other values (a compiled regex) are not images;
+#   a dict key `image`/`imageName` and a keyword argument `image=`/`imageName=`: a string constant is a reference, a
+#   checked constant or the same field copied from another object (`c["image"]`) passes, anything else fails (for a
+#   dict key only when the dict is container-shaped: it also has command/args/env/ports/resources/... keys, so report
+#   rows such as the asset inventory's {"image": image, "component": ...} do not count);
+#   `os.environ.get`, `os.getenv`, `os.environ[...]`, `os.environ.setdefault`/`pop` of a name containing IMAGE fail.
+# Not seen: an image assembled by code paths these forms do not show (a dict without container keys that is later
+# applied, a value read from a file or an API at run time).
+BOOTSTRAP_PY_DIRS = ("scripts", "csp")
+PY_COMMANDS = frozenset({"kubectl", "docker", "podman", "nerdctl", "crictl", "ctr", "kustomize", "k3s", "helm", "sudo"})
+PY_CONTAINER_KEYS = frozenset({"command", "args", "imagePullPolicy", "env", "envFrom", "ports", "resources",
+                               "securityContext", "volumeMounts", "workingDir", "livenessProbe", "readinessProbe"})
+PY_LINE_REF = re.compile(r"^(?P<rel>[^:]+):(?P<n>\d+):")
+
+
+def _py_env_lookup(node: ast.AST) -> str | None:
+    """The constant key of an os.environ/os.getenv lookup, or None."""
+    def is_environ(value: ast.AST) -> bool:
+        return isinstance(value, ast.Attribute) and value.attr == "environ"
+    key = None
+    if isinstance(node, ast.Call) and node.args:
+        func = node.func
+        if (isinstance(func, ast.Attribute) and func.attr == "getenv") or (isinstance(func, ast.Name) and func.id == "getenv") \
+                or (isinstance(func, ast.Attribute) and func.attr in ("get", "setdefault", "pop") and is_environ(func.value)):
+            key = node.args[0]
+    elif isinstance(node, ast.Subscript) and is_environ(node.value):
+        key = node.slice
+    return key.value if isinstance(key, ast.Constant) and isinstance(key.value, str) else None
+
+
+def _py_text(node: ast.AST) -> str | None:
+    """A string expression as shell-like text: constants verbatim, a name as ${name}, any other hole as $PYEXPR."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name):
+        return "${" + node.id + "}"
+    if isinstance(node, ast.JoinedStr):
+        return "".join(_py_text(v.value if isinstance(v, ast.FormattedValue) else v) or "$PYEXPR" for v in node.values)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _py_text(node.left), _py_text(node.right)
+        return (left or "$PYEXPR") + (right or "$PYEXPR")
+    return None
+
+
+def _py_word(node: ast.AST) -> str:
+    text = _py_text(node)
+    if text is None:
+        return "$PYEXPR"
+    if isinstance(node, ast.Constant):
+        return shlex.quote(text)
+    return text if text and not re.search(r"[\s'\"\\;&|<>()`]", text) else '"' + re.sub(r'(["\\`])', r"\\\1", text) + '"'
+
+
+def _py_same_field_copy(node: ast.AST, field: str) -> bool:
+    return isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and node.slice.value == field
+
+
+def python_image_refs(rel: str, text: str) -> tuple[list[tuple[int, str, str]], list[str]]:
+    """(line, construct, literal reference) for one Python file, plus fail-closed errors (D-UPS-20)."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError) as exc:
+        return [], [f"{rel}: unparsable Python ({exc}) — cannot verify its images (fail closed) (D-UPS-20)"]
+    refs: list[tuple[int, str, str]] = []
+    errors: list[str] = []
+    skip: set[int] = set()
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if isinstance(body, list) and body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) \
+                and isinstance(body[0].value.value, str):
+            skip.add(id(body[0].value))  # a docstring runs nothing
+        if isinstance(node, ast.JoinedStr):
+            skip.update(id(v) for v in node.values)
+    constants: dict[str, int] = {}
+    lines: list[tuple[int, str]] = []  # (Python line, shell-like line); constants first, as checked assignments
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if not (isinstance(target, ast.Name) and IMAGE_VAR_NAME.fullmatch(target.id)):
+                    continue
+                value = node.value
+                if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                    constants.setdefault(target.id, node.lineno)
+                    lines.append((node.lineno, f"{target.id}={shlex.quote(value.value)}"))
+                elif isinstance(value, (ast.JoinedStr, ast.BinOp, ast.Name, ast.Subscript)) or _py_env_lookup(value):
+                    errors.append(f"{rel}:{node.lineno}: {target.id} is not a string literal — cannot verify the "
+                                  "image (fail closed) (D-UPS-20)")
+    lines.sort()
+    fragments: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        key = _py_env_lookup(node) if isinstance(node, (ast.Call, ast.Subscript)) else None
+        if key is not None and "IMAGE" in key.upper():
+            errors.append(f"{rel}:{node.lineno}: environment lookup of {key!r} lets the environment supply an image "
+                          "(fail closed) (D-UPS-20)")
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in skip:
+            fragments.append((node.lineno, node.value))
+        elif isinstance(node, ast.JoinedStr):
+            fragments.append((node.lineno, _py_text(node) or ""))
+        elif isinstance(node, (ast.List, ast.Tuple)) and node.elts and isinstance(node.elts[0], ast.Constant) \
+                and isinstance(node.elts[0].value, str) and os.path.basename(node.elts[0].value) in PY_COMMANDS:
+            fragments.append((node.lineno, " ".join(_py_word(e) for e in node.elts)))
+        pairs: list[tuple[str, ast.AST, bool]] = []
+        if isinstance(node, ast.Dict):
+            keys = {k.value for k in node.keys if isinstance(k, ast.Constant)}
+            pairs = [(k.value, v, bool(keys & PY_CONTAINER_KEYS) or k.value == "imageName")
+                     for k, v in zip(node.keys, node.values) if isinstance(k, ast.Constant) and k.value in IMAGE_FIELDS]
+        elif isinstance(node, ast.Call):
+            pairs = [(kw.arg, kw.value, True) for kw in node.keywords if kw.arg in IMAGE_FIELDS]
+        for field, value, strict in pairs:
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                refs.append((value.lineno, f"python {field}", value.value))
+            elif (isinstance(value, ast.Name) and value.id in constants) or _py_same_field_copy(value, field):
+                continue
+            elif strict:
+                errors.append(f"{rel}:{value.lineno}: {field} is not a string literal or a checked *IMAGE* constant — "
+                              "cannot verify the image (fail closed) (D-UPS-20)")
+    mapping: list[int] = []
+    shell: list[str] = []
+    for number, fragment in lines + fragments:
+        for offset, piece in enumerate(fragment.split("\n")):
+            shell.append(piece + " " if piece.endswith("\\") else piece)
+            mapping.append(number + offset)
+    shell_refs, shell_errors = shell_image_refs(rel, "\n".join(shell) + "\n", python_strings=True)
+
+    def where(n: int) -> int:
+        return mapping[n - 1] if 0 < n <= len(mapping) else n
+    refs += [(where(n), kind, ref) for n, kind, ref in shell_refs]
+    for error in shell_errors:
+        match = PY_LINE_REF.match(error)
+        errors.append(f"{rel}:{where(int(match.group('n')))}:{error[match.end():]}" if match and match.group("rel") == rel
+                      else error)
+    return sorted(refs), errors
+
+
+def fetched_upstream_resources(root: Path = REPO_ROOT) -> set[tuple[str, str]]:
+    """(overlay directory, file name) of each upstream artifact the bootstrap fetches next to a repository overlay
+    (`overridden_by` + `fetched_as` in bootstrap-upstream-images.yaml) (D-UPS-20)."""
+    path = root / UPSTREAM_IMAGES_PATH.relative_to(REPO_ROOT)
+    inventory = yaml.safe_load((path if path.is_file() else UPSTREAM_IMAGES_PATH).read_text(encoding="utf-8"))
+    entries = inventory.get("artifacts") or [] if isinstance(inventory, dict) else []
+    return {(str(e["overridden_by"]).rstrip("/"), str(e["fetched_as"])) for e in entries
+            if isinstance(e, dict) and e.get("overridden_by") and e.get("fetched_as")}
+
+
+def follow_kustomize_resources(root: Path, queue: list[tuple[str, str]], scanned: set[str],
+                               found: dict[str, list[tuple[int, str, str]]], patch_paths: list[str]) -> list[str]:
+    """D-UPS-20: follow every local Kustomize `resources`/`bases` entry. A file or a directory's kustomization under
+    the scan roots is already scanned; one elsewhere in the repository is scanned now with the YAML rules (its images
+    need `<path> IMAGE <pin>` records like any other) and its own resources are followed in turn (its patch files join
+    patch_paths and, as before, must be scanned files under the scan roots). An entry outside the repository, a missing
+    one (except the recorded fetched upstream artifact of an overlay), a directory without a kustomization and a file
+    with an extension the gate does not read fail closed."""
+    errors: list[str] = []
+    fetched = fetched_upstream_resources(root)
+    while queue:
+        owner, entry = queue.pop(0)
+        base = os.path.dirname(owner)
+        target = os.path.normpath(os.path.join(base, entry))
+        if os.path.isabs(entry) or target == ".." or target.startswith("../"):
+            errors.append(f"{owner}: Kustomize resource {entry!r} is outside the repository — not scanned "
+                          "(fail closed) (D-UPS-20)")
+            continue
+        path = root / target
+        if not path.exists():
+            if (base, entry) not in fetched:
+                errors.append(f"{owner}: Kustomize resource {entry!r} does not exist in the repository and is not the "
+                              "recorded upstream artifact of this overlay (`fetched_as` in "
+                              "scripts/ci/bootstrap-upstream-images.yaml) — cannot verify its images (fail closed) "
+                              "(D-UPS-20)")
+            continue
+        if path.is_dir():
+            names = [name for name in KUSTOMIZATION_NAMES if (path / name).is_file()]
+            if not names:
+                errors.append(f"{owner}: Kustomize resource {entry!r} is a directory without a kustomization "
+                              "(fail closed) (D-UPS-20)")
+                continue
+            target = os.path.join(target, names[0])
+        if target in scanned:
+            continue
+        if not is_bootstrap_yaml(os.path.basename(target)):
+            errors.append(f"{owner}: Kustomize resource {entry!r} has an extension the gate does not read — cannot "
+                          "verify its images (fail closed) (D-UPS-20)")
+            continue
+        scanned.add(target)
+        try:
+            text = (root / target).read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            errors.append(f"{target}: not valid UTF-8 ({exc}) (fail closed) (D-UPS-20)")
+            continue
+        refs, errs = yaml_image_refs(target, text, patch_paths, queue)
+        errors += errs
+        if refs:
+            found[target] = refs
+    return errors
 
 
 def is_bootstrap_yaml(name: str) -> bool:
@@ -1484,6 +2021,7 @@ def scan_bootstrap_images(root: Path = REPO_ROOT, versions_text: str | None = No
     deployed = load_versions_pins(versions_text)
     found: dict[str, list[tuple[int, str, str]]] = {}
     patch_paths: list[str] = []
+    resource_paths: list[tuple[str, str]] = []
     scanned: set[str] = set()
     for path in bootstrap_image_paths(root):
         rel = str(path.relative_to(root))
@@ -1494,12 +2032,15 @@ def scan_bootstrap_images(root: Path = REPO_ROOT, versions_text: str | None = No
             errors.append(f"{rel}: not valid UTF-8 ({exc}) (fail closed) (D-UPS-17)")
             continue
         if is_bootstrap_yaml(path.name):
-            refs, errs = yaml_image_refs(rel, text, patch_paths)
+            refs, errs = yaml_image_refs(rel, text, patch_paths, resource_paths)
+        elif path.name.endswith(".py"):
+            refs, errs = python_image_refs(rel, text)
         else:
             refs, errs = shell_image_refs(rel, text)
         errors += errs
         if refs:
             found[rel] = refs
+    errors += follow_kustomize_resources(root, resource_paths, scanned, found, patch_paths)
     for target in sorted(set(patch_paths)):
         if target not in scanned or not is_bootstrap_yaml(Path(target).name):
             errors.append(f"{target}: Kustomize patch file is not a scanned YAML/JSON file under scripts/, csp/ or tests/ "
@@ -1544,6 +2085,13 @@ def evaluate_upstream_images(lock: dict[str, str], inventory: object) -> list[st
         if overridden is not None and not (isinstance(overridden, str) and (REPO_ROOT / overridden).is_dir()):
             errors.append(f"bootstrap-upstream-images.yaml: {url} overridden_by {overridden!r} is not a repository "
                           "directory (D-UPS-17)")
+        fetched_as = entry.get("fetched_as")
+        if fetched_as is not None and not (overridden and isinstance(fetched_as, str)
+                                           and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*\.ya?ml", fetched_as)
+                                           and not (REPO_ROOT / str(overridden) / fetched_as).exists()):
+            errors.append(f"bootstrap-upstream-images.yaml: {url} fetched_as {fetched_as!r} must be a plain YAML file "
+                          "name, with overridden_by, that is not in the repository (the bootstrap fetches it next to "
+                          "the overlay) (D-UPS-20)")
         if url in seen:
             errors.append(f"bootstrap-upstream-images.yaml: duplicate entry {url} (D-UPS-17)")
         seen.add(url)
@@ -2174,7 +2722,9 @@ def self_test(imm) -> int:
     for label, text in {
         "--image=": f"kubectl run p --image={bpin} --restart=Never\n",
         "--image space quoted": f"kubectl run p \\\n  --image \"{bpin}\" -- true\n",
-        "IMAGE default": f'IMAGE="${{OVERRIDE_IMAGE:-{bpin}}}"\nctr run "${{IMAGE}}" c\n',
+        "IMAGE literal used by ctr": f'IMAGE="{bpin}"\nctr run "${{IMAGE}}" c\n',
+        "kubectl patch JSON value recorded": "kubectl patch deploy d --type=json -p '[{\"op\":\"replace\",\"path\":"
+                                             f"\"/spec/template/spec/containers/0/image\",\"value\":\"{bpin}\"}}]'\n",
         "IMAGE literal used by --image": f"PROBE_IMAGE='{bpin}'\nkubectl run p --image=\"${{PROBE_IMAGE}}\"\n",
         "heredoc image:": f"cat <<EOF | kubectl apply -f -\n    - image: {bpin}\nEOF\n",
         "ctr pull of the IMAGE variable": f'IMAGE={bpin}\ndie "pull it (k3s ctr -n k8s.io images pull ${{IMAGE}})"\n',
@@ -2190,6 +2740,13 @@ def self_test(imm) -> int:
         "digest-only": "kubectl run p --image=x@sha256:" + "a" * 64 + "\n",
         "unrecorded repository": "kubectl run p --image=y:1@sha256:" + "a" * 64 + "\n",
         "tag-only IMAGE default": 'IMAGE="${OVERRIDE:-x:1}"\n',
+        "IMAGE environment override (D-UPS-20)": f'IMAGE="${{OVERRIDE_IMAGE:-{bpin}}}"\nctr run "${{IMAGE}}" c\n',
+        "IMAGE assigned in an if (D-UPS-20)": f'if x; then\n  IMAGE="{bpin}"\nfi\nctr run "${{IMAGE}}" c\n',
+        "IMAGE used before its assignment (D-UPS-20)": f'ctr run "${{IMAGE}}" c\nIMAGE="{bpin}"\n',
+        "kubectl patch JSON value tag-only (D-UPS-20)": "kubectl patch deploy d --type=json -p '[{\"op\":\"replace\","
+                                                        "\"path\":\"/spec/containers/0/image\",\"value\":\"x:1\"}]'\n",
+        "kubectl patch from a file (D-UPS-20)": "kubectl patch deploy d --patch-file p.yaml\n",
+        "kubectl patch ConfigMap image data (D-UPS-20)": "kubectl patch cm c -p '{\"data\":{\"X_IMAGE\":\"x:1\"}}'\n",
         "IMAGE from a command": 'IMAGE="$(get_image)"\n',
         "IMAGE from another variable": 'IMAGE="${OTHER}"\n',
         "--image of an unchecked variable": 'kubectl run p --image="${img}"\n',
@@ -2256,6 +2813,7 @@ def self_test(imm) -> int:
         "op-list non-string image": "- op: replace\n  path: /spec/template/spec/containers/0/image\n  value: {a: b}\n",
         "op-list nested container value": "- op: add\n  path: /spec/template/spec/containers/-\n  value: {name: c, image: 'x:1'}\n",
         "JSON op-list": '[{"op": "replace", "path": "/spec/containers/0/image", "value": "x:1"}]',
+        "op-list copy (D-UPS-20)": "- op: copy\n  from: /spec/containers/0\n  path: /spec/containers/1\n",
     }.items():
         expect([e for e in boot_errors(text, yrec, rel="o.yaml") if "stale" not in e], f"bootstrap image lock (JSON 6902 file): {label} must fail")
     ppaths: list[str] = []
