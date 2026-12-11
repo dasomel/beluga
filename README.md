@@ -170,8 +170,10 @@ We distinguish "renders successfully" from "actually works" — this repo keeps 
 verification scripts that query real state (that is exactly why
 [docs/mistakes-log.md](docs/mistakes-log.md) exists).
 
-`bash tests/run-all.sh` (= `make test`) runs `tests/01` through `tests/05` and
-`tests/07` through `tests/11` in order, skipping `06` (see below).
+`bash tests/run-all.sh` (= `make test`) runs every numbered shell test, `tests/01`
+through `tests/47`, in order; `scripts/ci/check-run-all-completeness.py` fails CI if a
+numbered `tests/NN-*.sh` script is missing from the runner. Each script's header comment
+states what it proves and whether it needs a live cluster.
 
 | Script | Checks | Requires a live cluster? |
 |--------|--------|---------------------------|
@@ -180,14 +182,18 @@ verification scripts that query real state (that is exactly why
 | `tests/03-stream-iceberg.sh` | Flink Operator + Lakekeeper Iceberg REST Catalog | Yes |
 | `tests/04-trino-query.sh` | Trino query engine + Iceberg connector | Yes |
 | `tests/05-airflow-dag.sh` | Airflow orchestration + Superset service | Yes |
+| `tests/06-authz-defaults.sh` | Default analyst permissions do not leak into new tables | Yes |
 | `tests/07-trino-authz-live.sh` | Trino OPA default-deny cutover regression | Yes |
 | `tests/08-apisix-admin-restrict.sh` | APISIX Admin API network restriction | Yes |
 | `tests/09-seaweedfs-authz-live.sh` | SeaweedFS S3 authz/authn regression | Yes |
 | `tests/10-tls-identity-boundary.sh` | SSO/identity boundary TLS regression | Yes |
 | `tests/11-identity-plaintext-preflight.sh` | No plaintext identity endpoints in rendered manifests | No — static `helm template` scan only |
+| `tests/12`–`tests/21`, `tests/26` | Gateway route consistency, policy-compiler seam drift, Flink SQL hook idempotency, Lakekeeper authz and Flink token-exchange render, lakehouse NetworkPolicy, profile and Kakao overlay contracts, gateway SSO, OpenMetadata auth render | Mixed — `12`, `16`, `20` are live; the rest are static/render checks |
+| `tests/22`–`tests/25`, `tests/30` | SSO login flows, Manager audit DB, Manager SSO change requests and GitHub writer, Manager Lakekeeper assets | Yes (`30` skips unless `MANAGER_LAKEKEEPER_LIVE=1`) |
+| `tests/27`–`tests/29`, `tests/31`–`tests/38` | dbt medallion and Iceberg maintenance runs, CDC slot/WAL retention, alerting pipeline, node clock, pipeline E2E, PostgreSQL restore drill and backup copy, cluster DNS, Airflow remote logging | Yes; `27`, `28`, `33`, `34` skip unless their opt-in variable is set (`33`, `34` change data); others skip when an optional component is off |
+| `tests/39`–`tests/47` | Default-deny NetworkPolicy enforcement per namespace (orchestration, analytics, database, streaming, cert-manager, argocd, iam, platform-system, storage) | Yes |
 
-`tests/06-authz-defaults.sh` (default analyst permissions do not leak into new tables) is
-not part of `run-all.sh` and is run separately; it still requires a live cluster.
+`tests/13-operations-agent-security.py` runs separately (`make test-agent`).
 
 ## Credentials
 

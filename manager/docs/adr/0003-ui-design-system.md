@@ -1,7 +1,7 @@
 # ADR-0003: UI Design System & Component Strategy
 
-- **Status**: Proposed — awaiting decision. **Blocked on [ADR-0001](0001-frontend-technology.md).**
-- **Date**: 2026-09-18
+- **Status**: Accepted — shadcn/ui (Radix + Tailwind, vendored), WCAG 2.2 AA target
+- **Date**: 2026-09-18 (accepted 2026-09-21)
 - **Issue**: [#28 \[EVALUATION\]\[ADR\] UI Design System & Component Strategy](https://github.com/dasomel/beluga-manager/issues/28)
 - **Parent epic**: #1
 - **Related**: [ADR-0001](0001-frontend-technology.md), [ADR-0002](0002-backend-api-technology.md)

@@ -1,7 +1,7 @@
 # ADR-0002: Backend / API Technology Selection
 
-- **상태**: 제안됨 — 결정 대기
-- **날짜**: 2026-09-18
+- **상태**: 승인됨 — TypeScript/Node.js, npm workspace, Hono + `@hono/zod-openapi`
+- **날짜**: 2026-09-18 (2026-09-21 승인)
 - **이슈**: [#27 \[EVALUATION\]\[ADR\] Backend/API Technology Selection](https://github.com/dasomel/beluga-manager/issues/27)
 - **상위 에픽**: #1
 - **관련 문서**: [ADR-0001](0001-frontend-technology-ko.md), [ADR-0003](0003-ui-design-system-ko.md)

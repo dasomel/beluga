@@ -119,19 +119,23 @@ Kafka → Flink → Iceberg → Trino
 
 ## 현재 상태
 
-🏗️ **첫 구현 슬라이스 진행 중** — 아래 Policy Compiler 컴포넌트는 구현 및 테스트가 완료되었으며, 위에서 설명한 Unified Domain API·adapter·프론트엔드는 아직 계획 단계입니다.
+🏗️ **read-first 컨트롤 플레인 구현됨; 라이브 업스트림 연동은 부분적.** 2026-10-15부터 Manager는 beluga 모노레포의 `manager/`에 있으며(beluga ADR-0005, 모노레포 루트의 `docs/adr/0005-consolidate-beluga-manager-into-monorepo-ko.md`), `beluga-platform` 차트가 배포한다(`manager-domain-api`, `manager-web`, 호스트 `manager.<baseDomain>`). 기능별 증거는 [docs/IMPLEMENTATION-STATUS-ko.md](docs/IMPLEMENTATION-STATUS-ko.md)를 본다.
 
 ```text
-Policy 선언 → compiler (`packages/policy-compiler`, 구현 완료)
+Policy 선언 → compiler (`packages/policy-compiler`)                        구현됨
    ↓
-Unified Service API                  (계획)
+Unified Domain API (`packages/domain-api`, Hono + OpenAPI, OIDC bearer)   구현됨
    ↓
-Discovery / Correlation              (계획)
+Discovery / Correlation (규칙 기반 declared-label / name-convention)        부분
    ↓
-Kafka → Flink → Iceberg → Trino Vertical Slice   (계획)
+Kafka → Flink → Iceberg → Trino Vertical Slice                            부분: opt-in Flink, Lakekeeper,
+                                                                           Trino query-history adapter;
+                                                                           Kafka adapter 없음
    ↓
-Data Asset / Query / Operations      (계획)
+Data Asset / Query / Operations / Alerts / SSO 화면 (`packages/web`)        구현됨 (read-first)
 ```
+
+Domain API의 업스트림 adapter는 opt-in이며 기본값은 꺼짐이다(켜지 않으면 로컬 fixture를 제공한다). `beluga-platform` 차트는 Flink adapter를 켜고, 차트 값에 따라 Lakekeeper·Trino adapter를 켠다. 콘솔의 유일한 쓰기 경로는 Git PR로 제출되는 SSO 변경 요청([ADR-0009](docs/adr/0009-sso-change-requests-via-git-pr-ko.md))이며, `POST /api/v1/alerts/alertmanager`는 Alertmanager webhook을 받는다.
 
 ### Policy Compiler
 
@@ -152,10 +156,10 @@ npm run policyctl     # policy compiler CLI 실행
 
 프로젝트 구조:
 
-- `src/` - 컴파일러 소스 코드
-- `bin/` - CLI 진입점
-- `tests/` - 테스트 파일
-- `dist/` - 컴파일 산출물
+- `packages/policy-compiler/` - policy compiler (`src/`, CLI는 `bin/`, `tests/`)
+- `packages/domain-api/` - Domain API (Hono)
+- `packages/web/` - 웹 콘솔 (React + Vite)
+- `tests/` - 저장소 수준 테스트
 
 ## 문서
 

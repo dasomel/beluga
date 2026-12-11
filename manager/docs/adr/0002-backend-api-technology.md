@@ -1,7 +1,7 @@
 # ADR-0002: Backend / API Technology Selection
 
-- **Status**: Proposed — awaiting decision
-- **Date**: 2026-09-18
+- **Status**: Accepted — TypeScript/Node.js, npm workspace, Hono + `@hono/zod-openapi`
+- **Date**: 2026-09-18 (accepted 2026-09-21)
 - **Issue**: [#27 \[EVALUATION\]\[ADR\] Backend/API Technology Selection](https://github.com/dasomel/beluga-manager/issues/27)
 - **Parent epic**: #1
 - **Related**: [ADR-0001](0001-frontend-technology.md), [ADR-0003](0003-ui-design-system.md)

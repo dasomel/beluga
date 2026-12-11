@@ -160,8 +160,10 @@ make down     # VM 전체 삭제
 "렌더 통과"와 "실제로 동작"을 구분한다 — 이 리포는 실상태를 조회하는 검증 스크립트를
 따로 둔다([docs/mistakes-log.md](docs/mistakes-log.md)가 바로 그 이유로 존재한다).
 
-`bash tests/run-all.sh` (= `make test`)가 `tests/01`부터 `tests/05`까지, 그리고
-`tests/07`부터 `tests/11`까지를 순서대로 실행한다(`06`은 제외 — 아래 참고).
+`bash tests/run-all.sh` (= `make test`)가 번호가 붙은 모든 셸 테스트, `tests/01`부터
+`tests/47`까지를 순서대로 실행한다. 번호가 붙은 `tests/NN-*.sh`가 러너에서 빠지면
+`scripts/ci/check-run-all-completeness.py`가 CI를 실패시킨다. 각 스크립트의 머리 주석이
+무엇을 증명하는지와 라이브 클러스터가 필요한지를 밝힌다.
 
 | 스크립트 | 확인 내용 | 라이브 클러스터 필요? |
 |----------|-----------|------------------------|
@@ -170,15 +172,18 @@ make down     # VM 전체 삭제
 | `tests/03-stream-iceberg.sh` | Flink Operator + Lakekeeper Iceberg REST Catalog | 필요 |
 | `tests/04-trino-query.sh` | Trino 쿼리 엔진 + Iceberg 커넥터 | 필요 |
 | `tests/05-airflow-dag.sh` | Airflow 오케스트레이션 + Superset 서비스 | 필요 |
+| `tests/06-authz-defaults.sh` | 신규 테이블에 analyst 기본 권한이 새지 않는지 | 필요 |
 | `tests/07-trino-authz-live.sh` | Trino OPA default-deny 컷오버 회귀 검증 | 필요 |
 | `tests/08-apisix-admin-restrict.sh` | APISIX Admin API 네트워크 제한 | 필요 |
 | `tests/09-seaweedfs-authz-live.sh` | SeaweedFS S3 authz/authn 회귀 검증 | 필요 |
 | `tests/10-tls-identity-boundary.sh` | SSO/identity 경계 TLS 회귀 검증 | 필요 |
 | `tests/11-identity-plaintext-preflight.sh` | 렌더된 매니페스트에 평문 identity 엔드포인트가 없는지 | 불필요 — `helm template` 정적 검사만 |
+| `tests/12`–`tests/21`, `tests/26` | 게이트웨이 라우트 정합성, 정책 컴파일러 seam 드리프트, Flink SQL 훅 멱등성, Lakekeeper authz·Flink 토큰 교환 렌더, lakehouse NetworkPolicy, 프로필·Kakao 오버레이 계약, 게이트웨이 SSO, OpenMetadata 인증 렌더 | 혼합 — `12`, `16`, `20`은 라이브, 나머지는 정적/렌더 검사 |
+| `tests/22`–`tests/25`, `tests/30` | SSO 로그인 흐름, Manager 감사 DB, Manager SSO 변경 요청·GitHub writer, Manager Lakekeeper 자산 | 필요 (`30`은 `MANAGER_LAKEKEEPER_LIVE=1`이 아니면 SKIP) |
+| `tests/27`–`tests/29`, `tests/31`–`tests/38` | dbt medallion·Iceberg 유지보수 실행, CDC 슬롯/WAL 보존, 알림 파이프라인, 노드 시계, 파이프라인 E2E, PostgreSQL 복구 훈련·백업 사본, 클러스터 DNS, Airflow 원격 로깅 | 필요; `27`, `28`, `33`, `34`는 opt-in 변수가 없으면 SKIP (`33`, `34`는 데이터를 변경), 나머지 일부는 선택 컴포넌트가 꺼져 있으면 SKIP |
+| `tests/39`–`tests/47` | 네임스페이스별 default-deny NetworkPolicy 집행 (orchestration, analytics, database, streaming, cert-manager, argocd, iam, platform-system, storage) | 필요 |
 
-`tests/06-authz-defaults.sh`(신규 테이블에 analyst 기본 권한이 새지 않는지 확인하는
-권한 회귀 검증)는 `run-all.sh`에는 포함돼 있지 않고 별도로 실행하며, 여전히 라이브
-클러스터가 필요하다.
+`tests/13-operations-agent-security.py`는 별도로 실행한다(`make test-agent`).
 
 ## 자격 증명
 

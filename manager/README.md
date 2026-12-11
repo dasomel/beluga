@@ -184,19 +184,23 @@ The frontend should be able to implement the MVP without directly calling Kafka,
 
 ## Current Status
 
-🏗️ **First implementation slice underway** — the policy-compiler component (see below) is implemented and tested; the unified Domain API, adapters, and frontend described above are still planned.
+🏗️ **Read-first control plane implemented; live upstream coverage is partial.** Since 2026-10-15 Manager lives in the beluga monorepo under `manager/` (beluga ADR-0005, `docs/adr/0005-consolidate-beluga-manager-into-monorepo.md` at the monorepo root) and is deployed by the `beluga-platform` chart (`manager-domain-api`, `manager-web`, host `manager.<baseDomain>`). See [docs/IMPLEMENTATION-STATUS.md](docs/IMPLEMENTATION-STATUS.md) for per-feature evidence.
 
 ```text
-Policy declaration → compiler (`packages/policy-compiler`, implemented)
+Policy declaration → compiler (`packages/policy-compiler`)                 implemented
    ↓
-Unified Service API                  (planned)
+Unified Domain API (`packages/domain-api`, Hono + OpenAPI, OIDC bearer)   implemented
    ↓
-Discovery / Correlation              (planned)
+Discovery / Correlation (rule-based declared-label / name-convention)     partial
    ↓
-Kafka → Flink → Iceberg → Trino Vertical Slice   (planned)
+Kafka → Flink → Iceberg → Trino vertical slice                            partial: opt-in Flink, Lakekeeper
+                                                                           and Trino query-history adapters;
+                                                                           no Kafka adapter
    ↓
-Data Asset / Query / Operations      (planned)
+Data Asset / Query / Operations / Alerts / SSO views (`packages/web`)     implemented (read-first)
 ```
+
+Upstream adapters are opt-in and default-off in the Domain API (without them it serves local fixtures); the `beluga-platform` chart enables the Flink adapter and, behind chart values, the Lakekeeper and Trino ones. The only console write path is SSO change requests submitted as Git PRs ([ADR-0009](docs/adr/0009-sso-change-requests-via-git-pr.md)); `POST /api/v1/alerts/alertmanager` receives Alertmanager webhooks.
 
 ### Policy Compiler
 
@@ -217,10 +221,10 @@ npm run policyctl     # Run the policy compiler CLI
 
 Project structure:
 
-- `src/` - Compiler source code
-- `bin/` - CLI entry point
-- `tests/` - Test files
-- `dist/` - Compiled output
+- `packages/policy-compiler/` - Policy compiler (`src/`, CLI in `bin/`, `tests/`)
+- `packages/domain-api/` - Domain API (Hono)
+- `packages/web/` - Web console (React + Vite)
+- `tests/` - Repository-level tests
 
 ## Documentation
 
