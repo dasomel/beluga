@@ -1,7 +1,7 @@
 # ADR-0003: UI 디자인 시스템 및 컴포넌트 전략
 
-- **상태**: 제안됨 — 결정 대기. **[ADR-0001](0001-frontend-technology-ko.md)에 의해 차단됨.**
-- **날짜**: 2026-09-18
+- **상태**: 승인됨 — shadcn/ui(Radix+Tailwind, vendored), WCAG 2.2 AA 목표
+- **날짜**: 2026-09-18 (2026-09-21 승인)
 - **이슈**: [#28 \[EVALUATION\]\[ADR\] UI Design System & Component Strategy](https://github.com/dasomel/beluga-manager/issues/28)
 - **상위 에픽**: #1
 - **관련 문서**: [ADR-0001](0001-frontend-technology-ko.md), [ADR-0002](0002-backend-api-technology-ko.md)

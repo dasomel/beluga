@@ -107,11 +107,14 @@ data or access fails closed. It requires pod exec and nodes/proxy read access;
 it grants no RBAC. `CDC_WAL_MAX_BYTES`, `CONNECT_LOG_MAX_BYTES` and `NODE_FS_MIN_FREE_PERCENT` override
 thresholds only for an explicitly justified environment.
 
-VictoriaMetrics does not currently scrape CNPG's exporter (9187/default
-`cnpg_pg_replication_slots_*`) or node filesystem metrics. There is no CNPG custom
-query ConfigMap, rule evaluator, routed alerts or dashboard provisioning convention.
-This test is registered in run-all but is a point-in-time signal; operators must
-schedule it externally if notifications are needed. Automated monitoring remains open.
+With `observability.enabled` (the `beluga-platform` default), VictoriaMetrics scrapes
+CNPG's exporter (job `cnpg`, port 9187, clusters `postgres-main` and `manager-db`,
+keeping `cnpg_pg_replication_slots_{pg_wal_lsn_diff,active}` and `cnpg_collector_pg_wal*`)
+and kubelet/cAdvisor filesystem metrics (`files/observability/scrape.yml`), and vmalert
+evaluates `files/observability/rules/cdc-wal.yml` and `storage.yml` (see
+[Alerts](#alerts-issue-408)). There is no CNPG custom query ConfigMap or dashboard
+provisioning, and Alertmanager's default receiver is null, so no external notification
+is sent. This test is registered in run-all and remains a point-in-time signal.
 
 ## Recovery (operator only, changes require incident authorization)
 

@@ -98,10 +98,13 @@ kubelet 로그 회전과 Pod별 eviction 집계도 실측해야 한다.
 부여하지 않는다. 환경별 근거가 있을 때만 `CDC_WAL_MAX_BYTES`, `CONNECT_LOG_MAX_BYTES`,
 `NODE_FS_MIN_FREE_PERCENT`로 기준을 바꾼다.
 
-현재 VM은 CNPG 9187의 기본 `cnpg_pg_replication_slots_*`나 노드 파일시스템을 수집하지
-않는다. CNPG custom query ConfigMap, 경보 평가/전달, 대시보드 프로비저닝 관례도 없다.
-이 검사는 run-all에 등록한 시점 검사다. 알림이 필요하면 운영자가 외부 스케줄을 연결해야
-하며 자동 관측·알림 구축은 남은 과제다.
+`observability.enabled`(`beluga-platform` 기본값)이면 VictoriaMetrics가 CNPG exporter
+(job `cnpg`, 포트 9187, 클러스터 `postgres-main`·`manager-db`,
+`cnpg_pg_replication_slots_{pg_wal_lsn_diff,active}`와 `cnpg_collector_pg_wal*`만 보존)와
+kubelet/cAdvisor 파일시스템 메트릭을 수집하고(`files/observability/scrape.yml`), vmalert가
+`files/observability/rules/cdc-wal.yml`과 `storage.yml`을 평가한다(아래 경보 절 참고).
+CNPG custom query ConfigMap과 대시보드 프로비저닝은 없고, Alertmanager 기본 수신자가 null이라
+외부 알림은 나가지 않는다. 이 검사는 run-all에 등록된 시점 검사로 남는다.
 
 ## 복구 (운영자 전용, 변경은 사고 대응 승인 필요)
 

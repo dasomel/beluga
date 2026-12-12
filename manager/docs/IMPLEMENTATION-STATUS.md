@@ -4,7 +4,21 @@
 
 Last verified for issues #16/#17/#18/#23/#35/#36: 2026-10-05 against default branch commit `2081fef`, including merged PRs [#120](https://github.com/dasomel/beluga-manager/pull/120), [#121](https://github.com/dasomel/beluga-manager/pull/121), [#124](https://github.com/dasomel/beluga-manager/pull/124) and [#125](https://github.com/dasomel/beluga-manager/pull/125).
 
+2026-12-11: the per-issue entries below are as last verified above unless they say otherwise. The section "Added since the monorepo move" and the corrected paths were checked against beluga `main` `a808cfc` by reading the code (no live run). Statements below that the Domain API "has no authentication" are superseded by that section.
+
 This file records behavior implemented on the default branch and separates it from design direction.
+
+## Added since the monorepo move (2026-10-15)
+
+Checked against `main` `a808cfc` by code reading only; no live-cluster run in this pass.
+
+- Manager lives in the beluga monorepo under `manager/` (npm workspaces `packages/policy-compiler`, `packages/domain-api`, `packages/web`; beluga ADR-0005) and is deployed by the `beluga-platform` chart as `manager-domain-api` and `manager-web` behind the APISIX route for `manager.<baseDomain>`.
+- Authentication: everything under `/api/v1` requires an OIDC bearer JWT (`packages/domain-api/src/auth/`) except `/api/v1/health`, `/api/v1/openapi.json`, `/api/v1/docs` and the Alertmanager intake POST, which uses its own bearer token. `AUTH_MODE=disabled` is refused when `NODE_ENV=production`. Query history is still the service credential's shared view (no per-caller authorization).
+- SSO change requests via Git PR (ADR-0009): `GET /api/v1/sso`, `/api/v1/sso/change-requests` and an SSO view; writes are gated by `admins` membership, recorded in the audit DB and opened as PRs through a GitHub App, with an ArgoCD reader and reconciler tracking sync. Each part is enabled only when its configuration is present.
+- Kubernetes read adapter (`KUBE_API_*`): live resources and events for Operations when configured; otherwise stub data.
+- Alerts: `POST /api/v1/alerts/alertmanager` webhook receiver (beluga ADR-0011), alert store in the Manager DB, and an Alerts view.
+- Live pipeline sink freshness from Lakekeeper metadata (beluga ADR-0010) and an Architecture view.
+- Console views now: Overview, Services, Pipelines, Architecture, Operations, Alerts, Data Catalog, Query Workspace, Policy, SSO.
 
 ## Implemented
 
@@ -12,12 +26,12 @@ This file records behavior implemented on the default branch and separates it fr
 - English/Korean product, architecture, development, contribution and security documentation.
 - ADR-0001/0002/0003 Accepted: React 19 + Vite 8 + Tailwind 4 frontend, TypeScript/Node + Hono backend
   direction, shadcn/ui + Radix design system with a WCAG 2.2 AA target.
-- A frontend shell (`src/web/`) with six shipped views — Overview, Services, Pipelines, Data Catalog,
+- A frontend shell (`packages/web/`) with six shipped views — Overview, Services, Pipelines, Data Catalog,
   Query Workspace, Policy. The Policy view consumes the read-only Domain API projection below; the
   remaining views read the Domain API, which serves fixture data until its upstream adapters are enabled (see `GET /api/v1/health` `components`).
-- The policy compiler (`src/compiler/`, `src/schema.ts`), generating Keycloak realm configuration,
+- The policy compiler (`packages/policy-compiler/src/compiler/`, `packages/policy-compiler/src/schema.ts`), generating Keycloak realm configuration,
   Trino OPA Rego and PostgreSQL DDL/roles from Zod-validated input.
-- A System-1 decision provider scaffold (`src/decision/`) for issue #69: a provider-neutral,
+- A System-1 decision provider scaffold (`packages/domain-api/src/decision/`) for issue #69: a provider-neutral,
   Zod-validated interface and a deterministic rule-based provider with fail-closed behavior on
   missing/stale telemetry. No local-model or external-provider integration yet.
 - Read-only decision projection API (`GET /api/v1/decisions` and `GET /api/v1/decisions/{id}`) plus an Operations view section. Three fixed telemetry fixtures are evaluated through the isolated rule provider at startup and exposed with deterministic metadata, evidence timestamps, related navigation IDs, and localized abstain codes. Confidence is advisory and uncalibrated; no automatic action is taken. These are fixtures, not live recommendations.
@@ -36,7 +50,7 @@ This file records behavior implemented on the default branch and separates it fr
 - Pipeline correlation contract (issue #35): merged PR #121 adds typed `correlationLinks` to Pipeline responses, deterministic declared-label/name-convention rules with confidence/evidence, and read-only PipelinesView rendering. Current links are calculated from checked-in stub inventories; they are not discovered from live Kafka, Flink, Iceberg/Lakekeeper, Trino, or Airflow APIs.
 - Flink adapter (issues #16/#35/#41, first live upstream adapter): opt-in via `BELUGA_FLINK_REST_URL` (default off, so CI and local dev keep using stubs). It reads only Flink JobManager `GET /overview`, `/jobs/overview` and `/jobs/{jobid}`, serves `svc-flink` and live Pipelines/Jobs (one per Flink job) with a documented state mapping, classifies unreachable/timeout/malformed/5xx failures into `unknown`/`degraded` plus list warnings instead of errors, and links a job to its sink Iceberg table by the name-convention rule (confidence 0.6, never `declared-label`). Verified by unit tests against fixtures recorded from Flink 1.20.0 (the restarting/failed fixtures are synthetic edits) and by a one-off read-only run against the live Beluga Flink 1.20.0 on 2026-10-07 showing the three running jobs (`beluga-cdc_orders`, `beluga-cdc_customers`, `beluga-events_sessionization`). Request load is bounded (single-flight snapshot cache, total build budget, global concurrency cap with a bounded wait queue; by-id is served from the same snapshot and answers 503 when the object would be incomplete; knobs in the API reference; a cache TTL below 1000 ms needs an explicit opt-in because the API has no authentication), but the Domain API still has no authentication. While the adapter is enabled, `relatedPipelineId` in stub events/resources/decisions is returned as `null` because stub pipeline ids no longer exist. A read-only live re-run after these changes (2026-10-07) again returned the three running jobs and a 200 for `GET /api/v1/pipelines/{id}`. There is no automated live test, and the web UI was not checked against it.
 - Overview Dashboard and Services Catalog (issues #13/#14): KPI cards include Iceberg table assets, active workloads (healthy or degraded `Workload` resources; a resource proxy, not a distinct Job count), and monitored resource count with the number reporting CPU or memory usage. Resource KPIs use `GET /api/v1/resources` and drill down to Operations. The usage summary counts resources with string usage fields; it does not calculate aggregate CPU or storage quantities. Superset is registered with version 6.1.0 per `beluga/VERSIONS.md`.
-- A fault-isolated execution boundary for `DecisionProvider` (`src/decision/isolatedProvider.ts`,
+- A fault-isolated execution boundary for `DecisionProvider` (`packages/domain-api/src/decision/isolatedProvider.ts`,
   issue #69): wraps any provider so a throw, rejection, schema-invalid result, or budget overrun
   (default 500ms, overridable) always degrades to `ABSTAIN` with a machine-readable abstain code and developer reason
   (`ISOLATION_TIMEOUT` / `ISOLATION_PROVIDER_ERROR` / `ISOLATION_INVALID_SHAPE`) instead of

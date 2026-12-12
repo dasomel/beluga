@@ -17,7 +17,7 @@ flowchart TB
     D --> O["분석 · BI · 오케스트레이션"]
     A["Argo CD GitOps"] -. 조정 .-> P
     A -. 조정 .-> D
-    M["Beluga Manager"] -. 계획된 Control Plane .-> P
+    M["Beluga Manager"] -. read-first Control Plane .-> P
 ```
 
 Beluga는 배포 가능한 데이터 플랫폼 구성을 소유합니다. 개별 OSS 서비스는 자체
@@ -50,9 +50,12 @@ flowchart LR
 - **GitOps 소유권**: `beluga-platform`/`beluga-data` ArgoCD `Application`은
   `selfHeal: true`다 — 커밋+푸시 없는 `kubectl apply`는 자동으로 되돌려진다.
   이것이 요구하는 검증 규율은 [AGENTS.md](../AGENTS.md) 참고.
-- **정책 소스**: `policies/*.yaml`은 companion 리포(정책 컴파일러)가
-  Keycloak/Rego/PostgreSQL DDL 산출물로 컴파일하는 선언적 입력이다. 이 리포는 그
-  컴파일 산출물을 직접 작성하지 않는다.
+- **정책 소스**: `policies/*.yaml`은 이 리포 안의 정책 컴파일러
+  (`manager/packages/policy-compiler`, `cd manager && npm run policyctl`;
+  [ADR-0005](adr/0005-consolidate-beluga-manager-into-monorepo-ko.md))가
+  Keycloak/Rego/PostgreSQL DDL 산출물로 컴파일하는 선언적 입력이다. 생성된
+  `trino.rego`와 `db-roles.sql`의 생성 본문은 손으로 고치지 않으며,
+  `tests/14-policy-compiler-seam.sh`가 드리프트를 검사한다.
 - **자격증명 경계**: 어떤 자격증명도 커밋되지 않는다 — 모든 값은 부트스트랩
   시점에 생성되어 `beluga-credentials` Kubernetes Secret에 저장된다
   ([SECURITY-ko.md](../SECURITY-ko.md) 참고).

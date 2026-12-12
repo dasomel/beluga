@@ -4,7 +4,21 @@
 
 Last verified for issues #16/#17/#18/#23/#35/#36: 2026-10-05 against default branch commit `2081fef`, including merged PRs [#120](https://github.com/dasomel/beluga-manager/pull/120), [#121](https://github.com/dasomel/beluga-manager/pull/121), [#124](https://github.com/dasomel/beluga-manager/pull/124) and [#125](https://github.com/dasomel/beluga-manager/pull/125).
 
+2026-12-11: 아래 이슈별 항목은 따로 적지 않은 한 위 검증 시점 그대로입니다. "모노레포 이전 이후 추가된 것" 절과 수정된 경로는 beluga `main` `a808cfc`에 대해 코드 읽기로 확인했습니다(라이브 실행 없음). 아래에서 Domain API에 "인증이 없다"고 쓴 문장은 그 절로 대체됩니다.
+
 이 문서는 default branch에 실제 구현된 동작을 기록하고 design direction과 구분합니다.
+
+## 모노레포 이전 이후 추가된 것 (2026-10-15~)
+
+`main` `a808cfc`에 대해 코드 읽기로만 확인했으며, 이번 점검에서 라이브 클러스터 실행은 없었습니다.
+
+- Manager는 beluga 모노레포의 `manager/`에 있으며(npm workspaces `packages/policy-compiler`, `packages/domain-api`, `packages/web`; beluga ADR-0005), `beluga-platform` 차트가 `manager.<baseDomain>` APISIX 라우트 뒤에 `manager-domain-api`, `manager-web`으로 배포합니다.
+- 인증: `/api/v1` 아래 모든 경로는 OIDC bearer JWT가 필요합니다(`packages/domain-api/src/auth/`). 예외는 `/api/v1/health`, `/api/v1/openapi.json`, `/api/v1/docs`와 자체 bearer token을 쓰는 Alertmanager intake POST입니다. `NODE_ENV=production`에서 `AUTH_MODE=disabled`는 거부됩니다. Query history는 여전히 서비스 자격증명의 공유 view입니다(호출자별 인가 없음).
+- Git PR 기반 SSO 변경 요청(ADR-0009): `GET /api/v1/sso`, `/api/v1/sso/change-requests`와 SSO 화면. 쓰기는 `admins` 소속으로 제한되고 audit DB에 기록되며 GitHub App으로 PR을 열고, ArgoCD reader와 reconciler가 동기화를 추적합니다. 각 부분은 해당 설정이 있을 때만 켜집니다.
+- Kubernetes 읽기 adapter(`KUBE_API_*`): 설정되면 Operations의 리소스·이벤트를 라이브로 읽고, 아니면 stub 데이터입니다.
+- Alerts: `POST /api/v1/alerts/alertmanager` webhook 수신기(beluga ADR-0011), Manager DB의 alert store, Alerts 화면.
+- Lakekeeper 메타데이터 기반 라이브 파이프라인 sink freshness(beluga ADR-0010)와 Architecture 화면.
+- 현재 콘솔 화면: Overview, Services, Pipelines, Architecture, Operations, Alerts, Data Catalog, Query Workspace, Policy, SSO.
 
 ## 구현됨
 
@@ -12,12 +26,12 @@ Last verified for issues #16/#17/#18/#23/#35/#36: 2026-10-05 against default bra
 - 영문/한글 제품, 아키텍처, 개발, 기여 및 보안 문서.
 - ADR-0001/0002/0003 승인됨: React 19 + Vite 8 + Tailwind 4 프론트엔드, TypeScript/Node + Hono
   백엔드 방향, WCAG 2.2 AA 목표의 shadcn/ui + Radix 디자인 시스템.
-- 6개 화면이 배포된 프론트엔드 shell(`src/web/`) — Overview, Services, Pipelines, Data Catalog,
+- 6개 화면이 배포된 프론트엔드 shell(`packages/web/`) — Overview, Services, Pipelines, Data Catalog,
   Query Workspace, Policy. Policy 화면은 아래 읽기 전용 Domain API projection을 사용하며,
   나머지 화면은 Domain API를 읽으며, upstream 어댑터가 켜지기 전까지는 fixture 데이터가 제공됩니다(`GET /api/v1/health`의 `components` 참조).
-- 정책 컴파일러(`src/compiler/`, `src/schema.ts`) — Zod로 검증된 입력에서 Keycloak realm 설정,
+- 정책 컴파일러(`packages/policy-compiler/src/compiler/`, `packages/policy-compiler/src/schema.ts`) — Zod로 검증된 입력에서 Keycloak realm 설정,
   Trino OPA Rego, PostgreSQL DDL/롤을 생성.
-- 이슈 #69를 위한 System-1 decision provider 스캐폴드(`src/decision/`) — provider-neutral,
+- 이슈 #69를 위한 System-1 decision provider 스캐폴드(`packages/domain-api/src/decision/`) — provider-neutral,
   Zod 검증 인터페이스와 telemetry 누락/노후 시 fail-closed하는 결정론적 rule 기반 provider.
   로컬 모델이나 외부 provider 연동은 아직 없음.
 - 읽기 전용 decision projection API (`GET /api/v1/decisions`, `GET /api/v1/decisions/{id}`)와 Operations 화면 섹션. 고정 telemetry fixture 세 개를 시작 시 isolated rule provider로 평가하고, 결정론적 메타데이터·근거 시각·관련 항목 탐색 ID·현지화된 abstain code를 노출합니다. 확신도는 보정되지 않은 참고값이며 자동 조치는 수행하지 않습니다. 실제 추천이 아닌 fixture입니다.
@@ -35,7 +49,7 @@ Last verified for issues #16/#17/#18/#23/#35/#36: 2026-10-05 against default bra
 - Pipeline correlation contract (이슈 #35): 병합된 PR #121은 Pipeline 응답의 타입이 있는 `correlationLinks`, confidence/evidence가 포함된 결정론적 declared-label/name-convention 규칙, 읽기 전용 PipelinesView 표시를 추가합니다. 현재 링크는 checked-in stub inventory로 계산하며 live Kafka, Flink, Iceberg/Lakekeeper, Trino, Airflow API에서 discovery하지 않습니다.
 - Flink adapter (이슈 #16/#35/#41, 첫 라이브 upstream adapter): `BELUGA_FLINK_REST_URL`로 opt-in(기본 off, 따라서 CI와 로컬 개발은 stub을 유지). Flink JobManager의 `GET /overview`, `/jobs/overview`, `/jobs/{jobid}`만 읽고, `svc-flink`와 라이브 Pipeline/Job(Flink job당 하나)을 문서화된 상태 매핑으로 제공하며, 연결 불가/timeout/malformed/5xx 실패를 오류가 아니라 `unknown`/`degraded`와 목록 경고로 분류하고, job을 sink Iceberg 테이블에 이름 규약 규칙(confidence 0.6, `declared-label` 아님)으로 연결합니다. Flink 1.20.0에서 녹화한 fixture 대비 단위 테스트(restarting/failed fixture는 합성 편집본)와, 2026-10-07 라이브 Beluga Flink 1.20.0에 대한 1회성 읽기 전용 실행(실행 중인 세 job `beluga-cdc_orders`, `beluga-cdc_customers`, `beluga-events_sessionization` 확인)으로 검증했습니다. 요청 부하는 제한되지만(단일 비행 snapshot 캐시, 구성 전체 예산, 제한된 대기열을 가진 전역 동시성 상한, 단건 조회는 같은 snapshot에서 제공하며 객체가 불완전하면 503; 설정값은 API 레퍼런스 참조. API에 인증이 없으므로 캐시 TTL 1000ms 미만은 명시적 opt-in이 필요합니다) Domain API에는 여전히 인증이 없습니다. 어댑터가 켜져 있는 동안에는 stub pipeline id가 더 이상 존재하지 않으므로 stub event/resource/decision의 `relatedPipelineId`가 `null`로 반환됩니다. 이 변경 이후 읽기 전용 라이브 재실행(2026-10-07)에서도 실행 중인 세 job과 `GET /api/v1/pipelines/{id}`의 200을 다시 확인했습니다. 자동화된 라이브 테스트는 없으며 웹 UI는 확인하지 않았습니다.
 - Overview Dashboard 및 Services Catalog (이슈 #13/#14): KPI 카드에는 Iceberg 테이블 자산, 활성 워크로드(healthy 또는 degraded 상태의 `Workload` 리소스이며 Job 자체의 수가 아닌 대리 지표), CPU 또는 메모리 사용량을 보고하는 리소스 수가 포함됩니다. 리소스 KPI는 `GET /api/v1/resources`를 사용하고 Operations로 이동합니다. 사용량은 문자열 필드가 있는 리소스 수이며 CPU/스토리지 총량을 계산하지 않습니다. Superset 버전 6.1.0은 `beluga/VERSIONS.md`에 기록되어 있습니다.
-- `DecisionProvider`를 위한 장애격리 실행 경계(`src/decision/isolatedProvider.ts`, 이슈 #69) —
+- `DecisionProvider`를 위한 장애격리 실행 경계(`packages/domain-api/src/decision/isolatedProvider.ts`, 이슈 #69) —
   provider가 throw/reject하거나 스키마를 어기는 값을 반환하거나 budget(기본 500ms, 재정의 가능)을
   넘기면 항상 machine-readable abstain code와 개발자용 이유(`ISOLATION_TIMEOUT` / `ISOLATION_PROVIDER_ERROR` /
   `ISOLATION_INVALID_SHAPE`)와 함께 `ABSTAIN`으로 강등하며 caller에게 절대 전파하지 않음.

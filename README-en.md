@@ -124,7 +124,7 @@ make down     # Delete all VMs
 
 “Rendering passes” and “actually works” are distinct—the repository has separate validation scripts that query real state ([docs/mistakes-log.md](docs/mistakes-log.md) exists for this reason).
 
-`bash tests/run-all.sh` (= `make test`) runs the following in order.
+`bash tests/run-all.sh` (= `make test`) runs every numbered shell test, `tests/01` through `tests/47`, in order; the first six are listed below (see [README.md](README.md#verification) for the rest).
 
 | Script | What it checks |
 |--------|----------------|
@@ -135,7 +135,6 @@ make down     # Delete all VMs
 | `tests/05-airflow-dag.sh` | Airflow orchestration and Superset service |
 | `tests/06-authz-defaults.sh` | Whether default analyst permissions do not leak to newly created tables (authorization regression validation) |
 
-`tests/06-authz-defaults.sh` is not included in `run-all.sh`; run it separately.
 
 ## Credentials
 

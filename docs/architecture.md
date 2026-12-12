@@ -17,7 +17,7 @@ flowchart TB
     D --> O["Analytics · BI · orchestration"]
     A["Argo CD GitOps"] -. reconciles .-> P
     A -. reconciles .-> D
-    M["Beluga Manager"] -. planned control plane .-> P
+    M["Beluga Manager"] -. read-first control plane .-> P
 ```
 
 Beluga owns the deployable data-platform composition. Individual OSS services remain
@@ -53,9 +53,12 @@ observability).
   `selfHeal: true`. A `kubectl apply` without a corresponding commit+push is reverted
   automatically — see [AGENTS.md](../AGENTS.md) for the verification discipline this
   implies.
-- **Policy source**: `policies/*.yaml` is the declarative input a companion repo (the
-  policy compiler) compiles into Keycloak/Rego/PostgreSQL DDL outputs. This repo does
-  not hand-author those compiled artifacts.
+- **Policy source**: `policies/*.yaml` is the declarative input the in-repo policy
+  compiler (`manager/packages/policy-compiler`, `cd manager && npm run policyctl`;
+  [ADR-0005](adr/0005-consolidate-beluga-manager-into-monorepo.md)) compiles into
+  Keycloak/Rego/PostgreSQL DDL outputs. The generated `trino.rego` and the generated
+  body of `db-roles.sql` are not hand-edited; `tests/14-policy-compiler-seam.sh`
+  checks them for drift.
 - **Credential boundary**: no credential is ever committed; every value is generated at
   bootstrap into the `beluga-credentials` Kubernetes Secret (see
   [SECURITY.md](../SECURITY.md)).
