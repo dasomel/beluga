@@ -909,6 +909,28 @@ class DUps24Tests(unittest.TestCase):
                                    f"k(['run', 'p', '--image', {ARGV}])\n",
         })
 
+    def test_same_name_lists_elsewhere_keep_the_parameter(self):
+        """Review of 1808f0a: a list bound to the parameter's name elsewhere in the file must not replace `*args`."""
+        k = "def k(*args):\n    return subprocess.check_output(['kubectl', '--request-timeout=30s', *args])\n"
+        call = f"k('run', 'p', '--image', {ARGV})\n"
+        self.assertAllFail({
+            "other function binds args": PY_LIT + "def main():\n    args = ['get']\n    print(args)\n" + k + call,
+            "module-level args = []": PY_LIT + "args = []\n" + k + call,
+            "module-level args = ['get']": PY_LIT + "args = ['get']\n" + k + call,
+            "binding after the call": PY_LIT + k + call + "args = ['get']\n",
+            "class attribute args": PY_LIT + "class C:\n    args = ['get']\n" + k + call,
+            "list parameter, same name elsewhere": PY_LIT + "extra = ['get']\n"
+                                                   "def k(extra):\n    subprocess.run(['kubectl', *extra])\n"
+                                                   f"k(['run', 'p', '--image', {ARGV}])\n",
+            "+ chain bare name, same name elsewhere": PY_LIT + "args = ['get']\n"
+                                                      "def k(*args):\n    subprocess.run(['kubectl'] + args)\n" + call,
+            "+ chain, same name elsewhere": PY_LIT + "args = ['get']\n"
+                                            "def k(*args):\n    subprocess.run(['kubectl'] + list(args))\n" + call,
+            "alias, same name elsewhere": PY_LIT + "rest = ['get']\n"
+                                          "def k(*args):\n    rest = [*args]\n"
+                                          "    subprocess.run(['kubectl', *rest])\n" + call,
+        })
+
     def test_starred_calls_and_copies_that_pass(self):
         self.assertAllPass({
             "wrapper call, starred list([...]) pinned": WRAP + f"kubectl(*list(['run', 'p', '--image={BUSYBOX}']))\n",
@@ -924,6 +946,9 @@ class DUps24Tests(unittest.TestCase):
                                     "    subprocess.run(['kubectl', *rest])\nk('get', sys.argv[1])\n",
             "rest = (*args,), read": PY_HEAD + "def k(*args):\n    rest = (*args,)\n"
                                      "    subprocess.run(('kubectl', *rest))\nk('logs', sys.argv[1])\n",
+            "same name elsewhere, pinned": PY_LIT + "args = ['get']\ndef k(*args):\n"
+                                           "    subprocess.run(['kubectl', *args])\n"
+                                           "k('run', 'p', '--image', PROBE_IMAGE)\n",
             "print-style [*a]": PY_HEAD + "def log(*a):\n    rest = [*a]\n    print(*rest)\nlog('run', sys.argv[1])\n",
         })
 

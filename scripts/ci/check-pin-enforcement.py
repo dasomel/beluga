@@ -2427,13 +2427,17 @@ class _PyLists:
             out += [_py_spliced_key(o) for o in ops if _py_spliced_key(o) in self.bindings]
         return out
 
-    def expand(self, node: ast.AST) -> list[ast.AST] | None:
+    def expand(self, node: ast.AST, keep=None) -> list[ast.AST] | None:
         """The items of a list construct (a literal, or a `+` chain of literals and bound names), with resolved
-        splices replaced by their folded items, or None when the node builds no list."""
+        splices replaced by their folded items, or None when the node builds no list. A splice for which `keep`
+        returns true stays as it is (a wrapper's own parameter, whatever the file binds to that name elsewhere)."""
+        def kept(n: ast.AST) -> bool:
+            return keep is not None and keep(n)
+
         def seq(elts: list[ast.AST]) -> list[ast.AST]:
             out = []
             for e in _py_inline_starred(elts):
-                if isinstance(e, ast.Starred) and _py_spliced_key(e.value) in self.resolved:
+                if isinstance(e, ast.Starred) and not kept(e.value) and _py_spliced_key(e.value) in self.resolved:
                     out += self.resolved[_py_spliced_key(e.value)]
                 else:
                     out.append(e)
@@ -2450,7 +2454,7 @@ class _PyLists:
         for o in ops:
             if isinstance(o, (ast.List, ast.Tuple)):
                 out += seq(o.elts)
-            elif _py_spliced_key(o) in self.resolved:
+            elif not kept(o) and _py_spliced_key(o) in self.resolved:
                 out += self.resolved[_py_spliced_key(o)]
             else:
                 out.append(o)
@@ -2537,7 +2541,8 @@ def _py_container_dicts(tree: ast.Module) -> tuple[set[int], set[str]]:
 # wrapper `list(p)`, `tuple(p)`, `p.copy()`, any slice `p[i:j]` and a name bound once to one of those are `p`.
 # D-UPS-24: a starred `list(<literal>)`, `tuple(<literal>)` or identity comprehension (`*(w for w in [...])`) is inlined
 # like a starred literal (_py_literal_items); inside a wrapper `[*p]` and `(*p,)` are also `p`, and a list literal
-# resolves a starred name bound once to a list (`['kubectl', *rest]`) as a `+` chain does (_PyLists.expand).
+# resolves a starred name bound once to a list (`['kubectl', *rest]`) as a `+` chain does (_PyLists.expand), except a
+# name that is the function's own parameter or its alias, whatever the file binds to that name elsewhere.
 # Not seen: a wrapper reached through another name (`run = kubectl`, `functools.partial`, `getattr`), a lambda, a
 # wrapper whose module is not a scanned file, `from M import *`, a call through an instance attribute other than
 # self/cls.
@@ -2622,7 +2627,9 @@ def _py_wrappers(tree: ast.Module, strings: dict[str, str], lists: "_PyLists") -
             is_chain = isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) and id(node) not in inner
             is_seq = isinstance(node, (ast.List, ast.Tuple)) and id(node) not in inner
             if is_chain or is_seq:
-                items = lists.expand(node)  # D-UPS-24: a literal resolves bound names as a `+` chain does
+                # D-UPS-24: a literal resolves bound names as a `+` chain does, except the function's own
+                # parameters and their aliases (`resolved` is file-wide, keyed by bare name)
+                items = lists.expand(node, keep=lambda n: pkey(n) is not None)
                 if not items:
                     continue
                 operands = {id(o) for o in _py_add_operands(node)} if is_chain else set()

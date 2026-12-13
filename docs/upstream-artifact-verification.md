@@ -1003,21 +1003,30 @@ This section supersedes the rows and statements below where they disagree; secti
     list/tuple literal or again one of these forms, is inlined like a starred literal; any other starred call stays
     opaque as before (`sorted()`, a filtered or mapped comprehension). Inside a wrapper `[*p]` and `(*p,)` are `p`
     (with the D-UPS-23 copies and slices, so `[*args[1:]]` and `[*alias]` too), and a wrapper's list literal is read
-    through `_PyLists.expand` like a `+` chain, so a starred name bound once to a list resolves to its items.
+    through `_PyLists.expand` like a `+` chain, so a starred name bound once to a list resolves to its items, except
+    a name that is the function's own parameter or its alias (`_PyLists.resolved` is keyed by bare name file-wide, so
+    `args = ['get']` in another function, at module level or in a class must not replace a wrapper's `*args`; this
+    also closes a pre-existing bypass, `['kubectl'] + args` with a module-level `args = ['get']`).
   - *Design decision:* unwrap only identity forms whose items are statically the literal's items. Alternatives: (a)
     fail every starred call: `*sorted(x)` and similar reads are legitimate; (b) evaluate arbitrary comprehensions:
     a filter or mapping changes the items and would need an evaluator.
-  - *Tests (`make validate`):* `DUps24Tests` in `tests/test_image_lock_followups.py` (3 tests, 50 in the file): 21
+  - *Tests (`make validate`):* `DUps24Tests` in `tests/test_image_lock_followups.py` (4 tests, 51 in the file): 30
     must-fail forms (starred `list([...])`, `tuple([...])`, `list((...))`, nested `list(tuple(...))`, a generator and
     a list comprehension at a wrapper call, in a command list, a `+` chain, a bound list and a pass-through; a vararg
     through `[*args]`, `(*args,)`, `[*args[0:]]`, an alias of an alias, `list()` of an alias, a list parameter copy
-    and `+ rest`) and 10 must-pass forms (pinned literals and checked constants through those forms, starred reads,
-    `[*args]`/`(*args,)` with a read and a pinned constant, a `print`-style vararg through `[*a]`). Against the
-    D-UPS-23 gate (`e4004c5`) 18 of the 21 must-fail cases pass; the other 3 (a starred `docker run` command, `+ rest`,
-    `list(rest)`) already failed there and stay as regression cover.
+    and `+ rest`; a wrapper parameter whose name the file binds to a list elsewhere: in another function, at module
+    level as `[]` and `['get']`, after the call, as a class attribute, as a list parameter, in a bare and a `list()`
+    `+` chain and as an alias) and 11 must-pass forms (pinned literals and checked constants through those forms,
+    starred reads, `[*args]`/`(*args,)` with a read and a pinned constant, a same-name list elsewhere with a pinned
+    constant, a `print`-style vararg through `[*a]`). Against the D-UPS-23 gate (`e4004c5`) 19 of the 30 must-fail
+    cases pass; the other 11 (a starred `docker run` command, `+ rest`, `list(rest)` and 8 same-name cases) already
+    failed there and stay as regression cover. 7 same-name cases passed the first D-UPS-24 commit (`1808f0a`), which
+    resolved the name file-wide inside wrappers (independent review finding).
   - *What it does not prove:* a starred non-identity call (`*sorted([...])`, `*map(str, [...])`, `*(w for w in [...]
-    if w)`) and a parameter rebuilt by a comprehension (`[a for a in args]`) stay opaque; the other D-UPS-23 limits
-    are unchanged.
+    if w)`), a set literal or set comprehension under `*` (`*{...}`, unordered), a comprehension with two generators
+    (`*(w for x in [0] for w in [...])`) and, inside a wrapper, a parameter rebuilt by a comprehension (`[a for a in
+    args]`, `*(a for a in args)`) stay opaque and pass when no known word before them is an image flag; the other
+    D-UPS-23 limits are unchanged.
 
 **Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16, D-UPS-17, D-UPS-18, D-UPS-19, D-UPS-20, D-UPS-21, D-UPS-22, D-UPS-23 and D-UPS-24): the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the 29 deployed tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (31 listed, of which the Barman overlay replaces 2 with digests; inventoried, not pinned: owner decision D9),
 and apt packages (signed by the OS package
