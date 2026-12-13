@@ -906,11 +906,22 @@
   - *발견(저장소 텍스트, 2026-12-14):* cilium·MetalLB·Flink 오퍼레이터 줄과 `tests/15`는 이미지 키를 설정하지 않는다.
     부트스트랩의 두 렌더는 `DATA_PROFILE_VALUES`/`PLATFORM_EXTRA_VALUES`로 `gitops/values/sso.yaml`,
     `profile-full.yaml`, `shop-generator-lab.yaml`을 읽는다(이미지 키 없음). `tests/19`는
-    `gitops/charts/beluga-platform/values.yaml`을 다시 읽으며 그 이미지 4개는 배포 고정과 같다. 두 곳이 규칙에 걸리며
-    소유자 결정을 위해 남긴다(약화·예외 없음): (a) `scripts/gitops/01-argocd-bootstrap.sh:857/859`
+    `gitops/charts/beluga-platform/values.yaml`을 다시 읽으며 그 이미지 4개는 배포 고정과 같다. 두 곳은 규칙이 풀 수
+    없는 변수 values 경로를 쓴다: (a) `scripts/gitops/01-argocd-bootstrap.sh:857`(helm 줄 859에서 보고)
     `PLATFORM_EXTRA_VALUES+=(-f "${BELUGA_PLATFORM_VALUES_EXTRA}")`, 환경 변수가 정하는 values 파일(`kakao-up.sh`는
     `values-kakao.yaml`을 넘김)을 `kubectl apply`로 적용; (b) `tests/19-kakao-overlay-static.sh:131`
     `helm template gitops/charts/beluga-data -f "$1"`, 임시로 만든 낡은 `sso.yaml`의 실패 확인 렌더로 출력은 버린다.
+    리드 결정: 두 스크립트 모두 바꾸지 않는다(Kakao 경로를 실행해 변경을 검증할 수 없었다). 둘 다 보완 통제를 둔
+    검토된 예외다(아래).
+  - *예외(`scripts/ci/helm-values-exceptions.yaml`, `helm_values_exceptions`):* 항목마다 저장소 `file`, `-f` 단어를
+    담은 정확한 논리 줄 `line`(공백 축약; 배열 단어면 helm 줄이 아니라 `NAME+=(...)` 줄), values `path` 단어,
+    `reason`, 그리고 풀릴 수 있는 `candidates`를 적는다. 항목은 그 파일의 그 줄과 그 경로에만 맞는다. 그 밖의 변수
+    values 경로는 여전히 실패하며, 스캔한 어떤 줄도 맞지 않는 항목(줄이 없어지거나 바뀜)은 낡은 항목으로 게이트를
+    실패시킨다. 보완 통제: 모든 후보는 존재해야 하고 리터럴 `-f` 파일과 같은 이미지 키 규칙으로 스캔한다.
+    `render_only: true`는 후보 없는 `tests/` 아래 파일에만 허용되며, 그 줄이 출력을 파이프로 넘기지 않는
+    `helm template`이어야 한다(함수 출력을 호출자가 어떻게 쓰는지는 따라가지 않으며 그 테스트의 검토에 기댄다). 항목: (a) 후보 `gitops/charts/beluga-platform/values-kakao.yaml`(`kakao-up.sh`가
+    넘기는 파일; 현재 이미지 키 없음); (b) 렌더 전용, 후보 없음. 이번 변경에서 Kakao 부트스트랩 자체는 실행하지
+    않았다: 예외는 검토된 후보를 기록할 뿐, Kakao 노드가 실행 시 무엇을 넘기는지 증명하지 않는다.
   - *설계 결정:* 차트에 따라 의미가 달라지지 않는 형태 하나, 즉 완전한 고정 참조만 허용하고 D-UPS-17 파일별 기록을
     재사용한다. 대안: (a) 지시서가 제안한 digest만 있는 재정의(`*.digest=sha256:...`) 허용: 내용은 묶지만
     `VERSIONS.md` 기록에는 묶지 않아 나중의 digest 교체가 보이지 않고, 차트는 다른 키가 켜지 않으면 digest를 무시할 수
@@ -918,7 +929,7 @@
     키를 참조 하나로 조립: 렌더 없이는 같은 차트 의미 문제. (c) 각 명령을 `helm template`으로 렌더해 이미지 비교:
     정확하지만 CI에 업스트림 아카이브가 필요하고(부트스트랩은 실행 시 받음) 모든 셸 형태의 렌더러가 필요하다.
     (d) `helm template`을 렌더 전용으로 면제: 부트스트랩이 그 출력을 적용한다.
-  - *테스트(`make validate`):* `tests/test_helm_override_lock.py`(테스트 10개): 셸 66개, Makefile 5개, Python 12개의
+  - *테스트(`make validate`):* `tests/test_helm_override_lock.py`(테스트 16개): 셸 66개, Makefile 5개, Python 12개의
     실패해야 하는 형태(태그·저장소·레지스트리·digest만·나뉜·리스트·리터럴 아닌 `--set*` 값, 두 번째 쌍, `--set=`,
     리터럴 아닌 키, `--set-file`, `--set-json`, `--post-renderer`, reuse 플래그, 각 `-f` 출처, 이미지 키가 있는 values
     파일, null과 깨진 YAML, 붙여 쓴·묶은 `-f`, 만든·분기에서 덧붙인·중첩·대입 없는·재바인딩된 배열, `"$@"`, 차트 뒤
@@ -926,7 +937,10 @@
     post-renderer를 쓰는 Makefile 레시피; Python 명령 리스트, 접힌 리스트, 셸 문자열, 래퍼 호출, 불투명 이어 붙이기)와
     통과해야 하는 33개 형태(실제 cilium·Flink 줄, pull policy와 pull secret, 기록된 고정 재정의, 다른 키, 저장소와
     `${BELUGA_ROOT}` values 파일, values 파일의 배포 고정, 리터럴 배열, 파일로의 렌더, `make validate` 렌더, 인자를
-    덧붙이는 Python 렌더, 오류 메시지); `scan_bootstrap_images`를 통한 Makefile·`demo/` 탐색. D-UPS-24 게이트
+    덧붙이는 Python 렌더, 오류 메시지); `scan_bootstrap_images`를 통한 Makefile·`demo/` 탐색; `ExceptionTests`(테스트 6개): 나열된 두 줄은 통과하고,
+    다른 변수, 바뀐 줄의 나열된 변수, 다른 파일의 나열된 줄, 나열된 변수를 직접 쓰는 `helm -f`, `kubectl`로 파이프하거나
+    리다이렉션을 더하거나 upgrade로 바꾼 `tests/19` 줄은 실패한다. 추가 항목과 바뀐 `tests/19` 줄은 낡은 항목으로
+    실패하고, 고정 안 된·태그만 있는 이미지를 담은 후보와 없는 후보는 실패하며, 잘못된 항목 5개는 실패한다. D-UPS-24 게이트
     (`298925b`)에서는 실패해야 하는 83개 중 81개가 통과하고(태그만 있는 이미지를 담은 `--set-json`과 파싱할 수 없는
     줄은 이미 실패) 통과해야 하는 33개는 모두 통과한다.
   - *증명하지 않는 것:* 차트가 자기 기본값으로 렌더하는 이미지(인벤토리만, D-UPS-17/D9); 릴리스·차트 자리의 스칼라
@@ -982,8 +996,8 @@ apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증
 15. **D-UPS-24 완료(#103):** 리터럴 위의 별표 `list()`/`tuple()` 호출과 항등 컴프리헨션을 펼치고, 래퍼 안의
    `[*p]`/`(*p,)`를 매개변수로 본다(위 D-UPS-24 항목 참고).
 16. **D-UPS-25(#103):** 스캔하는 셸·Makefile·Python 텍스트의 helm 값 재정의(`--set*`, `-f/--values`,
-   `--post-renderer`, reuse 플래그)는 이미지를 기록된 `repo:tag@sha256`으로만 정할 수 있다. 저장소의 두 곳은 소유자
-   결정을 기다린다(위 D-UPS-25 항목 참고).
+   `--post-renderer`, reuse 플래그)는 이미지를 기록된 `repo:tag@sha256`으로만 정할 수 있다. 변수 values 경로 두 곳은
+   후보 파일을 스캔하는 검토된 예외다(위 D-UPS-25 항목 참고).
 17. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
 
 ### D-UPS-8: Pod 시작 시 해시 검증 Python 잠금 파일 (2026-12-03)

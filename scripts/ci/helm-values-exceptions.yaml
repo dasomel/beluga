@@ -1,0 +1,30 @@
+# D-UPS-25 (#103): reviewed exceptions to the helm value-override rule of check-pin-enforcement.py for a `-f/--values`
+# path the gate cannot resolve (a variable). Every other variable values path still fails closed.
+#
+# An entry matches only one exact source line: `file` (repository path) + `line` (the logical line that holds the
+# `-f` word, whitespace collapsed; for an array word, the `NAME+=(...)` line, not the helm line) + `path` (the
+# values word as the shell lexer returns it). A matched entry is "used"; an entry not used by a scan (the line is gone
+# or changed, or the path is now literal) fails the gate as stale.
+#
+# Compensating control: every file in `candidates` (the values files the variable may name) must exist and is scanned
+# with the same image-key rule as a literal `-f` file. `render_only: true` (allowed only under tests/, with no
+# candidates) additionally requires a `helm template` whose output the same line does not pipe on; the gate cannot
+# see what a caller does with a function's output, so such an entry rests on review of the named test.
+exceptions:
+  - file: scripts/gitops/01-argocd-bootstrap.sh
+    line: 'PLATFORM_EXTRA_VALUES+=(-f "${BELUGA_PLATFORM_VALUES_EXTRA}")'
+    path: '${BELUGA_PLATFORM_VALUES_EXTRA}'
+    reason: >-
+      D-KAKAO-9: the Kakao bootstrap passes its NodePort overlay as BELUGA_PLATFORM_VALUES_EXTRA
+      (csp/kakao-cloud/scripts/kakao-up.sh); unset on Vagrant. Not changed in D-UPS-25 because the Kakao path could
+      not be executed to verify a script change.
+    candidates:
+      - gitops/charts/beluga-platform/values-kakao.yaml
+  - file: tests/19-kakao-overlay-static.sh
+    line: 'helm template gitops/charts/beluga-data -f "$1"'
+    path: '$1'
+    reason: >-
+      Negative static test: renders a temporary stale copy of gitops/values/sso.yaml (mktemp) and expects the chart to
+      reject it; the output is discarded (>/dev/null) and nothing is applied.
+    candidates: []
+    render_only: true

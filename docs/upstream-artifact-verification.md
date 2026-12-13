@@ -1067,11 +1067,24 @@ This section supersedes the rows and statements below where they disagree; secti
     image-ish key; the two bootstrap renders read `gitops/values/sso.yaml`, `profile-full.yaml` and
     `shop-generator-lab.yaml` through `DATA_PROFILE_VALUES`/`PLATFORM_EXTRA_VALUES` (no image keys); `tests/19`
     re-reads `gitops/charts/beluga-platform/values.yaml`, whose four images equal their deployed pins. Two
-    occurrences fail the rule and are left for an owner decision (not weakened, not exempted): (a)
-    `scripts/gitops/01-argocd-bootstrap.sh:857/859` `PLATFORM_EXTRA_VALUES+=(-f "${BELUGA_PLATFORM_VALUES_EXTRA}")`,
-    a values file named by the environment (`kakao-up.sh` passes `values-kakao.yaml`), applied with
-    `kubectl apply`; (b) `tests/19-kakao-overlay-static.sh:131` `helm template gitops/charts/beluga-data -f "$1"`,
-    a negative render of a temporary stale `sso.yaml` whose output is discarded.
+    occurrences use a variable values path the rule cannot resolve: (a) `scripts/gitops/01-argocd-bootstrap.sh:857`
+    (reported at the helm line 859) `PLATFORM_EXTRA_VALUES+=(-f "${BELUGA_PLATFORM_VALUES_EXTRA}")`, a values file
+    named by the environment (`kakao-up.sh` passes `values-kakao.yaml`), applied with `kubectl apply`; (b)
+    `tests/19-kakao-overlay-static.sh:131` `helm template gitops/charts/beluga-data -f "$1"`, a negative render of a
+    temporary stale `sso.yaml` whose output is discarded. Lead decision: neither script changes (the Kakao path could
+    not be executed to verify a change); both are reviewed exceptions with a compensating control (below).
+  - *Exceptions (`scripts/ci/helm-values-exceptions.yaml`, `helm_values_exceptions`):* each entry names a repository
+    `file`, the exact logical `line` that holds the `-f` word (whitespace collapsed; for an array word the
+    `NAME+=(...)` line, not the helm line), the values `path` word, a `reason` and the `candidates` it may resolve
+    to. An entry matches only that line in that file with that path; any other variable values path still fails,
+    and an entry no scanned line matches (the line gone or changed) fails the gate as stale. Compensating control:
+    every candidate must exist and is scanned with the same image-key rule as a literal `-f` file.
+    `render_only: true` is allowed only under `tests/` with no candidates and additionally needs a `helm template`
+    whose output that line does not pipe on (what a caller does with a function's output is not followed; it rests
+    on review of the named test). Entries: (a) candidates `gitops/charts/beluga-platform/values-kakao.yaml`
+    (what `kakao-up.sh` passes; no image keys today); (b) render-only, no candidates. The Kakao bootstrap itself was
+    not executed for this change: the exception records the reviewed candidate, it does not prove what a Kakao node
+    passes at run time.
   - *Design decision:* require the one form whose meaning does not depend on the chart: a full pinned reference,
     then reuse the D-UPS-17 per-file records. Alternatives: (a) accept a digest-only override (`*.digest=sha256:...`)
     as the brief suggested: it binds content but not to a `VERSIONS.md` record, so a later digest swap is invisible,
@@ -1080,7 +1093,7 @@ This section supersedes the rows and statements below where they disagree; secti
     chart-semantics problem without rendering; (c) render each command with `helm template` and diff the images:
     exact, but needs the upstream archives in CI (the bootstrap fetches them at run time) and a renderer for every
     shell form; (d) exempt `helm template` as render-only: the bootstrap applies its output.
-  - *Tests (`make validate`):* `tests/test_helm_override_lock.py` (10 tests): 66 shell, 5 Makefile and 12 Python
+  - *Tests (`make validate`):* `tests/test_helm_override_lock.py` (16 tests): 66 shell, 5 Makefile and 12 Python
     must-fail forms (tag, repository, registry, digest-only, split, list and non-literal `--set*` values, a second
     pair, `--set=`, non-literal keys, `--set-file`, `--set-json`, `--post-renderer`, reuse flags, each `-f` source,
     values files with image keys, null and broken YAML, attached and clustered `-f`, arrays built, appended in a
@@ -1090,7 +1103,11 @@ This section supersedes the rows and statements below where they disagree; secti
     opaque splices) and 33 must-pass forms (the real cilium and Flink lines, pull policy and pull secrets, recorded
     pinned overrides, other keys, repository and `${BELUGA_ROOT}` values files, a deployed pin in a values file,
     literal arrays, renders to a file, the `make validate` render, Python renders with appended arguments, error
-    messages); Makefile and `demo/` discovery through `scan_bootstrap_images`. Against the D-UPS-24 gate (`298925b`)
+    messages); Makefile and `demo/` discovery through `scan_bootstrap_images`; `ExceptionTests` (6 tests): the two
+    listed lines pass, while another variable, the listed variable on a changed line, the listed line in another
+    file, a direct `helm -f` of the listed variable, the `tests/19` line piped to `kubectl`, with a redirection added
+    or as an upgrade fail; an extra entry and a changed `tests/19` line fail as stale; a candidate with an unpinned
+    or tag-only image and a missing candidate fail; five malformed entries fail. Against the D-UPS-24 gate (`298925b`)
     81 of the 83 must-fail cases pass (a `--set-json` naming a tag-only image and an unparsable line already failed)
     and all 33 must-pass cases pass.
   - *What it does not prove:* the images a chart renders from its own defaults (inventoried, D-UPS-17/D9); a scalar
@@ -1154,8 +1171,8 @@ manager, not by this repository). The Vagrant box is pinned and checked against 
 15. **D-UPS-24 complete (#103):** starred `list()`/`tuple()` calls and identity comprehensions over literals are
    inlined, and `[*p]`/`(*p,)` count as the parameter inside a wrapper (see the D-UPS-24 bullet above).
 16. **D-UPS-25 (#103):** helm value overrides (`--set*`, `-f/--values`, `--post-renderer`, reuse flags) in the
-   scanned shell, Makefile and Python text may set an image only to a recorded `repo:tag@sha256`; two repository
-   occurrences await an owner decision (see the D-UPS-25 bullet above).
+   scanned shell, Makefile and Python text may set an image only to a recorded `repo:tag@sha256`; two variable values
+   paths are reviewed exceptions whose candidate files are scanned (see the D-UPS-25 bullet above).
 17. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
    which would remove the last exception.
 

@@ -1599,7 +1599,9 @@ def _kubectl_patch_refs(rel: str, number: int, line: str, errors: list[str]) -> 
 #   `$@`/`$*` and an opaque Python splice (`*x`) fail, except an opaque splice into a Python `helm template` (the
 #   D-UPS-21 render exemption, kept);
 #   in shell, a variable or command-substitution word after the release and the chart (helm accepts at most two
-#   positionals) can only be a flag and fails.
+#   positionals) can only be a flag and fails;
+#   a variable `-f` path listed in scripts/ci/helm-values-exceptions.yaml (exact file + logical line + path) passes,
+#   and each of its candidate values files is scanned with the rule above; an entry no scan matches fails as stale.
 HELM_OVERRIDE_SUBCOMMANDS = frozenset({"install", "upgrade", "template"})
 HELM_GLOBAL_VALUE_FLAGS = frozenset({"--namespace", "-n", "--kubeconfig", "--kube-context", "--repository-config",
                                      "--repository-cache", "--registry-config", "--burst-limit", "--qps",
@@ -1658,10 +1660,12 @@ def _helm_words(line: str) -> list[str]:
     return out
 
 
-def _helm_arrays(text: str) -> tuple[dict[str, list[str]], set[str]]:
+def _helm_arrays(text: str) -> tuple[dict[str, list[str]], set[str], dict[str, list[str]]]:
     """Words of every `NAME=(...)`/`NAME+=(...)` of a shell file (all assignments of a name together, in file order),
-    and the names that are also bound some other way (D-UPS-25)."""
+    the names that are also bound some other way, and for each word the logical line it came from (whitespace
+    collapsed; matched against helm-values-exceptions.yaml) (D-UPS-25)."""
     arrays: dict[str, list[str]] = {}
+    origins: dict[str, list[str]] = {}
     codes: list[str] = []
     structure = _shell_structure(text)
     quote = None
@@ -1688,6 +1692,7 @@ def _helm_arrays(text: str) -> tuple[dict[str, list[str]], set[str]]:
                 body.append(words[j])
                 j += 1
             arrays.setdefault(match.group("n"), []).extend(body)
+            origins.setdefault(match.group("n"), []).extend([" ".join(code.split())] * len(body))
     rebound = set(broken)
     for name in arrays:
         for code in codes:
@@ -1696,7 +1701,7 @@ def _helm_arrays(text: str) -> tuple[dict[str, list[str]], set[str]]:
                 if re.search(r"\$\{?[#!]?$", before) or re.match(r"\+?=\(", after):
                     continue
                 rebound.add(name)
-    return arrays, rebound
+    return arrays, rebound, origins
 
 
 def _helm_key_segments(key: str) -> list[str]:
@@ -1753,8 +1758,61 @@ def _helm_values_scalars(node: object, path: list[str], out: list[tuple[str, obj
         out.append((".".join(p.replace(".", "\\.") for p in path), node))
 
 
+HELM_EXCEPTIONS_PATH = Path(__file__).resolve().parent / "helm-values-exceptions.yaml"
+HELM_EXCEPTION_KEYS = frozenset({"file", "line", "path", "reason", "candidates", "render_only"})
+HELM_EXCEPTIONS_USED: set[tuple[str, str, str]] = set()  # (file, line, path) matched since the last scan started
+
+
+def helm_values_exceptions(root: Path = REPO_ROOT) -> tuple[dict[tuple[str, str, str], dict], list[str]]:
+    """The reviewed variable `-f/--values` exceptions (scripts/ci/helm-values-exceptions.yaml under root, else the
+    repository's), keyed by (file, line with whitespace collapsed, path), plus errors for malformed entries
+    (D-UPS-25)."""
+    path = root / HELM_EXCEPTIONS_PATH.relative_to(REPO_ROOT)
+    path = path if path.is_file() else HELM_EXCEPTIONS_PATH
+    where = "scripts/ci/helm-values-exceptions.yaml"
+    try:
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        return {}, [f"{where}: unreadable ({exc.__class__.__name__}) (fail closed) (D-UPS-25)"]
+    entries = doc.get("exceptions") if isinstance(doc, dict) and set(doc) == {"exceptions"} else None
+    if not isinstance(entries, list):
+        return {}, [f"{where}: must be a mapping with one key `exceptions` holding a list (D-UPS-25)"]
+    out: dict[tuple[str, str, str], dict] = {}
+    errors: list[str] = []
+    for index, entry in enumerate(entries):
+        label = f"{where}: exception {index + 1}"
+        if not isinstance(entry, dict) or set(entry) - HELM_EXCEPTION_KEYS \
+                or not all(isinstance(entry.get(k), str) and entry.get(k).strip() for k in ("file", "line", "path", "reason")) \
+                or not isinstance(entry.get("candidates"), list) \
+                or not all(isinstance(c, str) and c and "$" not in c and not os.path.isabs(c)
+                           and not os.path.normpath(c).startswith("..") for c in entry["candidates"]) \
+                or not isinstance(entry.get("render_only", False), bool):
+            errors.append(f"{label}: needs string file/line/path/reason, a list of literal repository `candidates` "
+                          "and an optional boolean render_only, and no other key (D-UPS-25)")
+            continue
+        if entry.get("render_only") and (not entry["file"].startswith("tests/") or entry["candidates"]):
+            errors.append(f"{label}: render_only is allowed only for a file under tests/ with no candidates (D-UPS-25)")
+            continue
+        key = (entry["file"], " ".join(entry["line"].split()), entry["path"])
+        if key in out:
+            errors.append(f"{label}: duplicate entry (D-UPS-25)")
+            continue
+        out[key] = entry
+    return out, errors
+
+
+def helm_exception_errors(root: Path = REPO_ROOT) -> list[str]:
+    """Malformed and stale exceptions after a scan: an entry no scanned line matched fails (D-UPS-25)."""
+    entries, errors = helm_values_exceptions(root)
+    for key in sorted(set(entries) - HELM_EXCEPTIONS_USED):
+        errors.append(f"scripts/ci/helm-values-exceptions.yaml: stale exception {key[0]}: {key[1]!r} (path {key[2]!r}) "
+                      "— no scanned line matches it any more; delete or correct the entry (D-UPS-25)")
+    return errors
+
+
 def _helm_values_file(where: str, number: int, value: str, root: Path,
-                      refs: list[tuple[int, str, str]], errors: list[str]) -> None:
+                      refs: list[tuple[int, str, str]], errors: list[str], origin: str = "",
+                      sub: str = "", piped: bool = False) -> None:
     for path in value.split(","):
         problem = None
         rel = path
@@ -1778,6 +1836,17 @@ def _helm_values_file(where: str, number: int, value: str, root: Path,
                 problem = "outside the repository"
             elif not (root / rel).is_file():
                 problem = "not a file in the repository"
+        if problem == "a path the shell or the environment builds":
+            key = (where, " ".join(origin.split()), path)
+            entry = helm_values_exceptions(root)[0].get(key)
+            if entry is not None:
+                HELM_EXCEPTIONS_USED.add(key)
+                if entry.get("render_only") and (sub != "template" or piped):
+                    errors.append(f"{where}:{number}: render-only helm values exception for {path!r} needs a "
+                                  "`helm template` whose output this line does not pipe on (fail closed) (D-UPS-25)")
+                for candidate in entry["candidates"]:  # the compensating scan: same rule as a literal -f file
+                    _helm_values_file(where, number, candidate, root, refs, errors)
+                continue
         if problem:
             errors.append(f"{where}:{number}: helm -f/--values {path!r} is {problem} — cannot read the image values it "
                           "may set (fail closed) (D-UPS-25)")
@@ -1832,7 +1901,7 @@ def _helm_set(where: str, number: int, flag: str, text: str,
 
 
 def helm_value_overrides(where: str, number: int, code: str, root: Path = REPO_ROOT,
-                         arrays: tuple[dict[str, list[str]], set[str]] | None = None,
+                         arrays: tuple | None = None,
                          python: bool = False) -> tuple[list[tuple[int, str, str]], list[str]]:
     """Image references set by the value overrides of every `helm install|upgrade|template` on one logical line,
     plus fail-closed errors (D-UPS-25). `arrays` is _helm_arrays of the file (shell); `python` marks a line rendered
@@ -1848,7 +1917,8 @@ def helm_value_overrides(where: str, number: int, code: str, root: Path = REPO_R
             errors.append(f"{where}:{number}: unparsable helm command ({exc}) — cannot read its value overrides "
                           "(fail closed) (D-UPS-25)")
         return refs, errors
-    names, rebound = arrays or ({}, set())
+    names, rebound, origins = (tuple(arrays) + ({},))[:3] if arrays else ({}, set(), {})
+    here = " ".join(code.split())
     for start, word in enumerate(words):
         if os.path.basename(word.lstrip("@-+")) != "helm":
             continue
@@ -1866,10 +1936,12 @@ def helm_value_overrides(where: str, number: int, code: str, root: Path = REPO_R
                 continue
             raw.append(words[j])
             j += 1
+        piped = j < len(words) and words[j] in ("|", "|&")
         args: list[str] = []
+        arg_origins: list[str] = []
 
-        def expand(items: list[str], depth: int = 0) -> None:
-            for item in items:
+        def expand(items: list[str], depth: int = 0, item_origins: list[str] | None = None) -> None:
+            for index, item in enumerate(items):
                 array = HELM_ARRAY_WORD.fullmatch(item)
                 if item == PY_SPLICE:
                     if not (python and sub == "template"):
@@ -1885,9 +1957,10 @@ def helm_value_overrides(where: str, number: int, code: str, root: Path = REPO_R
                                       "literal NAME=(...)/NAME+=(...) assignments in this file — its words may "
                                       "override images (fail closed) (D-UPS-25)")
                     else:
-                        expand(names[name], depth + 1)
+                        expand(names[name], depth + 1, origins.get(name))
                 else:
                     args.append(item)
+                    arg_origins.append(item_origins[index] if item_origins and index < len(item_origins) else here)
         expand(raw)
         positionals: list[str] = []
         k = 0
@@ -1918,6 +1991,7 @@ def helm_value_overrides(where: str, number: int, code: str, root: Path = REPO_R
                     break
             else:
                 positionals.append(arg)
+            origin = arg_origins[k] if k < len(arg_origins) else here
             k += 1
             if flag in HELM_FAIL_FLAGS:
                 errors.append(f"{where}:{number}: helm {sub} {flag}: {HELM_FAIL_FLAGS[flag]} — the gate cannot see "
@@ -1925,7 +1999,7 @@ def helm_value_overrides(where: str, number: int, code: str, root: Path = REPO_R
             elif flag in ("--set", "--set-string", "--set-literal", "--set-file", "--set-json") and value is not None:
                 _helm_set(where, number, flag, value, refs, errors)
             elif flag == "--values" and value is not None:
-                _helm_values_file(where, number, value, root, refs, errors)
+                _helm_values_file(where, number, value, root, refs, errors, origin, sub, piped)
         if not python:
             for extra in positionals[2:]:
                 if extra.startswith("$"):
@@ -3475,6 +3549,7 @@ def scan_bootstrap_images(root: Path = REPO_ROOT, versions_text: str | None = No
         versions_text = (root / "VERSIONS.md").read_text(encoding="utf-8")
     records, errors = load_image_records(versions_text)
     deployed = load_versions_pins(versions_text)
+    HELM_EXCEPTIONS_USED.clear()  # D-UPS-25: stale exceptions are those this scan does not match
     found: dict[str, list[tuple[int, str, str]]] = {}
     patch_paths: list[str] = []
     resource_paths: list[tuple[str, str]] = []
@@ -3519,6 +3594,7 @@ def scan_bootstrap_images(root: Path = REPO_ROOT, versions_text: str | None = No
         if refs:
             found[rel] = refs
     errors += follow_kustomize_resources(root, resource_paths, scanned, found, patch_paths)
+    errors += helm_exception_errors(root)
     for target in sorted(set(patch_paths)):
         if target not in scanned or not is_bootstrap_yaml(Path(target).name):
             errors.append(f"{target}: Kustomize patch file is not a scanned YAML/JSON file under scripts/, csp/ or tests/ "

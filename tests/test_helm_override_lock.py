@@ -286,15 +286,98 @@ class PythonTests(Base):
         self.assertAllPass("py", PY_PASS)
 
 
+BOOT = "scripts/gitops/01-argocd-bootstrap.sh"
+T19 = "tests/19-kakao-overlay-static.sh"
+BOOT_LINE = 'PLATFORM_EXTRA_VALUES+=(-f "${BELUGA_PLATFORM_VALUES_EXTRA}")'
+BOOT_TEXT = ('PLATFORM_EXTRA_VALUES=(-f "${BELUGA_ROOT}/gitops/values/sso.yaml")\n'
+             'if [[ -n "${BELUGA_PLATFORM_VALUES_EXTRA:-}" ]]; then\n  ' + BOOT_LINE + "\nfi\n"
+             'helm template beluga-platform "${BELUGA_ROOT}/gitops/charts/beluga-platform" \\\n'
+             '  "${PLATFORM_EXTRA_VALUES[@]}" \\\n  --namespace platform-system | kubectl apply -f - || true\n')
+T19_TEXT = 'render_stale_sso_data() {\n  helm template gitops/charts/beluga-data -f "$1"\n}\n'
+EXCEPTIONS = (ROOT / "scripts/ci/helm-values-exceptions.yaml").read_text(encoding="utf-8")
+
+
+class ExceptionTests(unittest.TestCase):
+    """The reviewed variable `-f` exceptions (scripts/ci/helm-values-exceptions.yaml): exact line only, stale entries
+    fail, and every candidate values file is scanned with the image-key rule (the compensating control)."""
+
+    def errors(self, rel: str, text: str, root: Path = ROOT) -> list[str]:
+        return pin.shell_image_refs(rel, text, root=root)[1]
+
+    def tree(self, exceptions: str = EXCEPTIONS) -> Path:
+        root = make_root()
+        self.addCleanup(shutil.rmtree, root, True)
+        (root / "scripts/ci").mkdir(parents=True)
+        (root / "scripts/ci/helm-values-exceptions.yaml").write_text(exceptions, encoding="utf-8")
+        return root
+
+    def test_listed_lines_pass(self):
+        self.assertEqual(self.errors(BOOT, BOOT_TEXT), [])
+        self.assertEqual(self.errors(T19, T19_TEXT), [])
+
+    def test_unlisted_variable_paths_fail(self):
+        cases = {
+            "another variable, same file": BOOT_TEXT.replace("BELUGA_PLATFORM_VALUES_EXTRA}\")", "OTHER_VALUES}\")"),
+            "listed variable on a changed line": BOOT_TEXT.replace(BOOT_LINE, BOOT_LINE[:-1] + " --set x=y)"),
+            "listed line in another file": None,
+            "direct helm -f with the listed variable": 'helm template x gitops/charts/c -f "${BELUGA_PLATFORM_VALUES_EXTRA}"\n',
+            "tests/19 line piped to kubectl": T19_TEXT.replace('"$1"\n', '"$1" | kubectl apply -f -\n'),
+            "tests/19 line with a redirection added": T19_TEXT.replace('"$1"\n', '"$1" >/dev/null\n'),
+            "tests/19 line as an upgrade": T19_TEXT.replace("helm template gitops", "helm upgrade --install x gitops"),
+        }
+        for label, text in cases.items():
+            with self.subTest(label):
+                rel = T19 if label.startswith("tests/19") else BOOT
+                if text is None:
+                    rel, text = "scripts/ops/other.sh", BOOT_TEXT
+                self.assertTrue(any("D-UPS-25" in e for e in self.errors(rel, text)), label)
+
+    def test_stale_entry_fails(self):
+        extra = EXCEPTIONS + ("  - file: scripts/ops/gone.sh\n    line: 'helm template x c -f \"$V\"'\n"
+                              "    path: '$V'\n    reason: removed\n    candidates: []\n")
+        errors = pin.scan_bootstrap_images(self.tree(extra), VERSIONS, (0, 0))
+        self.assertTrue(any("stale exception scripts/ops/gone.sh" in e for e in errors), errors)
+
+    def test_changed_line_makes_the_entry_stale(self):
+        root = self.tree()
+        (root / "tests").mkdir()
+        (root / T19).write_text(T19_TEXT.replace('"$1"', '"$2"'), encoding="utf-8")
+        errors = pin.scan_bootstrap_images(root, VERSIONS, (0, 0))
+        self.assertTrue(any(f"stale exception {T19}" in e for e in errors), errors)
+        self.assertTrue(any(e.startswith(f"{T19}:2:") and "'$2'" in e for e in errors), errors)
+
+    def test_candidates_are_scanned(self):
+        for label, candidate, needle in (("unpinned image", "vals/tag.yaml", "sets image field image.tag"),
+                                         ("tag-only image", "vals/tagonly.yaml", "sidecarImage"),
+                                         ("missing candidate", "vals/missing.yaml", "not a file in the repository")):
+            with self.subTest(label):
+                root = self.tree(EXCEPTIONS.replace("gitops/charts/beluga-platform/values-kakao.yaml", candidate))
+                errors = self.errors(BOOT, BOOT_TEXT, root)
+                self.assertTrue(any(needle in e for e in errors), errors)
+
+    def test_malformed_entries_fail(self):
+        for label, text in (
+                ("render_only outside tests/", EXCEPTIONS.replace("file: tests/19-kakao-overlay-static.sh",
+                                                                  "file: scripts/ops/19.sh")),
+                ("render_only with candidates", EXCEPTIONS.replace("candidates: []", "candidates: [vals/ok.yaml]")),
+                ("variable candidate", EXCEPTIONS.replace("- gitops/charts/beluga-platform/values-kakao.yaml",
+                                                          "- ${X}/values.yaml")),
+                ("unknown key", EXCEPTIONS.replace("    render_only: true", "    render_only: true\n    note: x")),
+                ("not a list", "exceptions: {}\n")):
+            with self.subTest(label):
+                self.assertTrue(pin.helm_values_exceptions(self.tree(text))[1], label)
+
+
 class RepositoryTests(unittest.TestCase):
     def test_repository_helm_invocations_pass(self):
         errors = [e for e in pin.scan_bootstrap_images() if "D-UPS-25" in e]
         self.assertEqual(errors, [])
+        self.assertEqual(set(pin.helm_values_exceptions()[0]), pin.HELM_EXCEPTIONS_USED, "both exceptions are used")
 
     def test_repository_invocations_are_seen(self):
         """The bootstrap's helm lines are parsed: the beluga-data render reads the profile values files."""
         text = (ROOT / "scripts/gitops/01-argocd-bootstrap.sh").read_text(encoding="utf-8")
-        arrays, rebound = pin._helm_arrays(text)
+        arrays, rebound, _origins = pin._helm_arrays(text)
         self.assertIn("DATA_PROFILE_VALUES", arrays)
         self.assertNotIn("DATA_PROFILE_VALUES", rebound)
         self.assertIn("${BELUGA_ROOT}/gitops/values/profile-full.yaml", arrays["DATA_PROFILE_VALUES"])
