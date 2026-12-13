@@ -821,16 +821,64 @@ This section supersedes the rows and statements below where they disagree; secti
     (a function defined earlier fails even when it is only called later); the M2 check counts `patch` words, so a patch invocation hidden without the
     word `patch` on its line (a word built from variables) is not seen; keys and values that the printf arguments of an
     allowed Secret/ConfigMap stdin patch fill in are not traced; Python images assembled by code these forms do not
-    show (a dict neither container-shaped nor under a `containers` key that is later applied, a computed key on a copy
-    of the environment, a value read at run time) are not seen; the accepted `fetched_as` file is trusted to be the locked upstream artifact (`fetch_verified` checks its
+    show (a computed key on a copy of the environment, a value read at run time; command lists built step by step and
+    container dicts reached through a variable or `**` are closed by D-UPS-21 below) are not seen; the accepted `fetched_as` file is trusted to be the locked upstream artifact (`fetch_verified` checks its
     SHA-256 at bootstrap time) and its images are the inventoried list the overlay replaces; a `# syntax=docker/dockerfile:1`
     file with a non-Dockerfile body is not locked (the standard frontend cannot build it); image bytes are not fetched.
   - *Alternatives not chosen:* (a) fail every `kubectl patch` read from stdin: it would force the bootstrap to put
     credentials on argv; (b) scan every dict `image` key in Python: the asset inventory and SBOM generators build report
     rows with an `image` field from rendered charts; (c) reject every local resource outside `scripts/`, `csp/` and
     `tests/` instead of following it: following keeps a legitimate shared base usable and still checks its images.
+- **D-UPS-21, Python command lists and container dicts (#103, 2026-12-14):** closes the two Medium follow-ups and the
+  `xargs` Low note of the D-UPS-20 review (`2d0bc4a`). Each is fail closed; no version, tag or digest changes and no
+  `VERSIONS.md` row is added. None of these forms exists in the repository today.
+  - *Gaps closed:* (M1) with a checked `*IMAGE*` constant in the file, `cmd = ["kubectl"]; cmd += ["run", "p",
+    "--image", sys.argv[1]]`, `cmd.extend([...])`, `cmd.append(sys.argv[1])` after a trailing `--image`, and a list
+    spliced into a command (`["kubectl"] + args`, `["kubectl", *args]`) passed, because only a single literal was read
+    as a command; (M2) `client.V1Container(**{"name": "p", "image": sys.argv[1]})`, and a dict held in a variable and
+    placed under `containers` (`{"containers": [c]}`, `containers=[c]`, `spec["containers"].append(c)`), passed because
+    the dict was not container-shaped; (L1) `echo "$1" | xargs -I{} kubectl patch deploy x -p {}` passed because `{}`
+    parses as an empty mapping.
+  - *Rules (`check-pin-enforcement.py`):* (M1) a name bound to a list or tuple literal (also an empty one, one with a `*` item kept as one opaque item, or an
+    annotated `x: T = [...]`) is followed
+    through the later statements of the same block: `x += [<literal list>]`, `x = x + [...]`, `x.append(e)`,
+    `x.extend([...])` and `x.insert(<int>, e)` are folded onto it in order, and the folded list is scanned as one
+    command line (so a non-literal in an image position fails as before); a splice of a name bound once and folded
+    cleanly is replaced by its items. Any other change is unfoldable: `+=`/`extend` of a non-literal, a slice or item
+    assignment, `del x[...]`, another list method, a change in a nested block (`if`/`for`/`while`/`try`/`with`) or
+    another function, an alias (`y = x`, `x.copy()`, `list(x)`, `x[:]`) or a splice of a name bound more than once or
+    changed unfoldably. An unfoldable change fails when the list's known strings hold an image flag (`--image`,
+    `--image=...`) or a command name, unless every binding starts with `helm template`, `helm version`, `kubectl get` or
+    `kubectl kustomize` (optional arguments appended to a render or a read; the asset inventory generator's
+    `command.extend(extra_args)` is that form). A command list whose last item is a bare `--image` fails. (M2) a dict
+    literal is an image position when it has both `name` and `image` keys, is unpacked with `**` into a call or a dict,
+    is listed under a `containers`/`initContainers`/`ephemeralContainers` key or keyword (also `init_containers=`,
+    `ephemeral_containers=`), is appended, inserted or extended into `x["containers"]` or `x.containers`, or is bound
+    to a name used in any of those places. (L1) a `kubectl patch` run by `xargs` in the same simple command fails
+    closed, whatever its body.
+  - *Design decision for M1:* fold literal changes in statement order within one block and fail closed on the rest.
+    Alternatives: (a) fail every change of a list that names a command: the asset inventory generator appends
+    optional `helm template` arguments under an `if`, and a render or read cannot run an image; (b) a data-flow
+    analysis across branches and functions: much more code for forms the repository does not use, with the same
+    fail-closed answer where it gives up; (c) fail any list method call on any name: report generators build
+    Markdown line lists with `append`/`extend` in loops.
+  - *Tests (`make validate`):* `DUps21Tests` in `tests/test_image_lock_followups.py` (3 tests, 38 in the file): 23 M1
+    forms (the three review inputs, `insert` of the command, an empty list, `x = x + [...]`, a tuple, `docker run`, a
+    function body, non-literal `extend`/`+=`, a loop, a branch, slice and item assignment, a computed `insert` index,
+    a trailing `--image`, `+` and `*` splices, an alias, a command-name constant, a starred item in the bound list, an
+    annotated binding), 9 M2 forms and 3 `xargs` forms fail;
+    a fold onto a checked constant, the optional-`helm template` pattern, a conditional `kubectl get` flag, report line
+    lists, a report row and a container dict with a checked constant pass. Against the D-UPS-20 gate (`056bbae`,
+    unchanged at `7be680c`) 32 of the 35 failing subtests fail (the three that already failed there, a computed
+    `insert` index, an `imageName` dict and `xargs -I %`, are kept as regression cover).
+  - *What it does not prove:* a list changed through another name the gate cannot see (passed to a function that
+    mutates it, `getattr(x, "append")`, `operator.iadd`), a splice of a parameter or a call result (a wrapper such as
+    `def kubectl(*args): run(["kubectl", *args])` in `scripts/common/live_checks.py`: its callers are function calls,
+    not command lists), a container dict built by `dict(...)`, a comprehension or a function return value and later
+    applied, and arguments appended to the allowed `helm template`/`kubectl get` heads (a `helm --set image=...` is
+    outside the gate's claimed scope, as before).
 
-**Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16, D-UPS-17, D-UPS-18, D-UPS-19 and D-UPS-20): the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the 29 deployed tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (31 listed, of which the Barman overlay replaces 2 with digests; inventoried, not pinned: owner decision D9),
+**Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16, D-UPS-17, D-UPS-18, D-UPS-19, D-UPS-20 and D-UPS-21): the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the 29 deployed tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (31 listed, of which the Barman overlay replaces 2 with digests; inventoried, not pinned: owner decision D9),
 and apt packages (signed by the OS package
 manager, not by this repository). The Vagrant box is pinned and checked against the lock by the `scripts/up.sh` preflight (D-UPS-13); Vagrant itself verifies the catalog checksum.
 
@@ -872,7 +920,10 @@ manager, not by this repository). The Vagrant box is pinned and checked against 
    resources are under the bootstrap image lock, image variables cannot be overridden from the environment (the fsync
    harness no longer reads `FSYNC_TEST_IMAGE`), JSON 6902 `copy`/`move` fail closed, and the base lock fails closed on
    submodules, third-party `# syntax=` frontends and overlong lines (see the D-UPS-20 bullet above).
-12. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
+12. **D-UPS-21 complete (#103):** Python command lists built step by step, container dicts reached through a variable,
+   `**` or a `containers` append, and `xargs`-run `kubectl patch` are under the bootstrap image lock (see the D-UPS-21
+   bullet above).
+13. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
    which would remove the last exception.
 
 ### D-UPS-8: hashed pod-start Python locks (2026-12-03)

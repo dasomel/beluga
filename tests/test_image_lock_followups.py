@@ -534,6 +534,92 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertTrue(pin.is_dockerfile_content('{"syntax": "docker/dockerfile:1", "SYNTAX": "evil/fe:1"}\n'))
 
 
+PY_HEAD = "import os, sys, subprocess\n"
+ARGV = "sys.argv[1]"
+
+
+class DUps21Tests(unittest.TestCase):
+    """D-UPS-21 (#103): the Medium/Low follow-ups of the D-UPS-20 review (2d0bc4a). Every bypass below passed the
+    D-UPS-20 gate (056bbae) and fails now; the pass cases keep the forms the repository uses."""
+
+    def assertAllFail(self, kind: str, cases: dict[str, str]) -> None:
+        for label, text in cases.items():
+            with self.subTest(label):
+                self.assertTrue(lock_errors(kind, text), f"{label} passed the gate:\n{text}")
+
+    def assertAllPass(self, kind: str, cases: dict[str, str]) -> None:
+        for label, text in cases.items():
+            with self.subTest(label):
+                self.assertEqual(lock_errors(kind, text), [], label)
+
+    def test_m1_incrementally_built_command_lists_fail_closed(self):
+        self.assertAllFail("py", {k: PY_LIT + v for k, v in {
+            "+=": f'cmd = ["kubectl"]\ncmd += ["run", "p", "--image", {ARGV}]\nsubprocess.run(cmd)\n',
+            "extend": f'cmd = ["kubectl", "run", "p"]\ncmd.extend(["--image", {ARGV}])\nsubprocess.run(cmd)\n',
+            "append after --image": f'cmd = ["kubectl", "run", "p", "--image"]\ncmd.append({ARGV})\n'
+                                    "subprocess.run(cmd)\n",
+            "insert of the command": f'cmd = ["run", "p", "--image", {ARGV}]\ncmd.insert(0, "kubectl")\n',
+            "empty list then append": f'cmd = []\ncmd.append("kubectl")\ncmd.extend(["run", "p", "--image", {ARGV}])\n',
+            "cmd = cmd + [...]": f'cmd = ["kubectl", "run", "p"]\ncmd = cmd + ["--image", {ARGV}]\n',
+            "tuple +=": f'cmd = ("kubectl",)\ncmd += ("run", "p", "--image", {ARGV})\n',
+            "docker run positional": f'cmd = ["docker"]\ncmd.extend(["run", "--rm", {ARGV}])\n',
+            "in a function": 'def f(i):\n    cmd = ["kubectl"]\n    cmd += ["run", "p", "--image", i]\n'
+                             "    subprocess.run(cmd)\n",
+            "extend with a non-literal": 'cmd = ["kubectl", "run", "p"]\ncmd.extend(sys.argv[1:])\n',
+            "+= a non-literal": 'cmd = ["kubectl", "run", "p"]\ncmd += sys.argv[1:]\n',
+            "append in a loop": 'cmd = ["kubectl", "run", "p"]\nfor a in sys.argv[1:]:\n    cmd.append(a)\n',
+            "+= in a branch": f'cmd = ["kubectl", "run", "p"]\nif sys.argv[1:]:\n    cmd += ["--image", {ARGV}]\n',
+            "slice assignment": f'cmd = ["kubectl", "get", "pods"]\ncmd[1:] = ["run", "p", "--image", {ARGV}]\n',
+            "item assignment": f'cmd = ["kubectl", "run", "p", "--image", PROBE_IMAGE]\ncmd[4] = {ARGV}\n',
+            "insert at a computed index": f'cmd = ["kubectl", "run", "p"]\ncmd.insert(len(cmd), "--image=" + {ARGV})\n',
+            "dangling --image then +": f'cmd = ["kubectl", "run", "p", "--image"]\nsubprocess.run(cmd + [{ARGV}])\n',
+            "list spliced with +": f'args = ["run", "p", "--image", {ARGV}]\nsubprocess.run(["kubectl"] + args)\n',
+            "list spliced with *": f'args = ["run", "p", "--image", {ARGV}]\nsubprocess.run(["kubectl", *args])\n',
+            "alias then extend": f'cmd = ["docker"]\nc2 = cmd\nc2.extend(["run", {ARGV}])\nsubprocess.run(c2)\n',
+            "command name constant": f'KUBECTL = "kubectl"\ncmd = [KUBECTL]\ncmd += ["run", "p", "--image", {ARGV}]\n',
+            "starred item in the bound list": f'cmd = ["kubectl", *sys.argv[2:]]\ncmd += ["run", "p", "--image", {ARGV}]\n',
+            "annotated binding": f'cmd: list = ["kubectl"]\ncmd += ["run", "p", "--image", {ARGV}]\n',
+        }.items()})
+        self.assertAllPass("py", {
+            "folded onto a checked constant": PY_LIT + 'cmd = ["kubectl"]\ncmd += ["run", "p", "--image", PROBE_IMAGE]\n'
+                                              "subprocess.run(cmd)\n",
+            "helm template with optional extra args": PY_HEAD + 'def r(chart, extra):\n'
+                                                      '    command = ["helm", "template", chart]\n'
+                                                      "    if extra:\n        command.extend(extra)\n"
+                                                      "    subprocess.run(command)\n",
+            "kubectl get with a conditional flag": PY_HEAD + 'cmd = ["kubectl", "get", "pods"]\nif sys.argv[1:]:\n'
+                                                   '    cmd.append("-A")\n',
+            "report lines": PY_HEAD + 'lines = ["# Report", ""]\nfor row in sys.argv:\n    lines.append(row)\n'
+                            'lines.extend(["", "end"])\n',
+        })
+
+    def test_m2_unrecognised_container_dicts_fail_closed(self):
+        self.assertAllFail("py", {k: PY_LIT + v for k, v in {
+            "V1Container(**{...})": f'c = client.V1Container(**{{"name": "p", "image": {ARGV}}})\n',
+            "**name into a call": f'kw = {{"image": {ARGV}}}\nc = client.V1Container(name="p", **kw)\n',
+            "dict variable in a containers list": f'c = {{"name": "p", "image": {ARGV}}}\npod = {{"containers": [c]}}\n',
+            "image-only dict in a containers list": f'c = {{"image": {ARGV}}}\npod = {{"spec": {{"containers": [c]}}}}\n',
+            "containers= keyword": f'c = {{"image": {ARGV}}}\nspec = client.V1PodSpec(containers=[c])\n',
+            "init_containers= keyword": f'c = {{"image": {ARGV}}}\nspec = client.V1PodSpec(init_containers=[c])\n',
+            "append to a containers key": f'c = {{"image": {ARGV}}}\nspec = {{"containers": []}}\n'
+                                          'spec["containers"].append(c)\n',
+            "name and image keys": f'POD = {{"name": "p", "image": {ARGV}}}\n',
+            "imageName": f'c = {{"imageName": {ARGV}}}\n',
+        }.items()})
+        self.assertAllPass("py", {
+            "report row": PY_HEAD + 'def row(image, c):\n    return {"image": image, "component": c, "version": "1"}\n',
+            "checked constant in a containers list": PY_LIT + 'c = {"name": "p", "image": PROBE_IMAGE}\n'
+                                                     'pod = {"containers": [c]}\n',
+        })
+
+    def test_l1_xargs_kubectl_patch_fails_closed(self):
+        self.assertAllFail("sh", {
+            "xargs -I{} placeholder body": 'echo "$1" | xargs -I{} kubectl patch deploy x -p {}\n',
+            "xargs with a literal body": "echo x | xargs kubectl patch deploy x --type merge -p '{}'\n",
+            "xargs -I placeholder %": "echo \"$1\" | xargs -I % kubectl patch deploy x -p %\n",
+        })
+
+
 class ContentLockFollowupTests(unittest.TestCase):
     """Item 5: D-UPS-19 Low notes."""
 
