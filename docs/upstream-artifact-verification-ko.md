@@ -752,15 +752,58 @@
     이어 붙일 때 `cmd[:]`, `list(cmd)`, `cmd.copy()`를 `cmd`로 풀이한다(`subprocess.run(cmd[:] + ["--image", x])`는
     이제 실패).
   - *증명하지 않는 것:* 게이트가 볼 수 없는 다른 이름으로 바꾼 리스트(그것을 바꾸는 함수에 넘김, `getattr(x, "append")`,
-    `operator.iadd`), 매개변수나 호출 결과의 이어 붙이기(`scripts/common/live_checks.py`의
-    `def kubectl(*args): run(["kubectl", *args])` 같은 래퍼: 호출하는 쪽은 명령 리스트가 아니라 함수 호출), `dict(...)`,
+    `operator.iadd`), 호출 결과의 이어 붙이기(매개변수의 이어 붙이기, 즉 명령 래퍼 형태는 아래 D-UPS-22가 닫음),
+    `dict(...)`,
     컴프리헨션, 함수 반환값으로 만든 뒤 적용하는 컨테이너 dict, 두 번째 변수나 호출을 거쳐 `containers` 아래 놓인 `name`
     키 없는 컨테이너 dict(`cs = [c]; {"containers": cs}`, `spec.setdefault("containers", []).append(c)`,
     `spec["containers"][0] = c`), 허용된 `helm template`/`kubectl get` 머리에 덧붙인 인자(`helm --set image=...`는 전처럼
     게이트가 주장하는 범위 밖). 변경은 파일 전체에서 이름으로 리스트에 묶인다(보수적: 다른 함수의 같은 이름 리스트는
     실패만 더할 수 있음); 리터럴 아닌 값으로의 재바인딩만 리스트를 묶는 함수 안으로 한정한다.
+- **D-UPS-22, Python 명령 래퍼(#103, 2026-12-14):** D-UPS-21이 남긴 래퍼 한계를 닫는다. fail closed이며 버전·태그·digest
+  변경도 `VERSIONS.md` 행 추가도 없다. 저장소의 어떤 호출도 우회가 아니었다.
+  - *닫은 틈:* `scripts/common/live_checks.py`의 `def kubectl(*args, ...): return subprocess.check_output(["kubectl",
+    "--request-timeout=30s", *args], ...)`는 매개변수로 명령 리스트를 만들기 때문에, 같은 파일이나 그것을 가져오는
+    파일(`scripts/ops/pipeline_e2e.py`가 `from live_checks import kubectl`로 가져옴)의
+    `kubectl("-n", "x", "run", "p", "--image", sys.argv[1])` 같은 호출은 명령 리스트가 아니라 함수 호출이어서 통과했다.
+  - *규칙(`check-pin-enforcement.py`, `_py_wrappers`):* 자기 매개변수를 명령 리스트에 이어 붙이는 함수(모듈 수준,
+    중첩, 메서드)는 래퍼다: `[<머리>, *p, <꼬리>]`, `[<머리>] + p`(`list(p)`, `tuple(p)`, `p[:]`, `p.copy()`도),
+    한 번 묶인 리스트에 대한 `x += p`/`x.extend(p)`, 통째로 쓰인 `*args`(`subprocess.run(args)`: 호출 인자가 명령 전체).
+    머리는 `PY_COMMANDS` 명령으로 시작해야 한다(`["git", *args]`는 래퍼가 아님). 래퍼의 각 호출(같은 파일에서 이름이나
+    `self.`/`cls.`로; 다른 스캔 파일에서 `from M import f [as g]`, `import M [as a]` 뒤 `a.f(...)`, `from P import M`,
+    상대 가져오기로; 모듈 이름은 `scripts/`/`csp/` 아래 점 경로가 그 이름으로 끝나는 모든 스캔 파일과 일치)은 머리, 그
+    매개변수에 해당하는 호출 인자(가변 인자면 이름 있는 위치 인자 뒤의 위치 인자, 리스트 매개변수면 그 위치·키워드
+    인자), 꼬리를 이은 명령 한 줄로 스캔한다. 그래서 다른 명령 리스트처럼 리터럴 아니거나 검사되지 않은 이미지는
+    실패하고, 고정된 리터럴이나 검사된 `*IMAGE*` 상수는 통과한다. D-UPS-21이 풀이한 리스트의 `*x` 인자는 펼치고, 그 밖의
+    것(`*sys.argv[1:]`)은 `--` 앞의 알려진 단어에 이미지 플래그나 알려진 명령의 이미지 실행 하위 명령(`run`, `create`,
+    `debug`, `set`, `patch`, `pull`)이 있을 때만 실패한다. 맨 `--image`로 끝나는 호출은 실패한다. 다른 호출에 이어 붙인
+    매개변수(`scripts/ops/pipeline_e2e.py`의 `kafka_probe(*args)`는 인자를 `kubectl`에 넘김)나 리터럴 아닌 첫 항목 뒤의
+    매개변수(`[exe, *args]`)는 모델링하지 않는다: 그런 래퍼의 호출은 인자 중 하나가 이미지 플래그 리터럴(`--image`,
+    `--image=...`, f-string이나 리스트 인자의 항목도)이면 실패한다.
+  - *설계 결정:* 래퍼마다 리터럴 머리를 한 번 기록하고(스캔하는 모든 Python 파일에 대한 파일별 사전 패스, 파일과
+    함수 이름이 키) 각 호출에서 기존 명령 줄 검사를 재사용한다. 대안: (a) 모든 래퍼 정의를 실패시킴:
+    `live_checks.kubectl`은 많은 조회와 exec가 쓰는 공용 라이브 테스트 전송 수단이다; (b) 함수 간 데이터 흐름
+    (`kafka_probe`를 `kubectl`로 따라가 머리를 접음): 전달 래퍼에는 정확하지만, 저장소가 `exec`에만 쓰는 한 형태를 위해
+    파일을 넘는 고정점 계산이 필요하다; (c) 호출의 불투명한 `*x`를 늘 실패시킴: `kafka_probe` 자신이
+    `kubectl(..., "exec", ..., *args)`를 호출하므로, 이미지를 실행할 수 없는 명령에 대한 오탐이 된다.
+  - *테스트(`make validate`):* `tests/test_image_lock_followups.py`의 `DUps22Tests`(테스트 6개, 파일 전체 45개): 같은
+    파일 23형태(`--image` 뒤의 argv·매개변수·태그만 있는 리터럴·f-string, 끝의 맨 `--image`, `run`/`set image`/`--image`
+    옆으로의 불투명한 이어 붙이기, `docker`와 튜플 머리, `["kubectl"] + list(args)`, 위치·키워드·변수로 넘긴 리스트
+    매개변수, 풀이된 `*a`, `run`을 담은 머리, 명령 이름 상수, 통째로 쓰인 가변 인자, 중첩·메서드 래퍼, `--image`와
+    f-string을 받는 전달 래퍼, 리터럴 아닌 머리), 가져오기 10형태(`from live_checks import kubectl`,
+    `from common.live_checks import ...`, 별칭, 별칭+f-string, `import live_checks`, `import ... as lc`, 점 모듈 속성,
+    `from common import live_checks`, 불투명한 이어 붙이기, 가져온 `kafka_probe`), 새 모듈 2형태(상대 가져오기, 모듈
+    속성)는 실패하고; 고정 상수, 고정 리터럴, 리스트 매개변수로 넘긴 고정 상수, `live_checks`·`pipeline_e2e` 호출 패턴,
+    `--` 뒤의 불투명한 이어 붙이기, 불투명한 `get`, `git` 래퍼, `print`식 가변 인자는 통과하며, 고정 상수를 쓰는 가져온
+    래퍼는 `VERSIONS.md` 기록을 요구한 뒤 기록이 있으면 통과하고, 저장소는 바뀌지 않고 통과한다. D-UPS-21 게이트
+    (`3edf235`)에서는 실패해야 할 35건 중 32건이 통과한다(f-string `--image=` 3형태는 f-string을 따로 스캔하므로 거기서도
+    이미 실패했다; 회귀 방지용으로 남김).
+  - *증명하지 않는 것:* 다른 이름으로 닿는 래퍼(`run = kubectl`, `functools.partial`, `getattr`, 콜백 인자, `from M import *`), 람다,
+    `self`/`cls` 아닌 인스턴스 속성을 통한 호출, 스캔하는 Python 파일 밖에 정의된 래퍼(`scripts/ci/`, 테스트, 설치된
+    패키지), 완전히 불투명한 호출(`kubectl(*sys.argv[1:])`: 하위 명령이나 플래그를 가리키는 알려진 단어가 없음), 이미지
+    플래그 리터럴 없이 전달 래퍼에 불투명하게 이어 붙인 호출(`kafka_probe(*sys.argv[1:])`). 모듈 이름은 가져오는
+    스크립트의 실제 `sys.path`가 아니라 경로 접미사로 맞춘다(보수적: 추가로 일치하면 검사만 늘어남).
 
-**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13·D-UPS-15·D-UPS-16·D-UPS-17·D-UPS-18·D-UPS-19·D-UPS-20·D-UPS-21 이후): digest 고정된 차트 이미지·Dockerfile 베이스·부트스트랩 이미지의 바이트(저장소 게이트는 배포 digest, Dockerfile 베이스 digest, 부트스트랩 이미지 digest를 `VERSIONS.md` 기록에 묶지만 이미지 바이트를 가져오지는 않음), SHA-256으로 잠긴 업스트림 매니페스트·차트·k3s 바이너리 안의 배포되는 태그만 있는 이미지 29개(나열 31개 중 2개는 Barman 오버레이가 digest로 대체; 인벤토리만 있고 고정 안 됨: 소유자 결정 D9),
+**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13·D-UPS-15·D-UPS-16·D-UPS-17·D-UPS-18·D-UPS-19·D-UPS-20·D-UPS-21·D-UPS-22 이후): digest 고정된 차트 이미지·Dockerfile 베이스·부트스트랩 이미지의 바이트(저장소 게이트는 배포 digest, Dockerfile 베이스 digest, 부트스트랩 이미지 digest를 `VERSIONS.md` 기록에 묶지만 이미지 바이트를 가져오지는 않음), SHA-256으로 잠긴 업스트림 매니페스트·차트·k3s 바이너리 안의 배포되는 태그만 있는 이미지 29개(나열 31개 중 2개는 Barman 오버레이가 digest로 대체; 인벤토리만 있고 고정 안 됨: 소유자 결정 D9),
 apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증). Vagrant 박스는 고정되었고 `scripts/up.sh` 사전 점검이 잠금과 대조한다(D-UPS-13). Vagrant 자체는 카탈로그 checksum을 검증한다.
 
 **다음 단계(이번 범위 밖):**
@@ -799,7 +842,9 @@ apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증
    fail closed다(위 D-UPS-20 항목 참고).
 12. **D-UPS-21 완료(#103):** 단계적으로 만든 Python 명령 리스트, 변수·`**`·`containers` append로 넘긴 컨테이너 dict,
    `xargs`가 실행하는 `kubectl patch`가 부트스트랩 이미지 잠금 아래에 들어온다(위 D-UPS-21 항목 참고).
-13. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
+13. **D-UPS-22 완료(#103):** Python 명령 래퍼(`live_checks.kubectl(*args)` 등)의 호출을 같은 파일과 가져오기를 거쳐
+   명령 줄로 스캔한다(위 D-UPS-22 항목 참고).
+14. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
 
 ### D-UPS-8: Pod 시작 시 해시 검증 Python 잠금 파일 (2026-12-03)
 

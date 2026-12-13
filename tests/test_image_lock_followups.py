@@ -648,6 +648,146 @@ class DUps21Tests(unittest.TestCase):
         })
 
 
+WRAP = PY_LIT + ("def kubectl(*args, input=None, timeout=60):\n"
+                 "    return subprocess.check_output(['kubectl', '--request-timeout=30s', *args], input=input,\n"
+                 "                                   text=True, timeout=timeout)\n")
+LIVE_CHECKS = "scripts/common/live_checks.py"
+
+
+class DUps22Tests(Base):
+    """D-UPS-22 (#103): calls of a Python command wrapper (a function that splices its own parameter into a command
+    list, such as `kubectl(*args)` in scripts/common/live_checks.py) are scanned as command lines, in the same file
+    and through imports. Every must-fail case passed the D-UPS-21 gate unless noted in the docs."""
+    REL = "scripts/ops/probe.py"
+
+    def assertAllFail(self, cases: dict[str, str]) -> None:
+        for label, text in cases.items():
+            with self.subTest(label):
+                self.assertTrue(lock_errors("py", text), f"{label} passed the gate:\n{text}")
+
+    def assertAllPass(self, cases: dict[str, str]) -> None:
+        for label, text in cases.items():
+            with self.subTest(label):
+                self.assertEqual(lock_errors("py", text), [], label)
+
+    def test_same_file_wrapper_calls_fail_closed(self):
+        self.assertAllFail({
+            "argv after --image": WRAP + f"kubectl('-n', 'x', 'run', 'p', '--image', {ARGV})\n",
+            "f-string --image=": WRAP + "def f(x):\n    kubectl('run', 'p', f'--image={x}')\n",
+            "parameter after --image": WRAP + "def f(x):\n    kubectl('run', 'p', '--image', x)\n",
+            "tag-only literal": WRAP + "kubectl('run', 'p', '--image', 'busybox:1.36')\n",
+            "trailing bare --image": WRAP + "kubectl('run', 'p', '--image')\n",
+            "opaque splice into run": WRAP + "kubectl('run', 'p', *sys.argv[2:])\n",
+            "opaque splice into set image": WRAP + "kubectl('set', 'image', *sys.argv[1:])\n",
+            "opaque splice with a flag": WRAP + "kubectl('-n', 'x', '--image', *sys.argv[1:])\n",
+            "docker wrapper positional": PY_LIT + "def docker(*a):\n    subprocess.run(['docker', *a])\n"
+                                         f"docker('run', '--rm', {ARGV})\n",
+            "tuple head": PY_LIT + "def k(*a):\n    subprocess.run(('kubectl', *a))\n"
+                          f"k('run', 'p', '--image', {ARGV})\n",
+            "concatenated list(args)": PY_LIT + "def k(*args):\n    subprocess.run(['kubectl'] + list(args))\n"
+                                       f"k('run', 'p', '--image', {ARGV})\n",
+            "list parameter": PY_LIT + "def k(extra):\n    subprocess.run(['kubectl', 'run', 'p'] + extra)\n"
+                              f"k(['--image', {ARGV}])\n",
+            "list parameter by keyword": PY_LIT + "def k(ns, extra):\n"
+                                         "    subprocess.run(['kubectl', '-n', ns, 'run', 'p', *extra])\n"
+                                         f"k('x', extra=['--image', {ARGV}])\n",
+            "list parameter from a variable": PY_LIT + "def k(extra):\n    subprocess.run(['kubectl', *extra])\n"
+                                              f"a = ['run', 'p', '--image', {ARGV}]\nk(a)\n",
+            "starred resolved list": WRAP + f"a = ['run', 'p', '--image', {ARGV}]\nkubectl(*a)\n",
+            "head holds the subcommand": PY_LIT + "def run_pod(*a):\n    subprocess.run(['kubectl', 'run', 'p', *a])\n"
+                                         f"run_pod('--image', {ARGV})\n",
+            "command name constant": PY_LIT + "KUBECTL = 'kubectl'\ndef k(*a):\n    subprocess.run([KUBECTL, *a])\n"
+                                     f"k('run', 'p', '--image', {ARGV})\n",
+            "vararg used whole": PY_LIT + "def run(*cmd):\n    subprocess.run(cmd)\n"
+                                 f"run('docker', 'run', {ARGV})\n",
+            "nested wrapper": PY_LIT + "def main():\n    def k(*a):\n        subprocess.run(['kubectl', *a])\n"
+                              f"    k('run', 'p', '--image', {ARGV})\n",
+            "method wrapper": PY_LIT + "class C:\n    def k(self, *a):\n        subprocess.run(['kubectl', *a])\n"
+                              f"    def f(self):\n        self.k('run', 'p', '--image', {ARGV})\n",
+            "pass-through wrapper": WRAP + "def k2(*a):\n    return kubectl('-n', 'x', *a)\n"
+                                    f"k2('run', 'p', '--image', {ARGV})\n",
+            "pass-through wrapper, f-string": WRAP + "def k2(*a):\n    return kubectl('-n', 'x', *a)\n"
+                                              "def f(x):\n    k2('run', 'p', f'--image={x}')\n",
+            "non-literal head": PY_LIT + "def k(exe, *a):\n    subprocess.run([exe, *a])\n"
+                                f"k('kubectl', 'run', 'p', '--image', {ARGV})\n",
+        })
+
+    def test_same_file_wrapper_calls_that_pass(self):
+        self.assertAllPass({
+            "pinned constant": WRAP + "kubectl('run', 'p', '--image', PROBE_IMAGE)\n",
+            "pinned literal": WRAP + f"kubectl('run', 'p', '--image={BUSYBOX}')\n",
+            "pinned constant through a list parameter": PY_LIT + "def k(extra):\n"
+                                                        "    subprocess.run(['kubectl', 'run', 'p'] + extra)\n"
+                                                        "k(['--image', PROBE_IMAGE])\n",
+            "live_checks reads and exec": WRAP + "def secret(ns, name):\n"
+                                          "    return kubectl('-n', ns, 'get', 'secret', name, '-o', 'json')\n"
+                                          "out = kubectl('-n', 'orchestration', 'exec', '-i', 'deployment/a', '-c', 'a',"
+                                          " '--', 'python', '-c', open(__file__).read(), input='{}', timeout=75)\n",
+            "pipeline_e2e kafka_probe": WRAP + "def kafka_probe(*args):\n"
+                                        "    return kubectl('-n', 'streaming', 'exec', '-i', 'deploy/c', '-c', 'p', '--',"
+                                        " 'python', '-', *args, input='x', timeout=30)\n"
+                                        "kafka_probe('consume', 'topic', sys.argv[1], sys.argv[2], '30')\n",
+            "opaque splice after -- names run": WRAP + "kubectl('-n', 'x', 'exec', 'deploy/y', '--', 'dbt', 'run', "
+                                                "*sys.argv[1:])\n",
+            "opaque splice into get": WRAP + "kubectl('get', *sys.argv[1:])\n",
+            "git wrapper": PY_HEAD + "def git(*a):\n    return subprocess.run(['git', *a])\n"
+                           f"git('log', {ARGV})\n",
+            "print-style vararg": PY_HEAD + "def log(*a):\n    print(*a)\nlog('run', sys.argv[1])\n",
+        })
+
+    def _tree_with(self, files: dict[str, str]) -> Path:
+        tmp = self.copy_tree()
+        for rel, text in files.items():
+            self.write(tmp, rel, text)
+        return tmp
+
+    def test_imported_wrapper_calls_fail_closed(self):
+        call = f"('-n', 'x', 'run', 'p', '--image', {ARGV})\n"
+        cases = {
+            "from live_checks import kubectl": "from live_checks import kubectl\nkubectl" + call,
+            "from common.live_checks import kubectl": "from common.live_checks import kubectl\nkubectl" + call,
+            "aliased import": "from live_checks import kubectl as k\nk" + call,
+            "aliased import, f-string": "from live_checks import kubectl as k\n"
+                                        "def f(x):\n    k('run', 'p', f'--image={x}')\n",
+            "module attribute": "import live_checks\nlive_checks.kubectl" + call,
+            "aliased module attribute": "import common.live_checks as lc\nlc.kubectl" + call,
+            "dotted module attribute": "import common.live_checks\ncommon.live_checks.kubectl" + call,
+            "from package import module": "from common import live_checks\nlive_checks.kubectl" + call,
+            "opaque splice into run": "from live_checks import kubectl\nkubectl('run', 'p', *sys.argv[2:])\n",
+            "imported pass-through wrapper": "from pipeline_e2e import kafka_probe\n"
+                                             f"kafka_probe('run', '--image', {ARGV})\n",
+        }
+        for label, text in cases.items():
+            with self.subTest(label):
+                tmp = self._tree_with({self.REL: "import sys\n" + text})
+                self.assertFailsAt(self.scan(tmp), f"{self.REL}:")
+
+    def test_relative_import_and_new_module(self):
+        wrapper = "import subprocess\n\n\ndef docker(*a):\n    return subprocess.run(['docker', *a])\n"
+        tmp = self._tree_with({"scripts/ops/dockerwrap.py": wrapper,
+                               "scripts/ops/user.py": f"import sys\nfrom .dockerwrap import docker\n"
+                                                      f"docker('run', '--rm', {ARGV})\n"})
+        self.assertFailsAt(self.scan(tmp), "scripts/ops/user.py:3:")
+        tmp = self._tree_with({"scripts/ops/dockerwrap.py": wrapper,
+                               "scripts/ops/user.py": f"import sys\nimport dockerwrap\n"
+                                                      f"dockerwrap.docker('pull', {ARGV})\n"})
+        self.assertFailsAt(self.scan(tmp), "scripts/ops/user.py:3:")
+
+    def test_imported_pinned_constant_passes(self):
+        tmp = self._tree_with({self.REL: f'from live_checks import kubectl\nPROBE_IMAGE = "{BUSYBOX}"\n'
+                                         "kubectl('-n', 'x', 'run', 'p', '--image', PROBE_IMAGE)\n"})
+        self.assertFailsAt(self.scan(tmp), f"{self.REL}:", "not recorded in VERSIONS.md")
+        self.assertEqual(self.scan(tmp, record(self.REL)), [])
+
+    def test_repository_wrappers_are_found(self):
+        live = pin.python_wrappers(LIVE_CHECKS, (ROOT / LIVE_CHECKS).read_text(encoding="utf-8"))
+        self.assertEqual(live["kubectl"]["shapes"], [("cmd", "args", ["kubectl", "--request-timeout=30s"], [])])
+        e2e = pin.python_wrappers("scripts/ops/pipeline_e2e.py",
+                                  (ROOT / "scripts/ops/pipeline_e2e.py").read_text(encoding="utf-8"))
+        self.assertIn(("opaque", "args", None, None), e2e["kafka_probe"]["shapes"])
+        self.assertEqual(pin.scan_bootstrap_images(), [])
+
+
 class ContentLockFollowupTests(unittest.TestCase):
     """Item 5: D-UPS-19 Low notes."""
 

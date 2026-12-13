@@ -1910,7 +1910,8 @@ def bootstrap_image_paths(root: Path = REPO_ROOT) -> list[Path]:
 #   `os.environ.get`, `os.getenv`, `os.environ[...]`, `os.environ.setdefault`/`pop` of a name containing IMAGE fail.
 # Not seen: an image assembled by code paths these forms do not show (a container dict built by dict(...), a
 # comprehension or a function and later applied, a value read from a file or an API at run time). Command lists built
-# step by step: D-UPS-21, _PyLists.
+# step by step: D-UPS-21, _PyLists. Calls of a function that splices its parameter into a command list: D-UPS-22,
+# _py_wrappers.
 BOOTSTRAP_PY_DIRS = ("scripts", "csp")
 PY_COMMANDS = frozenset({"kubectl", "docker", "podman", "nerdctl", "crictl", "ctr", "kustomize", "k3s", "helm", "sudo",
                          "env", "exec", "nsenter", "xargs", "timeout", "nice", "nohup", "doas"})
@@ -2476,8 +2477,240 @@ def _py_container_dicts(tree: ast.Module) -> tuple[set[int], set[str]]:
     return dicts, names
 
 
-def python_image_refs(rel: str, text: str) -> tuple[list[tuple[int, str, str]], list[str]]:
-    """(line, construct, literal reference) for one Python file, plus fail-closed errors (D-UPS-20)."""
+# D-UPS-22 (#103): command wrappers. A function (module-level, nested or a method) whose body splices one of its own
+# parameters into a command list is a wrapper, and each call of it is scanned as one command line: the wrapper's
+# literal head (the items before the splice), the call's arguments for that parameter, then the wrapper's tail.
+#   Shapes, per splice: (cmd) `[<head>, *p, <tail>]`, `[<head>] + p + [...]` (also `list(p)`, `tuple(p)`, `p[:]`,
+#   `p.copy()`), `x += p`/`x.extend(p)` onto a list bound once (its literal items are the head; D-UPS-21 already fails
+#   that change when the list names a command), and a `*args` vararg used any other way (`subprocess.run(args)`, a
+#   loop: the call's arguments are the whole command, head empty). A head whose first item is a string that names no
+#   PY_COMMANDS command (`["git", *args]`) is no wrapper. (opaque) a parameter spliced into another call
+#   (`kubectl("-n", ns, *args)`: a pass-through to another wrapper or any function) or after a non-literal first item
+#   (`[exe, *args]`): the gate does not model it, and a call of such a wrapper fails when any argument is an image
+#   flag (`--image`, `--image=...`, also inside a list argument).
+#   Calls resolved: a bare name defined in the same file, `self.name(...)`/`cls.name(...)` for a method of the same
+#   file, and across the scanned Python files (scripts/ and csp/, not scripts/ci/): `from M import name [as a]`,
+#   `import M [as a]` then `a.name(...)`, `from P import M` then `M.name(...)`, and relative imports. A module name
+#   matches every scanned file whose dotted path ends with it (`live_checks`, `common.live_checks`, `pkg/__init__.py`
+#   as `pkg`), since the scripts put their own directories on sys.path.
+#   Call arguments: for a vararg, the positional arguments after the named positional parameters; for a list
+#   parameter, its positional or keyword argument, read as a list literal or a list name D-UPS-21 resolved. A `*x`
+#   argument whose list the gate resolved is replaced by its items; any other (`*sys.argv[1:]`, an unresolved name as
+#   a list parameter) is opaque: the call fails closed when the known words before a `--` hold an image flag or an
+#   image-running subcommand (PY_IMAGE_SUBCOMMANDS) of a known command, and otherwise passes (a fully opaque command
+#   line is a documented limit). A call whose last word is a bare `--image` fails.
+# Not seen: a wrapper reached through another name (`run = kubectl`, `functools.partial`, `getattr`), a lambda, a
+# wrapper whose module is not a scanned file, `from M import *`, a call through an instance attribute other than
+# self/cls.
+PY_IMAGE_SUBCOMMANDS = frozenset({"run", "create", "debug", "set", "patch", "pull"})
+_PY_OPAQUE = object()  # a call argument whose items the gate cannot see
+
+
+def _py_wrapper_word(node: ast.AST, strings: dict[str, str], first: bool = False) -> str:
+    """A head/tail item of a wrapper's command list as a shell word, rendered in the wrapper's own file: a string
+    literal or a module-level string constant by name verbatim, anything else as _py_word does."""
+    value = _py_command_name(node, strings)
+    if value is not None:
+        return shlex.quote(value) if not first else value
+    return _py_word(node)
+
+
+def _py_wrappers(tree: ast.Module, strings: dict[str, str], lists: "_PyLists") -> dict[str, dict]:
+    """name -> {"params": positional parameter names, "vararg": name or None, "shapes": [...]} for every function
+    of one file that splices a parameter (D-UPS-22, see above). A shape is ("cmd", param, head words, tail words) or
+    ("opaque", param, None, None). Functions of the same name merge their shapes (conservative)."""
+    out: dict[str, dict] = {}
+    for func in ast.walk(tree):
+        if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        params = [a.arg for a in func.args.posonlyargs + func.args.args]
+        vararg = func.args.vararg.arg if func.args.vararg else None
+        pset = set(params + [a.arg for a in func.args.kwonlyargs]) | ({vararg} if vararg else set())
+        shapes: list[tuple] = []
+        consumed: set[int] = set()
+
+        def consume(node: ast.AST) -> None:
+            consumed.update(id(n) for n in ast.walk(node) if isinstance(n, ast.Name))
+
+        def classify(param: str, head: list[ast.AST], tail: list[ast.AST]) -> None:
+            if head and _py_command_name(head[0], strings) is None:
+                shapes.append(("opaque", param, None, None))
+            elif not head or os.path.basename(_py_command_name(head[0], strings) or "") in PY_COMMANDS:
+                words = [_py_wrapper_word(e, strings, i == 0) for i, e in enumerate(head)]
+                shapes.append(("cmd", param, words, [_py_wrapper_word(e, strings) for e in tail]))
+        nodes = [n for stmt in func.body for n in ast.walk(stmt)]
+        inner: set[int] = set()
+        for node in nodes:  # `+` chain roots first, so their operands are not read again on their own
+            if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) and id(node) not in inner:
+                inner.update(id(o) for o in _py_add_operands(node))
+                stack = [node.left, node.right]
+                while stack:  # the chain's own `+` nodes, not a `+` nested inside one of its items
+                    part = stack.pop()
+                    if isinstance(part, ast.BinOp) and isinstance(part.op, ast.Add):
+                        inner.add(id(part))
+                        stack += [part.left, part.right]
+        for node in nodes:
+            is_chain = isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) and id(node) not in inner
+            is_seq = isinstance(node, (ast.List, ast.Tuple)) and id(node) not in inner
+            if is_chain or is_seq:
+                items = lists.expand(node) if is_chain else list(node.elts)
+                if not items:
+                    continue
+                operands = {id(o) for o in _py_add_operands(node)} if is_chain else set()
+                for i, item in enumerate(items):
+                    target = item.value if isinstance(item, ast.Starred) else item
+                    if _py_spliced_key(target) in pset and (isinstance(item, ast.Starred) or id(item) in operands):
+                        consume(target)
+                        classify(_py_spliced_key(target), items[:i], items[i + 1:])
+            elif isinstance(node, ast.Call):
+                for arg in node.args:
+                    if isinstance(arg, ast.Starred) and _py_spliced_key(arg.value) in pset:
+                        consume(arg.value)
+                        shapes.append(("opaque", _py_spliced_key(arg.value), None, None))
+                func_node = node.func
+                if isinstance(func_node, ast.Attribute) and func_node.attr == "extend" and len(node.args) == 1 \
+                        and _py_spliced_key(node.args[0]) in pset and isinstance(func_node.value, ast.Name):
+                    consume(node.args[0])
+                    bound = lists.bindings.get(func_node.value.id, [])
+                    if len(bound) == 1:
+                        classify(_py_spliced_key(node.args[0]), lists.items(bound[0]), [])
+            elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.Add) \
+                    and _py_spliced_key(node.value) in pset and isinstance(node.target, ast.Name):
+                consume(node.value)
+                bound = lists.bindings.get(node.target.id, [])
+                if len(bound) == 1:
+                    classify(_py_spliced_key(node.value), lists.items(bound[0]), [])
+        if vararg and any(isinstance(n, ast.Name) and n.id == vararg and isinstance(n.ctx, ast.Load)
+                          and id(n) not in consumed for n in nodes):
+            shapes.append(("cmd", vararg, [], []))  # the vararg used as a whole: the call's arguments are the command
+        if shapes:
+            entry = out.setdefault(func.name, {"params": params, "vararg": vararg, "shapes": []})
+            entry["shapes"] += [s for s in shapes if s not in entry["shapes"]]
+    return out
+
+
+def _py_module_names(rel: str) -> list[str]:
+    """The dotted module names a scanned file can be imported as (every suffix of its path)."""
+    parts = rel[:-3].split("/") if rel.endswith(".py") else rel.split("/")
+    if parts and parts[-1] == "__init__":
+        parts = parts[:-1]
+    return [".".join(parts[i:]) for i in range(len(parts))]
+
+
+def python_wrappers(rel: str, text: str) -> dict[str, dict]:
+    """The command wrappers one Python file defines (D-UPS-22); an unparsable file defines none (it fails anyway)."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return {}
+    strings = {t.id: s.value.value for s in tree.body if isinstance(s, ast.Assign) and isinstance(s.value, ast.Constant)
+               and isinstance(s.value.value, str) for t in s.targets if isinstance(t, ast.Name)}
+    return _py_wrappers(tree, strings, _PyLists(rel, tree, strings, []))
+
+
+def _py_wrapper_calls(rel: str, tree: ast.Module, own: dict[str, dict],
+                      wrappers: dict[str, dict[str, dict]]) -> list[tuple[ast.Call, str, dict, bool]]:
+    """(call, wrapper name, wrapper, called as a method) for each call of a known wrapper in one file (D-UPS-22)."""
+    index: dict[str, list[str]] = {}
+    for other in wrappers:
+        for name in _py_module_names(other):
+            index.setdefault(name, []).append(other)
+
+    def resolve(module: str, level: int) -> list[str]:
+        if level:
+            base = rel.split("/")[:-1]
+            base = base[:len(base) - (level - 1)] if level > 1 else base
+            path = "/".join(base + (module.split(".") if module else []))
+            return [r for r in (path + ".py", path + "/__init__.py") if r in wrappers]
+        return index.get(module, [])
+    names: dict[str, list[tuple[str, str]]] = {}  # local name -> (file, wrapper name)
+    modules: dict[str, list[str]] = {}  # local dotted name -> files
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                local = alias.asname or alias.name
+                names.setdefault(local, []).extend((r, alias.name) for r in resolve(node.module or "", node.level))
+                sub = f"{node.module}.{alias.name}" if node.module else alias.name
+                modules.setdefault(local, []).extend(resolve(sub, node.level))
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                modules.setdefault(alias.asname or alias.name, []).extend(resolve(alias.name, 0))
+    out = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        targets: list[tuple[str, str, bool]] = []
+        func = node.func
+        if isinstance(func, ast.Name):
+            if func.id in own:
+                targets.append((rel, func.id, False))
+            targets += [(r, n, False) for r, n in names.get(func.id, [])]
+        elif isinstance(func, ast.Attribute):
+            dotted = ast.unparse(func.value)
+            targets += [(r, func.attr, False) for r in modules.get(dotted, [])]
+            if isinstance(func.value, ast.Name) and func.value.id in ("self", "cls") and func.attr in own:
+                targets.append((rel, func.attr, True))
+        seen = set()
+        for target_rel, name, method in targets:
+            wrapper = own.get(name) if target_rel == rel else wrappers.get(target_rel, {}).get(name)
+            if wrapper is not None and (target_rel, name) not in seen:
+                seen.add((target_rel, name))
+                out.append((node, name, wrapper, method))
+    return out
+
+
+def _py_call_items(call: ast.Call, wrapper: dict, param: str, method: bool, lists: "_PyLists") -> list | None:
+    """The call's items for one spliced parameter (_PY_OPAQUE for an item list the gate cannot see), or None when
+    the call does not pass that parameter (D-UPS-22)."""
+    params = wrapper["params"][1:] if method and wrapper["params"][:1] in (["self"], ["cls"]) else wrapper["params"]
+    args = list(call.args)
+    starred = next((i for i, a in enumerate(args) if isinstance(a, ast.Starred)), None)
+
+    def spread(nodes: list[ast.AST]) -> list:
+        out: list = []
+        for node in nodes:
+            if isinstance(node, ast.Starred):
+                key = _py_spliced_key(node.value)
+                out += lists.resolved[key] if key in lists.resolved else [_PY_OPAQUE]
+            else:
+                out.append(node)
+        return out
+    if param == wrapper["vararg"]:
+        start = len(params) if starred is None else min(len(params), starred)
+        return spread(args[start:])
+    if param in params:
+        position = params.index(param)
+        if starred is not None and starred <= position:
+            return spread(args[starred:])
+        node = args[position] if position < len(args) else \
+            next((k.value for k in call.keywords if k.arg == param), None)
+    else:
+        node = next((k.value for k in call.keywords if k.arg == param), None)
+    if node is None:
+        return None
+    if isinstance(node, (ast.List, ast.Tuple)) or isinstance(node, ast.BinOp):
+        items = lists.expand(node)
+        return spread(items) if items is not None else [_PY_OPAQUE]
+    key = _py_spliced_key(node)
+    return list(lists.resolved[key]) if key in lists.resolved else [_PY_OPAQUE]
+
+
+def _py_flag_texts(nodes: list[ast.AST]) -> bool:
+    """Whether any argument (or an item of a list/tuple argument) is an image flag literal or starts with one."""
+    for node in nodes:
+        node = node.value if isinstance(node, (ast.Starred, ast.keyword)) else node
+        for n in (node.elts if isinstance(node, (ast.List, ast.Tuple)) else [node]):
+            text = _py_text(n)
+            if text is not None and (text == "--image" or text.startswith("--image=")):
+                return True
+    return False
+
+
+def python_image_refs(rel: str, text: str,
+                      wrappers: dict[str, dict[str, dict]] | None = None) -> tuple[list[tuple[int, str, str]], list[str]]:
+    """(line, construct, literal reference) for one Python file, plus fail-closed errors (D-UPS-20). `wrappers` maps
+    each scanned Python file to its command wrappers (D-UPS-22) so that imported wrappers are resolved; without it
+    only the file's own wrappers are."""
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError) as exc:
@@ -2519,6 +2752,41 @@ def python_image_refs(rel: str, text: str) -> tuple[list[tuple[int, str, str]], 
         line = command_line(items, literal.lineno)
         if line is not None:
             fragments.append((literal.lineno, line))
+    own = _py_wrappers(tree, strings, lists)
+    for call, name, wrapper, method in _py_wrapper_calls(rel, tree, own, wrappers or {}):  # D-UPS-22
+        for kind, param, head, tail in wrapper["shapes"]:
+            if kind == "opaque":
+                if _py_flag_texts(call.args + call.keywords):
+                    errors.append(f"{rel}:{call.lineno}: call of {name!r}, which passes its arguments on in a way the "
+                                  "gate does not model, has an image flag — cannot verify the image (fail closed) "
+                                  "(D-UPS-22)")
+                continue
+            items = _py_call_items(call, wrapper, param, method, lists)
+            if items is None:
+                continue
+            words = ["$PYEXPR" if i is _PY_OPAQUE else _py_word(i) for i in items]
+            if head:
+                command = head[0]
+            else:
+                command = _py_command_name(items[0], strings) if items and items[0] is not _PY_OPAQUE else None
+                words = words[1:] if command is not None else words
+            known = command is not None and os.path.basename(command) in PY_COMMANDS
+            texts = [_unquote(w) for w in head[1:]] + [_py_text(i) or "" for i in items if i is not _PY_OPAQUE] \
+                + [_unquote(w) for w in tail]
+            if any(i is _PY_OPAQUE for i in items):
+                options = texts[:texts.index("--")] if "--" in texts else texts
+                if any(_py_is_image_flag(t) for t in texts) or (known and PY_IMAGE_SUBCOMMANDS & set(options)):
+                    errors.append(f"{rel}:{call.lineno}: call of command wrapper {name!r} splices arguments the gate "
+                                  "cannot see into a command that names an image flag or an image-running subcommand "
+                                  "— cannot verify the image (fail closed) (D-UPS-22)")
+            if not known:
+                continue
+            last = tail[-1] if tail else (items[-1] if items else (head[-1] if len(head) > 1 else None))
+            if (_unquote(last) if isinstance(last, str) else _py_text(last) if isinstance(last, ast.AST) else None) \
+                    == "--image":
+                errors.append(f"{rel}:{call.lineno}: call of command wrapper {name!r} ends with a bare --image — its "
+                              "value is added where the gate does not see it (fail closed) (D-UPS-22)")
+            fragments.append((call.lineno, " ".join([shlex.quote(command)] + head[1:] + words + tail)))
     for node in ast.walk(tree):
         if id(node) in skip:
             continue
@@ -2724,7 +2992,16 @@ def scan_bootstrap_images(root: Path = REPO_ROOT, versions_text: str | None = No
     patch_paths: list[str] = []
     resource_paths: list[tuple[str, str]] = []
     scanned: set[str] = set()
-    for path in bootstrap_image_paths(root):
+    paths = bootstrap_image_paths(root)
+    wrappers: dict[str, dict[str, dict]] = {}  # D-UPS-22: command wrappers of every scanned Python file
+    for path in paths:
+        if path.name.endswith(".py"):
+            try:
+                wrappers[str(path.relative_to(root))] = python_wrappers(str(path.relative_to(root)),
+                                                                        path.read_text(encoding="utf-8"))
+            except UnicodeDecodeError:
+                pass  # reported below
+    for path in paths:
         rel = str(path.relative_to(root))
         scanned.add(rel)
         try:
@@ -2735,7 +3012,7 @@ def scan_bootstrap_images(root: Path = REPO_ROOT, versions_text: str | None = No
         if is_bootstrap_yaml(path.name):
             refs, errs = yaml_image_refs(rel, text, patch_paths, resource_paths)
         elif path.name.endswith(".py"):
-            refs, errs = python_image_refs(rel, text)
+            refs, errs = python_image_refs(rel, text, wrappers)
         else:
             refs, errs = shell_image_refs(rel, text)
         errors += errs
