@@ -788,6 +788,79 @@ class DUps22Tests(Base):
         self.assertEqual(pin.scan_bootstrap_images(), [])
 
 
+
+class DUps23Tests(unittest.TestCase):
+    """D-UPS-23 (#103): the D-UPS-22 review follow-ups. A starred list/tuple literal (`*['run', ...]`) is inlined
+    wherever a starred item is read (wrapper call arguments, command lists, bound lists); a parameter passed on to a
+    call named after a command (`kubectl('-n', ns, *a)`) is scanned like a command wrapper; and a vararg read through
+    `list(a)`/`tuple(a)`/`a[:]` bound to a name, or through any slice, is the vararg. 16 of the 24 must-fail cases
+    passed the D-UPS-22 gate (14315681); the other 8 are kept as regression guards. "pass-through, pinned constant"
+    failed there (any `--image` literal at a pass-through call) and passes now."""
+    assertAllFail = DUps22Tests.assertAllFail
+    assertAllPass = DUps22Tests.assertAllPass
+
+    def test_starred_literals_fail_closed(self):
+        k2 = WRAP + "def kp(*a):\n    return kubectl('-n', 'x', *a)\n"
+        self.assertAllFail({
+            "wrapper call, starred list with a parameter": WRAP + "def f(x):\n    kubectl(*['run', 'p', '--image', x])\n",
+            "wrapper call, starred list with a tag": WRAP + "kubectl(*['run', 'p', '--image', 'nginx:latest'])\n",
+            "wrapper call, starred set image": WRAP + "kubectl(*['set', 'image', 'deploy/x', 'c=nginx:latest'])\n",
+            "wrapper call, starred tuple": WRAP + f"kubectl(*('run', 'p', '--image', {ARGV}))\n",
+            "wrapper call, nested starred": WRAP + f"kubectl('run', *['p', *['--image', {ARGV}]])\n",
+            "wrapper call, starred after a positional": PY_LIT + "def k(ns, *a):\n"
+                                                        "    subprocess.run(['kubectl', '-n', ns, *a])\n"
+                                                        f"k(*['x', 'run', 'p', '--image', {ARGV}])\n",
+            "list parameter, starred item": PY_LIT + "def k(extra):\n    subprocess.run(['kubectl', *extra])\n"
+                                            f"k(['run', *['p', '--image', {ARGV}]])\n",
+            "command list, starred list": PY_HEAD + f"subprocess.run(['kubectl', *['run', 'p', '--image', {ARGV}]])\n",
+            "command list, starred tuple": PY_HEAD + f"subprocess.run(['kubectl', *('run', 'p', '--image', {ARGV})])\n",
+            "command list, starred tag": PY_HEAD + "subprocess.run(['kubectl', *['run', 'p', '--image=nginx:latest']])\n",
+            "command list, starred command": PY_HEAD + f"subprocess.run([*['docker', 'run'], {ARGV}])\n",
+            "+ chain, starred list": PY_HEAD + f"subprocess.run(['kubectl'] + [*['run', 'p', '--image', {ARGV}]])\n",
+            "bound list, starred item": PY_HEAD + f"a = ['run', *['p', '--image', {ARGV}]]\n"
+                                        "subprocess.run(['kubectl', *a])\n",
+            "folded list, starred item": PY_HEAD + f"cmd = ['kubectl', *['run', 'p']]\ncmd.append('--image')\n"
+                                         f"cmd.append({ARGV})\nsubprocess.run(cmd)\n",
+            "wrapper head, starred list": PY_LIT + "def k(*a):\n    subprocess.run([*['kubectl', 'run'], 'p', *a])\n"
+                                          f"k('--image', {ARGV})\n",
+            "pass-through, set image f-string": k2 + "def f(x):\n    kp('set', 'image', 'deploy/x', f'c={x}')\n",
+            "pass-through, set image tag": k2 + "kp('set', 'image', 'deploy/x', 'c=nginx:latest')\n",
+            "pass-through, run positional": k2 + f"kp('run', 'p', '--image', {ARGV})\n",
+            "pass-through, starred list": k2 + f"kp(*['run', 'p', '--image', {ARGV}])\n",
+            "pass-through, opaque splice into run": k2 + "kp('run', 'p', *sys.argv[2:])\n",
+            "vararg through list(args)": PY_LIT + "def k(*args):\n    rest = list(args)\n"
+                                         "    subprocess.run(['kubectl', *rest])\n"
+                                         f"k('run', 'p', '--image', {ARGV})\n",
+            "vararg through tuple(args) and +": PY_LIT + "def k(*args):\n    rest = tuple(args)\n"
+                                                "    subprocess.run(('kubectl',) + rest)\n"
+                                                f"k('run', 'p', '--image', {ARGV})\n",
+            "vararg slice args[0:]": PY_LIT + "def k(*args):\n    subprocess.run(['kubectl', *args[0:]])\n"
+                                     f"k('run', 'p', '--image', {ARGV})\n",
+            "vararg slice bound": PY_LIT + "def k(*args):\n    rest = args[0:]\n"
+                                  "    subprocess.run(['kubectl'] + list(rest))\n"
+                                  f"k('run', 'p', '--image', {ARGV})\n",
+        })
+
+    def test_starred_literals_that_pass(self):
+        k2 = WRAP + "def kp(*a):\n    return kubectl('-n', 'x', *a)\n"
+        self.assertAllPass({
+            "wrapper call, starred pinned literal": WRAP + f"kubectl(*['run', 'p', '--image={BUSYBOX}'])\n",
+            "wrapper call, starred pinned constant": WRAP + "kubectl(*('run', 'p', '--image', PROBE_IMAGE))\n",
+            "wrapper call, starred read": WRAP + "kubectl(*['get', 'pods', '-A'])\n",
+            "command list, starred pinned literal": PY_LIT + f"subprocess.run(['kubectl', *['run', 'p', '--image={BUSYBOX}']])\n",
+            "command list, starred pinned constant": PY_LIT + "subprocess.run(['kubectl', *['run', 'p', '--image', PROBE_IMAGE]])\n",
+            "command list, starred get": PY_HEAD + "subprocess.run(['kubectl', *['get', 'pods'], '-A'])\n",
+            "pass-through, pinned constant": k2 + "kp('run', 'p', '--image', PROBE_IMAGE)\n",
+            "pass-through, read with a parameter": k2 + "def f(ns):\n    kp('get', 'pods', '-n', ns)\n",
+            "pass-through after --": WRAP + "def probe(*a):\n"
+                                    "    return kubectl('exec', 'deploy/c', '--', 'python', '-', *a)\n"
+                                    "probe('run', sys.argv[1])\n",
+            "vararg through list(args), read": PY_HEAD + "def k(*args):\n    rest = list(args)\n"
+                                               "    subprocess.run(['kubectl', *rest])\nk('get', sys.argv[1])\n",
+            "print-style vararg through list": PY_HEAD + "def log(*a):\n    rest = list(a)\n    print(*rest)\n"
+                                               "log('run', sys.argv[1])\n",
+        })
+
 class ContentLockFollowupTests(unittest.TestCase):
     """Item 5: D-UPS-19 Low notes."""
 
