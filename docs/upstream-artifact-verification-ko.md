@@ -695,8 +695,8 @@
     검사되면 실패함); 함수 본문 안의 사용도 다른 사용처럼 파일에서 최상위 대입 뒤에 와야 한다(먼저 정의된 함수는 나중에만
     호출돼도 실패); M2 검사는 `patch` 단어를 세므로 그 줄에 `patch` 단어 없이 숨긴 패치 호출(변수로 만든 단어)은 보지
     못한다; 허용된 Secret/ConfigMap stdin 패치에서 printf 인자가 채우는 키와 값은 추적하지 않는다; 이 형태들이 드러내지
-    않는 코드로 조립한 Python 이미지(컨테이너 모양도 아니고 `containers` 키 아래도 아닌 dict를 나중에 적용, 환경 변수 사본의
-    계산된 키, 실행 시 읽은 값)는 보지 못한다; 허용된 `fetched_as` 파일은 잠긴 업스트림 아티팩트라고 믿는다
+    않는 코드로 조립한 Python 이미지(환경 변수 사본의 계산된 키, 실행 시 읽은 값; 단계적으로 만든 명령 리스트와 변수·`**`로
+    넘긴 컨테이너 dict는 아래 D-UPS-21이 닫음)는 보지 못한다; 허용된 `fetched_as` 파일은 잠긴 업스트림 아티팩트라고 믿는다
     (부트스트랩 시 `fetch_verified`가 SHA-256 검사)고 그 이미지는 오버레이가 대체하는 인벤토리 목록이다;
     `# syntax=docker/dockerfile:1`에 본문이 Dockerfile이 아닌 파일은 잠그지 않는다(표준 프런트엔드는 빌드할 수 없음); 이미지
     바이트는 가져오지 않는다.
@@ -704,8 +704,63 @@
     (b) Python의 모든 dict `image` 키를 스캔: 자산 인벤토리와 SBOM 생성기가 렌더된 차트에서 `image` 필드가 있는 보고서
     행을 만든다; (c) `scripts/`·`csp/`·`tests/` 밖의 로컬 resource를 따라가지 않고 모두 거부: 따라가면 정당한 공유 베이스를
     쓸 수 있으면서도 그 이미지를 검사한다.
+- **D-UPS-21, Python 명령 리스트와 컨테이너 dict(#103, 2026-12-14):** D-UPS-20 리뷰(`2d0bc4a`)의 Medium 후속 두 건과
+  `xargs` Low 지적을 닫는다. 모두 fail closed이고, 버전·태그·digest 변경과 `VERSIONS.md` 행 추가는 없다. 이 형태들은
+  현재 저장소에 없다.
+  - *닫은 빈틈:* (M1) 파일에 검사된 `*IMAGE*` 상수가 있을 때 `cmd = ["kubectl"]; cmd += ["run", "p", "--image",
+    sys.argv[1]]`, `cmd.extend([...])`, 끝이 `--image`인 리스트 뒤의 `cmd.append(sys.argv[1])`, 명령에 이어 붙인 리스트
+    (`["kubectl"] + args`, `["kubectl", *args]`)가 통과했다. 리터럴 하나만 명령으로 읽었기 때문이다; (M2)
+    `client.V1Container(**{"name": "p", "image": sys.argv[1]})`와, 변수에 담아 `containers` 아래 넣은 dict
+    (`{"containers": [c]}`, `containers=[c]`, `spec["containers"].append(c)`)가 컨테이너 모양이 아니라서 통과했다;
+    (L1) `echo "$1" | xargs -I{} kubectl patch deploy x -p {}`는 `{}`가 빈 매핑으로 파싱돼 통과했다.
+  - *규칙(`check-pin-enforcement.py`):* (M1) 리스트·튜플 리터럴(빈 것, 불투명한 한 항목으로 남는 `*` 항목이 있는 것, 타입 표기 `x: T = [...]` 포함)에 묶인 이름은 같은 블록에서 그 뒤에 오는
+    문장을 따라간다: `x += [<리터럴 리스트>]`, `x = x + [...]`, `x.append(e)`, `x.extend([...])`, `x.insert(<정수>, e)`를
+    순서대로 접어 넣고, 접은 리스트를 명령 한 줄로 스캔한다(이미지 위치의 리터럴 아닌 값은 전처럼 실패). 한 번만 묶이고
+    깔끔하게 접힌 이름을 이어 붙이면 그 항목으로 바꾼다. 그 밖의 변경은 접을 수 없다: 리터럴 아닌 값의 `+=`/`extend`,
+    슬라이스·항목 대입, `del x[...]`, 다른 리스트 메서드, 중첩 블록(`if`/`for`/`while`/`try`/`with`)이나 다른 함수 안의
+    변경, 별칭(`y = x`, `x.copy()`, `list(x)`, `x[:]`), 여러 번 묶이거나 접을 수 없게 바뀐 이름의 이어 붙이기. 접을 수
+    없는 변경은 리스트의 알려진 문자열(리터럴과 모든 변경의 리터럴)에 이미지 플래그(`--image`, `--image=...`)나 명령
+    이름이 있으면 실패한다. 단 모든 바인딩이 `helm template`, `helm version`, `kubectl get`, `kubectl kustomize`로
+    시작하면 예외다(렌더나 조회에 덧붙이는 선택 인자; 자산 인벤토리 생성기의 `command.extend(extra_args)`가 이 형태).
+    마지막 항목이 맨 `--image`인 명령 리스트는 실패한다. (M2) dict 리터럴은 `name`과 `image` 키를 함께 가지거나, 호출이나
+    dict에 `**`로 풀리거나, `containers`/`initContainers`/`ephemeralContainers` 키·키워드(`init_containers=`,
+    `ephemeral_containers=` 포함) 아래 나열되거나, `x["containers"]`나 `x.containers`에 append·insert·extend되거나, 그런
+    자리에 쓰인 이름에 묶이면 이미지 위치다. (L1) 같은 단순 명령에서 `xargs`가 실행하는 `kubectl patch`는 본문과 관계없이
+    fail closed다.
+  - *M1 설계 결정:* 한 블록 안에서 문장 순서대로 리터럴 변경을 접고 나머지는 fail closed. 대안: (a) 명령을 담은 리스트의
+    모든 변경을 실패: 자산 인벤토리 생성기가 `if` 안에서 선택적 `helm template` 인자를 덧붙이고, 렌더나 조회는 이미지를
+    실행할 수 없다; (b) 분기·함수를 넘는 데이터 흐름 분석: 저장소가 쓰지 않는 형태에 비해 코드가 훨씬 많고, 포기하는
+    곳에서는 결국 같은 fail closed 답이다; (c) 모든 이름의 리스트 메서드 호출을 실패: 보고서 생성기가 반복문에서
+    `append`/`extend`로 Markdown 줄 리스트를 만든다.
+  - *테스트(`make validate`):* `tests/test_image_lock_followups.py`의 `DUps21Tests`(테스트 4개, 파일 전체 39개): M1 형태
+    23개(리뷰 입력 세 개, 명령의 `insert`, 빈 리스트, `x = x + [...]`, 튜플, `docker run`, 함수 본문, 리터럴 아닌
+    `extend`/`+=`, 반복문, 분기, 슬라이스·항목 대입, 계산된 `insert` 인덱스, 끝의 `--image`, `+`·`*` 이어 붙이기, 별칭,
+    명령 이름 상수, 묶인 리스트 안의 `*` 항목, 타입 표기 바인딩), M2 형태 9개, `xargs` 형태 3개, 아래 리뷰 형태 15개가 실패한다; 검사된 상수로 접은 리스트, 선택적
+    `helm template` 패턴, 조건부 `kubectl get` 플래그, 면제 머리 뒤의 덧붙이기, 보고서 줄 리스트, 보고서 행, 검사된 상수를
+    쓴 컨테이너 dict는 통과한다. D-UPS-20
+    게이트(`056bbae`, `7be680c`에서도 같음)에서는 실패해야 할 하위 테스트 50개 중 47개가 실패한다(이미 거기서 실패하던
+    세 개, 계산된 `insert` 인덱스·`imageName` dict·`xargs -I %`는 회귀 방지로 남김); `5d34191`(리뷰 수정 전)에서는 리뷰
+    하위 테스트 15개가 모두 실패한다.
+  - *리뷰 수정(`5d34191` 독립 리뷰):* (Medium) `helm template`/`kubectl get` 면제가 처음 머리만 보았기 때문에
+    `cmd = ["kubectl", "get"]; cmd[1] = "run"; cmd.append(sys.argv[1])`, `cmd[1:] = sys.argv[1:]`, 중첩된
+    `cmd.insert(1, "run")`, `del cmd[1]`/`remove`/`pop` 뒤의 `extend`, `c2[1] = "run"`으로 바꾼 별칭이 통과했다: 이제
+    면제는 접을 수 없는 모든 변경이 순수한 덧붙이기(`+=`, `.append`, `.extend`, 리터럴 인덱스 2 이상의 `.insert`)일 때만
+    유지되고, 그 밖의 변경, 별칭, 이어 붙이기, 같은 함수 안에서 리터럴 아닌 값으로의 재바인딩(`cmd = sys.argv[1:]`)은
+    면제를 없앤다. (Low) 월러스(`cmd := [...]`), 연쇄 대입(`cmd = base = [...]`), 튜플 풀기(`cmd, y = [...], 1`), 속성
+    대상(`self.cmd = [...]`)도 이제 리스트를 묶는다(접지는 않으므로, 명령이나 `--image`를 담은 그런 리스트의 변경은
+    실패). 게이트가 추적하지 않는 리스트(매개변수, `self.x`)에 `--image` 리터럴을 넘기는 변경도 실패한다. (Low)
+    이어 붙일 때 `cmd[:]`, `list(cmd)`, `cmd.copy()`를 `cmd`로 풀이한다(`subprocess.run(cmd[:] + ["--image", x])`는
+    이제 실패).
+  - *증명하지 않는 것:* 게이트가 볼 수 없는 다른 이름으로 바꾼 리스트(그것을 바꾸는 함수에 넘김, `getattr(x, "append")`,
+    `operator.iadd`), 매개변수나 호출 결과의 이어 붙이기(`scripts/common/live_checks.py`의
+    `def kubectl(*args): run(["kubectl", *args])` 같은 래퍼: 호출하는 쪽은 명령 리스트가 아니라 함수 호출), `dict(...)`,
+    컴프리헨션, 함수 반환값으로 만든 뒤 적용하는 컨테이너 dict, 두 번째 변수나 호출을 거쳐 `containers` 아래 놓인 `name`
+    키 없는 컨테이너 dict(`cs = [c]; {"containers": cs}`, `spec.setdefault("containers", []).append(c)`,
+    `spec["containers"][0] = c`), 허용된 `helm template`/`kubectl get` 머리에 덧붙인 인자(`helm --set image=...`는 전처럼
+    게이트가 주장하는 범위 밖). 변경은 파일 전체에서 이름으로 리스트에 묶인다(보수적: 다른 함수의 같은 이름 리스트는
+    실패만 더할 수 있음); 리터럴 아닌 값으로의 재바인딩만 리스트를 묶는 함수 안으로 한정한다.
 
-**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13·D-UPS-15·D-UPS-16·D-UPS-17·D-UPS-18·D-UPS-19·D-UPS-20 이후): digest 고정된 차트 이미지·Dockerfile 베이스·부트스트랩 이미지의 바이트(저장소 게이트는 배포 digest, Dockerfile 베이스 digest, 부트스트랩 이미지 digest를 `VERSIONS.md` 기록에 묶지만 이미지 바이트를 가져오지는 않음), SHA-256으로 잠긴 업스트림 매니페스트·차트·k3s 바이너리 안의 배포되는 태그만 있는 이미지 29개(나열 31개 중 2개는 Barman 오버레이가 digest로 대체; 인벤토리만 있고 고정 안 됨: 소유자 결정 D9),
+**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13·D-UPS-15·D-UPS-16·D-UPS-17·D-UPS-18·D-UPS-19·D-UPS-20·D-UPS-21 이후): digest 고정된 차트 이미지·Dockerfile 베이스·부트스트랩 이미지의 바이트(저장소 게이트는 배포 digest, Dockerfile 베이스 digest, 부트스트랩 이미지 digest를 `VERSIONS.md` 기록에 묶지만 이미지 바이트를 가져오지는 않음), SHA-256으로 잠긴 업스트림 매니페스트·차트·k3s 바이너리 안의 배포되는 태그만 있는 이미지 29개(나열 31개 중 2개는 Barman 오버레이가 digest로 대체; 인벤토리만 있고 고정 안 됨: 소유자 결정 D9),
 apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증). Vagrant 박스는 고정되었고 `scripts/up.sh` 사전 점검이 잠금과 대조한다(D-UPS-13). Vagrant 자체는 카탈로그 checksum을 검증한다.
 
 **다음 단계(이번 범위 밖):**
@@ -742,7 +797,9 @@ apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증
    이미지 잠금 아래에 들어오고, 이미지 변수는 환경 변수로 재정의할 수 없으며(fsync 하네스는 `FSYNC_TEST_IMAGE`를 더 읽지
    않음), JSON 6902 `copy`/`move`는 fail closed이고, 베이스 잠금은 서브모듈, 서드파티 `# syntax=` 프런트엔드, 너무 긴 줄에
    fail closed다(위 D-UPS-20 항목 참고).
-12. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
+12. **D-UPS-21 완료(#103):** 단계적으로 만든 Python 명령 리스트, 변수·`**`·`containers` append로 넘긴 컨테이너 dict,
+   `xargs`가 실행하는 `kubectl patch`가 부트스트랩 이미지 잠금 아래에 들어온다(위 D-UPS-21 항목 참고).
+13. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
 
 ### D-UPS-8: Pod 시작 시 해시 검증 Python 잠금 파일 (2026-12-03)
 

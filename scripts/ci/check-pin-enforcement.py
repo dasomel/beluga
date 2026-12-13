@@ -1555,7 +1555,14 @@ def _kubectl_patch_refs(rel: str, number: int, line: str, errors: list[str]) -> 
                 k += 1
             else:
                 break
-        if k < len(args) and args[k] == "patch":
+        head = i
+        while head > 0 and not _is_operator(words[head - 1]):
+            head -= 1
+        if k < len(args) and args[k] == "patch" and any(os.path.basename(w) == "xargs" for w in words[head:i]):
+            parsed += 1  # D-UPS-21 (review L1): xargs substitutes its input into the body (`-I{} ... -p {}`)
+            errors.append(f"{rel}:{number}: kubectl patch run by xargs — its input can replace or extend the body "
+                          "the gate reads (fail closed) (D-UPS-21)")
+        elif k < len(args) and args[k] == "patch":
             parsed += 1
             out += _kubectl_patch(f"{rel}:{number}", line, words, i, args[k + 1:], errors)
         elif k < len(args) and args[k].startswith("-") and "patch" in args[k:]:
@@ -1898,10 +1905,12 @@ def bootstrap_image_paths(root: Path = REPO_ROOT) -> list[Path]:
 #   a dict key `image`/`imageName` and a keyword argument `image=`/`imageName=`: a string constant is a reference, a
 #   checked constant or the same field copied from another object (`c["image"]`) passes, anything else fails (for a
 #   dict key only when the dict is container-shaped: it also has command/args/env/ports/resources/... keys, so report
-#   rows such as the asset inventory's {"image": image, "component": ...} do not count);
+#   rows such as the asset inventory's {"image": image, "component": ...} do not count; since D-UPS-21 also a dict with
+#   both `name` and `image` keys and one reached through a variable, `**` or a `containers` append, _py_container_dicts);
 #   `os.environ.get`, `os.getenv`, `os.environ[...]`, `os.environ.setdefault`/`pop` of a name containing IMAGE fail.
-# Not seen: an image assembled by code paths these forms do not show (a dict without container keys that is later
-# applied, a value read from a file or an API at run time).
+# Not seen: an image assembled by code paths these forms do not show (a container dict built by dict(...), a
+# comprehension or a function and later applied, a value read from a file or an API at run time). Command lists built
+# step by step: D-UPS-21, _PyLists.
 BOOTSTRAP_PY_DIRS = ("scripts", "csp")
 PY_COMMANDS = frozenset({"kubectl", "docker", "podman", "nerdctl", "crictl", "ctr", "kustomize", "k3s", "helm", "sudo",
                          "env", "exec", "nsenter", "xargs", "timeout", "nice", "nohup", "doas"})
@@ -1982,17 +1991,6 @@ def _py_word(node: ast.AST) -> str:
     if isinstance(node, ast.Constant):
         return shlex.quote(text)
     return text if text and not re.search(r"[\s'\"\\;&|<>()`]", text) else '"' + re.sub(r'(["\\`])', r"\\\1", text) + '"'
-
-
-def _py_list_elts(node: ast.AST) -> list[ast.AST] | None:
-    """The items of a list/tuple literal or of a `+` concatenation of them (review fix, M4), or None."""
-    if isinstance(node, (ast.List, ast.Tuple)):
-        return list(node.elts)
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        left, right = _py_list_elts(node.left), _py_list_elts(node.right)
-        if left is not None or right is not None:
-            return (left if left is not None else [node.left]) + (right if right is not None else [node.right])
-    return None
 
 
 def _py_is_string_expr(node: ast.AST) -> bool:
@@ -2111,6 +2109,373 @@ def _py_image_constants(rel: str, tree: ast.Module, errors: list[str]) -> dict[s
     return {name: found[0] for name, found in literals.items() if name not in failed}
 
 
+# D-UPS-21 (#103): a command list built step by step. A name bound to a list/tuple literal (any literal, also an empty
+# one) is followed through the statements of the same block that come after the binding: `x += [<literals>]`,
+# `x = x + [...]`, `x.append(e)`, `x.extend([...])` and `x.insert(<int>, e)` are folded onto it in order, and the folded
+# list is scanned as one command line (the partial literal is not scanned on its own). Every other change of such a
+# name is unfoldable: `+=`/`.extend` of a non-literal, a slice or item assignment, `del x[...]`, any other list method,
+# a change inside a nested block (if/for/while/try/with) or another function, an alias (`y = x`, `x.copy()`,
+# `list(x)`), or a splice (`["kubectl"] + x`, `["kubectl", *x]`) of a name bound more than once or changed unfoldably.
+# An unfoldable change fails closed when the list's known strings (its literals and the literals of every change) hold
+# an image flag (`--image`, `--image=...`) or a command name, unless every binding of the name starts with a head in
+# PY_IMAGE_FREE_HEADS (`helm template`, `kubectl get`, ...: optional arguments appended to a render or a read) and
+# every unfoldable change is a pure append (`+=`, `.append`, `.extend`, `.insert(<int >= 2>, e)`); an item or slice
+# assignment, `del`, another method, an alias, a splice or a rebinding to a non-literal in the same function revokes
+# the exemption (review of 5d34191). A walrus, a chained assignment, tuple unpacking and an attribute target
+# (`self.cmd = [...]`) bind a list whose changes are attributed but never folded; a change that hands an image flag
+# to a list the gate does not track (a parameter, an attribute) fails. A splice of a name bound once and folded
+# cleanly (also as `x[:]`, `list(x)`, `x.copy()`) is replaced by its folded items. A command list whose last item is
+# a bare `--image` fails (its value comes from somewhere the gate does not see).
+PY_LIST_MUTATORS = frozenset({"append", "extend", "insert", "pop", "remove", "clear", "reverse", "sort",
+                              "__setitem__", "__delitem__", "__iadd__", "__imul__"})
+PY_IMAGE_FREE_HEADS = frozenset({("helm", "template"), ("helm", "version"), ("kubectl", "get"),
+                                 ("kubectl", "kustomize")})
+PY_CONTAINER_LIST_KEYS = frozenset({"containers", "initContainers", "ephemeralContainers", "init_containers",
+                                    "ephemeral_containers"})
+
+
+def _py_is_image_flag(text: str) -> bool:
+    return text == "--image" or text.startswith("--image=")
+
+
+def _py_plain_seq(node: ast.AST) -> bool:
+    """A list/tuple literal without a starred item."""
+    return isinstance(node, (ast.List, ast.Tuple)) and not any(isinstance(e, ast.Starred) for e in node.elts)
+
+
+def _py_add_operands(node: ast.AST) -> list[ast.AST]:
+    """The operands of a `+` chain, left to right (a single node when it is no `+`)."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _py_add_operands(node.left) + _py_add_operands(node.right)
+    return [node]
+
+
+def _py_single_binding(node: ast.AST) -> tuple[str | None, ast.AST | None]:
+    """(name, value) of `name = value` or `name: T = value`, else (None, None)."""
+    if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+        return node.targets[0].id, node.value
+    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+        return node.target.id, node.value
+    return None, None
+
+
+def _py_list_key(node: ast.AST) -> str | None:
+    """The key a list is held under: a name, or an attribute path such as `self.cmd` (review of 5d34191)."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return ast.unparse(node)
+    return None
+
+
+def _py_spliced_key(node: ast.AST) -> str | None:
+    """The key of a list spliced as itself or as a whole copy: `x`, `x[:]`, `list(x)`, `tuple(x)`, `x.copy()`."""
+    if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice) \
+            and node.slice.lower is None and node.slice.upper is None and node.slice.step is None:
+        return _py_list_key(node.value)
+    if isinstance(node, ast.Call) and not node.keywords:
+        if isinstance(node.func, ast.Name) and node.func.id in ("list", "tuple") and len(node.args) == 1:
+            return _py_list_key(node.args[0])
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "copy" and not node.args:
+            return _py_list_key(node.func.value)
+    return _py_list_key(node)
+
+
+def _py_other_bindings(node: ast.AST) -> list[tuple[str, ast.AST]]:
+    """(key, list literal) bindings _py_single_binding does not fold (review of 5d34191): a walrus, a chained
+    assignment, tuple unpacking and an attribute target. Their changes are attributed but never folded."""
+    out: list[tuple[str, ast.AST]] = []
+    if isinstance(node, ast.NamedExpr):
+        out.append((node.target.id, node.value))
+    elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        for target in targets:
+            if isinstance(target, ast.Attribute) or (isinstance(target, ast.Name) and len(targets) > 1):
+                out.append((_py_list_key(target), node.value))
+            elif isinstance(target, (ast.Tuple, ast.List)) and isinstance(node.value, (ast.Tuple, ast.List)) \
+                    and len(target.elts) == len(node.value.elts):
+                out += [(_py_list_key(t), v) for t, v in zip(target.elts, node.value.elts)
+                        if _py_list_key(t) is not None]
+    return [(k, v) for k, v in out if k is not None and isinstance(v, (ast.List, ast.Tuple))]
+
+
+def _py_blocks(tree: ast.Module):
+    for node in ast.walk(tree):
+        for field in ("body", "orelse", "finalbody"):
+            block = getattr(node, field, None)
+            if isinstance(block, list) and block and isinstance(block[0], ast.stmt):
+                yield block
+
+
+def _py_scopes(tree: ast.Module) -> dict[int, int]:
+    """id(node) -> id of the module, function, lambda or class whose own body holds it."""
+    out: dict[int, int] = {}
+    owners = [tree] + [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda,
+                                                                   ast.ClassDef))]
+    for owner in owners:
+        stack = list(ast.iter_child_nodes(owner))
+        while stack:
+            node = stack.pop()
+            out[id(node)] = id(owner)
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                stack += ast.iter_child_nodes(node)
+    return out
+
+
+def _py_pure_append(node: ast.AST, key: str) -> bool:
+    """A change that only adds items after the first two (`+=`, `.append`, `.extend`, `.insert(<int >= 2>, e)`): the
+    one kind an exempt `helm template`/`kubectl get` head keeps its exemption under (review of 5d34191)."""
+    if isinstance(node, ast.AugAssign):
+        return isinstance(node.op, ast.Add) and _py_list_key(node.target) == key
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and _py_list_key(node.func.value) == key:
+        if node.func.attr in ("append", "extend"):
+            return True
+        if node.func.attr == "insert" and node.args:
+            index = node.args[0]
+            return isinstance(index, ast.Constant) and type(index.value) is int and index.value >= 2
+    return False
+
+
+class _PyLists:
+    """The list/tuple literals bound to names in one Python file and how they change (D-UPS-21, see above)."""
+
+    def __init__(self, rel: str, tree: ast.Module, strings: dict[str, str], errors: list[str]):
+        self.strings = strings
+        self.bindings: dict[str, list[ast.AST]] = {}
+        self.folded: dict[int, list[ast.AST]] = {}  # id(literal) -> items, for a literal with a folded change
+        consumed: set[int] = set()
+        for node in ast.walk(tree):
+            name, value = _py_single_binding(node)
+            if name is not None and isinstance(value, (ast.List, ast.Tuple)):
+                self.bindings.setdefault(name, []).append(value)
+            for key, literal in _py_other_bindings(node):
+                self.bindings.setdefault(key, []).append(literal)
+        for block in _py_blocks(tree):
+            self._fold(block, consumed)
+        scope = _py_scopes(tree)
+        list_scopes: dict[str, set[int]] = {}
+        for node in ast.walk(tree):
+            name, value = _py_single_binding(node)
+            pairs = ([(name, value)] if name is not None else []) + _py_other_bindings(node)
+            for key, literal in pairs:
+                if isinstance(literal, (ast.List, ast.Tuple)):
+                    list_scopes.setdefault(key, set()).add(scope.get(id(node)))
+        unfoldable: dict[str, list[ast.AST]] = {}
+        rebinds: set[int] = set()
+        for node in ast.walk(tree):
+            for name, rebind in self._changes(node):
+                if rebind:  # a rebinding matters only in a scope that binds the same name to a list literal
+                    if scope.get(id(node)) not in list_scopes.get(name, set()):
+                        continue
+                    rebinds.add(id(node))
+                if name in self.bindings and id(node) not in consumed:
+                    unfoldable.setdefault(name, []).append(node)
+                elif name not in self.bindings and any(isinstance(n, ast.Constant) and isinstance(n.value, str)
+                                                       and _py_is_image_flag(n.value) for n in ast.walk(node)):
+                    errors.append(f"{rel}:{node.lineno}: list {name!r} the gate does not track is given an image "
+                                  "flag — cannot verify the image it may run (fail closed) (D-UPS-21)")
+        self.resolved = {name: self.items(lits[0]) for name, lits in self.bindings.items()
+                         if len(lits) == 1 and name not in unfoldable}
+        for node in ast.walk(tree):
+            for name in self._splices(node):
+                if name not in self.resolved:
+                    unfoldable.setdefault(name, []).append(node)
+        for name, nodes in sorted(unfoldable.items()):
+            known = [self.word(e) for lit in self.bindings[name] for e in self.items(lit)]
+            known += [n.value for c in nodes if id(c) not in rebinds for n in ast.walk(c)
+                      if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+            heads = [tuple(os.path.basename(self.word(e) or "") if i == 0 else self.word(e)
+                           for i, e in enumerate(self.items(lit)[:2])) for lit in self.bindings[name]]
+            flag = any(_py_is_image_flag(w) for w in known if w)
+            command = any(os.path.basename(w) in PY_COMMANDS for w in known if w)
+            exempt = all(h in PY_IMAGE_FREE_HEADS for h in heads) and all(_py_pure_append(n, name) for n in nodes)
+            if flag or (command and not exempt):
+                line = min(getattr(n, "lineno", 0) for n in nodes)
+                errors.append(f"{rel}:{line}: list {name!r} names a command or an image flag and is changed or "
+                              "spliced in a way the gate cannot fold — cannot verify the image it may run (fail "
+                              "closed) (D-UPS-21)")
+
+    def word(self, node: ast.AST) -> str | None:
+        return _py_command_name(node, self.strings)
+
+    def items(self, literal: ast.AST) -> list[ast.AST]:
+        return self.folded.get(id(literal), list(literal.elts))
+
+    def _fold(self, block: list[ast.stmt], consumed: set[int]) -> None:
+        live: dict[str, tuple[ast.AST, list[ast.AST]]] = {}
+
+        def fold(name: str, node: ast.AST, extra: list[ast.AST], at: int | None = None) -> None:
+            literal, items = live[name]
+            if at is None:
+                items.extend(extra)
+            else:
+                items.insert(at, extra[0])
+            self.folded[id(literal)] = items
+            consumed.add(id(node))
+        for stmt in block:
+            name, value = _py_single_binding(stmt)
+            if name is not None:
+                ops = _py_add_operands(value)
+                if isinstance(value, (ast.List, ast.Tuple)):  # a starred item stays one opaque item
+                    live[name] = (value, list(value.elts))
+                elif name in live and len(ops) > 1 and isinstance(ops[0], ast.Name) and ops[0].id == name \
+                        and all(_py_plain_seq(o) for o in ops[1:]):
+                    fold(name, stmt, [e for o in ops[1:] for e in o.elts])
+                else:
+                    live.pop(name, None)
+            elif isinstance(stmt, ast.AugAssign) and isinstance(stmt.target, ast.Name) and stmt.target.id in live:
+                if isinstance(stmt.op, ast.Add) and _py_plain_seq(stmt.value):
+                    fold(stmt.target.id, stmt, list(stmt.value.elts))
+                else:
+                    live.pop(stmt.target.id)
+            elif isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call) \
+                    and isinstance(stmt.value.func, ast.Attribute) and isinstance(stmt.value.func.value, ast.Name) \
+                    and stmt.value.func.value.id in live:
+                call, name = stmt.value, stmt.value.func.value.id
+                args, attr = call.args, call.func.attr
+                plain = not call.keywords and not any(isinstance(a, ast.Starred) for a in args)
+                if plain and attr == "append" and len(args) == 1:
+                    fold(name, call, args)
+                elif plain and attr == "extend" and len(args) == 1 and _py_plain_seq(args[0]):
+                    fold(name, call, list(args[0].elts))
+                elif plain and attr == "insert" and len(args) == 2 and isinstance(args[0], ast.Constant) \
+                        and type(args[0].value) is int:
+                    fold(name, call, [args[1]], args[0].value)
+                elif attr in PY_LIST_MUTATORS:
+                    live.pop(name)
+
+    @staticmethod
+    def _changes(node: ast.AST) -> list[tuple[str, bool]]:
+        """(key, is a rebinding) for each key a statement or call changes, aliases or rebinds to something other than
+        a list literal."""
+        out: list[str] = []
+        rebound: list[str] = []
+        if isinstance(node, ast.AugAssign) and _py_list_key(node.target):
+            out.append(_py_list_key(node.target))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and _py_list_key(node.func.value) \
+                and node.func.attr in PY_LIST_MUTATORS | {"copy"}:
+            out.append(_py_list_key(node.func.value))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("list", "tuple") \
+                and len(node.args) == 1 and _py_list_key(node.args[0]):
+            out.append(_py_list_key(node.args[0]))
+        targets = list(node.targets) if isinstance(node, (ast.Assign, ast.Delete)) else \
+            [node.target] if isinstance(node, (ast.AugAssign, ast.AnnAssign, ast.NamedExpr, ast.For, ast.AsyncFor,
+                                               ast.comprehension)) else \
+            [i.optional_vars for i in node.items if i.optional_vars is not None] \
+            if isinstance(node, (ast.With, ast.AsyncWith)) else []
+        flat: list[ast.AST] = []
+        while targets:
+            target = targets.pop()
+            if isinstance(target, (ast.Tuple, ast.List)):
+                targets += list(target.elts)
+            elif isinstance(target, ast.Starred):
+                targets.append(target.value)
+            else:
+                flat.append(target)
+        value = getattr(node, "value", None) if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) else None
+        for target in flat:
+            if isinstance(target, ast.Subscript) and _py_list_key(target.value):
+                out.append(_py_list_key(target.value))  # item/slice assignment or del
+            elif _py_list_key(target) and not isinstance(node, (ast.AugAssign, ast.Delete)) \
+                    and not isinstance(value, (ast.List, ast.Tuple)):
+                rebound.append(_py_list_key(target))  # rebinding to something other than a list literal
+        if isinstance(node, ast.Assign) and _py_spliced_key(node.value) and not isinstance(node.value, ast.Attribute):
+            out.append(_py_spliced_key(node.value))  # an alias or a whole copy: y = x, x[:], list(x), x.copy()
+        return [(k, False) for k in out] + [(k, True) for k in rebound]
+
+    def _splices(self, node: ast.AST) -> list[str]:
+        """Keys of bound lists spliced into a list by `+` or `*x` (also as `x[:]`, `list(x)`, `x.copy()`)."""
+        out = []
+        if isinstance(node, (ast.List, ast.Tuple)):
+            out += [_py_spliced_key(e.value) for e in node.elts if isinstance(e, ast.Starred)
+                    and _py_spliced_key(e.value) in self.bindings]
+        ops = _py_add_operands(node)
+        if len(ops) > 1 and any(isinstance(o, (ast.List, ast.Tuple)) or _py_spliced_key(o) in self.bindings for o in ops):
+            out += [_py_spliced_key(o) for o in ops if _py_spliced_key(o) in self.bindings]
+        return out
+
+    def expand(self, node: ast.AST) -> list[ast.AST] | None:
+        """The items of a list construct (a literal, or a `+` chain of literals and bound names), with resolved
+        splices replaced by their folded items, or None when the node builds no list."""
+        def seq(elts: list[ast.AST]) -> list[ast.AST]:
+            out = []
+            for e in elts:
+                if isinstance(e, ast.Starred) and _py_spliced_key(e.value) in self.resolved:
+                    out += self.resolved[_py_spliced_key(e.value)]
+                else:
+                    out.append(e)
+            return out
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return seq(node.elts)
+        ops = _py_add_operands(node)
+        if len(ops) < 2 or any(isinstance(o, ast.JoinedStr) or (isinstance(o, ast.Constant)
+                                                                and isinstance(o.value, (str, bytes))) for o in ops):
+            return None
+        if not any(isinstance(o, (ast.List, ast.Tuple)) or _py_spliced_key(o) in self.bindings for o in ops):
+            return None
+        out = []
+        for o in ops:
+            if isinstance(o, (ast.List, ast.Tuple)):
+                out += seq(o.elts)
+            elif _py_spliced_key(o) in self.resolved:
+                out += self.resolved[_py_spliced_key(o)]
+            else:
+                out.append(o)
+        return out
+
+
+def _py_container_dicts(tree: ast.Module) -> tuple[set[int], set[str]]:
+    """Dict literals that are containers whatever their keys (D-UPS-20 review M4, D-UPS-21): a dict listed under a
+    containers/initContainers/ephemeralContainers key or keyword (also `init_containers=`), appended/inserted/extended
+    into `x["containers"]` or `x.containers`, unpacked with `**` into a call, or bound to a name that is used in one
+    of those places (`c = {...}` then `{"containers": [c]}`, `containers=[c]`, `spec["containers"].append(c)`,
+    `V1Container(**c)`). Returns (ids of those dicts, the names)."""
+    dicts: set[int] = set()
+    names: set[str] = set()
+
+    def add(nodes: list[ast.AST]) -> None:
+        for n in nodes:
+            if isinstance(n, ast.Dict):
+                dicts.add(id(n))
+            elif isinstance(n, ast.Name):
+                names.add(n.id)
+            elif isinstance(n, ast.Starred):
+                add([n.value])
+
+    def items(value: ast.AST) -> list[ast.AST]:
+        return list(value.elts) if isinstance(value, (ast.List, ast.Tuple)) else [value]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Dict):
+            add([v for k, v in zip(node.keys, node.values) if k is None])  # {**c}
+            for k, v in zip(node.keys, node.values):
+                if isinstance(k, ast.Constant) and k.value in PY_CONTAINER_LIST_KEYS:
+                    add(items(v))
+        elif isinstance(node, ast.Call):
+            for kw in node.keywords:
+                if kw.arg is None:
+                    add([kw.value])  # f(**{...}) / f(**c)
+                elif kw.arg in PY_CONTAINER_LIST_KEYS:
+                    add(items(kw.value))
+            func = node.func
+            if isinstance(func, ast.Attribute) and func.attr in ("append", "insert", "extend") and (
+                    (isinstance(func.value, ast.Subscript) and isinstance(func.value.slice, ast.Constant)
+                     and func.value.slice.value in PY_CONTAINER_LIST_KEYS)
+                    or (isinstance(func.value, ast.Attribute) and func.value.attr in PY_CONTAINER_LIST_KEYS)):
+                add([a for arg in node.args for a in items(arg)])
+        elif isinstance(node, ast.Assign):
+            for t in node.targets:
+                if (isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Constant)
+                        and t.slice.value in PY_CONTAINER_LIST_KEYS) \
+                        or (isinstance(t, ast.Attribute) and t.attr in PY_CONTAINER_LIST_KEYS):
+                    add(items(node.value))
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Dict):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(isinstance(t, ast.Name) and t.id in names for t in targets):
+                dicts.add(id(node.value))
+    return dicts, names
+
+
 def python_image_refs(rel: str, text: str) -> tuple[list[tuple[int, str, str]], list[str]]:
     """(line, construct, literal reference) for one Python file, plus fail-closed errors (D-UPS-20)."""
     try:
@@ -2134,14 +2499,26 @@ def python_image_refs(rel: str, text: str) -> tuple[list[tuple[int, str, str]], 
     # KUBECTL = "kubectl"), and the dicts listed under a containers key (container-shaped whatever their other keys).
     strings = {t.id: s.value.value for s in tree.body if isinstance(s, ast.Assign) and isinstance(s.value, ast.Constant)
                and isinstance(s.value.value, str) for t in s.targets if isinstance(t, ast.Name)}
-    container_dicts: set[int] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Dict):
-            for k, v in zip(node.keys, node.values):
-                if isinstance(k, ast.Constant) and k.value in ("containers", "initContainers", "ephemeralContainers") \
-                        and isinstance(v, (ast.List, ast.Tuple)):
-                    container_dicts.update(id(e) for e in v.elts if isinstance(e, ast.Dict))
+    container_dicts, _names = _py_container_dicts(tree)
+    lists = _PyLists(rel, tree, strings, errors)
     fragments: list[tuple[int, str]] = []
+
+    def command_line(items: list[ast.AST], number: int) -> str | None:
+        """One shell line for a command list whose first item names a command, or None (D-UPS-21: a last item
+        that is a bare --image fails closed)."""
+        if not items or os.path.basename(_py_command_name(items[0], strings) or "") not in PY_COMMANDS:
+            return None
+        last = items[-1]
+        if isinstance(last, ast.Constant) and last.value == "--image":
+            errors.append(f"{rel}:{number}: command list ends with a bare --image — its value is added where the "
+                          "gate does not see it (fail closed) (D-UPS-21)")
+        return " ".join([shlex.quote(_py_command_name(items[0], strings) or "")] + [_py_word(e) for e in items[1:]])
+    for literal_id, items in lists.folded.items():
+        literal = next(lit for lits in lists.bindings.values() for lit in lits if id(lit) == literal_id)
+        skip.add(literal_id)  # the folded list is scanned instead of the partial literal (D-UPS-21)
+        line = command_line(items, literal.lineno)
+        if line is not None:
+            fragments.append((literal.lineno, line))
     for node in ast.walk(tree):
         if id(node) in skip:
             continue
@@ -2160,20 +2537,19 @@ def python_image_refs(rel: str, text: str) -> tuple[list[tuple[int, str, str]], 
         elif key_node is None and _py_image_key(node):
             errors.append(f"{rel}:{node.lineno}: lookup of the image variable name {_py_image_key(node)!r} (a copy "
                           "of the environment, or a mapping the gate cannot follow) (fail closed) (D-UPS-20)")
-        elts = _py_list_elts(node)
+        elts = lists.expand(node)
         if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
             fragments.append((node.lineno, _py_text(node) or ""))
         elif isinstance(node, ast.JoinedStr):
             fragments.append((node.lineno, _py_text(node) or ""))
-        elif elts and os.path.basename(_py_command_name(elts[0], strings) or "") in PY_COMMANDS:
-            words = [shlex.quote(_py_command_name(elts[0], strings) or "")] + [_py_word(e) for e in elts[1:]]
-            fragments.append((node.lineno, " ".join(words)))
+        elif elts and (command := command_line(elts, node.lineno)) is not None:
+            fragments.append((node.lineno, command))
             if isinstance(node, ast.BinOp):
-                skip.update(id(n) for n in ast.walk(node) if isinstance(n, (ast.List, ast.Tuple)))
+                skip.update(id(n) for n in ast.walk(node) if isinstance(n, (ast.List, ast.Tuple, ast.BinOp)))
         pairs: list[tuple[str, ast.AST, bool]] = []
         if isinstance(node, ast.Dict):
             keys = {k.value for k in node.keys if isinstance(k, ast.Constant)}
-            shaped = bool(keys & PY_CONTAINER_KEYS) or id(node) in container_dicts
+            shaped = bool(keys & PY_CONTAINER_KEYS) or id(node) in container_dicts or {"name", "image"} <= keys
             pairs = [(k.value, v, shaped or k.value == "imageName")
                      for k, v in zip(node.keys, node.values) if isinstance(k, ast.Constant) and k.value in IMAGE_FIELDS]
         elif isinstance(node, ast.Call):
