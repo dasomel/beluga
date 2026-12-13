@@ -5,7 +5,7 @@
 # beluga-manager로 PKCE 로그인하고, domain-api가 Bearer JWT(RS256)를 직접 검증한다(D-MSSO-6).
 # 인가는 domain-api 안에서 groups 클레임의 admins로 한다(D-MSSO-7).
 #
-# 이미지는 게시된 digest로 고정한다(domain-api는 main 66ff62b, web은 main 89ed400 빌드. VERSIONS.md가
+# 이미지는 게시된 digest로 고정한다(domain-api는 main a7ee1cb, web은 main 89ed400 빌드. VERSIONS.md가
 # 단일 원천). 태그는 사람이 읽기 위한 표식이고 실제로 당겨지는 바이트는 digest가 정한다.
 #
 # Egress: 이 네임스페이스는 default-deny 아래에 있다(D-NP-PS-1, platform-system-network-policy.yaml). 그래서
@@ -97,7 +97,7 @@ spec:
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       containers:
         - name: domain-api
-          image: ghcr.io/dasomel/beluga-manager-domain-api:sha-66ff62bef960edcca257bec7cbd6d7c8fbdf52ce@sha256:cc8a6bdba55f087dc475b65355718715699158aae2ff8044d75fbe5ccb2b03ad
+          image: ghcr.io/dasomel/beluga-manager-domain-api:sha-a7ee1cb2097800f1b6f3543d855f9fc7f66a9085@sha256:744d2bbc39fce5370408d870f3ca8669f234688bb377a23fcb70a572b9386ecf
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
