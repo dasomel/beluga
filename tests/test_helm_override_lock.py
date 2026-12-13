@@ -158,6 +158,26 @@ SHELL_FAIL = {
     "--set list value": f"{UP} --set image={{busybox:1.36}}\n",
     "unparsable helm line": f"{UP} --set 'image.tag=v2\n",
     "heredoc fed to a shell": f"bash <<'EOF'\n{UP} --set image.tag=v2\nEOF\n",
+    # review of 4cda3e6, M1: helm inside backticks, `sh -c`/`bash -c` scripts and `eval`
+    "backticks": f"out=`helm template x repo/c --version 1.2.3 --set image.tag=evil`\n",
+    "backticks in double quotes": f'out="`helm template x repo/c --version 1.2.3 --set image.tag=evil`"\n',
+    "bash -c": f"bash -c '{UP} --set image.tag=evil'\n",
+    "sh -c double quotes": f'sh -c "{UP} --set image.tag=evil"\n',
+    "bash -ec": f"bash -ec '{UP} --set image.tag=evil'\n",
+    "/bin/sh -c after sudo": f"sudo /bin/sh -c '{UP} -f -'\n",
+    "eval": f"eval \"{UP} --set image.tag=evil\"\n",
+    "nested sh -c in backticks": f"x=`sh -c '{UP} --set image.tag=evil'`\n",
+    # M2: --set-json is decoded
+    "--set-json escaped image key": f"{UP} --set-json 'controller={{\"im\\u0061ge\":\"evil:1\"}}'\n",
+    "--set-json nested repository": f"{UP} --set-json 'controller={{\"img\":{{\"repository\":\"evil\"}}}}'\n",
+    "--set-json image key, object value": f"{UP} --set-json 'sidecar.image={{\"tag\":\"v2\"}}'\n",
+    "--set-json second pair": f"{UP} --set-json 'a=1,image=\"busybox:1.36\"'\n",
+    "--set-json undecodable": f"{UP} --set-json 'a={{bad'\n",
+    "--set-json trailing text": f"{UP} --set-json 'a=1 x'\n",
+    "--set-json key only": f"{UP} --set-json 'a'\n",
+    # Lows a: a variable among more than two positionals
+    "variable before the release": "helm upgrade --install $EXTRA x repo/c --version 1.2.3\n",
+    "variable between release and chart": "helm upgrade x $EXTRA repo/c --version 1.2.3\n",
 }
 SHELL_PASS = {
     "Cilium bootstrap line": 'helm upgrade --install cilium "${FETCH_DIR}/cilium-1.20.0.tgz" --namespace kube-system '
@@ -190,6 +210,12 @@ SHELL_PASS = {
     "helm in a message": 'log_info "helm upgrade --install x --set image.tag=v2"\n',
     "helm lint": "helm lint gitops/charts/c --set image.tag=v2\n",
     "kubectl -f after the pipe": "helm template x gitops/charts/c | kubectl apply -f -\n",
+    "backticks, other key": "out=`helm template x gitops/charts/c --set webhook.create=false`\n",
+    "bash -c, recorded pin": f"bash -c '{UP} --set image={BUSYBOX}'\n",
+    "bash -c without helm": "bash -c 'echo image.tag=v2'\n",
+    "--set-json without image keys, escaped": f"{UP} --set-json 'resources={{\"l\\u0069mits\":{{\"cpu\":\"1\"}}}}'\n",
+    "--set-json pinned and recorded": f"{UP} --set-json 'sidecar={{\"image\":\"{BUSYBOX}\"}}'\n",
+    "--set-json two non-image pairs": f"{UP} --set-json 'a=1,b={{\"c\":[1,2]}}'\n",
 }
 
 
@@ -259,6 +285,10 @@ PY_FAIL = {
     "wrapper call --set": WRAP + "helm('upgrade', '--install', 'x', 'repo/c', '--set', 'image.tag=v2')\n",
     "wrapper call opaque splice": WRAP + "helm('upgrade', '--install', 'x', 'repo/c', *sys.argv[1:])\n",
     "wrapper call -f stdin": WRAP + "helm('install', 'x', 'repo/c', '-f', '-')\n",
+    # review Low b: a bare trailing variable in a Python helm list
+    "command list trailing variable": PY + "t = sys.argv[1]\nsubprocess.run(['helm', 'upgrade', 'x', 'c', t])\n",
+    "command list trailing expression": PY + "subprocess.run(['helm', 'upgrade', 'x', 'c', sys.argv[1]])\n",
+    "wrapper call trailing variable": WRAP + "t = sys.argv[1]\nhelm('upgrade', '--install', 'x', 'repo/c', t)\n",
 }
 PY_PASS = {
     "render with appended arguments": PY + "def render(chart, extra=None):\n"
@@ -275,6 +305,7 @@ PY_PASS = {
     "other key": PY + "subprocess.run(['helm', 'upgrade', '--install', 'x', 'repo/c', '--set', 'webhook.create=false'])\n",
     "pinned and recorded": PY + f"subprocess.run(['helm', 'install', 'x', 'repo/c', '--set', 'image={BUSYBOX}'])\n",
     "wrapper call read": WRAP + "helm('version', '--short')\n",
+    "command list chart variable": PY + "chart = sys.argv[1]\nsubprocess.run(['helm', 'template', 'x', chart])\n",
 }
 
 
@@ -334,7 +365,7 @@ class ExceptionTests(unittest.TestCase):
 
     def test_stale_entry_fails(self):
         extra = EXCEPTIONS + ("  - file: scripts/ops/gone.sh\n    line: 'helm template x c -f \"$V\"'\n"
-                              "    path: '$V'\n    reason: removed\n    candidates: []\n")
+                              "    path: '$V'\n    reason: removed\n    candidates: [vals/ok.yaml]\n")
         errors = pin.scan_bootstrap_images(self.tree(extra), VERSIONS, (0, 0))
         self.assertTrue(any("stale exception scripts/ops/gone.sh" in e for e in errors), errors)
 
@@ -363,7 +394,10 @@ class ExceptionTests(unittest.TestCase):
                 ("variable candidate", EXCEPTIONS.replace("- gitops/charts/beluga-platform/values-kakao.yaml",
                                                           "- ${X}/values.yaml")),
                 ("unknown key", EXCEPTIONS.replace("    render_only: true", "    render_only: true\n    note: x")),
-                ("not a list", "exceptions: {}\n")):
+                ("not a list", "exceptions: {}\n"),
+                ("no candidates without render_only", EXCEPTIONS.replace("- gitops/charts/beluga-platform/values-kakao.yaml",
+                                                                         "[]").replace("candidates:\n      []",
+                                                                                       "candidates: []"))):
             with self.subTest(label):
                 self.assertTrue(pin.helm_values_exceptions(self.tree(text))[1], label)
 

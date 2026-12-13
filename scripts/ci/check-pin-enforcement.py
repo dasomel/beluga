@@ -1598,8 +1598,10 @@ def _kubectl_patch_refs(rel: str, number: int, line: str, errors: list[str]) -> 
 #   file (all branches together); a name with no such assignment, bound any other way (`NAME[i]=`, `read -a`, ...),
 #   `$@`/`$*` and an opaque Python splice (`*x`) fail, except an opaque splice into a Python `helm template` (the
 #   D-UPS-21 render exemption, kept);
-#   in shell, a variable or command-substitution word after the release and the chart (helm accepts at most two
-#   positionals) can only be a flag and fails;
+#   with more than two positionals (helm accepts a release and a chart), every variable or command-substitution word
+#   among them fails (shell lines, Python command lists and wrapper calls; review Lows a/b of 4cda3e6);
+#   helm inside backticks, an `sh|bash|... -c` script or after `eval` is parsed as its own line (review M1); `--set-json`
+#   values are JSON-decoded and checked by key path (review M2);
 #   a variable `-f` path listed in scripts/ci/helm-values-exceptions.yaml (exact file + logical line + path) passes,
 #   and each of its candidate values files is scanned with the rule above; an entry no scan matches fails as stale.
 HELM_OVERRIDE_SUBCOMMANDS = frozenset({"install", "upgrade", "template"})
@@ -1747,15 +1749,17 @@ def _helm_set_pairs(text: str, literal: bool = False) -> list[tuple[str, str | N
     return out
 
 
-def _helm_values_scalars(node: object, path: list[str], out: list[tuple[str, object]]) -> None:
+def _helm_values_scalars(node: object, path: list[str], out: list[tuple[str, object]], keep_first: bool = True) -> None:
+    """Scalars of a values tree with their key paths; the first segment is kept as written (a dotted `--set-json` key),
+    YAML/JSON keys have their dots escaped."""
     if isinstance(node, dict):
         for key, value in node.items():
-            _helm_values_scalars(value, path + [str(key)], out)
+            _helm_values_scalars(value, path + [str(key)], out, keep_first)
     elif isinstance(node, list):
         for item in node:
-            _helm_values_scalars(item, path, out)
+            _helm_values_scalars(item, path, out, keep_first)
     else:
-        out.append((".".join(p.replace(".", "\\.") for p in path), node))
+        out.append((".".join(p if i == 0 and keep_first else p.replace(".", "\\.") for i, p in enumerate(path)), node))
 
 
 HELM_EXCEPTIONS_PATH = Path(__file__).resolve().parent / "helm-values-exceptions.yaml"
@@ -1792,6 +1796,10 @@ def helm_values_exceptions(root: Path = REPO_ROOT) -> tuple[dict[tuple[str, str,
             continue
         if entry.get("render_only") and (not entry["file"].startswith("tests/") or entry["candidates"]):
             errors.append(f"{label}: render_only is allowed only for a file under tests/ with no candidates (D-UPS-25)")
+            continue
+        if not entry.get("render_only") and not entry["candidates"]:
+            errors.append(f"{label}: an entry that is not render_only needs at least one candidate values file — the "
+                          "compensating scan reads them (D-UPS-25)")
             continue
         key = (entry["file"], " ".join(entry["line"].split()), entry["path"])
         if key in out:
@@ -1860,7 +1868,7 @@ def _helm_values_file(where: str, number: int, value: str, root: Path,
         scalars: list[tuple[str, object]] = []
         for doc in docs:
             if doc is not None:
-                _helm_values_scalars(doc, [], scalars)
+                _helm_values_scalars(doc, [], scalars, keep_first=False)
         for key, scalar in scalars:
             if not _helm_image_key(key):
                 continue
@@ -1872,12 +1880,45 @@ def _helm_values_file(where: str, number: int, value: str, root: Path,
                               "(fail closed) (D-UPS-25)")
 
 
+def _helm_set_json(where: str, number: int, text: str,
+                   refs: list[tuple[int, str, str]], errors: list[str]) -> None:
+    """`--set-json key=<json>[,key=<json>...]` (review fix M2): each value is decoded with a JSON decoder (so
+    `\\u0061`-style escapes cannot hide a key) and every scalar under an image-ish key path is checked like a `--set`
+    value; a non-literal text, a non-literal key and anything that does not decode fail closed."""
+    def fail(why: str) -> None:
+        errors.append(f"{where}:{number}: helm --set-json {text!r} {why} — cannot read the image values it may set "
+                      "(fail closed) (D-UPS-25)")
+    if "$" in text or "`" in text:
+        return fail("is not literal")
+    decoder, i = json.JSONDecoder(), 0
+    while i < len(text):
+        eq = text.find("=", i)
+        if eq < 0:
+            return fail("has a key without a JSON value")
+        key = text[i:eq]
+        try:
+            value, end = decoder.raw_decode(text, eq + 1)
+        except ValueError:
+            return fail("does not decode as JSON")
+        scalars: list[tuple[str, object]] = []
+        _helm_values_scalars(value, [key], scalars)
+        for path, scalar in scalars:
+            if not _helm_image_key(path):
+                continue
+            if isinstance(scalar, str) and IMAGE_PIN.fullmatch(scalar):
+                refs.append((number, f"helm --set-json {path}", scalar))
+            else:
+                errors.append(f"{where}:{number}: helm --set-json sets image field {path} to {scalar!r} — an image "
+                              "value override must be a literal repo:tag@sha256:<64 hex> (fail closed) (D-UPS-25)")
+        if end < len(text) and text[end] != ",":
+            return fail("has text after a JSON value")
+        i = end + 1
+
+
 def _helm_set(where: str, number: int, flag: str, text: str,
               refs: list[tuple[int, str, str]], errors: list[str]) -> None:
     if flag == "--set-json":
-        if "$" in text or "`" in text or HELM_IMAGE_WORD.search(text):
-            errors.append(f"{where}:{number}: helm --set-json {text!r} is non-literal or names an image field — the "
-                          "gate does not read JSON values (fail closed) (D-UPS-25)")
+        _helm_set_json(where, number, text, refs, errors)
         return
     for key, value in _helm_set_pairs(text, literal=flag == "--set-literal"):
         if "$" in key or "`" in key or key.startswith(("<(", ">(")):
@@ -1900,9 +1941,48 @@ def _helm_set(where: str, number: int, flag: str, text: str,
                           "image overrides are not checked against VERSIONS.md) (fail closed) (D-UPS-25)")
 
 
+HELM_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash"})
+
+
+def _helm_nested_scripts(code: str, words: list[str]) -> list[str]:
+    """Shell text that runs as its own command line inside `code` and mentions helm (review fix M1): the body of each
+    backtick substitution outside single quotes, the script word after `sh|bash|... -c` (also `-ec`, `-lc`), and the
+    words after `eval`."""
+    out: list[str] = []
+    quote, start, i = None, None, 0
+    while i < len(code):
+        c = code[i]
+        if c == "\\" and quote != "'":
+            i += 2
+            continue
+        if c == "'" and start is None and quote in (None, "'"):
+            quote = None if quote == "'" else "'"
+        elif c == '"' and quote in (None, '"') and start is None:
+            quote = None if quote == '"' else '"'
+        elif c == "`" and quote != "'":
+            if start is None:
+                start = i + 1
+            else:
+                out.append(code[start:i])
+                start = None
+        i += 1
+    for k, word in enumerate(words):
+        name = os.path.basename(word)
+        if name in HELM_SHELLS:
+            j = k + 1
+            while j < len(words) and words[j].startswith("-") and not words[j].startswith("--"):
+                if "c" in words[j][1:] and j + 1 < len(words):
+                    out.append(words[j + 1])
+                    break
+                j += 1
+        elif word == "eval" and k + 1 < len(words):
+            out.append(" ".join(words[k + 1:]))
+    return [text for text in out if HELM_MENTION.search(text)]
+
+
 def helm_value_overrides(where: str, number: int, code: str, root: Path = REPO_ROOT,
-                         arrays: tuple | None = None,
-                         python: bool = False) -> tuple[list[tuple[int, str, str]], list[str]]:
+                         arrays: tuple | None = None, python: bool = False,
+                         command_list: bool = False, depth: int = 0) -> tuple[list[tuple[int, str, str]], list[str]]:
     """Image references set by the value overrides of every `helm install|upgrade|template` on one logical line,
     plus fail-closed errors (D-UPS-25). `arrays` is _helm_arrays of the file (shell); `python` marks a line rendered
     from Python (an opaque splice into `helm template` keeps the D-UPS-21 render exemption)."""
@@ -1919,6 +1999,11 @@ def helm_value_overrides(where: str, number: int, code: str, root: Path = REPO_R
         return refs, errors
     names, rebound, origins = (tuple(arrays) + ({},))[:3] if arrays else ({}, set(), {})
     here = " ".join(code.split())
+    # Review fix M1: a helm command inside backticks, an `sh -c`/`bash -c` script or an `eval` is parsed as its own line
+    for inner in _helm_nested_scripts(code, words) if depth < 4 else []:
+        found, errs = helm_value_overrides(where, number, inner, root, arrays, python, command_list, depth + 1)
+        refs += found
+        errors += errs
     for start, word in enumerate(words):
         if os.path.basename(word.lstrip("@-+")) != "helm":
             continue
@@ -2000,12 +2085,12 @@ def helm_value_overrides(where: str, number: int, code: str, root: Path = REPO_R
                 _helm_set(where, number, flag, value, refs, errors)
             elif flag == "--values" and value is not None:
                 _helm_values_file(where, number, value, root, refs, errors, origin, sub, piped)
-        if not python:
-            for extra in positionals[2:]:
+        if (not python or command_list) and len(positionals) > 2:  # review Lows a/b: any variable word then
+            for extra in positionals:
                 if extra.startswith("$"):
-                    errors.append(f"{where}:{number}: helm {sub} word {extra!r} after the release and the chart can "
-                                  "only be a flag the shell supplies at run time — it may override images "
-                                  "(fail closed) (D-UPS-25)")
+                    errors.append(f"{where}:{number}: helm {sub} has more than a release and a chart, and word "
+                                  f"{extra!r} is a variable — it may be a flag supplied at run time that overrides "
+                                  "images (fail closed) (D-UPS-25)")
     return refs, errors
 
 
@@ -2040,8 +2125,8 @@ def helm_override_refs(rel: str, text: str, root: Path = REPO_ROOT) -> tuple[lis
     return refs, errors
 
 
-def shell_image_refs(rel: str, text: str, python_strings: bool = False,
-                     root: Path = REPO_ROOT) -> tuple[list[tuple[int, str, str]], list[str]]:
+def shell_image_refs(rel: str, text: str, python_strings: bool = False, root: Path = REPO_ROOT,
+                     python_commands: set[int] | None = None) -> tuple[list[tuple[int, str, str]], list[str]]:
     """(line, construct, literal reference) for one shell-like file, plus fail-closed errors. With python_strings (the
     string constants of a Python file, D-UPS-20) an unquoted `image:` needs a blank after the colon to count as a YAML
     key, so an identifier such as f"image:{ref}" (a CycloneDX bom-ref) is not read as one."""
@@ -2143,7 +2228,8 @@ def shell_image_refs(rel: str, text: str, python_strings: bool = False,
         patch_refs, parsed = _kubectl_patch_refs(rel, number, line, errors)
         uses += [(number, "kubectl patch", ref) for ref in patch_refs]
         # D-UPS-25: helm value overrides (also in a heredoc body: one fed to a shell runs it)
-        helm_refs, helm_errors = helm_value_overrides(rel, number, code, root, helm_arrays, python_strings)
+        helm_refs, helm_errors = helm_value_overrides(rel, number, code, root, helm_arrays, python_strings,
+                                                      number in (python_commands or ()))
         refs += helm_refs
         errors += helm_errors
         # Review fix (M2): every `patch` command word next to something kubectl-like (also `$KUBECTL`, a backtick or
@@ -3294,6 +3380,7 @@ def python_image_refs(rel: str, text: str, wrappers: dict[str, dict[str, dict]] 
     container_dicts, _names = _py_container_dicts(tree)
     lists = _PyLists(rel, tree, strings, errors)
     fragments: list[tuple[int, str]] = []
+    command_fragments: set[int] = set()  # indexes of fragments that are command lists (D-UPS-25 review Low b)
 
     def command_line(items: list[ast.AST], number: int) -> str | None:
         """One shell line for a command list whose first item names a command, or None (D-UPS-21: a last item
@@ -3311,6 +3398,7 @@ def python_image_refs(rel: str, text: str, wrappers: dict[str, dict[str, dict]] 
         line = command_line(items, literal.lineno)
         if line is not None:
             fragments.append((literal.lineno, line))
+            command_fragments.add(len(fragments) - 1)
     own = _py_wrappers(tree, strings, lists)
     for call, name, wrapper, method in _py_wrapper_calls(rel, tree, own, wrappers or {}):  # D-UPS-22
         for kind, param, head, tail in wrapper["shapes"]:
@@ -3346,6 +3434,7 @@ def python_image_refs(rel: str, text: str, wrappers: dict[str, dict[str, dict]] 
                 errors.append(f"{rel}:{call.lineno}: call of command wrapper {name!r} ends with a bare --image — its "
                               "value is added where the gate does not see it (fail closed) (D-UPS-22)")
             fragments.append((call.lineno, " ".join([shlex.quote(command)] + head[1:] + words + tail)))
+            command_fragments.add(len(fragments) - 1)
     for node in ast.walk(tree):
         if id(node) in skip:
             continue
@@ -3371,6 +3460,7 @@ def python_image_refs(rel: str, text: str, wrappers: dict[str, dict[str, dict]] 
             fragments.append((node.lineno, _py_text(node) or ""))
         elif elts and (command := command_line(elts, node.lineno)) is not None:
             fragments.append((node.lineno, command))
+            command_fragments.add(len(fragments) - 1)
             if isinstance(node, ast.BinOp):
                 skip.update(id(n) for n in ast.walk(node) if isinstance(n, (ast.List, ast.Tuple, ast.BinOp)))
         pairs: list[tuple[str, ast.AST, bool]] = []
@@ -3397,11 +3487,15 @@ def python_image_refs(rel: str, text: str, wrappers: dict[str, dict[str, dict]] 
                               "cannot verify the image (fail closed) (D-UPS-20)")
     mapping: list[int] = []
     shell: list[str] = []
-    for number, fragment in lines + fragments:
+    command_lines: set[int] = set()
+    for index, (number, fragment) in enumerate(lines + fragments):
+        if index - len(lines) in command_fragments and "\n" not in fragment:
+            command_lines.add(len(shell) + 1)
         for offset, piece in enumerate(fragment.split("\n")):
             shell.append(piece + " " if piece.endswith("\\") else piece)
             mapping.append(number + offset)
-    shell_refs, shell_errors = shell_image_refs(rel, "\n".join(shell) + "\n", python_strings=True, root=root)
+    shell_refs, shell_errors = shell_image_refs(rel, "\n".join(shell) + "\n", python_strings=True, root=root,
+                                                python_commands=command_lines)
 
     def where(n: int) -> int:
         return mapping[n - 1] if 0 < n <= len(mapping) else n

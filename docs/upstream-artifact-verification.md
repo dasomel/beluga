@@ -1037,8 +1037,8 @@ This section supersedes the rows and statements below where they disagree; secti
     `kubectl apply`, so it is not only a render) can replace those images with `--set`, `--set-string`,
     `--set-literal`, `--set-file`, `--set-json`, `-f/--values <file>` or `--post-renderer`, and
     `--reuse-values`/`--reset-then-reuse-values` bring back overrides set on the cluster. None of these was read, so
-    `helm upgrade --install cilium "${FETCH_DIR}/cilium-1.20.0.tgz" --version 1.20.0 --set image.tag=v2` passed (81
-    of the 83 must-fail cases below pass the D-UPS-24 gate `298925b`).
+    `helm upgrade --install cilium "${FETCH_DIR}/cilium-1.20.0.tgz" --version 1.20.0 --set image.tag=v2` passed (100
+    of the 103 must-fail cases below pass the D-UPS-24 gate `298925b`).
   - *Rule (`check-pin-enforcement.py`, `helm_value_overrides`):* every `helm install|upgrade|template` on a logical
     line of the scanned shell text (heredoc bodies included), of the Python text rendered as shell lines (command
     lists and wrapper calls, D-UPS-20 to 24), and of every Makefile (`Makefile`, `makefile`, `GNUmakefile`, `*.mk`)
@@ -1051,7 +1051,8 @@ This section supersedes the rows and statements below where they disagree; secti
     unescaped commas outside `{}`) and `--set-literal`: an image-ish key needs a literal `repo:tag@sha256:<64 hex>`
     value, which joins the bootstrap image lock like a `--image=` (a `<file> IMAGE <ref>` record in `VERSIONS.md`,
     the deployed pin's digest where one exists); a non-literal key fails. (2) `--set-file` on an image-ish key,
-    `--set-json` whose text is non-literal or names an image-ish word, `--post-renderer`, `--post-renderer-args`,
+    a non-literal `--set-json`, one that does not decode as JSON (each `key=<json>` pair is decoded, escapes
+    included, and its scalars are checked like `--set` values under the key path), `--post-renderer`, `--post-renderer-args`,
     `--reuse-values` and `--reset-then-reuse-values` fail. (3) `-f/--values` (comma lists too): a relative path read
     from the repository root, or `${<NAME>ROOT}/...`, must be a repository file; it is read as YAML and every scalar
     under an image-ish key path is checked like a `--set` value, except that one equal to its deployed
@@ -1060,8 +1061,11 @@ This section supersedes the rows and statements below where they disagree; secti
     fail. (4) `"${NAME[@]}"`/`${NAME[*]}` is replaced by the words of every `NAME=(...)`/`NAME+=(...)` of the same
     file, all branches together; a name without one, bound any other way (`NAME[i]=`, `read -a`, ...), `"$@"`/`$*`
     and an unresolved Python splice (`*x`, rendered as `${PYSPLICE[@]}`) fail, except a splice into a Python
-    `helm template` (the D-UPS-21 render exemption, kept). (5) In shell, a variable or command-substitution word after
-    the release and the chart (helm takes at most two positionals) can only be a flag and fails. Values-file
+    `helm template` (the D-UPS-21 render exemption, kept). (5) When a command has more than two positionals (helm takes
+    at most a release and a chart), every variable or command-substitution word among them fails, wherever it stands
+    (shell lines and Python command lists or wrapper calls; not Python string constants, whose holes are message
+    text). (6) A helm command inside backticks, the script of `sh|bash|zsh|dash|ksh|ash -c` (also `-ec`, `-lc`) and
+    the words after `eval` are parsed as their own lines. Values-file
     references are reported separately and do not count toward the D-UPS-17 coverage minimums.
   - *Found (repository text, 2026-12-14):* the cilium, MetalLB and Flink operator lines and `tests/15` set no
     image-ish key; the two bootstrap renders read `gitops/values/sso.yaml`, `profile-full.yaml` and
@@ -1093,30 +1097,42 @@ This section supersedes the rows and statements below where they disagree; secti
     chart-semantics problem without rendering; (c) render each command with `helm template` and diff the images:
     exact, but needs the upstream archives in CI (the bootstrap fetches them at run time) and a renderer for every
     shell form; (d) exempt `helm template` as render-only: the bootstrap applies its output.
-  - *Tests (`make validate`):* `tests/test_helm_override_lock.py` (16 tests): 66 shell, 5 Makefile and 12 Python
+  - *Tests (`make validate`):* `tests/test_helm_override_lock.py` (16 tests): 83 shell, 5 Makefile and 15 Python
     must-fail forms (tag, repository, registry, digest-only, split, list and non-literal `--set*` values, a second
     pair, `--set=`, non-literal keys, `--set-file`, `--set-json`, `--post-renderer`, reuse flags, each `-f` source,
     values files with image keys, null and broken YAML, attached and clustered `-f`, arrays built, appended in a
     branch, nested, unassigned and rebound, `"$@"`, a variable or substitution after the chart, `helm template`
     piped to `kubectl`, `sudo`, a global flag, a heredoc; Makefile recipes with a literal, a make variable, `@`, a
     values variable and a post-renderer; Python command lists, a folded list, a shell string, wrapper calls and
-    opaque splices) and 33 must-pass forms (the real cilium and Flink lines, pull policy and pull secrets, recorded
+    opaque splices; the review forms below) and 40 must-pass forms (the real cilium and Flink lines, pull policy and pull secrets, recorded
     pinned overrides, other keys, repository and `${BELUGA_ROOT}` values files, a deployed pin in a values file,
     literal arrays, renders to a file, the `make validate` render, Python renders with appended arguments, error
     messages); Makefile and `demo/` discovery through `scan_bootstrap_images`; `ExceptionTests` (6 tests): the two
     listed lines pass, while another variable, the listed variable on a changed line, the listed line in another
     file, a direct `helm -f` of the listed variable, the `tests/19` line piped to `kubectl`, with a redirection added
     or as an upgrade fail; an extra entry and a changed `tests/19` line fail as stale; a candidate with an unpinned
-    or tag-only image and a missing candidate fail; five malformed entries fail. Against the D-UPS-24 gate (`298925b`)
-    81 of the 83 must-fail cases pass (a `--set-json` naming a tag-only image and an unparsable line already failed)
-    and all 33 must-pass cases pass.
+    or tag-only image and a missing candidate fail; six malformed entries fail (also an entry that is not render-only
+    without candidates). Against the D-UPS-24 gate (`298925b`) 100 of the 103 must-fail cases pass (a `--set-json`
+    naming a tag-only image, an unparsable line and a variable chart word already failed) and all 40 must-pass cases
+    pass.
+  - *Review fixes (independent review of `4cda3e6`):* (M1) helm inside backticks, `sh -c`/`bash -c` scripts and
+    `eval` was invisible; it is now parsed (rule 6). (M2) `--set-json 'controller={"im\u0061ge":"evil:1"}'` passed
+    because the text was matched, not decoded; values are now decoded (rule 2). (Lows) a variable before the release
+    or between release and chart, a bare trailing variable in a Python helm list or wrapper call (rule 5), and an
+    exception that is not render-only without candidates now fail. 20 subtests cover these (17 shell, 3 Python);
+    17 of them pass `4cda3e6` (three `--set-json` forms already failed on the text match).
   - *What it does not prove:* the images a chart renders from its own defaults (inventoried, D-UPS-17/D9); a scalar
     variable in a release or chart position, or holding a flag word placed where a value is expected; a non-literal
     value of a non-image key (helm splits `--set` values at commas after the shell expands them, so
     `--set "baseDomain=${BASE_DOMAIN}"` could add a key if the variable held one; the repository's two such values
     come from cluster configuration); a helm binary held in a variable (`$HELM`, `$(HELM)`); helm in Python outside
     a command list, wrapper call or string; arguments appended to a Python `helm template` head (D-UPS-21 render
-    exemption); values files are matched by YAML key paths, not by what the chart's templates read.
+    exemption) and, as for kubectl, a Python helm list extended after the fact (`+ get()`, `.append(t)`); a helm
+    name the lexer does not see as `helm` (`he''lm`, an alias, `helm3`), and `ssh host "helm ..."` or other remote
+    or `su -c` command strings; a reassignment of an exception's variable inside the script, or reuse of an
+    exception's array by another helm call (guarded by review of the exact listed line); the `${<NAME>ROOT}/`
+    path heuristic (any variable ending in ROOT is taken as the repository root); values files are matched by YAML
+    key paths, not by what the chart's templates read.
 
 **Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16, D-UPS-17, D-UPS-18, D-UPS-19, D-UPS-20, D-UPS-21, D-UPS-22, D-UPS-23, D-UPS-24 and D-UPS-25): the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the 29 deployed tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (31 listed, of which the Barman overlay replaces 2 with digests; inventoried, not pinned: owner decision D9),
 and apt packages (signed by the OS package
