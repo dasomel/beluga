@@ -358,8 +358,8 @@ This section supersedes the rows and statements below where they disagree; secti
     character, directive and keyword rules apply. Each external image it builds from, in `FROM`, `COPY --from=` and
     `RUN --mount=...,from=`, must be a literal `repo:tag@sha256:<64 hex>` equal to the one record for that Dockerfile in
     a `VERSIONS.md` table row, written as a backticked `<Dockerfile path> FROM <repo:tag@sha256:...>` token. The record
-    is per Dockerfile because one mutable tag is pinned to different digests in different files (`python:3.12-slim`:
-    the GitOps manifests, `demo/clickstream-gen/Dockerfile` and `images/dbt/Dockerfile` each use another digest). Stage
+    is per Dockerfile because one mutable tag can be pinned to different digests in different files (`python:3.12-slim`:
+    `images/dbt/Dockerfile` uses another digest than the GitOps manifests and `demo/clickstream-gen/Dockerfile`). Stage
     names (case-insensitive, earlier stages only), stage indexes in `COPY --from=` and `scratch` are internal. It fails
     on: a different digest ("base digest substitution"), including a digest recorded only for another Dockerfile; an
     unrecorded base; a tag-only, digest-only or unparsable base; a variable in `COPY --from=` or a mount `from=`; a
