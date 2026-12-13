@@ -990,8 +990,36 @@ This section supersedes the rows and statements below where they disagree; secti
     (`def k(image="nginx:latest")`), a call through `**{"args": [...]}` and a wrapper that joins its parameter into a
     shell string (`" ".join(args)`) are not modelled. A parameter alias is a name bound once; a parameter rebuilt in a
     loop or a comprehension is not one.
+- **D-UPS-24, starred `list()` calls and vararg copies (#103, 2026-12-14):** closes the two Lows of the D-UPS-23
+  independent review. Fail closed; no version, tag or digest changes and no `VERSIONS.md` row is added. No call in the
+  repository was a bypass.
+  - *Gap closed:* a starred call wrapping a literal stayed one opaque item, so `kubectl(*list(["run", "p", "--image",
+    x]))`, `kubectl(*tuple([...]))`, `subprocess.run(["kubectl", *list([...])])` and `kubectl(*(w for w in [...]))`
+    passed. Inside a wrapper `rest = [*args]` (or `(*args,)`, `[*args[1:]]`) then `subprocess.run(["kubectl",
+    *rest])` passed for `k("run", "p", "--image", sys.argv[1])`, while `["kubectl"] + rest` failed: the list-literal
+    path did not resolve `*rest` the way the `+` path did, and `[*args]` was not a parameter alias.
+  - *Rule (`check-pin-enforcement.py`, `_py_literal_items`, `_py_inline_starred`, `_py_wrappers`):* a starred
+    `list(<x>)`, `tuple(<x>)`, or identity comprehension `(w for w in <x>)` / `[w for w in <x>]`, where `<x>` is a
+    list/tuple literal or again one of these forms, is inlined like a starred literal; any other starred call stays
+    opaque as before (`sorted()`, a filtered or mapped comprehension). Inside a wrapper `[*p]` and `(*p,)` are `p`
+    (with the D-UPS-23 copies and slices, so `[*args[1:]]` and `[*alias]` too), and a wrapper's list literal is read
+    through `_PyLists.expand` like a `+` chain, so a starred name bound once to a list resolves to its items.
+  - *Design decision:* unwrap only identity forms whose items are statically the literal's items. Alternatives: (a)
+    fail every starred call: `*sorted(x)` and similar reads are legitimate; (b) evaluate arbitrary comprehensions:
+    a filter or mapping changes the items and would need an evaluator.
+  - *Tests (`make validate`):* `DUps24Tests` in `tests/test_image_lock_followups.py` (3 tests, 50 in the file): 21
+    must-fail forms (starred `list([...])`, `tuple([...])`, `list((...))`, nested `list(tuple(...))`, a generator and
+    a list comprehension at a wrapper call, in a command list, a `+` chain, a bound list and a pass-through; a vararg
+    through `[*args]`, `(*args,)`, `[*args[0:]]`, an alias of an alias, `list()` of an alias, a list parameter copy
+    and `+ rest`) and 10 must-pass forms (pinned literals and checked constants through those forms, starred reads,
+    `[*args]`/`(*args,)` with a read and a pinned constant, a `print`-style vararg through `[*a]`). Against the
+    D-UPS-23 gate (`e4004c5`) 18 of the 21 must-fail cases pass; the other 3 (a starred `docker run` command, `+ rest`,
+    `list(rest)`) already failed there and stay as regression cover.
+  - *What it does not prove:* a starred non-identity call (`*sorted([...])`, `*map(str, [...])`, `*(w for w in [...]
+    if w)`) and a parameter rebuilt by a comprehension (`[a for a in args]`) stay opaque; the other D-UPS-23 limits
+    are unchanged.
 
-**Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16, D-UPS-17, D-UPS-18, D-UPS-19, D-UPS-20, D-UPS-21, D-UPS-22 and D-UPS-23): the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the 29 deployed tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (31 listed, of which the Barman overlay replaces 2 with digests; inventoried, not pinned: owner decision D9),
+**Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16, D-UPS-17, D-UPS-18, D-UPS-19, D-UPS-20, D-UPS-21, D-UPS-22, D-UPS-23 and D-UPS-24): the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the 29 deployed tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (31 listed, of which the Barman overlay replaces 2 with digests; inventoried, not pinned: owner decision D9),
 and apt packages (signed by the OS package
 manager, not by this repository). The Vagrant box is pinned and checked against the lock by the `scripts/up.sh` preflight (D-UPS-13); Vagrant itself verifies the catalog checksum.
 
@@ -1041,7 +1069,9 @@ manager, not by this repository). The Vagrant box is pinned and checked against 
 14. **D-UPS-23 complete (#103):** starred list/tuple literals are inlined, a pass-through to a call named after a
    command is scanned as that command, and a vararg copy or slice counts as the vararg (see the D-UPS-23 bullet
    above).
-15. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
+15. **D-UPS-24 complete (#103):** starred `list()`/`tuple()` calls and identity comprehensions over literals are
+   inlined, and `[*p]`/`(*p,)` count as the parameter inside a wrapper (see the D-UPS-24 bullet above).
+16. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
    which would remove the last exception.
 
 ### D-UPS-8: hashed pod-start Python locks (2026-12-03)
