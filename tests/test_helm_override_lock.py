@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""D-UPS-25 (#103): helm value overrides cannot replace a chart's images unseen.
+
+A `helm install`, `helm upgrade` or `helm template` (the bootstrap pipes `helm template` into `kubectl apply`) in the
+scanned shell, Makefile and Python text may override an image-ish value (a key path segment image, images,
+repository, registry, tag, digest or containing `image`; not imagePullPolicy/pullPolicy/imagePullSecrets/pullSecrets)
+only with a literal `repo:tag@sha256:<64 hex>`, which the bootstrap image lock then checks against VERSIONS.md like a
+`--image=`. Tag-only, repository-only, digest-only, split and non-literal image overrides, `--set-file`/`--set-json`
+on image fields, `--post-renderer`, `--reuse-values`, stdin/URL/process-substitution/variable/missing values files,
+unresolvable array and Python splices and a shell variable word after the chart fail closed. A repository values
+file is read as YAML with the same rule (an image equal to its deployed VERSIONS.md pin needs no extra record).
+
+Evidence class: static only. Nothing is rendered, pulled or applied.
+"""
+import importlib.util
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("pin_enforcement_helm", ROOT / "scripts/ci/check-pin-enforcement.py")
+pin = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = pin
+SPEC.loader.exec_module(pin)
+VERSIONS = (ROOT / "VERSIONS.md").read_text(encoding="utf-8")
+BUSYBOX = "busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662"
+OTHER_DIGEST = "busybox:1.36@sha256:" + "0" * 64
+DIGEST = "sha256:" + "1" * 64
+DEPLOYED = "{}:{}@{}".format(*re.search(r"`(grafana/grafana):([^@`]+)@(sha256:[0-9a-f]{64})`", VERSIONS).groups())
+REL = {"sh": "scripts/ops/h.sh", "py": "scripts/ops/h.py", "mk": "Makefile"}
+PY = "import subprocess, sys\n"
+WRAP = PY + "def helm(*a):\n    return subprocess.run(['helm', *a], check=True)\n"
+UP = "helm upgrade --install x repo/c --version 1.2.3"
+VALUES = {
+    "vals/ok.yaml": "baseDomain: example.internal\nsso:\n  host: flink\n",
+    "vals/tag.yaml": "image:\n  tag: v2\n",
+    "vals/repo.yaml": "controller:\n  image:\n    repository: evil.example/controller\n",
+    "vals/tagonly.yaml": "sidecarImage: busybox:1.36\n",
+    "vals/null.yaml": "image: null\n",
+    "vals/bad.yaml": "image: [unclosed\n",
+    "vals/pinned.yaml": f"image: {BUSYBOX}\npullPolicy: IfNotPresent\n",
+    "vals/deployed.yaml": f"grafana:\n  image: {DEPLOYED}\n",
+    "vals/policy.yaml": "image:\n  pullPolicy: Always\nimagePullSecrets:\n  - name: regcred\n",
+    "img.txt": "busybox:1.36\n",
+}
+
+
+def make_root() -> Path:
+    root = Path(tempfile.mkdtemp(prefix="helm-override-lock-"))
+    for rel, text in VALUES.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    return root
+
+
+def lock_errors(kind: str, text: str, root: Path) -> list[str]:
+    """Scanner errors plus record-check errors for one file recorded with the pinned busybox image."""
+    rel = REL[kind]
+    if kind == "sh":
+        refs, errors = pin.shell_image_refs(rel, text, root=root)
+    elif kind == "py":
+        refs, errors = pin.python_image_refs(rel, text, None, root)
+    else:
+        refs, errors = pin.helm_override_refs(rel, text, root)
+    records, record_errors = pin.load_image_records(f"| `{rel} IMAGE {BUSYBOX}` |\n")
+    errors += record_errors + pin.evaluate_bootstrap_lock({rel: refs} if refs else {}, records,
+                                                          pin.load_versions_pins(VERSIONS))
+    return [e for e in errors if "stale" not in e]
+
+
+class Base(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.root = make_root()
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.root, True)
+
+    def assertAllFail(self, kind: str, cases: dict[str, str]) -> None:
+        for label, text in cases.items():
+            with self.subTest(label):
+                self.assertTrue(lock_errors(kind, text, self.root), f"{label} passed the gate:\n{text}")
+
+    def assertAllPass(self, kind: str, cases: dict[str, str]) -> None:
+        for label, text in cases.items():
+            with self.subTest(label):
+                self.assertEqual(lock_errors(kind, text, self.root), [], f"{label}:\n{text}")
+
+
+SHELL_FAIL = {
+    "--set image.tag": f"{UP} --set image.tag=v2\n",
+    "--set image.repository": f"{UP} --set image.repository=evil.example/x\n",
+    "--set image tag-only": f"{UP} --set image=busybox:1.36\n",
+    "--set image digest-only": f"{UP} --set image.digest={DIGEST}\n",
+    "--set split repository+tag+digest": f"{UP} --set image.repository=busybox,image.tag=1.36,image.digest={DIGEST}\n",
+    "--set image variable": f'{UP} --set image="$IMG"\n',
+    "--set image.override variable": f'{UP} --set "operator.image.override=${{X}}"\n',
+    "--set pinned, other digest": f"{UP} --set image={OTHER_DIGEST}\n",
+    "--set-string tag": f"{UP} --set-string controller.image.tag=v1\n",
+    "--set-literal tag-only": f"{UP} --set-literal image=busybox:1.36\n",
+    "--set second pair": f"{UP} --set a=b,image.tag=v2\n",
+    "--set= form": f"{UP} --set=image.tag=v2\n",
+    "--set non-literal key": f'{UP} --set "$KEY=v"\n',
+    "--set whole variable": f'{UP} --set "$OVERRIDES"\n',
+    "--set-file image": f"{UP} --set-file image=img.txt\n",
+    "--set-json image": f"{UP} --set-json 'image={{\"tag\":\"v2\"}}'\n",
+    "--set-json nested image": f"{UP} --set-json 'controller={{\"image\":\"busybox:1.36\"}}'\n",
+    "--set-json variable": f'{UP} --set-json "a=$J"\n',
+    "--post-renderer": f"{UP} --post-renderer ./kustomize.sh\n",
+    "--post-renderer=": f"{UP} --post-renderer=./kustomize.sh\n",
+    "--post-renderer-args": f"{UP} --post-renderer-args x\n",
+    "--reuse-values": f"{UP} --reuse-values\n",
+    "--reset-then-reuse-values": f"{UP} --reset-then-reuse-values\n",
+    "-f stdin": f"{UP} -f -\n",
+    "-f URL": f"{UP} -f https://example.com/values.yaml\n",
+    "-f process substitution": f"{UP} -f <(echo 'image: busybox:1.36')\n",
+    "-f absolute": f"{UP} -f /etc/beluga/values.yaml\n",
+    "-f environment path": f'{UP} -f "$VALUES"\n',
+    "-f FETCH_DIR path": f'{UP} -f "${{FETCH_DIR}}/values.yaml"\n',
+    "-f missing file": f"{UP} -f vals/missing.yaml\n",
+    "-f outside the repository": f"{UP} -f ../values.yaml\n",
+    "-f image.tag file": f"{UP} -f vals/tag.yaml\n",
+    "-f image.repository file": f"{UP} -f vals/repo.yaml\n",
+    "-f tag-only sidecarImage file": f"{UP} -f vals/tagonly.yaml\n",
+    "-f null image": f"{UP} -f vals/null.yaml\n",
+    "-f unparsable YAML": f"{UP} -f vals/bad.yaml\n",
+    "--values= form": f"{UP} --values=vals/tag.yaml\n",
+    "-f attached": f"{UP} -fvals/tag.yaml\n",
+    "-f= attached": f"{UP} -f=vals/tag.yaml\n",
+    "-f comma list": f"{UP} -f vals/ok.yaml,vals/tag.yaml\n",
+    "-if cluster": "helm upgrade x repo/c --version 1.2.3 -if vals/tag.yaml\n",
+    "array with --set": f"A=(--set image.tag=v2)\n{UP} \"${{A[@]}}\"\n",
+    "array appended in a branch": f"A=()\nif [ -n \"$V\" ]; then\n  A+=(-f \"$V\")\nfi\n{UP} \"${{A[@]}}\"\n",
+    "array of arrays": f"B=(--set image.tag=v2)\nA=(\"${{B[@]}}\")\n{UP} \"${{A[@]}}\"\n",
+    "array never assigned": f"{UP} \"${{B[@]}}\"\n",
+    "array rebound by read": f"A=()\nread -ra A <<<\"$X\"\n{UP} \"${{A[@]}}\"\n",
+    "array item assignment": f"A=(--namespace x)\nA[2]=--set\n{UP} \"${{A[@]}}\"\n",
+    "array [*]": f"A=(--set image.tag=v2)\n{UP} ${{A[*]}}\n",
+    '"$@"': f'{UP} "$@"\n',
+    "unquoted variable after the chart": f"{UP} $EXTRA\n",
+    "command substitution after the chart": f"{UP} $(cat flags.txt)\n",
+    "template piped to kubectl": "helm template x gitops/charts/c --set image.tag=v2 | kubectl apply -f -\n",
+    "install": "helm install x repo/c --version 1.2.3 --set image.tag=v2\n",
+    "sudo helm": f"sudo {UP} --set image.tag=v2\n",
+    "global flag first": "helm --kube-context k upgrade --install x repo/c --version 1.2.3 --set image.tag=v2\n",
+    "absolute helm path": "/usr/local/bin/helm upgrade --install x repo/c --version 1.2.3 --set image.tag=v2\n",
+    "after &&": f"true && {UP} --set image.tag=v2\n",
+    "continuation lines": f"{UP} \\\n  --namespace x \\\n  --set image.tag=v2\n",
+    "upper-case key": f"{UP} --set Image.Tag=v2\n",
+    "sidecarImage": f"{UP} --set sidecarImage=busybox:1.36\n",
+    "images[0]": f"{UP} --set images[0]=busybox:1.36\n",
+    "global.imageRegistry": f"{UP} --set global.imageRegistry=evil.example\n",
+    "registry segment": f"{UP} --set global.registry=evil.example\n",
+    "--set list value": f"{UP} --set image={{busybox:1.36}}\n",
+    "unparsable helm line": f"{UP} --set 'image.tag=v2\n",
+    "heredoc fed to a shell": f"bash <<'EOF'\n{UP} --set image.tag=v2\nEOF\n",
+}
+SHELL_PASS = {
+    "Cilium bootstrap line": 'helm upgrade --install cilium "${FETCH_DIR}/cilium-1.20.0.tgz" --namespace kube-system '
+                             '--version 1.20.0 --set ipam.mode=kubernetes --set kubeProxyReplacement=true '
+                             '--set k8sServiceHost="${MASTER_IP}" --set k8sServicePort=6443\n',
+    "Flink operator line": 'helm upgrade --install flink-kubernetes-operator '
+                           '"${FETCH_DIR}/flink-kubernetes-operator-1.15.0-helm.tgz" --version 1.15.0 '
+                           '--namespace streaming --set webhook.create=false\n',
+    "pull policy and pull secrets": f"{UP} --set image.pullPolicy=Always --set imagePullSecrets[0].name=regcred\n",
+    "imagePullPolicy": f"{UP} --set imagePullPolicy=IfNotPresent\n",
+    "pinned and recorded --set": f"{UP} --set image={BUSYBOX}\n",
+    "pinned and recorded --set-literal": f"{UP} --set-literal image={BUSYBOX}\n",
+    "pinned and recorded --set-string": f"{UP} --set-string sidecar.image={BUSYBOX}\n",
+    "--set-file on another key": f"{UP} --set-file config=img.txt\n",
+    "--set-json without image fields": f"{UP} --set-json 'resources={{\"limits\":{{\"cpu\":\"1\"}}}}'\n",
+    "-f repository file": f"{UP} -f vals/ok.yaml\n",
+    "-f ROOT path": f'{UP} -f "${{BELUGA_ROOT}}/vals/ok.yaml"\n',
+    "-f pinned and recorded image": f"{UP} -f vals/pinned.yaml\n",
+    "-f deployed pin": f"{UP} -f vals/deployed.yaml\n",
+    "-f pull policy only": f"{UP} -f vals/policy.yaml\n",
+    "literal array": 'A=(-f vals/ok.yaml --set "baseDomain=${D:-local.beluga.internal}")\n'
+                     'helm template x "${BELUGA_ROOT}/gitops/charts/c" "${A[@]}" --namespace ns | kubectl apply -f -\n',
+    "literal array appended": 'A=(-f vals/ok.yaml)\nif [ -n "$FULL" ]; then\n  A+=(-f vals/pinned.yaml)\nfi\n'
+                              'helm template x gitops/charts/c "${A[@]}"\n',
+    "local template to a file": "helm template gitops/charts/c --set lakekeeper.openfga.enabled=true > \"$TMP/on.yaml\"\n",
+    "template with stderr redirect": "helm template x gitops/charts/c 2>&1 | grep -q kind\n",
+    "release and chart variables": 'helm template "${chart}" "${BELUGA_ROOT}/gitops/charts/${chart}" '
+                                   '--show-only templates/x.yaml | kubectl apply -f -\n',
+    "-- ends the options": f"{UP} -- --set\n",
+    "helm in a message": 'log_info "helm upgrade --install x --set image.tag=v2"\n',
+    "helm lint": "helm lint gitops/charts/c --set image.tag=v2\n",
+    "kubectl -f after the pipe": "helm template x gitops/charts/c | kubectl apply -f -\n",
+}
+
+
+class ShellTests(Base):
+    def test_shell_overrides_fail_closed(self):
+        self.assertAllFail("sh", SHELL_FAIL)
+
+    def test_shell_overrides_that_pass(self):
+        self.assertAllPass("sh", SHELL_PASS)
+
+    def test_pinned_override_is_a_checked_reference(self):
+        refs, errors = pin.shell_image_refs(REL["sh"], f"{UP} --set image={BUSYBOX}\n", root=self.root)
+        self.assertEqual(errors, [])
+        self.assertEqual(refs, [(1, "helm --set image", BUSYBOX)])
+        unrecorded = pin.evaluate_bootstrap_lock({REL["sh"]: refs}, {}, {})
+        self.assertTrue(any("not recorded in VERSIONS.md" in e for e in unrecorded), unrecorded)
+
+
+MAKE_FAIL = {
+    "recipe --set tag": "deploy:\n\thelm upgrade --install x repo/c --version 1.2.3 --set image.tag=v2\n",
+    "recipe make variable": "deploy:\n\thelm upgrade --install x repo/c --version 1.2.3 --set image.tag=$(TAG)\n",
+    "recipe @ prefix, template piped": "apply:\n\t@helm template x gitops/charts/c --set image.tag=v2 | kubectl apply -f -\n",
+    "recipe values variable": "deploy:\n\thelm upgrade --install x repo/c --version 1.2.3 -f $(VALUES)\n",
+    "recipe post-renderer": "deploy:\n\thelm template x gitops/charts/c --post-renderer ./p.sh\n",
+}
+MAKE_PASS = {
+    "make validate render": "validate:\n\thelm template gitops/charts/beluga-platform > /dev/null\n",
+    "recipe other key": "deploy:\n\thelm upgrade --install x repo/c --version 1.2.3 --set webhook.create=false\n",
+    "recipe repository values": "deploy:\n\thelm upgrade --install x repo/c --version 1.2.3 -f vals/ok.yaml\n",
+}
+
+
+class MakefileTests(Base):
+    def test_makefile_overrides_fail_closed(self):
+        self.assertAllFail("mk", MAKE_FAIL)
+
+    def test_makefile_overrides_that_pass(self):
+        self.assertAllPass("mk", MAKE_PASS)
+
+    def test_makefile_and_demo_are_scanned(self):
+        root = make_root()
+        self.addCleanup(shutil.rmtree, root, True)
+        (root / "Makefile").write_text(MAKE_FAIL["recipe --set tag"], encoding="utf-8")
+        (root / "demo").mkdir()
+        (root / "demo" / "up.sh").write_text(SHELL_FAIL["--set image.tag"], encoding="utf-8")
+        (root / "manager").mkdir()
+        (root / "manager" / "ops.mk").write_text(MAKE_FAIL["recipe values variable"], encoding="utf-8")
+        errors = pin.scan_bootstrap_images(root, VERSIONS, (0, 0))
+        for rel in ("Makefile", "demo/up.sh", "manager/ops.mk"):
+            self.assertTrue(any(e.startswith(f"{rel}:") and "D-UPS-25" in e for e in errors), (rel, errors))
+
+
+PY_FAIL = {
+    "command list --set": PY + "subprocess.run(['helm', 'upgrade', '--install', 'x', 'repo/c', '--set', 'image.tag=v2'])\n",
+    "command list f-string value": PY + "v = sys.argv[1]\n"
+                                   "subprocess.run(['helm', 'install', 'x', 'repo/c', '--set', f'image.tag={v}'])\n",
+    "command list argv value": PY + "subprocess.run(['helm', 'install', 'x', 'repo/c', '--set', "
+                               "'image=' + sys.argv[1]])\n",
+    "command list opaque splice": PY + "subprocess.run(['helm', 'upgrade', '--install', 'x', 'repo/c', *sys.argv[1:]])\n",
+    "command list -f stdin": PY + "subprocess.run(['helm', 'template', 'x', 'c', '-f', '-'], input=b'')\n",
+    "command list post-renderer": PY + "subprocess.run(['helm', 'template', 'x', 'c', '--post-renderer', './p'])\n",
+    "command list values file": PY + "subprocess.run(['helm', 'upgrade', '--install', 'x', 'repo/c', '-f', "
+                                "'vals/tag.yaml'])\n",
+    "folded list": PY + "cmd = ['helm', 'upgrade', '--install', 'x', 'repo/c']\ncmd += ['--set', 'image.tag=v2']\n"
+                   "subprocess.run(cmd)\n",
+    "shell string": PY + "subprocess.run('helm upgrade --install x repo/c --set image.tag=v2', shell=True)\n",
+    "wrapper call --set": WRAP + "helm('upgrade', '--install', 'x', 'repo/c', '--set', 'image.tag=v2')\n",
+    "wrapper call opaque splice": WRAP + "helm('upgrade', '--install', 'x', 'repo/c', *sys.argv[1:])\n",
+    "wrapper call -f stdin": WRAP + "helm('install', 'x', 'repo/c', '-f', '-')\n",
+}
+PY_PASS = {
+    "render with appended arguments": PY + "def render(chart, extra=None):\n"
+                                      "    command = ['helm', 'template', chart, 'gitops/charts/' + chart]\n"
+                                      "    if extra:\n        command.extend(extra)\n"
+                                      "    return subprocess.run(command, capture_output=True)\n",
+    "render with a starred splice": PY + "def render(chart, *extra):\n"
+                                    "    return subprocess.run(['helm', 'template', chart, *extra])\n",
+    "render with -f in a loop": PY + "def render(values):\n"
+                                "    command = ['helm', 'template', 'd', 'gitops/charts/d', '--namespace', 'ns']\n"
+                                "    for value in values:\n        command += ['-f', str(value)]\n"
+                                "    return command\n",
+    "error message": PY + "chart, err = 'c', 'e'\nraise SystemExit(f'helm template {chart} failed: {err}')\n",
+    "other key": PY + "subprocess.run(['helm', 'upgrade', '--install', 'x', 'repo/c', '--set', 'webhook.create=false'])\n",
+    "pinned and recorded": PY + f"subprocess.run(['helm', 'install', 'x', 'repo/c', '--set', 'image={BUSYBOX}'])\n",
+    "wrapper call read": WRAP + "helm('version', '--short')\n",
+}
+
+
+class PythonTests(Base):
+    def test_python_overrides_fail_closed(self):
+        self.assertAllFail("py", PY_FAIL)
+
+    def test_python_overrides_that_pass(self):
+        self.assertAllPass("py", PY_PASS)
+
+
+class RepositoryTests(unittest.TestCase):
+    def test_repository_helm_invocations_pass(self):
+        errors = [e for e in pin.scan_bootstrap_images() if "D-UPS-25" in e]
+        self.assertEqual(errors, [])
+
+    def test_repository_invocations_are_seen(self):
+        """The bootstrap's helm lines are parsed: the beluga-data render reads the profile values files."""
+        text = (ROOT / "scripts/gitops/01-argocd-bootstrap.sh").read_text(encoding="utf-8")
+        arrays, rebound = pin._helm_arrays(text)
+        self.assertIn("DATA_PROFILE_VALUES", arrays)
+        self.assertNotIn("DATA_PROFILE_VALUES", rebound)
+        self.assertIn("${BELUGA_ROOT}/gitops/values/profile-full.yaml", arrays["DATA_PROFILE_VALUES"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

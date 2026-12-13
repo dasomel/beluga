@@ -63,7 +63,7 @@ class BootstrapImageLockTests(unittest.TestCase):
     def copy_tree(self) -> Path:
         tmp = Path(tempfile.mkdtemp(prefix="bootstrap-lock-"))
         self.addCleanup(shutil.rmtree, tmp, True)
-        for top in ("scripts", "csp", "tests"):
+        for top in ("scripts", "csp", "tests", "gitops"):  # gitops: helm values files the bootstrap reads (D-UPS-25)
             shutil.copytree(ROOT / top, tmp / top, ignore=shutil.ignore_patterns("__pycache__", ".terraform"))
         return tmp
 
@@ -86,6 +86,7 @@ class BootstrapImageLockTests(unittest.TestCase):
                 pin.python_image_refs if path.name.endswith(".py") else pin.shell_image_refs)  # D-UPS-20: Python
             refs, errors = scanner(rel, path.read_text(encoding="utf-8"))
             self.assertEqual(errors, [], rel)
+            refs = [r for r in refs if not r[1].startswith(pin.HELM_VALUES_KIND)]  # D-UPS-25: chart values re-read
             if refs:
                 found[rel] = [ref for _n, _k, ref in refs]
         self.assertEqual(found, {rel: [ref] for rel, ref in EXPECTED.items()})

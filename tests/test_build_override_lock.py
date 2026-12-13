@@ -38,7 +38,7 @@ OTHER_BASE = "python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510
 WORKFLOW = ".github/workflows/dbt-image.yml"
 COMPOSE = "manager/compose.yaml"
 CURL = "curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13"
-COPIED = ("scripts", "csp", "tests", "images", "demo", ".github", "manager")
+COPIED = ("scripts", "csp", "tests", "images", "demo", ".github", "manager", "gitops")  # gitops: helm values files (D-UPS-25)
 IGNORE = shutil.ignore_patterns("node_modules", ".terraform", "__pycache__", "dist", "coverage")
 
 

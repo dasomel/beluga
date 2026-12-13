@@ -62,7 +62,7 @@ class Base(unittest.TestCase):
     def copy_tree(self) -> Path:
         tmp = Path(tempfile.mkdtemp(prefix="image-lock-followups-"))
         self.addCleanup(shutil.rmtree, tmp, True)
-        for top in ("scripts", "csp", "tests"):
+        for top in ("scripts", "csp", "tests", "gitops"):  # gitops: helm values files the bootstrap reads (D-UPS-25)
             shutil.copytree(ROOT / top, tmp / top, ignore=shutil.ignore_patterns("__pycache__", ".terraform"))
         return tmp
 
