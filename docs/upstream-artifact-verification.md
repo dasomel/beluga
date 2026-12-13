@@ -884,17 +884,67 @@ This section supersedes the rows and statements below where they disagree; secti
     not track (a parameter, `self.x`) fails. (Low) `cmd[:]`, `list(cmd)` and `cmd.copy()` are resolved as `cmd` when
     spliced (`subprocess.run(cmd[:] + ["--image", x])` now fails).
   - *What it does not prove:* a list changed through another name the gate cannot see (passed to a function that
-    mutates it, `getattr(x, "append")`, `operator.iadd`), a splice of a parameter or a call result (a wrapper such as
-    `def kubectl(*args): run(["kubectl", *args])` in `scripts/common/live_checks.py`: its callers are function calls,
-    not command lists), a container dict built by `dict(...)`, a comprehension or a function return value and later
+    mutates it, `getattr(x, "append")`, `operator.iadd`), a splice of a call result (a splice of a parameter, the
+    command-wrapper form, is closed by D-UPS-22 below), a container dict built by `dict(...)`, a comprehension or a function return value and later
     applied, a container dict without a `name` key placed under `containers` through a second variable or call
     (`cs = [c]; {"containers": cs}`, `spec.setdefault("containers", []).append(c)`, `spec["containers"][0] = c`), and
     arguments appended to the allowed `helm template`/`kubectl get` heads (a `helm --set image=...` is outside the
     gate's claimed scope, as before). Changes are attributed to a list by name across the whole file (conservative:
     a same-named list in another function can only add failures); only a rebinding to a non-literal is limited to the
     function that binds the list.
+- **D-UPS-22, Python command wrappers (#103, 2026-12-14):** closes the wrapper limit D-UPS-21 left open. Fail closed;
+  no version, tag or digest changes and no `VERSIONS.md` row is added. No call in the repository was a bypass.
+  - *Gap closed:* `def kubectl(*args, ...): return subprocess.check_output(["kubectl", "--request-timeout=30s",
+    *args], ...)` in `scripts/common/live_checks.py` builds a command list from its parameter, so a call such as
+    `kubectl("-n", "x", "run", "p", "--image", sys.argv[1])`, in the same file or in a file that imports it
+    (`scripts/ops/pipeline_e2e.py` does: `from live_checks import kubectl`), was a function call, not a command list,
+    and passed.
+  - *Rule (`check-pin-enforcement.py`, `_py_wrappers`):* a function (module-level, nested or a method) that splices
+    one of its own parameters into a command list is a wrapper: `[<head>, *p, <tail>]`, `[<head>] + p` (also
+    `list(p)`, `tuple(p)`, `p[:]`, `p.copy()`), `x += p`/`x.extend(p)` onto a list bound once, and a `*args` used as a
+    whole (`subprocess.run(args)`: the call's arguments are the whole command). The head must start with a
+    `PY_COMMANDS` command (`["git", *args]` is no wrapper). Each call of a wrapper (same file by name or
+    `self.`/`cls.`; another scanned file through `from M import f [as g]`, `import M [as a]` then `a.f(...)`,
+    `from P import M`, or a relative import; a module name matches every scanned file under `scripts/`/`csp/` whose
+    dotted path ends with it) is scanned as one command line: head, the call's arguments for the parameter (the
+    positional arguments after the named ones for a vararg; the positional or keyword argument for a list
+    parameter), tail. So a non-literal or unchecked image fails and a pinned literal or checked `*IMAGE*` constant
+    passes, as in any command list. A `*x` argument whose list D-UPS-21 resolved is expanded; any other
+    (`*sys.argv[1:]`) fails only when the known words before a `--` hold an image flag or an image-running subcommand
+    (`run`, `create`, `debug`, `set`, `patch`, `pull`) of a known command. A call ending in a bare `--image` fails. A
+    parameter spliced into another call (`kafka_probe(*args)` in `scripts/ops/pipeline_e2e.py` passes its arguments
+    on to `kubectl`) or after a non-literal first item (`[exe, *args]`) is not modelled: a call of that wrapper fails
+    when any argument is an image flag literal (`--image`, `--image=...`, also an f-string or an item of a list
+    argument).
+  - *Design decision:* map each wrapper to its literal head once (a per-file pre-pass over every scanned Python file,
+    keyed by file and function name) and reuse the existing command-line checks at each call. Alternatives: (a) fail
+    every wrapper definition: `live_checks.kubectl` is the shared live-test transport used by many reads and execs;
+    (b) inter-procedural data flow (follow `kafka_probe` into `kubectl` and fold the heads): exact for pass-through
+    wrappers, but a fixpoint over files for one form the repository uses only for `exec`; (c) treat an opaque `*x`
+    at a call as always failing: `kafka_probe` itself calls `kubectl(..., "exec", ..., *args)`, a false positive on
+    a command that cannot run an image.
+  - *Tests (`make validate`):* `DUps22Tests` in `tests/test_image_lock_followups.py` (6 tests, 45 in the file): 23
+    same-file forms (argv, a parameter, a tag-only literal and an f-string after `--image`, a bare trailing `--image`,
+    opaque splices into `run`/`set image`/next to `--image`, `docker` and tuple heads, `["kubectl"] + list(args)`, a
+    list parameter positional, by keyword and through a variable, a resolved `*a`, a head holding `run`, a
+    command-name constant, a vararg used whole, a nested and a method wrapper, a pass-through wrapper with `--image`
+    and with an f-string, a non-literal head), 10 import forms (`from live_checks import kubectl`,
+    `from common.live_checks import ...`, aliased, aliased with an f-string, `import live_checks`, `import ... as lc`,
+    a dotted module attribute, `from common import live_checks`, an opaque splice, the imported `kafka_probe`) and 2
+    new-module forms (a relative import, a module attribute) fail; a pinned constant, a pinned literal, a pinned
+    constant through a list parameter, the `live_checks` and `pipeline_e2e` call patterns, an opaque splice after
+    `--`, an opaque `get`, a `git` wrapper and a `print`-style vararg pass, an imported wrapper with a pinned
+    constant needs and then passes with its `VERSIONS.md` record, and the repository passes unchanged. Against the
+    D-UPS-21 gate (`3edf235`) 32 of the 35 must-fail cases pass (the three f-string `--image=` forms already failed
+    there because the f-string is scanned on its own; they stay as regression cover).
+  - *What it does not prove:* a wrapper reached through another name (`run = kubectl`, `functools.partial`,
+    `getattr`, a callback argument, `from M import *`), a lambda, a call through an instance attribute other than `self`/`cls`, a
+    wrapper defined outside the scanned Python files (`scripts/ci/`, tests, installed packages), a fully opaque call
+    (`kubectl(*sys.argv[1:])`: no known word names a subcommand or flag) and an opaque splice into a pass-through
+    wrapper without an image flag literal (`kafka_probe(*sys.argv[1:])`). A module name is matched by path suffix,
+    not by the importing script's real `sys.path` (conservative: an extra match only adds checks).
 
-**Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16, D-UPS-17, D-UPS-18, D-UPS-19, D-UPS-20 and D-UPS-21): the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the 29 deployed tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (31 listed, of which the Barman overlay replaces 2 with digests; inventoried, not pinned: owner decision D9),
+**Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16, D-UPS-17, D-UPS-18, D-UPS-19, D-UPS-20, D-UPS-21 and D-UPS-22): the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the 29 deployed tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (31 listed, of which the Barman overlay replaces 2 with digests; inventoried, not pinned: owner decision D9),
 and apt packages (signed by the OS package
 manager, not by this repository). The Vagrant box is pinned and checked against the lock by the `scripts/up.sh` preflight (D-UPS-13); Vagrant itself verifies the catalog checksum.
 
@@ -939,7 +989,9 @@ manager, not by this repository). The Vagrant box is pinned and checked against 
 12. **D-UPS-21 complete (#103):** Python command lists built step by step, container dicts reached through a variable,
    `**` or a `containers` append, and `xargs`-run `kubectl patch` are under the bootstrap image lock (see the D-UPS-21
    bullet above).
-13. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
+13. **D-UPS-22 complete (#103):** calls of Python command wrappers (`live_checks.kubectl(*args)` and the like, in the
+   same file and through imports) are scanned as command lines (see the D-UPS-22 bullet above).
+14. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
    which would remove the last exception.
 
 ### D-UPS-8: hashed pod-start Python locks (2026-12-03)
