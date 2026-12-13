@@ -657,22 +657,46 @@
     재정의는 기본값과 같을 수밖에 없어 게이트가 이해해야 할 코드만 늘어남); (c) digest 형태의 재정의 허용(공격자가 고른
     digest도 리뷰되지 않음). 따라서 다른 SeaweedFS 이미지를 시험하려면 다른 부트스트랩 이미지처럼 대입문과 그
     `VERSIONS.md` 기록을 리뷰된 변경으로 바꿔야 한다.
-  - *테스트(`make validate`):* `tests/test_image_lock_followups.py`(테스트 26개): 태그만이거나 읽을 수 없는 `kubectl patch`
+  - *테스트(`make validate`):* `tests/test_image_lock_followups.py`(테스트 35개): 태그만이거나 읽을 수 없는 `kubectl patch`
     본문(JSON `value`, `--patch=`, YAML flow 본문, 추가된 컨테이너, Secret base64·ConfigMap 데이터, `/data/SIDECAR_IMAGE`의
     JSON 연산, `--patch-file`, `cat`/`echo`/리터럴이 아닌 printf/heredoc에서 온 stdin, `-p "$PATCH"`, `$(...)`, `-f` 대상,
     `copy` 연산, 목록이 아닌 JSON 본문); fsync 재정의와 셸 재정의 형태 열한 가지(여러 줄 문자열 안의 가짜 `fi`, 명령 접두, heredoc 포함); Python 환경 변수 조회, 명령 리스트, 셸
     문자열, 상수, 매니페스트, dict, 키워드 인자와 검증할 수 없는 변형; 따라간 바깥 resources(파일, 디렉터리, 그
     `images:`와 `replacements`), `bases`, 따라갈 수 없는 resources, `fetched_as` 기록 제거, `copy`/`move` 패치 파일; gitlink,
     `.gitmodules`, 프런트엔드 선택 넷, 2 MB `ARG`와 셸 줄(5초 안에 끝남). 고정·기록된 변형은 통과하고, 저장소와 그 실제
-    printf Secret 패치, 무조건 대입도 통과한다. D-UPS-19 머지(`a808cfc`)에서 이 파일은 실패 72개이고, 오탐 없음 테스트
-    셋은 거기서도 통과한다. `tests/test_bootstrap_image_lock.py`는 이제 Python 파일을 Python 스캐너로 읽는다.
+    printf Secret 패치, 무조건 대입도 통과한다. D-UPS-19 머지(`a808cfc`)에서 이 파일은 이제 실패 129개와 오류 37개이고(오류는 리뷰
+    Python 사례: `a808cfc`에는 Python 스캐너가 없음), 오탐 없음 테스트 넷은 거기서도 통과한다. `tests/test_bootstrap_image_lock.py`는 이제 Python 파일을 Python 스캐너로 읽는다.
+  - *리뷰 수정(`ebf9959` 독립 리뷰):* (H1, 셸) `&&`, `||`, `|`, `\`로 끝나는 줄에 이어지는 줄, 백그라운드(`&`)나 파이프
+    대입, 모든 함수 본문(`f() { ... }`, `f() ( ... )`, 한 줄 포함)은 조건부로 보므로 거기서 대입한 이미지 변수는 검사된
+    대입이 아니다; 리터럴 뒤에 그 이름이 다른 방식으로 나타나면 재바인딩으로 실패한다(`read`, `printf -v`,
+    `for`/`select`, `mapfile`/`readarray`, `getopts`, `unset`, `let`, `+=`, 리터럴 없거나 `-l`/`-n` 같은 변환 플래그가 있는
+    `declare`/`typeset`/`export`/`local`), 첫 검사된 대입 뒤(또는 함수 안)의 `eval`, `source`, `.`도 실패한다. (H1, Python)
+    대문자 `*IMAGE*` 이름은 모든 바인딩이 같은 리터럴의 모듈 수준 `NAME = "<리터럴>"`일 때만 인정된다; 계산된 값(`or`,
+    조건식, 호출, `input()`), `+=`, 언패킹, for/with/walrus/except 대상, 매개변수, `global`, import, `del`, `if`·함수 안의
+    리터럴은 실패한다(`NAME = re.compile("<리터럴>")`은 패턴이지 이미지가 아님). (M1) `kubectl ... patch`에서는 알려진 전역·
+    패치 플래그만 알려진 인자 개수로 받는다; 그 밖의 플래그(`--profile none`, `--vmodule x=2`, `--log-flush-frequency 5s`,
+    `--dry-run server`)가 서브커맨드 앞이나 패치 인자 사이에 있거나 본문 플래그가 둘이면 fail closed다. (M2) kubectl 같은
+    것(`$KUBECTL`, `${KUBECTL_BIN}`, 백틱, `sh -c` 문자열) 옆에 `patch`가 있거나 `patch` 뒤에 패치 본문/타입 플래그가 오는 줄
+    (alias, 래퍼 함수)은 그 단어마다 파싱된 호출이 아니면 실패한다. (M3) printf Secret/ConfigMap 예외는 `image` 검사 전에
+    형식의 단순 이스케이프를 풀고, `\x`, `\u`, 8진 이스케이프, JSON `\u` 이스케이프, `%b`, printf 인자 안의 백슬래시를
+    거부한다(부트스트랩 패치 여섯 개는 여전히 통과). (M4, Python) `+`/`%`/`.format()` 문자열 식은 접은 한 조각으로
+    스캔하고(이미지 자리의 리터럴 아닌 부분은 실패), bytes 리터럴도 스캔하며, 리스트 연결과 모듈 수준 문자열 상수에 든
+    명령 이름(`KUBECTL = "kubectl"`)도 명령 리스트가 되고, `env`, `exec`, `nsenter`, `xargs`, `timeout`, `nice`, `nohup`,
+    `doas`는 명령 접두다; 계산된 키의 환경 변수 조회, `getattr(os, "environ")`, `from os import environ`, 아무 매핑에서나
+    `*IMAGE*` 이름 조회(환경 변수 사본)는 실패하고, `c["image"] = ...`, `V1Container(name, image)`, `containers`/
+    `initContainers` 아래 dict는 이미지 자리다. (Low) `/env/N/value`(또는 이미지 이름을 넣는 `/env/N/name`) JSON 6902 연산은
+    fail closed이고, `syntax` 키가 `docker/dockerfile:1` 하나뿐인 JSON 객체는 허용 형태다. `ReviewRegressionTests`(테스트
+    9개, 파일의 35개 중)는 리뷰어 입력과 이웃 변형을 담으며 `ebf9959`에서 실패 79개다(거기서 이미 실패하던 변형은 회귀
+    방지로 남김).
   - *증명하는 것:* `scripts/`, `csp/`, `tests/` 안에서 `kubectl patch`, Python 스크립트, 로컬 Kustomize resource로 정하는
     이미지도 다른 부트스트랩 이미지와 같은 파일별 기록을 따라야 하고, 이미지 변수는 위 형태로 환경 변수에서 값을 받을 수
     없다. *증명하지 않는 것:* 셸 블록 구조는 논리 줄 단위 휴리스틱이다(키워드를 읽기 전에 따옴표
-    안 텍스트(여러 줄 포함)·주석·heredoc 본문을 가림; `eval`, `source`한 파일, alias는 따라가지 않음);
-    이미지 변수를 쓰는 함수가 최상위 대입보다 먼저 호출되는 경우는 잡지 못한다; 허용된 Secret/ConfigMap stdin 패치에서
-    printf 인자가 채우는 키와 값은 추적하지 않는다; 이 형태들이 드러내지 않는 코드로 조립한 Python 이미지(컨테이너 키 없는
-    dict를 나중에 적용, 실행 시 읽은 값)는 보지 못한다; 허용된 `fetched_as` 파일은 잠긴 업스트림 아티팩트라고 믿는다
+    안 텍스트(여러 줄 포함)·주석·heredoc 본문을 가림; `eval`, `source`한 파일, alias는 따라가지 않지만 이미지 변수가
+    검사되면 실패함); 함수 본문 안의 사용도 다른 사용처럼 파일에서 최상위 대입 뒤에 와야 한다(먼저 정의된 함수는 나중에만
+    호출돼도 실패); M2 검사는 `patch` 단어를 세므로 그 줄에 `patch` 단어 없이 숨긴 패치 호출(변수로 만든 단어)은 보지
+    못한다; 허용된 Secret/ConfigMap stdin 패치에서 printf 인자가 채우는 키와 값은 추적하지 않는다; 이 형태들이 드러내지
+    않는 코드로 조립한 Python 이미지(컨테이너 모양도 아니고 `containers` 키 아래도 아닌 dict를 나중에 적용, 환경 변수 사본의
+    계산된 키, 실행 시 읽은 값)는 보지 못한다; 허용된 `fetched_as` 파일은 잠긴 업스트림 아티팩트라고 믿는다
     (부트스트랩 시 `fetch_verified`가 SHA-256 검사)고 그 이미지는 오버레이가 대체하는 인벤토리 목록이다;
     `# syntax=docker/dockerfile:1`에 본문이 Dockerfile이 아닌 파일은 잠그지 않는다(표준 프런트엔드는 빌드할 수 없음); 이미지
     바이트는 가져오지 않는다.

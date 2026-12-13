@@ -210,8 +210,10 @@ class EnvironmentOverrideTests(Base):
         for label, text in {
             "top level": f"PROBE_IMAGE='{BUSYBOX}'\nrun() {{\n  kubectl run p --image=\"$PROBE_IMAGE\"\n}}\nrun\n",
             "export": f"export PROBE_IMAGE=\"{BUSYBOX}\"\nkubectl run p --image=\"${{PROBE_IMAGE}}\"\n",
-            "function-local": f"f() {{\n  local PROBE_IMAGE='{BUSYBOX}'\n  kubectl run p --image=\"$PROBE_IMAGE\"\n}}\n",
-            "function defined first": f"f() {{\n  kubectl run p --image=\"$PROBE_IMAGE\"\n}}\nPROBE_IMAGE='{BUSYBOX}'\nf\n",
+            "readonly": f"readonly PROBE_IMAGE='{BUSYBOX}'\nkubectl run p --image=\"$PROBE_IMAGE\"\n",
+            "assignment before &&": f"PROBE_IMAGE='{BUSYBOX}' && true\nkubectl run p --image=\"$PROBE_IMAGE\"\n",
+            "early return guard": f"[ -n \"$X\" ] && return 0\nPROBE_IMAGE='{BUSYBOX}'\n"
+                                  "kubectl run p --image=\"$PROBE_IMAGE\"\n",
         }.items():
             with self.subTest(label):
                 refs, errors = pin.shell_image_refs("s.sh", text)
@@ -352,6 +354,184 @@ class KustomizeResourceTests(Base):
                 self.write(tmp, patch, f"- op: {op}\n  from: /spec/template/spec/containers/0\n"
                                        "  path: /spec/template/spec/containers/1\n")
                 self.assertFailsAt(self.scan(tmp), patch, "fail closed")
+
+
+BB_RECORDS = {"s.sh": {("busybox", "1.36"): {BUSYBOX.split("@")[1]}}}
+JSON_IMAGE_OP = '[{"op":"replace","path":"/spec/template/spec/containers/0/image","value":"busybox:1.36"}]'
+SECRET_IMAGE = '{"data":{"SIDECAR_IMAGE":"YnVzeWJveDoxLjM2"}}'
+P_LIT = f"PROBE_IMAGE='{BUSYBOX}'\n"
+P_USE = 'kubectl run p --image="${PROBE_IMAGE}"\n'
+PY_LIT = f'import os, sys, subprocess\nPROBE_IMAGE = "{BUSYBOX}"\n'
+PY_USE = 'subprocess.run(["kubectl", "run", "p", "--image", PROBE_IMAGE])\n'
+
+
+def lock_errors(kind: str, text: str) -> list[str]:
+    """Scanner errors plus record-check errors for one file recorded with the pinned busybox probe image."""
+    refs, errors = (pin.shell_image_refs if kind == "sh" else pin.python_image_refs)("s.sh", text)
+    errors += pin.evaluate_bootstrap_lock({"s.sh": refs} if refs else {}, BB_RECORDS, {})
+    return [e for e in errors if "stale" not in e]
+
+
+class ReviewRegressionTests(unittest.TestCase):
+    """Independent review of D-UPS-20 (ebf9959): every bypass below passed that commit and fails now."""
+
+    def assertAllFail(self, kind: str, cases: dict[str, str]) -> None:
+        for label, text in cases.items():
+            with self.subTest(label):
+                self.assertTrue(lock_errors(kind, text), f"{label} passed the gate:\n{text}")
+
+    def assertAllPass(self, kind: str, cases: dict[str, str]) -> None:
+        for label, text in cases.items():
+            with self.subTest(label):
+                self.assertEqual(lock_errors(kind, text), [], label)
+
+    def test_h1_shell_conditional_and_function_assignments(self):
+        self.assertAllFail("sh", {
+            "&& at the end of a line": f"[ -n \"$USE_DEFAULT\" ] &&\n  {P_LIT}" + P_USE,
+            "|| at the end of a line": f"[ -n \"$PROBE_SET\" ] ||\n  {P_LIT}" + P_USE,
+            "| at the end of a line": f"echo x |\n  {P_LIT}" + P_USE,
+            "backslash then &&": f"[ -n \"$X\" ] \\\n  && {P_LIT}" + P_USE,
+            "never-called function": f"set_image() {{\n  {P_LIT}}}\n" + P_USE,
+            "function called conditionally": f"set_image() {{\n  {P_LIT}}}\n[ -n \"$X\" ] && set_image\n" + P_USE,
+            "one-line function": f"set_image() {{ {P_LIT.strip()}; }}\n" + P_USE,
+            "subshell function body": f"set_image() (\n  {P_LIT})\nset_image\n" + P_USE,
+            "function-local literal": f"f() {{\n  local {P_LIT}  {P_USE}}}\n",
+            "function defined before the assignment": f"f() {{\n  {P_USE}}}\n{P_LIT}f\n",
+            "background assignment": P_LIT.strip() + " &\n" + P_USE,
+            "pipeline assignment": P_LIT.strip() + " | true\n" + P_USE,
+        })
+
+    def test_h1_shell_rebinding_after_the_literal(self):
+        self.assertAllFail("sh", {
+            "read": P_LIT + "read -r PROBE_IMAGE < /tmp/f\n" + P_USE,
+            "printf -v": P_LIT + "printf -v PROBE_IMAGE '%s' \"$OVERRIDE\"\n" + P_USE,
+            "for": P_LIT + "for PROBE_IMAGE in \"$@\"; do :; done\n" + P_USE,
+            "select": P_LIT + "select PROBE_IMAGE in a b; do break; done\n" + P_USE,
+            "mapfile": P_LIT + "mapfile -t PROBE_IMAGE < /tmp/f\n" + P_USE,
+            "readarray": P_LIT + "readarray PROBE_IMAGE < /tmp/f\n" + P_USE,
+            "getopts": P_LIT + "getopts i: PROBE_IMAGE\n" + P_USE,
+            "unset": P_LIT + "unset PROBE_IMAGE\n" + P_USE,
+            "eval": P_LIT + "eval \"PROBE_IMAGE=\\$OVERRIDE\"\n" + P_USE,
+            "eval of a variable": P_LIT + "eval \"$CMD\"\n" + P_USE,
+            "source": P_LIT + ". ./env.sh\n" + P_USE,
+            "source keyword": P_LIT + "source ./env.sh\n" + P_USE,
+            "+=": P_LIT + "PROBE_IMAGE+=\"$SUFFIX\"\n" + P_USE,
+            "declare from a variable": P_LIT + "declare PROBE_IMAGE=\"$OTHER\"\n" + P_USE,
+            "declare -l": P_LIT + "declare -l PROBE_IMAGE\n" + P_USE,
+            "declare -x without a value": P_LIT + "declare -x PROBE_IMAGE\n" + P_USE,
+            "typeset": P_LIT + "typeset PROBE_IMAGE\n" + P_USE,
+            "export without a value": "export PROBE_IMAGE\n" + P_USE,
+            "local without a value": P_LIT + "local PROBE_IMAGE\n" + P_USE,
+            "let": P_LIT + "let PROBE_IMAGE=1\n" + P_USE,
+            "declare -n": P_LIT + "declare -n PROBE_IMAGE=OTHER\n" + P_USE,
+        })
+
+    def test_h1_python_rebinding(self):
+        self.assertAllFail("py", {
+            "BoolOp env override": PY_LIT + 'PROBE_IMAGE = os.getenv("PROBE_REF") or PROBE_IMAGE\n' + PY_USE,
+            "IfExp argv override": PY_LIT + "PROBE_IMAGE = sys.argv[1] if len(sys.argv) > 1 else PROBE_IMAGE\n" + PY_USE,
+            "environ.copy().get": PY_LIT + 'PROBE_IMAGE = os.environ.copy().get("PROBE_IMAGE", PROBE_IMAGE)\n' + PY_USE,
+            "BoolOp only": 'import os\nPROBE_IMAGE = os.getenv("PROBE_REF") or "busybox:1.36"\n'
+                           'POD = {"name": "c", "image": PROBE_IMAGE, "command": ["true"]}\n',
+            "input()": PY_LIT + "PROBE_IMAGE = input()\n" + PY_USE,
+            "augmented": PY_LIT + "PROBE_IMAGE += sys.argv[1]\n" + PY_USE,
+            "tuple unpacking": PY_LIT + "PROBE_IMAGE, x = sys.argv[1], 2\n" + PY_USE,
+            "starred unpacking": PY_LIT + "*PROBE_IMAGE, = sys.argv\n" + PY_USE,
+            "for target": PY_LIT + "for PROBE_IMAGE in sys.argv:\n    pass\n" + PY_USE,
+            "walrus": PY_LIT + "if (PROBE_IMAGE := sys.argv[1]):\n    pass\n" + PY_USE,
+            "with target": PY_LIT + "with open('f') as PROBE_IMAGE:\n    pass\n" + PY_USE,
+            "global rebinding": PY_LIT + "def f():\n    global PROBE_IMAGE\n    PROBE_IMAGE = 'x'\n" + PY_USE,
+            "function parameter": PY_LIT + "def f(PROBE_IMAGE):\n    " + PY_USE,
+            "second different literal": PY_LIT + f'PROBE_IMAGE = "{BUSYBOX.replace("73aa", "0000")}"\n' + PY_USE,
+            "literal inside if": "import sys, subprocess\nif sys.argv[1:]:\n"
+                                 f'    PROBE_IMAGE = "{BUSYBOX}"\n' + PY_USE,
+            "literal in a function": f'import subprocess\ndef f():\n    PROBE_IMAGE = "{BUSYBOX}"\n    ' + PY_USE,
+            "import": "from settings import PROBE_IMAGE\n" + PY_USE,
+            "del": PY_LIT + "del PROBE_IMAGE\n" + PY_USE,
+        })
+        self.assertAllPass("py", {
+            "module constant": PY_LIT + PY_USE,
+            "same literal twice": PY_LIT + f'PROBE_IMAGE = "{BUSYBOX}"\n' + PY_USE,
+            "compiled pattern": 'import re\nIMAGE_ROW_RE = re.compile(r"`([a-z./-]+):([0-9.]+)`")\n',
+        })
+
+    def test_m1_unknown_kubectl_flags_fail_closed(self):
+        self.assertAllFail("sh", {
+            "--profile before patch": f"kubectl --profile none patch deploy x --type=json -p '{JSON_IMAGE_OP}'\n",
+            "--vmodule before patch": f"kubectl --vmodule x=2 patch deploy x --type=json -p '{JSON_IMAGE_OP}'\n",
+            "--log-flush-frequency": f"kubectl --log-flush-frequency 5s patch deploy x --type=json -p '{JSON_IMAGE_OP}'\n",
+            "--profile after patch": f"kubectl patch --profile none secret s --type merge -p '{SECRET_IMAGE}'\n",
+            "--profile before patch, secret": f"kubectl --profile none patch secret s --type merge -p '{SECRET_IMAGE}'\n",
+            "--dry-run with a separate value": f"kubectl patch --dry-run server secret s --type merge -p '{SECRET_IMAGE}'\n",
+            "-p and --patch-file": "kubectl patch deploy x --patch-file evil.json -p '{}'\n",
+            "-p twice": f"kubectl patch deploy x --type=json -p '{JSON_IMAGE_OP}' -p '[]'\n",
+        })
+
+    def test_m2_unparsed_patch_invocations_fail_closed(self):
+        self.assertAllFail("sh", {
+            "backticks": f"x=`kubectl patch deploy x --type=json -p '{JSON_IMAGE_OP}'`\n",
+            "bash -c": "bash -c 'kubectl patch deploy x --type=json -p \"$P\"'\n",
+            "sh -c with a literal body": "sh -c \"kubectl patch deploy x --type=json -p '[]'\"\n",
+            "$KUBECTL": f"\"$KUBECTL\" patch deploy x --type=json -p '{JSON_IMAGE_OP}'\n",
+            "${KUBECTL_BIN}": f"${{KUBECTL_BIN}} patch deploy x --type=json -p '{JSON_IMAGE_OP}'\n",
+            "alias k": f"k patch deploy x --type=json -p '{JSON_IMAGE_OP}'\n",
+            "wrapper function": f"kc() {{ kubectl \"$@\"; }}\nkc patch deploy x --type=json -p '{JSON_IMAGE_OP}'\n",
+        })
+
+    def test_m3_printf_escapes_fail_closed(self):
+        tail = " | kubectl patch secret s --type merge --patch-file /dev/stdin\n"
+        self.assertAllFail("sh", {
+            "\\x escape": "printf '{\"stringData\":{\"SIDECAR_\\x49MAGE\":\"busybox:1.36\"}}'" + tail,
+            "octal escape": "printf '{\"stringData\":{\"SIDECAR_\\111MAGE\":\"busybox:1.36\"}}'" + tail,
+            "\\u escape": "printf '{\"stringData\":{\"SIDECAR_\\u0049MAGE\":\"busybox:1.36\"}}'" + tail,
+            "JSON \\u escape": "printf '{\"stringData\":{\"SIDECAR_\\\\u0049MAGE\":\"busybox:1.36\"}}'" + tail,
+            "%b argument": "printf '{\"stringData\":{\"%b\":\"busybox:1.36\"}}' 'SIDECAR_\\x49MAGE'" + tail,
+            "escaped literal argument": "printf '{\"stringData\":{\"%s\":\"busybox:1.36\"}}' 'SIDECAR_\\u0049MAGE'" + tail,
+        })
+        self.assertAllPass("sh", {
+            "rbac newline": "printf '{\"data\":{\"policy.csv\":\"g, admins, role:admin\\\\n\"}}'"
+                            " | kubectl -n argocd patch configmap argocd-rbac-cm --type merge --patch-file /dev/stdin\n",
+        })
+
+    def test_m4_python_strings_built_from_parts(self):
+        self.assertAllFail("py", {
+            "concatenated shell string": 'import subprocess, sys\nsubprocess.run("kubectl run p --restart=Never --image="'
+                                         ' + sys.argv[1], shell=True)\n',
+            "concatenated patch": 'import subprocess, sys\nsubprocess.run("kubectl patch deploy x --type=json -p \'[{\\"op\\":'
+                                  '\\"replace\\",\\"path\\":\\"/spec/template/spec/containers/0/image\\",\\"value\\":\\""'
+                                  ' + sys.argv[1] + "\\"}]\'", shell=True)\n',
+            "concatenation in a function": 'def f(i):\n    subprocess.run("kubectl run p --image=" + i, shell=True)\n',
+            "shlex.split": 'import shlex\ndef f(i):\n    subprocess.run(shlex.split("kubectl run p --image " + i))\n',
+            "%-format": 'def f(i):\n    subprocess.run("kubectl run p --image=%s" % i, shell=True)\n',
+            "/usr/bin/env prefix": 'def f(i):\n    subprocess.run(["/usr/bin/env", "kubectl", "run", "p", "--image", i])\n',
+            "command name from a variable": 'KUBECTL = "kubectl"\ndef f(i):\n'
+                                            '    subprocess.run([KUBECTL, "run", "p", "--image", i])\n',
+            "list concatenation": 'def f(i):\n    subprocess.run(["kubectl"] + ["run", "p", "--image", i])\n',
+            "bytes": 'import subprocess\nsubprocess.run(b"kubectl run p --image=busybox:1.36", shell=True)\n',
+            "environ imported by name": 'from os import environ\nimg = environ.get("PROBE_IMAGE")\n',
+            "computed environment key": 'import os\nk = "PROBE_" + "IMAGE"\nimg = os.environ[k]\n',
+            "copied environment": 'import os\ne = dict(os.environ)\nimg = e["PROBE_IMAGE"]\n',
+            "getattr environ": 'import os\nimg = getattr(os, "environ")["PROBE_IMAGE"]\n',
+            "pod dict without container keys": 'def f(i):\n    return {"spec": {"containers": [{"name": "c", "image": i}]}}\n',
+            "item assignment": 'def f(c, i):\n    c["image"] = i\n',
+            "V1Container positional": 'def f(i):\n    return client.V1Container("c", i)\n',
+        })
+
+    def test_l1_env_value_by_index_fails_closed(self):
+        self.assertAllFail("sh", {
+            "env value": "kubectl patch deploy x --type=json -p '[{\"op\":\"replace\","
+                         "\"path\":\"/spec/template/spec/containers/0/env/0/value\",\"value\":\"busybox:1.36\"}]'\n",
+            "env name": "kubectl patch deploy x --type=json -p '[{\"op\":\"replace\","
+                        "\"path\":\"/spec/template/spec/containers/0/env/0/name\",\"value\":\"SIDECAR_IMAGE\"}]'\n",
+        })
+        errors: list[str] = []
+        pin.json6902_image_refs("p.yaml", [{"op": "replace", "path": "/spec/template/spec/containers/0/env/1/value",
+                                            "value": "x"}], errors)
+        self.assertTrue(errors)
+
+    def test_l3_allowed_json_syntax_key(self):
+        self.assertFalse(pin.is_dockerfile_content('{"syntax": "docker/dockerfile:1", "x": 1}\n'))
+        self.assertTrue(pin.is_dockerfile_content('{"syntax": "docker/dockerfile:1", "SYNTAX": "evil/fe:1"}\n'))
 
 
 class ContentLockFollowupTests(unittest.TestCase):

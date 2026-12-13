@@ -773,7 +773,7 @@ This section supersedes the rows and statements below where they disagree; secti
     the default, so it adds nothing but code the gate must understand); (c) allow an override that is digest-shaped
     (an attacker-chosen digest is still unreviewed). Testing another SeaweedFS image is therefore a reviewed change of
     the assignment and its `VERSIONS.md` record, like every other bootstrap image.
-  - *Tests (`make validate`):* `tests/test_image_lock_followups.py` (26 tests): tag-only or unreadable `kubectl patch`
+  - *Tests (`make validate`):* `tests/test_image_lock_followups.py` (35 tests): tag-only or unreadable `kubectl patch`
     bodies (JSON `value`, `--patch=`, YAML flow body, added container, Secret base64 and ConfigMap data, JSON op on
     `/data/SIDECAR_IMAGE`, `--patch-file`, stdin from `cat`/`echo`/a non-literal printf/a heredoc, `-p "$PATCH"`,
     `$(...)`, `-f` target, `copy` op, non-list JSON body); the fsync override and eleven shell override forms (a fake `fi` inside a multi-line string, a command prefix and a heredoc among them); Python
@@ -782,17 +782,47 @@ This section supersedes the rows and statements below where they disagree; secti
     resources, the `fetched_as` record removed, `copy`/`move` patch files; a gitlink, `.gitmodules`, four frontend
     selectors and a 2 MB `ARG` and shell line (bounded under 5 s). Pinned and recorded variants pass, and the
     repository, its real printf Secret patches and unconditional assignments pass. Against the D-UPS-19 merge
-    (`a808cfc`) the file gives 72 failures; the three no-false-positive tests pass there.
+    (`a808cfc`) the file now gives 129 failures and 37 errors (the errors: review Python cases, `a808cfc` has no
+    Python scanner); the four no-false-positive tests pass there.
     `tests/test_bootstrap_image_lock.py` now reads Python files with the Python scanner.
+  - *Review fixes (independent review of `ebf9959`):* (H1, shell) a line that continues a line ending in `&&`, `||`,
+    `|` or `\`, a backgrounded (`&`) or piped assignment, and every function body (`f() { ... }`, `f() ( ... )`, also
+    one-line) count as conditional, so an image variable assigned there or used in a function is not a checked
+    assignment; after the literal, any other appearance of the name rebinds it and fails (`read`, `printf -v`,
+    `for`/`select`, `mapfile`/`readarray`, `getopts`, `unset`, `let`, `+=`, `declare`/`typeset`/`export`/`local`
+    without a literal or with a transforming flag such as `-l`/`-n`), and an `eval`, `source` or `.` after the first
+    checked assignment (or in a function) fails. (H1, Python) an upper-case `*IMAGE*` name counts only when every
+    binding of it is a module-level `NAME = "<literal>"` with the same literal; a computed value (`or`, conditional
+    expression, call, `input()`), `+=`, unpacking, a for/with/walrus/except target, a parameter, `global`, an import,
+    `del` or a literal nested in `if`/a function fails (`NAME = re.compile("<literal>")` is a pattern, not an image).
+    (M1) on `kubectl ... patch` only known global and patch flags with their known arity are accepted; any other flag
+    (`--profile none`, `--vmodule x=2`, `--log-flush-frequency 5s`, `--dry-run server`) before the subcommand or among
+    the patch arguments, and a second body flag, fail closed. (M2) a line that names `patch` next to something
+    kubectl-like (`$KUBECTL`, `${KUBECTL_BIN}`, a backtick or `sh -c` string), or a `patch` word followed by a patch
+    body/type flag (an alias, a wrapper function), fails unless each such word is a parsed invocation. (M3) the printf
+    Secret/ConfigMap exception decodes the format's simple escapes before the `image` test and rejects `\x`, `\u`,
+    octal escapes, a JSON `\u` escape, `%b` and a backslash in a printf argument (the six bootstrap patches still
+    pass). (M4, Python) a `+`/`%`/`.format()` string expression is scanned as one folded fragment (a non-literal part
+    in an image position fails), bytes literals are scanned, list concatenation and a command name held in a
+    module-level string constant (`KUBECTL = "kubectl"`) make a command list, `env`, `exec`, `nsenter`, `xargs`,
+    `timeout`, `nice`, `nohup`, `doas` are command prefixes, an environment lookup with a computed key, `getattr(os,
+    "environ")`, `from os import environ` and a lookup of an `*IMAGE*` name on any mapping (an environment copy) fail,
+    and `c["image"] = ...`, `V1Container(name, image)` and a dict listed under `containers`/`initContainers` are image
+    positions. (Low) a JSON 6902 op on `/env/N/value` (or an `/env/N/name` that names an image) fails closed, and a
+    JSON object whose only `syntax` key is `docker/dockerfile:1` is the allowed form. `ReviewRegressionTests` (9
+    tests, part of the 35 in the file) hold the reviewer inputs and neighbouring variants; against `ebf9959` they
+    record 79 failures (the variants that already failed there are kept as regression cover).
   - *What it proves:* among `scripts/`, `csp/` and `tests/`, an image set through `kubectl patch`, a Python script or
     a local Kustomize resource is held to the same per-file record as any other bootstrap image, and an image variable
     cannot take its value from the environment through the forms above. *What it does not prove:* the shell block
     structure is a heuristic over logical lines (quoted text, also across lines, comments and heredoc bodies are masked
-    before keywords are read; `eval`, `source`d files and aliases are not followed); a function that uses an image
-    variable and is called before the top-level assignment is not detected; keys and values that
-    the printf arguments of an allowed Secret/ConfigMap stdin patch fill in are not traced; Python images assembled by
-    code these forms do not show (a dict without container keys that is later applied, a value read at run time) are
-    not seen; the accepted `fetched_as` file is trusted to be the locked upstream artifact (`fetch_verified` checks its
+    before keywords are read; `eval`, `source`d files and aliases are not followed but fail once an image variable is
+    checked); a use in a function body must, like any use, come after the top-level assignment in the file
+    (a function defined earlier fails even when it is only called later); the M2 check counts `patch` words, so a patch invocation hidden without the
+    word `patch` on its line (a word built from variables) is not seen; keys and values that the printf arguments of an
+    allowed Secret/ConfigMap stdin patch fill in are not traced; Python images assembled by code these forms do not
+    show (a dict neither container-shaped nor under a `containers` key that is later applied, a computed key on a copy
+    of the environment, a value read at run time) are not seen; the accepted `fetched_as` file is trusted to be the locked upstream artifact (`fetch_verified` checks its
     SHA-256 at bootstrap time) and its images are the inventoried list the overlay replaces; a `# syntax=docker/dockerfile:1`
     file with a non-Dockerfile body is not locked (the standard frontend cannot build it); image bytes are not fetched.
   - *Alternatives not chosen:* (a) fail every `kubectl patch` read from stdin: it would force the bootstrap to put

@@ -263,7 +263,8 @@ def _selects_frontend(text: str) -> bool:
             document = json.loads(text)
         except ValueError:
             document = None
-        if isinstance(document, dict) and any(str(key).lower() == "syntax" for key in document):
+        if isinstance(document, dict) and any(str(key).lower() == "syntax" and value != VD.ALLOWED_SYNTAX
+                                              for key, value in document.items()):
             return True
     for line in VD.split_lines(text):
         stripped = line.strip(VD.GO_SPACE)
@@ -338,7 +339,7 @@ def _content_verdict(text: str, truncated: bool = False) -> bool:
     leading region was read) a first instruction that cannot be decided within the region also counts as True."""
     if _selects_frontend(text):
         return True  # D-UPS-20: a third-party frontend reads the body its own way
-    escapes =ESCAPE_CHARS if _has_escape_directive(text) else ("\\",)
+    escapes = ESCAPE_CHARS if _has_escape_directive(text) else ("\\",)
     for escape in escapes:
         items = list(_instructions(text, escape))
         if truncated and items:
@@ -1257,18 +1258,35 @@ SH_IMAGE_ENV_OVERRIDE = re.compile(r"\$\{(?P<n>[A-Za-z_][A-Za-z0-9_]*)(?P<op>:?[
 SH_ASSIGN_PREFIX = re.compile(r"\s*(?:(?:export|local|readonly|declare(?:\s+-\w+)*)\s+)?")
 SH_HEREDOC_START = re.compile(r"(?<![<\w])<<(?!<)(?P<dash>-?)[ \t]*(?P<q>['\"]?)(?P<w>[A-Za-z_][A-Za-z0-9_]*)(?P=q)")
 SH_FUNCTION_HEADER = re.compile(r"\s*(?:function\s+[A-Za-z_][\w:.-]*(?:\s*\(\s*\))?|[A-Za-z_][\w:.-]*\s*\(\s*\))"
-                                r"\s*(?P<brace>\{)?\s*$")
+                                r"\s*(?P<brace>[{(])?\s*$")
 SH_INLINE_FUNCTION = re.compile(r"\s*(?:function\s+[A-Za-z_][\w:.-]*(?:\s*\(\s*\))?|[A-Za-z_][\w:.-]*\s*\(\s*\))\s*\{")
 SH_SEGMENT_SPLIT = re.compile(r";;|&&|\|\||[;&|]")
 SH_CONTROL_OPEN = frozenset({"if", "while", "until", "for", "select", "case"})
 SH_CONTROL_CLOSE = frozenset({"fi", "done", "esac"})
 KUBECTL_PATCH_HINT = re.compile(r"\bkubectl\b.*\bpatch\b")
-KUBECTL_VALUE_FLAGS = frozenset({
+# Review fix (D-UPS-20): only these flags are understood, each with its arity; any other flag on a `kubectl ... patch`
+# (before or after the subcommand) fails closed, so a value flag the gate does not know cannot shift the positionals.
+KUBECTL_GLOBAL_VALUE_FLAGS = frozenset({
     "-n", "--namespace", "--context", "--kubeconfig", "--cluster", "--user", "-s", "--server", "--token", "--as",
-    "--as-group", "--as-uid", "--request-timeout", "--field-manager", "--subresource", "-o", "--output", "--template",
-    "-l", "--selector", "--type", "-p", "--patch", "--patch-file", "-f", "--filename", "-k", "--kustomize",
-    "--certificate-authority", "--client-certificate", "--client-key", "--tls-server-name", "--cache-dir", "-v",
-    "--v", "--username", "--password"})
+    "--as-group", "--as-uid", "--request-timeout", "--certificate-authority", "--client-certificate", "--client-key",
+    "--tls-server-name", "--cache-dir", "-v", "--v", "--username", "--password"})
+KUBECTL_GLOBAL_BOOL_FLAGS = frozenset({"--insecure-skip-tls-verify", "--match-server-version", "--warnings-as-errors",
+                                       "--disable-compression"})
+KUBECTL_PATCH_VALUE_FLAGS = frozenset({"--type", "-p", "--patch", "--patch-file", "-f", "--filename", "-k",
+                                       "--kustomize", "--field-manager", "--subresource", "-o", "--output",
+                                       "--template"})
+KUBECTL_PATCH_BOOL_FLAGS = frozenset({"--local", "--record", "-R", "--recursive", "--allow-missing-template-keys",
+                                      "--show-managed-fields"})
+KUBECTL_VALUE_FLAGS = KUBECTL_GLOBAL_VALUE_FLAGS | KUBECTL_PATCH_VALUE_FLAGS
+# A `patch` word the gate must account for: as a command word after something kubectl-like, or followed by a patch
+# body/type flag (an alias, a wrapper function, a variable holding kubectl). Each one must be a parsed invocation.
+PATCH_WORD = re.compile(r"(?<![\w./-])patch(?![\w.-])")
+KUBECTL_MENTION = re.compile(r"\bkubectl\b|\$\{?[A-Za-z_]*KUBECTL")
+PATCH_BODY_FLAG = re.compile(r"(?:^|\s)(?:-p|--patch|--patch-file|--type)(?=[=\s'\"]|$)")
+SH_IMAGE_NAME_WORD = re.compile(r"(?<![A-Za-z0-9_])(?:[A-Z_][A-Z0-9_]*)?IMAGE[A-Z0-9_]*(?![A-Za-z0-9_])")
+SH_OPAQUE_COMMANDS = frozenset({"eval", "source", "."})
+SH_LEAD_WORDS = frozenset({"{", "(", "then", "do", "else", "!", "if", "elif", "while", "until", "command", "builtin",
+                           "exec"})
 KUBECTL_DATA_KINDS = {"secret": "Secret", "secrets": "Secret", "configmap": "ConfigMap", "configmaps": "ConfigMap",
                       "cm": "ConfigMap"}
 
@@ -1332,45 +1350,59 @@ def _mask_shell_quotes(line: str, quote: str | None) -> tuple[str, str | None]:
 
 
 def _shell_structure(text: str) -> dict[int, tuple[bool, bool, bool]]:
-    """Logical line number -> (inside a heredoc body, inside a conditional block, inside a function body) (D-UPS-20).
+    """Logical line number -> (inside a heredoc body, conditional, inside a function body) (D-UPS-20).
     A heuristic over logical lines: if/while/until/for/select/case open a conditional block and fi/done/esac close
-    it; a `{` word opens a brace group (a function body when the line is a function header) and `}` closes it."""
+    it; a `{` word opens a brace group (a function body when the line is a function header, also `name() (`) and
+    `}` (`)`) closes it. A line is conditional when it is inside any of these blocks, opens one itself (a one-line
+    `if ...; fi` or `f() { ...; }`), or continues a previous line that ends in `&&`, `||` or `|` (review fix: the
+    assignment then runs only on one branch, or in a pipeline subshell). Function bodies count as conditional: a
+    function may never be called, or be called on one branch only."""
     out: dict[int, tuple[bool, bool, bool]] = {}
     stack: list[str] = []
     heredocs: list[tuple[bool, str]] = []
-    pending_function, quote = False, None
+    pending_function, quote, continued = False, None, False
     for number, raw in _logical_shell_lines(text):
-        state = ("ctl" in stack, "fn" in stack)
+        in_function = any(s.startswith("fn") for s in stack)
+        conditional = bool(stack) or continued
         if heredocs:
-            out[number] = (True, *state)
+            out[number] = (True, conditional, in_function)
             dash, word = heredocs[0]
             if (raw.lstrip("\t") if dash else raw) == word:
                 heredocs.pop(0)
             continue
-        out[number] = (False, *state)
+        depth = len(stack)
+        pushed = False
         line, quote = _mask_shell_quotes(raw, quote)  # keywords inside quotes (also across lines) and comments vanish
         heredocs += [(bool(m.group("dash")), m.group("w")) for m in SH_HEREDOC_START.finditer(raw)
                      if line[m.start():m.start() + 2] == "<<"]
+        tail = line.rstrip()
+        continued = tail.endswith(("&&", "||", "|")) and not tail.endswith(";;")
         header = SH_FUNCTION_HEADER.match(line)
         if header:
             if header.group("brace"):
-                stack.append("fn")
+                stack.append("fnp" if header.group("brace") == "(" else "fn")
             else:
                 pending_function = True
+            out[number] = (False, True, True)
             continue
         for segment in SH_SEGMENT_SPLIT.split(line):
             words = segment.split()
             if not words:
                 continue
-            if pending_function and words[0] == "{":
-                stack.append("fn")
+            if pending_function and words[0] in ("{", "("):
+                stack.append("fnp" if words[0] == "(" else "fn")
+                pushed = True
                 words = words[1:]
             pending_function = False
             inline_function = SH_INLINE_FUNCTION.match(segment)
             if inline_function:
                 stack.append("fn")
+                pushed = True
                 words = segment[inline_function.end():].split()
-            if words and (words[0] in SH_CONTROL_CLOSE or words[0] == "}"):
+            if words and words[0] == ")" and stack and stack[-1] == "fnp":
+                stack.pop()
+                words = words[1:]
+            elif words and (words[0] in SH_CONTROL_CLOSE or words[0] == "}"):
                 if stack:
                     stack.pop()
                 words = words[1:]
@@ -1378,7 +1410,11 @@ def _shell_structure(text: str) -> dict[int, tuple[bool, bool, bool]]:
                 words = words[1:]
             if words and words[0] in SH_CONTROL_OPEN:
                 stack.append("ctl")
-            stack.extend("ctl" for word in words if word == "{")
+                pushed = True
+            if "{" in words:
+                stack.extend("ctl" for word in words if word == "{")
+                pushed = True
+        out[number] = (False, conditional or pushed or len(stack) > depth, in_function or pushed and "fn" in stack)
     return out
 
 
@@ -1399,11 +1435,39 @@ def _stdin_producer(words: list[str], start: int) -> int | None:
     return j + 1 if j + 1 < start else None
 
 
+PRINTF_SIMPLE_ESCAPES = {"\\": "\\", "n": "\n", "t": "\t", "r": "\r", '"': '"', "'": "'", "a": "\a", "b": "\b",
+                         "f": "\f", "v": "\v", "e": "\x1b", "E": "\x1b"}
+
+
+def _printf_decoded(fmt: str) -> str | None:
+    """The printf format with its backslash escapes applied, or None when it uses an escape that can spell any
+    character (\\x, \\u, \\U, octal) or a %b conversion, which expands escapes in its argument (review fix)."""
+    if re.search(r"%[-+ #0]*\d*(?:\.\d+)?b", fmt):
+        return None
+    out, i = [], 0
+    while i < len(fmt):
+        if fmt[i] == "\\" and i + 1 < len(fmt):
+            nxt = fmt[i + 1]
+            if nxt not in PRINTF_SIMPLE_ESCAPES:
+                return None
+            out.append(PRINTF_SIMPLE_ESCAPES[nxt])
+            i += 2
+            continue
+        out.append(fmt[i])
+        i += 1
+    return "".join(out)
+
+
 def _kubectl_patch(where: str, line: str, words: list[str], start: int, args: list[str],
                    errors: list[str]) -> list[str]:
     """Image references one `kubectl patch` sets (D-UPS-20); an unreadable body fails closed (see the rule comment)."""
     body = body_flag = None
     patch_type, from_file, positionals, k = "strategic", False, [], 0
+
+    def fail(reason: str) -> list[str]:
+        errors.append(f"{where}: kubectl patch {reason} — the gate cannot read the image it may set (fail closed) "
+                      "(D-UPS-20)")
+        return []
     while k < len(args):
         word = args[k]
         flag, eq, inline = word.partition("=") if word.startswith("-") else (word, "", "")
@@ -1411,14 +1475,20 @@ def _kubectl_patch(where: str, line: str, words: list[str], start: int, args: li
             value = inline if eq else (args[k + 1] if k + 1 < len(args) else None)
             k += 1 if eq else 2
             if flag in ("-p", "--patch", "--patch-file"):
+                if body_flag is not None:
+                    return fail(f"with more than one body flag ({body_flag} and {flag})")
                 body, body_flag = value, flag
             elif flag == "--type":
                 patch_type = value or ""
             elif flag in ("-f", "--filename", "-k", "--kustomize"):
                 from_file = True
             continue
-        if not word.startswith("-"):
-            positionals.append(word)
+        if flag in KUBECTL_GLOBAL_BOOL_FLAGS | KUBECTL_PATCH_BOOL_FLAGS or (flag == "--dry-run" and eq):
+            k += 1
+            continue
+        if word.startswith("-") and word != "-":
+            return fail(f"with flag {flag!r} the gate does not know (its arity could shift the arguments)")
+        positionals.append(word)
         k += 1
     resource = None if from_file or not positionals else positionals[0].split("/")[0].split(".")[0].lower()
     data_kind = KUBECTL_DATA_KINDS.get(resource or "")
@@ -1427,13 +1497,16 @@ def _kubectl_patch(where: str, line: str, words: list[str], start: int, args: li
         index = _stdin_producer(words, start)
         producer = os.path.basename(words[index]) if index is not None else None
         fmt = words[index + 1] if producer == "printf" and index + 1 < start else ""
+        decoded = _printf_decoded(fmt)
+        literal_args = [w for w in words[index + 2:start] if not _is_operator(w)] if producer == "printf" else []
         if data_kind and body_flag == "--patch-file" and body in ("/dev/stdin", "-") and producer == "printf" \
                 and fmt.startswith("{") and "$" not in fmt and "`" not in fmt \
-                and "image" not in line.lower() and not any(w.startswith("<<") for w in words):
+                and decoded is not None and "\\u" not in decoded.lower() \
+                and not any("\\" in w for w in literal_args) \
+                and "image" not in line.lower() and "image" not in decoded.lower() \
+                and not any(w.startswith("<<") for w in words):
             return []  # a literal printf format piped into a Secret/ConfigMap patch, no image named on the line
-        errors.append(f"{where}: kubectl patch {reason} — the gate cannot read the image it may set (fail closed) "
-                      "(D-UPS-20)")
-        return []
+        return fail(reason)
     if body is None:
         return unreadable("without a -p/--patch body")
     if body_flag == "--patch-file":
@@ -1457,14 +1530,16 @@ def _kubectl_patch(where: str, line: str, words: list[str], start: int, args: li
     return out
 
 
-def _kubectl_patch_refs(rel: str, number: int, line: str, errors: list[str]) -> list[str]:
-    """Image references of every `kubectl ... patch` on a logical line, also inside `$( ... )`."""
+def _kubectl_patch_refs(rel: str, number: int, line: str, errors: list[str]) -> tuple[list[str], int]:
+    """Image references of every `kubectl ... patch` on a logical line, also inside `$( ... )`, and how many patch
+    invocations were parsed (shell_image_refs compares that with the `patch` words on the line)."""
     if not KUBECTL_PATCH_HINT.search(line):
-        return []
-    words, out = _lex_words(line), []
+        return [], 0
+    words, out, parsed = _lex_words(line), [], 0
     for i, word in enumerate(words):
         if word.startswith("$(") and word.endswith(")"):
-            out += _kubectl_patch_refs(rel, number, word[2:-1], errors)
+            inner, count = _kubectl_patch_refs(rel, number, word[2:-1], errors)
+            out, parsed = out + inner, parsed + count
             continue
         if os.path.basename(word) != "kubectl":
             continue
@@ -1473,10 +1548,21 @@ def _kubectl_patch_refs(rel: str, number: int, line: str, errors: list[str]) -> 
             end += 1
         args, k = words[i + 1:end], 0
         while k < len(args) and args[k].startswith("-"):
-            k += 2 if "=" not in args[k] and args[k] in KUBECTL_VALUE_FLAGS else 1
+            flag, eq, _ = args[k].partition("=")
+            if flag in KUBECTL_GLOBAL_VALUE_FLAGS:
+                k += 1 if eq else 2
+            elif flag in KUBECTL_GLOBAL_BOOL_FLAGS:
+                k += 1
+            else:
+                break
         if k < len(args) and args[k] == "patch":
+            parsed += 1
             out += _kubectl_patch(f"{rel}:{number}", line, words, i, args[k + 1:], errors)
-    return out
+        elif k < len(args) and args[k].startswith("-") and "patch" in args[k:]:
+            parsed += 1
+            errors.append(f"{rel}:{number}: kubectl flag {args[k]!r} before the subcommand is not one the gate knows "
+                          "— cannot tell whether it runs a patch (fail closed) (D-UPS-20)")
+    return out, parsed
 
 
 def shell_image_refs(rel: str, text: str,
@@ -1487,20 +1573,30 @@ def shell_image_refs(rel: str, text: str,
     refs: list[tuple[int, str, str]] = []
     errors: list[str] = []
     assigned: dict[str, int] = {}  # name -> line of its first unconditional literal assignment (D-UPS-20)
-    uses: list[tuple[int, str, str, bool]] = []
+    rebound: dict[str, int] = {}  # name -> first line that binds it other than by a literal assignment (review fix)
+    opaque: list[tuple[int, str, bool]] = []  # eval / source / . statements: they can rebind any variable (review fix)
+    uses: list[tuple[int, str, str]] = []
     structure = _shell_structure(text)
+    quote = None
     for number, line in _logical_shell_lines(text):
         in_heredoc, conditional, in_function = structure.get(number, (False, False, False))
         if len(line) > SHLEX_MAX_CHARS:
             errors.append(f"{rel}:{number}: logical line of {len(line)} characters is longer than {SHLEX_MAX_CHARS} — "
                           "not scanned (fail closed) (D-UPS-20)")
             continue
+        masked, quote = (line, quote) if in_heredoc else _mask_shell_quotes(line, quote)
+        code = line if in_heredoc else line[:len(masked)]  # without a trailing comment
         for match in SH_IMAGE_ENV_OVERRIDE.finditer(line):
             if IMAGE_VAR_NAME.fullmatch(match.group("n")):  # the upper-case *IMAGE* names SH_IMAGE_ASSIGN checks
                 errors.append(f"{rel}:{number}: ${{{match.group('n')}{match.group('op')}...}} lets the environment "
                               "supply or replace an image variable — assign a literal instead (fail closed) (D-UPS-20)")
+        assignment_starts: set[int] = set()
         for match in SH_IMAGE_ASSIGN.finditer(line):
             value, name = _unquote(match.group("v")), match.group("name")
+            assignment_starts.add(match.start("name"))
+            flags = "".join(re.findall(r"\s-(\w+)", line[match.start():match.start("name")]))
+            if set(flags) - set("xrg"):
+                rebound.setdefault(name, number)  # declare -l/-u/-n/-a ... transforms or redirects the value
             if not value or "$" in value or "`" in value:
                 errors.append(f"{rel}:{number}: {name}={match.group('v')} is not a literal image reference — cannot "
                               "verify it, and an environment override such as ${X:-<literal>} is not accepted "
@@ -1508,12 +1604,27 @@ def shell_image_refs(rel: str, text: str,
                 continue
             refs.append((number, f"{name}=", value))
             rest = line[match.end():].lstrip()
-            statement = not rest or rest[0] in ";&|#)" or SH_ASSIGN_WORD.match(rest)
+            statement = not rest or rest.startswith((";", "&&", "||", "#")) or SH_ASSIGN_WORD.match(rest)
             if not in_heredoc and not conditional and statement \
                     and SH_ASSIGN_PREFIX.fullmatch(line[:match.start("name")]):
                 assigned.setdefault(name, number)
+        # Review fix (H1): an *IMAGE* name may appear only as a literal assignment (above) or as an expansion ($NAME,
+        # ${NAME}, ${#NAME}, ${!NAME}); any other appearance (read, printf -v, for/select, mapfile/readarray, getopts,
+        # unset, export/declare/local/typeset without a value, NAME+=, inside an eval string, ...) rebinds it.
+        for match in SH_IMAGE_NAME_WORD.finditer(code):
+            before = code[:match.start()]
+            if match.start() in assignment_starts or re.search(r"\$\{?[#!]?$", before):
+                continue
+            rebound.setdefault(match.group(0), number)
+        if not in_heredoc:
+            for segment in SH_SEGMENT_SPLIT.split(masked):
+                words = segment.split()
+                while words and words[0] in SH_LEAD_WORDS:
+                    words = words[1:]
+                if words and words[0] in SH_OPAQUE_COMMANDS:
+                    opaque.append((number, words[0], in_function))
         for match in SH_IMAGE_FLAG.finditer(line):
-            uses.append((number, "--image", _unquote(match.group("v")), in_function))
+            uses.append((number, "--image", _unquote(match.group("v"))))
         for match in SH_IMAGE_KEY.finditer(line):
             if python_strings and line[match.start("k") - 1:match.start("k")] not in ("'", '"') \
                     and not re.search(r":\s", line[match.end("k"):match.start("v") + 1]):
@@ -1528,7 +1639,7 @@ def shell_image_refs(rel: str, text: str,
                     errors.append(f"{rel}:{number}: image: placeholder {match.group('v')} has no printf argument the "
                                   "gate can resolve — cannot verify the image (fail closed) (D-UPS-18)")
                     continue
-            uses.append((number, "image:", value, in_function))
+            uses.append((number, "image:", value))
         set_image = SH_SET_IMAGE.search(line)
         if set_image:
             pairs = [t.strip("\"'") for t in set_image.group("rest").split()]
@@ -1536,7 +1647,7 @@ def shell_image_refs(rel: str, text: str,
             if not pairs:
                 errors.append(f"{rel}:{number}: set image without a literal name=image pair — cannot "
                               "verify it (fail closed) (D-UPS-17)")
-            uses += [(number, "set image", ref, in_function) for ref in pairs]
+            uses += [(number, "set image", ref) for ref in pairs]
         runtime = SH_RUNTIME.search(line)
         if runtime:
             images = []
@@ -1552,22 +1663,46 @@ def shell_image_refs(rel: str, text: str,
             if not images:
                 errors.append(f"{rel}:{number}: container runtime command without an identifiable image (a literal "
                               "repo:tag@sha256 or an *IMAGE* variable) — cannot verify it (fail closed) (D-UPS-17)")
-            uses += [(number, "runtime", image, in_function) for image in images]
-        uses += [(number, "kubectl patch", ref, in_function) for ref in _kubectl_patch_refs(rel, number, line, errors)]
-    for number, kind, value, in_function in uses:
+            uses += [(number, "runtime", image) for image in images]
+        patch_refs, parsed = _kubectl_patch_refs(rel, number, line, errors)
+        uses += [(number, "kubectl patch", ref) for ref in patch_refs]
+        # Review fix (M2): every `patch` command word next to something kubectl-like (also `$KUBECTL`, a backtick or
+        # `sh -c` string) or followed by a patch body/type flag (an alias, a wrapper function) must be an invocation
+        # parsed above.
+        if not in_heredoc and PATCH_WORD.search(code):
+            mentions = len(PATCH_WORD.findall(code)) if KUBECTL_MENTION.search(code) else len(
+                [m for m in PATCH_WORD.finditer(code) if PATCH_BODY_FLAG.search(code[m.end():])])
+            if mentions > parsed:
+                errors.append(f"{rel}:{number}: kubectl patch the gate does not parse (backticks, sh -c, a variable, "
+                              "alias or wrapper function as the command) — cannot read the image it may set "
+                              "(fail closed) (D-UPS-20)")
+    used_names: set[str] = set()
+    for number, kind, value in uses:
         if "$" not in value:
             refs.append((number, kind, value))
             continue
         var = SH_VAR_ONLY.fullmatch(value)
         name = var and (var.group("b") or var.group("n"))
+        if name:
+            used_names.add(name)
         if not name or name not in assigned:
             errors.append(f"{rel}:{number}: {kind} {value!r} is not a literal and not a checked *IMAGE* assignment "
-                          "of this file (an unconditional literal assignment: not inside if/while/case or a brace "
-                          "group, not after &&/||, not a command prefix, not in a heredoc; otherwise the environment "
-                          "can supply the value) — cannot verify the image (fail closed) (D-UPS-17, D-UPS-20)")
-        elif not in_function and assigned[name] > number:
+                          "of this file (an unconditional top-level literal assignment: not inside if/while/case, a "
+                          "function body or a brace group, not after &&/||/|, not a command prefix, not in a "
+                          "heredoc; otherwise the environment can supply the value) — cannot verify the image "
+                          "(fail closed) (D-UPS-17, D-UPS-20)")
+        elif assigned[name] > number:
             errors.append(f"{rel}:{number}: {kind} {value!r} is used before its assignment on line {assigned[name]} — "
                           "until then the environment supplies the value (fail closed) (D-UPS-20)")
+    for name in sorted((set(assigned) | used_names) & set(rebound)):
+        errors.append(f"{rel}:{rebound[name]}: {name} is rebound other than by a literal assignment (read, printf -v, "
+                      "for, mapfile, getopts, unset, declare/export/local without a value, +=, eval, ...) — the "
+                      "checked literal no longer decides the image (fail closed) (D-UPS-20)")
+    first = min(assigned.values(), default=None)
+    for number, command, in_function in opaque:
+        if first is not None and (in_function or number > first):  # one before every assignment is overridden by it
+            errors.append(f"{rel}:{number}: `{command}` can rebind the checked image variable(s) "
+                          f"{', '.join(sorted(assigned))} — not followed (fail closed) (D-UPS-20)")
     return refs, errors
 
 
@@ -1615,6 +1750,15 @@ def json6902_image_refs(rel: str, ops: list, errors: list[str], data_kind: str |
             continue
         path = str(op.get("path", ""))
         last = path.rstrip("/").rsplit("/", 1)[-1]
+        segments = [s for s in path.split("/") if s]
+        if len(segments) >= 3 and segments[-3] == "env" and op.get("op") in ("add", "replace") \
+                and (segments[-1] in ("value", "valueFrom")
+                     or (segments[-1] == "name" and "IMAGE" in str(op.get("value", "")).upper())):
+            # Review fix (L1): an env entry addressed by index; its name (or its value) is not in the patch, so an
+            # *IMAGE* variable cannot be told from any other.
+            errors.append(f"{rel}: JSON patch op {op.get('op')!r} on {op.get('path')!r} sets an env entry by index "
+                          "whose name or value the gate cannot see (fail closed) (D-UPS-20)")
+            continue
         if last in IMAGE_FIELDS:
             value = op.get("value")
             if isinstance(value, str):
@@ -1759,7 +1903,9 @@ def bootstrap_image_paths(root: Path = REPO_ROOT) -> list[Path]:
 # Not seen: an image assembled by code paths these forms do not show (a dict without container keys that is later
 # applied, a value read from a file or an API at run time).
 BOOTSTRAP_PY_DIRS = ("scripts", "csp")
-PY_COMMANDS = frozenset({"kubectl", "docker", "podman", "nerdctl", "crictl", "ctr", "kustomize", "k3s", "helm", "sudo"})
+PY_COMMANDS = frozenset({"kubectl", "docker", "podman", "nerdctl", "crictl", "ctr", "kustomize", "k3s", "helm", "sudo",
+                         "env", "exec", "nsenter", "xargs", "timeout", "nice", "nohup", "doas"})
+PY_REGEX_FACTORIES = frozenset({"compile"})  # `X_IMAGE_RE = re.compile("<literal>")` names a pattern, not an image
 PY_CONTAINER_KEYS = frozenset({"command", "args", "imagePullPolicy", "env", "envFrom", "ports", "resources",
                                "securityContext", "volumeMounts", "workingDir", "livenessProbe", "readinessProbe"})
 PY_LINE_REF = re.compile(r"^(?P<rel>[^:]+):(?P<n>\d+):")
@@ -1767,8 +1913,22 @@ PY_LINE_REF = re.compile(r"^(?P<rel>[^:]+):(?P<n>\d+):")
 
 def _py_env_lookup(node: ast.AST) -> str | None:
     """The constant key of an os.environ/os.getenv lookup, or None."""
-    def is_environ(value: ast.AST) -> bool:
-        return isinstance(value, ast.Attribute) and value.attr == "environ"
+    key = _py_env_key(node)
+    return key.value if isinstance(key, ast.Constant) and isinstance(key.value, str) else None
+
+
+def _py_is_environ(value: ast.AST) -> bool:
+    """os.environ, environ (from os import environ) or getattr(os, "environ")."""
+    if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id == "getattr" \
+            and len(value.args) >= 2 and isinstance(value.args[1], ast.Constant) and value.args[1].value == "environ":
+        return True
+    return (isinstance(value, ast.Attribute) and value.attr == "environ") \
+        or (isinstance(value, ast.Name) and value.id == "environ")
+
+
+def _py_env_key(node: ast.AST) -> ast.AST | None:
+    """The key expression of an os.environ/os.getenv lookup, or None when the node is no such lookup."""
+    is_environ = _py_is_environ
     key = None
     if isinstance(node, ast.Call) and node.args:
         func = node.func
@@ -1777,15 +1937,36 @@ def _py_env_lookup(node: ast.AST) -> str | None:
             key = node.args[0]
     elif isinstance(node, ast.Subscript) and is_environ(node.value):
         key = node.slice
-    return key.value if isinstance(key, ast.Constant) and isinstance(key.value, str) else None
+    return key
+
+
+def _py_image_key(node: ast.AST) -> str | None:
+    """An upper-case *IMAGE* variable name used as a subscript key or the key of .get/.pop/.setdefault on any mapping
+    (review fix, M4: `env = dict(os.environ); env["X_IMAGE"]`), or None."""
+    key = None
+    if isinstance(node, ast.Subscript):
+        key = node.slice
+    elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.args \
+            and node.func.attr in ("get", "pop", "setdefault"):
+        key = node.args[0]
+    if isinstance(key, ast.Constant) and isinstance(key.value, str) and IMAGE_VAR_NAME.fullmatch(key.value):
+        return key.value
+    return None
 
 
 def _py_text(node: ast.AST) -> str | None:
     """A string expression as shell-like text: constants verbatim, a name as ${name}, any other hole as $PYEXPR."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
+    if isinstance(node, ast.Constant) and isinstance(node.value, bytes):
+        return node.value.decode("utf-8", "replace")
     if isinstance(node, ast.Name):
         return "${" + node.id + "}"
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod) and _py_text(node.left) is not None:
+        return PRINTF_SPEC.sub(lambda m: "%" if m.group(0) == "%%" else "$PYEXPR", _py_text(node.left))
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "format" \
+            and isinstance(node.func.value, ast.Constant) and isinstance(node.func.value.value, str):
+        return re.sub(r"\{[^{}]*\}", "$PYEXPR", node.func.value.value)
     if isinstance(node, ast.JoinedStr):
         return "".join(_py_text(v.value if isinstance(v, ast.FormattedValue) else v) or "$PYEXPR" for v in node.values)
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
@@ -1803,8 +1984,131 @@ def _py_word(node: ast.AST) -> str:
     return text if text and not re.search(r"[\s'\"\\;&|<>()`]", text) else '"' + re.sub(r'(["\\`])', r"\\\1", text) + '"'
 
 
+def _py_list_elts(node: ast.AST) -> list[ast.AST] | None:
+    """The items of a list/tuple literal or of a `+` concatenation of them (review fix, M4), or None."""
+    if isinstance(node, (ast.List, ast.Tuple)):
+        return list(node.elts)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _py_list_elts(node.left), _py_list_elts(node.right)
+        if left is not None or right is not None:
+            return (left if left is not None else [node.left]) + (right if right is not None else [node.right])
+    return None
+
+
+def _py_is_string_expr(node: ast.AST) -> bool:
+    """A `+`/`%` expression or a "...".format(...) call built on a str/bytes literal or an f-string (M4)."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mod)):
+        return any(isinstance(n, ast.JoinedStr) or (isinstance(n, ast.Constant) and isinstance(n.value, (str, bytes)))
+                   for n in (node.left, node.right)) or any(_py_is_string_expr(n) for n in (node.left, node.right))
+    return isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "format" \
+        and isinstance(node.func.value, ast.Constant) and isinstance(node.func.value.value, str)
+
+
+def _py_string_parts(node: ast.AST) -> list[ast.AST]:
+    """The literal operands _py_text already folded into a string expression's text (they are not scanned again)."""
+    if isinstance(node, ast.BinOp):
+        out = []
+        for side in (node.left, node.right):
+            if isinstance(side, ast.JoinedStr) or (isinstance(side, ast.Constant) and isinstance(side.value, (str, bytes))):
+                out.append(side)
+            elif isinstance(side, ast.BinOp):
+                out += [side] + _py_string_parts(side)
+        return out
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        return [node.func.value]
+    return []
+
+
+def _py_command_name(node: ast.AST, strings: dict[str, str]) -> str | None:
+    """The first item of a command list: a string literal, or a module-level string constant by name (M4)."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name):
+        return strings.get(node.id)
+    return None
+
+
 def _py_same_field_copy(node: ast.AST, field: str) -> bool:
     return isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and node.slice.value == field
+
+
+def _py_target_names(target: ast.AST) -> list[ast.Name]:
+    if isinstance(target, ast.Name):
+        return [target]
+    if isinstance(target, ast.Starred):
+        return _py_target_names(target.value)
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return [n for elt in target.elts for n in _py_target_names(elt)]
+    return []
+
+
+def _py_image_constants(rel: str, tree: ast.Module, errors: list[str]) -> dict[str, tuple[int, str]]:
+    """Checked *IMAGE* constants: name -> (line, literal) (review fix, H1). A name counts only when every binding of it
+    in the file is a module-level `NAME = "<literal>"` (or annotated) statement with the same literal. Any other
+    binding of an upper-case *IMAGE* name fails: a computed value (BoolOp, IfExp, call, f-string, ...), unpacking, `+=`,
+    a for/with/comprehension/walrus/except target, a function parameter, `global`/`nonlocal`, an import, `del`, or a
+    literal assignment nested under if/try/for/while/with or inside a function. `NAME = re.compile("<literal>")` at
+    module level names a pattern and is neither an error nor a constant."""
+    top = {id(stmt) for stmt in tree.body}
+    literals: dict[str, list[tuple[int, str]]] = {}
+    bad: list[tuple[int, str, str]] = []
+
+    def is_image(name: str) -> bool:
+        return bool(IMAGE_VAR_NAME.fullmatch(name))
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                for name in _py_target_names(target):
+                    if not is_image(name.id):
+                        continue
+                    value = node.value
+                    if not isinstance(target, ast.Name):
+                        bad.append((node.lineno, name.id, "unpacking"))
+                    elif isinstance(value, ast.Constant) and isinstance(value.value, str):
+                        if id(node) in top:
+                            literals.setdefault(name.id, []).append((node.lineno, value.value))
+                        else:
+                            bad.append((node.lineno, name.id, "a literal assignment that is not a module-level "
+                                                              "statement (inside if/try/for/while/with or a function)"))
+                    elif id(node) in top and isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) \
+                            and value.func.attr in PY_REGEX_FACTORIES and value.args \
+                            and isinstance(value.args[0], ast.Constant):
+                        continue
+                    else:
+                        bad.append((node.lineno, name.id, "a value that is not a string literal"))
+        elif isinstance(node, ast.AugAssign):
+            bad += [(node.lineno, n.id, "an augmented assignment") for n in _py_target_names(node.target) if is_image(n.id)]
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+            bad += [(getattr(node, "lineno", getattr(node.target, "lineno", 0)), n.id, "a for target")
+                    for n in _py_target_names(node.target) if is_image(n.id)]
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            bad += [(node.lineno, n.id, "a with target") for item in node.items if item.optional_vars is not None
+                    for n in _py_target_names(item.optional_vars) if is_image(n.id)]
+        elif isinstance(node, ast.NamedExpr):
+            bad += [(node.lineno, n.id, "an assignment expression") for n in _py_target_names(node.target)
+                    if is_image(n.id)]
+        elif isinstance(node, ast.arguments):
+            for arg in node.posonlyargs + node.args + node.kwonlyargs + [a for a in (node.vararg, node.kwarg) if a]:
+                if is_image(arg.arg):
+                    bad.append((arg.lineno, arg.arg, "a function parameter"))
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            bad += [(node.lineno, name, "a global/nonlocal rebinding") for name in node.names if is_image(name)]
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            bad += [(node.lineno, a.asname or a.name.split(".")[0], "an import") for a in node.names
+                    if is_image(a.asname or a.name.split(".")[0])]
+        elif isinstance(node, ast.Delete):
+            bad += [(node.lineno, n.id, "del") for t in node.targets for n in _py_target_names(t) if is_image(n.id)]
+        elif isinstance(node, ast.ExceptHandler) and node.name and is_image(node.name):
+            bad.append((node.lineno, node.name, "an except target"))
+    for name, found in literals.items():
+        if len({value for _line, value in found}) > 1:
+            bad.append((found[1][0], name, "a second, different literal"))
+    for line, name, how in bad:
+        errors.append(f"{rel}:{line}: {name} is bound by {how} — only one module-level string literal can name an "
+                      "image (fail closed) (D-UPS-20)")
+    failed = {name for _line, name, _how in bad}
+    return {name: found[0] for name, found in literals.items() if name not in failed}
 
 
 def python_image_refs(rel: str, text: str) -> tuple[list[tuple[int, str, str]], list[str]]:
@@ -1823,42 +2127,63 @@ def python_image_refs(rel: str, text: str) -> tuple[list[tuple[int, str, str]], 
             skip.add(id(body[0].value))  # a docstring runs nothing
         if isinstance(node, ast.JoinedStr):
             skip.update(id(v) for v in node.values)
-    constants: dict[str, int] = {}
-    lines: list[tuple[int, str]] = []  # (Python line, shell-like line); constants first, as checked assignments
+    constants = _py_image_constants(rel, tree, errors)
+    # (Python line, shell-like line); the checked constants first, as unconditional literal assignments
+    lines = sorted((number, f"{name}={shlex.quote(value)}") for name, (number, value) in constants.items())
+    # Review fix (M4): module-level `NAME = "<literal>"` strings (a command name held in a constant such as
+    # KUBECTL = "kubectl"), and the dicts listed under a containers key (container-shaped whatever their other keys).
+    strings = {t.id: s.value.value for s in tree.body if isinstance(s, ast.Assign) and isinstance(s.value, ast.Constant)
+               and isinstance(s.value.value, str) for t in s.targets if isinstance(t, ast.Name)}
+    container_dicts: set[int] = set()
     for node in ast.walk(tree):
-        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            for target in targets:
-                if not (isinstance(target, ast.Name) and IMAGE_VAR_NAME.fullmatch(target.id)):
-                    continue
-                value = node.value
-                if isinstance(value, ast.Constant) and isinstance(value.value, str):
-                    constants.setdefault(target.id, node.lineno)
-                    lines.append((node.lineno, f"{target.id}={shlex.quote(value.value)}"))
-                elif isinstance(value, (ast.JoinedStr, ast.BinOp, ast.Name, ast.Subscript)) or _py_env_lookup(value):
-                    errors.append(f"{rel}:{node.lineno}: {target.id} is not a string literal — cannot verify the "
-                                  "image (fail closed) (D-UPS-20)")
-    lines.sort()
+        if isinstance(node, ast.Dict):
+            for k, v in zip(node.keys, node.values):
+                if isinstance(k, ast.Constant) and k.value in ("containers", "initContainers", "ephemeralContainers") \
+                        and isinstance(v, (ast.List, ast.Tuple)):
+                    container_dicts.update(id(e) for e in v.elts if isinstance(e, ast.Dict))
     fragments: list[tuple[int, str]] = []
     for node in ast.walk(tree):
-        key = _py_env_lookup(node) if isinstance(node, (ast.Call, ast.Subscript)) else None
+        if id(node) in skip:
+            continue
+        if _py_is_string_expr(node):  # one folded fragment; its parts are not scanned again on their own (M4)
+            fragments.append((node.lineno, _py_text(node) or "$PYEXPR"))
+            skip.update(id(n) for n in _py_string_parts(node))
+            continue
+        key_node = _py_env_key(node) if isinstance(node, (ast.Call, ast.Subscript)) else None
+        key = key_node.value if isinstance(key_node, ast.Constant) and isinstance(key_node.value, str) else None
         if key is not None and "IMAGE" in key.upper():
             errors.append(f"{rel}:{node.lineno}: environment lookup of {key!r} lets the environment supply an image "
                           "(fail closed) (D-UPS-20)")
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in skip:
-            fragments.append((node.lineno, node.value))
+        elif key_node is not None and key is None:
+            errors.append(f"{rel}:{node.lineno}: environment lookup with a computed key — it may name an image "
+                          "variable (fail closed) (D-UPS-20)")
+        elif key_node is None and _py_image_key(node):
+            errors.append(f"{rel}:{node.lineno}: lookup of the image variable name {_py_image_key(node)!r} (a copy "
+                          "of the environment, or a mapping the gate cannot follow) (fail closed) (D-UPS-20)")
+        elts = _py_list_elts(node)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
+            fragments.append((node.lineno, _py_text(node) or ""))
         elif isinstance(node, ast.JoinedStr):
             fragments.append((node.lineno, _py_text(node) or ""))
-        elif isinstance(node, (ast.List, ast.Tuple)) and node.elts and isinstance(node.elts[0], ast.Constant) \
-                and isinstance(node.elts[0].value, str) and os.path.basename(node.elts[0].value) in PY_COMMANDS:
-            fragments.append((node.lineno, " ".join(_py_word(e) for e in node.elts)))
+        elif elts and os.path.basename(_py_command_name(elts[0], strings) or "") in PY_COMMANDS:
+            words = [shlex.quote(_py_command_name(elts[0], strings) or "")] + [_py_word(e) for e in elts[1:]]
+            fragments.append((node.lineno, " ".join(words)))
+            if isinstance(node, ast.BinOp):
+                skip.update(id(n) for n in ast.walk(node) if isinstance(n, (ast.List, ast.Tuple)))
         pairs: list[tuple[str, ast.AST, bool]] = []
         if isinstance(node, ast.Dict):
             keys = {k.value for k in node.keys if isinstance(k, ast.Constant)}
-            pairs = [(k.value, v, bool(keys & PY_CONTAINER_KEYS) or k.value == "imageName")
+            shaped = bool(keys & PY_CONTAINER_KEYS) or id(node) in container_dicts
+            pairs = [(k.value, v, shaped or k.value == "imageName")
                      for k, v in zip(node.keys, node.values) if isinstance(k, ast.Constant) and k.value in IMAGE_FIELDS]
         elif isinstance(node, ast.Call):
             pairs = [(kw.arg, kw.value, True) for kw in node.keywords if kw.arg in IMAGE_FIELDS]
+            func = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            if func == "V1Container" and len(node.args) >= 2:  # V1Container(name, image, ...) (M4)
+                pairs.append(("image", node.args[1], True))
+        elif isinstance(node, ast.Assign):  # c["image"] = ... (M4)
+            pairs = [(t.slice.value, node.value, True) for t in node.targets if isinstance(t, ast.Subscript)
+                     and isinstance(t.slice, ast.Constant) and t.slice.value in IMAGE_FIELDS]
         for field, value, strict in pairs:
             if isinstance(value, ast.Constant) and isinstance(value.value, str):
                 refs.append((value.lineno, f"python {field}", value.value))
