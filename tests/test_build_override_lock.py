@@ -34,7 +34,7 @@ SPEC.loader.exec_module(pin)
 VERSIONS = (ROOT / "VERSIONS.md").read_text(encoding="utf-8")
 DBT = "images/dbt/Dockerfile"
 DBT_BASE = "python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b"
-OTHER_BASE = "python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159"  # demo's pin
+OTHER_BASE = "python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159"  # a python base digest that is not the dbt pin (the pre-#640 demo pin)
 WORKFLOW = ".github/workflows/dbt-image.yml"
 COMPOSE = "manager/compose.yaml"
 CURL = "curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13"
