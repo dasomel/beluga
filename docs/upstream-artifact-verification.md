@@ -862,21 +862,37 @@ This section supersedes the rows and statements below where they disagree; secti
     analysis across branches and functions: much more code for forms the repository does not use, with the same
     fail-closed answer where it gives up; (c) fail any list method call on any name: report generators build
     Markdown line lists with `append`/`extend` in loops.
-  - *Tests (`make validate`):* `DUps21Tests` in `tests/test_image_lock_followups.py` (3 tests, 38 in the file): 23 M1
+  - *Tests (`make validate`):* `DUps21Tests` in `tests/test_image_lock_followups.py` (4 tests, 39 in the file): 23 M1
     forms (the three review inputs, `insert` of the command, an empty list, `x = x + [...]`, a tuple, `docker run`, a
     function body, non-literal `extend`/`+=`, a loop, a branch, slice and item assignment, a computed `insert` index,
     a trailing `--image`, `+` and `*` splices, an alias, a command-name constant, a starred item in the bound list, an
-    annotated binding), 9 M2 forms and 3 `xargs` forms fail;
-    a fold onto a checked constant, the optional-`helm template` pattern, a conditional `kubectl get` flag, report line
-    lists, a report row and a container dict with a checked constant pass. Against the D-UPS-20 gate (`056bbae`,
-    unchanged at `7be680c`) 32 of the 35 failing subtests fail (the three that already failed there, a computed
-    `insert` index, an `imageName` dict and `xargs -I %`, are kept as regression cover).
+    annotated binding), 9 M2 forms, 3 `xargs` forms and the 15 review forms below fail; a fold onto a checked
+    constant, the optional-`helm template` pattern, a conditional `kubectl get` flag, appends after an exempt head,
+    report line lists, a report row and a container dict with a checked constant pass. Against the D-UPS-20 gate
+    (`056bbae`, unchanged at `7be680c`) 47 of the 50 failing subtests fail (the three that already failed there, a
+    computed `insert` index, an `imageName` dict and `xargs -I %`, are kept as regression cover); against `5d34191`
+    (before the review fixes) all 15 review subtests fail.
+  - *Review fixes (independent review of `5d34191`):* (Medium) the `helm template`/`kubectl get` exemption looked only
+    at the initial head, so `cmd = ["kubectl", "get"]; cmd[1] = "run"; cmd.append(sys.argv[1])`, `cmd[1:] =
+    sys.argv[1:]`, a nested `cmd.insert(1, "run")`, `del cmd[1]`/`remove`/`pop` followed by `extend`, and an alias
+    changed through `c2[1] = "run"` passed: the exemption now holds only when every unfoldable change is a pure append
+    (`+=`, `.append`, `.extend`, `.insert` at a literal index of 2 or more); any other change, an alias, a splice and a
+    rebinding to a non-literal in the same function (`cmd = sys.argv[1:]`) revoke it. (Low) a walrus
+    (`cmd := [...]`), a chained assignment (`cmd = base = [...]`), tuple unpacking (`cmd, y = [...], 1`) and an
+    attribute target (`self.cmd = [...]`) now bind a list whose changes are attributed (never folded, so a change of
+    one that names a command or `--image` fails), and a change that hands an `--image` literal to a list the gate does
+    not track (a parameter, `self.x`) fails. (Low) `cmd[:]`, `list(cmd)` and `cmd.copy()` are resolved as `cmd` when
+    spliced (`subprocess.run(cmd[:] + ["--image", x])` now fails).
   - *What it does not prove:* a list changed through another name the gate cannot see (passed to a function that
     mutates it, `getattr(x, "append")`, `operator.iadd`), a splice of a parameter or a call result (a wrapper such as
     `def kubectl(*args): run(["kubectl", *args])` in `scripts/common/live_checks.py`: its callers are function calls,
     not command lists), a container dict built by `dict(...)`, a comprehension or a function return value and later
-    applied, and arguments appended to the allowed `helm template`/`kubectl get` heads (a `helm --set image=...` is
-    outside the gate's claimed scope, as before).
+    applied, a container dict without a `name` key placed under `containers` through a second variable or call
+    (`cs = [c]; {"containers": cs}`, `spec.setdefault("containers", []).append(c)`, `spec["containers"][0] = c`), and
+    arguments appended to the allowed `helm template`/`kubectl get` heads (a `helm --set image=...` is outside the
+    gate's claimed scope, as before). Changes are attributed to a list by name across the whole file (conservative:
+    a same-named list in another function can only add failures); only a rebinding to a non-literal is limited to the
+    function that binds the list.
 
 **Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16, D-UPS-17, D-UPS-18, D-UPS-19, D-UPS-20 and D-UPS-21): the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the 29 deployed tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (31 listed, of which the Barman overlay replaces 2 with digests; inventoried, not pinned: owner decision D9),
 and apt packages (signed by the OS package

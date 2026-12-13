@@ -2118,8 +2118,13 @@ def _py_image_constants(rel: str, tree: ast.Module, errors: list[str]) -> dict[s
 # `list(x)`), or a splice (`["kubectl"] + x`, `["kubectl", *x]`) of a name bound more than once or changed unfoldably.
 # An unfoldable change fails closed when the list's known strings (its literals and the literals of every change) hold
 # an image flag (`--image`, `--image=...`) or a command name, unless every binding of the name starts with a head in
-# PY_IMAGE_FREE_HEADS (`helm template`, `kubectl get`, ...: optional arguments appended to a render or a read). A
-# splice of a name bound once and folded cleanly is replaced by its folded items. A command list whose last item is
+# PY_IMAGE_FREE_HEADS (`helm template`, `kubectl get`, ...: optional arguments appended to a render or a read) and
+# every unfoldable change is a pure append (`+=`, `.append`, `.extend`, `.insert(<int >= 2>, e)`); an item or slice
+# assignment, `del`, another method, an alias, a splice or a rebinding to a non-literal in the same function revokes
+# the exemption (review of 5d34191). A walrus, a chained assignment, tuple unpacking and an attribute target
+# (`self.cmd = [...]`) bind a list whose changes are attributed but never folded; a change that hands an image flag
+# to a list the gate does not track (a parameter, an attribute) fails. A splice of a name bound once and folded
+# cleanly (also as `x[:]`, `list(x)`, `x.copy()`) is replaced by its folded items. A command list whose last item is
 # a bare `--image` fails (its value comes from somewhere the gate does not see).
 PY_LIST_MUTATORS = frozenset({"append", "extend", "insert", "pop", "remove", "clear", "reverse", "sort",
                               "__setitem__", "__delitem__", "__iadd__", "__imul__"})
@@ -2154,12 +2159,81 @@ def _py_single_binding(node: ast.AST) -> tuple[str | None, ast.AST | None]:
     return None, None
 
 
+def _py_list_key(node: ast.AST) -> str | None:
+    """The key a list is held under: a name, or an attribute path such as `self.cmd` (review of 5d34191)."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return ast.unparse(node)
+    return None
+
+
+def _py_spliced_key(node: ast.AST) -> str | None:
+    """The key of a list spliced as itself or as a whole copy: `x`, `x[:]`, `list(x)`, `tuple(x)`, `x.copy()`."""
+    if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice) \
+            and node.slice.lower is None and node.slice.upper is None and node.slice.step is None:
+        return _py_list_key(node.value)
+    if isinstance(node, ast.Call) and not node.keywords:
+        if isinstance(node.func, ast.Name) and node.func.id in ("list", "tuple") and len(node.args) == 1:
+            return _py_list_key(node.args[0])
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "copy" and not node.args:
+            return _py_list_key(node.func.value)
+    return _py_list_key(node)
+
+
+def _py_other_bindings(node: ast.AST) -> list[tuple[str, ast.AST]]:
+    """(key, list literal) bindings _py_single_binding does not fold (review of 5d34191): a walrus, a chained
+    assignment, tuple unpacking and an attribute target. Their changes are attributed but never folded."""
+    out: list[tuple[str, ast.AST]] = []
+    if isinstance(node, ast.NamedExpr):
+        out.append((node.target.id, node.value))
+    elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        for target in targets:
+            if isinstance(target, ast.Attribute) or (isinstance(target, ast.Name) and len(targets) > 1):
+                out.append((_py_list_key(target), node.value))
+            elif isinstance(target, (ast.Tuple, ast.List)) and isinstance(node.value, (ast.Tuple, ast.List)) \
+                    and len(target.elts) == len(node.value.elts):
+                out += [(_py_list_key(t), v) for t, v in zip(target.elts, node.value.elts)
+                        if _py_list_key(t) is not None]
+    return [(k, v) for k, v in out if k is not None and isinstance(v, (ast.List, ast.Tuple))]
+
+
 def _py_blocks(tree: ast.Module):
     for node in ast.walk(tree):
         for field in ("body", "orelse", "finalbody"):
             block = getattr(node, field, None)
             if isinstance(block, list) and block and isinstance(block[0], ast.stmt):
                 yield block
+
+
+def _py_scopes(tree: ast.Module) -> dict[int, int]:
+    """id(node) -> id of the module, function, lambda or class whose own body holds it."""
+    out: dict[int, int] = {}
+    owners = [tree] + [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda,
+                                                                   ast.ClassDef))]
+    for owner in owners:
+        stack = list(ast.iter_child_nodes(owner))
+        while stack:
+            node = stack.pop()
+            out[id(node)] = id(owner)
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                stack += ast.iter_child_nodes(node)
+    return out
+
+
+def _py_pure_append(node: ast.AST, key: str) -> bool:
+    """A change that only adds items after the first two (`+=`, `.append`, `.extend`, `.insert(<int >= 2>, e)`): the
+    one kind an exempt `helm template`/`kubectl get` head keeps its exemption under (review of 5d34191)."""
+    if isinstance(node, ast.AugAssign):
+        return isinstance(node.op, ast.Add) and _py_list_key(node.target) == key
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and _py_list_key(node.func.value) == key:
+        if node.func.attr in ("append", "extend"):
+            return True
+        if node.func.attr == "insert" and node.args:
+            index = node.args[0]
+            return isinstance(index, ast.Constant) and type(index.value) is int and index.value >= 2
+    return False
 
 
 class _PyLists:
@@ -2174,13 +2248,32 @@ class _PyLists:
             name, value = _py_single_binding(node)
             if name is not None and isinstance(value, (ast.List, ast.Tuple)):
                 self.bindings.setdefault(name, []).append(value)
+            for key, literal in _py_other_bindings(node):
+                self.bindings.setdefault(key, []).append(literal)
         for block in _py_blocks(tree):
             self._fold(block, consumed)
-        unfoldable: dict[str, list[ast.AST]] = {}
+        scope = _py_scopes(tree)
+        list_scopes: dict[str, set[int]] = {}
         for node in ast.walk(tree):
-            name = self._change(node)
-            if name in self.bindings and id(node) not in consumed:
-                unfoldable.setdefault(name, []).append(node)
+            name, value = _py_single_binding(node)
+            pairs = ([(name, value)] if name is not None else []) + _py_other_bindings(node)
+            for key, literal in pairs:
+                if isinstance(literal, (ast.List, ast.Tuple)):
+                    list_scopes.setdefault(key, set()).add(scope.get(id(node)))
+        unfoldable: dict[str, list[ast.AST]] = {}
+        rebinds: set[int] = set()
+        for node in ast.walk(tree):
+            for name, rebind in self._changes(node):
+                if rebind:  # a rebinding matters only in a scope that binds the same name to a list literal
+                    if scope.get(id(node)) not in list_scopes.get(name, set()):
+                        continue
+                    rebinds.add(id(node))
+                if name in self.bindings and id(node) not in consumed:
+                    unfoldable.setdefault(name, []).append(node)
+                elif name not in self.bindings and any(isinstance(n, ast.Constant) and isinstance(n.value, str)
+                                                       and _py_is_image_flag(n.value) for n in ast.walk(node)):
+                    errors.append(f"{rel}:{node.lineno}: list {name!r} the gate does not track is given an image "
+                                  "flag — cannot verify the image it may run (fail closed) (D-UPS-21)")
         self.resolved = {name: self.items(lits[0]) for name, lits in self.bindings.items()
                          if len(lits) == 1 and name not in unfoldable}
         for node in ast.walk(tree):
@@ -2189,12 +2282,14 @@ class _PyLists:
                     unfoldable.setdefault(name, []).append(node)
         for name, nodes in sorted(unfoldable.items()):
             known = [self.word(e) for lit in self.bindings[name] for e in self.items(lit)]
-            known += [n.value for c in nodes for n in ast.walk(c) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+            known += [n.value for c in nodes if id(c) not in rebinds for n in ast.walk(c)
+                      if isinstance(n, ast.Constant) and isinstance(n.value, str)]
             heads = [tuple(os.path.basename(self.word(e) or "") if i == 0 else self.word(e)
                            for i, e in enumerate(self.items(lit)[:2])) for lit in self.bindings[name]]
             flag = any(_py_is_image_flag(w) for w in known if w)
             command = any(os.path.basename(w) in PY_COMMANDS for w in known if w)
-            if flag or (command and not all(h in PY_IMAGE_FREE_HEADS for h in heads)):
+            exempt = all(h in PY_IMAGE_FREE_HEADS for h in heads) and all(_py_pure_append(n, name) for n in nodes)
+            if flag or (command and not exempt):
                 line = min(getattr(n, "lineno", 0) for n in nodes)
                 errors.append(f"{rel}:{line}: list {name!r} names a command or an image flag and is changed or "
                               "spliced in a way the gate cannot fold — cannot verify the image it may run (fail "
@@ -2250,43 +2345,53 @@ class _PyLists:
                     live.pop(name)
 
     @staticmethod
-    def _change(node: ast.AST) -> str | None:
-        """The name a statement or call changes or aliases, or None."""
-        if isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
-            return node.target.id
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) \
+    def _changes(node: ast.AST) -> list[tuple[str, bool]]:
+        """(key, is a rebinding) for each key a statement or call changes, aliases or rebinds to something other than
+        a list literal."""
+        out: list[str] = []
+        rebound: list[str] = []
+        if isinstance(node, ast.AugAssign) and _py_list_key(node.target):
+            out.append(_py_list_key(node.target))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and _py_list_key(node.func.value) \
                 and node.func.attr in PY_LIST_MUTATORS | {"copy"}:
-            return node.func.value.id
+            out.append(_py_list_key(node.func.value))
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("list", "tuple") \
-                and len(node.args) == 1 and isinstance(node.args[0], ast.Name):
-            return node.args[0].id
-        targets = node.targets if isinstance(node, (ast.Assign, ast.Delete)) else \
-            [node.target] if isinstance(node, (ast.AugAssign, ast.AnnAssign)) else []
-        for target in targets:
-            if isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name):
-                return target.value.id
-        if isinstance(node, ast.Assign):
-            if isinstance(node.value, ast.Name):
-                return node.value.id  # an alias
-            if isinstance(node.value, ast.Subscript) and isinstance(node.value.value, ast.Name) \
-                    and isinstance(node.value.slice, ast.Slice):
-                return node.value.value.id  # a copy, x[:]
-            ops = _py_add_operands(node.value)
-            names = {t.id for t in node.targets if isinstance(t, ast.Name)}
-            if len(ops) > 1 and any(isinstance(o, ast.Name) and o.id in names for o in ops):
-                return next(o.id for o in ops if isinstance(o, ast.Name) and o.id in names)
-        return None
+                and len(node.args) == 1 and _py_list_key(node.args[0]):
+            out.append(_py_list_key(node.args[0]))
+        targets = list(node.targets) if isinstance(node, (ast.Assign, ast.Delete)) else \
+            [node.target] if isinstance(node, (ast.AugAssign, ast.AnnAssign, ast.NamedExpr, ast.For, ast.AsyncFor,
+                                               ast.comprehension)) else \
+            [i.optional_vars for i in node.items if i.optional_vars is not None] \
+            if isinstance(node, (ast.With, ast.AsyncWith)) else []
+        flat: list[ast.AST] = []
+        while targets:
+            target = targets.pop()
+            if isinstance(target, (ast.Tuple, ast.List)):
+                targets += list(target.elts)
+            elif isinstance(target, ast.Starred):
+                targets.append(target.value)
+            else:
+                flat.append(target)
+        value = getattr(node, "value", None) if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) else None
+        for target in flat:
+            if isinstance(target, ast.Subscript) and _py_list_key(target.value):
+                out.append(_py_list_key(target.value))  # item/slice assignment or del
+            elif _py_list_key(target) and not isinstance(node, (ast.AugAssign, ast.Delete)) \
+                    and not isinstance(value, (ast.List, ast.Tuple)):
+                rebound.append(_py_list_key(target))  # rebinding to something other than a list literal
+        if isinstance(node, ast.Assign) and _py_spliced_key(node.value) and not isinstance(node.value, ast.Attribute):
+            out.append(_py_spliced_key(node.value))  # an alias or a whole copy: y = x, x[:], list(x), x.copy()
+        return [(k, False) for k in out] + [(k, True) for k in rebound]
 
     def _splices(self, node: ast.AST) -> list[str]:
-        """Names of bound lists spliced into a list by `+` or `*name`."""
+        """Keys of bound lists spliced into a list by `+` or `*x` (also as `x[:]`, `list(x)`, `x.copy()`)."""
         out = []
         if isinstance(node, (ast.List, ast.Tuple)):
-            out += [e.value.id for e in node.elts if isinstance(e, ast.Starred) and isinstance(e.value, ast.Name)
-                    and e.value.id in self.bindings]
+            out += [_py_spliced_key(e.value) for e in node.elts if isinstance(e, ast.Starred)
+                    and _py_spliced_key(e.value) in self.bindings]
         ops = _py_add_operands(node)
-        if len(ops) > 1 and any(isinstance(o, (ast.List, ast.Tuple)) or (isinstance(o, ast.Name) and o.id in self.bindings)
-                                for o in ops):
-            out += [o.id for o in ops if isinstance(o, ast.Name) and o.id in self.bindings]
+        if len(ops) > 1 and any(isinstance(o, (ast.List, ast.Tuple)) or _py_spliced_key(o) in self.bindings for o in ops):
+            out += [_py_spliced_key(o) for o in ops if _py_spliced_key(o) in self.bindings]
         return out
 
     def expand(self, node: ast.AST) -> list[ast.AST] | None:
@@ -2295,8 +2400,8 @@ class _PyLists:
         def seq(elts: list[ast.AST]) -> list[ast.AST]:
             out = []
             for e in elts:
-                if isinstance(e, ast.Starred) and isinstance(e.value, ast.Name) and e.value.id in self.resolved:
-                    out += self.resolved[e.value.id]
+                if isinstance(e, ast.Starred) and _py_spliced_key(e.value) in self.resolved:
+                    out += self.resolved[_py_spliced_key(e.value)]
                 else:
                     out.append(e)
             return out
@@ -2306,15 +2411,14 @@ class _PyLists:
         if len(ops) < 2 or any(isinstance(o, ast.JoinedStr) or (isinstance(o, ast.Constant)
                                                                 and isinstance(o.value, (str, bytes))) for o in ops):
             return None
-        if not any(isinstance(o, (ast.List, ast.Tuple)) or (isinstance(o, ast.Name) and o.id in self.bindings)
-                   for o in ops):
+        if not any(isinstance(o, (ast.List, ast.Tuple)) or _py_spliced_key(o) in self.bindings for o in ops):
             return None
         out = []
         for o in ops:
             if isinstance(o, (ast.List, ast.Tuple)):
                 out += seq(o.elts)
-            elif isinstance(o, ast.Name) and o.id in self.resolved:
-                out += self.resolved[o.id]
+            elif _py_spliced_key(o) in self.resolved:
+                out += self.resolved[_py_spliced_key(o)]
             else:
                 out.append(o)
         return out

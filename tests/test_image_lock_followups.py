@@ -593,6 +593,34 @@ class DUps21Tests(unittest.TestCase):
                             'lines.extend(["", "end"])\n',
         })
 
+    def test_review_exemption_spoofing_and_untracked_bindings(self):
+        """Independent review of 5d34191: the helm/kubectl-get exemption only looked at the initial head, a few
+        binding forms were not tracked, and a `x[:]` splice was not resolved."""
+        get = 'cmd = ["kubectl", "get"]\n'
+        self.assertAllFail("py", {k: PY_HEAD + v for k, v in {
+            "item assignment of the subcommand": get + f'cmd[1] = "run"\ncmd.append("p")\ncmd.append({ARGV})\n',
+            "slice assignment": get + "cmd[1:] = sys.argv[1:]\n",
+            "nested insert at 1": get + 'if True:\n    cmd.insert(1, "run")\n    cmd.extend(sys.argv[1:])\n',
+            "nested insert at a computed index": get + 'if True:\n    cmd.insert(len(sys.argv), "x")\n'
+                                                       "    cmd.extend(sys.argv[1:])\n",
+            "del": get + "del cmd[1]\ncmd.extend(sys.argv[1:])\n",
+            "remove": get + 'cmd.remove("get")\ncmd.extend(sys.argv[1:])\n',
+            "pop": get + "cmd.pop()\ncmd.extend(sys.argv[1:])\n",
+            "alias": get + 'c2 = cmd\nc2[1] = "run"\nc2.extend(sys.argv[1:])\nsubprocess.run(cmd)\n',
+            "rebinding to a computed value": get + "cmd = sys.argv[1:]\ncmd.extend(sys.argv[2:])\n",
+            "walrus": f'subprocess.run(cmd := ["kubectl", "run", "p"])\ncmd += ["--image", {ARGV}]\n',
+            "chained assignment": f'cmd = base = ["kubectl", "run", "p"]\ncmd += ["--image", {ARGV}]\n',
+            "tuple unpacking": f'cmd, y = ["kubectl", "run", "p"], 1\ncmd += ["--image", {ARGV}]\n',
+            "attribute target": 'class C:\n    def __init__(self):\n        self.cmd = ["kubectl", "run", "p"]\n'
+                                f'    def f(self):\n        self.cmd += ["--image", {ARGV}]\n',
+            "untracked list given --image": f'def f(cmd):\n    cmd.extend(["--image", {ARGV}])\n',
+            "x[:] splice": f'cmd = ["kubectl", "run", "p"]\nsubprocess.run(cmd[:] + ["--image", {ARGV}])\n',
+        }.items()})
+        self.assertAllPass("py", {
+            "appends after an exempt head": PY_HEAD + get + 'if sys.argv[1:]:\n    cmd += ["-A"]\n'
+                                            '    cmd.insert(2, "pods")\n    cmd.extend(sys.argv[2:])\n',
+        })
+
     def test_m2_unrecognised_container_dicts_fail_closed(self):
         self.assertAllFail("py", {k: PY_LIT + v for k, v in {
             "V1Container(**{...})": f'c = client.V1Container(**{{"name": "p", "image": {ARGV}}})\n',
