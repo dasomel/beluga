@@ -2144,6 +2144,18 @@ def _py_plain_seq(node: ast.AST) -> bool:
     return isinstance(node, (ast.List, ast.Tuple)) and not any(isinstance(e, ast.Starred) for e in node.elts)
 
 
+def _py_inline_starred(elts: list[ast.AST]) -> list[ast.AST]:
+    """Items with each starred list/tuple literal (`*['run', x]`, `*('a',)`) replaced by its own items, recursively
+    (D-UPS-23); any other starred item stays as it is."""
+    out: list[ast.AST] = []
+    for e in elts:
+        if isinstance(e, ast.Starred) and isinstance(e.value, (ast.List, ast.Tuple)):
+            out += _py_inline_starred(e.value.elts)
+        else:
+            out.append(e)
+    return out
+
+
 def _py_add_operands(node: ast.AST) -> list[ast.AST]:
     """The operands of a `+` chain, left to right (a single node when it is no `+`)."""
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
@@ -2300,7 +2312,7 @@ class _PyLists:
         return _py_command_name(node, self.strings)
 
     def items(self, literal: ast.AST) -> list[ast.AST]:
-        return self.folded.get(id(literal), list(literal.elts))
+        return self.folded.get(id(literal), _py_inline_starred(literal.elts))
 
     def _fold(self, block: list[ast.stmt], consumed: set[int]) -> None:
         live: dict[str, tuple[ast.AST, list[ast.AST]]] = {}
@@ -2317,8 +2329,8 @@ class _PyLists:
             name, value = _py_single_binding(stmt)
             if name is not None:
                 ops = _py_add_operands(value)
-                if isinstance(value, (ast.List, ast.Tuple)):  # a starred item stays one opaque item
-                    live[name] = (value, list(value.elts))
+                if isinstance(value, (ast.List, ast.Tuple)):  # a starred item stays one opaque item, unless a
+                    live[name] = (value, _py_inline_starred(value.elts))  # list/tuple literal (D-UPS-23)
                 elif name in live and len(ops) > 1 and isinstance(ops[0], ast.Name) and ops[0].id == name \
                         and all(_py_plain_seq(o) for o in ops[1:]):
                     fold(name, stmt, [e for o in ops[1:] for e in o.elts])
@@ -2400,7 +2412,7 @@ class _PyLists:
         splices replaced by their folded items, or None when the node builds no list."""
         def seq(elts: list[ast.AST]) -> list[ast.AST]:
             out = []
-            for e in elts:
+            for e in _py_inline_starred(elts):
                 if isinstance(e, ast.Starred) and _py_spliced_key(e.value) in self.resolved:
                     out += self.resolved[_py_spliced_key(e.value)]
                 else:
@@ -2499,6 +2511,10 @@ def _py_container_dicts(tree: ast.Module) -> tuple[set[int], set[str]]:
 #   a list parameter) is opaque: the call fails closed when the known words before a `--` hold an image flag or an
 #   image-running subcommand (PY_IMAGE_SUBCOMMANDS) of a known command, and otherwise passes (a fully opaque command
 #   line is a documented limit). A call whose last word is a bare `--image` fails.
+# D-UPS-23: a starred list/tuple literal (`*["run", x]`) is its items everywhere a starred item is read
+# (_py_inline_starred); a parameter spliced into a call whose function name is a PY_COMMANDS command with no literal
+# `--` before it (`kubectl("-n", ns, *a)`) is a "cmd" shape headed by that name and the call's arguments; inside a
+# wrapper `list(p)`, `tuple(p)`, `p.copy()`, any slice `p[i:j]` and a name bound once to one of those are `p`.
 # Not seen: a wrapper reached through another name (`run = kubectl`, `functools.partial`, `getattr`), a lambda, a
 # wrapper whose module is not a scanned file, `from M import *`, a call through an instance attribute other than
 # self/cls.
@@ -2539,6 +2555,33 @@ def _py_wrappers(tree: ast.Module, strings: dict[str, str], lists: "_PyLists") -
                 words = [_py_wrapper_word(e, strings, i == 0) for i, e in enumerate(head)]
                 shapes.append(("cmd", param, words, [_py_wrapper_word(e, strings) for e in tail]))
         nodes = [n for stmt in func.body for n in ast.walk(stmt)]
+        stores: dict[str, int] = {}
+        for n in nodes:
+            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+                stores[n.id] = stores.get(n.id, 0) + 1
+        aliases: dict[str, str] = {}  # D-UPS-23: `rest = list(args)` (also tuple(), a copy or any slice), bound once
+
+        def pkey(node: ast.AST) -> str | None:
+            """The parameter a spliced node is: the parameter itself, a whole copy, any slice of it (`args[1:]`), or a
+            name bound once to one of those (D-UPS-23)."""
+            while True:
+                if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice):
+                    node = node.value
+                elif isinstance(node, ast.Call) and not node.keywords and isinstance(node.func, ast.Name) \
+                        and node.func.id in ("list", "tuple") and len(node.args) == 1:
+                    node = node.args[0]
+                elif isinstance(node, ast.Call) and not node.keywords and not node.args \
+                        and isinstance(node.func, ast.Attribute) and node.func.attr == "copy":
+                    node = node.func.value
+                else:
+                    break
+            if isinstance(node, ast.Name):
+                return node.id if node.id in pset else aliases.get(node.id)
+            return None
+        for n in nodes:
+            name, value = _py_single_binding(n)
+            if name is not None and name not in pset and stores.get(name) == 1 and pkey(value) is not None:
+                aliases[name] = pkey(value)
         inner: set[int] = set()
         for node in nodes:  # `+` chain roots first, so their operands are not read again on their own
             if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) and id(node) not in inner:
@@ -2553,33 +2596,41 @@ def _py_wrappers(tree: ast.Module, strings: dict[str, str], lists: "_PyLists") -
             is_chain = isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) and id(node) not in inner
             is_seq = isinstance(node, (ast.List, ast.Tuple)) and id(node) not in inner
             if is_chain or is_seq:
-                items = lists.expand(node) if is_chain else list(node.elts)
+                items = lists.expand(node) if is_chain else _py_inline_starred(node.elts)
                 if not items:
                     continue
                 operands = {id(o) for o in _py_add_operands(node)} if is_chain else set()
                 for i, item in enumerate(items):
                     target = item.value if isinstance(item, ast.Starred) else item
-                    if _py_spliced_key(target) in pset and (isinstance(item, ast.Starred) or id(item) in operands):
+                    if pkey(target) is not None and (isinstance(item, ast.Starred) or id(item) in operands):
                         consume(target)
-                        classify(_py_spliced_key(target), items[:i], items[i + 1:])
+                        classify(pkey(target), items[:i], items[i + 1:])
             elif isinstance(node, ast.Call):
-                for arg in node.args:
-                    if isinstance(arg, ast.Starred) and _py_spliced_key(arg.value) in pset:
+                args = _py_inline_starred(node.args)
+                callee = node.func.id if isinstance(node.func, ast.Name) else \
+                    node.func.attr if isinstance(node.func, ast.Attribute) else ""
+                for i, arg in enumerate(args):
+                    if isinstance(arg, ast.Starred) and pkey(arg.value) is not None:
                         consume(arg.value)
-                        shapes.append(("opaque", _py_spliced_key(arg.value), None, None))
+                        if callee in PY_COMMANDS and "--" not in [_py_text(a) for a in args[:i]]:
+                            # D-UPS-23: passed on to a call named after a command (`kubectl("-n", ns, *a)`, another
+                            # wrapper): scanned as that command with the call's own arguments as head and tail
+                            classify(pkey(arg.value), [ast.Constant(callee)] + args[:i], args[i + 1:])
+                        else:
+                            shapes.append(("opaque", pkey(arg.value), None, None))
                 func_node = node.func
                 if isinstance(func_node, ast.Attribute) and func_node.attr == "extend" and len(node.args) == 1 \
-                        and _py_spliced_key(node.args[0]) in pset and isinstance(func_node.value, ast.Name):
+                        and pkey(node.args[0]) is not None and isinstance(func_node.value, ast.Name):
                     consume(node.args[0])
                     bound = lists.bindings.get(func_node.value.id, [])
                     if len(bound) == 1:
-                        classify(_py_spliced_key(node.args[0]), lists.items(bound[0]), [])
+                        classify(pkey(node.args[0]), lists.items(bound[0]), [])
             elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.Add) \
-                    and _py_spliced_key(node.value) in pset and isinstance(node.target, ast.Name):
+                    and pkey(node.value) is not None and isinstance(node.target, ast.Name):
                 consume(node.value)
                 bound = lists.bindings.get(node.target.id, [])
                 if len(bound) == 1:
-                    classify(_py_spliced_key(node.value), lists.items(bound[0]), [])
+                    classify(pkey(node.value), lists.items(bound[0]), [])
         if vararg and any(isinstance(n, ast.Name) and n.id == vararg and isinstance(n.ctx, ast.Load)
                           and id(n) not in consumed for n in nodes):
             shapes.append(("cmd", vararg, [], []))  # the vararg used as a whole: the call's arguments are the command
@@ -2663,12 +2714,12 @@ def _py_call_items(call: ast.Call, wrapper: dict, param: str, method: bool, list
     """The call's items for one spliced parameter (_PY_OPAQUE for an item list the gate cannot see), or None when
     the call does not pass that parameter (D-UPS-22)."""
     params = wrapper["params"][1:] if method and wrapper["params"][:1] in (["self"], ["cls"]) else wrapper["params"]
-    args = list(call.args)
+    args = _py_inline_starred(call.args)  # a starred list/tuple literal is its items (D-UPS-23)
     starred = next((i for i, a in enumerate(args) if isinstance(a, ast.Starred)), None)
 
     def spread(nodes: list[ast.AST]) -> list:
         out: list = []
-        for node in nodes:
+        for node in _py_inline_starred(nodes):
             if isinstance(node, ast.Starred):
                 key = _py_spliced_key(node.value)
                 out += lists.resolved[key] if key in lists.resolved else [_PY_OPAQUE]
