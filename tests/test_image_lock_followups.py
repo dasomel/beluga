@@ -1,0 +1,602 @@
+#!/usr/bin/env python3
+"""D-UPS-20 (#103): the documented fail-open limits of the bootstrap image lock (D-UPS-17) and of the content-based
+Dockerfile base lock (D-UPS-19) are closed, each fail closed:
+  1. `kubectl patch` bodies (`-p`/`--patch`, JSON 6902 `value`, merge/strategic bodies, Secret/ConfigMap `*IMAGE*`
+     data) are read; a body the gate cannot read (`--patch-file`, a variable, a heredoc, stdin) fails, except a
+     Secret/ConfigMap patch fed by a literal `printf '{...}'` format on the same line with no `image` on it.
+  2. An image variable cannot be overridden from the environment: `${X_IMAGE:-default}` (and `:=`, `-`, `=`, `+`)
+     fails anywhere, a variable is checked only after an unconditional literal assignment of the same file (not one
+     inside if/while/case or after `&&`/`||`), and Python `os.environ`/`os.getenv` lookups of an `*IMAGE*` name fail.
+  3. Python under scripts/ and csp/ (not scripts/ci/) is scanned with the same rules: string constants, command
+     lists, `*IMAGE*` constants, `image`/`imageName` dict keys and keyword arguments.
+  4. Local Kustomize `resources:`/`bases:` are followed (outside scripts/, csp/ and tests/ too) and their images
+     checked; a missing resource fails unless it is the recorded upstream artifact the bootstrap fetches next to the
+     overlay (`fetched_as` in scripts/ci/bootstrap-upstream-images.yaml); JSON 6902 `copy`/`move` fail closed.
+  5. A `.gitmodules` file or a gitlink fails the base lock; a leading third-party `# syntax=` frontend (or `//`
+     directive, or a JSON `syntax` key) makes any file Dockerfile-shaped; an overlong line is not shlex-split
+     (quadratic) but fails closed at once.
+Every case fails on the D-UPS-19 gate (a808cfc) and passes on this one; the real repository passes unchanged.
+
+Evidence class: static only. Nothing is pulled, built or applied.
+"""
+import base64
+import importlib.util
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("pin_enforcement_followups", ROOT / "scripts/ci/check-pin-enforcement.py")
+pin = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = pin
+SPEC.loader.exec_module(pin)
+VERSIONS = (ROOT / "VERSIONS.md").read_text(encoding="utf-8")
+BUSYBOX = "busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662"
+SEAWEED = "docker.io/chrislusf/seaweedfs:4.41@sha256:43b768cd62b00d132439cda881b93fd1adebf1b315e996e794087743821d771d"
+SCRIPT = "scripts/common/barman-cloud-plugin.sh"
+OVERLAY = "scripts/gitops/barman-cloud-plugin/kustomization.yaml"
+INVENTORY = "scripts/ci/bootstrap-upstream-images.yaml"
+FSYNC = "scripts/ops/seaweedfs-fsync-crash-test.sh"
+MIN = (18, 18)
+GIT = shutil.which("git")
+
+
+def git(root: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True,
+                   env={**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+
+
+def record(rel: str, ref: str = BUSYBOX) -> str:
+    """VERSIONS.md with one more per-file bootstrap image record (next to the busybox probe record)."""
+    anchor = f"`scripts/cluster/10-dnsmasq.sh IMAGE {BUSYBOX}`"
+    assert VERSIONS.count(anchor) == 1
+    return VERSIONS.replace(anchor, f"{anchor} `{rel} IMAGE {ref}`")
+
+
+class Base(unittest.TestCase):
+    def copy_tree(self) -> Path:
+        tmp = Path(tempfile.mkdtemp(prefix="image-lock-followups-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        for top in ("scripts", "csp", "tests"):
+            shutil.copytree(ROOT / top, tmp / top, ignore=shutil.ignore_patterns("__pycache__", ".terraform"))
+        return tmp
+
+    def scan(self, root: Path, versions: str = VERSIONS) -> list[str]:
+        return pin.scan_bootstrap_images(root, versions, MIN)
+
+    def append(self, root: Path, rel: str, text: str) -> None:
+        with (root / rel).open("a", encoding="utf-8") as handle:
+            handle.write(text)
+
+    def write(self, root: Path, rel: str, text: str) -> None:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+
+    def edit(self, root: Path, rel: str, old: str, new: str) -> None:
+        text = (root / rel).read_text(encoding="utf-8")
+        self.assertEqual(text.count(old), 1, f"{rel}: {old!r}")
+        (root / rel).write_text(text.replace(old, new), encoding="utf-8")
+
+    def assertFailsAt(self, errors: list[str], rel: str, needle: str = "") -> None:
+        self.assertTrue(any(e.startswith(rel) and needle in e for e in errors), errors)
+
+
+class RepositoryTests(Base):
+    def test_repository_passes(self):
+        self.assertEqual(pin.scan_bootstrap_images(), [])
+        self.assertEqual(self.scan(self.copy_tree()), [])
+
+    def test_python_files_are_scanned_except_the_gates(self):
+        paths = {str(p.relative_to(ROOT)) for p in pin.bootstrap_image_paths()}
+        self.assertIn("scripts/ops/check-live-drift.py", paths)
+        self.assertIn("scripts/release/generate_sbom.py", paths)
+        self.assertFalse(any(p.startswith("scripts/ci/") for p in paths))
+        self.assertFalse(any(p.startswith("tests/") and p.endswith(".py") for p in paths), "tests/*.py are gate tests")
+
+    def test_fsync_harness_has_no_environment_override(self):
+        text = (ROOT / FSYNC).read_text(encoding="utf-8")
+        self.assertIn(f'IMAGE="{SEAWEED}"', text)
+        self.assertNotIn("${FSYNC_TEST_IMAGE", text)
+
+
+class KubectlPatchTests(Base):
+    """Item 1: an image set through `kubectl patch` is read and checked."""
+    JSON_OP = "[{{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/image\",\"value\":\"{}\"}}]"
+
+    def test_json_patch_value_is_checked(self):
+        for line in (
+            f"kubectl -n cnpg-system patch deployment barman-cloud --type=json -p '{self.JSON_OP.format('busybox:1.36')}'\n",
+            f"kubectl -n cnpg-system patch deployment/barman-cloud --type json --patch '{self.JSON_OP.format('busybox:1.36')}'\n",
+            f"kubectl patch deploy barman-cloud --type=json \\\n  --patch='{self.JSON_OP.format('busybox:1.36')}'\n",
+            "kubectl patch deploy x -p 'spec: {template: {spec: {containers: [{name: c, image: \"busybox:1.36\"}]}}}'\n",
+            "kubectl patch deploy x --type=json -p '[{\"op\":\"add\",\"path\":\"/spec/template/spec/containers/-\","
+            "\"value\":{\"name\":\"c\",\"image\":\"busybox:1.36\"}}]'\n",
+        ):
+            with self.subTest(line=line):
+                tmp = self.copy_tree()
+                self.append(tmp, SCRIPT, line)
+                self.assertFailsAt(self.scan(tmp), f"{SCRIPT}:", "busybox:1.36")
+
+    def test_secret_and_configmap_image_data_is_checked(self):
+        b64 = base64.b64encode(b"busybox:1.36").decode()
+        for line in (
+            f"kubectl -n cnpg-system patch secret plugin-barman-cloud --type merge -p '{{\"data\":{{\"SIDECAR_IMAGE\":\"{b64}\"}}}}'\n",
+            "kubectl patch cm x --type merge -p '{\"data\":{\"OPERATOR_IMAGE\":\"busybox:1.36\"}}'\n",
+            f"kubectl patch secret x --type=json -p '[{{\"op\":\"replace\",\"path\":\"/data/SIDECAR_IMAGE\",\"value\":\"{b64}\"}}]'\n",
+        ):
+            with self.subTest(line=line):
+                tmp = self.copy_tree()
+                self.append(tmp, SCRIPT, line)
+                self.assertFailsAt(self.scan(tmp), f"{SCRIPT}:")
+
+    def test_pinned_recorded_patch_passes(self):
+        tmp = self.copy_tree()
+        self.append(tmp, SCRIPT, f"kubectl patch deploy x --type=json -p '{self.JSON_OP.format(BUSYBOX)}'\n")
+        self.assertFailsAt(self.scan(tmp), f"{SCRIPT}:", "not recorded in VERSIONS.md")
+        self.assertEqual(self.scan(tmp, record(SCRIPT)), [])
+
+    def test_unreadable_patch_bodies_fail_closed(self):
+        for line in (
+            "kubectl patch deploy x --patch-file image-patch.json\n",
+            "kubectl patch deploy x --patch-file=image-patch.yaml\n",
+            "cat image-patch.json | kubectl patch deploy x --patch-file /dev/stdin\n",
+            "kubectl patch deploy x -p \"$PATCH\"\n",
+            "kubectl patch deploy x -p \"$(cat image-patch.json)\"\n",
+            "kubectl patch secret x --type merge --patch-file /dev/stdin <<EOF\n{\"data\": {}}\nEOF\n",
+            "cat p.json | kubectl patch secret x --type merge --patch-file /dev/stdin\n",
+            "printf '{\"data\":{\"SIDECAR_IMAGE\":\"%s\"}}' \"$v\" | kubectl patch secret x --type merge --patch-file /dev/stdin\n",
+            "kubectl patch -f thing.yaml -p \"$PATCH\"\n",
+            "echo '{\"data\":{}}' | kubectl patch secret x --type merge --patch-file /dev/stdin\n",
+            "printf '%s' \"$(cat p.json)\" | kubectl patch secret x --type merge --patch-file /dev/stdin\n",
+            "out=$(kubectl patch deploy x --patch-file p.json)\n",
+            "kubectl patch deploy x --type=json -p '[{\"op\":\"copy\",\"from\":\"/spec/template/spec/containers/0\","
+            "\"path\":\"/spec/template/spec/containers/1\"}]'\n",
+            "kubectl patch deploy x --type=json -p '{\"op\": \"replace\"}'\n",
+        ):
+            with self.subTest(line=line):
+                tmp = self.copy_tree()
+                self.append(tmp, SCRIPT, line)
+                self.assertFailsAt(self.scan(tmp), f"{SCRIPT}:", "fail closed")
+
+    def test_literal_secret_patches_without_images_pass(self):
+        refs, errors = pin.shell_image_refs("s.sh", (
+            "printf '{\"stringData\":{\"%s\":\"%s\"}}' \"$1\" \"$(openssl rand -hex 16)\" | \\\n"
+            "  kubectl -n platform-system patch secret beluga-credentials --type merge --patch-file /dev/stdin\n"
+            "kubectl -n argocd patch configmap argocd-cmd-params-cm --type merge \\\n"
+            "  -p '{\"data\":{\"server.insecure\":\"true\"}}'\n"
+            "kubectl -n kube-system patch addon coredns --type=merge -p '{\"spec\":{\"checksum\":\"\"}}'\n"))
+        self.assertEqual((refs, errors), ([], []))
+
+
+class EnvironmentOverrideTests(Base):
+    """Item 2: an image variable cannot take its value from the environment."""
+
+    def test_override_default_fails(self):
+        tmp = self.copy_tree()
+        self.edit(tmp, FSYNC, f'IMAGE="{SEAWEED}"', f'IMAGE="${{FSYNC_TEST_IMAGE:-{SEAWEED}}}"')
+        self.assertFailsAt(self.scan(tmp), f"{FSYNC}:", "environment")
+
+    def test_shell_override_forms_fail(self):
+        p = f"PROBE_IMAGE='{BUSYBOX}'\n"
+        use = 'kubectl run p --image="${PROBE_IMAGE}"\n'
+        cases = {
+            "assign default": f': "${{PROBE_IMAGE:={BUSYBOX}}}"\n' + use,
+            "default at the use": p + 'kubectl run p --image="${PROBE_IMAGE:-x:1}"\n',
+            "alternate value": p + 'echo "${PROBE_IMAGE:+x}"\n' + use,
+            "conditional assignment": f'if [[ -z "$PROBE_IMAGE" ]]; then\n  PROBE_IMAGE=\'{BUSYBOX}\'\nfi\n' + use,
+            "assignment after ||": f"[[ -v PROBE_IMAGE ]] || PROBE_IMAGE='{BUSYBOX}'\n" + use,
+            "assignment in a loop": f"while false; do\n  PROBE_IMAGE='{BUSYBOX}'\ndone\n" + use,
+            "use before the assignment": use + p,
+            "brace group after &&": f"[[ -n x ]] && {{\n  PROBE_IMAGE='{BUSYBOX}'\n}}\n" + use,
+            "fake fi inside a multi-line string": f"if [[ -n \"${{X:-}}\" ]]; then\n  echo 'a\nfi\n}}'\n"
+                                                  f"  PROBE_IMAGE='{BUSYBOX}'\nfi\n" + use,
+            "command prefix only": f"PROBE_IMAGE='{BUSYBOX}' true\n" + use,
+            "inside a heredoc": f"cat <<EOF\nPROBE_IMAGE='{BUSYBOX}'\nEOF\n" + use,
+        }
+        records = {"s.sh": {("busybox", "1.36"): {BUSYBOX.split("@")[1]}}}
+        for label, text in cases.items():
+            with self.subTest(label):
+                refs, errors = pin.shell_image_refs("s.sh", text)
+                errors += pin.evaluate_bootstrap_lock({"s.sh": refs} if refs else {}, records, {})
+                self.assertTrue([e for e in errors if "stale" not in e], f"{label}: {errors}")
+
+    def test_unconditional_assignments_still_pass(self):
+        records = {"s.sh": {("busybox", "1.36"): {BUSYBOX.split("@")[1]}}}
+        for label, text in {
+            "top level": f"PROBE_IMAGE='{BUSYBOX}'\nrun() {{\n  kubectl run p --image=\"$PROBE_IMAGE\"\n}}\nrun\n",
+            "export": f"export PROBE_IMAGE=\"{BUSYBOX}\"\nkubectl run p --image=\"${{PROBE_IMAGE}}\"\n",
+            "readonly": f"readonly PROBE_IMAGE='{BUSYBOX}'\nkubectl run p --image=\"$PROBE_IMAGE\"\n",
+            "assignment before &&": f"PROBE_IMAGE='{BUSYBOX}' && true\nkubectl run p --image=\"$PROBE_IMAGE\"\n",
+            "early return guard": f"[ -n \"$X\" ] && return 0\nPROBE_IMAGE='{BUSYBOX}'\n"
+                                  "kubectl run p --image=\"$PROBE_IMAGE\"\n",
+        }.items():
+            with self.subTest(label):
+                refs, errors = pin.shell_image_refs("s.sh", text)
+                errors += pin.evaluate_bootstrap_lock({"s.sh": refs} if refs else {}, records, {})
+                self.assertEqual(errors, [], label)
+
+    def test_python_environment_lookup_fails(self):
+        for body in (f'IMAGE = os.environ.get("FSYNC_TEST_IMAGE", "{SEAWEED}")\n',
+                     'image = os.getenv("PROBE_IMAGE")\n',
+                     'image = os.environ["PROBE_IMAGE"]\n'):
+            with self.subTest(body=body):
+                tmp = self.copy_tree()
+                self.write(tmp, "scripts/ops/probe.py", "import os\n" + body)
+                self.assertFailsAt(self.scan(tmp), "scripts/ops/probe.py:", "environment")
+
+
+class PythonTests(Base):
+    """Item 3: Python under scripts/ references images under the same rules."""
+    REL = "scripts/ops/probe.py"
+
+    def test_tag_only_images_in_python_fail(self):
+        cases = {
+            "command list": 'import subprocess\nsubprocess.run(["kubectl", "run", "p", "--image=busybox:1.36"])\n',
+            "command list, separate value": 'subprocess.run(["kubectl", "run", "p", "--image", "busybox:1.36"])\n',
+            "docker run list": 'subprocess.run(["docker", "run", "--rm", "busybox:1.36", "true"])\n',
+            "shell string": 'subprocess.run("kubectl run p --image=busybox:1.36", shell=True)\n',
+            "IMAGE constant": 'PROBE_IMAGE = "busybox:1.36"\n',
+            "manifest string": 'M = """\nspec:\n  containers:\n  - name: c\n    image: busybox:1.36\n"""\n',
+            "manifest dict": 'POD = {"name": "c", "image": "busybox:1.36"}\n',
+            "keyword": 'container = client.V1Container(name="c", image="busybox:1.36")\n',
+            "patch list": 'subprocess.run(["kubectl", "patch", "deploy", "x", "--type=json", "-p", '
+                          '\'[{"op":"replace","path":"/spec/template/spec/containers/0/image","value":"busybox:1.36"}]\'])\n',
+        }
+        for label, text in cases.items():
+            with self.subTest(label):
+                tmp = self.copy_tree()
+                self.write(tmp, self.REL, text)
+                self.assertFailsAt(self.scan(tmp), f"{self.REL}:")
+
+    def test_unverifiable_python_images_fail_closed(self):
+        cases = {
+            "variable in a command list": 'def f(image):\n    subprocess.run(["kubectl", "run", "p", "--image", image])\n',
+            "f-string flag": 'def f(image):\n    subprocess.run(["kubectl", "run", "p", f"--image={image}"])\n',
+            "runtime without a literal": 'def f(i):\n    subprocess.run(["docker", "run", i])\n',
+            "container dict from a variable": 'def f(i):\n    return {"name": "c", "image": i, "command": ["true"]}\n',
+            "keyword from a variable": 'def f(i):\n    return client.V1Container(name="c", image=i)\n',
+            "computed IMAGE constant": 'PROBE_IMAGE = "busybox" + ":1.36"\n',
+            "unparsable": "def f(:\n",
+        }
+        for label, text in cases.items():
+            with self.subTest(label):
+                tmp = self.copy_tree()
+                self.write(tmp, self.REL, text)
+                self.assertFailsAt(self.scan(tmp), f"{self.REL}:")
+
+    def test_pinned_recorded_python_image_passes(self):
+        tmp = self.copy_tree()
+        self.write(tmp, self.REL, f'import subprocess\nPROBE_IMAGE = "{BUSYBOX}"\n\n\ndef run():\n'
+                                  '    subprocess.run(["kubectl", "run", "p", "--image", PROBE_IMAGE])\n'
+                                  '    return {"name": "c", "image": PROBE_IMAGE, "command": ["true"]}\n')
+        self.assertFailsAt(self.scan(tmp), f"{self.REL}:", "not recorded in VERSIONS.md")
+        self.assertEqual(self.scan(tmp, record(self.REL)), [])
+
+
+class KustomizeResourceTests(Base):
+    """Item 4: local resources are followed wherever they are; copy/move ops fail closed."""
+    DEPLOY = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: x\nspec:\n  template:\n    spec:\n" \
+             "      containers:\n      - name: c\n        image: {}\n"
+
+    def add_resource(self, root: Path, entry: str, key: str = "resources") -> None:
+        if key == "resources":
+            self.edit(root, OVERLAY, "  - manifest.yaml\n", f"  - manifest.yaml\n  - {entry}\n")
+        else:
+            self.append(root, OVERLAY, f"{key}:\n  - {entry}\n")
+
+    def test_resource_outside_the_scan_roots_is_followed(self):
+        for entry, files, failing in (
+            ("../../../gitops/extra.yaml", {"gitops/extra.yaml": self.DEPLOY.format("busybox:1.36")}, "gitops/extra.yaml"),
+            ("../../../gitops/extra", {"gitops/extra/kustomization.yaml": "resources: [deploy.yaml]\n",
+                                       "gitops/extra/deploy.yaml": self.DEPLOY.format("busybox:1.36")},
+             "gitops/extra/deploy.yaml"),
+            ("../../../gitops/extra", {"gitops/extra/kustomization.yaml": "resources: [deploy.yaml]\n"
+                                                                          "images:\n- name: x\n  newTag: '2'\n",
+                                       "gitops/extra/deploy.yaml": self.DEPLOY.format(BUSYBOX)},
+             "gitops/extra/kustomization.yaml"),
+            ("../../../gitops/extra", {"gitops/extra/kustomization.yaml": "resources: [deploy.yaml]\n"
+                                                                          "replacements:\n- source: {kind: X}\n",
+                                       "gitops/extra/deploy.yaml": "kind: ConfigMap\n"},
+             "gitops/extra/kustomization.yaml"),
+        ):
+            with self.subTest(entry=entry, failing=failing):
+                tmp = self.copy_tree()
+                for rel, text in files.items():
+                    self.write(tmp, rel, text)
+                self.add_resource(tmp, entry)
+                self.assertFailsAt(self.scan(tmp), failing)
+
+    def test_bases_entry_is_followed(self):
+        tmp = self.copy_tree()
+        self.write(tmp, "gitops/extra.yaml", self.DEPLOY.format("busybox:1.36"))
+        self.add_resource(tmp, "../../../gitops/extra.yaml", key="bases")
+        self.assertFailsAt(self.scan(tmp), "gitops/extra.yaml", "tag-only")
+
+    def test_pinned_recorded_outside_resource_passes(self):
+        tmp = self.copy_tree()
+        self.write(tmp, "gitops/extra.yaml", self.DEPLOY.format(BUSYBOX))
+        self.add_resource(tmp, "../../../gitops/extra.yaml")
+        self.assertFailsAt(self.scan(tmp), "gitops/extra.yaml", "not recorded")
+        self.assertEqual(self.scan(tmp, record("gitops/extra.yaml")), [])
+
+    def test_unfollowable_resources_fail_closed(self):
+        for entry, create in (("missing.yaml", None), ("../../../gitops/missing.yaml", None),
+                              ("../../../../outside.yaml", None), ("/etc/manifest.yaml", None),
+                              ("extra.txt", "scripts/gitops/barman-cloud-plugin/extra.txt"),
+                              ("../../../gitops/nokust", "gitops/nokust/deploy.yaml")):
+            with self.subTest(entry=entry):
+                tmp = self.copy_tree()
+                if create:
+                    self.write(tmp, create, self.DEPLOY.format(BUSYBOX))
+                self.add_resource(tmp, entry)
+                self.assertFailsAt(self.scan(tmp), OVERLAY, "Kustomize resource")
+
+    def test_fetched_upstream_manifest_needs_its_record(self):
+        tmp = self.copy_tree()
+        self.edit(tmp, INVENTORY, "    fetched_as: manifest.yaml\n", "")
+        self.assertFailsAt(self.scan(tmp), OVERLAY, "manifest.yaml")
+        errors = pin.evaluate_upstream_images({}, {"artifacts": [{"url": "u", "sha256": "s", "images": [], "note": "n",
+                                                                   "fetched_as": "a/b.yaml"}]})
+        self.assertTrue(any("fetched_as" in e for e in errors), errors)
+
+    def test_json6902_copy_and_move_fail_closed(self):
+        for op in ("copy", "move"):
+            with self.subTest(op=op):
+                tmp = self.copy_tree()
+                patch = "scripts/gitops/barman-cloud-plugin/dup.yaml"
+                self.edit(tmp, OVERLAY, "  - path: sidecar-image.yaml\n",
+                          "  - path: sidecar-image.yaml\n  - path: dup.yaml\n    target: {kind: Deployment}\n")
+                self.write(tmp, patch, f"- op: {op}\n  from: /spec/template/spec/containers/0\n"
+                                       "  path: /spec/template/spec/containers/1\n")
+                self.assertFailsAt(self.scan(tmp), patch, "fail closed")
+
+
+BB_RECORDS = {"s.sh": {("busybox", "1.36"): {BUSYBOX.split("@")[1]}}}
+JSON_IMAGE_OP = '[{"op":"replace","path":"/spec/template/spec/containers/0/image","value":"busybox:1.36"}]'
+SECRET_IMAGE = '{"data":{"SIDECAR_IMAGE":"YnVzeWJveDoxLjM2"}}'
+P_LIT = f"PROBE_IMAGE='{BUSYBOX}'\n"
+P_USE = 'kubectl run p --image="${PROBE_IMAGE}"\n'
+PY_LIT = f'import os, sys, subprocess\nPROBE_IMAGE = "{BUSYBOX}"\n'
+PY_USE = 'subprocess.run(["kubectl", "run", "p", "--image", PROBE_IMAGE])\n'
+
+
+def lock_errors(kind: str, text: str) -> list[str]:
+    """Scanner errors plus record-check errors for one file recorded with the pinned busybox probe image."""
+    refs, errors = (pin.shell_image_refs if kind == "sh" else pin.python_image_refs)("s.sh", text)
+    errors += pin.evaluate_bootstrap_lock({"s.sh": refs} if refs else {}, BB_RECORDS, {})
+    return [e for e in errors if "stale" not in e]
+
+
+class ReviewRegressionTests(unittest.TestCase):
+    """Independent review of D-UPS-20 (ebf9959): every bypass below passed that commit and fails now."""
+
+    def assertAllFail(self, kind: str, cases: dict[str, str]) -> None:
+        for label, text in cases.items():
+            with self.subTest(label):
+                self.assertTrue(lock_errors(kind, text), f"{label} passed the gate:\n{text}")
+
+    def assertAllPass(self, kind: str, cases: dict[str, str]) -> None:
+        for label, text in cases.items():
+            with self.subTest(label):
+                self.assertEqual(lock_errors(kind, text), [], label)
+
+    def test_h1_shell_conditional_and_function_assignments(self):
+        self.assertAllFail("sh", {
+            "&& at the end of a line": f"[ -n \"$USE_DEFAULT\" ] &&\n  {P_LIT}" + P_USE,
+            "|| at the end of a line": f"[ -n \"$PROBE_SET\" ] ||\n  {P_LIT}" + P_USE,
+            "| at the end of a line": f"echo x |\n  {P_LIT}" + P_USE,
+            "backslash then &&": f"[ -n \"$X\" ] \\\n  && {P_LIT}" + P_USE,
+            "never-called function": f"set_image() {{\n  {P_LIT}}}\n" + P_USE,
+            "function called conditionally": f"set_image() {{\n  {P_LIT}}}\n[ -n \"$X\" ] && set_image\n" + P_USE,
+            "one-line function": f"set_image() {{ {P_LIT.strip()}; }}\n" + P_USE,
+            "subshell function body": f"set_image() (\n  {P_LIT})\nset_image\n" + P_USE,
+            "function-local literal": f"f() {{\n  local {P_LIT}  {P_USE}}}\n",
+            "function defined before the assignment": f"f() {{\n  {P_USE}}}\n{P_LIT}f\n",
+            "background assignment": P_LIT.strip() + " &\n" + P_USE,
+            "pipeline assignment": P_LIT.strip() + " | true\n" + P_USE,
+        })
+
+    def test_h1_shell_rebinding_after_the_literal(self):
+        self.assertAllFail("sh", {
+            "read": P_LIT + "read -r PROBE_IMAGE < /tmp/f\n" + P_USE,
+            "printf -v": P_LIT + "printf -v PROBE_IMAGE '%s' \"$OVERRIDE\"\n" + P_USE,
+            "for": P_LIT + "for PROBE_IMAGE in \"$@\"; do :; done\n" + P_USE,
+            "select": P_LIT + "select PROBE_IMAGE in a b; do break; done\n" + P_USE,
+            "mapfile": P_LIT + "mapfile -t PROBE_IMAGE < /tmp/f\n" + P_USE,
+            "readarray": P_LIT + "readarray PROBE_IMAGE < /tmp/f\n" + P_USE,
+            "getopts": P_LIT + "getopts i: PROBE_IMAGE\n" + P_USE,
+            "unset": P_LIT + "unset PROBE_IMAGE\n" + P_USE,
+            "eval": P_LIT + "eval \"PROBE_IMAGE=\\$OVERRIDE\"\n" + P_USE,
+            "eval of a variable": P_LIT + "eval \"$CMD\"\n" + P_USE,
+            "source": P_LIT + ". ./env.sh\n" + P_USE,
+            "source keyword": P_LIT + "source ./env.sh\n" + P_USE,
+            "+=": P_LIT + "PROBE_IMAGE+=\"$SUFFIX\"\n" + P_USE,
+            "declare from a variable": P_LIT + "declare PROBE_IMAGE=\"$OTHER\"\n" + P_USE,
+            "declare -l": P_LIT + "declare -l PROBE_IMAGE\n" + P_USE,
+            "declare -x without a value": P_LIT + "declare -x PROBE_IMAGE\n" + P_USE,
+            "typeset": P_LIT + "typeset PROBE_IMAGE\n" + P_USE,
+            "export without a value": "export PROBE_IMAGE\n" + P_USE,
+            "local without a value": P_LIT + "local PROBE_IMAGE\n" + P_USE,
+            "let": P_LIT + "let PROBE_IMAGE=1\n" + P_USE,
+            "declare -n": P_LIT + "declare -n PROBE_IMAGE=OTHER\n" + P_USE,
+        })
+
+    def test_h1_python_rebinding(self):
+        self.assertAllFail("py", {
+            "BoolOp env override": PY_LIT + 'PROBE_IMAGE = os.getenv("PROBE_REF") or PROBE_IMAGE\n' + PY_USE,
+            "IfExp argv override": PY_LIT + "PROBE_IMAGE = sys.argv[1] if len(sys.argv) > 1 else PROBE_IMAGE\n" + PY_USE,
+            "environ.copy().get": PY_LIT + 'PROBE_IMAGE = os.environ.copy().get("PROBE_IMAGE", PROBE_IMAGE)\n' + PY_USE,
+            "BoolOp only": 'import os\nPROBE_IMAGE = os.getenv("PROBE_REF") or "busybox:1.36"\n'
+                           'POD = {"name": "c", "image": PROBE_IMAGE, "command": ["true"]}\n',
+            "input()": PY_LIT + "PROBE_IMAGE = input()\n" + PY_USE,
+            "augmented": PY_LIT + "PROBE_IMAGE += sys.argv[1]\n" + PY_USE,
+            "tuple unpacking": PY_LIT + "PROBE_IMAGE, x = sys.argv[1], 2\n" + PY_USE,
+            "starred unpacking": PY_LIT + "*PROBE_IMAGE, = sys.argv\n" + PY_USE,
+            "for target": PY_LIT + "for PROBE_IMAGE in sys.argv:\n    pass\n" + PY_USE,
+            "walrus": PY_LIT + "if (PROBE_IMAGE := sys.argv[1]):\n    pass\n" + PY_USE,
+            "with target": PY_LIT + "with open('f') as PROBE_IMAGE:\n    pass\n" + PY_USE,
+            "global rebinding": PY_LIT + "def f():\n    global PROBE_IMAGE\n    PROBE_IMAGE = 'x'\n" + PY_USE,
+            "function parameter": PY_LIT + "def f(PROBE_IMAGE):\n    " + PY_USE,
+            "second different literal": PY_LIT + f'PROBE_IMAGE = "{BUSYBOX.replace("73aa", "0000")}"\n' + PY_USE,
+            "literal inside if": "import sys, subprocess\nif sys.argv[1:]:\n"
+                                 f'    PROBE_IMAGE = "{BUSYBOX}"\n' + PY_USE,
+            "literal in a function": f'import subprocess\ndef f():\n    PROBE_IMAGE = "{BUSYBOX}"\n    ' + PY_USE,
+            "import": "from settings import PROBE_IMAGE\n" + PY_USE,
+            "del": PY_LIT + "del PROBE_IMAGE\n" + PY_USE,
+        })
+        self.assertAllPass("py", {
+            "module constant": PY_LIT + PY_USE,
+            "same literal twice": PY_LIT + f'PROBE_IMAGE = "{BUSYBOX}"\n' + PY_USE,
+            "compiled pattern": 'import re\nIMAGE_ROW_RE = re.compile(r"`([a-z./-]+):([0-9.]+)`")\n',
+        })
+
+    def test_m1_unknown_kubectl_flags_fail_closed(self):
+        self.assertAllFail("sh", {
+            "--profile before patch": f"kubectl --profile none patch deploy x --type=json -p '{JSON_IMAGE_OP}'\n",
+            "--vmodule before patch": f"kubectl --vmodule x=2 patch deploy x --type=json -p '{JSON_IMAGE_OP}'\n",
+            "--log-flush-frequency": f"kubectl --log-flush-frequency 5s patch deploy x --type=json -p '{JSON_IMAGE_OP}'\n",
+            "--profile after patch": f"kubectl patch --profile none secret s --type merge -p '{SECRET_IMAGE}'\n",
+            "--profile before patch, secret": f"kubectl --profile none patch secret s --type merge -p '{SECRET_IMAGE}'\n",
+            "--dry-run with a separate value": f"kubectl patch --dry-run server secret s --type merge -p '{SECRET_IMAGE}'\n",
+            "-p and --patch-file": "kubectl patch deploy x --patch-file evil.json -p '{}'\n",
+            "-p twice": f"kubectl patch deploy x --type=json -p '{JSON_IMAGE_OP}' -p '[]'\n",
+        })
+
+    def test_m2_unparsed_patch_invocations_fail_closed(self):
+        self.assertAllFail("sh", {
+            "backticks": f"x=`kubectl patch deploy x --type=json -p '{JSON_IMAGE_OP}'`\n",
+            "bash -c": "bash -c 'kubectl patch deploy x --type=json -p \"$P\"'\n",
+            "sh -c with a literal body": "sh -c \"kubectl patch deploy x --type=json -p '[]'\"\n",
+            "$KUBECTL": f"\"$KUBECTL\" patch deploy x --type=json -p '{JSON_IMAGE_OP}'\n",
+            "${KUBECTL_BIN}": f"${{KUBECTL_BIN}} patch deploy x --type=json -p '{JSON_IMAGE_OP}'\n",
+            "alias k": f"k patch deploy x --type=json -p '{JSON_IMAGE_OP}'\n",
+            "wrapper function": f"kc() {{ kubectl \"$@\"; }}\nkc patch deploy x --type=json -p '{JSON_IMAGE_OP}'\n",
+        })
+
+    def test_m3_printf_escapes_fail_closed(self):
+        tail = " | kubectl patch secret s --type merge --patch-file /dev/stdin\n"
+        self.assertAllFail("sh", {
+            "\\x escape": "printf '{\"stringData\":{\"SIDECAR_\\x49MAGE\":\"busybox:1.36\"}}'" + tail,
+            "octal escape": "printf '{\"stringData\":{\"SIDECAR_\\111MAGE\":\"busybox:1.36\"}}'" + tail,
+            "\\u escape": "printf '{\"stringData\":{\"SIDECAR_\\u0049MAGE\":\"busybox:1.36\"}}'" + tail,
+            "JSON \\u escape": "printf '{\"stringData\":{\"SIDECAR_\\\\u0049MAGE\":\"busybox:1.36\"}}'" + tail,
+            "%b argument": "printf '{\"stringData\":{\"%b\":\"busybox:1.36\"}}' 'SIDECAR_\\x49MAGE'" + tail,
+            "escaped literal argument": "printf '{\"stringData\":{\"%s\":\"busybox:1.36\"}}' 'SIDECAR_\\u0049MAGE'" + tail,
+        })
+        self.assertAllPass("sh", {
+            "rbac newline": "printf '{\"data\":{\"policy.csv\":\"g, admins, role:admin\\\\n\"}}'"
+                            " | kubectl -n argocd patch configmap argocd-rbac-cm --type merge --patch-file /dev/stdin\n",
+        })
+
+    def test_m4_python_strings_built_from_parts(self):
+        self.assertAllFail("py", {
+            "concatenated shell string": 'import subprocess, sys\nsubprocess.run("kubectl run p --restart=Never --image="'
+                                         ' + sys.argv[1], shell=True)\n',
+            "concatenated patch": 'import subprocess, sys\nsubprocess.run("kubectl patch deploy x --type=json -p \'[{\\"op\\":'
+                                  '\\"replace\\",\\"path\\":\\"/spec/template/spec/containers/0/image\\",\\"value\\":\\""'
+                                  ' + sys.argv[1] + "\\"}]\'", shell=True)\n',
+            "concatenation in a function": 'def f(i):\n    subprocess.run("kubectl run p --image=" + i, shell=True)\n',
+            "shlex.split": 'import shlex\ndef f(i):\n    subprocess.run(shlex.split("kubectl run p --image " + i))\n',
+            "%-format": 'def f(i):\n    subprocess.run("kubectl run p --image=%s" % i, shell=True)\n',
+            "/usr/bin/env prefix": 'def f(i):\n    subprocess.run(["/usr/bin/env", "kubectl", "run", "p", "--image", i])\n',
+            "command name from a variable": 'KUBECTL = "kubectl"\ndef f(i):\n'
+                                            '    subprocess.run([KUBECTL, "run", "p", "--image", i])\n',
+            "list concatenation": 'def f(i):\n    subprocess.run(["kubectl"] + ["run", "p", "--image", i])\n',
+            "bytes": 'import subprocess\nsubprocess.run(b"kubectl run p --image=busybox:1.36", shell=True)\n',
+            "environ imported by name": 'from os import environ\nimg = environ.get("PROBE_IMAGE")\n',
+            "computed environment key": 'import os\nk = "PROBE_" + "IMAGE"\nimg = os.environ[k]\n',
+            "copied environment": 'import os\ne = dict(os.environ)\nimg = e["PROBE_IMAGE"]\n',
+            "getattr environ": 'import os\nimg = getattr(os, "environ")["PROBE_IMAGE"]\n',
+            "pod dict without container keys": 'def f(i):\n    return {"spec": {"containers": [{"name": "c", "image": i}]}}\n',
+            "item assignment": 'def f(c, i):\n    c["image"] = i\n',
+            "V1Container positional": 'def f(i):\n    return client.V1Container("c", i)\n',
+        })
+
+    def test_l1_env_value_by_index_fails_closed(self):
+        self.assertAllFail("sh", {
+            "env value": "kubectl patch deploy x --type=json -p '[{\"op\":\"replace\","
+                         "\"path\":\"/spec/template/spec/containers/0/env/0/value\",\"value\":\"busybox:1.36\"}]'\n",
+            "env name": "kubectl patch deploy x --type=json -p '[{\"op\":\"replace\","
+                        "\"path\":\"/spec/template/spec/containers/0/env/0/name\",\"value\":\"SIDECAR_IMAGE\"}]'\n",
+        })
+        errors: list[str] = []
+        pin.json6902_image_refs("p.yaml", [{"op": "replace", "path": "/spec/template/spec/containers/0/env/1/value",
+                                            "value": "x"}], errors)
+        self.assertTrue(errors)
+
+    def test_l3_allowed_json_syntax_key(self):
+        self.assertFalse(pin.is_dockerfile_content('{"syntax": "docker/dockerfile:1", "x": 1}\n'))
+        self.assertTrue(pin.is_dockerfile_content('{"syntax": "docker/dockerfile:1", "SYNTAX": "evil/fe:1"}\n'))
+
+
+class ContentLockFollowupTests(unittest.TestCase):
+    """Item 5: D-UPS-19 Low notes."""
+
+    def tree(self) -> Path:
+        tmp = Path(tempfile.mkdtemp(prefix="content-followups-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        return tmp
+
+    def write(self, root: Path, rel: str, text: str) -> None:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+
+    @unittest.skipUnless(GIT, "git is required (CI has it)")
+    def test_submodules_fail_closed(self):
+        tmp = self.tree()
+        git(tmp, "init", "-q")
+        self.write(tmp, "README", "x\n")
+        git(tmp, "add", "README")
+        git(tmp, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x")
+        head = subprocess.run(["git", "-C", str(tmp), "rev-parse", "HEAD"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+        git(tmp, "update-index", "--add", "--cacheinfo", f"160000,{head},vendor/sub")
+        self.assertTrue(any("vendor/sub" in e and "submodule" in e for e in pin.scan_dockerfiles(tmp, "", (0, 0))))
+        tmp = self.tree()
+        self.write(tmp, ".gitmodules", '[submodule "x"]\n\tpath = x\n\turl = https://example.invalid/x\n')
+        self.assertTrue(any(".gitmodules" in e for e in pin.scan_dockerfiles(tmp, "", (0, 0))))
+
+    def test_third_party_syntax_frontend_is_dockerfile_shaped(self):
+        for label, text in {
+            "hash directive": "# syntax=docker.io/evil/frontend:1\nnot a dockerfile body\n",
+            "after shebang-like comment": "# just a note\n# syntax = evil/fe@sha256:" + "a" * 64 + "\nhello\n",
+            "slash directive": "#!/usr/bin/env thing\n// syntax=evil/fe:1\nbody\n",
+            "json syntax key": '{"syntax": "evil/fe:1", "x": 1}\n',
+        }.items():
+            with self.subTest(label):
+                tmp = self.tree()
+                self.write(tmp, "images/dbt/build.txt", text)
+                self.assertTrue(pin.is_dockerfile_content(text), label)
+                self.assertTrue([e for e in pin.scan_dockerfiles(tmp, "", (0, 0)) if e.startswith("images/dbt/build.txt")])
+        self.assertFalse(pin.is_dockerfile_content("# syntax=docker/dockerfile:1\nnot a dockerfile body\n"))
+        self.assertFalse(pin.is_dockerfile_content("#!/bin/sh\necho syntax=x\n"))
+
+    def test_overlong_arg_line_fails_closed_quickly(self):
+        text = "ARG A=" + "x" * (2 * 1024 * 1024) + "\nFROM busybox\n"
+        start = time.monotonic()
+        _bases, errors = pin.dockerfile_bases("D", text)
+        self.assertLess(time.monotonic() - start, 5)
+        self.assertTrue(any("fail closed" in e for e in errors), errors)
+
+    def test_overlong_shell_line_fails_closed_quickly(self):
+        line = "kubectl patch deploy x -p '" + "y" * (2 * 1024 * 1024) + "'\n"
+        start = time.monotonic()
+        _refs, errors = pin.shell_image_refs("s.sh", line)
+        self.assertLess(time.monotonic() - start, 5)
+        self.assertTrue(any("fail closed" in e for e in errors), errors)
+
+    def test_real_repository_dockerfiles_unchanged(self):
+        names = {str(p.relative_to(ROOT)) for p in pin.dockerfile_paths(ROOT)}
+        self.assertEqual(names, {"demo/clickstream-gen/Dockerfile", "images/dbt/Dockerfile",
+                                 "images/flink/Dockerfile", "manager/packages/domain-api/Dockerfile",
+                                 "manager/packages/web/Dockerfile"})
+        self.assertEqual([e for e in pin.scan_dockerfiles() if "submodule" in e or ".gitmodules" in e], [])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
