@@ -297,8 +297,8 @@
     `FROM`, `COPY --from=`, `RUN --mount=...,from=`에서 빌드 입력으로 쓰는 외부 이미지는 각각 리터럴
     `repo:tag@sha256:<64 hex>`이어야 하며, `VERSIONS.md` 표 행에 백틱 토큰 `<Dockerfile 경로> FROM <repo:tag@sha256:...>`로
     적힌 그 Dockerfile의 기록 하나와 같아야 한다. 기록이 Dockerfile 단위인 이유는 하나의 가변 태그가 파일마다 다른
-    digest로 고정되기 때문이다(`python:3.12-slim`: GitOps 매니페스트, `demo/clickstream-gen/Dockerfile`,
-    `images/dbt/Dockerfile`이 각각 다른 digest). 스테이지 이름(대소문자 무시, 앞선 스테이지만), `COPY --from=`의 스테이지
+    digest로 고정될 수 있기 때문이다(`python:3.12-slim`: `images/dbt/Dockerfile`은 GitOps 매니페스트·
+    `demo/clickstream-gen/Dockerfile`과 다른 digest). 스테이지 이름(대소문자 무시, 앞선 스테이지만), `COPY --from=`의 스테이지
     번호, `scratch`는 내부다. 실패 조건: 다른 digest("base digest substitution", 다른 Dockerfile에만 기록된 digest 포함);
     기록 없는 베이스; 태그만·digest만·해석 불가 베이스; `COPY --from=`이나 마운트 `from=`의 변수; 첫 `FROM` 앞에 선언된
     전역 `ARG`의 리터럴 기본값을 쓰는 `$NAME`/`${NAME}` 외의 `FROM` 변수(해석된 기본값도 같은 규칙을 통과해야 함);

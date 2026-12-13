@@ -65,5 +65,5 @@
 
 | 컴포넌트 | 버전 | 이미지 / 패키지 | 라이선스 | 비고 |
 |----------|------|-----------------|----------|------|
-| Python | 3.12-slim | `python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016` | PSF License 2.0 | 데모 생성기 기본 — gitops 매니페스트(keycloak-*, internal-ca-distribution, clickstream-gen 등)와 demo/clickstream-gen/Dockerfile 전부 3.12-slim 사용 중; 이전에 이 표만 3.11-slim으로 뒤처져 있었음. 같은 태그라도 digest는 사용처마다 다르다: 이미지 열은 gitops 매니페스트용이고, Dockerfile 베이스 고정은 `demo/clickstream-gen/Dockerfile FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016` (D-UPS-16; Beluga dbt 베이스는 그 행) |
+| Python | 3.12-slim | `python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016` | PSF License 2.0 | 데모 생성기 기본 — gitops 매니페스트(keycloak-*, internal-ca-distribution, clickstream-gen 등)와 demo/clickstream-gen/Dockerfile 전부 3.12-slim 사용 중; 이전에 이 표만 3.11-slim으로 뒤처져 있었음. 이미지 열은 gitops 매니페스트용이고(#640 이후 데모 Dockerfile도 같은 digest), Dockerfile 베이스 고정은 `demo/clickstream-gen/Dockerfile FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016` (D-UPS-16; Beluga dbt 베이스는 그 행) |
 | kafka-python-ng | 2.2.2 | pip | Apache-2.0 | 합성 클릭스트림 생성기 |
