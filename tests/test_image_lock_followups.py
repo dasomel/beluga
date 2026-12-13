@@ -788,7 +788,6 @@ class DUps22Tests(Base):
         self.assertEqual(pin.scan_bootstrap_images(), [])
 
 
-
 class DUps23Tests(unittest.TestCase):
     """D-UPS-23 (#103): the D-UPS-22 review follow-ups. A starred list/tuple literal (`*['run', ...]`) is inlined
     wherever a starred item is read (wrapper call arguments, command lists, bound lists); a parameter passed on to a
@@ -860,6 +859,99 @@ class DUps23Tests(unittest.TestCase):
             "print-style vararg through list": PY_HEAD + "def log(*a):\n    rest = list(a)\n    print(*rest)\n"
                                                "log('run', sys.argv[1])\n",
         })
+
+
+class DUps24Tests(unittest.TestCase):
+    """D-UPS-24 (#103): the D-UPS-23 review follow-ups. A starred `list(<literal>)`, `tuple(<literal>)` or identity
+    comprehension (`*(w for w in [...])`, `*[w for w in [...]]`) is inlined like a starred literal; inside a wrapper
+    `[*p]`, `(*p,)` and `[*p[i:j]]` (also bound once to a name) are the parameter, and a starred name bound once to
+    such a list resolves in a list literal as it already did in a `+` chain."""
+    assertAllFail = DUps22Tests.assertAllFail
+    assertAllPass = DUps22Tests.assertAllPass
+
+    def test_starred_calls_fail_closed(self):
+        self.assertAllFail({
+            "wrapper call, starred list([...])": WRAP + f"kubectl(*list(['run', 'p', '--image', {ARGV}]))\n",
+            "wrapper call, starred tuple([...])": WRAP + f"kubectl(*tuple(['run', 'p', '--image', {ARGV}]))\n",
+            "wrapper call, starred list((...))": WRAP + "kubectl(*list(('run', 'p', '--image', 'nginx:latest')))\n",
+            "wrapper call, starred nested list(tuple())": WRAP + f"kubectl(*list(tuple(['run', 'p', '--image', {ARGV}])))\n",
+            "wrapper call, starred generator": WRAP + f"kubectl(*(w for w in ['run', 'p', '--image', {ARGV}]))\n",
+            "wrapper call, starred list comprehension": WRAP + f"kubectl(*[w for w in ['run', 'p', '--image', {ARGV}]])\n",
+            "wrapper call, starred set image": WRAP + "kubectl(*list(['set', 'image', 'deploy/x', 'c=nginx:latest']))\n",
+            "command list, starred list([...])": PY_HEAD + f"subprocess.run(['kubectl', *list(['run', 'p', '--image', {ARGV}])])\n",
+            "command list, starred tuple((...))": PY_HEAD + f"subprocess.run(['kubectl', *tuple(('run', 'p', '--image', {ARGV}))])\n",
+            "command list, starred generator": PY_HEAD + f"subprocess.run(['kubectl', *(w for w in ['run', 'p', '--image', {ARGV}])])\n",
+            "command list, starred command": PY_HEAD + f"subprocess.run([*list(['docker', 'run']), {ARGV}])\n",
+            "+ chain, starred list([...])": PY_HEAD + f"subprocess.run(['kubectl'] + [*list(['run', 'p', '--image', {ARGV}])])\n",
+            "bound list, starred list([...])": PY_HEAD + f"a = ['run', *list(['p', '--image', {ARGV}])]\n"
+                                               "subprocess.run(['kubectl', *a])\n",
+            "pass-through, starred list([...])": WRAP + "def kp(*a):\n    return kubectl('-n', 'x', *a)\n"
+                                                 f"kp(*list(['run', 'p', '--image', {ARGV}]))\n",
+        })
+
+    def test_vararg_copies_fail_closed(self):
+        call = f"k('run', 'p', '--image', {ARGV})\n"
+        self.assertAllFail({
+            "rest = [*args] then *rest": PY_LIT + "def k(*args):\n    rest = [*args]\n"
+                                         "    subprocess.run(['kubectl', *rest])\n" + call,
+            "rest = (*args,) then *rest": PY_LIT + "def k(*args):\n    rest = (*args,)\n"
+                                           "    subprocess.run(('kubectl', *rest))\n" + call,
+            "rest = [*args[0:]] then *rest": PY_LIT + "def k(*args):\n    rest = [*args[0:]]\n"
+                                              "    subprocess.run(['kubectl', *rest])\n" + call,
+            "rest = [*args] then + rest": PY_LIT + "def k(*args):\n    rest = [*args]\n"
+                                           "    subprocess.run(['kubectl'] + rest)\n" + call,
+            "alias of an alias": PY_LIT + "def k(*args):\n    a = [*args]\n    b = [*a]\n"
+                                 "    subprocess.run(['kubectl', *b])\n" + call,
+            "list(rest) of [*args]": PY_LIT + "def k(*args):\n    rest = [*args]\n"
+                                     "    subprocess.run(['kubectl', *list(rest)])\n" + call,
+            "list parameter copy": PY_LIT + "def k(extra):\n    rest = [*extra]\n"
+                                   "    subprocess.run(['kubectl', *rest])\n"
+                                   f"k(['run', 'p', '--image', {ARGV}])\n",
+        })
+
+    def test_same_name_lists_elsewhere_keep_the_parameter(self):
+        """Review of 1808f0a: a list bound to the parameter's name elsewhere in the file must not replace `*args`."""
+        k = "def k(*args):\n    return subprocess.check_output(['kubectl', '--request-timeout=30s', *args])\n"
+        call = f"k('run', 'p', '--image', {ARGV})\n"
+        self.assertAllFail({
+            "other function binds args": PY_LIT + "def main():\n    args = ['get']\n    print(args)\n" + k + call,
+            "module-level args = []": PY_LIT + "args = []\n" + k + call,
+            "module-level args = ['get']": PY_LIT + "args = ['get']\n" + k + call,
+            "binding after the call": PY_LIT + k + call + "args = ['get']\n",
+            "class attribute args": PY_LIT + "class C:\n    args = ['get']\n" + k + call,
+            "list parameter, same name elsewhere": PY_LIT + "extra = ['get']\n"
+                                                   "def k(extra):\n    subprocess.run(['kubectl', *extra])\n"
+                                                   f"k(['run', 'p', '--image', {ARGV}])\n",
+            "+ chain bare name, same name elsewhere": PY_LIT + "args = ['get']\n"
+                                                      "def k(*args):\n    subprocess.run(['kubectl'] + args)\n" + call,
+            "+ chain, same name elsewhere": PY_LIT + "args = ['get']\n"
+                                            "def k(*args):\n    subprocess.run(['kubectl'] + list(args))\n" + call,
+            "alias, same name elsewhere": PY_LIT + "rest = ['get']\n"
+                                          "def k(*args):\n    rest = [*args]\n"
+                                          "    subprocess.run(['kubectl', *rest])\n" + call,
+        })
+
+    def test_starred_calls_and_copies_that_pass(self):
+        self.assertAllPass({
+            "wrapper call, starred list([...]) pinned": WRAP + f"kubectl(*list(['run', 'p', '--image={BUSYBOX}']))\n",
+            "wrapper call, starred tuple([...]) constant": WRAP + "kubectl(*tuple(['run', 'p', '--image', PROBE_IMAGE]))\n",
+            "wrapper call, starred generator pinned": WRAP + "kubectl(*(w for w in ['run', 'p', '--image', PROBE_IMAGE]))\n",
+            "wrapper call, starred list read": WRAP + "kubectl(*list(['get', 'pods', '-A']))\n",
+            "command list, starred list([...]) pinned": PY_LIT + "subprocess.run(['kubectl', *list(['run', 'p', '--image', PROBE_IMAGE])])\n",
+            "command list, starred comprehension get": PY_HEAD + "subprocess.run(['kubectl', *[w for w in ['get', 'pods']]])\n",
+            "rest = [*args], pinned": PY_LIT + "def k(*args):\n    rest = [*args]\n"
+                                      "    subprocess.run(['kubectl', *rest])\n"
+                                      "k('run', 'p', '--image', PROBE_IMAGE)\n",
+            "rest = [*args], read": PY_HEAD + "def k(*args):\n    rest = [*args]\n"
+                                    "    subprocess.run(['kubectl', *rest])\nk('get', sys.argv[1])\n",
+            "rest = (*args,), read": PY_HEAD + "def k(*args):\n    rest = (*args,)\n"
+                                     "    subprocess.run(('kubectl', *rest))\nk('logs', sys.argv[1])\n",
+            "same name elsewhere, pinned": PY_LIT + "args = ['get']\ndef k(*args):\n"
+                                           "    subprocess.run(['kubectl', *args])\n"
+                                           "k('run', 'p', '--image', PROBE_IMAGE)\n",
+            "print-style [*a]": PY_HEAD + "def log(*a):\n    rest = [*a]\n    print(*rest)\nlog('run', sys.argv[1])\n",
+        })
+
 
 class ContentLockFollowupTests(unittest.TestCase):
     """Item 5: D-UPS-19 Low notes."""

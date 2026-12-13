@@ -2144,13 +2144,33 @@ def _py_plain_seq(node: ast.AST) -> bool:
     return isinstance(node, (ast.List, ast.Tuple)) and not any(isinstance(e, ast.Starred) for e in node.elts)
 
 
+def _py_literal_items(node: ast.AST) -> list[ast.AST] | None:
+    """The items of a list/tuple literal, also wrapped in `list(...)`/`tuple(...)` or an identity comprehension
+    (`(w for w in [...])`, `[w for w in [...]]`), recursively (D-UPS-24); None for anything else."""
+    while True:
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return list(node.elts)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("list", "tuple") \
+                and not node.keywords and len(node.args) == 1 and not isinstance(node.args[0], ast.Starred):
+            node = node.args[0]
+        elif isinstance(node, (ast.GeneratorExp, ast.ListComp)) and len(node.generators) == 1 \
+                and not node.generators[0].ifs and not node.generators[0].is_async \
+                and isinstance(node.generators[0].target, ast.Name) and isinstance(node.elt, ast.Name) \
+                and node.elt.id == node.generators[0].target.id:
+            node = node.generators[0].iter
+        else:
+            return None
+
+
 def _py_inline_starred(elts: list[ast.AST]) -> list[ast.AST]:
     """Items with each starred list/tuple literal (`*['run', x]`, `*('a',)`) replaced by its own items, recursively
-    (D-UPS-23); any other starred item stays as it is."""
+    (D-UPS-23), also when the literal is wrapped in `list()`/`tuple()` or an identity comprehension (D-UPS-24); any
+    other starred item stays as it is."""
     out: list[ast.AST] = []
     for e in elts:
-        if isinstance(e, ast.Starred) and isinstance(e.value, (ast.List, ast.Tuple)):
-            out += _py_inline_starred(e.value.elts)
+        items = _py_literal_items(e.value) if isinstance(e, ast.Starred) else None
+        if items is not None:
+            out += _py_inline_starred(items)
         else:
             out.append(e)
     return out
@@ -2407,13 +2427,17 @@ class _PyLists:
             out += [_py_spliced_key(o) for o in ops if _py_spliced_key(o) in self.bindings]
         return out
 
-    def expand(self, node: ast.AST) -> list[ast.AST] | None:
+    def expand(self, node: ast.AST, keep=None) -> list[ast.AST] | None:
         """The items of a list construct (a literal, or a `+` chain of literals and bound names), with resolved
-        splices replaced by their folded items, or None when the node builds no list."""
+        splices replaced by their folded items, or None when the node builds no list. A splice for which `keep`
+        returns true stays as it is (a wrapper's own parameter, whatever the file binds to that name elsewhere)."""
+        def kept(n: ast.AST) -> bool:
+            return keep is not None and keep(n)
+
         def seq(elts: list[ast.AST]) -> list[ast.AST]:
             out = []
             for e in _py_inline_starred(elts):
-                if isinstance(e, ast.Starred) and _py_spliced_key(e.value) in self.resolved:
+                if isinstance(e, ast.Starred) and not kept(e.value) and _py_spliced_key(e.value) in self.resolved:
                     out += self.resolved[_py_spliced_key(e.value)]
                 else:
                     out.append(e)
@@ -2430,7 +2454,7 @@ class _PyLists:
         for o in ops:
             if isinstance(o, (ast.List, ast.Tuple)):
                 out += seq(o.elts)
-            elif _py_spliced_key(o) in self.resolved:
+            elif not kept(o) and _py_spliced_key(o) in self.resolved:
                 out += self.resolved[_py_spliced_key(o)]
             else:
                 out.append(o)
@@ -2515,6 +2539,10 @@ def _py_container_dicts(tree: ast.Module) -> tuple[set[int], set[str]]:
 # (_py_inline_starred); a parameter spliced into a call whose function name is a PY_COMMANDS command with no literal
 # `--` before it (`kubectl("-n", ns, *a)`) is a "cmd" shape headed by that name and the call's arguments; inside a
 # wrapper `list(p)`, `tuple(p)`, `p.copy()`, any slice `p[i:j]` and a name bound once to one of those are `p`.
+# D-UPS-24: a starred `list(<literal>)`, `tuple(<literal>)` or identity comprehension (`*(w for w in [...])`) is inlined
+# like a starred literal (_py_literal_items); inside a wrapper `[*p]` and `(*p,)` are also `p`, and a list literal
+# resolves a starred name bound once to a list (`['kubectl', *rest]`) as a `+` chain does (_PyLists.expand), except a
+# name that is the function's own parameter or its alias, whatever the file binds to that name elsewhere.
 # Not seen: a wrapper reached through another name (`run = kubectl`, `functools.partial`, `getattr`), a lambda, a
 # wrapper whose module is not a scanned file, `from M import *`, a call through an instance attribute other than
 # self/cls.
@@ -2563,9 +2591,12 @@ def _py_wrappers(tree: ast.Module, strings: dict[str, str], lists: "_PyLists") -
 
         def pkey(node: ast.AST) -> str | None:
             """The parameter a spliced node is: the parameter itself, a whole copy, any slice of it (`args[1:]`), or a
-            name bound once to one of those (D-UPS-23)."""
+            name bound once to one of those (D-UPS-23); a copy is also `[*p]` or `(*p,)` (D-UPS-24)."""
             while True:
-                if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice):
+                if isinstance(node, (ast.List, ast.Tuple)) and len(node.elts) == 1 \
+                        and isinstance(node.elts[0], ast.Starred):
+                    node = node.elts[0].value
+                elif isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice):
                     node = node.value
                 elif isinstance(node, ast.Call) and not node.keywords and isinstance(node.func, ast.Name) \
                         and node.func.id in ("list", "tuple") and len(node.args) == 1:
@@ -2596,7 +2627,9 @@ def _py_wrappers(tree: ast.Module, strings: dict[str, str], lists: "_PyLists") -
             is_chain = isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) and id(node) not in inner
             is_seq = isinstance(node, (ast.List, ast.Tuple)) and id(node) not in inner
             if is_chain or is_seq:
-                items = lists.expand(node) if is_chain else _py_inline_starred(node.elts)
+                # D-UPS-24: a literal resolves bound names as a `+` chain does, except the function's own
+                # parameters and their aliases (`resolved` is file-wide, keyed by bare name)
+                items = lists.expand(node, keep=lambda n: pkey(n) is not None)
                 if not items:
                     continue
                 operands = {id(o) for o in _py_add_operands(node)} if is_chain else set()
