@@ -1009,7 +1009,7 @@ observation, not a stable fact.
 | Node | `node-version: '22'` (floating minor) | [`ci.yml:75-78`](../.github/workflows/ci.yml#L75-L78) |
 | Runner image | `ubuntu-latest` (floating) | [`ci.yml:19`](../.github/workflows/ci.yml#L19) |
 | Egress control | D-CI-EGRESS-1: every job in `.github/workflows/*.yml` starts with `step-security/harden-runner`; all jobs use `egress-policy: block` with a `host:port` allow-list (derived statically, except the two tag-only `release.yml` jobs, whose lists come from the audit logs of two release runs); [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml) is empty; `check-harden-runner-policy.py` enforces the shape in `make validate` | [`ci.yml:24`](../.github/workflows/ci.yml#L24), [`release.yml:38`](../.github/workflows/release.yml#L38), [`:153`](../.github/workflows/release.yml#L153), [`sast.yml:22`](../.github/workflows/sast.yml#L22), [`supply-chain.yml:27`](../.github/workflows/supply-chain.yml#L27) |
-| Update cooling | Dependabot `github-actions` only, weekly, `cooldown.default-days: 14`; security patches handled manually (G17) | [`dependabot.yml:7-17`](../.github/dependabot.yml#L7-L17) |
+| Update cooling | Dependabot `github-actions` (`/`), `npm` (`/manager`) and `docker` (Dockerfiles in `/demo/clickstream-gen`, `/manager/packages/domain-api`, `/manager/packages/web`, `/images/flink`; semver-major ignored, plus `python` semver-minor for `/demo/clickstream-gen`), all weekly with `cooldown.default-days: 14`; no entry for `images/dbt/Dockerfile`, `pip` or `helm`; security patches handled manually (G17) | [`dependabot.yml:7-17`](../.github/dependabot.yml#L7-L17), [`:20-30`](../.github/dependabot.yml#L20-L30), [`:34-49`](../.github/dependabot.yml#L34-L49), [`:51-85`](../.github/dependabot.yml#L51-L85) |
 
 ### 1.3 How the existing verification behaves (what is already fail-closed)
 
@@ -1094,10 +1094,10 @@ the whole closure listed, because pip's hash-checking mode requires pinned requi
 
 ### 3.4 Cooling and review of newly published versions
 
-- Existing precedent: Dependabot cooldown of 14 days for Actions ([`dependabot.yml:16-17`](../.github/dependabot.yml#L16-L17)).
+- Existing precedent: Dependabot cooldown of 14 days on every entry: Actions ([`dependabot.yml:16-17`](../.github/dependabot.yml#L16-L17)), `npm` in `/manager` ([`:29-30`](../.github/dependabot.yml#L29-L30)) and the four `docker` Dockerfile directories ([`:39-40`](../.github/dependabot.yml#L39-L40), [`:56-57`](../.github/dependabot.yml#L56-L57), [`:68-69`](../.github/dependabot.yml#L68-L69), [`:80-81`](../.github/dependabot.yml#L80-L81)).
   GitHub documents `cooldown` for docker, helm, maven and pip among others; it applies to **version** updates only and security
   updates bypass it; semver-specific cooldowns are not supported for docker/helm [S3].
-- **Proposed:** extend the cooling rule from Actions to the other version-bearing surfaces by policy: no bump to `VERSIONS.md`,
+- **Proposed:** extend the cooling rule from the Dependabot-managed surfaces to the other version-bearing surfaces by policy: no bump to `VERSIONS.md`,
   a Helm chart version, a lock entry or a Flink jar version within N days of upstream publication, unless it is a security fix
   with a recorded reason. N is an **Owner decision** (no official recommendation; the repository's only number is 14 days).
   Whether Dependabot can read the repository's chart `values.yaml`/`VERSIONS.md` image references must be tested; this document

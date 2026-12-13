@@ -866,7 +866,7 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 | Node | `node-version: '22'` (떠다니는 마이너) | [`ci.yml:75-78`](../.github/workflows/ci.yml#L75-L78) |
 | 러너 이미지 | `ubuntu-latest` (떠다님) | [`ci.yml:19`](../.github/workflows/ci.yml#L19) |
 | 이그레스 제어 | D-CI-EGRESS-1: `.github/workflows/*.yml`의 모든 잡이 `step-security/harden-runner`로 시작하며, 모든 잡이 `host:port` 허용 목록과 `egress-policy: block`을 쓴다(정적으로 도출; 태그 전용 `release.yml` 잡 두 개의 목록은 릴리스 실행 두 건의 audit 로그에서 가져옴); [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml)은 비어 있음; `check-harden-runner-policy.py`가 `make validate`에서 형태를 강제 | [`ci.yml:24`](../.github/workflows/ci.yml#L24), [`release.yml:38`](../.github/workflows/release.yml#L38), [`:153`](../.github/workflows/release.yml#L153), [`sast.yml:22`](../.github/workflows/sast.yml#L22), [`supply-chain.yml:27`](../.github/workflows/supply-chain.yml#L27) |
-| 업데이트 쿨링 | Dependabot은 `github-actions`만, 주간, `cooldown.default-days: 14`; 보안 패치는 수동 처리 (G17) | [`dependabot.yml:7-17`](../.github/dependabot.yml#L7-L17) |
+| 업데이트 쿨링 | Dependabot은 `github-actions`(`/`), `npm`(`/manager`), `docker`(`/demo/clickstream-gen`, `/manager/packages/domain-api`, `/manager/packages/web`, `/images/flink`의 Dockerfile; semver-major 무시, `/demo/clickstream-gen`은 `python` semver-minor도 무시), 모두 주간, `cooldown.default-days: 14`; `images/dbt/Dockerfile`, `pip`, `helm` 항목 없음; 보안 패치는 수동 처리 (G17) | [`dependabot.yml:7-17`](../.github/dependabot.yml#L7-L17), [`:20-30`](../.github/dependabot.yml#L20-L30), [`:34-49`](../.github/dependabot.yml#L34-L49), [`:51-85`](../.github/dependabot.yml#L51-L85) |
 
 ### 1.3 기존 검증의 동작 방식 (이미 fail-closed인 부분)
 
@@ -943,10 +943,10 @@ D-UPS-10 이전에 태그만 있던 차트 이미지 저장소 18개 모두 OCI 
 
 ### 3.4 새로 게시된 버전의 쿨링과 검토
 
-- 기존 선례: Actions에 대한 14일 Dependabot 쿨다운([`dependabot.yml:16-17`](../.github/dependabot.yml#L16-L17)).
+- 기존 선례: 모든 Dependabot 항목의 14일 쿨다운: Actions([`dependabot.yml:16-17`](../.github/dependabot.yml#L16-L17)), `/manager`의 `npm`([`:29-30`](../.github/dependabot.yml#L29-L30)), `docker` Dockerfile 디렉터리 네 곳([`:39-40`](../.github/dependabot.yml#L39-L40), [`:56-57`](../.github/dependabot.yml#L56-L57), [`:68-69`](../.github/dependabot.yml#L68-L69), [`:80-81`](../.github/dependabot.yml#L80-L81)).
   GitHub는 docker, helm, maven, pip 등에 대한 `cooldown`을 문서화하며, 이는 **버전** 업데이트에만 적용되고 보안 업데이트는
   이를 우회하며, docker/helm에서는 semver별 쿨다운이 지원되지 않는다 [S3].
-- **제안(Proposed):** 쿨링 규칙을 Actions에서 버전을 담는 다른 표면으로 정책으로 확장한다: 업스트림 게시 후 N일 이내에는
+- **제안(Proposed):** 쿨링 규칙을 Dependabot이 관리하는 표면에서 버전을 담는 다른 표면으로 정책으로 확장한다: 업스트림 게시 후 N일 이내에는
   `VERSIONS.md`, Helm 차트 버전, 락 항목, Flink jar 버전을 올리지 않는다. 단, 사유를 기록한 보안 수정은 예외이다. N은
   **소유자 결정(Owner decision)** 이다(공식 권고 없음; 이 저장소의 유일한 수치는 14일). Dependabot이 저장소 차트의
   `values.yaml`/`VERSIONS.md` 이미지 참조를 읽을 수 있는지는 테스트해야 하며, 이 문서는 가능하다고 주장하지 않는다.
