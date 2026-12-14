@@ -7,13 +7,12 @@ import {
   type Edge,
   type NodeTypes,
 } from '@xyflow/react';
-import '@xyflow/react/dist/style.css';
 import { Layout, Table as TableIcon, Keyboard } from 'lucide-react';
 import { interpolate } from '../../i18n/interpolate';
 import { StatusBadge } from '../StatusBadge';
 import { LoadingState, ErrorState } from '../QueryState';
 import { TopologyFlowNode, type TopologyFlowNodeType } from './TopologyFlowNode';
-import { computeGraphLayout } from './layout';
+import { DEFAULT_FIT_VIEW_PADDING, computeGraphLayout, fitViewPaddingPercent } from './layout';
 import { findNextNodeId, isNavigationKey, resolveActiveNodeId } from './navigation';
 import { hasGraphDataIssues, sanitizeGraph } from './sanitize';
 import {
@@ -261,10 +260,13 @@ export const TopologyGraph: React.FC<TopologyGraphProps> = ({
             edgesFocusable={false}
             disableKeyboardA11y
             zoomOnDoubleClick={false}
-            colorMode={theme}
+            forceColorMode={theme}
             proOptions={{ hideAttribution: true }}
             fitView
-            fitViewOptions={{ padding: fitViewPadding ?? 0.3, ...(minZoom !== undefined ? { minZoom } : {}) }}
+            fitViewOptions={{
+              padding: fitViewPaddingPercent(fitViewPadding ?? DEFAULT_FIT_VIEW_PADDING),
+              ...(minZoom !== undefined ? { minZoom } : {}),
+            }}
             {...(minZoom !== undefined ? { minZoom } : {})}
           >
             <Background />

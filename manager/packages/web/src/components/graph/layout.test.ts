@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { computeGraphLayout, GRAPH_NODE_WIDTH, GRAPH_GAP_X, GRAPH_NODE_HEIGHT, GRAPH_GAP_Y } from './layout';
+import {
+  computeGraphLayout,
+  fitViewPaddingPercent,
+  GRAPH_NODE_WIDTH,
+  GRAPH_GAP_X,
+  GRAPH_NODE_HEIGHT,
+  GRAPH_GAP_Y,
+} from './layout';
 import type { TopologyGraphEdge, TopologyGraphNode } from './types';
 
 describe('computeGraphLayout', () => {
@@ -144,5 +151,26 @@ describe('computeGraphLayout', () => {
       expect(p.size).toBe(5000);
       expect(p.get('n4999')!.x).toBe(COL * 4999);
     });
+  });
+});
+
+describe('fitViewPaddingPercent (xyflow v13 padding units)', () => {
+  it('matches the xyflow v13 migration table for v12 fractional padding', () => {
+    expect(fitViewPaddingPercent(0.1)).toBe('4.55%');
+    expect(fitViewPaddingPercent(0.5)).toBe('16.67%');
+    expect(fitViewPaddingPercent(1)).toBe('25%');
+    expect(fitViewPaddingPercent(2)).toBe('33.33%');
+  });
+
+  it('converts the values the manager uses (default 0.3, composition panel 0.06)', () => {
+    expect(fitViewPaddingPercent(0.3)).toBe('11.54%');
+    expect(fitViewPaddingPercent(0.06)).toBe('2.83%');
+  });
+
+  it('never emits a unitless number (v13 would read it as pixels) and clamps bad input to 0%', () => {
+    expect(fitViewPaddingPercent(0)).toBe('0%');
+    expect(fitViewPaddingPercent(-1)).toBe('0%');
+    expect(fitViewPaddingPercent(Number.NaN)).toBe('0%');
+    expect(fitViewPaddingPercent(Number.POSITIVE_INFINITY)).toBe('0%');
   });
 });

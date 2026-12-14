@@ -1,3 +1,10 @@
+/* xyflow v13 ships its stylesheet inside `@layer xyflow`. Declare the layer order before any
+   stylesheet so xyflow sits above Tailwind's preflight (base) and below components/utilities,
+   and import it here rather than from a component so bundle order cannot reorder the layers
+   (xyflow v13 migration guide, "CSS layers"). */
+@layer theme, base, xyflow, components, utilities;
+
+@import "@xyflow/react/style.css";
 @import "tailwindcss";
 
 @custom-variant dark (&:where(.dark, .dark *));
