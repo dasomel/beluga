@@ -38,7 +38,9 @@ allow-lists decide what a job can download at run time:
   7. D10 (owner approval 2026-12-14, docs/upstream-artifact-verification.md section 5): the four
      block-mode Node jobs in EXACT_NODE_JOBS (`ci.yml` validate, `manager-ci.yml` audit and test,
      `release.yml` gate) must pin an exact `N.N.N`, not a major, and each must still have a setup-node
-     step. Other jobs may keep a major.
+     step. Other jobs may keep a major. The workflow is matched by file stem (`release.yml` and
+     `release.yaml` are the same workflow), and every listed job must exist: a missing workflow file,
+     or a job renamed or moved to another file, fails closed.
   8. any job in `egress-policy: block` whose setup-node pins an exact `N.N.N` (directly or through
      `node-version-file`) must allow `release-assets.githubusercontent.com:443`: the hosted toolcache
      keeps only the newest patch of a major, and on a miss setup-node downloads the pinned version
@@ -77,7 +79,8 @@ ALLOW_KINDS = ("audit", "missing")
 EXPLICIT_NODE = re.compile(r"^[0-9]+(?:\.[0-9]+\.[0-9]+)?$")  # major `N` or exact `N.N.N`
 EXACT_NODE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 NODE_DOWNLOAD_ENDPOINT = "release-assets.githubusercontent.com:443"
-# D10: the block-mode Node jobs that must pin Node exactly (workflow file, job id).
+# D10: the block-mode Node jobs that must pin Node exactly (workflow file, job id). The file is
+# matched by stem, so `.yml` and `.yaml` are the same workflow.
 EXACT_NODE_JOBS = frozenset({("ci.yml", "validate"), ("manager-ci.yml", "audit"),
                              ("manager-ci.yml", "test"), ("release.yml", "gate")})
 RUNNER_LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -295,10 +298,16 @@ def block_endpoints(spec: dict) -> set[str] | None:
     return None
 
 
-def exact_node_errors(workflow: str, job: str, spec: dict, pins: list[tuple[str, str]]) -> list[str]:
+def workflow_stem(name: str) -> str:
+    """`release.yml` and `release.yaml` name the same workflow for the D10 list."""
+    return Path(name).stem
+
+
+def exact_node_errors(workflow: str, job: str, spec: dict, pins: list[tuple[str, str]],
+                      exact_node_jobs: frozenset[tuple[str, str]] = EXACT_NODE_JOBS) -> list[str]:
     """D10: exact pins in the listed jobs, and the download host wherever an exact pin meets block mode."""
     errors: list[str] = []
-    if (workflow, job) in EXACT_NODE_JOBS:
+    if (workflow_stem(workflow), job) in {(workflow_stem(w), j) for w, j in exact_node_jobs}:
         if not pins and not any(isinstance(s, dict) and str(s.get("uses", "")).lower().startswith("actions/setup-node@")
                                 for s in spec.get("steps") or []):
             errors.append(f"{workflow}/{job}: D10 job has no actions/setup-node step with an exact N.N.N node-version")
@@ -315,16 +324,35 @@ def exact_node_errors(workflow: str, job: str, spec: dict, pins: list[tuple[str,
     return errors
 
 
-def build_input_errors(workflow: str, job: str, spec: object, repo_root: Path) -> list[str]:
+def build_input_errors(workflow: str, job: str, spec: object, repo_root: Path,
+                       exact_node_jobs: frozenset[tuple[str, str]] = EXACT_NODE_JOBS) -> list[str]:
     """D-UPS-28: runner label and setup-node version must be explicit."""
     if not isinstance(spec, dict) or ("uses" in spec and "steps" not in spec):
         return []
     where = f"{workflow}/{job}"
     found, pins = node_errors(where, spec.get("steps"), repo_root)
-    return runner_errors(where, spec) + found + exact_node_errors(workflow, job, spec, pins)
+    return runner_errors(where, spec) + found + exact_node_errors(workflow, job, spec, pins, exact_node_jobs)
 
 
-def evaluate(workflows_dir: Path, baseline_path: Path) -> tuple[list[str], int, int]:
+def d10_presence_errors(seen: set[tuple[str, str]], scanned: set[str],
+                        exact_node_jobs: frozenset[tuple[str, str]]) -> list[str]:
+    """D10 fails closed: every listed job must exist in a workflow file with the listed stem."""
+    errors: list[str] = []
+    seen_stems = {(workflow_stem(w), j) for w, j in seen}
+    scanned_stems = {workflow_stem(name) for name in scanned}
+    for workflow, job in sorted(exact_node_jobs):
+        stem = workflow_stem(workflow)
+        if stem not in scanned_stems:
+            errors.append(f"{workflow}/{job}: D10 workflow file {stem}.yml (or {stem}.yaml) not found "
+                          "(update EXACT_NODE_JOBS if it was renamed)")
+        elif (stem, job) not in seen_stems:
+            errors.append(f"{workflow}/{job}: D10 exact-Node job not found in {stem}.yml/{stem}.yaml "
+                          "(update EXACT_NODE_JOBS if it was renamed or moved)")
+    return errors
+
+
+def evaluate(workflows_dir: Path, baseline_path: Path,
+             exact_node_jobs: frozenset[tuple[str, str]] = EXACT_NODE_JOBS) -> tuple[list[str], int, int]:
     baseline = load_baseline(baseline_path)
     files = sorted([*workflows_dir.glob("*.yml"), *workflows_dir.glob("*.yaml")])
     if not files:
@@ -344,17 +372,14 @@ def evaluate(workflows_dir: Path, baseline_path: Path) -> tuple[list[str], int, 
             seen.add(key)
             found, exception_used = job_errors(path.name, str(job), spec, baseline.get(key))
             errors += found
-            errors += build_input_errors(path.name, str(job), spec, workflows_dir.parents[1])
+            errors += build_input_errors(path.name, str(job), spec, workflows_dir.parents[1], exact_node_jobs)
             if exception_used:
                 used.add(key)
             elif key in baseline and not found:
                 # e.g. an entry for a reusable-workflow job that has no steps to exempt
                 errors.append(f"{baseline_path.name}: stale entry {key[0]}/{key[1]} is not needed; delete it")
             jobs_checked += 1
-    scanned = {path.name for path in files}
-    for key in sorted(EXACT_NODE_JOBS - seen):
-        if key[0] in scanned:
-            errors.append(f"{key[0]}/{key[1]}: D10 exact-Node job not found (update EXACT_NODE_JOBS if it was renamed)")
+    errors += d10_presence_errors(seen, {path.name for path in files}, exact_node_jobs)
     for key in sorted(set(baseline) - seen):
         errors.append(f"{baseline_path.name}: stale entry {key[0]}/{key[1]} matches no job; delete it")
     return errors, jobs_checked, len(used)
