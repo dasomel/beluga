@@ -98,6 +98,7 @@ control plane before kubelets [S2]; ArgoCD read per-minor upgrade notes [S3]; St
 | 6 | OpenLDAP, Keycloak, OpenFGA, OPA | Git | DB-schema dependent (not verified) |
 | 7 | Lakekeeper (has a `lakekeeper-migrate` Job), OpenMetadata, Airflow, Superset | Git | restore DB checkpoint |
 | 8 | Trino, Flink runtime and connectors, Debezium | Git | `git revert` |
+| 8a | Beluga Manager (`manager-domain-api`, `manager-web`; `manager-db` schema) | Git (image pins, 4.8) | `git revert` of the pin commit for the images; the `manager-db` schema is **not** reverted (4.8.4) |
 | 9 | APISIX, APISIX Ingress Controller | Git | `git revert` |
 
 ### 4.2 Pre-upgrade gates (read-only, scriptable)
@@ -137,6 +138,62 @@ Provision a clean cluster at the previous tagged release, load the demo data, ta
 ### 4.7 Lifecycle matrix
 
 Proposed file `docs/lifecycle-matrix.md` (+ `-ko`): per component the current pin, the last tested pair, the supported upgrade jump, known-bad combinations with evidence, and rollback class. A new `make validate` check would compare its "current" column with `VERSIONS.md` (same pattern as `check-version-consistency.py`) so it cannot go stale.
+
+### 4.8 Beluga Manager (domain-api, web, manager-db)
+
+Scope: `manager-domain-api` and `manager-web` (Deployments in `platform-system`), their audit database `manager-db` (CNPG Cluster plus the `manager-db-migrate` hook Job) and the read-only `manager-live-reader` Roles, all rendered by the `beluga-platform` chart ([`manager.yaml`](../gitops/charts/beluga-platform/templates/manager.yaml), [`manager-db.yaml`](../gitops/charts/beluga-platform/templates/manager-db.yaml), [`manager-db-backup.yaml`](../gitops/charts/beluga-platform/templates/manager-db-backup.yaml), [`manager-live-reader.yaml`](../gitops/charts/beluga-platform/templates/manager-live-reader.yaml)). This section is repository-derived and **Proposed**; no upgrade or rollback of the Manager was executed or measured live here. Follow-up for the open parts: [#675](https://github.com/dasomel/beluga/issues/675).
+
+#### 4.8.1 How the Manager images are pinned and published
+
+| Fact | Evidence |
+|---|---|
+| Both images are pinned in the chart as `ghcr.io/dasomel/beluga-manager-{domain-api,web}:sha-<40-char commit SHA>@sha256:<index digest>`; the chart has no `imagePullPolicy` for them, so the Kubernetes default applies | [`manager.yaml:100`](../gitops/charts/beluga-platform/templates/manager.yaml#L100) (domain-api), [`:396`](../gitops/charts/beluga-platform/templates/manager.yaml#L396) (web) |
+| The same two references are rows in `VERSIONS.md`; `make validate` fails when a rendered image differs from the row's tag or digest, so the chart pin and the `VERSIONS.md` row must change in the same commit | [`VERSIONS.md:52-53`](../VERSIONS.md#L52-L53), [`check-version-consistency.py:76-98`](../scripts/ci/check-version-consistency.py#L76-L98) |
+| Images are built and published by `manager-images.yml` on push to `main` (paths `manager/**`) and manual runs on `main`. The only tag is `sha-<commit SHA>` (no `latest`); a merge job combines the amd64 and arm64 builds into one index and its summary prints the `digest (pin charts by this)` line, which is the digest the chart must pin. PRs build without pushing | [`manager-images.yml:1-22`](../.github/workflows/manager-images.yml#L1-L22), [`manager/docs/development.md`](../manager/docs/development.md) section "Container Images (GHCR)" |
+| Compiler and chart ship from one repository, so a Manager change and its chart pin can land in one PR | [ADR-0005](adr/0005-consolidate-beluga-manager-into-monorepo.md) |
+| `beluga-platform` is synced by ArgoCD with `automated: {prune: true, selfHeal: true}` from `targetRevision: HEAD` | [`beluga-platform.yaml:6-26`](../gitops/apps/beluga-platform.yaml#L6-L26) |
+| Some chart switches require a minimum Manager image: `managerCatalogReader` needs the image built from `ea27200` or later, `managerQueryHistory` needs `d4ea6bf` or later (an older pin fails startup with "BELUGA_TRINO_TOKEN_FILE or BELUGA_TRINO_TOKEN is required") | [`values.yaml:140-150`](../gitops/charts/beluga-platform/values.yaml#L140-L150) |
+
+#### 4.8.2 Upgrade procedure (Proposed)
+
+1. Pre-gates from 4.2: all Applications `Synced/Healthy`, no hook Job `Failed`, and a recent `manager-db` recovery point (the `manager-db-backups` ObjectStore reports a recovery window; gate 3).
+2. Take the new image from a successful `manager-images.yml` run on `main`: the commit SHA for the tag and the merged index digest from the job summary. Do not pin by tag alone.
+3. In one commit change the tag and digest in `manager.yaml` (domain-api line 100 and/or web line 396) and in the matching `VERSIONS.md` rows. If the new Manager build needs a chart switch (see the last row of 4.8.1) or a new migration file, include it in the same commit.
+4. Run `make validate` (version-consistency drift check) before pushing; open a PR through the normal independent-review gate, merge, and let ArgoCD sync. A change that was not pushed is reverted by `selfHeal` (G5).
+5. Verify the new image is the one running (4.8.3).
+
+Impact: both Deployments have `replicas: 1` ([`manager.yaml:74`](../gitops/charts/beluga-platform/templates/manager.yaml#L74), [`:366`](../gitops/charts/beluga-platform/templates/manager.yaml#L366)), so a pin change is a short interruption of the Manager console/API (a rolling update still replaces the single pod; whether the surge pod becomes ready first was **not verified live**). No `strategy` is set, so the Kubernetes default applies.
+
+#### 4.8.3 Verification that the new image is running (Proposed)
+
+1. `kubectl -n argocd get applications beluga-platform` is `Synced/Healthy` at the commit that carries the pin.
+2. `kubectl -n platform-system rollout status deploy/manager-domain-api deploy/manager-web` completes (the readiness probes are defined at [`manager.yaml:276`](../gitops/charts/beluga-platform/templates/manager.yaml#L276) and [`:431`](../gitops/charts/beluga-platform/templates/manager.yaml#L431)).
+3. Compare the digest that was pulled with the pin: each running container reports `status.containerStatuses[].imageID` (observable after the fact, see [image provenance policy](image-provenance-sbom-policy.md)). The `sha256:` in `imageID` must equal the `@sha256:` in the chart pin and in `VERSIONS.md`. Use `kubectl -n platform-system get pods -l app=manager-domain-api -o jsonpath='{.items[*].status.containerStatuses[*].imageID}'` and the same with `app=manager-web` (the pod labels are `app: manager-domain-api` at [`manager.yaml:81`](../gitops/charts/beluga-platform/templates/manager.yaml#L81) and `app: manager-web` at [`:373`](../gitops/charts/beluga-platform/templates/manager.yaml#L373); the commands themselves were **not run**).
+4. Reach the real entry point (`manager.<baseDomain>` through the gateway) as well as the Service, per the repository rule for gateway and auth changes.
+5. After the `manager-db-migrate` hook Job completes (4.8.4), run `make drift-live` and `bash tests/run-all.sh` as in 4.5.
+
+#### 4.8.4 Database and migrations
+
+- Schema source: `gitops/charts/beluga-platform/files/manager-db/migrations/NNNN_*.sql`. Two files exist today: `0001_sso_change.sql` and `0002_alerts.sql`. There are no down or rollback scripts.
+- The `manager-db-migrate` Job is an ArgoCD `Sync` hook (`hook-delete-policy: BeforeHookCreation`, sync-wave `5`, `backoffLimit: 6`) that applies every file in lexical order with `psql -v ON_ERROR_STOP=1` as the owner role on **every sync**, not only on image changes. Each file must be re-runnable; the two existing files use `CREATE TABLE/INDEX IF NOT EXISTS` and guarded statements ([`manager-db.yaml:133-265`](../gitops/charts/beluga-platform/templates/manager-db.yaml#L133-L265), the header comment at `:1-5`, and the files themselves). The mechanism has no applied-migrations table: it is "re-apply everything", so it is **forward-only and additive by convention**.
+- Consequence for rollback: reverting a pin commit that also added a migration file removes the file from the ConfigMap but does **not** undo what was already applied. Whether an older Manager image tolerates a newer schema is **not verified**; an additive `CREATE ... IF NOT EXISTS` normally leaves older code working, but that is an inference, not a test.
+- Ordering: the Deployments carry no sync-wave annotation and the migration is a wave-5 hook, so by annotation the new Deployment is applied before the migration runs. A new Manager image that needs a new migration can therefore start before its table exists (inference from annotations, **not verified live**); the hook's own retry loop waits for the `manager_writer` role, not for the Deployment.
+- Recovery point: `manager-db` is backed up through the Barman Cloud Plugin into `beluga-manager-db-backups` when `managerDb.backup.enabled` is true (default) ([`manager-db-backup.yaml`](../gitops/charts/beluga-platform/templates/manager-db-backup.yaml), [`values.yaml:155-170`](../gitops/charts/beluga-platform/values.yaml#L155-L170)); check the recovery window before any Manager upgrade that adds or changes a migration (gate 3 in 4.2).
+- `manager-db` is the audit database: `sso_change_event` is insert/select only for `manager_writer`, so a restore from backup rolls the audit trail back too. The database image (`ghcr.io/cloudnative-pg/postgresql:17.6`) is a separate pin and follows the PostgreSQL rules in 4.4, not this section.
+
+#### 4.8.5 Rollback procedure (Proposed)
+
+- **Trigger:** the criteria in 4.4 plus: `manager-domain-api` or `manager-web` not ready after the settle time, the `imageID` check in 4.8.3 fails, or `manager-db-migrate` is `Failed`.
+- **Images:** `git revert` the pin commit (chart pin and `VERSIONS.md` rows together), push, let `beluga-platform` sync, then hard refresh if needed. Not `argocd app rollback` (automated sync forbids it [S3]). Re-run 4.8.3 against the previous digest.
+- **Do not roll the image behind a switch:** if the reverted pin is older than `ea27200` (`managerCatalogReader`) or `d4ea6bf` (`managerQueryHistory`), revert or disable that switch in the same commit (4.8.1 last row), otherwise the old image fails at startup.
+- **Schema:** nothing to revert for an image-only change. If a migration was added, see 4.8.4: the schema stays at the newer version; restoring `manager-db` from the pre-upgrade recovery point is the only documented path back and also discards audit rows written since (restore procedure: [HA/DR objectives](ha-dr-objectives.md)).
+- **Stuck sync:** a failed `manager-db-migrate` hook can pin the Application on an old hook revision (G5); fix forward through Git rather than editing live objects.
+
+#### 4.8.6 Air-gap and image mirroring
+
+- The Manager images are referenced by **absolute** `ghcr.io/dasomel/...@sha256:...` strings inside the two Deployment templates. The `beluga-platform` chart exposes **no** registry, repository or image-tag value for them (`values.yaml` has no `registry`/`repository` key, and `manager.yaml` has no `.Values` reference in the two `image:` lines). Only `managerCatalogReader`, `managerQueryHistory` and `managerDb` switches exist ([`values.yaml:140-170`](../gitops/charts/beluga-platform/values.yaml#L140-L170)). The chart also sets no `imagePullSecrets` for them. `manager/docs/development.md` records that the owner must set the GHCR package visibility to public after the first publish (manual step); the current visibility is not verified.
+- What is possible today without a new chart value: mirror each image **by digest** (the index, so both architectures and the attestations come along, for example with `docker buildx imagetools create` or `crane copy`, which this repository does not ship or test) into the private registry, confirm the mirrored digest equals the pinned one, then change the `image:` reference in `manager.yaml` (lines 100 and 396) and the `VERSIONS.md` rows to the mirror host with the same `@sha256`. A digest is content-addressed, so the node verifies the same content as before ([image provenance policy](image-provenance-sbom-policy.md)). The `VERSIONS.md` rows and the chart must change together (4.8.1). The external-endpoint inventory ([external-dependencies](external-dependencies.md)) requires every baseline host to be listed, so a new registry host probably needs an inventory change too (not verified). **Not run here**; whether `check-version-consistency.py` and the inventory gate accept a non-`ghcr.io` repository for these rows was not tested.
+- The Manager's other egress is not removed by mirroring: `manager-domain-api` also reaches `api.github.com` (per the network-policy comment at [`values.yaml:47-48`](../gitops/charts/beluga-platform/values.yaml#L47-L48)), so a fully offline cluster is a separate question. A chart-level registry override is the follow-up in [#675](https://github.com/dasomel/beluga/issues/675); this document does not add one.
 
 ---
 
