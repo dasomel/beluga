@@ -31,7 +31,7 @@ Known limits:
 - Telemetry, update checks and external integrations that exist only inside upstream images are not covered.
 - Excluded on purpose: `.github/workflows/**` (CI-only, not a platform dependency), `scripts/**/*.py`, `scripts/ci`, `scripts/release`, `research/` (developer and CI tooling), docs and tests.
 - CI egress is governed separately (D-CI-EGRESS-1): each workflow job's Harden-Runner `allowed-endpoints` list is the per-job CI host list, checked by `scripts/ci/check-harden-runner-policy.py` (G25 in [security-gates.md](security-gates.md)). Those hosts are not in this ratchet.
-- NTP (UDP 123) is not in the ratchet (#45 follow-up). The nodes reach `pool.ntp.org` and `ntp.ubuntu.com` (Vagrant) and Kakao's VPC endpoint `169.254.169.123` (Kakao nodes and bastion). These are declared in `configs/time-sync/*.sources` and kept equal to `configs/time-sync/policy.yaml` by `scripts/ci/check-time-sync.py`. Neither the files nor the hosts are seen here: the files are outside the scanned roots and have no URL. A baseline entry the scanner cannot find fails as stale, so adding them needs a gate change (see [time-synchronization.md](time-synchronization.md)).
+- Non-URL dependencies are a separate, derived list (#45 follow-up, D-NET-1): the baseline's `network_endpoints` records host, protocol, port, environment and scope. Today the only rule is NTP: the gate derives udp/123 for every `server`/`pool` directive that [`configs/time-sync/policy.yaml`](../configs/time-sync/policy.yaml) approves for a managed environment (validated by the same policy check as `scripts/ci/check-time-sync.py`), and the list must equal that set. A missing entry, a wrong protocol or port, an entry for a source the policy does not approve, a scope that does not match the address, or an entry not documented on one table row (host, protocol/port, environment) in this page and the Korean pair fails. Another kind of non-URL dependency needs a derivation rule in the gate first. See [Node run time, non-URL](#node-run-time-non-url-node-runtime) below.
 
 ### Live-observed, not derivable from the repository
 
@@ -90,6 +90,20 @@ Source scanned: `helm template` of both charts (3 combos from `check-image-tag-i
 | `ghcr.io` | Image registry | `beluga-data/templates/02-cnpg.yaml:8` (ghcr.io/cloudnative-pg/postgresql:17.6)<br>`beluga-platform/templates/openldap.yaml:131` (ghcr.io/dasomel/ldapium:0.2.0) |
 | `quay.io` | Image registry | `beluga-data/templates/03-strimzi-kafka.yaml:135` (quay.io/debezium/connect:3.6.1.Final)<br>`beluga-data/values.yaml:51` (quay.io/lakekeeper/catalog:v0.13.1)<br>`beluga-platform/templates/keycloak.yaml:304` (quay.io/keycloak/keycloak:26.7.1) |
 | `registry.k8s.io` | Image registry | `beluga-platform/templates/apisix-infra.yaml:51` (registry.k8s.io/etcd:3.5.31-0) |
+
+### Node run time, non-URL (`node-runtime`)
+
+Source derived: [`configs/time-sync/policy.yaml`](../configs/time-sync/policy.yaml) (`environments.<env>.approved`; machine list: `network_endpoints` in the baseline). Installed by `scripts/cluster/01-node-prep.sh` (both environments) and the Kakao bastion cloud-init as `/etc/chrony/sources.d/beluga.sources`.
+
+| Host | Protocol/port | Environment | Scope | Kind |
+|---|---|---|---|---|
+| `ntp.ubuntu.com` | udp/123 | `vagrant` | external | NTP pool (chrony, D-TIME-1), through the hypervisor NAT |
+| `pool.ntp.org` | udp/123 | `vagrant` | external | NTP pool (chrony, D-TIME-1), through the hypervisor NAT |
+| `169.254.169.123` | udp/123 | `kakao` | link-local | Kakao Cloud VPC NTP endpoint (chrony, D-TIME-2), nodes and bastion. Link-local inside the VPC, **not external egress** (the Kakao nodes have no NAT) |
+
+The Colima lab is unmanaged in the policy (`systemd-timesyncd` and the Lima guest agent, outside repository provisioning), so it has no row.
+
+**Time sources the OS image adds, not derivable from the repository (documented, not machine-checked).** The approved sources are additive: `01-node-prep.sh` adds `beluga.sources` and does not remove the image's own files (making them exclusive is owner decision D-TIME-5 in [time-synchronization.md](time-synchronization.md#9-open-decisions-and-follow-ups); this inventory change does not alter node configuration or egress). On Vagrant the pinned box `dasomel/ubuntu-26.04-xfs` 0.3.6 also writes `kr-ntp.sources` with `time.bora.net`, `time.kriss.re.kr`, `ntp.kornet.net` and `ntp.ubuntu.com` (plain NTP, udp/123; read from kube-ready-box `v0.3.6` `packer/scripts/01-base.sh`, not on a node), and Ubuntu 26.04's chrony ships `ubuntu-ntp-pools.sources` with `pool {1..4}.ntp.ubuntu.com iburst maxsources 1 nts prefer` (from the #623 independent review, not measured on a Beluga node). An `nts` source first runs NTS key establishment over **tcp/4460** (RFC 8915 default) and then exchanges authenticated NTP over **udp/123**; because of `prefer`, these pools win while reachable, so they are the real Vagrant time egress today. The Kakao image's `sources.d` has not been read; any public source in it is unreachable without NAT. These hosts are kept out of `network_endpoints` because the gate accepts only sources it can derive from the policy (an underived entry fails), the same stance as the live-observed `public.ecr.aws` above. Live evidence (`chronyc sources -v` per node) is the pending follow-up (1) in time-synchronization.md.
 
 ### Demo image build (not deployed by the charts) (`demo-build`)
 

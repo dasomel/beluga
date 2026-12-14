@@ -170,8 +170,12 @@ No implementation in this slice: each item needs an owner decision.
 
 Follow-ups that need no decision: (1) on the next provision, record `chronyc tracking` and `chronyc sources` per node
 in both environments as live evidence; (2) verify each application's JWT leeway (Keycloak, Lakekeeper, Trino,
-Superset, Airflow); (3) add NTP (UDP 123) to the external-endpoint inventory (#36). Its gate derives hosts from URLs
-only, so it does not see these sources.
+Superset, Airflow). Follow-up (3), NTP (UDP 123) in the external-endpoint inventory (#36), is done (static): the
+inventory gate `scripts/ci/check-external-endpoints.py` now derives udp/123 for every approved source in `policy.yaml`
+and requires a matching `network_endpoints` entry and doc row
+([external-dependencies.md](external-dependencies.md#node-run-time-non-url-node-runtime)). The image's own sources,
+including the Ubuntu NTS pools (NTS-KE tcp/4460, then udp/123), are documented there but cannot be derived from the
+repository; whether they stay is D-TIME-5.
 
 ## Sources
 

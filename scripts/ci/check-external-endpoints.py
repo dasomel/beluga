@@ -34,11 +34,24 @@ comment/echo, or add the baseline entry with a reason (the diff is reviewed).
 Ratchet: a (host, phase) found but not in the baseline FAILS; a baseline entry no longer found
 FAILS too (stale; delete it so the list only shrinks, like image-digest-baseline.yaml); a baseline
 host missing from either docs/external-dependencies*.md FAILS. `--report` prints the evidence.
+
+Non-URL network dependencies (#45 follow-up, D-NET-1): the baseline's `network_endpoints` list records
+endpoints that have no URL, with host, protocol, port, environment, scope and reason. The only rule today
+is time synchronization: every `server`/`pool` directive approved for a managed environment in
+configs/time-sync/policy.yaml (the single source, validated by check-time-sync.py's own policy check) is
+an NTP endpoint udp/123 in phase node-runtime. The list must equal that derived set exactly: a missing
+entry, a wrong protocol or port, and an entry the policy does not approve all FAIL, as does a scope that
+differs from the address (169.254.0.0/16 is `link-local`, i.e. not external egress; anything else is
+`external`) or an entry not on one line with its `host`, protocol/port and `environment` in both docs.
+Cost: a non-URL dependency other than NTP needs a new derivation rule here before it can be listed.
+Limit: time sources that the OS image itself configures (box sources.d files, Ubuntu NTS pools) are not
+derivable from this repository and are documented, not machine-checked (docs/external-dependencies.md).
 """
 from __future__ import annotations
 
 import argparse
 import importlib.util
+import ipaddress
 import re
 import subprocess
 import sys
@@ -92,6 +105,21 @@ VAGRANT_BOX = re.compile(r"^\s*config\.vm\.box\s*=")
 VAGRANT_BOX_URL = re.compile(r"^\s*config\.vm\.box_url\s*=", re.M)
 DOCKER_FROM = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?", re.IGNORECASE)
 
+TIME_POLICY = "configs/time-sync/policy.yaml"
+NETWORK_FIELDS = ("host", "protocol", "port", "environment", "scope", "reason")
+NETWORK_PROTOCOLS = ("udp", "tcp")
+NETWORK_SCOPES = ("external", "link-local")
+NTP = ("udp", 123)
+LINK_LOCAL = ipaddress.ip_network("169.254.0.0/16")
+
+
+def _load_time_sync():
+    spec = importlib.util.spec_from_file_location(
+        "check_time_sync", Path(__file__).resolve().parent / "check-time-sync.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
 
 def _load_immutability():
     spec = importlib.util.spec_from_file_location(
@@ -102,14 +130,123 @@ def _load_immutability():
     return module
 
 
-def load_baseline(path: Path) -> dict[tuple[str, str], str]:
-    """Parse and strictly validate the baseline; raises ValueError (fail closed) on any defect."""
+def _read_baseline(path: Path) -> dict:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as error:
         raise ValueError(f"{path}: invalid YAML: {error}") from error
-    if not isinstance(data, dict) or set(data) != {"endpoints"} or not isinstance(data["endpoints"], list):
-        raise ValueError(f"{path}: must be a mapping with exactly one key 'endpoints' holding a list")
+    if (not isinstance(data, dict) or set(data) != {"endpoints", "network_endpoints"}
+            or not isinstance(data["endpoints"], list) or not isinstance(data["network_endpoints"], list)):
+        raise ValueError(f"{path}: must be a mapping with exactly the keys 'endpoints' and 'network_endpoints', "
+                         "each holding a list")
+    return data
+
+
+def is_ip_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
+def address_scope(host: str) -> str:
+    """`link-local` for an IPv4/IPv6 link-local literal (not external egress), else `external`."""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return "external"
+    return "link-local" if address in LINK_LOCAL or address.is_link_local else "external"
+
+
+NetworkKey = tuple[str, str, int, str]  # (host, protocol, port, environment)
+
+
+def load_network_baseline(path: Path) -> dict[NetworkKey, dict]:
+    """Strictly validate `network_endpoints`; raises ValueError (fail closed) on any defect."""
+    entries: dict[NetworkKey, dict] = {}
+    for index, item in enumerate(_read_baseline(path)["network_endpoints"], 1):
+        where = f"{path}: network endpoint #{index}"
+        if not isinstance(item, dict) or set(item) != set(NETWORK_FIELDS):
+            raise ValueError(f"{where} must be a mapping with exactly {', '.join(NETWORK_FIELDS)}")
+        host, protocol, port, env, scope, reason = (item[k] for k in NETWORK_FIELDS)
+        if not all(isinstance(v, str) for v in (host, protocol, env, scope, reason)):
+            raise ValueError(f"{where}: host, protocol, environment, scope and reason must be strings")
+        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+            raise ValueError(f"{where} ({host}): port must be an integer 1-65535")
+        if not (HOST_OK.fullmatch(host) or is_ip_literal(host)):
+            raise ValueError(f"{where}: invalid host {host!r} (lowercase dotted hostname or IP literal)")
+        if protocol not in NETWORK_PROTOCOLS:
+            raise ValueError(f"{where} ({host}): unknown protocol {protocol!r}; expected one of {', '.join(NETWORK_PROTOCOLS)}")
+        if scope not in NETWORK_SCOPES:
+            raise ValueError(f"{where} ({host}): unknown scope {scope!r}; expected one of {', '.join(NETWORK_SCOPES)}")
+        if scope != address_scope(host):
+            raise ValueError(f"{where} ({host}): scope {scope!r} does not match the address (expected {address_scope(host)!r})")
+        if not env.strip() or not reason.strip():
+            raise ValueError(f"{where} ({host}): empty environment or reason")
+        key = (host, protocol, port, env)
+        if key in entries:
+            raise ValueError(f"{path}: duplicate network endpoint {host} {protocol}/{port} in environment {env}")
+        entries[key] = item
+    return entries
+
+
+def ntp_endpoints(root: Path) -> dict[NetworkKey, str]:
+    """NTP endpoints derived from configs/time-sync/policy.yaml; raises ValueError (fail closed) on any defect."""
+    path = root / TIME_POLICY
+    if not path.is_file():
+        raise ValueError(f"{TIME_POLICY}: missing (the NTP endpoints derive from it)")
+    try:
+        policy = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as error:
+        raise ValueError(f"{TIME_POLICY}: invalid YAML: {error}") from error
+    policy_errors: list[str] = []
+    managed = _load_time_sync().check_policy(policy, policy_errors)
+    if policy_errors or not managed:
+        raise ValueError(f"{TIME_POLICY}: not a valid time-source policy: {'; '.join(policy_errors) or 'no managed environment'}")
+    found: dict[NetworkKey, str] = {}
+    for env, spec in managed.items():
+        for directive in spec["approved"]:
+            host = str(directive).split()[1].lower()
+            found[(host, *NTP, env)] = f"{TIME_POLICY} environments.{env}.approved: {' '.join(str(directive).split())}"
+    return found
+
+
+def compare_network(found: dict[NetworkKey, str], baseline: dict[NetworkKey, dict]) -> list[str]:
+    errors = []
+    sources = {(host, env) for host, _, _, env in found}
+    for key in sorted(set(found) - set(baseline)):
+        errors.append(f"MISSING network endpoint {key[0]} {key[1]}/{key[2]} (environment {key[3]}, NTP) in "
+                      f"{BASELINE_PATH.name} network_endpoints: {found[key]}. Add an entry with a reason (inventory fact, not approval).")
+    for key in sorted(set(baseline) - set(found)):
+        host, protocol, port, env = key
+        if (host, env) in sources:
+            errors.append(f"WRONG protocol/port for NTP endpoint {host} (environment {env}): {protocol}/{port}; "
+                          f"NTP is {NTP[0]}/{NTP[1]}.")
+        else:
+            errors.append(f"UNDERIVED network endpoint {host} {protocol}/{port} (environment {env}) is not an approved "
+                          f"source in {TIME_POLICY}; delete it (or approve the source in the policy first).")
+    return errors
+
+
+def check_network_docs(root: Path, baseline: dict[NetworkKey, dict]) -> list[str]:
+    errors = []
+    for doc in DOCS:
+        path = root / doc
+        if not path.is_file():
+            continue  # check_docs reports the missing file
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for host, protocol, port, env in sorted(baseline):
+            needles = (f"`{host}`", f"{protocol}/{port}", f"`{env}`")
+            if not any(all(n in line for n in needles) for line in lines):
+                errors.append(f"{doc}: network endpoint `{host}` {protocol}/{port} for `{env}` is not documented "
+                              "on one line (host, protocol/port and environment)")
+    return errors
+
+
+def load_baseline(path: Path) -> dict[tuple[str, str], str]:
+    """Parse and strictly validate the URL baseline; raises ValueError (fail closed) on any defect."""
+    data = _read_baseline(path)
     entries: dict[tuple[str, str], str] = {}
     for index, item in enumerate(data["endpoints"], 1):
         if not isinstance(item, dict) or set(item) != {"host", "phase", "reason"}:
@@ -301,8 +438,11 @@ def collect(root: Path, refs: list[str]) -> dict[tuple[str, str], list[str]]:
 
 def evaluate(root: Path, baseline_path: Path, refs: list[str]) -> tuple[list[str], dict]:
     baseline = load_baseline(baseline_path)
+    network = load_network_baseline(baseline_path)
     found = collect(root, refs)
-    return compare(found, baseline) + check_docs(root, baseline), found
+    errors = compare(found, baseline) + check_docs(root, baseline)
+    errors += compare_network(ntp_endpoints(root), network) + check_network_docs(root, network)
+    return errors, found
 
 
 def main() -> int:
@@ -313,6 +453,7 @@ def main() -> int:
         refs = rendered_image_refs()
         if args.report:
             found = collect(REPO_ROOT, refs)
+            ntp = ntp_endpoints(REPO_ROOT)
             errors: list[str] = []
         else:
             errors, found = evaluate(REPO_ROOT, BASELINE_PATH, refs)
@@ -322,6 +463,8 @@ def main() -> int:
     if args.report:
         for (host, phase), where in sorted(found.items(), key=lambda kv: (PHASES.index(kv[0][1]), kv[0][0])):
             print(f"{phase}\t{host}\t{'; '.join(sorted(set(where)))}")
+        for (host, protocol, port, env), where in sorted(ntp.items()):
+            print(f"node-runtime\t{host} {protocol}/{port} [{env}, {address_scope(host)}]\t{where}")
         return 0
     if errors:
         print("External endpoints FAIL:", file=sys.stderr)
@@ -329,7 +472,9 @@ def main() -> int:
             print(f"  - {error}", file=sys.stderr)
         return 1
     hosts = {h for h, _ in found}
-    print(f"External endpoints OK: {len(hosts)} hosts / {len(found)} (host, phase) pairs match the baseline")
+    network = load_network_baseline(BASELINE_PATH)
+    print(f"External endpoints OK: {len(hosts)} hosts / {len(found)} (host, phase) pairs match the baseline; "
+          f"{len(network)} non-URL network endpoints (NTP) match {TIME_POLICY}")
     return 0
 
 

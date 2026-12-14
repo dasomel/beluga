@@ -31,7 +31,7 @@ URL은 `http(s)`, `ftp`, `ssh` 스킴과 `git@host:` clone 형식을 매칭하�
 - 업스트림 이미지 내부에만 있는 텔레메트리, 업데이트 확인, 외부 연동은 다루지 않습니다.
 - 의도적 제외: `.github/workflows/**`(CI 전용, 플랫폼 의존성 아님), `scripts/**/*.py`, `scripts/ci`, `scripts/release`, `research/`(개발·CI 도구), 문서와 테스트.
 - CI 이그레스는 별도로 관리한다(D-CI-EGRESS-1): 각 워크플로 잡의 Harden-Runner `allowed-endpoints` 목록이 잡별 CI 호스트 목록이며 `scripts/ci/check-harden-runner-policy.py`가 검사한다([security-gates-ko.md](security-gates-ko.md)의 G25). 이 호스트들은 이 래칫에 포함되지 않는다.
-- NTP(UDP 123)는 래칫에 포함되지 않습니다(#45 후속 작업). 노드는 `pool.ntp.org`, `ntp.ubuntu.com`(Vagrant)과 Kakao VPC 엔드포인트 `169.254.169.123`(Kakao 노드와 bastion)에 접근합니다. 이 소스는 `configs/time-sync/*.sources`에 선언되며, `scripts/ci/check-time-sync.py`가 `configs/time-sync/policy.yaml`과 일치시킵니다. 이 파일들은 스캔 루트 밖에 있고 URL도 없어서 이 게이트는 파일도 호스트도 보지 못합니다. 스캐너가 찾지 못하는 baseline 항목은 stale로 실패하므로, 추가하려면 게이트를 바꿔야 합니다([time-synchronization-ko.md](time-synchronization-ko.md) 참고).
+- URL이 없는 의존성은 별도의 도출 목록입니다(#45 후속 작업, D-NET-1). 기준선의 `network_endpoints`는 호스트, 프로토콜, 포트, 환경, 범위를 기록합니다. 현재 규칙은 NTP 하나입니다. 게이트는 [`configs/time-sync/policy.yaml`](../configs/time-sync/policy.yaml)이 관리 환경마다 승인한 모든 `server`/`pool` 지시어에 대해 udp/123을 도출하고(`scripts/ci/check-time-sync.py`와 같은 정책 검사로 검증), 목록은 그 집합과 정확히 같아야 합니다. 항목 누락, 잘못된 프로토콜이나 포트, 정책이 승인하지 않은 소스의 항목, 주소와 맞지 않는 범위, 이 문서와 영문판의 한 표 행(호스트, 프로토콜/포트, 환경)에 기록되지 않은 항목은 실패합니다. 다른 종류의 URL 없는 의존성은 먼저 게이트에 도출 규칙이 필요합니다. 아래 [노드 런타임, URL 없음](#노드-런타임-url-없음-node-runtime)을 참고하세요.
 
 ### 라이브 관측, 저장소에서 도출 불가
 
@@ -90,6 +90,20 @@ URL은 `http(s)`, `ftp`, `ssh` 스킴과 `git@host:` clone 형식을 매칭하�
 | `ghcr.io` | 이미지 레지스트리 | `beluga-data/templates/02-cnpg.yaml:8` (ghcr.io/cloudnative-pg/postgresql:17.6)<br>`beluga-platform/templates/openldap.yaml:131` (ghcr.io/dasomel/ldapium:0.2.0) |
 | `quay.io` | 이미지 레지스트리 | `beluga-data/templates/03-strimzi-kafka.yaml:135` (quay.io/debezium/connect:3.6.1.Final)<br>`beluga-data/values.yaml:51` (quay.io/lakekeeper/catalog:v0.13.1)<br>`beluga-platform/templates/keycloak.yaml:304` (quay.io/keycloak/keycloak:26.7.1) |
 | `registry.k8s.io` | 이미지 레지스트리 | `beluga-platform/templates/apisix-infra.yaml:51` (registry.k8s.io/etcd:3.5.31-0) |
+
+### 노드 런타임, URL 없음 (`node-runtime`)
+
+도출 소스: [`configs/time-sync/policy.yaml`](../configs/time-sync/policy.yaml)(`environments.<env>.approved`; 기계 목록은 기준선의 `network_endpoints`). `scripts/cluster/01-node-prep.sh`(두 환경)와 Kakao bastion cloud-init이 `/etc/chrony/sources.d/beluga.sources`로 설치합니다.
+
+| 호스트 | 프로토콜/포트 | 환경 | 범위 | 종류 |
+|---|---|---|---|---|
+| `ntp.ubuntu.com` | udp/123 | `vagrant` | external | NTP 풀(chrony, D-TIME-1), 하이퍼바이저 NAT 경유 |
+| `pool.ntp.org` | udp/123 | `vagrant` | external | NTP 풀(chrony, D-TIME-1), 하이퍼바이저 NAT 경유 |
+| `169.254.169.123` | udp/123 | `kakao` | link-local | Kakao Cloud VPC NTP 엔드포인트(chrony, D-TIME-2), 노드와 bastion. VPC 안의 링크 로컬 주소로 **외부 egress가 아닙니다**(Kakao 노드에는 NAT가 없음) |
+
+Colima 랩은 정책에서 관리 대상이 아니므로(`systemd-timesyncd`와 Lima 게스트 에이전트, 저장소 프로비저닝 밖) 행이 없습니다.
+
+**OS 이미지가 추가하는 시간 소스, 저장소에서 도출 불가(문서화만, 기계 검사 아님).** 승인 소스는 추가형입니다. `01-node-prep.sh`는 `beluga.sources`를 추가할 뿐 이미지 자체 파일을 지우지 않습니다(배타적으로 만드는 것은 [time-synchronization-ko.md](time-synchronization-ko.md#9-미결-결정과-후속-작업)의 소유자 결정 D-TIME-5이며, 이 인벤토리 변경은 노드 구성이나 egress를 바꾸지 않습니다). Vagrant에서 고정 박스 `dasomel/ubuntu-26.04-xfs` 0.3.6은 `kr-ntp.sources`에 `time.bora.net`, `time.kriss.re.kr`, `ntp.kornet.net`, `ntp.ubuntu.com`(일반 NTP, udp/123)도 씁니다(kube-ready-box `v0.3.6` `packer/scripts/01-base.sh`에서 읽음, 노드에서 확인하지 않음). Ubuntu 26.04의 chrony는 `ubuntu-ntp-pools.sources`에 `pool {1..4}.ntp.ubuntu.com iburst maxsources 1 nts prefer`를 둡니다(#623 독립 리뷰 기준, Beluga 노드에서 측정하지 않음). `nts` 소스는 먼저 **tcp/4460**(RFC 8915 기본값)으로 NTS 키 수립을 한 뒤 **udp/123**으로 인증된 NTP를 교환합니다. `prefer` 때문에 이 풀이 도달 가능한 동안 선택되므로 현재 Vagrant의 실제 시간 egress는 이쪽입니다. Kakao 이미지의 `sources.d`는 읽지 않았으며, 그 안의 공용 소스는 NAT 없이 도달할 수 없습니다. 게이트는 정책에서 도출할 수 있는 소스만 받기 때문에(도출되지 않는 항목은 실패) 이 호스트들은 `network_endpoints`에 넣지 않습니다. 위의 라이브 관측 `public.ecr.aws`와 같은 입장입니다. 라이브 증거(노드별 `chronyc sources -v`)는 time-synchronization-ko.md의 후속 작업 (1)로 남아 있습니다.
 
 ### 데모 이미지 빌드(차트로 배포되지 않음) (`demo-build`)
 

@@ -165,8 +165,11 @@ Kakao Cloud는 VPC NTP 엔드포인트 `169.254.169.123`을 문서화합니다. 
 | D-TIME-7~10 | 신뢰 가능한 이벤트 타임스탬프 | 7절 |
 
 결정이 필요 없는 후속 작업: (1) 다음 프로비저닝 때 두 환경의 노드별 `chronyc tracking`과 `chronyc sources`를 라이브
-증거로 기록, (2) 애플리케이션별 JWT 허용 오차 확인(Keycloak, Lakekeeper, Trino, Superset, Airflow), (3) NTP(UDP 123)를
-외부 엔드포인트 인벤토리(#36)에 추가. 그 게이트는 URL에서만 호스트를 도출하므로 이 소스들을 보지 못합니다.
+증거로 기록, (2) 애플리케이션별 JWT 허용 오차 확인(Keycloak, Lakekeeper, Trino, Superset, Airflow). 후속 작업 (3), 외부
+엔드포인트 인벤토리(#36)의 NTP(UDP 123)는 완료되었습니다(정적). 인벤토리 게이트 `scripts/ci/check-external-endpoints.py`가
+`policy.yaml`의 승인 소스마다 udp/123을 도출하고 일치하는 `network_endpoints` 항목과 문서 행을 요구합니다
+([external-dependencies-ko.md](external-dependencies-ko.md#노드-런타임-url-없음-node-runtime)). Ubuntu NTS 풀(NTS-KE tcp/4460 후
+udp/123)을 포함한 이미지 자체 소스는 그곳에 문서화되지만 저장소에서 도출할 수 없으며, 유지 여부는 D-TIME-5입니다.
 
 ## 출처
 
