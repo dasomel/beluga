@@ -1447,7 +1447,9 @@ This section supersedes the rows and statements below where they disagree; secti
     reachable for the CycloneDX step's optional `libxmljs2` `prebuild-install`; that step still sets
     `npm_config_ignore_scripts=true`, and its `node-gyp` fallback still needs the blocked `nodejs.org` (section 3.5).
   - *Gate (G25):* `check-harden-runner-policy.py` requires an exact `N.N.N` in the four jobs (`EXACT_NODE_JOBS`; a
-    major fails there, a listed job that is missing from its workflow or has no setup-node step fails) and fails any
+    major fails there, a listed job that is missing from its workflow or has no setup-node step fails; the workflow
+    is matched by file stem, so a `.yaml` rename is still checked, and a missing workflow file or a job moved to
+    another file fails closed, follow-up to the #672 review) and fails any
     job in `egress-policy: block` whose setup-node pins an exact version (directly or through `node-version-file`)
     without `release-assets.githubusercontent.com:443`, so a future exact pin cannot silently break on a toolcache
     miss. Other jobs may still use a major; an `audit` job does not need the host.

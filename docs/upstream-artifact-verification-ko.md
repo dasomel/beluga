@@ -1232,7 +1232,8 @@
     `manager-ci.yml` test에서는 CycloneDX 스텝의 선택 의존성 `libxmljs2` `prebuild-install`도 이제 이 호스트에 닿을 수 있지만,
     그 스텝은 여전히 `npm_config_ignore_scripts=true`를 설정하고 `node-gyp` 폴백은 여전히 차단된 `nodejs.org`가 필요하다(3.5절).
   - *게이트(G25):* `check-harden-runner-policy.py`는 네 잡에 정확한 `N.N.N`을 요구하고(`EXACT_NODE_JOBS`; 그 잡에서 메이저는
-    실패, 목록의 잡이 워크플로에서 사라지거나 setup-node 단계가 없으면 실패), setup-node가 정확한 버전을 고정(직접 또는
+    실패, 목록의 잡이 워크플로에서 사라지거나 setup-node 단계가 없으면 실패; 워크플로는 파일 stem으로 맞추므로 `.yaml`로
+    이름을 바꿔도 검사되고, 워크플로 파일이 없거나 잡이 다른 파일로 옮겨지면 닫힌 쪽으로 실패, #672 리뷰 후속), setup-node가 정확한 버전을 고정(직접 또는
     `node-version-file` 경유)하면서 `release-assets.githubusercontent.com:443`이 없는 `egress-policy: block` 잡을 실패시킨다.
     그래서 앞으로의 정확한 고정이 toolcache 미스에서 조용히 깨지지 않는다. 다른 잡은 메이저를 써도 되고, `audit` 잡에는 이
     호스트가 필요 없다.

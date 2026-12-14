@@ -11,10 +11,15 @@ unresolvable runs-on expressions, and non-exact setup-node versions (`22`, `22.x
 exact `N.N.N` pass. D10: the four EXACT_NODE_JOBS fail with a major and pass with an exact pin; an
 exact pin in a block-mode job fails without `release-assets.githubusercontent.com:443` (also via
 `node-version-file`) and passes with it or in a baselined audit job; a D10 job that is missing or has
-no setup-node fails.
+no setup-node fails. D10 matching fails closed: the workflow is matched by file stem (a `.yaml`
+rename is still checked), a deleted workflow file and a job moved to another file fail, also when the
+real workflows are copied and `release.yml` is renamed with a major pin.
+Fixtures pass an explicit D10 list (empty by default) so unrelated cases need not carry the four jobs;
+the gate itself always uses EXACT_NODE_JOBS.
 The real repository must pass.
 """
 import importlib.util
+import shutil
 import tempfile
 import textwrap
 import unittest
@@ -58,7 +63,8 @@ MATRIX = ("    strategy:\n      matrix:\n        platform:\n"
 
 
 class Case:
-    def __init__(self, workflows, baseline="exceptions: []\n"):
+    def __init__(self, workflows, baseline="exceptions: []\n", d10=frozenset()):
+        self.d10 = frozenset(d10)
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
         self.dir = root / ".github" / "workflows"  # evaluate() reads repo files from dir.parents[1]
@@ -70,7 +76,7 @@ class Case:
 
     def run(self):
         try:
-            return mod.evaluate(self.dir, self.baseline)[0]
+            return mod.evaluate(self.dir, self.baseline, self.d10)[0]
         finally:
             self.tmp.cleanup()
 
@@ -288,26 +294,65 @@ class HardenRunnerPolicyTest(unittest.TestCase):
     def test_d10_jobs_must_pin_exactly(self):
         for workflow_name, job in sorted(mod.EXACT_NODE_JOBS):
             with self.subTest(job=f"{workflow_name}/{job}"):
+                d10 = {(workflow_name, job)}
                 major = workflow(hr(endpoints=NODE_HOSTS), setup_node(node_version="'22'"), job=job)
-                self.assert_fails(Case({workflow_name: major}).run(), "must be an exact N.N.N in this job")
+                self.assert_fails(Case({workflow_name: major}, d10=d10).run(), "must be an exact N.N.N in this job")
                 exact = workflow(hr(endpoints=NODE_HOSTS), setup_node(node_version="'22.23.5'"), job=job)
-                # the fixture holds one job, so a sibling D10 job of the same file reports "not found"
-                errors = [e for e in Case({workflow_name: exact}).run() if "exact-Node job not found" not in e]
-                self.assertEqual(errors, [])
+                self.assertEqual(Case({workflow_name: exact}, d10=d10).run(), [])
                 no_host = workflow(hr(), setup_node(node_version="'22.23.5'"), job=job)
-                self.assert_fails(Case({workflow_name: no_host}).run(), "needs release-assets")
+                self.assert_fails(Case({workflow_name: no_host}, d10=d10).run(), "needs release-assets")
 
     def test_d10_job_without_setup_node_fails(self):
         wf = workflow(hr(endpoints=NODE_HOSTS), CHECKOUT, job="validate")
-        self.assert_fails(Case({"ci.yml": wf}).run(), "D10 job has no actions/setup-node step")
+        self.assert_fails(Case({"ci.yml": wf}, d10={("ci.yml", "validate")}).run(),
+                          "D10 job has no actions/setup-node step")
 
     def test_d10_job_missing_from_scanned_workflow_fails(self):
         wf = workflow(hr(endpoints=NODE_HOSTS), setup_node(node_version="'22.23.5'"), job="renamed")
-        self.assert_fails(Case({"release.yml": wf}).run(), "release.yml/gate: D10 exact-Node job not found")
+        self.assert_fails(Case({"release.yml": wf}, d10={("release.yml", "gate")}).run(),
+                          "release.yml/gate: D10 exact-Node job not found")
+
+    def test_d10_workflow_renamed_to_yaml_is_still_checked(self):
+        d10 = {("release.yml", "gate")}
+        major = workflow(hr(endpoints=NODE_HOSTS), setup_node(node_version="'22'"), job="gate")
+        self.assert_fails(Case({"release.yaml": major}, d10=d10).run(), "must be an exact N.N.N in this job")
+        exact = workflow(hr(endpoints=NODE_HOSTS), setup_node(node_version="'22.23.5'"), job="gate")
+        self.assertEqual(Case({"release.yaml": exact}, d10=d10).run(), [])
+
+    def test_d10_workflow_file_deleted_fails(self):
+        wf = workflow(hr(endpoints=NODE_HOSTS), setup_node(node_version="'22.23.5'"), job="gate")
+        self.assert_fails(Case({"other.yml": wf}, d10={("release.yml", "gate")}).run(),
+                          "release.yml/gate: D10 workflow file release.yml (or release.yaml) not found")
+
+    def test_d10_job_moved_to_another_workflow_fails(self):
+        moved = workflow(hr(endpoints=NODE_HOSTS), setup_node(node_version="'22'"), job="gate")
+        rest = workflow(hr(endpoints=NODE_HOSTS), CHECKOUT, job="publish")
+        self.assert_fails(Case({"release.yml": rest, "other.yml": moved}, d10={("release.yml", "gate")}).run(),
+                          "release.yml/gate: D10 exact-Node job not found in release.yml/release.yaml")
+
+    def test_repository_copy_with_renamed_release_workflow_fails(self):
+        # the review finding: rename release.yml to release.yaml and revert its pin to a major
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shutil.copytree(mod.WORKFLOWS_DIR, root / ".github" / "workflows")
+            wf_dir = root / ".github" / "workflows"
+            text = (wf_dir / "release.yml").read_text(encoding="utf-8")
+            self.assertIn("node-version: '22.23.5'", text)
+            (wf_dir / "release.yaml").write_text(text.replace("node-version: '22.23.5'", "node-version: '22'"),
+                                                 encoding="utf-8")
+            (wf_dir / "release.yml").unlink()
+            errors = mod.evaluate(wf_dir, mod.BASELINE_PATH)[0]  # default list = EXACT_NODE_JOBS
+            self.assert_fails(errors, "release.yaml/gate step")
+            self.assert_fails(errors, "must be an exact N.N.N in this job")
+            (wf_dir / "release.yaml").unlink()
+            self.assert_fails(mod.evaluate(wf_dir, mod.BASELINE_PATH)[0],
+                              "D10 workflow file release.yml (or release.yaml) not found")
 
     def test_other_jobs_may_keep_a_major(self):
-        wf = workflow(hr(), setup_node(node_version="'22'"), job="validate")
-        self.assertEqual(Case({"other.yml": wf}).run(), [])
+        d10 = {("ci.yml", "validate")}
+        listed = workflow(hr(endpoints=NODE_HOSTS), setup_node(node_version="'22.23.5'"), job="validate")
+        other = workflow(hr(), setup_node(node_version="'22'"), job="validate")
+        self.assertEqual(Case({"ci.yml": listed, "other.yml": other}, d10=d10).run(), [])
 
     def test_repository_d10_jobs_pin_exactly_with_download_host(self):
         import yaml
