@@ -13,6 +13,7 @@
 
 ### Added
 
+- 데이터 계약 게이트(#91): `scripts/ci/check-data-contracts.py`가 계약-레지스트리 동일성(소유자, 분류, 보존), `contracts/apis/` 하위 `authoritativeDefinitions` 링크(끊긴 링크 실패), git 베이스 대비 호환성(`--base-ref`/`CONTRACT_BASE_REF`, 기본 `origin/main`: 추가는 마이너, 파괴적 변경은 메이저 증가 필요; 베이스가 없으면 로컬은 skip, CI는 실패)을 추가로 검사한다. `tests/test_data_contracts.py`에 새 테스트. 런타임 변경 없음.
 - 릴리스 증적 번들에 선언된 사이징 리포트 추가(#40, #42 선례): `scripts/generate_sizing_report.py`의 `sizing-report.{json,md}`를 체크아웃에서 생성해 `manifest.json`(`sizing_report`)과 `SHA256SUMS`에 나열하고 `dist/evidence/*`의 나머지와 함께 증명한다. `evidence_bundle.py verify`는 체크아웃에서 재생성해(Helm 필요) 파일이 없거나, 추가되었거나, 다르면 파일 이름을 밝히며 실패한다. 선언 상태 전용: 실측 사용량이나 헤드룸 목표 없음. `release.yml`은 변경 없음. `tests/test_release_evidence.py`에 새 테스트.
 
 ### Security
