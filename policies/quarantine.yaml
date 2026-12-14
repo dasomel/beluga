@@ -3,9 +3,10 @@
 # Every entry names one exact dependency version or digest that must not be pinned anywhere
 # in the repository (yanked, compromised or otherwise withdrawn). scripts/ci/check-quarantine.py
 # (in `make validate`) fails while any pinned input still matches an entry. Exact matching
-# after normalisation only (URL RFC 3986 form, PEP 440 versions, case-insensitive action
-# owner/repo plus sub-paths, image mirror prefixes naming the source registry): no ranges,
-# wildcards or prefixes. Prefer `digest` when the advisory gives one: it is spelling-proof.
+# after normalisation only (URL RFC 3986 form, PEP 440 versions in every == clause, case-insensitive
+# action owner/repo plus sub-paths, docker:// and image mirror prefixes naming the source
+# registry): no ranges, wildcards or prefixes. Prefer `digest` when the advisory
+# gives one: spellings the checker docstring does not list can still evade a name/version entry.
 # Runbook: RELEASING.md "Compromised dependency".
 #
 # Entry schema (unknown keys fail; quote versions so YAML keeps them as strings):

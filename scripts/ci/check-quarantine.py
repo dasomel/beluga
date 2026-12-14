@@ -12,37 +12,49 @@ policies/quarantine.yaml lists exact dependency versions or digests that must no
    - upstream-artifact: the URL or SHA-256 of a configs/upstream-artifacts.sha256 line, or the
      URL / hash anywhere in a scanned file (Dockerfile verified downloads, Vagrant box lock).
      URLs compare after RFC 3986 normalisation (see canon_url): scheme and host case, default
-     port, http/https, percent-encoding of unreserved characters and hex case, trailing slash,
-     fragment. A redirect target (github.com release download vs objects.githubusercontent.com)
-     is a different URL: quarantine by `digest`, which is spelling-proof;
+     port, http/https, userinfo, percent-encoding of unreserved characters and hex case,
+     trailing slash, fragment; an entry without a query also matches the URL with any query.
+     A redirect target (github.com release download vs objects.githubusercontent.com)
+     is a different URL: quarantine by `digest`, which matches whatever the spelling;
    - oci-image: the digest anywhere in a scanned file (VERSIONS.md records, Dockerfile FROM,
      chart values and templates, bootstrap and test images), or `<name>:<tag>` as an image
-     reference (Docker Hub `docker.io/` and `library/` prefixes are the same name), also behind
+     reference (Docker Hub `docker.io/` and `library/` prefixes are the same name; also after
+     `docker://` as in a workflow `uses: docker://img:tag`), also behind
      a mirror prefix that names the source registry as a path segment
      (`mirror.example/docker.io/library/nginx:1.2`); a mirror path without the source registry
      (`harbor.local/hub-proxy/library/nginx:1.2`) is not matched by tag, only by digest;
-   - pypi: `name==version` in requirements / constraints / pylock files (PEP 503 name
-     normalisation; extras and markers ignored) or inline in any scanned file, `[[packages]]`
+   - pypi: an `==`/`===` clause of a requirement's specifier list (`name>=1,==1.2.3`,
+     `name (==1.2.3)`, `name[a, b]==1.2.3`; PEP 503 name normalisation; extras and markers
+     ignored; `\`-continued lines joined) in requirements / constraints / pylock files or inline
+     in any scanned file, `[[packages]]`
      in a PEP 751 `pylock*.toml`, or a digest in a `--hash` line. Versions compare after PEP 440
      normalisation (see pep440_key): `1.0` == `1.0.0` == `v1.0`, `1.0RC1` == `1.0rc1`,
-     `1.0-post1` == `1.0.post1`; an entry without a local label also matches `1.0+local`, and a
-     `==1.0.*` prefix pin matches every entry version it admits;
+     `1.0-post1` == `1.0.post1`; local labels as in pypi_version_matches, and a `==1.0.*`
+     prefix pin matches every entry version it admits. `name @ url` direct references match by
+     digest only;
    - npm: a `packages` entry of a package-lock.json / npm-shrinkwrap.json with that name
      (path-derived or the alias target `name`) and version;
-   - github-action: `uses: <name>@<sha>` in .github/workflows and any action.yml, where an
+   - github-action: `uses: <name>@<sha>` in .github/workflows and any action.yml (block style,
+     flow mapping `- { uses: ... }` or quoted key `"uses":`), where an
      entry `owner/repo[/path]` also matches every path below it (composite sub-actions
      `owner/repo/sub@sha`, reusable workflows `owner/repo/.github/workflows/x.yml@sha`) and
-     compares case-insensitively, as GitHub does;
+     compares case-insensitively, as GitHub does (`.`, empty and `..` path segments normalised);
 3. runs a built-in negative self-test against the real repository: for each ecosystem one real
    pin is turned into a quarantine entry and must make the gate fail, and the same entry with a
    different version/digest must not (criterion 8 of #103: a yanked version fails CI).
 
 Scanned files: everything Git tracks or does not ignore (a directory walk without Git), except
-prose Markdown (`*.md` other than VERSIONS.md), `docs/` and the quarantine list itself. Binary
-files (a NUL byte) are skipped at any size; a text file over MAX_BYTES, and a recognised manifest
-(lock file, workflow/action file, VERSIONS.md) that is oversized or binary, fail closed.
-The gate does not discover compromises; it enforces the entries a reviewer adds. Transitive
-dependencies are covered only as far as the scanned lock files list them.
+prose Markdown (`*.md` other than VERSIONS.md), `docs/` and the quarantine list itself. Files up
+to MAX_BYTES are scanned as text even when they contain NUL bytes; above it a file with a NUL byte
+is skipped as binary, and an oversized text file or recognised manifest (lock file, workflow or
+action file, Dockerfile, VERSIONS.md) fails closed.
+
+Not covered (quarantine by digest where the advisory gives one): files under `docs/` and prose
+Markdown; oversized binaries; URL dot segments, IDNA host forms, reserved escapes (`%2F`) and
+redirects to another host; image proxy paths that do not name the source registry and tags split
+across YAML keys; PyPI range clauses (`>=`, `~=`, `!=`) and `name @ url` references; references
+built at run time. The gate does not discover compromises; it enforces the entries a reviewer
+adds. Transitive dependencies are covered only as far as the scanned lock files list them.
 """
 from __future__ import annotations
 
@@ -102,8 +114,14 @@ ISSUE = re.compile(r"#\d+|https://\S+")
 SKIP_PARTS = {".git", "node_modules", ".terraform", ".claude"}
 MAX_BYTES = 16 * 1024 * 1024
 LOCK_LINE = re.compile(r"([0-9a-f]{64})\s+(https://\S+)")
-REQ_LINE = re.compile(r"^\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(?:\[[^\]]*\])?\s*===?\s*([^\s;\\,#]+)")
-USES = re.compile(r"^\s*-?\s*uses:\s*[\"']?([^@\s\"'#]+)@([^\s\"'#]+)", re.MULTILINE)
+REQ_NAME = re.compile(r"\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(?:\[[^\]]*\])?\s*")
+SPEC_OP = r"(?:===|==|!=|~=|<=|>=|<|>)"
+SPEC_VER = r"[A-Za-z0-9.+!_*-]+"
+SPEC_CLAUSE = re.compile(rf"\s*({SPEC_OP})\s*({SPEC_VER})")
+SPEC_LIST = rf"{SPEC_OP}\s*{SPEC_VER}(?:\s*,\s*{SPEC_OP}\s*{SPEC_VER})*"
+# A `uses:` key in block style (`- uses:`, `uses:`), in a flow mapping (`- { name: x, uses: ... }`) or quoted.
+USES = re.compile(r"(?:^[ \t]*(?:-[ \t]*)?|[{,][ \t]*)[\"']?uses[\"']?[ \t]*:[ \t]*[\"']?([^@\s\"'#,{}]+)@([^\s\"'#,{}]+)",
+                  re.MULTILINE)
 DOCKER_HUB = ("docker.io/", "index.docker.io/", "registry-1.docker.io/")
 URL_END = r"(?![A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-])"
 URL_TOKEN = re.compile(r"(?<![A-Za-z0-9+.-])https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+", re.IGNORECASE)
@@ -173,8 +191,11 @@ def pep440_key(version: str) -> tuple | None:
 def pypi_version_matches(entry_version: str, pinned: str) -> bool:
     """True when a pinned `==`/`===` version admits the quarantined entry version (PEP 440 semantics).
 
-    Equal normal forms match; an entry without a local label also matches a pin with one (PEP 440:
-    `==1.0` ignores the candidate's local label); a `==X.Y.*` prefix pin matches every entry version
+    Equal normal forms match. A pin without a local label admits every local build of that version
+    (PEP 440: the specifier `==1.0` matches the candidate `1.0+cpu`), so an entry `1.0+cpu` matches the
+    pin `==1.0`. An entry without a local label also matches a pin with one (`1.0` vs `==1.0+cpu`): a
+    deliberate, conservative over-match, since a local build of a quarantined release is treated as
+    quarantined. Two local labels must be equal. A `==X.Y.*` prefix pin matches every entry version
     whose zero-padded release starts with X.Y (pre/post/dev releases included). Non-PEP 440 strings
     compare case-insensitively and exactly."""
     pinned = pinned.strip()
@@ -189,16 +210,56 @@ def pypi_version_matches(entry_version: str, pinned: str) -> bool:
     pin = pep440_key(pinned)
     if entry is None or pin is None:
         return entry_version.strip().lower() == pinned.lower()
-    if entry[5] is None:
+    if entry[5] is None or pin[5] is None:
         return entry[:5] == pin[:5]
     return entry == pin
+
+
+def exact_versions(spec: str) -> list[str]:
+    """The versions of every `==`/`===` clause in a PEP 508 specifier list (`>=1.0,==1.2.3`, `(==1.2.3)`)."""
+    spec = spec.strip()
+    if spec.startswith("("):
+        spec = spec[1:].split(")", 1)[0]
+    out = []
+    for clause in spec.split(","):
+        m = SPEC_CLAUSE.match(clause)
+        if m and m.group(1) in ("==", "==="):
+            out.append(m.group(2).rstrip("."))
+    return out
+
+
+def logical_lines(text: str):
+    """(first line number, joined text) of a requirements file, joining `\\`-continued lines as pip does."""
+    start, buf = None, []
+    for n, line in enumerate(text.splitlines(), 1):
+        start = n if start is None else start
+        if line.endswith("\\"):
+            buf.append(line[:-1])
+            continue
+        buf.append(line)
+        yield start, " ".join(buf)
+        start, buf = None, []
+    if buf:
+        yield start, " ".join(buf)
+
+
+def requirement_pins(line: str) -> tuple[str, list[str]] | None:
+    """(PEP 503 name, exact versions) of one logical requirements line, or None (option, comment, URL)."""
+    if line.lstrip().startswith(("-", "#")):
+        return None
+    line = re.sub(r"(?:^|\s)#.*", "", line).split(";", 1)[0]
+    line = re.split(r"\s--?[A-Za-z]", line, maxsplit=1)[0]  # per-requirement options such as --hash
+    m = REQ_NAME.match(line)
+    if not m or line[m.end():].lstrip().startswith("@"):  # `name @ url` direct reference: digest only
+        return None
+    return pep503(m.group(1)), exact_versions(line[m.end():])
 
 
 def canon_url(url: str) -> str | None:
     """RFC 3986 normal form used to compare upstream URLs, or None when `url` does not parse.
 
-    Lower-cases the scheme and host, treats http as https, drops userinfo-free default ports (80,
-    443), the fragment and trailing slashes of the path, decodes percent-encoded unreserved
+    Lower-cases the scheme and host, treats http as https, drops userinfo (credentials, not part of
+    the resource), default ports (80, 443), the fragment and trailing slashes of the path, decodes percent-encoded unreserved
     characters (`%7E` -> `~`) and upper-cases the hex of the remaining escapes. Reserved escapes
     such as `%2F` stay distinct from `/` (RFC 3986 section 6.2.2.2). Not covered: dot segments
     (`/a/../b`), IDNA host forms and redirects to another host."""
@@ -215,8 +276,6 @@ def canon_url(url: str) -> str | None:
         host = f"[{host}]"
     if port is not None and port not in (80, 443):
         host += f":{port}"
-    if parts.username is not None or parts.password is not None:
-        host = parts.netloc.rsplit("@", 1)[0] + "@" + host
 
     def pct(text: str) -> str:
         def fix(m: re.Match) -> str:
@@ -229,10 +288,35 @@ def canon_url(url: str) -> str | None:
     return f"https://{host}{path}" + (f"?{query}" if query else "")
 
 
+def url_forms(url: str) -> set[str]:
+    """Canonical forms a pinned URL matches: its normal form and, when it has a query, the form without it.
+
+    So an entry without a query matches the same path with any query (a conservative over-match); an
+    entry with a query matches only that query."""
+    forms = set()
+    for candidate in (url, url.rstrip(URL_TRAIL)):
+        canon = canon_url(candidate)
+        if canon:
+            forms |= {canon, canon.split("?", 1)[0]}
+    return forms
+
+
 def action_repo_path(name: str) -> tuple[str, str]:
-    """(owner/repo lower-cased, sub-path) of a `uses:` name or a github-action entry name."""
+    """(owner/repo lower-cased, normalised sub-path) of a `uses:` name or a github-action entry name.
+
+    Empty and `.` path segments are dropped and `..` is resolved, so `owner/repo/./x` and
+    `owner/repo//x` are `owner/repo/x`."""
     segments = name.strip().split("/")
-    return "/".join(segments[:2]).lower(), "/".join(segments[2:])
+    path: list[str] = []
+    for seg in segments[2:]:
+        if seg in ("", "."):
+            continue
+        if seg == "..":
+            if path:
+                path.pop()
+            continue
+        path.append(seg)
+    return "/".join(segments[:2]).lower(), "/".join(path)
 
 
 def action_matches(entry_name: str, used: str) -> bool:
@@ -433,9 +517,15 @@ def is_workflow_file(rel: str) -> bool:
     return (rel.startswith(".github/workflows/") and name.endswith((".yml", ".yaml"))) or name in MANIFEST_NAMES
 
 
+def is_dockerfile(rel: str) -> bool:
+    name = rel.rsplit("/", 1)[-1].lower()
+    return name in ("dockerfile", "containerfile") or name.startswith(("dockerfile.", "containerfile.")) or \
+        name.endswith((".dockerfile", ".containerfile"))
+
+
 def is_manifest(rel: str) -> bool:
-    """A file the gate parses for pins: it must be scanned, so oversized or binary fails closed."""
-    return lock_kind(rel) is not None or is_workflow_file(rel) or rel == "VERSIONS.md"
+    """A file that pins dependencies: it must be scanned, so an oversized one fails closed."""
+    return lock_kind(rel) is not None or is_workflow_file(rel) or is_dockerfile(rel) or rel == "VERSIONS.md"
 
 
 def _has_nul(path: Path, chunk: int = 1024 * 1024) -> bool:
@@ -494,8 +584,7 @@ class Scan:
             self._urls = []
             for rel, text in self.texts.items():
                 for m in URL_TOKEN.finditer(text):
-                    token = m.group(0)
-                    forms = {canon_url(token), canon_url(token.rstrip(URL_TRAIL))} - {None}
+                    forms = url_forms(m.group(0))
                     if forms:
                         self._urls.append((rel, _line_of(text, m.start()), forms))
         return self._urls
@@ -515,7 +604,7 @@ def scan_repo(root: Path, quarantine_rel: str = str(QUARANTINE)) -> Scan:
             continue
         try:
             if path.stat().st_size > MAX_BYTES:
-                # Binary files are skipped at any size; an oversized text file or manifest could hide a pin.
+                # An oversized binary (NUL byte) is skipped; an oversized text file or manifest could hide a pin.
                 if not is_manifest(rel) and _has_nul(path):
                     continue
                 scan.errors.append(f"{rel}: larger than {MAX_BYTES} bytes, not scanned (fail closed)")
@@ -524,10 +613,7 @@ def scan_repo(root: Path, quarantine_rel: str = str(QUARANTINE)) -> Scan:
         except OSError as exc:
             scan.errors.append(f"{rel}: unreadable ({exc}) (fail closed)")
             continue
-        if b"\0" in data:
-            if is_manifest(rel):
-                scan.errors.append(f"{rel}: recognised manifest contains a NUL byte, not scanned (fail closed)")
-            continue  # binary
+        # Files up to MAX_BYTES are scanned as text even with NUL bytes, so one NUL cannot hide a pin.
         text = data.decode("utf-8", "replace")
         scan.texts[rel] = text
         if rel == UPSTREAM_LOCK.as_posix():
@@ -537,10 +623,10 @@ def scan_repo(root: Path, quarantine_rel: str = str(QUARANTINE)) -> Scan:
                     scan.lock.append((n, m.group(1), m.group(2)))
         if is_pypi_file(rel):
             pypi_files += 1
-            for n, line in enumerate(text.splitlines(), 1):
-                m = REQ_LINE.match(line)
-                if m and not line.lstrip().startswith(("-", "#")):
-                    scan.pypi_pins.append((rel, n, pep503(m.group(1)), m.group(2)))
+            for n, line in logical_lines(text):
+                parsed = requirement_pins(line)
+                for version in parsed[1] if parsed else []:
+                    scan.pypi_pins.append((rel, n, parsed[0], version))
         if is_pylock_toml(rel):
             pylock_toml += 1
             scan_pylock_toml(scan, rel, text)
@@ -550,7 +636,7 @@ def scan_repo(root: Path, quarantine_rel: str = str(QUARANTINE)) -> Scan:
         if is_workflow_file(rel):
             workflow_files += 1
             for m in USES.finditer(text):
-                scan.actions.append((rel, _line_of(text, m.start()), m.group(1), m.group(2)))
+                scan.actions.append((rel, _line_of(text, m.start(1)), m.group(1), m.group(2)))
     scan.counts = {"files": len(scan.texts), "upstream lock entries": len(scan.lock), "pypi files": pypi_files,
                    "pypi pins": len(scan.pypi_pins), "pylock.toml": pylock_toml, "npm locks": npm_files,
                    "npm packages": len(scan.npm_pins), "workflow/action files": workflow_files,
@@ -624,7 +710,7 @@ def entry_matches(entry: dict, scan: Scan) -> list[str]:
         lock = UPSTREAM_LOCK.as_posix()
         want = canon_url(name)
         hits += [f"{lock}:{n} (lock entry)" for n, sha, url in scan.lock
-                 if url == name or sha == hexval or (want is not None and canon_url(url) == want)]
+                 if url == name or sha == hexval or (want is not None and want in url_forms(url))]
         hits += _regex_hits(scan, re.compile(re.escape(name) + URL_END))
         if want is not None:
             hits += [f"{rel}:{n}" for rel, n, forms in scan.urls() if want in forms]
@@ -640,19 +726,20 @@ def entry_matches(entry: dict, scan: Scan) -> list[str]:
                 hub = r"(?:docker\.io|index\.docker\.io|registry-1\.docker\.io)/"
                 lib = r"(?:library/)?" if "/" not in canon else ""
                 ref = rf"(?:(?:{mirror})?{hub})?{lib}{re.escape(canon)}"
-            hits += _regex_hits(scan, re.compile(rf"(?<![A-Za-z0-9._/-]){ref}:{re.escape(version)}(?![A-Za-z0-9._-])"))
+            start = r"(?:(?<=docker://)|(?<![A-Za-z0-9._/-]))"  # `uses: docker://img:tag` is an image reference
+            hits += _regex_hits(scan, re.compile(rf"{start}{ref}:{re.escape(version)}(?![A-Za-z0-9._-])"))
     elif eco == "pypi":
         norm = pep503(name)
         hits += [f"{f}:{n}" if n else f"{f} ([[packages]])" for f, n, pn, v in scan.pypi_pins
                  if pn == norm and pypi_version_matches(version, v)]
         name_re = r"[-_.]+".join(re.escape(part) for part in re.split(r"[-_.]+", name))
-        inline = re.compile(rf"(?<![A-Za-z0-9._-]){name_re}(?:\[[^\]\s]*\])?\s*===?\s*([A-Za-z0-9.+!_*-]+)",
+        inline = re.compile(rf"(?<![A-Za-z0-9._-]){name_re}(?:\s*\[[^\]\n]*\])?(?:\s|\\\n)*(\(?\s*{SPEC_LIST})",
                             re.IGNORECASE)
         for rel, text in scan.texts.items():
             if is_pypi_file(rel):
                 continue  # already parsed line by line above
             for m in inline.finditer(text):
-                if pypi_version_matches(version, m.group(1).rstrip(".")):
+                if any(pypi_version_matches(version, v) for v in exact_versions(m.group(1))):
                     hits.append(f"{rel}:{_line_of(text, m.start())}")
     elif eco == "npm":
         hits += [f"{f} packages[{k!r}]" for f, k, n, v in scan.npm_pins if n == name and v == version]
@@ -663,11 +750,26 @@ def entry_matches(entry: dict, scan: Scan) -> list[str]:
     return sorted(set(hits))
 
 
+def containment_warnings(entries: list[dict]) -> list[str]:
+    """github-action entries with the same SHA where one path contains the other (the narrower one is redundant)."""
+    out = []
+    actions = [e for e in entries if e["ecosystem"] == "github-action"]
+    for a in actions:
+        for b in actions:
+            if a is not b and a["version"].lower() == b["version"].lower() and action_matches(a["name"], b["name"]) \
+                    and not action_matches(b["name"], a["name"]):
+                out.append(f"entries[{b['_index']}] ({describe(b)}) is already covered by entries[{a['_index']}] "
+                           f"({describe(a)})")
+    return out
+
+
 def check(root: Path, quarantine: Path | None = None, require_sources: bool = False,
-          scan: Scan | None = None) -> tuple[list[str], Scan | None, int]:
-    """Return (errors, scan, number of valid entries)."""
+          scan: Scan | None = None, warnings: list[str] | None = None) -> tuple[list[str], Scan | None, int]:
+    """Return (errors, scan, number of valid entries); non-fatal notes go to `warnings` when given."""
     root = Path(root)
     entries, errors = load_list(root, quarantine)
+    if warnings is not None:
+        warnings += containment_warnings(entries)
     qrel = os.path.relpath(quarantine or root / QUARANTINE, root).replace(os.sep, "/")
     scan = scan or scan_repo(root, qrel)
     errors += scan.errors
@@ -739,6 +841,9 @@ def _respelled(entry: dict) -> dict | None:
     elif eco == "pypi" and PEP440.fullmatch(entry["version"]):
         v, m = entry["version"], PEP440.fullmatch(entry["version"])
         out["version"] = "v" + (v[:m.end("release")] + ".0" + v[m.end("release"):]).upper()  # 1.2rc1 -> v1.2.0RC1
+    elif eco == "oci-image" and "version" in entry and not other_registry(hub_name(entry["name"])):
+        canon = hub_name(entry["name"])
+        out["name"] = "docker.io/" + ("library/" if "/" not in canon else "") + canon
     elif eco == "upstream-artifact" and "digest" not in entry:
         parts = urllib.parse.urlsplit(entry["name"])
         out["name"] = urllib.parse.urlunsplit((parts.scheme, parts.netloc.upper(), parts.path + "/", parts.query, ""))
@@ -774,7 +879,10 @@ def self_test(scan: Scan) -> list[str]:
 
 def main(argv: list[str]) -> int:
     root = REPO_ROOT
-    errors, scan, n = check(root, require_sources=True)
+    warnings: list[str] = []
+    errors, scan, n = check(root, require_sources=True, warnings=warnings)
+    for message in warnings:
+        print(f"WARN quarantine: {message}")
     failures = self_test(scan) if scan else []
     for message in errors + failures:
         print(f"FAIL quarantine: {message}")

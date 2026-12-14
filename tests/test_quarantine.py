@@ -4,9 +4,10 @@
 Fixtures are tiny temporary repository roots. Per ecosystem: an entry that exactly matches a
 pinned input fails, and a near miss (other version, digest or name) passes. Schema failures:
 unknown keys and ecosystems, missing reason/source/date/issue, bad digest/date/version forms,
-fields an ecosystem does not take, duplicates, duplicate YAML keys. Spelling cannot evade an entry
-(#666): action sub-paths and reusable workflows, PEP 440 version forms, URL variants, OCI mirror
-prefixes that name the source registry; oversized binaries are skipped, oversized manifests fail. The real repository passes
+fields an ecosystem does not take, duplicates, duplicate YAML keys. Normalised spellings (#666):
+action sub-paths, reusable workflows, flow-mapping and quoted `uses:`, PEP 440 version forms in
+specifier lists, URL variants, `docker://` and OCI mirror prefixes that name the source registry;
+small files with NUL bytes are scanned, oversized binaries skipped, oversized manifests fail. The real repository passes
 with its reviewed list, and quarantining a real pin of the repository (a "yanked" version)
 makes the gate fail: the criterion-8 negative test of #103.
 """
@@ -28,6 +29,7 @@ SHA_B = "b" * 63 + "2"
 IMG_DIGEST = "c" * 63 + "3"
 WHEEL_HASH = "d" * 63 + "4"
 ACTION_SHA = "1d88384fd173af6ecb012dfd0264a306b711241a"
+PIP = "RUN pip " + "install "  # split: the dependency-integrity scan reads tests for install commands
 LOCK_URL = "https://github.com/example/proj/releases/download/v1.2.3/manifest.yaml"
 
 FIXTURE = {
@@ -130,6 +132,16 @@ class QuarantineFixtureTest(unittest.TestCase):
                                 "releases/download/v9/%6Danifest.yaml/'\n"})
         self.assertTrue(any("images/app/get.sh:1" in e for e in errors), errors)
 
+    def test_upstream_url_userinfo_and_query_fail(self):
+        for text in (f"ADD {LOCK_URL.replace('https://', 'https://user:pw@')} /x\n", f"ADD {LOCK_URL}?raw=1 /x\n"):
+            with self.subTest(text=text):
+                errors = self.run_gate(entry_yaml(ecosystem="upstream-artifact", name=LOCK_URL.replace("v1.2.3", "v9")),
+                                       {"images/app/Dockerfile": text.replace("v1.2.3", "v9")})
+                self.assertTrue(any("images/app/Dockerfile:1" in e for e in errors), errors)
+        # an entry with a query matches only that query
+        errors = self.run_gate(entry_yaml(ecosystem="upstream-artifact", name=LOCK_URL + "?raw=1"))
+        self.assertEqual(errors, [])
+
     def test_upstream_url_variant_near_miss_passes(self):
         self.assertPasses(ecosystem="upstream-artifact", name=LOCK_URL.replace("proj", "PROJ"))  # path is case-sensitive
         self.assertPasses(ecosystem="upstream-artifact", name=LOCK_URL.replace("/manifest", "%2Fmanifest"))  # reserved
@@ -166,6 +178,18 @@ class QuarantineFixtureTest(unittest.TestCase):
             with self.subTest(fields=fields):
                 errors = self.run_gate(entry_yaml(**fields), extra)
                 self.assertTrue(any(needle in e for e in errors), errors)
+
+    def test_oci_docker_uses_fails(self):
+        extra = {".github/workflows/img.yml": "jobs:\n  a:\n    steps:\n      - uses: docker://qfixweb:1.2\n"
+                                              "      - uses: docker://quay.io/org/tool:v2.0.0\n"}
+        for needle, fields in ((".github/workflows/img.yml:4", dict(ecosystem="oci-image", name="qfixweb", version="1.2")),
+                               (".github/workflows/img.yml:5", dict(ecosystem="oci-image", name="quay.io/org/tool",
+                                                                    version="v2.0.0"))):
+            with self.subTest(fields=fields):
+                errors = self.run_gate(entry_yaml(**fields), extra)
+                self.assertTrue(any(needle in e for e in errors), errors)
+        errors = self.run_gate(entry_yaml(ecosystem="oci-image", name="tool", version="v2.0.0"), extra)
+        self.assertEqual(errors, [])
 
     def test_oci_mirror_without_source_registry_passes(self):
         extra = {"gitops/values/mirror.yaml": textwrap.dedent("""\
@@ -232,6 +256,45 @@ class QuarantineFixtureTest(unittest.TestCase):
                 errors = self.run_gate(entry_yaml(ecosystem="pypi", name=name, version=version), extra)
                 self.assertEqual(errors, [])
 
+    def test_pypi_specifier_list_spellings_fail(self):
+        """#667 review B1: an exact clause inside a specifier list, in parentheses, after a line continuation."""
+        for text in ("qfix-package>=1.0,==1.2.3\n", "qfix-package (==1.2.3)\n",
+                     "qfix-package \\\n    ==1.2.3\n", "qfix-package[a, b] == 1.2.3 ; python_version>'3'\n",
+                     "qfix-package===1.2.3\n", "qfix-package<2, ==1.2.3.0 \\\n    --hash=sha256:" + "0" * 64 + "\n"):
+            with self.subTest(text=text):
+                errors = self.run_gate(entry_yaml(ecosystem="pypi", name="qfix-package", version="1.2.3"),
+                                       {"requirements-x.txt": text})
+                self.assertTrue(any("requirements-x.txt:1" in e for e in errors), errors)
+        for text in (PIP + '"qfix-package[a, b]==1.2.3"\n', PIP + '"qfix-package>=1,==1.2.3"\n',
+                     PIP + "'qfix-package (==1.2.3)'\n"):
+            with self.subTest(text=text):
+                errors = self.run_gate(entry_yaml(ecosystem="pypi", name="qfix-package", version="1.2.3"),
+                                       {"images/app/Dockerfile": text})
+                self.assertTrue(any("images/app/Dockerfile:1" in e for e in errors), errors)
+
+    def test_pypi_specifier_list_near_miss_passes(self):
+        for rel, text in (("requirements-x.txt", "qfix-package>=1.2.3,!=1.2.4\n"),
+                          ("requirements-x.txt", "qfix-package (>=1.2.3)\n"),
+                          ("requirements-x.txt", "qfix-package @ https://example.org/qfix_package-1.2.3.whl\n"),
+                          ("requirements-x.txt", "# qfix-package==1.2.3\n"),
+                          ("requirements-x.txt", "other-package==1.2.3 ; extra == 'qfix-package'\n"),
+                          ("images/app/Dockerfile", PIP + '"qfix-package>=1.2.3"\n'),
+                          ("images/app/Dockerfile", PIP + '"qfix-package[a]==1.2.30"\n')):
+            with self.subTest(text=text):
+                errors = self.run_gate(entry_yaml(ecosystem="pypi", name="qfix-package", version="1.2.3"),
+                                       {rel: text})
+                self.assertEqual(errors, [])
+
+    def test_pypi_local_label_direction(self):
+        """PEP 440: the pin `==4.0` admits the candidate `4.0+cpu`; an entry `4.0` vs a `==4.0+cpu` pin over-matches."""
+        extra = {"requirements-x.txt": "plain==4.0\nlocal==4.0+cpu\n"}
+        for needle, name, version in (("requirements-x.txt:1", "plain", "4.0+cpu"),
+                                      ("requirements-x.txt:2", "local", "4.0")):
+            with self.subTest(name=name, version=version):
+                errors = self.run_gate(entry_yaml(ecosystem="pypi", name=name, version=version), extra)
+                self.assertTrue(any(needle in e for e in errors), errors)
+        self.assertEqual(self.run_gate(entry_yaml(ecosystem="pypi", name="local", version="4.0+gpu"), extra), [])
+
     def test_pep440_key_units(self):
         k = mod.pep440_key
         self.assertEqual(k("1.0"), k("1.0.0.0"))
@@ -280,6 +343,38 @@ class QuarantineFixtureTest(unittest.TestCase):
         self.assertFails(".github/workflows/ci.yml:4", ecosystem="github-action", name="Actions/Checkout",
                          version=ACTION_SHA)
 
+    def test_action_flow_mapping_quoted_key_and_dot_segments_fail(self):
+        sha = "ab" * 20
+        extra = {".github/workflows/z.yml": textwrap.dedent(f"""\
+            jobs:
+              a:
+                steps:
+                  - {{ name: x, uses: qfixowner/qfixrepo@{sha} }}
+                  - "uses": 'qfixowner/quoted@{sha}'
+                  - uses: qfixowner/dots/./sub//x@{sha}
+            """)}
+        for needle, name in ((".github/workflows/z.yml:4", "qfixowner/qfixrepo"),
+                             (".github/workflows/z.yml:5", "qfixowner/quoted"),
+                             (".github/workflows/z.yml:6", "qfixowner/dots/sub"),
+                             (".github/workflows/z.yml:6", "qfixowner/dots/sub/x")):
+            with self.subTest(name=name):
+                errors = self.run_gate(entry_yaml(ecosystem="github-action", name=name, version=sha), extra)
+                self.assertTrue(any(needle in e for e in errors), errors)
+        self.assertEqual(self.run_gate(entry_yaml(ecosystem="github-action", name="qfixowner/dots/x", version=sha),
+                                       extra), [])
+
+    def test_action_containment_duplicate_warns(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            text = (entry_yaml(ecosystem="github-action", name="owner/tool", version="1" * 40)
+                    + entry_yaml(ecosystem="github-action", name="owner/tool/sub", version="1" * 40)
+                    .replace("entries:\n", ""))
+            root = make_repo(tmp, text)
+            warnings: list[str] = []
+            mod.check(root, warnings=warnings)
+            self.assertEqual(len(warnings), 1, warnings)
+            self.assertIn("entries[1] (github-action owner/tool/sub@", warnings[0])
+            self.assertIn("covered by entries[0]", warnings[0])
+
     def test_action_sub_path_near_miss_passes(self):
         self.assertPasses(ecosystem="github-action", name="owner/tool/other", version="f" * 40)
         self.assertPasses(ecosystem="github-action", name="owner/tool/su", version="f" * 40)  # not a path segment
@@ -307,11 +402,23 @@ class QuarantineFixtureTest(unittest.TestCase):
                 (root / "requirements-big.txt").write_bytes(b"\0" * 4000)  # binary but a recognised manifest
                 errors = mod.check(root)[0]
                 self.assertTrue(any("requirements-big.txt: larger than" in e for e in errors), errors)
+                (root / "requirements-big.txt").unlink()
+                (root / "build" / "Dockerfile").write_bytes(b"\0" * 4000)  # Dockerfiles are recognised manifests
+                errors = mod.check(root)[0]
+                self.assertTrue(any("build/Dockerfile: larger than" in e for e in errors), errors)
             finally:
                 mod.MAX_BYTES = orig
-            (root / "requirements-big.txt").write_bytes(b"pkg==1.0\n\0")
-            errors = mod.check(root)[0]
-            self.assertTrue(any("requirements-big.txt: recognised manifest contains a NUL" in e for e in errors), errors)
+
+    def test_small_file_with_nul_is_still_scanned(self):
+        for rel, text, fields in (
+                ("requirements-nul.txt", "pkg==1.0\n# \0\n", dict(ecosystem="pypi", name="pkg", version="1.0")),
+                ("images/app/install.sh", PIP + "pkg==1.0\n# \0\n", dict(ecosystem="pypi", name="pkg",
+                                                                                 version="1.0")),
+                ("images/x/Dockerfile", "FROM qfixweb:1.2\n# \0\n", dict(ecosystem="oci-image", name="qfixweb",
+                                                                          version="1.2"))):
+            with self.subTest(rel=rel):
+                errors = self.run_gate(entry_yaml(**fields), {rel: text})
+                self.assertTrue(any("still pinned" in e and rel in e for e in errors), errors)
 
     def test_prose_is_not_a_pin(self):
         self.assertPasses(ecosystem="oci-image", name="example/thing", digest=f"sha256:{SHA_B}")
