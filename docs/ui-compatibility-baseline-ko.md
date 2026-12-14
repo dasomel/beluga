@@ -55,7 +55,7 @@
 1. 게이트웨이 OIDC (Flink, SeaweedFS filer, Lakekeeper UI): 라우트의 `openid-connect` 플러그인이 `https://sso.<baseDomain>/realms/<realm>/.well-known/openid-configuration`에서 IdP를 찾고, `redirect_uri` `https://<host>.<baseDomain>/.apisix/redirect`, `logout_path` `/logout`, 스코프 `openid profile email`을 쓴다(`10-apisix-route.yaml`, 값은 `sso.yaml`). 따라서 미인증 브라우저는 플러그인에 의해 `sso` 호스트로 보내진다. 정확한 응답 코드는 라이브로 검증하지 않았다. 클라이언트·세션 시크릿은 `apisix-gateway.yaml`에 선언된 환경 변수(`APISIX_OIDC_CLIENT_SECRET`, `APISIX_OIDC_SESSION_SECRET`)에서 온다.
 2. 앱 OIDC (Manager, Airflow, Superset, Trino, ArgoCD, Grafana, 켜진 경우 OpenMetadata): 게이트웨이는 인증하지 않고 애플리케이션이 `sso`로 리다이렉트한다. Manager는 SPA가 직접 PKCE 흐름을 수행하며 콜백 경로는 `/auth/callback`이다(`sso.yaml`, `manager/packages/web/nginx.conf`가 이 경로에 `index.html`을 서빙). `manager.yaml`의 Manager 라우트에는 `openid-connect` 플러그인이 없다.
 
-**그룹 접근.** Flink와 filer는 `allowedGroups`(`admins`, `engineers`)를 두며, 다른 사용자에게 게이트웨이가 403으로 응답한다. 이 응답은 `gitops/charts/beluga-data/templates/_sso-group-guard.tpl`의 `serverless-post-function`이 상태 403과 JSON 본문 `{ "message": "Forbidden: group not allowed" }`로 돌려준다(브라우저에는 HTML 페이지가 아니라 단순 JSON 메시지가 보인다. 각 브라우저의 표시 방식은 검증하지 않았다). Lakekeeper UI는 그룹 검사가 없다(같은 주석에 소유자 결정으로 기록).
+**그룹 접근.** Flink와 filer는 `allowedGroups`(`admins`, `engineers`)를 두며, 다른 사용자에게 게이트웨이가 403으로 응답한다. 이 응답은 `gitops/charts/beluga-data/templates/_sso-group-guard.tpl`의 `serverless-post-function`이 상태 403과 JSON 본문 `{ "message": "Forbidden: group not allowed" }`로 돌려준다(브라우저에는 HTML 페이지가 아니라 단순 JSON 메시지가 보인다. 각 브라우저의 표시 방식은 검증하지 않았다). Lakekeeper UI는 그룹 검사가 없다(`gitops/values/sso.yaml`의 주석에 소유자 결정으로 기록).
 
 **세션 만료.**
 - `allowedGroups`를 둔 게이트웨이 라우트는 `session.absolute_timeout: 3600`을 쓴다(`10-apisix-route.yaml`). 만료 시 동작(조용한 재로그인 대 오류 페이지)은 라이브로 검증하지 않았다.
