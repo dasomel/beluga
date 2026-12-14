@@ -11,6 +11,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- 릴리스 증적 번들에 선언된 사이징 리포트 추가(#40, #42 선례): `scripts/generate_sizing_report.py`의 `sizing-report.{json,md}`를 체크아웃에서 생성해 `manifest.json`(`sizing_report`)과 `SHA256SUMS`에 나열하고 `dist/evidence/*`의 나머지와 함께 증명한다. `evidence_bundle.py verify`는 체크아웃에서 재생성해(Helm 필요) 파일이 없거나, 추가되었거나, 다르면 파일 이름을 밝히며 실패한다. 선언 상태 전용: 실측 사용량이나 헤드룸 목표 없음. `release.yml`은 변경 없음. `tests/test_release_evidence.py`에 새 테스트.
+
 ### Security
 
 - D10 게이트를 닫힌 쪽으로 실패하게 함(#664, #672 리뷰): G25는 `EXACT_NODE_JOBS`의 워크플로를 파일 stem으로 맞추므로 `release.yml`을 `release.yaml`로 바꿔도 정확한 고정 검사를 건너뛰지 않으며, 목록의 잡을 항상 요구한다: 워크플로 파일이 없거나 잡이 다른 파일로 옮겨지면 실패. `manager-ci.yml` SBOM 주석은 `release-assets.githubusercontent.com` 허용이 잡 전체에 적용됨을 밝힌다(새 테스트 4건, 총 57건). 정적·로컬 증거.

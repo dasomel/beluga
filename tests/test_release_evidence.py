@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMIT = "a" * 40
@@ -57,6 +58,25 @@ sbom = load("t_sbom", "scripts/release/generate_sbom.py")
 bundle = load("t_bundle", "scripts/release/evidence_bundle.py")
 checks = load("t_checks", "scripts/release/verify_required_checks.py")
 assets_gen = load("t_assets", "scripts/generate_platform_asset_inventory.py")
+sizing_gen = load("t_sizing", "scripts/generate_sizing_report.py")
+REAL_RENDER_SIZING = bundle.render_sizing  # un-patched: really renders both charts with helm
+
+
+def _workload(name, replicas, cpu, mem):
+    res = {"requests": {"cpu": cpu, "memory": mem}, "limits": {"cpu": cpu, "memory": mem}}
+    return {"kind": "Deployment", "metadata": {"name": name, "namespace": "ns"},
+            "spec": {"replicas": replicas, "template": {"spec": {"containers": [{"name": "c", "resources": res}]}}}}
+
+
+def fake_render_sizing(root, report=None):
+    """Helm-free stand-in for bundle.render_sizing: fixed synthetic workloads, profiles read from the checkout's env.sh/Vagrantfile."""
+    if report is None:
+        profiles = sizing_gen.parse_profiles((root / "scripts/common/env.sh").read_text(encoding="utf-8"),
+                                             (root / "Vagrantfile").read_text(encoding="utf-8"))
+        report = sizing_gen.build_report({"base": [_workload("a", 1, "100m", "256Mi")],
+                                          "optional-services": [_workload("a", 1, "100m", "256Mi"), _workload("b", 2, "200m", "512Mi")]},
+                                         profiles)
+    return sizing_gen.serialize(report)
 
 
 def asset_fixture():
@@ -114,6 +134,15 @@ class Fixture(unittest.TestCase):
         self.manager_lock.write_text(json.dumps(MANAGER_LOCK), encoding="utf-8")
         self.manager_policy = self.tmp / "manager/policies/license-policy.json"
         self.manager_policy.write_text(json.dumps(MANAGER_POLICY), encoding="utf-8")
+        (self.tmp / "scripts/common").mkdir(parents=True)
+        shutil.copy(ROOT / "scripts/common/env.sh", self.tmp / "scripts/common/env.sh")
+        shutil.copy(ROOT / "Vagrantfile", self.tmp / "Vagrantfile")
+        # CLI subprocess tests are unpatched: the sizing report renders the charts of the checkout (here: self.tmp)
+        (self.tmp / "gitops").symlink_to(ROOT / "gitops")
+        # the sizing report really needs helm and the charts; unit tests use synthetic workloads (one test renders for real)
+        patcher = mock.patch.object(bundle, "render_sizing", side_effect=fake_render_sizing)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.out = self.tmp / "out"
 
     def build(self, rendered=RENDERED, version="v1.2.3", commit=COMMIT, build_identity=None):
@@ -457,6 +486,12 @@ class BundleTests(Fixture):
     def test_roundtrip_and_cli_offline_verify(self):
         self.build()
         self.verify(self.out, COMMIT)
+        # the CLI subprocess regenerates the sizing report with real helm, so ship the real one for it
+        real_json, real_md = REAL_RENDER_SIZING(self.tmp)
+        (self.out / bundle.SIZING_JSON).write_text(real_json, encoding="utf-8")
+        (self.out / bundle.SIZING_MD).write_text(real_md, encoding="utf-8")
+        (self.out / "SHA256SUMS").write_text(
+            "\n".join(f"{bundle.sha256(self.out / n)}  {n}" for n in sorted(bundle.REQUIRED)) + "\n", encoding="utf-8")
         proc = subprocess.run([sys.executable, str(ROOT / "scripts/release/evidence_bundle.py"), "verify", str(self.out),
                                "--repo-root", str(self.tmp), "--allow-local-build", "--dependency-root", str(ROOT)],
                               capture_output=True, text=True)
@@ -644,6 +679,97 @@ class BundleTests(Fixture):
         self._resum()
         with self.assertRaisesRegex(bundle.EvidenceError, f"symlink not allowed in bundle: {bundle.ASSET_JSON}"):
             self.verify(self.out)
+
+    def test_bundle_ships_sizing_report(self):
+        self.build()
+        sums = (self.out / "SHA256SUMS").read_text(encoding="utf-8")
+        manifest = json.loads((self.out / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["sizing_report"], [bundle.SIZING_JSON, bundle.SIZING_MD])
+        for name in (bundle.SIZING_JSON, bundle.SIZING_MD):
+            self.assertIn(name, bundle.REQUIRED)
+            self.assertIn(name, sums)
+        shipped = json.loads((self.out / bundle.SIZING_JSON).read_text(encoding="utf-8"))
+        self.assertEqual(sorted(shipped["profiles"]), ["32", "48", "64"])
+        self.assertIn("declared-state", shipped["scope"])
+        self.assertEqual((self.out / bundle.SIZING_MD).read_text(encoding="utf-8"), sizing_gen.render_markdown(shipped))
+        self.verify(self.out)
+
+    def test_missing_sizing_report_detected(self):
+        for name in (bundle.SIZING_JSON, bundle.SIZING_MD):
+            with self.subTest(name=name):
+                self.build()
+                (self.out / name).unlink()
+                with self.assertRaisesRegex(bundle.EvidenceError, f"listed file missing: {name}"):
+                    self.verify(self.out)
+                shutil.rmtree(self.out)
+
+    def test_sizing_report_dropped_from_sums_detected(self):
+        self.build()
+        lines = [l for l in (self.out / "SHA256SUMS").read_text(encoding="utf-8").splitlines() if "sizing-report" not in l]
+        (self.out / "SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        with self.assertRaisesRegex(bundle.EvidenceError, "must list exactly"):
+            self.verify(self.out)
+
+    def test_extra_file_next_to_sizing_report_detected(self):
+        self.build()
+        (self.out / "sizing-report.extra.json").write_text("{}\n", encoding="utf-8")
+        with self.assertRaisesRegex(bundle.EvidenceError, "unlisted files in bundle: .*sizing-report.extra.json"):
+            self.verify(self.out)
+
+    def test_tampered_sizing_report_detected_by_sums(self):
+        for name in (bundle.SIZING_JSON, bundle.SIZING_MD):
+            with self.subTest(name=name):
+                self.build()
+                (self.out / name).write_text("forged\n", encoding="utf-8")
+                with self.assertRaisesRegex(bundle.EvidenceError, f"checksum mismatch: {name}"):
+                    self.verify(self.out)
+                shutil.rmtree(self.out)
+
+    def test_tampered_sizing_report_with_consistent_sums_detected(self):
+        for name in (bundle.SIZING_JSON, bundle.SIZING_MD):
+            with self.subTest(name=name):
+                self.build()
+                original = (self.out / name).read_text(encoding="utf-8")
+                (self.out / name).write_text(original + " \n", encoding="utf-8")
+                self._resum()
+                with self.assertRaisesRegex(bundle.EvidenceError, f"{re.escape(name)} differs from its regeneration"):
+                    self.verify(self.out)
+                shutil.rmtree(self.out)
+
+    def test_stale_sizing_report_after_profile_change_detected(self):
+        """A self-consistent bundle (sums fixed) whose sizing report predates a changed profile value in the checkout."""
+        self.build()
+        env = self.tmp / "scripts/common/env.sh"
+        env.write_text(re.sub(r'(WORKER_MEMORY="\$\{WORKER_MEMORY:-)(\d+)', lambda m: m.group(1) + str(int(m.group(2)) + 1024),
+                              env.read_text(encoding="utf-8"), count=1), encoding="utf-8")
+        self._resum()
+        with self.assertRaisesRegex(bundle.EvidenceError, "sizing-report.json differs from its regeneration"):
+            self.verify(self.out)
+
+    def test_sizing_report_unregeneratable_checkout_fails(self):
+        self.build()
+        (self.tmp / "scripts/common/env.sh").unlink()
+        with self.assertRaisesRegex(bundle.EvidenceError, "cannot regenerate the sizing report"):
+            self.verify(self.out)
+
+    def test_symlinked_sizing_report_fails(self):
+        self.build()
+        real = self.tmp / "real-sizing"
+        (self.out / bundle.SIZING_JSON).replace(real)
+        (self.out / bundle.SIZING_JSON).symlink_to(real)
+        self._resum()
+        with self.assertRaisesRegex(bundle.EvidenceError, f"symlink not allowed in bundle: {bundle.SIZING_JSON}"):
+            self.verify(self.out)
+
+    def test_real_sizing_render_is_deterministic_and_declared_only(self):
+        first = REAL_RENDER_SIZING(ROOT)
+        self.assertEqual(first, REAL_RENDER_SIZING(ROOT))
+        for text in first:
+            self.assertNotIn(str(ROOT), text)
+            self.assertNotIn(str(Path.home()), text)
+        report = json.loads(first[0])
+        self.assertIn("no measured usage", report["scope"])
+        self.assertEqual(first[1], sizing_gen.render_markdown(report))
 
     def test_expected_commit_mismatch(self):
         self.build()

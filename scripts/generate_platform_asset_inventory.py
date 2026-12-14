@@ -48,9 +48,9 @@ VERSIONS_PATH = REPO_ROOT / "VERSIONS.md"
 IMAGE_ROW_RE = re.compile(r"`([a-zA-Z0-9./_-]+(?:\.[a-zA-Z0-9./_-]+)*):([A-Za-z0-9._-]+)(?:@sha256:[0-9a-f]{64})?`")
 
 
-def render_chart(chart: str, extra_args: list[str] | None = None) -> list[dict]:
+def render_chart(chart: str, extra_args: list[str] | None = None, repo_root: Path = REPO_ROOT) -> list[dict]:
     """Render a Helm chart with KUBECONFIG=/dev/null and parse documents with source annotations."""
-    command = ["helm", "template", chart, str(REPO_ROOT / "gitops" / "charts" / chart)]
+    command = ["helm", "template", chart, str(repo_root / "gitops" / "charts" / chart)]
     if extra_args:
         command.extend(extra_args)
     result = subprocess.run(

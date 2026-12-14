@@ -11,6 +11,10 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ## [Unreleased]
 
+### Added
+
+- Declared sizing report in the release evidence bundle (#40, #42 precedent): `sizing-report.{json,md}` from `scripts/generate_sizing_report.py` are built from the checkout, listed in `manifest.json` (`sizing_report`) and `SHA256SUMS`, and attested with the rest of `dist/evidence/*`; `evidence_bundle.py verify` regenerates them from the checkout (needs Helm) and fails naming the file if missing, extra or different. Declared state only: no measured usage or headroom targets. `release.yml` unchanged. New tests in `tests/test_release_evidence.py`.
+
 ### Security
 
 - D10 gate fails closed (#664, review of #672): G25 matches each `EXACT_NODE_JOBS` workflow by file stem, so renaming `release.yml` to `release.yaml` no longer skips the exact-pin check, and it always requires every listed job: a missing workflow file or a job moved to another file fails. The `manager-ci.yml` SBOM comment now says the `release-assets.githubusercontent.com` allowance is job-wide (4 new tests, 57 total). Static and local evidence.
