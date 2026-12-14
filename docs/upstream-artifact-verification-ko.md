@@ -906,9 +906,13 @@
     `sh|bash|zsh|dash|ksh|ash -c`(`-ec`, `-lc`, `-euo pipefail -c`, `--norc -c`, `-c -- '...'` 포함)의 스크립트, `<<<`
     here-string, `eval` 뒤 단어의 helm 명령은 각각 한 줄로 파싱한다. (7) 백스톱: 셸·Makefile 줄의 텍스트(따옴표 문자열
     포함)에 든 `helm [플래그] install|upgrade|template` 명령이 직접 또는 (6)을 거쳐 helm 명령으로 파싱된 수보다 많고,
-    재정의 플래그 단어(`--set*`, `-f`, `--values`, `--post-renderer`, `--reuse-values`)도 있으면 "helm override in an
+    재정의 플래그 단어(`--set*`, `--values`, `--post-renderer`, `--post-renderer-args`, `--reuse-values`,
+    `--reset-then-reuse-values`, 또는 글자에 `f`가 든 단일 대시 짧은 플래그 단어: `-f`, 붙여 쓴 `-f/tmp/v.yaml`이나
+    `-f-`, 묶음 `-if`/`-fi`; `--force`와 `-n`은 플래그 단어가 아니다)도 있으면 "helm override in an
     unparsed shell string"으로 실패한다(셸로 파이프하는 문자열, `vagrant ssh -c '...'`, `ssh host "helm ..."`, 그런
-    명령을 그대로 적은 로그 메시지). 키는 helm strvals 파서처럼 읽는다. 백슬래시는 다음 문자를 무엇이든 이스케이프한다
+    명령을 그대로 적은 로그 메시지). (8) 텍스트에 `install|upgrade|template`의 명령 단어로 쓰인 변수 확장(`$HELM`,
+    `"${HELM}"`, `${HELM:-helm}`, Makefile `$(HELM)`; 변수 이름 무관)과 재정의 플래그 단어가 함께 있는 줄은 "helm held
+    in a variable"로 실패한다. 키는 helm strvals 파서처럼 읽는다. 백슬래시는 다음 문자를 무엇이든 이스케이프한다
     (`ima\ge`는 `image`). values 파일
     참조는 따로 보고하며 D-UPS-17 최소 개수에 세지 않는다.
   - *발견(저장소 텍스트, 2026-12-14):* cilium·MetalLB·Flink 오퍼레이터 줄과 `tests/15`는 이미지 키를 설정하지 않는다.
@@ -968,10 +972,21 @@
     이름처럼 helm이나 플래그만 언급하는 메시지는 통과). 실패해야 하는 하위 테스트 20개(셸 19, Makefile 1)와 백스톱이
     걸리면 안 되는 통과 형태 3개가 이를 덮으며, 20개 중 19개가 `c69bc9f`를 통과한다(따옴표 없는 `out=$(helm ...)`은
     부트스트랩 텍스트 규칙으로 이미 실패).
+  - *후속 수정(#103, `0ef31a3` 이후):* 백스톱의 플래그 단어가 붙여 쓴 값(`-f/tmp/evil.yaml`), `-f-`, `f`가 든 짧은
+    플래그 묶음(`-if FILE`, `-fi`), `--reset-then-reuse-values`, `--post-renderer-args`를 놓쳐
+    `echo 'helm upgrade x repo/c -f/tmp/evil.yaml' | bash`가 통과했다. 이제 규칙 7이 이들을 잡고, 규칙 8이 변수에 든
+    helm을 실패시킨다. fail-closed의 결과로 파싱되지 않은 helm 명령이 있는 줄에서는 `f`가 든 단일 대시 단어(`rm -rf`)도
+    백스톱에 걸리고, `$HELM upgrade ... -f ...`를 그대로 적은 메시지도 실패한다(저장소에는 둘 다 없다). 실패해야 하는
+    하위 테스트 12개(셸 10, Makefile 2)와 통과 형태 4개(파이프한 문자열의 `--force -n`과 `-ia`, 재정의 없는 `$HELM`,
+    `$HELM lint -f`)가 이를 덮고, 게이트 self-test에 실패 검사 6개와 통과 검사 1개를 더했다. 실패해야 하는 12개는 모두
+    `0ef31a3` 게이트를 통과하고 통과 형태 4개도 모두 통과한다. 이제 스위트는 실패해야 하는 셸 112·Makefile 8·Python 15개,
+    통과해야 하는 셸 34·Makefile 4·Python 8개 형태를 담는다.
   - *증명하지 않는 것:* 차트가 자기 기본값으로 렌더하는 이미지(인벤토리만, D-UPS-17/D9); 릴리스·차트 자리의 스칼라
     변수나 값 자리에 놓인 플래그 단어를 담은 변수; 이미지가 아닌 키의 리터럴 아닌 값(helm은 셸 확장 뒤 `--set` 값을
     쉼표에서 나누므로 변수가 키를 담으면 `--set "baseDomain=${BASE_DOMAIN}"`이 키를 더할 수 있다. 저장소의 두 값은
-    클러스터 구성에서 온다); 변수에 든 helm 바이너리(`$HELM`, `$(HELM)`); 명령 리스트·래퍼 호출·문자열 밖의 Python
+    클러스터 구성에서 온다); 재정의가 줄의 텍스트에 적히지 않았거나(배열
+    스플라이스 `$HELM upgrade x c "${A[@]}"`) 바로 뒤에 하위 명령이 오지 않는(사이의 전역 플래그,
+    `$HELM --debug upgrade ...`) 변수에 든 helm 바이너리(`$HELM`, `$(HELM)`); 명령 리스트·래퍼 호출·문자열 밖의 Python
     helm; Python `helm template` 머리에 덧붙인 인자(D-UPS-21 렌더 면제)와, kubectl과 같이 나중에 늘린 Python helm
     리스트(`+ get()`, `.append(t)`); 렉서가 `helm`으로 보지 않는 이름(`he''lm`, 별칭, `helm3`);
     변수에 든 명령 문자열(`sh -c "$CMD"`, `vagrant ssh -c "$CMD"`)이나 Python 문자열 연결로 만든 명령

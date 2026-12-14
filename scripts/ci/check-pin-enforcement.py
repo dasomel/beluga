@@ -1963,8 +1963,16 @@ HELM_SHELL_LONG_VALUE_OPTIONS = {"--rcfile", "--init-file"}
 # word (or the last part of a path), then flag words with an optional value, then the subcommand (review fix N2)
 HELM_COMMAND_TEXT = re.compile(r"(?<![\w.\-])helm(?![\w.\-/])(?:\s+-\S+(?:\s+[^\s-]\S*)?)*?\s+['\"]?"
                                r"(?:install|upgrade|template)\b")
-HELM_OVERRIDE_TEXT = re.compile(r"(?:^|(?<=[\s'\"`(;|&]))(?:--set(?:-string|-json|-file|-literal)?|--values|-f|"
-                                r"--post-renderer|--reuse-values)(?=[\s=;|&)'\"`]|$)")
+# An override flag word: a long override flag, or a single-dash short-flag word whose letters include f (`-f`, a glued
+# value `-f/tmp/v.yaml` or `-f-`, a bundle `-if`/`-fi`); `--force` and `-n` do not match (D-UPS-25 follow-up)
+HELM_OVERRIDE_TEXT = re.compile(r"(?:^|(?<=[\s'\"`(;|&]))(?:(?:--set(?:-string|-json|-file|-literal)?|--values|"
+                                r"--post-renderer(?:-args)?|--reuse-values|--reset-then-reuse-values)"
+                                r"(?=[\s=;|&)'\"`]|$)|-[A-Za-z]*f[^\s;|&)'\"`]*)")
+# A variable expansion used as the command word before install|upgrade|template (`$HELM`, `${HELM:-helm}`,
+# `"${HELM}"`, a Makefile `$(HELM)`): helm held in a variable, which the parser does not read as helm (D-UPS-25
+# follow-up)
+HELM_VARIABLE_COMMAND = re.compile(r"(?:^|(?<=[\s`(;|&]))['\"]?\$(?:\{[A-Za-z_]\w*[^}]*\}|\([A-Za-z_]\w*\)|[A-Za-z_]\w*)"
+                                   r"['\"]?\s+['\"]?(?:install|upgrade|template)\b")
 
 
 def _helm_substitutions(code: str) -> list[str]:
@@ -2060,12 +2068,17 @@ def helm_value_overrides(where: str, number: int, code: str, root: Path = REPO_R
     command words read at any nesting depth, for the unparsed-string backstop (review fix N2)."""
     refs: list[tuple[int, str, str]] = []
     errors: list[str] = []
+    if parsed is None and depth == 0 and (not python or command_list) and HELM_VARIABLE_COMMAND.search(code) \
+            and HELM_OVERRIDE_TEXT.search(code):
+        errors.append(f"{where}:{number}: helm held in a variable — a variable expansion is the command word of an "
+                      "install/upgrade/template with a value override flag on the line, so its overrides cannot be "
+                      "checked (fail closed) (D-UPS-25)")
     if not HELM_MENTION.search(code):
         return refs, errors
     if parsed is None:
         parsed = [0]
-        refs, errors = helm_value_overrides(where, number, code, root, arrays, python, command_list, depth, parsed)
-        refs, errors = list(dict.fromkeys(refs)), list(dict.fromkeys(errors))
+        found, errs = helm_value_overrides(where, number, code, root, arrays, python, command_list, depth, parsed)
+        refs, errors = list(dict.fromkeys(found)), list(dict.fromkeys(errors + errs))
         # Review fix N2 backstop: a helm mention the parser did not read as a command word (in a quoted string piped
         # to a shell, a here-string, `vagrant ssh -c`, a variable command, a message ...) on a line with override text
         if depth == 0 and (not python or command_list) and HELM_OVERRIDE_TEXT.search(code) \
@@ -2197,7 +2210,7 @@ def helm_override_refs(rel: str, text: str, root: Path = REPO_ROOT) -> tuple[lis
     demo/ and scripts/ci/ shell scripts, the other files check_shell_helm reads) (D-UPS-25)."""
     refs: list[tuple[int, str, str]] = []
     errors: list[str] = []
-    if not HELM_MENTION.search(text):
+    if not HELM_MENTION.search(text) and not HELM_VARIABLE_COMMAND.search(text):
         return refs, errors
     arrays = _helm_arrays(text)
     structure = _shell_structure(text)
@@ -4364,6 +4377,15 @@ def self_test(imm) -> int:
                         ("here-string", f"bash <<< '{helm_up}--set image.tag=v2'"),
                         ("string piped to bash", f"echo '{helm_up}--set image.tag=v2' | bash")):
         expect(helm_value_overrides("t.sh", 1, line)[1], f"helm {label} must fail closed (D-UPS-25 re-review N1/N2)")
+    for label, line in (("glued -f in a piped string", f"echo '{helm_up}-f/tmp/v.yaml' | bash"),
+                        ("-if bundle in a piped string", f"echo '{helm_up}-if v.yaml' | bash"),
+                        ("--reset-then-reuse-values in a piped string", f"echo '{helm_up}--reset-then-reuse-values' | bash"),
+                        ("--post-renderer-args in a piped string", f"echo '{helm_up}--post-renderer-args x' | bash"),
+                        ("$HELM command word", "$HELM upgrade x repo/c --set image.tag=v2"),
+                        ("${HELM:-helm} command word", '"${HELM:-helm}" template x c -f v.yaml')):
+        expect(helm_value_overrides("t.sh", 1, line)[1], f"helm {label} must fail closed (D-UPS-25 follow-up)")
+    expect(helm_value_overrides("t.sh", 1, f"echo '{helm_up}--force -n ns' | bash") == ([], []),
+           "--force and -n in a piped helm string should pass (D-UPS-25 follow-up)")
     expect(helm_value_overrides("t.sh", 1, 'echo "helm value overrides (--set, -f) are checked"') == ([], []),
            "a message that only mentions helm and flags should pass (D-UPS-25)")
 
