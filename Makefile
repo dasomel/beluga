@@ -86,7 +86,8 @@ validate:
 	python3 scripts/ci/check-data-standards.py
 	python3 tests/test_data_standards_lineage_edges.py
 	@echo "Checking mock OpenAPI response contract drift and negative fixtures (Issue #78)..."
-	python3 scripts/ci/check-api-contract-drift.py
+	python3 scripts/ci/check-api-contract-drift.py $(if $(API_CONTRACT_BASE_REF),--base-ref '$(API_CONTRACT_BASE_REF)' --require-base)
+	python3 scripts/ci/check-api-contract-drift.py --declared contracts/apis/mock-legacy/contract.json --observed contracts/apis/mock-legacy/observed-additive.json $(if $(API_CONTRACT_BASE_REF),--base-ref '$(API_CONTRACT_BASE_REF)' --require-base)
 	python3 tests/test_api_contract_drift.py
 	@echo "Checking shop CDC source onboarding contract (Issue #71)..."
 	python3 scripts/ci/check-source-onboarding.py
