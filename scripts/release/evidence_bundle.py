@@ -342,51 +342,237 @@ def same_run(published: Path, rebuilt: Path) -> None:
 
 ATTEST_ACTION = "actions/attest-build-provenance@"
 BUNDLE_GLOB = "dist/evidence/*"
-VERIFY_LOOP = re.compile(r'(?m)^\s*for f in dist/evidence/\*; do\s*$')
-VERIFY_CALL = re.compile(r'gh attestation verify "\$f" ')
+WORKFLOW_JOBS = {"gate", "release"}
+GH_TOKEN_ENV = {"GH_TOKEN": "${{ github.token }}"}
+RELEASE_JOB_ENV = {"RELEASE_VERSION", "RELEASE_COMMIT"}
+# Exact token stream of the `Verify provenance attestation` script (quotes removed, comments and blank lines dropped):
+# no `|| true`, `set +e`, extra command or narrower loop can pass.
+VERIFY_TOKENS = ["set", "-euo", "pipefail", "\n", "for", "f", "in", BUNDLE_GLOB, ";", "do", "\n",
+                 "gh", "attestation", "verify", "$f", "--repo", "$GITHUB_REPOSITORY",
+                 "--signer-workflow", "${GITHUB_REPOSITORY}/.github/workflows/release.yml",
+                 "--source-ref", "refs/tags/${RELEASE_VERSION}", "\n", "done"]
+OFFLINE_TOKENS = ["make", "release-evidence-verify"]
+SAME_RUN_WORDS = ["python3", "scripts/release/evidence_bundle.py", "same-run", "$d", "dist/evidence"]
+# gh release create flags (cli.github.com/manual/gh_release_create); anything else, e.g. --repo, fails closed.
+CREATE_BOOL_FLAGS = {"--verify-tag", "--generate-notes", "--draft", "-d", "--prerelease", "-p", "--latest",
+                     "--fail-on-no-commits"}
+CREATE_VALUE_FLAGS = {"--title", "-t", "--notes", "-n", "--notes-file", "-F", "--target", "--notes-start-tag",
+                      "--notes-from-tag", "--discussion-category"}
+SHELL_SEPARATORS = {"\n", ";", "&&", "||", "|", "&", "|&", ";;", "(", ")", "`"}
+SHELL_KEYWORDS = {"if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!", "{", "}", "time"}
+SHELL_WRAPPERS = {"sudo", "env", "command", "exec", "builtin", "nohup", "xargs"}
+SHELL_ENV_HOOKS = {"BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PROMPT_COMMAND"}
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+MENTIONS_DIST = re.compile(r"(?:^|[^A-Za-z0-9_])dist(?:[/=]|$)")
+# Text backstop over every run script: release asset writes other than the one `gh release create`.
+RELEASE_WRITE_TEXT = re.compile(r"\brelease\s+(?:upload|edit|delete|delete-asset)\b|uploads\.github\.com|/releases\b")
+RELEASE_CREATE_TEXT = re.compile(r"\brelease\s+create\b")
+
+
+def _shell_tokens(script: str) -> list[str]:
+    """Shell words of a run script (shlex, POSIX quoting), separators kept as tokens, comments and blank lines dropped.
+
+    `$(` and backticks split into separator tokens, and a quoted word holding a substitution is re-read, so commands
+    inside a substitution are seen. Not a full shell parser: heredocs, aliases and eval'd strings are not followed."""
+    import shlex
+    lex = shlex.shlex(script.replace("\\\n", " "), posix=True, punctuation_chars=True)
+    lex.whitespace = " \t\r"
+    lex.commenters = ""
+    lex.wordchars += "$@%:,+[]{}!^#"
+    out: list[str] = []
+    comment = False
+    try:
+        tokens = list(lex)
+    except ValueError as exc:  # unclosed quote or escape
+        raise EvidenceError(f"cannot read a release workflow run script as shell words: {exc}") from exc
+    for token in tokens:
+        if comment and token != "\n":
+            continue
+        comment = False
+        if token.startswith("#") and (not out or out[-1] in SHELL_SEPARATORS):
+            comment = True
+            continue
+        if token == "\n" and (not out or out[-1] == "\n"):
+            continue
+        out.append(token)
+        for marker in ("$(", "`"):
+            if marker in token and token != marker:
+                out += ["\n", *_shell_tokens(token.split(marker, 1)[1].replace("`", " ")), "\n"]
+    while out and out[-1] == "\n":
+        out.pop()
+    return out
+
+
+def _shell_commands(script: str) -> list[list[str]]:
+    """Simple commands of a run script: words between separators, minus leading keywords, assignments and wrappers."""
+    commands, words = [], []
+    for token in _shell_tokens(script) + ["\n"]:
+        if token not in SHELL_SEPARATORS:
+            words.append(token)
+            continue
+        while words and (words[0] in SHELL_KEYWORDS or words[0] in SHELL_WRAPPERS or ASSIGNMENT.match(words[0])):
+            wrapper = words.pop(0) in SHELL_WRAPPERS
+            while wrapper and words and words[0].startswith("-"):
+                words.pop(0)
+        if words:
+            commands.append(words)
+        words = []
+    return commands
+
+
+def _create_positionals(words: list[str], path: Path) -> list[str]:
+    positional, i = [], 3
+    while i < len(words):
+        word = words[i]
+        flag = word.split("=", 1)[0]
+        if word.startswith("-") and flag in CREATE_BOOL_FLAGS:
+            i += 1
+        elif word.startswith("-") and flag in CREATE_VALUE_FLAGS:
+            i += 1 if "=" in word else 2
+        elif word.startswith("-"):
+            raise EvidenceError(f"{path}: `gh release create` flag {word!r} is not allowed (D-UPS-27)")
+        else:
+            positional.append(word)
+            i += 1
+    return positional
 
 
 def check_release_workflow(path: Path = REPO_ROOT / RELEASE_WORKFLOW) -> None:
-    """D-UPS-27: the release job attests every bundle file (SHA256SUMS included) and verifies each published asset.
+    """D-UPS-27: the release publishes exactly the attested, verified bundle and nothing else.
 
-    Required shape of the `release` job: exactly one attest-build-provenance step, after the offline evidence verify,
-    whose only subject input is `subject-path: dist/evidence/*`; then a step looping `gh attestation verify` over
-    that same glob; then the publish step uploading that glob. `subject-checksums` (the checksum file's own digest is
-    never a subject) or any narrower subject fails."""
+    Structural rules on `.github/workflows/release.yml` (YAML, run scripts read as shell words):
+      * jobs are exactly `gate` and `release`; no `defaults`, no shell start-up hook (`BASH_ENV`, ...) in any `env`,
+        and no release-job run script touches `GITHUB_ENV`/`GITHUB_PATH` (a later step's shell or `gh` could change);
+      * in the release job, the offline verify (`make release-evidence-verify`), the attest step, the attestation
+        verify step and the publish step are consecutive in that order and the publish step is last, so no step can
+        rewrite `dist/evidence` between the offline verify and the publish;
+      * none of those four steps has `if`, `continue-on-error`, `working-directory`, `shell` or other keys;
+      * the attest step's `with` is exactly `subject-path: dist/evidence/*` (no `push-to-registry`, no second subject);
+      * the verify step's script is exactly `set -euo pipefail` and the `gh attestation verify "$f"` loop over
+        `dist/evidence/*` (no `|| true`, `set +e` or extra command), with only `GH_TOKEN` in its `env`;
+      * the publish script runs `gh release create` once, with positional arguments exactly `"$RELEASE_VERSION"`
+        and `dist/evidence/*` and only known flags (no `--repo`); no other word in it names `dist` except the
+        `evidence_bundle.py same-run` comparison, and it does not change directory;
+      * no run script anywhere in the workflow uploads, edits or deletes release assets (`gh release upload|edit|
+        delete|delete-asset`, `gh api` on releases, `uploads.github.com`), runs a second `gh release create`, or uses
+        a release or github-script action.
+    Limits: static reading only; a path or command built at run time (base64, eval, a script file) is not resolved."""
     try:
         import yaml
     except ImportError as exc:
         raise EvidenceError("PyYAML is required to check the release workflow") from exc
     try:
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
-        steps = doc["jobs"]["release"]["steps"]
+        jobs = doc["jobs"]
+        job = jobs["release"]
+        steps = job["steps"]
     except (OSError, UnicodeError, yaml.YAMLError, KeyError, TypeError) as exc:
         raise EvidenceError(f"cannot read the release job steps from {path}: {exc!r}") from exc
-    if not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps):
+    if not isinstance(jobs, dict) or set(jobs) != WORKFLOW_JOBS:
+        raise EvidenceError(f"{path}: jobs must be exactly {sorted(WORKFLOW_JOBS)} (got {sorted(map(str, jobs))}); "
+                            f"another job could publish release assets (D-UPS-27)")
+    all_steps = []
+    for name, body in jobs.items():
+        if not isinstance(body, dict) or not isinstance(body.get("steps"), list) \
+                or not all(isinstance(step, dict) for step in body["steps"]):
+            raise EvidenceError(f"{path}: job {name!r} steps malformed")
+        all_steps += [(name, step) for step in body["steps"]]
+    if not isinstance(job, dict) or not isinstance(steps, list):
         raise EvidenceError(f"{path}: release job steps malformed")
 
     def runs(step: dict) -> str:
         return step.get("run") if isinstance(step.get("run"), str) else ""
+
+    for where in (doc, job):
+        if "defaults" in where:
+            raise EvidenceError(f"{path}: `defaults` would change every run step's shell or directory (D-UPS-27)")
+    envs = [doc.get("env"), *(body.get("env") for body in jobs.values()), *(step.get("env") for _, step in all_steps)]
+    for env in envs:
+        if env is not None and not isinstance(env, dict):
+            raise EvidenceError(f"{path}: an `env` map is malformed")
+        hooks = SHELL_ENV_HOOKS & set(map(str, env or {}))
+        if hooks:
+            raise EvidenceError(f"{path}: `env` sets shell start-up hook {sorted(hooks)} (D-UPS-27)")
+    if not set(map(str, job.get("env") or {})) <= RELEASE_JOB_ENV:
+        raise EvidenceError(f"{path}: release job `env` may only set {sorted(RELEASE_JOB_ENV)} (D-UPS-27)")
+    for step in steps:
+        if re.search(r"GITHUB_(?:ENV|PATH)\b", runs(step)):
+            raise EvidenceError(f"{path}: release step {step.get('name')!r} writes GITHUB_ENV/GITHUB_PATH, which could "
+                                f"change a later step's shell or `gh` (D-UPS-27)")
+
+    # Workflow-wide: the one `gh release create` is the only release write.
+    creates = []
+    for job_name, step in all_steps:
+        uses = str(step.get("uses", "")).lower()
+        if "release" in uses.split("@")[0] or uses.startswith("actions/github-script@"):
+            raise EvidenceError(f"{path}: action {step.get('uses')!r} could publish release assets (D-UPS-27)")
+        script = runs(step)
+        if RELEASE_WRITE_TEXT.search(script):
+            raise EvidenceError(f"{path}: step {step.get('name')!r} writes release assets outside the publish "
+                                f"of {BUNDLE_GLOB} (D-UPS-27)")
+        creates += [(job_name, step)] * len(RELEASE_CREATE_TEXT.findall(script))
+        for words in _shell_commands(script):
+            if words[0] != "gh" or len(words) < 2:
+                continue
+            if words[1] == "release" and (len(words) < 3 or words[2] not in {"view", "download", "create"}):
+                raise EvidenceError(f"{path}: step {step.get('name')!r} runs `{' '.join(words[:3])}`; only "
+                                    f"`gh release create` of {BUNDLE_GLOB} may write the release (D-UPS-27)")
+            if words[1] == "api" and any(re.search(r"releases|uploads|^-X$|^--method|^-[fF]$|^--(?:raw-)?field|"
+                                                   r"^--input", word) for word in words[2:]):
+                raise EvidenceError(f"{path}: step {step.get('name')!r} runs a writing or release `gh api` call "
+                                    f"(D-UPS-27)")
+
+    # Release job: offline verify -> attest -> attestation verify -> publish, consecutive, publish last.
     attest = [i for i, step in enumerate(steps) if str(step.get("uses", "")).startswith(ATTEST_ACTION)]
     if len(attest) != 1:
         raise EvidenceError(f"{path}: release job needs exactly one {ATTEST_ACTION} step, found {len(attest)}")
-    with_ = steps[attest[0]].get("with") or {}
-    if not isinstance(with_, dict):
-        raise EvidenceError(f"{path}: the attestation step's `with` is malformed")
-    subjects = {key for key in with_ if str(key).startswith("subject-")}
-    if subjects != {"subject-path"} or str(with_["subject-path"]).split() != [BUNDLE_GLOB]:
-        raise EvidenceError(f"{path}: the attestation must take `subject-path: {BUNDLE_GLOB}` as its only subject so "
-                            f"SHA256SUMS and every published file are attested (got {dict(with_)!r}) (D-UPS-27)")
-    offline = [i for i, step in enumerate(steps) if "make release-evidence-verify" in runs(step)]
-    verify = [i for i, step in enumerate(steps) if VERIFY_LOOP.search(runs(step)) and VERIFY_CALL.search(runs(step))]
-    publish = [i for i, step in enumerate(steps) if "gh release create" in runs(step) and BUNDLE_GLOB in runs(step)]
-    if not offline or offline[0] > attest[0]:
-        raise EvidenceError(f"{path}: the offline evidence verify must run before the attestation (D-UPS-27)")
-    if not verify or verify[0] < attest[0]:
-        raise EvidenceError(f"{path}: after the attestation a step must run `gh attestation verify \"$f\"` for every "
-                            f"`{BUNDLE_GLOB}` file (D-UPS-27)")
-    if not publish or publish[0] < verify[0]:
-        raise EvidenceError(f"{path}: the release must publish `{BUNDLE_GLOB}` after verifying its attestation")
+    a = attest[0]
+    offline = [i for i, step in enumerate(steps) if "release-evidence-verify" in runs(step)]
+    if len(offline) != 1 or offline[0] > a:
+        raise EvidenceError(f"{path}: the offline evidence verify must run once, before the attestation (D-UPS-27)")
+    if offline[0] != a - 1:
+        raise EvidenceError(f"{path}: no step may run between the offline evidence verify and the attestation; it "
+                            f"could rewrite {BUNDLE_GLOB} after it was checked (D-UPS-27)")
+    if len(steps) != a + 3:
+        raise EvidenceError(f"{path}: the attestation must be followed by exactly the attestation verify step and the "
+                            f"publish step, and the publish step must be last (D-UPS-27)")
+    off_step, attest_step, verify_step, publish_step = steps[a - 1:a + 3]
+
+    def keys(step: dict, allowed: set[str], what: str) -> None:
+        extra = set(map(str, step)) - allowed
+        if extra:
+            raise EvidenceError(f"{path}: the {what} step must not set {sorted(extra)} (`if`/`continue-on-error` "
+                                f"could skip or ignore it) (D-UPS-27)")
+    keys(off_step, {"name", "id", "run"}, "offline evidence verify")
+    keys(attest_step, {"name", "id", "uses", "with"}, "attestation")
+    keys(verify_step, {"name", "id", "env", "run"}, "attestation verify")
+    keys(publish_step, {"name", "id", "env", "run"}, "publish")
+    if _shell_tokens(runs(off_step)) != OFFLINE_TOKENS:
+        raise EvidenceError(f"{path}: the offline verify step must run only `make release-evidence-verify` (D-UPS-27)")
+    with_ = attest_step.get("with")
+    if with_ != {"subject-path": BUNDLE_GLOB}:
+        raise EvidenceError(f"{path}: the attestation `with` must be exactly `subject-path: {BUNDLE_GLOB}` so "
+                            f"SHA256SUMS and every published file are its subjects (got {with_!r}) (D-UPS-27)")
+    if verify_step.get("env") != GH_TOKEN_ENV or _shell_tokens(runs(verify_step)) != VERIFY_TOKENS:
+        raise EvidenceError(f"{path}: after the attestation a step must run exactly `set -euo pipefail` and "
+                            f"`gh attestation verify \"$f\"` for every `{BUNDLE_GLOB}` file, with no error suppression "
+                            f"(D-UPS-27)")
+    if publish_step.get("env") != GH_TOKEN_ENV:
+        raise EvidenceError(f"{path}: the publish step `env` must be exactly GH_TOKEN (D-UPS-27)")
+    if len(creates) != 1 or creates[0][1] is not publish_step:
+        raise EvidenceError(f"{path}: the workflow must run `gh release create` exactly once, in the last release "
+                            f"step (found {len(creates)}) (D-UPS-27)")
+    commands = _shell_commands(runs(publish_step))
+    create = [words for words in commands if words[:3] == ["gh", "release", "create"]]
+    if len(create) != 1 or _create_positionals(create[0], path) != ["$RELEASE_VERSION", BUNDLE_GLOB]:
+        raise EvidenceError(f"{path}: the release must publish exactly `\"$RELEASE_VERSION\" {BUNDLE_GLOB}` with "
+                            f"`gh release create` (D-UPS-27)")
+    for words in commands:
+        if words[0] in {"cd", "pushd", "popd"}:
+            raise EvidenceError(f"{path}: the publish step must not change directory (D-UPS-27)")
+        if words is not create[0] and words != SAME_RUN_WORDS and any(MENTIONS_DIST.search(w) for w in words):
+            raise EvidenceError(f"{path}: publish step command `{' '.join(words)}` names `dist`; only the publish of "
+                                f"{BUNDLE_GLOB} and the same-run comparison may (D-UPS-27)")
 
 
 def main() -> int:

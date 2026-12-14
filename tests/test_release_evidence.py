@@ -1291,6 +1291,90 @@ class ProvenanceClosureTests(Fixture):
             bundle.check_release_workflow(self.workflow(moved))
         self.assertLess(attest_start, attest_end)
 
+    def test_release_workflow_publishing_more_than_the_attested_set_fails(self):
+        """D-UPS-27 follow-up: only the attested, verified `dist/evidence/*` is published; nothing can skip the checks."""
+        real = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        create = '            gh release create "$RELEASE_VERSION" dist/evidence/* \\\n'
+        verify = '              --source-ref "refs/tags/${RELEASE_VERSION}"\n'
+        subject = "          subject-path: dist/evidence/*\n"
+        attest_name = "      - name: Attest build provenance\n"
+        verify_name = "      - name: Verify provenance attestation\n"
+        offline = "      - name: Verify release evidence bundle offline\n        run: make release-evidence-verify\n"
+        publish = "      - name: Publish GitHub release\n"
+        for needle in (create, verify, subject, attest_name, verify_name, offline, publish):
+            self.assertEqual(real.count(needle), 1, needle)
+        upload_step = ("      - name: Upload extra\n        env:\n          GH_TOKEN: ${{ github.token }}\n"
+                       "        run: gh release upload \"$RELEASE_VERSION\" other.bin\n\n")
+        rewrite_step = "      - name: Touch bundle\n        run: cp other.bin dist/evidence/sbom.cdx.json\n\n"
+        cases = {
+            "extra release asset": real.replace(create, create.replace("dist/evidence/*", "dist/evidence/* dist/extra.tar.gz")),
+            "extra asset as flag value-less word": real.replace("--generate-notes\n", "--generate-notes other.bin\n"),
+            "release to another repo": real.replace("--generate-notes\n", "--generate-notes --repo evil/repo\n"),
+            "separate upload step in the gate job": real.replace("      - name: shellcheck + helm lint\n",
+                                                                 upload_step + "      - name: shellcheck + helm lint\n"),
+            "upload step after publish": real + "\n" + upload_step.rstrip("\n") + "\n",
+            "upload inside the publish script": real.replace(
+                "          set -euo pipefail\n          git remote add",
+                "          set -euo pipefail\n          gh release upload \"$RELEASE_VERSION\" other.bin\n          git remote add"),
+            "upload in a gate script": real.replace("        run: make lint\n",
+                                                    "        run: make lint && gh release upload v1 other.bin\n"),
+            "upload hidden in substitution": real.replace("        run: make lint\n",
+                                                          "        run: echo \"$(gh  release   upload v1 x)\"\n"),
+            "quoted subcommand past the text backstop": real.replace(
+                "        run: make lint\n", "        run: gh 'release' \"upload\" v1 other.bin\n"),
+            "writing gh api past the text backstop": real.replace(
+                "        run: make lint\n", "        run: gh api --method PATCH \"$URL\"\n"),
+            "release edit": real.replace("        run: make lint\n", "        run: gh release edit v1 --draft\n"),
+            "gh api upload": real.replace("        run: make lint\n",
+                                          "        run: gh api -X POST repos/o/r/releases/1/assets\n"),
+            "release action": real.replace(publish, "      - name: Extra\n        uses: softprops/action-gh-release@v2\n\n"
+                                           + publish),
+            "second create": real.replace("        run: make lint\n", "        run: gh release create v9 x\n"),
+            "|| true after verify": real.replace(verify, verify.rstrip("\n") + " || true\n"),
+            "|| : after verify": real.replace(verify, verify.rstrip("\n") + " || :\n"),
+            "set +e in verify": real.replace("          set -euo pipefail\n          # Every published",
+                                             "          set -euo pipefail\n          set +e\n          # Every published"),
+            "verify without set -e": real.replace("          set -euo pipefail\n          # Every published",
+                                                  "          # Every published"),
+            "if false on attest": real.replace(attest_name, attest_name + "        if: false\n"),
+            "if on verify": real.replace(verify_name, verify_name + "        if: success()\n"),
+            "continue-on-error on attest": real.replace(attest_name, attest_name + "        continue-on-error: true\n"),
+            "continue-on-error on verify": real.replace(verify_name, verify_name + "        continue-on-error: true\n"),
+            "if on offline verify": real.replace(offline, offline.replace("        run:", "        if: false\n        run:")),
+            "if on publish": real.replace(publish, publish + "        if: always()\n"),
+            "push-to-registry": real.replace(subject, subject + "          push-to-registry: true\n"),
+            "show-summary": real.replace(subject, subject + "          show-summary: false\n"),
+            "rewrite between offline verify and attest": real.replace(attest_name, rewrite_step + attest_name),
+            "rewrite between attest and verify": real.replace(verify_name, rewrite_step + verify_name),
+            "rewrite between verify and publish": real.replace(publish, rewrite_step + publish),
+            "rewrite inside publish": real.replace(
+                "          set -euo pipefail\n          git remote add",
+                "          set -euo pipefail\n          cp other.bin dist/evidence/NOTICE\n          git remote add"),
+            "redirect into bundle inside publish": real.replace(
+                "          set -euo pipefail\n          git remote add",
+                "          set -euo pipefail\n          echo x > dist/evidence/NOTICE\n          git remote add"),
+            "cd inside publish": real.replace(
+                "          set -euo pipefail\n          git remote add",
+                "          set -euo pipefail\n          cd /tmp/other\n          git remote add"),
+            "working-directory on publish": real.replace(publish, publish + "        working-directory: /tmp\n"),
+            "BASH_ENV hook": real.replace("      RELEASE_COMMIT: ${{ github.sha }}\n",
+                                          "      RELEASE_COMMIT: ${{ github.sha }}\n      BASH_ENV: /tmp/hook\n"),
+            "GITHUB_PATH write": real.replace("        run: make release-evidence\n",
+                                              "        run: make release-evidence && echo /tmp >> \"$GITHUB_PATH\"\n"),
+            "defaults shell": real.replace("jobs:\n", "defaults:\n  run:\n    shell: bash {0}\njobs:\n", 1),
+            "unclosed quote in a run script": real.replace("        run: make lint\n", "        run: echo \"x\n"),
+            "extra job": real + "\n  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n",
+        }
+        for name, text in cases.items():
+            with self.subTest(name):
+                self.assertNotEqual(text, real)
+                with self.assertRaises(bundle.EvidenceError):
+                    bundle.check_release_workflow(self.workflow(text))
+        # The same parser keeps the real shape: quoting, flags given as --flag=value and a trailing comment stay valid.
+        same = real.replace("--title \"$RELEASE_VERSION\"", "--title=\"$RELEASE_VERSION\"")
+        self.assertNotEqual(same, real)
+        bundle.check_release_workflow(self.workflow(same))
+
 
 if __name__ == "__main__":
     unittest.main()

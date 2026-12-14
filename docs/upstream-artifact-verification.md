@@ -1308,14 +1308,24 @@ This section supersedes the rows and statements below where they disagree; secti
     the published glob keeps "attested = published" structural. Lock files are bound as file components rather than
     metadata properties so a standard CycloneDX reader sees the hashes. Image pins come from `VERSIONS.md`, not the
     render, because the pin gates already prove each rendered digest equals its `VERSIONS.md` record (D-UPS-15/16/17).
-  - *Tests:* `tests/test_release_evidence.py` `ProvenanceClosureTests` (12 cases, in `make validate`): the real lock
+  - *Tests:* `tests/test_release_evidence.py` `ProvenanceClosureTests` (13 cases, in `make validate`): the real lock
     set equals the quarantine gate's list plus the two image locks with file SHA-256s; real image pins carry their
     digests and tag-only images none; a bundle verifies against a tree with copies of the locks and fails when one is
     tampered, added or removed; altered or dropped SBOM bindings, a removed digest, an invented digest and a
     substituted `VERSIONS.md` digest fail; no digest pin or a missing lock class fails generation; the real
     `release.yml` passes the workflow check and six variants (checksums file only, both inputs, a narrower glob, an
     explicit list without `SHA256SUMS`, a narrowed verify loop, no attestation) and an attest step moved before the
-    offline verify fail.
+    offline verify fail. Follow-up (review of #659): the check now also proves that only that set is published and
+    that nothing skips the checks. It reads the YAML and the run scripts as shell words (shlex; substitutions
+    re-read) and fails on an extra `gh release create` positional or unknown flag (`--repo`), a second create, any
+    `gh release upload|edit|delete`, writing or release `gh api` call, release or github-script action anywhere in
+    the workflow, `if`/`continue-on-error`/other keys on the offline verify, attest, verify or publish step, an extra
+    attest `with` key (`push-to-registry`), a verify script other than `set -euo pipefail` and the exact loop
+    (`|| true`, `|| :`, `set +e`), any step between the offline verify and the publish other than attest and verify
+    or after the publish, a publish-script command naming `dist` besides the publish and `same-run` or a `cd`, and
+    `defaults`, a shell start-up hook in `env`, a `GITHUB_ENV`/`GITHUB_PATH` write in the release job or an extra
+    job (38 negative cases). Limit: paths or commands built at run time (base64, `eval`, a script file) are not
+    resolved.
   - *Does not prove:* evidence is static and local only; the attestation shape is first exercised by the next
     release tag. The SBOM binds the lock files, not what the locks do not list (image contents, apt packages, the
     29 deployed tag-only images inside locked upstream artifacts, whose inventory file is bound only as a lock). The
