@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Release SBOM / evidence bundle / required-check gate: positive and fail-closed tests (Issue #100)."""
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -76,6 +77,7 @@ def asset_fixture():
 VERSIONS = """| 컴포넌트 | 버전 | 이미지 | 라이선스 | 비고 |
 |---|---|---|---|---|
 | Foo | 1.0 | `quay.io/x/app:1.2.3` | Apache-2.0 | n |
+| Bar | 2.0 | `ghcr.io/y/z:2.0@sha256:""" + "b" * 64 + """` | Apache-2.0 | base `images/bar/Dockerfile FROM python:3@sha256:""" + "c" * 64 + """` |
 """
 MANAGER_LOCK = {"lockfileVersion": 3, "packages": {
     "": {"name": "beluga-manager", "workspaces": ["packages/*"]},
@@ -119,8 +121,9 @@ class Fixture(unittest.TestCase):
                      asset_fixture(), build_identity=build_identity)
 
     def verify(self, bundle_dir, expect_commit=None, allow_local_build=True):
-        # self.tmp stands in for the checked-out release commit
-        bundle.verify(bundle_dir, expect_commit, self.tmp, allow_local_build=allow_local_build)
+        # self.tmp stands in for the checked-out release commit; the dependency locks are this repository's, like
+        # build()'s default dependency_root (D-UPS-27)
+        bundle.verify(bundle_dir, expect_commit, self.tmp, allow_local_build=allow_local_build, dependency_root=ROOT)
 
 
 BOX_CATALOG = "https://dasomel.github.io/kube-ready-box/boxes/ubuntu-26.04-xfs.json"
@@ -424,7 +427,7 @@ class SbomTests(Fixture):
         refs = {c["bom-ref"] for c in bom["components"]}
         self.assertIn("image:quay.io/x/app:1.2.3", refs)
         self.assertEqual(bom["specVersion"], "1.5")
-        digest = [c for c in bom["components"] if c["name"] == "ghcr.io/y/z"][0]
+        digest = [c for c in bom["components"] if c["name"] == "ghcr.io/y/z" and c["bom-ref"].startswith("image:")][0]
         self.assertEqual(digest["version"], "sha256:" + "b" * 64)
 
     def test_deterministic(self):
@@ -455,7 +458,7 @@ class BundleTests(Fixture):
         self.build()
         self.verify(self.out, COMMIT)
         proc = subprocess.run([sys.executable, str(ROOT / "scripts/release/evidence_bundle.py"), "verify", str(self.out),
-                               "--repo-root", str(self.tmp), "--allow-local-build"],
+                               "--repo-root", str(self.tmp), "--allow-local-build", "--dependency-root", str(ROOT)],
                               capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
@@ -972,7 +975,7 @@ class SameRunTests(Fixture):
         text = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
         self.assertIn("evidence_bundle.py same-run", text)
         self.assertNotIn("diff -r", text)
-        self.assertIn("dist/evidence/THIRD-PARTY-LICENSES", text)
+        self.assertIn("for f in dist/evidence/*; do", text)  # D-UPS-27: every published asset is verified
 
 
 class ThirdPartyLicensesTests(Fixture):
@@ -1083,6 +1086,210 @@ class ImageDigestTests(Fixture):
                         prop["value"] = "sha256:" + "d" * 64
         with self.assertRaisesRegex(sbom.SbomError, "digest"):
             sbom.validate_bom(bom)
+
+
+class ProvenanceClosureTests(Fixture):
+    """D-UPS-27 (#103 criterion 5): the SBOM binds the dependency lock files and VERSIONS.md image pins by SHA-256,
+    verify recomputes both from the checkout, and the release job attests SHA256SUMS with every other asset."""
+
+    quarantine = load("t_quarantine", "scripts/ci/check-quarantine.py")
+    pin_gate = load("t_pin_gate", "scripts/ci/check-pin-enforcement.py")
+
+    def sbom_of(self):
+        return json.loads((self.out / "sbom.cdx.json").read_text(encoding="utf-8"))
+
+    def write_sbom(self, bom):
+        (self.out / "sbom.cdx.json").write_text(json.dumps(bom, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+                                                encoding="utf-8")
+        resum(self.out)
+
+    def lock_copy(self):
+        """A tree holding copies of exactly the repository's dependency lock files (stands in for the checkout)."""
+        root = self.tmp / "deps"
+        rels = [rel for rel, _kind in self.quarantine.dependency_lock_files(ROOT)]
+        rels.append("scripts/ci/bootstrap-upstream-images.yaml")
+        for rel in rels:
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / rel, root / rel)
+        return root
+
+    def test_real_lock_files_are_bound_by_sha256(self):
+        comps = {c["name"]: c for c in sbom.lock_file_components(ROOT)}
+        expected = {rel for rel, _kind in self.quarantine.dependency_lock_files(ROOT)}
+        expected |= {"scripts/ci/bootstrap-upstream-images.yaml", "VERSIONS.md"}
+        self.assertEqual(set(comps), expected)
+        for rel in ("manager/package-lock.json", "configs/upstream-artifacts.sha256", "requirements-ci.txt",
+                    "requirements-dbt-ci.txt", "gitops/charts/beluga-data/files/pylock/airflow.txt",
+                    "images/dbt/requirements.txt", "scripts/ci/bootstrap-upstream-images.yaml", "VERSIONS.md"):
+            with self.subTest(rel=rel):
+                digest = hashlib.sha256((ROOT / rel).read_bytes()).hexdigest()
+                self.assertEqual(comps[rel]["hashes"], [{"alg": "SHA-256", "content": digest}])
+                self.assertEqual(comps[rel]["bom-ref"], "lock-file:" + rel)
+        self.assertFalse(any(rel.startswith("docs/") or (rel.endswith(".md") and rel != "VERSIONS.md") for rel in comps))
+
+    def test_real_versions_image_pins_carry_digests_and_tag_only_has_none(self):
+        comps = sbom.versions_image_components(ROOT / "VERSIONS.md")
+        text = (ROOT / "VERSIONS.md").read_text(encoding="utf-8")
+        deployed = {(repo, tag, digest) for (repo, tag), digests in self.pin_gate.load_versions_pins(text).items()
+                    for digest in digests}
+        digest_comps = {}
+        for comp in comps:
+            props = {p["name"]: p["value"] for p in comp["properties"]}
+            if props["beluga:image-pinning"] == "digest":
+                digest_comps[(comp["name"], comp["version"], props["beluga:image-digest"])] = comp
+                self.assertEqual(comp["hashes"], [{"alg": "SHA-256", "content": props["beluga:image-digest"][7:]}])
+            else:
+                self.assertEqual(props["beluga:image-pinning"], "tag-only")
+                self.assertNotIn("hashes", comp)
+                self.assertNotIn("beluga:image-digest", props)
+                self.assertFalse(any(k[:2] == (comp["name"], comp["version"]) for k in digest_comps))
+        self.assertTrue(deployed <= set(digest_comps), deployed - set(digest_comps))
+        busybox = [c for k, c in digest_comps.items() if k[0] == "busybox"]
+        self.assertEqual(len(busybox), 1)  # a `<path> IMAGE <pin>` record
+        self.assertIn("scripts/cluster/10-dnsmasq.sh IMAGE",
+                      {p["name"]: p["value"] for p in busybox[0]["properties"]}["beluga:image-pin-records"])
+
+    def test_fixture_image_pins(self):
+        comps = {c["bom-ref"]: {p["name"]: p["value"] for p in c["properties"]}
+                 for c in sbom.versions_image_components(self.versions)}
+        self.assertEqual(comps["image-pin:ghcr.io/y/z:2.0@sha256:" + "b" * 64]["beluga:image-pin-records"], "deployed")
+        self.assertEqual(comps["image-pin:python:3@sha256:" + "c" * 64]["beluga:image-pin-records"],
+                         "images/bar/Dockerfile FROM")
+        self.assertEqual(comps["image-pin:quay.io/x/app:1.2.3"]["beluga:image-pinning"], "tag-only")
+
+    def test_bundle_sbom_carries_bindings_and_verifies_against_a_matching_tree(self):
+        self.build()
+        bom = self.sbom_of()
+        sources = [p["value"] for c in bom["components"] for p in c["properties"] if p["name"] == "beluga:source"]
+        self.assertIn(sbom.LOCK_SOURCE, sources)
+        self.assertIn(sbom.VERSIONS_PIN_SOURCE, sources)
+        bundle.verify(self.out, None, self.tmp, allow_local_build=True, dependency_root=self.lock_copy())
+
+    def test_tampered_lock_file_in_checkout_fails(self):
+        self.build()
+        deps = self.lock_copy()
+        with (deps / "requirements-ci.txt").open("a", encoding="utf-8") as fh:
+            fh.write("# tampered\n")
+        with self.assertRaisesRegex(bundle.EvidenceError, r"lock file bindings.*differing \['lock-file:requirements-ci.txt'\]"):
+            bundle.verify(self.out, None, self.tmp, allow_local_build=True, dependency_root=deps)
+
+    def test_added_or_removed_lock_file_in_checkout_fails(self):
+        self.build()
+        deps = self.lock_copy()
+        (deps / "demo/extra").mkdir(parents=True)
+        (deps / "demo/extra/requirements.txt").write_text("x==1 --hash=sha256:" + "a" * 64 + "\n", encoding="utf-8")
+        with self.assertRaisesRegex(bundle.EvidenceError, r"missing \['lock-file:demo/extra/requirements.txt'\]"):
+            bundle.verify(self.out, None, self.tmp, allow_local_build=True, dependency_root=deps)
+        (deps / "demo/extra/requirements.txt").unlink()
+        (deps / "requirements-dbt-ci.txt").unlink()
+        with self.assertRaisesRegex(bundle.EvidenceError, r"unexpected \['lock-file:requirements-dbt-ci.txt'\]"):
+            bundle.verify(self.out, None, self.tmp, allow_local_build=True, dependency_root=deps)
+
+    def test_tampered_or_dropped_lock_binding_in_sbom_fails(self):
+        self.build()
+        original = self.sbom_of()
+        bom = json.loads(json.dumps(original))
+        lock = next(c for c in bom["components"] if c["bom-ref"] == "lock-file:manager/package-lock.json")
+        lock["hashes"][0]["content"] = "0" * 64
+        self.write_sbom(bom)
+        with self.assertRaisesRegex(bundle.EvidenceError, r"differing \['lock-file:manager/package-lock.json'\]"):
+            self.verify(self.out)
+        bom = json.loads(json.dumps(original))
+        bom["components"] = [c for c in bom["components"] if c["bom-ref"] != "lock-file:manager/package-lock.json"]
+        self.write_sbom(bom)
+        with self.assertRaisesRegex(bundle.EvidenceError, r"missing \['lock-file:manager/package-lock.json'\]"):
+            self.verify(self.out)
+        bom = json.loads(json.dumps(original))
+        bom["components"] = [c for c in bom["components"] if not c["bom-ref"].startswith("lock-file:")]
+        self.write_sbom(bom)
+        with self.assertRaisesRegex(bundle.EvidenceError, "binds no dependency lock file"):
+            self.verify(self.out)
+
+    def test_missing_or_substituted_image_digest_fails(self):
+        self.build()
+        original = self.sbom_of()
+        ref = "image-pin:ghcr.io/y/z:2.0@sha256:" + "b" * 64
+        bom = json.loads(json.dumps(original))
+        next(c for c in bom["components"] if c["bom-ref"] == ref).pop("hashes")
+        self.write_sbom(bom)
+        with self.assertRaisesRegex(bundle.EvidenceError, "hashes do not match its digest"):
+            self.verify(self.out)
+        bom = json.loads(json.dumps(original))
+        bom["components"] = [c for c in bom["components"] if c["bom-ref"] != ref]
+        self.write_sbom(bom)
+        with self.assertRaisesRegex(bundle.EvidenceError, r"image pin bindings.*missing \['" + re.escape(ref)):
+            self.verify(self.out)
+        # a tag-only image must not be given an invented digest
+        bom = json.loads(json.dumps(original))
+        next(c for c in bom["components"] if c["bom-ref"] == "image-pin:quay.io/x/app:1.2.3")["hashes"] = [
+            {"alg": "SHA-256", "content": "e" * 64}]
+        self.write_sbom(bom)
+        with self.assertRaisesRegex(bundle.EvidenceError, "hashes do not match its digest"):
+            self.verify(self.out)
+        # the checked-out VERSIONS.md pins a different digest than the shipped SBOM
+        self.write_sbom(original)
+        self.versions.write_text(VERSIONS.replace("b" * 64, "d" * 64), encoding="utf-8")
+        with self.assertRaisesRegex(bundle.EvidenceError, "bindings do not match the checkout"):
+            self.verify(self.out)
+
+    def test_sbom_without_any_image_digest_pin_fails_closed(self):
+        self.versions.write_text(VERSIONS.split("| Bar |")[0], encoding="utf-8")
+        with self.assertRaisesRegex(sbom.SbomError, "no repo:tag@sha256 image pin"):
+            sbom.versions_image_components(self.versions)
+        with self.assertRaisesRegex(ValueError, "no repo:tag@sha256 image pin"):  # the bundle's own SbomError class
+            self.build()
+        self.assertFalse(self.out.exists())
+
+    def test_lock_tree_without_a_required_lock_class_fails_closed(self):
+        deps = self.lock_copy()
+        (deps / "configs/upstream-artifacts.sha256").unlink()
+        with self.assertRaisesRegex(sbom.SbomError, "no upstream-artifact dependency lock file"):
+            sbom.lock_file_components(deps, self.versions)
+        deps = self.lock_copy()
+        (deps / "scripts/ci/bootstrap-upstream-images.yaml").unlink()
+        with self.assertRaisesRegex(sbom.SbomError, "bootstrap-upstream-images.yaml"):
+            sbom.lock_file_components(deps, self.versions)
+
+    def workflow(self, text):
+        path = self.tmp / "release.yml"
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_real_release_workflow_attests_sha256sums_and_every_asset(self):
+        bundle.check_release_workflow()
+        proc = subprocess.run([sys.executable, str(ROOT / "scripts/release/evidence_bundle.py"), "check-workflow"],
+                              capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_release_workflow_not_attesting_sha256sums_fails(self):
+        real = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        subject = "          subject-path: dist/evidence/*\n"
+        loop = "          for f in dist/evidence/*; do\n"
+        self.assertEqual(real.count(subject), 1)
+        self.assertEqual(real.count(loop), 1)
+        cases = {
+            "checksums file only": real.replace(subject, "          subject-checksums: dist/evidence/SHA256SUMS\n"),
+            "both inputs": real.replace(subject, subject + "          subject-checksums: dist/evidence/SHA256SUMS\n"),
+            "narrower glob": real.replace(subject, "          subject-path: dist/evidence/*.json\n"),
+            "explicit list without SHA256SUMS": real.replace(
+                subject, "          subject-path: |\n            dist/evidence/sbom.cdx.json\n"
+                         "            dist/evidence/manifest.json\n"),
+            "verify loop narrowed": real.replace(loop, "          for f in dist/evidence/*.json; do\n"),
+            "no attestation": real.replace("actions/attest-build-provenance@", "actions/upload-artifact@"),
+        }
+        for name, text in cases.items():
+            with self.subTest(name):
+                self.assertNotEqual(text, real)
+                with self.assertRaises(bundle.EvidenceError):
+                    bundle.check_release_workflow(self.workflow(text))
+        attest_start = real.index("      # D-UPS-27 (#103): every file of the bundle directory")
+        attest_end = real.index("      - name: Verify provenance attestation")
+        offline = "      - name: Verify release evidence bundle offline\n        run: make release-evidence-verify\n\n"
+        moved = real[:attest_end].replace(offline, "") + offline + real[attest_end:]
+        self.assertNotEqual(moved, real)
+        with self.assertRaisesRegex(bundle.EvidenceError, "before the attestation"):
+            bundle.check_release_workflow(self.workflow(moved))
+        self.assertLess(attest_start, attest_end)
 
 
 if __name__ == "__main__":

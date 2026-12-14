@@ -1269,7 +1269,61 @@ This section supersedes the rows and statements below where they disagree; secti
     inputs (runner image, Node minor) and by images that no repository file enumerates; quarantine plus revert gives
     a reviewed, testable path, not a bit-identical rebuild.
 
-**Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16, D-UPS-17, D-UPS-18, D-UPS-19, D-UPS-20, D-UPS-21, D-UPS-22, D-UPS-23, D-UPS-24, D-UPS-25 and D-UPS-26): whether a pinned version is compromised (the D-UPS-26 quarantine gate enforces only the entries people add) and dependencies no scanned lock lists, the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the 29 deployed tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (31 listed, of which the Barman overlay replaces 2 with digests; inventoried, not pinned: owner decision D9),
+- **D-UPS-27, release provenance closure (#103 criterion 5, 2026-12-14):** links the attested release to the exact
+  dependency set and attests the checksum manifest. No version, tag or digest changes.
+  - *Gap closed:* `release.yml` attested with `subject-checksums: dist/evidence/SHA256SUMS`, so every listed file
+    was a subject but `SHA256SUMS` itself was not. The SBOM listed the packages read from the locks, but nothing in it
+    named the lock files themselves by hash, and the `VERSIONS.md` image pins were not SBOM components, so the
+    provenance chain stopped at "this SBOM" rather than "this dependency set".
+  - *SBOM (`scripts/release/generate_sbom.py`):* every dependency lock file is a `file` component
+    `lock-file:<path>` with its SHA-256 (`beluga:source: dependency-lock`, `beluga:lock-kind`). The set is not a new
+    list: it is the files the D-UPS-26 quarantine gate scans (`check-quarantine.py` `dependency_lock_files`, now
+    shared: `configs/upstream-artifacts.sha256`, requirements, constraints, `.in` and pylock files,
+    `pylock*.toml`, `package-lock.json`/`npm-shrinkwrap.json`; prose and `docs/` excluded), plus the two image locks
+    of `check-pin-enforcement.py`: `scripts/ci/bootstrap-upstream-images.yaml` and `VERSIONS.md`. 21 files at this
+    commit. Generation fails closed when the upstream, PyPI or npm class is empty or an image lock is missing. Every
+    `VERSIONS.md` image pin is a `container` component `image-pin:<repo:tag@sha256:...>`
+    (`beluga:source: VERSIONS.md#image-pins`) with the digest as its SHA-256 hash and the records that pin it
+    (`deployed`, `<Dockerfile> FROM`, `<path> IMAGE`), read with the pin gate's own grammar
+    (`VERSIONS_PIN`, `load_base_pins`, `load_image_records`): 34 digest pins at this commit. An image-column
+    `repo:tag` that no record pins by digest (4 at this commit: the Strimzi, CNPG and Flink operators and
+    `ldapium-ui`) is listed with `beluga:image-pinning: tag-only` and no hash; no digest is invented. Rendered chart
+    images pinned by digest now also carry the digest as a SHA-256 hash. `validate_bom` requires at least one lock
+    binding and one image pin, exactly one well-formed SHA-256 per lock binding, and for every container a hash that
+    equals its digest (none for a tag-only reference).
+  - *Verify (`scripts/release/evidence_bundle.py verify`):* recomputes both lists from the checkout of the release
+    commit (`--repo-root`; `--dependency-root` only for a tree other than the checkout) and fails on any missing,
+    extra or differing binding, naming the `bom-ref`. A tampered lock file, an added or removed lock file, a dropped
+    or altered SBOM binding, a removed digest, a digest invented for a tag-only image and a substituted
+    `VERSIONS.md` digest all fail.
+  - *Attestation (`.github/workflows/release.yml`):* `subject-path: dist/evidence/*`, so `SHA256SUMS` and every other
+    bundle file are subjects of one attestation. The offline verify before it already requires the directory to hold
+    exactly `SHA256SUMS` and the files it lists, and the publish step uploads the same glob, so the attested set is
+    the published set. `Verify provenance attestation` loops `gh attestation verify` over that glob (previously a
+    list of patterns that left `SHA256SUMS` out). `evidence_bundle.py check_release_workflow` (and the
+    `check-workflow` subcommand) holds this shape: one attest step, only `subject-path: dist/evidence/*`, after the
+    offline verify, followed by the verify loop and the publish of the same glob. The action stays at the same pinned
+    SHA; no new action.
+  - *Design and alternatives:* a second attest step for `SHA256SUMS` alone was rejected because one attestation over
+    the published glob keeps "attested = published" structural. Lock files are bound as file components rather than
+    metadata properties so a standard CycloneDX reader sees the hashes. Image pins come from `VERSIONS.md`, not the
+    render, because the pin gates already prove each rendered digest equals its `VERSIONS.md` record (D-UPS-15/16/17).
+  - *Tests:* `tests/test_release_evidence.py` `ProvenanceClosureTests` (12 cases, in `make validate`): the real lock
+    set equals the quarantine gate's list plus the two image locks with file SHA-256s; real image pins carry their
+    digests and tag-only images none; a bundle verifies against a tree with copies of the locks and fails when one is
+    tampered, added or removed; altered or dropped SBOM bindings, a removed digest, an invented digest and a
+    substituted `VERSIONS.md` digest fail; no digest pin or a missing lock class fails generation; the real
+    `release.yml` passes the workflow check and six variants (checksums file only, both inputs, a narrower glob, an
+    explicit list without `SHA256SUMS`, a narrowed verify loop, no attestation) and an attest step moved before the
+    offline verify fail.
+  - *Does not prove:* evidence is static and local only; the attestation shape is first exercised by the next
+    release tag. The SBOM binds the lock files, not what the locks do not list (image contents, apt packages, the
+    29 deployed tag-only images inside locked upstream artifacts, whose inventory file is bound only as a lock). The
+    4 tag-only `VERSIONS.md` images stay tag-only (pinning them is an owner decision). Verify needs a Git checkout
+    of the release commit: without Git the lock list falls back to a directory walk, which would also find
+    untracked files and fail.
+
+**Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16, D-UPS-17, D-UPS-18, D-UPS-19, D-UPS-20, D-UPS-21, D-UPS-22, D-UPS-23, D-UPS-24, D-UPS-25, D-UPS-26 and D-UPS-27): whether a pinned version is compromised (the D-UPS-26 quarantine gate enforces only the entries people add) and dependencies no scanned lock lists, the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the 29 deployed tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (31 listed, of which the Barman overlay replaces 2 with digests; inventoried, not pinned: owner decision D9),
 and apt packages (signed by the OS package
 manager, not by this repository). The Vagrant box is pinned and checked against the lock by the `scripts/up.sh` preflight (D-UPS-13); Vagrant itself verifies the catalog checksum.
 
@@ -1280,7 +1334,7 @@ manager, not by this repository). The Vagrant box is pinned and checked against 
    empty. The non-release lists were derived statically from each job's steps, scripts and Dockerfiles, because per-job
    StepSecurity insights were not available; the PR's own CI runs are their first live test. The `release.yml` lists come
    from the audit logs of the v0.1.0 and v0.2.0 release runs (section 3.5); they are first proven by the next release.
-2. **D-UPS-11 complete:** add the upstream SHA-256 lock, four Dockerfile-pinned Flink jars, runtime Python locks and hashed CI requirements to the release SBOM. `release.yml` uses `subject-checksums` to attest the files listed in `SHA256SUMS`, including `sbom.cdx.json`; `SHA256SUMS` itself is not attested. Image contents and installer-downloaded artifacts are still not enumerated.
+2. **D-UPS-11 complete:** add the upstream SHA-256 lock, four Dockerfile-pinned Flink jars, runtime Python locks and hashed CI requirements to the release SBOM. `release.yml` used `subject-checksums` to attest the files listed in `SHA256SUMS`, including `sbom.cdx.json`; `SHA256SUMS` itself was not attested until D-UPS-27 (`subject-path: dist/evidence/*`). Image contents and installer-downloaded artifacts are still not enumerated.
 3. **D-UPS-12 complete (#103):** the release SBOM also enumerates the Beluga Manager npm production dependencies from `manager/package-lock.json` (73 at this commit; the same selection as `THIRD-PARTY-LICENSES`: not `dev`, not `link`, not `@beluga-manager/*`) with `pkg:npm` purls, the lock's SHA-512 integrity as hex, the `registry.npmjs.org` tarball URL and `beluga:scope=manager-runtime`, and the dbt CI lock `requirements-dbt-ci.txt` (`beluga:scope=ci`). Purls lowercase the npm name; optional and `devOptional` packages get `scope: optional`. Generation fails closed on a missing or non-SHA-512 integrity, a non-canonical SRI base64 encoding, a missing version, an invalid package name, or a tarball not resolved from `https://registry.npmjs.org/`. npm dev dependencies and `requirements-research.txt` are not release inputs and stay out. The `cyclonedx-npm` SBOM that `manager-ci.yml` generates is a CI artifact, not part of the release evidence bundle.
 4. **D-UPS-13 complete (#103):** the Vagrant box is pinned to an exact version with per-provider `.box` SHA-256 in the lock, a catalog preflight in `scripts/up.sh`, a static gate and a release SBOM component (see the D-UPS-13 bullet above).
 5. **D-UPS-14 complete (#103):** the Flink image's verified-download `RUN` is held to a fail-closed shape on every PR, and
@@ -1327,7 +1381,10 @@ manager, not by this repository). The Vagrant box is pinned and checked against 
 17. **D-UPS-26 (#103):** a reviewed quarantine list (`policies/quarantine.yaml`, empty) whose entries fail
    `make validate` while any upstream artifact, image, PyPI, npm or action pin still matches exactly, with a built-in
    self-test on real pins and the "Compromised dependency" runbook in `RELEASING.md` (see the D-UPS-26 bullet above).
-18. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
+18. **D-UPS-27 (#103):** the release SBOM binds every dependency lock file by SHA-256 and lists every `VERSIONS.md`
+   image pin with its digest (tag-only ones marked, no hash), verify recomputes both from the checkout, and the
+   attestation covers `SHA256SUMS` with every other asset (see the D-UPS-27 bullet above).
+19. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
    which would remove the last exception.
 
 ### D-UPS-8: hashed pod-start Python locks (2026-12-03)
@@ -1431,8 +1488,8 @@ observation, not a stable fact.
 | All release inputs are immutable and auditable | **Partial** | Immutable and recorded: 11 manifests, 4 jars, 3 Helm chart archives, CI PyYAML, SHA-pinned actions, 4 runtime Python locks (D-UPS-8), and 18 chart image repositories newly pinned by digest (D-UPS-10). Not immutable: runner image, Node minor. The Vagrant box is pinned to an exact version and `.box` SHA-256 (D-UPS-13) |
 | Dependency integrity mismatch fails CI | **Partial** | Manifest mismatch is tested offline with fixtures (G15), and remote Helm chart references are rejected. Flink jars (D-UPS-14): a real hash mismatch fails the image build at build time on PRs that touch `images/flink/**` (Flink Image workflow, path-filtered); on every PR `make validate` holds the Dockerfile to the fail-closed shape (one hash line per download, `sha256sum -c` after the downloads in the same `set -e` `RUN`, not masked) and to a file allowlist (one digest-pinned stage with only `ARG`, `LABEL`, `USER` and verified-download `RUN`s, so nothing runs before or writes after the check), and an offline test substitutes the jars and shows the check fails. Images (D-UPS-15): on every PR, each of the 26 deployed image references, rendered with the own `valueFiles` of every Application reachable from the bootstrap's root entries (Vagrant default, full profile, Kakao, followed with ArgoCD's directory or Kustomize semantics), must carry exactly the digest pinned in `VERSIONS.md`, and a test substitutes a digest in a chart value, a template, a DAG, a values overlay (`values-kakao.yaml`, `gitops/values/*`) and `VERSIONS.md` and shows the gate fails. Dockerfile bases (D-UPS-16): each of the 7 external bases of the 5 Dockerfiles must equal its per-Dockerfile record in `VERSIONS.md`, and a test substitutes each digest and fails. Still open: image bytes are not fetched in CI (the runtime and BuildKit check them against the digest at pull), the Flink jar bytes are compared only by the path-filtered image build, and bootstrap-installed images (Barman overlay, operator manifests, the `busybox:1.36` DNS probe) are outside the digest lock |
 | A malicious package or build script cannot use unrestricted CI egress | **Partial** | D-CI-EGRESS-1: every non-release job blocks egress outside its allow-list (G25). The lists are statically derived and are first proven by the jobs' own runs; the `release.yml` lists come from two audited release runs and are first proven in block mode by the next release. An allowed host (for example `registry.npmjs.org` or `ghcr.io`) can still carry data out |
-| Build-time dependency inventory is in the release SBOM | **Partial** | D-UPS-11 adds the upstream manifest/chart archive lock, four Flink jars, runtime Python locks and CI requirements; D-UPS-12 adds the Manager npm production dependencies (`manager/package-lock.json`) and the dbt CI lock. Still not enumerated: image contents/transitive packages, installer-downloaded artifacts, apt packages and the Vagrant box's contents (the box file itself is listed since D-UPS-13), and npm dev dependencies (`requirements-research.txt` is not a release input). `subject-checksums` attests the files listed in `SHA256SUMS`, including `sbom.cdx.json`; `SHA256SUMS` itself is not attested. |
-| Provenance links source -> dependency set -> builder -> artifact digest | **Not met** | The attested subjects are the evidence files listed in `SHA256SUMS` via `subject-checksums` (`SHA256SUMS` itself is not attested) ([`release.yml:200-203`](../.github/workflows/release.yml#L200-L203)); no dependency set, no deployed-image digest. See the #100 and #10 proposals |
+| Build-time dependency inventory is in the release SBOM | **Partial** | D-UPS-11 adds the upstream manifest/chart archive lock, four Flink jars, runtime Python locks and CI requirements; D-UPS-12 adds the Manager npm production dependencies (`manager/package-lock.json`) and the dbt CI lock. Still not enumerated: image contents/transitive packages, installer-downloaded artifacts, apt packages and the Vagrant box's contents (the box file itself is listed since D-UPS-13), and npm dev dependencies (`requirements-research.txt` is not a release input). Since D-UPS-27 every dependency lock file is also bound by SHA-256 and every `VERSIONS.md` image pin is a container component with its digest (4 tag-only images marked, no hash). |
+| Provenance links source -> dependency set -> builder -> artifact digest | **Partial** | Since D-UPS-27 (section 0): one attestation (`subject-path: dist/evidence/*`) covers `SHA256SUMS` and every published asset, each verified with `gh attestation verify` against the release workflow and tag (builder, source); the attested SBOM binds every dependency lock file by SHA-256 and every `VERSIONS.md` image pin by digest, and `evidence_bundle.py verify` recomputes both from the release checkout (dependency set). Still open: static and local evidence only until the next release tag runs it; the 4 tag-only `VERSIONS.md` images and the 29 tag-only images inside locked upstream artifacts have no digest; image contents are not enumerated. Baseline: subjects were the files listed in `SHA256SUMS` via `subject-checksums` (`SHA256SUMS` itself not attested), no dependency set |
 | Compromised-package rollback is reproducible | **Partial** | Since D-UPS-26 (section 0): a reviewed quarantine list (`policies/quarantine.yaml`) fails `make validate` on every exact pin of a quarantined upstream artifact, image, PyPI or npm version or action SHA, and `RELEASING.md` "Compromised dependency" gives the procedure (quarantine, replace pins, review, sync, verify `imageID`, rotate credentials). Still open: the rebuild is not bit-identical (runner image, Node minor, images no repository file enumerates), and entries depend on someone adding them. Baseline 2026-10-07: rollback was `git revert` plus an Argo CD sync ([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); no quarantine list, no procedure for yanked versions, images brought in by upstream manifests and charts are not enumerated or digest-pinned by the repository (the charts' own images are digest-pinned since D-UPS-10); runtime Python packages now use hash-verified locks (D-UPS-8) |
 | Offline / air-gapped profile consumes only an approved bundle | **Not met** | No such profile exists; every phase in section 1 reaches the network. Evidence-bundle verification is offline, artifact acquisition is not |
 | Negative tests: dependency substitution, yanked version, unexpected egress | **Partial** | Substitution for the manifest helper (7 negative fixtures), the Flink jars (D-UPS-14: wrong bytes, missing file, one flipped byte) and deployed image digests (D-UPS-15: each of 26 references, plus chart value, template, DAG, values overlay and `VERSIONS.md` edits through the real render of every Application) and Dockerfile base digests (D-UPS-16: each of 7 bases, an `ARG` default and a `VERSIONS.md` record edit). Yanked version (D-UPS-26): quarantining a real pin of each ecosystem fails the gate, in `tests/test_quarantine.py` and in the gate's built-in self-test on every `make validate`. Egress: D-CI-EGRESS-1 blocks it at run time; there is no fixture that shows a blocked call |

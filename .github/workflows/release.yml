@@ -4,8 +4,10 @@
 # the previous tag, SBOM/evidence fail-closed self-tests) pass. The `release` job then
 # builds the CycloneDX SBOM + license inventory + THIRD-PARTY-LICENSES + checksummed
 # evidence bundle with the run id/attempt and workflow ref in manifest.json (any
-# failure aborts before anything is published), attests provenance
-# (artifact digest -> workflow run -> commit) and publishes the GitHub release.
+# failure aborts before anything is published), attests provenance of every published
+# asset including SHA256SUMS (artifact digest -> workflow run -> commit; the attested SBOM
+# binds the dependency lock files and image pins by SHA-256, D-UPS-27) and publishes the
+# GitHub release.
 # Offline verification: docs/development.md "Release evidence".
 name: Release
 
@@ -198,17 +200,23 @@ jobs:
       - name: Verify release evidence bundle offline
         run: make release-evidence-verify
 
+      # D-UPS-27 (#103): every file of the bundle directory is a subject, SHA256SUMS included. The previous
+      # `subject-checksums: dist/evidence/SHA256SUMS` attested the listed files but not SHA256SUMS itself. The
+      # offline verify above already proved the directory holds exactly SHA256SUMS and the files it lists, and the
+      # publish step uploads the same `dist/evidence/*`, so the attested set is the published set
+      # (evidence_bundle.py check_release_workflow keeps this shape in `make validate`).
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-checksums: dist/evidence/SHA256SUMS
+          subject-path: dist/evidence/*
 
       - name: Verify provenance attestation
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for f in dist/evidence/*.json dist/evidence/*.md dist/evidence/NOTICE dist/evidence/LICENSE dist/evidence/THIRD-PARTY-LICENSES; do
+          # Every published asset, SHA256SUMS included (D-UPS-27): the loop runs over the same glob the publish step uploads.
+          for f in dist/evidence/*; do
             gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml" \
               --source-ref "refs/tags/${RELEASE_VERSION}"
