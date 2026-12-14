@@ -1124,7 +1124,13 @@
     (`push-to-registry`), `set -euo pipefail`과 정확한 루프가 아닌 검증 스크립트(`|| true`, `|| :`, `set +e`),
     오프라인 검증과 게시 사이에 증명·검증 외의 단계나 게시 뒤의 단계, 게시와 `same-run` 외에 `dist`를 가리키는 게시
     스크립트 명령이나 `cd`, `defaults`, `env`의 셸 시작 훅, 릴리스 잡의 `GITHUB_ENV`/`GITHUB_PATH` 쓰기, 추가 잡(음성
-    사례 38건). 한계: 실행 시점에 만들어지는 경로·명령(base64, `eval`, 스크립트 파일)은 해석하지 않는다.
+    사례 38건). 두 번째 후속(#660 리뷰): 릴리스 잡의 잡 수준 `container:`, `bash`가 아닌 단계 `shell:`, 로컬 액션
+    (`uses: ./...`)도 실패한다. 검사가 이들을 읽지 않기 때문이다(음성 사례 4건 추가; 명시적 `shell: bash`는 통과).
+    남은 한계: 의도적으로 난독화한 명령은 해석하지 않는다(`"up"load` 같은 따옴표 조각, `G=gh; $G ...` 같은 변수에 담은
+    명령, `eval`, base64, 스크립트 파일). gate 잡의 로컬 액션과 bash가 아닌 단계는 검사하지 않는다. 실행 시점의
+    `same-run` 비교가 여전히 이 실행의 번들과 자산이 다른 게시 릴리스를 유지하지 않으므로, 증명되지 않은 추가 자산은
+    게시 단계에서 여전히 막힌다. 엄격함은 의도된 것이다: 릴리스 잡 `env`의 새 키, 게시 단계 뒤의 단계, 보호되는 네
+    단계의 `timeout-minutes`는 검사를 실패시키며, 그런 정당한 변경은 같은 PR에서 검사기도 고친다.
   - *증명하지 않는 것:* 증거는 정적·로컬뿐이다; 증명 형태는 다음 릴리스 태그에서 처음 실행된다. SBOM은 잠금 파일을
     묶을 뿐 잠금이 나열하지 않는 것(이미지 내용, apt 패키지, 잠긴 업스트림 아티팩트 안의 배포되는 태그만 있는 이미지
     29개 — 그 인벤토리 파일은 잠금으로만 묶임)은 다루지 않는다. 태그만 있는 `VERSIONS.md` 이미지 4개는 그대로다(고정은
@@ -1146,7 +1152,7 @@
     그래서 정확한 고정은 다음 이미지 교체 뒤 캐시에 없게 된다. 그러면 setup-node는 `github.com`(→
     `release-assets.githubusercontent.com`로 리다이렉트, 대체 경로 `nodejs.org`)에서 내려받으려 하는데, 둘 다 이 네 잡의
     block 모드 허용 목록에 없으므로 `release-assets.githubusercontent.com:443`을 이 잡들에 허용하지 않는 한 대략 매달
-    깨진다. 이는 권한 확대라 하지 않았다: 소유자 결정 D10(5절). 따라서 Node 패치는 여전히 메이저 22 안에서 떠다닌다.
+    깨진다. 이는 권한 확대라 하지 않았다: 5절의 소유자 결정 D10. 따라서 Node 패치는 여전히 메이저 22 안에서 떠다닌다.
   - *게이트(`check-harden-runner-policy.py`, G25, `make validate`):* 잡별 워크플로 순회가 이제 `latest`이거나 어디에든
     `-latest`를 포함하는 `runs-on` 라벨(`ubuntu-latest`, `macos-latest-xlarge`; 문자열, 목록, 매핑의 `labels:`)도
     실패시킨다. `${{ matrix.<경로> }}` 표현식은 잡의 리터럴 `strategy.matrix`(축 값과 `include` 항목)로 해석해 모든 값이
@@ -1155,7 +1161,11 @@
     `node-version`이 필요하다. `lts/*`, `latest`, `node`, `current`, `*`, `N.x`, `N.N`, 범위, 앞의 `v`, 표현식, 버전
     없음은 실패한다. `node-version-file`은 `N`이나 `N.N.N`을 담은 저장소 파일일 때만 통과하고(`package.json`은 실패) 두
     입력을 함께 쓰거나 `check-latest: true`면 실패한다. 규칙은 Harden-Runner 베이스라인과 무관하게 모든 잡에 적용된다. 이
-    변경 전 `main` 트리에 돌리면 오류 27건(러너 라벨)을 보고한다.
+    변경 전 `main` 트리에 돌리면 오류 27건(러너 라벨)을 보고한다. 후속(#661 리뷰): 라벨 규칙은 닫힌 쪽으로 실패한다.
+    `latest`를 포함하는 라벨은 모두 실패하고(`latest-foo`도), GitHub 호스티드 계열(`ubuntu*`, `macos*`, `windows*`,
+    대소문자 무시) 라벨은 버전 형식(`ubuntu-NN.NN[-arm]`, `macos-NN[-...]`, `windows-NN[NN][-...]`)이어야 하므로
+    `ubuntu-slim`, `ubuntu`, `macos-large`는 실패한다. `self-hosted`를 담은 리터럴 `runs-on` 목록은 계열 규칙을
+    건너뛰고(`[self-hosted, windows]`), 그 밖의 사용자 정의 라벨은 그대로 둔다.
   - *테스트:* `tests/test_harden_runner_policy.py`(새 사례 17건, 총 41건, `make validate`): 문자열·목록·매핑의 떠다니는
     라벨(`macos-latest-xlarge`, 대소문자 혼용 포함); 명시적 라벨; `ubuntu-latest`인 매트릭스 레그와 `include` 항목; 해석할
     수 없는 표현식(`inputs`, 매트릭스 없음, `fromJSON` 매트릭스, 없는 경로); `runs-on` 없음; 베이스라인에 있는 잡도 검사;
@@ -1221,7 +1231,7 @@ apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증
    `SHA256SUMS`와 다른 모든 자산을 덮는다(위 D-UPS-27 항목 참고).
 19. **D-UPS-28(#103):** 모든 CI 잡이 명시적 러너 라벨(`ubuntu-latest` 대신 `ubuntu-26.04`)을, 모든 `actions/setup-node`
    단계가 명시적 Node 메이저(`22`)를 쓰며, Harden-Runner 정책 게이트가 `-latest`를 포함하는 라벨과 `N`·`N.N.N` 외의 Node
-   값을 거부한다. 정확한 Node 고정은 소유자 결정 D10을 기다린다(위 D-UPS-28 항목 참고).
+   값을 거부한다. 정확한 Node 고정은 5절의 소유자 결정 D10을 기다린다(위 D-UPS-28 항목 참고).
 20. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
 
 ### D-UPS-8: Pod 시작 시 해시 검증 Python 잠금 파일 (2026-12-03)
@@ -1286,7 +1296,7 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 | CI의 Helm | `azure/setup-helm`으로 `v3.16.4` (버전 고정; action의 다운로드 검증은 검토하지 않음) | [`ci.yml:29-32`](../.github/workflows/ci.yml#L29-L32) |
 | Trivy | `trivy-action`(SHA 고정)으로 `v0.70.0`; Trivy의 취약점/검사 데이터베이스는 실행 시점에 가져오며 이 저장소가 고정하지 않음 | [`sast.yml:108-111`](../.github/workflows/sast.yml#L108-L111), 에어갭 페이지 [S6] |
 | manager seam | 레포 내 `manager/` 트리에서 `npm ci`(D-MONO-2: 고정된 외부 체크아웃 없음, 두 워크플로가 같은 트리 사용); 락 파일은 `manager/package-lock.json`. 이전 고정 체크아웃 감사의 줄 참조는 더 이상 유효하지 않음. 프로덕션 의존성은 릴리스 SBOM에 포함(`beluga:scope=manager-runtime`, D-UPS-12)되고 dev 의존성은 포함되지 않음. 타입 전용 `devOptional` 패키지(예: `@types/*`, `csstype`)는 선택 규칙이 라이선스 게이트(`check-license-policy.mjs`)와 같으므로 포함되며 `scope: optional`로 표시됨. `manager-ci.yml`의 `cyclonedx-npm` SBOM은 CI 아티팩트이며 릴리스 번들의 일부가 아님 | [`ci.yml`](../.github/workflows/ci.yml), [`release.yml`](../.github/workflows/release.yml) |
-| Node | `actions/setup-node` 단계 4개 모두 `node-version: '22'`(명시적 메이저; 패치는 가장 새로운 22.*만 두는 러너 toolcache를 따라 떠다님); `check-harden-runner-policy.py`가 `N` 또는 `N.N.N`을 요구(D-UPS-28). 정확한 고정은 소유자 결정 D10 필요 | [`ci.yml:119`](../.github/workflows/ci.yml#L119), [`manager-ci.yml:120`](../.github/workflows/manager-ci.yml#L120), [`:169`](../.github/workflows/manager-ci.yml#L169), [`release.yml:120`](../.github/workflows/release.yml#L120) |
+| Node | `actions/setup-node` 단계 4개 모두 `node-version: '22'`(명시적 메이저; 패치는 가장 새로운 22.*만 두는 러너 toolcache를 따라 떠다님); `check-harden-runner-policy.py`가 `N` 또는 `N.N.N`을 요구(D-UPS-28). 정확한 고정은 5절의 소유자 결정 D10 필요 | [`ci.yml:119`](../.github/workflows/ci.yml#L119), [`manager-ci.yml:120`](../.github/workflows/manager-ci.yml#L120), [`:169`](../.github/workflows/manager-ci.yml#L169), [`release.yml:120`](../.github/workflows/release.yml#L120) |
 | 러너 이미지 | 명시적 라벨 `ubuntu-26.04`(이전 `ubuntu-latest`; ARM 레그는 `ubuntu-24.04-arm`), `*-latest` 라벨 금지(D-UPS-28). 라벨 뒤의 호스티드 이미지는 여전히 대략 매주 갱신되므로 그 내용은 고정되지 않음 | [`ci.yml:19`](../.github/workflows/ci.yml#L19) |
 | 이그레스 제어 | D-CI-EGRESS-1: `.github/workflows/*.yml`의 모든 잡이 `step-security/harden-runner`로 시작하며, 모든 잡이 `host:port` 허용 목록과 `egress-policy: block`을 쓴다(정적으로 도출; 태그 전용 `release.yml` 잡 두 개의 목록은 릴리스 실행 두 건의 audit 로그에서 가져옴); [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml)은 비어 있음; `check-harden-runner-policy.py`가 `make validate`에서 형태를 강제 | [`ci.yml:24`](../.github/workflows/ci.yml#L24), [`release.yml:38`](../.github/workflows/release.yml#L38), [`:153`](../.github/workflows/release.yml#L153), [`sast.yml:22`](../.github/workflows/sast.yml#L22), [`supply-chain.yml:27`](../.github/workflows/supply-chain.yml#L27) |
 | 업데이트 쿨링 | Dependabot은 `github-actions`(`/`), `npm`(`/manager`), `docker`(`/demo/clickstream-gen`, `/manager/packages/domain-api`, `/manager/packages/web`, `/images/flink`의 Dockerfile; semver-major 무시, `/demo/clickstream-gen`은 `python` semver-minor도 무시), 모두 주간, `cooldown.default-days: 14`; `images/dbt/Dockerfile`, `pip`, `helm` 항목 없음; 보안 패치는 수동 처리 (G17) | [`dependabot.yml:7-17`](../.github/dependabot.yml#L7-L17), [`:20-30`](../.github/dependabot.yml#L20-L30), [`:34-49`](../.github/dependabot.yml#L34-L49), [`:51-85`](../.github/dependabot.yml#L51-L85) |
@@ -1315,7 +1325,7 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 
 | 인수 기준 | 상태 | 이유 (1절의 행) |
 |---|---|---|
-| 모든 릴리스 입력이 불변이며 감사 가능하다 | **부분(Partial)** | 불변이며 기록됨: 매니페스트 11개, jar 4개, Helm 차트 3개, CI PyYAML, SHA 고정 actions, D-UPS-8 런타임 Python 잠금 4개, 이전에 태그만 있던 차트 이미지 저장소 18개(D-UPS-10). D-UPS-28부터 CI 러너 라벨(`ubuntu-26.04`)이 명시적이고 게이트로 검사되며 Node는 메이저 22로 유지됨. 불변이 아님: 고정 라벨 뒤의 호스티드 러너 이미지 내용(GitHub이 대략 매주 갱신)과 Node 패치(toolcache는 가장 새로운 22.*만 둠; 정확한 고정은 `release-assets.githubusercontent.com:443`을 허용하지 않는 한 block 모드 Node 잡 4개를 대략 매달 깨뜨림, 소유자 결정 D10). Vagrant 박스는 정확한 버전과 `.box` SHA-256으로 고정됨(D-UPS-13) |
+| 모든 릴리스 입력이 불변이며 감사 가능하다 | **부분(Partial)** | 불변이며 기록됨: 매니페스트 11개, jar 4개, Helm 차트 3개, CI PyYAML, SHA 고정 actions, D-UPS-8 런타임 Python 잠금 4개, 이전에 태그만 있던 차트 이미지 저장소 18개(D-UPS-10). D-UPS-28부터 CI 러너 라벨(`ubuntu-26.04`)이 명시적이고 게이트로 검사되며 Node는 메이저 22로 유지됨. 불변이 아님: 고정 라벨 뒤의 호스티드 러너 이미지 내용(GitHub이 대략 매주 갱신)과 Node 패치(toolcache는 가장 새로운 22.*만 둠; 정확한 고정은 `release-assets.githubusercontent.com:443`을 허용하지 않는 한 block 모드 Node 잡 4개를 대략 매달 깨뜨림, 5절의 소유자 결정 D10). Vagrant 박스는 정확한 버전과 `.box` SHA-256으로 고정됨(D-UPS-13) |
 | 의존성 무결성 불일치가 CI를 실패시킨다 | **부분(Partial)** | 매니페스트 불일치는 픽스처로 오프라인 테스트됨(G15), 원격 Helm 차트 참조는 게이트가 거부함. Flink jar(D-UPS-14): 실제 해시 불일치는 `images/flink/**`를 바꾸는 PR에서 이미지 빌드가 빌드 시점에 실패시킴(Flink Image 워크플로, 경로 필터); 모든 PR에서 `make validate`가 Dockerfile을 fail-closed 형태(다운로드마다 해시 줄 하나, 같은 `set -e` `RUN`에서 다운로드 뒤 `sha256sum -c`, 무력화 없음)와 파일 허용 목록(`ARG`·`LABEL`·`USER`·검증 다운로드 `RUN`만 있는 digest 고정 단일 스테이지, 그래서 검사 앞에 실행되거나 뒤에 쓰는 것이 없음)으로 묶고, 오프라인 테스트가 jar를 바꿔치기해 검사가 실패함을 보임. 이미지(D-UPS-15): 모든 PR에서 부트스트랩 루트 진입점에서 닿는 모든 Application의 자체 `valueFiles`(Vagrant 기본, full 프로파일, Kakao; ArgoCD 디렉터리·Kustomize 의미로 추적)로 렌더한 배포 이미지 참조 26개 각각이 `VERSIONS.md`에 고정된 digest를 정확히 가져야 하며, 테스트가 차트 값·템플릿·DAG·values 오버레이(`values-kakao.yaml`, `gitops/values/*`)·`VERSIONS.md`의 digest를 바꿔 게이트가 실패함을 보임. Dockerfile 베이스(D-UPS-16): Dockerfile 5개의 외부 베이스 7개 각각이 `VERSIONS.md`의 Dockerfile별 기록과 같아야 하며, 테스트가 각 digest를 바꿔 실패함을 보임. 남은 것: CI는 이미지 바이트를 가져오지 않음(pull 시 런타임과 BuildKit이 digest와 대조), Flink jar 바이트는 경로 필터 이미지 빌드에서만 대조, 부트스트랩 설치 이미지(Barman 오버레이, 오퍼레이터 매니페스트, `busybox:1.36` DNS 점검)는 digest 잠금 밖 |
 | 악성 패키지나 빌드 스크립트가 제한 없는 CI 이그레스를 쓸 수 없다 | **부분(Partial)** | D-CI-EGRESS-1: 릴리스 외 모든 잡이 허용 목록 밖 이그레스를 차단(G25). 목록은 정적으로 도출했고 잡 자신의 실행으로 처음 검증된다; `release.yml` 목록은 audit 모드 릴리스 실행 두 건에서 가져왔고 block 모드로는 다음 릴리스에서 처음 검증된다. 허용된 호스트(예: `registry.npmjs.org`, `ghcr.io`)로는 여전히 데이터를 내보낼 수 있음 |
 | 빌드 시점 의존성 목록이 릴리스 SBOM에 포함된다 | **부분(Partial)** | D-UPS-11은 업스트림 매니페스트/차트 아카이브 잠금, Flink jar 4개, 런타임 Python 잠금 및 CI requirements를 추가하고, D-UPS-12는 Manager npm 프로덕션 의존성(`manager/package-lock.json`)과 dbt CI 락을 추가한다. 아직 열거하지 않는 것: 이미지 내용/전이 패키지, 설치 프로그램이 내려받는 아티팩트, apt 패키지와 Vagrant 박스 내부(박스 파일 자체는 D-UPS-13부터 열거), npm dev 의존성(`requirements-research.txt`는 릴리스 입력이 아님). D-UPS-27부터 모든 의존성 잠금 파일도 SHA-256으로 묶이고, 모든 `VERSIONS.md` 이미지 고정이 digest를 가진 컨테이너 구성요소다(태그만 있는 이미지 4개는 표시, 해시 없음). |
@@ -1485,7 +1495,7 @@ Buildx와 기본 빌드 정책을 바꿀 수 있다; 그때 다른 호스트를 
 | D7 | 오프라인 설치 프로파일을 지금 범위에 넣을지, 번들은 누가 유지할지 | #10 및 환경 프로파일 소유자와 함께 결정; D3 이전에는 시작하지 않음 |
 | D8 | ~~CI의 beluga-manager SHA를 `ci.yml`과 `release.yml`에서 하나의 값으로 고정~~ | D-MONO-2로 해결: pin 없음 |
 | D9 | 잠긴 업스트림 아티팩트 안의 배포되는 태그만 있는 이미지 29개(나열 31개에서 저장소 오버레이가 digest로 바꾸는 Barman 플러그인 참조 2개를 뺀 것; Argo CD, cert-manager, CNPG, Kafka 브로커 이미지 맵을 포함한 Strimzi, MetalLB, Flink 오퍼레이터, k3s 시스템 이미지; D-UPS-17 인벤토리) 고정, busybox에 별도 `VERSIONS.md` 행을 둘지 | 컴포넌트마다 다음 버전 상향 때: digest 오버레이나 `--set` digest, 클러스터에서 라이브 검증; busybox는 라이선스 정책이 추가하지 않는 한 비고 기록으로 둔다 |
-| D10 | block 모드 Node 잡 4개(`ci.yml` validate, `manager-ci.yml` audit·test, `release.yml` gate)에서 Node를 정확히 고정. 호스티드 toolcache는 가장 새로운 22.* 패치만 두므로 정확한 고정은 이미지 교체 뒤 캐시에 없고, setup-node가 `github.com` -> `release-assets.githubusercontent.com`(대체 `nodejs.org`)에서 내려받는데 이 잡들은 허용하지 않음; 그때까지 Node는 메이저 `22`로 유지(D-UPS-28) | 정확한 고정 + Node 잡 4개에 `release-assets.githubusercontent.com:443` 허용(다른 잡에서는 이미 허용); 이미지 교체 때 고정값 상향 |
+| D10 | block 모드 Node 잡 4개(`ci.yml` validate, `manager-ci.yml` audit·test, `release.yml` gate)에서 Node를 정확히 고정. 호스티드 toolcache는 가장 새로운 22.* 패치만 두므로 정확한 고정은 이미지 교체 뒤 캐시에 없고, setup-node가 `github.com` -> `release-assets.githubusercontent.com`(대체 `nodejs.org`)에서 내려받는데 이 잡들은 허용하지 않음; 그때까지 Node는 메이저 `22`로 유지(D-UPS-28) | 정확한 고정 + Node 잡 4개에 `release-assets.githubusercontent.com:443` 허용(다른 잡에서는 이미 허용); 이미지 교체 때 고정값 상향. 이 잡들에 그 호스트를 허용하는 것은 이그레스 권한 확대이므로 소유자 승인이 필요하다 |
 
 ## 6. 후속 구현 작업 (순서대로, 작게)
 

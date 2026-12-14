@@ -19,8 +19,13 @@ reusable workflow is checked as its own file.
 
 D-UPS-28 (#103) adds two build-input rules to the same per-job walk, because the egress
 allow-lists decide what a job can download at run time:
-  5. `runs-on` names an explicit runner label: no label `latest` or containing `-latest`
-     (`ubuntu-latest`, `macos-latest-xlarge`). A `${{ matrix.<path> }}`
+  5. `runs-on` names an explicit runner label. No label may contain `latest` anywhere
+     (`ubuntu-latest`, `macos-latest-xlarge`, `latest-foo`). A label in a GitHub-hosted family
+     (starting with `ubuntu`, `macos` or `windows`, case-insensitive) must be the versioned form
+     `ubuntu-NN.NN[-arm]`, `macos-NN[-suffix...]` or `windows-NN[NN][-suffix...]`; other names in
+     those families (`ubuntu-slim`, `ubuntu`, `macos-large`) fail. When a literal `runs-on` list
+     contains `self-hosted`, the family rule is skipped for that list (`[self-hosted, windows]`),
+     and other custom labels are left alone. A `${{ matrix.<path> }}`
      expression is resolved against the job's literal `strategy.matrix` (axis values and
      `include` entries) and every value must pass; any other expression, a matrix built from an
      expression, or a path that resolves to nothing fails closed. Reusable-workflow jobs are skipped.
@@ -31,7 +36,8 @@ allow-lists decide what a job can download at run time:
      other files fail. `check-latest: true` fails (it downloads a newer Node than the toolcache).
      The workflows use a major (`22`): the hosted toolcache keeps only the newest 22.* patch, and an
      exact pin it no longer holds would be downloaded from `release-assets.githubusercontent.com` or
-     `nodejs.org`, which the four Node jobs' block-mode allow-lists do not admit (owner decision D10).
+     `nodejs.org`, which the four Node jobs' block-mode allow-lists do not admit (D10 in
+     docs/upstream-artifact-verification.md section 5).
 These rules apply to every job, independent of the Harden-Runner baseline.
 The hosted image behind a pinned label still updates weekly; the label pins the OS release, not
 the image content.
@@ -62,6 +68,11 @@ ENDPOINT = re.compile(rf"^{LABEL}(?:\.{LABEL})+:([0-9]{{1,5}})$")
 ALLOW_KINDS = ("audit", "missing")
 EXPLICIT_NODE = re.compile(r"^[0-9]+(?:\.[0-9]+\.[0-9]+)?$")  # major `N` or exact `N.N.N`
 RUNNER_LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+HOSTED_FAMILY = re.compile(r"^(?:ubuntu|macos|windows)")
+HOSTED_VERSIONED = re.compile(
+    r"^(?:ubuntu-[0-9]{2}\.[0-9]{2}(?:-arm)?"
+    r"|macos-[0-9]{2}(?:-[a-z0-9]+)*"
+    r"|windows-(?:[0-9]{2}|[0-9]{4})(?:-[a-z0-9]+)*)$")
 MATRIX_EXPR = re.compile(r"^\$\{\{\s*matrix((?:\.[A-Za-z0-9_-]+)+)\s*\}\}$")
 
 
@@ -150,11 +161,15 @@ def job_errors(workflow: str, job: str, spec: object, allow: str | None) -> tupl
     return errors + [f"{where}: egress-policy must be `block` (got {policy!r})"], False
 
 
-def label_errors(where: str, label: object) -> list[str]:
+def label_errors(where: str, label: object, self_hosted: bool = False) -> list[str]:
     if not isinstance(label, str) or not RUNNER_LABEL.match(label):
         return [f"{where}: runs-on label {label!r} is not an explicit runner label"]
-    if label.lower() == "latest" or "-latest" in label.lower():
+    lower = label.lower()
+    if "latest" in lower:
         return [f"{where}: runs-on label {label!r} floats; name the OS release (e.g. ubuntu-26.04)"]
+    if not self_hosted and HOSTED_FAMILY.match(lower) and not HOSTED_VERSIONED.match(lower):
+        return [f"{where}: runs-on label {label!r} floats; a GitHub-hosted label must name the OS release "
+                f"(ubuntu-NN.NN[-arm], macos-NN[-...], windows-NNNN[-...])"]
     return []
 
 
@@ -195,6 +210,7 @@ def runner_errors(where: str, spec: dict) -> list[str]:
     if isinstance(raw, dict) and labels is None:
         return [f"{where}: runs-on mapping without labels cannot be checked; name an explicit label"]
     items = labels if isinstance(labels, list) else [labels]
+    self_hosted = any(isinstance(i, str) and i.lower() == "self-hosted" for i in items)
     errors: list[str] = []
     for item in items:
         if isinstance(item, str) and "${{" in item:
@@ -210,7 +226,7 @@ def runner_errors(where: str, spec: dict) -> list[str]:
             for value in values:
                 errors += label_errors(where, value)
         else:
-            errors += label_errors(where, item)
+            errors += label_errors(where, item, self_hosted)
     return errors
 
 

@@ -1364,6 +1364,15 @@ class ProvenanceClosureTests(Fixture):
             "defaults shell": real.replace("jobs:\n", "defaults:\n  run:\n    shell: bash {0}\njobs:\n", 1),
             "unclosed quote in a run script": real.replace("        run: make lint\n", "        run: echo \"x\n"),
             "extra job": real + "\n  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n",
+            "job container on release": real.replace("  release:\n    needs: gate\n",
+                                                     "  release:\n    needs: gate\n    container: alpine:3\n"),
+            "python shell in release job": real.replace("        run: make release-evidence\n",
+                                                        "        shell: python\n        run: make release-evidence\n"),
+            "custom shell in release job": real.replace("        run: make release-evidence\n",
+                                                        "        shell: sh -e {0}\n        run: make release-evidence\n"),
+            "local action in release job": real.replace("      - name: Build release evidence bundle\n",
+                                                        "      - name: Local\n        uses: ./.github/actions/x\n\n"
+                                                        "      - name: Build release evidence bundle\n"),
         }
         for name, text in cases.items():
             with self.subTest(name):
@@ -1374,6 +1383,10 @@ class ProvenanceClosureTests(Fixture):
         same = real.replace("--title \"$RELEASE_VERSION\"", "--title=\"$RELEASE_VERSION\"")
         self.assertNotEqual(same, real)
         bundle.check_release_workflow(self.workflow(same))
+        # An explicit `shell: bash` on an unguarded release step stays valid.
+        bash = real.replace("        run: make release-evidence\n", "        shell: bash\n        run: make release-evidence\n")
+        self.assertNotEqual(bash, real)
+        bundle.check_release_workflow(self.workflow(bash))
 
 
 if __name__ == "__main__":

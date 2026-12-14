@@ -455,8 +455,16 @@ def check_release_workflow(path: Path = REPO_ROOT / RELEASE_WORKFLOW) -> None:
         `evidence_bundle.py same-run` comparison, and it does not change directory;
       * no run script anywhere in the workflow uploads, edits or deletes release assets (`gh release upload|edit|
         delete|delete-asset`, `gh api` on releases, `uploads.github.com`), runs a second `gh release create`, or uses
-        a release or github-script action.
-    Limits: static reading only; a path or command built at run time (base64, eval, a script file) is not resolved."""
+        a release or github-script action;
+      * the release job has no job-level `container:` (its steps would run in an image this check does not read), no
+        step with a `shell:` other than `bash` (only bash scripts are read as shell words) and no local action
+        (`uses: ./...`, whose code this check does not read).
+    Limits: static reading only. Deliberately obfuscated commands are not resolved: a quoted fragment (`"up"load`),
+    a command held in a variable (`G=gh; $G ...`), `eval`, base64 or a script file. Local actions and non-bash
+    steps in the gate job are not inspected. The run-time `same-run` comparison still refuses a published release
+    whose assets differ from this run's bundle. The check is deliberately strict: a new release-job `env` key, a step
+    after the publish step or `timeout-minutes` on one of the four guarded steps fails it, so a legitimate change to
+    those parts of release.yml updates this checker in the same PR."""
     try:
         import yaml
     except ImportError as exc:
@@ -493,6 +501,16 @@ def check_release_workflow(path: Path = REPO_ROOT / RELEASE_WORKFLOW) -> None:
         hooks = SHELL_ENV_HOOKS & set(map(str, env or {}))
         if hooks:
             raise EvidenceError(f"{path}: `env` sets shell start-up hook {sorted(hooks)} (D-UPS-27)")
+    if "container" in job:
+        raise EvidenceError(f"{path}: the release job must not set a job-level `container:`; its steps would run in an "
+                            f"image this check does not read (D-UPS-27)")
+    for step in steps:
+        if "shell" in step and step.get("shell") != "bash":
+            raise EvidenceError(f"{path}: release step {step.get('name')!r} uses `shell: {step.get('shell')}`; only "
+                                f"bash run scripts are read as shell words (D-UPS-27)")
+        if str(step.get("uses", "")).startswith("./"):
+            raise EvidenceError(f"{path}: release step {step.get('name')!r} uses local action {step.get('uses')!r}, "
+                                f"whose code this check does not read (D-UPS-27)")
     if not set(map(str, job.get("env") or {})) <= RELEASE_JOB_ENV:
         raise EvidenceError(f"{path}: release job `env` may only set {sorted(RELEASE_JOB_ENV)} (D-UPS-27)")
     for step in steps:
