@@ -1243,7 +1243,8 @@ This section supersedes the rows and statements below where they disagree; secti
     `npm install`, action SHA) or revert, CI green, independent review on the head SHA, merge, Argo CD sync, then
     check the pods' `imageID` no longer shows the quarantined digest, rebuild repository images and rotate
     credentials the artifact could read. Entries are kept; one is removed only when its source withdraws the advisory.
-  - *Design and alternatives:* exact matching only, so an entry can neither silently miss a pin through
+  - *Design and alternatives:* exact matching only (since #666 exact after normalisation, see the matching
+    follow-up below), so an entry can neither silently miss a pin through
     normalisation nor block unrelated versions through a range; a range or "all versions before X" would need
     per-ecosystem version semantics and is left to scanners. A separate file rather than a `VERSIONS.md` column
     because quarantined versions are by definition not in `VERSIONS.md` any more and the list must cover locks
@@ -1268,6 +1269,30 @@ This section supersedes the rows and statements below where they disagree; secti
     digest, so image entries should carry the digest. Rollback reproducibility is still bounded by the unpinned
     inputs (runner image, Node minor) and by images that no repository file enumerates; quarantine plus revert gives
     a reviewed, testable path, not a bit-identical rebuild.
+  - *Matching follow-up (#666, 2026-12-14):* "exact" now means exact after normalisation, so an entry cannot be
+    evaded by spelling. Actions: an entry `owner/repo[/path]` also matches every path below it (composite
+    sub-actions `owner/repo/sub@sha`, reusable workflows `owner/repo/.github/workflows/x.yml@sha`), owner/repo
+    compared case-insensitively as GitHub does. PyPI: versions compare by PEP 440 normal form (`pep440_key`, a
+    minimal implementation of `packaging.version.Version` equality, since `packaging` is not in
+    `requirements-ci.txt`): `1.0` == `1.0.0.0` == `v1.0`, `1.0RC1` == `1.0rc1`, `1.0-1`/`1.0-post1` == `1.0.post1`,
+    `1.0.dev` == `1.0.dev0`; an entry without a local label also matches `1.0+cpu` (PEP 440 `==` ignores the
+    candidate's local label) and a `==1.0.*` prefix pin matches every entry version it admits; legacy non-PEP 440
+    strings stay exact (case-insensitive); `>=`/`~=`/`!=` ranges are not evaluated (the locks pin exact
+    versions). Upstream URLs compare by RFC 3986 normal form (`canon_url`): scheme and host case, http/https,
+    default ports, fragment, trailing slash, percent-encoded unreserved characters and escape hex case; reserved
+    escapes (`%2F`), dot segments, IDNA forms and redirects to another host (`objects.githubusercontent.com`) are
+    not equated, so the runbook now recommends quarantining by `sha256` digest, which is spelling-proof. Images: a
+    `name:tag` entry also matches behind a mirror prefix that names the source registry as a path segment
+    (`mirror.example/docker.io/library/nginx:1.2`, `registry.local:5000/cache/quay.io/org/tool:v2`); a proxy path
+    without the source registry (`harbor.local/hub-proxy/library/nginx:1.2`) is not matched by tag, because
+    treating any repository suffix as the image would make `quay.io/someone/nginx` match Docker Hub `nginx`
+    (only the digest matches there). Oversized files: a file over 16 MiB with a NUL byte is skipped as binary
+    instead of failing the scan, an oversized text file still fails closed, and a recognised manifest (dependency
+    lock, workflow or `action.yml`, `VERSIONS.md`) now fails closed when oversized or when it contains a NUL byte
+    (it was silently skipped as binary). Duplicate detection uses the same normal forms. The self-test also
+    re-spells real pins (upper-case action name, `v`-prefixed upper-case PyPI version with an extra `.0`, upper-case
+    host plus trailing slash on a lock URL) and requires each to fail the gate. Tests: `tests/test_quarantine.py`
+    (39 cases), with positive and negative fixtures for each item.
 
 - **D-UPS-27, release provenance closure (#103 criterion 5, 2026-12-14):** links the attested release to the exact
   dependency set and attests the checksum manifest. No version, tag or digest changes.
