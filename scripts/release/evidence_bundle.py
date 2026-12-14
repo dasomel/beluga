@@ -9,7 +9,8 @@ environment variables and validated strictly, or `{"builder": "local"}` for a dr
 `verify` rejects unless told to allow it. `verify` needs
 no network, but does need a checkout of the release commit: it recomputes
 checksums, cross-checks the manifest, SBOM and inventory, and requires the shipped
-NOTICE/LICENSE and the SBOM's VERSIONS.md components to match that checkout. The asset
+NOTICE/LICENSE, the SBOM's VERSIONS.md components and (D-UPS-27) its dependency lock-file SHA-256
+bindings and VERSIONS.md image pins to match that checkout. The asset
 inventory is NOT regenerated at verify time (that needs helm at the CI-pinned version, and
 other versions may render differently): verify checks its shape and that the shipped
 Markdown is exactly the generator's rendering of the shipped JSON.
@@ -115,7 +116,8 @@ def check_build(identity: object, version: str, commit: str, allow_local: bool) 
 
 def build(out: Path, version: str, commit: str, versions_md: Path, notice: Path, policy: Path,
           rendered: str | None = None, license_file: Path = REPO_ROOT / "LICENSE",
-          asset_inventory: dict | None = None, build_identity: dict | None = None) -> None:
+          asset_inventory: dict | None = None, build_identity: dict | None = None,
+          dependency_root: Path = REPO_ROOT) -> None:
     check_identity(version, commit)
     build_identity = build_identity if build_identity is not None else dict(LOCAL_BUILD)
     check_build(build_identity, version, commit, allow_local=True)
@@ -125,7 +127,7 @@ def build(out: Path, version: str, commit: str, versions_md: Path, notice: Path,
     inventory = inv_mod.build_inventory(versions_md, notice, policy)  # raises on unapproved license
     bom = sbom_mod.build_bom(version, commit, versions_md, policy,
                              rendered if rendered is not None else sbom_mod.render_charts(),
-                             build=build_identity)
+                             dependency_root=dependency_root, build=build_identity)
     tpl_mod = _load("release_third_party_licenses", "scripts/release/third_party_licenses.py")
     third_party = tpl_mod.render_from_root(versions_md.parent, versions_md, notice, policy)
     # Same generator functions as the committed docs/drift gate; renders both charts via helm (CI pin v3.16.4).
@@ -172,8 +174,9 @@ def check_asset_inventory(assets: object, assets_md: str, asset_mod) -> None:
 def verify(bundle: Path, expect_commit: str | None = None, repo_root: Path = REPO_ROOT, *,
            notice: Path | None = None, license_file: Path | None = None,
            versions_md: Path | None = None, policy: Path | None = None, asset_md: Path | None = None,
-           allow_local_build: bool = False) -> None:
+           allow_local_build: bool = False, dependency_root: Path | None = None) -> None:
     # Overrides exist so `build` can verify against the exact inputs it built from (default: repo_root).
+    dependency_root = dependency_root or repo_root
     notice = notice or repo_root / NOTICE_NAME
     license_file = license_file or repo_root / LICENSE_NAME
     versions_md = versions_md or repo_root / "VERSIONS.md"
@@ -271,6 +274,7 @@ def verify(bundle: Path, expect_commit: str | None = None, repo_root: Path = REP
                             for p in c.get("properties", [])))
     if shipped != expected:
         raise EvidenceError("SBOM VERSIONS.md components do not match the checked-out VERSIONS.md")
+    check_dependency_bindings(bom, sbom_mod, dependency_root, versions_md)
     # Deterministic and helm-free, so (unlike the asset inventory) it is regenerated from the checkout.
     tpl_mod = _load("release_third_party_licenses", "scripts/release/third_party_licenses.py")
     try:
@@ -280,6 +284,30 @@ def verify(bundle: Path, expect_commit: str | None = None, repo_root: Path = REP
         raise EvidenceError(f"cannot regenerate {THIRD_PARTY} from the checkout: {exc}") from exc
     if shipped_tpl != expected_tpl.encode("utf-8"):
         raise EvidenceError(f"{THIRD_PARTY} differs from its regeneration from the checkout (verify from the release commit)")
+
+
+def _by_source(bom: dict, source: str) -> dict[str, dict]:
+    return {c["bom-ref"]: c for c in bom["components"]
+            if any(p.get("name") == "beluga:source" and p.get("value") == source for p in c.get("properties", []))}
+
+
+def check_dependency_bindings(bom: dict, sbom_mod, dependency_root: Path, versions_md: Path) -> None:
+    """D-UPS-27: the SBOM's lock-file SHA-256 bindings and VERSIONS.md image pins must equal their recomputation
+    from the checkout, so the attested SBOM names exactly the dependency set of the release commit."""
+    try:
+        expected_locks = {c["bom-ref"]: c for c in sbom_mod.lock_file_components(dependency_root, versions_md)}
+        expected_images = {c["bom-ref"]: c for c in sbom_mod.versions_image_components(versions_md)}
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise EvidenceError(f"cannot recompute the dependency bindings from the checkout: {exc}") from exc
+    for label, shipped, expected in (("dependency lock file", _by_source(bom, sbom_mod.LOCK_SOURCE), expected_locks),
+                                     ("VERSIONS.md image pin", _by_source(bom, sbom_mod.VERSIONS_PIN_SOURCE),
+                                      expected_images)):
+        missing = sorted(set(expected) - set(shipped))
+        extra = sorted(set(shipped) - set(expected))
+        changed = sorted(ref for ref in set(expected) & set(shipped) if expected[ref] != shipped[ref])
+        if missing or extra or changed:
+            raise EvidenceError(f"SBOM {label} bindings do not match the checkout (verify from the release commit): "
+                                f"missing {missing}, unexpected {extra}, differing {changed}")
 
 
 def same_run(published: Path, rebuilt: Path) -> None:
@@ -312,6 +340,55 @@ def same_run(published: Path, rebuilt: Path) -> None:
     print(f"published release matches this workflow run (run_attempt {old_attempt} -> {new_attempt})")
 
 
+ATTEST_ACTION = "actions/attest-build-provenance@"
+BUNDLE_GLOB = "dist/evidence/*"
+VERIFY_LOOP = re.compile(r'(?m)^\s*for f in dist/evidence/\*; do\s*$')
+VERIFY_CALL = re.compile(r'gh attestation verify "\$f" ')
+
+
+def check_release_workflow(path: Path = REPO_ROOT / RELEASE_WORKFLOW) -> None:
+    """D-UPS-27: the release job attests every bundle file (SHA256SUMS included) and verifies each published asset.
+
+    Required shape of the `release` job: exactly one attest-build-provenance step, after the offline evidence verify,
+    whose only subject input is `subject-path: dist/evidence/*`; then a step looping `gh attestation verify` over
+    that same glob; then the publish step uploading that glob. `subject-checksums` (the checksum file's own digest is
+    never a subject) or any narrower subject fails."""
+    try:
+        import yaml
+    except ImportError as exc:
+        raise EvidenceError("PyYAML is required to check the release workflow") from exc
+    try:
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        steps = doc["jobs"]["release"]["steps"]
+    except (OSError, UnicodeError, yaml.YAMLError, KeyError, TypeError) as exc:
+        raise EvidenceError(f"cannot read the release job steps from {path}: {exc!r}") from exc
+    if not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps):
+        raise EvidenceError(f"{path}: release job steps malformed")
+
+    def runs(step: dict) -> str:
+        return step.get("run") if isinstance(step.get("run"), str) else ""
+    attest = [i for i, step in enumerate(steps) if str(step.get("uses", "")).startswith(ATTEST_ACTION)]
+    if len(attest) != 1:
+        raise EvidenceError(f"{path}: release job needs exactly one {ATTEST_ACTION} step, found {len(attest)}")
+    with_ = steps[attest[0]].get("with") or {}
+    if not isinstance(with_, dict):
+        raise EvidenceError(f"{path}: the attestation step's `with` is malformed")
+    subjects = {key for key in with_ if str(key).startswith("subject-")}
+    if subjects != {"subject-path"} or str(with_["subject-path"]).split() != [BUNDLE_GLOB]:
+        raise EvidenceError(f"{path}: the attestation must take `subject-path: {BUNDLE_GLOB}` as its only subject so "
+                            f"SHA256SUMS and every published file are attested (got {dict(with_)!r}) (D-UPS-27)")
+    offline = [i for i, step in enumerate(steps) if "make release-evidence-verify" in runs(step)]
+    verify = [i for i, step in enumerate(steps) if VERIFY_LOOP.search(runs(step)) and VERIFY_CALL.search(runs(step))]
+    publish = [i for i, step in enumerate(steps) if "gh release create" in runs(step) and BUNDLE_GLOB in runs(step)]
+    if not offline or offline[0] > attest[0]:
+        raise EvidenceError(f"{path}: the offline evidence verify must run before the attestation (D-UPS-27)")
+    if not verify or verify[0] < attest[0]:
+        raise EvidenceError(f"{path}: after the attestation a step must run `gh attestation verify \"$f\"` for every "
+                            f"`{BUNDLE_GLOB}` file (D-UPS-27)")
+    if not publish or publish[0] < verify[0]:
+        raise EvidenceError(f"{path}: the release must publish `{BUNDLE_GLOB}` after verifying its attestation")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -330,6 +407,10 @@ def main() -> int:
     v.add_argument("--expect-commit")
     v.add_argument("--repo-root", type=Path, default=REPO_ROOT, help="checkout of the release commit (default: this repo)")
     v.add_argument("--allow-local-build", action="store_true", help="accept a dry-run bundle (builder: local)")
+    v.add_argument("--dependency-root", type=Path,
+                   help="tree whose dependency lock files the SBOM must bind (D-UPS-27; default: --repo-root)")
+    w = sub.add_parser("check-workflow", help="D-UPS-27: the release job attests and verifies every bundle file")
+    w.add_argument("workflow", type=Path, nargs="?", default=REPO_ROOT / RELEASE_WORKFLOW)
     r = sub.add_parser("same-run", help="re-run check: published release assets vs this run's bundle")
     r.add_argument("published", type=Path)
     r.add_argument("rebuilt", type=Path)
@@ -344,11 +425,15 @@ def main() -> int:
             # so compare with that one (LICENSE: build copies this repository's)
             verify(args.out, args.commit, args.versions.parent, asset_md=args.versions.parent / "docs" / ASSET_MD,
                    notice=args.notice, license_file=REPO_ROOT / LICENSE_NAME, versions_md=args.versions,
-                   policy=args.policy, allow_local_build=args.build_identity == "local")
+                   policy=args.policy, allow_local_build=args.build_identity == "local", dependency_root=REPO_ROOT)
             print(f"evidence bundle build PASS (output: {args.out})")
         elif args.cmd == "verify":
-            verify(args.bundle, args.expect_commit, args.repo_root, allow_local_build=args.allow_local_build)
+            verify(args.bundle, args.expect_commit, args.repo_root, allow_local_build=args.allow_local_build,
+                   dependency_root=args.dependency_root)
             print(f"evidence bundle verify PASS ({args.bundle})")
+        elif args.cmd == "check-workflow":
+            check_release_workflow(args.workflow)
+            print(f"release workflow attestation shape PASS ({args.workflow})")
         else:
             same_run(args.published, args.rebuilt)
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, AttributeError, ImportError, subprocess.SubprocessError) as exc:  # SbomError is a ValueError; SubprocessError = helm failure in build

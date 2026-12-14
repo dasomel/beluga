@@ -1076,7 +1076,54 @@
     digest를 갖는 편이 좋다. 롤백 재현성은 여전히 고정되지 않은 입력(러너 이미지, Node 마이너)과 어떤 저장소 파일도
     열거하지 않는 이미지에 묶인다; 격리와 되돌리기는 검토되고 시험 가능한 경로를 주지만 비트 단위로 같은 재빌드는 아니다.
 
-**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13·D-UPS-15·D-UPS-16·D-UPS-17·D-UPS-18·D-UPS-19·D-UPS-20·D-UPS-21·D-UPS-22·D-UPS-23·D-UPS-24·D-UPS-25·D-UPS-26 이후): 고정된 버전이 침해되었는지 여부(D-UPS-26 격리 게이트는 사람이 추가한 항목만 강제)와 스캔하는 어떤 잠금도 나열하지 않는 의존성, digest 고정된 차트 이미지·Dockerfile 베이스·부트스트랩 이미지의 바이트(저장소 게이트는 배포 digest, Dockerfile 베이스 digest, 부트스트랩 이미지 digest를 `VERSIONS.md` 기록에 묶지만 이미지 바이트를 가져오지는 않음), SHA-256으로 잠긴 업스트림 매니페스트·차트·k3s 바이너리 안의 배포되는 태그만 있는 이미지 29개(나열 31개 중 2개는 Barman 오버레이가 digest로 대체; 인벤토리만 있고 고정 안 됨: 소유자 결정 D9),
+- **D-UPS-27, 릴리스 출처 증명 폐쇄(#103 인수 기준 5, 2026-12-14):** 증명된 릴리스를 정확한 의존성 집합에 잇고
+  체크섬 매니페스트도 증명한다. 버전·태그·digest 변경은 없다.
+  - *닫은 공백:* `release.yml`은 `subject-checksums: dist/evidence/SHA256SUMS`로 증명해, 나열된 파일은 모두 증명
+    대상이었지만 `SHA256SUMS` 자체는 아니었다. SBOM은 잠금에서 읽은 패키지를 나열했지만 잠금 파일 자체를 해시로
+    가리키지 않았고, `VERSIONS.md` 이미지 고정은 SBOM 구성요소가 아니어서 출처 사슬이 "이 의존성 집합"이 아니라
+    "이 SBOM"에서 끝났다.
+  - *SBOM(`scripts/release/generate_sbom.py`):* 모든 의존성 잠금 파일이 SHA-256을 가진 `file` 구성요소
+    `lock-file:<경로>`다(`beluga:source: dependency-lock`, `beluga:lock-kind`). 이 집합은 새 목록이 아니다:
+    D-UPS-26 격리 게이트가 스캔하는 파일(`check-quarantine.py`의 `dependency_lock_files`, 이제 공유:
+    `configs/upstream-artifacts.sha256`, requirements·constraints·`.in`·pylock 파일, `pylock*.toml`,
+    `package-lock.json`/`npm-shrinkwrap.json`; 산문과 `docs/` 제외)에 `check-pin-enforcement.py`의 이미지 잠금 두
+    개(`scripts/ci/bootstrap-upstream-images.yaml`, `VERSIONS.md`)를 더한 것이다. 이 커밋에서 21개. 업스트림·PyPI·npm
+    분류가 비거나 이미지 잠금이 없으면 생성이 닫힌 채 실패한다. `VERSIONS.md`의 모든 이미지 고정은 `container`
+    구성요소 `image-pin:<repo:tag@sha256:...>`(`beluga:source: VERSIONS.md#image-pins`)이며 digest를 SHA-256 해시로,
+    그 고정을 담은 기록(`deployed`, `<Dockerfile> FROM`, `<경로> IMAGE`)을 함께 가진다. 고정 게이트 자체의 문법
+    (`VERSIONS_PIN`, `load_base_pins`, `load_image_records`)으로 읽으며 이 커밋에서 digest 고정 34개다. 어떤 기록도
+    digest로 고정하지 않은 이미지 열의 `repo:tag`(이 커밋에서 4개: Strimzi·CNPG·Flink 오퍼레이터와 `ldapium-ui`)는
+    `beluga:image-pinning: tag-only`로 해시 없이 나열한다. digest를 지어내지 않는다. digest로 고정된 렌더 차트
+    이미지도 이제 digest를 SHA-256 해시로 가진다. `validate_bom`은 잠금 바인딩과 이미지 고정이 하나 이상 있고, 잠금
+    바인딩마다 올바른 SHA-256이 정확히 하나이며, 모든 컨테이너의 해시가 digest와 같을 것(태그만 있는 참조는 해시 없음)을
+    요구한다.
+  - *검증(`scripts/release/evidence_bundle.py verify`):* 릴리스 커밋의 체크아웃(`--repo-root`; 체크아웃이 아닌 트리에만
+    `--dependency-root`)에서 두 목록을 다시 계산하고, 빠지거나 더해지거나 다른 바인딩이 있으면 `bom-ref`를 지명하며
+    실패한다. 변조된 잠금 파일, 추가·삭제된 잠금 파일, 빠지거나 바뀐 SBOM 바인딩, 지워진 digest, 태그만 있는 이미지에
+    지어낸 digest, 바뀐 `VERSIONS.md` digest가 모두 실패한다.
+  - *증명(`.github/workflows/release.yml`):* `subject-path: dist/evidence/*`로 `SHA256SUMS`와 다른 모든 번들 파일이
+    한 증명의 대상이다. 그 앞의 오프라인 검증이 디렉터리에 정확히 `SHA256SUMS`와 그것이 나열한 파일만 있음을 이미
+    요구하고, 게시 단계가 같은 glob을 올리므로 증명 집합이 곧 게시 집합이다. `Verify provenance attestation`은 그
+    glob 전체에 `gh attestation verify`를 돈다(이전에는 `SHA256SUMS`를 빠뜨린 패턴 목록). `evidence_bundle.py`의
+    `check_release_workflow`(`check-workflow` 하위 명령)가 이 형태를 지킨다: 증명 단계 하나, `subject-path:
+    dist/evidence/*`만, 오프라인 검증 뒤, 이어서 같은 glob의 검증 루프와 게시. 액션은 같은 고정 SHA이며 새 액션은 없다.
+  - *설계와 대안:* `SHA256SUMS`만을 위한 두 번째 증명 단계는 기각했다: 게시 glob에 대한 증명 하나가 "증명 = 게시"를
+    구조로 유지한다. 잠금 파일은 메타데이터 속성이 아니라 file 구성요소로 묶어 표준 CycloneDX 리더가 해시를 본다.
+    이미지 고정은 렌더가 아니라 `VERSIONS.md`에서 읽는다: 고정 게이트가 이미 렌더된 각 digest가 `VERSIONS.md` 기록과
+    같음을 증명한다(D-UPS-15/16/17).
+  - *테스트:* `tests/test_release_evidence.py`의 `ProvenanceClosureTests`(12건, `make validate`에서 실행): 실제 잠금
+    집합이 격리 게이트 목록과 이미지 잠금 두 개에 파일 SHA-256을 더한 것과 같음; 실제 이미지 고정은 digest를, 태그만
+    있는 이미지는 해시를 갖지 않음; 잠금 사본 트리에 대해 번들이 검증되고 하나를 변조·추가·삭제하면 실패; SBOM
+    바인딩 변경·삭제, digest 제거, 지어낸 digest, 바뀐 `VERSIONS.md` digest는 실패; digest 고정이 없거나 잠금 분류가
+    빠지면 생성 실패; 실제 `release.yml`은 워크플로 검사를 통과하고 여섯 변형(체크섬 파일만, 두 입력, 더 좁은 glob,
+    `SHA256SUMS` 없는 명시 목록, 좁힌 검증 루프, 증명 없음)과 오프라인 검증 앞으로 옮긴 증명 단계는 실패.
+  - *증명하지 않는 것:* 증거는 정적·로컬뿐이다; 증명 형태는 다음 릴리스 태그에서 처음 실행된다. SBOM은 잠금 파일을
+    묶을 뿐 잠금이 나열하지 않는 것(이미지 내용, apt 패키지, 잠긴 업스트림 아티팩트 안의 배포되는 태그만 있는 이미지
+    29개 — 그 인벤토리 파일은 잠금으로만 묶임)은 다루지 않는다. 태그만 있는 `VERSIONS.md` 이미지 4개는 그대로다(고정은
+    소유자 결정). 검증에는 릴리스 커밋의 Git 체크아웃이 필요하다: Git이 없으면 잠금 목록이 디렉터리 순회로 바뀌어
+    추적되지 않는 파일도 찾고 실패한다.
+
+**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13·D-UPS-15·D-UPS-16·D-UPS-17·D-UPS-18·D-UPS-19·D-UPS-20·D-UPS-21·D-UPS-22·D-UPS-23·D-UPS-24·D-UPS-25·D-UPS-26·D-UPS-27 이후): 고정된 버전이 침해되었는지 여부(D-UPS-26 격리 게이트는 사람이 추가한 항목만 강제)와 스캔하는 어떤 잠금도 나열하지 않는 의존성, digest 고정된 차트 이미지·Dockerfile 베이스·부트스트랩 이미지의 바이트(저장소 게이트는 배포 digest, Dockerfile 베이스 digest, 부트스트랩 이미지 digest를 `VERSIONS.md` 기록에 묶지만 이미지 바이트를 가져오지는 않음), SHA-256으로 잠긴 업스트림 매니페스트·차트·k3s 바이너리 안의 배포되는 태그만 있는 이미지 29개(나열 31개 중 2개는 Barman 오버레이가 digest로 대체; 인벤토리만 있고 고정 안 됨: 소유자 결정 D9),
 apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증). Vagrant 박스는 고정되었고 `scripts/up.sh` 사전 점검이 잠금과 대조한다(D-UPS-13). Vagrant 자체는 카탈로그 checksum을 검증한다.
 
 **다음 단계(이번 범위 밖):**
@@ -1085,7 +1132,7 @@ apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증
    강제한다([security-gates-ko.md](security-gates-ko.md)의 G25); 예외 베이스라인은 비어 있다. 릴리스 외 목록은 잡별 StepSecurity
    insights를 쓸 수 없어 각 잡의 스텝·스크립트·Dockerfile에서 정적으로 도출했으며, 첫 라이브 검증은 이 PR 자신의 CI 실행이다.
    `release.yml` 목록은 v0.1.0, v0.2.0 릴리스 실행의 audit 로그에서 가져왔고(3.5절), 다음 릴리스에서 처음 검증된다.
-2. **D-UPS-11 완료:** 업스트림 잠금, Dockerfile 고정 Flink jar 4개, 런타임 Python 잠금 및 해시된 CI requirements를 릴리스 SBOM에 추가했다. `release.yml`의 `subject-checksums`는 `SHA256SUMS`에 나열된 파일(`sbom.cdx.json` 포함)을 증명한다. `SHA256SUMS` 자체는 증명하지 않는다. 이미지 내용과 설치 프로그램이 다운로드하는 아티팩트는 아직 열거하지 않는다.
+2. **D-UPS-11 완료:** 업스트림 잠금, Dockerfile 고정 Flink jar 4개, 런타임 Python 잠금 및 해시된 CI requirements를 릴리스 SBOM에 추가했다. `release.yml`의 `subject-checksums`는 `SHA256SUMS`에 나열된 파일(`sbom.cdx.json` 포함)을 증명했고, `SHA256SUMS` 자체는 D-UPS-27(`subject-path: dist/evidence/*`) 전까지 증명하지 않았다. 이미지 내용과 설치 프로그램이 다운로드하는 아티팩트는 아직 열거하지 않는다.
 3. **D-UPS-12 완료(#103):** 릴리스 SBOM이 `manager/package-lock.json`의 Beluga Manager npm 프로덕션 의존성(이 커밋 기준 73개, `THIRD-PARTY-LICENSES`와 같은 선택: `dev`·`link`·`@beluga-manager/*` 제외)을 `pkg:npm` purl, 락의 SHA-512 integrity(hex), `registry.npmjs.org` tarball URL, `beluga:scope=manager-runtime`으로 열거하고, dbt CI 락 `requirements-dbt-ci.txt`도 (`beluga:scope=ci`) 열거한다. purl은 npm 이름을 소문자로 쓰고, optional·`devOptional` 패키지는 `scope: optional`이다. integrity가 없거나 SHA-512가 아니거나, SRI base64 인코딩이 정규형이 아니거나, 버전이 없거나, 패키지 이름이 올바르지 않거나, tarball이 `https://registry.npmjs.org/`에서 resolve되지 않으면 생성이 실패한다(fail closed). npm dev 의존성과 `requirements-research.txt`는 릴리스 입력이 아니어서 제외한다. `manager-ci.yml`이 만드는 `cyclonedx-npm` SBOM은 CI 아티팩트이며 릴리스 증거 번들의 일부가 아니다.
 4. **D-UPS-13 완료(#103):** Vagrant 박스를 정확한 버전으로 고정하고, provider별 `.box` SHA-256을 잠금에 두고, `scripts/up.sh`의 카탈로그 사전 점검, 정적 게이트, 릴리스 SBOM 컴포넌트를 추가했다(위 D-UPS-13 항목 참고).
 5. **D-UPS-14 완료(#103):** Flink 이미지의 검증 다운로드 `RUN`을 모든 PR에서 fail-closed 형태로 묶고, 오프라인
@@ -1127,7 +1174,10 @@ apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증
 17. **D-UPS-26(#103):** 검토된 격리 목록(`policies/quarantine.yaml`, 비어 있음)의 항목은 업스트림 아티팩트·이미지·PyPI·
    npm·액션 고정값이 정확히 일치하는 동안 `make validate`를 실패시키며, 실제 고정값에 대한 내장 자체 시험과
    `RELEASING-ko.md` "침해된 의존성" 런북이 있다(위 D-UPS-26 항목 참고).
-18. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
+18. **D-UPS-27(#103):** 릴리스 SBOM이 모든 의존성 잠금 파일을 SHA-256으로 묶고 모든 `VERSIONS.md` 이미지 고정을
+   digest와 함께 나열하며(태그만 있는 것은 표시, 해시 없음), 검증이 둘 다 체크아웃에서 다시 계산하고, 증명이
+   `SHA256SUMS`와 다른 모든 자산을 덮는다(위 D-UPS-27 항목 참고).
+19. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
 
 ### D-UPS-8: Pod 시작 시 해시 검증 Python 잠금 파일 (2026-12-03)
 
@@ -1223,8 +1273,8 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 | 모든 릴리스 입력이 불변이며 감사 가능하다 | **부분(Partial)** | 불변이며 기록됨: 매니페스트 11개, jar 4개, Helm 차트 3개, CI PyYAML, SHA 고정 actions, D-UPS-8 런타임 Python 잠금 4개, 이전에 태그만 있던 차트 이미지 저장소 18개(D-UPS-10). 불변이 아님: 러너 이미지, Node 마이너. Vagrant 박스는 정확한 버전과 `.box` SHA-256으로 고정됨(D-UPS-13) |
 | 의존성 무결성 불일치가 CI를 실패시킨다 | **부분(Partial)** | 매니페스트 불일치는 픽스처로 오프라인 테스트됨(G15), 원격 Helm 차트 참조는 게이트가 거부함. Flink jar(D-UPS-14): 실제 해시 불일치는 `images/flink/**`를 바꾸는 PR에서 이미지 빌드가 빌드 시점에 실패시킴(Flink Image 워크플로, 경로 필터); 모든 PR에서 `make validate`가 Dockerfile을 fail-closed 형태(다운로드마다 해시 줄 하나, 같은 `set -e` `RUN`에서 다운로드 뒤 `sha256sum -c`, 무력화 없음)와 파일 허용 목록(`ARG`·`LABEL`·`USER`·검증 다운로드 `RUN`만 있는 digest 고정 단일 스테이지, 그래서 검사 앞에 실행되거나 뒤에 쓰는 것이 없음)으로 묶고, 오프라인 테스트가 jar를 바꿔치기해 검사가 실패함을 보임. 이미지(D-UPS-15): 모든 PR에서 부트스트랩 루트 진입점에서 닿는 모든 Application의 자체 `valueFiles`(Vagrant 기본, full 프로파일, Kakao; ArgoCD 디렉터리·Kustomize 의미로 추적)로 렌더한 배포 이미지 참조 26개 각각이 `VERSIONS.md`에 고정된 digest를 정확히 가져야 하며, 테스트가 차트 값·템플릿·DAG·values 오버레이(`values-kakao.yaml`, `gitops/values/*`)·`VERSIONS.md`의 digest를 바꿔 게이트가 실패함을 보임. Dockerfile 베이스(D-UPS-16): Dockerfile 5개의 외부 베이스 7개 각각이 `VERSIONS.md`의 Dockerfile별 기록과 같아야 하며, 테스트가 각 digest를 바꿔 실패함을 보임. 남은 것: CI는 이미지 바이트를 가져오지 않음(pull 시 런타임과 BuildKit이 digest와 대조), Flink jar 바이트는 경로 필터 이미지 빌드에서만 대조, 부트스트랩 설치 이미지(Barman 오버레이, 오퍼레이터 매니페스트, `busybox:1.36` DNS 점검)는 digest 잠금 밖 |
 | 악성 패키지나 빌드 스크립트가 제한 없는 CI 이그레스를 쓸 수 없다 | **부분(Partial)** | D-CI-EGRESS-1: 릴리스 외 모든 잡이 허용 목록 밖 이그레스를 차단(G25). 목록은 정적으로 도출했고 잡 자신의 실행으로 처음 검증된다; `release.yml` 목록은 audit 모드 릴리스 실행 두 건에서 가져왔고 block 모드로는 다음 릴리스에서 처음 검증된다. 허용된 호스트(예: `registry.npmjs.org`, `ghcr.io`)로는 여전히 데이터를 내보낼 수 있음 |
-| 빌드 시점 의존성 목록이 릴리스 SBOM에 포함된다 | **부분(Partial)** | D-UPS-11은 업스트림 매니페스트/차트 아카이브 잠금, Flink jar 4개, 런타임 Python 잠금 및 CI requirements를 추가하고, D-UPS-12는 Manager npm 프로덕션 의존성(`manager/package-lock.json`)과 dbt CI 락을 추가한다. 아직 열거하지 않는 것: 이미지 내용/전이 패키지, 설치 프로그램이 내려받는 아티팩트, apt 패키지와 Vagrant 박스 내부(박스 파일 자체는 D-UPS-13부터 열거), npm dev 의존성(`requirements-research.txt`는 릴리스 입력이 아님). `subject-checksums`는 `SHA256SUMS`에 나열된 파일(`sbom.cdx.json` 포함)을 증명하며, `SHA256SUMS` 자체는 증명하지 않는다. |
-| 출처(provenance)가 소스 -> 의존성 집합 -> 빌더 -> 아티팩트 다이제스트를 잇는다 | **미충족(Not met)** | 증명(attestation) 대상은 `subject-checksums`로 `SHA256SUMS`에 나열된 증거 파일이다(`SHA256SUMS` 자체는 증명 대상이 아님) ([`release.yml:200-203`](../.github/workflows/release.yml#L200-L203)); 의존성 집합도, 배포된 이미지 다이제스트도 없음. #100 및 #10 제안 참고 |
+| 빌드 시점 의존성 목록이 릴리스 SBOM에 포함된다 | **부분(Partial)** | D-UPS-11은 업스트림 매니페스트/차트 아카이브 잠금, Flink jar 4개, 런타임 Python 잠금 및 CI requirements를 추가하고, D-UPS-12는 Manager npm 프로덕션 의존성(`manager/package-lock.json`)과 dbt CI 락을 추가한다. 아직 열거하지 않는 것: 이미지 내용/전이 패키지, 설치 프로그램이 내려받는 아티팩트, apt 패키지와 Vagrant 박스 내부(박스 파일 자체는 D-UPS-13부터 열거), npm dev 의존성(`requirements-research.txt`는 릴리스 입력이 아님). D-UPS-27부터 모든 의존성 잠금 파일도 SHA-256으로 묶이고, 모든 `VERSIONS.md` 이미지 고정이 digest를 가진 컨테이너 구성요소다(태그만 있는 이미지 4개는 표시, 해시 없음). |
+| 출처(provenance)가 소스 -> 의존성 집합 -> 빌더 -> 아티팩트 다이제스트를 잇는다 | **부분(Partial)** | D-UPS-27부터(0절): 증명 하나(`subject-path: dist/evidence/*`)가 `SHA256SUMS`와 게시되는 모든 자산을 덮고, 각각 릴리스 워크플로와 태그에 대해 `gh attestation verify`로 검증한다(빌더, 소스); 증명된 SBOM은 모든 의존성 잠금 파일을 SHA-256으로, 모든 `VERSIONS.md` 이미지 고정을 digest로 묶고, `evidence_bundle.py verify`가 릴리스 체크아웃에서 둘 다 다시 계산한다(의존성 집합). 남은 것: 다음 릴리스 태그가 실행할 때까지 정적·로컬 증거뿐; 태그만 있는 `VERSIONS.md` 이미지 4개와 잠긴 업스트림 아티팩트 안의 태그만 있는 이미지 29개에는 digest가 없음; 이미지 내용은 열거하지 않음. 기준선: 증명 대상은 `subject-checksums`로 `SHA256SUMS`에 나열된 파일이었고(`SHA256SUMS` 자체는 아님) 의존성 집합은 없었다 |
 | 침해된 패키지의 롤백이 재현 가능하다 | **부분(Partial)** | D-UPS-26부터(0절): 검토된 격리 목록(`policies/quarantine.yaml`)이 격리된 업스트림 아티팩트·이미지·PyPI·npm 버전이나 액션 SHA의 정확한 고정마다 `make validate`를 실패시키고, `RELEASING-ko.md` "침해된 의존성"이 절차(격리, 고정값 교체, 리뷰, 동기화, `imageID` 확인, 자격 증명 교체)를 준다. 남은 것: 재빌드가 비트 단위로 같지 않고(러너 이미지, Node 마이너, 어떤 저장소 파일도 열거하지 않는 이미지) 항목은 누군가 추가해야 한다. 2026-10-07 기준: 롤백은 `git revert`와 Argo CD 동기화([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); 격리 목록도, yank된 버전 절차도 없고, 업스트림 매니페스트·차트가 들여오는 이미지는 저장소가 열거하거나 digest로 고정하지 않음(차트 자체 이미지는 D-UPS-10부터 digest 고정); 런타임 Python 패키지는 D-UPS-8 해시 잠금을 사용 |
 | 오프라인 / 에어갭 프로파일이 승인된 번들만 사용한다 | **미충족(Not met)** | 그런 프로파일이 없음; 1절의 모든 단계가 네트워크에 접근함. 증거 번들 검증은 오프라인이지만 아티팩트 확보는 아님 |
 | 음성 테스트: 의존성 바꿔치기, yank된 버전, 예기치 않은 이그레스 | **부분(Partial)** | 바꿔치기는 매니페스트 헬퍼(음성 픽스처 7개), Flink jar(D-UPS-14: 틀린 바이트, 파일 없음, 한 바이트 뒤집기), 배포 이미지 digest(D-UPS-15: 참조 26개 각각, 그리고 모든 Application의 실제 렌더를 거친 차트 값·템플릿·DAG·values 오버레이·`VERSIONS.md` 수정), Dockerfile 베이스 digest(D-UPS-16: 베이스 7개 각각, `ARG` 기본값, `VERSIONS.md` 기록 수정). yank된 버전(D-UPS-26): 생태계마다 실제 고정값을 격리하면 게이트가 실패하며, `tests/test_quarantine.py`와 매 `make validate`의 게이트 내장 자체 시험에 있다. 이그레스: D-CI-EGRESS-1이 실행 시 차단하지만 차단된 호출을 보이는 픽스처는 없다 |

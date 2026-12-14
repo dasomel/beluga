@@ -281,6 +281,47 @@ def is_pypi_file(rel: str) -> bool:
     return "/pylock/" in f"/{rel}" and name.endswith((".txt", ".in", ".constraints"))
 
 
+def is_pylock_toml(rel: str) -> bool:
+    return re.fullmatch(r"pylock(?:\.[^/]+)?\.toml", rel.rsplit("/", 1)[-1]) is not None
+
+
+def is_npm_lock(rel: str) -> bool:
+    return rel.rsplit("/", 1)[-1] in ("package-lock.json", "npm-shrinkwrap.json")
+
+
+def skipped(rel: str, quarantine_rel: str = str(QUARANTINE)) -> bool:
+    """Prose and the quarantine list itself are not scanned (module docstring)."""
+    return rel == quarantine_rel or rel.startswith("docs/") or (rel.endswith(".md") and rel != "VERSIONS.md")
+
+
+def lock_kind(rel: str) -> str | None:
+    """The dependency lock class this gate scans a file as, or None (one rule for this gate and the release SBOM)."""
+    if rel == UPSTREAM_LOCK.as_posix():
+        return "upstream-artifact"
+    if is_pypi_file(rel):
+        return "pypi"
+    if is_pylock_toml(rel):
+        return "pylock-toml"
+    if is_npm_lock(rel):
+        return "npm"
+    return None
+
+
+def dependency_lock_files(root: Path) -> list[tuple[str, str]]:
+    """D-UPS-27: (repository-relative path, lock kind) of every dependency lock file this gate scans, sorted.
+
+    The release SBOM binds each by SHA-256 and the evidence verifier recomputes the same list from the checkout, so
+    the quarantine gate and the release provenance share one definition of "the dependency lock files"."""
+    root = Path(root)
+    found = []
+    for path in listed_files(root):
+        rel = path.relative_to(root).as_posix()
+        kind = None if skipped(rel) else lock_kind(rel)
+        if kind:
+            found.append((rel, kind))
+    return sorted(found)
+
+
 @dataclass
 class Scan:
     root: Path
@@ -303,7 +344,7 @@ def scan_repo(root: Path, quarantine_rel: str = str(QUARANTINE)) -> Scan:
     pypi_files = npm_files = workflow_files = pylock_toml = 0
     for path in listed_files(root):
         rel = path.relative_to(root).as_posix()
-        if rel == quarantine_rel or rel.startswith("docs/") or (rel.endswith(".md") and rel != "VERSIONS.md"):
+        if skipped(rel, quarantine_rel):
             continue
         try:
             if path.stat().st_size > MAX_BYTES:
@@ -329,10 +370,10 @@ def scan_repo(root: Path, quarantine_rel: str = str(QUARANTINE)) -> Scan:
                 m = REQ_LINE.match(line)
                 if m and not line.lstrip().startswith(("-", "#")):
                     scan.pypi_pins.append((rel, n, pep503(m.group(1)), m.group(2)))
-        if re.fullmatch(r"pylock(?:\.[^/]+)?\.toml", name):
+        if is_pylock_toml(rel):
             pylock_toml += 1
             scan_pylock_toml(scan, rel, text)
-        if name in ("package-lock.json", "npm-shrinkwrap.json"):
+        if is_npm_lock(rel):
             npm_files += 1
             scan_npm_lock(scan, rel, text)
         if (rel.startswith(".github/workflows/") and name.endswith((".yml", ".yaml"))) or \

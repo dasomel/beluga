@@ -25,7 +25,7 @@
 | 영역 | 사실 | 출처 |
 |---|---|---|
 | 릴리스 증거 무결성(존재) | 릴리스 번들(SBOM, 라이선스 인벤토리, 자산 인벤토리, NOTICE, LICENSE, `manifest.json`)은 다른 모든 파일에 대한 `SHA256SUMS`를 가지며, 오프라인 `verify`가 체크섬을 다시 계산하고 누락, 추가, 변조, 파싱 불가 파일에서 fail closed | [`evidence_bundle.py:2-15`](../scripts/release/evidence_bundle.py#L2-L15) |
-| 릴리스 증거 증명(존재) | 릴리스 워크플로가 `SHA256SUMS`에 대한 빌드 출처 증명을 만들고 파일별로 검증 | [`release.yml:200-214`](../.github/workflows/release.yml#L200-L214) |
+| 릴리스 증거 증명(존재) | 릴리스 워크플로가 `SHA256SUMS`를 포함한 모든 번들 파일에 대한 빌드 출처 증명을 만들고(D-UPS-27) 게시 파일별로 검증 | [`release.yml:203-223`](../.github/workflows/release.yml#L203-L223) |
 | 해당 메커니즘의 범위 | 릴리스 산출물만. 런타임 보안 이벤트는 다루지 않으며 번들 빌더에는 타임스탬프 필드가 없음(시간 문서 2.1 참조) | [`evidence_bundle.py:2-15`](../scripts/release/evidence_bundle.py#L2-L15) |
 | 리서치 증거 레코드 | `record-evidence.py`는 명령당 스키마 검증된 레코드 하나를 추가; 고정 스칼라 키로 원시 로그 구조를 배제 | [`record-evidence.py:1-3`](../scripts/research/record-evidence.py#L1-L3), [`:55`](../scripts/research/record-evidence.py#L55), [`:137`](../scripts/research/record-evidence.py#L137) |
 | QA 보고서 | 릴리스 QA 보고서는 다섯 범주의 증거를 요구하고 승인 메타데이터와 함께 면제를 기록 | [`generate_release_qa_report.py:19-22`](../scripts/generate_release_qa_report.py#L19-L22) |

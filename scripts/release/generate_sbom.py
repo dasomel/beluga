@@ -10,7 +10,12 @@ and the Vagrant box (configs/cluster.env BOX_NAME/BOX_VERSION/BOX_URL, one compo
 It does not scan image contents (transitive packages) and leaves out npm dev dependencies and
 requirements-research.txt (not release inputs). Hashes and artifact versions come from
 repository lock/source files; Python and npm purls are deterministically derived from locked
-names and versions. Images pinned by digest carry `beluga:image-digest`.
+names and versions. Images pinned by digest carry `beluga:image-digest` and that digest as a SHA-256 hash.
+D-UPS-27 (#103 criterion 5) links the release to the exact dependency set: every dependency lock file (the set the
+quarantine gate scans, plus the image locks bootstrap-upstream-images.yaml and VERSIONS.md) is a `file` component
+bound by its SHA-256 (`beluga:source: dependency-lock`), and every VERSIONS.md image pin is a `container` component
+(`beluga:source: VERSIONS.md#image-pins`) with its digest as a SHA-256 hash; tag-only images are listed as
+`beluga:image-pinning: tag-only` without a hash. evidence_bundle.py verify recomputes both from the checkout.
 Metadata carries the generator (`metadata.tools`), the source commit and the build identity
 (`beluga:build-*`: GitHub Actions run id, workflow ref, repository, runner; or `local`).
 No timestamp by default (determinism; the attestation carries the signing time) and no supplier
@@ -20,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import importlib.util
 import json
 import re
@@ -98,8 +104,10 @@ def image_components(rendered: str) -> list[dict]:
             # #10 3.2: the digest the chart pins (index digest for multi-arch images), i.e. what is deployed.
             props.append({"name": "beluga:image-digest", "value": digest})
         props.append({"name": "beluga:source", "value": "helm-template"})
-        comps.append({"type": "container", "bom-ref": f"image:{ref}", "name": name,
-                      "version": version, "properties": props})
+        comp = {"type": "container", "bom-ref": f"image:{ref}", "name": name, "version": version, "properties": props}
+        if digest:
+            comp["hashes"] = [{"alg": "SHA-256", "content": digest.split(":", 1)[1]}]
+        comps.append(comp)
     return comps
 
 
@@ -409,6 +417,128 @@ def vagrant_box_components(root: Path = REPO_ROOT) -> list[dict]:
     return comps
 
 
+def _load_quarantine_gate():
+    path = REPO_ROOT / "scripts/ci/check-quarantine.py"
+    spec = importlib.util.spec_from_file_location("check_quarantine_sbom", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # @dataclass resolves its module through sys.modules
+    spec.loader.exec_module(module)
+    return module
+
+
+def _load_pin_gate():
+    path = REPO_ROOT / "scripts/ci/check-pin-enforcement.py"
+    spec = importlib.util.spec_from_file_location("check_pin_enforcement_sbom", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+LOCK_SOURCE = "dependency-lock"
+VERSIONS_PIN_SOURCE = "VERSIONS.md#image-pins"
+
+
+def _lock_component(rel: str, kind: str, data: bytes) -> dict:
+    return {"type": "file", "bom-ref": f"lock-file:{rel}", "name": rel,
+            "hashes": [{"alg": "SHA-256", "content": hashlib.sha256(data).hexdigest()}],
+            "properties": [{"name": "beluga:lock-kind", "value": kind},
+                           {"name": "beluga:source", "value": LOCK_SOURCE}]}
+
+
+def lock_file_components(root: Path = REPO_ROOT, versions_md: Path | None = None) -> list[dict]:
+    """D-UPS-27: bind the exact dependency set by the SHA-256 of every lock file.
+
+    The dependency locks are the files the quarantine gate scans (check-quarantine.py dependency_lock_files: upstream
+    artifact lock, requirements / constraints / pylock files, PEP 751 pylock.toml, npm package-lock /
+    npm-shrinkwrap), plus the image locks of check-pin-enforcement.py: the upstream-artifact image inventory
+    (bootstrap-upstream-images.yaml) and VERSIONS.md (the image digest record; `versions_md`, default under `root`,
+    so it is the same file the VERSIONS.md and image-pin components are read from). Fails closed when any class is
+    empty or a file cannot be read."""
+    root = Path(root)
+    try:
+        locks = _load_quarantine_gate().dependency_lock_files(root)
+    except (OSError, ValueError) as exc:
+        raise SbomError(f"cannot list the dependency lock files: {exc}") from exc
+    kinds = {kind for _rel, kind in locks}
+    for required in ("upstream-artifact", "pypi", "npm"):
+        if required not in kinds:
+            raise SbomError(f"no {required} dependency lock file found under {root} (fail closed)")
+    pin_gate = _load_pin_gate()
+    images_rel = pin_gate.UPSTREAM_IMAGES_PATH.relative_to(REPO_ROOT).as_posix()
+    versions_rel = pin_gate.VERSIONS_PATH.relative_to(REPO_ROOT).as_posix()
+    sources = [(rel, kind, root / rel) for rel, kind in locks]
+    sources.append((images_rel, "image-lock", root / images_rel))
+    sources.append((versions_rel, "image-lock", Path(versions_md) if versions_md else root / versions_rel))
+    comps = []
+    for rel, kind, path in sources:
+        if path.is_symlink() or not path.is_file():
+            raise SbomError(f"dependency lock file missing or not a regular file: {rel}")
+        try:
+            data = path.read_bytes()
+        except OSError as exc:
+            raise SbomError(f"cannot read dependency lock file {rel}: {exc}") from exc
+        comps.append(_lock_component(rel, kind, data))
+    refs = [c["bom-ref"] for c in comps]
+    if len(refs) != len(set(refs)):
+        raise SbomError("a dependency lock file is listed twice")
+    return comps
+
+
+IMAGE_COLUMN_REF = re.compile(r"`([A-Za-z0-9][A-Za-z0-9./_-]*):([A-Za-z0-9._-]+)`")
+
+
+def versions_image_components(versions_md: Path) -> list[dict]:
+    """D-UPS-27: every image VERSIONS.md pins, as a container component, read with check-pin-enforcement's grammar.
+
+    Digest pins (deployed `repo:tag@sha256:` in table rows, `<Dockerfile> FROM <pin>` and `<path> IMAGE <pin>`
+    records) carry the digest as a SHA-256 hash. An image-column `repo:tag` with no digest pin anywhere is listed with
+    `beluga:image-pinning: tag-only` and no hash: its content is not fixed, so no digest is invented for it."""
+    pin_gate = _load_pin_gate()
+    text = Path(versions_md).read_text(encoding="utf-8")
+    records: dict[tuple[str, str, str], set[str]] = {}
+    for line in text.splitlines():
+        if line.startswith("|"):
+            for repo, tag, digest in pin_gate.VERSIONS_PIN.findall(line):
+                records.setdefault((repo, tag, digest), set()).add("deployed")
+    for loader, word in ((pin_gate.load_base_pins, "FROM"), (pin_gate.load_image_records, "IMAGE")):
+        pins, errors = loader(text)
+        if errors:
+            raise SbomError("; ".join(errors))
+        for file, by_ref in pins.items():
+            for (repo, tag), digests in by_ref.items():
+                for digest in digests:
+                    records.setdefault((repo, tag, digest), set()).add(f"{file} {word}")
+    if not records:
+        raise SbomError(f"no repo:tag@sha256 image pin in {versions_md} (digest lock coverage vanished)")
+    comps = []
+    for (repo, tag, digest), where in sorted(records.items()):
+        ref = f"{repo}:{tag}@{digest}"
+        image_digest(ref)  # validates the digest shape
+        comps.append({"type": "container", "bom-ref": f"image-pin:{ref}", "name": repo, "version": tag,
+                      "hashes": [{"alg": "SHA-256", "content": digest.split(":", 1)[1]}],
+                      "properties": [{"name": "beluga:image-reference", "value": ref},
+                                     {"name": "beluga:image-digest", "value": digest},
+                                     {"name": "beluga:image-pinning", "value": "digest"},
+                                     {"name": "beluga:image-pin-records", "value": ", ".join(sorted(where))},
+                                     {"name": "beluga:source", "value": VERSIONS_PIN_SOURCE}]})
+    pinned = {(repo, tag) for repo, tag, _digest in records}
+    lp = _load_license_policy()
+    tag_only = set()
+    for _name, _version, image, _license in lp.parse_versions_md(Path(versions_md)):
+        for repo, tag in IMAGE_COLUMN_REF.findall(image):
+            if (repo, tag) not in pinned:
+                tag_only.add((repo, tag))
+    for repo, tag in sorted(tag_only):
+        ref = f"{repo}:{tag}"
+        comps.append({"type": "container", "bom-ref": f"image-pin:{ref}", "name": repo, "version": tag,
+                      "properties": [{"name": "beluga:image-reference", "value": ref},
+                                     {"name": "beluga:image-pinning", "value": "tag-only"},
+                                     {"name": "beluga:source", "value": VERSIONS_PIN_SOURCE}]})
+    return comps
+
+
 def dependency_components(root: Path = REPO_ROOT) -> list[dict]:
     comps = upstream_components(root / UPSTREAM_LOCK)
     lock_dir = root / PYLOCK_DIR
@@ -442,7 +572,9 @@ def build_properties(build: dict) -> list[dict]:
 def build_bom(version: str, commit: str, versions_md: Path, policy_yaml: Path,
               rendered: str, timestamp: str | None = None, dependency_root: Path = REPO_ROOT,
               build: dict | None = None) -> dict:
-    components = versions_components(versions_md, policy_yaml) + image_components(rendered) + dependency_components(dependency_root)
+    components = (versions_components(versions_md, policy_yaml) + image_components(rendered)
+                  + dependency_components(dependency_root) + versions_image_components(versions_md)
+                  + lock_file_components(dependency_root, versions_md))
     components.sort(key=lambda c: (c["name"].lower(), c.get("version", ""), c["bom-ref"]))
     refs = [c["bom-ref"] for c in components]
     if len(refs) != len(set(refs)):
@@ -480,11 +612,32 @@ def validate_bom(bom) -> None:
         if comp["bom-ref"] in refs:
             raise SbomError(f"duplicate bom-ref {comp['bom-ref']}")
         refs.add(comp["bom-ref"])
+        cprops = {p.get("name"): p.get("value") for p in comp.get("properties", []) if isinstance(p, dict)}
         if comp["type"] == "container":
-            cprops = {p.get("name"): p.get("value") for p in comp.get("properties", []) if isinstance(p, dict)}
             ref = cprops.get("beluga:image-reference")
             if not isinstance(ref, str) or cprops.get("beluga:image-digest") != image_digest(ref):
                 raise SbomError(f"image component digest does not match its reference: {comp['bom-ref']}")
+            # D-UPS-27: a digest-pinned image carries exactly that digest as its hash; a tag-only one carries none.
+            digest = image_digest(ref)
+            expected = [{"alg": "SHA-256", "content": digest.split(":", 1)[1]}] if digest else None
+            if comp.get("hashes") != expected:
+                raise SbomError(f"image component hashes do not match its digest: {comp['bom-ref']}")
+            if cprops.get("beluga:source") == VERSIONS_PIN_SOURCE:
+                pinning = "digest" if digest else "tag-only"
+                if cprops.get("beluga:image-pinning") != pinning:
+                    raise SbomError(f"image pin component must be marked {pinning}: {comp['bom-ref']}")
+        if cprops.get("beluga:source") == LOCK_SOURCE:
+            hashes = comp.get("hashes")
+            if (comp["type"] != "file" or comp["bom-ref"] != f"lock-file:{comp['name']}" or not isinstance(hashes, list)
+                    or len(hashes) != 1 or hashes[0].get("alg") != "SHA-256"
+                    or not re.fullmatch(r"[0-9a-f]{64}", str(hashes[0].get("content", "")))):
+                raise SbomError(f"lock file component needs one SHA-256 hash: {comp['bom-ref']}")
+    sources = [next((p.get("value") for p in c.get("properties", []) if isinstance(p, dict)
+                     and p.get("name") == "beluga:source"), None) for c in bom["components"]]
+    if LOCK_SOURCE not in sources:
+        raise SbomError("SBOM binds no dependency lock file (D-UPS-27)")
+    if VERSIONS_PIN_SOURCE not in sources:
+        raise SbomError("SBOM lists no VERSIONS.md image pin (D-UPS-27)")
     props = {p.get("name"): p.get("value") for p in bom.get("metadata", {}).get("properties", [])}
     if not re.fullmatch(r"[0-9a-f]{40}", str(props.get("beluga:source-commit", ""))):
         raise SbomError("metadata lacks a 40-hex beluga:source-commit")
