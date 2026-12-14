@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beluga.local/contracts/intake/run-record.schema.json",
+  "title": "Beluga intake run record (Issue #82, offline slice)",
+  "description": "One ingestion run as defined in docs/source-onboarding-and-intake.md section 4.5.1. Validated by scripts/intake_reconcile.py (stdlib only; this file is the documented contract and the script asserts it stays in sync, see tests/test_intake_reconcile.py). Timestamps are injected data: no tool reads the clock.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "run_id",
+    "source_id",
+    "target_dataset",
+    "flow_type",
+    "status",
+    "window_start",
+    "window_end",
+    "expected_count",
+    "received_count",
+    "recorded_at"
+  ],
+  "properties": {
+    "run_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "description": "UUIDv4 of the ingestion batch (lowercase)."
+    },
+    "source_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Must equal the `name` of a manifest under sources/."
+    },
+    "target_dataset": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$",
+      "description": "Schema-qualified Iceberg table, for example bronze_shop.cdc_customers."
+    },
+    "flow_type": {
+      "enum": [
+        "batch",
+        "api",
+        "cdc",
+        "file"
+      ],
+      "description": "Beluga addition, not defined in 4.5.1."
+    },
+    "status": {
+      "enum": [
+        "PLANNED",
+        "EXTRACTING",
+        "INGESTING",
+        "LANDED_BRONZE",
+        "RECONCILING",
+        "COMMITTED",
+        "QUARANTINED",
+        "FAILED"
+      ],
+      "description": "Legal reconciliation_status per status: PLANNED/EXTRACTING/INGESTING/LANDED_BRONZE/FAILED none; RECONCILING none or MISMATCH_FLAGGED; COMMITTED requires COMMITTED; QUARANTINED requires QUARANTINED or MISMATCH_FLAGGED. Other pairs are malformed."
+    },
+    "reconciliation_status": {
+      "enum": [
+        "COMMITTED",
+        "QUARANTINED",
+        "MISMATCH_FLAGGED"
+      ]
+    },
+    "window_start": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC, ASCII digits, form YYYY-MM-DDTHH:MM:SS[.ffffff]Z; must be before window_end.",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,6})?Z$"
+    },
+    "window_end": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,6})?Z$"
+    },
+    "expected_count": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Source record count for the window."
+    },
+    "received_count": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Records committed for this run on the platform."
+    },
+    "source_checksum": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256; must be given together with platform_checksum."
+    },
+    "platform_checksum": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "snapshot_id": {
+      "type": "string",
+      "pattern": "^[0-9]+$",
+      "description": "Iceberg snapshot id returned by the catalog commit; required with the two snapshot counts below."
+    },
+    "snapshot_added_records": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "summary['added-records'] of that snapshot."
+    },
+    "snapshot_total_records": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "summary['total-records'] of that snapshot."
+    },
+    "expected_total_records": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Beluga addition, not defined in 4.5.1: optional injected expectation for total-records after the commit."
+    },
+    "recorded_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Beluga addition, not defined in 4.5.1: injected by the caller; never read from the clock.",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,6})?Z$"
+    }
+  }
+}

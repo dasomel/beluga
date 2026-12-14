@@ -1,0 +1,21 @@
+[
+  {
+    "run_id": "0000000e-1111-4111-8111-00000000000e",
+    "source_id": "shop-cdc",
+    "target_dataset": "bronze_shop.cdc_customers",
+    "flow_type": "cdc",
+    "status": "QUARANTINED",
+    "reconciliation_status": "MISMATCH_FLAGGED",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z",
+    "expected_count": 100,
+    "received_count": 100,
+    "source_checksum": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "platform_checksum": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "snapshot_id": "7001000000000001",
+    "snapshot_added_records": 100,
+    "snapshot_total_records": 100,
+    "expected_total_records": 100,
+    "recorded_at": "2026-01-01T01:05:00Z"
+  }
+]

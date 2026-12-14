@@ -1,0 +1,40 @@
+[
+  {
+    "run_id": "00000001-1111-4111-8111-000000000001",
+    "source_id": "shop-cdc",
+    "target_dataset": "bronze_shop.cdc_customers",
+    "flow_type": "cdc",
+    "status": "COMMITTED",
+    "reconciliation_status": "COMMITTED",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z",
+    "expected_count": 100,
+    "received_count": 100,
+    "source_checksum": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "platform_checksum": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "snapshot_id": "7001000000000001",
+    "snapshot_added_records": 100,
+    "snapshot_total_records": 100,
+    "expected_total_records": 100,
+    "recorded_at": "2026-01-01T01:05:00Z"
+  },
+  {
+    "run_id": "00000002-1111-4111-8111-000000000002",
+    "source_id": "shop-cdc",
+    "target_dataset": "bronze_shop.cdc_orders",
+    "flow_type": "batch",
+    "status": "COMMITTED",
+    "reconciliation_status": "COMMITTED",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z",
+    "expected_count": 7,
+    "received_count": 7,
+    "source_checksum": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "platform_checksum": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "snapshot_id": "7001000000000001",
+    "snapshot_added_records": 7,
+    "snapshot_total_records": 107,
+    "expected_total_records": 107,
+    "recorded_at": "2026-01-01T01:05:00Z"
+  }
+]

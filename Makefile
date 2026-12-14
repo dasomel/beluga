@@ -92,6 +92,12 @@ validate:
 	@echo "Checking shop CDC source onboarding contract (Issue #71)..."
 	python3 scripts/ci/check-source-onboarding.py
 	python3 tests/test_source_onboarding.py
+	@echo "Checking intake run-record reconciliation fixtures (Issue #82, offline slice)..."
+	python3 scripts/intake_reconcile.py tests/fixtures/intake-run-records/good.json > /dev/null
+	python3 tests/test_intake_reconcile.py
+	@echo "Checking intake negative fixtures fail closed (exit 1 = non-matched verdict, exit 2 = malformed)..."
+	@for f in mismatch-missing duplicate-transfer partial-transfer checksum-mismatch snapshot-mismatch duplicate-run-id replay-different-counts quarantined mismatch-flagged pending-reconciling pending-landed no-evidence over-delivery-within-tolerance under-delivery-batch; do python3 scripts/intake_reconcile.py tests/fixtures/intake-run-records/$$f.json > /dev/null 2>&1; rc=$$?; if [ $$rc -ne 1 ]; then echo "intake fixture $$f: expected exit 1, got $$rc"; exit 1; fi; done
+	@for f in unknown-source bad-uuid bad-window inconsistent-status committed-without-reconciliation-status non-ascii-snapshot-id non-ascii-timestamp; do python3 scripts/intake_reconcile.py tests/fixtures/intake-run-records/$$f.json > /dev/null 2>&1; rc=$$?; if [ $$rc -ne 2 ]; then echo "intake fixture $$f: expected exit 2, got $$rc"; exit 1; fi; done
 	python3 tests/test_cdc_slot_wal_retention.py
 	python3 tests/test_shop_producer.py
 	python3 tests/test_maintenance_dag.py

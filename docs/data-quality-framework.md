@@ -69,7 +69,7 @@ The issue asks for a Beluga quality control plane that uses OpenMetadata as the 
 | G2 | No pipeline gate; OpenMetadata tests are not documented as able to block a step, so a blocking gate must live in the pipeline |
 | G3 | No quarantine namespace/tables or remediation workflow (medallion defines the rule, nothing implements it) |
 | G4 | No quality-runner identity; granting one carelessly would widen PII access |
-| G5 | No run identifier (#82) to correlate failures; only snapshot ids and job names |
+| G5 | No run identifier (#82) is emitted to correlate failures; only snapshot ids and job names. An offline run-record contract and reconciliation comparator exist (`contracts/intake/run-record.schema.json`, `scripts/intake_reconcile.py`, [`source-onboarding-and-intake.md`](source-onboarding-and-intake.md) section 4.5.4), but no pipeline emits records |
 | G6 | Only structured datasets exist for the representative-dataset criterion |
 
 ## 4. Proposal (Proposed)
