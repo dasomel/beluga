@@ -270,6 +270,19 @@ Beluga는 네임스페이스 `orchestration`에서 Airflow `KubernetesPodOperato
 - APISIX가 HMAC 서명을 검증한 후 원본 페이로드를 전용 Kafka 토픽 `webhooks.<source_domain>.<event_type>`으로 전달합니다.
 - Flink SQL 또는 Airflow가 해당 토픽을 소비하여 브론즈 테이블에 적재합니다.
 
+#### 4.3.4 구현된 범위: 오프라인 참조 추출기 라이브러리 (이슈 #77)
+
+존재하는 것(stdlib만 사용, 오프라인 실행, `make validate`가 `tests/test_api_extract.py` 실행; 정적/단위 증거만 해당하며 실제 API나 클러스터에는 접속하지 않음):
+- **라이브러리** `scripts/api_extract.py`. `scripts/intake_reconcile.py`처럼 `scripts/` 아래 평평한 모듈로 두었습니다(이 저장소에는 `dags/`나 `ingest/` Python 트리가 없으며, 이후 Airflow 러너 이미지가 import할 수 있음). 테스트 `tests/test_api_extract.py`는 `127.0.0.1` 임시 포트의 프로세스 내 `http.server`를 상대로 하며, sleep·RNG·시계를 주입하므로 테스트는 대기하지 않습니다.
+- **페이지네이션** `paginate()`: 본문 필드 커서(`CursorPagination(mode="body")`), `Link: <...>; rel="next"` 헤더 커서(`mode="link"`, 다음 URL은 동일 origin이어야 함), `OffsetPagination`(`offset`/`limit`, 선택적으로 짧은 페이지에서 중단). 빈 페이지이거나 다음 커서가 없거나 비어 있으면 멈춥니다. 반복된 커서는 `PaginationLoop`, `max_pages`를 넘기는 경우 `PaginationLimit`를 발생시킵니다(조용한 절단 없음). 판정이 `accept`가 아닌 페이지는 반환된 뒤 순회가 멈춥니다.
+- **레이트 리밋과 재시도** `HttpClient`: 멱등 메서드(`GET HEAD OPTIONS PUT DELETE TRACE`)만, 429·5xx·연결 오류에서만, 다른 4xx는 절대 재시도하지 않으며, 최대 `RetryPolicy.max_retries`회(기본 5, 4.3.2와 일치). 지연은 full-jitter 지수 백오프(`rng.random() * min(max_delay, base_delay * 2**attempt)`)이고, `Retry-After` 헤더(초 또는 HTTP-date, 날짜는 주입된 시계 기준)는 하한으로 준수하며 `max_retry_after`를 넘으면 대기하지 않고 `RetryExhausted`로 중단합니다. 재시도 소진 시 `RetryExhausted` 또는 `ConnectionFailed`가 발생합니다.
+- **재생 키** `replay_key(source_id, endpoint, params, cursor, window)`: `{v, source_id, endpoint 경로, params(str 변환, 이름순 정렬), cursor/offset, window}`의 정규 JSON(키 정렬, 공백 없음)에 대한 `sha256:` 값입니다. 호스트, 스킴, 자격증명은 포함되지 않으며 자격증명처럼 보이는 파라미터 이름은 `ValueError`로 거부합니다. 반환되는 각 `Page`가 키를 가집니다. 키는 요청 위치를 식별할 뿐 응답 내용을 식별하지 않습니다.
+- **격리 판정** `decide(response, contract)`는 `accept`, `quarantine(reason)`, `fail(reason)`를 반환하는 순수 함수입니다. 사유: `truncated_body`, `content_type_mismatch`, `malformed_json`(UTF-8 아님, JSON 아님, 중복 키, NaN), `schema_violation`(detail은 값이 아니라 경로와 타입 이름만), `unexpected_status`(예: 400/404/204/3xx), `fail`은 `auth_failure`(401/403)와 `upstream_error`(판정까지 도달한 429/5xx). `decide_record()`는 레코드 하나에 항목 스키마를 적용합니다. 계약은 `load_contract()`로 읽으며 `scripts/ci/check-api-contract-drift.py`의 스키마 프로파일을 재사용합니다(`check-source-onboarding.py`처럼 경로로 import하며 부작용 없음). 따라서 `contracts/apis/mock-rest/openapi.json`과 `mock-legacy` 같은 등록형 계약이 모두 동작합니다. 응답 검증기는 type, `required`, 선언된 properties, 배열 `items`를 검사하며 추가 속성은 허용합니다(4.4.2에서 추가는 NON_BREAKING).
+- **자격증명.** 라이브러리는 파일이나 환경 변수를 읽지 않습니다. 호출자가 `auth_provider() -> {header: value}`를 넘기며 시도마다 호출됩니다(로테이션 대응). 제공자 실패는 예외 타입만 보고합니다. 토큰이 예외, `repr`, 로그 출력, 재생 키에 나타나지 않음을 테스트가 단언합니다. `redact_url()`은 userinfo, fragment, 자격증명처럼 보이는 쿼리 파라미터의 값을 제거합니다.
+- **전송 안전성.** 양수 타임아웃이 필수이고, 응답 크기는 상한(`max_bytes`, 기본 8 MiB; 선언값과 실제값 모두)이 있으며, TLS는 `ssl.create_default_context()`를 쓰고 검증을 끄는 옵션이 없습니다. 평문 `http`는 `allow_plaintext_loopback=True`이면서 loopback 호스트일 때만 허용됩니다(테스트 전용). 클라이언트는 하나의 origin만 대상으로 하며 GET/HEAD 리다이렉트를 같은 origin 안에서만(최대 3회) 따라가고 다른 origin이면 `RedirectRefused`를 발생시킵니다.
+
+존재하지 않는 것: Airflow DAG 또는 `KubernetesPodOperator` 통합과 러너 이미지(OD-INT-3은 아직 제안); Kubernetes Secret/Vault에서의 자격증명 주입과 로테이션(주입형 provider 이음새만 있음); OAuth2/OIDC/mTLS 흐름과 쿼리 파라미터 API 키(헤더 인증만); 페이지 번호 방식, 클라이언트 토큰 버킷 레이트 리밋, 서킷 브레이커, 4.3.2의 증분 워터마크; 4.3.3의 웹훅 경로; 원본 페이로드·출처·격리 배치의 Bronze/SeaweedFS 기록과 수집 실행 레코드(`scripts/intake_reconcile.py`) 발행; JSON이 아닌 소스나 파일 소스; 실제 API(런타임에 대해 G-INT-5는 열린 상태). 실제 TLS 엔드포인트와 실제 제공자에 대한 동작은 검증되지 않았습니다.
+
 ---
 
 ### 4.4 OpenAPI 기반 계약 및 스키마 거버넌스 (이슈 #78)

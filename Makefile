@@ -89,6 +89,8 @@ validate:
 	python3 scripts/ci/check-api-contract-drift.py $(if $(API_CONTRACT_BASE_REF),--base-ref '$(API_CONTRACT_BASE_REF)' --require-base)
 	python3 scripts/ci/check-api-contract-drift.py --declared contracts/apis/mock-legacy/contract.json --observed contracts/apis/mock-legacy/observed-additive.json $(if $(API_CONTRACT_BASE_REF),--base-ref '$(API_CONTRACT_BASE_REF)' --require-base)
 	python3 tests/test_api_contract_drift.py
+	@echo "Checking offline external API extractor library (Issue #77 slice)..."
+	python3 tests/test_api_extract.py
 	@echo "Checking shop CDC source onboarding contract (Issue #71)..."
 	python3 scripts/ci/check-source-onboarding.py
 	python3 tests/test_source_onboarding.py
