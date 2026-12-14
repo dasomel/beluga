@@ -86,12 +86,15 @@ def asset_fixture():
     cr = {"id": "Kafka/ns/k", "kind": "Kafka", "apiVersion": "kafka.strimzi.io/v1", "namespace": "ns", "operator": "Strimzi",
           "profiles": ["default"], "source": "beluga-data/templates/k.yaml"}
     img = {"component": "Foo", "image": "quay.io/x/app:1.2.3", "version": "1.0", "license": "Apache-2.0",
-           "consumers": ["Deployment/ns/app"], "profiles": ["default"]}
+           "consumers": ["Deployment/ns/app"], "profiles": ["default"],
+           "lifecycle": {"support_status": "unknown", "eol_date": None, "eol_source": None,
+                         "owner": "Component owner", "note": "synthetic fixture"}}
     st = {"name": "data", "type": "PVC", "namespace": "ns", "capacity": "1Gi", "consumer": "app",
           "profiles": ["default"], "source": "beluga-data/templates/p.yaml"}
     return {"scope": "declared-state static inventory; no live cluster connection",
             "charts": list(assets_gen.CHARTS), "profiles": list(assets_gen.PROFILES),
-            "summary": {"workloads": 1, "customResources": 1, "images": 1, "storageAssets": 1},
+            "summary": {"workloads": 1, "customResources": 1, "images": 1, "storageAssets": 1,
+                        "lifecycle": {"supported": 0, "eol": 0, "unknown": 1, "missing": 0}},
             "workloads": [w], "customResources": [cr], "images": [img], "storage": [st]}
 
 VERSIONS = """| 컴포넌트 | 버전 | 이미지 | 라이선스 | 비고 |
