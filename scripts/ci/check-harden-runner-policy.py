@@ -24,11 +24,12 @@ allow-lists decide what a job can download at run time:
      (starting with `ubuntu`, `macos` or `windows`, case-insensitive) must be the versioned form
      `ubuntu-NN.NN[-arm]`, `macos-NN[-suffix...]` or `windows-NN[NN][-suffix...]`; other names in
      those families (`ubuntu-slim`, `ubuntu`, `macos-large`) fail. When a literal `runs-on` list
-     contains `self-hosted`, the family rule is skipped for that list (`[self-hosted, windows]`),
-     and other custom labels are left alone. A `${{ matrix.<path> }}`
-     expression is resolved against the job's literal `strategy.matrix` (axis values and
-     `include` entries) and every value must pass; any other expression, a matrix built from an
-     expression, or a path that resolves to nothing fails closed. Reusable-workflow jobs are skipped.
+     contains a literal `self-hosted` label, the family rule is skipped for every label of that
+     list, matrix-resolved ones included (`[self-hosted, windows]`, `[self-hosted, "${{ matrix.os }}"]`);
+     the `latest` rule still applies to them. Other custom labels are left alone. A
+     `${{ matrix.<path> }}` expression is resolved against the job's literal `strategy.matrix`
+     (axis values and `include` entries) and every value must pass; any other expression, a matrix
+     built from an expression, or a path that resolves to nothing fails closed. Reusable-workflow jobs are skipped.
   6. every `actions/setup-node` step (matched case-insensitively) sets an explicit major `N` or an
      exact `N.N.N` `node-version`; `lts/*`, `latest`, `node`, `current`, `*`, `N.x`, `N.N`, ranges
      and expressions fail, as does a missing version. `node-version-file` passes only when the file
@@ -224,7 +225,7 @@ def runner_errors(where: str, spec: dict) -> list[str]:
                 errors.append(f"{where}: runs-on {item!r} cannot be resolved from a literal strategy.matrix")
                 continue
             for value in values:
-                errors += label_errors(where, value)
+                errors += label_errors(where, value, self_hosted)
         else:
             errors += label_errors(where, item, self_hosted)
     return errors

@@ -211,6 +211,22 @@ class HardenRunnerPolicyTest(unittest.TestCase):
         wf = workflow(hr(), runs_on="${{ matrix.os }}", extra=extra)
         self.assert_fails(Case({"w.yml": wf}).run(), "floats")
 
+    def test_matrix_label_in_self_hosted_list_skips_family_rule(self):
+        """#662 review follow-up: a matrix-resolved label in a `self-hosted` list gets the same family exemption
+        as a literal one, but a label containing `latest` still fails."""
+        extra = "    strategy:\n      matrix:\n        os: [{os}]\n"
+        for os_label in ("windows", "linux", "macOS"):
+            with self.subTest(os=os_label):
+                ok = workflow(hr(), runs_on='[self-hosted, "${{ matrix.os }}"]', extra=extra.format(os=os_label))
+                self.assertEqual(Case({"w.yml": ok}).run(), [])
+        for os_label in ("ubuntu-latest", "linux-latest"):
+            with self.subTest(os=os_label):
+                bad = workflow(hr(), runs_on='[self-hosted, "${{ matrix.os }}"]', extra=extra.format(os=os_label))
+                self.assert_fails(Case({"w.yml": bad}).run(), "floats")
+        # Without `self-hosted` in the list, the same matrix value still has to be a versioned hosted label.
+        bare = workflow(hr(), runs_on='[linux, "${{ matrix.os }}"]', extra=extra.format(os="windows"))
+        self.assert_fails(Case({"w.yml": bare}).run(), "floats")
+
     def test_unresolvable_runner_expression_fails(self):
         cases = [
             ("${{ inputs.runner }}", ""),

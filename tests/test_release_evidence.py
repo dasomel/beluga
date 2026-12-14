@@ -1373,12 +1373,46 @@ class ProvenanceClosureTests(Fixture):
             "local action in release job": real.replace("      - name: Build release evidence bundle\n",
                                                         "      - name: Local\n        uses: ./.github/actions/x\n\n"
                                                         "      - name: Build release evidence bundle\n"),
+            # #662 review follow-up: keys are compared case-insensitively, Docker actions, services and padded `uses:`.
+            "capitalised Container on release": real.replace("  release:\n    needs: gate\n",
+                                                             "  release:\n    needs: gate\n    Container: alpine:3\n"),
+            "capitalised Needs on release job": real.replace("  release:\n    needs: gate\n",
+                                                        "  release:\n    Needs: gate\n"),
+            "capitalised Uses local action": real.replace("      - name: Build release evidence bundle\n",
+                                                          "      - name: Local\n        Uses: ./.github/actions/x\n\n"
+                                                          "      - name: Build release evidence bundle\n"),
+            "capitalised If on attest": real.replace(attest_name, attest_name + "        If: false\n"),
+            "docker action in release job": real.replace("      - name: Build release evidence bundle\n",
+                                                         "      - name: Docker\n        uses: docker://alpine:3\n\n"
+                                                         "      - name: Build release evidence bundle\n"),
+            "upper-case docker scheme": real.replace("      - name: Build release evidence bundle\n",
+                                                     "      - name: Docker\n        uses: DOCKER://alpine:3\n\n"
+                                                     "      - name: Build release evidence bundle\n"),
+            "services on release": real.replace("  release:\n    needs: gate\n",
+                                                "  release:\n    needs: gate\n    services:\n      db:\n"
+                                                "        image: alpine:3\n"),
+            "padded local action": real.replace("      - name: Build release evidence bundle\n",
+                                                "      - name: Local\n        uses: \"  ./.github/actions/x\"\n\n"
+                                                "      - name: Build release evidence bundle\n"),
+            "padded docker action": real.replace("      - name: Build release evidence bundle\n",
+                                                 "      - name: Docker\n        uses: \" docker://alpine:3\"\n\n"
+                                                 "      - name: Build release evidence bundle\n"),
+            "padded release action": real.replace(publish, "      - name: Extra\n        uses: \" softprops/action-gh-release@v2\"\n\n"
+                                                  + publish),
         }
         for name, text in cases.items():
             with self.subTest(name):
                 self.assertNotEqual(text, real)
                 with self.assertRaises(bundle.EvidenceError):
                     bundle.check_release_workflow(self.workflow(text))
+        # A padded but otherwise exact attest `uses:` is still recognised as the attestation step.
+        attest_uses = "        uses: actions/attest-build-provenance@"
+        self.assertEqual(real.count(attest_uses), 1)
+        line_end = real.index("\n", real.index(attest_uses))
+        value = real[real.index(attest_uses) + len("        uses: "):line_end].split(" #")[0]
+        padded = real[:real.index(attest_uses)] + f'        uses: "  {value} "' + real[line_end:]
+        self.assertNotEqual(padded, real)
+        bundle.check_release_workflow(self.workflow(padded))
         # The same parser keeps the real shape: quoting, flags given as --flag=value and a trailing comment stay valid.
         same = real.replace("--title \"$RELEASE_VERSION\"", "--title=\"$RELEASE_VERSION\"")
         self.assertNotEqual(same, real)
