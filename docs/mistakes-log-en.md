@@ -13,6 +13,7 @@ Records failures, misconceptions, configuration errors, and debugging experience
 
 | Date | Area | Cause / symptom | Resolution / prevention |
 |---|---|---|---|
+| 2026-12-15 | cluster | (live incident, ~6 days) At 2026-12-09 00:40:12 KST all 4 VMs got SIGTERM together (sender unknown, preceded by en0 primary-interface change logs); a stale `/Library/Preferences/VMware Fusion/networking.lck/M52222.lck` (owner pid gone) kept vmnet from restarting, so `vagrant up` failed with "vmnet devices are failing to start". 32 GiB host with profile 64 (42 GiB VM RAM) remains a risk. | Owner removed the lock and ran `vmnet-cli --configure/--start`; nodes then started one by one with `vagrant up --no-provision` (nodes Ready, ArgoCD Healthy, tests/01-13 pass). Discriminator: no `vmnet*` interface plus a vmnet error means check for a networking.lck with a dead pid first (needs root). [Incident evidence](../research/incidents/2026-12-15-vmware-vmnet-stale-lock/README.md) |
 | 2026-08-10 | docs | Artifact metadata caused a write path error. | Exclude it for project code and docs. |
 | 2026-08-10 | lake | Documented Lakekeeper did not match the unpinned deployed image. | Use VERSIONS.md as deployment truth and test values drift. |
 | 2026-08-10 | k8s | Rendered manifests did not guarantee component startup. | Require clean-install E2E, preserve errors, and wait for readiness. |
