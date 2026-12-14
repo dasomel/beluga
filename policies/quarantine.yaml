@@ -1,0 +1,37 @@
+# D-UPS-26 (#103): reviewed dependency quarantine list.
+#
+# Every entry names one exact dependency version or digest that must not be pinned anywhere
+# in the repository (yanked, compromised or otherwise withdrawn). scripts/ci/check-quarantine.py
+# (in `make validate`) fails while any pinned input still matches an entry. Exact matching
+# only: no ranges, wildcards or prefixes. Runbook: RELEASING.md "Compromised dependency".
+#
+# Entry schema (unknown keys fail; quote versions so YAML keeps them as strings):
+#   ecosystem: upstream-artifact | oci-image | pypi | npm | github-action
+#   name:      upstream-artifact: the exact https URL as listed in configs/upstream-artifacts.sha256
+#              oci-image:         image repository, e.g. victoriametrics/vmalert (docker.io/ and
+#                                 docker.io/library/ prefixes are treated as the same Docker Hub name)
+#              pypi:              distribution name (compared after PEP 503 normalisation)
+#              npm:               package name, e.g. @scope/pkg
+#              github-action:     owner/repo[/path] as written after `uses:`
+#   version:   oci-image: tag (optional when digest is set); pypi, npm: exact version (required);
+#              github-action: full 40-hex commit SHA (required); upstream-artifact: not allowed
+#   digest:    "sha256:<64 lowercase hex>"; upstream-artifact, oci-image and pypi only (optional;
+#              oci-image needs version or digest). A digest matches every occurrence of its hex in a
+#              pinned input (lock line, VERSIONS.md record, image reference, --hash line).
+#   reason:    why the version is quarantined (non-empty)
+#   source:    advisory URL or ID (GHSA-..., CVE-..., PYSEC-..., registry yank notice) (non-empty)
+#   date:      YYYY-MM-DD the entry was added
+#   issue:     tracking issue, "#<number>" or a URL
+#
+# Example (not active):
+#   - ecosystem: pypi
+#     name: example-package
+#     version: "1.2.3"
+#     reason: "yanked: maintainer account compromised, release ran code at install time"
+#     source: "https://pypi.org/project/example-package/1.2.3/"
+#     date: "2026-12-14"
+#     issue: "#103"
+#
+# Keep entries: they stop the version from being pinned again. Remove one only when its source
+# withdraws the advisory, citing that in the PR (same review path as adding it).
+entries: []

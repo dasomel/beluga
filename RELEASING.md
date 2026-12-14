@@ -78,3 +78,38 @@ is `git revert` on the offending commit followed by an ArgoCD sync — there is 
 separate binary artifact to roll back. Cluster-side rollback specifics (PVC data loss
 risk on `StatefulSet` recreation, ArgoCD `selfHeal` interaction) are documented per
 incident in [docs/mistakes-log.md](docs/mistakes-log.md).
+A revert alone does not stop a compromised dependency from coming back; use the
+[compromised dependency](#compromised-dependency) procedure below for that.
+
+## Compromised dependency
+
+When an advisory or registry notice says a version Beluga pins is compromised, yanked or
+withdrawn (D-UPS-26, #103):
+
+1. **Quarantine it.** On a `fix/` branch, add an entry to
+   [`policies/quarantine.yaml`](policies/quarantine.yaml) (schema in the file header): `ecosystem`
+   (`upstream-artifact`, `oci-image`, `pypi`, `npm`, `github-action`), the exact `name` and
+   `version` and/or `digest`, `reason`, `source` (advisory URL or ID), `date`, `issue`.
+2. **See every pin.** `python3 scripts/ci/check-quarantine.py` (also in `make validate`) now fails
+   and names each file and line that still pins the entry: lock lines, `VERSIONS.md` records,
+   Dockerfile `FROM` and download hashes, chart values, requirements/pylock files,
+   `manager/package-lock.json`, workflow `uses:`.
+3. **Replace the pins.** Move each to a clean version or digest the usual way, never by editing
+   the hash alone: `VERSIONS.md` and the rendered digests (D-UPS-15 to 18), the
+   `configs/upstream-artifacts.sha256` line with a locally recomputed SHA-256, the Python locks
+   regenerated (`scripts/ci/regenerate-runtime-pylocks.sh`, hashed `requirements*.txt`), `npm` in
+   `manager/` (`npm install <pkg>@<clean>` so the lock changes), the action SHA. If no clean
+   version exists, remove the dependency or revert the commit that introduced it (`git revert`,
+   section above).
+4. **Gate, review, merge.** `make lint` and `make validate` pass (the quarantine gate reports
+   `0 matching pins`), CI is green, an independent reviewer posts `independent-review` on the
+   head SHA, then merge.
+5. **Roll out and verify.** ArgoCD syncs `main`; confirm the Applications are `Synced`/`Healthy`
+   and the running pods use the new digest
+   (`kubectl get pods -A -o jsonpath='{..imageID}'` must not show the quarantined digest). Images
+   built from this repository (Manager, dbt, Flink) need a rebuild and the new digest pinned. Rotate
+   credentials the compromised artifact could read (it ran in the cluster or on a runner) and note
+   the incident in the release notes when a published release shipped it.
+
+**Removing an entry:** keep entries; they stop the version from being pinned again. Remove one only
+when its `source` withdraws the advisory, citing that in the PR, through the same review path.

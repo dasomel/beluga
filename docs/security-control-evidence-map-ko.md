@@ -43,6 +43,7 @@
 | C21 | 스토리지/CDC 경보 및 SD RBAC | `scripts/ci/check-alerting-pipeline.py` | `validate` | CI 로그: 렌더 규칙/스크레이프·메트릭 이름·null 수신자·RBAC·규칙/인증/연결 음성 fixture 25개·네트워크 음성 fixture 32개; 호스트 시계 stub은 validate, 라이브 테스트 31/32는 별도 | partial |
 | C22 | CI 빌드 이그레스 제한(D-CI-EGRESS-1, #103) | `scripts/ci/check-harden-runner-policy.py` `tests/test_harden_runner_policy.py` | `validate` | CI 로그의 게이트 출력; scripts/ci/harden-runner-baseline.yaml(비어 있음). 정적 형태 검사만 해당: 허용 목록은 정적으로 도출했고(release.yml: audit 릴리스 실행 두 건에서), 실행 시 차단은 각 잡의 Harden-Runner가 강제하며 해당 실행으로 처음 검증됨(release.yml: 다음 릴리스); 허용된 호스트와 root 스텝(`disable-sudo` 미설정)은 여전히 우회 경로 | partial |
 | C23 | 플랫폼 시간 동기화(D-TIME-1/2/3, #45) | `scripts/ci/check-time-sync.py` `tests/test_time_sync_policy.py` | `validate` | CI 로그의 게이트 출력; 승인 소스와 임계값은 configs/time-sync/policy.yaml(docs/time-synchronization-ko.md). 정적만 해당: 프로비저닝 배선이지 노드 동기화 상태가 아님; 라이브 큰 편차 점검은 `make test`의 tests/32-node-clock-sanity.sh; 노드별 오프셋 알림 없음 | partial |
+| C24 | 침해된 의존성 격리(D-UPS-26, #103) | `scripts/ci/check-quarantine.py` `tests/test_quarantine.py` | `validate` | CI 로그의 게이트 출력; 검토된 목록 policies/quarantine.yaml(도입 시 비어 있음). 각 항목(업스트림 아티팩트, OCI 이미지, PyPI, npm, GitHub Action)은 고정된 입력이 정확히 일치하는 동안 게이트를 실패시킨다; 내장 자체 시험이 생태계마다 실제 고정값 하나를 격리해 실패를 확인한다. 침해를 스스로 찾지 않으며(항목은 사람이 추가, 절차는 RELEASING-ko.md), 전이 의존성은 스캔하는 잠금 파일이 나열하는 만큼만 다룬다 | partial |
 <!-- controls:end -->
 
 라이브 테스트가 있는 경우 `make test`(라이브 클러스터 E2E)를 표기하며 CI는 이를 실행하지 않습니다.

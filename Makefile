@@ -154,6 +154,9 @@ validate:
 	python3 tests/test_image_lock_followups.py
 	@echo "Checking helm value overrides of chart images (--set, -f, --post-renderer) against VERSIONS.md (D-UPS-25, Issue #103)..."
 	python3 tests/test_helm_override_lock.py
+	@echo "Checking pinned inputs against the reviewed dependency quarantine list (D-UPS-26, Issue #103)..."
+	python3 scripts/ci/check-quarantine.py
+	python3 tests/test_quarantine.py
 	@echo "Checking VERSIONS.md against NOTICE consistency..."
 	python3 scripts/ci/check-notice-consistency.py
 	@echo "Checking rendered TLS certificate inventory and renewal policy..."

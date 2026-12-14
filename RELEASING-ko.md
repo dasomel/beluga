@@ -69,3 +69,33 @@ Beluga는 적용 시점에 받아오는 선언적 매니페스트 외에는 아�
 바이너리 산출물이 없다. 클러스터 측 롤백 세부 사항(`StatefulSet` 재생성 시 PVC
 데이터 유실 위험, ArgoCD `selfHeal`과의 상호작용)은 사건별로
 [docs/mistakes-log.md](docs/mistakes-log.md)에 기록한다.
+되돌리기만으로는 침해된 의존성이 다시 들어오는 것을 막지 못한다; 그 경우는 아래
+[침해된 의존성](#침해된-의존성) 절차를 따른다.
+
+## 침해된 의존성
+
+Beluga가 고정한 버전이 침해·yank·철회되었다는 권고나 레지스트리 공지가 나오면(D-UPS-26, #103):
+
+1. **격리한다.** `fix/` 브랜치에서 [`policies/quarantine.yaml`](policies/quarantine.yaml)에 항목을
+   추가한다(스키마는 파일 머리말): `ecosystem`(`upstream-artifact`, `oci-image`, `pypi`, `npm`,
+   `github-action`), 정확한 `name`과 `version` 또는 `digest`, `reason`, `source`(권고 URL 또는 ID),
+   `date`, `issue`.
+2. **모든 고정 위치를 확인한다.** `python3 scripts/ci/check-quarantine.py`(`make validate`에도 포함)가
+   실패하며 그 항목을 아직 고정한 파일과 줄을 모두 보여 준다: 잠금 파일 줄, `VERSIONS.md` 기록,
+   Dockerfile `FROM`과 다운로드 해시, 차트 값, requirements/pylock 파일, `manager/package-lock.json`,
+   워크플로 `uses:`.
+3. **고정값을 교체한다.** 각 위치를 깨끗한 버전이나 digest로 평소 절차대로 옮긴다(해시만 고치지
+   않는다): `VERSIONS.md`와 렌더된 digest(D-UPS-15~18), 로컬에서 다시 계산한 SHA-256으로
+   `configs/upstream-artifacts.sha256` 줄, Python 잠금 재생성(`scripts/ci/regenerate-runtime-pylocks.sh`,
+   해시 고정 `requirements*.txt`), `manager/`의 `npm`(`npm install <pkg>@<깨끗한 버전>`으로 잠금 갱신),
+   액션 SHA. 깨끗한 버전이 없으면 의존성을 빼거나 그것을 들여온 커밋을 되돌린다(`git revert`, 위 절).
+4. **게이트, 리뷰, 머지.** `make lint`와 `make validate`가 통과하고(격리 게이트가 `0 matching pins`
+   보고) CI가 초록이며, 독립 리뷰어가 head SHA에 `independent-review`를 게시한 뒤 머지한다.
+5. **배포하고 확인한다.** ArgoCD가 `main`을 동기화한다; Application이 `Synced`/`Healthy`이고 실행 중인
+   파드가 새 digest를 쓰는지 확인한다(`kubectl get pods -A -o jsonpath='{..imageID}'`에 격리된 digest가
+   없어야 한다). 이 저장소에서 빌드하는 이미지(Manager, dbt, Flink)는 다시 빌드해 새 digest를 고정한다.
+   침해된 아티팩트가 읽을 수 있었던 자격 증명(클러스터나 러너에서 실행되었음)을 교체하고, 배포된
+   릴리스가 그것을 담았다면 릴리스 노트에 기록한다.
+
+**항목 제거:** 항목은 남겨 둔다; 그 버전이 다시 고정되는 것을 막는다. `source`가 권고를 철회한 경우에만
+같은 리뷰 경로로, PR에 근거를 적고 제거한다.
