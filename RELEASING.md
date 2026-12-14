@@ -72,6 +72,17 @@ up a fix. Fallback:
 4. After an `audit` fallback, read that run's post-step log, set the job back to `block` with the
    observed hosts and remove the baseline entry (the baseline should only shrink).
 
+## UI compatibility check
+
+Manual, before tagging, because no automated browser or accessibility check exists yet (axe-core needs a license review first). Background and the proposed baseline: [UI compatibility baseline](docs/ui-compatibility-baseline.md) (issue [#28](https://github.com/dasomel/beluga/issues/28)). Record each result as observed (who, browser version, date) or "not run"; do not tick a box that was not run.
+
+1. Browser matrix: open Beluga Manager (`https://manager.<baseDomain>`) at a width of 1280 px or more in the last two stable versions of Chrome, Edge, Firefox and Safari; sign in, visit every main view, sign out.
+2. Keyboard only: complete sign-in, navigation, a table, a dialog and the topology graph without a mouse; focus is always visible and never trapped.
+3. Screen-reader smoke on the main views (for example VoiceOver on Safari, NVDA on Firefox): page titles, landmarks, table and status names are announced; status is never color only.
+4. Zoom 200%: no clipped or overlapping content, no horizontal scroll for normal reading.
+5. Light and dark theme (`beluga_theme` in localStorage): repeat the checks above for both.
+6. Gateway entry points: `http://<name>.<baseDomain>` answers with a redirect to HTTPS, and an unauthenticated visit to a gateway-OIDC host (`flink`, `filer`, `catalog`) lands on the `sso` host.
+
 ## Rollback
 
 Because Beluga deploys nothing but declarative manifests pulled at apply time, rollback
