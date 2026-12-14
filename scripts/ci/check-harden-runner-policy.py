@@ -17,6 +17,25 @@ needed fails (stale), so the list only shrinks.
 Jobs that call a reusable workflow (job-level `uses:`) have no steps and are skipped; a local
 reusable workflow is checked as its own file.
 
+D-UPS-28 (#103) adds two build-input rules to the same per-job walk, because the egress
+allow-lists decide what a job can download at run time:
+  5. `runs-on` names an explicit runner label: no label `latest` or containing `-latest`
+     (`ubuntu-latest`, `macos-latest-xlarge`). A `${{ matrix.<path> }}`
+     expression is resolved against the job's literal `strategy.matrix` (axis values and
+     `include` entries) and every value must pass; any other expression, a matrix built from an
+     expression, or a path that resolves to nothing fails closed. Reusable-workflow jobs are skipped.
+  6. every `actions/setup-node` step (matched case-insensitively) sets an explicit major `N` or an
+     exact `N.N.N` `node-version`; `lts/*`, `latest`, `node`, `current`, `*`, `N.x`, `N.N`, ranges
+     and expressions fail, as does a missing version. `node-version-file` passes only when the file
+     exists in the repository and holds `N` or `N.N.N` (optional leading `v`); `package.json` and
+     other files fail. `check-latest: true` fails (it downloads a newer Node than the toolcache).
+     The workflows use a major (`22`): the hosted toolcache keeps only the newest 22.* patch, and an
+     exact pin it no longer holds would be downloaded from `release-assets.githubusercontent.com` or
+     `nodejs.org`, which the four Node jobs' block-mode allow-lists do not admit (owner decision D10).
+These rules apply to every job, independent of the Harden-Runner baseline.
+The hosted image behind a pinned label still updates weekly; the label pins the OS release, not
+the image content.
+
 Limits (static): the allow-lists are derived by reading each job's steps, scripts and
 Dockerfiles, not from a StepSecurity baseline. This gate proves only the policy shape; whether
 an endpoint is missing shows up as a blocked request in the job's own run.
@@ -41,6 +60,9 @@ HARDEN_RUNNER = re.compile(r"^step-security/harden-runner@([0-9a-f]{40})$")
 LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
 ENDPOINT = re.compile(rf"^{LABEL}(?:\.{LABEL})+:([0-9]{{1,5}})$")
 ALLOW_KINDS = ("audit", "missing")
+EXPLICIT_NODE = re.compile(r"^[0-9]+(?:\.[0-9]+\.[0-9]+)?$")  # major `N` or exact `N.N.N`
+RUNNER_LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+MATRIX_EXPR = re.compile(r"^\$\{\{\s*matrix((?:\.[A-Za-z0-9_-]+)+)\s*\}\}$")
 
 
 def load_baseline(path: Path) -> dict[tuple[str, str], str]:
@@ -128,6 +150,112 @@ def job_errors(workflow: str, job: str, spec: object, allow: str | None) -> tupl
     return errors + [f"{where}: egress-policy must be `block` (got {policy!r})"], False
 
 
+def label_errors(where: str, label: object) -> list[str]:
+    if not isinstance(label, str) or not RUNNER_LABEL.match(label):
+        return [f"{where}: runs-on label {label!r} is not an explicit runner label"]
+    if label.lower() == "latest" or "-latest" in label.lower():
+        return [f"{where}: runs-on label {label!r} floats; name the OS release (e.g. ubuntu-26.04)"]
+    return []
+
+
+def matrix_values(matrix: object, path: list[str]) -> list[object] | None:
+    """Values of `matrix.<path>` from a literal strategy.matrix; None when it cannot be resolved."""
+    if not isinstance(matrix, dict):
+        return None
+    head, rest = path[0], path[1:]
+    candidates: list[object] = []
+    if head in matrix and head not in ("include", "exclude"):
+        axis = matrix[head]
+        if not isinstance(axis, list):
+            return None  # e.g. `${{ fromJSON(...) }}`: not statically resolvable
+        candidates += axis
+    include = matrix.get("include", [])
+    if not isinstance(include, list):
+        return None
+    candidates += [entry[head] for entry in include if isinstance(entry, dict) and head in entry]
+    values: list[object] = []
+    for value in candidates:
+        if rest:
+            if not isinstance(value, dict) or rest[0] not in value:
+                return None
+            nested = matrix_values({rest[0]: [value[rest[0]]]}, rest)
+            if nested is None:
+                return None
+            values += nested
+        else:
+            values.append(value)
+    return values or None
+
+
+def runner_errors(where: str, spec: dict) -> list[str]:
+    raw = spec.get("runs-on")
+    if raw is None:
+        return [f"{where}: job has no runs-on"]
+    labels = raw.get("labels") if isinstance(raw, dict) else raw
+    if isinstance(raw, dict) and labels is None:
+        return [f"{where}: runs-on mapping without labels cannot be checked; name an explicit label"]
+    items = labels if isinstance(labels, list) else [labels]
+    errors: list[str] = []
+    for item in items:
+        if isinstance(item, str) and "${{" in item:
+            match = MATRIX_EXPR.match(item.strip())
+            values = None
+            if match:
+                values = matrix_values((spec.get("strategy") or {}).get("matrix")
+                                       if isinstance(spec.get("strategy"), dict) else None,
+                                       match.group(1).lstrip(".").split("."))
+            if values is None:
+                errors.append(f"{where}: runs-on {item!r} cannot be resolved from a literal strategy.matrix")
+                continue
+            for value in values:
+                errors += label_errors(where, value)
+        else:
+            errors += label_errors(where, item)
+    return errors
+
+
+def node_errors(where: str, steps: object, repo_root: Path) -> list[str]:
+    errors: list[str] = []
+    for i, step in enumerate(steps if isinstance(steps, list) else []):
+        if not isinstance(step, dict) or not str(step.get("uses", "")).lower().startswith("actions/setup-node@"):
+            continue
+        at = f"{where} step #{i + 1} (actions/setup-node)"
+        inputs = step.get("with") or {}
+        if not isinstance(inputs, dict):
+            errors.append(f"{at}: `with:` must be a mapping")
+            continue
+        if str(inputs.get("check-latest", "false")).lower() != "false":
+            errors.append(f"{at}: check-latest must not be enabled (it downloads a newer Node than the toolcache)")
+        version, version_file = inputs.get("node-version"), inputs.get("node-version-file")
+        if version is not None and version_file is not None:
+            errors.append(f"{at}: set node-version or node-version-file, not both")
+        elif version is not None:
+            # YAML reads `22` as int and `22.23` as float: accept an int major, never a float.
+            text = str(version) if isinstance(version, int) and not isinstance(version, bool) else version
+            if not isinstance(text, str) or not EXPLICIT_NODE.match(text.strip()):
+                errors.append(f"{at}: node-version {version!r} is not an explicit major N or exact N.N.N version")
+        elif version_file is not None:
+            target = (repo_root / str(version_file)).resolve()
+            try:
+                text = target.read_text(encoding="utf-8").strip() if target.is_relative_to(repo_root.resolve()) else ""
+            except OSError:
+                text = ""
+            if not EXPLICIT_NODE.match(text.removeprefix("v")):
+                errors.append(f"{at}: node-version-file {version_file!r} must be a repository file holding "
+                              "one major N or exact N.N.N version")
+        else:
+            errors.append(f"{at}: node-version is required (without it the runner's PATH Node floats)")
+    return errors
+
+
+def build_input_errors(workflow: str, job: str, spec: object, repo_root: Path) -> list[str]:
+    """D-UPS-28: runner label and setup-node version must be explicit."""
+    if not isinstance(spec, dict) or ("uses" in spec and "steps" not in spec):
+        return []
+    where = f"{workflow}/{job}"
+    return runner_errors(where, spec) + node_errors(where, spec.get("steps"), repo_root)
+
+
 def evaluate(workflows_dir: Path, baseline_path: Path) -> tuple[list[str], int, int]:
     baseline = load_baseline(baseline_path)
     files = sorted([*workflows_dir.glob("*.yml"), *workflows_dir.glob("*.yaml")])
@@ -148,6 +276,7 @@ def evaluate(workflows_dir: Path, baseline_path: Path) -> tuple[list[str], int, 
             seen.add(key)
             found, exception_used = job_errors(path.name, str(job), spec, baseline.get(key))
             errors += found
+            errors += build_input_errors(path.name, str(job), spec, workflows_dir.parents[1])
             if exception_used:
                 used.add(key)
             elif key in baseline and not found:
@@ -171,7 +300,8 @@ def main() -> int:
             print(f"  - {error}", file=sys.stderr)
         return 1
     print(f"Harden-Runner policy OK: {jobs} jobs start with harden-runner; "
-          f"{jobs - exceptions} block egress with a host:port allow-list, {exceptions} baselined exception(s)")
+          f"{jobs - exceptions} block egress with a host:port allow-list, {exceptions} baselined exception(s); "
+          "runner labels and setup-node versions are explicit")
     return 0
 
 

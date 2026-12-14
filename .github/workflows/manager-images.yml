@@ -44,7 +44,7 @@ jobs:
         # If arm runners are unavailable, change the runner mapping to another native host.
         platform:
           - name: linux/amd64
-            runner: ubuntu-latest
+            runner: ubuntu-26.04
             slug: linux-amd64
           - name: linux/arm64
             runner: ubuntu-24.04-arm
@@ -84,7 +84,7 @@ jobs:
   compose-smoke:
     name: Compose runtime smoke
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - name: Harden Runner
@@ -126,7 +126,7 @@ jobs:
         # If arm runners are unavailable, change the runner mapping to another native host.
         platform:
           - name: linux/amd64
-            runner: ubuntu-latest
+            runner: ubuntu-26.04
             slug: linux-amd64
           - name: linux/arm64
             runner: ubuntu-24.04-arm
@@ -197,7 +197,7 @@ jobs:
     name: Merge ${{ matrix.image }} manifest
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: publish
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read

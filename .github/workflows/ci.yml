@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   dbt:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     env:
       DBT_SEND_ANONYMOUS_USAGE_STATS: 'False'
@@ -49,7 +49,7 @@ jobs:
         run: make dbt-check
 
   lint:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -73,7 +73,7 @@ jobs:
         run: make lint
 
   validate:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0

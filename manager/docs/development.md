@@ -401,7 +401,7 @@ Expired exceptions (`expiresAt` in the past) fail automatically.
 
 ## Container Images (GHCR)
 
-`../.github/workflows/manager-images.yml` builds `packages/domain-api/Dockerfile` and `packages/web/Dockerfile` (context `manager/`). PRs build both `linux/amd64` on `ubuntu-latest` and `linux/arm64` on `ubuntu-24.04-arm` natively, without pushing. The separate Compose runtime smoke job remains on amd64. Builds time out after 20 minutes; Compose smoke after 15 minutes.
+`../.github/workflows/manager-images.yml` builds `packages/domain-api/Dockerfile` and `packages/web/Dockerfile` (context `manager/`). PRs build both `linux/amd64` on `ubuntu-26.04` and `linux/arm64` on `ubuntu-24.04-arm` natively, without pushing. The separate Compose runtime smoke job remains on amd64. Builds time out after 20 minutes; Compose smoke after 15 minutes.
 
 Only pushes to `main` and manual runs on `main` publish `ghcr.io/dasomel/beluga-manager-domain-api` and `ghcr.io/dasomel/beluga-manager-web`. Each native build pushes by digest with `provenance: mode=max` and `sbom: true`, then uploads an image/platform-specific digest artifact (one-day retention). A merge job per image (10-minute timeout) downloads only that image's digests and combines both complete indexes with `docker buildx imagetools create`, retaining their attestation manifests. QEMU is not used: Node/npm under arm64 emulation previously crashed or hung nondeterministically.
 

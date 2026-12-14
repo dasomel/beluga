@@ -387,7 +387,7 @@ node scripts/ci/check-license-policy.mjs --json
 
 ## 컨테이너 이미지 (GHCR)
 
-`../.github/workflows/manager-images.yml`이 `packages/domain-api/Dockerfile`, `packages/web/Dockerfile`(컨텍스트 `manager/`)을 빌드한다. PR은 `linux/amd64`를 `ubuntu-latest`, `linux/arm64`를 `ubuntu-24.04-arm`에서 각각 네이티브로 빌드하고 push하지 않는다. 별도 Compose runtime smoke 잡은 amd64에서 유지한다. 빌드 제한 시간은 20분, Compose smoke는 15분이다.
+`../.github/workflows/manager-images.yml`이 `packages/domain-api/Dockerfile`, `packages/web/Dockerfile`(컨텍스트 `manager/`)을 빌드한다. PR은 `linux/amd64`를 `ubuntu-26.04`, `linux/arm64`를 `ubuntu-24.04-arm`에서 각각 네이티브로 빌드하고 push하지 않는다. 별도 Compose runtime smoke 잡은 amd64에서 유지한다. 빌드 제한 시간은 20분, Compose smoke는 15분이다.
 
 `main` push와 `main`에서의 수동 실행만 `ghcr.io/dasomel/beluga-manager-domain-api`, `ghcr.io/dasomel/beluga-manager-web`을 게시한다. 각 네이티브 빌드는 `provenance: mode=max`, `sbom: true`를 유지해 digest로 push하고, 이미지·플랫폼별 digest artifact를 올린다(보존 1일). 이미지별 merge 잡(제한 시간 10분)은 해당 이미지의 digest만 내려받아 `docker buildx imagetools create`로 두 전체 index를 병합하며 attestation manifest를 보존한다. QEMU는 사용하지 않는다. 이전 arm64 에뮬레이션에서 Node/npm이 비결정적으로 충돌하거나 멈췄기 때문이다.
 

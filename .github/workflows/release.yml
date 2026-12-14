@@ -27,7 +27,7 @@ permissions:
 
 jobs:
   gate:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       actions: read
@@ -134,7 +134,7 @@ jobs:
 
   release:
     needs: gate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: write      # create the GitHub release
       id-token: write      # OIDC identity for the provenance attestation
