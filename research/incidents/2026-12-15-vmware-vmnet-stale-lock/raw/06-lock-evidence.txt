@@ -1,0 +1,2 @@
+# lock evidence (operator-observed before deletion; lock no longer exists)
+M52222.lck mtime Dec 9 00:40; content uuid=52-5e-26-6c-70-d5-54-76-d2-51-26-6f-af-8f-ad-ec 90183-1796744414271075 1 X 1796744414271075 ; 1796744414 = 2026-12-08T15:40:14Z; ps -p 52222 -> no process

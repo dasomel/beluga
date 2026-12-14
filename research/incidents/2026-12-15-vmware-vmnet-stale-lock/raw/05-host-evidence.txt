@@ -1,0 +1,21 @@
+# pmset (host) excerpts
+2026-12-09 00:39:03 +0900 Assertions          	PID 411(WindowServer) Created UserIsActive "com.apple.iohideventsystem.queue.tickle serviceID:10001cd09 service:AppleUserHIDEventService product:USB Rece
+2026-12-09 00:39:16 +0900 Assertions          	PID 354(powerd) Created UserIsActive "com.apple.powermanagement.kernel.useractive AppleUserUSBHostHIDDevice:kIOHIDSystemActivityTickle nxEvent: 0x" 00:00
+2026-12-09 00:39:50 +0900 Assertions          	PID 68067(caffeinate) ClientDied PreventUserIdleSystemSleep "caffeinate command-line tool" 00:16:44  id:0x0x10000956f [System: PrevIdle PrevDisp PrevSlee
+2026-12-09 00:39:50 +0900 Assertions          	PID 68067(caffeinate) ClientDied PreventSystemSleep "caffeinate command-line tool" 00:16:44  id:0x0x700009570 [System: PrevIdle PrevDisp PrevSleep DeclUs
+2026-12-09 00:40:13 +0900 Assertions          	PID 35685(caffeinate) ClientDied PreventUserIdleSystemSleep "caffeinate command-line tool" 288:51:02 id:0x0x10000a3d9 [System: PrevIdle PrevSleep DeclUse
+2026-12-09 00:40:13 +0900 Assertions          	PID 35685(caffeinate) ClientDied PreventSystemSleep "caffeinate command-line tool" 288:51:02 id:0x0x70000a3da [System: PrevIdle DeclUser IntPrevDisp kDis
+2026-12-09 00:40:13 +0900 Assertions          	PID 35685(caffeinate) ClientDied PreventDiskIdle "caffeinate command-line tool" 288:51:02 id:0x0xf0000a3db [System: PrevIdle DeclUser IntPrevDisp kDisp] 
+2026-12-08 23:36:55 +0900 Sleep               	Entering DarkWake state due to 'Clamshell Sleep':TCPKeepAlive=active Using AC (Charge:100%) 30 secs   
+2026-12-09 20:12:09 +0900 Sleep               	Entering Sleep state due to 'Clamshell Sleep':TCPKeepAlive=active Using Batt (Charge:94%) 16 secs   
+2026-12-09 20:25:02 +0900 Sleep               	Entering Sleep state due to 'Clamshell Sleep':TCPKeepAlive=active Using Batt (Charge:94%) 36 secs   
+2026-12-09 20:54:07 +0900 Sleep               	Entering Sleep state due to 'Clamshell Sleep':TCPKeepAlive=active Using Batt (Charge:92%) 16 secs   
+2026-12-10 01:32:33 +0900 Sleep               	Entering DarkWake state due to 'Clamshell Sleep':TCPKeepAlive=active Using AC (Charge:100%)           
+reboot time                                Thu Dec 10 17:59
+shutdown time                              Thu Dec 10 09:12
+reboot time                                Thu Dec 10 07:51
+# VM RAM (cluster.env)
+MASTER_MEMORY=6144
+WORKER_MEMORY=12288
+34359738368
+# memory_pressure free% before worker-3 67, after 46, after settle 38 (observed in session)

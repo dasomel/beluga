@@ -13,6 +13,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- Incident record for the 2026-12-09 cluster outage (stale VMware Fusion `networking.lck` kept vmnet down; restored 2026-12-15) in `research/incidents/` and `docs/mistakes-log`
 - Contract drift check now covers every `contracts/apis/<dir>/` (`check-api-contract-drift.py --all`, replacing the hardcoded Makefile pair), passes the base ref through the environment only (closes a shell-quoting injection through `API_CONTRACT_BASE_REF`), and compares a renamed or moved contract (same `info.title`) against its base; a new path next to removed base contracts needs `--allow-new-contract` (#78 review follow-up). Tests: `tests/test_api_contract_drift.py`.
 - Column-lineage sensitivity allowlist is now pinned to the exact reviewed statement (#88 review follow-up): entries need `statement_sha256` (`check-column-lineage-sensitivity.py --print-hashes`); an edited or additional unknown statement under the same path/target fails as `unresolved-unreviewed` instead of being covered by the old entry.
 - Docs-only stale-statement cleanup: `docs/cross-oss-integration-contracts.md` follow-ups 1-2 marked done, manager ADR index row for ADR-0009 now matches the ADR status, manager `product-requirements.md` Overview/Services statement corrected, and a dated update note in `docs/duckdb-phase1-design.md` section 6.2 (+ `-ko`).

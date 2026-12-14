@@ -1,0 +1,6 @@
+tests/01..13, 16, 18: each rc=0 (run with BELUGA_GATEWAY_IP=192.168.77.200)
+tests/14: rc=1 ModuleNotFoundError: No module named 'yaml'
+tests/15: rc=1 ModuleNotFoundError: No module named 'yaml'
+tests/17: rc=1 ModuleNotFoundError: No module named 'yaml'
+tests/19: rc=1 ModuleNotFoundError: No module named 'yaml'
+(tests/20 and later were not run in this recovery.)

@@ -1,0 +1,9 @@
+NAME       STATUS   ROLES           AGE   VERSION        INTERNAL-IP     EXTERNAL-IP   OS-IMAGE             KERNEL-VERSION             CONTAINER-RUNTIME
+master-1   Ready    control-plane   17d   v1.36.6+k3s1   192.168.77.10   <none>        Ubuntu 26.04.1 LTS   7.0.0-44-generic (arm64)   containerd://2.3.7-k3s1.36
+worker-1   Ready    <none>          17d   v1.36.6+k3s1   192.168.77.21   <none>        Ubuntu 26.04.1 LTS   7.0.0-44-generic (arm64)   containerd://2.3.7-k3s1.36
+worker-2   Ready    <none>          17d   v1.36.6+k3s1   192.168.77.22   <none>        Ubuntu 26.04.1 LTS   7.0.0-44-generic (arm64)   containerd://2.3.7-k3s1.36
+worker-3   Ready    <none>          17d   v1.36.6+k3s1   192.168.77.23   <none>        Ubuntu 26.04.1 LTS   7.0.0-44-generic (arm64)   containerd://2.3.7-k3s1.36
+beluga-data Synced Healthy
+beluga-platform Synced Healthy
+beluga-root Synced Healthy
+       0
