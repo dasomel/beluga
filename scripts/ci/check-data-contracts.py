@@ -144,9 +144,14 @@ def registry_entry(text, table_id):
             if match:
                 entry[match.group(1)] = match.group(2)
         elif section == "columns":
-            match = re.fullmatch(r"      ([a-z_][a-z0-9_]*):\s*\{.*classification:\s*([a-z]+)\s*\}\s*", line)
-            if match:
-                entry["columns"][match.group(1)] = match.group(2)
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            match = re.fullmatch(r"      ([a-z_][a-z0-9_]*):\s*\{[^#'\"]*classification:\s*([a-z]+)\s*\}", line)
+            require(match is not None,
+                    f"registry: unsupported column line in {table_id} (only flow-style `name: {{..., classification: <word>}}` "
+                    f"without quotes or trailing comments is read; failing closed): {line.strip()}")
+            require(match.group(1) not in entry["columns"], f"registry: duplicate column {match.group(1)} in {table_id}")
+            entry["columns"][match.group(1)] = match.group(2)
     return entry
 
 
@@ -166,11 +171,14 @@ def check_registry(contract, registry_text, label):
             f"{label}: registry link missing: customProperties beluga.registry must be '{REGISTRY.as_posix()}#<table id>'")
     entry = registry_entry(registry_text, table_id)
     members = (contract.get("team") or {}).get("members") or []
-    owners = sorted(m["username"] for m in members if isinstance(m, dict) and m.get("role") == "owner")
+    owners = sorted({m["username"] for m in members if isinstance(m, dict) and m.get("role") == "owner"})
     require(entry.get("owner") is not None and owners == [entry["owner"]],
             f"{label}: owner mismatch: contract={owners}; registry={entry.get('owner')}")
     props = [p for obj in contract.get("schema") or [] for p in obj.get("properties") or []]
     classes = {p["name"]: p["classification"] for p in props}
+    require(set(classes) == set(entry["columns"]),
+            f"{label}: registry column set mismatch: missing in registry={sorted(set(classes) - set(entry['columns']))}; "
+            f"missing in contract={sorted(set(entry['columns']) - set(classes))}")
     for name, registry_class in entry["columns"].items():
         require(classes.get(name) == registry_class,
                 f"{label}: classification mismatch for column {name}: contract={classes.get(name)}; registry={registry_class}")
@@ -183,7 +191,8 @@ def check_registry(contract, registry_text, label):
             f"{label}: retention: registry value {registry_retention} has no defined conversion (only P<n>D, proposal 4.2 D8)")
     sla = [p for p in contract.get("slaProperties") or [] if isinstance(p, dict) and p.get("property") == "retention"]
     require(len(sla) == 1, f"{label}: retention mismatch: slaProperties needs exactly one retention entry")
-    require(sla[0].get("unit") == "d" and sla[0].get("value") == int(match.group(1)),
+    value = sla[0].get("value")
+    require(sla[0].get("unit") == "d" and type(value) is int and value == int(match.group(1)),
             f"{label}: retention mismatch: contract={sla[0].get('value')} {sla[0].get('unit')}; registry={registry_retention}")
 
 
@@ -201,9 +210,13 @@ def check_links(contract, root, label):
         for link in links:
             text_fields(link, ("type", "url"), f"{label}: authoritativeDefinitions entry")
             url = link["url"]
+            require("#" not in url, f"{label}: authoritativeDefinitions url {url}: fragments are not supported")
             require(url.startswith(API_LINK_ROOT) and ".." not in Path(url).parts,
                     f"{label}: authoritativeDefinitions url {url}: only repository paths under {API_LINK_ROOT} are supported")
             require((root / url).is_file(), f"{label}: dangling authoritativeDefinitions link: {url} does not exist")
+            allowed = (root / API_LINK_ROOT).resolve()
+            require(allowed in (root / url).resolve().parents,
+                    f"{label}: authoritativeDefinitions url {url}: resolves outside {API_LINK_ROOT} (symlink)")
 
 
 # --- (a) compatibility against a git base (proposal 4.3) -------------------

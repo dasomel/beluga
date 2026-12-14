@@ -152,6 +152,49 @@ class RegistryAndLinkTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "type"):
             GATE["check_links"](bad, ROOT, "x")
 
+    def test_registry_reader_fails_closed(self):
+        line = "      user_id: {description: Clickstream user identifier., classification: internal}"
+        self.assertIn(line, REGISTRY_TEXT)
+        probes = {
+            "quoted": line.replace("classification: internal", "classification: 'pii'"),
+            "comment": line + "  # note",
+            "block": "      user_id:\n        classification: pii",
+        }
+        for name, replacement in probes.items():
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "unsupported column line"):
+                GATE["check_registry"](self.good, REGISTRY_TEXT.replace(line, replacement, 1), "x")
+        with self.subTest(name="deleted"), self.assertRaisesRegex(ValueError, "registry column set mismatch"):
+            GATE["check_registry"](self.good, REGISTRY_TEXT.replace(line + "\n", "", 1), "x")
+        extra = line.replace("user_id", "extra_col") + "\n"
+        with self.subTest(name="extra"), self.assertRaisesRegex(ValueError, "registry column set mismatch"):
+            GATE["check_registry"](self.good, REGISTRY_TEXT.replace(line + "\n", line + "\n" + extra, 1), "x")
+        with self.subTest(name="duplicate"), self.assertRaisesRegex(ValueError, "duplicate column"):
+            GATE["check_registry"](self.good, REGISTRY_TEXT.replace(line + "\n", line + "\n" + line + "\n", 1), "x")
+
+    def test_retention_type_and_duplicate_owner(self):
+        for value in (True, 90.0, "90"):
+            bad = copy.deepcopy(self.good)
+            bad["slaProperties"][0]["value"] = value
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "retention mismatch"):
+                GATE["check_registry"](bad, REGISTRY_TEXT, "x")
+        dup = copy.deepcopy(self.good)
+        dup["team"]["members"].append(copy.deepcopy(dup["team"]["members"][0]))
+        GATE["check_registry"](dup, REGISTRY_TEXT, "x")
+
+    def test_link_fragment_and_symlink(self):
+        bad = copy.deepcopy(self.good)
+        bad["authoritativeDefinitions"] = [{"type": "implementation", "url": "contracts/apis/mock-rest/openapi.json#/paths"}]
+        with self.assertRaisesRegex(ValueError, "fragments are not supported"):
+            GATE["check_links"](bad, ROOT, "x")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "contracts/apis").mkdir(parents=True)
+            (root / "outside.json").write_text("{}", encoding="utf-8")
+            (root / "contracts/apis/link.json").symlink_to(root / "outside.json")
+            bad["authoritativeDefinitions"] = [{"type": "implementation", "url": "contracts/apis/link.json"}]
+            with self.assertRaisesRegex(ValueError, "resolves outside"):
+                GATE["check_links"](bad, root, "x")
+
 
 class CompatibilityTest(unittest.TestCase):
     def setUp(self):
