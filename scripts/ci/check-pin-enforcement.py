@@ -1707,8 +1707,22 @@ def _helm_arrays(text: str) -> tuple[dict[str, list[str]], set[str], dict[str, l
 
 
 def _helm_key_segments(key: str) -> list[str]:
-    parts = re.split(r"(?<!\\)\.", key)
-    return [re.sub(r"\[[^\]]*\]", "", p).replace("\\.", ".").lower() for p in parts]
+    """Key path segments as helm's strvals parser reads them: an unescaped `.` splits, and a backslash escapes the next
+    character, whatever it is (`ima\\ge` is `image`, review fix N1); list indexes are dropped."""
+    parts, current, i = [], [], 0
+    while i < len(key):
+        if key[i] == "\\" and i + 1 < len(key):
+            current.append(key[i + 1])
+            i += 2
+            continue
+        if key[i] == ".":
+            parts.append("".join(current))
+            current = []
+        else:
+            current.append(key[i])
+        i += 1
+    parts.append("".join(current))
+    return [re.sub(r"\[[^\]]*\]", "", p).lower() for p in parts]
 
 
 def _helm_image_key(key: str) -> bool:
@@ -1944,10 +1958,53 @@ def _helm_set(where: str, number: int, flag: str, text: str,
 HELM_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash"})
 
 
+HELM_SHELL_LONG_VALUE_OPTIONS = {"--rcfile", "--init-file"}
+# A helm install/upgrade/template command written anywhere in a line's text, quoted strings included: `helm` as its own
+# word (or the last part of a path), then flag words with an optional value, then the subcommand (review fix N2)
+HELM_COMMAND_TEXT = re.compile(r"(?<![\w.\-])helm(?![\w.\-/])(?:\s+-\S+(?:\s+[^\s-]\S*)?)*?\s+['\"]?"
+                               r"(?:install|upgrade|template)\b")
+HELM_OVERRIDE_TEXT = re.compile(r"(?:^|(?<=[\s'\"`(;|&]))(?:--set(?:-string|-json|-file|-literal)?|--values|-f|"
+                                r"--post-renderer|--reuse-values)(?=[\s=;|&)'\"`]|$)")
+
+
+def _helm_substitutions(code: str) -> list[str]:
+    """The bodies of the `$( ... )`, `<( ... )` and `>( ... )` substitutions of `code` outside single quotes (review fix
+    N2; _helm_words collapses each into one word)."""
+    out: list[str] = []
+    quote, i = None, 0
+    while i < len(code):
+        c = code[i]
+        if c == "\\" and quote != "'":
+            i += 2
+            continue
+        if c == "'" and quote in (None, "'"):
+            quote = None if quote == "'" else "'"
+        elif c == '"' and quote in (None, '"'):
+            quote = None if quote == '"' else '"'
+        elif c in "$<>" and quote != "'" and code[i + 1:i + 2] == "(" and code[i + 2:i + 3] != "(":
+            depth, j, inner_quote = 1, i + 2, None
+            while j < len(code) and depth:
+                d = code[j]
+                if d == "\\" and inner_quote != "'":
+                    j += 2
+                    continue
+                if d in "'\"" and inner_quote in (None, d):
+                    inner_quote = None if inner_quote == d else d
+                elif inner_quote is None:
+                    depth += {"(": 1, ")": -1}.get(d, 0)
+                j += 1
+            out.append(code[i + 2:j - 1] if not depth else code[i + 2:])
+            i = j
+            continue
+        i += 1
+    return out
+
+
 def _helm_nested_scripts(code: str, words: list[str]) -> list[str]:
-    """Shell text that runs as its own command line inside `code` and mentions helm (review fix M1): the body of each
-    backtick substitution outside single quotes, the script word after `sh|bash|... -c` (also `-ec`, `-lc`), and the
-    words after `eval`."""
+    """Shell text that runs as its own command line inside `code` and mentions helm (review fixes M1, N2): the body of
+    each backtick and `$( ... )` substitution outside single quotes, the script word after `sh|bash|... -c` (option
+    words with values such as `-o pipefail`, long options and `--` are skipped), the word after a `<<<` here-string, and
+    the words after `eval`."""
     out: list[str] = []
     quote, start, i = None, None, 0
     while i < len(code):
@@ -1966,15 +2023,28 @@ def _helm_nested_scripts(code: str, words: list[str]) -> list[str]:
                 out.append(code[start:i])
                 start = None
         i += 1
+    out += _helm_substitutions(code)
     for k, word in enumerate(words):
         name = os.path.basename(word)
         if name in HELM_SHELLS:
-            j = k + 1
-            while j < len(words) and words[j].startswith("-") and not words[j].startswith("--"):
-                if "c" in words[j][1:] and j + 1 < len(words):
-                    out.append(words[j + 1])
+            j, script = k + 1, False
+            while j < len(words) and not _is_operator(words[j]):
+                option = words[j]
+                if option == "--":
+                    j += 1
                     break
-                j += 1
+                if option.startswith("--"):
+                    j += 2 if option in HELM_SHELL_LONG_VALUE_OPTIONS else 1
+                    continue
+                if len(option) > 1 and option[0] in "-+":
+                    script = script or "c" in option[1:]
+                    j += 1 + option[1:].count("o") + option[1:].count("O")
+                    continue
+                break
+            if script and j < len(words) and not _is_operator(words[j]):
+                out.append(words[j])
+        elif word == "<<<" and k + 1 < len(words):
+            out.append(words[k + 1])
         elif word == "eval" and k + 1 < len(words):
             out.append(" ".join(words[k + 1:]))
     return [text for text in out if HELM_MENTION.search(text)]
@@ -1982,13 +2052,27 @@ def _helm_nested_scripts(code: str, words: list[str]) -> list[str]:
 
 def helm_value_overrides(where: str, number: int, code: str, root: Path = REPO_ROOT,
                          arrays: tuple | None = None, python: bool = False,
-                         command_list: bool = False, depth: int = 0) -> tuple[list[tuple[int, str, str]], list[str]]:
+                         command_list: bool = False, depth: int = 0,
+                         parsed: list[int] | None = None) -> tuple[list[tuple[int, str, str]], list[str]]:
     """Image references set by the value overrides of every `helm install|upgrade|template` on one logical line,
     plus fail-closed errors (D-UPS-25). `arrays` is _helm_arrays of the file (shell); `python` marks a line rendered
-    from Python (an opaque splice into `helm template` keeps the D-UPS-21 render exemption)."""
+    from Python (an opaque splice into `helm template` keeps the D-UPS-21 render exemption). `parsed` counts the helm
+    command words read at any nesting depth, for the unparsed-string backstop (review fix N2)."""
     refs: list[tuple[int, str, str]] = []
     errors: list[str] = []
     if not HELM_MENTION.search(code):
+        return refs, errors
+    if parsed is None:
+        parsed = [0]
+        refs, errors = helm_value_overrides(where, number, code, root, arrays, python, command_list, depth, parsed)
+        refs, errors = list(dict.fromkeys(refs)), list(dict.fromkeys(errors))
+        # Review fix N2 backstop: a helm mention the parser did not read as a command word (in a quoted string piped
+        # to a shell, a here-string, `vagrant ssh -c`, a variable command, a message ...) on a line with override text
+        if depth == 0 and (not python or command_list) and HELM_OVERRIDE_TEXT.search(code) \
+                and len(HELM_COMMAND_TEXT.findall(code)) > parsed[0]:
+            errors.append(f"{where}:{number}: helm override in an unparsed shell string — the line has helm "
+                          "install/upgrade/template text and a value override flag, but not every such helm command "
+                          "was read as one, so its overrides cannot be checked (fail closed) (D-UPS-25)")
         return refs, errors
     try:
         words = _helm_words(code)
@@ -2001,7 +2085,8 @@ def helm_value_overrides(where: str, number: int, code: str, root: Path = REPO_R
     here = " ".join(code.split())
     # Review fix M1: a helm command inside backticks, an `sh -c`/`bash -c` script or an `eval` is parsed as its own line
     for inner in _helm_nested_scripts(code, words) if depth < 4 else []:
-        found, errs = helm_value_overrides(where, number, inner, root, arrays, python, command_list, depth + 1)
+        found, errs = helm_value_overrides(where, number, inner, root, arrays, python, command_list, depth + 1,
+                                           parsed)
         refs += found
         errors += errs
     for start, word in enumerate(words):
@@ -2013,6 +2098,7 @@ def helm_value_overrides(where: str, number: int, code: str, root: Path = REPO_R
         if i >= len(words) or words[i] not in HELM_OVERRIDE_SUBCOMMANDS:
             continue
         sub = words[i]
+        parsed[0] += 1
         raw: list[str] = []
         j = i + 1
         while j < len(words) and words[j] not in HELM_END_TOKENS:
@@ -4272,6 +4358,14 @@ def self_test(imm) -> int:
     pinned_ref = "busybox:1.36@sha256:" + "7" * 64
     expect(helm_value_overrides("t.sh", 1, helm_up + f"--set image={pinned_ref}") == ([(1, "helm --set image", pinned_ref)], []),
            "helm pinned --set should be a checked reference (D-UPS-25)")
+    for label, line in (("escaped image key", helm_up + "--set 'controller.ima\\ge=evil:1'"),
+                        ("bash -o pipefail -c", f"bash -o pipefail -c '{helm_up}--set image.tag=v2'"),
+                        ("helm in $( )", f'x="$({helm_up}--set image.tag=v2)"'),
+                        ("here-string", f"bash <<< '{helm_up}--set image.tag=v2'"),
+                        ("string piped to bash", f"echo '{helm_up}--set image.tag=v2' | bash")):
+        expect(helm_value_overrides("t.sh", 1, line)[1], f"helm {label} must fail closed (D-UPS-25 re-review N1/N2)")
+    expect(helm_value_overrides("t.sh", 1, 'echo "helm value overrides (--set, -f) are checked"') == ([], []),
+           "a message that only mentions helm and flags should pass (D-UPS-25)")
 
     app = lambda rev: {"kind": "Application", "spec": {"source": {"chart": "c", "repoURL": "https://r", "targetRevision": rev}}}
     expect(check_application("a.yaml", app("1.2.3"))[1] == [], "pinned Application chart should pass")

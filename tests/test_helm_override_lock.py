@@ -178,6 +178,27 @@ SHELL_FAIL = {
     # Lows a: a variable among more than two positionals
     "variable before the release": "helm upgrade --install $EXTRA x repo/c --version 1.2.3\n",
     "variable between release and chart": "helm upgrade x $EXTRA repo/c --version 1.2.3\n",
+    # re-review of c69bc9f, N1: strvals reads a backslash as escaping any next character in a key
+    "escaped image key": f"{UP} --set 'controller.ima\\ge=evil:1'\n",
+    "escaped top-level image key": f"{UP} --set 'ima\\ge=evil'\n",
+    "escaped repository key": f"{UP} --set 'controller.re\\pository=evil'\n",
+    "escaped tag key, --set-string": f"{UP} --set-string 'ta\\g=evil'\n",
+    "escaped image key, --set-json": f"{UP} --set-json 'controller.ima\\ge=\"evil:1\"'\n",
+    # N2: shell strings with options before -c, substitutions, here-strings; the backstop for the rest
+    "bash -euo pipefail -c": f"bash -euo pipefail -c '{UP} --set image.tag=evil'\n",
+    "bash -o pipefail -c": f"bash -o pipefail -c '{UP} --set image.tag=evil'\n",
+    "bash --norc -c": f"bash --norc -c '{UP} --set image.tag=evil'\n",
+    "bash -c --": f"bash -c -- '{UP} --set image.tag=evil'\n",
+    "bash -c in $( ) in double quotes": f"echo \"$(bash -c '{UP} --set image.tag=evil')\"\n",
+    "line-leading $(sh -c)": f'$(sh -c "{UP} --set image.tag=evil")\n',
+    "helm in $( )": f"out=$({UP} --set image.tag=evil)\n",
+    "helm in $( ) in double quotes": f'out="$({UP} --set image.tag=evil)"\n',
+    "here-string, double quotes": f'bash <<< "{UP} --set image.tag=evil"\n',
+    "here-string, single quotes": f"bash <<<'{UP} --set image.tag=evil'\n",
+    "string piped to bash (backstop)": f"echo '{UP} --set image.tag=evil' | bash\n",
+    "vagrant ssh -c (backstop)": f"vagrant ssh master -c '{UP} --set image.tag=evil'\n",
+    "ssh command string (backstop)": f'ssh node "{UP} -f /tmp/v.yaml"\n',
+    "helm command in a message (backstop)": 'log_info "helm upgrade --install x --set image.tag=v2"\n',
 }
 SHELL_PASS = {
     "Cilium bootstrap line": 'helm upgrade --install cilium "${FETCH_DIR}/cilium-1.20.0.tgz" --namespace kube-system '
@@ -207,7 +228,8 @@ SHELL_PASS = {
     "release and chart variables": 'helm template "${chart}" "${BELUGA_ROOT}/gitops/charts/${chart}" '
                                    '--show-only templates/x.yaml | kubectl apply -f -\n',
     "-- ends the options": f"{UP} -- --set\n",
-    "helm in a message": 'log_info "helm upgrade --install x --set image.tag=v2"\n',
+    "helm mentioned without a command": 'log_info "helm value overrides (--set, -f) are checked"\n',
+    "helm in a chart file name": 'fetch "${D}/op-1.15.0-helm.tgz" -f\n',
     "helm lint": "helm lint gitops/charts/c --set image.tag=v2\n",
     "kubectl -f after the pipe": "helm template x gitops/charts/c | kubectl apply -f -\n",
     "backticks, other key": "out=`helm template x gitops/charts/c --set webhook.create=false`\n",
@@ -240,11 +262,13 @@ MAKE_FAIL = {
     "recipe @ prefix, template piped": "apply:\n\t@helm template x gitops/charts/c --set image.tag=v2 | kubectl apply -f -\n",
     "recipe values variable": "deploy:\n\thelm upgrade --install x repo/c --version 1.2.3 -f $(VALUES)\n",
     "recipe post-renderer": "deploy:\n\thelm template x gitops/charts/c --post-renderer ./p.sh\n",
+    "recipe string piped to sh (backstop)": "deploy:\n\techo 'helm upgrade x c --set image.tag=v2' | sh\n",
 }
 MAKE_PASS = {
     "make validate render": "validate:\n\thelm template gitops/charts/beluga-platform > /dev/null\n",
     "recipe other key": "deploy:\n\thelm upgrade --install x repo/c --version 1.2.3 --set webhook.create=false\n",
     "recipe repository values": "deploy:\n\thelm upgrade --install x repo/c --version 1.2.3 -f vals/ok.yaml\n",
+    "recipe message": "validate:\n\t@echo \"Checking helm value overrides (--set, -f, --post-renderer)...\"\n",
 }
 
 

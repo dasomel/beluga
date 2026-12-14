@@ -1037,8 +1037,8 @@ This section supersedes the rows and statements below where they disagree; secti
     `kubectl apply`, so it is not only a render) can replace those images with `--set`, `--set-string`,
     `--set-literal`, `--set-file`, `--set-json`, `-f/--values <file>` or `--post-renderer`, and
     `--reuse-values`/`--reset-then-reuse-values` bring back overrides set on the cluster. None of these was read, so
-    `helm upgrade --install cilium "${FETCH_DIR}/cilium-1.20.0.tgz" --version 1.20.0 --set image.tag=v2` passed (100
-    of the 103 must-fail cases below pass the D-UPS-24 gate `298925b`).
+    `helm upgrade --install cilium "${FETCH_DIR}/cilium-1.20.0.tgz" --version 1.20.0 --set image.tag=v2` passed (119
+    of the 123 must-fail cases below pass the D-UPS-24 gate `298925b`).
   - *Rule (`check-pin-enforcement.py`, `helm_value_overrides`):* every `helm install|upgrade|template` on a logical
     line of the scanned shell text (heredoc bodies included), of the Python text rendered as shell lines (command
     lists and wrapper calls, D-UPS-20 to 24), and of every Makefile (`Makefile`, `makefile`, `GNUmakefile`, `*.mk`)
@@ -1064,8 +1064,14 @@ This section supersedes the rows and statements below where they disagree; secti
     `helm template` (the D-UPS-21 render exemption, kept). (5) When a command has more than two positionals (helm takes
     at most a release and a chart), every variable or command-substitution word among them fails, wherever it stands
     (shell lines and Python command lists or wrapper calls; not Python string constants, whose holes are message
-    text). (6) A helm command inside backticks, the script of `sh|bash|zsh|dash|ksh|ash -c` (also `-ec`, `-lc`) and
-    the words after `eval` are parsed as their own lines. Values-file
+    text). (6) A helm command inside backticks or `$( ... )`/`<( ... )`, the script of `sh|bash|zsh|dash|ksh|ash -c`
+    (also `-ec`, `-lc`, `-euo pipefail -c`, `--norc -c`, `-c -- '...'`), a `<<<` here-string and the words after `eval`
+    are parsed as their own lines. (7) Backstop: a shell or Makefile line whose text (quoted strings included) holds
+    more `helm [flags] install|upgrade|template` commands than were parsed as helm commands, directly or through (6),
+    and that also holds an override flag word (`--set*`, `-f`, `--values`, `--post-renderer`, `--reuse-values`) fails
+    as "helm override in an unparsed shell string" (a string piped to a shell, `vagrant ssh -c '...'`,
+    `ssh host "helm ..."`, a log message that spells out such a command). Keys are read as helm's strvals parser reads
+    them: a backslash escapes any next character (`ima\ge` is `image`). Values-file
     references are reported separately and do not count toward the D-UPS-17 coverage minimums.
   - *Found (repository text, 2026-12-14):* the cilium, MetalLB and Flink operator lines and `tests/15` set no
     image-ish key; the two bootstrap renders read `gitops/values/sso.yaml`, `profile-full.yaml` and
@@ -1112,15 +1118,27 @@ This section supersedes the rows and statements below where they disagree; secti
     file, a direct `helm -f` of the listed variable, the `tests/19` line piped to `kubectl`, with a redirection added
     or as an upgrade fail; an extra entry and a changed `tests/19` line fail as stale; a candidate with an unpinned
     or tag-only image and a missing candidate fail; six malformed entries fail (also an entry that is not render-only
-    without candidates). Against the D-UPS-24 gate (`298925b`) 100 of the 103 must-fail cases pass (a `--set-json`
-    naming a tag-only image, an unparsable line and a variable chart word already failed) and all 40 must-pass cases
-    pass.
+    without candidates). Against the D-UPS-24 gate (`298925b`) 119 of the 123 must-fail cases pass (a `--set-json`
+    naming a tag-only image, an unparsable line, a variable chart word and an unquoted `out=$(helm ...)` already
+    failed) and all 42 must-pass cases pass.
   - *Review fixes (independent review of `4cda3e6`):* (M1) helm inside backticks, `sh -c`/`bash -c` scripts and
     `eval` was invisible; it is now parsed (rule 6). (M2) `--set-json 'controller={"im\u0061ge":"evil:1"}'` passed
     because the text was matched, not decoded; values are now decoded (rule 2). (Lows) a variable before the release
     or between release and chart, a bare trailing variable in a Python helm list or wrapper call (rule 5), and an
     exception that is not render-only without candidates now fail. 20 subtests cover these (17 shell, 3 Python);
     17 of them pass `4cda3e6` (three `--set-json` forms already failed on the text match).
+  - *Review fixes (independent re-review of `c69bc9f`):* (N1) helm's strvals key parser treats `\x` as `x`, but only
+    `\.` was unescaped, so `--set 'controller.ima\ge=evil:1'`, `ima\ge`, `re\pository`, `--set-string 'ta\g=evil'`
+    and `--set-json 'controller.ima\ge="evil:1"'` set an image and passed; keys are now split and unescaped the way
+    strvals does. (N2) shell strings were still invisible after `bash -euo pipefail -c`, `bash -o pipefail -c`,
+    `bash --norc -c`, `bash -c -- '...'`, inside `$( ... )` (also in double quotes and line-leading) and in `<<<`
+    here-strings; these are now parsed (rule 6), and the backstop (rule 7) fails the remaining forms instead of
+    chasing each one: `echo '<helm ...>' | bash`, `vagrant ssh master -c '<helm ...>'`, `ssh node "<helm ...>"` and a
+    Makefile recipe piping a string to `sh`. Fail-closed consequence: a log message that spells out a whole
+    `helm upgrade ... --set ...` command now fails (the repository has none; messages that only mention helm or flags,
+    such as the `make validate` echo and the Flink `...-helm.tgz` file name, pass). 20 must-fail subtests cover these
+    (19 shell, 1 Makefile) and 3 must-pass forms the backstop must not trip; 19 of the 20 pass `c69bc9f` (the unquoted
+    `out=$(helm ...)` already failed on the bootstrap text rules).
   - *What it does not prove:* the images a chart renders from its own defaults (inventoried, D-UPS-17/D9); a scalar
     variable in a release or chart position, or holding a flag word placed where a value is expected; a non-literal
     value of a non-image key (helm splits `--set` values at commas after the shell expands them, so
@@ -1128,8 +1146,12 @@ This section supersedes the rows and statements below where they disagree; secti
     come from cluster configuration); a helm binary held in a variable (`$HELM`, `$(HELM)`); helm in Python outside
     a command list, wrapper call or string; arguments appended to a Python `helm template` head (D-UPS-21 render
     exemption) and, as for kubectl, a Python helm list extended after the fact (`+ get()`, `.append(t)`); a helm
-    name the lexer does not see as `helm` (`he''lm`, an alias, `helm3`), and `ssh host "helm ..."` or other remote
-    or `su -c` command strings; a reassignment of an exception's variable inside the script, or reuse of an
+    name the lexer does not see as `helm` (`he''lm`, an alias, `helm3`); a command string held in a variable
+    (`sh -c "$CMD"`, `vagrant ssh -c "$CMD"`) or built by Python string concatenation
+    (`os.system('helm upgrade ' + get())`), which neither the parser nor the backstop can read; a remote or `su -c`
+    command string without an override flag word in its text (the backstop needs one); the pull-policy exclusion
+    drops every key under a pull-policy or pull-secrets segment, so `--set image.pullPolicy.x=...` is not checked
+    (helm would set a map there, not an image); a reassignment of an exception's variable inside the script, or reuse of an
     exception's array by another helm call (guarded by review of the exact listed line); the `${<NAME>ROOT}/`
     path heuristic (any variable ending in ROOT is taken as the repository root); values files are matched by YAML
     key paths, not by what the chart's templates read.

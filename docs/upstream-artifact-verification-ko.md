@@ -881,7 +881,7 @@
     `--set`, `--set-string`, `--set-literal`, `--set-file`, `--set-json`, `-f/--values <파일>`, `--post-renderer`로
     그 이미지를 바꿀 수 있고 `--reuse-values`/`--reset-then-reuse-values`는 클러스터에 설정된 재정의를 되살린다.
     이 중 어느 것도 읽지 않아 `helm upgrade --install cilium "${FETCH_DIR}/cilium-1.20.0.tgz" --version 1.20.0
-    --set image.tag=v2`가 통과했다(아래 실패해야 하는 103개 중 100개가 D-UPS-24 게이트 `298925b`를 통과).
+    --set image.tag=v2`가 통과했다(아래 실패해야 하는 123개 중 119개가 D-UPS-24 게이트 `298925b`를 통과).
   - *규칙(`check-pin-enforcement.py`, `helm_value_overrides`):* 스캔하는 셸 텍스트(heredoc 본문 포함), 셸 줄로 바꾼
     Python 텍스트(명령 리스트와 래퍼 호출, D-UPS-20~24), 모든 Makefile(`Makefile`, `makefile`, `GNUmakefile`,
     `*.mk`)과 `demo/`·`scripts/ci/` 아래 `*.sh`(`check_shell_helm`이 읽는 나머지 파일; 이 규칙만 적용)의 논리 줄에
@@ -902,8 +902,14 @@
     묶인 이름(`NAME[i]=`, `read -a` 등), `"$@"`/`$*`, 풀지 못한 Python 이어 붙이기(`*x`, `${PYSPLICE[@]}`로 표시)는
     실패한다. 단 Python `helm template`으로의 이어 붙이기는 예외다(D-UPS-21 렌더 면제 유지). (5) 명령의 위치 인자가 둘보다
     많으면(helm은 릴리스와 차트까지만 받는다) 그중 변수나 명령 치환 단어는 위치와 관계없이 모두 실패한다(셸 줄과 Python
-    명령 리스트·래퍼 호출; 구멍이 메시지 텍스트인 Python 문자열 상수는 제외). (6) 백틱 안, `sh|bash|zsh|dash|ksh|ash -c`
-    (`-ec`, `-lc` 포함)의 스크립트, `eval` 뒤 단어의 helm 명령은 각각 한 줄로 파싱한다. values 파일
+    명령 리스트·래퍼 호출; 구멍이 메시지 텍스트인 Python 문자열 상수는 제외). (6) 백틱·`$( ... )`/`<( ... )` 안,
+    `sh|bash|zsh|dash|ksh|ash -c`(`-ec`, `-lc`, `-euo pipefail -c`, `--norc -c`, `-c -- '...'` 포함)의 스크립트, `<<<`
+    here-string, `eval` 뒤 단어의 helm 명령은 각각 한 줄로 파싱한다. (7) 백스톱: 셸·Makefile 줄의 텍스트(따옴표 문자열
+    포함)에 든 `helm [플래그] install|upgrade|template` 명령이 직접 또는 (6)을 거쳐 helm 명령으로 파싱된 수보다 많고,
+    재정의 플래그 단어(`--set*`, `-f`, `--values`, `--post-renderer`, `--reuse-values`)도 있으면 "helm override in an
+    unparsed shell string"으로 실패한다(셸로 파이프하는 문자열, `vagrant ssh -c '...'`, `ssh host "helm ..."`, 그런
+    명령을 그대로 적은 로그 메시지). 키는 helm strvals 파서처럼 읽는다. 백슬래시는 다음 문자를 무엇이든 이스케이프한다
+    (`ima\ge`는 `image`). values 파일
     참조는 따로 보고하며 D-UPS-17 최소 개수에 세지 않는다.
   - *발견(저장소 텍스트, 2026-12-14):* cilium·MetalLB·Flink 오퍼레이터 줄과 `tests/15`는 이미지 키를 설정하지 않는다.
     부트스트랩의 두 렌더는 `DATA_PROFILE_VALUES`/`PLATFORM_EXTRA_VALUES`로 `gitops/values/sso.yaml`,
@@ -937,27 +943,41 @@
     파일, null과 깨진 YAML, 붙여 쓴·묶은 `-f`, 만든·분기에서 덧붙인·중첩·대입 없는·재바인딩된 배열, `"$@"`, 차트 뒤
     변수·치환, `kubectl`로 넘기는 `helm template`, `sudo`, 전역 플래그, heredoc; 리터럴·make 변수·`@`·values 변수·
     post-renderer를 쓰는 Makefile 레시피; Python 명령 리스트, 접힌 리스트, 셸 문자열, 래퍼 호출, 불투명 이어 붙이기)와
-    통과해야 하는 40개 형태(실제 cilium·Flink 줄, pull policy와 pull secret, 기록된 고정 재정의, 다른 키, 저장소와
+    통과해야 하는 42개 형태(실제 cilium·Flink 줄, pull policy와 pull secret, 기록된 고정 재정의, 다른 키, 저장소와
     `${BELUGA_ROOT}` values 파일, values 파일의 배포 고정, 리터럴 배열, 파일로의 렌더, `make validate` 렌더, 인자를
     덧붙이는 Python 렌더, 오류 메시지); `scan_bootstrap_images`를 통한 Makefile·`demo/` 탐색; `ExceptionTests`(테스트 6개): 나열된 두 줄은 통과하고,
     다른 변수, 바뀐 줄의 나열된 변수, 다른 파일의 나열된 줄, 나열된 변수를 직접 쓰는 `helm -f`, `kubectl`로 파이프하거나
     리다이렉션을 더하거나 upgrade로 바꾼 `tests/19` 줄은 실패한다. 추가 항목과 바뀐 `tests/19` 줄은 낡은 항목으로
     실패하고, 고정 안 된·태그만 있는 이미지를 담은 후보와 없는 후보는 실패하며, 잘못된 항목은 실패한다. D-UPS-24 게이트
-    (`298925b`)에서는 실패해야 하는 103개 중 100개가 통과하고(태그만 있는 이미지를 담은 `--set-json`, 파싱할 수 없는
-    줄, 변수 차트 단어는 이미 실패) 통과해야 하는 40개는 모두 통과한다. 잘못된 항목은 6개다(후보 없는 렌더 전용 아닌
+    (`298925b`)에서는 실패해야 하는 123개 중 119개가 통과하고(태그만 있는 이미지를 담은 `--set-json`, 파싱할 수 없는
+    줄, 변수 차트 단어, 따옴표 없는 `out=$(helm ...)`은 이미 실패) 통과해야 하는 42개는 모두 통과한다. 잘못된 항목은 6개다(후보 없는 렌더 전용 아닌
     항목 포함).
   - *리뷰 수정(`4cda3e6` 독립 리뷰):* (M1) 백틱, `sh -c`/`bash -c` 스크립트, `eval` 안의 helm이 보이지 않았다. 이제
     파싱한다(규칙 6). (M2) `--set-json 'controller={"im\u0061ge":"evil:1"}'`은 텍스트를 디코드하지 않고 맞춰서
     통과했다. 이제 값을 디코드한다(규칙 2). (Low) 릴리스 앞이나 릴리스와 차트 사이의 변수, Python helm 리스트·래퍼
     호출 끝의 맨 변수(규칙 5), 후보 없는 렌더 전용 아닌 예외는 이제 실패한다. 하위 테스트 20개(셸 17, Python 3)가 이를
     덮으며 그중 17개가 `4cda3e6`을 통과한다(`--set-json` 3개는 텍스트 맞춤으로 이미 실패).
+  - *리뷰 수정(`c69bc9f` 독립 재리뷰):* (N1) helm strvals 키 파서는 `\x`를 `x`로 읽는데 게이트는 `\.`만 풀었다. 그래서
+    `--set 'controller.ima\ge=evil:1'`, `ima\ge`, `re\pository`, `--set-string 'ta\g=evil'`,
+    `--set-json 'controller.ima\ge="evil:1"'`이 이미지를 설정하면서 통과했다. 이제 키를 strvals와 같이 나누고 푼다.
+    (N2) `bash -euo pipefail -c`, `bash -o pipefail -c`, `bash --norc -c`, `bash -c -- '...'`, `$( ... )` 안(큰따옴표
+    안과 줄 맨 앞 포함), `<<<` here-string의 셸 문자열이 여전히 보이지 않았다. 이제 파싱하고(규칙 6), 남은 형태는 하나씩
+    쫓지 않고 백스톱(규칙 7)이 실패시킨다: `echo '<helm ...>' | bash`, `vagrant ssh master -c '<helm ...>'`,
+    `ssh node "<helm ...>"`, 문자열을 `sh`로 파이프하는 Makefile 레시피. fail-closed의 결과로 `helm upgrade ... --set ...`
+    명령 전체를 적은 로그 메시지는 이제 실패한다(저장소에는 없다. `make validate` echo나 Flink `...-helm.tgz` 파일
+    이름처럼 helm이나 플래그만 언급하는 메시지는 통과). 실패해야 하는 하위 테스트 20개(셸 19, Makefile 1)와 백스톱이
+    걸리면 안 되는 통과 형태 3개가 이를 덮으며, 20개 중 19개가 `c69bc9f`를 통과한다(따옴표 없는 `out=$(helm ...)`은
+    부트스트랩 텍스트 규칙으로 이미 실패).
   - *증명하지 않는 것:* 차트가 자기 기본값으로 렌더하는 이미지(인벤토리만, D-UPS-17/D9); 릴리스·차트 자리의 스칼라
     변수나 값 자리에 놓인 플래그 단어를 담은 변수; 이미지가 아닌 키의 리터럴 아닌 값(helm은 셸 확장 뒤 `--set` 값을
     쉼표에서 나누므로 변수가 키를 담으면 `--set "baseDomain=${BASE_DOMAIN}"`이 키를 더할 수 있다. 저장소의 두 값은
     클러스터 구성에서 온다); 변수에 든 helm 바이너리(`$HELM`, `$(HELM)`); 명령 리스트·래퍼 호출·문자열 밖의 Python
     helm; Python `helm template` 머리에 덧붙인 인자(D-UPS-21 렌더 면제)와, kubectl과 같이 나중에 늘린 Python helm
-    리스트(`+ get()`, `.append(t)`); 렉서가 `helm`으로 보지 않는 이름(`he''lm`, 별칭, `helm3`)과 `ssh host "helm ..."`
-    같은 원격·`su -c` 명령 문자열; 스크립트 안에서 예외 변수를 다시 대입하거나 예외 배열을 다른 helm 호출이 다시 쓰는
+    리스트(`+ get()`, `.append(t)`); 렉서가 `helm`으로 보지 않는 이름(`he''lm`, 별칭, `helm3`);
+    변수에 든 명령 문자열(`sh -c "$CMD"`, `vagrant ssh -c "$CMD"`)이나 Python 문자열 연결로 만든 명령
+    (`os.system('helm upgrade ' + get())`)은 파서도 백스톱도 읽을 수 없다; 텍스트에 재정의 플래그 단어가 없는 원격·
+    `su -c` 명령 문자열(백스톱은 플래그 단어가 필요); pull policy 제외는 pull-policy·pull-secrets 세그먼트 아래의 모든
+    키를 빼므로 `--set image.pullPolicy.x=...`는 검사하지 않는다(helm은 거기에 이미지가 아니라 맵을 설정); 스크립트 안에서 예외 변수를 다시 대입하거나 예외 배열을 다른 helm 호출이 다시 쓰는
     경우(나열된 정확한 줄의 검토로 지킴); `${<NAME>ROOT}/` 경로 휴리스틱(ROOT로 끝나는 변수를 저장소 루트로 봄);
     values 파일은 차트 템플릿이 읽는 것이 아니라 YAML 키 경로로 맞춘다.
 
