@@ -1333,40 +1333,45 @@ This section supersedes the rows and statements below where they disagree; secti
     of the release commit: without Git the lock list falls back to a directory walk, which would also find
     untracked files and fail.
 
-- **D-UPS-28, explicit CI runner label and Node version (#103 criterion 1, 2026-12-14):** makes the two floating CI
-  build inputs of section 1 explicit. No component, chart or image changes.
+- **D-UPS-28, explicit CI runner label and Node major (#103 criterion 1, 2026-12-14):** makes the floating CI
+  runner label explicit and keeps Node on an explicit major. No component, chart or image changes.
   - *Gap closed:* 27 jobs (21 `runs-on: ubuntu-latest`, 6 matrix `runner: ubuntu-latest` amd64 legs) followed
-    whatever OS release GitHub maps `ubuntu-latest` to, and the four `actions/setup-node` steps (`ci.yml` validate,
-    `manager-ci.yml` audit and test, `release.yml` gate) took any Node 22 minor with `node-version: 22`.
-  - *Pins:* every such job now names `ubuntu-26.04`, which is what `ubuntu-latest` resolved to in the latest `main`
-    runs (`gh run view --log` "Runner Image": `Image: ubuntu-26.04`, `Version: 20261129.15.1`, Operating System
-    Ubuntu 26.04.1 LTS, in `ci.yml` run 49218271331 and `manager-ci.yml` run 49206239636), so the OS release does
-    not change. The ARM legs stay on `ubuntu-24.04-arm` and `operations-agent-security.yml` stays on
-    `ubuntu-24.04`. The four setup-node steps pin `node-version: '22.23.5'`, the version those runs found in the
-    toolcache (`Found in cache @ /opt/hostedtoolcache/node/22.23.5/x64`), so no download is needed and no allow-list
-    changes. `manager/package.json` `engines` (`^22.22.2 || ...`) accepts it.
+    whatever OS release GitHub maps `ubuntu-latest` to. Nothing stopped a setup-node step from taking `lts/*`,
+    `latest` or a range.
+  - *Runner label:* every such job now names `ubuntu-26.04`, which is what `ubuntu-latest` resolved to in the latest
+    `main` runs (`gh run view --log` "Runner Image": `Image: ubuntu-26.04`, `Version: 20261129.15.1`, Operating
+    System Ubuntu 26.04.1 LTS, in `ci.yml` run 49218271331 and `manager-ci.yml` run 49206239636), so the OS release
+    does not change. The ARM legs stay on `ubuntu-24.04-arm` and `operations-agent-security.yml` stays on
+    `ubuntu-24.04`.
+  - *Node (held to major 22, not exact):* the four `actions/setup-node` steps (`ci.yml` validate, `manager-ci.yml`
+    audit and test, `release.yml` gate) keep `node-version: '22'`. Those runs found 22.23.5 in the toolcache, but
+    the hosted toolcache keeps only the newest 22.* patch (22.24.0 reached `actions/node-versions` on 2026-12-09),
+    so an exact pin would miss the cache after the next image rotation. setup-node would then download from
+    `github.com`, which redirects to `release-assets.githubusercontent.com`, with `nodejs.org` as fallback; neither
+    is on those four jobs' block-mode allow-lists, so the jobs would break about monthly unless
+    `release-assets.githubusercontent.com:443` is allowed for them. That is a permission expansion and was not
+    done: owner decision D10 (section 5). The Node patch therefore still floats within major 22.
   - *Gate (`check-harden-runner-policy.py`, G25, in `make validate`):* the per-job workflow walk now also fails a
-    `runs-on` label `latest` or ending in `-latest` (string, list or `labels:` of a mapping); a
-    `${{ matrix.<path> }}` expression is resolved against the job's literal `strategy.matrix` (axis values and
-    `include` entries) and every value must pass, while any other expression, a matrix taken from an expression or a
-    path that resolves to nothing fails; a job without `runs-on` fails. Every `actions/setup-node` step needs an
-    exact `X.Y.Z` `node-version` (`22`, `22.23`, `22.x`, `lts/*`, `node`, `latest`, ranges, a leading `v`,
-    expressions and a missing version fail); `node-version-file` passes only for a repository file holding one exact
-    version (`package.json` fails), both inputs together fail and `check-latest: true` fails. The rules apply to
-    every job, independent of the Harden-Runner baseline. Run against the `main` tree before this change it reports
-    31 errors (27 runner labels, 4 Node versions).
-  - *Tests:* `tests/test_harden_runner_policy.py` (16 new cases, 40 total, in `make validate`): floating labels as
-    string, list and mapping; exact labels; a matrix leg and an `include` entry with `ubuntu-latest`; unresolvable
-    expressions (`inputs`, missing matrix, `fromJSON` matrix, missing path); a missing `runs-on`; a baselined job
-    still checked; exact and twelve floating Node versions; missing version; `check-latest`; both inputs;
-    `node-version-file` contents and a path outside the repository.
+    `runs-on` label `latest` or containing `-latest` anywhere (`ubuntu-latest`, `macos-latest-xlarge`; string,
+    list or `labels:` of a mapping); a `${{ matrix.<path> }}` expression is resolved against the job's literal
+    `strategy.matrix` (axis values and `include` entries) and every value must pass, while any other expression, a
+    matrix taken from an expression or a path that resolves to nothing fails; a job without `runs-on` fails. Every
+    `actions/setup-node` step (matched case-insensitively) needs an explicit major `N` or exact `N.N.N`
+    `node-version`; `lts/*`, `latest`, `node`, `current`, `*`, `N.x`, `N.N`, ranges, a leading `v`, expressions
+    and a missing version fail; `node-version-file` passes only for a repository file holding `N` or `N.N.N`
+    (`package.json` fails), both inputs together fail and `check-latest: true` fails. The rules apply to every job,
+    independent of the Harden-Runner baseline. Run against the `main` tree before this change it reports 27 errors
+    (the runner labels).
+  - *Tests:* `tests/test_harden_runner_policy.py` (17 new cases, 41 total, in `make validate`): floating labels as
+    string, list and mapping (including `macos-latest-xlarge` and mixed case); explicit labels; a matrix leg and an
+    `include` entry with `ubuntu-latest`; unresolvable expressions (`inputs`, missing matrix, `fromJSON` matrix,
+    missing path); a missing `runs-on`; a baselined job still checked; majors and exact versions pass; 18 floating
+    Node values; a missing version; `check-latest`; a case-variant `uses:`; both inputs; `node-version-file`
+    contents and a path outside the repository.
   - *Does not prove:* the label pins the OS release, not the image: GitHub still rebuilds `ubuntu-26.04` about
-    weekly (tools, toolcache, Buildx), so runs are not bit-identical. When an image update replaces Node 22.23.5 in
-    the toolcache, setup-node would download it from hosts the job allow-lists do not admit (the release-asset and
-    `nodejs.org` hosts), so the four jobs fail closed until the pin is bumped to the cached version in a reviewed PR;
-    widening egress for the download was not done (it would be a permission expansion). Evidence is static and
-    local; the CI runs of the change itself are the first live proof that the pinned label and the cached Node
-    resolve.
+    weekly (tools, toolcache, Buildx), so runs are not bit-identical, and the Node patch changes with the image.
+    Evidence is static and local; the CI runs of the change itself are the first live proof that the pinned label
+    resolves.
 
 **Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16, D-UPS-17, D-UPS-18, D-UPS-19, D-UPS-20, D-UPS-21, D-UPS-22, D-UPS-23, D-UPS-24, D-UPS-25, D-UPS-26, D-UPS-27 and D-UPS-28): whether a pinned version is compromised (the D-UPS-26 quarantine gate enforces only the entries people add) and dependencies no scanned lock lists, the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the 29 deployed tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (31 listed, of which the Barman overlay replaces 2 with digests; inventoried, not pinned: owner decision D9),
 and apt packages (signed by the OS package
@@ -1430,8 +1435,9 @@ manager, not by this repository). The Vagrant box is pinned and checked against 
    image pin with its digest (tag-only ones marked, no hash), verify recomputes both from the checkout, and the
    attestation covers `SHA256SUMS` with every other asset (see the D-UPS-27 bullet above).
 19. **D-UPS-28 (#103):** every CI job names an explicit runner label (`ubuntu-26.04` instead of `ubuntu-latest`) and
-   every `actions/setup-node` step an exact Node version (`22.23.5`, from the toolcache); the Harden-Runner policy
-   gate rejects `*-latest` labels and non-exact Node versions (see the D-UPS-28 bullet above).
+   every `actions/setup-node` step an explicit Node major (`22`); the Harden-Runner policy gate rejects labels
+   containing `-latest` and Node values other than `N` or `N.N.N`. An exact Node pin waits on owner decision D10
+   (see the D-UPS-28 bullet above).
 20. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
    which would remove the last exception.
 
@@ -1499,7 +1505,7 @@ observation, not a stable fact.
 | Helm in CI | `v3.16.4` via `azure/setup-helm` (version pinned; the action's download verification was not examined) | [`ci.yml:29-32`](../.github/workflows/ci.yml#L29-L32) |
 | Trivy | `v0.70.0` via `trivy-action` (SHA-pinned); Trivy's vulnerability/check databases are fetched at run time and are not pinned by this repository | [`sast.yml:108-111`](../.github/workflows/sast.yml#L108-L111), air-gap page [S6] |
 | manager seam | `npm ci` in the in-repo `manager/` tree (D-MONO-2: no pinned external checkout; both workflows use the same tree); the lock file is `manager/package-lock.json`. Line references from the earlier pinned-checkout audit no longer apply. Production dependencies are in the release SBOM (`beluga:scope=manager-runtime`, D-UPS-12); dev dependencies are not. Type-only `devOptional` packages (e.g. `@types/*`, `csstype`) are included because the selection matches the license gate (`check-license-policy.mjs`), and are marked `scope: optional`. The `cyclonedx-npm` SBOM from `manager-ci.yml` is a CI artifact, not part of the release bundle | [`ci.yml`](../.github/workflows/ci.yml), [`release.yml`](../.github/workflows/release.yml) |
-| Node | `node-version: '22.23.5'` in all four `actions/setup-node` steps, the version in the `ubuntu-26.04` toolcache (D-UPS-28); exact versions enforced by `check-harden-runner-policy.py` | [`ci.yml:119`](../.github/workflows/ci.yml#L119), [`manager-ci.yml:120`](../.github/workflows/manager-ci.yml#L120), [`:169`](../.github/workflows/manager-ci.yml#L169), [`release.yml:120`](../.github/workflows/release.yml#L120) |
+| Node | `node-version: '22'` (explicit major; the patch floats with the runner toolcache, which keeps only the newest 22.*) in all four `actions/setup-node` steps; `check-harden-runner-policy.py` requires `N` or `N.N.N` (D-UPS-28). An exact pin needs owner decision D10 | [`ci.yml:119`](../.github/workflows/ci.yml#L119), [`manager-ci.yml:120`](../.github/workflows/manager-ci.yml#L120), [`:169`](../.github/workflows/manager-ci.yml#L169), [`release.yml:120`](../.github/workflows/release.yml#L120) |
 | Runner image | Explicit label `ubuntu-26.04` (was `ubuntu-latest`; ARM legs `ubuntu-24.04-arm`), no `*-latest` label allowed (D-UPS-28). The hosted image behind the label still updates about weekly, so its content is not pinned | [`ci.yml:19`](../.github/workflows/ci.yml#L19) |
 | Egress control | D-CI-EGRESS-1: every job in `.github/workflows/*.yml` starts with `step-security/harden-runner`; all jobs use `egress-policy: block` with a `host:port` allow-list (derived statically, except the two tag-only `release.yml` jobs, whose lists come from the audit logs of two release runs); [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml) is empty; `check-harden-runner-policy.py` enforces the shape in `make validate` | [`ci.yml:24`](../.github/workflows/ci.yml#L24), [`release.yml:38`](../.github/workflows/release.yml#L38), [`:153`](../.github/workflows/release.yml#L153), [`sast.yml:22`](../.github/workflows/sast.yml#L22), [`supply-chain.yml:27`](../.github/workflows/supply-chain.yml#L27) |
 | Update cooling | Dependabot `github-actions` (`/`), `npm` (`/manager`) and `docker` (Dockerfiles in `/demo/clickstream-gen`, `/manager/packages/domain-api`, `/manager/packages/web`, `/images/flink`; semver-major ignored, plus `python` semver-minor for `/demo/clickstream-gen`), all weekly with `cooldown.default-days: 14`; no entry for `images/dbt/Dockerfile`, `pip` or `helm`; security patches handled manually (G17) | [`dependabot.yml:7-17`](../.github/dependabot.yml#L7-L17), [`:20-30`](../.github/dependabot.yml#L20-L30), [`:34-49`](../.github/dependabot.yml#L34-L49), [`:51-85`](../.github/dependabot.yml#L51-L85) |
@@ -1533,12 +1539,12 @@ observation, not a stable fact.
 
 | Acceptance criterion | Status | Why (section 1 rows) |
 |---|---|---|
-| All release inputs are immutable and auditable | **Partial** | Immutable and recorded: 11 manifests, 4 jars, 3 Helm chart archives, CI PyYAML, SHA-pinned actions, 4 runtime Python locks (D-UPS-8), and 18 chart image repositories newly pinned by digest (D-UPS-10). Since D-UPS-28 the CI runner label (`ubuntu-26.04`) and the Node version (`22.23.5`) are explicit and gated. Not immutable: the hosted runner image content behind the pinned label (GitHub updates it about weekly). The Vagrant box is pinned to an exact version and `.box` SHA-256 (D-UPS-13) |
+| All release inputs are immutable and auditable | **Partial** | Immutable and recorded: 11 manifests, 4 jars, 3 Helm chart archives, CI PyYAML, SHA-pinned actions, 4 runtime Python locks (D-UPS-8), and 18 chart image repositories newly pinned by digest (D-UPS-10). Since D-UPS-28 the CI runner label (`ubuntu-26.04`) is explicit and gated, and Node is held to major 22. Not immutable: the hosted runner image content behind the pinned label (GitHub updates it about weekly) and the Node patch (the toolcache keeps only the newest 22.*; an exact pin would break the four block-mode Node jobs about monthly unless `release-assets.githubusercontent.com:443` is allowed for them, owner decision D10). The Vagrant box is pinned to an exact version and `.box` SHA-256 (D-UPS-13) |
 | Dependency integrity mismatch fails CI | **Partial** | Manifest mismatch is tested offline with fixtures (G15), and remote Helm chart references are rejected. Flink jars (D-UPS-14): a real hash mismatch fails the image build at build time on PRs that touch `images/flink/**` (Flink Image workflow, path-filtered); on every PR `make validate` holds the Dockerfile to the fail-closed shape (one hash line per download, `sha256sum -c` after the downloads in the same `set -e` `RUN`, not masked) and to a file allowlist (one digest-pinned stage with only `ARG`, `LABEL`, `USER` and verified-download `RUN`s, so nothing runs before or writes after the check), and an offline test substitutes the jars and shows the check fails. Images (D-UPS-15): on every PR, each of the 26 deployed image references, rendered with the own `valueFiles` of every Application reachable from the bootstrap's root entries (Vagrant default, full profile, Kakao, followed with ArgoCD's directory or Kustomize semantics), must carry exactly the digest pinned in `VERSIONS.md`, and a test substitutes a digest in a chart value, a template, a DAG, a values overlay (`values-kakao.yaml`, `gitops/values/*`) and `VERSIONS.md` and shows the gate fails. Dockerfile bases (D-UPS-16): each of the 7 external bases of the 5 Dockerfiles must equal its per-Dockerfile record in `VERSIONS.md`, and a test substitutes each digest and fails. Still open: image bytes are not fetched in CI (the runtime and BuildKit check them against the digest at pull), the Flink jar bytes are compared only by the path-filtered image build, and bootstrap-installed images (Barman overlay, operator manifests, the `busybox:1.36` DNS probe) are outside the digest lock |
 | A malicious package or build script cannot use unrestricted CI egress | **Partial** | D-CI-EGRESS-1: every non-release job blocks egress outside its allow-list (G25). The lists are statically derived and are first proven by the jobs' own runs; the `release.yml` lists come from two audited release runs and are first proven in block mode by the next release. An allowed host (for example `registry.npmjs.org` or `ghcr.io`) can still carry data out |
 | Build-time dependency inventory is in the release SBOM | **Partial** | D-UPS-11 adds the upstream manifest/chart archive lock, four Flink jars, runtime Python locks and CI requirements; D-UPS-12 adds the Manager npm production dependencies (`manager/package-lock.json`) and the dbt CI lock. Still not enumerated: image contents/transitive packages, installer-downloaded artifacts, apt packages and the Vagrant box's contents (the box file itself is listed since D-UPS-13), and npm dev dependencies (`requirements-research.txt` is not a release input). Since D-UPS-27 every dependency lock file is also bound by SHA-256 and every `VERSIONS.md` image pin is a container component with its digest (4 tag-only images marked, no hash). |
 | Provenance links source -> dependency set -> builder -> artifact digest | **Partial** | Since D-UPS-27 (section 0): one attestation (`subject-path: dist/evidence/*`) covers `SHA256SUMS` and every published asset, each verified with `gh attestation verify` against the release workflow and tag (builder, source); the attested SBOM binds every dependency lock file by SHA-256 and every `VERSIONS.md` image pin by digest, and `evidence_bundle.py verify` recomputes both from the release checkout (dependency set). Still open: static and local evidence only until the next release tag runs it; the 4 tag-only `VERSIONS.md` images and the 29 tag-only images inside locked upstream artifacts have no digest; image contents are not enumerated. Baseline: subjects were the files listed in `SHA256SUMS` via `subject-checksums` (`SHA256SUMS` itself not attested), no dependency set |
-| Compromised-package rollback is reproducible | **Partial** | Since D-UPS-26 (section 0): a reviewed quarantine list (`policies/quarantine.yaml`) fails `make validate` on every exact pin of a quarantined upstream artifact, image, PyPI or npm version or action SHA, and `RELEASING.md` "Compromised dependency" gives the procedure (quarantine, replace pins, review, sync, verify `imageID`, rotate credentials). Still open: the rebuild is not bit-identical (the hosted runner image content behind the pinned label, images no repository file enumerates; the runner label and Node version are explicit since D-UPS-28), and entries depend on someone adding them. Baseline 2026-10-07: rollback was `git revert` plus an Argo CD sync ([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); no quarantine list, no procedure for yanked versions, images brought in by upstream manifests and charts are not enumerated or digest-pinned by the repository (the charts' own images are digest-pinned since D-UPS-10); runtime Python packages now use hash-verified locks (D-UPS-8) |
+| Compromised-package rollback is reproducible | **Partial** | Since D-UPS-26 (section 0): a reviewed quarantine list (`policies/quarantine.yaml`) fails `make validate` on every exact pin of a quarantined upstream artifact, image, PyPI or npm version or action SHA, and `RELEASING.md` "Compromised dependency" gives the procedure (quarantine, replace pins, review, sync, verify `imageID`, rotate credentials). Still open: the rebuild is not bit-identical (the hosted runner image content behind the pinned label, the Node patch within major 22, images no repository file enumerates; the runner label is explicit since D-UPS-28), and entries depend on someone adding them. Baseline 2026-10-07: rollback was `git revert` plus an Argo CD sync ([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); no quarantine list, no procedure for yanked versions, images brought in by upstream manifests and charts are not enumerated or digest-pinned by the repository (the charts' own images are digest-pinned since D-UPS-10); runtime Python packages now use hash-verified locks (D-UPS-8) |
 | Offline / air-gapped profile consumes only an approved bundle | **Not met** | No such profile exists; every phase in section 1 reaches the network. Evidence-bundle verification is offline, artifact acquisition is not |
 | Negative tests: dependency substitution, yanked version, unexpected egress | **Partial** | Substitution for the manifest helper (7 negative fixtures), the Flink jars (D-UPS-14: wrong bytes, missing file, one flipped byte) and deployed image digests (D-UPS-15: each of 26 references, plus chart value, template, DAG, values overlay and `VERSIONS.md` edits through the real render of every Application) and Dockerfile base digests (D-UPS-16: each of 7 bases, an `ARG` default and a `VERSIONS.md` record edit). Yanked version (D-UPS-26): quarantining a real pin of each ecosystem fails the gate, in `tests/test_quarantine.py` and in the gate's built-in self-test on every `make validate`. Egress: D-CI-EGRESS-1 blocks it at run time; there is no fixture that shows a blocked call |
 
@@ -1678,7 +1684,7 @@ image updates).
 - **Proposed rollback procedure** (documentation task): (1) add the entry to the quarantine list; (2) revert the bump commit
   (existing path, [`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); (3) re-render, re-lock and re-run `make validate`; (4) if an
   affected release exists, record it in the release notes; (5) revoke or rotate credentials the compromised artifact could have
-  read (it ran inside the cluster or the runner). Reproducibility is only as good as the pins: the remaining build/runtime gaps in section 1 (the hosted runner image content behind the pinned label, and images brought in by upstream manifests that no repository file enumerates) remain, so the rollback target cannot yet be rebuilt identically.
+  read (it ran inside the cluster or the runner). Reproducibility is only as good as the pins: the remaining build/runtime gaps in section 1 (the hosted runner image content behind the pinned label, the Node patch within major 22, and images brought in by upstream manifests that no repository file enumerates) remain, so the rollback target cannot yet be rebuilt identically.
 - **Proposed offline bundle:** an "approved artifact set" directory = the lock file plus the artifacts it lists (manifests, chart
   archives, jars, installer, images exported by digest, Python wheels). A verification command checks every file against the lock
   with no network, in the style of the existing offline evidence verification ([`evidence_bundle.py:114-207`](../scripts/release/evidence_bundle.py#L114-L207)).
@@ -1712,6 +1718,7 @@ image updates).
 | D7 | Whether an offline install profile is in scope now, and who maintains the bundle | Decide with the #10 and environment-profile owners; do not start before D3 |
 | D8 | ~~Pin the CI beluga-manager SHA to one value in `ci.yml` and `release.yml`~~ | Resolved by D-MONO-2: no pin remains |
 | D9 | Pin the 29 deployed tag-only images inside the locked upstream artifacts (31 listed, less the 2 Barman plugin references the repository overlay replaces with digests) (Argo CD, cert-manager, CNPG, Strimzi including the Kafka broker image map, MetalLB, Flink operator, k3s system images; D-UPS-17 inventory), and whether busybox gets its own `VERSIONS.md` row | Per component at its next version bump: a digest overlay or `--set` digest, verified live on the cluster; busybox stays a notes record unless the license policy adds it |
+| D10 | Pin Node exactly in the four block-mode Node jobs (`ci.yml` validate, `manager-ci.yml` audit and test, `release.yml` gate). The hosted toolcache keeps only the newest 22.* patch, so an exact pin misses the cache after an image rotation and setup-node downloads from `github.com` -> `release-assets.githubusercontent.com` (fallback `nodejs.org`), which those jobs do not allow; until then Node is held to major `22` (D-UPS-28) | Exact pin plus allowing `release-assets.githubusercontent.com:443` for the 4 Node jobs (already allowed in other jobs); bump the pin when the image rotates |
 
 ## 6. Follow-up implementation tasks (ordered, small)
 

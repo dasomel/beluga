@@ -6,7 +6,8 @@ baseline entry, missing/empty allowed-endpoints, any wildcard, a conditional har
 endpoints, harden-runner not first, no harden-runner, unpinned action, stale and malformed
 baseline entries. D-UPS-28: floating runner labels (`*-latest`, also through a matrix),
 unresolvable runs-on expressions, and non-exact setup-node versions (`22`, `22.x`, `lts/*`,
-`check-latest`, non-exact `node-version-file`) fail; exact labels and versions pass.
+`check-latest`, other `node-version-file` contents) fail; explicit labels, a Node major `N` and an
+exact `N.N.N` pass.
 The real repository must pass.
 """
 import importlib.util
@@ -173,7 +174,8 @@ class HardenRunnerPolicyTest(unittest.TestCase):
 
     # D-UPS-28: runner labels
     def test_latest_runner_fails(self):
-        for label in ("ubuntu-latest", "macos-latest", "windows-latest", "[ubuntu-latest]",
+        for label in ("ubuntu-latest", "macos-latest", "windows-latest", "macos-latest-xlarge", "latest",
+                      "Ubuntu-Latest", "[ubuntu-latest]",
                       "{group: g, labels: ubuntu-latest}"):
             with self.subTest(label=label):
                 self.assert_fails(Case({"w.yml": workflow(hr(), runs_on=label)}).run(), "floats")
@@ -217,32 +219,38 @@ class HardenRunnerPolicyTest(unittest.TestCase):
         self.assert_fails(Case({"w.yml": wf}, baseline).run(), "floats")
 
     # D-UPS-28: setup-node versions
-    def test_exact_node_version_passes(self):
-        for version in ("'22.23.5'", "22.23.5", "'24.15.0'"):
+    def test_explicit_node_version_passes(self):
+        for version in ("'22'", "22", "'22.23.5'", "22.23.5", "'24.15.0'"):
             with self.subTest(version=version):
                 self.assertEqual(Case({"w.yml": workflow(hr(), setup_node(node_version=version))}).run(), [])
 
     def test_floating_node_version_fails(self):
-        for version in ("22", "'22'", "22.23", "'22.x'", "'lts/*'", "node", "latest", "'^22.23.5'",
-                        "'>=22'", "'v22.23.5'", "'${{ matrix.node }}'", "''"):
+        for version in ("22.23", "'22.23'", "'22.x'", "'lts/*'", "'lts/jod'", "node", "latest", "current",
+                        "'*'", "'^22.23.5'", "'~22'", "'>=22'", "'22 || 24'", "'v22'", "'v22.23.5'",
+                        "'${{ matrix.node }}'", "''", "true"):
             with self.subTest(version=version):
                 self.assert_fails(Case({"w.yml": workflow(hr(), setup_node(node_version=version))}).run(),
-                                  "not an exact X.Y.Z")
+                                  "not an explicit major N or exact N.N.N")
 
     def test_missing_node_version_fails(self):
         self.assert_fails(Case({"w.yml": workflow(hr(), setup_node())}).run(), "node-version is required")
         self.assert_fails(Case({"w.yml": workflow(hr(), setup_node(cache="npm"))}).run(), "node-version is required")
 
     def test_check_latest_fails(self):
-        wf = workflow(hr(), setup_node(node_version="'22.23.5'", check_latest="true"))
+        wf = workflow(hr(), setup_node(node_version="'22'", check_latest="true"))
         self.assert_fails(Case({"w.yml": wf}).run(), "check-latest")
+
+    def test_setup_node_match_is_case_insensitive(self):
+        step = setup_node(node_version="'lts/*'").replace("actions/setup-node@", "Actions/Setup-Node@")
+        self.assert_fails(Case({"w.yml": workflow(hr(), step)}).run(), "not an explicit major N")
 
     def test_both_version_inputs_fail(self):
         wf = workflow(hr(), setup_node(node_version="'22.23.5'", node_version_file=".nvmrc"))
         self.assert_fails(Case({"w.yml": wf}).run(), "not both")
 
     def test_node_version_file(self):
-        for content, ok in (("22.23.5\n", True), ("v22.23.5\n", True), ("22\n", False), ("lts/*\n", False),
+        for content, ok in (("22.23.5\n", True), ("v22.23.5\n", True), ("22\n", True), ("22.x\n", False),
+                            ("lts/*\n", False),
                             ('{"engines": {"node": "22.23.5"}}', False), (None, False)):
             with self.subTest(content=content):
                 case = Case({"w.yml": workflow(hr(), setup_node(node_version_file=".nvmrc"))})
@@ -258,11 +266,11 @@ class HardenRunnerPolicyTest(unittest.TestCase):
         wf = workflow(hr(), setup_node(node_version_file="../../../etc/hostname"))
         self.assert_fails(Case({"w.yml": wf}).run(), "node-version-file")
 
-    def test_main_tree_before_pin_would_fail(self):
-        wf = workflow(hr(), setup_node(node_version="22"), runs_on="ubuntu-latest")
+    def test_floating_label_and_node_both_reported(self):
+        wf = workflow(hr(), setup_node(node_version="'lts/*'"), runs_on="ubuntu-latest")
         errors = Case({"w.yml": wf}).run()
         self.assert_fails(errors, "floats")
-        self.assert_fails(errors, "not an exact X.Y.Z")
+        self.assert_fails(errors, "not an explicit major N or exact N.N.N")
 
     def test_baseline_without_reason_rejected(self):
         baseline = AUDIT_BASELINE.replace("    reason: tag-only\n", "")

@@ -19,16 +19,19 @@ reusable workflow is checked as its own file.
 
 D-UPS-28 (#103) adds two build-input rules to the same per-job walk, because the egress
 allow-lists decide what a job can download at run time:
-  5. `runs-on` names an explicit runner label, never a `*-latest` alias. A `${{ matrix.<path> }}`
+  5. `runs-on` names an explicit runner label: no label `latest` or containing `-latest`
+     (`ubuntu-latest`, `macos-latest-xlarge`). A `${{ matrix.<path> }}`
      expression is resolved against the job's literal `strategy.matrix` (axis values and
      `include` entries) and every value must pass; any other expression, a matrix built from an
      expression, or a path that resolves to nothing fails closed. Reusable-workflow jobs are skipped.
-  6. every `actions/setup-node` step sets an exact `node-version` (`X.Y.Z`); `22`, `22.x`, `lts/*`,
-     `node`, `latest`, ranges and expressions fail, as does a missing version. `node-version-file`
-     passes only when the file exists in the repository and holds one exact `X.Y.Z` (optional
-     leading `v`); `package.json` and other files fail. `check-latest: true` fails (it would
-     download a newer Node than the pin). An exact pin missing from the runner toolcache would be
-     downloaded from hosts the allow-lists do not admit, so it fails closed in the job's own run.
+  6. every `actions/setup-node` step (matched case-insensitively) sets an explicit major `N` or an
+     exact `N.N.N` `node-version`; `lts/*`, `latest`, `node`, `current`, `*`, `N.x`, `N.N`, ranges
+     and expressions fail, as does a missing version. `node-version-file` passes only when the file
+     exists in the repository and holds `N` or `N.N.N` (optional leading `v`); `package.json` and
+     other files fail. `check-latest: true` fails (it downloads a newer Node than the toolcache).
+     The workflows use a major (`22`): the hosted toolcache keeps only the newest 22.* patch, and an
+     exact pin it no longer holds would be downloaded from `release-assets.githubusercontent.com` or
+     `nodejs.org`, which the four Node jobs' block-mode allow-lists do not admit (owner decision D10).
 These rules apply to every job, independent of the Harden-Runner baseline.
 The hosted image behind a pinned label still updates weekly; the label pins the OS release, not
 the image content.
@@ -57,7 +60,7 @@ HARDEN_RUNNER = re.compile(r"^step-security/harden-runner@([0-9a-f]{40})$")
 LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
 ENDPOINT = re.compile(rf"^{LABEL}(?:\.{LABEL})+:([0-9]{{1,5}})$")
 ALLOW_KINDS = ("audit", "missing")
-EXACT_NODE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+EXPLICIT_NODE = re.compile(r"^[0-9]+(?:\.[0-9]+\.[0-9]+)?$")  # major `N` or exact `N.N.N`
 RUNNER_LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 MATRIX_EXPR = re.compile(r"^\$\{\{\s*matrix((?:\.[A-Za-z0-9_-]+)+)\s*\}\}$")
 
@@ -150,7 +153,7 @@ def job_errors(workflow: str, job: str, spec: object, allow: str | None) -> tupl
 def label_errors(where: str, label: object) -> list[str]:
     if not isinstance(label, str) or not RUNNER_LABEL.match(label):
         return [f"{where}: runs-on label {label!r} is not an explicit runner label"]
-    if label.lower() == "latest" or label.lower().endswith("-latest"):
+    if label.lower() == "latest" or "-latest" in label.lower():
         return [f"{where}: runs-on label {label!r} floats; name the OS release (e.g. ubuntu-26.04)"]
     return []
 
@@ -214,7 +217,7 @@ def runner_errors(where: str, spec: dict) -> list[str]:
 def node_errors(where: str, steps: object, repo_root: Path) -> list[str]:
     errors: list[str] = []
     for i, step in enumerate(steps if isinstance(steps, list) else []):
-        if not isinstance(step, dict) or not str(step.get("uses", "")).startswith("actions/setup-node@"):
+        if not isinstance(step, dict) or not str(step.get("uses", "")).lower().startswith("actions/setup-node@"):
             continue
         at = f"{where} step #{i + 1} (actions/setup-node)"
         inputs = step.get("with") or {}
@@ -222,23 +225,24 @@ def node_errors(where: str, steps: object, repo_root: Path) -> list[str]:
             errors.append(f"{at}: `with:` must be a mapping")
             continue
         if str(inputs.get("check-latest", "false")).lower() != "false":
-            errors.append(f"{at}: check-latest must not be enabled (it downloads a newer Node than the pin)")
+            errors.append(f"{at}: check-latest must not be enabled (it downloads a newer Node than the toolcache)")
         version, version_file = inputs.get("node-version"), inputs.get("node-version-file")
         if version is not None and version_file is not None:
             errors.append(f"{at}: set node-version or node-version-file, not both")
         elif version is not None:
-            # YAML reads `22` and `22.23` as numbers; str() keeps them non-exact.
-            if not isinstance(version, str) or not EXACT_NODE.match(version.strip()):
-                errors.append(f"{at}: node-version {version!r} is not an exact X.Y.Z version")
+            # YAML reads `22` as int and `22.23` as float: accept an int major, never a float.
+            text = str(version) if isinstance(version, int) and not isinstance(version, bool) else version
+            if not isinstance(text, str) or not EXPLICIT_NODE.match(text.strip()):
+                errors.append(f"{at}: node-version {version!r} is not an explicit major N or exact N.N.N version")
         elif version_file is not None:
             target = (repo_root / str(version_file)).resolve()
             try:
                 text = target.read_text(encoding="utf-8").strip() if target.is_relative_to(repo_root.resolve()) else ""
             except OSError:
                 text = ""
-            if not EXACT_NODE.match(text.removeprefix("v")):
+            if not EXPLICIT_NODE.match(text.removeprefix("v")):
                 errors.append(f"{at}: node-version-file {version_file!r} must be a repository file holding "
-                              "one exact X.Y.Z version")
+                              "one major N or exact N.N.N version")
         else:
             errors.append(f"{at}: node-version is required (without it the runner's PATH Node floats)")
     return errors
