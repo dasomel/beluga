@@ -128,6 +128,8 @@ jobs:
           BELUGA_MANAGER_DIR: ${{ github.workspace }}/manager
           # Empty on push (no PR base): the license gate then skips comparison and says so.
           LICENSE_BASE_REF: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
+          # Same PR base for the API contract version-bump rule (#78); empty on push skips it.
+          API_CONTRACT_BASE_REF: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
           # D103: Freeze the ratchet at the PR event's base commit; full history above
           # costs a larger checkout. Use a new PR event to advance this comparison.
           # Empty on push, where there is no PR baseline.

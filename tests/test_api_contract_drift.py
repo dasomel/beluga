@@ -4,6 +4,8 @@
 import copy
 import importlib.util
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -145,6 +147,207 @@ class ContractDriftTest(unittest.TestCase):
         schema["description"] = "annotation only"
         doc["info"]["version"] = "1.0.1"
         self.assertEqual(self.changes(doc), [])
+
+
+LEGACY = ROOT / "contracts/apis/mock-legacy"
+
+
+class RegisteredContractTest(unittest.TestCase):
+    """JSON-Schema contracts for APIs without an OpenAPI document (Issue #78)."""
+
+    def cli(self, *args, env=None):
+        return subprocess.run([sys.executable, str(SCRIPT), *map(str, args)],
+                              capture_output=True, text=True, check=False, env=env)
+
+    def test_registered_fixtures_cli(self):
+        cases = [("observed-additive.json", 0, "field added"),
+                 ("observed-breaking.json", 1, "field removed")]
+        for filename, status, message in cases:
+            with self.subTest(filename=filename):
+                result = self.cli("--declared", LEGACY / "contract.json",
+                                  "--observed", LEGACY / filename)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertIn(message, result.stdout)
+                self.assertIn("OPERATION fetchLegacyRecords", result.stdout)
+
+    def test_schema_only_drift_uses_same_classification(self):
+        doc = mod.load(LEGACY / "contract.json")
+        old = mod.inventory(doc)
+        for change, expected in [("remove", "BREAKING"), ("type", "BREAKING"),
+                                 ("add", "NON_BREAKING"), ("optional", "BREAKING")]:
+            new_doc = copy.deepcopy(doc)
+            record = new_doc["$defs"]["Record"]
+            if change == "remove":
+                del record["properties"]["name"]
+            elif change == "type":
+                record["properties"]["id"] = {"type": "string"}
+            elif change == "add":
+                record["properties"]["extra"] = {"type": "boolean"}
+            else:
+                record["required"] = []
+            with self.subTest(change=change):
+                levels = [c[0] for c in mod.compare(old, mod.inventory(new_doc))]
+                self.assertIn(expected, levels)
+
+    def test_registered_profile_rejects_bad_documents(self):
+        doc = mod.load(LEGACY / "contract.json")
+        mutations = {
+            "wrong marker": lambda d: d.update({"beluga-contract": "json-schema/v9"}),
+            "mixed markers": lambda d: d.update({"openapi": "3.1.0"}),
+            "unknown top-level": lambda d: d.update({"paths": {}}),
+            "no operations": lambda d: d.update({"operations": {}}),
+            "missing info": lambda d: d.pop("info"),
+            "openapi-style ref": lambda d: d["$defs"]["Record"]["properties"].update(
+                {"id": {"$ref": "#/components/schemas/Record"}}),
+            "missing def": lambda d: d["$defs"]["Record"]["properties"].update(
+                {"id": {"$ref": "#/$defs/Missing"}}),
+            "unsupported keyword": lambda d: d["$defs"]["Record"]["properties"].update(
+                {"id": {"type": "integer", "minimum": 0}}),
+            "no description": lambda d: d["operations"]["fetchLegacyRecords"]["responses"]["200"].pop("description"),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bad.json"
+            for name, mutate in mutations.items():
+                bad = copy.deepcopy(doc)
+                mutate(bad)
+                path.write_text(json.dumps(bad))
+                with self.subTest(name=name):
+                    result = self.cli("--declared", path, "--observed", path)
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    self.assertIn("ERROR:", result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+
+    def test_format_mismatch_fails_closed(self):
+        result = self.cli("--declared", FIXTURE / "openapi.json",
+                          "--observed", LEGACY / "contract.json")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("different formats", result.stderr)
+
+
+class VersionBumpTest(unittest.TestCase):
+    """Breaking changes must increase the contract version (offline, base copy supplied)."""
+
+    def cli(self, *args, env=None):
+        full_env = {k: v for k, v in os.environ.items() if not k.startswith("API_CONTRACT_")}
+        full_env.update(env or {})
+        return subprocess.run([sys.executable, str(SCRIPT), *map(str, args)],
+                              capture_output=True, text=True, check=False, env=full_env)
+
+    def variant(self, tmp, name, doc):
+        path = Path(tmp) / name
+        path.write_text(json.dumps(doc))
+        return path
+
+    def openapi(self, change, version):
+        doc = mod.load(FIXTURE / "openapi.json")
+        record = doc["components"]["schemas"]["Record"]["properties"]
+        if change == "breaking":
+            del record["name"]
+        elif change == "additive":
+            record["description"] = {"type": "string"}
+        doc["info"]["version"] = version
+        return doc
+
+    def check(self, tmp, base_doc, current_doc, *extra, env=None):
+        base = self.variant(tmp, "base.json", base_doc)
+        current = self.variant(tmp, "current.json", current_doc)
+        return self.cli("--declared", current, "--observed", current, "--base-file", base, *extra, env=env)
+
+    def test_version_rule_matrix(self):
+        cases = [
+            # change, base version, current version, exit, expected text
+            ("breaking", "1.0.0", "1.0.0", 1, "breaking change requires a contract version increase"),
+            ("breaking", "1.0.0", "2.0.0", 0, "VERSION: PASS"),
+            ("additive", "1.0.0", "1.1.0", 0, "VERSION: PASS"),
+            ("additive", "1.0.0", "1.0.0", 0, "VERSION: PASS"),
+            ("none", "1.0.0", "1.0.1", 0, "VERSION: PASS"),
+            ("none", "1.1.0", "1.0.0", 1, "contract version decreased 1.1.0 -> 1.0.0"),
+            ("breaking", "1.0.0", "0.9.0", 1, "contract version decreased"),
+        ]
+        for change, base_version, current_version, status, message in cases:
+            with self.subTest(change=change, base=base_version, current=current_version), \
+                    tempfile.TemporaryDirectory() as tmp:
+                # the base is the previous contract; the current contract applies the change
+                result = self.check(tmp, self.openapi("none", base_version),
+                                    self.openapi(change, current_version))
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                self.assertIn(message, result.stdout)
+
+    def test_registered_contract_uses_same_rule(self):
+        base = mod.load(LEGACY / "contract.json")
+        current = copy.deepcopy(base)
+        del current["$defs"]["Record"]["properties"]["name"]
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.check(tmp, base, current)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("breaking change requires a contract version increase", result.stdout)
+            current["info"]["version"] = "2.0.0"
+            self.assertEqual(self.check(tmp, base, current).returncode, 0)
+
+    def test_invalid_or_mismatched_base_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            current = self.openapi("none", "1.0.0")
+            for name, base in [("non-semver", self.openapi("none", "v1")),
+                               ("other format", mod.load(LEGACY / "contract.json"))]:
+                with self.subTest(name=name):
+                    result = self.check(tmp, base, current)
+                    self.assertEqual(result.returncode, 2, result.stdout)
+                    self.assertIn("ERROR:", result.stderr)
+            missing = self.cli("--declared", FIXTURE / "openapi.json", "--base-file", Path(tmp) / "none.json")
+            self.assertEqual(missing.returncode, 2)
+
+    def test_missing_base_skips_locally_and_fails_closed_when_required(self):
+        skipped = self.cli()
+        self.assertEqual(skipped.returncode, 0, skipped.stderr)
+        self.assertIn("VERSION: SKIPPED", skipped.stdout)
+        for args, env in [(("--require-base",), None), ((), {"API_CONTRACT_REQUIRE_BASE": "1"})]:
+            result = self.cli(*args, env=env)
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("base contract required", result.stderr)
+
+    def test_base_from_environment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = self.variant(tmp, "base.json", self.openapi("none", "1.0.0"))
+            result = self.cli("--declared", FIXTURE / "openapi.json", env={"API_CONTRACT_BASE_FILE": str(base)})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("VERSION: PASS", result.stdout)
+
+    def test_git_base_ref(self):
+        if shutil.which("git") is None:
+            self.skipTest("git not available")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            contract = repo / "contracts/apis/demo/openapi.json"
+            contract.parent.mkdir(parents=True)
+            contract.write_text(json.dumps(self.openapi("none", "1.0.0")))
+
+            def git(*args):
+                subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                                "-c", "commit.gpgsign=false", *args], cwd=repo, check=True,
+                               capture_output=True)
+
+            git("init", "-q")
+            git("add", ".")
+            git("commit", "-q", "-m", "base")
+            run = lambda: self.cli("--root", repo, "--declared", contract, "--observed", contract,
+                                   "--base-ref", "HEAD")
+            self.assertEqual(run().returncode, 0)
+            contract.write_text(json.dumps(self.openapi("breaking", "1.0.0")))
+            result = run()
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("breaking change requires a contract version increase", result.stdout)
+            contract.write_text(json.dumps(self.openapi("breaking", "2.0.0")))
+            self.assertEqual(run().returncode, 0)
+            bad = self.cli("--root", repo, "--declared", contract, "--observed", contract,
+                           "--base-ref", "no-such-ref")
+            self.assertEqual(bad.returncode, 2)
+            self.assertIn("does not resolve", bad.stderr)
+            new = repo / "contracts/apis/new/openapi.json"
+            new.parent.mkdir(parents=True)
+            new.write_text(json.dumps(self.openapi("none", "1.0.0")))
+            result = self.cli("--root", repo, "--declared", new, "--observed", new, "--base-ref", "HEAD")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("new at the base ref", result.stdout)
 
 
 if __name__ == "__main__":

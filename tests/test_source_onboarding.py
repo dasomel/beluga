@@ -4,6 +4,7 @@
 import copy
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,6 +31,7 @@ class SourceOnboardingTests(unittest.TestCase):
             target = root / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes((ROOT / path).read_bytes())
+        shutil.copytree(ROOT / "contracts/apis", root / "contracts/apis", dirs_exist_ok=True)
         target = root / checker.MANIFEST
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes((FIXTURES / "good.json").read_bytes())
@@ -71,6 +73,34 @@ class SourceOnboardingTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn(case["error"], result.stderr)
                 self.assertNotIn("Traceback", result.stderr)
+
+    def test_api_contract_link_good_cases(self):
+        good = json.loads((FIXTURES / "good.json").read_text())
+        links = [
+            {"contract": "contracts/apis/mock-rest/openapi.json", "operationId": "listRecords", "version": "1.0.0"},
+            {"contract": "contracts/apis/mock-legacy/contract.json",
+             "operationId": "fetchLegacyRecords", "version": "1.0.0"},
+        ]
+        for link in links:
+            with self.subTest(link=link["contract"]), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.prepare(root)
+                (root / checker.MANIFEST).write_text(json.dumps({**good, "apiContract": link}))
+                result = self.run_check(root)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_api_contract_required_for_external_api(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.prepare(root)
+            with self.assertRaisesRegex(ValueError, "missing apiContract"):
+                checker.check_api_contract(root, {"sourceClass": "external-api"})
+            checker.check_api_contract(root, {"sourceClass": "relational-cdc"})
+
+    def test_repository_cdc_manifest_has_no_api_contract(self):
+        # shop CDC is a relational source with no API contract; the field stays absent.
+        manifest = json.loads((ROOT / checker.MANIFEST).read_text())
+        self.assertNotIn("apiContract", manifest)
 
     def test_missing_files(self):
         for path in (checker.MANIFEST, checker.CONNECTOR, checker.SCHEMA):

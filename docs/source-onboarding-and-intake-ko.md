@@ -302,6 +302,16 @@ OpenAPI 규격이 없는 레거시 인터페이스의 경우:
 - [`data-contract-standard-ko.md`](data-contract-standard-ko.md)에 정의된 Open Data Contract Standard (ODCS v3.2.0) 또는 JSON Schema (draft 2020-12) 파일을 등록합니다.
 - 계약 검증기는 동일한 호환성 규칙을 해당 스키마에 적용합니다.
 
+#### 4.4.4 구현된 범위: 등록형 JSON Schema 계약, 버전 규칙, 매니페스트 연결 (이슈 #78)
+
+`scripts/ci/check-api-contract-drift.py`, `scripts/ci/check-source-onboarding.py`, `contracts/apis/`에 오프라인으로 구현되어 `make validate`에서 실행됩니다(정적 증거만 해당하며 실제 API에 대해 실행된 것은 없습니다).
+
+- **비 OpenAPI 등록 절차.** `contracts/apis/<source_id>/contract.json`을 만들고 `"beluga-contract": "json-schema/v1"`, `info.title`, `info.version`(엄격한 `MAJOR.MINOR.PATCH`), 선택적 `x-beluga-source`, operation ID를 키로 하는 `operations`(각각 `responses` -> 상태 -> `description`과 선택적 `schema`, 미디어 타입은 암묵적으로 `application/json`), 공유 스키마는 `$defs`에 두고 `#/$defs/<Name>`으로 참조합니다. 스키마는 OpenAPI 경로와 동일한 제한된 키워드 프로파일(명시적 `type`, `properties`, `required`, `items`, 주석; 그 외 키워드는 거부)을 따릅니다. 검증기가 문서를 동일한 operation 인벤토리로 정규화하므로 파괴적/비파괴적 판정이 같습니다. 선언 문서와 관측 문서는 같은 형식이어야 합니다. 합성 예시는 `contracts/apis/mock-legacy/`(`contract.json`, `observed-additive.json`, `observed-breaking.json`)입니다. draft 2020-12의 부분집합만 다루며 ODCS 파일은 이 검증기가 읽지 않습니다(ODCS는 `scripts/ci/check-data-contracts.py` 참고).
+- **버전 상향 규칙.** 이전 계약(`--base-ref <git ref>` 또는 `--base-file <경로>`, 또는 환경 변수 `API_CONTRACT_BASE_REF` / `API_CONTRACT_BASE_FILE`)이 주어지면, diff에 BREAKING 변경이 있을 때 현재 계약의 `info.version`이 올라가야 하며 어떤 경우에도 내려갈 수 없습니다. 비파괴적 추가나 주석만의 수정은 상향이 필요 없습니다(상향은 허용). 엄격한 증가만 강제하며 semver의 어느 자리인지는 강제하지 않습니다. 기준 ref에 없는 계약은 신규로 보고 통과합니다. 기준이 없으면 로컬에서는 `VERSION: SKIPPED`를 출력하고 종료 0이며(`scripts/ci/check-license-change.py`와 동일), `--require-base`(또는 `API_CONTRACT_REQUIRE_BASE=1`)에서는 기준 누락, 해석 불가 ref, 파싱 불가 버전, 형식 불일치가 종료 2로 실패합니다(fail closed). Makefile은 `API_CONTRACT_BASE_REF`가 설정되면 `--base-ref --require-base`를 넘기고, `.github/workflows/ci.yml`은 pull request에서만 이를 `origin/<base>`로 설정하므로 push 실행은 이 규칙을 건너뜁니다(`LICENSE_BASE_REF`와 같은 선례).
+- **매니페스트 필드 `apiContract`.** `sources/**` 매니페스트의 선택적 객체로 `contract`(`contracts/apis/<source>/<file>.json` 경로), `operationId`, `version`만 정확히 가집니다. `check-source-onboarding.py`는 파일이 없거나, 계약에 operation ID가 없거나, 버전이 `MAJOR.MINOR.PATCH`가 아니거나, 계약의 `info.version`과 다르면 실패시킵니다. 이 온보딩 범위가 API 계약이 없는 관계형 shop CDC 소스만 다루므로 선택 사항이며, `sourceClass`가 `external-api`이면 필수입니다(코드와 단위 테스트에서 검사하며 현재 CDC 어댑터로는 도달할 수 없음). 따라서 `sources/shop/shop-cdc.json`에는 이 필드가 없습니다. 기존 매니페스트의 마이그레이션은 필요 없으며, 외부 API 어댑터를 추가할 때 해당 매니페스트는 이 필드를 포함해야 합니다.
+
+아직 열려 있는 항목: 파괴적 변경 수용 승인 워크플로, 생성형 커넥터 계약 테스트, 계약 버전과 operation ID의 릴리스 증적 번들 연결, 문서가 아닌 관측 페이로드 기준 드리프트, PR 기준 ref 이외의 자동 기준 선택.
+
 ---
 
 ### 4.5 거버넌스 기반 데이터 수집 제어 평면 및 소스-플랫폼 정합성 조정 (이슈 #82)

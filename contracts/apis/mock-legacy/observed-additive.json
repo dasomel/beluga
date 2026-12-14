@@ -1,0 +1,56 @@
+{
+  "beluga-contract": "json-schema/v1",
+  "info": {
+    "title": "Beluga mock legacy source (no OpenAPI)",
+    "version": "1.0.0"
+  },
+  "x-beluga-source": {
+    "sourceId": "mock-legacy",
+    "sourceRevision": "fixture-v1",
+    "usageRestrictions": "Synthetic data; offline contract tests only",
+    "issue": "#78"
+  },
+  "operations": {
+    "fetchLegacyRecords": {
+      "description": "Synthetic legacy RPC returning records",
+      "responses": {
+        "200": {
+          "description": "Synthetic records",
+          "schema": {
+            "type": "object",
+            "required": [
+              "records"
+            ],
+            "properties": {
+              "records": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Record"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "Record": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}
