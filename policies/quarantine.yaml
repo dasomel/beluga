@@ -6,7 +6,8 @@
 # after normalisation only (URL RFC 3986 form, PEP 440 versions in every == clause, case-insensitive
 # action owner/repo plus sub-paths, docker:// and image mirror prefixes naming the source
 # registry): no ranges, wildcards or prefixes. Prefer `digest` when the advisory
-# gives one: spellings the checker docstring does not list can still evade a name/version entry.
+# gives one: the spellings listed as not covered in RELEASING.md "Compromised dependency"
+# (step 1) can still evade a name/version entry.
 # Runbook: RELEASING.md "Compromised dependency".
 #
 # Entry schema (unknown keys fail; quote versions so YAML keeps them as strings):

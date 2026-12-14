@@ -272,6 +272,36 @@ class QuarantineFixtureTest(unittest.TestCase):
                                        {"images/app/Dockerfile": text})
                 self.assertTrue(any("images/app/Dockerfile:1" in e for e in errors), errors)
 
+    def test_pypi_line_joining_follows_pip(self):
+        """#667 re-review R1: join_lines in pip ends at a comment line and joins with no separator."""
+        for text in ("# note \\\nqfix-package==1.2.3\n", "qfix-package=\\\n=1.2.3\n", "qfix-pack\\\nage==1.2.3\n",
+                     "qfix-package --config-settings=x ==1.2.3\n", "  # indented note \\\nqfix-package==1.2.3\n"):
+            with self.subTest(text=text):
+                errors = self.run_gate(entry_yaml(ecosystem="pypi", name="qfix-package", version="1.2.3"),
+                                       {"requirements-x.txt": text})
+                self.assertTrue(any("still pinned" in e and "requirements-x.txt:" in e for e in errors), errors)
+        # line numbers: the comment is line 1, the pin line 2; a continued pin reports its first line
+        errors = self.run_gate(entry_yaml(ecosystem="pypi", name="qfix-package", version="1.2.3"),
+                               {"requirements-x.txt": "# note \\\nqfix-package==1.2.3\n"})
+        self.assertTrue(any("requirements-x.txt:2" in e for e in errors), errors)
+        # pip-equivalence: the same logical lines as join_lines/ignore_comments in pip (when pip is importable)
+        try:
+            from pip._internal.req import req_file
+        except ImportError:
+            return
+        text = "a==1 \\\n  --hash=x\n# c \\\nb=\\\n=2 # t\nc\\\n\n"
+        ours = [(n, line) for n, line in mod.logical_lines(text) if line]
+        theirs = list(req_file.ignore_comments(req_file.join_lines(enumerate(text.splitlines(), 1))))
+        self.assertEqual(ours, [(n, line.strip()) for n, line in theirs])
+
+    def test_shell_line_continuation_is_joined(self):
+        errors = self.run_gate(entry_yaml(ecosystem="pypi", name="qfix-package", version="1.2.3"),
+                               {"images/app/build.sh": "#!/bin/sh\n" + PIP + "qfix-package=\\\n=1.2.3\n"})
+        self.assertTrue(any("images/app/build.sh:2" in e for e in errors), errors)
+        errors = self.run_gate(entry_yaml(ecosystem="pypi", name="qfix-package", version="1.2.3"),
+                               {"images/app/build.sh": "#!/bin/sh\necho a \\\n  b\n" + PIP + "qfix-pack\\\nage==1.2.3\n"})
+        self.assertTrue(any("images/app/build.sh:4" in e for e in errors), errors)
+
     def test_pypi_specifier_list_near_miss_passes(self):
         for rel, text in (("requirements-x.txt", "qfix-package>=1.2.3,!=1.2.4\n"),
                           ("requirements-x.txt", "qfix-package (>=1.2.3)\n"),

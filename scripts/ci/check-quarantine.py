@@ -25,8 +25,9 @@ policies/quarantine.yaml lists exact dependency versions or digests that must no
      (`harbor.local/hub-proxy/library/nginx:1.2`) is not matched by tag, only by digest;
    - pypi: an `==`/`===` clause of a requirement's specifier list (`name>=1,==1.2.3`,
      `name (==1.2.3)`, `name[a, b]==1.2.3`; PEP 503 name normalisation; extras and markers
-     ignored; `\`-continued lines joined) in requirements / constraints / pylock files or inline
-     in any scanned file, `[[packages]]`
+     ignored; backslash-continued lines joined exactly as join_lines in pip does, and backslash-newlines
+     removed as a shell does for inline pins) in requirements / constraints / pylock files or
+     inline in any scanned file, `[[packages]]`
      in a PEP 751 `pylock*.toml`, or a digest in a `--hash` line. Versions compare after PEP 440
      normalisation (see pep440_key): `1.0` == `1.0.0` == `v1.0`, `1.0RC1` == `1.0rc1`,
      `1.0-post1` == `1.0.post1`; local labels as in pypi_version_matches, and a `==1.0.*`
@@ -51,13 +52,14 @@ action file, Dockerfile, VERSIONS.md) fails closed.
 
 Not covered (quarantine by digest where the advisory gives one): files under `docs/` and prose
 Markdown; oversized binaries; URL dot segments, IDNA host forms, reserved escapes (`%2F`) and
-redirects to another host; image proxy paths that do not name the source registry and tags split
+redirects to another host; YAML folded or literal `uses: >-` values; image proxy paths that do not name the source registry and tags split
 across YAML keys; PyPI range clauses (`>=`, `~=`, `!=`) and `name @ url` references; references
 built at run time. The gate does not discover compromises; it enforces the entries a reviewer
 adds. Transitive dependencies are covered only as far as the scanned lock files list them.
 """
 from __future__ import annotations
 
+import bisect
 import datetime as dt
 import json
 import os
@@ -228,27 +230,57 @@ def exact_versions(spec: str) -> list[str]:
     return out
 
 
+PIP_COMMENT = re.compile(r"(^|\s+)#.*$")  # pip._internal.req.req_file.COMMENT_RE
+
+
 def logical_lines(text: str):
-    """(first line number, joined text) of a requirements file, joining `\\`-continued lines as pip does."""
+    """(first line number, joined text) of a requirements file, built like the installer builds them.
+
+    Mirrors join_lines and ignore_comments of pip (pip._internal.req.req_file): a line ending in
+    `\\` continues onto the next unless it is a comment line; continued lines are joined with no
+    separator (so `x=\\` + `=1.0` is `x==1.0`); a comment line ends the logical line; comments are
+    then removed.
+    """
     start, buf = None, []
     for n, line in enumerate(text.splitlines(), 1):
-        start = n if start is None else start
-        if line.endswith("\\"):
-            buf.append(line[:-1])
-            continue
-        buf.append(line)
-        yield start, " ".join(buf)
-        start, buf = None, []
+        if not line.endswith("\\") or PIP_COMMENT.match(line):
+            if PIP_COMMENT.match(line):
+                line = " " + line
+            if buf:
+                buf.append(line)
+                yield start, PIP_COMMENT.sub("", "".join(buf)).strip()
+                buf = []
+            else:
+                yield n, PIP_COMMENT.sub("", line).strip()
+        else:
+            if not buf:
+                start = n
+            buf.append(line.strip("\\"))
     if buf:
-        yield start, " ".join(buf)
+        yield start, PIP_COMMENT.sub("", "".join(buf)).strip()
+
+
+def shell_joined(text: str) -> tuple[str, list[int]]:
+    """`text` with every backslash-newline removed, as a shell joins continued lines, and the positions
+    (in the joined text) where one was removed, for mapping a match back to its original line."""
+    out, cuts, last = [], [], 0
+    for m in re.finditer(r"\\\r?\n", text):
+        out.append(text[last:m.start()])
+        cuts.append(sum(len(part) for part in out))
+        last = m.end()
+    out.append(text[last:])
+    return "".join(out), cuts
 
 
 def requirement_pins(line: str) -> tuple[str, list[str]] | None:
-    """(PEP 503 name, exact versions) of one logical requirements line, or None (option, comment, URL)."""
-    if line.lstrip().startswith(("-", "#")):
+    """(PEP 503 name, exact versions) of one logical requirements line, or None (option, comment, URL).
+
+    Option tokens (`--hash=...`, `--config-settings=...`) are dropped wherever they stand, so a version
+    clause after them still counts (fail closed: the installer itself would ignore it)."""
+    line = line.split(";", 1)[0].strip()
+    if not line or line.startswith("-"):
         return None
-    line = re.sub(r"(?:^|\s)#.*", "", line).split(";", 1)[0]
-    line = re.split(r"\s--?[A-Za-z]", line, maxsplit=1)[0]  # per-requirement options such as --hash
+    line = " ".join(token for token in line.split() if not token.startswith("-"))
     m = REQ_NAME.match(line)
     if not m or line[m.end():].lstrip().startswith("@"):  # `name @ url` direct reference: digest only
         return None
@@ -577,6 +609,13 @@ class Scan:
     errors: list[str] = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=dict)
     _urls: list[tuple[str, int, set[str]]] | None = None
+    _joined: dict[str, tuple[str, list[int]]] = field(default_factory=dict)
+
+    def joined(self, rel: str) -> tuple[str, list[int]]:
+        """shell_joined(text of `rel`), computed once per file."""
+        if rel not in self._joined:
+            self._joined[rel] = shell_joined(self.texts[rel])
+        return self._joined[rel]
 
     def urls(self) -> list[tuple[str, int, set[str]]]:
         """(file, line, canonical forms) of every http(s) URL in the scanned texts, computed once."""
@@ -733,14 +772,16 @@ def entry_matches(entry: dict, scan: Scan) -> list[str]:
         hits += [f"{f}:{n}" if n else f"{f} ([[packages]])" for f, n, pn, v in scan.pypi_pins
                  if pn == norm and pypi_version_matches(version, v)]
         name_re = r"[-_.]+".join(re.escape(part) for part in re.split(r"[-_.]+", name))
-        inline = re.compile(rf"(?<![A-Za-z0-9._-]){name_re}(?:\s*\[[^\]\n]*\])?(?:\s|\\\n)*(\(?\s*{SPEC_LIST})",
+        inline = re.compile(rf"(?<![A-Za-z0-9._-]){name_re}(?:\s*\[[^\]\n]*\])?\s*(\(?\s*{SPEC_LIST})",
                             re.IGNORECASE)
         for rel, text in scan.texts.items():
             if is_pypi_file(rel):
                 continue  # already parsed line by line above
-            for m in inline.finditer(text):
+            joined, cuts = scan.joined(rel)  # an install argument `x=\<newline>=1.0` reads as x==1.0
+            for m in inline.finditer(joined):
                 if any(pypi_version_matches(version, v) for v in exact_versions(m.group(1))):
-                    hits.append(f"{rel}:{_line_of(text, m.start())}")
+                    orig = m.start() + 2 * bisect.bisect_right(cuts, m.start())
+                    hits.append(f"{rel}:{_line_of(text, orig)}")
     elif eco == "npm":
         hits += [f"{f} packages[{k!r}]" for f, k, n, v in scan.npm_pins if n == name and v == version]
     elif eco == "github-action":

@@ -1276,7 +1276,9 @@ This section supersedes the rows and statements below where they disagree; secti
     does, `.`, empty and `..` path segments normalised; `uses:` is read in block style, in a flow mapping
     (`- { uses: ... }`) and under a quoted key (`"uses":`); an entry already covered by another with the same SHA
     prints a warning. PyPI: every `==`/`===` clause of a requirement's specifier list counts (`x>=1.0,==1.2.3`,
-    `x (==1.2.3)`, `x[a, b]==1.2.3` inline, `\`-continued requirement lines joined as pip does), and versions
+    `x (==1.2.3)`, `x[a, b]==1.2.3` inline, `\`-continued requirement lines joined exactly as pip's `join_lines` does: a comment line ends the logical
+    line and continued lines join with no separator, so `x=\` + `=1.2.3` is `x==1.2.3`; inline pins in shell
+    scripts and Dockerfiles are read with backslash-newlines removed as a shell does), and versions
     compare by PEP 440 normal form (`pep440_key`, a minimal implementation of `packaging.version.Version`
     equality, since `packaging` is not in `requirements-ci.txt`): `1.0` == `1.0.0.0` == `v1.0`, `1.0RC1` ==
     `1.0rc1`, `1.0-1`/`1.0-post1` == `1.0.post1`, `1.0.dev` == `1.0.dev0`. Local labels follow PEP 440: the pin
@@ -1297,10 +1299,10 @@ This section supersedes the rows and statements below where they disagree; secti
     host plus trailing slash on a lock URL, the `docker.io/library/` form of a Docker Hub image) and requires each
     to fail the gate. *Still not covered* (quarantine by digest): files under `docs/` and prose Markdown; oversized
     binaries; URL dot segments, IDNA host forms, reserved escapes (`%2F`) and redirects to another host
-    (`objects.githubusercontent.com`); image proxy paths without the source registry
+    (`objects.githubusercontent.com`); YAML folded or literal `uses: >-` values; image proxy paths without the source registry
     (`harbor.local/hub-proxy/library/nginx:1.2`) and tags split across YAML keys; PyPI `name @ url` direct
     references (digest only) and range clauses (`>=`, `~=`, `!=`); references built at run time. Tests:
-    `tests/test_quarantine.py` (47 cases), with positive and negative fixtures for each item.
+    `tests/test_quarantine.py` (49 cases), with positive and negative fixtures for each item.
 
 - **D-UPS-27, release provenance closure (#103 criterion 5, 2026-12-14):** links the attested release to the exact
   dependency set and attests the checksum manifest. No version, tag or digest changes.

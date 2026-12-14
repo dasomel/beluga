@@ -88,7 +88,7 @@ Beluga가 고정한 버전이 침해·yank·철회되었다는 권고나 레지�
    고정), 액션 `owner/repo`는 모든 하위 경로와 재사용 워크플로까지, 이미지 `name:tag`는 `docker://` 뒤와
    원 레지스트리를 적은 미러 접두사 뒤(`mirror/docker.io/library/nginx:1.2`)까지. **다루지 않으므로
    digest를 쓸 것:** `docs/` 아래 파일, 큰 바이너리, URL dot segment, IDNA 호스트, `%2F`, 다른 호스트로의
-   리다이렉트(`objects.githubusercontent.com` 등), 원 레지스트리가 없는 이미지 프록시 경로와 YAML 키로
+   리다이렉트(`objects.githubusercontent.com` 등), YAML 접힘 `uses: >-` 값, 원 레지스트리가 없는 이미지 프록시 경로와 YAML 키로
    나뉜 태그, PyPI `name @ url` 참조와 범위, 실행 시 만들어지는 참조.
 2. **모든 고정 위치를 확인한다.** `python3 scripts/ci/check-quarantine.py`(`make validate`에도 포함)가
    실패하며 그 항목을 아직 고정한 파일과 줄을 모두 보여 준다: 잠금 파일 줄, `VERSIONS.md` 기록,

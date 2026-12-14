@@ -100,7 +100,7 @@ withdrawn (D-UPS-26, #103):
    `name:tag` also after `docker://` and behind a mirror prefix that names the source registry
    (`mirror/docker.io/library/nginx:1.2`). **Not covered, so use a digest:** files under `docs/`,
    oversized binaries, URL dot segments, IDNA hosts, `%2F` and redirects to another host (such as
-   `objects.githubusercontent.com`), image proxy paths without the source registry and tags split
+   `objects.githubusercontent.com`), YAML folded `uses: >-` values, image proxy paths without the source registry and tags split
    across YAML keys, PyPI `name @ url` references and ranges, references built at run time.
 2. **See every pin.** `python3 scripts/ci/check-quarantine.py` (also in `make validate`) now fails
    and names each file and line that still pins the entry: lock lines, `VERSIONS.md` records,
