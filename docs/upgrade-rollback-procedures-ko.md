@@ -100,6 +100,7 @@
 | 6 | OpenLDAP, Keycloak, OpenFGA, OPA | Git | DB 스키마에 따라 다름(미검증) |
 | 7 | Lakekeeper(`lakekeeper-migrate` Job 있음), OpenMetadata, Airflow, Superset | Git | DB 체크포인트 복원 |
 | 8 | Trino, Flink 런타임과 커넥터, Debezium | Git | `git revert` |
+| 8a | Beluga Manager(`manager-domain-api`, `manager-web`, `manager-db` 스키마) | Git(이미지 고정, 4.8) | 이미지는 고정 커밋을 `git revert`. `manager-db` 스키마는 되돌려지지 **않는다**(4.8.4) |
 | 9 | APISIX, APISIX Ingress Controller | Git | `git revert` |
 
 ### 4.2 업그레이드 전 게이트 (읽기 전용, 스크립트화 가능)
@@ -139,6 +140,62 @@ Trino 코디네이터, Keycloak, Lakekeeper, APISIX, Flink JobManager는 레플�
 ### 4.7 라이프사이클 매트릭스
 
 제안 파일 `docs/lifecycle-matrix.md`(+ `-ko`): 컴포넌트별로 현재 고정값, 마지막으로 테스트한 조합, 지원되는 업그레이드 점프, 근거가 있는 비호환 조합, 롤백 분류를 담는다. 새 `make validate` 검사가 이 매트릭스의 "current" 열을 `VERSIONS.md`와 비교하여(`check-version-consistency.py`와 같은 패턴) 오래된 값이 되지 않게 한다.
+
+### 4.8 Beluga Manager (domain-api, web, manager-db)
+
+범위: `manager-domain-api`와 `manager-web`(`platform-system`의 Deployment), 감사 데이터베이스 `manager-db`(CNPG Cluster와 `manager-db-migrate` 훅 Job), 읽기 전용 `manager-live-reader` Role. 모두 `beluga-platform` 차트가 렌더링한다([`manager.yaml`](../gitops/charts/beluga-platform/templates/manager.yaml), [`manager-db.yaml`](../gitops/charts/beluga-platform/templates/manager-db.yaml), [`manager-db-backup.yaml`](../gitops/charts/beluga-platform/templates/manager-db-backup.yaml), [`manager-live-reader.yaml`](../gitops/charts/beluga-platform/templates/manager-live-reader.yaml)). 이 절은 저장소에서 도출한 **Proposed** 내용이며, Manager의 업그레이드나 롤백을 라이브로 실행하거나 측정하지 않았다. 열린 부분의 후속 작업: [#675](https://github.com/dasomel/beluga/issues/675).
+
+#### 4.8.1 Manager 이미지를 고정하고 게시하는 방식
+
+| 사실 | 근거 |
+|---|---|
+| 두 이미지는 차트에 `ghcr.io/dasomel/beluga-manager-{domain-api,web}:sha-<40자 커밋 SHA>@sha256:<인덱스 digest>`로 고정되어 있다. 차트는 이들에 `imagePullPolicy`를 지정하지 않으므로 Kubernetes 기본값이 적용된다 | [`manager.yaml:100`](../gitops/charts/beluga-platform/templates/manager.yaml#L100)(domain-api), [`:396`](../gitops/charts/beluga-platform/templates/manager.yaml#L396)(web) |
+| 같은 두 참조가 `VERSIONS.md`의 행이기도 하다. 렌더링된 이미지가 행의 태그나 digest와 다르면 `make validate`가 실패하므로 차트 고정값과 `VERSIONS.md` 행은 같은 커밋에서 바꿔야 한다 | [`VERSIONS.md:52-53`](../VERSIONS.md#L52-L53), [`check-version-consistency.py:76-98`](../scripts/ci/check-version-consistency.py#L76-L98) |
+| 이미지는 `main` 푸시(경로 `manager/**`)와 `main`에서의 수동 실행 시 `manager-images.yml`이 빌드·게시한다. 태그는 `sha-<커밋 SHA>`뿐이며(`latest` 없음), 병합 잡이 amd64·arm64 빌드를 하나의 인덱스로 합치고 요약에 `digest (pin charts by this)` 줄을 출력한다. 차트는 이 digest로 고정해야 한다. PR은 푸시 없이 빌드만 한다 | [`manager-images.yml:1-22`](../.github/workflows/manager-images.yml#L1-L22), [`manager/docs/development.md`](../manager/docs/development.md)의 "Container Images (GHCR)" 절 |
+| 컴파일러와 차트가 한 저장소에서 배포되므로 Manager 변경과 차트 고정값을 한 PR에 담을 수 있다 | [ADR-0005](adr/0005-consolidate-beluga-manager-into-monorepo-ko.md) |
+| `beluga-platform`은 ArgoCD가 `targetRevision: HEAD`에서 `automated: {prune: true, selfHeal: true}`로 동기화한다 | [`beluga-platform.yaml:6-26`](../gitops/apps/beluga-platform.yaml#L6-L26) |
+| 일부 차트 스위치는 최소 Manager 이미지를 요구한다. `managerCatalogReader`는 `ea27200` 이후 빌드, `managerQueryHistory`는 `d4ea6bf` 이후 빌드가 필요하다(더 오래된 고정값은 "BELUGA_TRINO_TOKEN_FILE or BELUGA_TRINO_TOKEN is required"로 기동에 실패한다) | [`values.yaml:140-150`](../gitops/charts/beluga-platform/values.yaml#L140-L150) |
+
+#### 4.8.2 업그레이드 절차 (Proposed)
+
+1. 4.2의 사전 게이트: 모든 Application `Synced/Healthy`, `Failed` 훅 Job 없음, 최근 `manager-db` 복구 지점(`manager-db-backups` ObjectStore가 복구 창을 보고함, 게이트 3).
+2. 새 이미지는 `main`에서 성공한 `manager-images.yml` 실행에서 가져온다. 태그에는 커밋 SHA를, 잡 요약에서는 병합된 인덱스 digest를 쓴다. 태그만으로 고정하지 않는다.
+3. 한 커밋에서 `manager.yaml`의 태그와 digest(domain-api 100행 및/또는 web 396행)와 대응하는 `VERSIONS.md` 행을 바꾼다. 새 Manager 빌드가 차트 스위치(4.8.1 마지막 행)나 새 마이그레이션 파일을 필요로 하면 같은 커밋에 포함한다.
+4. 푸시 전에 `make validate`(버전 일관성 드리프트 검사)를 실행한다. 일반 독립 리뷰 게이트로 PR을 열고 머지한 뒤 ArgoCD가 동기화하게 한다. 푸시되지 않은 변경은 `selfHeal`이 되돌린다(G5).
+5. 새 이미지가 실제로 실행 중인지 확인한다(4.8.3).
+
+영향: 두 Deployment 모두 `replicas: 1`이므로([`manager.yaml:74`](../gitops/charts/beluga-platform/templates/manager.yaml#L74), [`:366`](../gitops/charts/beluga-platform/templates/manager.yaml#L366)) 고정값 변경은 Manager 콘솔/API의 짧은 중단이다(롤링 업데이트가 단일 파드를 교체하며, 추가 파드가 먼저 준비되는지는 **라이브 미검증**). `strategy`는 지정하지 않았으므로 Kubernetes 기본값이 적용된다.
+
+#### 4.8.3 새 이미지 실행 확인 (Proposed)
+
+1. `kubectl -n argocd get applications beluga-platform`이 고정값이 담긴 커밋에서 `Synced/Healthy`이다.
+2. `kubectl -n platform-system rollout status deploy/manager-domain-api deploy/manager-web`이 완료된다(readiness 프로브는 [`manager.yaml:276`](../gitops/charts/beluga-platform/templates/manager.yaml#L276), [`:431`](../gitops/charts/beluga-platform/templates/manager.yaml#L431)에 정의됨).
+3. 실제로 받은 digest를 고정값과 비교한다. 실행 중인 각 컨테이너는 `status.containerStatuses[].imageID`를 보고한다([이미지 출처 정책](image-provenance-sbom-policy-ko.md) 참고). `imageID`의 `sha256:`은 차트 고정값 및 `VERSIONS.md`의 `@sha256:`과 같아야 한다. `kubectl -n platform-system get pods -l app=manager-domain-api -o jsonpath='{.items[*].status.containerStatuses[*].imageID}'`와 `app=manager-web`으로 같은 조회를 한다(파드 라벨은 [`manager.yaml:81`](../gitops/charts/beluga-platform/templates/manager.yaml#L81)의 `app: manager-domain-api`, [`:373`](../gitops/charts/beluga-platform/templates/manager.yaml#L373)의 `app: manager-web`이며, 명령 자체는 **실행하지 않았다**).
+4. 서비스뿐 아니라 실제 진입점(게이트웨이를 거친 `manager.<baseDomain>`)에도 접속한다(게이트웨이·인증 변경에 대한 저장소 규칙).
+5. `manager-db-migrate` 훅 Job이 완료된 뒤(4.8.4) 4.5처럼 `make drift-live`와 `bash tests/run-all.sh`를 실행한다.
+
+#### 4.8.4 데이터베이스와 마이그레이션
+
+- 스키마 원천: `gitops/charts/beluga-platform/files/manager-db/migrations/NNNN_*.sql`. 현재 파일은 `0001_sso_change.sql`과 `0002_alerts.sql` 두 개다. 다운/롤백 스크립트는 없다.
+- `manager-db-migrate` Job은 ArgoCD `Sync` 훅(`hook-delete-policy: BeforeHookCreation`, sync-wave `5`, `backoffLimit: 6`)이며, 이미지 변경 때만이 아니라 **매 동기화마다** 모든 파일을 사전순으로 소유자 롤로 `psql -v ON_ERROR_STOP=1`로 적용한다. 각 파일은 재실행 가능해야 하며, 기존 두 파일은 `CREATE TABLE/INDEX IF NOT EXISTS`와 보호된 구문을 쓴다([`manager-db.yaml:133-265`](../gitops/charts/beluga-platform/templates/manager-db.yaml#L133-L265), 헤더 주석 `:1-5`, 파일 자체). 적용 이력 테이블이 없는 "전부 다시 적용" 방식이므로 관례상 **전진 전용(forward-only)이며 추가형(additive)** 이다.
+- 롤백 영향: 마이그레이션 파일을 추가한 고정 커밋을 되돌리면 파일은 ConfigMap에서 사라지지만 이미 적용된 내용은 **되돌려지지 않는다**. 더 오래된 Manager 이미지가 더 새로운 스키마를 견디는지는 **확인되지 않았다**. 추가형 `CREATE ... IF NOT EXISTS`는 보통 이전 코드를 깨지 않지만 이는 추론이며 테스트가 아니다.
+- 순서: Deployment에는 sync-wave 주석이 없고 마이그레이션은 wave 5 훅이므로, 주석상 새 Deployment가 마이그레이션보다 먼저 적용된다. 새 마이그레이션이 필요한 새 Manager 이미지는 테이블이 생기기 전에 기동할 수 있다(주석 기반 추론, **라이브 미검증**). 훅의 재시도 루프는 `manager_writer` 롤을 기다릴 뿐 Deployment를 기다리지 않는다.
+- 복구 지점: `managerDb.backup.enabled`가 true(기본값)이면 `manager-db`는 Barman Cloud Plugin으로 `beluga-manager-db-backups`에 백업된다([`manager-db-backup.yaml`](../gitops/charts/beluga-platform/templates/manager-db-backup.yaml), [`values.yaml:155-170`](../gitops/charts/beluga-platform/values.yaml#L155-L170)). 마이그레이션을 추가하거나 바꾸는 Manager 업그레이드 전에 복구 창을 확인한다(4.2 게이트 3).
+- `manager-db`는 감사 DB다. `manager_writer`는 `sso_change_event`에 INSERT/SELECT만 가능하므로, 백업에서 복원하면 감사 기록도 함께 과거로 돌아간다. 데이터베이스 이미지(`ghcr.io/cloudnative-pg/postgresql:17.6`)는 별도 고정값이며 이 절이 아니라 4.4의 PostgreSQL 규칙을 따른다.
+
+#### 4.8.5 롤백 절차 (Proposed)
+
+- **트리거:** 4.4의 기준에 더해: 안정화 시간 이후에도 `manager-domain-api` 또는 `manager-web`이 준비되지 않음, 4.8.3의 `imageID` 확인 실패, `manager-db-migrate`가 `Failed`.
+- **이미지:** 고정 커밋(차트 고정값과 `VERSIONS.md` 행을 함께)을 `git revert`하고 푸시한 뒤 `beluga-platform` 동기화를 기다리고 필요하면 hard refresh한다. `argocd app rollback`은 쓰지 않는다(자동 동기화에서는 불가 [S3]). 이전 digest를 기준으로 4.8.3을 다시 실행한다.
+- **스위치 뒤로 이미지를 되돌리지 않는다:** 되돌릴 고정값이 `ea27200`(`managerCatalogReader`)나 `d4ea6bf`(`managerQueryHistory`)보다 오래되었다면 같은 커밋에서 해당 스위치도 되돌리거나 끈다(4.8.1 마지막 행). 그렇지 않으면 옛 이미지가 기동에 실패한다.
+- **스키마:** 이미지만 바꾼 변경이면 되돌릴 것이 없다. 마이그레이션이 추가되었다면 4.8.4를 본다. 스키마는 새 버전에 머물며, 문서화된 유일한 복귀 경로는 업그레이드 전 복구 지점에서 `manager-db`를 복원하는 것이고 그 이후 기록된 감사 행도 사라진다(복원 절차: [HA/DR 목표](ha-dr-objectives-ko.md)).
+- **동기화 정체:** 실패한 `manager-db-migrate` 훅이 Application을 오래된 훅 리비전에 묶을 수 있다(G5). 라이브 객체를 편집하지 말고 Git으로 전진 수정한다.
+
+#### 4.8.6 에어갭과 이미지 미러링
+
+- Manager 이미지는 두 Deployment 템플릿 안에 **절대** `ghcr.io/dasomel/...@sha256:...` 문자열로 참조된다. `beluga-platform` 차트는 이들에 대한 레지스트리, 리포지터리, 이미지 태그 값을 **노출하지 않는다**(`values.yaml`에 `registry`/`repository` 키가 없고, `manager.yaml`의 두 `image:` 줄에 `.Values` 참조가 없다). 존재하는 것은 `managerCatalogReader`, `managerQueryHistory`, `managerDb` 스위치뿐이다([`values.yaml:140-170`](../gitops/charts/beluga-platform/values.yaml#L140-L170)). 차트는 `imagePullSecrets`도 지정하지 않는다. `manager/docs/development.md`는 첫 게시 후 소유자가 GHCR 패키지 가시성을 public으로 설정해야 한다(수동 단계)고 기록하며, 현재 가시성은 확인되지 않았다.
+- 새 차트 값 없이 오늘 가능한 방법: 각 이미지를 **digest 기준으로**(두 아키텍처와 증명이 함께 오도록 인덱스를, 예를 들어 `docker buildx imagetools create`나 `crane copy`로. 이 저장소는 이 도구들을 제공하거나 테스트하지 않는다) 사설 레지스트리로 미러링하고, 미러된 digest가 고정값과 같은지 확인한 뒤, `manager.yaml`의 `image:` 참조(100행, 396행)와 `VERSIONS.md` 행을 같은 `@sha256`을 유지한 채 미러 호스트로 바꾼다. digest는 내용 주소 방식이므로 노드는 이전과 같은 내용을 검증한다([이미지 출처 정책](image-provenance-sbom-policy-ko.md)). `VERSIONS.md` 행과 차트는 함께 바꿔야 한다(4.8.1). 외부 엔드포인트 인벤토리([external-dependencies](external-dependencies-ko.md))는 모든 기준선 호스트의 기재를 요구하므로 새 레지스트리 호스트는 인벤토리 변경도 필요할 가능성이 높다(확인되지 않음). **여기서 실행하지 않았다.** `check-version-consistency.py`와 인벤토리 게이트가 이 행들에 `ghcr.io`가 아닌 리포지터리를 허용하는지는 테스트하지 않았다.
+- 미러링으로 Manager의 다른 egress가 사라지지는 않는다. `manager-domain-api`는 `api.github.com`에도 접속하므로(네트워크 정책 주석 [`values.yaml:47-48`](../gitops/charts/beluga-platform/values.yaml#L47-L48) 기준) 완전 오프라인 클러스터는 별도 문제다. 차트 수준의 레지스트리 오버라이드는 [#675](https://github.com/dasomel/beluga/issues/675)의 후속 작업이며, 이 문서는 추가하지 않는다.
 
 ---
 
