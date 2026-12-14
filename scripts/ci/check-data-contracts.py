@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Offline ODCS v3.2.0 profile and events_enriched DDL drift gate (stdlib only)."""
+"""Offline ODCS v3.2.0 profile, DDL drift, registry equality, link and base-compatibility gate (stdlib only)."""
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -12,6 +13,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = Path("contracts/lake.events_enriched.json")
 DDL = Path("gitops/charts/beluga-data/files/flink-sql/events_sessionization.sql")
 TABLE = "lakekeeper.lake.events_enriched"
+REGISTRY = Path("policies/data-standards.yaml")
+CONTRACTS_DIR = Path("contracts")
+API_LINK_ROOT = "contracts/apis/"
+DEFAULT_BASE_REF = "origin/main"
+BASE_ENV = "CONTRACT_BASE_REF"
 TYPE_MAP = {"STRING": "string", "BIGINT": "integer", "TIMESTAMP(3)": "timestamp"}
 
 
@@ -111,10 +117,201 @@ def validate(contract, sql):
     require(actual == expected, f"schema drift: DDL={expected}; contract={actual}")
 
 
+# --- (b) contract vs registry equality (proposal 4.2, "CI: equal") ---------
+# D3: the registry is YAML and this gate stays stdlib only, so only the fixed
+# shape of one table entry is read (`- id:`, `metadata:` scalars, flow-style
+# column maps) and anything else fails closed as "registry entry not found".
+def registry_entry(text, table_id):
+    lines = text.splitlines()
+    starts = [i for i, line in enumerate(lines) if re.fullmatch(rf"  - id:\s*{re.escape(table_id)}\s*", line)]
+    require(len(starts) == 1, f"registry: no unique entry for {table_id} in {REGISTRY}")
+    block = []
+    for line in lines[starts[0] + 1:]:
+        if re.match(r"  - id:", line) or re.match(r"\S", line):
+            break
+        block.append(line)
+    entry = {"columns": {}}
+    section = None
+    for line in block:
+        head = re.fullmatch(r"    (metadata|columns):\s*", line)
+        if head:
+            section = head.group(1)
+            continue
+        if re.match(r"    \S", line):
+            section = None
+        if section == "metadata":
+            match = re.fullmatch(r"      (owner|classification|retention):\s*(\S+)\s*", line)
+            if match:
+                entry[match.group(1)] = match.group(2)
+        elif section == "columns":
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            match = re.fullmatch(r"      ([a-z_][a-z0-9_]*):\s*\{[^#'\"]*classification:\s*([a-z]+)\s*\}", line)
+            require(match is not None,
+                    f"registry: unsupported column line in {table_id} (only flow-style `name: {{..., classification: <word>}}` "
+                    f"without quotes or trailing comments is read; failing closed): {line.strip()}")
+            require(match.group(1) not in entry["columns"], f"registry: duplicate column {match.group(1)} in {table_id}")
+            entry["columns"][match.group(1)] = match.group(2)
+    return entry
+
+
+def contract_registry_id(contract):
+    for prop in contract.get("customProperties") or []:
+        if isinstance(prop, dict) and prop.get("property") == "beluga.registry":
+            value = prop.get("value")
+            prefix = f"{REGISTRY.as_posix()}#"
+            if isinstance(value, str) and value.startswith(prefix) and len(value) > len(prefix):
+                return value[len(prefix):]
+    return None
+
+
+def check_registry(contract, registry_text, label):
+    table_id = contract_registry_id(contract)
+    require(table_id is not None,
+            f"{label}: registry link missing: customProperties beluga.registry must be '{REGISTRY.as_posix()}#<table id>'")
+    entry = registry_entry(registry_text, table_id)
+    members = (contract.get("team") or {}).get("members") or []
+    owners = sorted({m["username"] for m in members if isinstance(m, dict) and m.get("role") == "owner"})
+    require(entry.get("owner") is not None and owners == [entry["owner"]],
+            f"{label}: owner mismatch: contract={owners}; registry={entry.get('owner')}")
+    props = [p for obj in contract.get("schema") or [] for p in obj.get("properties") or []]
+    classes = {p["name"]: p["classification"] for p in props}
+    require(set(classes) == set(entry["columns"]),
+            f"{label}: registry column set mismatch: missing in registry={sorted(set(classes) - set(entry['columns']))}; "
+            f"missing in contract={sorted(set(entry['columns']) - set(classes))}")
+    for name, registry_class in entry["columns"].items():
+        require(classes.get(name) == registry_class,
+                f"{label}: classification mismatch for column {name}: contract={classes.get(name)}; registry={registry_class}")
+    table_class = "pii" if "pii" in classes.values() else "internal"
+    require(entry.get("classification") == table_class,
+            f"{label}: classification mismatch: contract={table_class}; registry={entry.get('classification')}")
+    registry_retention = entry.get("retention")
+    match = re.fullmatch(r"P(\d+)D", registry_retention or "")
+    require(match is not None,
+            f"{label}: retention: registry value {registry_retention} has no defined conversion (only P<n>D, proposal 4.2 D8)")
+    sla = [p for p in contract.get("slaProperties") or [] if isinstance(p, dict) and p.get("property") == "retention"]
+    require(len(sla) == 1, f"{label}: retention mismatch: slaProperties needs exactly one retention entry")
+    value = sla[0].get("value")
+    require(sla[0].get("unit") == "d" and type(value) is int and value == int(match.group(1)),
+            f"{label}: retention mismatch: contract={sla[0].get('value')} {sla[0].get('unit')}; registry={registry_retention}")
+
+
+# --- (c) authoritativeDefinitions links ------------------------------------
+# D4: only repo-relative links under contracts/apis/ are accepted and resolved
+# offline; external URLs are rejected rather than trusted unchecked. The ODCS
+# `type` vocabulary was not read, so it is only required to be non-empty text.
+def check_links(contract, root, label):
+    holders = [contract] + [o for o in contract.get("schema") or [] if isinstance(o, dict)]
+    for holder in holders:
+        links = holder.get("authoritativeDefinitions")
+        if links is None:
+            continue
+        require(isinstance(links, list), f"{label}: authoritativeDefinitions: expected array")
+        for link in links:
+            text_fields(link, ("type", "url"), f"{label}: authoritativeDefinitions entry")
+            url = link["url"]
+            require("#" not in url, f"{label}: authoritativeDefinitions url {url}: fragments are not supported")
+            require(url.startswith(API_LINK_ROOT) and ".." not in Path(url).parts,
+                    f"{label}: authoritativeDefinitions url {url}: only repository paths under {API_LINK_ROOT} are supported")
+            require((root / url).is_file(), f"{label}: dangling authoritativeDefinitions link: {url} does not exist")
+            allowed = (root / API_LINK_ROOT).resolve()
+            require(allowed in (root / url).resolve().parents,
+                    f"{label}: authoritativeDefinitions url {url}: resolves outside {API_LINK_ROOT} (symlink)")
+
+
+# --- (a) compatibility against a git base (proposal 4.3) -------------------
+# Implemented rule (conservative reading; the standard states no semver rule):
+#   additive (new column only)                       -> minor or major bump
+#   breaking (column removed/renamed, type changed)  -> major bump
+#   any version lower than base                      -> rejected
+# Policy-breaking changes (classification lowered, retention shortened) and
+# nullable/required/key changes are not modelled by this profile (open items).
+def columns_of(contract):
+    cols = {}
+    for obj in contract.get("schema") or []:
+        for prop in obj.get("properties") or []:
+            cols[prop["name"]] = (prop["physicalType"], prop["logicalType"])
+    return cols
+
+
+def version_tuple(contract):
+    return tuple(int(part) for part in contract["version"].split("."))
+
+
+def check_compat(base, new, label):
+    old_cols, new_cols = columns_of(base), columns_of(new)
+    removed = sorted(set(old_cols) - set(new_cols))
+    added = sorted(set(new_cols) - set(old_cols))
+    retyped = sorted(n for n in set(old_cols) & set(new_cols) if old_cols[n] != new_cols[n])
+    old_v, new_v = version_tuple(base), version_tuple(new)
+    require(new_v >= old_v, f"{label}: version decreased: base={base['version']}; contract={new['version']}")
+    breaking = removed or retyped
+    detail = f"removed={removed}; type changed={retyped}; added={added}; base version={base['version']}; contract version={new['version']}"
+    if breaking:
+        require(new_v[0] > old_v[0], f"{label}: breaking schema change requires a major version bump: {detail}")
+    elif added:
+        require(new_v[:2] > old_v[:2], f"{label}: additive schema change requires a minor or major version bump: {detail}")
+    return "breaking" if breaking else "additive" if added else "unchanged"
+
+
+def is_ci():
+    return bool(os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"))
+
+
+def git(root, *args):
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=False)
+
+
+def base_contracts(root, ref):
+    """Return {repo path: text} of contracts/*.json at ref, or None if the base is unavailable."""
+    try:
+        if git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").returncode:
+            return None
+        listing = git(root, "ls-tree", "--name-only", ref, f"{CONTRACTS_DIR.as_posix()}/")
+    except OSError:
+        return None
+    if listing.returncode:
+        return None
+    result = {}
+    for path in listing.stdout.split():
+        if re.fullmatch(rf"{CONTRACTS_DIR.as_posix()}/[^/]+\.json", path):
+            shown = git(root, "show", f"{ref}:{path}")
+            require(shown.returncode == 0, f"base {ref}: cannot read {path}")
+            result[path] = shown.stdout
+    return result
+
+
+def check_repository(root, ref):
+    """Registry equality, links and base compatibility for every contracts/*.json. Returns notes."""
+    notes = []
+    registry_text = (root / REGISTRY).read_text(encoding="utf-8")
+    current = {}
+    for path in sorted((root / CONTRACTS_DIR).glob("*.json")):
+        rel = path.relative_to(root).as_posix()
+        contract = load_contract(path)
+        check_registry(contract, registry_text, rel)
+        check_links(contract, root, rel)
+        current[rel] = contract
+    base = base_contracts(root, ref)
+    if base is None:
+        require(not is_ci(), f"base {ref} unavailable in CI mode: cannot verify contract compatibility (fetch full history or set {BASE_ENV})")
+        notes.append(f"SKIPPED compatibility: base {ref} unavailable (local run; fails in CI)")
+        return notes
+    for rel, contract in current.items():
+        if rel not in base:
+            notes.append(f"{rel}: new contract (absent on {ref})")
+            continue
+        old = json.loads(base[rel], object_pairs_hook=unique_pairs)
+        notes.append(f"{rel}: {check_compat(old, contract, rel)} vs {ref}")
+    return notes
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--contract", type=Path, default=REPO_ROOT / CONTRACT)
     parser.add_argument("--root", type=Path, default=REPO_ROOT)
+    parser.add_argument("--base-ref", default=os.environ.get(BASE_ENV) or DEFAULT_BASE_REF,
+                        help=f"git ref holding the previous contracts (default ${BASE_ENV} or {DEFAULT_BASE_REF})")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     if args.self_test:
@@ -123,10 +320,13 @@ def main():
             return result.returncode
     try:
         validate(load_contract(args.contract), (args.root / DDL).read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, ValueError) as exc:
+        notes = check_repository(args.root, args.base_ref)
+    except (OSError, UnicodeError, ValueError, KeyError) as exc:
         print(f"FAIL data contracts: {exc}", file=sys.stderr)
         return 1
-    print("PASS data contracts: ODCS v3.2.0 profile; lake.events_enriched columns/types match DDL")
+    for note in notes:
+        print(note)
+    print("PASS data contracts: ODCS v3.2.0 profile; lake.events_enriched columns/types match DDL; registry equality and links checked")
     return 0
 
 
