@@ -358,11 +358,19 @@ def render_markdown(report: dict) -> str:
     return "\n".join(L) + "\n"
 
 
-def render_all(env_file: Path = ENV_SH) -> tuple[dict[str, list[dict]], dict]:
-    profiles = parse_profiles(env_file.read_text(encoding="utf-8"), VAGRANTFILE.read_text(encoding="utf-8"))
-    rendered = {name: [d for chart in CHARTS for d in _inventory.render_chart(chart, args)]
+def render_all(env_file: Path = ENV_SH, repo_root: Path = REPO_ROOT,
+               vagrantfile: Path | None = None) -> tuple[dict[str, list[dict]], dict]:
+    """Render both charts and read the profile sizing; `repo_root` selects the checkout the charts come from."""
+    vagrantfile = vagrantfile or repo_root / "Vagrantfile"
+    profiles = parse_profiles(env_file.read_text(encoding="utf-8"), vagrantfile.read_text(encoding="utf-8"))
+    rendered = {name: [d for chart in CHARTS for d in _inventory.render_chart(chart, args, repo_root)]
                 for name, args in RENDERS.items()}
     return rendered, profiles
+
+
+def serialize(report: dict) -> tuple[str, str]:
+    """(sizing-report.json, sizing-report.md) text: sorted keys, no timestamps or host paths."""
+    return json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False) + "\n", render_markdown(report)
 
 
 def main() -> int:
@@ -375,8 +383,7 @@ def main() -> int:
 
     rendered, profiles = render_all(args.env_file)
     report = build_report(rendered, profiles)
-    md = render_markdown(report)
-    js = json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    js, md = serialize(report)
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
         (args.out / "sizing-report.md").write_text(md, encoding="utf-8")

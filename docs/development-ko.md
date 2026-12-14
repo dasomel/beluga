@@ -144,7 +144,7 @@ YAML만 편집한 증액을 거부한다.
 `openmetadata.enabled=true trino.workerEnabled=true` 렌더(`scripts/common/env.sh`가 임계값 이상 프로파일 48·64GB에서 켜는 값).
 프로파일별 VM 용량은 `env.sh`(master + Vagrantfile의 worker 수 x worker 크기)에서 파싱한다. 출력은
 `python3 scripts/generate_sizing_report.py [--json]`, 파일 저장은 `--out <directory>`(`sizing-report.{md,json}`,
-정렬·타임스탬프 없음, 인증서 인벤토리처럼 커밋하지 않음).
+정렬·타임스탬프 없음, 인증서 인벤토리처럼 커밋하지 않음). 릴리스 증적 번들은 같은 두 파일을 `sizing-report.json`, `sizing-report.md`로 동봉한다(#40): `build`가 체크아웃에서 생성하고 `evidence_bundle.py verify`가 체크아웃에서 재생성해 둘 중 하나가 없거나, 목록에 없거나, 바이트 단위로 다르면 파일 이름을 밝히며 실패한다(빌드처럼 Helm이 필요하며, 이 파일은 선언 상태 전용이다. 아래 참고).
 
 프로파일별로 보고하는 것: 선언된 `resources.requests/limits`(cpu, memory)의 워크로드·네임스페이스별 합계
 (Deployment/StatefulSet x replicas, CNPG `Cluster`, `KafkaNodePool`, `FlinkDeployment`; Job/CronJob은 나열만 하고 합산 제외),
@@ -157,7 +157,7 @@ worker VM 하나를 넘으면 1로 종료하며, requests/limits 누락과 limit
 접미사를 지원하며, 지수 표기(`1e3`)와 알 수 없는 접미사는 값과 워크로드 이름을 담은 오류로 실패한다.
 
 보고하지 않는 것: 실측 CPU/메모리/스토리지/네트워크 사용량, 사용률·헤드룸 목표, 최소/권장/프로덕션 사이징, 비용.
-이는 라이브 클러스터나 소유자 결정이 필요하며 목표값·가격을 지어내지 않는다. 용량은 allocatable이 아닌
+이는 라이브 클러스터나 소유자 결정이 필요하며 목표값·가격을 지어내지 않는다. 릴리스 증적 번들의 리포트도 마찬가지로 선언 상태 전용이며 실측 사용량이나 헤드룸에 대한 진술이 아니다. 용량은 allocatable이 아닌
 VM 원시 크기다(OS/k3s/ArgoCD/시스템 Pod 미차감). Flink Pod는 request == limit(오퍼레이터 기본)과 JobManager 1 + TaskManager 1을 가정한다. 실제 TaskManager 수는 차트가 선언하지 않는 잡의 parallelism/slot에 따라 달라지므로 Flink 몫은 하한으로 봐야 한다.
 
 이슈 #403의 disk 저장소 선언과 제공된 사용량 증거는
@@ -296,14 +296,14 @@ Certificate 검사를 우선한다. Gateway passthrough는 백엔드 인증서 �
 `main`에 있고, 해당 커밋의 `trivy-config`/`trivy-secrets` 체크가 성공했으며, `make lint`/`make validate`(직전 태그 대비
 라이선스 게이트 포함)가 통과하지 않으면 실패하고 `release` 잡은 시작되지 않는다. `release` 잡은
 `make release-evidence`로 `sbom.cdx.json`(CycloneDX 1.5: `VERSIONS.md` 컴포넌트와 렌더된 차트의 이미지 — 이미지 내부는
-스캔하지 않으며 전이 패키지는 라이브 클러스터 대상 `scripts/generate-sbom.sh`가 담당), `release-license-inventory.{json,md}`, `platform-asset-inventory.{json,md}`(#42 선언 상태 자산 인벤토리 — `docs/platform-asset-inventory.md`와 같은 생성기 함수를 CI 고정 Helm v3.16.4로 렌더; 소유자, EOL/지원 종료일, 보존 기간 데이터는 결정과 외부 데이터가 필요해 포함하지 않음),
+스캔하지 않으며 전이 패키지는 라이브 클러스터 대상 `scripts/generate-sbom.sh`가 담당), `release-license-inventory.{json,md}`, `platform-asset-inventory.{json,md}`(#42 선언 상태 자산 인벤토리 — `docs/platform-asset-inventory.md`와 같은 생성기 함수를 CI 고정 Helm v3.16.4로 렌더; 소유자, EOL/지원 종료일, 보존 기간 데이터는 결정과 외부 데이터가 필요해 포함하지 않음), `sizing-report.{json,md}`(#40 선언된 requests/limits 리포트 — `scripts/generate_sizing_report.py`가 같은 Helm 렌더로 생성; 선언 상태 전용: 실측 사용량, 헤드룸 목표, 비용 없음),
 저장소 `NOTICE`/`LICENSE`의 원본 복사본, `THIRD-PARTY-LICENSES`(`scripts/release/third_party_licenses.py`가 VERSIONS.md 라이선스 열과 `manager/package-lock.json`의 Manager npm 프로덕션 의존성으로 생성; 라이선스 전문이 아니라 식별자), `manifest.json`(스키마 v2: 버전, 커밋, GitHub Actions 실행을 담은 `build` — 저장소, 워크플로 ref, ref, sha, 실행 id, 실행 시도, 러너 OS/arch, 태그·커밋과 대조), `SHA256SUMS`를 만든다. SBOM은 `metadata.tools`, 실행 시도를 뺀 같은 빌드 신원(`beluga:build-*`), 다이제스트로 고정된 모든 이미지의 `beluga:image-digest`를 담는다. D-UPS-27(#103)부터는 모든 의존성 잠금 파일을 SHA-256으로 묶고(`lock-file:<경로>`: 격리 게이트가 스캔하는 파일과 `scripts/ci/bootstrap-upstream-images.yaml`, `VERSIONS.md`) 모든 `VERSIONS.md` 이미지 고정을 digest를 SHA-256 해시로 가진 컨테이너 구성요소로 나열한다(태그만 있는 이미지는 `beluga:image-pinning: tag-only`로 표시, 해시 없음). 라이선스/SBOM/빌드 신원 실패 시 번들이 만들어지기 전에 중단된다. 그래서 `make release-evidence`는 GitHub Actions 밖에서 실패하고, `make release-evidence-dryrun`은 `builder: local`로 빌드한다. `SHA256SUMS`를 포함한 번들의 모든 파일이 GitHub
 빌드 provenance(`subject-path: dist/evidence/*`; digest -> 워크플로 실행 -> 커밋)로 증명되어 릴리스에 첨부된다. `make validate`는
 `tests/test_release_evidence.py`(변조/누락/추가 파일/위조 manifest/게이트 실패 음성 테스트, 동봉 NOTICE/LICENSE 변조 포함)와 placeholder 식별자 dry-run
 빌드+검증을 실행한다.
 
 내려받은 릴리스의 오프라인 검증은 네트워크는 필요 없지만 이 저장소의 `scripts/` 체크아웃은 필요하다:
-`python3 scripts/release/evidence_bundle.py verify <dir>`가 체크섬, manifest/SBOM 커밋 일치, 목록 외 파일 없음, 동봉된 `NOTICE`/`LICENSE`가 체크아웃과 바이트 단위로 동일한지, 자산 인벤토리의 형태가 맞고 Markdown이 JSON을 생성기로 렌더한 결과와 정확히 같으며 그 Markdown이 체크아웃의 커밋된 `docs/platform-asset-inventory.md`와 바이트 단위로 동일한지(재생성이 아니라 커밋된 문서와 대조한다: 재생성은 CI 고정 버전 Helm이 필요하고 다른 버전은 다르게 렌더할 수 있음. 낡은 인벤토리는 실패한다),
+`python3 scripts/release/evidence_bundle.py verify <dir>`가 체크섬, manifest/SBOM 커밋 일치, 목록 외 파일 없음, 동봉된 `NOTICE`/`LICENSE`가 체크아웃과 바이트 단위로 동일한지, 자산 인벤토리의 형태가 맞고 Markdown이 JSON을 생성기로 렌더한 결과와 정확히 같으며 그 Markdown이 체크아웃의 커밋된 `docs/platform-asset-inventory.md`와 바이트 단위로 동일한지(재생성이 아니라 커밋된 문서와 대조한다: 재생성은 CI 고정 버전 Helm이 필요하고 다른 버전은 다르게 렌더할 수 있음. 낡은 인벤토리는 실패한다), `sizing-report.json`과 `sizing-report.md`가 체크아웃에서 재생성한 결과와 바이트 단위로 같은지(`--repo-root`의 `scripts/common/env.sh`, `Vagrantfile`, `gitops/charts` 사용; `helm` 필요; 낡거나 변조된 리포트는 실패하며 오류가 파일 이름을 밝힌다),
 SBOM의 `VERSIONS.md` 컴포넌트 이름이 체크아웃의 `VERSIONS.md` 행과 같은지, SBOM의 잠금 파일 바인딩과 이미지 고정이 체크아웃에서 다시 계산한 결과와 같은지(D-UPS-27; `--dependency-root <dir>`는 잠금 파일을 다른 트리에서 읽음), 매니페스트 빌드 신원이 태그·커밋의 `release.yml` GitHub Actions 실행으로 올바른지(`builder: local` 번들은 `--allow-local-build` 필요)와 SBOM의 `beluga:build-*` 속성과 같은지, `THIRD-PARTY-LICENSES`가 체크아웃에서 재생성한 결과와 같은지를 확인한다 — 따라서 릴리스 태그 체크아웃에서
 실행해야 한다(`--repo-root <dir>`로 다른 체크아웃 지정). `--repo-root`는 데이터 입력만 바꾸고 검증기는 바꾸지 않는다:
 `beluga-release-evidence/v1` 매니페스트 번들(v0.1.0, v0.2.0)은 그 태그 체크아웃의 `scripts/release/evidence_bundle.py`로 검증해야 한다.
