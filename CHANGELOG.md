@@ -13,6 +13,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- Data contract gate (#91): `scripts/ci/check-data-contracts.py` now also checks contract-vs-registry equality (owner, classification, retention), validates `authoritativeDefinitions` links under `contracts/apis/` (dangling link fails), and compares each contract with a git base (`--base-ref`/`CONTRACT_BASE_REF`, default `origin/main`): additive needs a minor bump, breaking a major bump; base unavailable is skipped locally and fails in CI. New tests in `tests/test_data_contracts.py`. No runtime change.
 - Declared sizing report in the release evidence bundle (#40, #42 precedent): `sizing-report.{json,md}` from `scripts/generate_sizing_report.py` are built from the checkout, listed in `manifest.json` (`sizing_report`) and `SHA256SUMS`, and attested with the rest of `dist/evidence/*`; `evidence_bundle.py verify` regenerates them from the checkout (needs Helm) and fails naming the file if missing, extra or different. Declared state only: no measured usage or headroom targets. `release.yml` unchanged. New tests in `tests/test_release_evidence.py`.
 
 ### Security
