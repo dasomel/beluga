@@ -1,0 +1,194 @@
+# Asset lifecycle register (issue #42: "EOL/unsupported components flagged", "ownership/lifecycle visible").
+#
+# One entry per component of docs/platform-asset-inventory.md section 3 (the `Component` column, which
+# is the VERSIONS.md row name, or `Unmapped / Internal Tool` when no row maps). scripts/ci/check-platform-asset-inventory.py
+# (in `make validate`) fails when an inventoried component has no entry, when an entry names a
+# component that is not inventoried, when the schema is wrong, and when a component is past its
+# `eol_date` without a time-bounded exception below. The generator renders these fields into the
+# inventory tables.
+#
+# Entry schema (unknown keys fail):
+#   component:      exact inventory component name
+#   support_status: supported | eol | unknown
+#                   supported = an upstream statement read on `as_of` says the pinned release line is supported
+#                   eol       = upstream says the pinned release line is out of support (needs eol_date)
+#                   unknown   = no upstream statement found for this component, or the statement does not
+#                               settle the pinned version; `note` says why. unknown is NOT a pass for a
+#                               support claim: it is shown as unassessed in the inventory.
+#   eol_date:       YYYY-MM-DD or YYYY-MM (upstream gives only the month; the whole month counts as supported)
+#                   or null when upstream gives no date. A date is never inferred.
+#   eol_source:     https URL of the upstream lifecycle/release/security policy that was read (required for
+#                   supported and eol; for unknown a URL that was checked, or null when none exists)
+#   owner:          a role from `owner_roles` (a role, not a person)
+#   note:           what the statement says and what remains unproven (required, non-empty)
+#
+# `exceptions` accepts a deployed component that is past EOL (or support_status eol) until `expires`:
+#   component, approver, rationale, expires (YYYY-MM-DD). An expired exception fails the gate.
+#
+# Evidence grade: every upstream statement below was read from the network on `as_of`; nothing here is a
+# live-cluster observation. Upstream pages change, so re-read the source when changing an entry.
+schema_version: 1
+as_of: "2026-12-15"
+
+# Roles already named in docs/vulnerability-assessment-process.md section 3.1 ("Owner role" column). Every
+# role there is itself marked Proposed (owner approval needed), so every owner below is a proposal.
+owner_roles:
+  - Platform owner
+  - Component owner
+  - Security reviewer
+
+components:
+  - component: "Airflow"
+    support_status: supported
+    eol_date: null
+    eol_source: "https://airflow.apache.org/docs/apache-airflow/stable/installation/supported-versions.html"
+    owner: "Component owner"
+    note: "Version life cycle table: Airflow 3 is in Maintenance with EOL TBD (no date). Line-level statement; whether the pinned 3.3 minor still gets patches while 3.4.1 is current is not stated."
+  - component: "Alertmanager"
+    support_status: unknown
+    eol_date: null
+    eol_source: "https://prometheus.io/docs/operating/security/"
+    owner: "Platform owner"
+    note: "The Prometheus security page read states no supported-versions window for Alertmanager releases; the pin v0.34.2 is behind the latest release v0.35.1."
+  - component: "APISIX"
+    support_status: unknown
+    eol_date: null
+    eol_source: "https://github.com/apache/apisix/blob/master/SECURITY.md"
+    owner: "Platform owner"
+    note: "SECURITY.md follows the ASF disclosure policy and names no supported release lines; no EOL page found. Pin 3.17.0, latest 3.21.0."
+  - component: "APISIX Ingress Controller"
+    support_status: unknown
+    eol_date: null
+    eol_source: "https://github.com/apache/apisix-ingress-controller/blob/master/SECURITY.md"
+    owner: "Platform owner"
+    note: "SECURITY.md names no supported release lines; no EOL page found. Pin 1.8.0, latest 2.2.0."
+  - component: "Beluga Flink"
+    support_status: unknown
+    eol_date: null
+    eol_source: "https://flink.apache.org/downloads/"
+    owner: "Platform owner"
+    note: "First-party image on Apache Flink 1.20.0 (VERSIONS.md). Flink's update policy supports the current and previous minor releases (2.3.x and 2.2.x on the read date), which excludes 1.20, yet the downloads page still lists 1.20.6; no EOL date is stated, so the status is not settled."
+  - component: "Beluga Manager domain-api"
+    support_status: unknown
+    eol_date: null
+    eol_source: null
+    owner: "Platform owner"
+    note: "First-party image built from this repository's manager/; no support or EOL policy is published for it (manager/SECURITY.md was not read for this field)."
+  - component: "Beluga Manager web"
+    support_status: unknown
+    eol_date: null
+    eol_source: null
+    owner: "Platform owner"
+    note: "First-party image built from this repository's manager/; no support or EOL policy is published for it (manager/SECURITY.md was not read for this field)."
+  - component: "curl (유틸)"
+    support_status: unknown
+    eol_date: null
+    eol_source: null
+    owner: "Platform owner"
+    note: "No upstream support or EOL statement was found (https://curl.se/docs/vuln-disclosure-policy.html returned 404). Pin 8.21.0, latest 8.24.0."
+  - component: "Debezium"
+    support_status: unknown
+    eol_date: null
+    eol_source: "https://debezium.io/releases/"
+    owner: "Component owner"
+    note: "The releases page labels series 3.6 as stable but states no support window or EOL date."
+  - component: "etcd (APISIX용)"
+    support_status: supported
+    eol_date: null
+    eol_source: "https://etcd.io/docs/v3.7/op-guide/versioning/"
+    owner: "Platform owner"
+    note: "The etcd project maintains the current release and the two previous minors (v3.7 current, so v3.6 and v3.5 supported); v3.5 goes out of support when v3.8 is released, no date given."
+  - component: "Grafana"
+    support_status: supported
+    eol_date: "2027-07-20"
+    eol_source: "https://grafana.com/docs/grafana/latest/upgrade-guide/when-to-upgrade/"
+    owner: "Platform owner"
+    note: "Support table: 13.3.x has Patch Support until 2027-07-20."
+  - component: "Keycloak"
+    support_status: unknown
+    eol_date: null
+    eol_source: "https://github.com/keycloak/keycloak/blob/main/SECURITY.md"
+    owner: "Security reviewer"
+    note: "Security fixes land in the current major.minor release (lower-severity ones in the following one); the pin 26.7.1 is behind the latest 26.8.2, so coverage of the pin is not settled. No EOL date."
+  - component: "Lakekeeper"
+    support_status: unknown
+    eol_date: null
+    eol_source: "https://github.com/lakekeeper/lakekeeper/blob/main/SECURITY.md"
+    owner: "Component owner"
+    note: "SECURITY.md applies security fixes to the latest 0.x minor only and marks older releases unsupported; the pin v0.13.1 is behind the latest v0.15.3. No EOL date is stated."
+  - component: "OPA"
+    support_status: unknown
+    eol_date: null
+    eol_source: "https://www.openpolicyagent.org/security"
+    owner: "Security reviewer"
+    note: "The security page covers disclosure and notifications and states no supported release lines. Pin 1.19.0, latest 1.23.2."
+  - component: "OpenFGA"
+    support_status: unknown
+    eol_date: null
+    eol_source: "https://github.com/openfga/openfga/blob/main/SECURITY.md"
+    owner: "Security reviewer"
+    note: "SECURITY.md covers reporting and scope and states no supported release lines (checked only the opening of the file). Pin v1.18.3, latest v1.23.1."
+  - component: "OpenMetadata"
+    support_status: supported
+    eol_date: null
+    eol_source: "https://github.com/open-metadata/OpenMetadata/blob/main/SECURITY.md"
+    owner: "Component owner"
+    note: "SECURITY.md lists 2.0.x and 1.13.x as supported; the pin 1.13.3 is in 1.13.x. No EOL date is stated (the latest release read was 2.1.1)."
+  - component: "OpenSearch"
+    support_status: unknown
+    eol_date: null
+    eol_source: "https://opensearch.org/releases/"
+    owner: "Component owner"
+    note: "Major 2 is in maintenance until the GA release of 4.0 (no date) and the maintained minor is the last one, 2.19.x (latest 2.19.8); the pin 2.18.0 is an earlier minor, so coverage of the pin is not stated."
+  - component: "PostgreSQL 컨테이너 이미지"
+    support_status: supported
+    eol_date: "2029-11-08"
+    eol_source: "https://www.postgresql.org/support/versioning/"
+    owner: "Platform owner"
+    note: "PostgreSQL 17 is a supported major with final release on 2029-11-08 (the pin 17.6 is an older minor of that major; the statement is per major)."
+  - component: "Python"
+    support_status: supported
+    eol_date: "2028-10"
+    eol_source: "https://devguide.python.org/versions/"
+    owner: "Platform owner"
+    note: "Python 3.12 is in security-fix status with end of life 2028-10 (month only; PEP 693). The slim image's Debian base is not covered by this statement."
+  - component: "SeaweedFS"
+    support_status: unknown
+    eol_date: null
+    eol_source: "https://github.com/seaweedfs/seaweedfs/blob/master/SECURITY.md"
+    owner: "Component owner"
+    note: "SECURITY.md lands security fixes in the latest release only; the pin 4.41 is behind the latest 4.57. No EOL date is stated."
+  - component: "Superset"
+    support_status: unknown
+    eol_date: null
+    eol_source: "https://github.com/apache/superset/blob/master/SECURITY.md"
+    owner: "Component owner"
+    note: "SECURITY.md follows the ASF process and names no supported release lines (checked only the opening of the file). Pin 6.1.0 is the latest release read."
+  - component: "Trino"
+    support_status: unknown
+    eol_date: null
+    eol_source: "https://trino.io/docs/current/release.html"
+    owner: "Component owner"
+    note: "The release notes state no support window or EOL policy. Pin 483, latest 484."
+  - component: "Unmapped / Internal Tool"
+    support_status: unknown
+    eol_date: null
+    eol_source: null
+    owner: "Platform owner"
+    note: "Currently the ghcr.io/dasomel/ldapium image, which has no matching VERSIONS.md image row (its row is OpenLDAP); a first-party project with no published support policy read."
+  - component: "VictoriaMetrics"
+    support_status: unknown
+    eol_date: null
+    eol_source: "https://docs.victoriametrics.com/victoriametrics/#security"
+    owner: "Platform owner"
+    note: "Security fixes go to the latest release and LTS lines (v1.148.x, v1.136.x); other releases are marked unsupported. The pin v1.155.0 is neither the latest (v1.158.0) nor an LTS line. No EOL date."
+  - component: "vmalert"
+    support_status: unknown
+    eol_date: null
+    eol_source: "https://docs.victoriametrics.com/victoriametrics/#security"
+    owner: "Platform owner"
+    note: "Same VictoriaMetrics release policy as above; the pin v1.155.0 is neither the latest (v1.158.0) nor an LTS line. No EOL date."
+
+# Time-bounded exceptions for a deployed component that is past EOL. Empty: no inventoried component is past an
+# upstream EOL date on the as_of date.
+exceptions: []

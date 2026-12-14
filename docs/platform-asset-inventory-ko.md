@@ -6,7 +6,7 @@
 
 > [!IMPORTANT]
 > **선언적 상태 범위 규율 (Declared-State Scope Disciplinary Invariant)**
-> 본 인벤토리는 아래 프로파일의 GitOps Helm 매니페스트(`KUBECONFIG=/dev/null`)와 [VERSIONS.md](../VERSIONS.md)로부터 생성한 **선언적 상태 기준선**입니다. 워크로드, 커스텀 리소스, 컨테이너 이미지와 선언된 스토리지를 기록합니다. 라이브 클러스터 상태와 이미지 지원 종료(EOL)는 평가하지 않았습니다. 수명주기 표시는 선언된 버전 핀만 뜻합니다.
+> 본 인벤토리는 아래 프로파일의 GitOps Helm 매니페스트(`KUBECONFIG=/dev/null`)와 [VERSIONS.md](../VERSIONS.md)로부터 생성한 **선언적 상태 기준선**입니다. 워크로드, 커스텀 리소스, 컨테이너 이미지와 선언된 스토리지를 기록합니다. 라이브 클러스터 상태는 평가하지 않았습니다. 컴포넌트별 지원 상태, EOL 날짜, 소유 역할은 [policies/asset-lifecycle.yaml](../policies/asset-lifecycle.yaml)에서 가져오며, 이 파일은 `as_of` 날짜에 읽은 업스트림 문구를 기록합니다. `미확인`은 업스트림 문구로 선언된 버전의 지원 여부를 판단할 수 없다는 뜻이며 지원됨을 뜻하지 않습니다.
 > 프로파일: `default`(32GB), `48GB+`(`openmetadata.enabled=true`, `trino.workerEnabled=true`), `oauth`(`strimzi.oauthListener=true`), `acl`(`strimzi.aclAuthorizer=true`), `external`(`strimzi.externalListenerEnabled=true`), `shop`(`shopGenerator.enabled=true`), `all-enabled`(모든 플래그 활성). 재현성 검사는 CI 고정 Helm v3.16.4 범위이며 로컬 Helm 버전에 따라 렌더 결과가 다를 수 있습니다.
 
 ---
@@ -153,33 +153,65 @@
 
 프로파일 전체에서 선언된 고유 컨테이너 이미지 25개를 기록합니다. [VERSIONS.md](../VERSIONS.md)의 버전 핀이 일치하지 않으면 `Unmapped`로 표시합니다.
 
-| 컴포넌트 | 선언된 이미지 태그 | VERSIONS.md 기대 버전 | 라이선스 | 수명주기 | 프로파일 | 소비 워크로드 |
-|---|---|---|---|---|---|---|
-| **Airflow** | `apache/airflow:3.3.0-python3.11@sha256:7c7eda27057370576b845ced1269ec539e50588fb43ad0d3d9d20eff5f629fb6` | `3.3.0` | Apache-2.0 | 선언된 핀만 확인; EOL 미평가 | default | `airflow-webserver` |
-| **Alertmanager** | `quay.io/prometheus/alertmanager:v0.34.2@sha256:39d8bb3966c694a124428a3a88fbcffd40bd069129ecd47c059f8a3f17c55f3b` | `v0.34.2` | Apache-2.0 | 선언된 핀만 확인; EOL 미평가 | default | `alertmanager` |
-| **APISIX** | `apache/apisix:3.17.0-debian@sha256:0e5377839f4ff5e322a5686ab6ce6797ba768008aca1bfc9b71149c3b326c4df` | `3.17.0` | Apache-2.0 | 선언된 핀만 확인; EOL 미평가 | default | `apisix` |
-| **APISIX Ingress Controller** | `apache/apisix-ingress-controller:1.8.0@sha256:57d581ba7d69c85e61af642b352b1c62cefeeef5cae7951281ccbf621fb8c943` | `1.8.0` | Apache-2.0 | 선언된 핀만 확인; EOL 미평가 | default | `apisix-ingress-controller` |
-| **Beluga Flink** | `ghcr.io/dasomel/beluga-flink:sha-7b897d214759c3c0989b4338fa91b4bac05c3dab@sha256:d3a9b60ac8e0ae919787d67da21ab10aaeea2aa06fba3c6d2d489e088eb030c7` | `sha-7b897d214759c3c0989b4338fa91b4bac05c3dab` | Apache-2.0 | 선언된 핀만 확인; EOL 미평가 | default | `flink-cluster`, `flink-sql-submit` |
-| **Beluga Manager domain-api** | `ghcr.io/dasomel/beluga-manager-domain-api:sha-a7ee1cb2097800f1b6f3543d855f9fc7f66a9085@sha256:744d2bbc39fce5370408d870f3ca8669f234688bb377a23fcb70a572b9386ecf` | `sha-a7ee1cb2097800f1b6f3543d855f9fc7f66a9085` | Apache-2.0 | 선언된 핀만 확인; EOL 미평가 | default | `manager-domain-api` |
-| **Beluga Manager web** | `ghcr.io/dasomel/beluga-manager-web:sha-89ed40031f9985ca07f13dda7465ee101e6c736e@sha256:71cb982808851ed4f63ba02cbd2530a44455df84cd233c38cdb17427af175dcd` | `sha-89ed40031f9985ca07f13dda7465ee101e6c736e` | Apache-2.0 | 선언된 핀만 확인; EOL 미평가 | default | `manager-web` |
-| **curl (유틸)** | `curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13` | `8.21.0` | curl License (MIT류) | 선언된 핀만 확인; EOL 미평가 | default | `apisix-ingress-controller`, `lakekeeper-bootstrap`, `postgres-backup-bucket` (+2개 추가) |
-| **Debezium** | `quay.io/debezium/connect:3.6.1.Final@sha256:5a7d3ff04a3d3f2098330b3fb34a6bb6dd3d07de4e09c76b29da13bf6276332a` | `3.6.1.Final` | Apache-2.0 | 선언된 핀만 확인; EOL 미평가 | default | `debezium-connect` |
-| **etcd (APISIX용)** | `registry.k8s.io/etcd:3.5.31-0@sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39` | `3.5.31-0` | Apache-2.0 | 선언된 핀만 확인; EOL 미평가 | default | `apisix-etcd` |
-| **Grafana** | `grafana/grafana:13.3.0@sha256:488984b716c0862639f91a698adbe2862677a5a07bad42da5f03f3030883b205` | `13.3.0` | AGPL-3.0 | 선언된 핀만 확인; EOL 미평가 | default | `grafana` |
-| **Keycloak** | `quay.io/keycloak/keycloak:26.7.1@sha256:f1f1f01e472c8a78df40d8f2a49a925274eda4d3d80d5f6edbb5c880ee3c01c6` | `26.7.1` | Apache-2.0 | 선언된 핀만 확인; EOL 미평가 | default | `keycloak` |
-| **Lakekeeper** | `quay.io/lakekeeper/catalog:v0.13.1@sha256:4749ee267a4524502f9786e3f7eb8d34c8fe2a7b316d232bab80ca47563d7c68` | `v0.13.1` | Apache-2.0 | 선언된 핀만 확인; EOL 미평가 | default | `lakekeeper`, `lakekeeper-migrate` |
-| **OPA** | `openpolicyagent/opa:1.19.0-static@sha256:2f42ca765bb739b40fc23ee625b3287012acdf8120ad4fcbdab68433a17be144` | `1.19.0-static` | Apache-2.0 | 선언된 핀만 확인; EOL 미평가 | default | `opa` |
-| **OpenFGA** | `openfga/openfga:v1.18.3@sha256:01a6000aa6040a4d0bde6ea1d3359ac3b9f21dc972ac6103a87b38659a836776` | `v1.18.3` | Apache-2.0 | 선언된 핀만 확인; EOL 미평가 | default | `openfga` |
-| **OpenMetadata** | `openmetadata/server:1.13.3@sha256:997d666b01f674fc4d587f034759c826082ea7666cd7bc0e6db8fdbb707df010` | `1.13.3` | Apache-2.0 | 선언된 핀만 확인; EOL 미평가 | Conditional: 48GB+, all-enabled | `openmetadata`, `openmetadata-migration` |
-| **OpenSearch** | `opensearchproject/opensearch:2.18.0@sha256:7f6fa1efee8f39e94ca30a0a31f95d866c8a99f25a86e6cf6691142d1eab4f9e` | `2.18.0` | Apache-2.0 | 선언된 핀만 확인; EOL 미평가 | Conditional: 48GB+, all-enabled | `opensearch` |
-| **PostgreSQL 컨테이너 이미지** | `ghcr.io/cloudnative-pg/postgresql:17.6@sha256:30b304a2e300ed80b6d1b740e4369e9b0f25599fb518de78c01fd9f25531791b` | `17.6` | PostgreSQL License | 선언된 핀만 확인; EOL 미평가 | default | `postgres-main`, `manager-db`, `openfga` (+3개 추가) |
-| **Python** | `python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016` | `3.12-slim` | PSF License 2.0 | 선언된 핀만 확인; EOL 미평가 | default | `shop-gen`, `clickstream-gen`, `superset-dashboard-import` (+6개 추가) |
-| **SeaweedFS** | `chrislusf/seaweedfs:4.41@sha256:43b768cd62b00d132439cda881b93fd1adebf1b315e996e794087743821d771d` | `4.41` | Apache-2.0 | 선언된 핀만 확인; EOL 미평가 | default | `seaweedfs-backup-sync`, `seaweedfs-flink-fsync`, `seaweedfs` (+1개 추가) |
-| **Superset** | `apache/superset:6.1.0@sha256:16b50bbef6648912a79e3293d418fefa743ce555d36c5af6b85d859119ed7f88` | `6.1.0` | Apache-2.0 | 선언된 핀만 확인; EOL 미평가 | default | `superset` |
-| **Trino** | `trinodb/trino:483@sha256:db58cc93e593a2706553745f276bb119c9810e69918be56ecde088ba7ccb0534` | `483` | Apache-2.0 | 선언된 핀만 확인; EOL 미평가 | default | `trino-coordinator`, `trino-worker` |
-| **Unmapped / Internal Tool** | `ghcr.io/dasomel/ldapium:0.2.0@sha256:a5fd52623c5c332c5bf8940196ae9650662906e3e77fb2289a9ba9f2735d99bb` | `Unmapped` | Unmapped | 선언된 핀만 확인; EOL 미평가 | default | `openldap`, `openldap-init` |
-| **VictoriaMetrics** | `victoriametrics/victoria-metrics:v1.155.0@sha256:f60dc268b54ecf87f6e09d740c2b732838aa9193090cc741417c9f6386a130df` | `v1.155.0` | Apache-2.0 | 선언된 핀만 확인; EOL 미평가 | default | `victoria-metrics` |
-| **vmalert** | `victoriametrics/vmalert:v1.155.0@sha256:3256cba5ddaca5974eae6141105cec4ce37871f1c213f0a5c267ec0111bc68e1` | `v1.155.0` | Apache-2.0 | 선언된 핀만 확인; EOL 미평가 | default | `vmalert` |
+| 컴포넌트 | 선언된 이미지 태그 | VERSIONS.md 기대 버전 | 라이선스 | 지원 상태 | EOL 날짜 | 소유 역할 | 프로파일 | 소비 워크로드 |
+|---|---|---|---|---|---|---|---|---|
+| **Airflow** | `apache/airflow:3.3.0-python3.11@sha256:7c7eda27057370576b845ced1269ec539e50588fb43ad0d3d9d20eff5f629fb6` | `3.3.0` | Apache-2.0 | 지원 | - | Component owner (제안) | default | `airflow-webserver` |
+| **Alertmanager** | `quay.io/prometheus/alertmanager:v0.34.2@sha256:39d8bb3966c694a124428a3a88fbcffd40bd069129ecd47c059f8a3f17c55f3b` | `v0.34.2` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `alertmanager` |
+| **APISIX** | `apache/apisix:3.17.0-debian@sha256:0e5377839f4ff5e322a5686ab6ce6797ba768008aca1bfc9b71149c3b326c4df` | `3.17.0` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `apisix` |
+| **APISIX Ingress Controller** | `apache/apisix-ingress-controller:1.8.0@sha256:57d581ba7d69c85e61af642b352b1c62cefeeef5cae7951281ccbf621fb8c943` | `1.8.0` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `apisix-ingress-controller` |
+| **Beluga Flink** | `ghcr.io/dasomel/beluga-flink:sha-7b897d214759c3c0989b4338fa91b4bac05c3dab@sha256:d3a9b60ac8e0ae919787d67da21ab10aaeea2aa06fba3c6d2d489e088eb030c7` | `sha-7b897d214759c3c0989b4338fa91b4bac05c3dab` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `flink-cluster`, `flink-sql-submit` |
+| **Beluga Manager domain-api** | `ghcr.io/dasomel/beluga-manager-domain-api:sha-a7ee1cb2097800f1b6f3543d855f9fc7f66a9085@sha256:744d2bbc39fce5370408d870f3ca8669f234688bb377a23fcb70a572b9386ecf` | `sha-a7ee1cb2097800f1b6f3543d855f9fc7f66a9085` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `manager-domain-api` |
+| **Beluga Manager web** | `ghcr.io/dasomel/beluga-manager-web:sha-89ed40031f9985ca07f13dda7465ee101e6c736e@sha256:71cb982808851ed4f63ba02cbd2530a44455df84cd233c38cdb17427af175dcd` | `sha-89ed40031f9985ca07f13dda7465ee101e6c736e` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `manager-web` |
+| **curl (유틸)** | `curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13` | `8.21.0` | curl License (MIT류) | 미확인(평가 불가) | - | Platform owner (제안) | default | `apisix-ingress-controller`, `lakekeeper-bootstrap`, `postgres-backup-bucket` (+2개 추가) |
+| **Debezium** | `quay.io/debezium/connect:3.6.1.Final@sha256:5a7d3ff04a3d3f2098330b3fb34a6bb6dd3d07de4e09c76b29da13bf6276332a` | `3.6.1.Final` | Apache-2.0 | 미확인(평가 불가) | - | Component owner (제안) | default | `debezium-connect` |
+| **etcd (APISIX용)** | `registry.k8s.io/etcd:3.5.31-0@sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39` | `3.5.31-0` | Apache-2.0 | 지원 | - | Platform owner (제안) | default | `apisix-etcd` |
+| **Grafana** | `grafana/grafana:13.3.0@sha256:488984b716c0862639f91a698adbe2862677a5a07bad42da5f03f3030883b205` | `13.3.0` | AGPL-3.0 | 지원 | `2027-07-20` | Platform owner (제안) | default | `grafana` |
+| **Keycloak** | `quay.io/keycloak/keycloak:26.7.1@sha256:f1f1f01e472c8a78df40d8f2a49a925274eda4d3d80d5f6edbb5c880ee3c01c6` | `26.7.1` | Apache-2.0 | 미확인(평가 불가) | - | Security reviewer (제안) | default | `keycloak` |
+| **Lakekeeper** | `quay.io/lakekeeper/catalog:v0.13.1@sha256:4749ee267a4524502f9786e3f7eb8d34c8fe2a7b316d232bab80ca47563d7c68` | `v0.13.1` | Apache-2.0 | 미확인(평가 불가) | - | Component owner (제안) | default | `lakekeeper`, `lakekeeper-migrate` |
+| **OPA** | `openpolicyagent/opa:1.19.0-static@sha256:2f42ca765bb739b40fc23ee625b3287012acdf8120ad4fcbdab68433a17be144` | `1.19.0-static` | Apache-2.0 | 미확인(평가 불가) | - | Security reviewer (제안) | default | `opa` |
+| **OpenFGA** | `openfga/openfga:v1.18.3@sha256:01a6000aa6040a4d0bde6ea1d3359ac3b9f21dc972ac6103a87b38659a836776` | `v1.18.3` | Apache-2.0 | 미확인(평가 불가) | - | Security reviewer (제안) | default | `openfga` |
+| **OpenMetadata** | `openmetadata/server:1.13.3@sha256:997d666b01f674fc4d587f034759c826082ea7666cd7bc0e6db8fdbb707df010` | `1.13.3` | Apache-2.0 | 지원 | - | Component owner (제안) | Conditional: 48GB+, all-enabled | `openmetadata`, `openmetadata-migration` |
+| **OpenSearch** | `opensearchproject/opensearch:2.18.0@sha256:7f6fa1efee8f39e94ca30a0a31f95d866c8a99f25a86e6cf6691142d1eab4f9e` | `2.18.0` | Apache-2.0 | 미확인(평가 불가) | - | Component owner (제안) | Conditional: 48GB+, all-enabled | `opensearch` |
+| **PostgreSQL 컨테이너 이미지** | `ghcr.io/cloudnative-pg/postgresql:17.6@sha256:30b304a2e300ed80b6d1b740e4369e9b0f25599fb518de78c01fd9f25531791b` | `17.6` | PostgreSQL License | 지원 | `2029-11-08` | Platform owner (제안) | default | `postgres-main`, `manager-db`, `openfga` (+3개 추가) |
+| **Python** | `python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016` | `3.12-slim` | PSF License 2.0 | 지원 | `2028-10` | Platform owner (제안) | default | `shop-gen`, `clickstream-gen`, `superset-dashboard-import` (+6개 추가) |
+| **SeaweedFS** | `chrislusf/seaweedfs:4.41@sha256:43b768cd62b00d132439cda881b93fd1adebf1b315e996e794087743821d771d` | `4.41` | Apache-2.0 | 미확인(평가 불가) | - | Component owner (제안) | default | `seaweedfs-backup-sync`, `seaweedfs-flink-fsync`, `seaweedfs` (+1개 추가) |
+| **Superset** | `apache/superset:6.1.0@sha256:16b50bbef6648912a79e3293d418fefa743ce555d36c5af6b85d859119ed7f88` | `6.1.0` | Apache-2.0 | 미확인(평가 불가) | - | Component owner (제안) | default | `superset` |
+| **Trino** | `trinodb/trino:483@sha256:db58cc93e593a2706553745f276bb119c9810e69918be56ecde088ba7ccb0534` | `483` | Apache-2.0 | 미확인(평가 불가) | - | Component owner (제안) | default | `trino-coordinator`, `trino-worker` |
+| **Unmapped / Internal Tool** | `ghcr.io/dasomel/ldapium:0.2.0@sha256:a5fd52623c5c332c5bf8940196ae9650662906e3e77fb2289a9ba9f2735d99bb` | `Unmapped` | Unmapped | 미확인(평가 불가) | - | Platform owner (제안) | default | `openldap`, `openldap-init` |
+| **VictoriaMetrics** | `victoriametrics/victoria-metrics:v1.155.0@sha256:f60dc268b54ecf87f6e09d740c2b732838aa9193090cc741417c9f6386a130df` | `v1.155.0` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `victoria-metrics` |
+| **vmalert** | `victoriametrics/vmalert:v1.155.0@sha256:3256cba5ddaca5974eae6141105cec4ce37871f1c213f0a5c267ec0111bc68e1` | `v1.155.0` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `vmalert` |
+
+### 수명주기 레지스터 (Lifecycle Register)
+
+출처: [policies/asset-lifecycle.yaml](../policies/asset-lifecycle.yaml). 컴포넌트 25개 중 지원 6, EOL 0, 미확인 19, 항목 없음 0(항목이 없으면 게이트가 실패함). 소유 역할은 [vulnerability-assessment-process-ko.md](vulnerability-assessment-process-ko.md) 3.1절에서 가져온 제안이며, 그 문서의 모든 역할도 제안 상태입니다. 비고 열은 업스트림 문구를 원문(영어) 그대로 둡니다.
+
+| 컴포넌트 | 지원 상태 | EOL 날짜 | 업스트림 수명주기 출처 | 비고 (읽은 내용과 증명되지 않은 부분) |
+|---|---|---|---|---|
+| **Airflow** | 지원 | - | <https://airflow.apache.org/docs/apache-airflow/stable/installation/supported-versions.html> | Version life cycle table: Airflow 3 is in Maintenance with EOL TBD (no date). Line-level statement; whether the pinned 3.3 minor still gets patches while 3.4.1 is current is not stated. |
+| **Alertmanager** | 미확인(평가 불가) | - | <https://prometheus.io/docs/operating/security/> | The Prometheus security page read states no supported-versions window for Alertmanager releases; the pin v0.34.2 is behind the latest release v0.35.1. |
+| **APISIX** | 미확인(평가 불가) | - | <https://github.com/apache/apisix/blob/master/SECURITY.md> | SECURITY.md follows the ASF disclosure policy and names no supported release lines; no EOL page found. Pin 3.17.0, latest 3.21.0. |
+| **APISIX Ingress Controller** | 미확인(평가 불가) | - | <https://github.com/apache/apisix-ingress-controller/blob/master/SECURITY.md> | SECURITY.md names no supported release lines; no EOL page found. Pin 1.8.0, latest 2.2.0. |
+| **Beluga Flink** | 미확인(평가 불가) | - | <https://flink.apache.org/downloads/> | First-party image on Apache Flink 1.20.0 (VERSIONS.md). Flink's update policy supports the current and previous minor releases (2.3.x and 2.2.x on the read date), which excludes 1.20, yet the downloads page still lists 1.20.6; no EOL date is stated, so the status is not settled. |
+| **Beluga Manager domain-api** | 미확인(평가 불가) | - | - | First-party image built from this repository's manager/; no support or EOL policy is published for it (manager/SECURITY.md was not read for this field). |
+| **Beluga Manager web** | 미확인(평가 불가) | - | - | First-party image built from this repository's manager/; no support or EOL policy is published for it (manager/SECURITY.md was not read for this field). |
+| **curl (유틸)** | 미확인(평가 불가) | - | - | No upstream support or EOL statement was found (https://curl.se/docs/vuln-disclosure-policy.html returned 404). Pin 8.21.0, latest 8.24.0. |
+| **Debezium** | 미확인(평가 불가) | - | <https://debezium.io/releases/> | The releases page labels series 3.6 as stable but states no support window or EOL date. |
+| **etcd (APISIX용)** | 지원 | - | <https://etcd.io/docs/v3.7/op-guide/versioning/> | The etcd project maintains the current release and the two previous minors (v3.7 current, so v3.6 and v3.5 supported); v3.5 goes out of support when v3.8 is released, no date given. |
+| **Grafana** | 지원 | `2027-07-20` | <https://grafana.com/docs/grafana/latest/upgrade-guide/when-to-upgrade/> | Support table: 13.3.x has Patch Support until 2027-07-20. |
+| **Keycloak** | 미확인(평가 불가) | - | <https://github.com/keycloak/keycloak/blob/main/SECURITY.md> | Security fixes land in the current major.minor release (lower-severity ones in the following one); the pin 26.7.1 is behind the latest 26.8.2, so coverage of the pin is not settled. No EOL date. |
+| **Lakekeeper** | 미확인(평가 불가) | - | <https://github.com/lakekeeper/lakekeeper/blob/main/SECURITY.md> | SECURITY.md applies security fixes to the latest 0.x minor only and marks older releases unsupported; the pin v0.13.1 is behind the latest v0.15.3. No EOL date is stated. |
+| **OPA** | 미확인(평가 불가) | - | <https://www.openpolicyagent.org/security> | The security page covers disclosure and notifications and states no supported release lines. Pin 1.19.0, latest 1.23.2. |
+| **OpenFGA** | 미확인(평가 불가) | - | <https://github.com/openfga/openfga/blob/main/SECURITY.md> | SECURITY.md covers reporting and scope and states no supported release lines (checked only the opening of the file). Pin v1.18.3, latest v1.23.1. |
+| **OpenMetadata** | 지원 | - | <https://github.com/open-metadata/OpenMetadata/blob/main/SECURITY.md> | SECURITY.md lists 2.0.x and 1.13.x as supported; the pin 1.13.3 is in 1.13.x. No EOL date is stated (the latest release read was 2.1.1). |
+| **OpenSearch** | 미확인(평가 불가) | - | <https://opensearch.org/releases/> | Major 2 is in maintenance until the GA release of 4.0 (no date) and the maintained minor is the last one, 2.19.x (latest 2.19.8); the pin 2.18.0 is an earlier minor, so coverage of the pin is not stated. |
+| **PostgreSQL 컨테이너 이미지** | 지원 | `2029-11-08` | <https://www.postgresql.org/support/versioning/> | PostgreSQL 17 is a supported major with final release on 2029-11-08 (the pin 17.6 is an older minor of that major; the statement is per major). |
+| **Python** | 지원 | `2028-10` | <https://devguide.python.org/versions/> | Python 3.12 is in security-fix status with end of life 2028-10 (month only; PEP 693). The slim image's Debian base is not covered by this statement. |
+| **SeaweedFS** | 미확인(평가 불가) | - | <https://github.com/seaweedfs/seaweedfs/blob/master/SECURITY.md> | SECURITY.md lands security fixes in the latest release only; the pin 4.41 is behind the latest 4.57. No EOL date is stated. |
+| **Superset** | 미확인(평가 불가) | - | <https://github.com/apache/superset/blob/master/SECURITY.md> | SECURITY.md follows the ASF process and names no supported release lines (checked only the opening of the file). Pin 6.1.0 is the latest release read. |
+| **Trino** | 미확인(평가 불가) | - | <https://trino.io/docs/current/release.html> | The release notes state no support window or EOL policy. Pin 483, latest 484. |
+| **Unmapped / Internal Tool** | 미확인(평가 불가) | - | - | Currently the ghcr.io/dasomel/ldapium image, which has no matching VERSIONS.md image row (its row is OpenLDAP); a first-party project with no published support policy read. |
+| **VictoriaMetrics** | 미확인(평가 불가) | - | <https://docs.victoriametrics.com/victoriametrics/#security> | Security fixes go to the latest release and LTS lines (v1.148.x, v1.136.x); other releases are marked unsupported. The pin v1.155.0 is neither the latest (v1.158.0) nor an LTS line. No EOL date. |
+| **vmalert** | 미확인(평가 불가) | - | <https://docs.victoriametrics.com/victoriametrics/#security> | Same VictoriaMetrics release policy as above; the pin v1.155.0 is neither the latest (v1.158.0) nor an LTS line. No EOL date. |
 
 ---
 
@@ -230,9 +262,14 @@
 - 모든 배포 이미지는 명시적인 버전 태그 또는 불변 SHA256 다이제스트를 지정해야 하며 `:latest` 태그는 엄격히 금지됩니다 (`scripts/ci/check-image-tag-immutability.py`에 의해 강제).
 - 컴포넌트 버전 및 라이선스 준수 여부는 [VERSIONS.md](../VERSIONS.md) 및 [policies/license-policy.yaml](../policies/license-policy.yaml)에 의해 통제됩니다 (`scripts/ci/check-version-consistency.py` 및 `scripts/ci/check-license-policy.py`에 의해 강제).
 
-### B. 자산 온보딩 및 오프보딩 수명주기 절차
-1. **온보딩(신규 등록)**: 새로운 플랫폼 자산 추가 시: (1) `VERSIONS.md`에 컴포넌트 버전 및 라이선스 등록; (2) 전용 라벨, 리소스 상한, NetworkPolicy가 포함된 Helm 매니페스트 작성; (3) 외부 노출 필요 시 ApisixRoute 및 TLS Certificate 등록; (4) `python3 scripts/generate_platform_asset_inventory.py --check`를 통한 인벤토리 갱신 및 검증.
-2. **오프보딩(폐기/삭제)**: 자산 폐기 시: (1) `VERSIONS.md`에 지원 종료 및 폐기 이력 기록; (2) Helm 매니페스트 삭제; (3) 잔여 PVC 및 Secret 정리; (4) 인벤토리 재생성.
+### B. 수명주기 레지스터 (`policies/asset-lifecycle.yaml`)
+- 인벤토리의 모든 컴포넌트(3절 `컴포넌트` 열)는 항목 하나를 가집니다: `support_status`(`supported`, `eol`, `unknown`), `eol_date`(`YYYY-MM-DD`, 업스트림이 월까지만 밝히면 `YYYY-MM`, 또는 `null`; 날짜는 추정하지 않음), `eol_source`(읽은 업스트림 수명주기/릴리스/보안 정책 URL), `owner`(개인이 아닌 역할), 그리고 출처가 밝힌 내용과 증명되지 않은 부분을 적은 `note`. 업스트림 문구로 선언된 버전을 판단할 수 없으면 `unknown`이며, 평가 불가로 표시될 뿐 지원됨으로 표시하지 않습니다.
+- `scripts/ci/check-platform-asset-inventory.py`(`make validate`에 포함)는 인벤토리 컴포넌트에 항목이 없을 때, 인벤토리에 없는 컴포넌트의 항목이 있을 때, 스키마가 틀릴 때, 그리고 컴포넌트가 `eol_date`를 넘겼거나(또는 `eol`로 표시) 만료되지 않은 예외가 없을 때 실패합니다. 예외는 `component`, `approver`, `rationale`, `expires`를 적으며, 만료된 예외는 사용하지 않아도 실패합니다.
+- 업스트림 페이지는 바뀝니다. 항목을 수정할 때마다 인용한 출처를 다시 읽고 `as_of`를 갱신합니다. 증거 등급: 레지스터는 `as_of`에 읽은 업스트림 페이지에 근거한 정적 저장소 파일이며 라이브 클러스터 관측이 아닙니다.
+
+### C. 자산 온보딩 및 오프보딩 수명주기 절차
+1. **온보딩(신규 등록)**: 새로운 플랫폼 자산 추가 시: (1) `VERSIONS.md`에 컴포넌트 버전 및 라이선스 등록; (2) 전용 라벨, 리소스 상한, NetworkPolicy가 포함된 Helm 매니페스트 작성; (3) 외부 노출 필요 시 ApisixRoute 및 TLS Certificate 등록; (4) `policies/asset-lifecycle.yaml`에 컴포넌트의 수명주기 항목 추가(업스트림 지원 정책을 읽고 URL을 `eol_source`로 기록하며 `support_status`, `eol_date`, `owner` 역할을 지정; 업스트림이 밝힌 바가 없으면 `unknown`과 note); (5) `python3 scripts/generate_platform_asset_inventory.py --write`로 재생성하고 `python3 scripts/ci/check-platform-asset-inventory.py`로 검증. 인벤토리 행은 차트가 이미지를 렌더하면 나타나며, 수명주기 항목이 생길 때까지 검사는 실패합니다.
+2. **오프보딩(폐기/삭제)**: 자산 폐기 시: (1) `VERSIONS.md`에 지원 종료 및 폐기 이력 기록; (2) Helm 매니페스트 삭제; (3) 잔여 PVC 및 Secret 정리; (4) 같은 변경에서 `policies/asset-lifecycle.yaml`의 항목을 삭제하고(낡은 항목은 검사 실패) 인벤토리 재생성; (5) `CHANGELOG.md`와 `CHANGELOG-ko.md`에 삭제 기록 한 줄 추가. 업스트림 EOL 이후에도 배포를 유지하는 컴포넌트는 삭제 대신 승인자와 만료일이 있는 기한 예외를 `policies/asset-lifecycle.yaml`에 둡니다.
 
 ---
 
@@ -242,6 +279,6 @@
 |---|---|---|
 | **기준 1**: Critical assets are inventoried with stable identifiers. (핵심 자산 안정 식별자 인벤토리화) | **완료 (Complete)** | 본 문서(`docs/platform-asset-inventory.md` / `docs/platform-asset-inventory-ko.md`)에 `<kind>/<namespace>/<name>` 안정 식별자로 체계적 인벤토리화. |
 | **기준 2**: Inventory can be generated from a clean deployment and compared with Git declarations. (클린 배포 생성 및 Git 선언 대사) | **정적 검증 완료** | 명시된 Helm 프로파일을 `KUBECONFIG=/dev/null`로 렌더하고 `make validate`에서 드리프트 확인. 라이브 클러스터 대사는 미검증. |
-| **기준 3**: Unsupported/EOL assets are flagged. (미지원/EOL 자산 식별) | **미완료** | 선언된 핀은 기록하지만 EOL/지원 종료일은 평가하지 않음. |
-| **기준 4**: Asset ownership and lifecycle status are visible. (자산 소유권 및 수명주기 가시화) | **일부 완료** | 네임스페이스와 오퍼레이터를 표시하며 수명주기는 선언된 핀만 확인; EOL 미평가. |
-| **기준 5**: Release inventory is retained as an operational artifact. (릴리스 인벤토리 운영 산출물 보존) | **완료 (Complete)** | `docs/platform-asset-inventory.md` 및 `docs/platform-asset-inventory-ko.md`로 버전 관리되며 CI에서 지속 검증; 릴리스마다 `platform-asset-inventory.{json,md}`가 attest된 증적 번들에 포함됨(`docs/development.md` Release evidence). 소유자, EOL, 보존 기간 데이터는 포함하지 않음. |
+| **기준 3**: Unsupported/EOL assets are flagged. (미지원/EOL 자산 식별) | **일부 완료** | `policies/asset-lifecycle.yaml`이 컴포넌트별 지원 상태와 EOL 날짜를 기록하고, `check-platform-asset-inventory.py`가 항목 누락, 낡은 항목, 만료되지 않은 예외 없는 EOL 초과 컴포넌트에서 실패. 컴포넌트 25개 중 6개만 업스트림 문구로 핀의 지원 여부가 확정되고 19개는 `unknown`이므로, EOL 표시가 없다는 것이 지원됨의 증거는 아님. |
+| **기준 4**: Asset ownership and lifecycle status are visible. (자산 소유권 및 수명주기 가시화) | **정적 검증 완료** | 3절이 컴포넌트별 지원 상태, EOL 날짜, 소유 역할을 보이고 수명주기 레지스터가 출처와 비고를 보임. 소유 역할은 오너 승인 대기 중인 제안. |
+| **기준 5**: Release inventory is retained as an operational artifact. (릴리스 인벤토리 운영 산출물 보존) | **완료 (Complete)** | `docs/platform-asset-inventory.md` 및 `docs/platform-asset-inventory-ko.md`로 버전 관리되며 CI에서 지속 검증; 릴리스마다 `platform-asset-inventory.{json,md}`가 attest된 증적 번들에 포함됨(`docs/development.md` Release evidence). 번들에는 수명주기 레지스터 항목(지원 상태, EOL 날짜, 소유 역할)이 포함되며 보존 기간 데이터는 포함하지 않음. |
