@@ -1212,7 +1212,64 @@ This section supersedes the rows and statements below where they disagree; secti
     path heuristic (any variable ending in ROOT is taken as the repository root); values files are matched by YAML
     key paths, not by what the chart's templates read.
 
-**Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16, D-UPS-17, D-UPS-18, D-UPS-19, D-UPS-20, D-UPS-21, D-UPS-22, D-UPS-23, D-UPS-24 and D-UPS-25): the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the 29 deployed tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (31 listed, of which the Barman overlay replaces 2 with digests; inventoried, not pinned: owner decision D9),
+- **D-UPS-26, dependency quarantine list and compromised-dependency runbook (#103, 2026-12-14):** implements the
+  quarantine part of section 3.6 and follow-up tasks 6 and 7. No version, tag or digest changes.
+  - *Gap closed:* nothing stopped a version known to be yanked or compromised from being pinned, or pinned again
+    after a revert; rollback was only "`git revert` plus an Argo CD sync" (`RELEASING.md`, Rollback), and there was no
+    negative test for a yanked version (criteria 6 and 8 of #103).
+  - *Rule (`scripts/ci/check-quarantine.py`, in `make validate`):* `policies/quarantine.yaml` is a reviewed list
+    (empty at introduction) whose entries carry `ecosystem` (`upstream-artifact`, `oci-image`, `pypi`, `npm`,
+    `github-action`), an exact `name`, `version` and/or `digest` (`sha256:<64 hex>`), `reason`, `source`, `date`
+    (YYYY-MM-DD) and `issue`. The list fails validation on unknown keys or ecosystems, a missing or empty
+    reason/source/date/issue, a bad digest/date/issue form, a range, wildcard or prefix in a name or version, an
+    unquoted version YAML reads as a number, a field the ecosystem does not take (version on an upstream artifact,
+    digest on npm or an action), a non-40-hex action ref, duplicate entries and duplicate YAML keys. The gate then
+    fails on every exact match in a pinned input: an upstream artifact's URL or SHA-256 on a
+    `configs/upstream-artifacts.sha256` line, or the URL/hash in any scanned file (Dockerfile verified downloads); an
+    image digest anywhere in a scanned file (`VERSIONS.md` records, Dockerfile `FROM`, chart values and templates,
+    bootstrap and test images) or a `<name>:<tag>` image reference (`docker.io/` and `library/` spellings are the
+    same Docker Hub name); a PyPI `name==version` in requirements, constraints and pylock files (PEP 503 names,
+    extras and markers ignored), inline in any scanned file (`pip install x==1.0`) or in a PEP 751
+    `pylock*.toml`, or a distribution hash in a `--hash` line; an npm `packages` entry (path name or alias target)
+    with that version in a `package-lock.json`/`npm-shrinkwrap.json` (lockfile v1 fails closed); a
+    `uses: <name>@<sha>` in `.github/workflows` or an `action.yml`. Scanned files are everything Git tracks or does
+    not ignore except prose Markdown (`*.md` other than `VERSIONS.md`), `docs/` and the list itself. The error names
+    the entry, its reason and source, and each `file:line`. A built-in self-test turns one real pin per ecosystem
+    (lock URL and hash, a `VERSIONS.md` image tag and digest, a PyPI pin, an npm package, an action SHA) into an
+    entry that must fail and a one-character variant that must not; the gate also fails when the lock, PyPI, npm or
+    workflow sources yield no pins (a moved file would make it match nothing).
+  - *Runbook:* `RELEASING.md` "Compromised dependency" (bilingual): add the entry, let the gate list every pin,
+    replace each pin by the D-UPS rules (`VERSIONS.md` and digests, recomputed lock hash, regenerated Python locks,
+    `npm install`, action SHA) or revert, CI green, independent review on the head SHA, merge, Argo CD sync, then
+    check the pods' `imageID` no longer shows the quarantined digest, rebuild repository images and rotate
+    credentials the artifact could read. Entries are kept; one is removed only when its source withdraws the advisory.
+  - *Design and alternatives:* exact matching only, so an entry can neither silently miss a pin through
+    normalisation nor block unrelated versions through a range; a range or "all versions before X" would need
+    per-ecosystem version semantics and is left to scanners. A separate file rather than a `VERSIONS.md` column
+    because quarantined versions are by definition not in `VERSIONS.md` any more and the list must cover locks
+    `VERSIONS.md` does not list (Python, npm, actions). `policies/` was chosen because the policy compiler reads named
+    files only (`catalog`, `groups`, `resources`, `roles`, `logins`) and `license-policy.yaml` and
+    `data-standards.yaml` already live there. Reusing `check-pin-enforcement.py` was rejected: it binds pins to
+    their records, a different question, and importing it would tie this small gate to its module state; a plain
+    exact search over the same Git listing is enough here. An OSV/advisory feed lookup was rejected for CI (network,
+    non-reproducible results) and stays a scanner concern (Trivy, dependency review).
+  - *Tests:* `tests/test_quarantine.py` (29 cases, in `make validate`): per ecosystem matching fixtures that fail
+    (lock URL and hash, image digest and tag with Docker Hub spellings, PyPI in requirements with extras and
+    markers, constraints, `pylock.toml` and an inline `pip install`, a `--hash` digest, npm by path, scope and alias,
+    actions with a sub-path) and near misses that pass (other version, version or tag prefix, repository suffix,
+    other registry, URL prefix, prose in `docs/` and `README.md`); schema failures; npm lockfile v1; the real
+    repository passes; and the criterion-8 negative test, which quarantines a real pin of each ecosystem and shows
+    the gate fails.
+  - *Does not prove:* the gate does not discover compromises: it only enforces entries a person adds after an
+    advisory, so its value depends on that being done promptly. Transitive dependencies are covered only as far as
+    the scanned lock files list them: image contents, packages inside base images and upstream manifests, apt
+    packages, the 29 tag-only images inside locked upstream artifacts (D9) and npm dependencies of other tools are
+    not listed anywhere it reads. A tag split across YAML keys (`repository:` and `tag:`) matches only through its
+    digest, so image entries should carry the digest. Rollback reproducibility is still bounded by the unpinned
+    inputs (runner image, Node minor) and by images that no repository file enumerates; quarantine plus revert gives
+    a reviewed, testable path, not a bit-identical rebuild.
+
+**Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16, D-UPS-17, D-UPS-18, D-UPS-19, D-UPS-20, D-UPS-21, D-UPS-22, D-UPS-23, D-UPS-24, D-UPS-25 and D-UPS-26): whether a pinned version is compromised (the D-UPS-26 quarantine gate enforces only the entries people add) and dependencies no scanned lock lists, the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the 29 deployed tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (31 listed, of which the Barman overlay replaces 2 with digests; inventoried, not pinned: owner decision D9),
 and apt packages (signed by the OS package
 manager, not by this repository). The Vagrant box is pinned and checked against the lock by the `scripts/up.sh` preflight (D-UPS-13); Vagrant itself verifies the catalog checksum.
 
@@ -1267,7 +1324,10 @@ manager, not by this repository). The Vagrant box is pinned and checked against 
 16. **D-UPS-25 (#103):** helm value overrides (`--set*`, `-f/--values`, `--post-renderer`, reuse flags) in the
    scanned shell, Makefile and Python text may set an image only to a recorded `repo:tag@sha256`; two variable values
    paths are reviewed exceptions whose candidate files are scanned (see the D-UPS-25 bullet above).
-17. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
+17. **D-UPS-26 (#103):** a reviewed quarantine list (`policies/quarantine.yaml`, empty) whose entries fail
+   `make validate` while any upstream artifact, image, PyPI, npm or action pin still matches exactly, with a built-in
+   self-test on real pins and the "Compromised dependency" runbook in `RELEASING.md` (see the D-UPS-26 bullet above).
+18. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
    which would remove the last exception.
 
 ### D-UPS-8: hashed pod-start Python locks (2026-12-03)
@@ -1373,9 +1433,9 @@ observation, not a stable fact.
 | A malicious package or build script cannot use unrestricted CI egress | **Partial** | D-CI-EGRESS-1: every non-release job blocks egress outside its allow-list (G25). The lists are statically derived and are first proven by the jobs' own runs; the `release.yml` lists come from two audited release runs and are first proven in block mode by the next release. An allowed host (for example `registry.npmjs.org` or `ghcr.io`) can still carry data out |
 | Build-time dependency inventory is in the release SBOM | **Partial** | D-UPS-11 adds the upstream manifest/chart archive lock, four Flink jars, runtime Python locks and CI requirements; D-UPS-12 adds the Manager npm production dependencies (`manager/package-lock.json`) and the dbt CI lock. Still not enumerated: image contents/transitive packages, installer-downloaded artifacts, apt packages and the Vagrant box's contents (the box file itself is listed since D-UPS-13), and npm dev dependencies (`requirements-research.txt` is not a release input). `subject-checksums` attests the files listed in `SHA256SUMS`, including `sbom.cdx.json`; `SHA256SUMS` itself is not attested. |
 | Provenance links source -> dependency set -> builder -> artifact digest | **Not met** | The attested subjects are the evidence files listed in `SHA256SUMS` via `subject-checksums` (`SHA256SUMS` itself is not attested) ([`release.yml:200-203`](../.github/workflows/release.yml#L200-L203)); no dependency set, no deployed-image digest. See the #100 and #10 proposals |
-| Compromised-package rollback is reproducible | **Not met** | Rollback is `git revert` plus an Argo CD sync ([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); no quarantine list, no procedure for yanked versions, images brought in by upstream manifests and charts are not enumerated or digest-pinned by the repository (the charts' own images are digest-pinned since D-UPS-10); runtime Python packages now use hash-verified locks (D-UPS-8) |
+| Compromised-package rollback is reproducible | **Partial** | Since D-UPS-26 (section 0): a reviewed quarantine list (`policies/quarantine.yaml`) fails `make validate` on every exact pin of a quarantined upstream artifact, image, PyPI or npm version or action SHA, and `RELEASING.md` "Compromised dependency" gives the procedure (quarantine, replace pins, review, sync, verify `imageID`, rotate credentials). Still open: the rebuild is not bit-identical (runner image, Node minor, images no repository file enumerates), and entries depend on someone adding them. Baseline 2026-10-07: rollback was `git revert` plus an Argo CD sync ([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); no quarantine list, no procedure for yanked versions, images brought in by upstream manifests and charts are not enumerated or digest-pinned by the repository (the charts' own images are digest-pinned since D-UPS-10); runtime Python packages now use hash-verified locks (D-UPS-8) |
 | Offline / air-gapped profile consumes only an approved bundle | **Not met** | No such profile exists; every phase in section 1 reaches the network. Evidence-bundle verification is offline, artifact acquisition is not |
-| Negative tests: dependency substitution, yanked version, unexpected egress | **Partial** | Substitution for the manifest helper (7 negative fixtures), the Flink jars (D-UPS-14: wrong bytes, missing file, one flipped byte) and deployed image digests (D-UPS-15: each of 26 references, plus chart value, template, DAG, values overlay and `VERSIONS.md` edits through the real render of every Application) and Dockerfile base digests (D-UPS-16: each of 7 bases, an `ARG` default and a `VERSIONS.md` record edit); nothing for yanked versions or egress |
+| Negative tests: dependency substitution, yanked version, unexpected egress | **Partial** | Substitution for the manifest helper (7 negative fixtures), the Flink jars (D-UPS-14: wrong bytes, missing file, one flipped byte) and deployed image digests (D-UPS-15: each of 26 references, plus chart value, template, DAG, values overlay and `VERSIONS.md` edits through the real render of every Application) and Dockerfile base digests (D-UPS-16: each of 7 bases, an `ARG` default and a `VERSIONS.md` record edit). Yanked version (D-UPS-26): quarantining a real pin of each ecosystem fails the gate, in `tests/test_quarantine.py` and in the gate's built-in self-test on every `make validate`. Egress: D-CI-EGRESS-1 blocks it at run time; there is no fixture that shows a blocked call |
 
 Requirements of the issue not tied to one criterion: "remove/flag `latest`" is met for charts (G16, G15); "dependency cooling"
 exists for Actions only (G17); "integrate with #10, #31, #37, #100" is done here by citing gate ids and splitting ownership.
@@ -1504,6 +1564,8 @@ image updates).
 
 ### 3.6 Quarantine, rollback and the offline bundle
 
+- **Implemented (D-UPS-26, section 0):** quarantine list, checker, negative fixtures and the rollback runbook; the
+  proposal text below is kept for the record.
 - **Proposed quarantine list:** a version-controlled file (for example `policies/quarantine.yaml`; design only) with artifact id,
   version or digest, reason, source (advisory or yank notice), date, issue. A checker fails if any entry matches an image
   reference, lock entry, chart version or pinned package in the repository. This gives "yanked/compromised version" a testable
@@ -1527,7 +1589,7 @@ image updates).
 | Replace a pinned manifest, a chart `.tgz` and a jar with a same-named different file in a fixture | Each acquisition path exits non-zero and leaves no file | Offline fixture (extends the 7 existing negative cases) |
 | ~~Render charts with a jar hash edited~~ Superseded by D-UPS-14: the jars are baked into `images/flink/Dockerfile`; edit a hash line, drop or mask the check, or substitute the jar bytes | The structure gate fails on a download without a hash line, an orphan line or a weakened check; the offline substitution test fails on wrong bytes; the image build fails on a real mismatch | Implemented: `check-upstream-artifacts.py` with `dockerfile_verified_downloads.py`, `tests/test_dockerfile_verified_downloads.py` |
 | Add a `curl | sh` line anywhere under `scripts/` or an unpinned `pip install` in a template | CI fails; allow-list has 0 entries after 3.1 | Existing check, extended scope |
-| Quarantine entry that matches a rendered image or lock URL | CI fails naming the entry | New check, positive and negative fixtures |
+| Quarantine entry that matches a rendered image or lock URL | CI fails naming the entry | Implemented (D-UPS-26): `check-quarantine.py`, `tests/test_quarantine.py`; matches the repository's pinned text, not rendered output |
 | Job that contacts an unlisted host with blocking egress | Job fails; the blocked endpoint is reported | Runner test on a throwaway branch |
 | Offline bundle verify with one byte changed, one file missing, one extra file | Each fails | Offline fixture |
 | Digest drift: same tag, different digest between two renders | Fails: the deployed digest differs from the `VERSIONS.md` pin | Implemented (D-UPS-15) for images deployed by the Applications reachable from the bootstrap's root entries, under each Application's `valueFiles` (`check-pin-enforcement.py` `evaluate_digest_lock`, `discover_applications`, `application_refs`; `tests/test_image_digest_lock.py`); bootstrap images in the repository's own text since D-UPS-17 (`scan_bootstrap_images`, `tests/test_bootstrap_image_lock.py`) and `tests/` probe images since D-UPS-18 (`tests/test_build_override_lock.py`); not for the tag-only images inside upstream artifacts (inventoried, D9), roots applied outside the scripts, or values set outside Git |
@@ -1557,8 +1619,8 @@ image updates).
 4. **D-UPS-9 complete:** lock the exact chart archive URLs and SHA-256 values, install only verified local archives, and reject `helm repo add` or remote chart references. *Acceptance:* the checker rejects both forms and each archive renders with `helm template`.
 5. Hashed requirements files for Airflow, Superset and the clickstream generator (D3 = A). *Acceptance:* `pip install
    --require-hashes` succeeds in a clean container; removing a hash fails.
-6. `policies/quarantine.yaml` plus checker and negative fixtures (section 3.6).
-7. Rollback runbook section in `RELEASING.md` (bilingual).
+6. **D-UPS-26 complete:** `policies/quarantine.yaml` plus checker and negative fixtures (section 3.6).
+7. **D-UPS-26 complete:** rollback runbook section in `RELEASING.md` (bilingual), "Compromised dependency".
 8. harden-runner: collect baseline, then blocking policy for `release.yml` (D5). *Acceptance:* a job that curls an unlisted host
    fails on a throwaway branch.
 9. Cooling policy text plus Dependabot ecosystem additions that a test PR proves work (D4).

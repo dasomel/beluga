@@ -1029,7 +1029,54 @@
     경우(나열된 정확한 줄의 검토로 지킴); `${<NAME>ROOT}/` 경로 휴리스틱(ROOT로 끝나는 변수를 저장소 루트로 봄);
     values 파일은 차트 템플릿이 읽는 것이 아니라 YAML 키 경로로 맞춘다.
 
-**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13·D-UPS-15·D-UPS-16·D-UPS-17·D-UPS-18·D-UPS-19·D-UPS-20·D-UPS-21·D-UPS-22·D-UPS-23·D-UPS-24·D-UPS-25 이후): digest 고정된 차트 이미지·Dockerfile 베이스·부트스트랩 이미지의 바이트(저장소 게이트는 배포 digest, Dockerfile 베이스 digest, 부트스트랩 이미지 digest를 `VERSIONS.md` 기록에 묶지만 이미지 바이트를 가져오지는 않음), SHA-256으로 잠긴 업스트림 매니페스트·차트·k3s 바이너리 안의 배포되는 태그만 있는 이미지 29개(나열 31개 중 2개는 Barman 오버레이가 digest로 대체; 인벤토리만 있고 고정 안 됨: 소유자 결정 D9),
+- **D-UPS-26, 의존성 격리 목록과 침해된 의존성 런북(#103, 2026-12-14):** 3.6절의 격리 부분과 후속 작업 6·7을
+  구현한다. 버전·태그·digest 변경은 없다.
+  - *닫은 공백:* yank되거나 침해된 것으로 알려진 버전이 고정되거나, 되돌린 뒤 다시 고정되는 것을 막는 장치가 없었다;
+    롤백은 "`git revert`와 Argo CD 동기화"뿐이었고(`RELEASING.md` 롤백 절) yank된 버전의 음성 테스트도 없었다(#103 인수
+    기준 6·8).
+  - *규칙(`scripts/ci/check-quarantine.py`, `make validate`에 포함):* `policies/quarantine.yaml`은 검토된 목록(도입 시
+    비어 있음)이며 항목은 `ecosystem`(`upstream-artifact`, `oci-image`, `pypi`, `npm`, `github-action`), 정확한 `name`,
+    `version` 또는 `digest`(`sha256:<64 hex>`), `reason`, `source`, `date`(YYYY-MM-DD), `issue`를 갖는다. 알 수 없는 키나
+    생태계, 없거나 빈 reason/source/date/issue, 잘못된 digest/date/issue 형식, 이름이나 버전의 범위·와일드카드·접두사,
+    YAML이 숫자로 읽는 따옴표 없는 버전, 생태계가 받지 않는 필드(업스트림 아티팩트의 version, npm·액션의 digest),
+    40-hex가 아닌 액션 ref, 중복 항목과 중복 YAML 키는 검증에 실패한다. 그다음 고정된 입력의 정확한 일치마다 실패한다:
+    `configs/upstream-artifacts.sha256` 줄의 업스트림 아티팩트 URL·SHA-256, 또는 스캔하는 파일의 그 URL/해시(Dockerfile
+    검증 다운로드); 스캔하는 파일 어디서든 이미지 digest(`VERSIONS.md` 기록, Dockerfile `FROM`, 차트 값과 템플릿,
+    부트스트랩·테스트 이미지)나 `<name>:<tag>` 이미지 참조(`docker.io/`·`library/` 표기는 같은 Docker Hub 이름);
+    requirements·constraints·pylock 파일의 PyPI `name==version`(PEP 503 이름, extras와 marker 무시), 스캔하는 파일 안의
+    인라인 고정(`pip install x==1.0`), PEP 751 `pylock*.toml`, 또는 `--hash` 줄의 배포 파일 해시;
+    `package-lock.json`/`npm-shrinkwrap.json`의 그 버전을 가진 npm `packages` 항목(경로 이름 또는 별칭 대상; lockfile v1은
+    fail closed); `.github/workflows`나 `action.yml`의 `uses: <name>@<sha>`. 스캔 대상은 Git이 추적하거나 무시하지 않는 모든
+    파일이며 산문 Markdown(`VERSIONS.md` 외의 `*.md`), `docs/`, 목록 자체는 뺀다. 오류는 항목, 이유와 출처, 각
+    `file:line`을 밝힌다. 내장 자체 시험은 생태계마다 실제 고정값 하나(잠금 URL과 해시, `VERSIONS.md` 이미지 태그와
+    digest, PyPI 고정, npm 패키지, 액션 SHA)를 항목으로 만들어 실패해야 하고 한 글자 다른 변형은 통과해야 함을 확인한다;
+    잠금·PyPI·npm·워크플로 원천에서 고정값이 하나도 안 나오면(파일이 옮겨지면 아무것도 맞추지 못하므로) 게이트가 실패한다.
+  - *런북:* `RELEASING-ko.md` "침해된 의존성"(이중 언어): 항목 추가, 게이트가 모든 고정 위치를 나열, 각 고정값을 D-UPS
+    규칙대로 교체(`VERSIONS.md`와 digest, 다시 계산한 잠금 해시, 재생성한 Python 잠금, `npm install`, 액션 SHA)하거나
+    되돌림, CI 초록, head SHA 독립 리뷰, 머지, Argo CD 동기화, 그 뒤 파드 `imageID`에 격리된 digest가 없는지 확인하고
+    저장소 이미지를 다시 빌드하며 아티팩트가 읽을 수 있던 자격 증명을 교체한다. 항목은 남겨 두고, 출처가 권고를 철회할
+    때만 제거한다.
+  - *설계와 대안:* 정확한 일치만 쓴다. 정규화로 고정값을 조용히 놓치거나 범위로 무관한 버전을 막는 일이 없다; 범위나
+    "X 이전 모든 버전"은 생태계별 버전 의미론이 필요해 스캐너 몫으로 남긴다. `VERSIONS.md` 열이 아니라 별도 파일인 것은
+    격리된 버전은 정의상 더 이상 `VERSIONS.md`에 없고, 목록이 `VERSIONS.md`가 나열하지 않는 잠금(Python, npm, 액션)도
+    다뤄야 하기 때문이다. 정책 컴파일러는 이름이 정해진 파일(`catalog`, `groups`, `resources`, `roles`, `logins`)만 읽고
+    `license-policy.yaml`과 `data-standards.yaml`이 이미 있으므로 `policies/`를 골랐다. `check-pin-enforcement.py` 재사용은
+    기각했다: 그것은 고정값을 기록에 묶는 다른 질문이며, 가져오면 이 작은 게이트가 그 모듈 상태에 묶인다; 같은 Git
+    목록에 대한 단순한 정확 검색으로 충분하다. OSV/권고 피드 조회는 CI에서 기각했고(네트워크, 재현 불가 결과) 스캐너
+    (Trivy, dependency review) 몫으로 둔다.
+  - *테스트:* `tests/test_quarantine.py`(29개, `make validate`에 포함): 생태계마다 실패하는 일치 픽스처(잠금 URL과 해시,
+    Docker Hub 표기를 포함한 이미지 digest와 태그, extras와 marker가 있는 requirements·constraints·`pylock.toml`·인라인
+    `pip install`의 PyPI, `--hash` digest, 경로·스코프·별칭의 npm, 하위 경로가 있는 액션)와 통과하는 근접 불일치(다른
+    버전, 버전·태그 접두사, 저장소 접미사, 다른 레지스트리, URL 접두사, `docs/`와 `README.md`의 산문); 스키마 실패; npm
+    lockfile v1; 실제 저장소 통과; 그리고 생태계마다 실제 고정값을 격리해 게이트 실패를 보이는 기준 8 음성 테스트.
+  - *증명하지 않는 것:* 게이트는 침해를 스스로 찾지 않는다: 권고 뒤 사람이 추가한 항목만 강제하므로 그 추가가 얼마나
+    빠른지에 달려 있다. 전이 의존성은 스캔하는 잠금 파일이 나열하는 만큼만 다룬다: 이미지 내용, 베이스 이미지와 업스트림
+    매니페스트 안의 패키지, apt 패키지, 잠긴 업스트림 아티팩트 안의 태그만 있는 이미지 29개(D9), 다른 도구의 npm 의존성은
+    게이트가 읽는 어디에도 나열되지 않는다. YAML 키로 나뉜 태그(`repository:`와 `tag:`)는 digest로만 맞으므로 이미지 항목은
+    digest를 갖는 편이 좋다. 롤백 재현성은 여전히 고정되지 않은 입력(러너 이미지, Node 마이너)과 어떤 저장소 파일도
+    열거하지 않는 이미지에 묶인다; 격리와 되돌리기는 검토되고 시험 가능한 경로를 주지만 비트 단위로 같은 재빌드는 아니다.
+
+**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13·D-UPS-15·D-UPS-16·D-UPS-17·D-UPS-18·D-UPS-19·D-UPS-20·D-UPS-21·D-UPS-22·D-UPS-23·D-UPS-24·D-UPS-25·D-UPS-26 이후): 고정된 버전이 침해되었는지 여부(D-UPS-26 격리 게이트는 사람이 추가한 항목만 강제)와 스캔하는 어떤 잠금도 나열하지 않는 의존성, digest 고정된 차트 이미지·Dockerfile 베이스·부트스트랩 이미지의 바이트(저장소 게이트는 배포 digest, Dockerfile 베이스 digest, 부트스트랩 이미지 digest를 `VERSIONS.md` 기록에 묶지만 이미지 바이트를 가져오지는 않음), SHA-256으로 잠긴 업스트림 매니페스트·차트·k3s 바이너리 안의 배포되는 태그만 있는 이미지 29개(나열 31개 중 2개는 Barman 오버레이가 digest로 대체; 인벤토리만 있고 고정 안 됨: 소유자 결정 D9),
 apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증). Vagrant 박스는 고정되었고 `scripts/up.sh` 사전 점검이 잠금과 대조한다(D-UPS-13). Vagrant 자체는 카탈로그 checksum을 검증한다.
 
 **다음 단계(이번 범위 밖):**
@@ -1077,7 +1124,10 @@ apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증
 16. **D-UPS-25(#103):** 스캔하는 셸·Makefile·Python 텍스트의 helm 값 재정의(`--set*`, `-f/--values`,
    `--post-renderer`, reuse 플래그)는 이미지를 기록된 `repo:tag@sha256`으로만 정할 수 있다. 변수 values 경로 두 곳은
    후보 파일을 스캔하는 검토된 예외다(위 D-UPS-25 항목 참고).
-17. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
+17. **D-UPS-26(#103):** 검토된 격리 목록(`policies/quarantine.yaml`, 비어 있음)의 항목은 업스트림 아티팩트·이미지·PyPI·
+   npm·액션 고정값이 정확히 일치하는 동안 `make validate`를 실패시키며, 실제 고정값에 대한 내장 자체 시험과
+   `RELEASING-ko.md` "침해된 의존성" 런북이 있다(위 D-UPS-26 항목 참고).
+18. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
 
 ### D-UPS-8: Pod 시작 시 해시 검증 Python 잠금 파일 (2026-12-03)
 
@@ -1175,9 +1225,9 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 | 악성 패키지나 빌드 스크립트가 제한 없는 CI 이그레스를 쓸 수 없다 | **부분(Partial)** | D-CI-EGRESS-1: 릴리스 외 모든 잡이 허용 목록 밖 이그레스를 차단(G25). 목록은 정적으로 도출했고 잡 자신의 실행으로 처음 검증된다; `release.yml` 목록은 audit 모드 릴리스 실행 두 건에서 가져왔고 block 모드로는 다음 릴리스에서 처음 검증된다. 허용된 호스트(예: `registry.npmjs.org`, `ghcr.io`)로는 여전히 데이터를 내보낼 수 있음 |
 | 빌드 시점 의존성 목록이 릴리스 SBOM에 포함된다 | **부분(Partial)** | D-UPS-11은 업스트림 매니페스트/차트 아카이브 잠금, Flink jar 4개, 런타임 Python 잠금 및 CI requirements를 추가하고, D-UPS-12는 Manager npm 프로덕션 의존성(`manager/package-lock.json`)과 dbt CI 락을 추가한다. 아직 열거하지 않는 것: 이미지 내용/전이 패키지, 설치 프로그램이 내려받는 아티팩트, apt 패키지와 Vagrant 박스 내부(박스 파일 자체는 D-UPS-13부터 열거), npm dev 의존성(`requirements-research.txt`는 릴리스 입력이 아님). `subject-checksums`는 `SHA256SUMS`에 나열된 파일(`sbom.cdx.json` 포함)을 증명하며, `SHA256SUMS` 자체는 증명하지 않는다. |
 | 출처(provenance)가 소스 -> 의존성 집합 -> 빌더 -> 아티팩트 다이제스트를 잇는다 | **미충족(Not met)** | 증명(attestation) 대상은 `subject-checksums`로 `SHA256SUMS`에 나열된 증거 파일이다(`SHA256SUMS` 자체는 증명 대상이 아님) ([`release.yml:200-203`](../.github/workflows/release.yml#L200-L203)); 의존성 집합도, 배포된 이미지 다이제스트도 없음. #100 및 #10 제안 참고 |
-| 침해된 패키지의 롤백이 재현 가능하다 | **미충족(Not met)** | 롤백은 `git revert`와 Argo CD 동기화([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); 격리 목록도, yank된 버전 절차도 없고, 업스트림 매니페스트·차트가 들여오는 이미지는 저장소가 열거하거나 digest로 고정하지 않음(차트 자체 이미지는 D-UPS-10부터 digest 고정); 런타임 Python 패키지는 D-UPS-8 해시 잠금을 사용 |
+| 침해된 패키지의 롤백이 재현 가능하다 | **부분(Partial)** | D-UPS-26부터(0절): 검토된 격리 목록(`policies/quarantine.yaml`)이 격리된 업스트림 아티팩트·이미지·PyPI·npm 버전이나 액션 SHA의 정확한 고정마다 `make validate`를 실패시키고, `RELEASING-ko.md` "침해된 의존성"이 절차(격리, 고정값 교체, 리뷰, 동기화, `imageID` 확인, 자격 증명 교체)를 준다. 남은 것: 재빌드가 비트 단위로 같지 않고(러너 이미지, Node 마이너, 어떤 저장소 파일도 열거하지 않는 이미지) 항목은 누군가 추가해야 한다. 2026-10-07 기준: 롤백은 `git revert`와 Argo CD 동기화([`RELEASING.md:39-44`](../RELEASING.md#L39-L44)); 격리 목록도, yank된 버전 절차도 없고, 업스트림 매니페스트·차트가 들여오는 이미지는 저장소가 열거하거나 digest로 고정하지 않음(차트 자체 이미지는 D-UPS-10부터 digest 고정); 런타임 Python 패키지는 D-UPS-8 해시 잠금을 사용 |
 | 오프라인 / 에어갭 프로파일이 승인된 번들만 사용한다 | **미충족(Not met)** | 그런 프로파일이 없음; 1절의 모든 단계가 네트워크에 접근함. 증거 번들 검증은 오프라인이지만 아티팩트 확보는 아님 |
-| 음성 테스트: 의존성 바꿔치기, yank된 버전, 예기치 않은 이그레스 | **부분(Partial)** | 바꿔치기는 매니페스트 헬퍼(음성 픽스처 7개), Flink jar(D-UPS-14: 틀린 바이트, 파일 없음, 한 바이트 뒤집기), 배포 이미지 digest(D-UPS-15: 참조 26개 각각, 그리고 모든 Application의 실제 렌더를 거친 차트 값·템플릿·DAG·values 오버레이·`VERSIONS.md` 수정), Dockerfile 베이스 digest(D-UPS-16: 베이스 7개 각각, `ARG` 기본값, `VERSIONS.md` 기록 수정); yank된 버전과 이그레스는 없음 |
+| 음성 테스트: 의존성 바꿔치기, yank된 버전, 예기치 않은 이그레스 | **부분(Partial)** | 바꿔치기는 매니페스트 헬퍼(음성 픽스처 7개), Flink jar(D-UPS-14: 틀린 바이트, 파일 없음, 한 바이트 뒤집기), 배포 이미지 digest(D-UPS-15: 참조 26개 각각, 그리고 모든 Application의 실제 렌더를 거친 차트 값·템플릿·DAG·values 오버레이·`VERSIONS.md` 수정), Dockerfile 베이스 digest(D-UPS-16: 베이스 7개 각각, `ARG` 기본값, `VERSIONS.md` 기록 수정). yank된 버전(D-UPS-26): 생태계마다 실제 고정값을 격리하면 게이트가 실패하며, `tests/test_quarantine.py`와 매 `make validate`의 게이트 내장 자체 시험에 있다. 이그레스: D-CI-EGRESS-1이 실행 시 차단하지만 차단된 호출을 보이는 픽스처는 없다 |
 
 단일 기준에 묶이지 않는 이슈의 요구사항: "`latest` 제거/표시"는 차트에 대해 충족(Met)됨(G16, G15); "의존성 쿨링"은 Actions에만
 존재함(G17); "#10, #31, #37, #100과 통합"은 여기서 게이트 id를 인용하고 소유권을 나누는 것으로 수행했다.
@@ -1298,6 +1348,7 @@ Buildx와 기본 빌드 정책을 바꿀 수 있다; 그때 다른 호스트를 
 
 ### 3.6 격리, 롤백, 오프라인 번들
 
+- **구현됨(D-UPS-26, 0절):** 격리 목록, 검사기, 음성 픽스처와 롤백 런북; 아래 제안 문구는 기록으로 남긴다.
 - **제안(Proposed) 격리 목록:** 버전 관리되는 파일(예: `policies/quarantine.yaml`; 설계만)에 아티팩트 id, 버전 또는 다이제스트,
   사유, 출처(권고 또는 yank 공지), 날짜, 이슈를 담는다. 어떤 항목이든 저장소의 이미지 참조, 락 항목, 차트 버전, 고정된 패키지와
   일치하면 검사기가 실패한다. 이로써 "yank되었거나 침해된 버전"에 테스트 가능한 음성 사례가 생긴다.
@@ -1321,7 +1372,7 @@ Buildx와 기본 빌드 정책을 바꿀 수 있다; 그때 다른 호스트를 
 | 픽스처에서 고정된 매니페스트, 차트 `.tgz`, jar를 이름이 같은 다른 파일로 교체 | 각 확보 경로가 0이 아닌 코드로 종료하고 파일을 남기지 않음 | 오프라인 픽스처 (기존 음성 사례 7개를 확장) |
 | ~~jar 해시를 수정한 채로 차트 렌더링~~ D-UPS-14로 대체: jar는 `images/flink/Dockerfile`에 포함됨; 해시 줄 수정, 검사 삭제·무력화, jar 바이트 바꿔치기 | 구조 게이트가 해시 줄 없는 다운로드, 고아 줄, 약해진 검사에서 실패; 오프라인 바꿔치기 테스트가 틀린 바이트에서 실패; 이미지 빌드가 실제 불일치에서 실패 | 구현됨: `check-upstream-artifacts.py`와 `dockerfile_verified_downloads.py`, `tests/test_dockerfile_verified_downloads.py` |
 | `scripts/` 아래 어디든 `curl | sh` 줄을 추가하거나 템플릿에 고정되지 않은 `pip install`을 추가 | CI 실패; 3.1 이후 허용 목록은 항목 0개 | 기존 검사, 범위 확장 |
-| 렌더링된 이미지나 락 URL과 일치하는 격리 항목 | 항목을 지명하며 CI 실패 | 새 검사, 양성 및 음성 픽스처 |
+| 렌더링된 이미지나 락 URL과 일치하는 격리 항목 | 항목을 지명하며 CI 실패 | 구현됨(D-UPS-26): `check-quarantine.py`, `tests/test_quarantine.py`; 렌더 결과가 아니라 저장소의 고정 텍스트와 맞춘다 |
 | 차단 이그레스에서 목록에 없는 호스트에 접속하는 잡 | 잡이 실패하고 차단된 엔드포인트가 보고됨 | 임시 브랜치에서의 러너 테스트 |
 | 한 바이트 변경, 파일 하나 누락, 파일 하나 추가한 오프라인 번들 검증 | 각각 실패 | 오프라인 픽스처 |
 | 다이제스트 드리프트: 두 번의 렌더링 사이에 같은 태그, 다른 다이제스트 | 실패: 배포 digest가 `VERSIONS.md` 고정과 다름 | 부트스트랩 루트 진입점에서 닿는 Application이 각자의 `valueFiles`로 배포하는 이미지에 대해 구현됨(D-UPS-15; `check-pin-enforcement.py` `evaluate_digest_lock`, `discover_applications`, `application_refs`; `tests/test_image_digest_lock.py`); 저장소 자체 텍스트의 부트스트랩 이미지는 D-UPS-17부터(`scan_bootstrap_images`, `tests/test_bootstrap_image_lock.py`), `tests/` 점검 파드 이미지는 D-UPS-18부터(`tests/test_build_override_lock.py`); 업스트림 아티팩트 안의 태그만 있는 이미지(인벤토리만, D9), 스크립트 밖에서 적용한 루트, Git 밖에서 준 값은 아님 |
@@ -1351,8 +1402,8 @@ Buildx와 기본 빌드 정책을 바꿀 수 있다; 그때 다른 호스트를 
 4. **D-UPS-9 완료:** 차트 아카이브 URL/SHA-256을 잠그고 로컬 파일로만 설치하며 원격 참조를 거부한다. *인수 기준:* 원격 추가/설치 픽스처가 실패하고 세 아카이브가 `helm template`로 렌더링된다.
 5. Airflow, Superset, 클릭스트림 생성기용 해시 요구사항 파일 (D3 = A). *인수 기준:* 깨끗한 컨테이너에서 `pip install
    --require-hashes`가 성공한다; 해시를 제거하면 실패한다.
-6. `policies/quarantine.yaml`과 검사기, 음성 픽스처 (3.6절).
-7. `RELEASING.md`의 롤백 런북 절 (이중 언어).
+6. **D-UPS-26 완료:** `policies/quarantine.yaml`과 검사기, 음성 픽스처 (3.6절).
+7. **D-UPS-26 완료:** `RELEASING.md`의 롤백 런북 절 (이중 언어), "침해된 의존성".
 8. harden-runner: 베이스라인을 수집한 뒤 `release.yml`에 차단 정책 적용 (D5). *인수 기준:* 목록에 없는 호스트에 curl하는 잡이
    임시 브랜치에서 실패한다.
 9. 쿨링 정책 문구와, 테스트 PR이 동작함을 증명하는 Dependabot 에코시스템 추가 (D4).
