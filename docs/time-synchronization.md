@@ -84,8 +84,10 @@ the box already uses. Provisioning installs the environment's file as `/etc/chro
   the first sync completed within 30 s (`chronyc waitsync`). A slow first sync must not abort a cluster bootstrap;
   test 32 is the live gate.
 - **The approved sources are added, not exclusive.** Our file sits next to the box's `kr-ntp.sources` and Ubuntu's
-  `ubuntu-ntp-pools.sources` (`pool {1..4}.ntp.ubuntu.com iburst maxsources 1 nts prefer`). Because of `prefer`, chrony
-  selects those NTS pools while they are reachable, so **on Vagrant the approved pools are only a fallback** today.
+  `ubuntu-ntp-pools.sources` (`pool {1..4}.ntp.ubuntu.com iburst maxsources 1 nts prefer`). chrony polls every configured
+  source, so the approved pools are queried either way, but because of `prefer` chrony is expected to select those
+  NTS pools while they are reachable, so **on Vagrant the approved pools are expected to be only a fallback** for
+  selection today (not measured on a node).
   On Kakao the public pools are unreachable (no NAT), and our `prefer` endpoint is selected. Making the approved list
   exclusive is open decision D-TIME-5; this change does not alter the image's sources.
 - **Applies on the next provision only.** Existing VMs keep their current configuration until `01-node-prep.sh` runs
@@ -164,7 +166,7 @@ No implementation in this slice: each item needs an owner decision.
 | ID | Decision | Recommendation |
 |---|---|---|
 | D-TIME-4 | Internal or air-gapped NTP source (replaces public pools / provider endpoint) | Only if a restricted profile requires it; add it to `policy.yaml` |
-| D-TIME-5 | Make the approved list exclusive (remove or override the box's `kr-ntp.sources` and Ubuntu's `ubuntu-ntp-pools.sources`, whose `nts prefer` pools win on Vagrant today) | Decide whether NTS-authenticated Ubuntu pools (D-TIME-9) should become the approved Vagrant source instead; for Kakao, confirm the image's `sources.d` live first |
+| D-TIME-5 | Make the approved list exclusive (remove or override the box's `kr-ntp.sources` and Ubuntu's `ubuntu-ntp-pools.sources`, whose `nts prefer` pools chrony is expected to select on Vagrant; not measured) | Decide whether NTS-authenticated Ubuntu pools (D-TIME-9) should become the approved Vagrant source instead; for Kakao, confirm the image's `sources.d` live first |
 | D-TIME-6 | Per-node offset metrics and alert (node_exporter `timex`, or chrony scraping) | Add with the 1 s bound as warning, once the collector decision is made |
 | D-TIME-7 to 10 | Trusted event timestamps | Section 7 |
 
@@ -172,7 +174,7 @@ Follow-ups that need no decision: (1) on the next provision, record `chronyc tra
 in both environments as live evidence; (2) verify each application's JWT leeway (Keycloak, Lakekeeper, Trino,
 Superset, Airflow). Follow-up (3), NTP (UDP 123) in the external-endpoint inventory (#36), is done (static): the
 inventory gate `scripts/ci/check-external-endpoints.py` now derives udp/123 for every approved source in `policy.yaml`
-and requires a matching `network_endpoints` entry and doc row
+and requires a matching `network_endpoints` entry and an exactly matching row in the doc table
 ([external-dependencies.md](external-dependencies.md#node-run-time-non-url-node-runtime)). The image's own sources,
 including the Ubuntu NTS pools (NTS-KE tcp/4460, then udp/123), are documented there but cannot be derived from the
 repository; whether they stay is D-TIME-5.

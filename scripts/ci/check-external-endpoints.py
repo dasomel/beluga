@@ -41,8 +41,12 @@ is time synchronization: every `server`/`pool` directive approved for a managed 
 configs/time-sync/policy.yaml (the single source, validated by check-time-sync.py's own policy check) is
 an NTP endpoint udp/123 in phase node-runtime. The list must equal that derived set exactly: a missing
 entry, a wrong protocol or port, and an entry the policy does not approve all FAIL, as does a scope that
-differs from the address (169.254.0.0/16 is `link-local`, i.e. not external egress; anything else is
-`external`) or an entry not on one line with its `host`, protocol/port and `environment` in both docs.
+differs from the address (169.254.0.0/16 and fe80::/10 are `link-local`, i.e. not external egress; anything
+else is `external`). Hosts compare as exact strings, so a non-canonical spelling (trailing dot, uncompressed
+IPv6; uppercase in the baseline, the policy's names are case-folded) FAILS with the reason. Each doc must hold exactly one
+network-endpoint table, found by its header (Host | Protocol/port | Environment | Scope, in Korean in the -ko
+doc), whose rows equal the baseline cell for cell (`host`, protocol/port, `environment`, scope): a missing,
+duplicate, extra or malformed row FAILS. Rows inside code fences or HTML comments, and prose, do not count.
 Cost: a non-URL dependency other than NTP needs a new derivation rule here before it can be listed.
 Limit: time sources that the OS image itself configures (box sources.d files, Ubuntu NTS pools) are not
 derivable from this repository and are documented, not machine-checked (docs/external-dependencies.md).
@@ -110,7 +114,11 @@ NETWORK_FIELDS = ("host", "protocol", "port", "environment", "scope", "reason")
 NETWORK_PROTOCOLS = ("udp", "tcp")
 NETWORK_SCOPES = ("external", "link-local")
 NTP = ("udp", 123)
-LINK_LOCAL = ipaddress.ip_network("169.254.0.0/16")
+# The network-endpoint table in each doc, found by its header (the first four columns; more may follow).
+NETWORK_TABLE_HEADERS = {
+    "docs/external-dependencies.md": ("Host", "Protocol/port", "Environment", "Scope"),
+    "docs/external-dependencies-ko.md": ("호스트", "프로토콜/포트", "환경", "범위"),
+}
 
 
 def _load_time_sync():
@@ -151,12 +159,29 @@ def is_ip_literal(host: str) -> bool:
 
 
 def address_scope(host: str) -> str:
-    """`link-local` for an IPv4/IPv6 link-local literal (not external egress), else `external`."""
+    """`link-local` for an IPv4/IPv6 link-local literal (169.254.0.0/16, fe80::/10; not external egress), else `external`."""
     try:
-        address = ipaddress.ip_address(host)
+        return "link-local" if ipaddress.ip_address(host).is_link_local else "external"
     except ValueError:
         return "external"
-    return "link-local" if address in LINK_LOCAL or address.is_link_local else "external"
+
+
+def canonical_host_error(host: str) -> str | None:
+    """Why `host` is not in the one spelling the inventory compares exactly, or None if it is.
+
+    Canonical: a lowercase dotted hostname without a trailing dot, or an IP literal as Python prints it
+    (compressed lowercase IPv6). Comparison is exact string equality, so any other spelling could never match.
+    """
+    if is_ip_literal(host):
+        canonical = str(ipaddress.ip_address(host))
+        return None if host == canonical else f"non-canonical IP literal (write `{canonical}`)"
+    if host.endswith("."):
+        return "trailing dot (write it without the dot)"
+    if host != host.lower():
+        return f"uppercase letters (write `{host.lower()}`)"
+    if not HOST_OK.fullmatch(host):
+        return "not a dotted hostname or IP literal"
+    return None
 
 
 NetworkKey = tuple[str, str, int, str]  # (host, protocol, port, environment)
@@ -174,8 +199,9 @@ def load_network_baseline(path: Path) -> dict[NetworkKey, dict]:
             raise ValueError(f"{where}: host, protocol, environment, scope and reason must be strings")
         if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
             raise ValueError(f"{where} ({host}): port must be an integer 1-65535")
-        if not (HOST_OK.fullmatch(host) or is_ip_literal(host)):
-            raise ValueError(f"{where}: invalid host {host!r} (lowercase dotted hostname or IP literal)")
+        problem = canonical_host_error(host)
+        if problem:
+            raise ValueError(f"{where}: host `{host}` is not canonical: {problem}")
         if protocol not in NETWORK_PROTOCOLS:
             raise ValueError(f"{where} ({host}): unknown protocol {protocol!r}; expected one of {', '.join(NETWORK_PROTOCOLS)}")
         if scope not in NETWORK_SCOPES:
@@ -207,7 +233,11 @@ def ntp_endpoints(root: Path) -> dict[NetworkKey, str]:
     found: dict[NetworkKey, str] = {}
     for env, spec in managed.items():
         for directive in spec["approved"]:
-            host = str(directive).split()[1].lower()
+            host = str(directive).split()[1].lower()  # DNS names are case-insensitive; fold only the case
+            problem = canonical_host_error(host)
+            if problem:
+                raise ValueError(f"{TIME_POLICY} environments.{env}.approved: policy host `{host}` is not canonical: "
+                                 f"{problem}; the inventory compares hosts exactly, so it could never match")
             found[(host, *NTP, env)] = f"{TIME_POLICY} environments.{env}.approved: {' '.join(str(directive).split())}"
     return found
 
@@ -229,18 +259,126 @@ def compare_network(found: dict[NetworkKey, str], baseline: dict[NetworkKey, dic
     return errors
 
 
+FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+TABLE_DELIMITER_CELL = re.compile(r":?-+:?")
+UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
+NETWORK_ROW = (re.compile(r"`([^`\s]+)`"), re.compile(r"(udp|tcp)/([0-9]+)"), re.compile(r"`([^`\s]+)`"),
+               re.compile(r"[a-z-]+"))
+
+
+def markdown_lines(text: str) -> list[str]:
+    """Lines outside fenced code blocks, with HTML comments removed (inline or spanning lines).
+
+    A fenced line becomes empty, so a table cannot continue across a fence or a comment.
+    """
+    out: list[str] = []
+    fence = None  # (char, length) of the open fence
+    in_comment = False
+    for line in text.splitlines():
+        if fence is None and not in_comment:
+            opened = FENCE_OPEN.match(line)
+            if opened:
+                fence = (opened.group(1)[0], len(opened.group(1)))
+                out.append("")
+                continue
+        elif fence is not None:
+            if re.fullmatch(r" {0,3}" + re.escape(fence[0]) + "{" + str(fence[1]) + r",}\s*", line):
+                fence = None
+            out.append("")
+            continue
+        kept = []
+        rest = line
+        while rest:
+            if in_comment:
+                end = rest.find("-->")
+                if end < 0:
+                    rest = ""
+                else:
+                    in_comment, rest = False, rest[end + 3:]
+            else:
+                start = rest.find("<!--")
+                if start < 0:
+                    kept.append(rest)
+                    rest = ""
+                else:
+                    kept.append(rest[:start])
+                    in_comment, rest = True, rest[start + 4:]
+        out.append("".join(kept) if not in_comment or kept else "")
+    return out
+
+
+def table_cells(line: str) -> list[str] | None:
+    """Cells of a Markdown table row (`|`-delimited, `\\|` is a literal pipe), or None if not a row."""
+    stripped = line.strip()
+    if not stripped.startswith("|") or len(line) - len(line.lstrip(" ")) > 3:
+        return None
+    body = stripped[1:]
+    if body.endswith("|") and not body.endswith("\\|"):
+        body = body[:-1]
+    return [cell.strip().replace("\\|", "|") for cell in UNESCAPED_PIPE.split(body)]
+
+
+def markdown_tables(text: str) -> list[tuple[list[str], list[tuple[int, list[str]]]]]:
+    """(header cells, [(line number, row cells)]) for every pipe table outside code fences and comments."""
+    lines = markdown_lines(text)
+    tables = []
+    index = 0
+    while index < len(lines):
+        header = table_cells(lines[index])
+        delimiter = table_cells(lines[index + 1]) if index + 1 < len(lines) else None
+        if (header is not None and delimiter is not None and len(delimiter) == len(header)
+                and all(TABLE_DELIMITER_CELL.fullmatch(c) for c in delimiter)):
+            rows = []
+            index += 2
+            while index < len(lines) and (cells := table_cells(lines[index])) is not None:
+                rows.append((index + 1, cells))
+                index += 1
+            tables.append((header, rows))
+        else:
+            index += 1
+    return tables
+
+
 def check_network_docs(root: Path, baseline: dict[NetworkKey, dict]) -> list[str]:
+    """Each doc must hold exactly one network-endpoint table (found by its header) whose rows equal the baseline.
+
+    Cells are compared exactly: `host`, protocol/port, `environment` and scope. A missing, duplicate, extra
+    or malformed row fails. Rows in code fences or HTML comments do not count; prose does not count.
+    """
     errors = []
+    expected = {key: item["scope"] for key, item in baseline.items()}
     for doc in DOCS:
         path = root / doc
         if not path.is_file():
             continue  # check_docs reports the missing file
-        lines = path.read_text(encoding="utf-8").splitlines()
-        for host, protocol, port, env in sorted(baseline):
-            needles = (f"`{host}`", f"{protocol}/{port}", f"`{env}`")
-            if not any(all(n in line for n in needles) for line in lines):
-                errors.append(f"{doc}: network endpoint `{host}` {protocol}/{port} for `{env}` is not documented "
-                              "on one line (host, protocol/port and environment)")
+        header = NETWORK_TABLE_HEADERS[doc]
+        tables = [rows for cells, rows in markdown_tables(path.read_text(encoding="utf-8"))
+                  if tuple(cells[:len(header)]) == header]
+        if len(tables) != 1:
+            errors.append(f"{doc}: expected exactly one network endpoint table with the header "
+                          f"| {' | '.join(header)} |, found {len(tables)}")
+            continue
+        seen: dict[NetworkKey, int] = {}
+        for lineno, cells in tables[0]:
+            matches = [rx.fullmatch(cell) for rx, cell in zip(NETWORK_ROW, cells)]
+            if len(cells) < len(NETWORK_ROW) or not all(matches):
+                errors.append(f"{doc}:{lineno}: malformed network endpoint row (expected | `host` | udp/123 | "
+                              f"`environment` | scope | ...): | {' | '.join(cells)} |")
+                continue
+            host_m, proto_m, env_m, scope_m = matches
+            key = (host_m.group(1), proto_m.group(1), int(proto_m.group(2)), env_m.group(1))
+            where = f"{doc}:{lineno}: network endpoint row `{key[0]}` {key[1]}/{key[2]} for `{key[3]}`"
+            if key in seen:
+                errors.append(f"{where} duplicates line {seen[key]}")
+                continue
+            seen[key] = lineno
+            if key not in expected:
+                errors.append(f"{where} is not in {BASELINE_PATH.name} network_endpoints; delete it")
+            elif scope_m.group(0) != expected[key]:
+                errors.append(f"{where} has scope {scope_m.group(0)}; the baseline says {expected[key]}")
+        for host, protocol, port, env in sorted(set(expected) - set(seen)):
+            errors.append(f"{doc}: network endpoint `{host}` {protocol}/{port} for `{env}` has no row in the "
+                          f"network endpoint table (| `host` | protocol/port | `environment` | scope |)")
     return errors
 
 
