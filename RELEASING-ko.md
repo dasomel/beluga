@@ -80,6 +80,16 @@ Beluga가 고정한 버전이 침해·yank·철회되었다는 권고나 레지�
    추가한다(스키마는 파일 머리말): `ecosystem`(`upstream-artifact`, `oci-image`, `pypi`, `npm`,
    `github-action`), 정확한 `name`과 `version` 또는 `digest`, `reason`, `source`(권고 URL 또는 ID),
    `date`, `issue`.
+   **권고가 `sha256` digest를 주면 digest로 격리한다**(업스트림 아티팩트, 이미지, PyPI 배포 파일):
+   digest는 주변 표기와 무관하게 스캔하는 모든 파일에서 그 hex와 일치한다. 이름과 버전은 다음 표기만
+   정규화한 뒤 비교한다(#666): URL은 RFC 3986 형태(스킴·호스트 대소문자, 기본 포트, http/https,
+   userinfo, 비예약 문자의 `%` 이스케이프, 끝 슬래시; 쿼리 없는 항목은 어떤 쿼리와도 일치), PyPI 버전은
+   지정자 목록의 모든 `==` 절에서 PEP 440(`1.0` == `1.0.0`, `1.0RC1` == `1.0rc1`, 로컬 라벨, `==1.0.*`
+   고정), 액션 `owner/repo`는 모든 하위 경로와 재사용 워크플로까지, 이미지 `name:tag`는 `docker://` 뒤와
+   원 레지스트리를 적은 미러 접두사 뒤(`mirror/docker.io/library/nginx:1.2`)까지. **다루지 않으므로
+   digest를 쓸 것:** `docs/` 아래 파일, 큰 바이너리, URL dot segment, IDNA 호스트, `%2F`, 다른 호스트로의
+   리다이렉트(`objects.githubusercontent.com` 등), YAML 접힘 `uses: >-` 값, 원 레지스트리가 없는 이미지 프록시 경로와 YAML 키로
+   나뉜 태그, PyPI `name @ url` 참조와 범위, 실행 시 만들어지는 참조.
 2. **모든 고정 위치를 확인한다.** `python3 scripts/ci/check-quarantine.py`(`make validate`에도 포함)가
    실패하며 그 항목을 아직 고정한 파일과 줄을 모두 보여 준다: 잠금 파일 줄, `VERSIONS.md` 기록,
    Dockerfile `FROM`과 다운로드 해시, 차트 값, requirements/pylock 파일, `manager/package-lock.json`,

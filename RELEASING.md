@@ -90,6 +90,18 @@ withdrawn (D-UPS-26, #103):
    [`policies/quarantine.yaml`](policies/quarantine.yaml) (schema in the file header): `ecosystem`
    (`upstream-artifact`, `oci-image`, `pypi`, `npm`, `github-action`), the exact `name` and
    `version` and/or `digest`, `reason`, `source` (advisory URL or ID), `date`, `issue`.
+   **Prefer the `sha256` digest whenever the advisory gives one** (upstream artifacts, images, PyPI
+   distributions): a digest matches its hex in every scanned file whatever the spelling around it.
+   Names and versions are matched after normalising only these spellings (#666): URLs by RFC 3986
+   form (scheme/host case, default port, http/https, userinfo, unreserved `%`-escapes, trailing
+   slash; an entry without a query matches any query); PyPI versions by PEP 440 (`1.0` ==
+   `1.0.0`, `1.0RC1` == `1.0rc1`, local labels, `==1.0.*` pins) in every `==` clause of a
+   specifier list; an action `owner/repo` also at every sub-path and reusable workflow; an image
+   `name:tag` also after `docker://` and behind a mirror prefix that names the source registry
+   (`mirror/docker.io/library/nginx:1.2`). **Not covered, so use a digest:** files under `docs/`,
+   oversized binaries, URL dot segments, IDNA hosts, `%2F` and redirects to another host (such as
+   `objects.githubusercontent.com`), YAML folded `uses: >-` values, image proxy paths without the source registry and tags split
+   across YAML keys, PyPI `name @ url` references and ranges, references built at run time.
 2. **See every pin.** `python3 scripts/ci/check-quarantine.py` (also in `make validate`) now fails
    and names each file and line that still pins the entry: lock lines, `VERSIONS.md` records,
    Dockerfile `FROM` and download hashes, chart values, requirements/pylock files,

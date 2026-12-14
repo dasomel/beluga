@@ -1243,7 +1243,8 @@ This section supersedes the rows and statements below where they disagree; secti
     `npm install`, action SHA) or revert, CI green, independent review on the head SHA, merge, Argo CD sync, then
     check the pods' `imageID` no longer shows the quarantined digest, rebuild repository images and rotate
     credentials the artifact could read. Entries are kept; one is removed only when its source withdraws the advisory.
-  - *Design and alternatives:* exact matching only, so an entry can neither silently miss a pin through
+  - *Design and alternatives:* exact matching only (since #666 exact after normalisation, see the matching
+    follow-up below), so an entry can neither silently miss a pin through
     normalisation nor block unrelated versions through a range; a range or "all versions before X" would need
     per-ecosystem version semantics and is left to scanners. A separate file rather than a `VERSIONS.md` column
     because quarantined versions are by definition not in `VERSIONS.md` any more and the list must cover locks
@@ -1268,6 +1269,40 @@ This section supersedes the rows and statements below where they disagree; secti
     digest, so image entries should carry the digest. Rollback reproducibility is still bounded by the unpinned
     inputs (runner image, Node minor) and by images that no repository file enumerates; quarantine plus revert gives
     a reviewed, testable path, not a bit-identical rebuild.
+  - *Matching follow-up (#666, 2026-12-14):* "exact" now means exact after normalising the spellings listed here;
+    any other spelling can still evade a name/version entry, which is why the runbook recommends digests. Actions:
+    an entry `owner/repo[/path]` also matches every path below it (composite sub-actions `owner/repo/sub@sha`,
+    reusable workflows `owner/repo/.github/workflows/x.yml@sha`), owner/repo compared case-insensitively as GitHub
+    does, `.`, empty and `..` path segments normalised; `uses:` is read in block style, in a flow mapping
+    (`- { uses: ... }`) and under a quoted key (`"uses":`); an entry already covered by another with the same SHA
+    prints a warning. PyPI: every `==`/`===` clause of a requirement's specifier list counts (`x>=1.0,==1.2.3`,
+    `x (==1.2.3)`, `x[a, b]==1.2.3` inline, `\`-continued requirement lines joined exactly as pip's `join_lines` does: a comment line ends the logical
+    line and continued lines join with no separator, so `x=\` + `=1.2.3` is `x==1.2.3`; inline pins in shell
+    scripts and Dockerfiles are read with backslash-newlines removed as a shell does), and versions
+    compare by PEP 440 normal form (`pep440_key`, a minimal implementation of `packaging.version.Version`
+    equality, since `packaging` is not in `requirements-ci.txt`): `1.0` == `1.0.0.0` == `v1.0`, `1.0RC1` ==
+    `1.0rc1`, `1.0-1`/`1.0-post1` == `1.0.post1`, `1.0.dev` == `1.0.dev0`. Local labels follow PEP 440: the pin
+    `==1.0` admits the candidate `1.0+cpu`, so an entry `1.0+cpu` matches it; an entry `1.0` also matches a
+    `==1.0+cpu` pin, a deliberate conservative over-match; two local labels must be equal. A `==1.0.*` prefix pin
+    matches every entry version it admits; legacy non-PEP 440 strings stay exact (case-insensitive). Upstream URLs
+    compare by RFC 3986 normal form (`canon_url`): scheme and host case, http/https, default ports, userinfo,
+    fragment, trailing slash, percent-encoded unreserved characters and escape hex case; an entry without a query
+    also matches the URL with any query (over-match), an entry with one only that query. Images: a `name:tag` entry
+    also matches after `docker://` (a workflow `uses: docker://img:tag`) and behind a mirror prefix that names the
+    source registry as a path segment (`mirror.example/docker.io/library/nginx:1.2`,
+    `registry.local:5000/cache/quay.io/org/tool:v2`); a bare repository suffix is not matched, because then
+    `quay.io/someone/nginx` would match Docker Hub `nginx`. Scanning: files up to 16 MiB are scanned as text even
+    when they contain NUL bytes (one NUL can no longer hide a pin); above it a file with a NUL byte is skipped as
+    binary, and an oversized text file or recognised manifest (dependency lock, workflow or `action.yml`,
+    Dockerfile, `VERSIONS.md`) fails closed. Duplicate detection uses the same normal forms. The self-test also
+    re-spells real pins (upper-case action name, `v`-prefixed upper-case PyPI version with an extra `.0`, upper-case
+    host plus trailing slash on a lock URL, the `docker.io/library/` form of a Docker Hub image) and requires each
+    to fail the gate. *Still not covered* (quarantine by digest): files under `docs/` and prose Markdown; oversized
+    binaries; URL dot segments, IDNA host forms, reserved escapes (`%2F`) and redirects to another host
+    (`objects.githubusercontent.com`); YAML folded or literal `uses: >-` values; image proxy paths without the source registry
+    (`harbor.local/hub-proxy/library/nginx:1.2`) and tags split across YAML keys; PyPI `name @ url` direct
+    references (digest only) and range clauses (`>=`, `~=`, `!=`); references built at run time. Tests:
+    `tests/test_quarantine.py` (49 cases), with positive and negative fixtures for each item.
 
 - **D-UPS-27, release provenance closure (#103 criterion 5, 2026-12-14):** links the attested release to the exact
   dependency set and attests the checksum manifest. No version, tag or digest changes.
