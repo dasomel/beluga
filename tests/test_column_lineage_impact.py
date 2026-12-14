@@ -147,8 +147,8 @@ class ImpactTests(unittest.TestCase):
 
 
 class SensitivityTests(unittest.TestCase):
-    def run_check(self, r=CHAIN, policy=POLICY, mapping=MAPPING):
-        return sens.check(r, policy, mapping)
+    def run_check(self, r=CHAIN, policy=POLICY, mapping=MAPPING, hashes=None):
+        return sens.check(r, policy, mapping, self.hashes() if hashes is None else hashes)
 
     def test_pass(self):
         violations, notes = self.run_check()
@@ -180,11 +180,19 @@ class SensitivityTests(unittest.TestCase):
         r = report(transformation('unknown_tbl', [col('x', [('raw', 'id')])]))
         self.assertEqual(self.run_check(r)[0], [])
 
+    H = 'a' * 64
+
     def allow(self, path='sql/f.sql', target='plain', column=None, **extra):
-        entry = {'path': path, 'target': target, 'reviewed': True, 'reason': 'seed rows only', **extra}
+        entry = {'path': path, 'target': target, 'statement_sha256': self.H, 'reviewed': True, 'reason': 'seed rows only', **extra}
         if column:
             entry['column'] = column
+        if entry['statement_sha256'] is None:
+            del entry['statement_sha256']
         return {'datasets': {}, 'unresolved_allowlist': [entry]}
+
+    def hashes(self, **by_statement):
+        # statement index -> hash; default every statement of sql/f.sql has hash H
+        return lambda path, index: by_statement.get(f's{index}', self.H) if path == 'sql/f.sql' else None
 
     def plain_policy(self):
         policy = copy.deepcopy(POLICY)
@@ -223,12 +231,65 @@ class SensitivityTests(unittest.TestCase):
         violations, _ = self.run_check(CHAIN, policy, self.allow())
         self.assertEqual(len(violations), 1)
         self.assertIn('[allowlist-stale]', violations[0])
-        for bad in ({'reviewed': False}, {'reason': ' '}, {'reviewed': 'yes'}):
+        for bad in ({'reviewed': False}, {'reason': ' '}, {'reviewed': 'yes'}, {'statement_sha256': None},
+                    {'statement_sha256': 'abc'}, {'statement_sha256': 'A' * 64}):
             mapping = self.allow(**bad)
             r = report(transformation('plain', [], status='unknown', reasons=['x']))
             violations, _ = self.run_check(r, policy, mapping)
             self.assertTrue(any('[allowlist-invalid]' in v for v in violations), bad)
             self.assertTrue(any('[unresolved-unreviewed]' in v for v in violations), bad)
+
+    def test_allowlist_is_pinned_to_the_reviewed_statement(self):
+        policy = self.plain_policy()
+        reviewed = transformation('plain', [], status='unknown', reasons=['x'], statement=6)
+        # (a) a second unknown statement under the same path/target is not covered
+        second = transformation('plain', [], status='unknown', reasons=['nested'], statement=7)
+        r = report(reviewed, second)
+        hashes = self.hashes(s7='b' * 64)
+        violations, notes = self.run_check(r, policy, self.allow(), hashes)
+        self.assertEqual(len(violations), 1, violations)
+        self.assertIn('[unresolved-unreviewed]', violations[0])
+        self.assertIn('statement 7', violations[0])
+        self.assertIn('b' * 64, violations[0])
+        self.assertEqual(len(notes), 1)
+        # (b) the reviewed statement is edited: new hash -> unreviewed + stale
+        edited = self.hashes(s6='c' * 64)
+        violations, _ = self.run_check(report(reviewed), policy, self.allow(), edited)
+        self.assertTrue(any('[unresolved-unreviewed]' in v for v in violations))
+        self.assertTrue(any('[allowlist-stale]' in v for v in violations))
+        # (c) missing hash: invalid and the edge stays unreviewed
+        violations, _ = self.run_check(report(reviewed), policy, self.allow(statement_sha256=None))
+        self.assertTrue(any('[allowlist-invalid]' in v for v in violations))
+        self.assertTrue(any('[unresolved-unreviewed]' in v for v in violations))
+        # (d) wrong (well-formed) hash
+        violations, _ = self.run_check(report(reviewed), policy, self.allow(statement_sha256='d' * 64))
+        self.assertTrue(any('[unresolved-unreviewed]' in v for v in violations))
+        self.assertTrue(any('[allowlist-stale]' in v for v in violations))
+        # no hash provider at all fails closed
+        violations, _ = sens.check(report(reviewed), policy, self.allow())
+        self.assertTrue(any('[unresolved-unreviewed]' in v for v in violations))
+
+    def test_repository_nested_insert_in_shop_schema_fails(self):
+        run = lambda root: subprocess.run([sys.executable, str(CHECK), '--root', str(root)], capture_output=True, text=True)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for rel in ('docs/generated/column-lineage.json', 'policies/data-standards.yaml', 'policies/column-lineage-sources.yaml'):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text((ROOT / rel).read_text())
+            for sql in (ROOT / 'gitops').rglob('*.sql'):
+                dest = root / sql.relative_to(ROOT)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(sql.read_text())
+            self.assertEqual(run(root).returncode, 0)
+            shop = root / 'gitops/charts/beluga-data/files/shop-schema.sql'
+            shop.write_text(shop.read_text() + '\nINSERT INTO orders SELECT * FROM (SELECT * FROM customers) c WHERE NOT EXISTS (SELECT 1 FROM orders);\n')
+            # report is now stale; regenerate it so only the allowlist is under test
+            report_text = subprocess.run([sys.executable, str(ROOT / 'scripts/ci/check-column-lineage.py'), '--root', str(root)],
+                                         capture_output=True, text=True).stdout
+            (root / 'docs/generated/column-lineage.json').write_text(report_text)
+            bad = run(root)
+            self.assertEqual(bad.returncode, 1, bad.stdout)
+            self.assertIn('[unresolved-unreviewed]', bad.stderr)
 
     def test_allowlisted_edge_into_sensitive_table_still_fails(self):
         r = report(transformation('top', [], status='unknown', reasons=['x']))

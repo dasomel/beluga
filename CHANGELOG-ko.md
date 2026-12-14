@@ -13,6 +13,7 @@
 
 ### Added
 
+- 컬럼 계보 민감도 허용 목록을 검토한 정확한 문장에 고정(#88 리뷰 후속): 항목에 `statement_sha256`이 필요하고(`check-column-lineage-sensitivity.py --print-hashes`), 같은 path/target의 수정된 문장이나 추가된 unknown 문장은 기존 항목에 덮이지 않고 `unresolved-unreviewed`로 실패한다.
 - 문서 전용 낡은 서술 정리: `docs/cross-oss-integration-contracts.md` 후속 작업 1-2를 완료로 표시, manager ADR 인덱스의 ADR-0009 행을 ADR 상태와 일치, manager `product-requirements.md`의 Overview/Services 서술 정정, `docs/duckdb-phase1-design.md` 6.2절에 날짜 표기 업데이트 노트 추가(+ `-ko`).
 - 외부 HTTP API 오프라인 참조 추출기 라이브러리(#77 일부): `scripts/api_extract.py`(커서/Link/오프셋 페이지네이션과 루프·최대 페이지 가드, 멱등 메서드 한정 `Retry-After` 준수 유한 재시도(sleep/RNG 주입), 결정론적 재생 키, `check-api-contract-drift.py` 스키마 프로파일을 재사용하는 순수 accept/quarantine/fail 판정, URL 마스킹이 있는 주입형 인증 제공자, 타임아웃, 크기 상한, TLS 검증 기본 켜짐, 동일 origin 리다이렉트)와 프로세스 내 mock 서버를 쓰는 `tests/test_api_extract.py`가 `make validate`에 포함된다. Airflow 통합, Kubernetes Secret 주입, Bronze 기록, 실제 API는 없다(docs/source-onboarding-and-intake-ko.md 4.3.4절).
 - 수집 실행 레코드 계약과 오프라인 대사 비교기(#82 일부): `contracts/intake/run-record.schema.json`, `scripts/intake_reconcile.py`(판정 matched/missing/duplicate/partial/checksum_mismatch/snapshot_mismatch, 허용 오차 기본 0은 아직 제안인 OD-INT-4 옵션 A이며 cdc 과소 수신에만 최대 5퍼센트, quarantined/mismatch_flagged/pending/unverified 판정, 허용되지 않는 상태 조합과 형식 오류 레코드는 종료 코드 2로 fail closed), fixture를 포함한 `tests/test_intake_reconcile.py`가 `make validate`에 포함된다. 아직 실행 레코드를 발행하는 곳과 실제 Iceberg 조회는 없다(docs/source-onboarding-and-intake-ko.md 4.5.4절).

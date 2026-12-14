@@ -1,5 +1,6 @@
 """Conservative SQL subset parser; no execution or external dependencies."""
 
+import hashlib
 import re
 
 TOKEN = re.compile(r"--[^\n]*|/\*[\s\S]*?\*/|'(?:[^']|'')*'|`(?:[^`]|``)*`|\"(?:[^\"]|\"\")*\"|[A-Za-z_][\w$]*|\d+(?:\.\d+)?|\s+|.")
@@ -233,3 +234,14 @@ def parse(sql):
             result['statement'] = index + 1
             results.append(result)
     return results
+
+
+def statement_hash(statement):
+    """sha256 of the normalised statement exactly as the extractor sees it (comments and
+    whitespace dropped, keywords/identifiers lower-cased, quoted tokens verbatim)."""
+    return hashlib.sha256(' '.join(statement).encode('utf-8')).hexdigest()
+
+
+def statement_hashes(sql):
+    """{1-based statement index (same numbering as parse()): hash} for every statement."""
+    return {index + 1: statement_hash(statement) for index, statement in enumerate(split(tokens(sql), ';'))}

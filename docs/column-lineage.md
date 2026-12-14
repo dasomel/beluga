@@ -89,8 +89,14 @@ python3 tests/test_column_lineage_impact.py
   `source-map-invalid`. **fail-closed 규칙**: 보고서는 unknown 출력의 sources를 비우므로 pii 컬럼이 그
   경로로 흐르는지 알 수 없다. 따라서 모든 미해석(unknown) 경로는 대상 분류와 무관하게 실패하며,
   `policies/column-lineage-sources.yaml`의 `unresolved_allowlist`에 명시 검토 항목(`path`+`target`
-  [+`column`], `reviewed: true`, 비어 있지 않은 `reason`)이 있을 때만 통과한다(`note:`로 출력). 보고서에
-  나타나지 않는 낡은 항목은 `allowlist-stale`로 실패하고, 민감 레지스트리 테이블을 향한 항목은 허용 목록에
+  [+`column`], `statement_sha256`, `reviewed: true`, 비어 있지 않은 `reason`)이 있을 때만 통과한다(`note:`로 출력).
+  항목은 검토한 **정확한 문장**에 고정된다: `statement_sha256`은 추출기가 보는 정규화 문장(주석·공백 제거,
+  키워드·식별자 소문자, 따옴표 토큰은 원문; `scripts/lineage/sql_lineage.py`의 `statement_hash`)의 sha256이다.
+  리뷰어는 문장을 검토한 뒤 `python3 scripts/ci/check-column-lineage-sensitivity.py --print-hashes`가 출력하는
+  값을 붙여 넣는다(실패 메시지에도 해시가 나온다). 해시가 없거나 형식이 틀리면 `allowlist-invalid`, 같은
+  파일·대상에 문장을 하나 더 추가(예: 중첩 `INSERT ... SELECT`)하거나 검토한 문장을 수정하면 해시가
+  달라져 해당 엣지는 `unresolved-unreviewed`, 옛 항목은 `allowlist-stale`로 실패해 재검토가 강제된다.
+  보고서에 나타나지 않는(해시가 맞는 엣지가 없는) 낡은 항목은 `allowlist-stale`로 실패하고, 민감 레지스트리 테이블을 향한 항목은 허용 목록에
   있어도 `unresolved-sensitive`로 실패한다. 현재 허용 항목은 shop-schema의 시드용 `orders`
   (리터럴 시드 행과 대상 테이블 자체만 읽음, 파일 확인) 하나다.
   한계: 지원 SQL의 출력 값 의존성만 본다(행 선택·마스킹 안전성 아님). 보고서에 없는 dbt 모델·미지원

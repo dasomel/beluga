@@ -23,11 +23,19 @@ datasets:
 # sensitivity check (a pii column could be flowing through it). An entry must
 # match the statement file + target dataset (+ column for a single unknown
 # output; omit `column` for a whole unsupported statement), carry
-# `reviewed: true` and a `reason`. An entry matching no unresolved edge fails
-# as stale. An allowlisted edge into a sensitive registry table still fails.
+# `reviewed: true`, a `reason` and `statement_sha256`: the sha256 of the exact
+# reviewed statement (normalised text as the extractor sees it). Get it after
+# reviewing the statement with
+#   python3 scripts/ci/check-column-lineage-sensitivity.py --print-hashes
+# An entry without a valid hash is invalid; an edited statement (new hash) or an
+# additional unknown statement under the same path/target is not covered and
+# fails as unresolved-unreviewed, and the old entry fails as stale. An entry
+# matching no unresolved edge fails as stale. An allowlisted edge into a
+# sensitive registry table still fails.
 unresolved_allowlist:
   - path: gitops/charts/beluga-data/files/shop-schema.sql
     target: orders
+    statement_sha256: 769eba874889a5b36d1129180f0a4d4e121ad0fd9edd10bffb0e6abbd2c63e29
     reviewed: true
     reason: >-
       PostgreSQL seed INSERT ... SELECT * FROM (VALUES ...) WHERE NOT EXISTS
