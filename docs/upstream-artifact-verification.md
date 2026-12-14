@@ -1063,7 +1063,7 @@ This section supersedes the rows and statements below where they disagree; secti
     and an unresolved Python splice (`*x`, rendered as `${PYSPLICE[@]}`) fail, except a splice into a Python
     `helm template` (the D-UPS-21 render exemption, kept). (5) When a command has more than two positionals (helm takes
     at most a release and a chart), every variable or command-substitution word among them fails, wherever it stands
-    (shell lines and Python command lists or wrapper calls; not Python string constants, whose holes are message
+    (a word holding an unescaped backtick substitution anywhere, quoted or not, counts as one; shell lines and Python command lists or wrapper calls; not Python string constants, whose holes are message
     text). (6) A helm command inside backticks or `$( ... )`/`<( ... )`, the script of `sh|bash|zsh|dash|ksh|ash -c`
     (also `-ec`, `-lc`, `-euo pipefail -c`, `--norc -c`, `-c -- '...'`), a `<<<` here-string and the words after `eval`
     are parsed as their own lines. (7) Backstop: a shell or Makefile line whose text (quoted strings included) holds
@@ -1074,8 +1074,8 @@ This section supersedes the rows and statements below where they disagree; secti
     override in an unparsed shell string" (a string piped to a shell, `vagrant ssh -c '...'`, `ssh host "helm ..."`, a
     log message that spells out such a command). (8) A line whose text has a variable expansion or a command
     substitution as the command word of `install|upgrade|template` (`$HELM`, `"${HELM}"`, `${HELM:-helm}`, a Makefile
-    `$(HELM)` or `$$(which helm)`, `$(which helm)`, `"$(command -v helm)"`, `` `which helm` ``; any variable name or
-    substitution body), optionally followed by global flag words and their values (`-n ns`, `--debug`), and also an
+    `$(HELM)` or `$$(which helm)`, `$(which helm)`, `"$(command -v helm)"`, `` `which helm` ``, a positional or
+    special parameter `$1`-`$9`, `${N}`, `$@`, `$*`; any variable name or substitution body), optionally followed by global flag words and their values (`-n ns`, `--debug`), and also an
     override flag word fails as "helm held in a variable"; without an override flag word the command is read as a
     literal `helm` one, so rules 4 and 5 apply to its words (`$HELM upgrade x c ${SETS}`, `"$@"`, an unresolved
     array splice fail). Keys are read as helm's strvals parser reads
@@ -1173,13 +1173,33 @@ This section supersedes the rows and statements below where they disagree; secti
     and 1 must-pass check; all 14 must-fail subtests pass the `3d951bb` gate and all 7 must-pass forms pass it. The
     suite now holds 124 shell, 10 Makefile and 15 Python must-fail forms and 40 shell, 5 Makefile and 8 Python
     must-pass forms.
+  - *Follow-up (#103, after `80f24f7`):* rule 5 read a word as variable only when it started with `$`, and shlex
+    splits a backtick substitution at its blanks, so a backtick word after the chart passed (``helm upgrade x c
+    `printf -- '--%s image.tag=v2' set` ``, also after `$(which helm)` through rule 8's literal re-read, quoted, inside
+    a word, on a continuation line, in a Makefile recipe); rule 8's command word did not take a positional parameter
+    (`"$1" upgrade x c --set image.tag=v2`, `${1} upgrade ...`, `$1 install ...`, `"$@"`, `$*`). Each unescaped
+    backtick substitution outside single quotes is now rendered as one `` $`...` `` placeholder inside its word before
+    tokenizing, and a word holding it is a variable word for rule 5 (helm inside the backticks is still parsed from the
+    line's text by rule 6); rule 8 also takes `$1`-`$9`, `${N}`, `$@` and `$*` as the command word. 19 must-fail
+    subtests (18 shell, 1 Makefile) and 4 must-pass forms (a backtick release with a chart only, a quoted `$1` without
+    overrides, single-quoted and escaped backticks in a value) cover these, and the gate self-test gains 4 must-fail
+    and 1 must-pass check. 12 of the 19 must-fail subtests (11 shell, 1 Makefile) pass the `80f24f7` gate; the other 7
+    are regression tests for forms already closed but untested (`$(which helm) --kube-context=a upgrade ...`, line
+    continuation with literal and substituted helm, `sudo`/`env` prefixes before `helm`, `$HELM` and
+    `$(which helm)`); all 4 must-pass forms pass it. The suite now holds 142 shell, 11 Makefile and 15 Python must-fail
+    forms and 44 shell, 5 Makefile and 8 Python must-pass forms.
   - *What it does not prove:* the images a chart renders from its own defaults (inventoried, D-UPS-17/D9); a scalar
     variable in a release or chart position, or holding a flag word placed where a value is expected; a non-literal
     value of a non-image key (helm splits `--set` values at commas after the shell expands them, so
     `--set "baseDomain=${BASE_DOMAIN}"` could add a key if the variable held one; the repository's two such values
     come from cluster configuration); a helm binary held in a variable or reached through a command substitution whose
     subcommand is not a literal word after the global flags (`$HELM "$SUB" ...`), or a substitution nested deeper than
-    one level of parentheses; helm in Python outside
+    one level of parentheses (`$(a $(b $(c))) upgrade ...`) or a backtick nested in a backtick; rule 8's literal
+    re-read parses the whole line again for each variable command word on it, so its cost is quadratic in their number
+    on one pathological line (400 take about 1 s; the repository's lines hold at most one, so this is a speed limit,
+    not a bypass); fail-closed side effect: any variable
+    command word followed by flag words and `install` with `-f` on the line, such as `$PY -m pip install -f URL pkg`,
+    fails as helm held in a variable (the repository has none); helm in Python outside
     a command list, wrapper call or string; arguments appended to a Python `helm template` head (D-UPS-21 render
     exemption) and, as for kubectl, a Python helm list extended after the fact (`+ get()`, `.append(t)`); a helm
     name the lexer does not see as `helm` (`he''lm`, an alias, `helm3`); a command string held in a variable
