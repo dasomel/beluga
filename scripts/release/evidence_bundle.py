@@ -456,9 +456,13 @@ def check_release_workflow(path: Path = REPO_ROOT / RELEASE_WORKFLOW) -> None:
       * no run script anywhere in the workflow uploads, edits or deletes release assets (`gh release upload|edit|
         delete|delete-asset`, `gh api` on releases, `uploads.github.com`), runs a second `gh release create`, or uses
         a release or github-script action;
-      * the release job has no job-level `container:` (its steps would run in an image this check does not read), no
-        step with a `shell:` other than `bash` (only bash scripts are read as shell words) and no local action
-        (`uses: ./...`, whose code this check does not read).
+      * every job and step key is lower-case (GitHub reads keys case-insensitively, this check compares them
+        exactly, so `Container:` or `Uses:` could otherwise slip past), and `uses:` values are stripped of
+        surrounding whitespace before they are compared;
+      * the release job has no job-level `container:` or `services:` (its steps, or containers beside them, would run
+        an image this check does not read), no step with a `shell:` other than `bash` (only bash scripts are read as
+        shell words), no local action (`uses: ./...`) and no Docker action (`uses: docker://...`), whose code this
+        check does not read.
     Limits: static reading only. Deliberately obfuscated commands are not resolved: a quoted fragment (`"up"load`),
     a command held in a variable (`G=gh; $G ...`), `eval`, base64 or a script file. Local actions and non-bash
     steps in the gate job are not inspected. The run-time `same-run` comparison still refuses a published release
@@ -491,6 +495,16 @@ def check_release_workflow(path: Path = REPO_ROOT / RELEASE_WORKFLOW) -> None:
     def runs(step: dict) -> str:
         return step.get("run") if isinstance(step.get("run"), str) else ""
 
+    def uses_of(step: dict) -> str:
+        return str(step.get("uses", "")).strip()
+
+    for name, body in jobs.items():
+        for where, what in [(body, f"job {name!r}"), *((step, f"a step of job {name!r}") for step in body["steps"])]:
+            mixed = sorted(key for key in map(str, where) if key != key.lower())
+            if mixed:
+                raise EvidenceError(f"{path}: {what} has non-lower-case key(s) {mixed}; GitHub reads keys "
+                                    f"case-insensitively but this check compares them exactly (D-UPS-27)")
+
     for where in (doc, job):
         if "defaults" in where:
             raise EvidenceError(f"{path}: `defaults` would change every run step's shell or directory (D-UPS-27)")
@@ -501,16 +515,20 @@ def check_release_workflow(path: Path = REPO_ROOT / RELEASE_WORKFLOW) -> None:
         hooks = SHELL_ENV_HOOKS & set(map(str, env or {}))
         if hooks:
             raise EvidenceError(f"{path}: `env` sets shell start-up hook {sorted(hooks)} (D-UPS-27)")
-    if "container" in job:
-        raise EvidenceError(f"{path}: the release job must not set a job-level `container:`; its steps would run in an "
-                            f"image this check does not read (D-UPS-27)")
+    for key in ("container", "services"):
+        if key in job:
+            raise EvidenceError(f"{path}: the release job must not set a job-level `{key}:`; it would run an image "
+                                f"this check does not read (D-UPS-27)")
     for step in steps:
         if "shell" in step and step.get("shell") != "bash":
             raise EvidenceError(f"{path}: release step {step.get('name')!r} uses `shell: {step.get('shell')}`; only "
                                 f"bash run scripts are read as shell words (D-UPS-27)")
-        if str(step.get("uses", "")).startswith("./"):
+        if uses_of(step).startswith("./"):
             raise EvidenceError(f"{path}: release step {step.get('name')!r} uses local action {step.get('uses')!r}, "
                                 f"whose code this check does not read (D-UPS-27)")
+        if uses_of(step).lower().startswith("docker://"):
+            raise EvidenceError(f"{path}: release step {step.get('name')!r} uses Docker action {step.get('uses')!r}, "
+                                f"whose image this check does not read (D-UPS-27)")
     if not set(map(str, job.get("env") or {})) <= RELEASE_JOB_ENV:
         raise EvidenceError(f"{path}: release job `env` may only set {sorted(RELEASE_JOB_ENV)} (D-UPS-27)")
     for step in steps:
@@ -521,7 +539,7 @@ def check_release_workflow(path: Path = REPO_ROOT / RELEASE_WORKFLOW) -> None:
     # Workflow-wide: the one `gh release create` is the only release write.
     creates = []
     for job_name, step in all_steps:
-        uses = str(step.get("uses", "")).lower()
+        uses = uses_of(step).lower()
         if "release" in uses.split("@")[0] or uses.startswith("actions/github-script@"):
             raise EvidenceError(f"{path}: action {step.get('uses')!r} could publish release assets (D-UPS-27)")
         script = runs(step)
@@ -541,7 +559,7 @@ def check_release_workflow(path: Path = REPO_ROOT / RELEASE_WORKFLOW) -> None:
                                     f"(D-UPS-27)")
 
     # Release job: offline verify -> attest -> attestation verify -> publish, consecutive, publish last.
-    attest = [i for i, step in enumerate(steps) if str(step.get("uses", "")).startswith(ATTEST_ACTION)]
+    attest = [i for i, step in enumerate(steps) if uses_of(step).startswith(ATTEST_ACTION)]
     if len(attest) != 1:
         raise EvidenceError(f"{path}: release job needs exactly one {ATTEST_ACTION} step, found {len(attest)}")
     a = attest[0]

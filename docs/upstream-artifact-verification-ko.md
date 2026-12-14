@@ -1126,6 +1126,10 @@
     스크립트 명령이나 `cd`, `defaults`, `env`의 셸 시작 훅, 릴리스 잡의 `GITHUB_ENV`/`GITHUB_PATH` 쓰기, 추가 잡(음성
     사례 38건). 두 번째 후속(#660 리뷰): 릴리스 잡의 잡 수준 `container:`, `bash`가 아닌 단계 `shell:`, 로컬 액션
     (`uses: ./...`)도 실패한다. 검사가 이들을 읽지 않기 때문이다(음성 사례 4건 추가; 명시적 `shell: bash`는 통과).
+    세 번째 후속(#662 리뷰): GitHub은 키를 대소문자 구분 없이 읽지만 검사는 정확히 비교하므로 모든 잡의 잡·단계 키는
+    소문자여야 한다(`Container:`, `Uses:`, `If:`). 릴리스 잡은 잡 수준 `services:`와 Docker 액션(`uses: docker://...`)도
+    실패하며, `uses:` 값은 모든 비교 전에 앞뒤 공백을 잘라 `"  ./x"`도 로컬 액션으로 본다(음성 사례 10건 추가; 공백이
+    붙은 증명 `uses:`는 여전히 통과).
     남은 한계: 의도적으로 난독화한 명령은 해석하지 않는다(`"up"load` 같은 따옴표 조각, `G=gh; $G ...` 같은 변수에 담은
     명령, `eval`, base64, 스크립트 파일). gate 잡의 로컬 액션과 bash가 아닌 단계는 검사하지 않는다. 실행 시점의
     `same-run` 비교가 여전히 이 실행의 번들과 자산이 다른 게시 릴리스를 유지하지 않으므로, 증명되지 않은 추가 자산은
@@ -1165,7 +1169,9 @@
     `latest`를 포함하는 라벨은 모두 실패하고(`latest-foo`도), GitHub 호스티드 계열(`ubuntu*`, `macos*`, `windows*`,
     대소문자 무시) 라벨은 버전 형식(`ubuntu-NN.NN[-arm]`, `macos-NN[-...]`, `windows-NN[NN][-...]`)이어야 하므로
     `ubuntu-slim`, `ubuntu`, `macos-large`는 실패한다. `self-hosted`를 담은 리터럴 `runs-on` 목록은 계열 규칙을
-    건너뛰고(`[self-hosted, windows]`), 그 밖의 사용자 정의 라벨은 그대로 둔다.
+    건너뛰고(`[self-hosted, windows]`), 그 밖의 사용자 정의 라벨은 그대로 둔다. 세 번째 후속(#662 리뷰): 그런 목록에서
+    매트릭스로 해석된 라벨(`[self-hosted, "${{ matrix.os }}"]`)도 계열 규칙을 건너뛴다(이전에는 계열 규칙을 받았다).
+    `latest` 규칙은 여전히 적용된다(테스트 1건 추가, 총 44건).
   - *테스트:* `tests/test_harden_runner_policy.py`(새 사례 17건, 총 41건, `make validate`): 문자열·목록·매핑의 떠다니는
     라벨(`macos-latest-xlarge`, 대소문자 혼용 포함); 명시적 라벨; `ubuntu-latest`인 매트릭스 레그와 `include` 항목; 해석할
     수 없는 표현식(`inputs`, 매트릭스 없음, `fromJSON` 매트릭스, 없는 경로); `runs-on` 없음; 베이스라인에 있는 잡도 검사;
@@ -1230,8 +1236,8 @@ apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증
    digest와 함께 나열하며(태그만 있는 것은 표시, 해시 없음), 검증이 둘 다 체크아웃에서 다시 계산하고, 증명이
    `SHA256SUMS`와 다른 모든 자산을 덮는다(위 D-UPS-27 항목 참고).
 19. **D-UPS-28(#103):** 모든 CI 잡이 명시적 러너 라벨(`ubuntu-latest` 대신 `ubuntu-26.04`)을, 모든 `actions/setup-node`
-   단계가 명시적 Node 메이저(`22`)를 쓰며, Harden-Runner 정책 게이트가 `-latest`를 포함하는 라벨과 `N`·`N.N.N` 외의 Node
-   값을 거부한다. 정확한 Node 고정은 5절의 소유자 결정 D10을 기다린다(위 D-UPS-28 항목 참고).
+   단계가 명시적 Node 메이저(`22`)를 쓰며, Harden-Runner 정책 게이트가 `latest`를 포함하는 모든 라벨, 버전 없는 GitHub
+   호스티드 `ubuntu*`/`macos*`/`windows*` 라벨(`ubuntu-slim` 등), `N`·`N.N.N` 외의 Node 값을 거부한다. 정확한 Node 고정은 5절의 소유자 결정 D10을 기다린다(위 D-UPS-28 항목 참고).
 20. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
 
 ### D-UPS-8: Pod 시작 시 해시 검증 Python 잠금 파일 (2026-12-03)
@@ -1297,7 +1303,7 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 | Trivy | `trivy-action`(SHA 고정)으로 `v0.70.0`; Trivy의 취약점/검사 데이터베이스는 실행 시점에 가져오며 이 저장소가 고정하지 않음 | [`sast.yml:108-111`](../.github/workflows/sast.yml#L108-L111), 에어갭 페이지 [S6] |
 | manager seam | 레포 내 `manager/` 트리에서 `npm ci`(D-MONO-2: 고정된 외부 체크아웃 없음, 두 워크플로가 같은 트리 사용); 락 파일은 `manager/package-lock.json`. 이전 고정 체크아웃 감사의 줄 참조는 더 이상 유효하지 않음. 프로덕션 의존성은 릴리스 SBOM에 포함(`beluga:scope=manager-runtime`, D-UPS-12)되고 dev 의존성은 포함되지 않음. 타입 전용 `devOptional` 패키지(예: `@types/*`, `csstype`)는 선택 규칙이 라이선스 게이트(`check-license-policy.mjs`)와 같으므로 포함되며 `scope: optional`로 표시됨. `manager-ci.yml`의 `cyclonedx-npm` SBOM은 CI 아티팩트이며 릴리스 번들의 일부가 아님 | [`ci.yml`](../.github/workflows/ci.yml), [`release.yml`](../.github/workflows/release.yml) |
 | Node | `actions/setup-node` 단계 4개 모두 `node-version: '22'`(명시적 메이저; 패치는 가장 새로운 22.*만 두는 러너 toolcache를 따라 떠다님); `check-harden-runner-policy.py`가 `N` 또는 `N.N.N`을 요구(D-UPS-28). 정확한 고정은 5절의 소유자 결정 D10 필요 | [`ci.yml:119`](../.github/workflows/ci.yml#L119), [`manager-ci.yml:120`](../.github/workflows/manager-ci.yml#L120), [`:169`](../.github/workflows/manager-ci.yml#L169), [`release.yml:120`](../.github/workflows/release.yml#L120) |
-| 러너 이미지 | 명시적 라벨 `ubuntu-26.04`(이전 `ubuntu-latest`; ARM 레그는 `ubuntu-24.04-arm`), `*-latest` 라벨 금지(D-UPS-28). 라벨 뒤의 호스티드 이미지는 여전히 대략 매주 갱신되므로 그 내용은 고정되지 않음 | [`ci.yml:19`](../.github/workflows/ci.yml#L19) |
+| 러너 이미지 | 명시적 라벨 `ubuntu-26.04`(이전 `ubuntu-latest`; ARM 레그는 `ubuntu-24.04-arm`), `latest`를 포함하는 라벨과 버전 없는 GitHub 호스티드 `ubuntu*`/`macos*`/`windows*` 라벨 금지(D-UPS-28). 라벨 뒤의 호스티드 이미지는 여전히 대략 매주 갱신되므로 그 내용은 고정되지 않음 | [`ci.yml:19`](../.github/workflows/ci.yml#L19) |
 | 이그레스 제어 | D-CI-EGRESS-1: `.github/workflows/*.yml`의 모든 잡이 `step-security/harden-runner`로 시작하며, 모든 잡이 `host:port` 허용 목록과 `egress-policy: block`을 쓴다(정적으로 도출; 태그 전용 `release.yml` 잡 두 개의 목록은 릴리스 실행 두 건의 audit 로그에서 가져옴); [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml)은 비어 있음; `check-harden-runner-policy.py`가 `make validate`에서 형태를 강제 | [`ci.yml:24`](../.github/workflows/ci.yml#L24), [`release.yml:38`](../.github/workflows/release.yml#L38), [`:153`](../.github/workflows/release.yml#L153), [`sast.yml:22`](../.github/workflows/sast.yml#L22), [`supply-chain.yml:27`](../.github/workflows/supply-chain.yml#L27) |
 | 업데이트 쿨링 | Dependabot은 `github-actions`(`/`), `npm`(`/manager`), `docker`(`/demo/clickstream-gen`, `/manager/packages/domain-api`, `/manager/packages/web`, `/images/flink`의 Dockerfile; semver-major 무시, `/demo/clickstream-gen`은 `python` semver-minor도 무시), 모두 주간, `cooldown.default-days: 14`; `images/dbt/Dockerfile`, `pip`, `helm` 항목 없음; 보안 패치는 수동 처리 (G17) | [`dependabot.yml:7-17`](../.github/dependabot.yml#L7-L17), [`:20-30`](../.github/dependabot.yml#L20-L30), [`:34-49`](../.github/dependabot.yml#L34-L49), [`:51-85`](../.github/dependabot.yml#L51-L85) |
 

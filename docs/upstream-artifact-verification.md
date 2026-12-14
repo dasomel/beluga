@@ -1326,7 +1326,11 @@ This section supersedes the rows and statements below where they disagree; secti
     `defaults`, a shell start-up hook in `env`, a `GITHUB_ENV`/`GITHUB_PATH` write in the release job or an extra
     job (38 negative cases). Second follow-up (review of #660): the release job also fails on a job-level
     `container:`, a step `shell:` other than `bash` and a local action (`uses: ./...`), because the check reads none
-    of them (4 more negative cases; an explicit `shell: bash` passes). Residual limits: deliberately obfuscated
+    of them (4 more negative cases; an explicit `shell: bash` passes). Third follow-up (review of #662): job and step
+    keys must be lower-case in every job, because GitHub reads them case-insensitively and the check compares them
+    exactly (`Container:`, `Uses:`, `If:`); the release job also fails on job-level `services:` and a Docker action
+    (`uses: docker://...`); `uses:` values are stripped before every comparison, so `"  ./x"` is still a local
+    action (10 more negative cases; a padded attest `uses:` still passes). Residual limits: deliberately obfuscated
     commands are not resolved (a quoted fragment such as `"up"load`, a command in a variable such as
     `G=gh; $G ...`, `eval`, base64, a script file); local actions and non-bash steps in the gate job are not
     inspected. The run-time `same-run` comparison still refuses to keep a published release whose assets differ from
@@ -1372,7 +1376,9 @@ This section supersedes the rows and statements below where they disagree; secti
     fails (`latest-foo` too), and a label in a GitHub-hosted family (`ubuntu*`, `macos*`, `windows*`,
     case-insensitive) must be versioned (`ubuntu-NN.NN[-arm]`, `macos-NN[-...]`, `windows-NN[NN][-...]`), so
     `ubuntu-slim`, `ubuntu` and `macos-large` fail. A literal `runs-on` list that contains `self-hosted` skips the
-    family rule (`[self-hosted, windows]`), and other custom labels are left alone.
+    family rule (`[self-hosted, windows]`), and other custom labels are left alone. Third follow-up (review of #662):
+    the skip also covers matrix-resolved labels in such a list (`[self-hosted, "${{ matrix.os }}"]`), which were
+    still put through the family rule; the `latest` rule still applies to them (1 more test, 44 total).
   - *Tests:* `tests/test_harden_runner_policy.py` (17 new cases, 41 total, in `make validate`): floating labels as
     string, list and mapping (including `macos-latest-xlarge` and mixed case); explicit labels; a matrix leg and an
     `include` entry with `ubuntu-latest`; unresolvable expressions (`inputs`, missing matrix, `fromJSON` matrix,
@@ -1446,8 +1452,9 @@ manager, not by this repository). The Vagrant box is pinned and checked against 
    image pin with its digest (tag-only ones marked, no hash), verify recomputes both from the checkout, and the
    attestation covers `SHA256SUMS` with every other asset (see the D-UPS-27 bullet above).
 19. **D-UPS-28 (#103):** every CI job names an explicit runner label (`ubuntu-26.04` instead of `ubuntu-latest`) and
-   every `actions/setup-node` step an explicit Node major (`22`); the Harden-Runner policy gate rejects labels
-   containing `-latest` and Node values other than `N` or `N.N.N`. An exact Node pin waits on owner decision D10 in section 5
+   every `actions/setup-node` step an explicit Node major (`22`); the Harden-Runner policy gate rejects any label
+   containing `latest`, unversioned GitHub-hosted `ubuntu*`/`macos*`/`windows*` labels (such as `ubuntu-slim`) and
+   Node values other than `N` or `N.N.N`. An exact Node pin waits on owner decision D10 in section 5
    (see the D-UPS-28 bullet above).
 20. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
    which would remove the last exception.
@@ -1517,7 +1524,7 @@ observation, not a stable fact.
 | Trivy | `v0.70.0` via `trivy-action` (SHA-pinned); Trivy's vulnerability/check databases are fetched at run time and are not pinned by this repository | [`sast.yml:108-111`](../.github/workflows/sast.yml#L108-L111), air-gap page [S6] |
 | manager seam | `npm ci` in the in-repo `manager/` tree (D-MONO-2: no pinned external checkout; both workflows use the same tree); the lock file is `manager/package-lock.json`. Line references from the earlier pinned-checkout audit no longer apply. Production dependencies are in the release SBOM (`beluga:scope=manager-runtime`, D-UPS-12); dev dependencies are not. Type-only `devOptional` packages (e.g. `@types/*`, `csstype`) are included because the selection matches the license gate (`check-license-policy.mjs`), and are marked `scope: optional`. The `cyclonedx-npm` SBOM from `manager-ci.yml` is a CI artifact, not part of the release bundle | [`ci.yml`](../.github/workflows/ci.yml), [`release.yml`](../.github/workflows/release.yml) |
 | Node | `node-version: '22'` (explicit major; the patch floats with the runner toolcache, which keeps only the newest 22.*) in all four `actions/setup-node` steps; `check-harden-runner-policy.py` requires `N` or `N.N.N` (D-UPS-28). An exact pin needs owner decision D10 in section 5 | [`ci.yml:119`](../.github/workflows/ci.yml#L119), [`manager-ci.yml:120`](../.github/workflows/manager-ci.yml#L120), [`:169`](../.github/workflows/manager-ci.yml#L169), [`release.yml:120`](../.github/workflows/release.yml#L120) |
-| Runner image | Explicit label `ubuntu-26.04` (was `ubuntu-latest`; ARM legs `ubuntu-24.04-arm`), no `*-latest` label allowed (D-UPS-28). The hosted image behind the label still updates about weekly, so its content is not pinned | [`ci.yml:19`](../.github/workflows/ci.yml#L19) |
+| Runner image | Explicit label `ubuntu-26.04` (was `ubuntu-latest`; ARM legs `ubuntu-24.04-arm`), no label containing `latest` and no unversioned GitHub-hosted `ubuntu*`/`macos*`/`windows*` label allowed (D-UPS-28). The hosted image behind the label still updates about weekly, so its content is not pinned | [`ci.yml:19`](../.github/workflows/ci.yml#L19) |
 | Egress control | D-CI-EGRESS-1: every job in `.github/workflows/*.yml` starts with `step-security/harden-runner`; all jobs use `egress-policy: block` with a `host:port` allow-list (derived statically, except the two tag-only `release.yml` jobs, whose lists come from the audit logs of two release runs); [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml) is empty; `check-harden-runner-policy.py` enforces the shape in `make validate` | [`ci.yml:24`](../.github/workflows/ci.yml#L24), [`release.yml:38`](../.github/workflows/release.yml#L38), [`:153`](../.github/workflows/release.yml#L153), [`sast.yml:22`](../.github/workflows/sast.yml#L22), [`supply-chain.yml:27`](../.github/workflows/supply-chain.yml#L27) |
 | Update cooling | Dependabot `github-actions` (`/`), `npm` (`/manager`) and `docker` (Dockerfiles in `/demo/clickstream-gen`, `/manager/packages/domain-api`, `/manager/packages/web`, `/images/flink`; semver-major ignored, plus `python` semver-minor for `/demo/clickstream-gen`), all weekly with `cooldown.default-days: 14`; no entry for `images/dbt/Dockerfile`, `pip` or `helm`; security patches handled manually (G17) | [`dependabot.yml:7-17`](../.github/dependabot.yml#L7-L17), [`:20-30`](../.github/dependabot.yml#L20-L30), [`:34-49`](../.github/dependabot.yml#L34-L49), [`:51-85`](../.github/dependabot.yml#L51-L85) |
 
