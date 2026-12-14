@@ -4,7 +4,8 @@
 Fixtures are tiny temp workflow directories plus a baseline. Negative cases: audit without a
 baseline entry, missing/empty allowed-endpoints, any wildcard, a conditional harden-runner step, a container job, malformed
 endpoints, harden-runner not first, no harden-runner, unpinned action, stale and malformed
-baseline entries. D-UPS-28: floating runner labels (`*-latest`, also through a matrix),
+baseline entries. D-UPS-28: floating runner labels (`*-latest`, any `latest`, unversioned
+hosted labels such as `ubuntu-slim`, also through a matrix),
 unresolvable runs-on expressions, and non-exact setup-node versions (`22`, `22.x`, `lts/*`,
 `check-latest`, other `node-version-file` contents) fail; explicit labels, a Node major `N` and an
 exact `N.N.N` pass.
@@ -180,8 +181,21 @@ class HardenRunnerPolicyTest(unittest.TestCase):
             with self.subTest(label=label):
                 self.assert_fails(Case({"w.yml": workflow(hr(), runs_on=label)}).run(), "floats")
 
+    def test_unversioned_hosted_runner_fails(self):
+        for label in ("ubuntu-slim", "ubuntu", "Ubuntu-Slim", "ubuntu-26", "ubuntu-26.04-slim", "macos",
+                      "macos-large", "windows", "windows-server", "latest-foo", "foo-latest-bar",
+                      "[ubuntu-slim]", "[self-hosted, linux-latest]", "{group: g, labels: ubuntu-slim}"):
+            with self.subTest(label=label):
+                self.assert_fails(Case({"w.yml": workflow(hr(), runs_on=label)}).run(), "floats")
+
+    def test_matrix_unversioned_hosted_runner_fails(self):
+        bad = workflow(hr(), runs_on="${{ matrix.platform.runner }}", extra=MATRIX.format(amd="ubuntu-slim"))
+        self.assert_fails(Case({"w.yml": bad}).run(), "floats")
+
     def test_exact_runner_passes(self):
-        for label in ("ubuntu-26.04", "ubuntu-24.04-arm", "[self-hosted, linux]"):
+        for label in ("ubuntu-26.04", "ubuntu-24.04-arm", "Ubuntu-26.04", "macos-15", "macos-15-xlarge",
+                      "windows-2025", "windows-11-arm", "[self-hosted, linux]", "[self-hosted, windows]",
+                      "[self-hosted, macOS, ARM64]", "my-custom-runner", "{group: g, labels: ubuntu-26.04}"):
             with self.subTest(label=label):
                 self.assertEqual(Case({"w.yml": workflow(hr(), runs_on=label)}).run(), [])
 
