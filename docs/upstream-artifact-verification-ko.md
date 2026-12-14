@@ -756,8 +756,9 @@
     `dict(...)`,
     컴프리헨션, 함수 반환값으로 만든 뒤 적용하는 컨테이너 dict, 두 번째 변수나 호출을 거쳐 `containers` 아래 놓인 `name`
     키 없는 컨테이너 dict(`cs = [c]; {"containers": cs}`, `spec.setdefault("containers", []).append(c)`,
-    `spec["containers"][0] = c`), 허용된 `helm template`/`kubectl get` 머리에 덧붙인 인자(`helm --set image=...`는 전처럼
-    게이트가 주장하는 범위 밖). 변경은 파일 전체에서 이름으로 리스트에 묶인다(보수적: 다른 함수의 같은 이름 리스트는
+    `spec["containers"][0] = c`), 허용된 `helm template`/`kubectl get` 머리에 덧붙인 인자(`helm --set image=...`는 아래
+    D-UPS-25 전까지 게이트가 주장하는 범위 밖이었다. D-UPS-25는 helm 명령 줄에 보이는 값 재정의를 검사하며, Python
+    `helm template` 머리에 덧붙인 인자는 여전히 보지 않는다). 변경은 파일 전체에서 이름으로 리스트에 묶인다(보수적: 다른 함수의 같은 이름 리스트는
     실패만 더할 수 있음); 리터럴 아닌 값으로의 재바인딩만 리스트를 묶는 함수 안으로 한정한다.
 - **D-UPS-22, Python 명령 래퍼(#103, 2026-12-14):** D-UPS-21이 남긴 래퍼 한계를 닫는다. fail closed이며 버전·태그·digest
   변경도 `VERSIONS.md` 행 추가도 없다. 저장소의 어떤 호출도 우회가 아니었다.
@@ -872,7 +873,115 @@
     in [...])`), 래퍼 안에서 컴프리헨션으로 다시 만든 매개변수(`[a for a in args]`, `*(a for a in args)`)는 불투명하게
     남으며 앞의 알려진 단어에 이미지 플래그가 없으면 통과한다. 그 밖의 D-UPS-23 한계는 그대로다.
 
-**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13·D-UPS-15·D-UPS-16·D-UPS-17·D-UPS-18·D-UPS-19·D-UPS-20·D-UPS-21·D-UPS-22·D-UPS-23·D-UPS-24 이후): digest 고정된 차트 이미지·Dockerfile 베이스·부트스트랩 이미지의 바이트(저장소 게이트는 배포 digest, Dockerfile 베이스 digest, 부트스트랩 이미지 digest를 `VERSIONS.md` 기록에 묶지만 이미지 바이트를 가져오지는 않음), SHA-256으로 잠긴 업스트림 매니페스트·차트·k3s 바이너리 안의 배포되는 태그만 있는 이미지 29개(나열 31개 중 2개는 Barman 오버레이가 digest로 대체; 인벤토리만 있고 고정 안 됨: 소유자 결정 D9),
+- **D-UPS-25, helm 값 재정의(#103, 2026-12-14):** D-UPS-21이 게이트 범위 밖으로 남긴 `helm --set image=...` 한계를
+  닫는다. fail closed이며 버전·태그·digest 변경과 `VERSIONS.md` 행 추가는 없다.
+  - *닫은 빈틈:* 게이트는 각 차트의 버전(`check_shell_helm`)을 고정하고 부트스트랩 이미지 잠금은 잠긴 차트가 배포하는
+    이미지를 기록했지만(`bootstrap-upstream-images.yaml`, 부트스트랩 자신의 `--set` 플래그로 추출), `helm install`,
+    `helm upgrade`, `helm template`(부트스트랩은 `helm template`을 `kubectl apply`로 넘기므로 렌더만이 아니다)는
+    `--set`, `--set-string`, `--set-literal`, `--set-file`, `--set-json`, `-f/--values <파일>`, `--post-renderer`로
+    그 이미지를 바꿀 수 있고 `--reuse-values`/`--reset-then-reuse-values`는 클러스터에 설정된 재정의를 되살린다.
+    이 중 어느 것도 읽지 않아 `helm upgrade --install cilium "${FETCH_DIR}/cilium-1.20.0.tgz" --version 1.20.0
+    --set image.tag=v2`가 통과했다(아래 실패해야 하는 123개 중 119개가 D-UPS-24 게이트 `298925b`를 통과).
+  - *규칙(`check-pin-enforcement.py`, `helm_value_overrides`):* 스캔하는 셸 텍스트(heredoc 본문 포함), 셸 줄로 바꾼
+    Python 텍스트(명령 리스트와 래퍼 호출, D-UPS-20~24), 모든 Makefile(`Makefile`, `makefile`, `GNUmakefile`,
+    `*.mk`)과 `demo/`·`scripts/ci/` 아래 `*.sh`(`check_shell_helm`이 읽는 나머지 파일; 이 규칙만 적용)의 논리 줄에
+    있는 모든 `helm install|upgrade|template`을 전역 플래그 뒤부터 다음 `|`, `;`, `&&`, `||`, `&`까지 helm v3.16.4의
+    값 플래그(`-f`, `-fFILE`, `-f=FILE`, `--values=`, `-if` 같은 짧은 옵션 묶음)로 파싱한다. 키 경로의 한 구간(소문자,
+    `[n]` 제거)이 `image`, `images`, `repository`, `registry`, `tag`, `digest`이거나 `image`를 포함하면(`imageName`,
+    `imageTag`, `imageRegistry`, `image.override`, `sidecarImage` 등) 이미지 키다. 단 `imagePullPolicy`,
+    `pullPolicy`, `imagePullSecrets`, `pullSecrets` 구간이 있으면 아니다. (1) `--set`, `--set-string`(둘 다 `{}` 밖의
+    이스케이프되지 않은 쉼표에서 나눔), `--set-literal`: 이미지 키의 값은 리터럴 `repo:tag@sha256:<64 hex>`여야 하며
+    `--image=`처럼 부트스트랩 이미지 잠금에 들어간다(`VERSIONS.md`의 `<파일> IMAGE <ref>` 기록, 배포 고정이 있으면 그
+    digest). 리터럴이 아닌 키는 실패한다. (2) 이미지 키의 `--set-file`, 리터럴이 아니거나 JSON으로 디코드되지 않는
+    `--set-json`(각 `key=<json>` 쌍을 이스케이프까지 디코드해 키 경로 아래 스칼라를 `--set` 값처럼 검사), `--post-renderer`, `--post-renderer-args`, `--reuse-values`, `--reset-then-reuse-values`는 실패한다.
+    (3) `-f/--values`(쉼표 목록 포함): 저장소 루트 기준 상대 경로나 `${<NAME>ROOT}/...`는 저장소 파일이어야 하고,
+    YAML로 읽어 이미지 키 경로 아래의 모든 스칼라를 `--set` 값처럼 검사한다. 단 배포 `VERSIONS.md` 고정과 같은 값은
+    파일별 기록이 필요 없다(렌더가 다시 읽는 차트 자신의 `values.yaml`). stdin(`-`), URL, 프로세스 치환, 절대 경로나
+    저장소 밖 경로, 그 밖의 변수 경로, 없는 파일, 파싱할 수 없는 YAML은 실패한다. (4) `"${NAME[@]}"`/`${NAME[*]}`는
+    같은 파일의 모든 `NAME=(...)`/`NAME+=(...)` 단어로(모든 분기를 합쳐) 바꾼다. 그런 대입이 없거나 다른 방식으로
+    묶인 이름(`NAME[i]=`, `read -a` 등), `"$@"`/`$*`, 풀지 못한 Python 이어 붙이기(`*x`, `${PYSPLICE[@]}`로 표시)는
+    실패한다. 단 Python `helm template`으로의 이어 붙이기는 예외다(D-UPS-21 렌더 면제 유지). (5) 명령의 위치 인자가 둘보다
+    많으면(helm은 릴리스와 차트까지만 받는다) 그중 변수나 명령 치환 단어는 위치와 관계없이 모두 실패한다(셸 줄과 Python
+    명령 리스트·래퍼 호출; 구멍이 메시지 텍스트인 Python 문자열 상수는 제외). (6) 백틱·`$( ... )`/`<( ... )` 안,
+    `sh|bash|zsh|dash|ksh|ash -c`(`-ec`, `-lc`, `-euo pipefail -c`, `--norc -c`, `-c -- '...'` 포함)의 스크립트, `<<<`
+    here-string, `eval` 뒤 단어의 helm 명령은 각각 한 줄로 파싱한다. (7) 백스톱: 셸·Makefile 줄의 텍스트(따옴표 문자열
+    포함)에 든 `helm [플래그] install|upgrade|template` 명령이 직접 또는 (6)을 거쳐 helm 명령으로 파싱된 수보다 많고,
+    재정의 플래그 단어(`--set*`, `-f`, `--values`, `--post-renderer`, `--reuse-values`)도 있으면 "helm override in an
+    unparsed shell string"으로 실패한다(셸로 파이프하는 문자열, `vagrant ssh -c '...'`, `ssh host "helm ..."`, 그런
+    명령을 그대로 적은 로그 메시지). 키는 helm strvals 파서처럼 읽는다. 백슬래시는 다음 문자를 무엇이든 이스케이프한다
+    (`ima\ge`는 `image`). values 파일
+    참조는 따로 보고하며 D-UPS-17 최소 개수에 세지 않는다.
+  - *발견(저장소 텍스트, 2026-12-14):* cilium·MetalLB·Flink 오퍼레이터 줄과 `tests/15`는 이미지 키를 설정하지 않는다.
+    부트스트랩의 두 렌더는 `DATA_PROFILE_VALUES`/`PLATFORM_EXTRA_VALUES`로 `gitops/values/sso.yaml`,
+    `profile-full.yaml`, `shop-generator-lab.yaml`을 읽는다(이미지 키 없음). `tests/19`는
+    `gitops/charts/beluga-platform/values.yaml`을 다시 읽으며 그 이미지 4개는 배포 고정과 같다. 두 곳은 규칙이 풀 수
+    없는 변수 values 경로를 쓴다: (a) `scripts/gitops/01-argocd-bootstrap.sh:857`(helm 줄 859에서 보고)
+    `PLATFORM_EXTRA_VALUES+=(-f "${BELUGA_PLATFORM_VALUES_EXTRA}")`, 환경 변수가 정하는 values 파일(`kakao-up.sh`는
+    `values-kakao.yaml`을 넘김)을 `kubectl apply`로 적용; (b) `tests/19-kakao-overlay-static.sh:131`
+    `helm template gitops/charts/beluga-data -f "$1"`, 임시로 만든 낡은 `sso.yaml`의 실패 확인 렌더로 출력은 버린다.
+    리드 결정: 두 스크립트 모두 바꾸지 않는다(Kakao 경로를 실행해 변경을 검증할 수 없었다). 둘 다 보완 통제를 둔
+    검토된 예외다(아래).
+  - *예외(`scripts/ci/helm-values-exceptions.yaml`, `helm_values_exceptions`):* 항목마다 저장소 `file`, `-f` 단어를
+    담은 정확한 논리 줄 `line`(공백 축약; 배열 단어면 helm 줄이 아니라 `NAME+=(...)` 줄), values `path` 단어,
+    `reason`, 그리고 풀릴 수 있는 `candidates`를 적는다. 항목은 그 파일의 그 줄과 그 경로에만 맞는다. 그 밖의 변수
+    values 경로는 여전히 실패하며, 스캔한 어떤 줄도 맞지 않는 항목(줄이 없어지거나 바뀜)은 낡은 항목으로 게이트를
+    실패시킨다. 보완 통제: 모든 후보는 존재해야 하고 리터럴 `-f` 파일과 같은 이미지 키 규칙으로 스캔한다.
+    `render_only: true`는 후보 없는 `tests/` 아래 파일에만 허용되며, 그 줄이 출력을 파이프로 넘기지 않는
+    `helm template`이어야 한다(함수 출력을 호출자가 어떻게 쓰는지는 따라가지 않으며 그 테스트의 검토에 기댄다). 항목: (a) 후보 `gitops/charts/beluga-platform/values-kakao.yaml`(`kakao-up.sh`가
+    넘기는 파일; 현재 이미지 키 없음); (b) 렌더 전용, 후보 없음. 이번 변경에서 Kakao 부트스트랩 자체는 실행하지
+    않았다: 예외는 검토된 후보를 기록할 뿐, Kakao 노드가 실행 시 무엇을 넘기는지 증명하지 않는다.
+  - *설계 결정:* 차트에 따라 의미가 달라지지 않는 형태 하나, 즉 완전한 고정 참조만 허용하고 D-UPS-17 파일별 기록을
+    재사용한다. 대안: (a) 지시서가 제안한 digest만 있는 재정의(`*.digest=sha256:...`) 허용: 내용은 묶지만
+    `VERSIONS.md` 기록에는 묶지 않아 나중의 digest 교체가 보이지 않고, 차트는 다른 키가 켜지 않으면 digest를 무시할 수
+    있어(cilium `useDigest`) 옆의 저장소·태그 재정의가 고정되지 않은 채 남는다. (b) 나뉜 `repository`/`tag`/`digest`
+    키를 참조 하나로 조립: 렌더 없이는 같은 차트 의미 문제. (c) 각 명령을 `helm template`으로 렌더해 이미지 비교:
+    정확하지만 CI에 업스트림 아카이브가 필요하고(부트스트랩은 실행 시 받음) 모든 셸 형태의 렌더러가 필요하다.
+    (d) `helm template`을 렌더 전용으로 면제: 부트스트랩이 그 출력을 적용한다.
+  - *테스트(`make validate`):* `tests/test_helm_override_lock.py`(테스트 16개): 셸 83개, Makefile 5개, Python 15개의
+    실패해야 하는 형태(태그·저장소·레지스트리·digest만·나뉜·리스트·리터럴 아닌 `--set*` 값, 두 번째 쌍, `--set=`,
+    리터럴 아닌 키, `--set-file`, `--set-json`, `--post-renderer`, reuse 플래그, 각 `-f` 출처, 이미지 키가 있는 values
+    파일, null과 깨진 YAML, 붙여 쓴·묶은 `-f`, 만든·분기에서 덧붙인·중첩·대입 없는·재바인딩된 배열, `"$@"`, 차트 뒤
+    변수·치환, `kubectl`로 넘기는 `helm template`, `sudo`, 전역 플래그, heredoc; 리터럴·make 변수·`@`·values 변수·
+    post-renderer를 쓰는 Makefile 레시피; Python 명령 리스트, 접힌 리스트, 셸 문자열, 래퍼 호출, 불투명 이어 붙이기)와
+    통과해야 하는 42개 형태(실제 cilium·Flink 줄, pull policy와 pull secret, 기록된 고정 재정의, 다른 키, 저장소와
+    `${BELUGA_ROOT}` values 파일, values 파일의 배포 고정, 리터럴 배열, 파일로의 렌더, `make validate` 렌더, 인자를
+    덧붙이는 Python 렌더, 오류 메시지); `scan_bootstrap_images`를 통한 Makefile·`demo/` 탐색; `ExceptionTests`(테스트 6개): 나열된 두 줄은 통과하고,
+    다른 변수, 바뀐 줄의 나열된 변수, 다른 파일의 나열된 줄, 나열된 변수를 직접 쓰는 `helm -f`, `kubectl`로 파이프하거나
+    리다이렉션을 더하거나 upgrade로 바꾼 `tests/19` 줄은 실패한다. 추가 항목과 바뀐 `tests/19` 줄은 낡은 항목으로
+    실패하고, 고정 안 된·태그만 있는 이미지를 담은 후보와 없는 후보는 실패하며, 잘못된 항목은 실패한다. D-UPS-24 게이트
+    (`298925b`)에서는 실패해야 하는 123개 중 119개가 통과하고(태그만 있는 이미지를 담은 `--set-json`, 파싱할 수 없는
+    줄, 변수 차트 단어, 따옴표 없는 `out=$(helm ...)`은 이미 실패) 통과해야 하는 42개는 모두 통과한다. 잘못된 항목은 6개다(후보 없는 렌더 전용 아닌
+    항목 포함).
+  - *리뷰 수정(`4cda3e6` 독립 리뷰):* (M1) 백틱, `sh -c`/`bash -c` 스크립트, `eval` 안의 helm이 보이지 않았다. 이제
+    파싱한다(규칙 6). (M2) `--set-json 'controller={"im\u0061ge":"evil:1"}'`은 텍스트를 디코드하지 않고 맞춰서
+    통과했다. 이제 값을 디코드한다(규칙 2). (Low) 릴리스 앞이나 릴리스와 차트 사이의 변수, Python helm 리스트·래퍼
+    호출 끝의 맨 변수(규칙 5), 후보 없는 렌더 전용 아닌 예외는 이제 실패한다. 하위 테스트 20개(셸 17, Python 3)가 이를
+    덮으며 그중 17개가 `4cda3e6`을 통과한다(`--set-json` 3개는 텍스트 맞춤으로 이미 실패).
+  - *리뷰 수정(`c69bc9f` 독립 재리뷰):* (N1) helm strvals 키 파서는 `\x`를 `x`로 읽는데 게이트는 `\.`만 풀었다. 그래서
+    `--set 'controller.ima\ge=evil:1'`, `ima\ge`, `re\pository`, `--set-string 'ta\g=evil'`,
+    `--set-json 'controller.ima\ge="evil:1"'`이 이미지를 설정하면서 통과했다. 이제 키를 strvals와 같이 나누고 푼다.
+    (N2) `bash -euo pipefail -c`, `bash -o pipefail -c`, `bash --norc -c`, `bash -c -- '...'`, `$( ... )` 안(큰따옴표
+    안과 줄 맨 앞 포함), `<<<` here-string의 셸 문자열이 여전히 보이지 않았다. 이제 파싱하고(규칙 6), 남은 형태는 하나씩
+    쫓지 않고 백스톱(규칙 7)이 실패시킨다: `echo '<helm ...>' | bash`, `vagrant ssh master -c '<helm ...>'`,
+    `ssh node "<helm ...>"`, 문자열을 `sh`로 파이프하는 Makefile 레시피. fail-closed의 결과로 `helm upgrade ... --set ...`
+    명령 전체를 적은 로그 메시지는 이제 실패한다(저장소에는 없다. `make validate` echo나 Flink `...-helm.tgz` 파일
+    이름처럼 helm이나 플래그만 언급하는 메시지는 통과). 실패해야 하는 하위 테스트 20개(셸 19, Makefile 1)와 백스톱이
+    걸리면 안 되는 통과 형태 3개가 이를 덮으며, 20개 중 19개가 `c69bc9f`를 통과한다(따옴표 없는 `out=$(helm ...)`은
+    부트스트랩 텍스트 규칙으로 이미 실패).
+  - *증명하지 않는 것:* 차트가 자기 기본값으로 렌더하는 이미지(인벤토리만, D-UPS-17/D9); 릴리스·차트 자리의 스칼라
+    변수나 값 자리에 놓인 플래그 단어를 담은 변수; 이미지가 아닌 키의 리터럴 아닌 값(helm은 셸 확장 뒤 `--set` 값을
+    쉼표에서 나누므로 변수가 키를 담으면 `--set "baseDomain=${BASE_DOMAIN}"`이 키를 더할 수 있다. 저장소의 두 값은
+    클러스터 구성에서 온다); 변수에 든 helm 바이너리(`$HELM`, `$(HELM)`); 명령 리스트·래퍼 호출·문자열 밖의 Python
+    helm; Python `helm template` 머리에 덧붙인 인자(D-UPS-21 렌더 면제)와, kubectl과 같이 나중에 늘린 Python helm
+    리스트(`+ get()`, `.append(t)`); 렉서가 `helm`으로 보지 않는 이름(`he''lm`, 별칭, `helm3`);
+    변수에 든 명령 문자열(`sh -c "$CMD"`, `vagrant ssh -c "$CMD"`)이나 Python 문자열 연결로 만든 명령
+    (`os.system('helm upgrade ' + get())`)은 파서도 백스톱도 읽을 수 없다; 텍스트에 재정의 플래그 단어가 없는 원격·
+    `su -c` 명령 문자열(백스톱은 플래그 단어가 필요); pull policy 제외는 pull-policy·pull-secrets 세그먼트 아래의 모든
+    키를 빼므로 `--set image.pullPolicy.x=...`는 검사하지 않는다(helm은 거기에 이미지가 아니라 맵을 설정); 스크립트 안에서 예외 변수를 다시 대입하거나 예외 배열을 다른 helm 호출이 다시 쓰는
+    경우(나열된 정확한 줄의 검토로 지킴); `${<NAME>ROOT}/` 경로 휴리스틱(ROOT로 끝나는 변수를 저장소 루트로 봄);
+    values 파일은 차트 템플릿이 읽는 것이 아니라 YAML 키 경로로 맞춘다.
+
+**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13·D-UPS-15·D-UPS-16·D-UPS-17·D-UPS-18·D-UPS-19·D-UPS-20·D-UPS-21·D-UPS-22·D-UPS-23·D-UPS-24·D-UPS-25 이후): digest 고정된 차트 이미지·Dockerfile 베이스·부트스트랩 이미지의 바이트(저장소 게이트는 배포 digest, Dockerfile 베이스 digest, 부트스트랩 이미지 digest를 `VERSIONS.md` 기록에 묶지만 이미지 바이트를 가져오지는 않음), SHA-256으로 잠긴 업스트림 매니페스트·차트·k3s 바이너리 안의 배포되는 태그만 있는 이미지 29개(나열 31개 중 2개는 Barman 오버레이가 digest로 대체; 인벤토리만 있고 고정 안 됨: 소유자 결정 D9),
 apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증). Vagrant 박스는 고정되었고 `scripts/up.sh` 사전 점검이 잠금과 대조한다(D-UPS-13). Vagrant 자체는 카탈로그 checksum을 검증한다.
 
 **다음 단계(이번 범위 밖):**
@@ -917,7 +1026,10 @@ apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증
    가변 인자의 복사나 슬라이스를 가변 인자로 본다(위 D-UPS-23 항목 참고).
 15. **D-UPS-24 완료(#103):** 리터럴 위의 별표 `list()`/`tuple()` 호출과 항등 컴프리헨션을 펼치고, 래퍼 안의
    `[*p]`/`(*p,)`를 매개변수로 본다(위 D-UPS-24 항목 참고).
-16. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
+16. **D-UPS-25(#103):** 스캔하는 셸·Makefile·Python 텍스트의 helm 값 재정의(`--set*`, `-f/--values`,
+   `--post-renderer`, reuse 플래그)는 이미지를 기록된 `repo:tag@sha256`으로만 정할 수 있다. 변수 values 경로 두 곳은
+   후보 파일을 스캔하는 검토된 예외다(위 D-UPS-25 항목 참고).
+17. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
 
 ### D-UPS-8: Pod 시작 시 해시 검증 Python 잠금 파일 (2026-12-03)
 
