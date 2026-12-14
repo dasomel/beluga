@@ -12,9 +12,9 @@ English | [한국어](README-ko.md)
 
 ## Recovery (owner ran the privileged step)
 
-1. Owner ran `sudo rm -rf "/Library/Preferences/VMware Fusion/networking.lck"`, `vmnet-cli --configure`, `vmnet-cli --start`. vmnet3 (192.168.77.0) came up; DHCP on vmnet1/8 and NAT on vmnet8 reported "Failed to start" and are unused by this cluster (it uses vmnet3 and the vmware NAT only for box boot; the VMs booted).
-2. `vagrant up <node> --no-provision` for master-1, then workers one by one (raw/02). No provisioning, no lock files in VM directories removed, no VM destroyed.
-3. Verified: 4 nodes Ready (k3s v1.36.6, uptime age 17d), after about 7 min no pod outside Running/Completed, ArgoCD beluga-root/platform/data Synced+Healthy, `tests/01-13,16,18` pass (raw/03). `tests/14,15,17,19` fail on the host only because PyYAML is missing (known host gap).
+1. Owner ran `sudo rm -rf "/Library/Preferences/VMware Fusion/networking.lck"`, `vmnet-cli --configure`, `vmnet-cli --start`. vmnet3 (192.168.77.0) came up; DHCP on vmnet1/8 and NAT on vmnet8 reported "Failed to start" (operator terminal output, not in raw/). **Inferred:** the cluster does not depend on them, because the VMs booted and run on vmnet3; not verified further.
+2. `vagrant up <node> --no-provision` for master-1 (raw/02), then workers one by one (raw/08). No provisioning, no lock files in VM directories removed, no VM destroyed.
+3. Verified: 4 nodes Ready (k3s v1.36.6; node object age 17d, see raw/07), after about 7 min no pod outside Running/Completed, ArgoCD beluga-root/platform/data Synced+Healthy, `tests/01-13,16,18` pass (raw/03); evidence files raw/04 (vmware.log), raw/05 (pmset, memory), raw/06 (lock, operator-observed before deletion), raw/07 (cluster state). `tests/14,15,17,19` fail on the host only because PyYAML is missing (known host gap).
 
 ## Risk still open
 

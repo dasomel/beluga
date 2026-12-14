@@ -12,9 +12,9 @@
 
 ## 복구 (권한 단계는 소유자가 실행)
 
-1. 소유자가 `sudo rm -rf "/Library/Preferences/VMware Fusion/networking.lck"`, `vmnet-cli --configure`, `vmnet-cli --start`를 실행했다. vmnet3(192.168.77.0)이 올라왔다. vmnet1/8 DHCP와 vmnet8 NAT는 "Failed to start"였지만 이 클러스터는 쓰지 않으며 VM은 부팅됐다.
-2. master-1을 `vagrant up --no-provision`으로, 이어서 워커를 하나씩 시작했다(raw/02). 프로비저닝, VM 디렉터리 잠금 삭제, VM 삭제는 없었다.
-3. 확인: 노드 4대 Ready(k3s v1.36.6), 약 7분 뒤 Running/Completed 외 파드 0, ArgoCD beluga-root/platform/data Synced+Healthy, `tests/01-13,16,18` 통과(raw/03). `tests/14,15,17,19`는 호스트에 PyYAML이 없어서만 실패했다(알려진 호스트 결함).
+1. 소유자가 `sudo rm -rf "/Library/Preferences/VMware Fusion/networking.lck"`, `vmnet-cli --configure`, `vmnet-cli --start`를 실행했다. vmnet3(192.168.77.0)이 올라왔다. vmnet1/8 DHCP와 vmnet8 NAT는 "Failed to start"였다(소유자 터미널 출력, raw에 없음). **추론:** VM이 부팅되고 vmnet3에서 동작하므로 이 클러스터는 이들에 의존하지 않는다. 그 이상은 미검증.
+2. master-1을 `vagrant up --no-provision`으로, 이어서 워커를 하나씩 시작했다(master-1 raw/02, 워커 raw/08). 프로비저닝, VM 디렉터리 잠금 삭제, VM 삭제는 없었다.
+3. 확인: 노드 4대 Ready(k3s v1.36.6), 약 7분 뒤 Running/Completed 외 파드 0, ArgoCD beluga-root/platform/data Synced+Healthy, `tests/01-13,16,18` 통과(raw/03); 증적 파일 raw/04(vmware.log), raw/05(pmset·메모리), raw/06(삭제 전 소유자 관찰 잠금), raw/07(클러스터 상태). `tests/14,15,17,19`는 호스트에 PyYAML이 없어서만 실패했다(알려진 호스트 결함).
 
 ## 남은 위험
 

@@ -1,0 +1,12 @@
+== worker-1
+==> worker-1: Enabling and configuring shared folders...
+    worker-1: -- /Users/m6/Documents/IdeaProjects/20.dasomel/beluga: /vagrant
+==> worker-1: Machine not provisioned because `--no-provision` is specified.
+== worker-2
+==> worker-2: Enabling and configuring shared folders...
+    worker-2: -- /Users/m6/Documents/IdeaProjects/20.dasomel/beluga: /vagrant
+==> worker-2: Machine not provisioned because `--no-provision` is specified.
+== worker-3
+==> worker-3: Enabling and configuring shared folders...
+    worker-3: -- /Users/m6/Documents/IdeaProjects/20.dasomel/beluga: /vagrant
+==> worker-3: Machine not provisioned because `--no-provision` is specified.

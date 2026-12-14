@@ -1,16 +1,6 @@
-tests/01 rc=0
-tests/02 rc=0
-tests/03 rc=0
-tests/04 rc=0
-tests/05 rc=0
-tests/06 rc=0
-tests/07 rc=0
-tests/08 rc=0
-tests/09 rc=0
-tests/10 rc=0
-tests/11 rc=0
-tests/12 rc=0
-tests/13 rc=0
-tests/16 rc=0
-tests/18 rc=0
-tests/14,15,17,19 rc=1: host lacks PyYAML (host-toolchain gap, not a cluster result)
+tests/01..13, 16, 18: each rc=0 (run with BELUGA_GATEWAY_IP=192.168.77.200)
+tests/14: rc=1 ModuleNotFoundError: No module named 'yaml'
+tests/15: rc=1 ModuleNotFoundError: No module named 'yaml'
+tests/17: rc=1 ModuleNotFoundError: No module named 'yaml'
+tests/19: rc=1 ModuleNotFoundError: No module named 'yaml'
+(tests/20 and later were not run in this recovery.)

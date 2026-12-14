@@ -1,0 +1,16 @@
+== master-1
+vmware-0.log:2026-12-08T15:40:12Z[+0.015] -WARNING vmware-vmx 77830 [fusion@4413 threadName="vmx"] Caught signal 15 -- ti
+2026-12-08T15:40:12.790Z -INFO vmware-vmx 77830 [fusion@4413 threadName="host-25348428"] VNET: MACVNetPortVirtApiPrimaryIfaceChanged: Global state callback for adapter: 0, primary if: en0
+2026-12-08T15:40:12.798Z -INFO vmware-vmx 77830 [fusion@4413 threadName="host-25348428"] VNET: MACVNetPortVirtApiPrimaryIfaceChanged: Global state callback for adapter: 0, primary if: en0
+== worker-1
+vmware-0.log:2026-12-08T15:40:12Z[+0.012] -WARNING vmware-vmx 79559 [fusion@4413 threadName="vmx"] Caught signal 15 -- ti
+2026-12-08T15:40:12.790Z -INFO vmware-vmx 79559 [fusion@4413 threadName="host-25294753"] VNET: MACVNetPortVirtApiPrimaryIfaceChanged: Global state callback for adapter: 0, primary if: en0
+2026-12-08T15:40:12.798Z -INFO vmware-vmx 79559 [fusion@4413 threadName="host-25294753"] VNET: MACVNetPortVirtApiPrimaryIfaceChanged: Global state callback for adapter: 0, primary if: en0
+== worker-2
+vmware-0.log:2026-12-08T15:40:12Z[+0.014] -WARNING vmware-vmx 81317 [fusion@4413 threadName="vmx"] Caught signal 15 -- ti
+2026-12-08T15:40:12.790Z -INFO vmware-vmx 81317 [fusion@4413 threadName="host-25196405"] VNET: MACVNetPortVirtApiPrimaryIfaceChanged: Global state callback for adapter: 0, primary if: en0
+2026-12-08T15:40:12.799Z -INFO vmware-vmx 81317 [fusion@4413 threadName="host-25196405"] VNET: MACVNetPortVirtApiPrimaryIfaceChanged: Global state callback for adapter: 0, primary if: en0
+== worker-3
+vmware-0.log:2026-12-08T15:40:12Z[+0.008] -WARNING vmware-vmx 83041 [fusion@4413 threadName="vmx"] Caught signal 15 -- ti
+2026-12-08T15:40:12.790Z -INFO vmware-vmx 83041 [fusion@4413 threadName="host-25230763"] VNET: MACVNetPortVirtApiPrimaryIfaceChanged: Global state callback for adapter: 0, primary if: en0
+2026-12-08T15:40:12.798Z -INFO vmware-vmx 83041 [fusion@4413 threadName="host-25230763"] VNET: MACVNetPortVirtApiPrimaryIfaceChanged: Global state callback for adapter: 0, primary if: en0
