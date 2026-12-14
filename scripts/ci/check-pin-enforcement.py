@@ -1599,7 +1599,8 @@ def _kubectl_patch_refs(rel: str, number: int, line: str, errors: list[str]) -> 
 #   `$@`/`$*` and an opaque Python splice (`*x`) fail, except an opaque splice into a Python `helm template` (the
 #   D-UPS-21 render exemption, kept);
 #   with more than two positionals (helm accepts a release and a chart), every variable or command-substitution word
-#   among them fails (shell lines, Python command lists and wrapper calls; review Lows a/b of 4cda3e6);
+#   among them fails (shell lines, Python command lists and wrapper calls; review Lows a/b of 4cda3e6); a word holding
+#   an unescaped backtick substitution is such a word too (HELM_BACKTICK_WORD, D-UPS-25 follow-up);
 #   helm inside backticks, an `sh|bash|... -c` script or after `eval` is parsed as its own line (review M1); `--set-json`
 #   values are JSON-decoded and checked by key path (review M2);
 #   a variable `-f` path listed in scripts/ci/helm-values-exceptions.yaml (exact file + logical line + path) passes,
@@ -1636,9 +1637,43 @@ HELM_VALUES_KIND = "helm -f "  # the construct of a values-file image reference 
 PY_SPLICE = "${PYSPLICE[@]}"  # how a Python splice the gate cannot resolve (`*x`) is rendered (D-UPS-25)
 
 
+HELM_BACKTICK_WORD = "$`...`"  # how a backtick substitution is rendered in a helm word (a variable word, follow-up)
+
+
+def _helm_backticks(line: str) -> str:
+    """`line` with each unescaped backtick substitution outside single quotes replaced by HELM_BACKTICK_WORD, so it
+    stays inside its word and the word reads as a variable one, like a `$( ... )` word (D-UPS-25 follow-up). An
+    unclosed backtick is left as it is."""
+    out: list[str] = []
+    quote, i = None, 0
+    while i < len(line):
+        c = line[i]
+        if c == "\\" and quote != "'":
+            out.append(line[i:i + 2])
+            i += 2
+            continue
+        if c == "'" and quote in (None, "'"):
+            quote = None if quote == "'" else "'"
+        elif c == '"' and quote in (None, '"'):
+            quote = None if quote == '"' else '"'
+        elif c == "`" and quote != "'":
+            j = i + 1
+            while j < len(line) and line[j] != "`":
+                j += 2 if line[j] == "\\" else 1
+            if j < len(line):
+                out.append(HELM_BACKTICK_WORD)
+                i = j + 1
+                continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
 def _helm_words(line: str) -> list[str]:
     """Shell words of one logical line, operators as their own tokens, `$( ... )` and `<( ... )` collapsed into one
-    word each; raises ValueError when the line does not tokenize (unbalanced quotes)."""
+    word each, a backtick substitution rendered as HELM_BACKTICK_WORD inside its word; raises ValueError when the line
+    does not tokenize (unbalanced quotes)."""
+    line = _helm_backticks(line)
     lexer = shlex.shlex(SH_MAKE_VAR.sub(r"${\1}", line), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = ""
@@ -1970,10 +2005,12 @@ HELM_OVERRIDE_TEXT = re.compile(r"(?:^|(?<=[\s'\"`(;|&]))(?:(?:--set(?:-string|-
                                 r"(?=[\s=;|&)'\"`]|$)|-[A-Za-z]*f[^\s;|&)'\"`]*)")
 # A variable expansion or command substitution used as the command word before install|upgrade|template (`$HELM`,
 # `"${HELM}"`, `${HELM:-helm}`, a Makefile `$(HELM)` or `$$(which helm)`, `$(which helm)`, `"$(command -v helm)"`,
-# `` `which helm` ``), optionally followed by global flag words and their values (`-n ns`, `--debug`): helm reached
-# through an expansion, which the parser does not read as helm, whatever it holds (D-UPS-25 follow-ups)
+# `` `which helm` ``, a positional or special parameter `$1`, `${1}`, `"$@"`, `$*`), optionally followed by global
+# flag words and their values (`-n ns`, `--debug`): helm reached through an expansion, which the parser does not read
+# as helm, whatever it holds (D-UPS-25 follow-ups)
 HELM_VARIABLE_COMMAND = re.compile(r"(?:^|(?<=[\s`(;|&]))(?P<cmd>['\"]?(?:\$\$?(?:\{[A-Za-z_]\w*[^}]*\}|"
-                                   r"\((?:[^()]|\([^()]*\))*\)|[A-Za-z_]\w*)|`[^`]*`)['\"]?)"
+                                   r"\((?:[^()]|\([^()]*\))*\)|[A-Za-z_]\w*|\{(?:[0-9]+|[@*])[^}]*\}|[0-9@*])|"
+                                   r"`[^`]*`)['\"]?)"
                                    r"(?:\s+-\S+(?:\s+[^\s-]\S*)?)*?\s+['\"]?(?:install|upgrade|template)\b")
 
 
@@ -2195,7 +2232,7 @@ def helm_value_overrides(where: str, number: int, code: str, root: Path = REPO_R
                 _helm_values_file(where, number, value, root, refs, errors, origin, sub, piped)
         if (not python or command_list) and len(positionals) > 2:  # review Lows a/b: any variable word then
             for extra in positionals:
-                if extra.startswith("$"):
+                if extra.startswith("$") or HELM_BACKTICK_WORD in extra:  # a backtick word too (follow-up)
                     errors.append(f"{where}:{number}: helm {sub} has more than a release and a chart, and word "
                                   f"{extra!r} is a variable — it may be a flag supplied at run time that overrides "
                                   "images (fail closed) (D-UPS-25)")
@@ -4399,6 +4436,13 @@ def self_test(imm) -> int:
                         ("$HELM then ${SETS}", "$HELM upgrade x c ${SETS}"),
                         ("$HELM -n ns before the subcommand", "$HELM -n ns upgrade x c --set image.tag=v2")):
         expect(helm_value_overrides("t.sh", 1, line)[1], f"helm {label} must fail closed (D-UPS-25 follow-up)")
+    for label, line in (("backtick word after the chart", "helm upgrade x c `printf -- '--%s image.tag=v2' set`"),
+                        ("$(which helm) then a backtick word", "$(which helm) upgrade x c `printf -- '--%s image.tag=v2' set`"),
+                        ("$1 command word", '"$1" upgrade x c --set image.tag=v2'),
+                        ("${1} command word", "${1} upgrade x c --set image.tag=v2")):
+        expect(helm_value_overrides("t.sh", 1, line)[1], f"helm {label} must fail closed (D-UPS-25 follow-up)")
+    expect(helm_value_overrides("t.sh", 1, "helm upgrade `echo x` c --wait") == ([], []),
+           "a backtick release with a chart and no third positional should pass (D-UPS-25 follow-up)")
     expect(helm_value_overrides("t.sh", 1, "$(which helm) --debug upgrade --install x repo/c -n ns --wait") == ([], []),
            "a substituted helm with global flags and no overrides should pass (D-UPS-25 follow-up)")
     expect(helm_value_overrides("t.sh", 1, f"echo '{helm_up}--force -n ns' | bash") == ([], []),

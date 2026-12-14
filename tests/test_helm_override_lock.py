@@ -223,6 +223,25 @@ SHELL_FAIL = {
     "$(which helm) --debug before the subcommand": "$(which helm) --debug upgrade x c --set image.tag=v2\n",
     "$HELM -n ns then a variable after the chart": "$HELM -n ns upgrade x c $EXTRA\n",
     "$HELM with an unresolved array": '$HELM upgrade x c "${A[@]}"\n',
+    # D-UPS-25 follow-up: a backtick word after the chart, a positional parameter as the command word, prefixes
+    "backtick word after the chart": "helm upgrade x c `printf -- '--%s image.tag=v2' set`\n",
+    "$(which helm) then a backtick word": "$(which helm) upgrade x c `printf -- '--%s image.tag=v2' set`\n",
+    "quoted backtick word after the chart": "helm upgrade x c \"`printf -- '--%s image.tag=v2' set`\"\n",
+    "backtick inside a word after the chart": "helm upgrade x c pre`printf x`\n",
+    "backtick word on a continuation line": "helm upgrade x c \\\n  `printf -- '--%s image.tag=v2' set`\n",
+    "quoted $1 command word": '"$1" upgrade x c --set image.tag=v2\n',
+    "${1} command word": "${1} upgrade x c --set image.tag=v2\n",
+    "$1 command word": "$1 install x c --set image.tag=v2\n",
+    "quoted $@ command word": '"$@" upgrade x c --set image.tag=v2\n',
+    "$* command word": "$* upgrade x c -f /tmp/v.yaml\n",
+    "$1 then a variable after the chart": "$1 upgrade x c $EXTRA\n",
+    "$(which helm) --kube-context=a before the subcommand": "$(which helm) --kube-context=a upgrade x c --set image.tag=v2\n",
+    "line continuation": "helm upgrade x c \\\n  --set image.tag=v2\n",
+    "$(which helm) with line continuation": "$(which helm) upgrade x c \\\n  --set image.tag=v2\n",
+    "sudo prefix": "sudo helm upgrade x c --set image.tag=v2\n",
+    "env prefix": "env FOO=1 helm upgrade x c --set image.tag=v2\n",
+    "sudo $HELM": "sudo $HELM upgrade x c --set image.tag=v2\n",
+    "env then $(which helm)": "env FOO=1 $(which helm) upgrade x c --set image.tag=v2\n",
 }
 SHELL_PASS = {
     "Cilium bootstrap line": 'helm upgrade --install cilium "${FETCH_DIR}/cilium-1.20.0.tgz" --namespace kube-system '
@@ -273,6 +292,10 @@ SHELL_PASS = {
     "$HELM release and chart variables": '$HELM upgrade "$REL" "$CHART" --wait\n',
     "backtick which helm version": "`which helm` version\n",
     "literal array after $HELM": 'A=(-n ns --wait)\n$HELM upgrade x c "${A[@]}"\n',
+    "backtick release, two positionals": "helm upgrade `echo x` c --wait\n",
+    "quoted $1 without overrides": '"$1" upgrade --install x repo/c --version 1.2.3 --wait\n',
+    "single-quoted backticks in a value": f"{UP} --description '`a` b'\n",
+    "escaped backticks in a value": f'{UP} --description "\\`a\\` b"\n',
 }
 
 
@@ -302,6 +325,7 @@ MAKE_FAIL = {
     "recipe $(HELM) command word": "deploy:\n\t$(HELM) upgrade --install x repo/c -f $(VALUES)\n",
     "recipe $(HELM) then $(SETS) after the chart": "deploy:\n\t$(HELM) upgrade --install x repo/c $(SETS)\n",
     "recipe $$(which helm) command word": "deploy:\n\t$$(which helm) upgrade x c --set image.tag=v2\n",
+    "recipe backtick word after the chart": "deploy:\n\thelm upgrade x c `printf -- '--%s image.tag=v2' set`\n",
 }
 MAKE_PASS = {
     "make validate render": "validate:\n\thelm template gitops/charts/beluga-platform > /dev/null\n",
