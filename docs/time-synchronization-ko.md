@@ -82,8 +82,9 @@ Kakao Cloud는 VPC NTP 엔드포인트 `169.254.169.123`을 문서화합니다. 
   끝났는지(`chronyc waitsync`)는 *보고만* 합니다. 느린 첫 동기화가 클러스터 부트스트랩을 중단시키면 안 되며,
   라이브 게이트는 테스트 32입니다.
 - **승인 소스는 추가될 뿐 배타적이지 않습니다.** 우리 파일은 박스의 `kr-ntp.sources`와 Ubuntu의
-  `ubuntu-ntp-pools.sources`(`pool {1..4}.ntp.ubuntu.com iburst maxsources 1 nts prefer`) 옆에 놓입니다. `prefer` 때문에
-  chrony는 도달 가능한 동안 그 NTS 풀을 선택하므로, 현재 **Vagrant에서 승인 풀은 대체(fallback) 소스일 뿐**입니다.
+  `ubuntu-ntp-pools.sources`(`pool {1..4}.ntp.ubuntu.com iburst maxsources 1 nts prefer`) 옆에 놓입니다. chrony는 설정된
+  모든 소스를 폴링하므로 승인 풀도 어느 쪽이든 질의되지만, `prefer` 때문에 도달 가능한 동안 chrony가 그 NTS 풀을
+  선택할 것으로 예상되므로, 현재 **Vagrant에서 승인 풀은 선택상 대체(fallback) 소스일 것으로 예상**됩니다(노드에서 측정하지 않음).
   Kakao에서는 공용 풀에 도달할 수 없어(NAT 없음) 우리 `prefer` 엔드포인트가 선택됩니다. 승인 목록을 배타적으로
   만들지는 미결 결정 D-TIME-5이며, 이 변경은 이미지의 소스를 바꾸지 않습니다.
 - **다음 프로비저닝부터만 적용됩니다.** 기존 VM은 `01-node-prep.sh`가 다시 돌 때까지 현재 설정을 유지합니다.
@@ -160,14 +161,14 @@ Kakao Cloud는 VPC NTP 엔드포인트 `169.254.169.123`을 문서화합니다. 
 | ID | 결정 | 권고 |
 |---|---|---|
 | D-TIME-4 | 내부 또는 에어갭 NTP 소스(공용 풀/제공자 엔드포인트 대체) | 제한 프로파일이 요구할 때만; `policy.yaml`에 추가 |
-| D-TIME-5 | 승인 목록을 배타적으로(박스의 `kr-ntp.sources`와, 현재 Vagrant에서 `nts prefer`로 우선 선택되는 Ubuntu `ubuntu-ntp-pools.sources`를 제거하거나 덮어씀) | NTS 인증 Ubuntu 풀(D-TIME-9)을 Vagrant 승인 소스로 바꿀지 결정; Kakao는 먼저 이미지 `sources.d`를 라이브 확인 |
+| D-TIME-5 | 승인 목록을 배타적으로(박스의 `kr-ntp.sources`와, Vagrant에서 `nts prefer`로 우선 선택될 것으로 예상되는(측정하지 않음) Ubuntu `ubuntu-ntp-pools.sources`를 제거하거나 덮어씀) | NTS 인증 Ubuntu 풀(D-TIME-9)을 Vagrant 승인 소스로 바꿀지 결정; Kakao는 먼저 이미지 `sources.d`를 라이브 확인 |
 | D-TIME-6 | 노드별 오프셋 메트릭과 알림(node_exporter `timex` 또는 chrony 스크레이프) | 수집기 결정 후 1 s 한계를 warning으로 추가 |
 | D-TIME-7~10 | 신뢰 가능한 이벤트 타임스탬프 | 7절 |
 
 결정이 필요 없는 후속 작업: (1) 다음 프로비저닝 때 두 환경의 노드별 `chronyc tracking`과 `chronyc sources`를 라이브
 증거로 기록, (2) 애플리케이션별 JWT 허용 오차 확인(Keycloak, Lakekeeper, Trino, Superset, Airflow). 후속 작업 (3), 외부
 엔드포인트 인벤토리(#36)의 NTP(UDP 123)는 완료되었습니다(정적). 인벤토리 게이트 `scripts/ci/check-external-endpoints.py`가
-`policy.yaml`의 승인 소스마다 udp/123을 도출하고 일치하는 `network_endpoints` 항목과 문서 행을 요구합니다
+`policy.yaml`의 승인 소스마다 udp/123을 도출하고 일치하는 `network_endpoints` 항목과 문서 표의 셀 단위로 정확히 일치하는 행을 요구합니다
 ([external-dependencies-ko.md](external-dependencies-ko.md#노드-런타임-url-없음-node-runtime)). Ubuntu NTS 풀(NTS-KE tcp/4460 후
 udp/123)을 포함한 이미지 자체 소스는 그곳에 문서화되지만 저장소에서 도출할 수 없으며, 유지 여부는 D-TIME-5입니다.
 

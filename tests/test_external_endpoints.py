@@ -60,7 +60,14 @@ def network_text(network):
 
 
 def network_rows(network):
-    return "".join(f"| `{h}` | {pr}/{po} | `{e}` | {sc} |\n" for h, pr, po, e, sc in network)
+    return "".join(f"| `{h}` | {pr}/{po} | `{e}` | {sc} | kind |\n" for h, pr, po, e, sc in network)
+
+
+def network_table(rel, network, rows=None):
+    """The doc's network-endpoint table: its header (English or Korean per doc), delimiter and rows."""
+    header = mod.NETWORK_TABLE_HEADERS[rel]
+    return (f"| {' | '.join(header)} | Kind |\n|---|---|---|---|---|\n"
+            + (network_rows(network) if rows is None else rows) + "\n")
 
 
 def baseline_text(*entries, network=tuple(NTP_OK)):
@@ -72,7 +79,7 @@ class Fixture:
     """A temp repo whose docs mention every baseline host unless `docs` overrides."""
 
     def __init__(self, files, entries, docs=None, fill_roots=True, network=tuple(NTP_OK), policy=TIME_POLICY,
-                 doc_network=None):
+                 doc_network=None, doc_table=None):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         if fill_roots:  # the gate fails closed on a missing/empty source root, so give each a quiet file
@@ -87,11 +94,12 @@ class Fixture:
         self.baseline = self.root / "baseline.yaml"
         self.baseline.write_text(baseline_text(*entries, network=network), encoding="utf-8")
         doc = docs if docs is not None else " ".join(f"`{h}`" for h, _ in entries)
-        doc += "\n" + network_rows(network if doc_network is None else doc_network)
-        for rel in mod.DOCS:
+        for rel in mod.DOCS:  # doc_table(rel) -> the whole network section, to write malformed docs
+            table = (doc_table(rel) if doc_table is not None
+                     else network_table(rel, network if doc_network is None else doc_network))
             path = self.root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(doc, encoding="utf-8")
+            path.write_text(doc + "\n\n" + table, encoding="utf-8")
 
     def run(self, refs=()):
         try:
@@ -315,13 +323,119 @@ class NetworkEndpointTest(unittest.TestCase):
                 fx.run()
             self.assertIn("does not match the address", str(ctx.exception))
 
-    def test_undocumented_or_split_row_fails(self):
-        errors = Fixture(SCRIPT_OK, ENTRY_OK, doc_network=NTP_OK[1:]).run()
-        self.assertEqual(len(errors), 2, errors)  # both docs
-        self.assertTrue(all("network endpoint `ntp.example.org` udp/123 for `lab` is not documented" in e for e in errors))
-        wrong_port_row = [("ntp.example.org", "udp", 4460, "lab", "external"), NTP_OK[1]]
-        errors = Fixture(SCRIPT_OK, ENTRY_OK, doc_network=wrong_port_row).run()
-        self.assertEqual(len(errors), 2, errors)
+    def test_link_local_scope_covers_ipv4_and_ipv6(self):
+        self.assertEqual(mod.address_scope("169.254.0.1"), "link-local")
+        self.assertEqual(mod.address_scope("fe80::1"), "link-local")
+        self.assertEqual(mod.address_scope("169.255.0.1"), "external")
+        self.assertEqual(mod.address_scope("ntp.example.org"), "external")
+
+    def test_non_canonical_policy_host_says_why(self):
+        for spelled, fragment in (("ntp.example.org.", "policy host `ntp.example.org.` is not canonical: trailing dot"),
+                                  ("FE80:0::0001", "policy host `fe80:0::0001` is not canonical: non-canonical IP literal "
+                                                   "(write `fe80::1`)")):
+            policy = TIME_POLICY.replace("pool ntp.example.org iburst", f"pool {spelled} iburst")
+            fx = Fixture(SCRIPT_OK, ENTRY_OK, policy=policy)
+            with self.assertRaises(ValueError) as ctx:
+                fx.run()
+            self.assertIn(fragment, str(ctx.exception))
+            self.assertIn("could never match", str(ctx.exception))
+
+    def test_uppercase_policy_host_folds_to_lowercase(self):
+        policy = TIME_POLICY.replace("pool ntp.example.org iburst", "pool NTP.Example.ORG iburst")
+        self.assertEqual(Fixture(SCRIPT_OK, ENTRY_OK, policy=policy).run(), [])
+
+
+class NetworkDocTableTest(unittest.TestCase):
+    """#668 review: the doc rows are parsed as a Markdown table (found by its header) and compared cell for cell."""
+
+    def errors_for(self, rows=None, table=None, en_only=False):
+        def doc_table(rel):
+            if en_only and rel != mod.DOCS[0]:
+                return network_table(rel, NTP_OK)
+            return table(rel) if table is not None else network_table(rel, NTP_OK, rows)
+        return Fixture(SCRIPT_OK, ENTRY_OK, doc_table=doc_table).run()
+
+    def assert_both_docs(self, errors, fragment, count=1):
+        self.assertEqual(len(errors), 2 * count, errors)
+        for doc in mod.DOCS:
+            self.assertTrue(any(e.startswith(doc + ":") and fragment in e for e in errors), (doc, fragment, errors))
+
+    def test_korean_header_is_required_in_the_korean_doc(self):
+        self.assertEqual(mod.NETWORK_TABLE_HEADERS[mod.DOCS[1]][:2], ("호스트", "프로토콜/포트"))
+        english_everywhere = self.errors_for(table=lambda rel: network_table(mod.DOCS[0], NTP_OK))
+        self.assertEqual(len(english_everywhere), 1, english_everywhere)
+        self.assertIn(f"{mod.DOCS[1]}: expected exactly one network endpoint table", english_everywhere[0])
+
+    def test_missing_row_fails(self):
+        self.assert_both_docs(self.errors_for(rows=network_rows(NTP_OK[1:])),
+                              "network endpoint `ntp.example.org` udp/123 for `lab` has no row")
+
+    def test_port_is_an_exact_cell_not_a_substring(self):
+        rows = network_rows(NTP_OK).replace("| udp/123 | `lab`", "| udp/1234 | `lab`")
+        errors = self.errors_for(rows=rows)
+        self.assert_both_docs(errors, "row `ntp.example.org` udp/1234 for `lab` is not in", count=2)
+        self.assertTrue(any("`ntp.example.org` udp/123 for `lab` has no row" in e for e in errors), errors)
+
+    def test_wrong_scope_cell_fails(self):
+        rows = network_rows(NTP_OK).replace("`cloud` | link-local", "`cloud` | external")
+        self.assert_both_docs(self.errors_for(rows=rows), "has scope external; the baseline says link-local")
+
+    def test_wrong_environment_cell_fails(self):
+        rows = network_rows(NTP_OK).replace("`cloud` |", "`lab` |")
+        self.assert_both_docs(self.errors_for(rows=rows), "row `169.254.169.123` udp/123 for `lab` is not in", count=2)
+
+    def test_duplicate_row_fails(self):
+        self.assert_both_docs(self.errors_for(rows=network_rows(NTP_OK + NTP_OK[:1])), "duplicates line")
+
+    def test_extra_ntp_row_fails(self):
+        extra = ("time.extra.example.net", "udp", 123, "lab", "external")
+        self.assert_both_docs(self.errors_for(rows=network_rows([*NTP_OK, extra])),
+                              "row `time.extra.example.net` udp/123 for `lab` is not in")
+
+    def test_malformed_row_fails(self):
+        rows = network_rows(NTP_OK) + "| ntp.example.org | udp/123 | lab | external | unquoted |\n"
+        self.assert_both_docs(self.errors_for(rows=rows), "malformed network endpoint row")
+
+    def test_escaped_pipe_stays_inside_its_cell(self):
+        rows = network_rows(NTP_OK).replace("| kind |", "| a \\| b |")
+        self.assertEqual(self.errors_for(rows=rows), [])
+        rows = network_rows(NTP_OK).replace("| `cloud` | link-local |", "| `cloud` \\| x | link-local |")
+        self.assert_both_docs(self.errors_for(rows=rows), "malformed network endpoint row", count=2)
+
+    def test_prose_does_not_count(self):
+        def table(rel):
+            return (network_table(rel, NTP_OK[1:])
+                    + "We reach `ntp.example.org` over udp/123 for `lab` (prose, not a row).\n"
+                    + "| `ntp.example.org` | udp/123 | `lab` | external | a row outside the table |\n")
+        self.assert_both_docs(self.errors_for(table=table), "`ntp.example.org` udp/123 for `lab` has no row")
+
+    def test_rows_in_html_comments_do_not_count(self):
+        hidden = network_rows(NTP_OK[:1]).rstrip("\n")
+        for wrap in (f"<!-- {hidden} -->\n", f"<!--\n{hidden}\n-->\n"):
+            def table(rel, wrap=wrap):
+                return network_table(rel, NTP_OK, rows=network_rows(NTP_OK[1:]) + wrap)
+            self.assert_both_docs(self.errors_for(table=table), "`ntp.example.org` udp/123 for `lab` has no row")
+
+    def test_rows_in_code_fences_do_not_count(self):
+        for fence in ("```", "~~~~"):
+            def table(rel, fence=fence):  # a whole table, header included, inside a fence
+                return f"{fence}markdown\n" + network_table(rel, NTP_OK) + f"{fence}\n"
+            self.assert_both_docs(self.errors_for(table=table), "expected exactly one network endpoint table")
+
+    def test_table_in_a_comment_does_not_count_and_two_tables_fail(self):
+        self.assert_both_docs(self.errors_for(table=lambda rel: "<!--\n" + network_table(rel, NTP_OK) + "-->\n"),
+                              "found 0")
+        self.assert_both_docs(self.errors_for(table=lambda rel: network_table(rel, NTP_OK) * 2), "found 2")
+
+    def test_only_the_english_doc_broken_reports_only_it(self):
+        errors = self.errors_for(rows=network_rows(NTP_OK[1:]), en_only=True)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertTrue(errors[0].startswith(mod.DOCS[0] + ":"), errors)
+
+    def test_markdown_table_parser(self):
+        tables = mod.markdown_tables("| A | B |\n|:--|--:|\n| `x` | y \\| z |\n\nnot a row\n")
+        self.assertEqual(tables, [(["A", "B"], [(3, ["`x`", "y | z"])])])
+
 
     def test_missing_or_broken_policy_fails_closed(self):
         for policy, fragment in ((None, "missing"), ("environments: [", "invalid YAML"),
@@ -397,7 +511,12 @@ class MalformedNetworkBaselineTest(unittest.TestCase):
         self.assert_rejected(self.entry(port="70000"), "port must be an integer")
         self.assert_rejected(self.entry(protocol="sctp"), "unknown protocol")
         self.assert_rejected(self.entry(scope="internal"), "unknown scope")
-        self.assert_rejected(self.entry(host="'not a host'"), "invalid host")
+        self.assert_rejected(self.entry(host="'not a host'"), "not a dotted hostname or IP literal")
+        # Hosts compare exactly, so a non-canonical spelling is rejected with the reason (#668 review).
+        self.assert_rejected(self.entry(host="'ntp.example.org.'"), "host `ntp.example.org.` is not canonical: trailing dot")
+        self.assert_rejected(self.entry(host="'NTP.example.org'"), "uppercase letters (write `ntp.example.org`)")
+        self.assert_rejected(self.entry(host="'FE80:0:0::0001'", scope="link-local"),
+                             "non-canonical IP literal (write `fe80::1`)")
         self.assert_rejected(self.entry(environment="' '"), "empty environment or reason")
         self.assert_rejected(self.entry(reason="' '"), "empty environment or reason")
         dup = self.entry()
