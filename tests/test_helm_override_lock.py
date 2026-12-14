@@ -199,6 +199,17 @@ SHELL_FAIL = {
     "vagrant ssh -c (backstop)": f"vagrant ssh master -c '{UP} --set image.tag=evil'\n",
     "ssh command string (backstop)": f'ssh node "{UP} -f /tmp/v.yaml"\n',
     "helm command in a message (backstop)": 'log_info "helm upgrade --install x --set image.tag=v2"\n',
+    # D-UPS-25 follow-up: backstop flag words (glued, stdin, short bundles, newer long flags) and helm in a variable
+    "glued -f value piped to bash (backstop)": f"echo '{UP} -f/tmp/evil.yaml' | bash\n",
+    "-f- piped to bash (backstop)": f"echo '{UP} -f-' | bash\n",
+    "-if bundle piped to bash (backstop)": f"echo '{UP} -if /tmp/v.yaml' | bash\n",
+    "-fi bundle piped to bash (backstop)": f"echo 'helm upgrade -fi /tmp/v.yaml x repo/c' | bash\n",
+    "--reset-then-reuse-values piped to bash (backstop)": f"echo '{UP} --reset-then-reuse-values' | bash\n",
+    "--post-renderer-args piped to bash (backstop)": f"echo '{UP} --post-renderer-args x' | bash\n",
+    "$HELM command word": "$HELM upgrade --install x repo/c --set image.tag=evil\n",
+    "quoted ${HELM} command word": '"${HELM}" upgrade --install x repo/c -f /tmp/v.yaml\n',
+    "${HELM:-helm} command word": "${HELM:-helm} template x gitops/charts/c --set image.tag=v2 | kubectl apply -f -\n",
+    "$HELM after &&": "cd /tmp && $H install x repo/c -f/tmp/v.yaml\n",
 }
 SHELL_PASS = {
     "Cilium bootstrap line": 'helm upgrade --install cilium "${FETCH_DIR}/cilium-1.20.0.tgz" --namespace kube-system '
@@ -238,6 +249,11 @@ SHELL_PASS = {
     "--set-json without image keys, escaped": f"{UP} --set-json 'resources={{\"l\\u0069mits\":{{\"cpu\":\"1\"}}}}'\n",
     "--set-json pinned and recorded": f"{UP} --set-json 'sidecar={{\"image\":\"{BUSYBOX}\"}}'\n",
     "--set-json two non-image pairs": f"{UP} --set-json 'a=1,b={{\"c\":[1,2]}}'\n",
+    # D-UPS-25 follow-up: flag words without f, or with two dashes, do not trip the backstop
+    "string piped to bash, --force and -n": f"echo '{UP} --force -n ns --wait' | bash\n",
+    "string piped to bash, -i bundle without f": f"echo '{UP} -ia' | bash\n",
+    "$HELM without overrides": '"${HELM:-helm}" upgrade --install x repo/c --version 1.2.3 -n ns --wait\n',
+    "$HELM lint with -f": "$HELM lint gitops/charts/c -f vals/ok.yaml\n",
 }
 
 
@@ -263,6 +279,8 @@ MAKE_FAIL = {
     "recipe values variable": "deploy:\n\thelm upgrade --install x repo/c --version 1.2.3 -f $(VALUES)\n",
     "recipe post-renderer": "deploy:\n\thelm template x gitops/charts/c --post-renderer ./p.sh\n",
     "recipe string piped to sh (backstop)": "deploy:\n\techo 'helm upgrade x c --set image.tag=v2' | sh\n",
+    "recipe glued -f piped to sh (backstop)": "deploy:\n\techo 'helm upgrade x c -f/tmp/v.yaml' | sh\n",
+    "recipe $(HELM) command word": "deploy:\n\t$(HELM) upgrade --install x repo/c -f $(VALUES)\n",
 }
 MAKE_PASS = {
     "make validate render": "validate:\n\thelm template gitops/charts/beluga-platform > /dev/null\n",
