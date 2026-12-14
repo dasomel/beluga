@@ -7,10 +7,13 @@ sleep and RNG are injected fakes: no test sleeps and no test depends on real jit
 
 import json
 import logging
+import socket
 import ssl
 import sys
 import threading
+import time
 import unittest
+from unittest import mock as umock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
@@ -53,12 +56,20 @@ class Mock:
             def _reply(self, result):
                 status, headers, body = result[0], dict(result[1]), result[2]
                 self.send_response(status)
-                declared = len(body) + (50 if "truncate" in result[3:] else 0)
-                headers.setdefault("Content-Length", str(declared))
+                chunked = headers.get("Transfer-Encoding") == "chunked"
+                if not chunked:
+                    declared = len(body) + (50 if "truncate" in result[3:] else 0)
+                    headers.setdefault("Content-Length", str(declared))
                 for k, v in headers.items():
                     self.send_header(k, v)
                 self.end_headers()
-                self.wfile.write(body)
+                if chunked:  # no Content-Length: oversize can only be caught while streaming
+                    for i in range(0, len(body), 100):
+                        piece = body[i:i + 100]
+                        self.wfile.write(b"%x\r\n%s\r\n" % (len(piece), piece))
+                    self.wfile.write(b"0\r\n\r\n")
+                else:
+                    self.wfile.write(body)
                 self.wfile.flush()
                 if "truncate" in result[3:]:
                     self.close_connection = True
@@ -145,6 +156,14 @@ class PaginationTests(Base):
                                decide_page=accept_all))
         self.assertEqual(len(got), 1)
         self.assertEqual(len(mock.requests), 1)
+        # an empty page that still offers a cursor is a named anomaly, not a silent end
+        self.assertEqual((got[0].decision.kind, got[0].decision.reason), (ax.QUARANTINE, ax.EMPTY_PAGE_WITH_CURSOR))
+
+    def test_plain_empty_page_without_cursor_ends_normally(self):
+        mock = self.serve(lambda req, _: js({"records": [], "next_cursor": None}))
+        got = list(ax.paginate(self.client(mock), "/records", source_id="s", style=ax.CursorPagination(),
+                               decide_page=accept_all))
+        self.assertEqual([p.decision.kind for p in got], [ax.ACCEPT])
 
     def test_cursor_loop_is_detected(self):
         def handler(req, _):
@@ -356,7 +375,7 @@ class ReplayKeyTests(unittest.TestCase):
 
     def test_deterministic_and_order_independent(self):
         a = ax.replay_key(**self.ARGS)
-        b = ax.replay_key(**{**self.ARGS, "params": {"a": "x", "b": "2"}})
+        b = ax.replay_key(**{**self.ARGS, "params": {"b": 2, "a": "x"}})
         self.assertEqual(a, b)
         self.assertRegex(a, r"^sha256:[0-9a-f]{64}$")
         self.assertEqual(a, ax.replay_key(**self.ARGS))
@@ -504,17 +523,19 @@ class TransportSafetyTests(Base):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 ax.HttpClient("https://example.invalid", timeout=bad)
 
-    def test_size_cap_declared_and_streamed(self):
+    def test_size_cap_declared_content_length(self):
         mock = self.serve(lambda req, _: (200, {"Content-Type": "application/json"}, b"x" * 2000))
         with self.assertRaises(ax.ResponseTooLarge):
             self.client(mock, max_bytes=1000).get("/records")
 
-        def chunked(req, _):
-            return 200, {"Transfer-Encoding": "chunked", "Content-Length": "5000"}, b"x" * 10
-
-        # undeclared/understated sizes are still capped by the bounded read
-        mock2 = self.serve(lambda req, _: (200, {"Content-Type": "application/json", "Content-Length": "10"}, b"x" * 10))
-        self.assertEqual(self.client(mock2, max_bytes=1000).get("/records").status, 200)
+    def test_size_cap_streamed_chunked_without_content_length(self):
+        mock = self.serve(lambda req, _: (200, {"Content-Type": "application/json",
+                                                 "Transfer-Encoding": "chunked"}, b"x" * 5000))
+        client = self.client(mock, max_bytes=1000)
+        with self.assertRaises(ax.ResponseTooLarge) as ctx:
+            client.get("/records")
+        self.assertNotIn("declared", str(ctx.exception))  # caught by the streaming read, not the header
+        self.assertEqual(self.client(mock, max_bytes=10000).get("/records").body, b"x" * 5000)
 
     def test_truncated_body_is_flagged(self):
         mock = self.serve(lambda req, _: (200, {"Content-Type": "application/json"}, b'{"records": [', "truncate"))
@@ -632,15 +653,238 @@ class CredentialTests(Base):
         self.assertTrue(out.startswith("https://example.com:8443/p?"))
         self.assertEqual(ax.redact_url("http://[::1"), "<unparseable url>")
 
-    def test_module_reads_no_secret_files_or_env(self):
+    def test_extraction_opens_no_files(self):
+        """Behavioural: a full paginated run with a retry never calls open()."""
+        mock = self.serve(lambda req, _: js({"records": [{"id": 1}]}) if req["query"].get("cursor") else
+                          js({"records": [{"id": 1}], "next_cursor": "z"}))
+        client = self.client(mock)
+        with umock.patch("builtins.open", side_effect=AssertionError("file access")):
+            pages = list(ax.paginate(client, "/records", source_id="s", style=ax.CursorPagination(),
+                                     decide_page=accept_all))
+        self.assertEqual(len(pages), 2)
+
+    def test_static_smoke_no_env_access_in_source(self):
+        """Static smoke check only (grep-like); the behavioural proof is test_extraction_opens_no_files."""
         import inspect
         source = inspect.getsource(ax)
-        for needle in ("os.environ", "getenv", "open(", "read_text(", ".env", "secretKeyRef"):
-            if needle == "read_text(":
-                # only the contract loader (inside check-api-contract-drift.py) reads files
-                self.assertNotIn(needle, source)
-            else:
-                self.assertNotIn(needle, source, needle)
+        for needle in ("os.environ", "getenv", "secretKeyRef"):
+            self.assertNotIn(needle, source, needle)
+
+    def test_auth_provider_error_has_no_context(self):
+        def provider():
+            raise KeyError(TOKEN)
+
+        mock = self.serve(lambda req, _: js({}))
+        with self.assertRaises(ax.AuthProviderError) as ctx:
+            self.client(mock, auth_provider=provider).get("/records")
+        self.assertIsNone(ctx.exception.__context__)
+        self.assertIsNone(ctx.exception.__cause__)
+        self.assertNotIn(TOKEN, repr(ctx.exception))
+
+    def test_sensitive_names_and_bare_tokens(self):
+        for name in ("pass", "passwd", "session", "sessionid", "sid", "otp", "ak", "sig", "X-Amz-Signature",
+                     "access_token", "refresh-token", "idToken", "client_secret", "Authorization"):
+            self.assertTrue(ax.is_sensitive_name(name), name)
+        for name in ("cursor", "page", "limit", "sort_key", "since", "offset"):
+            self.assertFalse(ax.is_sensitive_name(name), name)
+        out = ax.redact_url("https://h/p?eyJSECRETJWT&pass=S1&session=S2&sid=S3&otp=S4&ak=S5&page=2")
+        for secret in ("SECRETJWT", "S1", "S2", "S3", "S4", "S5"):
+            self.assertNotIn(secret, out)
+        self.assertIn("page=2", out)
+        # documented limitation: path-embedded secrets are NOT redacted
+        self.assertIn("SECRETPATH", ax.redact_url("https://h/bot123:SECRETPATH/x"))
+
+
+class HardeningTests(Base):
+    """Regression tests for the independent security review (PR #684)."""
+
+    @staticmethod
+    def raw_server(fn):
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(5)
+
+        def run():
+            while True:
+                try:
+                    conn, _ = srv.accept()
+                except OSError:
+                    return
+                threading.Thread(target=fn, args=(conn,), daemon=True).start()
+
+        threading.Thread(target=run, daemon=True).start()
+        return srv, srv.getsockname()[1]
+
+    def test_loopback_must_be_a_parsed_loopback_literal_or_localhost(self):
+        for host in ("127.0.0.1.evil.com", "127.evil.com", "localhost.evil.com", "evil-localhost", "0.0.0.0", "[::ffff:127.0.0.1]",
+                     "10.0.0.1", "127.0.0.1.nip.io", "example.com"):
+            with self.subTest(host=host), self.assertRaises(ValueError):
+                ax.HttpClient(f"http://{host}", allow_plaintext_loopback=True)
+        for host in ("localhost", "LOCALHOST", "127.0.0.1", "127.1.2.3", "[::1]"):
+            with self.subTest(host=host):
+                ax.HttpClient(f"http://{host}", allow_plaintext_loopback=True)
+
+    def test_slow_drip_body_is_cut_by_the_request_deadline(self):
+        def drip(conn):
+            conn.recv(4096)
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 60\r\n\r\n")
+            try:
+                for _ in range(60):
+                    conn.sendall(b" ")
+                    time.sleep(0.2)
+            except OSError:
+                pass
+
+        srv, port = self.raw_server(drip)
+        self.addCleanup(srv.close)
+        # only `timeout` is given: request_deadline defaults to 3 * timeout, so the drip is cut
+        client = ax.HttpClient(f"http://127.0.0.1:{port}", allow_plaintext_loopback=True, timeout=0.4,
+                               retry=ax.RetryPolicy(max_retries=0))
+        started = time.monotonic()
+        with self.assertRaises(ax.ConnectionFailed) as ctx:
+            client.get("/x")
+        self.assertLess(time.monotonic() - started, 4.0)  # unbounded (~12s) before the fix
+        self.assertIn("deadline", str(ctx.exception))
+
+    def test_total_deadline_bounds_retries_and_sleeps(self):
+        now = {"t": 0.0}
+
+        def sleep(seconds):
+            now["t"] += seconds
+
+        mock = self.serve(lambda req, _: js({}, status=429, headers={"Retry-After": "7"}))
+        client = ax.HttpClient(mock.url, allow_plaintext_loopback=True, timeout=5, sleep=sleep, rng=FakeRng(),
+                               clock=lambda: 0.0, monotonic=lambda: now["t"], total_deadline=10.0)
+        with self.assertRaises(ax.DeadlineExceeded):
+            client.get("/records")
+        self.assertEqual(now["t"], 7.0)           # the second 7s sleep would cross 10s, so it never ran
+        self.assertEqual(len(mock.requests), 2)
+
+    def test_deadline_parameters_validated(self):
+        for kw in ({"request_deadline": 0}, {"total_deadline": -1}, {"max_redirects": -1},
+                   {"max_redirects": True}, {"request_deadline": True}, {"timeout": None}):
+            with self.subTest(kw=kw), self.assertRaises(ValueError):
+                ax.HttpClient("https://example.com", **kw)
+
+    def test_deep_nesting_and_nonfinite_numbers_are_malformed_json(self):
+        deep = b"[" * 100000 + b"]" * 100000
+        for body in (deep, b'{"a":' * 5000 + b"1" + b"}" * 5000, b'{"records": NaN}', b'{"records": Infinity}',
+                     b'{"records": [1e999]}', b'{"records": [-1e999]}', b"1e999", b"9" * 500):
+            with self.subTest(body=body[:20]):
+                with self.assertRaises(ValueError):
+                    ax.parse_json(body)
+                response = ax.Response(200, {"content-type": "application/json"}, body, False, "")
+                contract = ax.load_contract(CONTRACT, "listRecords")
+                decision = ax.decide(response, contract)
+                self.assertEqual((decision.kind, decision.reason), (ax.QUARANTINE, ax.MALFORMED_JSON))
+        self.assertEqual(ax.parse_json(b'{"a": "[[[[" }'), {"a": "[[[["})  # brackets inside strings do not count
+
+    def test_deep_nesting_quarantines_in_paginate(self):
+        mock = self.serve(lambda req, _: (200, {"Content-Type": "application/json"}, b"[" * 50000 + b"]" * 50000))
+        contract = ax.load_contract(CONTRACT, "listRecords")
+        pages = list(ax.paginate(self.client(mock), "/records", source_id="s", style=ax.CursorPagination(),
+                                 decide_page=lambda r: ax.decide(r, contract)))
+        self.assertEqual(pages[0].decision.reason, ax.MALFORMED_JSON)
+
+    def test_link_mode_keys_do_not_collide_and_hold_no_host(self):
+        def handler(req, _):
+            nxt = {None: "2", "2": "3", "3": None}[req["query"].get("page_token")]
+            return js({"records": [{"id": 1}]}, headers={"Link": f'</r?page_token={nxt}>; rel="next"'} if nxt else {})
+
+        mock = self.serve(handler)
+        pages = list(ax.paginate(self.client(mock), "/r", source_id="s", style=ax.CursorPagination(mode="link"),
+                                 decide_page=accept_all))
+        self.assertEqual(len(pages), 3)
+        self.assertEqual(len({p.replay_key for p in pages}), 3)  # 2 before the fix (redaction merged them)
+        for page in pages[1:]:
+            self.assertRegex(page.position, r"^link:\d+:[0-9a-f]{64}$")
+            self.assertNotIn("127.0.0.1", page.position + repr(page))
+        # same walk, same keys (deterministic across hosts/ports: the server port is not in the key)
+        mock2 = self.serve(handler)
+        again = list(ax.paginate(self.client(mock2), "/r", source_id="s", style=ax.CursorPagination(mode="link"),
+                                 decide_page=accept_all))
+        self.assertEqual([p.replay_key for p in pages], [p.replay_key for p in again])
+
+    def test_page_and_response_repr_do_not_leak_link_or_headers(self):
+        def handler(req, _):
+            if req["query"].get("page_token"):
+                return js({"records": [{"id": 2}]})
+            return js({"records": [{"id": 1}]}, headers={"Link": f'</r?page_token={TOKEN}>; rel="next"'})
+
+        mock = self.serve(handler)
+        pages = list(ax.paginate(self.client(mock), "/r", source_id="s", style=ax.CursorPagination(mode="link"),
+                                 decide_page=accept_all))
+        for page in pages:
+            text = repr(page) + repr(page.response) + str(page)
+            self.assertNotIn(TOKEN, text)
+            self.assertNotIn("link", page.response.__repr__().lower().replace("link:", ""))
+        self.assertNotIn(TOKEN, " ".join(p.position or "" for p in pages))
+
+    def test_paginate_validates_eagerly_before_any_request(self):
+        mock = self.serve(lambda req, _: js({"records": []}))
+        client = self.client(mock)
+        bad = [dict(max_pages=0), dict(max_pages=True), dict(params={"api_key": "K"}), dict(params={"sid": "1"}),
+               dict(params={"x": object()}), dict(style=object()), dict(window=("a",))]
+        for kw in bad:
+            args = dict(source_id="s", style=ax.CursorPagination(), decide_page=accept_all)
+            args.update(kw)
+            with self.subTest(kw=list(kw)), self.assertRaises(ValueError):
+                ax.paginate(client, "/r", **args)   # raises at call time, no next() needed
+        self.assertEqual(mock.requests, [])
+
+    def test_records_field_missing_or_wrong_type_is_named(self):
+        for body in ({"data": [{"id": 1}], "next_cursor": "x"}, {"records": None}, {"records": {"id": 1}}, [1]):
+            with self.subTest(body=body):
+                mock = self.serve(lambda req, _, b=body: js(b))
+                pages = list(ax.paginate(self.client(mock), "/r", source_id="s", style=ax.CursorPagination(),
+                                         decide_page=accept_all))
+                self.assertEqual(len(pages), 1)
+                self.assertEqual((pages[0].decision.kind, pages[0].decision.reason),
+                                 (ax.QUARANTINE, ax.RECORDS_FIELD_INVALID))
+
+    def test_tls_failures_are_not_retried(self):
+        def garbage(conn):
+            conn.recv(4096)
+            conn.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+            conn.close()
+
+        srv, port = self.raw_server(garbage)
+        self.addCleanup(srv.close)
+        sleeper = Sleeper()
+        client = ax.HttpClient(f"https://127.0.0.1:{port}", timeout=2, sleep=sleeper, rng=FakeRng())
+        with self.assertRaises(ax.TlsFailure):
+            client.get("/x")
+        self.assertEqual(sleeper.calls, [])
+
+    def test_certificate_verification_error_is_not_retried(self):
+        sleeper = Sleeper()
+        client = ax.HttpClient("https://example.invalid", sleep=sleeper, rng=FakeRng())
+        failure = ssl.SSLCertVerificationError("certificate verify failed: " + TOKEN)
+        with umock.patch.object(ax.http.client.HTTPSConnection, "connect", side_effect=failure):
+            with self.assertRaises(ax.TlsFailure) as ctx:
+                client.get("/x")
+        self.assertEqual(sleeper.calls, [])
+        self.assertNotIn(TOKEN, str(ctx.exception))
+        self.assertIn("SSLCertVerificationError", str(ctx.exception))
+
+    def test_replay_key_does_not_collide_across_types(self):
+        pairs = [(1, "1"), (None, "None"), (True, "True"), (True, 1), (1.0, "1.0"), (None, ""), ([1], ["1"])]
+        for a, b in pairs:
+            with self.subTest(a=a, b=b):
+                self.assertNotEqual(ax.replay_key("s", "/p", {"a": a}), ax.replay_key("s", "/p", {"a": b}))
+        self.assertEqual(ax.replay_key("s", "/p", {"a": 1}), ax.replay_key("s", "/p", {"a": 1}))
+        with self.assertRaises(ValueError):
+            ax.replay_key("s", "/p", {"a": object()})
+
+    def test_truncated_auth_and_upstream_errors_fail_not_quarantine(self):
+        contract = ax.load_contract(CONTRACT, "listRecords")
+        for status, reason in ((401, ax.AUTH_FAILURE), (403, ax.AUTH_FAILURE), (503, ax.UPSTREAM_ERROR),
+                               (429, ax.UPSTREAM_ERROR)):
+            with self.subTest(status=status):
+                decision = ax.decide(ax.Response(status, {}, b"", True, ""), contract)
+                self.assertEqual((decision.kind, decision.reason), (ax.FAIL, reason))
+        self.assertEqual(ax.decide(ax.Response(200, {"content-type": "application/json"}, b"{", True, ""),
+                                   contract).reason, ax.TRUNCATED_BODY)
 
 
 if __name__ == "__main__":
