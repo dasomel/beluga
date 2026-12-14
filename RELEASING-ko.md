@@ -38,7 +38,8 @@ Beluga 자체는 버전화된 산출물을 배포하지 않는다(배포 시점�
 ## 릴리스 실행의 이그레스 차단
 
 `release.yml`의 두 잡은 Harden-Runner를 `egress-policy: block`으로 실행한다(D-CI-EGRESS-1, #103). 허용 목록은
-v0.1.0, v0.2.0 릴리스 실행의 audit 로그와, `make validate`가 이제 OPA 이미지 때문에 필요로 하는 Docker Hub 호스트로
+v0.1.0, v0.2.0 릴리스 실행의 audit 로그와, `make validate`가 이제 OPA 이미지 때문에 필요로 하는 Docker Hub 호스트,
+그리고 `gate`에서는 정확히 고정한 Node 다운로드용 `release-assets.githubusercontent.com`(D10, 2026-12-14 소유자 승인)으로
 만들었다(자세한 내용: [docs/upstream-artifact-verification-ko.md](docs/upstream-artifact-verification-ko.md) 3.5절).
 릴리스 실행은 드물어서 빠진 호스트는 다음 릴리스에서야 드러난다: 그 호스트가 필요한 스텝이 실패하고, 해당 잡의
 Harden-Runner post-step 로그에 `domain not allowed: <host>`가 남는다.
