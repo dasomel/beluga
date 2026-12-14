@@ -1111,12 +1111,20 @@
     구조로 유지한다. 잠금 파일은 메타데이터 속성이 아니라 file 구성요소로 묶어 표준 CycloneDX 리더가 해시를 본다.
     이미지 고정은 렌더가 아니라 `VERSIONS.md`에서 읽는다: 고정 게이트가 이미 렌더된 각 digest가 `VERSIONS.md` 기록과
     같음을 증명한다(D-UPS-15/16/17).
-  - *테스트:* `tests/test_release_evidence.py`의 `ProvenanceClosureTests`(12건, `make validate`에서 실행): 실제 잠금
+  - *테스트:* `tests/test_release_evidence.py`의 `ProvenanceClosureTests`(13건, `make validate`에서 실행): 실제 잠금
     집합이 격리 게이트 목록과 이미지 잠금 두 개에 파일 SHA-256을 더한 것과 같음; 실제 이미지 고정은 digest를, 태그만
     있는 이미지는 해시를 갖지 않음; 잠금 사본 트리에 대해 번들이 검증되고 하나를 변조·추가·삭제하면 실패; SBOM
     바인딩 변경·삭제, digest 제거, 지어낸 digest, 바뀐 `VERSIONS.md` digest는 실패; digest 고정이 없거나 잠금 분류가
     빠지면 생성 실패; 실제 `release.yml`은 워크플로 검사를 통과하고 여섯 변형(체크섬 파일만, 두 입력, 더 좁은 glob,
-    `SHA256SUMS` 없는 명시 목록, 좁힌 검증 루프, 증명 없음)과 오프라인 검증 앞으로 옮긴 증명 단계는 실패.
+    `SHA256SUMS` 없는 명시 목록, 좁힌 검증 루프, 증명 없음)과 오프라인 검증 앞으로 옮긴 증명 단계는 실패. 후속(#659
+    리뷰): 검사가 이제 그 집합만 게시되고 아무것도 검사를 건너뛰지 못함도 증명한다. YAML과 run 스크립트를 셸 단어로
+    읽고(shlex; 치환은 다시 읽음) 다음에서 실패한다: `gh release create`의 추가 위치 인자나 모르는 플래그(`--repo`),
+    두 번째 create, 워크플로 어디서든 `gh release upload|edit|delete`, 쓰기·릴리스 `gh api` 호출, 릴리스·github-script
+    액션, 오프라인 검증·증명·검증·게시 단계의 `if`/`continue-on-error`/기타 키, 증명 `with`의 추가 키
+    (`push-to-registry`), `set -euo pipefail`과 정확한 루프가 아닌 검증 스크립트(`|| true`, `|| :`, `set +e`),
+    오프라인 검증과 게시 사이에 증명·검증 외의 단계나 게시 뒤의 단계, 게시와 `same-run` 외에 `dist`를 가리키는 게시
+    스크립트 명령이나 `cd`, `defaults`, `env`의 셸 시작 훅, 릴리스 잡의 `GITHUB_ENV`/`GITHUB_PATH` 쓰기, 추가 잡(음성
+    사례 38건). 한계: 실행 시점에 만들어지는 경로·명령(base64, `eval`, 스크립트 파일)은 해석하지 않는다.
   - *증명하지 않는 것:* 증거는 정적·로컬뿐이다; 증명 형태는 다음 릴리스 태그에서 처음 실행된다. SBOM은 잠금 파일을
     묶을 뿐 잠금이 나열하지 않는 것(이미지 내용, apt 패키지, 잠긴 업스트림 아티팩트 안의 배포되는 태그만 있는 이미지
     29개 — 그 인벤토리 파일은 잠금으로만 묶임)은 다루지 않는다. 태그만 있는 `VERSIONS.md` 이미지 4개는 그대로다(고정은
