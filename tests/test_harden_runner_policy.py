@@ -8,7 +8,10 @@ baseline entries. D-UPS-28: floating runner labels (`*-latest`, any `latest`, un
 hosted labels such as `ubuntu-slim`, also through a matrix),
 unresolvable runs-on expressions, and non-exact setup-node versions (`22`, `22.x`, `lts/*`,
 `check-latest`, other `node-version-file` contents) fail; explicit labels, a Node major `N` and an
-exact `N.N.N` pass.
+exact `N.N.N` pass. D10: the four EXACT_NODE_JOBS fail with a major and pass with an exact pin; an
+exact pin in a block-mode job fails without `release-assets.githubusercontent.com:443` (also via
+`node-version-file`) and passes with it or in a baselined audit job; a D10 job that is missing or has
+no setup-node fails.
 The real repository must pass.
 """
 import importlib.util
@@ -24,6 +27,7 @@ spec.loader.exec_module(mod)
 
 SHA = "1d88384fd173af6ecb012dfd0264a306b711241a"
 CHECKOUT = "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
+NODE_HOSTS = "api.github.com:443\n            github.com:443\n            release-assets.githubusercontent.com:443"
 
 
 def hr(policy="block", endpoints="api.github.com:443\n            github.com:443", ref=SHA):
@@ -252,7 +256,69 @@ class HardenRunnerPolicyTest(unittest.TestCase):
     def test_explicit_node_version_passes(self):
         for version in ("'22'", "22", "'22.23.5'", "22.23.5", "'24.15.0'"):
             with self.subTest(version=version):
-                self.assertEqual(Case({"w.yml": workflow(hr(), setup_node(node_version=version))}).run(), [])
+                wf = workflow(hr(endpoints=NODE_HOSTS), setup_node(node_version=version))
+                self.assertEqual(Case({"w.yml": wf}).run(), [])
+
+    # D10: exact pins and the setup-node download host
+    def test_exact_node_in_block_mode_needs_download_host(self):
+        for version in ("'22.23.5'", "22.23.5"):
+            with self.subTest(version=version):
+                self.assert_fails(Case({"w.yml": workflow(hr(), setup_node(node_version=version))}).run(),
+                                  "needs release-assets.githubusercontent.com:443")
+
+    def test_major_node_in_block_mode_needs_no_download_host(self):
+        self.assertEqual(Case({"w.yml": workflow(hr(), setup_node(node_version="'22'"))}).run(), [])
+
+    def test_exact_node_in_baselined_audit_job_needs_no_download_host(self):
+        wf = workflow(hr(policy="audit", endpoints=None), setup_node(node_version="'22.23.5'"))
+        self.assertEqual(Case({"w.yml": wf}, AUDIT_BASELINE).run(), [])
+
+    def test_exact_node_version_file_needs_download_host(self):
+        for endpoints, ok in ((None, False), (NODE_HOSTS, True)):
+            with self.subTest(endpoints=endpoints):
+                hr_step = hr() if endpoints is None else hr(endpoints=endpoints)
+                case = Case({"w.yml": workflow(hr_step, setup_node(node_version_file=".nvmrc"))})
+                (case.dir.parents[1] / ".nvmrc").write_text("v22.23.5\n", encoding="utf-8")
+                errors = case.run()
+                if ok:
+                    self.assertEqual(errors, [])
+                else:
+                    self.assert_fails(errors, "needs release-assets.githubusercontent.com:443")
+
+    def test_d10_jobs_must_pin_exactly(self):
+        for workflow_name, job in sorted(mod.EXACT_NODE_JOBS):
+            with self.subTest(job=f"{workflow_name}/{job}"):
+                major = workflow(hr(endpoints=NODE_HOSTS), setup_node(node_version="'22'"), job=job)
+                self.assert_fails(Case({workflow_name: major}).run(), "must be an exact N.N.N in this job")
+                exact = workflow(hr(endpoints=NODE_HOSTS), setup_node(node_version="'22.23.5'"), job=job)
+                # the fixture holds one job, so a sibling D10 job of the same file reports "not found"
+                errors = [e for e in Case({workflow_name: exact}).run() if "exact-Node job not found" not in e]
+                self.assertEqual(errors, [])
+                no_host = workflow(hr(), setup_node(node_version="'22.23.5'"), job=job)
+                self.assert_fails(Case({workflow_name: no_host}).run(), "needs release-assets")
+
+    def test_d10_job_without_setup_node_fails(self):
+        wf = workflow(hr(endpoints=NODE_HOSTS), CHECKOUT, job="validate")
+        self.assert_fails(Case({"ci.yml": wf}).run(), "D10 job has no actions/setup-node step")
+
+    def test_d10_job_missing_from_scanned_workflow_fails(self):
+        wf = workflow(hr(endpoints=NODE_HOSTS), setup_node(node_version="'22.23.5'"), job="renamed")
+        self.assert_fails(Case({"release.yml": wf}).run(), "release.yml/gate: D10 exact-Node job not found")
+
+    def test_other_jobs_may_keep_a_major(self):
+        wf = workflow(hr(), setup_node(node_version="'22'"), job="validate")
+        self.assertEqual(Case({"other.yml": wf}).run(), [])
+
+    def test_repository_d10_jobs_pin_exactly_with_download_host(self):
+        import yaml
+        for workflow_name, job in sorted(mod.EXACT_NODE_JOBS):
+            with self.subTest(job=f"{workflow_name}/{job}"):
+                spec = yaml.safe_load((mod.WORKFLOWS_DIR / workflow_name).read_text(encoding="utf-8"))["jobs"][job]
+                self.assertIn(mod.NODE_DOWNLOAD_ENDPOINT, mod.block_endpoints(spec))
+                versions = [str(s["with"]["node-version"]) for s in spec["steps"]
+                            if str(s.get("uses", "")).startswith("actions/setup-node@")]
+                self.assertTrue(versions)
+                self.assertTrue(all(mod.EXACT_NODE.match(v) for v in versions), versions)
 
     def test_floating_node_version_fails(self):
         for version in ("22.23", "'22.23'", "'22.x'", "'lts/*'", "'lts/jod'", "node", "latest", "current",
@@ -283,7 +349,7 @@ class HardenRunnerPolicyTest(unittest.TestCase):
                             ("lts/*\n", False),
                             ('{"engines": {"node": "22.23.5"}}', False), (None, False)):
             with self.subTest(content=content):
-                case = Case({"w.yml": workflow(hr(), setup_node(node_version_file=".nvmrc"))})
+                case = Case({"w.yml": workflow(hr(endpoints=NODE_HOSTS), setup_node(node_version_file=".nvmrc"))})
                 if content is not None:
                     (case.dir.parents[1] / ".nvmrc").write_text(content, encoding="utf-8")
                 errors = case.run()

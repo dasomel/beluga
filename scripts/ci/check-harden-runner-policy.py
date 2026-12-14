@@ -17,7 +17,7 @@ needed fails (stale), so the list only shrinks.
 Jobs that call a reusable workflow (job-level `uses:`) have no steps and are skipped; a local
 reusable workflow is checked as its own file.
 
-D-UPS-28 (#103) adds two build-input rules to the same per-job walk, because the egress
+D-UPS-28 (#103) and D10 add build-input rules to the same per-job walk, because the egress
 allow-lists decide what a job can download at run time:
   5. `runs-on` names an explicit runner label. No label may contain `latest` anywhere
      (`ubuntu-latest`, `macos-latest-xlarge`, `latest-foo`). A label in a GitHub-hosted family
@@ -35,11 +35,18 @@ allow-lists decide what a job can download at run time:
      and expressions fail, as does a missing version. `node-version-file` passes only when the file
      exists in the repository and holds `N` or `N.N.N` (optional leading `v`); `package.json` and
      other files fail. `check-latest: true` fails (it downloads a newer Node than the toolcache).
-     The workflows use a major (`22`): the hosted toolcache keeps only the newest 22.* patch, and an
-     exact pin it no longer holds would be downloaded from `release-assets.githubusercontent.com` or
-     `nodejs.org`, which the four Node jobs' block-mode allow-lists do not admit (D10 in
-     docs/upstream-artifact-verification.md section 5).
-These rules apply to every job, independent of the Harden-Runner baseline.
+  7. D10 (owner approval 2026-12-14, docs/upstream-artifact-verification.md section 5): the four
+     block-mode Node jobs in EXACT_NODE_JOBS (`ci.yml` validate, `manager-ci.yml` audit and test,
+     `release.yml` gate) must pin an exact `N.N.N`, not a major, and each must still have a setup-node
+     step. Other jobs may keep a major.
+  8. any job in `egress-policy: block` whose setup-node pins an exact `N.N.N` (directly or through
+     `node-version-file`) must allow `release-assets.githubusercontent.com:443`: the hosted toolcache
+     keeps only the newest patch of a major, and on a miss setup-node downloads the pinned version
+     from `github.com/actions/node-versions/releases/download/...`, which redirects there. The
+     manifest is read from `api.github.com`. `nodejs.org` is only setup-node's fallback when the
+     manifest lookup or that download fails, so it is not required.
+Rules 5-7 apply to every job, independent of the Harden-Runner baseline; rule 8 applies to every
+job whose Harden-Runner step blocks (a baselined `audit` job does not need the host).
 The hosted image behind a pinned label still updates weekly; the label pins the OS release, not
 the image content.
 
@@ -68,6 +75,11 @@ LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
 ENDPOINT = re.compile(rf"^{LABEL}(?:\.{LABEL})+:([0-9]{{1,5}})$")
 ALLOW_KINDS = ("audit", "missing")
 EXPLICIT_NODE = re.compile(r"^[0-9]+(?:\.[0-9]+\.[0-9]+)?$")  # major `N` or exact `N.N.N`
+EXACT_NODE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+NODE_DOWNLOAD_ENDPOINT = "release-assets.githubusercontent.com:443"
+# D10: the block-mode Node jobs that must pin Node exactly (workflow file, job id).
+EXACT_NODE_JOBS = frozenset({("ci.yml", "validate"), ("manager-ci.yml", "audit"),
+                             ("manager-ci.yml", "test"), ("release.yml", "gate")})
 RUNNER_LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 HOSTED_FAMILY = re.compile(r"^(?:ubuntu|macos|windows)")
 HOSTED_VERSIONED = re.compile(
@@ -231,8 +243,10 @@ def runner_errors(where: str, spec: dict) -> list[str]:
     return errors
 
 
-def node_errors(where: str, steps: object, repo_root: Path) -> list[str]:
+def node_errors(where: str, steps: object, repo_root: Path) -> tuple[list[str], list[tuple[str, str]]]:
+    """Return (errors, pins); pins are (step label, version text) of every explicit setup-node version."""
     errors: list[str] = []
+    pins: list[tuple[str, str]] = []
     for i, step in enumerate(steps if isinstance(steps, list) else []):
         if not isinstance(step, dict) or not str(step.get("uses", "")).lower().startswith("actions/setup-node@"):
             continue
@@ -251,6 +265,8 @@ def node_errors(where: str, steps: object, repo_root: Path) -> list[str]:
             text = str(version) if isinstance(version, int) and not isinstance(version, bool) else version
             if not isinstance(text, str) or not EXPLICIT_NODE.match(text.strip()):
                 errors.append(f"{at}: node-version {version!r} is not an explicit major N or exact N.N.N version")
+            else:
+                pins.append((at, text.strip()))
         elif version_file is not None:
             target = (repo_root / str(version_file)).resolve()
             try:
@@ -260,8 +276,42 @@ def node_errors(where: str, steps: object, repo_root: Path) -> list[str]:
             if not EXPLICIT_NODE.match(text.removeprefix("v")):
                 errors.append(f"{at}: node-version-file {version_file!r} must be a repository file holding "
                               "one major N or exact N.N.N version")
+            else:
+                pins.append((at, text.removeprefix("v")))
         else:
             errors.append(f"{at}: node-version is required (without it the runner's PATH Node floats)")
+    return errors, pins
+
+
+def block_endpoints(spec: dict) -> set[str] | None:
+    """allowed-endpoints of the job's first harden-runner step when it blocks egress, else None."""
+    for step in spec.get("steps") or []:
+        if isinstance(step, dict) and str(step.get("uses", "")).startswith("step-security/harden-runner@"):
+            inputs = step.get("with")
+            if isinstance(inputs, dict) and inputs.get("egress-policy") == "block":
+                raw = inputs.get("allowed-endpoints")
+                return set(raw.split()) if isinstance(raw, str) else set()
+            return None
+    return None
+
+
+def exact_node_errors(workflow: str, job: str, spec: dict, pins: list[tuple[str, str]]) -> list[str]:
+    """D10: exact pins in the listed jobs, and the download host wherever an exact pin meets block mode."""
+    errors: list[str] = []
+    if (workflow, job) in EXACT_NODE_JOBS:
+        if not pins and not any(isinstance(s, dict) and str(s.get("uses", "")).lower().startswith("actions/setup-node@")
+                                for s in spec.get("steps") or []):
+            errors.append(f"{workflow}/{job}: D10 job has no actions/setup-node step with an exact N.N.N node-version")
+        for at, text in pins:
+            if not EXACT_NODE.match(text):
+                errors.append(f"{at}: node-version {text!r} must be an exact N.N.N in this job "
+                              "(D10: the four block-mode Node jobs pin Node exactly)")
+    endpoints = block_endpoints(spec)
+    if endpoints is not None and NODE_DOWNLOAD_ENDPOINT not in endpoints:
+        for at, text in pins:
+            if EXACT_NODE.match(text):
+                errors.append(f"{at}: exact node-version {text!r} in block mode needs {NODE_DOWNLOAD_ENDPOINT} in "
+                              "allowed-endpoints (setup-node downloads it on a toolcache miss; D10)")
     return errors
 
 
@@ -270,7 +320,8 @@ def build_input_errors(workflow: str, job: str, spec: object, repo_root: Path) -
     if not isinstance(spec, dict) or ("uses" in spec and "steps" not in spec):
         return []
     where = f"{workflow}/{job}"
-    return runner_errors(where, spec) + node_errors(where, spec.get("steps"), repo_root)
+    found, pins = node_errors(where, spec.get("steps"), repo_root)
+    return runner_errors(where, spec) + found + exact_node_errors(workflow, job, spec, pins)
 
 
 def evaluate(workflows_dir: Path, baseline_path: Path) -> tuple[list[str], int, int]:
@@ -300,6 +351,10 @@ def evaluate(workflows_dir: Path, baseline_path: Path) -> tuple[list[str], int, 
                 # e.g. an entry for a reusable-workflow job that has no steps to exempt
                 errors.append(f"{baseline_path.name}: stale entry {key[0]}/{key[1]} is not needed; delete it")
             jobs_checked += 1
+    scanned = {path.name for path in files}
+    for key in sorted(EXACT_NODE_JOBS - seen):
+        if key[0] in scanned:
+            errors.append(f"{key[0]}/{key[1]}: D10 exact-Node job not found (update EXACT_NODE_JOBS if it was renamed)")
     for key in sorted(set(baseline) - seen):
         errors.append(f"{baseline_path.name}: stale entry {key[0]}/{key[1]} matches no job; delete it")
     return errors, jobs_checked, len(used)
@@ -318,7 +373,7 @@ def main() -> int:
         return 1
     print(f"Harden-Runner policy OK: {jobs} jobs start with harden-runner; "
           f"{jobs - exceptions} block egress with a host:port allow-list, {exceptions} baselined exception(s); "
-          "runner labels and setup-node versions are explicit")
+          "runner labels and setup-node versions are explicit; the D10 Node jobs pin Node exactly")
     return 0
 
 

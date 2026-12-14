@@ -110,6 +110,7 @@ jobs:
             api.github.com:443
             github.com:443
             registry.npmjs.org:443
+            release-assets.githubusercontent.com:443
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -117,7 +118,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '22'
+          node-version: '22.23.5'
           cache: npm
           cache-dependency-path: manager/package-lock.json
 
@@ -159,6 +160,7 @@ jobs:
             api.github.com:443
             github.com:443
             registry.npmjs.org:443
+            release-assets.githubusercontent.com:443
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -166,7 +168,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '22'
+          node-version: '22.23.5'
           cache: npm
           cache-dependency-path: manager/package-lock.json
 
@@ -185,7 +187,8 @@ jobs:
       # D-CI-EGRESS-1: no install scripts for the npx-fetched generator. Its optional libxmljs2
       # (XML validation only; this SBOM is JSON, validated with ajv) otherwise runs
       # prebuild-install and a node-gyp fallback that reach release-assets.githubusercontent.com
-      # and nodejs.org, which the allow-list does not admit.
+      # and nodejs.org. Since D10 the job allows release-assets.githubusercontent.com for the
+      # setup-node download only; nodejs.org is still not admitted, so the scripts stay off.
       - name: Generate CycloneDX SBOM
         env:
           npm_config_ignore_scripts: "true"

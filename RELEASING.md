@@ -43,7 +43,8 @@ remains the single source of truth regardless of repository tags.
 
 Both `release.yml` jobs run Harden-Runner in `egress-policy: block` (D-CI-EGRESS-1, #103). Their
 allow-lists come from the audit logs of the v0.1.0 and v0.2.0 release runs, plus the Docker Hub
-hosts that `make validate` now needs for the OPA image (details:
+hosts that `make validate` now needs for the OPA image and, in `gate`, `release-assets.githubusercontent.com`
+for the exactly pinned Node download (D10, owner-approved 2026-12-14) (details:
 [docs/upstream-artifact-verification.md](docs/upstream-artifact-verification.md) section 3.5).
 Release runs are rare, so a missing host shows up only at the next release: the step that needed it
 fails, and the Harden-Runner post-step log of that job shows `domain not allowed: <host>`.
