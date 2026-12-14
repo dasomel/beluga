@@ -383,6 +383,8 @@ Issue #67 requires making DuckDB and Trino engine selection, execution outcomes,
 
 `06-trino.yaml` has no Prometheus JMX exporter configuration. On 2026-10-08 a read-only `kubectl get deploy,ds,sts,svc -A -o json` found no Prometheus, Fluentbit/Vector or Pushgateway workload/service among 84 resources. A `platform-system/grafana-external` Service exists; that alone proves no collector, dashboard or functioning telemetry pipeline. These components are **not existing dependencies** of this proposal. This observation does not exclude separately hosted systems.
 
+> **Update (2026-12-15):** that 2026-10-08 observation predates the observability stack. The repository now declares VictoriaMetrics single-node, vmalert and Alertmanager (`gitops/charts/beluga-platform/templates/observability.yaml`, `observability-alerting.yaml`, [ADR-0011](adr/0011-alerting-vmalert-alertmanager.md); see also [monitoring-alerting-coverage.md](monitoring-alerting-coverage.md)). This is declared state, not verified live, and none of it is a DuckDB telemetry dependency of this proposal.
+
 ### 6.3 Gaps vs Acceptance Criteria
 No DuckDB attribution emitter, collection path or engine dashboard has been implemented. Do not log raw SQL, literals, tokens or raw profiling JSON (which may contain query text).
 

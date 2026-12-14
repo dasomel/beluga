@@ -281,10 +281,13 @@ contract. This is blocked on Beluga's own storage-architecture decision
 
 ## Follow-ups not done in this pass
 
-1. Actually registering the five `.openforge/status.json` `relationships`
-   entries described above (separate PR).
-2. Implementing the kube-ready-box opt-in evidence gate in `scripts/up.sh`
-   (separate PR).
+1. ~~Actually registering the five `.openforge/status.json` `relationships`
+   entries described above (separate PR).~~ Done: `.openforge/status.json`
+   now lists all five (commit `4e40f0dd`).
+2. ~~Implementing the kube-ready-box opt-in evidence gate in `scripts/up.sh`
+   (separate PR).~~ Done: the opt-in `KUBE_READY_BOX_EVIDENCE_FILE` check
+   exists in `scripts/up.sh` (commit `fe90f0aa`); it warns and continues, it
+   does not block.
 3. `portfolio/capability-ownership.json` from OpenForge PR #79 is a
    related artifact worth linking to once available — it is **not** part
    of this workspace, and its field names are unverified from here.
