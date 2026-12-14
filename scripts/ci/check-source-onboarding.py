@@ -2,6 +2,7 @@
 """Offline shop CDC manifest preflight (stdlib only; Issue #71)."""
 
 import argparse
+import importlib.util
 import json
 import re
 import sys
@@ -12,6 +13,8 @@ MANIFEST = Path("sources/shop/shop-cdc.json")
 CONNECTOR = Path("gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml")
 SCHEMA = Path("gitops/charts/beluga-data/files/shop-schema.sql")
 CLASSES = {"internal", "pii"}
+CONTRACT_DIR = Path("contracts/apis")
+DRIFT_SCRIPT = ROOT / "scripts/ci/check-api-contract-drift.py"
 
 
 def require(condition, message):
@@ -74,6 +77,46 @@ def schema_tables(sql):
     return result
 
 
+def load_drift_module():
+    spec = importlib.util.spec_from_file_location("api_contract_drift", DRIFT_SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def check_api_contract(root, manifest):
+    """Validate the optional apiContract link (Issue #78): contract path, operationId, version.
+
+    Optional because onboarding docs (section 4.4) require a contract only for API
+    sources; required when sourceClass is external-api. The CDC adapter pins
+    sourceClass, so the required branch is exercised by unit tests.
+    """
+    link = manifest.get("apiContract")
+    if link is None:
+        require(manifest.get("sourceClass") != "external-api",
+                "missing apiContract (required for external-api sources)")
+        return
+    require(isinstance(link, dict), "apiContract must be an object")
+    require(set(link) == {"contract", "operationId", "version"},
+            "apiContract requires exactly contract, operationId, version")
+    for key in ("contract", "operationId", "version"):
+        require(text(link[key]), f"apiContract.{key} must be a non-empty string")
+    path = Path(link["contract"])
+    require(not path.is_absolute() and ".." not in path.parts and path.suffix == ".json"
+            and path.parts[:2] == CONTRACT_DIR.parts and len(path.parts) >= 4,
+            "apiContract.contract must be a contracts/apis/<source>/<file>.json path")
+    require((root / path).is_file(), f"apiContract.contract not found: {link['contract']}")
+    drift = load_drift_module()
+    doc = drift.load(root / path)
+    operations = {entry["operationId"] for entry in drift.inventory(doc).values()}
+    require(link["operationId"] in operations,
+            f"apiContract.operationId {link['operationId']!r} not found in {link['contract']}")
+    current = drift.contract_info(doc)["version"]
+    drift.parse_version(link["version"], "apiContract.version")
+    require(link["version"] == current,
+            f"apiContract.version {link['version']!r} does not match contract version {current!r}")
+
+
 def validate(root, manifest_path):
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"),
                           object_pairs_hook=unique_object)
@@ -83,7 +126,8 @@ def validate(root, manifest_path):
     # fixtures when the registration contract grows.
     require(set(manifest) <= {"apiVersion", "kind", "name", "owner", "sourceClass",
                              "ingestionMode", "sourceSystem", "database", "topicPrefix",
-                             "classification", "freshness", "retention", "tables"},
+                             "classification", "freshness", "retention", "tables",
+                             "apiContract"},
             "unsupported manifest fields (credentials must remain in Secrets)")
     for key in ("name", "owner", "sourceSystem", "database", "topicPrefix"):
         require(text(manifest.get(key)), f"missing/non-string {key}")
@@ -96,6 +140,8 @@ def validate(root, manifest_path):
         value = manifest.get(key)
         require(text(value) and re.fullmatch(r"P(?:[1-9][0-9]*D|T[1-9][0-9]*[HMS])", value),
                 f"{key} must be a positive duration (PnD or PTnH/M/S)")
+
+    check_api_contract(root, manifest)
 
     template = (root / CONNECTOR).read_text(encoding="utf-8")
     # D2: read the actual literal registration body, not a copied config or Helm
@@ -172,7 +218,7 @@ def main():
     args = parser.parse_args()
     try:
         validate(args.root, args.root / args.manifest)
-    except (OSError, UnicodeError, ValueError) as exc:
+    except (OSError, UnicodeError, ValueError, TypeError) as exc:
         print(f"FAIL source onboarding: {exc}", file=sys.stderr)
         return 1
     print("PASS shop-cdc source manifest matches connector and DDL (static only)")

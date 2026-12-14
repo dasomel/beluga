@@ -31,5 +31,13 @@
   {"name": "heartbeat interval invalid", "file": "connector", "old": "\"heartbeat.interval.ms\": \"10000\"", "new": "\"heartbeat.interval.ms\": null", "error": "heartbeat.interval.ms"},
   {"name": "heartbeat action absent", "file": "connector", "old": "\"heartbeat.action.query\": \"INSERT INTO public.cdc_heartbeat (id, updated_at) VALUES (1, NOW()) ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at\",", "new": "", "error": "heartbeat.action.query"},
   {"name": "heartbeat publication excludes table", "file": "connector", "old": "\"publication.autocreate.mode\": \"filtered\"", "new": "\"publication.autocreate.mode\": \"disabled\"", "error": "heartbeat requires pgoutput"},
-  {"name": "heartbeat topic drift", "file": "connector", "old": "\"topic.heartbeat.prefix\": \"__debezium-heartbeat\"", "new": "\"topic.heartbeat.prefix\": \"other\"", "error": "heartbeat topic prefix"}
+  {"name": "heartbeat topic drift", "file": "connector", "old": "\"topic.heartbeat.prefix\": \"__debezium-heartbeat\"", "new": "\"topic.heartbeat.prefix\": \"other\"", "error": "heartbeat topic prefix"},
+  {"name": "api contract dangling operation id", "set": ["apiContract"], "value": {"contract": "contracts/apis/mock-rest/openapi.json", "operationId": "noSuchOperation", "version": "1.0.0"}, "error": "not found in contracts/apis/mock-rest/openapi.json"},
+  {"name": "api contract version mismatch", "set": ["apiContract"], "value": {"contract": "contracts/apis/mock-rest/openapi.json", "operationId": "listRecords", "version": "1.0.1"}, "error": "does not match contract version"},
+  {"name": "api contract missing operation id field", "set": ["apiContract"], "value": {"contract": "contracts/apis/mock-rest/openapi.json", "version": "1.0.0"}, "error": "requires exactly contract, operationId, version"},
+  {"name": "api contract missing version field", "set": ["apiContract"], "value": {"contract": "contracts/apis/mock-rest/openapi.json", "operationId": "listRecords"}, "error": "requires exactly contract, operationId, version"},
+  {"name": "api contract missing file", "set": ["apiContract"], "value": {"contract": "contracts/apis/absent/openapi.json", "operationId": "listRecords", "version": "1.0.0"}, "error": "apiContract.contract not found"},
+  {"name": "api contract path traversal", "set": ["apiContract"], "value": {"contract": "contracts/apis/mock-rest/../../../VERSIONS.json", "operationId": "listRecords", "version": "1.0.0"}, "error": "must be a contracts/apis"},
+  {"name": "api contract bad version syntax", "set": ["apiContract"], "value": {"contract": "contracts/apis/mock-rest/openapi.json", "operationId": "listRecords", "version": "v1"}, "error": "MAJOR.MINOR.PATCH"},
+  {"name": "api contract not an object", "set": ["apiContract"], "value": "contracts/apis/mock-rest/openapi.json", "error": "apiContract must be an object"}
 ]

@@ -42,10 +42,36 @@ python3 tests/test_api_contract_drift.py
 
 이 fixture는 합성 데이터이며 외부 서비스 호출·인증·페이지네이션·클러스터 설정을
 변경하지 않는다. 실제 payload 드리프트 검사, mock HTTP 서비스, 커넥터 생성,
-Silver 타입 매핑, 비 OpenAPI 계약, 계약 버전 강제/승인, 라이선스 제한 집행,
+Silver 타입 매핑, 계약 변경 승인 워크플로, 라이선스 제한 집행,
 Bronze 격리와 메타데이터 보존은 #77/#78 후속 과제다.
+(비 OpenAPI 계약 등록과 버전 상향 규칙은 아래 절에서 구현 범위로 다룬다.)
 
 #29/#60 연결은 현재 이슈 참조, Git diff/커밋, `make validate` CI 로그와
 `tests/test_api_contract_drift.py`의 재현 가능한 good/bad fixture 검사로 한정한다.
 계약 변경자는 선언/관측 fixture와 기대 분류 테스트를 함께 검토에 제출해야 한다.
 자동 기준 버전 선택이나 실제 소스 온보딩/릴리스 승인 워크플로는 구현하지 않았다.
+
+## 비 OpenAPI 계약과 버전 상향 규칙 (#78)
+
+OpenAPI 문서가 없는 API는 `contracts/apis/<source_id>/contract.json`에 수동 등록한 JSON Schema
+계약으로 같은 검증기·같은 판정 정책을 쓴다. 합성 예시는 [`../mock-legacy/`](../mock-legacy/)다.
+
+```json
+{ "beluga-contract": "json-schema/v1",
+  "info": {"title": "...", "version": "1.0.0"},
+  "operations": {"<operationId>": {"responses": {"200": {"description": "...", "schema": {"$ref": "#/$defs/Record"}}}}},
+  "$defs": {"Record": {"type": "object", "required": ["id"], "properties": {"id": {"type": "integer"}}}} }
+```
+
+- 등록 절차: 위 형식으로 파일을 만들고 `observed-*.json` 대응 fixture와 기대 판정을 PR에 함께 제출한다.
+  스키마 키워드 프로파일은 OpenAPI 경로와 같고 참조는 `#/$defs/<Name>`만 허용한다.
+  `info.version`은 엄격한 `MAJOR.MINOR.PATCH`다. 선언/관측 문서의 형식이 다르면 종료 2다.
+- 버전 규칙: `--base-ref <ref>`(또는 `--base-file`, 환경 변수 `API_CONTRACT_BASE_REF`/`API_CONTRACT_BASE_FILE`)로
+  이전 계약을 주면 BREAKING 변경에는 `info.version`이 반드시 올라야 하고(종료 1) 내려가는 것은 항상 실패다.
+  비파괴적 변경은 상향 불필요(허용)다. 기준 ref에 없는 새 계약은 통과한다. 기준이 없으면 `VERSION: SKIPPED`,
+  `--require-base`/`API_CONTRACT_REQUIRE_BASE=1`이면 기준 누락·해석 불가 ref·형식 불일치가 종료 2다.
+  CI는 pull request에서 `API_CONTRACT_BASE_REF=origin/<base>`를 설정하고 Makefile이 `--require-base`를 붙인다.
+- 소스 매니페스트의 선택 필드 `apiContract`(`contract`, `operationId`, `version`)는
+  `scripts/ci/check-source-onboarding.py`가 계약 파일·operation ID·버전 일치를 검사한다.
+
+여전히 열린 항목: 파괴적 변경 승인 워크플로, 생성형 계약 테스트, 릴리스 증적 번들 연결.

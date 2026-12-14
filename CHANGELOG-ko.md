@@ -13,6 +13,7 @@
 
 ### Added
 
+- API 계약 거버넌스(#78 범위): OpenAPI가 없는 API용 등록형 JSON Schema 계약(`contracts/apis/mock-legacy/`), `scripts/ci/check-api-contract-drift.py`의 파괴적 변경 버전 상향 규칙(`--base-ref`/`--base-file`, `--require-base`는 fail closed, PR에서 `ci.yml`이 `API_CONTRACT_BASE_REF` 설정), 소스 매니페스트의 선택 필드 `apiContract`(contract, operationId, version)와 `scripts/ci/check-source-onboarding.py` 검사. 오프라인 정적 검사만 해당하며 승인 워크플로, 생성형 계약 테스트, 릴리스 증적 연결은 열린 상태.
 - 릴리스 증적 번들에 선언된 사이징 리포트 추가(#40, #42 선례): `scripts/generate_sizing_report.py`의 `sizing-report.{json,md}`를 체크아웃에서 생성해 `manifest.json`(`sizing_report`)과 `SHA256SUMS`에 나열하고 `dist/evidence/*`의 나머지와 함께 증명한다. `evidence_bundle.py verify`는 체크아웃에서 재생성해(Helm 필요) 파일이 없거나, 추가되었거나, 다르면 파일 이름을 밝히며 실패한다. 선언 상태 전용: 실측 사용량이나 헤드룸 목표 없음. `release.yml`은 변경 없음. `tests/test_release_evidence.py`에 새 테스트.
 
 ### Security
