@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   trivy-config:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     env:
       # D-CI-EGRESS-1: trivy's update check and usage ping go to check.trivy.dev, which the
       # allow-list does not admit. trivy v0.70.0 skips that request only when both flags are set
@@ -144,7 +144,7 @@ jobs:
         run: python3 scripts/ci/check-trivy-high-ratchet.py "$TRIVY_HIGH_REPORT" rendered
 
   trivy-secrets:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     env:
       # D-CI-EGRESS-1: trivy's update check and usage ping go to check.trivy.dev, which the
       # allow-list does not admit. trivy v0.70.0 skips that request only when both flags are set
