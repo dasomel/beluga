@@ -385,6 +385,8 @@ GROUP BY 1 ORDER BY 1;
 
 `06-trino.yaml`에는 Prometheus JMX exporter 설정이 없다. 2026-10-08 읽기 전용 `kubectl get deploy,ds,sts,svc -A -o json`의 84개 리소스에서 Prometheus, Fluentbit/Vector, Pushgateway 워크로드/서비스를 찾지 못했다. `platform-system/grafana-external` Service는 존재하나 수집기·대시보드·정상 텔레메트리 파이프라인의 증거가 아니다. 이 제안의 **기존 의존성이 아니다**. 별도 외부 호스팅 시스템의 부재까지 증명하지 않는다.
 
+> **업데이트(2026-12-15):** 위 2026-10-08 관찰은 관측성 스택 도입 이전의 것이다. 저장소는 이제 VictoriaMetrics single-node, vmalert, Alertmanager를 선언한다(`gitops/charts/beluga-platform/templates/observability.yaml`, `observability-alerting.yaml`, [ADR-0011](adr/0011-alerting-vmalert-alertmanager-ko.md); [monitoring-alerting-coverage-ko.md](monitoring-alerting-coverage-ko.md) 참고). 이는 선언된 상태이며 라이브로 검증되지 않았고, 이 제안의 DuckDB 텔레메트리 의존성은 아니다.
+
 ### 6.3 수용 기준 대비 격차
 DuckDB 귀속 이벤트 발행기·수집 경로·엔진 대시보드는 미구현이다. 원문 SQL, 리터럴, 토큰 및 쿼리 텍스트가 포함될 수 있는 원시 프로파일 JSON은 로깅하지 않는다.
 

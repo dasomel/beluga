@@ -264,10 +264,12 @@ enforcement 계약을 작성하는 것은 위시리스트를 계약처럼 꾸미
 
 ## 이번 패스에서 하지 않은 후속 작업
 
-1. 위에서 설명한 5개 `.openforge/status.json` `relationships` 항목을
-   실제로 등록하는 작업(별도 PR).
-2. `scripts/up.sh`의 kube-ready-box opt-in evidence 게이트를 구현하는
-   작업(별도 PR).
+1. ~~위에서 설명한 5개 `.openforge/status.json` `relationships` 항목을
+   실제로 등록하는 작업(별도 PR).~~ 완료: `.openforge/status.json`에 5개가
+   모두 등록되어 있다(커밋 `4e40f0dd`).
+2. ~~`scripts/up.sh`의 kube-ready-box opt-in evidence 게이트를 구현하는
+   작업(별도 PR).~~ 완료: opt-in `KUBE_READY_BOX_EVIDENCE_FILE` 검사가
+   `scripts/up.sh`에 있다(커밋 `fe90f0aa`). 경고 후 계속하며 차단하지 않는다.
 3. OpenForge PR #79의 `portfolio/capability-ownership.json`은 향후
    링크할 가치가 있는 관련 산출물이지만, 이 워크스페이스에는 **포함되어
    있지 않으며**, 여기서는 그 필드명을 검증할 수 없다.

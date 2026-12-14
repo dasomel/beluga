@@ -55,8 +55,8 @@ scope actually require, not by view number:
 1. **Unified Service API** (#42) — health/version/capability for Kafka, Flink, Iceberg, Trino,
    Airflow, Kubernetes. Nothing else can be built without this.
 2. **Domain API contract** (#43) — the OpenAPI-first `/api/v1/*` surface everything else consumes.
-3. **Overview + Services views** (#13, #14) — the cheapest real screens once #42/#43 exist; already
-   shipped as mock-data shells (`src/web/views/OverviewView.tsx`, `ServicesView.tsx`).
+3. **Overview + Services views** (#13, #14) — the cheapest real screens once #42/#43 exist; both
+   views now ship in `packages/web/src/views/OverviewView.tsx` and `ServicesView.tsx`; `ServicesView` reads the Domain API through `useServices()` (`packages/web/src/api/hooks`) and no `mockData.ts` remains in `manager/`.
 4. **Vertical slice pipeline view** (#41, #16 partial) — prove Kafka→Flink→Iceberg→Trino as one
    correlated Beluga Pipeline. This is the MVP's actual success bar, not any individual view.
 5. Data Catalog, Query Workspace, Architecture, Operations, Security, Safe Actions (#15, #17-#21)

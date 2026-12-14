@@ -54,8 +54,8 @@ OSS UI로의 링크 모음 포털이 아니고, 어떤 OSS도 대체하지 않�
 1. **Unified Service API**(#42) — Kafka, Flink, Iceberg, Trino, Airflow, Kubernetes의 health/
    version/capability. 이것 없이는 아무것도 만들 수 없다.
 2. **Domain API 계약**(#43) — 나머지 전부가 소비하는 OpenAPI-first `/api/v1/*` 표면.
-3. **Overview + Services 뷰**(#13, #14) — #42/#43이 있으면 가장 저렴하게 실제 화면이 됨; 이미
-   mock 데이터 shell로 배포됨(`src/web/views/OverviewView.tsx`, `ServicesView.tsx`).
+3. **Overview + Services 뷰**(#13, #14) — #42/#43이 있으면 가장 저렴하게 실제 화면이 됨; 두 뷰는 이제
+   `packages/web/src/views/OverviewView.tsx`, `ServicesView.tsx`로 배포되며, `ServicesView`는 `useServices()`(`packages/web/src/api/hooks`)로 Domain API를 읽고 `manager/`에 `mockData.ts`는 더 이상 없다.
 4. **Vertical slice 파이프라인 뷰**(#41, #16 일부) — Kafka→Flink→Iceberg→Trino를 하나의
    상관관계화된 Beluga Pipeline으로 증명. 개별 뷰가 아니라 이것이 MVP의 실제 성공 기준이다.
 5. Data Catalog, Query Workspace, Architecture, Operations, Security, Safe Actions(#15, #17-#21)
