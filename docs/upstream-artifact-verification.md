@@ -1072,9 +1072,13 @@ This section supersedes the rows and statements below where they disagree; secti
     `--reuse-values`, `--reset-then-reuse-values`, or a single-dash short-flag word whose letters include `f`: `-f`, a
     glued `-f/tmp/v.yaml` or `-f-`, a bundle `-if`/`-fi`; `--force` and `-n` are not flag words) fails as "helm
     override in an unparsed shell string" (a string piped to a shell, `vagrant ssh -c '...'`, `ssh host "helm ..."`, a
-    log message that spells out such a command). (8) A line whose text has a variable expansion as the command word of
-    `install|upgrade|template` (`$HELM`, `"${HELM}"`, `${HELM:-helm}`, a Makefile `$(HELM)`; any variable name) and
-    also an override flag word fails as "helm held in a variable". Keys are read as helm's strvals parser reads
+    log message that spells out such a command). (8) A line whose text has a variable expansion or a command
+    substitution as the command word of `install|upgrade|template` (`$HELM`, `"${HELM}"`, `${HELM:-helm}`, a Makefile
+    `$(HELM)` or `$$(which helm)`, `$(which helm)`, `"$(command -v helm)"`, `` `which helm` ``; any variable name or
+    substitution body), optionally followed by global flag words and their values (`-n ns`, `--debug`), and also an
+    override flag word fails as "helm held in a variable"; without an override flag word the command is read as a
+    literal `helm` one, so rules 4 and 5 apply to its words (`$HELM upgrade x c ${SETS}`, `"$@"`, an unresolved
+    array splice fail). Keys are read as helm's strvals parser reads
     them: a backslash escapes any next character (`ima\ge` is `image`). Values-file
     references are reported separately and do not count toward the D-UPS-17 coverage minimums.
   - *Found (repository text, 2026-12-14):* the cilium, MetalLB and Flink operator lines and `tests/15` set no
@@ -1153,13 +1157,29 @@ This section supersedes the rows and statements below where they disagree; secti
     must-fail and 1 must-pass check; all 12 must-fail subtests pass the `0ef31a3` gate and all 4 must-pass forms pass
     it. The suite now holds 112 shell, 8 Makefile and 15 Python must-fail forms and 34 shell, 4 Makefile and 8 Python
     must-pass forms.
+  - *Follow-up (#103, after `3d951bb`):* rule 8 matched only `$(NAME)` and the backstop's helm text needs blank space
+    straight after `helm`, so helm reached through a command substitution passed (`$(which helm) upgrade x c --set
+    image.tag=v2`, `` `which helm` upgrade ... ``, `"$(command -v helm)" upgrade x c -f /tmp/v.yaml`,
+    `$(type -P helm) install ...`), as did a variable word after a variable helm (`$HELM upgrade x c ${SETS}`) and a
+    global flag before the subcommand (`$HELM -n ns upgrade ... --set image.tag=v2`). Rule 8 now takes any command
+    substitution (`$( ... )` with one level of nested parentheses, or backticks, quoted or not, and a Makefile `$$`)
+    as the command word, whatever it runs, skips global flag words and their values before the subcommand, and reads
+    a command without override text as a literal helm command. Fail-closed consequence: a substitution that is not
+    helm (`$(pick-tool) install ... -f x`) fails on a line with an override flag word (the repository has none); the
+    file's literal arrays are now collected when it has such a command even if it never names `helm`. 14 must-fail
+    subtests (12 shell, 2 Makefile) and 7 must-pass forms (`$HELM -n ns`, `$(which helm) --debug` and a Makefile
+    `$(HELM) -n ns` without overrides, a substituted `helm template` to a file, release and chart variables,
+    `` `which helm` version ``, a literal array after `$HELM`) cover these, and the gate self-test gains 4 must-fail
+    and 1 must-pass check; all 14 must-fail subtests pass the `3d951bb` gate and all 7 must-pass forms pass it. The
+    suite now holds 124 shell, 10 Makefile and 15 Python must-fail forms and 40 shell, 5 Makefile and 8 Python
+    must-pass forms.
   - *What it does not prove:* the images a chart renders from its own defaults (inventoried, D-UPS-17/D9); a scalar
     variable in a release or chart position, or holding a flag word placed where a value is expected; a non-literal
     value of a non-image key (helm splits `--set` values at commas after the shell expands them, so
     `--set "baseDomain=${BASE_DOMAIN}"` could add a key if the variable held one; the repository's two such values
-    come from cluster configuration); a helm binary held in a variable (`$HELM`, `$(HELM)`) whose overrides are not spelled in the
-    line's text (an array splice `$HELM upgrade x c "${A[@]}"`) or that is not followed by the subcommand (a global
-    flag between them, `$HELM --debug upgrade ...`); helm in Python outside
+    come from cluster configuration); a helm binary held in a variable or reached through a command substitution whose
+    subcommand is not a literal word after the global flags (`$HELM "$SUB" ...`), or a substitution nested deeper than
+    one level of parentheses; helm in Python outside
     a command list, wrapper call or string; arguments appended to a Python `helm template` head (D-UPS-21 render
     exemption) and, as for kubectl, a Python helm list extended after the fact (`+ get()`, `.append(t)`); a helm
     name the lexer does not see as `helm` (`he''lm`, an alias, `helm3`); a command string held in a variable

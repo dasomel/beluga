@@ -210,6 +210,19 @@ SHELL_FAIL = {
     "quoted ${HELM} command word": '"${HELM}" upgrade --install x repo/c -f /tmp/v.yaml\n',
     "${HELM:-helm} command word": "${HELM:-helm} template x gitops/charts/c --set image.tag=v2 | kubectl apply -f -\n",
     "$HELM after &&": "cd /tmp && $H install x repo/c -f/tmp/v.yaml\n",
+    # D-UPS-25 follow-up: helm reached through a command substitution, variable words, global flags first
+    "$(which helm) command word": "$(which helm) upgrade x c --set image.tag=v2\n",
+    "backtick which helm command word": "`which helm` upgrade x c --set image.tag=v2\n",
+    "quoted $(command -v helm) command word": '"$(command -v helm)" upgrade x c -f /tmp/v.yaml\n',
+    "$(type -P helm) command word": "$(type -P helm) install x c --set image.tag=v2\n",
+    "$HELM then ${SETS} after the chart": "$HELM upgrade x c ${SETS}\n",
+    "$HELM then unquoted $SETS after the chart": "$HELM upgrade x c $SETS\n",
+    "$(which helm) passes $@": '"$(which helm)" upgrade x c "$@"\n',
+    "$HELM -n ns before the subcommand": "$HELM -n ns upgrade x c --set image.tag=v2\n",
+    "$HELM --namespace ns before the subcommand": "$HELM --namespace ns upgrade x c -f /tmp/v.yaml\n",
+    "$(which helm) --debug before the subcommand": "$(which helm) --debug upgrade x c --set image.tag=v2\n",
+    "$HELM -n ns then a variable after the chart": "$HELM -n ns upgrade x c $EXTRA\n",
+    "$HELM with an unresolved array": '$HELM upgrade x c "${A[@]}"\n',
 }
 SHELL_PASS = {
     "Cilium bootstrap line": 'helm upgrade --install cilium "${FETCH_DIR}/cilium-1.20.0.tgz" --namespace kube-system '
@@ -254,6 +267,12 @@ SHELL_PASS = {
     "string piped to bash, -i bundle without f": f"echo '{UP} -ia' | bash\n",
     "$HELM without overrides": '"${HELM:-helm}" upgrade --install x repo/c --version 1.2.3 -n ns --wait\n',
     "$HELM lint with -f": "$HELM lint gitops/charts/c -f vals/ok.yaml\n",
+    "$HELM -n ns without overrides": "$HELM -n ns upgrade --install x repo/c --wait\n",
+    "$(which helm) --debug without overrides": "$(which helm) --debug upgrade --install x repo/c --version 1.2.3\n",
+    "quoted $(command -v helm) template to a file": '"$(command -v helm)" template x gitops/charts/c > /tmp/out.yaml\n',
+    "$HELM release and chart variables": '$HELM upgrade "$REL" "$CHART" --wait\n',
+    "backtick which helm version": "`which helm` version\n",
+    "literal array after $HELM": 'A=(-n ns --wait)\n$HELM upgrade x c "${A[@]}"\n',
 }
 
 
@@ -281,12 +300,15 @@ MAKE_FAIL = {
     "recipe string piped to sh (backstop)": "deploy:\n\techo 'helm upgrade x c --set image.tag=v2' | sh\n",
     "recipe glued -f piped to sh (backstop)": "deploy:\n\techo 'helm upgrade x c -f/tmp/v.yaml' | sh\n",
     "recipe $(HELM) command word": "deploy:\n\t$(HELM) upgrade --install x repo/c -f $(VALUES)\n",
+    "recipe $(HELM) then $(SETS) after the chart": "deploy:\n\t$(HELM) upgrade --install x repo/c $(SETS)\n",
+    "recipe $$(which helm) command word": "deploy:\n\t$$(which helm) upgrade x c --set image.tag=v2\n",
 }
 MAKE_PASS = {
     "make validate render": "validate:\n\thelm template gitops/charts/beluga-platform > /dev/null\n",
     "recipe other key": "deploy:\n\thelm upgrade --install x repo/c --version 1.2.3 --set webhook.create=false\n",
     "recipe repository values": "deploy:\n\thelm upgrade --install x repo/c --version 1.2.3 -f vals/ok.yaml\n",
     "recipe message": "validate:\n\t@echo \"Checking helm value overrides (--set, -f, --post-renderer)...\"\n",
+    "recipe $(HELM) -n ns without overrides": "deploy:\n\t$(HELM) -n ns upgrade --install x repo/c --wait\n",
 }
 
 
