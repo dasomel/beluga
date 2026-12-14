@@ -380,6 +380,16 @@ OpenAPI 규격이 없는 레거시 인터페이스의 경우:
 - **부분 전송(Partial Transfer)**: API 추출 도중 네트워크 단절 등으로 중단된 경우 해당 수집 실행은 즉시 폐기됩니다. Flink 체크포인트 커밋 또는 Airflow 작업 배치 단위로 원자적 쓰기가 이뤄지므로 불완전한 배치는 실버로 전파되지 않습니다.
 - **중복 전송(Duplicate Transfer)**: Kafka의 At-least-once 전달이나 API 재시도로 발생한 중복 레코드는 브론즈에서 실버로 변환될 때 기본키와 이벤트 타임스탬프를 기준으로 중복 제거됩니다(`medallion-architecture.md:65, 220-221`).
 
+#### 4.5.4 구현된 범위: 실행 레코드 계약과 오프라인 대사 비교기 (Issue #82)
+
+존재하는 것(오프라인, stdlib만 사용, `make validate`에서 실행; 정적 증거일 뿐 클러스터에 접속하지 않음):
+- **실행 레코드 계약** `contracts/intake/run-record.schema.json`: `run_id`(소문자 UUIDv4), `source_id`, `target_dataset`, `flow_type`(`batch|api|cdc|file`), `status`(4.5.1의 여덟 가지 수명주기 상태), 선택 `reconciliation_status`, `window_start`/`window_end`, `expected_count`, `received_count`, 선택 `source_checksum`/`platform_checksum`(SHA-256, 둘 다 있거나 둘 다 없음), 선택 `snapshot_id`와 `snapshot_added_records`, `snapshot_total_records`(4.5.2의 Iceberg `added-records`/`total-records`; 셋 모두 있거나 모두 없음), 선택 `expected_total_records`, `recorded_at`. 타임스탬프는 주입되는 데이터다. 4.5.1은 테이블별 건수를 정의하지 않으므로 모델링하지 않았다. `flow_type`은 이 범위의 가정이다(4.5.2의 배치, API, CDC, 파일 유형을 다루며 `edge` 유형은 모델링하지 않았고 그 정의는 검증하지 않았다).
+- **비교기** `scripts/intake_reconcile.py <records.json>...`: 각 레코드를 검증한 뒤 레코드마다 결정적 판정을 이유 문구와 함께 출력한다(`matched`, 수신이 기대보다 적으면 `missing`, 수신이 기대보다 많거나 `run_id`가 반복되면 `duplicate`, 아직 `PLANNED`/`EXTRACTING`/`INGESTING`이거나 `FAILED`인 실행은 `partial`, `checksum_mismatch`, `snapshot_mismatch`). 도구는 시계를 읽지 않는다. 종료 코드: 0 전부 일치, 1 불일치 판정 존재, 2 입력 형식 오류. 계약을 위반한 레코드(잘못된 UUID, `sources/` 매니페스트의 `name`이 아닌 `source_id`, 뒤집힌 윈도우, 알 수 없는 필드, 체크섬/스냅샷 그룹 일부만 존재)는 판정하지 않고 종료 코드 2로 fail closed 한다.
+- **허용 오차**의 기본값은 0이다(OD-INT-4 옵션 A). 건수 차이에 한해 `--tolerance-percent`로 조정할 수 있으며 체크섬과 스냅샷 건수는 항상 정확히 일치해야 한다. 커밋된 fixture는 0을 쓴다. OD-INT-4는 여전히 소유자 확인이 필요한 제안이며 이 범위가 이를 확정하지 않는다.
+- **Fixture와 테스트** `tests/fixtures/intake-run-records/`, `tests/test_intake_reconcile.py`가 정상 실행, 의도적 불일치(5.4 방식), 중복 전송, 부분 전송, 체크섬/스냅샷 불일치, 반복된 `run_id`, 같은 `run_id`를 다른 건수로 재전송한 경우, 알 수 없는 소스 id, 잘못된 UUID, 뒤집힌 윈도우를 다루며 실패 이유 문구를 단언한다. 테스트는 JSON Schema 파일과 검증기 상수가 일치하는지도 확인한다.
+
+존재하지 않는 것: 실제 Iceberg `total-records`나 스냅샷 메타데이터 조회(클러스터 필요), Airflow DAG나 Flink 잡의 실행 레코드 발행(레코드를 어디에 누가 쓰는지 설계 결정 필요), 상태 영속화나 UI의 수명주기 가시화, 카탈로그/품질 메타데이터로의 신선도/SLA 위반 노출, 불일치 판정 시 Silver DAG 차단, CDC LSN 정렬 대사(4.5.2 항목 2), 실행 간 윈도우 공백/중복 탐지. `docs/data-quality-framework-ko.md`의 G5는 실행 레코드 계약이 생겼다는 점만 바뀌며 아직 실행 식별자를 발행하는 곳은 없다.
+
 ---
 
 ## 5. 검증 및 테스트 아이디어

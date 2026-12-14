@@ -92,6 +92,9 @@ validate:
 	@echo "Checking shop CDC source onboarding contract (Issue #71)..."
 	python3 scripts/ci/check-source-onboarding.py
 	python3 tests/test_source_onboarding.py
+	@echo "Checking intake run-record reconciliation fixtures (Issue #82, offline slice)..."
+	python3 scripts/intake_reconcile.py tests/fixtures/intake-run-records/good.json > /dev/null
+	python3 tests/test_intake_reconcile.py
 	python3 tests/test_cdc_slot_wal_retention.py
 	python3 tests/test_shop_producer.py
 	python3 tests/test_maintenance_dag.py

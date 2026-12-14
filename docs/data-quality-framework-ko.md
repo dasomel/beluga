@@ -73,7 +73,7 @@
 | G2 | 파이프라인 게이트 없음; OpenMetadata 테스트가 단계를 차단할 수 있다고 문서화되어 있지 않으므로 차단 게이트는 파이프라인에 있어야 한다 |
 | G3 | 격리 네임스페이스/테이블과 교정 워크플로 없음(메달리온이 규칙을 정의했을 뿐 구현은 없음) |
 | G4 | 품질 러너 신원 없음; 부주의하게 부여하면 PII 접근이 넓어진다 |
-| G5 | 실패를 연관시킬 실행 식별자(#82) 없음; 스냅샷 id와 잡 이름뿐 |
+| G5 | 실패를 연관시킬 실행 식별자(#82)를 발행하는 곳 없음; 스냅샷 id와 잡 이름뿐. 오프라인 실행 레코드 계약과 대사 비교기는 있으나(`contracts/intake/run-record.schema.json`, `scripts/intake_reconcile.py`, [`source-onboarding-and-intake-ko.md`](source-onboarding-and-intake-ko.md) 4.5.4절) 레코드를 발행하는 파이프라인은 없음 |
 | G6 | 대표 데이터셋 기준에 정형 데이터셋만 존재한다 |
 
 ## 4. 제안 (제안)
