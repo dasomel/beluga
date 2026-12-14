@@ -155,7 +155,7 @@
 
 | 컴포넌트 | 선언된 이미지 태그 | VERSIONS.md 기대 버전 | 라이선스 | 지원 상태 | EOL 날짜 | 소유 역할 | 프로파일 | 소비 워크로드 |
 |---|---|---|---|---|---|---|---|---|
-| **Airflow** | `apache/airflow:3.3.0-python3.11@sha256:7c7eda27057370576b845ced1269ec539e50588fb43ad0d3d9d20eff5f629fb6` | `3.3.0` | Apache-2.0 | 지원 | - | Component owner (제안) | default | `airflow-webserver` |
+| **Airflow** | `apache/airflow:3.3.0-python3.11@sha256:7c7eda27057370576b845ced1269ec539e50588fb43ad0d3d9d20eff5f629fb6` | `3.3.0` | Apache-2.0 | 미확인(평가 불가) | - | Component owner (제안) | default | `airflow-webserver` |
 | **Alertmanager** | `quay.io/prometheus/alertmanager:v0.34.2@sha256:39d8bb3966c694a124428a3a88fbcffd40bd069129ecd47c059f8a3f17c55f3b` | `v0.34.2` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `alertmanager` |
 | **APISIX** | `apache/apisix:3.17.0-debian@sha256:0e5377839f4ff5e322a5686ab6ce6797ba768008aca1bfc9b71149c3b326c4df` | `3.17.0` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `apisix` |
 | **APISIX Ingress Controller** | `apache/apisix-ingress-controller:1.8.0@sha256:57d581ba7d69c85e61af642b352b1c62cefeeef5cae7951281ccbf621fb8c943` | `1.8.0` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `apisix-ingress-controller` |
@@ -183,11 +183,11 @@
 
 ### 수명주기 레지스터 (Lifecycle Register)
 
-출처: [policies/asset-lifecycle.yaml](../policies/asset-lifecycle.yaml). 컴포넌트 25개 중 지원 6, EOL 0, 미확인 19, 항목 없음 0(항목이 없으면 게이트가 실패함). 소유 역할은 [vulnerability-assessment-process-ko.md](vulnerability-assessment-process-ko.md) 3.1절에서 가져온 제안이며, 그 문서의 모든 역할도 제안 상태입니다. 비고 열은 업스트림 문구를 원문(영어) 그대로 둡니다.
+출처: [policies/asset-lifecycle.yaml](../policies/asset-lifecycle.yaml). 컴포넌트 25개 중 지원 5, EOL 0, 미확인 20, 항목 없음 0(항목이 없으면 게이트가 실패함). 소유 역할은 [vulnerability-assessment-process-ko.md](vulnerability-assessment-process-ko.md) 3.1절에서 가져온 제안이며, 그 문서의 모든 역할도 제안 상태입니다. 비고 열은 업스트림 문구를 원문(영어) 그대로 둡니다.
 
 | 컴포넌트 | 지원 상태 | EOL 날짜 | 업스트림 수명주기 출처 | 비고 (읽은 내용과 증명되지 않은 부분) |
 |---|---|---|---|---|
-| **Airflow** | 지원 | - | <https://airflow.apache.org/docs/apache-airflow/stable/installation/supported-versions.html> | Version life cycle table: Airflow 3 is in Maintenance with EOL TBD (no date). Line-level statement; whether the pinned 3.3 minor still gets patches while 3.4.1 is current is not stated. |
+| **Airflow** | 미확인(평가 불가) | - | <https://airflow.apache.org/docs/apache-airflow/stable/installation/supported-versions.html> | Version life cycle table: Airflow 3 is in Maintenance with EOL TBD (no date). Line-level statement; whether the pinned 3.3 minor still gets patches while 3.4.1 is current is not stated. |
 | **Alertmanager** | 미확인(평가 불가) | - | <https://prometheus.io/docs/operating/security/> | The Prometheus security page read states no supported-versions window for Alertmanager releases; the pin v0.34.2 is behind the latest release v0.35.1. |
 | **APISIX** | 미확인(평가 불가) | - | <https://github.com/apache/apisix/blob/master/SECURITY.md> | SECURITY.md follows the ASF disclosure policy and names no supported release lines; no EOL page found. Pin 3.17.0, latest 3.21.0. |
 | **APISIX Ingress Controller** | 미확인(평가 불가) | - | <https://github.com/apache/apisix-ingress-controller/blob/master/SECURITY.md> | SECURITY.md names no supported release lines; no EOL page found. Pin 1.8.0, latest 2.2.0. |
@@ -279,6 +279,6 @@
 |---|---|---|
 | **기준 1**: Critical assets are inventoried with stable identifiers. (핵심 자산 안정 식별자 인벤토리화) | **완료 (Complete)** | 본 문서(`docs/platform-asset-inventory.md` / `docs/platform-asset-inventory-ko.md`)에 `<kind>/<namespace>/<name>` 안정 식별자로 체계적 인벤토리화. |
 | **기준 2**: Inventory can be generated from a clean deployment and compared with Git declarations. (클린 배포 생성 및 Git 선언 대사) | **정적 검증 완료** | 명시된 Helm 프로파일을 `KUBECONFIG=/dev/null`로 렌더하고 `make validate`에서 드리프트 확인. 라이브 클러스터 대사는 미검증. |
-| **기준 3**: Unsupported/EOL assets are flagged. (미지원/EOL 자산 식별) | **일부 완료** | `policies/asset-lifecycle.yaml`이 컴포넌트별 지원 상태와 EOL 날짜를 기록하고, `check-platform-asset-inventory.py`가 항목 누락, 낡은 항목, 만료되지 않은 예외 없는 EOL 초과 컴포넌트에서 실패. 컴포넌트 25개 중 6개만 업스트림 문구로 핀의 지원 여부가 확정되고 19개는 `unknown`이므로, EOL 표시가 없다는 것이 지원됨의 증거는 아님. |
+| **기준 3**: Unsupported/EOL assets are flagged. (미지원/EOL 자산 식별) | **일부 완료** | `policies/asset-lifecycle.yaml`이 컴포넌트별 지원 상태와 EOL 날짜를 기록하고, `check-platform-asset-inventory.py`가 항목 누락, 낡은 항목, 만료되지 않은 예외 없는 EOL 초과 컴포넌트에서 실패. 컴포넌트 25개 중 5개만 업스트림 문구로 핀의 지원 여부가 확정되고 20개는 `unknown`이므로, EOL 표시가 없다는 것이 지원됨의 증거는 아님. |
 | **기준 4**: Asset ownership and lifecycle status are visible. (자산 소유권 및 수명주기 가시화) | **정적 검증 완료** | 3절이 컴포넌트별 지원 상태, EOL 날짜, 소유 역할을 보이고 수명주기 레지스터가 출처와 비고를 보임. 소유 역할은 오너 승인 대기 중인 제안. |
 | **기준 5**: Release inventory is retained as an operational artifact. (릴리스 인벤토리 운영 산출물 보존) | **완료 (Complete)** | `docs/platform-asset-inventory.md` 및 `docs/platform-asset-inventory-ko.md`로 버전 관리되며 CI에서 지속 검증; 릴리스마다 `platform-asset-inventory.{json,md}`가 attest된 증적 번들에 포함됨(`docs/development.md` Release evidence). 번들에는 수명주기 레지스터 항목(지원 상태, EOL 날짜, 소유 역할)이 포함되며 보존 기간 데이터는 포함하지 않음. |

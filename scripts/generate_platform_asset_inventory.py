@@ -127,7 +127,20 @@ def load_lifecycle(path: Path = LIFECYCLE_PATH) -> dict:
     """Load the asset lifecycle register; a missing file yields an empty policy (the check script fails on it)."""
     if not path.is_file():
         return {}
-    loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    class _StrictLoader(yaml.SafeLoader):
+        """SafeLoader that rejects duplicate mapping keys (the last one would silently win)."""
+
+    def _construct_mapping(loader, node, deep=False):
+        seen = set()
+        for key_node, _ in node.value:
+            key = loader.construct_object(key_node, deep=deep)
+            if key in seen:
+                raise ValueError(f"{path}: duplicate key {key!r} (line {key_node.start_mark.line + 1})")
+            seen.add(key)
+        return yaml.SafeLoader.construct_mapping(loader, node, deep)
+
+    _StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping)
+    loaded = yaml.load(path.read_text(encoding="utf-8"), Loader=_StrictLoader)  # noqa: S506 - SafeLoader subclass
     return loaded if isinstance(loaded, dict) else {}
 
 

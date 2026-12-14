@@ -39,7 +39,7 @@ owner_roles:
 
 components:
   - component: "Airflow"
-    support_status: supported
+    support_status: unknown
     eol_date: null
     eol_source: "https://airflow.apache.org/docs/apache-airflow/stable/installation/supported-versions.html"
     owner: "Component owner"

@@ -56,6 +56,18 @@ def lifecycle_self_test(inventory: dict) -> None:
     assert not errors_for(real, datetime.date(2027, 1, 1))
     assert all(image.get("lifecycle") for image in inventory["images"])
 
+    # A duplicate mapping key must be rejected instead of letting the last one win.
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        dup = Path(tmp) / "dup.yaml"
+        dup.write_text('components:\n  - component: "X"\n    support_status: supported\n    support_status: eol\n', encoding="utf-8")
+        try:
+            gen.load_lifecycle(dup)
+        except ValueError as exc:
+            assert "duplicate key" in str(exc), exc
+        else:
+            raise AssertionError("duplicate YAML keys in the lifecycle register must be rejected")
+
     def fixture() -> dict:
         return copy.deepcopy(real)
 

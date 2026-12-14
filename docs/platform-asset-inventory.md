@@ -155,7 +155,7 @@ All 25 distinct container images from the listed profiles appear below. Matching
 
 | Component | Declared Image Tag | Expected Version in VERSIONS.md | License | Support Status | EOL Date | Owner Role | Profile | Consumer Workloads |
 |---|---|---|---|---|---|---|---|---|
-| **Airflow** | `apache/airflow:3.3.0-python3.11@sha256:7c7eda27057370576b845ced1269ec539e50588fb43ad0d3d9d20eff5f629fb6` | `3.3.0` | Apache-2.0 | Supported | - | Component owner (proposed) | default | `airflow-webserver` |
+| **Airflow** | `apache/airflow:3.3.0-python3.11@sha256:7c7eda27057370576b845ced1269ec539e50588fb43ad0d3d9d20eff5f629fb6` | `3.3.0` | Apache-2.0 | Unknown (unassessed) | - | Component owner (proposed) | default | `airflow-webserver` |
 | **Alertmanager** | `quay.io/prometheus/alertmanager:v0.34.2@sha256:39d8bb3966c694a124428a3a88fbcffd40bd069129ecd47c059f8a3f17c55f3b` | `v0.34.2` | Apache-2.0 | Unknown (unassessed) | - | Platform owner (proposed) | default | `alertmanager` |
 | **APISIX** | `apache/apisix:3.17.0-debian@sha256:0e5377839f4ff5e322a5686ab6ce6797ba768008aca1bfc9b71149c3b326c4df` | `3.17.0` | Apache-2.0 | Unknown (unassessed) | - | Platform owner (proposed) | default | `apisix` |
 | **APISIX Ingress Controller** | `apache/apisix-ingress-controller:1.8.0@sha256:57d581ba7d69c85e61af642b352b1c62cefeeef5cae7951281ccbf621fb8c943` | `1.8.0` | Apache-2.0 | Unknown (unassessed) | - | Platform owner (proposed) | default | `apisix-ingress-controller` |
@@ -183,11 +183,11 @@ All 25 distinct container images from the listed profiles appear below. Matching
 
 ### Lifecycle Register
 
-Source: [policies/asset-lifecycle.yaml](../policies/asset-lifecycle.yaml). Of 25 components: 6 supported, 0 EOL, 19 unknown, 0 without an entry (the gate fails on a missing entry). Owner roles are proposals taken from [vulnerability-assessment-process.md](vulnerability-assessment-process.md) section 3.1, where every role is itself marked Proposed.
+Source: [policies/asset-lifecycle.yaml](../policies/asset-lifecycle.yaml). Of 25 components: 5 supported, 0 EOL, 20 unknown, 0 without an entry (the gate fails on a missing entry). Owner roles are proposals taken from [vulnerability-assessment-process.md](vulnerability-assessment-process.md) section 3.1, where every role is itself marked Proposed.
 
 | Component | Support Status | EOL Date | Upstream Lifecycle Source | Note (what was read, what remains unproven) |
 |---|---|---|---|---|
-| **Airflow** | Supported | - | <https://airflow.apache.org/docs/apache-airflow/stable/installation/supported-versions.html> | Version life cycle table: Airflow 3 is in Maintenance with EOL TBD (no date). Line-level statement; whether the pinned 3.3 minor still gets patches while 3.4.1 is current is not stated. |
+| **Airflow** | Unknown (unassessed) | - | <https://airflow.apache.org/docs/apache-airflow/stable/installation/supported-versions.html> | Version life cycle table: Airflow 3 is in Maintenance with EOL TBD (no date). Line-level statement; whether the pinned 3.3 minor still gets patches while 3.4.1 is current is not stated. |
 | **Alertmanager** | Unknown (unassessed) | - | <https://prometheus.io/docs/operating/security/> | The Prometheus security page read states no supported-versions window for Alertmanager releases; the pin v0.34.2 is behind the latest release v0.35.1. |
 | **APISIX** | Unknown (unassessed) | - | <https://github.com/apache/apisix/blob/master/SECURITY.md> | SECURITY.md follows the ASF disclosure policy and names no supported release lines; no EOL page found. Pin 3.17.0, latest 3.21.0. |
 | **APISIX Ingress Controller** | Unknown (unassessed) | - | <https://github.com/apache/apisix-ingress-controller/blob/master/SECURITY.md> | SECURITY.md names no supported release lines; no EOL page found. Pin 1.8.0, latest 2.2.0. |
@@ -279,6 +279,6 @@ These identifiers are derived from rendered manifests; the Profile column above 
 |---|---|---|
 | **Criterion 1**: Critical assets are inventoried with stable identifiers. | **Complete** | Documented in this file (`docs/platform-asset-inventory.md` / `docs/platform-asset-inventory-ko.md`) with `<kind>/<namespace>/<name>` stable identifiers. |
 | **Criterion 2**: Inventory can be generated from a clean deployment and compared with Git declarations. | **Static complete** | Generated from the listed Helm profiles with `KUBECONFIG=/dev/null`; `make validate` checks drift. Live cluster reconciliation remains unverified. |
-| **Criterion 3**: Unsupported/EOL assets are flagged. | **Partial** | `policies/asset-lifecycle.yaml` records support status and EOL date per component; `check-platform-asset-inventory.py` fails on a missing or stale entry and on a past-EOL component without an unexpired exception. Only 6 of 25 components have an upstream statement that settles the pin (19 are `unknown`), so absence of an EOL flag is not proof of support. |
+| **Criterion 3**: Unsupported/EOL assets are flagged. | **Partial** | `policies/asset-lifecycle.yaml` records support status and EOL date per component; `check-platform-asset-inventory.py` fails on a missing or stale entry and on a past-EOL component without an unexpired exception. Only 5 of 25 components have an upstream statement that settles the pin (20 are `unknown`), so absence of an EOL flag is not proof of support. |
 | **Criterion 4**: Asset ownership and lifecycle status are visible. | **Static complete** | Section 3 shows support status, EOL date and owner role per component, and the Lifecycle Register shows the source and note. Owner roles are proposals pending owner approval. |
 | **Criterion 5**: Release inventory is retained as an operational artifact. | **Complete** | Maintained as version-controlled operational documents in `docs/platform-asset-inventory.md` and `docs/platform-asset-inventory-ko.md`, checked continuously in CI; each release also ships `platform-asset-inventory.{json,md}` in its attested evidence bundle (`docs/development.md`, Release evidence). The bundle carries the lifecycle register fields (support status, EOL date, owner role); no retention-period data is included. |
