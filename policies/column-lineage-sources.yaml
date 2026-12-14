@@ -1,0 +1,19 @@
+# Maps connector-local dataset names used in docs/generated/column-lineage.json
+# to the governed registry entries in policies/data-standards.yaml, so the
+# sensitivity-propagation check (scripts/ci/check-column-lineage-sensitivity.py,
+# #88) can look up the classification of a source column. Flink connector tables
+# are wire formats, not registry datasets (data-standards.yaml, D1), so the link
+# is declared here instead of guessed from names.
+#
+# `table`: a registry table id; columns are looked up by the same name.
+# `transport`: a registry transport_sources id; every column inherits its class.
+# A source dataset that is neither listed here nor a registry `ddl_object` fails
+# the check closed.
+version: 1
+datasets:
+  cdc_customers_source:
+    table: postgres.public.customers
+  cdc_orders_source:
+    table: postgres.public.orders
+  kafka_clickstream:
+    transport: kafka.events.clickstream

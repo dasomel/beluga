@@ -50,7 +50,7 @@ D-PII-3 첫 판의 독립 리뷰에서 규칙 1과 3이 빠진 것이 발견됐�
 테스트 픽스처이며 두 규칙 모두에서 실패한다.
 
 실패 폐쇄의 한계: 이름만이 컬럼 계보 신호이므로 이름을 바꾼 통과 컬럼(예: `email AS contact`)은 탐지하지 **않는다**
-(#88의 정적 컬럼 계보 보고서 [`column-lineage.md`](column-lineage.md)는 이 검사가 읽지 않는다). 리뷰어가 메모를 변환과 대조해야 한다.
+(`check-data-standards.py`는 #88의 정적 컬럼 계보 보고서 [`column-lineage.md`](column-lineage.md)를 읽지 않는다). 별도 게이트 `scripts/ci/check-column-lineage-sensitivity.py`(`make validate`에 포함)가 그 보고서를 읽어, `pii` 소스 컬럼이 `internal`로 선언되었거나 선언이 없는 하위 컬럼으로 흐를 때, 소스 컬럼에 분류가 없을 때, 미해석(unknown) 경로가 민감하거나 분류되지 않은 레지스트리 테이블을 향할 때 실패한다. 추출기가 지원하는 SQL 파일(Flink `INSERT ... SELECT`, Trino 뷰)만 대상이고 레지스트리 이름을 정확히 일치시킨다. dbt 모델과 미지원 SQL은 보고서에 없으므로 그 구간은 리뷰어가 메모를 변환과 대조해야 한다.
 D-PII-4가 간선 한계를 좁혔다: 모든 Flink 잡, Flink·dbt가 만드는 테이블, Debezium CDC 토픽에서 선언된 간선은
 `files/flink-sql/*.sql`(`INSERT ... SELECT`), dbt 모델(`ref()`, `source()`, 원시 릴레이션), `templates/*.yaml`의 Debezium 커넥터
 JSON(`table.include.list`)에서 도출한 간선과 같아야 한다. 정해진 구문 목록(힌트, 콤마 조인, `TABLE` 쿼리, 중첩·따옴표 CTE,

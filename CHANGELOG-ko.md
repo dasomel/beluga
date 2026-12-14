@@ -13,6 +13,7 @@
 
 ### Added
 
+- 컬럼 lineage 영향 보고서와 민감도 전파(#88 일부): `scripts/column_lineage_impact.py`가 `docs/generated/column-lineage.json`에서 변경(이름 변경/타입 변경)된 소스 컬럼의 전이적 하위 컬럼을 나열하고 unknown 경로는 `unresolved - cannot rule out impact`로 보고한다. `scripts/ci/check-column-lineage-sensitivity.py`(`make validate`, 매핑은 `policies/column-lineage-sources.yaml`)는 `pii` 소스 컬럼이 더 낮거나 선언 없는 컬럼으로 흐르거나 미해석 경로가 민감 테이블을 향하면 실패한다. 정적 도구일 뿐이며 질의 API와 카탈로그 표시는 남아 있다. 테스트: `tests/test_column_lineage_impact.py`.
 - 릴리스 증적 번들에 선언된 사이징 리포트 추가(#40, #42 선례): `scripts/generate_sizing_report.py`의 `sizing-report.{json,md}`를 체크아웃에서 생성해 `manifest.json`(`sizing_report`)과 `SHA256SUMS`에 나열하고 `dist/evidence/*`의 나머지와 함께 증명한다. `evidence_bundle.py verify`는 체크아웃에서 재생성해(Helm 필요) 파일이 없거나, 추가되었거나, 다르면 파일 이름을 밝히며 실패한다. 선언 상태 전용: 실측 사용량이나 헤드룸 목표 없음. `release.yml`은 변경 없음. `tests/test_release_evidence.py`에 새 테스트.
 
 ### Security
