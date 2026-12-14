@@ -12,6 +12,10 @@ connector-local source datasets). Fails closed when:
     policies/column-lineage-sources.yaml (unresolved-unreviewed), or an
     allowlisted one targets a sensitive table (unresolved-sensitive); an
     allowlist entry matching no unresolved edge fails (allowlist-stale).
+Each allowlist entry is pinned to the exact reviewed statement by `statement_sha256`
+(sha256 of the normalised statement text, see scripts/lineage/sql_lineage.py
+statement_hash); an edited statement, or an additional unknown statement under the
+same path/target, no longer matches. `--print-hashes` lists the hash a reviewer pastes.
 The report must also be fresh (regenerated from the SQL files) and non-empty.
 Offline and static: it proves declared metadata is consistent with the static
 report, not that runtime data is masked. Names are matched exactly.
@@ -20,6 +24,7 @@ report, not that runtime data is masked. Names are matched exactly.
 import argparse
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -32,10 +37,27 @@ except ImportError:
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
 from column_lineage_impact import load_report  # noqa: E402
+sys.path.insert(0, str(ROOT / 'scripts/lineage'))
+from sql_lineage import statement_hashes  # noqa: E402
 
 REPORT = Path('docs/generated/column-lineage.json')
 POLICY = Path('policies/data-standards.yaml')
 SOURCES = Path('policies/column-lineage-sources.yaml')
+SHA256 = re.compile(r'[0-9a-f]{64}')
+
+
+def file_statement_hash(root):
+    """Provider (path, statement index) -> hash, read from the SQL file by path."""
+    cache = {}
+
+    def lookup(path, index):
+        if path not in cache:
+            try:
+                cache[path] = statement_hashes((Path(root) / path).read_text(encoding='utf-8'))
+            except (OSError, UnicodeError, TypeError):
+                cache[path] = {}
+        return cache[path].get(index)
+    return lookup
 
 
 def load_yaml(path):
@@ -55,8 +77,13 @@ def classification_ranks(policy):
     return {name: index for index, name in enumerate(order)}
 
 
-def check(report, policy, mapping):
-    """Return (violations, notes), both sorted lists of strings."""
+def check(report, policy, mapping, statement_hash=None):
+    """Return (violations, notes), both sorted lists of strings.
+
+    statement_hash(path, index) -> sha256 of the normalised statement or None; without it
+    no allowlist entry can match (fail closed).
+    """
+    statement_hash = statement_hash or (lambda path, index: None)
     ranks = classification_ranks(policy)
     tables = {t['id']: t for t in policy.get('tables') or []}
     transports = {t['id']: t for t in policy.get('transport_sources') or []}
@@ -95,11 +122,12 @@ def check(report, policy, mapping):
     allow, used = {}, set()
     for entry in mapping.get('unresolved_allowlist') or []:
         ok = isinstance(entry, dict) and isinstance(entry.get('path'), str) and isinstance(entry.get('target'), str) \
-            and entry.get('reviewed') is True and isinstance(entry.get('reason'), str) and entry['reason'].strip()
+            and entry.get('reviewed') is True and isinstance(entry.get('reason'), str) and entry['reason'].strip() \
+            and isinstance(entry.get('statement_sha256'), str) and SHA256.fullmatch(entry['statement_sha256']) is not None
         if not ok:
-            violations.append(f'[allowlist-invalid] {entry!r}: needs path, target, optional column, reviewed: true and a non-empty reason')
+            violations.append(f'[allowlist-invalid] {entry!r}: needs path, target, optional column, reviewed: true, a non-empty reason and statement_sha256 (64 lowercase hex; run check-column-lineage-sensitivity.py --print-hashes)')
             continue
-        allow[(entry['path'], entry['target'], entry.get('column'))] = entry
+        allow[(entry['path'], entry['target'], entry.get('column'), entry['statement_sha256'])] = entry
     lowest = min(ranks.values())
     if not report['transformations']:
         raise ValueError('lineage report has no transformations; refusing to pass on an empty report')
@@ -110,10 +138,12 @@ def check(report, policy, mapping):
             bad = [None] if t['status'] != 'resolved' else [c['target_column'] for c in t['columns'] if c['status'] != 'resolved']
             for col in bad:
                 label = f'{where}.{col}' if col else where
-                key = (t.get('path'), t['target'], col)
+                digest = statement_hash(t.get('path'), t.get('statement'))
+                key = (t.get('path'), t['target'], col, digest)
                 entry = allow.get(key)
                 if entry is None:
-                    violations.append(f'[unresolved-unreviewed] {label}: unresolved lineage (cannot rule out impact) with no reviewed allowlist entry in policies/column-lineage-sources.yaml')
+                    violations.append(f'[unresolved-unreviewed] {label}: unresolved lineage (cannot rule out impact) with no reviewed allowlist entry '
+                                      f'pinned to this statement (statement_sha256 {digest}) in policies/column-lineage-sources.yaml')
                     continue
                 used.add(key)
                 if target_table is not None:
@@ -145,7 +175,8 @@ def check(report, policy, mapping):
                 elif rank(target_class) is None or rank(target_class) < rank(src):
                     violations.append(f'[sensitivity-downgrade] {label}: {src} source flows into a column declared {target_class}')
     for key in sorted(set(allow) - used, key=str):
-        violations.append(f'[allowlist-stale] {key[0]} -> {key[1]}{"." + key[2] if key[2] else ""}: allowlist entry matches no unresolved edge in the report')
+        violations.append(f'[allowlist-stale] {key[0]} -> {key[1]}{"." + key[2] if key[2] else ""} (statement_sha256 {key[3]}): '
+                          'allowlist entry matches no unresolved edge with that exact statement text in the report')
     return sorted(set(violations)), sorted(set(notes))
 
 
@@ -165,15 +196,26 @@ def main(argv=None):
     parser.add_argument('--report', type=Path)
     parser.add_argument('--policy', type=Path)
     parser.add_argument('--sources', type=Path)
+    parser.add_argument('--print-hashes', action='store_true',
+                        help='list path/statement/target/statement_sha256 of every unresolved edge (for allowlist review) and exit')
     args = parser.parse_args(argv)
     root = args.root.resolve()
     try:
         report_path = args.report or root / REPORT
         report = load_report(report_path)
         check_fresh(root, report_path)
+        lookup = file_statement_hash(root)
+        if args.print_hashes:
+            for t in report['transformations']:
+                if t['status'] != 'resolved' or any(c['status'] != 'resolved' for c in t['columns']):
+                    cols = [None] if t['status'] != 'resolved' else [c['target_column'] for c in t['columns'] if c['status'] != 'resolved']
+                    for col in cols:
+                        print(f"{t.get('path')} statement {t.get('statement')} target {t['target']}"
+                              f"{' column ' + col if col else ''} statement_sha256 {lookup(t.get('path'), t.get('statement'))}")
+            return 0
         policy = load_yaml(args.policy or root / POLICY)
         mapping = load_yaml(args.sources or root / SOURCES)
-        violations, notes = check(report, policy, mapping)
+        violations, notes = check(report, policy, mapping, lookup)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         print(f'column lineage sensitivity FAIL: {exc}', file=sys.stderr)
         return 1
