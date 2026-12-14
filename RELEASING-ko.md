@@ -63,6 +63,17 @@ Harden-Runner post-step 로그에 `domain not allowed: <host>`가 남는다.
 4. `audit`로 되돌렸다면 그 실행의 post-step 로그를 읽고, 관측된 호스트로 잡을 다시 `block`으로 바꾼 뒤 베이스라인 항목을
    지운다(베이스라인은 줄어들기만 해야 한다).
 
+## UI 호환성 점검
+
+태그 전에 수동으로 한다. 자동 브라우저·접근성 검사가 아직 없기 때문이다(axe-core는 먼저 라이선스 검토가 필요). 배경과 제안 기준선: [UI 호환성 기준선](docs/ui-compatibility-baseline-ko.md) (이슈 [#28](https://github.com/dasomel/beluga/issues/28)). 각 결과는 관찰됨(누가, 브라우저 버전, 날짜) 또는 "미실행"으로 기록하고, 실행하지 않은 항목에 체크하지 않는다.
+
+1. 브라우저 매트릭스: Chrome, Edge, Firefox, Safari의 최근 안정 버전 2개에서 너비 1280 px 이상으로 Beluga Manager(`https://manager.<baseDomain>`)를 열어 로그인하고 모든 주요 화면을 방문한 뒤 로그아웃한다.
+2. 키보드만: 마우스 없이 로그인, 탐색, 테이블, 대화상자, 토폴로지 그래프를 끝낸다. 포커스는 항상 보이고 갇히지 않는다.
+3. 주요 화면 스크린 리더 스모크(예: Safari의 VoiceOver, Firefox의 NVDA): 페이지 제목, 랜드마크, 테이블과 상태 이름이 읽히고 상태가 색만으로 구분되지 않는다.
+4. 200% 확대(WCAG 2.2 SC 1.4.4 텍스트 크기 조정. 320 CSS px 기준의 더 엄격한 SC 1.4.10 리플로는 이 점검에 포함하지 않음): 잘리거나 겹치는 내용이 없고 일반 읽기에 가로 스크롤이 없다.
+5. 라이트·다크 테마(localStorage의 `beluga_theme`): 위 점검을 둘 다에서 반복한다.
+6. 게이트웨이 진입점: `http://<name>.<baseDomain>`이 HTTPS로 리다이렉트하고, 게이트웨이 OIDC 호스트(`flink`, `filer`, `catalog`)를 미인증으로 방문하면 `sso` 호스트로 간다.
+
 ## 롤백
 
 Beluga는 적용 시점에 받아오는 선언적 매니페스트 외에는 아무것도 배포하지 않으므로,
