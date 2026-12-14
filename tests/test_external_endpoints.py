@@ -4,6 +4,8 @@
 Fixtures are tiny temp repositories; image refs are injected so no helm is needed.
 Negative cases: new host, new phase for a known host, stale entry, malformed baseline,
 undocumented host. Extraction cases: comments/echo/internal/templated hosts are ignored.
+Non-URL (#45, D-NET-1): NTP endpoints derived from a fixture time policy; missing row, wrong
+port/protocol, a source not in the policy, wrong scope, undocumented row and a broken policy fail.
 """
 import importlib.util
 import shutil
@@ -17,27 +19,75 @@ mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
 
-def baseline_text(*entries):
+# A fixture time-source policy (same shape as configs/time-sync/policy.yaml) with one external pool and one
+# link-local server in two managed environments, and one unmanaged environment that yields no endpoint.
+TIME_POLICY = """schema: beluga-time-sync/v1
+daemon: chrony
+installed_path: /etc/chrony/sources.d/beluga.sources
+environments:
+  lab:
+    managed: true
+    sources_file: configs/time-sync/lab.sources
+    approved:
+      - pool ntp.example.org iburst maxsources 4
+    node_prep_callers: [scripts/up.sh]
+  cloud:
+    managed: true
+    sources_file: configs/time-sync/cloud.sources
+    approved:
+      - server 169.254.169.123 prefer iburst
+    node_prep_callers: [scripts/cloud-up.sh]
+  laptop:
+    managed: false
+    reason: outside provisioning
+thresholds_seconds:
+  steady_state_offset: 0.1
+  tracing: 0.2
+  audit_correlation: 1
+  security_correlation: 1
+  sla_measurement: 1
+  gross_failure: 120
+"""
+NTP_OK = [("ntp.example.org", "udp", 123, "lab", "external"), ("169.254.169.123", "udp", 123, "cloud", "link-local")]
+
+
+def network_text(network):
+    if not network:
+        return "network_endpoints: []\n"
+    return "network_endpoints:\n" + "".join(
+        f"- host: '{h}'\n  protocol: {pr}\n  port: {po}\n  environment: {e}\n  scope: {sc}\n  reason: \"r\"\n"
+        for h, pr, po, e, sc in network)
+
+
+def network_rows(network):
+    return "".join(f"| `{h}` | {pr}/{po} | `{e}` | {sc} |\n" for h, pr, po, e, sc in network)
+
+
+def baseline_text(*entries, network=tuple(NTP_OK)):
     return "endpoints:\n" + "".join(
-        f"- host: {h}\n  phase: {p}\n  reason: \"r\"\n" for h, p in entries)
+        f"- host: {h}\n  phase: {p}\n  reason: \"r\"\n" for h, p in entries) + network_text(network)
 
 
 class Fixture:
     """A temp repo whose docs mention every baseline host unless `docs` overrides."""
 
-    def __init__(self, files, entries, docs=None, fill_roots=True):
+    def __init__(self, files, entries, docs=None, fill_roots=True, network=tuple(NTP_OK), policy=TIME_POLICY,
+                 doc_network=None):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         if fill_roots:  # the gate fails closed on a missing/empty source root, so give each a quiet file
             files = {"scripts/.fill.sh": "", "gitops/apps/fill.yaml": "", "gitops/charts/fill.yaml": "",
                      "demo/fill/Dockerfile": "", **files}
+        if policy is not None:
+            files = {mod.TIME_POLICY: policy, **files}
         for rel, text in files.items():
             path = self.root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
         self.baseline = self.root / "baseline.yaml"
-        self.baseline.write_text(baseline_text(*entries), encoding="utf-8")
+        self.baseline.write_text(baseline_text(*entries, network=network), encoding="utf-8")
         doc = docs if docs is not None else " ".join(f"`{h}`" for h, _ in entries)
+        doc += "\n" + network_rows(network if doc_network is None else doc_network)
         for rel in mod.DOCS:
             path = self.root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -207,6 +257,83 @@ class RatchetTest(unittest.TestCase):
         self.assertTrue(all("get.example.com" in e and "not documented" in e for e in errors))
 
 
+class NetworkEndpointTest(unittest.TestCase):
+    """#45 follow-up: NTP endpoints derive from the time policy; the inventory must equal that set."""
+
+    def test_derived_set(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "configs/time-sync").mkdir(parents=True)
+            (root / mod.TIME_POLICY).write_text(TIME_POLICY, encoding="utf-8")
+            self.assertEqual(set(mod.ntp_endpoints(root)),
+                             {("ntp.example.org", "udp", 123, "lab"), ("169.254.169.123", "udp", 123, "cloud")})
+
+    def test_matching_inventory_passes(self):
+        self.assertEqual(Fixture(SCRIPT_OK, ENTRY_OK).run(), [])
+
+    def test_missing_ntp_row_fails(self):
+        errors = Fixture(SCRIPT_OK, ENTRY_OK, network=NTP_OK[1:]).run()
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("MISSING network endpoint ntp.example.org udp/123 (environment lab, NTP)", errors[0])
+
+    def test_empty_network_list_fails_for_every_source(self):
+        errors = Fixture(SCRIPT_OK, ENTRY_OK, network=()).run()
+        self.assertEqual(sorted(e.split()[3] for e in errors), ["169.254.169.123", "ntp.example.org"])
+
+    def test_wrong_port_or_protocol_fails(self):
+        for host_proto_port in (("ntp.example.org", "udp", 124), ("ntp.example.org", "tcp", 123)):
+            network = [(*host_proto_port, "lab", "external"), NTP_OK[1]]
+            errors = Fixture(SCRIPT_OK, ENTRY_OK, network=network).run()
+            self.assertEqual(len(errors), 2, errors)
+            self.assertTrue(any("WRONG protocol/port for NTP endpoint ntp.example.org" in e
+                                and f"{host_proto_port[1]}/{host_proto_port[2]}" in e for e in errors), errors)
+            self.assertTrue(any("MISSING network endpoint ntp.example.org udp/123" in e for e in errors), errors)
+
+    def test_source_not_in_policy_fails(self):
+        stale = ("time.stale.example.net", "udp", 123, "lab", "external")
+        errors = Fixture(SCRIPT_OK, ENTRY_OK, network=[*NTP_OK, stale]).run()
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("UNDERIVED network endpoint time.stale.example.net udp/123 (environment lab)", errors[0])
+
+    def test_source_in_wrong_environment_fails(self):
+        moved = ("ntp.example.org", "udp", 123, "cloud", "external")
+        errors = Fixture(SCRIPT_OK, ENTRY_OK, network=[moved, NTP_OK[1]]).run()
+        self.assertTrue(any("UNDERIVED network endpoint ntp.example.org udp/123 (environment cloud)" in e for e in errors))
+        self.assertTrue(any("MISSING network endpoint ntp.example.org udp/123 (environment lab" in e for e in errors))
+
+    def test_unmanaged_environment_yields_no_endpoint(self):
+        extra = ("ntp.example.org", "udp", 123, "laptop", "external")
+        errors = Fixture(SCRIPT_OK, ENTRY_OK, network=[*NTP_OK, extra]).run()
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("UNDERIVED", errors[0])
+
+    def test_wrong_scope_is_rejected(self):
+        for network in ([NTP_OK[0], ("169.254.169.123", "udp", 123, "cloud", "external")],
+                        [("ntp.example.org", "udp", 123, "lab", "link-local"), NTP_OK[1]]):
+            fx = Fixture(SCRIPT_OK, ENTRY_OK, network=network)
+            with self.assertRaises(ValueError) as ctx:
+                fx.run()
+            self.assertIn("does not match the address", str(ctx.exception))
+
+    def test_undocumented_or_split_row_fails(self):
+        errors = Fixture(SCRIPT_OK, ENTRY_OK, doc_network=NTP_OK[1:]).run()
+        self.assertEqual(len(errors), 2, errors)  # both docs
+        self.assertTrue(all("network endpoint `ntp.example.org` udp/123 for `lab` is not documented" in e for e in errors))
+        wrong_port_row = [("ntp.example.org", "udp", 4460, "lab", "external"), NTP_OK[1]]
+        errors = Fixture(SCRIPT_OK, ENTRY_OK, doc_network=wrong_port_row).run()
+        self.assertEqual(len(errors), 2, errors)
+
+    def test_missing_or_broken_policy_fails_closed(self):
+        for policy, fragment in ((None, "missing"), ("environments: [", "invalid YAML"),
+                                 (TIME_POLICY.replace("schema: beluga-time-sync/v1", "schema: x"), "not a valid time-source policy"),
+                                 (TIME_POLICY.replace("      - pool ntp.example.org iburst maxsources 4\n", "      []\n")
+                                  .replace("    approved:\n      []", "    approved: []"), "no approved time source")):
+            fx = Fixture(SCRIPT_OK, ENTRY_OK, policy=policy)
+            with self.assertRaises(ValueError) as ctx:
+                fx.run()
+            self.assertIn(fragment, str(ctx.exception))
+
+
 class MalformedBaselineTest(unittest.TestCase):
     def load(self, text):
         with tempfile.TemporaryDirectory() as tmp:
@@ -227,22 +354,68 @@ class MalformedBaselineTest(unittest.TestCase):
 
     def test_rejections(self):
         self.assert_rejected("- host: a.example.org\n", "mapping")
-        self.assert_rejected("endpoints: []\n", "empty")
-        self.assert_rejected("endpoints: x\n", "mapping")
-        self.assert_rejected("endpoints:\n- host: a.example.org\n  phase: host-install\n", "exactly host, phase, reason")
-        self.assert_rejected("endpoints:\n- host: a.example.org\n  phase: nowhere\n  reason: r\n", "unknown phase")
+        self.assert_rejected("endpoints: []\nnetwork_endpoints: []\n", "empty")
+        self.assert_rejected("endpoints: x\nnetwork_endpoints: []\n", "mapping")
+        self.assert_rejected(baseline_text(*ENTRY_OK).split("network_endpoints")[0], "network_endpoints")
+        net = "network_endpoints: []\n"
+        self.assert_rejected("endpoints:\n- host: a.example.org\n  phase: host-install\n" + net, "exactly host, phase, reason")
+        self.assert_rejected("endpoints:\n- host: a.example.org\n  phase: nowhere\n  reason: r\n" + net, "unknown phase")
         for bad in ("apt-os-mirrors2", "localhost", "not a host", "a..b.org", "-a.org", "evil"):
-            self.assert_rejected(f"endpoints:\n- host: '{bad}'\n  phase: host-install\n  reason: r\n", "invalid host")
-        self.assert_rejected("endpoints:\n- host: A_B\n  phase: host-install\n  reason: r\n", "invalid host")
-        self.assert_rejected("endpoints:\n- host: a.example.org\n  phase: host-install\n  reason: ' '\n", "empty reason")
+            self.assert_rejected(f"endpoints:\n- host: '{bad}'\n  phase: host-install\n  reason: r\n" + net, "invalid host")
+        self.assert_rejected("endpoints:\n- host: A_B\n  phase: host-install\n  reason: r\n" + net, "invalid host")
+        self.assert_rejected("endpoints:\n- host: a.example.org\n  phase: host-install\n  reason: ' '\n" + net, "empty reason")
         self.assert_rejected(baseline_text(*ENTRY_OK, *ENTRY_OK), "duplicate")
         self.assert_rejected("endpoints: [", "invalid YAML")
+
+
+class MalformedNetworkBaselineTest(unittest.TestCase):
+    def assert_rejected(self, network, fragment):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "b.yaml"
+            path.write_text("endpoints:\n- host: a.example.org\n  phase: host-install\n  reason: r\n" + network,
+                            encoding="utf-8")
+            with self.assertRaises(ValueError) as ctx:
+                mod.load_network_baseline(path)
+        self.assertIn(fragment, str(ctx.exception))
+
+    def entry(self, **over):
+        fields = {"host": "'ntp.example.org'", "protocol": "udp", "port": "123", "environment": "lab",
+                  "scope": "external", "reason": "r", **over}
+        return "network_endpoints:\n- " + "\n  ".join(f"{k}: {v}" for k, v in fields.items() if v is not None) + "\n"
+
+    def test_valid_entry_loads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "b.yaml"
+            path.write_text(baseline_text(*ENTRY_OK), encoding="utf-8")
+            self.assertEqual(set(mod.load_network_baseline(path)), {k[:4] for k in NTP_OK})
+
+    def test_rejections(self):
+        self.assert_rejected(self.entry(scope=None), "exactly host, protocol, port")
+        self.assert_rejected(self.entry(extra="x"), "exactly host, protocol, port")
+        self.assert_rejected(self.entry(port="'123'"), "port must be an integer")
+        self.assert_rejected(self.entry(port="true"), "port must be an integer")
+        self.assert_rejected(self.entry(port="70000"), "port must be an integer")
+        self.assert_rejected(self.entry(protocol="sctp"), "unknown protocol")
+        self.assert_rejected(self.entry(scope="internal"), "unknown scope")
+        self.assert_rejected(self.entry(host="'not a host'"), "invalid host")
+        self.assert_rejected(self.entry(environment="' '"), "empty environment or reason")
+        self.assert_rejected(self.entry(reason="' '"), "empty environment or reason")
+        dup = self.entry()
+        self.assert_rejected(dup + dup.split("\n", 1)[1], "duplicate network endpoint")
 
 
 class RealRepoTest(unittest.TestCase):
     def test_real_baseline_loads_and_hosts_are_documented(self):
         baseline = mod.load_baseline(mod.BASELINE_PATH)
         self.assertEqual(mod.check_docs(mod.REPO_ROOT, baseline), [])
+
+    def test_real_ntp_inventory_matches_the_time_policy(self):
+        network = mod.load_network_baseline(mod.BASELINE_PATH)
+        derived = mod.ntp_endpoints(mod.REPO_ROOT)
+        self.assertEqual(mod.compare_network(derived, network), [])
+        self.assertEqual(mod.check_network_docs(mod.REPO_ROOT, network), [])
+        self.assertIn(("169.254.169.123", "udp", 123, "kakao"), derived)
+        self.assertEqual(network[("169.254.169.123", "udp", 123, "kakao")]["scope"], "link-local")
 
 
 if __name__ == "__main__":

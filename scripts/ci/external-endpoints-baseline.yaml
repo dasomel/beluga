@@ -3,6 +3,10 @@
 # not a restricted-profile allowlist and says nothing about data residency (open policy decisions).
 # Ratchet (scripts/ci/check-external-endpoints.py): a new (host, phase) must be added here with a reason in
 # review; an entry that is no longer referenced FAILS as stale and must be deleted, so the list only shrinks.
+# `network_endpoints` (#45 follow-up, D-NET-1) records dependencies that have no URL. It must equal the set the
+# gate derives: today only NTP, udp/123 to every source configs/time-sync/policy.yaml approves per managed
+# environment (phase node-runtime). Missing, wrong protocol/port and unapproved entries FAIL. Time sources that
+# the OS image configures on its own are not derivable here and are documented in docs/external-dependencies.md.
 endpoints:
 - host: dasomel.github.io
   phase: host-install
@@ -61,3 +65,22 @@ endpoints:
 - host: pypi.org
   phase: demo-build
   reason: "pip index in the demo Dockerfile build"
+network_endpoints:
+- host: ntp.ubuntu.com
+  protocol: udp
+  port: 123
+  environment: vagrant
+  scope: external
+  reason: "NTP pool approved for the Vagrant nodes (D-TIME-1), installed by scripts/cluster/01-node-prep.sh as /etc/chrony/sources.d/beluga.sources; chrony reaches it from every node through the hypervisor NAT. Additive to the box image's own sources (D-TIME-5)"
+- host: pool.ntp.org
+  protocol: udp
+  port: 123
+  environment: vagrant
+  scope: external
+  reason: "NTP pool approved for the Vagrant nodes (D-TIME-1), same install path as ntp.ubuntu.com; reached through the hypervisor NAT"
+- host: 169.254.169.123
+  protocol: udp
+  port: 123
+  environment: kakao
+  scope: link-local
+  reason: "Kakao Cloud VPC NTP endpoint approved for the Kakao nodes and the bastion (D-TIME-2; 01-node-prep.sh and the bastion cloud-init). Link-local address served inside the VPC, not external egress: the Kakao nodes have no NAT"
