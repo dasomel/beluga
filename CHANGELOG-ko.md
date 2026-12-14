@@ -11,6 +11,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- 릴리스 증적 번들에 선언된 사이징 리포트 추가(#40, #42 선례): `scripts/generate_sizing_report.py`의 `sizing-report.{json,md}`를 체크아웃에서 생성해 `manifest.json`(`sizing_report`)과 `SHA256SUMS`에 나열하고 `dist/evidence/*`의 나머지와 함께 증명한다. `evidence_bundle.py verify`는 체크아웃에서 재생성해(Helm 필요) 파일이 없거나, 추가되었거나, 다르면 파일 이름을 밝히며 실패한다. 선언 상태 전용: 실측 사용량이나 헤드룸 목표 없음. `release.yml`은 변경 없음. `tests/test_release_evidence.py`에 새 테스트.
+
 ### Security
 
 - `docs/upgrade-rollback-procedures.md`(+ `-ko`) 4.8절에 Manager 업그레이드·롤백·에어갭 절차 추가(#250 잔여, 후속 #675): `manager.yaml`과 `VERSIONS.md`의 `ghcr.io/dasomel/beluga-manager-*` 고정값을 바꾸는 방법, `imageID` digest 확인, 고정 커밋 `git revert`에 의한 롤백, 전진 전용으로 매번 재적용되는 `manager-db` 마이그레이션, 차트가 레지스트리 오버라이드를 노출하지 않는다는 사실(digest로 미러링한 뒤 고정값 수정). 문서 전용이며 라이브로 실행하지 않았다.

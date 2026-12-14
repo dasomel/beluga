@@ -2,7 +2,7 @@
 """Build and offline-verify the Beluga release evidence bundle (Issue #100).
 
 Bundle = CycloneDX SBOM + release license inventory + declared-state platform asset
-inventory (#42) + NOTICE + LICENSE + THIRD-PARTY-LICENSES + manifest.json (version, commit,
+inventory (#42) + declared-state sizing report (#40) + NOTICE + LICENSE + THIRD-PARTY-LICENSES + manifest.json (version, commit,
 build identity) + SHA256SUMS over every other file. The build identity is the GitHub Actions run
 (repository, workflow ref, ref, sha, run id/attempt, runner) taken from GitHub's default
 environment variables and validated strictly, or `{"builder": "local"}` for a dry run, which
@@ -13,7 +13,9 @@ NOTICE/LICENSE, the SBOM's VERSIONS.md components and (D-UPS-27) its dependency 
 bindings and VERSIONS.md image pins to match that checkout. The asset
 inventory is NOT regenerated at verify time (that needs helm at the CI-pinned version, and
 other versions may render differently): verify checks its shape and that the shipped
-Markdown is exactly the generator's rendering of the shipped JSON.
+Markdown is exactly the generator's rendering of the shipped JSON. The sizing report (declared
+requests/limits per RAM profile, no measured usage) is regenerated from the checkout at verify time and
+must be byte-identical (needs Helm, like the build).
 Fail closed: a missing, extra, altered or
 unparsable file fails.
 """
@@ -35,10 +37,13 @@ INV_JSON = "release-license-inventory.json"
 INV_MD = "release-license-inventory.md"
 ASSET_JSON = "platform-asset-inventory.json"
 ASSET_MD = "platform-asset-inventory.md"
+SIZING_JSON = "sizing-report.json"
+SIZING_MD = "sizing-report.md"
 NOTICE_NAME = "NOTICE"
 LICENSE_NAME = "LICENSE"
 THIRD_PARTY = "THIRD-PARTY-LICENSES"
-REQUIRED = (MANIFEST, SBOM, INV_JSON, INV_MD, ASSET_JSON, ASSET_MD, NOTICE_NAME, LICENSE_NAME, THIRD_PARTY)
+REQUIRED = (MANIFEST, SBOM, INV_JSON, INV_MD, ASSET_JSON, ASSET_MD, SIZING_JSON, SIZING_MD,
+            NOTICE_NAME, LICENSE_NAME, THIRD_PARTY)
 SCHEMA = "beluga-release-evidence/v2"
 RELEASE_WORKFLOW = ".github/workflows/release.yml"
 VERSION_RE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?")
@@ -114,9 +119,21 @@ def check_build(identity: object, version: str, commit: str, allow_local: bool) 
         raise EvidenceError(f"build workflow_ref {identity['workflow_ref']} is not {RELEASE_WORKFLOW} at the release tag")
 
 
+def render_sizing(root: Path, report: dict | None = None) -> tuple[str, str]:
+    """(sizing-report.json, sizing-report.md) text for the checkout at `root` (renders both charts via helm).
+
+    Same generator functions as `scripts/generate_sizing_report.py`; deterministic (sorted keys, no timestamps).
+    """
+    sizing_mod = _load("release_sizing_report", "scripts/generate_sizing_report.py")
+    if report is None:
+        rendered, profiles = sizing_mod.render_all(root / "scripts" / "common" / "env.sh", root)
+        report = sizing_mod.build_report(rendered, profiles)
+    return sizing_mod.serialize(report)
+
+
 def build(out: Path, version: str, commit: str, versions_md: Path, notice: Path, policy: Path,
           rendered: str | None = None, license_file: Path = REPO_ROOT / "LICENSE",
-          asset_inventory: dict | None = None, build_identity: dict | None = None,
+          asset_inventory: dict | None = None, sizing_report: dict | None = None, build_identity: dict | None = None,
           dependency_root: Path = REPO_ROOT) -> None:
     check_identity(version, commit)
     build_identity = build_identity if build_identity is not None else dict(LOCAL_BUILD)
@@ -134,6 +151,7 @@ def build(out: Path, version: str, commit: str, versions_md: Path, notice: Path,
     asset_mod = _load("release_asset_inventory", "scripts/generate_platform_asset_inventory.py")
     if asset_inventory is None:
         asset_inventory = asset_mod.build_inventory(versions_md.parent)
+    sizing_json, sizing_md = render_sizing(versions_md.parent, sizing_report)
     out.mkdir(parents=True, exist_ok=True)
     (out / NOTICE_NAME).write_bytes(notice.read_bytes())
     (out / LICENSE_NAME).write_bytes(license_file.read_bytes())
@@ -143,9 +161,12 @@ def build(out: Path, version: str, commit: str, versions_md: Path, notice: Path,
     (out / INV_MD).write_text(inv_mod.render_markdown(inventory), encoding="utf-8")
     (out / ASSET_JSON).write_text(json.dumps(asset_inventory, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     (out / ASSET_MD).write_text(asset_mod.render_markdown_en(asset_inventory), encoding="utf-8")
+    (out / SIZING_JSON).write_text(sizing_json, encoding="utf-8")
+    (out / SIZING_MD).write_text(sizing_md, encoding="utf-8")
     (out / MANIFEST).write_text(json.dumps(
         {"schema": SCHEMA, "version": version, "commit": commit, "build": build_identity,
          "sbom": SBOM, "license_inventory": [INV_JSON, INV_MD], "asset_inventory": [ASSET_JSON, ASSET_MD],
+         "sizing_report": [SIZING_JSON, SIZING_MD],
          "notice": [NOTICE_NAME, LICENSE_NAME], "third_party_licenses": THIRD_PARTY}, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     lines = [f"{sha256(out / name)}  {name}" for name in sorted(REQUIRED)]
     (out / SUMS).write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -255,6 +276,16 @@ def verify(bundle: Path, expect_commit: str | None = None, repo_root: Path = REP
         raise EvidenceError(f"cannot compare {ASSET_MD} with checkout: {exc}") from exc
     if not same:
         raise EvidenceError(f"{ASSET_MD} differs from the checked-out docs/{ASSET_MD} (stale inventory; verify from the release commit)")
+    # Declared-state only and deterministic, so (unlike the asset inventory) it is regenerated from the checkout.
+    try:
+        expected_sizing = render_sizing(repo_root)
+        shipped_sizing = ((bundle / SIZING_JSON).read_bytes(), (bundle / SIZING_MD).read_bytes())
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
+        raise EvidenceError(f"cannot regenerate the sizing report from the checkout: {exc}") from exc
+    for name, shipped_bytes, expected_text in ((SIZING_JSON, shipped_sizing[0], expected_sizing[0]),
+                                               (SIZING_MD, shipped_sizing[1], expected_sizing[1])):
+        if shipped_bytes != expected_text.encode("utf-8"):
+            raise EvidenceError(f"{name} differs from its regeneration from the checkout (stale or altered sizing report; verify from the release commit)")
     for name, source in ((NOTICE_NAME, notice), (LICENSE_NAME, license_file)):
         if source.is_symlink():
             raise EvidenceError(f"checked-out {name} must not be a symlink")
