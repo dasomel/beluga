@@ -1,0 +1,15 @@
+[
+  {
+    "run_id": "00000011-1111-4111-8111-000000000011",
+    "source_id": "shop-cdc",
+    "target_dataset": "bronze_shop.cdc_customers",
+    "flow_type": "cdc",
+    "status": "COMMITTED",
+    "reconciliation_status": "COMMITTED",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z",
+    "expected_count": 100,
+    "received_count": 100,
+    "recorded_at": "2026-01-01T01:05:00Z"
+  }
+]

@@ -5,14 +5,20 @@ Input: JSON files holding a list of run records (contracts/intake/run-record.sch
 docs/source-onboarding-and-intake.md section 4.5). Output: one deterministic verdict per
 record. No cluster, no Iceberg query, no clock: every timestamp is data in the record.
 
-Verdicts: matched | missing | duplicate | partial | checksum_mismatch | snapshot_mismatch.
-A record that does not satisfy the contract (bad UUID, unknown source id, ...) is not
-judged: the run fails closed with exit code 2. Exit 0 = all matched, 1 = at least one
-non-matched verdict, 2 = malformed input.
+Verdicts: matched | partial | pending | quarantined | mismatch_flagged | duplicate |
+checksum_mismatch | snapshot_mismatch | missing | unverified (see PRECEDENCE; a record with
+several findings gets the first verdict in that order and lists every reason).
+Only a COMMITTED record whose reconciliation_status is COMMITTED, whose counts agree and
+that carries verification evidence (both checksums, or the snapshot triple; 4.5.2 item 3)
+is `matched`. A record that does not satisfy the contract (bad UUID, unknown source id,
+illegal status/reconciliation_status pair, ...) is not judged: the run fails closed with
+exit code 2. Exit 0 = all matched, 1 = at least one non-matched verdict, 2 = malformed.
 
 Tolerance defaults to 0 (OD-INT-4 Option A, still a proposal pending owner confirmation).
-It applies to the count variance only, as a percentage of expected_count; checksums and
-snapshot counts are always exact.
+It is a plain decimal percentage, at most MAX_TOLERANCE_PERCENT, forgives only
+under-delivery (received < expected) and only for cdc flows; over-delivery stays
+`duplicate`, batch/api/file stay at 0, checksums and snapshot counts are always exact.
+When it changes a verdict the output lists the run in `tolerance_applied`.
 """
 
 import argparse
@@ -33,18 +39,34 @@ RECONCILIATION_STATUSES = ("COMMITTED", "QUARANTINED", "MISMATCH_FLAGGED")
 FLOW_TYPES = ("batch", "api", "cdc", "file")
 # Runs that never reached Bronze (or aborted) are partial transfers (4.5.3).
 PARTIAL_STATUSES = ("PLANNED", "EXTRACTING", "INGESTING", "FAILED")
+# Landed but not yet reconciled: not a final outcome, so never `matched`.
+PENDING_STATUSES = ("LANDED_BRONZE", "RECONCILING")
+# Legal reconciliation_status per status (None = field must be absent). Anything else is
+# malformed. COMMITTED must carry reconciliation_status COMMITTED; QUARANTINED must carry
+# QUARANTINED or MISMATCH_FLAGGED; RECONCILING may already carry MISMATCH_FLAGGED.
+LEGAL_RECONCILIATION = {
+    "PLANNED": (None,), "EXTRACTING": (None,), "INGESTING": (None,), "FAILED": (None,),
+    "LANDED_BRONZE": (None,),
+    "RECONCILING": (None, "MISMATCH_FLAGGED"),
+    "COMMITTED": ("COMMITTED",),
+    "QUARANTINED": ("QUARANTINED", "MISMATCH_FLAGGED"),
+}
+MAX_TOLERANCE_PERCENT = Fraction(5)
+TOLERANCE_FLOWS = ("cdc",)
 REQUIRED = ("run_id", "source_id", "target_dataset", "flow_type", "status", "window_start",
             "window_end", "expected_count", "received_count", "recorded_at")
 OPTIONAL = ("reconciliation_status", "source_checksum", "platform_checksum", "snapshot_id",
             "snapshot_added_records", "snapshot_total_records", "expected_total_records")
 INT_FIELDS = ("expected_count", "received_count", "snapshot_added_records",
               "snapshot_total_records", "expected_total_records")
-UUID4 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
-SHA256 = re.compile(r"[0-9a-f]{64}")
-DATASET = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*")
-TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z")
-PRECEDENCE = ("partial", "duplicate", "checksum_mismatch", "snapshot_mismatch",
-              "missing", "matched")
+UUID4 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", re.ASCII)
+DECIMAL = re.compile(r"[0-9]+", re.ASCII)
+PLAIN_PERCENT = re.compile(r"[0-9]+(?:\.[0-9]+)?", re.ASCII)
+SHA256 = re.compile(r"[0-9a-f]{64}", re.ASCII)
+DATASET = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", re.ASCII)
+TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z", re.ASCII)
+PRECEDENCE = ("partial", "pending", "mismatch_flagged", "quarantined", "duplicate",
+              "checksum_mismatch", "snapshot_mismatch", "missing", "unverified", "matched")
 
 
 def unique_object(pairs):
@@ -115,6 +137,11 @@ def validate_record(record, index, known_sources):
     if "reconciliation_status" in record and \
             record["reconciliation_status"] not in RECONCILIATION_STATUSES:
         fail(f"invalid reconciliation_status {record['reconciliation_status']!r}")
+    legal = LEGAL_RECONCILIATION[record["status"]]
+    if record.get("reconciliation_status") not in legal:
+        fail(f"status {record['status']} is inconsistent with reconciliation_status "
+             f"{record.get('reconciliation_status')!r}; legal: "
+             f"{', '.join(repr(v) for v in legal)}")
     for key in INT_FIELDS:
         if key in record and (not is_int(record[key]) or record[key] < 0):
             fail(f"{key} must be a non-negative integer")
@@ -133,7 +160,7 @@ def validate_record(record, index, known_sources):
     if any(present) and not all(present):
         fail("snapshot_id, snapshot_added_records and snapshot_total_records must be given together")
     if "snapshot_id" in record and (not isinstance(record["snapshot_id"], str)
-                                    or not record["snapshot_id"].isdecimal()):
+                                    or not DECIMAL.fullmatch(record["snapshot_id"])):
         fail("snapshot_id must be a decimal string")
     if "expected_total_records" in record and "snapshot_id" not in record:
         fail("expected_total_records requires snapshot fields")
@@ -162,22 +189,31 @@ def load_records(paths, known_sources):
 
 
 def parse_tolerance(value):
-    try:
-        tolerance = Fraction(str(value))
-    except (ValueError, ZeroDivisionError) as exc:
-        raise ValueError(f"invalid tolerance percent: {value!r}") from exc
-    if tolerance < 0 or tolerance > 100:
-        raise ValueError("tolerance percent must be between 0 and 100")
+    if not isinstance(value, str) or not PLAIN_PERCENT.fullmatch(value):
+        raise ValueError(f"invalid tolerance percent (plain decimal expected): {value!r}")
+    tolerance = Fraction(value)
+    if tolerance > MAX_TOLERANCE_PERCENT:
+        raise ValueError(f"tolerance percent {value} exceeds the maximum "
+                         f"{float(MAX_TOLERANCE_PERCENT)}")
     return tolerance
 
 
 def judge(record, tolerance, replays):
-    """Return the sorted (verdict, reason) findings of one validated record."""
+    """Return (findings, tolerance_applied) for one validated record."""
     findings = []
+    applied = False
     status = record["status"]
     run_id = record["run_id"]
+    reconciliation = record.get("reconciliation_status")
     if status in PARTIAL_STATUSES:
         findings.append(("partial", f"run did not land in Bronze (status {status})"))
+    if status in PENDING_STATUSES:
+        findings.append(("pending", f"run is not reconciled yet (status {status})"))
+    if status == "QUARANTINED":
+        findings.append(("quarantined", "run is quarantined (reconciliation_status "
+                         f"{reconciliation})"))
+    if reconciliation == "MISMATCH_FLAGGED":
+        findings.append(("mismatch_flagged", f"reconciliation flagged a mismatch (status {status})"))
     group = replays[run_id]
     if len(group) > 1:
         same = all((r["expected_count"], r["received_count"]) ==
@@ -188,16 +224,21 @@ def judge(record, tolerance, replays):
             findings.append(("duplicate", f"replay of run_id {run_id} with different counts "
                              f"({sorted({(r['expected_count'], r['received_count']) for r in group})})"))
     expected, received = record["expected_count"], record["received_count"]
-    allowed = Fraction(expected) * tolerance / 100
     if status not in PARTIAL_STATUSES:
         variance = abs(expected - received)
-        if variance > allowed:
-            if received < expected:
+        if received > expected:
+            findings.append(("duplicate", f"received {received} > expected {expected} "
+                             f"(variance {variance}; tolerance never forgives over-delivery)"))
+        elif received < expected:
+            allowed = Fraction(0)
+            if record["flow_type"] in TOLERANCE_FLOWS:
+                allowed = Fraction(expected) * tolerance / 100
+            if variance > allowed:
                 findings.append(("missing", f"received {received} < expected {expected} "
-                                 f"(variance {variance}, tolerance {float(tolerance)}%)"))
+                                 f"(variance {variance}, tolerance {float(tolerance)}%, "
+                                 f"flow_type {record['flow_type']})"))
             else:
-                findings.append(("duplicate", f"received {received} > expected {expected} "
-                                 f"(variance {variance}, tolerance {float(tolerance)}%)"))
+                applied = True
     if "source_checksum" in record and record["source_checksum"] != record["platform_checksum"]:
         findings.append(("checksum_mismatch", "source checksum differs from platform checksum"))
     if "snapshot_id" in record:
@@ -211,7 +252,14 @@ def judge(record, tolerance, replays):
                              f"snapshot {record['snapshot_id']} total-records "
                              f"{record['snapshot_total_records']} != expected "
                              f"{record['expected_total_records']}"))
-    return findings
+    if status == "COMMITTED" and "source_checksum" not in record \
+            and "snapshot_id" not in record:
+        findings.append(("unverified", "COMMITTED without verification evidence: need both "
+                         "checksums or snapshot_id with snapshot counts (4.5.2 item 3)"))
+    if applied:
+        findings.append(("tolerance", f"under-delivery {expected - received} forgiven by "
+                         f"tolerance {float(tolerance)}% (cdc only)"))
+    return findings, applied
 
 
 def reconcile(loaded, tolerance=Fraction(0)):
@@ -220,7 +268,7 @@ def reconcile(loaded, tolerance=Fraction(0)):
         replays.setdefault(record["run_id"], []).append(record)
     results = []
     for path, index, record in loaded:
-        findings = judge(record, tolerance, replays)
+        findings, applied = judge(record, tolerance, replays)
         verdicts = {verdict for verdict, _ in findings}
         verdict = next((v for v in PRECEDENCE if v in verdicts), "matched")
         results.append({
@@ -228,6 +276,7 @@ def reconcile(loaded, tolerance=Fraction(0)):
             "source_id": record["source_id"], "target_dataset": record["target_dataset"],
             "verdict": verdict,
             "reasons": [reason for _, reason in sorted(findings)],
+            "tolerance_applied": applied,
         })
     results.sort(key=lambda r: (r["source_id"], r["target_dataset"], r["run_id"],
                                 r["file"], r["index"]))
@@ -249,7 +298,11 @@ def main(argv=None):
         print(f"FAIL intake run records: {exc}", file=sys.stderr)
         return 2
     results = reconcile(loaded, tolerance)
-    print(json.dumps({"tolerance_percent": float(tolerance), "results": results},
+    forgiven = sorted(r["run_id"] for r in results if r["tolerance_applied"])
+    if forgiven:
+        print("WARNING tolerance applied to: " + ", ".join(forgiven), file=sys.stderr)
+    print(json.dumps({"tolerance_percent": float(tolerance), "tolerance_applied": forgiven,
+                      "results": results},
                      indent=2, sort_keys=True))
     return 0 if all(r["verdict"] == "matched" for r in results) else 1
 
