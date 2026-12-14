@@ -344,10 +344,165 @@ class VersionBumpTest(unittest.TestCase):
             self.assertIn("does not resolve", bad.stderr)
             new = repo / "contracts/apis/new/openapi.json"
             new.parent.mkdir(parents=True)
-            new.write_text(json.dumps(self.openapi("none", "1.0.0")))
+            fresh = self.openapi("none", "1.0.0")
+            fresh["info"]["title"] = "A genuinely new source"  # same title would count as a rename
+            new.write_text(json.dumps(fresh))
             result = self.cli("--root", repo, "--declared", new, "--observed", new, "--base-ref", "HEAD")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("new at the base ref", result.stdout)
+
+
+class ContractCoverageTest(unittest.TestCase):
+    """Every contracts/apis/<dir>/ goes through the version rule; renames and removals are visible."""
+
+    def cli(self, *args, env=None, cwd=None):
+        full_env = {k: v for k, v in os.environ.items() if not k.startswith("API_CONTRACT_")}
+        full_env.update(env or {})
+        return subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], capture_output=True,
+                              text=True, check=False, env=full_env, cwd=cwd)
+
+    def openapi(self, title="Demo source", version="1.0.0", drop_name=False):
+        doc = mod.load(FIXTURE / "openapi.json")
+        doc["info"]["title"] = title
+        doc["info"]["version"] = version
+        if drop_name:
+            del doc["components"]["schemas"]["Record"]["properties"]["name"]
+        return doc
+
+    def make_repo(self, tmp, contracts):
+        repo = Path(tmp)
+        for relative, doc in contracts.items():
+            self.write(repo, relative, doc)
+        self.git(repo, "init", "-q")
+        self.git(repo, "add", ".")
+        self.git(repo, "commit", "-q", "-m", "base")
+        return repo
+
+    def write(self, repo, relative, doc):
+        path = repo / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(doc))
+
+    def git(self, repo, *args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                        "-c", "commit.gpgsign=false", *args], cwd=repo, check=True, capture_output=True)
+
+    def test_makefile_step_covers_every_contract_directory(self):
+        makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+        recipe = [line for line in makefile.splitlines()
+                  if "check-api-contract-drift.py" in line and not line.lstrip().startswith("#")]
+        self.assertEqual([line.strip() for line in recipe],
+                         ["python3 scripts/ci/check-api-contract-drift.py --all"])
+        self.assertNotIn("contracts/apis/", "\n".join(recipe))
+        result = self.cli("--all")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        directories = sorted(p.name for p in (ROOT / "contracts/apis").iterdir() if p.is_dir())
+        self.assertTrue(directories)
+        for name in directories:
+            self.assertRegex(result.stdout, rf"== contracts/apis/{name}/(openapi|contract)\.json")
+
+    def test_discovery_rejects_incomplete_directories(self):
+        cases = {"no contract": ({"observed-additive.json": self.openapi()}, "no declared contract"),
+                 "readme only": ({}, "no declared contract"),
+                 "both names": ({"openapi.json": self.openapi(), "contract.json": self.openapi("Other")},
+                               "keep exactly one")}
+        for name, (files, message) in cases.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                self.write(Path(tmp), "contracts/apis/ok/openapi.json", self.openapi("Ok"))
+                (Path(tmp) / "contracts/apis/bad").mkdir()
+                (Path(tmp) / "contracts/apis/bad/README.md").write_text("x")
+                for filename, doc in files.items():
+                    self.write(Path(tmp), f"contracts/apis/bad/{filename}", doc)
+                result = self.cli("--all", "--root", tmp)
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn(message, result.stderr)
+
+    def test_discovery_rejects_duplicate_titles_and_runs_the_rule_per_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.make_repo(tmp, {"contracts/apis/a/openapi.json": self.openapi("A"),
+                                        "contracts/apis/b/openapi.json": self.openapi("B")})
+            self.write(repo, "contracts/apis/b/openapi.json", self.openapi("B", drop_name=True))
+            result = self.cli("--all", "--root", repo, "--base-ref", "HEAD")
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("contracts/apis/b/openapi.json", result.stdout)
+            self.assertIn("breaking change requires a contract version increase", result.stdout)
+            self.write(repo, "contracts/apis/b/openapi.json", self.openapi("A"))
+            result = self.cli("--all", "--root", repo)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("duplicates", result.stderr)
+
+    def test_base_ref_never_reaches_a_shell(self):
+        evil = "x'; echo INJECT; '"
+        if shutil.which("make"):
+            dry = subprocess.run(["make", "-n", "validate"], cwd=ROOT, capture_output=True, text=True,
+                                 check=False, env={**os.environ, "API_CONTRACT_BASE_REF": evil})
+            self.assertNotIn("INJECT", dry.stdout)
+            self.assertIn("check-api-contract-drift.py --all", dry.stdout)
+        real = self.cli("--all", env={"API_CONTRACT_BASE_REF": evil})
+        self.assertEqual(real.returncode, 2, real.stdout)
+        self.assertIn("does not resolve", real.stderr)
+        self.assertNotEqual(real.stdout.strip(), "INJECT")
+
+    def test_ci_passes_the_base_ref_only_as_environment(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        lines = [line for line in ci.splitlines() if "API_CONTRACT_BASE_REF" in line]
+        self.assertTrue(lines)
+        for line in lines:
+            self.assertRegex(line.strip(), r"^(# .*|API_CONTRACT_BASE_REF: .*)$")
+
+    def test_renamed_contract_is_compared_against_its_base(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.make_repo(tmp, {"contracts/apis/old/openapi.json": self.openapi("Source")})
+            self.git(repo, "mv", "contracts/apis/old", "contracts/apis/new")
+            self.write(repo, "contracts/apis/new/openapi.json", self.openapi("Source", drop_name=True))
+            result = self.cli("--all", "--root", repo, "--base-ref", "HEAD")
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("treated as a rename", result.stdout)
+            self.assertIn("breaking change requires a contract version increase", result.stdout)
+            self.assertIn("renamed from contracts/apis/old/openapi.json", result.stdout)
+            self.write(repo, "contracts/apis/new/openapi.json", self.openapi("Source", "2.0.0", True))
+            self.assertEqual(self.cli("--all", "--root", repo, "--base-ref", "HEAD").returncode, 0)
+
+    def test_retitled_rename_needs_acknowledgement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.make_repo(tmp, {"contracts/apis/old/openapi.json": self.openapi("Source")})
+            self.git(repo, "mv", "contracts/apis/old", "contracts/apis/new")
+            self.write(repo, "contracts/apis/new/openapi.json", self.openapi("Renamed source", drop_name=True))
+            result = self.cli("--all", "--root", repo, "--base-ref", "HEAD")
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("WARNING:", result.stdout)
+            self.assertIn("--allow-new-contract contracts/apis/new/openapi.json", result.stdout)
+            for kwargs in ({"args": ("--allow-new-contract", "contracts/apis/new/openapi.json")},
+                           {"env": {"API_CONTRACT_ALLOW_NEW": "contracts/apis/new/openapi.json"}}):
+                ok = self.cli("--all", "--root", repo, "--base-ref", "HEAD", *kwargs.get("args", ()),
+                              env=kwargs.get("env"))
+                self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+                self.assertIn("new at the base ref", ok.stdout)
+
+    def test_genuinely_new_contract_still_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.make_repo(tmp, {"contracts/apis/a/openapi.json": self.openapi("A")})
+            self.write(repo, "contracts/apis/b/openapi.json", self.openapi("B"))
+            result = self.cli("--all", "--root", repo, "--base-ref", "HEAD")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("new at the base ref", result.stdout)
+
+    def test_deleting_a_contract_still_referenced_by_a_source_manifest_fails(self):
+        onboarding = ROOT / "scripts/ci/check-source-onboarding.py"
+        spec = importlib.util.spec_from_file_location("check_source_onboarding", onboarding)
+        source = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(source)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.write(root, "contracts/apis/a/openapi.json", self.openapi("A"))
+            manifest = {"apiContract": {"contract": "contracts/apis/a/openapi.json",
+                                        "operationId": "listRecords", "version": "1.0.0"},
+                        "sourceClass": "external-api"}
+            source.check_api_contract(root, manifest)  # present: the link validates
+            (root / "contracts/apis/a/openapi.json").unlink()
+            with self.assertRaises(Exception) as caught:
+                source.check_api_contract(root, manifest)
+            self.assertIn("not found", str(caught.exception))
 
 
 if __name__ == "__main__":

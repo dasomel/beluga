@@ -13,6 +13,7 @@
 
 ### Added
 
+- 계약 드리프트 검사가 모든 `contracts/apis/<dir>/`를 포함(`check-api-contract-drift.py --all`, 하드코딩된 Makefile 두 줄 대체)하고, 기준 ref를 환경 변수로만 전달하며(`API_CONTRACT_BASE_REF`를 통한 셸 인용 탈출 차단), 이름이 바뀌거나 이동한 계약(같은 `info.title`)을 기준 계약과 비교한다. 기준 계약이 사라진 상태에서 나타난 새 경로는 `--allow-new-contract`가 필요하다(#78 리뷰 후속). 테스트: `tests/test_api_contract_drift.py`.
 - 컬럼 계보 민감도 허용 목록을 검토한 정확한 문장에 고정(#88 리뷰 후속): 항목에 `statement_sha256`이 필요하고(`check-column-lineage-sensitivity.py --print-hashes`), 같은 path/target의 수정된 문장이나 추가된 unknown 문장은 기존 항목에 덮이지 않고 `unresolved-unreviewed`로 실패한다.
 - 문서 전용 낡은 서술 정리: `docs/cross-oss-integration-contracts.md` 후속 작업 1-2를 완료로 표시, manager ADR 인덱스의 ADR-0009 행을 ADR 상태와 일치, manager `product-requirements.md`의 Overview/Services 서술 정정, `docs/duckdb-phase1-design.md` 6.2절에 날짜 표기 업데이트 노트 추가(+ `-ko`).
 - 외부 HTTP API 오프라인 참조 추출기 라이브러리(#77 일부): `scripts/api_extract.py`(커서/Link/오프셋 페이지네이션과 루프·최대 페이지 가드, 멱등 메서드 한정 `Retry-After` 준수 유한 재시도(sleep/RNG 주입), 결정론적 재생 키, `check-api-contract-drift.py` 스키마 프로파일을 재사용하는 순수 accept/quarantine/fail 판정, URL 마스킹이 있는 주입형 인증 제공자, 타임아웃, 크기 상한, TLS 검증 기본 켜짐, 동일 origin 리다이렉트)와 프로세스 내 mock 서버를 쓰는 `tests/test_api_extract.py`가 `make validate`에 포함된다. Airflow 통합, Kubernetes Secret 주입, Bronze 기록, 실제 API는 없다(docs/source-onboarding-and-intake-ko.md 4.3.4절).
