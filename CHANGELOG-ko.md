@@ -13,6 +13,7 @@
 
 ### Added
 
+- 부트스트랩이 digest 검증을 마친 CNPG·Strimzi 오퍼레이터 매니페스트의 apply 실패를 더 이상 삼키지 않음(`|| true` 제거, #665 D6). `tests/test_bootstrap_waits.py`가 회귀를 막음
 - 2026-12-09 클러스터 정지 사고 기록(낡은 VMware Fusion `networking.lck`가 vmnet을 막음, 2026-12-15 복구): `research/incidents/`와 `docs/mistakes-log`
 - 계약 드리프트 검사가 모든 `contracts/apis/<dir>/`를 포함(`check-api-contract-drift.py --all`, 하드코딩된 Makefile 두 줄 대체)하고, 기준 ref를 환경 변수로만 전달하며(`API_CONTRACT_BASE_REF`를 통한 셸 인용 탈출 차단), 이름이 바뀌거나 이동한 계약(같은 `info.title`)을 기준 계약과 비교한다. 기준 계약이 사라진 상태에서 나타난 새 경로는 `--allow-new-contract`가 필요하다(#78 리뷰 후속). 테스트: `tests/test_api_contract_drift.py`.
 - 컬럼 계보 민감도 허용 목록을 검토한 정확한 문장에 고정(#88 리뷰 후속): 항목에 `statement_sha256`이 필요하고(`check-column-lineage-sensitivity.py --print-hashes`), 같은 path/target의 수정된 문장이나 추가된 unknown 문장은 기존 항목에 덮이지 않고 `unresolved-unreviewed`로 실패한다.
