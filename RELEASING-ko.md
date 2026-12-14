@@ -70,7 +70,7 @@ Harden-Runner post-step 로그에 `domain not allowed: <host>`가 남는다.
 1. 브라우저 매트릭스: Chrome, Edge, Firefox, Safari의 최근 안정 버전 2개에서 너비 1280 px 이상으로 Beluga Manager(`https://manager.<baseDomain>`)를 열어 로그인하고 모든 주요 화면을 방문한 뒤 로그아웃한다.
 2. 키보드만: 마우스 없이 로그인, 탐색, 테이블, 대화상자, 토폴로지 그래프를 끝낸다. 포커스는 항상 보이고 갇히지 않는다.
 3. 주요 화면 스크린 리더 스모크(예: Safari의 VoiceOver, Firefox의 NVDA): 페이지 제목, 랜드마크, 테이블과 상태 이름이 읽히고 상태가 색만으로 구분되지 않는다.
-4. 200% 확대: 잘리거나 겹치는 내용이 없고 일반 읽기에 가로 스크롤이 없다.
+4. 200% 확대(WCAG 2.2 SC 1.4.4 텍스트 크기 조정. 320 CSS px 기준의 더 엄격한 SC 1.4.10 리플로는 이 점검에 포함하지 않음): 잘리거나 겹치는 내용이 없고 일반 읽기에 가로 스크롤이 없다.
 5. 라이트·다크 테마(localStorage의 `beluga_theme`): 위 점검을 둘 다에서 반복한다.
 6. 게이트웨이 진입점: `http://<name>.<baseDomain>`이 HTTPS로 리다이렉트하고, 게이트웨이 OIDC 호스트(`flink`, `filer`, `catalog`)를 미인증으로 방문하면 `sso` 호스트로 간다.
 
