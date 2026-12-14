@@ -5,6 +5,23 @@ export const GRAPH_NODE_HEIGHT = 100;
 export const GRAPH_GAP_X = 90;
 export const GRAPH_GAP_Y = 24;
 
+/** Default `fitView` padding, as a fraction of the graph extent (the v12 xyflow unit). */
+export const DEFAULT_FIT_VIEW_PADDING = 0.3;
+
+/**
+ * Converts a v12-style `fitView` padding fraction to the per-side viewport percentage that
+ * xyflow v13 expects. v12 scaled the graph to `viewport / (extent * (1 + p))`, which leaves
+ * `p / (2 * (1 + p))` of the viewport free on each side; v13 reads a unitless number as pixels
+ * and `'N%'` as a per-side share of the viewport. The xyflow v13 migration notes give the same
+ * table (0.1 -> ~4.5%, 0.5 -> ~16.7%, 1 -> 25%, 2 -> ~33%). Negative or non-finite input
+ * falls back to no padding.
+ */
+export function fitViewPaddingPercent(fraction: number): `${number}%` {
+  if (!Number.isFinite(fraction) || fraction <= 0) return '0%';
+  const percent = (fraction / (2 * (1 + fraction))) * 100;
+  return `${Math.round(percent * 100) / 100}%`;
+}
+
 /**
  * Deterministic left-to-right layered layout.
  *

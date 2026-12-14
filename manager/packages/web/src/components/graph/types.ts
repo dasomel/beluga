@@ -48,6 +48,9 @@ export interface TopologyGraphProps {
   ariaLabel?: string;
   /** Lowest zoom `fitView` may use; xyflow defaults to 0.5, too high for wide graphs. */
   minZoom?: number;
-  /** `fitView` padding (fraction of the viewport); defaults to 0.3. */
+  /**
+   * `fitView` padding as a fraction of the graph extent (xyflow v12 semantics); defaults to 0.3.
+   * TopologyGraph converts it to the per-side viewport percentage xyflow v13 expects.
+   */
   fitViewPadding?: number;
 }
