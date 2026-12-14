@@ -111,6 +111,16 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual([d['column'] for d in result['downstream']], ['lakekeeper.lake.customers.email'])
         self.assertEqual(len(result['unresolved']), 1)
 
+    def test_registry_alias(self):
+        aliases = impact_mod.load_aliases(ROOT / 'policies/column-lineage-sources.yaml')
+        self.assertEqual(aliases['postgres.public.customers'], ['cdc_customers_source'])
+        report_ = impact_mod.load_report(ROOT / 'docs/generated/column-lineage.json')
+        result = impact_mod.impact(report_, 'postgres.public.customers.email', aliases=aliases)
+        self.assertEqual(result['change']['resolved_as'], ['cdc_customers_source.email'])
+        self.assertEqual([d['column'] for d in result['downstream']], ['lakekeeper.lake.customers.email'])
+        with self.assertRaises(ValueError):
+            impact_mod.impact(report_, 'postgres.public.customers.email')
+
     def test_errors(self):
         for kwargs, column in (({}, 'nodot'), ({}, 'raw.missing'), ({'rename': 'a', 'new_type': 'b'}, 'raw.email'),
                                ({'rename': ' '}, 'raw.email')):
@@ -170,21 +180,102 @@ class SensitivityTests(unittest.TestCase):
         r = report(transformation('unknown_tbl', [col('x', [('raw', 'id')])]))
         self.assertEqual(self.run_check(r)[0], [])
 
-    def test_unresolved_sensitive_fails_and_non_sensitive_noted(self):
-        r = copy.deepcopy(CHAIN)
-        r['transformations'].append(transformation('top', [], status='unknown', reasons=['CTE'], statement=3))
-        violations, _ = self.run_check(r)
-        self.assertEqual(len(violations), 1)
-        self.assertIn('[unresolved-sensitive]', violations[0])
+    def allow(self, path='sql/f.sql', target='plain', column=None, **extra):
+        entry = {'path': path, 'target': target, 'reviewed': True, 'reason': 'seed rows only', **extra}
+        if column:
+            entry['column'] = column
+        return {'datasets': {}, 'unresolved_allowlist': [entry]}
+
+    def plain_policy(self):
         policy = copy.deepcopy(POLICY)
         policy['tables'].append({'id': 'pg.plain', 'ddl_object': 'plain', 'source': 'sql/f.sql',
                                  'metadata': {'classification': 'internal'}, 'columns': {'a': {'classification': 'internal'}}})
-        r2 = report(transformation('plain', [col('a', [], 'unknown', ['x'])]))
-        violations, notes = self.run_check(r2, policy)
-        self.assertEqual(violations, [])
-        self.assertEqual(len(notes), 1)
-        r3 = report(transformation('unmapped', [], status='unknown', reasons=['x']))
-        self.assertIn('[unresolved-unclassified-target]', self.run_check(r3)[0][0])
+        return policy
+
+    def test_unresolved_into_internal_target_fails_without_allowlist(self):
+        # reviewer mutation: an unknown output hides a pii flow into an internal target
+        policy = self.plain_policy()
+        for r in (report(transformation('plain', [col('a', [], 'unknown', ['x'])])),
+                  report(transformation('plain', [], status='unknown', reasons=['x']))):
+            violations, _ = self.run_check(r, policy)
+            self.assertEqual(len(violations), 1)
+            self.assertIn('[unresolved-unreviewed]', violations[0])
+        r = copy.deepcopy(CHAIN)
+        r['transformations'].append(transformation('top', [], status='unknown', reasons=['CTE'], statement=3))
+        self.assertIn('[unresolved-unreviewed]', self.run_check(r)[0][0])
+        unmapped = report(transformation('unmapped', [], status='unknown', reasons=['x']))
+        self.assertIn('[unresolved-unreviewed]', self.run_check(unmapped)[0][0])
+
+    def test_allowlist_accepts_exact_match_only(self):
+        policy = self.plain_policy()
+        r = report(transformation('plain', [col('a', [], 'unknown', ['x'])]))
+        self.assertEqual(self.run_check(r, policy, self.allow(column='a'))[0], [])
+        self.assertEqual(len(self.run_check(r, policy, self.allow(column='a'))[1]), 1)
+        for mapping in (self.allow(), self.allow(column='a', path='sql/other.sql')):  # whole-statement / other file
+            violations = self.run_check(r, policy, mapping)[0]
+            self.assertTrue(any('[unresolved-unreviewed]' in v for v in violations))
+            self.assertTrue(any('[allowlist-stale]' in v for v in violations))
+        whole = report(transformation('plain', [], status='unknown', reasons=['x']))
+        self.assertEqual(self.run_check(whole, policy, self.allow())[0], [])
+
+    def test_stale_and_invalid_allowlist_fail(self):
+        policy = self.plain_policy()
+        violations, _ = self.run_check(CHAIN, policy, self.allow())
+        self.assertEqual(len(violations), 1)
+        self.assertIn('[allowlist-stale]', violations[0])
+        for bad in ({'reviewed': False}, {'reason': ' '}, {'reviewed': 'yes'}):
+            mapping = self.allow(**bad)
+            r = report(transformation('plain', [], status='unknown', reasons=['x']))
+            violations, _ = self.run_check(r, policy, mapping)
+            self.assertTrue(any('[allowlist-invalid]' in v for v in violations), bad)
+            self.assertTrue(any('[unresolved-unreviewed]' in v for v in violations), bad)
+
+    def test_allowlisted_edge_into_sensitive_table_still_fails(self):
+        r = report(transformation('top', [], status='unknown', reasons=['x']))
+        violations, _ = self.run_check(r, POLICY, self.allow(target='top'))
+        self.assertEqual(len(violations), 1)
+        self.assertIn('[unresolved-sensitive]', violations[0])
+
+    def test_empty_report_fails(self):
+        with self.assertRaises(ValueError):
+            self.run_check(report())
+
+    def test_repository_mutations_and_freshness(self):
+        gen_spec = importlib.util.spec_from_file_location('gen', ROOT / 'scripts/ci/check-column-lineage.py')
+        gen = importlib.util.module_from_spec(gen_spec)
+        gen_spec.loader.exec_module(gen)
+        run = lambda *a: subprocess.run([sys.executable, str(CHECK), *a], capture_output=True, text=True)
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            current = json.loads((ROOT / 'docs/generated/column-lineage.json').read_text())
+            def write(name, data):
+                (tmp / name).write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n')
+                return str(tmp / name)
+            # stale/tampered: hand-edited report no longer matches the SQL files
+            mutated = copy.deepcopy(current)
+            orders = next(t for t in mutated['transformations'] if t['target'] == 'lakekeeper.lake.orders')
+            orders['columns'][1].update(status='unknown', sources=[], reasons=['mutated'])
+            bad = run('--report', write('mutated.json', mutated))
+            self.assertEqual(bad.returncode, 1)
+            self.assertIn('stale or tampered', bad.stderr)
+            # appended wholly-unknown statement
+            appended = copy.deepcopy(current)
+            appended['transformations'].append(transformation('lakekeeper.lake.orders', [], status='unknown', reasons=['x'], statement=99))
+            self.assertEqual(run('--report', write('appended.json', appended)).returncode, 1)
+            # empty report
+            empty = copy.deepcopy(current)
+            empty['transformations'] = []
+            bad = run('--report', write('empty.json', empty))
+            self.assertEqual(bad.returncode, 1)
+            # the same mutations are also rejected by the check itself when the report is "fresh"
+            registry = sens.load_yaml(ROOT / 'policies/data-standards.yaml')
+            mapping = sens.load_yaml(ROOT / 'policies/column-lineage-sources.yaml')
+            for rep in (mutated, appended):
+                violations, _ = sens.check(rep, registry, mapping)
+                self.assertTrue(any('[unresolved-unreviewed]' in v for v in violations))
+            with self.assertRaises(ValueError):
+                sens.check(empty, registry, mapping)
+        self.assertEqual(gen.generate(ROOT)['transformations'], current['transformations'])
 
     def test_mapping(self):
         policy = copy.deepcopy(POLICY)

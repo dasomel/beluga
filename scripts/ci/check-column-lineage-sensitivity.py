@@ -8,13 +8,18 @@ connector-local source datasets). Fails closed when:
     lower or absent classification (sensitivity-downgrade / target-undeclared);
   - a source column, or its dataset, has no resolvable classification
     (source-unclassified);
-  - an edge is unresolved (unknown) and its target may carry sensitive data or
-    cannot be classified (unresolved-sensitive / unresolved-unclassified-target).
+  - an edge is unresolved (unknown) and not on the reviewed allowlist in
+    policies/column-lineage-sources.yaml (unresolved-unreviewed), or an
+    allowlisted one targets a sensitive table (unresolved-sensitive); an
+    allowlist entry matching no unresolved edge fails (allowlist-stale).
+The report must also be fresh (regenerated from the SQL files) and non-empty.
 Offline and static: it proves declared metadata is consistent with the static
 report, not that runtime data is masked. Names are matched exactly.
 """
 
 import argparse
+import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -87,7 +92,17 @@ def check(report, policy, mapping):
             return None
         return ((table.get('columns') or {}).get(column) or {}).get('classification')
 
+    allow, used = {}, set()
+    for entry in mapping.get('unresolved_allowlist') or []:
+        ok = isinstance(entry, dict) and isinstance(entry.get('path'), str) and isinstance(entry.get('target'), str) \
+            and entry.get('reviewed') is True and isinstance(entry.get('reason'), str) and entry['reason'].strip()
+        if not ok:
+            violations.append(f'[allowlist-invalid] {entry!r}: needs path, target, optional column, reviewed: true and a non-empty reason')
+            continue
+        allow[(entry['path'], entry['target'], entry.get('column'))] = entry
     lowest = min(ranks.values())
+    if not report['transformations']:
+        raise ValueError('lineage report has no transformations; refusing to pass on an empty report')
     for t in report['transformations']:
         where = f"{t.get('path', '?')} statement {t.get('statement', '?')} -> {t['target']}"
         target_table = table_for_ddl(t.get('path'), t['target'])
@@ -95,18 +110,21 @@ def check(report, policy, mapping):
             bad = [None] if t['status'] != 'resolved' else [c['target_column'] for c in t['columns'] if c['status'] != 'resolved']
             for col in bad:
                 label = f'{where}.{col}' if col else where
-                if target_table is None:
-                    violations.append(f'[unresolved-unclassified-target] {label}: unresolved lineage into a target with no registry entry; cannot rule out sensitive data')
+                key = (t.get('path'), t['target'], col)
+                entry = allow.get(key)
+                if entry is None:
+                    violations.append(f'[unresolved-unreviewed] {label}: unresolved lineage (cannot rule out impact) with no reviewed allowlist entry in policies/column-lineage-sources.yaml')
                     continue
-                cols = target_table.get('columns') or {}
-                considered = [cols.get(col)] if col and col in cols else list(cols.values())
-                sensitive = [c for c in considered if rank((c or {}).get('classification')) is None
-                             or rank(c['classification']) > lowest]
-                table_class = rank((target_table.get('metadata') or {}).get('classification'))
-                if sensitive or table_class is None or table_class > lowest:
-                    violations.append(f'[unresolved-sensitive] {label}: unresolved lineage (cannot rule out impact) into sensitive registry table {target_table["id"]}')
-                else:
-                    notes.append(f'unresolved, non-sensitive target {target_table["id"]}: {label}')
+                used.add(key)
+                if target_table is not None:
+                    cols = target_table.get('columns') or {}
+                    considered = [cols.get(col)] if col and col in cols else list(cols.values())
+                    table_class = rank((target_table.get('metadata') or {}).get('classification'))
+                    if any(rank((c or {}).get('classification')) is None or rank(c['classification']) > lowest for c in considered) \
+                            or table_class is None or table_class > lowest:
+                        violations.append(f'[unresolved-sensitive] {label}: allowlisted unresolved lineage targets sensitive registry table {target_table["id"]}')
+                        continue
+                notes.append(f'unresolved, reviewed allowlist ({entry["reason"]}): {label}')
         if t['status'] != 'resolved':
             continue
         for c in t['columns']:
@@ -126,7 +144,19 @@ def check(report, policy, mapping):
                     violations.append(f'[target-undeclared] {label}: {src} source flows into a column with no declared classification')
                 elif rank(target_class) is None or rank(target_class) < rank(src):
                     violations.append(f'[sensitivity-downgrade] {label}: {src} source flows into a column declared {target_class}')
+    for key in sorted(set(allow) - used, key=str):
+        violations.append(f'[allowlist-stale] {key[0]} -> {key[1]}{"." + key[2] if key[2] else ""}: allowlist entry matches no unresolved edge in the report')
     return sorted(set(violations)), sorted(set(notes))
+
+
+def check_fresh(root, report_path):
+    """Same comparison as check-column-lineage.py --check: committed == regenerated."""
+    spec = importlib.util.spec_from_file_location('column_lineage_gen', ROOT / 'scripts/ci/check-column-lineage.py')
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    text = json.dumps(gen.generate(root), ensure_ascii=False, indent=2) + '\n'
+    if Path(report_path).read_text(encoding='utf-8') != text:
+        raise ValueError(f'stale or tampered report: {report_path}; regenerate it with check-column-lineage.py')
 
 
 def main(argv=None):
@@ -138,11 +168,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
     root = args.root.resolve()
     try:
-        report = load_report(args.report or root / REPORT)
+        report_path = args.report or root / REPORT
+        report = load_report(report_path)
+        check_fresh(root, report_path)
         policy = load_yaml(args.policy or root / POLICY)
         mapping = load_yaml(args.sources or root / SOURCES)
         violations, notes = check(report, policy, mapping)
-    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         print(f'column lineage sensitivity FAIL: {exc}', file=sys.stderr)
         return 1
     if violations:
@@ -153,7 +185,7 @@ def main(argv=None):
         print(f'note: {n}')
     edges = sum(len(c['sources']) for t in report['transformations'] for c in t['columns'])
     print(f'PASS: column sensitivity propagation holds over {edges} resolved column edges '
-          f'({len(notes)} unresolved, non-sensitive)')
+          f'({len(notes)} unresolved, reviewed allowlist)')
     return 0
 
 

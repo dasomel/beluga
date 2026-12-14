@@ -96,7 +96,26 @@ def build_edges(report):
     return edges, nodes
 
 
-def impact(report, column, rename=None, new_type=None):
+def load_aliases(path):
+    """Registry id -> report dataset names, from policies/column-lineage-sources.yaml."""
+    try:
+        import yaml
+        data = yaml.safe_load(Path(path).read_text(encoding='utf-8'))
+    except ImportError:
+        return {}
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        raise ValueError(f'cannot read {path}: {exc}') from exc
+    aliases = {}
+    datasets = (data or {}).get('datasets') if isinstance(data, dict) else None
+    for name, spec in sorted((datasets or {}).items()):
+        if isinstance(spec, dict):
+            rid = spec.get('table') or spec.get('transport')
+            if isinstance(rid, str):
+                aliases.setdefault(rid, []).append(name)
+    return aliases
+
+
+def impact(report, column, rename=None, new_type=None, aliases=None):
     """Transitive downstream impact of changing `column` ('dataset.column')."""
     if rename is not None and new_type is not None:
         raise ValueError('--rename and --type are mutually exclusive')
@@ -105,11 +124,14 @@ def impact(report, column, rename=None, new_type=None):
             raise ValueError(f'--{label} must not be empty')
     start = split_column(column)
     edges, nodes = build_edges(report)
-    if start not in nodes:
-        raise ValueError(f'{column} does not appear in the lineage report')
+    starts = [start] if start in nodes else [(d, start[1]) for d in (aliases or {}).get(start[0], [])
+                                              if (d, start[1]) in nodes]
+    if not starts:
+        raise ValueError(f'{column} does not appear in the lineage report (names are the report dataset names, '
+                         'or registry ids listed in policies/column-lineage-sources.yaml)')
     kind = 'rename' if rename is not None else 'type-change' if new_type is not None else 'change'
-    seen = {start: (0, [start], None)}
-    queue = deque([start])
+    seen = {st: (0, [st], None) for st in starts}
+    queue = deque(starts)
     while queue:
         node = queue.popleft()
         depth, path, _ = seen[node]
@@ -119,7 +141,7 @@ def impact(report, column, rename=None, new_type=None):
                 queue.append(edge['to'])
     downstream = []
     for node, (depth, path, edge) in seen.items():
-        if node == start:
+        if node in starts:
             continue
         if depth == 1:
             how = {'rename': 'direct reference: expression must use the new name',
@@ -137,6 +159,8 @@ def impact(report, column, rename=None, new_type=None):
               'unresolved': unresolved_items(report),
               'unresolved_note': ('The extractor blanks the sources of unknown outputs, so each unresolved '
                                   'entry may read the changed column; none can be ruled out.')}
+    if starts != [start]:
+        result['change']['resolved_as'] = [f'{d}.{c}' for d, c in starts]
     if rename is not None:
         result['change']['new_name'] = rename
     if new_type is not None:
@@ -178,13 +202,15 @@ def to_markdown(result):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--report', type=Path, default=DEFAULT_REPORT)
+    parser.add_argument('--sources', type=Path, default=ROOT / 'policies/column-lineage-sources.yaml')
     parser.add_argument('--column', required=True, help='changed source column as <dataset>.<column>')
     parser.add_argument('--rename', help='new column name')
     parser.add_argument('--type', dest='new_type', help='new column type')
     parser.add_argument('--format', choices=('json', 'markdown'), default='json')
     args = parser.parse_args(argv)
     try:
-        result = impact(load_report(args.report), args.column, args.rename, args.new_type)
+        result = impact(load_report(args.report), args.column, args.rename, args.new_type,
+                        load_aliases(args.sources) if args.sources.exists() else {})
     except ValueError as exc:
         print(f'column lineage impact FAIL: {exc}', file=sys.stderr)
         return 2

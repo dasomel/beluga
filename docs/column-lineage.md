@@ -72,22 +72,27 @@ python3 tests/test_column_lineage_impact.py
 ```
 
 - **영향 보고서** `scripts/column_lineage_impact.py`: 변경되는 소스 컬럼(`<dataset>.<column>`,
-  선택적으로 `--rename NEW` 또는 `--type NEW`)에서 전이적으로 의존하는 모든 하위 컬럼을 깊이, 해석된
+  선택적으로 `--rename NEW` 또는 `--type NEW`; 이름은 보고서의 데이터셋 이름이어야 한다. 예: `cdc_customers_source.email`이며 `postgres.public.customers.email`처럼 레지스트리 id도 `policies/column-lineage-sources.yaml`에 매핑된 것만 해석되고 결과의 `resolved_as`에 표시된다. 매핑·보고서에 없는 이름은 종료코드 2)에서 전이적으로 의존하는 모든 하위 컬럼을 깊이, 해석된
   경로, 표현식, 파일/구문 번호와 함께 나열한다(상태는 `known`). 깊이 1은 직접 참조, 그 이상은 상위
   출력을 통한 전이 영향으로 표시한다. 보고서는 unknown 출력의 sources를 비우므로 어떤 컬럼이 거기로
   흐르는지 알 수 없다. 그래서 unknown 변환/컬럼은 **항상** `unresolved - cannot rule out impact`로
   명시 나열하고 조용히 버리지 않는다. 출력은 정렬되고 시각이 없어 결정적이다(JSON/Markdown). 보고서에
   없는 컬럼, 잘못된 형식, `--rename`과 `--type` 동시 지정, 읽을 수 없는 보고서는 종료코드 2다.
 - **민감도 전파 검사** `scripts/ci/check-column-lineage-sensitivity.py`(`make validate`에서
-  보고서 `--check` 뒤에 실행): 보고서를 `policies/data-standards.yaml`의 컬럼 분류와 합친다. 순서는
+  보고서 `--check` 뒤에 실행; 자체적으로도 `check-column-lineage.py`와 같은 재생성 비교로 보고서 최신성을 검증해 낡거나 변조된 보고서는 실패하고, `transformations`가 빈 보고서도 실패): 보고서를 `policies/data-standards.yaml`의 컬럼 분류와 합친다. 순서는
   `metadata.classifications`(`internal` < `pii`)이며 가장 낮은 등급이 아니면 민감하다. 연결 규칙은
   `policies/column-lineage-sources.yaml`에 선언한다(Flink 커넥터 로컬 테이블은 레지스트리 데이터셋이
   아니므로 이름 추측 없이 레지스트리 테이블/transport에 매핑; 매핑이 없으면 레지스트리 `ddl_object`
   일치만 쓴다). 실패 사유 코드: `sensitivity-downgrade`(민감 소스가 더 낮은 분류의 하위 컬럼으로 흐름),
   `target-undeclared`(분류 선언 없는 하위 컬럼), `source-unclassified`(소스 컬럼 분류 없음),
-  `unresolved-sensitive`(미해석 경로의 대상이 민감 레지스트리 테이블), `unresolved-unclassified-target`
-  (미해석 경로의 대상이 레지스트리에 없음), `source-map-invalid`. 민감하지 않은 대상으로 향하는 미해석
-  경로(현재 shop-schema의 시드용 `orders`)는 실패하지 않고 `note:`로 출력한다.
+  `unresolved-unreviewed`, `unresolved-sensitive`, `allowlist-stale`, `allowlist-invalid`,
+  `source-map-invalid`. **fail-closed 규칙**: 보고서는 unknown 출력의 sources를 비우므로 pii 컬럼이 그
+  경로로 흐르는지 알 수 없다. 따라서 모든 미해석(unknown) 경로는 대상 분류와 무관하게 실패하며,
+  `policies/column-lineage-sources.yaml`의 `unresolved_allowlist`에 명시 검토 항목(`path`+`target`
+  [+`column`], `reviewed: true`, 비어 있지 않은 `reason`)이 있을 때만 통과한다(`note:`로 출력). 보고서에
+  나타나지 않는 낡은 항목은 `allowlist-stale`로 실패하고, 민감 레지스트리 테이블을 향한 항목은 허용 목록에
+  있어도 `unresolved-sensitive`로 실패한다. 현재 허용 항목은 shop-schema의 시드용 `orders`
+  (리터럴 시드 행과 대상 테이블 자체만 읽음, 파일 확인) 하나다.
   한계: 지원 SQL의 출력 값 의존성만 본다(행 선택·마스킹 안전성 아님). 보고서에 없는 dbt 모델·미지원
   SQL은 보지 못하며, 대상 테이블 수준 분류는 기존 D-PII-3 검사가 계속 담당한다. 라이브 클러스터 증거 아님.
 

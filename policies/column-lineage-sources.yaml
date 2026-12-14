@@ -17,3 +17,20 @@ datasets:
     table: postgres.public.orders
   kafka_clickstream:
     transport: kafka.events.clickstream
+
+# Reviewed exceptions for unresolved (unknown) lineage. The report blanks the
+# sources of an unknown output, so by default every unresolved edge FAILS the
+# sensitivity check (a pii column could be flowing through it). An entry must
+# match the statement file + target dataset (+ column for a single unknown
+# output; omit `column` for a whole unsupported statement), carry
+# `reviewed: true` and a `reason`. An entry matching no unresolved edge fails
+# as stale. An allowlisted edge into a sensitive registry table still fails.
+unresolved_allowlist:
+  - path: gitops/charts/beluga-data/files/shop-schema.sql
+    target: orders
+    reviewed: true
+    reason: >-
+      PostgreSQL seed INSERT ... SELECT * FROM (VALUES ...) WHERE NOT EXISTS
+      (SELECT 1 FROM orders); the extractor marks the nested query unsupported,
+      but the only inputs are literal seed rows and the target table itself
+      (read by file inspection), and postgres.public.orders has no pii column.
