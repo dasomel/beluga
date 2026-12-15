@@ -32,3 +32,9 @@
 **결과:** 노드 4대 Ready, SystemOOM 이벤트 없음, `tests/02,03,04,20,31` 통과. `tests/01`은 실패: Flink TaskManager 하나(요청 2Gi)가 Pending(worker-3 여유 약 1.5Gi)이라 Flink 잡이 TaskManager 1개로 RECONCILING이다. 32 형태에서 TaskManager 2개를 돌릴지는 소유자 결정으로 남는다.
 
 **변경 뒤에도 남은 것:** `kubectl top nodes`에서 master-1이 allocatable의 약 118%(2054Mi 중 2437Mi 사용, 용량 3.4GiB)다. "SystemOOM 없음"은 사실이나 master-1 메모리 압박이 해소된 것은 아니다(고정된 Kafka 브로커와 컨트롤 플레인이 공유). 라이브 루트 전환은 푸시와 ArgoCD 동기화가 아닌 직접 `kubectl apply`였고, 소유자 승인 아래 데이터에 영향을 주는 변경이었다. 유지한 `opensearch-data` PV의 reclaim 정책이 Delete라서 그 PVC를 prune하면 사라진다. Kakao override 파일(`BELUGA_PROFILE=64`)은 이제 `cluster.env`의 프로파일 32 메모리 값과 함께 쓰인다. `csp/` 아래에서 이 두 변수의 소비자는 찾지 못했지만 조합이 일관되지 않는다.
+
+## 두 번째 정지: 호스트 재부팅, 낡은 디스크 잠금 (2026-12-16)
+
+**실측:** 호스트가 00:02 KST에 재부팅(`last reboot`, `uptime` 2분)되어 VM 4대가 모두 꺼졌고 `/tmp`가 비워졌다(격리 kubeconfig 재생성 필요). `vagrant up master-1 --no-provision`이 실패했다: vmware.log `DISKLIB ... Cannot open disk ... Directory not empty`, `Module 'Disk' power on failed`. 각 VM 디렉터리에 2026-12-15 13:48 시각의 `disk-cl1.vmdk.lck/M<pid>.lck`가 있었고 소유 pid(56669, 20846, 21696, 41639)는 모두 죽어 있었다. `vmrun list`는 실행 중 VM 0개였다.
+**수행:** 그 잠금 디렉터리 4개만 삭제하고(vmdk는 건드리지 않음) 노드별로 `vagrant up --no-provision`을 실행했다. 삭제·재프로비저닝은 없었다. 호스트 재부팅의 원인은 여기서 확정하지 못했다.
+**결과:** 노드 4대 Ready, ArgoCD는 의도적으로 남긴 `opensearch-data` PVC prune 대기를 제외하고 Synced/Healthy, Flink 잡 3개가 TaskManager 1개에서 RUNNING, Running이 아닌 파드 없음. `tests/01,02,03,04,20,31,46` rc=0(46은 apisix, victoria-metrics, 호스트 재시작으로 모든 파드가 새로 시작돼 이번에 통과).
