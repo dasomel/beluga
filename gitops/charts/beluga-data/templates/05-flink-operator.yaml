@@ -21,7 +21,10 @@ spec:
   image: ghcr.io/dasomel/beluga-flink:sha-7b897d214759c3c0989b4338fa91b4bac05c3dab@sha256:d3a9b60ac8e0ae919787d67da21ab10aaeea2aa06fba3c6d2d489e088eb030c7
   flinkVersion: v1_20
   flinkConfiguration:
-    taskmanager.numberOfTaskSlots: "2"
+    # 32 GB profile (owner decision 2026-12-15): three pipelines (events_sessionization, cdc_orders, cdc_customers)
+    # share one 2 GiB TaskManager. With 2 slots a second TaskManager stayed Pending (no worker had 2 GiB of request
+    # headroom), so cdc_customers never got a slot. Cost: three slots share one JVM heap; watch TaskManager OOM.
+    taskmanager.numberOfTaskSlots: "3"
     # Iceberg 싱크는 체크포인트 시점에만 커밋한다 — 미설정 시 잡이 RUNNING이어도
     # 테이블에 영원히 0행 (실측)
     execution.checkpointing.interval: "30s"
