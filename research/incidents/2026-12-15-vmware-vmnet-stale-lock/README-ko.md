@@ -24,3 +24,9 @@
 ## 예방
 
 `vagrant up`이 "vmnet devices are failing to start"로 실패하고 `vmnet*` 인터페이스가 없으면 충돌하는 네트워크를 의심하기 전에 소유 pid가 죽은 `networking.lck/*.lck`가 있는지 본다. 지우려면 root가 필요하다.
+
+## 후속: 프로파일 32로 하향 (소유자 결정, 2026-12-15)
+
+**실측:** 복구 뒤 master-1이 allocatable 대비 104-108%, worker-3이 84-88%여서 DR 훈련(`tests/34`, 80% 초과 시 거부)이 막혔다. 소유자가 프로파일 32를 승인했다.
+**수행(라이브):** `kubectl apply -f gitops/apps/app-of-apps.yaml`로 루트를 `gitops/profiles/full`에서 32GB 형태로 되돌렸다(OpenMetadata·OpenSearch·Trino worker 파드가 정리됨, `opensearch-data` PVC는 유지되며 ArgoCD가 prune 대기로 표시). VM 전체를 halt한 뒤 master 4096MB / worker 8192MB로 `vagrant reload --no-provision`(`MASTER_MEMORY`/`WORKER_MEMORY` env)했고, `scripts/cluster/apply-kubelet-reserve.sh --apply`로 kubelet 예약을 다시 맞췄다(6GiB 시절 예약 때문에 master-1 allocatable이 약 1GiB가 되어 Kafka `mixed-1`이 Pending이었다).
+**결과:** 노드 4대 Ready, SystemOOM 이벤트 없음, `tests/02,03,04,20,31` 통과. `tests/01`은 실패: Flink TaskManager 하나(요청 2Gi)가 Pending(worker-3 여유 약 1.5Gi)이라 Flink 잡이 TaskManager 1개로 RECONCILING이다. 32 형태에서 TaskManager 2개를 돌릴지는 소유자 결정으로 남는다.
