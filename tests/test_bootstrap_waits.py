@@ -83,6 +83,19 @@ class StaticWaitTest(unittest.TestCase):
         self.assertEqual(swallowed_waits(f"{MARKER} checked below\nkubectl wait pod/x || true"), [])
         self.assertEqual(swallowed_waits("kubectl wait pod/x || exit 1"), [])
 
+    def test_verified_operator_manifest_applies_fail_closed(self):
+        """D6 (#665): applying a fetch_verified operator manifest must not end in `|| true`."""
+        text = BOOTSTRAP.read_text().replace("\\\n", " ")
+        applied = []
+        for line in text.splitlines():
+            code = line.split("#", 1)[0]
+            if "kubectl" in code and "apply" in code and re.search(r"FETCH_DIR\}/(cnpg|strimzi|cert-manager)\.yaml", code):
+                applied.append(code.strip())
+                self.assertNotRegex(code, SWALLOW, code)
+        # strimzi is piped through sed (`... strimzi.yaml" | kubectl apply ... -f -`): require a clean ending.
+        self.assertRegex(text, r"strimzi\.yaml\"\s*\|\s*kubectl apply --server-side --force-conflicts -n streaming -f -[ \t]*(\n|$)")
+        self.assertEqual(len(applied), 3, applied)  # cert-manager, cnpg, strimzi
+
     def test_bootstrap_jobs_recorded(self):
         text = BOOTSTRAP.read_text()
         for ns, job in (("iam", "keycloak-ldap-federation"), ("iam", "keycloak-group-mapper"),
