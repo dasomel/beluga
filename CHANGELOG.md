@@ -13,6 +13,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- Incident record addendum for the 2026-12-16 host reboot (stale VM disk locks) in `research/incidents/` and `docs/mistakes-log`
 - Flink TaskManager runs 3 slots (was 2) so the three SQL pipelines fit one TaskManager on the 32 GB profile; the second TaskManager stayed Pending and `cdc_customers` never got a slot
 - `scripts/common/env.sh` profile 32 master is 5120 MB (same as `configs/cluster.env`), so the sizing report and auto-detect agree with the checked-in default
 - Docs: profile-32 master is 5 GiB and the VM total 29 GB (README, environment-profiles); the sizing report still reads env.sh defaults, not cluster.env (known gap)
