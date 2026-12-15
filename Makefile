@@ -256,6 +256,7 @@ validate:
 	python3 tests/test_bootstrap_limitranges.py
 	python3 tests/test_infra_limitranges.py
 	python3 tests/test_bootstrap_namespace_labels.py
+	python3 tests/test_grafana_ini_no_external_calls.py
 	python3 tests/test_node_clock_sanity.py
 	@echo "Checking node time sync provisioning against the approved sources (Issue #45)..."
 	python3 scripts/ci/check-time-sync.py

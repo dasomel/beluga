@@ -13,6 +13,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- Grafana no longer downloads plugin signature keys from grafana.com (`[plugins] public_key_retrieval_disabled`); the blocked egress made every start log timeouts and failed `tests/46`
 - Bootstrap no longer swallows a failed apply of the digest-verified CNPG and Strimzi operator manifests (`|| true` removed, #665 D6); `tests/test_bootstrap_waits.py` guards it
 - Incident record for the 2026-12-09 cluster outage (stale VMware Fusion `networking.lck` kept vmnet down; restored 2026-12-15) in `research/incidents/` and `docs/mistakes-log`
 - Contract drift check now covers every `contracts/apis/<dir>/` (`check-api-contract-drift.py --all`, replacing the hardcoded Makefile pair), passes the base ref through the environment only (closes a shell-quoting injection through `API_CONTRACT_BASE_REF`), and compares a renamed or moved contract (same `info.title`) against its base; a new path next to removed base contracts needs `--allow-new-contract` (#78 review follow-up). Tests: `tests/test_api_contract_drift.py`.
