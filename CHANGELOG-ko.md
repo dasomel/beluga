@@ -13,6 +13,7 @@
 
 ### Added
 
+- 프로파일 32의 master-1 VM을 `configs/cluster.env`에서 5120MB로 설정(4096MB는 master-1이 allocatable을 넘겼음)
 - 기본 RAM 프로파일을 32로 변경(`configs/cluster.env`: master 4096MB, worker 8192MB). 64 프로파일은 32GiB 호스트에 맞지 않았음
 - Grafana가 grafana.com에서 플러그인 서명 공개키를 받지 않음(`[plugins] public_key_retrieval_disabled`). 차단된 egress 때문에 기동마다 timeout 로그가 남아 `tests/46`이 실패했음
 - 부트스트랩이 digest 검증을 마친 CNPG·Strimzi 오퍼레이터 매니페스트의 apply 실패를 더 이상 삼키지 않음(`|| true` 제거, #665 D6). `tests/test_bootstrap_waits.py`가 회귀를 막음

@@ -13,6 +13,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- Profile-32 master-1 VM is 5120 MB in `configs/cluster.env` (4096 MB left master-1 over its allocatable memory)
 - Default RAM profile is now 32 (`configs/cluster.env`: master 4096 MB, workers 8192 MB); the 64 profile did not fit a 32 GiB host
 - Grafana no longer downloads plugin signature keys from grafana.com (`[plugins] public_key_retrieval_disabled`); the blocked egress made every start log timeouts and failed `tests/46`
 - Bootstrap no longer swallows a failed apply of the digest-verified CNPG and Strimzi operator manifests (`|| true` removed, #665 D6); `tests/test_bootstrap_waits.py` guards it
