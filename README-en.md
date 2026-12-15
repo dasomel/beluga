@@ -60,7 +60,7 @@ This project brings up four VMs and the full data stack; it is not a lightweight
   - 32GB: default profile (Trino coordinator only, OpenMetadata off)
   - 48GB+: more worker memory plus OpenMetadata and a Trino worker enabled
   - 64GB+: further worker-memory increase
-- **VM sizing**: master-1 (2 vCPU/4GB) + worker-1 to worker-3 (4 vCPU/8–12GB, depending on profile)—14 vCPU / 28GB total for the 32GB profile
+- **VM sizing**: master-1 (2 vCPU/5GB) + worker-1 to worker-3 (4 vCPU/8–12GB, depending on profile)—14 vCPU / 29GB total for the 32GB profile
 - **Disk**: Space for four VMs and container images (tens of GB recommended)
 - **Hypervisor**: VMware Fusion (arm64) or VirtualBox (amd64), selected with `VAGRANT_PROVIDER` in `configs/cluster.env`
 - **Tools**: Vagrant, kubectl, helm

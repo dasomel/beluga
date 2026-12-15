@@ -93,8 +93,8 @@ This project boots 4 VMs and the full data stack at once — it is not a lightwe
   - 32GB: baseline profile (Trino coordinator only, OpenMetadata off)
   - 48GB+: increased worker memory + OpenMetadata/Trino worker enabled
   - 64GB+: further increased worker memory
-- **VM sizing**: master-1 (2 vCPU/4GB) + worker-1..3 (4 vCPU/8-12GB depending on
-  profile) — 14 vCPU / 28GB total on the 32GB profile
+- **VM sizing**: master-1 (2 vCPU/5GB) + worker-1..3 (4 vCPU/8-12GB depending on
+  profile) — 14 vCPU / 29GB total on the 32GB profile
 - **Disk**: room for 4 VMs plus container images (tens of GB recommended)
 - **Hypervisor**: VMware Fusion (arm64) or VirtualBox (amd64) — selected via
   `VAGRANT_PROVIDER` in `configs/cluster.env`
