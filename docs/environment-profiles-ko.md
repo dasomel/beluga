@@ -78,7 +78,7 @@ speaker/frr, Alertmanager, JVM이 종료됐다. 2026-12-01 읽기 전용 실측:
 | 노드 | kube-reserved | system-reserved | 남는 allocatable(예) |
 |---|---|---|---|
 | master 5 GiB 이상(프로파일 64, Kakao 8 GiB) | 1536Mi | 512Mi | 5383 중 3035 MiB(master-1) |
-| master 5 GiB 미만(프로파일 32/48, 4 GiB VM) | 768Mi | 256Mi | 3900 중 약 2576 MiB |
+| master 게스트 MemTotal 5 GiB 미만(프로파일 32/48; 체크인된 32 프로파일은 5 GiB VM, MemTotal 4377 MiB) | 768Mi | 256Mi | 4 GiB VM은 3900 중 약 2576 MiB, 5 GiB VM은 4377 중 3053 MiB(2026-12-15 실측) |
 | 워커 10 GiB 이상 | 512Mi | 512Mi | 11407 중 10083 MiB |
 | 워커 10 GiB 미만(프로파일 32/48) | 512Mi | 256Mi | 7900 중 약 6832 MiB |
 
