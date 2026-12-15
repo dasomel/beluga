@@ -13,6 +13,7 @@
 
 ### Added
 
+- `scripts/common/env.sh`의 프로파일 32 master를 5120MB로(`configs/cluster.env`와 동일). 사이징 보고서와 자동 감지가 체크인 기본값과 일치
 - 문서: 프로파일 32 master는 5GiB, VM 합계 29GB(README, environment-profiles). 사이징 보고서는 아직 cluster.env가 아니라 env.sh 기본값을 읽음(알려진 갭)
 - 프로파일 32의 master-1 VM을 `configs/cluster.env`에서 5120MB로 설정(4096MB는 master-1이 allocatable을 넘겼음)
 - 기본 RAM 프로파일을 32로 변경(`configs/cluster.env`: master 4096MB, worker 8192MB). 64 프로파일은 32GiB 호스트에 맞지 않았음

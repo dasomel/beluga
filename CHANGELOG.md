@@ -13,6 +13,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- `scripts/common/env.sh` profile 32 master is 5120 MB (same as `configs/cluster.env`), so the sizing report and auto-detect agree with the checked-in default
 - Docs: profile-32 master is 5 GiB and the VM total 29 GB (README, environment-profiles); the sizing report still reads env.sh defaults, not cluster.env (known gap)
 - Profile-32 master-1 VM is 5120 MB in `configs/cluster.env` (4096 MB left master-1 over its allocatable memory)
 - Default RAM profile is now 32 (`configs/cluster.env`: master 4096 MB, workers 8192 MB); the 64 profile did not fit a 32 GiB host
