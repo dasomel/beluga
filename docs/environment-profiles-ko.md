@@ -18,10 +18,10 @@ Issue #333에서 구현했습니다. 아래 기존 근거의 줄 번호는 작�
 | 사실 | 근거 |
 |---|---|
 | RAM 프로파일 32/48/64GB; 48GB+에서 OpenMetadata와 Trino worker 활성 | [`README.md:65`](../README.md#L65), [`README.md:76-80`](../README.md#L76-L80) |
-| `BELUGA_PROFILE`이 VM 사이징 결정; `apply_ram_profile`에 도달한 명시적 비어 있지 않은 값은 32/48/64여야 하며 아니면 오류로 실패(빈 값 = 미설정 = 호스트 자동 감지)(이 PR에서 수정). `configs/cluster.env`가 먼저 source되어(`env.sh:15`) `BELUGA_PROFILE=64`를 설정하므로(`cluster.env:25`) export한 `BELUGA_PROFILE`은 이 값으로 덮어써짐(관찰된 동작, 변경 없음); 따라서 검사는 `cluster.env`의 값(및 그 수정)을 보호함 | [`scripts/common/env.sh:32-59`](../scripts/common/env.sh#L32-L59) (검사 `:36-39`, `32)` 케이스 `:53`) |
+| `BELUGA_PROFILE`이 VM 사이징 결정; `apply_ram_profile`에 도달한 명시적 비어 있지 않은 값은 32/48/64여야 하며 아니면 오류로 실패(빈 값 = 미설정 = 호스트 자동 감지)(이 PR에서 수정). `configs/cluster.env`가 먼저 source되어(`env.sh:15`) `BELUGA_PROFILE=32`를 설정하므로(`cluster.env:52`) export한 `BELUGA_PROFILE`은 이 값으로 덮어써짐(관찰된 동작, 변경 없음); 따라서 검사는 `cluster.env`의 값(및 그 수정)을 보호함 | [`scripts/common/env.sh:32-59`](../scripts/common/env.sh#L32-L59) (검사 `:36-39`, `32)` 케이스 `:53`) |
 | `BELUGA_PROFILE`이 없으면 호스트 RAM을 감지해 프로파일 선택 | [`scripts/common/env.sh:60-83`](../scripts/common/env.sh#L60-L83) |
 | `ENABLE_OPENMETADATA` / `TRINO_WORKER_ENABLED`는 미설정 시 `BELUGA_PROFILE >= 48`에서 파생 | [`scripts/common/env.sh:85-95`](../scripts/common/env.sh#L85-L95) |
-| 체크인된 기본값은 `BELUGA_PROFILE=64`, 프로바이더 `vmware_desktop`, 서브넷 `192.168.77.x` | [`configs/cluster.env:7`](../configs/cluster.env#L7), [`:10-15`](../configs/cluster.env#L10-L15), [`:25`](../configs/cluster.env#L25) |
+| 체크인된 기본값은 `BELUGA_PROFILE=32`, 프로바이더 `vmware_desktop`, 서브넷 `192.168.77.x` | [`configs/cluster.env:7`](../configs/cluster.env#L7), [`:10-15`](../configs/cluster.env#L10-L15), [`:52`](../configs/cluster.env#L52) |
 | 부트스트랩과 full Application은 같은 values 파일을 참조 | [`profile-full.yaml`](../gitops/values/profile-full.yaml), [`bootstrap`](../scripts/gitops/01-argocd-bootstrap.sh) |
 | 32GB는 기본 root, 48/64GB는 full overlay 사용 | [`base`](../gitops/apps/Kustomization), [`full`](../gitops/profiles/full/Kustomization) |
 | 두 조합 모두 CI에서 렌더됨 | [`.github/workflows/sast.yml:80-92`](../.github/workflows/sast.yml#L80-L92), [`scripts/ci/check-networkpolicy-coverage.py:530-533`](../scripts/ci/check-networkpolicy-coverage.py#L530-L533), [`docs/development.md:124-131`](development.md#L124-L131) |
