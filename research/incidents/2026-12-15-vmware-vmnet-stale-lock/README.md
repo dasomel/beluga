@@ -24,3 +24,11 @@ English | [한국어](README-ko.md)
 ## Prevention
 
 If `vagrant up` fails with "vmnet devices are failing to start" and no `vmnet*` interface exists, check for a stale `networking.lck/*.lck` whose pid is dead before suspecting colliding networks; clearing it needs root.
+
+## Follow-up: profile lowered to 32 (owner decision, 2026-12-15)
+
+**Measured:** After the restore, master-1 ran at 104-108% of allocatable memory and worker-3 at 84-88%, which blocked the DR drill (`tests/34` refuses above 80%). Owner approved profile 32.
+**Done (live):** `kubectl apply -f gitops/apps/app-of-apps.yaml` moved the root from `gitops/profiles/full` to the 32 GB shape (OpenMetadata, OpenSearch and the Trino worker pods were pruned; the `opensearch-data` PVC is kept, ArgoCD shows it as pending prune). All VMs were halted and reloaded at master 4096 MB / workers 8192 MB (`vagrant reload --no-provision`, `MASTER_MEMORY`/`WORKER_MEMORY` env), then `scripts/cluster/apply-kubelet-reserve.sh --apply` resized the kubelet reservations (the 6 GiB-era reservation left master-1 only about 1 GiB allocatable and Kafka `mixed-1` Pending).
+**Result:** 4 nodes Ready, no SystemOOM events; `tests/02,03,04,20,31` pass. `tests/01` fails: one Flink TaskManager (2 Gi request) stays Pending (worker-3 has about 1.5 Gi free), so the Flink job is RECONCILING with one TaskManager. Whether the 32 shape should run two TaskManagers is an open owner decision.
+
+**Still open after the change:** `kubectl top nodes` shows master-1 at about 118% of its allocatable memory (2437Mi used of 2054Mi; capacity 3.4 GiB, the 4 GiB VM leaves little). "No SystemOOM" is true but the memory pressure is not solved there; the pinned Kafka broker and control plane share it. The live root switch was a direct `kubectl apply` (not a push plus ArgoCD sync) and a data-affecting change under the owner's approval: the retained `opensearch-data` PV has reclaim policy Delete, so it survives only until someone prunes that PVC. Kakao's override file (`BELUGA_PROFILE=64`) now combines with the profile-32 memory values in `cluster.env`; no consumer of those two variables was found under `csp/`, but the pairing is inconsistent.
