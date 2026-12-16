@@ -82,8 +82,8 @@ appends), sized by the node's own memory so every RAM profile gets a value that 
 
 | Node | kube-reserved | system-reserved | Allocatable left (example) |
 |---|---|---|---|
-| master ≥ 5 GiB (profile 64, Kakao 8 GiB) | 1536Mi | 512Mi | 3035 MiB of 5383 (master-1) |
-| master < 5 GiB in-guest MemTotal (profiles 32/48; the 32 profile as checked in uses a 5 GiB VM, MemTotal 4377 MiB) | 768Mi | 256Mi | about 2576 MiB of 3900 (4 GiB VM); 3053 MiB of 4377 (5 GiB VM, measured 2026-12-15) |
+| master ≥ 5 GiB MemTotal (profile 32 6 GiB VM, profile 64, Kakao 8 GiB) | 1536Mi | 512Mi | 3035 MiB of 5383 (master-1) |
+| master < 5 GiB in-guest MemTotal (profile 48; a 5 GiB VM has MemTotal 4377 MiB) | 768Mi | 256Mi | about 2576 MiB of 3900 (4 GiB VM); 3053 MiB of 4377 (5 GiB VM, measured 2026-12-15) |
 | worker ≥ 10 GiB | 512Mi | 512Mi | 10083 MiB of 11407 |
 | worker < 10 GiB (profile 32/48) | 512Mi | 256Mi | about 6832 MiB of 7900 |
 
