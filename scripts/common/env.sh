@@ -84,8 +84,9 @@ apply_ram_profile() {
       32)
         WORKER_MEMORY="${WORKER_MEMORY:-8192}"
         WORKER_CPUS="${WORKER_CPUS:-4}"
-        # 32 profile master is 5120 MB (owner decision 2026-12-15): 4096 MB left master-1 over its allocatable memory.
-        MASTER_MEMORY="${MASTER_MEMORY:-5120}"
+        # 32 profile master is 6144 MB (owner decision 2026-12-16): 4096 MB left master-1 over its allocatable memory
+        # and 5120 MB kept it at 90-102%.
+        MASTER_MEMORY="${MASTER_MEMORY:-6144}"
         MASTER_CPUS="${MASTER_CPUS:-2}"
         ;;
     esac
@@ -109,7 +110,7 @@ apply_ram_profile() {
       BELUGA_PROFILE=32
       WORKER_MEMORY=8192
       WORKER_CPUS=4
-      MASTER_MEMORY=5120
+      MASTER_MEMORY=6144
       MASTER_CPUS=2
     fi
   fi

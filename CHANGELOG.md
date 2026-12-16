@@ -13,6 +13,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- Profile-32 master-1 VM is 6144 MB (owner decision 2026-12-16): `configs/cluster.env` and `scripts/common/env.sh` agree, VM total 30 GiB of the 32 GiB host; allocatable stays about 3035 MiB because a 6 GiB VM (MemTotal about 5383 MiB) takes the larger kubelet reservation, so the gain is OOM headroom for k3s, not pod capacity
 - Incident record addendum for the 2026-12-16 host reboot (stale VM disk locks) in `research/incidents/` and `docs/mistakes-log`
 - Flink TaskManager runs 3 slots (was 2) so the three SQL pipelines fit one TaskManager on the 32 GB profile; the second TaskManager stayed Pending and `cdc_customers` never got a slot
 - `scripts/common/env.sh` profile 32 master is 5120 MB (same as `configs/cluster.env`), so the sizing report and auto-detect agree with the checked-in default

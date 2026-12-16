@@ -12,7 +12,7 @@
 #
 # Sizing (by the node's own memory, so every RAM profile, Kakao and Colima get a fitting value):
 #   master, MemTotal >= 5120 MiB (profile 64, Kakao 8 GiB): kube 1536Mi, system 512Mi
-#   master, smaller (profile 48 4 GiB VM, profile 32 5 GiB VM: MemTotal ~4377 MiB): kube 768Mi,  system 256Mi
+#   master, smaller (profile 48 4 GiB VM, a 5 GiB VM: MemTotal ~4377 MiB): kube 768Mi,  system 256Mi
 #   worker, MemTotal >= 10240 MiB:                        kube 512Mi,  system 512Mi
 #   worker, smaller:                                      kube 512Mi,  system 256Mi
 #   every node: eviction-hard memory.available<300Mi (k3s's nodefs/imagefs thresholds kept)

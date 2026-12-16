@@ -66,9 +66,9 @@ class ProfileParsingTests(unittest.TestCase):
     def test_real_env_sh_profiles(self):
         profiles = sizing.parse_profiles(sizing.ENV_SH.read_text(), sizing.VAGRANTFILE.read_text())
         self.assertEqual(sorted(profiles), ["32", "48", "64"])
-        # 32GB: master 2 vCPU/5120 + 3 x (4 vCPU/8192) = 14 vCPU / 29696 MiB (README, configs/cluster.env)
+        # 32GB: master 2 vCPU/6144 + 3 x (4 vCPU/8192) = 14 vCPU / 30720 MiB (README, configs/cluster.env)
         self.assertEqual(profiles["32"]["capacity"]["cpuMillicores"], 14000)
-        self.assertEqual(profiles["32"]["capacity"]["memoryMiB"], 29696)
+        self.assertEqual(profiles["32"]["capacity"]["memoryMiB"], 30720)
         self.assertEqual([profiles[p]["optionalServices"] for p in ("32", "48", "64")], [False, True, True])
 
 

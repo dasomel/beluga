@@ -88,8 +88,8 @@ ArgoCD app-of-apps로 스트리밍 수집 · CDC · 스트림 처리 · Iceberg 
   - 32GB: 기본 프로파일 (Trino coordinator 단독, OpenMetadata 꺼짐)
   - 48GB+: 워커 메모리 증설 + OpenMetadata·Trino worker 켜짐
   - 64GB+: 워커 메모리 추가 증설
-- **VM 사양**: master-1(2 vCPU/5GB) + worker-1~3(4 vCPU/8~12GB, 프로파일별 상이) —
-  32GB 프로파일 기준 합계 14 vCPU / 29GB
+- **VM 사양**: master-1(2 vCPU/6GB) + worker-1~3(4 vCPU/8~12GB, 프로파일별 상이) —
+  32GB 프로파일 기준 합계 14 vCPU / 30GB
 - **디스크**: VM 4대 + 컨테이너 이미지를 담을 여유 공간 (수십 GB 단위 권장)
 - **하이퍼바이저**: VMware Fusion(arm64) 또는 VirtualBox(amd64) — `configs/cluster.env`의
   `VAGRANT_PROVIDER`로 선택
