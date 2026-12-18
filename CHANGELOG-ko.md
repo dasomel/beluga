@@ -13,6 +13,7 @@
 
 ### Added
 
+- Airflow `LocalExecutor` 워커 풀 제한: `AIRFLOW__CORE__PARALLELISM`을 기본 32 대신 4(`airflow.parallelism`)로 설정한다. 32는 워커 32개(각 약 170MiB)를 미리 띄워 단일 airflow 컨테이너가 약 7시간 만에 1.4GiB에서 limit 2GiB OOMKill에 이르렀다(#704)
 - 깨끗한 클러스터의 `make up`이 Keycloak LDAP 연동 Job을 최대 600초(기존 180초) 기다린다. 이 Job은 `postgres-main` 생성과 Keycloak 기동이 먼저 필요하다. 두 번째 클린 부트스트랩에서도 이 대기만 readiness 실패로 남았다(#701)
 - stateful 데이터 플레인(`postgres-main`, Kafka 브로커, SeaweedFS, Flink)에 PriorityClass(`beluga-stateful-data`, 100000) 부여: 32 프로파일 클린 부트스트랩에서 먼저 스케줄된 stateless 파드 때문에 `postgres-main-1`과 Flink TaskManager가 Pending으로 남던 문제를 해소한다. stateless 파드는 우선순위 0이라 선점될 수 있다(#701)
 - 깨끗한 클러스터의 `make up`이 구조적으로 readiness 실패 3건을 내던 문제 수정: Keycloak LDAP 연동·그룹 매퍼 Job 대기(180초 ×2)를 `beluga-data` 적용 뒤로 옮겼다. Keycloak이 쓰는 `postgres-main`을 그 차트가 만들기 때문이다. 순서를 고정하는 테스트 추가(첫 깨끗한 부트스트랩에서 발견, #665)

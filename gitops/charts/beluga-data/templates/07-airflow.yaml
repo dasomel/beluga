@@ -360,6 +360,9 @@ spec:
             # pod_template_file 생성 및 AIRFLOW__KUBERNETES_EXECUTOR__NAMESPACE=orchestration 설정 후 전환.
             - name: AIRFLOW__CORE__EXECUTOR
               value: {{ .Values.airflow.executor | default "LocalExecutor" | quote }}
+            # #704: bound the LocalExecutor worker pool (see values.yaml airflow.parallelism).
+            - name: AIRFLOW__CORE__PARALLELISM
+              value: {{ .Values.airflow.parallelism | default 4 | quote }}
             # AIRFLOW__CORE__EXECUTION_API_SERVER_URL 제거 근거:
             # LocalExecutor 환경에서는 모든 태스크 러너가 동일 컨테이너 내에서 실행되므로
             # BaseExecutor.get_execution_api_server_url() 기본값인 http://localhost:8080/execution/

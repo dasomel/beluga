@@ -195,6 +195,10 @@ trino:
 airflow:
   image: "apache/airflow:3.3.0-python3.11@sha256:7c7eda27057370576b845ced1269ec539e50588fb43ad0d3d9d20eff5f629fb6"
   executor: "LocalExecutor"
+  # #704: LocalExecutor pre-forks `parallelism` worker processes (default 32, each about 170 MiB RSS), which pushed the
+  # single airflow container from 1.4 GiB to its 2 GiB limit and an OOMKill in about 7 h. 4 is enough for the shipped
+  # DAGs. Cost: at most 4 tasks run at once. Escape hatch: raise it together with the memory limit.
+  parallelism: 4
   uiPort: 8085
   # D-NP-ORCH-1 (#125): the CiliumNetworkPolicy airflow-kube-apiserver-egress (toEntities kube-apiserver) lets the
   # KubernetesPodOperator reach the API server under the orchestration default-deny. Same switch as beluga-platform
