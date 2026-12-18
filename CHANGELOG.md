@@ -13,6 +13,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- `make up` on a clean cluster no longer reports three readiness failures by construction: the Keycloak LDAP-federation and group-mapper Job waits (2 x 180 s) now come after the `beluga-data` apply, because Keycloak uses `postgres-main`, which that chart creates; a test pins the order (found by the first clean bootstrap, #665)
 - `make up` no longer fails at the Vagrant box preflight: `scripts/up.sh` resolved `vagrant-box-pin.py` through `SCRIPT_DIR`, which sourcing `common/env.sh` overwrites with `scripts/common`, so the helper path pointed at the missing `scripts/common/cluster/`; it now uses `BELUGA_ROOT`, with a test that evaluates the path after sourcing `env.sh` (found by the first clean bootstrap, #665)
 - Profile-32 master-1 VM is 6144 MB (owner decision 2026-12-16): `configs/cluster.env` and `scripts/common/env.sh` agree, VM total 30 GiB of the 32 GiB host; allocatable stays about 3035 MiB because a 6 GiB VM (MemTotal about 5383 MiB) takes the larger kubelet reservation, so the gain is OOM headroom for k3s, not pod capacity
 - Incident record addendum for the 2026-12-16 host reboot (stale VM disk locks) in `research/incidents/` and `docs/mistakes-log`

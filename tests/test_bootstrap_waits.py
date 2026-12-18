@@ -83,6 +83,17 @@ class StaticWaitTest(unittest.TestCase):
         self.assertEqual(swallowed_waits(f"{MARKER} checked below\nkubectl wait pod/x || true"), [])
         self.assertEqual(swallowed_waits("kubectl wait pod/x || exit 1"), [])
 
+    def test_keycloak_job_waits_come_after_the_data_chart_is_applied(self):
+        """Keycloak and its Jobs use postgres-main, which the beluga-data chart creates; waiting for them
+        before that apply times out on every clean bootstrap and fails `make up` (#665)."""
+        text = BOOTSTRAP.read_text(encoding="utf-8")
+        data_apply = text.index('log_info "Applying beluga-data Helm Chart..."')
+        for job in ("keycloak-ldap-federation", "keycloak-group-mapper"):
+            wait = text.index(f"wait_job_complete iam {job}")
+            self.assertGreater(wait, data_apply, f"{job} is waited on before beluga-data is applied")
+        self.assertLess(text.index("wait_job_complete iam keycloak-group-mapper"),
+                        text.index("wait_job_complete database shop-seed"))
+
     def test_verified_operator_manifest_applies_fail_closed(self):
         """D6 (#665): applying a fetch_verified operator manifest must not end in `|| true`."""
         text = BOOTSTRAP.read_text().replace("\\\n", " ")
