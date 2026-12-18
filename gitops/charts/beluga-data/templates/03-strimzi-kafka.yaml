@@ -43,6 +43,8 @@ spec:
   # blocks here and in the Kafka CR to return to the operator defaults.
   template:
     pod:
+      # #701: see 00-priorityclass.yaml.
+      priorityClassName: beluga-stateful-data
       securityContext:
         {{- include "beluga.strimziPodSecurityContext" . | nindent 8 }}
     kafkaContainer:
@@ -140,6 +142,8 @@ spec:
     # kept here so a pool without its own template still gets them.
     template:
       pod:
+        # #701: same as the KafkaNodePool template.
+        priorityClassName: beluga-stateful-data
         securityContext:
           {{- include "beluga.strimziPodSecurityContext" . | nindent 10 }}
       kafkaContainer:
