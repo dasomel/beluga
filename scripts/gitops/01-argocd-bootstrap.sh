@@ -861,6 +861,16 @@ helm template beluga-platform "${BELUGA_ROOT}/gitops/charts/beluga-platform" \
   "${PLATFORM_EXTRA_VALUES[@]}" \
   --namespace platform-system | kubectl apply -f - || true
 
+log_info "Applying beluga-data Helm Chart..."
+# D-K(이슈 #104): credentials.* --set 제거 — 위와 동일한 이유.
+# D-SSO-1: sso.yaml 단일 선언 소스 주입
+helm template beluga-data "${BELUGA_ROOT}/gitops/charts/beluga-data" \
+  --set baseDomain="${BASE_DOMAIN:-local.beluga.internal}" \
+  --namespace storage \
+  "${DATA_PROFILE_VALUES[@]}" | kubectl apply -f - || true
+
+# Keycloak and its Jobs use postgres-main (CNPG, created by the beluga-data chart), so these waits must come
+# after the beluga-data apply: before it, a clean bootstrap always timed out here (2 x 180 s) and failed `make up` (#665).
 # D19: keycloak-group-mapper Job은 keycloak-ldap-federation Job이 만든 LDAP 프로바이더
 # 컴포넌트 ID를 조회해서 쓴다 — 이 스크립트의 kubectl apply는 ArgoCD sync-wave를 타지 않는
 # 1회성 적용이라 순서가 보장되지 않으므로, 여기서 명시적으로 완료를 기다려 순서를 강제한다.
@@ -870,14 +880,6 @@ wait_job_complete iam keycloak-ldap-federation 180 \
 log_info "Waiting for Keycloak group-ldap-mapper Job (사용자→그룹→롤 사슬 연결)..."
 wait_job_complete iam keycloak-group-mapper 180 \
   || BOOTSTRAP_FAILURES+=("iam/job/keycloak-group-mapper (kubectl -n iam logs job/keycloak-group-mapper)")
-
-log_info "Applying beluga-data Helm Chart..."
-# D-K(이슈 #104): credentials.* --set 제거 — 위와 동일한 이유.
-# D-SSO-1: sso.yaml 단일 선언 소스 주입
-helm template beluga-data "${BELUGA_ROOT}/gitops/charts/beluga-data" \
-  --set baseDomain="${BASE_DOMAIN:-local.beluga.internal}" \
-  --namespace storage \
-  "${DATA_PROFILE_VALUES[@]}" | kubectl apply -f - || true
 
 log_info "Waiting for shop-seed Job (CDC 원천 테이블 및 시드 데이터 준비)..."
 wait_job_complete database shop-seed 180 \
