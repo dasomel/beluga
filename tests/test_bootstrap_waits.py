@@ -83,6 +83,14 @@ class StaticWaitTest(unittest.TestCase):
         self.assertEqual(swallowed_waits(f"{MARKER} checked below\nkubectl wait pod/x || true"), [])
         self.assertEqual(swallowed_waits("kubectl wait pod/x || exit 1"), [])
 
+    def test_keycloak_federation_wait_outlasts_a_clean_database_and_keycloak_start(self):
+        """A clean bootstrap creates postgres-main and starts Keycloak before the federation Job can finish; a 180 s
+        wait failed `make up` on the second clean run (#701)."""
+        text = BOOTSTRAP.read_text(encoding="utf-8")
+        match = re.search(r"wait_job_complete iam keycloak-ldap-federation (\d+)", text)
+        self.assertIsNotNone(match)
+        self.assertGreaterEqual(int(match.group(1)), 600)
+
     def test_keycloak_job_waits_come_after_the_data_chart_is_applied(self):
         """Keycloak and its Jobs use postgres-main, which the beluga-data chart creates; waiting for them
         before that apply times out on every clean bootstrap and fails `make up` (#665)."""
