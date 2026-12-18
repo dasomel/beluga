@@ -3,7 +3,9 @@
 import importlib.util
 import io
 import json
+import re
 import shutil
+import subprocess
 import tempfile
 import unittest
 import unittest.mock as mock
@@ -50,6 +52,24 @@ class RepositoryPin(unittest.TestCase):
         self.assertLess(preflight, text.index("vagrant up --provider"))
         # the installed decision is the helper's (architecture-aware), not a name/version/provider grep
         self.assertNotIn("grep", text[:text.index("vagrant up --provider")].split("D-UPS-13", 1)[1])
+
+    def test_up_preflight_helper_path_resolves_after_env_is_sourced(self):
+        # Regression: common/env.sh overwrites SCRIPT_DIR, so a SCRIPT_DIR-relative helper path pointed at
+        # scripts/common/cluster/ and `make up` failed at the preflight on a clean bootstrap (#665).
+        text = (ROOT / "scripts/up.sh").read_text(encoding="utf-8")
+        match = re.search(r'python3 "([^"]*vagrant-box-pin\.py)" preflight', text)
+        self.assertIsNotNone(match)
+        script = (
+            'set -euo pipefail\n'
+            f'SCRIPT_DIR="{ROOT}/scripts"\n'
+            'BELUGA_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"\n'
+            'source "${SCRIPT_DIR}/common/logging.sh"\n'
+            'source "${SCRIPT_DIR}/common/env.sh"\n'
+            f'test -f "{match.group(1)}" || {{ echo "missing: {match.group(1)} -> {match.group(1)}"; exit 1; }}\n'
+            f'echo "{match.group(1)}"\n'
+        )
+        done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
 
 class Fixture(unittest.TestCase):

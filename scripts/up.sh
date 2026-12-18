@@ -20,6 +20,7 @@ log_info "=========================================================="
 
 cd "${BELUGA_ROOT}"
 
+# Paths below use BELUGA_ROOT: sourcing common/env.sh overwrites SCRIPT_DIR with scripts/common.
 # D-UPS-13 (#103): the box is pinned (configs/cluster.env BOX_NAME/BOX_VERSION/BOX_URL, .box SHA-256 in
 # configs/upstream-artifacts.sha256). Before Vagrant downloads it, check that the catalog's checksum for the
 # pinned version and this host's architecture is the locked one (Vagrant then verifies the download against
@@ -27,7 +28,7 @@ cd "${BELUGA_ROOT}"
 # for the provider AND the architecture Vagrant would pick on this host; otherwise (including an undetermined
 # architecture or a failing `vagrant box list`) it verifies the catalog.
 box_provider="${VAGRANT_PROVIDER:-vmware_desktop}"
-if ! { vagrant box list 2>/dev/null || true; } | python3 "${SCRIPT_DIR}/cluster/vagrant-box-pin.py" preflight --provider "${box_provider}"; then
+if ! { vagrant box list 2>/dev/null || true; } | python3 "${BELUGA_ROOT}/scripts/cluster/vagrant-box-pin.py" preflight --provider "${box_provider}"; then
   log_error "Vagrant box catalog does not match the pinned SHA-256 — refusing to download (docs/upstream-artifact-verification.md, D-UPS-13)"
   exit 1
 fi

@@ -13,6 +13,7 @@
 
 ### Added
 
+- `make up`이 Vagrant 박스 사전 검사에서 실패하던 문제 수정: `scripts/up.sh`가 `vagrant-box-pin.py`를 `SCRIPT_DIR`로 찾았는데 `common/env.sh`를 source하면 `SCRIPT_DIR`이 `scripts/common`으로 덮어써져 없는 `scripts/common/cluster/`를 가리켰다. 이제 `BELUGA_ROOT`를 쓰고, `env.sh` source 뒤 경로를 평가하는 테스트를 추가했다(첫 깨끗한 부트스트랩에서 발견, #665)
 - 프로파일 32 master-1 VM을 6144 MB로 상향(소유자 결정 2026-12-16): `configs/cluster.env`와 `scripts/common/env.sh` 일치, VM 합계 30 GiB(호스트 32 GiB). 6 GiB VM(MemTotal 약 5383 MiB)은 큰 kubelet 예약 구간이라 allocatable은 약 3035 MiB로 그대로이며, 이득은 파드 용량이 아니라 k3s의 OOM 여유다
 - 2026-12-16 호스트 재부팅(낡은 VM 디스크 잠금) 사고 기록 추가: `research/incidents/`와 `docs/mistakes-log`
 - Flink TaskManager 슬롯을 3개로(기존 2개) 늘려 32GB 프로파일에서 SQL 파이프라인 3개가 TaskManager 1개에 들어가게 함. 두 번째 TaskManager가 Pending이라 `cdc_customers`가 슬롯을 못 받았음
