@@ -1,0 +1,19 @@
+# #701: a clean `make up` on profile 32 did not converge by itself. Pod memory requests total about 95% of the
+# worker allocatable, so free memory ends up fragmented in arrival order: `postgres-main-1` (its local-path PV is
+# pinned to the node where initdb ran) and the Flink TaskManager (2 GiB) stayed Pending behind stateless pods that
+# had been scheduled first. This class lets the scheduler preempt strictly lower-priority (priority 0) pods for the
+# stateful data plane. It is set on postgres-main, the Kafka brokers, SeaweedFS and Flink, so none of them can be
+# preempted by another one. Stateless pods (Trino, Superset, Airflow, Keycloak, ...) keep the default priority 0.
+# Cost: a stateful pod that cannot fit evicts stateless pods, which reschedule where room is left (or stay
+# Pending). Escape hatch: delete the class and the priorityClassName lines; running pods keep their priority
+# until restarted.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: beluga-stateful-data
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+value: 100000
+globalDefault: false
+preemptionPolicy: PreemptLowerPriority
+description: "Beluga stateful data plane (postgres-main, Kafka brokers, SeaweedFS, Flink); may preempt priority-0 pods."

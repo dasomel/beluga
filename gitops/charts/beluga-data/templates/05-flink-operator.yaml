@@ -168,6 +168,8 @@ spec:
       labels:
         app: flink-cluster
     spec:
+      # #701: see 00-priorityclass.yaml (JobManager and TaskManagers).
+      priorityClassName: beluga-stateful-data
       # D-OPSC-1 (#125 T-013): Pod Security `restricted` for the JobManager and TaskManagers (this
       # top-level template reaches both; the operator deep-merges jobManager.podTemplate on top, which
       # live pods show by carrying both templates' fields in flink-main-container). 9999 is the

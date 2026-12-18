@@ -87,6 +87,8 @@ spec:
       labels:
         app: seaweedfs
     spec:
+      # #701: see 00-priorityclass.yaml.
+      priorityClassName: beluga-stateful-data
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
