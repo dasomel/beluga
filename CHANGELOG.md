@@ -13,7 +13,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
-- Airflow `LocalExecutor` worker pool is bounded: `AIRFLOW__CORE__PARALLELISM` is 4 (`airflow.parallelism`) instead of Airflow's default 32, which pre-forked 32 workers of about 170 MiB each and drove the single airflow container from 1.4 GiB to an OOMKill at its 2 GiB limit in about 7 hours (#704)
+- Airflow `LocalExecutor` worker pool is bounded: `AIRFLOW__CORE__PARALLELISM` is 4 (`airflow.parallelism`) instead of Airflow's default 32, which lets the pool grow to 32 idle workers of about 170 MiB each (spawned on demand, never shut down) and drove the single airflow container from 1.4 GiB to an OOMKill at its 2 GiB limit in about 7 hours (#704)
 - `make up` on a clean cluster waits up to 600 s (was 180 s) for the Keycloak LDAP-federation Job, which needs `postgres-main` created and Keycloak started first; the second clean bootstrap still ended with that one readiness failure (#701)
 - Stateful data plane gets a PriorityClass (`beluga-stateful-data`, 100000) on `postgres-main`, the Kafka brokers, SeaweedFS and Flink, so a clean bootstrap on the 32 profile no longer leaves `postgres-main-1` or the Flink TaskManager Pending behind stateless pods that were scheduled first; stateless pods keep priority 0 and can be preempted (#701)
 - `make up` on a clean cluster no longer reports three readiness failures by construction: the Keycloak LDAP-federation and group-mapper Job waits (2 x 180 s) now come after the `beluga-data` apply, because Keycloak uses `postgres-main`, which that chart creates; a test pins the order (found by the first clean bootstrap, #665)
