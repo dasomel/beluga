@@ -874,8 +874,10 @@ helm template beluga-data "${BELUGA_ROOT}/gitops/charts/beluga-data" \
 # D19: keycloak-group-mapper Job은 keycloak-ldap-federation Job이 만든 LDAP 프로바이더
 # 컴포넌트 ID를 조회해서 쓴다 — 이 스크립트의 kubectl apply는 ArgoCD sync-wave를 타지 않는
 # 1회성 적용이라 순서가 보장되지 않으므로, 여기서 명시적으로 완료를 기다려 순서를 강제한다.
+# 600 s, not 180 s: on a clean cluster postgres-main must be created and Keycloak started before this Job can finish;
+# the second clean bootstrap (#701) completed it a few minutes after the beluga-data apply, past the old 180 s.
 log_info "Waiting for Keycloak LDAP federation Job (그룹 매퍼가 의존하는 프로바이더 생성 대기)..."
-wait_job_complete iam keycloak-ldap-federation 180 \
+wait_job_complete iam keycloak-ldap-federation 600 \
   || BOOTSTRAP_FAILURES+=("iam/job/keycloak-ldap-federation (kubectl -n iam logs job/keycloak-ldap-federation)")
 log_info "Waiting for Keycloak group-ldap-mapper Job (사용자→그룹→롤 사슬 연결)..."
 wait_job_complete iam keycloak-group-mapper 180 \

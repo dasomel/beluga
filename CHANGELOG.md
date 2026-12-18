@@ -13,6 +13,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- `make up` on a clean cluster waits up to 600 s (was 180 s) for the Keycloak LDAP-federation Job, which needs `postgres-main` created and Keycloak started first; the second clean bootstrap still ended with that one readiness failure (#701)
 - Stateful data plane gets a PriorityClass (`beluga-stateful-data`, 100000) on `postgres-main`, the Kafka brokers, SeaweedFS and Flink, so a clean bootstrap on the 32 profile no longer leaves `postgres-main-1` or the Flink TaskManager Pending behind stateless pods that were scheduled first; stateless pods keep priority 0 and can be preempted (#701)
 - `make up` on a clean cluster no longer reports three readiness failures by construction: the Keycloak LDAP-federation and group-mapper Job waits (2 x 180 s) now come after the `beluga-data` apply, because Keycloak uses `postgres-main`, which that chart creates; a test pins the order (found by the first clean bootstrap, #665)
 - `make up` no longer fails at the Vagrant box preflight: `scripts/up.sh` resolved `vagrant-box-pin.py` through `SCRIPT_DIR`, which sourcing `common/env.sh` overwrites with `scripts/common`, so the helper path pointed at the missing `scripts/common/cluster/`; it now uses `BELUGA_ROOT`, with a test that evaluates the path after sourcing `env.sh` (found by the first clean bootstrap, #665)

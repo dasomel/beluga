@@ -13,6 +13,7 @@
 
 ### Added
 
+- 깨끗한 클러스터의 `make up`이 Keycloak LDAP 연동 Job을 최대 600초(기존 180초) 기다린다. 이 Job은 `postgres-main` 생성과 Keycloak 기동이 먼저 필요하다. 두 번째 클린 부트스트랩에서도 이 대기만 readiness 실패로 남았다(#701)
 - stateful 데이터 플레인(`postgres-main`, Kafka 브로커, SeaweedFS, Flink)에 PriorityClass(`beluga-stateful-data`, 100000) 부여: 32 프로파일 클린 부트스트랩에서 먼저 스케줄된 stateless 파드 때문에 `postgres-main-1`과 Flink TaskManager가 Pending으로 남던 문제를 해소한다. stateless 파드는 우선순위 0이라 선점될 수 있다(#701)
 - 깨끗한 클러스터의 `make up`이 구조적으로 readiness 실패 3건을 내던 문제 수정: Keycloak LDAP 연동·그룹 매퍼 Job 대기(180초 ×2)를 `beluga-data` 적용 뒤로 옮겼다. Keycloak이 쓰는 `postgres-main`을 그 차트가 만들기 때문이다. 순서를 고정하는 테스트 추가(첫 깨끗한 부트스트랩에서 발견, #665)
 - `make up`이 Vagrant 박스 사전 검사에서 실패하던 문제 수정: `scripts/up.sh`가 `vagrant-box-pin.py`를 `SCRIPT_DIR`로 찾았는데 `common/env.sh`를 source하면 `SCRIPT_DIR`이 `scripts/common`으로 덮어써져 없는 `scripts/common/cluster/`를 가리켰다. 이제 `BELUGA_ROOT`를 쓰고, `env.sh` source 뒤 경로를 평가하는 테스트를 추가했다(첫 깨끗한 부트스트랩에서 발견, #665)
