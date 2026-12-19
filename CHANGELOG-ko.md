@@ -13,6 +13,7 @@
 
 ### Added
 
+- `docs/runbooks/identity-recovery-ko.md`: #32의 Keycloak·OpenLDAP 복구 시나리오(신원 상태 위치, 백업되는 것과 안 되는 것, 디렉터리를 다시 만드는 Job 체인, 2026-12-19 `tests/22` 기준선). 차트와 라이브 조회를 근거로 썼으며 훈련은 실행하지 않았고, Keycloak DB가 살아 있는 경우는 미검증으로 표시했다.
 - **stream:** `scripts/common/kafka_probe.py placement <topic>...`는 각 파티션의 리더와 레플리카가 어느 브로커인지 출력한다(읽기 전용 메타데이터 요청, 없는 토픽이나 파티션 오류에서는 실패). Kafka 브로커 손실 런북에 2026-12-19 라이브 배치를 기록했다: 내부 offsets 토픽과 Debezium Connect 저장 토픽은 세 브로커에 분산돼 있어 브로커 하나를 잃으면 커넥터·컨슈머 그룹 오프셋 일부도 함께 잃는다(#32).
 - `docs/runbooks/kafka-broker-loss-ko.md`: #32의 Kafka 브로커 손실 시나리오(볼륨이 남은 파드 재시작, 브로커 하나의 볼륨 손실, 둘 손실)와 RF=1 데이터 손실 사실, 재생 가능한 것, 미검증 단계를 담았다. 차트와 라이브 조회를 근거로 썼으며 훈련은 실행하지 않았다.
 - `docs/environment-profiles-ko.md`: Kafka 관련 행이 더는 평문 9092를 기본값이나 baseline 부채로 설명하지 않는다. 기본 렌더에는 평문 리스너가 없고(SCRAM-SHA-512 TLS 9095), 평문 9092는 명시적 비보안 개발 프로파일이며, opt-in 외부 9094 리스너만 부채로 남는다(#6).

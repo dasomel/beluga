@@ -42,6 +42,7 @@ to the backup path, the storage layout or the bootstrap order.
   exercise is **not run** (destructive; needs owner approval).
 - Kafka broker loss has a runbook ([kafka-broker-loss](runbooks/kafka-broker-loss.md), written from the chart and live reads) but no
   drill: topics are RF=1, so a lost broker volume loses data, and a drill needs owner approval (it deletes broker data).
-- Not exercised yet: object-storage (SeaweedFS) restore, control-plane node loss, identity
-  (Keycloak, LDAP) recovery, GitOps-state recovery without the original `.kube`/credentials, and recovery-time measurement of a
+- Identity (Keycloak, OpenLDAP) recovery has a runbook ([identity-recovery](runbooks/identity-recovery.md)) but no drill; neither the
+  directory nor the credential Secrets are backed up, and a drill deletes identity data (owner approval).
+- Not exercised yet: object-storage (SeaweedFS) restore, control-plane node loss, GitOps-state recovery without the original `.kube`/credentials, and recovery-time measurement of a
   whole-platform rebuild. Each needs a runbook and a measured entry here before [#32](https://github.com/dasomel/beluga/issues/32) can close.
