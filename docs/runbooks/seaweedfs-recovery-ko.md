@@ -31,7 +31,7 @@ anti-affinity가 사본을 주 노드와 `postgres-main` 노드에서 떼어 놓
 
 | # | 장애 | 손실 | 상태 |
 |---|---|---|---|
-| A | 주 파드 재시작, 볼륨 유지 | 없음 | 재구축 이후 재시작 없음(파드 나이 21시간, 재시작 0); 훈련 아님 |
+| A | 주 파드 재시작, 볼륨 유지 | 없음 | 2026-12-19에 주는 파드 나이 21시간에 재시작 0; follower 파드는 10(filer-sync 컨테이너당 5, 마지막 상태 `Completed`, 종료 코드 0)이라 follower는 스스로 재시작한다; 훈련 아님 |
 | B | 주 볼륨 또는 노드 손실 | `beluga-lake`(사본 없음)와 두 백업 버킷의 주 사본 | **실행하지 않음** |
 | C | 사본 볼륨 또는 노드 손실 | 두 번째 사본만; 주는 영향 없음 | **실행하지 않음**; 알림 `BackupCopySyncStalled` |
 
@@ -52,8 +52,10 @@ tests/35-postgres-backup-copy-verify.sh                  # 사본이 주와 일�
 주의 filer가 아직 응답하면 follower를 먼저 멈추고, 죽은 `local-path` 클레임을 지워 StatefulSet이 다른 곳에서 뜨게 하고,
 `postgres-backup-bucket` 훅이 동기화 때 빈 버킷을 다시 만들게 한 다음, `weed filer.sync`의 역할을 뒤집어 `tests/35`가 일치할
 때까지 되돌려 복사하고, `tests/34`로 PostgreSQL을 복구한다(2026-12-19 정상 주 기준 82초 측정). follower가 도는 동안 살아 있는
-주에서 버킷을 지우거나 다시 만들면 사본에서도 지워진다. `manager-db-backups` 버킷은 자체 컨테이너가 복사하며, 문서의 되돌려 복사
-명령이 이를 포함하는지는 확인하지 않았다.
+주에서 버킷을 지우거나 다시 만들면 사본에서도 지워진다. `manager-db-backups` 버킷은 자체 컨테이너가 복사하지만 2.5절은 이를 **포함하지 않는다**: 3단계는
+`/buckets/beluga-postgres-backups`만 뒤집고, 2단계는 그 버킷의 재생성 훅만 다루며, 4단계는 `postgres-main`만 복구한다.
+`manager-db-backups`를 되돌려 복사하려면 그 경로의 `weed filer.sync`를 하나 더 뒤집어야 하고 복구에는
+`RESTORE_SOURCE=platform-system/manager-db`가 필요하다. 둘 다 문서화하지도 실행하지도 않았다.
 
 ### `beluga-lake` (Iceberg 데이터와 Flink 상태)
 
@@ -61,12 +63,16 @@ tests/35-postgres-backup-copy-verify.sh                  # 사본이 주와 일�
 
 | 데이터 | 재구성 원천 | 근거 |
 |---|---|---|
-| `orders`, `customers` 테이블 | CDC를 통한 PostgreSQL `shop` | 2026-08-25에 볼륨 없는 재시작 뒤 Iceberg 데이터를 잃었고 CDC 파이프라인 재가동으로 복구했다(`01-seaweedfs.yaml`의 차트 주석, [mistakes-log](../mistakes-log.md)); 원천 데이터베이스는 영향이 없었다 |
-| `events_enriched` 등 클릭스트림 파생 테이블 | Kafka, 보존 기간 안에서만 | `events.clickstream`은 7일 보존; 생성기는 합성이라 그 이후는 재생할 수 없다 |
+| `orders`, `customers` 테이블 | CDC를 통한 PostgreSQL `shop` | 2026-08(차트 주석은 08-25, [mistakes-log](../mistakes-log.md) 행은 08-26)에 볼륨 없는 파드의 재시작이 `orders`, `customers`, `events_enriched`의 Iceberg 데이터를 지웠고, 로그는 CDC→Flink 미러링 재가동으로 복구했다고 적는다; 원천 데이터베이스는 영향이 없었다 |
+| `events_enriched` 등 클릭스트림 파생 테이블 | 로그는 같은 재시작으로 `events_enriched`가 복구됐다고 적지만 무엇에서인지는 적지 않음; 추정: Kafka, 보존 기간 안에서만 | `events.clickstream`은 7일 보존; 생성기는 합성이라 그 이후는 재생할 수 없다 |
 | Flink 체크포인트와 HA 핸들(`flink-system/`) | 복구 불가 | JobManager가 기동 때 읽는다; 핸들이 없으면 [flink-ha-broken-checkpoint-ko](flink-ha-broken-checkpoint-ko.md)처럼 crash-loop할 수 있다(그 런북에서의 추정이며 버킷 전체 손실에서 관찰하지 않음) |
 
-미검증: Lakekeeper(메타데이터는 `lakekeeper` PostgreSQL 데이터베이스에 있고 없어진 파일을 가리킨다)와 Trino가 버킷 손실 뒤 어떻게
-동작하는지, 테이블을 먼저 지우고 다시 만들어야 하는지, CDC가 중복 없이 새 테이블로 재스냅샷하는지. 재구축 뒤에는 `tests/02`,
+같은 사고에서 두 번째 문제도 드러났다: Lakekeeper의 웨어하우스 등록이 낡은 스토리지 자격 증명을 유지했고("이미 있으면 건너뜀"
+부트스트랩 Job이 갱신하지 않음) storage-credential 갱신 API는 계속 Access Denied를 답해서, 웨어하우스를 지우고 부트스트랩 Job이
+다시 만들게 해야 했다. 버킷 손실 뒤에도 같은 일을 예상해야 한다.
+
+미검증: Lakekeeper(메타데이터는 `lakekeeper` PostgreSQL 데이터베이스에 있고 없어진 파일을 가리킨다)와 Trino가 현재 버전에서 버킷 손실
+뒤 어떻게 동작하는지, 테이블을 먼저 지우고 다시 만들어야 하는지, CDC가 중복 없이 새 테이블로 재스냅샷하는지. 재구축 뒤에는 `tests/02`,
 `tests/03`, `tests/07`을 실행한다.
 
 ## C. 사본 볼륨 또는 노드 손실

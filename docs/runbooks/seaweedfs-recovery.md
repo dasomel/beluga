@@ -32,7 +32,7 @@ share a node: the 2026-12-19 off-node check (`tests/35`) found them on worker-3.
 
 | # | Failure | Lost | Status |
 |---|---|---|---|
-| A | primary pod restarts, volume intact | nothing | no restart seen since the rebuild (pod age 21 h, 0 restarts); not a drill |
+| A | primary pod restarts, volume intact | nothing | the primary showed 0 restarts at a pod age of 21 h on 2026-12-19; the follower pod showed 10 (5 per filer-sync container, last state `Completed`, exit 0), so the follower restarts on its own; not a drill |
 | B | primary volume or node lost | `beluga-lake` (no copy), and the primary copy of both backup buckets | **not exercised** |
 | C | copy volume or node lost | the second copy only; the primary is untouched | **not exercised**; alert `BackupCopySyncStalled` |
 
@@ -54,8 +54,10 @@ Restore from the copy is the procedure in [ha-dr-objectives](../ha-dr-objectives
 the StatefulSet can start elsewhere, let the `postgres-backup-bucket` hook recreate the empty bucket on a sync, copy back with
 the roles of `weed filer.sync` reversed until `tests/35` agrees, then restore PostgreSQL with `tests/34` (measured 82 s
 against a healthy primary on 2026-12-19). Deleting or recreating a bucket on a live primary while the follower runs also
-deletes it on the copy. The `manager-db-backups` bucket is copied by its own container; whether the copy-back command in the
-document covers it was not checked.
+deletes it on the copy. The `manager-db-backups` bucket is copied by its own container, but section 2.5 does **not** cover it: its step 3
+reverses only `/buckets/beluga-postgres-backups`, its step 2 describes the bucket-recreation hook for that bucket only, and its
+step 4 restores `postgres-main` only. Copying `manager-db-backups` back needs a second reversed `weed filer.sync` for that path,
+and the restore needs `RESTORE_SOURCE=platform-system/manager-db`; neither was written down or run.
 
 ### `beluga-lake` (Iceberg data and Flink state)
 
@@ -63,13 +65,17 @@ There is no copy, so the data in the bucket is lost with the volume. What is reb
 
 | Data | Rebuilt from | Basis |
 |---|---|---|
-| `orders`, `customers` tables | PostgreSQL `shop` through CDC | on 2026-08-25 the Iceberg data was lost after a restart without a volume and was recovered by restarting the CDC pipeline (the chart comment in `01-seaweedfs.yaml`, [mistakes-log](../mistakes-log.md)); the source database was untouched |
-| `events_enriched` and other clickstream-derived tables | Kafka, within its retention only | `events.clickstream` keeps 7 days; the generator is synthetic and not replayable beyond that |
+| `orders`, `customers` tables | PostgreSQL `shop` through CDC | in August 2026 (the chart comment says 2026-08-25, the [mistakes-log](../mistakes-log.md) row 2026-08-26) the Iceberg data of `orders`, `customers` and `events_enriched` was deleted by a restart of a pod that had no volume, and the log says it was recovered by restarting the CDC to Flink mirroring; the source database was untouched |
+| `events_enriched` and other clickstream-derived tables | the log lists `events_enriched` as recovered by the same restart but does not say from what; inferred: Kafka, within its retention only | `events.clickstream` keeps 7 days; the generator is synthetic and not replayable beyond that |
 | Flink checkpoints and HA handles (`flink-system/`) | not recoverable | the JobManager reads them on start; with missing handles it can crash-loop like [flink-ha-broken-checkpoint](flink-ha-broken-checkpoint.md) (inferred from that runbook, not observed for a full bucket loss) |
 
+The same incident exposed a second problem: Lakekeeper's warehouse registration kept stale storage credentials (the
+"skip if it exists" bootstrap Job did not refresh them) and its storage-credential update API kept answering Access Denied, so
+the warehouse had to be deleted and recreated by the bootstrap Job. Expect the same after a bucket loss.
+
 Unverified: how Lakekeeper (its metadata is in the `lakekeeper` PostgreSQL database and points at files that no longer
-exist) and Trino behave after a bucket loss, whether the tables must be dropped and recreated first, and whether CDC
-re-snapshots into new tables without duplicates. Run `tests/02`, `tests/03` and `tests/07` after any rebuild.
+exist) and Trino behave after a bucket loss on the current versions, whether the tables must be dropped and recreated first, and
+whether CDC re-snapshots into new tables without duplicates. Run `tests/02`, `tests/03` and `tests/07` after any rebuild.
 
 ## C. Copy volume or node lost
 
