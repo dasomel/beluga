@@ -46,5 +46,7 @@
   자격 증명 Secret도 백업되지 않으며, 훈련은 신원 데이터를 지우므로 소유자 승인이 필요하다.
 - 객체 스토리지(SeaweedFS) 복구는 런북([seaweedfs-recovery-ko](runbooks/seaweedfs-recovery-ko.md))이 있지만 훈련은 없다: `beluga-lake`는 사본이 없고,
   노드 밖 사본에서 백업 버킷을 되돌리는 복구는 실행한 적이 없다(T10); 훈련은 주 데이터를 지우므로 소유자 승인이 필요하다.
-- 아직 훈련하지 않은 것: 컨트롤 플레인 노드 손실, 원래 `.kube`·자격 증명 없는 GitOps 상태 복구, 전체 플랫폼 재구축의 복구 시간 측정. 각각 런북과 측정된 기록이
+- GitOps 상태 복구(kubeconfig, ArgoCD, 자격 증명)는 런북([gitops-state-recovery-ko](runbooks/gitops-state-recovery-ko.md))이 있지만 훈련은 없다:
+  호스트 밖으로 복사된 것이 없어 클러스터나 호스트를 잃으면 모든 데이터와 자격 증명을 잃는다는 점을 기록했다(소유자 결정).
+- 아직 훈련하지 않은 것: 컨트롤 플레인 노드 손실, 전체 플랫폼 재구축의 복구 시간 측정. 각각 런북과 측정된 기록이
   있어야 [#32](https://github.com/dasomel/beluga/issues/32)를 닫을 수 있다.

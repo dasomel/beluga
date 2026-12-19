@@ -47,5 +47,7 @@ to the backup path, the storage layout or the bootstrap order.
   directory nor the credential Secrets are backed up, and a drill deletes identity data (owner approval).
 - Object-storage (SeaweedFS) recovery has a runbook ([seaweedfs-recovery](runbooks/seaweedfs-recovery.md)) but no drill: `beluga-lake` has no copy, and the
   restore of the backup buckets from the off-node copy was never run (T10); a drill deletes the primary's data (owner approval).
-- Not exercised yet: control-plane node loss, GitOps-state recovery without the original `.kube`/credentials, and recovery-time measurement of a
+- GitOps-state recovery (kubeconfig, ArgoCD, credentials) has a runbook ([gitops-state-recovery](runbooks/gitops-state-recovery.md)) but no drill; it
+  records that nothing is copied off the host, so losing the cluster or host loses all data and credentials (owner decision).
+- Not exercised yet: control-plane node loss, and recovery-time measurement of a
   whole-platform rebuild. Each needs a runbook and a measured entry here before [#32](https://github.com/dasomel/beluga/issues/32) can close.
