@@ -33,20 +33,21 @@
 
 플랫폼 애플리케이션이 `selfHeal: true`이므로(repo: `gitops/apps/beluga-platform.yaml`, `beluga-data.yaml`) 수동 `scale 0`이나 `apply`는
 되돌려진다. 지속되는 격리는 Git 커밋으로 하거나 [데이터베이스 네트워크 정책 런북](runbooks/database-network-policy-ko.md)이 설명하는 대로
-ArgoCD 자동 동기화를 멈춘다. 자동 동기화를 멈추는 것도 기록할 변경이다.
+ArgoCD 자동 동기화를 멈춘다: `beluga-root`를 먼저 멈춘다(그 `selfHeal`이 다른 앱의 자동 동기화를 되살리기 때문). 자동 동기화를 멈추는 것도
+기록할 변경이다.
 
 ## 3. 탐지: 있는 것과 없는 것
 
 | 출처 | 상태 | 등급 |
 |---|---|---|
 | 알림(vmalert `certificates`, `pipeline`, `storage`, `cdc-wal`) | 인증서 만료와 인프라뿐; **인증 실패, 권한 사용, RBAC 변경, 이미지·공급망 이벤트, NetworkPolicy 드롭에 대한 알림 없음** | repo |
-| 알림 전달 | 기본 라우트는 `null` 수신자; 두 번째 라우트는 Manager 포털로 전송; Slack·웹훅 수신자는 가능하지만 기본으로 꺼져 있고 소유자가 승인한 values 변경이 필요 | repo |
-| 메트릭과 로그 | VictoriaMetrics가 메트릭을 7일 보관; 로그 수집기나 저장소는 없어 `kubectl logs`가 유일한 로그 출처 | live |
+| 알림 전달 | 기본 라우트는 `null` 수신자; `continue: true`인 라우트가 알림을 Manager 포털로 전송(Watchdog 하트비트는 자체 첫 라우트); Slack·웹훅 수신자는 가능하지만 기본으로 꺼져 있고 소유자가 승인한 values 변경이 필요 | repo |
+| 메트릭과 로그 | VictoriaMetrics가 메트릭을 7일 보관; 로그 수집기나 저장소는 없어(어떤 네임스페이스에도 loki, vector, fluent, promtail, falco, alloy, otel, filebeat 파드 없음) Airflow 태스크 로그를 빼면 `kubectl logs`가 로그 출처다. Airflow 태스크 로그는 SeaweedFS의 `airflow-logs` 버킷에 업로드되며(`remoteLogging`, 지우지 않음; 그 버킷은 노드 밖 사본이 없음) | live, repo |
 | Kubernetes API 감사 | 켜지 않음(k3s 플래그에 감사 옵션 없음) | repo |
 | Keycloak 이벤트와 brute-force 방어 | 저장소에 설정 없음 | repo |
 | PostgreSQL | `pgaudit` 없음, `log_connections` 없음 | repo |
 | 게이트웨이와 OPA | 접근 로그와 결정 로그는 컨테이너 stdout | repo |
-| 지속되는 감사 기록 | `manager-db`의 `sso_change_event`뿐(Manager SSO 변경 요청; 권한(grant)으로만 append-only) | repo |
+| 지속되는 감사 기록 | `manager-db`의 `sso_change_event`뿐(Manager SSO 변경 요청; 권한(grant)으로만 append-only이며 데이터베이스 관리자는 막지 못함) | repo |
 | CI 공급망 게이트 | 빌드 시점의 정적 검사; 런타임 admission이나 탐지 없음 | repo |
 
 따라서 오늘은 대부분의 보안 이벤트가 **전혀 탐지되지 않고** 사람이 로그를 읽어야 발견된다. 탐지 설계는
@@ -65,8 +66,9 @@ kubectl -n argocd get applications.argoproj.io -o yaml > <file>            # 동
 git log --since=<time> --format=fuller                                     # 당시 Git이 말한 것
 ```
 
-한계: 컨테이너 로그는 노드에 있어 파드, 노드, VM과 함께 사라지고 크기도 제한된다(Airflow는 3일 뒤 로그를 지우고 Kafka Connect 로그는
-시간 단위 롤링으로 제한); 이벤트는 금방 만료; 메트릭은 7일; PostgreSQL 백업은 30일 보관. **불변 저장소가 없고** 볼륨이나 노드 메모리의
+한계: 컨테이너 로그는 노드에 있어 파드, 노드, VM과 함께 사라지고 컨테이너 런타임의 로그 로테이션으로 크기가 제한된다(Kafka Connect의 로그 파일
+appender는 노드 스토리지를 채운 뒤 2026-11에 제거돼 Connect 로그는 stdout에만 있다; Airflow의 로컬 태스크 로그는 3일 뒤 지워지지만
+`airflow-logs` 버킷의 사본은 남는다); 이벤트는 금방 만료; 메트릭은 7일; PostgreSQL 백업은 30일 보관. **불변 저장소가 없고** 볼륨이나 노드 메모리의
 포렌식 스냅샷 절차도 문서화돼 있지 않다. 일찍 수집한다.
 
 ## 5. 격리 수단

@@ -35,21 +35,21 @@ Response targets (time to acknowledge, to contain) and the person who declares a
 
 Because the platform applications use `selfHeal: true` (repo: `gitops/apps/beluga-platform.yaml`, `beluga-data.yaml`), a
 manual `scale 0` or `apply` is reverted. Durable containment goes through a Git commit, or through pausing ArgoCD
-auto-sync as the [database network-policy runbook](runbooks/database-network-policy.md) describes. Pausing auto-sync is
-itself a change to record.
+auto-sync as the [database network-policy runbook](runbooks/database-network-policy.md) describes: pause `beluga-root` first, because its
+`selfHeal` restores the auto-sync of the others. Pausing auto-sync is itself a change to record.
 
 ## 3. Detection: what exists and what does not
 
 | Source | State | Grade |
 |---|---|---|
 | Alerts (vmalert `certificates`, `pipeline`, `storage`, `cdc-wal`) | certificate expiry and infrastructure only; **no alert for authentication failures, privilege use, RBAC change, image or supply-chain events, or NetworkPolicy drops** | repo |
-| Alert delivery | default route is a `null` receiver; the second route posts to the Manager portal; a Slack or webhook receiver is possible but off by default and needs an owner-approved values change | repo |
-| Metrics and logs | VictoriaMetrics keeps metrics for 7 days; no log collector or store is running, so `kubectl logs` is the only log source | live |
+| Alert delivery | default route is a `null` receiver; a route with `continue: true` posts alerts to the Manager portal (the Watchdog heartbeat has its own first route); a Slack or webhook receiver is possible but off by default and needs an owner-approved values change | repo |
+| Metrics and logs | VictoriaMetrics keeps metrics for 7 days; no log collector or store is running (no loki, vector, fluent, promtail, falco, alloy, otel or filebeat pod in any namespace), so `kubectl logs` is the log source for everything except Airflow task logs, which are uploaded to the `airflow-logs` bucket in SeaweedFS (`remoteLogging`, not pruned; that bucket has no off-node copy) | live, repo |
 | Kubernetes API audit | not enabled (the k3s flags have no audit option) | repo |
 | Keycloak events and brute-force protection | not configured in the repository | repo |
 | PostgreSQL | no `pgaudit`, no `log_connections` | repo |
 | Gateway and OPA | access log and decision log go to container stdout | repo |
-| Durable audit record | only `sso_change_event` in `manager-db` (Manager SSO change requests; append-only by grants only) | repo |
+| Durable audit record | only `sso_change_event` in `manager-db` (Manager SSO change requests; append-only by grants only, which does not stop a database administrator) | repo |
 | CI supply-chain gates | static, at build time; no runtime admission or detection | repo |
 
 So today most security events are **not detected at all**; they are found by a person reading logs. The detection design is
@@ -68,8 +68,9 @@ kubectl -n argocd get applications.argoproj.io -o yaml > <file>            # syn
 git log --since=<time> --format=fuller                                     # what Git said at the time
 ```
 
-Limits: container logs live on the node and are lost with the pod, node or VM, and are bounded (Airflow cleans logs after 3
-days; Kafka Connect logs are bounded by hourly rolling); events expire quickly; metrics keep 7 days; the PostgreSQL backups
+Limits: container logs live on the node and are lost with the pod, node or VM, and are bounded by the container runtime's log rotation (the
+Kafka Connect log file appender was removed in 2026-11 after it filled node storage, so Connect logs exist only on stdout; Airflow's local
+task logs are cleaned after 3 days, but the copy in the `airflow-logs` bucket stays); events expire quickly; metrics keep 7 days; the PostgreSQL backups
 keep 30 days. There is **no immutable store** and no documented forensic snapshot of volumes or node memory. Capture early.
 
 ## 5. Containment levers
