@@ -46,20 +46,26 @@ kubectl -n argocd get pods,applications.argoproj.io
 kubectl -n platform-system get secret beluga-credentials -o name     # must still exist
 ```
 
-Re-run `bash scripts/gitops/01-argocd-bootstrap.sh`. By its code the credentials are created only if `beluga-credentials` is
-missing, and `ensure_cred` only adds a key that is missing, so existing values are not regenerated; the namespaces and
-derived Secrets are applied with `--dry-run=client -o yaml | kubectl apply`. ArgoCD then reconciles every chart from Git, and
-`selfHeal` reverts manual edits. Unverified: a re-run of the whole script against a live, populated cluster (only the empty-cluster
-run was observed), including whether any step reapplies a Secret over a value the running workloads already use. Check
-with `tests/26` (the bootstrap pre-render equals the Application render) and `kubectl -n argocd get applications`.
+Re-run the bootstrap the way `scripts/up.sh` runs it: `vagrant ssh master-1 -c "sudo ENABLE_OPENMETADATA=<same> TRINO_WORKER_ENABLED=<same> bash /vagrant/scripts/gitops/01-argocd-bootstrap.sh"`.
+The two variables select the profile and the root Application path, so pass the values the cluster was built with (`beluga-root`
+currently has path `gitops/apps`); wrong values would select another profile. By its code the credentials are created only if
+`beluga-credentials` is missing, and `ensure_cred` only adds a key that is missing, so existing values are not regenerated. The
+script does reapply every derived Secret (for example `seaweedfs-s3-credentials`) with `--dry-run=client -o yaml | kubectl apply`,
+taking the values from `beluga-credentials`, and re-applies the ArgoCD manifests with `--force-conflicts`. The values should be
+unchanged, but a reapply happens. ArgoCD then reconciles every chart from Git, and `selfHeal` reverts manual edits. Unverified: the
+behaviour of the whole script against a live, populated cluster (only the empty-cluster run was observed). `tests/26` is static
+evidence only (it runs with `KUBECONFIG=/dev/null` and checks that the bootstrap pre-render equals the Application render); it
+cannot show that a re-run is safe. Check `kubectl -n argocd get applications` afterwards.
 
 ## C. `beluga-credentials` lost, cluster alive
 
 **Do not run the bootstrap to "fix" it.** It would generate new random values for every key (`openssl rand`), while the data
-that depends on the old ones keeps the old ones: the PostgreSQL role `beluga_admin` keeps its password inside the database,
-Keycloak keeps its client secrets in its database, SeaweedFS keeps its data under identities rendered from the Secret. Whether
-the workloads then reconcile (CNPG sets role passwords from Secrets, the Keycloak Jobs rewrite client secrets) or lock
-themselves out is **unverified**; treat it as a credential rotation of the whole platform and plan it with the owner. Read
+that depends on the old ones keeps the old ones. In the chart, `beluga_admin` is created only by the `initdb` bootstrap
+(`managed.roles` holds only `shop_generator`), so CNPG does not reconcile its password afterwards: the old password stays in
+the database while the Secret and the workloads get a new one, which most likely locks them out (inferred from the chart, not
+observed). Keycloak keeps its client secrets in its database (the Keycloak Jobs may rewrite them). SeaweedFS renders its S3
+identities from the Secret at pod start, so clients holding stale keys fail until the Secrets and pods agree. Whether the
+platform recovers by itself is **unverified**; treat it as a credential rotation of the whole platform and plan it with the owner. Read
 what remains first: the derived Secrets in each namespace (`iam`, `database`, `storage`, ...) still hold the old values and are
 the only copy.
 

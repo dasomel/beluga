@@ -45,19 +45,23 @@ kubectl -n argocd get pods,applications.argoproj.io
 kubectl -n platform-system get secret beluga-credentials -o name     # 아직 있어야 한다
 ```
 
-`bash scripts/gitops/01-argocd-bootstrap.sh`를 다시 실행한다. 코드상 자격 증명은 `beluga-credentials`가 없을 때만 생성되고
-`ensure_cred`는 없는 키만 추가하므로 기존 값은 다시 만들어지지 않으며, 네임스페이스와 파생 Secret은
-`--dry-run=client -o yaml | kubectl apply`로 적용된다. 그러면 ArgoCD가 모든 차트를 Git에서 조정하고 `selfHeal`이 수동 수정을 되돌린다.
-미검증: 살아 있고 데이터가 있는 클러스터에 스크립트 전체를 다시 실행하는 것(빈 클러스터 실행만 관찰함), 그리고 실행 중인 워크로드가 이미
-쓰는 값 위에 Secret을 다시 적용하는 단계가 있는지. `tests/26`(부트스트랩 사전 렌더가 Application 렌더와 같은지)과
-`kubectl -n argocd get applications`로 확인한다.
+`scripts/up.sh`가 실행하는 방식대로 부트스트랩을 다시 실행한다: `vagrant ssh master-1 -c "sudo ENABLE_OPENMETADATA=<같은 값> TRINO_WORKER_ENABLED=<같은 값> bash /vagrant/scripts/gitops/01-argocd-bootstrap.sh"`.
+두 변수가 프로파일과 루트 Application 경로를 고르므로 클러스터를 만들 때의 값을 넘긴다(`beluga-root`의 경로는 현재 `gitops/apps`);
+값이 틀리면 다른 프로파일이 선택된다. 코드상 자격 증명은 `beluga-credentials`가 없을 때만 생성되고 `ensure_cred`는 없는 키만
+추가하므로 기존 값은 다시 만들어지지 않는다. 다만 스크립트는 파생 Secret 전부(예: `seaweedfs-s3-credentials`)를
+`--dry-run=client -o yaml | kubectl apply`로 `beluga-credentials`의 값을 가져와 다시 적용하고, ArgoCD 매니페스트도 `--force-conflicts`로
+다시 적용한다. 값은 같아야 하지만 재적용은 일어난다. 그러면 ArgoCD가 모든 차트를 Git에서 조정하고 `selfHeal`이 수동 수정을 되돌린다.
+미검증: 살아 있고 데이터가 있는 클러스터에서 스크립트 전체의 동작(빈 클러스터 실행만 관찰함). `tests/26`은 정적 증거일 뿐이며
+(`KUBECONFIG=/dev/null`로 실행하고 부트스트랩 사전 렌더가 Application 렌더와 같은지만 본다) 재실행이 안전함을 보일 수 없다.
+이후 `kubectl -n argocd get applications`로 확인한다.
 
 ## C. `beluga-credentials`를 잃음, 클러스터 정상
 
 **부트스트랩을 실행해 "고치려" 하지 않는다.** 모든 키에 새 무작위 값을 만드는데(`openssl rand`), 옛 값에 의존하는 데이터는 옛 값을
-그대로 갖는다: PostgreSQL 롤 `beluga_admin`은 비밀번호를 데이터베이스 안에 가지고, Keycloak은 클라이언트 시크릿을 자기 데이터베이스에
-가지며, SeaweedFS는 Secret에서 렌더한 identity 아래 데이터를 가진다. 이후 워크로드가 조정되는지(CNPG는 Secret에서 롤 비밀번호를
-설정하고 Keycloak Job은 클라이언트 시크릿을 다시 쓴다) 아니면 스스로 잠기는지는 **미검증**이다. 플랫폼 전체의 자격 증명 교체로 보고
+그대로 갖는다. 차트에서 `beluga_admin`은 `initdb` 부트스트랩에서만 만들어지고(`managed.roles`에는 `shop_generator`뿐) CNPG가 이후 그 비밀번호를
+조정하지 않으므로, 데이터베이스에는 옛 비밀번호가 남고 Secret과 워크로드는 새 값을 얻어 잠길 가능성이 크다(차트에서 추정, 관찰하지
+않음). Keycloak은 클라이언트 시크릿을 자기 데이터베이스에 가진다(Keycloak Job이 다시 쓸 수 있다). SeaweedFS는 파드가 뜰 때 Secret에서
+S3 identity를 렌더하므로, 낡은 키를 가진 클라이언트는 Secret과 파드가 맞을 때까지 실패한다. 플랫폼이 스스로 회복하는지는 **미검증**이다. 플랫폼 전체의 자격 증명 교체로 보고
 소유자와 계획한다. 먼저 남은 것을 읽는다: 각 네임스페이스(`iam`, `database`, `storage` 등)의 파생 Secret이 옛 값을 아직 갖고 있으며
 유일한 사본이다.
 
