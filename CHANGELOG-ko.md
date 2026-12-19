@@ -13,6 +13,7 @@
 
 ### Added
 
+- `docs/environment-profiles-ko.md`: Kafka 관련 행이 더는 평문 9092를 기본값이나 baseline 부채로 설명하지 않는다. 기본 렌더에는 평문 리스너가 없고(SCRAM-SHA-512 TLS 9095), 평문 9092는 명시적 비보안 개발 프로파일이며, opt-in 외부 9094 리스너만 부채로 남는다(#6).
 - `docs/dr-exercise-log-ko.md`: 2026-12-19 `tests/35` 라이브 실행(worker-1의 노드 밖 PostgreSQL 백업 사본이 postgres-main·manager-db의 주 버킷 크기와 베이스 백업 MD5와 일치)을 기록하고 열린 편차를 좁힌다: 사본은 있으나 사본에서 복구한 적은 없다 (#32).
 - `docs/dr-exercise-log-ko.md`: #32의 복구 훈련 이력(2026-12-01과 2026-12-19 PostgreSQL 복구 훈련의 측정된 복구 시간·복구 시점 지연, 2026-12-18/19 전체 플랫폼 재구축), 훈련이 찾은 편차와 시정 PR, 아직 훈련하지 않은 시나리오. 훈련 주기는 제안으로 표시한다.
 - **gitops:** Kafka 클라이언트 리스너(`tls`, 개발 프로파일에서는 `plain`)에 `networkPolicyPeers`(clickstream-gen, debezium-connect, flink-cluster)를 두어 Strimzi가 만드는 NetworkPolicy가 9095에서 더 이상 모든 출발지를 허용하지 않는다(#6, D-NP-STR-1 잔여). `tests/42`는 `default` 파드가 그곳에서 드롭되는지 검증하고, 렌더 테스트는 피어가 `kafka-ingress`가 허용하는 클라이언트와 같은지 확인한다.
