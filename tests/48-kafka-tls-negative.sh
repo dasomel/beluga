@@ -11,7 +11,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=../scripts/common/logging.sh
+# shellcheck source=/dev/null
 source "${SCRIPT_DIR}/../scripts/common/logging.sh"
 
 NS="streaming"
