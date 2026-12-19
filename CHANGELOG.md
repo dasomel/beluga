@@ -13,6 +13,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- **docs:** the browser/viewport baseline of the UI compatibility baseline is confirmed by the owner (2026-12-19): last two stable Chrome, Edge, Firefox and Safari on desktop, 1280 px or wider, 200% zoom, light and dark, WCAG 2.2 AA. It is a support statement; no real-browser pass is recorded yet (#28).
 - **docs:** owner decisions D2 (signature verification at bump time), D3 (runtime pip option A) and D4 (14-day cooling) of #664 recorded in `docs/upstream-artifact-verification.md`; no implementation changes (D7, D9 and the Dependabot settings stay open).
 - **web:** axe-core accessibility smoke test (`a11y.axe.test.tsx`, jsdom, color-contrast off) as an unmodified MPL-2.0 `devDependency`; owner license decision recorded in the UI compatibility baseline; the production license scan is unchanged (#28).
 - Airflow `LocalExecutor` worker pool is bounded: `AIRFLOW__CORE__PARALLELISM` is 4 (`airflow.parallelism`) instead of Airflow's default 32, which lets the pool grow to 32 idle workers of about 170 MiB each (spawned on demand, never shut down) and drove the single airflow container from 1.4 GiB to an OOMKill at its 2 GiB limit in about 7 hours (#704)
