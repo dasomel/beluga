@@ -13,6 +13,7 @@
 
 ### Added
 
+- `docs/dr-exercise-log-ko.md`: #32의 복구 훈련 이력(2026-12-01과 2026-12-19 PostgreSQL 복구 훈련의 측정된 복구 시간·복구 시점 지연, 2026-12-18/19 전체 플랫폼 재구축), 훈련이 찾은 편차와 시정 PR, 아직 훈련하지 않은 시나리오. 훈련 주기는 제안으로 표시한다.
 - **gitops:** Kafka 클라이언트 리스너(`tls`, 개발 프로파일에서는 `plain`)에 `networkPolicyPeers`(clickstream-gen, debezium-connect, flink-cluster)를 두어 Strimzi가 만드는 NetworkPolicy가 9095에서 더 이상 모든 출발지를 허용하지 않는다(#6, D-NP-STR-1 잔여). `tests/42`는 `default` 파드가 그곳에서 드롭되는지 검증하고, 렌더 테스트는 피어가 `kafka-ingress`가 허용하는 클라이언트와 같은지 확인한다.
 - `tests/48-kafka-tls-negative.sh`(+ clickstream-gen 안에서 순수 Python 클라이언트로 도는 `scripts/common/kafka_tls_negative.py`): Kafka TLS 리스너의 라이브 부정 검사(#6). 생성기 자신의 SCRAM 자격으로 대조군이 동작한 뒤, TLS 포트로의 평문 클라이언트, SASL 없는 TLS(익명), 틀린 비밀번호, 없는 사용자, 클러스터 CA 대신 시스템 루트, 제거된 9092는 모두 거부되어야 한다. 라이브 실행 2026-12-19: 대조군 1 + 거부 6.
 - **gitops:** 평문 Kafka 리스너(9092)는 어떤 배포 프로파일에서도 렌더되지 않는다(D-KTLS-5c, #6). 명시적 비보안 개발 프로파일 `strimzi.scramTlsListener.enabled=false`에만 남고, 브로커·클라이언트의 9092 NetworkPolicy 규칙도 함께 그 프로파일에만 있다. 기본값은 TLS 전용이며 `scripts/ci/check-kafka-listener-security.py`가 다른 프로파일의 렌더를 실패 처리한다. 라이브 반영은 브로커 3대 순차 재시작이다.
