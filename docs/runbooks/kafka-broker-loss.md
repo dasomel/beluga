@@ -1,0 +1,89 @@
+# Kafka broker loss
+
+English | [한국어](kafka-broker-loss-ko.md)
+
+Part of the recovery scenarios of [issue #32](https://github.com/dasomel/beluga/issues/32); results go to
+[dr-exercise-log](../dr-exercise-log.md). **Status: written from the chart and from live reads on 2026-12-19. No broker
+volume or node loss has been exercised.** Every step below says whether it was observed or is only a procedure.
+
+## What the cluster looks like (read 2026-12-19)
+
+| Fact | Value | Source |
+|---|---|---|
+| Brokers | `beluga-kafka-mixed-0..2`, each controller+broker (KRaft) | `kubectl -n streaming get pods -l strimzi.io/cluster=beluga-kafka` |
+| Data volume | one 5Gi `local-path` PVC per broker, `deleteClaim: false` on the node pool, PV reclaim policy `Delete`, pinned to the node it was created on | `03-strimzi-kafka.yaml`, `kubectl get pv` |
+| Placement | at that read one broker per node (worker-2, worker-3, worker-1). **Nothing enforces it**: the node pool has no anti-affinity or topology spread, so a rebuild can put two brokers on one node | read from the cluster; no rule in the chart |
+| Replication | every topic and the internal offsets/transaction topics have RF=1; each topic has 1 partition | `03-source-topics.yaml`, `03-cdc-heartbeat-topics.yaml` |
+| Quorum | 3 controllers; losing one keeps the quorum (2 of 3), losing two does not | KRaft majority rule |
+| Listener | clients use the SCRAM-SHA-512 TLS listener 9095 | [#6](https://github.com/dasomel/beluga/issues/6) |
+
+Because RF=1, a broker's partitions exist only on its own volume. Losing the volume loses those partitions' data.
+
+## Scenarios
+
+| # | Failure | Data | Availability | Status |
+|---|---|---|---|---|
+| A | A broker pod restarts (rollout, eviction, OOM), volume intact | kept | that broker's partitions are unavailable until it is back | rolling restarts on 2026-12-19 took about 1 minute per broker (observed during the #711 and #713 rollouts, not a dedicated drill) |
+| B | One broker's volume or node is lost | that broker's partitions are **lost** | the other two brokers and the quorum stay up | **not exercised** |
+| C | Two brokers' volumes or nodes are lost at once | their partitions are lost | the controller quorum is lost, the cluster is unavailable | **not exercised**; out of scope here, escalate to the owner |
+
+## Detect
+
+Read-only; isolate the kubeconfig first (see `AGENTS.md`).
+
+```bash
+kubectl -n streaming get kafka beluga-kafka -o jsonpath='{.status.conditions}'
+kubectl -n streaming get pods -l strimzi.io/cluster=beluga-kafka -o wide
+kubectl -n streaming get kafkatopic
+tests/02-ingest-cdc.sh       # PostgreSQL change reaches Kafka through Debezium
+tests/03-stream-iceberg.sh   # Kafka to Flink to an Iceberg table, queried through Trino
+tests/48-kafka-tls-negative.sh  # the TLS listener still rejects what it must
+```
+
+Do not run the Kafka JVM CLIs (`kafka-topics.sh` and similar) inside a broker: that has OOM-killed a 2Gi broker before.
+Use the `KafkaTopic` resources, or `scripts/common/kafka_probe.py` streamed into the `clickstream-gen` pod.
+
+## A. Broker pod restart, volume intact
+
+1. Wait. The pod keeps its PVC and rejoins. Check `Kafka` `Ready` and that the pod is `Running`.
+2. Flink sources resume from committed group offsets, and Debezium resumes from its stored offsets, so nothing is
+   replayed from scratch. Run `tests/02` and `tests/03` once the broker is back.
+3. If a broker does not return within a few minutes, read `kubectl -n streaming describe pod <broker>` and the PVC
+   (`kubectl -n streaming get pvc`) before doing anything else. A pod stuck `Pending` usually means its PV's node is
+   down or full, which is scenario B.
+
+## B. One broker's volume or node is lost
+
+**Procedure only, not exercised.** Decide first what is lost: which topics had their single partition on that broker.
+That mapping is not recorded anywhere in the repository; read it from Kafka metadata with `kafka_probe.py`, not from a
+broker shell.
+
+What is replayable, from the chart:
+
+| Data | Replayable? | Basis |
+|---|---|---|
+| `cdc.shop.public.orders`, `cdc.shop.public.customers`, `cdc.shop.public.cdc_heartbeat` | from PostgreSQL | Debezium `shop-cdc` uses `snapshot.mode: when_needed` and replication slot `beluga_shop_slot` |
+| `events.clickstream` | **no** | synthetic generator output, produced once; lost records are not regenerated |
+| Iceberg tables in SeaweedFS | already durable | Flink commits on checkpoints (30 s), independent of broker volumes |
+| Connector offsets and consumer group offsets | **lost with their broker** if they lived there | internal topics are RF=1 as well |
+
+Steps, each to be confirmed on a throwaway cluster before relying on it:
+
+1. Stop making it worse: do not delete the `Kafka` or `KafkaNodePool` resources and do not remove PVCs of the healthy
+   brokers.
+2. Restore a node or volume for the lost broker (Kubernetes side). Whether Strimzi brings a broker back cleanly on an
+   empty volume with the same node ID is **not verified here**; check the Strimzi documentation for the installed version
+   (1.1.0) and test it before the first real loss.
+3. After the broker is back, check which topics lost data and how Debezium and the Flink sources behave. Two outcomes
+   are **unverified**: whether Debezium re-snapshots cleanly with `when_needed` when its offsets topic was lost, and
+   whether the Flink sources fall back to `earliest` and write duplicates into the Iceberg tables.
+4. Run `tests/02`, `tests/03` and `tests/48`, then compare Iceberg row counts against PostgreSQL for the
+   CDC tables.
+
+## Open questions this runbook cannot answer yet
+
+- RTO and RPO for Kafka are not defined ([ha-dr-objectives](../ha-dr-objectives.md), D6 is a proposal, not a decision).
+- Whether a scenario B drill is acceptable on the shared lab: it deletes a broker's data and pauses the pipeline, so it
+  needs owner approval.
+- Making brokers spread across nodes (anti-affinity) and raising RF to 3 with `min.insync.replicas` 2 would turn
+  scenario B from data loss into a restart; that is the HA profile in [ha-dr-objectives](../ha-dr-objectives.md).
