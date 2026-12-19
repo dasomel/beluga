@@ -37,8 +37,8 @@ make clean      # .kube/ 캐시 삭제
    생성·삭제를 허용하는 `RESTORE_DRILL=1` 없이는 건너뛴다. 건너뛴 테스트의 경로는
    전체 성공으로 증명되지 않는다. 04/05는 Running 파드만 확인한다(Trino; Airflow/Superset).
    실제 Trino 행 조회·DAG 로드/import 오류 검사는 라이브 검증 후 후속 반영할 예정이다.
-   33은 인증·인가 없는 평문 localhost:9092(strimzi.aclAuthorizer/oauthListener/listenerTls 확인)와
-   시드 고객 alice@beluga.local을 요구한다.
+   33은 clickstream-gen 안의 `scripts/common/kafka_probe.py`로 SCRAM-over-TLS 리스너에서 Kafka를 읽으므로
+   생성기의 KafkaUser가 필요하고(ACL 프로파일은 읽을 수 있는 범위를 제한한다), 시드 고객 alice@beluga.local을 요구한다.
    라이브 테스트는 fail-closed다: 레퍼런스가 아닌 클러스터는 `EXPECTED_NODES=<n>`(기본 4, 단일 노드
    colima/k3s는 `EXPECTED_NODES=1`)을 지정한다. 테스트 03은 `flink-cluster` FlinkDeployment가 있는데
    Running JobManager나 RUNNING 잡이 없으면 건너뛰지 않고 실패하며, 테스트 10의 3단계는 macOS curl이
@@ -103,6 +103,7 @@ make clean      # .kube/ 캐시 삭제
 | `45-iam-netpol.sh` | `iam` default-deny: SSO, LDAP, 인가, 차단 흐름(#125, D-NP-IAM-1) |
 | `46-platform-system-netpol.sh` | `platform-system` default-deny: 모든 게이트웨이 호스트, SSO 헤어핀, manager, 감사 DB, 차단 흐름(#125, D-NP-PS-1) |
 | `47-storage-netpol.sh` | `storage` default-deny: 허용 규칙마다 라이브 프로브(SeaweedFS 클라이언트, 훅, 백업 follower, 메트릭, 복구 드릴)와 차단 흐름(#125 T-011) |
+| `48-kafka-tls-negative.sh` | Kafka TLS/인증 fail-closed: 생성기의 SCRAM 자격은 동작(대조군)하고, TLS 포트로의 평문, SASL 없는 TLS, 틀린 비밀번호, 없는 사용자, 신뢰하지 않는 CA, 제거된 9092는 모두 거부된다(#6) |
 
 33은 클러스터 내부 경로와 격리한 kubeconfig를 사용하며 INSERT 전 Kafka 파티션 오프셋을
 기록하고 종료·시그널 시 원천 표식 행 정리를 시도한다. Kafka 폴링 창은 90초,

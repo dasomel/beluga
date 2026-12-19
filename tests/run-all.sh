@@ -58,6 +58,7 @@ bash "${SCRIPT_DIR}/44-argocd-netpol.sh"
 bash "${SCRIPT_DIR}/45-iam-netpol.sh"
 bash "${SCRIPT_DIR}/46-platform-system-netpol.sh"
 bash "${SCRIPT_DIR}/47-storage-netpol.sh"
+bash "${SCRIPT_DIR}/48-kafka-tls-negative.sh"
 
 
 log_success "=========================================================="

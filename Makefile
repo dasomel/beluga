@@ -109,6 +109,7 @@ validate:
 	python3 tests/test_opensearch_pvc.py
 	python3 tests/test_trino_opa_policy.py
 	python3 tests/test_kafka_tls_listener.py
+	python3 tests/test_kafka_tls_negative.py
 	python3 tests/test_flink_sql_submit_guard.py
 	python3 tests/test_connect_liveness.py
 	python3 tests/test_debezium_secret_ref.py
