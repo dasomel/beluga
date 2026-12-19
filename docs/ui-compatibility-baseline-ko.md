@@ -71,7 +71,7 @@
 
 ## 5. 열린 항목 (있는 그대로의 상태)
 
-- **자동 접근성 검사는 아직 없다.** axe-core 스모크 테스트는 먼저 라이선스 검토가 필요하다: axe-core는 MPL-2.0이다. `manager/`의 npm 의존성은 `manager/policies/license-policy.json`(승인: 0BSD, Apache-2.0, BSD-2-Clause, BSD-3-Clause, CC0-1.0, ISC, MIT. 예외 없음)이 규율하고 `manager/scripts/ci/check-license-policy.mjs`가 설치된 프로덕션 의존성을 검사한다(개발 전용 의존성은 이 스크립트가 검사하지 않으므로, axe-core를 devDependency로 두려면 조용히 통과시키지 말고 소유자의 명시적 결정이 필요하다). `policies/license-policy.yaml`은 `VERSIONS.md` 플랫폼 컴포넌트용 별도 정책이며 여기에도 MPL-2.0은 없다. 이 변경은 의존성을 추가하지 않았다.
+- **자동 접근성 스모크(axe-core).** `manager/packages/web/src/a11y.axe.test.tsx`가 `npm test`의 일부로 jsdom에서 `DataTable`과 `StatusBadge`(en-US, ko-KR)에 axe-core를 실행한다. jsdom에는 레이아웃 엔진이 없어 `color-contrast` 규칙은 끄며, 색 대비·포커스 가시성·실제 브라우저 동작은 수동 점검으로 남는다([RELEASING-ko.md](../RELEASING-ko.md)). **소유자 라이선스 결정(2026-12-19):** axe-core 4.14.1은 MPL-2.0이며 `@beluga-manager/web`의 `devDependency`로만, 수정 없이, 번들·재배포 없이 허용한다. `manager/policies/license-policy.json`은 그대로이고(MPL-2.0 없음, 예외 없음) `check-license-policy.mjs`는 프로덕션 의존성만 검사하므로 배포 의존성 트리의 MPL-2.0은 계속 차단된다. axe-core를 `dependencies`로 옮기거나 수정하거나 배포하려면 새 결정이 필요하다. `policies/license-policy.yaml`은 `VERSIONS.md` 플랫폼 컴포넌트용 별도 정책이며 영향을 받지 않는다.
 - **실제 브라우저 점검 기록이 없다.** `manager/docs/IMPLEMENTATION-STATUS.md`는 토폴로지 그래프가 실제 브라우저에서 검증되지 않았고(키보드 핸들러, 스크린 리더 출력, 200% 확대, 터치; 99행 부근), `packages/web` 테스트가 Vitest `node` 환경에서 돌며 DOM·E2E 커버리지가 없어 상호작용 회귀는 커밋 메시지에 기록된 수동 또는 headless-Chrome 점검으로만 잡힌다고 적는다(112-114행 부근, 보관된 저장소의 이슈 `dasomel/beluga-manager#30`).
 - 브라우저/뷰포트 기준선(1절)은 소유자 확정을 기다린다.
 - 2절에서 "검증하지 않음"으로 표시한 업스트림 UI 제한은 확인하지 않았다.
