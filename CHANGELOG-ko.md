@@ -13,6 +13,7 @@
 
 ### Added
 
+- `docs/runbooks/seaweedfs-recovery-ko.md`: #32의 SeaweedFS 복구 시나리오(2026-12-19 라이브 조회 기준으로 어느 버킷이 노드 밖에 복사되고 어느 것이 아닌지: `beluga-lake`는 사본이 없음; 원천에서 재구성 가능한 것; 되돌려 복사 절차 안내). 차트와 읽기 전용 조회를 근거로 썼으며 훈련은 실행하지 않았고, 버킷 손실 뒤 Lakekeeper/Trino 동작은 미검증으로 표시했다. `docs/ha-dr-objectives-ko.md`: Kafka 브로커 배치 행에 2026-12-19 상태를 반영했다.
 - `docs/runbooks/identity-recovery-ko.md`: #32의 Keycloak·OpenLDAP 복구 시나리오(신원 상태 위치, 백업되는 것과 안 되는 것, 디렉터리를 다시 만드는 Job 체인, 2026-12-19 `tests/22` 기준선). 차트와 라이브 조회를 근거로 썼으며 훈련은 실행하지 않았고, Keycloak DB가 살아 있는 경우는 미검증으로 표시했다.
 - **stream:** `scripts/common/kafka_probe.py placement <topic>...`는 각 파티션의 리더와 레플리카가 어느 브로커인지 출력한다(읽기 전용 메타데이터 요청, 없는 토픽이나 파티션 오류에서는 실패). Kafka 브로커 손실 런북에 2026-12-19 라이브 배치를 기록했다: 내부 offsets 토픽과 Debezium Connect 저장 토픽은 세 브로커에 분산돼 있어 브로커 하나를 잃으면 커넥터·컨슈머 그룹 오프셋 일부도 함께 잃는다(#32).
 - `docs/runbooks/kafka-broker-loss-ko.md`: #32의 Kafka 브로커 손실 시나리오(볼륨이 남은 파드 재시작, 브로커 하나의 볼륨 손실, 둘 손실)와 RF=1 데이터 손실 사실, 재생 가능한 것, 미검증 단계를 담았다. 차트와 라이브 조회를 근거로 썼으며 훈련은 실행하지 않았다.

@@ -45,5 +45,7 @@ to the backup path, the storage layout or the bootstrap order.
   drill: topics are RF=1, so a lost broker volume loses data, and a drill needs owner approval (it deletes broker data).
 - Identity (Keycloak, OpenLDAP) recovery has a runbook ([identity-recovery](runbooks/identity-recovery.md)) but no drill; neither the
   directory nor the credential Secrets are backed up, and a drill deletes identity data (owner approval).
-- Not exercised yet: object-storage (SeaweedFS) restore, control-plane node loss, GitOps-state recovery without the original `.kube`/credentials, and recovery-time measurement of a
+- Object-storage (SeaweedFS) recovery has a runbook ([seaweedfs-recovery](runbooks/seaweedfs-recovery.md)) but no drill: `beluga-lake` has no copy, and the
+  restore of the backup buckets from the off-node copy was never run (T10); a drill deletes the primary's data (owner approval).
+- Not exercised yet: control-plane node loss, GitOps-state recovery without the original `.kube`/credentials, and recovery-time measurement of a
   whole-platform rebuild. Each needs a runbook and a measured entry here before [#32](https://github.com/dasomel/beluga/issues/32) can close.

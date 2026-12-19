@@ -264,7 +264,7 @@ skips the switch only when nothing was written, so manager-db's RPO is the same 
 | RPO/RTO documented | **Partly done (2026-12-01)** | learning-profile PostgreSQL baseline measured and recorded (4.2a); other tiers and the production profile still open |
 | No unintended single-instance critical datastore in a production profile | **Open** | no production-style HA values exist; every datastore is one instance (2.1) |
 | PostgreSQL failover demonstrated | **Open** | `instances: 1`; no failover possible |
-| Kafka survives loss of an eligible broker | **Open** | 3 brokers but RF 1: any broker loss makes its partitions unavailable; brokers 0 and 2 share a node (L3), so one node loss removes two of three controllers/brokers |
+| Kafka survives loss of an eligible broker | **Open** | 3 brokers but RF 1: any broker loss makes its partitions unavailable; brokers 0 and 2 shared a node on 2026-10-07 (L3), so one node loss removed two of three controllers/brokers. On 2026-12-19 the brokers were one per node, but nothing enforces it ([kafka-broker-loss](runbooks/kafka-broker-loss.md)) |
 | Backup/restore from a clean cluster | **Partly done (2026-12-01)** | PostgreSQL restore from the object store demonstrated in the same cluster (U3); an off-node copy of the backups is in place (D-DR-2, 2.5; restore from it not exercised); a clean-cluster rebuild and an off-cluster target remain (`manager-db` backups, U6, live since 2026-12-02) |
 | Repeatable recovery verification | **Done for PostgreSQL (2026-12-01)** | `tests/34-postgres-restore-verify.sh` (U3); other datastores open |
 
