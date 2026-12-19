@@ -46,8 +46,9 @@
 #     JobManager REST; the Kafka probe the tests run in clickstream-gen uses that pod's own Kafka egress); the bootstrap script's Connect call runs on the host. Kubelet probes (Connect 8083, entity operator 8080/8081, the
 #     operators' health ports) come from the node and are not subject to these policies.
 # Strimzi also generates its own ingress NetworkPolicies for the brokers (beluga-kafka-network-policy-kafka)
-# and the entity operator; they are additive with these and admit every source on the client listener ports
-# (no networkPolicyPeers on the listeners): see the runbook's residual risk.
+# and the entity operator; they are additive with these. The client listeners carry networkPolicyPeers (the same
+# clients kafka-ingress admits, 03-strimzi-kafka.yaml), so the brokers' client ports are no longer any-source;
+# the entity operator's health ports still are: see the runbook's residual risk.
 # Ordering: the allows are sync-wave -3, the default-deny -2 (namespaces -5, LimitRanges -4, Kafka,
 # FlinkDeployment and Deployments 0, hooks 1), so ArgoCD applies every allow before the deny. The operators are
 # already running when this chart syncs; their API egress is in place one wave before the deny.

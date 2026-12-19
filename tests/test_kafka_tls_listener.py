@@ -142,6 +142,10 @@ class KafkaTlsListenerTest(unittest.TestCase):
 
     def test_default_has_the_tls_listener_and_no_plain_listener(self):
         found = listeners(self.docs)
+        # networkPolicyPeers (D-NP-STR-1 residual): Strimzi's own policy admits only the three clients, not any source.
+        peers = found["tls"].pop("networkPolicyPeers")
+        self.assertEqual({p["podSelector"]["matchLabels"]["app"] for p in peers},
+                         {"clickstream-gen", "debezium-connect", "flink-cluster"})
         self.assertEqual(found["tls"], {"name": "tls", "port": 9095, "type": "internal", "tls": True,
                                         "authentication": {"type": "scram-sha-512"}})
         # D-KTLS-5c: no plaintext listener in the default profile.
@@ -181,7 +185,9 @@ class KafkaTlsListenerTest(unittest.TestCase):
         docs = render("--set", "strimzi.scramTlsListener.enabled=false")
         self.assertNotIn("tls", listeners(docs))
         # The explicit insecure dev profile is the only place the plain listener renders.
-        self.assertEqual(listeners(docs)["plain"], {"name": "plain", "port": 9092, "type": "internal", "tls": False})
+        plain = dict(listeners(docs)["plain"])
+        self.assertEqual(len(plain.pop("networkPolicyPeers")), 3)
+        self.assertEqual(plain, {"name": "plain", "port": 9092, "type": "internal", "tls": False})
         self.assertIsNone(one(docs, "KafkaUser", "clickstream-gen"))
         env, container = producer_env(docs)
         self.assertEqual(env["KAFKA_BOOTSTRAP"]["value"], "beluga-kafka-kafka-bootstrap:9092")

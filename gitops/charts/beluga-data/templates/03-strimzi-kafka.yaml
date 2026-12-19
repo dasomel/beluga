@@ -89,6 +89,19 @@ spec:
         port: 9092
         type: internal
         tls: {{ .Values.strimzi.listenerTls | default false }}
+        # D-NP-STR-1 residual (#125, #6): without peers Strimzi's generated policy admits ANY source on this port, so a pod in
+        # a namespace without an egress deny (default, iam, platform-system) could reach the brokers. The peers match the
+        # clients admitted by kafka-ingress (03b-streaming-network-policy.yaml); same namespace only (podSelector).
+        networkPolicyPeers:
+          - podSelector:
+              matchLabels:
+                app: clickstream-gen
+          - podSelector:
+              matchLabels:
+                app: debezium-connect
+          - podSelector:
+              matchLabels:
+                app: flink-cluster
       {{- end }}
       {{- if .Values.strimzi.scramTlsListener.enabled }}
       # D-KTLS-1 (#6): 내부 TLS 리스너 + SCRAM-SHA-512. 평문 9092와 나란히 두고 클라이언트를 하나씩 옮긴다.
@@ -104,6 +117,19 @@ spec:
         tls: true
         authentication:
           type: scram-sha-512
+        # D-NP-STR-1 residual (#125, #6): without peers Strimzi's generated policy admits ANY source on this port, so a pod in
+        # a namespace without an egress deny (default, iam, platform-system) could reach the brokers. The peers match the
+        # clients admitted by kafka-ingress (03b-streaming-network-policy.yaml); same namespace only (podSelector).
+        networkPolicyPeers:
+          - podSelector:
+              matchLabels:
+                app: clickstream-gen
+          - podSelector:
+              matchLabels:
+                app: debezium-connect
+          - podSelector:
+              matchLabels:
+                app: flink-cluster
       {{- end }}
       {{- if .Values.strimzi.externalListenerEnabled }}
       # D22 / D24: 외부 NodePort 리스너 — 기본 비활성화, 명시적 opt-in 시에만 노출.
