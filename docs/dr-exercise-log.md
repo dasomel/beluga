@@ -37,7 +37,7 @@ to the backup path, the storage layout or the bootstrap order.
 
 ## 4. Open deviations (no corrective action finished)
 
-- The PostgreSQL backups have an off-node, byte-identical copy (row of 2026-12-19; design in [ha-dr-objectives](ha-dr-objectives.md)
+- The PostgreSQL backups have an off-node copy verified by object sizes and a base-backup MD5 (row of 2026-12-19; design in [ha-dr-objectives](ha-dr-objectives.md)
   section 2.5), but the primary SeaweedFS and postgres-main still share a node, no restore was run from the copy, and a node-loss
   exercise is **not run** (destructive; needs owner approval).
 - Not exercised yet: Kafka broker loss (topics are RF=1), object-storage (SeaweedFS) restore, control-plane node loss, identity

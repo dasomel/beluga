@@ -36,7 +36,7 @@
 
 ## 4. 열린 편차(시정 조치 미완료)
 
-- PostgreSQL 백업에는 노드 밖의 바이트 동일 사본이 있다(2026-12-19 행, 설계는 [ha-dr-objectives-ko](ha-dr-objectives-ko.md)
+- PostgreSQL 백업에는 노드 밖 사본이 있다(객체 크기와 베이스 백업 MD5로 검증)(2026-12-19 행, 설계는 [ha-dr-objectives-ko](ha-dr-objectives-ko.md)
   2.5절). 그러나 주 SeaweedFS와 postgres-main은 여전히 한 노드를 공유하고, 사본에서 복구한 적은 없으며, 노드 손실 훈련은
   **실행하지 않았다**(파괴적이며 소유자 승인이 필요).
 - 아직 훈련하지 않은 것: Kafka 브로커 손실(토픽 RF=1), 객체 스토리지(SeaweedFS) 복구, 컨트롤 플레인 노드 손실, ID(Keycloak,
