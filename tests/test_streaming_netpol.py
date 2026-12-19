@@ -283,6 +283,16 @@ class StreamingNetpolRender(unittest.TestCase):
                 tls = by_kind(docs, "Kafka")["beluga-kafka"]["spec"]["kafka"]["listeners"]
                 listener_ports = {listener["port"] for listener in tls}
                 self.assertLessEqual({port for _, port in clients}, listener_ports)
+                # Strimzi's generated policy admits any source on a client listener without networkPolicyPeers
+                # (the residual risk in the runbook): every client listener names exactly the clients kafka-ingress admits.
+                for listener in tls:
+                    if listener["port"] not in {port for _, port in clients}:
+                        continue
+                    peers = {tuple(sorted(peer["podSelector"]["matchLabels"].items()))
+                             for peer in listener.get("networkPolicyPeers", [])}
+                    self.assertTrue(all(set(peer) and "namespaceSelector" not in str(peer) for peer in peers))
+                    self.assertEqual(peers, {labels for labels, port in clients if port == listener["port"]},
+                                     listener["name"])
 
     def test_connect_and_flink_rest_callers(self):
         platform = callers(self.platform, FLINK_REST)

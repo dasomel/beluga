@@ -105,13 +105,13 @@ clickstream-gen의 인덱스 호스트 2개를 제외한 `streaming` 파드의 �
 
 ## 잔여 위험
 
-- **Strimzi가 생성하는 정책이 더 넓다.** Strimzi 오퍼레이터는 `beluga-kafka-network-policy-kafka`와
-  `beluga-kafka-entity-operator`를 직접 만든다(git에 없고 ArgoCD가 prune하지 않음). NetworkPolicy는 합산되므로 그
-  규칙이 클라이언트 리스너 9092·9095(그리고 엔티티 오퍼레이터 헬스 포트 8080/8081)에 **모든 출발지**를 계속
-  허용한다. streaming deny 아래에서 목록에 없는 `streaming` 파드는 egress가 막혀 그곳으로 보낼 수 없지만, egress
-  deny가 없는 네임스페이스(`iam`, `platform-system`, `default`)의 파드는 여전히 9092/9095로 브로커에 닿는다.
-  9090/9091/8443은 Strimzi 자체 피어로 제한된다. 후속: `Kafka beluga-kafka`의 `plain`·`tls` 리스너에
-  `networkPolicyPeers`를 설정한다(브로커 롤 여부를 먼저 실측). 그러면 Strimzi 생성 규칙이 `kafka-ingress`와 같아진다.
+- **Strimzi가 생성하는 정책.** Strimzi 오퍼레이터는 `beluga-kafka-network-policy-kafka`와
+  `beluga-kafka-entity-operator`를 직접 만든다(git에 없고 ArgoCD가 prune하지 않음). NetworkPolicy는 합산된다. 해소:
+  `Kafka beluga-kafka`의 클라이언트 리스너(`tls`, 개발 프로파일에서는 `plain`)에 이제 `networkPolicyPeers`
+  (clickstream-gen, debezium-connect, flink-cluster, 같은 네임스페이스)가 있어 Strimzi의 9095(9092) 규칙은 더 이상
+  모든 출발지를 허용하지 않고 `kafka-ingress`와 같다. `tests/42`가 `default` 파드가 그곳에서 드롭되는지 검증한다.
+  git보다 넓게 남은 것: 엔티티 오퍼레이터 헬스 포트 8080/8081은 모든 출발지를 허용한다. 9090/9091/8443은
+  Strimzi 자체 피어로 제한된다.
 - 옵트인 모드: `strimzi.externalListenerEnabled`(NodePort 9094)는 Strimzi 생성 정책만 허용한다.
   `strimzi.opaAuthorizer`는 이 저장소에 OPA URL이 없어 여기서 egress를 받지 않는다.
 - deny 전에 시작한 파드는 기존 연결을 유지한다(Cilium conntrack). 모든 장기 실행 파드가 deny 아래에서 재시작해야

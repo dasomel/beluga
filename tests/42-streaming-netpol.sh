@@ -17,8 +17,8 @@
 #   ingress: a pod in `default` and an unlabeled pod in `streaming` reach none of the Kafka internal ports
 #     (9090/9091/8443), Connect 8083 or the JobManager (8081/6123/9249); the unlabeled pod has no egress beyond
 #     DNS; a stand-in with the hook label app=debezium-register-shop reaches Connect 8083 and nothing else.
-#   Reported, not asserted: `default` -> Kafka 9092/9095, admitted by Strimzi's own generated policy (residual
-#     risk in docs/runbooks/streaming-network-policy.md).
+#   `default` -> the Kafka client listener (9095, or 9092 in the dev profile) is dropped: the listeners carry
+#     networkPolicyPeers, so Strimzi's generated policy no longer admits any source (D-NP-STR-1 residual closed).
 # Restart-aware: a pod older than the deny fails the run with its restart command (a broker roll makes RF=1
 # partitions briefly unavailable, so this script never restarts anything itself).
 # Writes: three throwaway curl pods (label purpose=tmp-netpol-check; one in `default`, two in `streaming`) and a
@@ -437,12 +437,7 @@ expect_blocked "hook stand-in -> 1.1.1.1:443" "$(curl_exit "${NS}" str-netpol-ho
 # D-KTLS-5c: with the TLS listener there is no 9092 listener at all, so only the TLS port is probed.
 if [[ -n "${TLS_PORT}" ]]; then CLIENT_PORTS=("${TLS_PORT}"); else CLIENT_PORTS=(9092); fi
 for port in "${CLIENT_PORTS[@]}"; do
-  rc="$(curl_exit default str-netpol-default "http://${BROKER_IP}:${port}/")"
-  if [[ "${rc}" -eq 28 ]]; then
-    log_info "residual check: default -> broker ${port} dropped (Strimzi listener peers restricted)."
-  else
-    log_warn "residual risk: default -> broker ${port} connects (Strimzi's generated policy admits any source on the client listeners; see the runbook)."
-  fi
+  expect_blocked "default -> broker ${port} (listener networkPolicyPeers)" "$(curl_exit default str-netpol-default "http://${BROKER_IP}:${port}/")"
 done
 
 log_success "[TEST 42] streaming default-deny is enforced and Kafka, the operators, CDC, the generator and Flink still work."

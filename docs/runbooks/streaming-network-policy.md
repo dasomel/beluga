@@ -112,14 +112,13 @@ Jobs 1.
 
 ## Residual risk
 
-- **Strimzi's generated policies are wider.** The Strimzi operator writes `beluga-kafka-network-policy-kafka` and
-  `beluga-kafka-entity-operator` itself (not in git, not pruned by ArgoCD). NetworkPolicies are additive, so its
-  rules still admit **any source** on the client listeners 9092 and 9095 (and the entity operator's health ports
-  8080/8081). Under the streaming deny no unlisted `streaming` pod can send there (its egress is denied), but a pod
-  in a namespace without an egress deny (`iam`, `platform-system`, `default`) can still reach the brokers on
-  9092/9095. 9090/9091/8443 stay restricted by Strimzi's own peers. Follow-up: set `networkPolicyPeers` on the
-  `plain` and `tls` listeners of `Kafka beluga-kafka` (measure first whether the change rolls the brokers), which
-  makes Strimzi's generated rule match `kafka-ingress`.
+- **Strimzi's generated policies.** The Strimzi operator writes `beluga-kafka-network-policy-kafka` and
+  `beluga-kafka-entity-operator` itself (not in git, not pruned by ArgoCD). NetworkPolicies are additive. Closed:
+  the client listeners of `Kafka beluga-kafka` (`tls`, and `plain` in the dev profile) now carry `networkPolicyPeers`
+  (clickstream-gen, debezium-connect, flink-cluster; same namespace), so Strimzi's rule on 9095 (9092) is no longer
+  any-source and matches `kafka-ingress`; `tests/42` asserts that a pod in `default` is dropped there. Still wider than
+  git: the entity operator's health ports 8080/8081 admit any source; 9090/9091/8443 stay restricted by Strimzi's own
+  peers.
 - Opt-in modes: `strimzi.externalListenerEnabled` (NodePort 9094) is admitted only by Strimzi's generated policy;
   `strimzi.opaAuthorizer` has no OPA URL in this repo and gets no egress here.
 - Pods that started before the deny keep their established connections (Cilium conntrack); the deny is only proven
