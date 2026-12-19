@@ -13,6 +13,7 @@
 
 ### Added
 
+- `tests/48-kafka-tls-negative.sh`(+ clickstream-gen 안에서 순수 Python 클라이언트로 도는 `scripts/common/kafka_tls_negative.py`): Kafka TLS 리스너의 라이브 부정 검사(#6). 생성기 자신의 SCRAM 자격으로 대조군이 동작한 뒤, TLS 포트로의 평문 클라이언트, SASL 없는 TLS(익명), 틀린 비밀번호, 없는 사용자, 클러스터 CA 대신 시스템 루트, 제거된 9092는 모두 거부되어야 한다. 라이브 실행 2026-12-19: 대조군 1 + 거부 6.
 - **gitops:** 평문 Kafka 리스너(9092)는 어떤 배포 프로파일에서도 렌더되지 않는다(D-KTLS-5c, #6). 명시적 비보안 개발 프로파일 `strimzi.scramTlsListener.enabled=false`에만 남고, 브로커·클라이언트의 9092 NetworkPolicy 규칙도 함께 그 프로파일에만 있다. 기본값은 TLS 전용이며 `scripts/ci/check-kafka-listener-security.py`가 다른 프로파일의 렌더를 실패 처리한다. 라이브 반영은 브로커 3대 순차 재시작이다.
 - **gitops:** Kafka TLS 전환 D-KTLS-5b (#6): 클린 부트스트랩 이후 Flink 잡이 이미 SCRAM-over-TLS 리스너(9095)에서 돌고 있어, `strimzi.scramTlsListener.enabled`가 켜져 있는 동안 `kafka-ingress`와 `flink-cluster-egress`에서 Flink의 9092 규칙을 뺀다(플래그를 끄면 돌아온다). `tests/42`와 netpol 렌더 테스트는 JobManager의 9092가 막힌 것을 기대한다. plain 리스너 자체의 제거는 다음 단계다.
 - **docs:** UI 호환성 기준선의 브라우저/뷰포트 기준선을 소유자가 확정했다(2026-12-19): 데스크톱 Chrome·Edge·Firefox·Safari 최근 2개 안정 버전, 너비 1280 px 이상, 200% 확대, 라이트·다크, WCAG 2.2 AA. 지원 선언이며 실제 브라우저 점검 기록은 아직 없다 (#28).

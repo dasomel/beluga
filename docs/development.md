@@ -38,8 +38,7 @@ Distinguish three levels when reporting whether something works — see
    authorizes creating and deleting a throwaway PostgreSQL restore target. A suite success with skips
    does not prove those paths. Tests 04/05 only check Running pods (Trino; Airflow/Superset).
    Real Trino row queries and DAG-load/import-error checks are pending a live-verified follow-up.
-   Test 33 requires plaintext localhost:9092 without authentication/authorization
-   (check strimzi.aclAuthorizer/oauthListener/listenerTls) and seed customer alice@beluga.local.
+   Test 33 reads Kafka through `scripts/common/kafka_probe.py` in clickstream-gen on the SCRAM-over-TLS listener (needs the generator's KafkaUser; an ACL profile limits what it can read) and seeds customer alice@beluga.local.
    Live tests fail closed: set `EXPECTED_NODES=<n>` for non-reference clusters (default 4, e.g.
    `EXPECTED_NODES=1` for single-node colima/k3s); test 03 fails, not skips, when the
    `flink-cluster` FlinkDeployment exists without a Running JobManager or RUNNING job; test 10
@@ -105,6 +104,7 @@ them when reporting completion.
 | `45-iam-netpol.sh` | `iam` default-deny: SSO, LDAP, authz and denied flows (#125, D-NP-IAM-1) |
 | `46-platform-system-netpol.sh` | `platform-system` default-deny: every gateway host, SSO hairpin, manager, audit DB and denied flows (#125, D-NP-PS-1) |
 | `47-storage-netpol.sh` | `storage` default-deny: one live probe per allow (SeaweedFS clients, hooks, backup follower, metrics, restore drill) and denied flows (#125 T-011) |
+| `48-kafka-tls-negative.sh` | Kafka TLS/auth fails closed: the generator's SCRAM credentials work (control); plaintext on the TLS port, TLS without SASL, a wrong password, an unknown user, an untrusted CA and the retired 9092 are all rejected (#6) |
 
 Test 33 uses in-cluster access, isolates the supplied/repo kubeconfig, records pre-insert Kafka
 partition offsets, and always attempts source marker cleanup on exit/signals. Kafka observation
