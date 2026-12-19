@@ -13,7 +13,7 @@ volume or node loss has been exercised.** Every step below says whether it was o
 | Brokers | `beluga-kafka-mixed-0..2`, each controller+broker (KRaft) | `kubectl -n streaming get pods -l strimzi.io/cluster=beluga-kafka` |
 | Data volume | one 5Gi `local-path` PVC per broker, `deleteClaim: false` on the node pool, PV reclaim policy `Delete`, pinned to the node it was created on | `03-strimzi-kafka.yaml`, `kubectl get pv` |
 | Placement | at that read one broker per node (worker-2, worker-3, worker-1). **Nothing enforces it**: the node pool has no anti-affinity or topology spread, so a rebuild can put two brokers on one node | read from the cluster; no rule in the chart |
-| Replication | every topic and the internal offsets/transaction topics have RF=1; each topic has 1 partition | `03-source-topics.yaml`, `03-cdc-heartbeat-topics.yaml` |
+| Replication | the five declared `KafkaTopic`s have RF=1 and 1 partition; the internal offsets/transaction topics and the Debezium Connect storage topics are RF=1 too, but their partition counts are not set in the chart, so they can spread over all three brokers | `03-source-topics.yaml`, `03-cdc-heartbeat-topics.yaml` |
 | Quorum | 3 controllers; losing one keeps the quorum (2 of 3), losing two does not | KRaft majority rule |
 | Listener | clients use the SCRAM-SHA-512 TLS listener 9095 | [#6](https://github.com/dasomel/beluga/issues/6) |
 
@@ -41,13 +41,13 @@ tests/48-kafka-tls-negative.sh  # the TLS listener still rejects what it must
 ```
 
 Do not run the Kafka JVM CLIs (`kafka-topics.sh` and similar) inside a broker: that has OOM-killed a 2Gi broker before.
-Use the `KafkaTopic` resources, or `scripts/common/kafka_probe.py` streamed into the `clickstream-gen` pod.
+Use the `KafkaTopic` resources, or `scripts/common/kafka_probe.py` streamed into the `clickstream-gen` pod (its modes are `topics`, `end-offsets`, `consume` and `topic-configs`; none shows which broker holds a partition).
 
 ## A. Broker pod restart, volume intact
 
 1. Wait. The pod keeps its PVC and rejoins. Check `Kafka` `Ready` and that the pod is `Running`.
-2. Flink sources resume from committed group offsets, and Debezium resumes from its stored offsets, so nothing is
-   replayed from scratch. Run `tests/02` and `tests/03` once the broker is back.
+2. Flink sources should resume from committed group offsets, and Debezium from its stored offsets, so nothing is
+   replayed from scratch (expected from the job configuration; not observed for a broker restart). Run `tests/02` and `tests/03` once the broker is back.
 3. If a broker does not return within a few minutes, read `kubectl -n streaming describe pod <broker>` and the PVC
    (`kubectl -n streaming get pvc`) before doing anything else. A pod stuck `Pending` usually means its PV's node is
    down or full, which is scenario B.
@@ -55,8 +55,11 @@ Use the `KafkaTopic` resources, or `scripts/common/kafka_probe.py` streamed into
 ## B. One broker's volume or node is lost
 
 **Procedure only, not exercised.** Decide first what is lost: which topics had their single partition on that broker.
-That mapping is not recorded anywhere in the repository; read it from Kafka metadata with `kafka_probe.py`, not from a
-broker shell.
+That mapping is not recorded anywhere in the repository, and `kafka_probe.py` cannot print it. It needs a metadata
+request (partition leader and replicas) from a pure-Python client run in a separate pod, not from a broker shell; no such
+read-only tool exists in the repository yet, so this first step is **unverified**. The internal offsets topics and the
+Debezium Connect storage topics may have partitions on every broker, so a lost broker can take part of the connector and
+consumer-group offsets with it.
 
 What is replayable, from the chart:
 

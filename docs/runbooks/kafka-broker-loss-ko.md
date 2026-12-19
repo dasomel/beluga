@@ -13,7 +13,7 @@
 | 브로커 | `beluga-kafka-mixed-0..2`, 각각 controller+broker(KRaft) | `kubectl -n streaming get pods -l strimzi.io/cluster=beluga-kafka` |
 | 데이터 볼륨 | 브로커당 5Gi `local-path` PVC 하나, 노드 풀 `deleteClaim: false`, PV 회수 정책 `Delete`, 만들어진 노드에 고정 | `03-strimzi-kafka.yaml`, `kubectl get pv` |
 | 배치 | 조회 시점에는 노드당 브로커 하나(worker-2, worker-3, worker-1). **강제되지 않음**: 노드 풀에 anti-affinity나 topology spread가 없어 재구축하면 한 노드에 두 브로커가 놓일 수 있음 | 클러스터 조회; 차트에 규칙 없음 |
-| 복제 | 모든 토픽과 내부 offsets/transaction 토픽이 RF=1이고, 각 토픽은 파티션 1개 | `03-source-topics.yaml`, `03-cdc-heartbeat-topics.yaml` |
+| 복제 | 선언된 `KafkaTopic` 5개는 RF=1에 파티션 1개; 내부 offsets/transaction 토픽과 Debezium Connect 저장 토픽도 RF=1이지만 파티션 수는 차트에 정해져 있지 않아 세 브로커에 퍼질 수 있음 | `03-source-topics.yaml`, `03-cdc-heartbeat-topics.yaml` |
 | 쿼럼 | controller 3개; 하나를 잃으면 쿼럼 유지(3 중 2), 둘을 잃으면 쿼럼 상실 | KRaft 과반 규칙 |
 | 리스너 | 클라이언트는 SCRAM-SHA-512 TLS 리스너 9095를 사용 | [#6](https://github.com/dasomel/beluga/issues/6) |
 
@@ -41,13 +41,13 @@ tests/48-kafka-tls-negative.sh  # TLS 리스너가 여전히 거부해야 할 �
 ```
 
 브로커 안에서 Kafka JVM CLI(`kafka-topics.sh` 등)를 실행하지 않는다. 2Gi 브로커가 OOM으로 죽은 적이 있다.
-`KafkaTopic` 리소스를 쓰거나 `scripts/common/kafka_probe.py`를 `clickstream-gen` 파드에 흘려 넣는다.
+`KafkaTopic` 리소스를 쓰거나 `scripts/common/kafka_probe.py`를 `clickstream-gen` 파드에 흘려 넣는다(모드는 `topics`, `end-offsets`, `consume`, `topic-configs`이며 어느 것도 파티션을 가진 브로커를 보여 주지 않는다).
 
 ## A. 브로커 파드 재시작, 볼륨 유지
 
 1. 기다린다. 파드는 PVC를 유지한 채 다시 합류한다. `Kafka`가 `Ready`이고 파드가 `Running`인지 확인한다.
-2. Flink 소스는 커밋된 그룹 오프셋부터, Debezium은 저장된 오프셋부터 재개하므로 처음부터 다시 읽지 않는다.
-   브로커가 돌아오면 `tests/02`와 `tests/03`을 실행한다.
+2. Flink 소스는 커밋된 그룹 오프셋부터, Debezium은 저장된 오프셋부터 재개하므로 처음부터 다시 읽지 않아야 한다(잡 설정에서
+   기대하는 동작이며 브로커 재시작에서 관찰하지는 않았다). 브로커가 돌아오면 `tests/02`와 `tests/03`을 실행한다.
 3. 브로커가 몇 분 안에 돌아오지 않으면 다른 조치 전에 `kubectl -n streaming describe pod <broker>`와 PVC
    (`kubectl -n streaming get pvc`)를 읽는다. 파드가 `Pending`에 머무르면 대개 그 PV의 노드가 내려갔거나 가득 찬
    것이며, 이는 시나리오 B다.
@@ -55,7 +55,10 @@ tests/48-kafka-tls-negative.sh  # TLS 리스너가 여전히 거부해야 할 �
 ## B. 브로커 하나의 볼륨 또는 노드 손실
 
 **절차일 뿐 실행하지 않았다.** 먼저 무엇을 잃었는지 정한다: 그 브로커에 단일 파티션이 있던 토픽이 어느 것인지.
-이 대응은 저장소 어디에도 기록돼 있지 않다. 브로커 셸이 아니라 `kafka_probe.py`로 Kafka 메타데이터에서 읽는다.
+이 대응은 저장소 어디에도 기록돼 있지 않고 `kafka_probe.py`도 출력하지 못한다. 별도 파드에서 도는 순수 Python 클라이언트의
+메타데이터 요청(파티션 리더와 레플리카)이 필요하며 브로커 셸에서 하지 않는다. 그런 읽기 전용 도구는 저장소에 아직 없어
+이 첫 단계는 **미검증**이다. 내부 offsets 토픽과 Debezium Connect 저장 토픽은 모든 브로커에 파티션이 있을 수 있어, 브로커 하나를
+잃으면 커넥터·컨슈머 그룹 오프셋 일부도 함께 잃을 수 있다.
 
 차트 기준으로 재생 가능한 것:
 
