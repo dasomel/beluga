@@ -39,7 +39,7 @@ collapsed to their workload):
 | `streaming/debezium-connect` | Kafka brokers (all three) | 9092 | `debezium-connect-egress`, `kafka-ingress` |
 | `streaming/debezium-connect` | `database/postgres-main-1` | 5432 | `debezium-connect-egress` (+ `postgres-main-ingress`, D-NP-DB-1) |
 | `streaming/clickstream-gen` | Kafka broker | 9095 | `clickstream-gen-egress`, `kafka-ingress` |
-| `streaming/flink-cluster` (JM and TMs) | Kafka brokers | 9092 | `flink-cluster-egress`, `kafka-ingress` |
+| `streaming/flink-cluster` (JM and TMs) | Kafka brokers | 9095 (9092 when the TLS listener is off) | `flink-cluster-egress`, `kafka-ingress` |
 | `streaming/flink-cluster` | `storage/seaweedfs-0` | 8333 | `flink-cluster-egress` (+ `seaweedfs-data-plane-restrict`) |
 | `streaming/flink-cluster` (TMs) | `lakehouse/lakekeeper` | 8181 | `flink-cluster-egress` (+ `lakekeeper-ingress`) |
 | `streaming/flink-cluster` (TMs) | `iam/keycloak` | 8080 | `flink-cluster-egress` (with `lakekeeper.openfga.enabled`) |

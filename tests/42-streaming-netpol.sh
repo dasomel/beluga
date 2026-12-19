@@ -316,7 +316,7 @@ done
 if kubectl -n "${NS}" get networkpolicy flink-cluster-egress -o jsonpath='{.spec.egress[*].to[*].podSelector.matchLabels.app}' | grep -qw keycloak; then
   expect_reached "JobManager -> ${KC_HOST}:8080" "$(curl_exit "${NS}" "${JM_POD}" -c flink-main-container "http://${KC_HOST}:8080/")"
 fi
-for target in "${JM_KAFKA_BLOCKED[@]}" "${PG_HOST}:5432" "${LDAP_HOST}:389" "${CONNECT}:8083" "sso.${BASE_DOMAIN}:443" "1.1.1.1:443"; do
+for target in ${JM_KAFKA_BLOCKED[@]+"${JM_KAFKA_BLOCKED[@]}"} "${PG_HOST}:5432" "${LDAP_HOST}:389" "${CONNECT}:8083" "sso.${BASE_DOMAIN}:443" "1.1.1.1:443"; do
   expect_blocked "JobManager -> ${target}" "$(curl_exit "${NS}" "${JM_POD}" -c flink-main-container "http://${target}/")"
 done
 # D-KTLS-4: with the TLS listener Connect reaches Kafka on it only and 9092 is dropped; without it, on 9092.
