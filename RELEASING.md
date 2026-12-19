@@ -74,7 +74,7 @@ up a fix. Fallback:
 
 ## UI compatibility check
 
-Manual, before tagging, because no automated browser or accessibility check exists yet (axe-core needs a license review first). Background and the proposed baseline: [UI compatibility baseline](docs/ui-compatibility-baseline.md) (issue [#28](https://github.com/dasomel/beluga/issues/28)). Record each result as observed (who, browser version, date) or "not run"; do not tick a box that was not run.
+Manual, before tagging, because no automated browser check exists yet and the automated axe-core smoke (`manager/packages/web/src/a11y.axe.test.tsx`, run by `npm test`) runs under jsdom, which has no layout engine: color contrast, focus visibility and real-browser behavior still need this manual pass. Background and the proposed baseline: [UI compatibility baseline](docs/ui-compatibility-baseline.md) (issue [#28](https://github.com/dasomel/beluga/issues/28)). Record each result as observed (who, browser version, date) or "not run"; do not tick a box that was not run.
 
 1. Browser matrix: open Beluga Manager (`https://manager.<baseDomain>`) at a width of 1280 px or more in the last two stable versions of Chrome, Edge, Firefox and Safari; sign in, visit every main view, sign out.
 2. Keyboard only: complete sign-in, navigation, a table, a dialog and the topology graph without a mouse; focus is always visible and never trapped.
