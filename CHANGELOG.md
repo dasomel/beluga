@@ -13,6 +13,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- `docs/environment-profiles.md`: the Kafka rows no longer describe plain 9092 as the default or as a baselined debt. The default render has no plaintext listener (SCRAM-SHA-512 TLS 9095); plain 9092 is the explicit insecure dev profile, and only the opt-in external 9094 listener remains debt (#6).
 - `docs/dr-exercise-log.md`: records the 2026-12-19 live run of `tests/35` (the off-node PostgreSQL backup copy on worker-1 matches the primary bucket sizes and base-backup MD5s for postgres-main and manager-db) and narrows the open deviation: the copy exists, but no restore was run from it (#32).
 - `docs/dr-exercise-log.md`: retained history of recovery exercises for #32 (PostgreSQL restore drills of 2026-12-01 and 2026-12-19 with measured restore time and recovery-point lag, the 2026-12-18/19 whole-platform rebuild), the deviations they found with their corrective PRs, and the scenarios not exercised yet. The exercise cadence is marked Proposed.
 - **gitops:** the Kafka client listeners (`tls`, and `plain` in the dev profile) carry `networkPolicyPeers` (clickstream-gen, debezium-connect, flink-cluster), so Strimzi's generated NetworkPolicy no longer admits any source on 9095 (#6, D-NP-STR-1 residual). `tests/42` now asserts that a pod in `default` is dropped there, and the render test checks the peers equal the clients `kafka-ingress` admits.
