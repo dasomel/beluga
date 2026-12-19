@@ -140,11 +140,12 @@ class KafkaTlsListenerTest(unittest.TestCase):
     def setUpClass(cls):
         cls.docs = render()
 
-    def test_tls_listener_next_to_plain(self):
+    def test_default_has_the_tls_listener_and_no_plain_listener(self):
         found = listeners(self.docs)
         self.assertEqual(found["tls"], {"name": "tls", "port": 9095, "type": "internal", "tls": True,
                                         "authentication": {"type": "scram-sha-512"}})
-        self.assertIn("plain", found)
+        # D-KTLS-5c: no plaintext listener in the default profile.
+        self.assertNotIn("plain", found)
         self.assertEqual(len({l["port"] for l in found.values()}), len(found))
 
     def test_tls_listener_survives_oauth_profile(self):
@@ -179,6 +180,8 @@ class KafkaTlsListenerTest(unittest.TestCase):
     def test_disabling_renders_the_plaintext_rollback(self):
         docs = render("--set", "strimzi.scramTlsListener.enabled=false")
         self.assertNotIn("tls", listeners(docs))
+        # The explicit insecure dev profile is the only place the plain listener renders.
+        self.assertEqual(listeners(docs)["plain"], {"name": "plain", "port": 9092, "type": "internal", "tls": False})
         self.assertIsNone(one(docs, "KafkaUser", "clickstream-gen"))
         env, container = producer_env(docs)
         self.assertEqual(env["KAFKA_BOOTSTRAP"]["value"], "beluga-kafka-kafka-bootstrap:9092")

@@ -73,13 +73,8 @@ FLINK_REST = re.compile(r"flink-cluster-rest(?:\.streaming\.svc\.cluster\.local)
 SQL_CONFIGMAP_OWNER = "flink-cluster"
 # strimzi.scramTlsListener.port (D-KTLS-1).
 TLS_PORT = 9095
-# #613: the brokers are admitted on, and may egress to, the plain listener because tests/02 and
-# scripts/ops/pipeline_e2e.py used to exec the Kafka CLI inside beluga-kafka-mixed-0 (--bootstrap-server
-# localhost:9092, then each partition leader's advertised 9092 address). Those reads moved to
-# scripts/common/kafka_probe.py in clickstream-gen (a broker JVM CLI OOMKilled a broker), and
-# tests/test_kafka_broker_cli_guard.py keeps them out, so the rule has no client left. It stays rendered until a
-# follow-up drops it (a policy change with its own live sync); delete this set with that follow-up.
-RETIRED_BROKER_PLAIN = {(BROKER, 9092)}
+# D-KTLS-5c: the plain 9092 listener, and with it the brokers' 9092 rules, exist only in the insecure dev profile
+# (strimzi.scramTlsListener.enabled=false); no shipped profile renders them.
 
 
 def render(chart, release, *args):
@@ -265,7 +260,7 @@ class StreamingNetpolRender(unittest.TestCase):
                     ((None, CO), tcp(8443)),
                 })
                 self.assertEqual(flows(nps["kafka-egress"]["spec"], "egress"),
-                                 {((None, BROKER), tcp(9090, 9091)), ((None, BROKER), tcp(9092))})
+                                 {((None, BROKER), tcp(9090, 9091))})
                 self.assertEqual(flows(nps["strimzi-operator-egress"]["spec"], "egress"),
                                  {((None, BROKER), tcp(9090, 9091, 8443))})
                 self.assertEqual(flows(nps["kafka-entity-operator-egress"]["spec"], "egress"), {((None, BROKER), tcp(9091))})
@@ -280,8 +275,8 @@ class StreamingNetpolRender(unittest.TestCase):
                 admitted = {(labels, port) for (ns, labels), p in flows(nps["kafka-ingress"]["spec"], "ingress")
                             if not p & tcp(9090, 9091, 8443) for _, port in p}
                 self.assertTrue(all(ns is None for (ns, _), _p in flows(nps["kafka-ingress"]["spec"], "ingress")))
-                self.assertEqual(admitted, clients | RETIRED_BROKER_PLAIN)
-                for client, port in clients | RETIRED_BROKER_PLAIN:
+                self.assertEqual(admitted, clients)
+                for client, port in clients:
                     egress = [np["spec"] for np in nps.values() if "Egress" in np["spec"]["policyTypes"]
                               and set(client) <= set(np["spec"]["podSelector"].get("matchLabels", {}).items())]
                     self.assertTrue(any(((None, BROKER), tcp(port)) in flows(spec, "egress") for spec in egress), client)
@@ -407,6 +402,9 @@ class StreamingNetpolRender(unittest.TestCase):
         for client in ("debezium-connect", "clickstream-gen"):
             self.assertEqual({p for (_ns, labels), p in ingress if labels == app(client)}, {tcp(9092)}, client)
         self.assertIn(((None, BROKER), tcp(9092)), flows(nps["debezium-connect-egress"]["spec"], "egress"))
+        # D-KTLS-5c: the dev profile carries the brokers' own 9092 rules; every shipped profile has none.
+        self.assertIn(((None, BROKER), tcp(9092)), flows(nps["kafka-egress"]["spec"], "egress"))
+        self.assertIn(((None, BROKER), tcp(9092)), flows(nps["kafka-ingress"]["spec"], "ingress"))
         self.assertNotIn(((None, BROKER), tcp(TLS_PORT)), flows(nps["debezium-connect-egress"]["spec"], "egress"))
 
     def test_flink_on_the_tls_listener_only_after_the_cutover(self):

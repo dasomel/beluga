@@ -60,8 +60,7 @@ Cilium 에이전트 4대 모두에서 `hubble observe --namespace streaming`(에
 서버 기동 중에 `beluga-kafka-trustbundle` Secret과 브로커별 Secret을 여러 번 읽는다. `kafka-broker-kube-apiserver-egress`가
 없으면 재시작한 브로커가 크래시 루프한다(#574 뒤 첫 브로커 롤에서 확인). 창 안에서 보이지 않았지만
 설정에서 나온 흐름: 클러스터 오퍼레이터→Kafka 에이전트 8443(브로커 롤 때만), 브로커↔브로커 9091(복제, 현재 모든
-토픽 RF=1)과 9092(클라이언트 없는 잔여 규칙: `tests/02`, `scripts/ops/pipeline_e2e.py`가 브로커 안에서 돌리던 Kafka
-CLI는 #613에서 clickstream-gen의 `scripts/common/kafka_probe.py`로 옮겼다. 후속에서 제거),
+토픽 RF=1)과 9092(TLS 리스너를 끈 개발 프로파일에만 있다. D-KTLS-5c가 모든 배포 프로파일에서 plain 리스너와 그 규칙을 제거했다),
 JM↔TM 6121/6122/6124/6125, Sync 훅 Job 2개(`debezium-register-shop`→Connect 8083, `flink-sql-submit`→Lakekeeper,
 Keycloak, JobManager 8081, S3: 마지막 동기화 때 실행), 게이트웨이와 `manager-domain-api`→JobManager 8081(UI·Manager
 파이프라인 화면이 열려 있지 않았음), clickstream-gen→`pypi.org`/`files.pythonhosted.org` 443(파드 시작 때만).
@@ -72,9 +71,9 @@ Keycloak, JobManager 8081, S3: 마지막 동기화 때 실행), 게이트웨이�
 |---|---|---|---|
 | 전체 | → `kube-system` `kube-dns` UDP/TCP 53 | `allow-cluster-dns` | 이름 해석 |
 | Kafka 노드 | ← 다른 노드·클러스터 오퍼레이터 9090; ← 그들과 엔티티 오퍼레이터 9091; ← 클러스터 오퍼레이터 8443 | `kafka-ingress` | KRaft 쿼럼, 복제·내부 클라이언트, Kafka 에이전트(Strimzi 생성 정책과 같은 피어) |
-| Kafka 노드 | ← 브로커 자신 9092; ← `clickstream-gen`(D-KTLS-2), `debezium-connect`(D-KTLS-4), `flink-cluster`(D-KTLS-5a) SCRAM TLS 포트(9095), 앞의 둘은 `strimzi.scramTlsListener.enabled=false`이면 대신 9092; `flink-cluster`도 전환(D-KTLS-5b) 이후 9095만(9092 규칙은 그 플래그를 끌 때만 있다) | `kafka-ingress` | 평문·TLS 클라이언트 리스너(`strimzi.oauthListener`면 9092 규칙 없음) |
+| Kafka 노드 | ← 브로커 자신 9092(개발 프로파일만); ← `clickstream-gen`(D-KTLS-2), `debezium-connect`(D-KTLS-4), `flink-cluster`(D-KTLS-5a) SCRAM TLS 포트(9095), 앞의 둘은 `strimzi.scramTlsListener.enabled=false`이면 대신 9092; `flink-cluster`도 전환(D-KTLS-5b) 이후 9095만(9092 규칙은 그 플래그를 끌 때만 있다) | `kafka-ingress` | 평문·TLS 클라이언트 리스너(`strimzi.oauthListener`면 9092 규칙 없음) |
 | Kafka 노드 | → Kubernetes API(기동 시에만: KRaft 스토리지 포맷 단계와 서버 기동 중 trustbundle·브로커별 Secret 조회, D-NP-STREAM-API-1) | `kafka-broker-kube-apiserver-egress` | 없으면 재시작한 브로커가 `Failed to retrieve Secret beluga-kafka-trustbundle`로 크래시 루프 |
-| Kafka 노드 | → 다른 노드 9090/9091/9092 | `kafka-egress` | 쿼럼, 복제, 9092는 #613 뒤 잔여(브로커 안 Kafka CLI 없음); `strimzi.oauthListener`면 `platform-system` `app=apisix` 443(게이트웨이 경유 JWKS)도 |
+| Kafka 노드 | → 다른 노드 9090/9091/9092 | `kafka-egress` | 쿼럼, 복제, 9092는 TLS 리스너가 없는 개발 프로파일에만(D-KTLS-5c); `strimzi.oauthListener`면 `platform-system` `app=apisix` 443(게이트웨이 경유 JWKS)도 |
 | Strimzi 클러스터 오퍼레이터 | → Kafka 노드 9090/9091/8443; Kubernetes API | `strimzi-operator-egress`, `strimzi-operator-kube-apiserver-egress` | 리컨실, admin 클라이언트, 브로커 상태 |
 | 엔티티 오퍼레이터 | → Kafka 노드 9091; Kubernetes API | `kafka-entity-operator-egress`, `kafka-entity-operator-kube-apiserver-egress` | KafkaTopic/KafkaUser 리컨실 |
 | `debezium-connect` | ← `debezium-register-shop`, 자기 자신 8083 | `debezium-connect-ingress` | 커넥터 등록, 리더로의 REST 전달 |

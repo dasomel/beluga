@@ -1,5 +1,6 @@
-{{- $plain := not .Values.strimzi.oauthListener }}
 {{- $tls := .Values.strimzi.scramTlsListener.enabled }}
+{{- /* The plain 9092 listener exists only in the explicit insecure dev profile (TLS listener off, D-KTLS-5c). */}}
+{{- $plain := and (not .Values.strimzi.oauthListener) (not $tls) }}
 {{- $tlsPort := int .Values.strimzi.scramTlsListener.port }}
 {{- /* Kafka port of the migrated clients (clickstream-gen, debezium-connect): TLS when on, else plain 9092. */}}
 {{- $clientPort := ternary $tlsPort 9092 $tls }}
@@ -439,7 +440,7 @@ spec:
           port: 6124
         - protocol: TCP
           port: 6125
-{{- if and $plain (not $tls) }}
+{{- if $plain }}
     # Plain listener: only when the SCRAM TLS listener is off (escape hatch); with it on the jobs use 9095 (D-KTLS-5b).
     - to:
         - podSelector:

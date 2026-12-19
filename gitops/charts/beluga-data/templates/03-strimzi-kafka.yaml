@@ -79,14 +79,12 @@ spec:
       type: simple
     {{- end }}
     listeners:
-      {{- if not .Values.strimzi.oauthListener }}
-      # D22 / D24: 내부 plain(9092) 리스너 — listenerTls 플래그(기본 false)로 TLS 여부 제어.
-      # 실행 중인 Flink SQL 잡(D-KTLS-5a 이전 잡 그래프)이 아래 TLS 리스너(D-KTLS-1)로 전환될 때까지
-      # (D-KTLS-5b, 소유자 승인) 평문 호환성을 유지한다. 순서: docs/kafka-tls-migration.md.
-      # clickstream-gen(D-KTLS-2), debezium-connect(D-KTLS-4), 렌더된 Flink SQL(D-KTLS-5a)은 옮겨졌다
-      # (scramTlsListener.enabled=false이면 모두 9092로 돌아온다).
-      # [주의]: oauthListener: true 시 이 리스너가 제거되어 포트 9092 바인딩이 사라지므로,
-      # 아직 9092로 실행 중인 Flink SQL 잡의 연결이 거부됩니다.
+      {{- if and (not .Values.strimzi.oauthListener) (not .Values.strimzi.scramTlsListener.enabled) }}
+      # D-KTLS-5c (#6): 내부 plain(9092) 리스너는 명시적 비보안 개발 프로파일(scramTlsListener.enabled=false)에서만
+      # 렌더된다. 기본값(TLS 리스너 켜짐)과 oauthListener 프로파일에는 평문 리스너가 없다.
+      # 모든 클라이언트(clickstream-gen, debezium-connect, Flink SQL)는 TLS 리스너(D-KTLS-1)를 쓴다.
+      # 이 프로파일은 운영 기본값이 될 수 없다: CI 게이트(scripts/ci/check-kafka-listener-security.py)가
+      # 기본 렌더에 plain이 없음을 강제한다. 순서: docs/kafka-tls-migration.md.
       - name: plain
         port: 9092
         type: internal

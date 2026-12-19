@@ -161,10 +161,11 @@ def self_test() -> None:
     assert {"KafkaUser/streaming/beluga-admin", "KafkaUser/streaming/beluga-analyst",
             "KafkaUser/streaming/beluga-engineer"} <= {item["id"] for item in inventory["customResources"]}
     # D-KTLS-1 (#6): the SCRAM-over-TLS listener "tls" is present in every profile, including OAuth.
+    # D-KTLS-5c: no profile renders the plaintext "plain" listener any more (only the insecure dev profile does).
     for profile, listener_names, authorization in (
         ("oauth", {"oauth", "tls"}, "simple"),
-        ("acl", {"plain", "tls"}, "simple"),
-        ("external", {"plain", "tls", "external"}, None),
+        ("acl", {"tls"}, "simple"),
+        ("external", {"tls", "external"}, None),
     ):
         rendered = gen.render_chart("beluga-data", gen.PROFILES[profile])
         kafka = next(doc for doc in rendered if doc["kind"] == "Kafka")

@@ -20,9 +20,9 @@ AUTH_TYPES = {"scram-sha-512", "tls", "oauth", "custom"}
 BASELINE = {
     "Kafka/streaming/beluga-kafka/listener/plain": {
         "attributes": {"name": "plain", "port": 9092, "type": "internal", "tls": False, "authentication": None},
-        "reason": "internal plain listener has tls:false and no authentication; no rendered or live client uses it any more "
-                  "(the Flink jobs run on the SCRAM TLS listener, D-KTLS-5b); it is kept only as the "
-                  "scramTlsListener.enabled=false escape hatch until it is removed (docs/kafka-tls-migration.md)",
+        "reason": "internal plain listener has tls:false and no authentication; rendered only in the explicit insecure "
+                  "dev profile (strimzi.scramTlsListener.enabled=false, D-KTLS-5c); no shipped profile has it and "
+                  "this gate fails if one does (docs/kafka-tls-migration.md)",
         "issue": "#6",
         "owner": "dasomel",
         "review_by": "2027-03-31",
@@ -40,7 +40,7 @@ REQUIRED_BASELINE_FIELDS = ("attributes", "reason", "issue", "owner", "review_by
 # TLS listener (D-KTLS-2 moved clickstream-gen, D-KTLS-4 debezium-connect, D-KTLS-5a the Flink SQL files);
 # the gate fails if a listed client stops being observed (update the set) or an unlisted one appears on 9092
 # (a regression). Empty now, so any rendered 9092 client fails the gate. The Flink jobs run on 9095 since
-# D-KTLS-5b; the plain listener's baseline entry stays until the listener itself is removed.
+# D-KTLS-5b; the plain listener is rendered only in the insecure dev profile (D-KTLS-5c), which is not checked here.
 PLAINTEXT_CLIENTS: set[str] = set()
 # A Kafka bootstrap address on the plaintext port: the short Service name or any FQDN form of it.
 PLAINTEXT_BOOTSTRAP = re.compile(r"beluga-kafka-kafka-bootstrap(?:\.streaming(?:\.svc(?:\.cluster\.local)?)?)?:9092\b")
@@ -472,24 +472,32 @@ def main() -> int:
         client_observations: dict[str, str] = {}
         all_listeners: dict[str, dict] = {}
         matrix = (
-            (False, False, False, False, None),
-            (True, True, False, False, None),
-            (True, True, True, True, False),
-            (False, False, False, False, True),
-            (False, False, True, True, True),
+            (False, False, False, False, None, None),
+            (True, True, False, False, None, None),
+            (True, True, True, True, False, None),
+            (False, False, False, False, True, None),
+            (False, False, True, True, True, None),
+            # D-KTLS-5c: the explicit insecure dev profile, the only one that renders the plain listener.
+            (False, False, False, False, None, False),
         )
-        for worker, metadata, oauth, acl, external in matrix:
+        for worker, metadata, oauth, acl, external, scram_tls in matrix:
             rendered = []
             for chart in ("beluga-platform", "beluga-data"):
-                rendered.extend(parse_resources(render(chart, worker, metadata, oauth, acl, external)))
+                rendered.extend(parse_resources(render(chart, worker, metadata, oauth, acl, external, scram_tls)))
             for resource in rendered:
                 if resource.get("kind") == "Kafka":
                     for listener in ((resource.get("spec") or {}).get("kafka") or {}).get("listeners", []):
                         if isinstance(listener, dict) and "name" in listener:
                             all_listeners[listener["name"]] = listener
+                            if listener["name"] == "plain" and scram_tls is not False:
+                                raise AssertionError(
+                                    "plain 9092 listener rendered outside the insecure dev profile "
+                                    "(strimzi.scramTlsListener.enabled=false); D-KTLS-5c removed it from every shipped profile")
             current = violations(rendered)
             rendered_violations.update(current)
-            client_observations.update(violations.last_observations)
+            if scram_tls is not False:
+                # The dev profile deliberately points every client back at 9092; only shipped profiles are checked.
+                client_observations.update(violations.last_observations)
 
         # The plaintext clients across the matrix must be exactly the known, not-yet-migrated set.
         if set(client_observations) != PLAINTEXT_CLIENTS:
