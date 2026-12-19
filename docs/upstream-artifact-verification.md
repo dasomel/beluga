@@ -1809,9 +1809,9 @@ release assets of any repository, as `ci.yml` dbt and `release.yml` release alre
 | # | Decision | Recommendation |
 |---|---|---|
 | D1 | Remove the two installer allow-list entries by `fetch_verified` of tagged installers plus exact-version selectors | Yes, first implementation task |
-| D2 | Signature verification of upstream artifacts: at bump time only, or in CI on every run | Bump time (manual), CI later |
-| D3 | Runtime pip: option A, B or C of 3.3 | A now; B/C with the offline profile |
-| D4 | Cooling period N for non-Actions version bumps | No official number; start from the existing 14 days |
+| D2 | **Approved by owner 2026-12-19 (recommended option).** Signature verification of upstream artifacts: at bump time only, or in CI on every run | Bump time (manual), CI later. CI verification stays a separate later decision |
+| D3 | **Option A approved by owner 2026-12-19 (recommended option).** Runtime pip: option A, B or C of 3.3 | A now; B/C with the offline profile (D7 is not decided by this approval) |
+| D4 | **N = 14 days approved by owner 2026-12-19 (recommended option).** Cooling period N for non-Actions version bumps | No official number; start from the existing 14 days. The policy text and any Dependabot ecosystem additions are follow-up task 9 |
 | D5 | Egress blocking scope (release only, or all workflows) | Release and validate first |
 | D6 | Whether `|| true` after verified applies stays for CNPG/Strimzi/Flink operator | Remove unless a written reason exists |
 | D7 | Whether an offline install profile is in scope now, and who maintains the bundle | Decide with the #10 and environment-profile owners; do not start before D3 |
