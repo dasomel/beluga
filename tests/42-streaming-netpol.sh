@@ -335,10 +335,11 @@ for target in "${CONNECT_BLOCKED[@]}"; do
   expect_blocked "debezium-connect -> ${target}" "$(curl_exit "${NS}" deploy/debezium-connect "http://${target}/")"
 done
 # ${API_HOST} 443: kafka-broker-kube-apiserver-egress (D-NP-STREAM-API-1, the start-up Secret reads).
-# broker -> broker 9092 is still rendered (kafka-egress) although its only users, the in-broker Kafka CLIs, are gone
-# (#613); this asserts the rendered policy until a follow-up drops that rule.
-for target in "beluga-kafka-mixed-1.beluga-kafka-kafka-brokers.streaming.svc 9090" \
-  "beluga-kafka-mixed-1.beluga-kafka-kafka-brokers.streaming.svc 9092" "${API_HOST} 443"; do
+# broker -> broker 9092 exists only in the insecure dev profile (no TLS listener; D-KTLS-5c removed the plain listener
+# and its rules everywhere else).
+BROKER_REACHED=("beluga-kafka-mixed-1.beluga-kafka-kafka-brokers.streaming.svc 9090" "${API_HOST} 443")
+if [[ -z "${TLS_PORT}" ]]; then BROKER_REACHED+=("beluga-kafka-mixed-1.beluga-kafka-kafka-brokers.streaming.svc 9092"); fi
+for target in "${BROKER_REACHED[@]}"; do
   read -r h port <<<"${target}"
   rc="$(bash_tcp beluga-kafka-mixed-0 "${h}" "${port}")"
   if [[ "${rc}" -ne 0 ]]; then log_error "broker -> ${h}:${port}: not connected (rc=${rc}; 124 = dropped)"; exit 1; fi
@@ -433,8 +434,8 @@ expect_reached "hook stand-in (app=debezium-register-shop) -> ${CONNECT}:8083" \
 expect_blocked "hook stand-in -> ${BOOTSTRAP}:9092" "$(curl_exit "${NS}" str-netpol-hook "http://${BOOTSTRAP}:9092/")"
 expect_blocked "hook stand-in -> ${JM_IP}:8081" "$(curl_exit "${NS}" str-netpol-hook "http://${JM_IP}:8081/")"
 expect_blocked "hook stand-in -> 1.1.1.1:443" "$(curl_exit "${NS}" str-netpol-hook https://1.1.1.1/)"
-CLIENT_PORTS=(9092)
-if [[ -n "${TLS_PORT}" ]]; then CLIENT_PORTS+=("${TLS_PORT}"); fi
+# D-KTLS-5c: with the TLS listener there is no 9092 listener at all, so only the TLS port is probed.
+if [[ -n "${TLS_PORT}" ]]; then CLIENT_PORTS=("${TLS_PORT}"); else CLIENT_PORTS=(9092); fi
 for port in "${CLIENT_PORTS[@]}"; do
   rc="$(curl_exit default str-netpol-default "http://${BROKER_IP}:${port}/")"
   if [[ "${rc}" -eq 28 ]]; then
