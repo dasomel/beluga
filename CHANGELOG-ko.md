@@ -13,6 +13,7 @@
 
 ### Added
 
+- **docs:** UI 호환성 기준선의 브라우저/뷰포트 기준선을 소유자가 확정했다(2026-12-19): 데스크톱 Chrome·Edge·Firefox·Safari 최근 2개 안정 버전, 너비 1280 px 이상, 200% 확대, 라이트·다크, WCAG 2.2 AA. 지원 선언이며 실제 브라우저 점검 기록은 아직 없다 (#28).
 - **docs:** #664의 소유자 결정 D2(서명 검증은 버전 상향 시), D3(런타임 pip 선택지 A), D4(쿨링 14일)를 `docs/upstream-artifact-verification-ko.md`에 기록. 구현 변경 없음(D7, D9, Dependabot 설정은 열려 있음).
 - **web:** axe-core 접근성 스모크 테스트(`a11y.axe.test.tsx`, jsdom, color-contrast 비활성)를 수정 없는 MPL-2.0 `devDependency`로 추가. 소유자 라이선스 결정은 UI 호환성 기준선에 기록하고 프로덕션 라이선스 스캔은 그대로 둔다 (#28).
 - Airflow `LocalExecutor` 워커 풀 제한: `AIRFLOW__CORE__PARALLELISM`을 기본 32 대신 4(`airflow.parallelism`)로 설정한다. 32는 워커가 필요할 때 늘어 최대 32개(각 약 170MiB, idle이어도 종료되지 않음)까지 남아 단일 airflow 컨테이너가 약 7시간 만에 1.4GiB에서 limit 2GiB OOMKill에 이르렀다(#704)

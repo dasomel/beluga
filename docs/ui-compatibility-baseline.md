@@ -1,18 +1,18 @@
-# UI Compatibility Baseline (Proposal)
+# UI Compatibility Baseline
 
 English | [한국어](ui-compatibility-baseline-ko.md)
 
 Refs issue [#28](https://github.com/dasomel/beluga/issues/28) (UI browser/viewport compatibility and accessibility baseline). Not the same issue as `dasomel/beluga-manager#28` (archived repo), which manager ADR-0003 cites for keyboard navigation and screen-reader semantics.
 
-> **Status: PROPOSAL. Documentation only.** The browser/viewport baseline in section 1 is **PROPOSED**; the owner confirms or changes it. No manifest, script or test is changed. Statements about the repository cite file paths read in this worktree. Nothing here was observed on a running cluster ("not verified live").
+> **Status: browser/viewport baseline CONFIRMED by the owner on 2026-12-19 (recommended option); the rest is documentation of observed repository state.** Documentation only. No manifest, script or test is changed. Statements about the repository cite file paths read in this worktree. Nothing here was observed on a running cluster ("not verified live").
 
-## 1. Browser and viewport baseline (PROPOSED, owner confirms)
+## 1. Browser and viewport baseline (confirmed 2026-12-19)
 
-| Item | Proposed value |
+| Item | Confirmed value |
 |---|---|
 | Browsers | The last two stable versions of Chrome, Edge, Firefox and Safari, on desktop |
 | Viewport | Width of 1280 px or more (operations console; no mobile or tablet commitment) |
-| Zoom | Usable at 200% browser zoom (WCAG 2.2 SC 1.4.4 Resize Text). SC 1.4.10 Reflow is a stricter, separate bar (320 CSS px wide, equal to 400% zoom at 1280 px); it is not proposed here and not checked |
+| Zoom | Usable at 200% browser zoom (WCAG 2.2 SC 1.4.4 Resize Text). SC 1.4.10 Reflow is a stricter, separate bar (320 CSS px wide, equal to 400% zoom at 1280 px); it is not part of the baseline and not checked |
 | Themes | Both light and dark |
 | Accessibility target | WCAG 2.2 AA |
 
@@ -73,6 +73,6 @@ The manual UI checklist is in [RELEASING.md](../RELEASING.md) ("UI compatibility
 
 - **Automated accessibility smoke (axe-core).** `manager/packages/web/src/a11y.axe.test.tsx` runs axe-core against `DataTable` and `StatusBadge` (en-US and ko-KR) under jsdom as part of `npm test`. jsdom has no layout engine, so the `color-contrast` rule is disabled there; contrast, focus visibility and real-browser behavior remain a manual pass ([RELEASING.md](../RELEASING.md)). **Owner license decision (2026-12-19):** axe-core 4.14.1 is MPL-2.0 and is admitted as a `devDependency` of `@beluga-manager/web` only, unmodified, never bundled or redistributed. `manager/policies/license-policy.json` is unchanged (still no MPL-2.0 and no exceptions): `check-license-policy.mjs` checks production dependencies only, so it keeps blocking MPL-2.0 anywhere in the shipped dependency tree. Moving axe-core to `dependencies`, modifying it, or shipping it requires a new decision. `policies/license-policy.yaml` is the separate policy for platform components in `VERSIONS.md` and is not affected.
 - **No real-browser pass is recorded.** `manager/docs/IMPLEMENTATION-STATUS.md` states the topology graph was not verified in a real browser (keyboard handler, screen-reader output, 200% zoom, touch; around line 99) and that `packages/web` tests run in Vitest's `node` environment with no DOM or E2E coverage, so interaction regressions are caught only by manual or headless-Chrome checks recorded in commit messages (around lines 112-114; issue `dasomel/beluga-manager#30` in the archived repo).
-- The browser/viewport baseline (section 1) is awaiting owner confirmation.
+- The browser/viewport baseline (section 1) is confirmed (owner, 2026-12-19). It is a support statement, not yet verified in a real browser: no browser pass is recorded (see the bullet above), and `RELEASING.md` keeps the manual checklist.
 - Upstream UI limits marked "not verified" in section 2 have not been checked.
 - Live gateway behaviour (301, login redirect, 403, session expiry, error pages) has not been observed in a browser for this document.
