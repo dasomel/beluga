@@ -13,6 +13,7 @@
 
 ### Added
 
+- `keycloak-clients` Job (#49 C2): 이미 만들어진 realm에 Keycloak 이벤트(30일 만료), 관리자 이벤트(representation 상세 제외), 임시 무차별 대입 잠금(10회 실패, 60초 증가, 최대 15분)을 각각 꺼져 있을 때만 멱등으로 켜고 재조회로 검증한다. `tests/test_keycloak_security_audit_render.py`로 검증.
 - `docs/security-incident-response-ko.md` (#49): Proposed 심각도 표, 측정된 탐지·격리 격차 분석, 증거 보존 체크리스트, 종류별 자격 증명 교체 표, 사고 기록과 종결 규칙, 시정 조치 C1-C6을 낳은 서면 점검을 담은 보안 사고 워크플로. 발견: 대부분의 보안 이벤트가 탐지되지 않고, 긴급 자격 증명 교체는 오늘 반복 가능하지 않다(`beluga_admin` 비밀번호, Keycloak 관리자, LDAP, 내부 CA에 절차가 없음). 심각도 목표, 연락처, 통지 의무는 소유자에게 남겼다.
 - `docs/runbooks/control-plane-loss-ko.md`: #32의 컨트롤 플레인(`master-1`) 손실 시나리오. 2026-12-19 조회 기준으로 데이터스토어는 내장 SQLite(`state.db`, 77 MB)이고 스냅샷이나 노드 밖 사본이 없으며, `master-1`에는 PV가 없고 조인 토큰의 `master-1` 밖 유일한 사본은 호스트에 있다. 디스크를 잃으면 Secret을 포함한 API 상태 전체를 잃는다. 훈련 없이 썼으며 워커 재조인과 옛 `local-path` 데이터 재연결은 미검증으로 표시했다.
 - `docs/runbooks/gitops-state-recovery-ko.md`: #32의 GitOps 상태 복구 시나리오(kubeconfig 손실, ArgoCD·Application 손실, `beluga-credentials` 손실, 클러스터 전체나 호스트 손실). 자격 증명과 볼륨은 Git에 없고 호스트 밖으로 복사된 것이 없어 클러스터나 호스트를 잃으면 모든 데이터와 자격 증명을 잃는다는 점을 스크립트와 읽기 전용 조회로 기록했다. 훈련 없이 썼으며 살아 있는 클러스터에서의 부트스트랩 재실행과 자격 증명 손실 경우는 미검증으로 표시했다.

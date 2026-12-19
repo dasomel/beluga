@@ -130,6 +130,7 @@ validate:
 	python3 tests/test_cert_manager_netpol.py
 	python3 tests/test_argocd_netpol.py
 	python3 tests/test_iam_netpol.py
+	python3 tests/test_keycloak_security_audit_render.py
 	python3 tests/test_platform_system_netpol.py
 	python3 tests/test_airflow_bounded_shutdown.py
 	python3 tests/test_airflow_parallelism_bound.py
