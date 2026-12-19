@@ -13,6 +13,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- `docs/runbooks/identity-recovery.md`: Keycloak and OpenLDAP recovery scenarios for #32 (where identity state lives, what is and is not backed up, the Job chain that rebuilds the directory, the 2026-12-19 `tests/22` baseline). Written from the chart and live reads; no drill was run, and the cases with a live Keycloak database are marked unverified.
 - **stream:** `scripts/common/kafka_probe.py placement <topic>...` prints which broker leads and replicates each partition (read-only metadata request, fails closed on an unknown topic or a partition error). The Kafka broker-loss runbook now records the live placement of 2026-12-19: the internal offsets topics and the Debezium Connect storage topics are spread over all three brokers, so one broker loss also takes part of the connector and consumer-group offsets (#32).
 - `docs/runbooks/kafka-broker-loss.md`: Kafka broker-loss scenarios for #32 (pod restart with the volume intact, one broker's volume lost, two lost) with the RF=1 data-loss facts, what is replayable, and which steps are unverified. Written from the chart and live reads; no drill was run.
 - `docs/environment-profiles.md`: the Kafka rows no longer describe plain 9092 as the default or as a baselined debt. The default render has no plaintext listener (SCRAM-SHA-512 TLS 9095); plain 9092 is the explicit insecure dev profile, and only the opt-in external 9094 listener remains debt (#6).

@@ -22,6 +22,7 @@
 | 2026-12-19 | PostgreSQL 복구(`postgres-main`) | main `4dc40d7`에서 `RESTORE_DRILL=1 tests/34-postgres-restore-verify.sh` | 82초 | 복구된 최신 쓰기가 T0보다 58초 전, 마지막 아카이브 WAL 54초 전(기준 900초) | 통과: DB 7개, 소스 테이블 전부 존재, `shop.orders` 1001행, `shop.customers` 양쪽 100건; 훈련 네임스페이스 삭제 |
 | 2026-12-19 | PostgreSQL 복구(`platform-system/manager-db`) | 같은 스크립트, `RESTORE_SOURCE=platform-system/manager-db` | 51초 | 마지막 아카이브 WAL 303초 전(기준 900초); 쓰기 시각은 없음 | 통과: DB 1개, 테이블 존재; 훈련 네임스페이스 삭제 |
 | 2026-12-19 | PostgreSQL 백업의 노드 밖 사본(읽기 전용) | 재구축 이후 main `d8fe4ff`에서 `tests/35-postgres-backup-copy-verify.sh` | 해당 없음(복구 없음) | 해당 없음 | 통과: 사본(`seaweedfs-backup-copy-0`)은 worker-1, 주 SeaweedFS와 postgres-main은 worker-3에서 돈다. 두 백업 버킷의 안정된 객체가 모두 같은 크기로 사본에 있고, 가장 오래된 공통 베이스 백업의 가장 큰 파일은 양쪽 MD5가 같다(postgres-main, manager-db). 사본에서 바로 복구하는 것은 훈련하지 않았다 |
+| 2026-12-19 | SSO 로그인 기준선(읽기 전용, 복구 아님) | main `4f54a2b`에서 `BELUGA_GATEWAY_IP=192.168.77.200`로 `tests/22-sso-login-e2e.sh` | 해당 없음 | 해당 없음 | 통과: Manager 로그인, `groups`에 `/admins`, 변조 토큰은 401; 신원 [런북](runbooks/identity-recovery-ko.md)의 기준선 |
 | 2026-12-18/19 | git에서 전체 플랫폼 재구축: VM 파기 후 `make up`(`scripts/up.sh`), 2회 | 클린 부트스트랩, ArgoCD가 `beluga-root`, `beluga-platform`, `beluga-data`를 동기화 | RTO로 측정하지 않음 | 해당 없음(복원한 데이터 없음, 복구가 아니라 재구축) | 2회차: 노드 4개 Ready, Running이 아닌 파드 0, Application 3개 Synced·Healthy, 라이브 테스트 01-13, 16, 18, 20, 31, 44, 46 통과. 1회차가 3절의 결함을 찾아냈다 |
 
 ## 3. 발견한 편차와 시정 조치
@@ -41,6 +42,7 @@
   **실행하지 않았다**(파괴적이며 소유자 승인이 필요).
 - Kafka 브로커 손실은 런북([kafka-broker-loss-ko](runbooks/kafka-broker-loss-ko.md), 차트와 라이브 조회를 근거로 작성)이 있지만
   훈련은 없다: 토픽이 RF=1이라 브로커 볼륨을 잃으면 데이터를 잃고, 훈련은 브로커 데이터를 지우므로 소유자 승인이 필요하다.
-- 아직 훈련하지 않은 것: 객체 스토리지(SeaweedFS) 복구, 컨트롤 플레인 노드 손실, ID(Keycloak,
-  LDAP) 복구, 원래 `.kube`·자격 증명 없는 GitOps 상태 복구, 전체 플랫폼 재구축의 복구 시간 측정. 각각 런북과 측정된 기록이
+- 신원(Keycloak, OpenLDAP) 복구는 런북([identity-recovery-ko](runbooks/identity-recovery-ko.md))이 있지만 훈련은 없다: 디렉터리도
+  자격 증명 Secret도 백업되지 않으며, 훈련은 신원 데이터를 지우므로 소유자 승인이 필요하다.
+- 아직 훈련하지 않은 것: 객체 스토리지(SeaweedFS) 복구, 컨트롤 플레인 노드 손실, 원래 `.kube`·자격 증명 없는 GitOps 상태 복구, 전체 플랫폼 재구축의 복구 시간 측정. 각각 런북과 측정된 기록이
   있어야 [#32](https://github.com/dasomel/beluga/issues/32)를 닫을 수 있다.
