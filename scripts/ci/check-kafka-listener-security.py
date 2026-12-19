@@ -20,9 +20,9 @@ AUTH_TYPES = {"scram-sha-512", "tls", "oauth", "custom"}
 BASELINE = {
     "Kafka/streaming/beluga-kafka/listener/plain": {
         "attributes": {"name": "plain", "port": 9092, "type": "internal", "tls": False, "authentication": None},
-        "reason": "internal plain listener has tls:false and no authentication; no rendered client uses it any more, "
-                  "but the Flink SQL jobs submitted before D-KTLS-5a still run on it until the owner-approved "
-                  "cutover (D-KTLS-5b), after which it is removed (docs/kafka-tls-migration.md)",
+        "reason": "internal plain listener has tls:false and no authentication; no rendered or live client uses it any more "
+                  "(the Flink jobs run on the SCRAM TLS listener, D-KTLS-5b); it is kept only as the "
+                  "scramTlsListener.enabled=false escape hatch until it is removed (docs/kafka-tls-migration.md)",
         "issue": "#6",
         "owner": "dasomel",
         "review_by": "2027-03-31",
@@ -39,9 +39,8 @@ REQUIRED_BASELINE_FIELDS = ("attributes", "reason", "issue", "owner", "review_by
 # Rendered clients still on the plaintext 9092 listener. A client leaves this set when it moves to the
 # TLS listener (D-KTLS-2 moved clickstream-gen, D-KTLS-4 debezium-connect, D-KTLS-5a the Flink SQL files);
 # the gate fails if a listed client stops being observed (update the set) or an unlisted one appears on 9092
-# (a regression). Empty now, so any rendered 9092 client fails the gate. The running Flink jobs are not a
-# rendered client (their job graph predates D-KTLS-5a), so the plain listener's baseline entry stays until
-# the D-KTLS-5b cutover.
+# (a regression). Empty now, so any rendered 9092 client fails the gate. The Flink jobs run on 9095 since
+# D-KTLS-5b; the plain listener's baseline entry stays until the listener itself is removed.
 PLAINTEXT_CLIENTS: set[str] = set()
 # A Kafka bootstrap address on the plaintext port: the short Service name or any FQDN form of it.
 PLAINTEXT_BOOTSTRAP = re.compile(r"beluga-kafka-kafka-bootstrap(?:\.streaming(?:\.svc(?:\.cluster\.local)?)?)?:9092\b")
