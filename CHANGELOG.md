@@ -13,6 +13,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- `docs/runbooks/kafka-broker-loss.md`: Kafka broker-loss scenarios for #32 (pod restart with the volume intact, one broker's volume lost, two lost) with the RF=1 data-loss facts, what is replayable, and which steps are unverified. Written from the chart and live reads; no drill was run.
 - `docs/environment-profiles.md`: the Kafka rows no longer describe plain 9092 as the default or as a baselined debt. The default render has no plaintext listener (SCRAM-SHA-512 TLS 9095); plain 9092 is the explicit insecure dev profile, and only the opt-in external 9094 listener remains debt (#6).
 - `docs/dr-exercise-log.md`: records the 2026-12-19 live run of `tests/35` (the off-node PostgreSQL backup copy on worker-1 matches the primary bucket sizes and base-backup MD5s for postgres-main and manager-db) and narrows the open deviation: the copy exists, but no restore was run from it (#32).
 - `docs/dr-exercise-log.md`: retained history of recovery exercises for #32 (PostgreSQL restore drills of 2026-12-01 and 2026-12-19 with measured restore time and recovery-point lag, the 2026-12-18/19 whole-platform rebuild), the deviations they found with their corrective PRs, and the scenarios not exercised yet. The exercise cadence is marked Proposed.

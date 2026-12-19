@@ -39,6 +39,8 @@
 - PostgreSQL 백업에는 노드 밖 사본이 있다(객체 크기와 베이스 백업 MD5로 검증)(2026-12-19 행, 설계는 [ha-dr-objectives-ko](ha-dr-objectives-ko.md)
   2.5절). 그러나 주 SeaweedFS와 postgres-main은 여전히 한 노드를 공유하고, 사본에서 복구한 적은 없으며, 노드 손실 훈련은
   **실행하지 않았다**(파괴적이며 소유자 승인이 필요).
-- 아직 훈련하지 않은 것: Kafka 브로커 손실(토픽 RF=1), 객체 스토리지(SeaweedFS) 복구, 컨트롤 플레인 노드 손실, ID(Keycloak,
+- Kafka 브로커 손실은 런북([kafka-broker-loss-ko](runbooks/kafka-broker-loss-ko.md), 차트와 라이브 조회를 근거로 작성)이 있지만
+  훈련은 없다: 토픽이 RF=1이라 브로커 볼륨을 잃으면 데이터를 잃고, 훈련은 브로커 데이터를 지우므로 소유자 승인이 필요하다.
+- 아직 훈련하지 않은 것: 객체 스토리지(SeaweedFS) 복구, 컨트롤 플레인 노드 손실, ID(Keycloak,
   LDAP) 복구, 원래 `.kube`·자격 증명 없는 GitOps 상태 복구, 전체 플랫폼 재구축의 복구 시간 측정. 각각 런북과 측정된 기록이
   있어야 [#32](https://github.com/dasomel/beluga/issues/32)를 닫을 수 있다.

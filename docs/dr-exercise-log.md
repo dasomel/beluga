@@ -40,6 +40,8 @@ to the backup path, the storage layout or the bootstrap order.
 - The PostgreSQL backups have an off-node copy verified by object sizes and a base-backup MD5 (row of 2026-12-19; design in [ha-dr-objectives](ha-dr-objectives.md)
   section 2.5), but the primary SeaweedFS and postgres-main still share a node, no restore was run from the copy, and a node-loss
   exercise is **not run** (destructive; needs owner approval).
-- Not exercised yet: Kafka broker loss (topics are RF=1), object-storage (SeaweedFS) restore, control-plane node loss, identity
+- Kafka broker loss has a runbook ([kafka-broker-loss](runbooks/kafka-broker-loss.md), written from the chart and live reads) but no
+  drill: topics are RF=1, so a lost broker volume loses data, and a drill needs owner approval (it deletes broker data).
+- Not exercised yet: object-storage (SeaweedFS) restore, control-plane node loss, identity
   (Keycloak, LDAP) recovery, GitOps-state recovery without the original `.kube`/credentials, and recovery-time measurement of a
   whole-platform rebuild. Each needs a runbook and a measured entry here before [#32](https://github.com/dasomel/beluga/issues/32) can close.

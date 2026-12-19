@@ -13,6 +13,7 @@
 
 ### Added
 
+- `docs/runbooks/kafka-broker-loss-ko.md`: #32의 Kafka 브로커 손실 시나리오(볼륨이 남은 파드 재시작, 브로커 하나의 볼륨 손실, 둘 손실)와 RF=1 데이터 손실 사실, 재생 가능한 것, 미검증 단계를 담았다. 차트와 라이브 조회를 근거로 썼으며 훈련은 실행하지 않았다.
 - `docs/environment-profiles-ko.md`: Kafka 관련 행이 더는 평문 9092를 기본값이나 baseline 부채로 설명하지 않는다. 기본 렌더에는 평문 리스너가 없고(SCRAM-SHA-512 TLS 9095), 평문 9092는 명시적 비보안 개발 프로파일이며, opt-in 외부 9094 리스너만 부채로 남는다(#6).
 - `docs/dr-exercise-log-ko.md`: 2026-12-19 `tests/35` 라이브 실행(worker-1의 노드 밖 PostgreSQL 백업 사본이 postgres-main·manager-db의 주 버킷 크기와 베이스 백업 MD5와 일치)을 기록하고 열린 편차를 좁힌다: 사본은 있으나 사본에서 복구한 적은 없다 (#32).
 - `docs/dr-exercise-log-ko.md`: #32의 복구 훈련 이력(2026-12-01과 2026-12-19 PostgreSQL 복구 훈련의 측정된 복구 시간·복구 시점 지연, 2026-12-18/19 전체 플랫폼 재구축), 훈련이 찾은 편차와 시정 PR, 아직 훈련하지 않은 시나리오. 훈련 주기는 제안으로 표시한다.
