@@ -65,7 +65,7 @@ Harden-Runner post-step 로그에 `domain not allowed: <host>`가 남는다.
 
 ## UI 호환성 점검
 
-태그 전에 수동으로 한다. 자동 브라우저 검사가 아직 없고, 자동 axe-core 스모크(`manager/packages/web/src/a11y.axe.test.tsx`, `npm test`로 실행)는 레이아웃 엔진이 없는 jsdom에서 돌기 때문이다. 색 대비·포커스 가시성·실제 브라우저 동작은 여전히 이 수동 점검이 필요하다. 배경과 제안 기준선: [UI 호환성 기준선](docs/ui-compatibility-baseline-ko.md) (이슈 [#28](https://github.com/dasomel/beluga/issues/28)). 각 결과는 관찰됨(누가, 브라우저 버전, 날짜) 또는 "미실행"으로 기록하고, 실행하지 않은 항목에 체크하지 않는다.
+태그 전에 수동으로 한다. 자동 브라우저 검사가 아직 없고, 자동 axe-core 스모크(`manager/packages/web/src/a11y.axe.test.tsx`, `npm test`로 실행)는 레이아웃 엔진이 없는 jsdom에서 돌기 때문이다. 색 대비·포커스 가시성·실제 브라우저 동작은 여전히 이 수동 점검이 필요하다. 배경과 확정된 기준선: [UI 호환성 기준선](docs/ui-compatibility-baseline-ko.md) (이슈 [#28](https://github.com/dasomel/beluga/issues/28)). 각 결과는 관찰됨(누가, 브라우저 버전, 날짜) 또는 "미실행"으로 기록하고, 실행하지 않은 항목에 체크하지 않는다.
 
 1. 브라우저 매트릭스: Chrome, Edge, Firefox, Safari의 최근 안정 버전 2개에서 너비 1280 px 이상으로 Beluga Manager(`https://manager.<baseDomain>`)를 열어 로그인하고 모든 주요 화면을 방문한 뒤 로그아웃한다.
 2. 키보드만: 마우스 없이 로그인, 탐색, 테이블, 대화상자, 토폴로지 그래프를 끝낸다. 포커스는 항상 보이고 갇히지 않는다.
