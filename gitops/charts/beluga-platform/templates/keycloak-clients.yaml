@@ -1127,6 +1127,54 @@ spec:
               else:
                   print(f"Realm {REALM}: login theme already up to date, skipping.")
 
+              # 8. #49 C2: 보안 이벤트 감사 + 무차별 대입 방어 reconcile(멱등). realm JSON 임포트는 최초 1회뿐이라 기존 realm에는 여기서 반영한다.
+              #    - 이벤트/관리자 이벤트: 꺼져 있을 때만 켠다(로그인 실패·권한 변경 추적의 전제). 관리자 이벤트 details(representation)는
+              #      자격증명이 섞일 수 있어 켜지 않는다(Keycloak 기본 꺼짐이라 건드리지 않음). 만료 30일로 이벤트 테이블 증가를 제한한다.
+              #    - bruteForceProtected: 꺼져 있을 때만 켠다. 임시 잠금(영구 잠금 아님)이라 정상 사용자는 대기 후 복구된다.
+              #      Reason: 로그인 실패 폭주 완화·탐지; Cost: 연속 10회 실패 시 해당 사용자 임시 잠금; Escape hatch: 콘솔에서 값 조정(이미 켜져 있으면 건드리지 않음).
+              audit_patch = {}
+              if not realm_now.get("eventsEnabled"):
+                  audit_patch["eventsEnabled"] = True
+                  audit_patch["eventsExpiration"] = 2592000
+              if not realm_now.get("adminEventsEnabled"):
+                  audit_patch["adminEventsEnabled"] = True
+              if not realm_now.get("bruteForceProtected"):
+                  audit_patch.update({
+                      "bruteForceProtected": True,
+                      "permanentLockout": False,
+                      "failureFactor": 10,
+                      "waitIncrementSeconds": 60,
+                      "maxFailureWaitSeconds": 900,
+                      "maxDeltaTimeSeconds": 43200,
+                  })
+              if audit_patch:
+                  print(f"Realm {REALM}: security audit reconcile, updating {sorted(audit_patch)}...")
+                  status, _ = make_req(admin_realm_url, data=audit_patch,
+                                       headers={"Authorization": f"Bearer {get_admin_token()}"}, method="PUT")
+                  if status != 204:
+                      print(f"Failed to update realm security audit settings, status: {status}")
+                      sys.exit(1)
+                  try:
+                      status, body = make_req(admin_realm_url, headers={"Authorization": f"Bearer {get_admin_token()}"})
+                      if status != 200:
+                          print(f"Failed to re-read realm for audit verification, status: {status}")
+                          sys.exit(1)
+                      verified = json.loads(body)
+                      if not isinstance(verified, dict):
+                          raise ValueError("realm response is not a JSON object")
+                  except SystemExit:
+                      raise
+                  except Exception as e:
+                      print(f"Realm security audit verification re-read failed: {e}")
+                      sys.exit(1)
+                  mismatched = [k for k, want in audit_patch.items() if verified.get(k) != want]
+                  if mismatched:
+                      print(f"Realm security audit verification failed for keys: {sorted(mismatched)}")
+                      sys.exit(1)
+                  print(f"Realm {REALM}: security audit verified {sorted(audit_patch)}.")
+              else:
+                  print(f"Realm {REALM}: security audit settings already up to date, skipping.")
+
               print("Keycloak client reconciliation completed successfully.")
 {{- end }}
 {{ include "beluga-platform.hook.keycloak-clients" . }}
