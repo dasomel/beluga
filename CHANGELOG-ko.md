@@ -13,6 +13,7 @@
 
 ### Added
 
+- **docs:** #664의 소유자 결정 D2(서명 검증은 버전 상향 시), D3(런타임 pip 선택지 A), D4(쿨링 14일)를 `docs/upstream-artifact-verification-ko.md`에 기록. 구현 변경 없음(D7, D9, Dependabot 설정은 열려 있음).
 - **web:** axe-core 접근성 스모크 테스트(`a11y.axe.test.tsx`, jsdom, color-contrast 비활성)를 수정 없는 MPL-2.0 `devDependency`로 추가. 소유자 라이선스 결정은 UI 호환성 기준선에 기록하고 프로덕션 라이선스 스캔은 그대로 둔다 (#28).
 - Airflow `LocalExecutor` 워커 풀 제한: `AIRFLOW__CORE__PARALLELISM`을 기본 32 대신 4(`airflow.parallelism`)로 설정한다. 32는 워커가 필요할 때 늘어 최대 32개(각 약 170MiB, idle이어도 종료되지 않음)까지 남아 단일 airflow 컨테이너가 약 7시간 만에 1.4GiB에서 limit 2GiB OOMKill에 이르렀다(#704)
 - 깨끗한 클러스터의 `make up`이 Keycloak LDAP 연동 Job을 최대 600초(기존 180초) 기다린다. 이 Job은 `postgres-main` 생성과 Keycloak 기동이 먼저 필요하다. 두 번째 클린 부트스트랩에서도 이 대기만 readiness 실패로 남았다(#701)
