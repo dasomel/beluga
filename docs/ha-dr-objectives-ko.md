@@ -51,7 +51,7 @@ README는 이 프로젝트가 개인/학습 규모이며 프로덕션 준비를 
 | Flink (오퍼레이터 1.15.0, Flink 1.20.0) | 세션 클러스터, JobManager 1개, HA 또는 체크포인트 디렉터리 키 없음 ([`05-flink-operator.yaml:10-20`](../gitops/charts/beluga-data/templates/05-flink-operator.yaml#L10-L20)) | 라이브 설정에는 `execution.checkpointing.mode/interval`만 있음. 잡 3개 실행 중, 오늘 10:19 UTC에 시작됨 | JobManager 파드 |
 | Trino | 코디네이터 `replicas: 1`. 워커 `replicas: 1`은 `trino.workerEnabled`일 때만(기본값 `false`) ([`06-trino.yaml:235`](../gitops/charts/beluga-data/templates/06-trino.yaml#L235), [`:413`](../gitops/charts/beluga-data/templates/06-trino.yaml#L413), [`:436`](../gitops/charts/beluga-data/templates/06-trino.yaml#L436), [`values.yaml:74`](../gitops/charts/beluga-data/values.yaml#L74)) | 코디네이터 1/1과 워커 1/1이 모두 존재(차트 기본값과 다름. 이유는 조사하지 않음) | 단일 코디네이터 |
 | 기타 | Lakekeeper, Keycloak, OpenFGA, OPA, OpenLDAP, APISIX, ArgoCD, Superset, Airflow, OpenMetadata | 모두 레플리카 1개(L1). OpenLDAP PV는 `master-1`. APISIX etcd는 `worker-2`에 레플리카 1개 | 컴포넌트별 |
-| 컨트롤 플레인 | 서버 노드 `master-1` 하나 | 컨트롤 플레인 노드 1개(L2). k3s 데이터스토어 유형은 **not verified live** | 단일 컨트롤 플레인 |
+| 컨트롤 플레인 | 서버 노드 `master-1` 하나 | 컨트롤 플레인 노드 1개(L2). k3s 데이터스토어는 내장 SQLite(`state.db`)이며 2026-12-19에 라이브로 확인함, [control-plane-loss-ko](runbooks/control-plane-loss-ko.md) 참조 | 단일 컨트롤 플레인 |
 | 스토리지 클래스 | `local-path`뿐, reclaim `Delete` | PV node affinity가 모든 볼륨을 한 노드에 고정(L3) | 노드 손실 = 볼륨 손실 |
 
 ### 2.1a SeaweedFS 볼륨 슬롯 (런북, 수치는 **Proposed**, 이슈 #5)

@@ -49,5 +49,7 @@
 - GitOps 상태 복구(kubeconfig, ArgoCD, 자격 증명)는 런북([gitops-state-recovery-ko](runbooks/gitops-state-recovery-ko.md))이 있지만 훈련은 없다:
   호스트 밖으로 복사된 것이 없어 클러스터나 호스트를 잃으면 모든 데이터와 자격 증명을 잃는다는 점을 기록했다. 호스트 밖 사본을 둘지는
   아직 열려 있다(소유자 결정).
-- 아직 훈련하지 않은 것: 컨트롤 플레인 노드 손실, 원래 `.kube`·자격 증명 없는 GitOps 상태 복구, 전체 플랫폼 재구축의 복구 시간 측정. 각각 런북과 측정된 기록이
+- 컨트롤 플레인 노드 손실은 런북([control-plane-loss-ko](runbooks/control-plane-loss-ko.md))이 있지만 훈련은 없다: 데이터스토어는 `master-1`의 내장
+  SQLite이고 `state.db`의 사본이 어디에도 없어 그 디스크를 잃으면 API 상태 전체를 잃는다(복구 시점을 둘지는 소유자 결정).
+- 아직 훈련하지 않은 것: 원래 `.kube`·자격 증명 없는 GitOps 상태 복구, 전체 플랫폼 재구축의 복구 시간 측정. 각각 런북과 측정된 기록이
   있어야 [#32](https://github.com/dasomel/beluga/issues/32)를 닫을 수 있다.

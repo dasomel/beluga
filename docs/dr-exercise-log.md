@@ -50,5 +50,7 @@ to the backup path, the storage layout or the bootstrap order.
 - GitOps-state recovery (kubeconfig, ArgoCD, credentials) has a runbook ([gitops-state-recovery](runbooks/gitops-state-recovery.md)) but no drill; it
   records that nothing is copied off the host, so losing the cluster or host loses all data and credentials. Whether to keep an off-host
   copy is still open (owner decision).
-- Not exercised yet: control-plane node loss, GitOps-state recovery without the original `.kube`/credentials, and recovery-time measurement of a
+- Control-plane node loss has a runbook ([control-plane-loss](runbooks/control-plane-loss.md)) but no drill: the datastore is embedded SQLite on `master-1`
+  with no copy of `state.db` anywhere, so losing that disk loses the whole API state (owner decision whether to keep a recovery point).
+- Not exercised yet: GitOps-state recovery without the original `.kube`/credentials, and recovery-time measurement of a
   whole-platform rebuild. Each needs a runbook and a measured entry here before [#32](https://github.com/dasomel/beluga/issues/32) can close.
