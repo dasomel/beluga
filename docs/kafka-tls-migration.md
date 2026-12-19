@@ -155,8 +155,8 @@ TLS listener first, then one client at a time, then the plaintext listener goes 
 |---|---|---|---|
 | 1 | Clickstream generator (`Deployment/streaming/clickstream-gen`) | `KAFKA_BOOTSTRAP` env | Moved (D-KTLS-2) |
 | 2 | Debezium Connect (`Deployment/streaming/debezium-connect`, CDC from PostgreSQL) | `BOOTSTRAP_SERVERS` env; `CONNECT_*`, `CONNECT_PRODUCER_*`, `CONNECT_CONSUMER_*` security settings | Moved in the chart (D-KTLS-4); live rollout pending until the ArgoCD sync and `tests/02`, `tests/29`, `tests/42` pass (CDC pauses while the single worker restarts) |
-| 3 | Flink SQL jobs (`ConfigMap/streaming/flink-sql-files`: `cdc_orders`, `cdc_customers`, `events_sessionization`) | Kafka options of each job's source (`__KAFKA_CLIENT_OPTIONS__`), files mounted into the JobManager and TaskManagers | Chart prepared (D-KTLS-5a); running jobs stay on 9092 until the cutover (D-KTLS-5b: stop-with-savepoint and resubmit, owner-approved) |
-| 4 | Remove `plain` (9092) | — | After D-KTLS-5b. The gate's rendered client set is already empty, but the running Flink jobs still use 9092. Then delete the baseline entry |
+| 3 | Flink SQL jobs (`ConfigMap/streaming/flink-sql-files`: `cdc_orders`, `cdc_customers`, `events_sessionization`) | Kafka options of each job's source (`__KAFKA_CLIENT_OPTIONS__`), files mounted into the JobManager and TaskManagers | Done (D-KTLS-5a/5b). The jobs that were live on 2026-12-19 were submitted by a clean bootstrap from the 5a chart, so they already run on 9095 and no savepoint cutover was needed; the Flink 9092 NetworkPolicy rules are removed |
+| 4 | Remove `plain` (9092) | — | Next. No rendered or live client uses 9092 any more (live 2026-12-19: no established connection on any broker's 9092). Then delete the baseline entry |
 | — | External NodePort listener (9094) | opt-in only | Stays off by default; needs TLS and authentication before it may be enabled outside a lab |
 
 Not Kafka clients: Trino has no Kafka connector here, and the Manager reads Flink and

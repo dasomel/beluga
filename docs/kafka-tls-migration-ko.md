@@ -145,8 +145,8 @@ Flink 잡이 함께 멈추므로 단계별로 진행한다. 먼저 TLS 리스너
 |---|---|---|---|
 | 1 | 클릭스트림 생성기(`Deployment/streaming/clickstream-gen`) | `KAFKA_BOOTSTRAP` 환경 변수 | 옮김(D-KTLS-2) |
 | 2 | Debezium Connect(`Deployment/streaming/debezium-connect`, PostgreSQL CDC) | `BOOTSTRAP_SERVERS` 환경 변수, `CONNECT_*`·`CONNECT_PRODUCER_*`·`CONNECT_CONSUMER_*` 보안 설정 | 차트에서 옮김(D-KTLS-4). 라이브 롤아웃은 ArgoCD 동기화와 `tests/02`·`tests/29`·`tests/42` 통과 전까지 대기(단일 worker가 재시작하는 동안 CDC가 멈춘다) |
-| 3 | Flink SQL 잡(`ConfigMap/streaming/flink-sql-files`: `cdc_orders`, `cdc_customers`, `events_sessionization`) | 각 잡 소스의 Kafka 옵션(`__KAFKA_CLIENT_OPTIONS__`), JobManager와 TaskManager에 마운트한 파일 | 차트 준비 완료(D-KTLS-5a). 실행 중인 잡은 전환(D-KTLS-5b: savepoint로 멈추고 다시 제출, 소유자 승인) 전까지 9092에 남는다 |
-| 4 | `plain`(9092) 제거 | — | D-KTLS-5b 다음. 게이트의 렌더 클라이언트 목록은 이미 비었지만 실행 중인 Flink 잡이 아직 9092를 쓴다. 그다음 기준 항목을 지운다 |
+| 3 | Flink SQL 잡(`ConfigMap/streaming/flink-sql-files`: `cdc_orders`, `cdc_customers`, `events_sessionization`) | 각 잡 소스의 Kafka 옵션(`__KAFKA_CLIENT_OPTIONS__`), JobManager와 TaskManager에 마운트한 파일 | 완료(D-KTLS-5a/5b). 2026-12-19에 떠 있던 잡은 5a 차트로 한 클린 부트스트랩이 제출한 것이라 이미 9095에서 돌고 있어 savepoint 전환이 필요 없었다. Flink의 9092 NetworkPolicy 규칙은 제거했다 |
+| 4 | `plain`(9092) 제거 | — | 다음. 렌더된 클라이언트도 라이브 클라이언트도 9092를 쓰지 않는다(라이브 2026-12-19: 어느 브로커의 9092에도 연결 없음). 그다음 기준 항목을 지운다 |
 | — | 외부 NodePort 리스너(9094) | 명시적 활성화 때만 | 기본은 꺼져 있다. 랩 밖에서 켜려면 TLS와 인증이 먼저 필요하다 |
 
 Kafka 클라이언트가 아닌 것: 여기 Trino에는 Kafka 커넥터가 없고, Manager는 Kafka가 아니라 Flink와

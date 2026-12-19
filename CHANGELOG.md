@@ -13,6 +13,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- **gitops:** Kafka TLS cutover D-KTLS-5b (#6): the Flink jobs already run on the SCRAM-over-TLS listener (9095) after the clean bootstrap, so the Flink 9092 rules are dropped from `kafka-ingress` and `flink-cluster-egress` while `strimzi.scramTlsListener.enabled` is on (they return with the flag off); `tests/42` and the netpol render test expect 9092 blocked for the JobManager. Removing the plain listener itself is the next step.
 - **docs:** the browser/viewport baseline of the UI compatibility baseline is confirmed by the owner (2026-12-19): last two stable Chrome, Edge, Firefox and Safari on desktop, 1280 px or wider, 200% zoom, light and dark, WCAG 2.2 AA. It is a support statement; no real-browser pass is recorded yet (#28).
 - **docs:** owner decisions D2 (signature verification at bump time), D3 (runtime pip option A) and D4 (14-day cooling) of #664 recorded in `docs/upstream-artifact-verification.md`; no implementation changes (D7, D9 and the Dependabot settings stay open).
 - **web:** axe-core accessibility smoke test (`a11y.axe.test.tsx`, jsdom, color-contrast off) as an unmodified MPL-2.0 `devDependency`; owner license decision recorded in the UI compatibility baseline; the production license scan is unchanged (#28).
