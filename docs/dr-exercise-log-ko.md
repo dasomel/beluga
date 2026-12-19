@@ -44,5 +44,7 @@
   훈련은 없다: 토픽이 RF=1이라 브로커 볼륨을 잃으면 데이터를 잃고, 훈련은 브로커 데이터를 지우므로 소유자 승인이 필요하다.
 - 신원(Keycloak, OpenLDAP) 복구는 런북([identity-recovery-ko](runbooks/identity-recovery-ko.md))이 있지만 훈련은 없다: 디렉터리도
   자격 증명 Secret도 백업되지 않으며, 훈련은 신원 데이터를 지우므로 소유자 승인이 필요하다.
-- 아직 훈련하지 않은 것: 객체 스토리지(SeaweedFS) 복구, 컨트롤 플레인 노드 손실, 원래 `.kube`·자격 증명 없는 GitOps 상태 복구, 전체 플랫폼 재구축의 복구 시간 측정. 각각 런북과 측정된 기록이
+- 객체 스토리지(SeaweedFS) 복구는 런북([seaweedfs-recovery-ko](runbooks/seaweedfs-recovery-ko.md))이 있지만 훈련은 없다: `beluga-lake`는 사본이 없고,
+  노드 밖 사본에서 백업 버킷을 되돌리는 복구는 실행한 적이 없다(T10); 훈련은 주 데이터를 지우므로 소유자 승인이 필요하다.
+- 아직 훈련하지 않은 것: 컨트롤 플레인 노드 손실, 원래 `.kube`·자격 증명 없는 GitOps 상태 복구, 전체 플랫폼 재구축의 복구 시간 측정. 각각 런북과 측정된 기록이
   있어야 [#32](https://github.com/dasomel/beluga/issues/32)를 닫을 수 있다.
