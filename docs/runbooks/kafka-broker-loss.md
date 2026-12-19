@@ -41,7 +41,7 @@ tests/48-kafka-tls-negative.sh  # the TLS listener still rejects what it must
 ```
 
 Do not run the Kafka JVM CLIs (`kafka-topics.sh` and similar) inside a broker: that has OOM-killed a 2Gi broker before.
-Use the `KafkaTopic` resources, or `scripts/common/kafka_probe.py` streamed into the `clickstream-gen` pod (its modes are `topics`, `end-offsets`, `consume` and `topic-configs`; none shows which broker holds a partition).
+Use the `KafkaTopic` resources, or `scripts/common/kafka_probe.py` streamed into the `clickstream-gen` pod (its modes are `topics`, `end-offsets`, `consume`, `topic-configs` and `placement`).
 
 ## A. Broker pod restart, volume intact
 
@@ -55,11 +55,25 @@ Use the `KafkaTopic` resources, or `scripts/common/kafka_probe.py` streamed into
 ## B. One broker's volume or node is lost
 
 **Procedure only, not exercised.** Decide first what is lost: which topics had their single partition on that broker.
-That mapping is not recorded anywhere in the repository, and `kafka_probe.py` cannot print it. It needs a metadata
-request (partition leader and replicas) from a pure-Python client run in a separate pod, not from a broker shell; no such
-read-only tool exists in the repository yet, so this first step is **unverified**. The internal offsets topics and the
-Debezium Connect storage topics may have partitions on every broker, so a lost broker can take part of the connector and
-consumer-group offsets with it.
+Read the mapping from the broker's own metadata, not from a broker shell:
+
+```bash
+kubectl -n streaming exec -i deploy/clickstream-gen -c producer -- python - placement <topic>... < scripts/common/kafka_probe.py
+```
+
+Each line is `<topic>:<partition>:leader=<id>:replicas=<ids>:isr=<ids>`. The broker id is the node id of the pod
+`beluga-kafka-mixed-<id>` (Strimzi names the pod after the node id; `kafkanodepool` `status.nodeIds` was `[0,1,2]`).
+Read live on 2026-12-19 (RF=1, so leader = the only replica):
+
+| Topic | Broker |
+|---|---|
+| `events.clickstream`, `__debezium-heartbeat.cdc.shop` | 0 |
+| `cdc.shop.public.orders`, `cdc.shop.public.customers` | 2 |
+| `cdc.shop.public.cdc_heartbeat` | 1 |
+| `__consumer_offsets` (50 partitions: 16, 17 and 17 on brokers 0, 1, 2), `debezium-cluster-offsets` (25: 8, 8, 9), `debezium-cluster-status` (5: 1, 2, 2), `debezium-cluster-configs` (1 on broker 0) | spread over all three |
+
+So each broker loss takes some data topics, and part of the connector and consumer-group offsets as well. This table is
+a snapshot: the placement is chosen by Kafka and can change after a rebuild.
 
 What is replayable, from the chart:
 

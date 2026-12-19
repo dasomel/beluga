@@ -178,9 +178,11 @@ class KafkaProbe(unittest.TestCase):
         self.assertEqual(parse(["topics", "cdc.shop."]), ("topics", ["cdc.shop."]))
         self.assertEqual(parse(["end-offsets", "a", "b"]), ("end-offsets", ["a", "b"]))
         self.assertEqual(parse(["topic-configs", "a", "b"]), ("topic-configs", ["a", "b"]))
+        self.assertEqual(parse(["placement", "a", "b"]), ("placement", ["a", "b"]))
         self.assertEqual(parse(["consume", "t", "0", "42", "30"]), ("consume", ["t", 0, 42, 30]))
         for argv in ([], ["bogus"], ["topics"], ["topics", ""], ["end-offsets"], ["topic-configs"],
-                     ["topic-configs", "a", ""], ["consume", "t", "0", "42"],
+                     ["topic-configs", "a", ""], ["placement"], ["placement", "a", ""],
+                     ["consume", "t", "0", "42"],
                      ["consume", "t", "-1", "0", "30"], ["consume", "t", "0", "x", "30"],
                      ["consume", "t", "0", "0", "0"], ["consume", "t", "0", "0", "301"]):
             with self.subTest(argv=argv), self.assertRaises(SystemExit):
@@ -221,11 +223,34 @@ class KafkaProbe(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "no configs returned for topic o"):
             self.probe.config_lines(["o"], [response((0, None, 2, "o", []))])
 
+    def test_placement_lines(self):
+        # DescribeTopics entries as kafka-python's describe_topics returns them (read live 2026-12-19).
+        def topic(name, *parts, error=0):
+            return {"error_code": error, "topic": name, "is_internal": False, "partitions": [
+                {"error_code": 0, "partition": n, "leader": leader, "replicas": replicas, "isr": isr,
+                 "offline_replicas": []} for n, leader, replicas, isr in parts]}
+        spread = topic("o", (1, 2, [2], [2]), (0, 0, [0], [0]))
+        single = topic("h", (0, 1, [1], [1]))
+        lines = self.probe.placement_lines(["o", "h"], [single, spread])
+        self.assertEqual(lines, ["o:0:leader=0:replicas=0:isr=0", "o:1:leader=2:replicas=2:isr=2",
+                                 "h:0:leader=1:replicas=1:isr=1"])
+        replicated = topic("r", (0, 0, [0, 1, 2], [0, 1]))
+        self.assertEqual(self.probe.placement_lines(["r"], [replicated]), ["r:0:leader=0:replicas=0,1,2:isr=0,1"])
+        with self.assertRaisesRegex(RuntimeError, "describe of o failed: error 3"):
+            self.probe.placement_lines(["o"], [topic("o", error=3)])
+        with self.assertRaisesRegex(RuntimeError, "no partitions returned for topic h"):
+            self.probe.placement_lines(["o", "h"], [spread])
+        broken = topic("o", (0, 0, [0], [0]))
+        broken["partitions"][0]["error_code"] = 9
+        with self.assertRaisesRegex(RuntimeError, "describe of o:0 failed: error 9"):
+            self.probe.placement_lines(["o"], [broken])
+
     def test_probe_calls_no_mutating_admin_api(self):
         source = (ROOT / "scripts/common/kafka_probe.py").read_text(encoding="utf-8")
         calls = {n.func.attr for n in ast.walk(ast.parse(source))
                  if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
         self.assertIn("describe_configs", calls)
+        self.assertIn("describe_topics", calls)
         mutating = {"alter_configs", "incremental_alter_configs", "create_topics", "delete_topics",
                     "create_partitions", "create_acls", "delete_acls", "delete_records", "commit",
                     "send", "alter_partition_reassignments", "delete_consumer_groups"}
