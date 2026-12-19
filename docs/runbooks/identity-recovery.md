@@ -5,7 +5,8 @@ English | [한국어](identity-recovery-ko.md)
 Part of the recovery scenarios of [issue #32](https://github.com/dasomel/beluga/issues/32); results go to
 [dr-exercise-log](../dr-exercise-log.md). **Status: written from the chart and live reads on 2026-12-19. No identity
 loss has been exercised.** The one recovery path with evidence is the whole-platform rebuild of 2026-12-18/19, which ran the
-identity chain below on an empty OpenLDAP and a new database. Every step says whether it was observed or is only a procedure.
+identity chain below on new volumes and a new database (the VM was destroyed, so the volumes are new; the directory was not
+checked for emptiness). Every step says whether it was observed or is only a procedure.
 
 ## Where identity state lives
 
@@ -24,8 +25,8 @@ matters, and users created before the federation exist only in Keycloak.
 
 | # | Failure | Data | Status |
 |---|---|---|---|
-| A | Keycloak pod restarts | nothing lost (state is in PostgreSQL) | `keycloak` has a restart count of 4, the last 20 h before 2026-12-19 (start-up after the rebuild), and has been stable since; not a dedicated drill |
-| B | OpenLDAP volume or node lost | the whole directory | rebuild path ran once, on the 2026-12-18/19 rebuild (empty directory); a loss with a live Keycloak database is **not exercised** |
+| A | Keycloak pod restarts | nothing lost (state is in PostgreSQL) | `keycloak` has a restart count of 4, the last 20 h before 2026-12-19, probably during start-up after the rebuild (no log was read), and has been stable since; not a dedicated drill |
+| B | OpenLDAP volume or node lost | the whole directory | rebuild path ran once, on the 2026-12-18/19 rebuild (new volumes); a loss with a live Keycloak database is **not exercised** |
 | C | Keycloak database lost, PostgreSQL otherwise healthy | realm state, sessions, Keycloak-side users | **not exercised** |
 | D | Credentials lost (Secrets gone) | every password and client secret | **not exercised**; separate scenario, not covered here |
 
@@ -37,25 +38,26 @@ tests/22-sso-login-e2e.sh                     # needs BELUGA_GATEWAY_IP; login, 
 tests/20-gateway-sso.sh                       # gateway redirects to SSO
 ```
 
-Baseline, measured 2026-12-19 on the running cluster: `tests/22` passed, including the Manager login with `groups`
+Baseline, measured 2026-12-19 on the running cluster and recorded in the [dr-exercise-log](../dr-exercise-log.md): `tests/22` passed, including the Manager login with `groups`
 containing `/admins` and a tampered token answered 401.
 
 ## A. Keycloak pod restart
 
 Wait for `Ready`. Nothing to restore. If it does not come back, read `kubectl -n iam logs deploy/keycloak` and the
-database connection first: `postgres-main-rw.database.svc.cluster.local` must answer, and `keycloak-db-credential` must
-match the `keycloak` role.
+database connection first: `postgres-main-rw.database.svc.cluster.local` must answer, and `keycloak-db-credential` (the `beluga_admin` user, owner of the `keycloak` database) must be valid.
 
 ## B. OpenLDAP volume or node lost
 
-**Procedure only for the case with a live Keycloak database; the empty-directory path ran on the 2026-12-18/19 rebuild.**
+**Procedure only for the case with a live Keycloak database; the new-volume path ran on the 2026-12-18/19 rebuild.**
 
 1. Let the volume come back empty (new PV on a healthy node). Do not delete the Keycloak database.
 2. Run `openldap-init` again by syncing `beluga-platform` in ArgoCD (it is a Sync hook with `BeforeHookCreation`). It adds
    the structure, groups and service accounts (`svc-dbt`, `svc-maintenance`, `trino-svc`, `trino-reader`) only where
    missing.
-3. Run the federation and user Jobs in order (also Sync hooks, waves 3 to 5) so Keycloak rewrites the human users into LDAP.
-4. Run `tests/22` and `tests/07-trino-authz-live.sh`.
+   The same sync reruns the other identity hooks in wave order: federation (3), group mapper and role migration (4),
+   clients and users (5). The group mapper is what puts `/admins` into the token `groups`, and the users Job needs the
+   role migration, so do not run the users Job alone. Keycloak then rewrites the human users into LDAP.
+3. Run `tests/22` and `tests/07-trino-authz-live.sh`.
 
 Unverified: how Keycloak behaves when its database still holds users linked to directory entries that no longer exist
 (federation links pointing at missing entries, user IDs, sessions), and whether the Jobs recreate them cleanly or fail
