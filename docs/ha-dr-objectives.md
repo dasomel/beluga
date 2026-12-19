@@ -50,7 +50,7 @@ The README states the project is personal/learning-scale and does not claim prod
 | Flink (operator 1.15.0, Flink 1.20.0) | session cluster, one JobManager, no HA or checkpoint-directory keys ([`05-flink-operator.yaml:10-20`](../gitops/charts/beluga-data/templates/05-flink-operator.yaml#L10-L20)) | live config shows only `execution.checkpointing.mode/interval`; 3 jobs running, started 10:19 UTC today | JobManager pod |
 | Trino | coordinator `replicas: 1`; worker `replicas: 1` only when `trino.workerEnabled` (default `false`) ([`06-trino.yaml:235`](../gitops/charts/beluga-data/templates/06-trino.yaml#L235), [`:413`](../gitops/charts/beluga-data/templates/06-trino.yaml#L413), [`:436`](../gitops/charts/beluga-data/templates/06-trino.yaml#L436), [`values.yaml:74`](../gitops/charts/beluga-data/values.yaml#L74)) | coordinator 1/1 and worker 1/1 both present (differs from the chart default; why was not investigated) | single coordinator |
 | Others | Lakekeeper, Keycloak, OpenFGA, OPA, OpenLDAP, APISIX, ArgoCD, Superset, Airflow, OpenMetadata | all 1 replica (L1); OpenLDAP PVs on `master-1`; APISIX etcd 1 replica on `worker-2` | per component |
-| Control plane | one server node `master-1` | 1 control-plane node (L2); k3s datastore type **not verified live** | single control plane |
+| Control plane | one server node `master-1` | 1 control-plane node (L2); k3s datastore: embedded SQLite (`state.db`), verified live 2026-12-19, see [control-plane-loss](runbooks/control-plane-loss.md) | single control plane |
 | Storage class | `local-path` only, reclaim `Delete` | PV node affinity pins every volume to one node (L3) | node loss = volume loss |
 
 ### 2.1a SeaweedFS volume slots (runbook; numbers **Proposed**, issue #5)

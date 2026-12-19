@@ -16,7 +16,7 @@ Read on 2026-12-19:
 | Datastore | k3s embedded **SQLite** through kine: `/var/lib/rancher/k3s/server/db/state.db` (77 MB, plus a 39 MB WAL), no `--cluster-init`, no external datastore in the node arguments | `k3s.io/node-args` annotation, `ls` on `master-1` |
 | Snapshots | none: SQLite has no k3s etcd-snapshot, and nothing in the repository copies `state.db` off `master-1` | search of `scripts/` and `gitops/` |
 | What is in it | every Kubernetes object: Secrets (including `beluga-credentials`), PV and PVC objects, ArgoCD and its Applications, CRs | k3s design |
-| Join token | `/var/lib/rancher/k3s/server/token`, copied to the host at `.kube/node-token` (gitignored) by `scripts/cluster/02-k8s-init.sh` | that script |
+| Join token | `/var/lib/rancher/k3s/server/token`, copied to the host at `.kube/node-token` (gitignored) by `scripts/cluster/02-k8s-init.sh`; on Vagrant the script writes that file without restricting its mode (its `/vagrant` branch skips `umask 077`), so it is probably readable by other users of the host (mode not checked) | that script |
 | Volumes on `master-1` | none: all 13 PVs are on worker-1 (6), worker-2 (2), worker-3 (5) | `kubectl get pv` |
 | Pods on `master-1` | `trino-coordinator`, plus the Cilium, MetalLB DaemonSet pods | `kubectl get pods -A -o wide` |
 
@@ -33,7 +33,7 @@ disks, but nothing that describes them survives.
 
 ## A. `master-1` down, disk intact
 
-The workers keep running their pods while the API server is away; nothing can be scheduled, changed or healed (ArgoCD
+The workers keep running their pods while the API server is away (`trino-coordinator` runs on `master-1`, so Trino is down with it); nothing can be scheduled, changed or healed (ArgoCD
 `selfHeal` and the controllers are down with it). Bring `master-1` back (`vagrant up master-1`); `state.db` is on its disk and
 k3s resumes from it. Check `kubectl get nodes` and `kubectl -n argocd get applications`, then the tests that matter for what
 ran in the meantime (`tests/02`, `tests/03`). Not measured: how long the cluster takes to be Ready again after a stop of
@@ -45,8 +45,9 @@ ran in the meantime (`tests/02`, `tests/03`). Not measured: how long the cluster
 
 1. A new `master-1` installed with `scripts/cluster/02-k8s-init.sh` starts with an **empty** SQLite database. Without
    `state.db` it has no Secrets, no PV or PVC objects and no ArgoCD. It generates a new cluster CA and a new join token, so
-   the agents' stored credentials no longer match: the workers must be re-joined (the script reads the token from
-   `.kube/node-token`, which is the old one).
+   the existing agents still hold the old CA, node password and agent state, so they no longer match: the workers must be reset
+   and re-joined (on the new master the script overwrites `.kube/node-token` with the new token, which the worker join then reads;
+   not tried).
 2. The `local-path` data still sits in the workers' directories, but the PVs and PVCs that bind pods to it are gone. When
    ArgoCD recreates the workloads from Git, new PVCs get new directories; the old data is not picked up by itself. Whether it can
    be re-attached by hand (recreating the PV objects with the old paths) was not tried.
@@ -61,8 +62,7 @@ face the password mismatch described there.
 - `state.db` is a SQLite file: copying it (or a SQLite online backup) off `master-1` on a schedule would give a recovery
   point for the API state. Restoring it onto a new `master-1` with the same token and CA is a k3s procedure that was not tested
   here. The copy contains every Secret, so it needs the same protection as the credentials.
-- Three server nodes with embedded etcd would give an HA control plane and `k3s etcd-snapshot`, at a cost the 32 GB host does
-  not have.
+- Three server nodes with embedded etcd would give an HA control plane and `k3s etcd-snapshot`, at a cost the 32 GB host most likely cannot carry (an estimate, not measured).
 
 Both are owner decisions; this runbook only reports them.
 

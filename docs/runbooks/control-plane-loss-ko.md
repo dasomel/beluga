@@ -16,7 +16,7 @@
 | 데이터스토어 | k3s 내장 **SQLite**(kine): `/var/lib/rancher/k3s/server/db/state.db`(77 MB, WAL 39 MB 별도), `--cluster-init` 없음, 노드 인자에 외부 데이터스토어 없음 | `k3s.io/node-args` 어노테이션, `master-1`의 `ls` |
 | 스냅샷 | 없음: SQLite에는 k3s etcd-snapshot이 없고 저장소 어디에도 `state.db`를 `master-1` 밖으로 복사하는 것이 없음 | `scripts/`, `gitops/` 검색 |
 | 안에 있는 것 | 모든 Kubernetes 오브젝트: Secret(`beluga-credentials` 포함), PV·PVC 오브젝트, ArgoCD와 Application, CR | k3s 설계 |
-| 조인 토큰 | `/var/lib/rancher/k3s/server/token`, `scripts/cluster/02-k8s-init.sh`가 호스트의 `.kube/node-token`(gitignore)에 복사 | 해당 스크립트 |
+| 조인 토큰 | `/var/lib/rancher/k3s/server/token`, `scripts/cluster/02-k8s-init.sh`가 호스트의 `.kube/node-token`(gitignore)에 복사; Vagrant에서는 스크립트가 모드를 제한하지 않고 쓰므로(`/vagrant` 분기는 `umask 077`을 건너뜀) 호스트의 다른 사용자가 읽을 수 있을 가능성이 높다(모드는 확인하지 않음) | 해당 스크립트 |
 | `master-1`의 볼륨 | 없음: PV 13개 모두 worker-1(6), worker-2(2), worker-3(5)에 있음 | `kubectl get pv` |
 | `master-1`의 파드 | `trino-coordinator`와 Cilium, MetalLB DaemonSet 파드 | `kubectl get pods -A -o wide` |
 
@@ -33,7 +33,7 @@
 
 ## A. `master-1` 중지, 디스크 온전
 
-API 서버가 없는 동안 워커는 파드를 계속 실행하지만 스케줄링, 변경, 복구(ArgoCD `selfHeal`과 컨트롤러가 함께 중지)는 할 수 없다.
+API 서버가 없는 동안 워커는 파드를 계속 실행하지만(`trino-coordinator`가 `master-1`에서 돌므로 Trino는 함께 내려간다) 스케줄링, 변경, 복구(ArgoCD `selfHeal`과 컨트롤러가 함께 중지)는 할 수 없다.
 `master-1`을 되살린다(`vagrant up master-1`). `state.db`는 디스크에 있고 k3s가 거기서 재개한다. `kubectl get nodes`와
 `kubectl -n argocd get applications`를 확인하고, 그동안 돌던 것과 관련된 테스트(`tests/02`, `tests/03`)를 실행한다. 측정하지 않음:
 `master-1` 중지 뒤 클러스터가 다시 Ready가 되는 데 걸리는 시간.
@@ -43,8 +43,8 @@ API 서버가 없는 동안 워커는 파드를 계속 실행하지만 스케줄
 **절차일 뿐 실행하지 않았다.** 결과를 가르는 두 사실은 모두 검증하지 않았다:
 
 1. `scripts/cluster/02-k8s-init.sh`로 설치한 새 `master-1`은 **빈** SQLite 데이터베이스로 시작한다. `state.db` 없이는 Secret도, PV·PVC
-   오브젝트도, ArgoCD도 없다. 새 클러스터 CA와 새 조인 토큰이 만들어지므로 에이전트가 저장한 자격 증명이 더 이상 맞지 않는다:
-   워커를 다시 조인해야 한다(스크립트는 `.kube/node-token`에서 토큰을 읽는데 이는 옛 토큰이다).
+   오브젝트도, ArgoCD도 없다. 새 클러스터 CA와 새 조인 토큰이 만들어지므로 기존 에이전트는 옛 CA, 노드 비밀번호, 에이전트 상태를 그대로 가지고 있어 더 이상 맞지 않는다: 워커를 초기화한 뒤
+   워커를 다시 조인해야 한다(새 master에서 스크립트가 `.kube/node-token`을 새 토큰으로 덮어쓰고 워커 조인이 그것을 읽는다; 시도하지 않음).
 2. `local-path` 데이터는 워커의 디렉터리에 그대로 있지만 파드를 거기에 묶는 PV와 PVC가 없다. ArgoCD가 Git에서 워크로드를 다시 만들면 새
    PVC가 새 디렉터리를 얻고 옛 데이터는 스스로 붙지 않는다. 옛 경로로 PV 오브젝트를 다시 만들어 손으로 붙일 수 있는지는 시도하지 않았다.
 
@@ -56,7 +56,7 @@ SeaweedFS identity) 거기서 설명한 비밀번호 불일치를 겪는다.
 
 - `state.db`는 SQLite 파일이다: 일정에 따라 `master-1` 밖으로 복사(또는 SQLite 온라인 백업)하면 API 상태의 복구 시점이 생긴다. 같은 토큰과
   CA로 새 `master-1`에 복원하는 것은 k3s 절차이며 여기서 시험하지 않았다. 복사본에는 모든 Secret이 들어 있으므로 자격 증명과 같은 보호가 필요하다.
-- 내장 etcd를 쓰는 서버 노드 셋은 HA 컨트롤 플레인과 `k3s etcd-snapshot`을 주지만 32 GB 호스트에는 없는 비용이 든다.
+- 내장 etcd를 쓰는 서버 노드 셋은 HA 컨트롤 플레인과 `k3s etcd-snapshot`을 주지만 32 GB 호스트가 감당하기 어려울 가능성이 높은 비용이 든다(추정이며 측정하지 않음).
 
 둘 다 소유자 결정이며 이 런북은 보고만 한다.
 
