@@ -1,0 +1,43 @@
+# DR Exercise Log
+
+English | [한국어](dr-exercise-log-ko.md)
+
+Retained history of recovery exercises for issue [#32](https://github.com/dasomel/beluga/issues/32) (acceptance:
+recovery exercise history kept as operations evidence; deviations produce tracked corrective actions). Targets and
+scenarios: [HA and DR objectives](ha-dr-objectives.md). Evidence grade for every row is **live cluster** (Vagrant,
+VMware Fusion), recorded as observed; a scenario that was not run is listed as such, never ticked.
+
+## 1. How to add an entry
+
+One row per exercise: date, scenario, how it ran (script or procedure and the commit), measured values (actual RTO,
+recovery-point lag), result, and the corrective actions it produced (issue or PR numbers). Deviations that are not yet
+fixed go to section 4 with an owner. Repeat a scenario after a material architecture change of the component it covers.
+**Cadence: Proposed** (not decided by the owner): once per release tag for the scenarios with a script, and after any change
+to the backup path, the storage layout or the bootstrap order.
+
+## 2. Exercises
+
+| Date (KST) | Scenario | Procedure | Actual RTO | Recovery point | Result |
+|---|---|---|---|---|---|
+| 2026-12-01 | PostgreSQL restore (`postgres-main`) | `tests/34-postgres-restore-verify.sh`, 4 runs | per run in [ha-dr-objectives](ha-dr-objectives.md) section 2.4 | lag 55-190 s | passed 4 of 4 |
+| 2026-12-19 | PostgreSQL restore (`postgres-main`) | `RESTORE_DRILL=1 tests/34-postgres-restore-verify.sh` on main `4dc40d7` | 82 s | newest restored write 58 s before T0, last archived WAL 54 s old (budget 900 s) | passed: 7 databases, all source tables present, `shop.orders` 1001 rows, `shop.customers` 100 on both sides; drill namespace deleted |
+| 2026-12-19 | PostgreSQL restore (`platform-system/manager-db`) | same script, `RESTORE_SOURCE=platform-system/manager-db` | 51 s | last archived WAL 303 s old (budget 900 s); write time not available | passed: 1 database, tables present; drill namespace deleted |
+| 2026-12-18/19 | Whole-platform rebuild from git: VM destroy, then `make up` (`scripts/up.sh`), run twice | clean bootstrap, ArgoCD syncs `beluga-root`, `beluga-platform`, `beluga-data` | not timed as an RTO | n/a (no data restored; a rebuild, not a recovery) | second run: 4 nodes Ready, 0 non-Running pods, the three Applications Synced and Healthy, live tests 01-13, 16, 18, 20, 31, 44, 46 passed; the first run found the defects in section 3 |
+
+## 3. Deviations found and corrective actions
+
+| Found by | Deviation | Corrective action |
+|---|---|---|
+| rebuild run 1 | `up.sh` could not find the box-pin helper after `env.sh` overwrote `SCRIPT_DIR` | [#699](https://github.com/dasomel/beluga/pull/699) |
+| rebuild run 1 | the Keycloak LDAP-federation and group-mapper Job waits ran before the `beluga-data` chart was applied | [#700](https://github.com/dasomel/beluga/pull/700) |
+| rebuild run 1 | scheduling deadlock: a stateful PV pinned to a full worker, a Flink TaskManager that fit no worker, stateless pods holding the memory | [#702](https://github.com/dasomel/beluga/pull/702) (PriorityClass `beluga-stateful-data`) |
+| rebuild run 2 | the federation Job wait (180 s) was shorter than the real duration | [#703](https://github.com/dasomel/beluga/pull/703) (600 s) |
+| rebuild, after | Airflow LocalExecutor grew to 32 idle workers and was OOMKilled | [#705](https://github.com/dasomel/beluga/pull/705) (bounded pool); closed [#704](https://github.com/dasomel/beluga/issues/704) after an 8 h measurement |
+
+## 4. Open deviations (no corrective action finished)
+
+- PostgreSQL backups and the primary can share a node and one SeaweedFS instance; the off-node follower copy is described in
+  [ha-dr-objectives](ha-dr-objectives.md) section 2.5. A node-loss exercise is **not run** (destructive; needs owner approval).
+- Not exercised yet: Kafka broker loss (topics are RF=1), object-storage (SeaweedFS) restore, control-plane node loss, identity
+  (Keycloak, LDAP) recovery, GitOps-state recovery without the original `.kube`/credentials, and recovery-time measurement of a
+  whole-platform rebuild. Each needs a runbook and a measured entry here before [#32](https://github.com/dasomel/beluga/issues/32) can close.
