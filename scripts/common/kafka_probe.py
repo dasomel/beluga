@@ -32,6 +32,11 @@ Modes (each exits non-zero with a one-line reason on any failure):
                                                    configs (DescribeConfigs, read-only; replaces kafka-configs.sh
                                                    --describe), every config including defaults, sorted by name;
                                                    a sensitive value prints as [hidden]
+  placement <topic>...                             <topic>:<partition>:leader=<id>:replicas=<ids>:isr=<ids> lines (ids
+                                                   comma-separated, partitions in order): which broker holds each
+                                                   partition, from the broker's own metadata (DescribeTopics via the
+                                                   Metadata API, read-only; replaces kafka-topics.sh --describe).
+                                                   Broker id N is pod beluga-kafka-mixed-N on the shipped profiles.
 """
 import importlib.util
 import os
@@ -57,7 +62,7 @@ def parse(argv):
         if len(args) != 1 or not args[0]:
             usage("topics needs exactly one non-empty prefix")
         return mode, args
-    if mode in ("end-offsets", "topic-configs"):
+    if mode in ("end-offsets", "topic-configs", "placement"):
         if not args or any(not topic for topic in args):
             usage(f"{mode} needs at least one topic")
         return mode, args
@@ -109,6 +114,46 @@ def config_lines(topics, responses):
     return lines
 
 
+def placement_lines(topics, descriptions):
+    """<topic>:<partition>:leader=..:replicas=..:isr=.. lines from describe_topics results, topics in the requested order.
+
+    Fails closed: a topic error code, a requested topic missing from the results, a topic without partitions or a
+    partition error code raises. A partition without a leader prints leader=-1 (the broker's own value)."""
+    by_name = {}
+    for description in descriptions:
+        name = description["topic"]
+        if description.get("error_code"):
+            raise RuntimeError(f"describe of {name} failed: error {description['error_code']}")
+        by_name[name] = description
+    lines = []
+    for topic in topics:
+        partitions = by_name.get(topic, {}).get("partitions") or []
+        if not partitions:
+            raise RuntimeError(f"no partitions returned for topic {topic}")
+        for partition in sorted(partitions, key=lambda item: item["partition"]):
+            if partition.get("error_code"):
+                raise RuntimeError(f"describe of {topic}:{partition['partition']} failed: error {partition['error_code']}")
+            ids = lambda key: ",".join(str(node) for node in partition[key])  # noqa: E731
+            lines.append(f"{topic}:{partition['partition']}:leader={partition['leader']}:replicas={ids('replicas')}:isr={ids('isr')}")
+    return lines
+
+
+def topic_placement(topics, out):
+    from kafka.admin import KafkaAdminClient  # in the pod's /pylibs
+
+    admin = KafkaAdminClient(**client_options())
+    try:
+        # Same guard as topic-configs: an all-topic listing never auto-creates, a per-topic metadata request might.
+        existing = set(admin.list_topics())
+        missing = [t for t in topics if t not in existing]
+        if missing:
+            raise RuntimeError(f"topic {missing[0]} not found in the cluster metadata")
+        for line in placement_lines(topics, admin.describe_topics(list(topics))):
+            print(line, file=out)
+    finally:
+        admin.close()
+
+
 def topic_configs(topics, out):
     from kafka.admin import ConfigResource, ConfigResourceType, KafkaAdminClient  # in the pod's /pylibs
 
@@ -140,6 +185,9 @@ def client_options():
 def run(mode, args, out=sys.stdout):
     if mode == "topic-configs":
         topic_configs(args, out)
+        return
+    if mode == "placement":
+        topic_placement(args, out)
         return
     from kafka import KafkaConsumer, TopicPartition  # in the pod's /pylibs; imported only for a live run
 

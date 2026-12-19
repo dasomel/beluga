@@ -41,7 +41,7 @@ tests/48-kafka-tls-negative.sh  # TLS 리스너가 여전히 거부해야 할 �
 ```
 
 브로커 안에서 Kafka JVM CLI(`kafka-topics.sh` 등)를 실행하지 않는다. 2Gi 브로커가 OOM으로 죽은 적이 있다.
-`KafkaTopic` 리소스를 쓰거나 `scripts/common/kafka_probe.py`를 `clickstream-gen` 파드에 흘려 넣는다(모드는 `topics`, `end-offsets`, `consume`, `topic-configs`이며 어느 것도 파티션을 가진 브로커를 보여 주지 않는다).
+`KafkaTopic` 리소스를 쓰거나 `scripts/common/kafka_probe.py`를 `clickstream-gen` 파드에 흘려 넣는다(모드는 `topics`, `end-offsets`, `consume`, `topic-configs`, `placement`).
 
 ## A. 브로커 파드 재시작, 볼륨 유지
 
@@ -55,10 +55,25 @@ tests/48-kafka-tls-negative.sh  # TLS 리스너가 여전히 거부해야 할 �
 ## B. 브로커 하나의 볼륨 또는 노드 손실
 
 **절차일 뿐 실행하지 않았다.** 먼저 무엇을 잃었는지 정한다: 그 브로커에 단일 파티션이 있던 토픽이 어느 것인지.
-이 대응은 저장소 어디에도 기록돼 있지 않고 `kafka_probe.py`도 출력하지 못한다. 별도 파드에서 도는 순수 Python 클라이언트의
-메타데이터 요청(파티션 리더와 레플리카)이 필요하며 브로커 셸에서 하지 않는다. 그런 읽기 전용 도구는 저장소에 아직 없어
-이 첫 단계는 **미검증**이다. 내부 offsets 토픽과 Debezium Connect 저장 토픽은 모든 브로커에 파티션이 있을 수 있어, 브로커 하나를
-잃으면 커넥터·컨슈머 그룹 오프셋 일부도 함께 잃을 수 있다.
+대응은 브로커 셸이 아니라 브로커 자신의 메타데이터에서 읽는다:
+
+```bash
+kubectl -n streaming exec -i deploy/clickstream-gen -c producer -- python - placement <topic>... < scripts/common/kafka_probe.py
+```
+
+각 줄은 `<topic>:<partition>:leader=<id>:replicas=<ids>:isr=<ids>`다. 브로커 id는 파드 `beluga-kafka-mixed-<id>`의 노드 id다
+(Strimzi가 파드 이름을 노드 id로 짓는다; `kafkanodepool`의 `status.nodeIds`는 `[0,1,2]`였다).
+2026-12-19 라이브 조회(RF=1이므로 리더가 유일한 레플리카):
+
+| 토픽 | 브로커 |
+|---|---|
+| `events.clickstream`, `__debezium-heartbeat.cdc.shop` | 0 |
+| `cdc.shop.public.orders`, `cdc.shop.public.customers` | 2 |
+| `cdc.shop.public.cdc_heartbeat` | 1 |
+| `__consumer_offsets`(파티션 50개: 브로커 0, 1, 2에 16, 17, 17), `debezium-cluster-offsets`(25개: 8, 8, 9), `debezium-cluster-status`(5개: 1, 2, 2), `debezium-cluster-configs`(1개, 브로커 0) | 세 브로커에 분산 |
+
+따라서 브로커 하나를 잃으면 데이터 토픽 일부와 함께 커넥터·컨슈머 그룹 오프셋 일부도 잃는다. 이 표는 시점 기록이다:
+배치는 Kafka가 정하며 재구축하면 달라질 수 있다.
 
 차트 기준으로 재생 가능한 것:
 
