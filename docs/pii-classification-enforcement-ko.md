@@ -27,6 +27,7 @@
 | G6(레지스트리 부분) / 작업 5 | D-PII-3 | `steward`가 `policies/data-standards.yaml`의 필수 테이블 필드다(`metadata.table_required`). 없으면 `make validate`가 실패한다. D2는 **권고안대로 채택**했다(운영 규칙: 권고 옵션을 택한다. 명시적 소유자 승인이 아니다). 값은 `owner`와 같은 팀 식별자이며, 모든 테이블이 현재 유일한 팀인 `steward: data-platform`을 갖는다. OpenMetadata로 동기화되는 것은 없으므로(작업 6 남음) G6은 일부만 닫혔다. |
 | G7 / 작업 7 | D-PII-3 | 선언형 계보([`lineage-and-metadata-quality-ko.md`](lineage-and-metadata-quality-ko.md) L1)와 같은 검사기 안의 전파 검사. 정확한 규칙은 아래에 있다. 파생 데이터셋이 포함되도록 dbt 출력 `silver_shop.orders`와 `gold_shop.daily_revenue`를 등록했다. |
 | G7 / 작업 7 (간선) | D-PII-4 | 선언된 테이블 수준 간선은 Flink SQL 파일, dbt 모델, Debezium 커넥터 JSON에서 도출한 간선과 같아야 한다(정확히 일치, 파싱 못 한 구문은 실패 폐쇄). 남은 한계는 아래 참고. |
+| G3(라이브) / 작업 3 | D-PII-7 | `tests/49-new-table-default-deny.sh`(명시 활성화 `NEW_TABLE_DENY=1`, 로직은 `scripts/ops/new_table_deny_probe.py`). `transformers` 스키마 그랜트로 `silver_shop`에서 CreateTable/Insert/Select/Drop이 허용되는 svc-dbt가 고유 이름의 테이블 `iceberg.silver_shop.zz_probe_new_table_<epoch>_<hex>`를 만들고 행 하나를 넣어 다시 읽는다(양성 대조군: 이후의 거부가 테이블 없음이 아님을 보인다). `beluga-analyst`, `beluga-engineer`, `beluga-admin`은 각각 먼저 선언된 `silver_shop.orders`를 읽고(토큰, groups 클레임, 쿼리 경로 확인), 새 테이블의 `SELECT`와 `count(*)`에서 그 테이블 이름이 든 `Access Denied:` 메시지의 `PERMISSION_DENIED`를 받아야 한다. 테이블 없음, HTTP 401/403, 다른 대상에 대한 거부, 행 반환은 모두 실패다. EXIT 트랩이 svc-dbt로 테이블을 삭제하고 `information_schema`에 더 이상 없는지 확인하며, 실패하면 이름과 함께 `MANUAL CLEANUP REQUIRED`를 출력한다. 분석가에게 이름이 숨겨지는지는 단언하지 않는다. `FilterTables`가 카탈로그 전체에 허용되기 때문이며(D5) 스크립트는 관찰 결과만 출력한다. dbt 소유 스키마에 쓰고 dbt 실행으로 만들어진 스키마가 필요하므로 테스트 33/34처럼 명시 활성화이며, 기본 릴리스 경로에는 없다. |
 
 **전파 규칙(D-PII-3).** 계보 노드는 레지스트리 테이블과 `transport_sources`(Kafka 토픽, Flink 잡)다. 모든 노드가
 분류를 가지므로 규칙은 간선마다 검사되고, 따라서 전이적으로 성립한다.
@@ -76,7 +77,14 @@ CTAS, 리터럴 `ref()`/`source()`/`dbt.type_*()` 이외의 Jinja, 따옴표 문
 
 증거 등급: 정적 검사와 정책 엔진(OPA) 평가. 보이지 않은 것: 라이브 Trino 쿼리를 통한 마스킹. 마스킹 그랜트(D3)가
 필요하며 소유자가 승인하기 전까지는 범위 밖이다. 라이브 테스트 07은 여전히 분석가의 `lake.customers` 거부를 확인한다.
-새 Iceberg 테이블을 만드는 라이브 테스트는 레이크를 변경하므로 추가하지 않았다.
+새 테이블 주장에는 라이브 테스트가 있다(D-PII-7, `tests/49`, 임시 테이블을 쓰므로 명시 활성화). 추가 시점에는
+구조만 검사했으며(`tests/test_new_table_default_deny.py`, 매트릭스 게이트) 이는 실행 중인 클러스터에 대해 아무것도 증명하지 않는다.
+**라이브 결과(2026-12-20 22:39Z, Vagrant 랩, main 1205f03c 위의 커밋 전 이 변경):** `NEW_TABLE_DENY=1 tests/49` rc=0. svc-dbt가
+`iceberg.silver_shop.zz_probe_new_table_1797806394_18ea0cb9`를 만들고 행을 넣어 다시 읽었고, `beluga-analyst`, `beluga-engineer`,
+`beluga-admin`은 각각 선언된 `silver_shop.orders`를 읽은 뒤 새 테이블의 `SELECT`와 `count(*)`에서 그 테이블을 지목하는
+`PERMISSION_DENIED`로 거부되었다. 테이블은 삭제되었고 `information_schema`에서도 사라졌다. D5대로 분석가에게 이름은
+`information_schema`에서 보였다(단언하지 않음). 알려진 좁은 틈: CREATE 요청을 보낸 뒤 Trino가 커밋하기 전에 TERM/INT가
+오면 트랩의 삭제가 먼저 실행되고 테이블이 그 뒤에 생길 수 있다. 중단된 실행 뒤에는 `silver_shop`의 `zz_probe_new_table_*`를 확인한다.
 
 관련 문서: [`medallion-architecture-ko.md`](medallion-architecture-ko.md) 5.3절(분류 전파),
 [`data-lifecycle-policy-ko.md`](data-lifecycle-policy-ko.md)(보존 훅, 2.6절 카탈로그 메타데이터), [`data-standards-ko.md`](data-standards-ko.md),
@@ -126,7 +134,7 @@ CTAS, 리터럴 `ref()`/`source()`/`dbt.type_*()` 이외의 Jinja, 따옴표 문
 - `default allow := false`([`trino.rego:6`](../gitops/charts/beluga-platform/files/opa/trino.rego#L6)). `iceberg.lake.customers`에 대한
   `SelectFromColumns`는 그룹 `admins`/`engineers`에게만 허용된다(`trino.rego:31-39`). `lake.orders`와
   `lake.events_enriched`는 `analysts`도 허용한다(`:51-59`, `:101-109`). 규칙이 없는 테이블은 누구에게도 데이터 접근 allow가 없다
-  (규칙 본문을 읽은 결과; 완전히 새로운 Iceberg 테이블에 대한 라이브 테스트는 `tests/`에서 **찾지 못했다**).
+  (규칙 본문을 읽은 결과; 완전히 새로운 Iceberg 테이블에 대한 라이브 테스트는 `tests/`에서 이 문서 작성 시점에 **찾지 못했다**. D-PII-7이 `tests/49`를 추가했다).
 - 카탈로그 탐색은 테이블 단위가 아니라 카탈로그 전체 단위다: `FilterTables`, `FilterColumns`, `ShowColumns`, `ShowCreateTable`은
   `iceberg` 카탈로그의 모든 테이블에 대해 `analysts`에게 허용된다(`trino.rego:174-196`, `:206-220`). 따라서 분석가는 `lake.customers`의
   `email`을 포함한 테이블과 컬럼 **이름**(값 아님)을 볼 수 있다. 이것이 허용 가능한지는 소유자 결정이다(D5).
@@ -272,7 +280,7 @@ PII는 명시적이고 검토된 grant를 통해서만 롤에 도달한다.
 
 1. 두 `customers` 리소스의 `sensitiveColumns`를 `[name, email, city]`로 확장(및 컴파일). 테스트: 작업 2의 교차 검사 통과; 테스트 14 diff 0.
 2. `scripts/ci/check-data-standards.py`에 레지스트리-`resources.yaml` 교차 검사와 `schema_sources` 완전성 검사를 픽스처와 함께 추가. 테스트: 부정 픽스처 실패.
-3. 새 Iceberg 테이블 거부 케이스를 라이브 스위트에 추가. 테스트: 분석가와 엔지니어 `SELECT` 거부.
+3. **완료(D-PII-7), 라이브 PASS 2026-12-20.** 새 Iceberg 테이블 거부 케이스를 라이브 스위트에 추가. 테스트: 분석가, 엔지니어, 관리자 `SELECT` 거부(`tests/49`, `NEW_TABLE_DENY=1`).
 4. (D3 승인 시) 분석가 마스킹 grant와 라이브 마스킹 select 테스트 추가. 테스트: 분석가는 마스킹 값, 엔지니어는 원문.
 5. **완료(D-PII-3).** 레지스트리와 검증기에 `steward` 추가. 테스트: steward 누락 시 실패.
 6. 태그/소유자/steward용 OpenMetadata reconcile 잡(활성 시에만). 테스트: `customers`에 라벨 표시; OpenMetadata에서 지운 태그가 다음 실행에서 복구.
