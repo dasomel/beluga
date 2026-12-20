@@ -373,6 +373,7 @@ log_info "6. postgres-backup-bucket-egress: the hook's path, with an authenticat
 # non-empty (key names only, never a value), so a missing key fails here instead of as a CreateContainerConfigError
 # readiness timeout.
 BUCKET_CRED="postgres-backup-provisioner-credential"
+# shellcheck disable=SC2016 # a kubectl go-template, not shell expansion
 cred_keys="$(kubectl -n "${NS}" get secret "${BUCKET_CRED}" \
   -o go-template='{{range $k, $v := .data}}{{if $v}}{{$k}}{{"\n"}}{{end}}{{end}}' 2>/dev/null || true)"
 for key in access-key secret-key; do
