@@ -26,8 +26,15 @@ Compares the LIVE cluster against Git and classifies every finding as
             `tolerated` when it exactly matches scripts/ops/drift-untracked-baseline.yaml (bootstrap-installed from a
             locked upstream artifact; content NOT checked); otherwise `unauthorized`.
   baseline  a baseline entry that does not tolerate any live in-scope object (stale): `tolerated`, so it stays visible.
+  syncpolicy  a live-only property: an expected Application whose committed gitops/apps/*.yaml declares
+            spec.syncPolicy.automated.prune/selfHeal true but whose LIVE value is not true (automated block absent,
+            flag false/absent, or automated.enabled false): `unauthorized` (sync paused or policy edited out of band;
+            record a break-glass exception and restore). Apps without a committed syncPolicy are not compared.
 
-Coverage: Applications, their tracked resources' sync status, workload images, and the PRESENCE of
+A kubectl permission error (Forbidden/Unauthorized) is exit 2 and is NOT skippable with --skip-if-unreachable:
+missing read access is not an unreachable cluster.
+
+Coverage: Applications (sync status/revision and automated prune/selfHeal vs Git), their tracked resources' sync status, workload images, and the PRESENCE of
 Service/NetworkPolicy/Role/RoleBinding objects in GitOps-managed namespaces (untracked additions). The CONTENT of
 those objects is NOT compared beyond Argo's own sync status. NOT covered: ClusterRole/ClusterRoleBinding,
 ConfigMap/Secret contents, and namespaces with no Argo-tracked resource (e.g. kube-system, metallb-system,
@@ -41,7 +48,8 @@ listed under `skipped`: a drifted image there is NOT detected.
 
 READ-ONLY: the only cluster call is `kubectl get ... -o json` (enforced in kubectl_get).
 Exit 0 = no unauthorized drift, 1 = unauthorized drift, 2 = cluster unreachable / unreadable
-or malformed input / unverifiable expected revision (fail closed, never 1; `--skip-if-unreachable` turns an unreachable CLUSTER into exit 0).
+or malformed input / unverifiable expected revision (fail closed, never 1; `--skip-if-unreachable` turns an unreachable CLUSTER into exit 0,
+never a kubectl permission error).
 """
 from __future__ import annotations
 
@@ -63,6 +71,10 @@ UNTRACKED_RESOURCES = ("services,networkpolicies.networking.k8s.io,roles.rbac.au
 BASELINE_FILE = REPO_ROOT / "scripts" / "ops" / "drift-untracked-baseline.yaml"
 UPSTREAM_INVENTORY = REPO_ROOT / "scripts" / "ci" / "bootstrap-upstream-images.yaml"
 EXIT_OK, EXIT_DRIFT, EXIT_INPUT = 0, 1, 2
+# kubectl stderr fragments of an authentication/authorization failure (lower-cased match). Such a failure is
+# a plain InputError (exit 2, never skippable): missing read access is not an unreachable cluster.
+PERMISSION_MARKERS = ("forbidden", "unauthorized", "cannot list resource")
+SYNC_FLAGS = ("prune", "selfHeal")
 
 
 class InputError(Exception):
@@ -86,7 +98,11 @@ def kubectl_get(resources: str) -> dict:
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ClusterUnreachable(f"kubectl get {resources}: {exc}") from exc
     if out.returncode != 0:
-        raise ClusterUnreachable(f"kubectl get {resources}: {out.stderr.strip() or out.returncode}")
+        err = out.stderr.strip()
+        if any(m in err.lower() for m in PERMISSION_MARKERS):
+            raise InputError(f"kubectl get {resources}: permission denied ({err}); this is NOT a drift verdict and "
+                             "is not skippable: grant read-only get/list on the checked resources")
+        raise ClusterUnreachable(f"kubectl get {resources}: {err or out.returncode}")
     try:
         return json.loads(out.stdout)
     except json.JSONDecodeError as exc:
@@ -323,18 +339,59 @@ def check_declared(doc: object) -> dict[str, dict]:
     return doc
 
 
-def declared_app_names() -> list[str]:
+def committed_applications() -> list[dict]:
+    """Every Application document committed in gitops/apps/*.yaml (the declared set), in file order."""
     import yaml  # PyYAML is already a pinned CI dependency (requirements-ci.txt)
 
-    names = []
+    docs = []
     try:
         for path in sorted((REPO_ROOT / "gitops" / "apps").glob("*.yaml")):
             for doc in yaml.safe_load_all(path.read_text(encoding="utf-8")):
                 if isinstance(doc, dict) and doc.get("kind") == "Application":
-                    names.append(doc["metadata"]["name"])
-    except (OSError, yaml.YAMLError, KeyError, TypeError) as exc:
+                    meta_of(doc, f"committed Application in {path.name}")
+                    docs.append(doc)
+    except (OSError, yaml.YAMLError) as exc:
         raise InputError(f"cannot read declared Applications in gitops/apps: {exc!r}") from exc
-    return names
+    return docs
+
+
+def declared_app_names() -> list[str]:
+    return [meta_of(doc, "committed Application")[0] for doc in committed_applications()]
+
+
+def automated_of(app: dict, what: str) -> dict | None:
+    """spec.syncPolicy.automated as an object, or None when absent/null; any other type is malformed (exit 2)."""
+    policy = sub(sub(app, "spec", what), "syncPolicy", what)
+    if policy.get("automated") is None:
+        return None
+    return sub(policy, "automated", what)
+
+
+def syncpolicy_findings(name: str, live: dict, committed: dict | None) -> list[dict]:
+    """Live-only rule: automated prune/selfHeal declared true in Git must be true live."""
+    if committed is None:
+        return []
+    want = automated_of(committed, f"committed Application/{name}")
+    declared = [f for f in SYNC_FLAGS if want is not None and want.get(f) is True]
+    if not declared:
+        return []
+    what = f"Application/{name}"
+    got = automated_of(live, what)
+    hint = "(sync paused? record a break-glass exception and restore)"
+    if got is None:
+        return [finding("syncpolicy", "unauthorized", what,
+                        f"live syncPolicy.automated is absent, Git declares {'/'.join(declared)} true {hint}")]
+    out = []
+    if got.get("enabled") is False and want.get("enabled") is not False:
+        out.append(finding("syncpolicy", "unauthorized", what,
+                           f"live automated.enabled is False, Git does not disable automated sync {hint}"))
+    for flag in declared:
+        value = got.get(flag)
+        if value is not True:
+            shown = "absent" if flag not in got else repr(value)
+            out.append(finding("syncpolicy", "unauthorized", what,
+                               f"live automated.{flag} is {shown}, Git declares true {hint}"))
+    return out
 
 
 def locked_artifact_urls() -> set[str]:
@@ -485,9 +542,13 @@ def container_findings(key: str, got: dict, want: dict) -> list[dict]:
 
 def evaluate(apps: list[dict], workloads: list[dict], declared: dict[str, dict],
              expected_apps: list[str], revision: str, revision_source: str = "explicit",
-             objects: list[dict] | None = None, baseline: list[dict] | None = None) -> dict:
-    """`objects` None = the untracked check was not performed (reported, never a silent pass)."""
+             objects: list[dict] | None = None, baseline: list[dict] | None = None,
+             committed: dict[str, dict] | None = None) -> dict:
+    """`objects` None = the untracked check was not performed (reported, never a silent pass).
+    `committed`: committed Applications by name for the syncpolicy rule (None = read gitops/apps)."""
     findings: list[dict] = []
+    if committed is None:
+        committed = {meta_of(d, "committed Application")[0]: d for d in committed_applications()}
     by_name = {meta_of(a, "Application")[0]: a for a in apps}
     managed: set[str] = set()
     tracked: set[tuple[str, str, str, str]] = set()
@@ -502,6 +563,7 @@ def evaluate(apps: list[dict], workloads: list[dict], declared: dict[str, dict],
             findings.append(finding("missing", "unauthorized", f"Application/{name}", "declared in gitops/apps but absent from cluster"))
             continue
         what = f"Application/{name}"
+        findings.extend(syncpolicy_findings(name, app, committed.get(name)))
         status = sub(app, "status", what)
         sync = sub(status, "sync", what)
         revs = sync.get("revisions") if sync.get("revisions") is not None else ([sync["revision"]] if sync.get("revision") else [])
@@ -575,7 +637,7 @@ def evaluate(apps: list[dict], workloads: list[dict], declared: dict[str, dict],
     return {
         "expected_revision": revision,
         "expected_revision_source": revision_source,
-        "coverage": "ArgoCD Applications, tracked-resource sync status, per-container images of workloads rendered from the repo charts, "
+        "coverage": "ArgoCD Applications (sync status/revision; automated prune/selfHeal vs the committed gitops/apps Application), tracked-resource sync status, per-container images of workloads rendered from the repo charts, "
                     "and presence of untracked Service/NetworkPolicy/Role/RoleBinding objects in namespaces holding Argo-tracked resources "
                     "(only when untracked_checked is true). Their content is NOT compared beyond Argo sync status; ClusterRole/"
                     "ClusterRoleBinding, ConfigMap/Secret contents and namespaces without Argo-tracked resources are NOT covered; "
@@ -665,7 +727,10 @@ def main(argv: list[str] | None = None) -> int:
         baseline = load_baseline()
         revision, source = expected_revision(args.expect_revision)
         declared = check_declared(read_json(args.declared_file)) if args.declared_file else declared_from_charts(apps)
-        report = evaluate(apps, workloads, declared, declared_app_names(), revision, source, objects, baseline)
+        committed = committed_applications()
+        names = [meta_of(d, "committed Application")[0] for d in committed]
+        report = evaluate(apps, workloads, declared, names, revision, source, objects, baseline,
+                          {n: d for n, d in zip(names, committed)})
     except ClusterUnreachable as exc:
         if args.skip_if_unreachable:
             print(f"SKIPPED: cluster unreachable ({exc}); no drift check performed", file=sys.stderr)

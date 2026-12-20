@@ -103,7 +103,7 @@ control plane before kubelets [S2]; ArgoCD read per-minor upgrade notes [S3]; St
 
 ### 4.2 Pre-upgrade gates (read-only, scriptable)
 
-1. `make validate` and `make drift-live` pass (the latter reports no unauthorized drift).
+1. `make release-preflight RELEASE_REV=<sha>` passes on the commit being promoted (`PREFLIGHT PASS <sha>`): it runs `make validate` on a clean tree at that commit and then `drift-live` with `--expect-revision <sha>` (no unauthorized drift, untracked-object check performed, automated prune/selfHeal intact), fail closed on any error; keep the evidence JSON it prints ([drift control](gitops-drift-control.md) 4.5).
 2. All three Applications `Synced/Healthy`; no hook Job in `Failed` (G1).
 3. **Recovery point exists**: with the Barman Cloud Plugin (postgres-main after D-BCP-3, manager-db) the ObjectStore's `status.serverRecoveryWindow.<server>` has a recent `lastSuccessfulBackupTime` and a `firstRecoverabilityPoint` (the plugin leaves the Cluster's fields empty); with in-tree Barman Cloud, the Cluster's `status.lastSuccessfulBackup` and `firstRecoverabilityPoint`. CNPG recovery needs a physical base backup; a WAL archive alone is not enough [S4b]. As of 2026-12-03 this gate passes for both `postgres-main` and `manager-db`: each has a plugin recovery window and passed `RESTORE_DRILL=1 tests/34` ([HA/DR objectives](ha-dr-objectives.md) 2.6). Re-check it before every upgrade; it is a point-in-time state.
 4. k3s datastore snapshot taken on the version being left (k3s rollback of a minor version needs a snapshot taken on the older minor [S1b]); datastore type is **not verified live**.

@@ -23,9 +23,15 @@ DECLARED = {"Deployment/ns/web": {"containers": {"web": "repo/web:1.0"}, "initCo
             "StatefulSet/ns/db": {"containers": {"db": "repo/db:2.0"}, "initContainers": {"init": "repo/init:1"}}}
 
 
-def app(name="app1", sync="Synced", rev=REV, health="Healthy", resources=None, ignore=None):
+AUTOMATED = {"prune": True, "selfHeal": True}
+
+
+def app(name="app1", sync="Synced", rev=REV, health="Healthy", resources=None, ignore=None, sync_policy=None):
+    """sync_policy None = the committed default `automated: {prune: true, selfHeal: true}`."""
+    policy = {"automated": dict(AUTOMATED)} if sync_policy is None else sync_policy
     return {"metadata": {"name": name},
-            "spec": {"ignoreDifferences": ignore or [], **({"source": {"path": "gitops/apps"}} if name == "beluga-root" else {})},
+            "spec": {"ignoreDifferences": ignore or [], "syncPolicy": policy,
+                     **({"source": {"path": "gitops/apps"}} if name == "beluga-root" else {})},
             "status": {"sync": {"status": sync, "revision": rev}, "health": {"status": health},
                        "resources": resources if resources is not None else [
                            {"kind": "Deployment", "name": "web", "namespace": "ns", "status": "Synced", "group": "apps"},
@@ -163,6 +169,105 @@ class EvaluateTests(unittest.TestCase):
         a = app()
         a["status"]["resources"][0]["status"] = "OutOfSync"
         self.assertEqual(json.dumps(run(apps=[a]), sort_keys=True), json.dumps(run(apps=[copy.deepcopy(a)]), sort_keys=True))
+
+
+COMMITTED = {"app1": {"kind": "Application", "metadata": {"name": "app1"},
+                      "spec": {"syncPolicy": {"automated": dict(AUTOMATED)}}}}
+
+
+def srun(live_policy, committed=None):
+    return cld.evaluate([app(sync_policy=live_policy)], workloads(), DECLARED, ["app1"], REV,
+                        committed=COMMITTED if committed is None else committed)
+
+
+def sfind(report):
+    return [(f["class"], f["subject"], f["detail"]) for f in report["findings"] if f["check"] == "syncpolicy"]
+
+
+class SyncPolicyTests(unittest.TestCase):
+    def test_all_true_is_no_finding(self):
+        r = srun({"automated": {"prune": True, "selfHeal": True}, "syncOptions": ["ServerSideApply=true"]})
+        self.assertEqual(sfind(r), [])
+        self.assertEqual(r["summary"]["unauthorized"], 0)
+
+    def test_self_heal_false_is_unauthorized(self):
+        r = srun({"automated": {"prune": True, "selfHeal": False}})
+        self.assertEqual([(c, s) for c, s, _ in sfind(r)], [("unauthorized", "Application/app1")])
+        self.assertIn("live automated.selfHeal is False, Git declares true", sfind(r)[0][2])
+        self.assertIn("break-glass", sfind(r)[0][2])
+        self.assertIn("UNAUTHORIZED syncpolicy: Application/app1", cld.human_summary(r))
+
+    def test_prune_false_is_unauthorized(self):
+        r = srun({"automated": {"prune": False, "selfHeal": True}})
+        self.assertEqual(len(sfind(r)), 1)
+        self.assertIn("live automated.prune is False", sfind(r)[0][2])
+
+    def test_flag_absent_is_unauthorized(self):
+        r = srun({"automated": {"prune": True}})
+        self.assertIn("live automated.selfHeal is absent", sfind(r)[0][2])
+
+    def test_automated_missing_is_unauthorized(self):
+        for policy in ({}, {"automated": None}, {"syncOptions": ["CreateNamespace=true"]}):
+            with self.subTest(policy=policy):
+                r = srun(policy)
+                self.assertEqual(len(sfind(r)), 1)
+                self.assertEqual(sfind(r)[0][0], "unauthorized")
+                self.assertIn("live syncPolicy.automated is absent, Git declares prune/selfHeal true", sfind(r)[0][2])
+        a = app()
+        del a["spec"]["syncPolicy"]
+        r = cld.evaluate([a], workloads(), DECLARED, ["app1"], REV, committed=COMMITTED)
+        self.assertEqual(len(sfind(r)), 1)
+
+    def test_automated_enabled_false_is_unauthorized(self):
+        r = srun({"automated": {"prune": True, "selfHeal": True, "enabled": False}})
+        self.assertEqual(len(sfind(r)), 1)
+        self.assertIn("automated.enabled is False", sfind(r)[0][2])
+
+    def test_no_committed_sync_policy_emits_nothing(self):
+        for committed in ({}, {"app1": {"kind": "Application", "metadata": {"name": "app1"}, "spec": {}}},
+                          {"app1": {"kind": "Application", "metadata": {"name": "app1"},
+                                    "spec": {"syncPolicy": {"automated": {}}}}}):
+            with self.subTest(committed=committed):
+                self.assertEqual(sfind(srun({}, committed=committed)), [])
+
+    def test_git_false_live_false_is_no_finding(self):
+        committed = {"app1": {"kind": "Application", "metadata": {"name": "app1"},
+                              "spec": {"syncPolicy": {"automated": {"prune": False, "selfHeal": True}}}}}
+        self.assertEqual(sfind(srun({"automated": {"prune": False, "selfHeal": True}}, committed=committed)), [])
+
+    def test_malformed_sync_policy_raises_input_error(self):
+        for policy in ("none", {"automated": "yes"}):
+            with self.subTest(policy=policy), self.assertRaises(cld.InputError):
+                srun(policy)
+        bad = {"app1": {"kind": "Application", "metadata": {"name": "app1"}, "spec": {"syncPolicy": {"automated": []}}}}
+        with self.assertRaises(cld.InputError):
+            srun({"automated": dict(AUTOMATED)}, committed=bad)
+
+    def test_unreadable_committed_applications_is_input_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            apps_dir = Path(d) / "gitops" / "apps"
+            apps_dir.mkdir(parents=True)
+            (apps_dir / "x.yaml").write_text("kind: Application\nmetadata: {}\n")
+            with mock.patch.object(cld, "REPO_ROOT", Path(d)), self.assertRaises(cld.InputError):
+                cld.committed_applications()
+            (apps_dir / "x.yaml").write_text("kind: Application\nmetadata: [\n")
+            with mock.patch.object(cld, "REPO_ROOT", Path(d)), self.assertRaises(cld.InputError):
+                cld.committed_applications()
+
+    def test_committed_apps_declare_automated_true(self):
+        committed = {cld.meta_of(d, "x")[0]: d for d in cld.committed_applications()}
+        self.assertEqual(sorted(committed), sorted(cld.declared_app_names()))
+        for name, doc in committed.items():
+            with self.subTest(name=name):
+                live = app(name=name, sync_policy={"automated": {"prune": True, "selfHeal": False}})
+                self.assertEqual(len(cld.syncpolicy_findings(name, live, doc)), 1)
+
+    def test_default_committed_is_read_from_gitops_apps(self):
+        names = cld.declared_app_names()
+        apps = [app(name=n, resources=[]) for n in names]
+        apps[0]["spec"]["syncPolicy"] = {}
+        r = cld.evaluate(apps, [], {}, names, REV)
+        self.assertEqual([s for _, s, _ in sfind(r)], [f"Application/{names[0]}"])
 
 
 GROUPS = {"Service": "v1", "NetworkPolicy": "networking.k8s.io/v1", "Role": "rbac.authorization.k8s.io/v1",
@@ -657,6 +762,37 @@ class CliTests(unittest.TestCase):
         r = self.cli("--expect-revision", REV, "--skip-if-unreachable", env={"KUBECTL": "/nonexistent/kubectl"})
         self.assertEqual(r.returncode, 0)
         self.assertIn("SKIPPED", r.stderr)
+
+    def fake_kubectl(self, d, stderr):
+        fake = Path(d) / "kubectl"
+        fake.write_text(f"#!/bin/sh\necho '{stderr}' >&2\nexit 1\n")
+        fake.chmod(0o755)
+        return str(fake)
+
+    def test_forbidden_is_not_skippable(self):
+        msgs = ('Error from server (Forbidden): applications.argoproj.io is forbidden: User "x" cannot list resource '
+                '"applications" in API group "argoproj.io" at the cluster scope',
+                "error: You must be logged in to the server (Unauthorized)")
+        for msg in msgs:
+            with self.subTest(msg=msg), tempfile.TemporaryDirectory() as d:
+                kubectl = self.fake_kubectl(d, msg)
+                for extra in ((), ("--skip-if-unreachable",)):
+                    r = self.cli("--expect-revision", REV, *extra, env={"KUBECTL": kubectl})
+                    self.assertEqual(r.returncode, 2, r.stderr)
+                    self.assertIn("permission denied", r.stderr)
+                    self.assertIn("NOT a drift verdict", r.stderr)
+                    self.assertNotIn("SKIPPED", r.stderr)
+
+    def test_connection_refused_is_skippable(self):
+        with tempfile.TemporaryDirectory() as d:
+            kubectl = self.fake_kubectl(d, "The connection to the server 127.0.0.1:6443 was refused - "
+                                           "did you specify the right host or port?")
+            r = self.cli("--expect-revision", REV, "--skip-if-unreachable", env={"KUBECTL": kubectl})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("SKIPPED", r.stderr)
+            r = self.cli("--expect-revision", REV, env={"KUBECTL": kubectl})
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("unreachable", r.stderr)
 
     def test_skip_flag_does_not_hide_unreadable_file(self):
         r = self.cli("--from-file", "/nonexistent/x.json", "--skip-if-unreachable", "--expect-revision", REV)

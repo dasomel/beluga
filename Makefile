@@ -1,6 +1,6 @@
 # Beluga Data Platform Makefile
 
-.PHONY: up down status test test-agent test-qa-report dbt-check lint validate drift-live clean help release-evidence release-evidence-verify release-evidence-dryrun
+.PHONY: up down status test test-agent test-qa-report dbt-check lint validate drift-live clean help release-evidence release-evidence-verify release-evidence-dryrun release-preflight
 
 help:
 	@echo "Beluga Data Platform Helper Targets:"
@@ -15,6 +15,7 @@ help:
 	@echo "  make validate   - helm template 렌더 + YAML 문법 + 정적 preflight 검증 (클러스터 불필요, CI용)"
 	@echo "  make release-evidence - 릴리스 SBOM/증적 번들 생성 (RELEASE_VERSION, RELEASE_COMMIT 필요, Issue #100)"
 	@echo "  make drift-live - 라이브 클러스터 GitOps drift 읽기 전용 점검 (KUBECONFIG 필요, Issue #39; validate에 포함되지 않음)"
+	@echo "  make release-preflight - 릴리스 사전 점검: validate + 릴리스 커밋 대비 라이브 drift (RELEASE_REV=<40자 SHA>, KUBECONFIG 필요, Issue #39 T7)"
 	@echo "  make clean      - 임시 파일 및 Kubeconfig 캐시 삭제"
 
 up:
@@ -195,6 +196,8 @@ validate:
 	python3 tests/test_release_qa_report.py
 	@echo "Running live GitOps drift check offline unit tests (Issue #39)..."
 	python3 tests/test_live_drift.py
+	@echo "Running release preflight wrapper offline unit tests (Issue #39 T7)..."
+	python3 tests/test_release_preflight.py
 	@echo "Checking Manager live RBAC against workload adapter targets..."
 	python3 -m unittest tests/test_manager_live_rbac.py
 	@echo "Running release license inventory regression tests..."
@@ -299,6 +302,17 @@ release-evidence-dryrun:
 # UNQUOTED into the command line: treat it as trusted local operator input only.
 drift-live:
 	python3 scripts/ops/check-live-drift.py $(DRIFT_ARGS)
+
+# Issue #39 T7: release preflight = clean tree at HEAD == RELEASE_REV, `make validate`, then the live
+# drift check with --expect-revision RELEASE_REV (never --skip-if-unreachable; no passthrough args).
+# Script exit 0 pass, 1 static gates failed / unauthorized drift, 2 tree/cluster/revision unverifiable
+# (make itself exits 2 on any failure; the script code is printed as `PREFLIGHT FAIL (exit N)` / `Error N`).
+# The JSON evidence goes to PREFLIGHT_OUT (default dist/preflight, gitignored via dist/). RELEASE_REV and
+# PREFLIGHT_OUT are read from the environment inside the recipe shell, never expanded by make into the
+# command text (same rule as release-evidence); the script re-validates RELEASE_REV as a 40-hex SHA.
+export PREFLIGHT_OUT ?= dist/preflight
+release-preflight:
+	python3 scripts/release/preflight.py --rev "$$RELEASE_REV" --out-dir "$$PREFLIGHT_OUT"
 
 clean:
 	rm -rf .kube/
