@@ -39,8 +39,9 @@
 # Writes: throwaway curl pods (label purpose=tmp-netpol-check) in default, storage, streaming and lakehouse, and, only
 # when it does not exist, the namespace beluga-restore-drill (the same name tests/34 creates and deletes) with two
 # pods; all removed on exit. The lakekeeper stand-in carries app=lakekeeper, which the lakekeeper Service selects, so
-# it has a readiness probe that always fails: it never becomes a ready endpoint (checked before use). Reads the
-# postgres-backup-provisioner credential into a 0600 file in the stand-in only; prints no credentials.
+# it has a readiness probe that always fails: it never becomes a ready endpoint (checked before use). The
+# postgres-backup-bucket stand-in gets the postgres-backup-provisioner credential as the hook does (env secretKeyRef)
+# and writes its 0600 netrc inside the pod; the host reads only the Secret's key names, never a value (#738).
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
@@ -90,19 +91,22 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# probe <namespace> <name> [extra labels] [notready]: throwaway curl pod with the Pod Security `restricted` fields.
+# probe <namespace> <name> [extra labels] [notready] [env JSON]: throwaway curl pod with the Pod Security `restricted`
+# fields. The optional env JSON is the container's "env" array (the bucket stand-in's secretKeyRef credential, as the
+# hook gets it), so a credential never passes through the host, argv or stdin.
 # Extra labels borrow a selected label only where no Service selects it (Job labels, the drill cluster label), with
 # one exception: the lakekeeper stand-in carries app=lakekeeper, which the lakekeeper Service selects, so it is
 # created with "notready". With "notready" the pod gets a readiness probe that always fails, so a Service selecting
 # its label never routes to it; the caller then waits for Running instead of Ready and checks the EndpointSlices
 # itself.
 probe() {
-  local ns="$1" name="$2" labels="purpose=tmp-netpol-check" readiness=""
+  local ns="$1" name="$2" labels="purpose=tmp-netpol-check" extra=""
   if [[ -n "${3:-}" ]]; then labels="${labels},${3}"; fi
-  if [[ "${4:-}" == notready ]]; then readiness=',"readinessProbe":{"exec":{"command":["false"]},"periodSeconds":30}'; fi
+  if [[ "${4:-}" == notready ]]; then extra=',"readinessProbe":{"exec":{"command":["false"]},"periodSeconds":30}'; fi
+  if [[ -n "${5:-}" ]]; then extra="${extra},\"env\":${5}"; fi
   kubectl -n "${ns}" delete pod "${name}" --ignore-not-found >/dev/null 2>&1 || true
   kubectl -n "${ns}" run "${name}" --restart=Never --labels="${labels}" \
-    --image="${PROBE_IMAGE}" --overrides="$(printf '{"spec":{"automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"runAsUser":100,"runAsGroup":101,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"%s","image":"%s","command":["sleep","600"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}%s}]}}' "${name}" "${PROBE_IMAGE}" "${readiness}")" \
+    --image="${PROBE_IMAGE}" --overrides="$(printf '{"spec":{"automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"runAsUser":100,"runAsGroup":101,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"%s","image":"%s","command":["sleep","600"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}%s}]}}' "${name}" "${PROBE_IMAGE}" "${extra}")" \
     >/dev/null
   if [[ "${4:-}" == notready ]]; then
     kubectl -n "${ns}" wait --for=jsonpath='{.status.phase}'=Running "pod/${name}" --timeout=90s >/dev/null
@@ -362,23 +366,42 @@ expect_blocked "lakehouse lakekeeper stand-in -> ${S3}:8888 (client egress: lake
 kubectl -n lakehouse delete pod st-netpol-lk --grace-period=1 --wait=true --timeout=60s >/dev/null 2>&1 || true
 
 log_info "6. postgres-backup-bucket-egress: the hook's path, with an authenticated read-only S3 request..."
-probe "${NS}" st-netpol-bucket app=postgres-backup-bucket
+# The stand-in gets the provisioner credential exactly as the hook does (02a-postgres-backup-bucket.yaml: env
+# S3_ACCESS_KEY/S3_SECRET_KEY from secretKeyRef) and builds its 0600 netrc inside the pod, so the credential never
+# passes through the host, argv or stdin (#738: a netrc piped in over `kubectl exec -i` could arrive empty with exit
+# 0, and the request then went out unsigned -> 403 AccessDenied). The host checks only that both keys exist and are
+# non-empty (key names only, never a value), so a missing key fails here instead of as a CreateContainerConfigError
+# readiness timeout.
+BUCKET_CRED="postgres-backup-provisioner-credential"
+cred_keys="$(kubectl -n "${NS}" get secret "${BUCKET_CRED}" \
+  -o go-template='{{range $k, $v := .data}}{{if $v}}{{$k}}{{"\n"}}{{end}}{{end}}' 2>/dev/null || true)"
+for key in access-key secret-key; do
+  if ! grep -qx -- "${key}" <<<"${cred_keys}"; then
+    log_error "${NS}/${BUCKET_CRED} is missing or has no non-empty '${key}' (the postgres-backup-bucket hook needs it)"
+    exit 1
+  fi
+done
+BUCKET_ENV="$(printf '[{"name":"S3_ACCESS_KEY","valueFrom":{"secretKeyRef":{"name":"%s","key":"access-key"}}},{"name":"S3_SECRET_KEY","valueFrom":{"secretKeyRef":{"name":"%s","key":"secret-key"}}}]' "${BUCKET_CRED}" "${BUCKET_CRED}")"
+probe "${NS}" st-netpol-bucket app=postgres-backup-bucket "" "${BUCKET_ENV}"
 expect_connected "postgres-backup-bucket stand-in -> ${S3}:8333" "$(tcp_state "${NS}" st-netpol-bucket "" "${S3}" 8333)"
-# The provisioner credential goes into a 0600 netrc inside the stand-in through stdin; it is never printed or on argv.
-umask_old="$(umask)"; umask 077
-{
-  printf 'machine %s\nlogin ' "${S3}"
-  kubectl -n "${NS}" get secret postgres-backup-provisioner-credential -o jsonpath='{.data.access-key}' | base64 -d
-  printf '\npassword '
-  kubectl -n "${NS}" get secret postgres-backup-provisioner-credential -o jsonpath='{.data.secret-key}' | base64 -d
-  printf '\n'
-} > "${CHECK_DIR}/s3.netrc"
-umask "${umask_old}"
-if [[ "$(grep -c '^login .\+' "${CHECK_DIR}/s3.netrc")" != 1 || "$(grep -c '^password .\+' "${CHECK_DIR}/s3.netrc")" != 1 ]]; then
-  log_error "storage/postgres-backup-provisioner-credential is not readable"
+# printf is a shell builtin in the stand-in, so the values are on no process argv; the check prints only a verdict.
+# shellcheck disable=SC2016 # expanded by the remote sh, not here
+netrc_state="$(kubectl -n "${NS}" exec st-netpol-bucket -- sh -c 'umask 077
+printf "machine %s\nlogin %s\npassword %s\n" "$1" "${S3_ACCESS_KEY:-}" "${S3_SECRET_KEY:-}" > /tmp/s3.netrc
+if [ "$(grep -c "^login [^[:space:]]" /tmp/s3.netrc)" = 1 ] && [ "$(grep -c "^password [^[:space:]]" /tmp/s3.netrc)" = 1 ]; then
+  echo netrc-ok
+else
+  echo netrc-incomplete
+fi' _ "${S3}" </dev/null 2>/dev/null || true)"
+if [[ -z "${netrc_state}" ]]; then
+  # No verdict at all: the exec itself failed (transport error, container restarting), not the credential.
+  log_error "could not exec into ${NS}/st-netpol-bucket to build /tmp/s3.netrc (no verdict printed); re-run, and check the pod with 'kubectl -n ${NS} describe pod st-netpol-bucket'"
   exit 1
 fi
-kubectl -n "${NS}" exec -i st-netpol-bucket -- sh -c 'umask 077; cat > /tmp/s3.netrc' < "${CHECK_DIR}/s3.netrc"
+if [[ "${netrc_state}" != netrc-ok ]]; then
+  log_error "credential not delivered to the stand-in: ${NS}/${BUCKET_CRED} did not yield exactly one non-empty login and password line in /tmp/s3.netrc (got '${netrc_state}')"
+  exit 1
+fi
 # GET ?location is a read-only bucket call that the provisioner's Admin:<bucket> covers; the body is kept in the
 # stand-in so a refusal can be reported by its S3 error code (never a credential).
 code="$(kubectl -n "${NS}" exec st-netpol-bucket -- curl -s --max-time 8 -o /tmp/s3.body -w '%{http_code}' \
@@ -386,7 +409,16 @@ code="$(kubectl -n "${NS}" exec st-netpol-bucket -- curl -s --max-time 8 -o /tmp
   </dev/null 2>/dev/null || true)"
 if [[ "${code}" != 200 ]] || ! kubectl -n "${NS}" exec st-netpol-bucket -- grep -q LocationConstraint /tmp/s3.body; then
   s3err="$(kubectl -n "${NS}" exec st-netpol-bucket -- sed -n 's#.*<Code>\([A-Za-z]*\)</Code>.*#\1#p' /tmp/s3.body 2>/dev/null || true)"
-  log_error "signed GET /${BACKUP_BUCKET}?location from the postgres-backup-bucket stand-in: HTTP ${code} ${s3err} (want 200)"
+  # Measured (#738): unsigned or empty-netrc requests -> AccessDenied; unknown key -> InvalidAccessKeyId; right key
+  # with a wrong or missing secret -> SignatureDoesNotMatch. SeaweedFS renders its identities at pod start.
+  case "${s3err}" in
+    AccessDenied) s3why="request reached S3 unsigned or the identity lacks the permission" ;;
+    SignatureDoesNotMatch) s3why="secret mismatch with the S3 identity config (rendered at seaweedfs pod start; Secret changed since?)" ;;
+    InvalidAccessKeyId) s3why="access key not in the S3 identity config" ;;
+    "") s3why="no S3 error code in the answer" ;;
+    *) s3why="unclassified S3 error" ;;
+  esac
+  log_error "signed GET /${BACKUP_BUCKET}?location from the postgres-backup-bucket stand-in: HTTP ${code} ${s3err} (want 200): ${s3why}"
   exit 1
 fi
 log_success "PASS postgres-backup-bucket stand-in: signed GET /${BACKUP_BUCKET}?location = 200 (S3 data path under the deny)."
