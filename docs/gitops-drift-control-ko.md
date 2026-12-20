@@ -16,6 +16,10 @@
 > **갱신 (2026-12-20, #39 슬라이스, T1/T5 부분 구현):** `check-live-drift.py`가 이제 `expected`를 내보내고, 추적되지 않는
 > Service/NetworkPolicy/Role/RoleBinding 객체의 존재를 검사한다(2.2, 3, 7절). 아래 저장소 사실은 갱신했지만 2026-10-07 라이브
 > 측정(2.3)은 갱신하지 않았으며, 새 검사는 이 문서에서 **not verified live** 이다.
+>
+> **갱신 (2026-12-20, #39 슬라이스, T7):** `make release-preflight RELEASE_REV=<sha>`가 릴리스 사전 점검을 구현한다(4.5, T7: 프로모션 전에는 배포된 SHA, 후에는 릴리스 SHA).
+> `drift-live`는 라이브 전용 `syncpolicy` 규칙을 추가하고, kubectl 권한 오류를 `--skip-if-unreachable`로 건너뛸 수 없는 종료 코드 2로
+> 처리한다(2.2). 오프라인 단위 테스트만 있으며 둘 다 이 문서에서 **not verified live** 이다.
 
 ---
 
@@ -46,11 +50,12 @@
 
 | 사실 | 근거 |
 |---|---|
-| 읽기 전용(`kubectl get`만 사용). 종료 코드 0은 정상, 1은 비인가, 2는 도달 불가/검증 불가 리비전. `make validate`의 일부가 **아니다**(오프라인 단위 테스트는 포함됨) | [`Makefile:147-155`](../Makefile#L147-L155), [`Makefile:97-98`](../Makefile#L97-L98) |
-| 분류: `expected`, `tolerated`, `unauthorized`. 검사: sync 리비전, 추적 리소스 OutOfSync, 컨테이너별 이미지 대 차트 렌더, 누락/미선언 워크로드, 상태(health)는 tolerated로 보고, `untracked` 객체와 오래된 `baseline` 항목. `expected`는 `untracked` 검사에서만 나온다(컨트롤러 또는 Argo 추적 소유자가 생성한 객체) | [`check-live-drift.py:7-28`](../scripts/ops/check-live-drift.py#L7-L28) |
-| `untracked` 검사(#39 슬라이스): 기대 Application의 Argo 추적 네임스페이스 리소스가 하나 이상 있는 각 네임스페이스(라이브 `status.resources`에서 도출, 하드코딩하지 않음)의 모든 라이브 Service, NetworkPolicy, Role, RoleBinding을 나열하고 group/kind/namespace/name으로 Argo 추적 리소스와 대조한다. Argo가 추적하지 않는 객체는 컨트롤러 ownerReference가 있으면(소유자 존재는 검증하지 **않음**) 또는 같은 네임스페이스의 Argo 추적 소유자를 가리키는 ownerReference가 있으면(Strimzi는 `Kafka` CR에서 생성한 객체에 `controller: false`를 단다) `expected`, 검토된 기준선 `scripts/ops/drift-untracked-baseline.yaml`과 kind/namespace/name이 정확히 일치하면 `tolerated`(`source`는 `scripts/ci/bootstrap-upstream-images.yaml`의 잠긴 아티팩트 `url:`이어야 하며, tolerated 객체의 내용은 검사하지 **않음**), 그 밖에는 `unauthorized`. 아무것도 허용하지 않는 기준선 항목은 `tolerated` `baseline` 발견 사항이 된다. 라이브 모드는 읽기 전용 `kubectl get services,networkpolicies,roles,rolebindings` 호출 하나를 추가한다. 객체 입력이 없는 파일 모드에서는 보고서에 `untracked_checked: false`가 기록되고 검사를 수행하지 않았다고 출력한다. 한계: 컨트롤러 ownerReference를 가졌거나 Argo 추적 소유자를 가리키는 ownerReference(예: 실제 소유자 UID를 위조한 참조)를 가진 객체는 `expected`로 분류되므로 의도적인 변조는 이 검사를 회피할 수 있다. 이 검사는 우발적/비인가 드리프트를 탐지하며 적대적 행위자를 탐지하지 않는다. `scripts/ci/bootstrap-upstream-images.yaml`에서 ArgoCD, cert-manager, Strimzi, Flink 오퍼레이터 `url:`을 올리면 기준선 `source` URL을 갱신하고 항목을 라이브 부트스트랩에 대해 다시 확인할 때까지 `test_committed_baseline_loads_with_locked_sources`와 `make drift-live`가 실패한다(종료 코드 2) | [`check-live-drift.py:22-28`](../scripts/ops/check-live-drift.py#L22-L28), [`:354`](../scripts/ops/check-live-drift.py#L354), [`:409`](../scripts/ops/check-live-drift.py#L409), [`drift-untracked-baseline.yaml`](../scripts/ops/drift-untracked-baseline.yaml) |
-| 명시된 커버리지 한계: Application, 추적 리소스 sync 상태, 워크로드 이미지, GitOps 관리 네임스페이스의 Service/NetworkPolicy/Role/RoleBinding **존재**. 이들의 **내용**은 Argo sync 상태 이상으로 비교하지 않는다. ClusterRole/ClusterRoleBinding, ConfigMap/Secret 내용, Argo 추적 리소스가 없는 네임스페이스(예: `kube-system`, `metallb-system`, `cnpg-system`, `cilium-secrets`, `default`, `kube-public`)는 **아니다**. 차트로 렌더링되지도 Argo가 추적하지도 않는 워크로드(오퍼레이터, 업스트림 매니페스트, add-on)는 `skipped`이며 이미지도 검사하지 않는다 | [`check-live-drift.py:30-40`](../scripts/ops/check-live-drift.py#L30-L40) |
-| 증적 산출물: `--out <file>`이 결정적 JSON을 쓴다. 저장과 검토는 수동이며 스케줄러도 보존 정책도 없다 | [`configuration-sources.md` section 4](configuration-sources-ko.md#L101), [`Makefile:149-155`](../Makefile#L149-L155) |
+| 읽기 전용(`kubectl get`만 사용). 종료 코드 0은 정상, 1은 비인가, 2는 도달 불가/검증 불가 리비전/권한 거부. `make validate`의 일부가 **아니다**(오프라인 단위 테스트는 포함됨). kubectl의 권한/자격 증명 오류(Forbidden, Unauthorized, "provide credentials", exec 플러그인/getting credentials 실패)는 단순 종료 코드 2("permission denied, NOT a drift verdict")이며 `--skip-if-unreachable`로 건너뛰지 **않는다**. 연결 실패만 도달 불가로 본다 | [`Makefile:294-302`](../Makefile#L294-L302), [`Makefile:197-198`](../Makefile#L197-L198), [`check-live-drift.py:103-105`](../scripts/ops/check-live-drift.py#L103-L105) |
+| 분류: `expected`, `tolerated`, `unauthorized`. 검사: sync 리비전, 추적 리소스 OutOfSync, 컨테이너별 이미지 대 차트 렌더, 누락/미선언 워크로드, 상태(health)는 tolerated로 보고, `untracked` 객체, 오래된 `baseline` 항목, `syncpolicy`. `expected`는 `untracked` 검사에서만 나온다(컨트롤러 또는 Argo 추적 소유자가 생성한 객체) | [`check-live-drift.py:7-35`](../scripts/ops/check-live-drift.py#L7-L35) |
+| `syncpolicy` 규칙(라이브 전용 속성, #39 T7 슬라이스): 라이브에 있는 각 기대 Application에 대해, 커밋된 `gitops/apps/*.yaml` Application이 `spec.syncPolicy.automated.prune` 또는 `.selfHeal`을 true로 선언했는데 라이브 값이 true가 아니면(`automated` 없음, 플래그가 false이거나 없음, 또는 `automated.enabled: false`) `unauthorized`이다(sync 일시 중지 또는 정책의 Git 밖 수정: break-glass 예외를 기록하고 복원한다). 커밋된 `automated` 플래그가 없는 Application은 비교하지 않는다. 커밋된 집합은 항상 `gitops/apps`이다(Kakao와 full 프로필 Application도 같은 `automated` 값을 선언한다). 커밋된 Application을 읽을 수 없으면 종료 코드 2. 결과: 4.3의 break-glass 일시 중지(`--sync-policy none`)는 sync를 다시 켤 때까지 비인가 드리프트로 보고된다 | [`check-live-drift.py:29-32`](../scripts/ops/check-live-drift.py#L29-L32), [`:343`](../scripts/ops/check-live-drift.py#L343), [`:371`](../scripts/ops/check-live-drift.py#L371) |
+| `untracked` 검사(#39 슬라이스): 기대 Application의 Argo 추적 네임스페이스 리소스가 하나 이상 있는 각 네임스페이스(라이브 `status.resources`에서 도출, 하드코딩하지 않음)의 모든 라이브 Service, NetworkPolicy, Role, RoleBinding을 나열하고 group/kind/namespace/name으로 Argo 추적 리소스와 대조한다. Argo가 추적하지 않는 객체는 컨트롤러 ownerReference가 있으면(소유자 존재는 검증하지 **않음**) 또는 같은 네임스페이스의 Argo 추적 소유자를 가리키는 ownerReference가 있으면(Strimzi는 `Kafka` CR에서 생성한 객체에 `controller: false`를 단다) `expected`, 검토된 기준선 `scripts/ops/drift-untracked-baseline.yaml`과 kind/namespace/name이 정확히 일치하면 `tolerated`(`source`는 `scripts/ci/bootstrap-upstream-images.yaml`의 잠긴 아티팩트 `url:`이어야 하며, tolerated 객체의 내용은 검사하지 **않음**), 그 밖에는 `unauthorized`. 아무것도 허용하지 않는 기준선 항목은 `tolerated` `baseline` 발견 사항이 된다. 라이브 모드는 읽기 전용 `kubectl get services,networkpolicies,roles,rolebindings` 호출 하나를 추가한다. 객체 입력이 없는 파일 모드에서는 보고서에 `untracked_checked: false`가 기록되고 검사를 수행하지 않았다고 출력한다. 한계: 컨트롤러 ownerReference를 가졌거나 Argo 추적 소유자를 가리키는 ownerReference(예: 실제 소유자 UID를 위조한 참조)를 가진 객체는 `expected`로 분류되므로 의도적인 변조는 이 검사를 회피할 수 있다. 이 검사는 우발적/비인가 드리프트를 탐지하며 적대적 행위자를 탐지하지 않는다. `scripts/ci/bootstrap-upstream-images.yaml`에서 ArgoCD, cert-manager, Strimzi, Flink 오퍼레이터 `url:`을 올리면 기준선 `source` URL을 갱신하고 항목을 라이브 부트스트랩에 대해 다시 확인할 때까지 `test_committed_baseline_loads_with_locked_sources`와 `make drift-live`가 실패한다(종료 코드 2) | [`check-live-drift.py:22-28`](../scripts/ops/check-live-drift.py#L22-L28), [`:412`](../scripts/ops/check-live-drift.py#L412), [`:467`](../scripts/ops/check-live-drift.py#L467), [`drift-untracked-baseline.yaml`](../scripts/ops/drift-untracked-baseline.yaml) |
+| 명시된 커버리지 한계: Application(sync 상태/리비전, Git 대비 automated prune/selfHeal), 추적 리소스 sync 상태, 워크로드 이미지, GitOps 관리 네임스페이스의 Service/NetworkPolicy/Role/RoleBinding **존재**. 이들의 **내용**은 Argo sync 상태 이상으로 비교하지 않는다. ClusterRole/ClusterRoleBinding, ConfigMap/Secret 내용, Argo 추적 리소스가 없는 네임스페이스(예: `kube-system`, `metallb-system`, `cnpg-system`, `cilium-secrets`, `default`, `kube-public`)는 **아니다**. 차트로 렌더링되지도 Argo가 추적하지도 않는 워크로드(오퍼레이터, 업스트림 매니페스트, add-on)는 `skipped`이며 이미지도 검사하지 않는다 | [`check-live-drift.py:37-47`](../scripts/ops/check-live-drift.py#L37-L47) |
+| 증적 산출물: `--out <file>`이 결정적 JSON을 쓴다. 저장과 검토는 수동이며 스케줄러도 보존 정책도 없다 | [`configuration-sources.md` section 4](configuration-sources-ko.md#L101), [`Makefile:294-302`](../Makefile#L294-L302) |
 | 예상되는 생성 상태가 문서화되어 있다(자격 증명, 오퍼레이터가 생성한 Secret/Certificate, API 서버 기본값, sync 훅 Job) | [`configuration-sources.md` section 2](configuration-sources-ko.md#L34) |
 | 정적 게이트가 이미 머지 전에 금지된 변경 몇 가지를 막는다(이미지 고정, NetworkPolicy 커버리지, 보안 기준선, 평문 ID 엔드포인트, Kafka 리스너 보안). [보안 게이트](security-gates-ko.md) 참고 | [`Makefile:64-120`](../Makefile#L64-L120) |
 
@@ -75,8 +80,8 @@
 | G3 | **추적되지 않는 추가분은 탐지되지 않는다.** `prune`과 `OutOfSync`는 Application에 속한 리소스만 다룬다. 워크로드 네임스페이스에 수동으로 만든 리소스는 "orphaned resource"이며, ArgoCD가 경고할 수 있는 것은 AppProject가 `orphanedResources`를 활성화한 경우뿐이다 [S3]. 라이브 AppProject 설정은 **확인하지 않았다**. **부분 해소(#39 슬라이스):** `drift-live`가 이제 Argo 추적 리소스가 있는 네임스페이스의 추적되지 않는 Service/NetworkPolicy/Role/RoleBinding을 보고한다(2.2). 남은 것: 다른 종류(ConfigMap, Secret, 워크로드, CR), 클러스터 범위 객체, Argo 추적 리소스가 없는 네임스페이스, 실행 사이의 일시적 추가분(G1) | 기준 2/3 |
 | G4 | **범위 한계.** RBAC, NetworkPolicy, Service 노출, ConfigMap/Secret 내용은 `drift-live` 커버리지 밖이다(2.2). 라이브 워크로드 42개 중 28개가 건너뛰어지며, 모든 오퍼레이터와 ArgoCD, 부트스트랩 스크립트가 설치한 기본 add-on이 여기에 포함된다(L4). **부분 해소(#39 슬라이스):** GitOps 관리 네임스페이스의 Service/NetworkPolicy/Role/RoleBinding 존재를 검사한다(2.2). 남은 것: Argo sync 상태를 넘는 이들의 내용(포트/타입, 정책 규칙, 롤 규칙, 바인딩 subject)과 부트스트랩 설치 객체의 내용, ClusterRole/ClusterRoleBinding, ConfigMap/Secret 내용, 건너뛴 워크로드 | 이슈가 바로 이것들을 명시한다(Helm values, 매니페스트, RBAC, NetworkPolicy, 서비스 노출, 핵심 런타임 설정) |
 | G5 | **생성 상태는 부분적으로만 구분된다.** 자격 증명과 파생 Secret은 설계상 비교하지 않는다. `expected`는 예약만 되어 있고 내보내지 않았으므로, 검사하지 않는 종류의 생성 변경과 비인가 변경을 구분하지 못했다. **부분 해소(#39 슬라이스):** `untracked` 검사가 컨트롤러/소유자가 생성한 객체에 `expected`를 내보낸다(2.2). 남은 것: 문서화된 예외 목록(파생 Secret, Certificate, API 서버 기본값)과 `untracked` 검사 밖 종류에 대한 `expected`. ownerReference는 신뢰하며, 소유자가 Argo 추적 대상이 아니면 존재를 검증하지 않는다 | 기준 3 |
-| G6 | **조정 / break-glass 절차가 없다.** 비인가 드리프트를 알림만 할지, `selfHeal`(이미 켜져 있음)로 복구할지, 기록된 예외가 필요한지 정해지지 않았다. 일시 중지 명령은 이제 [네트워크 정책 런북](runbooks/database-network-policy-ko.md)에 문서화되어 있지만(`beluga-root`를 먼저 끄고 하위 앱을 끈다) 전반적인 결정은 아직 열려 있다 | 기준 4 |
-| G7 | **릴리스 사전 점검은 클러스터가 아니라 Git만 다룬다.** 정적 게이트는 Git의 금지된 변경을 막지만, 프로모션 전후에 클러스터를 릴리스와 비교하는 것은 없다 | 이슈의 마지막 요구 사항 |
+| G6 | **조정 / break-glass 절차가 없다.** 비인가 드리프트를 알림만 할지, `selfHeal`(이미 켜져 있음)로 복구할지, 기록된 예외가 필요한지 정해지지 않았다. 일시 중지 명령은 이제 [네트워크 정책 런북](runbooks/database-network-policy-ko.md)에 문서화되어 있지만(`beluga-root`를 먼저 끄고 하위 앱을 끈다) 전반적인 결정은 아직 열려 있다. **변경(#39 T7 슬라이스):** `drift-live`가 이제 일시 중지되거나 약화된 자동 sync(`syncpolicy`, 2.2)를 `unauthorized`로 보고하므로, 복원하지 않은 일시 중지는 다음 실행에서 드러난다. break-glass 기록 자체와 결정은 아직 열려 있다 | 기준 4 |
+| G7 | **릴리스 사전 점검은 클러스터가 아니라 Git만 다룬다.** 정적 게이트는 Git의 금지된 변경을 막지만, 프로모션 전후에 클러스터를 릴리스와 비교하는 것은 없다. **부분 해소(#39 T7 슬라이스):** `make release-preflight RELEASE_REV=<sha>`(4.5)가 정확히 그 트리에서 `make validate`를 실행한 뒤 `drift-live`로 클러스터를 그 커밋과 비교한다. 프로모션 전에는 현재 배포된 SHA로, 프로모션과 ArgoCD 동기화 후에는 릴리스 SHA로 실행한다. 남은 것: 수동 실행이며(스케줄러 없음, 클러스터에 닿는 CI 잡 없음) `drift-live` 범위(2.2)만 다룬다 | 이슈의 마지막 요구 사항 |
 | G8 | **오퍼레이터와 부트스트랩이 설치한 컴포넌트는 GitOps 밖에 있다**([업그레이드 절차](upgrade-rollback-procedures-ko.md) 2.1 참고). 이들의 드리프트는 ArgoCD로는 전혀 탐지할 수 없다 | "권위 있는 소스"의 범위 |
 
 ---
@@ -116,7 +121,42 @@
 
 ### 4.5 릴리스 사전 점검
 
-프로모션 전에 `make validate`, `make drift-live`(`--expect-revision` = 릴리스 커밋)를 실행하고, 종료 코드 1 또는 2이면 프로모션을 실패시킨다. 프로모션 후에 반복한다. 금지된 변경 규칙은 정적 게이트에 두고, 라이브에만 존재하는 속성(예: Application에서 selfHeal이 비활성화됨)이 있을 때만 규칙을 추가한다.
+**구현됨(#39 T7 슬라이스):** `make release-preflight RELEASE_REV=<40자 hex SHA> [PREFLIGHT_OUT=<dir>]`
+([`scripts/release/preflight.py`](../scripts/release/preflight.py)). `RELEASE_REV`는 클러스터가 동기화되어 있어야 하는
+커밋이며, 검증하는 트리도 정확히 그 커밋이다.
+
+**언제, 어느 SHA로 실행하는가.** Application은 `targetRevision: HEAD`를 추적하고
+([`beluga-data.yaml:10`](../gitops/apps/beluga-data.yaml#L10)), `drift-live`는 기대와 다른 동기화 리비전을 비인가 `sync`
+발견 사항으로 보고한다. 프로모션 전에는 클러스터가 아직 이전 커밋에 있으므로 릴리스 SHA로 실행하면 절대 통과할 수 없다. 따라서:
+
+- **프로모션 전:** 현재 배포/동기화된 SHA(Application이 `status.sync.revision`에 보고하는 리비전)의 깨끗한 체크아웃에서
+  실행한다. 통과하면 클러스터가 지금 시점의 Git과 일치한다는 뜻이므로, 프로모션이 기존 드리프트에서 출발하거나 그것을 가리지 않는다.
+- **프로모션 후, ArgoCD 동기화가 끝난 뒤:** 릴리스 SHA로 실행한다. 통과하면 릴리스가 반영되었고 그로부터 드리프트가 없다는 뜻이다.
+
+단계(처음 실패한 단계에서 fail closed로 멈춘다):
+
+1. `RELEASE_REV`는 전체 40자 소문자 hex SHA여야 한다(접두사, ref 이름 불가). 아니면 종료 코드 2.
+2. `KUBECONFIG`가 설정되어 있고 비어 있지 않아야 한다. 아니면 종료 코드 2. 공유 `~/.kube/config`의 current-context는 수시로
+   바뀌므로(AGENTS.md) 클러스터를 명시해야 한다.
+3. 작업 트리가 깨끗하고(추적되지 않는 파일 포함) `HEAD`가 `RELEASE_REV`와 같아야 한다. 아니면 종료 코드 2. 정적 게이트와 drift
+   검사의 차트 렌더가 정확히 그 트리에서 실행되게 하기 위함이다(4단계 뒤에 다시 확인).
+4. `make validate`. 0이 아니면 종료 코드 1("static gates failed")이며 drift 검사는 실행하지 않는다.
+5. 로컬 kubeconfig 읽기만으로 클러스터 식별 정보를 얻는다(`kubectl config current-context`,
+   `kubectl config view --minify -o jsonpath={.clusters[0].cluster.server}`. drift 스크립트처럼 `$KUBECTL`을 따른다). 읽을 수
+   없거나 비어 있으면 종료 코드 2.
+6. `check-live-drift.py --expect-revision RELEASE_REV --out <PREFLIGHT_OUT>/drift-<sha12>-<UTC 타임스탬프>.json`.
+   `--skip-if-unreachable`은 절대 넘기지 않으며 래퍼는 추가 인자를 받지 않는다. drift 종료 코드 1이고 읽을 수 있는 보고서가
+   `unauthorized > 0`이면 종료 코드 1(비인가 드리프트). 종료 코드 1인데 읽을 수 있는 보고서가 없거나 보고서가 `unauthorized: 0`이면
+   종료 코드 2(드리프트 판정 아님). 2 또는 그 밖의 0이 아닌 값은 종료 코드 2(클러스터/리비전 검증 불가, 사전 점검 통과 아님).
+7. 보고서가 `untracked_checked: true`, `RELEASE_REV`, `unauthorized: 0`을 담아야 한다. 아니면 종료 코드 2. 통과하면
+   `PREFLIGHT PASS <sha>`와 증적·메타 경로를 출력하고 종료 코드 0.
+
+6단계가 실행된 뒤에는 drift 보고서 옆에 사이드카 `<evidence>.meta.json`을 쓰고 출력한다: `release_rev`, `kubeconfig`,
+`context`, `server`, UTC 타임스탬프(시작, drift 시작, 종료), validate 결과, drift 종료 코드, 사전 점검 종료 코드와 결과. 기본 증적
+디렉터리 `dist/preflight/`는 gitignore 대상이다(`dist/`). 보존은 여전히 수동이다(4.4). `make`를 거치면 모든 실패가 make의 종료
+코드 2가 되며, 스크립트 자체의 코드는 출력된다(`PREFLIGHT FAIL (exit N)`). 금지된 변경 규칙은 정적 게이트에 두고, 라이브에만
+존재하는 속성이 있을 때만 규칙을 추가한다. 첫 규칙이 `syncpolicy`(2.2), 즉 Application의 automated prune/selfHeal 비활성화이다.
+오프라인 테스트: `tests/test_release_preflight.py`(`make validate`에 포함). 여기서는 **not verified live** 이다.
 
 ---
 
@@ -156,7 +196,7 @@
 | T4 | sync 상태 변경 시 ArgoCD notification | 수동 수정이 알림 기록을 남김 |
 | T5 | 커버리지 확장: NetworkPolicy, Service, RoleBinding. **상태: 부분 구현(#39 슬라이스):** Argo 추적 리소스가 있는 네임스페이스의 추적되지 않는 Service/NetworkPolicy/Role/RoleBinding 존재 검사와 검토된 부트스트랩 기준선 `scripts/ops/drift-untracked-baseline.yaml`. 내용 비교(Service 타입/포트, 정책 규칙, 바인딩 subject)와 ClusterRoleBinding은 아직 아니다 | 종류별 단위 테스트가 `tests/test_live_drift.py`에 있다(오프라인). 라이브 실행에서 비인가 0은 여기서 **not verified live** |
 | T6 | break-glass 런북(문서화된 ArgoCD 일시 중지 명령을 확인한 후) | 모의 실행 기록 |
-| T7 | 릴리스 사전 점검 래퍼(`validate` + `drift-live`) | 종료 코드 1/2에서 실패 |
+| T7 | 릴리스 사전 점검 래퍼(`validate` + `drift-live`). **상태: 구현됨(#39 슬라이스):** `make release-preflight RELEASE_REV=<sha>`(4.5: 프로모션 전에는 배포된 SHA, 프로모션과 동기화 후에는 릴리스 SHA. `KUBECONFIG` 필수, 클러스터 식별 정보를 `.meta.json` 사이드카에 기록)와 `drift-live`의 라이브 전용 `syncpolicy` 규칙 | 종료 코드 1/2에서 실패: `tests/test_release_preflight.py`가 오프라인으로 검증(가짜 git/validate/drift). 라이브 실행은 여기서 **not verified live** |
 
 ---
 

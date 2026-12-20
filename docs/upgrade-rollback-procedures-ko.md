@@ -105,7 +105,7 @@
 
 ### 4.2 업그레이드 전 게이트 (읽기 전용, 스크립트화 가능)
 
-1. `make validate`와 `make drift-live`가 통과한다(후자는 비인가 드리프트가 없다고 보고).
+1. `KUBECONFIG`가 대상 클러스터를 가리킨 상태로, **현재 배포/동기화된 SHA**(Application의 `status.sync.revision`)의 깨끗한 체크아웃에서 `make release-preflight RELEASE_REV=<sha>`가 통과한다(`PREFLIGHT PASS <sha>`): 그 트리에서 `make validate`를 실행한 뒤 `--expect-revision <sha>`로 `drift-live`를 실행하며(비인가 드리프트 없음, 추적되지 않는 객체 검사 수행, automated prune/selfHeal 유지), 어떤 오류에서도 fail closed이다. 프로모션 전에 업그레이드 SHA로 실행하지 **않는다**: Application은 `HEAD`를 추적하므로 클러스터는 아직 이전 커밋에 있고, 리비전 불일치가 비인가 드리프트로 보고된다. 프로모션 후 ArgoCD 동기화가 끝나면 업그레이드 SHA로 다시 실행한다. 증적 JSON과 `.meta.json` 사이드카(클러스터 context/server)를 보관한다([드리프트 제어](gitops-drift-control-ko.md) 4.5).
 2. 세 Application이 모두 `Synced/Healthy`이고, `Failed` 상태의 훅 Job이 없다(G1).
 3. **복구 지점이 존재한다**: Barman Cloud Plugin(D-BCP-3 이후 postgres-main, manager-db)에서는 ObjectStore의 `status.serverRecoveryWindow.<server>`에 최근 `lastSuccessfulBackupTime`과 `firstRecoverabilityPoint`가 있다(플러그인은 Cluster의 해당 필드를 비워 둔다). in-tree Barman Cloud에서는 Cluster의 `status.lastSuccessfulBackup`과 `firstRecoverabilityPoint`. CNPG 복구에는 물리 베이스 백업이 필요하며 WAL 아카이브만으로는 충분하지 않다 [S4b]. 2026-12-03 기준 이 게이트는 `postgres-main`과 `manager-db` 모두에서 통과한다: 둘 다 플러그인 복구 창이 있고 `RESTORE_DRILL=1 tests/34`를 통과했다([HA/DR 목표](ha-dr-objectives-ko.md) 2.6). 특정 시점의 상태이므로 업그레이드마다 다시 확인한다.
 4. 떠나는 버전에서 k3s 데이터스토어 스냅샷을 취한다(k3s 마이너 버전 롤백에는 이전 마이너에서 취한 스냅샷이 필요 [S1b]). 데이터스토어 유형은 **not verified live** 이다.
