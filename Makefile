@@ -1,6 +1,6 @@
 # Beluga Data Platform Makefile
 
-.PHONY: up down status test test-agent test-qa-report dbt-check lint validate drift-live clean help release-evidence release-evidence-verify release-evidence-dryrun release-preflight
+.PHONY: up down status test test-agent test-qa-report dbt-check lint validate drift-live clean help release-evidence release-evidence-verify release-evidence-dryrun release-preflight acceptance-report
 
 help:
 	@echo "Beluga Data Platform Helper Targets:"
@@ -16,6 +16,7 @@ help:
 	@echo "  make release-evidence - 릴리스 SBOM/증적 번들 생성 (RELEASE_VERSION, RELEASE_COMMIT 필요, Issue #100)"
 	@echo "  make drift-live - 라이브 클러스터 GitOps drift 읽기 전용 점검 (KUBECONFIG 필요, Issue #39; validate에 포함되지 않음)"
 	@echo "  make release-preflight - 릴리스 사전 점검: validate + RELEASE_REV 대비 라이브 drift (프로모션 전=현재 배포된 SHA, 동기화 후=릴리스 SHA; KUBECONFIG 필수, Issue #39 T7)"
+	@echo "  make acceptance-report - 릴리스 인수 실행·보고서: run-all 매트릭스 항목을 하나씩 실행해 로그·results.json·qa-input.json·qa-report.md 생성 (RELEASE_REV, KUBECONFIG 필수, Issue #23)"
 	@echo "  make clean      - 임시 파일 및 Kubeconfig 캐시 삭제"
 
 up:
@@ -198,6 +199,8 @@ validate:
 	python3 tests/test_live_drift.py
 	@echo "Running release preflight wrapper offline unit tests (Issue #39 T7)..."
 	python3 tests/test_release_preflight.py
+	@echo "Running release acceptance runner offline unit tests (Issue #23)..."
+	python3 tests/test_acceptance_run.py
 	@echo "Checking Manager live RBAC against workload adapter targets..."
 	python3 -m unittest tests/test_manager_live_rbac.py
 	@echo "Running release license inventory regression tests..."
@@ -318,6 +321,17 @@ drift-live:
 export PREFLIGHT_OUT ?= dist/preflight
 release-preflight:
 	python3 scripts/release/preflight.py --rev "$$RELEASE_REV" --out-dir "$$PREFLIGHT_OUT"
+
+# Issue #23 criterion 5: release acceptance run + report. Preconditions as release-preflight (40-hex RELEASE_REV,
+# KUBECONFIG set, clean tree at HEAD == RELEASE_REV), then every matrix entry invoked by tests/run-all.sh runs one by
+# one (`bash tests/NN-*.sh`, per-test timeout ACCEPTANCE_TIMEOUT seconds, default 1800; no stop at the first
+# failure; opt-in entries only with their matrix flag). Writes logs/, results.json, qa-input.json and qa-report.md
+# (rendered by scripts/generate_release_qa_report.py) to ACCEPTANCE_OUT (default dist/acceptance/<sha12>-<UTC>/,
+# gitignored). PREFLIGHT_META=<preflight .meta.json> adds make:release-preflight as a check. Script exit 0 every
+# executed release-critical entry passed, 1 one failed, 2 unverifiable; readiness is the report's own verdict.
+# All variables are read from the environment inside the recipe shell, never expanded by make into the command text.
+acceptance-report:
+	python3 scripts/release/acceptance_run.py --rev "$$RELEASE_REV" --out-dir "$$ACCEPTANCE_OUT" --owner "$$ACCEPTANCE_OWNER" --environment "$$ACCEPTANCE_ENV" --preflight-meta "$$PREFLIGHT_META" --timeout "$$ACCEPTANCE_TIMEOUT"
 
 clean:
 	rm -rf .kube/

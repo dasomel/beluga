@@ -91,6 +91,33 @@ python3 scripts/generate_release_qa_report.py \
 기록된다. `NOT READY`는 시정 조치 또는 유효한 위험 수용이 필요하다는 뜻이며, 릴리스
 승인이 아니다. 릴리스 책임자는 보고서를 검토하고 최종 결정을 별도로 기록한다.
 
+### 라이브 실행에서 릴리스 인수 보고서 생성
+
+`make acceptance-report`(이슈 #23)는 한 커밋에 대해 라이브 run-all 검증을 실행하고 JSON 기록을
+대신 채운다.
+
+```bash
+KUBECONFIG=/tmp/beluga-kubeconfig.yaml make acceptance-report RELEASE_REV=<40자리 sha> \
+  ACCEPTANCE_OWNER=<이름> ACCEPTANCE_ENV="<클러스터 설명>" \
+  PREFLIGHT_META=dist/preflight/drift-<sha12>-<UTC>.json.meta.json   # 선택
+```
+
+`RELEASE_REV`에서 깨끗하게 체크아웃된 트리가 필요하며, 아니면 exit 2로 끝난다. `tests/run-all.sh`가
+호출하는 매트릭스 항목을 하나씩 실행하고 결과를 기록한다. exit 0은 통과, 0이 아닌 종료 코드나
+타임아웃은 실패다(테스트당 `ACCEPTANCE_TIMEOUT`초, 기본 1800). 플래그가 없는 opt-in 항목은
+`not-run`으로 기록하고 점검으로 넣지 않는다. 테스트별 로그, `results.json`, `qa-input.json`(실행한
+항목마다 점검 하나, phase `release-acceptance`, evidence = `<로그> sha256:<hex>`), `qa-report.md`를
+`dist/acceptance/<sha12>-<UTC>/`에 쓴다. 보고서는 위 생성기가 렌더링하므로 준비 여부도 생성기가
+판정한다. 실행기는 면제, 승인, 이슈를 쓰지 않는다. 실행한 점검이 없는 범주(현재 `performance`)가
+있으면 보고서는 `NOT READY`다. 릴리스 책임자가 결정하면 승인된 `waived` 점검이나 이슈를
+`qa-input.json`에 추가하고 생성기를 다시 실행한다. 실행기의 종료 코드는 실행한 릴리스 필수 항목이
+모두 통과하면 0, 하나라도 실패하면 1, 실행을 검증할 수 없으면 2다. 기록된 실행에서 클러스터 없이
+`qa-input.json`과 `qa-report.md`를 다시 만들려면:
+
+```bash
+python3 scripts/release/acceptance_run.py --from-results dist/acceptance/<run>/results.json
+```
+
 보고서 생성기 회귀 검증:
 
 ```bash

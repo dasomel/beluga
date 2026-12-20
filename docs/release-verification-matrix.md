@@ -59,8 +59,9 @@ upgrade test exists. In a QA report, both count under `operations` (their `qa_ca
 The default release path is everything a `run:` script of `release.yml` (the tag workflow)
 executes, plus the two documented manual live steps. release.yml runs `make lint`,
 `make validate`, `make release-evidence` and `make release-evidence-verify`. The manual steps are
-`make release-preflight` and `make test` (`bash tests/run-all.sh`). The gate computes this path
-and checks every entry against it. `live-opt-in` entries SKIP on that path, so they are never
+`make release-preflight` and `make test` (`bash tests/run-all.sh`). `make acceptance-report` runs
+the same run-all scripts one by one, so it does not change which entries are release-critical. The
+gate computes this path and checks every entry against it. `live-opt-in` entries SKIP on that path, so they are never
 release-critical. `make dbt-check` and `make airflow-lock-offline` are always-on ci.yml jobs that
 block PR merge, but release.yml does not re-run them, so they are not release-critical.
 
@@ -88,13 +89,30 @@ block PR merge, but release.yml does not re-run them, so they are not release-cr
    then on the release SHA after ArgoCD has synced. It runs `make validate` on a clean tree at
    that SHA and checks live drift with no skip. Keep `dist/preflight/*.json` and its
    `.meta.json`.
-3. **`bash tests/run-all.sh` live** on the synced cluster. Keep the full transcript. Opt-in
-   tests run only with their flags.
-4. **QA report**: record each result in the JSON input of
-   [`scripts/generate_release_qa_report.py`](../scripts/generate_release_qa_report.py). Use the
-   matrix category's `qa_category`, so recovery and upgrade go under `operations`. The generator
-   marks the report `NOT READY` on any failed check or a missing category. Performance has no
-   verification, so it needs an approved `waived` check until one exists.
+3. **`make acceptance-report RELEASE_REV=<sha> [PREFLIGHT_META=<preflight .meta.json>]`** on the
+   synced cluster ([`scripts/release/acceptance_run.py`](../scripts/release/acceptance_run.py)). It
+   has the same preconditions as the preflight (40-hex SHA, `KUBECONFIG` set, clean tree at
+   `HEAD == RELEASE_REV`) and exits 2 when they fail. It then runs every matrix entry that
+   `tests/run-all.sh` invokes, one at a time and in run-all order, with a per-test timeout, and
+   does not stop at the first failure. Pass is exit 0; a non-zero exit or a timeout is a fail.
+   Opt-in entries run only when their `opt_in` flag is set exactly as the matrix writes it;
+   otherwise they are recorded as `not-run` and are not QA checks. With `PREFLIGHT_META`, the
+   step-2 meta file counts as the `make:release-preflight` check. It passes only for `PASS` at
+   this SHA on the same context and server. The step writes per-test logs (with sha256),
+   `results.json`, `qa-input.json` and `qa-report.md` to `dist/acceptance/<sha12>-<UTC>/`. Its exit
+   code is about execution: 0 when every executed release-critical entry passed, 1 when one
+   failed, 2 when the run is unverifiable. Readiness is the report's own verdict.
+   `bash tests/run-all.sh` still works for an ad hoc run, but it stops at the first failure and
+   records no evidence.
+4. **QA report**: `qa-report.md` comes from step 3. The runner fills in the JSON input of
+   [`scripts/generate_release_qa_report.py`](../scripts/generate_release_qa_report.py) and calls
+   that generator. Categories come from the matrix `qa_category`, so recovery and upgrade go under
+   `operations`. The generator marks the report `NOT READY` on any failed check or a missing
+   category. The runner never writes waivers or approvals. Performance has no verification, so
+   the generated report stays `NOT READY` until a performance check exists or the release owner
+   adds an approved `waived` check to `qa-input.json` and re-renders the report with the generator.
+   `scripts/release/acceptance_run.py --from-results <results.json>` rebuilds `qa-input.json` and
+   `qa-report.md` from a recorded run, with no cluster.
 
 Steps 2 to 4 are manual. The tag workflow (release.yml) does not run steps 2 to 4 and does not
 check that they were done.
@@ -225,7 +243,9 @@ Gaps (no verification): No automated upgrade or rollback test exists. make relea
 | Test scope and pass/fail thresholds are documented | Partial | Every entry has a scope, environment and pass criterion. Thresholds are listed only where a script defines one (for example RPO, clock skew, WAL bytes). No performance thresholds exist. |
 | Critical failures block release readiness | Partial | `make lint`/`make validate`/SAST block the tag release in release.yml. `make release-preflight` and `run-all.sh` fail closed. The QA report is `NOT READY` on a failure. The live steps are manual, and nothing makes the tag release wait for their evidence. |
 | Test results and evidence can be reproduced from a clean environment | Not met | No clean-install acceptance rehearsal and no recorded clean-environment run exist. |
-| A release acceptance report can be generated automatically | Not met | The QA report generator renders a report from a JSON file written by hand. Live runs are not captured into it automatically. |
+| A release acceptance report can be generated automatically | Partial | `make acceptance-report` runs the run-all entries, records per-test logs with sha256, writes the QA generator input and renders the report with the existing generator (offline unit tests only). The change that adds it records no live run, so no generated report exists for any cluster or commit yet. With no performance verification, a generated report is `NOT READY` until a performance check exists or the release owner adds an approved waiver. |
 
 Also not done in this slice: performance tests, upgrade/rollback tests, keeping test reports as
 release artifacts, and recording live results. This change records no live results.
+The acceptance runner (`make acceptance-report`) was added after the first slice. It has not yet
+been run against a live cluster.
