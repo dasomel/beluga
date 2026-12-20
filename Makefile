@@ -16,7 +16,7 @@ help:
 	@echo "  make release-evidence - 릴리스 SBOM/증적 번들 생성 (RELEASE_VERSION, RELEASE_COMMIT 필요, Issue #100)"
 	@echo "  make drift-live - 라이브 클러스터 GitOps drift 읽기 전용 점검 (KUBECONFIG 필요, Issue #39; validate에 포함되지 않음)"
 	@echo "  make release-preflight - 릴리스 사전 점검: validate + RELEASE_REV 대비 라이브 drift (프로모션 전=현재 배포된 SHA, 동기화 후=릴리스 SHA; KUBECONFIG 필수, Issue #39 T7)"
-	@echo "  make acceptance-report - 릴리스 인수 실행·보고서: run-all 매트릭스 항목을 하나씩 실행해 로그·results.json·qa-input.json·qa-report.md 생성 (RELEASE_REV, KUBECONFIG 필수, Issue #23)"
+	@echo "  make acceptance-report - 릴리스 인수 실행·보고서: run-all 매트릭스 항목을 하나씩 실행해 로그·results.json·qa-input.json·qa-report.md 생성 (RELEASE_REV, KUBECONFIG 필수; PREFLIGHT_META 생략 시 release-preflight가 not-run=fail이라 항상 exit 1, Issue #23)"
 	@echo "  make clean      - 임시 파일 및 Kubeconfig 캐시 삭제"
 
 up:
@@ -331,7 +331,8 @@ release-preflight:
 # failure; opt-in entries only with their matrix flag). Writes logs/, results.json, qa-input.json and qa-report.md
 # (rendered by scripts/generate_release_qa_report.py) to ACCEPTANCE_OUT (default dist/acceptance/<sha12>-<UTC>/,
 # gitignored). PREFLIGHT_META=<preflight .meta.json> adds make:release-preflight as a check; without it that
-# release-critical entry is a `fail` check (not run). Script exit 0 every release-critical entry ran and passed,
+# release-critical entry is a `fail` check (not run), so omitting PREFLIGHT_META always gives script exit 1.
+# --from-results re-checks the preflight meta file (sha256 + verdict) when it still exists. Script exit 0 every release-critical entry ran and passed,
 # 1 one failed or was not run, 2 unverifiable; readiness is the report's own verdict. Through make any failure is
 # make's exit 2; the script's code is printed as `ACCEPTANCE ... (exit N)` / `Error N`.
 # All variables are read from the environment inside the recipe shell, never expanded by make into the command text.

@@ -96,7 +96,7 @@ python3 scripts/ci/check-release-verification-matrix.py --render --lang ko  # �
    릴리스 필수가 아니다). `PREFLIGHT_META`를 주면 2단계의 meta 파일이 `make:release-preflight`
    점검이 된다. 이 SHA에서 같은 context와 server로 `PASS`했을 때만 통과이며, 그 `finished_utc`와
    드리프트 보고서 경로를 증거에 기록한다. `PREFLIGHT_META`가 없어도 이 릴리스 필수 항목은 보고서에서
-   빠지지 않고, 실행하지 않았다는 증거와 함께 `fail` 점검으로 들어간다. 테스트별 로그(sha256 포함),
+   빠지지 않고, 실행하지 않았다는 증거와 함께 `fail` 점검으로 들어간다. 그래서 `PREFLIGHT_META` 없이 실행하면 항상 exit 1이다. 테스트별 로그(sha256 포함),
    `results.json`, `qa-input.json`, `qa-report.md`를 `dist/acceptance/<sha12>-<UTC>/`에 쓴다. 로그에
    SKIP 줄이 있으면 증거에 그 사실을 적으며, 그 SKIP이 항목의 통과 기준에서 허용되는지 확인해야
    한다. 스크립트 종료 코드는 실행 결과다. 릴리스 필수 항목이 모두 실행되고 통과하면 0, 하나라도
@@ -112,9 +112,14 @@ python3 scripts/ci/check-release-verification-matrix.py --render --lang ko  # �
    릴리스 책임자가 승인된 `waived` 점검을 `qa-input.json`에 추가해 생성기로 다시 렌더링하기
    전까지 생성된 보고서는 `NOT READY`다. `scripts/release/acceptance_run.py --from-results
    <results.json>`은 기록된 실행에서 클러스터 없이 `qa-input.json`과 `qa-report.md`를 다시 만든다.
-   기록이 잘못됐거나, 로그 해시가 다르거나, 저장된 preflight meta 값으로 기록된 판정이 다시
-   나오지 않거나, 항목이 `make:release-preflight`와 현재 매트릭스의 run-all 항목(매트릭스의
-   `release_critical` 포함)과 정확히 같지 않으면 exit 2다.
+   `results.json` 스키마 v2와 이전 v1을 읽고, 그 밖의 스키마는 거부한다. 기록이 잘못됐거나, 로그
+   해시가 다르거나, 저장된 preflight meta 값으로 기록된 판정이 다시 나오지 않거나, 기록된 preflight
+   meta 파일이 남아 있는데 sha256·필드·다시 도출한 판정이 다르거나(기록된 드리프트 보고서 해시가
+   다른 경우 포함), 항목이 `make:release-preflight`와 현재 매트릭스의 run-all 항목(매트릭스의
+   `release_critical` 포함)과 정확히 같지 않으면 exit 2다. meta 파일이 없으면 저장된 필드만 확인하고
+   preflight 증거에 `preflight verified from stored fields only (meta file not available)`라고 표시한다.
+   기록된 드리프트 보고서가 없으면 `[drift report not available, not re-checked]`라고 표시하고, 기록된
+   경로가 있지만 일반 파일이 아니면 exit 2다.
 
 2~4단계는 수동이다. 태그 워크플로(release.yml)는 2~4단계를 실행하지 않고, 수행 여부도
 확인하지 않는다.
