@@ -8,6 +8,8 @@
 
 0.2.0 라이브 검증 환경과 테스트 조건은 [Colima 단일 노드 안내](colima-single-node-ko.md)를 따른다. Vagrant 4노드 기준 환경의 재검증은 보류했다.
 
+QA 범주별로 어떤 점검이 검증하는지와 그 범위, 환경, 통과 기준, 증거는 [릴리스 검증 매트릭스](release-verification-matrix-ko.md)에 정리했다.
+
 ## 목표와 릴리스 기준
 
 | 목표 | 측정 기준 | 릴리스 기준 |

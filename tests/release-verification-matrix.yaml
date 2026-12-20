@@ -1,0 +1,646 @@
+# Beluga release verification matrix (Issue #23, first slice).
+#
+# Purpose: the single machine-readable map from release requirement categories to the
+# verification that proves them, with scope, environment, pass criterion and the evidence to
+# keep. Human docs: docs/release-verification-matrix.md (-ko.md); their table between the
+# GENERATED MATRIX markers is rendered from this file by
+#   python3 scripts/ci/check-release-verification-matrix.py --render [--lang ko]
+# and `make validate` fails when it drifts.
+#
+# Rules (enforced by scripts/ci/check-release-verification-matrix.py):
+#   - every numbered tests/NN-*.sh has exactly one entry; every path id exists; every
+#     make:<target> id is a Makefile target;
+#   - fields and enums are closed (see the gate); `opt_in` is required for, and only for,
+#     environment live-opt-in;
+#   - invoked_by must match real execution: `run-all.sh`/`make test` exactly when tests/run-all.sh
+#     invokes the script, `make validate` exactly when a validate recipe command line executes it,
+#     `CI` exactly when a .github/workflows step `run:` script executes it (directly or via make).
+#     echo/printf lines, `-`-prefixed Make lines, `|| true` lines, comments, `paths:` filters and
+#     step names do not count;
+#   - release_critical is checked against the definition below; live-opt-in is never critical;
+#   - every category has entries or a `gaps:` record, never both.
+#
+# Categories: the five QA report categories of scripts/generate_release_qa_report.py
+# (REQUIRED_CATEGORIES) plus two that Issue #23 names as separate test scopes:
+#   - recovery: backup/restore evidence (RTO/RPO) has its own pass criteria and a mutating,
+#     opt-in drill; folding it into "operations" would hide that it is not in the default run.
+#   - upgrade: Issue #23 asks for upgrade tests; keeping the category makes their absence a
+#     recorded gap instead of an omission.
+# Both map to the QA report category `operations` (qa_category) when a report is filled in.
+#
+# release_critical: true exactly when a failure stops the default release path: whatever a
+# release.yml (tag workflow) `run:` script executes (make lint, make validate, make
+# release-evidence, make release-evidence-verify, and what those run), plus the documented manual
+# live steps make release-preflight and make test (bash tests/run-all.sh). Opt-in entries SKIP
+# (exit 0) on that path, so they are never release-critical. ci.yml-only jobs (dbt-check,
+# airflow-lock-offline) block PR merge but are not re-run by release.yml, so they are false.
+#
+# This file records verification METHODS. It does not record live results: nothing here says a
+# live test passed on any cluster or commit.
+
+categories:
+  functional:
+    qa_category: functional
+    description: Platform components run and the ingest -> stream -> lake -> query/orchestration paths work.
+  security:
+    qa_category: security
+    description: Authentication, authorization, TLS, network isolation and policy-compiler integrity.
+  data-quality:
+    qa_category: data-quality
+    description: Transformations and data contracts produce correct data and block bad data.
+  performance:
+    qa_category: performance
+    description: Throughput, latency and load behaviour against stated thresholds.
+  operations:
+    qa_category: operations
+    description: Deployability, configuration/profile contracts, GitOps drift, observability and runtime headroom.
+  recovery:
+    qa_category: operations
+    description: Backups exist off-node and restore within the stated recovery-point bound.
+  upgrade:
+    qa_category: operations
+    description: A release can be upgraded onto, and rolled back from, a running installation.
+
+gaps:
+  - category: performance
+    reason: >-
+      No load, latency or throughput test with a pass threshold exists. scripts/generate_sizing_report.py
+      --check (in make validate) checks declared requests/limits per profile, which is capacity
+      declaration, not measured performance.
+  - category: upgrade
+    reason: >-
+      No automated upgrade or rollback test exists. make release-preflight proves the cluster has no
+      unauthorized drift before promotion (deployed SHA) and after sync (release SHA), but it does
+      not exercise an upgrade path or a rollback.
+
+verifications:
+  # --- repository gates -------------------------------------------------------------------
+  - id: make:validate
+    category: operations
+    scope: static
+    environment: static
+    requirement: All static, render and offline-unit gates of the repository pass (render, version/license, supply-chain pins, contracts, policy seam, NetworkPolicy and security baselines).
+    pass_criterion: exit 0; any failing step fails the target.
+    evidence: CI run URL of the ci.yml validate job (or release.yml gate job) for the exact commit.
+    release_critical: true
+    invoked_by: [CI, manual]
+    note: Proves "renders and passes static checks" only, not runtime behaviour (AGENTS.md evidence grades).
+  - id: make:lint
+    category: operations
+    scope: static
+    environment: static
+    requirement: shellcheck over scripts/tests/demo/csp shell files and helm lint of both charts pass.
+    pass_criterion: exit 0.
+    evidence: CI run URL of the ci.yml lint job (or release.yml gate job) for the exact commit.
+    release_critical: true
+    invoked_by: [CI, manual]
+  - id: make:dbt-check
+    category: data-quality
+    scope: integration
+    environment: static
+    requirement: Synthetic dbt medallion builds on DuckDB fixtures, Gold models are blocked by failing tests, and the Trino project parses offline.
+    pass_criterion: exit 0.
+    evidence: CI run URL of the ci.yml dbt job for the exact commit.
+    release_critical: false
+    invoked_by: [CI, manual]
+    note: Always-on ci.yml job that blocks PR merge; release.yml (the tag gate) does not re-run it.
+  - id: make:airflow-lock-offline
+    category: operations
+    scope: static
+    environment: static
+    requirement: The Airflow Python lock installs with no network in the pinned Airflow image (start-up under the orchestration default-deny).
+    pass_criterion: exit 0.
+    evidence: CI run URL of the ci.yml step for the exact commit.
+    release_critical: false
+    invoked_by: [CI, manual]
+    note: Always-on ci.yml step that blocks PR merge; release.yml (the tag gate) does not re-run it. Needs docker and one image pull; not part of make validate.
+  - id: make:test-agent
+    category: security
+    scope: unit
+    environment: static
+    requirement: Operations Agent policy and security contract (tests/13-operations-agent-security.py).
+    pass_criterion: exit 0.
+    evidence: CI run URL of operations-agent-security.yml, when its path filter triggered.
+    release_critical: false
+    invoked_by: [CI, manual]
+    note: Path-filtered workflow; not a release.yml gate, so not on the default release path.
+  - id: make:release-preflight
+    category: operations
+    scope: integration
+    environment: live
+    requirement: On a clean tree at RELEASE_REV, make validate passes and the live cluster has no unauthorized GitOps drift against RELEASE_REV.
+    pass_criterion: exit 0 (PREFLIGHT PASS); script exit 1 = static gates failed or unauthorized drift, exit 2 = unverifiable; no skip.
+    evidence: dist/preflight/drift-<sha12>-<UTC>.json and its .meta.json sidecar, plus the stdout transcript.
+    release_critical: true
+    invoked_by: [manual]
+    note: Run on the deployed SHA before promotion and on the release SHA after ArgoCD has synced. Needs KUBECONFIG.
+  - id: make:drift-live
+    category: operations
+    scope: integration
+    environment: live
+    requirement: Read-only live GitOps drift check (sync, resource, image, untracked objects) against Git.
+    pass_criterion: exit 0 clean; exit 1 unauthorized drift; exit 2 unreachable or unverifiable.
+    evidence: stdout report (or the --out JSON when DRIFT_ARGS passes one).
+    release_critical: false
+    invoked_by: [manual]
+    note: The release path runs it through make release-preflight, which never allows --skip-if-unreachable.
+  - id: make:release-evidence
+    category: operations
+    scope: static
+    environment: static
+    requirement: Release SBOM, license inventory, asset inventory, sizing report and checksummed evidence bundle build from the release commit with GitHub Actions build identity.
+    pass_criterion: exit 0; fails outside GitHub Actions or on any missing input.
+    evidence: dist/evidence bundle (manifest.json, SHA256SUMS and listed files) published with the GitHub release.
+    release_critical: true
+    invoked_by: [CI]
+  - id: make:release-evidence-verify
+    category: operations
+    scope: static
+    environment: static
+    requirement: The evidence bundle verifies offline against a checkout of the release commit (checksums, manifest, SBOM, inventories).
+    pass_criterion: exit 0; a missing, extra, altered or unparsable file fails.
+    evidence: release.yml job log for the tag; the bundle itself.
+    release_critical: true
+    invoked_by: [CI, manual]
+  - id: make:test
+    category: functional
+    scope: e2e
+    environment: live
+    requirement: Every numbered live/static shell test runs in order through tests/run-all.sh.
+    pass_criterion: exit 0; set -e stops at the first failing script; opt-in scripts SKIP with exit 0 when their flag is unset.
+    evidence: Full stdout transcript with cluster context, BELUGA_GATEWAY_IP and commit SHA.
+    release_critical: true
+    invoked_by: [manual]
+    note: Per-script requirements are the tests/NN entries below.
+  - id: tests/13-operations-agent-security.py
+    category: security
+    scope: unit
+    environment: static
+    requirement: Operations Agent runs only allowlisted read-only tools; mutation, egress, privileged and unknown tools fail closed and the shared default kubeconfig is refused.
+    pass_criterion: exit 0.
+    evidence: CI run URL of operations-agent-security.yml.
+    release_critical: false
+    invoked_by: [CI, manual]
+    note: Run through make test-agent; numbered but not a shell test, so not in run-all.sh.
+  - id: tests/15-k8s-security-baseline-inventory.py
+    category: security
+    scope: render
+    environment: static
+    requirement: Rendered Kubernetes security baseline inventory matches the reviewed ratchet.
+    pass_criterion: exit 0.
+    evidence: CI run URL of the validate job.
+    release_critical: true
+    invoked_by: [make validate, CI]
+
+  # --- numbered shell tests (all invoked by tests/run-all.sh) ------------------------------
+  - id: tests/01-cluster-health.sh
+    category: functional
+    scope: integration
+    environment: live
+    requirement: EXPECTED_NODES nodes are Ready, every pod is Running/Completed, and Cilium alone owns the Service datapath (no kube-proxy).
+    pass_criterion: exit 0; EXPECTED_NODES defaults to 4 (Vagrant reference), set 1 for single-node.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/02-ingest-cdc.sh
+    category: functional
+    scope: e2e
+    environment: live
+    requirement: Kafka and Debezium Connect run, shop-cdc connector/task RUNNING with only a password reference, CDC topics exist, the replication slot is active and CDC offsets advance.
+    pass_criterion: exit 0; status wait CDC_STATUS_WAIT_SECONDS (default 90), progress window CDC_PROGRESS_WINDOW_SECONDS (default 45).
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/03-stream-iceberg.sh
+    category: functional
+    scope: integration
+    environment: live
+    requirement: Lakekeeper and SeaweedFS pods run and the Flink session cluster has no duplicate active streaming jobs.
+    pass_criterion: exit 0; the duplicate-job check is skipped when no FlinkDeployment is declared.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/04-trino-query.sh
+    category: functional
+    scope: integration
+    environment: live
+    requirement: Trino coordinator pod is Running.
+    pass_criterion: exit 0.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+    note: Despite the file name it checks pod state only, not a query. A default-run Trino query is tests/07 case 2 (SELECT from iceberg.lake.orders); tests/27 and 33 query data only when opted in.
+  - id: tests/05-airflow-dag.sh
+    category: functional
+    scope: integration
+    environment: live
+    requirement: Airflow webserver and Superset pods are Running.
+    pass_criterion: exit 0.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+    note: Pod state only. tests/38 triggers a probe DAG run; the opt-in tests/27/28 only observe a run that was triggered separately and supplied by ID.
+  - id: tests/06-authz-defaults.sh
+    category: security
+    scope: security
+    environment: live
+    requirement: Default deny holds in PostgreSQL - a new table created by the owner role grants no automatic SELECT to analyst.
+    pass_criterion: exit 0.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/07-trino-authz-live.sh
+    category: security
+    scope: security
+    environment: live
+    requirement: "Trino OPA default-deny and token audience, six live cases: the analyst lists iceberg.lake and reads iceberg.lake.orders, is denied iceberg.lake.customers, a token-less self-asserted user gets 401, and tokens without the trino audience (a service token, a Superset user token) get 401."
+    pass_criterion: exit 0.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/08-apisix-admin-restrict.sh
+    category: security
+    scope: security
+    environment: live
+    requirement: APISIX Admin API is reachable only from allowed sources while the ingress controller keeps syncing routes.
+    pass_criterion: exit 0.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/09-seaweedfs-authz-live.sh
+    category: security
+    scope: security
+    environment: live
+    requirement: SeaweedFS S3 rejects anonymous/forged requests, unrelated namespaces cannot reach S3/filer, bucket grants are scoped and Flink HA/checkpoint prefixes use fsync.
+    pass_criterion: exit 0.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/10-tls-identity-boundary.sh
+    category: security
+    scope: security
+    environment: live
+    requirement: Gateway HTTP only redirects to HTTPS, the Keycloak issuer verifies against the internal CA (and fails without it), and app SSO starts reach the Keycloak login form with port-free redirect URIs.
+    pass_criterion: exit 0.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/11-identity-plaintext-preflight.sh
+    category: security
+    scope: render
+    environment: static
+    requirement: Rendered manifests expose no plaintext identity endpoint or TLS-verification bypass outside the documented allowlist.
+    pass_criterion: exit 0.
+    evidence: CI run URL of the validate job.
+    release_critical: true
+    invoked_by: [run-all.sh, make test, make validate, CI]
+  - id: tests/12-gateway-route-consistency.sh
+    category: operations
+    scope: integration
+    environment: live
+    requirement: APISIX Admin API route count matches the declared ApisixRoute CRs (no silent etcd desync).
+    pass_criterion: exit 0.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/13-flink-sql-idempotent.sh
+    category: functional
+    scope: render
+    environment: static
+    requirement: The Flink SQL submit hook skips already-running pipelines and every SQL file has exactly one INSERT INTO with a unique pipeline.name.
+    pass_criterion: exit 0.
+    evidence: CI run URL of the validate job.
+    release_critical: true
+    invoked_by: [run-all.sh, make test, make validate, CI]
+  - id: tests/14-policy-compiler-seam.sh
+    category: security
+    scope: static
+    environment: static
+    requirement: Recompiling policies/ with the in-repo policy compiler yields zero diff against trino.rego, keycloak groups/roles and the db-roles.sql generated body.
+    pass_criterion: exit 0; outside CI a missing manager/ or npm downgrades the recompile to a warning unless REQUIRE_POLICY_SEAM_LIVE=1 (CI=true forces fail-closed).
+    evidence: CI run URL of the validate job.
+    release_critical: true
+    invoked_by: [run-all.sh, make test, make validate, CI]
+  - id: tests/15-lakekeeper-authz-render.sh
+    category: security
+    scope: render
+    environment: static
+    requirement: Lakekeeper authorization renders correctly with OpenFGA on and off.
+    pass_criterion: exit 0.
+    evidence: CI run URL of the validate job.
+    release_critical: true
+    invoked_by: [run-all.sh, make test, make validate, CI]
+    note: The script has no header comment; classification taken from its render-only body.
+  - id: tests/16-lakehouse-netpol.sh
+    category: security
+    scope: security
+    environment: live
+    requirement: lakehouse default-deny NetworkPolicy is enforced while gateway -> Lakekeeper and the bootstrap/migrate Job egress keep working.
+    pass_criterion: exit 0.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/17-flink-signer-token-exchange-render.sh
+    category: functional
+    scope: render
+    environment: static
+    requirement: Flink Keycloak token-exchange properties render on both the new-realm and bootstrapped-realm paths.
+    pass_criterion: exit 0.
+    evidence: CI run URL of the validate job.
+    release_critical: true
+    invoked_by: [run-all.sh, make test, make validate, CI]
+  - id: tests/18-profile-validation.sh
+    category: operations
+    scope: unit
+    environment: static
+    requirement: BELUGA_PROFILE values resolve to the documented memory/feature settings and invalid profiles are rejected.
+    pass_criterion: exit 0.
+    evidence: CI run URL of the validate job.
+    release_critical: true
+    invoked_by: [run-all.sh, make test, make validate, CI]
+  - id: tests/19-kakao-overlay-static.sh
+    category: operations
+    scope: render
+    environment: static
+    requirement: Kakao Cloud overlay files and renders are consistent (domain, values, terraform base_domain).
+    pass_criterion: exit 0.
+    evidence: CI run URL of the validate job.
+    release_critical: true
+    invoked_by: [run-all.sh, make test, make validate, CI]
+    note: Proves render/file consistency only, not a real apply, NLB or NodePort reachability.
+  - id: tests/20-gateway-sso.sh
+    category: security
+    scope: security
+    environment: live
+    requirement: Gateway OIDC protects Flink, filer and catalog UI (login completes, cookie-less requests redirect), health bypass works, allowedGroups returns 403 to analysts and ArgoCD OIDC login completes.
+    pass_criterion: exit 0.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+    note: BELUGA_GATEWAY_IP (default 127.0.0.1) must reach the gateway.
+  - id: tests/21-openmetadata-auth-render.sh
+    category: security
+    scope: render
+    environment: static
+    requirement: OpenMetadata renders as a confidential OIDC client with the internal-CA truststore (optional governance profile).
+    pass_criterion: exit 0.
+    evidence: CI run URL of the validate job.
+    release_critical: true
+    invoked_by: [run-all.sh, make test, make validate, CI]
+  - id: tests/22-sso-login-e2e.sh
+    category: security
+    scope: e2e
+    environment: live
+    requirement: Full authorization-code logins succeed for Superset, Airflow, Trino, OpenMetadata, ArgoCD, Lakekeeper UI and Manager (PKCE), with 401 without a token.
+    pass_criterion: exit 0; the Grafana and OpenMetadata parts are skipped when those components are not deployed.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+    note: BELUGA_GATEWAY_IP (default 127.0.0.1) must reach the gateway.
+  - id: tests/23-manager-audit-db.sh
+    category: security
+    scope: security
+    environment: live
+    requirement: manager-db is healthy, manager_writer can only INSERT audit events, and the API reports the audit store ready.
+    pass_criterion: exit 0.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/24-manager-sso-change.sh
+    category: security
+    scope: security
+    environment: live
+    requirement: Manager SSO change preview/submit enforces 401/403/422 rules and records the preview audit row without writing to GitHub.
+    pass_criterion: exit 0.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+    note: The audit-DB outage branch runs only with the --with-db-outage argument, which run-all.sh does not pass.
+  - id: tests/25-manager-sso-github.sh
+    category: security
+    scope: security
+    environment: live
+    requirement: manager-domain-api ServiceAccount can only get the two Applications and the writer-configured flag matches the Secret.
+    pass_criterion: exit 0; the PR create/replay/cancel part SKIPs unless Secret manager-github-app exists and --create-pr is passed.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+    note: run-all.sh never passes --create-pr, so the PR path is not on the default release path.
+  - id: tests/26-profile-gitops-static.sh
+    category: operations
+    scope: render
+    environment: static
+    requirement: The full profile overlay changes only the root path and beluga-data valueFiles, and renders equal the previous --set form.
+    pass_criterion: exit 0.
+    evidence: CI run URL of the validate job.
+    release_critical: true
+    invoked_by: [run-all.sh, make test, make validate, CI]
+  - id: tests/27-dbt-medallion.sh
+    category: data-quality
+    scope: integration
+    environment: live-opt-in
+    opt_in: DBT_RUN_ID
+    requirement: A supplied dbt_shop_medallion run succeeded, medallion tables have rows, audit rows match the pinned image SHA, and svc-dbt cannot read PII.
+    pass_criterion: exit 0; SKIP (exit 0) only when DBT_RUN_ID is unset.
+    evidence: stdout transcript naming the run ID.
+    release_critical: false
+    invoked_by: [run-all.sh, make test]
+    note: Needs a manually triggered run; the script observes it and writes nothing.
+  - id: tests/28-iceberg-maintenance.sh
+    category: operations
+    scope: integration
+    environment: live-opt-in
+    opt_in: MAINT_RUN_ID
+    requirement: A supplied iceberg_table_maintenance run succeeded and svc-maintenance cannot SELECT lake data.
+    pass_criterion: exit 0; SKIP (exit 0) only when MAINT_RUN_ID is unset.
+    evidence: stdout transcript naming the run ID.
+    release_critical: false
+    invoked_by: [run-all.sh, make test]
+  - id: tests/29-cdc-slot-wal-retention.sh
+    category: operations
+    scope: resilience
+    environment: live
+    requirement: CDC slot retained WAL, Connect log size and node filesystem free space stay within bounds.
+    pass_criterion: exit 0; CDC_WAL_MAX_BYTES default 1073741824, CONNECT_LOG_MAX_BYTES default 209715200, NODE_FS_MIN_FREE_PERCENT default 20.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/30-manager-lakekeeper-assets.sh
+    category: functional
+    scope: integration
+    environment: live-opt-in
+    opt_in: MANAGER_LAKEKEEPER_LIVE=1
+    requirement: Manager reads Lakekeeper assets through its reader identity, grants and network policy (ADR-0010).
+    pass_criterion: exit 0; SKIP (exit 0) only when MANAGER_LAKEKEEPER_LIVE is not 1.
+    evidence: stdout transcript.
+    release_critical: false
+    invoked_by: [run-all.sh, make test]
+  - id: tests/31-alerting-pipeline.sh
+    category: operations
+    scope: integration
+    environment: live
+    requirement: Alerting components are Ready and queryable; where the portal receiver is enabled, routing, webhook delivery and Manager intake work.
+    pass_criterion: exit 0; the backup-sync and portal-receiver parts are skipped when those features are disabled.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/32-node-clock-sanity.sh
+    category: operations
+    scope: integration
+    environment: live
+    requirement: Node clocks are within the allowed skew of a trusted operator host.
+    pass_criterion: exit 0; NODE_CLOCK_MAX_SKEW_SECONDS default 120.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+    note: Run on a trusted operator host, not inside a node VM.
+  - id: tests/33-pipeline-e2e.sh
+    category: functional
+    scope: e2e
+    environment: live-opt-in
+    opt_in: PIPELINE_E2E=1
+    requirement: One demo shop order INSERT/UPDATE/DELETE is seen on the CDC topic and its state is read back from iceberg.lake.orders through Trino.
+    pass_criterion: exit 0; SKIP (exit 0) only when PIPELINE_E2E is not 1.
+    evidence: stdout transcript.
+    release_critical: false
+    invoked_by: [run-all.sh, make test]
+    note: Mutating (writes one demo order); the only numbered test that follows a source write through CDC into the lake.
+  - id: tests/34-postgres-restore-verify.sh
+    category: recovery
+    scope: recovery
+    environment: live-opt-in
+    opt_in: RESTORE_DRILL=1
+    requirement: A scratch CNPG cluster restores from object-store backups, schemas (and shop data) match the primary, and restore time (RTO) and recovery-point lag (RPO) are recorded.
+    pass_criterion: exit 0; SKIP (exit 0) only when RESTORE_DRILL is not 1; RPO_MAX_SECONDS default 900, RESTORE_TIMEOUT_SECONDS default 1200, MAX_NODE_MEM_PERCENT default 80.
+    evidence: stdout transcript with the recorded restore time and recovery-point lag.
+    release_critical: false
+    invoked_by: [run-all.sh, make test]
+    note: Mutating (creates and deletes a throwaway restore target); needs a worker node, so it cannot run on single-node Colima.
+  - id: tests/35-postgres-backup-copy-verify.sh
+    category: recovery
+    scope: recovery
+    environment: live
+    requirement: The off-node backup copy is ready on a separate failure domain and holds byte-identical copies of settled backup objects.
+    pass_criterion: exit 0; COPY_LAG_MAX_SECONDS default 300; SKIP (exit 0) when seaweedfs.backupCopy is disabled; an extra backup path (manager-db before its first backup) with no settled object or base backup yet is skipped, while the main path must hold backups.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+    note: A restore straight from the copy is not exercised.
+  - id: tests/36-cluster-dns-upstream.sh
+    category: operations
+    scope: resilience
+    environment: live
+    requirement: Go-resolver lookups through CoreDNS succeed for the probe hosts, and the pod resolv.conf drop-in is in place where expected.
+    pass_criterion: exit 0.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/37-cluster-dns-ha.sh
+    category: operations
+    scope: resilience
+    environment: live
+    requirement: CoreDNS has ready replicas on distinct schedulable nodes and control-plane nodes carry the soft scheduling preference.
+    pass_criterion: exit 0; skipped (exit 0) on a non-Vagrant provider unless COREDNS_HA_ENABLE=1.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/38-airflow-remote-logging.sh
+    category: operations
+    scope: integration
+    environment: live
+    requirement: An Airflow probe DAG run writes its task log to SeaweedFS S3 and the logging credential is denied on beluga-lake.
+    pass_criterion: exit 0; SKIP (exit 0) when airflow remote logging is off.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+    note: Writes one DAG run and its log object.
+  - id: tests/39-orchestration-netpol.sh
+    category: security
+    scope: security
+    environment: live
+    requirement: orchestration default-deny is enforced and Airflow still reaches every required dependency.
+    pass_criterion: exit 0; the Airflow -> SeaweedFS S3 probe is skipped when airflow remote logging is off.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/40-analytics-netpol.sh
+    category: security
+    scope: security
+    environment: live
+    requirement: analytics default-deny is enforced and Trino, Superset and DAG task pods still reach what they need.
+    pass_criterion: exit 0.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/41-database-netpol.sh
+    category: security
+    scope: security
+    environment: live
+    requirement: database default-deny is enforced and postgres-main and its clients still work.
+    pass_criterion: exit 0.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/42-streaming-netpol.sh
+    category: security
+    scope: security
+    environment: live
+    requirement: streaming default-deny is enforced and Kafka, Debezium, the generator and Flink still move data.
+    pass_criterion: exit 0.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/43-cert-manager-netpol.sh
+    category: security
+    scope: security
+    environment: live
+    requirement: cert-manager default-deny is enforced and admission and issuance still work.
+    pass_criterion: exit 0.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/44-argocd-netpol.sh
+    category: security
+    scope: security
+    environment: live
+    requirement: argocd default-deny is enforced and GitOps sync, gateway access and SSO still work.
+    pass_criterion: exit 0; SKIP_ARGOCD_SSO_LOGIN=1 skips only the login step.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/45-iam-netpol.sh
+    category: security
+    scope: security
+    environment: live
+    requirement: iam default-deny is enforced and every SSO, LDAP, authorization and database path still works.
+    pass_criterion: exit 0.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/46-platform-system-netpol.sh
+    category: security
+    scope: security
+    environment: live
+    requirement: platform-system default-deny is enforced and every gateway entry point, the SSO hairpin, the manager and its DB still work.
+    pass_criterion: exit 0.
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/47-storage-netpol.sh
+    category: security
+    scope: security
+    environment: live
+    requirement: storage default-deny is enforced with one probe per allow rule.
+    pass_criterion: exit 0; individual probes are skipped (and listed) when their policy is not rendered or a restore drill namespace exists.
+    evidence: stdout transcript including the SKIPS list.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+  - id: tests/48-kafka-tls-negative.sh
+    category: security
+    scope: security
+    environment: live
+    requirement: Kafka rejects plaintext, anonymous, wrong-password, unknown-user and untrusted-CA clients and the retired plaintext port.
+    pass_criterion: exit 0; SKIP (exit 0) when the TLS listener is off (insecure dev profile).
+    evidence: stdout transcript.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
