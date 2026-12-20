@@ -31,7 +31,7 @@ Compares the LIVE cluster against Git and classifies every finding as
             flag false/absent, or automated.enabled false): `unauthorized` (sync paused or policy edited out of band;
             record a break-glass exception and restore). Apps without a committed syncPolicy are not compared.
 
-A kubectl permission error (Forbidden/Unauthorized) is exit 2 and is NOT skippable with --skip-if-unreachable:
+A kubectl permission/credential error (Forbidden/Unauthorized/credentials required/exec plugin) is exit 2 and is NOT skippable with --skip-if-unreachable:
 missing read access is not an unreachable cluster.
 
 Coverage: Applications (sync status/revision and automated prune/selfHeal vs Git), their tracked resources' sync status, workload images, and the PRESENCE of
@@ -73,7 +73,8 @@ UPSTREAM_INVENTORY = REPO_ROOT / "scripts" / "ci" / "bootstrap-upstream-images.y
 EXIT_OK, EXIT_DRIFT, EXIT_INPUT = 0, 1, 2
 # kubectl stderr fragments of an authentication/authorization failure (lower-cased match). Such a failure is
 # a plain InputError (exit 2, never skippable): missing read access is not an unreachable cluster.
-PERMISSION_MARKERS = ("forbidden", "unauthorized", "cannot list resource")
+PERMISSION_MARKERS = ("forbidden", "unauthorized", "cannot list resource",
+                      "the server has asked for the client to provide credentials", "exec plugin", "getting credentials")
 SYNC_FLAGS = ("prune", "selfHeal")
 
 

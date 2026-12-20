@@ -772,7 +772,9 @@ class CliTests(unittest.TestCase):
     def test_forbidden_is_not_skippable(self):
         msgs = ('Error from server (Forbidden): applications.argoproj.io is forbidden: User "x" cannot list resource '
                 '"applications" in API group "argoproj.io" at the cluster scope',
-                "error: You must be logged in to the server (Unauthorized)")
+                "error: You must be logged in to the server (Unauthorized)",
+                "error: the server has asked for the client to provide credentials (get applications.argoproj.io)",
+                "Unable to connect to the server: getting credentials: exec: executable aws not found")
         for msg in msgs:
             with self.subTest(msg=msg), tempfile.TemporaryDirectory() as d:
                 kubectl = self.fake_kubectl(d, msg)

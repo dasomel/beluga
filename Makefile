@@ -15,7 +15,7 @@ help:
 	@echo "  make validate   - helm template 렌더 + YAML 문법 + 정적 preflight 검증 (클러스터 불필요, CI용)"
 	@echo "  make release-evidence - 릴리스 SBOM/증적 번들 생성 (RELEASE_VERSION, RELEASE_COMMIT 필요, Issue #100)"
 	@echo "  make drift-live - 라이브 클러스터 GitOps drift 읽기 전용 점검 (KUBECONFIG 필요, Issue #39; validate에 포함되지 않음)"
-	@echo "  make release-preflight - 릴리스 사전 점검: validate + 릴리스 커밋 대비 라이브 drift (RELEASE_REV=<40자 SHA>, KUBECONFIG 필요, Issue #39 T7)"
+	@echo "  make release-preflight - 릴리스 사전 점검: validate + RELEASE_REV 대비 라이브 drift (프로모션 전=현재 배포된 SHA, 동기화 후=릴리스 SHA; KUBECONFIG 필수, Issue #39 T7)"
 	@echo "  make clean      - 임시 파일 및 Kubeconfig 캐시 삭제"
 
 up:
@@ -303,8 +303,10 @@ release-evidence-dryrun:
 drift-live:
 	python3 scripts/ops/check-live-drift.py $(DRIFT_ARGS)
 
-# Issue #39 T7: release preflight = clean tree at HEAD == RELEASE_REV, `make validate`, then the live
-# drift check with --expect-revision RELEASE_REV (never --skip-if-unreachable; no passthrough args).
+# Issue #39 T7: release preflight = KUBECONFIG set, clean tree at HEAD == RELEASE_REV, `make validate`, cluster
+# identity from local kubeconfig reads, then the live drift check with --expect-revision RELEASE_REV (never
+# --skip-if-unreachable; no passthrough args); writes <evidence>.meta.json. The Applications track HEAD, so run it
+# on the currently deployed SHA before promotion and on the release SHA after promotion once ArgoCD has synced.
 # Script exit 0 pass, 1 static gates failed / unauthorized drift, 2 tree/cluster/revision unverifiable
 # (make itself exits 2 on any failure; the script code is printed as `PREFLIGHT FAIL (exit N)` / `Error N`).
 # The JSON evidence goes to PREFLIGHT_OUT (default dist/preflight, gitignored via dist/). RELEASE_REV and
