@@ -3,7 +3,7 @@
   "project": "beluga",
   "repository": "dasomel/beluga",
   "revision": "9def2dd838ea03d7489d2785b021c2eace2b99b6",
-  "updated_at": "2026-11-25",
+  "updated_at": "2026-12-20",
   "development": {
     "status": "active",
     "milestone": "openforge-compliance-baseline",
@@ -22,7 +22,7 @@
     },
     "stream-iceberg": {
       "status": "implemented",
-      "standard": "openforge/data-platform",
+      "standard": null,
       "verification": {
         "unit": "pass",
         "integration": "not-run",
@@ -32,7 +32,7 @@
     },
     "policy-compiler-seam": {
       "status": "implemented",
-      "standard": "openforge/data-platform",
+      "standard": null,
       "verification": {
         "unit": "pass",
         "integration": "not-run",
