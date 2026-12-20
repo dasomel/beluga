@@ -9,6 +9,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/../scripts/common/logging.sh"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../scripts/common/cilium-endpoint.sh"
 export KUBECONFIG="${KUBECONFIG:-${SCRIPT_DIR}/../.kube/config}"
 
 PROBE_IMAGE="curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13"
@@ -40,6 +42,7 @@ probe() {
   kubectl -n "${ns}" run "${name}" --restart=Never --labels="${labels}" \
     --image="${PROBE_IMAGE}" --command -- sleep 300 >/dev/null
   kubectl -n "${ns}" wait --for=condition=Ready "pod/${name}" --timeout=90s >/dev/null
+  wait_cilium_endpoint_ready "${ns}" "${name}"
 }
 
 # curl_exit <ns> <pod> <curl args...>: curl 종료코드만 돌려준다(28=timeout 차단, 0/1/52/56=연결됨).

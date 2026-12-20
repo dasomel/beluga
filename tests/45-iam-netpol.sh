@@ -34,6 +34,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/../scripts/common/logging.sh"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../scripts/common/cilium-endpoint.sh"
 SOURCE_KUBECONFIG="${KUBECONFIG:-${SCRIPT_DIR}/../.kube/config}"
 if [[ ! -f "${SOURCE_KUBECONFIG}" ]]; then log_error "kubeconfig not found: ${SOURCE_KUBECONFIG}"; exit 2; fi
 # Isolate the kubeconfig before touching shared infrastructure (same as tests/39-44).
@@ -84,6 +86,7 @@ probe() {
     --image="${PROBE_IMAGE}" --overrides="$(printf '{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":100,"runAsGroup":101,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"%s","image":"%s","command":["sleep","300"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' "${name}" "${PROBE_IMAGE}")" \
     >/dev/null
   kubectl -n "${ns}" wait --for=condition=Ready "pod/${name}" --timeout=90s >/dev/null
+  wait_cilium_endpoint_ready "${ns}" "${name}"
 }
 
 # curl_exit <ns> <pod> <curl args...>: "<curl exit> <connects>" from a probe pod; curl_exit_in names the container
