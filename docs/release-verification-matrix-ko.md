@@ -1,0 +1,218 @@
+# Beluga 릴리스 검증 매트릭스
+
+[English](release-verification-matrix.md) | 한국어
+
+이 문서는 릴리스 요구사항 범주별로 그것을 검증하는 점검을 연결한다. 점검마다 범위, 필요한
+환경, 통과 기준, 보관할 증거를 적는다. 이슈 #23의 첫 단계 작업이다. 검증 방법만 담고 라이브
+결과는 기록하지 않는다. 이 문서의 어떤 내용도 특정 클러스터나 커밋에서 라이브 테스트가
+통과했다는 뜻이 아니다.
+
+## 원천과 유지 관리
+
+단일 기계 판독 원천은
+[`tests/release-verification-matrix.yaml`](../tests/release-verification-matrix.yaml)이다. 문서 끝의
+표는 이 파일에서 생성한다. `make validate`가 실행하는
+[`scripts/ci/check-release-verification-matrix.py`](../scripts/ci/check-release-verification-matrix.py)는
+다음 경우에 실패한다(fail-closed).
+
+- 번호가 붙은 `tests/NN-*.sh`가 빠졌거나 두 번 나온다. 또는 항목이 없는 경로나 `Makefile`에
+  없는 `make:<target>`을 가리킨다.
+- 필드가 빠졌거나, 알 수 없거나, 열거값을 벗어난다. 또는 `live-opt-in` 항목에 `opt_in` 플래그가
+  없다.
+- `invoked_by`가 실제와 다르다. `run-all.sh`와 `make test`는 `tests/run-all.sh`가 그 스크립트를
+  호출할 때만 적는다. `make validate`는 validate 레시피가 실행할 때만 적는다. `CI`는
+  `make validate`나 `.github/workflows` 파일이 실행할 때만 적는다.
+- 범주가 알 수 없는 값이거나, 항목과 `gaps` 기록이 모두 없거나 둘 다 있다. 또는
+  `scripts/generate_release_qa_report.py`의 QA 보고서 범주가 빠졌다.
+- 이 문서나 영어판의 생성 표가 `--render` 출력과 다르다.
+
+번호 테스트를 추가할 때는 YAML 파일에 항목을 추가하고 두 표를 다시 생성한다.
+
+```bash
+python3 scripts/ci/check-release-verification-matrix.py --render            # 영어 표
+python3 scripts/ci/check-release-verification-matrix.py --render --lang ko  # 한국어 표
+```
+
+## 범주
+
+범주는 QA 보고서의 다섯 범주(`functional`, `security`, `data-quality`, `performance`,
+`operations`)에 `recovery`와 `upgrade`를 더한 것이다. 이슈 #23은 복구와 업그레이드를 별도
+테스트 범위로 요구한다. 둘을 따로 두면 복구 드릴이 opt-in이라는 점과 업그레이드 테스트가
+없다는 점이 드러난다. QA 보고서에서는 둘 다 `operations`(해당 `qa_category`)로 센다.
+
+## 범위와 환경
+
+| 필드 | 값 | 의미 |
+|------|----|------|
+| `scope` | `static`, `render`, `unit`, `integration`, `e2e`, `security`, `resilience`, `recovery` | 검증 종류. `render`는 `helm template` 출력을 단언한다. `security`, `resilience`, `recovery`는 라이브 음성 점검, 장애 도메인 점검, 복구 점검이다 |
+| `environment` | `static` | 클러스터 불필요, CI에서 실행 |
+| | `live` | 배포된 클러스터 필요(저장소 로컬 kubeconfig, 게이트웨이 테스트는 `BELUGA_GATEWAY_IP`) |
+| | `live-opt-in` | 클러스터와 `opt_in`에 적힌 플래그 필요. 플래그가 없으면 SKIP을 출력하고 exit 0 |
+| `release_critical` | `true` / `false` | `true`: 현재 기본 릴리스 준비 경로에 있고 실패하면 그 경로가 멈춘다 |
+
+## 통과/실패 규칙
+
+- 릴리스 필수 항목은 통과해야 한다. 후보 커밋에서 exit 0이어야 하고, 라이브 항목은 그 커밋에
+  동기화된 클러스터에서도 exit 0이어야 한다.
+- SKIP(SKIP 줄과 함께 exit 0)은 다음 경우에만 허용한다.
+  - `live-opt-in` 항목의 `opt_in` 플래그가 설정되지 않았다.
+  - 그 항목의 통과 기준에 적힌 프로파일 조건이다. 예: 백업 사본 비활성, dev 프로파일에서 TLS
+    리스너 꺼짐, OpenMetadata 미배포.
+
+  그 밖의 SKIP은 조사해야 할 실패로 본다.
+- opt-in 항목은 현재 릴리스 필수가 아니다. 릴리스에 그 증거가 필요하면(예: 복구 드릴의
+  RTO/RPO) 플래그를 켜고 실행해 결과를 기록한다.
+- 정적 증거는 라이브 동작을 증명하지 않는다. 라이브 테스트도 수동 게이트웨이/인증 확인을
+  대신하지 않는다([AGENTS.md](../AGENTS.md) 증거 등급).
+
+## 현재 릴리스 준비 판단 방법
+
+1. **후보 커밋의 CI**: `make lint`와 `make validate`(ci.yml). release.yml `gate` 잡이 SAST
+   결과와 함께 다시 실행한다. 하나라도 실패하면 태그 릴리스가 막힌다.
+2. **`make release-preflight RELEASE_REV=<sha>`**: 프로모션 전에는 배포된 SHA에서, ArgoCD
+   동기화 후에는 릴리스 SHA에서 실행한다. 그 SHA의 깨끗한 트리에서 `make validate`를 돌리고,
+   건너뛰기 없이 라이브 드리프트를 점검한다. `dist/preflight/*.json`과 `.meta.json`을 보관한다.
+3. **동기화된 클러스터에서 `bash tests/run-all.sh` 라이브 실행**: 전체 실행 기록을 보관한다.
+   opt-in 테스트는 플래그를 켰을 때만 실행된다.
+4. **QA 보고서**: 각 결과를
+   [`scripts/generate_release_qa_report.py`](../scripts/generate_release_qa_report.py)의 JSON
+   입력에 기록한다. 범주는 매트릭스의 `qa_category`를 쓰므로 recovery와 upgrade는 `operations`로
+   들어간다. 생성기는 실패한 점검이나 빠진 범주가 있으면 `NOT READY`로 표시한다. performance는
+   검증이 없으므로, 검증이 생길 때까지 승인된 `waived` 점검이 필요하다.
+
+2~4단계는 수동이다. 태그 워크플로(release.yml)는 2~4단계를 실행하지 않고, 수행 여부도
+확인하지 않는다.
+
+## 생성된 매트릭스
+
+아래 표는 `--render --lang ko`로 생성한다. 머리글만 한국어이고, 셀 내용은 YAML 원천의 영어
+문장을 그대로 쓴다. 그래서 영어판과 같은 원천에서 결정적으로 생성된다.
+
+<!-- BEGIN GENERATED MATRIX -->
+### 범주: `functional`
+
+Platform components run and the ingest -> stream -> lake -> query/orchestration paths work. (QA 보고서 범주: `functional`)
+
+| ID | 범위 | 환경 | 릴리스 필수 | 실행 주체 | 요구사항 | 통과 기준 | 증거 |
+|---|---|---|---|---|---|---|---|
+| `make:test` | e2e | live | 예 | manual | Every numbered live/static shell test runs in order through tests/run-all.sh. 참고: Per-script requirements are the tests/NN entries below. | exit 0; set -e stops at the first failing script; opt-in scripts SKIP with exit 0 when their flag is unset. | Full stdout transcript with cluster context, BELUGA_GATEWAY_IP and commit SHA. |
+| `tests/01-cluster-health.sh` | integration | live | 예 | run-all.sh, make test | EXPECTED_NODES nodes are Ready, every pod is Running/Completed, and Cilium alone owns the Service datapath (no kube-proxy). | exit 0; EXPECTED_NODES defaults to 4 (Vagrant reference), set 1 for single-node. | stdout transcript. |
+| `tests/02-ingest-cdc.sh` | e2e | live | 예 | run-all.sh, make test | Kafka and Debezium Connect run, shop-cdc connector/task RUNNING with only a password reference, CDC topics exist, the replication slot is active and CDC offsets advance. | exit 0; status wait CDC_STATUS_WAIT_SECONDS (default 90), progress window CDC_PROGRESS_WINDOW_SECONDS (default 45). | stdout transcript. |
+| `tests/03-stream-iceberg.sh` | integration | live | 예 | run-all.sh, make test | Lakekeeper and SeaweedFS pods run and the Flink session cluster has no duplicate active streaming jobs. | exit 0; the duplicate-job check is skipped when no FlinkDeployment is declared. | stdout transcript. |
+| `tests/04-trino-query.sh` | integration | live | 예 | run-all.sh, make test | Trino coordinator pod is Running. 참고: Despite the file name it checks pod state only, not a query; data-path queries are in tests/27 and 33 (opt-in). | exit 0. | stdout transcript. |
+| `tests/05-airflow-dag.sh` | integration | live | 예 | run-all.sh, make test | Airflow webserver and Superset pods are Running. 참고: Pod state only; a DAG run is exercised by tests/38 and the opt-in tests/27/28. | exit 0. | stdout transcript. |
+| `tests/13-flink-sql-idempotent.sh` | render | static | 예 | run-all.sh, make test, make validate, CI | The Flink SQL submit hook skips already-running pipelines and every SQL file has exactly one INSERT INTO with a unique pipeline.name. | exit 0. | CI run URL of the validate job. |
+| `tests/17-flink-signer-token-exchange-render.sh` | render | static | 예 | run-all.sh, make test, make validate, CI | Flink Keycloak token-exchange properties render on both the new-realm and bootstrapped-realm paths. | exit 0. | CI run URL of the validate job. |
+| `tests/30-manager-lakekeeper-assets.sh` | integration | live-opt-in (`MANAGER_LAKEKEEPER_LIVE=1`) | 아니오 | run-all.sh, make test | Manager reads Lakekeeper assets through its reader identity, grants and network policy (ADR-0010). | exit 0; SKIP (exit 0) only when MANAGER_LAKEKEEPER_LIVE is not 1. | stdout transcript. |
+| `tests/33-pipeline-e2e.sh` | e2e | live-opt-in (`PIPELINE_E2E=1`) | 아니오 | run-all.sh, make test | One demo shop order INSERT/UPDATE/DELETE is seen on the CDC topic and its state is read back from iceberg.lake.orders through Trino. 참고: Mutating (writes one demo order); the only numbered test that follows a source write through CDC into the lake. | exit 0; SKIP (exit 0) only when PIPELINE_E2E is not 1. | stdout transcript. |
+
+### 범주: `security`
+
+Authentication, authorization, TLS, network isolation and policy-compiler integrity. (QA 보고서 범주: `security`)
+
+| ID | 범위 | 환경 | 릴리스 필수 | 실행 주체 | 요구사항 | 통과 기준 | 증거 |
+|---|---|---|---|---|---|---|---|
+| `make:test-agent` | unit | static | 아니오 | CI, manual | Operations Agent policy and security contract (tests/13-operations-agent-security.py). 참고: Path-filtered workflow; not a release.yml gate, so not on the default release path. | exit 0. | CI run URL of operations-agent-security.yml, when its path filter triggered. |
+| `tests/13-operations-agent-security.py` | unit | static | 아니오 | CI, manual | Operations Agent runs only allowlisted read-only tools; mutation, egress, privileged and unknown tools fail closed and the shared default kubeconfig is refused. 참고: Run through make test-agent; numbered but not a shell test, so not in run-all.sh. | exit 0. | CI run URL of operations-agent-security.yml. |
+| `tests/15-k8s-security-baseline-inventory.py` | render | static | 예 | make validate, CI | Rendered Kubernetes security baseline inventory matches the reviewed ratchet. | exit 0. | CI run URL of the validate job. |
+| `tests/06-authz-defaults.sh` | security | live | 예 | run-all.sh, make test | Default deny holds in PostgreSQL - a new table created by the owner role grants no automatic SELECT to analyst. | exit 0. | stdout transcript. |
+| `tests/07-trino-authz-live.sh` | security | live | 예 | run-all.sh, make test | Trino OPA default-deny is enforced live for the four regression cases. | exit 0. | stdout transcript. |
+| `tests/08-apisix-admin-restrict.sh` | security | live | 예 | run-all.sh, make test | APISIX Admin API is reachable only from allowed sources while the ingress controller keeps syncing routes. | exit 0. | stdout transcript. |
+| `tests/09-seaweedfs-authz-live.sh` | security | live | 예 | run-all.sh, make test | SeaweedFS S3 rejects anonymous/forged requests, unrelated namespaces cannot reach S3/filer, bucket grants are scoped and Flink HA/checkpoint prefixes use fsync. | exit 0. | stdout transcript. |
+| `tests/10-tls-identity-boundary.sh` | security | live | 예 | run-all.sh, make test | Gateway HTTP only redirects to HTTPS, the Keycloak issuer verifies against the internal CA (and fails without it), and app SSO starts reach the Keycloak login form with port-free redirect URIs. | exit 0. | stdout transcript. |
+| `tests/11-identity-plaintext-preflight.sh` | render | static | 예 | run-all.sh, make test, make validate, CI | Rendered manifests expose no plaintext identity endpoint or TLS-verification bypass outside the documented allowlist. | exit 0. | CI run URL of the validate job. |
+| `tests/14-policy-compiler-seam.sh` | static | static | 예 | run-all.sh, make test, make validate, CI | Recompiling policies/ with the in-repo policy compiler yields zero diff against trino.rego, keycloak groups/roles and the db-roles.sql generated body. | exit 0; outside CI a missing manager/ or npm downgrades the recompile to a warning unless REQUIRE_POLICY_SEAM_LIVE=1 (CI=true forces fail-closed). | CI run URL of the validate job. |
+| `tests/15-lakekeeper-authz-render.sh` | render | static | 예 | run-all.sh, make test, make validate, CI | Lakekeeper authorization renders correctly with OpenFGA on and off. 참고: The script has no header comment; classification taken from its render-only body. | exit 0. | CI run URL of the validate job. |
+| `tests/16-lakehouse-netpol.sh` | security | live | 예 | run-all.sh, make test | lakehouse default-deny NetworkPolicy is enforced while gateway -> Lakekeeper and the bootstrap/migrate Job egress keep working. | exit 0. | stdout transcript. |
+| `tests/20-gateway-sso.sh` | security | live | 예 | run-all.sh, make test | Gateway OIDC protects Flink, filer and catalog UI (login completes, cookie-less requests redirect), health bypass works, allowedGroups returns 403 to analysts and ArgoCD OIDC login completes. 참고: BELUGA_GATEWAY_IP (default 127.0.0.1) must reach the gateway. | exit 0. | stdout transcript. |
+| `tests/21-openmetadata-auth-render.sh` | render | static | 예 | run-all.sh, make test, make validate, CI | OpenMetadata renders as a confidential OIDC client with the internal-CA truststore (optional governance profile). | exit 0. | CI run URL of the validate job. |
+| `tests/22-sso-login-e2e.sh` | e2e | live | 예 | run-all.sh, make test | Full authorization-code logins succeed for Superset, Airflow, Trino, OpenMetadata, ArgoCD, Lakekeeper UI and Manager (PKCE), with 401 without a token. 참고: BELUGA_GATEWAY_IP (default 127.0.0.1) must reach the gateway. | exit 0; the Grafana and OpenMetadata parts are skipped when those components are not deployed. | stdout transcript. |
+| `tests/23-manager-audit-db.sh` | security | live | 예 | run-all.sh, make test | manager-db is healthy, manager_writer can only INSERT audit events, and the API reports the audit store ready. | exit 0. | stdout transcript. |
+| `tests/24-manager-sso-change.sh` | security | live | 예 | run-all.sh, make test | Manager SSO change preview/submit enforces 401/403/422 rules and records the preview audit row without writing to GitHub. 참고: The audit-DB outage branch runs only with the --with-db-outage argument, which run-all.sh does not pass. | exit 0. | stdout transcript. |
+| `tests/25-manager-sso-github.sh` | security | live | 예 | run-all.sh, make test | manager-domain-api ServiceAccount can only get the two Applications and the writer-configured flag matches the Secret. 참고: run-all.sh never passes --create-pr, so the PR path is not on the default release path. | exit 0; the PR create/replay/cancel part SKIPs unless Secret manager-github-app exists and --create-pr is passed. | stdout transcript. |
+| `tests/39-orchestration-netpol.sh` | security | live | 예 | run-all.sh, make test | orchestration default-deny is enforced and Airflow still reaches every required dependency. | exit 0. | stdout transcript. |
+| `tests/40-analytics-netpol.sh` | security | live | 예 | run-all.sh, make test | analytics default-deny is enforced and Trino, Superset and DAG task pods still reach what they need. | exit 0. | stdout transcript. |
+| `tests/41-database-netpol.sh` | security | live | 예 | run-all.sh, make test | database default-deny is enforced and postgres-main and its clients still work. | exit 0. | stdout transcript. |
+| `tests/42-streaming-netpol.sh` | security | live | 예 | run-all.sh, make test | streaming default-deny is enforced and Kafka, Debezium, the generator and Flink still move data. | exit 0. | stdout transcript. |
+| `tests/43-cert-manager-netpol.sh` | security | live | 예 | run-all.sh, make test | cert-manager default-deny is enforced and admission and issuance still work. | exit 0. | stdout transcript. |
+| `tests/44-argocd-netpol.sh` | security | live | 예 | run-all.sh, make test | argocd default-deny is enforced and GitOps sync, gateway access and SSO still work. | exit 0; SKIP_ARGOCD_SSO_LOGIN=1 skips only the login step. | stdout transcript. |
+| `tests/45-iam-netpol.sh` | security | live | 예 | run-all.sh, make test | iam default-deny is enforced and every SSO, LDAP, authorization and database path still works. | exit 0. | stdout transcript. |
+| `tests/46-platform-system-netpol.sh` | security | live | 예 | run-all.sh, make test | platform-system default-deny is enforced and every gateway entry point, the SSO hairpin, the manager and its DB still work. | exit 0. | stdout transcript. |
+| `tests/47-storage-netpol.sh` | security | live | 예 | run-all.sh, make test | storage default-deny is enforced with one probe per allow rule. | exit 0; individual probes are skipped (and listed) when their policy is not rendered or a restore drill namespace exists. | stdout transcript including the SKIPS list. |
+| `tests/48-kafka-tls-negative.sh` | security | live | 예 | run-all.sh, make test | Kafka rejects plaintext, anonymous, wrong-password, unknown-user and untrusted-CA clients and the retired plaintext port. | exit 0; SKIP (exit 0) when the TLS listener is off (insecure dev profile). | stdout transcript. |
+
+### 범주: `data-quality`
+
+Transformations and data contracts produce correct data and block bad data. (QA 보고서 범주: `data-quality`)
+
+| ID | 범위 | 환경 | 릴리스 필수 | 실행 주체 | 요구사항 | 통과 기준 | 증거 |
+|---|---|---|---|---|---|---|---|
+| `make:dbt-check` | integration | static | 예 | CI, manual | Synthetic dbt medallion builds on DuckDB fixtures, Gold models are blocked by failing tests, and the Trino project parses offline. 참고: CI runs it on every push/PR; release.yml does not re-run it. | exit 0. | CI run URL of the ci.yml dbt job for the exact commit. |
+| `tests/27-dbt-medallion.sh` | integration | live-opt-in (`DBT_RUN_ID`) | 아니오 | run-all.sh, make test | A supplied dbt_shop_medallion run succeeded, medallion tables have rows, audit rows match the pinned image SHA, and svc-dbt cannot read PII. 참고: Needs a manually triggered run; the script observes it and writes nothing. | exit 0; SKIP (exit 0) only when DBT_RUN_ID is unset. | stdout transcript naming the run ID. |
+
+### 범주: `performance`
+
+Throughput, latency and load behaviour against stated thresholds. (QA 보고서 범주: `performance`)
+
+공백 (검증 없음): No load, latency or throughput test with a pass threshold exists. scripts/generate_sizing_report.py --check (in make validate) checks declared requests/limits per profile, which is capacity declaration, not measured performance.
+
+### 범주: `operations`
+
+Deployability, configuration/profile contracts, GitOps drift, observability and runtime headroom. (QA 보고서 범주: `operations`)
+
+| ID | 범위 | 환경 | 릴리스 필수 | 실행 주체 | 요구사항 | 통과 기준 | 증거 |
+|---|---|---|---|---|---|---|---|
+| `make:validate` | static | static | 예 | CI, manual | All static, render and offline-unit gates of the repository pass (render, version/license, supply-chain pins, contracts, policy seam, NetworkPolicy and security baselines). 참고: Proves "renders and passes static checks" only, not runtime behaviour (AGENTS.md evidence grades). | exit 0; any failing step fails the target. | CI run URL of the ci.yml validate job (or release.yml gate job) for the exact commit. |
+| `make:lint` | static | static | 예 | CI, manual | shellcheck over scripts/tests/demo/csp shell files and helm lint of both charts pass. | exit 0. | CI run URL of the ci.yml lint job (or release.yml gate job) for the exact commit. |
+| `make:airflow-lock-offline` | static | static | 예 | CI, manual | The Airflow Python lock installs with no network in the pinned Airflow image (start-up under the orchestration default-deny). 참고: Needs docker and one image pull; not part of make validate. release.yml does not re-run it. | exit 0. | CI run URL of the ci.yml step for the exact commit. |
+| `make:release-preflight` | integration | live | 예 | manual | On a clean tree at RELEASE_REV, make validate passes and the live cluster has no unauthorized GitOps drift against RELEASE_REV. 참고: Run on the deployed SHA before promotion and on the release SHA after ArgoCD has synced. Needs KUBECONFIG. | exit 0 (PREFLIGHT PASS); script exit 1 = static gates failed or unauthorized drift, exit 2 = unverifiable; no skip. | dist/preflight/drift-<sha12>-<UTC>.json and its .meta.json sidecar, plus the stdout transcript. |
+| `make:drift-live` | integration | live | 아니오 | manual | Read-only live GitOps drift check (sync, resource, image, untracked objects) against Git. 참고: The release path runs it through make release-preflight, which never allows --skip-if-unreachable. | exit 0 clean; exit 1 unauthorized drift; exit 2 unreachable or unverifiable. | stdout report (or the --out JSON when DRIFT_ARGS passes one). |
+| `make:release-evidence` | static | static | 예 | CI | Release SBOM, license inventory, asset inventory, sizing report and checksummed evidence bundle build from the release commit with GitHub Actions build identity. | exit 0; fails outside GitHub Actions or on any missing input. | dist/evidence bundle (manifest.json, SHA256SUMS and listed files) published with the GitHub release. |
+| `make:release-evidence-verify` | static | static | 예 | CI, manual | The evidence bundle verifies offline against a checkout of the release commit (checksums, manifest, SBOM, inventories). | exit 0; a missing, extra, altered or unparsable file fails. | release.yml job log for the tag; the bundle itself. |
+| `tests/12-gateway-route-consistency.sh` | integration | live | 예 | run-all.sh, make test | APISIX Admin API route count matches the declared ApisixRoute CRs (no silent etcd desync). | exit 0. | stdout transcript. |
+| `tests/18-profile-validation.sh` | unit | static | 예 | run-all.sh, make test, make validate, CI | BELUGA_PROFILE values resolve to the documented memory/feature settings and invalid profiles are rejected. | exit 0. | CI run URL of the validate job. |
+| `tests/19-kakao-overlay-static.sh` | render | static | 예 | run-all.sh, make test, make validate, CI | Kakao Cloud overlay files and renders are consistent (domain, values, terraform base_domain). 참고: Proves render/file consistency only, not a real apply, NLB or NodePort reachability. | exit 0. | CI run URL of the validate job. |
+| `tests/26-profile-gitops-static.sh` | render | static | 예 | run-all.sh, make test, make validate, CI | The full profile overlay changes only the root path and beluga-data valueFiles, and renders equal the previous --set form. | exit 0. | CI run URL of the validate job. |
+| `tests/28-iceberg-maintenance.sh` | integration | live-opt-in (`MAINT_RUN_ID`) | 아니오 | run-all.sh, make test | A supplied iceberg_table_maintenance run succeeded and svc-maintenance cannot SELECT lake data. | exit 0; SKIP (exit 0) only when MAINT_RUN_ID is unset. | stdout transcript naming the run ID. |
+| `tests/29-cdc-slot-wal-retention.sh` | resilience | live | 예 | run-all.sh, make test | CDC slot retained WAL, Connect log size and node filesystem free space stay within bounds. | exit 0; CDC_WAL_MAX_BYTES default 1073741824, CONNECT_LOG_MAX_BYTES default 209715200, NODE_FS_MIN_FREE_PERCENT default 20. | stdout transcript. |
+| `tests/31-alerting-pipeline.sh` | integration | live | 예 | run-all.sh, make test | Alerting components are Ready and queryable; where the portal receiver is enabled, routing, webhook delivery and Manager intake work. | exit 0; the backup-sync and portal-receiver parts are skipped when those features are disabled. | stdout transcript. |
+| `tests/32-node-clock-sanity.sh` | integration | live | 예 | run-all.sh, make test | Node clocks are within the allowed skew of a trusted operator host. 참고: Run on a trusted operator host, not inside a node VM. | exit 0; NODE_CLOCK_MAX_SKEW_SECONDS default 120. | stdout transcript. |
+| `tests/36-cluster-dns-upstream.sh` | resilience | live | 예 | run-all.sh, make test | Go-resolver lookups through CoreDNS succeed for the probe hosts, and the pod resolv.conf drop-in is in place where expected. | exit 0. | stdout transcript. |
+| `tests/37-cluster-dns-ha.sh` | resilience | live | 예 | run-all.sh, make test | CoreDNS has ready replicas on distinct schedulable nodes and control-plane nodes carry the soft scheduling preference. | exit 0; skipped (exit 0) on a non-Vagrant provider unless COREDNS_HA_ENABLE=1. | stdout transcript. |
+| `tests/38-airflow-remote-logging.sh` | integration | live | 예 | run-all.sh, make test | An Airflow probe DAG run writes its task log to SeaweedFS S3 and the logging credential is denied on beluga-lake. 참고: Writes one DAG run and its log object. | exit 0; SKIP (exit 0) when airflow remote logging is off. | stdout transcript. |
+
+### 범주: `recovery`
+
+Backups exist off-node and restore within the stated recovery-point bound. (QA 보고서 범주: `operations`)
+
+| ID | 범위 | 환경 | 릴리스 필수 | 실행 주체 | 요구사항 | 통과 기준 | 증거 |
+|---|---|---|---|---|---|---|---|
+| `tests/34-postgres-restore-verify.sh` | recovery | live-opt-in (`RESTORE_DRILL=1`) | 아니오 | run-all.sh, make test | A scratch CNPG cluster restores from object-store backups, schemas (and shop data) match the primary, and restore time (RTO) and recovery-point lag (RPO) are recorded. 참고: Mutating (creates and deletes a throwaway restore target); needs a worker node, so it cannot run on single-node Colima. | exit 0; SKIP (exit 0) only when RESTORE_DRILL is not 1; RPO_MAX_SECONDS default 900, RESTORE_TIMEOUT_SECONDS default 1200, MAX_NODE_MEM_PERCENT default 80. | stdout transcript with the recorded restore time and recovery-point lag. |
+| `tests/35-postgres-backup-copy-verify.sh` | recovery | live | 예 | run-all.sh, make test | The off-node backup copy is ready on a separate failure domain and holds byte-identical copies of settled backup objects. 참고: A restore straight from the copy is not exercised. | exit 0; COPY_LAG_MAX_SECONDS default 300; SKIP (exit 0) when seaweedfs.backupCopy is disabled. | stdout transcript. |
+
+### 범주: `upgrade`
+
+A release can be upgraded onto, and rolled back from, a running installation. (QA 보고서 범주: `operations`)
+
+공백 (검증 없음): No automated upgrade or rollback test exists. make release-preflight proves the cluster has no unauthorized drift before promotion (deployed SHA) and after sync (release SHA), but it does not exercise an upgrade path or a rollback.
+
+### 공백 (검증 없음)
+
+| 범주 | 사유 |
+|---|---|
+| `performance` | No load, latency or throughput test with a pass threshold exists. scripts/generate_sizing_report.py --check (in make validate) checks declared requests/limits per profile, which is capacity declaration, not measured performance. |
+| `upgrade` | No automated upgrade or rollback test exists. make release-preflight proves the cluster has no unauthorized drift before promotion (deployed SHA) and after sync (release SHA), but it does not exercise an upgrade path or a rollback. |
+<!-- END GENERATED MATRIX -->
+
+## 이슈 #23 수용 기준 현황
+
+| 기준 | 상태 | 근거 |
+|------|------|------|
+| 모든 릴리스 필수 요구사항에 검증 방법이 있다 | 부분 충족 | 모든 번호 테스트와 릴리스 게이트를 범주에 연결했고, 게이트가 완전성을 강제한다. 범주 단위라 요구사항별 목록은 아니다. `performance`와 `upgrade`는 검증 방법이 없다(공백으로 기록). |
+| 테스트 범위와 통과/실패 임계값을 문서화했다 | 부분 충족 | 모든 항목에 범위, 환경, 통과 기준이 있다. 임계값은 스크립트가 정의한 경우에만 적었다(예: RPO, 시계 오차, WAL 바이트). 성능 임계값은 없다. |
+| 치명적 실패가 릴리스 준비를 막는다 | 부분 충족 | release.yml에서 `make lint`/`make validate`/SAST가 태그 릴리스를 막는다. `make release-preflight`와 `run-all.sh`는 fail-closed다. 실패가 있으면 QA 보고서는 `NOT READY`다. 라이브 단계는 수동이고, 태그 릴리스가 그 증거를 기다리게 하는 장치는 없다. |
+| 테스트 결과와 증거를 깨끗한 환경에서 재현할 수 있다 | 미충족 | 클린 설치 수용 리허설도, 깨끗한 환경에서 실행한 기록도 없다. |
+| 릴리스 수용 보고서를 자동 생성할 수 있다 | 미충족 | QA 보고서 생성기는 사람이 작성한 JSON 파일로 보고서를 만든다. 라이브 실행 결과가 자동으로 들어가지 않는다. |
+
+이번 단계에서 하지 않은 일: 성능 테스트, 업그레이드/롤백 테스트, 테스트 보고서를 릴리스
+산출물로 보관하는 일, 라이브 결과 기록. 이 변경은 라이브 결과를 기록하지 않는다.

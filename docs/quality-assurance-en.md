@@ -8,6 +8,8 @@ security review, or the release owner's decision.
 
 For the 0.2.0 live environment and test prerequisites, see the [Colima single-node guide](colima-single-node.md); four-node Vagrant reference re-validation is deferred.
 
+The [release verification matrix](release-verification-matrix.md) lists which check verifies each QA category, with its scope, environment, pass criterion and evidence.
+
 ## Objectives and release criteria
 
 | Objective | Measure | Release criterion |

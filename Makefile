@@ -207,6 +207,9 @@ validate:
 	python3 scripts/generate_sizing_report.py --check
 	@echo "Checking rendered image tags are immutable (pinned tag or digest, issue #10)..." && python3 scripts/ci/check-image-tag-immutability.py
 	python3 scripts/ci/check-run-all-completeness.py
+	@echo "Checking release verification matrix completeness and generated docs (Issue #23)..."
+	python3 scripts/ci/check-release-verification-matrix.py
+	python3 tests/test_release_verification_matrix.py
 	python3 scripts/ci/check-kafka-listener-security.py
 	python3 scripts/ci/check-apisix-route-rate-limit.py
 	python3 scripts/ci/check-apisix-request-size-limit.py
