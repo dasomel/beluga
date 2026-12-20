@@ -97,6 +97,39 @@ acceptances, and a derived readiness status. A `NOT READY` result requires corre
 action or a valid risk acceptance; it is not a release approval. The release owner
 reviews the report and records the final decision separately.
 
+### Generating the release acceptance report from a live run
+
+`make acceptance-report` (Issue #23) runs the live run-all checks against a commit and fills in the
+JSON record for you:
+
+```bash
+KUBECONFIG=/tmp/beluga-kubeconfig.yaml make acceptance-report RELEASE_REV=<40-hex sha> \
+  ACCEPTANCE_OWNER=<name> ACCEPTANCE_ENV="<cluster description>" \
+  PREFLIGHT_META=dist/preflight/drift-<sha12>-<UTC>.json.meta.json   # optional
+```
+
+It needs a clean checkout at `RELEASE_REV` and exits 2 otherwise. It runs each matrix entry that
+`tests/run-all.sh` invokes and records the result: exit 0 is a pass; a non-zero exit or a timeout
+is a fail (`ACCEPTANCE_TIMEOUT` seconds per test, default 1800). Opt-in entries without their flag
+are recorded as `not-run` and do not become checks. A release-critical entry that was not run
+(today only `make:release-preflight` without `PREFLIGHT_META`) becomes a `fail` check whose
+evidence says why. It writes per-test logs, `results.json`, `qa-input.json` (one check per
+executed entry, phase `release-acceptance`, evidence = `<log> sha256:<hex>`, plus a note when the
+log has SKIP lines that must be checked against the matrix pass criterion) and `qa-report.md` to
+`dist/acceptance/<sha12>-<UTC>/`. The report is rendered
+by the generator above, so the generator decides readiness. The runner never writes waivers,
+approvals or findings. A category with no executed check (today `performance`) leaves the report
+`NOT READY`. Add an approved `waived` check or findings to `qa-input.json` and re-run the generator
+when the release owner decides to. The script's own exit code is 0 when every release-critical
+entry ran and passed, 1 when one failed or was not run, and 2 when the run is unverifiable.
+Through `make` any failure is make's exit 2. The script's code is printed in its
+`ACCEPTANCE ... (exit N)` line and in make's `Error N`. To rebuild
+`qa-input.json` and `qa-report.md` from a recorded run without a cluster:
+
+```bash
+python3 scripts/release/acceptance_run.py --from-results dist/acceptance/<run>/results.json
+```
+
 Run generator regression checks with:
 
 ```bash
