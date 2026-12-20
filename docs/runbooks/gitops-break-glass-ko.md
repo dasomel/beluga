@@ -33,8 +33,9 @@ T6 작업. **상태: 2026-12-20 Vagrant 랩(main `765442d9`)에서 절차를 모
 
 ## break-glass 기록
 
-일시 중지 전에 열고 복원 후에 닫는다. 후속 PR 본문에, PR이 생기기 전에는 이슈에 둔다(**Proposed**. 기록 보존 기간은 소유자
-결정 D4).
+일시 중지 전에 열고 복원 후에 닫는다. 후속 PR 본문에, PR이 생기기 전에는 이슈에 둔다(**Proposed**). 기록 보존 기간은 아직 어떤 소유자
+결정에도 배정되지 않았다: D4는 드리프트 증적 보존 기간만 다루며, [드리프트 제어](../gitops-drift-control-ko.md) 4.4는 기록을 그 증적과
+함께 보관하자고 제안한다(**Proposed**).
 
 | 항목 | 내용 |
 |---|---|
@@ -52,8 +53,11 @@ D2의 **Proposed** 기본값(소유자 결정, 미정): 소유자 단독 승인,
 
 ## 절차
 
-아래 명령은 4단계를 빼고 2026-12-20 모의 실행에서 실행했다. `<app>`은 대상 하위 앱이다(모의 실행에서는 `beluga-platform`.
-`beluga-data`도 같은 Application 스키마라 같은 방식으로 동작하지만 실행하지 않았다).
+2026-12-20 모의 실행에서 `<app>` = `beluga-platform`으로 실행한 것: 1단계(`kubectl` 방식, `beluga-root` 다음
+`beluga-platform`), 2단계, 3단계(ConfigMap `iam/opa-config`에 주석 줄 추가, 재시작 없음), 5단계, 6단계, 7단계(Application마다 한 번씩
+정리), 8단계의 `make drift-live`. 실행하지 않은 것: 1단계의 `argocd app set` 방식과 `/operation` 정리, 2단계의 리컨실 한 주기 후 재확인을
+별도 명령으로, 4단계, 3단계의 `rollout restart`, 8단계의 `git fetch origin`과 `make release-preflight`. `beluga-data`도 같은 Application
+스키마라 같은 방식으로 동작하지만 실행하지 않았다.
 
 ### 1. 일시 중지, 부모 먼저
 
@@ -81,6 +85,10 @@ kubectl -n argocd get application beluga-root <app> \
 
 각 이름 뒤에 아무것도 없어야 한다. 시작 시각을 기록에 적는다.
 
+리컨실 한 주기(120초 + 최대 60초 지터, 약 3분) 뒤에 같은 명령을 다시 실행한다: 일시 중지할 때 이미 진행 중이던 동기화가 커밋된
+`automated` 블록을 다시 적용할 수 있다. 다시 생겼으면 대기 중인 작업을 지우고(1단계) 다시 일시 중지한다. (모의 실행에서는 별도 명령으로
+재확인하지 않았다. Git 밖 변경은 240초 뒤에도 남아 있었다.)
+
 ### 3. 변경
 
 라이브 변경을 적용한다. ConfigMap만 바꾸면 아무것도 재시작되지 않는다: 그것을 읽는 Deployment에 `kubectl rollout restart`를
@@ -90,7 +98,7 @@ kubectl -n argocd get application beluga-root <app> \
 
 같은 변경을 브랜치에 커밋하고 PR을 열어 기록에 링크한다. Application은 `https://github.com/dasomel/beluga.git`의
 `targetRevision: HEAD`를 추적하므로, 그때까지 수정이 **머지되고 푸시되지** 않았다면 동기화 복원이 라이브 변경을 되돌린다.
-5단계 전에 `git ls-remote origin main`이 수정을 담은 커밋을 가리키는지, ArgoCD가 그것을 보는지(새로 고침 후
+5단계 전에 `git ls-remote origin main`이 가리키는 커밋이 수정을 담은 커밋을 포함하는지, ArgoCD가 그것을 보는지(새로 고침 후
 `kubectl -n argocd get application <app> -o jsonpath='{.status.sync.revision}'`) 확인한다. `AGENTS.md`의 머지 게이트는 그대로
 적용된다(독립 리뷰. 관리자 머지는 PR 본문에 사유가 필요하다).
 
@@ -125,14 +133,20 @@ for a in beluga-root <app>; do
 done
 ```
 
-그 항목만 지운다. `test` 연산은 인덱스가 더 이상 `kubectl-patch`를 가리키지 않으면(예: 그사이 목록이 바뀐 경우) 패치를 실패시킨다.
-그때는 다시 나열하고 재시도한다:
+그 항목만 Application마다 한 번씩, 나열에서 얻은 **각자의** 인덱스로 지운다(모의 실행: `beluga-root` 3, `beluga-platform` 1).
+`test` 연산은 인덱스가 더 이상 `kubectl-patch`를 가리키지 않으면(예: 그사이 목록이 바뀐 경우) 패치를 실패시킨다. 그때는 다시 나열하고
+재시도한다:
 
 ```bash
-IDX=<kubectl-patch에 출력된 인덱스>
-kubectl -n argocd patch application <name> --type json -p "[
-  {\"op\":\"test\",\"path\":\"/metadata/managedFields/${IDX}/manager\",\"value\":\"kubectl-patch\"},
-  {\"op\":\"remove\",\"path\":\"/metadata/managedFields/${IDX}\"}]"
+IDX_ROOT=<beluga-root에서 kubectl-patch에 출력된 인덱스>
+kubectl -n argocd patch application beluga-root --type json -p "[
+  {\"op\":\"test\",\"path\":\"/metadata/managedFields/${IDX_ROOT}/manager\",\"value\":\"kubectl-patch\"},
+  {\"op\":\"remove\",\"path\":\"/metadata/managedFields/${IDX_ROOT}\"}]"
+
+IDX_APP=<<app>에서 kubectl-patch에 출력된 인덱스>
+kubectl -n argocd patch application <app> --type json -p "[
+  {\"op\":\"test\",\"path\":\"/metadata/managedFields/${IDX_APP}/manager\",\"value\":\"kubectl-patch\"},
+  {\"op\":\"remove\",\"path\":\"/metadata/managedFields/${IDX_APP}\"}]"
 ```
 
 다시 나열해 `kubectl-patch`가 사라지고 `metadata.generation`이 그대로인지 확인한다(managedFields는 spec이 아니라 메타데이터다).
@@ -143,16 +157,19 @@ kubectl -n argocd patch application <name> --type json -p "[
 ### 8. 검증과 기록 종료
 
 ```bash
+git fetch origin                      # drift-live 기본 리비전은 origin/main이며 git ls-remote와 같아야 한다
 make drift-live                       # RESULT: PASS, unauthorized 0 이어야 한다
 ```
 
-릴리스 후에는 배포된 커밋으로 사전 점검도 실행한다:
-`make release-preflight RELEASE_REV=<배포된 40자 hex sha>`([드리프트 제어](../gitops-drift-control-ko.md) 4.5 참고).
+break-glass가 릴리스 전후에 걸리면 `make release-preflight RELEASE_REV=<40자 hex sha>`도 실행한다. `HEAD`가 정확히 `RELEASE_REV`인
+깨끗한 체크아웃이 필요하며, SHA는 [드리프트 제어](../gitops-drift-control-ko.md) 4.5를 따른다: 프로모션 전에는 현재 배포/동기화된 SHA,
+프로모션과 ArgoCD 동기화 후에는 릴리스 SHA.
 복원 시각과 결과를 기록에 적는다.
 
 ## 일시 중지 중의 신호
 
-일시 중지는 드러나므로 잊어버린 일시 중지도 잡힌다. 일시 중지 중 `make drift-live`의 보고(모의 실행, 04:16:33Z):
+일시 중지는 `make drift-live`에 드러나므로 잊어버린 일시 중지를 잡을 수 있지만, 누군가 점검을 실행할 때만이다: 주기 실행은 없다
+([드리프트 제어](../gitops-drift-control-ko.md) 7절 T2가 열려 있음). 일시 중지 중 `make drift-live`의 보고(모의 실행, 04:16:33Z):
 
 ```text
 UNAUTHORIZED resource: Application/argocd/beluga-platform (app beluga-root) - OutOfSync ...
@@ -165,13 +182,25 @@ RESULT: FAIL (unauthorized drift)
 
 `syncpolicy` 발견 사항은 [드리프트 제어](../gitops-drift-control-ko.md) 2.2의 규칙에서 나온다. 릴리스 사전 점검은 비인가 발견
 사항이 하나라도 있으면 실패하므로 일시 중지 중에는 통과할 수 없다(규칙상. 모의 실행에서 사전 점검은 실행하지 않았다). Git 밖 변경
-뒤에는 하위 앱 자체도 `OutOfSync`를 보고했다.
+뒤에는 하위 앱 자체도 `OutOfSync`를 보고했다(`kubectl -n argocd get application beluga-platform -o jsonpath='sync={.status.sync.status}'`로
+읽음. Team Lead 명령 기록이며 tee한 로그에는 없음).
 
 ## 중단
 
-break-glass를 포기하려면 즉시 동기화를 복원한다(5~8단계). 그러면 `selfHeal`이 한 번의 리컨실 안에 **커밋되지 않은 모든 라이브
-변경**을 Git 상태로 되돌린다: 머지·푸시되지 않은 긴급 수정은 사라진다. 수정을 유지해야 한다면 먼저 머지하거나, 장애가 다시
-나타나는 것을 받아들인다.
+break-glass를 포기하려면 즉시 동기화를 복원한다(5~8단계). 그러면 `selfHeal`이 한 번의 리컨실 안에 **Argo가 추적하는 리소스의
+매니페스트에 선언된 필드**에 대한 커밋되지 않은 라이브 변경을 Git 상태로 되돌린다: 그런 종류의 긴급 수정이 머지·푸시되지 않았다면
+사라진다. 수정을 유지해야 한다면 먼저 머지하거나, 장애가 다시 나타나는 것을 받아들인다.
+
+`selfHeal`이 모든 것을 되돌리지는 **않는다**. 다음은 복원 뒤에도 남으므로 손으로 되돌려야 한다:
+
+- 어떤 Application도 추적하지 않는, 손으로 만든 객체(예: 추가 Service, RoleBinding, ConfigMap);
+- 오퍼레이터가 관리하거나 부트스트랩이 설치한 워크로드와 객체의 변경(GitOps 밖, [드리프트 제어](../gitops-drift-control-ko.md)
+  G8 참고);
+- Argo가 소유하거나 비교하지 않는, 추적 리소스의 필드(다른 필드 매니저가 소유한 필드, `ignoreDifferences` 대상 필드).
+
+그다음 `make drift-live`로 확인한다(`git fetch origin` 후). 추적되지 않는 객체는 Argo 추적 리소스가 있는 네임스페이스의 Service,
+NetworkPolicy, Role, RoleBinding에 대해서만 보고한다. 그 밖의 잔여물(ConfigMap/Secret 내용, 다른 종류, 클러스터 범위 객체, 다른
+네임스페이스)은 기록의 "무엇을"과 대조해 손으로 확인해야 한다.
 
 ## 함정
 
@@ -189,18 +218,20 @@ break-glass를 포기하려면 즉시 동기화를 복원한다(5~8단계). 그�
 
 **등급: 라이브 클러스터**(Vagrant 랩, main `765442d9`, Team Lead가 실행. 기록은 저장소 밖에 두고 여기서 요약한다). 게이트웨이/인증
 확인이 아니며 실제 긴급 변경도 아니다.
+출처는 둘이다: tee한 로그(시각, `drift-live` 출력, 카운터와 매니저 목록)와 Team Lead가 실행한 명령의 기록(일부는 로그에 tee하지
+않음). 각 행에 어느 쪽인지 적었다. 리비전 `765442d9`도 명령 기록에서 왔다.
 
 | 시각 (UTC) | 단계 | 관찰 |
 |---|---|---|
 | 04:16:33 | 기준 | ConfigMap `iam/opa-config` sha `54b51047a8df` |
 | 04:16:33 | `beluga-root`, 이어서 `beluga-platform` 일시 중지(1단계) | 둘 다 `patched`, 둘 다 `spec.syncPolicy.automated` 비어 있음 |
 | 04:16:33 | 일시 중지 중 `drift-live` | `RESULT: FAIL`: `syncpolicy` 2건, `sync` 1건(beluga-root OutOfSync), `resource` 2건(beluga-root 안의 Application 객체 OutOfSync) |
-| 04:16:34 | Git 밖 변경 | `kubectl -n iam patch cm opa-config --type merge`로 `config.yaml`에 주석 줄 `# break-glass drill #39` 추가(의미상 동일, 재시작 없음) |
-| 04:16:34 ~ 04:20:44 | 240초 대기(리컨실 120초 + 지터 60초 초과) | 변경이 그대로 남고 `beluga-platform` `OutOfSync`: 일시 중지가 유지됨 |
+| 04:16:34 | Git 밖 변경 | 로그: `changed`. Team Lead 명령 기록(tee한 로그에는 없음): `kubectl -n iam patch cm opa-config --type merge`로 `config.yaml`에 주석 줄 `# break-glass drill #39` 추가, 출력 `configmap/opa-config patched`. 측정이 아닌 추론: OPA는 시작할 때만 설정을 읽으므로 의미상 동일하고 재시작이 필요 없다 |
+| 04:16:34 ~ 04:20:44 | 240초 대기(리컨실 120초 + 지터 60초 초과) | 로그: `still-changed-count=1`, `sync=OutOfSync`. 상태 줄을 `beluga-platform`에서 읽었다는 것은 Team Lead 명령 기록(`kubectl -n argocd get application beluga-platform -o jsonpath='sync={.status.sync.status}'`)이며 tee한 로그에는 없음. 일시 중지가 유지됨 |
 | 04:20:44 / 04:20:45 | `beluga-platform`, 이어서 `beluga-root` 복원(5단계) | 둘 다 `patched` |
-| 04:21:05 | 복귀 확인(6단계) | 표시 줄 사라짐, sha 다시 `54b51047a8df`. `beluga-root`, `beluga-platform`, `beluga-data` `Synced`/`Healthy`, `map[prune:true selfHeal:true]` |
+| 04:21:05 | 복귀 확인(6단계) | 로그: `drill-marker-count=0`, sha 다시 `54b51047a8df`. `beluga-root`, `beluga-platform`, `beluga-data` `Synced`/`Healthy`, `map[prune:true selfHeal:true]` |
 | 04:21:24 | 필드 매니저 정리(7단계) | `beluga-root` 인덱스 3(generation 721→721), `beluga-platform` 인덱스 1(828→828)의 `kubectl-patch/Update` 제거. `opa-config`에는 `argocd-controller/Apply`만 있음 |
-| 04:22:00 | 복원 후 `drift-live`(8단계), 기본 리비전 `origin/main` | `RESULT: PASS`. untracked 검사 11개 네임스페이스 객체 213개, expected 24, tolerated 38, unauthorized 0 |
+| 04:22:00 | 복원 후 `drift-live`(8단계). 기본 리비전 `origin/main`, `--expect-revision` 없음(Team Lead 명령 기록, tee한 로그에는 없음) | `RESULT: PASS`. untracked 검사 11개 네임스페이스 객체 213개, expected 24, tolerated 38, unauthorized 0 |
 
 **실행하지 않음:** 4단계(같은 변경의 커밋과 머지. 실제 변경이 없었다), `beluga-data` 일시 중지, `argocd app set` 방식, 진행 중인
 `/operation` 정리, 일시 중지 중이나 이후의 `make release-preflight`, `rollout restart`가 필요한 변경.
