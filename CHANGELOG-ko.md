@@ -13,6 +13,7 @@
 
 ### Added
 
+- `tests/49-new-table-default-deny.sh` (+ `scripts/ops/new_table_deny_probe.py`, `make validate`의 `tests/test_new_table_default_deny.py`), `NEW_TABLE_DENY=1`로 명시 활성화(#8, D-PII-7): 새 테이블이 fail-closed임을 라이브로 증명한다. svc-dbt가 `iceberg.silver_shop`에 고유 이름의 임시 테이블을 만들고 행을 다시 읽는다(양성 대조군). `beluga-analyst`, `beluga-engineer`, `beluga-admin`은 각각 선언된 `silver_shop.orders`는 읽지만 임시 테이블에서는 그 테이블 이름이 든 `PERMISSION_DENIED`를 받아야 한다(테이블 없음, HTTP 401/403, 다른 거부는 실패). EXIT 트랩이 svc-dbt로 테이블을 삭제하고 사라졌는지 확인하며, 삭제 실패 시 이름과 함께 `MANUAL CLEANUP REQUIRED`를 출력한다. Vagrant 랩 라이브 PASS(2026-12-20 22:39Z, main 1205f03c 위의 이 변경): 세 페르소나 모두 거부, 임시 테이블 삭제 확인.
 - `keycloak-clients` Job (#49 C2): 이미 만들어진 realm에 Keycloak 이벤트(30일 만료), 관리자 이벤트(representation 상세 제외), 임시 무차별 대입 잠금(10회 실패, 60초 증가, 최대 15분)을 각각 꺼져 있을 때만 멱등으로 켜고 재조회로 검증한다. `tests/test_keycloak_security_audit_render.py`로 검증.
 - `docs/security-incident-response-ko.md` (#49): Proposed 심각도 표, 측정된 탐지·격리 격차 분석, 증거 보존 체크리스트, 종류별 자격 증명 교체 표, 사고 기록과 종결 규칙, 시정 조치 C1-C6을 낳은 서면 점검을 담은 보안 사고 워크플로. 발견: 대부분의 보안 이벤트가 탐지되지 않고, 긴급 자격 증명 교체는 오늘 반복 가능하지 않다(`beluga_admin` 비밀번호, Keycloak 관리자, LDAP, 내부 CA에 절차가 없음). 심각도 목표, 연락처, 통지 의무는 소유자에게 남겼다.
 - `docs/runbooks/control-plane-loss-ko.md`: #32의 컨트롤 플레인(`master-1`) 손실 시나리오. 2026-12-19 조회 기준으로 데이터스토어는 내장 SQLite(`state.db`, 77 MB)이고 스냅샷이나 노드 밖 사본이 없으며, `master-1`에는 PV가 없고 조인 토큰의 `master-1` 밖 유일한 사본은 호스트에 있다. 디스크를 잃으면 Secret을 포함한 API 상태 전체를 잃는다. 훈련 없이 썼으며 워커 재조인과 옛 `local-path` 데이터 재연결은 미검증으로 표시했다.

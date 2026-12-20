@@ -35,7 +35,8 @@ Distinguish three levels when reporting whether something works — see
    in numeric order. It mixes live checks with offline render checks (11, 13–15, 17–19, 21, 26).
    Tests 27/28 require manually supplied `DBT_RUN_ID` / `MAINT_RUN_ID`; 33 skips unless
    `PIPELINE_E2E=1` explicitly authorizes demo data writes; 34 skips unless `RESTORE_DRILL=1`
-   authorizes creating and deleting a throwaway PostgreSQL restore target. A suite success with skips
+   authorizes creating and deleting a throwaway PostgreSQL restore target; 49 skips unless
+   `NEW_TABLE_DENY=1` authorizes creating and dropping one scratch table in `iceberg.silver_shop`. A suite success with skips
    does not prove those paths. Tests 04/05 only check Running pods (Trino; Airflow/Superset).
    Real Trino row queries and DAG-load/import-error checks are pending a live-verified follow-up.
    Test 33 reads Kafka through `scripts/common/kafka_probe.py` in clickstream-gen on the SCRAM-over-TLS listener (needs the generator's KafkaUser; an ACL profile limits what it can read) and seeds customer alice@beluga.local.
@@ -105,6 +106,7 @@ them when reporting completion.
 | `46-platform-system-netpol.sh` | `platform-system` default-deny: every gateway host, SSO hairpin, manager, audit DB and denied flows (#125, D-NP-PS-1) |
 | `47-storage-netpol.sh` | `storage` default-deny: one live probe per allow (SeaweedFS clients, hooks, backup follower, metrics, restore drill) and denied flows (#125 T-011) |
 | `48-kafka-tls-negative.sh` | Kafka TLS/auth fails closed: the generator's SCRAM credentials work (control); plaintext on the TLS port, TLS without SASL, a wrong password, an unknown user, an untrusted CA and the retired 9092 are all rejected (#6) |
+| `49-new-table-default-deny.sh` | Opt-in (`NEW_TABLE_DENY=1`): svc-dbt creates a scratch table in `iceberg.silver_shop` and reads it (control); analyst, engineer and admin get Access Denied on it until it is declared in `policies/catalog.yaml`; the EXIT trap drops it (#8, D-PII-7) |
 
 Test 33 uses in-cluster access, isolates the supplied/repo kubeconfig, records pre-insert Kafka
 partition offsets, and always attempts source marker cleanup on exit/signals. Kafka observation

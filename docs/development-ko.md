@@ -34,7 +34,8 @@ make clean      # .kube/ 캐시 삭제
    실행한다. 라이브 검사와 오프라인 렌더 검사(11, 13–15, 17–19, 21, 26)가 섞여 있다.
    27/28은 수동 실행의 `DBT_RUN_ID` / `MAINT_RUN_ID`가 필요하며, 33은 데모 데이터
    쓰기를 명시 허용하는 `PIPELINE_E2E=1` 없이는 건너뛰고, 34는 일회용 PostgreSQL 복원 대상의
-   생성·삭제를 허용하는 `RESTORE_DRILL=1` 없이는 건너뛴다. 건너뛴 테스트의 경로는
+   생성·삭제를 허용하는 `RESTORE_DRILL=1` 없이는 건너뛰며, 49는 `iceberg.silver_shop`에 임시 테이블 하나의
+   생성·삭제를 허용하는 `NEW_TABLE_DENY=1` 없이는 건너뛴다. 건너뛴 테스트의 경로는
    전체 성공으로 증명되지 않는다. 04/05는 Running 파드만 확인한다(Trino; Airflow/Superset).
    실제 Trino 행 조회·DAG 로드/import 오류 검사는 라이브 검증 후 후속 반영할 예정이다.
    33은 clickstream-gen 안의 `scripts/common/kafka_probe.py`로 SCRAM-over-TLS 리스너에서 Kafka를 읽으므로
@@ -104,6 +105,7 @@ make clean      # .kube/ 캐시 삭제
 | `46-platform-system-netpol.sh` | `platform-system` default-deny: 모든 게이트웨이 호스트, SSO 헤어핀, manager, 감사 DB, 차단 흐름(#125, D-NP-PS-1) |
 | `47-storage-netpol.sh` | `storage` default-deny: 허용 규칙마다 라이브 프로브(SeaweedFS 클라이언트, 훅, 백업 follower, 메트릭, 복구 드릴)와 차단 흐름(#125 T-011) |
 | `48-kafka-tls-negative.sh` | Kafka TLS/인증 fail-closed: 생성기의 SCRAM 자격은 동작(대조군)하고, TLS 포트로의 평문, SASL 없는 TLS, 틀린 비밀번호, 없는 사용자, 신뢰하지 않는 CA, 제거된 9092는 모두 거부된다(#6) |
+| `49-new-table-default-deny.sh` | 명시 활성화(`NEW_TABLE_DENY=1`): svc-dbt가 `iceberg.silver_shop`에 임시 테이블을 만들고 읽는다(대조군). `policies/catalog.yaml`에 선언되기 전까지 analyst, engineer, admin은 그 테이블에서 Access Denied를 받는다. EXIT 트랩이 테이블을 삭제한다(#8, D-PII-7) |
 
 33은 클러스터 내부 경로와 격리한 kubeconfig를 사용하며 INSERT 전 Kafka 파티션 오프셋을
 기록하고 종료·시그널 시 원천 표식 행 정리를 시도한다. Kafka 폴링 창은 90초,

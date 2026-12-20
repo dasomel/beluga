@@ -26,6 +26,7 @@ recommendation). The rest of this document is the original proposal, kept as the
 | G6 (registry part) / task 5 | D-PII-3 | `steward` is a required table field in `policies/data-standards.yaml` (`metadata.table_required`); a table without it fails `make validate`. D2 was **taken at its recommendation** (operating rule: take the recommended option; not an explicit owner approval). The value is a team identifier like `owner`; every table has `steward: data-platform`, the only team that exists. Nothing is synchronised to OpenMetadata (task 6 remains), so G6 is only partly closed. |
 | G7 / task 7 | D-PII-3 | Declared lineage ([`lineage-and-metadata-quality.md`](lineage-and-metadata-quality.md) L1) plus a propagation check in the same checker; exact rule below. The dbt outputs `silver_shop.orders` and `gold_shop.daily_revenue` are registered so the derived datasets are covered. |
 | G7 / task 7 (edges) | D-PII-4 | Declared table-level edges must equal the edges derived from the Flink SQL files, the dbt models and the Debezium connector JSON (exact equality; unparsed constructs fail closed); see below for what stays open. |
+| G3 (live) / task 3 | D-PII-7 | `tests/49-new-table-default-deny.sh` (opt-in, `NEW_TABLE_DENY=1`; logic in `scripts/ops/new_table_deny_probe.py`). svc-dbt, whose `transformers` schema grant allows CreateTable/Insert/Select/Drop on `silver_shop`, creates a uniquely named table `iceberg.silver_shop.zz_probe_new_table_<epoch>_<hex>`, inserts one row and reads it back (positive control, so a later denial is not a missing table). `beluga-analyst`, `beluga-engineer` and `beluga-admin` each first read the declared `silver_shop.orders` (proves token, groups claim and query path), then `SELECT` and `count(*)` on the new table must return `PERMISSION_DENIED` whose `Access Denied:` message names that table; a table-not-found, HTTP 401/403, a denial about something else or any row fails. The EXIT trap drops the table as svc-dbt and checks `information_schema` no longer lists it, else prints `MANUAL CLEANUP REQUIRED` with the name. Not asserted: hiding the name from analysts, because `FilterTables` is catalog-wide (D5); the script prints the observation. Opt-in because it writes to the dbt-owned schema and needs it from a dbt run (like tests 33/34), so it is not on the default release path. |
 
 **Propagation rule (D-PII-3).** Lineage nodes are registry tables and `transport_sources` (Kafka topics, Flink jobs).
 Each node is classified, so the rule is checked per edge and therefore holds transitively:
@@ -81,8 +82,16 @@ Real registry: `lake.customers` is `pii` (from `public.customers` through `cdc.s
 
 Evidence grade: static and policy-engine (OPA) evaluation. Not shown: masking through a live Trino
 query, which needs a masked grant (D3) and is out of scope until an owner approves one. Live test 07
-still asserts the analyst denial on `lake.customers`; a live test that creates a new Iceberg table was
-not added because it mutates the lake.
+still asserts the analyst denial on `lake.customers`. The new-table claim has a live test (D-PII-7,
+`tests/49`, opt-in because it writes a scratch table); when it was added, only its structure was checked
+(`tests/test_new_table_default_deny.py`, matrix gate), which proves nothing about a running cluster.
+**Live result (2026-12-20 22:39Z, Vagrant lab, this change uncommitted on top of main 1205f03c):** `NEW_TABLE_DENY=1 tests/49` rc=0. svc-dbt created,
+filled and read back `iceberg.silver_shop.zz_probe_new_table_1797806394_18ea0cb9`; `beluga-analyst`, `beluga-engineer` and
+`beluga-admin` each read the declared `silver_shop.orders` and were denied `SELECT` and `count(*)` on the new table with
+`PERMISSION_DENIED` naming it; the table was dropped and `information_schema` no longer listed it. As expected from D5, the
+name was visible to the analyst in `information_schema` (not asserted). Known narrow gap: a TERM/INT that lands after the
+CREATE request is sent but before Trino commits it can let the trap's drop run first and the table appear afterwards; check
+for `zz_probe_new_table_*` in `silver_shop` after an interrupted run.
 
 Related: [`medallion-architecture.md`](medallion-architecture.md) section 5.3 (classification propagation),
 [`data-lifecycle-policy.md`](data-lifecycle-policy.md) (retention hook; section 2.6 catalog metadata), [`data-standards.md`](data-standards.md), [`lineage-and-metadata-quality.md`](lineage-and-metadata-quality.md),
@@ -132,7 +141,7 @@ Findings:
 - `default allow := false` ([`trino.rego:6`](../gitops/charts/beluga-platform/files/opa/trino.rego#L6)). `SelectFromColumns` on
   `iceberg.lake.customers` is allowed only for groups `admins`/`engineers` (`trino.rego:31-39`). `lake.orders` and
   `lake.events_enriched` also allow `analysts` (`:51-59`, `:101-109`). A table with no rule gets no data-access allow for anybody (rule text read; a
-  live test for a brand-new Iceberg table was **not found** in `tests/`).
+  live test for a brand-new Iceberg table was **not found** in `tests/` when this was written; D-PII-7 added `tests/49`).
 - Catalog browsing is catalog-wide, not per table: `FilterTables`, `FilterColumns`, `ShowColumns`, `ShowCreateTable` are allowed for `analysts` on
   every table of catalog `iceberg` (`trino.rego:174-196`, `:206-220`). Analysts can therefore see table and column **names** (not values), including
   `email` of `lake.customers`. Whether that is acceptable is an owner decision (D5).
@@ -255,7 +264,7 @@ Each `pii` table's `retention` in the registry is the hook already defined by [`
 
 1. Extend `sensitiveColumns` of both `customers` resources to `[name, email, city]` (and compile). Test: the cross-check in task 2 passes; test 14 zero diff.
 2. Add the registry-vs-`resources.yaml` cross-check and the `schema_sources` completeness check to `scripts/ci/check-data-standards.py` with fixtures. Test: negative fixtures fail.
-3. Add the new-Iceberg-table denial case to the live suite. Test: `SELECT` denied for analyst and engineer.
+3. **Done (D-PII-7), live PASS 2026-12-20.** Add the new-Iceberg-table denial case to the live suite. Test: `SELECT` denied for analyst, engineer and admin (`tests/49`, `NEW_TABLE_DENY=1`).
 4. (If D3 approved) Add the masked analyst grant and the live masked-select test. Test: masked values for analyst, raw for engineer.
 5. **Done (D-PII-3).** Add `steward` to the registry and validator. Test: missing steward fails.
 6. OpenMetadata reconcile job for tags/owner/steward (only when enabled). Test: labels appear on `customers`; removing a tag in OpenMetadata is restored on the next run.
