@@ -1,0 +1,59 @@
+# Reviewed baseline for the `untracked` check of scripts/ops/check-live-drift.py (Issue #39, T5 slice).
+#
+# The check lists every live Service, NetworkPolicy, Role and RoleBinding in each namespace that holds at least one
+# Argo-tracked namespaced resource, and fails (`unauthorized`) on any object that is neither Argo-tracked nor owned by
+# a controller / an Argo-tracked owner. The objects below are installed by the bootstrap scripts from the SHA-256-locked
+# upstream artifacts, outside GitOps, carry no ownerReference, and are therefore reported as `tolerated`.
+#
+# Rules (enforced by the loader; any violation is exit 2):
+#   - kind is one of Service, NetworkPolicy, Role, RoleBinding; kind/namespace/name are exact names (no globs or prefixes)
+#   - source is exactly one `url:` of scripts/ci/bootstrap-upstream-images.yaml (the locked upstream artifact inventory)
+#   - no duplicate kind/namespace/name
+# Tolerated means PRESENCE only: the CONTENT of these objects is NOT compared to the locked artifact. An entry that is not
+# live (or no longer needs tolerance) is reported as a `baseline` finding: remove it or confirm the bootstrap.
+# Version bumps: bumping the ArgoCD, cert-manager, Strimzi or Flink operator `url:` in
+# scripts/ci/bootstrap-upstream-images.yaml makes the old `source` unknown, so
+# tests/test_live_drift.py (test_committed_baseline_loads_with_locked_sources) and `make drift-live` fail (exit 2) until
+# the `source` URLs here are updated AND the entries are re-checked against a live bootstrap of the new version.
+# Provenance: recorded by the Team Lead from a read-only live
+# `kubectl get services,networkpolicies,roles,rolebindings -A -o json` on the Vagrant cluster, 2026-12-20, main a68b0b8b.
+# Adding an entry is a reviewed change.
+entries:
+  - {kind: Service, namespace: argocd, name: "argocd-applicationset-controller", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: Service, namespace: argocd, name: "argocd-dex-server", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: Service, namespace: argocd, name: "argocd-metrics", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: Service, namespace: argocd, name: "argocd-notifications-controller-metrics", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: Service, namespace: argocd, name: "argocd-redis", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: Service, namespace: argocd, name: "argocd-repo-server", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: Service, namespace: argocd, name: "argocd-server", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: Service, namespace: argocd, name: "argocd-server-metrics", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: NetworkPolicy, namespace: argocd, name: "argocd-application-controller-network-policy", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: NetworkPolicy, namespace: argocd, name: "argocd-applicationset-controller-network-policy", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: NetworkPolicy, namespace: argocd, name: "argocd-dex-server-network-policy", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: NetworkPolicy, namespace: argocd, name: "argocd-notifications-controller-network-policy", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: NetworkPolicy, namespace: argocd, name: "argocd-redis-network-policy", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: NetworkPolicy, namespace: argocd, name: "argocd-repo-server-network-policy", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: NetworkPolicy, namespace: argocd, name: "argocd-server-network-policy", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: Role, namespace: argocd, name: "argocd-application-controller", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: Role, namespace: argocd, name: "argocd-applicationset-controller", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: Role, namespace: argocd, name: "argocd-dex-server", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: Role, namespace: argocd, name: "argocd-notifications-controller", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: Role, namespace: argocd, name: "argocd-redis", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: Role, namespace: argocd, name: "argocd-server", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: RoleBinding, namespace: argocd, name: "argocd-application-controller", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: RoleBinding, namespace: argocd, name: "argocd-applicationset-controller", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: RoleBinding, namespace: argocd, name: "argocd-dex-server", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: RoleBinding, namespace: argocd, name: "argocd-notifications-controller", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: RoleBinding, namespace: argocd, name: "argocd-redis", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: RoleBinding, namespace: argocd, name: "argocd-server", source: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml}
+  - {kind: Service, namespace: cert-manager, name: "cert-manager", source: https://github.com/cert-manager/cert-manager/releases/download/v1.21.1/cert-manager.yaml}
+  - {kind: Service, namespace: cert-manager, name: "cert-manager-cainjector", source: https://github.com/cert-manager/cert-manager/releases/download/v1.21.1/cert-manager.yaml}
+  - {kind: Service, namespace: cert-manager, name: "cert-manager-webhook", source: https://github.com/cert-manager/cert-manager/releases/download/v1.21.1/cert-manager.yaml}
+  - {kind: Role, namespace: cert-manager, name: "cert-manager-webhook:dynamic-serving", source: https://github.com/cert-manager/cert-manager/releases/download/v1.21.1/cert-manager.yaml}
+  - {kind: RoleBinding, namespace: cert-manager, name: "cert-manager-webhook:dynamic-serving", source: https://github.com/cert-manager/cert-manager/releases/download/v1.21.1/cert-manager.yaml}
+  - {kind: RoleBinding, namespace: streaming, name: "strimzi-cluster-operator", source: https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.1.0/strimzi-cluster-operator-1.1.0.yaml}
+  - {kind: RoleBinding, namespace: streaming, name: "strimzi-cluster-operator-entity-operator-delegation", source: https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.1.0/strimzi-cluster-operator-1.1.0.yaml}
+  - {kind: RoleBinding, namespace: streaming, name: "strimzi-cluster-operator-leader-election", source: https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.1.0/strimzi-cluster-operator-1.1.0.yaml}
+  - {kind: RoleBinding, namespace: streaming, name: "strimzi-cluster-operator-watched", source: https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.1.0/strimzi-cluster-operator-1.1.0.yaml}
+  - {kind: Role, namespace: streaming, name: "flink", source: https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/flink-kubernetes-operator-1.15.0-helm.tgz}
+  - {kind: RoleBinding, namespace: streaming, name: "flink-role-binding", source: https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/flink-kubernetes-operator-1.15.0-helm.tgz}
