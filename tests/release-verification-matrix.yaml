@@ -12,9 +12,12 @@
 #     make:<target> id is a Makefile target;
 #   - fields and enums are closed (see the gate); `opt_in` is required for, and only for,
 #     environment live-opt-in;
-#   - invoked_by must match reality: `run-all.sh`/`make test` exactly when tests/run-all.sh
-#     invokes the script, `make validate` exactly when the validate recipe runs it, `CI` only
-#     when `make validate` runs it or a .github/workflows file names it;
+#   - invoked_by must match real execution: `run-all.sh`/`make test` exactly when tests/run-all.sh
+#     invokes the script, `make validate` exactly when a validate recipe command line executes it,
+#     `CI` exactly when a .github/workflows step `run:` script executes it (directly or via make).
+#     echo/printf lines, `-`-prefixed Make lines, `|| true` lines, comments, `paths:` filters and
+#     step names do not count;
+#   - release_critical is checked against the definition below; live-opt-in is never critical;
 #   - every category has entries or a `gaps:` record, never both.
 #
 # Categories: the five QA report categories of scripts/generate_release_qa_report.py
@@ -25,10 +28,12 @@
 #     recorded gap instead of an omission.
 # Both map to the QA report category `operations` (qa_category) when a report is filled in.
 #
-# release_critical: true = the entry is on today's default release-readiness path
-# (`make validate`/`make lint` in CI and release.yml, `make release-preflight`, or a default
-# `bash tests/run-all.sh` run without opt-in flags) and a failure there stops that path.
-# Opt-in entries SKIP (exit 0) in the default run, so they are not release-critical today.
+# release_critical: true exactly when a failure stops the default release path: whatever a
+# release.yml (tag workflow) `run:` script executes (make lint, make validate, make
+# release-evidence, make release-evidence-verify, and what those run), plus the documented manual
+# live steps make release-preflight and make test (bash tests/run-all.sh). Opt-in entries SKIP
+# (exit 0) on that path, so they are never release-critical. ci.yml-only jobs (dbt-check,
+# airflow-lock-offline) block PR merge but are not re-run by release.yml, so they are false.
 #
 # This file records verification METHODS. It does not record live results: nothing here says a
 # live test passed on any cluster or commit.
@@ -96,9 +101,9 @@ verifications:
     requirement: Synthetic dbt medallion builds on DuckDB fixtures, Gold models are blocked by failing tests, and the Trino project parses offline.
     pass_criterion: exit 0.
     evidence: CI run URL of the ci.yml dbt job for the exact commit.
-    release_critical: true
+    release_critical: false
     invoked_by: [CI, manual]
-    note: CI runs it on every push/PR; release.yml does not re-run it.
+    note: Always-on ci.yml job that blocks PR merge; release.yml (the tag gate) does not re-run it.
   - id: make:airflow-lock-offline
     category: operations
     scope: static
@@ -106,9 +111,9 @@ verifications:
     requirement: The Airflow Python lock installs with no network in the pinned Airflow image (start-up under the orchestration default-deny).
     pass_criterion: exit 0.
     evidence: CI run URL of the ci.yml step for the exact commit.
-    release_critical: true
+    release_critical: false
     invoked_by: [CI, manual]
-    note: Needs docker and one image pull; not part of make validate. release.yml does not re-run it.
+    note: Always-on ci.yml step that blocks PR merge; release.yml (the tag gate) does not re-run it. Needs docker and one image pull; not part of make validate.
   - id: make:test-agent
     category: security
     scope: unit
@@ -224,7 +229,7 @@ verifications:
     evidence: stdout transcript.
     release_critical: true
     invoked_by: [run-all.sh, make test]
-    note: Despite the file name it checks pod state only, not a query; data-path queries are in tests/27 and 33 (opt-in).
+    note: Despite the file name it checks pod state only, not a query. A default-run Trino query is tests/07 case 2 (SELECT from iceberg.lake.orders); tests/27 and 33 query data only when opted in.
   - id: tests/05-airflow-dag.sh
     category: functional
     scope: integration
@@ -234,7 +239,7 @@ verifications:
     evidence: stdout transcript.
     release_critical: true
     invoked_by: [run-all.sh, make test]
-    note: Pod state only; a DAG run is exercised by tests/38 and the opt-in tests/27/28.
+    note: Pod state only. tests/38 triggers a probe DAG run; the opt-in tests/27/28 only observe a run that was triggered separately and supplied by ID.
   - id: tests/06-authz-defaults.sh
     category: security
     scope: security
@@ -248,7 +253,7 @@ verifications:
     category: security
     scope: security
     environment: live
-    requirement: Trino OPA default-deny is enforced live for the four regression cases.
+    requirement: "Trino OPA default-deny and token audience, six live cases: the analyst lists iceberg.lake and reads iceberg.lake.orders, is denied iceberg.lake.customers, a token-less self-asserted user gets 401, and tokens without the trino audience (a service token, a Superset user token) get 401."
     pass_criterion: exit 0.
     evidence: stdout transcript.
     release_critical: true
@@ -516,7 +521,7 @@ verifications:
     scope: recovery
     environment: live
     requirement: The off-node backup copy is ready on a separate failure domain and holds byte-identical copies of settled backup objects.
-    pass_criterion: exit 0; COPY_LAG_MAX_SECONDS default 300; SKIP (exit 0) when seaweedfs.backupCopy is disabled.
+    pass_criterion: exit 0; COPY_LAG_MAX_SECONDS default 300; SKIP (exit 0) when seaweedfs.backupCopy is disabled; an extra backup path (manager-db before its first backup) with no settled object or base backup yet is skipped, while the main path must hold backups.
     evidence: stdout transcript.
     release_critical: true
     invoked_by: [run-all.sh, make test]
@@ -554,7 +559,7 @@ verifications:
     scope: security
     environment: live
     requirement: orchestration default-deny is enforced and Airflow still reaches every required dependency.
-    pass_criterion: exit 0.
+    pass_criterion: exit 0; the Airflow -> SeaweedFS S3 probe is skipped when airflow remote logging is off.
     evidence: stdout transcript.
     release_critical: true
     invoked_by: [run-all.sh, make test]

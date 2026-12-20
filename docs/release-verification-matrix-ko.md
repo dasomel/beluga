@@ -19,9 +19,14 @@
   없는 `make:<target>`을 가리킨다.
 - 필드가 빠졌거나, 알 수 없거나, 열거값을 벗어난다. 또는 `live-opt-in` 항목에 `opt_in` 플래그가
   없다.
-- `invoked_by`가 실제와 다르다. `run-all.sh`와 `make test`는 `tests/run-all.sh`가 그 스크립트를
-  호출할 때만 적는다. `make validate`는 validate 레시피가 실행할 때만 적는다. `CI`는
-  `make validate`나 `.github/workflows` 파일이 실행할 때만 적는다.
+- `invoked_by`가 실제 실행과 다르다. `run-all.sh`와 `make test`는 `tests/run-all.sh`가 그
+  스크립트를 호출할 때만 적는다. `make validate`는 validate 레시피(또는 그 레시피가 실행하는
+  타깃)의 명령 줄이 실행할 때만 적는다. `CI`는 `.github/workflows` 단계의 `run:` 스크립트가
+  직접 또는 `make <target>`으로 실행할 때만 적는다. 실제로 실행하는 줄만 센다. `echo`/`printf`
+  줄, 앞에 `-`가 붙은 Make 줄, `|| true`로 끝나는 줄, 주석, `paths:` 필터, 단계 이름은 세지
+  않는다. 경로가 명령 자체이거나, `bash`/`sh`/`python3`에 넘긴 스크립트이거나,
+  `python3 -m unittest`의 인자일 때 실행으로 본다.
+- `release_critical`이 아래 정의와 다르다. 특히 `live-opt-in` 항목은 릴리스 필수가 될 수 없다.
 - 범주가 알 수 없는 값이거나, 항목과 `gaps` 기록이 모두 없거나 둘 다 있다. 또는
   `scripts/generate_release_qa_report.py`의 QA 보고서 범주가 빠졌다.
 - 이 문서나 영어판의 생성 표가 `--render` 출력과 다르다.
@@ -48,7 +53,15 @@ python3 scripts/ci/check-release-verification-matrix.py --render --lang ko  # �
 | `environment` | `static` | 클러스터 불필요, CI에서 실행 |
 | | `live` | 배포된 클러스터 필요(저장소 로컬 kubeconfig, 게이트웨이 테스트는 `BELUGA_GATEWAY_IP`) |
 | | `live-opt-in` | 클러스터와 `opt_in`에 적힌 플래그 필요. 플래그가 없으면 SKIP을 출력하고 exit 0 |
-| `release_critical` | `true` / `false` | `true`: 현재 기본 릴리스 준비 경로에 있고 실패하면 그 경로가 멈춘다 |
+| `release_critical` | `true` / `false` | 실패하면 기본 릴리스 경로가 멈출 때만 `true`(아래 참고) |
+
+기본 릴리스 경로는 `release.yml`(태그 워크플로)의 `run:` 스크립트가 실행하는 모든 것과, 문서화된
+수동 라이브 단계 두 개다. release.yml은 `make lint`, `make validate`, `make release-evidence`,
+`make release-evidence-verify`를 실행한다. 수동 단계는 `make release-preflight`와
+`make test`(`bash tests/run-all.sh`)다. 게이트가 이 경로를 계산해 모든 항목을 대조한다.
+`live-opt-in` 항목은 이 경로에서 SKIP하므로 릴리스 필수가 될 수 없다. `make dbt-check`와
+`make airflow-lock-offline`은 PR 머지를 막는 상시 ci.yml 잡이지만 release.yml이 다시 실행하지
+않으므로 릴리스 필수가 아니다.
 
 ## 통과/실패 규칙
 
@@ -56,11 +69,11 @@ python3 scripts/ci/check-release-verification-matrix.py --render --lang ko  # �
   동기화된 클러스터에서도 exit 0이어야 한다.
 - SKIP(SKIP 줄과 함께 exit 0)은 다음 경우에만 허용한다.
   - `live-opt-in` 항목의 `opt_in` 플래그가 설정되지 않았다.
-  - 그 항목의 통과 기준에 적힌 프로파일 조건이다. 예: 백업 사본 비활성, dev 프로파일에서 TLS
-    리스너 꺼짐, OpenMetadata 미배포.
+  - 그 항목의 통과 기준에 적힌 프로파일·상태 조건이다. 예: 백업 사본 비활성, dev 프로파일에서
+    TLS 리스너 꺼짐, OpenMetadata 미배포, 원격 로깅 꺼짐.
 
   그 밖의 SKIP은 조사해야 할 실패로 본다.
-- opt-in 항목은 현재 릴리스 필수가 아니다. 릴리스에 그 증거가 필요하면(예: 복구 드릴의
+- opt-in 항목은 릴리스 필수가 될 수 없다. 릴리스에 그 증거가 필요하면(예: 복구 드릴의
   RTO/RPO) 플래그를 켜고 실행해 결과를 기록한다.
 - 정적 증거는 라이브 동작을 증명하지 않는다. 라이브 테스트도 수동 게이트웨이/인증 확인을
   대신하지 않는다([AGENTS.md](../AGENTS.md) 증거 등급).
@@ -99,8 +112,8 @@ Platform components run and the ingest -> stream -> lake -> query/orchestration 
 | `tests/01-cluster-health.sh` | integration | live | 예 | run-all.sh, make test | EXPECTED_NODES nodes are Ready, every pod is Running/Completed, and Cilium alone owns the Service datapath (no kube-proxy). | exit 0; EXPECTED_NODES defaults to 4 (Vagrant reference), set 1 for single-node. | stdout transcript. |
 | `tests/02-ingest-cdc.sh` | e2e | live | 예 | run-all.sh, make test | Kafka and Debezium Connect run, shop-cdc connector/task RUNNING with only a password reference, CDC topics exist, the replication slot is active and CDC offsets advance. | exit 0; status wait CDC_STATUS_WAIT_SECONDS (default 90), progress window CDC_PROGRESS_WINDOW_SECONDS (default 45). | stdout transcript. |
 | `tests/03-stream-iceberg.sh` | integration | live | 예 | run-all.sh, make test | Lakekeeper and SeaweedFS pods run and the Flink session cluster has no duplicate active streaming jobs. | exit 0; the duplicate-job check is skipped when no FlinkDeployment is declared. | stdout transcript. |
-| `tests/04-trino-query.sh` | integration | live | 예 | run-all.sh, make test | Trino coordinator pod is Running. 참고: Despite the file name it checks pod state only, not a query; data-path queries are in tests/27 and 33 (opt-in). | exit 0. | stdout transcript. |
-| `tests/05-airflow-dag.sh` | integration | live | 예 | run-all.sh, make test | Airflow webserver and Superset pods are Running. 참고: Pod state only; a DAG run is exercised by tests/38 and the opt-in tests/27/28. | exit 0. | stdout transcript. |
+| `tests/04-trino-query.sh` | integration | live | 예 | run-all.sh, make test | Trino coordinator pod is Running. 참고: Despite the file name it checks pod state only, not a query. A default-run Trino query is tests/07 case 2 (SELECT from iceberg.lake.orders); tests/27 and 33 query data only when opted in. | exit 0. | stdout transcript. |
+| `tests/05-airflow-dag.sh` | integration | live | 예 | run-all.sh, make test | Airflow webserver and Superset pods are Running. 참고: Pod state only. tests/38 triggers a probe DAG run; the opt-in tests/27/28 only observe a run that was triggered separately and supplied by ID. | exit 0. | stdout transcript. |
 | `tests/13-flink-sql-idempotent.sh` | render | static | 예 | run-all.sh, make test, make validate, CI | The Flink SQL submit hook skips already-running pipelines and every SQL file has exactly one INSERT INTO with a unique pipeline.name. | exit 0. | CI run URL of the validate job. |
 | `tests/17-flink-signer-token-exchange-render.sh` | render | static | 예 | run-all.sh, make test, make validate, CI | Flink Keycloak token-exchange properties render on both the new-realm and bootstrapped-realm paths. | exit 0. | CI run URL of the validate job. |
 | `tests/30-manager-lakekeeper-assets.sh` | integration | live-opt-in (`MANAGER_LAKEKEEPER_LIVE=1`) | 아니오 | run-all.sh, make test | Manager reads Lakekeeper assets through its reader identity, grants and network policy (ADR-0010). | exit 0; SKIP (exit 0) only when MANAGER_LAKEKEEPER_LIVE is not 1. | stdout transcript. |
@@ -116,7 +129,7 @@ Authentication, authorization, TLS, network isolation and policy-compiler integr
 | `tests/13-operations-agent-security.py` | unit | static | 아니오 | CI, manual | Operations Agent runs only allowlisted read-only tools; mutation, egress, privileged and unknown tools fail closed and the shared default kubeconfig is refused. 참고: Run through make test-agent; numbered but not a shell test, so not in run-all.sh. | exit 0. | CI run URL of operations-agent-security.yml. |
 | `tests/15-k8s-security-baseline-inventory.py` | render | static | 예 | make validate, CI | Rendered Kubernetes security baseline inventory matches the reviewed ratchet. | exit 0. | CI run URL of the validate job. |
 | `tests/06-authz-defaults.sh` | security | live | 예 | run-all.sh, make test | Default deny holds in PostgreSQL - a new table created by the owner role grants no automatic SELECT to analyst. | exit 0. | stdout transcript. |
-| `tests/07-trino-authz-live.sh` | security | live | 예 | run-all.sh, make test | Trino OPA default-deny is enforced live for the four regression cases. | exit 0. | stdout transcript. |
+| `tests/07-trino-authz-live.sh` | security | live | 예 | run-all.sh, make test | Trino OPA default-deny and token audience, six live cases: the analyst lists iceberg.lake and reads iceberg.lake.orders, is denied iceberg.lake.customers, a token-less self-asserted user gets 401, and tokens without the trino audience (a service token, a Superset user token) get 401. | exit 0. | stdout transcript. |
 | `tests/08-apisix-admin-restrict.sh` | security | live | 예 | run-all.sh, make test | APISIX Admin API is reachable only from allowed sources while the ingress controller keeps syncing routes. | exit 0. | stdout transcript. |
 | `tests/09-seaweedfs-authz-live.sh` | security | live | 예 | run-all.sh, make test | SeaweedFS S3 rejects anonymous/forged requests, unrelated namespaces cannot reach S3/filer, bucket grants are scoped and Flink HA/checkpoint prefixes use fsync. | exit 0. | stdout transcript. |
 | `tests/10-tls-identity-boundary.sh` | security | live | 예 | run-all.sh, make test | Gateway HTTP only redirects to HTTPS, the Keycloak issuer verifies against the internal CA (and fails without it), and app SSO starts reach the Keycloak login form with port-free redirect URIs. | exit 0. | stdout transcript. |
@@ -130,7 +143,7 @@ Authentication, authorization, TLS, network isolation and policy-compiler integr
 | `tests/23-manager-audit-db.sh` | security | live | 예 | run-all.sh, make test | manager-db is healthy, manager_writer can only INSERT audit events, and the API reports the audit store ready. | exit 0. | stdout transcript. |
 | `tests/24-manager-sso-change.sh` | security | live | 예 | run-all.sh, make test | Manager SSO change preview/submit enforces 401/403/422 rules and records the preview audit row without writing to GitHub. 참고: The audit-DB outage branch runs only with the --with-db-outage argument, which run-all.sh does not pass. | exit 0. | stdout transcript. |
 | `tests/25-manager-sso-github.sh` | security | live | 예 | run-all.sh, make test | manager-domain-api ServiceAccount can only get the two Applications and the writer-configured flag matches the Secret. 참고: run-all.sh never passes --create-pr, so the PR path is not on the default release path. | exit 0; the PR create/replay/cancel part SKIPs unless Secret manager-github-app exists and --create-pr is passed. | stdout transcript. |
-| `tests/39-orchestration-netpol.sh` | security | live | 예 | run-all.sh, make test | orchestration default-deny is enforced and Airflow still reaches every required dependency. | exit 0. | stdout transcript. |
+| `tests/39-orchestration-netpol.sh` | security | live | 예 | run-all.sh, make test | orchestration default-deny is enforced and Airflow still reaches every required dependency. | exit 0; the Airflow -> SeaweedFS S3 probe is skipped when airflow remote logging is off. | stdout transcript. |
 | `tests/40-analytics-netpol.sh` | security | live | 예 | run-all.sh, make test | analytics default-deny is enforced and Trino, Superset and DAG task pods still reach what they need. | exit 0. | stdout transcript. |
 | `tests/41-database-netpol.sh` | security | live | 예 | run-all.sh, make test | database default-deny is enforced and postgres-main and its clients still work. | exit 0. | stdout transcript. |
 | `tests/42-streaming-netpol.sh` | security | live | 예 | run-all.sh, make test | streaming default-deny is enforced and Kafka, Debezium, the generator and Flink still move data. | exit 0. | stdout transcript. |
@@ -147,7 +160,7 @@ Transformations and data contracts produce correct data and block bad data. (QA 
 
 | ID | 범위 | 환경 | 릴리스 필수 | 실행 주체 | 요구사항 | 통과 기준 | 증거 |
 |---|---|---|---|---|---|---|---|
-| `make:dbt-check` | integration | static | 예 | CI, manual | Synthetic dbt medallion builds on DuckDB fixtures, Gold models are blocked by failing tests, and the Trino project parses offline. 참고: CI runs it on every push/PR; release.yml does not re-run it. | exit 0. | CI run URL of the ci.yml dbt job for the exact commit. |
+| `make:dbt-check` | integration | static | 아니오 | CI, manual | Synthetic dbt medallion builds on DuckDB fixtures, Gold models are blocked by failing tests, and the Trino project parses offline. 참고: Always-on ci.yml job that blocks PR merge; release.yml (the tag gate) does not re-run it. | exit 0. | CI run URL of the ci.yml dbt job for the exact commit. |
 | `tests/27-dbt-medallion.sh` | integration | live-opt-in (`DBT_RUN_ID`) | 아니오 | run-all.sh, make test | A supplied dbt_shop_medallion run succeeded, medallion tables have rows, audit rows match the pinned image SHA, and svc-dbt cannot read PII. 참고: Needs a manually triggered run; the script observes it and writes nothing. | exit 0; SKIP (exit 0) only when DBT_RUN_ID is unset. | stdout transcript naming the run ID. |
 
 ### 범주: `performance`
@@ -164,7 +177,7 @@ Deployability, configuration/profile contracts, GitOps drift, observability and 
 |---|---|---|---|---|---|---|---|
 | `make:validate` | static | static | 예 | CI, manual | All static, render and offline-unit gates of the repository pass (render, version/license, supply-chain pins, contracts, policy seam, NetworkPolicy and security baselines). 참고: Proves "renders and passes static checks" only, not runtime behaviour (AGENTS.md evidence grades). | exit 0; any failing step fails the target. | CI run URL of the ci.yml validate job (or release.yml gate job) for the exact commit. |
 | `make:lint` | static | static | 예 | CI, manual | shellcheck over scripts/tests/demo/csp shell files and helm lint of both charts pass. | exit 0. | CI run URL of the ci.yml lint job (or release.yml gate job) for the exact commit. |
-| `make:airflow-lock-offline` | static | static | 예 | CI, manual | The Airflow Python lock installs with no network in the pinned Airflow image (start-up under the orchestration default-deny). 참고: Needs docker and one image pull; not part of make validate. release.yml does not re-run it. | exit 0. | CI run URL of the ci.yml step for the exact commit. |
+| `make:airflow-lock-offline` | static | static | 아니오 | CI, manual | The Airflow Python lock installs with no network in the pinned Airflow image (start-up under the orchestration default-deny). 참고: Always-on ci.yml step that blocks PR merge; release.yml (the tag gate) does not re-run it. Needs docker and one image pull; not part of make validate. | exit 0. | CI run URL of the ci.yml step for the exact commit. |
 | `make:release-preflight` | integration | live | 예 | manual | On a clean tree at RELEASE_REV, make validate passes and the live cluster has no unauthorized GitOps drift against RELEASE_REV. 참고: Run on the deployed SHA before promotion and on the release SHA after ArgoCD has synced. Needs KUBECONFIG. | exit 0 (PREFLIGHT PASS); script exit 1 = static gates failed or unauthorized drift, exit 2 = unverifiable; no skip. | dist/preflight/drift-<sha12>-<UTC>.json and its .meta.json sidecar, plus the stdout transcript. |
 | `make:drift-live` | integration | live | 아니오 | manual | Read-only live GitOps drift check (sync, resource, image, untracked objects) against Git. 참고: The release path runs it through make release-preflight, which never allows --skip-if-unreachable. | exit 0 clean; exit 1 unauthorized drift; exit 2 unreachable or unverifiable. | stdout report (or the --out JSON when DRIFT_ARGS passes one). |
 | `make:release-evidence` | static | static | 예 | CI | Release SBOM, license inventory, asset inventory, sizing report and checksummed evidence bundle build from the release commit with GitHub Actions build identity. | exit 0; fails outside GitHub Actions or on any missing input. | dist/evidence bundle (manifest.json, SHA256SUMS and listed files) published with the GitHub release. |
@@ -188,7 +201,7 @@ Backups exist off-node and restore within the stated recovery-point bound. (QA �
 | ID | 범위 | 환경 | 릴리스 필수 | 실행 주체 | 요구사항 | 통과 기준 | 증거 |
 |---|---|---|---|---|---|---|---|
 | `tests/34-postgres-restore-verify.sh` | recovery | live-opt-in (`RESTORE_DRILL=1`) | 아니오 | run-all.sh, make test | A scratch CNPG cluster restores from object-store backups, schemas (and shop data) match the primary, and restore time (RTO) and recovery-point lag (RPO) are recorded. 참고: Mutating (creates and deletes a throwaway restore target); needs a worker node, so it cannot run on single-node Colima. | exit 0; SKIP (exit 0) only when RESTORE_DRILL is not 1; RPO_MAX_SECONDS default 900, RESTORE_TIMEOUT_SECONDS default 1200, MAX_NODE_MEM_PERCENT default 80. | stdout transcript with the recorded restore time and recovery-point lag. |
-| `tests/35-postgres-backup-copy-verify.sh` | recovery | live | 예 | run-all.sh, make test | The off-node backup copy is ready on a separate failure domain and holds byte-identical copies of settled backup objects. 참고: A restore straight from the copy is not exercised. | exit 0; COPY_LAG_MAX_SECONDS default 300; SKIP (exit 0) when seaweedfs.backupCopy is disabled. | stdout transcript. |
+| `tests/35-postgres-backup-copy-verify.sh` | recovery | live | 예 | run-all.sh, make test | The off-node backup copy is ready on a separate failure domain and holds byte-identical copies of settled backup objects. 참고: A restore straight from the copy is not exercised. | exit 0; COPY_LAG_MAX_SECONDS default 300; SKIP (exit 0) when seaweedfs.backupCopy is disabled; an extra backup path (manager-db before its first backup) with no settled object or base backup yet is skipped, while the main path must hold backups. | stdout transcript. |
 
 ### 범주: `upgrade`
 

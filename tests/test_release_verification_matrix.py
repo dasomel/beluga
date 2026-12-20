@@ -20,9 +20,11 @@ MAKEFILE = (
     "test:\n\tbash tests/run-all.sh\n\n"
     "validate:\n\t@echo \"Checking tests/01-live.sh is not run here...\"\n"
     "\tbash tests/02-static.sh\n\t$(MAKE) --no-print-directory dryrun\n\n"
-    "dryrun:\n\ttrue\n\nlint:\n\ttrue\n\npreflight:\n\ttrue\n"
+    "dryrun:\n\ttrue\n\nlint:\n\ttrue\n\npreflight:\n\ttrue\n\ncionly:\n\ttrue\n"
 )
-WORKFLOW = "jobs:\n  v:\n    steps:\n      - run: make validate\n      - run: make lint\n"
+WORKFLOW = ("jobs:\n  v:\n    steps:\n      - run: make validate\n      - run: make lint\n"
+            "      - name: ci only\n        run: |\n          set -e\n          make cionly\n")
+RELEASE = "jobs:\n  gate:\n    steps:\n      - run: make validate\n"
 QA = 'REQUIRED_CATEGORIES = {"functional", "security"}\n'
 
 
@@ -49,13 +51,16 @@ MATRIX = {
               invoked_by=["run-all.sh", "make test", "make validate", "CI"]),
         entry("make:validate", scope="static", environment="static", invoked_by=["CI", "manual"]),
         entry("make:dryrun", scope="static", environment="static", invoked_by=["make validate", "CI"]),
-        entry("make:preflight", invoked_by=["manual"]),
+        entry("make:preflight", release_critical=False, invoked_by=["manual"]),
+        entry("make:cionly", scope="static", environment="static", release_critical=False,
+              invoked_by=["CI"]),
     ],
 }
 
 
 class ReleaseVerificationMatrixTests(unittest.TestCase):
-    def build(self, matrix=None, run_all=RUN_ALL, makefile=MAKEFILE, extra_tests=(), docs=None):
+    def build(self, matrix=None, run_all=RUN_ALL, makefile=MAKEFILE, extra_tests=(), docs=None,
+              workflow=WORKFLOW):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -65,7 +70,8 @@ class ReleaseVerificationMatrixTests(unittest.TestCase):
             (root / "tests" / name).touch()
         (root / "tests/run-all.sh").write_text(run_all, encoding="utf-8")
         (root / "Makefile").write_text(makefile, encoding="utf-8")
-        (root / ".github/workflows/ci.yml").write_text(WORKFLOW, encoding="utf-8")
+        (root / ".github/workflows/ci.yml").write_text(workflow, encoding="utf-8")
+        (root / ".github/workflows/release.yml").write_text(RELEASE, encoding="utf-8")
         (root / gate.QA_REPORT).write_text(QA, encoding="utf-8")
         data = copy.deepcopy(MATRIX) if matrix is None else matrix
         (root / gate.MATRIX).write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
@@ -223,6 +229,125 @@ class ReleaseVerificationMatrixTests(unittest.TestCase):
     def test_run_all_claim_on_make_target(self):
         data = self.mutate(lambda d: self.find(d, "make:preflight").update(invoked_by=["run-all.sh"]))
         self.rejects(self.build(data), "make:preflight: invoked_by claims 'run-all.sh'")
+
+    # --- invoked_by counts only real execution (M2) ------------------------------------------
+    def claim_validate_for_live(self, makefile):
+        data = self.mutate(lambda d: self.find(d, "tests/01-live.sh").update(
+            invoked_by=["run-all.sh", "make test", "make validate", "CI"]))
+        return self.build(data, makefile=makefile)
+
+    def validate_line(self, line):
+        return MAKEFILE.replace("\tbash tests/02-static.sh\n", f"\tbash tests/02-static.sh\n\t{line}\n")
+
+    def test_validate_echo_line_does_not_count(self):
+        self.rejects(self.claim_validate_for_live(self.validate_line("echo bash tests/01-live.sh")),
+                     "tests/01-live.sh: invoked_by claims 'make validate'")
+
+    def test_validate_printf_line_does_not_count(self):
+        self.rejects(self.claim_validate_for_live(self.validate_line("@printf '%s' x && bash tests/01-live.sh")),
+                     "tests/01-live.sh: invoked_by claims 'make validate'")
+
+    def test_validate_dash_prefixed_line_does_not_count(self):
+        self.rejects(self.claim_validate_for_live(self.validate_line("-bash tests/01-live.sh")),
+                     "tests/01-live.sh: invoked_by claims 'make validate'")
+
+    def test_validate_or_true_line_does_not_count(self):
+        self.rejects(self.claim_validate_for_live(self.validate_line("bash tests/01-live.sh || true")),
+                     "tests/01-live.sh: invoked_by claims 'make validate'")
+
+    def test_validate_comment_line_does_not_count(self):
+        self.rejects(self.claim_validate_for_live(self.validate_line("# bash tests/01-live.sh")),
+                     "tests/01-live.sh: invoked_by claims 'make validate'")
+
+    def test_validate_mere_argument_does_not_count(self):
+        self.rejects(self.claim_validate_for_live(self.validate_line("python3 other.py tests/01-live.sh")),
+                     "tests/01-live.sh: invoked_by claims 'make validate'")
+
+    def test_validate_py_compile_does_not_count(self):
+        self.rejects(self.claim_validate_for_live(self.validate_line("python3 -m py_compile tests/01-live.sh")),
+                     "tests/01-live.sh: invoked_by claims 'make validate'")
+
+    def test_validate_real_execution_counts(self):
+        for line in ("bash tests/01-live.sh", "@python3 -m unittest tests/01-live.sh",
+                     "cd . && bash tests/01-live.sh > /dev/null"):
+            with self.subTest(line=line):
+                gate.check(self.claim_validate_for_live(self.validate_line(line)), docs=False)
+
+    def claim_ci_for_preflight(self, workflow):
+        data = self.mutate(lambda d: self.find(d, "make:preflight").update(invoked_by=["CI", "manual"]))
+        return self.build(data, workflow=workflow)
+
+    def test_ci_paths_filter_does_not_count(self):
+        workflow = "on:\n  push:\n    paths: ['make preflight']\n" + WORKFLOW
+        self.rejects(self.claim_ci_for_preflight(workflow), "make:preflight: invoked_by claims 'CI'")
+
+    def test_ci_step_name_does_not_count(self):
+        workflow = WORKFLOW + "      - name: make preflight\n        run: make lint\n"
+        self.rejects(self.claim_ci_for_preflight(workflow), "make:preflight: invoked_by claims 'CI'")
+
+    def test_ci_run_comment_does_not_count(self):
+        workflow = WORKFLOW + "      - run: |\n          # make preflight\n          make lint  # make preflight\n"
+        self.rejects(self.claim_ci_for_preflight(workflow), "make:preflight: invoked_by claims 'CI'")
+
+    def test_ci_echo_in_run_does_not_count(self):
+        workflow = WORKFLOW + "      - run: echo make preflight\n"
+        self.rejects(self.claim_ci_for_preflight(workflow), "make:preflight: invoked_by claims 'CI'")
+
+    def test_ci_yaml_comment_does_not_count(self):
+        workflow = "# make preflight\n" + WORKFLOW
+        self.rejects(self.claim_ci_for_preflight(workflow), "make:preflight: invoked_by claims 'CI'")
+
+    def test_ci_run_execution_counts(self):
+        workflow = WORKFLOW + "      - run: |\n          set -e\n          make -C . preflight\n"
+        gate.check(self.claim_ci_for_preflight(workflow), docs=False)
+
+    def test_ci_path_executed_through_workflow_make_target(self):
+        makefile = MAKEFILE.replace("cionly:\n\ttrue\n", "cionly:\n\tbash tests/01-live.sh\n")
+        self.rejects(self.build(makefile=makefile), "tests/01-live.sh: invoked_by omits 'CI'")
+
+    # --- release_critical has one definition (M1) --------------------------------------------
+    def test_live_opt_in_cannot_be_release_critical(self):
+        data = self.mutate(lambda d: self.find(d, "tests/01-live.sh").update(
+            environment="live-opt-in", opt_in="FLAG=1"))
+        self.rejects(self.build(data), "tests/01-live.sh: release_critical must be false for a live-opt-in")
+
+    def test_ci_only_target_is_not_release_critical(self):
+        data = self.mutate(lambda d: self.find(d, "make:cionly").update(release_critical=True))
+        self.rejects(self.build(data), "make:cionly: release_critical must be false")
+
+    def test_release_workflow_target_is_release_critical(self):
+        data = self.mutate(lambda d: self.find(d, "make:validate").update(release_critical=False))
+        self.rejects(self.build(data), "make:validate: release_critical must be true")
+
+    def test_sub_make_of_release_target_is_release_critical(self):
+        data = self.mutate(lambda d: self.find(d, "make:dryrun").update(release_critical=False))
+        self.rejects(self.build(data), "make:dryrun: release_critical must be true")
+
+    def test_run_all_live_test_is_release_critical(self):
+        data = self.mutate(lambda d: self.find(d, "tests/01-live.sh").update(release_critical=False))
+        self.rejects(self.build(data), "tests/01-live.sh: release_critical must be true")
+
+    def test_documented_release_step_is_release_critical(self):
+        makefile = MAKEFILE + "\nrelease-preflight:\n\ttrue\n"
+        data = self.mutate(lambda d: d["verifications"].append(
+            entry("make:release-preflight", release_critical=False)))
+        self.rejects(self.build(data, makefile=makefile), "make:release-preflight: release_critical must be true")
+
+    # --- Make target parsing (L6) ------------------------------------------------------------
+    def test_phony_only_target_rejected(self):
+        makefile = ".PHONY: ghost\n" + MAKEFILE
+        data = self.mutate(lambda d: d["verifications"].append(entry("make:ghost", release_critical=False)))
+        self.rejects(self.build(data, makefile=makefile), "make:ghost: Make target does not exist")
+
+    def test_assignment_is_not_a_target(self):
+        for assignment in ("ghost ::= v", "ghost := v", "ghost:=v", "ghost ?= v"):
+            with self.subTest(assignment=assignment):
+                makefile = f"{assignment}\n" + MAKEFILE
+                data = self.mutate(lambda d: d["verifications"].append(entry("make:ghost", release_critical=False)))
+                self.rejects(self.build(data, makefile=makefile), "make:ghost: Make target does not exist")
+
+    def test_double_colon_rule_is_a_target(self):
+        self.assertEqual(gate.targets_of("ghost:: dep\n\ttrue\nx ::= 1\n"), {"ghost"})
 
     # --- categories and gaps ----------------------------------------------------------------
     def test_unknown_category(self):

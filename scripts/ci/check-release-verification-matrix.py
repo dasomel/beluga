@@ -9,14 +9,23 @@ run any verification and says nothing about live results.
    not symlinks); make:<target> ids are Makefile targets; ids are unique.
 2. Fields are closed: required fields present, no unknown field, enums respected; `opt_in` is
    required for, and only allowed on, environment live-opt-in; release_critical is a bool.
-3. invoked_by matches reality: `run-all.sh` and `make test` exactly when tests/run-all.sh invokes
-   the script (parsed like check-run-all-completeness.py); `make validate` exactly when the
-   validate recipe runs the path (or `$(MAKE) <target>`); `CI` exactly when `make validate` runs it
-   or a .github/workflows file names the path (or `make <target>`).
-4. Categories: the QA report's REQUIRED_CATEGORIES are all present; every category has a
+3. invoked_by matches real execution: `run-all.sh` and `make test` exactly when tests/run-all.sh
+   invokes the script (parsed like check-run-all-completeness.py); `make validate` exactly when a
+   command line of the validate recipe (or of a target it runs through prerequisites or
+   `$(MAKE) <target>`) executes the path or target; `CI` exactly when a `run:` script of a
+   .github/workflows step executes it, directly or through `make <target>`. Only executing command
+   lines count: echo/printf lines, Make lines with a leading `-`, lines ending in `|| true`,
+   comments, workflow `paths:` filters and step names do not. A path is executed when it is the
+   command, the script of bash/sh/python3, or a `python3 -m unittest` argument.
+4. release_critical follows one definition: true exactly when the entry is executed on the
+   default release path and is not live-opt-in. The release path is every target and path that
+   a release.yml `run:` script executes (lint, validate, release-evidence, release-evidence-verify)
+   plus the documented manual live steps RELEASE_STEPS (release-preflight, and test, which runs
+   tests/run-all.sh).
+5. Categories: the QA report's REQUIRED_CATEGORIES are all present; every category has a
    description and a qa_category from REQUIRED_CATEGORIES; entries name known categories; every
    category has an entry or a gaps record, never both.
-5. The table between the GENERATED MATRIX markers in docs/release-verification-matrix.md and
+6. The table between the GENERATED MATRIX markers in docs/release-verification-matrix.md and
    -ko.md equals `--render` output (`--lang ko` for the Korean doc).
 
 Usage: check-release-verification-matrix.py [--render [--lang en|ko]]
@@ -27,6 +36,7 @@ import argparse
 import ast
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -56,8 +66,14 @@ INVOKERS = ("run-all.sh", "make validate", "make test", "manual", "CI")
 
 NUMBERED = re.compile(r"[0-9]{2}-.+\.sh")
 INVOCATION = re.compile(r'^\s*bash\s+"\$\{SCRIPT_DIR\}/([^"$]+)"\s*(?:#.*)?$')
-TARGET = re.compile(r"^([A-Za-z0-9_][A-Za-z0-9_.-]*)\s*:(?!=)", re.MULTILINE)
-ECHO = re.compile(r"""\b(?:echo|printf)\s+(?:"[^"]*"|'[^']*')""")
+# A rule line `name: deps` or `name:: deps`; never an assignment `name := v` or `name ::= v`.
+RULE = re.compile(r"^([A-Za-z0-9_][A-Za-z0-9_.-]*)[ \t]*:(?!:?=):?(.*)$", re.MULTILINE)
+RELEASE_WORKFLOW = "release.yml"
+# Documented manual live release steps (docs/release-verification-matrix.md "How release readiness
+# is decided today"); release.yml does not run them, so they are named here.
+RELEASE_STEPS = ("release-preflight", "test")
+INTERPRETERS = {"bash", "sh", "python3", "python"}
+LEADING_WORDS = {"do", "then", "else", "exec", "time", "command", "{", "("}
 
 
 class MatrixError(ValueError):
@@ -96,28 +112,143 @@ def run_all_invocations(root: Path) -> set[str]:
     return invoked
 
 
-def recipe(makefile: str, target: str) -> str:
-    """Executable recipe text of one target (continuations joined; comments and echo text dropped)."""
-    out: list[str] = []
+def targets_of(makefile: str) -> set[str]:
+    return {m.group(1) for m in RULE.finditer(makefile)}
+
+
+def _tokens(segment: str) -> list[str]:
+    try:
+        return shlex.split(segment, comments=False, posix=True)
+    except ValueError:
+        return segment.split()
+
+
+def executed(lines: list[str], make_prefix: bool) -> tuple[set[str], set[str]]:
+    """(paths, make targets) that these command lines execute; see rule 3 of the module doc."""
+    paths: set[str] = set()
+    makes: set[str] = set()
+    for raw in lines:
+        line = raw.strip()
+        if make_prefix:
+            prefix = re.match(r"[@+-]*", line).group(0)
+            if "-" in prefix:
+                continue
+            line = line[len(prefix):].strip()
+        if not line or line.startswith("#") or re.search(r"\|\|\s*true\s*$", line):
+            continue
+        first = _tokens(line)[:1]
+        if first and first[0] in ("echo", "printf"):
+            continue
+        for segment in re.split(r"&&|\|\||;|\|", line):
+            words = _tokens(segment)
+            while words and (words[0] in LEADING_WORDS or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[0])):
+                words = words[1:]
+            if not words:
+                continue
+            head = words[0]
+            if head in ("make", "$(MAKE)"):
+                makes.update(w for w in words[1:] if not w.startswith("-") and "=" not in w)
+            elif head in INTERPRETERS:
+                rest = words[1:]
+                if rest[:2] == ["-m", "unittest"]:
+                    paths.update(w for w in rest[2:] if not w.startswith("-"))
+                elif "-m" not in rest and "-c" not in rest:
+                    script = [w for w in rest if not w.startswith("-")][:1]
+                    paths.update(script)
+            else:
+                paths.add(head)
+    return paths, makes
+
+
+def recipe_lines(makefile: str, target: str) -> tuple[list[str], list[str]]:
+    """(recipe command lines, prerequisites) of one target, continuations joined."""
+    lines: list[str] = []
+    deps: list[str] = []
     active = False
     for line in re.sub(r"\\\n[ \t]*", " ", makefile).splitlines():
         if line.startswith("\t"):
-            if active and not line.strip().startswith("#"):
-                out.append(ECHO.sub(" ", line.strip()))
+            if active:
+                lines.append(line)
             continue
         if line.strip() and not line.lstrip().startswith("#"):
-            match = TARGET.match(line)
+            match = RULE.match(line)
             active = bool(match and match.group(1) == target)
-    return "\n".join(out)
+            if active:
+                deps += [d for d in match.group(2).split("#")[0].split() if d != "|"]
+    return lines, deps
 
 
-def mentions(text: str, path: str) -> bool:
-    return re.search(rf"(?<![\w/.-]){re.escape(path)}(?![\w.-])", text) is not None
+def closure(makefile: str, targets, seen: set[str] | None = None) -> tuple[set[str], set[str]]:
+    """Paths and targets executed when `make <target>` runs (prerequisites and sub-makes followed)."""
+    seen = set() if seen is None else seen
+    paths: set[str] = set()
+    reached: set[str] = set()
+    for target in targets:
+        if target in seen:
+            continue
+        seen.add(target)
+        lines, deps = recipe_lines(makefile, target)
+        found, makes = executed(lines, make_prefix=True)
+        paths |= found
+        for sub in [*deps, *makes]:
+            reached.add(sub)
+            sub_paths, sub_reached = closure(makefile, [sub], seen)
+            paths |= sub_paths
+            reached |= sub_reached
+    return paths, reached
 
 
-def make_call(text: str, target: str, sub_make: bool) -> bool:
-    prefix = r"\$\(MAKE\)(?:\s+-\S+)*" if sub_make else r"(?<![\w$(-])make(?:\s+-\S+)*"
-    return re.search(rf"{prefix}\s+{re.escape(target)}(?![\w.-])", text) is not None
+def workflow_runs(path: Path) -> list[str]:
+    """Command lines of every step `run:` script (comment lines dropped)."""
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    lines: list[str] = []
+    jobs = doc.get("jobs") if isinstance(doc, dict) else None
+    for job in (jobs.values() if isinstance(jobs, dict) else []):
+        for step in (job.get("steps") if isinstance(job, dict) else None) or []:
+            run = step.get("run") if isinstance(step, dict) else None
+            if isinstance(run, str):
+                for line in re.sub(r"\\\n[ \t]*", " ", run).splitlines():
+                    lines.append(re.sub(r"(?:^|\s)#.*$", "", line))
+    return lines
+
+
+class Execution:
+    """What actually executes each path/target: make validate, make test, CI, the release path."""
+
+    def __init__(self, root: Path, makefile: str, run_all: set[str]):
+        self.run_all = run_all
+        self.validate_paths, self.validate_targets = closure(makefile, ["validate"])
+        test_paths, _ = closure(makefile, ["test"])
+        self.test_runs_all = RUN_ALL in test_paths
+        ci_paths: set[str] = set()
+        ci_targets: set[str] = set()
+        release_paths: set[str] = set()
+        release_targets: set[str] = set(RELEASE_STEPS)
+        for path in sorted((root / ".github/workflows").glob("*.y*ml")):
+            paths, makes = executed(workflow_runs(path), make_prefix=False)
+            ci_paths |= paths
+            ci_targets |= makes
+            if path.name == RELEASE_WORKFLOW:
+                release_paths |= paths
+                release_targets |= makes
+        sub_paths, sub_targets = closure(makefile, sorted(ci_targets))
+        self.ci_paths, self.ci_targets = ci_paths | sub_paths, ci_targets | sub_targets
+        sub_paths, sub_targets = closure(makefile, sorted(release_targets))
+        self.release_targets = release_targets | sub_targets
+        self.release_paths = release_paths | sub_paths
+        if RUN_ALL in self.release_paths:
+            self.release_paths |= run_all
+
+    def facts(self, vid: str) -> dict[str, bool]:
+        if vid.startswith("make:"):
+            target = vid[5:]
+            return {"run-all.sh": False, "make test": False,
+                    "make validate": target in self.validate_targets,
+                    "CI": target in self.ci_targets, "release": target in self.release_targets}
+        in_run_all = vid in self.run_all
+        return {"run-all.sh": in_run_all, "make test": in_run_all and self.test_runs_all,
+                "make validate": vid in self.validate_paths,
+                "CI": vid in self.ci_paths, "release": vid in self.release_paths}
 
 
 def safe_file(root: Path, rel: str) -> bool:
@@ -173,12 +304,8 @@ def check(root: Path = REPO_ROOT, docs: bool = True) -> dict:
             err(f"category {name}: qa_category {spec.get('qa_category')!r} is not a QA report category")
 
     makefile = (root / "Makefile").read_text(encoding="utf-8")
-    targets = set(TARGET.findall(makefile))
-    validate = recipe(makefile, "validate")
-    test_runs_all = mentions(recipe(makefile, "test"), RUN_ALL)
-    run_all = run_all_invocations(root)
-    workflows = "\n".join(p.read_text(encoding="utf-8")
-                          for p in sorted((root / ".github/workflows").glob("*.y*ml")))
+    targets = targets_of(makefile)
+    execution = Execution(root, makefile, run_all_invocations(root))
     numbered = {p.relative_to(root).as_posix() for p in (root / "tests").glob("[0-9][0-9]-*.sh")
                 if p.is_file()}
 
@@ -243,20 +370,22 @@ def check(root: Path = REPO_ROOT, docs: bool = True) -> dict:
             err(f"{vid}: invoked_by has duplicates")
         claims = set(invoked_by)
 
-        if is_make:
-            in_run_all = False
-            in_validate = make_call(validate, vid[5:], sub_make=True)
-            in_workflow = make_call(workflows, vid[5:], sub_make=False)
-        else:
-            in_run_all = vid in run_all
-            in_validate = mentions(validate, vid)
-            in_workflow = mentions(workflows, vid)
+        fact = execution.facts(vid)
         facts = {
-            "run-all.sh": (in_run_all, "tests/run-all.sh invokes it"),
-            "make test": (in_run_all and test_runs_all, "make test runs it through tests/run-all.sh"),
-            "make validate": (in_validate, "the make validate recipe runs it"),
-            "CI": (in_validate or in_workflow, "make validate or a .github/workflows file runs it"),
+            "run-all.sh": (fact["run-all.sh"], "tests/run-all.sh invokes it"),
+            "make test": (fact["make test"], "make test runs it through tests/run-all.sh"),
+            "make validate": (fact["make validate"], "a make validate command line executes it"),
+            "CI": (fact["CI"], "a .github/workflows run: script executes it (directly or via make)"),
         }
+        critical = entry.get("release_critical")
+        if isinstance(critical, bool):
+            expected = fact["release"] and environment != "live-opt-in"
+            if critical and environment == "live-opt-in":
+                err(f"{vid}: release_critical must be false for a live-opt-in entry (it SKIPs by default)")
+            elif critical != expected:
+                why = "it is executed on the default release path" if expected else \
+                    "it is not executed on the default release path (release.yml or RELEASE_STEPS)"
+                err(f"{vid}: release_critical must be {str(expected).lower()}: {why}")
         for name, (actual, why) in facts.items():
             if name in claims and not actual:
                 err(f"{vid}: invoked_by claims {name!r}, but it is not true that {why}")
