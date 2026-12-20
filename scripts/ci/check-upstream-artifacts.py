@@ -295,6 +295,10 @@ HELM_LINES = (
      'helm template beluga-platform "${BELUGA_ROOT}/gitops/charts/beluga-platform" "${PLATFORM_EXTRA_VALUES[@]}" --namespace platform-system | kubectl apply -f - || true'),
     ('scripts/gitops/01-argocd-bootstrap.sh',
      'helm template beluga-data "${BELUGA_ROOT}/gitops/charts/beluga-data" --set baseDomain="${BASE_DOMAIN:-local.beluga.internal}" --namespace storage "${DATA_PROFILE_VALUES[@]}" | kubectl apply -f - || true'),
+    # D-NP-RESTART-1 (#737): render-only check of the same local chart and values array as the apply above, one
+    # template, to a FETCH_DIR file (nothing applied); decides whether a namespace's default-deny-all is expected.
+    ('scripts/gitops/01-argocd-bootstrap.sh',
+     'helm template beluga-platform "${BELUGA_ROOT}/gitops/charts/beluga-platform" "${PLATFORM_EXTRA_VALUES[@]}" --namespace platform-system --show-only="templates/$1" > "${FETCH_DIR}/deny-$1" || rc=$?'),
 )
 
 

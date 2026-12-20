@@ -148,7 +148,10 @@ only on a cluster without Cilium: without the two CiliumNetworkPolicies the deny
 GitHub, so `false` renders no argocd policy at all.
 
 Order: the allows are ArgoCD sync-wave -3, `default-deny-all` -2. The bootstrap applies the rendered chart with
-`kubectl apply` (no waves) after `install.yaml`, so on a new cluster all policies land together.
+`kubectl apply` (no waves) after `install.yaml`, so on a new cluster all policies land together. ArgoCD is already
+running by then, so the bootstrap next restarts the workloads whose pods predate `default-deny-all`, in the order
+below, before it applies the root Application (#737, `restart_predating_deny` in `scripts/common/deny-restart.sh`);
+a failure is listed at the end of the bootstrap and fails `make up`.
 
 ## Rollout and restart order
 
@@ -158,7 +161,10 @@ Order: the allows are ArgoCD sync-wave -3, `default-deny-all` -2. The bootstrap 
    `kubectl -n argocd get applications` until all three show `Synced` at the new revision with a fresh
    `status.reconciledAt`. If that fails, go to [Recovery](#recovery-without-argocd) now.
 2. Restart one workload at a time, waiting for each rollout, non-critical first and the GitOps path last, so a
-   missing start-up flow is found while the sync path still works:
+   missing start-up flow is found while the sync path still works. Scripted form (restarts only workloads with a
+   pod older than `default-deny-all`, waits for each rollout, stops at the first failure; a re-run restarts
+   nothing): `KUBECONFIG=/tmp/beluga-kubeconfig.yaml bash scripts/gitops/restart-predating-deny.sh argocd`. It does
+   not run the refresh below. The order (single source `scripts/common/deny-restart.sh`, also read by tests/44):
    `deployment/argocd-dex-server`, `deployment/argocd-notifications-controller`,
    `deployment/argocd-applicationset-controller`, `deployment/argocd-server` (then log in through
    `https://argocd.<baseDomain>`), `deployment/argocd-redis` (cache loss only; proves `secret-init`),

@@ -28,6 +28,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/../scripts/common/logging.sh"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../scripts/common/deny-restart.sh"
 SOURCE_KUBECONFIG="${KUBECONFIG:-${SCRIPT_DIR}/../.kube/config}"
 if [[ ! -f "${SOURCE_KUBECONFIG}" ]]; then log_error "kubeconfig not found: ${SOURCE_KUBECONFIG}"; exit 2; fi
 # Isolate the kubeconfig before touching shared infrastructure (same as tests/39-42).
@@ -43,7 +45,8 @@ KC_HOST="keycloak.iam.svc.cluster.local"
 WEBHOOK_SVC="cert-manager-webhook.cert-manager.svc.cluster.local"
 TMP_CERT="tmp-netpol-check"
 PROBES=("default cm-netpol-default" "${NS} cm-netpol-plain" "${NS} cm-netpol-standin")
-DEPLOYMENTS=(cert-manager cert-manager-cainjector cert-manager-webhook)
+# Restart order, webhook last: the single source shared with scripts/gitops/restart-predating-deny.sh (#737).
+DEPLOYMENTS=("${DENY_RESTART_ORDER_CERT_MANAGER[@]#deployment/}")
 ISSUE_WAIT_SECONDS="${ISSUE_WAIT_SECONDS:-120}"
 PF_PID=""
 
@@ -162,7 +165,7 @@ for deploy in "${DEPLOYMENTS[@]}"; do
     started="$(kubectl -n "${NS}" get pod "${pod}" -o jsonpath='{.status.startTime}')"
     # RFC 3339 UTC timestamps of the same form compare lexically.
     if [[ "${started}" < "${DENY_CREATED}" ]]; then
-      log_error "${pod} started ${started}, before default-deny-all (${DENY_CREATED}): its start-up API calls predate the deny. 'kubectl -n ${NS} rollout restart deployment/${deploy}' (restart the webhook last; cert-manager object writes fail while it has no Ready replica), wait for the rollout, then re-run."
+      log_error "${pod} started ${started}, before default-deny-all (${DENY_CREATED}): its start-up API calls predate the deny. 'kubectl -n ${NS} rollout restart deployment/${deploy}' (restart the webhook last; cert-manager object writes fail while it has no Ready replica), wait for the rollout, then re-run (scripted: KUBECONFIG=<isolated> bash scripts/gitops/restart-predating-deny.sh ${NS})."
       exit 1
     fi
     if [[ "${started}" > "${NEWEST_START}" ]]; then NEWEST_START="${started}"; fi
