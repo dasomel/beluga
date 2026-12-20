@@ -10,6 +10,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -410,7 +411,7 @@ class PreflightMetaTests(Base):
                 self.assertEqual(self.execs.calls, [])
 
 
-class FromResultsTests(Base):
+class FromResultsBase(Base):
     def recorded(self, **kw):
         self.assertIn(self.go(**kw), (0, 1))
         return self.out / "results.json"
@@ -420,6 +421,15 @@ class FromResultsTests(Base):
         with contextlib.redirect_stdout(self.stdout), contextlib.redirect_stderr(self.stderr):
             return ar.from_results(str(path), str(out_dir) if out_dir else None, matrix_loader=matrix)
 
+    def write_mutated(self, mutate):
+        path = self.recorded()
+        data = json.loads(path.read_text())
+        mutate(data)
+        path.write_text(json.dumps(data))
+        return path
+
+
+class FromResultsTests(FromResultsBase):
     def test_round_trip_is_identical(self):
         path = self.recorded(execs=FakeExec(codes={"tests/02-authz.sh": 2}, logs={"tests/01-health.sh": "SKIP x\n"}))
         qa_input = (self.out / "qa-input.json").read_text()
@@ -437,13 +447,6 @@ class FromResultsTests(Base):
         self.assertEqual(self.rerender(path, other), 1)
         self.assertEqual((other / "qa-report.md").read_text(), report)
         self.assertIn("PREFLIGHT_META not supplied", report)
-
-    def write_mutated(self, mutate):
-        path = self.recorded()
-        data = json.loads(path.read_text())
-        mutate(data)
-        path.write_text(json.dumps(data))
-        return path
 
     def test_malformed_inputs_exit_2(self):
         def entry_of(d, vid):
@@ -503,10 +506,230 @@ class FromResultsTests(Base):
             self.assertEqual(self.rerender(path), 2)
         self.assertEqual(self.rerender(self.dir / "nope.json"), 2)
 
+    def test_unknown_schema_is_rejected_clearly(self):
+        for schema in ("beluga-acceptance-results/v3", "beluga-acceptance-results/v0", 2):
+            with self.subTest(schema=schema):
+                self.out = self.dir / f"schema-{schema}".replace("/", "-")
+                path = self.write_mutated(lambda d: d.update(schema=schema))
+                self.assertEqual(self.rerender(path), 2)
+                self.assertIn(f"unknown schema {schema!r}", self.stderr.getvalue())
+
     def test_from_results_rejects_run_options(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
             ar.main(["--from-results", "x.json", "--owner", "me"])
         self.assertEqual(cm.exception.code, 2)
+
+
+class PreflightMetaFileTests(FromResultsBase):
+    """--from-results re-checks the preflight against the meta file itself (schema v2, review Low 1/3)."""
+
+    def drift_report(self, text="drift report\n"):
+        report = self.dir / "drift-report.json"
+        report.write_text(text)
+        return str(report)
+
+    def recorded_with_drift(self):
+        report = self.drift_report()
+        path = self.recorded(preflight_meta=self.meta(drift_report=report))
+        return path, Path(report)
+
+    def check(self):
+        return {c["name"]: c for c in json.loads((self.out / "qa-input.json").read_text())["checks"]}[
+            "make:release-preflight"]
+
+    def test_v2_records_meta_and_drift_report_hashes_and_round_trips(self):
+        path, report = self.recorded_with_drift()
+        r = json.loads(path.read_text())
+        self.assertEqual(r["schema"], "beluga-acceptance-results/v2")
+        meta = r["preflight_meta"]
+        self.assertEqual(meta["sha256"], hashlib.sha256(Path(meta["path"]).read_bytes()).hexdigest())
+        self.assertEqual(meta["drift_report_sha256"], hashlib.sha256(report.read_bytes()).hexdigest())
+        qa_input = (self.out / "qa-input.json").read_text()
+        other = self.dir / "rerender"
+        self.assertEqual(self.rerender(path, other), 0)
+        self.assertEqual((other / "qa-input.json").read_text(), qa_input, "verified from the file: no note")
+        self.assertIn("preflight meta and drift report verified from", self.stdout.getvalue())
+        self.assertNotIn("stored fields only", self.stdout.getvalue())
+
+    def test_drift_report_hash_absent_when_the_file_is_missing(self):
+        path = self.recorded()  # the default meta names a drift report that does not exist
+        self.assertIsNone(json.loads(path.read_text())["preflight_meta"]["drift_report_sha256"])
+        self.assertEqual(self.rerender(path), 0)
+        self.assertIn("no drift report sha256 recorded", self.stdout.getvalue())
+
+    def test_meta_file_tampered_fails_closed(self):
+        path = self.recorded()
+        meta_path = Path(json.loads(path.read_text())["preflight_meta"]["path"])
+        meta_path.write_text(meta_path.read_text() + " ")
+        self.assertEqual(self.rerender(path), 2)
+        self.assertIn("the meta file changed after the run", self.stderr.getvalue())
+
+    def test_drift_report_tampered_fails_closed(self):
+        path, report = self.recorded_with_drift()
+        report.write_text("edited\n")
+        self.assertEqual(self.rerender(path), 2)
+        err = self.stderr.getvalue()
+        self.assertIn("drift report", err)
+        self.assertIn("sha256 mismatch", err)
+        self.assertNotIn(hashlib.sha256(b"edited\n").hexdigest(), err, "no hash of the file now at the path")
+
+    def test_drift_report_recorded_but_missing_is_marked(self):
+        path, report = self.recorded_with_drift()
+        report.unlink()
+        other = self.dir / "rerender"
+        self.assertEqual(self.rerender(path, other), 0)
+        self.assertIn(ar.DRIFT_MISSING_NOTE, self.stdout.getvalue())
+        evidence = json.loads((other / "qa-input.json").read_text())["checks"][0]["evidence"]
+        self.assertTrue(evidence.endswith(" [drift report not available, not re-checked]"), evidence)
+        self.assertNotIn("stored fields only", evidence)
+        self.assertIn(ar.DRIFT_MISSING_NOTE, (other / "qa-report.md").read_text())
+
+    def point_meta_at(self, path, target):
+        data = json.loads(path.read_text())
+        data["preflight_meta"]["path"] = str(target)
+        next(e for e in data["entries"] if e["id"] == "make:release-preflight")["log"] = str(target)
+        path.write_text(json.dumps(data))
+
+    def test_meta_path_that_is_a_directory_fails_closed(self):
+        path = self.recorded()
+        target = self.dir / "a-directory"
+        target.mkdir()
+        self.point_meta_at(path, target)
+        self.assertEqual(self.rerender(path), 2)
+        self.assertIn("not a regular file", self.stderr.getvalue())
+        self.assertNotIn("stored fields only", self.stdout.getvalue())
+
+    def rerender_in_subprocess(self, path):
+        """--from-results in a child with a timeout, so a read that blocks fails the test instead of hanging it."""
+        code = ("import importlib.util, sys\n"
+                f"spec = importlib.util.spec_from_file_location('t', {str(Path(__file__).resolve())!r})\n"
+                "t = importlib.util.module_from_spec(spec); spec.loader.exec_module(t)\n"
+                f"sys.exit(t.ar.from_results({str(path)!r}, matrix_loader=t.matrix))\n")
+        return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs os.mkfifo")
+    def test_fifo_paths_fail_closed_without_hanging(self):
+        def meta_fifo(path):
+            fifo = self.dir / "meta.fifo"
+            os.mkfifo(fifo)
+            self.point_meta_at(path, fifo)
+
+        def drift_fifo(path):
+            report = Path(json.loads(path.read_text())["preflight_meta"]["drift_report"])
+            report.unlink()
+            os.mkfifo(report)
+
+        def log_fifo(path):
+            log = path.parent / "logs/01-health.log"
+            log.unlink()
+            os.mkfifo(log)
+
+        for name, swap in (("meta", meta_fifo), ("drift", drift_fifo), ("log", log_fifo)):
+            with self.subTest(fifo=name):
+                self.dir = Path(tempfile.mkdtemp(dir=self.tmp.name))
+                self.out = self.dir / "out"
+                path, _ = self.recorded_with_drift()
+                swap(path)
+                proc = self.rerender_in_subprocess(path)
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertIn("not a regular file", proc.stderr)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs os.mkfifo")
+    def test_preflight_meta_fifo_in_run_mode_exits_2(self):
+        fifo = self.dir / "meta.fifo"
+        os.mkfifo(fifo)
+        self.assertEqual(self.go(preflight_meta=str(fifo)), 2)
+        self.assertIn("not a regular file", self.stderr.getvalue())
+        self.assertEqual(self.execs.calls, [])
+
+    def rewrite_consistently(self, path, **meta_overrides):
+        """Swap in a meta file with a bad verdict, and edit results.json so every stored field (hash, result,
+        reason, preflight_meta) still agrees with itself: only the file can show the bad verdict."""
+        data = json.loads(path.read_text())
+        stored = data["preflight_meta"]
+        meta_path = Path(stored["path"])
+        meta = json.loads(meta_path.read_text())
+        meta.update(meta_overrides)
+        meta_path.write_text(json.dumps(meta))
+        stored["sha256"] = hashlib.sha256(meta_path.read_bytes()).hexdigest()
+        pf = next(e for e in data["entries"] if e["id"] == "make:release-preflight")
+        pf["log_sha256"] = stored["sha256"]
+        path.write_text(json.dumps(data))
+
+    def test_meta_file_with_a_bad_verdict_fails_closed(self):
+        for field, value in (("release_rev", "f" * 40), ("result", "FAIL"), ("server", "https://x:6443")):
+            with self.subTest(field=field):
+                self.out = self.dir / f"bad-{field}"
+                path = self.recorded()
+                self.rewrite_consistently(path, **{field: value})
+                self.assertEqual(self.rerender(path), 2)
+                self.assertIn(f"preflight_meta.{field}", self.stderr.getvalue())
+
+    def test_verdict_rederived_from_the_file_not_the_stored_fields(self):
+        path = self.recorded()
+        # the file says FAIL; results.json is edited so its stored fields claim a PASS recorded from that file
+        self.rewrite_consistently(path, result="FAIL")
+        data = json.loads(path.read_text())
+        orig = ar.META_COPIED
+        ar.META_COPIED = tuple(k for k in orig if k != "result")  # isolate the verdict re-derivation
+        try:
+            self.assertEqual(self.rerender(path), 2)
+        finally:
+            ar.META_COPIED = orig
+        self.assertEqual(data["preflight_meta"]["result"], "PASS")
+        self.assertIn("re-derived from the meta file", self.stderr.getvalue())
+
+    def test_meta_file_missing_is_marked_stored_fields_only(self):
+        path = self.recorded()
+        Path(json.loads(path.read_text())["preflight_meta"]["path"]).unlink()
+        other = self.dir / "rerender"
+        self.assertEqual(self.rerender(path, other), 0)
+        self.assertIn(ar.STORED_ONLY_NOTE, self.stdout.getvalue())
+        check = self.check()
+        self.assertEqual(check["result"], "pass")
+        self.assertIn("preflight verified from stored fields only (meta file not available)",
+                      json.loads((other / "qa-input.json").read_text())["checks"][0]["evidence"])
+        self.assertIn("stored fields only", (other / "qa-report.md").read_text())
+
+    def test_meta_file_missing_still_checks_the_stored_fields(self):
+        path = self.write_mutated(lambda d: d["preflight_meta"].update(context="other"))
+        Path(json.loads(path.read_text())["preflight_meta"]["path"]).unlink()
+        self.assertEqual(self.rerender(path), 2)
+
+    def as_v1(self, path):
+        data = json.loads(path.read_text())
+        data["schema"] = "beluga-acceptance-results/v1"
+        del data["preflight_meta"]["drift_report_sha256"]
+        path.write_text(json.dumps(data))
+
+    def test_v1_results_are_accepted_and_marked_when_the_meta_file_is_gone(self):
+        path = self.recorded()
+        self.as_v1(path)
+        Path(json.loads(path.read_text())["preflight_meta"]["path"]).unlink()
+        other = self.dir / "rerender"
+        self.assertEqual(self.rerender(path, other), 0)
+        out = self.stdout.getvalue()
+        self.assertIn("schema beluga-acceptance-results/v1", out)
+        self.assertIn(ar.STORED_ONLY_NOTE, json.loads((other / "qa-input.json").read_text())["checks"][0]["evidence"])
+
+    def test_v1_results_with_the_meta_file_present_are_verified_from_it(self):
+        path = self.recorded()
+        qa_input = (self.out / "qa-input.json").read_text()
+        self.as_v1(path)
+        other = self.dir / "rerender"
+        self.assertEqual(self.rerender(path, other), 0)
+        self.assertEqual((other / "qa-input.json").read_text(), qa_input)
+        self.assertIn("no drift report sha256 recorded", self.stdout.getvalue())
+
+    def test_v1_needs_v1_fields_and_v2_needs_v2_fields(self):
+        path = self.write_mutated(lambda d: d.update(schema="beluga-acceptance-results/v1"))
+        self.assertEqual(self.rerender(path), 2, "v1 with the v2-only drift_report_sha256 field")
+        self.out = self.dir / "v2-without"
+        path = self.write_mutated(lambda d: d["preflight_meta"].pop("drift_report_sha256"))
+        self.assertEqual(self.rerender(path), 2, "v2 without drift_report_sha256")
+        self.out = self.dir / "bad-drift-sha"
+        path = self.write_mutated(lambda d: d["preflight_meta"].update(drift_report_sha256="abc"))
+        self.assertEqual(self.rerender(path), 2)
 
 
 class DefaultExecutorTests(unittest.TestCase):
@@ -585,6 +808,23 @@ class CliAndRepoTests(unittest.TestCase):
                 with self.assertRaises(SystemExit) as cm:
                     ar.main(argv, run=FakeRunner(), exec_test=FakeExec())
                 self.assertEqual(cm.exception.code, 2)
+
+    def test_help_says_omitting_preflight_meta_always_exits_1(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as cm:
+            ar.main(["--help"])
+        self.assertEqual(cm.exception.code, 0)
+        text = " ".join(out.getvalue().split())
+        self.assertIn("Without --preflight-meta (PREFLIGHT_META) the exit is always 1", text)
+        self.assertIn("omitting it always gives exit 1", text)
+        self.assertIn("Omitting PREFLIGHT_META always ends in exit 1", ar.__doc__)
+        makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+        self.assertIn("PREFLIGHT_META", makefile.splitlines()[18], "make help line for acceptance-report")
+        self.assertIn("exit 1", makefile.splitlines()[18])
+        for doc in ("docs/quality-assurance-en.md", "docs/release-verification-matrix.md"):
+            self.assertIn("always exits 1", (ROOT / doc).read_text(encoding="utf-8"), doc)
+        for doc in ("docs/quality-assurance-ko.md", "docs/release-verification-matrix-ko.md"):
+            self.assertIn("항상 exit 1", (ROOT / doc).read_text(encoding="utf-8"), doc)
 
     def test_bad_timeout_string_exit_2(self):
         with contextlib.redirect_stderr(io.StringIO()):

@@ -6,6 +6,8 @@ with the existing generator. Fail closed.
   make acceptance-report RELEASE_REV=<40-hex sha> [ACCEPTANCE_OUT=<dir>] [ACCEPTANCE_OWNER=<name>]
                          [ACCEPTANCE_ENV=<text>] [ACCEPTANCE_TIMEOUT=<seconds>] [PREFLIGHT_META=<path>]
                                                                                    (KUBECONFIG must be set)
+      Omitting PREFLIGHT_META always ends in exit 1: make:release-preflight is release-critical, so it is
+      recorded as not run and counts as a fail check, however every test turns out.
   scripts/release/acceptance_run.py --from-results <results.json> [--out-dir <dir>]   (no cluster, no git)
 
 Run mode (default), preconditions; any failure exits 2 before a test runs:
@@ -29,16 +31,27 @@ DBT_RUN_ID: the variable is non-empty, as the script's own `-z` test); otherwise
 make:release-preflight: with PREFLIGHT_META the preflight `.meta.json` is a check that passes only when its
 result is PASS, release_rev equals --rev and context/server equal the identity recorded by this run; anything
 else fails it; a missing or unreadable file exits 2. Its finished_utc and drift_report are recorded in
-results.json (`preflight_meta`) and in the evidence. Without PREFLIGHT_META it is recorded as not-run; being
-release-critical, it still becomes a `fail` QA check whose evidence says why (a release-critical entry that was
-not run never vanishes from the report).
+results.json (`preflight_meta`, with the meta file's path and sha256 and, when the drift report file exists, its
+sha256) and in the evidence. Without PREFLIGHT_META it is recorded as not-run; being release-critical, it still
+becomes a `fail` QA check whose evidence says why (a release-critical entry that was not run never vanishes from
+the report), so the run exits 1.
+
+--from-results re-checks the preflight against the meta file itself when the recorded path still exists: its
+sha256 must equal the recorded one, the recorded fields must equal the file's, and the verdict is re-derived from
+the file with the same rule as run mode (preflight_verdict); a recorded drift report sha256 is re-checked when that
+file exists, and when it is gone the evidence says "[drift report not available, not re-checked]". Any mismatch
+exits 2, and so does a recorded path (meta, drift report or log) that exists but is not a regular file (directory,
+FIFO, device). When the meta file is gone, the stored fields are still checked, and the preflight check's evidence
+and the output say "preflight verified from stored fields only (meta file not available)". results.json schema v2 adds preflight_meta.drift_report_sha256; v1 records are still read (no drift
+report hash); any other schema exits 2.
 
 The default executor runs each test in its own process group. After the test exits, and after a timeout
 (SIGTERM, then SIGKILL once the grace period is over, whether or not the leader has exited), every process left
 in the group is killed before the log is hashed.
 
 Outputs in <out> (default dist/acceptance/<sha12>-<UTC>/, gitignored via dist/):
-  results.json   run metadata and every entry (rewritten after each test; "complete": true at the end)
+  results.json   run metadata and every entry (rewritten after each test; "complete": true at the end);
+                 schema beluga-acceptance-results/v2
   qa-input.json  input for scripts/generate_release_qa_report.py: one check per executed entry plus a `fail`
                  check per release-critical entry not run; evidence = `<log> sha256:<hex>`, with a SKIP note when
                  the log has SKIP lines; no waivers
@@ -48,7 +61,8 @@ Outputs in <out> (default dist/acceptance/<sha12>-<UTC>/, gitignored via dist/):
 Exit codes describe the execution, not readiness (both are printed):
   0 every release-critical entry ran and passed; 1 a release-critical entry failed or was not run;
   2 unverifiable run (preconditions, identity, matrix, preflight meta, write failure, malformed --from-results,
-  or a results.json that does not match the current matrix or its own preflight meta values).
+  or a results.json that does not match the current matrix, its own preflight meta values, or the preflight meta
+  file / drift report when they still exist, or has an unknown schema).
 Through `make` any failure is make's exit 2; the script's own code is printed in `ACCEPTANCE ... (exit N)`.
 This tool never fabricates waivers, approvals or results.
 """
@@ -63,6 +77,7 @@ import json
 import os
 import re
 import signal
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -73,7 +88,8 @@ MATRIX = "tests/release-verification-matrix.yaml"
 DEFAULT_OUT = "dist/acceptance"
 DEFAULT_TIMEOUT = 1800
 PHASE = "release-acceptance"
-SCHEMA = "beluga-acceptance-results/v1"
+SCHEMA_V1 = "beluga-acceptance-results/v1"
+SCHEMA = "beluga-acceptance-results/v2"  # v2: preflight_meta.drift_report_sha256
 PREFLIGHT_ID = "make:release-preflight"
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 HEX64 = re.compile(r"[0-9a-f]{64}")
@@ -83,8 +99,16 @@ NOT_RUN_OPT_IN = "not-run (opt-in flag unset)"
 NOT_RUN_PREFLIGHT = "not-run (PREFLIGHT_META not supplied)"
 KILL_GRACE = 10  # seconds between SIGTERM and SIGKILL of a timed-out test's process group
 SKIP_NOTE = "(SKIP lines present: verify the skip was allowed by the matrix pass criterion)"
-META_FIELDS = ("path", "sha256", "result", "release_rev", "context", "server", "finished_utc", "drift_report",
-               "preflight_exit")
+META_FIELDS_V1 = ("path", "sha256", "result", "release_rev", "context", "server", "finished_utc", "drift_report",
+                  "preflight_exit")
+META_FIELDS = META_FIELDS_V1 + ("drift_report_sha256",)
+META_FIELDS_BY_SCHEMA = {SCHEMA_V1: META_FIELDS_V1, SCHEMA: META_FIELDS}
+# Copied verbatim from the preflight .meta.json into results.json preflight_meta.
+META_COPIED = ("result", "release_rev", "context", "server", "finished_utc", "drift_report", "preflight_exit")
+STORED_ONLY_NOTE = "[preflight verified from stored fields only (meta file not available)]"
+DRIFT_MISSING_NOTE = "[drift report not available, not re-checked]"
+NO_PREFLIGHT_META_HELP = ("omitting it always gives exit 1: make:release-preflight is release-critical, so it is "
+                          "recorded as not run and counts as a fail check")
 EXIT_PASS, EXIT_FAIL, EXIT_UNVERIFIABLE = 0, 1, 2
 
 
@@ -237,18 +261,48 @@ def opt_in_set(flag: str, env) -> bool:
     return current == value if value is not None else bool(current)
 
 
-def sha256_file(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+class NotRegularFile(OSError):
+    """The path exists but is not a regular file (directory, FIFO, device, socket)."""
 
 
-def read_meta(path: Path) -> dict:
+def read_regular(path: Path) -> bytes:
+    """Bytes of a regular file (symlinks to a regular file are fine). A directory, FIFO, device or socket raises
+    NotRegularFile without reading or blocking: the open is non-blocking and the type is checked on the opened
+    descriptor, so the path cannot be swapped between the check and the read. A missing path raises
+    FileNotFoundError. Paths in a --from-results results.json are untrusted (e.g. /dev/zero must not hang)."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0))
     try:
-        meta = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise Unverifiable(f"PREFLIGHT_META {path} is missing or unreadable: {exc}") from exc
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise NotRegularFile(f"{path} exists but is not a regular file")
+        chunks = []
+        while chunk := os.read(fd, 1 << 20):
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
+def sha256_file(path: Path) -> str:
+    return hashlib.sha256(read_regular(path)).hexdigest()
+
+
+def parse_meta(raw: bytes, path: Path) -> dict:
+    try:
+        meta = json.loads(raw.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise Unverifiable(f"PREFLIGHT_META {path} is unreadable: {exc}") from exc
     if not isinstance(meta, dict):
         raise Unverifiable(f"PREFLIGHT_META {path} is not a JSON object")
     return meta
+
+
+def read_meta(path: Path) -> tuple[dict, str]:
+    """(meta, sha256) of a PREFLIGHT_META file, both from one read of a regular file."""
+    try:
+        raw = read_regular(path)
+    except OSError as exc:
+        raise Unverifiable(f"PREFLIGHT_META {path} is missing, not a regular file or unreadable: {exc}") from exc
+    return parse_meta(raw, path), hashlib.sha256(raw).hexdigest()
 
 
 def preflight_verdict(meta: dict, rev: str, context: str, server: str) -> tuple[str, str]:
@@ -262,6 +316,84 @@ def preflight_verdict(meta: dict, rev: str, context: str, server: str) -> tuple[
     if meta.get("server") != server:
         problems.append(f"server {meta.get('server')!r} != this run's {server!r}")
     return ("fail", "; ".join(problems)) if problems else ("pass", "PASS for this rev and cluster identity")
+
+
+def drift_report_sha256(meta: dict) -> str | None:
+    """sha256 of the drift report the meta names, or None when it names none or the file is not there."""
+    report = meta.get("drift_report")
+    if not isinstance(report, str) or not report.strip():
+        return None
+    try:
+        return sha256_file(resolve(report))
+    except OSError:  # missing, not a regular file, unreadable: nothing to pin
+        return None
+
+
+def preflight_record(meta: dict, meta_path: str, meta_sha: str, drift_sha: str | None) -> dict:
+    """results.json preflight_meta for a meta file (schema v2)."""
+    return {"path": meta_path, "sha256": meta_sha, "drift_report_sha256": drift_sha,
+            **{k: meta.get(k) for k in META_COPIED}}
+
+
+def preflight_entry_fields(meta: dict) -> dict:
+    """exit and finished_utc of the make:release-preflight entry, derived from the meta file."""
+    finished = meta.get("finished_utc")
+    return {"exit": meta.get("preflight_exit") if _is_int(meta.get("preflight_exit")) else None,
+            "finished_utc": finished if isinstance(finished, str) and ISO_RE.fullmatch(finished) else None}
+
+
+def verify_preflight_file(results: dict) -> str | None:
+    """--from-results: re-check a validated results' preflight against the meta file itself. Returns None when
+    everything recorded was re-checked and agrees (or the preflight was not run), STORED_ONLY_NOTE when the meta
+    file is gone, DRIFT_MISSING_NOTE when a recorded drift report is gone. A path that exists but is not a
+    regular file, and any disagreement, is Unverifiable. Mismatch messages name the recorded sha256 only, not
+    the hash of whatever file now sits at the (untrusted) path."""
+    pf = next(e for e in results["entries"] if e["id"] == PREFLIGHT_ID)
+    stored = results["preflight_meta"]
+    if pf["result"] == "not-run":
+        return None
+    path = resolve(stored["path"])
+    try:
+        raw = read_regular(path)
+    except FileNotFoundError:
+        print(f"acceptance: WARNING preflight meta {path} is not available: {STORED_ONLY_NOTE}", flush=True)
+        return STORED_ONLY_NOTE
+    except OSError as exc:
+        raise Unverifiable(f"preflight meta {path} cannot be verified: {exc}") from exc
+    actual = hashlib.sha256(raw).hexdigest()
+    if actual != stored["sha256"]:
+        raise Unverifiable(f"preflight meta {path} sha256 mismatch: the file does not hash to the recorded "
+                           f"{stored['sha256']} (the meta file changed after the run)")
+    meta = parse_meta(raw, path)
+    expected = preflight_record(meta, stored["path"], actual, stored.get("drift_report_sha256"))
+    for key in META_COPIED:
+        if stored[key] != expected[key]:
+            raise Unverifiable(f"preflight_meta.{key} {stored[key]!r} != {expected[key]!r} in the meta file {path}")
+    verdict, reason = preflight_verdict(meta, results["release_rev"], results["context"], results["server"])
+    if (pf["result"], pf["reason"]) != (verdict, reason):
+        raise Unverifiable(f"{PREFLIGHT_ID}: recorded {pf['result']!r} ({pf['reason']}) != {verdict!r} ({reason}) "
+                           f"re-derived from the meta file {path}")
+    for key, value in preflight_entry_fields(meta).items():
+        if pf[key] != value:
+            raise Unverifiable(f"{PREFLIGHT_ID}: {key} {pf[key]!r} != {value!r} from the meta file {path}")
+    drift_sha = stored.get("drift_report_sha256")
+    if drift_sha is None:
+        say(f"preflight meta verified from {path} (no drift report sha256 recorded)")
+        return None
+    report = resolve(meta["drift_report"])
+    try:
+        actual = sha256_file(report)
+    except FileNotFoundError:
+        print(f"acceptance: WARNING preflight meta verified from {path}; drift report {report}: "
+              f"{DRIFT_MISSING_NOTE}", flush=True)
+        return DRIFT_MISSING_NOTE
+    except OSError as exc:
+        raise Unverifiable(f"drift report {report} cannot be verified: {exc}") from exc
+    if actual != drift_sha:
+        raise Unverifiable(f"drift report {report} sha256 mismatch: the file does not hash to the recorded "
+                           f"{drift_sha}")
+    say(f"preflight meta and drift report verified from {path}")
+    return None
 
 
 def log_name(vid: str) -> str:
@@ -302,8 +434,9 @@ def validate_results(results, base: Path | None = None, matrix: tuple[dict, list
     if set(results) != RESULT_KEYS:
         bad(f"keys must be exactly {sorted(RESULT_KEYS)}; missing {sorted(RESULT_KEYS - set(results))}, "
             f"unknown {sorted(set(results) - RESULT_KEYS)}")
-    if results["schema"] != SCHEMA:
-        bad(f"schema must be {SCHEMA!r}")
+    if results["schema"] not in META_FIELDS_BY_SCHEMA:
+        bad(f"unknown schema {results['schema']!r}; this tool reads {sorted(META_FIELDS_BY_SCHEMA)}")
+    meta_fields = META_FIELDS_BY_SCHEMA[results["schema"]]
     if results["complete"] is not True:
         bad("complete is not true (the run did not finish)")
     if not isinstance(results["release_rev"], str) or not SHA_RE.fullmatch(results["release_rev"]):
@@ -364,14 +497,14 @@ def validate_results(results, base: Path | None = None, matrix: tuple[dict, list
                     bad(f"{where}: a timed-out entry has exit null and result fail")
             elif not _is_int(e["exit"]) or (result == "pass") != (e["exit"] == 0):
                 bad(f"{where}: result must be pass exactly when exit is 0")
-        if base is not None:
+        if base is not None and e["id"] != PREFLIGHT_ID:  # the meta file: verify_preflight_file
             path = Path(e["log"]) if Path(e["log"]).is_absolute() else base / e["log"]
             try:
                 actual = sha256_file(path)
             except OSError as exc:
-                bad(f"{where}: cannot read log {path}: {exc}")
+                bad(f"{where}: cannot read log {path} (missing, not a regular file or unreadable): {exc}")
             if actual != e["log_sha256"]:
-                bad(f"{where}: log {path} sha256 {actual} != recorded {e['log_sha256']}")
+                bad(f"{where}: log {path} sha256 mismatch: the file does not hash to the recorded {e['log_sha256']}")
 
     by_id = {e["id"]: e for e in entries}
     if PREFLIGHT_ID not in by_id:
@@ -383,8 +516,11 @@ def validate_results(results, base: Path | None = None, matrix: tuple[dict, list
         if pf["reason"] != NOT_RUN_PREFLIGHT:
             bad(f"{PREFLIGHT_ID}: not-run reason must be {NOT_RUN_PREFLIGHT!r}")
     else:
-        if not isinstance(meta, dict) or set(meta) != set(META_FIELDS):
-            bad(f"preflight_meta must be an object with exactly {list(META_FIELDS)}")
+        if not isinstance(meta, dict) or set(meta) != set(meta_fields):
+            bad(f"preflight_meta must be an object with exactly {list(meta_fields)} ({results['schema']})")
+        drift_sha = meta.get("drift_report_sha256")
+        if drift_sha is not None and not (isinstance(drift_sha, str) and HEX64.fullmatch(drift_sha)):
+            bad("preflight_meta.drift_report_sha256 must be a 64-hex string or null")
         if (meta["path"], meta["sha256"]) != (pf["log"], pf["log_sha256"]):
             bad("preflight_meta path/sha256 differ from the make:release-preflight entry")
         verdict, _ = preflight_verdict(meta, results["release_rev"], results["context"], results["server"])
@@ -410,13 +546,15 @@ def validate_results(results, base: Path | None = None, matrix: tuple[dict, list
                 bad(f"{e['id']}: only a live-opt-in entry can be not-run for an unset flag")
 
 
-def evidence_of(e: dict, results: dict) -> str:
+def evidence_of(e: dict, results: dict, preflight_note: str | None = None) -> str:
     if e["result"] == "not-run":
         return f"{e['reason']}: release-critical entry not executed, counted as fail"
     text = f"{e['log']} sha256:{e['log_sha256']}"
     meta = results["preflight_meta"]
     if e["id"] == PREFLIGHT_ID and isinstance(meta, dict):
         text += f" (preflight finished {meta['finished_utc']}, drift report {meta['drift_report']})"
+        if preflight_note:
+            text += f" {preflight_note}"
     if e["skip_seen"]:
         text += f" {SKIP_NOTE}"
     return text
@@ -427,11 +565,11 @@ def reported(e: dict) -> bool:
     return e["result"] in ("pass", "fail") or e["release_critical"]
 
 
-def build_qa_input(results: dict) -> dict:
+def build_qa_input(results: dict, preflight_note: str | None = None) -> dict:
     rev = results["release_rev"]
     checks = [{
         "name": e["id"], "category": e["qa_category"], "phase": PHASE, "owner": results["owner"],
-        "evidence": evidence_of(e, results), "result": "fail" if e["result"] == "not-run" else e["result"],
+        "evidence": evidence_of(e, results, preflight_note), "result": "fail" if e["result"] == "not-run" else e["result"],
     } for e in results["entries"] if reported(e)]
     return {"report": {"name": f"acceptance-{rev[:12]}", "type": "release", "commit": rev,
                        "report_date": results["finished_utc"][:10], "environment": results["environment"],
@@ -444,9 +582,9 @@ def execution_exit(results: dict) -> int:
     return EXIT_FAIL if failed else EXIT_PASS
 
 
-def emit_report(results: dict, out: Path) -> int:
+def emit_report(results: dict, out: Path, preflight_note: str | None = None) -> int:
     """Write qa-input.json and qa-report.md via the generator, print both verdicts, return the exit code."""
-    qa_input = build_qa_input(results)
+    qa_input = build_qa_input(results, preflight_note)
     if not qa_input["checks"]:
         raise Unverifiable("no entry was executed, so there is no QA check to report")
     try:
@@ -524,8 +662,7 @@ def acceptance(rev: str, out_dir: str | None = None, owner: str | None = None, e
         say("5/7 preflight meta " + (preflight_meta if preflight_meta else "(not given: make:release-preflight not-run)"))
         if preflight_meta:
             meta_path = resolve(preflight_meta)
-            meta = read_meta(meta_path)
-            meta_sha = sha256_file(meta_path)
+            meta, meta_sha = read_meta(meta_path)
     except Unverifiable as exc:
         return fail(EXIT_UNVERIFIABLE, str(exc))
 
@@ -568,13 +705,12 @@ def acceptance(rev: str, out_dir: str | None = None, owner: str | None = None, e
         record["reason"] = NOT_RUN_PREFLIGHT
     else:
         record["result"], record["reason"] = preflight_verdict(meta, rev, context, server)
-        record["exit"] = meta.get("preflight_exit") if _is_int(meta.get("preflight_exit")) else None
+        record.update(preflight_entry_fields(meta))
         record["log"], record["log_sha256"] = str(meta_path), meta_sha
-        finished = meta.get("finished_utc")
-        record["finished_utc"] = finished if isinstance(finished, str) and ISO_RE.fullmatch(finished) else None
-        results["preflight_meta"] = {"path": str(meta_path), "sha256": meta_sha,
-                                     **{k: meta.get(k) for k in META_FIELDS if k not in ("path", "sha256")}}
-        say(f"{PREFLIGHT_ID}: {record['result'].upper()} ({record['reason']})")
+        drift_sha = drift_report_sha256(meta)
+        results["preflight_meta"] = preflight_record(meta, str(meta_path), meta_sha, drift_sha)
+        say(f"{PREFLIGHT_ID}: {record['result'].upper()} ({record['reason']})"
+            + ("" if drift_sha else "; drift report file not found, its sha256 not recorded"))
     results["entries"].append(record)
 
     try:
@@ -631,9 +767,12 @@ def from_results(path: str, out_dir: str | None = None, matrix_loader: MatrixLoa
         return fail(EXIT_UNVERIFIABLE, f"cannot read {source}: {exc}")
     try:
         validate_results(results, source.parent, matrix_loader())
+        if results["schema"] == SCHEMA_V1:
+            say(f"{source} is schema {SCHEMA_V1} (no drift report sha256 recorded)")
+        note = verify_preflight_file(results)
         out = Path(out_dir) if out_dir else source.parent
         out.mkdir(parents=True, exist_ok=True)
-        return emit_report(results, out)
+        return emit_report(results, out, note)
     except Unverifiable as exc:
         return fail(EXIT_UNVERIFIABLE, str(exc))
     except OSError as exc:
@@ -644,6 +783,10 @@ def main(argv: list[str] | None = None, run: Runner = preflight.default_runner,
          exec_test: TestExecutor = default_exec_test) -> int:
     ap = argparse.ArgumentParser(description="Release acceptance run (Issue #23): run the matrix run-all.sh entries "
                                              "against --rev and render the QA report; or --from-results to re-render",
+                                 epilog="Exit 0: every release-critical entry ran and passed; 1: one failed or was not "
+                                        "run; 2: unverifiable. Without --preflight-meta (PREFLIGHT_META) the exit is "
+                                        "always 1: make:release-preflight is release-critical, so it counts as not "
+                                        "run -> fail.",
                                  allow_abbrev=False)
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--rev", help="full 40-hex lowercase SHA checked out and deployed (KUBECONFIG must be set)")
@@ -652,7 +795,8 @@ def main(argv: list[str] | None = None, run: Runner = preflight.default_runner,
                                                   "repo-relative; with --from-results the results.json directory)")
     ap.add_argument("--owner", default="", help="report/check owner (default $USER)")
     ap.add_argument("--environment", default="", help="report environment (default: kube context and server)")
-    ap.add_argument("--preflight-meta", default="", help="make release-preflight .meta.json for this rev and cluster")
+    ap.add_argument("--preflight-meta", default="",
+                    help="make release-preflight .meta.json for this rev and cluster; " + NO_PREFLIGHT_META_HELP)
     ap.add_argument("--timeout", default="", help=f"per-test timeout in seconds (default {DEFAULT_TIMEOUT})")
     args = ap.parse_args(argv)
     if args.from_results is not None:

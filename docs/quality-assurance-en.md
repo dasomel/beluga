@@ -105,8 +105,12 @@ JSON record for you:
 ```bash
 KUBECONFIG=/tmp/beluga-kubeconfig.yaml make acceptance-report RELEASE_REV=<40-hex sha> \
   ACCEPTANCE_OWNER=<name> ACCEPTANCE_ENV="<cluster description>" \
-  PREFLIGHT_META=dist/preflight/drift-<sha12>-<UTC>.json.meta.json   # optional
+  PREFLIGHT_META=dist/preflight/drift-<sha12>-<UTC>.json.meta.json   # optional, but see below
 ```
+
+Leaving out `PREFLIGHT_META` is allowed, but the run then always exits 1. `make:release-preflight`
+is release-critical, so it is recorded as not run and counts as a `fail` check, however the tests
+turn out.
 
 It needs a clean checkout at `RELEASE_REV` and exits 2 otherwise. It runs each matrix entry that
 `tests/run-all.sh` invokes and records the result: exit 0 is a pass; a non-zero exit or a timeout
@@ -129,6 +133,17 @@ Through `make` any failure is make's exit 2. The script's code is printed in its
 ```bash
 python3 scripts/release/acceptance_run.py --from-results dist/acceptance/<run>/results.json
 ```
+
+`results.json` uses schema `beluga-acceptance-results/v2`. It records the preflight meta file's
+path and sha256, and the drift report's sha256 when that file existed. `--from-results` still
+reads v1 records, which have no drift report hash, and exits 2 on any other schema. If the
+recorded meta file still exists, its sha256 must match, the stored fields must equal the file's,
+and the verdict is derived again from the file with the same rule as the live run. A recorded
+drift report hash is checked again if that file exists; if it is gone, the evidence says
+`[drift report not available, not re-checked]`. Any mismatch exits 2, and so does a recorded
+path that exists but is not a regular file (a directory, FIFO or device). If the meta file is
+gone, only the stored fields are checked. The output and the preflight check's evidence then say
+`preflight verified from stored fields only (meta file not available)`.
 
 Run generator regression checks with:
 

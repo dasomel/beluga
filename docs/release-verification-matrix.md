@@ -101,7 +101,7 @@ block PR merge, but release.yml does not re-run them, so they are not release-cr
    `make:release-preflight` check. It passes only for `PASS` at this SHA on the same context and
    server, and its `finished_utc` and drift report path are recorded in the evidence. Without
    `PREFLIGHT_META`, that release-critical entry still appears in the report, as a `fail` check
-   whose evidence says it was not run. The step writes per-test logs (with sha256),
+   whose evidence says it was not run, so a run without `PREFLIGHT_META` always exits 1. The step writes per-test logs (with sha256),
    `results.json`, `qa-input.json` and `qa-report.md` to `dist/acceptance/<sha12>-<UTC>/`. When a
    log contains SKIP lines, the evidence says so, and the skip must be checked against the entry's
    pass criterion. The script's exit code is about execution: 0 when every release-critical entry
@@ -118,10 +118,16 @@ block PR merge, but release.yml does not re-run them, so they are not release-cr
    the generated report stays `NOT READY` until a performance check exists or the release owner
    adds an approved `waived` check to `qa-input.json` and re-renders the report with the generator.
    `scripts/release/acceptance_run.py --from-results <results.json>` rebuilds `qa-input.json` and
-   `qa-report.md` from a recorded run, with no cluster. It exits 2 if the record is malformed, if a
-   log hash differs, if the stored preflight meta values do not give the recorded verdict, or if
+   `qa-report.md` from a recorded run, with no cluster. It reads `results.json` schema v2 and the
+   older v1, and rejects any other schema. It exits 2 if the record is malformed, if a log hash
+   differs, if the stored preflight meta values do not give the recorded verdict, if the recorded
+   preflight meta file still exists but its sha256, fields or re-derived verdict differ (or a
+   recorded drift report hash differs), or if
    the entries are not exactly `make:release-preflight` plus the current matrix run-all entries
-   with the matrix's `release_critical`.
+   with the matrix's `release_critical`. When the meta file is gone, it checks only the stored
+   fields and marks the preflight evidence `preflight verified from stored fields only (meta file
+   not available)`; a recorded drift report that is gone is marked `[drift report not available,
+   not re-checked]`. A recorded path that exists but is not a regular file exits 2.
 
 Steps 2 to 4 are manual. The tag workflow (release.yml) does not run steps 2 to 4 and does not
 check that they were done.

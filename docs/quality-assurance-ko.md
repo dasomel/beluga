@@ -99,8 +99,11 @@ python3 scripts/generate_release_qa_report.py \
 ```bash
 KUBECONFIG=/tmp/beluga-kubeconfig.yaml make acceptance-report RELEASE_REV=<40자리 sha> \
   ACCEPTANCE_OWNER=<이름> ACCEPTANCE_ENV="<클러스터 설명>" \
-  PREFLIGHT_META=dist/preflight/drift-<sha12>-<UTC>.json.meta.json   # 선택
+  PREFLIGHT_META=dist/preflight/drift-<sha12>-<UTC>.json.meta.json   # 선택(아래 참고)
 ```
+
+`PREFLIGHT_META`는 생략할 수 있지만, 그러면 실행은 항상 exit 1로 끝난다. `make:release-preflight`는
+릴리스 필수 항목이라 실행되지 않음으로 기록되고, 테스트 결과와 상관없이 `fail` 점검으로 계산된다.
 
 `RELEASE_REV`에서 깨끗하게 체크아웃된 트리가 필요하며, 아니면 exit 2로 끝난다. `tests/run-all.sh`가
 호출하는 매트릭스 항목을 하나씩 실행하고 결과를 기록한다. exit 0은 통과, 0이 아닌 종료 코드나
@@ -121,6 +124,15 @@ make의 `Error N`에 출력된다. 기록된 실행에서 클러스터 없이
 ```bash
 python3 scripts/release/acceptance_run.py --from-results dist/acceptance/<run>/results.json
 ```
+
+`results.json`의 스키마는 `beluga-acceptance-results/v2`다. preflight meta 파일의 경로와 sha256,
+그리고 드리프트 보고서 파일이 있었다면 그 sha256을 기록한다. `--from-results`는 드리프트 보고서
+해시가 없는 v1 기록도 읽고, 그 밖의 스키마는 exit 2로 거부한다. 기록된 meta 파일이 아직 있으면
+sha256이 일치해야 하고, 저장된 필드가 파일 내용과 같아야 하며, 라이브 실행과 같은 규칙으로 파일에서
+판정을 다시 도출한다. 기록된 드리프트 보고서 해시는 그 파일이 있으면 다시 확인하고, 없으면 증거에
+`[drift report not available, not re-checked]`라고 표시한다. 하나라도 어긋나거나, 기록된 경로가
+있지만 일반 파일이 아니면(디렉터리, FIFO, 장치) exit 2다. meta 파일이 없으면 저장된 필드만 확인하고, 출력과 preflight 점검의 증거에
+`preflight verified from stored fields only (meta file not available)`라고 표시한다.
 
 보고서 생성기 회귀 검증:
 
