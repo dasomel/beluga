@@ -133,6 +133,7 @@ validate:
 	python3 tests/test_argocd_netpol.py
 	python3 tests/test_deny_restart.py
 	python3 tests/test_cilium_endpoint_wait.py
+	python3 tests/test_storage_netpol_bucket_standin.py
 	python3 tests/test_iam_netpol.py
 	python3 tests/test_keycloak_security_audit_render.py
 	python3 tests/test_platform_system_netpol.py
