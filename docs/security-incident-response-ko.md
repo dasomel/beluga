@@ -34,7 +34,7 @@
 플랫폼 애플리케이션이 `selfHeal: true`이므로(repo: `gitops/apps/beluga-platform.yaml`, `beluga-data.yaml`) 수동 `scale 0`이나 `apply`는
 되돌려진다. 지속되는 격리는 Git 커밋으로 하거나 [데이터베이스 네트워크 정책 런북](runbooks/database-network-policy-ko.md)이 설명하는 대로
 ArgoCD 자동 동기화를 멈춘다: `beluga-root`를 먼저 멈춘다(그 `selfHeal`이 다른 앱의 자동 동기화를 되살리기 때문). 자동 동기화를 멈추는 것도
-기록할 변경이다.
+기록할 변경이다: 기록 양식, 라이브로 검증한 `kubectl` 명령, 복원 단계는 [GitOps break-glass 런북](runbooks/gitops-break-glass-ko.md)에 있다.
 
 ## 3. 탐지: 있는 것과 없는 것
 

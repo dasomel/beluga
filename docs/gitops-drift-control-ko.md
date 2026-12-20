@@ -20,6 +20,11 @@
 > **갱신 (2026-12-20, #39 슬라이스, T7):** `make release-preflight RELEASE_REV=<sha>`가 릴리스 사전 점검을 구현한다(4.5, T7: 프로모션 전에는 배포된 SHA, 후에는 릴리스 SHA).
 > `drift-live`는 라이브 전용 `syncpolicy` 규칙을 추가하고, kubectl 권한 오류를 `--skip-if-unreachable`로 건너뛸 수 없는 종료 코드 2로
 > 처리한다(2.2). 오프라인 단위 테스트만 있으며 둘 다 이 문서에서 **not verified live** 이다.
+>
+> **갱신 (2026-12-20, #39 슬라이스, T6):** break-glass 절차는 런북
+> [`runbooks/gitops-break-glass-ko.md`](runbooks/gitops-break-glass-ko.md)이다(4.3, G6, T6). 그 `kubectl` 일시 중지/복원 명령,
+> 필드 매니저 정리, 일시 중지 중의 `syncpolicy` 발견 사항을 2026-12-20 Vagrant 랩에서 모의 실행했다(라이브 클러스터 증거, 런북에
+> 요약). 변경의 Git 커밋, `beluga-data`, `argocd app set`은 실행하지 않았다. 승인자와 최대 기간은 여전히 소유자 결정 D2이다.
 
 ---
 
@@ -30,7 +35,7 @@
 | 권위 있는 설정 소스가 문서화되어 있다 | 완료: [`configuration-sources.md` section 1](configuration-sources-ko.md) | 반복하지 않음 |
 | 중대한 드리프트를 탐지하고 보고한다 | 부분적: 요청 시, 커버되는 범위에 한해(2.2) | 3절, 4.2절, 4.4절 |
 | 비인가 라이브 변경을 예상된 생성 상태와 구분한다 | 부분적: 커버되는 범위에 분류가 있음 | 3절, 4.1절 |
-| 조정(reconciliation) 절차가 반복 가능하다 | **Open** (`configuration-sources.md`에서 소유자 결정 대기 중) | 4.3절 |
+| 조정(reconciliation) 절차가 반복 가능하다 | 부분: break-glass [런북](runbooks/gitops-break-glass-ko.md) 2026-12-20 모의 실행. 집행 방식과 승인자/기간(D1/D2)은 열려 있음 | 4.3절 |
 | 드리프트 증적을 운영 검토를 위해 보존한다 | 산출물만 있음(수동) | 4.4절 |
 
 ---
@@ -80,7 +85,7 @@
 | G3 | **추적되지 않는 추가분은 탐지되지 않는다.** `prune`과 `OutOfSync`는 Application에 속한 리소스만 다룬다. 워크로드 네임스페이스에 수동으로 만든 리소스는 "orphaned resource"이며, ArgoCD가 경고할 수 있는 것은 AppProject가 `orphanedResources`를 활성화한 경우뿐이다 [S3]. 라이브 AppProject 설정은 **확인하지 않았다**. **부분 해소(#39 슬라이스):** `drift-live`가 이제 Argo 추적 리소스가 있는 네임스페이스의 추적되지 않는 Service/NetworkPolicy/Role/RoleBinding을 보고한다(2.2). 남은 것: 다른 종류(ConfigMap, Secret, 워크로드, CR), 클러스터 범위 객체, Argo 추적 리소스가 없는 네임스페이스, 실행 사이의 일시적 추가분(G1) | 기준 2/3 |
 | G4 | **범위 한계.** RBAC, NetworkPolicy, Service 노출, ConfigMap/Secret 내용은 `drift-live` 커버리지 밖이다(2.2). 라이브 워크로드 42개 중 28개가 건너뛰어지며, 모든 오퍼레이터와 ArgoCD, 부트스트랩 스크립트가 설치한 기본 add-on이 여기에 포함된다(L4). **부분 해소(#39 슬라이스):** GitOps 관리 네임스페이스의 Service/NetworkPolicy/Role/RoleBinding 존재를 검사한다(2.2). 남은 것: Argo sync 상태를 넘는 이들의 내용(포트/타입, 정책 규칙, 롤 규칙, 바인딩 subject)과 부트스트랩 설치 객체의 내용, ClusterRole/ClusterRoleBinding, ConfigMap/Secret 내용, 건너뛴 워크로드 | 이슈가 바로 이것들을 명시한다(Helm values, 매니페스트, RBAC, NetworkPolicy, 서비스 노출, 핵심 런타임 설정) |
 | G5 | **생성 상태는 부분적으로만 구분된다.** 자격 증명과 파생 Secret은 설계상 비교하지 않는다. `expected`는 예약만 되어 있고 내보내지 않았으므로, 검사하지 않는 종류의 생성 변경과 비인가 변경을 구분하지 못했다. **부분 해소(#39 슬라이스):** `untracked` 검사가 컨트롤러/소유자가 생성한 객체에 `expected`를 내보낸다(2.2). 남은 것: 문서화된 예외 목록(파생 Secret, Certificate, API 서버 기본값)과 `untracked` 검사 밖 종류에 대한 `expected`. ownerReference는 신뢰하며, 소유자가 Argo 추적 대상이 아니면 존재를 검증하지 않는다 | 기준 3 |
-| G6 | **조정 / break-glass 절차가 없다.** 비인가 드리프트를 알림만 할지, `selfHeal`(이미 켜져 있음)로 복구할지, 기록된 예외가 필요한지 정해지지 않았다. 일시 중지 명령은 이제 [네트워크 정책 런북](runbooks/database-network-policy-ko.md)에 문서화되어 있지만(`beluga-root`를 먼저 끄고 하위 앱을 끈다) 전반적인 결정은 아직 열려 있다. **변경(#39 T7 슬라이스):** `drift-live`가 이제 일시 중지되거나 약화된 자동 sync(`syncpolicy`, 2.2)를 `unauthorized`로 보고하므로, 복원하지 않은 일시 중지는 다음 실행에서 드러난다. break-glass 기록 자체와 결정은 아직 열려 있다 | 기준 4 |
+| G6 | **조정 / break-glass 절차가 없다.** 비인가 드리프트를 알림만 할지, `selfHeal`(이미 켜져 있음)로 복구할지, 기록된 예외가 필요한지 정해지지 않았다. 일시 중지 명령은 이제 [네트워크 정책 런북](runbooks/database-network-policy-ko.md)에 문서화되어 있지만(`beluga-root`를 먼저 끄고 하위 앱을 끈다) 전반적인 결정은 아직 열려 있다. **변경(#39 T7 슬라이스):** `drift-live`가 이제 일시 중지되거나 약화된 자동 sync(`syncpolicy`, 2.2)를 `unauthorized`로 보고하므로, 복원하지 않은 일시 중지는 다음 실행에서 드러난다. **부분 해결(#39 T6 슬라이스):** break-glass 절차와 기록 양식은 [break-glass 런북](runbooks/gitops-break-glass-ko.md)이며 2026-12-20 랩에서 모의 실행했다(일시 중지, 변경, 복원, 필드 매니저 정리, 깨끗한 `drift-live`). Git 커밋 단계, `beluga-data`, `argocd app set`은 실행하지 않았고, 승인자/최대 기간(D2)과 집행 방식(D1)은 아직 열려 있다 | 기준 4 |
 | G7 | **릴리스 사전 점검은 클러스터가 아니라 Git만 다룬다.** 정적 게이트는 Git의 금지된 변경을 막지만, 프로모션 전후에 클러스터를 릴리스와 비교하는 것은 없다. **부분 해소(#39 T7 슬라이스):** `make release-preflight RELEASE_REV=<sha>`(4.5)가 정확히 그 트리에서 `make validate`를 실행한 뒤 `drift-live`로 클러스터를 그 커밋과 비교한다. 프로모션 전에는 현재 배포된 SHA로, 프로모션과 ArgoCD 동기화 후에는 릴리스 SHA로 실행한다. 남은 것: 수동 실행이며(스케줄러 없음, 클러스터에 닿는 CI 잡 없음) `drift-live` 범위(2.2)만 다룬다 | 이슈의 마지막 요구 사항 |
 | G8 | **오퍼레이터와 부트스트랩이 설치한 컴포넌트는 GitOps 밖에 있다**([업그레이드 절차](upgrade-rollback-procedures-ko.md) 2.1 참고). 이들의 드리프트는 ArgoCD로는 전혀 탐지할 수 없다 | "권위 있는 소스"의 범위 |
 
@@ -111,7 +116,7 @@
 | 상황 | 절차 (**Proposed**) |
 |---|---|
 | 비인가 드리프트 발견 | 기본은 `selfHeal`이 되돌리는 것. 운영자가 `make drift-live`로 확인한 뒤 발견 사항을 기록 |
-| 의도적인 긴급 라이브 변경 | 먼저 break-glass 기록(누가, 무엇을, 왜, 만료)을 열고, `beluga-root`, 이어서 해당 Application의 자동 sync를 일시 중지(`argocd app set <app> --sync-policy none`. `beluga-data`만 멈추면 `beluga-root`의 selfHeal이 하위 앱의 자동 sync를 되살린다. [네트워크 정책 런북](runbooks/database-network-policy-ko.md) 참고)하고, 변경한 뒤 **같은 변경을 Git에 커밋**하고, 해당 Application과 `beluga-root`의 sync를 다시 켜고 `drift-live`를 실행 |
+| 의도적인 긴급 라이브 변경 | 먼저 break-glass 기록(누가, 무엇을, 왜, 만료)을 열고, `beluga-root`, 이어서 해당 Application의 자동 sync를 일시 중지(`argocd app set <app> --sync-policy none`. `beluga-data`만 멈추면 `beluga-root`의 selfHeal이 하위 앱의 자동 sync를 되살린다. [네트워크 정책 런북](runbooks/database-network-policy-ko.md) 참고)하고, 변경한 뒤 **같은 변경을 Git에 커밋**하고, 해당 Application과 `beluga-root`의 sync를 다시 켜고 `drift-live`를 실행. **런북:** [`runbooks/gitops-break-glass-ko.md`](runbooks/gitops-break-glass-ko.md). 같은 효과의 `kubectl patch` 방식(`spec.syncPolicy.automated` 제거, merge 패치로 복원, 이어서 `kubectl-patch` 필드 매니저 제거)은 2026-12-20 라이브로 검증했고 `argocd app set` 방식은 검증하지 않았다(운영 호스트에 CLI 미설치) |
 | 커밋만 하고 푸시하지 않은 수정 | 다음 sync에서 드리프트로 취급(알려진 실패, `mistakes-log.md:63`). 런북은 `drift-live`가 이미 요구하듯 `git ls-remote`가 기대 리비전과 같은지 확인 |
 | 롤백 | Git에서 revert. ArgoCD는 자동 sync가 켜진 Application에서 `rollback` 명령을 허용하지 않는다 [S1] |
 
@@ -195,7 +200,7 @@
 | T3 | `orphanedResources.warn`을 활성화하고 이를 드러낸다 | 수동으로 만든 Service가 리포트에 나타남 |
 | T4 | sync 상태 변경 시 ArgoCD notification | 수동 수정이 알림 기록을 남김 |
 | T5 | 커버리지 확장: NetworkPolicy, Service, RoleBinding. **상태: 부분 구현(#39 슬라이스):** Argo 추적 리소스가 있는 네임스페이스의 추적되지 않는 Service/NetworkPolicy/Role/RoleBinding 존재 검사와 검토된 부트스트랩 기준선 `scripts/ops/drift-untracked-baseline.yaml`. 내용 비교(Service 타입/포트, 정책 규칙, 바인딩 subject)와 ClusterRoleBinding은 아직 아니다 | 종류별 단위 테스트가 `tests/test_live_drift.py`에 있다(오프라인). 라이브 실행에서 비인가 0은 여기서 **not verified live** |
-| T6 | break-glass 런북(문서화된 ArgoCD 일시 중지 명령을 확인한 후) | 모의 실행 기록 |
+| T6 | break-glass 런북(문서화된 ArgoCD 일시 중지 명령을 확인한 후). **상태: 구현됨(#39 슬라이스):** 기록 양식과 검증된 `kubectl` 일시 중지/복원/필드 매니저 명령을 담은 [`runbooks/gitops-break-glass-ko.md`](runbooks/gitops-break-glass-ko.md). 승인자/기간은 여전히 D2(**Proposed** 기본값 명시) | 런북에 모의 실행 기록(라이브 클러스터, 2026-12-20: 일시 중지, Git 밖 변경이 240초 유지, 복원이 되돌림, `drift-live` PASS). 실행하지 않음: Git 커밋 단계, `beluga-data`, `argocd app set` |
 | T7 | 릴리스 사전 점검 래퍼(`validate` + `drift-live`). **상태: 구현됨(#39 슬라이스):** `make release-preflight RELEASE_REV=<sha>`(4.5: 프로모션 전에는 배포된 SHA, 프로모션과 동기화 후에는 릴리스 SHA. `KUBECONFIG` 필수, 클러스터 식별 정보를 `.meta.json` 사이드카에 기록)와 `drift-live`의 라이브 전용 `syncpolicy` 규칙 | 종료 코드 1/2에서 실패: `tests/test_release_preflight.py`가 오프라인으로 검증(가짜 git/validate/drift). 라이브 실행은 여기서 **not verified live** |
 
 ---

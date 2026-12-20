@@ -151,7 +151,7 @@ clickstream-gen의 인덱스 호스트 2개를 제외한 `streaming` 파드의 �
    끄면 `beluga-root` selfHeal이 git에서 auto-sync를 되살린다). 그다음
    `kubectl -n streaming delete networkpolicy,ciliumnetworkpolicy --all`(deny만이 아니라 모든 정책: 남은 허용 규칙이 고르는 파드는 그 방향으로 계속 격리되므로 `default-deny-all`만 지우면 빠진 흐름이 돌아오지 않는다. 다시 켜면 ArgoCD가 차트 정책을 다시 만든다. Strimzi는 자기 정책 2개를 break-glass 도중 다음 리컨실에서 다시 만들어 브로커 ingress를 Strimzi가 나열한 포트로 다시 격리한다: 9092/9095는 어떤 출발지에도 열려 있지만, 다른 브로커 포트로 빠진 흐름은 수정 전까지 막힌 채로 남는다) 후 수정을 진행한다. 수정이 git에 들어가면 둘 다 다시
    켜고(`argocd app set beluga-data --sync-policy automated --auto-prune --self-heal`, 이어서 `beluga-root`도 같게)
-   `argocd app get <app> -o json | jq '.spec.syncPolicy.automated'`로 확인한다. auto-sync를 끄지 않은 단순 삭제는
+   `argocd app get <app> -o json | jq '.spec.syncPolicy.automated'`로 확인한다. (라이브로 검증한 `kubectl patch` 방식과 이후의 필드 매니저 정리는 [GitOps break-glass 런북](gitops-break-glass-ko.md)에 있다.) auto-sync를 끄지 않은 단순 삭제는
    selfHeal이 다시 적용한다.
 
 정책은 파드만 고른다. k3s, sshd, API 서버는 계속 닿으므로 `kubectl`로 항상 복구할 수 있다. deny 제거에는 재시작이

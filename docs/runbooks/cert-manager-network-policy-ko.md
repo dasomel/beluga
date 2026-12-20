@@ -136,7 +136,7 @@ Certificate(웨이브 -3)를 적용하는데 그 갱신에 웹훅이 필요하�
 `cert-manager-webhook-apiserver-ingress`와 `cert-manager-metrics-ingress`, 모든 파드의 egress는 `allow-cluster-dns`와
 `cert-manager-kube-apiserver-egress`) 다섯 개가 모두 사라져야 네임스페이스가 다시 열린다. 수정이 git에
 들어가면 둘 다 다시 켜고(`argocd app set beluga-platform --sync-policy automated --auto-prune --self-heal`, 이어서
-`beluga-root`) `argocd app get <app> -o json | jq '.spec.syncPolicy.automated'`로 확인한다.
+`beluga-root`) `argocd app get <app> -o json | jq '.spec.syncPolicy.automated'`로 확인한다. (라이브로 검증한 `kubectl patch` 방식과 이후의 필드 매니저 정리는 [GitOps break-glass 런북](gitops-break-glass-ko.md)에 있다.)
 
 정책은 파드만 선택한다: k3s, sshd, API 서버는 계속 접근 가능하므로 클러스터는 언제나 `kubectl`로 복구할 수 있다. 정책 제거에
 재시작은 필요 없다.

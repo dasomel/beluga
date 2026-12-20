@@ -128,7 +128,7 @@ Preferred: add the missing allow (above). Otherwise:
    with only `beluga-data` disabled, `beluga-root` selfHeal restores its auto-sync from git). Then
    `kubectl -n database delete networkpolicy,ciliumnetworkpolicy --all` (every policy, not only the deny: a pod selected by any remaining allow stays isolated in that direction, so deleting `default-deny-all` alone does not restore a missed flow; ArgoCD recreates the chart's policies on re-enable) and fix forward. Once the fix is in git, re-enable both
    (`argocd app set beluga-data --sync-policy automated --auto-prune --self-heal`, then the same for `beluga-root`)
-   and check `argocd app get <app> -o json | jq '.spec.syncPolicy.automated'`. A plain delete without disabling
+   and check `argocd app get <app> -o json | jq '.spec.syncPolicy.automated'`. (The `kubectl patch` equivalent, verified live, and the field-manager cleanup afterwards are in the [GitOps break-glass runbook](gitops-break-glass.md).) A plain delete without disabling
    auto-sync is re-applied by selfHeal.
 
 Policies select pods only: k3s, sshd and the API server stay reachable, so the cluster is always recoverable
