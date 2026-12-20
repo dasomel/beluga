@@ -42,6 +42,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/../scripts/common/logging.sh"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../scripts/common/deny-restart.sh"
 SOURCE_KUBECONFIG="${KUBECONFIG:-${SCRIPT_DIR}/../.kube/config}"
 if [[ ! -f "${SOURCE_KUBECONFIG}" ]]; then log_error "kubeconfig not found: ${SOURCE_KUBECONFIG}"; exit 2; fi
 # Isolate the kubeconfig before touching shared infrastructure (same as tests/39-43).
@@ -70,10 +72,9 @@ BELUGA_CNPS=(beluga-argocd-kube-apiserver-egress beluga-argocd-repo-server-githu
 UPSTREAM_NPS=(argocd-application-controller-network-policy argocd-applicationset-controller-network-policy
   argocd-dex-server-network-policy argocd-notifications-controller-network-policy argocd-redis-network-policy
   argocd-repo-server-network-policy argocd-server-network-policy)
-# Restart order of the runbook: non-critical first, the GitOps path (redis, repo-server, controller) last.
-WORKLOADS=(deployment/argocd-dex-server deployment/argocd-notifications-controller
-  deployment/argocd-applicationset-controller deployment/argocd-server deployment/argocd-redis
-  deployment/argocd-repo-server statefulset/argocd-application-controller)
+# Restart order of the runbook: non-critical first, the GitOps path (redis, repo-server, controller) last. Single
+# source shared with scripts/gitops/restart-predating-deny.sh (#737).
+WORKLOADS=("${DENY_RESTART_ORDER_ARGOCD[@]}")
 PF_PID=""
 
 # The probe's PID 1 (sleep) ignores SIGTERM, so delete with a 1s grace and wait (see tests/16).
@@ -235,7 +236,7 @@ for workload in "${WORKLOADS[@]}"; do
     started="$(kubectl -n "${NS}" get pod "${pod}" -o jsonpath='{.status.startTime}')"
     # RFC 3339 UTC timestamps of the same form compare lexically.
     if [[ "${started}" < "${DENY_CREATED}" ]]; then
-      log_error "${pod} started ${started}, before default-deny-all (${DENY_CREATED}): its start-up paths predate the deny. Restart in the runbook order, one at a time, waiting for each rollout and re-running this test: $(printf "'kubectl -n ${NS} rollout restart %s' " "${WORKLOADS[@]}")"
+      log_error "${pod} started ${started}, before default-deny-all (${DENY_CREATED}): its start-up paths predate the deny. Restart in the runbook order, one at a time, waiting for each rollout and re-running this test: $(printf "'kubectl -n ${NS} rollout restart %s' " "${WORKLOADS[@]}")(scripted: KUBECONFIG=<isolated> bash scripts/gitops/restart-predating-deny.sh ${NS})"
       exit 1
     fi
     if [[ "${started}" > "${NEWEST_START}" ]]; then NEWEST_START="${started}"; fi

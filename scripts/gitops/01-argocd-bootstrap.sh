@@ -869,6 +869,53 @@ helm template beluga-data "${BELUGA_ROOT}/gitops/charts/beluga-data" \
   --namespace storage \
   "${DATA_PROFILE_VALUES[@]}" | kubectl apply -f - || true
 
+# D-NP-RESTART-1 (#737): ArgoCD and cert-manager were installed above, before the beluga-platform apply that just
+# created their namespaces' default-deny-all, so their pods ran their start-up connections without it (tests/43 and
+# tests/44 fail by design until they restart). Restart only the pods that predate the deny, in the runbook order
+# (scripts/common/deny-restart.sh): cert-manager first, webhook last, waiting for each rollout, so the webhook is
+# serving again before anything later writes Certificates; then ArgoCD one workload at a time. ArgoCD is idle
+# here (no Application exists before the root apply below), and restart_predating_deny returns only after the
+# application-controller rollout, so the root Application lands on a ready controller and repo-server.
+# Placed after the beluga-data apply so the restarts overlap the postgres-main and Keycloak start-up that the Job
+# waits below sit out anyway. A namespace whose deny the chart does not render (argocd.ciliumPolicies or
+# certManager.ciliumEntityPolicies off) is skipped; a deny that is rendered but never appears is a failure.
+# Cost: up to ~10 rollouts on a clean cluster; a re-run restarts nothing. Escape hatch: remove this block and use
+# scripts/gitops/restart-predating-deny.sh by hand (the runbooks' restart step).
+# Sourced here, not at the top: only this step uses it (tests/26 probes the top of this script with stubbed sources).
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../common/deny-restart.sh"
+# The same render as the apply above, one template only. Returns 0 when the deny renders, 1 when the template
+# renders nothing (helm: "could not find template", the gate is off) or has no default-deny-all, and 2 on any
+# other render error, so a broken render is not logged as a skip. The caller sends stderr to
+# ${FETCH_DIR}/deny-<template>.err (not redirected on the helm line: check-pin-enforcement parses that line).
+platform_renders_deny() {
+  local out="${FETCH_DIR}/deny-$1" rc=0
+  helm template beluga-platform "${BELUGA_ROOT}/gitops/charts/beluga-platform" \
+    "${PLATFORM_EXTRA_VALUES[@]}" \
+    --namespace platform-system --show-only="templates/$1" > "${FETCH_DIR}/deny-$1" || rc=$?
+  if [[ "${rc}" -ne 0 ]]; then
+    grep -q 'could not find template' "${out}.err" && return 1
+    return 2
+  fi
+  grep -q '^  name: default-deny-all$' "${out}" || return 1
+}
+for entry in "cert-manager cert-manager-network-policy.yaml" "argocd argocd-network-policy.yaml"; do
+  deny_ns="${entry%% *}"
+  deny_rc=0
+  platform_renders_deny "${entry##* }" 2> "${FETCH_DIR}/deny-${entry##* }.err" || deny_rc=$?
+  if [[ "${deny_rc}" -eq 1 ]]; then
+    log_info "beluga-platform renders no default-deny-all for ${deny_ns}; no restart needed."
+    continue
+  elif [[ "${deny_rc}" -ne 0 ]]; then
+    log_error "beluga-platform render failed while probing the ${deny_ns} deny: $(tail -3 "${FETCH_DIR}/deny-${entry##* }.err" 2>/dev/null)"
+    BOOTSTRAP_FAILURES+=("${deny_ns}: beluga-platform render failed; pods predating default-deny-all not checked (bash scripts/gitops/restart-predating-deny.sh ${deny_ns})")
+    continue
+  fi
+  log_info "Restarting ${deny_ns} workloads that started before default-deny-all..."
+  restart_predating_deny "${deny_ns}" \
+    || BOOTSTRAP_FAILURES+=("${deny_ns}: pods predating default-deny-all not restarted (bash scripts/gitops/restart-predating-deny.sh ${deny_ns})")
+done
+
 # Keycloak and its Jobs use postgres-main (CNPG, created by the beluga-data chart), so these waits must come
 # after the beluga-data apply: before it, a clean bootstrap always timed out here (2 x 180 s) and failed `make up` (#665).
 # D19: keycloak-group-mapper Job은 keycloak-ldap-federation Job이 만든 LDAP 프로바이더

@@ -131,6 +131,7 @@ validate:
 	python3 tests/test_kafka_broker_cli_guard.py
 	python3 tests/test_cert_manager_netpol.py
 	python3 tests/test_argocd_netpol.py
+	python3 tests/test_deny_restart.py
 	python3 tests/test_iam_netpol.py
 	python3 tests/test_keycloak_security_audit_render.py
 	python3 tests/test_platform_system_netpol.py

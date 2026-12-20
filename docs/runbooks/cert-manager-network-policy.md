@@ -160,6 +160,10 @@ Policies select pods only: k3s, sshd and the API server stay reachable, so the c
   1. Restart under the deny, webhook last (a 1-replica Deployment surges a new pod before the old one stops):
      `kubectl -n cert-manager rollout restart deployment/cert-manager-cainjector deployment/cert-manager`, wait for
      both rollouts, then `kubectl -n cert-manager rollout restart deployment/cert-manager-webhook` and wait.
+     Scripted form, still webhook last but one workload at a time (controller, cainjector, webhook; single source `scripts/common/deny-restart.sh`, also read by
+     tests/43), restarting only workloads with a pod older than `default-deny-all`; a re-run restarts nothing:
+     `KUBECONFIG=/tmp/beluga-kubeconfig.yaml bash scripts/gitops/restart-predating-deny.sh cert-manager`. A clean
+     bootstrap runs it after the `beluga-platform` apply (#737).
      Readiness comes from kubelet probes and does not prove admission; step 2 does.
   2. `bash tests/43-cert-manager-netpol.sh`: pods newer than the deny, both Leases held by the new pods and renewed,
      `caBundle` injected, a server-side dry-run admitted and an invalid one rejected by the webhook itself, a

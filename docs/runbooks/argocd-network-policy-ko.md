@@ -140,7 +140,10 @@ default-deny를 포함한 전체가 `argocd.ciliumPolicies`(기본 `true`)로 �
 렌더하지 않는다.
 
 순서: 허용 규칙은 ArgoCD sync-wave -3, `default-deny-all`은 -2. 부트스트랩은 `install.yaml` 뒤에 렌더된 차트를
-`kubectl apply`(웨이브 없음)로 적용하므로 새 클러스터에서는 정책이 함께 들어간다.
+`kubectl apply`(웨이브 없음)로 적용하므로 새 클러스터에서는 정책이 함께 들어간다. 그때 ArgoCD는 이미 떠 있으므로
+부트스트랩은 이어서 `default-deny-all`보다 먼저 뜬 파드를 가진 워크로드를 아래 순서로 재시작한 뒤 루트 Application을
+적용한다(#737, `scripts/common/deny-restart.sh`의 `restart_predating_deny`). 실패는 부트스트랩 끝에 나열되고 `make up`을
+실패시킨다.
 
 ## 롤아웃과 재시작 순서
 
@@ -150,7 +153,10 @@ default-deny를 포함한 전체가 `argocd.ciliumPolicies`(기본 `true`)로 �
    `kubectl -n argocd get applications`로 세 개 모두 새 리비전에서 `Synced`이고 `status.reconciledAt`이 새로운지 본다.
    실패하면 바로 [ArgoCD 없이 복구](#argocd-없이-복구)로 간다.
 2. 한 번에 하나씩, 각 롤아웃을 기다리며 재시작한다. 덜 중요한 것부터, GitOps 경로를 마지막에 두어 빠진 기동 흐름을 동기화
-   경로가 살아 있을 때 찾는다:
+   경로가 살아 있을 때 찾는다. 스크립트 형태(`default-deny-all`보다 오래된 파드가 있는 워크로드만 재시작하고, 각 롤아웃을
+   기다리며, 첫 실패에서 멈춘다; 다시 돌리면 아무것도 재시작하지 않는다):
+   `KUBECONFIG=/tmp/beluga-kubeconfig.yaml bash scripts/gitops/restart-predating-deny.sh argocd`. 아래 refresh는 하지
+   않는다. 순서(단일 원천 `scripts/common/deny-restart.sh`, tests/44도 읽는다):
    `deployment/argocd-dex-server`, `deployment/argocd-notifications-controller`,
    `deployment/argocd-applicationset-controller`, `deployment/argocd-server`(뒤에 `https://argocd.<baseDomain>`로 로그인),
    `deployment/argocd-redis`(캐시만 잃음; `secret-init` 증명), `deployment/argocd-repo-server`, 마지막으로

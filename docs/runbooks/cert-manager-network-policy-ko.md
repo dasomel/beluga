@@ -152,6 +152,10 @@ Certificate(웨이브 -3)를 적용하는데 그 갱신에 웹훅이 필요하�
      `kubectl -n cert-manager rollout restart deployment/cert-manager-cainjector deployment/cert-manager`, 두 롤아웃을
      기다린 뒤 `kubectl -n cert-manager rollout restart deployment/cert-manager-webhook`을 기다린다. Ready는 kubelet
      프로브에서 오므로 어드미션을 증명하지 않는다; 2단계가 증명한다.
+     스크립트 형태는 webhook을 마지막에 두되 하나씩(controller, cainjector, webhook; 단일 원천 `scripts/common/deny-restart.sh`, tests/43도 읽는다), `default-deny-all`보다
+     오래된 파드가 있는 워크로드만 재시작한다; 다시 돌리면 아무것도 재시작하지 않는다:
+     `KUBECONFIG=/tmp/beluga-kubeconfig.yaml bash scripts/gitops/restart-predating-deny.sh cert-manager`. 새 부트스트랩은
+     `beluga-platform` 적용 뒤에 이를 실행한다(#737).
   2. `bash tests/43-cert-manager-netpol.sh`: deny보다 새 파드, 새 파드가 쥐고 갱신한 Lease 두 개, 주입된 `caBundle`,
      서버 측 dry-run 허용과 웹훅 자신이 거부한 잘못된 dry-run, 임시 Certificate 발급, 모든 Certificate Ready,
      VictoriaMetrics 스크레이프 up, 목록 밖 파드의 ingress 드롭, DNS와 API 서버로 한정된 egress.
