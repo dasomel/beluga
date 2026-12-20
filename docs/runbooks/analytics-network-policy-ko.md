@@ -99,7 +99,7 @@ DAG 태스크: 토큰 요청이나 dbt 연결 타임아웃.
    끄면 `beluga-root`의 selfHeal이 git 선언대로 자동 동기화를 되살린다). 그다음
    `kubectl -n analytics delete networkpolicy,ciliumnetworkpolicy --all`(deny만이 아니라 모든 정책: 남은 허용 규칙이 고르는 파드는 그 방향으로 계속 격리되므로 `default-deny-all`만 지우면 빠진 흐름이 돌아오지 않는다. 다시 켜면 ArgoCD가 차트 정책을 다시 만든다) 후 수정을 반영한다. 수정이 git에 들어간 뒤 둘 다 다시 켜고
    (`argocd app set beluga-data --sync-policy automated --auto-prune --self-heal`, 이어서 `beluga-root`도 같게)
-   `argocd app get <app> -o json | jq '.spec.syncPolicy.automated'`로 확인한다. 자동 동기화를 끄지 않고 지우기만 하면
+   `argocd app get <app> -o json | jq '.spec.syncPolicy.automated'`로 확인한다. (라이브로 검증한 `kubectl patch` 방식과 이후의 필드 매니저 정리는 [GitOps break-glass 런북](gitops-break-glass-ko.md)에 있다.) 자동 동기화를 끄지 않고 지우기만 하면
    selfHeal이 다시 적용한다.
 
 정책은 파드만 고르므로 k3s, sshd, API 서버는 계속 닿고 클러스터는 언제나 `kubectl`로 복구할 수 있다.

@@ -36,7 +36,8 @@ Response targets (time to acknowledge, to contain) and the person who declares a
 Because the platform applications use `selfHeal: true` (repo: `gitops/apps/beluga-platform.yaml`, `beluga-data.yaml`), a
 manual `scale 0` or `apply` is reverted. Durable containment goes through a Git commit, or through pausing ArgoCD
 auto-sync as the [database network-policy runbook](runbooks/database-network-policy.md) describes: pause `beluga-root` first, because its
-`selfHeal` restores the auto-sync of the others. Pausing auto-sync is itself a change to record.
+`selfHeal` restores the auto-sync of the others. Pausing auto-sync is itself a change to record: the
+[GitOps break-glass runbook](runbooks/gitops-break-glass.md) holds the record template, the live-verified `kubectl` commands and the restore steps.
 
 ## 3. Detection: what exists and what does not
 

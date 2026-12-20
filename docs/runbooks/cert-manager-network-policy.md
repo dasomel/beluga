@@ -145,7 +145,7 @@ parent `beluga-root` first, then on `beluga-platform` (`argocd app set beluga-ro
 egress through `allow-cluster-dns` and `cert-manager-kube-apiserver-egress`), so the namespace is open again only when
 all five are gone.
 Once the fix is in git, re-enable both (`argocd app set beluga-platform --sync-policy automated --auto-prune
---self-heal`, then the same for `beluga-root`) and check `argocd app get <app> -o json | jq '.spec.syncPolicy.automated'`.
+--self-heal`, then the same for `beluga-root`) and check `argocd app get <app> -o json | jq '.spec.syncPolicy.automated'`. (The `kubectl patch` equivalent, verified live, and the field-manager cleanup afterwards are in the [GitOps break-glass runbook](gitops-break-glass.md).)
 
 Policies select pods only: k3s, sshd and the API server stay reachable, so the cluster is always recoverable with
 `kubectl`. Removing the policies needs no restart.
