@@ -165,6 +165,189 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(json.dumps(run(apps=[a]), sort_keys=True), json.dumps(run(apps=[copy.deepcopy(a)]), sort_keys=True))
 
 
+GROUPS = {"Service": "v1", "NetworkPolicy": "networking.k8s.io/v1", "Role": "rbac.authorization.k8s.io/v1",
+          "RoleBinding": "rbac.authorization.k8s.io/v1"}
+URL = "https://example.invalid/locked.yaml"
+
+
+def obj(kind, name, ns="ns", owners=None, api_version=None):
+    meta = {"name": name, "namespace": ns}
+    if owners is not None:
+        meta["ownerReferences"] = owners
+    return {"apiVersion": api_version or GROUPS[kind], "kind": kind, "metadata": meta}
+
+
+def tracked_app(extra=(), name="app1"):
+    """app() plus Argo-tracked Service/NetworkPolicy/RoleBinding and a Kafka CR in namespace ns."""
+    a = app(name=name)
+    a["status"]["resources"] += [
+        {"kind": "Service", "name": "web", "namespace": "ns", "status": "Synced"},
+        {"kind": "NetworkPolicy", "name": "web", "namespace": "ns", "status": "Synced", "group": "networking.k8s.io"},
+        {"kind": "RoleBinding", "name": "web", "namespace": "ns", "status": "Synced", "group": "rbac.authorization.k8s.io"},
+        {"kind": "Kafka", "name": "k", "namespace": "ns", "status": "Synced", "group": "kafka.strimzi.io"},
+        *extra]
+    return a
+
+
+def urun(objects, baseline=(), apps=None):
+    return cld.evaluate(apps or [tracked_app()], workloads(), DECLARED, ["app1"], REV,
+                        objects=objects, baseline=[{"kind": k, "namespace": n, "name": m, "source": URL}
+                                                    for k, n, m in baseline])
+
+
+def ufind(report, check="untracked"):
+    return [(f["class"], f["subject"]) for f in report["findings"] if f["check"] == check]
+
+
+class UntrackedTests(unittest.TestCase):
+    def test_tracked_objects_not_reported(self):
+        r = urun([obj("Service", "web"), obj("NetworkPolicy", "web"), obj("RoleBinding", "web")])
+        self.assertEqual(ufind(r), [])
+        self.assertTrue(r["untracked_checked"])
+        self.assertEqual(r["untracked"], {"scope_namespaces": ["ns"], "objects_checked": 3})
+        self.assertEqual(r["summary"]["unauthorized"], 0)
+
+    def test_controller_owned_is_expected(self):
+        r = urun([obj("Service", "db-rw", owners=[{"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster",
+                                                   "name": "pg", "controller": True}])])
+        self.assertEqual(ufind(r), [("expected", "Service/ns/db-rw")])
+        self.assertIn("controller Cluster/pg; owner existence not verified", r["findings"][0]["detail"])
+        self.assertEqual(r["summary"]["expected"], 1)
+
+    def test_non_controller_owner_untracked_is_unauthorized(self):
+        r = urun([obj("Role", "x", owners=[{"apiVersion": "v1", "kind": "ConfigMap", "name": "cm"}])])
+        self.assertEqual(ufind(r), [("unauthorized", "Role/ns/x")])
+
+    def test_non_controller_owner_that_is_argo_tracked_is_expected(self):
+        # Strimzi sets controller: false on objects it generates from the (Argo-tracked) Kafka CR
+        owner = {"apiVersion": "kafka.strimzi.io/v1beta2", "kind": "Kafka", "name": "k", "controller": False}
+        r = urun([obj("RoleBinding", "k-role", owners=[owner])])
+        self.assertEqual(ufind(r), [("expected", "RoleBinding/ns/k-role")])
+        self.assertIn("Argo-tracked owner Kafka/k", r["findings"][0]["detail"])
+
+    def test_tracked_owner_requires_matching_group(self):
+        owner = {"apiVersion": "evil.example/v1", "kind": "Kafka", "name": "k", "controller": False}
+        self.assertEqual(ufind(urun([obj("RoleBinding", "k-role", owners=[owner])])), [("unauthorized", "RoleBinding/ns/k-role")])
+
+    def test_baseline_match_is_tolerated(self):
+        r = urun([obj("Service", "argocd-server")], baseline=[("Service", "ns", "argocd-server")])
+        self.assertEqual(ufind(r), [("tolerated", "Service/ns/argocd-server")])
+        self.assertIn(f"installed outside GitOps by {URL}; content NOT checked", r["findings"][0]["detail"])
+        self.assertEqual(ufind(r, "baseline"), [])
+
+    def test_baseline_is_exact_kind_and_name(self):
+        r = urun([obj("RoleBinding", "argocd-server"), obj("Service", "argocd-server-x")],
+                 baseline=[("Role", "ns", "argocd-server"), ("Service", "ns", "argocd-server")])
+        self.assertEqual(sorted(ufind(r)), [("unauthorized", "RoleBinding/ns/argocd-server"),
+                                            ("unauthorized", "Service/ns/argocd-server-x")])
+
+    def test_unknown_untracked_objects_are_unauthorized(self):
+        r = urun([obj("Service", "backdoor"), obj("NetworkPolicy", "allow-all"), obj("RoleBinding", "admin")])
+        self.assertEqual(sorted(ufind(r)), [("unauthorized", "NetworkPolicy/ns/allow-all"),
+                                            ("unauthorized", "RoleBinding/ns/admin"),
+                                            ("unauthorized", "Service/ns/backdoor")])
+        self.assertEqual(r["summary"]["unauthorized"], 3)
+        self.assertIn("UNAUTHORIZED untracked: Service/ns/backdoor", cld.human_summary(r))
+
+    def test_out_of_scope_namespace_ignored(self):
+        r = urun([obj("Service", "kube-dns", ns="kube-system"), obj("RoleBinding", "x", ns="metallb-system")])
+        self.assertEqual(ufind(r), [])
+        self.assertEqual(r["untracked"]["objects_checked"], 0)
+
+    def test_scope_comes_from_tracked_resources(self):
+        a = tracked_app([{"kind": "ConfigMap", "name": "c", "namespace": "other", "status": "Synced"},
+                         {"kind": "ClusterRole", "name": "cr", "status": "Synced", "group": "rbac.authorization.k8s.io"}])
+        r = urun([obj("Service", "s", ns="other")], apps=[a])
+        self.assertEqual(r["untracked"]["scope_namespaces"], ["ns", "other"])
+        self.assertEqual(ufind(r), [("unauthorized", "Service/other/s")])
+
+    def test_group_mismatch_is_not_tracked(self):
+        a = tracked_app([{"kind": "Service", "name": "kn", "namespace": "ns", "status": "Synced", "group": "serving.knative.dev"}])
+        r = urun([obj("Service", "kn")], apps=[a])
+        self.assertEqual(ufind(r), [("unauthorized", "Service/ns/kn")])
+
+    def test_other_kinds_and_groups_are_not_listed(self):
+        r = urun([obj("Service", "kn", api_version="serving.knative.dev/v1"), obj("Service", "cm", api_version="v1") | {"kind": "ConfigMap"}])
+        self.assertEqual(ufind(r), [])
+
+    def test_stale_baseline_entry_is_tolerated_finding(self):
+        r = urun([obj("Service", "web")], baseline=[("Service", "ns", "gone"), ("Role", "elsewhere", "r")])
+        self.assertEqual(ufind(r, "baseline"), [("tolerated", "Role/elsewhere/r"), ("tolerated", "Service/ns/gone")])
+        self.assertEqual(r["summary"]["unauthorized"], 0)
+        self.assertIn("stale baseline: Service/ns/gone", cld.human_summary(r))
+
+    def test_baseline_entry_for_tracked_object_is_stale(self):
+        r = urun([obj("Service", "web")], baseline=[("Service", "ns", "web")])
+        self.assertEqual(ufind(r), [])
+        self.assertEqual(ufind(r, "baseline"), [("tolerated", "Service/ns/web")])
+
+    def test_scope_ignores_applications_that_are_not_expected(self):
+        r = cld.evaluate([app(), tracked_app(name="stray")], workloads(), DECLARED, ["app1"], REV,
+                         objects=[obj("Service", "web")], baseline=[])
+        self.assertEqual(ufind(r), [("unauthorized", "Service/ns/web")])
+
+    def test_objects_not_supplied_is_reported_not_passed(self):
+        r = cld.evaluate([tracked_app()], workloads(), DECLARED, ["app1"], REV)
+        self.assertFalse(r["untracked_checked"])
+        self.assertEqual(ufind(r), [])
+        self.assertIn("untracked-object check NOT PERFORMED", cld.human_summary(r))
+
+    def test_untracked_report_is_deterministic(self):
+        objs = [obj("Service", "b"), obj("Service", "a"), obj("RoleBinding", "a")]
+        one = urun(objs, baseline=[("Role", "ns", "z")])
+        two = urun(list(reversed(copy.deepcopy(objs))), baseline=[("Role", "ns", "z")])
+        self.assertEqual(json.dumps(one, sort_keys=True), json.dumps(two, sort_keys=True))
+
+    def test_malformed_objects_raise_input_error(self):
+        for bad in ({"apiVersion": "v1", "kind": "Service", "metadata": None},
+                    {"apiVersion": "v1", "kind": "Service", "metadata": {"namespace": "ns"}},
+                    {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "x"}},
+                    {"kind": "Service", "metadata": {"name": "x", "namespace": "ns"}},
+                    {"apiVersion": "v1", "metadata": {"name": "x", "namespace": "ns"}},
+                    obj("Service", "x", owners="Cluster/pg"),
+                    obj("Service", "x", owners=["Cluster/pg"]),
+                    obj("Service", "x", owners=[{"kind": "Cluster", "name": "pg"}])):
+            with self.subTest(bad=bad), self.assertRaises(cld.InputError):
+                urun([bad])
+
+
+class BaselineTests(unittest.TestCase):
+    def load(self, entries, urls=frozenset({URL})):
+        import yaml
+
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "b.yaml"
+            p.write_text(yaml.safe_dump({"entries": entries}))
+            return cld.load_baseline(p, set(urls))
+
+    def test_valid_entry_loads(self):
+        e = {"kind": "Service", "namespace": "argocd", "name": "argocd-server", "source": URL}
+        self.assertEqual(self.load([e]), [e])
+
+    def test_invalid_baselines_raise(self):
+        ok = {"kind": "Service", "namespace": "argocd", "name": "argocd-server", "source": URL}
+        cases = {"bad kind": [{**ok, "kind": "ClusterRole"}],
+                 "duplicate": [ok, dict(ok)],
+                 "unknown source": [{**ok, "source": "https://example.invalid/other.yaml"}],
+                 "missing field": [{k: v for k, v in ok.items() if k != "source"}],
+                 "extra field": [{**ok, "note": "x"}],
+                 "empty name": [{**ok, "name": ""}],
+                 "non-string": [{**ok, "namespace": 3}],
+                 "glob": [{**ok, "name": "argocd-*"}],
+                 "entry not object": ["Service/argocd/argocd-server"],
+                 "entries not list": {"kind": "Service"}}
+        for label, entries in cases.items():
+            with self.subTest(label), self.assertRaises(cld.InputError):
+                self.load(entries)
+
+    def test_committed_baseline_loads_with_locked_sources(self):
+        entries = cld.load_baseline()
+        self.assertTrue(entries)
+        urls = cld.locked_artifact_urls()
+        self.assertTrue(all(e["source"] in urls for e in entries))
+        self.assertTrue({e["kind"] for e in entries} <= {"Service", "NetworkPolicy", "Role", "RoleBinding"})
+
+
 class RealChartsTests(unittest.TestCase):
     def test_declared_charts_render_and_clean_synthetic_cluster_passes(self):
         declared = cld.declared_from_charts()
@@ -375,6 +558,11 @@ class ExpectedRevisionTests(unittest.TestCase):
         self.assertIn("ls-remote", src)
 
 
+def cli_apps():
+    """Every declared Application; beluga-data carries the tracked resources (scope only counts expected apps)."""
+    return [tracked_app(name=n) if n == "beluga-data" else app(name=n, resources=[]) for n in cld.declared_app_names()]
+
+
 class CliTests(unittest.TestCase):
     def cli(self, *args, env=None):
         e = {**os.environ, **(env or {})}
@@ -495,12 +683,99 @@ class CliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             log = Path(d) / "argv.log"
             fake = Path(d) / "kubectl"
-            fake.write_text(f"#!/bin/sh\necho \"$1\" >> {log}\necho '{{\"items\": []}}'\n")
+            fake.write_text(f"#!/bin/sh\necho \"$1 $2\" >> {log}\necho '{{\"items\": []}}'\n")
             fake.chmod(0o755)
             decl = Path(d) / "decl.json"
             decl.write_text("{}")
-            self.cli("--declared-file", str(decl), "--expect-revision", REV, env={"KUBECTL": str(fake)})
-            self.assertEqual(set(log.read_text().split()), {"get"})
+            r = self.cli("--declared-file", str(decl), "--expect-revision", REV, env={"KUBECTL": str(fake)})
+            calls = log.read_text().splitlines()
+            self.assertEqual({c.split()[0] for c in calls}, {"get"})
+            self.assertIn(f"get {cld.UNTRACKED_RESOURCES}", calls)
+            self.assertEqual(len(calls), 3)
+            self.assertTrue(json.loads(r.stdout)["untracked_checked"])
+
+    def from_file(self, d, objects=None):
+        dump = {"applications": {"items": cli_apps()},
+                "workloads": {"items": workloads()}}
+        if objects is not None:
+            dump["objects"] = {"items": objects}
+        p = Path(d) / "dump.json"
+        p.write_text(json.dumps(dump))
+        decl = Path(d) / "decl.json"
+        decl.write_text(json.dumps(DECLARED))
+        return ["--from-file", str(p), "--declared-file", str(decl), "--expect-revision", REV]
+
+    def test_from_file_with_objects_end_to_end(self):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "report.json"
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = cld.main(self.from_file(d, [obj("Service", "web"), obj("Service", "backdoor")]) + ["--out", str(out)])
+            self.assertEqual(rc, 1, err.getvalue())
+            report = json.loads(out.read_text())
+            self.assertTrue(report["untracked_checked"])
+            self.assertEqual(ufind(report), [("unauthorized", "Service/ns/backdoor")])
+            # every committed baseline entry is stale against this fixture: visible, not failing
+            self.assertEqual(len(ufind(report, "baseline")), len(cld.load_baseline()))
+            self.assertIn("UNAUTHORIZED untracked: Service/ns/backdoor", err.getvalue())
+            self.assertIn("untracked-object check: 2 ", err.getvalue())
+
+    def test_from_file_clean_objects_exit_0(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = self.cli(*self.from_file(d, [obj("Service", "web")]))
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_file_modes_without_objects_warn_and_report_unchecked(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = self.cli(*self.from_file(d))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertFalse(json.loads(r.stdout)["untracked_checked"])
+            self.assertIn("untracked-object check NOT PERFORMED", r.stderr)
+            a, w, decl = self.files(d, cli_apps(), workloads())
+            r = self.cli("--apps-file", a, "--workloads-file", w, "--declared-file", decl, "--expect-revision", REV)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertFalse(json.loads(r.stdout)["untracked_checked"])
+            self.assertIn("untracked-object check NOT PERFORMED", r.stderr)
+
+    def test_objects_file_with_apps_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, w, decl = self.files(d, cli_apps(), workloads())
+            o = Path(d) / "objects.json"
+            o.write_text(json.dumps({"items": [obj("RoleBinding", "admin")]}))
+            r = self.cli("--apps-file", a, "--workloads-file", w, "--objects-file", str(o), "--declared-file", decl,
+                         "--expect-revision", REV)
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertEqual(ufind(json.loads(r.stdout)), [("unauthorized", "RoleBinding/ns/admin")])
+
+    def test_objects_file_without_apps_file_and_malformed_objects_exit_2(self):
+        with tempfile.TemporaryDirectory() as d:
+            o = Path(d) / "objects.json"
+            o.write_text(json.dumps({"items": []}))
+            r = self.cli("--objects-file", str(o), "--expect-revision", REV)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            for bad in ("nope", {"items": [obj("Service", "x", owners="bad")]},
+                        {"items": [{"apiVersion": "v1", "kind": "Service", "metadata": "x"}]}):
+                args = self.from_file(d)
+                dump = json.loads(Path(args[1]).read_text())
+                dump["objects"] = bad
+                Path(args[1]).write_text(json.dumps(dump))
+                r = self.cli(*args)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
+
+    def test_invalid_committed_baseline_is_exit_2(self):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as d:
+            bad = Path(d) / "b.yaml"
+            bad.write_text("entries:\n  - {kind: ClusterRole, namespace: x, name: y, source: z}\n")
+            err = io.StringIO()
+            with mock.patch.object(cld, "BASELINE_FILE", bad), contextlib.redirect_stderr(err):
+                rc = cld.main(self.from_file(d, []))
+            self.assertEqual(rc, 2)
+            self.assertIn("baseline", err.getvalue())
 
 
 if __name__ == "__main__":
