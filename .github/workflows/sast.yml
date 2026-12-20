@@ -121,6 +121,10 @@ jobs:
           scan-ref: rendered
           severity: CRITICAL
           exit-code: 1
+          # #31: JSON so the result can be retained as release evidence (release.yml copies it into
+          # the evidence bundle); the summary step below prints it for the log.
+          format: json
+          output: trivy-critical.json
           # KSV-0041(apisix-ingress-controller의 읽기 전용 secrets 접근, TLS 동기화에
           # 필수)만 범위를 좁혀 예외 처리 — 근거는 .trivyignore.yaml 참조.
           trivyignores: .trivyignore.yaml
@@ -142,6 +146,27 @@ jobs:
         env:
           TRIVY_HIGH_REPORT: trivy-high.json
         run: python3 scripts/ci/check-trivy-high-ratchet.py "$TRIVY_HIGH_REPORT" rendered
+
+      # #31: the JSON reports replace the table output, so print a readable summary. Runs after a
+      # failed scan too (that is when the findings matter); a report missing because an earlier step
+      # failed is reported, not an error here.
+      - name: Summarize Trivy reports
+        if: ${{ !cancelled() }}
+        run: python3 scripts/ci/trivy-json-summary.py trivy-critical.json trivy-high.json
+
+      # #31: the reports that gated this commit become release evidence. release.yml's gate job
+      # downloads them from the exact sast run it verified and the release job bundles them;
+      # a tag on a commit whose sast run is older than the retention fails closed (RELEASING.md).
+      - name: Upload Trivy config reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sast-trivy-config
+          path: |
+            trivy-critical.json
+            trivy-high.json
+          if-no-files-found: error
+          retention-days: 90
 
   trivy-secrets:
     runs-on: ubuntu-26.04
@@ -175,3 +200,19 @@ jobs:
           scanners: secret
           severity: HIGH,CRITICAL
           exit-code: 1
+          # #31: JSON so the result can be retained as release evidence (see trivy-config above).
+          format: json
+          output: trivy-secrets.json
+
+      - name: Summarize Trivy report
+        if: ${{ !cancelled() }}
+        run: python3 scripts/ci/trivy-json-summary.py trivy-secrets.json
+
+      - name: Upload Trivy secret report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sast-trivy-secrets
+          path: trivy-secrets.json
+          if-no-files-found: error
+          retention-days: 90

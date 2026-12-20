@@ -35,6 +35,13 @@ remains the single source of truth regardless of repository tags.
    for the tagged commit, then re-run the failed `Release` workflow. Re-running is safe: an
    existing release is kept only if its assets come from the same workflow run (identical except
    the run attempt recorded in `manifest.json`); a release from a different run fails the job.
+   The bundle also carries the Trivy reports of that verified `sast.yml` run (#31), which the gate
+   downloads as workflow artifacts. Those artifacts are kept for 90 days, so tagging a commit whose
+   `sast.yml` push run is older than that fails closed at the download step. Re-run SAST for the
+   commit first (GitHub allows re-running a run only within 30 days of it; for an older commit,
+   tag a newer `main` commit instead), wait for it to succeed, then tag or re-run `Release`. Once a
+   release is published, re-running SAST for its commit changes the recorded run attempt, so a
+   later re-run of `Release` builds a different bundle and its publish check refuses it.
 6. If the release changes deployed component versions, re-run
    `bash scripts/generate-sbom.sh` against a live cluster and archive the output
    alongside the release notes (see [NOTICE](NOTICE) for the SBOM process).

@@ -116,6 +116,31 @@ license_classifications: {Apache-2.0: permissive}
 """
 
 
+SAST_FIXTURES = ROOT / "tests/fixtures/release/sast"
+
+
+def write_sast(directory, commit=COMMIT, **reports):
+    """Copy the dry-run Trivy fixtures into `directory`, binding the identity to `commit`; `reports` replaces files."""
+    directory.mkdir(parents=True, exist_ok=True)
+    for src in SAST_FIXTURES.iterdir():
+        shutil.copy(src, directory / src.name)
+    identity = json.loads((directory / "sast-identity.json").read_text(encoding="utf-8"))
+    identity.update(head_sha=commit, run_id=23456789012)
+    (directory / "sast-identity.json").write_text(json.dumps(identity), encoding="utf-8")
+    for name, content in reports.items():
+        (directory / name).write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
+
+
+def trivy(results):
+    """A config-scan report (sast.yml `scan-ref: rendered`)."""
+    return {"SchemaVersion": 2, "ArtifactName": "rendered", "ArtifactType": "filesystem", "Results": results}
+
+
+def trivy_secrets(results):
+    """A secret-scan report (sast.yml `scan-ref: .`, a git checkout)."""
+    return {"SchemaVersion": 2, "ArtifactName": ".", "ArtifactType": "repository", "Results": results}
+
+
 class Fixture(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -147,10 +172,13 @@ class Fixture(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.out = self.tmp / "out"
+        # #31: zero-finding Trivy reports of a sast.yml run on COMMIT (the committed dry-run fixtures, re-bound)
+        self.sast = self.tmp / "sast"
+        write_sast(self.sast)
 
     def build(self, rendered=RENDERED, version="v1.2.3", commit=COMMIT, build_identity=None):
         bundle.build(self.out, version, commit, self.versions, self.notice, self.policy, rendered, self.license,
-                     asset_fixture(), build_identity=build_identity)
+                     asset_fixture(), build_identity=build_identity, sast_dir=self.sast)
 
     def verify(self, bundle_dir, expect_commit=None, allow_local_build=True):
         # self.tmp stands in for the checked-out release commit; the dependency locks are this repository's, like
@@ -780,11 +808,202 @@ class BundleTests(Fixture):
             self.verify(self.out, "d" * 40)
 
 
+class SecurityResultsTests(Fixture):
+    """#31: the Trivy results that gated the release commit are bundled, checksummed and re-checked."""
+
+    CRITICAL = {"ID": "KSV-0041", "Severity": "CRITICAL", "Status": "FAIL", "Title": "secrets access"}
+
+    def test_roundtrip_bundles_the_reports_byte_for_byte(self):
+        self.build()
+        self.verify(self.out, COMMIT)
+        manifest = json.loads((self.out / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["schema"], "beluga-release-evidence/v3")
+        self.assertEqual(manifest["security_results"], list(bundle.SAST_FILES))
+        listed = {line.split("  ")[1] for line in (self.out / "SHA256SUMS").read_text(encoding="utf-8").splitlines()}
+        for name in bundle.SAST_FILES:
+            self.assertIn(name, listed)
+            self.assertEqual((self.out / name).read_bytes(), (self.sast / name).read_bytes())
+
+    def test_build_without_or_with_incomplete_inputs_fails_closed(self):
+        with self.assertRaisesRegex(bundle.EvidenceError, "no security results directory"):
+            bundle.build(self.out, "v1.2.3", COMMIT, self.versions, self.notice, self.policy, RENDERED, self.license,
+                         asset_fixture())
+        self.assertFalse(self.out.exists())
+        for name in bundle.SAST_FILES:
+            with self.subTest(missing=name):
+                (self.sast / name).rename(self.tmp / name)
+                try:
+                    with self.assertRaisesRegex(bundle.EvidenceError, "missing"):
+                        self.build()
+                finally:
+                    (self.tmp / name).rename(self.sast / name)
+                self.assertFalse(self.out.exists())
+        (self.sast / "trivy-image.json").write_text(json.dumps(trivy([])), encoding="utf-8")
+        with self.assertRaisesRegex(bundle.EvidenceError, "unexpected"):
+            self.build()
+        self.assertFalse(self.out.exists())
+
+    def test_missing_or_extra_scan_file_in_bundle_detected(self):
+        self.build()
+        (self.out / "trivy-secrets.json").unlink()
+        with self.assertRaises(bundle.EvidenceError):
+            self.verify(self.out)
+        resum_names = [n for n in bundle.REQUIRED if n != "trivy-secrets.json"]
+        (self.out / "SHA256SUMS").write_text(
+            "\n".join(f"{bundle.sha256(self.out / n)}  {n}" for n in sorted(resum_names)) + "\n", encoding="utf-8")
+        with self.assertRaisesRegex(bundle.EvidenceError, "must list exactly"):
+            self.verify(self.out)
+        shutil.rmtree(self.out)
+        self.build()
+        (self.out / "trivy-image.json").write_text(json.dumps(trivy([])), encoding="utf-8")
+        with self.assertRaisesRegex(bundle.EvidenceError, "unlisted"):
+            self.verify(self.out)
+
+    def test_tampered_scan_with_consistent_sums_detected(self):
+        cases = {
+            "critical finding": ("trivy-critical.json", trivy([{"Target": "x.yaml", "Misconfigurations": [self.CRITICAL]}]),
+                                 "blocking Trivy finding"),
+            "high finding": ("trivy-high.json", trivy([{"Target": "x.yaml", "Misconfigurations": [
+                {"ID": "KSV-0014", "Severity": "HIGH", "Status": "FAIL", "Message": "Container 'a' of Deployment 'a'"}]}]),
+                             "HIGH ratchet"),
+            "high secret": ("trivy-secrets.json", trivy_secrets([{"Target": "a.env", "Secrets": [
+                {"RuleID": "github-pat", "Severity": "HIGH", "Title": "GitHub PAT"}]}]), "blocking Trivy finding"),
+            "critical secret": ("trivy-secrets.json", trivy_secrets([{"Target": "a.env", "Secrets": [
+                {"RuleID": "aws-access-key-id", "Severity": "CRITICAL"}]}]), "blocking Trivy finding"),
+            "wrong schema": ("trivy-critical.json", {**trivy([]), "SchemaVersion": 1}, "SchemaVersion 2"),
+            "config report without Results": ("trivy-critical.json", {"SchemaVersion": 2}, "is not the sast.yml scan"),
+            "config report with binding but no Results": ("trivy-high.json", {k: v for k, v in trivy([]).items() if k != "Results"},
+                                                          "has no Results"),
+            "secret report without binding": ("trivy-secrets.json", {"SchemaVersion": 2}, "is not the sast.yml scan"),
+            "secret report of the rendered dir": ("trivy-secrets.json", trivy([]), "is not the sast.yml scan"),
+            "config report of the repo root": ("trivy-high.json", trivy_secrets([]), "is not the sast.yml scan"),
+            "config report typed repository": ("trivy-critical.json", {**trivy([]), "ArtifactType": "repository"},
+                                               "is not the sast.yml scan"),
+            "not json": ("trivy-high.json", "{not json", "unreadable"),
+            "malformed results": ("trivy-critical.json", {**trivy([]), "Results": {"a": 1}}, "malformed"),
+            "malformed findings": ("trivy-secrets.json", trivy_secrets([{"Target": "a", "Secrets": "x"}]), "malformed"),
+        }
+        for label, (name, content, message) in cases.items():
+            with self.subTest(label):
+                self.build()
+                (self.out / name).write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
+                resum(self.out)
+                with self.assertRaisesRegex(bundle.EvidenceError, message):
+                    self.verify(self.out)
+                shutil.rmtree(self.out)
+
+    def test_swapped_reports_rejected(self):
+        """Review M3: each file is bound to its own scan, so swapping two reports fails even with consistent sums."""
+        for a, b in (("trivy-critical.json", "trivy-secrets.json"), ("trivy-high.json", "trivy-secrets.json")):
+            with self.subTest(swap=(a, b)):
+                self.build()
+                first, second = (self.out / a).read_bytes(), (self.out / b).read_bytes()
+                (self.out / a).write_bytes(second)
+                (self.out / b).write_bytes(first)
+                resum(self.out)
+                with self.assertRaisesRegex(bundle.EvidenceError, "is not the sast.yml scan"):
+                    self.verify(self.out)
+                shutil.rmtree(self.out)
+        first = (self.sast / "trivy-critical.json").read_bytes()
+        (self.sast / "trivy-critical.json").write_bytes((self.sast / "trivy-secrets.json").read_bytes())
+        (self.sast / "trivy-secrets.json").write_bytes(first)
+        with self.assertRaisesRegex(bundle.EvidenceError, "is not the sast.yml scan"):
+            self.build()
+        self.assertFalse(self.out.exists())
+
+    def test_secret_report_binding_variants(self):
+        """A clean secret scan omits Results (Trivy `omitempty`); `filesystem` is Trivy's type when it cannot read .git."""
+        for content in ({"SchemaVersion": 2, "ArtifactName": ".", "ArtifactType": "repository"},
+                        {"SchemaVersion": 2, "ArtifactName": ".", "ArtifactType": "filesystem", "Results": []}):
+            with self.subTest(content=content):
+                write_sast(self.sast, **{"trivy-secrets.json": content})
+                bundle.check_sast_dir(self.sast, COMMIT)
+
+    def test_binding_matches_sast_workflow_scan_refs(self):
+        import yaml
+        doc = yaml.safe_load((ROOT / ".github/workflows/sast.yml").read_text(encoding="utf-8"))
+        refs = {step["with"]["output"]: step["with"]["scan-ref"] for job in doc["jobs"].values() for step in job["steps"]
+                if str(step.get("uses", "")).startswith("aquasecurity/trivy-action@")}
+        self.assertEqual(refs, {name: binding[0] for name, binding in bundle.TRIVY_SCAN_BINDING.items()})
+
+    def test_critical_finding_rejected_at_build_and_by_check_sast(self):
+        write_sast(self.sast, **{"trivy-critical.json": trivy([{"Target": "x.yaml", "Misconfigurations": [self.CRITICAL]}])})
+        with self.assertRaisesRegex(bundle.EvidenceError, "CRITICAL KSV-0041"):
+            self.build()
+        self.assertFalse(self.out.exists())
+        proc = subprocess.run([sys.executable, str(ROOT / "scripts/release/evidence_bundle.py"), "check-sast",
+                               str(self.sast), "--commit", COMMIT], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("blocking Trivy finding", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_non_blocking_severities_pass(self):
+        """Only what blocks in sast.yml blocks here: a PASS-status CRITICAL check and a MEDIUM secret do not."""
+        write_sast(self.sast, **{
+            "trivy-critical.json": trivy([{"Target": "x.yaml", "Misconfigurations": [{**self.CRITICAL, "Status": "PASS"}]}]),
+            "trivy-secrets.json": trivy_secrets([{"Target": "a", "Secrets": [{"RuleID": "r", "Severity": "MEDIUM"}]}])})
+        self.build()
+        self.verify(self.out, COMMIT)
+
+    def test_identity_commit_mismatch_and_malformed_identity_rejected(self):
+        write_sast(self.sast, commit="d" * 40)
+        with self.assertRaisesRegex(bundle.EvidenceError, "not those of the released commit"):
+            self.build()
+        self.assertFalse(self.out.exists())
+        write_sast(self.sast)
+        self.build()
+        good = json.loads((self.out / "sast-identity.json").read_text(encoding="utf-8"))
+        for label, identity in {"commit": {**good, "head_sha": "d" * 40}, "workflow": {**good, "workflow": ".github/workflows/x.yml"},
+                                "run id": {**good, "run_id": "1"}, "attempt": {**good, "run_attempt": 0},
+                                "extra key": {**good, "event": "push"}, "list": [good]}.items():
+            with self.subTest(label):
+                (self.out / "sast-identity.json").write_text(json.dumps(identity), encoding="utf-8")
+                resum(self.out)
+                with self.assertRaisesRegex(bundle.EvidenceError, "sast-identity.json"):
+                    self.verify(self.out)
+
+    def test_manifest_security_results_list_checked(self):
+        self.build()
+        manifest = json.loads((self.out / "manifest.json").read_text(encoding="utf-8"))
+        manifest["security_results"] = ["trivy-critical.json"]
+        (self.out / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        resum(self.out)
+        with self.assertRaisesRegex(bundle.EvidenceError, "security_results"):
+            self.verify(self.out)
+
+    def test_dry_run_fixtures_have_zero_findings(self):
+        bundle.check_sast_dir(SAST_FIXTURES, "0" * 40)
+        for name in ("trivy-critical.json", "trivy-high.json", "trivy-secrets.json"):
+            report = json.loads((SAST_FIXTURES / name).read_text(encoding="utf-8"))
+            self.assertFalse(any(r.get("Misconfigurations") or r.get("Secrets") for r in report.get("Results") or []))
+
+    def test_sast_workflow_uploads_the_bundled_reports(self):
+        import yaml
+        doc = yaml.safe_load((ROOT / ".github/workflows/sast.yml").read_text(encoding="utf-8"))
+        uploads = {}
+        for job_name, job in doc["jobs"].items():
+            for step in job["steps"]:
+                with_ = step.get("with") or {}
+                if str(step.get("uses", "")).startswith("aquasecurity/trivy-action@"):
+                    self.assertEqual(with_.get("exit-code"), 1, step["name"])  # blocking behaviour unchanged
+                    self.assertEqual(with_.get("format"), "json", step["name"])
+                if str(step.get("uses", "")).startswith("actions/upload-artifact@"):
+                    self.assertEqual(step.get("if"), "${{ !cancelled() }}")
+                    self.assertEqual(with_.get("if-no-files-found"), "error")
+                    self.assertEqual(with_.get("retention-days"), 90)
+                    uploads[with_["name"]] = sorted(str(with_["path"]).split())
+        self.assertEqual(uploads, {"sast-trivy-config": ["trivy-critical.json", "trivy-high.json"],
+                                   "sast-trivy-secrets": ["trivy-secrets.json"]})
+        outputs = sorted(step["with"]["output"] for job in doc["jobs"].values() for step in job["steps"]
+                         if str(step.get("uses", "")).startswith("aquasecurity/trivy-action@"))
+        self.assertEqual(outputs, sorted(n for n in bundle.SAST_FILES if n.startswith("trivy-")))
+
+
 class RequiredChecksTests(unittest.TestCase):
     SHA = "e" * 40
 
     def run_(self, id_=10, **kw):
-        base = {"id": id_, "path": ".github/workflows/sast.yml", "event": "push",
+        base = {"id": id_, "path": ".github/workflows/sast.yml", "event": "push", "run_attempt": 1,
                 "head_branch": "main", "head_sha": self.SHA, "status": "completed", "conclusion": "success"}
         base.update(kw)
         return base
@@ -832,6 +1051,58 @@ class RequiredChecksTests(unittest.TestCase):
         self.assertEqual(self.ev(runs, self.jobs(run_id=11)), [])
         runs = [self.run_(10), self.run_(11, conclusion="failure")]
         self.assertTrue(self.ev(runs, self.jobs(run_id=10) + self.jobs(run_id=11)))
+
+    def test_pass_reports_the_selected_run(self):
+        """#31: the run id handed to the artifact download is the run that was verified, nothing else."""
+        runs = [self.run_(10), self.run_(11, run_attempt=2), self.run_(12, path=".github/workflows/x.yml")]
+        lines = lambda xs: "\n".join(json.dumps(x) for x in xs)
+        errors, identity = checks.evaluate_selected(lines(runs), lines(self.jobs(run_id=11)), self.SHA)
+        self.assertEqual(errors, [])
+        self.assertEqual(identity, {"run_id": 11, "run_attempt": 2, "head_sha": self.SHA,
+                                    "workflow": ".github/workflows/sast.yml"})
+        self.assertIs(checks.select_run(runs, self.SHA), runs[1])
+
+    def test_newer_in_progress_run_is_not_selected_and_nothing_is_reported(self):
+        runs = [self.run_(10), self.run_(11, status="in_progress", conclusion=None)]
+        lines = lambda xs: "\n".join(json.dumps(x) for x in xs)
+        errors, identity = checks.evaluate_selected(lines(runs), lines(self.jobs(run_id=10)), self.SHA)
+        self.assertTrue(errors)
+        self.assertIsNone(identity)  # neither the in-progress run nor an older one is handed on
+
+    def test_malformed_run_attempt_blocks(self):
+        for attempt in (None, 0, "1", True):
+            with self.subTest(attempt=attempt):
+                errors, identity = checks.evaluate_selected(json.dumps(self.run_(run_attempt=attempt)),
+                                                            json.dumps(self.jobs()), self.SHA)
+                self.assertTrue(errors)
+                self.assertIsNone(identity)
+
+    def test_cli_writes_identity_only_on_pass(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        runs, jobs = tmp / "runs.jsonl", tmp / "jobs.jsonl"
+        script = str(ROOT / "scripts/release/verify_required_checks.py")
+        runs.write_text(json.dumps(self.run_(42)), encoding="utf-8")
+        jobs.write_text("\n".join(json.dumps(j) for j in self.jobs(run_id=42)), encoding="utf-8")
+        out = tmp / "sast-identity.json"
+        proc = subprocess.run([sys.executable, script, str(runs), str(jobs), self.SHA, "--identity-out", str(out)],
+                              capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["run_id"], 42)
+        # the written identity is accepted by the bundle check for the same commit
+        sast = tmp / "sast"
+        write_sast(sast, commit=self.SHA)
+        shutil.copy(out, sast / "sast-identity.json")
+        bundle.check_sast_dir(sast, self.SHA)
+        failed = tmp / "failed.json"
+        runs.write_text(json.dumps(self.run_(42, conclusion="failure")), encoding="utf-8")
+        proc = subprocess.run([sys.executable, script, str(runs), str(jobs), self.SHA, "--identity-out", str(failed)],
+                              capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 1)
+        self.assertFalse(failed.exists())
+        proc = subprocess.run([sys.executable, script, str(runs), str(jobs), self.SHA, "--bogus", str(failed)],
+                              capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 2)
 
     def test_empty_or_garbage_blocks(self):
         self.assertTrue(checks.evaluate("", "", self.SHA))
@@ -908,7 +1179,7 @@ class HardeningTests(Fixture):
         proc = subprocess.run([sys.executable, str(ROOT / "scripts/release/evidence_bundle.py"), "build",
                                "--build-identity", "local", "--out", str(self.out), "--version", "v1.2.3", "--commit", COMMIT,
                                "--versions", str(self.versions), "--notice", str(self.notice),
-                               "--policy", str(self.policy), "--rendered", str(rendered)],
+                               "--policy", str(self.policy), "--rendered", str(rendered), "--sast-dir", str(self.sast)],
                               capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("build PASS", proc.stdout)
@@ -1000,7 +1271,7 @@ class BuildIdentityTests(Fixture):
         self.gh_build()
         self.verify(self.out, COMMIT, allow_local_build=False)
         manifest = json.loads((self.out / "manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["schema"], "beluga-release-evidence/v2")
+        self.assertEqual(manifest["schema"], "beluga-release-evidence/v3")
         self.assertEqual(manifest["build"]["run_id"], "38735534113")
         self.assertEqual(manifest["build"]["run_attempt"], "1")
         self.assertEqual(manifest["build"]["workflow_ref"], "dasomel/beluga/.github/workflows/release.yml@refs/tags/v1.2.3")
@@ -1050,11 +1321,13 @@ class BuildIdentityTests(Fixture):
     def test_v1_manifest_rejected(self):
         self.build()
         manifest = json.loads((self.out / "manifest.json").read_text(encoding="utf-8"))
-        manifest["schema"] = "beluga-release-evidence/v1"
-        (self.out / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-        resum(self.out)
-        with self.assertRaisesRegex(bundle.EvidenceError, "schema"):
-            self.verify(self.out)
+        for old in ("beluga-release-evidence/v1", "beluga-release-evidence/v2"):  # #31: v2 lacks the Trivy results
+            with self.subTest(old):
+                manifest["schema"] = old
+                (self.out / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+                resum(self.out)
+                with self.assertRaisesRegex(bundle.EvidenceError, "schema"):
+                    self.verify(self.out)
 
     def test_cli_github_identity_outside_actions_fails(self):
         rendered = self.tmp / "rendered.yaml"
@@ -1063,7 +1336,7 @@ class BuildIdentityTests(Fixture):
         proc = subprocess.run([sys.executable, str(ROOT / "scripts/release/evidence_bundle.py"), "build",
                                "--build-identity", "github-actions", "--out", str(self.out), "--version", "v1.2.3",
                                "--commit", COMMIT, "--versions", str(self.versions), "--notice", str(self.notice),
-                               "--policy", str(self.policy), "--rendered", str(rendered)],
+                               "--policy", str(self.policy), "--rendered", str(rendered), "--sast-dir", str(self.sast)],
                               capture_output=True, text=True, env=env)
         self.assertEqual(proc.returncode, 1)
         self.assertIn("outside GitHub Actions", proc.stderr)
@@ -1550,6 +1823,58 @@ class ProvenanceClosureTests(Fixture):
         bash = real.replace("        run: make release-evidence\n", "        shell: bash\n        run: make release-evidence\n")
         self.assertNotEqual(bash, real)
         bundle.check_release_workflow(self.workflow(bash))
+
+    def test_release_workflow_needs_the_trivy_download_before_the_build(self):
+        """#31: the release job bundles the gate's hand-off of the verified sast run, downloaded before the build."""
+        real = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        start = real.index("      # #31: the gate's hand-off artifact of this run")
+        end = real.index("      - name: Build release evidence bundle\n")
+        download = real[start:end]
+        self.assertIn("actions/download-artifact@", download)
+        build_step = "      - name: Build release evidence bundle\n        run: make release-evidence\n\n"
+        self.assertEqual(real.count(build_step), 1)
+        offline = "      - name: Verify release evidence bundle offline\n"
+        cases = {
+            "download removed": real[:start] + real[end:],
+            "download after the build": (real[:start] + real[end:]).replace(offline, download + offline),
+            "build after the offline verify": real.replace(build_step, "").replace(
+                "      - name: Attest build provenance\n", build_step + "      - name: Attest build provenance\n"),
+            "no build": real.replace(build_step, ""),
+            "second download": real.replace(build_step, download + build_step),
+            "download from another run": real.replace("          name: release-sast-evidence\n          path: sast-evidence\n",
+                                                      "          name: release-sast-evidence\n          path: sast-evidence\n"
+                                                      "          run-id: '1'\n          github-token: ${{ github.token }}\n"),
+            "download to another path": real.replace("          path: sast-evidence\n", "          path: other\n"),
+            "download skippable": real.replace("      - name: Download Trivy reports from the gate job\n",
+                                               "      - name: Download Trivy reports from the gate job\n"
+                                               "        continue-on-error: true\n"),
+        }
+        for name, text in cases.items():
+            with self.subTest(name):
+                self.assertNotEqual(text, real)
+                with self.assertRaises(bundle.EvidenceError):
+                    bundle.check_release_workflow(self.workflow(text))
+
+    def test_release_workflow_gate_hands_over_the_verified_run(self):
+        """#31: the gate downloads by the run id verify_required_checks selected; no new token permission."""
+        import yaml
+        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8"))
+        gate, release = doc["jobs"]["gate"], doc["jobs"]["release"]
+        self.assertEqual(gate["permissions"], {"contents": "read", "actions": "read"})
+        self.assertEqual(release["permissions"], {"contents": "write", "id-token": "write", "attestations": "write"})
+        names = [step.get("name") for step in gate["steps"]]
+        sast = gate["steps"][names.index("Verify vulnerability scan checks passed for tagged commit")]
+        self.assertEqual(sast["id"], "sast")
+        self.assertIn("--identity-out", sast["run"])
+        dl = gate["steps"][names.index("Download Trivy reports of the verified SAST run")]
+        self.assertEqual(dl["with"]["run-id"], "${{ steps.sast.outputs.run_id }}")
+        self.assertEqual(dl["with"]["pattern"], "sast-trivy-*")
+        check = names.index("Check Trivy reports of the verified SAST run")
+        up = gate["steps"][names.index("Hand Trivy reports to the release job")]
+        self.assertEqual(up["with"]["name"], "release-sast-evidence")
+        self.assertLess(names.index("Install PyYAML"), check)
+        self.assertLess(names.index("Download Trivy reports of the verified SAST run"), check)
+        self.assertLess(check, names.index("Hand Trivy reports to the release job"))
 
 
 if __name__ == "__main__":
