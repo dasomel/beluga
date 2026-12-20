@@ -8,8 +8,10 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -94,6 +96,9 @@ class FakeExec:
         return [c[0][1] for c in self.calls]
 
 
+DEFAULT = object()
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -103,11 +108,13 @@ class Base(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def go(self, rev=REV, env=None, runner=None, execs=None, loader=None, **kw):
+    def go(self, rev=REV, env=None, runner=None, execs=None, loader=None, preflight_meta=DEFAULT, **kw):
+        """preflight_meta defaults to a matching PASS meta file; pass None to leave it out."""
         self.runner = runner or FakeRunner()
         self.execs = execs or FakeExec()
         self.stdout, self.stderr = io.StringIO(), io.StringIO()
         kw.setdefault("out_dir", str(self.out))
+        kw["preflight_meta"] = self.meta() if preflight_meta is DEFAULT else preflight_meta
         with contextlib.redirect_stdout(self.stdout), contextlib.redirect_stderr(self.stderr):
             return ar.acceptance(rev, run=self.runner, exec_test=self.execs, matrix_loader=loader or matrix,
                                  now=lambda: NOW, env=BASE_ENV if env is None else env, **kw)
@@ -122,7 +129,8 @@ class Base(unittest.TestCase):
         return {e["id"]: e for e in self.results()["entries"]}
 
     def meta(self, **overrides):
-        data = {"release_rev": REV, "context": CONTEXT, "server": SERVER, "result": "PASS", "preflight_exit": 0}
+        data = {"release_rev": REV, "context": CONTEXT, "server": SERVER, "result": "PASS", "preflight_exit": 0,
+                "finished_utc": "2026-12-19T23:50:00Z", "drift_report": "dist/preflight/drift-0123456789ab.json"}
         data.update(overrides)
         path = self.dir / "drift.json.meta.json"
         path.write_text(json.dumps(data))
@@ -255,8 +263,9 @@ class RunTests(Base):
             self.assertIsNone(ids[vid]["exit"])
             self.assertNotIn(vid, self.execs.ran())
         names = [c["name"] for c in self.qa_input()["checks"]]
-        for vid in ("tests/03-dbt.sh", "tests/04-e2e.sh", "tests/05-restore.sh", "make:release-preflight"):
+        for vid in ("tests/03-dbt.sh", "tests/04-e2e.sh", "tests/05-restore.sh"):
             self.assertNotIn(vid, names)
+        self.assertIn("make:release-preflight", names)
         self.assertIn("NOT-RUN tests/03-dbt.sh", self.stdout.getvalue())
 
     def test_opt_in_entries_run_when_flags_set_exactly(self):
@@ -287,6 +296,11 @@ class RunTests(Base):
         self.assertTrue(ids["tests/01-health.sh"]["skip_seen"])
         self.assertEqual(ids["tests/01-health.sh"]["result"], "pass")
         self.assertFalse(ids["tests/02-authz.sh"]["skip_seen"])
+        checks = {c["name"]: c for c in self.qa_input()["checks"]}
+        self.assertTrue(checks["tests/01-health.sh"]["evidence"].endswith(
+            " (SKIP lines present: verify the skip was allowed by the matrix pass criterion)"))
+        self.assertEqual(checks["tests/01-health.sh"]["result"], "pass")
+        self.assertNotIn("SKIP", checks["tests/02-authz.sh"]["evidence"])
 
     def test_evidence_carries_log_sha256(self):
         logs = {"tests/01-health.sh": "hello evidence\n"}
@@ -343,19 +357,36 @@ class RunTests(Base):
 
 
 class PreflightMetaTests(Base):
-    def test_not_given_is_not_run(self):
-        self.go()
+    def test_not_given_with_everything_else_passing_is_a_fail_check_and_exit_1(self):
+        self.assertEqual(self.go(preflight_meta=None), 1)
+        self.assertEqual(len(self.execs.calls), 3, "the tests still run")
         e = self.by_id()["make:release-preflight"]
         self.assertEqual((e["result"], e["reason"]), ("not-run", ar.NOT_RUN_PREFLIGHT))
+        self.assertIsNone(self.results()["preflight_meta"])
+        check = {c["name"]: c for c in self.qa_input()["checks"]}["make:release-preflight"]
+        self.assertEqual((check["category"], check["result"]), ("operations", "fail"))
+        self.assertIn("PREFLIGHT_META not supplied", check["evidence"])
+        self.assertIn("release-critical entry not executed", check["evidence"])
+        self.assertIn("Readiness: **NOT READY**", (self.out / "qa-report.md").read_text())
+        out = self.stdout.getvalue()
+        self.assertIn("NOT-RUN make:release-preflight (release-critical)", out)
+        self.assertIn("ACCEPTANCE EXECUTION FAIL (exit 1): a release-critical entry failed or was not run", out)
 
-    def test_pass(self):
+    def test_pass_records_finished_utc_and_drift_report(self):
         path = self.meta()
         self.assertEqual(self.go(preflight_meta=path), 0)
         e = self.by_id()["make:release-preflight"]
-        self.assertEqual((e["result"], e["exit"], e["log"]), ("pass", 0, path))
-        self.assertEqual(e["log_sha256"], hashlib.sha256(Path(path).read_bytes()).hexdigest())
+        digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        self.assertEqual((e["result"], e["exit"], e["log"], e["log_sha256"]), ("pass", 0, path, digest))
+        self.assertEqual(e["finished_utc"], "2026-12-19T23:50:00Z")
+        meta = self.results()["preflight_meta"]
+        self.assertEqual(meta["finished_utc"], "2026-12-19T23:50:00Z")
+        self.assertEqual(meta["drift_report"], "dist/preflight/drift-0123456789ab.json")
+        self.assertEqual((meta["path"], meta["sha256"], meta["result"]), (path, digest, "PASS"))
         check = {c["name"]: c for c in self.qa_input()["checks"]}["make:release-preflight"]
         self.assertEqual((check["category"], check["result"]), ("operations", "pass"))
+        self.assertEqual(check["evidence"], f"{path} sha256:{digest} (preflight finished 2026-12-19T23:50:00Z, "
+                                            "drift report dist/preflight/drift-0123456789ab.json)")
 
     def test_mismatches_fail_and_exit_1(self):
         for field, value in (("release_rev", "f" * 40), ("context", "other"), ("server", "https://x:6443"),
@@ -387,10 +418,10 @@ class FromResultsTests(Base):
     def rerender(self, path, out_dir=None):
         self.stdout, self.stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(self.stdout), contextlib.redirect_stderr(self.stderr):
-            return ar.main(["--from-results", str(path)] + (["--out-dir", str(out_dir)] if out_dir else []))
+            return ar.from_results(str(path), str(out_dir) if out_dir else None, matrix_loader=matrix)
 
     def test_round_trip_is_identical(self):
-        path = self.recorded(preflight_meta=self.meta(), execs=FakeExec(codes={"tests/02-authz.sh": 2}))
+        path = self.recorded(execs=FakeExec(codes={"tests/02-authz.sh": 2}, logs={"tests/01-health.sh": "SKIP x\n"}))
         qa_input = (self.out / "qa-input.json").read_text()
         report = (self.out / "qa-report.md").read_text()
         other = self.dir / "rerender"
@@ -398,6 +429,14 @@ class FromResultsTests(Base):
         self.assertEqual((other / "qa-input.json").read_text(), qa_input)
         self.assertEqual((other / "qa-report.md").read_text(), report)
         self.assertEqual(self.rerender(path), 1)
+
+    def test_round_trip_without_preflight_meta_keeps_the_fail_check(self):
+        path = self.recorded(preflight_meta=None)
+        report = (self.out / "qa-report.md").read_text()
+        other = self.dir / "rerender"
+        self.assertEqual(self.rerender(path, other), 1)
+        self.assertEqual((other / "qa-report.md").read_text(), report)
+        self.assertIn("PREFLIGHT_META not supplied", report)
 
     def write_mutated(self, mutate):
         path = self.recorded()
@@ -426,6 +465,22 @@ class FromResultsTests(Base):
             "not-run with exit": lambda d: entry_of(d, "tests/03-dbt.sh").update(exit=0),
             "duplicate id": lambda d: d["entries"].append(copy.deepcopy(d["entries"][-1])),
             "bool exit": lambda d: entry_of(d, "tests/01-health.sh").update(exit=False),
+            # L2: consistency with the stored preflight meta and with the matrix
+            "meta context differs": lambda d: d["preflight_meta"].update(context="other"),
+            "meta rev differs": lambda d: d["preflight_meta"].update(release_rev="f" * 40),
+            "meta result differs": lambda d: d["preflight_meta"].update(result="FAIL"),
+            "meta missing": lambda d: d.update(preflight_meta=None),
+            "meta extra field": lambda d: d["preflight_meta"].update(extra=1),
+            "meta path differs": lambda d: d["preflight_meta"].update(path="/elsewhere.json"),
+            "release_critical flipped": lambda d: entry_of(d, "tests/01-health.sh").update(release_critical=False),
+            "category differs": lambda d: entry_of(d, "tests/02-authz.sh").update(category="functional"),
+            "entry dropped": lambda d: d.update(entries=[e for e in d["entries"] if e["id"] != "tests/06-ops.sh"]),
+            "entries reordered": lambda d: d["entries"].insert(1, d["entries"].pop(2)),
+            "preflight entry dropped": lambda d: d.update(
+                entries=[e for e in d["entries"] if e["id"] != "make:release-preflight"]),
+            "live entry not-run": lambda d: entry_of(d, "tests/06-ops.sh").update(
+                result="not-run", reason=ar.NOT_RUN_OPT_IN, exit=None, started_utc=None, finished_utc=None,
+                duration_seconds=None, log=None, log_sha256=None),
         }
         for name, mutate in cases.items():
             with self.subTest(case=name):
@@ -472,6 +527,49 @@ class DefaultExecutorTests(unittest.TestCase):
             text = log.read_text()
             self.assertIn("started", text)
             self.assertIn("killed after timeout 1s", text)
+
+    @staticmethod
+    def wait_dead(pid, seconds=5.0):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return True
+            except PermissionError:
+                return False
+            time.sleep(0.05)
+        return False
+
+    def test_leftover_grandchild_is_killed_after_a_normal_exit(self):
+        with tempfile.TemporaryDirectory() as d:
+            log, pidfile = Path(d) / "x.log", Path(d) / "pid"
+            code = ar.default_exec_test(["bash", "-c", f'sleep 60 & echo $! > "{pidfile}"; echo done; exit 0'],
+                                        log, 30, {"PATH": "/usr/bin:/bin"})
+            self.assertEqual(code, 0)
+            pid = int(pidfile.read_text())
+            self.assertTrue(self.wait_dead(pid), f"grandchild {pid} still alive")
+            text = log.read_text()
+            self.assertTrue(text.startswith("done\n"), text)
+            self.assertIn("killed processes left in the test's process group", text)
+
+    def test_timeout_sigkills_the_group_even_after_the_leader_exited(self):
+        orig = ar.KILL_GRACE
+        ar.KILL_GRACE = 1
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                log, pidfile = Path(d) / "x.log", Path(d) / "pid"
+                # the grandchild ignores SIGTERM; the leader dies on SIGTERM, so only the group SIGKILL ends it
+                script = f'(trap "" TERM; exec sleep 60) & echo $! > "{pidfile}"; echo started; wait'
+                code = ar.default_exec_test(["bash", "-c", script], log, 1, {"PATH": "/usr/bin:/bin"})
+                self.assertIsNone(code)
+                pid = int(pidfile.read_text())
+                self.assertTrue(self.wait_dead(pid), f"TERM-ignoring grandchild {pid} still alive")
+                text = log.read_text()
+                self.assertTrue(text.startswith("started\n"), text)
+                self.assertIn("killed after timeout 1s (SIGKILL sent to the process group)", text)
+        finally:
+            ar.KILL_GRACE = orig
 
     def test_missing_interpreter_is_a_failure_not_a_crash(self):
         with tempfile.TemporaryDirectory() as d:

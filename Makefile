@@ -327,8 +327,10 @@ release-preflight:
 # one (`bash tests/NN-*.sh`, per-test timeout ACCEPTANCE_TIMEOUT seconds, default 1800; no stop at the first
 # failure; opt-in entries only with their matrix flag). Writes logs/, results.json, qa-input.json and qa-report.md
 # (rendered by scripts/generate_release_qa_report.py) to ACCEPTANCE_OUT (default dist/acceptance/<sha12>-<UTC>/,
-# gitignored). PREFLIGHT_META=<preflight .meta.json> adds make:release-preflight as a check. Script exit 0 every
-# executed release-critical entry passed, 1 one failed, 2 unverifiable; readiness is the report's own verdict.
+# gitignored). PREFLIGHT_META=<preflight .meta.json> adds make:release-preflight as a check; without it that
+# release-critical entry is a `fail` check (not run). Script exit 0 every release-critical entry ran and passed,
+# 1 one failed or was not run, 2 unverifiable; readiness is the report's own verdict. Through make any failure is
+# make's exit 2; the script's code is printed as `ACCEPTANCE ... (exit N)` / `Error N`.
 # All variables are read from the environment inside the recipe shell, never expanded by make into the command text.
 acceptance-report:
 	python3 scripts/release/acceptance_run.py --rev "$$RELEASE_REV" --out-dir "$$ACCEPTANCE_OUT" --owner "$$ACCEPTANCE_OWNER" --environment "$$ACCEPTANCE_ENV" --preflight-meta "$$PREFLIGHT_META" --timeout "$$ACCEPTANCE_TIMEOUT"

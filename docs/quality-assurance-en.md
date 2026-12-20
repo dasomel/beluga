@@ -111,14 +111,19 @@ KUBECONFIG=/tmp/beluga-kubeconfig.yaml make acceptance-report RELEASE_REV=<40-he
 It needs a clean checkout at `RELEASE_REV` and exits 2 otherwise. It runs each matrix entry that
 `tests/run-all.sh` invokes and records the result: exit 0 is a pass; a non-zero exit or a timeout
 is a fail (`ACCEPTANCE_TIMEOUT` seconds per test, default 1800). Opt-in entries without their flag
-are recorded as `not-run` and do not become checks. It writes per-test logs, `results.json`,
-`qa-input.json` (one check per executed entry, phase `release-acceptance`, evidence =
-`<log> sha256:<hex>`) and `qa-report.md` to `dist/acceptance/<sha12>-<UTC>/`. The report is rendered
+are recorded as `not-run` and do not become checks. A release-critical entry that was not run
+(today only `make:release-preflight` without `PREFLIGHT_META`) becomes a `fail` check whose
+evidence says why. It writes per-test logs, `results.json`, `qa-input.json` (one check per
+executed entry, phase `release-acceptance`, evidence = `<log> sha256:<hex>`, plus a note when the
+log has SKIP lines that must be checked against the matrix pass criterion) and `qa-report.md` to
+`dist/acceptance/<sha12>-<UTC>/`. The report is rendered
 by the generator above, so the generator decides readiness. The runner never writes waivers,
 approvals or findings. A category with no executed check (today `performance`) leaves the report
 `NOT READY`. Add an approved `waived` check or findings to `qa-input.json` and re-run the generator
-when the release owner decides to. The runner's own exit code is 0 when every executed
-release-critical entry passed, 1 when one failed and 2 when the run is unverifiable. To rebuild
+when the release owner decides to. The script's own exit code is 0 when every release-critical
+entry ran and passed, 1 when one failed or was not run, and 2 when the run is unverifiable.
+Through `make` any failure is make's exit 2. The script's code is printed in its
+`ACCEPTANCE ... (exit N)` line and in make's `Error N`. To rebuild
 `qa-input.json` and `qa-report.md` from a recorded run without a cluster:
 
 ```bash

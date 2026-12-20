@@ -24,21 +24,31 @@ decides a result: the matrix's skip conditions are documentation and the scripts
 skips; a `SKIP` word in the log is recorded as skip_seen, information only. A live-opt-in entry runs only when
 its matrix `opt_in` flag is set exactly as written (`NAME=VALUE`: the variable equals VALUE; bare `NAME`, e.g.
 DBT_RUN_ID: the variable is non-empty, as the script's own `-z` test); otherwise it is recorded as
-`not-run (opt-in flag unset)` and is not a QA check.
+`not-run (opt-in flag unset)` and is not a QA check (opt-in entries are never release-critical).
 
 make:release-preflight: with PREFLIGHT_META the preflight `.meta.json` is a check that passes only when its
 result is PASS, release_rev equals --rev and context/server equal the identity recorded by this run; anything
-else fails it; a missing or unreadable file exits 2. Without PREFLIGHT_META it is recorded as not-run.
+else fails it; a missing or unreadable file exits 2. Its finished_utc and drift_report are recorded in
+results.json (`preflight_meta`) and in the evidence. Without PREFLIGHT_META it is recorded as not-run; being
+release-critical, it still becomes a `fail` QA check whose evidence says why (a release-critical entry that was
+not run never vanishes from the report).
+
+The default executor runs each test in its own process group. After the test exits, and after a timeout
+(SIGTERM, then SIGKILL once the grace period is over, whether or not the leader has exited), every process left
+in the group is killed before the log is hashed.
 
 Outputs in <out> (default dist/acceptance/<sha12>-<UTC>/, gitignored via dist/):
   results.json   run metadata and every entry (rewritten after each test; "complete": true at the end)
-  qa-input.json  input for scripts/generate_release_qa_report.py: one check per executed entry, no waivers
+  qa-input.json  input for scripts/generate_release_qa_report.py: one check per executed entry plus a `fail`
+                 check per release-critical entry not run; evidence = `<log> sha256:<hex>`, with a SKIP note when
+                 the log has SKIP lines; no waivers
   qa-report.md   rendered by the generator itself; readiness (READY / NOT READY) is the generator's verdict,
                  e.g. NOT READY when a category such as performance has no executed check.
 
 Exit codes describe the execution, not readiness (both are printed):
-  0 every executed release-critical entry passed; 1 an executed release-critical entry failed;
-  2 unverifiable run (preconditions, identity, matrix, preflight meta, write failure, malformed --from-results).
+  0 every release-critical entry ran and passed; 1 a release-critical entry failed or was not run;
+  2 unverifiable run (preconditions, identity, matrix, preflight meta, write failure, malformed --from-results,
+  or a results.json that does not match the current matrix or its own preflight meta values).
 Through `make` any failure is make's exit 2; the script's own code is printed in `ACCEPTANCE ... (exit N)`.
 This tool never fabricates waivers, approvals or results.
 """
@@ -70,7 +80,11 @@ HEX64 = re.compile(r"[0-9a-f]{64}")
 OPT_IN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(?:=(\S+))?")
 SKIP_RE = re.compile(rb"\bSKIP\b")
 NOT_RUN_OPT_IN = "not-run (opt-in flag unset)"
-NOT_RUN_PREFLIGHT = "not-run (PREFLIGHT_META not given)"
+NOT_RUN_PREFLIGHT = "not-run (PREFLIGHT_META not supplied)"
+KILL_GRACE = 10  # seconds between SIGTERM and SIGKILL of a timed-out test's process group
+SKIP_NOTE = "(SKIP lines present: verify the skip was allowed by the matrix pass criterion)"
+META_FIELDS = ("path", "sha256", "result", "release_rev", "context", "server", "finished_utc", "drift_report",
+               "preflight_exit")
 EXIT_PASS, EXIT_FAIL, EXIT_UNVERIFIABLE = 0, 1, 2
 
 
@@ -112,30 +126,44 @@ def fail(code: int, msg: str) -> int:
 
 
 def default_exec_test(cmd: list, log_path: Path, timeout: int, env: dict) -> int | None:
-    """Run cmd from the repo root, combined output to log_path; on timeout kill its process group."""
-    with open(log_path, "wb") as log:
+    """Run cmd from the repo root in its own process group, combined output to log_path. On timeout: SIGTERM to
+    the group, then SIGKILL to the group after KILL_GRACE seconds even if the leader already exited. After a
+    normal exit, leftover processes of the group are SIGKILLed too, so nothing writes the log after it is hashed."""
+    def killpg(pgid: int, sig: int) -> bool:
+        try:
+            os.killpg(pgid, sig)
+            return True
+        except (ProcessLookupError, PermissionError):
+            return False
+
+    log_path.write_bytes(b"")
+    # Append mode: the runner's own notes land after the test's output, never over it.
+    with open(log_path, "ab") as log:
         try:
             proc = subprocess.Popen(cmd, cwd=REPO_ROOT, stdout=log, stderr=subprocess.STDOUT, env=env,
                                     start_new_session=True)
         except OSError as exc:
             log.write(f"acceptance_run: cannot start {cmd[0]}: {exc}\n".encode())
             return 127
+        pgid = proc.pid  # start_new_session: the leader's pid is the group id
         try:
-            return proc.wait(timeout=timeout)
+            code = proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            for sig, grace in ((signal.SIGTERM, 10), (signal.SIGKILL, None)):
-                try:
-                    os.killpg(proc.pid, sig)
-                except OSError:
-                    pass
-                try:
-                    proc.wait(timeout=grace)
-                    break
-                except subprocess.TimeoutExpired:
-                    continue
+            killpg(pgid, signal.SIGTERM)
+            try:
+                proc.wait(timeout=KILL_GRACE)
+            except subprocess.TimeoutExpired:
+                pass
+            sigkilled = killpg(pgid, signal.SIGKILL)
+            proc.wait()
             log.flush()
-            log.write(f"\nacceptance_run: killed after timeout {timeout}s\n".encode())
+            log.write(f"\nacceptance_run: killed after timeout {timeout}s"
+                      f"{' (SIGKILL sent to the process group)' if sigkilled else ''}\n".encode())
             return None
+        if killpg(pgid, signal.SIGKILL):
+            log.flush()
+            log.write(b"\nacceptance_run: killed processes left in the test's process group after it exited\n")
+        return code
 
 
 def default_matrix_loader() -> tuple[dict, list[str]]:
@@ -250,7 +278,8 @@ def write_json(path: Path, data: dict) -> None:
 # --- report building (shared by run mode and --from-results) --------------------------------------
 
 RESULT_KEYS = {"schema", "complete", "release_rev", "kubeconfig", "context", "server", "started_utc",
-               "finished_utc", "owner", "environment", "timeout_seconds", "matrix", "tree_clean_after", "entries"}
+               "finished_utc", "owner", "environment", "timeout_seconds", "matrix", "tree_clean_after", "entries",
+               "preflight_meta"}
 ENTRY_KEYS = {"id", "category", "qa_category", "release_critical", "environment", "opt_in", "result", "reason",
               "exit", "timed_out", "started_utc", "finished_utc", "duration_seconds", "log", "log_sha256",
               "skip_seen"}
@@ -261,8 +290,10 @@ def _is_int(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def validate_results(results, base: Path | None = None) -> None:
-    """Strict schema check of a results.json; base (its directory) also verifies the log hashes."""
+def validate_results(results, base: Path | None = None, matrix: tuple[dict, list[str]] | None = None) -> None:
+    """Strict schema check of a results.json; base (its directory) also verifies the log hashes; matrix (data,
+    run-all order) requires the entries to be exactly make:release-preflight plus the run-all entries, in order,
+    with the matrix's category, qa_category and release_critical."""
     def bad(msg: str):
         raise Unverifiable(f"malformed results: {msg}")
 
@@ -342,13 +373,66 @@ def validate_results(results, base: Path | None = None) -> None:
             if actual != e["log_sha256"]:
                 bad(f"{where}: log {path} sha256 {actual} != recorded {e['log_sha256']}")
 
+    by_id = {e["id"]: e for e in entries}
+    if PREFLIGHT_ID not in by_id:
+        bad(f"no {PREFLIGHT_ID} entry")
+    pf, meta = by_id[PREFLIGHT_ID], results["preflight_meta"]
+    if pf["result"] == "not-run":
+        if meta is not None:
+            bad(f"{PREFLIGHT_ID} is not-run but preflight_meta is recorded")
+        if pf["reason"] != NOT_RUN_PREFLIGHT:
+            bad(f"{PREFLIGHT_ID}: not-run reason must be {NOT_RUN_PREFLIGHT!r}")
+    else:
+        if not isinstance(meta, dict) or set(meta) != set(META_FIELDS):
+            bad(f"preflight_meta must be an object with exactly {list(META_FIELDS)}")
+        if (meta["path"], meta["sha256"]) != (pf["log"], pf["log_sha256"]):
+            bad("preflight_meta path/sha256 differ from the make:release-preflight entry")
+        verdict, _ = preflight_verdict(meta, results["release_rev"], results["context"], results["server"])
+        if verdict != pf["result"]:
+            bad(f"{PREFLIGHT_ID}: recorded result {pf['result']!r} != verdict {verdict!r} re-derived from "
+                "preflight_meta against release_rev/context/server")
+    for e in entries:
+        if e["result"] == "not-run" and e["id"] != PREFLIGHT_ID and e["reason"] != NOT_RUN_OPT_IN:
+            bad(f"{e['id']}: not-run reason must be {NOT_RUN_OPT_IN!r}")
+
+    if matrix is not None:
+        data, order = matrix
+        expected = [matrix_entry(data, PREFLIGHT_ID)] + select_entries(data, order)
+        if [e["id"] for e in entries] != [m["id"] for m in expected]:
+            bad("entries are not exactly make:release-preflight plus the matrix run-all.sh entries in run-all order")
+        for e, m in zip(entries, expected):
+            for key in ("category", "qa_category", "release_critical", "environment"):
+                if e[key] != m[key]:
+                    bad(f"{e['id']}: {key} {e[key]!r} != matrix {m[key]!r}")
+            if e["opt_in"] != m.get("opt_in"):
+                bad(f"{e['id']}: opt_in {e['opt_in']!r} != matrix {m.get('opt_in')!r}")
+            if e["result"] == "not-run" and e["id"] != PREFLIGHT_ID and m["environment"] != "live-opt-in":
+                bad(f"{e['id']}: only a live-opt-in entry can be not-run for an unset flag")
+
+
+def evidence_of(e: dict, results: dict) -> str:
+    if e["result"] == "not-run":
+        return f"{e['reason']}: release-critical entry not executed, counted as fail"
+    text = f"{e['log']} sha256:{e['log_sha256']}"
+    meta = results["preflight_meta"]
+    if e["id"] == PREFLIGHT_ID and isinstance(meta, dict):
+        text += f" (preflight finished {meta['finished_utc']}, drift report {meta['drift_report']})"
+    if e["skip_seen"]:
+        text += f" {SKIP_NOTE}"
+    return text
+
+
+def reported(e: dict) -> bool:
+    """Executed entries, and release-critical entries that were not run (as fail)."""
+    return e["result"] in ("pass", "fail") or e["release_critical"]
+
 
 def build_qa_input(results: dict) -> dict:
     rev = results["release_rev"]
     checks = [{
         "name": e["id"], "category": e["qa_category"], "phase": PHASE, "owner": results["owner"],
-        "evidence": f"{e['log']} sha256:{e['log_sha256']}", "result": e["result"],
-    } for e in results["entries"] if e["result"] in ("pass", "fail")]
+        "evidence": evidence_of(e, results), "result": "fail" if e["result"] == "not-run" else e["result"],
+    } for e in results["entries"] if reported(e)]
     return {"report": {"name": f"acceptance-{rev[:12]}", "type": "release", "commit": rev,
                        "report_date": results["finished_utc"][:10], "environment": results["environment"],
                        "owner": results["owner"]},
@@ -356,7 +440,7 @@ def build_qa_input(results: dict) -> dict:
 
 
 def execution_exit(results: dict) -> int:
-    failed = [e for e in results["entries"] if e["result"] == "fail" and e["release_critical"]]
+    failed = [e for e in results["entries"] if e["result"] != "pass" and e["release_critical"]]
     return EXIT_FAIL if failed else EXIT_PASS
 
 
@@ -382,22 +466,24 @@ def emit_report(results: dict, out: Path) -> int:
     say(f"qa report {out / 'qa-report.md'}")
     print(f"EXECUTION: {count['pass']} pass, {count['fail']} fail, {count['not-run']} not-run")
     for e in entries:
+        tag = "release-critical" if e["release_critical"] else "not release-critical"
         if e["result"] == "fail":
-            tag = "release-critical" if e["release_critical"] else "not release-critical"
             print(f"  FAIL {e['id']} ({tag}): {e['reason']}")
         elif e["result"] == "not-run":
-            print(f"  NOT-RUN {e['id']}: {e['reason']}")
+            extra = " - counted as a FAIL check" if e["release_critical"] else ""
+            print(f"  NOT-RUN {e['id']} ({tag}): {e['reason']}{extra}")
     reasons = []
     if missing:
         reasons.append("missing categories (no executed check): " + ", ".join(missing))
-    if count["fail"]:
-        reasons.append(f"{count['fail']} failed check(s)")
+    failed_checks = sum(1 for c in qa_input["checks"] if c["result"] == "fail")
+    if failed_checks:
+        reasons.append(f"{failed_checks} failed check(s)")
     verdict = "READY" if ready else "NOT READY"
     print(f"READINESS (generator verdict): {verdict}" + (f" - {'; '.join(reasons)}" if reasons and not ready else ""))
     if code == EXIT_PASS:
-        print("ACCEPTANCE EXECUTION PASS (exit 0): every executed release-critical entry passed")
+        print("ACCEPTANCE EXECUTION PASS (exit 0): every release-critical entry ran and passed")
     else:
-        print("ACCEPTANCE EXECUTION FAIL (exit 1): an executed release-critical entry failed")
+        print("ACCEPTANCE EXECUTION FAIL (exit 1): a release-critical entry failed or was not run")
     return code
 
 
@@ -464,7 +550,7 @@ def acceptance(rev: str, out_dir: str | None = None, owner: str | None = None, e
                "owner": (owner or "").strip() or env.get("USER") or "unassigned",
                "environment": (environment or "").strip() or f"kube-context {context} ({server})",
                "timeout_seconds": timeout,
-               "matrix": MATRIX, "tree_clean_after": False, "entries": []}
+               "matrix": MATRIX, "tree_clean_after": False, "entries": [], "preflight_meta": None}
 
     def base(entry: dict) -> dict:
         return {"id": entry["id"], "category": entry["category"], "qa_category": entry["qa_category"],
@@ -484,6 +570,10 @@ def acceptance(rev: str, out_dir: str | None = None, owner: str | None = None, e
         record["result"], record["reason"] = preflight_verdict(meta, rev, context, server)
         record["exit"] = meta.get("preflight_exit") if _is_int(meta.get("preflight_exit")) else None
         record["log"], record["log_sha256"] = str(meta_path), meta_sha
+        finished = meta.get("finished_utc")
+        record["finished_utc"] = finished if isinstance(finished, str) and ISO_RE.fullmatch(finished) else None
+        results["preflight_meta"] = {"path": str(meta_path), "sha256": meta_sha,
+                                     **{k: meta.get(k) for k in META_FIELDS if k not in ("path", "sha256")}}
         say(f"{PREFLIGHT_ID}: {record['result'].upper()} ({record['reason']})")
     results["entries"].append(record)
 
@@ -533,14 +623,14 @@ def acceptance(rev: str, out_dir: str | None = None, owner: str | None = None, e
         return fail(EXIT_UNVERIFIABLE, str(exc))
 
 
-def from_results(path: str, out_dir: str | None = None) -> int:
+def from_results(path: str, out_dir: str | None = None, matrix_loader: MatrixLoader = default_matrix_loader) -> int:
     source = Path(path)
     try:
         results = json.loads(source.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         return fail(EXIT_UNVERIFIABLE, f"cannot read {source}: {exc}")
     try:
-        validate_results(results, source.parent)
+        validate_results(results, source.parent, matrix_loader())
         out = Path(out_dir) if out_dir else source.parent
         out.mkdir(parents=True, exist_ok=True)
         return emit_report(results, out)

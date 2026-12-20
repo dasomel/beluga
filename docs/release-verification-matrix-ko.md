@@ -92,12 +92,17 @@ python3 scripts/ci/check-release-verification-matrix.py --render --lang ko  # �
    어기면 exit 2로 끝난다. 그다음 `tests/run-all.sh`가 호출하는 매트릭스 항목을 run-all 순서대로
    하나씩, 테스트별 타임아웃을 두고 실행한다. 첫 실패에서 멈추지 않는다. exit 0이 통과이고, 0이
    아닌 종료 코드나 타임아웃은 실패다. opt-in 항목은 매트릭스에 적힌 `opt_in` 플래그가 그대로
-   설정됐을 때만 실행한다. 아니면 `not-run`으로 기록하며 QA 점검에 넣지 않는다. `PREFLIGHT_META`를
-   주면 2단계의 meta 파일이 `make:release-preflight` 점검이 된다. 이 SHA에서 같은 context와
-   server로 `PASS`했을 때만 통과다. 테스트별 로그(sha256 포함), `results.json`, `qa-input.json`,
-   `qa-report.md`를 `dist/acceptance/<sha12>-<UTC>/`에 쓴다. 종료 코드는 실행 결과다. 실행한
-   릴리스 필수 항목이 모두 통과하면 0, 하나라도 실패하면 1, 실행을 검증할 수 없으면 2다. 준비
-   여부는 보고서 자체의 판정이다. `bash tests/run-all.sh`도 임시 실행에는 쓸 수 있지만 첫
+   설정됐을 때만 실행한다. 아니면 `not-run`으로 기록하며 QA 점검에 넣지 않는다(opt-in 항목은
+   릴리스 필수가 아니다). `PREFLIGHT_META`를 주면 2단계의 meta 파일이 `make:release-preflight`
+   점검이 된다. 이 SHA에서 같은 context와 server로 `PASS`했을 때만 통과이며, 그 `finished_utc`와
+   드리프트 보고서 경로를 증거에 기록한다. `PREFLIGHT_META`가 없어도 이 릴리스 필수 항목은 보고서에서
+   빠지지 않고, 실행하지 않았다는 증거와 함께 `fail` 점검으로 들어간다. 테스트별 로그(sha256 포함),
+   `results.json`, `qa-input.json`, `qa-report.md`를 `dist/acceptance/<sha12>-<UTC>/`에 쓴다. 로그에
+   SKIP 줄이 있으면 증거에 그 사실을 적으며, 그 SKIP이 항목의 통과 기준에서 허용되는지 확인해야
+   한다. 스크립트 종료 코드는 실행 결과다. 릴리스 필수 항목이 모두 실행되고 통과하면 0, 하나라도
+   실패하거나 실행되지 않으면 1, 실행을 검증할 수 없으면 2다. `make`를 거치면 실패는 모두 make의
+   exit 2가 되고, 스크립트 자신의 코드는 `ACCEPTANCE ... (exit N)` 줄과 make의 `Error N`에
+   출력된다. 준비 여부는 보고서 자체의 판정이다. `bash tests/run-all.sh`도 임시 실행에는 쓸 수 있지만 첫
    실패에서 멈추고 증거를 남기지 않는다.
 4. **QA 보고서**: `qa-report.md`는 3단계에서 나온다. 실행기가
    [`scripts/generate_release_qa_report.py`](../scripts/generate_release_qa_report.py)의 JSON
@@ -107,6 +112,9 @@ python3 scripts/ci/check-release-verification-matrix.py --render --lang ko  # �
    릴리스 책임자가 승인된 `waived` 점검을 `qa-input.json`에 추가해 생성기로 다시 렌더링하기
    전까지 생성된 보고서는 `NOT READY`다. `scripts/release/acceptance_run.py --from-results
    <results.json>`은 기록된 실행에서 클러스터 없이 `qa-input.json`과 `qa-report.md`를 다시 만든다.
+   기록이 잘못됐거나, 로그 해시가 다르거나, 저장된 preflight meta 값으로 기록된 판정이 다시
+   나오지 않거나, 항목이 `make:release-preflight`와 현재 매트릭스의 run-all 항목(매트릭스의
+   `release_critical` 포함)과 정확히 같지 않으면 exit 2다.
 
 2~4단계는 수동이다. 태그 워크플로(release.yml)는 2~4단계를 실행하지 않고, 수행 여부도
 확인하지 않는다.
@@ -240,8 +248,8 @@ A release can be upgraded onto, and rolled back from, a running installation. (Q
 | 테스트 범위와 통과/실패 임계값을 문서화했다 | 부분 충족 | 모든 항목에 범위, 환경, 통과 기준이 있다. 임계값은 스크립트가 정의한 경우에만 적었다(예: RPO, 시계 오차, WAL 바이트). 성능 임계값은 없다. |
 | 치명적 실패가 릴리스 준비를 막는다 | 부분 충족 | release.yml에서 `make lint`/`make validate`/SAST가 태그 릴리스를 막는다. `make release-preflight`와 `run-all.sh`는 fail-closed다. 실패가 있으면 QA 보고서는 `NOT READY`다. 라이브 단계는 수동이고, 태그 릴리스가 그 증거를 기다리게 하는 장치는 없다. |
 | 테스트 결과와 증거를 깨끗한 환경에서 재현할 수 있다 | 미충족 | 클린 설치 수용 리허설도, 깨끗한 환경에서 실행한 기록도 없다. |
-| 릴리스 수용 보고서를 자동 생성할 수 있다 | 부분 충족 | `make acceptance-report`가 run-all 항목을 실행하고, 테스트별 로그를 sha256과 함께 기록하고, QA 생성기 입력을 쓰고, 기존 생성기로 보고서를 렌더링한다(오프라인 단위 테스트만 있음). 이를 추가한 변경은 라이브 실행을 기록하지 않았으므로 아직 어떤 클러스터나 커밋에 대해서도 생성된 보고서가 없다. 성능 검증이 없으므로 성능 점검이 생기거나 릴리스 책임자가 승인된 면제를 추가하기 전까지 생성된 보고서는 `NOT READY`다. |
+| 릴리스 수용 보고서를 자동 생성할 수 있다 | 부분 충족 | `make acceptance-report`가 run-all 항목을 실행하고, 테스트별 로그를 sha256과 함께 기록하고, QA 생성기 입력을 쓰고, 기존 생성기로 보고서를 렌더링한다(오프라인 단위 테스트). 이 문서는 라이브 실행을 기록하지 않으며, 생성된 보고서를 릴리스 증거로 보관하지도 않는다. 성능 검증이 없으므로 성능 점검이 생기거나 릴리스 책임자가 승인된 면제를 추가하기 전까지 생성된 보고서는 `NOT READY`다. |
 
 이번 단계에서 하지 않은 일: 성능 테스트, 업그레이드/롤백 테스트, 테스트 보고서를 릴리스
 산출물로 보관하는 일, 라이브 결과 기록. 이 변경은 라이브 결과를 기록하지 않는다.
-인수 실행기(`make acceptance-report`)는 첫 단계 이후에 추가됐고, 아직 라이브 클러스터에서 실행한 적이 없다.
+인수 실행기(`make acceptance-report`)는 첫 단계 이후에 추가됐다. 이 문서는 그 라이브 결과를 기록하지 않는다.

@@ -96,12 +96,18 @@ block PR merge, but release.yml does not re-run them, so they are not release-cr
    `tests/run-all.sh` invokes, one at a time and in run-all order, with a per-test timeout, and
    does not stop at the first failure. Pass is exit 0; a non-zero exit or a timeout is a fail.
    Opt-in entries run only when their `opt_in` flag is set exactly as the matrix writes it;
-   otherwise they are recorded as `not-run` and are not QA checks. With `PREFLIGHT_META`, the
-   step-2 meta file counts as the `make:release-preflight` check. It passes only for `PASS` at
-   this SHA on the same context and server. The step writes per-test logs (with sha256),
-   `results.json`, `qa-input.json` and `qa-report.md` to `dist/acceptance/<sha12>-<UTC>/`. Its exit
-   code is about execution: 0 when every executed release-critical entry passed, 1 when one
-   failed, 2 when the run is unverifiable. Readiness is the report's own verdict.
+   otherwise they are recorded as `not-run` and are not QA checks (they are never
+   release-critical). With `PREFLIGHT_META`, the step-2 meta file counts as the
+   `make:release-preflight` check. It passes only for `PASS` at this SHA on the same context and
+   server, and its `finished_utc` and drift report path are recorded in the evidence. Without
+   `PREFLIGHT_META`, that release-critical entry still appears in the report, as a `fail` check
+   whose evidence says it was not run. The step writes per-test logs (with sha256),
+   `results.json`, `qa-input.json` and `qa-report.md` to `dist/acceptance/<sha12>-<UTC>/`. When a
+   log contains SKIP lines, the evidence says so, and the skip must be checked against the entry's
+   pass criterion. The script's exit code is about execution: 0 when every release-critical entry
+   ran and passed, 1 when one failed or was not run, 2 when the run is unverifiable. Through `make`
+   any failure is make's exit 2. The script's own code is printed in the
+   `ACCEPTANCE ... (exit N)` line and in make's `Error N`. Readiness is the report's own verdict.
    `bash tests/run-all.sh` still works for an ad hoc run, but it stops at the first failure and
    records no evidence.
 4. **QA report**: `qa-report.md` comes from step 3. The runner fills in the JSON input of
@@ -112,7 +118,10 @@ block PR merge, but release.yml does not re-run them, so they are not release-cr
    the generated report stays `NOT READY` until a performance check exists or the release owner
    adds an approved `waived` check to `qa-input.json` and re-renders the report with the generator.
    `scripts/release/acceptance_run.py --from-results <results.json>` rebuilds `qa-input.json` and
-   `qa-report.md` from a recorded run, with no cluster.
+   `qa-report.md` from a recorded run, with no cluster. It exits 2 if the record is malformed, if a
+   log hash differs, if the stored preflight meta values do not give the recorded verdict, or if
+   the entries are not exactly `make:release-preflight` plus the current matrix run-all entries
+   with the matrix's `release_critical`.
 
 Steps 2 to 4 are manual. The tag workflow (release.yml) does not run steps 2 to 4 and does not
 check that they were done.
@@ -243,9 +252,9 @@ Gaps (no verification): No automated upgrade or rollback test exists. make relea
 | Test scope and pass/fail thresholds are documented | Partial | Every entry has a scope, environment and pass criterion. Thresholds are listed only where a script defines one (for example RPO, clock skew, WAL bytes). No performance thresholds exist. |
 | Critical failures block release readiness | Partial | `make lint`/`make validate`/SAST block the tag release in release.yml. `make release-preflight` and `run-all.sh` fail closed. The QA report is `NOT READY` on a failure. The live steps are manual, and nothing makes the tag release wait for their evidence. |
 | Test results and evidence can be reproduced from a clean environment | Not met | No clean-install acceptance rehearsal and no recorded clean-environment run exist. |
-| A release acceptance report can be generated automatically | Partial | `make acceptance-report` runs the run-all entries, records per-test logs with sha256, writes the QA generator input and renders the report with the existing generator (offline unit tests only). The change that adds it records no live run, so no generated report exists for any cluster or commit yet. With no performance verification, a generated report is `NOT READY` until a performance check exists or the release owner adds an approved waiver. |
+| A release acceptance report can be generated automatically | Partial | `make acceptance-report` runs the run-all entries, records per-test logs with sha256, writes the QA generator input and renders the report with the existing generator (offline unit tests). This document records no live run, and no generated report is kept as release evidence. With no performance verification, a generated report is `NOT READY` until a performance check exists or the release owner adds an approved waiver. |
 
 Also not done in this slice: performance tests, upgrade/rollback tests, keeping test reports as
 release artifacts, and recording live results. This change records no live results.
-The acceptance runner (`make acceptance-report`) was added after the first slice. It has not yet
-been run against a live cluster.
+The acceptance runner (`make acceptance-report`) was added after the first slice. This document
+does not record its live results.

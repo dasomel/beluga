@@ -105,13 +105,17 @@ KUBECONFIG=/tmp/beluga-kubeconfig.yaml make acceptance-report RELEASE_REV=<40자
 `RELEASE_REV`에서 깨끗하게 체크아웃된 트리가 필요하며, 아니면 exit 2로 끝난다. `tests/run-all.sh`가
 호출하는 매트릭스 항목을 하나씩 실행하고 결과를 기록한다. exit 0은 통과, 0이 아닌 종료 코드나
 타임아웃은 실패다(테스트당 `ACCEPTANCE_TIMEOUT`초, 기본 1800). 플래그가 없는 opt-in 항목은
-`not-run`으로 기록하고 점검으로 넣지 않는다. 테스트별 로그, `results.json`, `qa-input.json`(실행한
-항목마다 점검 하나, phase `release-acceptance`, evidence = `<로그> sha256:<hex>`), `qa-report.md`를
-`dist/acceptance/<sha12>-<UTC>/`에 쓴다. 보고서는 위 생성기가 렌더링하므로 준비 여부도 생성기가
+`not-run`으로 기록하고 점검으로 넣지 않는다. 실행되지 않은 릴리스 필수 항목(현재는
+`PREFLIGHT_META`가 없을 때의 `make:release-preflight`뿐)은 이유를 적은 증거와 함께 `fail` 점검이
+된다. 테스트별 로그, `results.json`, `qa-input.json`(실행한 항목마다 점검 하나, phase
+`release-acceptance`, evidence = `<로그> sha256:<hex>`, 로그에 SKIP 줄이 있으면 매트릭스 통과 기준과
+대조하라는 메모 추가), `qa-report.md`를 `dist/acceptance/<sha12>-<UTC>/`에 쓴다. 보고서는 위 생성기가 렌더링하므로 준비 여부도 생성기가
 판정한다. 실행기는 면제, 승인, 이슈를 쓰지 않는다. 실행한 점검이 없는 범주(현재 `performance`)가
 있으면 보고서는 `NOT READY`다. 릴리스 책임자가 결정하면 승인된 `waived` 점검이나 이슈를
-`qa-input.json`에 추가하고 생성기를 다시 실행한다. 실행기의 종료 코드는 실행한 릴리스 필수 항목이
-모두 통과하면 0, 하나라도 실패하면 1, 실행을 검증할 수 없으면 2다. 기록된 실행에서 클러스터 없이
+`qa-input.json`에 추가하고 생성기를 다시 실행한다. 스크립트 자신의 종료 코드는 릴리스 필수 항목이
+모두 실행되고 통과하면 0, 하나라도 실패하거나 실행되지 않으면 1, 실행을 검증할 수 없으면 2다.
+`make`를 거치면 실패는 모두 make의 exit 2가 되고, 스크립트의 코드는 `ACCEPTANCE ... (exit N)` 줄과
+make의 `Error N`에 출력된다. 기록된 실행에서 클러스터 없이
 `qa-input.json`과 `qa-report.md`를 다시 만들려면:
 
 ```bash
