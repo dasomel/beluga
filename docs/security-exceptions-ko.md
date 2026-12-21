@@ -9,12 +9,17 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 `REQ-009`, `REQ-011`, `REQ-013`을 다룹니다.
 
 > [!IMPORTANT]
-> **이 문서는 게이트가 아니라 등록부이자 색인입니다.** 여기에 항목을 쓴다고 baseline, 예외 파일,
-> 매니페스트, 라벨이 바뀌지 않으며, 이 문서를 기계적으로 검사하는 것도 없습니다. 필드 누락이나 지난
-> 날짜로 실패하는 스크립트가 없습니다(증거 맵 통제 C18은 `gap` 유지,
-> [`security-control-evidence-map-ko.md`](security-control-evidence-map-ko.md)). CI 게이트가 이미
-> 고정한 예외는 그 게이트 파일이 원천이며 이 등록부는 가리키기만 합니다. 아래 모든 사실은 이 저장소의
-> 파일을 인용하며, 클러스터에서 측정한 것은 없습니다.
+> **이 문서는 baseline이 아니라 등록부이자 색인입니다.** 여기에 항목을 쓴다고 baseline, 예외 파일,
+> 매니페스트, 라벨이 바뀌지 않습니다. #50부터 등록부는 기계적으로 검사됩니다:
+> [`policies/security-exceptions.yaml`](../policies/security-exceptions.yaml)이 각 항목의 구조화된
+> 필드와 아래 요약 표의 원천이며, [`check-security-exceptions.py`](../scripts/ci/check-security-exceptions.py)
+> (`make validate`)가 필드 누락, 잘못된 ID나 날짜, 지난 `expires_on`(확인 여부와 무관), 없거나 안전하지
+> 않은 증거 경로, 낡은 요약 표, 어느 한 언어의 `### SE-NNN` 제목 누락, Kafka 리스너 게이트의
+> `review_by`와 다른 SE-014 날짜에 실패합니다(증거 맵 통제 C18은 `partial`,
+> [`security-control-evidence-map-ko.md`](security-control-evidence-map-ko.md)). 검사하는 것은 형식이지
+> 사실이 아닙니다: 소유자나 날짜를 확인해 주지 않으며, 인용한 줄이 항목의 주장을 실제로 담는지도 증명하지
+> 않습니다. CI 게이트가 이미 고정한 예외는 그 게이트 파일이 원천이며 이 등록부는 가리키기만 합니다. 아래
+> 모든 사실은 이 저장소의 파일을 인용하며, 클러스터에서 측정한 것은 없습니다.
 
 > [!WARNING]
 > **날짜와 소유자는 대부분 제안입니다.** 호스트 방화벽과 게이트웨이 분리 재검토의 2027-03-31 날짜와
@@ -35,14 +40,16 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | `accepted, gate-pinned` | 신규/stale 항목에 실패하는 CI 게이트 파일이 고정함. |
 | `pending owner confirmation` | 소유자와 날짜가 제안됐으나 소유자가 아직 확인하지 않음. |
 | `interim` | `Draft` Change Package가 목표를 제안했으나 아직 수용·구현되지 않은 알려진 갭. |
+| `closed` | 예외가 더는 존재하지 않음. 종료 날짜와 증거와 함께 이력으로 유지. |
 
 ## 요약
 
+<!-- security-exceptions-summary:start -->
 | ID | 통제 / 요구사항 | 범위 | 상태 | 만료 또는 재검토 트리거 |
 |---|---|---|---|---|
 | [SE-001](#se-001) | 서비스 메시 mTLS / AuthorizationPolicy | 클러스터 전체 | `N/A` | 메시 도입 결정 |
 | [SE-002](#se-002) | SELinux | 모든 노드 | `N/A` | 노드 OS 계열 변경 |
-| [SE-003](#se-003) | 공개/비공개 게이트웨이 분리 | `platform-system/apisix-gateway` | `N/A, review triggered`(Kakao) | 2027-03-31(대기) 또는 공개 VIP / 클라우드 모드 / 포트 포워드 |
+| [SE-003](#se-003) | 공개/비공개 게이트웨이 분리 | `platform-system/apisix-gateway` | `N/A, review triggered` (Kakao) | 2027-03-31(대기) 또는 공개 VIP / 클라우드 모드 / 포트 포워드 |
 | [SE-004](#se-004) | 호스트 OS 방화벽(ufw/nftables/firewalld) | 모든 노드 | `pending owner confirmation` | 만료 2027-03-31(대기) |
 | [SE-005](#se-005) | Pod Security `restricted`(`REQ-013`) | `kube-system` | `proposed permanent (CHANGE.md Draft)`, 라벨 미적용 | 연례 재검토 |
 | [SE-006](#se-006) | Pod Security `restricted`(`REQ-013`) | `metallb-system` | `proposed permanent (CHANGE.md Draft)`, 라벨 미적용 | 연례 재검토 |
@@ -51,12 +58,14 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | [SE-009](#se-009) | `runAsNonRoot`(`REQ-003`) | `storage/seaweedfs`, `storage/seaweedfs-backup-copy` init `sync-data-dir` | `accepted, gate-pinned` | 기록 없음 |
 | [SE-010](#se-010) | Pod Security `restricted`(`REQ-001`, `REQ-004`) | `streaming` | `interim` | `T-013` 라이브 검토 |
 | [SE-011](#se-011) | default-deny ingress+egress(`REQ-001`) | 없음 (`iam`은 2026-12-04 제외, D-NP-IAM-1; `platform-system`은 2026-12-04 제외, D-NP-PS-1) | `closed` (2026-12-04, 라이브 검증: `tests/45` #586, `tests/46` #588/#589) | 없음 |
-| [SE-012](#se-012) | default-deny ingress+egress(`REQ-001`) | 없음(`cert-manager`는 2026-12-04 제거, D-NP-CM-1; `argocd`는 2026-12-04 제거, D-NP-ARGO-1) | `closed`(2026-12-04, 라이브 검증: `tests/43` #580, `tests/44` #583/#584) | 없음 |
-| [SE-013](#se-013) | CI 이그레스 `block`(D-CI-EGRESS-1) | `release.yml` 잡 `gate`, `release` | `closed`(2026-12-04) | 다음 태그 릴리스가 block 목록을 검증 |
+| [SE-012](#se-012) | default-deny ingress+egress(`REQ-001`) | 없음(`cert-manager`는 2026-12-04 제거, D-NP-CM-1; `argocd`는 2026-12-04 제거, D-NP-ARGO-1) | `closed` (2026-12-04, 라이브 검증: `tests/43` #580, `tests/44` #583/#584) | 없음 |
+| [SE-013](#se-013) | CI 이그레스 `block`(D-CI-EGRESS-1) | `release.yml` 잡 `gate`, `release` | `closed` (2026-12-04) | 다음 태그 릴리스가 block 목록을 검증 |
 | [SE-014](#se-014) | 리스너 TLS + 인증(`REQ-010`) | `streaming/beluga-kafka` `plain` 9092, `external` NodePort | `accepted, gate-pinned` | 2027-03-31까지 재검토(강제됨) |
 
-항목 14개: N/A 3, 소유자 확인 대기 중인 기간 제한 예외 1, 제안된 영구 예외 2, 목표가 제안된 interim 갭 3,
-게이트 고정 예외 2, 종료된 예외 3(SE-011, SE-012, SE-013). SE-007과 SE-012는 더는 겹치지 않습니다: `argocd` default-deny는 차트가
+종류별 항목 14개: `na` 3, `exception` 8(`expires_on` 날짜 있음 2, 그중 확인됨 0; `expiry: pending-owner-decision` 5; `expiry: none-recorded` 1), `closed` 3. 시간 제한이 기록되지 않은 열린 예외: SE-009. 소유자가 기록되지 않은 열린 예외(`owner_gap`): 없음. 소유자 확인: 14개 중 0. [`policies/security-exceptions.yaml`](../policies/security-exceptions.yaml)에서 생성.
+<!-- security-exceptions-summary:end -->
+
+SE-007과 SE-012는 더는 겹치지 않습니다: `argocd` default-deny는 차트가
 렌더하고(D-NP-ARGO-1) SE-007에는 Pod Security 라벨만 남습니다.
 
 ## 항목
@@ -268,7 +277,7 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | 근거 | 클라이언트가 하나씩 SCRAM-over-TLS 리스너로 옮기는 동안 plain 리스너를 유지합니다([`kafka-tls-migration-ko.md`](kafka-tls-migration-ko.md)). external 리스너는 켜면 TLS도 인증도 없습니다. |
 | 보완 통제 | external 리스너는 명시적으로 켜지 않으면 꺼져 있음; 평문 클라이언트는 고정(`PLAINTEXT_CLIENTS`)되어 9092에 새 클라이언트가 나타나면 게이트가 실패. |
 | 소유자 | dasomel(게이트 파일에 기록). |
-| 만료 / 재검토 트리거 | `review_by: 2027-03-31`; 날짜가 지나면 게이트가 실패(D-KTLS-3). 날짜가 강제되는 유일한 예외 저장소입니다. |
+| 만료 / 재검토 트리거 | `review_by: 2027-03-31`; 날짜가 지나면 게이트가 실패(D-KTLS-3). 날짜가 강제되는 유일한 게이트 예외 저장소입니다. 이 등록부의 `expires_on`(SE-004, SE-014)도 `check-security-exceptions.py`가 강제하지만 두 날짜 모두 소유자 확인을 받지 않았습니다. |
 | 증거 | [`check-kafka-listener-security.py:16-63`](../scripts/ci/check-kafka-listener-security.py#L16-L63)(원천). |
 | 상태 | `accepted, gate-pinned`. `T-034` 소비자 공지는 아직 열려 있음. |
 
@@ -313,7 +322,27 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 
 - 예외를 추가·확대·종료하는 같은 PR에서 두 언어 모두 항목을 추가하거나 고치고, 게이트 파일이 있는 경우
   그 파일을 원천으로 유지합니다(`T-032`).
-- N/A 항목은 토폴로지 근거와 재검토 트리거가, 예외는 소유자와 만료 또는 재검토 트리거가 필요합니다.
-  "소유자 확인 대기" 항목은 소유자가 리뷰된 PR에서 확인할 때까지 그 상태를 유지합니다.
+- 모든 항목은 두 곳에 있습니다: [`policies/security-exceptions.yaml`](../policies/security-exceptions.yaml)의
+  구조화된 필드와, 두 언어의 수기 `### SE-NNN` 절(영문 제목 텍스트는 항목의 `title`과 같고, 한국어 절은
+  `<a id="se-nnn"></a>` 앵커를 유지). YAML을 고친 뒤 `security-exceptions-summary` 마커 사이의 요약 표를
+  `python3 scripts/ci/check-security-exceptions.py --write`로 재생성합니다. 이 표를 손으로 고치지 않습니다.
+- 필드: 모든 항목에 `id`, `title`, `control`, `scope`, `status`(위의 값), `kind`, `owner`(저장소가
+  지정하지 않으면 `unrecorded`), `owner_source`, `owner_confirmed`, `rationale`, `mitigation`,
+  `evidence`(저장소 경로, 선택적 `#Lx-Ly`), `summary` 표시 셀이 있고, `review_trigger`, `gate_source`, `owner_gap`은
+  선택입니다. `kind`별로:
+  - `na`: `review_trigger` 필수; `expires_on`과 `date_confirmed`는 선택.
+  - `exception`: `expires_on: "YYYY-MM-DD"`와 `date_confirmed`, 또는 `expiry` 표지 중 정확히 하나.
+    표지는 등록부가 결정이나 수용을 기다린다고 적은 경우 `pending-owner-decision`(`review_trigger`
+    필수), 만료와 소유자 결정이 모두 기록되지 않은 경우 `none-recorded`(`review_trigger` 없음; SE-009).
+    생성되는 집계 줄은 시간 제한이 기록되지 않은 열린 예외를 모두 나열합니다. 소유자가 `unrecorded`인
+    열린 예외는 `owner_gap: true`가 필요하며 집계 줄에도 나열됩니다.
+  - 상태와 kind는 일치해야 합니다(`N/A`, `N/A, review triggered` -> `na`; `closed` -> `closed`; 나머지
+    -> `exception`). `accepted, gate-pinned`는 `gate_source`가 필요하고, `pending owner confirmation`은
+    `owner_confirmed`나 `date_confirmed`가 true일 수 없습니다.
+  - `closed`: `closed_on`과 증거 필수, 만료 없음.
+- 지난 `expires_on`은 날짜가 미확인이어도 `make validate`를 실패시킵니다(Kafka 리스너 게이트의
+  `review_by`와 같음). 항목을 종료하거나 리뷰된 PR에서 다시 승인합니다.
+- `owner_confirmed`와 `date_confirmed`는 소유자가 리뷰된 PR에서 그 값을 확인했을 때만 true이며, 현재
+  true인 것은 없습니다. "소유자 확인 대기" 항목은 그때까지 그 상태를 유지합니다.
 - 승인은 게이트 예외 파일과 마찬가지로 head SHA에 `independent-review` 상태가 달린 리뷰된 PR을
   뜻합니다([`security-gates-ko.md` 5절](security-gates-ko.md#5-현존하는-예외-및-만료-메커니즘)).

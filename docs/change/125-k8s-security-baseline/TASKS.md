@@ -102,7 +102,7 @@ Pod Security dry-runs and the `governance` flows: [`evidence-2026-12-04-live-swe
 | `T-014` | partial | `grafana-external` removed (#368); Kafka `:30094` opt-in, off by default (#169); Flink/filer behind gateway OIDC (D-MSSO-14); no exception entries |
 | `T-015` | done (2026-12-04) | all 8 namespaces merged and live-verified (#560, #565, #569, #574/#576, #580, #583, #585, #588; tests 39-46 rc=0); the G7 ceiling is empty |
 | `T-016` | partial | per-node container AppArmor label `cri-containerd.apparmor.d (enforce)` recorded 2026-12-04; `aa-status` and ufw/nftables/firewalld need a node root shell (not run) |
-| `T-017` | partial (static) | `docs/security-exceptions.md` (+ `-ko.md`) holds 14 entries (2026-12-04); open: owner confirmation of the 2027-03-31 dates, Kakao gateway-separation re-review, `T-013`/`T-014` entries; C18 stays `gap` (no verifier) |
+| `T-017` | partial (static) | `docs/security-exceptions.md` (+ `-ko.md`) holds 14 entries (2026-12-04); open: owner confirmation of the 2027-03-31 dates, Kakao gateway-separation re-review, `T-013`/`T-014` entries; C18 `partial` since #50: `policies/security-exceptions.yaml` + `check-security-exceptions.py` (form only, no date confirmed) |
 | `T-018` | not started (owner, maintenance window) | no Hubble/`hostFirewall` values in `scripts/cluster/03-cni-metallb.sh`; live: in-agent Hubble on (chart default), no Relay, `enable-host-firewall: false` |
 | `T-020` | partial | 0/11 namespaces, 2/39 workloads (both `SE-009`); the `--strict` flip and how it treats `SE-009` are the owner's call |
 | `T-021` | partial | required and denied flows probed directly in all 11 namespaces (`storage` by `tests/47`, 2026-12-06 00:25-00:31Z, and `tests/09`); transcripts are in test output, #125 comments and the evidence files, not as Hubble captures |
@@ -700,7 +700,7 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         Kakao profile exposes the gateway on a public NLB IP, so the gateway-separation N/A review
         trigger ("public VIP, cloud mode") has already fired for Kakao. Remaining: owner
         confirmation of the #138 dates/owner, entries for the catalog API gateway bypass and the
-        `T-013` operator pods, and a checker (C18 stays `gap`).
+        `T-013` operator pods, and a checker (C18 was `gap`; `partial` since #50).
 - [ ] `T-018` (`REQ-012`) Enable Hubble and `hostFirewall.enabled=true` in the Cilium values
       (`scripts/cluster/03-cni-metallb.sh`) in a maintenance window, apply a host
       `CiliumClusterwideNetworkPolicy` in **audit** only (must allow SSH, kube-apiserver,
