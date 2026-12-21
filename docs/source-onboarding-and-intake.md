@@ -85,7 +85,7 @@ The current platform implements specific ingestion components, but lacks a gener
   - Formal API contracts (OpenAPI specifications) and source intake reconciliation manifests are absent (`docs/critical-interfaces-inventory.md:78` confirms formal contract artifacts are not established).
 - **Metadata and Governance Engines**:
   - Lakekeeper v0.15.1 (`VERSIONS.md:40`) manages the Iceberg REST catalog on warehouse `lake` backed by SeaweedFS S3 (`gitops/charts/beluga-data/templates/12-lakekeeper-bootstrap.yaml:1-120`).
-  - OpenMetadata 1.13.3 (`VERSIONS.md:43`) and OpenSearch 2.18.0 (`VERSIONS.md:44`) are defined in `gitops/charts/beluga-data/templates/11-openmetadata.yaml:1-348`.
+  - OpenMetadata 2.1.1 (`VERSIONS.md:43`) and OpenSearch 3.10.1 (`VERSIONS.md:44`) are defined in `gitops/charts/beluga-data/templates/11-openmetadata.yaml:1-348`.
 
 ### 2.2 Live Cluster State (Verified 2026-10-08)
 

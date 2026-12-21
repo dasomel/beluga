@@ -1,5 +1,7 @@
 # OpenSearch 인덱스 PVC 전환: 롤아웃, 재색인, 롤백
 
+> 버전 참고(#757): 이 런북의 실측은 OpenMetadata 1.13.3 / OpenSearch 2.18.0에서 한 것이다. 2.1.1의 `openmetadata-ops.sh`에도 `reindex`와 `--force`가 있지만(이미지 jar 문자열로 확인) 2.1.1 / 3.10.1에서 이 절차를 다시 측정하지는 않았다.
+
 [English](opensearch-index-pvc.md) | 한국어
 
 ## 범위

@@ -174,7 +174,7 @@ CTAS, 리터럴 `ref()`/`source()`/`dbt.type_*()` 이외의 Jinja, 따옴표 문
 
 - 선택적이며 게이트되어 있다: 기본 `openmetadata.enabled: false`([`values.yaml:58-59`](../gitops/charts/beluga-data/values.yaml#L58)); 템플릿은 서버, OpenSearch,
   `DefaultAuthorizer`와 관리자 주체 `admin`을 쓰는 OIDC 로그인을 배포한다(`11-openmetadata.yaml:1`, `:179-205`). **라이브:** `governance` 네임스페이스에서
-  `openmetadata`와 `opensearch`(1.13.3)가 실행 중이다.
+  `openmetadata`와 `opensearch`(1.13.3, 갱신 전 관찰; 현재 핀은 2.1.1/3.10.1이며 재관찰하지 않음)가 실행 중이다.
 - 분류, 소유자, 태그를 OpenMetadata로 푸시하는 저장소 산출물은 없다(grep: 차트 템플릿, 문서, 버전 고정만 언급하며 스크립트나 잡은 없음). `docs/data-standards.md`는
   OpenMetadata 통합을 범위 밖으로 둔다. 라이브 카탈로그의 내용은 **라이브 미검증**이다(API 토큰 미사용).
 - 업스트림: OpenMetadata는 컬럼 이름 스캐너와, 선택적으로 **샘플 데이터**에 대한 엔티티 인식을 통한 자동 분류(`PII.Sensitive`, `PII.NonSensitive`)를 문서화한다 [S3].
