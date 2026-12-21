@@ -26,8 +26,8 @@ pin = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = pin
 SPEC.loader.exec_module(pin)
 VERSIONS = (ROOT / "VERSIONS.md").read_text(encoding="utf-8")
-BUSYBOX = "busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662"
-OTHER_DIGEST = "busybox:1.36@sha256:" + "0" * 64
+BUSYBOX = "busybox:1.38@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"
+OTHER_DIGEST = "busybox:1.38@sha256:" + "0" * 64
 DIGEST = "sha256:" + "1" * 64
 DEPLOYED = "{}:{}@{}".format(*re.search(r"`(grafana/grafana):([^@`]+)@(sha256:[0-9a-f]{64})`", VERSIONS).groups())
 REL = {"sh": "scripts/ops/h.sh", "py": "scripts/ops/h.py", "mk": "Makefile"}
@@ -38,13 +38,13 @@ VALUES = {
     "vals/ok.yaml": "baseDomain: example.internal\nsso:\n  host: flink\n",
     "vals/tag.yaml": "image:\n  tag: v2\n",
     "vals/repo.yaml": "controller:\n  image:\n    repository: evil.example/controller\n",
-    "vals/tagonly.yaml": "sidecarImage: busybox:1.36\n",
+    "vals/tagonly.yaml": "sidecarImage: busybox:1.38\n",
     "vals/null.yaml": "image: null\n",
     "vals/bad.yaml": "image: [unclosed\n",
     "vals/pinned.yaml": f"image: {BUSYBOX}\npullPolicy: IfNotPresent\n",
     "vals/deployed.yaml": f"grafana:\n  image: {DEPLOYED}\n",
     "vals/policy.yaml": "image:\n  pullPolicy: Always\nimagePullSecrets:\n  - name: regcred\n",
-    "img.txt": "busybox:1.36\n",
+    "img.txt": "busybox:1.38\n",
 }
 
 
@@ -94,21 +94,21 @@ class Base(unittest.TestCase):
 SHELL_FAIL = {
     "--set image.tag": f"{UP} --set image.tag=v2\n",
     "--set image.repository": f"{UP} --set image.repository=evil.example/x\n",
-    "--set image tag-only": f"{UP} --set image=busybox:1.36\n",
+    "--set image tag-only": f"{UP} --set image=busybox:1.38\n",
     "--set image digest-only": f"{UP} --set image.digest={DIGEST}\n",
-    "--set split repository+tag+digest": f"{UP} --set image.repository=busybox,image.tag=1.36,image.digest={DIGEST}\n",
+    "--set split repository+tag+digest": f"{UP} --set image.repository=busybox,image.tag=1.38,image.digest={DIGEST}\n",
     "--set image variable": f'{UP} --set image="$IMG"\n',
     "--set image.override variable": f'{UP} --set "operator.image.override=${{X}}"\n',
     "--set pinned, other digest": f"{UP} --set image={OTHER_DIGEST}\n",
     "--set-string tag": f"{UP} --set-string controller.image.tag=v1\n",
-    "--set-literal tag-only": f"{UP} --set-literal image=busybox:1.36\n",
+    "--set-literal tag-only": f"{UP} --set-literal image=busybox:1.38\n",
     "--set second pair": f"{UP} --set a=b,image.tag=v2\n",
     "--set= form": f"{UP} --set=image.tag=v2\n",
     "--set non-literal key": f'{UP} --set "$KEY=v"\n',
     "--set whole variable": f'{UP} --set "$OVERRIDES"\n',
     "--set-file image": f"{UP} --set-file image=img.txt\n",
     "--set-json image": f"{UP} --set-json 'image={{\"tag\":\"v2\"}}'\n",
-    "--set-json nested image": f"{UP} --set-json 'controller={{\"image\":\"busybox:1.36\"}}'\n",
+    "--set-json nested image": f"{UP} --set-json 'controller={{\"image\":\"busybox:1.38\"}}'\n",
     "--set-json variable": f'{UP} --set-json "a=$J"\n',
     "--post-renderer": f"{UP} --post-renderer ./kustomize.sh\n",
     "--post-renderer=": f"{UP} --post-renderer=./kustomize.sh\n",
@@ -117,7 +117,7 @@ SHELL_FAIL = {
     "--reset-then-reuse-values": f"{UP} --reset-then-reuse-values\n",
     "-f stdin": f"{UP} -f -\n",
     "-f URL": f"{UP} -f https://example.com/values.yaml\n",
-    "-f process substitution": f"{UP} -f <(echo 'image: busybox:1.36')\n",
+    "-f process substitution": f"{UP} -f <(echo 'image: busybox:1.38')\n",
     "-f absolute": f"{UP} -f /etc/beluga/values.yaml\n",
     "-f environment path": f'{UP} -f "$VALUES"\n',
     "-f FETCH_DIR path": f'{UP} -f "${{FETCH_DIR}}/values.yaml"\n',
@@ -151,11 +151,11 @@ SHELL_FAIL = {
     "after &&": f"true && {UP} --set image.tag=v2\n",
     "continuation lines": f"{UP} \\\n  --namespace x \\\n  --set image.tag=v2\n",
     "upper-case key": f"{UP} --set Image.Tag=v2\n",
-    "sidecarImage": f"{UP} --set sidecarImage=busybox:1.36\n",
-    "images[0]": f"{UP} --set images[0]=busybox:1.36\n",
+    "sidecarImage": f"{UP} --set sidecarImage=busybox:1.38\n",
+    "images[0]": f"{UP} --set images[0]=busybox:1.38\n",
     "global.imageRegistry": f"{UP} --set global.imageRegistry=evil.example\n",
     "registry segment": f"{UP} --set global.registry=evil.example\n",
-    "--set list value": f"{UP} --set image={{busybox:1.36}}\n",
+    "--set list value": f"{UP} --set image={{busybox:1.38}}\n",
     "unparsable helm line": f"{UP} --set 'image.tag=v2\n",
     "heredoc fed to a shell": f"bash <<'EOF'\n{UP} --set image.tag=v2\nEOF\n",
     # review of 4cda3e6, M1: helm inside backticks, `sh -c`/`bash -c` scripts and `eval`
@@ -171,7 +171,7 @@ SHELL_FAIL = {
     "--set-json escaped image key": f"{UP} --set-json 'controller={{\"im\\u0061ge\":\"evil:1\"}}'\n",
     "--set-json nested repository": f"{UP} --set-json 'controller={{\"img\":{{\"repository\":\"evil\"}}}}'\n",
     "--set-json image key, object value": f"{UP} --set-json 'sidecar.image={{\"tag\":\"v2\"}}'\n",
-    "--set-json second pair": f"{UP} --set-json 'a=1,image=\"busybox:1.36\"'\n",
+    "--set-json second pair": f"{UP} --set-json 'a=1,image=\"busybox:1.38\"'\n",
     "--set-json undecodable": f"{UP} --set-json 'a={{bad'\n",
     "--set-json trailing text": f"{UP} --set-json 'a=1 x'\n",
     "--set-json key only": f"{UP} --set-json 'a'\n",

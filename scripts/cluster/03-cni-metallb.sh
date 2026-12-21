@@ -29,8 +29,8 @@ log_info "Installing Helm if not present..."
 install_helm() {
   local arch url tmp
   case "$(uname -m)" in
-    x86_64 | amd64) arch="amd64"; url="https://get.helm.sh/helm-v3.16.4-linux-amd64.tar.gz" ;;
-    aarch64 | arm64) arch="arm64"; url="https://get.helm.sh/helm-v3.16.4-linux-arm64.tar.gz" ;;
+    x86_64 | amd64) arch="amd64"; url="https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz" ;;
+    aarch64 | arm64) arch="arm64"; url="https://get.helm.sh/helm-v4.3.3-linux-arm64.tar.gz" ;;
     *) log_error "Unsupported architecture for the pinned Helm tarball: $(uname -m)"; return 1 ;;
   esac
   tmp="$(mktemp -d)"
@@ -46,11 +46,11 @@ if ! command -v helm &>/dev/null; then
   install_helm || { log_error "Helm install failed (verified download)."; exit 1; }
 fi
 
-log_info "Deploying Cilium CNI (${CILIUM_VERSION:-1.20.0})..."
-fetch_verified https://helm.cilium.io/cilium-1.20.0.tgz "${FETCH_DIR}/cilium-1.20.0.tgz"
-helm upgrade --install cilium "${FETCH_DIR}/cilium-1.20.0.tgz" \
+log_info "Deploying Cilium CNI (${CILIUM_VERSION:-1.20.5})..."
+fetch_verified https://helm.cilium.io/cilium-1.20.5.tgz "${FETCH_DIR}/cilium-1.20.5.tgz"
+helm upgrade --install cilium "${FETCH_DIR}/cilium-1.20.5.tgz" \
   --namespace kube-system \
-  --version 1.20.0 \
+  --version 1.20.5 \
   --set ipam.mode=kubernetes \
   --set kubeProxyReplacement=true \
   --set k8sServiceHost="${MASTER_IP}" \
@@ -80,16 +80,16 @@ if [[ "${BELUGA_LB_MODE}" == "nodeport" ]]; then
   exit 0
 fi
 
-log_info "Deploying MetalLB (${METALLB_VERSION:-0.16.1})..."
+log_info "Deploying MetalLB (${METALLB_VERSION:-0.16.2})..."
 # D-ES-LR-3 (#408): speaker·frr-k8s 파드가 만들어지기 전에 ephemeral-storage 기본값을 건다.
 # kube-system(Cilium)은 의도적으로 제외한다(docs/ephemeral-storage-bounds.md).
 ensure_infra_namespace metallb-system
 apply_infra_limitrange metallb-system
-fetch_verified https://github.com/metallb/metallb/releases/download/metallb-chart-0.16.1/metallb-0.16.1.tgz "${FETCH_DIR}/metallb-0.16.1.tgz"
-helm upgrade --install metallb "${FETCH_DIR}/metallb-0.16.1.tgz" \
+fetch_verified https://github.com/metallb/metallb/releases/download/metallb-chart-0.16.2/metallb-0.16.2.tgz "${FETCH_DIR}/metallb-0.16.2.tgz"
+helm upgrade --install metallb "${FETCH_DIR}/metallb-0.16.2.tgz" \
   --namespace metallb-system \
   --create-namespace \
-  --version 0.16.1
+  --version 0.16.2
 
 log_info "Waiting for MetalLB controller & speaker readiness..."
 wait_rollout metallb-system deployment/metallb-controller 180 || exit 1

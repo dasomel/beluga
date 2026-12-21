@@ -12,7 +12,7 @@ Read on 2026-12-19:
 
 | Fact | Value | Source |
 |---|---|---|
-| Control-plane nodes | one, `master-1` (`192.168.77.10`, k3s v1.36.6+k3s1); three agents | `kubectl get nodes` |
+| Control-plane nodes | one, `master-1` (`192.168.77.10`, k3s v1.36.7+k3s1); three agents | `kubectl get nodes` |
 | Datastore | k3s embedded **SQLite** through kine: `/var/lib/rancher/k3s/server/db/state.db` (77 MB, plus a 39 MB WAL), no `--cluster-init`, no external datastore in the node arguments | `k3s.io/node-args` annotation, `ls` on `master-1` |
 | Snapshots | none: SQLite has no k3s etcd-snapshot, and nothing in the repository copies `state.db` off `master-1` | search of `scripts/` and `gitops/` |
 | What is in it | every Kubernetes object: Secrets (including `beluga-credentials`), PV and PVC objects, ArgoCD and its Applications, CRs | k3s design |

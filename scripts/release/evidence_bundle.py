@@ -268,7 +268,7 @@ def build(out: Path, version: str, commit: str, versions_md: Path, notice: Path,
                              dependency_root=dependency_root, build=build_identity)
     tpl_mod = _load("release_third_party_licenses", "scripts/release/third_party_licenses.py")
     third_party = tpl_mod.render_from_root(versions_md.parent, versions_md, notice, policy)
-    # Same generator functions as the committed docs/drift gate; renders both charts via helm (CI pin v3.16.4).
+    # Same generator functions as the committed docs/drift gate; renders both charts via helm (CI pin v4.3.3).
     asset_mod = _load("release_asset_inventory", "scripts/generate_platform_asset_inventory.py")
     if asset_inventory is None:
         asset_inventory = asset_mod.build_inventory(versions_md.parent)

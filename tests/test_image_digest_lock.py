@@ -35,14 +35,14 @@ OTHER = "sha256:" + "e" * 64
 
 # One site per source kind: a chart value, a chart template (one of two sites of the same image), a DAG literal.
 SITES = (
-    ("charts/beluga-platform/values.yaml", "grafana/grafana:13.3.0@"),
+    ("charts/beluga-platform/values.yaml", "grafana/grafana:13.3.2@"),
     ("charts/beluga-data/values.yaml", "trinodb/trino:483@"),
     ("charts/beluga-data/templates/14-flink-jobs.yaml", "ghcr.io/dasomel/beluga-flink:"),
     ("charts/beluga-data/files/dags/dbt_shop_medallion.py", 'image="ghcr.io/dasomel/beluga-dbt:'),
 )
 # Overlays that only some Applications load: an override appended there reaches only those renders.
 OVERRIDES = (
-    ("charts/beluga-platform/values-kakao.yaml", "observability:\n  grafana:\n    image: grafana/grafana:13.3.0@{d}\n"),
+    ("charts/beluga-platform/values-kakao.yaml", "observability:\n  grafana:\n    image: grafana/grafana:13.3.2@{d}\n"),
     ("values/domain-kakao.yaml", "trino:\n  image: trinodb/trino:483@{d}\n"),
     ("values/shop-generator-lab.yaml", "trino:\n  image: trinodb/trino:483@{d}\n"),
 )
@@ -163,7 +163,7 @@ class ImageDigestLockTests(unittest.TestCase):
 
     def test_application_only_the_kakao_directory_source_reads_is_rendered(self):
         """Review repro A/B: Kakao's root reads gitops/apps as a plain directory (yaml/yml/json), not via Kustomize."""
-        override = "observability:\n  grafana:\n    image: grafana/grafana:13.3.0@" + OTHER + "\n"
+        override = "observability:\n  grafana:\n    image: grafana/grafana:13.3.2@" + OTHER + "\n"
         cases = (("gitops/apps/beluga-extra.yml", "yaml"), ("csp/kakao-cloud/gitops/apps/beluga-extra.json", "json"))
         for rel, fmt in cases:
             with self.subTest(application=rel, values="ci/digest.yaml"):
@@ -177,7 +177,7 @@ class ImageDigestLockTests(unittest.TestCase):
                 tmp = self.copy_tree()
                 doc = yaml.safe_load(self.extra_application(["values.yaml"], "yaml"))
                 doc["spec"]["source"]["helm"]["parameters"] = [
-                    {"name": "observability.grafana.image", "value": "grafana/grafana:13.3.0@" + OTHER}]
+                    {"name": "observability.grafana.image", "value": "grafana/grafana:13.3.2@" + OTHER}]
                 (tmp / rel).write_text(json.dumps(doc) if fmt == "json" else yaml.safe_dump(doc), encoding="utf-8")
                 refs = self.collect(tmp)
                 self.assertTrue(any(OTHER in ref for ref in refs), f"{rel}: Application was not rendered")

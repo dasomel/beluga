@@ -368,13 +368,13 @@ BOOTSTRAP_FAILURES=()
 FETCH_DIR="$(mktemp -d)"
 trap 'rm -rf "${FETCH_DIR}"' EXIT
 
-log_info "Bootstrapping ArgoCD v3.5.0..."
+log_info "Bootstrapping ArgoCD v3.6.4..."
 
 kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
 # D-ES-LR-3 (#408): ArgoCD 파드가 만들어지기 전에 ephemeral-storage 기본값을 건다.
 apply_infra_limitrange argocd
 # v3.x CRD는 256KB 초과라 client-side apply가 "annotations: Too long"으로 실패 (실측)
-fetch_verified https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml "${FETCH_DIR}/argocd.yaml"
+fetch_verified https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.4/manifests/install.yaml "${FETCH_DIR}/argocd.yaml"
 kubectl apply --server-side --force-conflicts -n argocd -f "${FETCH_DIR}/argocd.yaml"
 
 # APISIX가 TLS를 종료하고 argocd-server:80으로 평문 전달하므로 서버 자체 TLS를 끈다.
@@ -790,14 +790,14 @@ ensure_manager_db_backup_secrets
 # D-AIRFLOW-RLOG-1: orchestration/airflow-s3-log-credential (Airflow remote task logs).
 ensure_airflow_log_secrets
 
-# 0. cert-manager (v1.21.1) — Task 15: Trino 코디네이터 TLS 전제, Task 16(OAuth2)이
+# 0. cert-manager (v1.21.3) — Task 15: Trino 코디네이터 TLS 전제, Task 16(OAuth2)이
 # "코디네이터 자체가 TLS로 보안돼야 한다"를 요구하므로 다른 오퍼레이터보다 먼저 설치한다.
-# 실측(2026-08-21, GitHub Releases API): 최신 stable, 지원 K8s 1.33–1.36 → k3s 1.36.3 커버.
-log_info "Installing cert-manager v1.21.1..."
+# 실측(2026-08-21, GitHub Releases API): 1.21 지원 K8s 1.33–1.36 → k3s 1.36.x 커버(#757에서 v1.21.3).
+log_info "Installing cert-manager v1.21.3..."
 # D-ES-LR-3 (#408): 업스트림 매니페스트가 같은 namespace를 선언하므로 없을 때만 만들고 기본값을 먼저 건다.
 ensure_infra_namespace cert-manager
 apply_infra_limitrange cert-manager
-fetch_verified https://github.com/cert-manager/cert-manager/releases/download/v1.21.1/cert-manager.yaml "${FETCH_DIR}/cert-manager.yaml"
+fetch_verified https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.yaml "${FETCH_DIR}/cert-manager.yaml"
 kubectl apply --server-side --force-conflicts -f "${FETCH_DIR}/cert-manager.yaml"
 log_info "Waiting for cert-manager webhook to be ready..."
 kubectl rollout status deployment/cert-manager-webhook -n cert-manager --timeout=180s

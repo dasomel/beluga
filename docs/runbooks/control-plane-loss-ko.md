@@ -12,7 +12,7 @@
 
 | 사실 | 값 | 출처 |
 |---|---|---|
-| 컨트롤 플레인 노드 | 하나, `master-1`(`192.168.77.10`, k3s v1.36.6+k3s1); 에이전트 셋 | `kubectl get nodes` |
+| 컨트롤 플레인 노드 | 하나, `master-1`(`192.168.77.10`, k3s v1.36.7+k3s1); 에이전트 셋 | `kubectl get nodes` |
 | 데이터스토어 | k3s 내장 **SQLite**(kine): `/var/lib/rancher/k3s/server/db/state.db`(77 MB, WAL 39 MB 별도), `--cluster-init` 없음, 노드 인자에 외부 데이터스토어 없음 | `k3s.io/node-args` 어노테이션, `master-1`의 `ls` |
 | 스냅샷 | 없음: SQLite에는 k3s etcd-snapshot이 없고 저장소 어디에도 `state.db`를 `master-1` 밖으로 복사하는 것이 없음 | `scripts/`, `gitops/` 검색 |
 | 안에 있는 것 | 모든 Kubernetes 오브젝트: Secret(`beluga-credentials` 포함), PV·PVC 오브젝트, ArgoCD와 Application, CR | k3s 설계 |

@@ -45,11 +45,11 @@ export const SUPPORT_MATRIX: readonly SupportMatrixEntry[] = [
   // Beluga Flink row: base image "flink 1.20.0-scala_2.12-java17" is the Flink runtime the REST API reports.
   entry("svc-flink", { row: "Beluga Flink", pattern: /\bflink (\d+\.\d+\.\d+)-scala_/g }, "1.20.0"),
   entry("svc-superset", { row: "Superset" }, "6.1.0"),
-  // Kubernetes row version cell: "v1.36.6 (k3s v1.36.6+k3s1)"; the API server reports the first part.
-  entry("svc-kubernetes", { row: "Kubernetes", pattern: /\| (v\d+\.\d+\.\d+) \(k3s /g }, "v1.36.6"),
+  // Kubernetes row version cell: "v1.36.7 (k3s v1.36.7+k3s1)"; the API server reports the first part.
+  entry("svc-kubernetes", { row: "Kubernetes", pattern: /\| (v\d+\.\d+\.\d+) \(k3s /g }, "v1.36.7"),
   // svc-observability has no live endpoint; it maps to Grafana, the first workload the Kubernetes
   // adapter reads. VictoriaMetrics (also in the stack) is not covered by this entry.
-  entry("svc-observability", { row: "Grafana" }, "13.3.0"),
+  entry("svc-observability", { row: "Grafana" }, "13.3.2"),
 ];
 
 export function supportEntryFor(serviceId: string, matrix: readonly SupportMatrixEntry[] = SUPPORT_MATRIX): SupportMatrixEntry | undefined {
