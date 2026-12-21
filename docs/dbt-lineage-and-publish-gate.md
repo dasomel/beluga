@@ -67,7 +67,7 @@ Issue #95 established dbt Core with Trino execution on Iceberg (`adr/0007-dbt-co
 - **Dependencies & risks**: Independent of OpenMetadata; functions with chart default values (`gitops/charts/beluga-data/values.yaml:67-68`). Resource overhead of static server vs cluster sizing is **to verify live**. Does not unify non-dbt assets (Kafka/Flink) into a single enterprise search UI.
 
 ### Option C: OpenLineage Runtime Events via `openlineage-dbt`
-- **Mechanism**: dbt emits OpenLineage JSON events to an HTTP backend (*to verify license and adapter support on dbt 1.12.6*).
+- **Mechanism**: dbt emits OpenLineage JSON events to an HTTP backend (*to verify license and adapter support on dbt 1.12.8*).
 - **Dependencies & risks**: Beluga deploys no OpenLineage backend (`docs/lineage-and-metadata-quality.md:43,57`). Introducing Marquez or backend collector adds unallocated cluster footprint (*to verify live*) and requires new network policies.
 
 ### Option D: Defer Catalog Ingestion; Rely on Static Column Lineage Report
@@ -80,7 +80,7 @@ Issue #95 established dbt Core with Trino execution on Iceberg (`adr/0007-dbt-co
 
 ### Option A: Iceberg Branch Write-Audit-Publish (WAP) with Trino
 - **Mechanism**: Write Silver candidate into Iceberg audit branch `orders$branch_<run_id>`, audit branch data via dbt tests, fast-forward `main` branch to audit snapshot on test pass (`ALTER TABLE silver_shop.orders EXECUTE fast_forward(...)`), and drop audit branch (*to verify syntax and support against upstream Trino 483 docs*).
-- **Capabilities to verify**: Does Trino 483 (`VERSIONS.md:37`) support writing to and fast-forwarding Iceberg branches via Lakekeeper REST catalog v0.15.1 (`VERSIONS.md:40`)? (*To verify against upstream Trino 483 docs*). Does `dbt-trino` 1.11.0 provide native branch materializations? (*To verify against upstream dbt-trino docs*).
+- **Capabilities to verify**: Does Trino 483 (`VERSIONS.md:37`) support writing to and fast-forwarding Iceberg branches via Lakekeeper REST catalog v0.15.1 (`VERSIONS.md:40`)? (*To verify against upstream Trino 483 docs*). Does `dbt-trino` 1.12.0 provide native branch materializations? (*To verify against upstream dbt-trino docs*).
 - **Privilege gap and OPA mapping**: `ExecuteTableProcedure` is granted exclusively to role `maintainers` (maintenance identity) for procedures `[optimize, expire_snapshots]` on exact tables (`policies/resources.yaml:57-63`, `gitops/charts/beluga-platform/files/opa/trino.rego:651-752`). Role `transformers` holds schema-scoped operations on `silver_shop` and `gold_shop` (`policies/resources.yaml:45-56`, `gitops/charts/beluga-platform/files/opa/trino.rego:518-525`) but holds zero procedure grants today. Whether Iceberg branch operations in pinned Trino map to `ExecuteTableProcedure` or other OPA operations is **to verify live from the OPA decision log** (not asserted); if ungranted procedures or actions are invoked, policy compiler changes will be required.
 
 ### Option B: Staging Table + Table Swap (Rename) within `silver_shop`
@@ -155,7 +155,7 @@ Issue #95 established dbt Core with Trino execution on Iceberg (`adr/0007-dbt-co
 ### 9.1 External Documentation and Licenses
 - [S1] OpenMetadata, *dbt Connector Documentation*, https://docs.open-metadata.org/latest/connectors/ingestion/workflows/dbt (*to verify against pinned OM 1.13.3*). Apache-2.0.
 - [S2] Trino Software Foundation, *Iceberg Connector Procedures & Branches*, https://trino.io/docs/483/connector/iceberg.html (*to verify branch fast_forward syntax in Trino 483*). Apache-2.0.
-- [S3] dbt-trino, *dbt-trino Adapter Documentation*, https://github.com/starburstdata/dbt-trino (*to verify against pinned 1.11.0*). Apache-2.0.
+- [S3] dbt-trino, *dbt-trino Adapter Documentation*, https://github.com/starburstdata/dbt-trino (*to verify against pinned 1.12.0*). Apache-2.0.
 - [S4] OpenLineage, *dbt Integration*, https://openlineage.io/docs/integrations/dbt (*to verify license and runtime dependencies*). Apache-2.0 (*to verify*).
 
 ### 9.2 Repository Sources

@@ -11,7 +11,7 @@
 > [소유자 결정 사항](#소유자-결정-사항)에 모았다.
 
 컴포넌트 버전은 [`VERSIONS.md`](../VERSIONS.md)를 따른다: Kafka 4.3.0 (Strimzi 1.1.0), Debezium 3.6.1.Final,
-PostgreSQL 18.7 (CNPG 1.30.2), SeaweedFS 4.57, Lakekeeper v0.15.1, Flink 1.20.0, Trino 483, Airflow 3.3.0, OpenMetadata 1.13.3.
+PostgreSQL 18.7 (CNPG 1.30.2), SeaweedFS 4.57, Lakekeeper v0.15.1, Flink 1.20.0, Trino 483, Airflow 3.4.0, OpenMetadata 1.13.3.
 버전별 문서가 있는 경우 이 정책을 쓸 때 고정돼 있던 버전의 문서를 읽었다 (Kafka 4.3, Trino 483, PostgreSQL 17, Flink 1.20, CNPG v1.30.0, Lakekeeper v0.13.1 태그).
 #757 갱신(PostgreSQL 18.7, CNPG 1.30.2, SeaweedFS 4.57, Lakekeeper v0.15.1)은 이 문서들을 다시 읽지 않았으므로 아래 절 제목과 S 출처는 실제로 읽은 버전을 유지한다.
 Iceberg, OpenMetadata, SeaweedFS는 버전 없는 `latest` 문서이므로 구현 전에 고정 버전에 맞춰 재확인한다.

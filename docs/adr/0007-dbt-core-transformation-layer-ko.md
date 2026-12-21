@@ -70,9 +70,9 @@ policy-compiler의 스키마 수준 grant 확장이 필요하며 이번 변경�
 
 ### D-DBT-5: Core 1.12.x 고정, dbt v2 배포 제외
 
-Apache-2.0 dbt Core **1.12.6**(1.12.x), `dbt-trino` **1.11.0**을 고정한다.
-CI는 같은 Core와 `dbt-duckdb` **1.11.1**을 사용한다. Python 3.12 베이스는
-제공된 amd64/arm64 index digest로 고정하고 pip에 해시를 강제한다. 이미지의
+Apache-2.0 dbt Core **1.12.8**(1.12.x), `dbt-trino` **1.12.0**을 고정한다(#757: 1.12.6 / 1.11.0 / Python 3.12에서 승급).
+CI는 같은 Core와 `dbt-duckdb` **1.11.1**을 사용한다. 이미지의 Python 3.14.10-slim 베이스는
+amd64/arm64 index digest로 고정하며 이미지 잠금은 Python 3.14, CI는 3.12 기준으로 컴파일하고 pip에 해시를 강제한다. 이미지의
 UID는 10001이며 익명 사용 통계를 끄고 OCI 소스·라이선스 라벨을 포함한다.
 Flink의 네이티브 runner·digest 병합·provenance/SBOM 검증 구조를 복사한다.
 PR은 게시하지 않고 main에서만 게시한다.
@@ -99,7 +99,7 @@ Core·어댑터 잠금 유지. 탈출구: `dbt-oss`가 Trino를 GA로 지원하�
 출처: docs.getdbt.com/docs/dbt-licensing, docs.getdbt.com/blog/comparing-dbt-and-dbt-oss,
 getdbt.com/licenses-faq, docs.getdbt.com/docs/local/connect-data-platform/about-dbt-connections
 (v2), PyPI 메타데이터(`dbt` 2.0.11, `dbt-oss` 2.0.11, `dbt-core` 1.12.6, `dbt-trino` 1.11.0의
-`dbt-core<2.0`).
+`dbt-core<2.0`; 최초 결정 시점 조회이며 #757의 1.12.8 / 1.12.0도 같은 범위다).
 
 ### D-DBT-6: `dbt build`로 하위 모델 실행 차단
 
@@ -135,7 +135,7 @@ incremental MERGE를 도입한다.
 ### D-DBT-8: Linux 대상 해시 잠금, 의존성 게이트 변경 없음
 
 두 잠금 파일(`images/dbt/requirements.txt`, `requirements-dbt-ci.txt`)은
-`uv pip compile --generate-hashes --python-version 3.12 --python-platform
+`uv pip compile --exclude-newer <기준일> --generate-hashes --python-version <이미지 3.14, CI 3.12> --python-platform
 x86_64-manylinux_2_28`로 생성해 환경 마커가 없고, 기존
 `scripts/ci/check-dependency-integrity.py` 문법을 그대로 통과한다. aarch64 해석이
 동일함을 확인했고, 고정된 각 버전은 게시된 모든 파일의 해시를 담아 arm64 이미지

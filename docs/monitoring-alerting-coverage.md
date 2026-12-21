@@ -461,7 +461,7 @@ operator scope. See the [budget inventory](ephemeral-storage-bounds.md) for all 
 limits, consequences, follow-up fields and explicit live confirmation items.
 
 Airflow's supplied 2,009,600KiB home total includes installed packages; the chart explicitly
-sets task/DAG-processor log paths and runs its 3.3.0 Docker `/clean-logs` helper with
+sets task/DAG-processor log paths and runs its 3.4.0 Docker `/clean-logs` helper with
 three-day retention every 15 minutes on both log locations. Bursts/open files can still
 evict its single LocalExecutor pod and interrupt tasks. Source inspection and static
 render/syntax checks do not prove runtime cleanup, eviction or recovery. **There is still

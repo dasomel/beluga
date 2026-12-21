@@ -38,7 +38,7 @@ function entry(serviceId: string, versionsMd: SupportMatrixEntry["versionsMd"], 
 
 export const SUPPORT_MATRIX: readonly SupportMatrixEntry[] = [
   entry("svc-trino", { row: "Trino" }, "483"),
-  entry("svc-airflow", { row: "Airflow" }, "3.3.0"),
+  entry("svc-airflow", { row: "Airflow" }, "3.4.0"),
   entry("svc-iceberg", { row: "Lakekeeper" }, "v0.15.1"),
   // Strimzi row: "KRaft 전용 (Kafka 4.3.0)".
   entry("svc-kafka", { row: "Strimzi Kafka Operator", pattern: /\(Kafka (\d+\.\d+\.\d+)\)/g }, "4.3.0"),
