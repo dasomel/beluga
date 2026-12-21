@@ -74,6 +74,12 @@ Bootstrap master key `client-secret-manager-catalog-reader` supplies only dedica
 Rotate via authorized bootstrap, Keycloak sync and Manager restart; never print secrets.
 Enter through `https://manager.<baseDomain>` with existing PKCE login. UI calls only domain-api.
 Live check: `MANAGER_LAKEKEEPER_LIVE=1 bash tests/30-manager-lakekeeper-assets.sh`.
+Second reader of the same Secret (#82, read-only): `tests/50-intake-reconcile-live.sh`
+(`scripts/ops/intake_reconcile_live.py`) loads `lake.orders` table metadata through
+`catalog.<baseDomain>` with this client and prints only the current snapshot id and summary
+counters (diagnostic). The secret and token stay in 0600 files of a private temp directory.
+The same probe reads `public.orders` keys as the CNPG `postgres` superuser via `kubectl exec psql`
+inside `BEGIN READ ONLY` (the tests/33 path) and Iceberg keys as `beluga-analyst` (tests/07 path).
 See ADR for unverified live behavior, image publication/rollout, rollback and revocation.
 
 ## Manager query history (ADR-0012)
