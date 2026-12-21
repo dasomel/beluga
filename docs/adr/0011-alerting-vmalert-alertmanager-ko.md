@@ -70,7 +70,7 @@ Alertmanager를 선택했다. ADR-0010이 사용 중이므로 0011을 쓴다.
   동일 라벨 selector(용량 비교 없음)의 전체 부재 경보와 테스트 31이 보완한다.
   테스트 31은 노드마다 선택된 용량 >1 GiB 시리즈를 요구하고 장치를 출력한다.
   탈출구: mountpoint 라벨이 있는 node-exporter. 경보 이름은 유지한다.
-  `NodeRootFilesystemMetricAbsent`는 15m 후 warning; 규칙은 총 26개(스크레이프 job 14개. D-ALERT-33 전 13개이며 `seaweedfs-backup-sync` job은 백업 사본을 켠 동안에만 있다. D-ALERT-29 Flink 신선도 경보 2개 추가 전 18개, D-ALERT-30 전 20개, D-ALERT-31 kubelet 퇴거 경보 전 21개, D-ALERT-33 백업 사본 경보 전 22개, D-ALERT-35 인증서 경보 전 23개)다.
+  `NodeRootFilesystemMetricAbsent`는 15m 후 warning; 규칙은 총 28개(스크레이프 job 14개. D-ALERT-33 전 13개이며 `seaweedfs-backup-sync` job은 백업 사본을 켠 동안에만 있다. D-ALERT-29 Flink 신선도 경보 2개 추가 전 18개, D-ALERT-30 전 20개, D-ALERT-31 kubelet 퇴거 경보 전 21개, D-ALERT-33 백업 사본 경보 전 22개, D-ALERT-35 인증서 경보 전 23개, D-ALERT-36 ArgoCD 경보 전 26개)다.
   kubelet은 volume stats·node/pod CPU/memory resource(및 Flink 재시작 탐지용
   `container_start_time_seconds`, D-ALERT-21)만 보존한다.
   local-path available bytes는 PVC quota가 아니라 공유 data filesystem 신호다.
@@ -197,6 +197,16 @@ Alertmanager를 선택했다. ADR-0010이 사용 중이므로 0011을 쓴다.
   (`ScrapeTargetDown`과 테스트 31 담당). 탈출구: 규칙 파일과 검사기의 값을 함께 조정. 증거: `check-alerting-pipeline.py`,
   `tests/test_alerting_pipeline_contract.py`, `vmalert -dryRun`, 식의 읽기 전용 라이브 조회(시계열 없음). `beluga-platform`
   동기화 뒤에만 적재되며 발생은 검증되지 않았다.
+- **D-ALERT-36 — ArgoCD Application 경보 (2026-12-21, #14).** `argocd_app_info`(job `argocd-application-controller`)는
+  스크레이프되지만 쓰이지 않았다. `pipeline.yml`에 `ArgoCDAppOutOfSync`
+  (`max by (namespace, name, project) (argocd_app_info{job="argocd-application-controller",sync_status!="Synced"}) == 1`,
+  `30m`, warning)와 `ArgoCDAppUnhealthy`(같은 집계로 `health_status=~"Degraded|Missing|Unknown"`, `15m`, warning)를 추가하고
+  GitOps 상태 복구 런북의 `#symptoms-and-alerts` 절에 연결한다. Application 이름은 매칭하지 않는다. 집계는 ArgoCD v3.5.0이 시리즈
+  식별자에 넣는 `operation`, `autosync_enabled`, 다른 상태 레이블이 바뀌어도 `for` 타이머를 유지한다. Degraded는 warning으로 둔다:
+  Application 헬스는 차트 전체의 집계이고 critical은 컴포넌트 경보가 담당한다. 비용: 30분 넘는 승인된 break-glass 일시 중지는
+  발생하고, 컨트롤러가 다운되면 시리즈가 사라진다(`ScrapeTargetDown` 담당). 탈출구: 실측 에피소드 뒤 critical 단계. 증거와 라이브
+  재생: [커버리지](../monitoring-alerting-coverage-ko.md#argocd-application-경보-2026-12-21-14). `beluga-platform` 동기화 뒤에만
+  적재되며 발생은 검증되지 않았다.
 
 ## 노드 보호 후속 작업 (#45 / #408)
 
@@ -208,7 +218,7 @@ Job은 제외하며 커스텀/오퍼레이터 커버리지는 제한된다. D-AL
 확인 불가 시 실패). 가짜 내부 시계 기준 규칙·컴포넌트·RBAC는 추가하지 않는다.
 비용·탈출구·업스트림 확인 메트릭·배포 지원 추론·라이브 확인 항목은
 [커버리지와 대응 절차](../monitoring-alerting-coverage-ko.md)에 기록했다.
-총 규칙은 D-ALERT-29([데이터 신선도](../monitoring-alerting-coverage-ko.md#데이터-신선도-flink-체크포인트-경보-2026-11-28))와 D-ALERT-30, D-ALERT-31([파드 퇴거](../monitoring-alerting-coverage-ko.md#파드-퇴거-경보-2026-11-30-408)), D-ALERT-33([백업 사본 신선도](../monitoring-alerting-coverage-ko.md#백업-사본-신선도-경보-2026-12-02-5)), D-ALERT-35([인증서 경보](../monitoring-alerting-coverage-ko.md#인증서-경보-2026-12-08-47)) 이후 26개이며 정적 검사는 라이브 평가나 외부 알림 전달을 입증하지 않는다.
+총 규칙은 D-ALERT-29([데이터 신선도](../monitoring-alerting-coverage-ko.md#데이터-신선도-flink-체크포인트-경보-2026-11-28))와 D-ALERT-30, D-ALERT-31([파드 퇴거](../monitoring-alerting-coverage-ko.md#파드-퇴거-경보-2026-11-30-408)), D-ALERT-33([백업 사본 신선도](../monitoring-alerting-coverage-ko.md#백업-사본-신선도-경보-2026-12-02-5)), D-ALERT-35([인증서 경보](../monitoring-alerting-coverage-ko.md#인증서-경보-2026-12-08-47)), D-ALERT-36([ArgoCD Application 경보](../monitoring-alerting-coverage-ko.md#argocd-application-경보-2026-12-21-14)) 이후 28개이며 정적 검사는 라이브 평가나 외부 알림 전달을 입증하지 않는다.
 
 ## 검증·미결정
 

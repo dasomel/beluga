@@ -105,7 +105,7 @@
 
 ### 4.2 탐지 계층
 
-1. **지속적(ArgoCD):** `argocd_app_info{sync_status,health_status}`를 내보내고 [S2], Application이 조정 주기 몇 번보다 오래 `Synced`가 아니면 알림을 보낸다. 메트릭 스택이 필요하다([모니터링 커버리지](monitoring-alerting-coverage-ko.md) T1 참고).
+1. **지속적(ArgoCD):** `argocd_app_info{sync_status,health_status}`를 내보내고 [S2], Application이 조정 주기 몇 번보다 오래 `Synced`가 아니면 알림을 보낸다. 메트릭 스택이 필요하다([모니터링 커버리지](monitoring-alerting-coverage-ko.md) T1 참고). **구현됨(#14, D-ALERT-36):** `ArgoCDAppOutOfSync`(30분 동안 `Synced` 아님)와 `ArgoCDAppUnhealthy`(15분 동안 `Degraded`/`Missing`/`Unknown`), 둘 다 warning이며 이름 지정 없이 모든 Application에 적용된다([모니터링 커버리지](monitoring-alerting-coverage-ko.md#argocd-application-경보-2026-12-21-14), [런북](runbooks/gitops-state-recovery-ko.md)). 30분이 넘는 승인된 break-glass 일시 중지는 설계상 경보를 발생시키며, application controller가 다운되면 시리즈가 사라져 `ScrapeTargetDown`만 덮는다. `beluga-platform` 동기화 뒤 적재되며 발생은 검증되지 않았다.
 2. **이벤트 기록:** ArgoCD notifications(sync 상태 변경 시 트리거)를 로그나 채널로 보내, 복구된 드리프트가 기록을 남기게 한다(G1). 서비스/채널은 **Owner decision** 이다.
 3. **예약 스냅샷:** 읽기 전용 RBAC를 가진 스케줄러(클러스터 내 CronJob 또는 운영자 호스트)에서 `drift-live --out`을 실행하고 JSON 산출물을 보관한다.
 4. **고아 리소스 탐지:** AppProject에서 `orphanedResources: {warn: true}`를 활성화하고 [S3], 리포트에 "orphaned"를 포함한다(G3).

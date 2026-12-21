@@ -453,8 +453,10 @@ def scan_text(rel: str, text: str) -> list[tuple[str, str, str]]:
                     r"\s+runbook_url: https://github\.com/dasomel/beluga/blob/main/docs/"
                     # D-ALERT-33: BackupCopySyncStalled links the HA/DR objectives (section 2.5).
                     # D-ALERT-35: certificate alerts link the certificate lifecycle (section 3.1).
-                    r"(?:runbooks/(?:cdc-slot-wal-retention|flink-ha-broken-checkpoint)|monitoring-alerting-coverage"
-                    r"|ha-dr-objectives|certificate-lifecycle)\.md\s*", line)):
+                    # D-ALERT-36: ArgoCD Application alerts link one section of the GitOps-state runbook.
+                    r"(?:(?:runbooks/(?:cdc-slot-wal-retention|flink-ha-broken-checkpoint)|monitoring-alerting-coverage"
+                    r"|ha-dr-objectives|certificate-lifecycle)\.md"
+                    r"|runbooks/gitops-state-recovery\.md#symptoms-and-alerts)\s*", line)):
             continue
         where = f"{rel}:{number}"
         for match in URL.finditer(line):

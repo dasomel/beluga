@@ -104,7 +104,7 @@ Proposal: make `expected` real by emitting it for the documented exception list,
 
 ### 4.2 Detection layers
 
-1. **Continuous (ArgoCD):** export `argocd_app_info{sync_status,health_status}` [S2] and alert when an Application is not `Synced` for longer than a few reconcile periods; requires the metrics stack (see [monitoring coverage](monitoring-alerting-coverage.md) T1).
+1. **Continuous (ArgoCD):** export `argocd_app_info{sync_status,health_status}` [S2] and alert when an Application is not `Synced` for longer than a few reconcile periods; requires the metrics stack (see [monitoring coverage](monitoring-alerting-coverage.md) T1). **Implemented (#14, D-ALERT-36):** `ArgoCDAppOutOfSync` (not `Synced` for 30m) and `ArgoCDAppUnhealthy` (`Degraded`/`Missing`/`Unknown` for 15m), both warning, for every Application without naming any ([monitoring coverage](monitoring-alerting-coverage.md#argocd-application-alerts-2026-12-21-14), [runbook](runbooks/gitops-state-recovery.md#symptoms-and-alerts)). An authorised break-glass pause over 30m fires it by design; a down application controller removes the series and is covered only by `ScrapeTargetDown`. Loaded after the `beluga-platform` sync; firing not verified.
 2. **Event record:** ArgoCD notifications (trigger on sync status change) to a log or channel, so healed drift leaves a record (G1). Service/channel is an **Owner decision**.
 3. **Scheduled snapshot:** run `drift-live --out` from a scheduler with read-only RBAC (in-cluster CronJob or an operator host), keep the JSON artifacts.
 4. **Orphan detection:** enable `orphanedResources: {warn: true}` on the AppProject [S3], then include "orphaned" in the report (G3).
