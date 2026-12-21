@@ -79,7 +79,7 @@ under load.
   knowledge].
 - **The dependency count may not fall.** The `datagokr` crate alone locks 55 packages for an HTTP client and an XML
   parser. A web server with TLS, a database driver and JWT could lock more than the 9 direct dependencies of
-  `domain-api` imply [repo for 55, the rest general]. Only a prototype with `cargo tree` can answer this.
+  `domain-api` imply [local, uncommitted for 55; the rest general]. Only a prototype with `cargo tree` can answer this.
 - **Upgrade work moves, it does not disappear.** The in-progress Rust crates already hit a minimum Rust version of
   1.88 required by dependencies, a `ring` deprecation warning that had to be silenced, and a cooling-rule violation
   in a freshly locked `Cargo.lock` [local, uncommitted].
