@@ -13,7 +13,7 @@
 - `partial`: 검증기가 영역의 일부만 다루거나, CI에서 실행되지 않는 라이브 클러스터 테스트만 있습니다.
 - `gap`: 이 저장소에 자동 검증기가 없습니다.
 
-현재 implemented 5, partial 14, gap 4.
+현재 implemented 5, partial 16, gap 3.
 
 ## 통제
 
@@ -37,7 +37,7 @@
 | C15 | 플랫폼 자산 인벤토리 | `scripts/ci/check-platform-asset-inventory.py` | `validate` | CI 로그의 docs/platform-asset-inventory.md 드리프트 검사와 policies/asset-lifecycle.yaml 누락·낡음·EOL 초과 검사; 선언 상태와 레지스터 as_of 날짜에 읽은 업스트림 문구이며 라이브 상태는 아님 | implemented |
 | C16 | 운영 에이전트 실행 경계 | `tests/13-operations-agent-security.py` `.github/workflows/operations-agent-security.yml` | `test-agent` | operations-agent-security.yml Actions 실행의 테스트 출력과 생성된 계획 | implemented |
 | C17 | 사고 대응 | none | none | 없음 | gap |
-| C18 | 기간 제한 예외 등록부 | none | none | 수기 등록부 docs/security-exceptions-ko.md(#125 T-017): N/A 통제와 예외를 소유자, 만료 또는 재검토 트리거, 증거, 상태와 함께 기록; 날짜 대부분은 소유자 확인 대기. 필드 누락이나 지난 날짜를 검사하는 자동 검증기 없음(Kafka 리스너 baseline의 review_by만 C03에서 강제) | gap |
+| C18 | 기간 제한 예외 등록부 | `scripts/ci/check-security-exceptions.py` `tests/test_security_exceptions.py` | `validate` | `make validate` CI 로그의 게이트 출력. policies/security-exceptions.yaml(#50)이 docs/security-exceptions-ko.md(#125 T-017)의 항목 14개와 생성되는 요약 표의 원천이며, 게이트는 필드 누락이나 kind와 맞지 않는 필드, 잘못되거나 중복된 ID, 잘못된 날짜, 오늘보다 이른 `expires_on`(확인 여부와 무관), 없거나 안전하지 않은 증거 경로, 낡은 요약 표, 어느 한 언어의 SE 제목 누락, Kafka 리스너 게이트의 review_by와 다른 SE-014 날짜에 실패. 부분: 사실이 아니라 형식을 검사하며, 확인된 소유자나 날짜가 없고(모든 항목의 owner_confirmed와 date_confirmed가 false), 예외 5개는 날짜 대신 `expiry: pending-owner-decision`을 가지고, 열린 예외 SE-009에는 시간 제한이 전혀 없으며(`expiry: none-recorded`, 생성되는 집계 줄에 나열), 다른 게이트 예외 파일(security-gates-ko.md 5절)에는 여전히 만료 필드가 없음 | partial |
 | C19 | 통제 증적에 기반한 릴리스 준비 게이트 | none | none | 없음; 릴리스 게이트는 Trivy 실행, lint, validate만 확인 | gap |
 | C20 | 외부 네트워크 의존성 인벤토리(배포 경계) | `scripts/ci/check-external-endpoints.py` `tests/test_external_endpoints.py` | `validate` | CI 로그의 게이트 출력; docs/external-dependencies-ko.md와 scripts/ci/external-endpoints-baseline.yaml. 접근 호스트 인벤토리와 configs/time-sync/policy.yaml에서 도출한 URL 없는 NTP 엔드포인트(udp/123, `network_endpoints`, #45, 각각 문서 엔드포인트 표의 한 행과 셀 단위로 일치)만 해당; 이미지가 추가하는 시간 소스는 문서화만, 검사 안 함. 제한 프로파일 허용 목록, 데이터 레지던시 정책, 런타임 egress 강제는 없음 | partial |
 | C21 | 스토리지/CDC 경보 및 SD RBAC | `scripts/ci/check-alerting-pipeline.py` | `validate` | CI 로그: 렌더 규칙/스크레이프·메트릭 이름·null 수신자·RBAC·규칙/인증/연결 음성 fixture 25개·네트워크 음성 fixture 32개; 호스트 시계 stub은 validate, 라이브 테스트 31/32는 별도 | partial |

@@ -9,12 +9,19 @@ a bounded scope). It is task `T-017` of the Kubernetes security baseline Change 
 dasomel/beluga#125) and covers `REQ-009`, `REQ-011` and `REQ-013`.
 
 > [!IMPORTANT]
-> **This is a register and an index, not a gate.** Writing an entry here changes no baseline,
-> exception file, manifest or label, and nothing machine-checks this document: no script fails on
-> a missing field or a passed date (evidence map control C18 stays `gap`,
-> [`security-control-evidence-map.md`](security-control-evidence-map.md)). Where an exception is
-> already pinned by a CI gate, the gate's file is the source of truth and this register only points
-> to it. Every fact below cites a file in this repository; nothing here was measured on a cluster.
+> **This is a register and an index, not a baseline.** Writing an entry here changes no baseline,
+> exception file, manifest or label. Since #50 the register is machine-checked:
+> [`policies/security-exceptions.yaml`](../policies/security-exceptions.yaml) is the source of every
+> entry's structured fields and of the Summary table below, and
+> [`check-security-exceptions.py`](../scripts/ci/check-security-exceptions.py) (`make validate`) fails
+> on a missing field, a malformed id or date, an `expires_on` that has passed (confirmed or not), a
+> missing or unsafe evidence path, a stale Summary table, a missing `### SE-NNN` heading in either
+> language, or an SE-014 date that differs from the Kafka listener gate's `review_by` (evidence map
+> control C18 is `partial`, [`security-control-evidence-map.md`](security-control-evidence-map.md)).
+> It checks form, not truth: it confirms no owner or date and does not prove that a cited line says
+> what the entry claims. Where an exception is already pinned by a CI gate, the gate's file is the
+> source of truth and this register only points to it. Every fact below cites a file in this
+> repository; nothing here was measured on a cluster.
 
 > [!WARNING]
 > **Dates and owners are mostly proposals.** The 2027-03-31 dates and the owner @dasomel for the
@@ -36,9 +43,11 @@ dasomel/beluga#125) and covers `REQ-009`, `REQ-011` and `REQ-013`.
 | `accepted, gate-pinned` | Pinned by a CI gate file that fails on new or stale entries. |
 | `pending owner confirmation` | Proposed with an owner and date that the owner has not yet confirmed. |
 | `interim` | A known gap with a target proposed in the `Draft` Change Package, not yet accepted or implemented. |
+| `closed` | The exception no longer exists; kept for history with the closing date and evidence. |
 
 ## Summary
 
+<!-- security-exceptions-summary:start -->
 | ID | Control / requirement | Scope | Status | Expiry or review trigger |
 |---|---|---|---|---|
 | [SE-001](#se-001-service-mesh-mtls-and-authorization) | Service-mesh mTLS / AuthorizationPolicy | cluster-wide | `N/A` | mesh adoption decision |
@@ -56,9 +65,10 @@ dasomel/beluga#125) and covers `REQ-009`, `REQ-011` and `REQ-013`.
 | [SE-013](#se-013-ci-egress-in-releaseyml) | CI egress `block` (D-CI-EGRESS-1) | `release.yml` jobs `gate`, `release` | `closed` (2026-12-04) | next tagged release proves the block lists |
 | [SE-014](#se-014-kafka-plaintext-listeners) | Listener TLS + authentication (`REQ-010`) | `streaming/beluga-kafka` `plain` 9092, `external` NodePort | `accepted, gate-pinned` | review by 2027-03-31 (enforced) |
 
-14 entries: 3 N/A, 1 time-bounded exception pending owner confirmation, 2 proposed permanent exceptions,
-3 interim gaps with a proposed target, 2 gate-pinned exceptions and 3 closed exceptions (SE-011, SE-012, SE-013). SE-007 and SE-012 no
-longer overlap: the `argocd` default-deny is chart-rendered (D-NP-ARGO-1), SE-007 keeps only the Pod Security labels.
+14 entries by kind: 3 `na`, 8 `exception` (2 with an `expires_on` date, 0 of them confirmed; 5 with `expiry: pending-owner-decision`; 1 with `expiry: none-recorded`), 3 `closed`. Open exceptions with no time bound recorded: SE-009. Open exceptions with no owner recorded (`owner_gap`): none. Owner confirmed: 0 of 14. Generated from [`policies/security-exceptions.yaml`](../policies/security-exceptions.yaml).
+<!-- security-exceptions-summary:end -->
+
+SE-007 and SE-012 no longer overlap: the `argocd` default-deny is chart-rendered (D-NP-ARGO-1), SE-007 keeps only the Pod Security labels.
 
 ## Entries
 
@@ -241,7 +251,7 @@ longer overlap: the `argocd` default-deny is chart-rendered (D-NP-ARGO-1), SE-00
 | Reason | The plain listener stays while clients move to the SCRAM-over-TLS listener one at a time ([`kafka-tls-migration.md`](kafka-tls-migration.md)); the external listener has no TLS and no authentication when enabled. |
 | Compensating controls | The external listener is off unless explicitly enabled; plaintext clients are pinned (`PLAINTEXT_CLIENTS`), so a new client on 9092 fails the gate. |
 | Owner | dasomel (recorded in the gate file). |
-| Expiry / review trigger | `review_by: 2027-03-31`; the gate fails once the date has passed (D-KTLS-3). This is the only exception store with an enforced date. |
+| Expiry / review trigger | `review_by: 2027-03-31`; the gate fails once the date has passed (D-KTLS-3). It is the only gate exception store with an enforced date; this register's `expires_on` (SE-004, SE-014) is also enforced by `check-security-exceptions.py`, but neither date is owner-confirmed. |
 | Evidence | [`check-kafka-listener-security.py:16-63`](../scripts/ci/check-kafka-listener-security.py#L16-L63) (source of truth). |
 | Status | `accepted, gate-pinned`. The `T-034` consumer notice is still open. |
 
@@ -287,8 +297,30 @@ Except for the Kafka listener baseline (SE-014), **none of them carries an expir
 
 - Add or change an entry in the same PR that adds, widens or closes the exception, in both
   languages, and keep the gate file as the source of truth where one exists (`T-032`).
-- An N/A entry needs a topology rationale and a review trigger; an exception needs an owner and an
-  expiry or review trigger. Entries "pending owner confirmation" stay so until the owner confirms
-  them in a reviewed PR.
+- Every entry exists twice: as structured fields in
+  [`policies/security-exceptions.yaml`](../policies/security-exceptions.yaml) and as a hand-written
+  `### SE-NNN` section in both languages (the English heading text equals the entry's `title`; the
+  Korean section keeps its `<a id="se-nnn"></a>` anchor). Edit the YAML, then regenerate the Summary
+  tables between the `security-exceptions-summary` markers with
+  `python3 scripts/ci/check-security-exceptions.py --write`; never edit those tables by hand.
+- Fields: every entry has `id`, `title`, `control`, `scope`, `status` (the values above), `kind`,
+  `owner` (`unrecorded` when the repository names none), `owner_source`, `owner_confirmed`,
+  `rationale`, `mitigation`, `evidence` (repository paths, optional `#Lx-Ly`) and the `summary`
+  display cells; `review_trigger`, `gate_source` and `owner_gap` are optional. Per `kind`:
+  - `na`: `review_trigger` required; `expires_on` with `date_confirmed` optional.
+  - `exception`: exactly one of `expires_on: "YYYY-MM-DD"` with `date_confirmed`, or an `expiry`
+    marker: `pending-owner-decision` where the register says a decision or acceptance is pending
+    (`review_trigger` required), or `none-recorded` where no expiry and no owner decision is
+    recorded (no `review_trigger`; SE-009). The generated count line names every open exception with
+    no time bound recorded. An open exception whose owner is `unrecorded` needs `owner_gap: true`,
+    which the count line names too.
+  - Status and kind must agree (`N/A`, `N/A, review triggered` -> `na`; `closed` -> `closed`; the
+    rest -> `exception`); `accepted, gate-pinned` needs `gate_source`; `pending owner confirmation`
+    forbids a true `owner_confirmed` or `date_confirmed`.
+  - `closed`: `closed_on` and evidence required, no expiry.
+- An `expires_on` in the past fails `make validate` even when the date is unconfirmed, as the Kafka
+  listener gate does for `review_by`: close the entry or re-approve it in a reviewed PR.
+- `owner_confirmed` and `date_confirmed` are true only when the owner confirmed the value in a
+  reviewed PR; today none is. Entries "pending owner confirmation" stay so until then.
 - Approval means a reviewed PR with the `independent-review` status on its head SHA, as for the
   gate exception files ([`security-gates.md` section 5](security-gates.md#5-exception-and-expiry-mechanism-as-it-exists)).

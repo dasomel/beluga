@@ -262,6 +262,9 @@ validate:
 	@echo "Checking security control-to-evidence map (Issue #50)..."
 	python3 scripts/ci/check-control-evidence-map.py
 	python3 tests/test_control_evidence_map.py
+	@echo "Checking security exception register (Issue #50 C18, #125 T-017)..."
+	python3 scripts/ci/check-security-exceptions.py
+	python3 tests/test_security_exceptions.py
 	@echo "Running independent-review status helper tests..."
 	python3 tests/test_mark_review_pass.py
 	@echo "Running live-test fail-closed regression tests (EXPECTED_NODES, declared Flink)..."
