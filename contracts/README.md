@@ -47,7 +47,7 @@ self-test는 `tests/fixtures/data-contracts/`의 정상/누락/변조 파일과
 
 추가 검사(#91 슬라이스, 자세한 규칙은 [표준 문서](../docs/data-contract-standard-ko.md)):
 `customProperties`의 `beluga.registry`가 가리키는 registry 항목과 소유자·컬럼/테이블 분류·보존(`P<n>D`)이
-같아야 하고, `authoritativeDefinitions`는 존재하는 `contracts/apis/` 경로만 허용한다(끊긴 링크 실패).
+같아야 하고, `authoritativeDefinitions`는 존재하는 `contracts/apis/` 경로만 허용한다(끊긴 링크 실패). `contracts/apis/`는 평면 레이아웃(`<dir>/openapi.json` 또는 `contract.json`과 `observed-*.json`)이며 API 계약 게이트가 중첩 파일을 실패시킨다([4.4.4절](../docs/source-onboarding-and-intake-ko.md)).
 git 베이스(`--base-ref`, 환경변수 `CONTRACT_BASE_REF`, 기본 `origin/main`) 대비 새 컬럼은 마이너 이상,
 삭제/이름 변경/타입 변경(축소 포함, 확장도 보수적으로 파괴적)은 메이저 증가가 필요하고 버전 하향은 실패한다. 베이스에 없는 계약은 신규다.
 베이스를 찾을 수 없으면 로컬은 `SKIPPED`로 통과하고 CI(`CI`/`GITHUB_ACTIONS`)는 실패한다.

@@ -463,21 +463,173 @@ class ContractCoverageTest(unittest.TestCase):
             self.write(repo, "contracts/apis/new/openapi.json", self.openapi("Source", "2.0.0", True))
             self.assertEqual(self.cli("--all", "--root", repo, "--base-ref", "HEAD").returncode, 0)
 
-    def test_retitled_rename_needs_acknowledgement(self):
+    def test_retitled_rename_is_compared_and_ack_names_the_pair(self):
+        pair = "contracts/apis/old/openapi.json=contracts/apis/new/openapi.json"
         with tempfile.TemporaryDirectory() as tmp:
             repo = self.make_repo(tmp, {"contracts/apis/old/openapi.json": self.openapi("Source")})
             self.git(repo, "mv", "contracts/apis/old", "contracts/apis/new")
             self.write(repo, "contracts/apis/new/openapi.json", self.openapi("Renamed source", drop_name=True))
             result = self.cli("--all", "--root", repo, "--base-ref", "HEAD")
             self.assertEqual(result.returncode, 1, result.stdout)
-            self.assertIn("WARNING:", result.stdout)
-            self.assertIn("--allow-new-contract contracts/apis/new/openapi.json", result.stdout)
-            for kwargs in ({"args": ("--allow-new-contract", "contracts/apis/new/openapi.json")},
-                           {"env": {"API_CONTRACT_ALLOW_NEW": "contracts/apis/new/openapi.json"}}):
+            self.assertIn("WARNING: base contract contracts/apis/old/openapi.json no longer exists", result.stdout)
+            self.assertIn("breaking change requires a contract version increase", result.stdout)
+            self.assertIn(f"--allow-new-contract {pair}", result.stdout)
+            for kwargs in ({"args": ("--allow-new-contract", pair)},
+                           {"env": {"API_CONTRACT_ALLOW_NEW": pair}}):
                 ok = self.cli("--all", "--root", repo, "--base-ref", "HEAD", *kwargs.get("args", ()),
                               env=kwargs.get("env"))
                 self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
-                self.assertIn("new at the base ref", ok.stdout)
+                self.assertIn(f"skipped by acknowledgement {pair}", ok.stdout)
+            # A retitled rename that honours the version rule needs no acknowledgement at all.
+            self.write(repo, "contracts/apis/new/openapi.json", self.openapi("Renamed source", "2.0.0", True))
+            ok = self.cli("--all", "--root", repo, "--base-ref", "HEAD")
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+
+    def test_title_swap_cannot_hide_a_breaking_move(self):
+        # Move A under a new title with a breaking change, and add C carrying A's old title.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.make_repo(tmp, {"contracts/apis/a/openapi.json": self.openapi("A"),
+                                        "contracts/apis/other/openapi.json": self.openapi("Other")})
+            self.git(repo, "mv", "contracts/apis/a", "contracts/apis/a2")
+            self.write(repo, "contracts/apis/a2/openapi.json", self.openapi("A moved", drop_name=True))
+            self.write(repo, "contracts/apis/c/openapi.json", self.openapi("A"))
+            result = self.cli("--all", "--root", repo, "--base-ref", "HEAD")
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            a2 = result.stdout.split("== contracts/apis/a2/openapi.json")[1].split("== ")[0]
+            self.assertIn("VERSION: FAIL", a2)
+            self.assertIn("possible successor from contracts/apis/a/openapi.json", a2)
+            c = result.stdout.split("== contracts/apis/c/openapi.json")[1].split("== ")[0]
+            self.assertIn("treated as a rename", c)
+            self.assertIn("VERSION: PASS", c)
+            # The base whose path survived is not a candidate for the new paths.
+            self.assertNotIn("from contracts/apis/other/openapi.json", result.stdout)
+            self.write(repo, "contracts/apis/a2/openapi.json", self.openapi("A moved", "2.0.0", True))
+            ok = self.cli("--all", "--root", repo, "--base-ref", "HEAD")
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+
+    def test_decoy_at_the_old_path_cannot_hide_a_breaking_move(self):
+        # S3b: move A to x under a new title, break it at the same version, and put an unrelated
+        # C (other title, high version) at A's old path. A's title is gone, so x is compared to A.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.make_repo(tmp, {"contracts/apis/a/openapi.json": self.openapi("A")})
+            self.write(repo, "contracts/apis/x/openapi.json", self.openapi("X", drop_name=True))
+            self.write(repo, "contracts/apis/a/openapi.json", self.openapi("C", "9.0.0"))
+            result = self.cli("--all", "--root", repo, "--base-ref", "HEAD")
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            x = result.stdout.split("== contracts/apis/x/openapi.json")[1].split("== ")[0]
+            self.assertIn("VERSION: FAIL", x)
+            self.assertIn("possible successor from contracts/apis/a/openapi.json", x)
+            self.write(repo, "contracts/apis/x/openapi.json", self.openapi("X", "2.0.0", True))
+            ok = self.cli("--all", "--root", repo, "--base-ref", "HEAD")
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+
+    def test_decoy_keeping_path_and_title_is_the_documented_residual_limit(self):
+        # S3: the decoy keeps BOTH A's path and A's title, so under the (path, title) identity
+        # model A is continued at its path (and must honour the version rule there); the
+        # retitled copy at a new path is a new contract. Documented limit, asserted so a change
+        # in behaviour is noticed.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.make_repo(tmp, {"contracts/apis/a/openapi.json": self.openapi("A")})
+            self.write(repo, "contracts/apis/x/openapi.json", self.openapi("X", drop_name=True))
+            self.write(repo, "contracts/apis/a/openapi.json", self.openapi("A", "9.0.0"))
+            result = self.cli("--all", "--root", repo, "--base-ref", "HEAD")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("new at the base ref", result.stdout)
+            # The decoy itself is still held to the version rule at A's path.
+            self.write(repo, "contracts/apis/a/openapi.json", self.openapi("A", drop_name=True))
+            self.assertEqual(self.cli("--all", "--root", repo, "--base-ref", "HEAD").returncode, 1)
+
+    def test_stale_branch_compares_against_its_fork_point(self):
+        # main gains contract z after the branch forked; the branch adds n. z must not look
+        # "gone" (merge-base is used for renames/removals), so n is simply new.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.make_repo(tmp, {"contracts/apis/a/openapi.json": self.openapi("A")})
+            self.git(repo, "branch", "-q", "-M", "main")
+            self.git(repo, "checkout", "-q", "-b", "feature")
+            self.git(repo, "checkout", "-q", "main")
+            self.write(repo, "contracts/apis/z/openapi.json", self.openapi("Z"))
+            self.git(repo, "add", ".")
+            self.git(repo, "commit", "-q", "-m", "z on main")
+            self.git(repo, "checkout", "-q", "feature")
+            self.write(repo, "contracts/apis/n/openapi.json", self.openapi("N", drop_name=True))
+            result = self.cli("--all", "--root", repo, "--base-ref", "main")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertNotIn("contracts/apis/z/", result.stdout)
+            self.assertIn("new at the base ref", result.stdout)
+
+    def test_acknowledgement_is_scoped_to_one_base_new_pair(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.make_repo(tmp, {"contracts/apis/a/openapi.json": self.openapi("A"),
+                                        "contracts/apis/b/openapi.json": self.openapi("B")})
+            self.git(repo, "rm", "-q", "-r", "contracts/apis/a", "contracts/apis/b")
+            self.write(repo, "contracts/apis/n/openapi.json", self.openapi("N", drop_name=True))
+            a_pair = "contracts/apis/a/openapi.json=contracts/apis/n/openapi.json"
+            b_pair = "contracts/apis/b/openapi.json=contracts/apis/n/openapi.json"
+            only_a = self.cli("--all", "--root", repo, "--base-ref", "HEAD", "--allow-new-contract", a_pair)
+            self.assertEqual(only_a.returncode, 1, only_a.stdout + only_a.stderr)
+            self.assertIn("possible successor from contracts/apis/b/openapi.json", only_a.stdout)
+            self.assertNotIn("possible successor from contracts/apis/a/openapi.json", only_a.stdout)
+            both = self.cli("--all", "--root", repo, "--base-ref", "HEAD",
+                            env={"API_CONTRACT_ALLOW_NEW": f"{a_pair},{b_pair}"})
+            self.assertEqual(both.returncode, 0, both.stdout + both.stderr)
+            reversed_pair = "contracts/apis/n/openapi.json=contracts/apis/a/openapi.json"
+            wrong = self.cli("--all", "--root", repo, "--base-ref", "HEAD", "--allow-new-contract", reversed_pair)
+            self.assertEqual(wrong.returncode, 1, wrong.stdout)
+            self.assertIn(f"acknowledgement {reversed_pair} matched no comparison", wrong.stderr)
+            for bad in ("contracts/apis/n/openapi.json", "contracts/apis/a/openapi.json",
+                        "contracts/apis/a/v2/openapi.json=contracts/apis/n/openapi.json",
+                        "contracts/apis/n/openapi.json=contracts/apis/n/openapi.json"):
+                with self.subTest(ack=bad):
+                    result = self.cli("--all", "--root", repo, "--base-ref", "HEAD", "--allow-new-contract", bad)
+                    self.assertEqual(result.returncode, 2, result.stdout)
+                    self.assertIn("must be BASE=NEW", result.stderr)
+
+    def test_nested_and_unrecognized_contract_files_fail(self):
+        cases = {"contracts/apis/ok/v2/openapi.json": "nested file below a contract directory",
+                 "contracts/apis/ok/v2/contract.json": "nested file below a contract directory",
+                 "contracts/apis/stray.json": "contract-like file the gate does not read",
+                 "contracts/apis/ok/openapi-v2.json": "contract-like file the gate does not read",
+                 "contracts/apis/ok/openapi.yaml": "contract-like file the gate does not read",
+                 "contracts/apis/ok/contract.YML": "contract-like file the gate does not read",
+                 "contracts/apis/ok/observed-additive.JSON": "contract-like file the gate does not read",
+                 "contracts/apis/ok/Records.Json": "contract-like file the gate does not read",
+                 "contracts/apis/stray.yaml": "contract-like file the gate does not read"}
+        for relative, message in cases.items():
+            with self.subTest(path=relative), tempfile.TemporaryDirectory() as tmp:
+                self.write(Path(tmp), "contracts/apis/ok/openapi.json", self.openapi("Ok"))
+                self.write(Path(tmp), relative, self.openapi("Nested"))
+                result = self.cli("--all", "--root", tmp)
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn(f"ERROR: {relative}: {message}", result.stderr)
+                self.assertIn("== contracts/apis/ok/openapi.json", result.stdout)  # others still checked
+        with tempfile.TemporaryDirectory() as tmp:  # notes such as README.md stay allowed
+            self.write(Path(tmp), "contracts/apis/ok/openapi.json", self.openapi("Ok"))
+            (Path(tmp) / "contracts/apis/ok/README.md").write_text("notes")
+            (Path(tmp) / "contracts/apis/ok/README-ko.md").write_text("notes")
+            self.assertEqual(self.cli("--all", "--root", tmp).returncode, 0)
+
+    def test_every_invalid_declared_contract_is_reported_with_its_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.write(root, "contracts/apis/good/openapi.json", self.openapi("Good"))
+            (root / "contracts/apis/broken").mkdir(parents=True)
+            (root / "contracts/apis/broken/openapi.json").write_text("{not json")
+            untitled = self.openapi("x")
+            del untitled["info"]["title"]
+            self.write(root, "contracts/apis/untitled/contract.json", untitled)
+            result = self.cli("--all", "--root", tmp)
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("ERROR: contracts/apis/broken/openapi.json: invalid declared contract", result.stderr)
+            self.assertIn("ERROR: contracts/apis/untitled/contract.json: invalid declared contract: info/title",
+                          result.stderr)
+            self.assertIn("== contracts/apis/good/openapi.json", result.stdout)
+            self.assertNotIn("ALL:", result.stdout)
+
+    def test_real_repository_passes_against_its_own_head(self):
+        result = self.cli("--all", "--base-ref", "HEAD")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ALL:", result.stdout)
+        self.assertNotIn("ERROR", result.stderr)
 
     def test_genuinely_new_contract_still_passes(self):
         with tempfile.TemporaryDirectory() as tmp:

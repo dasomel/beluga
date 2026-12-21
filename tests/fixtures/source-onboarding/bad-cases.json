@@ -39,5 +39,7 @@
   {"name": "api contract missing file", "set": ["apiContract"], "value": {"contract": "contracts/apis/absent/openapi.json", "operationId": "listRecords", "version": "1.0.0"}, "error": "apiContract.contract not found"},
   {"name": "api contract path traversal", "set": ["apiContract"], "value": {"contract": "contracts/apis/mock-rest/../../../VERSIONS.json", "operationId": "listRecords", "version": "1.0.0"}, "error": "must be a contracts/apis"},
   {"name": "api contract bad version syntax", "set": ["apiContract"], "value": {"contract": "contracts/apis/mock-rest/openapi.json", "operationId": "listRecords", "version": "v1"}, "error": "MAJOR.MINOR.PATCH"},
+  {"name": "api contract nested path", "set": ["apiContract"], "value": {"contract": "contracts/apis/mock-rest/v2/openapi.json", "operationId": "listRecords", "version": "1.0.0"}, "error": "must be a contracts/apis"},
+  {"name": "api contract observed fixture", "set": ["apiContract"], "value": {"contract": "contracts/apis/mock-rest/observed-additive.json", "operationId": "listRecords", "version": "1.0.0"}, "error": "must be a contracts/apis"},
   {"name": "api contract not an object", "set": ["apiContract"], "value": "contracts/apis/mock-rest/openapi.json", "error": "apiContract must be an object"}
 ]
