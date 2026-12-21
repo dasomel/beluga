@@ -14,7 +14,7 @@ describe("parseVersion", () => {
     ["V1.36.6", [1, 36, 6], false],
     ["483", [483, 0, 0], false],
     ["3.3", [3, 3, 0], false],
-    ["3.3.0-python3.11", [3, 3, 0], false],
+    ["3.4.0-python3.14", [3, 4, 0], false],
     ["1.20.0-scala_2.12-java17", [1, 20, 0], false],
     ["v1.36.6+k3s1", [1, 36, 6], false],
     ["3.6.1.Final", [3, 6, 1], false],

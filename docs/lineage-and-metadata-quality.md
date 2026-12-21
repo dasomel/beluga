@@ -311,7 +311,7 @@ Related: [`medallion-architecture.md`](medallion-architecture.md) (sections 5.1,
 | OpenMetadata lineage generation | Query-log lineage workflow, view lineage during ingestion, manual lineage in the UI, dbt, CSV query logs; supported services on that page: BigQuery, Snowflake, MSSQL, Redshift, Clickhouse, PostgreSQL, Databricks [S1] | Trino and Iceberg are **not on that list**; the Trino connector page separately lists `Lineage` and `Column-level Lineage` but not how they are obtained [S2]. Verify on a test run before relying on either |
 | OpenMetadata OpenLineage connector | Consumes OpenLineage events from Kafka or Kinesis; integrated with OpenLineage up to 1.7.0; Airflow and Spark configurations documented; Flink not mentioned; no pipeline status, owner or tag support [S3] | A usable runtime path exists for Airflow events; none documented for Flink |
 | OpenLineage for Flink | Flink 1.x integration "does not support Flink SQL"; Flink 2.x uses Flink's native lineage interfaces (FLIP-314), needs no job-code change and supports Flink SQL [S4] | Beluga runs Flink 1.20 and keeps it because 2.x connectors are not available (`VERSIONS.md:34,50`); its jobs are SQL. Runtime OpenLineage from Flink is therefore **not available** with the documented 1.x integration |
-| OpenLineage for Airflow | Native provider for Airflow 2.7+ [S5] | Beluga uses Airflow 3.3.0 (`VERSIONS.md:36`); support for 3.x is **not stated on the page read**; and the only DAG is maintenance, which produces no data lineage |
+| OpenLineage for Airflow | Native provider for Airflow 2.7+ [S5] | Beluga uses Airflow 3.4.0 (`VERSIONS.md:36`); support for 3.x is **not stated on the page read**; and the only DAG is maintenance, which produces no data lineage |
 | Iceberg freshness source | Trino exposes `"<table>$snapshots"` with `committed_at`, `snapshot_id`, `parent_id`, `operation`, `summary` [S6] | Freshness can be computed from the catalog without new infrastructure |
 
 ## 3. Gaps vs the acceptance criteria
@@ -345,7 +345,7 @@ The same fields feed the data contract; the contract must not redefine them.
 
 - **L1, declared lineage (first deliverable).** `derived_from` per table plus a small `transport_sources` list (Kafka topics and Flink job names as non-dataset nodes). A static check verifies every referenced id exists. This gives table-level lineage for every registered table without runtime tooling and works with Flink 1.20 SQL. **Implemented (D-PII-3)** for all eight registered tables (the original proposal counted five), with a cycle check.
 - **L2, catalog visibility.** A reconcile job pushes L1 edges to OpenMetadata when it is enabled (via its lineage API or the UI-supported path; the API endpoint is **not documented on the page read** [S1] and must be confirmed against 1.13.3 before implementation).
-- **L3, runtime events (optional).** Airflow OpenLineage provider to OpenMetadata's OpenLineage connector, only after Airflow 3.3.0 support is confirmed [S3, S5]. Flink runtime lineage waits for a Flink version with SQL support [S4].
+- **L3, runtime events (optional).** Airflow OpenLineage provider to OpenMetadata's OpenLineage connector, only after Airflow 3.4.0 support is confirmed [S3, S5]. Flink runtime lineage waits for a Flink version with SQL support [S4].
 - **L4, column-level lineage:** out of scope here (issue #88).
 - Medallion alignment: layer ids and `_batch_id`/snapshot-id evidence from medallion section 6 attach to L1 edges once Bronze exists.
 
@@ -395,7 +395,7 @@ A read-only generated report (JSON, attached to the release evidence like other 
 | D1 | Accept declared (Git) lineage as the first deliverable | Yes; runtime lineage later |
 | D2 | Authority for lineage if Git and OpenMetadata differ | Git |
 | D3 | Freshness alert grace beyond the declared `PT5M` | No official recommendation; owner picks |
-| D4 | Pursue Airflow OpenLineage on Airflow 3.3.0 | Only after provider support is confirmed |
+| D4 | Pursue Airflow OpenLineage on Airflow 3.4.0 | Only after provider support is confirmed |
 | D5 | Orphan OpenMetadata entities: report only or remove | Report only |
 | D6 | Is OpenMetadata required in every profile for this issue | No; the report works without it |
 | D7 | Create a new read-only Trino principal for the live drift and freshness checks (`information_schema`, `$snapshots` only) | Yes, as a dedicated role never derived from `engineers`; share it with the quality runner role only if the quality document's D2 is also approved |
@@ -408,7 +408,7 @@ A read-only generated report (JSON, attached to the release evidence like other 
 4. Freshness check from `$snapshots` with `operation` filter. Test: stopped-job case.
 5. Three-way reconciliation report. Test: deleted-table case.
 6. OpenMetadata reconcile job (labels, owner, steward, lineage edges) when enabled. Test: edge visible in 1.13.3.
-7. Evaluate Airflow OpenLineage provider support on Airflow 3.3.0. Test: a sample DAG event arrives in OpenMetadata.
+7. Evaluate Airflow OpenLineage provider support on Airflow 3.4.0. Test: a sample DAG event arrives in OpenMetadata.
 
 ## Sources
 

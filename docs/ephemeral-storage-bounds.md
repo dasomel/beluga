@@ -65,12 +65,13 @@ pod starts two image `/clean-logs` processes covering `/opt/airflow/logs` and de
 not a core `[logging]` retention option. The existing supervisor's `wait -n` observes
 helper termination as well as Airflow service failure.
 
-The pinned [3.3.0 configuration source](https://github.com/apache/airflow/blob/3.3.0/airflow-core/src/airflow/config_templates/config.yml),
-[Dockerfile](https://github.com/apache/airflow/blob/3.3.0/Dockerfile) and
-[log groomer](https://github.com/apache/airflow/blob/3.3.0/scripts/docker/clean-logs.sh)
+The pinned [3.4.0 configuration source](https://github.com/apache/airflow/blob/3.4.0/airflow-core/src/airflow/config_templates/config.yml),
+[Dockerfile](https://github.com/apache/airflow/blob/3.4.0/Dockerfile) and
+[log groomer](https://github.com/apache/airflow/blob/3.4.0/scripts/docker/clean-logs.sh)
 were inspected: the image installs `/clean-logs`; it removes aged `*.log` files by mtime
 and prunes empty directories. Core `delete_local_logs` applies after remote upload;
 it stays `False` (see remote logging below).
+The `/clean-logs` script and its `AIRFLOW__LOG_RETENTION_DAYS`/`AIRFLOW__LOG_CLEANUP_FREQUENCY_MINUTES` contract were re-read on the 3.4.0 sources (#757); the 2,009,600KiB home figure was measured on the earlier 3.3.0 image and has **not** been re-measured on the 3.4.0 (Debian 13) image.
 Static rendering, environment wiring and `bash -n` were verified locally; the actual
 image helper, effective config, cleanup and task-log UI were **not executed live**.
 An actively written/open file or a burst inside three days can still exceed a bound,

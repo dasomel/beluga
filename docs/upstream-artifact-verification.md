@@ -1558,16 +1558,16 @@ manager, not by this repository). The Vagrant box is pinned and checked against 
 
 The four chart pod-start installs use exact, hash-verified requirement files under
 `gitops/charts/beluga-data/files/pylock/`, served from namespace-local `runtime-pylocks`
-ConfigMaps mounted read-only at `/pylock`; each pod template hashes its lock so a lock change triggers a rollout. Airflow uses Python 3.11 and the official
-Airflow 3.3.0 `constraints-3.11.txt`; Superset 6.1.0 uses Python 3.10; both generator
-images use Python 3.12. `uv pip compile --generate-hashes --universal` records hashes
+ConfigMaps mounted read-only at `/pylock`; each pod template hashes its lock so a lock change triggers a rollout. Airflow uses Python 3.14 and the official
+Airflow 3.4.0 `constraints-3.14.txt`; Superset 6.1.0 uses Python 3.10; both generator
+images use Python 3.14 (#757). `uv pip compile --generate-hashes --universal` records hashes
 for all published artifacts, including platform-specific wheels. The generated files
 include transitive dependencies. Superset and shop use `--no-deps` because their complete
 closures are explicitly present in the lock; Superset retains removal of SQLAlchemy,
 greenlet and typing_extensions after installation. Regenerate with
 `scripts/ci/regenerate-runtime-pylocks.sh` (requires uv 0.9.11 and network access); its
 14-day `--exclude-newer` cutoff implements dependency cooling. The Airflow constraints
-file is committed alongside the source requirements for repeatability. Additional Airflow constraints pin the image's preinstalled Airflow 3.3.0 core and task SDK 1.3.0 so resolution cannot upgrade them.
+file is committed alongside the source requirements for repeatability. Additional Airflow constraints pin the image's preinstalled Airflow 3.4.0 core and task SDK 1.4.0 so resolution cannot upgrade them.
 
 `make validate` runs `scripts/ci/check-runtime-pylocks.py`. It recursively inspects every rendered pod spec, including operator CRDs, covering command/args, lifecycle hooks, exec probes and ephemeral containers, and validates each value profile separately so no profile borrows another profile's ConfigMap. Installer words are allowed only in explicitly listed containers, where the canonical install line must appear exactly once as its own shell command (preceded by start, whitespace or `;&|(`, followed by end, `;`, `&&`, `||`, `|` or `)`; a redirection is not a boundary because later words still reach the installer) and no other installer word may remain in the raw, continuation-joined or quote-stripped forms. It verifies the read-only lock mount (no `subPath`/`subPathExpr`, no shadowing mount after path normalization), ConfigMap keys and byte-for-byte lock contents, and rejects requirement options other than SHA-256 hashes (short `-X` options included). This prevents accidental or unreviewed drift to unpinned installs in rendered manifests. It is not a sandbox against deliberately obfuscated commands, such as runtime-decoded scripts; the independent review gate remains responsible for that threat. Native linux/arm64 dry-run installs succeeded against all four exact chart images; live pod rollout and runtime application behavior are not verified.
 
@@ -1902,4 +1902,4 @@ All accessed 2026-10-07.
 | S9 | Strimzi, Deploying and managing (1.2.0 page searched; no signature/SBOM/cosign statement found): https://strimzi.io/docs/operators/latest/deploying.html |
 | S10 | step-security/harden-runner README (baseline-derived domain allow-list for blocking egress; the audit/block definitions are on https://docs.stepsecurity.io/harden-runner, not read): https://github.com/step-security/harden-runner |
 
-Opt-in Shop CDC generator: the existing Python runtime installs `psycopg2-binary==2.9.10` from the D-UPS-8 SHA-256 lock at startup, with HTTPS egress to `pypi.org` and `files.pythonhosted.org`. Its unmeasured ephemeral bounds are request 32Mi / limit 384Mi, libraries 32Mi + tmp 128Mi. See [configuration and validation](shop-traffic-generator.md).
+Opt-in Shop CDC generator: the existing Python runtime installs `psycopg2-binary==2.9.13` from the D-UPS-8 SHA-256 lock at startup, with HTTPS egress to `pypi.org` and `files.pythonhosted.org`. Its unmeasured ephemeral bounds are request 32Mi / limit 384Mi, libraries 32Mi + tmp 128Mi. See [configuration and validation](shop-traffic-generator.md).

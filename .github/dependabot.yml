@@ -48,9 +48,9 @@ updates:
     cooldown:
       default-days: 14
     # 런타임 메이저(예: node 22 LTS → 25 비-LTS)는 이미지 digest 갱신과 분리해 수동 결정한다.
-    # Python은 3.12 → 3.13 같은 minor가 곧 런타임 기능 릴리스이므로 minor도 수동 결정이다.
-    # 배포 경로(gitops 13-clickstream-gen.yaml 등 python:3.12-slim 사용처)와 함께 올려야
-    # 같은 producer 스크립트가 두 런타임으로 갈라지지 않는다(#631). 같은 `3.12-slim` 태그의 digest 갱신은 계속 받는다(태그가 두 자리라 3.12.x 태그는 제안되지 않는다).
+    # Python은 3.14 → 3.15 같은 minor가 곧 런타임 기능 릴리스이므로 minor도 수동 결정이다.
+    # 배포 경로(gitops 13-clickstream-gen.yaml 등 python:3.14.10-slim 사용처)와 함께 올려야
+    # 같은 producer 스크립트가 두 런타임으로 갈라지지 않는다(#631). 태그는 패치까지 고정한 `3.14.10-slim`(#757: 3.14-slim은 쿨링 중 3.14.11로 이동)이라 같은 3.14.x 패치 태그 제안(예: 3.14.11-slim)은 계속 받는다. 이 경우 gitops 사용처와 images/dbt/Dockerfile도 같은 PR에서 함께 올린다.
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]

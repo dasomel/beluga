@@ -76,13 +76,16 @@ class DockerfileBaseLockTests(unittest.TestCase):
                                         for e in errors), errors)
 
     def test_digest_recorded_for_another_dockerfile_fails(self):
-        """python:3.12-slim is pinned differently per Dockerfile; another file's recorded digest is not enough."""
+        """A digest recorded for a different Dockerfile's base is not enough for this Dockerfile's base.
+
+        #757: the demo and dbt python bases now share one digest, so the other-file digest comes from flink.
+        """
         tmp = self.copy_tree()
         dbt = (ROOT / "images/dbt/Dockerfile").read_text(encoding="utf-8")
-        demo_digest = FROM_PIN.search((ROOT / "demo/clickstream-gen/Dockerfile").read_text()).group("digest")
+        other_digest = FROM_PIN.search((ROOT / "images/flink/Dockerfile").read_text()).group("digest")
         dbt_digest = FROM_PIN.search(dbt).group("digest")
-        self.assertNotEqual(demo_digest, dbt_digest)
-        (tmp / "images/dbt/Dockerfile").write_text(dbt.replace(dbt_digest, demo_digest), encoding="utf-8")
+        self.assertNotEqual(other_digest, dbt_digest)
+        (tmp / "images/dbt/Dockerfile").write_text(dbt.replace(dbt_digest, other_digest), encoding="utf-8")
         errors = self.scan(tmp)
         self.assertTrue(any("images/dbt/Dockerfile:" in e and "base digest substitution" in e for e in errors), errors)
 
