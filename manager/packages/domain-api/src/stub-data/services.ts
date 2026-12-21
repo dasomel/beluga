@@ -27,7 +27,7 @@ export const services: Service[] = serviceSchema.array().parse([
     id: "svc-airflow",
     name: "Airflow",
     type: "airflow",
-    version: "3.3.0",
+    version: "3.4.0",
     status: "healthy",
     endpoint: "https://airflow.local.beluga.internal",
     capabilities: ["dag.list", "dagrun.list"],

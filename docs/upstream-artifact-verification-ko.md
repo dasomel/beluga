@@ -1328,14 +1328,14 @@ apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증
 
 차트 Pod 시작 시 설치하는 네 패키지 세트는 `gitops/charts/beluga-data/files/pylock/`의
 정확한 버전·해시 잠금 파일을 사용하며, 네임스페이스별 `runtime-pylocks` ConfigMap을
-`/pylock`에 읽기 전용으로 마운트한다. 잠금 해시를 Pod template annotation에 넣어 변경 시 롤아웃한다. Airflow는 Python 3.11 및 공식 Airflow 3.3.0
-`constraints-3.11.txt`를, Superset 6.1.0은 Python 3.10을, 두 생성기 이미지는 Python 3.12를
+`/pylock`에 읽기 전용으로 마운트한다. 잠금 해시를 Pod template annotation에 넣어 변경 시 롤아웃한다. Airflow는 Python 3.14 및 공식 Airflow 3.4.0
+`constraints-3.14.txt`를, Superset 6.1.0은 Python 3.10을, 두 생성기 이미지는 Python 3.14를(#757)
 사용한다. `uv pip compile --generate-hashes --universal`로 모든 배포 아티팩트(플랫폼별
 휠 포함)의 해시를 기록한다. 전이 의존성도 잠금에 모두 포함한다. 완전한 의존성 폐쇄를
 잠근 Superset과 shop은 `--no-deps`를 사용하며, Superset 설치 뒤 SQLAlchemy, greenlet,
 typing_extensions를 제거하는 동작은 유지한다. 재생성은 `scripts/ci/regenerate-runtime-pylocks.sh`로
 한다(uv 0.9.11 및 네트워크 필요). 스크립트는 해당 버전을 요구하며 14일 `--exclude-newer` 기준으로 의존성 냉각 정책을 적용한다.
-Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장소에 둔다. 추가 Airflow 제약 파일은 이미지에 이미 설치된 Airflow 3.3.0 core 및 task SDK 1.3.0을 고정해 업그레이드를 막는다.
+Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장소에 둔다. 추가 Airflow 제약 파일은 이미지에 이미 설치된 Airflow 3.4.0 core 및 task SDK 1.4.0을 고정해 업그레이드를 막는다.
 
 `make validate`는 `scripts/ci/check-runtime-pylocks.py`를 실행한다. 모든 렌더된 Pod spec을 재귀 검사하며 오퍼레이터 CRD도 포함한다. command/args뿐 아니라 lifecycle 훅과 exec 프로브, ephemeral 컨테이너까지 보며 프로필마다 따로 검사해 다른 프로필의 ConfigMap을 빌려 쓸 수 없다. 설치 단어는 명시적 allowlist 컨테이너에서만 허용되고, 그 canonical 설치 줄은 셸 명령 경계(앞: 시작·공백·`;&|(`, 뒤: 끝·`;`·`&&`·`||`·`|`·`)`; 리다이렉션 뒤의 단어도 설치기에 전달되므로 리다이렉션은 경계가 아니다)로 정확히 한 번 나타나야 하며 원문·백슬래시 개행 제거·따옴표 제거 형태 모두에서 그 밖의 설치 단어가 남으면 실패한다. 읽기 전용 잠금 마운트(`subPath`·`subPathExpr` 금지, 정규화한 경로로 그림자 마운트 금지), ConfigMap 키와 저장소 잠금 파일의 바이트 일치, SHA-256 해시 외 요구사항 옵션(짧은 `-X` 포함) 금지를 검사한다. 이 게이트는 렌더된 매니페스트에서 고정되지 않은 설치로 우발적이거나 검토되지 않은 드리프트를 막는다. 런타임 디코딩 스크립트 같은 의도적 난독화 명령을 막는 샌드박스는 아니며, 해당 위협은 독립 리뷰 게이트의 책임이다. 네 차트 이미지 각각에서 native linux/arm64 해시 검증 dry-run 설치가 성공했다. 라이브 Pod 롤아웃 및 애플리케이션 런타임 동작은 미검증이다.
 
@@ -1654,4 +1654,4 @@ Buildx와 기본 빌드 정책을 바꿀 수 있다; 그때 다른 호스트를 
 | S9 | Strimzi, Deploying and managing (1.2.0 페이지 검색; 서명/SBOM/cosign 관련 설명 없음): https://strimzi.io/docs/operators/latest/deploying.html |
 | S10 | step-security/harden-runner README (차단 이그레스를 위한 베이스라인 기반 도메인 허용 목록; audit/block 정의는 https://docs.stepsecurity.io/harden-runner에 있으며 읽지 않음): https://github.com/step-security/harden-runner |
 
-선택적 Shop CDC 생성기는 기존 Python 런타임에서 시작 시 D-UPS-8 SHA-256 잠금으로 PyPI의 `psycopg2-binary==2.9.10`을 설치한다. HTTPS egress는 `pypi.org`·`files.pythonhosted.org`이다. 미실측 ephemeral 상한은 request 32Mi / limit 384Mi, 라이브러리 32Mi + tmp 128Mi이다. [설정·검증](shop-traffic-generator-ko.md) 참고.
+선택적 Shop CDC 생성기는 기존 Python 런타임에서 시작 시 D-UPS-8 SHA-256 잠금으로 PyPI의 `psycopg2-binary==2.9.13`을 설치한다. HTTPS egress는 `pypi.org`·`files.pythonhosted.org`이다. 미실측 ephemeral 상한은 request 32Mi / limit 384Mi, 라이브러리 32Mi + tmp 128Mi이다. [설정·검증](shop-traffic-generator-ko.md) 참고.

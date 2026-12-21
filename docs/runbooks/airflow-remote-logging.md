@@ -8,7 +8,7 @@ Decision: D-AIRFLOW-RLOG-1 (#408). Before it, Airflow task logs lived only on th
 were lost whenever the single LocalExecutor pod was evicted or restarted, and older logs could not be viewed in
 the UI.
 
-Status: static and render-verified, plus a local run of the pinned Airflow 3.3.0 image against a local SeaweedFS
+Status: static and render-verified, plus a local run of the then-pinned Airflow 3.3.0 image (the pin moved to 3.4.0 in #757; this evidence predates it and the S3 remote-log path must be re-verified on 3.4.0, `tests/38-*`) against a local SeaweedFS
 4.41 (see Verification). **Not yet applied or verified on a live cluster.**
 
 | Piece | Where |
@@ -89,7 +89,7 @@ the bucket creation and the ingress rule; SeaweedFS and Airflow restart once. Th
 ## Verification so far (2026-12-03, local, not live)
 
 - Render of every profile, `tests/test_airflow_remote_logging.py`, `make validate`.
-- In the pinned `apache/airflow:3.3.0-python3.11` image (amazon provider 9.31.0, boto3 1.43.0), against a local
+- In the then-pinned `apache/airflow:3.3.0-python3.11` image (amazon provider 9.31.0, boto3 1.43.0), against a local
   `chrislusf/seaweedfs:4.41` started with the rendered identities and the bucket hook script: the logging config
   selects `S3RemoteLogIO`; the connection survives the supervisor's `get_uri()` round trip with the endpoint, region
   and path style intact; upload, append and read-back work; the local file is emptied after upload; the log

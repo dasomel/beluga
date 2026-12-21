@@ -33,7 +33,7 @@ sys.modules[SPEC.name] = pin
 SPEC.loader.exec_module(pin)
 VERSIONS = (ROOT / "VERSIONS.md").read_text(encoding="utf-8")
 DBT = "images/dbt/Dockerfile"
-DBT_BASE = "python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b"
+DBT_BASE = "python:3.14.10-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604"
 OTHER_BASE = "python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159"  # a python base digest that is not the dbt pin (the pre-#640 demo pin)
 WORKFLOW = ".github/workflows/dbt-image.yml"
 COMPOSE = "manager/compose.yaml"
