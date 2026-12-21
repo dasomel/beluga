@@ -265,7 +265,7 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
 
 ### 2.3 카탈로그 계층: OpenMetadata
 
-- 선택적(`openmetadata.enabled: false` 기본, `values.yaml:58-59`; `README.md:65,78-79`에 따라 48GB 이상 프로파일에서만 활성). **라이브:** `governance` 네임스페이스에서 `openmetadata`와 `opensearch`(1.13.3)가 실행 중이며, 어떤 네임스페이스에도 이름에 `ingest`가 들어간 파드는 없다.
+- 선택적(`openmetadata.enabled: false` 기본, `values.yaml:58-59`; `README.md:65,78-79`에 따라 48GB 이상 프로파일에서만 활성). **라이브:** `governance` 네임스페이스에서 `openmetadata`와 `opensearch`(1.13.3, 갱신 전 관찰; 현재 핀은 2.1.1/3.10.1이며 재관찰하지 않음)가 실행 중이며, 어떤 네임스페이스에도 이름에 `ingest`가 들어간 파드는 없다.
 - 저장소에는 수집(ingestion) 워크플로, 리니지 워크플로, 분류 동기화가 정의되어 있지 않다(`11-openmetadata.yaml`은 서버, 검색, OIDC 로그인, 네트워크 정책만 배포). 라이브 카탈로그에 엔티티가 있는지는 **라이브 미검증**이다(API 토큰 미사용).
 - Lakekeeper는 Iceberg REST 카탈로그이며 테이블 존재와 스키마의 권위다(`06-trino.yaml:10-16`, Flink `CREATE CATALOG lakekeeper`). OpenMetadata는 그 메타데이터의 두 번째 사본이 되며 현재 동기화되지 않는다.
 
@@ -311,7 +311,7 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
 
 - **L1, 선언된 리니지(첫 산출물).** 테이블별 `derived_from`과 작은 `transport_sources` 목록(데이터셋이 아닌 노드로서의 Kafka 토픽과 Flink 잡 이름). 정적 검사가 참조된 모든 id의 존재를 확인한다. 등록된 테이블 8개 모두(원래 제안은 5개로 셌다)에 순환 검사와 함께 **구현됨(D-PII-3)**.
   런타임 도구 없이 5개 테이블 전부의 테이블 단위 리니지를 제공하며 Flink 1.20 SQL에서도 동작한다.
-- **L2, 카탈로그 가시성.** OpenMetadata가 활성일 때 reconcile 잡이 L1 간선을 푸시한다(리니지 API 또는 UI가 지원하는 경로; API 엔드포인트는 **읽은 페이지에 문서화되어 있지 않으므로** [S1] 구현 전에 1.13.3 기준으로 확인해야 한다).
+- **L2, 카탈로그 가시성.** OpenMetadata가 활성일 때 reconcile 잡이 L1 간선을 푸시한다(리니지 API 또는 UI가 지원하는 경로; API 엔드포인트는 **읽은 페이지에 문서화되어 있지 않으므로** [S1] 구현 전에 2.1.1 기준으로 확인해야 한다).
 - **L3, 런타임 이벤트(선택).** Airflow OpenLineage 프로바이더에서 OpenMetadata의 OpenLineage 커넥터로, Airflow 3.4.0 지원이 확인된 뒤에만 [S3, S5]. Flink 런타임 리니지는 SQL을 지원하는 Flink 버전을 기다린다 [S4].
 - **L4, 컬럼 단위 리니지:** 여기서는 범위 밖(이슈 #88).
 - 메달리온 정렬: 메달리온 6절의 레이어 id와 `_batch_id`/스냅샷 id 증거는 Bronze가 생기면 L1 간선에 붙는다.
@@ -377,7 +377,7 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
 3. Trino `information_schema`를 통한 라이브 스키마 드리프트 검사. 테스트: 위의 컬럼 추가/삭제 케이스.
 4. `operation` 필터를 둔 `$snapshots` 기반 최신성 검사. 테스트: 잡 중지 케이스.
 5. 3자 조정 보고서. 테스트: 테이블 삭제 케이스.
-6. OpenMetadata reconcile 잡(라벨, 소유자, steward, 리니지 간선, 활성 시). 테스트: 1.13.3에서 간선이 보임.
+6. OpenMetadata reconcile 잡(라벨, 소유자, steward, 리니지 간선, 활성 시). 테스트: 2.1.1에서 간선이 보임.
 7. Airflow 3.4.0의 Airflow OpenLineage 프로바이더 지원 평가. 테스트: 샘플 DAG 이벤트가 OpenMetadata에 도착.
 
 ## 출처

@@ -42,7 +42,7 @@ The issue asks for a Beluga quality control plane that uses OpenMetadata as the 
 
 ### 2.2 Catalog layer and datasets
 
-- OpenMetadata 1.13.3 is optional (`values.yaml:58-59`), deployed with OIDC login and `DefaultAuthorizer` (`11-openmetadata.yaml:179-205`); **live:** running in `governance`; no ingestion-runner pod found; no test suites defined in the repository. Live contents **not verified**.
+- OpenMetadata 1.13.3 (pre-refresh observation; pin is now 2.1.1) is optional (`values.yaml:58-59`), deployed with OIDC login and `DefaultAuthorizer` (`11-openmetadata.yaml:179-205`); **live:** running in `governance`; no ingestion-runner pod found; no test suites defined in the repository. Live contents **not verified**.
 - Candidate datasets today are structured only: `lake.customers`, `lake.orders`, `lake.events_enriched` and their PostgreSQL sources (`policies/data-standards.yaml:33-112`). No API-derived, document-derived or multimedia-derived dataset exists in the repository, so the issue's four dataset kinds cannot all be demonstrated now.
 - Run identifiers (#82) do not exist in the repository; the nearest stable identifiers are Iceberg snapshot ids and Airflow/Flink job names.
 

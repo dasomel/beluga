@@ -123,7 +123,7 @@ Conversion rule (Proposed, D8): a registry duration of the form `P<n>D` equals `
 
 ### 4.5 Catalog and lineage links
 
-When OpenMetadata is enabled, the reconcile job (see the other proposals) attaches the contract (`id`, `version`, `status`, link to the file) to the table. Contract-to-lineage linkage uses the registry edges; the contract does not hold lineage of its own. Whether OpenMetadata has a native contract entity in 1.13.3 was **not checked** for this document.
+When OpenMetadata is enabled, the reconcile job (see the other proposals) attaches the contract (`id`, `version`, `status`, link to the file) to the table. Contract-to-lineage linkage uses the registry edges; the contract does not hold lineage of its own. Whether OpenMetadata has a native contract entity in 1.13.3 (pre-refresh scope; the pin is now 2.1.1 and this was not re-checked) was **not checked** for this document.
 
 ### 4.6 Representative Gold product
 

@@ -129,17 +129,17 @@ components:
     owner: "Security reviewer"
     note: "SECURITY.md covers reporting and scope and states no supported release lines (checked only the opening of the file). Pin v1.23.0 (#757), latest v1.23.1."
   - component: "OpenMetadata"
-    support_status: supported
+    support_status: unknown
     eol_date: null
     eol_source: "https://github.com/open-metadata/OpenMetadata/blob/main/SECURITY.md"
     owner: "Component owner"
-    note: "SECURITY.md lists 2.0.x and 1.13.x as supported; the pin 1.13.3 is in 1.13.x. No EOL date is stated (the latest release read was 2.1.1)."
+    note: "SECURITY.md lists only 2.0.x and 1.13.x as supported (read 2026-12-22); the pin 2.1.1 (#757) is on 2.1.x, which is not listed, so coverage of the pin is not stated. Latest 2.1.2 (2026-12-16) is inside the D4 cooling window. No EOL date is stated."
   - component: "OpenSearch"
     support_status: unknown
     eol_date: null
     eol_source: "https://opensearch.org/releases/"
     owner: "Component owner"
-    note: "Major 2 is in maintenance until the GA release of 4.0 (no date) and the maintained minor is the last one, 2.19.x (latest 2.19.8); the pin 2.18.0 is an earlier minor, so coverage of the pin is not stated."
+    note: "opensearch.org/releases lists 3.10.1 (2026-11-24) as the current 3.x patch and 3.11.0 as next (2027-02); the pin 3.10.1 (#757) is that patch, but the page text read does not state which minors receive fixes, so coverage of the pin is not stated. Major 2 is in maintenance (2.19.x)."
   - component: "PostgreSQL 컨테이너 이미지"
     support_status: supported
     eol_date: "2030-11-14"

@@ -16,7 +16,7 @@
   value: org.postgresql.Driver
 - name: DB_SCHEME
   value: postgresql
-# D-PGCONN-1: OM 1.13.3 기본 HikariCP 풀(maxSize 100, min/initial 20)은 혼자서 postgres-main 상한을
+# D-PGCONN-1: OM 기본 HikariCP 풀(1.13.3 실측, 2.1.1 openmetadata.yaml도 maxSize 100, min/initial 20)은 혼자서 postgres-main 상한을
 # 넘는다. 서버와 openmetadata-migration Job이 이 헬퍼를 함께 쓰므로 둘 다 Hikari 20/5로 제한된다.
 # 주의: Flowable 워크플로 엔진(WorkflowHandler)은 별도 MyBatis 풀을 만들어 이 값의 영향을 받지 않는다
 # (실측: 서버 파드 Hikari 5 + JDBC 14). 예산 검사는 이 몫을 따로 셈한다.
@@ -138,7 +138,7 @@ spec:
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       initContainers:
         - name: copy-opensearch-config
-          image: opensearchproject/opensearch:2.18.0@sha256:7f6fa1efee8f39e94ca30a0a31f95d866c8a99f25a86e6cf6691142d1eab4f9e
+          image: opensearchproject/opensearch:3.10.1@sha256:e4376b22e50c281676aba06a35eefcb28c6481d956ac751c71f2a4551eb4a108
           resources:
             requests:
               ephemeral-storage: 16Mi
@@ -155,7 +155,7 @@ spec:
               mountPath: /opensearch-config
       containers:
         - name: opensearch
-          image: opensearchproject/opensearch:2.18.0@sha256:7f6fa1efee8f39e94ca30a0a31f95d866c8a99f25a86e6cf6691142d1eab4f9e
+          image: opensearchproject/opensearch:3.10.1@sha256:e4376b22e50c281676aba06a35eefcb28c6481d956ac751c71f2a4551eb4a108
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -170,6 +170,10 @@ spec:
               value: "true"
             - name: OPENSEARCH_JAVA_OPTS
               value: "-Xms512m -Xmx1g"
+            # OpenMetadata 업스트림 개발 compose(2.1.1)가 OpenSearch에 지정하는 값. OM 검색 쿼리는 큰 bool 절을 만들 수
+            # 있어 OpenSearch 기본값 1024로는 too_many_clauses가 날 수 있다.
+            - name: indices.query.bool.max_clause_count
+              value: "4096"
           ports:
             - containerPort: 9200
               name: http
@@ -261,14 +265,14 @@ spec:
       # limit은 마운트 합계 + 쓰기 계층/stdout >=128Mi; request는 실측/미측정 최소 예약.
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       initContainers:
-        # D-reseed-security-config: OM 1.13.3은 authenticationConfiguration/authorizerConfiguration을
-        # openmetadata_settings DB 테이블에 영속화하고, 기동 시 'DB에 없을 때만' 컨테이너 env/YAML로 생성한다(SettingsCache.java:263-287 @1.13.3).
+        # D-reseed-security-config: OM은 authenticationConfiguration/authorizerConfiguration을
+        # openmetadata_settings DB 테이블에 영속화하고, 기동 시 'DB에 없을 때만' 컨테이너 env/YAML로 생성한다(SettingsCache.java:263-287 @1.13.3 실측; 2.1.1에서는 ops 스크립트의 remove-security-config --force 존재만 확인했고 영속화 동작은 라이브 재측정 전).
         # 컨테이너 env에 AUTHENTICATION_CLIENT_TYPE=confidential 등을 지정해도 기존 DB에 public/id_token이 남아있으면 덮어써지지 않으므로,
         # 매 재시작마다 remove-security-config --force를 실행해 DB 보안 설정을 초기화하고 컨테이너 env를 단일 진실 공급원(SSOT)으로 재시드한다.
         # 비용: UI/API에서 런타임에 동적으로 변경한 SSO/인증 설정이 파드 재시작 시 컨테이너 env 값으로 되돌아감.
         # 탈출구: UI에서 설정을 영구 관리해야 할 경우 이 initContainer를 비활성화하거나, 설정 변경을 Helm values/GitOps로 관리하도록 표준화.
         - name: reseed-security-config
-          image: openmetadata/server:1.13.3@sha256:997d666b01f674fc4d587f034759c826082ea7666cd7bc0e6db8fdbb707df010
+          image: openmetadata/server:2.1.1@sha256:ea4869d6f36129ede1d33f2090c011bd436181718d70e8bbc061c075dd61d0bc
           resources:
             requests:
               ephemeral-storage: 64Mi
@@ -290,8 +294,11 @@ spec:
               mountPath: /tmp
             - name: openmetadata-logs
               mountPath: /opt/openmetadata/logs
+        # D-OM21-DISTROLESS: OM 2.1 서버 이미지는 distroless Debian(사용자 65532, 패키지 관리자 없음)이다. Debian의
+        # /etc/ssl/certs/java/cacerts는 없고 JRE 번들 $JAVA_HOME/lib/security/cacerts만 있다(레이어 실측).
+        # sh/bash/env/rm은 /busybox 심볼릭 심이라 아래 명령이 그대로 동작한다.
         - name: build-truststore
-          image: openmetadata/server:1.13.3@sha256:997d666b01f674fc4d587f034759c826082ea7666cd7bc0e6db8fdbb707df010
+          image: openmetadata/server:2.1.1@sha256:ea4869d6f36129ede1d33f2090c011bd436181718d70e8bbc061c075dd61d0bc
           resources:
             requests:
               ephemeral-storage: 32Mi
@@ -308,7 +315,7 @@ spec:
             - >-
               rm -f /etc/openmetadata/truststore/truststore.p12 &&
               keytool -importkeystore
-              -srckeystore /etc/ssl/certs/java/cacerts
+              -srckeystore "$JAVA_HOME/lib/security/cacerts"
               -srcstorepass changeit
               -destkeystore /etc/openmetadata/truststore/truststore.p12
               -deststoretype PKCS12
@@ -329,7 +336,7 @@ spec:
               mountPath: /tmp
       containers:
         - name: openmetadata
-          image: openmetadata/server:1.13.3@sha256:997d666b01f674fc4d587f034759c826082ea7666cd7bc0e6db8fdbb707df010
+          image: openmetadata/server:2.1.1@sha256:ea4869d6f36129ede1d33f2090c011bd436181718d70e8bbc061c075dd61d0bc
           securityContext:
             allowPrivilegeEscalation: false
             # #117 D-RO4: 쓰기 경로 = /opt/openmetadata/logs(./logs/*.log, GC 로그 — 이미지에 없는 디렉터리라
@@ -385,7 +392,7 @@ spec:
               value: "code"
             - name: OIDC_PREFERRED_JWS
               value: "RS256"
-            # D-SSO: OM 1.13.3 기본 설정(/opt/openmetadata/conf/openmetadata.yaml:390: prompt: ${OIDC_PROMPT_TYPE:-"consent"})
+            # D-SSO: OM 1.13.3 기본값은 consent였으나 2.1.1 기본값은 빈 문자열이다(openmetadata.yaml oidcConfiguration.prompt). 동작 유지를 위해 consent를 명시한다.
             - name: OIDC_PROMPT_TYPE
               value: "consent"
             - name: OIDC_OM_REFRESH_TOKEN_VALIDITY
@@ -600,7 +607,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: openmetadata-migration
-          image: openmetadata/server:1.13.3@sha256:997d666b01f674fc4d587f034759c826082ea7666cd7bc0e6db8fdbb707df010
+          image: openmetadata/server:2.1.1@sha256:ea4869d6f36129ede1d33f2090c011bd436181718d70e8bbc061c075dd61d0bc
           resources:
             requests:
               ephemeral-storage: 64Mi

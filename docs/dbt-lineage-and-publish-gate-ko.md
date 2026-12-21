@@ -31,7 +31,7 @@
 ## 2. 현재 상태 (검증됨)
 
 ### 2.1 카탈로그 및 계보 현황
-- **OpenMetadata 선택적 배포**: 조건부 배포 (`gitops/charts/beluga-data/templates/11-openmetadata.yaml:28`, `{{ if (dig "openmetadata" "enabled" false .Values.AsMap) }}`); 차트 기본값에서 비활성화 (`gitops/charts/beluga-data/values.yaml:67-68`), `gitops/values/profile-full.yaml:2-3`에서 활성화. 버전은 `1.13.3` (`VERSIONS.md:48`, Apache-2.0). 기본 32GB 클러스터 사이징에 OpenMetadata 리소스가 부합하는지 여부는 **라이브 검증 대상**임.
+- **OpenMetadata 선택적 배포**: 조건부 배포 (`gitops/charts/beluga-data/templates/11-openmetadata.yaml:28`, `{{ if (dig "openmetadata" "enabled" false .Values.AsMap) }}`); 차트 기본값에서 비활성화 (`gitops/charts/beluga-data/values.yaml:67-68`), `gitops/values/profile-full.yaml:2-3`에서 활성화. 버전은 `2.1.1` (`VERSIONS.md:48`, Apache-2.0). 기본 32GB 클러스터 사이징에 OpenMetadata 리소스가 부합하는지 여부는 **라이브 검증 대상**임.
 - **수집 워크플로우 부재**: 수집 러너, 수집 DAG 또는 동기화 작업이 전혀 없음 (`docs/lineage-and-metadata-quality-ko.md:48-51`). Lakekeeper (`VERSIONS.md:34`, Apache-2.0)가 Iceberg 메타데이터의 단일 원천이며, 라이브 OpenMetadata 카탈로그가 엔터티를 보유하고 있는지는 **라이브로 미검증**됨 (`docs/lineage-and-metadata-quality-ko.md:49`).
 - **정적 컬럼 계보**: `scripts/lineage/sql_lineage.py:1-40`의 오프라인 파서가 커밋된 리포트 `docs/generated/column-lineage.json:1-35`를 생성하며 `scripts/ci/check-column-lineage.py`가 검증함 (`Makefile:58`). 정적 SQL만 파싱하며 dbt Jinja 모델은 추출하지 않음.
 - **dbt 아티팩트**: 로컬 CI는 `target/manifest.json`, `target/catalog.json`, `target/run_results.json`을 생성함 (`dbt/README.md:16-19,51-53`). 프로덕션 DAG (`gitops/charts/beluga-data/files/dags/dbt_shop_medallion.py:24-26`)는 임시 파드에서 `dbt build`를 실행하며 파드 종료 시 아티팩트가 폐기됨 (`:74`).
@@ -55,11 +55,11 @@
 ## 4. 공백 1 비교 옵션: 거버넌스 카탈로그 내 dbt 계보 및 문서화
 
 ### 옵션 A: OpenMetadata dbt 수집 파이프라인 구축
-- **메커니즘**: `metadata-ingestion[dbt]`를 사용하여 `manifest.json`, `catalog.json`, `run_results.json`을 OpenMetadata로 수집 (*고정된 OM 1.13.3 업스트림 문서 검증 대상*).
+- **메커니즘**: `metadata-ingestion[dbt]`를 사용하여 `manifest.json`, `catalog.json`, `run_results.json`을 OpenMetadata로 수집 (*고정된 OM 2.1.1 업스트림 문서 검증 대상*).
 - **아티팩트 저장소**: SeaweedFS S3에 저장 (`http://seaweedfs-s3.storage.svc.cluster.local:8333`, 버킷 `beluga-lake/dbt-artifacts/<run_id>/`, `gitops/charts/beluga-data/templates/12-lakekeeper-bootstrap.yaml:78,137`).
-- **신원 및 권한**: OpenMetadata 수집 봇 토큰 (`docs/lineage-and-metadata-quality-ko.md:49`), S3 읽기 자격증명, OM 엔터티 쓰기 권한 (`Table`, `Lineage`, `Tag`) 필요 (*OM 1.13.3 문서 검증 대상*).
+- **신원 및 권한**: OpenMetadata 수집 봇 토큰 (`docs/lineage-and-metadata-quality-ko.md:49`), S3 읽기 자격증명, OM 엔터티 쓰기 권한 (`Table`, `Lineage`, `Tag`) 필요 (*OM 2.1.1 문서 검증 대상*).
 - **스케줄링**: `dbt_shop_medallion.py` DAG의 후속 태스크로 `governance` 또는 `orchestration` 네임스페이스에서 `KubernetesPodOperator` 실행.
-- **종속성 및 위험**: 선행 Trino 서비스 메타데이터 수집에 대한 엄격한 종속성 (*OM 1.13.3 문서 검증 대상*). 차트 기본값에서 비활성화되어 있으며 (`gitops/charts/beluga-data/values.yaml:67-68`), `gitops/values/profile-full.yaml:2-3`에서 활성화됨. 기본 32GB 프로파일에서의 리소스 적합성 및 런타임 오버헤드는 **라이브 검증 대상**임.
+- **종속성 및 위험**: 선행 Trino 서비스 메타데이터 수집에 대한 엄격한 종속성 (*OM 2.1.1 문서 검증 대상*). 차트 기본값에서 비활성화되어 있으며 (`gitops/charts/beluga-data/values.yaml:67-68`), `gitops/values/profile-full.yaml:2-3`에서 활성화됨. 기본 32GB 프로파일에서의 리소스 적합성 및 런타임 오버헤드는 **라이브 검증 대상**임.
 
 ### 옵션 B: 게이트웨이/SSO 연계 `dbt docs` 정적 사이트 발행
 - **메커니즘**: DAG 실행 후 `dbt docs generate`를 실행하고 정적 자산(`index.html`, `manifest.json`, `catalog.json`)을 SeaweedFS 또는 `analytics` 내 전용 nginx 파드에 배포 (라이선스는 도입 전 *검증 대상*; 여기서 단정하지 않음).
@@ -153,7 +153,7 @@
 ## 9. 원천 (Sources)
 
 ### 9.1 외부 문서 및 라이선스
-- [S1] OpenMetadata, *dbt Connector Documentation*, https://docs.open-metadata.org/latest/connectors/ingestion/workflows/dbt (*고정 버전 OM 1.13.3 검증 대상*). Apache-2.0.
+- [S1] OpenMetadata, *dbt Connector Documentation*, https://docs.open-metadata.org/latest/connectors/ingestion/workflows/dbt (*고정 버전 OM 2.1.1 검증 대상*). Apache-2.0.
 - [S2] Trino Software Foundation, *Iceberg Connector Procedures & Branches*, https://trino.io/docs/483/connector/iceberg.html (*Trino 483 브랜치 fast_forward 구문 검증 대상*). Apache-2.0.
 - [S3] dbt-trino, *dbt-trino Adapter Documentation*, https://github.com/starburstdata/dbt-trino (*고정 버전 1.12.0 검증 대상*). Apache-2.0.
 - [S4] OpenLineage, *dbt Integration*, https://openlineage.io/docs/integrations/dbt (*라이선스 및 런타임 종속성 검증 대상*). Apache-2.0 (*검증 대상*).
