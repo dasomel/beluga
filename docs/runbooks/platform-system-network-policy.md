@@ -221,6 +221,14 @@ Order: static first, then live after the sync and the restarts, then end to end.
      manager and manager-db pods (allowed and denied), labelled stand-ins for the controller and the hooks, an
      unlabelled pod limited to DNS, ingress from `default` limited to the data plane, and the VictoriaMetrics
      grafana/manager-db scrapes up.
+     "Clean log" (`scripts/common/log-scan.sh`, #125): every network-failure line fails, before or after Ready,
+     unless it is on the helper's reviewed cold-start allowlist. Today that is only VictoriaMetrics' scrape timeouts:
+     before their container's `startedAt` + `BELUGA_LOG_READY_GRACE_SECONDS` (default 120, at most 600) they are a
+     `WARN` with a count and up to three samples; after it, or after a restart, a readiness flap or on a pod that is
+     not Ready, they fail. Do not restart a pod only to clear such a warning. Only allowlisted patterns are
+     downgraded because of #690: Grafana's one-shot plugin-key fetch to grafana.com timed out at every start, before
+     Ready, under a missing allow, and the probes only test declared paths, so the log is the only detector for an
+     undeclared one. An allowlist entry needs review and evidence (the real line, why it can only be a cold start).
   3. End to end: `tests/08`, `tests/12`, `tests/20`, `tests/22` (gateway, routes, SSO and the federated login),
      `tests/23`-`25` and `tests/30` (manager, audit DB, GitHub source, Lakekeeper), `tests/31` (alerting pipeline
      and the Watchdog intake), `tests/45` (iam through the gateway); then a browser login to ArgoCD, Airflow,

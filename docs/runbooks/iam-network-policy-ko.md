@@ -201,6 +201,9 @@ kubectl -n argocd get application beluga-root beluga-platform -o jsonpath='{rang
      파드와 훅이 deny 이후 기동, Keycloak의 데이터베이스와 `/health/ready`, OpenFGA init 컨테이너,
      `https://sso.<baseDomain>` 경유 discovery/JWKS와 LDAP 페더레이션 비밀번호 그랜트(틀린 비밀번호는 거부), 모든
      정당한 클라이언트(직접 또는 라벨 단 대역 파드), 목록 외 호출자와 egress 드롭, VictoriaMetrics `opa` 수집 up.
+     deny 이후 기동 로그 검사는 `tests/46`과 같이 `scripts/common/log-scan.sh`를 쓴다(#125): 네트워크 실패는 Ready
+     전후와 무관하게 모두 실패하고, 예외는 헬퍼의 검토된 콜드 스타트 허용 목록(VictoriaMetrics 수집 타임아웃뿐이라
+     iam에서는 낮춰지는 것이 없음)이며, `kubectl logs` 실패도 이제 실행을 실패시킨다.
   3. 종단 간: `tests/20`, `tests/22`(게이트웨이 SSO와 페더레이션 로그인), `tests/07`(Trino OAuth2와 OPA),
      `tests/30`(manager와 Lakekeeper, OpenFGA 인가), `tests/31-alerting-pipeline.sh`. 그다음 게이트웨이를 통한
      ArgoCD, Airflow, Superset, Grafana 브라우저 로그인.
