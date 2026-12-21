@@ -75,6 +75,29 @@ Parsing proves neither SQL execution nor authenticated connectivity.
 back a model that failed its own tests or provide atomic candidate publication.
 An existing Gold table remains when skipped. OD-TR-6 publication isolation is separate.
 
+### Gold model contract (#91)
+
+`daily_revenue` has `config: contract: enforced: true` and a `data_type` per column in
+`models/schema.yml` (`date`, `bigint`, `bigint`, `decimal(18,2)`), mirrored by
+[`contracts/gold_shop.daily_revenue.json`](../contracts/gold_shop.daily_revenue.json);
+`scripts/ci/check-data-contracts.py` fails if the two differ or the contract is not enforced.
+`dbt build` compares the model SQL's columns and types with the contract before it creates
+the table, so a removed, renamed or retyped column errors Gold and skips its tests.
+`completed_order_count` is cast to `bigint` because DuckDB returns HUGEINT for
+`sum(integer)`; on Trino the cast is a no-op. The checker proves the rejection with two
+builds on an isolated project copy (`target/gate-contract-removed-column`,
+`target/gate-contract-retyped-column`): each must exit 1 with a contract error, Silver
+built and no `gold_shop.daily_revenue` table. This is offline DuckDB evidence only; the
+live Trino path uses the pinned `beluga-dbt` image, which carries the contract only after
+an owner-approved image rebuild and digest bump. With the contract enforced, dbt-trino
+builds Gold as a typed `CREATE TABLE` plus `INSERT` on the `__dbt_tmp` relation instead of
+one CTAS (the default `on_table_exists=rename` still swaps the live table only after
+success), a different Iceberg write pattern from D-DBT-7 that is unproven live. On Trino
+the contract check compares base type names only, so a DECIMAL precision or scale change
+is caught by `check-data-contracts.py` in CI, not by dbt-trino at runtime. A schema change to Gold therefore needs
+the SQL, `schema.yml`, the contract (major version for a breaking change) and the registry
+changed together.
+
 ## Queryable run audit (D-DBT-16)
 
 Every `dbt build` with node results appends one row per model/test/CI seed, including

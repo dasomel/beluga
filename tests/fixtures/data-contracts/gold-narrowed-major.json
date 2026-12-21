@@ -1,0 +1,92 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "9c9b59b8-2464-4720-9d67-517c3b14e76d",
+  "name": "gold_shop.daily_revenue",
+  "version": "2.0.0",
+  "status": "draft",
+  "domain": "shop",
+  "description": {
+    "purpose": "Daily order counts and completed revenue built by dbt from silver_shop.orders.",
+    "usage": "Internal analytics; access remains governed by policies/resources.yaml.",
+    "limitations": "Grouped by the UTC date of each order's latest update, not the purchase date (the source has no order-creation column), so an update can move an order between dates. The column set and types are enforced by the dbt model contract at build time; that enforcement is proven offline on DuckDB, not yet on the live Trino image. Quality and SLA targets are not runtime enforced by this contract."
+  },
+  "team": {
+    "name": "data-platform",
+    "members": [
+      {
+        "username": "data-platform",
+        "role": "owner"
+      }
+    ]
+  },
+  "schema": [
+    {
+      "name": "daily_revenue",
+      "physicalName": "gold_shop.daily_revenue",
+      "logicalType": "object",
+      "description": "One row per UTC date of the latest order update.",
+      "properties": [
+        {
+          "name": "order_date",
+          "logicalType": "date",
+          "physicalType": "DATE",
+          "classification": "internal",
+          "description": "UTC date of updated_at (source timestamps are UTC without a zone)."
+        },
+        {
+          "name": "order_count",
+          "logicalType": "integer",
+          "physicalType": "INTEGER",
+          "classification": "internal",
+          "description": "All latest-state orders, including pending and cancelled."
+        },
+        {
+          "name": "completed_order_count",
+          "logicalType": "integer",
+          "physicalType": "BIGINT",
+          "classification": "internal",
+          "description": "Latest-state orders whose normalized status is completed."
+        },
+        {
+          "name": "completed_revenue",
+          "logicalType": "number",
+          "physicalType": "DECIMAL(10,2)",
+          "classification": "internal",
+          "description": "Sum of total_amount only for completed orders; zero for other statuses."
+        }
+      ],
+      "quality": [
+        {
+          "type": "text",
+          "description": "order_date not null and unique, counts and revenue not null, completed_revenue nonnegative; executed as severity-error dbt tests by dbt build, not by the static contract validator."
+        }
+      ]
+    }
+  ],
+  "slaProperties": [
+    {
+      "property": "retention",
+      "value": 365,
+      "unit": "d"
+    }
+  ],
+  "customProperties": [
+    {
+      "property": "beluga.freshnessTarget",
+      "value": "P1D"
+    },
+    {
+      "property": "beluga.registry",
+      "value": "policies/data-standards.yaml#iceberg.gold_shop.daily_revenue"
+    },
+    {
+      "property": "beluga.schemaSource",
+      "value": "dbt/models/schema.yml#daily_revenue"
+    },
+    {
+      "property": "beluga.lineageSource",
+      "value": "silver_shop.orders -> dbt/models/gold/daily_revenue.sql -> gold_shop.daily_revenue"
+    }
+  ]
+}

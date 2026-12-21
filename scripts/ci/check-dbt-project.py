@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build synthetic DuckDB fixtures, prove Gold blocking, and parse Trino offline."""
+"""Build synthetic DuckDB fixtures, prove Gold blocking (tests and contract), parse Trino offline."""
 
 import json
 import os
@@ -13,6 +13,15 @@ PROJECT = ROOT / "dbt"
 TARGET = PROJECT / "target"
 AUDIT_GIT_SHA = "0123456789abcdef0123456789abcdef01234567"
 AUDIT_RUN_ID = "ci__dbt_audit_'quoted'"
+GOLD_SQL = Path("models/gold/daily_revenue.sql")
+REVENUE = ("cast(sum(case when status = 'completed' then total_amount else 0 end)\n"
+           "    as decimal(18,2)) as completed_revenue")
+# #91: each break edits only an isolated copy of the Gold model SQL; the
+# enforced contract in schema.yml must stop dbt build before Gold is created.
+CONTRACT_BREAKS = (
+  ("removed-column", ",\n  " + REVENUE, ""),
+  ("retyped-column", REVENUE, REVENUE.replace("as decimal(18,2))", "as varchar)")),
+)
 
 
 def require(condition: bool, message: str) -> None:
@@ -25,18 +34,19 @@ def read_artifact(directory: Path, name: str) -> dict:
 
 
 def run(binary: str, command: str, target: str, directory: Path,
-        extra: tuple[str, ...] = (), expect_success: bool = True) -> str:
+        extra: tuple[str, ...] = (), expect_success: bool = True,
+        project: Path = PROJECT) -> str:
   directory.mkdir(parents=True, exist_ok=True)
   # D-DBT-4: pin local synthetic files regardless of the caller's profile/env.
   # Cost: dedicated output paths; live verification belongs to Phase B instead.
   env = dict(os.environ, DBT_SEND_ANONYMOUS_USAGE_STATS="False",
-             DBT_PROFILES_DIR=str(PROJECT), DBT_TARGET=target,
+             DBT_PROFILES_DIR=str(project), DBT_TARGET=target,
              DBT_CI_PATH=str(directory / "beluga_ci.duckdb"),
              BELUGA_DBT_GIT_SHA=AUDIT_GIT_SHA,
              BELUGA_ORCHESTRATOR_RUN_ID=AUDIT_RUN_ID,
              DBT_ENV_SECRET_TRINO_JWT="offline-parse-only")
   args = [binary, "--no-use-colors", "--no-partial-parse", command,
-          "--project-dir", str(PROJECT), "--profiles-dir", str(PROJECT),
+          "--project-dir", str(project), "--profiles-dir", str(project),
           "--target", target]
   if command != "deps":
     args.extend(["--target-path", str(directory)])
@@ -48,7 +58,7 @@ def run(binary: str, command: str, target: str, directory: Path,
   if command == "parse":
     (directory / "manifest.json").unlink(missing_ok=True)
   print(f"$ dbt {command} --target {target} {' '.join(extra)}", flush=True)
-  result = subprocess.run(args, cwd=PROJECT, env=env, text=True,
+  result = subprocess.run(args, cwd=project, env=env, text=True,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           timeout=180, check=False)
   (directory / f"{command}.log").write_text(result.stdout, encoding="utf-8")
@@ -110,6 +120,43 @@ def check_audit(binary: str, directory: Path, previous: tuple[dict, ...] = ()) -
   return tuple(all_rows)
 
 
+def check_contract_break(binary: str, name: str, old: str, new: str) -> None:
+  directory = TARGET / f"gate-contract-{name}"
+  shutil.rmtree(directory, ignore_errors=True)
+  project = directory / "project"
+  shutil.copytree(PROJECT, project, ignore=shutil.ignore_patterns(
+    "target", "dbt_packages", "logs", "*.duckdb", "*.duckdb.wal"))
+  model = project / GOLD_SQL
+  sql = model.read_text(encoding="utf-8")
+  require(sql.count(old) == 1, f"contract break {name}: Gold SQL changed; update CONTRACT_BREAKS")
+  model.write_text(sql.replace(old, new), encoding="utf-8")
+  output = run(binary, "build", "ci", directory, ("--vars", '{"gate_negative": false}'),
+               expect_success=False, project=project)
+  results = read_artifact(directory, "run_results.json")["results"]
+  statuses = {r["unique_id"]: r["status"] for r in results}
+  gold = next((r for r in results if r["unique_id"] == "model.beluga.daily_revenue"), None)
+  require(gold is not None and gold["status"] == "error"
+          and "contract" in (gold.get("message") or "").lower(),
+          f"contract break {name}: Gold must error with a contract message")
+  require("contract" in output.lower(), f"contract break {name}: no contract error in dbt output")
+  require(statuses.get("model.beluga.orders") == "success",
+          f"contract break {name}: Silver must still build")
+  require(not any(s in ("error", "fail") for u, s in statuses.items()
+                  if u != "model.beluga.daily_revenue" and not u.startswith("operation.")),
+          f"contract break {name}: only the Gold model may fail")
+  require(all(s == "skipped" for u, s in statuses.items()
+              if u.startswith("test.") and "daily_revenue" in u),
+          f"contract break {name}: Gold tests must be skipped")
+  shown = run(binary, "show", "ci", directory,
+              ("--inline", "select count(*) as n from information_schema.tables "
+               "where table_schema = 'gold_shop' and table_name = 'daily_revenue'",
+               "--output", "json"), project=project)
+  require(json.loads(shown)["show"] == [{"n": 0}],
+          f"contract break {name}: gold_shop.daily_revenue must not exist")
+  print(f"PASS: {name} rejected by the dbt contract; gold_shop.daily_revenue not created",
+        flush=True)
+
+
 def main() -> int:
   try:
     binary = shutil.which(os.environ.get("DBT_BIN", "dbt"))
@@ -168,6 +215,9 @@ def main() -> int:
             "audit write error must preserve the original failing test in run_results")
     print("PASS: audit INSERT error preserved original test failure", flush=True)
 
+    for name, old, new in CONTRACT_BREAKS:
+      check_contract_break(binary, name, old, new)
+
     parsed = TARGET / "parse-trino"
     run(binary, "parse", "trino", parsed)
     manifest = read_artifact(parsed, "manifest.json")
@@ -175,6 +225,8 @@ def main() -> int:
       node = manifest["nodes"][f"model.beluga.{name}"]
       require(node["schema"] == schema and node["database"] == "iceberg",
               f"Trino {name} must resolve to iceberg.{schema}")
+    require(manifest["nodes"]["model.beluga.daily_revenue"]["config"]["contract"]["enforced"] is True,
+            "Trino parse must carry the enforced daily_revenue contract")
     sources = list(manifest["sources"].values())
     require(len(sources) == 1 and sources[0]["schema"] == "lake"
             and sources[0]["identifier"] == "orders"
@@ -182,7 +234,8 @@ def main() -> int:
             "Trino source must be only iceberg.lake.orders")
     require(not any(n["resource_type"] == "seed" for n in manifest["nodes"].values()),
             "synthetic seeds must be disabled on Trino")
-    print("dbt project check PASS: positive build, negative gate, run audit, offline Trino parse")
+    print("dbt project check PASS: positive build, negative gate, contract breaks, run audit, "
+          "offline Trino parse")
     return 0
   except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
     print(f"dbt project check FAIL: {error}", file=sys.stderr)

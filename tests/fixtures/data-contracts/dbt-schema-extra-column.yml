@@ -1,0 +1,35 @@
+# Drift fixture: refund_total exists only in schema.yml, not in the contract.
+version: 2
+
+models:
+  - name: daily_revenue
+    description: >-
+      Latest-state orders grouped by the UTC calendar date of their latest update, not the
+      purchase date (the source has no order-creation column). For a completed order the
+      latest update is its completion, so completed_revenue is revenue by UTC completion date;
+      a KST business day (UTC+9) needs a timezone conversion before grouping.
+      The model contract is enforced (contracts/gold_shop.daily_revenue.json): dbt build
+      fails before creating the table if the SQL's columns or types differ.
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: order_date
+        data_type: date
+        description: UTC date of updated_at (source timestamps are UTC without a zone).
+        data_tests: [not_null, unique]
+      - name: order_count
+        data_type: bigint
+        description: All latest-state orders, including pending and cancelled.
+        data_tests: [not_null]
+      - name: completed_order_count
+        data_type: bigint
+        description: Latest-state orders whose normalized status is completed.
+        data_tests: [not_null]
+      - name: completed_revenue
+        data_type: decimal(18,2)
+        description: Sum of total_amount only for completed orders; zero for other statuses.
+        data_tests: [not_null]
+      - name: refund_total
+        data_type: decimal(18,2)
+        description: Column declared in schema.yml only.
