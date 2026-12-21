@@ -22,18 +22,29 @@ Related: [`medallion-architecture.md`](medallion-architecture.md) (section 5.1 s
 - **Base compatibility (4.3).** Columns and types are compared with the contract of the same path at a git base ref (`--base-ref`, env `CONTRACT_BASE_REF`, default `origin/main`). Rule implemented (the standard states none; this is the conservative reading of 4.3): a new column needs a minor or major bump; a removed or renamed column or a changed type needs a major bump; a lower version than base always fails. A contract absent on the base is new and passes. If the base ref cannot be resolved, a local run prints `SKIPPED compatibility` and exits 0, while `CI`/`GITHUB_ACTIONS` set makes it fail (CI checks out full history, `.github/workflows/ci.yml`). Tests build a temporary git repository, so no network is needed.
 - **`authoritativeDefinitions` links (4.7).** Optional on the contract or on a schema object; each entry needs non-empty `type` and `url`, and `url` must be a repository path under `contracts/apis/` that exists (a dangling link fails; external URLs are rejected, not trusted unchecked). The ODCS `type` vocabulary was not read, so any non-empty text is accepted. `contracts/lake.events_enriched.json` carries no link: it is a Flink aggregate of clickstream events and `contracts/apis/mock-rest` describes an unrelated mock REST source (#78), so a link would be semantically wrong.
 
-Still open: classification-lowered/retention-shortened (policy-breaking) detection, nullable/`required`/key changes (not in the profile), catalog (OpenMetadata) and lineage visibility, quality/SLA validation, AsyncAPI references, runtime publication gate, approval/status-lifecycle checks, and freshness equality.
+## Implemented in this slice (#91): Gold product contract, breaking change rejected before publication
+
+- **Representative Gold contract.** `contracts/gold_shop.daily_revenue.json` (ODCS v3.2.0, same Beluga profile, `version` 1.0.0, `status` draft) describes the dbt Gold table `gold_shop.daily_revenue`: `order_date DATE`, `order_count BIGINT`, `completed_order_count BIGINT`, `completed_revenue DECIMAL(18,2)`. The types were read from the built table (DuckDB `information_schema.columns` after `make dbt-check`), not guessed. Owner, classification (`internal`), retention (`P365D` = 365 d) and freshness (`P1D`, recorded in `beluga.freshnessTarget` and not checked, D8) come from the registry entry `iceberg.gold_shop.daily_revenue`. `lake.events_enriched` stays a Gold-like stream aggregate; D7's recommendation is superseded for the "representative Gold" criterion by this dbt product.
+- **Schema source per contract.** `beluga.schemaSource` is `<path>#<object>` and must equal the registry entry's `source#ddl_object` (the existing contract now names `...events_sessionization.sql#lakekeeper.lake.events_enriched`; customProperties only, columns unchanged). The path selects the reader: Flink SQL under `gitops/charts/beluga-data/files/flink-sql/` uses the existing DDL parser; `dbt/models/schema.yml` uses a new stdlib fixed-shape reader for one model. The reader requires `config: contract: enforced: true` and a `data_type` on every column (`date`, `bigint`, `integer`, `decimal(p,s)` only), and fails closed on any other model or column key, quoted or commented types, tabs, a repeated type or a missing model; a `config(...)` in the model SQL that mentions `contract` (it would override schema.yml) fails. The registry id must be `iceberg.<physicalName>`. The hard-coded single contract is gone: every `contracts/*.json` is checked.
+- **Narrowing.** The compatibility report names `narrowed` columns (BIGINT to INTEGER; a DECIMAL with fewer total, fractional or integer digits) apart from other `retyped` columns. Both are breaking and need a major bump; widening (INTEGER to BIGINT, a larger DECIMAL) is still classified breaking until an owner rule says type promotion is safe for consumers.
+- **Compatibility report.** Each run writes `target/contract-compat.json` (schema `beluga-contract-compat/v1`, gitignored, `--report` to move it): per contract the class (`new`, `unchanged`, `additive`, `breaking`, or `skipped` when no base), removed/added/retyped/narrowed columns, base and new versions, and pass/fail with the error. Any previous report is deleted when the gate starts; the report is written once the compatibility comparison runs, including when it fails, but not when an earlier profile, schema-source or registry check fails. It is not uploaded as a CI artifact.
+- **Identity, renames and deletions.** Base contracts are matched by ODCS `id`, not by file path, so a renamed file is compared with its base (a rename with a breaking change still needs a major bump; the report records `basePath`). A base contract whose `id` no longer exists fails: the profile has no deletion mechanism, so a product is retired by keeping its file with `status: retired`. Duplicate `id`s, names or registry targets across contracts fail.
+- **dbt build rejects drift before Gold is created.** `daily_revenue` has an enforced dbt model contract in `dbt/models/schema.yml`. `completed_order_count` is now `cast(... as bigint)`: DuckDB widens `sum(integer)` to HUGEINT while Trino returns BIGINT, so the cast is a no-op on Trino and keeps one portable type; values are unchanged (the count cannot exceed `count(*)`, itself BIGINT). `make dbt-check` adds two negative builds on an isolated copy of the project (`dbt/target/gate-contract-*`): the Gold SQL loses `completed_revenue`, or casts it to `varchar`. Each must exit 1 with `model.beluga.daily_revenue` in `error` with a contract message, Silver built, the Gold tests skipped, and `gold_shop.daily_revenue` absent from `information_schema.tables`. The offline Trino parse must carry `contract.enforced: true`.
+
+Evidence levels: the contract gate and its tests are static (`make validate`). The dbt contract rejection is proven only by an offline DuckDB build (`make dbt-check`; locally run with the pinned dbt-core 1.12.6/dbt-duckdb 1.11.1/dbt-trino 1.11.0 on Python 3.11, not the hashed 3.12 lock; CI runs the hashed lock). **Live Trino enforcement is unproven**: the Airflow DAG runs the pinned `beluga-dbt` image, which still holds the previous dbt project, so live builds keep running without the contract until an owner-approved image rebuild and digest bump (`VERSIONS.md`, DAG pin), followed by a live `tests/27-dbt-medallion.sh` run. dbt-trino's type comparison against Iceberg types has not been observed. With `contract.enforced`, dbt-trino 1.11.0 builds the table as a typed `CREATE TABLE` plus `INSERT` on the `__dbt_tmp` relation instead of one CTAS (with the default `on_table_exists=rename` the live Gold table is only swapped after success), a different Iceberg write pattern from D-DBT-7 that is unproven live. On Trino the contract type check compares base type names only (`data_type_code_to_name` drops the parameters), so a DECIMAL precision or scale change is caught by the CI contract gate, not by dbt-trino at runtime.
+
+Still open: classification-lowered/retention-shortened (policy-breaking) detection, nullable/`required`/key changes (not in the profile), catalog (OpenMetadata) and lineage visibility, quality/SLA validation, AsyncAPI references, live (Trino) publication gate evidence and a live-schema comparison, approval/status-lifecycle checks, and freshness equality.
 
 ## 1. Purpose and issue mapping
 
-| Issue #91 acceptance criterion | Section |
-|---|---|
-| A representative Gold data product has a versioned machine-readable contract | 4.1, 4.6 |
-| A breaking schema change is rejected before publication | 4.3, 4.4 |
-| Quality/SLA expectations are validated against the contract | 4.4 |
-| Contract metadata visible from the catalog and linked to lineage | 4.5 |
-| API/event/data contracts related without duplicating incompatible definitions | 4.7 |
-| Contract history and approvals are auditable | 4.8 |
+| Issue #91 acceptance criterion | Section | Status (this branch) |
+|---|---|---|
+| A representative Gold data product has a versioned machine-readable contract | 4.1, 4.6 | Implemented: `contracts/gold_shop.daily_revenue.json` 1.0.0 (draft) |
+| A breaking schema change is rejected before publication | 4.3, 4.4 | Static and offline-build proven (contract gate; dbt contract on DuckDB); live Trino unproven until the dbt image is rebuilt and its digest bumped |
+| Quality/SLA expectations are validated against the contract | 4.4 | Open (quality runs as dbt tests, not from the contract) |
+| Contract metadata visible from the catalog and linked to lineage | 4.5 | Open |
+| API/event/data contracts related without duplicating incompatible definitions | 4.7 | Partial (repo links only; no applicable link yet) |
+| Contract history and approvals are auditable | 4.8 | Partial (Git/PR history; no approval check) |
 
 Correction to the issue's reference: the link `github.com/datacontract/datacontract-specification` is the **Data Contract Specification**, whose README states it is deprecated with the release of ODCS v3.1.0 (support stated to continue through the end of 2026) [S1]. The Open Data Contract Standard is maintained at `github.com/bitol-io/open-data-contract-standard` [S2].
 
@@ -182,11 +193,11 @@ Git history plus pull-request review is the audit trail; `status` follows `draft
 
 ## Follow-up implementation tasks (ordered)
 
-1. Add `contracts/` with the `events_enriched` contract and a minimal structural validator in `scripts/ci`. Test: malformed fixture fails.
-2. Contract vs DDL and contract vs registry/`resources.yaml` checks. Test: negative fixtures above fail.
-3. Compatibility checker against the previous tagged version. Test: breaking/additive fixtures.
-4. Generate a documentation page and compatibility report as CI artifacts. Test: artifacts present, no manual edits.
-5. Wire the publication-gate comparison into the Gold publish task (after medallion Silver/Gold exist). Test: schema mismatch blocks.
+1. Done: `contracts/` with the `events_enriched` contract and a minimal structural validator in `scripts/ci`. Test: malformed fixture fails.
+2. Done except `resources.yaml`: contract vs schema source (Flink DDL or dbt `schema.yml`) and contract vs registry. Test: negative fixtures above fail.
+3. Done against the git base ref (not a tag), with narrowing named. Test: breaking/additive/narrowing fixtures.
+4. Partial: the compatibility report is generated (`target/contract-compat.json`); no documentation page, not uploaded as a CI artifact.
+5. Partial: `gold_shop.daily_revenue` has an enforced dbt contract, so `dbt build` fails before creating Gold on drift (offline DuckDB proven). Live: needs the dbt image rebuild and digest bump, then `tests/27`. A live Iceberg schema comparison is not built.
 6. OpenMetadata link of contract metadata (when enabled). Test: contract id/version visible on the table.
 7. Status lifecycle and approval check in CI. Test: `active` edit without version bump fails.
 

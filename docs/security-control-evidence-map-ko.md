@@ -63,7 +63,7 @@
 | `scripts/ci/check-manager-db.py` | Manager 감사 DB 배선의 렌더 계약 점검(ADR-0009 롤아웃 ③); 라이브 집행은 tests/23 |
 | `scripts/ci/check-manager-github.py` | Manager GitHub writer와 읽기 전용(get) ArgoCD reader 배선의 렌더 계약 점검(ADR-0009 롤아웃 ④, D-MSSO-15/16); 라이브 집행은 tests/25 |
 | `scripts/ci/check-api-contract-drift.py` | OpenAPI/등록형 JSON Schema 소스 계약의 파괴적 드리프트·버전 상향 점검(#78); 데이터 연동 거버넌스이며 보안 통제가 아님 |
-| `scripts/ci/check-data-contracts.py` | Flink DDL 대비 ODCS 데이터 계약 드리프트 점검(#91); 데이터 거버넌스이며 보안 통제가 아님 |
+| `scripts/ci/check-data-contracts.py` | Flink DDL 또는 강제 dbt 모델 계약 대비 ODCS 데이터 계약 드리프트 점검(#91); 데이터 거버넌스이며 보안 통제가 아님 |
 | `scripts/ci/check-source-onboarding.py` | 커넥터 설정 대비 shop CDC 소스 매니페스트 사전 점검(#71); 온보딩 거버넌스이며 보안 통제가 아님 |
 | `scripts/ci/check-column-lineage.py` | 정적 컬럼 수준 계보 보고서 최신성 점검(#88); 계보 메타데이터이며 보안 통제가 아님 |
 | `scripts/ci/check-dbt-project.py` | 합성 dbt 변환 빌드·Gold 차단 CI(#95); 데이터 변환 검증이며 보안 통제가 아님 |

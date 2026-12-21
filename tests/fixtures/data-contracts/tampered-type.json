@@ -88,7 +88,7 @@
     },
     {
       "property": "beluga.schemaSource",
-      "value": "gitops/charts/beluga-data/files/flink-sql/events_sessionization.sql"
+      "value": "gitops/charts/beluga-data/files/flink-sql/events_sessionization.sql#lakekeeper.lake.events_enriched"
     },
     {
       "property": "beluga.lineageSource",

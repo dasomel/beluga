@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Offline ODCS v3.2.0 profile, DDL drift, registry equality, link and base-compatibility gate (stdlib only)."""
+"""Offline ODCS v3.2.0 profile, schema-source drift (Flink DDL or dbt model contract), registry
+equality, link and base-compatibility gate with a JSON compatibility report (stdlib only)."""
 
 import argparse
 import json
@@ -10,15 +11,32 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-CONTRACT = Path("contracts/lake.events_enriched.json")
-DDL = Path("gitops/charts/beluga-data/files/flink-sql/events_sessionization.sql")
-TABLE = "lakekeeper.lake.events_enriched"
 REGISTRY = Path("policies/data-standards.yaml")
 CONTRACTS_DIR = Path("contracts")
 API_LINK_ROOT = "contracts/apis/"
 DEFAULT_BASE_REF = "origin/main"
 BASE_ENV = "CONTRACT_BASE_REF"
-TYPE_MAP = {"STRING": "string", "BIGINT": "integer", "TIMESTAMP(3)": "timestamp"}
+REPORT = Path("target/contract-compat.json")
+REPORT_SCHEMA = "beluga-contract-compat/v1"
+# D5: a schema source is `<repo path>#<object>` and must equal the registry entry's
+# `source#ddl_object`; the path prefix selects the reader. Unknown prefixes fail closed.
+FLINK_SQL_ROOT = "gitops/charts/beluga-data/files/flink-sql/"
+DBT_SCHEMA = "dbt/models/schema.yml"
+DBT_MODELS = Path("dbt/models")
+FLINK_TYPES = {"STRING", "BIGINT", "TIMESTAMP(3)"}
+LOGICAL = {"STRING": "string", "BIGINT": "integer", "INTEGER": "integer", "DATE": "date",
+           "TIMESTAMP(3)": "timestamp"}
+DECIMAL = re.compile(r"DECIMAL\((\d+),(\d+)\)")
+INTEGER_RANK = {"INTEGER": 1, "BIGINT": 2}
+
+
+def logical_type(physical):
+    """ODCS logicalType for a supported physical type, or None (fails closed upstream)."""
+    match = DECIMAL.fullmatch(physical)
+    if match:
+        precision, scale = int(match.group(1)), int(match.group(2))
+        return "number" if 1 <= precision <= 38 and scale <= precision else None
+    return LOGICAL.get(physical)
 
 
 def require(condition, message):
@@ -50,12 +68,12 @@ def load_contract(path):
 # D2: deliberately parse this product's explicit Flink DDL subset, failing
 # closed on new syntax/types. Cost: not a general SQL parser; extend with
 # negative fixtures when the canonical DDL changes rather than skipping it.
-def ddl_columns(sql):
+def ddl_columns(sql, table):
     sql = re.sub(r"/\*.*?\*/|--[^\n]*", " ", sql, flags=re.S)
     matches = list(re.finditer(
-        rf"\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?{re.escape(TABLE)}\s*\(",
+        rf"\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?{re.escape(table)}\s*\(",
         sql, re.I))
-    require(len(matches) == 1, f"DDL: expected exactly one CREATE TABLE {TABLE}")
+    require(len(matches) == 1, f"DDL: expected exactly one CREATE TABLE {table}")
     start = matches[0].end()
     depth, current, parts = 1, [], []
     for char in sql[start:]:
@@ -80,14 +98,116 @@ def ddl_columns(sql):
         require(match is not None, f"DDL: unsupported column/constraint: {part}")
         name, physical = match.groups()
         physical = re.sub(r"\s+", "", physical).upper()
-        require(physical in TYPE_MAP, f"DDL: unsupported type {physical}")
+        require(physical in FLINK_TYPES, f"DDL: unsupported type {physical}")
         require(name not in columns, f"DDL: duplicate column {name}")
         columns[name] = physical
     require(columns, "DDL: no columns")
     return columns
 
 
-def validate(contract, sql):
+# D6: stdlib reader for one model in dbt/models/schema.yml, limited to the fixed
+# shape used there (2-space indents, `- name:` items, one-line scalars, flow lists,
+# folded descriptions). Any other key or shape fails closed rather than guessing.
+# The model must declare `config: contract: enforced: true` and a `data_type` for every
+# column, so dbt itself rejects SQL that drifts from the declared columns at build time.
+DBT_TYPE = re.compile(r"(date|bigint|integer|decimal\(\s*\d+\s*,\s*\d+\s*\))")
+MODEL_KEYS = {"description", "config", "columns"}
+COLUMN_KEYS = {"data_type", "description", "data_tests"}
+
+
+def dbt_model_columns(text, model):
+    lines = text.splitlines()
+    require(not any("\t" in line for line in lines), "schema.yml: tabs are not supported")
+    tops = [(i, line) for i, line in enumerate(lines) if re.match(r"[^\s#]", line)]
+    models = [i for i, line in tops if line == "models:"]
+    require(len(models) == 1, "schema.yml: expected one top-level `models:` key")
+    end = next((i for i, _ in tops if i > models[0]), len(lines))
+    starts = [i for i in range(models[0] + 1, end) if lines[i] == f"  - name: {model}"]
+    require(len(starts) == 1, f"schema.yml: no unique model `{model}` under models:")
+    block = []
+    for line in lines[starts[0] + 1:end]:
+        if line.startswith("  - "):
+            break
+        block.append(line)
+    sections, current = {}, None
+    for line in block:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        head = re.fullmatch(r"    ([a-z_]+):(.*)", line)
+        if head:
+            current = head.group(1)
+            require(current in MODEL_KEYS, f"schema.yml: {model}: unsupported model key `{current}`")
+            require(current not in sections, f"schema.yml: {model}: duplicate key `{current}`")
+            sections[current] = [head.group(2).strip()]
+            continue
+        require(current is not None and line.startswith("      "),
+                f"schema.yml: {model}: unsupported line: {line.strip()}")
+        sections[current].append(line)
+    config = sections.get("config")
+    require(config == ["", "      contract:", "        enforced: true"],
+            f"schema.yml: {model}: requires exactly `config: contract: enforced: true`")
+    columns, current = {}, None
+    rows = sections.get("columns") or []
+    require(rows[:1] == [""] and len(rows) > 1, f"schema.yml: {model}: columns required")
+    for line in rows[1:]:
+        item = re.fullmatch(r"      - name: ([a-z_][a-z0-9_]*)", line)
+        if item:
+            current = item.group(1)
+            require(current not in columns, f"schema.yml: {model}: duplicate column {current}")
+            columns[current] = None
+            continue
+        key = re.fullmatch(r"        ([a-z_]+):(.*)", line)
+        if key:
+            require(current is not None and key.group(1) in COLUMN_KEYS,
+                    f"schema.yml: {model}: unsupported column key: {line.strip()}")
+            if key.group(1) == "data_type":
+                kind = DBT_TYPE.fullmatch(key.group(2).strip())
+                require(kind is not None and columns[current] is None,
+                        f"schema.yml: {model}.{current}: unsupported or repeated data_type: {key.group(2).strip()}")
+                columns[current] = re.sub(r"\s+", "", kind.group(1)).upper()
+            continue
+        require(current is not None and line.startswith("          "),
+                f"schema.yml: {model}: unsupported column line: {line.strip()}")
+    missing = sorted(name for name, kind in columns.items() if kind is None)
+    require(not missing, f"schema.yml: {model}: data_type required for columns {missing}")
+    return columns
+
+
+def dbt_model_sql_has_no_override(root, model):
+    """A model SQL `config(...)` overrides schema.yml, so it must not mention a contract."""
+    paths = sorted((root / DBT_MODELS).rglob(f"{model}.sql"))
+    require(len(paths) == 1, f"dbt: expected exactly one model SQL {model}.sql under {DBT_MODELS}")
+    sql = paths[0].read_text(encoding="utf-8")
+    for call in re.findall(r"\{\{-?\s*config\s*\((.*?)\)\s*-?\}\}", sql, re.S):
+        require("contract" not in call, f"dbt: {model}.sql config() must not override the contract")
+
+
+def custom_property(contract, name):
+    values = [p.get("value") for p in contract.get("customProperties") or []
+              if isinstance(p, dict) and p.get("property") == name]
+    return values[0] if len(values) == 1 and isinstance(values[0], str) else None
+
+
+def source_columns(contract, root, source_text=None):
+    """Columns declared by the contract's `beluga.schemaSource` (`<path>#<object>`)."""
+    source = custom_property(contract, "beluga.schemaSource")
+    require(source is not None and source.count("#") == 1,
+            "schemaSource: customProperties beluga.schemaSource must be one '<path>#<object>'")
+    path, obj = source.split("#")
+    require(path and obj and ".." not in Path(path).parts and not path.startswith("/"),
+            f"schemaSource: unsupported value {source}")
+    flink = path.startswith(FLINK_SQL_ROOT) and path.endswith(".sql")
+    require(flink or path == DBT_SCHEMA,
+            f"schemaSource: no reader for {path} (Flink SQL under {FLINK_SQL_ROOT} or {DBT_SCHEMA})")
+    if source_text is None:
+        source_text = (root / path).read_text(encoding="utf-8")
+    if flink:
+        return ddl_columns(source_text, obj)
+    dbt_model_sql_has_no_override(root, obj)
+    return dbt_model_columns(source_text, obj)
+
+
+def validate(contract, source_text=None, root=REPO_ROOT):
     text_fields(contract, ("apiVersion", "kind", "id", "version", "status", "name", "domain"), "contract")
     require(contract["apiVersion"] == "v3.2.0", "contract.apiVersion: expected v3.2.0")
     require(contract["kind"] == "DataContract", "contract.kind: expected DataContract")
@@ -103,7 +223,9 @@ def validate(contract, sql):
     require(isinstance(schema, list) and len(schema) == 1, "schema: expected one product object")
     obj = schema[0]
     text_fields(obj, ("name", "physicalName", "logicalType", "description"), "schema object")
-    require(obj["name"] == "events_enriched" and obj["physicalName"] == "lake.events_enriched" and obj["logicalType"] == "object", "schema: unexpected product identity")
+    require(obj["physicalName"] == contract["name"] and obj["logicalType"] == "object"
+            and obj["name"] == contract["name"].rsplit(".", 1)[-1],
+            "schema: unexpected product identity (physicalName must equal name, schema name its last part)")
     properties = obj.get("properties")
     require(isinstance(properties, list) and properties, "schema.properties: required non-empty array")
     actual = {}
@@ -111,10 +233,11 @@ def validate(contract, sql):
         text_fields(prop, ("name", "physicalType", "logicalType", "description", "classification"), "property")
         name, physical = prop["name"], prop["physicalType"]
         require(name not in actual, f"schema: duplicate column {name}")
-        require(physical in TYPE_MAP and prop["logicalType"] == TYPE_MAP[physical], f"schema: inconsistent types for {name}")
+        require(logical_type(physical) is not None and prop["logicalType"] == logical_type(physical),
+                f"schema: inconsistent types for {name}")
         actual[name] = physical
-    expected = ddl_columns(sql)
-    require(actual == expected, f"schema drift: DDL={expected}; contract={actual}")
+    expected = source_columns(contract, root, source_text)
+    require(actual == expected, f"schema drift: source={expected}; contract={actual}")
 
 
 # --- (b) contract vs registry equality (proposal 4.2, "CI: equal") ---------
@@ -133,6 +256,9 @@ def registry_entry(text, table_id):
     entry = {"columns": {}}
     section = None
     for line in block:
+        top = re.fullmatch(r"    (source|ddl_object):\s*(\S+)\s*", line)
+        if top:
+            entry[top.group(1)] = top.group(2)
         head = re.fullmatch(r"    (metadata|columns):\s*", line)
         if head:
             section = head.group(1)
@@ -170,6 +296,12 @@ def check_registry(contract, registry_text, label):
     require(table_id is not None,
             f"{label}: registry link missing: customProperties beluga.registry must be '{REGISTRY.as_posix()}#<table id>'")
     entry = registry_entry(registry_text, table_id)
+    physical = ((contract.get("schema") or [{}])[0] or {}).get("physicalName")
+    require(table_id == f"iceberg.{physical}",
+            f"{label}: registry id {table_id} does not name the product iceberg.{physical}")
+    source = custom_property(contract, "beluga.schemaSource")
+    require(source is not None and source == f"{entry.get('source')}#{entry.get('ddl_object')}",
+            f"{label}: schemaSource mismatch: contract={source}; registry={entry.get('source')}#{entry.get('ddl_object')}")
     members = (contract.get("team") or {}).get("members") or []
     owners = sorted({m["username"] for m in members if isinstance(m, dict) and m.get("role") == "owner"})
     require(entry.get("owner") is not None and owners == [entry["owner"]],
@@ -221,11 +353,14 @@ def check_links(contract, root, label):
 
 # --- (a) compatibility against a git base (proposal 4.3) -------------------
 # Implemented rule (conservative reading; the standard states no semver rule):
-#   additive (new column only)                       -> minor or major bump
-#   breaking (column removed/renamed, type changed)  -> major bump
-#   any version lower than base                      -> rejected
-# Policy-breaking changes (classification lowered, retention shortened) and
-# nullable/required/key changes are not modelled by this profile (open items).
+#   additive (new column only)                                  -> minor or major bump
+#   breaking (column removed/renamed, type changed or narrowed) -> major bump
+#   any version lower than base                                 -> rejected
+# D7: `narrowed` names the type changes that lose range (BIGINT->INTEGER; a DECIMAL
+# with fewer total, fractional or integer digits); every other type change, widening
+# included, is `retyped`. Both are breaking: Iceberg type promotion is not assumed safe
+# for consumers until an owner rule says so. Policy-breaking changes (classification
+# lowered, retention shortened) and nullable/required/key changes are not modelled.
 def columns_of(contract):
     cols = {}
     for obj in contract.get("schema") or []:
@@ -238,20 +373,47 @@ def version_tuple(contract):
     return tuple(int(part) for part in contract["version"].split("."))
 
 
-def check_compat(base, new, label):
+def is_narrowing(old, new):
+    if old in INTEGER_RANK and new in INTEGER_RANK:
+        return INTEGER_RANK[new] < INTEGER_RANK[old]
+    old_d, new_d = DECIMAL.fullmatch(old), DECIMAL.fullmatch(new)
+    if old_d and new_d:
+        (p1, s1), (p2, s2) = (map(int, old_d.groups()), map(int, new_d.groups()))
+        return p2 < p1 or s2 < s1 or p2 - s2 < p1 - s1
+    return False
+
+
+def compat_report(base, new):
+    """Classify the change from base to new without enforcing the version rule."""
     old_cols, new_cols = columns_of(base), columns_of(new)
-    removed = sorted(set(old_cols) - set(new_cols))
-    added = sorted(set(new_cols) - set(old_cols))
-    retyped = sorted(n for n in set(old_cols) & set(new_cols) if old_cols[n] != new_cols[n])
+    changed = sorted(n for n in set(old_cols) & set(new_cols) if old_cols[n] != new_cols[n])
+    pairs = [{"column": n, "from": old_cols[n][0], "to": new_cols[n][0]} for n in changed]
+    narrowed = [p for p in pairs if is_narrowing(p["from"], p["to"])]
+    report = {
+        "removed": sorted(set(old_cols) - set(new_cols)),
+        "added": sorted(set(new_cols) - set(old_cols)),
+        "retyped": [p for p in pairs if p not in narrowed],
+        "narrowed": narrowed,
+        "baseVersion": base["version"],
+        "version": new["version"],
+    }
+    breaking = report["removed"] or report["retyped"] or report["narrowed"]
+    report["class"] = "breaking" if breaking else "additive" if report["added"] else "unchanged"
+    return report
+
+
+def check_compat(base, new, label, report=None):
+    report = report or compat_report(base, new)
     old_v, new_v = version_tuple(base), version_tuple(new)
     require(new_v >= old_v, f"{label}: version decreased: base={base['version']}; contract={new['version']}")
-    breaking = removed or retyped
-    detail = f"removed={removed}; type changed={retyped}; added={added}; base version={base['version']}; contract version={new['version']}"
-    if breaking:
+    names = {k: [p["column"] for p in report[k]] for k in ("retyped", "narrowed")}
+    detail = (f"removed={report['removed']}; retyped={names['retyped']}; narrowed={names['narrowed']}; "
+              f"added={report['added']}; base version={base['version']}; contract version={new['version']}")
+    if report["class"] == "breaking":
         require(new_v[0] > old_v[0], f"{label}: breaking schema change requires a major version bump: {detail}")
-    elif added:
+    elif report["class"] == "additive":
         require(new_v[:2] > old_v[:2], f"{label}: additive schema change requires a minor or major version bump: {detail}")
-    return "breaking" if breaking else "additive" if added else "unchanged"
+    return report["class"]
 
 
 def is_ci():
@@ -281,37 +443,106 @@ def base_contracts(root, ref):
     return result
 
 
-def check_repository(root, ref):
-    """Registry equality, links and base compatibility for every contracts/*.json. Returns notes."""
+def write_report(path, ref, base_available, entries):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    document = {"schema": REPORT_SCHEMA, "baseRef": ref, "baseAvailable": base_available,
+                "contracts": entries}
+    path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def require_unique(contracts, key, what):
+    """contracts: {label: contract}; fail on two contracts sharing key(contract)."""
+    seen = {}
+    for label, contract in contracts.items():
+        value = key(contract)
+        require(value not in seen, f"duplicate {what} {value!r}: {seen.get(value)} and {label}")
+        seen[value] = label
+
+
+# D8: base contracts are matched by ODCS `id` (the profile's identity), not by file
+# path, so a `git mv` cannot turn a breaking change into a "new" contract. A base
+# contract whose id is gone fails: the profile has no deletion mechanism, so a product
+# is retired by keeping its file with `status: retired` (a reviewed, versioned change).
+def check_repository(root, ref, report_path=None):
+    """Profile, schema source, registry, links and base compatibility for every
+    contracts/*.json; writes the compatibility report. Returns notes."""
     notes = []
+    report_path = report_path or root / REPORT
+    report_path.unlink(missing_ok=True)  # no stale report survives an early failure
     registry_text = (root / REGISTRY).read_text(encoding="utf-8")
     current = {}
-    for path in sorted((root / CONTRACTS_DIR).glob("*.json")):
+    paths = sorted((root / CONTRACTS_DIR).glob("*.json"))
+    require(paths, f"no contracts under {CONTRACTS_DIR}")
+    for path in paths:
         rel = path.relative_to(root).as_posix()
         contract = load_contract(path)
+        try:
+            validate(contract, root=root)
+        except ValueError as exc:
+            raise ValueError(f"{rel}: {exc}") from exc
         check_registry(contract, registry_text, rel)
         check_links(contract, root, rel)
         current[rel] = contract
+    require_unique(current, lambda c: c["id"], "contract id")
+    require_unique(current, lambda c: c["name"], "contract name")
+    require_unique(current, contract_registry_id, "registry target")
     base = base_contracts(root, ref)
     if base is None:
+        write_report(report_path, ref, False, [
+            {"path": rel, "id": c["id"], "name": c["name"], "class": "skipped", "version": c["version"]}
+            for rel, c in current.items()])
         require(not is_ci(), f"base {ref} unavailable in CI mode: cannot verify contract compatibility (fetch full history or set {BASE_ENV})")
         notes.append(f"SKIPPED compatibility: base {ref} unavailable (local run; fails in CI)")
         return notes
+    old_by_id = {}
+    for rel, text in base.items():
+        old = json.loads(text, object_pairs_hook=unique_pairs)
+        require(isinstance(old, dict) and isinstance(old.get("id"), str) and old["id"],
+                f"base {ref}: {rel} has no contract id")
+        require(old["id"] not in old_by_id, f"base {ref}: duplicate contract id {old['id']!r}")
+        old_by_id[old["id"]] = (rel, old)
+    entries, errors = [], []
     for rel, contract in current.items():
-        if rel not in base:
-            notes.append(f"{rel}: new contract (absent on {ref})")
+        if contract["id"] not in old_by_id:
+            entries.append({"path": rel, "id": contract["id"], "name": contract["name"], "class": "new",
+                            "basePath": None, "baseVersion": None,
+                            "version": contract["version"], "added": sorted(columns_of(contract)),
+                            "removed": [], "retyped": [], "narrowed": [], "result": "pass"})
+            notes.append(f"{rel}: new contract (id absent on {ref})")
             continue
-        old = json.loads(base[rel], object_pairs_hook=unique_pairs)
-        notes.append(f"{rel}: {check_compat(old, contract, rel)} vs {ref}")
+        base_rel, old = old_by_id.pop(contract["id"])
+        entry = {"path": rel, "id": contract["id"], "name": contract["name"], "basePath": base_rel,
+                 **compat_report(old, contract)}
+        moved = f" (moved from {base_rel})" if base_rel != rel else ""
+        try:
+            check_compat(old, contract, rel + moved, entry)
+            entry["result"] = "pass"
+            notes.append(f"{rel}: {entry['class']} vs {ref}{moved}")
+        except ValueError as exc:
+            entry["result"], entry["error"] = "fail", str(exc)
+            errors.append(str(exc))
+        entries.append(entry)
+    for contract_id, (base_rel, old) in sorted(old_by_id.items()):
+        message = (f"{base_rel}: contract id {contract_id} exists on {ref} but no contract carries it; "
+                   "deletion is not supported: keep the file with status retired instead")
+        entries.append({"path": None, "id": contract_id, "name": old.get("name"), "class": "deleted",
+                        "basePath": base_rel, "baseVersion": old.get("version"), "version": None,
+                        "result": "fail", "error": message})
+        errors.append(message)
+    write_report(report_path, ref, True, entries)
+    notes.append(f"compatibility report: {report_path}")
+    require(not errors, "; ".join(errors))
     return notes
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--contract", type=Path, default=REPO_ROOT / CONTRACT)
+    parser.add_argument("--contract", type=Path,
+                        help="also validate this contract file (profile and schema source) against --root")
     parser.add_argument("--root", type=Path, default=REPO_ROOT)
     parser.add_argument("--base-ref", default=os.environ.get(BASE_ENV) or DEFAULT_BASE_REF,
                         help=f"git ref holding the previous contracts (default ${BASE_ENV} or {DEFAULT_BASE_REF})")
+    parser.add_argument("--report", type=Path, help=f"compatibility report path (default <root>/{REPORT})")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     if args.self_test:
@@ -319,14 +550,16 @@ def main():
         if result.returncode:
             return result.returncode
     try:
-        validate(load_contract(args.contract), (args.root / DDL).read_text(encoding="utf-8"))
-        notes = check_repository(args.root, args.base_ref)
-    except (OSError, UnicodeError, ValueError, KeyError) as exc:
+        if args.contract is not None:
+            validate(load_contract(args.contract), root=args.root)
+        notes = check_repository(args.root, args.base_ref, args.report)
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, AttributeError) as exc:
         print(f"FAIL data contracts: {exc}", file=sys.stderr)
         return 1
     for note in notes:
         print(note)
-    print("PASS data contracts: ODCS v3.2.0 profile; lake.events_enriched columns/types match DDL; registry equality and links checked")
+    print("PASS data contracts: ODCS v3.2.0 profile; every contracts/*.json matches its schema source "
+          "(Flink DDL or enforced dbt model contract); registry equality, links and compatibility checked")
     return 0
 
 

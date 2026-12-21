@@ -63,7 +63,7 @@ Every `scripts/ci/check-*.py` must be mapped above or listed here with a reason.
 | `scripts/ci/check-manager-db.py` | Render-contract check of the Manager audit DB wiring (ADR-0009 rollout 3); live enforcement is tests/23 |
 | `scripts/ci/check-manager-github.py` | Render-contract check of the Manager GitHub writer and get-only ArgoCD reader wiring (ADR-0009 rollout 4, D-MSSO-15/16); live enforcement is tests/25 |
 | `scripts/ci/check-api-contract-drift.py` | OpenAPI / registered JSON-Schema source-contract breaking-drift and version-bump check (#78); data integration governance, not a security control |
-| `scripts/ci/check-data-contracts.py` | ODCS data-contract drift check against Flink DDL (#91); data governance, not a security control |
+| `scripts/ci/check-data-contracts.py` | ODCS data-contract drift check against Flink DDL or the enforced dbt model contract (#91); data governance, not a security control |
 | `scripts/ci/check-source-onboarding.py` | Shop CDC source manifest preflight against connector config (#71); onboarding governance, not a security control |
 | `scripts/ci/check-column-lineage.py` | Static column-level lineage report freshness check (#88); lineage metadata, not a security control |
 | `scripts/ci/check-dbt-project.py` | Synthetic dbt transformation builds and Gold blocking CI (#95); data transformation verification, not a security control |

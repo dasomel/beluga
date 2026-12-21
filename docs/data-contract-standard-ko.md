@@ -21,18 +21,29 @@
 - **베이스 호환성(4.3).** 같은 경로 계약의 git 베이스 ref(`--base-ref`, 환경변수 `CONTRACT_BASE_REF`, 기본 `origin/main`) 버전과 컬럼/타입을 비교한다. 구현된 규칙(표준은 규칙을 말하지 않으며 4.3의 보수적 해석이다): 새 컬럼은 마이너 이상, 컬럼 삭제/이름 변경/타입 변경은 메이저 증가가 필요하고 베이스보다 낮은 버전은 항상 실패한다. 베이스에 없는 계약은 신규로 통과한다. 베이스 ref를 해석할 수 없으면 로컬 실행은 `SKIPPED compatibility`를 출력하고 종료 0이며 `CI`/`GITHUB_ACTIONS`가 설정되면 실패한다(CI는 전체 이력을 체크아웃, `.github/workflows/ci.yml`). 테스트는 임시 git 저장소를 만들어 네트워크가 필요 없다.
 - **`authoritativeDefinitions` 링크(4.7).** 계약 또는 스키마 객체에서 선택이며, 각 항목은 비어 있지 않은 `type`과 `url`이 필요하고 `url`은 존재하는 `contracts/apis/` 하위 저장소 경로여야 한다(끊긴 링크는 실패, 외부 URL은 검증 없이 신뢰하지 않고 거부). ODCS `type` 어휘는 읽지 않았으므로 비어 있지 않은 텍스트면 허용한다. `contracts/lake.events_enriched.json`에는 링크가 없다: 이 계약은 클릭스트림 이벤트의 Flink 집계이고 `contracts/apis/mock-rest`는 무관한 mock REST 소스(#78)이므로 링크는 의미상 틀리다.
 
-아직 열려 있음: 분류 하향/보존 단축(policy-breaking) 탐지, nullable/`required`/키 변경(프로파일에 없음), 카탈로그(OpenMetadata) 및 리니지 가시성, 품질/SLA 검증, AsyncAPI 참조, 런타임 발행 게이트, 승인/상태 수명주기 검사, 신선도 동일성.
+## 이 슬라이스에서 구현됨 (#91): Gold 제품 계약, 발행 전 파괴적 변경 거부
+
+- **대표 Gold 계약.** `contracts/gold_shop.daily_revenue.json`(ODCS v3.2.0, 같은 Beluga 프로파일, `version` 1.0.0, `status` draft)은 dbt Gold 테이블 `gold_shop.daily_revenue`를 기술한다: `order_date DATE`, `order_count BIGINT`, `completed_order_count BIGINT`, `completed_revenue DECIMAL(18,2)`. 타입은 추측이 아니라 빌드된 테이블에서 읽었다(`make dbt-check` 뒤 DuckDB `information_schema.columns`). 소유자, 분류(`internal`), 보존(`P365D` = 365 d), 신선도(`P1D`, `beluga.freshnessTarget`에 기록만 하고 검사하지 않음, D8)는 레지스트리 항목 `iceberg.gold_shop.daily_revenue`에서 왔다. `lake.events_enriched`는 Gold 유사 스트림 집계로 남으며, "대표 Gold" 기준에 대해서는 D7 권고를 이 dbt 제품이 대체한다.
+- **계약별 스키마 원천.** `beluga.schemaSource`는 `<경로>#<객체>`이며 레지스트리 항목의 `source#ddl_object`와 같아야 한다(기존 계약은 이제 `...events_sessionization.sql#lakekeeper.lake.events_enriched`를 가리킨다. customProperties만 바뀌고 컬럼은 그대로). 경로가 리더를 고른다: `gitops/charts/beluga-data/files/flink-sql/` 아래 Flink SQL은 기존 DDL 파서, `dbt/models/schema.yml`은 한 모델을 읽는 새 stdlib 고정 형태 리더. 리더는 `config: contract: enforced: true`와 모든 컬럼의 `data_type`(`date`, `bigint`, `integer`, `decimal(p,s)`만)을 요구하고, 그 외 모델/컬럼 키, 따옴표나 주석이 붙은 타입, 탭, 반복된 타입, 없는 모델에는 fail closed이다. 모델 SQL의 `config(...)`가 `contract`를 언급하면(schema.yml을 덮어쓰므로) 실패한다. 레지스트리 id는 `iceberg.<physicalName>`이어야 한다. 하드코딩된 단일 계약은 없어졌고 모든 `contracts/*.json`을 검사한다.
+- **축소(narrowing).** 호환성 보고서는 `narrowed` 컬럼(BIGINT에서 INTEGER, 전체/소수/정수 자릿수가 줄어든 DECIMAL)을 다른 `retyped` 컬럼과 구분해 적는다. 둘 다 파괴적이며 메이저 증가가 필요하다. 확장(INTEGER에서 BIGINT, 더 큰 DECIMAL)도 타입 승격이 소비자에게 안전하다는 소유자 규칙이 생기기 전까지 파괴적으로 분류한다.
+- **호환성 보고서.** 실행마다 `target/contract-compat.json`(스키마 `beluga-contract-compat/v1`, gitignore, `--report`로 경로 변경)을 쓴다: 계약별 분류(`new`, `unchanged`, `additive`, `breaking`, 베이스가 없으면 `skipped`), 삭제/추가/타입 변경/축소 컬럼, 베이스와 새 버전, 통과/실패와 오류. 게이트 시작 시 이전 보고서를 지우며, 보고서는 호환성 비교가 실행되면(실패해도) 쓰지만 그 전의 프로파일·스키마 원천·레지스트리 검사가 실패하면 쓰지 않는다. CI 산출물로 업로드하지는 않는다.
+- **식별자, 이름 변경, 삭제.** 베이스 계약은 파일 경로가 아니라 ODCS `id`로 짝짓는다. 따라서 이름이 바뀐 파일도 베이스와 비교된다(파괴적 변경을 동반한 이름 변경은 여전히 메이저 증가가 필요하고 보고서에 `basePath`가 남는다). `id`가 사라진 베이스 계약은 실패한다: 프로파일에 삭제 메커니즘이 없으므로 제품 폐기는 파일을 `status: retired`로 남겨서 한다. 계약 사이의 `id`, 이름, 레지스트리 대상 중복은 실패한다.
+- **dbt build가 Gold 생성 전에 드리프트를 거부.** `daily_revenue`는 `dbt/models/schema.yml`에서 강제 dbt 모델 계약을 가진다. `completed_order_count`는 이제 `cast(... as bigint)`이다: DuckDB는 `sum(integer)`를 HUGEINT로 넓히고 Trino는 BIGINT를 돌려주므로, Trino에서는 무동작이고 이식 가능한 한 타입을 유지한다. 값은 같다(개수는 그 자체가 BIGINT인 `count(*)`를 넘을 수 없다). `make dbt-check`는 프로젝트의 격리 복사본(`dbt/target/gate-contract-*`)에서 부정 빌드 두 개를 더한다: Gold SQL에서 `completed_revenue`를 빼거나 `varchar`로 캐스트한다. 각각 종료 1, `model.beluga.daily_revenue`가 계약 메시지와 함께 `error`, Silver는 빌드, Gold 테스트는 skipped, `information_schema.tables`에 `gold_shop.daily_revenue`가 없어야 한다. 오프라인 Trino parse에는 `contract.enforced: true`가 있어야 한다.
+
+증거 등급: 계약 게이트와 그 테스트는 정적(`make validate`)이다. dbt 계약 거부는 오프라인 DuckDB 빌드로만 증명된다(`make dbt-check`; 로컬에서는 해시 3.12 잠금이 아니라 Python 3.11에 고정 버전 dbt-core 1.12.6/dbt-duckdb 1.11.1/dbt-trino 1.11.0으로 실행, CI는 해시 잠금으로 실행). **라이브 Trino 집행은 증명되지 않았다**: Airflow DAG는 고정된 `beluga-dbt` 이미지를 실행하고 그 이미지에는 이전 dbt 프로젝트가 들어 있으므로, 소유자가 승인한 이미지 재빌드와 digest 갱신(`VERSIONS.md`, DAG 고정값) 및 라이브 `tests/27-dbt-medallion.sh` 실행 전까지 라이브 빌드는 계약 없이 돈다. Iceberg 타입에 대한 dbt-trino의 타입 비교는 관측하지 않았다. `contract.enforced`이면 dbt-trino 1.11.0은 단일 CTAS 대신 `__dbt_tmp` relation에 타입이 지정된 `CREATE TABLE`과 `INSERT`로 테이블을 만든다(기본 `on_table_exists=rename`에서 라이브 Gold 테이블은 성공 뒤에만 교체된다). 이는 D-DBT-7과 다른 Iceberg 쓰기 패턴이며 라이브로 증명되지 않았다. Trino에서 계약 타입 검사는 기본 타입 이름만 비교하므로(`data_type_code_to_name`이 파라미터를 버림) DECIMAL 정밀도/스케일 변경은 dbt-trino 런타임이 아니라 CI 계약 게이트가 잡는다.
+
+아직 열려 있음: 분류 하향/보존 단축(policy-breaking) 탐지, nullable/`required`/키 변경(프로파일에 없음), 카탈로그(OpenMetadata) 및 리니지 가시성, 품질/SLA 검증, AsyncAPI 참조, 라이브(Trino) 발행 게이트 증거와 라이브 스키마 비교, 승인/상태 수명주기 검사, 신선도 동일성.
 
 ## 1. 목적과 이슈 매핑
 
-| 이슈 #91 인수 기준 | 절 |
-|---|---|
-| 대표 Gold 데이터 제품에 버전이 있는 기계 판독 가능 계약이 있다 | 4.1, 4.6 |
-| 파괴적 스키마 변경이 게시 전에 거부된다 | 4.3, 4.4 |
-| 품질/SLA 기대치가 계약에 대해 검증된다 | 4.4 |
-| 계약 메타데이터가 카탈로그에서 보이고 리니지와 연결된다 | 4.5 |
-| API/이벤트/데이터 계약이 호환되지 않는 정의의 중복 없이 연관된다 | 4.7 |
-| 계약 이력과 승인이 감사 가능하다 | 4.8 |
+| 이슈 #91 인수 기준 | 절 | 상태(이 브랜치) |
+|---|---|---|
+| 대표 Gold 데이터 제품에 버전이 있는 기계 판독 가능 계약이 있다 | 4.1, 4.6 | 구현: `contracts/gold_shop.daily_revenue.json` 1.0.0(draft) |
+| 파괴적 스키마 변경이 게시 전에 거부된다 | 4.3, 4.4 | 정적 및 오프라인 빌드로 증명(계약 게이트, DuckDB의 dbt 계약). 라이브 Trino는 dbt 이미지 재빌드와 digest 갱신 전까지 미증명 |
+| 품질/SLA 기대치가 계약에 대해 검증된다 | 4.4 | 열림(품질은 계약이 아니라 dbt 테스트로 실행) |
+| 계약 메타데이터가 카탈로그에서 보이고 리니지와 연결된다 | 4.5 | 열림 |
+| API/이벤트/데이터 계약이 호환되지 않는 정의의 중복 없이 연관된다 | 4.7 | 부분(저장소 링크만, 해당 링크는 아직 없음) |
+| 계약 이력과 승인이 감사 가능하다 | 4.8 | 부분(Git/PR 이력, 승인 검사 없음) |
 
 이슈 참고 링크 정정: `github.com/datacontract/datacontract-specification` 링크는 **Data Contract Specification**이며, 그 README는 ODCS v3.1.0 출시와 함께 폐기(deprecated)되었다고 밝힌다
 (지원은 2026년 말까지 계속된다고 명시) [S1]. Open Data Contract Standard는 `github.com/bitol-io/open-data-contract-standard`에서 관리된다 [S2].
@@ -194,11 +205,11 @@ Git 이력과 풀 리퀘스트 리뷰가 감사 추적이다; `status`는 `draft
 
 ## 후속 구현 작업 (순서대로)
 
-1. `events_enriched` 계약이 있는 `contracts/`와 `scripts/ci`의 최소 구조 검증기 추가. 테스트: 잘못된 픽스처 실패.
-2. 계약 대 DDL, 계약 대 레지스트리/`resources.yaml` 검사. 테스트: 위의 부정 픽스처 실패.
-3. 이전 태그 버전에 대한 호환성 검사기. 테스트: 파괴적/추가적 픽스처.
-4. 문서 페이지와 호환성 보고서를 CI 산출물로 생성. 테스트: 산출물 존재, 수작업 편집 없음.
-5. Gold 게시 태스크에 게시 게이트 비교 연결(메달리온 Silver/Gold가 생긴 뒤). 테스트: 스키마 불일치가 차단.
+1. 완료: `events_enriched` 계약이 있는 `contracts/`와 `scripts/ci`의 최소 구조 검증기. 테스트: 잘못된 픽스처 실패.
+2. `resources.yaml` 외 완료: 계약 대 스키마 원천(Flink DDL 또는 dbt `schema.yml`), 계약 대 레지스트리. 테스트: 위의 부정 픽스처 실패.
+3. 태그가 아닌 git 베이스 ref 대비로 완료, 축소를 구분해 표시. 테스트: 파괴적/추가적/축소 픽스처.
+4. 부분: 호환성 보고서 생성(`target/contract-compat.json`). 문서 페이지 없음, CI 산출물 업로드 없음.
+5. 부분: `gold_shop.daily_revenue`가 강제 dbt 계약을 가져 드리프트 시 `dbt build`가 Gold 생성 전에 실패(오프라인 DuckDB 증명). 라이브는 dbt 이미지 재빌드와 digest 갱신 뒤 `tests/27` 필요. 라이브 Iceberg 스키마 비교는 만들지 않았다.
 6. 계약 메타데이터의 OpenMetadata 연결(활성 시). 테스트: 테이블에 계약 id/버전이 보임.
 7. CI의 상태 수명주기 및 승인 검사. 테스트: 버전 증가 없는 `active` 편집이 실패.
 
