@@ -1,4 +1,5 @@
 # D11: ArgoCD APISIX Route (beluga-platform 네임스페이스에서 관리)
+# D-GW-2 (#757): ingressClassName: apisix 필수(apisix-gateway.yaml의 IngressClass/GatewayProxy).
 ---
 apiVersion: apisix.apache.org/v2
 kind: ApisixUpstream
@@ -6,6 +7,7 @@ metadata:
   name: argocd-server
   namespace: platform-system
 spec:
+  ingressClassName: apisix
   externalNodes:
     - type: Domain
       name: argocd-server.argocd.svc.cluster.local
@@ -17,6 +19,7 @@ metadata:
   name: argocd
   namespace: platform-system
 spec:
+  ingressClassName: apisix
   http:
     - name: argocd
       match:

@@ -3,10 +3,11 @@
 # Checks that beluga-platform platform-system-network-policy.yaml is deployed and enforced by Cilium, and that every
 # gateway entry point, the SSO hairpin, the manager and the audit DB still work under it (APISIX is every
 # *.<baseDomain> entry point; recovery is the kubectl break-glass in docs/runbooks/platform-system-network-policy.md):
-#   deployment: the eleven labelled policies (eight NetworkPolicies, three CiliumNetworkPolicies) and the thirteen
+#   deployment: the ten labelled policies (seven NetworkPolicies, three CiliumNetworkPolicies; apisix-etcd-ingress
+#     left with etcd in #757) and the thirteen
 #     older unlabelled pod-scoped policies are present, and nothing else is in platform-system;
 #   start-up under the deny: every Deployment/StatefulSet pod and the manager-db instance started after
-#     default-deny-all, all Ready, no etcd/API/upstream timeout logged since (see "Log scan" below); manager-db is
+#     default-deny-all, all Ready, no API/upstream timeout logged since (see "Log scan" below); manager-db is
 #     Ready and still
 #     ContinuousArchiving; the latest internal-ca-distribution and manager-db-migrate hook Jobs ran after the deny and
 #     succeeded;
@@ -14,16 +15,17 @@
 #     APISIX without a 502/503/504; HTTP 80 answers 301; the openid-connect routes redirect to
 #     https://sso.<baseDomain>/realms/ (APISIX's discovery hairpin to itself); issuer discovery and JWKS; the manager
 #     health API and SPA;
-#   egress from real pods: APISIX -> etcd and its upstreams, not the API or the internet; manager-domain-api -> its
+#   egress from real pods: APISIX -> its upstreams, not the API or the internet (no etcd since #757: APISIX runs
+#     API-driven standalone and the ingress controller pushes its configuration to the admin API); manager-domain-api -> its
 #     DB, Keycloak, Lakekeeper, Trino, Flink, the API, api.github.com and the issuer JWKS through the gateway, not
 #     github.com, the internet or APISIX's 9080; manager-db -> SeaweedFS S3 and the API, not the internet; stand-ins
 #     carrying the selected labels for the ingress controller, the two hooks and an unlabelled pod;
 #   ingress: from `default` (a namespace without policies) APISIX 443/9080 are open (the public data plane), while
-#     etcd, the admin API, the manager, Grafana, VictoriaMetrics and manager-db are dropped;
+#     the admin API, the manager, Grafana, VictoriaMetrics and manager-db are dropped;
 #   metrics: VictoriaMetrics' grafana and cnpg (manager-db) scrape jobs are up after VictoriaMetrics restarted.
 # TCP probes follow the tests/45 rules (#586, #587): curl's telnet mode reports %{num_connects}. BLOCKED only when the
 # connect timed out (curl rc 28) with 0 connects after a finished name lookup; CONNECTED only when connects >= 1 (rc 0,
-# 28 for a server that never speaks first such as PostgreSQL or etcd, 52). A refusal (rc 7) is not a connection
+# 28 for a server that never speaks first such as PostgreSQL, 52). A refusal (rc 7) is not a connection
 # (Cilium rejects a Service with no ready backend). Anything else (exec failure rc 1, DNS failure rc 6, a slow or
 # timed-out lookup) fails the run. Real pods without curl use bash /dev/tcp or Node's net.connect, the name resolved
 # first and the connect timed inside the pod, with the same outcomes. A failed `kubectl logs` fails the run.
@@ -61,7 +63,6 @@ SET_SELECTOR="beluga.internal/policy-set=platform-system-default-deny"
 PROBE_IMAGE="curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13"
 GATEWAY_IP="${BELUGA_GATEWAY_IP:-127.0.0.1}"
 API_HOST="kubernetes.default.svc.cluster.local"
-ETCD="apisix-etcd.${NS}.svc.cluster.local"
 ADMIN="apisix-admin.${NS}.svc.cluster.local"
 GW="apisix-gateway.${NS}.svc.cluster.local"
 MGR="manager-domain-api.${NS}.svc.cluster.local"
@@ -71,18 +72,17 @@ VMHOST="victoria-metrics.${NS}.svc.cluster.local"
 MDB="manager-db-rw.${NS}.svc.cluster.local"
 KC="keycloak.iam.svc.cluster.local"
 S3="seaweedfs-s3.storage.svc.cluster.local"
-LABELLED_NP=(allow-cluster-dns apisix-egress apisix-etcd-ingress apisix-ingress-controller-egress
+LABELLED_NP=(allow-cluster-dns apisix-egress apisix-ingress-controller-egress
   manager-domain-api-egress manager-db-egress manager-db-migrate-egress default-deny-all)
 LABELLED_CNP=(platform-system-kube-apiserver-egress manager-db-kube-apiserver-egress manager-domain-api-github-egress)
 # manager-alert-intake-ingress is added in step 1 only when the Alertmanager portal receiver is on (see there).
 OLDER_NP=(apisix-admin-restrict manager-ingress manager-db-ingress victoria-metrics-ingress victoria-metrics-egress
   grafana-ingress grafana-egress vmalert-ingress vmalert-egress alertmanager-ingress alertmanager-egress)
 OLDER_CNP=(victoria-metrics-entity-egress)
-# Restart order of the runbook: least critical first, the gateway last (etcd before the data plane, which does not
-# always reconnect to a new etcd pod on its own; the controller re-pushes the routes after the data plane is back).
+# Restart order of the runbook: least critical first, the gateway last (the controller before the data plane: a new
+# APISIX pod starts with an empty in-memory configuration and the controller pushes it once the pod is listed).
 WORKLOADS=(deployment/manager-web deployment/manager-domain-api deployment/grafana deployment/alertmanager
-  deployment/vmalert statefulset/victoria-metrics deployment/apisix-etcd deployment/apisix-ingress-controller
-  deployment/apisix)
+  deployment/vmalert statefulset/victoria-metrics deployment/apisix-ingress-controller deployment/apisix)
 PROBES=("default ps-netpol-default" "${NS} ps-netpol-plain" "${NS} ps-netpol-ctl" "${NS} ps-netpol-ca"
   "${NS} ps-netpol-mig")
 PF_PID=""
@@ -316,8 +316,9 @@ check_started() { # <pod> <log pattern>
   if [[ "${pod}" == victoria-metrics-* ]]; then VM_START="${started}"; fi
 }
 GENERIC='i/o timeout|context deadline exceeded|ETIMEDOUT|EAI_AGAIN|connection timed out|Connection timed out|No route to host'
-# APISIX logs upstream timeouts of the applications themselves; only its etcd and DNS paths are this namespace's.
-APISIX_PAT='has no healthy etcd endpoint|failed to fetch data from etcd|etcd.*(timeout|timed out)|failed to query the DNS server'
+# APISIX logs upstream timeouts of the applications themselves; only its DNS path is this namespace's (no etcd path
+# since #757, the configuration arrives on the admin API).
+APISIX_PAT='failed to query the DNS server'
 for workload in "${WORKLOADS[@]}"; do
   kubectl -n "${NS}" rollout status "${workload}" --timeout=300s >/dev/null
   app="${workload#*/}"
@@ -336,7 +337,7 @@ if kubectl -n "${NS}" get objectstores.barmancloud.cnpg.io manager-db-backups >/
   exit 1
 fi
 log_success "manager-db Ready, conditions: ${conds% }."
-not_ready="$(kubectl -n "${NS}" get pods -l 'app in (apisix,apisix-etcd,apisix-ingress-controller,manager-domain-api,manager-web,grafana,victoria-metrics,vmalert,alertmanager)' \
+not_ready="$(kubectl -n "${NS}" get pods -l 'app in (apisix,apisix-ingress-controller,manager-domain-api,manager-web,grafana,victoria-metrics,vmalert,alertmanager)' \
   -o jsonpath='{range .items[*]}{.metadata.name} {.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' | awk '$2 != "True" { print $1 }')"
 if [[ -n "${not_ready}" ]]; then log_error "platform-system pods not Ready: ${not_ready//$'\n'/ }"; exit 1; fi
 for job in internal-ca-distribution manager-db-migrate; do
@@ -397,7 +398,6 @@ log_success "manager health API through the gateway: 200."
 
 log_info "4. Egress from the real pods..."
 APISIX_POD="$(newest_running "${NS}" app=apisix)"
-expect_connected "apisix -> ${ETCD}:2379" "$(bash_tcp_state "${NS}" "${APISIX_POD}" apisix "${ETCD}" 2379)"
 expect_connected "apisix -> ${KC}:8080" "$(bash_tcp_state "${NS}" "${APISIX_POD}" apisix "${KC}" 8080)"
 expect_connected "apisix -> ${MGR}:8787" "$(bash_tcp_state "${NS}" "${APISIX_POD}" apisix "${MGR}" 8787)"
 expect_connected "apisix -> ${S3}:8333" "$(bash_tcp_state "${NS}" "${APISIX_POD}" apisix "${S3}" 8333)"
@@ -435,7 +435,8 @@ probe "${NS}" ps-netpol-ctl app=apisix-ingress-controller
 probe "${NS}" ps-netpol-ca app=internal-ca-distribution
 probe "${NS}" ps-netpol-mig app=manager-db-migrate
 probe "${NS}" ps-netpol-plain
-expect_http "controller stand-in -> ${ADMIN}:9180" "$(http_code "${NS}" ps-netpol-ctl "http://${ADMIN}:9180/apisix/admin/routes")"
+# The standalone admin API serves only /apisix/admin/configs (#757); without the key it answers 401, which is enough.
+expect_http "controller stand-in -> ${ADMIN}:9180" "$(http_code "${NS}" ps-netpol-ctl "http://${ADMIN}:9180/apisix/admin/configs")"
 expect_http "controller stand-in -> ${API_HOST}:443" "$(http_code "${NS}" ps-netpol-ctl "https://${API_HOST}/version")"
 expect_blocked "controller stand-in -> ${GW}:80" "$(tcp_state "${NS}" ps-netpol-ctl "${GW}" 80)"
 expect_http "internal-ca-distribution stand-in -> ${API_HOST}:443" "$(http_code "${NS}" ps-netpol-ca "https://${API_HOST}/version")"
@@ -443,7 +444,7 @@ expect_http "internal-ca-distribution stand-in -> ${API_HOST}:443" "$(http_code 
 expect_blocked "internal-ca-distribution stand-in -> ${GW}:443" "$(tcp_state "${NS}" ps-netpol-ca "${GW}" 443)"
 expect_connected "manager-db-migrate stand-in -> ${MDB}:5432" "$(tcp_state "${NS}" ps-netpol-mig "${MDB}" 5432)"
 expect_blocked "manager-db-migrate stand-in -> ${API_HOST}:443" "$(tcp_state "${NS}" ps-netpol-mig "${API_HOST}" 443)"
-for target in "${API_HOST} 443" "${GW} 443" "${GW} 80" "${ETCD} 2379" "${VMHOST} 8428" "${MDB} 5432" "${MGR} 8787" \
+for target in "${API_HOST} 443" "${GW} 443" "${GW} 80" "${ADMIN} 9180" "${VMHOST} 8428" "${MDB} 5432" "${MGR} 8787" \
   "${KC} 8080" "1.1.1.1 443"; do
   read -r h p <<<"${target}"
   expect_blocked "unlabelled ${NS} pod -> ${h}:${p}" "$(tcp_state "${NS}" ps-netpol-plain "${h}" "${p}")"
@@ -455,7 +456,7 @@ log_info "6. Ingress from a namespace without policies..."
 probe default ps-netpol-default
 expect_connected "default -> ${GW}:443 (public data plane)" "$(tcp_state default ps-netpol-default "${GW}" 443)"
 expect_http "default -> ${GW}:80 (public data plane)" "$(http_code default ps-netpol-default "http://${GW}/")"
-for target in "${ETCD} 2379" "${ADMIN} 9180" "${MGR} 8787" "${WEB} 80" "${GRAFANA} 3000" "${VMHOST} 8428" "${MDB} 5432"; do
+for target in "${ADMIN} 9180" "${MGR} 8787" "${WEB} 80" "${GRAFANA} 3000" "${VMHOST} 8428" "${MDB} 5432"; do
   read -r h p <<<"${target}"
   expect_blocked "default -> ${h}:${p}" "$(tcp_state default ps-netpol-default "${h}" "${p}")"
 done

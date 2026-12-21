@@ -51,7 +51,7 @@ always follow that document.
 | Layer | Component | Role |
 |-------|-----------|------|
 | Cluster | k3s (v1.36 channel), Cilium, MetalLB | Kubernetes distribution, CNI, LoadBalancer |
-| Gateway | APISIX + etcd | Unifies every HTTP UI under `*.local.beluga.internal:80` |
+| Gateway | APISIX (standalone) + Ingress Controller | Unifies every HTTP UI under `*.local.beluga.internal:80` |
 | GitOps | ArgoCD | Deploys the entire workload set app-of-apps style |
 | SSO / accounts | Keycloak + OpenLDAP | Auth/group source of truth (Keycloak), account store (OpenLDAP, WRITABLE federation) |
 | Policy | OPA + OpenFGA | Central policy engine for Trino/Kafka (OPA), Lakekeeper authorization (OpenFGA) |

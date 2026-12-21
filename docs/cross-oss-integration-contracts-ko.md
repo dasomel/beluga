@@ -211,10 +211,10 @@ KubeMetal은 로컬/오프라인 백엔드이므로, 전송 전 프라이버시/
 않는다. `nfs`/`NFS`/`nfs-subdir`/`nfs-client` 어디에도 0건. 스토리지는
 누락에 의해 k3s 기본 `local-path` 프로비저너를 사용한다 — 어떤 PVC도
 `storageClassName`을 지정하지 않는다(storageClass/local-path/hostPath
-명시 설정 0건). PVC는 총 4개뿐이다: `seaweedfs-data` 5Gi
-(`01-seaweedfs.yaml:161-168`, RWO), `apisix-etcd-data` 1Gi
-(`apisix-infra.yaml:10-19`), `openldap-data` 2Gi + `openldap-config` 1Gi
-(`openldap.yaml:49-69`).
+명시 설정 0건). PVC는 총 3개뿐이다: `seaweedfs-data` 5Gi
+(`01-seaweedfs.yaml:161-168`, RWO), `openldap-data` 2Gi + `openldap-config` 1Gi
+(`openldap.yaml:49-69`). 예전 `apisix-etcd-data` 1Gi는 #757에서 etcd와 함께
+없어졌다(APISIX standalone).
 
 quota/ResourceQuota/LimitRange/xfs_quota/prjquota/diskPressure/capacity
 관련 항목은 어디에도 0건이다 — 네임스페이스 `ResourceQuota` 없음, 디스크

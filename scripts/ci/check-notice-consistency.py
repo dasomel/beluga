@@ -311,7 +311,7 @@ def self_test() -> None:
             (
                 "missing_apache_component_in_versions",
                 versions_text,
-                notice_text.replace("etcd, and others)", "etcd, GhostService, and others)"),
+                notice_text.replace("APISIX, and others)", "APISIX, GhostService, and others)"),
                 "Component 'GhostService' in NOTICE Apache-2.0 list is absent from VERSIONS.md",
             ),
             (

@@ -448,6 +448,7 @@ metadata:
   name: openmetadata
   namespace: governance
 spec:
+  ingressClassName: apisix
   externalNodes:
     - type: Domain
       name: openmetadata.governance.svc.cluster.local
@@ -459,6 +460,7 @@ metadata:
   name: openmetadata
   namespace: governance
 spec:
+  ingressClassName: apisix
   http:
     - name: openmetadata
       match:

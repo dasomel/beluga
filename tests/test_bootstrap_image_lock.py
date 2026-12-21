@@ -368,14 +368,19 @@ class UpstreamImageInventoryTests(unittest.TestCase):
         to the lock; check them here (they carry no images)."""
         text = (ROOT / "scripts/gitops/01-argocd-bootstrap.sh").read_text(encoding="utf-8")
         base = re.search(r'^APISIX_CRD_BASE="(https://[^"]+)"$', text, re.M).group(1)
-        loop = re.search(r"^for crd in ([A-Za-z ]+); do\n\s+fetch_verified \"\$\{APISIX_CRD_BASE\}/\$\{crd\}\.yaml\"",
+        # #757: 2.2.0 ships config/crd/bases/apisix.apache.org_<plural>.yaml; the list may wrap with a backslash.
+        loop = re.search(r"^for crd in ([a-z0-9 \\\n]+); do\n\s+fetch_verified "
+                         r"\"\$\{APISIX_CRD_BASE\}/apisix\.apache\.org_\$\{crd\}\.yaml\"",
                          text, re.M)
         self.assertIsNotNone(loop)
-        crds = loop.group(1).split()
-        self.assertEqual(len(crds), 7)
+        crds = loop.group(1).replace("\\", " ").split()
+        self.assertEqual(len(crds), 12)
         lock = pin.load_upstream_lock(LOCK)
-        for crd in crds:
-            self.assertIn(f"{base}/{crd}.yaml", lock)
+        urls = {f"{base}/apisix.apache.org_{crd}.yaml" for crd in crds}
+        for url in urls:
+            self.assertIn(url, lock)
+        # Every locked controller CRD is installed by the loop (no locked-but-unapplied CRD).
+        self.assertEqual({u for u in lock if "/apache/apisix-ingress-controller/" in u}, urls)
 
 
 if __name__ == "__main__":

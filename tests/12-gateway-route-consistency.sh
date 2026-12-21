@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Beluga E2E Test 12: 게이트웨이 라우트 상태 정합성 검증 (이슈 #109)
+# Beluga E2E Test 12: 게이트웨이 라우트 상태 정합성 검증 (이슈 #109, #757)
 #
-# apisix-etcd가 상태를 잃으면(재기동 등) ApisixRoute CR은 그대로인데 실제 APISIX
-# Admin API의 라우트가 0개(또는 CR보다 적음)로 남는 조용한 디싱크가 재발할 수 있다.
+# APISIX 데이터 플레인이 설정을 잃으면 ApisixRoute CR은 그대로인데 실제 APISIX의 라우트가 0개
+# (또는 CR보다 적음)로 남는 조용한 디싱크가 생긴다. 1.x+etcd 시절에는 etcd 상태 소실(#109)이 원인이었고,
+# 2.x+standalone(#757, etcd 없음)에서는 APISIX 파드 재기동 뒤 컨트롤러가 설정을 다시 밀어 넣지 못한 경우,
+# 또는 한 리소스의 잘못된 설정 때문에 컨트롤러의 전체 설정 PUT이 거부된 경우가 같은 증상을 낸다.
 # CR 선언 수와 Admin API 실측 라우트 수를 직접 대조해, 겉보기엔 컨트롤러가 Running이어도
-# 실제로는 재동기화가 멈춘 상태(이슈 #109의 근본 증상)를 탐지한다.
+# 실제로는 동기화가 멈춘 상태를 탐지한다. standalone Admin API는 /apisix/admin/configs(GET) 하나로
+# 메모리의 전체 설정을 돌려준다(/apisix/admin/routes는 없음).
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
@@ -35,7 +38,7 @@ trap 'kubectl -n "${PROBE_NS}" delete pod "${PROBE_POD}" --ignore-not-found --wa
 kubectl -n "${PROBE_NS}" run "${PROBE_POD}" --restart=Never \
   --image=curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13 \
   --labels="app=apisix-ingress-controller,beluga-test=12" \
-  --command -- sh -c "curl -s --max-time 8 -w '\n%{http_code}' -H 'X-API-KEY: ${ADMIN_KEY}' http://apisix-admin.platform-system.svc.cluster.local:9180/apisix/admin/routes" >/dev/null
+  --command -- sh -c "curl -s --max-time 8 -w '\n%{http_code}' -H 'Accept: application/json' -H 'X-API-KEY: ${ADMIN_KEY}' http://apisix-admin.platform-system.svc.cluster.local:9180/apisix/admin/configs" >/dev/null
 
 PHASE=""
 for _ in $(seq 1 30); do
@@ -62,10 +65,14 @@ if [[ "${HTTP_CODE}" != "200" ]]; then
   exit 1
 fi
 
+# standalone 응답: {"routes": [...], "routes_conf_version": N, ...}. 라우트가 하나도 없으면 "routes" 키가 없거나 빈 목록이다.
 LIVE_COUNT=$(printf '%s' "${RAW_ROUTES}" | python3 -c 'import json,sys
 try:
     d = json.load(sys.stdin)
-    print(len(d.get("list", d.get("node", {}).get("nodes", []))))
+    routes = d.get("routes") or []
+    if not isinstance(routes, list):
+        raise ValueError("routes is not a list")
+    print(len(routes))
 except Exception:
     print(-1)' 2>/dev/null || echo "-1")
 
@@ -76,7 +83,7 @@ fi
 log_info "   Admin API 실측 라우트 수: ${LIVE_COUNT}"
 
 if [[ "${LIVE_COUNT}" -lt "${CR_COUNT}" ]]; then
-  log_error "실측 라우트(${LIVE_COUNT})가 선언된 CR(${CR_COUNT})보다 적음 — 컨트롤러 재동기화가 멈춘 디싱크 상태(이슈 #109 재발 의심)"
+  log_error "실측 라우트(${LIVE_COUNT})가 선언된 CR(${CR_COUNT})보다 적음 — 컨트롤러 동기화가 멈춘 디싱크 상태(#109 유형; kubectl -n platform-system logs deploy/apisix-ingress-controller -c adc-server / -c ingress-controller 확인)"
   exit 1
 fi
 

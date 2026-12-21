@@ -2,7 +2,7 @@
 
 The two Beluga charts declare disk `emptyDir.sizeLimit` and container (including init)
 `resources.requests/limits.ephemeral-storage` for all rendered Deployments, StatefulSets,
-DaemonSets and Jobs. The current default/full/SSO union has 39 workloads, 53 containers,
+DaemonSets and Jobs. The current default/full/SSO union has 38 workloads, 52 containers,
 no DaemonSets and **no `medium: Memory` emptyDirs**. CronJobs are also covered by the checker.
 The [security render gate](../scripts/ci/check-k8s-security-baseline.py) rejects missing,
 zero/negative bounds and requests above limits; Memory-only volumes are exempt. There is
@@ -109,8 +109,7 @@ log directory reached 10.9GB (issue #401), not 4KiB.
 | `Deployment/lakehouse/lakekeeper` | — | lakekeeper=32Mi/256Mi | not sampled |
 | `Deployment/orchestration/airflow-webserver` | ca-bundle=8Mi, airflow-home=4Gi, airflow-state=2Gi, tmp=512Mi | airflow=2304Mi/7Gi; init:build-ca-bundle=16Mi/256Mi; init:copy-airflow-home=2Gi/4608Mi | 2,009,600KiB (airflow-home) |
 | `Deployment/platform-system/apisix` | conf-rw=16Mi, apisix-logs=256Mi, tmp=128Mi, client-body-temp=64Mi, proxy-temp=64Mi, fastcgi-temp=64Mi, uwsgi-temp=64Mi, scgi-temp=64Mi | apisix=64Mi/1Gi; init:init-conf=16Mi/256Mi | 60KiB (conf-rw) |
-| `Deployment/platform-system/apisix-etcd` | — | etcd=32Mi/256Mi | not sampled |
-| `Deployment/platform-system/apisix-ingress-controller` | conf-rw=16Mi | ingress-controller=32Mi/256Mi; init:wait-for-apisix-admin=16Mi/256Mi | 8KiB (conf-rw) |
+| `Deployment/platform-system/apisix-ingress-controller` | socket=16Mi, adc-tmp=64Mi | ingress-controller=32Mi/256Mi; adc-server=32Mi/256Mi | not sampled (2.2.0 layout, #757) |
 | `Deployment/platform-system/grafana` | tmp=64Mi | grafana=32Mi/256Mi | 4KiB (tmp) |
 | `Deployment/platform-system/manager-domain-api` | tmp=64Mi | domain-api=32Mi/256Mi | 4KiB (tmp) |
 | `Deployment/platform-system/manager-web` | nginx-conf=8Mi, nginx-cache=64Mi, nginx-run=8Mi | web=16Mi/256Mi | 24KiB (nginx-cache) |

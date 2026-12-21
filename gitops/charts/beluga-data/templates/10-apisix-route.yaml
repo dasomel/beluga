@@ -1,6 +1,8 @@
 # D11: APISIX Routes — narwhal ApisixUpstream + ApisixRoute 패턴
 # 각 서비스별 Upstream(externalNodes) + Route(host-based) 분리 정의
-# 모든 서비스는 *.{{ .Values.baseDomain }}:80 으로 통일 접근
+# 모든 서비스는 https://*.{{ .Values.baseDomain }} (443, HTTP 80은 301)으로 통일 접근
+# D-GW-2 (#757): APISIX Ingress Controller 2.x는 spec.ingressClassName이 apisix인 리소스만 처리한다 — 새
+# ApisixRoute/ApisixUpstream에도 반드시 넣는다(없으면 조용히 무시돼 404; check-gateway-sso.py가 검사).
 {{- $realm := "beluga" }}
 {{- if and .Values.sso .Values.sso.realm }}
   {{- $realm = .Values.sso.realm }}
@@ -30,6 +32,7 @@ metadata:
   name: trino
   namespace: analytics
 spec:
+  ingressClassName: apisix
   scheme: https
   externalNodes:
     - type: Domain
@@ -42,6 +45,7 @@ metadata:
   name: trino
   namespace: analytics
 spec:
+  ingressClassName: apisix
   http:
     - name: trino
       match:
@@ -67,6 +71,7 @@ metadata:
   name: airflow
   namespace: orchestration
 spec:
+  ingressClassName: apisix
   externalNodes:
     - type: Domain
       name: airflow.orchestration.svc.cluster.local
@@ -78,6 +83,7 @@ metadata:
   name: airflow
   namespace: orchestration
 spec:
+  ingressClassName: apisix
   http:
     - name: airflow
       match:
@@ -103,6 +109,7 @@ metadata:
   name: superset
   namespace: analytics
 spec:
+  ingressClassName: apisix
   externalNodes:
     - type: Domain
       name: superset.analytics.svc.cluster.local
@@ -114,6 +121,7 @@ metadata:
   name: superset
   namespace: analytics
 spec:
+  ingressClassName: apisix
   http:
     - name: superset
       match:
@@ -139,6 +147,7 @@ metadata:
   name: lakekeeper
   namespace: lakehouse
 spec:
+  ingressClassName: apisix
   externalNodes:
     - type: Domain
       name: lakekeeper.lakehouse.svc.cluster.local
@@ -150,6 +159,7 @@ metadata:
   name: lakekeeper
   namespace: lakehouse
 spec:
+  ingressClassName: apisix
   http:
     # D-SSO-2: Lakekeeper Iceberg REST / management / health API paths remain plugin-free with higher priority
     # Reason: API clients (Trino, Flink, automation) carry bearer tokens or need anonymous health probes;
@@ -235,6 +245,7 @@ metadata:
   name: seaweedfs-s3
   namespace: storage
 spec:
+  ingressClassName: apisix
   externalNodes:
     - type: Domain
       name: seaweedfs-s3.storage.svc.cluster.local
@@ -246,6 +257,7 @@ metadata:
   name: seaweedfs-s3
   namespace: storage
 spec:
+  ingressClassName: apisix
   http:
     - name: seaweedfs-s3
       match:
@@ -270,6 +282,7 @@ metadata:
   name: seaweedfs-filer
   namespace: storage
 spec:
+  ingressClassName: apisix
   externalNodes:
     - type: Domain
       name: seaweedfs-s3.storage.svc.cluster.local
@@ -281,6 +294,7 @@ metadata:
   name: seaweedfs-filer
   namespace: storage
 spec:
+  ingressClassName: apisix
   http:
     - name: seaweedfs-filer
       match:
@@ -343,6 +357,7 @@ metadata:
   name: flink
   namespace: streaming
 spec:
+  ingressClassName: apisix
   externalNodes:
     - type: Domain
       name: flink-cluster-rest.streaming.svc.cluster.local
@@ -354,6 +369,7 @@ metadata:
   name: flink
   namespace: streaming
 spec:
+  ingressClassName: apisix
   http:
     - name: flink
       match:

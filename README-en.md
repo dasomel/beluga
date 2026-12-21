@@ -35,7 +35,7 @@ Its goal is to demonstrate end-to-end operation with two demos: a synthetic clic
 | Layer | Components | Role |
 |-------|------------|------|
 | Cluster | k3s(v1.36 channel), Cilium, MetalLB | Kubernetes distribution, CNI, LoadBalancer |
-| Gateway | APISIX + etcd | Unifies all HTTP UIs at `*.local.beluga.internal:80` |
+| Gateway | APISIX (standalone) + Ingress Controller | Unifies all HTTP UIs at `*.local.beluga.internal:80` |
 | GitOps | ArgoCD | Deploys all workloads through app-of-apps |
 | SSO/accounts | Keycloak + OpenLDAP | Single source for authentication and groups (Keycloak), account store (OpenLDAP, WRITABLE federation) |
 | Policy | OPA + OpenFGA | Central policy engine for Trino/Kafka (OPA), Lakekeeper authorization (OpenFGA) |

@@ -75,15 +75,13 @@ EXPECTED_NP = {
         "to": [{**ns_sel("kube-system"), "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}],
         "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]}]},
     "apisix-egress": {"podSelector": {"matchLabels": {"app": "apisix"}}, "policyTypes": ["Egress"], "egress": [
-        rule(app("apisix-etcd"), 2379), rule(app("apisix"), 443), rule(app("grafana"), 3000),
+        rule(app("apisix"), 443), rule(app("grafana"), 3000),
         rule(app("manager-domain-api"), 8787), rule(app("manager-web"), 80), rule(app("keycloak", "iam"), 8080),
         rule(pod({"app.kubernetes.io/name": "argocd-server"}, "argocd"), 8080),
         rule(app("airflow", "orchestration"), 8080), rule(app("trino", "analytics"), 8443),
         rule(app("superset", "analytics"), 8088), rule(app("lakekeeper", "lakehouse"), 8181),
         rule(app("seaweedfs", "storage"), 8333, 8888), rule(app("flink-cluster", "streaming"), 8081),
         rule(app("openmetadata", "governance"), 8585)]},
-    "apisix-etcd-ingress": {"podSelector": {"matchLabels": {"app": "apisix-etcd"}}, "policyTypes": ["Ingress"],
-                            "ingress": [{"from": [app("apisix")], "ports": tcp(2379)}]},
     "apisix-ingress-controller-egress": {"podSelector": {"matchLabels": {"app": "apisix-ingress-controller"}},
                                          "policyTypes": ["Egress"], "egress": [rule(app("apisix"), 9180)]},
     "manager-domain-api-egress": {"podSelector": {"matchLabels": {"app": "manager-domain-api"}},
@@ -305,10 +303,10 @@ class PlatformSystemNetpolRender(unittest.TestCase):
                 self.assertNotIn(f"kubectl -n {NS} delete networkpolicy,ciliumnetworkpolicy --all", text)
                 steps = [m.group(1) for m in re.finditer(r"rollout restart (\S+?)`", text)]
                 self.assertEqual(steps[-1], "deployment/apisix", "APISIX restarts last")
-                for earlier in ("deployment/manager-web", "deployment/apisix-etcd",
-                                "deployment/apisix-ingress-controller"):
+                for earlier in ("deployment/manager-web", "deployment/apisix-ingress-controller"):
                     self.assertLess(steps.index(earlier), len(steps) - 1, earlier)
-                self.assertLess(text.index("delete pod"), text.index("rollout restart deployment/apisix-etcd"),
+                self.assertLess(text.index("delete pod"),
+                                text.index("rollout restart deployment/apisix-ingress-controller"),
                                 "the audit DB restarts before the gateway stack")
 
     def test_allows_apply_before_the_deny_and_workloads_after(self):
@@ -325,7 +323,7 @@ class PlatformSystemNetpolRender(unittest.TestCase):
                         self.assertGreater(wave(doc), deny, f"{doc['metadata']['name']} starts under the deny")
 
     def test_workloads_are_selected_and_api_users_exact(self):
-        expected = {"apisix": "apisix", "apisix-etcd": "apisix-etcd",
+        expected = {"apisix": "apisix",
                     "apisix-ingress-controller": "apisix-ingress-controller", "manager-domain-api": "manager-domain-api",
                     "manager-web": "manager-web", "victoria-metrics": "victoria-metrics", "grafana": "grafana",
                     "vmalert": "vmalert", "alertmanager": "alertmanager",
@@ -344,7 +342,7 @@ class PlatformSystemNetpolRender(unittest.TestCase):
                     spec = tpl["spec"]
                     self.assertFalse(spec.get("hostNetwork"), f"{name}: hostNetwork bypasses pod policy")
                     # An API client here runs on a dedicated ServiceAccount (the RBAC that makes it one) or is
-                    # pointed at the API explicitly; apisix and apisix-etcd mount the default SA's token unused.
+                    # pointed at the API explicitly; apisix mounts the default SA's token unused.
                     text = json.dumps(spec)
                     if spec.get("serviceAccountName") or "KUBE_API_URL" in text or "kubernetes.default" in text:
                         api_users.add(name)
