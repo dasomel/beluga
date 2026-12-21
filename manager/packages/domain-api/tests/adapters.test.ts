@@ -11,6 +11,7 @@ import type { ServiceAdapter } from "../src/adapters/types.js";
 import { errorResponseSchema, listResponseSchema } from "../src/schema/envelope.js";
 import { serviceSchema } from "../src/schema/service.js";
 import { services } from "../src/stub-data/services.js";
+import { resolvedFixtures, withCompatibility } from "./helpers/compat.js";
 
 const listSchema = listResponseSchema(serviceSchema, "ServiceListResponseAdapterTest");
 
@@ -25,7 +26,7 @@ function failing(base: ServiceAdapter, method: "getMetadata" | "getVersion" | "g
 test("스텁 레지스트리는 stub-data를 인터페이스를 통해 그대로(순서 포함) 돌려준다", async () => {
   const listed = await createStubRegistry().listServices();
 
-  expect(listed).toEqual(services);
+  expect(listed).toEqual(resolvedFixtures(services));
 });
 
 test("getService는 id로 조회하고 없으면 undefined를 반환한다", async () => {
@@ -62,7 +63,7 @@ test.each(["getMetadata", "getVersion", "getHealth"] as const)(
     expect(listed).toHaveLength(services.length);
     expect(listed[0]).toMatchObject({ id: "svc-trino", name: "Trino", type: "trino", status: "unknown", version: null });
     expect(() => serviceSchema.parse(listed[0])).not.toThrow();
-    expect(listed.slice(1)).toEqual(services.slice(1));
+    expect(listed.slice(1)).toEqual(resolvedFixtures(services.slice(1)));
   },
 );
 
@@ -95,7 +96,7 @@ test("응답이 없는 어댑터는 주입된 deadline 후 unknown으로 낮아�
   const listed = await registry.listServices();
 
   expect(listed[0]).toMatchObject({ id: "svc-trino", status: "unknown", endpoint: null });
-  expect(listed.slice(1)).toEqual(services.slice(1));
+  expect(listed.slice(1)).toEqual(resolvedFixtures(services.slice(1)));
   expect(console.error).toHaveBeenCalledWith(expect.stringContaining("svc-trino"), expect.any(AdapterTimeoutError));
 });
 
@@ -119,6 +120,7 @@ test("getService도 실패/타임아웃 시 unknown으로 낮추고 신선한 �
   const svc = await new ServiceAdapterRegistry([hanging], 20).getService("svc-trino");
 
   expect(svc).toMatchObject({ status: "unknown", lastCheckedAt: "1970-01-01T00:00:00.000Z", staleAfterMs: 0 });
+  expect(svc?.keyMetrics).toEqual([{ name: "Compatibility", value: "unknown", unit: null }]);
   expect(() => serviceSchema.parse(svc)).not.toThrow();
 });
 
@@ -132,7 +134,7 @@ test("어댑터가 반환한 여분/충돌 키는 Service에 새지 않고 ident
 
   const svc = await new ServiceAdapterRegistry([evil]).getService("svc-trino");
 
-  expect(svc).toEqual(services[0]);
+  expect(svc).toEqual(withCompatibility(services[0]!));
   expect(Object.keys(svc!)).not.toContain("secret");
   expect(Object.keys(svc!)).not.toContain("token");
 });
@@ -149,4 +151,70 @@ test("query-context: Trino 어댑터가 실패하면 404가 아니라 503 SERVIC
   // 알 수 없는 자산은 Trino 상태와 무관하게 여전히 404다.
   const missing = await app.request("/api/v1/data-assets/nope/query-context");
   expect(missing.status).toBe(404);
+});
+
+// #258: support-matrix verdict through the existing keyMetrics field; status is never touched.
+const compat = (svc: { keyMetrics: { name: string; value: string }[] } | undefined) =>
+  svc?.keyMetrics.filter((metric) => metric.name === "Compatibility").map((metric) => metric.value);
+
+test("어댑터 실패 폴백은 Compatibility unknown이고 status는 폴백의 unknown 그대로다", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const registry = new ServiceAdapterRegistry([failing(createStubAdapter(services[0]!), "getHealth")]);
+  const svc = await registry.getService("svc-trino");
+
+  expect(svc).toMatchObject({ status: "unknown", version: null, capabilities: [] });
+  expect(svc?.keyMetrics).toEqual([{ name: "Compatibility", value: "unknown", unit: null }]);
+  expect(() => serviceSchema.parse(svc)).not.toThrow();
+});
+
+test("지원 범위 밖 버전은 unsupported로 보고되지만 health status는 바뀌지 않는다", async () => {
+  const kafka = services.find((svc) => svc.id === "svc-kafka")!;
+  const trino = services.find((svc) => svc.id === "svc-trino")!;
+  const registry = new ServiceAdapterRegistry([
+    createStubAdapter({ ...kafka, version: "3.9.1" }),
+    createStubAdapter({ ...trino, version: "484" }),
+  ]);
+  const [k, t] = await registry.listServices();
+
+  expect(k).toMatchObject({ status: "degraded", version: "3.9.1" });
+  expect(compat(k)).toEqual(["unsupported"]);
+  expect(t).toMatchObject({ status: "healthy", version: "484" });
+  expect(compat(t)).toEqual(["unsupported"]);
+});
+
+test("매트릭스 항목이 없거나 버전이 null이면 unknown이고 capability는 그대로다", async () => {
+  const registry = new ServiceAdapterRegistry(
+    [createStubAdapter(services[0]!), createStubAdapter(services.find((svc) => svc.id === "svc-kubernetes")!)], undefined, []);
+  const [trino, kube] = await registry.listServices();
+
+  expect(compat(trino)).toEqual(["unknown"]);
+  expect(trino?.capabilities).toEqual(services[0]!.capabilities);
+  expect(compat(kube)).toEqual(["unknown"]);
+  expect(kube?.status).toBe("unknown");
+});
+
+test("최소 버전을 충족하지 못한 capability는 제거되고 나머지는 유지된다", async () => {
+  const trino = services[0]!;
+  const matrix = [{
+    serviceId: "svc-trino", versionsMd: { row: "Trino" }, pinned: "483", tested: ["483"],
+    supported: { min: "480" }, capabilities: { "query.execute": { min: "470" }, "catalog.list": { min: "490" }, "schema.browse": {} },
+  }];
+  const svc = await new ServiceAdapterRegistry([createStubAdapter(trino)], undefined, matrix).getService("svc-trino");
+
+  expect(svc?.capabilities).toEqual(["query.execute", "schema.browse"]);
+  expect(svc?.status).toBe(trino.status);
+  expect(compat(svc)).toEqual(["supported"]);
+});
+
+test("어댑터가 보낸 Compatibility 지표는 버려지고 registry 판정 하나만 남는다", async () => {
+  const base = createStubAdapter({ ...services[0]!, keyMetrics: [{ name: "CPU", value: "1", unit: "m" }] });
+  const spoof: ServiceAdapter = {
+    ...base,
+    getMetadata: async () => ({ ...(await base.getMetadata()), keyMetrics: [
+      { name: "CPU", value: "1", unit: "m" }, { name: "Compatibility", value: "supported", unit: null }] }),
+    getVersion: async () => "1.0.0",
+  };
+  const svc = await new ServiceAdapterRegistry([spoof]).getService("svc-trino");
+
+  expect(svc?.keyMetrics).toEqual([{ name: "CPU", value: "1", unit: "m" }, { name: "Compatibility", value: "unsupported", unit: null }]);
 });

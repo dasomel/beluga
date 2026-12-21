@@ -2,6 +2,8 @@
 // 이슈 #43 범위: 실제 Kafka/Flink/Iceberg/Trino/Airflow/Kubernetes API 호출은 여기 없다
 // (#41/#42의 어댑터 작업). 이 배열은 계약(스키마) 자체를 지금 검증/테스트하기 위한
 // 손으로 작성한 가짜 데이터다 — 실제 배포 버전/헬스가 아니다.
+// #258: non-null `version` values equal the VERSIONS.md pins in compat/supportMatrix.ts
+// (enforced by manager/tests/support-matrix-drift.test.ts); null keeps the `unknown` path visible.
 import { serviceSchema, type Service } from "../schema/service.js";
 
 export const services: Service[] = serviceSchema.array().parse([
@@ -25,7 +27,7 @@ export const services: Service[] = serviceSchema.array().parse([
     id: "svc-airflow",
     name: "Airflow",
     type: "airflow",
-    version: "3.2.0",
+    version: "3.3.0",
     status: "healthy",
     endpoint: "https://airflow.local.beluga.internal",
     capabilities: ["dag.list", "dagrun.list"],
@@ -41,7 +43,7 @@ export const services: Service[] = serviceSchema.array().parse([
     id: "svc-iceberg",
     name: "Iceberg (Lakekeeper Catalog)",
     type: "iceberg",
-    version: "0.9.0",
+    version: "v0.13.1",
     status: "healthy",
     endpoint: "https://catalog.local.beluga.internal",
     capabilities: ["catalog.list", "table.metadata"],
@@ -57,7 +59,7 @@ export const services: Service[] = serviceSchema.array().parse([
     id: "svc-kafka",
     name: "Kafka",
     type: "kafka",
-    version: "3.9.1",
+    version: "4.3.0",
     status: "degraded",
     // 브로커 프로토콜만 노출하고 unified HTTPS 도메인 레지스트리(AGENTS.md)에는 없다.
     endpoint: null,
@@ -74,7 +76,7 @@ export const services: Service[] = serviceSchema.array().parse([
     id: "svc-flink",
     name: "Flink",
     type: "flink",
-    version: "2.1.0",
+    version: "1.20.0",
     status: "stale",
     endpoint: null,
     capabilities: ["job.list", "job.metrics"],

@@ -1,3 +1,5 @@
+import { evaluateCompatibility, type CompatibilityVerdict } from "../compat/evaluate.js";
+import { SUPPORT_MATRIX, supportEntryFor, type SupportMatrixEntry } from "../compat/supportMatrix.js";
 import type { Service } from "../schema/service.js";
 import { SUPPORTED_ADAPTER_CONTRACT_VERSIONS, type ServiceAdapter } from "./types.js";
 
@@ -39,12 +41,21 @@ interface Entry {
 // 폴백은 "방금 확인했다"고 주장하지 않는다: epoch + staleAfterMs 0.
 const NEVER_CHECKED_AT = new Date(0).toISOString();
 
+// #258: the registry reports the support-matrix verdict through the existing keyMetrics field
+// (no new Service field). It never changes `status`: compatibility and health are independent.
+export const COMPATIBILITY_METRIC = "Compatibility";
+
+function compatibilityMetric(verdict: CompatibilityVerdict): Service["keyMetrics"][number] {
+  return { name: COMPATIBILITY_METRIC, value: verdict, unit: null };
+}
+
 export class ServiceAdapterRegistry {
   private readonly entries = new Map<string, Entry>();
 
   constructor(
     adapters: readonly ServiceAdapter[] = [],
     private readonly timeoutMs: number = DEFAULT_ADAPTER_TIMEOUT_MS,
+    private readonly supportMatrix: readonly SupportMatrixEntry[] = SUPPORT_MATRIX,
   ) {
     for (const adapter of adapters) {
       this.register(adapter);
@@ -85,6 +96,7 @@ export class ServiceAdapterRegistry {
         Promise.all([adapter.getMetadata(), adapter.getVersion(), adapter.getHealth()]))();
       fetched.catch(() => {}); // 타임아웃 이후의 늦은 reject가 unhandled가 되지 않게 한다.
       const [metadata, version, health] = await Promise.race([fetched, deadline]);
+      const compat = evaluateCompatibility(supportEntryFor(id, this.supportMatrix), version);
       // 필드를 명시적으로 고른다: 어댑터가 반환한 여분의 키는 응답에 새지 않고 identity도 덮어쓸 수 없다.
       return {
         id,
@@ -93,11 +105,16 @@ export class ServiceAdapterRegistry {
         version,
         status: health.status,
         endpoint: metadata.endpoint,
-        capabilities: metadata.capabilities,
+        // Capabilities whose matrix minimum the detected version does not meet are withheld.
+        capabilities: metadata.capabilities.filter((capability) => !compat.gatedCapabilities.includes(capability)),
         capabilityCategories: metadata.capabilityCategories,
         namespace: metadata.namespace,
         workloadRef: metadata.workloadRef,
-        keyMetrics: metadata.keyMetrics,
+        // The registry owns this metric: an adapter-supplied one with the same name is dropped.
+        keyMetrics: [
+          ...metadata.keyMetrics.filter((metric) => metric.name !== COMPATIBILITY_METRIC),
+          compatibilityMetric(compat.verdict),
+        ],
         dependencies: metadata.dependencies,
         lastCheckedAt: health.lastCheckedAt,
         staleAfterMs: health.staleAfterMs,
@@ -116,7 +133,7 @@ export class ServiceAdapterRegistry {
         capabilityCategories: [],
         namespace: null,
         workloadRef: null,
-        keyMetrics: [],
+        keyMetrics: [compatibilityMetric("unknown")],
         dependencies: [],
         lastCheckedAt: NEVER_CHECKED_AT,
         staleAfterMs: 0,
