@@ -117,6 +117,7 @@ Trino coordinator, Keycloak, Lakekeeper, APISIX, Flink JobManager; Kafka has 3 b
 
 ### 4.4 Rollback criteria and procedure
 
+- **PostgreSQL 18 is fresh-install only (#757).** `postgres-main`, `manager-db` and every other CNPG Cluster now name a PostgreSQL 18.7 `imageName`. A Cluster whose PGDATA was initialised by PostgreSQL 17 cannot start on that image, and ArgoCD selfHeal applies the new `imageName` to any existing cluster as soon as the change reaches `main`. Existing clusters must be rebuilt (`vagrant destroy` / `up`) or upgraded by a `pg_upgrade` or dump/restore procedure, which this repository does not have yet. Do not sync this change onto a cluster with PostgreSQL 17 data you need.
 - **Trigger (Proposed):** any of: Application not `Healthy` after the agreed settle time; any hook Job `Failed`; `tests/run-all.sh` failing; `make drift-live` exit 1; data-path check failing (rows still flowing Kafka to Iceberg, Trino query returns).
 - **Stateless/Git-managed:** `git revert` of the upgrade commit and push; then hard refresh. Not `argocd app rollback` [S3]. Confirm the push happened (G5).
 - **Stateful with schema migration (Lakekeeper, Airflow, Superset, OpenMetadata, Keycloak):** whether the migration is reversible is **not verified**; rollback = restore the pre-upgrade database checkpoint, then revert the image.

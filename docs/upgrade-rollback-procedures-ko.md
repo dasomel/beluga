@@ -119,6 +119,7 @@ Trino 코디네이터, Keycloak, Lakekeeper, APISIX, Flink JobManager는 레플�
 
 ### 4.4 롤백 기준 및 절차
 
+- **PostgreSQL 18은 신규 설치 전용이다(#757).** `postgres-main`, `manager-db`와 다른 모든 CNPG Cluster가 이제 PostgreSQL 18.7 `imageName`을 쓴다. PostgreSQL 17이 초기화한 PGDATA를 가진 Cluster는 이 이미지로 기동할 수 없고, 변경이 `main`에 들어가는 즉시 ArgoCD selfHeal이 기존 클러스터에도 새 `imageName`을 적용한다. 기존 클러스터는 재구축(`vagrant destroy` / `up`)하거나 `pg_upgrade` 또는 덤프/복원 절차로 올려야 하는데, 이 저장소에는 그 절차가 아직 없다. 필요한 PostgreSQL 17 데이터가 있는 클러스터에는 이 변경을 동기화하지 않는다.
 - **트리거(Proposed):** 다음 중 하나: 합의된 안정화 시간 이후에도 Application이 `Healthy`가 아님. 훅 Job이 `Failed`. `tests/run-all.sh` 실패. `make drift-live` 종료 코드 1. 데이터 경로 검사 실패(행이 여전히 Kafka에서 Iceberg로 흐르는지, Trino 쿼리가 결과를 반환하는지).
 - **스테이트리스/Git 관리:** 업그레이드 커밋을 `git revert`하고 푸시한 뒤 hard refresh한다. `argocd app rollback`은 쓰지 않는다 [S3]. 푸시가 실제로 되었는지 확인한다(G5).
 - **스키마 마이그레이션이 있는 상태 저장(Lakekeeper, Airflow, Superset, OpenMetadata, Keycloak):** 마이그레이션이 되돌릴 수 있는지는 **확인되지 않았다**. 롤백 = 업그레이드 전 데이터베이스 체크포인트를 복원한 뒤 이미지를 되돌린다.

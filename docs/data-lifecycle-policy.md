@@ -12,9 +12,10 @@ Refs issue #18 ("Define data retention, purge, and Iceberg lifecycle policies").
 > [Owner decisions](#owner-decisions).
 
 Component versions follow [`VERSIONS.md`](../VERSIONS.md): Kafka 4.3.0 (Strimzi 1.1.0), Debezium 3.6.1.Final,
-PostgreSQL 17.6 (CNPG 1.30.0), SeaweedFS 4.41, Lakekeeper v0.13.1, Flink 1.20.0, Trino 483, Airflow 3.3.0, OpenMetadata 1.13.3.
-Upstream values were read from the docs for those versions where a versioned page exists (Kafka 4.3, Trino 483, PostgreSQL 17,
-Flink 1.20, CNPG v1.30.0, Lakekeeper v0.13.1 tag). Iceberg, OpenMetadata, and SeaweedFS pages are unversioned/`latest`;
+PostgreSQL 18.7 (CNPG 1.30.2), SeaweedFS 4.57, Lakekeeper v0.15.1, Flink 1.20.0, Trino 483, Airflow 3.3.0, OpenMetadata 1.13.3.
+Upstream values were read from the docs for the versions pinned when this policy was written, where a versioned page exists (Kafka 4.3, Trino 483, PostgreSQL 17,
+Flink 1.20, CNPG v1.30.0, Lakekeeper v0.13.1 tag); the #757 refresh (PostgreSQL 18.7, CNPG 1.30.2, SeaweedFS 4.57,
+Lakekeeper v0.15.1) did not re-read them, so the section headings and S-sources below keep the versions actually read. Iceberg, OpenMetadata, and SeaweedFS pages are unversioned/`latest`;
 re-verify against the pinned version before implementing.
 
 ## 1. Retention classes

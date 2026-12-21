@@ -127,7 +127,7 @@ clickstreamGen:
   ciliumFqdnEgress: true
 
 lakekeeper:
-  image: "quay.io/lakekeeper/catalog:v0.15.1@sha256:22dcb6044c106a962c242b70051bd226bd50c9134c763121d8713c37fe9a70ec"  # 2026-08-10 docker manifest inspect로 amd64+arm64 실존 확인
+  image: "quay.io/lakekeeper/catalog:v0.15.1@sha256:22dcb6044c106a962c242b70051bd226bd50c9134c763121d8713c37fe9a70ec"  # #757: 2026-12-21 레지스트리 인덱스로 amd64+arm64 확인
   port: 8181
   # D-PGMEM-2: postgres-main 메모리 예산(tests/test_postgres_memory_budget.py)이 read+write 합계를 센다.
   pgPool:
