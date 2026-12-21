@@ -129,3 +129,27 @@ groups:
       summary: Container {{ $labels.namespace }}/{{ $labels.pod }}/{{ $labels.container }} restarting
       description: Container start time changed at least three times in 30m ({{ $value }}). Inspect previous logs and OOM events. Only allowlisted chart Deployment/StatefulSet pod names are covered; Jobs are excluded.
       runbook_url: https://github.com/dasomel/beluga/blob/main/docs/monitoring-alerting-coverage.md
+  # D-ALERT-36 (#14): ArgoCD Application sync and health, from argocd_app_info (job argocd-application-controller,
+  # already scraped). No Application names: Kakao and future profiles have their own. `max by (namespace, name,
+  # project)` keeps one series per Application, because ArgoCD 3.5 puts operation, autosync_enabled and the other
+  # status label into the series identity, so a sync retry, a break-glass pause or a Progressing flap would
+  # otherwise restart the `for` timer (12 series for 3 Applications seen live). Warning only, Degraded included:
+  # the component alerts carry the critical pages. Cost: an authorised break-glass pause over 30m warns; escape: silence it.
+  - alert: ArgoCDAppOutOfSync
+    expr: max by (namespace, name, project) (argocd_app_info{job="argocd-application-controller",sync_status!="Synced"}) == 1
+    for: 30m
+    labels:
+      severity: warning
+    annotations:
+      summary: ArgoCD Application {{ $labels.name }} not Synced for 30m
+      description: Application {{ $labels.namespace }}/{{ $labels.name }} (project {{ $labels.project }}) has been OutOfSync or Unknown for 30m, so the cluster no longer matches Git. Expected during an authorised break-glass with auto-sync paused; otherwise check the sync operation, repo-server reachability of the Git source and selfHeal reverts.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/gitops-state-recovery.md#symptoms-and-alerts
+  - alert: ArgoCDAppUnhealthy
+    expr: max by (namespace, name, project) (argocd_app_info{job="argocd-application-controller",health_status=~"Degraded|Missing|Unknown"}) == 1
+    for: 15m
+    labels:
+      severity: warning
+    annotations:
+      summary: ArgoCD Application {{ $labels.name }} Degraded, Missing or Unknown for 15m
+      description: Application {{ $labels.namespace }}/{{ $labels.name }} (project {{ $labels.project }}) has reported health Degraded, Missing or Unknown for 15m (Progressing and Suspended are excluded). Find the unhealthy resource in the Application status and check the matching component alert; a Missing resource usually means a failed or pruned sync.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/gitops-state-recovery.md#symptoms-and-alerts

@@ -28,6 +28,44 @@ GitOps 상태 손실은 실행한 적이 없다.** 증거가 있는 경로는 �
 | C | Secret `beluga-credentials`를 잃음(클러스터 정상) | **실행하지 않음**; 즉흥으로 하지 않는다 |
 | D | 클러스터 전체나 호스트를 잃음 | Git에서 재구축은 가능(2026-12-18/19 관찰); 호스트 밖에 복사된 것이 없어 **모든 데이터와 자격 증명을 잃는다** |
 
+## 증상과 경보
+
+vmalert 규칙 두 개(D-ALERT-36, [모니터링 커버리지](../monitoring-alerting-coverage-ko.md))가 `argocd_app_info`(job
+`argocd-application-controller`)로 모든 ArgoCD Application을 이름 지정 없이 감시하므로 Kakao Application도 포함된다. 둘 다
+`warning`이며 이 절로 연결된다(경보의 `runbook_url`은 영문판의 `#symptoms-and-alerts` 절).
+
+| 경보 | 발생 조건 | 첫 해석 |
+|---|---|---|
+| `ArgoCDAppOutOfSync` | Application이 30분 동안 `OutOfSync` 또는 `Unknown` | 클러스터가 Git과 다르거나 ArgoCD가 비교하지 못함 |
+| `ArgoCDAppUnhealthy` | 헬스가 15분 동안 `Degraded`, `Missing`, `Unknown`(`Progressing`, `Suspended`는 제외) | Application의 리소스가 실패하거나 없음 |
+
+먼저 읽기 전용으로 확인한다:
+
+```bash
+kubectl -n argocd get applications.argoproj.io
+kubectl -n argocd get application <name> -o jsonpath='{.status.sync.status} {.status.health.status} {.status.operationState.phase}{"\n"}{.status.conditions}{"\n"}'
+kubectl -n argocd get application <name> -o jsonpath='{range .status.resources[*]}{.health.status} {.kind}/{.namespace}/{.name}{"\n"}{end}' | grep -E '^(Degraded|Missing|Unknown|Progressing) '
+make drift-live
+```
+
+- **승인된 break-glass 중에는 예상된 경보다.** 자동 동기화를 멈춘 동안([break-glass 런북](gitops-break-glass-ko.md))
+  `beluga-root`는 라이브 자식 Application이 Git과 달라 `OutOfSync`이고, 대역 외 변경이 들어가면 멈춘 자식도 그렇다. 따라서
+  30분이 넘는 일시 중지는 `ArgoCDAppOutOfSync`를 발생시키며 이는 예상된 것이다. break-glass 기록에 경보를 적고, 원하면 기록의
+  만료까지 Alertmanager에서 silence한다. 그 런북 6단계(모든 Application `Synced`) 뒤 한 스크레이프 안에 해소된다. 열린
+  break-glass 기록이 없다면 미승인 드리프트나 실패하는 동기화로 다룬다.
+- **`Unknown` 동기화**는 ArgoCD가 비교하지 못했다는 뜻이다: `.status.conditions`에서 `ComparisonError`를 찾는다. 흔한 원인은
+  클러스터 변경이 아니라 repo-server가 `https://github.com/dasomel/beluga.git`에 닿지 못하는 것(DNS나 egress)이다.
+- **자동 동기화가 켜진 채 `OutOfSync`**면 동기화가 계속 실패하거나 재시도 중이다: `.status.operationState.message`를 읽는다.
+- **`Degraded`/`Missing`**은 `.status.resources`의 리소스를 가리킨다. 해당 컴포넌트 경보(예: Flink, 인증서 경보)가 보통 더 자세하고
+  critical 심각도를 갖는다. 동기화 뒤 `Missing`은 보통 적용 실패나 prune을 뜻한다.
+- **ArgoCD 자체가 다운.** application controller가 돌지 않거나 스크레이프되지 않으면 `argocd_app_info` 시리즈가 사라져 **두 경보
+  모두 발생할 수 없다**(의도적으로 `absent()` 규칙이 없다). 이를 덮는 것은 `ScrapeTargetDown`(`up{job="argocd-application-controller"} == 0`,
+  10분)뿐이며, 아래 시나리오 B로 넘어간다.
+- 삭제된 Application도 시리즈를 잃고 경보를 내지 않는다. `kubectl -n argocd get applications`를 `gitops/apps/`와 비교한다(시나리오 B).
+
+증거: 정적 계약과 2026-12-21 라이브 시리즈 읽기 전용 조회(위 레이블; 직전 이틀 동안 발생했을 에피소드 없음). 경보가 실제로
+발생하는 것은 보지 못했다.
+
 ## A. 호스트가 kubeconfig를 잃음
 
 작업 사본에서 `bash scripts/kubeconfig.sh`를 실행한다: `vagrant ssh`로 `master-1`의 `/etc/rancher/k3s/k3s.yaml`을 가져와 노드 IP로

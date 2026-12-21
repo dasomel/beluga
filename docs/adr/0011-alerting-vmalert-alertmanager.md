@@ -77,7 +77,7 @@ and Alertmanager over Grafana-managed evaluation. ADR-0010 is occupied; use 0011
   alert (same label selector, no size filter) and test 31 are backstops. Test 31
   requires a selected capacity >1 GiB per node and prints devices. Escape:
   node-exporter with mountpoint labels. Alert names remain stable.
-  `NodeRootFilesystemMetricAbsent` warns after 15m; there are 26 rule entries total (18 before the D-ALERT-29 Flink freshness pair, 20 before D-ALERT-30, 21 before the D-ALERT-31 kubelet eviction alert, 22 before the D-ALERT-33 backup copy alert, 23 before the D-ALERT-35 certificate alerts)
+  `NodeRootFilesystemMetricAbsent` warns after 15m; there are 28 rule entries total (18 before the D-ALERT-29 Flink freshness pair, 20 before D-ALERT-30, 21 before the D-ALERT-31 kubelet eviction alert, 22 before the D-ALERT-33 backup copy alert, 23 before the D-ALERT-35 certificate alerts, 26 before the D-ALERT-36 ArgoCD alerts)
   across 14 scrape jobs (13 before D-ALERT-33; the `seaweedfs-backup-sync` job exists only while the backup copy is enabled);
   keep kubelet volume stats and node/pod resource CPU/memory (plus
   `container_start_time_seconds` for Flink restart detection, D-ALERT-21)
@@ -219,6 +219,17 @@ and Alertmanager over Grafana-managed evaluation. ADR-0010 is occupied; use 0011
   `ScrapeTargetDown` and test 31). Escape: tune the values in the rule file and the checker together. Evidence:
   `check-alerting-pipeline.py`, `tests/test_alerting_pipeline_contract.py`, `vmalert -dryRun`, read-only live queries of
   the expressions (no series); loaded only after the `beluga-platform` sync, firing not verified.
+- **D-ALERT-36 — ArgoCD Application alerts (2026-12-21, #14).** `argocd_app_info` (job `argocd-application-controller`)
+  was scraped but unused. `pipeline.yml` adds `ArgoCDAppOutOfSync`
+  (`max by (namespace, name, project) (argocd_app_info{job="argocd-application-controller",sync_status!="Synced"}) == 1`,
+  `30m`, warning) and `ArgoCDAppUnhealthy` (same aggregation over `health_status=~"Degraded|Missing|Unknown"`, `15m`,
+  warning), linked to the GitOps-state runbook section `#symptoms-and-alerts`. No Application name is matched. The
+  aggregation keeps the `for` timer across changes of `operation`, `autosync_enabled` and the other status label, which
+  ArgoCD v3.5.0 puts into the series identity. Degraded stays warning: Application health aggregates a whole chart and
+  the component alerts carry the critical pages. Cost: an authorised break-glass pause over 30m fires; a down controller
+  removes the series (left to `ScrapeTargetDown`). Escape: a critical tier after measured episodes. Evidence and the
+  live replay: [coverage](../monitoring-alerting-coverage.md#argocd-application-alerts-2026-12-21-14); loaded only after
+  the `beluga-platform` sync, firing not verified.
 
 ## Node safeguards follow-up (#45 / #408)
 
@@ -231,7 +242,7 @@ fail closed. No fake in-cluster clock-reference rule, component or RBAC is added
 Costs, escape hatches, verified upstream metric names, inferred deployment support
 and live confirmation requirements are recorded in the
 [coverage and operator response](../monitoring-alerting-coverage.md#node-memory-restarts-and-clock-checks-2026-11-16-45--408).
-26 rules total since D-ALERT-35 ([certificate alerts](../monitoring-alerting-coverage.md#certificate-alerts-2026-12-08-47), [backup copy freshness](../monitoring-alerting-coverage.md#backup-copy-freshness-alert-2026-12-02-5), [pod eviction](../monitoring-alerting-coverage.md#pod-eviction-alert-2026-11-30-408), [data freshness](../monitoring-alerting-coverage.md#data-freshness-flink-checkpoint-alerts-2026-11-28)); static checks do not establish live evaluation or external notification.
+28 rules total since D-ALERT-36 ([ArgoCD Application alerts](../monitoring-alerting-coverage.md#argocd-application-alerts-2026-12-21-14), [certificate alerts](../monitoring-alerting-coverage.md#certificate-alerts-2026-12-08-47), [backup copy freshness](../monitoring-alerting-coverage.md#backup-copy-freshness-alert-2026-12-02-5), [pod eviction](../monitoring-alerting-coverage.md#pod-eviction-alert-2026-11-30-408), [data freshness](../monitoring-alerting-coverage.md#data-freshness-flink-checkpoint-alerts-2026-11-28)); static checks do not establish live evaluation or external notification.
 
 ## Verification and remaining decisions
 

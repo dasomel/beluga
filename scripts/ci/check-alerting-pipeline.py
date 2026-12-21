@@ -36,6 +36,8 @@ METRICS = {
     # D-ALERT-35 (#47): cert-manager v1.21.1 controller metrics, measured live 2026-12-08.
     'certmanager_certificate_ready_status', 'certmanager_certificate_renewal_timestamp_seconds',
     'certmanager_certificate_not_after_timestamp_seconds',
+    # D-ALERT-36 (#14): ArgoCD v3.5.0 application controller info metric, measured live 2026-12-21.
+    'argocd_app_info',
 }
 # D-ALERT-10: deliberately bounded lexer rejects unreviewed metric/function names.
 # Cost: new PromQL syntax needs a reviewed extension; escape: use a real offline evaluator.
@@ -44,10 +46,14 @@ OPERATORS = {'and', 'or', 'unless', 'bool'}
 FLINK_ALERTS = {'FlinkNoRunningJobs', 'FlinkJobManagerRestarting', 'FlinkCheckpointsStalled', 'FlinkCheckpointsFailing',
                 'FlinkJobMissing'}
 CERT_ALERTS = {'CertificateNotReady', 'CertificateRenewalOverdue', 'CertificateExpiringSoon'}
+ARGOCD_ALERTS = {'ArgoCDAppOutOfSync', 'ArgoCDAppUnhealthy'}
+# D-ALERT-36: the ArgoCD alerts link one section of the GitOps runbook; the heading must exist there.
+ARGOCD_RUNBOOK = '/docs/runbooks/gitops-state-recovery.md#symptoms-and-alerts'
+ARGOCD_RUNBOOK_HEADING = '## Symptoms and alerts'
 ALERTS = {'NodeRootFilesystemMetricAbsent', 'NodeRootFilesystemLow', 'DataFilesystemLow', 'ReplicationSlotRetainedWALHigh',
           'ReplicationSlotInactive', 'PgWalDirectoryLarge', 'WalArchiveBacklog',
           'ScrapeTargetDown', 'Watchdog', 'NodeMemoryLow', 'NodeMemoryMetricsMissing', 'ContainerRestartingFrequently',
-          'KubeletPodEvictions', 'BackupCopySyncStalled'} | FLINK_ALERTS | CERT_ALERTS
+          'KubeletPodEvictions', 'BackupCopySyncStalled'} | FLINK_ALERTS | CERT_ALERTS | ARGOCD_ALERTS
 # Alerts shipped as a warning + critical pair; every other alert has exactly one rule.
 TWO_TIER_ALERTS = {'NodeRootFilesystemLow', 'DataFilesystemLow', 'ReplicationSlotRetainedWALHigh', 'NodeMemoryLow'}
 
@@ -105,6 +111,7 @@ def validate(docs, expected_config):
                                     if name in FLINK_ALERTS else
                                     '/docs/ha-dr-objectives.md' if name == 'BackupCopySyncStalled' else
                                     '/docs/certificate-lifecycle.md' if name in CERT_ALERTS else
+                                    ARGOCD_RUNBOOK if name in ARGOCD_ALERTS else
                                     '/docs/runbooks/cdc-slot-wal-retention.md')
                 require(annotations['runbook_url'].endswith(expected_runbook),
                         'runbook path drift')
@@ -122,6 +129,8 @@ def validate(docs, expected_config):
                         f'unknown metric/function: {sorted(tokens - METRICS - FUNCTIONS - OPERATORS)}')
                 require(tokens & METRICS <= covered_metrics, 'rule metric missing from live test list')
     require(names == ALERTS and len(identities) == len(ALERTS) + len(TWO_TIER_ALERTS), 'required alerts/severities missing')
+    runbook = (ROOT / 'docs/runbooks/gitops-state-recovery.md').read_text()
+    require(ARGOCD_RUNBOOK_HEADING in runbook.splitlines(), 'ArgoCD alert runbook section missing')
 
     scrape = parsed(docs, 'victoria-metrics-scrape', 'scrape.yml')
     jobs = {j['job_name']: j for j in scrape['scrape_configs']}
@@ -259,6 +268,17 @@ def self_test(docs, config):
         cm = find(d, 'ConfigMap', 'vmalert-rules')['data']
         cm['pipeline.yml'] = cm['pipeline.yml'].replace(old, new)
 
+    def corrupt_alert(d, alert, field, value=None, old=None):
+        # Targeted: change one field of one named pipeline rule (`for` values repeat across rules).
+        cm = find(d, 'ConfigMap', 'vmalert-rules')['data']
+        rules = yaml.safe_load(cm['pipeline.yml'])
+        rule = next(r for r in rules['groups'][0]['rules'] if r['alert'] == alert)
+        if old is not None:
+            require(old in rule[field], f'fixture anchor missing: {old}')
+            value = rule[field].replace(old, value)
+        rule[field] = value
+        cm['pipeline.yml'] = yaml.safe_dump(rules)
+
     mutations = [
         lambda d: corrupt_node(d, '< 15', '< 5'),
         lambda d: corrupt_node(d, '< 10', '< 1'),
@@ -308,6 +328,22 @@ def self_test(docs, config):
         lambda d: corrupt_certificates(d, 'severity: critical', 'severity: warning'),
         lambda d: corrupt_certificates(d, 'certificate-lifecycle.md', 'cdc-slot-wal-retention.md'),
         lambda d: find(d, 'ConfigMap', 'vmalert-rules')['data'].pop('certificates.yml'),
+        # D-ALERT-36: job filter, exclusions, per-Application aggregation, windows, severity and runbook.
+        lambda d: corrupt_alert(d, 'ArgoCDAppOutOfSync', 'expr', '', 'job="argocd-application-controller",'),
+        lambda d: corrupt_alert(d, 'ArgoCDAppUnhealthy', 'expr', '', 'job="argocd-application-controller",'),
+        lambda d: corrupt_alert(d, 'ArgoCDAppOutOfSync', 'expr', '', ',sync_status!="Synced"'),
+        lambda d: corrupt_alert(d, 'ArgoCDAppOutOfSync', 'expr', 'sync_status="OutOfSync"', 'sync_status!="Synced"'),
+        lambda d: corrupt_alert(d, 'ArgoCDAppUnhealthy', 'expr', 'Degraded|Missing|Unknown|Progressing',
+                                'Degraded|Missing|Unknown'),
+        lambda d: corrupt_alert(d, 'ArgoCDAppUnhealthy', 'expr', 'health_status!="Healthy"',
+                                'health_status=~"Degraded|Missing|Unknown"'),
+        lambda d: corrupt_alert(d, 'ArgoCDAppUnhealthy', 'expr', 'Degraded|Missing', 'Degraded|Missing|Unknown'),
+        lambda d: corrupt_alert(d, 'ArgoCDAppOutOfSync', 'expr', '', 'max by (namespace, name, project) '),
+        lambda d: corrupt_alert(d, 'ArgoCDAppOutOfSync', 'for', '5m'),
+        lambda d: corrupt_alert(d, 'ArgoCDAppUnhealthy', 'for', '30m'),
+        lambda d: corrupt_alert(d, 'ArgoCDAppUnhealthy', 'labels', {'severity': 'info'}),
+        lambda d: corrupt_node(d, 'gitops-state-recovery.md#symptoms-and-alerts', 'gitops-state-recovery.md'),
+        lambda d: corrupt_node(d, 'ArgoCD Application {{ $labels.name }}', 'ArgoCD Application'),
     ]
     # D-ALERT-33: follower fixtures only where beluga-data renders the follower (a single-node lab
     # disables the copy and its scrape job, e.g. `--values` with the Colima settings), and the

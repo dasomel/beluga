@@ -175,11 +175,16 @@ def check():
             'certmanager_certificate_ready_status{job="cert-manager",condition="True"}',
             'certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"}',
             'certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"}',
+            # D-ALERT-36 (#14): one info series per ArgoCD Application; no Application name is required.
+            'argocd_app_info{job="argocd-application-controller"}',
         )
         # D-ALERT-31: inputs with no samples until the event occurs. Listed for the static
         # selector contract only; presence cannot be required on a healthy cluster.
         event_series = (
             'kubelet_evictions{job="kubelet"}',
+            # D-ALERT-36: present only while an Application is not Synced or is Degraded/Missing/Unknown.
+            'argocd_app_info{job="argocd-application-controller",sync_status!="Synced"}',
+            'argocd_app_info{job="argocd-application-controller",health_status=~"Degraded|Missing|Unknown"}',
         )
         # D-ALERT-33: present only where the backup copy follower runs; checked above.
         backup_copy_series = (
@@ -213,11 +218,18 @@ def check():
                          for c in kubectl('get', 'certificates.cert-manager.io', '-A', '-o', 'json')['items']}
                 seen = {(v['metric'].get('namespace'), v['metric'].get('name')) for v in samples}
                 require(certs <= seen, f'{expr}: no series for Certificates {sorted(certs - seen)}')
-        print('PASS all rule input series; host filesystem on every node; slot on postgres-main; every Certificate')
+            elif expr.startswith('argocd_app_info'):
+                # Every live Application, whatever its name, must be visible to the D-ALERT-36 rules.
+                apps = {(a['metadata']['namespace'], a['metadata']['name'])
+                        for a in kubectl('get', 'applications.argoproj.io', '-A', '-o', 'json')['items']}
+                seen = {(v['metric'].get('namespace'), v['metric'].get('name')) for v in samples}
+                require(apps and apps <= seen, f'{expr}: no series for Applications {sorted(apps - seen)}')
+        print('PASS all rule input series; host filesystem on every node; slot on postgres-main; every Certificate; '
+              'every ArgoCD Application')
         groups = get(va, '/api/v1/rules')['data']['groups']
         require({g['name'] for g in groups} == {'storage', 'cdc-wal', 'pipeline', 'certificates'}, 'rule groups missing')
         rules = [r for g in groups for r in g['rules']]
-        require(len(rules) == 26, 'expected 26 rules')
+        require(len(rules) == 28, 'expected 28 rules')
         for rule in rules:
             require(rule.get('health') == 'ok' and not rule.get('lastError'), 'rule evaluation error')
             # BEGIN ALERT_TIMESTAMP

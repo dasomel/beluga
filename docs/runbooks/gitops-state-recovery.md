@@ -28,6 +28,47 @@ Live on 2026-12-19: `beluga-root`, `beluga-platform` and `beluga-data` were `Syn
 | C | the Secret `beluga-credentials` is lost (cluster alive) | **not exercised**; do not improvise |
 | D | the whole cluster or host is lost | rebuild from Git works (observed 2026-12-18/19); **all data and all credentials are lost**, because nothing is copied off the host |
 
+## Symptoms and alerts
+
+Two vmalert rules (D-ALERT-36, [monitoring coverage](../monitoring-alerting-coverage.md#argocd-application-alerts-2026-12-21-14))
+watch every ArgoCD Application through `argocd_app_info` (job `argocd-application-controller`), without naming any, so the
+Kakao Applications are covered too. Both are `warning` and link here.
+
+| Alert | Fires when | First reading |
+|---|---|---|
+| `ArgoCDAppOutOfSync` | an Application is `OutOfSync` or `Unknown` for 30m | the cluster no longer matches Git, or ArgoCD cannot compare |
+| `ArgoCDAppUnhealthy` | its health is `Degraded`, `Missing` or `Unknown` for 15m (`Progressing` and `Suspended` do not count) | a resource of the Application is failing or absent |
+
+Read first, read-only:
+
+```bash
+kubectl -n argocd get applications.argoproj.io
+kubectl -n argocd get application <name> -o jsonpath='{.status.sync.status} {.status.health.status} {.status.operationState.phase}{"\n"}{.status.conditions}{"\n"}'
+kubectl -n argocd get application <name> -o jsonpath='{range .status.resources[*]}{.health.status} {.kind}/{.namespace}/{.name}{"\n"}{end}' | grep -E '^(Degraded|Missing|Unknown|Progressing) '
+make drift-live
+```
+
+- **Expected during an authorised break-glass.** While auto-sync is paused ([break-glass runbook](gitops-break-glass.md)),
+  `beluga-root` is `OutOfSync` because the live child Application no longer matches Git, and the paused child is too once
+  the out-of-band change lands. A pause longer than 30m therefore fires `ArgoCDAppOutOfSync`; that is expected. Note the
+  alert in the break-glass record and, if wanted, silence it in Alertmanager until the record's expiry. It resolves within
+  a scrape after step 6 of that runbook (all Applications `Synced`). Without an open break-glass record, treat it as
+  unauthorized drift or a failing sync.
+- **`Unknown` sync** means ArgoCD could not compare: look for a `ComparisonError` in `.status.conditions`. The usual cause is
+  the repo-server failing to reach `https://github.com/dasomel/beluga.git` (DNS or egress), not a change in the cluster.
+- **`OutOfSync` with auto-sync on** means the sync keeps failing or retrying: read `.status.operationState.message`.
+- **`Degraded`/`Missing`** name a resource in `.status.resources`; the component's own alert (for example the Flink or
+  certificate alerts) usually says more and carries the critical severity. `Missing` after a sync usually means a failed
+  or pruned apply.
+- **ArgoCD itself down.** If the application controller is not running or not scraped, the `argocd_app_info` series
+  disappear and **neither alert can fire** (there is deliberately no `absent()` rule). Only `ScrapeTargetDown`
+  (`up{job="argocd-application-controller"} == 0` for 10m) covers it; continue with scenario B below.
+- A deleted Application loses its series as well and raises no alert; compare `kubectl -n argocd get applications`
+  with `gitops/apps/` (scenario B).
+
+Evidence: static contracts and a read-only query of the live series on 2026-12-21 (labels as above; no episode in the
+previous two days would have fired). The alerts were not seen firing.
+
 ## A. The host loses its kubeconfig
 
 Run `bash scripts/kubeconfig.sh` from the working copy: it fetches `/etc/rancher/k3s/k3s.yaml` from `master-1` over

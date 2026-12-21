@@ -43,7 +43,8 @@ class AlertingPipelineContractTest(unittest.TestCase):
         validate_memory_inhibition(self.config)
 
     def test_checker_rejects_removed_rules(self):
-        for alert in ('NodeMemoryLow', 'NodeMemoryMetricsMissing', 'ContainerRestartingFrequently'):
+        for alert in ('NodeMemoryLow', 'NodeMemoryMetricsMissing', 'ContainerRestartingFrequently',
+                      'ArgoCDAppOutOfSync', 'ArgoCDAppUnhealthy'):
             with self.subTest(alert=alert):
                 bad = copy.deepcopy(self.docs)
                 data = CHECKER.find(bad, 'ConfigMap', 'vmalert-rules')['data']
@@ -122,6 +123,45 @@ class AlertingPipelineContractTest(unittest.TestCase):
             self.validate()
         self.data['certificates.yml'] = yaml.safe_dump(original)
         self.validate()
+
+    def test_argocd_rule_drift_rejected(self):
+        # D-ALERT-36 (#14): job filter, exclusions, per-Application aggregation, window, severity and the
+        # Application name in the summary are exact; no Application name may be matched.
+        original = yaml.safe_load(self.data['pipeline.yml'])
+        sync = 'argocd_app_info{job="argocd-application-controller",sync_status!="Synced"}'
+        health = 'argocd_app_info{job="argocd-application-controller",health_status=~"Degraded|Missing|Unknown"}'
+        for alert, field, value in (
+                ('ArgoCDAppOutOfSync', 'expr', 'max by (namespace, name, project) (argocd_app_info{sync_status!="Synced"}) == 1'),
+                ('ArgoCDAppOutOfSync', 'expr', 'max by (namespace, name, project) (argocd_app_info{job="argocd-application-controller"}) == 1'),
+                ('ArgoCDAppOutOfSync', 'expr', f'{sync} == 1'),
+                ('ArgoCDAppOutOfSync', 'expr', sync.replace('}', ',name="beluga-platform"}') + ' == 1'),
+                ('ArgoCDAppOutOfSync', 'for', '10m'),
+                ('ArgoCDAppOutOfSync', 'labels', {'severity': 'critical'}),
+                ('ArgoCDAppOutOfSync', 'annotations', {'summary': 'ArgoCD Application not Synced'}),
+                ('ArgoCDAppUnhealthy', 'expr', 'max by (namespace, name, project) (' +
+                 health.replace('Unknown', 'Unknown|Progressing') + ') == 1'),
+                ('ArgoCDAppUnhealthy', 'expr', 'max by (namespace, name, project) (' +
+                 health.replace('|Unknown', '') + ') == 1'),
+                ('ArgoCDAppUnhealthy', 'expr', 'max by (namespace, name, project) ('
+                 'argocd_app_info{job="argocd-application-controller",health_status!="Healthy"}) == 1'),
+                ('ArgoCDAppUnhealthy', 'for', '30m'),
+                ('ArgoCDAppUnhealthy', 'labels', {'severity': 'info'})):
+            with self.subTest(alert=alert, field=field, value=value):
+                bad = copy.deepcopy(original)
+                next(r for r in bad['groups'][0]['rules'] if r['alert'] == alert)[field] = value
+                self.data['pipeline.yml'] = yaml.safe_dump(bad)
+                with self.assertRaises(ValueError):
+                    self.validate()
+        self.data['pipeline.yml'] = yaml.safe_dump(original)
+        self.validate()
+
+    def test_argocd_selectors_are_live_checked_without_app_names(self):
+        selectors = live_selectors(ROOT)
+        for selector in ('argocd_app_info{job="argocd-application-controller"}',
+                         'argocd_app_info{job="argocd-application-controller",sync_status!="Synced"}',
+                         'argocd_app_info{job="argocd-application-controller",health_status=~"Degraded|Missing|Unknown"}'):
+            self.assertIn(selector, selectors)
+        self.assertFalse([s for s in selectors if s.startswith('argocd_app_info') and 'name=' in s])
 
     def test_certificate_inhibition_drift_rejected(self):
         # D-ALERT-35: ExpiringSoon inhibits RenewalOverdue for the same certificate only.
