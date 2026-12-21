@@ -73,6 +73,12 @@ bootstrap 원장의 `client-secret-manager-catalog-reader` → iam/platform-syst
 Keycloak sync 후 Manager 재시작이 필요하다. 비밀값을 출력하지 않는다.
 진입점은 `https://manager.<baseDomain>`의 기존 PKCE 로그인이다. catalog API는 UI가 직접 호출하지 않는다.
 검증: `MANAGER_LAKEKEEPER_LIVE=1 bash tests/30-manager-lakekeeper-assets.sh` (라이브 전용).
+같은 Secret의 두 번째 사용처(#82, 읽기 전용): `tests/50-intake-reconcile-live.sh`
+(`scripts/ops/intake_reconcile_live.py`)가 이 클라이언트로 `catalog.<baseDomain>`을 거쳐 `lake.orders`
+테이블 메타데이터를 읽고, 현재 스냅샷 id와 summary 카운터만 출력한다(진단용). 시크릿과 토큰은 비공개
+임시 디렉터리의 0600 파일에만 둔다. 같은 프로브는 `public.orders` 키를 CNPG `postgres` 슈퍼유저로
+`kubectl exec psql`의 `BEGIN READ ONLY` 안에서 읽고(tests/33 경로), Iceberg 키는 `beluga-analyst`로
+읽는다(tests/07 경로).
 라이브 미확인 사항·image 게시/롤아웃·롤백/권한 회수 절차는 ADR을 따른다.
 
 ## Manager 쿼리 이력 신원 (ADR-0012)
