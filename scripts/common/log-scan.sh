@@ -139,6 +139,9 @@ out("warn", "allowlisted cold-start pattern, all before each container start + "
 # scan_pod_log <namespace> <pod> <extended-regex>
 # Returns 0 for a clean log or one whose matches are all allowlisted cold-start lines inside their window (logged as
 # WARN), 1 otherwise (logged as ERROR). On 0, LOG_SCAN_NOTE describes the result for the caller's success line.
+# shellcheck disable=SC2034  # LOG_SCAN_NOTE is read by callers after scan_pod_log (tests/45, 46)
+LOG_SCAN_NOTE=""
+# shellcheck disable=SC2034  # LOG_SCAN_NOTE is read by callers after scan_pod_log (tests/45, 46)
 scan_pod_log() {
   local ns="$1" pod="$2" pattern="$3"
   local grace="${BELUGA_LOG_READY_GRACE_SECONDS:-${LOG_SCAN_READY_GRACE_DEFAULT}}"
