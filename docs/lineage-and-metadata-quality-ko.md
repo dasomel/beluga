@@ -4,7 +4,7 @@
 
 이슈 #19("데이터 리니지와 메타데이터 품질 통제 수립")를 참조한다.
 
-> **상태: 제안(PROPOSAL), 일부 구현됨**([구현됨](#구현됨-2026-12-08-l1-선언형-계보와-steward-d-pii-3), [L1b](#구현됨-2026-12-08-l1b-선언-간선을-원천과-대조-d-pii-4) 참고).
+> **상태: 제안(PROPOSAL), 일부 구현됨**([구현됨](#구현됨-2026-12-08-l1-선언형-계보와-steward-d-pii-3), [L1b](#구현됨-2026-12-08-l1b-선언-간선을-원천과-대조-d-pii-4), [작업 2](#구현됨-2026-12-21-작업-2-정적-거버넌스-보고서) 참고).
 > 제안 절들은 매니페스트, DAG, 스크립트, 정책, `VERSIONS.md` 값을 변경하지 않았다.
 > 저장소에 관한 서술은 커밋 `9f74c2b`에서 읽은 `file:line`을 붙였다. "라이브" 서술은 2026-10-07에 읽기 전용
 > `kubectl`로 확인한 값이며, 그 밖의 런타임 사실은 **라이브 미검증**으로 표시한다. 외부 사실은 `[S#]`로 인용하며
@@ -27,7 +27,7 @@
   둘 다 없거나 둘 다 있는 노드, `name`이 `evidence` 파일에서 따옴표로 둘러싼 온전한 토큰이나 `name:`/`topicName:` 값이 아닌 전송 노드, `iceberg.<+schema>.<모델>`이 아닌 dbt 등록 id, 그리고
   [`pii-classification-enforcement-ko.md`](pii-classification-enforcement-ko.md)(구현됨 절)의 PII 전파 규칙 위반에서 실패한다.
   각 경우를 자체 테스트 픽스처가 다룬다.
-- 하지 않은 것: `layer`, 거버넌스 보고서(작업 2), 런타임·OpenMetadata 계보(L2, L3), 그리고 #88의 정적 컬럼 계보 보고서([`column-lineage.md`](column-lineage.md), Flink SQL 대상 L4의 첫 슬라이스)와의 연결(전파 검사는 그 보고서를 읽지 않는다). 증거 등급: 정적.
+- 하지 않은 것: `layer`, 거버넌스 보고서(작업 2, 이후 완료: [아래](#구현됨-2026-12-21-작업-2-정적-거버넌스-보고서)), 런타임·OpenMetadata 계보(L2, L3), 그리고 #88의 정적 컬럼 계보 보고서([`column-lineage.md`](column-lineage.md), Flink SQL 대상 L4의 첫 슬라이스)와의 연결(전파 검사는 그 보고서를 읽지 않는다). 증거 등급: 정적.
 
 ## 구현됨 (2026-12-08): L1b 선언 간선을 원천과 대조 (D-PII-4)
 
@@ -200,6 +200,36 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
 `89d2900`과 그 이전 모든 커밋이, 속성 파일의 YAML 스냅숏은 `211c969`와 그 이전 모든 커밋이, `.SQL` 모델과 `.YML` 스냅숏은 `27c7bf6`과 그 이전 모든 커밋이 통과시켰다), 등록된 프로덕션
 시드는 루트일 때만 통과한다. 증거 등급: 정적.
 
+## 구현됨 (2026-12-21): 작업 2, 정적 거버넌스 보고서
+
+후속 작업 2를 **정적** 보고서로 마쳤다. `scripts/ci/check-governance-report.py`가
+[`docs/generated/governance-report.json`](generated/governance-report.json)을 생성한다. 출력 값은 모두
+[`policies/data-standards.yaml`](../policies/data-standards.yaml)과 `contracts/*.json`에서만 나오며, 손으로 유지하는 값은 없다.
+생성 과정은 전송 노드의 `evidence` 파일도 읽지만, `lineage_errors`로 검증할 뿐 보고서 내용으로 쓰지 않는다.
+
+- 레지스트리 id마다 항목 하나(테이블 8개와 전송 노드 6개 모두, id 순 정렬): `kind`, `owner`, `steward`, `classification`,
+  `retention`, `freshness_target`(레지스트리 `freshness`), `freshness_status: not-measured`, `column_count`. 전송 노드는
+  레지스트리에 owner, steward, retention, freshness, 컬럼을 선언하지 않으므로 그 값은 `null`이다.
+- `lineage`: `root`(선언된 사유가 있으면), 직접 `derived_from`, 전이적 `upstream` 집합과 그 `upstream_roots`, 직접
+  `downstream`. 사슬 `postgres.public.orders -> kafka.cdc.shop.public.orders -> flink.cdc_orders -> iceberg.lake.orders ->
+  iceberg.silver_shop.orders -> iceberg.gold_shop.daily_revenue`가 해석되며, `gold_shop.daily_revenue`의 루트는
+  `postgres.public.orders` 하나뿐이다.
+- `contracts`: `beluga.registry`가 그 항목을 가리키는 모든 계약의 ODCS `id`, `name`, `version`, `status`, 경로
+  (`check-data-contracts.py`의 `contract_registry_id`로 읽음).
+- `inputs`: 레지스트리와 각 계약의 SHA-256. 그 파일의 어떤 편집(주석 포함)도 커밋된 보고서를 낡게 만든다.
+- 실패 폐쇄: `check-data-standards.py`의 레지스트리 파서와 계보 검사(`load_policy`, `lineage_errors`: 선언되지 않은 id,
+  순환, `root`/`derived_from` 누락, 전송 노드 증거)를 `importlib`로 재사용하며, 오류가 하나라도 있으면 생성을 멈춘다.
+  `beluga.registry`가 없거나, 알 수 없는 id 또는 전송 노드 id를 가리키는 계약은 실패한다. `--check`(`make validate`에서
+  컬럼 계보 검사 옆)는 커밋된 파일이 없거나 새로 렌더한 결과(정렬된 키, 안정된 순서)와 다르면 실패한다. 재생성:
+  `python3 scripts/ci/check-governance-report.py --output docs/generated/governance-report.json`.
+- 테스트: `tests/test_governance_report.py`(`make validate`에 포함), 임시 사본에서 실행: 모든 레지스트리 id가 보고되고, 위 사슬이
+  해석되며, 레지스트리 링크가 알 수 없거나 없는 계약은 실패하고, 레지스트리 편집은 재생성 전까지 `--check`를 실패시키며,
+  선언되지 않은 `derived_from` id와 순환이 드러나고, 출력은 실행과 체크아웃 경로가 달라도 바이트 단위로 같다.
+
+증거 등급: **정적**(선언된 메타데이터). 런타임 계보(잡이 실제로 읽고 쓰는 것, L2/L3), 최신성(상태는 항상
+`not-measured`이며 측정은 작업 4), Lakekeeper 대비 스키마 드리프트(작업 3), 소비자(레지스트리 밖의 하위 독자는 알지 못함)는
+증명하지 **않는다**. 아직 릴리스 증거에 첨부하지 않았고, 4.6절의 "마지막 스키마 검사"는 포함하지 않는다.
+
 관련 문서: [`medallion-architecture-ko.md`](medallion-architecture-ko.md)(5.1, 5.2, 6절), [`data-standards-ko.md`](data-standards-ko.md),
 [`data-lifecycle-policy-ko.md`](data-lifecycle-policy-ko.md)(2.6절, 카탈로그 메타데이터), [`pii-classification-enforcement-ko.md`](pii-classification-enforcement-ko.md),
 [`data-quality-framework-ko.md`](data-quality-framework-ko.md), [`data-contract-standard-ko.md`](data-contract-standard-ko.md).
@@ -326,7 +356,7 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
 | 테스트 Iceberg 테이블에 컬럼 추가 | 라이브 | 드리프트 검사가 추가 경고를 보고; 컬럼 삭제는 실패를 보고 |
 | 테스트 테이블의 Flink 잡 중지 | 라이브 | 선언된 목표와 유예 이후 최신성 상태가 stale이 됨 |
 | Lakekeeper에서 테스트 테이블 삭제 | 라이브 | 오래된 레지스트리 항목으로 보고; OpenMetadata 고아 보고(활성 시) |
-| 대표 리니지 `postgres.public.customers -> iceberg.lake.customers` | 정적 및 OpenMetadata(활성 시) | 보고서와 카탈로그에 간선 존재 |
+| 대표 리니지 `postgres.public.customers -> iceberg.lake.customers` | 정적 및 OpenMetadata(활성 시) | 보고서와 카탈로그에 간선 존재(**보고서 부분 구현됨**, 작업 2; 카탈로그는 아님) |
 
 ## 소유자 결정 사항
 
@@ -343,7 +373,7 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
 ## 후속 구현 작업 (순서대로)
 
 1. **`layer`를 빼고 완료(D-PII-3).** 레지스트리와 검사기에 `steward`, `layer`, `derived_from`, `transport_sources` 추가. 테스트: 부정 픽스처 실패.
-2. 레지스트리로부터 거버넌스 보고서 생성(owner, classification, 리니지, 최신성 목표). 테스트: 보고서가 5개 테이블 모두 나열.
+2. **완료(2026-12-21, 정적).** 레지스트리로부터 거버넌스 보고서 생성(owner, classification, 리니지, 최신성 목표). 테스트: 보고서가 모든 레지스트리 id(테이블 8개, 전송 노드 6개)를 나열.
 3. Trino `information_schema`를 통한 라이브 스키마 드리프트 검사. 테스트: 위의 컬럼 추가/삭제 케이스.
 4. `operation` 필터를 둔 `$snapshots` 기반 최신성 검사. 테스트: 잡 중지 케이스.
 5. 3자 조정 보고서. 테스트: 테이블 삭제 케이스.

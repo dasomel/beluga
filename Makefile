@@ -62,6 +62,9 @@ validate:
 	python3 scripts/ci/check-column-lineage.py --check
 	python3 tests/test_column_lineage_impact.py
 	python3 scripts/ci/check-column-lineage-sensitivity.py
+	@echo "Checking static governance report from the registry (Issue #19 task 2)..."
+	python3 tests/test_governance_report.py
+	python3 scripts/ci/check-governance-report.py --check
 	@echo "Checking Lakekeeper authorization render contract..."
 	bash tests/15-lakekeeper-authz-render.sh
 	@echo "Checking Flink signer token-exchange render contract..."
