@@ -286,11 +286,11 @@ HELM_LINES = (
     ('scripts/gitops/01-argocd-bootstrap.sh',
      'helm template "${chart}" "${BELUGA_ROOT}/gitops/charts/${chart}" --show-only templates/00-ephemeral-limitranges.yaml | kubectl apply -f - || log_warn "LimitRange pre-apply failed for ${chart}; operator pods get defaults on their next restart"'),
     ('scripts/gitops/01-argocd-bootstrap.sh',
-     'log_info "Installing Flink Kubernetes Operator (helm, 1.15.0)..."'),
+     'log_info "Installing Flink Kubernetes Operator (helm, 1.16.1)..."'),
     ('scripts/gitops/01-argocd-bootstrap.sh',
-     'fetch_verified https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/flink-kubernetes-operator-1.15.0-helm.tgz "${FETCH_DIR}/flink-kubernetes-operator-1.15.0-helm.tgz"'),
+     'fetch_verified https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.16.1/flink-kubernetes-operator-1.16.1-helm.tgz "${FETCH_DIR}/flink-kubernetes-operator-1.16.1-helm.tgz"'),
     ('scripts/gitops/01-argocd-bootstrap.sh',
-     'helm upgrade --install flink-kubernetes-operator "${FETCH_DIR}/flink-kubernetes-operator-1.15.0-helm.tgz" --version 1.15.0 --namespace streaming --set webhook.create=false'),
+     'helm upgrade --install flink-kubernetes-operator "${FETCH_DIR}/flink-kubernetes-operator-1.16.1-helm.tgz" --version 1.16.1 --namespace streaming --set webhook.create=false'),
     ('scripts/gitops/01-argocd-bootstrap.sh',
      'helm template beluga-platform "${BELUGA_ROOT}/gitops/charts/beluga-platform" "${PLATFORM_EXTRA_VALUES[@]}" --namespace platform-system | kubectl apply -f - || true'),
     ('scripts/gitops/01-argocd-bootstrap.sh',
@@ -725,14 +725,14 @@ def self_test() -> None:
         raise AssertionError("self-test: exception for a non-exceptable rule accepted")
     versions = ("| Helm CLI (bootstrap) | v3.16.4 | - |\n| k3s installer script | v1.0.0+k3s1 | - |\n"
                 "| k3s binary | v1.0.0+k3s1 | - |\n| Cilium | 1.20.0 | - |\n"
-                "| MetalLB | 0.16.1 | - |\n| Flink K8s Operator | 1.15.0 | - |\n| Ubuntu Box | 0.3.6 | - |\n")
+                "| MetalLB | 0.16.1 | - |\n| Flink K8s Operator | 1.16.1 | - |\n| Ubuntu Box | 0.3.6 | - |\n")
     vlock = {"https://get.helm.sh/helm-v3.16.4-linux-arm64.tar.gz": "c" * 64,
              "https://raw.githubusercontent.com/k3s-io/k3s/v1.0.0+k3s1/install.sh": "d" * 64,
              "https://github.com/k3s-io/k3s/releases/download/v1.0.0+k3s1/k3s": "e" * 64,
              "https://github.com/k3s-io/k3s/releases/download/v1.0.0+k3s1/k3s-arm64": "f" * 64,
              "https://helm.cilium.io/cilium-1.20.0.tgz": "1" * 64,
              "https://github.com/metallb/metallb/releases/download/metallb-chart-0.16.1/metallb-0.16.1.tgz": "2" * 64,
-             "https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/flink-kubernetes-operator-1.15.0-helm.tgz": "3" * 64,
+             "https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.16.1/flink-kubernetes-operator-1.16.1-helm.tgz": "3" * 64,
              "https://github.com/dasomel/kube-ready-box/releases/download/v0.3.6/ubuntu-26.04-xfs-vmware_desktop-arm64-0.3.6.box": "4" * 64}
     if check_version_rows(vlock, versions):
         raise AssertionError("self-test: matching VERSIONS.md rows rejected")

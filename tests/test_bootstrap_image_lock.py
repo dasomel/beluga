@@ -349,7 +349,7 @@ class UpstreamImageInventoryTests(unittest.TestCase):
         images = {i for e in inventory["artifacts"] for i in e["images"]}
         for ref in ("quay.io/argoproj/argocd:v3.6.4", "quay.io/jetstack/cert-manager-controller:v1.21.3",
                     "ghcr.io/cloudnative-pg/cloudnative-pg:1.30.2", "quay.io/strimzi/kafka:1.3.1-kafka-4.3.2",
-                    "quay.io/metallb/controller:v0.16.2", "ghcr.io/apache/flink-kubernetes-operator:79d730b",
+                    "quay.io/metallb/controller:v0.16.2", "ghcr.io/apache/flink-kubernetes-operator:1c895a3",
                     "docker.io/rancher/mirrored-coredns-coredns:1.15.0"):
             self.assertIn(ref, images)
 

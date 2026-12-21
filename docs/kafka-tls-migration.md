@@ -75,11 +75,11 @@ TLS listener first, then one client at a time, then the plaintext listener goes 
     the file `password`, the only key of the Secret `flink-sql` mounted read-only at `/kafka-user`. The
     ConfigMap, the submit Job and the job graph hold only the reference. The submit Job's `sed` fills only
     the S3 and Lakekeeper placeholders and does not touch these lines.
-  - **Shaded class names:** `flink-sql-connector-kafka-3.4.0-1.20` relocates `org.apache.kafka` to
+  - **Shaded class names:** `flink-sql-connector-kafka-3.4.0-1.20` (the deployed jar; 5.1.0-2.3 keeps the same prefix by jar listing) relocates `org.apache.kafka` to
     `org.apache.flink.kafka.shaded.org.apache.kafka`. The provider class and the `ScramLoginModule` in the
     JAAS line therefore use that prefix.
-  - **Checked locally (2026-12-08):** in `flink:1.20.0-java17` with the connector jar (sha256 as in
-    `images/flink/Dockerfile`), the shaded `ConsumerConfig` resolved the password from a directory laid out
+  - **Checked locally (2026-12-08):** in `flink:1.20.0-java17` with the connector jar `flink-sql-connector-kafka-3.4.0-1.20.jar` (sha256
+    `b860724fd97d7da0901bfc3859680442f4c1aa2b35ab944407558b393a1cf93e`, the then-deployed jar; the Dockerfile has since moved to 5.1.0-2.3, whose shaded prefix is present in the jar listing but not yet exercised live), the shaded `ConsumerConfig` resolved the password from a directory laid out
     like a Secret volume (`password -> ..data/password`, `..data -> <timestamp dir>`). The logged value
     was `[hidden]`. A `KafkaConsumer` and an `AdminClient` with the rendered options were constructed
     (SCRAM login, PEM truststore). `sql-client` parsed the rendered `CREATE TABLE` (with the `;` inside the
