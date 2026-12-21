@@ -280,6 +280,8 @@ def version_rule(base_doc, new_doc):
 
 
 CONTRACT_NAMES = ("openapi.json", "contract.json")
+CONTRACT_SUFFIXES = {".json", ".yaml", ".yml"}
+OBSERVED = re.compile(r"observed-[^/]+\.json")
 BASE_CONTRACT = re.compile(r"contracts/apis/[^/]+/(?:openapi|contract)\.json")
 
 
@@ -292,6 +294,13 @@ def relative_to_root(declared, root):
         return declared.resolve().relative_to(root.resolve()).as_posix()
     except ValueError as exc:
         raise ValueError(f"{declared}: contract must live inside the repository root") from exc
+
+
+def shown_path(path, root):
+    try:
+        return relative_to_root(path, root)
+    except ValueError:
+        return str(path)
 
 
 def check_ref(root, ref):
@@ -324,73 +333,140 @@ def base_contract_paths(root, ref):
     return sorted(p for p in listing.stdout.splitlines() if BASE_CONTRACT.fullmatch(p))
 
 
+def fork_point(root, ref):
+    """The commit this checkout diverged from ref (git merge-base ref HEAD), else ref itself.
+
+    Renames and removals are what this change did since its fork point. Enumerating base
+    contracts at ref directly would make contracts added on ref after a stale branch forked
+    look "gone" locally. In PR CI HEAD is the merge ref, whose merge-base with the base ref is
+    the base tip, so the result there equals ref.
+    """
+    merged = git(root, "merge-base", ref, "HEAD")
+    return merged.stdout.strip() if merged.returncode == 0 and merged.stdout.strip() else ref
+
+
 def current_titles(root):
+    """info.title of every readable contracts/apis/<dir>/ declared contract in the working tree."""
     titles = set()
-    for directory in sorted((root / "contracts/apis").glob("*/")):
+    for directory in sorted(d for d in (root / "contracts/apis").glob("*/") if d.is_dir()):
         for name in CONTRACT_NAMES:
             if (directory / name).is_file():
                 try:
                     titles.add(contract_info(load(directory / name))["title"])
                 except (OSError, UnicodeError, ValueError, TypeError):
-                    pass  # unreadable current contracts keep their base twin "unaccounted"
+                    pass  # an unreadable contract already fails discovery; its title counts as gone
     return titles
 
 
-def new_contract_analysis(declared_doc, relative, root, ref):
-    """For a contract absent at the base ref: renamed bases (same info.title) or unaccounted removals.
+def predecessor_candidates(declared_doc, relative, root, ref):
+    """Base contracts that a contract absent at the base ref may succeed (Issue #78).
 
-    info.title is the identity key. A renamed or moved contract keeps its title, so the version
-    rule is applied against the base contract it came from. Base contracts whose path is gone
-    and whose title no longer exists anywhere are "removed": a new path next to them could be a
-    rename with a retitle, which the title key cannot see.
+    Contracts carry no stable id field, so identity is (path, info.title) and neither is
+    trusted alone. Base contracts are read at the fork point (see fork_point). A base contract
+    is a candidate predecessor when
+      - its info.title equals the new contract's title (a rename/move that kept its title), or
+      - its path no longer exists in the working tree, or
+      - its info.title no longer appears anywhere in the working tree
+    (in the last two cases its identity was lost, so its successor may carry any title,
+    including a fresh one or another contract's old title, and may sit at any new path).
+    The version rule then runs against EVERY candidate. Matching orphans by title only lets a
+    title swap hide a breaking move; checking only the path lets a decoy placed at the old path
+    hide it. Residual limit: if one file keeps BOTH the old path and the old title, the base is
+    treated as continued there and a retitled copy at a new path is a new contract.
+    Returns [(base path, base document, same_title)].
     """
     title = contract_info(declared_doc)["title"]
-    renamed, removed = [], []
-    live_titles = current_titles(root)
-    for path in base_contract_paths(root, ref):
+    base = fork_point(root, ref)
+    live = current_titles(root)
+    result = []
+    for path in base_contract_paths(root, base):
         if path == relative:
             continue
-        doc = base_document(root, ref, path)
+        doc = base_document(root, base, path)
         base_title = contract_info(doc)["title"]
-        if base_title == title:
-            renamed.append((path, doc))
-        elif not (root / path).is_file() and base_title not in live_titles:
-            removed.append(path)
-    return renamed, removed
+        same_title = base_title == title
+        if same_title or not (root / path).is_file() or base_title not in live:
+            result.append((path, doc, same_title))
+    return result
 
 
-def acknowledged(relative, allow_new):
-    return relative in {a.strip() for a in allow_new if a.strip()}
+def parse_acknowledgements(values):
+    """--allow-new-contract / API_CONTRACT_ALLOW_NEW entries are BASE=NEW contract path pairs."""
+    pairs = set()
+    for value in (v.strip() for v in values):
+        if not value:
+            continue
+        old, sep, new = value.partition("=")
+        old, new = old.strip(), new.strip()
+        if not sep or not BASE_CONTRACT.fullmatch(old) or not BASE_CONTRACT.fullmatch(new) or old == new:
+            raise ValueError(f"acknowledgement {value!r} must be BASE=NEW, two different "
+                             "contracts/apis/<dir>/(openapi|contract).json paths: the removed or "
+                             "renamed base contract and the new contract it is compared with")
+        pairs.add((old, new))
+    return pairs
 
 
 def discover(root):
-    """Return [(declared, observed, [other observed-*.json])] for every contracts/apis/<dir>/."""
+    """Return ([(declared, observed, [other observed-*.json])], [errors]) for contracts/apis/.
+
+    The documented layout is flat: contracts/apis/<dir>/{openapi,contract}.json plus
+    observed-*.json fixtures. Any file the gate would not read (nested below <dir>/, a JSON file
+    directly in contracts/apis/, or an unrecognized JSON name) is an error, never skipped.
+    Every problem is collected with its path so one bad contract does not hide the others.
+    """
     base = root / "contracts/apis"
-    found, titles = [], {}
-    directories = sorted(d for d in base.glob("*/") if d.is_dir())
+    found, errors, titles = [], [], {}
+    if not base.is_dir():
+        return [], ["contracts/apis: directory not found"]
+    for path in sorted(p for p in base.rglob("*") if p.is_file()):
+        rel = path.relative_to(root).as_posix()
+        depth = len(path.relative_to(base).parts)
+        if depth > 2:
+            errors.append(f"{rel}: nested file below a contract directory; the gate only reads "
+                          "contracts/apis/<dir>/(openapi|contract).json and observed-*.json")
+        elif path.suffix.lower() in CONTRACT_SUFFIXES and (depth == 1 or not (
+                path.name in CONTRACT_NAMES or OBSERVED.fullmatch(path.name))):
+            # Case-insensitive .json/.yaml/.yml outside the exact allowed names (for example
+            # openapi.yaml, OpenAPI.json, observed-x.JSON) would be skipped, so they fail.
+            # Other files (README.md and similar notes) are allowed.
+            errors.append(f"{rel}: contract-like file the gate does not read; allowed are "
+                          "contracts/apis/<dir>/openapi.json or contract.json and observed-*.json")
+    directories = sorted(d for d in base.iterdir() if d.is_dir())
     if not directories:
-        raise ValueError("contracts/apis: no contract directories found")
+        errors.append("contracts/apis: no contract directories found")
     for directory in directories:
         names = [n for n in CONTRACT_NAMES if (directory / n).is_file()]
         rel = directory.relative_to(root).as_posix()
         if not names:
-            raise ValueError(f"{rel}: no declared contract (expected openapi.json or contract.json)")
+            errors.append(f"{rel}: no declared contract (expected openapi.json or contract.json)")
+            continue
         if len(names) > 1:
-            raise ValueError(f"{rel}: both openapi.json and contract.json present; keep exactly one")
+            errors.append(f"{rel}: both openapi.json and contract.json present; keep exactly one")
+            continue
         declared = directory / names[0]
-        title = contract_info(load(declared))["title"]
+        try:
+            title = contract_info(load(declared))["title"]
+        except (OSError, UnicodeError, ValueError, TypeError) as exc:
+            errors.append(f"{rel}/{names[0]}: invalid declared contract: {exc}")
+            continue
         if title in titles:
-            raise ValueError(f"{rel}: info.title {title!r} duplicates {titles[title]}; "
-                             "titles identify a contract across renames and must be unique")
+            errors.append(f"{rel}: info.title {title!r} duplicates {titles[title]}; "
+                          "titles identify a contract across renames and must be unique")
+            continue
         titles[title] = rel
         additive = directory / "observed-additive.json"
         others = sorted(p for p in directory.glob("observed-*.json") if p != additive)
         found.append((declared, additive if additive.is_file() else declared, others))
-    return found
+    return found, errors
 
 
-def check_contract(declared, observed, root, base_ref, base_file, require_base, allow_new):
-    """Return (output lines, failed) for one declared/observed pair; ValueError means exit 2."""
+def check_contract(declared, observed, root, base_ref, base_file, require_base, allow_new=frozenset(),
+                   used=None):
+    """Return (output lines, failed) for one declared/observed pair; ValueError means exit 2.
+
+    allow_new is a set of (base path, new path) acknowledgements; matched pairs are added to used.
+    """
+    used = set() if used is None else used
     declared_doc, observed_doc = load(declared), load(observed)
     if contract_format(declared_doc) != contract_format(observed_doc):
         raise ValueError("declared and observed contracts use different formats")
@@ -401,26 +477,36 @@ def check_contract(declared, observed, root, base_ref, base_file, require_base, 
         base_doc = load_base(declared, root, base_ref, base_file)
         if base_doc is None and base_ref:
             relative = relative_to_root(declared, root)
-            renamed, removed = new_contract_analysis(declared_doc, relative, root, base_ref)
-            if renamed:
-                problems = []
-                for path, doc in renamed:
-                    _, problem = version_rule(doc, declared_doc)
-                    if problem:
-                        problems.append(f"{problem} (renamed from {path})")
+            candidates = predecessor_candidates(declared_doc, relative, root, base_ref)
+            problems = []
+            for path, doc, same_title in candidates:
+                if (path, relative) in allow_new:
+                    used.add((path, relative))
+                    extra.append(f"WARNING: comparison of {relative} against base contract {path} "
+                                 f"skipped by acknowledgement {path}={relative}")
+                    continue
+                if same_title:
                     extra.append(f"WARNING: {relative} matches base contract {path} by info.title; "
                                  "treated as a rename/move and compared against it")
-                version_problem = "; ".join(problems) or None
-                version_line = (f"VERSION: FAIL: {version_problem}" if version_problem else
-                                "VERSION: PASS (renamed contract; version rule satisfied against base)")
-            elif removed and not acknowledged(relative, allow_new):
-                extra.append(f"WARNING: {relative} is absent at {base_ref} while base contract(s) "
-                             f"{', '.join(removed)} no longer exist; this may be a renamed contract "
-                             "with a changed info.title")
-                version_problem = (f"new contract path {relative} next to removed contract(s); "
-                                   f"if intentional acknowledge it with --allow-new-contract {relative} "
-                                   "(env API_CONTRACT_ALLOW_NEW)")
+                else:
+                    extra.append(f"WARNING: base contract {path} no longer exists and {relative} is new "
+                                 "at the base ref; it may be its successor (rename with a changed "
+                                 "info.title), so it is compared against it")
+                try:
+                    _, problem = version_rule(doc, declared_doc)
+                except ValueError as exc:
+                    problem = f"cannot compare: {exc}"
+                if problem:
+                    problems.append(f"{problem} ({'renamed' if same_title else 'possible successor'} "
+                                    f"from {path}; if {relative} is not its successor or the change "
+                                    f"is accepted, acknowledge with --allow-new-contract "
+                                    f"{path}={relative}, env API_CONTRACT_ALLOW_NEW)")
+            version_problem = "; ".join(problems) or None
+            if version_problem:
                 version_line = f"VERSION: FAIL: {version_problem}"
+            elif candidates:
+                version_line = ("VERSION: PASS (new path; version rule satisfied against every "
+                                "candidate base contract or acknowledged)")
             else:
                 version_line = "VERSION: PASS (contract is new at the base ref; nothing to compare)"
         elif base_doc is None:
@@ -458,24 +544,29 @@ def main():
     parser.add_argument("--require-base", action="store_true",
                         default=os.environ.get("API_CONTRACT_REQUIRE_BASE") == "1",
                         help="fail closed when no base is supplied (CI; env API_CONTRACT_REQUIRE_BASE=1)")
-    parser.add_argument("--allow-new-contract", action="append", metavar="PATH",
+    parser.add_argument("--allow-new-contract", action="append", metavar="BASE=NEW",
                         default=[p for p in os.environ.get("API_CONTRACT_ALLOW_NEW", "").split(",") if p],
-                        help="acknowledge a new contract path that appears while base contracts were "
-                             "removed (repeatable; env API_CONTRACT_ALLOW_NEW, comma separated)")
+                        help="acknowledge that the new contract NEW is not the successor of the removed "
+                             "or renamed base contract BASE (or that the break is accepted), skipping that "
+                             "one comparison (repeatable; env API_CONTRACT_ALLOW_NEW, comma separated)")
     args = parser.parse_args()
     if args.all and (args.declared or args.observed or args.base_file):
         parser.error("--all cannot be combined with --declared/--observed/--base-file")
     root = args.root
+    status, used = 0, set()
     try:
+        acks = parse_acknowledgements(args.allow_new_contract)
         if args.all:
-            jobs = discover(root)
+            jobs, errors = discover(root)
+            for error in errors:  # every invalid contract is reported, each with its path
+                print(f"ERROR: {error}", file=sys.stderr)
+                status = 2
         else:
             declared = args.declared or FIXTURE / "openapi.json"
             jobs = [(declared, args.observed or FIXTURE / "observed-additive.json", [])]
     except (OSError, UnicodeError, ValueError, TypeError, RecursionError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
-    status = 0
     for declared, observed, negatives in jobs:
         try:
             for other in negatives:  # negative fixtures must stay well-formed
@@ -484,16 +575,18 @@ def main():
                     raise ValueError(f"{other}: observed fixture uses a different format")
                 inventory(other_doc)
             lines, failed = check_contract(declared, observed, root, args.base_ref, args.base_file,
-                                           args.require_base, args.allow_new_contract)
+                                           args.require_base, acks, used)
         except (OSError, UnicodeError, ValueError, TypeError, RecursionError) as exc:
-            print(f"ERROR: {declared}: {exc}" if args.all else f"ERROR: {exc}", file=sys.stderr)
+            print(f"ERROR: {shown_path(declared, root)}: {exc}", file=sys.stderr)
             status = 2
             continue
         if args.all:
-            print(f"== {relative_to_root(declared, root)}")
+            print(f"== {shown_path(declared, root)}")
         print("\n".join(lines))
         if failed and status == 0:
             status = 1
+    for base, new in sorted(acks - used):
+        print(f"WARNING: acknowledgement {base}={new} matched no comparison", file=sys.stderr)
     if args.all and status == 0:
         print(f"ALL: {len(jobs)} contract directories checked")
     return status

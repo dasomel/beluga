@@ -102,9 +102,12 @@ def check_api_contract(root, manifest):
     for key in ("contract", "operationId", "version"):
         require(text(link[key]), f"apiContract.{key} must be a non-empty string")
     path = Path(link["contract"])
-    require(not path.is_absolute() and ".." not in path.parts and path.suffix == ".json"
-            and path.parts[:2] == CONTRACT_DIR.parts and len(path.parts) >= 4,
-            "apiContract.contract must be a contracts/apis/<source>/<file>.json path")
+    # The drift gate only discovers contracts/apis/<source>/{openapi,contract}.json (flat layout),
+    # so a link to a nested or observed file would point at something the gate never checks.
+    require(not path.is_absolute() and ".." not in path.parts
+            and path.parts[:2] == CONTRACT_DIR.parts and len(path.parts) == 4
+            and path.name in ("openapi.json", "contract.json"),
+            "apiContract.contract must be a contracts/apis/<source>/openapi.json or contract.json path")
     require((root / path).is_file(), f"apiContract.contract not found: {link['contract']}")
     drift = load_drift_module()
     doc = drift.load(root / path)

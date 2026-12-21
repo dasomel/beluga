@@ -70,7 +70,7 @@ OpenAPI 문서가 없는 API는 `contracts/apis/<source_id>/contract.json`에 �
   이전 계약을 주면 BREAKING 변경에는 `info.version`이 반드시 올라야 하고(종료 1) 내려가는 것은 항상 실패다.
   비파괴적 변경은 상향 불필요(허용)다. 기준 ref에 없는 새 계약은 통과한다. 기준이 없으면 `VERSION: SKIPPED`,
   `--require-base`/`API_CONTRACT_REQUIRE_BASE=1`이면 기준 누락·해석 불가 ref·형식 불일치가 종료 2다.
-  CI는 pull request에서 `API_CONTRACT_BASE_REF=origin/<base>`를 환경 변수로만 설정하고, Makefile은 `check-api-contract-drift.py --all`로 모든 `contracts/apis/<dir>/`를 검사한다(기준 ref를 명령줄에 보간하지 않는다). 이름이 바뀐 계약은 `info.title`로 기준 계약과 매칭하며, title까지 바뀌면 `--allow-new-contract <경로>` 확인이 필요하다.
+  CI는 pull request에서 `API_CONTRACT_BASE_REF=origin/<base>`를 환경 변수로만 설정하고, Makefile은 `check-api-contract-drift.py --all`로 모든 `contracts/apis/<dir>/`를 검사한다(기준 ref를 명령줄에 보간하지 않는다). 디렉터리는 평면 구조이며 중첩 파일·인식되지 않는 JSON은 종료 2이고, 잘못된 선언 계약은 모두 경로와 함께 보고된다. 기준 ref에 없는 경로는 같은 `info.title`의 기준 계약, 경로가 사라졌거나 title이 트리에 없는 모든 기준 계약(분기점 기준)에 대해 버전 규칙을 적용하며(title 교환·미끼 우회 차단, 경로와 title을 둘 다 유지하는 경우는 남은 한계), 후계자가 아닌 비교는 `--allow-new-contract <기준 경로>=<새 경로>` 쌍으로만 확인한다([4.4.4절](../../../docs/source-onboarding-and-intake-ko.md)).
 - 소스 매니페스트의 선택 필드 `apiContract`(`contract`, `operationId`, `version`)는
   `scripts/ci/check-source-onboarding.py`가 계약 파일·operation ID·버전 일치를 검사한다.
 
