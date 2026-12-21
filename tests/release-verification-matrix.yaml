@@ -665,3 +665,13 @@ verifications:
     release_critical: true
     invoked_by: [run-all.sh, make test]
     note: "Snapshot total-records is a diagnostic only, read from Lakekeeper with the manager-catalog-reader client (beluga-analyst is denied orders$snapshots); on this v2 upsert table it counts rows before equality and position deletes, so it is never compared with the key count."
+  - id: tests/51-audit-logging-live.sh
+    category: security
+    scope: security
+    environment: live
+    requirement: "Issue #44 read-only: the two active privileged-activity logging controls hold live. Keycloak realm beluga stores user and admin events (psql on the CNPG primary named by the live Keycloak KC_DB_URL, inside BEGIN READ ONLY: events_enabled t, admin_events_enabled t, admin_events_details_enabled f, events_expiration 2592000) and OPA decision logging works: one synthetic read-only evaluation of /v1/data/trino/allow (user beluga-audit-probe, ExecuteQuery) through kubectl port-forward to service iam/opa must appear as a decision log line with the decision_id of its response within AUDIT_OPA_PROBE_WAIT (default 30s)."
+    pass_criterion: "exit 0; exit 1 when the realm row differs, the probe response has no decision_id, its decision line does not appear in time, or KC_DB_URL/currentPrimary/port-forward/logs cannot be read. The Keycloak part SKIPs (WARN, no failure) only when the realm table lacks the event columns."
+    evidence: stdout transcript with the realm row, the master realm row (info only), the probe decision_id and (info only) the organic OPA decision-line count over AUDIT_OPA_LOG_SINCE (default 6h) with its newest timestamp; decision inputs are never printed.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+    note: "Static counterpart scripts/ci/check-audit-logging-controls.py runs in make validate. Not covered (documented gaps, docs/privileged-access-logging.md): master realm events (D5/D6), k3s API audit (D2), PostgreSQL connection/statement logging and pgaudit (D3), Trino event listener and any log store (D4). The probe adds one decision log line for the synthetic user to OPA stdout and writes nothing else; the organic count is not asserted because an OPA restart resets it."

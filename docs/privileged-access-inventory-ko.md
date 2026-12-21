@@ -79,6 +79,10 @@ Keycloak sync 후 Manager 재시작이 필요하다. 비밀값을 출력하지 �
 임시 디렉터리의 0600 파일에만 둔다. 같은 프로브는 `public.orders` 키를 CNPG `postgres` 슈퍼유저로
 `kubectl exec psql`의 `BEGIN READ ONLY` 안에서 읽고(tests/33 경로), Iceberg 키는 `beluga-analyst`로
 읽는다(tests/07 경로).
+`tests/51-audit-logging-live.sh`(#44, 읽기 전용)는 같은 슈퍼유저 `kubectl exec psql` 경로로 `BEGIN READ ONLY`
+안에서 Keycloak `realm` 테이블의 이벤트 설정을 읽고, `service/opa`로 `kubectl port-forward`해 합성 정책 평가
+1건(사용자 `beluga-audit-probe`)을 보낸 뒤 그 결정을 `kubectl logs`에서 찾는다. decision_id, 줄 수, 타임스탬프만
+출력한다(실제 결정 입력에는 사용자 신원이 담긴다).
 라이브 미확인 사항·image 게시/롤아웃·롤백/권한 회수 절차는 ADR을 따른다.
 
 ## Manager 쿼리 이력 신원 (ADR-0012)

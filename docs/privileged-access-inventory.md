@@ -80,6 +80,10 @@ Second reader of the same Secret (#82, read-only): `tests/50-intake-reconcile-li
 counters (diagnostic). The secret and token stay in 0600 files of a private temp directory.
 The same probe reads `public.orders` keys as the CNPG `postgres` superuser via `kubectl exec psql`
 inside `BEGIN READ ONLY` (the tests/33 path) and Iceberg keys as `beluga-analyst` (tests/07 path).
+`tests/51-audit-logging-live.sh` (#44, read-only) uses the same superuser `kubectl exec psql` path inside
+`BEGIN READ ONLY` to read the event settings of the Keycloak `realm` table, and a `kubectl port-forward` to
+`service/opa` for one synthetic policy evaluation (user `beluga-audit-probe`) whose decision it then finds with
+`kubectl logs`, printing only the decision_id, counts and a timestamp (real decision inputs carry user identities).
 See ADR for unverified live behavior, image publication/rollout, rollback and revocation.
 
 ## Manager query history (ADR-0012)

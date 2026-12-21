@@ -264,6 +264,9 @@ validate:
 	@echo "Checking CI Harden-Runner blocking egress policy (D-CI-EGRESS-1, #103)..."
 	python3 scripts/ci/check-harden-runner-policy.py
 	python3 tests/test_harden_runner_policy.py
+	@echo "Checking active privileged-activity logging controls: OPA decision logs, Keycloak events (Issue #44)..."
+	python3 scripts/ci/check-audit-logging-controls.py
+	python3 tests/test_audit_logging_controls.py
 	@echo "Checking security control-to-evidence map (Issue #50)..."
 	python3 scripts/ci/check-control-evidence-map.py
 	python3 tests/test_control_evidence_map.py
