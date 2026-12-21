@@ -1,0 +1,397 @@
+{
+  "entries": [
+    {
+      "classification": "pii",
+      "column_count": null,
+      "contracts": [],
+      "freshness_status": "not-measured",
+      "freshness_target": null,
+      "id": "flink.cdc_customers",
+      "kind": "flink_job",
+      "lineage": {
+        "derived_from": [
+          "kafka.cdc.shop.public.customers"
+        ],
+        "downstream": [
+          "iceberg.lake.customers"
+        ],
+        "root": null,
+        "upstream": [
+          "kafka.cdc.shop.public.customers",
+          "postgres.public.customers"
+        ],
+        "upstream_roots": [
+          "postgres.public.customers"
+        ]
+      },
+      "owner": null,
+      "retention": null,
+      "steward": null
+    },
+    {
+      "classification": "internal",
+      "column_count": null,
+      "contracts": [],
+      "freshness_status": "not-measured",
+      "freshness_target": null,
+      "id": "flink.cdc_orders",
+      "kind": "flink_job",
+      "lineage": {
+        "derived_from": [
+          "kafka.cdc.shop.public.orders"
+        ],
+        "downstream": [
+          "iceberg.lake.orders"
+        ],
+        "root": null,
+        "upstream": [
+          "kafka.cdc.shop.public.orders",
+          "postgres.public.orders"
+        ],
+        "upstream_roots": [
+          "postgres.public.orders"
+        ]
+      },
+      "owner": null,
+      "retention": null,
+      "steward": null
+    },
+    {
+      "classification": "internal",
+      "column_count": null,
+      "contracts": [],
+      "freshness_status": "not-measured",
+      "freshness_target": null,
+      "id": "flink.events_sessionization",
+      "kind": "flink_job",
+      "lineage": {
+        "derived_from": [
+          "kafka.events.clickstream"
+        ],
+        "downstream": [
+          "iceberg.lake.events_enriched"
+        ],
+        "root": null,
+        "upstream": [
+          "kafka.events.clickstream"
+        ],
+        "upstream_roots": [
+          "kafka.events.clickstream"
+        ]
+      },
+      "owner": null,
+      "retention": null,
+      "steward": null
+    },
+    {
+      "classification": "internal",
+      "column_count": 4,
+      "contracts": [
+        {
+          "id": "9c9b59b8-2464-4720-9d67-517c3b14e76d",
+          "name": "gold_shop.daily_revenue",
+          "path": "contracts/gold_shop.daily_revenue.json",
+          "status": "draft",
+          "version": "1.0.0"
+        }
+      ],
+      "freshness_status": "not-measured",
+      "freshness_target": "P1D",
+      "id": "iceberg.gold_shop.daily_revenue",
+      "kind": "table",
+      "lineage": {
+        "derived_from": [
+          "iceberg.silver_shop.orders"
+        ],
+        "downstream": [],
+        "root": null,
+        "upstream": [
+          "flink.cdc_orders",
+          "iceberg.lake.orders",
+          "iceberg.silver_shop.orders",
+          "kafka.cdc.shop.public.orders",
+          "postgres.public.orders"
+        ],
+        "upstream_roots": [
+          "postgres.public.orders"
+        ]
+      },
+      "owner": "data-platform",
+      "retention": "P365D",
+      "steward": "data-platform"
+    },
+    {
+      "classification": "pii",
+      "column_count": 5,
+      "contracts": [],
+      "freshness_status": "not-measured",
+      "freshness_target": "PT5M",
+      "id": "iceberg.lake.customers",
+      "kind": "table",
+      "lineage": {
+        "derived_from": [
+          "flink.cdc_customers"
+        ],
+        "downstream": [],
+        "root": null,
+        "upstream": [
+          "flink.cdc_customers",
+          "kafka.cdc.shop.public.customers",
+          "postgres.public.customers"
+        ],
+        "upstream_roots": [
+          "postgres.public.customers"
+        ]
+      },
+      "owner": "data-platform",
+      "retention": "P365D",
+      "steward": "data-platform"
+    },
+    {
+      "classification": "internal",
+      "column_count": 5,
+      "contracts": [
+        {
+          "id": "e1ece77f-2b52-4f07-85ca-590dab502408",
+          "name": "lake.events_enriched",
+          "path": "contracts/lake.events_enriched.json",
+          "status": "draft",
+          "version": "1.0.0"
+        }
+      ],
+      "freshness_status": "not-measured",
+      "freshness_target": "PT5M",
+      "id": "iceberg.lake.events_enriched",
+      "kind": "table",
+      "lineage": {
+        "derived_from": [
+          "flink.events_sessionization"
+        ],
+        "downstream": [],
+        "root": null,
+        "upstream": [
+          "flink.events_sessionization",
+          "kafka.events.clickstream"
+        ],
+        "upstream_roots": [
+          "kafka.events.clickstream"
+        ]
+      },
+      "owner": "data-platform",
+      "retention": "P90D",
+      "steward": "data-platform"
+    },
+    {
+      "classification": "internal",
+      "column_count": 5,
+      "contracts": [],
+      "freshness_status": "not-measured",
+      "freshness_target": "PT5M",
+      "id": "iceberg.lake.orders",
+      "kind": "table",
+      "lineage": {
+        "derived_from": [
+          "flink.cdc_orders"
+        ],
+        "downstream": [
+          "iceberg.silver_shop.orders"
+        ],
+        "root": null,
+        "upstream": [
+          "flink.cdc_orders",
+          "kafka.cdc.shop.public.orders",
+          "postgres.public.orders"
+        ],
+        "upstream_roots": [
+          "postgres.public.orders"
+        ]
+      },
+      "owner": "data-platform",
+      "retention": "P365D",
+      "steward": "data-platform"
+    },
+    {
+      "classification": "internal",
+      "column_count": 5,
+      "contracts": [],
+      "freshness_status": "not-measured",
+      "freshness_target": "P1D",
+      "id": "iceberg.silver_shop.orders",
+      "kind": "table",
+      "lineage": {
+        "derived_from": [
+          "iceberg.lake.orders"
+        ],
+        "downstream": [
+          "iceberg.gold_shop.daily_revenue"
+        ],
+        "root": null,
+        "upstream": [
+          "flink.cdc_orders",
+          "iceberg.lake.orders",
+          "kafka.cdc.shop.public.orders",
+          "postgres.public.orders"
+        ],
+        "upstream_roots": [
+          "postgres.public.orders"
+        ]
+      },
+      "owner": "data-platform",
+      "retention": "P365D",
+      "steward": "data-platform"
+    },
+    {
+      "classification": "pii",
+      "column_count": null,
+      "contracts": [],
+      "freshness_status": "not-measured",
+      "freshness_target": null,
+      "id": "kafka.cdc.shop.public.customers",
+      "kind": "kafka_topic",
+      "lineage": {
+        "derived_from": [
+          "postgres.public.customers"
+        ],
+        "downstream": [
+          "flink.cdc_customers"
+        ],
+        "root": null,
+        "upstream": [
+          "postgres.public.customers"
+        ],
+        "upstream_roots": [
+          "postgres.public.customers"
+        ]
+      },
+      "owner": null,
+      "retention": null,
+      "steward": null
+    },
+    {
+      "classification": "internal",
+      "column_count": null,
+      "contracts": [],
+      "freshness_status": "not-measured",
+      "freshness_target": null,
+      "id": "kafka.cdc.shop.public.orders",
+      "kind": "kafka_topic",
+      "lineage": {
+        "derived_from": [
+          "postgres.public.orders"
+        ],
+        "downstream": [
+          "flink.cdc_orders"
+        ],
+        "root": null,
+        "upstream": [
+          "postgres.public.orders"
+        ],
+        "upstream_roots": [
+          "postgres.public.orders"
+        ]
+      },
+      "owner": null,
+      "retention": null,
+      "steward": null
+    },
+    {
+      "classification": "internal",
+      "column_count": null,
+      "contracts": [],
+      "freshness_status": "not-measured",
+      "freshness_target": null,
+      "id": "kafka.events.clickstream",
+      "kind": "kafka_topic",
+      "lineage": {
+        "derived_from": [],
+        "downstream": [
+          "flink.events_sessionization"
+        ],
+        "root": "Produced by the clickstream generator (files/clickstream-producer.py); no upstream dataset.",
+        "upstream": [],
+        "upstream_roots": []
+      },
+      "owner": null,
+      "retention": null,
+      "steward": null
+    },
+    {
+      "classification": "internal",
+      "column_count": 2,
+      "contracts": [],
+      "freshness_status": "not-measured",
+      "freshness_target": "PT10S",
+      "id": "postgres.public.cdc_heartbeat",
+      "kind": "table",
+      "lineage": {
+        "derived_from": [],
+        "downstream": [],
+        "root": "CDC liveness marker written by the heartbeat job; no business data.",
+        "upstream": [],
+        "upstream_roots": []
+      },
+      "owner": "data-platform",
+      "retention": "P1D",
+      "steward": "data-platform"
+    },
+    {
+      "classification": "pii",
+      "column_count": 5,
+      "contracts": [],
+      "freshness_status": "not-measured",
+      "freshness_target": "PT5M",
+      "id": "postgres.public.customers",
+      "kind": "table",
+      "lineage": {
+        "derived_from": [],
+        "downstream": [
+          "kafka.cdc.shop.public.customers"
+        ],
+        "root": "System of record for customers in the shop PostgreSQL source database.",
+        "upstream": [],
+        "upstream_roots": []
+      },
+      "owner": "data-platform",
+      "retention": "P365D",
+      "steward": "data-platform"
+    },
+    {
+      "classification": "internal",
+      "column_count": 5,
+      "contracts": [],
+      "freshness_status": "not-measured",
+      "freshness_target": "PT5M",
+      "id": "postgres.public.orders",
+      "kind": "table",
+      "lineage": {
+        "derived_from": [],
+        "downstream": [
+          "kafka.cdc.shop.public.orders"
+        ],
+        "root": "System of record for orders in the shop PostgreSQL source database.",
+        "upstream": [],
+        "upstream_roots": []
+      },
+      "owner": "data-platform",
+      "retention": "P365D",
+      "steward": "data-platform"
+    }
+  ],
+  "evidence": "declared registry and contracts; not runtime lineage, not measured freshness, no consumers",
+  "inputs": [
+    {
+      "path": "contracts/gold_shop.daily_revenue.json",
+      "sha256": "1f40b920d344fe6c34fd6f989d7c40955e22b4d0f0958714e73ec1f9cce319d3"
+    },
+    {
+      "path": "contracts/lake.events_enriched.json",
+      "sha256": "7448854340d9dd16ac62600e086c40e151d30798ac940871ddbf5521c11a8226"
+    },
+    {
+      "path": "policies/data-standards.yaml",
+      "sha256": "b4743b9ae56540d704e3fac38d7ce98dd24e86d815a35269645745023b086e79"
+    }
+  ],
+  "source": "static",
+  "version": 1
+}
