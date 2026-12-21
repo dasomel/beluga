@@ -59,6 +59,7 @@ bash "${SCRIPT_DIR}/45-iam-netpol.sh"
 bash "${SCRIPT_DIR}/46-platform-system-netpol.sh"
 bash "${SCRIPT_DIR}/47-storage-netpol.sh"
 bash "${SCRIPT_DIR}/48-kafka-tls-negative.sh"
+bash "${SCRIPT_DIR}/49-new-table-default-deny.sh"
 
 
 log_success "=========================================================="
