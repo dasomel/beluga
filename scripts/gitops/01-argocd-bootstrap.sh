@@ -802,11 +802,11 @@ kubectl apply --server-side --force-conflicts -f "${FETCH_DIR}/cert-manager.yaml
 log_info "Waiting for cert-manager webhook to be ready..."
 kubectl rollout status deployment/cert-manager-webhook -n cert-manager --timeout=180s
 
-# 1. CNPG Operator (v1.30.0)
+# 1. CNPG Operator (v1.30.2)
 log_info "Installing CloudNativePG (CNPG) Operator..."
 ensure_infra_namespace cnpg-system
 apply_infra_limitrange cnpg-system
-fetch_verified https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.30.0/releases/cnpg-1.30.0.yaml "${FETCH_DIR}/cnpg.yaml"
+fetch_verified https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.30.2/releases/cnpg-1.30.2.yaml "${FETCH_DIR}/cnpg.yaml"
 # D6 (#665): a failed apply of a digest-verified operator manifest must stop the bootstrap (set -e), not be swallowed.
 kubectl apply --server-side -f "${FETCH_DIR}/cnpg.yaml"
 

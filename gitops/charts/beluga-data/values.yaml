@@ -9,14 +9,17 @@ baseDomain: "local.beluga.internal"
 # 없다. 자세한 배경은 gitops/charts/beluga-platform/templates/keycloak.yaml 상단 주석 참고.
 
 seaweedfs:
-  image: "chrislusf/seaweedfs:4.41@sha256:43b768cd62b00d132439cda881b93fd1adebf1b315e996e794087743821d771d"
+  image: "chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f"
   s3Port: 8333
   filerPort: 8888
   # D-FSYNC-4 (#412): 데이터 디렉터리에 파일시스템 sync 속성(chattr +S)을 건다. 4.41의 S3 PUT은
-  # fsync를 하지 않아 이것이 응답한 쓰기를 디스크에 남기는 유일한 수단이다. 비용: 모든 쓰기가 동기.
-  # 탈출구: false (init 컨테이너가 속성을 제거하고 기동).
+  # fsync를 하지 않아 이것이 응답한 쓰기를 디스크에 남기는 유일한 수단이었다. 비용: 모든 쓰기가 동기.
+  # #757 (4.57): 업스트림 4.45(#10906)·4.48(#11449)부터 filer.conf fsync 규칙이 S3 업로드에도 전달된다고
+  # 릴리스 노트가 적지만 4.57에서 크래시 시험(scripts/ops/seaweedfs-fsync-crash-test.sh)으로 다시 재지 않았으므로
+  # 이 속성을 그대로 둔다. 탈출구: false (init 컨테이너가 속성을 제거하고 기동).
   syncWrites: true
-  # D-FSYNC-1: 경로별 fsync 규칙. 4.41에서는 S3 PUT에 적용되지 않는다(D-FSYNC-4 참고); 설정만 유지.
+  # D-FSYNC-1: 경로별 fsync 규칙. 4.41에서는 S3 PUT에 적용되지 않았다(D-FSYNC-4 참고); 4.45+는 적용된다고
+  # 업스트림이 적는다(미실측).
   # 탈출구: 필요한 데이터 경로를 이 목록에 추가(기존 규칙 자동 삭제 안 함).
   fsyncPrefixes:
     - '/buckets/{{ .Values.flink.storage.bucket }}/{{ .Values.flink.storage.systemPrefix }}/'
@@ -51,8 +54,8 @@ seaweedfs:
     metricsPort: 9327
 
 cnpg:
-  image: "ghcr.io/cloudnative-pg/cloudnative-pg:1.30.0"
-  postgresVersion: "17"
+  image: "ghcr.io/cloudnative-pg/cloudnative-pg:1.30.2"
+  postgresVersion: "18"
   dbNameShop: "shop"
   dbNameMeta: "beluga_meta"
   # D-NP-DB-1 (#125): the CiliumNetworkPolicy postgres-main-kube-apiserver-egress (toEntities kube-apiserver) lets
@@ -124,7 +127,7 @@ clickstreamGen:
   ciliumFqdnEgress: true
 
 lakekeeper:
-  image: "quay.io/lakekeeper/catalog:v0.13.1@sha256:4749ee267a4524502f9786e3f7eb8d34c8fe2a7b316d232bab80ca47563d7c68"  # 2026-08-10 docker manifest inspect로 amd64+arm64 실존 확인
+  image: "quay.io/lakekeeper/catalog:v0.15.1@sha256:22dcb6044c106a962c242b70051bd226bd50c9134c763121d8713c37fe9a70ec"  # 2026-08-10 docker manifest inspect로 amd64+arm64 실존 확인
   port: 8181
   # D-PGMEM-2: postgres-main 메모리 예산(tests/test_postgres_memory_budget.py)이 read+write 합계를 센다.
   pgPool:

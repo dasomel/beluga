@@ -153,7 +153,7 @@ No live cluster was accessed for this change.
 | dbt and maintenance KPOs: unmeasured short-lived runs | dbt ephemeral **64Mi/1Gi**; Python Trino client ephemeral **16Mi/256Mi**. No CPU/memory requests or limits are added (unmeasured; a guessed memory limit would add an OOM-kill failure mode). Only the existing read-only CA ConfigMap is mounted; no emptyDirs need a sizeLimit. dbt image source creates/chowns `/opt/beluga/dbt` to UID 10001, runs as dbt, and the DAG sets no read-only root securityContext. Thus project `target/`, `logs/` and `/tmp` remain writable by source inspection; paths, environment, volumes and behavior were not changed. Eviction fails/retries the task under its existing policy. |
 | Kafka brokers 6–7MiB (data on PVC); entity operator 41.1MiB; Flink operator 11.8MiB | Namespace admission defaults below. The pinned Strimzi 1.1.0 CRD schema is not vendored and support for arbitrary ephemeral-storage resource keys / pod-template tmp limits cannot be established offline. No speculative `KafkaNodePool`/`Kafka` field or PVC change was made. |
 
-The CNPG operator is pinned to **1.30.0** in VERSIONS.md, but no CRD schema is vendored.
+The CNPG operator is pinned to **1.30.2** in VERSIONS.md, but no CRD schema is vendored.
 The CNPG field declarations above are **to confirm live against the installed CRD
 (`kubectl explain cluster.spec.ephemeralVolumesSizeLimit`)**; offline Helm rendering
 cannot validate upstream CRD acceptance or reconciliation.

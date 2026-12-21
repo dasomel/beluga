@@ -37,7 +37,7 @@ sys.modules[SPEC.name] = pin
 SPEC.loader.exec_module(pin)
 VERSIONS = (ROOT / "VERSIONS.md").read_text(encoding="utf-8")
 BUSYBOX = "busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662"
-SEAWEED = "docker.io/chrislusf/seaweedfs:4.41@sha256:43b768cd62b00d132439cda881b93fd1adebf1b315e996e794087743821d771d"
+SEAWEED = "docker.io/chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f"
 SCRIPT = "scripts/common/barman-cloud-plugin.sh"
 OVERLAY = "scripts/gitops/barman-cloud-plugin/kustomization.yaml"
 INVENTORY = "scripts/ci/bootstrap-upstream-images.yaml"
