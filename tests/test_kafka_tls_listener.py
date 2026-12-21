@@ -60,7 +60,7 @@ def connect_env(docs):
     return {e["name"]: e for e in container["env"]}, container
 
 
-# Debezium Connect image (quay.io/debezium/connect:3.6.1.Final) /docker-entrypoint.sh default
+# Debezium Connect image (quay.io/debezium/connect:3.7.1.Final) /docker-entrypoint.sh default
 # SENSITIVE_PROPERTIES entries for the JAAS config; the entrypoint prints every other CONNECT_* value.
 MASKED_JAAS = {"CONNECT_SASL_JAAS_CONFIG", "CONNECT_PRODUCER_SASL_JAAS_CONFIG", "CONNECT_CONSUMER_SASL_JAAS_CONFIG"}
 

@@ -65,7 +65,7 @@
 현재 플랫폼은 특정 수집 컴포넌트를 구현하고 있으나, 범용적인 온보딩 및 수집 제어 평면은 부재합니다:
 
 - **Debezium CDC 수집**:
-  - Debezium Kafka Connect는 `gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml`의 독립 Deployment `debezium-connect`로 배포되어 이미지 `quay.io/debezium/connect:3.6.1.Final`(digest 고정, [`VERSIONS.md`](../VERSIONS.md))을 사용하며, 포트 8083의 Service `debezium-connect`를 엽니다. Kafka에는 KafkaUser `debezium-connect`로 SCRAM-SHA-512-over-TLS 리스너(9095)에 씁니다(D-KTLS-4, [Kafka TLS 전환](kafka-tls-migration-ko.md)).
+  - Debezium Kafka Connect는 `gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml`의 독립 Deployment `debezium-connect`로 배포되어 이미지 `quay.io/debezium/connect:3.7.1.Final`(digest 고정, [`VERSIONS.md`](../VERSIONS.md))을 사용하며, 포트 8083의 Service `debezium-connect`를 엽니다. Kafka에는 KafkaUser `debezium-connect`로 SCRAM-SHA-512-over-TLS 리스너(9095)에 씁니다(D-KTLS-4, [Kafka TLS 전환](kafka-tls-migration-ko.md)).
   - 커넥터 등록 Job `debezium-register-shop`(같은 파일)은 `http://debezium-connect.streaming.svc.cluster.local:8083/connectors/shop-cdc/config`에 멱등한 HTTP PUT 요청을 보내 `shop-cdc` 커넥터를 등록합니다.
   - 커넥터 설정(Job의 요청 본문)은 `io.debezium.connector.postgresql.PostgresConnector`, 호스트 `postgres-main-rw.database.svc.cluster.local`, 데이터베이스 `shop`, 토픽 접두사 `cdc.shop`, 복제 슬롯 `beluga_shop_slot`, 테이블 목록 `public.orders,public.customers,public.cdc_heartbeat`를 지정합니다.
   - 운영 테이블 `public.cdc_heartbeat`는 10초 단일 행 UPSERT이며 `filtered` / `dbz_publication`에 포함됩니다. 두 heartbeat 토픽은 GitOps KafkaTopic으로 생성하고 Flink는 업무 토픽만 명시 구독합니다. [WAL 복구·탐지 런북](runbooks/cdc-slot-wal-retention-ko.md)을 따릅니다.

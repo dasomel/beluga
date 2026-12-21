@@ -36,15 +36,15 @@ OTHER = "sha256:" + "e" * 64
 # One site per source kind: a chart value, a chart template (one of two sites of the same image), a DAG literal.
 SITES = (
     ("charts/beluga-platform/values.yaml", "grafana/grafana:13.3.2@"),
-    ("charts/beluga-data/values.yaml", "trinodb/trino:483@"),
+    ("charts/beluga-data/values.yaml", "trinodb/trino:484@"),
     ("charts/beluga-data/templates/14-flink-jobs.yaml", "ghcr.io/dasomel/beluga-flink:"),
     ("charts/beluga-data/files/dags/dbt_shop_medallion.py", 'image="ghcr.io/dasomel/beluga-dbt:'),
 )
 # Overlays that only some Applications load: an override appended there reaches only those renders.
 OVERRIDES = (
     ("charts/beluga-platform/values-kakao.yaml", "observability:\n  grafana:\n    image: grafana/grafana:13.3.2@{d}\n"),
-    ("values/domain-kakao.yaml", "trino:\n  image: trinodb/trino:483@{d}\n"),
-    ("values/shop-generator-lab.yaml", "trino:\n  image: trinodb/trino:483@{d}\n"),
+    ("values/domain-kakao.yaml", "trino:\n  image: trinodb/trino:484@{d}\n"),
+    ("values/shop-generator-lab.yaml", "trino:\n  image: trinodb/trino:484@{d}\n"),
 )
 
 
@@ -127,7 +127,7 @@ class ImageDigestLockTests(unittest.TestCase):
 
     def test_values_overlay_no_application_renders_fails(self):
         tmp = self.copy_tree()
-        (tmp / "gitops/values/unused-overlay.yaml").write_text("trino:\n  image: trinodb/trino:483@" + OTHER + "\n")
+        (tmp / "gitops/values/unused-overlay.yaml").write_text("trino:\n  image: trinodb/trino:484@" + OTHER + "\n")
         with self.assertRaisesRegex(ValueError, "unused-overlay.yaml is not used by any Application"):
             self.collect(tmp)
 

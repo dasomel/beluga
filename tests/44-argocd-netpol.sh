@@ -56,7 +56,7 @@ export KUBECONFIG="${CHECK_DIR}/kubeconfig"
 
 NS="argocd"
 SET_SELECTOR="beluga.internal/policy-set=argocd-default-deny"
-PROBE_IMAGE="curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13"
+PROBE_IMAGE="curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93"
 GATEWAY_IP="${BELUGA_GATEWAY_IP:-127.0.0.1}"
 API_HOST="kubernetes.default.svc.cluster.local"
 KC_HOST="keycloak.iam.svc.cluster.local"

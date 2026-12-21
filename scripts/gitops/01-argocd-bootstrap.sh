@@ -810,11 +810,11 @@ fetch_verified https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v
 # D6 (#665): a failed apply of a digest-verified operator manifest must stop the bootstrap (set -e), not be swallowed.
 kubectl apply --server-side -f "${FETCH_DIR}/cnpg.yaml"
 
-# 2. Strimzi Kafka Operator (1.1.0 — K8s 1.36 호환, fabric8 신버전. 0.45는 /version 파싱 실패로 기동 불가였음)
+# 2. Strimzi Kafka Operator (1.3.1 — K8s 1.36 호환, fabric8 신버전. 0.45는 /version 파싱 실패로 기동 불가였음)
 # 릴리스 YAML의 RoleBinding들은 기본 네임스페이스(myproject)를 참조 — sed 치환 없이는
 # 오퍼레이터가 lease RBAC 403으로 리더 선출조차 못 함 (E2E 실측, Strimzi 공식 설치 절차)
 log_info "Installing Strimzi Kafka Operator CRDs & Controller..."
-fetch_verified https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.1.0/strimzi-cluster-operator-1.1.0.yaml "${FETCH_DIR}/strimzi.yaml"
+fetch_verified https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.3.1/strimzi-cluster-operator-1.3.1.yaml "${FETCH_DIR}/strimzi.yaml"
 sed 's/namespace: .*/namespace: streaming/' "${FETCH_DIR}/strimzi.yaml" \
   | kubectl apply --server-side --force-conflicts -n streaming -f -
 
