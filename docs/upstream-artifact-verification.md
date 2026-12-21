@@ -379,8 +379,9 @@ This section supersedes the rows and statements below where they disagree; secti
   - *Records added (no value changed):* the tokens sit in the notes column of the row of the image each Dockerfile
     builds, with the digests copied from the Dockerfiles: Beluga Flink (`images/flink/Dockerfile`,
     `flink:1.20.0-scala_2.12-java17`), Beluga dbt (`images/dbt/Dockerfile`, `python:3.12-slim`), Beluga Manager
-    domain-api (`node:22-alpine`, build and runtime stages), Beluga Manager web (`node:22-alpine` build,
-    `nginx:1.31.9-alpine` runtime) and Python (`demo/clickstream-gen/Dockerfile`, `python:3.12-slim`). No component
+    domain-api (`node:22-alpine`, build and runtime stages; superseded by #757: `node:26.15.0-alpine`), Beluga Manager
+    web (`node:22-alpine` build, `nginx:1.31.9-alpine` runtime; superseded by #757: `node:26.15.0-alpine` and
+    `nginx:1.31.11-alpine`) and Python (`demo/clickstream-gen/Dockerfile`, `python:3.12-slim`). No component
     row was added: a new row would be a new component for the license policy, the license-change review, `NOTICE` and
     the release SBOM (Node.js and nginx carry licenses the policy does not list), which is an owner decision, not part
     of this lock.
@@ -1471,6 +1472,18 @@ This section supersedes the rows and statements below where they disagree; secti
     download path is visible only in its setup-node log ("Found in cache" vs "Acquiring 22.23.5"). The runner image
     content behind the label still updates. A newer Node 22 patch with a security fix is not picked up until someone
     bumps the pin.
+  - *Bump to `26.14.0` (#757, v0.3.0 version refresh, 2026-12-21):* the four steps moved from `'22.23.5'` to
+    `'26.14.0'`, the same Node major as the Manager Dockerfile bases (`node:26.15.0-alpine`, D-UPS-16 records in
+    `VERSIONS.md`). Selection by the same rule: `26.15.0` was published to `actions/node-versions` on 2026-12-09 (12
+    days old, eligible 2026-12-23) and `26.15.1` on 2026-12-18, both rejected; `26.14.0` was published on 2026-12-01
+    (release `26.14.0-46561881984`, 20 days old). Its `versions-manifest.json` entry is `stable: true` and lists `linux`
+    `x64` `node-26.14.0-linux-x64.tar.gz` (release asset digest
+    `sha256:604b265a41c787cb35d7cd28c1f172bf38cc4409c369917a48393f7d449fee5d`, recomputed with `shasum -a 256` on the
+    downloaded tarball; the download URL answers `302` to `release-assets.githubusercontent.com`, checked 2026-12-21).
+    `manager/package.json` `engines` (`^22.22.2 || ^24.15.0 || >=26.0.0`) accepts it unchanged. The allow-lists and
+    G25 are unchanged; `tests/test_harden_runner_policy.py` reads the new pin from `release.yml`. CI then runs Node
+    26.14.0 while the images build on 26.15.0: the CI pin follows the 14-day rule on `actions/node-versions`, the image
+    tag is a security-fix exception recorded in section 3.4. The next CI pin bump aligns them.
 
 **Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16, D-UPS-17, D-UPS-18, D-UPS-19, D-UPS-20, D-UPS-21, D-UPS-22, D-UPS-23, D-UPS-24, D-UPS-25, D-UPS-26, D-UPS-27, D-UPS-28 and D10): whether a pinned version is compromised (the D-UPS-26 quarantine gate enforces only the entries people add) and dependencies no scanned lock lists, the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the 29 deployed tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (31 listed, of which the Barman overlay replaces 2 with digests; inventoried, not pinned: owner decision D9),
 and apt packages (signed by the OS package
@@ -1537,7 +1550,7 @@ manager, not by this repository). The Vagrant box is pinned and checked against 
    every `actions/setup-node` step an explicit Node version; the Harden-Runner policy gate rejects any label
    containing `latest`, unversioned GitHub-hosted `ubuntu*`/`macos*`/`windows*` labels (such as `ubuntu-slim`) and
    Node values other than `N` or `N.N.N`. Since D10 (approved 2026-12-14) the four block-mode Node jobs pin
-   `22.23.5` exactly and allow `release-assets.githubusercontent.com:443` (see the D10 bullet above).
+   `26.14.0` exactly and allow `release-assets.githubusercontent.com:443` (see the D10 bullet above).
 20. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
    which would remove the last exception.
 
@@ -1605,7 +1618,7 @@ observation, not a stable fact.
 | Helm in CI | `v4.3.3` via `azure/setup-helm` (version pinned; the action's download verification was not examined) | [`ci.yml:29-32`](../.github/workflows/ci.yml#L29-L32) |
 | Trivy | `v0.70.0` via `trivy-action` (SHA-pinned); Trivy's vulnerability/check databases are fetched at run time and are not pinned by this repository | [`sast.yml:108-111`](../.github/workflows/sast.yml#L108-L111), air-gap page [S6] |
 | manager seam | `npm ci` in the in-repo `manager/` tree (D-MONO-2: no pinned external checkout; both workflows use the same tree); the lock file is `manager/package-lock.json`. Line references from the earlier pinned-checkout audit no longer apply. Production dependencies are in the release SBOM (`beluga:scope=manager-runtime`, D-UPS-12); dev dependencies are not. Type-only `devOptional` packages (e.g. `@types/*`, `csstype`) are included because the selection matches the license gate (`check-license-policy.mjs`), and are marked `scope: optional`. The `cyclonedx-npm` SBOM from `manager-ci.yml` is a CI artifact, not part of the release bundle | [`ci.yml`](../.github/workflows/ci.yml), [`release.yml`](../.github/workflows/release.yml) |
-| Node | `node-version: '22.23.5'` (exact; the patch no longer floats with the runner toolcache) in all four `actions/setup-node` steps, whose jobs allow `release-assets.githubusercontent.com:443` for the download on a toolcache miss (D10, approved by the owner 2026-12-14); `check-harden-runner-policy.py` requires `N` or `N.N.N` everywhere (D-UPS-28) and an exact `N.N.N` plus that host in those four jobs (D10) | [`ci.yml:120`](../.github/workflows/ci.yml#L120), [`manager-ci.yml:121`](../.github/workflows/manager-ci.yml#L121), [`:171`](../.github/workflows/manager-ci.yml#L171), [`release.yml:121`](../.github/workflows/release.yml#L121) |
+| Node | `node-version: '26.14.0'` (exact; the patch no longer floats with the runner toolcache) in all four `actions/setup-node` steps, whose jobs allow `release-assets.githubusercontent.com:443` for the download on a toolcache miss (D10, approved by the owner 2026-12-14); `check-harden-runner-policy.py` requires `N` or `N.N.N` everywhere (D-UPS-28) and an exact `N.N.N` plus that host in those four jobs (D10) | [`ci.yml:120`](../.github/workflows/ci.yml#L120), [`manager-ci.yml:123`](../.github/workflows/manager-ci.yml#L123), [`:173`](../.github/workflows/manager-ci.yml#L173), [`release.yml:156`](../.github/workflows/release.yml#L156) |
 | Runner image | Explicit label `ubuntu-26.04` (was `ubuntu-latest`; ARM legs `ubuntu-24.04-arm`), no label containing `latest` and no unversioned GitHub-hosted `ubuntu*`/`macos*`/`windows*` label allowed (D-UPS-28). The hosted image behind the label still updates about weekly, so its content is not pinned | [`ci.yml:19`](../.github/workflows/ci.yml#L19) |
 | Egress control | D-CI-EGRESS-1: every job in `.github/workflows/*.yml` starts with `step-security/harden-runner`; all jobs use `egress-policy: block` with a `host:port` allow-list (derived statically, except the two tag-only `release.yml` jobs, whose lists come from the audit logs of two release runs); [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml) is empty; `check-harden-runner-policy.py` enforces the shape in `make validate` | [`ci.yml:24`](../.github/workflows/ci.yml#L24), [`release.yml:38`](../.github/workflows/release.yml#L38), [`:153`](../.github/workflows/release.yml#L153), [`sast.yml:22`](../.github/workflows/sast.yml#L22), [`supply-chain.yml:27`](../.github/workflows/supply-chain.yml#L27) |
 | Update cooling | Dependabot `github-actions` (`/`), `npm` (`/manager`) and `docker` (Dockerfiles in `/demo/clickstream-gen`, `/manager/packages/domain-api`, `/manager/packages/web`, `/images/flink`; semver-major ignored, plus `python` semver-minor for `/demo/clickstream-gen`), all weekly with `cooldown.default-days: 14`; no entry for `images/dbt/Dockerfile`, `pip` or `helm`; security patches handled manually (G17) | [`dependabot.yml:7-17`](../.github/dependabot.yml#L7-L17), [`:20-30`](../.github/dependabot.yml#L20-L30), [`:34-49`](../.github/dependabot.yml#L34-L49), [`:51-85`](../.github/dependabot.yml#L51-L85) |
@@ -1701,6 +1714,32 @@ the whole closure listed, because pip's hash-checking mode requires pinned requi
   with a recorded reason. N is an **Owner decision** (no official recommendation; the repository's only number is 14 days).
   Whether Dependabot can read the repository's chart `values.yaml`/`VERSIONS.md` image references must be tested; this document
   does not claim it can.
+- **Recorded security-fix exceptions** (the reason this rule requires; the rule prescribes no other form, so each
+  exception is recorded here and in the CHANGELOG entry of its change). N = 14 days (D4), cutoff for the v0.3.0 refresh
+  2026-12-07:
+  - `node:26.15.0-alpine` (Manager `domain-api` build and runtime, `web` build, `manager/compose.yaml` `mock-upstreams`;
+    #757, recorded 2026-12-21, owner decision). Upstream Node.js 26.15.0 was released on 2026-12-09 and is a security
+    release ([release notes](https://nodejs.org/en/blog/release/v26.15.0): "This is a security release";
+    [advisory](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases), 26.x, 24.x and 22.x lines). It
+    fixes CVE-2026-143941, CVE-2026-143942, CVE-2026-143943, CVE-2026-143948 (High), CVE-2026-143884, CVE-2026-143936,
+    CVE-2026-143937, CVE-2026-143938, CVE-2026-143940, CVE-2026-143946, CVE-2026-143947, CVE-2026-143949,
+    CVE-2026-144275, CVE-2026-144276, CVE-2026-144277, CVE-2026-144283 (Medium) and CVE-2026-123873 (Low), and updates
+    OpenSSL to 3.5.10. The Docker Hub tag was pushed on 2026-12-16 (5 days old at pin time); the newest cooled tag was
+    `node:26.14.0-alpine` (pushed 2026-12-04), which carries these vulnerabilities.
+  - `nginx:1.31.11-alpine` (Manager `web` runtime; #757, recorded 2026-12-21, owner decision). nginx 1.31.11 mainline
+    (with 1.30.9 stable) was released on 2026-12-09 with six vulnerability fixes
+    ([nginx.org news](https://nginx.org/), [security advisories](https://nginx.org/en/security_advisories.html), each
+    "Not vulnerable: 1.31.11+, 1.30.9+", "Vulnerable: ...-1.31.10"): CVE-2026-137663 (use-after-free when discarding
+    request body), CVE-2026-141128 (segmentation fault in TLS 1.3 keepalive connections), CVE-2026-141132 (buffer
+    overflow with `underscores_in_headers`), CVE-2026-141133 (memory disclosure via `$document_root`), CVE-2026-141135
+    (use-after-free in HTTP/3 with OCSP) and CVE-2026-141138 (buffer overflow in `ngx_http_mp4_module`). The Docker Hub
+    tag was pushed on 2026-12-14 (7 days old at pin time); the previous pin 1.31.10 is in every vulnerable range.
+  - Not an exception: the CI `node-version` of the four D10 jobs stays on `26.14.0` (cooled), because Node 26.15.0 in
+    `actions/node-versions` was published on 2026-12-09 and is eligible only on 2026-12-23. CI therefore runs Node
+    26.14.0 while the Manager images build and run on 26.15.0 (the CI test runs do not have the 26.15.0 security fixes);
+    the next CI pin bump to 26.15.0 or later aligns them.
+  - Not yet proven: the Dockerfile `FROM` change on Node 26 and nginx 1.31.11 has not been built. The PR image build and the
+    compose smoke are the first proof, and the first `main` build is the one that publishes the images.
 
 ### 3.5 Egress restriction in CI
 
@@ -1767,7 +1806,7 @@ image updates).
 **D10 widening (2026-12-14, owner-approved).** `release-assets.githubusercontent.com:443` was added to four more
 block-mode allow-lists: `ci.yml` validate, `manager-ci.yml` audit and test, `release.yml` gate. This widens egress for
 those four jobs, with the owner's approval of D10 (section 5), so that setup-node can download the exactly pinned Node
-(`22.23.5`) from `actions/node-versions` on a toolcache miss; no other job changed and `nodejs.org` is not allowed
+(`26.14.0`) from `actions/node-versions` on a toolcache miss; no other job changed and `nodejs.org` is not allowed
 (details and the setup-node code path in the D10 bullet of section 0). G25 fails any block-mode job that pins an exact
 Node version without this host. Residual: the host serves every GitHub release asset, so those four jobs can now fetch
 release assets of any repository, as `ci.yml` dbt and `release.yml` release already could.
@@ -1826,7 +1865,7 @@ release assets of any repository, as `ci.yml` dbt and `release.yml` release alre
 | D7 | Whether an offline install profile is in scope now, and who maintains the bundle | Decide with the #10 and environment-profile owners; do not start before D3 |
 | D8 | ~~Pin the CI beluga-manager SHA to one value in `ci.yml` and `release.yml`~~ | Resolved by D-MONO-2: no pin remains |
 | D9 | Pin the 29 deployed tag-only images inside the locked upstream artifacts (31 listed, less the 2 Barman plugin references the repository overlay replaces with digests) (Argo CD, cert-manager, CNPG, Strimzi including the Kafka broker image map, MetalLB, Flink operator, k3s system images; D-UPS-17 inventory), and whether busybox gets its own `VERSIONS.md` row | Per component at its next version bump: a digest overlay or `--set` digest, verified live on the cluster; busybox stays a notes record unless the license policy adds it |
-| D10 | **Approved by owner 2026-12-14, implemented** (D10 bullet in section 0: `22.23.5`, host added to the four jobs only, G25 enforces both). Pin Node exactly in the four block-mode Node jobs (`ci.yml` validate, `manager-ci.yml` audit and test, `release.yml` gate). The hosted toolcache keeps only the newest 22.* patch, so an exact pin misses the cache after an image rotation and setup-node downloads from `github.com` -> `release-assets.githubusercontent.com` (fallback `nodejs.org`), which those jobs do not allow; until then Node is held to major `22` (D-UPS-28) | Exact pin plus allowing `release-assets.githubusercontent.com:443` for the 4 Node jobs (already allowed in other jobs); bump the pin when the image rotates. Allowing that host in those jobs is an egress permission expansion and needs owner approval |
+| D10 | **Approved by owner 2026-12-14, implemented** (D10 bullet in section 0: `26.14.0`, host added to the four jobs only, G25 enforces both). Pin Node exactly in the four block-mode Node jobs (`ci.yml` validate, `manager-ci.yml` audit and test, `release.yml` gate). (Rationale as of the decision date, when Node was held to major `22`; the pin is now `26.14.0`, #757.) The hosted toolcache keeps only the newest 22.* patch, so an exact pin misses the cache after an image rotation and setup-node downloads from `github.com` -> `release-assets.githubusercontent.com` (fallback `nodejs.org`), which those jobs do not allow; until then Node was held to major `22` (D-UPS-28) | Exact pin plus allowing `release-assets.githubusercontent.com:443` for the 4 Node jobs (already allowed in other jobs); bump the pin when the image rotates. Allowing that host in those jobs is an egress permission expansion and needs owner approval |
 
 ## 6. Follow-up implementation tasks (ordered, small)
 
