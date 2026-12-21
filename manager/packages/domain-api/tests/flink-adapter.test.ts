@@ -10,6 +10,7 @@ import { ConfigError, DEFAULT_FLINK_TIMEOUT_MS, loadFlinkAdapterConfig } from ".
 import { listResponseSchema } from "../src/schema/envelope.js";
 import { pipelineSchema } from "../src/schema/pipeline.js";
 import { services } from "../src/stub-data/services.js";
+import { resolvedFixtures } from "./helpers/compat.js";
 
 // 픽스처: *.synthetic.json을 제외한 파일은 Flink 1.20.0 실제 클러스터에서 읽기 전용으로 녹화한 응답이다
 // (tests/fixtures/flink-1.20/README.md).
@@ -231,7 +232,7 @@ test("registry/service route에서 svc-flink가 라이브 어댑터로 대체되
 test("설정이 없으면 기본은 stub이다(어댑터 비활성)", async () => {
   const { registry, pipelineAdapter } = createRuntime({});
   expect(pipelineAdapter).toBeUndefined();
-  expect(await registry.listServices()).toEqual(services);
+  expect(await registry.listServices()).toEqual(resolvedFixtures(services));
   expect(loadFlinkAdapterConfig({})).toBeUndefined();
   expect(loadFlinkAdapterConfig({ BELUGA_FLINK_REST_URL: "  " })).toBeUndefined();
 });

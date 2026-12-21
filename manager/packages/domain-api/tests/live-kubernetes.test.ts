@@ -11,6 +11,7 @@ import { ServiceAdapterRegistry } from "../src/adapters/registry.js";
 import { createRuntime } from "../src/adapters/runtime.js";
 import { ArgocdReader } from "../src/sso-change/argocdReader.js";
 import { services } from "../src/stub-data/services.js";
+import { resolvedFixtures } from "./helpers/compat.js";
 import { domainApiHealthSchema } from "../src/routes/health.js";
 import { listResponseSchema } from "../src/schema/envelope.js";
 import { eventSchema } from "../src/schema/event.js";
@@ -186,7 +187,7 @@ describe("events and production wiring", () => {
   it("keeps default fixtures and no network when Kubernetes config is unset", async () => {
     const runtime = createRuntime({});
     expect(runtime.eventSource).toBeUndefined();
-    expect(await runtime.registry.listServices()).toEqual(services);
+    expect(await runtime.registry.listServices()).toEqual(resolvedFixtures(services));
     const { app } = createAppFromEnv({ AUTH_MODE: "disabled" }, undefined, async () => { throw new Error("must not be called"); });
     expect(domainApiHealthSchema.parse(await (await app.request("/api/v1/health")).json()).components.fixtures).toBe("stub");
     expect(listResponseSchema(eventSchema, "StubEventTest").parse(await (await app.request("/api/v1/events")).json()).data.length).toBeGreaterThan(0);

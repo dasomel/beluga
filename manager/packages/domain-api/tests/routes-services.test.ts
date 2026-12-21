@@ -1,5 +1,7 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { createApp } from "../src/app.js";
+import { ServiceAdapterRegistry } from "../src/adapters/registry.js";
+import { createStubAdapter } from "../src/adapters/stubAdapter.js";
 import { errorResponseSchema, listResponseSchema } from "../src/schema/envelope.js";
 import {
   capabilityCategorySchema,
@@ -176,5 +178,31 @@ test("stub service의 namespace/workload/keyMetrics는 type별 검토된 fixture
   for (const svc of services) {
     expect({ namespace: svc.namespace, workloadRef: svc.workloadRef, keyMetrics: svc.keyMetrics })
       .toEqual(expectedWorkloadDetailsByType[svc.type]);
+  }
+});
+
+test("#258: 모든 서비스는 Compatibility keyMetric을 마지막에 하나 싣고, 고정 버전 fixture는 supported다", async () => {
+  const body = serviceListResponseSchema.parse(await (await createApp().request("/api/v1/services?pageSize=100")).json());
+
+  for (const svc of body.data) {
+    const fixture = services.find((candidate) => candidate.id === svc.id)!;
+    expect(svc.status).toBe(fixture.status);
+    expect(svc.capabilities).toEqual(fixture.capabilities);
+    expect(svc.keyMetrics.filter((metric) => metric.name === "Compatibility")).toHaveLength(1);
+    expect(svc.keyMetrics.at(-1)).toEqual({ name: "Compatibility", value: fixture.version === null ? "unknown" : "supported", unit: null });
+  }
+});
+
+test("#258: 어댑터가 실패한 서비스는 route에서도 Compatibility unknown이다", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const adapters = services.map(createStubAdapter).map((adapter) => adapter.id === "svc-kafka"
+      ? { ...adapter, getVersion: async () => { throw new Error("boom"); } } : adapter);
+    const res = await createApp(new ServiceAdapterRegistry(adapters)).request("/api/v1/services/svc-kafka");
+    const body = serviceSchema.parse(await res.json());
+    expect(body.status).toBe("unknown");
+    expect(body.keyMetrics).toEqual([{ name: "Compatibility", value: "unknown", unit: null }]);
+  } finally {
+    log.mockRestore();
   }
 });

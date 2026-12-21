@@ -19,6 +19,7 @@ Last verified for issues #16/#17/#18/#23/#35/#36: 2026-10-05 against default bra
 - Alerts: `POST /api/v1/alerts/alertmanager` webhook 수신기(beluga ADR-0011), Manager DB의 alert store, Alerts 화면.
 - Lakekeeper 메타데이터 기반 라이브 파이프라인 sink freshness(beluga ADR-0010)와 Architecture 화면.
 - 현재 콘솔 화면: Overview, Services, Pipelines, Architecture, Operations, Alerts, Data Catalog, Query Workspace, Policy, SSO.
+- 버전 호환성(#258, 코드와 단위 테스트만, 라이브 실행 없음): `packages/domain-api/src/compat/`에 `VERSIONS.md`에 고정된 지원 매트릭스(드리프트 테스트)와 순수 평가기가 있고, 서비스 레지스트리는 `status`와 Service 스키마를 바꾸지 않고 판정을 `Compatibility` keyMetric(`supported`/`untested`/`unsupported`/`unknown`)으로 보고합니다. Kubernetes 워크로드 어댑터는 아직 버전을 보고하지 않아 판정이 `unknown`입니다.
 
 ## 구현됨
 

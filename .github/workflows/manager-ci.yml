@@ -12,6 +12,7 @@ on:
       - 'policies/**'
       - 'gitops/charts/beluga-platform/files/opa/trino.rego'
       - 'gitops/charts/beluga-data/files/db-roles.sql'
+      - 'VERSIONS.md'
       - '.github/workflows/manager-ci.yml'
   pull_request:
     paths:
@@ -19,6 +20,7 @@ on:
       - 'policies/**'
       - 'gitops/charts/beluga-platform/files/opa/trino.rego'
       - 'gitops/charts/beluga-data/files/db-roles.sql'
+      - 'VERSIONS.md'
       - '.github/workflows/manager-ci.yml'
 
 concurrency:

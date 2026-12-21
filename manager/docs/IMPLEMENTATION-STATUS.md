@@ -19,6 +19,7 @@ Checked against `main` `a808cfc` by code reading only; no live-cluster run in th
 - Alerts: `POST /api/v1/alerts/alertmanager` webhook receiver (beluga ADR-0011), alert store in the Manager DB, and an Alerts view.
 - Live pipeline sink freshness from Lakekeeper metadata (beluga ADR-0010) and an Architecture view.
 - Console views now: Overview, Services, Pipelines, Architecture, Operations, Alerts, Data Catalog, Query Workspace, Policy, SSO.
+- Version compatibility (#258, code and unit tests only, no live run): `packages/domain-api/src/compat/` holds a support matrix pinned to `VERSIONS.md` (drift-tested) and a pure evaluator; the service registry reports the verdict as a `Compatibility` keyMetric (`supported`/`untested`/`unsupported`/`unknown`) without changing `status` or the Service schema. Kubernetes workload adapters still report no version, so their verdict is `unknown`.
 
 ## Implemented
 
