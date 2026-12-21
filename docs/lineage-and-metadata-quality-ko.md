@@ -265,7 +265,7 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
 
 ### 2.3 카탈로그 계층: OpenMetadata
 
-- 선택적(`openmetadata.enabled: false` 기본, `values.yaml:58-59`; `README.md:65,78-79`에 따라 48GB 이상 프로파일에서만 활성). **라이브:** `governance` 네임스페이스에서 `openmetadata`와 `opensearch`(1.13.3)가 실행 중이며, 어떤 네임스페이스에도 이름에 `ingest`가 들어간 파드는 없다.
+- 선택적(`openmetadata.enabled: false` 기본, `values.yaml:58-59`; `README.md:65,78-79`에 따라 48GB 이상 프로파일에서만 활성). **라이브:** `governance` 네임스페이스에서 `openmetadata`와 `opensearch`(1.13.3, 갱신 전 관찰; 현재 핀은 2.1.1/3.10.1이며 재관찰하지 않음)가 실행 중이며, 어떤 네임스페이스에도 이름에 `ingest`가 들어간 파드는 없다.
 - 저장소에는 수집(ingestion) 워크플로, 리니지 워크플로, 분류 동기화가 정의되어 있지 않다(`11-openmetadata.yaml`은 서버, 검색, OIDC 로그인, 네트워크 정책만 배포). 라이브 카탈로그에 엔티티가 있는지는 **라이브 미검증**이다(API 토큰 미사용).
 - Lakekeeper는 Iceberg REST 카탈로그이며 테이블 존재와 스키마의 권위다(`06-trino.yaml:10-16`, Flink `CREATE CATALOG lakekeeper`). OpenMetadata는 그 메타데이터의 두 번째 사본이 되며 현재 동기화되지 않는다.
 

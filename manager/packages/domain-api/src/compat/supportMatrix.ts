@@ -37,11 +37,11 @@ function entry(serviceId: string, versionsMd: SupportMatrixEntry["versionsMd"], 
 }
 
 export const SUPPORT_MATRIX: readonly SupportMatrixEntry[] = [
-  entry("svc-trino", { row: "Trino" }, "483"),
+  entry("svc-trino", { row: "Trino" }, "484"),
   entry("svc-airflow", { row: "Airflow" }, "3.4.0"),
   entry("svc-iceberg", { row: "Lakekeeper" }, "v0.15.1"),
-  // Strimzi row: "KRaft 전용 (Kafka 4.3.0)".
-  entry("svc-kafka", { row: "Strimzi Kafka Operator", pattern: /\(Kafka (\d+\.\d+\.\d+)\)/g }, "4.3.0"),
+  // Strimzi row: "KRaft 전용 (Kafka 4.3.2)".
+  entry("svc-kafka", { row: "Strimzi Kafka Operator", pattern: /\(Kafka (\d+\.\d+\.\d+)\)/g }, "4.3.2"),
   // Beluga Flink row: base image "flink 1.20.0-scala_2.12-java17" is the Flink runtime the REST API reports.
   entry("svc-flink", { row: "Beluga Flink", pattern: /\bflink (\d+\.\d+\.\d+)-scala_/g }, "1.20.0"),
   entry("svc-superset", { row: "Superset" }, "6.1.0"),

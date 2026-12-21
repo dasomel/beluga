@@ -2,7 +2,7 @@
 
 [English](cdc-slot-wal-retention.md) | 한국어
 
-대상은 Debezium 3.6.1.Final, CNPG 1.30.2, PostgreSQL 18.7이며 버전 원천은
+대상은 Debezium 3.7.1.Final(아래 분석은 3.6.1.Final 기준으로 작성됐고, #757에서 핀을 옮겼으며 3.7 릴리스 노트에 PostgreSQL 커넥터 호환성 파괴 변경은 없다), CNPG 1.30.2, PostgreSQL 18.7이며 버전 원천은
 [VERSIONS.md](../../VERSIONS.md)다. 이번 변경은 오프라인에서만 검증했다. 아래 사고 관측은
 새 라이브 실행이 아니라 보존된 2026-11-12 증거에 근거한다.
 
@@ -80,7 +80,7 @@ nodefs 대신 Pod 하나만 재시작한다. Connect eviction 반복(`kubectl -n
 파일을 직접 편집한다. [3.6 properties](https://github.com/debezium/container-images/blob/main/connect-base/3.6/log4j.properties)는
 **Log4j 1 properties 문법**으로 stdout과 DailyRollingFileAppender를 함께 사용한다.
 마운트 파일 방식은 읽기 전용 파일에 env 기반 쓰기를 하지 않는다. 이 소스와 사고의 파일명·패턴은
-일치하지만 고정 `quay.io/debezium/connect:3.6.1.Final` 이미지 계층은 여기서 검사하지 못했다
+일치하지만 고정 `quay.io/debezium/connect:3.7.1.Final` 이미지 계층은 여기서 검사하지 못했다
 (Docker 소켓 거부, 레지스트리 DNS 실패). 소스 브랜치만으로 이미지의 정확한 로깅 구현/JAR
 버전을 단정하지 않는다. 롤아웃 완료 전 실제 이미지의 진입점/설정 계약, 기동 성공, 콘솔 출력,
 로거 레벨, Kafka 장애·시간 회전 경계를 지나는 동안 새 로그 파일 부재를 확인한다.

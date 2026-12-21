@@ -300,7 +300,7 @@ Related: [`medallion-architecture.md`](medallion-architecture.md) (sections 5.1,
 
 ### 2.3 Catalog layer: OpenMetadata
 
-- Optional (`openmetadata.enabled: false` default, `values.yaml:58-59`; on only for 48 GB+ profiles per `README.md:65,78-79`). **Live:** `openmetadata` and `opensearch` (1.13.3) run in namespace `governance`; no pod whose name contains `ingest` exists in any namespace.
+- Optional (`openmetadata.enabled: false` default, `values.yaml:58-59`; on only for 48 GB+ profiles per `README.md:65,78-79`). **Live:** `openmetadata` and `opensearch` (1.13.3, pre-refresh observation; pin is now 2.1.1/3.10.1 and not re-observed) run in namespace `governance`; no pod whose name contains `ingest` exists in any namespace.
 - No ingestion workflow, lineage workflow or classification sync is defined in the repository (`11-openmetadata.yaml` deploys server, search, OIDC login and network policies only). Whether the live catalog holds any entity was **not verified live** (no API token used).
 - Lakekeeper is the Iceberg REST catalog and the authority for table existence and schema (`06-trino.yaml:10-16`, Flink `CREATE CATALOG lakekeeper`). OpenMetadata would be a second copy of that metadata; none is synchronised today.
 

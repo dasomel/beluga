@@ -10,8 +10,8 @@
 > 저장소에서 직접 확인한 값이다. 소유자는 어떤 제안도 재정의할 수 있으며, 소유자가 정해야 할 값은
 > [소유자 결정 사항](#소유자-결정-사항)에 모았다.
 
-컴포넌트 버전은 [`VERSIONS.md`](../VERSIONS.md)를 따른다: Kafka 4.3.0 (Strimzi 1.1.0), Debezium 3.6.1.Final,
-PostgreSQL 18.7 (CNPG 1.30.2), SeaweedFS 4.57, Lakekeeper v0.15.1, Flink 1.20.0, Trino 483, Airflow 3.4.0, OpenMetadata 2.1.1.
+컴포넌트 버전은 [`VERSIONS.md`](../VERSIONS.md)를 따른다: Kafka 4.3.2 (Strimzi 1.3.1), Debezium 3.7.1.Final,
+PostgreSQL 18.7 (CNPG 1.30.2), SeaweedFS 4.57, Lakekeeper v0.15.1, Flink 1.20.0, Trino 484, Airflow 3.4.0, OpenMetadata 2.1.1.
 버전별 문서가 있는 경우 이 정책을 쓸 때 고정돼 있던 버전의 문서를 읽었다 (Kafka 4.3, Trino 483, PostgreSQL 17, Flink 1.20, CNPG v1.30.0, Lakekeeper v0.13.1 태그).
 #757 갱신(PostgreSQL 18.7, CNPG 1.30.2, SeaweedFS 4.57, Lakekeeper v0.15.1)은 이 문서들을 다시 읽지 않았으므로 아래 절 제목과 S 출처는 실제로 읽은 버전을 유지한다.
 Iceberg, OpenMetadata, SeaweedFS는 버전 없는 `latest` 문서이므로 구현 전에 고정 버전에 맞춰 재확인한다.
@@ -43,7 +43,7 @@ Airflow 태스크 로그(D-AIRFLOW-RLOG-1)는 위 데이터 등급이 아닌 운
 열 설명: **업스트림 값**은 출처가 있는 기본값/예시(명시적 권고가 아닌 한 권고가 아님), **제안**은 소유자가 채택하도록 이 문서가 제안하는 값,
 **Beluga 현재**는 저장소에서 확인한 값, **설정 키**는 구현 수단이다. "NOR" = "공식 권고 없음".
 
-### 2.1 Kafka (Strimzi, Kafka 4.3.0)
+### 2.1 Kafka (Strimzi, Kafka 4.3.2)
 
 | 등급 | 설정 | 업스트림 값 | 출처 | 제안 | Beluga 현재 | 격차 | 설정 키 |
 |---|---|---|---|---|---|---|---|
