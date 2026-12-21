@@ -85,7 +85,7 @@
   `ubuntu-latest` CI에는 영향이 없었다. 이제 `length()`와 문자 클래스로 검사한다.
 
 - **D-UPS-9, Helm 차트 아카이브 (#103):** Cilium 1.20.0, MetalLB 0.16.1, Flink Kubernetes Operator
-  1.15.0 아카이브를 정확한 URL과 SHA-256으로 `configs/upstream-artifacts.sha256`에 고정했다.
+  1.16.1 아카이브를 정확한 URL과 SHA-256으로 `configs/upstream-artifacts.sha256`에 고정했다.
   부트스트랩은 `fetch_verified`로 받은 로컬 `.tgz`만 설치하며 Helm 저장소를 추가하지 않는다.
   `check-upstream-artifacts.py`는 셸 토큰을 논리 줄 단위로 파싱해 저장소 추가, 차트 pull/fetch, `--repo`,
   HTTP(S)/OCI URL 및 `repo/chart` 설치 참조를 거부하며 버전 포함 `${FETCH_DIR}/...tgz`, `./`·`../` 및 `${BELUGA_ROOT}` 로컬 차트 경로를 허용한다.
@@ -313,7 +313,7 @@
     `--platform=` 외의 `FROM` 플래그; 형식이 틀린 기록; 한 Dockerfile에서 한 태그에 digest 두 개 기록; 어떤 Dockerfile도
     쓰지 않는 기록(stale); Dockerfile 5개 또는 외부 베이스 7개 미만. 배포 이미지 잠금(D-UPS-15)은 이 토큰을 읽지 않는다.
   - *추가한 기록(값 변경 없음):* 토큰은 각 Dockerfile이 빌드하는 이미지 행의 비고 열에 있고, digest는 Dockerfile에서
-    그대로 복사했다: Beluga Flink(`images/flink/Dockerfile`, `flink:1.20.0-scala_2.12-java17`), Beluga dbt
+    그대로 복사했다: Beluga Flink(`images/flink/Dockerfile`, `flink:2.3.1-scala_2.12-java17`), Beluga dbt
     (`images/dbt/Dockerfile`, `python:3.12-slim`), Beluga Manager domain-api(`node:22-alpine`, build·runtime 스테이지; #757로 대체됨: `node:26.15.0-alpine`),
     Beluga Manager web(`node:22-alpine` build, `nginx:1.31.9-alpine` runtime; #757로 대체됨: `node:26.15.0-alpine`, `nginx:1.31.11-alpine`), Python(`demo/clickstream-gen/Dockerfile`,
     `python:3.12-slim`). 컴포넌트 행은 추가하지 않았다: 새 행은 라이선스 정책·라이선스 변경 리뷰·`NOTICE`·릴리스 SBOM에서
@@ -367,7 +367,7 @@
     | APISIX Ingress Controller v1.8.0 CRD 7개(`kubectl apply`) | 없음 | - |
     | Cilium 1.20.0 차트(`helm upgrade --install`) | `cilium`·`operator-generic` `:v1.20.0`, `cilium-envoy:v1.37.5-...` | digest(차트 값) |
     | MetalLB 0.16.1 차트(Vagrant만) | `quay.io/metallb/{controller,speaker}:v0.16.1`, `quay.io/metallb/frr-k8s:v0.0.25`, `quay.io/frrouting/frr:10.4.3` | 태그만 |
-    | Flink Kubernetes Operator 1.15.0 차트 | `ghcr.io/apache/flink-kubernetes-operator:79d730b` | 태그만(커밋 태그) |
+    | Flink Kubernetes Operator 1.16.1 차트 | `ghcr.io/apache/flink-kubernetes-operator:1c895a3` | 태그만(커밋 태그) |
     | k3s v1.36.6+k3s1 바이너리(amd64, arm64) | 실행: `rancher/mirrored-coredns-coredns:1.14.7`, `rancher/local-path-provisioner:v0.0.37`, `rancher/mirrored-library-busybox:1.37.0`, `rancher/mirrored-metrics-server:v0.9.0`, `rancher/mirrored-pause:3.10.2`; 나열됐지만 비활성·미사용: `klipper-helm`, `klipper-lb`, `traefik` | 태그만 |
     | Helm CLI tarball, k3s `install.sh`, Vagrant 박스 | 저장소가 pull하는 것 없음(박스의 사전 적재 이미지는 검사하지 않음) | - |
 
@@ -1355,7 +1355,7 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 | 5 | host-install | Helm 차트 `cilium/cilium` | 정확한 `.tgz` URL을 `fetch_verified`로 받고 로컬 아카이브 설치 | 정확한 차트 버전 1.20.5 | **예(Yes)**, fail-closed (락의 아카이브 SHA-256; index digest와 일치) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`03-cni-metallb.sh`](../scripts/cluster/03-cni-metallb.sh) |
 | 6 | host-install | Helm 차트 `metallb/metallb` | 정확한 `.tgz` URL을 `fetch_verified`로 받고 로컬 아카이브 설치 | 정확한 차트 버전 0.16.2 | **예(Yes)**, fail-closed (락의 아카이브 SHA-256; index digest와 일치) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`03-cni-metallb.sh`](../scripts/cluster/03-cni-metallb.sh) |
 | 7-17 | deploy-bootstrap | 업스트림 매니페스트 11개: Argo CD `install.yaml` v3.6.4, cert-manager v1.21.3, CloudNativePG v1.30.2, Strimzi 1.1.0, APISIX CRD 7개 v1.8.0 | `fetch_verified` (curl, `--proto =https`, 락 대비 SHA-256, 임시 파일 후 `mv`) | URL의 정확한 태그 (브랜치 형태의 URL 세그먼트는 락 로더가 거부) | **예(Yes)**, fail-closed | [`configs/upstream-artifacts.sha256:3-13`](../configs/upstream-artifacts.sha256#L3-L13), [`verified-fetch.sh:17-42`](../scripts/common/verified-fetch.sh#L17-L42), [`01-argocd-bootstrap.sh:23`](../scripts/gitops/01-argocd-bootstrap.sh#L23), [`:299`](../scripts/gitops/01-argocd-bootstrap.sh#L299), [`:306`](../scripts/gitops/01-argocd-bootstrap.sh#L306), [`:313`](../scripts/gitops/01-argocd-bootstrap.sh#L313), [`:334`](../scripts/gitops/01-argocd-bootstrap.sh#L334) |
-| 18 | deploy-bootstrap | `archive.apache.org`의 Helm 차트 `flink-kubernetes-operator` 1.15.0 | 정확한 `.tgz` URL을 `fetch_verified`로 받고 로컬 아카이브 설치 | 정확한 차트 버전 1.15.0 | **예(Yes)**, fail-closed (락의 아카이브 SHA-256; Apache `.sha512`와 `.asc`도 게시됨) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`01-argocd-bootstrap.sh`](../scripts/gitops/01-argocd-bootstrap.sh) |
+| 18 | deploy-bootstrap | `archive.apache.org`의 Helm 차트 `flink-kubernetes-operator` 1.16.1 | 정확한 `.tgz` URL을 `fetch_verified`로 받고 로컬 아카이브 설치 | 정확한 차트 버전 1.16.1 | **예(Yes)**, fail-closed (락의 아카이브 SHA-256; Apache `.sha512`와 `.asc`도 게시됨) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`01-argocd-bootstrap.sh`](../scripts/gitops/01-argocd-bootstrap.sh) |
 | 19 | gitops-sync | 이 저장소 자체, Argo CD가 동기화 | Argo CD Applications | `targetRevision: HEAD` (자기 참조; 고정 게이트의 정확한 버전 규칙에서는 의도적으로 제외하며, D-UPS-15부터 이 저장소의 모든 경로 소스는 digest 잠금이 렌더하는 트리가 배포되도록 `HEAD`여야 함) | 해당 없음 (자체 저장소) | [`gitops/apps/beluga-data.yaml:9-10`](../gitops/apps/beluga-data.yaml#L9-L10), [`check-pin-enforcement.py:5-6`](../scripts/ci/check-pin-enforcement.py#L5-L6) |
 | 20-38 | image-registry | 두 차트가 선언한 **고유 컨테이너 이미지 19개** (이전에 태그만 있던 저장소 18개 모두 digest 고정, 나머지는 기존 digest 고정) | kubelet pull | 태그 + OCI index digest | 18개 index digest를 2026-12-03 HTTPS로 두 번 조회; etcd digest `sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39` 확인 | [`platform-asset-inventory.md:104`](platform-asset-inventory.md#L104), [`image-digest-baseline.yaml`](../scripts/ci/image-digest-baseline.yaml), [`check-pin-enforcement.py:40`](../scripts/ci/check-pin-enforcement.py#L40) |
 | 39-42 | pod-runtime | `repo1.maven.org`의 Flink jar 4개 (Kafka SQL connector 3.4.0-1.20, iceberg-flink-runtime 1.7.1, iceberg-aws-bundle 1.7.1, flink-shaded-hadoop-2-uber 2.8.3-10.0); **두** 곳에서 다운로드 **변경: 이미지 빌드 때 `images/flink/Dockerfile`에 포함(D-UPS-14, 0절 참고).** | initContainer와 SQL 제출 잡에서 `curl` + `sha256sum -c`; 스크립트는 `set -e` / `set -eu`로 실행 | URL의 정확한 버전 | **예(Yes)**, fail-closed (해시는 차트에 기록) | [`05-flink-operator.yaml:45-56`](../gitops/charts/beluga-data/templates/05-flink-operator.yaml#L45-L56), [`14-flink-jobs.yaml:84`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L84), [`:98-108`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L98-L108) |

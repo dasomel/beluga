@@ -818,12 +818,12 @@ fetch_verified https://github.com/strimzi/strimzi-kafka-operator/releases/downlo
 sed 's/namespace: .*/namespace: streaming/' "${FETCH_DIR}/strimzi.yaml" \
   | kubectl apply --server-side --force-conflicts -n streaming -f -
 
-# 3. Flink Kubernetes Operator (1.15.0) — CRD만 설치하고 오퍼레이터 본체를 빠뜨려
+# 3. Flink Kubernetes Operator (1.16.1) — CRD만 설치하고 오퍼레이터 본체를 빠뜨려
 # FlinkDeployment가 리컨실 없이 방치됐던 갭 수정 (E2E 실측). 웹훅 비활성으로 cert-manager 의존 회피
-log_info "Installing Flink Kubernetes Operator (helm, 1.15.0)..."
-fetch_verified https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/flink-kubernetes-operator-1.15.0-helm.tgz "${FETCH_DIR}/flink-kubernetes-operator-1.15.0-helm.tgz"
-helm upgrade --install flink-kubernetes-operator "${FETCH_DIR}/flink-kubernetes-operator-1.15.0-helm.tgz" \
-  --version 1.15.0 \
+log_info "Installing Flink Kubernetes Operator (helm, 1.16.1)..."
+fetch_verified https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.16.1/flink-kubernetes-operator-1.16.1-helm.tgz "${FETCH_DIR}/flink-kubernetes-operator-1.16.1-helm.tgz"
+helm upgrade --install flink-kubernetes-operator "${FETCH_DIR}/flink-kubernetes-operator-1.16.1-helm.tgz" \
+  --version 1.16.1 \
   --namespace streaming \
   --set webhook.create=false
 

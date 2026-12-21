@@ -60,5 +60,5 @@ entries:
   - {kind: RoleBinding, namespace: streaming, name: "strimzi-cluster-operator-entity-operator-delegation", source: https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.1.0/strimzi-cluster-operator-1.1.0.yaml}
   - {kind: RoleBinding, namespace: streaming, name: "strimzi-cluster-operator-leader-election", source: https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.1.0/strimzi-cluster-operator-1.1.0.yaml}
   - {kind: RoleBinding, namespace: streaming, name: "strimzi-cluster-operator-watched", source: https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.1.0/strimzi-cluster-operator-1.1.0.yaml}
-  - {kind: Role, namespace: streaming, name: "flink", source: https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/flink-kubernetes-operator-1.15.0-helm.tgz}
-  - {kind: RoleBinding, namespace: streaming, name: "flink-role-binding", source: https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/flink-kubernetes-operator-1.15.0-helm.tgz}
+  - {kind: Role, namespace: streaming, name: "flink", source: https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.16.1/flink-kubernetes-operator-1.16.1-helm.tgz}
+  - {kind: RoleBinding, namespace: streaming, name: "flink-role-binding", source: https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.16.1/flink-kubernetes-operator-1.16.1-helm.tgz}

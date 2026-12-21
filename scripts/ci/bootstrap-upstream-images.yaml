@@ -139,10 +139,10 @@ artifacts:
       - quay.io/metallb/frr-k8s:v0.0.27
       - quay.io/frrouting/frr:10.6.2
     note: helm upgrade --install in 03-cni-metallb.sh (Vagrant, BELUGA_LB_MODE=metallb); all tag-only.
-  - url: https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/flink-kubernetes-operator-1.15.0-helm.tgz
-    sha256: 73948033f014820b832dece5f9f3551b58de6227b8300c590a5db8a6ac7893dc
+  - url: https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.16.1/flink-kubernetes-operator-1.16.1-helm.tgz
+    sha256: e3e107e7bf0a9e9762d699f81d782991a974d3193532e4953a4d4a8e3e9d8579
     images:
-      - ghcr.io/apache/flink-kubernetes-operator:79d730b
+      - ghcr.io/apache/flink-kubernetes-operator:1c895a3
     note: helm upgrade --install in 01-argocd-bootstrap.sh (--set webhook.create=false); tag-only (commit tag, VERSIONS.md Flink K8s Operator row).
   - url: https://github.com/dasomel/kube-ready-box/releases/download/v0.3.7/ubuntu-26.04-xfs-vmware_desktop-arm64-0.3.7.box
     sha256: 7503e967f3ec5ffe1648fbbca5e23f265ed62af5fa0252de6334eaab65daee68

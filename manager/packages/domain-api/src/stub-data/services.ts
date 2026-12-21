@@ -76,7 +76,7 @@ export const services: Service[] = serviceSchema.array().parse([
     id: "svc-flink",
     name: "Flink",
     type: "flink",
-    version: "1.20.0",
+    version: "2.3.1",
     status: "stale",
     endpoint: null,
     capabilities: ["job.list", "job.metrics"],

@@ -425,7 +425,7 @@ class SbomTests(Fixture):
             "ApisixClusterConfig": "1.8.0", "ApisixConsumer": "1.8.0", "ApisixGlobalRule": "1.8.0",
             "ApisixPluginConfig": "1.8.0", "helm": "4.3.3", "k3s-io/k3s/install.sh": "1.36.7+k3s1",
             "k3s": "1.36.7+k3s1", "k3s-arm64": "1.36.7+k3s1", "cilium": "1.20.5",
-            "metallb": "0.16.2", "flink-kubernetes-operator": "1.15.0"}
+            "metallb": "0.16.2", "flink-kubernetes-operator": "1.16.1"}
         actual = sbom.upstream_components(ROOT / sbom.UPSTREAM_LOCK)
         self.assertEqual(len(actual), 20)
         self.assertCountEqual([(c["name"], c["version"]) for c in actual], list(expected.items()) + [("helm", "4.3.3")])
