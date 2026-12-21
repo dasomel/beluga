@@ -291,16 +291,19 @@ validate:
 # RELEASE_* are read from the (exported) environment inside the recipe shell, never
 # expanded by make into the command text: a tag name is attacker-influenced input
 # (shell-injection, review of #181). The scripts re-validate both with a strict regex.
+# #31: RELEASE_SAST_DIR holds the Trivy reports + identity of the sast.yml run the release gate verified
+# (release.yml downloads them into sast-evidence/); the dry-run uses zero-finding fixtures.
 export RELEASE_OUT ?= dist/evidence
+export RELEASE_SAST_DIR ?= sast-evidence
 release-evidence:
-	python3 scripts/release/evidence_bundle.py build --build-identity github-actions --out "$$RELEASE_OUT" --version "$$RELEASE_VERSION" --commit "$$RELEASE_COMMIT"
+	python3 scripts/release/evidence_bundle.py build --build-identity github-actions --out "$$RELEASE_OUT" --version "$$RELEASE_VERSION" --commit "$$RELEASE_COMMIT" --sast-dir "$$RELEASE_SAST_DIR"
 
 release-evidence-verify:
 	python3 scripts/release/evidence_bundle.py verify "$$RELEASE_OUT" $${RELEASE_COMMIT:+--expect-commit "$$RELEASE_COMMIT"}
 
 release-evidence-dryrun:
 	@d="$$(mktemp -d)" && trap 'rm -rf "$$d"' EXIT && \
-	python3 scripts/release/evidence_bundle.py build --build-identity local --out "$$d/evidence" --version v0.0.0 --commit 0000000000000000000000000000000000000000 && \
+	python3 scripts/release/evidence_bundle.py build --build-identity local --out "$$d/evidence" --version v0.0.0 --commit 0000000000000000000000000000000000000000 --sast-dir tests/fixtures/release/sast && \
 	python3 scripts/release/evidence_bundle.py verify --allow-local-build "$$d/evidence"
 
 

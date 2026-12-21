@@ -2,8 +2,9 @@
 """Build and offline-verify the Beluga release evidence bundle (Issue #100).
 
 Bundle = CycloneDX SBOM + release license inventory + declared-state platform asset
-inventory (#42) + declared-state sizing report (#40) + NOTICE + LICENSE + THIRD-PARTY-LICENSES + manifest.json (version, commit,
-build identity) + SHA256SUMS over every other file. The build identity is the GitHub Actions run
+inventory (#42) + declared-state sizing report (#40) + NOTICE + LICENSE + THIRD-PARTY-LICENSES + the Trivy JSON
+reports of the sast.yml run that gated the release commit with that run's identity (#31) + manifest.json (version,
+commit, build identity) + SHA256SUMS over every other file. The build identity is the GitHub Actions run
 (repository, workflow ref, ref, sha, run id/attempt, runner) taken from GitHub's default
 environment variables and validated strictly, or `{"builder": "local"}` for a dry run, which
 `verify` rejects unless told to allow it. `verify` needs
@@ -16,6 +17,10 @@ other versions may render differently): verify checks its shape and that the shi
 Markdown is exactly the generator's rendering of the shipped JSON. The sizing report (declared
 requests/limits per RAM profile, no measured usage) is regenerated from the checkout at verify time and
 must be byte-identical (needs Helm, like the build).
+The Trivy reports (CRITICAL config, HIGH config, secrets) must each be
+Trivy JSON `SchemaVersion` 2 with no unsuppressed finding at the severity that blocks in sast.yml
+(`check_security_results`), and `sast-identity.json` must name the bundle commit; build refuses
+missing or extra inputs and verify re-checks the shipped copies.
 Fail closed: a missing, extra, altered or
 unparsable file fails.
 """
@@ -42,9 +47,27 @@ SIZING_MD = "sizing-report.md"
 NOTICE_NAME = "NOTICE"
 LICENSE_NAME = "LICENSE"
 THIRD_PARTY = "THIRD-PARTY-LICENSES"
+# #31: Trivy results of the sast.yml run the release gate verified (artifacts sast-trivy-config / sast-trivy-secrets).
+TRIVY_CRITICAL = "trivy-critical.json"
+TRIVY_HIGH = "trivy-high.json"
+TRIVY_SECRETS = "trivy-secrets.json"
+SAST_IDENTITY = "sast-identity.json"
+SAST_FILES = (TRIVY_CRITICAL, TRIVY_HIGH, TRIVY_SECRETS, SAST_IDENTITY)
+SAST_WORKFLOW = ".github/workflows/sast.yml"
+# Scan binding (review M3), from sast.yml's `scan-ref` and Trivy v0.70.0's report fields: Trivy sets ArtifactName to the
+# scan target as given (pkg/fanal/artifact/local/fs.go: `cmp.Or(Original, filepath.Clean(rootPath))`). Both config scans
+# use `scan-ref: rendered`, which has no `.git`, so their type is `filesystem`. The secret scan uses `scan-ref: .`, the
+# checkout root: Trivy switches the type to `repository` when go-git can read the `.git` there, else keeps `filesystem`.
+# `Results` is `omitempty` (pkg/types/report.go): config scans emit one Result per scanned config file even with no
+# failure, so the key is required there; a clean secret scan has no Result at all, so there it may be absent.
+TRIVY_SCAN_BINDING = {
+    TRIVY_CRITICAL: ("rendered", {"filesystem"}, True),
+    TRIVY_HIGH: ("rendered", {"filesystem"}, True),
+    TRIVY_SECRETS: (".", {"repository", "filesystem"}, False),
+}
 REQUIRED = (MANIFEST, SBOM, INV_JSON, INV_MD, ASSET_JSON, ASSET_MD, SIZING_JSON, SIZING_MD,
-            NOTICE_NAME, LICENSE_NAME, THIRD_PARTY)
-SCHEMA = "beluga-release-evidence/v2"
+            NOTICE_NAME, LICENSE_NAME, THIRD_PARTY, *SAST_FILES)
+SCHEMA = "beluga-release-evidence/v3"
 RELEASE_WORKFLOW = ".github/workflows/release.yml"
 VERSION_RE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?")
 COMMIT_RE = re.compile(r"[0-9a-f]{40}")
@@ -119,6 +142,101 @@ def check_build(identity: object, version: str, commit: str, allow_local: bool) 
         raise EvidenceError(f"build workflow_ref {identity['workflow_ref']} is not {RELEASE_WORKFLOW} at the release tag")
 
 
+def _trivy_report(directory: Path, name: str) -> dict:
+    try:
+        report = json.loads((directory / name).read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise EvidenceError(f"Trivy report {name} unreadable: {exc}") from exc
+    if not isinstance(report, dict) or report.get("SchemaVersion") != 2:
+        raise EvidenceError(f"Trivy report {name} is not Trivy JSON SchemaVersion 2")
+    artifact_name, artifact_types, results_required = TRIVY_SCAN_BINDING[name]
+    if report.get("ArtifactName") != artifact_name or report.get("ArtifactType") not in artifact_types:
+        raise EvidenceError(f"Trivy report {name} is not the sast.yml scan of {artifact_name!r} "
+                            f"(ArtifactName={report.get('ArtifactName')!r}, ArtifactType={report.get('ArtifactType')!r})")
+    if results_required and "Results" not in report:
+        raise EvidenceError(f"Trivy report {name} has no Results (a config scan lists every scanned file)")
+    results = report.get("Results")
+    if "Results" in report and (not isinstance(results, list) or not all(isinstance(r, dict) for r in results)):
+        raise EvidenceError(f"Trivy report {name} Results malformed")
+    return report
+
+
+def _findings(report: dict, kind: str, name: str) -> list[dict]:
+    out = []
+    for result in report.get("Results") or []:
+        items = result.get(kind)
+        if items is None:
+            continue
+        if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
+            raise EvidenceError(f"Trivy report {name} {kind} malformed")
+        out += [{**item, "_target": result.get("Target")} for item in items]
+    return out
+
+
+def check_security_results(directory: Path, commit: str) -> None:
+    """#31: the Trivy reports that gated `commit` are present, parse, and hold nothing that blocks in sast.yml.
+
+    `directory` holds exactly SAST_FILES (anything else there is only rejected by `check_sast_dir`). Blocking, per
+    sast.yml: a CRITICAL misconfiguration in the CRITICAL config report (KSV-0041 path-scoped ignore already applied
+    by Trivy, so suppressed findings are absent); in the HIGH config report, the HIGH debt ratchet of
+    scripts/ci/check-trivy-high-ratchet.py (its frozen baseline digest and new/stale comparison, reused, not
+    re-implemented); a HIGH or CRITICAL secret in the secret report. A finding counts unless its `Status` is `PASS`.
+    Limit: the ratchet maps a HIGH finding to a workload through the rendered manifests, which the bundle does not
+    hold, so any HIGH finding fails here even if a future baseline listed it (today the baseline is empty, #117).
+    Each report must also carry the ArtifactName/ArtifactType of its own scan (TRIVY_SCAN_BINDING), so the three files
+    cannot be swapped, and the config reports must have `Results`.
+    `sast-identity.json` must be exactly {run_id, run_attempt, head_sha, workflow} of a sast.yml run on `commit`."""
+    for name in SAST_FILES:
+        path = directory / name
+        if path.is_symlink() or not path.is_file():
+            raise EvidenceError(f"security result {name} missing (or not a regular file)")
+    try:
+        identity = json.loads((directory / SAST_IDENTITY).read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise EvidenceError(f"{SAST_IDENTITY} unreadable: {exc}") from exc
+    if not isinstance(identity, dict) or set(identity) != {"run_id", "run_attempt", "head_sha", "workflow"}:
+        raise EvidenceError(f"{SAST_IDENTITY} must hold exactly run_id, run_attempt, head_sha and workflow")
+    for key in ("run_id", "run_attempt"):
+        if type(identity[key]) is not int or identity[key] < 1:
+            raise EvidenceError(f"{SAST_IDENTITY} {key} is not a positive integer")
+    if identity["workflow"] != SAST_WORKFLOW:
+        raise EvidenceError(f"{SAST_IDENTITY} workflow {identity['workflow']!r} is not {SAST_WORKFLOW}")
+    if identity["head_sha"] != commit:
+        raise EvidenceError(f"{SAST_IDENTITY} head_sha {identity['head_sha']!r} != release commit {commit} "
+                            f"(the Trivy results are not those of the released commit)")
+    critical = _trivy_report(directory, TRIVY_CRITICAL)
+    high = _trivy_report(directory, TRIVY_HIGH)
+    secrets = _trivy_report(directory, TRIVY_SECRETS)
+    blocking = [(TRIVY_CRITICAL, f) for f in _findings(critical, "Misconfigurations", TRIVY_CRITICAL)
+                if f.get("Severity") == "CRITICAL" and f.get("Status") != "PASS"]
+    blocking += [(TRIVY_SECRETS, f) for f in _findings(secrets, "Secrets", TRIVY_SECRETS)
+                 if f.get("Severity") in {"HIGH", "CRITICAL"}]
+    if blocking:
+        shown = ", ".join(f"{name}: {f.get('Severity')} {f.get('ID') or f.get('RuleID')} in {f['_target']}"
+                          for name, f in blocking[:5])
+        raise EvidenceError(f"{len(blocking)} blocking Trivy finding(s): {shown}")
+    _findings(high, "Misconfigurations", TRIVY_HIGH)  # shape check
+    ratchet = _load("release_trivy_high_ratchet", "scripts/ci/check-trivy-high-ratchet.py")
+    try:
+        errors = ratchet.compare(high, directory / ".rendered-manifests-not-bundled", ratchet.load_baseline())
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, ratchet.yaml.YAMLError) as exc:
+        raise EvidenceError(f"{TRIVY_HIGH} fails the HIGH ratchet: a HIGH finding cannot be accepted without the "
+                            f"rendered manifests ({exc})") from exc
+    if errors:
+        raise EvidenceError(f"{TRIVY_HIGH} fails the HIGH ratchet: {'; '.join(errors[:5])}")
+
+
+def check_sast_dir(directory: Path, commit: str) -> None:
+    """Build input / gate hand-off: exactly SAST_FILES, nothing else, passing `check_security_results`."""
+    if not directory.is_dir():
+        raise EvidenceError(f"security results directory {directory} missing")
+    present = {p.name for p in directory.iterdir()}
+    if present != set(SAST_FILES):
+        raise EvidenceError(f"security results directory must hold exactly {sorted(SAST_FILES)}: "
+                            f"missing {sorted(set(SAST_FILES) - present)}, unexpected {sorted(present - set(SAST_FILES))}")
+    check_security_results(directory, commit)
+
+
 def render_sizing(root: Path, report: dict | None = None) -> tuple[str, str]:
     """(sizing-report.json, sizing-report.md) text for the checkout at `root` (renders both charts via helm).
 
@@ -134,10 +252,13 @@ def render_sizing(root: Path, report: dict | None = None) -> tuple[str, str]:
 def build(out: Path, version: str, commit: str, versions_md: Path, notice: Path, policy: Path,
           rendered: str | None = None, license_file: Path = REPO_ROOT / "LICENSE",
           asset_inventory: dict | None = None, sizing_report: dict | None = None, build_identity: dict | None = None,
-          dependency_root: Path = REPO_ROOT) -> None:
+          dependency_root: Path = REPO_ROOT, sast_dir: Path | None = None) -> None:
     check_identity(version, commit)
     build_identity = build_identity if build_identity is not None else dict(LOCAL_BUILD)
     check_build(build_identity, version, commit, allow_local=True)
+    if sast_dir is None:
+        raise EvidenceError("no security results directory given (#31: the Trivy reports that gated the commit)")
+    check_sast_dir(sast_dir, commit)
     sbom_mod = _load("release_generate_sbom", "scripts/release/generate_sbom.py")
     inv_mod = _load("release_license_inventory", "scripts/generate_release_license_inventory.py")
     # Gate order matters: any failure aborts before a bundle exists (no partial evidence).
@@ -163,10 +284,12 @@ def build(out: Path, version: str, commit: str, versions_md: Path, notice: Path,
     (out / ASSET_MD).write_text(asset_mod.render_markdown_en(asset_inventory), encoding="utf-8")
     (out / SIZING_JSON).write_text(sizing_json, encoding="utf-8")
     (out / SIZING_MD).write_text(sizing_md, encoding="utf-8")
+    for name in SAST_FILES:  # byte-for-byte: these are the files the sast.yml run uploaded
+        (out / name).write_bytes((sast_dir / name).read_bytes())
     (out / MANIFEST).write_text(json.dumps(
         {"schema": SCHEMA, "version": version, "commit": commit, "build": build_identity,
          "sbom": SBOM, "license_inventory": [INV_JSON, INV_MD], "asset_inventory": [ASSET_JSON, ASSET_MD],
-         "sizing_report": [SIZING_JSON, SIZING_MD],
+         "sizing_report": [SIZING_JSON, SIZING_MD], "security_results": list(SAST_FILES),
          "notice": [NOTICE_NAME, LICENSE_NAME], "third_party_licenses": THIRD_PARTY}, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     lines = [f"{sha256(out / name)}  {name}" for name in sorted(REQUIRED)]
     (out / SUMS).write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -239,14 +362,16 @@ def verify(bundle: Path, expect_commit: str | None = None, repo_root: Path = REP
         assets_md = (bundle / ASSET_MD).read_text(encoding="utf-8")
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise EvidenceError(f"unparsable evidence file: {exc}") from exc
-    # v1 bundles (v0.1.0, v0.2.0) verify with the scripts of their own release commit (verify always
-    # needs a checkout of the release commit), so this code accepts only the current schema.
+    # v1 and v2 bundles (v0.1.0 to the last release before #31) verify with the scripts of their own release
+    # commit (verify always needs a checkout of the release commit), so this code accepts only the current schema.
     if not isinstance(manifest, dict) or manifest.get("schema") != SCHEMA:
         raise EvidenceError("manifest schema mismatch")
     check_identity(str(manifest.get("version")), str(manifest.get("commit")))
     check_build(manifest.get("build"), manifest["version"], manifest["commit"], allow_local_build)
     if expect_commit is not None and manifest["commit"] != expect_commit:
         raise EvidenceError(f"manifest commit {manifest['commit']} != expected {expect_commit}")
+    if manifest.get("security_results") != list(SAST_FILES):
+        raise EvidenceError(f"manifest security_results must be {list(SAST_FILES)}")
     sbom_mod = _load("release_generate_sbom", "scripts/release/generate_sbom.py")
     try:
         sbom_mod.validate_bom(bom)
@@ -315,6 +440,8 @@ def verify(bundle: Path, expect_commit: str | None = None, repo_root: Path = REP
         raise EvidenceError(f"cannot regenerate {THIRD_PARTY} from the checkout: {exc}") from exc
     if shipped_tpl != expected_tpl.encode("utf-8"):
         raise EvidenceError(f"{THIRD_PARTY} differs from its regeneration from the checkout (verify from the release commit)")
+    # #31: the shipped Trivy results still parse, block nothing sast.yml blocks, and name the manifest commit.
+    check_security_results(bundle, manifest["commit"])
 
 
 def _by_source(bom: dict, source: str) -> dict[str, dict]:
@@ -383,6 +510,10 @@ VERIFY_TOKENS = ["set", "-euo", "pipefail", "\n", "for", "f", "in", BUNDLE_GLOB,
                  "--signer-workflow", "${GITHUB_REPOSITORY}/.github/workflows/release.yml",
                  "--source-ref", "refs/tags/${RELEASE_VERSION}", "\n", "done"]
 OFFLINE_TOKENS = ["make", "release-evidence-verify"]
+BUILD_TOKENS = ["make", "release-evidence"]
+# #31: the release job takes the Trivy reports only from the gate job's hand-off artifact of this same run.
+DOWNLOAD_ACTION = "actions/download-artifact@"
+SAST_DOWNLOAD_WITH = {"name": "release-sast-evidence", "path": "sast-evidence"}
 SAME_RUN_WORDS = ["python3", "scripts/release/evidence_bundle.py", "same-run", "$d", "dist/evidence"]
 # gh release create flags (cli.github.com/manual/gh_release_create); anything else, e.g. --repo, fails closed.
 CREATE_BOOL_FLAGS = {"--verify-tag", "--generate-notes", "--draft", "-d", "--prerelease", "-p", "--latest",
@@ -478,6 +609,10 @@ def check_release_workflow(path: Path = REPO_ROOT / RELEASE_WORKFLOW) -> None:
         verify step and the publish step are consecutive in that order and the publish step is last, so no step can
         rewrite `dist/evidence` between the offline verify and the publish;
       * none of those four steps has `if`, `continue-on-error`, `working-directory`, `shell` or other keys;
+      * (#31) exactly one release-job step downloads an artifact: `actions/download-artifact` with `with` exactly
+        `name: release-sast-evidence`, `path: sast-evidence` (no `run-id`/`github-token`: only this run's gate
+        hand-off, no extra token), and no `if`/`continue-on-error`; it runs before the one evidence build step
+        (`make release-evidence`, run only before the offline verify), so the bundled Trivy reports are in place;
       * the attest step's `with` is exactly `subject-path: dist/evidence/*` (no `push-to-registry`, no second subject);
       * the verify step's script is exactly `set -euo pipefail` and the `gh attestation verify "$f"` loop over
         `dist/evidence/*` (no `|| true`, `set +e` or extra command), with only `GH_TOKEN` in its `env`;
@@ -605,6 +740,21 @@ def check_release_workflow(path: Path = REPO_ROOT / RELEASE_WORKFLOW) -> None:
                             f"publish step, and the publish step must be last (D-UPS-27)")
     off_step, attest_step, verify_step, publish_step = steps[a - 1:a + 3]
 
+    # #31: download of the gate's Trivy hand-off -> evidence build -> offline verify.
+    builds = [i for i, step in enumerate(steps) if _shell_tokens(runs(step)) == BUILD_TOKENS]
+    if len(builds) != 1 or builds[0] > offline[0]:
+        raise EvidenceError(f"{path}: the release job must run `make release-evidence` exactly once, before the "
+                            f"offline evidence verify (#31)")
+    downloads = [i for i, step in enumerate(steps) if uses_of(step).lower().startswith(DOWNLOAD_ACTION)]
+    if len(downloads) != 1 or downloads[0] > builds[0]:
+        raise EvidenceError(f"{path}: the release job must download the gate's Trivy reports ({DOWNLOAD_ACTION}) "
+                            f"exactly once, before `make release-evidence` (#31)")
+    download_step = steps[downloads[0]]
+    extra_keys = set(map(str, download_step)) - {"name", "id", "uses", "with"}
+    if extra_keys or download_step.get("with") != SAST_DOWNLOAD_WITH:
+        raise EvidenceError(f"{path}: the Trivy report download must set only `with: {SAST_DOWNLOAD_WITH}` (no "
+                            f"run-id, token, `if` or `continue-on-error`) (#31)")
+
     def keys(step: dict, allowed: set[str], what: str) -> None:
         extra = set(map(str, step)) - allowed
         if extra:
@@ -655,6 +805,11 @@ def main() -> int:
     b.add_argument("--rendered", type=Path, help="pre-rendered manifests (default: helm template)")
     b.add_argument("--build-identity", required=True, choices=("github-actions", "local"),
                    help="github-actions: read and validate the GitHub run from the environment (release.yml); local: dry run")
+    b.add_argument("--sast-dir", required=True, type=Path,
+                   help=f"#31: directory holding exactly {', '.join(SAST_FILES)} of the verified sast.yml run")
+    c = sub.add_parser("check-sast", help="#31: check the Trivy reports + identity of the verified sast.yml run")
+    c.add_argument("sast_dir", type=Path)
+    c.add_argument("--commit", required=True)
     v = sub.add_parser("verify")
     v.add_argument("bundle", type=Path)
     v.add_argument("--expect-commit")
@@ -673,7 +828,8 @@ def main() -> int:
             identity = (github_build_identity(os.environ, args.version, args.commit)
                         if args.build_identity == "github-actions" else dict(LOCAL_BUILD))
             build(args.out, args.version, args.commit, args.versions, args.notice, args.policy,
-                  args.rendered.read_text(encoding="utf-8") if args.rendered else None, build_identity=identity)
+                  args.rendered.read_text(encoding="utf-8") if args.rendered else None, build_identity=identity,
+                  sast_dir=args.sast_dir)
             # the asset inventory and THIRD-PARTY-LICENSES were built from the checkout next to --versions,
             # so compare with that one (LICENSE: build copies this repository's)
             verify(args.out, args.commit, args.versions.parent, asset_md=args.versions.parent / "docs" / ASSET_MD,
@@ -684,6 +840,11 @@ def main() -> int:
             verify(args.bundle, args.expect_commit, args.repo_root, allow_local_build=args.allow_local_build,
                    dependency_root=args.dependency_root)
             print(f"evidence bundle verify PASS ({args.bundle})")
+        elif args.cmd == "check-sast":
+            if not COMMIT_RE.fullmatch(args.commit):
+                raise EvidenceError(f"commit {args.commit!r} is not a 40-hex sha")
+            check_sast_dir(args.sast_dir, args.commit)
+            print(f"security results PASS ({args.sast_dir})")
         elif args.cmd == "check-workflow":
             check_release_workflow(args.workflow)
             print(f"release workflow attestation shape PASS ({args.workflow})")

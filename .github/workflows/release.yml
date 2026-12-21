@@ -1,8 +1,9 @@
 # Issue #100: tag-triggered release. The `gate` job blocks the release (the
 # `release` job `needs` it) unless the tagged commit is on main, its vulnerability
 # scans (sast.yml) succeeded, `make lint` and `make validate` (license gate against
-# the previous tag, SBOM/evidence fail-closed self-tests) pass. The `release` job then
-# builds the CycloneDX SBOM + license inventory + THIRD-PARTY-LICENSES + checksummed
+# the previous tag, SBOM/evidence fail-closed self-tests) pass; it also hands the Trivy reports
+# of that verified sast run to the release job (#31). The `release` job then
+# builds the CycloneDX SBOM + license inventory + THIRD-PARTY-LICENSES + Trivy results + checksummed
 # evidence bundle with the run id/attempt and workflow ref in manifest.json (any
 # failure aborts before anything is published), attests provenance of every published
 # asset including SHA256SUMS (artifact digest -> workflow run -> commit; the attested SBOM
@@ -81,6 +82,7 @@ jobs:
             || { echo "tagged commit $GITHUB_SHA is not reachable from main" >&2; exit 1; }
 
       - name: Verify vulnerability scan checks passed for tagged commit
+        id: sast
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -96,7 +98,14 @@ jobs:
             gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/jobs?per_page=100" \
               --jq '.jobs[]' >> "$d/jobs.jsonl"
           done
-          python3 scripts/release/verify_required_checks.py "$d/runs.jsonl" "$d/jobs.jsonl" "$GITHUB_SHA"
+          # #31: on PASS the script also writes the identity of the run it verified; its Trivy reports
+          # are downloaded by that run id below, so the bundled results are the ones that gated the commit.
+          mkdir -p "$RUNNER_TEMP/sast-evidence"
+          python3 scripts/release/verify_required_checks.py "$d/runs.jsonl" "$d/jobs.jsonl" "$GITHUB_SHA" \
+            --identity-out "$RUNNER_TEMP/sast-evidence/sast-identity.json"
+          run_id="$(jq -r '.run_id' "$RUNNER_TEMP/sast-evidence/sast-identity.json")"
+          [[ "$run_id" =~ ^[1-9][0-9]*$ ]] || { echo "malformed sast run id" >&2; exit 1; }
+          echo "run_id=${run_id}" >> "$GITHUB_OUTPUT"
 
       - name: Resolve previous release tag for license gate
         id: prev
@@ -113,6 +122,32 @@ jobs:
 
       - name: Install PyYAML
         run: pip install --quiet --require-hashes -r requirements-ci.txt
+
+      # #31: the Trivy JSON reports of the verified sast.yml run (artifacts `sast-trivy-config` and
+      # `sast-trivy-secrets`, 90-day retention). Uses this job's existing `actions: read`; the release job
+      # gets no new permission because it only downloads the hand-off artifact of this same run.
+      - name: Download Trivy reports of the verified SAST run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: ${{ steps.sast.outputs.run_id }}
+          github-token: ${{ github.token }}
+          pattern: sast-trivy-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/sast-evidence
+
+      # Same check the bundle build repeats (fail fast, before lint/validate): exactly the three reports plus
+      # the identity, no finding at the severity sast.yml blocks on, the identity naming this commit. Needs
+      # PyYAML (above) for the reused HIGH ratchet baseline.
+      - name: Check Trivy reports of the verified SAST run
+        run: python3 scripts/release/evidence_bundle.py check-sast "$RUNNER_TEMP/sast-evidence" --commit "$GITHUB_SHA"
+
+      - name: Hand Trivy reports to the release job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-sast-evidence
+          path: ${{ runner.temp }}/sast-evidence/
+          if-no-files-found: error
+          retention-days: 90
 
       # D-MONO-2: the policy compiler is manager/ in this repo (same tree as ci.yml, D107); no pinned checkout.
       - name: Install Node (manager policy compiler seam)
@@ -194,6 +229,14 @@ jobs:
 
       - name: Install PyYAML
         run: pip install --quiet --require-hashes -r requirements-ci.txt
+
+      # #31: the gate's hand-off artifact of this run (no `run-id`, so no extra token permission); the build
+      # below bundles it and fails closed if a report is missing, extra, malformed or holds a blocking finding.
+      - name: Download Trivy reports from the gate job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-sast-evidence
+          path: sast-evidence
 
       - name: Build release evidence bundle
         run: make release-evidence

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fail unless the SAST workflow run for the release commit succeeded (Issue #100).
 
-Usage: verify_required_checks.py <RUNS.jsonl> <JOBS.jsonl> <commit-sha>
+Usage: verify_required_checks.py <RUNS.jsonl> <JOBS.jsonl> <commit-sha> [--identity-out <FILE>]
 
 RUNS.jsonl: workflow runs (`gh api --paginate .../actions/runs?head_sha=<sha> --jq
 '.workflow_runs[]'`); JOBS.jsonl: their jobs (`.../actions/runs/<id>/jobs --jq '.jobs[]'`).
@@ -10,6 +10,11 @@ and head_sha equals the release commit — matching by workflow identity rather 
 check name any app could publish. The newest such run (highest id) must be completed,
 and each required job in it must have conclusion `success`; skipped, neutral,
 cancelled, pending, absent or unparsable input all block the release (fail closed).
+
+#31: with `--identity-out`, a PASS also writes the identity of that verified run (run_id,
+run_attempt, head_sha, workflow) as JSON. release.yml downloads the run's Trivy reports by this
+run id, so the reports bundled as release evidence come from exactly the run this gate verified;
+`select_run` is the single selection used for both. Nothing is written on FAIL.
 """
 import json
 import sys
@@ -29,17 +34,32 @@ def parse_stream(text: str) -> list:
     return out
 
 
-def evaluate(runs_text: str, jobs_text: str, sha: str, required=REQUIRED_JOBS) -> list[str]:
+def select_run(runs: list, sha: str):
+    """The newest (highest id) sast.yml push run on main for `sha`, or None. Not yet checked for success."""
+    candidates = [r for r in runs
+                  if str(r["path"]).split("@")[0] == WORKFLOW_PATH and r["event"] == "push"
+                  and r["head_branch"] == "main" and r["head_sha"] == sha]
+    return max(candidates, key=lambda r: r["id"]) if candidates else None
+
+
+def run_identity(run: dict) -> dict:
+    """Identity of a selected run, as bundled in the release evidence (`sast-identity.json`)."""
+    for key in ("id", "run_attempt"):
+        if type(run.get(key)) is not int or run[key] < 1:
+            raise ValueError(f"run {key} is not a positive integer: {run.get(key)!r}")
+    return {"run_id": run["id"], "run_attempt": run["run_attempt"], "head_sha": run["head_sha"],
+            "workflow": WORKFLOW_PATH}
+
+
+def evaluate_selected(runs_text: str, jobs_text: str, sha: str, required=REQUIRED_JOBS) -> tuple[list[str], dict | None]:
+    """(errors, identity of the verified run); the identity is None unless errors is empty."""
     try:
         runs, jobs = parse_stream(runs_text), parse_stream(jobs_text)
-        candidates = [r for r in runs
-                      if str(r["path"]).split("@")[0] == WORKFLOW_PATH and r["event"] == "push"
-                      and r["head_branch"] == "main" and r["head_sha"] == sha]
-        if not candidates:
-            return [f"no {WORKFLOW_PATH} push run on main for commit {sha}"]
-        run = max(candidates, key=lambda r: r["id"])
+        run = select_run(runs, sha)
+        if run is None:
+            return [f"no {WORKFLOW_PATH} push run on main for commit {sha}"], None
         if run["status"] != "completed" or run["conclusion"] != "success":
-            return [f"{WORKFLOW_PATH} run {run['id']}: status={run['status']} conclusion={run['conclusion']}"]
+            return [f"{WORKFLOW_PATH} run {run['id']}: status={run['status']} conclusion={run['conclusion']}"], None
         mine = {}
         for job in jobs:
             if job["run_id"] == run["id"]:
@@ -51,12 +71,21 @@ def evaluate(runs_text: str, jobs_text: str, sha: str, required=REQUIRED_JOBS) -
                 errors.append(f"required job not found in run {run['id']}: {name}")
             elif job["conclusion"] != "success":
                 errors.append(f"required job {name}: status={job['status']} conclusion={job['conclusion']}")
-        return errors
+        if errors:
+            return errors, None
+        return [], run_identity(run)
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
-        return [f"unparsable runs/jobs input: {exc!r}"]
+        return [f"unparsable runs/jobs input: {exc!r}"], None
+
+
+def evaluate(runs_text: str, jobs_text: str, sha: str, required=REQUIRED_JOBS) -> list[str]:
+    return evaluate_selected(runs_text, jobs_text, sha, required)[0]
 
 
 def main(argv: list[str]) -> int:
+    identity_out = None
+    if len(argv) == 6 and argv[4] == "--identity-out":
+        argv, identity_out = argv[:4], argv[5]
     if len(argv) != 4:
         print(__doc__, file=sys.stderr)
         return 2
@@ -66,11 +95,18 @@ def main(argv: list[str]) -> int:
     except OSError as exc:
         print(f"release check gate FAIL: {exc}", file=sys.stderr)
         return 1
-    errors = evaluate(runs_text, jobs_text, argv[3])
+    errors, identity = evaluate_selected(runs_text, jobs_text, argv[3])
+    if not errors and identity_out is not None:
+        try:
+            with open(identity_out, "x", encoding="utf-8") as handle:
+                handle.write(json.dumps(identity, sort_keys=True, indent=2) + "\n")
+        except OSError as exc:
+            errors = [f"cannot write the run identity: {exc}"]
     for err in errors:
         print(f"release check gate FAIL: {err}", file=sys.stderr)
     if not errors:
-        print(f"release check gate PASS ({', '.join(REQUIRED_JOBS)})")
+        print(f"release check gate PASS ({', '.join(REQUIRED_JOBS)}; {WORKFLOW_PATH} run {identity['run_id']} "
+              f"attempt {identity['run_attempt']})")
     return 1 if errors else 0
 
 
