@@ -85,7 +85,7 @@
   - 공식 API 계약(OpenAPI 규격) 및 수집 정합성 매니페스트는 부재합니다(`docs/critical-interfaces-inventory.md:78`에서 공식 계약 아티팩트 미수립 확인).
 - **메타데이터 및 거버넌스 엔진**:
   - Lakekeeper v0.15.1(`VERSIONS.md:40`)이 SeaweedFS S3를 스토리지로 하는 `lake` 웨어하우스의 Iceberg REST 카탈로그를 관리합니다(`gitops/charts/beluga-data/templates/12-lakekeeper-bootstrap.yaml:1-120`).
-  - OpenMetadata 1.13.3(`VERSIONS.md:43`) 및 OpenSearch 2.18.0(`VERSIONS.md:44`)이 `gitops/charts/beluga-data/templates/11-openmetadata.yaml:1-348`에 정의되어 있습니다.
+  - OpenMetadata 2.1.1(`VERSIONS.md:43`) 및 OpenSearch 3.10.1(`VERSIONS.md:44`)이 `gitops/charts/beluga-data/templates/11-openmetadata.yaml:1-348`에 정의되어 있습니다.
 
 ### 2.2 라이브 클러스터 상태 (2026-10-08 실측)
 

@@ -11,7 +11,7 @@
 > [소유자 결정 사항](#소유자-결정-사항)에 모았다.
 
 컴포넌트 버전은 [`VERSIONS.md`](../VERSIONS.md)를 따른다: Kafka 4.3.0 (Strimzi 1.1.0), Debezium 3.6.1.Final,
-PostgreSQL 18.7 (CNPG 1.30.2), SeaweedFS 4.57, Lakekeeper v0.15.1, Flink 1.20.0, Trino 483, Airflow 3.4.0, OpenMetadata 1.13.3.
+PostgreSQL 18.7 (CNPG 1.30.2), SeaweedFS 4.57, Lakekeeper v0.15.1, Flink 1.20.0, Trino 483, Airflow 3.4.0, OpenMetadata 2.1.1.
 버전별 문서가 있는 경우 이 정책을 쓸 때 고정돼 있던 버전의 문서를 읽었다 (Kafka 4.3, Trino 483, PostgreSQL 17, Flink 1.20, CNPG v1.30.0, Lakekeeper v0.13.1 태그).
 #757 갱신(PostgreSQL 18.7, CNPG 1.30.2, SeaweedFS 4.57, Lakekeeper v0.15.1)은 이 문서들을 다시 읽지 않았으므로 아래 절 제목과 S 출처는 실제로 읽은 버전을 유지한다.
 Iceberg, OpenMetadata, SeaweedFS는 버전 없는 `latest` 문서이므로 구현 전에 고정 버전에 맞춰 재확인한다.
@@ -101,7 +101,7 @@ Iceberg 싱크는 체크포인트 시점에만 커밋한다 (`05-flink-operator.
 | audit/운영 | 서버 로그 로테이션 | `log_rotation_age` 기본 24시간; `log_rotation_size` 기본 10MB; `log_truncate_on_rotation`은 7일 예시 문서화 (`log_filename = server_log.%a`, age 1440) | S16 | 7일 예시는 메커니즘 샘플로만 사용. 기간은 NOR (D9) | 미설정 | 해당 없음 | `spec.postgresql.parameters`의 `log_*` |
 | audit/운영 | 시간 기반 테이블 정리 | PostgreSQL 문서: 파티션 drop/detach가 대량 `DELETE`보다 훨씬 빠름 | S17 | 큰 감사/운영 테이블은 시간 파티셔닝 후 기간별 drop/detach. 기간은 NOR | 해당 테이블 아직 없음 | 해당 없음 | 선언적 파티셔닝 DDL |
 
-### 2.6 카탈로그 메타데이터 (Lakekeeper, OpenMetadata 1.13.3)
+### 2.6 카탈로그 메타데이터 (Lakekeeper, OpenMetadata 2.1.1)
 
 | 등급 | 설정 | 업스트림 동작 | 출처 | 제안 | Beluga 현재 | 격차 | 설정 키 |
 |---|---|---|---|---|---|---|---|

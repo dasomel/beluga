@@ -239,7 +239,7 @@ Beluga evaluates three open-source, OSI-permissive candidate architectures for t
   - *Negative Access Verification*: Security testing must mandate explicit negative test assertions querying views and MVs under restricted roles (`analysts`) to confirm denied columns and masked PII are properly enforced.
   - *Cube Core Context*: If Cube Core is deployed in Phase 2, Cube's security context must pass the authenticated Keycloak user identity through to Trino session properties, ensuring OPA policies apply at query time.
 - **Catalog and Lineage Integration**:
-  - Every certified metric is exported to OpenMetadata 1.13.3 (`11-openmetadata.yaml:1-348`) as a certified glossary term and metric asset.
+  - Every certified metric is exported to OpenMetadata 2.1.1 (`11-openmetadata.yaml:1-348`) as a certified glossary term and metric asset.
   - End-to-end lineage links the semantic metric to the backing Gold Iceberg table, the Silver entity tables, and the source Bronze coordinates.
 
 ---

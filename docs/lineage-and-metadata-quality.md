@@ -344,7 +344,7 @@ The same fields feed the data contract; the contract must not redefine them.
 ### 4.2 Lineage
 
 - **L1, declared lineage (first deliverable).** `derived_from` per table plus a small `transport_sources` list (Kafka topics and Flink job names as non-dataset nodes). A static check verifies every referenced id exists. This gives table-level lineage for every registered table without runtime tooling and works with Flink 1.20 SQL. **Implemented (D-PII-3)** for all eight registered tables (the original proposal counted five), with a cycle check.
-- **L2, catalog visibility.** A reconcile job pushes L1 edges to OpenMetadata when it is enabled (via its lineage API or the UI-supported path; the API endpoint is **not documented on the page read** [S1] and must be confirmed against 1.13.3 before implementation).
+- **L2, catalog visibility.** A reconcile job pushes L1 edges to OpenMetadata when it is enabled (via its lineage API or the UI-supported path; the API endpoint is **not documented on the page read** [S1] and must be confirmed against 2.1.1 before implementation).
 - **L3, runtime events (optional).** Airflow OpenLineage provider to OpenMetadata's OpenLineage connector, only after Airflow 3.4.0 support is confirmed [S3, S5]. Flink runtime lineage waits for a Flink version with SQL support [S4].
 - **L4, column-level lineage:** out of scope here (issue #88).
 - Medallion alignment: layer ids and `_batch_id`/snapshot-id evidence from medallion section 6 attach to L1 edges once Bronze exists.
@@ -407,7 +407,7 @@ A read-only generated report (JSON, attached to the release evidence like other 
 3. Live schema-drift check through Trino `information_schema`. Test: add/drop column cases above.
 4. Freshness check from `$snapshots` with `operation` filter. Test: stopped-job case.
 5. Three-way reconciliation report. Test: deleted-table case.
-6. OpenMetadata reconcile job (labels, owner, steward, lineage edges) when enabled. Test: edge visible in 1.13.3.
+6. OpenMetadata reconcile job (labels, owner, steward, lineage edges) when enabled. Test: edge visible in 2.1.1.
 7. Evaluate Airflow OpenLineage provider support on Airflow 3.4.0. Test: a sample DAG event arrives in OpenMetadata.
 
 ## Sources
