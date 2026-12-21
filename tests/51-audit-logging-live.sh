@@ -107,11 +107,27 @@ if [[ -z "${port}" ]]; then
   exit 1
 fi
 probe_input="{\"input\":{\"context\":{\"identity\":{\"user\":\"${PROBE_USER}\",\"groups\":[]},\"softwareStack\":{\"trinoVersion\":\"audit-probe\"}},\"action\":{\"operation\":\"ExecuteQuery\"}}}"
-response="$(curl -sS --max-time 10 -X POST -H 'Content-Type: application/json' \
-  --data "${probe_input}" "http://127.0.0.1:${port}/v1/data/trino/allow")"
-decision_id="$(sed -n 's/.*"decision_id":"\([0-9a-f-]\{36\}\)".*/\1/p' <<< "${response}")"
+# --noproxy: the request goes to the local port-forward and must never be routed through an
+# HTTP(S)_PROXY of the host. The body goes to a file and only the HTTP status is captured, so a
+# transport failure, a non-200 answer (e.g. OPA API authentication enabled later) and a 200
+# answer without decision_id each fail with their own message instead of a bare curl error.
+set +e
+http_status="$(curl -sS --noproxy '*' --max-time 10 -o "${CHECK_DIR}/probe-response.json" -w '%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  --data "${probe_input}" "http://127.0.0.1:${port}/v1/data/trino/allow" 2> "${CHECK_DIR}/probe-curl.err")"
+curl_rc=$?
+set -e
+if [[ "${curl_rc}" -ne 0 ]]; then
+  log_error "[TEST 51] OPA probe request failed (curl exit ${curl_rc}): $(head -c 300 "${CHECK_DIR}/probe-curl.err")"
+  exit 1
+fi
+if [[ "${http_status}" != "200" ]]; then
+  log_error "[TEST 51] OPA probe answered HTTP ${http_status}, expected 200 (OPA API authentication or policy path changed?)"
+  exit 1
+fi
+decision_id="$(sed -n 's/.*"decision_id":"\([0-9a-f-]\{36\}\)".*/\1/p' "${CHECK_DIR}/probe-response.json")"
 if [[ -z "${decision_id}" ]]; then
-  log_error "[TEST 51] OPA probe response carries no decision_id: decision logging is not active"
+  log_error "[TEST 51] OPA probe answered HTTP 200 without a decision_id: decision logging is not active"
   exit 1
 fi
 kill "${PF_PID}" 2>/dev/null || true
