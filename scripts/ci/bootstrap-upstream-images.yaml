@@ -14,7 +14,7 @@
 # the same way from the newly locked bytes (charts rendered with Helm v4.3.3 and the bootstrap's flags).
 # CI does not re-download: the list is a reviewed record tied to the sha256, not a live extraction.
 # `overridden_by` (optional) names the repository overlay that replaces every listed reference before it is applied;
-# those references are counted as replaced, not as deployed tag-only (31 tag-only listed, 29 deployed tag-only).
+# those references are counted as replaced, not as deployed tag-only (33 tag-only listed, 31 deployed tag-only).
 # `fetched_as` (optional, with overridden_by; D-UPS-20) names the file the bootstrap fetches into a copy of that
 # overlay directory; it is the one Kustomize `resources` entry the bootstrap image lock accepts without the file.
 artifacts:
@@ -50,21 +50,23 @@ artifacts:
     note: >-
       Applied only through the overlay scripts/gitops/barman-cloud-plugin/, which replaces both tag-only references
       with digests (bootstrap image lock, D-UPS-17); neither tag-only reference is deployed.
-  - url: https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.1.0/strimzi-cluster-operator-1.1.0.yaml
-    sha256: ee7e38d61452fb7b3be08a3b0fb4497ee0e38d50eb38f41fa4c2276078f68fd0
+  - url: https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.3.1/strimzi-cluster-operator-1.3.1.yaml
+    sha256: 557c1452cbf58f80714858b25203cb644de5b15edb1e9adf6bf7fcf8b22a1931
     images:
-      - quay.io/strimzi/operator:1.1.0
-      - quay.io/strimzi/kafka:1.1.0-kafka-4.2.0
-      - quay.io/strimzi/kafka:1.1.0-kafka-4.2.1
-      - quay.io/strimzi/kafka:1.1.0-kafka-4.3.0
-      - quay.io/strimzi/kafka-bridge:1.0.0
-      - quay.io/strimzi/kaniko-executor:1.1.0
-      - quay.io/strimzi/buildah:1.1.0
-      - quay.io/strimzi/maven-builder:1.1.0
+      - quay.io/strimzi/operator:1.3.1
+      - quay.io/strimzi/kafka:1.3.1-kafka-4.2.0
+      - quay.io/strimzi/kafka:1.3.1-kafka-4.2.1
+      - quay.io/strimzi/kafka:1.3.1-kafka-4.2.2
+      - quay.io/strimzi/kafka:1.3.1-kafka-4.3.0
+      - quay.io/strimzi/kafka:1.3.1-kafka-4.3.1
+      - quay.io/strimzi/kafka:1.3.1-kafka-4.3.2
+      - quay.io/strimzi/kafka-bridge:1.2.1
+      - quay.io/strimzi/buildah:1.3.1
+      - quay.io/strimzi/maven-builder:1.3.1
     note: >-
       kubectl apply in 01-argocd-bootstrap.sh; all tag-only. The operator picks the broker image from its env map:
-      the Kafka 4.3.0 brokers run quay.io/strimzi/kafka:1.1.0-kafka-4.3.0 and the entity operator runs
-      quay.io/strimzi/operator:1.1.0 (the Kafka CR sets no image). Kafka Connect sets its own digest-pinned image.
+      the Kafka 4.3.2 brokers run quay.io/strimzi/kafka:1.3.1-kafka-4.3.2 and the entity operator runs
+      quay.io/strimzi/operator:1.3.1 (the Kafka CR sets no image; 1.3.1 no longer lists kaniko-executor). Kafka Connect sets its own digest-pinned image.
   - url: https://raw.githubusercontent.com/apache/apisix-ingress-controller/v1.8.0/samples/deploy/crd/v1/ApisixRoute.yaml
     sha256: fe97ba3cef1c5efaaaee587ffff34d054a57168e7f17d2100ba71eadb710eb84
     images: []

@@ -35,7 +35,7 @@ SEAWEED = "docker.io/chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e416
 PLUGIN = "ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0@sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882"
 SIDECAR = ("ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0@sha256:"
            "c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0")
-CURL = "curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13"
+CURL = "curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93"
 FLINK = ("ghcr.io/dasomel/beluga-flink:sha-7b897d214759c3c0989b4338fa91b4bac05c3dab@sha256:"
          "d3a9b60ac8e0ae919787d67da21ab10aaeea2aa06fba3c6d2d489e088eb030c7")
 # The image references present when D-UPS-17 landed (file -> literal reference), plus the tests/ probe images D-UPS-18
@@ -331,7 +331,7 @@ class UpstreamImageInventoryTests(unittest.TestCase):
         self.assertEqual(pin.scan_upstream_images(), [])
 
     def test_changed_new_or_removed_lock_entry_fails(self):
-        url = "https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.1.0/strimzi-cluster-operator-1.1.0.yaml"
+        url = "https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.3.1/strimzi-cluster-operator-1.3.1.yaml"
         line = next(line for line in LOCK.splitlines() if line.endswith(url))
         sha = line.split()[0]
         cases = {
@@ -348,7 +348,7 @@ class UpstreamImageInventoryTests(unittest.TestCase):
         inventory = pin.yaml.safe_load(pin.UPSTREAM_IMAGES_PATH.read_text(encoding="utf-8"))
         images = {i for e in inventory["artifacts"] for i in e["images"]}
         for ref in ("quay.io/argoproj/argocd:v3.6.4", "quay.io/jetstack/cert-manager-controller:v1.21.3",
-                    "ghcr.io/cloudnative-pg/cloudnative-pg:1.30.2", "quay.io/strimzi/kafka:1.1.0-kafka-4.3.0",
+                    "ghcr.io/cloudnative-pg/cloudnative-pg:1.30.2", "quay.io/strimzi/kafka:1.3.1-kafka-4.3.2",
                     "quay.io/metallb/controller:v0.16.2", "ghcr.io/apache/flink-kubernetes-operator:1c895a3",
                     "docker.io/rancher/mirrored-coredns-coredns:1.15.0"):
             self.assertIn(ref, images)
@@ -357,7 +357,7 @@ class UpstreamImageInventoryTests(unittest.TestCase):
         inventory = pin.yaml.safe_load(pin.UPSTREAM_IMAGES_PATH.read_text(encoding="utf-8"))
         tag_only = {i for e in inventory["artifacts"] for i in e["images"] if "@sha256:" not in i}
         replaced = {i for e in inventory["artifacts"] if e.get("overridden_by") for i in e["images"]}
-        self.assertEqual((len(tag_only), len(tag_only - replaced)), (31, 29))
+        self.assertEqual((len(tag_only), len(tag_only - replaced)), (33, 31))
         self.assertEqual(replaced, {PLUGIN.split("@")[0], SIDECAR.split("@")[0]})
         bad = {"artifacts": [{**e, "overridden_by": "no/such/dir"} if e.get("overridden_by") else e
                              for e in inventory["artifacts"]]}

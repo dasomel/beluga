@@ -10,7 +10,7 @@ bootstrap image to its per-file record (D-UPS-17). D-UPS-18 closes three gaps:
      Dockerfile each build reads (`-f`/`file:`/`dockerfile:` or `<context>/Dockerfile`) must resolve to a file the
      base lock scans, so a stdin Dockerfile, a variable path or a build of an unscanned file fails closed;
   2. an ONBUILD instruction in a repository Dockerfile fails closed (dockerfile_bases);
-  3. tests/ live-test probe pods are scanned like the bootstrap (the four tag-only `curlimages/curl:8.21.0` probes are
+  3. tests/ live-test probe pods are scanned like the bootstrap (the four tag-only `curlimages/curl:8.23.0` probes are
      pinned to the digest of the same tag and recorded per file in the curl row).
 These tests copy the relevant parts of the repository into a temporary root, change one thing, and run the real scans.
 They are written so they also run against a gate without scan_build_overrides (the D-UPS-17 gate): there, every
@@ -37,7 +37,7 @@ DBT_BASE = "python:3.14.10-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9
 OTHER_BASE = "python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159"  # a python base digest that is not the dbt pin (the pre-#640 demo pin)
 WORKFLOW = ".github/workflows/dbt-image.yml"
 COMPOSE = "manager/compose.yaml"
-CURL = "curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13"
+CURL = "curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93"
 COPIED = ("scripts", "csp", "tests", "images", "demo", ".github", "manager", "gitops")  # gitops: helm values files (D-UPS-25)
 IGNORE = shutil.ignore_patterns("node_modules", ".terraform", "__pycache__", "dist", "coverage")
 
@@ -340,7 +340,7 @@ class BuildOverrideLockTests(unittest.TestCase):
                          ("tests/16-lakehouse-netpol.sh", f'PROBE_IMAGE="{CURL}"')):
             with self.subTest(file=rel):
                 tmp = self.copy_tree(arg_from=False)
-                self.edit(tmp, rel, old, old.replace(CURL, "curlimages/curl:8.21.0"))
+                self.edit(tmp, rel, old, old.replace(CURL, "curlimages/curl:8.23.0"))
                 self.assertFails(full_scan(tmp), rel, "tag-only")
 
     def test_probe_digest_substitution_and_new_tag_only_probe_fail(self):
@@ -355,7 +355,7 @@ class BuildOverrideLockTests(unittest.TestCase):
     def test_printf_override_placeholder_is_checked(self):
         rel = "tests/39-orchestration-netpol.sh"
         tmp = self.copy_tree(arg_from=False)
-        self.edit(tmp, rel, '"${name}" "${PROBE_IMAGE}")"', '"${name}" "curlimages/curl:8.21.0")"')
+        self.edit(tmp, rel, '"${name}" "${PROBE_IMAGE}")"', '"${name}" "curlimages/curl:8.23.0")"')
         self.assertFails(full_scan(tmp), rel, "tag-only")
         tmp = self.copy_tree(arg_from=False)
         self.edit(tmp, rel, '"${name}" "${PROBE_IMAGE}")"', '"${name}" "${OTHER_IMAGE_REF}")"')

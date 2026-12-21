@@ -42,7 +42,7 @@ TLS listener first, then one client at a time, then the plaintext listener goes 
   `CONNECT_PRODUCER_*` (the source tasks' producer) and `CONNECT_CONSUMER_*` (any future sink task) each
   set `SASL_SSL`, `SCRAM-SHA-512`, the JAAS config from the Secret key `sasl.jaas.config` and a PEM
   truststore at `/kafka-ca/ca.crt` (only `ca.crt` of `beluga-kafka-cluster-ca-cert`, read-only).
-  - **Why no `CONNECT_ADMIN_*`:** the image entrypoint (`quay.io/debezium/connect:3.6.1.Final`,
+  - **Why no `CONNECT_ADMIN_*`:** the image entrypoint (`quay.io/debezium/connect:3.7.1.Final`,
     `/docker-entrypoint.sh`) prints every `CONNECT_*` value at start-up except the names in its
     `SENSITIVE_PROPERTIES`. That list masks `CONNECT_SASL_JAAS_CONFIG`,
     `CONNECT_PRODUCER_SASL_JAAS_CONFIG` and `CONNECT_CONSUMER_SASL_JAAS_CONFIG`, but not

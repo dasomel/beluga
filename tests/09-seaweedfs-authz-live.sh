@@ -30,7 +30,7 @@ run_probe() {
   local pod_ns="$1" pod_name="$2" pod_label_app="$3" script="$4"
   kubectl -n "${pod_ns}" delete pod "${pod_name}" --ignore-not-found >/dev/null 2>&1 || true
   kubectl -n "${pod_ns}" run "${pod_name}" --restart=Never \
-    --image=curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13 \
+    --image=curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93 \
     --labels="app=${pod_label_app},beluga-test=09" \
     --command -- sh -c "${script}" >/dev/null
   for _ in $(seq 1 20); do

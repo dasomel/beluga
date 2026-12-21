@@ -38,7 +38,7 @@ Flink 잡이 함께 멈추므로 단계별로 진행한다. 먼저 TLS 리스너
   producer), `CONNECT_CONSUMER_*`(나중의 싱크 태스크)마다 `SASL_SSL`, `SCRAM-SHA-512`, Secret 키
   `sasl.jaas.config`의 JAAS 설정, `/kafka-ca/ca.crt`의 PEM truststore(`beluga-kafka-cluster-ca-cert`의
   `ca.crt`만, 읽기 전용)를 둔다.
-  - **`CONNECT_ADMIN_*`을 두지 않는 이유:** 이미지 진입점(`quay.io/debezium/connect:3.6.1.Final`,
+  - **`CONNECT_ADMIN_*`을 두지 않는 이유:** 이미지 진입점(`quay.io/debezium/connect:3.7.1.Final`,
     `/docker-entrypoint.sh`)은 `SENSITIVE_PROPERTIES`에 있는 이름을 빼고 모든 `CONNECT_*` 값을 기동 때
     출력한다. 이 목록은 `CONNECT_SASL_JAAS_CONFIG`, `CONNECT_PRODUCER_SASL_JAAS_CONFIG`,
     `CONNECT_CONSUMER_SASL_JAAS_CONFIG`는 가리지만 `CONNECT_ADMIN_SASL_JAAS_CONFIG`는 가리지 않는다.

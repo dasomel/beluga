@@ -437,7 +437,7 @@ spec:
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       initContainers:
         - name: wait-for-apisix-admin
-          image: curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13
+          image: curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
           resources:
             requests:
               ephemeral-storage: 16Mi
@@ -627,7 +627,7 @@ spec:
 # 직접 Admin API를 조회/조작해야 하는 비상 상황(예: 컨트롤러 자체가 고장난 경우 라우트를
 # 수동으로 점검)에는 아래를 쓴다 — allow_admin CIDR이나 NetworkPolicy를 풀어서 노출을
 # 넓히지 말 것:
-#   kubectl -n platform-system run admin-debug --rm -it --image=curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13
+#   kubectl -n platform-system run admin-debug --rm -it --image=curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
 #   --restart=Never --overrides='{"metadata":{"labels":{"app":"apisix-ingress-controller"}}}'
 #   -- sh 로 NetworkPolicy가 허용하는 라벨을 임시로 빌려 apisix-admin 서비스(9180)에
 #   접근한다(디버그 파드는 즉시 삭제) — 대상은 apisix-admin.platform-system.svc.cluster.
