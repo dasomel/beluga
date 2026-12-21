@@ -172,13 +172,13 @@ test("지원 범위 밖 버전은 unsupported로 보고되지만 health status�
   const trino = services.find((svc) => svc.id === "svc-trino")!;
   const registry = new ServiceAdapterRegistry([
     createStubAdapter({ ...kafka, version: "3.9.1" }),
-    createStubAdapter({ ...trino, version: "484" }),
+    createStubAdapter({ ...trino, version: "485" }),
   ]);
   const [k, t] = await registry.listServices();
 
   expect(k).toMatchObject({ status: "degraded", version: "3.9.1" });
   expect(compat(k)).toEqual(["unsupported"]);
-  expect(t).toMatchObject({ status: "healthy", version: "484" });
+  expect(t).toMatchObject({ status: "healthy", version: "485" });
   expect(compat(t)).toEqual(["unsupported"]);
 });
 
@@ -196,7 +196,7 @@ test("매트릭스 항목이 없거나 버전이 null이면 unknown이고 capabi
 test("최소 버전을 충족하지 못한 capability는 제거되고 나머지는 유지된다", async () => {
   const trino = services[0]!;
   const matrix = [{
-    serviceId: "svc-trino", versionsMd: { row: "Trino" }, pinned: "483", tested: ["483"],
+    serviceId: "svc-trino", versionsMd: { row: "Trino" }, pinned: "484", tested: ["484"],
     supported: { min: "480" }, capabilities: { "query.execute": { min: "470" }, "catalog.list": { min: "490" }, "schema.browse": {} },
   }];
   const svc = await new ServiceAdapterRegistry([createStubAdapter(trino)], undefined, matrix).getService("svc-trino");
