@@ -17,7 +17,7 @@ application-controller path stops every sync, including the sync of a revert. Re
 
 ## Ownership and coexistence
 
-The bootstrap (`scripts/gitops/01-argocd-bootstrap.sh`) creates the namespace and installs ArgoCD v3.5.0 from the
+The bootstrap (`scripts/gitops/01-argocd-bootstrap.sh`) creates the namespace and installs ArgoCD v3.6.4 from the
 pinned upstream `install.yaml` (`VERSIONS.md`, `configs/upstream-artifacts.sha256`). `beluga-platform` already
 renders the manager's get-only Role/RoleBinding in it (`manager.yaml`, D-MSSO-16), so the namespace's Beluga
 policies live in that chart behind `argocd.ciliumPolicies` (default `true`). The workloads stay bootstrap-owned;
@@ -244,7 +244,7 @@ If the seven upstream policies were deleted (for example by a `delete --all`), r
 manifest the bootstrap installs, after checking its checksum against `configs/upstream-artifacts.sha256`:
 
 ```bash
-URL=https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml
+URL=https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.4/manifests/install.yaml
 curl -fsSL "${URL}" -o /tmp/argocd-install.yaml
 grep -F "${URL}" configs/upstream-artifacts.sha256   # compare with: shasum -a 256 /tmp/argocd-install.yaml
 python3 -c 'import sys; d=open(sys.argv[1]).read().split("\n---\n"); print("\n---\n".join(x for x in d if "\nkind: NetworkPolicy\n" in "\n"+x+"\n"))' \

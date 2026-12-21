@@ -43,16 +43,16 @@ log_info "Initializing Kubernetes node (${NODE_NAME}, Role: ${ROLE}, IP: ${NODE_
 # csp/kakao-cloud/scripts/kakao-up.sh, and the VERSIONS.md rows "Kubernetes" (vX.Y.Z (k3s <tag>)),
 # "k3s installer script" and "k3s binary". scripts/ci/check-upstream-artifacts.py fails if any of these
 # disagree with the lock.
-K3S_VERSION="v1.36.6+k3s1"
+K3S_VERSION="v1.36.7+k3s1"
 case "$(uname -m)" in
-  x86_64 | amd64) K3S_BINARY_URL="https://github.com/k3s-io/k3s/releases/download/v1.36.6+k3s1/k3s" ;;
-  aarch64 | arm64) K3S_BINARY_URL="https://github.com/k3s-io/k3s/releases/download/v1.36.6+k3s1/k3s-arm64" ;;
+  x86_64 | amd64) K3S_BINARY_URL="https://github.com/k3s-io/k3s/releases/download/v1.36.7+k3s1/k3s" ;;
+  aarch64 | arm64) K3S_BINARY_URL="https://github.com/k3s-io/k3s/releases/download/v1.36.7+k3s1/k3s-arm64" ;;
   *) log_error "Unsupported architecture for the pinned k3s binary: $(uname -m)"; exit 1 ;;
 esac
 K3S_INSTALLER="$(mktemp)"
 K3S_BINARY="$(mktemp)"
 trap 'rm -f "${K3S_INSTALLER}" "${K3S_BINARY}"' EXIT
-if ! fetch_verified https://raw.githubusercontent.com/k3s-io/k3s/v1.36.6+k3s1/install.sh "${K3S_INSTALLER}"; then
+if ! fetch_verified https://raw.githubusercontent.com/k3s-io/k3s/v1.36.7+k3s1/install.sh "${K3S_INSTALLER}"; then
   log_error "k3s installer download failed verification."
   exit 1
 fi

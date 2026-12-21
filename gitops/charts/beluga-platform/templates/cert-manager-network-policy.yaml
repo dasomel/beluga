@@ -6,7 +6,7 @@
 # (cert-manager-issuer.yaml), so the namespace's policies live here, behind the same certManager.enabled switch.
 # The whole set (allows and deny) is also behind certManager.ciliumEntityPolicies: without the two Cilium rules the
 # deny would cut cert-manager off the API and the webhook off admission, so switching them off means no deny at all.
-# Pods (upstream static manifest v1.21.1: three Deployments, no init containers, no hostNetwork, no Job such as
+# Pods (upstream static manifest v1.21.3: three Deployments, no init containers, no hostNetwork, no Job such as
 # startupapicheck), all labeled app.kubernetes.io/instance=cert-manager:
 #   - controller (component=controller): API watches/writes (Certificates, CertificateRequests, Secrets, Issuers),
 #     leader-election Lease in kube-system (--leader-election-namespace=kube-system); metrics 9402, healthz 9403.
