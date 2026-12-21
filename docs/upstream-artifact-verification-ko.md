@@ -306,8 +306,8 @@
     쓰지 않는 기록(stale); Dockerfile 5개 또는 외부 베이스 7개 미만. 배포 이미지 잠금(D-UPS-15)은 이 토큰을 읽지 않는다.
   - *추가한 기록(값 변경 없음):* 토큰은 각 Dockerfile이 빌드하는 이미지 행의 비고 열에 있고, digest는 Dockerfile에서
     그대로 복사했다: Beluga Flink(`images/flink/Dockerfile`, `flink:1.20.0-scala_2.12-java17`), Beluga dbt
-    (`images/dbt/Dockerfile`, `python:3.12-slim`), Beluga Manager domain-api(`node:22-alpine`, build·runtime 스테이지),
-    Beluga Manager web(`node:22-alpine` build, `nginx:1.31.9-alpine` runtime), Python(`demo/clickstream-gen/Dockerfile`,
+    (`images/dbt/Dockerfile`, `python:3.12-slim`), Beluga Manager domain-api(`node:22-alpine`, build·runtime 스테이지; #757로 대체됨: `node:26.15.0-alpine`),
+    Beluga Manager web(`node:22-alpine` build, `nginx:1.31.9-alpine` runtime; #757로 대체됨: `node:26.15.0-alpine`, `nginx:1.31.11-alpine`), Python(`demo/clickstream-gen/Dockerfile`,
     `python:3.12-slim`). 컴포넌트 행은 추가하지 않았다: 새 행은 라이선스 정책·라이선스 변경 리뷰·`NOTICE`·릴리스 SBOM에서
     새 컴포넌트가 되며(Node.js와 nginx는 정책 목록에 없는 라이선스), 이는 이 잠금이 아니라 소유자 결정의 몫이다.
   - *규칙(Application 형태):* 루트 진입점에서 닿는 모든 Application은 게이트가 렌더하는 형태여야 한다: `spec.source`와
@@ -1245,6 +1245,17 @@
   - *증명하지 않는 것:* 증거는 정적·로컬과 PR 자체의 CI 실행이다. 실행이 캐시를 썼는지 다운로드 경로를 탔는지는 setup-node
     로그("Found in cache" 또는 "Acquiring 22.23.5")에서만 보인다. 라벨 뒤의 러너 이미지 내용은 여전히 갱신된다. 보안 수정이
     담긴 더 새로운 Node 22 패치는 누군가 고정값을 올리기 전까지 들어오지 않는다.
+  - *`26.14.0`으로 상향(#757, v0.3.0 버전 갱신, 2026-12-21):* 네 단계를 `'22.23.5'`에서 `'26.14.0'`으로 올렸다. Manager
+    Dockerfile 베이스(`node:26.15.0-alpine`, `VERSIONS.md`의 D-UPS-16 기록)와 같은 Node 메이저다. 선택 기준은 같다:
+    `26.15.0`은 2026-12-09에 `actions/node-versions`에 게시되어(12일 경과, 2026-12-23부터 허용) 제외했고 2026-12-18의
+    `26.15.1`도 제외했다. `26.14.0`은 2026-12-01에 게시되었다(릴리스 `26.14.0-46561881984`, 20일 경과). 그
+    `versions-manifest.json` 항목은 `stable: true`이고 `linux` `x64` `node-26.14.0-linux-x64.tar.gz`를 나열한다(릴리스 자산
+    digest `sha256:604b265a41c787cb35d7cd28c1f172bf38cc4409c369917a48393f7d449fee5d`, 내려받은 tarball에서 `shasum -a 256`으로
+    다시 계산; 다운로드 URL은 `release-assets.githubusercontent.com`으로 `302` 응답, 2026-12-21 확인). `manager/package.json`
+    `engines`(`^22.22.2 || ^24.15.0 || >=26.0.0`)는 바꾸지 않고도 이를 받아들인다. 허용 목록과 G25는 바뀌지 않았고,
+    `tests/test_harden_runner_policy.py`는 `release.yml`에서 새 고정값을 읽는다. 이제 CI는 Node 26.14.0, 이미지는 26.15.0
+    위에서 빌드된다: CI 고정은 `actions/node-versions` 기준 14일 규칙을 따르고, 이미지 태그는 3.4절에 기록한 보안 수정
+    예외다. 다음 CI 고정값 상향이 둘을 맞춘다.
 
 **여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13·D-UPS-15·D-UPS-16·D-UPS-17·D-UPS-18·D-UPS-19·D-UPS-20·D-UPS-21·D-UPS-22·D-UPS-23·D-UPS-24·D-UPS-25·D-UPS-26·D-UPS-27·D-UPS-28·D10 이후): 고정된 버전이 침해되었는지 여부(D-UPS-26 격리 게이트는 사람이 추가한 항목만 강제)와 스캔하는 어떤 잠금도 나열하지 않는 의존성, digest 고정된 차트 이미지·Dockerfile 베이스·부트스트랩 이미지의 바이트(저장소 게이트는 배포 digest, Dockerfile 베이스 digest, 부트스트랩 이미지 digest를 `VERSIONS.md` 기록에 묶지만 이미지 바이트를 가져오지는 않음), SHA-256으로 잠긴 업스트림 매니페스트·차트·k3s 바이너리 안의 배포되는 태그만 있는 이미지 29개(나열 31개 중 2개는 Barman 오버레이가 digest로 대체; 인벤토리만 있고 고정 안 됨: 소유자 결정 D9),
 apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증). Vagrant 박스는 고정되었고 `scripts/up.sh` 사전 점검이 잠금과 대조한다(D-UPS-13). Vagrant 자체는 카탈로그 checksum을 검증한다.
@@ -1302,7 +1313,7 @@ apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증
    `SHA256SUMS`와 다른 모든 자산을 덮는다(위 D-UPS-27 항목 참고).
 19. **D-UPS-28(#103):** 모든 CI 잡이 명시적 러너 라벨(`ubuntu-latest` 대신 `ubuntu-26.04`)을, 모든 `actions/setup-node`
    단계가 명시적 Node 버전을 쓰며, Harden-Runner 정책 게이트가 `latest`를 포함하는 모든 라벨, 버전 없는 GitHub
-   호스티드 `ubuntu*`/`macos*`/`windows*` 라벨(`ubuntu-slim` 등), `N`·`N.N.N` 외의 Node 값을 거부한다. D10(2026-12-14 승인)부터 block 모드 Node 잡 네 개는 `22.23.5`로 정확히 고정하고 `release-assets.githubusercontent.com:443`을 허용한다(위 D10 항목 참고).
+   호스티드 `ubuntu*`/`macos*`/`windows*` 라벨(`ubuntu-slim` 등), `N`·`N.N.N` 외의 Node 값을 거부한다. D10(2026-12-14 승인)부터 block 모드 Node 잡 네 개는 `26.14.0`으로 정확히 고정하고 `release-assets.githubusercontent.com:443`을 허용한다(위 D10 항목 참고).
 20. k3s: 정확한 버전(`INSTALL_K3S_VERSION`)과 바이너리 해시를 잠금에 두는 소유자 결정 — 마지막 예외가 없어진다.
 
 ### D-UPS-8: Pod 시작 시 해시 검증 Python 잠금 파일 (2026-12-03)
@@ -1367,7 +1378,7 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 | CI의 Helm | `azure/setup-helm`으로 `v3.16.4` (버전 고정; action의 다운로드 검증은 검토하지 않음) | [`ci.yml:29-32`](../.github/workflows/ci.yml#L29-L32) |
 | Trivy | `trivy-action`(SHA 고정)으로 `v0.70.0`; Trivy의 취약점/검사 데이터베이스는 실행 시점에 가져오며 이 저장소가 고정하지 않음 | [`sast.yml:108-111`](../.github/workflows/sast.yml#L108-L111), 에어갭 페이지 [S6] |
 | manager seam | 레포 내 `manager/` 트리에서 `npm ci`(D-MONO-2: 고정된 외부 체크아웃 없음, 두 워크플로가 같은 트리 사용); 락 파일은 `manager/package-lock.json`. 이전 고정 체크아웃 감사의 줄 참조는 더 이상 유효하지 않음. 프로덕션 의존성은 릴리스 SBOM에 포함(`beluga:scope=manager-runtime`, D-UPS-12)되고 dev 의존성은 포함되지 않음. 타입 전용 `devOptional` 패키지(예: `@types/*`, `csstype`)는 선택 규칙이 라이선스 게이트(`check-license-policy.mjs`)와 같으므로 포함되며 `scope: optional`로 표시됨. `manager-ci.yml`의 `cyclonedx-npm` SBOM은 CI 아티팩트이며 릴리스 번들의 일부가 아님 | [`ci.yml`](../.github/workflows/ci.yml), [`release.yml`](../.github/workflows/release.yml) |
-| Node | `actions/setup-node` 단계 4개 모두 `node-version: '22.23.5'`(정확한 버전; 패치가 더 이상 러너 toolcache를 따라 떠다니지 않음)이고, 그 잡들은 toolcache 미스 시 다운로드를 위해 `release-assets.githubusercontent.com:443`을 허용(D10, 2026-12-14 소유자 승인); `check-harden-runner-policy.py`가 모든 곳에서 `N` 또는 `N.N.N`을(D-UPS-28), 그 네 잡에서는 정확한 `N.N.N`과 그 호스트를 요구(D10) | [`ci.yml:120`](../.github/workflows/ci.yml#L120), [`manager-ci.yml:121`](../.github/workflows/manager-ci.yml#L121), [`:171`](../.github/workflows/manager-ci.yml#L171), [`release.yml:121`](../.github/workflows/release.yml#L121) |
+| Node | `actions/setup-node` 단계 4개 모두 `node-version: '26.14.0'`(정확한 버전; 패치가 더 이상 러너 toolcache를 따라 떠다니지 않음)이고, 그 잡들은 toolcache 미스 시 다운로드를 위해 `release-assets.githubusercontent.com:443`을 허용(D10, 2026-12-14 소유자 승인); `check-harden-runner-policy.py`가 모든 곳에서 `N` 또는 `N.N.N`을(D-UPS-28), 그 네 잡에서는 정확한 `N.N.N`과 그 호스트를 요구(D10) | [`ci.yml:120`](../.github/workflows/ci.yml#L120), [`manager-ci.yml:123`](../.github/workflows/manager-ci.yml#L123), [`:173`](../.github/workflows/manager-ci.yml#L173), [`release.yml:156`](../.github/workflows/release.yml#L156) |
 | 러너 이미지 | 명시적 라벨 `ubuntu-26.04`(이전 `ubuntu-latest`; ARM 레그는 `ubuntu-24.04-arm`), `latest`를 포함하는 라벨과 버전 없는 GitHub 호스티드 `ubuntu*`/`macos*`/`windows*` 라벨 금지(D-UPS-28). 라벨 뒤의 호스티드 이미지는 여전히 대략 매주 갱신되므로 그 내용은 고정되지 않음 | [`ci.yml:19`](../.github/workflows/ci.yml#L19) |
 | 이그레스 제어 | D-CI-EGRESS-1: `.github/workflows/*.yml`의 모든 잡이 `step-security/harden-runner`로 시작하며, 모든 잡이 `host:port` 허용 목록과 `egress-policy: block`을 쓴다(정적으로 도출; 태그 전용 `release.yml` 잡 두 개의 목록은 릴리스 실행 두 건의 audit 로그에서 가져옴); [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml)은 비어 있음; `check-harden-runner-policy.py`가 `make validate`에서 형태를 강제 | [`ci.yml:24`](../.github/workflows/ci.yml#L24), [`release.yml:38`](../.github/workflows/release.yml#L38), [`:153`](../.github/workflows/release.yml#L153), [`sast.yml:22`](../.github/workflows/sast.yml#L22), [`supply-chain.yml:27`](../.github/workflows/supply-chain.yml#L27) |
 | 업데이트 쿨링 | Dependabot은 `github-actions`(`/`), `npm`(`/manager`), `docker`(`/demo/clickstream-gen`, `/manager/packages/domain-api`, `/manager/packages/web`, `/images/flink`의 Dockerfile; semver-major 무시, `/demo/clickstream-gen`은 `python` semver-minor도 무시), 모두 주간, `cooldown.default-days: 14`; `images/dbt/Dockerfile`, `pip`, `helm` 항목 없음; 보안 패치는 수동 처리 (G17) | [`dependabot.yml:7-17`](../.github/dependabot.yml#L7-L17), [`:20-30`](../.github/dependabot.yml#L20-L30), [`:34-49`](../.github/dependabot.yml#L34-L49), [`:51-85`](../.github/dependabot.yml#L51-L85) |
@@ -1454,6 +1465,30 @@ D-UPS-10 이전에 태그만 있던 차트 이미지 저장소 18개 모두 OCI 
   `VERSIONS.md`, Helm 차트 버전, 락 항목, Flink jar 버전을 올리지 않는다. 단, 사유를 기록한 보안 수정은 예외이다. N은
   **소유자 결정(Owner decision)** 이다(공식 권고 없음; 이 저장소의 유일한 수치는 14일). Dependabot이 저장소 차트의
   `values.yaml`/`VERSIONS.md` 이미지 참조를 읽을 수 있는지는 테스트해야 하며, 이 문서는 가능하다고 주장하지 않는다.
+- **기록된 보안 수정 예외**(이 규칙이 요구하는 사유. 규칙은 다른 형식을 정하지 않으므로 예외마다 여기와 해당 변경의 CHANGELOG
+  항목에 기록한다). N = 14일(D4), v0.3.0 갱신의 기준일 2026-12-07:
+  - `node:26.15.0-alpine`(Manager `domain-api` build·runtime, `web` build, `manager/compose.yaml` `mock-upstreams`; #757,
+    2026-12-21 기록, 소유자 결정). 업스트림 Node.js 26.15.0은 2026-12-09에 릴리스된 보안 릴리스다
+    ([릴리스 노트](https://nodejs.org/en/blog/release/v26.15.0): "This is a security release";
+    [권고](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases), 26.x·24.x·22.x 라인). 수정 대상은
+    CVE-2026-143941, CVE-2026-143942, CVE-2026-143943, CVE-2026-143948(High), CVE-2026-143884, CVE-2026-143936,
+    CVE-2026-143937, CVE-2026-143938, CVE-2026-143940, CVE-2026-143946, CVE-2026-143947, CVE-2026-143949,
+    CVE-2026-144275, CVE-2026-144276, CVE-2026-144277, CVE-2026-144283(Medium), CVE-2026-123873(Low)이며 OpenSSL을
+    3.5.10으로 올린다. Docker Hub 태그는 2026-12-16에 push되었다(고정 시점 5일 경과). 냉각된 가장 새로운 태그는
+    `node:26.14.0-alpine`(2026-12-04 push)인데, 이 취약점들을 그대로 담고 있다.
+  - `nginx:1.31.11-alpine`(Manager `web` runtime; #757, 2026-12-21 기록, 소유자 결정). nginx 1.31.11 mainline(1.30.9
+    stable과 함께)은 2026-12-09에 취약점 수정 6건과 함께 릴리스되었다([nginx.org 뉴스](https://nginx.org/),
+    [보안 권고](https://nginx.org/en/security_advisories.html), 각 항목 "Not vulnerable: 1.31.11+, 1.30.9+",
+    "Vulnerable: ...-1.31.10"): CVE-2026-137663(요청 본문 폐기 시 use-after-free), CVE-2026-141128(TLS 1.3 keepalive
+    연결의 segmentation fault), CVE-2026-141132(`underscores_in_headers` 사용 시 버퍼 오버플로), CVE-2026-141133
+    (`$document_root`를 통한 메모리 노출), CVE-2026-141135(OCSP를 쓰는 HTTP/3의 use-after-free), CVE-2026-141138
+    (`ngx_http_mp4_module`의 버퍼 오버플로). Docker Hub 태그는 2026-12-14에 push되었다(고정 시점 7일 경과). 이전 고정값
+    1.31.10은 모든 취약 범위에 든다.
+  - 예외 아님: D10 잡 네 개의 CI `node-version`은 냉각된 `26.14.0`에 머문다. `actions/node-versions`의 Node 26.15.0은
+    2026-12-09에 게시되어 2026-12-23에야 허용되기 때문이다. 따라서 CI는 Node 26.14.0으로, Manager 이미지는 26.15.0으로
+    빌드·실행된다(CI 테스트 실행에는 26.15.0의 보안 수정이 없다). 다음 CI 고정값 상향(26.15.0 이상)이 둘을 맞춘다.
+  - 아직 증명되지 않음: Node 26과 nginx 1.31.11로 바꾼 Dockerfile `FROM`은 빌드해 보지 않았다. PR의 이미지 빌드와 compose smoke가
+    첫 증명이고, 이미지를 게시하는 것은 첫 `main` 빌드다.
 
 ### 3.5 CI의 이그레스 제한
 
@@ -1515,7 +1550,7 @@ Buildx와 기본 빌드 정책을 바꿀 수 있다; 그때 다른 호스트를 
 
 **D10 확대(2026-12-14, 소유자 승인).** `release-assets.githubusercontent.com:443`을 block 모드 허용 목록 네 개에 더
 추가했다: `ci.yml` validate, `manager-ci.yml` audit·test, `release.yml` gate. 이는 D10(5절)에 대한 소유자 승인에 따라 이
-네 잡의 이그레스를 넓히는 것이며, setup-node가 toolcache 미스 시 정확히 고정한 Node(`22.23.5`)를 `actions/node-versions`에서
+네 잡의 이그레스를 넓히는 것이며, setup-node가 toolcache 미스 시 정확히 고정한 Node(`26.14.0`)를 `actions/node-versions`에서
 내려받을 수 있게 한다. 다른 잡은 바뀌지 않았고 `nodejs.org`는 허용하지 않는다(자세한 내용과 setup-node 코드 경로는 0절 D10
 항목). G25는 이 호스트 없이 정확한 Node 버전을 고정한 block 모드 잡을 실패시킨다. 잔여 위험: 이 호스트는 모든 GitHub 릴리스
 자산을 내주므로 이 네 잡은 이제 어느 저장소의 릴리스 자산이든 가져올 수 있다(`ci.yml` dbt와 `release.yml` release는 이미
@@ -1574,7 +1609,7 @@ Buildx와 기본 빌드 정책을 바꿀 수 있다; 그때 다른 호스트를 
 | D7 | 오프라인 설치 프로파일을 지금 범위에 넣을지, 번들은 누가 유지할지 | #10 및 환경 프로파일 소유자와 함께 결정; D3 이전에는 시작하지 않음 |
 | D8 | ~~CI의 beluga-manager SHA를 `ci.yml`과 `release.yml`에서 하나의 값으로 고정~~ | D-MONO-2로 해결: pin 없음 |
 | D9 | 잠긴 업스트림 아티팩트 안의 배포되는 태그만 있는 이미지 29개(나열 31개에서 저장소 오버레이가 digest로 바꾸는 Barman 플러그인 참조 2개를 뺀 것; Argo CD, cert-manager, CNPG, Kafka 브로커 이미지 맵을 포함한 Strimzi, MetalLB, Flink 오퍼레이터, k3s 시스템 이미지; D-UPS-17 인벤토리) 고정, busybox에 별도 `VERSIONS.md` 행을 둘지 | 컴포넌트마다 다음 버전 상향 때: digest 오버레이나 `--set` digest, 클러스터에서 라이브 검증; busybox는 라이선스 정책이 추가하지 않는 한 비고 기록으로 둔다 |
-| D10 | **2026-12-14 소유자 승인, 구현 완료**(0절 D10 항목: `22.23.5`, 호스트는 네 잡에만 추가, G25가 둘 다 강제). block 모드 Node 잡 4개(`ci.yml` validate, `manager-ci.yml` audit·test, `release.yml` gate)에서 Node를 정확히 고정. 호스티드 toolcache는 가장 새로운 22.* 패치만 두므로 정확한 고정은 이미지 교체 뒤 캐시에 없고, setup-node가 `github.com` -> `release-assets.githubusercontent.com`(대체 `nodejs.org`)에서 내려받는데 이 잡들은 허용하지 않음; 그때까지 Node는 메이저 `22`로 유지(D-UPS-28) | 정확한 고정 + Node 잡 4개에 `release-assets.githubusercontent.com:443` 허용(다른 잡에서는 이미 허용); 이미지 교체 때 고정값 상향. 이 잡들에 그 호스트를 허용하는 것은 이그레스 권한 확대이므로 소유자 승인이 필요하다 |
+| D10 | **2026-12-14 소유자 승인, 구현 완료**(0절 D10 항목: `26.14.0`, 호스트는 네 잡에만 추가, G25가 둘 다 강제). block 모드 Node 잡 4개(`ci.yml` validate, `manager-ci.yml` audit·test, `release.yml` gate)에서 Node를 정확히 고정. (결정 시점의 근거이며 당시 Node는 메이저 `22`로 묶여 있었다. 현재 고정값은 `26.14.0`, #757.) 호스티드 toolcache는 가장 새로운 22.* 패치만 두므로 정확한 고정은 이미지 교체 뒤 캐시에 없고, setup-node가 `github.com` -> `release-assets.githubusercontent.com`(대체 `nodejs.org`)에서 내려받는데 이 잡들은 허용하지 않음; 그때까지 Node는 메이저 `22`로 유지(D-UPS-28) | 정확한 고정 + Node 잡 4개에 `release-assets.githubusercontent.com:443` 허용(다른 잡에서는 이미 허용); 이미지 교체 때 고정값 상향. 이 잡들에 그 호스트를 허용하는 것은 이그레스 권한 확대이므로 소유자 승인이 필요하다 |
 
 ## 6. 후속 구현 작업 (순서대로, 작게)
 
