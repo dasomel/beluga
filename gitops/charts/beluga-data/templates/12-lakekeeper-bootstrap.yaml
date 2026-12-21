@@ -166,6 +166,16 @@ spec:
               CURRENT_RAW=$(curl -fsS -H "${AUTH_HEADER}" "${ASSIGN_URL}") || { echo "Failed to list warehouse assignments (GET ${ASSIGN_URL})" >&2; exit 1; }
               CURRENT_ASSIGNS=$(printf '%s' "${CURRENT_RAW}" | tr '}' '\n')
               # Keycloak client-credentials preferred_username values map to Lakekeeper's configured subject claim.
+              # #757 (v0.13.1 -> v0.15.1): the set below is unchanged on purpose; under the 0.15 model it grants the
+              # same effective access as on 0.13. Upstream v0.15.1 docs/docs/authorization-openfga.md: "describe,
+              # select, write and modify build on each other: each includes the ones before it. create is separate
+              # and includes none of them." Old -> new mapping for trino/flink (dbt writes through trino):
+              #   describe -> describe (list/load metadata)      select -> select (read data; implies describe)
+              #   create   -> create (namespaces/tables; no longer implies describe, kept by the explicit describe)
+              #   modify   -> modify, which now includes the new write (commits, CREATE OR REPLACE, expire/optimize)
+              #               plus drop/rename/undrop and, on the warehouse, register and force-drop (0.15 moved
+              #               those two under modify; both principals already held it).
+              # Not widened: no write is added separately (implied by modify), and no manage_grants/ownership.
               WRITES=""
               for subject in service-account-trino service-account-flink; do
                 for relation in describe select create modify; do
@@ -175,7 +185,8 @@ spec:
                   WRITES="${WRITES}${WRITES:+,}{\"user\":\"oidc~${subject}\",\"type\":\"${relation}\"}"
                 done
               done
-              # D-MCAT-2: v0.13.1 describe inherits listing only, without select/create/modify.
+              # D-MCAT-2: describe inherits listing and metadata load only, without select/create/write/modify
+              # (still true in v0.15.1: can_read_data is select_effective, which describe does not reach).
               # Cost: names visible warehouse-wide; escape hatch: disable managerCatalogReader.
               {{- if .Values.managerCatalogReader.enabled }}
               if ! echo "${CURRENT_ASSIGNS}" | grep -F '"user":"oidc~svc-manager-catalog-reader"' | grep -Fq '"type":"describe"'; then

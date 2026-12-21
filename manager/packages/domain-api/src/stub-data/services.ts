@@ -43,7 +43,7 @@ export const services: Service[] = serviceSchema.array().parse([
     id: "svc-iceberg",
     name: "Iceberg (Lakekeeper Catalog)",
     type: "iceberg",
-    version: "v0.13.1",
+    version: "v0.15.1",
     status: "healthy",
     endpoint: "https://catalog.local.beluga.internal",
     capabilities: ["catalog.list", "table.metadata"],

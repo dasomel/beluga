@@ -2,7 +2,7 @@
 
 English | [한국어](cdc-slot-wal-retention-ko.md)
 
-Applies to Debezium 3.6.1.Final, CNPG 1.30.0 and PostgreSQL 17.6 (pins in
+Applies to Debezium 3.6.1.Final, CNPG 1.30.2 and PostgreSQL 18.7 (pins in
 [VERSIONS.md](../../VERSIONS.md)). This change was checked offline only; the incident
 observations below come from the preserved 2026-11-12 evidence, not a new live run.
 

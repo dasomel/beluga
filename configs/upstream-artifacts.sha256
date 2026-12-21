@@ -2,7 +2,7 @@
 # 갱신: URL의 버전을 올릴 때 파일을 직접 받아 검토한 뒤 shasum -a 256 값을 함께 교체한다.
 e26d1a14dac27b38af2929a6936954da00f00d4b9721acae37d2fd1c59b2f88d  https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.4/manifests/install.yaml
 c04a51295adda2b1a775146751f973e787190778c7f35180861d9678876e5c74  https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.yaml
-f8bede43fe4ee0d478c2355b204a36876b2ae4faac60f2a9452280b293da3b88  https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.30.0/releases/cnpg-1.30.0.yaml
+ea4cc355b394e10661d30c6b409cefb19029dd973bccb76b1ed8c789985bc68c  https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.30.2/releases/cnpg-1.30.2.yaml
 # D-BCP-1 (#5): CNPG Barman Cloud Plugin v0.16.0 release manifest (scripts/common/barman-cloud-plugin.sh). Images are digest-pinned by scripts/gitops/barman-cloud-plugin/.
 aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155  https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.16.0/manifest.yaml
 ee7e38d61452fb7b3be08a3b0fb4497ee0e38d50eb38f41fa4c2276078f68fd0  https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.1.0/strimzi-cluster-operator-1.1.0.yaml

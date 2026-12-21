@@ -26,7 +26,7 @@ class BootstrapLimitRangeTest(unittest.TestCase):
         namespaces = BOOTSTRAP.index("for ns in platform-system iam database storage streaming")
         pre_apply = BOOTSTRAP.index(f"--show-only {TEMPLATE}")
         operators = min(BOOTSTRAP.index(marker) for marker in (
-            "cnpg-1.30.0.yaml", "strimzi-cluster-operator-", "helm upgrade --install flink-kubernetes-operator"))
+            "cnpg-1.30.2.yaml", "strimzi-cluster-operator-", "helm upgrade --install flink-kubernetes-operator"))
         self.assertLess(namespaces, pre_apply)
         self.assertLess(pre_apply, operators)
         self.assertIn("for chart in beluga-platform beluga-data; do", BOOTSTRAP)

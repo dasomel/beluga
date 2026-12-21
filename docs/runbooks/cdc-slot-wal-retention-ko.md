@@ -2,7 +2,7 @@
 
 [English](cdc-slot-wal-retention.md) | 한국어
 
-대상은 Debezium 3.6.1.Final, CNPG 1.30.0, PostgreSQL 17.6이며 버전 원천은
+대상은 Debezium 3.6.1.Final, CNPG 1.30.2, PostgreSQL 18.7이며 버전 원천은
 [VERSIONS.md](../../VERSIONS.md)다. 이번 변경은 오프라인에서만 검증했다. 아래 사고 관측은
 새 라이브 실행이 아니라 보존된 2026-11-12 증거에 근거한다.
 

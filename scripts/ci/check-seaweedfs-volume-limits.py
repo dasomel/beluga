@@ -7,7 +7,9 @@ master `volume.grow ... created 0: Not enough data nodes found!` -> client `PutO
 -> CNPG ContinuousArchiving=False. A first error (missing bucket) had hidden this second cause.
 
 Rendered-manifest assertions on StatefulSet/seaweedfs (flag names verified against the
-SeaweedFS 4.41 sources: weed/command/server.go, weed/command/scaffold/master.toml):
+SeaweedFS 4.41 sources: weed/command/server.go, weed/command/scaffold/master.toml; re-read at 4.57 for #757:
+same flag names and copy_1 default 7, and the fatal ceiling rose to 30720 (weed/util/volume_size.go), so the
+30000 bound below stays a stricter-than-upstream check):
 1. `-volume.max=N` is explicit and > 0 (0 = "auto from free disk", misleading on local-path).
 2. `-master.volumeSizeLimitMB=M` is explicit, 1..30000.
 3. env WEED_MASTER_VOLUME_GROWTH_COPY_1=G is explicit and >= 1 (master.toml

@@ -199,7 +199,7 @@ SE-007과 SE-012는 더는 겹치지 않습니다: `argocd` default-deny는 차�
 |---|---|
 | 통제 | `runAsNonRoot: true`(`REQ-003`); `storage`의 Pod Security `restricted`. |
 | 범위 | `storage/seaweedfs`와 `storage/seaweedfs-backup-copy`의 init 컨테이너 `sync-data-dir`([`_seaweedfs-sync.tpl:7-16`](../gitops/charts/beluga-data/templates/_seaweedfs-sync.tpl#L7-L16)); `storage` 네임스페이스는 `baseline`으로 warn. |
-| 근거 | 설계상(D-FSYNC-4, #412, PR #520): local-path가 만든 `/data` 디렉터리는 root 소유이고, 파일시스템 sync 속성(`chattr +S`)은 소유자만 걸 수 있습니다. SeaweedFS 4.41의 S3 PUT은 fsync하지 않으므로 응답한 쓰기를 디스크에 남기는 유일한 수단입니다([`values.yaml:15-18`](../gitops/charts/beluga-data/values.yaml#L15-L18)). off-node 백업 사본도 같은 init 컨테이너를 씁니다(D-DR-2, #529). 이 root 단계 하나 때문에 `storage`는 `restricted`가 아닌 `baseline`으로 warn합니다. |
+| 근거 | 설계상(D-FSYNC-4, #412, PR #520): local-path가 만든 `/data` 디렉터리는 root 소유이고, 파일시스템 sync 속성(`chattr +S`)은 소유자만 걸 수 있습니다. SeaweedFS 4.41의 S3 PUT은 fsync하지 않았으므로 응답한 쓰기를 디스크에 남기는 유일한 수단이었습니다. 배포 중인 4.57은 릴리스 노트상 fsync 규칙을 S3 업로드에도 전달하지만(4.45 #10906, 4.48 #11449) 다시 실측하지 않았으므로 속성을 유지합니다(#757)([`values.yaml:15-18`](../gitops/charts/beluga-data/values.yaml#L15-L18)). off-node 백업 사본도 같은 init 컨테이너를 씁니다(D-DR-2, #529). 이 root 단계 하나 때문에 `storage`는 `restricted`가 아닌 `baseline`으로 warn합니다. |
 | 보완 통제 | capability를 추가하지 않고 `/data` 한 항목만 건드립니다. 안쪽 파일은 UID 1000의 `sync-data-files` init이 처리합니다([`_seaweedfs-sync.tpl:42-43`](../gitops/charts/beluga-data/templates/_seaweedfs-sync.tpl#L42-L43)). G6가 갭을 정확히 이 컨테이너로 고정하고(`RUNTIME_BASELINE`) 다른 신규 갭이나 Pod Security `baseline` 위반에는 실패합니다. 탈출구: `seaweedfs.syncWrites=false`(속성을 제거하기 위해 init이 계속 돌므로 갭은 남음). |
 | 소유자 | 저장소에 기록 없음; #125 Change Package 소유자로 @dasomel. |
 | 만료 / 재검토 트리거 | 저장소에 기록 없음. |

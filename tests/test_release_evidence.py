@@ -419,7 +419,7 @@ class SbomTests(Fixture):
 
     def test_real_upstream_lock_names_and_versions_are_exact(self):
         expected = {
-            "argoproj/argo-cd/install.yaml": "3.6.4", "cert-manager": "1.21.3", "cnpg": "1.30.0",
+            "argoproj/argo-cd/install.yaml": "3.6.4", "cert-manager": "1.21.3", "cnpg": "1.30.2",
             "cloudnative-pg/plugin-barman-cloud/manifest.yaml": "0.16.0", "strimzi-cluster-operator": "1.1.0",
             "ApisixRoute": "1.8.0", "ApisixUpstream": "1.8.0", "ApisixTls": "1.8.0",
             "ApisixClusterConfig": "1.8.0", "ApisixConsumer": "1.8.0", "ApisixGlobalRule": "1.8.0",

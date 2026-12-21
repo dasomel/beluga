@@ -2,12 +2,13 @@
 
 English | [한국어](cnpg-barman-cloud-plugin-ko.md)
 
-Applies to CNPG 1.30.0, the CloudNativePG Barman Cloud Plugin v0.16.0 and SeaweedFS 4.41 (pins in
+Applies to CNPG 1.30.2, the CloudNativePG Barman Cloud Plugin v0.16.0 and SeaweedFS 4.57 (pins in
 [VERSIONS.md](../../VERSIONS.md)). Issue #5; owner approved the recommended options on 2026-12-01 and the
 postgres-main migration (D-BCP-3) on 2026-12-03.
 
 CNPG 1.30 deprecates its in-tree Barman Cloud support (`spec.backup.barmanObjectStore`,
-`externalClusters[].barmanObjectStore`) and warns that it is removed in 1.31.0. The replacement is the
+`externalClusters[].barmanObjectStore`). The 1.30.0 admission warning said it is removed in 1.31.0; the
+v1.30.2 release notes (#11725) move the removal to 1.32. The replacement is the
 Barman Cloud Plugin (CNPG-I): an operator in `cnpg-system` plus a sidecar that CNPG injects into every
 instance pod of a Cluster that uses it.
 
@@ -224,7 +225,8 @@ in-tree source again. The empty-archive check does not run on rollback either (n
 re-introduce a different `serverName` on either path: that starts a second catalogue.
 
 After this change is live and verified, the CNPG upgrade past 1.30 is no longer blocked by Barman Cloud
-(the CNPG 1.30 admission warning says removal in 1.31.0; the plugin's v0.16.0 docs say 1.32.0).
+(the CNPG 1.30.0 admission warning said removal in 1.31.0; the plugin's v0.16.0 docs and the CNPG v1.30.2
+release notes say 1.32).
 
 ## Escape hatches
 

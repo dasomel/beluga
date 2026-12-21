@@ -109,25 +109,25 @@ components:
     eol_date: null
     eol_source: "https://github.com/keycloak/keycloak/blob/main/SECURITY.md"
     owner: "Security reviewer"
-    note: "Security fixes land in the current major.minor release (lower-severity ones in the following one); the pin 26.7.1 is behind the latest 26.8.2, so coverage of the pin is not settled. No EOL date."
+    note: "Security fixes land in the current major.minor release (lower-severity ones in the following one); the pin 26.8.2 (#757) is on the current 26.8 line, but 26.8.x patches newer than the pin exist (26.8.4 seen on 2026-12-21), so coverage of the pin is not settled. No EOL date."
   - component: "Lakekeeper"
     support_status: unknown
     eol_date: null
     eol_source: "https://github.com/lakekeeper/lakekeeper/blob/main/SECURITY.md"
     owner: "Component owner"
-    note: "SECURITY.md applies security fixes to the latest 0.x minor only and marks older releases unsupported; the pin v0.13.1 is behind the latest v0.15.3. No EOL date is stated."
+    note: "SECURITY.md applies security fixes to the latest 0.x minor only and marks older releases unsupported; the pin v0.15.1 (#757) is on the latest 0.x minor (0.15), behind the latest patch v0.15.3; the policy is per minor. No EOL date is stated."
   - component: "OPA"
     support_status: unknown
     eol_date: null
     eol_source: "https://www.openpolicyagent.org/security"
     owner: "Security reviewer"
-    note: "The security page covers disclosure and notifications and states no supported release lines. Pin 1.19.0, latest 1.23.2."
+    note: "The security page covers disclosure and notifications and states no supported release lines. Pin 1.23.0 (#757), latest 1.23.3 on 2026-12-21."
   - component: "OpenFGA"
     support_status: unknown
     eol_date: null
     eol_source: "https://github.com/openfga/openfga/blob/main/SECURITY.md"
     owner: "Security reviewer"
-    note: "SECURITY.md covers reporting and scope and states no supported release lines (checked only the opening of the file). Pin v1.18.3, latest v1.23.1."
+    note: "SECURITY.md covers reporting and scope and states no supported release lines (checked only the opening of the file). Pin v1.23.0 (#757), latest v1.23.1."
   - component: "OpenMetadata"
     support_status: supported
     eol_date: null
@@ -142,10 +142,10 @@ components:
     note: "Major 2 is in maintenance until the GA release of 4.0 (no date) and the maintained minor is the last one, 2.19.x (latest 2.19.8); the pin 2.18.0 is an earlier minor, so coverage of the pin is not stated."
   - component: "PostgreSQL 컨테이너 이미지"
     support_status: supported
-    eol_date: "2029-11-08"
+    eol_date: "2030-11-14"
     eol_source: "https://www.postgresql.org/support/versioning/"
     owner: "Platform owner"
-    note: "PostgreSQL 17 is a supported major with final release on 2029-11-08 (the pin 17.6 is an older minor of that major; the statement is per major)."
+    note: "PostgreSQL 18 is a supported major with final release on 2030-11-14 (read 2026-12-21, #757); the pin 18.7 is the current minor of that major."
   - component: "Python"
     support_status: supported
     eol_date: "2028-10"
@@ -157,7 +157,7 @@ components:
     eol_date: null
     eol_source: "https://github.com/seaweedfs/seaweedfs/blob/master/SECURITY.md"
     owner: "Component owner"
-    note: "SECURITY.md lands security fixes in the latest release only; the pin 4.41 is behind the latest 4.57. No EOL date is stated."
+    note: "SECURITY.md lands security fixes in the latest release only; the pin 4.57 (#757) is behind the latest 4.59 (4.58 and 4.59 were inside the D4 14-day cooling window on 2026-12-21). No EOL date is stated."
   - component: "Superset"
     support_status: unknown
     eol_date: null

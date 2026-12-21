@@ -33,10 +33,10 @@ artifacts:
       - quay.io/jetstack/cert-manager-webhook:v1.21.3
       - quay.io/jetstack/cert-manager-acmesolver:v1.21.3
     note: kubectl apply in 01-argocd-bootstrap.sh; all tag-only (acmesolver is a controller flag, run only for ACME HTTP-01).
-  - url: https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.30.0/releases/cnpg-1.30.0.yaml
-    sha256: f8bede43fe4ee0d478c2355b204a36876b2ae4faac60f2a9452280b293da3b88
+  - url: https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.30.2/releases/cnpg-1.30.2.yaml
+    sha256: ea4cc355b394e10661d30c6b409cefb19029dd973bccb76b1ed8c789985bc68c
     images:
-      - ghcr.io/cloudnative-pg/cloudnative-pg:1.30.0
+      - ghcr.io/cloudnative-pg/cloudnative-pg:1.30.2
     note: >-
       kubectl apply in 01-argocd-bootstrap.sh; tag-only (container image and OPERATOR_IMAGE_NAME). The PostgreSQL
       operand default is compiled into the operator, but every repository Cluster sets imageName (D-UPS-15 lock).

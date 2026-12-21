@@ -31,7 +31,7 @@ VERSIONS = (ROOT / "VERSIONS.md").read_text(encoding="utf-8")
 LOCK = (ROOT / "configs/upstream-artifacts.sha256").read_text(encoding="utf-8")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 BUSYBOX = "busybox:1.38@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"
-SEAWEED = "docker.io/chrislusf/seaweedfs:4.41@sha256:43b768cd62b00d132439cda881b93fd1adebf1b315e996e794087743821d771d"
+SEAWEED = "docker.io/chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f"
 PLUGIN = "ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0@sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882"
 SIDECAR = ("ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0@sha256:"
            "c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0")
@@ -157,7 +157,7 @@ class BootstrapImageLockTests(unittest.TestCase):
         self.edit(tmp, "scripts/ops/seaweedfs-fsync-crash-test.sh", SEAWEED, other)
         versions = VERSIONS.replace(f"IMAGE {SEAWEED}`", f"IMAGE {other}`")
         errors = self.scan(tmp, versions)
-        self.assertTrue(any("differs from the deployed VERSIONS.md pin chrislusf/seaweedfs:4.41" in e for e in errors),
+        self.assertTrue(any("differs from the deployed VERSIONS.md pin chrislusf/seaweedfs:4.57" in e for e in errors),
                         errors)
 
     def test_new_tag_only_references_fail_closed(self):
@@ -348,7 +348,7 @@ class UpstreamImageInventoryTests(unittest.TestCase):
         inventory = pin.yaml.safe_load(pin.UPSTREAM_IMAGES_PATH.read_text(encoding="utf-8"))
         images = {i for e in inventory["artifacts"] for i in e["images"]}
         for ref in ("quay.io/argoproj/argocd:v3.6.4", "quay.io/jetstack/cert-manager-controller:v1.21.3",
-                    "ghcr.io/cloudnative-pg/cloudnative-pg:1.30.0", "quay.io/strimzi/kafka:1.1.0-kafka-4.3.0",
+                    "ghcr.io/cloudnative-pg/cloudnative-pg:1.30.2", "quay.io/strimzi/kafka:1.1.0-kafka-4.3.0",
                     "quay.io/metallb/controller:v0.16.2", "ghcr.io/apache/flink-kubernetes-operator:79d730b",
                     "docker.io/rancher/mirrored-coredns-coredns:1.15.0"):
             self.assertIn(ref, images)
