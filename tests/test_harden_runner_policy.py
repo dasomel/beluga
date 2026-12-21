@@ -337,8 +337,8 @@ class HardenRunnerPolicyTest(unittest.TestCase):
             shutil.copytree(mod.WORKFLOWS_DIR, root / ".github" / "workflows")
             wf_dir = root / ".github" / "workflows"
             text = (wf_dir / "release.yml").read_text(encoding="utf-8")
-            self.assertIn("node-version: '22.23.5'", text)
-            (wf_dir / "release.yaml").write_text(text.replace("node-version: '22.23.5'", "node-version: '22'"),
+            self.assertIn("node-version: '26.14.0'", text)
+            (wf_dir / "release.yaml").write_text(text.replace("node-version: '26.14.0'", "node-version: '22'"),
                                                  encoding="utf-8")
             (wf_dir / "release.yml").unlink()
             errors = mod.evaluate(wf_dir, mod.BASELINE_PATH)[0]  # default list = EXACT_NODE_JOBS
