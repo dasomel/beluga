@@ -9,10 +9,16 @@ Refs issue [#44](https://github.com/dasomel/beluga/issues/44) ("Define privilege
 > the live cluster comes from a read-only `kubectl` command run on 2026-10-07 ([section 2.2](#22-live-state-measured-2026-10-07)) or is marked
 > **not verified live**. External facts cite [Sources](#sources) (accessed 2026-10-07); where no official recommendation was found it says so.
 > Numbers marked **Proposed** or **Owner decision** have no repository or upstream basis.
+>
+> **Update 2026-12-21 (#44 slice):** sections 2 and 3 are corrected: Keycloak user and admin events are active on realm `beluga`
+> (set by the #49 C2 reconcile). The two active controls (that one and OPA decision logs) are now pinned by the static gate
+> `scripts/ci/check-audit-logging-controls.py` (`make validate`, security gate G28) and the read-only live test
+> `tests/51-audit-logging-live.sh` (`make test`), measured in [section 2.4](#24-live-state-update-measured-2026-12-21). No logging configuration
+> was changed; the proposal sections (4-7) remain proposals and every owner decision (section 6) stays open.
 
 This document continues [`docs/privileged-access-inventory.md`](privileged-access-inventory.md), which already satisfies acceptance criterion 1 (inventory) and lists which systems log where.
 This document addresses criteria 2-5 as a design. Related: [`docs/audit-retention.md`](audit-retention.md) (storage, immutability, issue #35),
-[`docs/time-synchronization.md`](time-synchronization.md) (timestamps, issue #45), [`docs/security-control-evidence-map.md`](security-control-evidence-map.md) (row C10 "Logging and audit trail" is a `gap`).
+[`docs/time-synchronization.md`](time-synchronization.md) (timestamps, issue #45), [`docs/security-control-evidence-map.md`](security-control-evidence-map.md) (row C10 "Logging and audit trail" is `partial` since 2026-12-21; it was a `gap` when this proposal was written).
 
 ## 1. Purpose and issue mapping
 
@@ -35,10 +41,12 @@ This document addresses criteria 2-5 as a design. Related: [`docs/audit-retentio
 | PostgreSQL authentication | `pg_hba` entry is `host ... ldap` for the three application login roles; the cluster superuser path is not declared there | [`02-cnpg.yaml:46-47`](../gitops/charts/beluga-data/templates/02-cnpg.yaml#L46-L47) |
 | APISIX gateway | Access log to `/dev/stdout`, format `$remote_addr - $remote_user [$time_local] $http_host "$request" $status $body_bytes_sent $request_time`: no request id or authenticated identity beyond `$remote_user`. Admin-change auditing is not established | [`apisix-gateway.yaml:52-60`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml#L52-L60) |
 | OPA (Trino authorization) | Decision logs are enabled to the console | [`opa.yaml:10-11`](../gitops/charts/beluga-platform/templates/opa.yaml#L10-L11) |
+| Keycloak (realm `beluga`) | **Corrected 2026-12-21.** The keycloak-clients Sync hook (#49 C2) turns on user events (`eventsEnabled`, `eventsExpiration` 2592000 s = 30 days) and admin events (`adminEventsEnabled`) whenever they are off; admin-event details (`adminEventsDetailsEnabled`, representations that can carry credentials) are never set and stay at the Keycloak default off. Events are stored in the Keycloak database; no event listener ships them elsewhere. The `master` realm is not reconciled (events off; out of scope, D5/D6) | [`keycloak-clients.yaml:1130-1176`](../gitops/charts/beluga-platform/templates/keycloak-clients.yaml#L1130-L1176) |
+| Trino | No event listener (`event-listener.properties`, `event-listener.config-files`) in the rendered charts | rendered `beluga-data` chart (gate INFO line) |
 | Kafka | Authorizer is OPA (`OpaAuthorizer`) or Strimzi `simple` ACL depending on values | [`03-strimzi-kafka.yaml:49`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L49), [`:51-55`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L51-L55) |
-| Other systems | Searched `gitops/` and `scripts/` (excluding the CI/release/agent/research tooling) for `audit` (case-insensitive): no match. Searched `gitops/` for `accesslog`, `slapo`, `loglevel`, `eventsEnabled`, `adminEventsEnabled`, `jboss-logging`: no match | search on this commit |
+| Other systems | Searched `gitops/` and `scripts/` (excluding the CI/release/agent/research tooling) for `audit` (case-insensitive): no match. Searched `gitops/` for `accesslog`, `slapo`, `loglevel`, `eventsEnabled`, `adminEventsEnabled`, `jboss-logging`: no match at `9f74c2b`. Since #49 C2, `eventsEnabled` and `adminEventsEnabled` match the Keycloak row above; the other terms still have no match | search on `9f74c2b`, rechecked 2026-12-21 |
 | Existing records elsewhere | The operations agent writes structured records with UTC timestamps and requires a correlation id (agent tooling, not platform audit) | [`operations_agent.py:96`](../scripts/agent/operations_agent.py#L96), [`:123`](../scripts/agent/operations_agent.py#L123) |
-| Verifier | Evidence-map row C10 "Logging and audit trail" is `gap`: no verifier | [`security-control-evidence-map.md`](security-control-evidence-map.md) |
+| Verifier | Evidence-map row C10 "Logging and audit trail" is `partial` (2026-12-21): `scripts/ci/check-audit-logging-controls.py` fails `make validate` if OPA decision logs or the Keycloak event reconcile regress, and prints k3s audit (D2), PostgreSQL/pgaudit logging (D3) and the Trino event listener (D4) as INFO gaps; live counterpart `tests/51-audit-logging-live.sh` | [`security-control-evidence-map.md`](security-control-evidence-map.md) |
 | Log destination | No log shipper or log store is deployed from this repository (live check in 2.2) | live |
 
 ### 2.2 Live state (measured 2026-10-07)
@@ -48,7 +56,7 @@ This document addresses criteria 2-5 as a design. Related: [`docs/audit-retentio
 | k3s server arguments | `kubectl get node master-1 -o jsonpath='{.metadata.annotations.k3s\.io/node-args}'` | no `audit-log-path`, `audit-policy-file`, or `kube-apiserver-arg`. API audit is therefore off unless set through a `config.yaml` this annotation does not show (**not verified**) |
 | PostgreSQL parameters (Cluster spec) | `kubectl get cluster.postgresql.cnpg.io -n database postgres-main -o jsonpath='{.spec.postgresql.parameters}'` | `log_destination: csvlog`, `logging_collector: on`, `log_rotation_age: 0`, `log_rotation_size: 0`, `shared_preload_libraries: ""`, no `pgaudit.*`, no `log_connections`: **pgaudit is not loaded**. Effective values were not queried with SQL |
 | Log pipeline | `kubectl get pods -A \| grep -E "prom\|graf\|loki\|alert\|fluent\|vector\|otel\|falco"` | no match: no collector or store is running; container logs exist only on the nodes |
-| Admin/audit events of Keycloak, ArgoCD, LDAP, SeaweedFS, Lakekeeper | needs application credentials/API | **not verified live** |
+| Admin/audit events of Keycloak, ArgoCD, LDAP, SeaweedFS, Lakekeeper | needs application credentials/API | **not verified live** on 2026-10-07; Keycloak measured on 2026-12-21, see 2.4 |
 
 Cluster age is 3 days, so no retained history exists to review.
 
@@ -62,12 +70,26 @@ Cluster age is 3 days, so no retained history exists to review.
 - Keycloak: the Server Administration Guide has user-event auditing and admin-event auditing, event listeners (`jboss-logging` named), event expiration and database event storage; the detailed settings were not read [S6].
 - Minimum retention period and review frequency for privileged-access records: **no official recommendation** in the sources read; this is an owner decision.
 
+### 2.4 Live state update (measured 2026-12-21)
+
+Run of `tests/51-audit-logging-live.sh` (read-only) on the Vagrant cluster:
+
+| Measurement | Method | Result |
+|---|---|---|
+| Keycloak realm `beluga` events | `psql` on the CNPG primary named by the live `KC_DB_URL` (`database/postgres-main`, database `keycloak`) inside `BEGIN READ ONLY`: `realm.events_enabled`, `admin_events_enabled`, `admin_events_details_enabled`, `events_expiration` | `t`, `t`, `f`, `2592000` |
+| Keycloak realm `master` events | same query | `events_enabled` `f`, `admin_events_enabled` `f` (out of scope, D5/D6) |
+| OPA decision logging | `kubectl port-forward service/opa` (kubelet path, not subject to NetworkPolicy; OPA runs without API authn/authz) and one POST to `/v1/data/trino/allow`, the `opa.policy.uri` of Trino, with a synthetic input (user `beluga-audit-probe`, no groups, `ExecuteQuery`); the `decision_id` of the response must appear in a `"msg":"Decision Log"` line | probe decision logged (result `false`), found within seconds; runs repeated back to back and with `AUDIT_OPA_LOG_SINCE=1s` all passed |
+| OPA organic decisions (information only) | `kubectl logs -l app=opa --since=6h`, decision lines without the probe user counted (inputs not printed) | 432 lines, newest `2026-12-21T11:30:06Z`; an OPA pod restart resets this count, so it is not asserted |
+
+The test reads as the CNPG `postgres` superuser through `kubectl exec psql` (the tests/33 and tests/50 path); that access is itself unaudited until D3/D5 are decided. The OPA probe writes nothing anywhere; it adds one decision log line for the synthetic user to OPA stdout.
+k3s API audit, PostgreSQL connection/statement logging and pgaudit, and the Trino event listener were not re-measured live; the gate reports them absent from the repository.
+
 ## 3. Gaps against the acceptance criteria
 
 | Acceptance criterion | Status | Why |
 |---|---|---|
 | Privileged access paths inventoried | **Complete** | [`privileged-access-inventory.md`](privileged-access-inventory.md) |
-| Security-relevant privileged actions generate structured records | **Not met** (partial for OPA decisions and the APISIX access log) | API audit off, pgaudit not loaded, no Keycloak event or admin-event setting found, no LDAP/ArgoCD/APISIX-admin audit established; OPA decision logs and the gateway access log exist but go to container stdout |
+| Security-relevant privileged actions generate structured records | **Not met** (partial for OPA decisions, Keycloak realm `beluga` events and the APISIX access log) | API audit off, pgaudit not loaded, no Trino event listener, no LDAP/ArgoCD/APISIX-admin audit established, `master` realm events off; Keycloak user and admin events are on for realm `beluga` (corrected 2026-12-21; stored in the Keycloak DB for 30 days); OPA decision logs and the gateway access log go to container stdout. OPA decision logs and the Keycloak events are pinned against silent regression (gate G28, live test 51) |
 | DB access logging policy documented and enforced for protected data paths | **Not met** | Not documented before this proposal; nothing enforced; "protected data paths" are not yet defined (see 4.3) |
 | Retention/review rules defined | **Not met** | No rule; no store |
 | Periodic evidence report can be generated | **Not met** | No source of records to report from; the inventory itself is static |
@@ -85,7 +107,7 @@ and a correlation id that is propagated across gateway, application and database
 |---|---|---|---|
 | Kubernetes | cluster-admin kubeconfig use, RBAC changes, Secret reads | k3s audit policy and log/webhook backend [S1, S2] | Starter policy `Metadata`; Secrets/ConfigMaps at `Metadata`; secure profile needs a rotation setting (**D2**) |
 | PostgreSQL | superuser/owner connections, role/DDL changes, access to protected tables | pgaudit with classes `ROLE`, `DDL` and object auditing (`pgaudit.role`) for protected tables; `log_connections`/`log_disconnections` on [S3, S4, S5] | Keep parameter logging off [S3]; set `log_timezone` explicitly [S5] |
-| Keycloak | admin console/REST actions, login events | admin events and login events with a logging listener [S6] | Exact settings need a read of the Keycloak page |
+| Keycloak | admin console/REST actions, login events | admin events and login events with a logging listener [S6] | Active on realm `beluga` (2.1), stored in the Keycloak DB; open: a listener to a log store (D4) and the `master` realm (D5/D6) |
 | APISIX | admin API key use, route changes | access log with a request id field and identity; admin-API access log | Format change in `apisix-gateway.yaml:60` |
 | ArgoCD | sync/delete, admin login | not researched in this pass | owner follow-up |
 | Kafka | ACL/authorization decisions | authorizer logging | not researched in this pass |
@@ -134,7 +156,7 @@ Output: a deterministic report with period, UTC timestamps, per-system status, e
 1. Enable `log_connections`/`log_disconnections` and pgaudit `ROLE`,`DDL` on a disposable cluster; acceptance: records visible with the CNPG JSON `pgaudit` logger and no bind values.
 2. Add the k3s audit policy and log file on a disposable cluster; acceptance: a `kubectl get secret` yields a `Metadata` event and no payload.
 3. Create the machine-readable audit-source map and the static gate (5.1) with negative fixtures (5.2).
-4. Keycloak admin/login events configuration; acceptance: an admin action yields a record.
+4. Keycloak admin/login events configuration; acceptance: an admin action yields a record. Configuration done for realm `beluga` by #49 C2 and pinned by #44 (G28, test 51); the record-per-action acceptance is not yet tested.
 5. APISIX log format with request id and admin-API logging; acceptance: request id appears end to end.
 6. Report generator (4.6) with golden-file test.
 7. Research and add the unresearched systems (D6).

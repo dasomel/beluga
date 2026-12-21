@@ -61,6 +61,7 @@ bash "${SCRIPT_DIR}/47-storage-netpol.sh"
 bash "${SCRIPT_DIR}/48-kafka-tls-negative.sh"
 bash "${SCRIPT_DIR}/49-new-table-default-deny.sh"
 bash "${SCRIPT_DIR}/50-intake-reconcile-live.sh"
+bash "${SCRIPT_DIR}/51-audit-logging-live.sh"
 
 
 log_success "=========================================================="
