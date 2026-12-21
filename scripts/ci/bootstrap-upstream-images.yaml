@@ -10,26 +10,28 @@
 # Inventoried 2026-12-08 from the locked bytes (every file re-downloaded and its SHA-256 matched the lock): manifests by
 # their image fields, env values and base64 Secret values; charts with `helm template` and the bootstrap's own --set
 # flags (03-cni-metallb.sh, 01-argocd-bootstrap.sh); the k3s binary from the same release's k3s-images.txt.
+# #757 (2026-12-21): the ArgoCD, cert-manager, Helm, k3s, Cilium, MetalLB and Vagrant box entries were re-inventoried
+# the same way from the newly locked bytes (charts rendered with Helm v4.3.3 and the bootstrap's flags).
 # CI does not re-download: the list is a reviewed record tied to the sha256, not a live extraction.
 # `overridden_by` (optional) names the repository overlay that replaces every listed reference before it is applied;
 # those references are counted as replaced, not as deployed tag-only (31 tag-only listed, 29 deployed tag-only).
 # `fetched_as` (optional, with overridden_by; D-UPS-20) names the file the bootstrap fetches into a copy of that
 # overlay directory; it is the one Kustomize `resources` entry the bootstrap image lock accepts without the file.
 artifacts:
-  - url: https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml
-    sha256: a32bf36a437071a1f563ebf9e81c8a39fba9057c17db7d5d041afb7b6e3f4afe
+  - url: https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.4/manifests/install.yaml
+    sha256: e26d1a14dac27b38af2929a6936954da00f00d4b9721acae37d2fd1c59b2f88d
     images:
-      - quay.io/argoproj/argocd:v3.5.0
-      - ghcr.io/dexidp/dex:v2.45.0
-      - public.ecr.aws/docker/library/redis:8.2.3-alpine
-    note: kubectl apply in 01-argocd-bootstrap.sh; all tag-only.
-  - url: https://github.com/cert-manager/cert-manager/releases/download/v1.21.1/cert-manager.yaml
-    sha256: 5f6a499b8c1857d57f560f536e0dcc830914b45c420899fe7ad0692c8624e408
+      - quay.io/argoproj/argocd:v3.6.4
+      - ghcr.io/dexidp/dex:v2.46.0
+      - public.ecr.aws/docker/library/redis:8.10.1-alpine
+    note: kubectl apply in 01-argocd-bootstrap.sh; all tag-only (re-inventoried 2026-12-21 from the locked bytes, #757).
+  - url: https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.yaml
+    sha256: c04a51295adda2b1a775146751f973e787190778c7f35180861d9678876e5c74
     images:
-      - quay.io/jetstack/cert-manager-controller:v1.21.1
-      - quay.io/jetstack/cert-manager-cainjector:v1.21.1
-      - quay.io/jetstack/cert-manager-webhook:v1.21.1
-      - quay.io/jetstack/cert-manager-acmesolver:v1.21.1
+      - quay.io/jetstack/cert-manager-controller:v1.21.3
+      - quay.io/jetstack/cert-manager-cainjector:v1.21.3
+      - quay.io/jetstack/cert-manager-webhook:v1.21.3
+      - quay.io/jetstack/cert-manager-acmesolver:v1.21.3
     note: kubectl apply in 01-argocd-bootstrap.sh; all tag-only (acmesolver is a controller flag, run only for ACME HTTP-01).
   - url: https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.30.2/releases/cnpg-1.30.2.yaml
     sha256: ea4cc355b394e10661d30c6b409cefb19029dd973bccb76b1ed8c789985bc68c
@@ -91,62 +93,62 @@ artifacts:
     sha256: 1969febfdd95e4425c69c3b8d1a1ec919df21cdca629dcb87f3abc82e06fbbd0
     images: []
     note: CustomResourceDefinition only.
-  - url: https://get.helm.sh/helm-v3.16.4-linux-arm64.tar.gz
-    sha256: d3f8f15b3d9ec8c8678fbf3280c3e5902efabe5912e2f9fcf29107efbc8ead69
+  - url: https://get.helm.sh/helm-v4.3.3-linux-arm64.tar.gz
+    sha256: 4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637
     images: []
     note: Helm CLI binary.
-  - url: https://get.helm.sh/helm-v3.16.4-linux-amd64.tar.gz
-    sha256: fc307327959aa38ed8f9f7e66d45492bb022a66c3e5da6063958254b9767d179
+  - url: https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz
+    sha256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
     images: []
     note: Helm CLI binary.
-  - url: https://raw.githubusercontent.com/k3s-io/k3s/v1.36.6+k3s1/install.sh
+  - url: https://raw.githubusercontent.com/k3s-io/k3s/v1.36.7+k3s1/install.sh
     sha256: 46177d4c99440b4c0311b67233823a8e8a2fc09693f6c89af1a7161e152fbfad
     images: []
     note: Installer script; run with INSTALL_K3S_SKIP_DOWNLOAD=true, it downloads nothing.
-  - url: https://github.com/k3s-io/k3s/releases/download/v1.36.6+k3s1/k3s
-    sha256: 66ceb8e67edfa547195135d74783bfadc2ecc04a91059e90ae5f70a3dbc98c15
+  - url: https://github.com/k3s-io/k3s/releases/download/v1.36.7+k3s1/k3s
+    sha256: 4fb5ac92de0e3a374e84120d2b4b593aa70e2b48a15a5f75fe5b609bf056122f
     images: &k3s-images
-      - docker.io/rancher/klipper-helm:v0.13.3-build20261021
-      - docker.io/rancher/klipper-lb:v0.4.17
+      - docker.io/rancher/klipper-helm:v0.14.0-build20261106
+      - docker.io/rancher/klipper-lb:v0.4.18
       - docker.io/rancher/local-path-provisioner:v0.0.37
-      - docker.io/rancher/mirrored-coredns-coredns:1.14.7
-      - docker.io/rancher/mirrored-library-busybox:1.37.0
-      - docker.io/rancher/mirrored-library-traefik:3.7.15
-      - docker.io/rancher/mirrored-metrics-server:v0.9.0
+      - docker.io/rancher/mirrored-coredns-coredns:1.15.0
+      - docker.io/rancher/mirrored-library-busybox:1.38.0
+      - docker.io/rancher/mirrored-library-traefik:3.7.19
+      - docker.io/rancher/mirrored-metrics-server:v0.9.1
       - docker.io/rancher/mirrored-pause:3.10.2
     note: &k3s-note >-
       k3s system images of this release (k3s-images.txt), all tag-only. 02-k8s-init.sh disables traefik and servicelb
       (klipper-lb), and no HelmChart resource is used (klipper-helm); coredns, local-path-provisioner and its busybox
       helper, metrics-server and pause run.
-  - url: https://github.com/k3s-io/k3s/releases/download/v1.36.6+k3s1/k3s-arm64
-    sha256: 49dcecdb4f64f5e92bdc52d204d407fb39729e492f09074488125ee58b6f2895
+  - url: https://github.com/k3s-io/k3s/releases/download/v1.36.7+k3s1/k3s-arm64
+    sha256: 07c1f431b6fb6a809092a530fe3050215592b6a853f1918b8273dcfc9406b21b
     images: *k3s-images
     note: *k3s-note
-  - url: https://helm.cilium.io/cilium-1.20.0.tgz
-    sha256: c5f013912360d1a334f44ef25f36da59ba3414cdb48f466ee12d0c4fdff27883
+  - url: https://helm.cilium.io/cilium-1.20.5.tgz
+    sha256: 0c7592eb75179ecf46dd3ec22145916f0164c4401214ea15afb5b230b1d11a21
     images:
-      - quay.io/cilium/cilium:v1.20.0@sha256:383968cd5e8873f7976fa76aa6196045643558f4cc9518a207b9335cb24a0e93
-      - quay.io/cilium/operator-generic:v1.20.0@sha256:80744a8cc7c91c2f9e6347629406844eb35d79b30a732c6d41c15b17232a74f3
-      - quay.io/cilium/cilium-envoy:v1.37.5-1782911245-7cffc778c923f68a77954a53b1a98d6b5353f004@sha256:583057dd4f7d54cd41efff3c413aa0b148ac201f522e2c3336851fa89c78b039
+      - quay.io/cilium/cilium:v1.20.5@sha256:aa72499f075ad729947ea91b026218aceba24f1a8e4534bf36b8368c7c561526
+      - quay.io/cilium/operator-generic:v1.20.5@sha256:c6e7de6665aa9701db86c4fe46828a75a0d167afe084a9ffb5bce34b2c4fa8c4
+      - quay.io/cilium/cilium-envoy:v1.39.6-1794557904-dee711ff0e84b106edd0abcdd71961af1b870359@sha256:bdef13043ebaa7b9dcd8e3a86be41080bb5369e017cd759a12daf89e2b8fafe7
     note: helm upgrade --install in 03-cni-metallb.sh; the chart's own values pin all three by digest.
-  - url: https://github.com/metallb/metallb/releases/download/metallb-chart-0.16.1/metallb-0.16.1.tgz
-    sha256: fb06bb584fcb7856f15733b2a6a2aff5b61b5c350687e341c163ae24a5938adc
+  - url: https://github.com/metallb/metallb/releases/download/metallb-chart-0.16.2/metallb-0.16.2.tgz
+    sha256: 96667a810bdf9b9d1e6d320af16a4e66c63ba56301bc21005e645cd7a1c298a4
     images:
-      - quay.io/metallb/controller:v0.16.1
-      - quay.io/metallb/speaker:v0.16.1
-      - quay.io/metallb/frr-k8s:v0.0.25
-      - quay.io/frrouting/frr:10.4.3
+      - quay.io/metallb/controller:v0.16.2
+      - quay.io/metallb/speaker:v0.16.2
+      - quay.io/metallb/frr-k8s:v0.0.27
+      - quay.io/frrouting/frr:10.6.2
     note: helm upgrade --install in 03-cni-metallb.sh (Vagrant, BELUGA_LB_MODE=metallb); all tag-only.
   - url: https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/flink-kubernetes-operator-1.15.0-helm.tgz
     sha256: 73948033f014820b832dece5f9f3551b58de6227b8300c590a5db8a6ac7893dc
     images:
       - ghcr.io/apache/flink-kubernetes-operator:79d730b
     note: helm upgrade --install in 01-argocd-bootstrap.sh (--set webhook.create=false); tag-only (commit tag, VERSIONS.md Flink K8s Operator row).
-  - url: https://github.com/dasomel/kube-ready-box/releases/download/v0.3.6/ubuntu-26.04-xfs-vmware_desktop-arm64-0.3.6.box
-    sha256: 5a2e5c6acc41c9f40867cdbd2714162d3219e886725286640cff5058eab5406c
+  - url: https://github.com/dasomel/kube-ready-box/releases/download/v0.3.7/ubuntu-26.04-xfs-vmware_desktop-arm64-0.3.7.box
+    sha256: 7503e967f3ec5ffe1648fbbca5e23f265ed62af5fa0252de6334eaab65daee68
     images: []
     note: Vagrant box (VM disk image); not inspected for preloaded container images (owner decision, D-UPS-17).
-  - url: https://github.com/dasomel/kube-ready-box/releases/download/v0.3.6/ubuntu-26.04-xfs-virtualbox-amd64-0.3.6.box
-    sha256: 5b02bf0598aaac5868c7442de20384bbc2c78b32f3a822b0d103cdd692d0d91c
+  - url: https://github.com/dasomel/kube-ready-box/releases/download/v0.3.7/ubuntu-26.04-xfs-virtualbox-amd64-0.3.7.box
+    sha256: 105570ccabf0e690d5529a65b68dc25a6fb1bfc8cb5b7d903a89809d6e00693e
     images: []
     note: Vagrant box (VM disk image); not inspected for preloaded container images (owner decision, D-UPS-17).

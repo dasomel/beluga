@@ -1,7 +1,7 @@
 {{- if .Values.argocd.ciliumPolicies }}
 {{- $set := dict "beluga.internal/policy-set" "argocd-default-deny" }}
 # argocd namespace-wide default-deny (Ingress + Egress), #125 T-011/T-015 (D-NP-ARGO-1).
-# Ownership: the bootstrap (scripts/gitops/01-argocd-bootstrap.sh) creates the namespace and installs ArgoCD v3.5.0
+# Ownership: the bootstrap (scripts/gitops/01-argocd-bootstrap.sh) creates the namespace and installs ArgoCD v3.6.4
 # from the pinned upstream install.yaml (VERSIONS.md, configs/upstream-artifacts.sha256); this chart already renders
 # the manager's get-only Role/RoleBinding there (manager.yaml, D-MSSO-16), so the namespace's Beluga policies live
 # here. CRITICAL: beluga-platform is itself synced by the ArgoCD in this namespace, so a missing flow can stop the
@@ -14,7 +14,7 @@
 # ingress and stay in force; their allows (argocd-server from anywhere, metrics/appset/dex-metrics ports from any
 # namespace) cannot be narrowed by this file. The ingress rules below restate what Beluga needs so the set stands on
 # its own if the upstream ones are gone. What this file adds is egress isolation for every pod in the namespace.
-# Pods (upstream install.yaml v3.5.0, each labeled only app.kubernetes.io/name=<name>, no hostNetwork):
+# Pods (upstream install.yaml v3.6.4, each labeled only app.kubernetes.io/name=<name>, no hostNetwork):
 #   - argocd-application-controller (StatefulSet): API (watches, applies), redis 6379, repo-server 8081;
 #     metrics 8082.
 #   - argocd-repo-server: redis 6379, git over HTTPS to github.com (every Application, beluga-root included, uses

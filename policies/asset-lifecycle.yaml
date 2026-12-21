@@ -49,7 +49,7 @@ components:
     eol_date: null
     eol_source: "https://prometheus.io/docs/operating/security/"
     owner: "Platform owner"
-    note: "The Prometheus security page read states no supported-versions window for Alertmanager releases; the pin v0.34.2 is behind the latest release v0.35.1."
+    note: "The Prometheus security page read states no supported-versions window for Alertmanager releases; the pin v0.35.1 (#757) is the latest release read on as_of."
   - component: "APISIX"
     support_status: unknown
     eol_date: null
@@ -181,13 +181,13 @@ components:
     eol_date: null
     eol_source: "https://docs.victoriametrics.com/victoriametrics/#security"
     owner: "Platform owner"
-    note: "Security fixes go to the latest release and LTS lines (v1.148.x, v1.136.x); other releases are marked unsupported. The pin v1.155.0 is neither the latest (v1.158.0) nor an LTS line. No EOL date."
+    note: "Security fixes go to the latest release and LTS lines (v1.148.x, v1.136.x); other releases are marked unsupported. The pin v1.158.0 (#757) was the latest release on as_of but is not an LTS line, so it leaves the supported set at the next release. No EOL date."
   - component: "vmalert"
     support_status: unknown
     eol_date: null
     eol_source: "https://docs.victoriametrics.com/victoriametrics/#security"
     owner: "Platform owner"
-    note: "Same VictoriaMetrics release policy as above; the pin v1.155.0 is neither the latest (v1.158.0) nor an LTS line. No EOL date."
+    note: "Same VictoriaMetrics release policy as above; the pin v1.158.0 (#757) was the latest release on as_of but is not an LTS line. No EOL date."
 
 # Time-bounded exceptions for a deployed component that is past EOL. Empty: no inventoried component is past an
 # upstream EOL date on the as_of date.

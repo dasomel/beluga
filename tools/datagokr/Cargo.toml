@@ -1,0 +1,19 @@
+[package]
+name = "datagokr"
+version = "0.1.0"
+description = "data.go.kr Open API envelope parsing, result-code classification, pagination and a fetch CLI (Issue #77)"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"
+quick-xml = "0.42"
+# No OpenSSL and no aws-lc: rustls with the ring provider, OS trust store via rustls-native-certs.
+# gzip is off on purpose: no response decompression (no decompression bomb).
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+# Already in the tree through rustls-pki-types; used to wipe the service key on drop.
+zeroize = "1"

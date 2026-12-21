@@ -15,7 +15,7 @@
 ## 1. 목적과 이슈 매핑
 
 이슈 #47은 발급, 갱신, 신뢰 배포, 만료 모니터링, 통제된 교체를 포괄하는 인증서 수명주기를 요구합니다. 이슈 배경은 `VERSIONS.md`가 cert-manager를
-미설치로 기록한다고 적지만 **이는 오래된 내용**입니다. `VERSIONS.md:18`은 cert-manager 1.21.1을 기재하고, `scripts/gitops/01-argocd-bootstrap.sh:295-300`이 설치하며,
+미설치로 기록한다고 적지만 **이는 오래된 내용**입니다. `VERSIONS.md:18`은 cert-manager 1.21.3(#757 이전 1.21.1)을 기재하고, `scripts/gitops/01-argocd-bootstrap.sh:295-300`이 설치하며,
 라이브 클러스터에서 cert-manager 파드 3개가 실행 중이었습니다(2.3). 따라서 남은 간극은 "cert-manager 부재"가 아니라 운영 영역(라이브 증거, 알림, CA 회전, cert-manager 외 인증서)입니다.
 
 ## 2. 현재 상태 (검증됨)
@@ -24,7 +24,7 @@
 
 | 영역 | 사실 | 출처 |
 |---|---|---|
-| 설치 | SHA-256 검증된 릴리스 매니페스트로 cert-manager v1.21.1 적용 | [`01-argocd-bootstrap.sh:295-300`](../scripts/gitops/01-argocd-bootstrap.sh#L295-L300), [`VERSIONS.md:18`](../VERSIONS.md#L18) |
+| 설치 | SHA-256 검증된 릴리스 매니페스트로 cert-manager v1.21.3 적용 | [`01-argocd-bootstrap.sh:295-300`](../scripts/gitops/01-argocd-bootstrap.sh#L295-L300), [`VERSIONS.md:18`](../VERSIONS.md#L18) |
 | 발급자 모델 | 자체서명 부트스트랩 `ClusterIssuer` -> CA `Certificate` `beluga-internal-ca`(isCA, RSA 2048, duration 8760h, renewBefore 2920h) -> CA `ClusterIssuer` `beluga-internal-ca-issuer`. 파일은 외부 ACME 발급자가 불필요하다고 명시 | [`cert-manager-issuer.yaml:1-4`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L1-L4), [`:11-18`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L11-L18), [`:21-38`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L21-L38), [`:44-51`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L44-L51) |
 | 리프 인증서 | 게이트웨이 와일드카드, Trino 코디네이터(PKCS12 키스토어 포함), OpenLDAP, Kafka OAuth 신뢰 인증서: 모두 `duration: 2160h`, `renewBefore: 720h`, 발급자 `beluga-internal-ca-issuer` | [`apisix-gateway.yaml:247-265`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml#L247-L265), [`06-trino.yaml:124-150`](../gitops/charts/beluga-data/templates/06-trino.yaml#L124-L150), [`openldap.yaml:34-52`](../gitops/charts/beluga-platform/templates/openldap.yaml#L34-L52), [`03-strimzi-kafka.yaml:380-394`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L380-L394) |
 | Kafka OAuth 신뢰 인증서 | `strimzi.oauthListener`가 true일 때만 렌더링 | [`03-strimzi-kafka.yaml:373`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L373) (닫는 `end`는 `:395`) |

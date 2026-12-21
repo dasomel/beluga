@@ -21,7 +21,7 @@ apisix:
 
 certManager:
   enabled: true
-  version: "1.21.1"
+  version: "1.21.3"
   # D-NP-CM-1 (#125): under the cert-manager default-deny (templates/cert-manager-network-policy.yaml) two
   # CiliumNetworkPolicies let the controller, cainjector and webhook reach the API server
   # (cert-manager-kube-apiserver-egress, toEntities kube-apiserver) and the API server reach the webhook's admission
@@ -58,7 +58,7 @@ platformSystem:
 observability:
   enabled: true
   victoriaMetrics:
-    image: victoriametrics/victoria-metrics:v1.155.0@sha256:f60dc268b54ecf87f6e09d740c2b732838aa9193090cc741417c9f6386a130df
+    image: victoriametrics/victoria-metrics:v1.158.0@sha256:ba4d76cc1259e3cd11333778b303a9ba3e0929c7d6331888596abb056b31e4af
     port: 8428
     retention: "7d"
     storage: 5Gi
@@ -77,12 +77,12 @@ observability:
       - /buckets/beluga-postgres-backups
       - /buckets/beluga-manager-db-backups
   vmalert:
-    image: victoriametrics/vmalert:v1.155.0@sha256:3256cba5ddaca5974eae6141105cec4ce37871f1c213f0a5c267ec0111bc68e1
+    image: victoriametrics/vmalert:v1.158.0@sha256:1c6ba1e3f3e627f8220f5e694ee15882958c0369b14bf2affc0d5058479950f1
     port: 8880
   alertmanager:
-    # D-ALERT-2: 4일 된 v0.35.0 대신 오너가 고정한 v0.34.2. 비용: 최신 수정 지연;
+    # D-ALERT-2: 당시 4일 된 v0.35.0 대신 v0.34.2를 고정했고, #757(오너 승인 2026-12-21)에서 v0.35.1로 올림. 비용: 최신 수정 지연;
     # 탈출구: 회귀/라이선스 검증 후 VERSIONS.md와 digest를 함께 갱신.
-    image: quay.io/prometheus/alertmanager:v0.34.2@sha256:39d8bb3966c694a124428a3a88fbcffd40bd069129ecd47c059f8a3f17c55f3b
+    image: quay.io/prometheus/alertmanager:v0.35.1@sha256:03d4e362b9948eee910802ddac55f9175b320862a2de1fdef5206c3213875a09
     port: 9093
     storage: 256Mi
     extraEgress: []
@@ -133,7 +133,7 @@ observability:
       receivers:
         - name: "null"
   grafana:
-    image: grafana/grafana:13.3.0@sha256:488984b716c0862639f91a698adbe2862677a5a07bad42da5f03f3030883b205
+    image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
     port: 3000
     storage: 1Gi
 

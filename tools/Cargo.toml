@@ -1,0 +1,14 @@
+# Issue #77: Rust tools workspace (data.go.kr Open API extractor). Build and test with
+# `make tools-check` from the repository root; the toolchain is pinned in rust-toolchain.toml.
+[workspace]
+members = ["datagokr"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+publish = false
+
+[profile.release]
+panic = "abort"

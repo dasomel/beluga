@@ -13,7 +13,7 @@
 ## 소유권
 
 부트스트랩(`scripts/gitops/01-argocd-bootstrap.sh`)이 ArgoCD보다 먼저 네임스페이스를 만들고 고정된 업스트림
-`cert-manager.yaml`(`VERSIONS.md`, `configs/upstream-artifacts.sha256`)로 cert-manager v1.21.1을 설치한다.
+`cert-manager.yaml`(`VERSIONS.md`, `configs/upstream-artifacts.sha256`)로 cert-manager v1.21.3을 설치한다.
 `beluga-platform`은 이미 `cert-manager` Namespace(`platform-services.yaml`, Pod Security 레이블)를 선언하고 그 안의
 `beluga-internal-ca` Certificate(`cert-manager-issuer.yaml`)를 소유하므로, 이 네임스페이스의 정책도 같은 차트의 같은
 `certManager.enabled` 스위치 아래 둔다. 워크로드는 부트스트랩 소유로 남고 정책만 GitOps 관리(selfHeal 적용)다. 이 갭을

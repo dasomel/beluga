@@ -20,7 +20,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DOC_EN = REPO_ROOT / "docs" / "platform-asset-inventory.md"
 DOC_KO = REPO_ROOT / "docs" / "platform-asset-inventory-ko.md"
-CI_HELM_VERSION = "v3.16.4"
+CI_HELM_VERSION = "v4.3.3"
 
 
 def helm_version_report(actual: str) -> str:
@@ -181,7 +181,7 @@ def self_test() -> None:
     assert "Unsupported/EOL assets are flagged. | **Complete**" not in content_en
     lifecycle_self_test(inventory)
     assert CI_HELM_VERSION in content_en and CI_HELM_VERSION in content_ko
-    assert helm_version_report("v4-fixture").startswith("Helm: v4-fixture (CI pin: v3.16.4")
+    assert helm_version_report("v4-fixture").startswith("Helm: v4-fixture (CI pin: v4.3.3")
     assert "v4-fixture" not in content_en + content_ko
 
     cronjob = {"kind": "CronJob", "spec": {"jobTemplate": {"spec": {"template": {"spec": {

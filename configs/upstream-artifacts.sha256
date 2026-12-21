@@ -1,7 +1,7 @@
 # #103: 부트스트랩이 내려받는 업스트림 매니페스트의 SHA-256 고정 목록 (<sha256>  <url>).
 # 갱신: URL의 버전을 올릴 때 파일을 직접 받아 검토한 뒤 shasum -a 256 값을 함께 교체한다.
-a32bf36a437071a1f563ebf9e81c8a39fba9057c17db7d5d041afb7b6e3f4afe  https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml
-5f6a499b8c1857d57f560f536e0dcc830914b45c420899fe7ad0692c8624e408  https://github.com/cert-manager/cert-manager/releases/download/v1.21.1/cert-manager.yaml
+e26d1a14dac27b38af2929a6936954da00f00d4b9721acae37d2fd1c59b2f88d  https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.4/manifests/install.yaml
+c04a51295adda2b1a775146751f973e787190778c7f35180861d9678876e5c74  https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.yaml
 ea4cc355b394e10661d30c6b409cefb19029dd973bccb76b1ed8c789985bc68c  https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.30.2/releases/cnpg-1.30.2.yaml
 # D-BCP-1 (#5): CNPG Barman Cloud Plugin v0.16.0 release manifest (scripts/common/barman-cloud-plugin.sh). Images are digest-pinned by scripts/gitops/barman-cloud-plugin/.
 aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155  https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.16.0/manifest.yaml
@@ -14,23 +14,22 @@ fe97ba3cef1c5efaaaee587ffff34d054a57168e7f17d2100ba71eadb710eb84  https://raw.gi
 6ecd755216aba2d5d86d0392e4acf9e388ed7357d61df731b71f25cbfc8cf400  https://raw.githubusercontent.com/apache/apisix-ingress-controller/v1.8.0/samples/deploy/crd/v1/ApisixGlobalRule.yaml
 1969febfdd95e4425c69c3b8d1a1ec919df21cdca629dcb87f3abc82e06fbbd0  https://raw.githubusercontent.com/apache/apisix-ingress-controller/v1.8.0/samples/deploy/crd/v1/ApisixPluginConfig.yaml
 # D-UPS-2: Helm CLI for the node bootstrap (03-cni-metallb.sh), exact release tarball per node arch.
-# Upstream .sha256sum files and a local recomputation agreed on 2026-12-01.
-d3f8f15b3d9ec8c8678fbf3280c3e5902efabe5912e2f9fcf29107efbc8ead69  https://get.helm.sh/helm-v3.16.4-linux-arm64.tar.gz
-fc307327959aa38ed8f9f7e66d45492bb022a66c3e5da6063958254b9767d179  https://get.helm.sh/helm-v3.16.4-linux-amd64.tar.gz
+# Upstream .sha256sum files and a local recomputation agreed on 2026-12-21 (v4.3.3, #757).
+4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637  https://get.helm.sh/helm-v4.3.3-linux-arm64.tar.gz
+6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656  https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz
 # D-UPS-3: k3s installer script at a release tag instead of get.k3s.io (02-k8s-init.sh).
-46177d4c99440b4c0311b67233823a8e8a2fc09693f6c89af1a7161e152fbfad  https://raw.githubusercontent.com/k3s-io/k3s/v1.36.6+k3s1/install.sh
+46177d4c99440b4c0311b67233823a8e8a2fc09693f6c89af1a7161e152fbfad  https://raw.githubusercontent.com/k3s-io/k3s/v1.36.7+k3s1/install.sh
 # D-UPS-7: k3s binary at the same exact release, per node arch (02-k8s-init.sh, installed with
 # INSTALL_K3S_SKIP_DOWNLOAD=true). From the release's sha256sum-amd64.txt / sha256sum-arm64.txt; a local
-# recomputation agreed on 2026-12-01, and the live Vagrant nodes (arm64) run exactly the arm64 binary.
-66ceb8e67edfa547195135d74783bfadc2ecc04a91059e90ae5f70a3dbc98c15  https://github.com/k3s-io/k3s/releases/download/v1.36.6+k3s1/k3s
-49dcecdb4f64f5e92bdc52d204d407fb39729e492f09074488125ee58b6f2895  https://github.com/k3s-io/k3s/releases/download/v1.36.6+k3s1/k3s-arm64
+# recomputation agreed on 2026-12-21 (v1.36.7+k3s1, #757; the live nodes get it at the fresh rebuild).
+4fb5ac92de0e3a374e84120d2b4b593aa70e2b48a15a5f75fe5b609bf056122f  https://github.com/k3s-io/k3s/releases/download/v1.36.7+k3s1/k3s
+07c1f431b6fb6a809092a530fe3050215592b6a853f1918b8273dcfc9406b21b  https://github.com/k3s-io/k3s/releases/download/v1.36.7+k3s1/k3s-arm64
 # D-UPS-9 (#103): exact Helm chart archives for bootstrap; hashes recomputed locally from downloaded .tgz files.
-c5f013912360d1a334f44ef25f36da59ba3414cdb48f466ee12d0c4fdff27883  https://helm.cilium.io/cilium-1.20.0.tgz
-fb06bb584fcb7856f15733b2a6a2aff5b61b5c350687e341c163ae24a5938adc  https://github.com/metallb/metallb/releases/download/metallb-chart-0.16.1/metallb-0.16.1.tgz
+0c7592eb75179ecf46dd3ec22145916f0164c4401214ea15afb5b230b1d11a21  https://helm.cilium.io/cilium-1.20.5.tgz
+96667a810bdf9b9d1e6d320af16a4e66c63ba56301bc21005e645cd7a1c298a4  https://github.com/metallb/metallb/releases/download/metallb-chart-0.16.2/metallb-0.16.2.tgz
 73948033f014820b832dece5f9f3551b58de6227b8300c590a5db8a6ac7893dc  https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/flink-kubernetes-operator-1.15.0-helm.tgz
-# D-UPS-13 (#103): Vagrant box dasomel/ubuntu-26.04-xfs 0.3.6 (configs/cluster.env BOX_VERSION), one .box per
-# provider published in the kube-ready-box v0.3.6 release. The kube-ready-box catalog checksum, the release's
-# BOX-SHA256SUMS and the GitHub asset digest agreed on 2026-12-08 (not recomputed locally: 2 GB each). The
-# running Vagrant cluster's four VMs were created from 0.3.6 vmware_desktop arm64 (.vagrant box_meta).
-5a2e5c6acc41c9f40867cdbd2714162d3219e886725286640cff5058eab5406c  https://github.com/dasomel/kube-ready-box/releases/download/v0.3.6/ubuntu-26.04-xfs-vmware_desktop-arm64-0.3.6.box
-5b02bf0598aaac5868c7442de20384bbc2c78b32f3a822b0d103cdd692d0d91c  https://github.com/dasomel/kube-ready-box/releases/download/v0.3.6/ubuntu-26.04-xfs-virtualbox-amd64-0.3.6.box
+# D-UPS-13 (#103): Vagrant box dasomel/ubuntu-26.04-xfs 0.3.7 (configs/cluster.env BOX_VERSION), one .box per
+# provider published in the kube-ready-box v0.3.7 release. The kube-ready-box catalog checksum, the release's
+# BOX-SHA256SUMS and the GitHub asset digest agreed on 2026-12-21 (#757; not recomputed locally: 2 GB each).
+7503e967f3ec5ffe1648fbbca5e23f265ed62af5fa0252de6334eaab65daee68  https://github.com/dasomel/kube-ready-box/releases/download/v0.3.7/ubuntu-26.04-xfs-vmware_desktop-arm64-0.3.7.box
+105570ccabf0e690d5529a65b68dc25a6fb1bfc8cb5b7d903a89809d6e00693e  https://github.com/dasomel/kube-ready-box/releases/download/v0.3.7/ubuntu-26.04-xfs-virtualbox-amd64-0.3.7.box

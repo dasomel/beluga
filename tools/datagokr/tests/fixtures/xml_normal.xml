@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<response>
+  <header>
+    <resultCode>00</resultCode>
+    <resultMsg>NORMAL SERVICE.</resultMsg>
+  </header>
+  <body>
+    <items>
+      <item>
+        <stationName>Station A</stationName>
+        <dataTime>2026-12-01 10:00</dataTime>
+        <pm10Value>31</pm10Value>
+      </item>
+      <item>
+        <stationName>Station B &amp; C</stationName>
+        <dataTime>2026-12-01 10:00</dataTime>
+        <pm10Value/>
+      </item>
+    </items>
+    <numOfRows>10</numOfRows>
+    <pageNo>1</pageNo>
+    <totalCount>2</totalCount>
+  </body>
+</response>

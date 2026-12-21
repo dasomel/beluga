@@ -306,7 +306,7 @@ class SbomTests(Fixture):
     def test_real_vagrant_box_components(self):
         comps = sbom.vagrant_box_components(ROOT)
         self.assertEqual(sorted((c["name"], c["version"], c["scope"]) for c in comps),
-                         [("dasomel/ubuntu-26.04-xfs", "0.3.6", "optional"), ("dasomel/ubuntu-26.04-xfs", "0.3.6", "required")])
+                         [("dasomel/ubuntu-26.04-xfs", "0.3.7", "optional"), ("dasomel/ubuntu-26.04-xfs", "0.3.7", "required")])
         self.assertTrue(all(len(c["hashes"][0]["content"]) == 64 for c in comps))
 
     def npm(self, packages=None):
@@ -419,16 +419,16 @@ class SbomTests(Fixture):
 
     def test_real_upstream_lock_names_and_versions_are_exact(self):
         expected = {
-            "argoproj/argo-cd/install.yaml": "3.5.0", "cert-manager": "1.21.1", "cnpg": "1.30.2",
+            "argoproj/argo-cd/install.yaml": "3.6.4", "cert-manager": "1.21.3", "cnpg": "1.30.2",
             "cloudnative-pg/plugin-barman-cloud/manifest.yaml": "0.16.0", "strimzi-cluster-operator": "1.1.0",
             "ApisixRoute": "1.8.0", "ApisixUpstream": "1.8.0", "ApisixTls": "1.8.0",
             "ApisixClusterConfig": "1.8.0", "ApisixConsumer": "1.8.0", "ApisixGlobalRule": "1.8.0",
-            "ApisixPluginConfig": "1.8.0", "helm": "3.16.4", "k3s-io/k3s/install.sh": "1.36.6+k3s1",
-            "k3s": "1.36.6+k3s1", "k3s-arm64": "1.36.6+k3s1", "cilium": "1.20.0",
-            "metallb": "0.16.1", "flink-kubernetes-operator": "1.15.0"}
+            "ApisixPluginConfig": "1.8.0", "helm": "4.3.3", "k3s-io/k3s/install.sh": "1.36.7+k3s1",
+            "k3s": "1.36.7+k3s1", "k3s-arm64": "1.36.7+k3s1", "cilium": "1.20.5",
+            "metallb": "0.16.2", "flink-kubernetes-operator": "1.15.0"}
         actual = sbom.upstream_components(ROOT / sbom.UPSTREAM_LOCK)
         self.assertEqual(len(actual), 20)
-        self.assertCountEqual([(c["name"], c["version"]) for c in actual], list(expected.items()) + [("helm", "3.16.4")])
+        self.assertCountEqual([(c["name"], c["version"]) for c in actual], list(expected.items()) + [("helm", "4.3.3")])
 
     def test_dependency_inventory_rejects_malformed_upstream_lock(self):
         root, _ = self.dependency_fixture()

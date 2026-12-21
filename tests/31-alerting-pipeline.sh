@@ -263,7 +263,8 @@ def check_portal(am):
     require(any(a['status']['state'] == 'active' for a in routed), 'Watchdog not routed to manager-portal; ' + hint)
     # Read-only delivery proof without the token: Alertmanager counts every webhook attempt and every failure by
     # reason; more attempts than failures means at least one 2xx from the Manager since Alertmanager started. v0.34.2
-    # has no receiver label on these counters, so this assumes the portal is the only webhook receiver (the D-ALERT-32
+    # had no receiver label on these counters (v0.35.1 since #757: not re-measured yet; the sum below holds either way),
+    # so this assumes the portal is the only webhook receiver (the D-ALERT-32
     # receiver block, when it is a webhook, is counted too; the Manager-side check below is portal-only).
     with urllib.request.urlopen(am + '/metrics', timeout=20) as response:
         metrics = response.read().decode()

@@ -283,6 +283,19 @@ Beluga는 네임스페이스 `orchestration`에서 Airflow `KubernetesPodOperato
 
 존재하지 않는 것: Airflow DAG 또는 `KubernetesPodOperator` 통합과 러너 이미지(OD-INT-3은 아직 제안); Kubernetes Secret/Vault에서의 자격증명 주입과 로테이션(주입형 provider 이음새만 있음); OAuth2/OIDC/mTLS 흐름과 쿼리 파라미터 API 키(지원 경로는 헤더 인증); 페이지 번호 방식, 클라이언트 토큰 버킷 레이트 리밋, 서킷 브레이커, 4.3.2의 증분 워터마크; 4.3.3의 웹훅 경로; 원본 페이로드·출처·격리 배치의 Bronze/SeaweedFS 기록과 수집 실행 레코드(`scripts/intake_reconcile.py`) 발행; JSON이 아닌 소스나 파일 소스; 실제 API(런타임에 대해 G-INT-5는 열린 상태). 실제 TLS 엔드포인트, 실제 인증서 체인, 실제 제공자에 대한 동작은 검증되지 않았습니다.
 
+#### 4.3.5 구현된 범위: data.go.kr Rust 추출기 (이슈 #77)
+
+존재하는 것(정적·단위·루프백 증거만 해당하며 data.go.kr이나 클러스터에는 접속하지 않음): Rust 크레이트 [`tools/datagokr`](../tools/datagokr/README.md). 라이브러리와 CLI `datagokr fetch|parse`로 이루어지며, `tools/`의 Cargo 워크스페이스에 들어 있고 `Cargo.lock`을 커밋했다. 툴체인은 `tools/rust-toolchain.toml`에서 1.100.1로 고정한다. `make tools-check`(CI `tools` 잡이며, `cargo fetch`가 crates.io를 필요로 하므로 `make validate` 밖에 둔다)는 `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test --locked --offline`를 실행한다. 테스트에는 잠금 파일의 모든 패키지에 대한 의존성 라이선스 허용 목록 검사가 포함된다. 이 크레이트는 dasomel/egovframe-boot-starter-opendata(Apache-2.0)의 응답 처리를 이식했고, 4.3.4가 Python 추출기에 대해 적은 공백 세 가지를 data.go.kr에 한해 메운다:
+- **페이지 번호 페이지네이션**(`pageNo`/`numOfRows`). `totalCount`로 페이지를 계획하며, 최대 페이지 가드를 넘으면 잘라 내지 않고 실패한다. 페이지 사이에 `totalCount`가 바뀌거나, 페이지가 다른 `pageNo`를 돌려주거나, 페이지의 항목 수가 틀리거나, 최종 건수가 다르면 실행을 격리(quarantine)한다.
+- **쿼리 파라미터 API 키**(`serviceKey`). 키는 환경 변수나 파일(Secret 마운트)에서만 읽고 argv에서는 받지 않는다. 포털이 발급하는 인코딩/디코딩 두 형태를 정규화해 정확히 한 번만 퍼센트 인코딩하므로, 이중 인코딩된 키는 거부한다. 로그 URL에는 `serviceKey=REDACTED`가 찍힌다. 모든 로그 줄과 요약, 격리된 본문에서는 키의 각 문자가 그 자체(대소문자 구분), 두 가지 16진 대소문자의 `%HH`, 이중 인코딩된 `%25HH`, JSON `\/`로 쓴 `/`, 공백으로 쓴 `+`로 나타나는 경우를 섞여 있어도 찾아 지운다. JSON `\uXXXX` 이스케이프, HTML 엔티티, 키의 일부는 인식하지 않는다. 테스트는 이 표기들을 손으로 만들어 오류, `Debug` 출력, 로그 URL, 격리된 본문에 키가 없음을 단언한다. drop 시 지우는 것은 키 자신의 디코딩 사본뿐이며, 요청 URL, HTTP 버퍼, 환경 변수는 지우지 않는다.
+- **클라이언트 측 토큰 버킷**(GCRA, 주입한 시계로 테스트).
+
+이 밖에 JSON과 XML 엔벌로프를 파싱하며, Java 스타터가 읽지 못하는 XML `OpenAPI_ServiceResponse` 서비스 오류 엔벌로프도 읽는다. DOCTYPE은 거부하므로 XXE가 없다. items는 배열, 단일 객체, `""`, 누락의 네 형태로 정규화한다. 결과 코드는 Ok / Retryable(`04 05 22`, HTTP 429와 5xx) / Fail / Quarantine(`03` NODATA, 코드 누락, 엔벌로프가 아닌 본문)으로 분류하고, 코드마다 `src/result_code.rs`에 문서화했다. 결과 코드 `000`(일부 최신 API)은 알 수 없는 코드로서 Java와 같이 실패로 처리한다. 계획에는 1페이지에서 서버가 알려 준 `numOfRows`를 쓰며, 이후 페이지가 다른 `numOfRows`를 보고하면 격리한다. 시도마다 타임아웃이, 실행 전체에는 데드라인이 걸리고, 환경 변수의 프록시 설정은 무시한다. 한 페이지에는 기본적으로 항목 10,000개까지(`--max-items-per-page`), 그리고 정해진 수까지의 XML 요소 또는 JSON 값과 컨테이너만 허용하며, 이를 트리를 만들기 전에 센다. 측정한 최대 메모리는 약 90 MiB 미만이므로 러너 파드에는 256 MiB 한도가 필요하다. 출력은 NDJSON이며, 예측할 수 없는 이름의 `O_EXCL` 임시 파일에 써서 fsync한 뒤 실행이 완료되었을 때만 이름을 바꾼다.
+
+의존성 냉각(D4): `tools/Cargo.lock`의 모든 패키지를 2026-12-21에 crates.io API(`/api/v1/crates/<name>/<version>`, `version.created_at`)로 확인했으며, 기준은 "2026-12-07T00:00:00Z 이전 생성"(최소 14일 경과)이다. 이를 맞추려고 `quick-xml`을 0.42.0으로 낮추고 전이 크레이트 여덟 개를 더 오래된 버전으로 고정했다. 가장 최근 패키지는 `serde_json` 1.0.156(14.2일)이다. 확인은 수동이므로 잠금 파일이 바뀔 때마다 다시 해야 한다.
+
+존재하지 않는 것(오너 결정 필요): `apis.data.go.kr`로 나가는 egress NetworkPolicy, 자격 증명 Secret과 그 교체, 러너 이미지, Airflow DAG 연결(OD-INT-3), Bronze 적재, intake 실행 레코드. 실행 레코드 계약은 추출기가 알 수 없는 플랫폼 측 건수와 스냅숏 ID를 요구하므로, 이후의 러너가 기록한다. 실제 포털을 상대로 한 동작은 검증하지 않았다.
+
 ---
 
 ### 4.4 OpenAPI 기반 계약 및 스키마 거버넌스 (이슈 #78)
