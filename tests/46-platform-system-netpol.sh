@@ -6,7 +6,8 @@
 #   deployment: the eleven labelled policies (eight NetworkPolicies, three CiliumNetworkPolicies) and the thirteen
 #     older unlabelled pod-scoped policies are present, and nothing else is in platform-system;
 #   start-up under the deny: every Deployment/StatefulSet pod and the manager-db instance started after
-#     default-deny-all, all Ready, no etcd/API/upstream timeout logged since; manager-db is Ready and still
+#     default-deny-all, all Ready, no etcd/API/upstream timeout logged since (see "Log scan" below); manager-db is
+#     Ready and still
 #     ContinuousArchiving; the latest internal-ca-distribution and manager-db-migrate hook Jobs ran after the deny and
 #     succeeded;
 #   gateway (the real user entry point, curl --resolve to BELUGA_GATEWAY_IP): every ApisixRoute host answers through
@@ -26,6 +27,14 @@
 # (Cilium rejects a Service with no ready backend). Anything else (exec failure rc 1, DNS failure rc 6, a slow or
 # timed-out lookup) fails the run. Real pods without curl use bash /dev/tcp or Node's net.connect, the name resolved
 # first and the connect timed inside the pod, with the same outcomes. A failed `kubectl logs` fails the run.
+# Log scan (scripts/common/log-scan.sh): every matching log line fails the run, before or after Ready, unless it is on
+# the helper's reviewed cold-start allowlist. Today that is only VictoriaMetrics' scrape timeouts (the 2026-12-14 cold
+# start left them in victoria-metrics-0's log and kept this test red until a restart): those warn, with a count and
+# samples, when they fall before their container's startedAt + BELUGA_LOG_READY_GRACE_SECONDS (default 120, at most
+# 600), and fail after it, or always after a restart, a readiness flap or on a pod that is not Ready. Why no generic
+# start-up window: #690, Grafana's one-shot plugin-key fetch to grafana.com timed out at every start, before Ready,
+# under a real missing allow. The probes below only test declared paths, so for an undeclared path the log is the only
+# detector; downgrading every start-up line would have hidden it.
 # Restart-aware: a pod older than the deny fails the run with the restart order (this script never restarts anything).
 # Writes: throwaway curl pods (label purpose=tmp-netpol-check) in default and platform-system, a short-lived
 # port-forward to VictoriaMetrics and temp files; all removed on exit. Prints no credentials.
@@ -37,6 +46,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../scripts/common/logging.sh"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/../scripts/common/cilium-endpoint.sh"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../scripts/common/log-scan.sh"
 SOURCE_KUBECONFIG="${KUBECONFIG:-${SCRIPT_DIR}/../.kube/config}"
 if [[ ! -f "${SOURCE_KUBECONFIG}" ]]; then log_error "kubeconfig not found: ${SOURCE_KUBECONFIG}"; exit 2; fi
 # Isolate the kubeconfig before touching shared infrastructure (same as tests/39-45).
@@ -292,23 +303,16 @@ log_info "2. Every platform-system pod started under the deny (restart order: ${
 DENY_CREATED="$(kubectl -n "${NS}" get networkpolicy default-deny-all -o jsonpath='{.metadata.creationTimestamp}')"
 VM_START=""
 check_started() { # <pod> <log pattern>
-  local pod="$1" started hits logs
+  local pod="$1" started
   started="$(kubectl -n "${NS}" get pod "${pod}" -o jsonpath='{.status.startTime}')"
   # RFC 3339 UTC timestamps of the same form compare lexically.
   if [[ "${started}" < "${DENY_CREATED}" ]]; then
     log_error "${pod} started ${started}, before default-deny-all (${DENY_CREATED}): its start-up paths predate the deny. Restart in the runbook order, one at a time, waiting for each rollout, then re-run this test: $(printf "'kubectl -n ${NS} rollout restart %s' " "${WORKLOADS[@]}") and the manager-db instance (runbook)"
     exit 1
   fi
-  if ! logs="$(kubectl -n "${NS}" logs "${pod}" --all-containers --prefix 2>&1)"; then
-    log_error "kubectl logs ${pod} failed; cannot prove a clean log: $(tail -c 200 <<<"${logs}")"
-    exit 1
-  fi
-  hits="$(grep -E "$2" <<<"${logs}" | tail -3 || true)"
-  if [[ -n "${hits}" ]]; then
-    log_error "${pod} logged network failures since it started (missing allow?):"$'\n'"${hits}"
-    exit 1
-  fi
-  log_success "${pod} started ${started} (deny created ${DENY_CREATED}), clean log."
+  # Every match fails except allowlisted cold-start patterns inside their window (scripts/common/log-scan.sh).
+  if ! scan_pod_log "${NS}" "${pod}" "$2"; then exit 1; fi
+  log_success "${pod} started ${started} (deny created ${DENY_CREATED}), ${LOG_SCAN_NOTE}."
   if [[ "${pod}" == victoria-metrics-* ]]; then VM_START="${started}"; fi
 }
 GENERIC='i/o timeout|context deadline exceeded|ETIMEDOUT|EAI_AGAIN|connection timed out|Connection timed out|No route to host'

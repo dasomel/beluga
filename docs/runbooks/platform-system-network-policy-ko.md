@@ -217,6 +217,14 @@ kubectl -n argocd get application beluga-root beluga-platform -o jsonpath='{rang
      discovery/JWKS, manager 헬스 API, 실제 APISIX·manager·manager-db 파드의 egress(허용과 차단), 컨트롤러와 훅의
      라벨 대역 파드, DNS로만 제한된 무라벨 파드, 데이터 플레인으로만 제한된 `default`발 ingress, VictoriaMetrics의
      grafana/manager-db 수집 up.
+     "깨끗한 로그"(`scripts/common/log-scan.sh`, #125): 네트워크 실패 줄은 Ready 전후와 무관하게 모두 실패한다.
+     예외는 헬퍼의 검토된 콜드 스타트 허용 목록뿐이며, 현재는 VictoriaMetrics 수집 타임아웃 하나다: 그 컨테이너의
+     `startedAt` + `BELUGA_LOG_READY_GRACE_SECONDS`(기본 120, 최대 600) 이전이면 건수와 최대 세 개의 샘플을 붙인
+     `WARN`이고, 그 이후이거나 재시작·준비 상태 플랩·Ready가 아닌 파드에서는 실패한다. 이 경고만 지우려고 파드를
+     재시작하지 않는다. 허용 목록 패턴만 낮추는 이유는 #690이다: Grafana의 일회성 플러그인 키 조회(grafana.com)가
+     빠진 허용 때문에 매 기동마다 Ready 전에 타임아웃났고, 프로브는 선언된 경로만 시험하므로 선언되지 않은 경로는
+     로그가 유일한 탐지 수단이다. 허용 목록 항목 추가에는 검토와 증거(실제 로그 줄, 콜드 스타트일 수밖에 없는
+     이유)가 필요하다.
   3. 종단 간: `tests/08`, `tests/12`, `tests/20`, `tests/22`(게이트웨이, 라우트, SSO, 연합 로그인), `tests/23`-`25`와
      `tests/30`(manager, 감사 DB, GitHub 소스, Lakekeeper), `tests/31`(알림 파이프라인과 Watchdog 수신), `tests/45`
      (게이트웨이 경유 iam); 그다음 게이트웨이를 통한 ArgoCD, Airflow, Superset, Grafana, manager 브라우저 로그인.

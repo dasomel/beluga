@@ -7,7 +7,8 @@
 #     and CiliumNetworkPolicies in iam;
 #   start-up under the deny: openldap, opa, openfga and keycloak started after default-deny-all (their start-up
 #     paths ran under it: Keycloak's database and JGroups join, OpenFGA's wait-for-database and migrate init
-#     containers), all Ready, no network failure logged since; the latest Sync hooks ran after the deny and completed;
+#     containers), all Ready, no network failure logged since (see "Log scan" below); the latest Sync hooks ran
+#     after the deny and completed;
 #   database: Keycloak reaches postgres-main-rw 5432 and its /health/ready (database check) is UP; OpenFGA's init
 #     containers (pg_isready, migrate) exited 0 under the deny;
 #   gateway: https://sso.<baseDomain> discovery and JWKS; the master-realm admin token; beluga-analyst is an LDAP
@@ -23,6 +24,12 @@
 #     a namespace without egress policy) reaches only Keycloak 8080; Keycloak reaches neither OpenLDAP 389, the API nor the
 #     internet; the unlabeled iam pod's egress is DNS only;
 #   metrics: the VictoriaMetrics opa job is up after OPA started.
+# Log scan (scripts/common/log-scan.sh, as tests/46): every network-failure line in a pod's log fails the run,
+# before or after Ready, unless it is on the helper's reviewed cold-start allowlist (today only VictoriaMetrics scrape
+# timeouts, so nothing in iam is downgraded). Why no generic start-up window: #690, a one-shot start-up fetch over an
+# undeclared path (Grafana to grafana.com) timed out at every start under a missing allow, and the probes below only
+# test declared paths, so the log is the only detector for such a path. A failed `kubectl logs` now fails the run (it
+# was ignored).
 # Restart-aware: a pod older than the deny fails the run with the restart order (this script never restarts anything).
 # Writes: throwaway curl pods (label purpose=tmp-netpol-check) in default, iam, analytics, lakehouse and streaming, a
 # short-lived port-forward to VictoriaMetrics and temp files; all removed on exit. Reads the Keycloak admin password,
@@ -36,6 +43,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../scripts/common/logging.sh"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/../scripts/common/cilium-endpoint.sh"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../scripts/common/log-scan.sh"
 SOURCE_KUBECONFIG="${KUBECONFIG:-${SCRIPT_DIR}/../.kube/config}"
 if [[ ! -f "${SOURCE_KUBECONFIG}" ]]; then log_error "kubeconfig not found: ${SOURCE_KUBECONFIG}"; exit 2; fi
 # Isolate the kubeconfig before touching shared infrastructure (same as tests/39-44).
@@ -262,14 +271,12 @@ for workload in "${WORKLOADS[@]}"; do
       exit 1
     fi
     if [[ "${app}" == opa ]]; then OPA_START="${started}"; fi
-    # A network failure in any pod's log since it started is a missing allow (Cilium drops, so it times out).
-    hits="$(kubectl -n "${NS}" logs "${pod}" --all-containers --prefix 2>/dev/null |
-      grep -E 'i/o timeout|no such host|context deadline exceeded|connection timed out|Connection timed out|SocketTimeoutException|ConnectException|No route to host' | tail -3 || true)"
-    if [[ -n "${hits}" ]]; then
-      log_error "${pod} logged network failures since it started (missing allow?):"$'\n'"${hits}"
+    # A network failure in a pod's log since it started is a missing allow (Cilium drops, so it times out); only
+    # allowlisted cold-start patterns may warn instead (scripts/common/log-scan.sh).
+    if ! scan_pod_log "${NS}" "${pod}" 'i/o timeout|no such host|context deadline exceeded|connection timed out|Connection timed out|SocketTimeoutException|ConnectException|No route to host'; then
       exit 1
     fi
-    log_success "${pod} started ${started} (deny created ${DENY_CREATED}), no network failure in its log."
+    log_success "${pod} started ${started} (deny created ${DENY_CREATED}), ${LOG_SCAN_NOTE}."
   done
 done
 not_ready="$(kubectl -n "${NS}" get pods -l 'app in (keycloak,openldap,opa,openfga)' -o jsonpath='{range .items[*]}{.metadata.name} {.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' | awk '$2 != "True" { print $1 }')"
