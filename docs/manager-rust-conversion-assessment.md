@@ -7,7 +7,7 @@ English | [한국어](manager-rust-conversion-assessment-ko.md)
 > script, gate or `VERSIONS.md` value, and no prototype was built. Repository facts were read from `origin/main`
 > at commit `9fd5cb2c` on 2026-12-21. The one runtime fact was read from the live Vagrant cluster with read-only
 > `kubectl top` on the same day. Each statement carries an evidence tag: **[repo]** read from files in this
-> repository, **[live]** measured on the cluster, **[general]** general engineering knowledge that was **not
+> repository, **[live]** measured on the cluster, **[local, uncommitted]** read from Rust crates that exist only as uncommitted files in local worktrees (no commit or remote branch, so not reviewable by others yet; some statements about review results and warnings come from the working session, not from files), **[general]** general engineering knowledge that was **not
 > verified in this repository**.
 
 ## 1. Question and result
@@ -21,7 +21,7 @@ decisions (see [section 7](#7-owner-decisions-not-made)).
 
 | Package | Size (non-test source) | Notes |
 |---|---|---|
-| `domain-api` | about 10,600 lines | Hono + `@hono/zod-openapi` (ADR-0002); 27 route definitions in 14 files; 56 non-test files use `zod`; 55 test files; 9 direct dependencies (`hono`, `@hono/node-server`, `@hono/swagger-ui`, `@hono/zod-openapi`, `diff`, `jose`, `pg`, `yaml`, `zod`); a 91-line Kubernetes client on `node:http(s)` |
+| `domain-api` | about 10,600 lines | Hono + `@hono/zod-openapi` (ADR-0002); 26 `createRoute` definitions in 14 route files; 39 non-test files use `zod`; 55 test files; 9 direct dependencies (`hono`, `@hono/node-server`, `@hono/swagger-ui`, `@hono/zod-openapi`, `diff`, `jose`, `pg`, `yaml`, `zod`); a 91-line Kubernetes client on `node:http(s)` |
 | `policy-compiler` | about 1,700 lines | CLI (`policyctl`); 12 test files; 2 direct dependencies (`yaml`, `zod`) |
 | `web` | about 10,000 lines, plus about 6,600 lines of tests | React SPA; 50 test files, including the axe accessibility smoke |
 
@@ -36,8 +36,8 @@ Coupling that constrains any port:
 - **The platform gates call the compiler.** `tests/14-policy-compiler-seam.sh` runs `npm run policyctl` and compares
   the output byte for byte with the committed generated files (`trino.rego`, the generated body of `db-roles.sql`).
   Outside CI the live recompile is skipped when `manager/` or npm is absent [repo].
-- **The OpenAPI document has its own semantics.** A comment in `domain-api/src/app.ts` records that the library emits
-  `nullable: true` style schemas even when the document says `3.1.0`, so a different generator could change the
+- **The OpenAPI document has its own semantics.** A comment in `domain-api/src/app.ts` records that `app.doc()` emits 3.0-style
+  `nullable: true` schemas, and the code works around this with `app.doc31()`; a different generator could change the
   contract in subtle ways [repo].
 
 Measured resource use [live]: on 2026-12-21, `kubectl top` showed `manager-domain-api` at 1m CPU and 43 MiB, and
@@ -51,8 +51,7 @@ under load.
   and suits the air-gapped principle [general]. The size gain was not measured.
 - **Types match the domain model.** Enums with exhaustive `match` and strict deserialization fit the health, outcome
   and degraded-state vocabulary. The Rust crates written for #44 and #77 got unknown-field and duplicate-key rejection
-  almost for free, whereas the TS code has to ask for the same strictness in each zod schema [repo, in the pending
-  branches].
+  almost for free, whereas the TS code has to ask for the same strictness in each zod schema [local, uncommitted].
 - **No more Node major upgrades for the API.** The Node 22 to 26 move in the v0.3.0 refresh is an example of the
   recurring cost [repo].
 - **A byte-for-byte acceptance test already exists for the compiler.** The committed generated files and test 14 tell
@@ -69,10 +68,10 @@ under load.
   mixes Bash, Helm, Python and TypeScript [repo].
 - **Cargo has weaker gates than npm.** `scripts/ci/check-quarantine.py` supports the ecosystems `upstream-artifact`,
   `oci-image`, `pypi`, `npm` and `github-action`, not cargo. npm has a vulnerability check
-  (`check-dependency-vulnerabilities.mjs`) and a license check. The Rust crate in the pending #77 change adds a
+  (`check-dependency-vulnerabilities.mjs`) and a license check. The Rust crate in the uncommitted #77 worktree adds a
   license allow-list test and a Dependabot entry, but no vulnerability or quarantine gate. Whether Trivy scans
   `Cargo.lock` was not verified [repo].
-- **The rewrite is large.** It means 27 route definitions, 56 files that use zod, 55 test files, the JWT and RBAC code
+- **The rewrite is large.** It means 26 route definitions, 39 files that use zod, 55 test files, the JWT and RBAC code
   and every upstream adapter. The web's 44 type imports would need a generation step from
   `/api/v1/openapi.json`, and the OpenAPI document would need a before-and-after comparison test [repo].
 - **The Kubernetes client does not map cleanly.** Today it is 91 lines. In Rust it is either rewritten by hand or
@@ -83,10 +82,10 @@ under load.
   `domain-api` imply [repo for 55, the rest general]. Only a prototype with `cargo tree` can answer this.
 - **Upgrade work moves, it does not disappear.** The in-progress Rust crates already hit a minimum Rust version of
   1.88 required by dependencies, a `ring` deprecation warning that had to be silenced, and a cooling-rule violation
-  in a freshly locked `Cargo.lock` [repo, in the pending branches].
+  in a freshly locked `Cargo.lock` [local, uncommitted].
 - **Rust does not remove logic or privacy bugs.** The first review of the `access-log-chain` crate failed on error
   messages that repeated input values. Memory safety and types help, but independent review is still needed
-  [repo, in the pending branches].
+  [local, uncommitted].
 - **Owner familiarity is unknown.** Long-term maintenance cost depends on it, and nothing in the repository says.
 
 ## 5. Options
