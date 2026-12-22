@@ -235,7 +235,7 @@ release or cluster actually used, nor combinations outside that list (e.g. `lake
 1. profile name and the full effective values file (a version-controlled file, see section 6), plus
    the list of any `--set` overrides (should be empty);
 2. `configs/cluster.env` content hash and `scripts/common/env.sh` hash (they determine sizing and flags);
-3. SHA-256 of each rendered chart (`helm template`) and the helm version (the bundle already pins helm at CI version `v3.16.4`, [`evidence_bundle.py:75`](../scripts/release/evidence_bundle.py#L75));
+3. SHA-256 of each rendered chart (`helm template`) and the helm version (the bundle already pins helm at CI version `v4.3.3`, [`evidence_bundle.py:75`](../scripts/release/evidence_bundle.py#L75));
 4. chart `version`/`appVersion` and image digests (the rendered image set is already inventoried);
 5. the result of the profile preflight (section 4) as pass/fail with the checker version.
 

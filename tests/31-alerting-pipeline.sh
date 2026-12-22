@@ -153,7 +153,7 @@ def check():
         required_series = (
             'node_memory_working_set_bytes{job="kubelet-resource"}',
             'machine_memory_bytes{job="kubelet-cadvisor"}',
-            'container_start_time_seconds{job="kubelet-resource",pod=~"(apisix|apisix-ingress-controller|apisix-etcd|manager-domain-api|manager-web|vmalert|alertmanager|grafana|keycloak|opa|openfga|openldap|debezium-connect|lakekeeper|trino-coordinator|trino-worker|opensearch|openmetadata|airflow-webserver|superset|clickstream-gen|shop-gen|seaweedfs-backup-sync)-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+|(victoria-metrics|seaweedfs|seaweedfs-backup-copy)-[0-9]+"}',
+            'container_start_time_seconds{job="kubelet-resource",pod=~"(apisix|apisix-ingress-controller|manager-domain-api|manager-web|vmalert|alertmanager|grafana|keycloak|opa|openfga|openldap|debezium-connect|lakekeeper|trino-coordinator|trino-worker|opensearch|openmetadata|airflow-webserver|superset|clickstream-gen|shop-gen|seaweedfs-backup-sync)-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+|(victoria-metrics|seaweedfs|seaweedfs-backup-copy)-[0-9]+"}',
             'container_fs_usage_bytes{job="kubelet-cadvisor",id="/",device=~"/dev/.+",device!="/dev/shm"}',
             'container_fs_limit_bytes{job="kubelet-cadvisor",id="/",device=~"/dev/.+",device!="/dev/shm"}',
             'kubelet_volume_stats_used_bytes{job="kubelet"}',
@@ -175,11 +175,16 @@ def check():
             'certmanager_certificate_ready_status{job="cert-manager",condition="True"}',
             'certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"}',
             'certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"}',
+            # D-ALERT-36 (#14): one info series per ArgoCD Application; no Application name is required.
+            'argocd_app_info{job="argocd-application-controller"}',
         )
         # D-ALERT-31: inputs with no samples until the event occurs. Listed for the static
         # selector contract only; presence cannot be required on a healthy cluster.
         event_series = (
             'kubelet_evictions{job="kubelet"}',
+            # D-ALERT-36: present only while an Application is not Synced or is Degraded/Missing/Unknown.
+            'argocd_app_info{job="argocd-application-controller",sync_status!="Synced"}',
+            'argocd_app_info{job="argocd-application-controller",health_status=~"Degraded|Missing|Unknown"}',
         )
         # D-ALERT-33: present only where the backup copy follower runs; checked above.
         backup_copy_series = (
@@ -213,11 +218,18 @@ def check():
                          for c in kubectl('get', 'certificates.cert-manager.io', '-A', '-o', 'json')['items']}
                 seen = {(v['metric'].get('namespace'), v['metric'].get('name')) for v in samples}
                 require(certs <= seen, f'{expr}: no series for Certificates {sorted(certs - seen)}')
-        print('PASS all rule input series; host filesystem on every node; slot on postgres-main; every Certificate')
+            elif expr.startswith('argocd_app_info'):
+                # Every live Application, whatever its name, must be visible to the D-ALERT-36 rules.
+                apps = {(a['metadata']['namespace'], a['metadata']['name'])
+                        for a in kubectl('get', 'applications.argoproj.io', '-A', '-o', 'json')['items']}
+                seen = {(v['metric'].get('namespace'), v['metric'].get('name')) for v in samples}
+                require(apps and apps <= seen, f'{expr}: no series for Applications {sorted(apps - seen)}')
+        print('PASS all rule input series; host filesystem on every node; slot on postgres-main; every Certificate; '
+              'every ArgoCD Application')
         groups = get(va, '/api/v1/rules')['data']['groups']
         require({g['name'] for g in groups} == {'storage', 'cdc-wal', 'pipeline', 'certificates'}, 'rule groups missing')
         rules = [r for g in groups for r in g['rules']]
-        require(len(rules) == 26, 'expected 26 rules')
+        require(len(rules) == 28, 'expected 28 rules')
         for rule in rules:
             require(rule.get('health') == 'ok' and not rule.get('lastError'), 'rule evaluation error')
             # BEGIN ALERT_TIMESTAMP
@@ -251,7 +263,8 @@ def check_portal(am):
     require(any(a['status']['state'] == 'active' for a in routed), 'Watchdog not routed to manager-portal; ' + hint)
     # Read-only delivery proof without the token: Alertmanager counts every webhook attempt and every failure by
     # reason; more attempts than failures means at least one 2xx from the Manager since Alertmanager started. v0.34.2
-    # has no receiver label on these counters, so this assumes the portal is the only webhook receiver (the D-ALERT-32
+    # had no receiver label on these counters (v0.35.1 since #757: not re-measured yet; the sum below holds either way),
+    # so this assumes the portal is the only webhook receiver (the D-ALERT-32
     # receiver block, when it is a webhook, is counted too; the Manager-side check below is portal-only).
     with urllib.request.urlopen(am + '/metrics', timeout=20) as response:
         metrics = response.read().decode()

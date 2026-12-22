@@ -7,7 +7,7 @@
 # long-running Node process, so only the build stage needs Node; the runtime stage is a
 # static file server with no JS runtime at all.
 
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS build
+FROM node:26.15.0-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 AS build
 WORKDIR /app
 
 # @beluga-manager/web depends on @beluga-manager/domain-api (workspace protocol) purely
@@ -34,7 +34,7 @@ RUN npm run build --workspace=packages/web
 # nginx over a Node static-file server: this stage ships zero JS runtime, nginx:alpine is
 # ~40MB, and SPA history-fallback is a single `try_files` line -- there's no server-side
 # logic here to justify carrying Node into a purely-static-files image.
-FROM nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae AS runtime
+FROM nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8 AS runtime
 
 COPY --from=build /app/packages/web/dist /usr/share/nginx/html
 # nginx:alpine's entrypoint renders /etc/nginx/templates/*.template into /etc/nginx/conf.d/ with

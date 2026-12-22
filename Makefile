@@ -17,6 +17,7 @@ help:
 	@echo "  make drift-live - 라이브 클러스터 GitOps drift 읽기 전용 점검 (KUBECONFIG 필요, Issue #39; validate에 포함되지 않음)"
 	@echo "  make release-preflight - 릴리스 사전 점검: validate + RELEASE_REV 대비 라이브 drift (프로모션 전=현재 배포된 SHA, 동기화 후=릴리스 SHA; KUBECONFIG 필수, Issue #39 T7)"
 	@echo "  make acceptance-report - 릴리스 인수 실행·보고서: run-all 매트릭스 항목을 하나씩 실행해 로그·results.json·qa-input.json·qa-report.md 생성 (RELEASE_REV, KUBECONFIG 필수; PREFLIGHT_META 생략 시 release-preflight가 not-run=fail이라 항상 exit 1, Issue #23)"
+	@echo "  make tools-check - tools/ Rust 워크스페이스 fmt·clippy·test·의존성 라이선스 (cargo·crates.io 필요, Issue #77; validate에 포함되지 않음)"
 	@echo "  make clean      - 임시 파일 및 Kubeconfig 캐시 삭제"
 
 up:
@@ -62,6 +63,9 @@ validate:
 	python3 scripts/ci/check-column-lineage.py --check
 	python3 tests/test_column_lineage_impact.py
 	python3 scripts/ci/check-column-lineage-sensitivity.py
+	@echo "Checking static governance report from the registry (Issue #19 task 2)..."
+	python3 tests/test_governance_report.py
+	python3 scripts/ci/check-governance-report.py --check
 	@echo "Checking Lakekeeper authorization render contract..."
 	bash tests/15-lakekeeper-authz-render.sh
 	@echo "Checking Flink signer token-exchange render contract..."
@@ -100,6 +104,7 @@ validate:
 	@echo "Checking intake run-record reconciliation fixtures (Issue #82, offline slice)..."
 	python3 scripts/intake_reconcile.py tests/fixtures/intake-run-records/good.json > /dev/null
 	python3 tests/test_intake_reconcile.py
+	python3 tests/test_intake_reconcile_live.py
 	@echo "Checking intake negative fixtures fail closed (exit 1 = non-matched verdict, exit 2 = malformed)..."
 	@for f in mismatch-missing duplicate-transfer partial-transfer checksum-mismatch snapshot-mismatch duplicate-run-id replay-different-counts quarantined mismatch-flagged pending-reconciling pending-landed no-evidence over-delivery-within-tolerance under-delivery-batch; do python3 scripts/intake_reconcile.py tests/fixtures/intake-run-records/$$f.json > /dev/null 2>&1; rc=$$?; if [ $$rc -ne 1 ]; then echo "intake fixture $$f: expected exit 1, got $$rc"; exit 1; fi; done
 	@for f in unknown-source bad-uuid bad-window inconsistent-status committed-without-reconciliation-status non-ascii-snapshot-id non-ascii-timestamp; do python3 scripts/intake_reconcile.py tests/fixtures/intake-run-records/$$f.json > /dev/null 2>&1; rc=$$?; if [ $$rc -ne 2 ]; then echo "intake fixture $$f: expected exit 2, got $$rc"; exit 1; fi; done
@@ -133,6 +138,7 @@ validate:
 	python3 tests/test_argocd_netpol.py
 	python3 tests/test_deny_restart.py
 	python3 tests/test_cilium_endpoint_wait.py
+	python3 tests/test_pod_log_scan.py
 	python3 tests/test_storage_netpol_bucket_standin.py
 	python3 tests/test_iam_netpol.py
 	python3 tests/test_keycloak_security_audit_render.py
@@ -259,6 +265,9 @@ validate:
 	@echo "Checking CI Harden-Runner blocking egress policy (D-CI-EGRESS-1, #103)..."
 	python3 scripts/ci/check-harden-runner-policy.py
 	python3 tests/test_harden_runner_policy.py
+	@echo "Checking active privileged-activity logging controls: OPA decision logs, Keycloak events (Issue #44)..."
+	python3 scripts/ci/check-audit-logging-controls.py
+	python3 tests/test_audit_logging_controls.py
 	@echo "Checking security control-to-evidence map (Issue #50)..."
 	python3 scripts/ci/check-control-evidence-map.py
 	python3 tests/test_control_evidence_map.py
@@ -359,3 +368,14 @@ research-check:
 .PHONY: airflow-lock-offline
 airflow-lock-offline:
 	bash scripts/ci/check-airflow-offline-install.sh
+
+# Issue #77: the Rust tools workspace (tools/, data.go.kr extractor). The toolchain is pinned in
+# tools/rust-toolchain.toml. `cargo fetch` needs crates.io, so it is a separate CI job and deliberately
+# NOT part of `make validate`; every later step runs --locked --offline against the fetched Cargo.lock.
+# The test suite includes the dependency license allow-list (tools/datagokr/tests/dependency_licenses.rs).
+.PHONY: tools-check
+tools-check:
+	cd tools && cargo fetch --locked
+	cd tools && cargo fmt --all --check
+	cd tools && cargo clippy --locked --offline --all-targets -- -D warnings
+	cd tools && cargo test --locked --offline

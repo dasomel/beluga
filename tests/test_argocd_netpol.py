@@ -33,7 +33,7 @@ NS = "argocd"
 LIVE_TEST = "44-argocd-netpol.sh"
 SET_LABEL = {"beluga.internal/policy-set": "argocd-default-deny"}
 BREAK_GLASS = "-l beluga.internal/policy-set=argocd-default-deny"
-UPSTREAM = "https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml"
+UPSTREAM = "https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.4/manifests/install.yaml"
 UPSTREAM_POLICIES = {f"argocd-{c}-network-policy" for c in (
     "application-controller", "applicationset-controller", "dex-server", "notifications-controller", "redis",
     "repo-server", "server")}
@@ -243,7 +243,7 @@ class ArgocdNetpolRender(unittest.TestCase):
         self.assertRegex(script, r'kubectl apply --server-side --force-conflicts -n argocd -f "\$\{FETCH_DIR\}/argocd\.yaml"')
         pins = (ROOT / "configs/upstream-artifacts.sha256").read_text(encoding="utf-8")
         self.assertRegex(pins, rf"(?m)^[0-9a-f]{{64}}\s+{re.escape(UPSTREAM)}$")
-        self.assertRegex((ROOT / "VERSIONS.md").read_text(encoding="utf-8"), r"(?m)^\| ArgoCD \| 3\.5\.0 \|")
+        self.assertRegex((ROOT / "VERSIONS.md").read_text(encoding="utf-8"), r"(?m)^\| ArgoCD \| 3\.6\.4 \|")
 
     def test_scrape_targets_and_vm_egress_match(self):
         for label, docs in self.profiles.items():

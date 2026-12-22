@@ -220,7 +220,7 @@ CycloneDX SBOM, 라이선스 인벤토리와 선언 상태 플랫폼 자산 인�
 
 1. 프로파일 이름과 전체 유효 values 파일(버전 관리 파일, 6절), 그리고 `--set` 오버라이드 목록(비어 있어야 함);
 2. `configs/cluster.env` 내용 해시와 `scripts/common/env.sh` 해시(사이징과 플래그를 결정);
-3. 렌더된 각 차트(`helm template`)의 SHA-256과 helm 버전(번들은 이미 CI 버전 `v3.16.4`로 helm을 고정, [`evidence_bundle.py:75`](../scripts/release/evidence_bundle.py#L75));
+3. 렌더된 각 차트(`helm template`)의 SHA-256과 helm 버전(번들은 이미 CI 버전 `v4.3.3`으로 helm을 고정, [`evidence_bundle.py:75`](../scripts/release/evidence_bundle.py#L75));
 4. 차트 `version`/`appVersion` 및 이미지 다이제스트(렌더된 이미지 집합은 이미 인벤토리화됨);
 5. 프로파일 사전 점검(4절) 결과(통과/실패와 검사기 버전).
 

@@ -638,7 +638,7 @@ def render_markdown_en(inventory: dict) -> str:
         "> [!IMPORTANT]",
         "> **Declared-State Scope Disciplinary Invariant**",
         "> This inventory is a **declared-state baseline** from GitOps Helm manifests rendered with `KUBECONFIG=/dev/null` across the profiles below and [VERSIONS.md](../VERSIONS.md). It covers workloads, custom resources, container images, and declared storage. Live cluster state is not assessed. Support status, EOL date and owner role per component come from [policies/asset-lifecycle.yaml](../policies/asset-lifecycle.yaml), which records upstream statements read on its `as_of` date; `Unknown` means no upstream statement settles the pinned version, not that it is supported. Runtime reconciliation requires separate evidence.",
-        "> Profiles: `default` (32GB), `48GB+` (`openmetadata.enabled=true`, `trino.workerEnabled=true`), `oauth` (`strimzi.oauthListener=true`), `acl` (`strimzi.aclAuthorizer=true`), `external` (`strimzi.externalListenerEnabled=true`), `shop` (`shopGenerator.enabled=true`), and `all-enabled` (all flags true). Reproducibility checks are scoped to CI-pinned Helm v3.16.4; local Helm versions may render differently.",
+        "> Profiles: `default` (32GB), `48GB+` (`openmetadata.enabled=true`, `trino.workerEnabled=true`), `oauth` (`strimzi.oauthListener=true`), `acl` (`strimzi.aclAuthorizer=true`), `external` (`strimzi.externalListenerEnabled=true`), `shop` (`shopGenerator.enabled=true`), and `all-enabled` (all flags true). Reproducibility checks are scoped to CI-pinned Helm v4.3.3; local Helm versions may render differently.",
         "",
         "---",
         "",
@@ -781,7 +781,7 @@ def render_markdown_ko(inventory: dict) -> str:
         "> [!IMPORTANT]",
         "> **선언적 상태 범위 규율 (Declared-State Scope Disciplinary Invariant)**",
         "> 본 인벤토리는 아래 프로파일의 GitOps Helm 매니페스트(`KUBECONFIG=/dev/null`)와 [VERSIONS.md](../VERSIONS.md)로부터 생성한 **선언적 상태 기준선**입니다. 워크로드, 커스텀 리소스, 컨테이너 이미지와 선언된 스토리지를 기록합니다. 라이브 클러스터 상태는 평가하지 않았습니다. 컴포넌트별 지원 상태, EOL 날짜, 소유 역할은 [policies/asset-lifecycle.yaml](../policies/asset-lifecycle.yaml)에서 가져오며, 이 파일은 `as_of` 날짜에 읽은 업스트림 문구를 기록합니다. `미확인`은 업스트림 문구로 선언된 버전의 지원 여부를 판단할 수 없다는 뜻이며 지원됨을 뜻하지 않습니다.",
-        "> 프로파일: `default`(32GB), `48GB+`(`openmetadata.enabled=true`, `trino.workerEnabled=true`), `oauth`(`strimzi.oauthListener=true`), `acl`(`strimzi.aclAuthorizer=true`), `external`(`strimzi.externalListenerEnabled=true`), `shop`(`shopGenerator.enabled=true`), `all-enabled`(모든 플래그 활성). 재현성 검사는 CI 고정 Helm v3.16.4 범위이며 로컬 Helm 버전에 따라 렌더 결과가 다를 수 있습니다.",
+        "> 프로파일: `default`(32GB), `48GB+`(`openmetadata.enabled=true`, `trino.workerEnabled=true`), `oauth`(`strimzi.oauthListener=true`), `acl`(`strimzi.aclAuthorizer=true`), `external`(`strimzi.externalListenerEnabled=true`), `shop`(`shopGenerator.enabled=true`), `all-enabled`(모든 플래그 활성). 재현성 검사는 CI 고정 Helm v4.3.3 범위이며 로컬 Helm 버전에 따라 렌더 결과가 다를 수 있습니다.",
         "",
         "---",
         "",
@@ -1000,7 +1000,7 @@ def main() -> int:
     if args.check:
         helm_version = subprocess.run(["helm", "version", "--short"], capture_output=True,
                                       text=True, check=True).stdout.strip()
-        print(f"Helm: {helm_version} (CI pin: v3.16.4; reproducibility check scoped to CI pin)")
+        print(f"Helm: {helm_version} (CI pin: v4.3.3; reproducibility check scoped to CI pin)")
         errors = check_drift()
         if errors:
             print("FAIL: platform asset inventory drift detected:", file=sys.stderr)

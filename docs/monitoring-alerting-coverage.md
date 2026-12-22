@@ -1,6 +1,52 @@
 # Service-Level Monitoring, Alerting and Incident Response Coverage (Proposal)
 
 
+## ArgoCD Application alerts (2026-12-21, #14)
+
+28 rules in 4 groups across the same 14 scrape jobs: two rules added to `rules/pipeline.yml`; no scrape job, component,
+RBAC or network change. This implements detection layer 1 of [GitOps drift control](gitops-drift-control.md) 4.2.
+
+- **D-ALERT-36:** `argocd_app_info` was already scraped (job `argocd-application-controller`, `argocd-metrics:8082`)
+  but no rule used it. `ArgoCDAppOutOfSync` (warning, `for: 30m`) fires when an Application is not `Synced`
+  (`OutOfSync` or `Unknown`); `ArgoCDAppUnhealthy` (warning, `for: 15m`) when its health is `Degraded`, `Missing` or
+  `Unknown`. Both link the new section
+  [GitOps state recovery: Symptoms and alerts](runbooks/gitops-state-recovery.md#symptoms-and-alerts).
+  - *No Application names.* The selectors filter only `job`, so the Kakao Applications and any later ones are covered;
+    `tests/31` requires one series per live Application (read with `kubectl get applications -A`), not named ones.
+  - *Aggregated per Application.* ArgoCD v3.5.0 exports the info metric with `autosync_enabled`, `repo`,
+    `dest_server`, `dest_namespace`, `sync_status`, `health_status` and `operation` as labels
+    (`controller/metrics/metrics.go` at v3.5.0), so a sync retry (`operation` flips between empty and `sync`), a
+    break-glass pause (`autosync_enabled` flips) or a `Progressing` flap starts a new series and would restart the
+    `for` timer. Live there were 12 series for 3 Applications since 2026-12-18. Both rules therefore use
+    `max by (namespace, name, project) (...) == 1`; `namespace` is the Application's namespace (`argocd`), which also
+    keeps Alertmanager's `alertname, namespace` grouping meaningful.
+  - *Health values.* v3.5.0 (`gitops-engine/pkg/health/health.go`) emits `Healthy`, `Progressing`, `Suspended`,
+    `Degraded`, `Missing` and `Unknown`; sync status is `Synced`, `OutOfSync` or `Unknown`. `Progressing` is excluded
+    (every rollout and hook passes through it; live it lasted at most 1.5 min), `Suspended` too (a deliberate pause).
+    A stuck rollout still reaches `Degraded` once its progress deadline passes.
+  - *Severity: warning, Degraded included.* Critical is reserved for data loss or a layer outage with a direct signal
+    (`FlinkNoRunningJobs`, `FlinkCheckpointsStalled`, `CertificateExpiringSoon`, `NodeMemoryLow` <10%). Application health
+    is an aggregate over a whole chart: one non-ready optional component makes `beluga-data` `Degraded`, and drift
+    control 4.1 classes Degraded health as tolerated, report only. The component alert for the same failure carries the
+    critical page with the layer context, so a critical ArgoCD tier would duplicate it. Escape: add a critical tier
+    after measured episodes.
+  - *Windows.* 30m is several reconcile periods (the default 3 min) plus retries; 15m matches the existing
+    `NodeMemoryMetricsMissing` and certificate grace windows.
+  - *Cost.* An authorised break-glass that pauses auto-sync for more than 30m fires `ArgoCDAppOutOfSync` on
+    `beluga-root` and the paused child (expected; the runbook says to note it in the record and silence it until expiry).
+    If the application controller is down, the series disappear and neither rule fires; only `ScrapeTargetDown` covers
+    it (no `absent()` rule, which would fire on every profile without ArgoCD metrics). A deleted Application is silent too.
+- **Evidence.** Labels read live and read-only on the Vagrant cluster on 2026-12-21 through VictoriaMetrics
+  (`name`, `namespace=argocd`, `project=default`, `sync_status`, `health_status`, `autosync_enabled`, `operation`,
+  `dest_namespace`, `dest_server`, `repo`): `beluga-root`, `beluga-platform`, `beluga-data` all `Synced`/`Healthy`,
+  both expressions return no series. Replayed over the stored history (since 2026-12-18 15:15Z, the rebuild) at 30s:
+  not-Synced episodes of 6.0, 1.0, 1.0, 4.5 and 4.5 min (the last two the 2026-12-20 break-glass drill), so none
+  would have reached 30m; no `Degraded`/`Missing`/`Unknown` sample at all, only `Progressing` up to 1.5 min.
+  Static: `check-alerting-pipeline.py` (self-test mutations for the job filter, both exclusions, the aggregation,
+  the windows, severity, runbook anchor and summary), `tests/test_alerting_pipeline_contract.py`,
+  `tests/test_external_endpoints.py`. **Not live yet:** the rules load only after merge and the ArgoCD sync of
+  `beluga-platform`; `tests/31` then expects 28 rules. Firing is not verified.
+
 ## Certificate alerts (2026-12-08, #47)
 
 26 rules in 4 groups across the same 14 scrape jobs: one new rule file, no scrape job, component, RBAC or network change.
@@ -323,7 +369,7 @@ Metric names are quoted only where an official page was read; other rows say "co
 
 | Layer | Signal (condition to alert on) | Metric / source | Severity (option) |
 |---|---|---|---|
-| GitOps | Application not `Synced` or not `Healthy` for N minutes | `argocd_app_info{sync_status,health_status,name}` [S3] | warning, then critical on `Degraded` |
+| GitOps | Application not `Synced` for 30m (`ArgoCDAppOutOfSync`) or health `Degraded`/`Missing`/`Unknown` for 15m (`ArgoCDAppUnhealthy`, D-ALERT-36, [runbook](runbooks/gitops-state-recovery.md#symptoms-and-alerts)) | `argocd_app_info{job="argocd-application-controller"}` [S3], aggregated `max by (namespace, name, project)` | warning (both; Degraded stays warning, see [D-ALERT-36](#argocd-application-alerts-2026-12-21-14)) |
 | GitOps drift | unauthorized drift reported | `make drift-live` JSON (see [GitOps drift control](gitops-drift-control.md)) | warning |
 | PostgreSQL | instance down; replication lag; **no recent successful backup / no recoverability point** | `cnpg_collector_up`, `cnpg_pg_replication_lag`, `cnpg_collector_last_failed_backup_timestamp`, `cnpg_collector_last_available_backup_timestamp` (port 9187, PodMonitor created manually) [S4]; with the Barman Cloud Plugin (manager-db, and postgres-main after D-BCP-3) the backup ones are `barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp`, `..._last_available_backup_timestamp`, `..._first_recoverability_point` (plugin v0.16.0 `web/docs/observability.md`; not scraped yet) | critical (down, backup stale) |
 | Kafka | broker/controller down, under-replicated partitions, consumer lag (CDC) | needs `metricsConfig` (JMX exporter or Strimzi Metrics Reporter) and Strimzi's example rules [S5]; metric names: confirm | critical / warning |
@@ -397,7 +443,7 @@ Run each against a rehearsal cluster only; none was run in this lane.
 |---|---|---|
 | T1 | Deploy the metrics stack (ArgoCD Application) and Alertmanager with a null receiver | `kubectl get prometheusrules` works; targets up |
 | T2 | Expose Kafka, Flink and CNPG metrics (PodMonitors) | targets listed for each |
-| T3 | Rules: CNPG backup stale, ArgoCD not synced, certificates, pod restarts | rules load; a forced fault fires |
+| T3 | Rules: CNPG backup stale, ArgoCD not synced (done: D-ALERT-36), certificates (done: D-ALERT-35), pod restarts | rules load; a forced fault fires |
 | T4 | `docs/runbooks/` skeleton and annotation links | CI check that each rule has a runbook URL |
 | T5 | `scripts/ops/health-report.py` | repeatable output on two runs |
 | T6 | Controlled fault drills (section 5) | one evidence file per layer |
@@ -415,7 +461,7 @@ operator scope. See the [budget inventory](ephemeral-storage-bounds.md) for all 
 limits, consequences, follow-up fields and explicit live confirmation items.
 
 Airflow's supplied 2,009,600KiB home total includes installed packages; the chart explicitly
-sets task/DAG-processor log paths and runs its 3.3.0 Docker `/clean-logs` helper with
+sets task/DAG-processor log paths and runs its 3.4.0 Docker `/clean-logs` helper with
 three-day retention every 15 minutes on both log locations. Bursts/open files can still
 evict its single LocalExecutor pod and interrupt tasks. Source inspection and static
 render/syntax checks do not prove runtime cleanup, eviction or recovery. **There is still

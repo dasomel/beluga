@@ -368,13 +368,13 @@ BOOTSTRAP_FAILURES=()
 FETCH_DIR="$(mktemp -d)"
 trap 'rm -rf "${FETCH_DIR}"' EXIT
 
-log_info "Bootstrapping ArgoCD v3.5.0..."
+log_info "Bootstrapping ArgoCD v3.6.4..."
 
 kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
 # D-ES-LR-3 (#408): ArgoCD 파드가 만들어지기 전에 ephemeral-storage 기본값을 건다.
 apply_infra_limitrange argocd
 # v3.x CRD는 256KB 초과라 client-side apply가 "annotations: Too long"으로 실패 (실측)
-fetch_verified https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml "${FETCH_DIR}/argocd.yaml"
+fetch_verified https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.4/manifests/install.yaml "${FETCH_DIR}/argocd.yaml"
 kubectl apply --server-side --force-conflicts -n argocd -f "${FETCH_DIR}/argocd.yaml"
 
 # APISIX가 TLS를 종료하고 argocd-server:80으로 평문 전달하므로 서버 자체 TLS를 끈다.
@@ -790,52 +790,54 @@ ensure_manager_db_backup_secrets
 # D-AIRFLOW-RLOG-1: orchestration/airflow-s3-log-credential (Airflow remote task logs).
 ensure_airflow_log_secrets
 
-# 0. cert-manager (v1.21.1) — Task 15: Trino 코디네이터 TLS 전제, Task 16(OAuth2)이
+# 0. cert-manager (v1.21.3) — Task 15: Trino 코디네이터 TLS 전제, Task 16(OAuth2)이
 # "코디네이터 자체가 TLS로 보안돼야 한다"를 요구하므로 다른 오퍼레이터보다 먼저 설치한다.
-# 실측(2026-08-21, GitHub Releases API): 최신 stable, 지원 K8s 1.33–1.36 → k3s 1.36.3 커버.
-log_info "Installing cert-manager v1.21.1..."
+# 실측(2026-08-21, GitHub Releases API): 1.21 지원 K8s 1.33–1.36 → k3s 1.36.x 커버(#757에서 v1.21.3).
+log_info "Installing cert-manager v1.21.3..."
 # D-ES-LR-3 (#408): 업스트림 매니페스트가 같은 namespace를 선언하므로 없을 때만 만들고 기본값을 먼저 건다.
 ensure_infra_namespace cert-manager
 apply_infra_limitrange cert-manager
-fetch_verified https://github.com/cert-manager/cert-manager/releases/download/v1.21.1/cert-manager.yaml "${FETCH_DIR}/cert-manager.yaml"
+fetch_verified https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.yaml "${FETCH_DIR}/cert-manager.yaml"
 kubectl apply --server-side --force-conflicts -f "${FETCH_DIR}/cert-manager.yaml"
 log_info "Waiting for cert-manager webhook to be ready..."
 kubectl rollout status deployment/cert-manager-webhook -n cert-manager --timeout=180s
 
-# 1. CNPG Operator (v1.30.0)
+# 1. CNPG Operator (v1.30.2)
 log_info "Installing CloudNativePG (CNPG) Operator..."
 ensure_infra_namespace cnpg-system
 apply_infra_limitrange cnpg-system
-fetch_verified https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.30.0/releases/cnpg-1.30.0.yaml "${FETCH_DIR}/cnpg.yaml"
+fetch_verified https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.30.2/releases/cnpg-1.30.2.yaml "${FETCH_DIR}/cnpg.yaml"
 # D6 (#665): a failed apply of a digest-verified operator manifest must stop the bootstrap (set -e), not be swallowed.
 kubectl apply --server-side -f "${FETCH_DIR}/cnpg.yaml"
 
-# 2. Strimzi Kafka Operator (1.1.0 — K8s 1.36 호환, fabric8 신버전. 0.45는 /version 파싱 실패로 기동 불가였음)
+# 2. Strimzi Kafka Operator (1.3.1 — K8s 1.36 호환, fabric8 신버전. 0.45는 /version 파싱 실패로 기동 불가였음)
 # 릴리스 YAML의 RoleBinding들은 기본 네임스페이스(myproject)를 참조 — sed 치환 없이는
 # 오퍼레이터가 lease RBAC 403으로 리더 선출조차 못 함 (E2E 실측, Strimzi 공식 설치 절차)
 log_info "Installing Strimzi Kafka Operator CRDs & Controller..."
-fetch_verified https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.1.0/strimzi-cluster-operator-1.1.0.yaml "${FETCH_DIR}/strimzi.yaml"
+fetch_verified https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.3.1/strimzi-cluster-operator-1.3.1.yaml "${FETCH_DIR}/strimzi.yaml"
 sed 's/namespace: .*/namespace: streaming/' "${FETCH_DIR}/strimzi.yaml" \
   | kubectl apply --server-side --force-conflicts -n streaming -f -
 
-# 3. Flink Kubernetes Operator (1.15.0) — CRD만 설치하고 오퍼레이터 본체를 빠뜨려
+# 3. Flink Kubernetes Operator (1.16.1) — CRD만 설치하고 오퍼레이터 본체를 빠뜨려
 # FlinkDeployment가 리컨실 없이 방치됐던 갭 수정 (E2E 실측). 웹훅 비활성으로 cert-manager 의존 회피
-log_info "Installing Flink Kubernetes Operator (helm, 1.15.0)..."
-fetch_verified https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/flink-kubernetes-operator-1.15.0-helm.tgz "${FETCH_DIR}/flink-kubernetes-operator-1.15.0-helm.tgz"
-helm upgrade --install flink-kubernetes-operator "${FETCH_DIR}/flink-kubernetes-operator-1.15.0-helm.tgz" \
-  --version 1.15.0 \
+log_info "Installing Flink Kubernetes Operator (helm, 1.16.1)..."
+fetch_verified https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.16.1/flink-kubernetes-operator-1.16.1-helm.tgz "${FETCH_DIR}/flink-kubernetes-operator-1.16.1-helm.tgz"
+helm upgrade --install flink-kubernetes-operator "${FETCH_DIR}/flink-kubernetes-operator-1.16.1-helm.tgz" \
+  --version 1.16.1 \
   --namespace streaming \
   --set webhook.create=false
 
-# 4. APISIX Ingress Controller CRDs — 컨트롤러 버전 태그(v1.8.0)의 전체 세트
-# master 브랜치는 이미 2.x(ADC 개편) 라인이라 1.8.0과 불일치하고, 일부만 설치하면
-# 컨트롤러 informer가 없는 CRD를 watch하다 캐시 sync에 영원히 실패해 라우트가
-# 하나도 반영되지 않는다 (라우트 0개·전 도메인 404로 실측)
-log_info "Installing APISIX Ingress Controller CRDs (full set, v1.8.0)..."
-APISIX_CRD_BASE="https://raw.githubusercontent.com/apache/apisix-ingress-controller/v1.8.0/samples/deploy/crd/v1"
-for crd in ApisixRoute ApisixUpstream ApisixTls ApisixClusterConfig ApisixConsumer ApisixGlobalRule ApisixPluginConfig; do
-  fetch_verified "${APISIX_CRD_BASE}/${crd}.yaml" "${FETCH_DIR}/${crd}.yaml"
-  kubectl apply -f "${FETCH_DIR}/${crd}.yaml"
+# 4. APISIX Ingress Controller CRDs — 컨트롤러 버전 태그(2.2.0)의 config/crd/bases 전체 세트(#757)
+# 2.x 컨트롤러는 ApisixRoute/Upstream/Tls/GlobalRule 외에도 GatewayProxy·ApisixPluginConfig·
+# BackendTrafficPolicy·HTTPRoutePolicy 등을 무조건 watch한다. 일부만 설치하면 1.x 때와 같이
+# informer 캐시 sync가 끝나지 않아 라우트가 하나도 반영되지 않는다 (1.8.0 시절 라우트 0개·전 도메인 404로 실측).
+# 차트(beluga-platform)의 GatewayProxy·IngressClass·Apisix* 리소스보다 먼저 있어야 한다.
+log_info "Installing APISIX Ingress Controller CRDs (full set, 2.2.0)..."
+APISIX_CRD_BASE="https://raw.githubusercontent.com/apache/apisix-ingress-controller/2.2.0/config/crd/bases"
+for crd in apisixroutes apisixupstreams apisixtlses apisixglobalrules apisixpluginconfigs apisixconsumers \
+  gatewayproxies backendtrafficpolicies httproutepolicies pluginconfigs consumers l4routepolicies; do
+  fetch_verified "${APISIX_CRD_BASE}/apisix.apache.org_${crd}.yaml" "${FETCH_DIR}/apisix.apache.org_${crd}.yaml"
+  kubectl apply --server-side --force-conflicts -f "${FETCH_DIR}/apisix.apache.org_${crd}.yaml"
 done
 
 log_info "Waiting for operators to become ready (webhook race 방지 — sleep 금지)..."

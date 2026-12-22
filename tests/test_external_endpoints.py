@@ -150,6 +150,11 @@ class ExtractionTest(unittest.TestCase):
         lifecycle = link.replace('runbooks/cdc-slot-wal-retention', 'certificate-lifecycle')
         self.assertEqual(self.hosts(rel, lifecycle), set())
         self.assertEqual(self.hosts(rel, lifecycle.replace('.md', '-ko.md')), {('github.com', 'pod-runtime')})
+        # D-ALERT-36: only the exact section anchor of the GitOps-state runbook is metadata.
+        gitops = link.replace('cdc-slot-wal-retention.md', 'gitops-state-recovery.md#symptoms-and-alerts')
+        self.assertEqual(self.hosts(rel, gitops), set())
+        self.assertEqual(self.hosts(rel, gitops.replace('#symptoms-and-alerts', '')), {('github.com', 'pod-runtime')})
+        self.assertEqual(self.hosts(rel, gitops.replace('#symptoms-and-alerts', '#other')), {('github.com', 'pod-runtime')})
         self.assertEqual(self.hosts('scripts/a.sh', coverage), {('github.com', 'host-install')})
         # The exception is only the declared annotation, never a fetch in that file
         # or a similarly named key in an executable/bootstrap source.

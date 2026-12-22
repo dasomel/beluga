@@ -206,6 +206,9 @@ Order: static first, then live after the sync and the restarts, then end to end.
      containers, discovery/JWKS and an LDAP-federated password grant through `https://sso.<baseDomain>` (and a wrong
      password rejected), every legitimate client directly or by a labelled stand-in, unlisted callers and unlisted
      egress dropped, the VictoriaMetrics `opa` scrape up.
+     The started-under-the-deny log check uses `scripts/common/log-scan.sh` as `tests/46` (#125): every network
+     failure fails, before or after Ready, except the helper's reviewed cold-start allowlist (only VictoriaMetrics
+     scrape timeouts, so nothing in iam is downgraded); a failed `kubectl logs` now fails the run.
   3. End to end: `tests/20` and `tests/22` (gateway SSO and the federated login), `tests/07` (Trino OAuth2 and OPA),
      `tests/30` (manager and Lakekeeper, OpenFGA authorization) and `tests/31-alerting-pipeline.sh`; then a browser login to ArgoCD, Airflow,
      Superset and Grafana through the gateway.

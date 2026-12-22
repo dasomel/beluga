@@ -175,7 +175,7 @@ Findings:
 ### 2.6 Catalog/governance layer: OpenMetadata
 
 - Optional and gated: `openmetadata.enabled: false` by default ([`values.yaml:58-59`](../gitops/charts/beluga-data/values.yaml#L58)); the template deploys server, OpenSearch and an OIDC login
-  with `DefaultAuthorizer` and admin principal `admin` (`11-openmetadata.yaml:1`, `:179-205`). **Live:** the `governance` namespace runs `openmetadata` and `opensearch` (1.13.3).
+  with `DefaultAuthorizer` and admin principal `admin` (`11-openmetadata.yaml:1`, `:179-205`). **Live:** the `governance` namespace runs `openmetadata` and `opensearch` (1.13.3, pre-refresh observation; pin is now 2.1.1/3.10.1 and not re-observed).
 - No repository artifact pushes classification, owner or tags to OpenMetadata (grep: only chart template, docs and version pins mention it; no script or job). `docs/data-standards.md` lists OpenMetadata integration as out of scope. What the live catalog contains was **not verified live** (no API token used).
 - Upstream: OpenMetadata documents auto-classification (`PII.Sensitive`, `PII.NonSensitive`) via a column-name scanner and, optionally, entity recognition over **sample data** [S3]. Its Trino connector page lists `Owners` and `Tags` as unsupported features [S4], so owners/tags are not read from Trino and must come from another path.
 

@@ -18,7 +18,7 @@ Related: [`docs/development.md`](development.md) (certificate inventory gate), [
 
 Issue #47 asks for a certificate lifecycle covering issuance, renewal, trust distribution, expiry monitoring and
 controlled replacement. Its Background states that `VERSIONS.md` lists cert-manager as not installed. **That is stale**:
-`VERSIONS.md:18` lists cert-manager 1.21.1, `scripts/gitops/01-argocd-bootstrap.sh:295-300` installs it, and three cert-manager pods
+`VERSIONS.md:18` lists cert-manager 1.21.3 (1.21.1 before #757), `scripts/gitops/01-argocd-bootstrap.sh:295-300` installs it, and three cert-manager pods
 were running on the live cluster (2.3). The remaining gaps are therefore operational (live evidence, alerting, CA rotation, non-cert-manager
 certificates), not "cert-manager is absent".
 
@@ -28,7 +28,7 @@ certificates), not "cert-manager is absent".
 
 | Area | Fact | Source |
 |---|---|---|
-| Installer | cert-manager v1.21.1 applied from a SHA-256-verified release manifest | [`01-argocd-bootstrap.sh:295-300`](../scripts/gitops/01-argocd-bootstrap.sh#L295-L300), [`VERSIONS.md:18`](../VERSIONS.md#L18) |
+| Installer | cert-manager v1.21.3 applied from a SHA-256-verified release manifest | [`01-argocd-bootstrap.sh:295-300`](../scripts/gitops/01-argocd-bootstrap.sh#L295-L300), [`VERSIONS.md:18`](../VERSIONS.md#L18) |
 | Issuer model | Self-signed bootstrap `ClusterIssuer` -> CA `Certificate` `beluga-internal-ca` (isCA, RSA 2048, duration 8760h, renewBefore 2920h) -> CA `ClusterIssuer` `beluga-internal-ca-issuer`. The file states that no external ACME issuer is needed | [`cert-manager-issuer.yaml:1-4`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L1-L4), [`:11-18`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L11-L18), [`:21-38`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L21-L38), [`:44-51`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L44-L51) |
 | Leaf certificates | Gateway wildcard, Trino coordinator (with PKCS12 keystore), OpenLDAP, and the Kafka OAuth trust certificate: all `duration: 2160h`, `renewBefore: 720h`, issuer `beluga-internal-ca-issuer` | [`apisix-gateway.yaml:247-265`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml#L247-L265), [`06-trino.yaml:124-150`](../gitops/charts/beluga-data/templates/06-trino.yaml#L124-L150), [`openldap.yaml:34-52`](../gitops/charts/beluga-platform/templates/openldap.yaml#L34-L52), [`03-strimzi-kafka.yaml:380-394`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L380-L394) |
 | Kafka OAuth trust certificate | Rendered only when `strimzi.oauthListener` is true | [`03-strimzi-kafka.yaml:373`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L373) (closing `end` at `:395`) |

@@ -2,7 +2,7 @@
 
 English | [한국어](cdc-slot-wal-retention-ko.md)
 
-Applies to Debezium 3.6.1.Final, CNPG 1.30.0 and PostgreSQL 17.6 (pins in
+Applies to Debezium 3.7.1.Final (the analysis below was written against 3.6.1.Final; #757 moved the pin and the 3.7 release notes list no PostgreSQL connector breaking change), CNPG 1.30.2 and PostgreSQL 18.7 (pins in
 [VERSIONS.md](../../VERSIONS.md)). This change was checked offline only; the incident
 observations below come from the preserved 2026-11-12 evidence, not a new live run.
 
@@ -88,7 +88,7 @@ loads `/kafka/config/log4j.properties`, rewrites `KAFKA_LOG4J_OPTS`, uses
 by editing that file. The [3.6 properties](https://github.com/debezium/container-images/blob/main/connect-base/3.6/log4j.properties)
 use **Log4j 1 properties syntax**, with stdout plus DailyRollingFileAppender.
 The mounted file avoids env-driven edits to a read-only mount. This source and the
-incident filenames/pattern agree; the actual pinned `quay.io/debezium/connect:3.6.1.Final`
+incident filenames/pattern agree; the actual pinned `quay.io/debezium/connect:3.7.1.Final`
 layers could not be inspected here (Docker socket denied, registry DNS unavailable).
 Do not infer its exact logging implementation/JAR version from the source branch.
 Before closing rollout, confirm the image's entrypoint/config contract, successful

@@ -37,19 +37,19 @@ function entry(serviceId: string, versionsMd: SupportMatrixEntry["versionsMd"], 
 }
 
 export const SUPPORT_MATRIX: readonly SupportMatrixEntry[] = [
-  entry("svc-trino", { row: "Trino" }, "483"),
-  entry("svc-airflow", { row: "Airflow" }, "3.3.0"),
-  entry("svc-iceberg", { row: "Lakekeeper" }, "v0.13.1"),
-  // Strimzi row: "KRaft 전용 (Kafka 4.3.0)".
-  entry("svc-kafka", { row: "Strimzi Kafka Operator", pattern: /\(Kafka (\d+\.\d+\.\d+)\)/g }, "4.3.0"),
-  // Beluga Flink row: base image "flink 1.20.0-scala_2.12-java17" is the Flink runtime the REST API reports.
-  entry("svc-flink", { row: "Beluga Flink", pattern: /\bflink (\d+\.\d+\.\d+)-scala_/g }, "1.20.0"),
+  entry("svc-trino", { row: "Trino" }, "484"),
+  entry("svc-airflow", { row: "Airflow" }, "3.4.0"),
+  entry("svc-iceberg", { row: "Lakekeeper" }, "v0.15.1"),
+  // Strimzi row: "KRaft 전용 (Kafka 4.3.2)".
+  entry("svc-kafka", { row: "Strimzi Kafka Operator", pattern: /\(Kafka (\d+\.\d+\.\d+)\)/g }, "4.3.2"),
+  // Beluga Flink row: base image "flink 2.3.1-scala_2.12-java17" is the Flink runtime the REST API reports (adopted in #757).
+  entry("svc-flink", { row: "Beluga Flink", pattern: /\bflink (\d+\.\d+\.\d+)-scala_/g }, "2.3.1"),
   entry("svc-superset", { row: "Superset" }, "6.1.0"),
-  // Kubernetes row version cell: "v1.36.6 (k3s v1.36.6+k3s1)"; the API server reports the first part.
-  entry("svc-kubernetes", { row: "Kubernetes", pattern: /\| (v\d+\.\d+\.\d+) \(k3s /g }, "v1.36.6"),
+  // Kubernetes row version cell: "v1.36.7 (k3s v1.36.7+k3s1)"; the API server reports the first part.
+  entry("svc-kubernetes", { row: "Kubernetes", pattern: /\| (v\d+\.\d+\.\d+) \(k3s /g }, "v1.36.7"),
   // svc-observability has no live endpoint; it maps to Grafana, the first workload the Kubernetes
   // adapter reads. VictoriaMetrics (also in the stack) is not covered by this entry.
-  entry("svc-observability", { row: "Grafana" }, "13.3.0"),
+  entry("svc-observability", { row: "Grafana" }, "13.3.2"),
 ];
 
 export function supportEntryFor(serviceId: string, matrix: readonly SupportMatrixEntry[] = SUPPORT_MATRIX): SupportMatrixEntry | undefined {

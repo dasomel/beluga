@@ -19,7 +19,7 @@ export interface ParsedVersion {
 //   [v|V] MAJOR[.MINOR[.PATCH]] [FLAVOUR | PRERELEASE] [+BUILD]
 // - No fourth numeric part ("1.20.0.5") and no trailing junk ("1.20.0 junk").
 // - FLAVOUR: packaging suffixes taken from the real VERSIONS.md tags; they compare equal to the
-//   core version: -python3.11 (Airflow), -scala_2.12[-java17] (Flink), -static (OPA),
+//   core version: -python3.14 (Airflow), -scala_2.12[-java17] (Flink), -static (OPA),
 //   -debian (APISIX), .Final (Debezium).
 // - PRERELEASE: an explicit list of pre-release markers (rc, alpha, beta, a, b, pre, preview, dev,
 //   snapshot, m, each optionally followed by digits, with "." or "-" separators) or a numeric

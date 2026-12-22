@@ -25,7 +25,8 @@ metadata:
     argocd.argoproj.io/sync-wave: "-1"
 spec:
   instances: 1
-  imageName: "ghcr.io/cloudnative-pg/postgresql:17.6@sha256:30b304a2e300ed80b6d1b740e4369e9b0f25599fb518de78c01fd9f25531791b"
+  # #757: same PostgreSQL 18.7 system-variant pin as postgres-main (beluga-data 02-cnpg.yaml explains the variant choice).
+  imageName: "ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:c3c5892ccc22ed7767e3ba27dedfe6befe460d4b2a8aaa4b0371c1041b2dc701"
   # D-ES-CNPG-1: scratch-data 실측 57Mi보다 넉넉한 1Gi + 로그/쓰기 계층 256Mi.
   # shared_buffers 재정의 없음(PG 기본 128MB); shm은 컨테이너 메모리 상한까지 허용해
   # 병렬 쿼리의 동적 공유 메모리가 작은 /dev/shm 상한으로 먼저 ENOSPC 나지 않게 한다.
@@ -179,7 +180,7 @@ spec:
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       containers:
         - name: migrate
-          image: ghcr.io/cloudnative-pg/postgresql:17.6@sha256:30b304a2e300ed80b6d1b740e4369e9b0f25599fb518de78c01fd9f25531791b
+          image: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:c3c5892ccc22ed7767e3ba27dedfe6befe460d4b2a8aaa4b0371c1041b2dc701
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

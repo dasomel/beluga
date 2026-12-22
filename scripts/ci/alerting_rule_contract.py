@@ -85,7 +85,7 @@ def validate_rule_inputs(data, selectors, jobs):
             missing.get('for') == '15m' and missing.get('labels', {}).get('severity') == 'warning',
             'memory input absence rule missing or drifted')
     restart = pipeline_rules['ContainerRestartingFrequently']
-    require(restart['expr'] == 'changes(container_start_time_seconds{job="kubelet-resource",pod=~"(apisix|apisix-ingress-controller|apisix-etcd|manager-domain-api|manager-web|vmalert|alertmanager|grafana|keycloak|opa|openfga|openldap|debezium-connect|lakekeeper|trino-coordinator|trino-worker|opensearch|openmetadata|airflow-webserver|superset|clickstream-gen|shop-gen|seaweedfs-backup-sync)-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+|(victoria-metrics|seaweedfs|seaweedfs-backup-copy)-[0-9]+"}[30m]) >= 3' and
+    require(restart['expr'] == 'changes(container_start_time_seconds{job="kubelet-resource",pod=~"(apisix|apisix-ingress-controller|manager-domain-api|manager-web|vmalert|alertmanager|grafana|keycloak|opa|openfga|openldap|debezium-connect|lakekeeper|trino-coordinator|trino-worker|opensearch|openmetadata|airflow-webserver|superset|clickstream-gen|shop-gen|seaweedfs-backup-sync)-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+|(victoria-metrics|seaweedfs|seaweedfs-backup-copy)-[0-9]+"}[30m]) >= 3' and
             restart['for'] == '5m' and restart['labels']['severity'] == 'warning', 'container restart drift')
     require(pipeline_rules['FlinkNoRunningJobs']['expr'] ==
             'up{job="flink"} == 0 or absent(flink_jobmanager_numRunningJobs{job="flink"}) '
@@ -114,6 +114,30 @@ def validate_rule_inputs(data, selectors, jobs):
             pipeline_rules['FlinkJobMissing']['for'] == '10m' and
             pipeline_rules['FlinkJobMissing']['labels']['severity'] == 'critical',
             'FlinkJobMissing rule drift')
+    validate_argocd_rules(pipeline_rules)
+
+
+# D-ALERT-36 (#14): exact expression, window and severity per ArgoCD Application alert. No Application name is
+# matched (Kakao and later profiles run their own); `max by (namespace, name, project)` keeps the `for` timer
+# across changes of operation, autosync_enabled and the other status label. Progressing and Suspended stay excluded.
+ARGOCD_RULES = {
+    'ArgoCDAppOutOfSync': (
+        'max by (namespace, name, project) (argocd_app_info{job="argocd-application-controller",sync_status!="Synced"}) == 1',
+        '30m', 'warning'),
+    'ArgoCDAppUnhealthy': (
+        'max by (namespace, name, project) '
+        '(argocd_app_info{job="argocd-application-controller",health_status=~"Degraded|Missing|Unknown"}) == 1',
+        '15m', 'warning'),
+}
+
+
+def validate_argocd_rules(pipeline_rules):
+    for name, (expr, window, severity) in ARGOCD_RULES.items():
+        rule = pipeline_rules.get(name, {})
+        require(rule.get('expr') == expr and rule.get('for') == window and
+                rule.get('labels', {}).get('severity') == severity, f'{name} rule drift')
+        require('{{ $labels.name }}' in rule.get('annotations', {}).get('summary', ''),
+                f'{name} summary must name the Application')
 
 
 # D-ALERT-35 (#47): exact expression, window and severity per certificate alert. The 1h grace and the 7d floor

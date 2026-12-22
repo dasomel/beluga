@@ -43,8 +43,8 @@ D-SHOP-3 retries DB outages, missing schema and asynchronous credential/grant se
 with capped exponential backoff, then exits 1 after seven consecutive failures
 so `ContainerRestartingFrequently` can report persistent failures. Invalid numeric configuration exits 2. Error logs
 omit connection diagnostics and secrets. Script checksums trigger rollout on changes.
-Runtime pip installation retries with backoff, using pinned `psycopg2-binary==2.9.10`
-in a bounded emptyDir on the existing `python:3.12-slim` image. These are version pins,
+Runtime pip installation retries with backoff, using pinned `psycopg2-binary==2.9.13`
+in a bounded emptyDir on the existing `python:3.14.10-slim` image. These are version pins,
 not verified package hashes or image digests. D-SHOP-5 reserves 32Mi ephemeral storage
 and limits it to 384Mi (32Mi libraries + 128Mi temporary files + 224Mi logs/layer),
 without claiming measured consumption.

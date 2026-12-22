@@ -30,7 +30,7 @@ const testServices: Service[] = [
     id: 'svc-trino',
     name: 'Trino',
     type: 'trino',
-    version: '483',
+    version: '484',
     status: 'healthy',
     endpoint: 'https://trino.local.beluga.internal',
     capabilities: ['query.execute', 'catalog.list', 'schema.browse'],
@@ -95,7 +95,7 @@ describe('ServicesView', () => {
     expect(html).toContain('svc-trino');
     expect(html).toContain('query.execute');
     expect(html).toContain(tEn.services.capabilityCategories.query);
-    expect(html).toContain('483');
+    expect(html).toContain('484');
     expect(html).toContain(tEn.services.openUi);
     expect(html).toContain('https://trino.local.beluga.internal');
     expect(html).toContain(tEn.services.namespaceLabel);

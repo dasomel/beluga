@@ -16,7 +16,7 @@
 ## 소유권과 공존
 
 부트스트랩(`scripts/gitops/01-argocd-bootstrap.sh`)이 네임스페이스를 만들고 고정된 업스트림 `install.yaml`(`VERSIONS.md`,
-`configs/upstream-artifacts.sha256`)로 ArgoCD v3.5.0을 설치한다. `beluga-platform`은 이미 그 안에 매니저의 get 전용
+`configs/upstream-artifacts.sha256`)로 ArgoCD v3.6.4를 설치한다. `beluga-platform`은 이미 그 안에 매니저의 get 전용
 Role/RoleBinding(`manager.yaml`, D-MSSO-16)을 렌더하므로, 이 네임스페이스의 Beluga 정책도 같은 차트의
 `argocd.ciliumPolicies`(기본 `true`) 아래 둔다. 워크로드는 부트스트랩 소유로 남고 정책만 GitOps 관리(selfHeal 적용)다.
 이 갭을 고정하던 게이트는 `check-k8s-security-baseline.py`의 `EXTRA_DEFAULT_DENY_BASELINE`(SE-012)이었고, `argocd`를 거기서
@@ -231,7 +231,7 @@ kubectl -n argocd get application beluga-root beluga-platform -o jsonpath='{rang
 `configs/upstream-artifacts.sha256`과 대조한 뒤 다시 적용한다:
 
 ```bash
-URL=https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.0/manifests/install.yaml
+URL=https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.4/manifests/install.yaml
 curl -fsSL "${URL}" -o /tmp/argocd-install.yaml
 grep -F "${URL}" configs/upstream-artifacts.sha256   # 비교: shasum -a 256 /tmp/argocd-install.yaml
 python3 -c 'import sys; d=open(sys.argv[1]).read().split("\n---\n"); print("\n---\n".join(x for x in d if "\nkind: NetworkPolicy\n" in "\n"+x+"\n"))' \

@@ -1,6 +1,45 @@
 # 서비스 수준 모니터링, 알림 및 인시던트 대응 커버리지 (제안)
 
 
+## ArgoCD Application 경보 (2026-12-21, #14)
+
+규칙 28개(그룹 4개), scrape job은 그대로 14개: `rules/pipeline.yml`에 규칙 두 개 추가. scrape job·컴포넌트·RBAC·네트워크
+변경 없음. [GitOps 드리프트 제어](gitops-drift-control-ko.md) 4.2의 탐지 계층 1을 구현한다.
+
+- **D-ALERT-36:** `argocd_app_info`는 이미 스크레이프되고 있었지만(job `argocd-application-controller`, `argocd-metrics:8082`)
+  이를 쓰는 규칙이 없었다. `ArgoCDAppOutOfSync`(warning, `for: 30m`)는 Application이 `Synced`가 아닐 때(`OutOfSync` 또는
+  `Unknown`), `ArgoCDAppUnhealthy`(warning, `for: 15m`)는 헬스가 `Degraded`, `Missing`, `Unknown`일 때 발생한다. 둘 다 새 절
+  [GitOps 상태 복구: 증상과 경보](runbooks/gitops-state-recovery-ko.md)(경보 링크는 영문판 `#symptoms-and-alerts`)로 연결된다.
+  - *Application 이름 없음.* 선택자는 `job`만 거르므로 Kakao Application과 이후의 것도 포함된다. `tests/31`은 이름이 아니라
+    라이브 Application마다(`kubectl get applications -A`로 읽음) 시리즈 하나를 요구한다.
+  - *Application별 집계.* ArgoCD v3.5.0은 info 메트릭에 `autosync_enabled`, `repo`, `dest_server`, `dest_namespace`,
+    `sync_status`, `health_status`, `operation`을 레이블로 붙인다(v3.5.0의 `controller/metrics/metrics.go`). 따라서 동기화
+    재시도(`operation`이 빈 값과 `sync` 사이를 오감), break-glass 일시 중지(`autosync_enabled`가 바뀜), `Progressing` 깜빡임은
+    새 시리즈를 만들어 `for` 타이머를 다시 시작시킨다. 라이브에서는 2026-12-18 이후 Application 3개에 시리즈 12개였다. 그래서 두
+    규칙은 `max by (namespace, name, project) (...) == 1`을 쓴다. `namespace`는 Application의 네임스페이스(`argocd`)이며
+    Alertmanager의 `alertname, namespace` 그룹화도 유지된다.
+  - *헬스 값.* v3.5.0(`gitops-engine/pkg/health/health.go`)은 `Healthy`, `Progressing`, `Suspended`, `Degraded`, `Missing`,
+    `Unknown`을 내고 동기화 상태는 `Synced`, `OutOfSync`, `Unknown`이다. `Progressing`은 제외한다(모든 롤아웃과 훅이 거치며 라이브에서
+    최대 1.5분). `Suspended`도 제외한다(의도적 일시 중지). 멈춘 롤아웃은 progress deadline이 지나면 결국 `Degraded`가 된다.
+  - *심각도: warning, Degraded 포함.* critical은 직접 신호가 있는 데이터 손실이나 계층 중단에 쓴다(`FlinkNoRunningJobs`,
+    `FlinkCheckpointsStalled`, `CertificateExpiringSoon`, `NodeMemoryLow` <10%). Application 헬스는 차트 전체의 집계라서 준비되지 않은
+    선택 컴포넌트 하나만으로 `beluga-data`가 `Degraded`가 되고, 드리프트 제어 4.1은 Degraded 헬스를 tolerated(보고만)로 분류한다.
+    같은 장애의 컴포넌트 경보가 계층 맥락과 함께 critical을 담당하므로 ArgoCD critical 단계는 중복이다. 탈출구: 실측 에피소드 뒤
+    critical 단계 추가.
+  - *창.* 30m은 조정 주기(기본 3분) 여러 번과 재시도를 덮는다. 15m은 기존 `NodeMemoryMetricsMissing`, 인증서 유예 창과 같다.
+  - *비용.* 자동 동기화를 30분 넘게 멈추는 승인된 break-glass는 `beluga-root`와 멈춘 자식에 `ArgoCDAppOutOfSync`를 발생시킨다(예상된
+    것이며 런북은 기록에 적고 만료까지 silence하라고 한다). application controller가 다운되면 시리즈가 사라져 두 규칙 모두 발생하지
+    않고 `ScrapeTargetDown`만 덮는다(`absent()` 규칙은 ArgoCD 메트릭이 없는 모든 프로필에서 발생하므로 두지 않음). 삭제된
+    Application도 조용하다.
+- **증거.** 2026-12-21 Vagrant 클러스터에서 VictoriaMetrics로 레이블을 읽기 전용 실측(`name`, `namespace=argocd`, `project=default`,
+  `sync_status`, `health_status`, `autosync_enabled`, `operation`, `dest_namespace`, `dest_server`, `repo`): `beluga-root`,
+  `beluga-platform`, `beluga-data` 모두 `Synced`/`Healthy`, 두 식 모두 시리즈 없음. 저장된 이력(2026-12-18 15:15Z 재구축 이후)을
+  30초 간격으로 재생: `Synced` 아닌 에피소드 6.0, 1.0, 1.0, 4.5, 4.5분(마지막 둘은 2026-12-20 break-glass 훈련)이라 30분에 닿은 것이
+  없고, `Degraded`/`Missing`/`Unknown` 샘플은 전혀 없으며 `Progressing`만 최대 1.5분. 정적: `check-alerting-pipeline.py`(job 필터, 두
+  제외, 집계, 창, 심각도, 런북 앵커, summary에 대한 self-test 변형), `tests/test_alerting_pipeline_contract.py`,
+  `tests/test_external_endpoints.py`. **아직 라이브 아님:** 규칙은 머지와 `beluga-platform` ArgoCD 동기화 뒤에만 적재되며, 그 뒤
+  `tests/31`은 규칙 28개를 기대한다. 발생은 검증되지 않았다.
+
 ## 인증서 경보 (2026-12-08, #47)
 
 규칙 26개(그룹 4개), scrape job은 그대로 14개: 규칙 파일 하나 추가. scrape job·컴포넌트·RBAC·네트워크 변경 없음.
@@ -308,7 +347,7 @@ Date를 읽고 미래 heartbeat/시차를 거부해야 한다. 별도 승인된 
 
 | 계층 | 신호 (알림 조건) | 메트릭 / 소스 | 심각도 (선택지) |
 |---|---|---|---|
-| GitOps | Application이 N분 동안 `Synced`가 아니거나 `Healthy`가 아님 | `argocd_app_info{sync_status,health_status,name}` [S3] | warning, `Degraded`이면 critical |
+| GitOps | Application이 30분 동안 `Synced`가 아님(`ArgoCDAppOutOfSync`) 또는 15분 동안 헬스 `Degraded`/`Missing`/`Unknown`(`ArgoCDAppUnhealthy`, D-ALERT-36, [런북](runbooks/gitops-state-recovery-ko.md)) | `argocd_app_info{job="argocd-application-controller"}` [S3], `max by (namespace, name, project)`로 집계 | warning(둘 다; Degraded도 warning, [D-ALERT-36](#argocd-application-경보-2026-12-21-14) 참고) |
 | GitOps 드리프트 | 비인가 드리프트 보고됨 | `make drift-live` JSON ([GitOps 드리프트 제어](gitops-drift-control-ko.md) 참고) | warning |
 | PostgreSQL | 인스턴스 다운. 복제 지연. **최근 성공한 백업 없음 / 복구 지점 없음** | `cnpg_collector_up`, `cnpg_pg_replication_lag`, `cnpg_collector_last_failed_backup_timestamp`, `cnpg_collector_last_available_backup_timestamp` (포트 9187, PodMonitor는 수동 생성) [S4]. Barman Cloud Plugin(manager-db, D-BCP-3 이후 postgres-main)에서는 백업 메트릭이 `barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp`, `..._last_available_backup_timestamp`, `..._first_recoverability_point`다(플러그인 v0.16.0 `web/docs/observability.md`, 아직 스크레이프하지 않음) | critical (다운, 백업 오래됨) |
 | Kafka | 브로커/컨트롤러 다운, under-replicated 파티션, 컨슈머 랙(CDC) | `metricsConfig`(JMX exporter 또는 Strimzi Metrics Reporter)와 Strimzi 예시 규칙 필요 [S5]. 메트릭 이름: 확인 | critical / warning |
@@ -382,7 +421,7 @@ Date를 읽고 미래 heartbeat/시차를 거부해야 한다. 별도 승인된 
 |---|---|---|
 | T1 | 메트릭 스택(ArgoCD Application)과 null receiver를 가진 Alertmanager를 배포한다 | `kubectl get prometheusrules`가 동작하고 타깃이 up |
 | T2 | Kafka, Flink, CNPG 메트릭을 노출한다(PodMonitor) | 각각에 대해 타깃이 나열됨 |
-| T3 | 규칙: CNPG 백업 오래됨, ArgoCD 미동기화, 인증서, 파드 재시작 | 규칙이 로드되고 강제 장애에서 발화함 |
+| T3 | 규칙: CNPG 백업 오래됨, ArgoCD 미동기화(완료: D-ALERT-36), 인증서(완료: D-ALERT-35), 파드 재시작 | 규칙이 로드되고 강제 장애에서 발화함 |
 | T4 | `docs/runbooks/` 골격과 어노테이션 링크 | 모든 규칙에 런북 URL이 있는지 CI 검사 |
 | T5 | `scripts/ops/health-report.py` | 두 번 실행해도 출력이 반복 가능 |
 | T6 | 통제된 장애 훈련(5절) | 계층별 증적 파일 1개 |
@@ -400,7 +439,7 @@ Date를 읽고 미래 heartbeat/시차를 거부해야 한다. 별도 승인된 
 [영문 증거 절](monitoring-alerting-coverage.md#2026-11-12-update-emptydir-and-ephemeral-storage-bounds-403)을 본다.
 
 Airflow home 2,009,600KiB는 `/home/airflow` 설치본 포함 볼륨 전체 값이며 로그 크기로
-단정하지 않는다. `/opt/airflow/logs`와 `/home/airflow/logs`에 공식 3.3.0 이미지
+단정하지 않는다. `/opt/airflow/logs`와 `/home/airflow/logs`에 공식 3.4.0 이미지
 `/clean-logs`(3일 보존·15분 간격)를 기동한다. 로그 burst/열린 파일은 상한을 넘겨 단일
 LocalExecutor 파드를 퇴거시키고 태스크를 중단할 수 있다. 확인한 것은 소스·정적 렌더·문법이며
 실제 로그 정리·퇴거·복구는 라이브 미검증이다. **자동 수집/경보 평가/알림 파이프라인은 여전히 없다.**

@@ -4,7 +4,7 @@ English | [한국어](lineage-and-metadata-quality-ko.md)
 
 Refs issue #19 ("Establish data lineage and metadata quality controls").
 
-> **Status: PROPOSAL, partly implemented** (see [Implemented](#implemented-2026-12-08-l1-declared-lineage-and-steward-d-pii-3) and [L1b](#implemented-2026-12-08-l1b-declared-edges-verified-against-the-sources-d-pii-4)).
+> **Status: PROPOSAL, partly implemented** (see [Implemented](#implemented-2026-12-08-l1-declared-lineage-and-steward-d-pii-3), [L1b](#implemented-2026-12-08-l1b-declared-edges-verified-against-the-sources-d-pii-4) and [task 2](#implemented-2026-12-21-task-2-static-governance-report)).
 > The proposal sections changed no manifest, DAG, script, policy or `VERSIONS.md` value. Repository statements carry a `file:line` read at commit `9f74c2b`. "Live" statements were read with
 > read-only `kubectl` on 2026-10-07; other runtime facts are marked **not verified live**. External facts cite `[S#]`
 > (see [Sources](#sources), accessed 2026-10-07); where upstream is silent the text says **no official recommendation**
@@ -26,7 +26,7 @@ proposal, kept as the record; its "current state" and "five tables" statements d
   neither `root` nor `derived_from` (or both), a transport whose `name` is not an exact quoted token or `name:`/`topicName:` value in its `evidence` file, a dbt-registered id that is not `iceberg.<+schema>.<model>`, and on the
   PII propagation rule of [`pii-classification-enforcement.md`](pii-classification-enforcement.md) (Implemented section).
   Self-test fixtures cover each case.
-- Not done: `layer`, the governance report (task 2), any runtime or OpenMetadata lineage (L2, L3), and any link to the static column-lineage report of #88 ([`column-lineage.md`](column-lineage.md), a first L4 slice for Flink SQL), which the propagation check does not read.
+- Not done: `layer`, the governance report (task 2, since done: [below](#implemented-2026-12-21-task-2-static-governance-report)), any runtime or OpenMetadata lineage (L2, L3), and any link to the static column-lineage report of #88 ([`column-lineage.md`](column-lineage.md), a first L4 slice for Flink SQL), which the propagation check does not read.
   Evidence grade: static.
 
 ## Implemented (2026-12-08): L1b declared edges verified against the sources (D-PII-4)
@@ -233,6 +233,38 @@ by `89d2900` and every earlier commit; a YAML snapshot in a property file, accep
 commit; a `.SQL` model and a `.YML` snapshot, accepted by `27c7bf6` and every earlier commit), and a registered production seed passes only as a root.
 Evidence grade: static.
 
+## Implemented (2026-12-21): task 2, static governance report
+
+Follow-up task 2 is done as a **static** report. `scripts/ci/check-governance-report.py` generates
+[`docs/generated/governance-report.json`](generated/governance-report.json). Every output value derives only from
+[`policies/data-standards.yaml`](../policies/data-standards.yaml) and `contracts/*.json`; no value is hand-kept. Generation
+also reads the transport `evidence` files, but only to validate them (through `lineage_errors`), not as report content.
+
+- One entry per registry id (all eight tables and six transports, sorted by id): `kind`, `owner`, `steward`,
+  `classification`, `retention`, `freshness_target` (the registry `freshness`), `freshness_status: not-measured` and
+  `column_count`. Transports declare no owner, steward, retention, freshness or columns in the registry, so those are `null`.
+- `lineage`: `root` (the declared reason, if any), direct `derived_from`, the transitive `upstream` set and its
+  `upstream_roots`, and direct `downstream`. The chain `postgres.public.orders -> kafka.cdc.shop.public.orders ->
+  flink.cdc_orders -> iceberg.lake.orders -> iceberg.silver_shop.orders -> iceberg.gold_shop.daily_revenue` resolves, with
+  `postgres.public.orders` as the only root of `gold_shop.daily_revenue`.
+- `contracts`: ODCS `id`, `name`, `version`, `status` and path of every contract whose `beluga.registry` names the entry
+  (read with `contract_registry_id` of `check-data-contracts.py`).
+- `inputs`: SHA-256 of the registry and every contract, so any edit to them (even a comment) makes the committed report stale.
+- Fails closed: the registry parser and the lineage checks of `check-data-standards.py` (`load_policy`, `lineage_errors`:
+  undeclared id, cycle, missing `root`/`derived_from`, transport evidence) are reused through `importlib`, and any error
+  stops generation; a contract with no `beluga.registry`, an unknown id or a transport id fails. `--check` (in
+  `make validate`, next to the column-lineage check) fails when the committed file is missing or differs from a fresh
+  render (sorted keys, stable ordering). Regenerate with `python3 scripts/ci/check-governance-report.py --output docs/generated/governance-report.json`.
+- Tests: `tests/test_governance_report.py` (in `make validate`) on temporary copies: every registry id is reported, the chain
+  above resolves, a contract with an unknown or missing registry link fails, a registry edit makes `--check` fail until
+  regenerated, an undeclared `derived_from` id and a cycle are surfaced, and the output is byte-identical across runs and
+  checkout paths.
+
+Evidence grade: **static** (declared metadata). It does **not** prove runtime lineage (what the jobs actually read and
+write, L2/L3), freshness (the status is always `not-measured`; measurement is task 4), schema drift against Lakekeeper
+(task 3) or consumers (no downstream reader outside the registry is known to it). It is not yet attached to the release
+evidence, and "last schema check" from section 4.6 is not included.
+
 Related: [`medallion-architecture.md`](medallion-architecture.md) (sections 5.1, 5.2, 6), [`data-standards.md`](data-standards.md),
 [`data-lifecycle-policy.md`](data-lifecycle-policy.md) (section 2.6, catalog metadata), [`pii-classification-enforcement.md`](pii-classification-enforcement.md),
 [`data-quality-framework.md`](data-quality-framework.md), [`data-contract-standard.md`](data-contract-standard.md).
@@ -268,7 +300,7 @@ Related: [`medallion-architecture.md`](medallion-architecture.md) (sections 5.1,
 
 ### 2.3 Catalog layer: OpenMetadata
 
-- Optional (`openmetadata.enabled: false` default, `values.yaml:58-59`; on only for 48 GB+ profiles per `README.md:65,78-79`). **Live:** `openmetadata` and `opensearch` (1.13.3) run in namespace `governance`; no pod whose name contains `ingest` exists in any namespace.
+- Optional (`openmetadata.enabled: false` default, `values.yaml:58-59`; on only for 48 GB+ profiles per `README.md:65,78-79`). **Live:** `openmetadata` and `opensearch` (1.13.3, pre-refresh observation; pin is now 2.1.1/3.10.1 and not re-observed) run in namespace `governance`; no pod whose name contains `ingest` exists in any namespace.
 - No ingestion workflow, lineage workflow or classification sync is defined in the repository (`11-openmetadata.yaml` deploys server, search, OIDC login and network policies only). Whether the live catalog holds any entity was **not verified live** (no API token used).
 - Lakekeeper is the Iceberg REST catalog and the authority for table existence and schema (`06-trino.yaml:10-16`, Flink `CREATE CATALOG lakekeeper`). OpenMetadata would be a second copy of that metadata; none is synchronised today.
 
@@ -278,8 +310,8 @@ Related: [`medallion-architecture.md`](medallion-architecture.md) (sections 5.1,
 |---|---|---|
 | OpenMetadata lineage generation | Query-log lineage workflow, view lineage during ingestion, manual lineage in the UI, dbt, CSV query logs; supported services on that page: BigQuery, Snowflake, MSSQL, Redshift, Clickhouse, PostgreSQL, Databricks [S1] | Trino and Iceberg are **not on that list**; the Trino connector page separately lists `Lineage` and `Column-level Lineage` but not how they are obtained [S2]. Verify on a test run before relying on either |
 | OpenMetadata OpenLineage connector | Consumes OpenLineage events from Kafka or Kinesis; integrated with OpenLineage up to 1.7.0; Airflow and Spark configurations documented; Flink not mentioned; no pipeline status, owner or tag support [S3] | A usable runtime path exists for Airflow events; none documented for Flink |
-| OpenLineage for Flink | Flink 1.x integration "does not support Flink SQL"; Flink 2.x uses Flink's native lineage interfaces (FLIP-314), needs no job-code change and supports Flink SQL [S4] | Beluga runs Flink 1.20 and keeps it because 2.x connectors are not available (`VERSIONS.md:34,50`); its jobs are SQL. Runtime OpenLineage from Flink is therefore **not available** with the documented 1.x integration |
-| OpenLineage for Airflow | Native provider for Airflow 2.7+ [S5] | Beluga uses Airflow 3.3.0 (`VERSIONS.md:36`); support for 3.x is **not stated on the page read**; and the only DAG is maintenance, which produces no data lineage |
+| OpenLineage for Flink | Flink 1.x integration "does not support Flink SQL"; Flink 2.x uses Flink's native lineage interfaces (FLIP-314), needs no job-code change and supports Flink SQL [S4] | Beluga moved to Flink 2.3.1 in #757 (the 2026-10 assessment kept 1.20 because 2.x connectors were not yet available); its jobs are SQL. Whether Flink 2.x native lineage can be used here (OpenLineage/Marquez wiring) has not been assessed and nothing is deployed |
+| OpenLineage for Airflow | Native provider for Airflow 2.7+ [S5] | Beluga uses Airflow 3.4.0 (`VERSIONS.md:36`); support for 3.x is **not stated on the page read**; and the only DAG is maintenance, which produces no data lineage |
 | Iceberg freshness source | Trino exposes `"<table>$snapshots"` with `committed_at`, `snapshot_id`, `parent_id`, `operation`, `summary` [S6] | Freshness can be computed from the catalog without new infrastructure |
 
 ## 3. Gaps vs the acceptance criteria
@@ -312,8 +344,8 @@ The same fields feed the data contract; the contract must not redefine them.
 ### 4.2 Lineage
 
 - **L1, declared lineage (first deliverable).** `derived_from` per table plus a small `transport_sources` list (Kafka topics and Flink job names as non-dataset nodes). A static check verifies every referenced id exists. This gives table-level lineage for every registered table without runtime tooling and works with Flink 1.20 SQL. **Implemented (D-PII-3)** for all eight registered tables (the original proposal counted five), with a cycle check.
-- **L2, catalog visibility.** A reconcile job pushes L1 edges to OpenMetadata when it is enabled (via its lineage API or the UI-supported path; the API endpoint is **not documented on the page read** [S1] and must be confirmed against 1.13.3 before implementation).
-- **L3, runtime events (optional).** Airflow OpenLineage provider to OpenMetadata's OpenLineage connector, only after Airflow 3.3.0 support is confirmed [S3, S5]. Flink runtime lineage waits for a Flink version with SQL support [S4].
+- **L2, catalog visibility.** A reconcile job pushes L1 edges to OpenMetadata when it is enabled (via its lineage API or the UI-supported path; the API endpoint is **not documented on the page read** [S1] and must be confirmed against 2.1.1 before implementation).
+- **L3, runtime events (optional).** Airflow OpenLineage provider to OpenMetadata's OpenLineage connector, only after Airflow 3.4.0 support is confirmed [S3, S5]. Flink runtime lineage waits for a Flink version with SQL support [S4].
 - **L4, column-level lineage:** out of scope here (issue #88).
 - Medallion alignment: layer ids and `_batch_id`/snapshot-id evidence from medallion section 6 attach to L1 edges once Bronze exists.
 
@@ -354,7 +386,7 @@ A read-only generated report (JSON, attached to the release evidence like other 
 | Add a column to a test Iceberg table | live | drift check reports additive warning; drop column reports failure |
 | Stop the Flink job for a test table | live | freshness status becomes stale after the declared target plus grace |
 | Delete a test table in Lakekeeper | live | reported as stale registry entry; OpenMetadata orphan reported (if enabled) |
-| Representative lineage `postgres.public.customers -> iceberg.lake.customers` | static plus OpenMetadata (if enabled) | edge present in the report and in the catalog |
+| Representative lineage `postgres.public.customers -> iceberg.lake.customers` | static plus OpenMetadata (if enabled) | edge present in the report and in the catalog (**report part implemented**, task 2; catalog not) |
 
 ## Owner decisions remaining
 
@@ -363,7 +395,7 @@ A read-only generated report (JSON, attached to the release evidence like other 
 | D1 | Accept declared (Git) lineage as the first deliverable | Yes; runtime lineage later |
 | D2 | Authority for lineage if Git and OpenMetadata differ | Git |
 | D3 | Freshness alert grace beyond the declared `PT5M` | No official recommendation; owner picks |
-| D4 | Pursue Airflow OpenLineage on Airflow 3.3.0 | Only after provider support is confirmed |
+| D4 | Pursue Airflow OpenLineage on Airflow 3.4.0 | Only after provider support is confirmed |
 | D5 | Orphan OpenMetadata entities: report only or remove | Report only |
 | D6 | Is OpenMetadata required in every profile for this issue | No; the report works without it |
 | D7 | Create a new read-only Trino principal for the live drift and freshness checks (`information_schema`, `$snapshots` only) | Yes, as a dedicated role never derived from `engineers`; share it with the quality runner role only if the quality document's D2 is also approved |
@@ -371,12 +403,12 @@ A read-only generated report (JSON, attached to the release evidence like other 
 ## Follow-up implementation tasks (ordered)
 
 1. **Done except `layer` (D-PII-3).** Add `steward`, `layer`, `derived_from`, `transport_sources` to the registry and checker. Test: negative fixtures fail.
-2. Generate the governance report from the registry (owner, classification, lineage, freshness target). Test: report lists all five tables.
+2. **Done (2026-12-21, static).** Generate the governance report from the registry (owner, classification, lineage, freshness target). Test: report lists every registry id (eight tables, six transports).
 3. Live schema-drift check through Trino `information_schema`. Test: add/drop column cases above.
 4. Freshness check from `$snapshots` with `operation` filter. Test: stopped-job case.
 5. Three-way reconciliation report. Test: deleted-table case.
-6. OpenMetadata reconcile job (labels, owner, steward, lineage edges) when enabled. Test: edge visible in 1.13.3.
-7. Evaluate Airflow OpenLineage provider support on Airflow 3.3.0. Test: a sample DAG event arrives in OpenMetadata.
+6. OpenMetadata reconcile job (labels, owner, steward, lineage edges) when enabled. Test: edge visible in 2.1.1.
+7. Evaluate Airflow OpenLineage provider support on Airflow 3.4.0. Test: a sample DAG event arrives in OpenMetadata.
 
 ## Sources
 

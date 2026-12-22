@@ -30,14 +30,14 @@ SPEC.loader.exec_module(pin)
 VERSIONS = (ROOT / "VERSIONS.md").read_text(encoding="utf-8")
 LOCK = (ROOT / "configs/upstream-artifacts.sha256").read_text(encoding="utf-8")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-BUSYBOX = "busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662"
-SEAWEED = "docker.io/chrislusf/seaweedfs:4.41@sha256:43b768cd62b00d132439cda881b93fd1adebf1b315e996e794087743821d771d"
+BUSYBOX = "busybox:1.38@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"
+SEAWEED = "docker.io/chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f"
 PLUGIN = "ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0@sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882"
 SIDECAR = ("ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0@sha256:"
            "c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0")
-CURL = "curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13"
-FLINK = ("ghcr.io/dasomel/beluga-flink:sha-7b897d214759c3c0989b4338fa91b4bac05c3dab@sha256:"
-         "d3a9b60ac8e0ae919787d67da21ab10aaeea2aa06fba3c6d2d489e088eb030c7")
+CURL = "curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93"
+FLINK = ("ghcr.io/dasomel/beluga-flink:sha-45a350ebcc99a5cd096f7bcd726792893fc01a66@sha256:"
+         "da7da5aa1afd8461b81ca7065ef592cc92df612510fce57ade30cec3f8a01e82")
 # The image references present when D-UPS-17 landed (file -> literal reference), plus the tests/ probe images D-UPS-18
 # added to the scan (the curl probe in 13 live tests, the Flink image test 13 expects).
 EXPECTED = {
@@ -93,9 +93,9 @@ class BootstrapImageLockTests(unittest.TestCase):
         self.assertFalse(any("scripts/ci/" in str(p) for p in pin.bootstrap_image_paths()), "scripts/ci is not scanned")
 
     def test_the_former_tag_only_probe_fails(self):
-        """The busybox probe before D-UPS-17 (`--image=busybox:1.36`) fails as tag-only."""
+        """The busybox probe before D-UPS-17 (`--image=busybox:1.38`) fails as tag-only."""
         tmp = self.copy_tree()
-        self.edit(tmp, "scripts/cluster/10-dnsmasq.sh", f"--image={BUSYBOX}", "--image=busybox:1.36")
+        self.edit(tmp, "scripts/cluster/10-dnsmasq.sh", f"--image={BUSYBOX}", "--image=busybox:1.38")
         errors = self.scan(tmp)
         self.assertTrue(any(e.startswith("scripts/cluster/10-dnsmasq.sh:") and "tag-only" in e for e in errors), errors)
         self.assertTrue(any("stale bootstrap image record" in e for e in errors), errors)
@@ -140,7 +140,7 @@ class BootstrapImageLockTests(unittest.TestCase):
                                f"`scripts/cluster/10-dnsmasq.sh IMAGE {BUSYBOX[:-1]}0`")
         self.assertTrue(any("exactly one" in e for e in self.scan(self.copy_tree(), two)))
         malformed = VERSIONS.replace(f"`scripts/cluster/10-dnsmasq.sh IMAGE {BUSYBOX}`",
-                                     "`scripts/cluster/10-dnsmasq.sh IMAGE busybox:1.36`")
+                                     "`scripts/cluster/10-dnsmasq.sh IMAGE busybox:1.38`")
         self.assertTrue(any("malformed bootstrap image record" in e for e in self.scan(self.copy_tree(), malformed)))
 
     def test_record_for_a_deleted_file_is_stale(self):
@@ -157,7 +157,7 @@ class BootstrapImageLockTests(unittest.TestCase):
         self.edit(tmp, "scripts/ops/seaweedfs-fsync-crash-test.sh", SEAWEED, other)
         versions = VERSIONS.replace(f"IMAGE {SEAWEED}`", f"IMAGE {other}`")
         errors = self.scan(tmp, versions)
-        self.assertTrue(any("differs from the deployed VERSIONS.md pin chrislusf/seaweedfs:4.41" in e for e in errors),
+        self.assertTrue(any("differs from the deployed VERSIONS.md pin chrislusf/seaweedfs:4.57" in e for e in errors),
                         errors)
 
     def test_new_tag_only_references_fail_closed(self):
@@ -169,7 +169,7 @@ class BootstrapImageLockTests(unittest.TestCase):
                 "kind: Deployment\nspec:\n  template:\n    spec:\n      containers:\n        - name: x\n          image: x:1\n",
             "csp/kakao-cloud/gitops/extra.json": '{"kind": "Pod", "spec": {"containers": [{"image": "x:1"}]}}\n',
             "csp/kakao-cloud/terraform/templates/extra.yaml.tftpl": "runcmd:\n  - k3s ctr images pull docker.io/library/x:1\n",
-            "scripts/ops/runtime.sh": "docker run --rm busybox:1.36 true\n",
+            "scripts/ops/runtime.sh": "docker run --rm busybox:1.38 true\n",
             "scripts/ops/variable.sh": 'kubectl run p --image="$(pick_image)"\n',
         }
         for rel, text in cases.items():
@@ -239,9 +239,9 @@ class BootstrapImageLockTests(unittest.TestCase):
         tmp = self.copy_tree()
         self.edit(tmp, rel, "  - path: sidecar-image.yaml\n", "  - path: sidecar-image.yaml\n  - path: image-patch.yaml\n"
                   "    target: {kind: Deployment, name: barman-cloud}\n")
-        (tmp / patch).write_text(op.format(value="busybox:1.36"), encoding="utf-8")
+        (tmp / patch).write_text(op.format(value="busybox:1.38"), encoding="utf-8")
         errors = self.scan(tmp)
-        self.assertTrue(any(e.startswith(f"{patch}:") and "busybox:1.36" in e and "tag-only" in e for e in errors),
+        self.assertTrue(any(e.startswith(f"{patch}:") and "busybox:1.38" in e and "tag-only" in e for e in errors),
                         errors)
         # A pinned, recorded value passes; the same pinned value unrecorded fails.
         (tmp / patch).write_text(op.format(value=BUSYBOX), encoding="utf-8")
@@ -256,7 +256,7 @@ class BootstrapImageLockTests(unittest.TestCase):
         # A JSON op-list file anywhere under scripts/ is read too, whether or not a kustomization names it.
         tmp = self.copy_tree()
         (tmp / "scripts/ops/stray-patch.json").write_text(
-            '[{"op": "add", "path": "/spec/containers/0/image", "value": "busybox:1.36"}]', encoding="utf-8")
+            '[{"op": "add", "path": "/spec/containers/0/image", "value": "busybox:1.38"}]', encoding="utf-8")
         self.assertTrue(any(e.startswith("scripts/ops/stray-patch.json:") and "tag-only" in e for e in self.scan(tmp)))
 
     def test_kustomization_patch_file_the_gate_does_not_read_fails_closed(self):
@@ -277,7 +277,7 @@ class BootstrapImageLockTests(unittest.TestCase):
                         handle.write(entry)
                 if create:
                     (tmp / create).write_text("- op: replace\n  path: /spec/template/spec/containers/0/image\n"
-                                              "  value: busybox:1.36\n", encoding="utf-8")
+                                              "  value: busybox:1.38\n", encoding="utf-8")
                 errors = self.scan(tmp)
                 self.assertTrue(any("Kustomize patch file is not a scanned" in e for e in errors), errors)
 
@@ -289,7 +289,7 @@ class BootstrapImageLockTests(unittest.TestCase):
                       "patchesJson6902:\n- target: {kind: Deployment, name: barman-cloud}\n  patch: |\n"
                       "    - op: replace\n      path: /spec/template/spec/containers/0/image\n      value: x:1\n",
                       "patches:\n- target: {kind: Deployment}\n  patch: |\n    - op: replace\n"
-                      "      path: /spec/template/spec/containers/0/image\n      value: busybox:1.36\n"):
+                      "      path: /spec/template/spec/containers/0/image\n      value: busybox:1.38\n"):
             with self.subTest(extra=extra.splitlines()[0]):
                 tmp = self.copy_tree()
                 with (tmp / rel).open("a", encoding="utf-8") as handle:
@@ -301,9 +301,9 @@ class BootstrapImageLockTests(unittest.TestCase):
         """Review repro (MEDIUM): `kubectl set image` in a bootstrap script passed."""
         rel = "scripts/common/barman-cloud-plugin.sh"
         cases = (
-            "kubectl -n cnpg-system set image deployment/barman-cloud barman-cloud=busybox:1.36\n",
-            f"kubectl -n cnpg-system set image deployment/barman-cloud a={PLUGIN} barman-cloud=busybox:1.36\n",
-            "kubectl set image deployment/barman-cloud '*=busybox:1.36'\n",
+            "kubectl -n cnpg-system set image deployment/barman-cloud barman-cloud=busybox:1.38\n",
+            f"kubectl -n cnpg-system set image deployment/barman-cloud a={PLUGIN} barman-cloud=busybox:1.38\n",
+            "kubectl set image deployment/barman-cloud '*=busybox:1.38'\n",
             f"kubectl set image deployment/barman-cloud barman-cloud={PLUGIN.replace('6404', '6405')}\n",
             "kustomize edit set image ghcr.io/cloudnative-pg/plugin-barman-cloud=ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.15.0\n",
         )
@@ -331,7 +331,7 @@ class UpstreamImageInventoryTests(unittest.TestCase):
         self.assertEqual(pin.scan_upstream_images(), [])
 
     def test_changed_new_or_removed_lock_entry_fails(self):
-        url = "https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.1.0/strimzi-cluster-operator-1.1.0.yaml"
+        url = "https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.3.1/strimzi-cluster-operator-1.3.1.yaml"
         line = next(line for line in LOCK.splitlines() if line.endswith(url))
         sha = line.split()[0]
         cases = {
@@ -347,17 +347,17 @@ class UpstreamImageInventoryTests(unittest.TestCase):
     def test_inventory_records_the_deployed_tag_only_operator_images(self):
         inventory = pin.yaml.safe_load(pin.UPSTREAM_IMAGES_PATH.read_text(encoding="utf-8"))
         images = {i for e in inventory["artifacts"] for i in e["images"]}
-        for ref in ("quay.io/argoproj/argocd:v3.5.0", "quay.io/jetstack/cert-manager-controller:v1.21.1",
-                    "ghcr.io/cloudnative-pg/cloudnative-pg:1.30.0", "quay.io/strimzi/kafka:1.1.0-kafka-4.3.0",
-                    "quay.io/metallb/controller:v0.16.1", "ghcr.io/apache/flink-kubernetes-operator:79d730b",
-                    "docker.io/rancher/mirrored-coredns-coredns:1.14.7"):
+        for ref in ("quay.io/argoproj/argocd:v3.6.4", "quay.io/jetstack/cert-manager-controller:v1.21.3",
+                    "ghcr.io/cloudnative-pg/cloudnative-pg:1.30.2", "quay.io/strimzi/kafka:1.3.1-kafka-4.3.2",
+                    "quay.io/metallb/controller:v0.16.2", "ghcr.io/apache/flink-kubernetes-operator:1c895a3",
+                    "docker.io/rancher/mirrored-coredns-coredns:1.15.0"):
             self.assertIn(ref, images)
 
     def test_deployed_tag_only_count_excludes_the_overlay_replaced_refs(self):
         inventory = pin.yaml.safe_load(pin.UPSTREAM_IMAGES_PATH.read_text(encoding="utf-8"))
         tag_only = {i for e in inventory["artifacts"] for i in e["images"] if "@sha256:" not in i}
         replaced = {i for e in inventory["artifacts"] if e.get("overridden_by") for i in e["images"]}
-        self.assertEqual((len(tag_only), len(tag_only - replaced)), (31, 29))
+        self.assertEqual((len(tag_only), len(tag_only - replaced)), (33, 31))
         self.assertEqual(replaced, {PLUGIN.split("@")[0], SIDECAR.split("@")[0]})
         bad = {"artifacts": [{**e, "overridden_by": "no/such/dir"} if e.get("overridden_by") else e
                              for e in inventory["artifacts"]]}
@@ -368,14 +368,19 @@ class UpstreamImageInventoryTests(unittest.TestCase):
         to the lock; check them here (they carry no images)."""
         text = (ROOT / "scripts/gitops/01-argocd-bootstrap.sh").read_text(encoding="utf-8")
         base = re.search(r'^APISIX_CRD_BASE="(https://[^"]+)"$', text, re.M).group(1)
-        loop = re.search(r"^for crd in ([A-Za-z ]+); do\n\s+fetch_verified \"\$\{APISIX_CRD_BASE\}/\$\{crd\}\.yaml\"",
+        # #757: 2.2.0 ships config/crd/bases/apisix.apache.org_<plural>.yaml; the list may wrap with a backslash.
+        loop = re.search(r"^for crd in ([a-z0-9 \\\n]+); do\n\s+fetch_verified "
+                         r"\"\$\{APISIX_CRD_BASE\}/apisix\.apache\.org_\$\{crd\}\.yaml\"",
                          text, re.M)
         self.assertIsNotNone(loop)
-        crds = loop.group(1).split()
-        self.assertEqual(len(crds), 7)
+        crds = loop.group(1).replace("\\", " ").split()
+        self.assertEqual(len(crds), 12)
         lock = pin.load_upstream_lock(LOCK)
-        for crd in crds:
-            self.assertIn(f"{base}/{crd}.yaml", lock)
+        urls = {f"{base}/apisix.apache.org_{crd}.yaml" for crd in crds}
+        for url in urls:
+            self.assertIn(url, lock)
+        # Every locked controller CRD is installed by the loop (no locked-but-unapplied CRD).
+        self.assertEqual({u for u in lock if "/apache/apisix-ingress-controller/" in u}, urls)
 
 
 if __name__ == "__main__":

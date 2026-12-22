@@ -1,0 +1,3 @@
+<?xml version="1.0"?>
+<!DOCTYPE response [<!ENTITY leak SYSTEM "file:///etc/hostname">]>
+<response><header><resultCode>00</resultCode><resultMsg>&leak;</resultMsg></header></response>

@@ -89,7 +89,7 @@ RULES = {
     # D-UPS-7: the k3s binary must be the lock-verified one. A channel install, or any run of the
     # installer without INSTALL_K3S_SKIP_DOWNLOAD=true|binary on the same line (otherwise the installer
     # downloads and self-checks the binary), is rejected; there is no exception. "binary" is accepted
-    # because the pinned v1.36.6+k3s1 install.sh skips the binary download for it
+    # because the pinned v1.36.7+k3s1 install.sh (byte-identical to v1.36.6+k3s1's) skips the binary download for it
     # (can_skip_download_binary). An installer run is: any shell (sh/bash/..., also via sudo, env or
     # an absolute path) given the installer file (K3S_INSTALLER or a k3s install script path), the
     # installer file executed directly, or any shell script run on a line that names an INSTALL_K3S_*
@@ -268,9 +268,9 @@ HELM_LINES = (
     ('scripts/cluster/03-cni-metallb.sh',
      'install_helm() {'),
     ('scripts/cluster/03-cni-metallb.sh',
-     'x86_64 | amd64) arch="amd64"; url="https://get.helm.sh/helm-v3.16.4-linux-amd64.tar.gz" ;;'),
+     'x86_64 | amd64) arch="amd64"; url="https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz" ;;'),
     ('scripts/cluster/03-cni-metallb.sh',
-     'aarch64 | arm64) arch="arm64"; url="https://get.helm.sh/helm-v3.16.4-linux-arm64.tar.gz" ;;'),
+     'aarch64 | arm64) arch="arm64"; url="https://get.helm.sh/helm-v4.3.3-linux-arm64.tar.gz" ;;'),
     ('scripts/cluster/03-cni-metallb.sh',
      'if ! fetch_verified "${url}" "${tmp}/helm.tar.gz" || ! tar -xzf "${tmp}/helm.tar.gz" -C "${tmp}" "linux-${arch}/helm" || ! install -m 0755 "${tmp}/linux-${arch}/helm" /usr/local/bin/helm; then'),
     ('scripts/cluster/03-cni-metallb.sh',
@@ -278,19 +278,19 @@ HELM_LINES = (
     ('scripts/cluster/03-cni-metallb.sh',
      'install_helm || { log_error "Helm install failed (verified download)."; exit 1; }'),
     ('scripts/cluster/03-cni-metallb.sh',
-     'fetch_verified https://helm.cilium.io/cilium-1.20.0.tgz "${FETCH_DIR}/cilium-1.20.0.tgz"'),
+     'fetch_verified https://helm.cilium.io/cilium-1.20.5.tgz "${FETCH_DIR}/cilium-1.20.5.tgz"'),
     ('scripts/cluster/03-cni-metallb.sh',
-     'helm upgrade --install cilium "${FETCH_DIR}/cilium-1.20.0.tgz" --namespace kube-system --version 1.20.0 --set ipam.mode=kubernetes --set kubeProxyReplacement=true --set k8sServiceHost="${MASTER_IP}" --set k8sServicePort=6443'),
+     'helm upgrade --install cilium "${FETCH_DIR}/cilium-1.20.5.tgz" --namespace kube-system --version 1.20.5 --set ipam.mode=kubernetes --set kubeProxyReplacement=true --set k8sServiceHost="${MASTER_IP}" --set k8sServicePort=6443'),
     ('scripts/cluster/03-cni-metallb.sh',
-     'helm upgrade --install metallb "${FETCH_DIR}/metallb-0.16.1.tgz" --namespace metallb-system --create-namespace --version 0.16.1'),
+     'helm upgrade --install metallb "${FETCH_DIR}/metallb-0.16.2.tgz" --namespace metallb-system --create-namespace --version 0.16.2'),
     ('scripts/gitops/01-argocd-bootstrap.sh',
      'helm template "${chart}" "${BELUGA_ROOT}/gitops/charts/${chart}" --show-only templates/00-ephemeral-limitranges.yaml | kubectl apply -f - || log_warn "LimitRange pre-apply failed for ${chart}; operator pods get defaults on their next restart"'),
     ('scripts/gitops/01-argocd-bootstrap.sh',
-     'log_info "Installing Flink Kubernetes Operator (helm, 1.15.0)..."'),
+     'log_info "Installing Flink Kubernetes Operator (helm, 1.16.1)..."'),
     ('scripts/gitops/01-argocd-bootstrap.sh',
-     'fetch_verified https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/flink-kubernetes-operator-1.15.0-helm.tgz "${FETCH_DIR}/flink-kubernetes-operator-1.15.0-helm.tgz"'),
+     'fetch_verified https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.16.1/flink-kubernetes-operator-1.16.1-helm.tgz "${FETCH_DIR}/flink-kubernetes-operator-1.16.1-helm.tgz"'),
     ('scripts/gitops/01-argocd-bootstrap.sh',
-     'helm upgrade --install flink-kubernetes-operator "${FETCH_DIR}/flink-kubernetes-operator-1.15.0-helm.tgz" --version 1.15.0 --namespace streaming --set webhook.create=false'),
+     'helm upgrade --install flink-kubernetes-operator "${FETCH_DIR}/flink-kubernetes-operator-1.16.1-helm.tgz" --version 1.16.1 --namespace streaming --set webhook.create=false'),
     ('scripts/gitops/01-argocd-bootstrap.sh',
      'helm template beluga-platform "${BELUGA_ROOT}/gitops/charts/beluga-platform" "${PLATFORM_EXTRA_VALUES[@]}" --namespace platform-system | kubectl apply -f - || true'),
     ('scripts/gitops/01-argocd-bootstrap.sh',
@@ -725,14 +725,14 @@ def self_test() -> None:
         raise AssertionError("self-test: exception for a non-exceptable rule accepted")
     versions = ("| Helm CLI (bootstrap) | v3.16.4 | - |\n| k3s installer script | v1.0.0+k3s1 | - |\n"
                 "| k3s binary | v1.0.0+k3s1 | - |\n| Cilium | 1.20.0 | - |\n"
-                "| MetalLB | 0.16.1 | - |\n| Flink K8s Operator | 1.15.0 | - |\n| Ubuntu Box | 0.3.6 | - |\n")
+                "| MetalLB | 0.16.1 | - |\n| Flink K8s Operator | 1.16.1 | - |\n| Ubuntu Box | 0.3.6 | - |\n")
     vlock = {"https://get.helm.sh/helm-v3.16.4-linux-arm64.tar.gz": "c" * 64,
              "https://raw.githubusercontent.com/k3s-io/k3s/v1.0.0+k3s1/install.sh": "d" * 64,
              "https://github.com/k3s-io/k3s/releases/download/v1.0.0+k3s1/k3s": "e" * 64,
              "https://github.com/k3s-io/k3s/releases/download/v1.0.0+k3s1/k3s-arm64": "f" * 64,
              "https://helm.cilium.io/cilium-1.20.0.tgz": "1" * 64,
              "https://github.com/metallb/metallb/releases/download/metallb-chart-0.16.1/metallb-0.16.1.tgz": "2" * 64,
-             "https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/flink-kubernetes-operator-1.15.0-helm.tgz": "3" * 64,
+             "https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.16.1/flink-kubernetes-operator-1.16.1-helm.tgz": "3" * 64,
              "https://github.com/dasomel/kube-ready-box/releases/download/v0.3.6/ubuntu-26.04-xfs-vmware_desktop-arm64-0.3.6.box": "4" * 64}
     if check_version_rows(vlock, versions):
         raise AssertionError("self-test: matching VERSIONS.md rows rejected")

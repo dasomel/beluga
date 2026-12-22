@@ -151,8 +151,8 @@ before using the live audit assertion; the currently pinned image lacks these ho
 retries 10 minutes apart (D-DBT-19). Its KubernetesPodOperator creates a pod in `analytics`, fetches a
 client-credentials token over the in-cluster Keycloak endpoint, then replaces Python
 with `dbt build --target trino --project-dir /opt/beluga/dbt`. The image is the
-published sha-2af38b5ed0f76a8f66e822ff1553b45671ad201a tag pinned to index digest
-sha256:09df094a8f83d3dc728607ad949c9ef6abdb1a030865eb0fcd681c3e9ec6d81a.
+published sha-4e267748046918a3d5219940f3517e9403591874 tag pinned to index digest
+sha256:5a4df6fd1142b8c7489e11925e3ecaeb863e3f1b51a411eceefb8f30f5c37307.
 
 Prerequisites: the identity lane deploys client `dbt`, its `trino` audience and
 `preferred_username=svc-dbt` claims, LDAP user `svc-dbt` in `transformers`, and
@@ -174,7 +174,7 @@ After the orchestrator deploys the combined change through GitOps, explicitly
 restart `deployment/airflow-webserver` in `orchestration`: ConfigMap subPath files
 do not update in existing pods. Check `airflow dags list-import-errors` before use.
 The Kubernetes provider is installed without a version pin at Airflow startup;
-validate actual provider parsing on the deployed Airflow 3.3.0 runtime.
+validate actual provider parsing on the deployed Airflow 3.4.0 runtime.
 
 To verify, isolate the kubeconfig and trigger a run (the unpause line is only needed where the
 DAG was registered before D-DBT-18), or pass a scheduled run's ID:

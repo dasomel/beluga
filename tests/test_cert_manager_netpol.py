@@ -8,7 +8,7 @@ For every shipped beluga-platform value profile (chart default, Vagrant Applicat
 2. Every allow is in an earlier ArgoCD sync-wave than the default-deny; the chart's only object in the namespace
    that cert-manager's webhook must admit (Certificate beluga-internal-ca) is not after the deny; the
    internal-ca-distribution Job (which waits for that CA) runs after it.
-3. The selectors match what the pinned upstream install (bootstrap, cert-manager v1.21.1) labels and serves: the
+3. The selectors match what the pinned upstream install (bootstrap, cert-manager v1.21.3) labels and serves: the
    bootstrap installs exactly the pinned static manifest, the VictoriaMetrics scrape job targets exactly the three
    cert-manager Services on 9402, and victoria-metrics-egress admits that flow.
 4. No issuer in either chart needs network egress from the controller (only selfSigned/ca issuers; an ACME, Vault or
@@ -48,7 +48,7 @@ API_CNP = "cert-manager-kube-apiserver-egress"
 WEBHOOK_CNP = "cert-manager-webhook-apiserver-ingress"
 CNPS = {API_CNP, WEBHOOK_CNP}
 API_PORTS = [{"ports": [{"port": "6443", "protocol": "TCP"}, {"port": "443", "protocol": "TCP"}]}]
-UPSTREAM = "https://github.com/cert-manager/cert-manager/releases/download/v1.21.1/cert-manager.yaml"
+UPSTREAM = "https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.yaml"
 NETWORK_ISSUER_KEYS = {"acme", "vault", "venafi"}
 
 
@@ -159,7 +159,7 @@ class CertManagerNetpolRender(unittest.TestCase):
         self.assertIn("ensure_infra_namespace cert-manager", script)
         pins = (ROOT / "configs/upstream-artifacts.sha256").read_text(encoding="utf-8")
         self.assertRegex(pins, rf"(?m)^[0-9a-f]{{64}}\s+{re.escape(UPSTREAM)}$")
-        self.assertRegex((ROOT / "VERSIONS.md").read_text(encoding="utf-8"), r"(?m)^\| cert-manager \| 1\.21\.1 \|")
+        self.assertRegex((ROOT / "VERSIONS.md").read_text(encoding="utf-8"), r"(?m)^\| cert-manager \| 1\.21\.3 \|")
         for _name, docs in self.profiles.items():
             self.assertEqual(by_kind(docs, "Namespace", None).get(NS, {}).get("kind"), "Namespace")
 

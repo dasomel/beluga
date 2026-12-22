@@ -186,8 +186,8 @@ else
 
     log_info "Testing Pod DNS resolution via CoreDNS..."
     POD_NAME="dns-test-pod-$$"
-    # D-UPS-17 (#103): the 1.36 tag pinned to its index digest (recorded in VERSIONS.md, bootstrap image lock).
-    kubectl run "${POD_NAME}" --image=busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 --restart=Never -- nslookup "sso.${DOMAIN}" > /dev/null 2>&1 || true
+    # D-UPS-17 (#103): the busybox tag pinned to its index digest (recorded in VERSIONS.md, bootstrap image lock); 1.38 since #757.
+    kubectl run "${POD_NAME}" --image=busybox:1.38@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5 --restart=Never -- nslookup "sso.${DOMAIN}" > /dev/null 2>&1 || true
     # wait-best-effort: an nslookup pod may finish before Ready; the POD_OUT check below fails closed.
     kubectl wait --for=condition=Ready pod/"${POD_NAME}" --timeout=15s >/dev/null 2>&1 || true
     sleep 3

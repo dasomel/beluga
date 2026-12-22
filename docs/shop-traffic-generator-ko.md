@@ -40,8 +40,8 @@ D-SHOP-1/2는 트랜잭션 advisory lock과 DB 행 수로 재시작·중복 writ
 스키마 부재, 비동기 계정·권한 적용 중 1–32초 지수 backoff로 재시도하고
 7회 연속 실패하면 1로 종료하여 `ContainerRestartingFrequently`가 지속 장애를 알린다.
 숫자 설정 오류는 종료 코드 2이며 오류 로그에 연결 진단·비밀값을 쓰지 않는다.
-스크립트 checksum으로 변경 시 rollout한다. 기존 `python:3.12-slim`에서
-`psycopg2-binary==2.9.10`을 bounded emptyDir에 설치하며 pip 실패도 backoff로
+스크립트 checksum으로 변경 시 rollout한다. 기존 `python:3.14.10-slim`에서
+`psycopg2-binary==2.9.13`을 bounded emptyDir에 설치하며 pip 실패도 backoff로
 재시도한다. 버전 고정이며 패키지 해시·이미지 digest 검증은 아니다.
 D-SHOP-5는 ephemeral-storage request 32Mi, limit 384Mi(라이브러리 32Mi + 임시
 128Mi + 로그/쓰기 계층 224Mi)를 선언하며 사용량 실측치는 아니다.
