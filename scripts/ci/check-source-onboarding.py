@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline shop CDC manifest preflight (stdlib only; Issue #71)."""
+"""Offline shop CDC manifest preflight (PyYAML for the registry; Issue #71)."""
 
 import argparse
 import importlib.util
@@ -13,6 +13,9 @@ MANIFEST = Path("sources/shop/shop-cdc.json")
 CONNECTOR = Path("gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml")
 SCHEMA = Path("gitops/charts/beluga-data/files/shop-schema.sql")
 CLASSES = {"internal", "pii"}
+# Targets a table may override; the source-level value is the default for every table.
+TARGETS = ("freshness", "retention")
+REGISTRY = Path("policies/data-standards.yaml")
 CONTRACT_DIR = Path("contracts/apis")
 DRIFT_SCRIPT = ROOT / "scripts/ci/check-api-contract-drift.py"
 
@@ -32,6 +35,107 @@ def unique_object(pairs):
 
 def text(value):
     return isinstance(value, str) and bool(value.strip())
+
+
+def duration(value, label):
+    require(text(value) and re.fullmatch(r"P(?:[1-9][0-9]*D|T[1-9][0-9]*[HMS])", value),
+            f"{label} must be a positive duration (PnD or PTnH/M/S)")
+
+
+def load_registry(path):
+    """Return {table id: entry} from the authoritative registry, failing closed."""
+    try:
+        import yaml
+    except ImportError as exc:
+        raise ValueError(f"{REGISTRY}: PyYAML is required to read the registry "
+                         "(install requirements-ci.txt)") from exc
+
+    class UniqueLoader(yaml.SafeLoader):
+        pass
+
+    def mapping(loader, node):
+        # safe_load keeps the last of two equal keys, which would hide a conflicting declaration.
+        pairs = [(loader.construct_object(key, deep=True), loader.construct_object(value, deep=True))
+                 for key, value in node.value]
+        result = {}
+        for key, value in pairs:
+            require(key not in result, f"{REGISTRY}: duplicate YAML key: {key}")
+            result[key] = value
+        return result
+
+    UniqueLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, mapping)
+    try:
+        registry = yaml.load(path.read_text(encoding="utf-8"), Loader=UniqueLoader)
+    except yaml.YAMLError as exc:
+        raise ValueError(f"{REGISTRY}: invalid YAML: {exc}") from exc
+    require(isinstance(registry, dict), f"{REGISTRY}: registry must be a mapping")
+    require(registry.get("version") == 1,
+            f"{REGISTRY}: registry version: expected 1, actual {registry.get('version')!r}")
+    tables = registry.get("tables")
+    require(isinstance(tables, list) and tables,
+            f"{REGISTRY}: registry tables must be a non-empty list")
+    entries = {}
+    for entry in tables:
+        require(isinstance(entry, dict) and text(entry.get("id")),
+                f"{REGISTRY}: registry table entry needs a string id: {entry!r}")
+        require(entry["id"] not in entries,
+                f"{REGISTRY}: duplicate registry table id: {entry['id']}")
+        entries[entry["id"]] = entry
+    return entries
+
+
+def check_registry(root, manifest):
+    """Compare every declared table with the authoritative registry (Issue #71).
+
+    Call after the manifest's own shape is validated. All disagreements are
+    reported together; the registry value is always the expected one.
+    """
+    entries = load_registry(root / REGISTRY)
+    errors = []
+
+    def compare(label, expected, actual):
+        if expected != actual:
+            errors.append(f"{label} mismatch: expected {expected!r} ({REGISTRY}), "
+                          f"actual {actual!r} (manifest)")
+
+    for name, table in manifest["tables"].items():
+        # The id prefix belongs to this adapter's engine (the PostgreSQL connector asserted above).
+        table_id = f"postgres.{name}"
+        entry = entries.get(table_id)
+        if entry is None:
+            errors.append(f"{name}: missing registry entry {table_id} in {REGISTRY}")
+            continue
+        located = (entry.get("source"), entry.get("ddl_object"))
+        wanted = (SCHEMA.as_posix(), name.split(".", 1)[1])
+        if located != wanted:
+            errors.append(f"{name}: registry source/ddl_object mismatch for {table_id}: "
+                          f"expected {wanted!r}, actual {located!r} ({REGISTRY})")
+        metadata, columns = entry.get("metadata"), entry.get("columns")
+        if not isinstance(metadata, dict):
+            errors.append(f"{name}: {table_id} metadata must be an object in {REGISTRY}")
+            continue
+        if not isinstance(columns, dict):
+            errors.append(f"{name}: {table_id} columns must be an object in {REGISTRY}")
+            continue
+        compare(f"{name}: owner", metadata.get("owner"), manifest["owner"])
+        if "steward" in manifest:
+            compare(f"{name}: steward", metadata.get("steward"), manifest["steward"])
+        compare(f"{name}: table classification",
+                metadata.get("classification"), table["classification"])
+        for key in TARGETS:
+            compare(f"{name}: {key}", metadata.get(key), table.get(key, manifest[key]))
+        declared = table["columns"]
+        for label, missing in (("registry", set(declared) - set(columns)),
+                               ("manifest", set(columns) - set(declared))):
+            if missing:
+                errors.append(f"{name}: columns missing from {label}: "
+                              f"{', '.join(sorted(map(str, missing)))}")
+        for column in sorted(set(declared) & set(columns)):
+            details = columns[column]
+            compare(f"{name}.{column}: classification",
+                    details.get("classification") if isinstance(details, dict) else None,
+                    declared[column])
+    require(not errors, "; ".join(errors))
 
 
 def schema_tables(sql):
@@ -130,7 +234,7 @@ def validate(root, manifest_path):
     require(set(manifest) <= {"apiVersion", "kind", "name", "owner", "sourceClass",
                              "ingestionMode", "sourceSystem", "database", "topicPrefix",
                              "classification", "freshness", "retention", "tables",
-                             "apiContract"},
+                             "apiContract", "steward"},
             "unsupported manifest fields (credentials must remain in Secrets)")
     for key in ("name", "owner", "sourceSystem", "database", "topicPrefix"):
         require(text(manifest.get(key)), f"missing/non-string {key}")
@@ -139,10 +243,10 @@ def validate(root, manifest_path):
                           ("sourceClass", "relational-cdc"),
                           ("ingestionMode", "continuous-cdc")):
         require(manifest.get(key) == expected, f"invalid {key}: expected {expected}")
-    for key in ("freshness", "retention"):
-        value = manifest.get(key)
-        require(text(value) and re.fullmatch(r"P(?:[1-9][0-9]*D|T[1-9][0-9]*[HMS])", value),
-                f"{key} must be a positive duration (PnD or PTnH/M/S)")
+    if "steward" in manifest:
+        require(text(manifest["steward"]), "missing/non-string steward")
+    for key in TARGETS:
+        duration(manifest.get(key), key)
 
     check_api_contract(root, manifest)
 
@@ -195,8 +299,11 @@ def validate(root, manifest_path):
     for name, table in declared.items():
         require(name in actual, f"table not found in shop DDL: {name}")
         require(isinstance(table, dict), f"{name}: table must be an object")
-        require(set(table) <= {"keyFields", "classification", "columns"},
+        require(set(table) <= {"keyFields", "classification", "columns", *TARGETS},
                 f"{name}: unsupported table fields")
+        for key in TARGETS:
+            if key in table:
+                duration(table[key], f"{name}: {key}")
         columns, keys = actual[name]
         require(table.get("keyFields") == keys, f"{name}: keyFields mismatch or missing")
         classification = table.get("classification")
@@ -212,6 +319,7 @@ def validate(root, manifest_path):
                 f"{name}: table classification must cover pii columns")
         require(classification != "pii" or source_class == "pii",
                 "source classification must cover pii tables")
+    check_registry(root, manifest)
 
 
 def main():
@@ -224,7 +332,7 @@ def main():
     except (OSError, UnicodeError, ValueError, TypeError) as exc:
         print(f"FAIL source onboarding: {exc}", file=sys.stderr)
         return 1
-    print("PASS shop-cdc source manifest matches connector and DDL (static only)")
+    print("PASS shop-cdc source manifest matches connector, DDL and data-standards registry (static only)")
     return 0
 
 
