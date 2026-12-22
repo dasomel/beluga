@@ -166,12 +166,61 @@ class SourceOnboardingTests(unittest.TestCase):
             def change(manifest, value=value):
                 manifest["tables"]["public.cdc_heartbeat"]["retention"] = value
 
+            message = ("retention mismatch: expected 'P1D'" if value == "P2D"
+                       else "retention must be a positive duration")
             with self.subTest(value=value):
                 self.assert_fails(self.run_registry_mutation(lambda t, r: None, change),
-                                  "public.cdc_heartbeat: retention")
+                                  f"public.cdc_heartbeat: {message}")
+
+    def test_invalid_override_fails_even_when_registry_agrees(self):
+        # Parity alone would accept a value both sides share.
+        for key in checker.TARGETS:
+            def registry(tables, _, key=key):
+                tables["postgres.public.cdc_heartbeat"]["metadata"][key] = "forever"
+
+            def manifest(data, key=key):
+                data["tables"]["public.cdc_heartbeat"][key] = "forever"
+
+            with self.subTest(key=key):
+                self.assert_fails(self.run_registry_mutation(registry, manifest),
+                                  f"public.cdc_heartbeat: {key} must be a positive duration")
+
+    def test_undeclared_registry_table_of_this_source_fails(self):
+        def add(source):
+            def mutate(tables, registry):
+                entry = copy.deepcopy(tables["postgres.public.orders"])
+                entry.update(id="postgres.public.refunds", ddl_object="refunds", source=source)
+                registry["tables"].append(entry)
+
+            return mutate
+
+        self.assert_fails(
+            self.run_registry_mutation(add(checker.SCHEMA.as_posix())),
+            "public.refunds: registry table postgres.public.refunds")
+        # A table from another DDL file belongs to another source, not to this manifest.
+        result = self.run_registry_mutation(add("other-source.sql"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_duplicate_registry_yaml_key_fails(self):
+        # Otherwise valid: without the rule YAML keeps the last value and preflight passes.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.prepare(root)
+            path = root / checker.REGISTRY
+            original = path.read_text()
+            self.assertEqual(original.count("\nversion: 1\n"), 1, "stale tamper fixture")
+            path.write_text(original.replace("\nversion: 1\n", "\nversion: 1\nversion: 1\n"))
+            self.assert_fails(self.run_check(root), "duplicate YAML key: version")
+
+    def test_registry_version_must_be_an_integer(self):
+        for value in (True, 1.0, "1"):
+            with self.subTest(value=value):
+                self.assert_fails(
+                    self.run_registry_mutation(lambda t, r: r.__setitem__("version", value)),
+                    f"registry version: expected 1, actual {value!r}")
 
     def test_unreadable_registry_fails_closed(self):
-        for content in ("{", "[]", "", "version: 1\ntables: []\n", "version: 1\nversion: 1\ntables: []\n",
+        for content in ("{", "[]", "", "version: 1\ntables: []\n",
                         "? [a]\n: b\n"):
             with self.subTest(content=content), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)

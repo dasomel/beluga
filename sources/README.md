@@ -40,9 +40,13 @@ file and whose `ddl_object` is that table. Preflight compares:
 The source-level `retention` and `freshness` are the default targets for the
 source's tables. A table that differs must say so in its own entry
 (`public.cdc_heartbeat` declares `P1D` and `PT10S`). Durations are compared as
-written. A missing, unreadable or malformed registry fails. The check covers the
-tables the manifest declares, not other registry entries (Iceberg datasets), and
-says nothing about a runtime catalog or physical enforcement of either target.
+written. A missing, unreadable or malformed registry fails, and `version` must be
+the integer `1`.
+
+The reverse direction is checked too: a `postgres.*` registry entry whose `source`
+is the checked DDL file must be declared by the manifest (and therefore captured
+by `table.include.list`). Not covered: `postgres.*` entries naming another
+`source`, and non-PostgreSQL entries (Iceberg datasets). The check says nothing about a runtime catalog or physical enforcement of either target.
 
 Preflight reads the **actual** JSON heredoc and PUT connector name in
 `gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml`. Tables and topic prefix

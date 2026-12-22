@@ -69,7 +69,8 @@ def load_registry(path):
     except yaml.YAMLError as exc:
         raise ValueError(f"{REGISTRY}: invalid YAML: {exc}") from exc
     require(isinstance(registry, dict), f"{REGISTRY}: registry must be a mapping")
-    require(registry.get("version") == 1,
+    # bool is an int subclass, so `version: true` would otherwise compare equal to 1.
+    require(type(registry.get("version")) is int and registry["version"] == 1,
             f"{REGISTRY}: registry version: expected 1, actual {registry.get('version')!r}")
     tables = registry.get("tables")
     require(isinstance(tables, list) and tables,
@@ -135,6 +136,15 @@ def check_registry(root, manifest):
             compare(f"{name}.{column}: classification",
                     details.get("classification") if isinstance(details, dict) else None,
                     declared[column])
+    # Completeness: every PostgreSQL entry built from this source's DDL is captured
+    # (the manifest set equals table.include.list). Entries from another DDL are not ours.
+    declared_ids = {f"postgres.{name}" for name in manifest["tables"]}
+    for table_id, entry in entries.items():
+        if (table_id.startswith("postgres.") and entry.get("source") == SCHEMA.as_posix()
+                and table_id not in declared_ids):
+            errors.append(f"{table_id.split('.', 1)[1]}: registry table {table_id} "
+                          f"(source {SCHEMA}) is not declared: expected it in manifest tables "
+                          "and table.include.list, actual absent")
     require(not errors, "; ".join(errors))
 
 

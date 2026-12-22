@@ -17,7 +17,8 @@
   `sources/shop/shop-cdc.json`이 원천 레지스트리 `policies/data-standards.yaml`과 다르면 실패합니다. 항목 누락, owner,
   steward(새 선택 manifest 필드), 테이블·컬럼 분류, 컬럼 집합, retention, freshness를 비교합니다. 소스 수준
   retention/freshness는 기본값이며 테이블이 자체 값을 선언할 수 있습니다(`cdc_heartbeat`: `P1D`, `PT10S`, 변경 없는
-  레지스트리 값과 동일). 정적 검사입니다.
+  레지스트리 값과 동일). 같은 DDL 파일에서 만든 `postgres.*` 레지스트리 테이블을 manifest가 선언하지 않거나, 레지스트리
+  `version`이 정수 `1`이 아니어도 실패합니다. 정적 검사입니다.
 - **gitops:** 새 릴리스 단계 `make release-pull-check`(#777)는 저장소의 모든 digest 고정 이미지 매니페스트가 공개
   레지스트리에 남아 있는지 확인한다. 없거나 확인할 수 없는 고정이 있으면 실패한다. CI에는 포함되지 않는다.
 - **lake:** 저장소에 실제로 존재하는 소비자 1건에 대한 dbt `exposures:`(#95): `dbt/models/exposures.yml`이 source `lake.orders`를 읽는 Superset 대시보드 "Beluga Overview"("Orders by Status" 차트)를 선언합니다. `silver_shop.orders`나 `gold_shop.daily_revenue`를 읽는 대시보드·애플리케이션은 없어 선언하지 않았습니다. `check-data-standards.py`는 이제 허용 키 목록을 적용해 `exposures`를 받아들이고, `depends_on` 항목이 존재하는 model/source로 해석되지 않으면 실패합니다.
