@@ -377,6 +377,11 @@ Date를 읽고 미래 heartbeat/시차를 거부해야 한다. 별도 승인된 
 
 디렉터리 `docs/runbooks/`(+ `-ko`)에 이슈에 나열된 장애마다 한 페이지를 둔다. 각 페이지에는 증상과 알림, 처음 수행할 읽기 전용 확인 세 가지, 안전한 완화 조치, 에스컬레이션 시점, 사후 로그 항목(`mistakes-log.md`에 기록)을 담는다. 페이지: Kafka 랙, 커넥터 장애, Flink 잡 장애(훅 재제출 경로와 JobManager 재시작 시 잡 손실 포함, [업그레이드 절차](upgrade-rollback-procedures-ko.md) G1/G2 참고), Trino 포화, CNPG 장애와 실패한 백업, 오브젝트 스토리지 용량, Keycloak/LDAP 장애, ArgoCD 드리프트. 알림 어노테이션에 `runbook_url`을 넣는다.
 
+페이지가 없던 두 항목은 작성했다: [CNPG 장애](runbooks/cnpg-failure-ko.md)(`postgres-main`, `manager-db`)와
+[Trino 포화](runbooks/trino-saturation-ko.md). 둘 다 라이브 클러스터에서 실행한 적이 없다. 후속: 이 런북을 가리키는
+알림 어노테이션은 아직 없고(예를 들어 `WalArchiveBacklog`의 `runbook_url` 변경은 차트 변경이다), base backup 실패·노후
+알림과 Trino 알림은 여전히 없다.
+
 ### 4.6 주기적 상태 리포트
 
 읽기 전용 스크립트 `scripts/ops/health-report.py`가 결정적(deterministic) JSON과 짧은 Markdown 요약을 작성한다: 노드와 파드 상태, Application sync/health, CNPG 백업 최신성, Flink 잡 상태, 인증서 만료, 재시작 이상치(측정 L5-L9가 첫 세트). `drift-live --out` 패턴을 재사용한다. 주기와 보존 기간은 **Owner decision** 이다.

@@ -1,0 +1,111 @@
+# Trino 포화
+
+[English](trino-saturation.md) | 한국어
+
+[이슈 #14](https://github.com/dasomel/beluga/issues/14) 대응. Trino 484 기준이다(핀은 [VERSIONS.md](../../VERSIONS.md)).
+**상태: 저장소를 근거로 작성했다. 이 절차는 라이브 클러스터에서 실행한 적이 없고 포화 시험도 하지 않았다.** 대응
+목표, 인시던트 담당자, 온콜은 정해지지 않았다(소유자 결정 D2-D5,
+[모니터링 커버리지](../monitoring-alerting-coverage-ko.md)).
+
+## 구성
+
+| 사실 | 값 (`beluga-data` 차트, `06-trino.yaml`) |
+|---|---|
+| 네임스페이스 / 서비스 | `analytics` / `trino`(8080, HTTPS 8443); 게이트웨이 `https://trino.local.beluga.internal`(환경의 `baseDomain`) |
+| 코디네이터 | Deployment `trino-coordinator`, 1 replica, 쿼리 작업도 실행(`node-scheduler.include-coordinator=true`) |
+| 워커 | Deployment `trino-worker`, 1 replica, `trino.workerEnabled`일 때만(기본 꺼짐, full 프로필에서 켜짐) |
+| 파드별 | request 500m / 2Gi, limit 2 CPU / 3584Mi; `/data/trino` emptyDir 2Gi, `/tmp` 256Mi, ephemeral limit 2560Mi |
+| JVM | heap은 메모리 limit의 80%; Java `OutOfMemoryError`면 종료 |
+| 제한과 대기열 | **설정 없음**: resource group도 `query.max-*`도 없어 Trino 기본값 적용 |
+| Probe, PriorityClass | 선언 없음 |
+
+클라이언트: 대화형 사용자, Superset, Manager, Airflow DAG `dbt_shop_medallion`(매일)과
+`iceberg_table_maintenance`(매시 30분; `optimize`, `expire_snapshots`). Trino는 OPA(`iam`), Keycloak, OpenLDAP,
+Lakekeeper, SeaweedFS가 필요하다. OPA에 접근할 수 없으면 쿼리가 거부되며, 이는 포화가 아니다.
+
+## 증상
+
+쿼리가 느리거나 대기함, 클라이언트 타임아웃, 메모리 한도 초과 오류, 코디네이터나 워커 재시작(`OOMKilled`, 또는 Java
+heap OOM 뒤의 일반 오류 종료), 파드 `Evicted`나 `Pending`.
+
+## 알림
+
+**Trino 알림, exporter, 스크레이프 job은 없다.** 일반 알림만 이쪽을 가리킬 수 있다.
+
+- `ContainerRestartingFrequently`: 30분에 재시작이 3번 이상 필요하다. OOM 종료 한 번은 아무것도 울리지 않는다.
+- `NodeMemoryLow`, `KubeletPodEvictions`, `NodeRootFilesystemLow`: 노드 압박.
+- `ArgoCDAppUnhealthy`: Deployment가 비정상이 될 때만. probe가 없어 응답 없이 실행 중인 Trino는 정상으로 남는다.
+
+## 진단 (읽기 전용)
+
+이 런북의 모든 명령은 격리 kubeconfig로 실행한다([AGENTS.md](../../AGENTS.md)).
+
+```bash
+kubectl --kubeconfig .kube/config config view --minify --flatten > /tmp/beluga-kubeconfig.yaml
+export KUBECONFIG=/tmp/beluga-kubeconfig.yaml
+
+kubectl -n analytics get pod -l app=trino -o wide
+kubectl -n analytics top pod -l app=trino --containers
+kubectl top nodes
+kubectl -n analytics describe pod -l app=trino        # Last State, reason, exit code, limits, events
+kubectl -n analytics get events --sort-by=.lastTimestamp | tail -30
+kubectl -n analytics logs deploy/trino-coordinator --tail=300
+kubectl -n analytics logs deploy/trino-coordinator --previous --tail=300   # 재시작 후
+kubectl -n analytics logs deploy/trino-worker --tail=300                   # 워커가 있을 때
+```
+
+Trino 파드 안에서 Trino CLI, `jcmd`, `jmap`, `jstack`을 띄우지 않는다. JVM이 하나 더 같은 메모리 limit에 잡힌다(여기서
+JVM CLI가 Kafka 브로커를 OOM 종료시킨 적이 있다). 쿼리는 파드 밖에서 보낸다.
+
+예약 DAG가 지금 실행 중인지도 확인한다(Airflow UI). 특히 매시 유지보수.
+
+### 실행 중인 쿼리 보기
+
+생성된 정책 `files/opa/trino.rego`는 `default allow := false`이며 다음과 같다.
+
+- 어떤 그룹도 `system.runtime`에 접근할 수 없다(`system` 규칙은 `jdbc`, `metadata` 스키마만 다룬다). 따라서
+  `system.runtime.queries`, `system.runtime.nodes`는 **`admins`를 포함해** 거부될 것으로 예상한다;
+- 다른 사용자의 쿼리를 보거나 종료하는 규칙(`ViewQueryOwnedBy`, `FilterViewQueryOwnedBy`, `KillQueryOwnedBy`)이 없어,
+  Web UI와 `/v1/query`는 다른 사용자의 쿼리를 보여주지 않을 것으로 예상한다.
+
+이런 규칙 없이도 Trino가 자신의 쿼리는 보고 취소하게 하는지는 여기서 확인하지 않았다. 위 내용은 어느 것도 라이브로
+확인하지 않았다. 인시던트 중에 `trino.rego`(생성물)를 고치거나 권한을 넓히지 않는다. 쿼리를 운영할 수 있는 주체는
+`policies/`에서 정하는 소유자 결정이다. 남는 기록은 코디네이터 로그와 OPA 결정 로그(`opa.log-requests=true`)다.
+
+## 즉시 완화
+
+순서대로 하고 압박이 풀리면 멈춘다. 어느 것도 실행해 보지 않았다.
+
+1. **쿼리를 보낸 클라이언트에서 취소한다**(CLI `Ctrl-C`, 클라이언트의 중지 버튼, Airflow 태스크 중지). Trino 클라이언트
+   프로토콜 동작이며 이 플랫폼에서 확인하지 않았다.
+2. 사용자와 대시보드 담당자에게 새로고침을 멈춰 달라고 하고, Airflow에서 다음 DAG 실행을 보류한다(DAG 일시정지는 실행
+   중인 태스크를 멈추지 않는다).
+3. `KILL QUERY` / `system.runtime.kill_query`: 현재 정책은 **어떤 그룹에도 허용하지 않으므로** 계획에 넣지 않는다.
+4. **Trino 재시작(소유자 승인 필요): 실행 중인 모든 쿼리가 실패한다**(유지보수나 dbt 실행 포함).
+
+   ```bash
+   kubectl -n analytics delete pod -l app=trino,role=coordinator     # 또는 role=worker
+   ```
+
+   파드를 삭제하면 대체 파드가 뜨기 전에 메모리가 반환된다. `rollout restart`는 새 코디네이터를 기존 것 옆에 띄우므로
+   메모리가 부족한 노드에서는 `Pending`에 머물 수 있다. 증상만 완화하며 같은 쿼리가 다시 포화시킬 수 있다.
+
+## 지속 변경 (Git으로만)
+
+`beluga-data`는 `selfHeal: true`라 이 객체에 대한 `kubectl scale`, `edit`, `patch`는 되돌려진다. 차트를 바꾸고 머지한 뒤
+ArgoCD가 동기화하게 한다. 수동 변경을 유지해야 하면 [GitOps break-glass](gitops-break-glass-ko.md)를 본다. 후보는
+각각 용량을 먼저 확인하고 검토하는 설계 변경이다.
+
+- 워커가 꺼져 있으면 켠다(`trino.workerEnabled`). replica를 더 늘리려면 템플릿 변경이 필요하다(`replicas: 1` 고정);
+- 노드 용량 안에서 메모리와 CPU limit;
+- 쿼리 메모리 제한이나 resource group(현재 없음);
+- 대화형 부하와 겹치는 DAG 일정;
+- Trino exporter와 알림, probe(현재 없음).
+
+변경 뒤에는 Service와 게이트웨이 양쪽에서 데이터를 읽는 실제 쿼리로 확인한다. 메타데이터 전용 `SHOW TABLES`는 저장소
+경로를 증명하지 않는다.
+
+## 에스컬레이션과 기록
+
+재시작이 반복되거나, 노드 메모리가 부족하거나, 권한 변경이 필요하면 저장소 소유자에게 에스컬레이션한다. 인시던트는
+[mistakes-log](../mistakes-log.md)에 기록한다.
