@@ -17,7 +17,8 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   `sources/shop/shop-cdc.json` disagrees with the authoritative registry `policies/data-standards.yaml`: missing entry,
   owner, steward (optional new manifest field), table and column classification, column set, retention and freshness.
   The source-level retention/freshness is the default; a table may declare its own (`cdc_heartbeat`: `P1D`, `PT10S`,
-  mirroring the unchanged registry). Static only.
+  mirroring the unchanged registry). It also fails on a `postgres.*` registry table built from the same DDL file that
+  the manifest does not declare, and on a registry `version` that is not the integer `1`. Static only.
 - **gitops:** `make release-pull-check` is a new release step (#777) that asks the public registries whether every
   digest-pinned image in the repository still has its manifest; a missing or uncheckable pin fails it. It is not part of CI.
 - **lake:** dbt `exposures:` for the one consumer that exists in the repository (#95): `dbt/models/exposures.yml` declares the Superset dashboard "Beluga Overview" on the source `lake.orders` (its "Orders by Status" chart). No dashboard or application reads `silver_shop.orders` or `gold_shop.daily_revenue`, so none is declared for them. `check-data-standards.py` now accepts `exposures` with an allowlist of keys and fails when a `depends_on` entry does not resolve to an existing model or source.
