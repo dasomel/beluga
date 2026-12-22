@@ -1512,7 +1512,7 @@ class ProvenanceClosureTests(Fixture):
         """A tree holding copies of exactly the repository's dependency lock files (stands in for the checkout)."""
         root = self.tmp / "deps"
         rels = [rel for rel, _kind in self.quarantine.dependency_lock_files(ROOT)]
-        rels.append("scripts/ci/bootstrap-upstream-images.yaml")
+        rels += ["scripts/ci/bootstrap-upstream-images.yaml", "images/flink/Dockerfile", "configs/cluster.env"]
         for rel in rels:
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / rel, root / rel)
@@ -1889,14 +1889,6 @@ class UpstreamImageTests(Fixture):
     sbom_of = ProvenanceClosureTests.sbom_of
     write_sbom = ProvenanceClosureTests.write_sbom
 
-    def tree(self):
-        """lock_copy plus the non-lock inputs build_bom also reads."""
-        root = self.lock_copy()
-        for rel in ("images/flink/Dockerfile", "configs/cluster.env"):
-            (root / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / rel, root / rel)
-        return root
-
     def declared(self):
         """Read the real inventory independently of the generator: reference -> artifacts not behind an overlay."""
         import yaml
@@ -1946,7 +1938,7 @@ class UpstreamImageTests(Fixture):
         self.assertTrue(any("@" in ref for ref in shipped) and any("@" not in ref for ref in shipped))
 
     def test_reference_already_a_component_is_annotated_not_duplicated(self):
-        root = self.tree()
+        root = self.lock_copy()
         both = ["quay.io/x/app:1.2.3", "python:3@sha256:" + "c" * 64]  # rendered chart / VERSIONS.md record
         self.edit_inventory(root, lambda d: d["artifacts"][0]["images"].extend(both))
         bom = self.real_bom(root)
@@ -1956,10 +1948,10 @@ class UpstreamImageTests(Fixture):
         self.assertEqual(shipped[both[1]]["bom-ref"], "image-pin:" + both[1])
         self.assertNotIn("upstream-image:" + both[0], [c["bom-ref"] for c in bom["components"]])
         self.assertEqual(refs.count(both[1]), 1)
-        bundle.check_upstream_images(bom, sbom, root)
+        bundle.check_component_set(bom, sbom, self.versions, self.policy, root)
 
     def test_order_does_not_depend_on_the_inventory_order(self):
-        root = self.tree()
+        root = self.lock_copy()
         first = self.real_bom(root)
         def reverse(data):
             data["artifacts"].reverse()
@@ -2047,7 +2039,67 @@ class UpstreamImageTests(Fixture):
                 with self.assertRaisesRegex(sbom.SbomError, "bootstrap-upstream-images|untagged|digest|tag or digest"):
                     sbom.upstream_image_declarations(root)
                 with self.assertRaises(bundle.EvidenceError):
-                    bundle.check_upstream_images(self.sbom_of(), sbom, root)
+                    bundle.check_component_set(self.sbom_of(), sbom, self.versions, self.policy, root)
+
+    def test_any_component_outside_the_regenerated_set_fails_verify(self):
+        self.build()
+        original = self.sbom_of()
+        speaker = "upstream-image:quay.io/metallb/speaker:v0.16.2"
+        ref = "quay.io/metallb/speaker:v0.16.2@sha256:" + "a" * 64
+        inventory = {"name": "beluga:source", "value": self.INVENTORY}
+        helm = {"name": "beluga:source", "value": "helm-template"}
+
+        def forged(sources, bom_ref="x:1"):
+            return {"type": "container", "bom-ref": bom_ref, "name": "quay.io/metallb/speaker", "version": "v0.16.2",
+                    "hashes": [{"alg": "SHA-256", "content": "a" * 64}],
+                    "properties": [{"name": "beluga:image-reference", "value": ref},
+                                   {"name": "beluga:image-digest", "value": "sha256:" + "a" * 64},
+                                   {"name": "beluga:image-pinning", "value": "digest"}, *sources]}
+
+        def comp(bom, bom_ref):
+            return next(c for c in bom["components"] if c["bom-ref"] == bom_ref)
+
+        def add(component):
+            return lambda bom: bom["components"].append(component)
+
+        cases = {
+            "inventory source": add(forged([inventory])),
+            "no source": add(forged([])),
+            "unknown source": add(forged([{"name": "beluga:source", "value": "elsewhere"}])),
+            "source with whitespace": add(forged([{"name": "beluga:source", "value": " " + self.INVENTORY}])),
+            "source case variant": add(forged([{"name": "beluga:source", "value": self.INVENTORY.upper()}])),
+            "mixed sources, inventory first": add(forged([inventory, helm])),
+            "mixed sources, inventory last": add(forged([helm, inventory])),
+            "duplicated source": lambda b: comp(b, speaker)["properties"].append(dict(inventory)),
+            "duplicate bom-ref": add(forged([inventory], speaker)),
+            "renamed real component": lambda b: comp(b, speaker).update({"bom-ref": "x:2", "name": "evil/name"}),
+            "nested component": lambda b: next(c for c in b["components"] if c["bom-ref"].startswith("image:")
+                                               ).update(components=[forged([inventory])]),
+            "annotation on a non-image component": lambda b: next(
+                c for c in b["components"] if c["bom-ref"].startswith("lock-file:"))["properties"].append(
+                    {"name": "beluga:upstream-declared-by", "value": "https://example.org/x"}),
+            "forged library": add({"type": "library", "bom-ref": "pypi:evil@1:x", "name": "evil", "version": "1",
+                                   "properties": [{"name": "beluga:source", "value": "requirements-ci.txt"}]}),
+        }
+        for label, edit in cases.items():
+            with self.subTest(label=label):
+                bom = json.loads(json.dumps(original))
+                edit(bom)
+                self.write_sbom(bom)
+                with self.assertRaises(bundle.EvidenceError):
+                    self.verify(self.out)
+        self.write_sbom(original)
+        self.verify(self.out)
+
+    def test_duplicate_inventory_key_fails(self):
+        root = self.lock_copy()
+        path = root / self.INVENTORY
+        text = path.read_text(encoding="utf-8")
+        anchor = "      - quay.io/frrouting/frr:10.6.2\n"
+        self.assertEqual(text.count(anchor), 1)
+        path.write_text(text.replace(anchor, anchor + "    images: []\n"), encoding="utf-8")
+        with self.assertRaisesRegex(sbom.SbomError, "duplicate key 'images'"):
+            sbom.upstream_image_declarations(root)
 
 
 if __name__ == "__main__":

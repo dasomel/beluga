@@ -1398,8 +1398,12 @@ This section supersedes the rows and statements below where they disagree; secti
     A tag-only reference is marked `beluga:image-pinning: tag-only` and has no hash (an annotated component keeps its
     own fields: tag-only is visible by the missing hash). The inventory must pass the D-UPS-17 rules against the upstream
     lock; a missing, empty or malformed inventory fails generation.
-  - *Verify:* `evidence_bundle.py verify` recomputes the set from the inventory in the release checkout and fails on a
-    missing, extra or altered component or annotation.
+  - *Verify:* `evidence_bundle.py verify` regenerates the component list from the release checkout with the generator's own
+    code and requires equality, one to one and field by field: a missing, extra or altered component or annotation
+    fails, whatever `beluga:source` it claims or lacks (this covers the other non-chart components too). One exception:
+    which images the charts render is not recomputed, so an added or dropped `image:<ref>` component that is otherwise
+    exactly what the generator makes for that reference still passes (unchanged from before). Only the component list is
+    covered, not other CycloneDX sections. A duplicate key in the inventory fails.
   - *Does not prove:* the inventory is a hand-reviewed record tied to each artifact's SHA-256; CI does not re-extract it
     from the artifact bytes. A tag-only reference does not fix the image content. No package-level contents of any image
     are listed and nothing here scans for vulnerabilities, so criterion 4 stays Partial. Images an operator or k3s pulls

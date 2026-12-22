@@ -19,7 +19,8 @@ bound by its SHA-256 (`beluga:source: dependency-lock`), and every VERSIONS.md i
 #666: every image declared by a locked upstream artifact (the reviewed inventory bootstrap-upstream-images.yaml,
 entries with `overridden_by` left out) is a `container` component `upstream-image:<ref>`, or an annotation on the
 container component with the same reference, naming the artifacts in `beluga:upstream-declared-by`. A declaration is
-not evidence of deployment. verify recomputes this set too.
+not evidence of deployment. verify regenerates the whole component list (except which images the charts render) and
+requires equality.
 Metadata carries the generator (`metadata.tools`), the source commit and the build identity
 (`beluga:build-*`: GitHub Actions run id, workflow ref, repository, runner; or `local`).
 No timestamp by default (determinism; the attestation carries the signing time) and no supplier
@@ -99,20 +100,22 @@ def image_components(rendered: str) -> list[dict]:
     refs = sorted(set(IMAGE_RE.findall(rendered)))
     if not refs:
         raise SbomError("no container images found in rendered charts")
-    comps = []
-    for ref in refs:
-        name, version = split_image(ref)
-        props = [{"name": "beluga:image-reference", "value": ref}]
-        digest = image_digest(ref)
-        if digest:
-            # #10 3.2: the digest the chart pins (index digest for multi-arch images), i.e. what is deployed.
-            props.append({"name": "beluga:image-digest", "value": digest})
-        props.append({"name": "beluga:source", "value": "helm-template"})
-        comp = {"type": "container", "bom-ref": f"image:{ref}", "name": name, "version": version, "properties": props}
-        if digest:
-            comp["hashes"] = [{"alg": "SHA-256", "content": digest.split(":", 1)[1]}]
-        comps.append(comp)
-    return comps
+    return [rendered_image_component(ref) for ref in refs]
+
+
+def rendered_image_component(ref: str) -> dict:
+    """The component of one image reference of the rendered charts."""
+    name, version = split_image(ref)
+    props = [{"name": "beluga:image-reference", "value": ref}]
+    digest = image_digest(ref)
+    if digest:
+        # #10 3.2: the digest the chart pins (index digest for multi-arch images), i.e. what is deployed.
+        props.append({"name": "beluga:image-digest", "value": digest})
+    props.append({"name": "beluga:source", "value": "helm-template"})
+    comp = {"type": "container", "bom-ref": f"image:{ref}", "name": name, "version": version, "properties": props}
+    if digest:
+        comp["hashes"] = [{"alg": "SHA-256", "content": digest.split(":", 1)[1]}]
+    return comp
 
 
 DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
@@ -562,7 +565,9 @@ def upstream_image_declarations(root: Path = REPO_ROOT) -> dict[str, list[str]]:
     pin_gate = _load_pin_gate()
     try:
         lock = pin_gate.load_upstream_lock((root / UPSTREAM_LOCK).read_text(encoding="utf-8"))
-        inventory = pin_gate.yaml.safe_load(path.read_text(encoding="utf-8"))
+        # the quarantine gate's loader: a duplicate key (a second `images:`) fails instead of silently winning
+        inventory = pin_gate.yaml.load(path.read_text(encoding="utf-8"),
+                                       Loader=_load_quarantine_gate()._UniqueKeyLoader)
         errors = pin_gate.evaluate_upstream_images(lock, inventory)
     except (OSError, UnicodeError, ValueError, TypeError, AttributeError, pin_gate.yaml.YAMLError) as exc:
         raise SbomError(f"cannot read {UPSTREAM_INVENTORY}: {exc}") from exc
@@ -656,13 +661,20 @@ def build_properties(build: dict) -> list[dict]:
             for key in BUILD_PROPERTY_KEYS if key in build]
 
 
+def assemble_components(rendered_images: list[dict], versions_md: Path, policy_yaml: Path,
+                        dependency_root: Path = REPO_ROOT) -> list[dict]:
+    """Every component of the SBOM (unsorted). Only `rendered_images` needs helm; the rest is read from the checkout.
+    Shared by build and by evidence_bundle.py verify (#666), so the two cannot differ."""
+    components = (versions_components(versions_md, policy_yaml) + rendered_images
+                  + dependency_components(dependency_root) + versions_image_components(versions_md)
+                  + lock_file_components(dependency_root, versions_md))
+    return merge_upstream_images(components, upstream_image_declarations(dependency_root))
+
+
 def build_bom(version: str, commit: str, versions_md: Path, policy_yaml: Path,
               rendered: str, timestamp: str | None = None, dependency_root: Path = REPO_ROOT,
               build: dict | None = None) -> dict:
-    components = (versions_components(versions_md, policy_yaml) + image_components(rendered)
-                  + dependency_components(dependency_root) + versions_image_components(versions_md)
-                  + lock_file_components(dependency_root, versions_md))
-    components = merge_upstream_images(components, upstream_image_declarations(dependency_root))
+    components = assemble_components(image_components(rendered), versions_md, policy_yaml, dependency_root)
     components.sort(key=lambda c: (c["name"].lower(), c.get("version", ""), c["bom-ref"]))
     refs = [c["bom-ref"] for c in components]
     if len(refs) != len(set(refs)):
