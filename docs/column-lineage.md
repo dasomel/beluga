@@ -102,6 +102,24 @@ python3 tests/test_column_lineage_impact.py
   한계: 지원 SQL의 출력 값 의존성만 본다(행 선택·마스킹 안전성 아님). 보고서에 없는 dbt 모델·미지원
   SQL은 보지 못하며, 대상 테이블 수준 분류는 기존 D-PII-3 검사가 계속 담당한다. 라이브 클러스터 증거 아님.
 
+## PR 영향 요약 (#19)
+
+PR의 `validate` job은 `make column-lineage-pr-impact`(`scripts/ci/column-lineage-pr-impact.py`)를 실행해 job
+summary(`$GITHUB_STEP_SUMMARY`)에만 결과를 쓴다. PR 코멘트나 추가 권한은 없고, 영향이 있어도 실패하지 않는다.
+merge-base(base, head)와 head의 커밋된 lineage 보고서 및 그 입력 SQL을 git 객체에서 읽어 비교한다.
+
+- 변경 컬럼: `CREATE TABLE` 컬럼 추가/삭제/정의 변경, 테이블 옵션 변경(전 컬럼), 변환의 표현식/소스 변경,
+  `FROM`/`JOIN`/`WHERE`/`GROUP BY`/`DISTINCT` 변경(대상 전 컬럼). 주석·공백 변경은 무시한다.
+- 하위 영향은 base와 head 양쪽 보고서에서 `column_lineage_impact.py`로 추적하므로 삭제된 컬럼의 소비자도 나온다.
+- `Cannot determine`: base 사용 불가, 보고서 없음/stale, 보고서에 없는 변경 SQL(dbt macro/seed 포함),
+  분석하지 않는 문장 변경(`ALTER` 등), 미해석 변환. 컬럼 변경이 있을 때 head 보고서에 unresolved가 하나라도 있으면
+  (현재 shop-schema의 `orders` 시드 문장 포함; 민감도 검사의 허용 목록은 적용하지 않는다) 목록은 하한값이다.
+- Exposure: `dbt/models/**`의 표준 `exposures:` 중 `depends_on`의 `ref`/`source` 이름(마지막 이름 일치)이 영향받는
+  데이터셋을 **직접** 가리키는 것을 나열한다. 보고서가 모르는 이름은 `Cannot determine`, 선언이 없으면 `none declared`.
+
+로컬 실행: `BASE_SHA=$(git rev-parse origin/main) HEAD_SHA=$(git rev-parse HEAD) make column-lineage-pr-impact`
+(전체 40자 SHA, 커밋된 내용만 비교).
+
 남은 #88 범위: source-to-Gold 전체 경로, 런타임/OpenLineage, OpenMetadata/카탈로그 표시,
 수동 override 감사, BI/API/지표/데이터 제품 의존성, 질의 가능한 제공 API(위 CLI는 로컬 파일 도구일
 뿐 서비스가 아니다). 현재 JSON 내보내기와 위 도구는 이 기능들의 완료를 의미하지 않는다.

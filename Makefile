@@ -1,6 +1,6 @@
 # Beluga Data Platform Makefile
 
-.PHONY: up down status test test-agent test-qa-report dbt-check lint validate drift-live clean help release-evidence release-evidence-verify release-evidence-dryrun release-preflight acceptance-report
+.PHONY: up down status test test-agent test-qa-report dbt-check lint validate drift-live clean help release-evidence release-evidence-verify release-evidence-dryrun release-preflight acceptance-report column-lineage-pr-impact
 
 help:
 	@echo "Beluga Data Platform Helper Targets:"
@@ -46,6 +46,10 @@ export DBT_BIN ?= dbt
 dbt-check:
 	python3 scripts/ci/check-dbt-project.py
 
+# Issue #19: compares BASE_SHA with HEAD_SHA (env); writes to $GITHUB_STEP_SUMMARY, else stdout.
+column-lineage-pr-impact:
+	@python3 scripts/ci/column-lineage-pr-impact.py
+
 lint:
 	@echo "Running shellcheck..."
 	find scripts/ tests/ demo/ csp/ -name "*.sh" -exec shellcheck {} +
@@ -62,6 +66,7 @@ validate:
 	python3 tests/test_column_lineage.py
 	python3 scripts/ci/check-column-lineage.py --check
 	python3 tests/test_column_lineage_impact.py
+	python3 tests/test_column_lineage_pr_impact.py
 	python3 scripts/ci/check-column-lineage-sensitivity.py
 	@echo "Checking static governance report from the registry (Issue #19 task 2)..."
 	python3 tests/test_governance_report.py

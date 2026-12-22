@@ -262,6 +262,7 @@ Certificate 검사를 우선한다. Gateway passthrough는 백엔드 인증서 �
 | `.github/workflows/ci.yml` | `Install pinned Rust toolchain` | *(none)* | Non-make: rustup installs the exact toolchain pinned in `tools/rust-toolchain.toml` |
 | `.github/workflows/ci.yml` | `Rust tools format, lint, test, dependency licenses and golden vector` | `tools-check` | Makefile target |
 | `.github/workflows/ci.yml` | `shellcheck + helm lint` | `lint` | Makefile target |
+| `.github/workflows/ci.yml` | `Column lineage impact summary` | `column-lineage-pr-impact` | Makefile 타겟; PR에서만 실행, 참고용 job summary (issue #19) |
 | `.github/workflows/ci.yml` | `helm template render + YAML syntax validation` | `validate` | Makefile target |
 | `.github/workflows/ci.yml` | `Airflow lock offline install (pinned image, no network)` | `airflow-lock-offline` | Makefile target |
 | `.github/workflows/research-evidence.yml` | `Set up Python` | *(none)* | Non-make: 검증기에 사용할 Python 3.12 선택 |
