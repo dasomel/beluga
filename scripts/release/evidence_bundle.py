@@ -2,7 +2,7 @@
 """Build and offline-verify the Beluga release evidence bundle (Issue #100).
 
 Bundle = CycloneDX SBOM + release license inventory + declared-state platform asset
-inventory (#42) + declared-state sizing report (#40) + NOTICE + LICENSE + THIRD-PARTY-LICENSES + the Trivy JSON
+inventory (#42) + declared-state sizing report (#40) + contracts.json (#78) + NOTICE + LICENSE + THIRD-PARTY-LICENSES + the Trivy JSON
 reports of the sast.yml run that gated the release commit with that run's identity (#31) + manifest.json (version,
 commit, build identity) + SHA256SUMS over every other file. The build identity is the GitHub Actions run
 (repository, workflow ref, ref, sha, run id/attempt, runner) taken from GitHub's default
@@ -24,6 +24,9 @@ The Trivy reports (CRITICAL config, HIGH config, secrets) must each be
 Trivy JSON `SchemaVersion` 2 with no unsuppressed finding at the severity that blocks in sast.yml
 (`check_security_results`), and `sast-identity.json` must name the bundle commit; build refuses
 missing or extra inputs and verify re-checks the shipped copies.
+`contracts.json` (#78) lists every contract under `contracts/` of the dependency root (path, kind, id, version,
+SHA-256 of the checkout's bytes; see `contract_listing`) and `verify` requires it to equal its regeneration byte for
+byte. It says which versions the released commit holds, not that they were approved or tested.
 Fail closed: a missing, extra, altered or
 unparsable file fails.
 """
@@ -47,6 +50,8 @@ ASSET_JSON = "platform-asset-inventory.json"
 ASSET_MD = "platform-asset-inventory.md"
 SIZING_JSON = "sizing-report.json"
 SIZING_MD = "sizing-report.md"
+CONTRACTS = "contracts.json"
+CONTRACTS_SCHEMA = "beluga-release-contracts/v1"
 NOTICE_NAME = "NOTICE"
 LICENSE_NAME = "LICENSE"
 THIRD_PARTY = "THIRD-PARTY-LICENSES"
@@ -69,7 +74,7 @@ TRIVY_SCAN_BINDING = {
     TRIVY_SECRETS: (".", {"repository", "filesystem"}, False),
 }
 REQUIRED = (MANIFEST, SBOM, INV_JSON, INV_MD, ASSET_JSON, ASSET_MD, SIZING_JSON, SIZING_MD,
-            NOTICE_NAME, LICENSE_NAME, THIRD_PARTY, *SAST_FILES)
+            CONTRACTS, NOTICE_NAME, LICENSE_NAME, THIRD_PARTY, *SAST_FILES)
 SCHEMA = "beluga-release-evidence/v3"
 RELEASE_WORKFLOW = ".github/workflows/release.yml"
 VERSION_RE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?")
@@ -252,6 +257,103 @@ def render_sizing(root: Path, report: dict | None = None) -> tuple[str, str]:
     return sizing_mod.serialize(report)
 
 
+def _contract_entry(root: Path, rel: str, kind: str, data_mod, api_mod) -> dict:
+    """One contracts.json entry; the file must be readable strict JSON that really is a contract of `kind`."""
+    try:
+        raw = (root / rel).read_bytes()
+        doc = json.loads(raw.decode("utf-8"), object_pairs_hook=data_mod.unique_pairs)
+        if kind == "data-contract":
+            data_mod.text_fields(doc, ("kind", "id", "version"), "contract")
+            if doc["kind"] != "DataContract":
+                raise ValueError(f"contract.kind: expected DataContract, got {doc['kind']!r}")
+            if not re.fullmatch(r"\d+\.\d+\.\d+", doc["version"]):
+                raise ValueError(f"contract.version: expected major.minor.patch, got {doc['version']!r}")
+            ident, version = doc["id"], doc["version"]
+        elif kind == "api-contract":
+            api_mod.inventory(doc)  # the drift gate's own profile (OpenAPI or registered JSON Schema)
+            info = api_mod.contract_info(doc)
+            api_mod.parse_version(info["version"], "info.version")
+            ident, version = info["title"], info["version"]
+        else:
+            data_mod.text_fields(doc, ("$schema", "$id", "title"), "schema")
+            ident, version = doc["$id"], None  # a JSON Schema declares no version: none is invented
+    except (OSError, UnicodeError, ValueError, TypeError, KeyError, AttributeError, RecursionError) as exc:
+        raise EvidenceError(f"{rel}: unreadable or not a {kind}: {exc}") from exc
+    return {"path": rel, "kind": kind, "id": ident, "version": version, "sha256": hashlib.sha256(raw).hexdigest()}
+
+
+def contract_listing(root: Path) -> str:
+    """#78: the `contracts.json` text for the checkout at `root`.
+
+    What counts as a contract comes from the two contract gates themselves: `head_contracts` of
+    check-data-contracts.py (data contracts, and no unread JSON), its OTHER_GATE_PATHS (the intake schema) and
+    `discover` of check-api-contract-drift.py (API contracts). Every other entry under contracts/ must be a
+    `README.md` or an `observed-*.json` drift fixture (neither is a contract, so neither is listed); anything else,
+    and any symlink, fails. Sorted by path; no timestamp or host data."""
+    top = root / "contracts"
+    if top.is_symlink() or not top.is_dir():
+        raise EvidenceError(f"contracts: {top} is missing, not a directory or a symlink")
+
+    def unreadable(exc: OSError):
+        raise EvidenceError(f"contracts: cannot list {exc.filename}: {exc}") from exc
+
+    files = []
+    for directory, dirs, names in os.walk(top, onerror=unreadable):  # does not follow symlinked directories
+        for name in sorted(dirs + names):
+            path = Path(directory) / name
+            rel = path.relative_to(root).as_posix()
+            if path.is_symlink():
+                raise EvidenceError(f"{rel}: symlink not allowed under contracts/")
+            if name in names:
+                if not path.is_file():
+                    raise EvidenceError(f"{rel}: not a regular file")
+                files.append(rel)
+    data_mod = _load("release_data_contracts", "scripts/ci/check-data-contracts.py")
+    api_mod = _load("release_api_contracts", "scripts/ci/check-api-contract-drift.py")
+    try:
+        data = [p.relative_to(root).as_posix() for p in data_mod.head_contracts(root)]
+        apis, errors = api_mod.discover(root)
+    except (OSError, ValueError) as exc:
+        raise EvidenceError(f"contracts: {exc}") from exc
+    if errors:
+        raise EvidenceError(f"contracts: {'; '.join(errors)}")
+    if not data:
+        raise EvidenceError("contracts: no data contract (contracts/<name>.json)")
+    kinds = {rel: "data-contract" for rel in data}
+    kinds.update({declared.relative_to(root).as_posix(): "api-contract" for declared, _, _ in apis})
+    kinds.update({p: "json-schema" for p in data_mod.OTHER_GATE_PATHS if not p.endswith("/")})
+    for rel in sorted(set(files) - set(kinds)):
+        fixture = rel.startswith(data_mod.API_LINK_ROOT) and api_mod.OBSERVED.fullmatch(rel.rsplit("/", 1)[1])
+        if not (fixture or rel.rsplit("/", 1)[1] == "README.md"):
+            raise EvidenceError(f"{rel}: unclassified file under contracts/ (not a contract, observed-*.json or README.md)")
+    entries, seen = [], {}
+    for rel in sorted(kinds):
+        entry = _contract_entry(root, rel, kinds[rel], data_mod, api_mod)
+        if entry["id"] in seen:
+            raise EvidenceError(f"duplicate contract id {entry['id']!r}: {seen[entry['id']]} and {rel}")
+        seen[entry["id"]] = rel
+        entries.append(entry)
+    return json.dumps({"schema": CONTRACTS_SCHEMA, "contracts": entries}, ensure_ascii=False, sort_keys=True,
+                      indent=2) + "\n"
+
+
+def check_contract_listing(shipped: Path, root: Path) -> None:
+    """#78: the shipped contracts.json must equal its regeneration from `root`, byte for byte."""
+    expected = contract_listing(root).encode("utf-8")
+    actual = shipped.read_bytes()
+    if actual == expected:
+        return
+    try:
+        old = {e["path"]: e for e in json.loads(actual).get("contracts", [])}
+        new = {e["path"]: e for e in json.loads(expected)["contracts"]}
+        missing, extra = sorted(set(new) - set(old)), sorted(set(old) - set(new))
+        differing = sorted(p for p in set(new) & set(old) if new[p] != old[p])
+    except (UnicodeError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise EvidenceError(f"{CONTRACTS} unreadable: {exc!r}") from exc
+    raise EvidenceError(f"{CONTRACTS} differs from its regeneration from the checkout (verify from the release commit): "
+                        f"missing {missing}, unexpected {extra}, differing {differing}")
+
+
 def build(out: Path, version: str, commit: str, versions_md: Path, notice: Path, policy: Path,
           rendered: str | None = None, license_file: Path = REPO_ROOT / "LICENSE",
           asset_inventory: dict | None = None, sizing_report: dict | None = None, build_identity: dict | None = None,
@@ -262,6 +364,7 @@ def build(out: Path, version: str, commit: str, versions_md: Path, notice: Path,
     if sast_dir is None:
         raise EvidenceError("no security results directory given (#31: the Trivy reports that gated the commit)")
     check_sast_dir(sast_dir, commit)
+    contracts = contract_listing(dependency_root)
     sbom_mod = _load("release_generate_sbom", "scripts/release/generate_sbom.py")
     inv_mod = _load("release_license_inventory", "scripts/generate_release_license_inventory.py")
     # Gate order matters: any failure aborts before a bundle exists (no partial evidence).
@@ -287,12 +390,13 @@ def build(out: Path, version: str, commit: str, versions_md: Path, notice: Path,
     (out / ASSET_MD).write_text(asset_mod.render_markdown_en(asset_inventory), encoding="utf-8")
     (out / SIZING_JSON).write_text(sizing_json, encoding="utf-8")
     (out / SIZING_MD).write_text(sizing_md, encoding="utf-8")
+    (out / CONTRACTS).write_text(contracts, encoding="utf-8")
     for name in SAST_FILES:  # byte-for-byte: these are the files the sast.yml run uploaded
         (out / name).write_bytes((sast_dir / name).read_bytes())
     (out / MANIFEST).write_text(json.dumps(
         {"schema": SCHEMA, "version": version, "commit": commit, "build": build_identity,
          "sbom": SBOM, "license_inventory": [INV_JSON, INV_MD], "asset_inventory": [ASSET_JSON, ASSET_MD],
-         "sizing_report": [SIZING_JSON, SIZING_MD], "security_results": list(SAST_FILES),
+         "sizing_report": [SIZING_JSON, SIZING_MD], "security_results": list(SAST_FILES), "contracts": CONTRACTS,
          "notice": [NOTICE_NAME, LICENSE_NAME], "third_party_licenses": THIRD_PARTY}, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     lines = [f"{sha256(out / name)}  {name}" for name in sorted(REQUIRED)]
     (out / SUMS).write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -367,6 +471,7 @@ def verify(bundle: Path, expect_commit: str | None = None, repo_root: Path = REP
         raise EvidenceError(f"unparsable evidence file: {exc}") from exc
     # v1 and v2 bundles (v0.1.0 to the last release before #31) verify with the scripts of their own release
     # commit (verify always needs a checkout of the release commit), so this code accepts only the current schema.
+    # The same applies to a v3 bundle built before #78 (no contracts.json); v3 was in no tagged release then.
     if not isinstance(manifest, dict) or manifest.get("schema") != SCHEMA:
         raise EvidenceError("manifest schema mismatch")
     check_identity(str(manifest.get("version")), str(manifest.get("commit")))
@@ -375,6 +480,8 @@ def verify(bundle: Path, expect_commit: str | None = None, repo_root: Path = REP
         raise EvidenceError(f"manifest commit {manifest['commit']} != expected {expect_commit}")
     if manifest.get("security_results") != list(SAST_FILES):
         raise EvidenceError(f"manifest security_results must be {list(SAST_FILES)}")
+    if manifest.get("contracts") != CONTRACTS:
+        raise EvidenceError(f"manifest contracts must be {CONTRACTS!r}")
     sbom_mod = _load("release_generate_sbom", "scripts/release/generate_sbom.py")
     try:
         sbom_mod.validate_bom(bom)
@@ -446,6 +553,7 @@ def verify(bundle: Path, expect_commit: str | None = None, repo_root: Path = REP
         raise EvidenceError(f"{THIRD_PARTY} differs from its regeneration from the checkout (verify from the release commit)")
     # #31: the shipped Trivy results still parse, block nothing sast.yml blocks, and name the manifest commit.
     check_security_results(bundle, manifest["commit"])
+    check_contract_listing(bundle / CONTRACTS, dependency_root)
 
 
 def _by_source(components: list[dict], source: str) -> dict[str, dict]:
@@ -849,7 +957,8 @@ def main() -> int:
     v.add_argument("--repo-root", type=Path, default=REPO_ROOT, help="checkout of the release commit (default: this repo)")
     v.add_argument("--allow-local-build", action="store_true", help="accept a dry-run bundle (builder: local)")
     v.add_argument("--dependency-root", type=Path,
-                   help="tree whose dependency lock files the SBOM must bind (D-UPS-27; default: --repo-root)")
+                   help="tree whose dependency lock files the SBOM must bind (D-UPS-27) and whose contracts/ "
+                        "contracts.json must list (#78); default: --repo-root")
     w = sub.add_parser("check-workflow", help="D-UPS-27: the release job attests and verifies every bundle file")
     w.add_argument("workflow", type=Path, nargs="?", default=REPO_ROOT / RELEASE_WORKFLOW)
     r = sub.add_parser("same-run", help="re-run check: published release assets vs this run's bundle")

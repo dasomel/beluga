@@ -74,4 +74,4 @@ OpenAPI 문서가 없는 API는 `contracts/apis/<source_id>/contract.json`에 �
 - 소스 매니페스트의 선택 필드 `apiContract`(`contract`, `operationId`, `version`)는
   `scripts/ci/check-source-onboarding.py`가 계약 파일·operation ID·버전 일치를 검사한다.
 
-여전히 열린 항목: 파괴적 변경 승인 워크플로, 생성형 계약 테스트, 릴리스 증적 번들 연결.
+여전히 열린 항목: 파괴적 변경 승인 워크플로, 생성형 계약 테스트, operation ID의 릴리스 증적 번들 연결(계약 버전은 번들의 `contracts.json`에 나열된다).

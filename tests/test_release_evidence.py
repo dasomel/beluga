@@ -1002,6 +1002,184 @@ class SecurityResultsTests(Fixture):
         self.assertEqual(outputs, sorted(n for n in bundle.SAST_FILES if n.startswith("trivy-")))
 
 
+GOLD = "contracts/gold_shop.daily_revenue.json"
+REST = "contracts/apis/mock-rest/openapi.json"
+INTAKE = "contracts/intake/run-record.schema.json"
+
+
+def edit_json(path, fn):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    fn(data)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+class ContractsEvidenceTests(Fixture):
+    """#78: contracts.json names every contract file of the released checkout."""
+
+    def checkout(self, name="dep"):
+        """Writable copy of the parts of this repository that build/verify read from dependency_root."""
+        dest = self.tmp / name
+        shutil.copytree(ROOT, dest, symlinks=True,
+                        ignore=shutil.ignore_patterns(".git", "node_modules", "target", "dist", "__pycache__", ".omc"))
+        return dest
+
+    def contracts_dir(self):
+        """Just contracts/ in an otherwise empty tree, for the listing's own rejections."""
+        root = Path(tempfile.mkdtemp(dir=self.tmp))
+        shutil.copytree(ROOT / "contracts", root / "contracts")
+        return root
+
+    def rejected(self, root, pattern):
+        with self.assertRaisesRegex(bundle.EvidenceError, pattern):
+            bundle.contract_listing(root)
+
+    def shipped(self):
+        return json.loads((self.out / "contracts.json").read_text(encoding="utf-8"))
+
+    def reship(self, document):
+        (self.out / "contracts.json").write_text(document if isinstance(document, str) else
+                                                 json.dumps(document, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        resum(self.out)
+
+    def test_bundle_lists_every_contract_of_the_checkout(self):
+        self.build()
+        self.assertIn("contracts.json", bundle.REQUIRED)
+        self.assertIn("  contracts.json\n", (self.out / "SHA256SUMS").read_text(encoding="utf-8"))
+        manifest = json.loads((self.out / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["contracts"], "contracts.json")
+        entries = {e["path"]: e for e in self.shipped()["contracts"]}
+        self.assertEqual(sorted(entries), [
+            "contracts/apis/mock-legacy/contract.json", REST, GOLD, INTAKE, "contracts/lake.events_enriched.json"])
+        for path, entry in entries.items():
+            self.assertEqual(set(entry), {"path", "kind", "id", "version", "sha256"})
+            self.assertEqual(entry["sha256"], hashlib.sha256((ROOT / path).read_bytes()).hexdigest())
+        gold = json.loads((ROOT / GOLD).read_text(encoding="utf-8"))
+        self.assertEqual((entries[GOLD]["kind"], entries[GOLD]["id"], entries[GOLD]["version"]),
+                         ("data-contract", gold["id"], gold["version"]))
+        self.assertEqual((entries[REST]["kind"], entries[REST]["id"], entries[REST]["version"]),
+                         ("api-contract", "Beluga mock REST source", "1.0.0"))
+        self.assertEqual((entries[INTAKE]["kind"], entries[INTAKE]["version"]), ("json-schema", None))
+        self.verify(self.out, COMMIT)
+
+    def test_listing_is_deterministic_across_checkouts(self):
+        first, second = self.contracts_dir(), self.contracts_dir()
+        self.assertEqual(bundle.contract_listing(first), bundle.contract_listing(second))
+        self.assertEqual(bundle.contract_listing(first), bundle.contract_listing(ROOT))
+        self.assertNotIn(str(first), bundle.contract_listing(first))
+
+    def test_missing_contracts_json_detected(self):
+        self.build()
+        (self.out / "contracts.json").unlink()
+        with self.assertRaisesRegex(bundle.EvidenceError, "listed file missing: contracts.json"):
+            self.verify(self.out)
+
+    def test_missing_extra_and_altered_entry_with_consistent_sums_detected(self):
+        self.build()
+        original = self.shipped()
+        dropped = {**original, "contracts": original["contracts"][1:]}
+        added = {**original, "contracts": original["contracts"] + [{**original["contracts"][0], "path": "contracts/x.json"}]}
+        altered = json.loads(json.dumps(original))
+        altered["contracts"][0]["version"] = "9.9.9"
+        for document, pattern in ((dropped, "missing \\['contracts/apis/mock-legacy"),
+                                  (added, "unexpected \\['contracts/x.json'\\]"),
+                                  (altered, "differing \\['contracts/apis/mock-legacy"),
+                                  ("{}\n", "missing \\["), ("not json", "unreadable"),
+                                  (json.dumps(original), "differs from its regeneration")):
+            self.reship(document)
+            with self.assertRaisesRegex(bundle.EvidenceError, pattern):
+                self.verify(self.out)
+
+    def test_checkout_contract_drift_detected(self):
+        self.build()
+        dep = self.checkout()
+
+        def verify():
+            bundle.verify(self.out, None, self.tmp, allow_local_build=True, dependency_root=dep)
+
+        verify()
+        edit_json(dep / GOLD, lambda d: d.update(version="1.0.1"))
+        with self.assertRaisesRegex(bundle.EvidenceError, "contracts.json.*differing .*gold_shop"):
+            verify()
+        (dep / GOLD).unlink()
+        with self.assertRaisesRegex(bundle.EvidenceError, "contracts.json.*unexpected .*gold_shop"):
+            verify()
+        shutil.copy(ROOT / GOLD, dep / GOLD)
+        (dep / "contracts/new.json").write_text((ROOT / GOLD).read_text(encoding="utf-8").replace(
+            "9c9b59b8", "00000000"), encoding="utf-8")
+        with self.assertRaisesRegex(bundle.EvidenceError, "contracts.json.*missing .*contracts/new.json"):
+            verify()
+
+    def test_manifest_contracts_key_checked(self):
+        self.build()
+        edit_json(self.out / "manifest.json", lambda d: d.pop("contracts"))
+        resum(self.out)
+        with self.assertRaisesRegex(bundle.EvidenceError, "manifest contracts"):
+            self.verify(self.out)
+
+    def test_bad_contract_blocks_build_before_any_output(self):
+        dep = self.checkout()
+        (dep / "contracts/notes.txt").write_text("x\n", encoding="utf-8")
+        with self.assertRaisesRegex(bundle.EvidenceError, "contracts/notes.txt"):
+            bundle.build(self.out, "v1.2.3", COMMIT, self.versions, self.notice, self.policy, RENDERED, self.license,
+                         asset_fixture(), sast_dir=self.sast, dependency_root=dep)
+        self.assertFalse(self.out.exists())
+
+    def test_unreadable_contract_rejected(self):
+        for path, content in ((GOLD, b"\xff\xfe"), (GOLD, b"{"), (REST, b"{"), (INTAKE, b'{"title": 1, "title": 2}')):
+            root = self.contracts_dir()
+            (root / path).write_bytes(content)
+            self.rejected(root, re.escape(path))
+
+    def test_unclassifiable_contract_rejected(self):
+        for path, change in ((GOLD, lambda d: d.pop("kind")), (GOLD, lambda d: d.pop("id")),
+                             (GOLD, lambda d: d.update(version="latest")), (GOLD, lambda d: d.update(version=1)),
+                             (REST, lambda d: d.pop("openapi")), (REST, lambda d: d["info"].update(version="1")),
+                             (INTAKE, lambda d: d.pop("$id")), (INTAKE, lambda d: d.pop("$schema"))):
+            root = self.contracts_dir()
+            edit_json(root / path, change)
+            self.rejected(root, re.escape(path))
+
+    def test_duplicate_ids_rejected(self):
+        root = self.contracts_dir()
+        shutil.copy(root / GOLD, root / "contracts/copy.json")
+        self.rejected(root, "duplicate contract id")
+        root = self.contracts_dir()
+        shutil.copytree(root / "contracts/apis/mock-rest", root / "contracts/apis/copy")
+        self.rejected(root, "duplicates")
+        root = self.contracts_dir()
+        title = "Beluga mock REST source"
+        edit_json(root / GOLD, lambda d: d.update(id=title))
+        self.rejected(root, "duplicate contract id")
+
+    def test_symlinks_rejected(self):
+        for target, link in ((ROOT / GOLD, "contracts/link.json"), (ROOT / GOLD, GOLD),
+                             (ROOT / "contracts/apis", "contracts/apis"), (ROOT / "contracts/intake", "contracts/more"),
+                             (ROOT / "missing", "contracts/README.md"), (ROOT / "contracts", "contracts")):
+            root = self.contracts_dir()
+            path = root / link
+            if path.is_dir():
+                shutil.rmtree(path)
+            elif path.exists():
+                path.unlink()
+            path.symlink_to(target)
+            self.rejected(root, "symlink")
+
+    def test_unexpected_file_types_rejected(self):
+        for path in ("contracts/x.yaml", "contracts/notes.txt", "contracts/sub/x.json", "contracts/intake/other.json",
+                     "contracts/apis/mock-rest/schema.graphql", "contracts/apis/mock-rest/openapi.yaml",
+                     "contracts/apis/mock-rest/v2/openapi.json", "contracts/.DS_Store", "contracts/X.JSON"):
+            root = self.contracts_dir()
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_text("{}", encoding="utf-8")
+            self.rejected(root, re.escape(path))
+
+    def test_missing_contracts_or_intake_schema(self):
+        self.rejected(self.tmp / "nowhere", "contracts")
+        root = self.contracts_dir()
+        (root / INTAKE).unlink()
+        self.rejected(root, re.escape(INTAKE))
+
+
 class RequiredChecksTests(unittest.TestCase):
     SHA = "e" * 40
 
@@ -1509,13 +1687,15 @@ class ProvenanceClosureTests(Fixture):
         resum(self.out)
 
     def lock_copy(self):
-        """A tree holding copies of exactly the repository's dependency lock files (stands in for the checkout)."""
+        """A tree holding copies of exactly what verify reads from dependency_root: the repository's dependency
+        lock files and (#78) contracts/ (stands in for the checkout)."""
         root = self.tmp / "deps"
         rels = [rel for rel, _kind in self.quarantine.dependency_lock_files(ROOT)]
         rels += ["scripts/ci/bootstrap-upstream-images.yaml", "images/flink/Dockerfile", "configs/cluster.env"]
         for rel in rels:
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / rel, root / rel)
+        shutil.copytree(ROOT / "contracts", root / "contracts", dirs_exist_ok=True)
         return root
 
     def test_real_lock_files_are_bound_by_sha256(self):
