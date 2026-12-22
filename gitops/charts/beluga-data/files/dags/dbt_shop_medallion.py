@@ -53,9 +53,9 @@ with DAG(
         # D-NP-ANA-1 (#125): the analytics NetworkPolicies (08b-analytics-network-policy.yaml) select this
         # label to let the task pod reach Keycloak and Trino; without it the pod is fully denied.
         labels={"app": "airflow-trino-task"},
-        # Deployment image: ghcr.io/dasomel/beluga-dbt:sha-2af38b5ed0f76a8f66e822ff1553b45671ad201a
+        # Deployment image: ghcr.io/dasomel/beluga-dbt:sha-4e267748046918a3d5219940f3517e9403591874
         # Keep the inventory tag visible to the rendered VERSIONS.md checker.
-        image="ghcr.io/dasomel/beluga-dbt:sha-2af38b5ed0f76a8f66e822ff1553b45671ad201a@sha256:09df094a8f83d3dc728607ad949c9ef6abdb1a030865eb0fcd681c3e9ec6d81a",
+        image="ghcr.io/dasomel/beluga-dbt:sha-4e267748046918a3d5219940f3517e9403591874@sha256:5a4df6fd1142b8c7489e11925e3ecaeb863e3f1b51a411eceefb8f30f5c37307",
         cmds=["python", "-c"],
         arguments=[BOOTSTRAP],
         # D-ES-KPO-1: bounded short client run; dbt target/logs use the writable

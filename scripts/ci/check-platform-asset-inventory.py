@@ -192,7 +192,7 @@ def self_test() -> None:
     assert gen.extract_custom_resources([unknown])[0]["operator"] == "Uncategorized (example.io)"
     versions = gen.parse_versions(gen.VERSIONS_PATH)
     assert "flink:1.20.0-scala_2.12-java17" not in versions
-    assert "ghcr.io/dasomel/beluga-flink:sha-7b897d214759c3c0989b4338fa91b4bac05c3dab" in versions
+    assert "ghcr.io/dasomel/beluga-flink:sha-45a350ebcc99a5cd096f7bcd726792893fc01a66" in versions
     assert "apache/airflow:3.4.0-python3.14" in versions
     assert not gen.check_relative_links(content_en, gen.DOC_EN)
     assert not gen.check_relative_links(content_ko, gen.DOC_KO)

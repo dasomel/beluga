@@ -99,7 +99,7 @@ Alertmanager를 선택했다. ADR-0010이 사용 중이므로 0011을 쓴다.
   파서. 회귀 fixture로 원래 오탐을 재현하고 같은 파일의 실제 URL·실행 소스의 동명 키는
   계속 탐지한다. 외부 호출 기준선 추가 없음.
 - **D-ALERT-21 — Flink JobManager 스크레이프·재시작 탐지 및 네트워크 경로(#412).**
-  Flink 1.20 기본 이미지(`/opt/flink/plugins/metrics-prometheus/flink-metrics-prometheus-1.20.0.jar`)에
+  Flink 2.3.1 기본 이미지(`/opt/flink/plugins/metrics-prometheus/flink-metrics-prometheus-2.3.1.jar`)에
   내장된 Prometheus 리포터(`metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory`,
   포트 `9249`; `/opt/flink/opt/` 전용인 `ENABLE_BUILT_IN_PLUGINS`는 변경하지 않음)를 켜고,
   정적 `Service/flink-cluster-metrics`(`selector: {app: flink-cluster, component: jobmanager}`,

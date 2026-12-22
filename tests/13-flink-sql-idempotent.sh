@@ -42,7 +42,7 @@ fi
 log_success "jobs/overview 사전 체크와 pipeline.name 사용 확인."
 
 log_info "2a/5: 두 Flink workload의 Beluga 이미지 핀과 runtime JAR 다운로드 제거 확인..."
-FLINK_IMAGE='ghcr.io/dasomel/beluga-flink:sha-7b897d214759c3c0989b4338fa91b4bac05c3dab@sha256:d3a9b60ac8e0ae919787d67da21ab10aaeea2aa06fba3c6d2d489e088eb030c7'
+FLINK_IMAGE='ghcr.io/dasomel/beluga-flink:sha-45a350ebcc99a5cd096f7bcd726792893fc01a66@sha256:da7da5aa1afd8461b81ca7065ef592cc92df612510fce57ade30cec3f8a01e82'
 for template in \
   "${REPO_ROOT}/gitops/charts/beluga-data/templates/05-flink-operator.yaml" \
   "${REPO_ROOT}/gitops/charts/beluga-data/templates/14-flink-jobs.yaml"; do
@@ -140,7 +140,7 @@ check_ha() {
              'high-availability.storageDir: "s3://beluga-lake/' \
              'state.checkpoints.dir: "s3://beluga-lake/' \
              'name: ENABLE_BUILT_IN_PLUGINS' \
-             'value: flink-s3-fs-hadoop-1.20.0.jar' \
+             'value: flink-s3-fs-hadoop-2.3.1.jar' \
              'name: AWS_ACCESS_KEY_ID' \
              'name: AWS_SECRET_ACCESS_KEY'; do
     if ! printf '%s' "${body}" | grep -qF -- "${pat}"; then

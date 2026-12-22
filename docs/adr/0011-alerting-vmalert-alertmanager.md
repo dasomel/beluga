@@ -111,8 +111,8 @@ and Alertmanager over Grafana-managed evaluation. ADR-0010 is occupied; use 0011
   the same file or similarly named keys in executable sources. No baseline growth.
 - **D-ALERT-21 — Flink JobManager scrape, restart detection and network path (#412).**
   Enable Flink's built-in Prometheus reporter (`metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory`,
-  port `9249`, already packaged in `/opt/flink/plugins/metrics-prometheus/flink-metrics-prometheus-1.20.0.jar`
-  in the Flink 1.20 base image; `ENABLE_BUILT_IN_PLUGINS` is for `/opt/flink/opt/` only and is unchanged)
+  port `9249`, already packaged in `/opt/flink/plugins/metrics-prometheus/flink-metrics-prometheus-2.3.1.jar`
+  in the Flink 2.3.1 base image; `ENABLE_BUILT_IN_PLUGINS` is for `/opt/flink/opt/` only and is unchanged)
   and expose the JobManager via static `Service/flink-cluster-metrics`
   (`selector: {app: flink-cluster, component: jobmanager}`, target
   `flink-cluster-metrics.streaming.svc.cluster.local:9249`, scrape job `flink`).

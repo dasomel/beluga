@@ -78,7 +78,7 @@ spec:
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       containers:
         - name: submit-sql
-          image: ghcr.io/dasomel/beluga-flink:sha-7b897d214759c3c0989b4338fa91b4bac05c3dab@sha256:d3a9b60ac8e0ae919787d67da21ab10aaeea2aa06fba3c6d2d489e088eb030c7
+          image: ghcr.io/dasomel/beluga-flink:sha-45a350ebcc99a5cd096f7bcd726792893fc01a66@sha256:da7da5aa1afd8461b81ca7065ef592cc92df612510fce57ade30cec3f8a01e82
           securityContext:
             allowPrivilegeEscalation: false
             # #117 D-RO3: 쓰기 경로 = /work/flink-sql(렌더 SQL),
