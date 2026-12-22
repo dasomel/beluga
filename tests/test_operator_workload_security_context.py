@@ -26,8 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CHART = ROOT / "gitops/charts/beluga-data"
 PROFILES = {
     "default": (),
-    "external-listener+oauth": ("--set", "strimzi.externalListenerEnabled=true",
-                                "--set", "strimzi.oauthListener=true"),
+    "oauth": ("--set", "strimzi.oauthListener=true"),
     "guard-off+single-node": ("--set", "flink.haHandleGuard.mode=off",
                               "--set", "flink.avoidControlPlane=false"),
 }

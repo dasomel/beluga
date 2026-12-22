@@ -11,6 +11,15 @@
 
 ## [Unreleased]
 
+### Removed
+
+- **stream:** opt-in 외부 Kafka 리스너(9094, NodePort 30094, TLS 없음, 익명)를 제거합니다 (#6):
+  `strimzi.externalListenerEnabled`/`externalPort` 값, Vagrant 30094 포워딩, `HOST_PORT_KAFKA`,
+  `scripts/credentials.sh`의 Kafka 줄. 남아 있는 `externalListenerEnabled: true`는 렌더를 실패시키고, 리스너 게이트는
+  내부(internal)가 아닌 모든 리스너를 거부합니다. SE-014는 비보안 개발 프로파일의 `plain` 9092만 다룹니다(날짜 불변).
+  Kafka는 클러스터 안에서만 접근할 수 있습니다. 기존 Vagrant VM은 다음 `vagrant reload`까지 호스트 9094 포워딩이
+  남습니다. 정적·렌더 증거뿐입니다.
+
 ### Added
 
 - **gitops:** 릴리스 증적 번들에 `contracts.json`이 추가됩니다 (#78): `contracts/`의 모든 데이터 계약, API 계약, intake

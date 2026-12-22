@@ -63,7 +63,7 @@ dasomel/beluga#125) and covers `REQ-009`, `REQ-011` and `REQ-013`.
 | [SE-011](#se-011-networkpolicy-default-deny-ratchet-g7) | Default-deny ingress+egress (`REQ-001`) | none (`iam` removed 2026-12-04, D-NP-IAM-1; `platform-system` removed 2026-12-04, D-NP-PS-1) | `closed` (2026-12-04, live-verified: `tests/45` #586, `tests/46` #588/#589) | none |
 | [SE-012](#se-012-cert-manager-and-argocd-default-deny) | Default-deny ingress+egress (`REQ-001`) | none (`cert-manager` removed 2026-12-04, D-NP-CM-1; `argocd` removed 2026-12-04, D-NP-ARGO-1) | `closed` (2026-12-04, live-verified: `tests/43` #580, `tests/44` #583/#584) | none |
 | [SE-013](#se-013-ci-egress-in-releaseyml) | CI egress `block` (D-CI-EGRESS-1) | `release.yml` jobs `gate`, `release` | `closed` (2026-12-04) | next tagged release proves the block lists |
-| [SE-014](#se-014-kafka-plaintext-listeners) | Listener TLS + authentication (`REQ-010`) | `streaming/beluga-kafka` `plain` 9092, `external` NodePort | `accepted, gate-pinned` | review by 2027-03-31 (enforced) |
+| [SE-014](#se-014-kafka-plaintext-listeners) | Listener TLS + authentication (`REQ-010`) | `streaming/beluga-kafka` `plain` 9092 (insecure dev profile) | `accepted, gate-pinned` | review by 2027-03-31 (enforced) |
 
 14 entries by kind: 3 `na`, 8 `exception` (2 with an `expires_on` date, 0 of them confirmed; 5 with `expiry: pending-owner-decision`; 1 with `expiry: none-recorded`), 3 `closed`. Open exceptions with no time bound recorded: SE-009. Open exceptions with no owner recorded (`owner_gap`): none. Owner confirmed: 0 of 14. Generated from [`policies/security-exceptions.yaml`](../policies/security-exceptions.yaml).
 <!-- security-exceptions-summary:end -->
@@ -246,13 +246,13 @@ SE-007 and SE-012 no longer overlap: the `argocd` default-deny is chart-rendered
 
 | Field | Value |
 |---|---|
-| Control | Listener TLS and authentication; exposure ownership of Kafka `:30094` (`REQ-010`, `T-014`). |
-| Scope | `streaming/beluga-kafka`: internal `plain` listener 9092, and the `external` NodePort listener (opt-in, off by default: `externalListenerEnabled: false`, #169). |
-| Reason | The plain listener stays while clients move to the SCRAM-over-TLS listener one at a time ([`kafka-tls-migration.md`](kafka-tls-migration.md)); the external listener has no TLS and no authentication when enabled. |
-| Compensating controls | The external listener is off unless explicitly enabled; plaintext clients are pinned (`PLAINTEXT_CLIENTS`), so a new client on 9092 fails the gate. |
+| Control | Listener TLS and authentication (`REQ-010`). |
+| Scope | `streaming/beluga-kafka`: internal `plain` listener 9092, rendered only in the insecure dev profile. The `external` NodePort listener (`:30094`) was removed (#6). |
+| Reason | The plain listener renders only in the explicit insecure dev profile (`strimzi.scramTlsListener.enabled=false`); every client in other profiles uses the SCRAM-over-TLS listener ([`kafka-tls-migration.md`](kafka-tls-migration.md)). |
+| Compensating controls | No shipped profile renders the plain listener (the gate fails if one does); plaintext clients are pinned (`PLAINTEXT_CLIENTS`), so a new client on 9092 fails the gate. Any non-internal listener fails. |
 | Owner | dasomel (recorded in the gate file). |
 | Expiry / review trigger | `review_by: 2027-03-31`; the gate fails once the date has passed (D-KTLS-3). It is the only gate exception store with an enforced date; this register's `expires_on` (SE-004, SE-014) is also enforced by `check-security-exceptions.py`, but neither date is owner-confirmed. |
-| Evidence | [`check-kafka-listener-security.py:16-63`](../scripts/ci/check-kafka-listener-security.py#L16-L63) (source of truth). |
+| Evidence | [`check-kafka-listener-security.py:16-30`](../scripts/ci/check-kafka-listener-security.py#L16-L30) (source of truth). |
 | Status | `accepted, gate-pinned`. The `T-034` consumer notice is still open. |
 
 ## Not yet registered

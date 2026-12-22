@@ -11,6 +11,15 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ## [Unreleased]
 
+### Removed
+
+- **stream:** the opt-in external Kafka listener (9094, NodePort 30094, no TLS, anonymous) is removed (#6): the
+  `strimzi.externalListenerEnabled`/`externalPort` values, the Vagrant 30094 forward, `HOST_PORT_KAFKA` and the Kafka
+  line of `scripts/credentials.sh`. A leftover `externalListenerEnabled: true` now fails the render, and the listener
+  gate fails on any non-internal listener. SE-014 covers only the insecure dev profile's `plain` 9092 (date unchanged).
+  Kafka is reachable only inside the cluster. An existing Vagrant VM keeps its host 9094 forward until the next
+  `vagrant reload`. Static and render evidence only.
+
 ### Added
 
 - **gitops:** the release evidence bundle now carries `contracts.json` (#78): path, kind, id or title, version and SHA-256

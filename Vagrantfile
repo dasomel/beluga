@@ -89,10 +89,6 @@ Vagrant.configure("2") do |config|
 
       # D11: APISIX + MetalLB 기반 접근 — NodePort 포워딩 불필요
       # 호스트에서 192.168.77.200 (MetalLB LB IP)으로 직접 접근
-      # Kafka만 NodePort 유지 (클라이언트 직접 연결 필요)
-      if node[:role] == 'master'
-        node_config.vm.network "forwarded_port", guest: 30094, host: (env_vars['HOST_PORT_KAFKA'] || 9094).to_i, auto_correct: true
-      end
 
       # Provider configuration
       ["vmware_fusion", "vmware_desktop"].each do |provider_name|

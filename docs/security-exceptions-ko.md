@@ -60,7 +60,7 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | [SE-011](#se-011) | default-deny ingress+egress(`REQ-001`) | 없음 (`iam`은 2026-12-04 제외, D-NP-IAM-1; `platform-system`은 2026-12-04 제외, D-NP-PS-1) | `closed` (2026-12-04, 라이브 검증: `tests/45` #586, `tests/46` #588/#589) | 없음 |
 | [SE-012](#se-012) | default-deny ingress+egress(`REQ-001`) | 없음(`cert-manager`는 2026-12-04 제거, D-NP-CM-1; `argocd`는 2026-12-04 제거, D-NP-ARGO-1) | `closed` (2026-12-04, 라이브 검증: `tests/43` #580, `tests/44` #583/#584) | 없음 |
 | [SE-013](#se-013) | CI 이그레스 `block`(D-CI-EGRESS-1) | `release.yml` 잡 `gate`, `release` | `closed` (2026-12-04) | 다음 태그 릴리스가 block 목록을 검증 |
-| [SE-014](#se-014) | 리스너 TLS + 인증(`REQ-010`) | `streaming/beluga-kafka` `plain` 9092, `external` NodePort | `accepted, gate-pinned` | 2027-03-31까지 재검토(강제됨) |
+| [SE-014](#se-014) | 리스너 TLS + 인증(`REQ-010`) | `streaming/beluga-kafka` `plain` 9092 (insecure dev profile) | `accepted, gate-pinned` | 2027-03-31까지 재검토(강제됨) |
 
 종류별 항목 14개: `na` 3, `exception` 8(`expires_on` 날짜 있음 2, 그중 확인됨 0; `expiry: pending-owner-decision` 5; `expiry: none-recorded` 1), `closed` 3. 시간 제한이 기록되지 않은 열린 예외: SE-009. 소유자가 기록되지 않은 열린 예외(`owner_gap`): 없음. 소유자 확인: 14개 중 0. [`policies/security-exceptions.yaml`](../policies/security-exceptions.yaml)에서 생성.
 <!-- security-exceptions-summary:end -->
@@ -272,13 +272,13 @@ SE-007과 SE-012는 더는 겹치지 않습니다: `argocd` default-deny는 차�
 
 | 필드 | 값 |
 |---|---|
-| 통제 | 리스너 TLS와 인증; Kafka `:30094` 노출 소유권(`REQ-010`, `T-014`). |
-| 범위 | `streaming/beluga-kafka`: 내부 `plain` 리스너 9092와 `external` NodePort 리스너(opt-in, 기본 꺼짐: `externalListenerEnabled: false`, #169). |
-| 근거 | 클라이언트가 하나씩 SCRAM-over-TLS 리스너로 옮기는 동안 plain 리스너를 유지합니다([`kafka-tls-migration-ko.md`](kafka-tls-migration-ko.md)). external 리스너는 켜면 TLS도 인증도 없습니다. |
-| 보완 통제 | external 리스너는 명시적으로 켜지 않으면 꺼져 있음; 평문 클라이언트는 고정(`PLAINTEXT_CLIENTS`)되어 9092에 새 클라이언트가 나타나면 게이트가 실패. |
+| 통제 | 리스너 TLS와 인증(`REQ-010`). |
+| 범위 | `streaming/beluga-kafka`: 비보안 개발 프로파일에서만 렌더되는 내부 `plain` 리스너 9092. `external` NodePort 리스너(`:30094`)는 제거됨(#6). |
+| 근거 | plain 리스너는 명시적 비보안 개발 프로파일(`strimzi.scramTlsListener.enabled=false`)에서만 렌더되며, 다른 프로파일의 모든 클라이언트는 SCRAM-over-TLS 리스너를 씁니다([`kafka-tls-migration-ko.md`](kafka-tls-migration-ko.md)). |
+| 보완 통제 | 배포 프로파일 어디에도 plain 리스너가 없음(있으면 게이트 실패); 평문 클라이언트는 고정(`PLAINTEXT_CLIENTS`)되어 9092에 새 클라이언트가 나타나면 게이트가 실패. 내부(internal)가 아닌 리스너는 모두 실패. |
 | 소유자 | dasomel(게이트 파일에 기록). |
 | 만료 / 재검토 트리거 | `review_by: 2027-03-31`; 날짜가 지나면 게이트가 실패(D-KTLS-3). 날짜가 강제되는 유일한 게이트 예외 저장소입니다. 이 등록부의 `expires_on`(SE-004, SE-014)도 `check-security-exceptions.py`가 강제하지만 두 날짜 모두 소유자 확인을 받지 않았습니다. |
-| 증거 | [`check-kafka-listener-security.py:16-63`](../scripts/ci/check-kafka-listener-security.py#L16-L63)(원천). |
+| 증거 | [`check-kafka-listener-security.py:16-30`](../scripts/ci/check-kafka-listener-security.py#L16-L30)(원천). |
 | 상태 | `accepted, gate-pinned`. `T-034` 소비자 공지는 아직 열려 있음. |
 
 ## 아직 등록되지 않은 항목

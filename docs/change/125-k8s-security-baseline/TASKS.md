@@ -99,7 +99,7 @@ Pod Security dry-runs and the `governance` flows: [`evidence-2026-12-04-live-swe
 | `T-011` | done (2026-12-06) | all 11 namespaces have live-verified allows under their deny: tests 16, 39-46, `governance` by the 2026-12-04 sweep, `storage` by `tests/47` (one probe per allow; main `eafa475`, 2026-12-06 00:25:07-00:31:15Z, rc=0, [`evidence-2026-12-06-storage-netpol.md`](evidence-2026-12-06-storage-netpol.md)) |
 | `T-012` | partial | all 6 original workloads fixed (airflow, superset in #557, live 2026-12-04: restricted dry-run clean, tests 05/20/22/27/28/38 pass); seaweedfs root init is a deliberate gap, registered as `SE-009` in `docs/security-exceptions.md`; governance (full profile) unratcheted |
 | `T-013` | partial | #590 rolled out and verified live 2026-12-04: CNPG, Strimzi Kafka/entity operator, Flink JM/TM and KPO restricted; Flink read-only root residual awaits the owner's exception decision |
-| `T-014` | partial | `grafana-external` removed (#368); Kafka `:30094` opt-in, off by default (#169); Flink/filer behind gateway OIDC (D-MSSO-14); no exception entries |
+| `T-014` | partial | `grafana-external` removed (#368); Kafka `:30094` removed (owner decision 2026-12-23, #6); Flink/filer behind gateway OIDC (D-MSSO-14); no exception entries |
 | `T-015` | done (2026-12-04) | all 8 namespaces merged and live-verified (#560, #565, #569, #574/#576, #580, #583, #585, #588; tests 39-46 rc=0); the G7 ceiling is empty |
 | `T-016` | partial | per-node container AppArmor label `cri-containerd.apparmor.d (enforce)` recorded 2026-12-04; `aa-status` and ufw/nftables/firewalld need a node root shell (not run) |
 | `T-017` | partial (static) | `docs/security-exceptions.md` (+ `-ko.md`) holds 14 entries (2026-12-04); open: owner confirmation of the 2027-03-31 dates, Kakao gateway-separation re-review, `T-013`/`T-014` entries; C18 `partial` since #50: `policies/security-exceptions.yaml` + `check-security-exceptions.py` (form only, no date confirmed) |
@@ -526,6 +526,8 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
       ACLs) with its client scope, and give each unauthenticated management route (Flink REST,
       SeaweedFS filer UI, Lakekeeper) an auth control or a time-bounded exception. Notify
       `beluga-manager` and `:30094` consumers first (`T-034`).
+      - 2026-12-23: the owner decided to remove the external Kafka listener (#6), so no `:30094`
+        exception entry is needed. No consumer notice is recorded (`T-034` stays open).
       - 2026-12-03: **partial.** Done: `grafana-external` NodePort removed; Grafana is a `ClusterIP` behind
         the gateway with Keycloak SSO (#366/#368; `SERVICE_BASELINE` holds only the gateway).
         Kafka's external NodePort listener is opt-in and off by default

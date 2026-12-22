@@ -27,7 +27,6 @@ PROFILES = {
     "32": ("false", "false", {}),
     "32-oauth": ("false", "false", {"oauthListener": "true"}),
     "32-listener-tls": ("false", "false", {"listenerTls": "true"}),
-    "32-external": ("false", "false", {"externalListenerEnabled": "true"}),
     "32-acl": ("false", "false", {"aclAuthorizer": "true"}),
     "48": ("true", "true", {}),
     "48-oauth": ("true", "true", {"oauthListener": "true"}),
