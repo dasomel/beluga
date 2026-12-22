@@ -170,7 +170,10 @@ def main() -> int:
     run(binary, "deps", "ci", TARGET)
     run(binary, "build", "ci", TARGET, ("--vars", '{"gate_negative": false}'))
     results = read_artifact(TARGET, "run_results.json")["results"]
-    require(bool(results) and all(r["status"] in ("success", "pass") for r in results),
+    # #95: dbt reports an exposure as a no-op node; nothing else may be one.
+    require(bool(results) and all(r["status"] in ("success", "pass")
+                                  or (r["unique_id"].startswith("exposure.") and r["status"] == "no-op")
+                                  for r in results),
             "positive build has missing, skipped, warned, or failed nodes")
     require(any(r["unique_id"] == "test.beluga.ci_daily_revenue" for r in results),
             "expected-value regression test did not execute")
