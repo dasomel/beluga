@@ -11,8 +11,14 @@
 
 ## [Unreleased]
 
+### Added
+
 - **gitops:** 새 릴리스 단계 `make release-pull-check`(#777)는 저장소의 모든 digest 고정 이미지 매니페스트가 공개
   레지스트리에 남아 있는지 확인한다. 없거나 확인할 수 없는 고정이 있으면 실패한다. CI에는 포함되지 않는다.
+
+### Fixed
+
+- `tests/42`가 RUNNING이 아닌 Flink 잡을 "overview unavailable" 대신 이름으로 보고합니다 (#757).
 
 ## [0.3.0] - 2026-12-22
 

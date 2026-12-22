@@ -244,7 +244,9 @@ jobs = {j["name"]: j for j in json.loads(os.environ["OVERVIEW"])["jobs"] if j["s
 want = ["beluga-events_sessionization", "beluga-cdc_orders", "beluga-cdc_customers"]
 missing = [n for n in want if n not in jobs]
 if missing:
-    sys.exit("not RUNNING: " + ", ".join(missing))
+    # stdout, so the message reaches JIDS and the log line below; stderr would leave JIDS empty.
+    print("not RUNNING: " + ", ".join(missing))
+    sys.exit(1)
 print(" ".join(jobs[n]["jid"] for n in want))')" || { log_error "Flink jobs: ${JIDS:-overview unavailable}"; exit 1; }
 log_success "three beluga- Flink jobs RUNNING."
 for job in debezium-register-shop flink-sql-submit; do

@@ -11,8 +11,14 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ## [Unreleased]
 
+### Added
+
 - **gitops:** `make release-pull-check` is a new release step (#777) that asks the public registries whether every
   digest-pinned image in the repository still has its manifest; a missing or uncheckable pin fails it. It is not part of CI.
+
+### Fixed
+
+- `tests/42` now reports which Flink jobs are not RUNNING instead of "overview unavailable" (#757).
 
 ## [0.3.0] - 2026-12-22
 
