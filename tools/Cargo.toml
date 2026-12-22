@@ -1,7 +1,7 @@
-# Issue #77: Rust tools workspace (data.go.kr Open API extractor). Build and test with
+# Rust tools workspace: datagokr (data.go.kr Open API extractor, #77) and access-log-chain (#44). Build and test with
 # `make tools-check` from the repository root; the toolchain is pinned in rust-toolchain.toml.
 [workspace]
-members = ["datagokr"]
+members = ["access-log-chain", "datagokr"]
 resolver = "3"
 
 [workspace.package]

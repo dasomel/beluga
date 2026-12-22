@@ -1,0 +1,22 @@
+[package]
+name = "access-log-chain"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Access-log (접속기록) record schema and tamper-evident SHA-256 hash chain for Beluga privileged-activity logs"
+
+[lib]
+name = "access_log_chain"
+path = "src/lib.rs"
+
+[[bin]]
+name = "access-log-chain"
+path = "src/bin/access-log-chain.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+time = { version = "0.3", default-features = false, features = ["parsing"] }

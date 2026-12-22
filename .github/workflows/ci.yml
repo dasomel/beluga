@@ -48,7 +48,7 @@ jobs:
       - name: dbt fixture build and publication gate
         run: make dbt-check
 
-  # Issue #77: Rust tools workspace (tools/). rustup installs the exact toolchain from
+  # Issue #77/#44: Rust tools workspace (tools/). rustup installs the exact toolchain from
   # tools/rust-toolchain.toml; crates come from crates.io as locked in tools/Cargo.lock.
   tools:
     runs-on: ubuntu-26.04
@@ -73,7 +73,7 @@ jobs:
         working-directory: tools
         run: rustup toolchain install
 
-      - name: Rust tools format, lint, test and dependency licenses
+      - name: Rust tools format, lint, test, dependency licenses and golden vector
         run: make tools-check
 
   lint:
