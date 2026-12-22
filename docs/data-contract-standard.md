@@ -48,6 +48,8 @@ Still open: SLA weakening other than retention (freshness), an owner approval re
 
 Limits (static only): tables without a contract are not covered; a downgrade split over two merged changes (remove the column, add it again under another name) or moved to a product with both a new `id` and a new registry target is not linked; a run whose base is the head itself (a push to `main`) compares nothing; renames that reuse an existing column name are not detected.
 
+**Files that are compared.** Data contracts are `contracts/<name>.json`. At the base, every `.json` under `contracts/` (subdirectories included, names read NUL-separated) is compared, except `contracts/apis/` and `contracts/intake/run-record.schema.json`, which other gates read; a name or content that is not UTF-8, or JSON that does not parse, fails with the file named. In the working tree, any other `.json` in a subdirectory or with a differently cased suffix fails, because this gate would not read it.
+
 ## 1. Purpose and issue mapping
 
 | Issue #91 acceptance criterion | Section | Status (this branch) |

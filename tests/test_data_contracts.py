@@ -469,6 +469,115 @@ class PolicyBreakingTest(unittest.TestCase):
         self.assertIn("column user_id classification removed", reasons)
         self.assertIn("retention removed", reasons)
 
+    def check_base_at(self, name, head_name=None, **head):
+        """Base holds the classified contract at `name`; head downgrades it, at `head_name` or in place."""
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.make_repo(directory, None)
+            self.edit(repo, self.BASE)
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / CONTRACT).rename(repo / name)
+            self.run_git(repo, "add", "-A")
+            self.run_git(repo, "commit", "-q", "-m", "classified base")
+            self.edit(repo, **{"classes": {}, **head})
+            (repo / name).unlink()
+            (repo / (head_name or name)).parent.mkdir(parents=True, exist_ok=True)
+            (repo / CONTRACT).rename(repo / (head_name or name))
+            self.run_git(repo, "add", "-A")
+            self.run_git(repo, "commit", "-q", "-m", "head")
+            return self.run_repository(repo)
+
+    def run_repository(self, repo):
+        env = {k: v for k, v in os.environ.items() if k != "CONTRACT_BASE_REF"}
+        env["CI"] = "true"
+        return subprocess.run([sys.executable, str(CHECKER), "--root", str(repo), "--base-ref", "HEAD~1"],
+                              capture_output=True, text=True, check=False, env=env)
+
+    def test_unusual_base_file_names_are_compared(self):
+        for name in ("contracts/a b.json", "contracts/\uacc4\uc57d.json", 'contracts/q"uote.json',
+                     "contracts/tab\there.json"):
+            with self.subTest(name=name):
+                self.assert_rejected(self.check_base_at(name), "policy-breaking", "lowered pii -> internal")
+
+    def test_nested_base_contract_is_compared(self):
+        result = self.check_base_at("contracts/sub dir/x.json", "contracts/x.json")
+        self.assert_rejected(result, "policy-breaking", "contracts/sub dir/x.json", "lowered pii -> internal")
+
+    def test_unread_head_json_fails(self):
+        for name in ("contracts/sub/x.json", "contracts/intake/x.json", "contracts/X.JSON"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                repo = self.make_repo(directory, GATE["load_contract"](ROOT / CONTRACT))
+                (repo / name).parent.mkdir(parents=True, exist_ok=True)
+                (repo / name).write_text("{}", encoding="utf-8")
+                self.run_git(repo, "add", "-A")
+                self.run_git(repo, "commit", "-q", "-m", "head")
+                self.assert_rejected(self.run_repository(repo), name, "not read by this gate")
+
+    def test_unreadable_base_entries_are_named(self):
+        for name, content, message in ((b"contracts/bad\xff.json", b"{}", "not valid UTF-8"),
+                                       (b"contracts/latin.json", b"\xff", "contracts/latin.json"),
+                                       (b"contracts/broken.json", b"{", "contracts/broken.json")):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                repo = self.make_repo(directory, GATE["load_contract"](ROOT / CONTRACT))
+                blob = subprocess.run(["git", "-C", str(repo), "hash-object", "-w", "--stdin"], input=content,
+                                      capture_output=True, check=True).stdout.strip()
+                # Through the index only: macOS cannot create a non-UTF-8 file name.
+                self.run_git(repo, "update-index", "--add", "--cacheinfo", b"100644," + blob + b"," + name)
+                self.run_git(repo, "commit", "-q", "-m", "base with a bad entry")
+                self.run_git(repo, "rm", "-q", "--cached", name)
+                self.run_git(repo, "commit", "-q", "-m", "head")
+                self.assert_rejected(self.run_repository(repo), message)
+
+    def test_same_id_is_linked_without_a_shared_registry_target(self):
+        base = GATE["load_contract"](ROOT / CONTRACT)
+        base["schema"][0]["properties"][0]["classification"] = "pii"
+        head = copy.deepcopy(base)
+        head["schema"][0]["properties"][0]["classification"] = "internal"
+        head["customProperties"] = [{"property": "beluga.registry",
+                                     "value": "policies/data-standards.yaml#iceberg.lake.other"}]
+        errors = GATE["policy_violations"]("new.json", head, "main", [("old.json", base)])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("lowered pii -> internal", errors[0])
+
+    def test_non_day_retention_never_compares(self):
+        base = GATE["load_contract"](ROOT / CONTRACT)
+        base["slaProperties"][0].update(value=1, unit="y")
+        head = copy.deepcopy(base)
+        head["slaProperties"][0]["value"] = 2
+        reasons = "; ".join(GATE["policy_breaking"](base, head))
+        self.assertIn("retention not comparable (only integer day values compare)", reasons)
+
+    def test_retention_message_names_differing_properties(self):
+        base = GATE["load_contract"](ROOT / CONTRACT)
+        head = copy.deepcopy(base)
+        head["slaProperties"][0]["description"] = "kept for audit"
+        reasons = "; ".join(GATE["policy_breaking"](base, head))
+        self.assertIn("both are day values but other properties differ: ['description']", reasons)
+        self.assertNotIn("only integer day values", reasons)
+
+    def test_possible_rename_message_offers_a_split_only_when_it_would_pass(self):
+        advice = "separate PRs"
+        both = {"user_id": "pii", "window_start": "pii"}
+        kept = self.check(base={"classes": both}, classes=both, version="2.0.0",
+                          rename=(("user_id", "visitor_id"),))
+        self.assert_rejected(kept, "possible rename", advice)
+        last = self.check(version="2.0.0", rename=(("user_id", "visitor_id"),))
+        self.assert_rejected(last, "possible rename", "product classification lowered")
+        self.assertNotIn(advice, last.stderr)
+
+    def test_report_marks_a_matched_policy_violation_as_failed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.make_repo(directory, None)
+            self.edit(repo, self.BASE)
+            self.run_git(repo, "add", "-A")
+            self.run_git(repo, "commit", "-q", "-m", "classified base")
+            self.edit(repo, {})
+            self.run_git(repo, "commit", "-q", "-am", "head")
+            self.assert_rejected(self.run_repository(repo), "policy-breaking")
+            report = json.loads((repo / GATE["REPORT"]).read_text(encoding="utf-8"))
+            entry = next(e for e in report["contracts"] if e["path"] == CONTRACT.as_posix())
+            self.assertEqual((entry["class"], entry["result"]), ("unchanged", "fail"))
+            self.assertTrue(entry["policyBreaking"])
+
 
 class GoldDbtContractTest(unittest.TestCase):
     """gold_shop.daily_revenue: schema source is the enforced dbt model contract in schema.yml."""

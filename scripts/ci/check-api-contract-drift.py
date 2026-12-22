@@ -327,10 +327,11 @@ def load_base(declared, root, ref, base_file):
 
 
 def base_contract_paths(root, ref):
-    listing = git(root, "ls-tree", "-r", "--name-only", ref, "--", "contracts/apis")
+    # -z: without it git quotes non-ASCII and control characters and the path is silently missed.
+    listing = git(root, "ls-tree", "-r", "-z", "--name-only", ref, "--", "contracts/apis")
     if listing.returncode:
         raise ValueError(f"git ls-tree {ref} failed: {listing.stderr.strip()}")
-    return sorted(p for p in listing.stdout.splitlines() if BASE_CONTRACT.fullmatch(p))
+    return sorted(p for p in listing.stdout.split("\0") if BASE_CONTRACT.fullmatch(p))
 
 
 def fork_point(root, ref):

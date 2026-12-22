@@ -32,6 +32,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 - **analytics:** the compiled `partial` column mask returned values of 1-2 characters whole; it now returns `***` for them (#8). No deployed grant declares a mask, so the deployed policy is unchanged. `tests/test_trino_mask_e2e.py` (in `make validate`, needs Docker) now executes compiled masks in real Trino + OPA containers; this is container evidence, not live-cluster evidence.
 - `tests/42` now reports which Flink jobs are not RUNNING instead of "overview unavailable" (#757).
 - **lake:** `check-data-contracts.py` now rejects policy-breaking data contract changes against the git base (#91): a classification removed or lowered (column or product, including a possible rename of a `pii` column) and retention removed, shortened or not comparable, whatever the version bump and also when contract and registry change together. The standard requires a recorded owner approval but defines no record, so there is no bypass (open owner decision). Static only.
+- **lake:** the data contract and API contract gates no longer miss base files that git quotes or splits (#91): base listings are read NUL-separated, so a base contract with a space (data gate) or a non-ASCII, quote or control character (both gates) in its name is compared instead of counted as new. The data contract gate also compares base JSON in subdirectories, fails on JSON under `contracts/` it would not read, and words the rename and retention rejections more precisely. Static only.
 
 ## [0.3.0] - 2026-12-22
 
