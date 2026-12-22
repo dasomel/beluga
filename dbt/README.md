@@ -98,6 +98,16 @@ is caught by `check-data-contracts.py` in CI, not by dbt-trino at runtime. A sch
 the SQL, `schema.yml`, the contract (major version for a breaking change) and the registry
 changed together.
 
+## Exposures (#95)
+
+`models/exposures.yml` declares only consumers that exist in this repository. There is one:
+the Superset dashboard "Beluga Overview", whose "Orders by Status" chart reads the source
+`lake.orders`. No dashboard or application reads `silver_shop.orders` or
+`gold_shop.daily_revenue`; the maintenance DAG, OPA grants, the data contract and the tests
+are not declared as exposures. `scripts/ci/check-data-standards.py` (`make validate`) fails
+if a `depends_on` entry is not a literal `ref()`/`source()` of an existing model or source.
+It does not check the dashboard definition itself against the exposure.
+
 ## Queryable run audit (D-DBT-16)
 
 Every `dbt build` with node results appends one row per model/test/CI seed, including
@@ -205,6 +215,13 @@ after the image rebuild and pin update; live evidence is still required. Evaluat
 candidate isolation and incremental MERGE separately; issue #70 remains pending.
 
 ## 한국어 안내
+
+Exposure(#95): `models/exposures.yml`에는 이 저장소에 실제로 있는 소비자만 선언한다. 현재는
+Superset 대시보드 "Beluga Overview" 하나이며 "Orders by Status" 차트가 source `lake.orders`를
+읽는다. `silver_shop.orders`나 `gold_shop.daily_revenue`를 읽는 대시보드·애플리케이션은 없고,
+유지보수 DAG·OPA 권한·데이터 계약·테스트는 exposure로 선언하지 않는다. `depends_on` 항목이
+존재하는 model/source의 리터럴 `ref()`/`source()`가 아니면 `make validate`의
+`scripts/ci/check-data-standards.py`가 실패한다. 대시보드 정의 자체와의 일치는 검사하지 않는다.
 
 Phase A는 합성 DuckDB fixture만 사용한다. 위 두 해시 requirements를 설치한 뒤
 루트에서 `DBT_BIN=.venv-dbt/bin/dbt make dbt-check`를 실행한다. 정상 빌드·잘못된
