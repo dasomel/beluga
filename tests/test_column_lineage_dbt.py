@@ -231,6 +231,16 @@ class FailClosedDbtLineageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             gen.generate(self.root)
 
+    def test_exposures_are_accepted_and_other_property_keys_are_not(self):
+        path = self.root / 'dbt/models/extra.yml'
+        path.write_text("version: 2\nexposures:\n  - {name: x, type: dashboard, depends_on: [\"ref('orders')\"]}\n")
+        self.assertEqual({t['status'] for t in self.models().values()}, {'resolved'})
+        for key in ('metrics', 'semantic_models', 'seeds', 'snapshots', 'macros', 'unit_tests'):
+            with self.subTest(key=key):
+                path.write_text(f'version: 2\nexposures: []\n{key}: []\n')
+                with self.assertRaises(ValueError):
+                    gen.generate(self.root)
+
     def test_non_sql_model_raises(self):
         (self.root / 'dbt/models/gold/extra.py').write_text('def model(dbt, session): pass\n')
         with self.assertRaises(ValueError):

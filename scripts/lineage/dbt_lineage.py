@@ -274,7 +274,8 @@ def analyze(root):
                 models[path.stem] = (path, schema_for(path.relative_to(base).parts[:-1], model_config))
             elif path.suffix in ('.yml', '.yaml'):
                 data = read_yaml(path)
-                unknown = set(data) - {'version', 'models', 'sources'}
+                # exposures name consumers of models/sources; they never change what a model reads.
+                unknown = set(data) - {'version', 'models', 'sources', 'exposures'}
                 if unknown:
                     raise ValueError(f'{path}: unsupported properties: {sorted(unknown)}')
                 for entry in data.get('models') or []:

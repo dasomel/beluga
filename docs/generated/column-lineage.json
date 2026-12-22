@@ -49,6 +49,10 @@
       "sha256": "1e3564dcde1271f87250567aaae93330565cd3ab7153a83a57b22a2a597dcc53"
     },
     {
+      "path": "dbt/models/exposures.yml",
+      "sha256": "d7858e9bfed9f619558f85baf13a20d9bcad69318024d8da5b923113192c13cf"
+    },
+    {
       "path": "dbt/models/gold/daily_revenue.sql",
       "sha256": "62eb1364d873f5b580ae852e643e3814a4f16a0d02006178501ae35b2d7b416f"
     },
