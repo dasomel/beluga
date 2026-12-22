@@ -23,16 +23,18 @@
   직접 적용해야 한다(새 설치는 해당 없음).
 - **Flink 잡:** `flink-sql-submit`은 파이프라인 잡이 활성이면 제출을 건너뛰므로, 기존 클러스터는 새 카탈로그 옵션
   (`token-exchange-enabled=false`)이 적용되도록 실행 중인 Flink 잡을 한 번 취소해야 한다.
-- **PostgreSQL 18:** 이미지 변경은 새 설치에 적용된다. 재구축 전 클러스터에서는 CNPG 제자리 메이저 업그레이드(PG17→PG18) 잡이
-  `Error`로 끝났다. 시험 없이 제자리 업그레이드에 의존하지 않는다.
-- **게이트웨이:** APISIX는 etcd 없이 standalone으로 동작하며, APISIX 재시작 뒤 라우트는 약 1분 안에 돌아온다.
+- **PostgreSQL 18:** 이미지 변경은 새 설치에 적용된다. 재구축 중(관찰이며 저장소 다른 곳에는 기록되지 않음) 옛 클러스터의 CNPG 제자리
+  메이저 업그레이드(PG17→PG18) 잡이 `Error`였다. 시험 없이 제자리 업그레이드에 의존하지 않는다.
+- **게이트웨이:** APISIX는 etcd 없이 standalone으로 동작한다. 컨트롤러가 1분 주기 동기화 루프로 라우트와 인증서를 다시 밀어 넣으며, APISIX 재시작 뒤 정확한 지연은 측정하지 않았다.
 
 ### 알려진 한계
 
-- Airflow 컨테이너가 이전보다 메모리를 더 쓴다(limit 3072Mi, 유휴 1.5GiB, 피크 2.39GiB 실측). 증가 원인은 증명되지 않았고
+- Airflow 컨테이너가 이전보다 메모리를 더 쓴다(limit 3072Mi; 첫 파드 유휴 1.83GiB, 이후 파드 약 1.5GiB, 피크 2.39GiB 실측). 증가 원인은 증명되지 않았고
   request(1024Mi)가 실사용보다 낮아 노드 메모리 압박 시 먼저 축출될 수 있다.
 - 매일 다시 push되는 업스트림 태그(Debezium)의 digest 고정은 레지스트리에서 사라질 수 있다(#777).
 - Grafana가 정상인데도 Grafana 13 시작 시 SQLite 로그 두 줄 때문에 `tests/46-platform-system-netpol.sh`가 실패한다(#776).
+- OpenMetadata와 OpenSearch는 기본값이 꺼짐(`openmetadata.enabled: false`)이라, 갱신한 버전(2.1.1, 3.10.1)은 렌더와 리뷰만
+  거쳤고 라이브 클러스터에서 실행해 보지 않았다.
 - 이번 릴리스에서 실행하지 않은 것: PostgreSQL 복구 훈련(`tests/34`, worker 메모리 게이트가 거부: worker-1 88%), 수동 UI 호환성
   확인, `tests/25`의 PR 단계(GitHub App Secret 없음).
 

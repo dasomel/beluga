@@ -23,16 +23,19 @@ This release refreshes every deployed component, including k3s (v1.36.7+k3s1), a
   operator moves from 1.15.0 (a fresh install is not affected).
 - **Flink jobs:** `flink-sql-submit` skips submission while a pipeline job is active, so on an existing cluster cancel the
   running Flink jobs once for the new catalog options (`token-exchange-enabled=false`) to take effect.
-- **PostgreSQL 18:** the image change applies to fresh installs. On the pre-rebuild cluster the CNPG in-place major upgrade
-  (PG17 to PG18) jobs ended in `Error`; do not rely on in-place upgrade without testing it first.
-- **Gateway:** APISIX runs in standalone mode without etcd; after an APISIX restart routes return within about a minute.
+- **PostgreSQL 18:** the image change applies to fresh installs. During the rebuild (observation, not recorded elsewhere in the
+  repo) the CNPG in-place major upgrade (PG17 to PG18) jobs on the old cluster were in `Error`; do not rely on in-place upgrade
+  without testing it first.
+- **Gateway:** APISIX runs in standalone mode without etcd. The controller re-pushes routes and certificates on its one-minute sync loop; the exact delay after an APISIX restart was not measured.
 
 ### Known limitations
 
-- The Airflow container needs more memory than before (limit 3072Mi, measured 1.5 GiB steady, 2.39 GiB peak); the cause of the
+- The Airflow container needs more memory than before (limit 3072Mi; measured 1.83 GiB idle on the first pod and about 1.5 GiB on the later pod, 2.39 GiB peak); the cause of the
   growth is not proven and the request (1024Mi) is below real use, so it can be evicted first under node memory pressure.
 - Digest pins of upstream tags that are re-pushed daily (Debezium) can disappear from the registry (#777).
 - `tests/46-platform-system-netpol.sh` fails on two Grafana 13 start-up SQLite log lines although Grafana is healthy (#776).
+- OpenMetadata and OpenSearch are disabled by default (`openmetadata.enabled: false`), so their refreshed versions (2.1.1 and
+  3.10.1) were rendered and reviewed but not exercised on the live cluster.
 - Not run for this release: the PostgreSQL restore drill (`tests/34`, refused by its worker-memory gate: worker-1 at 88 %),
   the manual UI compatibility check, and `tests/25` PR steps (no GitHub App Secret).
 
