@@ -658,6 +658,8 @@ metadata:
 # - secrets/services/pods/configmaps 읽기, endpointslices 읽기, events 생성, ingresses/ingressclasses 읽기,
 #   ingresses/status 갱신은 1.x와 같다(secrets: ApisixTls·GatewayProxy adminKey 참조; .trivyignore.yaml KSV-0041).
 # - 리더 선출 lease는 ClusterRole에서 빼서 platform-system 네임스페이스 Role로 좁혔다(아래).
+# 소유자 승인 2026-12-22(PR #764): 새 2.x 종류 6개(gatewayproxies 등)의 읽기 전용 확장과 status get/update,
+# etcd 제거(standalone), ADC 사이드카 도입.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -790,7 +792,7 @@ spec:
 # 직접 Admin API를 조회/조작해야 하는 비상 상황(예: 컨트롤러 자체가 고장난 경우 라우트를
 # 수동으로 점검)에는 아래를 쓴다 — allow_admin CIDR이나 NetworkPolicy를 풀어서 노출을
 # 넓히지 말 것:
-#   kubectl -n platform-system run admin-debug --rm -it --image=curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13
+#   kubectl -n platform-system run admin-debug --rm -it --image=curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
 #   --restart=Never --overrides='{"metadata":{"labels":{"app":"apisix-ingress-controller"}}}'
 #   -- sh 로 NetworkPolicy가 허용하는 라벨을 임시로 빌려 apisix-admin 서비스(9180)에
 #   접근한다(디버그 파드는 즉시 삭제) — 대상은 apisix-admin.platform-system.svc.cluster.

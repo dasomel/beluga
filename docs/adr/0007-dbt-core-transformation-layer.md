@@ -76,9 +76,9 @@ in `images/dbt/requirements.txt` and the Dockerfile until then; CI pins live in
 
 ### D-DBT-5: Core 1.12.x; exclude the dbt v2 distribution
 
-Pin Apache-2.0 dbt Core **1.12.6** (1.12.x) and `dbt-trino` **1.11.0**. DuckDB CI
-uses `dbt-duckdb` **1.11.1** with the same Core pin. Python 3.12 base is pinned to
-the supplied amd64/arm64 index digest; pip requires hashes. The image runs as UID
+Pin Apache-2.0 dbt Core **1.12.8** (1.12.x) and `dbt-trino` **1.12.0**. DuckDB CI
+uses `dbt-duckdb` **1.11.1** with the same Core pin. The image's Python 3.14.10-slim base is pinned to
+the amd64/arm64 index digest (#757: raised from 1.12.6 / 1.11.0 / Python 3.12; the image lock is compiled for Python 3.14 and CI keeps 3.12); pip requires hashes. The image runs as UID
 10001, disables anonymous usage statistics, and carries OCI source/license labels.
 Image publication copies the Flink native runner, digest merge, provenance and SBOM
 verification pattern; PR builds do not push, and only main publishes.
@@ -108,7 +108,7 @@ of scope for Beluga regardless.
 Sources: docs.getdbt.com/docs/dbt-licensing, docs.getdbt.com/blog/comparing-dbt-and-dbt-oss,
 getdbt.com/licenses-faq, docs.getdbt.com/docs/local/connect-data-platform/about-dbt-connections
 (v2), and the PyPI metadata of `dbt` 2.0.11, `dbt-oss` 2.0.11, `dbt-core` 1.12.6 and
-`dbt-trino` 1.11.0 (`dbt-core<2.0`).
+`dbt-trino` 1.11.0 (`dbt-core<2.0`; read at the original decision, the #757 pins 1.12.8 / 1.12.0 keep the same range).
 
 ### D-DBT-6: `dbt build` gates downstream models
 
@@ -148,7 +148,7 @@ introduce a governed purchase/event-time source contract before redefining the m
 ### D-DBT-8: Linux-targeted hash locks; dependency gate unchanged
 
 Both locks (`images/dbt/requirements.txt`, `requirements-dbt-ci.txt`) are compiled with
-`uv pip compile --generate-hashes --python-version 3.12 --python-platform
+`uv pip compile --exclude-newer <cutoff> --generate-hashes --python-version <3.14 for the image, 3.12 for CI> --python-platform
 x86_64-manylinux_2_28`, so they contain no environment markers and pass the existing
 `scripts/ci/check-dependency-integrity.py` grammar unchanged. The aarch64 resolution was
 checked to be identical, and every pinned version carries the hashes of all its

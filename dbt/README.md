@@ -174,7 +174,7 @@ After the orchestrator deploys the combined change through GitOps, explicitly
 restart `deployment/airflow-webserver` in `orchestration`: ConfigMap subPath files
 do not update in existing pods. Check `airflow dags list-import-errors` before use.
 The Kubernetes provider is installed without a version pin at Airflow startup;
-validate actual provider parsing on the deployed Airflow 3.3.0 runtime.
+validate actual provider parsing on the deployed Airflow 3.4.0 runtime.
 
 To verify, isolate the kubeconfig and trigger a run (the unpause line is only needed where the
 DAG was registered before D-DBT-18), or pass a scheduled run's ID:

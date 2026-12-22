@@ -65,7 +65,7 @@ This proposal unifies five tightly coupled data acquisition and governance issue
 The current platform implements specific ingestion components, but lacks a generalized onboarding and intake control plane:
 
 - **Debezium CDC Ingestion**:
-  - Debezium Kafka Connect is deployed as a standalone Deployment `debezium-connect` in `gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml` running image `quay.io/debezium/connect:3.6.1.Final` (digest-pinned; [`VERSIONS.md`](../VERSIONS.md)) with Service `debezium-connect` on port 8083. It writes to Kafka on the SCRAM-SHA-512-over-TLS listener (9095) as KafkaUser `debezium-connect` (D-KTLS-4; [Kafka TLS migration](kafka-tls-migration.md)).
+  - Debezium Kafka Connect is deployed as a standalone Deployment `debezium-connect` in `gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml` running image `quay.io/debezium/connect:3.7.1.Final` (digest-pinned; [`VERSIONS.md`](../VERSIONS.md)) with Service `debezium-connect` on port 8083. It writes to Kafka on the SCRAM-SHA-512-over-TLS listener (9095) as KafkaUser `debezium-connect` (D-KTLS-4; [Kafka TLS migration](kafka-tls-migration.md)).
   - Connector registration Job `debezium-register-shop` (same file) registers connector `shop-cdc` via idempotent HTTP PUT to `http://debezium-connect.streaming.svc.cluster.local:8083/connectors/shop-cdc/config`.
   - Connector configuration (the Job's request body) specifies `io.debezium.connector.postgresql.PostgresConnector`, PostgreSQL hostname `postgres-main-rw.database.svc.cluster.local`, database `shop`, topic prefix `cdc.shop`, replication slot `beluga_shop_slot`, and table inclusion `public.orders,public.customers,public.cdc_heartbeat`.
   - Operational table `public.cdc_heartbeat` receives a singleton UPSERT every 10 seconds and is included in `filtered` / `dbz_publication`. GitOps KafkaTopics create both heartbeat topics; Flink explicitly subscribes only to business topics. See the [WAL recovery and detection runbook](runbooks/cdc-slot-wal-retention.md).
@@ -76,7 +76,7 @@ The current platform implements specific ingestion components, but lacks a gener
   - Ingestion consumes topic `cdc.shop.public.customers` with format `debezium-json` (`:34-40`). Checkpointing interval is forced to 30 seconds (`:2`).
   - As established in [`medallion-architecture.md`](medallion-architecture.md) section 4 (`:98-138`), these tables are typed, deduplicated, and upserted directly into the `lake` namespace without an immutable Bronze raw copy.
 - **Airflow Orchestration**:
-  - Airflow 3.3.0 (`VERSIONS.md:36`) runs with `LocalExecutor` (single pod multi-process; switching to `KubernetesExecutor` requires the `D-AIRFLOW-EXECUTOR` escape hatch: orchestration ns RBAC, pod template, and `kubernetes_executor.namespace`) (`gitops/charts/beluga-data/templates/07-airflow.yaml:186-196`).
+  - Airflow 3.4.0 (`VERSIONS.md:36`) runs with `LocalExecutor` (single pod multi-process; switching to `KubernetesExecutor` requires the `D-AIRFLOW-EXECUTOR` escape hatch: orchestration ns RBAC, pod template, and `kubernetes_executor.namespace`) (`gitops/charts/beluga-data/templates/07-airflow.yaml:186-196`).
   - Airflow ServiceAccount `airflow` in namespace `orchestration` has `Role` and `RoleBinding` `airflow-pod-operator` in namespaces `orchestration` (`07-airflow.yaml:8-34`) and `analytics` (`:39-60`), granting `create`, `get`, `list`, `watch`, `delete`, and `patch` on pods (`:14-16, 45-47`).
   - The only existing DAG is `iceberg_table_maintenance` (`gitops/charts/beluga-data/files/dags/iceberg_maintenance.py:1-53`), which executes compaction and snapshot expiration on Trino via `KubernetesPodOperator` (`:24-50`). No data intake or reconciliation DAG exists today.
 - **Data Standards and Governance**:
@@ -84,8 +84,8 @@ The current platform implements specific ingestion components, but lacks a gener
   - Schema discovery is static: `policies/data-standards.yaml` lists DDL source files (`:8-16`), verified by `scripts/ci/check-data-standards.py` during `make validate`.
   - Formal API contracts (OpenAPI specifications) and source intake reconciliation manifests are absent (`docs/critical-interfaces-inventory.md:78` confirms formal contract artifacts are not established).
 - **Metadata and Governance Engines**:
-  - Lakekeeper v0.13.1 (`VERSIONS.md:33`) manages the Iceberg REST catalog on warehouse `lake` backed by SeaweedFS S3 (`gitops/charts/beluga-data/templates/12-lakekeeper-bootstrap.yaml:1-120`).
-  - OpenMetadata 1.13.3 (`VERSIONS.md:43`) and OpenSearch 2.18.0 (`VERSIONS.md:44`) are defined in `gitops/charts/beluga-data/templates/11-openmetadata.yaml:1-348`.
+  - Lakekeeper v0.15.1 (`VERSIONS.md:40`) manages the Iceberg REST catalog on warehouse `lake` backed by SeaweedFS S3 (`gitops/charts/beluga-data/templates/12-lakekeeper-bootstrap.yaml:1-120`).
+  - OpenMetadata 2.1.1 (`VERSIONS.md:43`) and OpenSearch 3.10.1 (`VERSIONS.md:44`) are defined in `gitops/charts/beluga-data/templates/11-openmetadata.yaml:1-348`.
 
 ### 2.2 Live Cluster State (Verified 2026-10-08)
 

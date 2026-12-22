@@ -1,5 +1,7 @@
 # OpenSearch index on a PVC: rollout, reindex and rollback
 
+> Version note (#757): the measurements in this runbook were taken on OpenMetadata 1.13.3 / OpenSearch 2.18.0. The 2.1.1 `openmetadata-ops.sh` still has `reindex` and `--force` (strings checked in the image jar), but this procedure was not re-measured on 2.1.1 / 3.10.1.
+
 English | [한국어](opensearch-index-pvc-ko.md)
 
 ## Scope

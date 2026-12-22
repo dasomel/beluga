@@ -85,7 +85,7 @@
   `ubuntu-latest` CI에는 영향이 없었다. 이제 `length()`와 문자 클래스로 검사한다.
 
 - **D-UPS-9, Helm 차트 아카이브 (#103):** Cilium 1.20.0, MetalLB 0.16.1, Flink Kubernetes Operator
-  1.15.0 아카이브를 정확한 URL과 SHA-256으로 `configs/upstream-artifacts.sha256`에 고정했다.
+  1.16.1 아카이브를 정확한 URL과 SHA-256으로 `configs/upstream-artifacts.sha256`에 고정했다.
   부트스트랩은 `fetch_verified`로 받은 로컬 `.tgz`만 설치하며 Helm 저장소를 추가하지 않는다.
   `check-upstream-artifacts.py`는 셸 토큰을 논리 줄 단위로 파싱해 저장소 추가, 차트 pull/fetch, `--repo`,
   HTTP(S)/OCI URL 및 `repo/chart` 설치 참조를 거부하며 버전 포함 `${FETCH_DIR}/...tgz`, `./`·`../` 및 `${BELUGA_ROOT}` 로컬 차트 경로를 허용한다.
@@ -313,7 +313,7 @@
     `--platform=` 외의 `FROM` 플래그; 형식이 틀린 기록; 한 Dockerfile에서 한 태그에 digest 두 개 기록; 어떤 Dockerfile도
     쓰지 않는 기록(stale); Dockerfile 5개 또는 외부 베이스 7개 미만. 배포 이미지 잠금(D-UPS-15)은 이 토큰을 읽지 않는다.
   - *추가한 기록(값 변경 없음):* 토큰은 각 Dockerfile이 빌드하는 이미지 행의 비고 열에 있고, digest는 Dockerfile에서
-    그대로 복사했다: Beluga Flink(`images/flink/Dockerfile`, `flink:1.20.0-scala_2.12-java17`), Beluga dbt
+    그대로 복사했다: Beluga Flink(`images/flink/Dockerfile`, `flink:2.3.1-scala_2.12-java17`), Beluga dbt
     (`images/dbt/Dockerfile`, `python:3.12-slim`), Beluga Manager domain-api(`node:22-alpine`, build·runtime 스테이지; #757로 대체됨: `node:26.15.0-alpine`),
     Beluga Manager web(`node:22-alpine` build, `nginx:1.31.9-alpine` runtime; #757로 대체됨: `node:26.15.0-alpine`, `nginx:1.31.11-alpine`), Python(`demo/clickstream-gen/Dockerfile`,
     `python:3.12-slim`). 컴포넌트 행은 추가하지 않았다: 새 행은 라이선스 정책·라이선스 변경 리뷰·`NOTICE`·릴리스 SBOM에서
@@ -367,7 +367,7 @@
     | APISIX Ingress Controller 2.2.0 `config/crd/bases` CRD 12개(`kubectl apply --server-side`, #757) | 없음(컨트롤러와 ADC 사이드카는 차트 이미지, VERSIONS.md에서 digest 고정) | - |
     | Cilium 1.20.0 차트(`helm upgrade --install`) | `cilium`·`operator-generic` `:v1.20.0`, `cilium-envoy:v1.37.5-...` | digest(차트 값) |
     | MetalLB 0.16.1 차트(Vagrant만) | `quay.io/metallb/{controller,speaker}:v0.16.1`, `quay.io/metallb/frr-k8s:v0.0.25`, `quay.io/frrouting/frr:10.4.3` | 태그만 |
-    | Flink Kubernetes Operator 1.15.0 차트 | `ghcr.io/apache/flink-kubernetes-operator:79d730b` | 태그만(커밋 태그) |
+    | Flink Kubernetes Operator 1.16.1 차트 | `ghcr.io/apache/flink-kubernetes-operator:1c895a3` | 태그만(커밋 태그) |
     | k3s v1.36.6+k3s1 바이너리(amd64, arm64) | 실행: `rancher/mirrored-coredns-coredns:1.14.7`, `rancher/local-path-provisioner:v0.0.37`, `rancher/mirrored-library-busybox:1.37.0`, `rancher/mirrored-metrics-server:v0.9.0`, `rancher/mirrored-pause:3.10.2`; 나열됐지만 비활성·미사용: `klipper-helm`, `klipper-lb`, `traefik` | 태그만 |
     | Helm CLI tarball, k3s `install.sh`, Vagrant 박스 | 저장소가 pull하는 것 없음(박스의 사전 적재 이미지는 검사하지 않음) | - |
 
@@ -1328,14 +1328,14 @@ apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증
 
 차트 Pod 시작 시 설치하는 네 패키지 세트는 `gitops/charts/beluga-data/files/pylock/`의
 정확한 버전·해시 잠금 파일을 사용하며, 네임스페이스별 `runtime-pylocks` ConfigMap을
-`/pylock`에 읽기 전용으로 마운트한다. 잠금 해시를 Pod template annotation에 넣어 변경 시 롤아웃한다. Airflow는 Python 3.11 및 공식 Airflow 3.3.0
-`constraints-3.11.txt`를, Superset 6.1.0은 Python 3.10을, 두 생성기 이미지는 Python 3.12를
+`/pylock`에 읽기 전용으로 마운트한다. 잠금 해시를 Pod template annotation에 넣어 변경 시 롤아웃한다. Airflow는 Python 3.14 및 공식 Airflow 3.4.0
+`constraints-3.14.txt`를, Superset 6.1.0은 Python 3.10을, 두 생성기 이미지는 Python 3.14를(#757)
 사용한다. `uv pip compile --generate-hashes --universal`로 모든 배포 아티팩트(플랫폼별
 휠 포함)의 해시를 기록한다. 전이 의존성도 잠금에 모두 포함한다. 완전한 의존성 폐쇄를
 잠근 Superset과 shop은 `--no-deps`를 사용하며, Superset 설치 뒤 SQLAlchemy, greenlet,
 typing_extensions를 제거하는 동작은 유지한다. 재생성은 `scripts/ci/regenerate-runtime-pylocks.sh`로
 한다(uv 0.9.11 및 네트워크 필요). 스크립트는 해당 버전을 요구하며 14일 `--exclude-newer` 기준으로 의존성 냉각 정책을 적용한다.
-Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장소에 둔다. 추가 Airflow 제약 파일은 이미지에 이미 설치된 Airflow 3.3.0 core 및 task SDK 1.3.0을 고정해 업그레이드를 막는다.
+Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장소에 둔다. 추가 Airflow 제약 파일은 이미지에 이미 설치된 Airflow 3.4.0 core 및 task SDK 1.4.0을 고정해 업그레이드를 막는다.
 
 `make validate`는 `scripts/ci/check-runtime-pylocks.py`를 실행한다. 모든 렌더된 Pod spec을 재귀 검사하며 오퍼레이터 CRD도 포함한다. command/args뿐 아니라 lifecycle 훅과 exec 프로브, ephemeral 컨테이너까지 보며 프로필마다 따로 검사해 다른 프로필의 ConfigMap을 빌려 쓸 수 없다. 설치 단어는 명시적 allowlist 컨테이너에서만 허용되고, 그 canonical 설치 줄은 셸 명령 경계(앞: 시작·공백·`;&|(`, 뒤: 끝·`;`·`&&`·`||`·`|`·`)`; 리다이렉션 뒤의 단어도 설치기에 전달되므로 리다이렉션은 경계가 아니다)로 정확히 한 번 나타나야 하며 원문·백슬래시 개행 제거·따옴표 제거 형태 모두에서 그 밖의 설치 단어가 남으면 실패한다. 읽기 전용 잠금 마운트(`subPath`·`subPathExpr` 금지, 정규화한 경로로 그림자 마운트 금지), ConfigMap 키와 저장소 잠금 파일의 바이트 일치, SHA-256 해시 외 요구사항 옵션(짧은 `-X` 포함) 금지를 검사한다. 이 게이트는 렌더된 매니페스트에서 고정되지 않은 설치로 우발적이거나 검토되지 않은 드리프트를 막는다. 런타임 디코딩 스크립트 같은 의도적 난독화 명령을 막는 샌드박스는 아니며, 해당 위협은 독립 리뷰 게이트의 책임이다. 네 차트 이미지 각각에서 native linux/arm64 해시 검증 dry-run 설치가 성공했다. 라이브 Pod 롤아웃 및 애플리케이션 런타임 동작은 미검증이다.
 
@@ -1354,8 +1354,8 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 | 4 | host-install | Helm 설치 스크립트 (`get-helm-3`, Helm `main` 브랜치), `helm`이 없을 때만 **2026-12-01 변경, 0절 참고.** | `curl -sfL ... \| bash` | 브랜치 `main` (가변) | **아니오(No)** (허용 목록) | [`03-cni-metallb.sh:15-17`](../scripts/cluster/03-cni-metallb.sh#L15-L17), [`check-upstream-artifacts.py:31-32`](../scripts/ci/check-upstream-artifacts.py#L31-L32) |
 | 5 | host-install | Helm 차트 `cilium/cilium` | 정확한 `.tgz` URL을 `fetch_verified`로 받고 로컬 아카이브 설치 | 정확한 차트 버전 1.20.5 | **예(Yes)**, fail-closed (락의 아카이브 SHA-256; index digest와 일치) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`03-cni-metallb.sh`](../scripts/cluster/03-cni-metallb.sh) |
 | 6 | host-install | Helm 차트 `metallb/metallb` | 정확한 `.tgz` URL을 `fetch_verified`로 받고 로컬 아카이브 설치 | 정확한 차트 버전 0.16.2 | **예(Yes)**, fail-closed (락의 아카이브 SHA-256; index digest와 일치) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`03-cni-metallb.sh`](../scripts/cluster/03-cni-metallb.sh) |
-| 7-17 | deploy-bootstrap | 업스트림 매니페스트 16개: Argo CD `install.yaml` v3.6.4, cert-manager v1.21.3, CloudNativePG v1.30.0, Strimzi 1.1.0, APISIX Ingress Controller CRD 12개 2.2.0(#757) | `fetch_verified` (curl, `--proto =https`, 락 대비 SHA-256, 임시 파일 후 `mv`) | URL의 정확한 태그 (브랜치 형태의 URL 세그먼트는 락 로더가 거부) | **예(Yes)**, fail-closed | [`configs/upstream-artifacts.sha256:3-13`](../configs/upstream-artifacts.sha256#L3-L13), [`verified-fetch.sh:17-42`](../scripts/common/verified-fetch.sh#L17-L42), [`01-argocd-bootstrap.sh:23`](../scripts/gitops/01-argocd-bootstrap.sh#L23), [`:299`](../scripts/gitops/01-argocd-bootstrap.sh#L299), [`:306`](../scripts/gitops/01-argocd-bootstrap.sh#L306), [`:313`](../scripts/gitops/01-argocd-bootstrap.sh#L313), [`:334`](../scripts/gitops/01-argocd-bootstrap.sh#L334) |
-| 18 | deploy-bootstrap | `archive.apache.org`의 Helm 차트 `flink-kubernetes-operator` 1.15.0 | 정확한 `.tgz` URL을 `fetch_verified`로 받고 로컬 아카이브 설치 | 정확한 차트 버전 1.15.0 | **예(Yes)**, fail-closed (락의 아카이브 SHA-256; Apache `.sha512`와 `.asc`도 게시됨) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`01-argocd-bootstrap.sh`](../scripts/gitops/01-argocd-bootstrap.sh) |
+| 7-17 | deploy-bootstrap | 업스트림 매니페스트 16개: Argo CD `install.yaml` v3.6.4, cert-manager v1.21.3, CloudNativePG v1.30.2, Strimzi 1.1.0, APISIX Ingress Controller CRD 12개 2.2.0(#757) | `fetch_verified` (curl, `--proto =https`, 락 대비 SHA-256, 임시 파일 후 `mv`) | URL의 정확한 태그 (브랜치 형태의 URL 세그먼트는 락 로더가 거부) | **예(Yes)**, fail-closed | [`configs/upstream-artifacts.sha256:3-13`](../configs/upstream-artifacts.sha256#L3-L13), [`verified-fetch.sh:17-42`](../scripts/common/verified-fetch.sh#L17-L42), [`01-argocd-bootstrap.sh:23`](../scripts/gitops/01-argocd-bootstrap.sh#L23), [`:299`](../scripts/gitops/01-argocd-bootstrap.sh#L299), [`:306`](../scripts/gitops/01-argocd-bootstrap.sh#L306), [`:313`](../scripts/gitops/01-argocd-bootstrap.sh#L313), [`:334`](../scripts/gitops/01-argocd-bootstrap.sh#L334) |
+| 18 | deploy-bootstrap | `archive.apache.org`의 Helm 차트 `flink-kubernetes-operator` 1.16.1 | 정확한 `.tgz` URL을 `fetch_verified`로 받고 로컬 아카이브 설치 | 정확한 차트 버전 1.16.1 | **예(Yes)**, fail-closed (락의 아카이브 SHA-256; Apache `.sha512`와 `.asc`도 게시됨) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`01-argocd-bootstrap.sh`](../scripts/gitops/01-argocd-bootstrap.sh) |
 | 19 | gitops-sync | 이 저장소 자체, Argo CD가 동기화 | Argo CD Applications | `targetRevision: HEAD` (자기 참조; 고정 게이트의 정확한 버전 규칙에서는 의도적으로 제외하며, D-UPS-15부터 이 저장소의 모든 경로 소스는 digest 잠금이 렌더하는 트리가 배포되도록 `HEAD`여야 함) | 해당 없음 (자체 저장소) | [`gitops/apps/beluga-data.yaml:9-10`](../gitops/apps/beluga-data.yaml#L9-L10), [`check-pin-enforcement.py:5-6`](../scripts/ci/check-pin-enforcement.py#L5-L6) |
 | 20-38 | image-registry | 두 차트가 선언한 **고유 컨테이너 이미지 19개** (이전에 태그만 있던 저장소 18개 모두 digest 고정, 나머지는 기존 digest 고정) | kubelet pull | 태그 + OCI index digest | 18개 index digest를 2026-12-03 HTTPS로 두 번 조회; etcd digest `sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39` 확인 | [`platform-asset-inventory.md:104`](platform-asset-inventory.md#L104), [`image-digest-baseline.yaml`](../scripts/ci/image-digest-baseline.yaml), [`check-pin-enforcement.py:40`](../scripts/ci/check-pin-enforcement.py#L40) |
 | 39-42 | pod-runtime | `repo1.maven.org`의 Flink jar 4개 (Kafka SQL connector 3.4.0-1.20, iceberg-flink-runtime 1.7.1, iceberg-aws-bundle 1.7.1, flink-shaded-hadoop-2-uber 2.8.3-10.0); **두** 곳에서 다운로드 **변경: 이미지 빌드 때 `images/flink/Dockerfile`에 포함(D-UPS-14, 0절 참고).** | initContainer와 SQL 제출 잡에서 `curl` + `sha256sum -c`; 스크립트는 `set -e` / `set -eu`로 실행 | URL의 정확한 버전 | **예(Yes)**, fail-closed (해시는 차트에 기록) | [`05-flink-operator.yaml:45-56`](../gitops/charts/beluga-data/templates/05-flink-operator.yaml#L45-L56), [`14-flink-jobs.yaml:84`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L84), [`:98-108`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L98-L108) |
@@ -1654,4 +1654,4 @@ Buildx와 기본 빌드 정책을 바꿀 수 있다; 그때 다른 호스트를 
 | S9 | Strimzi, Deploying and managing (1.2.0 페이지 검색; 서명/SBOM/cosign 관련 설명 없음): https://strimzi.io/docs/operators/latest/deploying.html |
 | S10 | step-security/harden-runner README (차단 이그레스를 위한 베이스라인 기반 도메인 허용 목록; audit/block 정의는 https://docs.stepsecurity.io/harden-runner에 있으며 읽지 않음): https://github.com/step-security/harden-runner |
 
-선택적 Shop CDC 생성기는 기존 Python 런타임에서 시작 시 D-UPS-8 SHA-256 잠금으로 PyPI의 `psycopg2-binary==2.9.10`을 설치한다. HTTPS egress는 `pypi.org`·`files.pythonhosted.org`이다. 미실측 ephemeral 상한은 request 32Mi / limit 384Mi, 라이브러리 32Mi + tmp 128Mi이다. [설정·검증](shop-traffic-generator-ko.md) 참고.
+선택적 Shop CDC 생성기는 기존 Python 런타임에서 시작 시 D-UPS-8 SHA-256 잠금으로 PyPI의 `psycopg2-binary==2.9.13`을 설치한다. HTTPS egress는 `pypi.org`·`files.pythonhosted.org`이다. 미실측 ephemeral 상한은 request 32Mi / limit 384Mi, 라이브러리 32Mi + tmp 128Mi이다. [설정·검증](shop-traffic-generator-ko.md) 참고.

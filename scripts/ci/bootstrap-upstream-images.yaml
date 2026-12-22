@@ -14,7 +14,7 @@
 # the same way from the newly locked bytes (charts rendered with Helm v4.3.3 and the bootstrap's flags).
 # CI does not re-download: the list is a reviewed record tied to the sha256, not a live extraction.
 # `overridden_by` (optional) names the repository overlay that replaces every listed reference before it is applied;
-# those references are counted as replaced, not as deployed tag-only (31 tag-only listed, 29 deployed tag-only).
+# those references are counted as replaced, not as deployed tag-only (33 tag-only listed, 31 deployed tag-only).
 # `fetched_as` (optional, with overridden_by; D-UPS-20) names the file the bootstrap fetches into a copy of that
 # overlay directory; it is the one Kustomize `resources` entry the bootstrap image lock accepts without the file.
 artifacts:
@@ -33,10 +33,10 @@ artifacts:
       - quay.io/jetstack/cert-manager-webhook:v1.21.3
       - quay.io/jetstack/cert-manager-acmesolver:v1.21.3
     note: kubectl apply in 01-argocd-bootstrap.sh; all tag-only (acmesolver is a controller flag, run only for ACME HTTP-01).
-  - url: https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.30.0/releases/cnpg-1.30.0.yaml
-    sha256: f8bede43fe4ee0d478c2355b204a36876b2ae4faac60f2a9452280b293da3b88
+  - url: https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.30.2/releases/cnpg-1.30.2.yaml
+    sha256: ea4cc355b394e10661d30c6b409cefb19029dd973bccb76b1ed8c789985bc68c
     images:
-      - ghcr.io/cloudnative-pg/cloudnative-pg:1.30.0
+      - ghcr.io/cloudnative-pg/cloudnative-pg:1.30.2
     note: >-
       kubectl apply in 01-argocd-bootstrap.sh; tag-only (container image and OPERATOR_IMAGE_NAME). The PostgreSQL
       operand default is compiled into the operator, but every repository Cluster sets imageName (D-UPS-15 lock).
@@ -50,21 +50,23 @@ artifacts:
     note: >-
       Applied only through the overlay scripts/gitops/barman-cloud-plugin/, which replaces both tag-only references
       with digests (bootstrap image lock, D-UPS-17); neither tag-only reference is deployed.
-  - url: https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.1.0/strimzi-cluster-operator-1.1.0.yaml
-    sha256: ee7e38d61452fb7b3be08a3b0fb4497ee0e38d50eb38f41fa4c2276078f68fd0
+  - url: https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.3.1/strimzi-cluster-operator-1.3.1.yaml
+    sha256: 557c1452cbf58f80714858b25203cb644de5b15edb1e9adf6bf7fcf8b22a1931
     images:
-      - quay.io/strimzi/operator:1.1.0
-      - quay.io/strimzi/kafka:1.1.0-kafka-4.2.0
-      - quay.io/strimzi/kafka:1.1.0-kafka-4.2.1
-      - quay.io/strimzi/kafka:1.1.0-kafka-4.3.0
-      - quay.io/strimzi/kafka-bridge:1.0.0
-      - quay.io/strimzi/kaniko-executor:1.1.0
-      - quay.io/strimzi/buildah:1.1.0
-      - quay.io/strimzi/maven-builder:1.1.0
+      - quay.io/strimzi/operator:1.3.1
+      - quay.io/strimzi/kafka:1.3.1-kafka-4.2.0
+      - quay.io/strimzi/kafka:1.3.1-kafka-4.2.1
+      - quay.io/strimzi/kafka:1.3.1-kafka-4.2.2
+      - quay.io/strimzi/kafka:1.3.1-kafka-4.3.0
+      - quay.io/strimzi/kafka:1.3.1-kafka-4.3.1
+      - quay.io/strimzi/kafka:1.3.1-kafka-4.3.2
+      - quay.io/strimzi/kafka-bridge:1.2.1
+      - quay.io/strimzi/buildah:1.3.1
+      - quay.io/strimzi/maven-builder:1.3.1
     note: >-
       kubectl apply in 01-argocd-bootstrap.sh; all tag-only. The operator picks the broker image from its env map:
-      the Kafka 4.3.0 brokers run quay.io/strimzi/kafka:1.1.0-kafka-4.3.0 and the entity operator runs
-      quay.io/strimzi/operator:1.1.0 (the Kafka CR sets no image). Kafka Connect sets its own digest-pinned image.
+      the Kafka 4.3.2 brokers run quay.io/strimzi/kafka:1.3.1-kafka-4.3.2 and the entity operator runs
+      quay.io/strimzi/operator:1.3.1 (the Kafka CR sets no image; 1.3.1 no longer lists kaniko-executor). Kafka Connect sets its own digest-pinned image.
   - url: https://raw.githubusercontent.com/apache/apisix-ingress-controller/2.2.0/config/crd/bases/apisix.apache.org_apisixroutes.yaml
     sha256: e26e3292e1dfd7dad0755bb897f0bf827446b88e91a945d1282d7f203a2554b4
     images: []
@@ -159,10 +161,10 @@ artifacts:
       - quay.io/metallb/frr-k8s:v0.0.27
       - quay.io/frrouting/frr:10.6.2
     note: helm upgrade --install in 03-cni-metallb.sh (Vagrant, BELUGA_LB_MODE=metallb); all tag-only.
-  - url: https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/flink-kubernetes-operator-1.15.0-helm.tgz
-    sha256: 73948033f014820b832dece5f9f3551b58de6227b8300c590a5db8a6ac7893dc
+  - url: https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.16.1/flink-kubernetes-operator-1.16.1-helm.tgz
+    sha256: e3e107e7bf0a9e9762d699f81d782991a974d3193532e4953a4d4a8e3e9d8579
     images:
-      - ghcr.io/apache/flink-kubernetes-operator:79d730b
+      - ghcr.io/apache/flink-kubernetes-operator:1c895a3
     note: helm upgrade --install in 01-argocd-bootstrap.sh (--set webhook.create=false); tag-only (commit tag, VERSIONS.md Flink K8s Operator row).
   - url: https://github.com/dasomel/kube-ready-box/releases/download/v0.3.7/ubuntu-26.04-xfs-vmware_desktop-arm64-0.3.7.box
     sha256: 7503e967f3ec5ffe1648fbbca5e23f265ed62af5fa0252de6334eaab65daee68

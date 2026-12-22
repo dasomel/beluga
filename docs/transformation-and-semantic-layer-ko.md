@@ -53,9 +53,9 @@
   - `events_sessionization.sql`은 `events.clickstream` 토픽(`:19`)을 읽고 이벤트 시간 워터마크 `WATERMARK FOR timestamp AS timestamp - INTERVAL '5' SECOND`(`:16`)를 정의하여, 1분 텀블링 윈도우 집계(`:56-62`)를 수행한 뒤 `lakekeeper.lake.events_enriched`(`:45-54`)에 기록합니다.
   - [`medallion-architecture-ko.md`](medallion-architecture-ko.md) 4절(`:100-138`)에서 확인된 바와 같이, 브론즈 테이블은 전혀 존재하지 않으며 현재 테이블들은 멀티홉 단계를 건너뛰어 스트림에서 곧바로 실버 또는 골드 유사 테이블로 쓰이고 있습니다.
 - **배포된 쿼리/연산 엔진**:
-  - **Trino**: 코디네이터 및 워커로 배포되어 있으며(`gitops/charts/beluga-data/templates/06-trino.yaml:1-120`) 버전은 `483`(`VERSIONS.md:35`, Apache-2.0)입니다. Keycloak 기반 OAuth2 인증을 통해 `lake` 웨어하우스의 Lakekeeper REST 카탈로그에 연결합니다(`06-trino.yaml:15`). 사용자 접근은 컴파일된 OPA Rego 정책(`policies/resources.yaml`)을 통해 인가됩니다.
+  - **Trino**: 코디네이터 및 워커로 배포되어 있으며(`gitops/charts/beluga-data/templates/06-trino.yaml:1-120`) 버전은 `484`(`VERSIONS.md:35`, Apache-2.0)입니다. Keycloak 기반 OAuth2 인증을 통해 `lake` 웨어하우스의 Lakekeeper REST 카탈로그에 연결합니다(`06-trino.yaml:15`). 사용자 접근은 컴파일된 OPA Rego 정책(`policies/resources.yaml`)을 통해 인가됩니다.
   - **DuckDB**: [ADR-0004](adr/0004-duckdb-complementary-analytics-engine-ko.md)에서 상호보완적 경량 엔진으로 채택되었습니다(MIT 라이선스). `ATTACH ... (TYPE ICEBERG)` 및 SeaweedFS S3를 통해 Lakekeeper REST 카탈로그에 연결합니다. 현재 클러스터 내 상주 서비스로 배포되어 있지 않으며, 로컬·CI 및 보조 분석 워크로드를 위한 임베디드 쿼리 엔진 패턴으로 정의되어 있습니다.
-  - **Airflow**: 실행 executor는 `LocalExecutor`(단일 파드 다중 프로세스)로 배포되어 구동 중이며(`gitops/charts/beluga-data/templates/07-airflow.yaml:186-196`; `KubernetesExecutor` 전환은 `D-AIRFLOW-EXECUTOR` 탈출구(`orchestration` ns RBAC, pod template, `kubernetes_executor.namespace`) 필요) 버전은 `3.3.0`(`VERSIONS.md:36`, Apache-2.0)입니다. `gitops/charts/beluga-data/files/dags/iceberg_maintenance.py:1-53`에서 `KubernetesPodOperator`를 통해 Trino SQL을 실행합니다.
+  - **Airflow**: 실행 executor는 `LocalExecutor`(단일 파드 다중 프로세스)로 배포되어 구동 중이며(`gitops/charts/beluga-data/templates/07-airflow.yaml:186-196`; `KubernetesExecutor` 전환은 `D-AIRFLOW-EXECUTOR` 탈출구(`orchestration` ns RBAC, pod template, `kubernetes_executor.namespace`) 필요) 버전은 `3.4.0`(`VERSIONS.md:36`, Apache-2.0)입니다. `gitops/charts/beluga-data/files/dags/iceberg_maintenance.py:1-53`에서 `KubernetesPodOperator`를 통해 Trino SQL을 실행합니다.
   - **Apache Spark**: 이슈 #96에 따라 대규모 분산 배치 처리 엔진으로 평가 중입니다. 현재 저장소에 Spark 오퍼레이터, 클러스터 또는 잡 매니페스트는 존재하지 않습니다.
   - **dbt**: 이슈 #95에 따라 SQL 변환 모델링 도구로 평가 중입니다. 현재 저장소에 `dbt_project.yml`, 모델 또는 dbt 어댑터 매니페스트는 존재하지 않습니다.
 - **시맨틱 정의 및 소비 현황**:
@@ -239,7 +239,7 @@ Beluga는 오픈소스 및 OSI 허용 라이선스를 만족하는 세 가지 �
   - *역할 기반 부정 검증*: 보안 테스트 시 제한된 역할(`analysts`) 계정으로 뷰 및 MV를 조회하여 거부된 열 및 마스킹된 PII가 실제로 안전하게 차단되는지 확인하는 부정 테스트(negative test)가 필수적입니다.
   - *Cube Core 보안 연동*: 2단계에서 Cube Core를 도입할 경우, 인증된 Keycloak 사용자 식별자가 Trino 세션 속성으로 전달되어 쿼리 시점에 OPA 정책이 엄격히 적용되어야 합니다.
 - **카탈로그 및 리니지 연동**:
-  - 모든 공인 메트릭은 OpenMetadata 1.13.3(`11-openmetadata.yaml:1-348`)에 공인 비즈니스 용어 및 메트릭 자산으로 등록됩니다.
+  - 모든 공인 메트릭은 OpenMetadata 2.1.1(`11-openmetadata.yaml:1-348`)에 공인 비즈니스 용어 및 메트릭 자산으로 등록됩니다.
   - 엔드투엔드 리니지를 통해 시맨틱 메트릭이 기반 골드 Iceberg 테이블, 실버 엔티티 테이블 및 브론즈 원본 좌표로 역추적될 수 있어야 합니다.
 
 ---

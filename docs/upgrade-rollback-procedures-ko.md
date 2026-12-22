@@ -35,7 +35,7 @@
 |---|---|
 | `VERSIONS.md`가 컴포넌트와 이미지 버전의 단일 원천이다 | [`VERSIONS.md:1-5`](../VERSIONS.md) (행: 플랫폼 [`:14-20`](../VERSIONS.md#L14-L20), Strimzi [`:28`](../VERSIONS.md#L28)) |
 | `make validate`는 `VERSIONS.md`와 렌더링된 이미지 간 드리프트 검사를 실행한다(차트 조합 2개). 오퍼레이터 버전은 부트스트랩 스크립트의 고정값과 대조한다 | [`Makefile:64`](../Makefile#L64), [`check-version-consistency.py:18-22`](../scripts/ci/check-version-consistency.py#L18-L22), [`:150`](../scripts/ci/check-version-consistency.py#L150) |
-| 오퍼레이터와 기본 add-on은 ArgoCD Application이 **아니다**. 부트스트랩 스크립트가 ArgoCD v3.6.4(`:23`), cert-manager 1.21.3(`:299`), CNPG 1.30.0(`:306`), Strimzi 1.1.0(`:313`)을 `kubectl apply`로 적용하고, Flink 오퍼레이터는 `helm upgrade --install` 1.15.0(`:320-322`)으로 적용한다. 다운로드는 SHA-256으로 잠겨 있다 | [`01-argocd-bootstrap.sh:23-24`](../scripts/gitops/01-argocd-bootstrap.sh#L23-L24), [`:299-300`](../scripts/gitops/01-argocd-bootstrap.sh#L299-L300), [`:306-307`](../scripts/gitops/01-argocd-bootstrap.sh#L306-L307), [`:313`](../scripts/gitops/01-argocd-bootstrap.sh#L313), [`:320-322`](../scripts/gitops/01-argocd-bootstrap.sh#L320-L322), [`upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256) |
+| 오퍼레이터와 기본 add-on은 ArgoCD Application이 **아니다**. 부트스트랩 스크립트가 ArgoCD v3.6.4(`:23`), cert-manager 1.21.3(`:299`), CNPG 1.30.2(`:306`), Strimzi 1.3.1(`:313`)을 `kubectl apply`로 적용하고, Flink 오퍼레이터는 `helm upgrade --install` 1.15.0(`:320-322`)으로 적용한다. 다운로드는 SHA-256으로 잠겨 있다 | [`01-argocd-bootstrap.sh:23-24`](../scripts/gitops/01-argocd-bootstrap.sh#L23-L24), [`:299-300`](../scripts/gitops/01-argocd-bootstrap.sh#L299-L300), [`:306-307`](../scripts/gitops/01-argocd-bootstrap.sh#L306-L307), [`:313`](../scripts/gitops/01-argocd-bootstrap.sh#L313), [`:320-322`](../scripts/gitops/01-argocd-bootstrap.sh#L320-L322), [`upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256) |
 | k3s는 **채널**에서 설치되었다(`INSTALL_K3S_CHANNEL=v${K8S_VERSION}`, `K8S_VERSION=1.36`). 즉 패치 레벨은 설치 시점에 채널이 제공하는 값이었다. **2026-12-01(D-UPS-7)부터 부트스트랩은 정확한 릴리스(현재 `v1.36.7+k3s1`, #757)를 잠금 파일로 검증한 바이너리로 설치한다.** `scripts/cluster/`에 업그레이드 스크립트는 없다 | [`cluster.env:21`](../configs/cluster.env#L21), [`02-k8s-init.sh:46`](../scripts/cluster/02-k8s-init.sh#L46) (`K3S_VERSION`), [`:81`](../scripts/cluster/02-k8s-init.sh#L81), [`:120`](../scripts/cluster/02-k8s-init.sh#L120) (고정 설치) |
 | 워크로드 차트(`beluga-platform`, `beluga-data`)는 ArgoCD가 `targetRevision: HEAD`에서 `automated: {prune: true, selfHeal: true}`로 배포한다 | [`beluga-data.yaml:10`](../gitops/apps/beluga-data.yaml#L10), [`:20-26`](../gitops/apps/beluga-data.yaml#L20-L26) |
 | 알려진 비호환성은 `VERSIONS.md` 비고에 자유 서술로만 기록된다(예: Strimzi 0.45는 "incompatible with K8s 1.36"으로 측정됨, APISIX Ingress Controller 2.x는 #757 전까지 보류). 구조화된 매트릭스는 없다 | [`VERSIONS.md:28`](../VERSIONS.md#L28), [`:48-49`](../VERSIONS.md#L48-L49) |
@@ -119,6 +119,7 @@ Trino 코디네이터, Keycloak, Lakekeeper, APISIX, Flink JobManager는 레플�
 
 ### 4.4 롤백 기준 및 절차
 
+- **PostgreSQL 18은 신규 설치 전용이다(#757).** `postgres-main`, `manager-db`와 다른 모든 CNPG Cluster가 이제 PostgreSQL 18.7 `imageName`을 쓴다. PostgreSQL 17이 초기화한 PGDATA를 가진 Cluster는 이 이미지로 기동할 수 없고, 변경이 `main`에 들어가는 즉시 ArgoCD selfHeal이 기존 클러스터에도 새 `imageName`을 적용한다. 기존 클러스터는 재구축(`vagrant destroy` / `up`)하거나 `pg_upgrade` 또는 덤프/복원 절차로 올려야 하는데, 이 저장소에는 그 절차가 아직 없다. 필요한 PostgreSQL 17 데이터가 있는 클러스터에는 이 변경을 동기화하지 않는다.
 - **트리거(Proposed):** 다음 중 하나: 합의된 안정화 시간 이후에도 Application이 `Healthy`가 아님. 훅 Job이 `Failed`. `tests/run-all.sh` 실패. `make drift-live` 종료 코드 1. 데이터 경로 검사 실패(행이 여전히 Kafka에서 Iceberg로 흐르는지, Trino 쿼리가 결과를 반환하는지).
 - **스테이트리스/Git 관리:** 업그레이드 커밋을 `git revert`하고 푸시한 뒤 hard refresh한다. `argocd app rollback`은 쓰지 않는다 [S3]. 푸시가 실제로 되었는지 확인한다(G5).
 - **스키마 마이그레이션이 있는 상태 저장(Lakekeeper, Airflow, Superset, OpenMetadata, Keycloak):** 마이그레이션이 되돌릴 수 있는지는 **확인되지 않았다**. 롤백 = 업그레이드 전 데이터베이스 체크포인트를 복원한 뒤 이미지를 되돌린다.
@@ -181,7 +182,7 @@ Trino 코디네이터, Keycloak, Lakekeeper, APISIX, Flink JobManager는 레플�
 - 롤백 영향: 마이그레이션 파일을 추가한 고정 커밋을 되돌리면 파일은 ConfigMap에서 사라지지만 이미 적용된 내용은 **되돌려지지 않는다**. 더 오래된 Manager 이미지가 더 새로운 스키마를 견디는지는 **확인되지 않았다**. 추가형 `CREATE ... IF NOT EXISTS`는 보통 이전 코드를 깨지 않지만 이는 추론이며 테스트가 아니다.
 - 순서: Deployment에는 sync-wave 주석이 없고 마이그레이션은 wave 5 훅이므로, 주석상 새 Deployment가 마이그레이션보다 먼저 적용된다. 새 마이그레이션이 필요한 새 Manager 이미지는 테이블이 생기기 전에 기동할 수 있다(주석 기반 추론, **라이브 미검증**). 훅의 재시도 루프는 `manager_writer` 롤을 기다릴 뿐 Deployment를 기다리지 않는다.
 - 복구 지점: `managerDb.backup.enabled`가 true(기본값)이면 `manager-db`는 Barman Cloud Plugin으로 `beluga-manager-db-backups`에 백업된다([`manager-db-backup.yaml`](../gitops/charts/beluga-platform/templates/manager-db-backup.yaml), [`values.yaml:155-170`](../gitops/charts/beluga-platform/values.yaml#L155-L170)). 마이그레이션을 추가하거나 바꾸는 Manager 업그레이드 전에 복구 창을 확인한다(4.2 게이트 3).
-- `manager-db`는 감사 DB다. `manager_writer`는 `sso_change_event`에 INSERT/SELECT만 가능하므로, 백업에서 복원하면 감사 기록도 함께 과거로 돌아간다. 데이터베이스 이미지(`ghcr.io/cloudnative-pg/postgresql:17.6`)는 별도 고정값이며 이 절이 아니라 4.4의 PostgreSQL 규칙을 따른다.
+- `manager-db`는 감사 DB다. `manager_writer`는 `sso_change_event`에 INSERT/SELECT만 가능하므로, 백업에서 복원하면 감사 기록도 함께 과거로 돌아간다. 데이터베이스 이미지(`ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie`)는 별도 고정값이며 이 절이 아니라 4.4의 PostgreSQL 규칙을 따른다.
 
 #### 4.8.5 롤백 절차 (Proposed)
 

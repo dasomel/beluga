@@ -33,7 +33,7 @@ kubectl --kubeconfig "${SOURCE_KUBECONFIG}" config view --minify --flatten > "${
 export KUBECONFIG="${CHECK_DIR}/kubeconfig"
 
 NS="analytics"
-PROBE_IMAGE="curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13"
+PROBE_IMAGE="curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93"
 TRINO_SVC="https://trino.analytics.svc.cluster.local:8443/v1/info"
 SUPERSET_SVC="http://superset.analytics.svc.cluster.local:8088/health"
 KEYCLOAK_TOKEN="http://keycloak.iam.svc.cluster.local:8080/realms/beluga/protocol/openid-connect/token"

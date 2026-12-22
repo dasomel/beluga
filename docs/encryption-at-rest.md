@@ -44,7 +44,7 @@ Searched `scripts/`, `Vagrantfile`, `gitops/`, `docs/*.md` (case-insensitive) fo
 | Measurement | Command | Result |
 |---|---|---|
 | StorageClass | `kubectl get sc` | single default `local-path` (`rancher.io/local-path`), reclaimPolicy `Delete`, no parameters: volumes are directories on the node's own filesystem |
-| PVCs | `kubectl get pvc -A` | 8, all `local-path`: `postgres-main-1`, `openldap-config`, `openldap-data`, `apisix-etcd-data`, `seaweedfs-data-seaweedfs-0`, `data-0-beluga-kafka-mixed-{0,1,2}` |
+| PVCs | `kubectl get pvc -A` | 8, all `local-path`: `postgres-main-1`, `openldap-config`, `openldap-data`, `apisix-etcd-data`, `seaweedfs-data-seaweedfs-0`, `data-0-beluga-kafka-mixed-{0,1,2}` (pre-refresh observation: `apisix-etcd-data` went with etcd in #757) |
 | k3s server flags | `kubectl get node master-1 -o jsonpath='{.metadata.annotations.k3s\.io/node-args}'` | `server --flannel-backend none --disable-network-policy --disable traefik --disable servicelb --disable-kube-proxy --egress-selector-mode cluster --node-ip ...`: no `--secrets-encryption`. A k3s `config.yaml` on the host would not be excluded by this annotation alone: **not verified** |
 | Secrets | `kubectl get secrets -A` | 63 Opaque, 9 TLS, 3 Helm release, 4 node-password |
 | PostgreSQL parameters | `kubectl get cluster.postgresql.cnpg.io -n database postgres-main -o jsonpath=...` | `ssl_min_protocol_version: TLSv1.3`, `shared_preload_libraries: ""` |
@@ -77,7 +77,7 @@ Searched `scripts/`, `Vagrantfile`, `gitops/`, `docs/*.md` (case-insensitive) fo
 
 | Layer | Covers | Mechanism candidate | Residual plaintext after this layer |
 |---|---|---|---|
-| L1 node/volume | All PVCs at once (PostgreSQL, Kafka, SeaweedFS, OpenLDAP, etcd), because `local-path` volumes are node directories | Block-level encryption of the data disk (dm-crypt + LUKS) [S1], or encrypted volumes of the underlying platform | Data is readable by anything on a running node [S1] (including a compromised workload with host access) |
+| L1 node/volume | All PVCs at once (PostgreSQL, Kafka, SeaweedFS, OpenLDAP; etcd until #757), because `local-path` volumes are node directories | Block-level encryption of the data disk (dm-crypt + LUKS) [S1], or encrypted volumes of the underlying platform | Data is readable by anything on a running node [S1] (including a compromised workload with host access) |
 | L2 Kubernetes Secrets | 63 Opaque Secrets (credentials, keystore passwords) | k3s `--secrets-encryption` and `secrets-encrypt rotate-keys` [S2] | Secrets are plaintext in memory and in any backup of the API server data taken without the key; env/volume copies in pods |
 | L3 object store | Lakehouse data and backup bucket | SeaweedFS `-encryptVolumeData` [S3] or S3 SSE [S4], only after compatibility is tested | The key material lives in the filer store (S3) or a KMS (S4) |
 | L4 backups | `beluga-postgres-backups` | SSE at bucket/object level and/or L1 on the SeaweedFS volume; migration to the Barman Cloud plugin is already a pending decision (data lifecycle D10) [S5] | Backup traffic is `http://` until the endpoint is changed |

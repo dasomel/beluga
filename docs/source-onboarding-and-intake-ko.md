@@ -65,7 +65,7 @@
 현재 플랫폼은 특정 수집 컴포넌트를 구현하고 있으나, 범용적인 온보딩 및 수집 제어 평면은 부재합니다:
 
 - **Debezium CDC 수집**:
-  - Debezium Kafka Connect는 `gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml`의 독립 Deployment `debezium-connect`로 배포되어 이미지 `quay.io/debezium/connect:3.6.1.Final`(digest 고정, [`VERSIONS.md`](../VERSIONS.md))을 사용하며, 포트 8083의 Service `debezium-connect`를 엽니다. Kafka에는 KafkaUser `debezium-connect`로 SCRAM-SHA-512-over-TLS 리스너(9095)에 씁니다(D-KTLS-4, [Kafka TLS 전환](kafka-tls-migration-ko.md)).
+  - Debezium Kafka Connect는 `gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml`의 독립 Deployment `debezium-connect`로 배포되어 이미지 `quay.io/debezium/connect:3.7.1.Final`(digest 고정, [`VERSIONS.md`](../VERSIONS.md))을 사용하며, 포트 8083의 Service `debezium-connect`를 엽니다. Kafka에는 KafkaUser `debezium-connect`로 SCRAM-SHA-512-over-TLS 리스너(9095)에 씁니다(D-KTLS-4, [Kafka TLS 전환](kafka-tls-migration-ko.md)).
   - 커넥터 등록 Job `debezium-register-shop`(같은 파일)은 `http://debezium-connect.streaming.svc.cluster.local:8083/connectors/shop-cdc/config`에 멱등한 HTTP PUT 요청을 보내 `shop-cdc` 커넥터를 등록합니다.
   - 커넥터 설정(Job의 요청 본문)은 `io.debezium.connector.postgresql.PostgresConnector`, 호스트 `postgres-main-rw.database.svc.cluster.local`, 데이터베이스 `shop`, 토픽 접두사 `cdc.shop`, 복제 슬롯 `beluga_shop_slot`, 테이블 목록 `public.orders,public.customers,public.cdc_heartbeat`를 지정합니다.
   - 운영 테이블 `public.cdc_heartbeat`는 10초 단일 행 UPSERT이며 `filtered` / `dbz_publication`에 포함됩니다. 두 heartbeat 토픽은 GitOps KafkaTopic으로 생성하고 Flink는 업무 토픽만 명시 구독합니다. [WAL 복구·탐지 런북](runbooks/cdc-slot-wal-retention-ko.md)을 따릅니다.
@@ -76,7 +76,7 @@
   - 수집 토픽은 `cdc.shop.public.customers`이며 포맷은 `debezium-json`(`:34-40`)입니다. 체크포인트 간격은 30초로 강제되어 있습니다(`:2`).
   - [`medallion-architecture-ko.md`](medallion-architecture-ko.md) 4절(`:98-138`)에서 확인된 바와 같이, 이 테이블들은 불변의 브론즈 원본 복사본 없이 타입 변환과 중복 제거를 거쳐 `lake` 네임스페이스로 바로 업서트됩니다.
 - **Airflow 오케스트레이션**:
-  - Airflow 3.3.0(`VERSIONS.md:36`)의 실행 executor는 `LocalExecutor`(단일 파드 다중 프로세스)입니다; `KubernetesExecutor` 전환은 `D-AIRFLOW-EXECUTOR` 탈출구(`orchestration` ns RBAC, pod template, `kubernetes_executor.namespace`)가 필요합니다(`gitops/charts/beluga-data/templates/07-airflow.yaml:186-196`).
+  - Airflow 3.4.0(`VERSIONS.md:36`)의 실행 executor는 `LocalExecutor`(단일 파드 다중 프로세스)입니다; `KubernetesExecutor` 전환은 `D-AIRFLOW-EXECUTOR` 탈출구(`orchestration` ns RBAC, pod template, `kubernetes_executor.namespace`)가 필요합니다(`gitops/charts/beluga-data/templates/07-airflow.yaml:186-196`).
   - 네임스페이스 `orchestration`의 Airflow ServiceAccount `airflow`는 `orchestration`(`07-airflow.yaml:8-34`) 및 `analytics`(`:39-60`) 네임스페이스에서 파드에 대한 `create`, `get`, `list`, `watch`, `delete`, `patch` 권한을 갖는 Role/RoleBinding `airflow-pod-operator`를 보유합니다(`:14-16, 45-47`).
   - 현재 존재하는 유일한 DAG는 `iceberg_table_maintenance`(`gitops/charts/beluga-data/files/dags/iceberg_maintenance.py:1-53`)이며, `KubernetesPodOperator`를 통해 Trino 상에서 컴팩션과 스냅샷 만료를 실행합니다(`:24-50`). 현재 데이터 수집이나 정합성 조정 전용 DAG는 없습니다.
 - **데이터 표준 및 거버넌스**:
@@ -84,8 +84,8 @@
   - 스키마 발견은 정적입니다. `policies/data-standards.yaml`에 DDL 원천 파일이 나열되어 있으며(`:8-16`), `make validate` 시 `scripts/ci/check-data-standards.py`로 검증됩니다.
   - 공식 API 계약(OpenAPI 규격) 및 수집 정합성 매니페스트는 부재합니다(`docs/critical-interfaces-inventory.md:78`에서 공식 계약 아티팩트 미수립 확인).
 - **메타데이터 및 거버넌스 엔진**:
-  - Lakekeeper v0.13.1(`VERSIONS.md:33`)이 SeaweedFS S3를 스토리지로 하는 `lake` 웨어하우스의 Iceberg REST 카탈로그를 관리합니다(`gitops/charts/beluga-data/templates/12-lakekeeper-bootstrap.yaml:1-120`).
-  - OpenMetadata 1.13.3(`VERSIONS.md:43`) 및 OpenSearch 2.18.0(`VERSIONS.md:44`)이 `gitops/charts/beluga-data/templates/11-openmetadata.yaml:1-348`에 정의되어 있습니다.
+  - Lakekeeper v0.15.1(`VERSIONS.md:40`)이 SeaweedFS S3를 스토리지로 하는 `lake` 웨어하우스의 Iceberg REST 카탈로그를 관리합니다(`gitops/charts/beluga-data/templates/12-lakekeeper-bootstrap.yaml:1-120`).
+  - OpenMetadata 2.1.1(`VERSIONS.md:43`) 및 OpenSearch 3.10.1(`VERSIONS.md:44`)이 `gitops/charts/beluga-data/templates/11-openmetadata.yaml:1-348`에 정의되어 있습니다.
 
 ### 2.2 라이브 클러스터 상태 (2026-10-08 실측)
 

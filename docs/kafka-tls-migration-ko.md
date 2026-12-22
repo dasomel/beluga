@@ -38,7 +38,7 @@ Flink 잡이 함께 멈추므로 단계별로 진행한다. 먼저 TLS 리스너
   producer), `CONNECT_CONSUMER_*`(나중의 싱크 태스크)마다 `SASL_SSL`, `SCRAM-SHA-512`, Secret 키
   `sasl.jaas.config`의 JAAS 설정, `/kafka-ca/ca.crt`의 PEM truststore(`beluga-kafka-cluster-ca-cert`의
   `ca.crt`만, 읽기 전용)를 둔다.
-  - **`CONNECT_ADMIN_*`을 두지 않는 이유:** 이미지 진입점(`quay.io/debezium/connect:3.6.1.Final`,
+  - **`CONNECT_ADMIN_*`을 두지 않는 이유:** 이미지 진입점(`quay.io/debezium/connect:3.7.1.Final`,
     `/docker-entrypoint.sh`)은 `SENSITIVE_PROPERTIES`에 있는 이름을 빼고 모든 `CONNECT_*` 값을 기동 때
     출력한다. 이 목록은 `CONNECT_SASL_JAAS_CONFIG`, `CONNECT_PRODUCER_SASL_JAAS_CONFIG`,
     `CONNECT_CONSUMER_SASL_JAAS_CONFIG`는 가리지만 `CONNECT_ADMIN_SASL_JAAS_CONFIG`는 가리지 않는다.
@@ -69,11 +69,11 @@ Flink 잡이 함께 멈추므로 단계별로 진행한다. 먼저 TLS 리스너
     읽는 파일은 `password`이고, `/kafka-user`에 읽기 전용으로 마운트한 Secret `flink-sql`의 유일한
     키다. ConfigMap, 제출 Job, 잡 그래프에는 참조만 남는다. 제출 Job의 `sed`는 S3·Lakekeeper
     자리표시자만 채우고 이 줄은 건드리지 않는다.
-  - **shading된 클래스 이름:** `flink-sql-connector-kafka-3.4.0-1.20`은 `org.apache.kafka`를
+  - **shading된 클래스 이름:** `flink-sql-connector-kafka-3.4.0-1.20`(배포 jar; 5.1.0-2.3도 jar 목록상 같은 접두사)은 `org.apache.kafka`를
     `org.apache.flink.kafka.shaded.org.apache.kafka`로 옮겨 담는다. 그래서 provider 클래스와 JAAS 줄의
     `ScramLoginModule`도 이 접두사를 쓴다.
-  - **로컬 확인(2026-12-08):** `flink:1.20.0-java17`에 커넥터 jar(sha256은 `images/flink/Dockerfile`과
-    같음)를 두고 확인했다. shading된 `ConsumerConfig`가 Secret 볼륨처럼 만든 디렉터리
+  - **로컬 확인(2026-12-08):** `flink:1.20.0-java17`에 커넥터 jar `flink-sql-connector-kafka-3.4.0-1.20.jar`(sha256
+    `b860724fd97d7da0901bfc3859680442f4c1aa2b35ab944407558b393a1cf93e`, 당시 배포 jar; Dockerfile은 이후 5.1.0-2.3으로 옮겼고 shading 접두사는 jar 목록으로만 확인, 라이브 미검증)를 두고 확인했다. shading된 `ConsumerConfig`가 Secret 볼륨처럼 만든 디렉터리
     (`password -> ..data/password`, `..data -> <타임스탬프 디렉터리>`)에서 비밀번호를 풀었고, 로그에는
     `[hidden]`으로 찍혔다. 렌더된 옵션으로 `KafkaConsumer`와 `AdminClient`가 만들어졌다(SCRAM 로그인,
     PEM truststore). `sql-client`는 렌더된 `CREATE TABLE`(JAAS 리터럴 안의 `;` 포함)을 파싱했고,

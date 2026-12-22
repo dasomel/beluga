@@ -43,7 +43,7 @@
 | 측정 | 명령 | 결과 |
 |---|---|---|
 | StorageClass | `kubectl get sc` | 기본 `local-path`(`rancher.io/local-path`) 하나, reclaimPolicy `Delete`, 파라미터 없음: 볼륨은 노드 자체 파일시스템의 디렉터리 |
-| PVC | `kubectl get pvc -A` | 8개 모두 `local-path`: `postgres-main-1`, `openldap-config`, `openldap-data`, `apisix-etcd-data`, `seaweedfs-data-seaweedfs-0`, `data-0-beluga-kafka-mixed-{0,1,2}` |
+| PVC | `kubectl get pvc -A` | 8개 모두 `local-path`: `postgres-main-1`, `openldap-config`, `openldap-data`, `apisix-etcd-data`, `seaweedfs-data-seaweedfs-0`, `data-0-beluga-kafka-mixed-{0,1,2}` (갱신 전 관측: `apisix-etcd-data`는 #757에서 etcd와 함께 없어짐) |
 | k3s 서버 플래그 | `kubectl get node master-1 -o jsonpath='{.metadata.annotations.k3s\.io/node-args}'` | `server --flannel-backend none --disable-network-policy --disable traefik --disable servicelb --disable-kube-proxy --egress-selector-mode cluster --node-ip ...`: `--secrets-encryption` 없음. 호스트의 k3s `config.yaml`은 이 어노테이션만으로 배제되지 않음: **미검증** |
 | Secret | `kubectl get secrets -A` | Opaque 63, TLS 9, Helm 릴리스 3, node-password 4 |
 | PostgreSQL 파라미터 | `kubectl get cluster.postgresql.cnpg.io -n database postgres-main -o jsonpath=...` | `ssl_min_protocol_version: TLSv1.3`, `shared_preload_libraries: ""` |
@@ -76,7 +76,7 @@
 
 | 계층 | 대상 | 후보 메커니즘 | 이 계층 이후 잔여 평문 |
 |---|---|---|---|
-| L1 노드/볼륨 | `local-path` 볼륨이 노드 디렉터리이므로 모든 PVC(PostgreSQL, Kafka, SeaweedFS, OpenLDAP, etcd)를 한 번에 | 데이터 디스크의 블록 수준 암호화(dm-crypt + LUKS) [S1], 또는 하위 플랫폼의 암호화 볼륨 | 실행 중인 노드의 모든 것(호스트 접근이 있는 침해된 워크로드 포함)이 데이터를 읽을 수 있음 [S1] |
+| L1 노드/볼륨 | `local-path` 볼륨이 노드 디렉터리이므로 모든 PVC(PostgreSQL, Kafka, SeaweedFS, OpenLDAP; #757 전에는 etcd)를 한 번에 | 데이터 디스크의 블록 수준 암호화(dm-crypt + LUKS) [S1], 또는 하위 플랫폼의 암호화 볼륨 | 실행 중인 노드의 모든 것(호스트 접근이 있는 침해된 워크로드 포함)이 데이터를 읽을 수 있음 [S1] |
 | L2 Kubernetes Secret | Opaque Secret 63개(자격증명, 키스토어 암호) | k3s `--secrets-encryption` 및 `secrets-encrypt rotate-keys` [S2] | Secret은 메모리와, 키 없이 만든 API 서버 데이터 백업에서 평문; 파드의 env/볼륨 사본 |
 | L3 오브젝트 스토어 | 레이크하우스 데이터와 백업 버킷 | SeaweedFS `-encryptVolumeData` [S3] 또는 S3 SSE [S4], 호환성 테스트 이후에만 | 키 자료는 filer 저장소(S3) 또는 KMS(S4)에 존재 |
 | L4 백업 | `beluga-postgres-backups` | 버킷/오브젝트 수준 SSE 및/또는 SeaweedFS 볼륨의 L1; Barman Cloud 플러그인 이전은 이미 보류된 결정(데이터 수명주기 D10) [S5] | 엔드포인트를 바꾸기 전까지 백업 트래픽은 `http://` |

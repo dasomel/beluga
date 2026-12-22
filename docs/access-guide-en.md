@@ -280,7 +280,7 @@ must finish within that lifetime. Longer runs need reviewed token renewal.
 Offline render checks do not prove live acceptance; verify actual
 `iss`/`aud`/UserInfo principal, LDAP groups, Trino queries and browser SSO on rollout.
 
-[Keycloak 26.7.1 scope handling](https://github.com/keycloak/keycloak/blob/26.7.1/services/src/main/java/org/keycloak/services/util/DefaultClientSessionContext.java#L182-L192) preserves explicitly requested `openid` independently of linked client scopes.
+[Keycloak 26.8.2 scope handling](https://github.com/keycloak/keycloak/blob/26.8.2/services/src/main/java/org/keycloak/services/util/DefaultClientSessionContext.java#L195-L227) (unchanged in effect from 26.7.1; 26.8 also keeps it on refresh) preserves explicitly requested `openid` independently of linked client scopes.
 
 ## Iceberg maintenance service identity (D-MAINT-1–7)
 

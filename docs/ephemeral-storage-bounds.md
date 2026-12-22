@@ -42,7 +42,7 @@ retry or hook re-sync according to their existing backoff policy.
   measured). Eviction interrupts this single database until the pod restarts, and the index
   survives. OpenMetadata's existing log/tmp budgets and migration limits stay bounded; it
   was not sampled.
-- SeaweedFS, LDAP, etcd, VictoriaMetrics and Grafana keep their PVCs. Exceeding scratch,
+- SeaweedFS, LDAP, VictoriaMetrics and Grafana keep their PVCs (etcd had one until #757 removed it). Exceeding scratch,
   writable-layer or stdout limits can still interrupt their single replica. No PVC,
   replica count, image, probe or permission was changed.
 
@@ -65,12 +65,13 @@ pod starts two image `/clean-logs` processes covering `/opt/airflow/logs` and de
 not a core `[logging]` retention option. The existing supervisor's `wait -n` observes
 helper termination as well as Airflow service failure.
 
-The pinned [3.3.0 configuration source](https://github.com/apache/airflow/blob/3.3.0/airflow-core/src/airflow/config_templates/config.yml),
-[Dockerfile](https://github.com/apache/airflow/blob/3.3.0/Dockerfile) and
-[log groomer](https://github.com/apache/airflow/blob/3.3.0/scripts/docker/clean-logs.sh)
+The pinned [3.4.0 configuration source](https://github.com/apache/airflow/blob/3.4.0/airflow-core/src/airflow/config_templates/config.yml),
+[Dockerfile](https://github.com/apache/airflow/blob/3.4.0/Dockerfile) and
+[log groomer](https://github.com/apache/airflow/blob/3.4.0/scripts/docker/clean-logs.sh)
 were inspected: the image installs `/clean-logs`; it removes aged `*.log` files by mtime
 and prunes empty directories. Core `delete_local_logs` applies after remote upload;
 it stays `False` (see remote logging below).
+The `/clean-logs` script and its `AIRFLOW__LOG_RETENTION_DAYS`/`AIRFLOW__LOG_CLEANUP_FREQUENCY_MINUTES` contract were re-read on the 3.4.0 sources (#757); the 2,009,600KiB home figure was measured on the earlier 3.3.0 image and has **not** been re-measured on the 3.4.0 (Debian 13) image.
 Static rendering, environment wiring and `bash -n` were verified locally; the actual
 image helper, effective config, cleanup and task-log UI were **not executed live**.
 An actively written/open file or a burst inside three days can still exceed a bound,
@@ -150,9 +151,9 @@ No live cluster was accessed for this change.
 | CNPG Memory shm: postgres-main 12MiB | `ephemeralVolumesSizeLimit.shm`: postgres-main **2Gi**, manager-db **512Mi**, equal to their memory limits (postgres-main went from 1536Mi to 2Gi with D-PGMEM-1, 2026-12-01). Neither CR configures `shared_buffers` (PostgreSQL default 128MB). Main shared buffers and dynamic parallel-query shared memory are distinct; sizing shm from the observed 12MiB or shared_buffers alone can cause ENOSPC. Allowing the entire memory budget avoids an earlier arbitrary shm ceiling. Tmpfs is charged to RAM as used, is not disk ephemeral storage, does not reserve that capacity, and can still cause OOM at the unchanged memory limit. Effective settings must be confirmed live. |
 | Flink JM 40.4MiB, TMs 57.9/46.4MiB | Shared `podTemplate` main container **128Mi/2Gi**, inherited by JM/TM; no role-specific templates or emptyDirs are declared here. `io.tmp.dirs` and `state.backend`/RocksDB are not configured: default local tmp/artifacts use this generous budget; HA/checkpoints remain on S3. Operator-generated volumes still require live inspection. CPU/memory `jobManager.resource` and `taskManager.resource` are unchanged; operator merge must preserve the storage keys. Eviction interrupts work and requires job recovery. |
 | dbt and maintenance KPOs: unmeasured short-lived runs | dbt ephemeral **64Mi/1Gi**; Python Trino client ephemeral **16Mi/256Mi**. No CPU/memory requests or limits are added (unmeasured; a guessed memory limit would add an OOM-kill failure mode). Only the existing read-only CA ConfigMap is mounted; no emptyDirs need a sizeLimit. dbt image source creates/chowns `/opt/beluga/dbt` to UID 10001, runs as dbt, and the DAG sets no read-only root securityContext. Thus project `target/`, `logs/` and `/tmp` remain writable by source inspection; paths, environment, volumes and behavior were not changed. Eviction fails/retries the task under its existing policy. |
-| Kafka brokers 6–7MiB (data on PVC); entity operator 41.1MiB; Flink operator 11.8MiB | Namespace admission defaults below. The pinned Strimzi 1.1.0 CRD schema is not vendored and support for arbitrary ephemeral-storage resource keys / pod-template tmp limits cannot be established offline. No speculative `KafkaNodePool`/`Kafka` field or PVC change was made. |
+| Kafka brokers 6–7MiB (data on PVC); entity operator 41.1MiB; Flink operator 11.8MiB | Namespace admission defaults below. The pinned Strimzi 1.3.1 CRD schema is not vendored and support for arbitrary ephemeral-storage resource keys / pod-template tmp limits cannot be established offline. No speculative `KafkaNodePool`/`Kafka` field or PVC change was made. |
 
-The CNPG operator is pinned to **1.30.0** in VERSIONS.md, but no CRD schema is vendored.
+The CNPG operator is pinned to **1.30.2** in VERSIONS.md, but no CRD schema is vendored.
 The CNPG field declarations above are **to confirm live against the installed CRD
 (`kubectl explain cluster.spec.ephemeralVolumesSizeLimit`)**; offline Helm rendering
 cannot validate upstream CRD acceptance or reconciliation.

@@ -248,7 +248,7 @@ SHELL_PASS = {
                              '--version 1.20.0 --set ipam.mode=kubernetes --set kubeProxyReplacement=true '
                              '--set k8sServiceHost="${MASTER_IP}" --set k8sServicePort=6443\n',
     "Flink operator line": 'helm upgrade --install flink-kubernetes-operator '
-                           '"${FETCH_DIR}/flink-kubernetes-operator-1.15.0-helm.tgz" --version 1.15.0 '
+                           '"${FETCH_DIR}/flink-kubernetes-operator-1.16.1-helm.tgz" --version 1.16.1 '
                            '--namespace streaming --set webhook.create=false\n',
     "pull policy and pull secrets": f"{UP} --set image.pullPolicy=Always --set imagePullSecrets[0].name=regcred\n",
     "imagePullPolicy": f"{UP} --set imagePullPolicy=IfNotPresent\n",
@@ -272,7 +272,7 @@ SHELL_PASS = {
                                    '--show-only templates/x.yaml | kubectl apply -f -\n',
     "-- ends the options": f"{UP} -- --set\n",
     "helm mentioned without a command": 'log_info "helm value overrides (--set, -f) are checked"\n',
-    "helm in a chart file name": 'fetch "${D}/op-1.15.0-helm.tgz" -f\n',
+    "helm in a chart file name": 'fetch "${D}/op-1.16.1-helm.tgz" -f\n',
     "helm lint": "helm lint gitops/charts/c --set image.tag=v2\n",
     "kubectl -f after the pipe": "helm template x gitops/charts/c | kubectl apply -f -\n",
     "backticks, other key": "out=`helm template x gitops/charts/c --set webhook.create=false`\n",

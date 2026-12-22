@@ -278,7 +278,7 @@ Keycloak이 UserInfo 요청을 HTTP 403으로 거부한다. `openid`는 암묵�
 오프라인 렌더는 라이브 수락 증거가 아니다. 롤아웃 시 실제 `iss`/`aud`/UserInfo 주체,
 LDAP 그룹, Trino 쿼리와 브라우저 SSO를 검증한다.
 
-[Keycloak 26.7.1 스코프 처리](https://github.com/keycloak/keycloak/blob/26.7.1/services/src/main/java/org/keycloak/services/util/DefaultClientSessionContext.java#L182-L192)는 연결된 클라이언트 스코프와 별개로 명시적 `openid` 요청을 유지한다.
+[Keycloak 26.8.2 스코프 처리](https://github.com/keycloak/keycloak/blob/26.8.2/services/src/main/java/org/keycloak/services/util/DefaultClientSessionContext.java#L195-L227)(효과는 26.7.1과 같고, 26.8은 refresh에서도 유지)는 연결된 클라이언트 스코프와 별개로 명시적 `openid` 요청을 유지한다.
 
 ## Iceberg 유지보수 서비스 신원 (D-MAINT-1–7)
 

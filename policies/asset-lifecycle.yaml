@@ -43,7 +43,7 @@ components:
     eol_date: null
     eol_source: "https://airflow.apache.org/docs/apache-airflow/stable/installation/supported-versions.html"
     owner: "Component owner"
-    note: "Version life cycle table: Airflow 3 is in Maintenance with EOL TBD (no date). Line-level statement; whether the pinned 3.3 minor still gets patches while 3.4.1 is current is not stated."
+    note: "Version life cycle table: Airflow 3 is in Maintenance with EOL TBD (no date). Line-level statement; the pin moved to 3.4.0 in #757 (3.4.1, released 2026-12-11, is inside the 14-day cooling window until 2026-12-25); whether the pinned 3.4 minor gets patches is not stated."
   - component: "Alertmanager"
     support_status: unknown
     eol_date: null
@@ -73,7 +73,7 @@ components:
     eol_date: null
     eol_source: "https://flink.apache.org/downloads/"
     owner: "Platform owner"
-    note: "First-party image on Apache Flink 1.20.0 (VERSIONS.md). Flink's update policy supports the current and previous minor releases (2.3.x and 2.2.x on the read date), which excludes 1.20, yet the downloads page still lists 1.20.6; no EOL date is stated, so the status is not settled."
+    note: "First-party image; the Dockerfile base is Apache Flink 2.3.1 (VERSIONS.md, #757), the current minor on the read date, but the deployed image is still the Flink 1.20.0 build until the adoption PR pins the newly published image. Flink's update policy supports the current and previous minor releases (2.3.x and 2.2.x on the read date); no EOL date is stated, so the status is not settled."
   - component: "Beluga Manager domain-api"
     support_status: unknown
     eol_date: null
@@ -91,13 +91,13 @@ components:
     eol_date: null
     eol_source: null
     owner: "Platform owner"
-    note: "No upstream support or EOL statement was found (https://curl.se/docs/vuln-disclosure-policy.html returned 404). Pin 8.21.0, latest 8.24.0."
+    note: "No upstream support or EOL statement was found (https://curl.se/docs/vuln-disclosure-policy.html returned 404). Pin 8.23.0, latest 8.24.0 (published 2026-12-09, inside the 14-day cooling window at the 2026-12-22 pin)."
   - component: "Debezium"
     support_status: unknown
     eol_date: null
     eol_source: "https://debezium.io/releases/"
     owner: "Component owner"
-    note: "The releases page labels series 3.6 as stable but states no support window or EOL date."
+    note: "The releases page states no support window or EOL date. Pin 3.7.1.Final; 3.8.0.Final (2026-12-17) was inside the D4 14-day cooling window on 2026-12-22."
   - component: "Grafana"
     support_status: supported
     eol_date: "2027-07-20"
@@ -109,55 +109,55 @@ components:
     eol_date: null
     eol_source: "https://github.com/keycloak/keycloak/blob/main/SECURITY.md"
     owner: "Security reviewer"
-    note: "Security fixes land in the current major.minor release (lower-severity ones in the following one); the pin 26.7.1 is behind the latest 26.8.2, so coverage of the pin is not settled. No EOL date."
+    note: "Security fixes land in the current major.minor release (lower-severity ones in the following one); the pin 26.8.2 (#757) is on the current 26.8 line, but 26.8.x patches newer than the pin exist (26.8.4 seen on 2026-12-21), so coverage of the pin is not settled. No EOL date."
   - component: "Lakekeeper"
     support_status: unknown
     eol_date: null
     eol_source: "https://github.com/lakekeeper/lakekeeper/blob/main/SECURITY.md"
     owner: "Component owner"
-    note: "SECURITY.md applies security fixes to the latest 0.x minor only and marks older releases unsupported; the pin v0.13.1 is behind the latest v0.15.3. No EOL date is stated."
+    note: "SECURITY.md applies security fixes to the latest 0.x minor only and marks older releases unsupported; the pin v0.15.1 (#757) is on the latest 0.x minor (0.15), behind the latest patch v0.15.3; the policy is per minor. No EOL date is stated."
   - component: "OPA"
     support_status: unknown
     eol_date: null
     eol_source: "https://www.openpolicyagent.org/security"
     owner: "Security reviewer"
-    note: "The security page covers disclosure and notifications and states no supported release lines. Pin 1.19.0, latest 1.23.2."
+    note: "The security page covers disclosure and notifications and states no supported release lines. Pin 1.23.0 (#757), latest 1.23.3 on 2026-12-21."
   - component: "OpenFGA"
     support_status: unknown
     eol_date: null
     eol_source: "https://github.com/openfga/openfga/blob/main/SECURITY.md"
     owner: "Security reviewer"
-    note: "SECURITY.md covers reporting and scope and states no supported release lines (checked only the opening of the file). Pin v1.18.3, latest v1.23.1."
+    note: "SECURITY.md covers reporting and scope and states no supported release lines (checked only the opening of the file). Pin v1.23.0 (#757), latest v1.23.1."
   - component: "OpenMetadata"
-    support_status: supported
+    support_status: unknown
     eol_date: null
     eol_source: "https://github.com/open-metadata/OpenMetadata/blob/main/SECURITY.md"
     owner: "Component owner"
-    note: "SECURITY.md lists 2.0.x and 1.13.x as supported; the pin 1.13.3 is in 1.13.x. No EOL date is stated (the latest release read was 2.1.1)."
+    note: "SECURITY.md lists only 2.0.x and 1.13.x as supported (read 2026-12-22); the pin 2.1.1 (#757) is on 2.1.x, which is not listed, so coverage of the pin is not stated. Latest 2.1.2 (2026-12-16) is inside the D4 cooling window. No EOL date is stated."
   - component: "OpenSearch"
     support_status: unknown
     eol_date: null
     eol_source: "https://opensearch.org/releases/"
     owner: "Component owner"
-    note: "Major 2 is in maintenance until the GA release of 4.0 (no date) and the maintained minor is the last one, 2.19.x (latest 2.19.8); the pin 2.18.0 is an earlier minor, so coverage of the pin is not stated."
+    note: "opensearch.org/releases lists 3.10.1 (2026-11-24) as the current 3.x patch and 3.11.0 as next (2027-02); the pin 3.10.1 (#757) is that patch, but the page text read does not state which minors receive fixes, so coverage of the pin is not stated. Major 2 is in maintenance (2.19.x)."
   - component: "PostgreSQL 컨테이너 이미지"
     support_status: supported
-    eol_date: "2029-11-08"
+    eol_date: "2030-11-14"
     eol_source: "https://www.postgresql.org/support/versioning/"
     owner: "Platform owner"
-    note: "PostgreSQL 17 is a supported major with final release on 2029-11-08 (the pin 17.6 is an older minor of that major; the statement is per major)."
+    note: "PostgreSQL 18 is a supported major with final release on 2030-11-14 (read 2026-12-21, #757); the pin 18.7 is the current minor of that major."
   - component: "Python"
     support_status: supported
-    eol_date: "2028-10"
+    eol_date: "2030-10"
     eol_source: "https://devguide.python.org/versions/"
     owner: "Platform owner"
-    note: "Python 3.12 is in security-fix status with end of life 2028-10 (month only; PEP 693). The slim image's Debian base is not covered by this statement."
+    note: "Python 3.14 is in bugfix status with end of life 2030-10 (month only; PEP 745), read 2026-12-22 (#757). The slim image's Debian base is not covered by this statement."
   - component: "SeaweedFS"
     support_status: unknown
     eol_date: null
     eol_source: "https://github.com/seaweedfs/seaweedfs/blob/master/SECURITY.md"
     owner: "Component owner"
-    note: "SECURITY.md lands security fixes in the latest release only; the pin 4.41 is behind the latest 4.57. No EOL date is stated."
+    note: "SECURITY.md lands security fixes in the latest release only; the pin 4.57 (#757) is behind the latest 4.59 (4.58 and 4.59 were inside the D4 14-day cooling window on 2026-12-21). No EOL date is stated."
   - component: "Superset"
     support_status: unknown
     eol_date: null
@@ -169,7 +169,7 @@ components:
     eol_date: null
     eol_source: "https://trino.io/docs/current/release.html"
     owner: "Component owner"
-    note: "The release notes state no support window or EOL policy. Pin 483, latest 484."
+    note: "The release notes state no support window or EOL policy. Pin 484 (the latest release read)."
   - component: "Unmapped / Internal Tool"
     support_status: unknown
     eol_date: null

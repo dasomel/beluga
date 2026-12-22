@@ -802,28 +802,28 @@ kubectl apply --server-side --force-conflicts -f "${FETCH_DIR}/cert-manager.yaml
 log_info "Waiting for cert-manager webhook to be ready..."
 kubectl rollout status deployment/cert-manager-webhook -n cert-manager --timeout=180s
 
-# 1. CNPG Operator (v1.30.0)
+# 1. CNPG Operator (v1.30.2)
 log_info "Installing CloudNativePG (CNPG) Operator..."
 ensure_infra_namespace cnpg-system
 apply_infra_limitrange cnpg-system
-fetch_verified https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.30.0/releases/cnpg-1.30.0.yaml "${FETCH_DIR}/cnpg.yaml"
+fetch_verified https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.30.2/releases/cnpg-1.30.2.yaml "${FETCH_DIR}/cnpg.yaml"
 # D6 (#665): a failed apply of a digest-verified operator manifest must stop the bootstrap (set -e), not be swallowed.
 kubectl apply --server-side -f "${FETCH_DIR}/cnpg.yaml"
 
-# 2. Strimzi Kafka Operator (1.1.0 — K8s 1.36 호환, fabric8 신버전. 0.45는 /version 파싱 실패로 기동 불가였음)
+# 2. Strimzi Kafka Operator (1.3.1 — K8s 1.36 호환, fabric8 신버전. 0.45는 /version 파싱 실패로 기동 불가였음)
 # 릴리스 YAML의 RoleBinding들은 기본 네임스페이스(myproject)를 참조 — sed 치환 없이는
 # 오퍼레이터가 lease RBAC 403으로 리더 선출조차 못 함 (E2E 실측, Strimzi 공식 설치 절차)
 log_info "Installing Strimzi Kafka Operator CRDs & Controller..."
-fetch_verified https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.1.0/strimzi-cluster-operator-1.1.0.yaml "${FETCH_DIR}/strimzi.yaml"
+fetch_verified https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.3.1/strimzi-cluster-operator-1.3.1.yaml "${FETCH_DIR}/strimzi.yaml"
 sed 's/namespace: .*/namespace: streaming/' "${FETCH_DIR}/strimzi.yaml" \
   | kubectl apply --server-side --force-conflicts -n streaming -f -
 
-# 3. Flink Kubernetes Operator (1.15.0) — CRD만 설치하고 오퍼레이터 본체를 빠뜨려
+# 3. Flink Kubernetes Operator (1.16.1) — CRD만 설치하고 오퍼레이터 본체를 빠뜨려
 # FlinkDeployment가 리컨실 없이 방치됐던 갭 수정 (E2E 실측). 웹훅 비활성으로 cert-manager 의존 회피
-log_info "Installing Flink Kubernetes Operator (helm, 1.15.0)..."
-fetch_verified https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/flink-kubernetes-operator-1.15.0-helm.tgz "${FETCH_DIR}/flink-kubernetes-operator-1.15.0-helm.tgz"
-helm upgrade --install flink-kubernetes-operator "${FETCH_DIR}/flink-kubernetes-operator-1.15.0-helm.tgz" \
-  --version 1.15.0 \
+log_info "Installing Flink Kubernetes Operator (helm, 1.16.1)..."
+fetch_verified https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.16.1/flink-kubernetes-operator-1.16.1-helm.tgz "${FETCH_DIR}/flink-kubernetes-operator-1.16.1-helm.tgz"
+helm upgrade --install flink-kubernetes-operator "${FETCH_DIR}/flink-kubernetes-operator-1.16.1-helm.tgz" \
+  --version 1.16.1 \
   --namespace streaming \
   --set webhook.create=false
 

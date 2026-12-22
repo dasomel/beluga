@@ -11,10 +11,11 @@ Refs issue #18 ("Define data retention, purge, and Iceberg lifecycle policies").
 > The owner may override any proposal; remaining numbers the owner must pick are collected in
 > [Owner decisions](#owner-decisions).
 
-Component versions follow [`VERSIONS.md`](../VERSIONS.md): Kafka 4.3.0 (Strimzi 1.1.0), Debezium 3.6.1.Final,
-PostgreSQL 17.6 (CNPG 1.30.0), SeaweedFS 4.41, Lakekeeper v0.13.1, Flink 1.20.0, Trino 483, Airflow 3.3.0, OpenMetadata 1.13.3.
-Upstream values were read from the docs for those versions where a versioned page exists (Kafka 4.3, Trino 483, PostgreSQL 17,
-Flink 1.20, CNPG v1.30.0, Lakekeeper v0.13.1 tag). Iceberg, OpenMetadata, and SeaweedFS pages are unversioned/`latest`;
+Component versions follow [`VERSIONS.md`](../VERSIONS.md): Kafka 4.3.2 (Strimzi 1.3.1), Debezium 3.7.1.Final,
+PostgreSQL 18.7 (CNPG 1.30.2), SeaweedFS 4.57, Lakekeeper v0.15.1, Flink 1.20.0, Trino 484, Airflow 3.4.0, OpenMetadata 2.1.1.
+Upstream values were read from the docs for the versions pinned when this policy was written, where a versioned page exists (Kafka 4.3, Trino 483, PostgreSQL 17,
+Flink 1.20, CNPG v1.30.0, Lakekeeper v0.13.1 tag); the #757 refresh (PostgreSQL 18.7, CNPG 1.30.2, SeaweedFS 4.57,
+Lakekeeper v0.15.1) did not re-read them, so the section headings and S-sources below keep the versions actually read. Iceberg, OpenMetadata, and SeaweedFS pages are unversioned/`latest`;
 re-verify against the pinned version before implementing.
 
 ## 1. Retention classes
@@ -46,7 +47,7 @@ Column key: **Upstream value** is the cited default/example (not necessarily a r
 **Proposal** is what this document suggests the owner adopt; **Beluga today** is verified from the repo;
 **Config key** is what would implement it. "NOR" = "no official recommendation".
 
-### 2.1 Kafka (Strimzi, Kafka 4.3.0)
+### 2.1 Kafka (Strimzi, Kafka 4.3.2)
 
 | Class | Setting | Upstream value | Source | Proposal | Beluga today | Gap | Config key |
 |---|---|---|---|---|---|---|---|
@@ -104,7 +105,7 @@ Iceberg sinks commit only on checkpoints (comment in `05-flink-operator.yaml`), 
 | audit/operational | Server log rotation | `log_rotation_age` default 24h; `log_rotation_size` default 10MB; `log_truncate_on_rotation` documented with a 7-day example (`log_filename = server_log.%a`, age 1440) | S16 | Use the documented 7-day example only as a mechanism sample; NOR for a period (D9) | Not set | n/a | `log_*` parameters in `spec.postgresql.parameters` |
 | audit/operational | Time-based table cleanup | PostgreSQL docs: dropping or detaching a partition is much faster than bulk `DELETE` | S17 | Partition large audit/operational tables by time; drop/detach per period. NOR for the period | No such tables yet | n/a | declarative partitioning DDL |
 
-### 2.6 Catalog metadata (Lakekeeper, OpenMetadata 1.13.3)
+### 2.6 Catalog metadata (Lakekeeper, OpenMetadata 2.1.1)
 
 | Class | Setting | Upstream behaviour | Source | Proposal | Beluga today | Gap | Config key |
 |---|---|---|---|---|---|---|---|

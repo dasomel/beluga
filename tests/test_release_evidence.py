@@ -419,8 +419,8 @@ class SbomTests(Fixture):
 
     def test_real_upstream_lock_names_and_versions_are_exact(self):
         expected = {
-            "argoproj/argo-cd/install.yaml": "3.6.4", "cert-manager": "1.21.3", "cnpg": "1.30.0",
-            "cloudnative-pg/plugin-barman-cloud/manifest.yaml": "0.16.0", "strimzi-cluster-operator": "1.1.0",
+            "argoproj/argo-cd/install.yaml": "3.6.4", "cert-manager": "1.21.3", "cnpg": "1.30.2",
+            "cloudnative-pg/plugin-barman-cloud/manifest.yaml": "0.16.0", "strimzi-cluster-operator": "1.3.1",
             "apisix.apache.org_apisixroutes": "2.2.0", "apisix.apache.org_apisixupstreams": "2.2.0",
             "apisix.apache.org_apisixtlses": "2.2.0", "apisix.apache.org_apisixglobalrules": "2.2.0",
             "apisix.apache.org_apisixpluginconfigs": "2.2.0", "apisix.apache.org_apisixconsumers": "2.2.0",
@@ -428,7 +428,7 @@ class SbomTests(Fixture):
             "apisix.apache.org_httproutepolicies": "2.2.0", "apisix.apache.org_pluginconfigs": "2.2.0",
             "apisix.apache.org_consumers": "2.2.0", "apisix.apache.org_l4routepolicies": "2.2.0", "helm": "4.3.3", "k3s-io/k3s/install.sh": "1.36.7+k3s1",
             "k3s": "1.36.7+k3s1", "k3s-arm64": "1.36.7+k3s1", "cilium": "1.20.5",
-            "metallb": "0.16.2", "flink-kubernetes-operator": "1.15.0"}
+            "metallb": "0.16.2", "flink-kubernetes-operator": "1.16.1"}
         actual = sbom.upstream_components(ROOT / sbom.UPSTREAM_LOCK)
         self.assertEqual(len(actual), 25)
         self.assertCountEqual([(c["name"], c["version"]) for c in actual], list(expected.items()) + [("helm", "4.3.3")])

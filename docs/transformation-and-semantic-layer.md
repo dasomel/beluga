@@ -53,9 +53,9 @@ The repository currently implements streaming transformations in Flink SQL, inte
   - `events_sessionization.sql` consumes `events.clickstream` (`:19`), defines an event-time watermark `WATERMARK FOR timestamp AS timestamp - INTERVAL '5' SECOND` (`:16`), and executes a 1-minute tumbling window aggregate (`:56-62`) writing into `lakekeeper.lake.events_enriched` (`:45-54`).
   - As established in [`medallion-architecture.md`](medallion-architecture.md) section 4 (`:100-138`), no Bronze tables exist, and the current tables skip the multi-hop progression (writing directly from Kafka streams into Silver-like or Gold-like tables).
 - **Execution Engines in Deployment**:
-  - **Trino**: Deployed as coordinator and worker (`gitops/charts/beluga-data/templates/06-trino.yaml:1-120`) running version `483` (`VERSIONS.md:35`, Apache-2.0). Connects to Lakekeeper REST catalog on warehouse `lake` with OAuth2 authentication via Keycloak (`06-trino.yaml:15`). Human access is authorized through compiled OPA Rego policies (`policies/resources.yaml`).
+  - **Trino**: Deployed as coordinator and worker (`gitops/charts/beluga-data/templates/06-trino.yaml:1-120`) running version `484` (`VERSIONS.md:35`, Apache-2.0). Connects to Lakekeeper REST catalog on warehouse `lake` with OAuth2 authentication via Keycloak (`06-trino.yaml:15`). Human access is authorized through compiled OPA Rego policies (`policies/resources.yaml`).
   - **DuckDB**: Accepted as a complementary analytics engine in [ADR-0004](adr/0004-duckdb-complementary-analytics-engine.md) (MIT License). Connects to Lakekeeper REST catalog via `ATTACH ... (TYPE ICEBERG)` and SeaweedFS S3. It is not currently deployed as an in-cluster service; ADR-0004 specifies it as an embedded query engine for local, CI, and complementary analytical workloads.
-  - **Airflow**: Deployed with `LocalExecutor` (single pod multi-process; switching to `KubernetesExecutor` requires the `D-AIRFLOW-EXECUTOR` escape hatch: orchestration ns RBAC, pod template, and `kubernetes_executor.namespace`) (`gitops/charts/beluga-data/templates/07-airflow.yaml:186-196`) running version `3.3.0` (`VERSIONS.md:36`, Apache-2.0). Executes Trino SQL via `KubernetesPodOperator` in `gitops/charts/beluga-data/files/dags/iceberg_maintenance.py:1-53`.
+  - **Airflow**: Deployed with `LocalExecutor` (single pod multi-process; switching to `KubernetesExecutor` requires the `D-AIRFLOW-EXECUTOR` escape hatch: orchestration ns RBAC, pod template, and `kubernetes_executor.namespace`) (`gitops/charts/beluga-data/templates/07-airflow.yaml:186-196`) running version `3.4.0` (`VERSIONS.md:36`, Apache-2.0). Executes Trino SQL via `KubernetesPodOperator` in `gitops/charts/beluga-data/files/dags/iceberg_maintenance.py:1-53`.
   - **Apache Spark**: Evaluated under Issue #96 as an optional large-scale batch processing engine. No Spark operator, cluster, or job manifests exist in the repository today.
   - **dbt**: Evaluated under Issue #95 as a SQL transformation modeling tool. No `dbt_project.yml`, models, or dbt adapter manifests exist in the repository today.
 - **Semantic Definitions and Consumption Today**:
@@ -239,7 +239,7 @@ Beluga evaluates three open-source, OSI-permissive candidate architectures for t
   - *Negative Access Verification*: Security testing must mandate explicit negative test assertions querying views and MVs under restricted roles (`analysts`) to confirm denied columns and masked PII are properly enforced.
   - *Cube Core Context*: If Cube Core is deployed in Phase 2, Cube's security context must pass the authenticated Keycloak user identity through to Trino session properties, ensuring OPA policies apply at query time.
 - **Catalog and Lineage Integration**:
-  - Every certified metric is exported to OpenMetadata 1.13.3 (`11-openmetadata.yaml:1-348`) as a certified glossary term and metric asset.
+  - Every certified metric is exported to OpenMetadata 2.1.1 (`11-openmetadata.yaml:1-348`) as a certified glossary term and metric asset.
   - End-to-end lineage links the semantic metric to the backing Gold Iceberg table, the Silver entity tables, and the source Bronze coordinates.
 
 ---

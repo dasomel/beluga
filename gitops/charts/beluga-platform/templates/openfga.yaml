@@ -26,7 +26,7 @@ spec:
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       initContainers:
         - name: wait-for-database
-          image: ghcr.io/cloudnative-pg/postgresql:17.6@sha256:30b304a2e300ed80b6d1b740e4369e9b0f25599fb518de78c01fd9f25531791b
+          image: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:c3c5892ccc22ed7767e3ba27dedfe6befe460d4b2a8aaa4b0371c1041b2dc701
           resources:
             requests:
               ephemeral-storage: 16Mi
@@ -47,7 +47,7 @@ spec:
             capabilities:
               drop: ["ALL"]
         - name: migrate
-          image: openfga/openfga:v1.18.3@sha256:01a6000aa6040a4d0bde6ea1d3359ac3b9f21dc972ac6103a87b38659a836776
+          image: openfga/openfga:v1.23.0@sha256:2a1b4ef95f2f27e6d420f11cf14390b4f537e699de8d18b6a07d8b355e11cf02
           resources:
             requests:
               ephemeral-storage: 16Mi
@@ -78,7 +78,7 @@ spec:
               drop: ["ALL"]
       containers:
         - name: openfga
-          image: openfga/openfga:v1.18.3@sha256:01a6000aa6040a4d0bde6ea1d3359ac3b9f21dc972ac6103a87b38659a836776
+          image: openfga/openfga:v1.23.0@sha256:2a1b4ef95f2f27e6d420f11cf14390b4f537e699de8d18b6a07d8b355e11cf02
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -96,7 +96,7 @@ spec:
                   key: password
             - name: OPENFGA_DATASTORE_URI
               value: "postgres://beluga_admin:$(PGPASSWORD)@postgres-main-rw.database.svc.cluster.local:5432/openfga?sslmode=disable"
-            # D-PGCONN-1: 기본 30 open / 10 idle(v1.18.3 run --help)을 줄여 postgres-main 공유 상한을 지킨다.
+            # D-PGCONN-1: 기본 30 open / 10 idle(v1.18.3 run --help, v1.23.0에서도 같음)을 줄여 postgres-main 공유 상한을 지킨다.
             # migrate 컨테이너는 이 플래그를 받지 않아(migrate --help) 서버에만 둔다.
             - name: OPENFGA_DATASTORE_MAX_OPEN_CONNS
               value: "10"

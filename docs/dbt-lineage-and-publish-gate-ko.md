@@ -31,7 +31,7 @@
 ## 2. 현재 상태 (검증됨)
 
 ### 2.1 카탈로그 및 계보 현황
-- **OpenMetadata 선택적 배포**: 조건부 배포 (`gitops/charts/beluga-data/templates/11-openmetadata.yaml:28`, `{{ if (dig "openmetadata" "enabled" false .Values.AsMap) }}`); 차트 기본값에서 비활성화 (`gitops/charts/beluga-data/values.yaml:67-68`), `gitops/values/profile-full.yaml:2-3`에서 활성화. 버전은 `1.13.3` (`VERSIONS.md:48`, Apache-2.0). 기본 32GB 클러스터 사이징에 OpenMetadata 리소스가 부합하는지 여부는 **라이브 검증 대상**임.
+- **OpenMetadata 선택적 배포**: 조건부 배포 (`gitops/charts/beluga-data/templates/11-openmetadata.yaml:28`, `{{ if (dig "openmetadata" "enabled" false .Values.AsMap) }}`); 차트 기본값에서 비활성화 (`gitops/charts/beluga-data/values.yaml:67-68`), `gitops/values/profile-full.yaml:2-3`에서 활성화. 버전은 `2.1.1` (`VERSIONS.md:48`, Apache-2.0). 기본 32GB 클러스터 사이징에 OpenMetadata 리소스가 부합하는지 여부는 **라이브 검증 대상**임.
 - **수집 워크플로우 부재**: 수집 러너, 수집 DAG 또는 동기화 작업이 전혀 없음 (`docs/lineage-and-metadata-quality-ko.md:48-51`). Lakekeeper (`VERSIONS.md:34`, Apache-2.0)가 Iceberg 메타데이터의 단일 원천이며, 라이브 OpenMetadata 카탈로그가 엔터티를 보유하고 있는지는 **라이브로 미검증**됨 (`docs/lineage-and-metadata-quality-ko.md:49`).
 - **정적 컬럼 계보**: `scripts/lineage/sql_lineage.py:1-40`의 오프라인 파서가 커밋된 리포트 `docs/generated/column-lineage.json:1-35`를 생성하며 `scripts/ci/check-column-lineage.py`가 검증함 (`Makefile:58`). 정적 SQL만 파싱하며 dbt Jinja 모델은 추출하지 않음.
 - **dbt 아티팩트**: 로컬 CI는 `target/manifest.json`, `target/catalog.json`, `target/run_results.json`을 생성함 (`dbt/README.md:16-19,51-53`). 프로덕션 DAG (`gitops/charts/beluga-data/files/dags/dbt_shop_medallion.py:24-26`)는 임시 파드에서 `dbt build`를 실행하며 파드 종료 시 아티팩트가 폐기됨 (`:74`).
@@ -55,11 +55,11 @@
 ## 4. 공백 1 비교 옵션: 거버넌스 카탈로그 내 dbt 계보 및 문서화
 
 ### 옵션 A: OpenMetadata dbt 수집 파이프라인 구축
-- **메커니즘**: `metadata-ingestion[dbt]`를 사용하여 `manifest.json`, `catalog.json`, `run_results.json`을 OpenMetadata로 수집 (*고정된 OM 1.13.3 업스트림 문서 검증 대상*).
+- **메커니즘**: `metadata-ingestion[dbt]`를 사용하여 `manifest.json`, `catalog.json`, `run_results.json`을 OpenMetadata로 수집 (*고정된 OM 2.1.1 업스트림 문서 검증 대상*).
 - **아티팩트 저장소**: SeaweedFS S3에 저장 (`http://seaweedfs-s3.storage.svc.cluster.local:8333`, 버킷 `beluga-lake/dbt-artifacts/<run_id>/`, `gitops/charts/beluga-data/templates/12-lakekeeper-bootstrap.yaml:78,137`).
-- **신원 및 권한**: OpenMetadata 수집 봇 토큰 (`docs/lineage-and-metadata-quality-ko.md:49`), S3 읽기 자격증명, OM 엔터티 쓰기 권한 (`Table`, `Lineage`, `Tag`) 필요 (*OM 1.13.3 문서 검증 대상*).
+- **신원 및 권한**: OpenMetadata 수집 봇 토큰 (`docs/lineage-and-metadata-quality-ko.md:49`), S3 읽기 자격증명, OM 엔터티 쓰기 권한 (`Table`, `Lineage`, `Tag`) 필요 (*OM 2.1.1 문서 검증 대상*).
 - **스케줄링**: `dbt_shop_medallion.py` DAG의 후속 태스크로 `governance` 또는 `orchestration` 네임스페이스에서 `KubernetesPodOperator` 실행.
-- **종속성 및 위험**: 선행 Trino 서비스 메타데이터 수집에 대한 엄격한 종속성 (*OM 1.13.3 문서 검증 대상*). 차트 기본값에서 비활성화되어 있으며 (`gitops/charts/beluga-data/values.yaml:67-68`), `gitops/values/profile-full.yaml:2-3`에서 활성화됨. 기본 32GB 프로파일에서의 리소스 적합성 및 런타임 오버헤드는 **라이브 검증 대상**임.
+- **종속성 및 위험**: 선행 Trino 서비스 메타데이터 수집에 대한 엄격한 종속성 (*OM 2.1.1 문서 검증 대상*). 차트 기본값에서 비활성화되어 있으며 (`gitops/charts/beluga-data/values.yaml:67-68`), `gitops/values/profile-full.yaml:2-3`에서 활성화됨. 기본 32GB 프로파일에서의 리소스 적합성 및 런타임 오버헤드는 **라이브 검증 대상**임.
 
 ### 옵션 B: 게이트웨이/SSO 연계 `dbt docs` 정적 사이트 발행
 - **메커니즘**: DAG 실행 후 `dbt docs generate`를 실행하고 정적 자산(`index.html`, `manifest.json`, `catalog.json`)을 SeaweedFS 또는 `analytics` 내 전용 nginx 파드에 배포 (라이선스는 도입 전 *검증 대상*; 여기서 단정하지 않음).
@@ -67,7 +67,7 @@
 - **종속성 및 위험**: OpenMetadata에 독립적이며 차트 기본값(`gitops/charts/beluga-data/values.yaml:67-68`)에서 동작함. 클러스터 사이징 대비 정적 서버 리소스 오버헤드는 **라이브 검증 대상**임. 단, 비 dbt 자산(Kafka/Flink)과의 통합 전사 검색 UI는 제공하지 않음.
 
 ### 옵션 C: `openlineage-dbt` 기반 OpenLineage 런타임 이벤트 발행
-- **메커니즘**: dbt 실행 시 OpenLineage JSON 이벤트를 HTTP 백엔드로 전송 (*dbt 1.12.6 호환성 및 라이선스 검증 대상*).
+- **메커니즘**: dbt 실행 시 OpenLineage JSON 이벤트를 HTTP 백엔드로 전송 (*dbt 1.12.8 호환성 및 라이선스 검증 대상*).
 - **종속성 및 위험**: Beluga에는 배포된 OpenLineage 백엔드가 없음 (`docs/lineage-and-metadata-quality-ko.md:43,57`). Marquez 또는 전용 수집기 도입 시 미할당 클러스터 리소스 소모(*라이브 검증 대상*) 및 네트워크 정책 추가 필요.
 
 ### 옵션 D: 카탈로그 수집 유예 및 정적 컬럼 계보 리포트 활용
@@ -80,7 +80,7 @@
 
 ### 옵션 A: Trino 기반 Iceberg 브랜치 Write-Audit-Publish (WAP)
 - **메커니즘**: Silver 후보 데이터를 Iceberg 감사 브랜치 `orders$branch_<run_id>`에 작성, dbt 테스트로 브랜치 검증 후 통과 시 `main` 브랜치를 패스트포워드(`ALTER TABLE silver_shop.orders EXECUTE fast_forward(...)`), 감사 브랜치 삭제 (*Trino 483 업스트림 구문 및 지원 여부 검증 대상*).
-- **검증 필요 역량**: Trino 483 (`VERSIONS.md:37`)이 Lakekeeper REST 카탈로그 v0.13.1 (`VERSIONS.md:34`) 상에서 브랜치 쓰기 및 패스트포워드를 지원하는지 여부 (*Trino 483 업스트림 문서 검증 대상*). `dbt-trino` 1.11.0의 브랜치 실체화 기본 지원 여부 (*dbt-trino 문서 검증 대상*).
+- **검증 필요 역량**: Trino 483 (`VERSIONS.md:37`)이 Lakekeeper REST 카탈로그 v0.15.1 (`VERSIONS.md:40`) 상에서 브랜치 쓰기 및 패스트포워드를 지원하는지 여부 (*Trino 483 업스트림 문서 검증 대상*). `dbt-trino` 1.12.0의 브랜치 실체화 기본 지원 여부 (*dbt-trino 문서 검증 대상*).
 - **권한 공백 및 OPA 매핑**: `ExecuteTableProcedure`는 정확한 테이블의 프로시저 `[optimize, expire_snapshots]`에 대해 오직 역할 `maintainers`(유지보수 신원)에만 부여되어 있음 (`policies/resources.yaml:57-63`, `gitops/charts/beluga-platform/files/opa/trino.rego:651-752`). 역할 `transformers`는 `silver_shop` 및 `gold_shop`에 대한 스키마 범위 작업 권한을 보유하나 (`policies/resources.yaml:45-56`, `gitops/charts/beluga-platform/files/opa/trino.rego:518-525`), 현재 프로시저 권한은 전혀 보유하지 않음. 고정된 Trino 버전에서 Iceberg 브랜치 작업이 `ExecuteTableProcedure` 또는 다른 OPA 작업으로 매핑되는지는 **OPA 결정 로그를 통해 라이브 검증 대상**임 (단정하지 않음). 미부여 프로시저나 작업이 필요할 경우 정책 컴파일러 수정이 요구됨.
 
 ### 옵션 B: `silver_shop` 내 스테이징 테이블 + 테이블 스왑 (Rename)
@@ -153,9 +153,9 @@
 ## 9. 원천 (Sources)
 
 ### 9.1 외부 문서 및 라이선스
-- [S1] OpenMetadata, *dbt Connector Documentation*, https://docs.open-metadata.org/latest/connectors/ingestion/workflows/dbt (*고정 버전 OM 1.13.3 검증 대상*). Apache-2.0.
+- [S1] OpenMetadata, *dbt Connector Documentation*, https://docs.open-metadata.org/latest/connectors/ingestion/workflows/dbt (*고정 버전 OM 2.1.1 검증 대상*). Apache-2.0.
 - [S2] Trino Software Foundation, *Iceberg Connector Procedures & Branches*, https://trino.io/docs/483/connector/iceberg.html (*Trino 483 브랜치 fast_forward 구문 검증 대상*). Apache-2.0.
-- [S3] dbt-trino, *dbt-trino Adapter Documentation*, https://github.com/starburstdata/dbt-trino (*고정 버전 1.11.0 검증 대상*). Apache-2.0.
+- [S3] dbt-trino, *dbt-trino Adapter Documentation*, https://github.com/starburstdata/dbt-trino (*고정 버전 1.12.0 검증 대상*). Apache-2.0.
 - [S4] OpenLineage, *dbt Integration*, https://openlineage.io/docs/integrations/dbt (*라이선스 및 런타임 종속성 검증 대상*). Apache-2.0 (*검증 대상*).
 
 ### 9.2 저장소 원천
