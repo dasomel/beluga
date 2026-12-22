@@ -226,10 +226,10 @@ No duplication exists, because the capability itself is not implemented in
 this repo. Zero `nfs`/`NFS`/`nfs-subdir`/`nfs-client` hits exist anywhere.
 Storage uses k3s's default `local-path` provisioner by omission — no PVC
 anywhere sets `storageClassName` (zero hits for storageClass/local-path/
-hostPath as explicit config). Only four PVCs exist in total:
-`seaweedfs-data` 5Gi (`01-seaweedfs.yaml:161-168`, RWO), `apisix-etcd-data`
-1Gi (`apisix-infra.yaml:10-19`), and `openldap-data` 2Gi +
-`openldap-config` 1Gi (`openldap.yaml:49-69`).
+hostPath as explicit config). Only three PVCs exist in total:
+`seaweedfs-data` 5Gi (`01-seaweedfs.yaml:161-168`, RWO), and `openldap-data` 2Gi +
+`openldap-config` 1Gi (`openldap.yaml:49-69`); the former `apisix-etcd-data`
+1Gi went with etcd in #757 (APISIX standalone).
 
 Zero quota/ResourceQuota/LimitRange/xfs_quota/prjquota/diskPressure/capacity
 hits exist anywhere — no namespace `ResourceQuota`, no disk-headroom check

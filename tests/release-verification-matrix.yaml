@@ -298,7 +298,7 @@ verifications:
     category: operations
     scope: integration
     environment: live
-    requirement: APISIX Admin API route count matches the declared ApisixRoute CRs (no silent etcd desync).
+    requirement: APISIX Admin API route count matches the declared ApisixRoute CRs (no silent desync between the controller and APISIX).
     pass_criterion: exit 0.
     evidence: stdout transcript.
     release_critical: true

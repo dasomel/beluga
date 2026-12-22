@@ -13,7 +13,7 @@
 
 ## 1. 워크로드 인벤토리 (Workloads Inventory)
 
-프로파일 전체에서 고유한 선언 워크로드 총 45개가 렌더링됩니다. `Conditional`은 기본 프로파일에 없는 자산을 뜻합니다.
+프로파일 전체에서 고유한 선언 워크로드 총 44개가 렌더링됩니다. `Conditional`은 기본 프로파일에 없는 자산을 뜻합니다.
 
 | 워크로드 (안정 식별자) | 종류 (Kind) | 네임스페이스 | 차트 | 선언된 복제본 / 실행 모드 | 컨테이너 이미지 | 프로파일 | 선언 매니페스트 출처 |
 |---|---|---|---|---|---|---|---|
@@ -42,9 +42,8 @@
 | `Job/lakehouse/lakekeeper-migrate` | Job | `lakehouse` | `beluga-data` | Run-to-completion (1) | `quay.io/lakekeeper/catalog:v0.15.1@sha256:22dcb6044c106a962c242b70051bd226bd50c9134c763121d8713c37fe9a70ec` | default | [`beluga-data/templates/04-lakekeeper.yaml`](../gitops/charts/beluga-data/templates/04-lakekeeper.yaml) |
 | `Deployment/orchestration/airflow-webserver` | Deployment | `orchestration` | `beluga-data` | 1 | `apache/airflow:3.4.0-python3.14@sha256:ad364d4b02364d8a425405e4a52214dd557ee02e16617371758ca88fd8537743` | default | [`beluga-data/templates/07-airflow.yaml`](../gitops/charts/beluga-data/templates/07-airflow.yaml) |
 | `Deployment/platform-system/alertmanager` | Deployment | `platform-system` | `beluga-platform` | 1 | `quay.io/prometheus/alertmanager:v0.35.1@sha256:03d4e362b9948eee910802ddac55f9175b320862a2de1fdef5206c3213875a09` | default | [`beluga-platform/templates/observability-alerting.yaml`](../gitops/charts/beluga-platform/templates/observability-alerting.yaml) |
-| `Deployment/platform-system/apisix` | Deployment | `platform-system` | `beluga-platform` | 1 | `apache/apisix:3.17.0-debian@sha256:0e5377839f4ff5e322a5686ab6ce6797ba768008aca1bfc9b71149c3b326c4df` | default | [`beluga-platform/templates/apisix-gateway.yaml`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml) |
-| `Deployment/platform-system/apisix-etcd` | Deployment | `platform-system` | `beluga-platform` | 1 | `registry.k8s.io/etcd:3.5.31-0@sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39` | default | [`beluga-platform/templates/apisix-infra.yaml`](../gitops/charts/beluga-platform/templates/apisix-infra.yaml) |
-| `Deployment/platform-system/apisix-ingress-controller` | Deployment | `platform-system` | `beluga-platform` | 1 | `apache/apisix-ingress-controller:1.8.0@sha256:57d581ba7d69c85e61af642b352b1c62cefeeef5cae7951281ccbf621fb8c943`<br>`curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93` | default | [`beluga-platform/templates/apisix-gateway.yaml`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml) |
+| `Deployment/platform-system/apisix` | Deployment | `platform-system` | `beluga-platform` | 1 | `apache/apisix:3.21.0-debian@sha256:1741a8e1186e5c39ea10e6b4fb3e682534d1705efb8328195de5b41ad0657380` | default | [`beluga-platform/templates/apisix-gateway.yaml`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml) |
+| `Deployment/platform-system/apisix-ingress-controller` | Deployment | `platform-system` | `beluga-platform` | 1 | `apache/apisix-ingress-controller:2.2.0@sha256:5c5efa4c7f2aa60e21d20fefc0388ad52faaefb71b840ee1e11ece303cd8ed86`<br>`ghcr.io/api7/adc:0.27.1@sha256:f65f53dd966827ff485471d00b9ce8ca146f7aba187519817b7453e476a274b8` | default | [`beluga-platform/templates/apisix-gateway.yaml`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml) |
 | `Deployment/platform-system/grafana` | Deployment | `platform-system` | `beluga-platform` | 1 | `grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101` | default | [`beluga-platform/templates/observability.yaml`](../gitops/charts/beluga-platform/templates/observability.yaml) |
 | `Deployment/platform-system/manager-domain-api` | Deployment | `platform-system` | `beluga-platform` | 1 | `ghcr.io/dasomel/beluga-manager-domain-api:sha-a7ee1cb2097800f1b6f3543d855f9fc7f66a9085@sha256:744d2bbc39fce5370408d870f3ca8669f234688bb377a23fcb70a572b9386ecf` | default | [`beluga-platform/templates/manager.yaml`](../gitops/charts/beluga-platform/templates/manager.yaml) |
 | `Deployment/platform-system/manager-web` | Deployment | `platform-system` | `beluga-platform` | 1 | `ghcr.io/dasomel/beluga-manager-web:sha-89ed40031f9985ca07f13dda7465ee101e6c736e@sha256:71cb982808851ed4f63ba02cbd2530a44455df84cd233c38cdb17427af175dcd` | default | [`beluga-platform/templates/manager.yaml`](../gitops/charts/beluga-platform/templates/manager.yaml) |
@@ -67,7 +66,7 @@
 
 ## 2. 커스텀 리소스 및 오퍼레이터 관리 자산 (Custom Resources & Operators)
 
-프로파일 전체에서 고유한 커스텀 리소스 총 75개가 선언되어 있습니다.
+프로파일 전체에서 고유한 커스텀 리소스 총 76개가 선언되어 있습니다.
 
 | 커스텀 리소스 식별자 | 종류 (Kind) | API 버전 | 네임스페이스 | 제어 오퍼레이터 | 프로파일 | 선언 매니페스트 출처 |
 |---|---|---|---|---|---|---|
@@ -117,6 +116,7 @@
 | `CiliumNetworkPolicy/platform-system/platform-system-kube-apiserver-egress` | CiliumNetworkPolicy | `cilium.io/v2` | `platform-system` | Cilium | default | [`beluga-platform/templates/platform-system-network-policy.yaml`](../gitops/charts/beluga-platform/templates/platform-system-network-policy.yaml) |
 | `CiliumNetworkPolicy/platform-system/victoria-metrics-entity-egress` | CiliumNetworkPolicy | `cilium.io/v2` | `platform-system` | Cilium | default | [`beluga-platform/templates/observability-alerting-networkpolicy.yaml`](../gitops/charts/beluga-platform/templates/observability-alerting-networkpolicy.yaml) |
 | `Cluster/platform-system/manager-db` | Cluster | `postgresql.cnpg.io/v1` | `platform-system` | CloudNativePG Operator | default | [`beluga-platform/templates/manager-db.yaml`](../gitops/charts/beluga-platform/templates/manager-db.yaml) |
+| `GatewayProxy/platform-system/apisix-proxy-config` | GatewayProxy | `apisix.apache.org/v1alpha1` | `platform-system` | Uncategorized (apisix.apache.org) | default | [`beluga-platform/templates/apisix-gateway.yaml`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml) |
 | `ObjectStore/platform-system/manager-db-backups` | ObjectStore | `barmancloud.cnpg.io/v1` | `platform-system` | CNPG Barman Cloud Plugin | default | [`beluga-platform/templates/manager-db-backup.yaml`](../gitops/charts/beluga-platform/templates/manager-db-backup.yaml) |
 | `ScheduledBackup/platform-system/manager-db-backup` | ScheduledBackup | `postgresql.cnpg.io/v1` | `platform-system` | CloudNativePG Operator | default | [`beluga-platform/templates/manager-db-backup.yaml`](../gitops/charts/beluga-platform/templates/manager-db-backup.yaml) |
 | `ApisixRoute/storage/seaweedfs-filer` | ApisixRoute | `apisix.apache.org/v2` | `storage` | APISIX Ingress Controller | default | [`beluga-data/templates/10-apisix-route.yaml`](../gitops/charts/beluga-data/templates/10-apisix-route.yaml) |
@@ -157,14 +157,14 @@
 |---|---|---|---|---|---|---|---|---|
 | **Airflow** | `apache/airflow:3.4.0-python3.14@sha256:ad364d4b02364d8a425405e4a52214dd557ee02e16617371758ca88fd8537743` | `3.4.0` | Apache-2.0 | 미확인(평가 불가) | - | Component owner (제안) | default | `airflow-webserver` |
 | **Alertmanager** | `quay.io/prometheus/alertmanager:v0.35.1@sha256:03d4e362b9948eee910802ddac55f9175b320862a2de1fdef5206c3213875a09` | `v0.35.1` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `alertmanager` |
-| **APISIX** | `apache/apisix:3.17.0-debian@sha256:0e5377839f4ff5e322a5686ab6ce6797ba768008aca1bfc9b71149c3b326c4df` | `3.17.0` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `apisix` |
-| **APISIX Ingress Controller** | `apache/apisix-ingress-controller:1.8.0@sha256:57d581ba7d69c85e61af642b352b1c62cefeeef5cae7951281ccbf621fb8c943` | `1.8.0` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `apisix-ingress-controller` |
+| **APISIX** | `apache/apisix:3.21.0-debian@sha256:1741a8e1186e5c39ea10e6b4fb3e682534d1705efb8328195de5b41ad0657380` | `3.21.0` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `apisix` |
+| **APISIX ADC (Ingress Controller 사이드카)** | `ghcr.io/api7/adc:0.27.1@sha256:f65f53dd966827ff485471d00b9ce8ca146f7aba187519817b7453e476a274b8` | `0.27.1` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `apisix-ingress-controller` |
+| **APISIX Ingress Controller** | `apache/apisix-ingress-controller:2.2.0@sha256:5c5efa4c7f2aa60e21d20fefc0388ad52faaefb71b840ee1e11ece303cd8ed86` | `2.2.0` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `apisix-ingress-controller` |
 | **Beluga Flink** | `ghcr.io/dasomel/beluga-flink:sha-7b897d214759c3c0989b4338fa91b4bac05c3dab@sha256:d3a9b60ac8e0ae919787d67da21ab10aaeea2aa06fba3c6d2d489e088eb030c7` | `sha-7b897d214759c3c0989b4338fa91b4bac05c3dab` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `flink-cluster`, `flink-sql-submit` |
 | **Beluga Manager domain-api** | `ghcr.io/dasomel/beluga-manager-domain-api:sha-a7ee1cb2097800f1b6f3543d855f9fc7f66a9085@sha256:744d2bbc39fce5370408d870f3ca8669f234688bb377a23fcb70a572b9386ecf` | `sha-a7ee1cb2097800f1b6f3543d855f9fc7f66a9085` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `manager-domain-api` |
 | **Beluga Manager web** | `ghcr.io/dasomel/beluga-manager-web:sha-89ed40031f9985ca07f13dda7465ee101e6c736e@sha256:71cb982808851ed4f63ba02cbd2530a44455df84cd233c38cdb17427af175dcd` | `sha-89ed40031f9985ca07f13dda7465ee101e6c736e` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `manager-web` |
-| **curl (유틸)** | `curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93` | `8.23.0` | curl License (MIT류) | 미확인(평가 불가) | - | Platform owner (제안) | default | `apisix-ingress-controller`, `lakekeeper-bootstrap`, `postgres-backup-bucket` (+2개 추가) |
+| **curl (유틸)** | `curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93` | `8.23.0` | curl License (MIT류) | 미확인(평가 불가) | - | Platform owner (제안) | default | `lakekeeper-bootstrap`, `postgres-backup-bucket`, `debezium-register-shop` (+1개 추가) |
 | **Debezium** | `quay.io/debezium/connect:3.7.1.Final@sha256:d7b1d4a984bee6b903916be3d2d5a047586086660aa6b6042997ba4a2254caa8` | `3.7.1.Final` | Apache-2.0 | 미확인(평가 불가) | - | Component owner (제안) | default | `debezium-connect` |
-| **etcd (APISIX용)** | `registry.k8s.io/etcd:3.5.31-0@sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39` | `3.5.31-0` | Apache-2.0 | 지원 | - | Platform owner (제안) | default | `apisix-etcd` |
 | **Grafana** | `grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101` | `13.3.2` | AGPL-3.0 | 지원 | `2027-07-20` | Platform owner (제안) | default | `grafana` |
 | **Keycloak** | `quay.io/keycloak/keycloak:26.8.2@sha256:8671e6d0c04be1cbad611282a4f01180c548af08a2b028686b00245e90c24406` | `26.8.2` | Apache-2.0 | 미확인(평가 불가) | - | Security reviewer (제안) | default | `keycloak` |
 | **Lakekeeper** | `quay.io/lakekeeper/catalog:v0.15.1@sha256:22dcb6044c106a962c242b70051bd226bd50c9134c763121d8713c37fe9a70ec` | `v0.15.1` | Apache-2.0 | 미확인(평가 불가) | - | Component owner (제안) | default | `lakekeeper`, `lakekeeper-migrate` |
@@ -183,20 +183,20 @@
 
 ### 수명주기 레지스터 (Lifecycle Register)
 
-출처: [policies/asset-lifecycle.yaml](../policies/asset-lifecycle.yaml). 컴포넌트 25개 중 지원 4, EOL 0, 미확인 21, 항목 없음 0(항목이 없으면 게이트가 실패함). 소유 역할은 [vulnerability-assessment-process-ko.md](vulnerability-assessment-process-ko.md) 3.1절에서 가져온 제안이며, 그 문서의 모든 역할도 제안 상태입니다. 비고 열은 업스트림 문구를 원문(영어) 그대로 둡니다.
+출처: [policies/asset-lifecycle.yaml](../policies/asset-lifecycle.yaml). 컴포넌트 25개 중 지원 3, EOL 0, 미확인 22, 항목 없음 0(항목이 없으면 게이트가 실패함). 소유 역할은 [vulnerability-assessment-process-ko.md](vulnerability-assessment-process-ko.md) 3.1절에서 가져온 제안이며, 그 문서의 모든 역할도 제안 상태입니다. 비고 열은 업스트림 문구를 원문(영어) 그대로 둡니다.
 
 | 컴포넌트 | 지원 상태 | EOL 날짜 | 업스트림 수명주기 출처 | 비고 (읽은 내용과 증명되지 않은 부분) |
 |---|---|---|---|---|
 | **Airflow** | 미확인(평가 불가) | - | <https://airflow.apache.org/docs/apache-airflow/stable/installation/supported-versions.html> | Version life cycle table: Airflow 3 is in Maintenance with EOL TBD (no date). Line-level statement; the pin moved to 3.4.0 in #757 (3.4.1, released 2026-12-11, is inside the 14-day cooling window until 2026-12-25); whether the pinned 3.4 minor gets patches is not stated. |
 | **Alertmanager** | 미확인(평가 불가) | - | <https://prometheus.io/docs/operating/security/> | The Prometheus security page read states no supported-versions window for Alertmanager releases; the pin v0.35.1 (#757) is the latest release read on as_of. |
-| **APISIX** | 미확인(평가 불가) | - | <https://github.com/apache/apisix/blob/master/SECURITY.md> | SECURITY.md follows the ASF disclosure policy and names no supported release lines; no EOL page found. Pin 3.17.0, latest 3.21.0. |
-| **APISIX Ingress Controller** | 미확인(평가 불가) | - | <https://github.com/apache/apisix-ingress-controller/blob/master/SECURITY.md> | SECURITY.md names no supported release lines; no EOL page found. Pin 1.8.0, latest 2.2.0. |
+| **APISIX** | 미확인(평가 불가) | - | <https://github.com/apache/apisix/blob/master/SECURITY.md> | SECURITY.md follows the ASF disclosure policy and names no supported release lines; no EOL page found. Pin 3.21.0, latest 3.21.0 (#757). |
+| **APISIX ADC (Ingress Controller 사이드카)** | 미확인(평가 불가) | - | <https://github.com/api7/adc/releases> | The releases page states no supported versions or EOL dates. Pin 0.27.1, the version the 2.2.0 controller is built and tested against (controller Makefile ADC_VERSION); newer ADC releases exist but are paired with later controller charts (#757). |
+| **APISIX Ingress Controller** | 미확인(평가 불가) | - | <https://github.com/apache/apisix-ingress-controller/blob/master/SECURITY.md> | SECURITY.md names no supported release lines; no EOL page found. Pin 2.2.0, latest 2.2.0 (#757). |
 | **Beluga Flink** | 미확인(평가 불가) | - | <https://flink.apache.org/downloads/> | First-party image; the Dockerfile base is Apache Flink 2.3.1 (VERSIONS.md, #757), the current minor on the read date, but the deployed image is still the Flink 1.20.0 build until the adoption PR pins the newly published image. Flink's update policy supports the current and previous minor releases (2.3.x and 2.2.x on the read date); no EOL date is stated, so the status is not settled. |
 | **Beluga Manager domain-api** | 미확인(평가 불가) | - | - | First-party image built from this repository's manager/; no support or EOL policy is published for it (manager/SECURITY.md was not read for this field). |
 | **Beluga Manager web** | 미확인(평가 불가) | - | - | First-party image built from this repository's manager/; no support or EOL policy is published for it (manager/SECURITY.md was not read for this field). |
 | **curl (유틸)** | 미확인(평가 불가) | - | - | No upstream support or EOL statement was found (https://curl.se/docs/vuln-disclosure-policy.html returned 404). Pin 8.23.0, latest 8.24.0 (published 2026-12-09, inside the 14-day cooling window at the 2026-12-22 pin). |
 | **Debezium** | 미확인(평가 불가) | - | <https://debezium.io/releases/> | The releases page states no support window or EOL date. Pin 3.7.1.Final; 3.8.0.Final (2026-12-17) was inside the D4 14-day cooling window on 2026-12-22. |
-| **etcd (APISIX용)** | 지원 | - | <https://etcd.io/docs/v3.7/op-guide/versioning/> | The etcd project maintains the current release and the two previous minors (v3.7 current, so v3.6 and v3.5 supported); v3.5 goes out of support when v3.8 is released, no date given. |
 | **Grafana** | 지원 | `2027-07-20` | <https://grafana.com/docs/grafana/latest/upgrade-guide/when-to-upgrade/> | Support table: 13.3.x has Patch Support until 2027-07-20. |
 | **Keycloak** | 미확인(평가 불가) | - | <https://github.com/keycloak/keycloak/blob/main/SECURITY.md> | Security fixes land in the current major.minor release (lower-severity ones in the following one); the pin 26.8.2 (#757) is on the current 26.8 line, but 26.8.x patches newer than the pin exist (26.8.4 seen on 2026-12-21), so coverage of the pin is not settled. No EOL date. |
 | **Lakekeeper** | 미확인(평가 불가) | - | <https://github.com/lakekeeper/lakekeeper/blob/main/SECURITY.md> | SECURITY.md applies security fixes to the latest 0.x minor only and marks older releases unsupported; the pin v0.15.1 (#757) is on the latest 0.x minor (0.15), behind the latest patch v0.15.3; the policy is per minor. No EOL date is stated. |
@@ -217,7 +217,7 @@
 
 ## 4. 영구 스토리지 자산 및 볼륨 클레임 (PVC & Storage Assets)
 
-총 12개의 영구 볼륨 클레임(PVC), 볼륨 클레임 템플릿(VCT) 및 오퍼레이터 관리 클러스터 스토리지 사양이 등록되어 있습니다.
+총 11개의 영구 볼륨 클레임(PVC), 볼륨 클레임 템플릿(VCT) 및 오퍼레이터 관리 클러스터 스토리지 사양이 등록되어 있습니다.
 
 | 자산명 | 스토리지 종류 | 네임스페이스 | 선언 용량 | 소비 워크로드 | 프로파일 | 선언 매니페스트 출처 |
 |---|---|---|---|---|---|---|
@@ -226,7 +226,6 @@
 | `openldap-config` | Standalone PVC | `iam` | `1Gi` | `Deployment/iam/openldap` | default | [`beluga-platform/templates/openldap.yaml`](../gitops/charts/beluga-platform/templates/openldap.yaml) |
 | `openldap-data` | Standalone PVC | `iam` | `2Gi` | `Deployment/iam/openldap` | default | [`beluga-platform/templates/openldap.yaml`](../gitops/charts/beluga-platform/templates/openldap.yaml) |
 | `alertmanager-data` | Standalone PVC | `platform-system` | `256Mi` | `Deployment/platform-system/alertmanager` | default | [`beluga-platform/templates/observability-alerting.yaml`](../gitops/charts/beluga-platform/templates/observability-alerting.yaml) |
-| `apisix-etcd-data` | Standalone PVC | `platform-system` | `1Gi` | `Deployment/platform-system/apisix-etcd` | default | [`beluga-platform/templates/apisix-infra.yaml`](../gitops/charts/beluga-platform/templates/apisix-infra.yaml) |
 | `grafana-data` | Standalone PVC | `platform-system` | `1Gi` | `Deployment/platform-system/grafana` | default | [`beluga-platform/templates/observability.yaml`](../gitops/charts/beluga-platform/templates/observability.yaml) |
 | `manager-db-storage` | CNPG Cluster Managed Storage | `platform-system` | `1Gi` | `Cluster/platform-system/manager-db` | default | [`beluga-platform/templates/manager-db.yaml`](../gitops/charts/beluga-platform/templates/manager-db.yaml) |
 | `victoria-metrics (data)` | StatefulSet VolumeClaimTemplate | `platform-system` | `5Gi` | `StatefulSet/platform-system/victoria-metrics` | default | [`beluga-platform/templates/observability.yaml`](../gitops/charts/beluga-platform/templates/observability.yaml) |
@@ -279,6 +278,6 @@
 |---|---|---|
 | **기준 1**: Critical assets are inventoried with stable identifiers. (핵심 자산 안정 식별자 인벤토리화) | **완료 (Complete)** | 본 문서(`docs/platform-asset-inventory.md` / `docs/platform-asset-inventory-ko.md`)에 `<kind>/<namespace>/<name>` 안정 식별자로 체계적 인벤토리화. |
 | **기준 2**: Inventory can be generated from a clean deployment and compared with Git declarations. (클린 배포 생성 및 Git 선언 대사) | **정적 검증 완료** | 명시된 Helm 프로파일을 `KUBECONFIG=/dev/null`로 렌더하고 `make validate`에서 드리프트 확인. 라이브 클러스터 대사는 미검증. |
-| **기준 3**: Unsupported/EOL assets are flagged. (미지원/EOL 자산 식별) | **일부 완료** | `policies/asset-lifecycle.yaml`이 컴포넌트별 지원 상태와 EOL 날짜를 기록하고, `check-platform-asset-inventory.py`가 항목 누락, 낡은 항목, 만료되지 않은 예외 없는 EOL 초과 컴포넌트에서 실패. 컴포넌트 25개 중 4개만 업스트림 문구로 핀의 지원 여부가 확정되고 21개는 `unknown`이므로, EOL 표시가 없다는 것이 지원됨의 증거는 아님. |
+| **기준 3**: Unsupported/EOL assets are flagged. (미지원/EOL 자산 식별) | **일부 완료** | `policies/asset-lifecycle.yaml`이 컴포넌트별 지원 상태와 EOL 날짜를 기록하고, `check-platform-asset-inventory.py`가 항목 누락, 낡은 항목, 만료되지 않은 예외 없는 EOL 초과 컴포넌트에서 실패. 컴포넌트 25개 중 3개만 업스트림 문구로 핀의 지원 여부가 확정되고 22개는 `unknown`이므로, EOL 표시가 없다는 것이 지원됨의 증거는 아님. |
 | **기준 4**: Asset ownership and lifecycle status are visible. (자산 소유권 및 수명주기 가시화) | **정적 검증 완료** | 3절이 컴포넌트별 지원 상태, EOL 날짜, 소유 역할을 보이고 수명주기 레지스터가 출처와 비고를 보임. 소유 역할은 오너 승인 대기 중인 제안. |
 | **기준 5**: Release inventory is retained as an operational artifact. (릴리스 인벤토리 운영 산출물 보존) | **완료 (Complete)** | `docs/platform-asset-inventory.md` 및 `docs/platform-asset-inventory-ko.md`로 버전 관리되며 CI에서 지속 검증; 릴리스마다 `platform-asset-inventory.{json,md}`가 attest된 증적 번들에 포함됨(`docs/development.md` Release evidence). 번들에는 수명주기 레지스터 항목(지원 상태, EOL 날짜, 소유 역할)이 포함되며 보존 기간 데이터는 포함하지 않음. |

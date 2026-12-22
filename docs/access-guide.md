@@ -232,7 +232,7 @@ kubectl logs -n orchestration deployment/airflow-webserver | grep 'password'
 4. **Step 4: APISIX 라우트 수 및 상태 확인**
    ```bash
    # APISIX에 등록된 route 수 조회
-   kubectl exec -n platform-system deployment/apisix -- curl -s http://127.0.0.1:9180/apisix/admin/routes | grep -c '"id"'
+   kubectl exec -n platform-system deployment/apisix -- sh -c 'curl -s -H "X-API-KEY: ${APISIX_ADMIN_KEY}" -H "Accept: application/json" http://127.0.0.1:9180/apisix/admin/configs' | python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("routes") or []))'
    ```
 
 ### 7.2 주요 증상별 원인 및 조치
@@ -240,7 +240,7 @@ kubectl logs -n orchestration deployment/airflow-webserver | grep 'password'
 | 증상 | 주요 원인 | 점검 및 조치 방안 |
 |------|-----------|-------------------|
 | **000 (Connection Refused / Name Not Resolved)** | 호스트 DNS 해석 실패 | `/etc/resolver/local.beluga.internal` 파일 존재 여부 및 `nameserver 192.168.77.10` 등록 상태 점검. `systemctl status dnsmasq`로 master-1 DNS 상태 확인 |
-| **HTTP 404 Not Found (전 도메인)** | APISIX 라우트 0개 등록 | ApisixRoute CRD 미적용 또는 etcd / Ingress Controller 동기화 실패. `kubectl get apisixroute -A` 및 `kubectl logs -n platform-system deployment/apisix-ingress-controller` 점검 |
+| **HTTP 404 Not Found (전 도메인)** | APISIX 라우트 0개 등록 | ApisixRoute CRD 미적용, `ingressClassName: apisix` 누락(2.x 컨트롤러는 조용히 건너뜀), 또는 Ingress Controller→APISIX 설정 푸시 실패(APISIX 재기동 직후 최대 1분은 정상). `kubectl get apisixroute -A`, `kubectl logs -n platform-system deployment/apisix-ingress-controller -c ingress-controller` 및 `-c adc-server`, `tests/12-gateway-route-consistency.sh` 점검 |
 | **HTTP 502 Bad Gateway** | 업스트림 파드 비정상 | APISIX 라우팅 대상 백엔드 Pod가 다운되었거나 unhealthy 상태. `kubectl get pods -A -l app=<서비스명>`으로 target pod의 네임스페이스와 CrashLoopBackOff 또는 status 확인 (서비스별 네임스페이스는 §4 참조) |
 
 ## dbt 서비스 신원 (D-DBT-2/9)

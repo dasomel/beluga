@@ -3,7 +3,7 @@
 English | [한국어](platform-system-network-policy-ko.md)
 
 Decision: D-NP-PS-1 (namespace-wide default-deny for `platform-system` with explicit allows for the gateway, its
-etcd and ingress controller, the Beluga Manager, its audit DB and the internal CA hook), #125 T-011/T-015. Source:
+ingress controller (its etcd was removed in #757), the Beluga Manager, its audit DB and the internal CA hook), #125 T-011/T-015. Source:
 [`platform-system-network-policy.yaml`](../../gitops/charts/beluga-platform/templates/platform-system-network-policy.yaml).
 It is the last namespace of the coverage ceiling: `scripts/ci/networkpolicy-baseline.yaml` and
 `ACCEPTED_BASELINE_NAMESPACES` are now empty.
@@ -19,8 +19,7 @@ server, k3s and sshd are not affected), so recovery is `kubectl` only.
 
 ## Ownership and coexistence
 
-`beluga-platform` renders every workload in `platform-system` (`apisix-gateway.yaml`, `apisix-infra.yaml`,
-`manager.yaml`, `manager-db.yaml`, `observability.yaml`, `observability-alerting.yaml` and the
+`beluga-platform` renders every workload in `platform-system` (`apisix-gateway.yaml`, `manager.yaml`, `manager-db.yaml`, `observability.yaml`, `observability-alerting.yaml` and the
 `internal-ca-distribution` / `manager-db-migrate` Sync hooks); `beluga-data` renders no workload or policy here. No
 DaemonSet, no `hostNetwork` pod.
 
@@ -37,9 +36,8 @@ change: no other policy in the namespace (nothing untracked, nothing from upstre
 
 | Pod (`app=`) | Start-up | Steady state | API |
 |---|---|---|---|
-| `apisix` (data plane) | `apisix-etcd` 2379 (config provider), DNS for the upstream names | serves 9080/443 to everyone (world via the MetalLB VIP or the Kakao NodePort, the kubelet probe, in-cluster hairpins), 9180 to the controller; egress to etcd, every ApisixUpstream target, and itself on 443 (the `openid-connect` plugin's discovery, token and JWKS calls to `https://sso.<baseDomain>`) | no |
-| `apisix-ingress-controller` | init `wait-for-apisix-admin` polls 9180 | API watches (CRDs, Endpoints, leases), pushes to the admin API 9180 | yes |
-| `apisix-etcd` | none (exec probe) | serves 2379 to `apisix` only; single member, no 2380 peer traffic | no |
+| `apisix` (data plane) | DNS for the upstream names; starts with an empty in-memory configuration (API-driven standalone, no etcd since #757) until the controller pushes it | serves 9080/443 to everyone (world via the MetalLB VIP or the Kakao NodePort, the kubelet probe, in-cluster hairpins), 9180 to the controller; egress to every ApisixUpstream target, and itself on 443 (the `openid-connect` plugin's discovery, token and JWKS calls to `https://sso.<baseDomain>`) | no |
+| `apisix-ingress-controller` (controller + ADC sidecar) | API watches (CRDs, EndpointSlices, leases) | the ADC sidecar pushes the whole configuration to each APISIX pod's admin API 9180 (`PUT /apisix/admin/configs`) | yes |
 | `manager-domain-api` | none | `manager-db-rw` 5432, Keycloak 8080 (token endpoint), Lakekeeper 8181, Trino 8443, Flink REST 8081, the gateway 443 (issuer JWKS), the API (Applications, live reader), `api.github.com` 443 | yes |
 | `manager-web` (nginx, static SPA) | none | DNS only | no |
 | `manager-db` (CNPG instance pod + `plugin-barman-cloud` sidecar; the operator's Job pods carry the same `cnpg.io/cluster` label) | API (instance manager), the ObjectStore | SeaweedFS S3 8333 (WAL archive, base backups), API, its peers on 5432/8000 | yes |
@@ -60,7 +58,6 @@ every agent (long-lived connections such as the etcd watch and the API informers
 | world (host 192.168.77.1 via the VIP), host/remote-node (node SNAT) | apisix | 443, 9080 | Hubble, conntrack | `apisix-admin-restrict` (unchanged) |
 | in-cluster hairpins: trino, airflow, superset, lakekeeper, argocd-server, openmetadata, grafana, manager-domain-api | apisix | 443 | Hubble (trino, lakekeeper), conntrack (all) | `apisix-admin-restrict`; the callers' egress allows |
 | apisix-ingress-controller | apisix | 9180 | Hubble | `apisix-ingress-controller-egress`, `apisix-admin-restrict` |
-| apisix | apisix-etcd | 2379 | Hubble, conntrack | `apisix-egress`, `apisix-etcd-ingress` |
 | apisix | keycloak, trino, superset, airflow, lakekeeper, seaweedfs 8333/8888, flink-cluster, openmetadata, argocd-server, grafana, manager-web | upstream ports | Hubble (keycloak, trino, superset, airflow, argocd-server, openmetadata, grafana, manager-web, seaweedfs 8333), conntrack (all, incl. lakekeeper, flink, seaweedfs 8888) | `apisix-egress` + each target's ingress |
 | apisix-ingress-controller, manager-db, victoria-metrics | API server | 6443 | conntrack | the API CNPs |
 | manager-domain-api | keycloak 8080, manager-db 5432, apisix 443, api.github.com (20.200.245.245) 443 | | Hubble, conntrack | `manager-domain-api-egress`, `manager-domain-api-github-egress` |
@@ -89,8 +86,7 @@ here on the same ports; the render test enforces both directions and resolves ev
 | Policy | Selects | Allows |
 |---|---|---|
 | `allow-cluster-dns` | every pod | egress to `kube-system` `k8s-app=kube-dns` UDP/TCP 53 |
-| `apisix-egress` | `app=apisix` | `apisix-etcd` 2379; `apisix` 443 (hairpin); grafana 3000, manager-domain-api 8787, manager-web 80; `iam` keycloak 8080; `argocd` argocd-server 8080; `orchestration` airflow 8080; `analytics` trino 8443, superset 8088; `lakehouse` lakekeeper 8181; `storage` seaweedfs 8333/8888; `streaming` flink-cluster 8081; `governance` openmetadata 8585 |
-| `apisix-etcd-ingress` | `app=apisix-etcd` | 2379 from `app=apisix` |
+| `apisix-egress` | `app=apisix` | `apisix` 443 (hairpin); grafana 3000, manager-domain-api 8787, manager-web 80; `iam` keycloak 8080; `argocd` argocd-server 8080; `orchestration` airflow 8080; `analytics` trino 8443, superset 8088; `lakehouse` lakekeeper 8181; `storage` seaweedfs 8333/8888; `streaming` flink-cluster 8081; `governance` openmetadata 8585 |
 | `apisix-ingress-controller-egress` | `app=apisix-ingress-controller` | `app=apisix` 9180 |
 | `manager-domain-api-egress` | `app=manager-domain-api` | manager-db 5432; `apisix` 443; `streaming` flink-cluster 8081; with the catalog reader or query history: `iam` keycloak 8080; reader: `lakehouse` lakekeeper 8181; history: `analytics` trino 8443 |
 | `manager-db-egress` | `cnpg.io/cluster=manager-db` | its peers 5432/8000; with backups: `storage` seaweedfs 8333 |
@@ -100,9 +96,8 @@ here on the same ports; the render test enforces both directions and resolves ev
 | `manager-domain-api-github-egress` (CNP) | `app=manager-domain-api` | DNS through the Cilium DNS proxy; `api.github.com` 443 (toFQDNs) |
 | `default-deny-all` | every pod | nothing (Ingress + Egress) |
 
-Not allowed on purpose: any API use by APISIX, etcd, manager-web, `manager-db-migrate` or the observability pods
-(other than VictoriaMetrics' own CNP); any internet egress except `api.github.com` from the manager; etcd from
-anything but APISIX. The data-plane ports stay open to every source because a NetworkPolicy cannot name the
+Not allowed on purpose: any API use by APISIX, manager-web, `manager-db-migrate` or the observability pods
+(other than VictoriaMetrics' own CNP); any internet egress except `api.github.com` from the manager. The data-plane ports stay open to every source because a NetworkPolicy cannot name the
 world/host identity without an `ipBlock`; in-cluster callers are bounded by their own namespace's egress allow-lists
 (every other Beluga namespace is egress-isolated). `platformSystem.ciliumPolicies=false` drops the whole labelled
 set (non-Cilium clusters).
@@ -110,8 +105,8 @@ set (non-Cilium clusters).
 Order: the allows are sync-wave -3, `default-deny-all` -2; the ObjectStore (-2), the CNPG Cluster and
 `internal-ca-distribution` (-1), the Deployments (0) and `manager-db-migrate` (5) come after both.
 
-Residual risks: pods that started before the deny keep their established connections (Cilium conntrack): the long
-etcd watch, the API informers and the gateway's upstream keep-alives, so the deny is only proven once each pod
+Residual risks: pods that started before the deny keep their established connections (Cilium conntrack): the API
+informers and the gateway's upstream keep-alives, so the deny is only proven once each pod
 restarts under it. The `openid-connect` discovery hairpin runs only when APISIX has no cached discovery document
 (after its restart, step 9 below proves it). A NetworkPolicy cannot narrow by host name, so APISIX reaches every
 route on its own 443 and the manager every route through the gateway, each behind its own auth.
@@ -130,11 +125,11 @@ waiting for each rollout (`kubectl -n platform-system rollout status <workload> 
 7. The audit DB (short manager-db outage; CNPG recreates the pod on the same PVC):
    `kubectl -n platform-system delete pod "$(kubectl -n platform-system get cluster manager-db -o jsonpath='{.status.currentPrimary}')"`,
    then `kubectl -n platform-system wait --for=condition=Ready cluster/manager-db --timeout=600s`.
-8. `kubectl -n platform-system rollout restart deployment/apisix-etcd` (Recreate) and then
-   `kubectl -n platform-system rollout restart deployment/apisix-ingress-controller`
-9. `kubectl -n platform-system rollout restart deployment/apisix` last. The data plane must follow an etcd restart
-   anyway: a long-running APISIX can mark the new etcd pod unhealthy and never reconnect (see the note at the end of
-   `apisix-gateway.yaml`). This restart also proves the start-up etcd path and the discovery hairpin under the deny.
+8. `kubectl -n platform-system rollout restart deployment/apisix-ingress-controller`
+9. `kubectl -n platform-system rollout restart deployment/apisix` last. The new data plane pod starts with an empty
+   configuration and the controller pushes the whole configuration to it as soon as the `apisix-admin` EndpointSlice
+   lists it (at most `sync_period`, 1m, later), so expect a short window of 404s. This restart also proves the
+   controller-to-admin-API push and the discovery hairpin under the deny.
 
 The two hooks rerun on the next sync of `beluga-platform` (they are Sync hooks); `tests/46` requires runs created
 after the deny.
@@ -143,7 +138,8 @@ after the deny.
 
 Symptoms are timeouts, not refusals:
 
-- Gateway: every host answers 404 (APISIX lost etcd or the controller lost the admin API or the API server), or one
+- Gateway: every host answers 404 (a restarted APISIX pod has not received its configuration yet: the controller
+  lost the admin API or the API server), or one
   host answers 502/504 (APISIX cannot reach that upstream).
 - SSO: the `openid-connect` routes (catalog UI, filer, flink) answer 500 or hang before the redirect (discovery
   hairpin to `sso.<baseDomain>`); app-OIDC clients are covered by their own namespaces.
@@ -188,8 +184,8 @@ kubectl -n platform-system get networkpolicy,ciliumnetworkpolicy
 
 Deleting only `default-deny-all` is not enough: every remaining labelled policy that selects a pod keeps that pod
 isolated in its direction (`allow-cluster-dns` selects every pod for egress), so the namespace is back to its
-pre-deny state only when the whole labelled set is gone. No restart is needed for new connections; if APISIX lost
-etcd during the incident, restart `deployment/apisix` once more. If step 1 cannot take effect (ArgoCD keeps
+pre-deny state only when the whole labelled set is gone. No restart is needed for new connections; if the gateway still
+answers 404 for every host, restart `deployment/apisix-ingress-controller` to force a full push. If step 1 cannot take effect (ArgoCD keeps
 re-applying), `kubectl -n argocd scale statefulset argocd-application-controller --replicas=0` stops every
 reconciliation, selfHeal included; scale it back to 1 after the fix.
 

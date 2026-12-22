@@ -335,6 +335,7 @@ metadata:
   name: grafana
   namespace: platform-system
 spec:
+  ingressClassName: apisix
   externalNodes:
     - type: Domain
       name: grafana.platform-system.svc.cluster.local
@@ -346,6 +347,7 @@ metadata:
   name: grafana
   namespace: platform-system
 spec:
+  ingressClassName: apisix
   http:
     - name: grafana
       match:

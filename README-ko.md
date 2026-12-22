@@ -48,7 +48,7 @@ ArgoCD app-of-apps로 스트리밍 수집 · CDC · 스트림 처리 · Iceberg 
 | 레이어 | 컴포넌트 | 역할 |
 |--------|----------|------|
 | 클러스터 | k3s(v1.36 채널), Cilium, MetalLB | Kubernetes 배포판, CNI, LoadBalancer |
-| 게이트웨이 | APISIX + etcd | 전 HTTP UI를 `*.local.beluga.internal:80`으로 통일 |
+| 게이트웨이 | APISIX (standalone) + Ingress Controller | 전 HTTP UI를 `*.local.beluga.internal:80`으로 통일 |
 | GitOps | ArgoCD | app-of-apps 방식으로 전 워크로드 배포 |
 | SSO/계정 | Keycloak + OpenLDAP | 인증·그룹의 단일 원천(Keycloak), 계정 저장소(OpenLDAP, WRITABLE 페더레이션) |
 | 정책 | OPA + OpenFGA | Trino/Kafka 중앙 정책 엔진(OPA), Lakekeeper 인가(OpenFGA) |

@@ -6,13 +6,18 @@ ea4cc355b394e10661d30c6b409cefb19029dd973bccb76b1ed8c789985bc68c  https://raw.gi
 # D-BCP-1 (#5): CNPG Barman Cloud Plugin v0.16.0 release manifest (scripts/common/barman-cloud-plugin.sh). Images are digest-pinned by scripts/gitops/barman-cloud-plugin/.
 aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155  https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.16.0/manifest.yaml
 557c1452cbf58f80714858b25203cb644de5b15edb1e9adf6bf7fcf8b22a1931  https://github.com/strimzi/strimzi-kafka-operator/releases/download/1.3.1/strimzi-cluster-operator-1.3.1.yaml
-fe97ba3cef1c5efaaaee587ffff34d054a57168e7f17d2100ba71eadb710eb84  https://raw.githubusercontent.com/apache/apisix-ingress-controller/v1.8.0/samples/deploy/crd/v1/ApisixRoute.yaml
-78fd5d59ce42076c0695e8b265600e50e200c780e055ca5ac4c5fbd0f15ed86b  https://raw.githubusercontent.com/apache/apisix-ingress-controller/v1.8.0/samples/deploy/crd/v1/ApisixUpstream.yaml
-2cdbcf3b608173cc06da70e1fa2cd886cb7ecb73c0ced91c749c6612e7ae0141  https://raw.githubusercontent.com/apache/apisix-ingress-controller/v1.8.0/samples/deploy/crd/v1/ApisixTls.yaml
-6aed7fe069e5c456ea9a38c4908e7f2e9ab34e0e6db6ac7c98f32535f44e289e  https://raw.githubusercontent.com/apache/apisix-ingress-controller/v1.8.0/samples/deploy/crd/v1/ApisixClusterConfig.yaml
-29d57f76c7886f8454d45c253ffa83c5d8aa288884d093086481eb74c3041aaa  https://raw.githubusercontent.com/apache/apisix-ingress-controller/v1.8.0/samples/deploy/crd/v1/ApisixConsumer.yaml
-6ecd755216aba2d5d86d0392e4acf9e388ed7357d61df731b71f25cbfc8cf400  https://raw.githubusercontent.com/apache/apisix-ingress-controller/v1.8.0/samples/deploy/crd/v1/ApisixGlobalRule.yaml
-1969febfdd95e4425c69c3b8d1a1ec919df21cdca629dcb87f3abc82e06fbbd0  https://raw.githubusercontent.com/apache/apisix-ingress-controller/v1.8.0/samples/deploy/crd/v1/ApisixPluginConfig.yaml
+e26e3292e1dfd7dad0755bb897f0bf827446b88e91a945d1282d7f203a2554b4  https://raw.githubusercontent.com/apache/apisix-ingress-controller/2.2.0/config/crd/bases/apisix.apache.org_apisixroutes.yaml
+92a50e07056ad46592a83d76cc0fd8cf5843124e3666120f6a8210961114642b  https://raw.githubusercontent.com/apache/apisix-ingress-controller/2.2.0/config/crd/bases/apisix.apache.org_apisixupstreams.yaml
+f7cf2ec41abe2a60b53b3ab78ead0a4c1dd7241fee2aa6791120569105f8995a  https://raw.githubusercontent.com/apache/apisix-ingress-controller/2.2.0/config/crd/bases/apisix.apache.org_apisixtlses.yaml
+2bf9f43337fc411a3781d791aa65581e0e02789a9c808b5b543c243d14a1f59b  https://raw.githubusercontent.com/apache/apisix-ingress-controller/2.2.0/config/crd/bases/apisix.apache.org_apisixglobalrules.yaml
+b37210fd73c15ea2148969d0a9f31879e2c5184d8a01db3c34eb4438127ac5e7  https://raw.githubusercontent.com/apache/apisix-ingress-controller/2.2.0/config/crd/bases/apisix.apache.org_apisixpluginconfigs.yaml
+1ef888f13c9c3c7a0c44a856efd4e362101b879974cefc8c6ae6df1fffaf4673  https://raw.githubusercontent.com/apache/apisix-ingress-controller/2.2.0/config/crd/bases/apisix.apache.org_apisixconsumers.yaml
+a43f717b4ca555a7ef63282d368f22d13def3c597b9bace224a46a77192c1752  https://raw.githubusercontent.com/apache/apisix-ingress-controller/2.2.0/config/crd/bases/apisix.apache.org_gatewayproxies.yaml
+d2802cbdc293ac3cc0c6f784c03f43a8b0b52e82fb88505be43ce63f8a931b03  https://raw.githubusercontent.com/apache/apisix-ingress-controller/2.2.0/config/crd/bases/apisix.apache.org_backendtrafficpolicies.yaml
+54aa413b3d6b9fbebf89be9fd667bcc25d54b386ee6d638965828afdb1a3bf64  https://raw.githubusercontent.com/apache/apisix-ingress-controller/2.2.0/config/crd/bases/apisix.apache.org_httproutepolicies.yaml
+c6a2d31532562336e0f6db1f83e1956133c54af4e9738558f1495b9251da2249  https://raw.githubusercontent.com/apache/apisix-ingress-controller/2.2.0/config/crd/bases/apisix.apache.org_pluginconfigs.yaml
+c05c2d5983860d0d5376ebed031e26024bd5ff696f5a18cbe118a3377992b0c8  https://raw.githubusercontent.com/apache/apisix-ingress-controller/2.2.0/config/crd/bases/apisix.apache.org_consumers.yaml
+7de60f05b0bece757d93b714ab4f7a82450093e2156347a8e5cd5e9d38bd4779  https://raw.githubusercontent.com/apache/apisix-ingress-controller/2.2.0/config/crd/bases/apisix.apache.org_l4routepolicies.yaml
 # D-UPS-2: Helm CLI for the node bootstrap (03-cni-metallb.sh), exact release tarball per node arch.
 # Upstream .sha256sum files and a local recomputation agreed on 2026-12-21 (v4.3.3, #757).
 4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637  https://get.helm.sh/helm-v4.3.3-linux-arm64.tar.gz

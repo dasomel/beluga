@@ -28,7 +28,7 @@ encrypted and access-controlled backups, repeatable rotation/revocation, and sec
 | PostgreSQL (all application databases: shop, lakekeeper, keycloak, openfga, openmetadata, superset, `beluga_meta`) | CNPG PVC, 5Gi, default StorageClass: No encryption setting in the Cluster spec; instance count 1 | [`02-cnpg.yaml:7`](../gitops/charts/beluga-data/templates/02-cnpg.yaml#L7), [`:16-17`](../gitops/charts/beluga-data/templates/02-cnpg.yaml#L16-L17), [`:27-31`](../gitops/charts/beluga-data/templates/02-cnpg.yaml#L27-L31) |
 | Kafka | 3 persistent-claim volumes of 5Gi (JBOD, `deleteClaim: false`): No at-rest setting | [`03-strimzi-kafka.yaml:25-31`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L25-L31) |
 | SeaweedFS (lakehouse data, Postgres backups) | StatefulSet PVC 5Gi: Started as `weed server -s3 ... -dir=/data` with no `-encryptVolumeData` or SSE setting | [`01-seaweedfs.yaml:143-150`](../gitops/charts/beluga-data/templates/01-seaweedfs.yaml#L143-L150), [`:185-191`](../gitops/charts/beluga-data/templates/01-seaweedfs.yaml#L185-L191) |
-| OpenLDAP, APISIX etcd | PVCs 2Gi/1Gi and 1Gi | [`openldap.yaml:55-74`](../gitops/charts/beluga-platform/templates/openldap.yaml#L55-L74), [`apisix-infra.yaml:10-19`](../gitops/charts/beluga-platform/templates/apisix-infra.yaml#L10-L19) |
+| OpenLDAP | PVCs 2Gi/1Gi (APISIX keeps no state on disk since #757: standalone, no etcd) | [`openldap.yaml:55-74`](../gitops/charts/beluga-platform/templates/openldap.yaml#L55-L74) |
 | PostgreSQL backups | S3 bucket `beluga-postgres-backups` on the same SeaweedFS, over plain `http://`; gzip compression only; retention 30d; Barman Cloud Plugin ObjectStore `postgres-main-backups` (D-BCP-3); no `encryption` field | [`02-cnpg.yaml:192-215`](../gitops/charts/beluga-data/templates/02-cnpg.yaml#L192-L215) |
 | Backup credential scope | S3 identity limited to the backup bucket | [`01-seaweedfs.yaml:37`](../gitops/charts/beluga-data/templates/01-seaweedfs.yaml#L37) |
 | Kubernetes Secrets | k3s server flags contain no `--secrets-encryption` | [`02-k8s-init.sh:27`](../scripts/cluster/02-k8s-init.sh#L27) |
@@ -44,7 +44,7 @@ Searched `scripts/`, `Vagrantfile`, `gitops/`, `docs/*.md` (case-insensitive) fo
 | Measurement | Command | Result |
 |---|---|---|
 | StorageClass | `kubectl get sc` | single default `local-path` (`rancher.io/local-path`), reclaimPolicy `Delete`, no parameters: volumes are directories on the node's own filesystem |
-| PVCs | `kubectl get pvc -A` | 8, all `local-path`: `postgres-main-1`, `openldap-config`, `openldap-data`, `apisix-etcd-data`, `seaweedfs-data-seaweedfs-0`, `data-0-beluga-kafka-mixed-{0,1,2}` |
+| PVCs | `kubectl get pvc -A` | 8, all `local-path`: `postgres-main-1`, `openldap-config`, `openldap-data`, `apisix-etcd-data`, `seaweedfs-data-seaweedfs-0`, `data-0-beluga-kafka-mixed-{0,1,2}` (pre-refresh observation: `apisix-etcd-data` went with etcd in #757) |
 | k3s server flags | `kubectl get node master-1 -o jsonpath='{.metadata.annotations.k3s\.io/node-args}'` | `server --flannel-backend none --disable-network-policy --disable traefik --disable servicelb --disable-kube-proxy --egress-selector-mode cluster --node-ip ...`: no `--secrets-encryption`. A k3s `config.yaml` on the host would not be excluded by this annotation alone: **not verified** |
 | Secrets | `kubectl get secrets -A` | 63 Opaque, 9 TLS, 3 Helm release, 4 node-password |
 | PostgreSQL parameters | `kubectl get cluster.postgresql.cnpg.io -n database postgres-main -o jsonpath=...` | `ssl_min_protocol_version: TLSv1.3`, `shared_preload_libraries: ""` |
@@ -77,7 +77,7 @@ Searched `scripts/`, `Vagrantfile`, `gitops/`, `docs/*.md` (case-insensitive) fo
 
 | Layer | Covers | Mechanism candidate | Residual plaintext after this layer |
 |---|---|---|---|
-| L1 node/volume | All PVCs at once (PostgreSQL, Kafka, SeaweedFS, OpenLDAP, etcd), because `local-path` volumes are node directories | Block-level encryption of the data disk (dm-crypt + LUKS) [S1], or encrypted volumes of the underlying platform | Data is readable by anything on a running node [S1] (including a compromised workload with host access) |
+| L1 node/volume | All PVCs at once (PostgreSQL, Kafka, SeaweedFS, OpenLDAP; etcd until #757), because `local-path` volumes are node directories | Block-level encryption of the data disk (dm-crypt + LUKS) [S1], or encrypted volumes of the underlying platform | Data is readable by anything on a running node [S1] (including a compromised workload with host access) |
 | L2 Kubernetes Secrets | 63 Opaque Secrets (credentials, keystore passwords) | k3s `--secrets-encryption` and `secrets-encrypt rotate-keys` [S2] | Secrets are plaintext in memory and in any backup of the API server data taken without the key; env/volume copies in pods |
 | L3 object store | Lakehouse data and backup bucket | SeaweedFS `-encryptVolumeData` [S3] or S3 SSE [S4], only after compatibility is tested | The key material lives in the filer store (S3) or a KMS (S4) |
 | L4 backups | `beluga-postgres-backups` | SSE at bucket/object level and/or L1 on the SeaweedFS volume; migration to the Barman Cloud plugin is already a pending decision (data lifecycle D10) [S5] | Backup traffic is `http://` until the endpoint is changed |

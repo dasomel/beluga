@@ -916,6 +916,7 @@ metadata:
   name: keycloak
   namespace: iam
 spec:
+  ingressClassName: apisix
   externalNodes:
     - type: Domain
       name: keycloak.iam.svc.cluster.local
@@ -927,6 +928,7 @@ metadata:
   name: keycloak
   namespace: iam
 spec:
+  ingressClassName: apisix
   http:
     - name: keycloak
       match:

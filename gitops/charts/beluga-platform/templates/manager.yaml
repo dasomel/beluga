@@ -499,6 +499,7 @@ metadata:
   name: manager-domain-api
   namespace: platform-system
 spec:
+  ingressClassName: apisix
   externalNodes:
     - type: Domain
       name: manager-domain-api.platform-system.svc.cluster.local
@@ -510,6 +511,7 @@ metadata:
   name: manager-web
   namespace: platform-system
 spec:
+  ingressClassName: apisix
   externalNodes:
     - type: Domain
       name: manager-web.platform-system.svc.cluster.local
@@ -525,6 +527,7 @@ metadata:
   name: manager
   namespace: platform-system
 spec:
+  ingressClassName: apisix
   http:
     - name: manager-api
       priority: 10

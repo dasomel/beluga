@@ -122,7 +122,7 @@
   {
     "file": "src/views/OverviewView.tsx",
     "line": 400,
-    "text": "APISIX 3.17.0 (192.168.77.200:80)",
+    "text": "APISIX 3.21.0 (192.168.77.200:80)",
     "reason": "infrastructure component name + version + IP:port, a technical descriptor not user-facing prose"
   }
 ]
