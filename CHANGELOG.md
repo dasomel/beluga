@@ -11,6 +11,10 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ## [Unreleased]
 
+### Fixed
+
+- `tests/42` now reports which Flink jobs are not RUNNING instead of "overview unavailable" (#757).
+
 ## [0.3.0] - 2026-12-22
 
 This release refreshes every deployed component, including k3s (v1.36.7+k3s1), and replaces the gateway data store
