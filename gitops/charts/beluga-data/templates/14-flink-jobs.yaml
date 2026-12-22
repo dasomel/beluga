@@ -2,7 +2,8 @@
 ---
 {{- define "beluga-data.hook.flink-sql-files" -}}
 {{- if .Values.flink.sqlJobsEnabled }}
-{{- $lkAuthOptions := ternary "    'rest.auth.type' = 'oauth2',\n    'oauth2-server-uri' = 'http://keycloak.iam.svc.cluster.local:8080/realms/beluga/protocol/openid-connect/token',\n    'credential' = '__FLINK_LAKEKEEPER_CREDENTIAL__',\n    'scope' = 'lakekeeper',\n" "" .Values.lakekeeper.openfga.enabled }}
+{{- /* D-FLINK-TOK-1 (#757 라이브 실측, 소유자 승인 2026-12-22): Iceberg 1.12.0은 만료 직전 토큰을 RFC 8693 교환(옛 토큰이 subject_token)으로 갱신한다. S3 서명 클라이언트의 5분 토큰이 만료된 채 새 시도가 시작되면 교환이 복구하지 못해 Lakekeeper /signer/.../s3/sign이 'token has expired' 401을 내고 잡이 약 1분마다 재시작한다. token-exchange-enabled=false면 갱신이 client_credentials 재발급이라 만료 토큰으로도 복구된다(Trino 06-trino.yaml과 같은 방식). 권한은 늘지 않는다. 비용: 갱신마다 Keycloak 토큰 요청 1회(세션당 5분). */ -}}
+{{- $lkAuthOptions := ternary "    'rest.auth.type' = 'oauth2',\n    'oauth2-server-uri' = 'http://keycloak.iam.svc.cluster.local:8080/realms/beluga/protocol/openid-connect/token',\n    'credential' = '__FLINK_LAKEKEEPER_CREDENTIAL__',\n    'scope' = 'lakekeeper',\n    'token-exchange-enabled' = 'false',\n" "" .Values.lakekeeper.openfga.enabled }}
 {{- /*
 D-KTLS-5a (#6): the Kafka connection options of every SQL Kafka source (the __KAFKA_CLIENT_OPTIONS__ line).
 With strimzi.scramTlsListener.enabled they name the SCRAM-SHA-512-over-TLS listener (bootstrap FQDN in the broker
