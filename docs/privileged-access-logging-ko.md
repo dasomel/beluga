@@ -100,6 +100,18 @@ k3s API 감사, PostgreSQL 연결/문장 로깅과 pgaudit, Trino 이벤트 리�
 각 권한 작업 레코드는 행위자(신원과 인증 방식), 타임스탬프(`Z` 접미사의 UTC RFC 3339, 시간 문서 참조), 출처(주소/호스트), 대상(시스템과 객체), 작업, 결과(성공/거부/오류),
 그리고 시스템이 허용하는 범위에서 게이트웨이, 애플리케이션, 데이터베이스에 걸쳐 전파되는 상관 ID를 가집니다. 요청 또는 행 페이로드는 기본적으로 기록하지 않으며(이슈 요구), Secret과 ConfigMap은 메타데이터 수준만 기록합니다 [S1].
 
+다음 두 필드는 처리자, 처리일시, 접속지, 정보주체, 수행업무를 기록하도록 하는 개인정보 보호법과 그 시행령의 접속기록 항목에서 가져왔습니다:
+`subject_id`는 정보주체 또는 데이터셋 수준의 주체(선택; Trino는 사람이 아니라 쿼리를 보므로 테이블이나 데이터셋 수준으로만 거칠게 채울 수 있음), `task`는 수행업무(작업 목적)입니다.
+주체 식별자는 식별자일 뿐이며 [`policies/data-standards.yaml`](../policies/data-standards.yaml)에서 `pii`로 분류된 데이터의 사본이 아닙니다.
+이 필드들이 특정 법적 의무를 충족하는지는 여기서 판단하지 않습니다.
+
+**참조 구현(2026-12-21 추가, #44):** [`tools/access-log-chain`](../tools/access-log-chain/README.md)은 이 레코드 형식을 엄격한 JSONL로 고정하는 Rust 라이브러리와 CLI입니다
+(`actor_id`, `auth_method`, `accessed_at`, `client_addr`, `target_system`, `target_object`, `subject_id`, `task`, `action`, `outcome`, `correlation_id`; 알 수 없는 필드 거부; UTC `Z` 타임스탬프만 허용).
+그 위에 SHA-256 해시 체인(`prev_hash`, `record_hash`), 세그먼트 검증, [`audit-retention-ko.md`](audit-retention-ko.md) 4.3에 부분적으로 맞춘 세그먼트별 매니페스트(순번, 매니페스트 체인, 서명 없음)를 두며, 골든 벡터를 커밋했습니다.
+Apache-2.0 [egovframe-boot-starter-access-log](https://github.com/dasomel/egovframe-boot-starter-access-log)를 이식하되 `|` 결합 대신 모호하지 않은 길이 접두 인코딩을 씁니다.
+**어떤 수집 경로에도 연결되어 있지 않습니다**: Trino 이벤트 리스너, pgaudit, Kubernetes 감사, Keycloak 리스너 중 어느 것도 이 레코드를 쓰지 않으며, 로그 저장소(이 문서 D4, 감사 보존 D3/D5), 보존(이 문서 D1, 감사 보존 D1), 매니페스트 서명 키 보관(감사 보존 D4)은 소유자 결정으로 남아 있습니다.
+작성자와 분리해 저장하거나 서명한 매니페스트가 없으면 세그먼트 전체 재작성은 탐지할 수 없고, 체인은 직렬화된 단일 작성자를 전제합니다.
+
 ### 4.2 시스템별 수집 메커니즘
 
 | 시스템 | 권한 작업(인벤토리 기준) | 후보 메커니즘 | 비고 |

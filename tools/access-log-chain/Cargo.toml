@@ -1,0 +1,31 @@
+# Standalone crate for issue #44 (privileged access and DB activity logging).
+#
+# This crate is deliberately NOT a member of a Cargo workspace yet: the
+# `tools/Cargo.toml` workspace, `rust-toolchain.toml`, the `tools-check`
+# Makefile target, the CI job and the VERSIONS.md toolchain pins arrive with
+# the #77 change. After that lands, fold this crate into the workspace (add
+# `access-log-chain` to `members`, drop this crate-local Cargo.lock and
+# .gitignore in favour of the workspace ones) instead of adding parallel
+# plumbing here.
+[package]
+name = "access-log-chain"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+license = "Apache-2.0"
+publish = false
+description = "Access-log (접속기록) record schema and tamper-evident SHA-256 hash chain for Beluga privileged-activity logs"
+
+[lib]
+name = "access_log_chain"
+path = "src/lib.rs"
+
+[[bin]]
+name = "access-log-chain"
+path = "src/bin/access-log-chain.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+time = { version = "0.3", default-features = false, features = ["parsing"] }
