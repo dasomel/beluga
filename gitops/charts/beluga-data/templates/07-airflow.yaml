@@ -419,12 +419,13 @@ spec:
           # LocalExecutor 워커 약 130-270Mi씩). 이전 실측은 1313Mi였다. 2Gi 한도는 `airflow` CLI exec 한 번(`tests/38`
           # exit 137)이나 스케줄된 태스크에서 OOMKill 루프(`try_number` 16)를 냈다. 한도 3Gi = 피크 2.39Gi + 약 25%.
           # 원인 가설(미검증): Python 3.14 multiprocessing 기본 start method가 fork에서 forkserver로 바뀌어 자식 프로세스가
-          # 페이지를 공유하지 못한다. 비용: 노드 한도 합계 증가(worker 요청 합계가 이미 69-94%) — request는 1.5Gi로만 올린다.
-          # 탈출구: parallelism 축소(values.yaml airflow.parallelism) 또는 python3.13 이미지 변형 실측 후 재산정.
+          # 페이지를 공유하지 못한다. request는 1024Mi로 둔다: 1536Mi로 올렸더니(#772) 롤링 업데이트의 surge 파드가 4개 노드 모두에서
+          # Insufficient memory로 Pending이 됐다(worker-1 남은 요청 용량 약 1523Mi, worker 요청 합계 75-92%). 비용: 한도 합계 증가와
+          # request < 실사용(노드 압박 시 먼저 축출될 수 있음). 탈출구: 노드 증설 후 request 재산정 또는 parallelism 축소·python3.13 변형 실측.
           resources:
             requests:
               ephemeral-storage: 2304Mi
-              memory: "1536Mi"
+              memory: "1024Mi"
               cpu: "500m"
             limits:
               ephemeral-storage: 7Gi
