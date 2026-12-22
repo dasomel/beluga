@@ -5,11 +5,11 @@
 //! error. Error output never repeats input values (see `ChainError`).
 
 use access_log_chain::{
-    append, build_manifest, parse_manifest, parse_unchained, to_jsonl, verify_segment,
-    verify_segment_allow_empty, verify_with_manifest, ChainError, ErrorKind, SegmentSummary,
-    GENESIS_PREV_HASH,
+    ChainError, ErrorKind, GENESIS_PREV_HASH, SegmentSummary, append, build_manifest,
+    parse_manifest, parse_unchained, to_jsonl, verify_segment, verify_segment_allow_empty,
+    verify_with_manifest,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::process::ExitCode;
 

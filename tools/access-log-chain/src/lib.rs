@@ -24,8 +24,8 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
-use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 /// Version tag that is the first element of every hash input.
 pub const HASH_DOMAIN: &str = "beluga-access-log-chain/v1";
@@ -468,10 +468,10 @@ pub fn validate_fields(fields: &RecordFields) -> Result<(), FieldError> {
                 return Err(field_error(
                     name,
                     "must be omitted or null when absent, not an empty string",
-                ))
+                ));
             }
             Some(v) if v.len() > MAX_LINE_BYTES => {
-                return Err(field_error(name, "longer than 65536 bytes"))
+                return Err(field_error(name, "longer than 65536 bytes"));
             }
             _ => {}
         }

@@ -1,9 +1,9 @@
 //! Library-level golden vector and tamper tests.
 
 use access_log_chain::{
-    append, build_manifest, canonical_bytes, parse_manifest, parse_unchained, to_hex, to_jsonl,
-    verify_segment, verify_segment_allow_empty, verify_with_manifest, ErrorKind, Manifest,
-    GENESIS_PREV_HASH, MAX_LINE_BYTES,
+    ErrorKind, GENESIS_PREV_HASH, MAX_LINE_BYTES, Manifest, append, build_manifest,
+    canonical_bytes, parse_manifest, parse_unchained, to_hex, to_jsonl, verify_segment,
+    verify_segment_allow_empty, verify_with_manifest,
 };
 
 const RECORDS: &str = include_str!("fixtures/golden/records.jsonl");

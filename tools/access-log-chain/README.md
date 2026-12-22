@@ -71,10 +71,12 @@ independently of the Rust code, by the stdlib-only
 
 ## CLI
 
+Run from `tools/`.
+
 ```bash
-cargo run -- append   [--prev HASH] records.jsonl > segment.jsonl   # chain unchained records
-cargo run -- manifest [--prev HASH] segment.jsonl > segment.manifest.json
-cargo run -- verify   [--prev HASH] [--manifest segment.manifest.json] [--allow-empty] segment.jsonl
+cargo run -p access-log-chain -- append   [--prev HASH] records.jsonl > segment.jsonl   # chain unchained records
+cargo run -p access-log-chain -- manifest [--prev HASH] segment.jsonl > segment.manifest.json
+cargo run -p access-log-chain -- verify   [--prev HASH] [--manifest segment.manifest.json] [--allow-empty] segment.jsonl
 ```
 
 `-` reads stdin. `--prev` is the start anchor (default genesis): to continue a
@@ -146,18 +148,17 @@ because signing-key custody is an owner decision (audit-retention D4).
 
 ## Development
 
+The crate is a member of the `tools/` Cargo workspace (shared `Cargo.lock`, toolchain
+pinned in `tools/rust-toolchain.toml`). From the repository root:
+
 ```bash
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test --locked
-python3 -I tests/golden_check.py   # independent golden-vector check, stdlib only
+make tools-check   # fmt, clippy -D warnings, tests, dependency licence allow-list, golden check
+python3 -I tools/access-log-chain/tests/golden_check.py   # independent golden-vector check alone
 ```
 
-Dependencies (all permissive): `serde`, `serde_json`, `sha2`, `time` (parsing
-only), licensed MIT OR Apache-2.0; transitive crates are MIT and/or Apache-2.0,
-`memchr` Unlicense OR MIT, `unicode-ident` adds Unicode-3.0. MSRV 1.88 (from
-`sha2` 0.11 and `time` 0.3.55).
+`make tools-check` runs in the CI job `tools`; it is not part of `make validate`.
 
-This crate is standalone for now: it has its own `Cargo.lock` and `.gitignore`
-and is not yet built by `make` or CI. It is meant to join the `tools/` Cargo
-workspace introduced for #77.
+Direct dependencies: `serde`, `serde_json`, `sha2`, `time` (parsing only), all
+MIT OR Apache-2.0. The workspace licence gate
+([`tools/datagokr/tests/dependency_licenses.rs`](../datagokr/tests/dependency_licenses.rs))
+checks every package in `tools/Cargo.lock`.
