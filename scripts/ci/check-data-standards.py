@@ -573,6 +573,69 @@ def classification_errors(policy: dict, resources: dict) -> list[str]:
     return errors
 
 
+# D-PII-9 (issue #8): Trino requires a column mask to return the column's own type, and `hash` and
+# `partial` return an unbounded varchar. On any other type every query on that table fails for the
+# masked role, including queries that do not select the column (measured on Trino 484).
+# Only Flink `STRING` (Iceberg `string`, Trino `varchar`) is accepted. VARCHAR(n)/CHAR(n) may land
+# as Iceberg `string` too, but that is not relied on. dbt `data_type` is not trusted either, and the
+# postgres engine has no column masks. Cost: such columns take only `null`; escape hatch: declare
+# the column STRING, or extend this rule with a type proven against real Trino.
+FLINK_UNBOUNDED_STRING_RE = re.compile(r"STRING(?: (?:NOT )?NULL)?(?: COMMENT '(?:[^']|'')*')?")
+
+
+def mask_type_errors(root: Path, policy: dict, resources: dict) -> list[str]:
+    """Reject column masks that the column's declared type cannot carry; unknown is an error.
+
+    `resources[].grants[].columnMask` is the only place a mask can be declared (schema.ts: every
+    other grant form is a strict object without it). Types come from the static DDL, not the live
+    catalog.
+    """
+    items = resources.get("resources") if isinstance(resources, dict) else None
+    if not isinstance(items, list):
+        return []  # classification_errors reports this
+    objects = matching_objects(root, policy["schema_sources"])
+    registry = {t["id"]: t for t in policy["tables"] if isinstance(t, dict) and isinstance(t.get("id"), str)}
+    errors = []
+    for resource in items:
+        if not isinstance(resource, dict) or not isinstance(resource.get("resource"), str):
+            continue  # classification_errors reports this
+        name = resource["resource"]
+        table = registry.get(registry_key(resource))
+        columns, source, ddl_object = {}, "", ""
+        if table is not None:
+            source, ddl_object = str(table.get("source")), normalize_identifier(str(table.get("ddl_object")))
+            columns = objects.get((source, ddl_object), ({}, None))[0]
+        # The type is what Trino sees only for the Flink-built Iceberg table of the same name.
+        flink_built = (
+            resource.get("engine", "trino") == "trino"
+            and ddl_object == f"lakekeeper.{name}"
+            and any(fnmatch.fnmatchcase(source, pattern) for pattern in DURABLE_DDL_GLOBS)
+        )
+        for grant in resource.get("grants") or []:
+            masks = grant.get("columnMask") if isinstance(grant, dict) else None
+            if masks is None:
+                continue
+            if not isinstance(masks, dict):
+                errors.append(f"resource {name} columnMask must be a mapping of column to mask kind")
+                continue
+            for column, kind in masks.items():
+                prefix = f"resource {name} column {column}: {kind} mask"
+                if table is None:
+                    errors.append(f"{prefix} on a resource with no registry entry {registry_key(resource)}")
+                elif column not in columns:
+                    errors.append(f"{prefix} on an unknown column (not in the DDL of {registry_key(resource)})")
+                elif kind != "null":
+                    # A type from another source (dbt) says nothing about Trino: report it as undeclared.
+                    declared = columns[column] if flink_built or resource.get("engine") == "postgres" else None
+                    if flink_built and declared and FLINK_UNBOUNDED_STRING_RE.fullmatch(declared):
+                        continue
+                    errors.append(
+                        f"{prefix} needs an unbounded varchar column, type is {declared or 'undeclared'}; "
+                        'use "null" instead'
+                    )
+    return errors
+
+
 def coverage_errors(root: Path, policy: dict) -> list[str]:
     """D-PII-1: durable Iceberg DDL outside schema_sources is an unregistered dataset."""
     sources = {item.get("path") for item in policy["schema_sources"] if isinstance(item, dict)}
@@ -2978,6 +3041,7 @@ def main() -> int:
         except (OSError, UnicodeError, yaml.YAMLError) as exc:
             raise ValueError(f"cannot load resources policy {resources_path}: {exc}") from exc
         errors += classification_errors(policy, resources)
+        errors += mask_type_errors(args.root.resolve(), policy, resources)
         errors += lineage_errors(args.root.resolve(), policy)
         errors += derived_edge_errors(args.root.resolve(), policy)
     except (OSError, ValueError) as exc:

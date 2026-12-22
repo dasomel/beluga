@@ -134,8 +134,17 @@ CUSTOMERS = [
     (4, "a", "a", "a", 1, "z"),
     (5, "", "", "", 0, ""),
     (6, "bob@example.com", "Bob", "Daegu", 2000, "w"),
+    # Padding must not turn a 1-2 character value into a "long" one.
+    (7, None, "김민 ", None, None, "trailing"),
+    (8, None, "  김민", None, None, "leading"),
+    (9, None, "    ", None, None, "whitespace only"),
+    (10, None, "김민\u00a0\u200b", None, None, "no-break and zero-width, which Trino trim() keeps"),
+    (11, None, "김 민", None, None, "inner space"),
+    (12, None, "  Carol", None, None, "leading, long"),
+    (13, None, "Carol  ", None, None, "trailing, long"),
 ]
-PARTIAL = {1: "Al***", 2: None, 3: "***", 4: "***", 5: "***", 6: "Bo***"}
+PARTIAL = {1: "Al***", 2: None, 3: "***", 4: "***", 5: "***", 6: "Bo***",
+           7: "***", 8: "***", 9: "***", 10: "***", 11: "***", 12: "  ***", 13: "Ca***"}
 
 
 def literal(value) -> str:
@@ -200,7 +209,10 @@ class TrinoMaskTest(unittest.TestCase):
 
     def test_undeclared_table_is_denied(self):
         for user in (ANALYST, ENGINEER):
-            self.error(user, "select * from iceberg.lake.undeclared", "Access Denied")
+            _, error = self.stack.query(user, "select * from iceberg.lake.undeclared")
+            self.assertIsNotNone(error, f"{user} must be denied")
+            self.assertIn("Access Denied", error)
+            self.assertIn("iceberg.lake.undeclared", error)
 
     def test_mask_on_bounded_varchar_fails_closed(self):
         # Known limit: Trino wants the mask to have the column's type, so even `select id` fails.

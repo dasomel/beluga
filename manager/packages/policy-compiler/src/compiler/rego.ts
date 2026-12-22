@@ -8,8 +8,10 @@ import { compileSystemMetadata } from "./system-metadata-rego.js";
 
 const MASK_EXPR: Record<MaskKind, (col: string) => string> = {
   hash: (col) => `to_hex(sha256(cast(${col} as varbinary)))`,
-  // 2자 이하 값은 접두 2자가 값 전체이므로 통째로 가린다. NULL은 else 분기에서 NULL로 남는다.
-  partial: (col) => `if(length(${col}) <= 2, '***', concat(substr(${col}, 1, 2), '***'))`,
+  // 보이는 글자가 2자 이하면 접두 2자가 값 전체일 수 있으므로 통째로 가린다. 길이는 공백·제어·
+  // 서식 문자를 뺀 값으로 잰다(Trino trim()은 NBSP·zero-width를 남긴다). NULL은 NULL로 남는다.
+  partial: (col) =>
+    `if(length(regexp_replace(${col}, '[\\p{Z}\\s\\p{C}]', '')) <= 2, '***', concat(substr(${col}, 1, 2), '***'))`,
   null: () => `null`,
 };
 
