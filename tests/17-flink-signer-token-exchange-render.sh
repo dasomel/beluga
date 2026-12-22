@@ -113,3 +113,39 @@ must_fail(assert_clients_job, src.replace('"true"}', '"false"}', 1), "job with t
 must_fail(assert_job_reconciles, src.replace("in CLIENT_ATTRIBUTES.items()", "in {}.items()"), "job with an empty reconcile loop")
 print("Flink signer token-exchange render contract passed (realm import + clients Job AST + negative self-checks).")
 PY
+
+# Flink 카탈로그 측: 토큰 교환 갱신을 끈다(D-FLINK-TOK-1, #757). 교환은 만료된 서명 토큰을 복구하지 못한다.
+helm template gitops/charts/beluga-data > "$TMP/data.yaml"
+python3 - "$TMP/data.yaml" <<'PY'
+import sys
+from pathlib import Path
+
+import yaml
+
+docs = [d for d in yaml.safe_load_all(Path(sys.argv[1]).read_text()) if d]
+sql = []
+for d in docs:
+    if d.get("kind") == "ConfigMap" and d.get("metadata", {}).get("name", "").startswith("flink-sql"):
+        sql.extend(v for v in (d.get("data") or {}).values() if "'catalog-type' = 'rest'" in v)
+if not sql:
+    raise AssertionError("no rendered Flink SQL with a REST catalog found")
+def assert_catalog(body):
+    if "'rest.auth.type' = 'oauth2'" not in body:
+        raise AssertionError("Flink REST catalog is not oauth2 (Lakekeeper authz enabled expected in the default render)")
+    if "'token-exchange-enabled' = 'false'" not in body:
+        raise AssertionError("Flink REST catalog must set 'token-exchange-enabled' = 'false' (expired signer tokens cannot be exchanged)")
+
+for body in sql:
+    assert_catalog(body)
+# 음성 자체 점검: 실제 판정 함수에 변형 입력을 넣어 반드시 거부되는지 확인한다.
+for label, bad in (
+    ("exchange left on", sql[0].replace("'token-exchange-enabled' = 'false'", "'token-exchange-enabled' = 'true'")),
+    ("option removed", sql[0].replace("    'token-exchange-enabled' = 'false',\n", "")),
+):
+    try:
+        assert_catalog(bad)
+    except AssertionError:
+        continue
+    raise AssertionError(f"negative self-check failed: {label} was accepted")
+print(f"Flink catalog token-exchange-enabled=false render contract passed ({len(sql)} SQL file(s)).")
+PY
