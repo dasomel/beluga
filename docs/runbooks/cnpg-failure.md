@@ -206,25 +206,25 @@ throwaway namespace and deletes it. Evidence: passed live 2026-12-01, 2026-12-03
    - If the instance still answers, dump each needed database to the operator host, one at a time, after checking memory
      headroom (`pg_dump` runs in the database pod; not exercised here). The file holds sensitive data: store it securely.
 
-     Set the database name, dump it, and read the whole file back with a PostgreSQL 18 `pg_restore` on the operator host. Every command must print `0`; `pg_restore --list` alone does not detect a truncated data section:
+     Set the database name (`manager` for `manager-db`), dump it, and read the whole file back with a PostgreSQL 18 `pg_restore` on the operator host. Every command must print `0`; `pg_restore --list` alone does not detect a truncated data section:
 
      ```bash
      DB=shop
      ```
 
      ```bash
-     kubectl -n $NS exec $P -c postgres -- pg_dump -U postgres -Fc $DB > $DB.dump
+     kubectl -n ${NS:?} exec ${P:?} -c postgres -- pg_dump -U postgres -Fc ${DB:?} > ${DB:?}.dump
      echo $?
-     pg_restore --list $DB.dump > /dev/null
+     pg_restore --list ${DB:?}.dump > /dev/null
      echo $?
-     pg_restore -f /dev/null $DB.dump
+     pg_restore -f /dev/null ${DB:?}.dump
      echo $?
      ```
 
      Roles and their passwords are **not** in a database dump. Save them separately (the file holds password hashes):
 
      ```bash
-     kubectl -n $NS exec $P -c postgres -- pg_dumpall -U postgres --globals-only > globals.sql
+     kubectl -n ${NS:?} exec ${P:?} -c postgres -- pg_dumpall -U postgres --globals-only > globals.sql
      echo $?
      ```
 
