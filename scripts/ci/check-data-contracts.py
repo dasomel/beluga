@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Offline ODCS v3.2.0 profile, schema-source drift (Flink DDL or dbt model contract), registry
-equality, link and base-compatibility gate with a JSON compatibility report (stdlib only)."""
+equality, link, base-compatibility and policy-change approval gate with a JSON compatibility report
+(stdlib only)."""
 
 import argparse
+import datetime
 import json
 import os
 import re
@@ -21,6 +23,13 @@ DEFAULT_BASE_REF = "origin/main"
 BASE_ENV = "CONTRACT_BASE_REF"
 REPORT = Path("target/contract-compat.json")
 REPORT_SCHEMA = "beluga-contract-compat/v1"
+# D10: owner decision 2026-12-23 (#91). Kept outside contracts/ so it is not a contract to the other
+# gates (release contracts.json lists contracts only).
+APPROVALS = Path("policies/contract-approvals.json")
+APPROVALS_SCHEMA = "beluga-contract-approvals/v1"
+APPROVAL_KEYS = {"contract", "contractId", "field", "from", "to", "approver", "reason", "date"}
+GITHUB_LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}")
+EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
 # D5: a schema source is `<repo path>#<object>` and must equal the registry entry's
 # `source#ddl_object`; the path prefix selects the reader. Unknown prefixes fail closed.
 FLINK_SQL_ROOT = "gitops/charts/beluga-data/files/flink-sql/"
@@ -373,10 +382,11 @@ def columns_of(contract):
 
 
 # --- policy-breaking changes against the base (proposal 4.3) ---------------
-# D9: the standard rejects these without a recorded owner approval and defines no
-# record for one, so they are rejected outright; no version bump permits them. Only
-# `internal` -> `pii` and a numerically longer day retention are accepted as changes;
-# unknown classes and retention forms that cannot be compared fail closed.
+# D9: the standard rejects these without a recorded owner approval; no version bump
+# permits them. Only `internal` -> `pii` and a numerically longer day retention are
+# accepted as changes on their own; `pii` -> `internal` and a shortened day retention
+# need an approval record (D10); everything else, unknown classes and retention forms
+# that cannot be compared included, fails closed and cannot be approved.
 def property_classes(contract):
     return {prop["name"]: prop.get("classification")
             for obj in contract.get("schema") or [] for prop in obj.get("properties") or []}
@@ -389,6 +399,11 @@ def retention_entries(contract):
 
 def policy_breaking(base, new):
     """Reasons why the change from base to new weakens classification or retention."""
+    return [reason for reason, _ in policy_findings(base, new)]
+
+
+def policy_findings(base, new):
+    """(reason, approvable change) pairs; the change is (field, column, from, to) or None."""
     old, cur, reasons = property_classes(base), property_classes(new), []
     added = sorted(set(cur) - set(old))
     for name, before in sorted(old.items()):
@@ -397,9 +412,11 @@ def policy_breaking(base, new):
         if name in cur:
             after = cur[name]
             if after is None:
-                reasons.append(f"column {name} classification removed (was {before})")
+                reasons.append((f"column {name} classification removed (was {before})", None))
             elif after != before and (before, after) != ("internal", "pii"):
-                reasons.append(f"column {name} classification lowered {before} -> {after}")
+                change = ("column-classification", name, before, after)
+                reasons.append((f"column {name} classification lowered {before} -> {after}",
+                                change if (before, after) == ("pii", "internal") else None))
         elif before != "internal":
             # A rename cannot be told from a removal plus an addition: fail closed.
             lower = [n for n in added if cur[n] != before]
@@ -407,15 +424,17 @@ def policy_breaking(base, new):
                 # Splitting only helps while another column above internal remains.
                 advice = ("; if this is a genuine removal and not a rename, do the removal and the "
                           "addition in separate PRs") if set(cur.values()) - {None, "internal"} else ""
-                reasons.append(f"column {name} ({before}) removed while {lower} added with a lower "
-                               f"classification (possible rename{advice})")
+                reasons.append((f"column {name} ({before}) removed while {lower} added with a lower "
+                                f"classification (possible rename{advice})", None))
     # The product classification is derived: anything above internal in any column.
     if set(old.values()) - {None, "internal"} and not set(cur.values()) - {None, "internal"}:
-        reasons.append("product classification lowered: no column above internal remains")
+        known = set(old.values()) - {None, "internal"} == {"pii"} and set(cur.values()) == {"internal"}
+        reasons.append(("product classification lowered: no column above internal remains",
+                        ("table-classification", None, "pii", "internal") if known else None))
     before_sla, after_sla = retention_entries(base), retention_entries(new)
     if before_sla and before_sla != after_sla:
         if not after_sla:
-            reasons.append("retention removed")
+            reasons.append(("retention removed", None))
         else:
             entries = before_sla + after_sla
             days = all(type(e.get("value")) is int and e.get("unit") == "d" for e in entries)
@@ -432,26 +451,134 @@ def policy_breaking(base, new):
                                 or (k in others[0]) != (k in others[1]))
                 why = f"both are day values but other properties differ: {differ}; they must be identical"
             if why:
-                reasons.append(f"retention not comparable ({why}): base={before_sla}; contract={after_sla}")
+                reasons.append((f"retention not comparable ({why}): base={before_sla}; contract={after_sla}", None))
             elif after_sla[0]["value"] < before_sla[0]["value"]:
-                reasons.append(f"retention shortened {before_sla[0]['value']}d -> {after_sla[0]['value']}d")
+                days_from, days_to = before_sla[0]["value"], after_sla[0]["value"]
+                reasons.append((f"retention shortened {days_from}d -> {days_to}d",
+                                ("retention", None, days_from, days_to)))
     return reasons
 
 
-def policy_violations(rel, contract, ref, bases):
+def policy_violations(rel, contract, ref, bases, approvals=None, approved=None):
     """Compare with every base contract sharing id or registry target (the product), so a new id,
-    a swapped id or a re-created file cannot launder a downgrade."""
+    a swapped id or a re-created file cannot launder a downgrade. An approval (binding -> (index,
+    record)) applies only against the base contract with the same id and registry target; each one
+    applied is appended to `approved`."""
     errors = []
     for base_rel, old in bases:
-        target = contract_registry_id(old)
-        if old["id"] == contract["id"] or (target is not None and target == contract_registry_id(contract)):
-            reasons = policy_breaking(old, contract)
-            if reasons:
-                errors.append(
-                    f"{rel}: policy-breaking change vs {ref}:{base_rel}: {'; '.join(reasons)}. Rejected: "
-                    "docs/data-contract-standard.md 4.3 requires a recorded owner approval and no approval "
-                    "record is defined, so an owner decision is needed (a version bump does not permit it)")
+        target, new_target = contract_registry_id(old), contract_registry_id(contract)
+        if old["id"] != contract["id"] and (target is None or target != new_target):
+            continue
+        same_product = old["id"] == contract["id"] and target is not None and target == new_target
+        reasons = []
+        for reason, change in policy_findings(old, contract):
+            binding = (rel, contract["id"], *change) if same_product and change else None
+            if approvals and binding in approvals:
+                index, record = approvals[binding]
+                approved.append({"reason": reason, "approval": f"{APPROVALS.as_posix()}#/approvals/{index}",
+                                 "approver": record["approver"], "date": record["date"], "binding": binding})
+            else:
+                reasons.append(reason)
+        if reasons:
+            errors.append(
+                f"{rel}: policy-breaking change vs {ref}:{base_rel}: {'; '.join(reasons)}. Rejected: "
+                "docs/data-contract-standard.md 4.3 requires a recorded owner approval (a version bump does "
+                f"not permit it); only a pii -> internal downgrade or a shortened day retention of the same "
+                f"contract can be approved, by a record added in this change to {APPROVALS.as_posix()}")
     return errors
+
+
+# --- approval records (D10) ------------------------------------------------
+def approval_binding(record):
+    return (record["contract"], record["contractId"], record["field"], record.get("column"),
+            record["from"], record["to"])
+
+
+def check_approval(record, where):
+    require(isinstance(record, dict), f"{where}: expected object")
+    field = record.get("field")
+    require(field in ("column-classification", "table-classification", "retention"),
+            f"{where}.field: expected column-classification, table-classification or retention, got {field!r}")
+    keys = APPROVAL_KEYS | ({"column"} if field == "column-classification" else set())
+    require(set(record) == keys,
+            f"{where}: missing keys {sorted(keys - set(record))}; unknown keys {sorted(set(record) - keys)}")
+    text_fields(record, sorted(keys - {"from", "to"}), where)
+    for key in keys - {"from", "to"}:
+        require(not EMAIL.search(record[key]), f"{where}.{key}: email addresses must not be recorded")
+    require(re.fullmatch(r"contracts/[^/\\]+\.json", record["contract"]),
+            f"{where}.contract: expected contracts/<name>.json, got {record['contract']!r}")
+    require(re.fullmatch(r"\S+", record["contractId"]), f"{where}.contractId: whitespace is not allowed")
+    if field == "column-classification":
+        require(re.fullmatch(r"[a-z_][a-z0-9_]*", record["column"]),
+                f"{where}.column: malformed column name {record['column']!r}")
+    before, after = record["from"], record["to"]
+    if field == "retention":
+        require(type(before) is int and type(after) is int and 0 <= after < before,
+                f"{where}: retention needs integer days with to shorter than from, got {before!r} -> {after!r}")
+    else:
+        require((before, after) == ("pii", "internal"),
+                f"{where}: only pii -> internal is approvable, got {before!r} -> {after!r}")
+    require(GITHUB_LOGIN.fullmatch(record["approver"]),
+            f"{where}.approver: expected a GitHub login, got {record['approver']!r}")
+    require(re.fullmatch(r"\d{4}-\d{2}-\d{2}", record["date"]),
+            f"{where}.date: expected YYYY-MM-DD, got {record['date']!r}")
+    try:
+        day = datetime.date.fromisoformat(record["date"])
+    except ValueError as exc:
+        raise ValueError(f"{where}.date: {record['date']!r} is not a date: {exc}") from exc
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    require(day <= today, f"{where}.date: {record['date']} is in the future (today is {today} UTC)")
+
+
+def load_approvals(text, label):
+    """The records of one version of the approvals file; anything unexpected fails."""
+    name = f"{label}: {APPROVALS.as_posix()}"
+    try:
+        document = json.loads(text.decode("utf-8") if isinstance(text, bytes) else text,
+                              object_pairs_hook=unique_pairs)
+    except ValueError as exc:
+        raise ValueError(f"{name}: {exc}") from exc
+    require(isinstance(document, dict) and set(document) == {"schema", "approvals"}
+            and document["schema"] == APPROVALS_SCHEMA and isinstance(document["approvals"], list),
+            f"{name}: expected exactly {{\"schema\": \"{APPROVALS_SCHEMA}\", \"approvals\": [...]}}")
+    records = document["approvals"]
+    for index, record in enumerate(records):
+        check_approval(record, f"{name}#/approvals/{index}")
+        require(record not in records[:index], f"{name}#/approvals/{index}: duplicate record")
+    return records
+
+
+def head_approvals(root):
+    path = root / APPROVALS
+    require(not path.is_symlink(), f"{APPROVALS.as_posix()}: symlink not allowed")
+    return load_approvals(path.read_bytes(), "head") if path.exists() else []
+
+
+def base_approvals(root, ref):
+    listing = subprocess.run(["git", "-C", str(root), "ls-tree", "-z", "--name-only", ref, "--",
+                              APPROVALS.as_posix()], capture_output=True, check=False)
+    require(listing.returncode == 0, f"base {ref}: cannot list {APPROVALS.as_posix()}: "
+            f"{listing.stderr.decode('utf-8', 'replace').strip()}")
+    if not listing.stdout:
+        return []
+    shown = subprocess.run(["git", "-C", str(root), "show", f"{ref}:{APPROVALS.as_posix()}"],
+                           capture_output=True, check=False)
+    require(shown.returncode == 0, f"base {ref}: cannot read {APPROVALS.as_posix()}")
+    return load_approvals(shown.stdout, f"base {ref}")
+
+
+def new_approvals(old, records, ref):
+    """Records added since ref, by binding. Older records are history: unchanged, authorising nothing."""
+    require(records[:len(old)] == old,
+            f"{APPROVALS.as_posix()}: append-only: the {len(old)} record(s) on {ref} must stay unchanged and "
+            "in order at the start of the list (merge or rebase the base if the branch is behind)")
+    added = {}
+    for index, record in enumerate(records[len(old):], len(old)):
+        binding = approval_binding(record)
+        require(binding not in added,
+                f"{APPROVALS.as_posix()}#/approvals/{index}: more than one new record for the same change")
+        added[binding] = (index, record)
+    return added
 
 
 def version_tuple(contract):
@@ -580,11 +707,12 @@ def require_unique(contracts, key, what):
 # is retired by keeping its file with `status: retired` (a reviewed, versioned change).
 def check_repository(root, ref, report_path=None):
     """Profile, schema source, registry, links and base compatibility for every
-    contracts/*.json; writes the compatibility report. Returns notes."""
+    contracts/*.json, and the approval records; writes the compatibility report. Returns notes."""
     notes = []
     report_path = report_path or root / REPORT
     report_path.unlink(missing_ok=True)  # no stale report survives an early failure
     registry_text = (root / REGISTRY).read_text(encoding="utf-8")
+    records = head_approvals(root)
     current = {}
     paths = head_contracts(root)
     require(paths, f"no contracts under {CONTRACTS_DIR}")
@@ -620,10 +748,17 @@ def check_repository(root, ref, report_path=None):
         require(old["id"] not in old_by_id, f"base {ref}: duplicate contract id {old['id']!r}")
         old_by_id[old["id"]] = (rel, old)
     entries, errors = [], []
+    approvals = new_approvals(base_approvals(root, ref), records, ref)
+    applied = set()
     bases = list(old_by_id.values())
     for rel, contract in current.items():
-        policy = policy_violations(rel, contract, ref, bases)
+        approved = []
+        policy = policy_violations(rel, contract, ref, bases, approvals, approved)
         errors.extend(policy)
+        for item in approved:
+            applied.add(item.pop("binding"))
+            notes.append(f"{rel}: approved policy change: {item['reason']} ({item['approval']}, "
+                         f"approver {item['approver']}, {item['date']})")
         if contract["id"] not in old_by_id:
             entries.append({"path": rel, "id": contract["id"], "name": contract["name"], "class": "new",
                             "basePath": None, "baseVersion": None,
@@ -634,7 +769,7 @@ def check_repository(root, ref, report_path=None):
             continue
         base_rel, old = old_by_id.pop(contract["id"])
         entry = {"path": rel, "id": contract["id"], "name": contract["name"], "basePath": base_rel,
-                 **compat_report(old, contract), "policyBreaking": policy}
+                 **compat_report(old, contract), "policyBreaking": policy, "approvedPolicyChanges": approved}
         moved = f" (moved from {base_rel})" if base_rel != rel else ""
         try:
             check_compat(old, contract, rel + moved, entry)
@@ -651,6 +786,10 @@ def check_repository(root, ref, report_path=None):
                         "basePath": base_rel, "baseVersion": old.get("version"), "version": None,
                         "result": "fail", "error": message})
         errors.append(message)
+    for binding, (index, _) in approvals.items():
+        if binding not in applied:
+            errors.append(f"{APPROVALS.as_posix()}#/approvals/{index}: new record matches no policy-breaking "
+                          f"change against {ref} (contract, contractId, field, column, from and to must all match)")
     write_report(report_path, ref, True, entries)
     notes.append(f"compatibility report: {report_path}")
     require(not errors, "; ".join(errors))

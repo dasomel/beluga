@@ -32,9 +32,9 @@
 
 증거 등급: 계약 게이트와 그 테스트는 정적(`make validate`)이다. dbt 계약 거부는 오프라인 DuckDB 빌드로만 증명된다(`make dbt-check`; 로컬에서는 해시 3.12 잠금이 아니라 Python 3.11에 고정 버전 dbt-core 1.12.8/dbt-duckdb 1.11.1/dbt-trino 1.12.0으로 실행, CI는 해시 잠금으로 실행). **라이브 Trino 집행은 증명되지 않았다**: Airflow DAG는 고정된 `beluga-dbt` 이미지를 실행하고 그 이미지에는 이전 dbt 프로젝트가 들어 있으므로, 소유자가 승인한 이미지 재빌드와 digest 갱신(`VERSIONS.md`, DAG 고정값) 및 라이브 `tests/27-dbt-medallion.sh` 실행 전까지 라이브 빌드는 계약 없이 돈다. Iceberg 타입에 대한 dbt-trino의 타입 비교는 관측하지 않았다. `contract.enforced`이면 dbt-trino 1.12.0은 단일 CTAS 대신 `__dbt_tmp` relation에 타입이 지정된 `CREATE TABLE`과 `INSERT`로 테이블을 만든다(기본 `on_table_exists=rename`에서 라이브 Gold 테이블은 성공 뒤에만 교체된다). 이는 D-DBT-7과 다른 Iceberg 쓰기 패턴이며 라이브로 증명되지 않았다. Trino에서 계약 타입 검사는 기본 타입 이름만 비교하므로(`data_type_code_to_name`이 파라미터를 버림) DECIMAL 정밀도/스케일 변경은 dbt-trino 런타임이 아니라 CI 계약 게이트가 잡는다.
 
-아직 열려 있음: 보존 외 SLA 약화(신선도), policy-breaking 변경의 소유자 승인 기록, nullable/`required`/키 변경(프로파일에 없음), 카탈로그(OpenMetadata) 및 리니지 가시성, 품질/SLA 검증, AsyncAPI 참조, 라이브(Trino) 발행 게이트 증거와 라이브 스키마 비교, 승인/상태 수명주기 검사, 신선도 동일성.
+아직 열려 있음: 보존 외 SLA 약화(신선도), nullable/`required`/키 변경(프로파일에 없음), 카탈로그(OpenMetadata) 및 리니지 가시성, 품질/SLA 검증, AsyncAPI 참조, 라이브(Trino) 발행 게이트 증거와 라이브 스키마 비교, 승인/상태 수명주기 검사, 신선도 동일성.
 
-## 이 슬라이스에서 구현됨 (#91): policy-breaking 변경 거부
+## 이 슬라이스에서 구현됨 (#91): 승인 없는 policy-breaking 변경 거부
 
 `scripts/ci/check-data-contracts.py`는 `id` 또는 `beluga.registry` 대상이 같은 모든 베이스 계약과 분류·보존도 비교한다. 따라서 새 id, id 교체, 파일 재생성으로 피할 수 없다. 다음은 **버전 증가와 무관하게** 거부한다.
 
@@ -43,7 +43,13 @@
 - `pii` 컬럼을 삭제하면서 더 낮은 분류의 컬럼을 추가(이름 변경과 구분할 수 없으므로 fail closed). 그런 추가 없이 `pii` 컬럼을 삭제하고 다른 `pii` 컬럼이 남으면 일반 파괴적 변경 규칙을 따른다;
 - 보존 삭제 또는 단축. 단위 `d`의 정수 값이고 나머지 항목이 같을 때만 비교하며, 그 밖의 차이(연 단위 등 다른 단위, `element`·`driver` 추가)는 "비교 불가"로, 항목이 바뀌지 않은 경우가 아니면 실패한다.
 
-**소유자 결정 필요.** 4.3은 기록된 소유자 승인을 요구하지만 기록 형식이나 위치가 정의되어 있지 않고 게이트에는 우회 수단이 없다. 소유자가 정의하기 전에는 이런 변경은 이 검사를 통과해 머지할 수 없다.
+**승인 기록(2026-12-23 소유자 결정).** 분류를 `pii`에서 `internal`로 낮추거나 일 단위 보존을 단축하는 변경은, 승인자·사유·날짜를 담은 기록을 같은 PR에서 [`policies/contract-approvals.json`](../policies/contract-approvals.json)에 추가한 경우에만 허용한다. 형식과 예시는 [`contracts/README.md`](../contracts/README.md)에 있다.
+
+- 기록 하나는 변경 하나에 묶인다: 계약 경로와 `id`, `field`(`column`을 동반하는 `column-classification`, `table-classification`, `retention`), 정확한 `from`과 `to`. 따라서 마지막 `pii` 컬럼을 낮추려면 컬럼 기록과 테이블 기록이 모두 필요하다.
+- 베이스보다 새로 추가된 기록만 승인 효력이 있다. 베이스의 기록은 감사 이력이며 append-only(수정, 삭제, 재정렬은 실패)이고, 같은 변경의 이후 반복을 승인하지 않는다. 실제 변경과 일치하지 않는 새 기록은 실패한다.
+- 승인 불가: 삭제되었거나 비교 불가한 보존·분류, 알 수 없는 분류, 이름 변경 의심, `id`나 registry 대상이 베이스와 다른 계약(교체, 신규, 재생성).
+- 기록은 엄격히 검사한다(정확한 키, 비어 있지 않은 사유, UTC 오늘 이전의 실제 날짜, GitHub 로그인, 이메일 주소 금지). `approver`는 목록과 대조하지 않는다. 저장소에 CODEOWNERS가 없고 계약 `owner`는 팀 이름일 수 있다. **이는 절차적 통제이며 신원 증명이 아니다.** 승인자는 PR 리뷰가 확인한다.
+- 호환성 보고서는 적용된 기록을 경로와 함께 `approvedPolicyChanges`에 나열한다.
 
 한계(정적 검사만): 계약이 없는 테이블은 대상이 아니다. 두 번의 머지로 나눈 하향(컬럼 삭제 후 다른 이름으로 재추가)이나 `id`와 registry 대상이 모두 새로운 제품으로 옮긴 경우는 연결하지 못한다. 베이스가 head 자신인 실행(`main` push)은 비교할 것이 없다. 기존 컬럼 이름을 재사용한 이름 변경은 탐지하지 못한다.
 
@@ -58,7 +64,7 @@
 | 품질/SLA 기대치가 계약에 대해 검증된다 | 4.4 | 열림(품질은 계약이 아니라 dbt 테스트로 실행) |
 | 계약 메타데이터가 카탈로그에서 보이고 리니지와 연결된다 | 4.5 | 열림 |
 | API/이벤트/데이터 계약이 호환되지 않는 정의의 중복 없이 연관된다 | 4.7 | 부분(저장소 링크만, 해당 링크는 아직 없음) |
-| 계약 이력과 승인이 감사 가능하다 | 4.8 | 부분(Git/PR 이력, 승인 검사 없음) |
+| 계약 이력과 승인이 감사 가능하다 | 4.8 | 부분(Git/PR 이력, 정책 약화에 대해서만 승인 기록) |
 
 이슈 참고 링크 정정: `github.com/datacontract/datacontract-specification` 링크는 **Data Contract Specification**이며, 그 README는 ODCS v3.1.0 출시와 함께 폐기(deprecated)되었다고 밝힌다
 (지원은 2026년 말까지 계속된다고 명시) [S1]. Open Data Contract Standard는 `github.com/bitol-io/open-data-contract-standard`에서 관리된다 [S2].
@@ -226,7 +232,7 @@ Git 이력과 풀 리퀘스트 리뷰가 감사 추적이다; `status`는 `draft
 4. 부분: 호환성 보고서 생성(`target/contract-compat.json`). 문서 페이지 없음, CI 산출물 업로드 없음.
 5. 부분: `gold_shop.daily_revenue`가 강제 dbt 계약을 가져 드리프트 시 `dbt build`가 Gold 생성 전에 실패(오프라인 DuckDB 증명). 라이브는 dbt 이미지 재빌드와 digest 갱신 뒤 `tests/27` 필요. 라이브 Iceberg 스키마 비교는 만들지 않았다.
 6. 계약 메타데이터의 OpenMetadata 연결(활성 시). 테스트: 테이블에 계약 id/버전이 보임.
-7. CI의 상태 수명주기 및 승인 검사. 테스트: 버전 증가 없는 `active` 편집이 실패.
+7. 부분: 분류 하향과 보존 단축의 승인 기록은 CI에서 검사한다. 남음: 상태 수명주기. 테스트: 버전 증가 없는 `active` 편집이 실패.
 
 ## 출처
 
