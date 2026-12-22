@@ -516,7 +516,7 @@ spec:
         fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
-      # D-ES-2 (#403, #757 재산정): 컨트롤러는 쓰기 마운트가 없고, ADC 소켓·Node tmp는 각각 16Mi/64Mi emptyDir.
+      # D-ES-2 (#403, #757 재산정): ADC 소켓 16Mi, 컨트롤러·ADC가 공유하는 /tmp 작업 파일 64Mi emptyDir(컨트롤러는 그 외 쓰기 마운트 없음).
       # 비용: 단일 파드 퇴거/재생성 중 서비스 중단·임시 데이터 소실(기존 PVC 불변).
       # limit은 마운트 합계 + 쓰기 계층/stdout >=128Mi; request는 실측/미측정 최소 예약.
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
@@ -554,6 +554,9 @@ spec:
               readOnly: true
             - name: socket
               mountPath: /sockets
+            # 컨트롤러가 /tmp/adc-task-*.json을 쓰고 같은 경로를 ADC 소켓으로 넘긴다 → adc-server와 같은 볼륨을 공유해야 한다.
+            - name: adc-tmp
+              mountPath: /tmp
           livenessProbe:
             httpGet:
               path: /healthz

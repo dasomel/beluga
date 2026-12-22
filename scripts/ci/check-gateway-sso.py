@@ -563,6 +563,24 @@ def audit_apisix_controller_binding(docs: list[dict[str, Any]], context_label: s
             errors.append(f"{label} {APISIX_CONTROLLER_CONFIGMAP}: disable_gateway_api must be true (no Gateway API RBAC is granted)")
         checked.append(f"{label} {APISIX_CONTROLLER_CONFIGMAP} is a 2.x config (apisix-standalone, no 1.x sections)")
 
+    ctrl = next((d for d in docs if d.get("kind") == "Deployment" and d.get("metadata", {}).get("name") == "apisix-ingress-controller"), None)
+    if ctrl is None:
+        errors.append(f"{label} Deployment apisix-ingress-controller not rendered")
+    else:
+        # 컨트롤러는 읽기 전용 루트 FS에서 /tmp/adc-task-*.json을 쓰고 같은 경로를 ADC 소켓으로 넘긴다.
+        # /tmp가 쓰기 가능한 볼륨이 아니거나 adc-server와 같은 볼륨이 아니면 동기화가 전부 실패한다(#757 라이브 검증에서 실측).
+        tmp_vols = {}
+        for c in (ctrl.get("spec", {}).get("template", {}).get("spec", {}).get("containers") or []):
+            for vm in c.get("volumeMounts") or []:
+                if vm.get("mountPath") == "/tmp":
+                    tmp_vols[c.get("name")] = vm
+        ctl, adc = tmp_vols.get("ingress-controller"), tmp_vols.get("adc-server")
+        if ctl is None or adc is None or ctl.get("name") != adc.get("name") or ctl.get("readOnly") or adc.get("readOnly"):
+            errors.append(f"{label} apisix-ingress-controller: ingress-controller and adc-server must share one writable /tmp volume "
+                          f"(controller writes /tmp/adc-task-*.json that ADC reads; got {tmp_vols})")
+        else:
+            checked.append(f"{label} apisix-ingress-controller shares writable /tmp ({ctl['name']}) with adc-server")
+
     apisix_cm = next((d for d in docs if d.get("kind") == "ConfigMap" and d.get("metadata", {}).get("name") == "apisix-config"), None)
     if apisix_cm is not None:
         try:
@@ -620,6 +638,9 @@ def apisix_controller_binding_mutation_self_test(docs: list[dict[str, Any]]) -> 
         ("controller config 1.x apisix section", ccfg_mut(lambda c: c.__setitem__("apisix", {"admin_api_version": "v3"}))),
         ("controller config etcd provider", ccfg_mut(lambda c: c["provider"].__setitem__("type", "apisix"))),
         ("controller config Gateway API on", ccfg_mut(lambda c: c.__setitem__("disable_gateway_api", False))),
+        ("controller without shared /tmp", lambda m: first(m, "Deployment", "apisix-ingress-controller")["spec"]["template"]["spec"]
+         ["containers"][0]["volumeMounts"].__setitem__(slice(None), [v for v in first(m, "Deployment", "apisix-ingress-controller")["spec"]
+         ["template"]["spec"]["containers"][0]["volumeMounts"] if v.get("mountPath") != "/tmp"])),
         ("data plane back on etcd", acfg_mut(lambda c: c["deployment"]["role_traditional"].__setitem__("config_provider", "etcd"))),
         ("admin key without role", acfg_mut(lambda c: c["deployment"]["admin"]["admin_key"][0].pop("role"))),
     ]
