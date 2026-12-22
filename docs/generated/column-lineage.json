@@ -41,6 +41,10 @@
       "sha256": "4fcba6886711a8b335f0020ae3a1ac5b1da19d091effb05564f8fc56992c4188"
     },
     {
+      "path": "dbt/macros/dbt_run_audit.sql",
+      "sha256": "89d6503b9de1ce68a6f3819d714b96fe0035d2a9ba807b4fdcca04fc65cd97a6"
+    },
+    {
       "path": "dbt/macros/generate_schema_name.sql",
       "sha256": "1e3564dcde1271f87250567aaae93330565cd3ab7153a83a57b22a2a597dcc53"
     },

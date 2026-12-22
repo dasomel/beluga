@@ -60,15 +60,21 @@ python3 tests/test_column_lineage_dbt.py
   영향을 준다. 따라서 silver의 `row_number()` 중복 제거(WHERE `row_rank = 1`)는 행 선택 의존성으로,
   다른 WHERE처럼 추적하지 않는다.
 - fail-closed: 그 밖의 Jinja, 알 수 없는 ref/source, ref/source/CTE가 아닌 테이블 직접 참조, 이름을 바꾸는
-  모델 config(`alias`, `schema` 등), 달라진 `generate_schema_name`은 사유가 붙은 `unknown`이고 하위 모델로
-  전파된다. 프로젝트 수준의 다른 `+` 설정, Python 모델, `dbt_project.yml` 누락은 생성 자체가 실패한다.
+  모델 config(`alias`, `schema` 등), 달라진 `generate_schema_name`, 허용 목록(`dbt_lineage.py`의 `MACROS`:
+  현재 프로젝트의 스키마·감사 매크로)에 없는 macro/materialization/generic test 정의는 사유가 붙은
+  `unknown`이고 하위 모델로 전파된다. `models:` 루트나 다른 패키지의 설정, 해석하지 않는 최상위 설정
+  (`dispatch` 등), 다른 `+` 설정, packages/dependencies.yml, snapshot, Python 모델, `dbt_project.yml`
+  누락은 생성 자체가 실패한다. 타입·단위 단어(`date`, `day`, `timestamp` 등)는 타입/interval 위치에서만
+  키워드로 보며 그 밖에는 컬럼 참조로 취급해 선언이 없으면 unknown이다. 한 변환이 unknown이어도 해석된
+  컬럼은 영향 보고서와 민감도 검사에 계속 포함된다.
 - 데이터셋 이름: 상류 Flink 잡이 `lakekeeper.lake.orders`로 쓰는 테이블을 dbt는 `iceberg.lake.orders`로
   읽는다. 둘 다 웨어하우스 `lake`이므로 `iceberg` 카탈로그를 `lakekeeper`로 통일한다
   (`scripts/lineage/dbt_lineage.py`의 `CATALOG_ALIASES`). 따라서 모델 대상은
   `lakekeeper.silver_shop.orders`, `lakekeeper.gold_shop.daily_revenue`이고
   `policies/column-lineage-sources.yaml`이 이를 레지스트리 id에 연결한다.
 - unknown dbt 모델을 허용 목록에 넣는 경우 `statement_sha256`은 정규화 문장이 아니라 모델 파일 원본
-  바이트의 sha256이다(SQL 주석 안의 Jinja도 렌더되기 때문).
+  바이트(SQL 주석 안의 Jinja도 렌더되기 때문)와 `dbt_project.yml`, `profiles.yml`, properties YAML을
+  함께 묶은 sha256이다.
 
 ## JSON 계약과 현재 증거
 

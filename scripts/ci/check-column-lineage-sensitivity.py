@@ -50,7 +50,8 @@ SHA256 = re.compile(r'[0-9a-f]{64}')
 def file_statement_hash(root):
     """Provider (path, statement index) -> hash, read from the SQL file by path.
 
-    A dbt model is pinned by its raw bytes: Jinja inside a SQL comment still renders.
+    A dbt model is pinned by its raw bytes (Jinja inside a SQL comment still renders) plus the
+    files that decide what it reads: project, profile and model properties (sources.yml).
     """
     cache = {}
 
@@ -58,7 +59,14 @@ def file_statement_hash(root):
         if path not in cache:
             try:
                 if path.startswith('dbt/'):
-                    cache[path] = {1: hashlib.sha256((Path(root) / path).read_bytes()).hexdigest()}
+                    dbt = Path(root) / 'dbt'
+                    files = [Path(root) / path, dbt / 'dbt_project.yml', dbt / 'profiles.yml',
+                             *sorted((dbt / 'models').rglob('*.yml')), *sorted((dbt / 'models').rglob('*.yaml'))]
+                    digest = hashlib.sha256()
+                    for file in files:
+                        data = file.read_bytes()
+                        digest.update(f'{file.relative_to(root).as_posix()}\0{len(data)}\0'.encode() + data)
+                    cache[path] = {1: digest.hexdigest()}
                 else:
                     cache[path] = statement_hashes((Path(root) / path).read_text(encoding='utf-8'))
             except (OSError, UnicodeError, TypeError):
@@ -165,8 +173,7 @@ def check(report, policy, mapping, statement_hash=None):
                         violations.append(f'[unresolved-sensitive] {label}: allowlisted unresolved lineage targets sensitive registry table {target_table["id"]}')
                         continue
                 notes.append(f'unresolved, reviewed allowlist ({entry["reason"]}): {label}')
-        if t['status'] != 'resolved':
-            continue
+        # A partly unknown transformation still propagates each column that did resolve.
         for c in t['columns']:
             if c['status'] != 'resolved':
                 continue

@@ -70,7 +70,7 @@ class RepositoryDbtLineageTests(unittest.TestCase):
     def test_inputs_cover_resolution_files(self):
         paths = {i['path'] for i in self.report['inputs']}
         for expected in ('dbt/dbt_project.yml', 'dbt/profiles.yml', 'dbt/models/sources.yml',
-                         'dbt/models/schema.yml', 'dbt/macros/generate_schema_name.sql',
+                         'dbt/models/schema.yml', 'dbt/macros/generate_schema_name.sql', 'dbt/macros/dbt_run_audit.sql',
                          'dbt/models/silver/orders.sql', 'dbt/models/gold/daily_revenue.sql'):
             self.assertIn(expected, paths)
 
@@ -141,6 +141,68 @@ class FailClosedDbtLineageTests(unittest.TestCase):
         self.assert_unknown(gold, 'upstream column unresolved')
         self.assertEqual(columns(gold)['order_date'], [f'{SILVER}.updated_at'])
 
+    def test_project_macro_overrides_fail_closed(self):
+        for snippet in ('{% macro ref(a) %}x{% endmacro %}', '{%- macro source(a, b) -%}x{%- endmacro -%}',
+                        '{% macro config() %}{% endmacro %}', '{% macro generate_alias_name(a, node) %}x{% endmacro %}',
+                        '{% macro generate_database_name(a, node) %}x{% endmacro %}',
+                        '{% macro trino__type_string() %}x{% endmacro %}', '{% macro default__create_table_as() %}{% endmacro %}',
+                        "{% materialization table, adapter='trino' %}{% endmaterialization %}",
+                        '{% macro generate_schema_name(a, b) %}x{% endmacro %}'):
+            with self.subTest(snippet=snippet):
+                path = self.root / 'dbt/macros/override.sql'
+                path.write_text(snippet + '\n')
+                for t in self.models().values():
+                    self.assert_unknown(t, 'macro')
+                path.unlink()
+        generic = self.root / 'dbt/tests/generic/g.sql'
+        generic.parent.mkdir(parents=True)
+        generic.write_text('{% macro ref(a) %}x{% endmacro %}\n')
+        self.assert_unknown(self.models()[SILVER], 'macro')
+
+    def test_root_model_config_and_unsupported_project_settings_raise(self):
+        project = self.root / 'dbt/dbt_project.yml'
+        original = project.read_text()
+        for old, new in (('models:\n  beluga:', 'models:\n  +schema: x\n  beluga:'),
+                         ('models:\n  beluga:', 'models:\n  +alias: x\n  beluga:'),
+                         ('models:\n  beluga:', 'dispatch: []\nmodels:\n  beluga:')):
+            with self.subTest(new=new):
+                self.edit(project, old, new)
+                with self.assertRaises(ValueError):
+                    gen.generate(self.root)
+                project.write_text(original)
+
+    def test_snapshots_and_packages_raise(self):
+        for name in ('snapshots/s.sql', 'packages.yml', 'dependencies.yml'):
+            with self.subTest(name=name):
+                path = self.root / 'dbt' / name
+                path.parent.mkdir(exist_ok=True)
+                path.write_text('packages: []\n')
+                with self.assertRaises(ValueError):
+                    gen.generate(self.root)
+                path.unlink()
+
+    def test_keyword_named_column_missing_from_partial_source_is_unknown(self):
+        for column in ('date', 'day', 'hour', 'timestamp'):
+            for expr in (column, f'coalesce({column}, order_id)', f'order_id + {column}'):
+                with self.subTest(expr=expr):
+                    self.silver.write_text(f"select {expr} as x from {{{{ source('lake', 'orders') }}}}\n")
+                    self.assert_unknown(self.models()[SILVER], 'unresolved or ambiguous column')
+
+    def test_type_and_interval_positions_are_not_columns(self):
+        self.silver.write_text("select cast(order_id as date) as a, updated_at + interval '1' day as b, "
+                               "date '2020-01-01' as c from {{ source('lake', 'orders') }}\n")
+        silver = self.models()[SILVER]
+        self.assertEqual(silver['status'], 'resolved', silver)
+        self.assertEqual(columns(silver)['b'], [f'{LAKE}.updated_at'])
+
+    def test_hardcoded_name_is_not_accepted_because_another_model_declared_it(self):
+        extra = self.root / 'dbt/models/gold/zz.sql'
+        extra.write_text('select status from lakekeeper.lake.orders\n')
+        self.assert_unknown(self.models()['lakekeeper.gold_shop.zz'], 'not a ref()')
+        self.silver.write_text("select a.status from {{ source('lake', 'orders') }} as a "
+                               "join lakekeeper.lake.orders as b on a.order_id = b.order_id\n")
+        self.assert_unknown(self.models()[SILVER], 'not a ref()')
+
     def test_star_over_source_is_unknown(self):
         self.silver.write_text("select * from {{ source('lake', 'orders') }}\n")
         self.assert_unknown(self.models()[SILVER], 'wildcard')
@@ -176,10 +238,38 @@ class FailClosedDbtLineageTests(unittest.TestCase):
 
 
 class SensitivityDbtTests(unittest.TestCase):
+    def test_resolved_columns_of_partly_unknown_model_are_still_propagated(self):
+        policy = sens.load_yaml(ROOT / 'policies/data-standards.yaml')
+        mapping = sens.load_yaml(ROOT / 'policies/column-lineage-sources.yaml')
+        report = json.loads(json.dumps(gen.generate(ROOT)))
+        silver = by_target(report)[SILVER]
+        silver['columns'][0]['sources'] = [{'dataset': 'lakekeeper.lake.customers', 'column': 'email'}]
+        silver['columns'][1].update(status='unknown', sources=[], reasons=['x'])
+        silver['status'] = 'unknown'
+        mapping['unresolved_allowlist'].append({'path': silver['path'], 'target': SILVER, 'reviewed': True,
+                                                'reason': 'test', 'statement_sha256': 'a' * 64})
+        violations, _ = sens.check(report, policy, mapping, lambda path, index: 'a' * 64 if path == silver['path'] else None)
+        self.assertTrue(any('[sensitivity-downgrade]' in v and SILVER in v for v in violations), violations)
+        found = impact_mod.impact(report, 'lakekeeper.lake.customers.email')['downstream']
+        self.assertIn(f'{SILVER}.order_id', [d['column'] for d in found])
+
+    def test_dbt_allowlist_hash_covers_resolution_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            shutil.copytree(ROOT / 'dbt', Path(directory) / 'dbt', ignore=shutil.ignore_patterns('target', 'logs'))
+            digest = lambda: sens.file_statement_hash(directory)('dbt/models/silver/orders.sql', 1)
+            for name in ('models/sources.yml', 'dbt_project.yml', 'profiles.yml'):
+                with self.subTest(name=name):
+                    before = digest()
+                    path = Path(directory) / 'dbt' / name
+                    path.write_text(path.read_text() + '# changed\n')
+                    self.assertNotEqual(before, digest())
+
     def test_dbt_allowlist_hash_covers_whole_file(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'dbt/models/m.sql'
             path.parent.mkdir(parents=True)
+            for name in ('dbt_project.yml', 'profiles.yml'):
+                (path.parents[1] / name).write_text('{}\n')
             path.write_text("select 1 as a\n")
             first = sens.file_statement_hash(directory)('dbt/models/m.sql', 1)
             path.write_text("-- {{ var('x') }}\nselect 1 as a\n")

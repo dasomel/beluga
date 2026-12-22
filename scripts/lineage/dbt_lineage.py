@@ -25,6 +25,14 @@ CI_ELSE = re.compile(r"\{\{\s*(.*?)\s*if target\.name == 'ci' else '([^']*)'\s*\
 SCHEMA_BODY = ('{% macro generate_schema_name(custom_schema_name, node) -%} '
                '{{ custom_schema_name | trim if custom_schema_name else target.schema }} {%- endmacro %}')
 PROJECT_KEYS = {'+materialized', '+schema'}
+# Any other top-level setting (dispatch, quoting, vars, snapshot-paths, ...) is uninterpreted.
+TOP_KEYS = set('name version config-version require-dbt-version profile model-paths seed-paths test-paths '
+               'macro-paths clean-targets on-run-end flags models seeds data_tests'.split())
+# The only definitions this project may have. An allow-list, because a macro, adapter dispatch
+# or materialization of any other name can override how dbt names or builds a model.
+MACROS = {'generate_schema_name', 'dbt_run_audit_nodes', 'dbt_run_audit_relation', 'dbt_audit_literal',
+          'dbt_run_audit_schema', 'dbt_run_audit_table', 'dbt_run_audit_insert'}
+DEFINITION = re.compile(r'\{%-?\s*(?:macro|materialization|test|data_test|snapshot)\s+(\w+)')
 MODEL_KEYS = {'name', 'description', 'columns', 'config', 'data_tests', 'tests'}
 CONFIG_KEYS = {'contract', 'materialized', 'tags', 'meta'}
 
@@ -211,17 +219,36 @@ def analyze(root):
             raise ValueError(f'cannot parse {path}: {exc}') from exc
 
     project = read_yaml(root / PROJECT)
+    if set(project) - TOP_KEYS:
+        raise ValueError(f'{PROJECT}: unsupported settings: {sorted(map(str, set(project) - TOP_KEYS))}')
+    for extra in ('packages.yml', 'dependencies.yml'):
+        if (root / 'dbt' / extra).exists():
+            raise ValueError(f'dbt/{extra}: package macros cannot be resolved offline')
+    if any(p.suffix in ('.sql', '.yml', '.yaml') for p in (root / 'dbt/snapshots').rglob('*')):
+        raise ValueError('dbt snapshots are not supported')
     profile = read_yaml(root / PROFILES)
     try:
         output = profile[project['profile']]['outputs']['trino']
         database, default_schema = output['database'], output['schema']
-        model_config = mapping((project.get('models') or {}).get(project['name']) or {}, PROJECT)
+        all_models = mapping(project.get('models') or {}, PROJECT)
+        model_config = mapping(all_models.get(project['name']) or {}, PROJECT)
     except (KeyError, TypeError) as exc:
         raise ValueError(f'dbt project/profile lacks {exc}') from exc
+    if set(all_models) - {project['name']}:
+        raise ValueError(f'{PROJECT}: unsupported settings under models: {sorted(set(all_models) - {project["name"]})}')
     macro_error = None
     if not (root / SCHEMA_MACRO).is_file() or SCHEMA_BODY != ' '.join(
             re.sub(r'\{#.*?#\}', '', read(root / SCHEMA_MACRO), flags=re.DOTALL).split()):
         macro_error = 'unsupported generate_schema_name macro (model schema names unknown)'
+    folders = [root / 'dbt' / p for p in project.get('macro-paths') or ['macros']]
+    folders += [root / 'dbt' / p / 'generic' for p in project.get('test-paths') or ['tests']]
+    defined = []
+    for path in sorted({p for folder in folders for p in folder.rglob('*.sql')}):
+        text = re.sub(r'\{#.*?#\}', '', read(path), flags=re.DOTALL)
+        for found in DEFINITION.findall(text):
+            if found not in MACROS or found in defined:
+                macro_error = f'unsupported macro definition: {found}'
+            defined.append(found)
 
     def schema_for(folders, config):
         schema = default_schema
@@ -235,7 +262,7 @@ def analyze(root):
         return schema
 
     schema_for([], model_config)
-    models, declared, externals, overrides = {}, {}, {}, {}
+    models, declared, overrides = {}, {}, {}
     for model_path in project.get('model-paths') or ['models']:
         base = root / 'dbt' / model_path
         if not base.is_dir():
@@ -267,8 +294,7 @@ def analyze(root):
         entry, table = declared[(group, table_name)]
         full = relation(literal(entry.get('database', database)), literal(entry.get('schema', group)),
                         literal(table.get('identifier', table_name)))
-        externals[full] = ([c['name'].lower() for c in table.get('columns') or []], False)
-        return full
+        return full, [c['name'].lower() for c in table.get('columns') or []]
 
     done = {}
 
@@ -279,19 +305,36 @@ def analyze(root):
         text = read(path)
         entry = {'target': relation(database, schema, model), 'status': 'unknown', 'columns': [], 'reasons': []}
 
+        # Per model, and behind a marker: only this model's ref()/source() calls are relations.
+        externals, markers = {}, {}
+
+        def declare(full, columns, expandable):
+            marker = f"__beluga{len(markers)}.{full.rsplit('.', 1)[1]}"
+            markers[marker] = full
+            externals[marker] = (columns, expandable)
+            return marker
+
         def ref(upstream):
             if upstream not in models or upstream in stack + (model,):
                 raise ValueError(f'unresolved or cyclic ref: {upstream}')
             result = build(upstream, stack + (model,))
             if result['reasons']:
                 raise ValueError(f'upstream model unresolved: {upstream}')
-            externals[result['target']] = ([c['target_column'] for c in result['columns']], True)
-            return result['target']
+            return declare(result['target'], [c['target_column'] for c in result['columns']], True)
+
+        def source_ref(group, table_name):
+            return declare(*source(group, table_name), False)
 
         try:
             if macro_error or model in overrides:
                 raise ValueError(macro_error or overrides[model])
-            columns = flatten(render(text, ref, source), externals)
+            if '__beluga' in text:
+                raise ValueError('reserved identifier prefix: __beluga')
+            columns = flatten(render(text, ref, source_ref), externals)
+            for column in columns:
+                for item in column['sources']:
+                    item['dataset'] = markers[item['dataset']]
+                column['sources'].sort(key=lambda s: (s['dataset'], s['column']))
             # A ref'd column that is itself unknown must not look resolved downstream.
             for column in columns:
                 for item in column['sources']:
