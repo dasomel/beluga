@@ -27,7 +27,7 @@ class SourceOnboardingTests(unittest.TestCase):
         )
 
     def prepare(self, root):
-        for path in (checker.CONNECTOR, checker.SCHEMA):
+        for path in (checker.CONNECTOR, checker.SCHEMA, checker.REGISTRY):
             target = root / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes((ROOT / path).read_bytes())
@@ -54,7 +54,8 @@ class SourceOnboardingTests(unittest.TestCase):
                 root = Path(directory)
                 self.prepare(root)
                 if "file" in case:
-                    path = root / {"connector": checker.CONNECTOR, "schema": checker.SCHEMA}[case["file"]]
+                    path = root / {"connector": checker.CONNECTOR, "schema": checker.SCHEMA,
+                                   "registry": checker.REGISTRY}[case["file"]]
                     original = path.read_text()
                     self.assertEqual(original.count(case["old"]), 1, "stale tamper fixture")
                     path.write_text(original.replace(case["old"], case["new"]))
@@ -73,6 +74,110 @@ class SourceOnboardingTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn(case["error"], result.stderr)
                 self.assertNotIn("Traceback", result.stderr)
+
+    def run_registry_mutation(self, mutate, manifest_mutate=None):
+        """Mutate the registry (and optionally the manifest) structurally, then run the CLI."""
+        import yaml
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.prepare(root)
+            registry = yaml.safe_load((root / checker.REGISTRY).read_text())
+            mutate({entry["id"]: entry for entry in registry["tables"]}, registry)
+            (root / checker.REGISTRY).write_text(yaml.safe_dump(registry))
+            if manifest_mutate:
+                manifest = json.loads((root / checker.MANIFEST).read_text())
+                manifest_mutate(manifest)
+                (root / checker.MANIFEST).write_text(json.dumps(manifest))
+            return self.run_check(root)
+
+    def assert_fails(self, result, message):
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(message, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_registry_disagreements_fail(self):
+        customers = "postgres.public.customers"
+
+        def meta(key, value):
+            return lambda tables, _: tables[customers]["metadata"].__setitem__(key, value)
+
+        cases = [
+            ("owner", meta("owner", "other-team"), "public.customers: owner mismatch"),
+            ("steward", meta("steward", "other-team"), None),
+            ("classification", meta("classification", "internal"),
+             "public.customers: table classification mismatch"),
+            ("retention", meta("retention", "P1D"), "public.customers: retention mismatch"),
+            ("freshness", meta("freshness", "PT1H"), "public.customers: freshness mismatch"),
+            ("column classification",
+             lambda t, _: t[customers]["columns"]["email"].__setitem__("classification", "internal"),
+             "public.customers.email: classification mismatch"),
+            ("column only in manifest", lambda t, _: t[customers]["columns"].pop("email"),
+             "public.customers: columns missing from registry: email"),
+            ("column only in registry",
+             lambda t, _: t[customers]["columns"].__setitem__("phone", {"classification": "pii"}),
+             "public.customers: columns missing from manifest: phone"),
+            ("missing entry",
+             lambda t, r: r["tables"].remove(t[customers]),
+             "public.customers: missing registry entry postgres.public.customers"),
+            ("duplicate entry", lambda t, r: r["tables"].append(t[customers]),
+             "duplicate registry table id"),
+            ("wrong source", lambda t, _: t[customers].__setitem__("source", "other.sql"),
+             "registry source/ddl_object mismatch"),
+            ("wrong ddl_object", lambda t, _: t[customers].__setitem__("ddl_object", "orders"),
+             "registry source/ddl_object mismatch"),
+            ("missing metadata", lambda t, _: t[customers].pop("metadata"), "metadata must be an object"),
+            ("missing columns", lambda t, _: t[customers].pop("columns"), "columns must be an object"),
+            ("column not object", lambda t, _: t[customers]["columns"].__setitem__("email", "pii"),
+             "public.customers.email: classification mismatch"),
+            ("tables not list", lambda t, r: r.__setitem__("tables", {}), "registry tables must be a non-empty list"),
+            ("entry not object", lambda t, r: r["tables"].append("x"), "registry table entry"),
+            ("bad version", lambda t, r: r.__setitem__("version", 2), "registry version"),
+        ]
+        for name, mutate, message in cases:
+            if message is None:
+                continue  # steward needs a manifest declaration; covered separately
+            with self.subTest(case=name):
+                self.assert_fails(self.run_registry_mutation(mutate), message)
+
+    def test_optional_manifest_steward_is_compared(self):
+        def declare(manifest):
+            manifest["steward"] = "data-platform"
+
+        result = self.run_registry_mutation(lambda t, r: None, declare)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_fails(self.run_registry_mutation(
+            lambda t, r: t["postgres.public.orders"]["metadata"].__setitem__("steward", "other-team"),
+            declare), "public.orders: steward mismatch")
+
+    def test_manifest_side_downgrade_fails(self):
+        def downgrade(manifest):
+            manifest["tables"]["public.customers"]["columns"]["email"] = "internal"
+
+        self.assert_fails(self.run_registry_mutation(lambda t, r: None, downgrade),
+                          "public.customers.email: classification mismatch: expected 'pii'")
+
+    def test_table_override_must_be_declared_and_match(self):
+        def drop(manifest):
+            del manifest["tables"]["public.cdc_heartbeat"]["retention"]
+
+        self.assert_fails(self.run_registry_mutation(lambda t, r: None, drop),
+                          "public.cdc_heartbeat: retention mismatch: expected 'P1D'")
+        for value in ("P2D", "", None, "forever"):
+            def change(manifest, value=value):
+                manifest["tables"]["public.cdc_heartbeat"]["retention"] = value
+
+            with self.subTest(value=value):
+                self.assert_fails(self.run_registry_mutation(lambda t, r: None, change),
+                                  "public.cdc_heartbeat: retention")
+
+    def test_unreadable_registry_fails_closed(self):
+        for content in ("{", "[]", "", "version: 1\ntables: []\n", "version: 1\nversion: 1\ntables: []\n",
+                        "? [a]\n: b\n"):
+            with self.subTest(content=content), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.prepare(root)
+                (root / checker.REGISTRY).write_text(content)
+                self.assert_fails(self.run_check(root), "FAIL source onboarding:")
 
     def test_api_contract_link_good_cases(self):
         good = json.loads((FIXTURES / "good.json").read_text())
@@ -103,7 +208,7 @@ class SourceOnboardingTests(unittest.TestCase):
         self.assertNotIn("apiContract", manifest)
 
     def test_missing_files(self):
-        for path in (checker.MANIFEST, checker.CONNECTOR, checker.SCHEMA):
+        for path in (checker.MANIFEST, checker.CONNECTOR, checker.SCHEMA, checker.REGISTRY):
             with self.subTest(path=path), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 self.prepare(root)

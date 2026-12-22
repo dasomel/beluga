@@ -37,6 +37,8 @@
     "public.cdc_heartbeat": {
       "keyFields": ["id"],
       "classification": "internal",
+      "retention": "P1D",
+      "freshness": "PT10S",
       "columns": {
         "id": "internal",
         "updated_at": "internal"
