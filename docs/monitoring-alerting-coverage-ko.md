@@ -25,7 +25,9 @@
     시간으로 계산하지 않는다.
   - *VM을 꺼 둔 경우(노트북).* 일정을 지나 부팅하면 `Stale` 조건은 참이며 옳다. CNPG 1.30.2는 `lastCheckTime` 다음 실행
     시각이 지났으면 바로 백업을 만들므로(`scheduledbackup_controller.go` 코드 확인, 실행 검증 안 함) `for: 1h`는 기동과 그
-    백업에 시간을 준다. 보충 백업이 실패하면 `CNPGBackupFailed`가 발생한다. 한계: VM이 한 시간 이상 켜져 있지 않으면
+    백업에 시간을 준다. 보충 백업의 업로드가 오류를 내면 `CNPGBackupFailed`가 발생한다.
+    플러그인 v0.16.0은 `backupCmd.Take`가 오류를 낼 때만 실패 시각을 기록한다. instance manager 재시작 뒤 CNPG가 `failed`로
+    표시한 백업은 시리즈를 바꾸지 않으므로 `CNPGBackupStale`만 발생한다(마지막 정상 백업 후 약 27시간). 한계: VM이 한 시간 이상 켜져 있지 않으면
     `Stale`은 발생하지 않는다.
   - *새 클러스터.* `immediate: true`가 생성 직후 첫 백업을 만들고 `NeverSucceeded`는 1시간 기다린다. 플러그인을 켜기 전부터
     있던 클러스터는 다음 정기 실행까지 이 경보가 날 수 있다.
@@ -417,9 +419,9 @@ Date를 읽고 미래 heartbeat/시차를 거부해야 한다. 별도 승인된 
 디렉터리 `docs/runbooks/`(+ `-ko`)에 이슈에 나열된 장애마다 한 페이지를 둔다. 각 페이지에는 증상과 알림, 처음 수행할 읽기 전용 확인 세 가지, 안전한 완화 조치, 에스컬레이션 시점, 사후 로그 항목(`mistakes-log.md`에 기록)을 담는다. 페이지: Kafka 랙, 커넥터 장애, Flink 잡 장애(훅 재제출 경로와 JobManager 재시작 시 잡 손실 포함, [업그레이드 절차](upgrade-rollback-procedures-ko.md) G1/G2 참고), Trino 포화, CNPG 장애와 실패한 백업, 오브젝트 스토리지 용량, Keycloak/LDAP 장애, ArgoCD 드리프트. 알림 어노테이션에 `runbook_url`을 넣는다.
 
 페이지가 없던 두 항목은 작성했다: [CNPG 장애](runbooks/cnpg-failure-ko.md)(`postgres-main`, `manager-db`)와
-[Trino 포화](runbooks/trino-saturation-ko.md). 둘 다 라이브 클러스터에서 실행한 적이 없다. 후속: 이 런북을 가리키는
-알림 어노테이션은 아직 없고(예를 들어 `WalArchiveBacklog`의 `runbook_url` 변경은 차트 변경이다), base backup 실패·노후
-알림과 Trino 알림은 여전히 없다.
+[Trino 포화](runbooks/trino-saturation-ko.md). 둘 다 라이브 클러스터에서 실행한 적이 없다. CNPG 백업·DB 경보(D-ALERT-37)는 CNPG 장애
+런북을 가리킨다. 후속: 이 런북들과 관련된 다른 알림은 가리키지 않고(예를 들어 `WalArchiveBacklog`의 `runbook_url` 변경은
+차트 변경이다), Trino 알림은 여전히 없다.
 
 ### 4.6 주기적 상태 리포트
 

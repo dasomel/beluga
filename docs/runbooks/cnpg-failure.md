@@ -120,8 +120,8 @@ kubectl -n $NS get objectstore.barmancloud.cnpg.io $C-backups -o jsonpath='{.sta
 Read the recovery window from the ObjectStore: with the plugin the Cluster's `firstRecoverabilityPoint` stays empty.
 The backup alerts read the plugin's last completed and last failed times
 ([D-ALERT-37](../monitoring-alerting-coverage.md#cnpg-backup-and-database-alerts-2026-12-23-5); not yet verified live).
-Check the Backup objects for a phase other than `completed`, including a backup that hangs: that shows only as
-`CNPGBackupStale`.
+Check the Backup objects for a phase other than `completed`, including a backup that hangs, or one marked `failed`
+after an instance-manager restart: neither updates the failed time, so they show only as `CNPGBackupStale`.
 
 If the instance answers, short queries only (do not start heavy tools inside the pod; `manager-db` has a 512Mi limit and
 `postgres-main` has been OOM-killed under load before):

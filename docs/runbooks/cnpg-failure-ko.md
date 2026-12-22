@@ -117,10 +117,11 @@ kubectl -n $NS get backup.postgresql.cnpg.io
 kubectl -n $NS get objectstore.barmancloud.cnpg.io $C-backups -o jsonpath='{.status.serverRecoveryWindow}{"\n"}'
 ```
 
-복구 구간은 ObjectStore에서 읽는다. 플러그인을 쓰면 Cluster의 `firstRecoverabilityPoint`는 비어 있다. 가장 최근
+복구 구간은 ObjectStore에서 읽는다. 플러그인을 쓰면 Cluster의 `firstRecoverabilityPoint`는 비어 있다.
 백업 경보는 플러그인의 마지막 완료·실패 시각을 읽는다
 ([D-ALERT-37](../monitoring-alerting-coverage-ko.md#cnpg-백업db-경보-2026-12-23-5); 라이브 미검증). Backup 객체에서
-`completed`가 아닌 phase를 확인한다. 멈춘 백업은 `CNPGBackupStale`로만 드러난다.
+`completed`가 아닌 phase를 확인한다. 멈춘 백업과 instance manager 재시작 뒤 `failed`로
+표시된 백업은 실패 시각을 갱신하지 않으므로 `CNPGBackupStale`로만 드러난다.
 
 인스턴스가 응답하면 짧은 쿼리만 실행한다(파드 안에서 무거운 도구를 띄우지 않는다. `manager-db`의 limit은 512Mi이고,
 `postgres-main`은 부하에서 OOM 종료된 적이 있다).

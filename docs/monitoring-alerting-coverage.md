@@ -25,8 +25,10 @@
     means never and is not treated as an age.
   - *VM switched off (laptop).* After a boot past the schedule, `Stale` is true and correct. CNPG 1.30.2 creates a
     backup as soon as the next run time after `lastCheckTime` is past (read in
-    `scheduledbackup_controller.go`, not exercised), so `for: 1h` leaves time for start-up and that run. A failed
-    catch-up raises `CNPGBackupFailed`. Limit: if the VM never stays up for an hour, `Stale` never fires.
+    `scheduledbackup_controller.go`, not exercised), so `for: 1h` leaves time for start-up and that run. A catch-up whose
+    upload errors raises `CNPGBackupFailed`: plugin v0.16.0 sets the failed timestamp only when `backupCmd.Take`
+    errors. A backup that CNPG marks `failed` after an instance-manager restart leaves the series untouched, so only
+    `CNPGBackupStale` fires (about 27h after the last good backup). Limit: if the VM never stays up for an hour, `Stale` never fires.
   - *Fresh cluster.* `immediate: true` takes the first backup at creation; `NeverSucceeded` waits 1h. A cluster that
     existed before the plugin was enabled can show it until the next scheduled run.
   - *Per cluster by name.* `absent()` needs the two cluster names; a new CNPG cluster has to be added to the rules, the
@@ -440,8 +442,9 @@ Directory `docs/runbooks/` (+ `-ko`), one page per issue-listed failure, each wi
 
 Written so far for the two pages that had none: [CNPG failure](runbooks/cnpg-failure.md) (`postgres-main` and
 `manager-db`) and [Trino saturation](runbooks/trino-saturation.md). Neither has been exercised on a live cluster.
-Follow-up: no alert annotation points at them yet (changing `runbook_url`, for example on `WalArchiveBacklog`, is a
-chart change), and there is still no alert for failed or stale base backups and no Trino alert.
+The CNPG backup and database alerts (D-ALERT-37) link the CNPG failure page. Follow-up: other alerts that concern
+these pages do not (changing `runbook_url`, for example on `WalArchiveBacklog`, is a chart change), and there is still
+no Trino alert.
 
 ### 4.6 Periodic health report
 
