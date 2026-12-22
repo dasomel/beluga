@@ -51,6 +51,13 @@ test("골든 출력과 일치한다", () => {
   expect(compileRego(decl)).toBe(expected);
 });
 
+test("partial 마스크는 2자 이하 값을 통째로 가린다 (실행 검증은 tests/test_trino_mask_e2e.py)", () => {
+  const rego = compileRego({ ...decl, resources: decl.resources.map((r) => ({
+    ...r, grants: r.grants.map((g) => (g.columnMask ? { ...g, columnMask: { email: "partial" as const } } : g)),
+  })) });
+  expect(rego).toContain(`"if(length(email) <= 2, '***', concat(substr(email, 1, 2), '***'))"`);
+});
+
 test("결정론적이다 — 두 번 호출해도 같다", () => {
   expect(compileRego(decl)).toBe(compileRego(decl));
 });

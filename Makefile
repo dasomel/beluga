@@ -120,6 +120,7 @@ validate:
 	python3 tests/test_operator_workload_security_context.py
 	python3 tests/test_opensearch_pvc.py
 	python3 tests/test_trino_opa_policy.py
+	python3 tests/test_trino_mask_e2e.py
 	python3 tests/test_kafka_tls_listener.py
 	python3 tests/test_kafka_tls_negative.py
 	python3 tests/test_flink_sql_submit_guard.py

@@ -28,6 +28,15 @@ recommendation). The rest of this document is the original proposal, kept as the
 | G7 / task 7 (edges) | D-PII-4 | Declared table-level edges must equal the edges derived from the Flink SQL files, the dbt models and the Debezium connector JSON (exact equality; unparsed constructs fail closed); see below for what stays open. |
 | G3 (live) / task 3 | D-PII-7 | `tests/49-new-table-default-deny.sh` (opt-in, `NEW_TABLE_DENY=1`; logic in `scripts/ops/new_table_deny_probe.py`). svc-dbt, whose `transformers` schema grant allows CreateTable/Insert/Select/Drop on `silver_shop`, creates a uniquely named table `iceberg.silver_shop.zz_probe_new_table_<epoch>_<hex>`, inserts one row and reads it back (positive control, so a later denial is not a missing table). `beluga-analyst`, `beluga-engineer` and `beluga-admin` each first read the declared `silver_shop.orders` (proves token, groups claim and query path), then `SELECT` and `count(*)` on the new table must return `PERMISSION_DENIED` whose `Access Denied:` message names that table; a table-not-found, HTTP 401/403, a denial about something else or any row fails. The EXIT trap drops the table as svc-dbt and checks `information_schema` no longer lists it, else prints `MANUAL CLEANUP REQUIRED` with the name. Not asserted: hiding the name from analysts, because `FilterTables` is catalog-wide (D5); the script prints the observation. Opt-in because it writes to the dbt-owned schema and needs it from a dbt run (like tests 33/34), so it is not on the default release path. |
 
+**Mask execution in a real engine (D-PII-8).** `tests/test_trino_mask_e2e.py` (in `make validate`; needs Docker, skips without it outside CI) compiles `tests/fixtures/trino-mask` with the real policy compiler and runs the queries in the chart's Trino and OPA images, with the chart's OPA URIs and a memory catalog named `iceberg`:
+
+- analyst: `hash` returns the upper-case SHA-256 hex of the UTF-8 value (computed independently), `null` returns NULL (string and integer columns), NULL input stays NULL, and predicates see only masked values; engineer: raw values; an undeclared table is denied to both.
+- The `hash` expression `to_hex(sha256(cast(col as varbinary)))` runs on Trino 484, so it is unchanged (a concern that Trino cannot cast varchar to varbinary did not reproduce).
+- `partial` returned values of 1-2 characters whole (for example a two-syllable name); it now returns `***` for them. Longer values still reveal their 2-character prefix.
+- Fail-closed limits, asserted by the test: a `hash` mask on a `varchar(n)` column fails every query on that table, including ones that do not select the column (Trino requires the mask to have the column's type; the Iceberg catalog has no bounded varchar). A `hash` mask on an integer column fails with a cast error. The compiler does not know column types, so it does not reject either declaration.
+
+Evidence grade: container end-to-end with a memory catalog and Trino's file group provider. Not shown: the Iceberg connector, OIDC group claims, or a live cluster. No deployed grant declares a mask (D3).
+
 **Propagation rule (D-PII-3).** Lineage nodes are registry tables and `transport_sources` (Kafka topics, Flink jobs).
 Each node is classified, so the rule is checked per edge and therefore holds transitively:
 
@@ -80,7 +89,7 @@ Real registry: `lake.customers` is `pii` (from `public.customers` through `cdc.s
 `declassified_by` is needed or present. The D-DBT-17 note in `resources.yaml` agrees: silver keeps only the opaque
 `customer_id`, which is `internal` in every customers table.
 
-Evidence grade: static and policy-engine (OPA) evaluation. Not shown: masking through a live Trino
+Evidence grade: static and policy-engine (OPA) evaluation; masks are also executed in containers (D-PII-8). Not shown: masking through a live Trino
 query, which needs a masked grant (D3) and is out of scope until an owner approves one. Live test 07
 still asserts the analyst denial on `lake.customers`. The new-table claim has a live test (D-PII-7,
 `tests/49`, opt-in because it writes a scratch table); when it was added, only its structure was checked
@@ -214,7 +223,7 @@ Keep `internal | pii` as the supported values (they are what the registry enforc
 ### 4.3 Masked access for analysts (one demonstrator, opt-in)
 
 - Not a default. Today analysts have **no** access to `lake.customers`; masked access is an additional grant, only if the owner approves (D3). If approved, add to `lake.customers` a grant for `analysts` with `privileges: [select]` and `columnMask` for **every** registry-`pii` column (`name`, `email`, `city`), using the compiler's existing mask kinds. Because the compiler only requires masking of `sensitiveColumns`, `sensitiveColumns` must first be extended to `[name, email, city]` (G1).
-- Mask kind per column is an owner decision (D4). Judgement, not an upstream recommendation (**no official recommendation** found): `hash` keeps joinability but is a deterministic hash of low-entropy values and can be reversed by dictionary guessing; `null` is the safest default; `partial` (`substr(col,1,2)||'***'`) still reveals a prefix.
+- Mask kind per column is an owner decision (D4). Judgement, not an upstream recommendation (**no official recommendation** found): `hash` keeps joinability but is a deterministic hash of low-entropy values and can be reversed by dictionary guessing; `null` is the safest default; `partial` (`substr(col,1,2)||'***'`, or `***` for values of 2 characters or fewer) still reveals a prefix.
 - `engineers` keep `allowUnmasked: true` and the compiler already exempts them from the analyst mask (`rego.ts:104-138`).
 - The Trino-only limit (2.4) means a masked grant is **Trino-only**: a table with a masked analyst grant must not be exposed to a human through any engine that cannot apply the mask.
 

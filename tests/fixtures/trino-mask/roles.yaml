@@ -1,0 +1,5 @@
+# Fixture for tests/test_trino_mask_e2e.py only; never deployed. Real grants live in policies/.
+roles:
+  - name: analysts
+  - name: engineers
+    includes: [analysts]
