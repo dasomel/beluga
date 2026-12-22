@@ -1512,7 +1512,7 @@ class ProvenanceClosureTests(Fixture):
         """A tree holding copies of exactly the repository's dependency lock files (stands in for the checkout)."""
         root = self.tmp / "deps"
         rels = [rel for rel, _kind in self.quarantine.dependency_lock_files(ROOT)]
-        rels.append("scripts/ci/bootstrap-upstream-images.yaml")
+        rels += ["scripts/ci/bootstrap-upstream-images.yaml", "images/flink/Dockerfile", "configs/cluster.env"]
         for rel in rels:
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / rel, root / rel)
@@ -1878,6 +1878,228 @@ class ProvenanceClosureTests(Fixture):
         self.assertLess(names.index("Install PyYAML"), check)
         self.assertLess(names.index("Download Trivy reports of the verified SAST run"), check)
         self.assertLess(check, names.index("Hand Trivy reports to the release job"))
+
+
+class UpstreamImageTests(Fixture):
+    """#666: every image a locked upstream artifact declares is a container component, and verify recomputes the set."""
+
+    INVENTORY = "scripts/ci/bootstrap-upstream-images.yaml"
+    quarantine = ProvenanceClosureTests.quarantine
+    lock_copy = ProvenanceClosureTests.lock_copy
+    sbom_of = ProvenanceClosureTests.sbom_of
+    write_sbom = ProvenanceClosureTests.write_sbom
+
+    def declared(self):
+        """Read the real inventory independently of the generator: reference -> artifacts not behind an overlay."""
+        import yaml
+        out = {}
+        for entry in yaml.safe_load((ROOT / self.INVENTORY).read_text(encoding="utf-8"))["artifacts"]:
+            if not entry.get("overridden_by"):
+                for ref in entry["images"]:
+                    out.setdefault(ref, set()).add(entry["url"])
+        return out
+
+    @staticmethod
+    def props(comp, name):
+        return [p["value"] for p in comp["properties"] if p["name"] == name]
+
+    def by_reference(self, bom):
+        return {self.props(c, "beluga:image-reference")[0]: c for c in bom["components"]
+                if self.props(c, "beluga:upstream-declared-by")}
+
+    def real_bom(self, root=ROOT):
+        return sbom.build_bom("v1.2.3", COMMIT, self.versions, self.policy, RENDERED, dependency_root=root)
+
+    def edit_inventory(self, root, edit):
+        import yaml
+        path = root / self.INVENTORY
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        edit(data)
+        path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    def test_components_equal_the_inventory_minus_overrides(self):
+        declared = self.declared()
+        shipped = self.by_reference(self.real_bom())
+        self.assertEqual(set(shipped), set(declared))
+        for ref, comp in shipped.items():
+            with self.subTest(ref=ref):
+                self.assertEqual(comp["type"], "container")
+                self.assertEqual(comp["bom-ref"], "upstream-image:" + ref)
+                self.assertEqual(self.props(comp, "beluga:upstream-declared-by"), sorted(declared[ref]))
+                self.assertIn("not evidence that it is deployed", self.props(comp, "beluga:upstream-declaration")[0])
+                if "@" in ref:
+                    digest = ref.split("@", 1)[1]
+                    self.assertEqual(comp["hashes"], [{"alg": "SHA-256", "content": digest[7:]}])
+                    self.assertEqual(self.props(comp, "beluga:image-pinning"), ["digest"])
+                else:
+                    self.assertNotIn("hashes", comp)
+                    self.assertEqual(self.props(comp, "beluga:image-digest"), [])
+                    self.assertEqual(self.props(comp, "beluga:image-pinning"), ["tag-only"])
+        self.assertTrue(any("@" in ref for ref in shipped) and any("@" not in ref for ref in shipped))
+
+    def test_reference_already_a_component_is_annotated_not_duplicated(self):
+        root = self.lock_copy()
+        both = ["quay.io/x/app:1.2.3", "python:3@sha256:" + "c" * 64]  # rendered chart / VERSIONS.md record
+        self.edit_inventory(root, lambda d: d["artifacts"][0]["images"].extend(both))
+        bom = self.real_bom(root)
+        refs = [r for c in bom["components"] for r in self.props(c, "beluga:image-reference")]
+        shipped = self.by_reference(bom)
+        self.assertEqual(shipped[both[0]]["bom-ref"], "image:" + both[0])  # rendered wins over the VERSIONS.md pin
+        self.assertEqual(shipped[both[1]]["bom-ref"], "image-pin:" + both[1])
+        self.assertNotIn("upstream-image:" + both[0], [c["bom-ref"] for c in bom["components"]])
+        self.assertEqual(refs.count(both[1]), 1)
+        bundle.check_component_set(bom, sbom, self.versions, self.policy, root)
+
+    def test_order_does_not_depend_on_the_inventory_order(self):
+        root = self.lock_copy()
+        first = self.real_bom(root)
+        def reverse(data):
+            data["artifacts"].reverse()
+            for entry in data["artifacts"]:
+                entry["images"] = list(reversed(entry["images"]))
+        self.edit_inventory(root, reverse)
+        second = self.real_bom(root)
+        pick = lambda bom: [c for c in bom["components"] if self.props(c, "beluga:upstream-declared-by")]
+        self.assertEqual(pick(first), pick(second))
+
+    def test_missing_extra_or_altered_component_fails_verify(self):
+        self.build(rendered=RENDERED + "    - image: quay.io/strimzi/operator:1.3.1\n")  # already a component
+        self.verify(self.out)
+        original = self.sbom_of()
+        tag_only = next(r for r in sorted(self.declared()) if "@" not in r and r.startswith("quay.io/jetstack/"))
+        pinned = next(r for r in sorted(self.declared()) if "@" in r)
+        ref = "upstream-image:" + tag_only
+        merged = "image:quay.io/strimzi/operator:1.3.1"
+
+        def comp(bom, bom_ref):
+            return next(c for c in bom["components"] if c["bom-ref"] == bom_ref)
+
+        def drop_annotation(bom):
+            comp(bom, merged)["properties"] = [p for p in comp(bom, merged)["properties"]
+                                               if not p["name"].startswith("beluga:upstream-")]
+
+        def extra(bom):
+            clone = json.loads(json.dumps(comp(bom, ref)).replace(tag_only, "quay.io/extra/image:1"))
+            bom["components"].append(clone)
+
+        cases = {
+            "removed": (lambda b: b["components"].remove(comp(b, ref)), r"missing \['" + re.escape(ref)),
+            "added": (extra, r"unexpected \['upstream-image:quay.io/extra/image:1"),
+            "renamed": (lambda b: comp(b, ref).update(version="9.9.9"), r"differing \['" + re.escape(ref)),
+            "source artifact altered": (
+                lambda b: next(p for p in comp(b, ref)["properties"]
+                               if p["name"] == "beluga:upstream-declared-by").update(value="https://example.org/x"),
+                r"differing \['" + re.escape(ref)),
+            "invented digest": (
+                lambda b: comp(b, ref).update(hashes=[{"alg": "SHA-256", "content": "e" * 64}]),
+                "hashes do not match its digest"),
+            "digest dropped": (lambda b: comp(b, "upstream-image:" + pinned).pop("hashes"),
+                               "hashes do not match its digest"),
+            "merged annotation removed": (drop_annotation, r"differing \['" + re.escape(merged)),
+            "merged component removed": (lambda b: b["components"].remove(comp(b, merged)),
+                                         r"missing \['upstream-image:quay.io/strimzi/operator"),
+        }
+        for label, (edit, message) in cases.items():
+            with self.subTest(label=label):
+                bom = json.loads(json.dumps(original))
+                edit(bom)
+                self.write_sbom(bom)
+                with self.assertRaisesRegex(bundle.EvidenceError, message):
+                    self.verify(self.out)
+
+    def test_missing_empty_or_malformed_inventory_fails(self):
+        self.build()
+        import yaml
+        real = (ROOT / self.INVENTORY).read_text(encoding="utf-8")
+        data = yaml.safe_load(real)
+        untagged = json.loads(json.dumps(data))
+        untagged["artifacts"][0]["images"].append("quay.io/x/untagged")
+        bad_digest = json.loads(json.dumps(data))
+        bad_digest["artifacts"][0]["images"].append("quay.io/x/app@sha256:abc")
+        no_images = json.loads(json.dumps(data))
+        for entry in no_images["artifacts"]:
+            entry["images"] = []
+        unhashable = json.loads(json.dumps(data))
+        unhashable["artifacts"][0]["url"] = ["x"]
+        stale = json.loads(json.dumps(data))
+        stale["artifacts"][0]["sha256"] = "0" * 64
+        partial = {"artifacts": data["artifacts"][1:]}
+        cases = {"missing": None, "empty file": "", "empty list": "artifacts: []\n", "not yaml": "artifacts: [\n",
+                 "not a mapping": "- a\n", "untagged": json.dumps(untagged), "bad digest": json.dumps(bad_digest),
+                 "no images": json.dumps(no_images), "unhashable url": json.dumps(unhashable),
+                 "stale sha256": json.dumps(stale), "lock entry not listed": json.dumps(partial)}
+        for label, text in cases.items():
+            with self.subTest(label=label):
+                root = self.lock_copy()
+                path = root / self.INVENTORY
+                if text is None:
+                    path.unlink()
+                else:
+                    path.write_text(text, encoding="utf-8")
+                with self.assertRaisesRegex(sbom.SbomError, "bootstrap-upstream-images|untagged|digest|tag or digest"):
+                    sbom.upstream_image_declarations(root)
+                with self.assertRaises(bundle.EvidenceError):
+                    bundle.check_component_set(self.sbom_of(), sbom, self.versions, self.policy, root)
+
+    def test_any_component_outside_the_regenerated_set_fails_verify(self):
+        self.build()
+        original = self.sbom_of()
+        speaker = "upstream-image:quay.io/metallb/speaker:v0.16.2"
+        ref = "quay.io/metallb/speaker:v0.16.2@sha256:" + "a" * 64
+        inventory = {"name": "beluga:source", "value": self.INVENTORY}
+        helm = {"name": "beluga:source", "value": "helm-template"}
+
+        def forged(sources, bom_ref="x:1"):
+            return {"type": "container", "bom-ref": bom_ref, "name": "quay.io/metallb/speaker", "version": "v0.16.2",
+                    "hashes": [{"alg": "SHA-256", "content": "a" * 64}],
+                    "properties": [{"name": "beluga:image-reference", "value": ref},
+                                   {"name": "beluga:image-digest", "value": "sha256:" + "a" * 64},
+                                   {"name": "beluga:image-pinning", "value": "digest"}, *sources]}
+
+        def comp(bom, bom_ref):
+            return next(c for c in bom["components"] if c["bom-ref"] == bom_ref)
+
+        def add(component):
+            return lambda bom: bom["components"].append(component)
+
+        cases = {
+            "inventory source": add(forged([inventory])),
+            "no source": add(forged([])),
+            "unknown source": add(forged([{"name": "beluga:source", "value": "elsewhere"}])),
+            "source with whitespace": add(forged([{"name": "beluga:source", "value": " " + self.INVENTORY}])),
+            "source case variant": add(forged([{"name": "beluga:source", "value": self.INVENTORY.upper()}])),
+            "mixed sources, inventory first": add(forged([inventory, helm])),
+            "mixed sources, inventory last": add(forged([helm, inventory])),
+            "duplicated source": lambda b: comp(b, speaker)["properties"].append(dict(inventory)),
+            "duplicate bom-ref": add(forged([inventory], speaker)),
+            "renamed real component": lambda b: comp(b, speaker).update({"bom-ref": "x:2", "name": "evil/name"}),
+            "nested component": lambda b: next(c for c in b["components"] if c["bom-ref"].startswith("image:")
+                                               ).update(components=[forged([inventory])]),
+            "annotation on a non-image component": lambda b: next(
+                c for c in b["components"] if c["bom-ref"].startswith("lock-file:"))["properties"].append(
+                    {"name": "beluga:upstream-declared-by", "value": "https://example.org/x"}),
+            "forged library": add({"type": "library", "bom-ref": "pypi:evil@1:x", "name": "evil", "version": "1",
+                                   "properties": [{"name": "beluga:source", "value": "requirements-ci.txt"}]}),
+        }
+        for label, edit in cases.items():
+            with self.subTest(label=label):
+                bom = json.loads(json.dumps(original))
+                edit(bom)
+                self.write_sbom(bom)
+                with self.assertRaises(bundle.EvidenceError):
+                    self.verify(self.out)
+        self.write_sbom(original)
+        self.verify(self.out)
+
+    def test_duplicate_inventory_key_fails(self):
+        root = self.lock_copy()
+        path = root / self.INVENTORY
+        text = path.read_text(encoding="utf-8")
+        anchor = "      - quay.io/frrouting/frr:10.6.2\n"
+        self.assertEqual(text.count(anchor), 1)
+        path.write_text(text.replace(anchor, anchor + "    images: []\n"), encoding="utf-8")
+        with self.assertRaisesRegex(sbom.SbomError, "duplicate key 'images'"):
+            sbom.upstream_image_declarations(root)
 
 
 if __name__ == "__main__":

@@ -13,6 +13,11 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- **gitops:** the release SBOM now lists the container images declared by the locked upstream artifacts (#666, #103):
+  one component per reference of `scripts/ci/bootstrap-upstream-images.yaml` (overlay-replaced entries left out), or an
+  annotation on the component that already has it; tag-only references carry no hash, and `verify` rejects a missing,
+  extra or altered one. A declaration is not evidence of deployment; no package contents or vulnerability coverage.
+  Static and local evidence only until the next release tag.
 - **lake:** the source-onboarding preflight (`check-source-onboarding.py`, in `make validate`, #71) now fails when
   `sources/shop/shop-cdc.json` disagrees with the authoritative registry `policies/data-standards.yaml`: missing entry,
   owner, steward (optional new manifest field), table and column classification, column set, retention and freshness.

@@ -1178,6 +1178,25 @@
     29개 — 그 인벤토리 파일은 잠금으로만 묶임)은 다루지 않는다. 태그만 있는 `VERSIONS.md` 이미지 4개는 그대로다(고정은
     소유자 결정). 검증에는 릴리스 커밋의 Git 체크아웃이 필요하다: Git이 없으면 잠금 목록이 디렉터리 순회로 바뀌어
     추적되지 않는 파일도 찾고 실패한다.
+- **SBOM: 잠긴 업스트림 아티팩트가 선언한 이미지(#666, #103 참조):**
+  - *SBOM:* `generate_sbom.py`는 `scripts/ci/bootstrap-upstream-images.yaml`의 모든 이미지 참조를 `container` 구성요소
+    `upstream-image:<ref>`로 추가한다. `overridden_by`가 있는 항목의 참조는 제외한다(다른 항목도 선언한 참조는 남는다).
+    이미 컨테이너 구성요소인 참조(렌더된 차트, 없으면 `VERSIONS.md` 고정, 문자열이 정확히 같아야 함)는 다시 나열하지
+    않고 주석만 붙인다. 두 형태 모두 아티팩트 URL마다 `beluga:upstream-declared-by` 하나와
+    `beluga:upstream-declaration`을 가진다: 잠긴 업스트림 아티팩트가 선언했다는 뜻이며 배포된다는 증거가 **아니다**
+    (ACME 솔버나 오퍼레이터 맵의 다른 Kafka 버전처럼 실행되지 않는 참조가 있다). 태그만 있는 참조는
+    `beluga:image-pinning: tag-only`로 표시하고 해시가 없다(주석이 붙은 구성요소는 자기 필드를 유지하며, 태그만
+    있다는 것은 해시가 없는 것으로 보인다). 인벤토리는 업스트림 잠금에 대한 D-UPS-17 규칙을 통과해야 하며, 없거나
+    비었거나 형식이 잘못되면 생성이 실패한다.
+  - *검증:* `evidence_bundle.py verify`는 생성기와 같은 코드로 릴리스 체크아웃에서 구성요소 목록을 다시 만들고 일대일,
+    필드 단위의 일치를 요구한다. 어떤 `beluga:source`를 주장하든(없든) 구성요소나 주석이 빠지거나 더해지거나 바뀌면
+    실패한다(차트 외의 다른 구성요소도 포함). 예외 하나: 차트가 어떤 이미지를 렌더하는지는 다시 계산하지 않으므로,
+    해당 참조에 대해 생성기가 만드는 것과 정확히 같은 `image:<ref>` 구성요소를 더하거나 빼면 통과한다(이전과 동일).
+    구성요소 목록만 대상이며 CycloneDX의 다른 섹션은 아니다. 인벤토리의 중복 키는 실패한다.
+  - *증명하지 않는 것:* 인벤토리는 각 아티팩트의 SHA-256에 묶인, 사람이 검토한 기록이며 CI가 아티팩트 바이트에서 다시
+    추출하지 않는다. 태그만 있는 참조는 이미지 내용을 고정하지 않는다. 어떤 이미지의 패키지 수준 내용도 나열하지 않고
+    취약점을 검사하지도 않으므로 인수 기준 4는 부분(Partial)으로 남는다. 인벤토리에 없는, 오퍼레이터나 k3s가 내려받는
+    이미지와 Vagrant 박스 내부는 나열하지 않는다. 정적·로컬 증거뿐이며 첫 실사용은 다음 릴리스 태그다.
 
 - **D-UPS-28, 명시적 CI 러너 라벨과 Node 메이저(#103 인수 기준 1, 2026-12-14):** 떠다니던 CI 러너 라벨을 명시적으로
   만들고 Node를 명시적 메이저로 유지한다. 컴포넌트·차트·이미지 변경은 없다.
@@ -1265,7 +1284,7 @@
     위에서 빌드된다: CI 고정은 `actions/node-versions` 기준 14일 규칙을 따르고, 이미지 태그는 3.4절에 기록한 보안 수정
     예외다. 다음 CI 고정값 상향이 둘을 맞춘다.
 
-**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13·D-UPS-15·D-UPS-16·D-UPS-17·D-UPS-18·D-UPS-19·D-UPS-20·D-UPS-21·D-UPS-22·D-UPS-23·D-UPS-24·D-UPS-25·D-UPS-26·D-UPS-27·D-UPS-28·D10 이후): 고정된 버전이 침해되었는지 여부(D-UPS-26 격리 게이트는 사람이 추가한 항목만 강제)와 스캔하는 어떤 잠금도 나열하지 않는 의존성, digest 고정된 차트 이미지·Dockerfile 베이스·부트스트랩 이미지의 바이트(저장소 게이트는 배포 digest, Dockerfile 베이스 digest, 부트스트랩 이미지 digest를 `VERSIONS.md` 기록에 묶지만 이미지 바이트를 가져오지는 않음), SHA-256으로 잠긴 업스트림 매니페스트·차트·k3s 바이너리 안의 배포되는 태그만 있는 이미지 29개(나열 31개 중 2개는 Barman 오버레이가 digest로 대체; 인벤토리만 있고 고정 안 됨: 소유자 결정 D9),
+**여전히 저장소 코드로 검증하지 않는 것**(D-UPS-8·D-UPS-9·D-UPS-10·D-UPS-13·D-UPS-15·D-UPS-16·D-UPS-17·D-UPS-18·D-UPS-19·D-UPS-20·D-UPS-21·D-UPS-22·D-UPS-23·D-UPS-24·D-UPS-25·D-UPS-26·D-UPS-27·D-UPS-28·D10 이후): 고정된 버전이 침해되었는지 여부(D-UPS-26 격리 게이트는 사람이 추가한 항목만 강제)와 스캔하는 어떤 잠금도 나열하지 않는 의존성, digest 고정된 차트 이미지·Dockerfile 베이스·부트스트랩 이미지의 바이트(저장소 게이트는 배포 digest, Dockerfile 베이스 digest, 부트스트랩 이미지 digest를 `VERSIONS.md` 기록에 묶지만 이미지 바이트를 가져오지는 않음), SHA-256으로 잠긴 업스트림 매니페스트·차트·k3s 바이너리 안의 배포되는 태그만 있는 이미지(현재 개수는 `make validate`가 출력; 인벤토리만 있고 고정 안 됨: 소유자 결정 D9),
 apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증). Vagrant 박스는 고정되었고 `scripts/up.sh` 사전 점검이 잠금과 대조한다(D-UPS-13). Vagrant 자체는 카탈로그 checksum을 검증한다.
 
 **다음 단계(이번 범위 밖):**
@@ -1288,7 +1307,7 @@ apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증
 8. **D-UPS-17 완료(#103):** 부트스트랩 텍스트의 이미지 참조 4개(`busybox:1.36` 점검과 fsync 하네스는 버전 변경 없이
    고정, Barman 플러그인·사이드카 digest는 잠금 기록으로 옮김)가 파일별 `VERSIONS.md` 기록과 같아야 하고, SHA-256으로
    잠긴 모든 업스트림 아티팩트에 그 SHA-256에 묶인 검토된 이미지 인벤토리가 있다(위 D-UPS-17 항목 참고). 그 아티팩트
-   안의 배포되는 태그만 있는 이미지 29개(나열 31개, 2개는 Barman 오버레이가 대체) 고정은 D9다.
+   안의 배포되는 태그만 있는 이미지 고정은 D9다.
 9. **D-UPS-18 완료(#103):** 저장소 빌드 호출은 `FROM`이 확장하는 `ARG`를 고정된 기본값으로만 넘길 수 있고(빌드 컨텍스트,
    `BUILDKIT_SYNTAX`, `--build-arg-file`, stdin·Compose 인라인 Dockerfile, bake는 fail closed), Dockerfile로 파싱되는 모든
    파일은 이름과 관계없이 베이스 잠금을 받고, 인라인 Dockerfile 줄은 fail closed이며, 인식된 모든 빌드는 베이스 잠금이
@@ -1418,8 +1437,8 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 | 모든 릴리스 입력이 불변이며 감사 가능하다 | **부분(Partial)** | 불변이며 기록됨: 매니페스트 11개, jar 4개, Helm 차트 3개, CI PyYAML, SHA 고정 actions, D-UPS-8 런타임 Python 잠금 4개, 이전에 태그만 있던 차트 이미지 저장소 18개(D-UPS-10). D-UPS-28부터 CI 러너 라벨(`ubuntu-26.04`)이 명시적이고 게이트로 검사되며, D10(2026-12-14 소유자 승인)부터 block 모드 Node 잡 4개에서 Node가 `22.23.5`로 정확히 고정되고 그 잡들이 다운로드용 `release-assets.githubusercontent.com:443`을 허용하므로 Node 패치가 더 이상 이미지를 따라 떠다니지 않음. 불변이 아님: 고정 라벨 뒤의 호스티드 러너 이미지 내용(GitHub이 대략 매주 갱신). Vagrant 박스는 정확한 버전과 `.box` SHA-256으로 고정됨(D-UPS-13) |
 | 의존성 무결성 불일치가 CI를 실패시킨다 | **부분(Partial)** | 매니페스트 불일치는 픽스처로 오프라인 테스트됨(G15), 원격 Helm 차트 참조는 게이트가 거부함. Flink jar(D-UPS-14): 실제 해시 불일치는 `images/flink/**`를 바꾸는 PR에서 이미지 빌드가 빌드 시점에 실패시킴(Flink Image 워크플로, 경로 필터); 모든 PR에서 `make validate`가 Dockerfile을 fail-closed 형태(다운로드마다 해시 줄 하나, 같은 `set -e` `RUN`에서 다운로드 뒤 `sha256sum -c`, 무력화 없음)와 파일 허용 목록(`ARG`·`LABEL`·`USER`·검증 다운로드 `RUN`만 있는 digest 고정 단일 스테이지, 그래서 검사 앞에 실행되거나 뒤에 쓰는 것이 없음)으로 묶고, 오프라인 테스트가 jar를 바꿔치기해 검사가 실패함을 보임. 이미지(D-UPS-15): 모든 PR에서 부트스트랩 루트 진입점에서 닿는 모든 Application의 자체 `valueFiles`(Vagrant 기본, full 프로파일, Kakao; ArgoCD 디렉터리·Kustomize 의미로 추적)로 렌더한 배포 이미지 참조 26개 각각이 `VERSIONS.md`에 고정된 digest를 정확히 가져야 하며, 테스트가 차트 값·템플릿·DAG·values 오버레이(`values-kakao.yaml`, `gitops/values/*`)·`VERSIONS.md`의 digest를 바꿔 게이트가 실패함을 보임. Dockerfile 베이스(D-UPS-16): Dockerfile 5개의 외부 베이스 7개 각각이 `VERSIONS.md`의 Dockerfile별 기록과 같아야 하며, 테스트가 각 digest를 바꿔 실패함을 보임. 남은 것: CI는 이미지 바이트를 가져오지 않음(pull 시 런타임과 BuildKit이 digest와 대조), Flink jar 바이트는 경로 필터 이미지 빌드에서만 대조, 부트스트랩 설치 이미지(Barman 오버레이, 오퍼레이터 매니페스트, `busybox:1.36` DNS 점검)는 digest 잠금 밖 |
 | 악성 패키지나 빌드 스크립트가 제한 없는 CI 이그레스를 쓸 수 없다 | **부분(Partial)** | D-CI-EGRESS-1: 릴리스 외 모든 잡이 허용 목록 밖 이그레스를 차단(G25). 목록은 정적으로 도출했고 잡 자신의 실행으로 처음 검증된다; `release.yml` 목록은 audit 모드 릴리스 실행 두 건에서 가져왔고 block 모드로는 다음 릴리스에서 처음 검증된다. 허용된 호스트(예: `registry.npmjs.org`, `ghcr.io`)로는 여전히 데이터를 내보낼 수 있음 |
-| 빌드 시점 의존성 목록이 릴리스 SBOM에 포함된다 | **부분(Partial)** | D-UPS-11은 업스트림 매니페스트/차트 아카이브 잠금, Flink jar 4개, 런타임 Python 잠금 및 CI requirements를 추가하고, D-UPS-12는 Manager npm 프로덕션 의존성(`manager/package-lock.json`)과 dbt CI 락을 추가한다. 아직 열거하지 않는 것: 이미지 내용/전이 패키지, 설치 프로그램이 내려받는 아티팩트, apt 패키지와 Vagrant 박스 내부(박스 파일 자체는 D-UPS-13부터 열거), npm dev 의존성(`requirements-research.txt`는 릴리스 입력이 아님). D-UPS-27부터 모든 의존성 잠금 파일도 SHA-256으로 묶이고, 모든 `VERSIONS.md` 이미지 고정이 digest를 가진 컨테이너 구성요소다(태그만 있는 이미지 4개는 표시, 해시 없음). |
-| 출처(provenance)가 소스 -> 의존성 집합 -> 빌더 -> 아티팩트 다이제스트를 잇는다 | **부분(Partial)** | D-UPS-27부터(0절): 증명 하나(`subject-path: dist/evidence/*`)가 `SHA256SUMS`와 게시되는 모든 자산을 덮고, 각각 릴리스 워크플로와 태그에 대해 `gh attestation verify`로 검증한다(빌더, 소스); 증명된 SBOM은 모든 의존성 잠금 파일을 SHA-256으로, 모든 `VERSIONS.md` 이미지 고정을 digest로 묶고, `evidence_bundle.py verify`가 릴리스 체크아웃에서 둘 다 다시 계산한다(의존성 집합). 남은 것: 다음 릴리스 태그가 실행할 때까지 정적·로컬 증거뿐; 태그만 있는 `VERSIONS.md` 이미지 4개와 잠긴 업스트림 아티팩트 안의 태그만 있는 이미지 29개에는 digest가 없음; 이미지 내용은 열거하지 않음. 기준선: 증명 대상은 `subject-checksums`로 `SHA256SUMS`에 나열된 파일이었고(`SHA256SUMS` 자체는 아님) 의존성 집합은 없었다 |
+| 빌드 시점 의존성 목록이 릴리스 SBOM에 포함된다 | **부분(Partial)** | D-UPS-11은 업스트림 매니페스트/차트 아카이브 잠금, Flink jar 4개, 런타임 Python 잠금 및 CI requirements를 추가하고, D-UPS-12는 Manager npm 프로덕션 의존성(`manager/package-lock.json`)과 dbt CI 락을 추가한다. 아직 열거하지 않는 것: 이미지 내용/전이 패키지, 설치 프로그램이 내려받는 아티팩트, apt 패키지와 Vagrant 박스 내부(박스 파일 자체는 D-UPS-13부터 열거), npm dev 의존성(`requirements-research.txt`는 릴리스 입력이 아님). D-UPS-27부터 모든 의존성 잠금 파일도 SHA-256으로 묶이고, 모든 `VERSIONS.md` 이미지 고정이 digest를 가진 컨테이너 구성요소다(태그만 있는 이미지 4개는 표시, 해시 없음). #666부터 잠긴 업스트림 아티팩트가 선언한 이미지도 컨테이너 구성요소다(참조만, 태그만 있는 것은 해시 없음; 패키지 내용과 취약점 검사는 없음). |
+| 출처(provenance)가 소스 -> 의존성 집합 -> 빌더 -> 아티팩트 다이제스트를 잇는다 | **부분(Partial)** | D-UPS-27부터(0절): 증명 하나(`subject-path: dist/evidence/*`)가 `SHA256SUMS`와 게시되는 모든 자산을 덮고, 각각 릴리스 워크플로와 태그에 대해 `gh attestation verify`로 검증한다(빌더, 소스); 증명된 SBOM은 모든 의존성 잠금 파일을 SHA-256으로, 모든 `VERSIONS.md` 이미지 고정을 digest로 묶고, `evidence_bundle.py verify`가 릴리스 체크아웃에서 둘 다 다시 계산한다(의존성 집합). 남은 것: 다음 릴리스 태그가 실행할 때까지 정적·로컬 증거뿐; 태그만 있는 `VERSIONS.md` 이미지 4개와 잠긴 업스트림 아티팩트 안의 태그만 있는 이미지에는 digest가 없음; 이미지 내용은 열거하지 않음. 기준선: 증명 대상은 `subject-checksums`로 `SHA256SUMS`에 나열된 파일이었고(`SHA256SUMS` 자체는 아님) 의존성 집합은 없었다 |
 | 침해된 패키지의 롤백이 재현 가능하다 | **부분(Partial)** | D-UPS-26부터(0절): 검토된 격리 목록(`policies/quarantine.yaml`)이 격리된 업스트림 아티팩트·이미지·PyPI·npm 버전이나 액션 SHA의 정확한 고정마다 `make validate`를 실패시키고, `RELEASING-ko.md` "침해된 의존성"이 절차(격리, 고정값 교체, 리뷰, 동기화, `imageID` 확인, 자격 증명 교체)를 준다. 남은 것: 재빌드가 비트 단위로 같지 않고(고정 라벨 뒤의 호스티드 러너 이미지 내용, 어떤 저장소 파일도 열거하지 않는 이미지; 러너 라벨은 D-UPS-28부터, Node 버전은 D10부터 명시적) 항목은 누군가 추가해야 한다. 2026-10-07 기준: 롤백은 `git revert`와 Argo CD 동기화([`RELEASING.md:105-111`](../RELEASING.md#L105-L111)); 격리 목록도, yank된 버전 절차도 없고, 업스트림 매니페스트·차트가 들여오는 이미지는 저장소가 열거하거나 digest로 고정하지 않음(차트 자체 이미지는 D-UPS-10부터 digest 고정); 런타임 Python 패키지는 D-UPS-8 해시 잠금을 사용 |
 | 오프라인 / 에어갭 프로파일이 승인된 번들만 사용한다 | **미충족(Not met)** | 그런 프로파일이 없음; 1절의 모든 단계가 네트워크에 접근함. 증거 번들 검증은 오프라인이지만 아티팩트 확보는 아님 |
 | 음성 테스트: 의존성 바꿔치기, yank된 버전, 예기치 않은 이그레스 | **부분(Partial)** | 바꿔치기는 매니페스트 헬퍼(음성 픽스처 7개), Flink jar(D-UPS-14: 틀린 바이트, 파일 없음, 한 바이트 뒤집기), 배포 이미지 digest(D-UPS-15: 참조 26개 각각, 그리고 모든 Application의 실제 렌더를 거친 차트 값·템플릿·DAG·values 오버레이·`VERSIONS.md` 수정), Dockerfile 베이스 digest(D-UPS-16: 베이스 7개 각각, `ARG` 기본값, `VERSIONS.md` 기록 수정). yank된 버전(D-UPS-26): 생태계마다 실제 고정값을 격리하면 게이트가 실패하며, `tests/test_quarantine.py`와 매 `make validate`의 게이트 내장 자체 시험에 있다. 이그레스: D-CI-EGRESS-1이 실행 시 차단하지만 차단된 호출을 보이는 픽스처는 없다 |
@@ -1616,7 +1635,7 @@ Buildx와 기본 빌드 정책을 바꿀 수 있다; 그때 다른 호스트를 
 | D6 | 검증된 apply 뒤의 `|| true`를 CNPG/Strimzi/Flink 오퍼레이터에 유지할지 | 서면 사유가 없으면 제거 |
 | D7 | 오프라인 설치 프로파일을 지금 범위에 넣을지, 번들은 누가 유지할지 | #10 및 환경 프로파일 소유자와 함께 결정; D3 이전에는 시작하지 않음 |
 | D8 | ~~CI의 beluga-manager SHA를 `ci.yml`과 `release.yml`에서 하나의 값으로 고정~~ | D-MONO-2로 해결: pin 없음 |
-| D9 | 잠긴 업스트림 아티팩트 안의 배포되는 태그만 있는 이미지 29개(나열 31개에서 저장소 오버레이가 digest로 바꾸는 Barman 플러그인 참조 2개를 뺀 것; Argo CD, cert-manager, CNPG, Kafka 브로커 이미지 맵을 포함한 Strimzi, MetalLB, Flink 오퍼레이터, k3s 시스템 이미지; D-UPS-17 인벤토리) 고정, busybox에 별도 `VERSIONS.md` 행을 둘지 | 컴포넌트마다 다음 버전 상향 때: digest 오버레이나 `--set` digest, 클러스터에서 라이브 검증; busybox는 라이선스 정책이 추가하지 않는 한 비고 기록으로 둔다 |
+| D9 | 잠긴 업스트림 아티팩트 안의 배포되는 태그만 있는 이미지(현재 개수는 `make validate`가 출력; 저장소 오버레이가 digest로 바꾸는 Barman 플러그인 참조는 제외; Argo CD, cert-manager, CNPG, Kafka 브로커 이미지 맵을 포함한 Strimzi, MetalLB, Flink 오퍼레이터, k3s 시스템 이미지; D-UPS-17 인벤토리) 고정, busybox에 별도 `VERSIONS.md` 행을 둘지 | 컴포넌트마다 다음 버전 상향 때: digest 오버레이나 `--set` digest, 클러스터에서 라이브 검증; busybox는 라이선스 정책이 추가하지 않는 한 비고 기록으로 둔다 |
 | D10 | **2026-12-14 소유자 승인, 구현 완료**(0절 D10 항목: `26.14.0`, 호스트는 네 잡에만 추가, G25가 둘 다 강제). block 모드 Node 잡 4개(`ci.yml` validate, `manager-ci.yml` audit·test, `release.yml` gate)에서 Node를 정확히 고정. (결정 시점의 근거이며 당시 Node는 메이저 `22`로 묶여 있었다. 현재 고정값은 `26.14.0`, #757.) 호스티드 toolcache는 가장 새로운 22.* 패치만 두므로 정확한 고정은 이미지 교체 뒤 캐시에 없고, setup-node가 `github.com` -> `release-assets.githubusercontent.com`(대체 `nodejs.org`)에서 내려받는데 이 잡들은 허용하지 않음; 그때까지 Node는 메이저 `22`로 유지(D-UPS-28) | 정확한 고정 + Node 잡 4개에 `release-assets.githubusercontent.com:443` 허용(다른 잡에서는 이미 허용); 이미지 교체 때 고정값 상향. 이 잡들에 그 호스트를 허용하는 것은 이그레스 권한 확대이므로 소유자 승인이 필요하다 |
 
 ## 6. 후속 구현 작업 (순서대로, 작게)

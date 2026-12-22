@@ -13,6 +13,10 @@
 
 ### Added
 
+- **gitops:** 릴리스 SBOM이 잠긴 업스트림 아티팩트가 선언한 컨테이너 이미지를 나열합니다 (#666, #103):
+  `scripts/ci/bootstrap-upstream-images.yaml`의 참조마다 구성요소 하나(오버레이가 대체하는 항목 제외), 이미 있는 참조는
+  그 구성요소에 주석을 붙입니다. 태그만 있는 참조는 해시가 없고, `verify`는 빠지거나 더해지거나 바뀐 것을 거부합니다.
+  선언은 배포의 증거가 아니며 패키지 내용과 취약점 검사는 없습니다. 다음 릴리스 태그까지는 정적·로컬 증거뿐입니다.
 - **lake:** 소스 온보딩 프리플라이트(`check-source-onboarding.py`, `make validate`, #71)는 이제
   `sources/shop/shop-cdc.json`이 원천 레지스트리 `policies/data-standards.yaml`과 다르면 실패합니다. 항목 누락, owner,
   steward(새 선택 manifest 필드), 테이블·컬럼 분류, 컬럼 집합, retention, freshness를 비교합니다. 소스 수준

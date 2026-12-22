@@ -11,7 +11,10 @@ environment variables and validated strictly, or `{"builder": "local"}` for a dr
 no network, but does need a checkout of the release commit: it recomputes
 checksums, cross-checks the manifest, SBOM and inventory, and requires the shipped
 NOTICE/LICENSE, the SBOM's VERSIONS.md components and (D-UPS-27) its dependency lock-file SHA-256
-bindings and VERSIONS.md image pins to match that checkout. The asset
+bindings and VERSIONS.md image pins to match that checkout. (#666) The whole component list must equal its
+regeneration from the checkout, including the images declared by the locked upstream artifacts
+(bootstrap-upstream-images.yaml minus `overridden_by` entries); only which images the charts render is not
+recomputed. The asset
 inventory is NOT regenerated at verify time (that needs helm at the CI-pinned version, and
 other versions may render differently): verify checks its shape and that the shipped
 Markdown is exactly the generator's rendering of the shipped JSON. The sizing report (declared
@@ -431,6 +434,7 @@ def verify(bundle: Path, expect_commit: str | None = None, repo_root: Path = REP
     if shipped != expected:
         raise EvidenceError("SBOM VERSIONS.md components do not match the checked-out VERSIONS.md")
     check_dependency_bindings(bom, sbom_mod, dependency_root, versions_md)
+    check_component_set(bom, sbom_mod, versions_md, policy, dependency_root)
     # Deterministic and helm-free, so (unlike the asset inventory) it is regenerated from the checkout.
     tpl_mod = _load("release_third_party_licenses", "scripts/release/third_party_licenses.py")
     try:
@@ -444,8 +448,8 @@ def verify(bundle: Path, expect_commit: str | None = None, repo_root: Path = REP
     check_security_results(bundle, manifest["commit"])
 
 
-def _by_source(bom: dict, source: str) -> dict[str, dict]:
-    return {c["bom-ref"]: c for c in bom["components"]
+def _by_source(components: list[dict], source: str) -> dict[str, dict]:
+    return {c["bom-ref"]: c for c in components
             if any(p.get("name") == "beluga:source" and p.get("value") == source for p in c.get("properties", []))}
 
 
@@ -457,8 +461,10 @@ def check_dependency_bindings(bom: dict, sbom_mod, dependency_root: Path, versio
         expected_images = {c["bom-ref"]: c for c in sbom_mod.versions_image_components(versions_md)}
     except (OSError, UnicodeError, ValueError) as exc:
         raise EvidenceError(f"cannot recompute the dependency bindings from the checkout: {exc}") from exc
-    for label, shipped, expected in (("dependency lock file", _by_source(bom, sbom_mod.LOCK_SOURCE), expected_locks),
-                                     ("VERSIONS.md image pin", _by_source(bom, sbom_mod.VERSIONS_PIN_SOURCE),
+    components = sbom_mod.strip_upstream_images(bom["components"])  # annotations: check_component_set
+    for label, shipped, expected in (("dependency lock file", _by_source(components, sbom_mod.LOCK_SOURCE),
+                                      expected_locks),
+                                     ("VERSIONS.md image pin", _by_source(components, sbom_mod.VERSIONS_PIN_SOURCE),
                                       expected_images)):
         missing = sorted(set(expected) - set(shipped))
         extra = sorted(set(shipped) - set(expected))
@@ -466,6 +472,33 @@ def check_dependency_bindings(bom: dict, sbom_mod, dependency_root: Path, versio
         if missing or extra or changed:
             raise EvidenceError(f"SBOM {label} bindings do not match the checkout (verify from the release commit): "
                                 f"missing {missing}, unexpected {extra}, differing {changed}")
+
+
+def check_component_set(bom: dict, sbom_mod, versions_md: Path, policy: Path, dependency_root: Path) -> None:
+    """#666: the SBOM's components must equal their regeneration from the checkout, one to one and field by field, so
+    no component can be added, dropped or altered whatever `beluga:source` it claims (or lacks).
+
+    One exception: which images the charts render is not recomputed (no helm render here), so the set of `image:<ref>`
+    references is taken from the SBOM. Each must still be exactly the component the generator makes for that
+    reference, including the upstream annotation when the inventory declares it."""
+    try:
+        shipped = {c["bom-ref"]: c for c in bom["components"]}
+        if len(shipped) != len(bom["components"]):
+            raise ValueError("duplicate bom-ref")
+        rendered = [sbom_mod.rendered_image_component(ref[len("image:"):])
+                    for ref in shipped if ref.startswith("image:")]
+        if not rendered:
+            raise ValueError("no rendered chart image component")
+        expected = {c["bom-ref"]: c for c in sbom_mod.assemble_components(rendered, versions_md, policy,
+                                                                          dependency_root)}
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise EvidenceError(f"cannot regenerate the SBOM components from the checkout: {exc}") from exc
+    missing = sorted(set(expected) - set(shipped))
+    extra = sorted(set(shipped) - set(expected))
+    changed = sorted(ref for ref in set(expected) & set(shipped) if expected[ref] != shipped[ref])
+    if missing or extra or changed:
+        raise EvidenceError(f"SBOM components do not match the checkout (verify from the release commit): "
+                            f"missing {missing}, unexpected {extra}, differing {changed}")
 
 
 def same_run(published: Path, rebuilt: Path) -> None:
