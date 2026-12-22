@@ -217,3 +217,254 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 - **gitops:** APISIX Ingress Controller could not sync any route or certificate on a freshly built cluster (#757, found by the v0.3.0 live rebuild). The 2.2.0 controller writes `/tmp/adc-task-*.json` and hands the same path to the ADC sidecar, but its root filesystem is read-only and it had no `/tmp` mount (`read-only file system`), so the gateway served no routes or TLS certificates and Lakekeeper, Trino and Flink failed behind it. The controller now mounts the `adc-tmp` emptyDir shared with `adc-server`; `check-gateway-sso.py` asserts a shared writable `/tmp` (+1 mutation, 13 tamperings).
 - **stream:** Debezium Connect image re-pinned to the current `3.7.1.Final` registry index (`sha256:6b01dc39…`, amd64+arm64) (#757, found by the v0.3.0 live rebuild). The digest pinned by #765 (`sha256:d7b1d4a9…`) returned 404 on quay.io the same day (Debezium re-pushes the tag and the registry drops superseded manifests), so `debezium-connect` sat in `ImagePullBackOff` on a fresh cluster.
+- **cluster:** the OPA probe in `tests/51-audit-logging-live.sh` (#44, review follow-ups of #755) now calls curl with `--noproxy '*'`, so a host `HTTP(S)_PROXY` can never route the port-forward request away. It also reports its three failure modes separately: a curl transport failure (exit code and the first 300 bytes of curl's stderr), a non-200 answer (HTTP status; for example, if OPA API authentication is enabled later), and a 200 answer without a `decision_id`. Before, all three surfaced as a bare `set -e` exit or as a misleading "decision logging is not active".
+- **cluster:** the "clean log under the deny" checks of `tests/45` and `tests/46` can downgrade reviewed, allowlisted cold-start patterns to a warning; every other match still fails (#125). They fail on any network-failure line in a pod's log since start, so the 2026-12-14 cold start (victoria-metrics-0 scrape timeouts at 22:46-22:51Z) kept `tests/46` red until a restart of the stateful pod. The shared `scripts/common/log-scan.sh` (`scan_pod_log`) reads `kubectl logs --timestamps` (no `--since`, no `--previous`) and still fails every match, before or after Ready, unless it is on a reviewed allowlist (`LOG_SCAN_COLD_START_ALLOWLIST`: pod-name prefix, container, message regex; additions need review and evidence). Today it holds only VictoriaMetrics' scrape timeouts: the pod name must match `victoria-metrics-[0-9]+` in full and the message must start with that pod's real `<ts>\twarn\t...scrapework.go:N\tcannot scrape target` layout. An allowlisted line before its own container's `state.running.startedAt` + `LOG_SCAN_READY_GRACE_DEFAULT=120` s (`BELUGA_LOG_READY_GRACE_SECONDS`, at most 600) is a `WARN` with a count and up to three samples; after it, it fails. The check is strict (allowlisted lines fail too) on any container restart, a readiness flap (Ready later than the newest container start + grace), a pod that is not Ready, missing or malformed times, or a container that started less than the grace ago. Kubelet timestamps carry the node's UTC offset (+09:00 on the lab) and are compared as instants. A generic pre-Ready window was rejected because of #690: Grafana's one-shot plugin-key fetch to grafana.com timed out at every start, before Ready, under a real missing allow, and the allow probes only test declared paths, so the log scan is the only detector for an undeclared one. The motivating case would most likely still fail under this design: the 2026-12-14 run of timeouts (22:46-22:51Z) is longer than the 120 s default unless the grace is overridden (capped at 600 s), and the single grafana scrape timeout at 01:11Z on 2026-12-15 is hours after the start, so it fails (the safe direction). `tests/45` now also fails on a failed `kubectl logs` (it was ignored). `tests/44` keeps its Hubble-and-recurrence check. Unit tests `tests/test_pod_log_scan.py` (stub kubectl, bash 5 and 3.2, including the #690 replay) run in `make validate`; live runs are in `docs/change/125-k8s-security-baseline/evidence-2026-12-21-log-window.md`.
+- Manager web: the `formatDateTime` ko-KR test no longer hardcodes one ICU release's output. It asserted `'2026. 9. 23.'`, which Node 22 (CI) prints, but Node 26 (ICU 79.1, CLDR 49) formats the same numeric year-month-day skeleton as `'2026/9/23'` (locale still resolves to `ko-KR`; `dateStyle: 'medium'` still prints `2026. 9. 23.`), so the test failed locally and would fail once CI moves Node. It now compares `formatDateTime` with `Intl.DateTimeFormat` computed on the same runtime, requires the resolved locale to be `ko`, the ko-KR and en-US outputs to differ, and the field order to be year-month-day for ko-KR and month-day-year for en-US. Test only; `format.ts` and the UI are unchanged. Local evidence (Node 26).
+- The security gate docs describe the current Dependabot coverage. `docs/security-gates.md` (G17, additional findings, owner decision 4), `docs/upstream-artifact-verification.md` (update cooling row, cooling precedent) and `docs/vulnerability-assessment-process.md` (and their `-ko` pairs) said Dependabot watched only `github-actions`; `.github/dependabot.yml` also covers `npm` in `/manager` and `docker` base images in `/demo/clickstream-gen`, `/manager/packages/domain-api`, `/manager/packages/web` and `/images/flink`, all with a 14-day cooldown, semver-major ignored for `docker` and `python` semver-minor ignored for `/demo/clickstream-gen`. The docs now say so with line-anchored links, and still state that `images/dbt/Dockerfile`, `pip` and `helm` have no entry and that Dependabot security updates are disabled (re-checked with `gh api` on 2026-12-14). `docs/vulnerability-assessment-process.md` (and `-ko`) keeps its 2026-10-07 settings snapshot and adds a dated update: on 2026-12-14 `gh api repos/dasomel/beluga/vulnerability-alerts` returned HTTP 204, so Dependabot alerts are enabled; the "enable alerts" follow-ups (3.8, D9, section 6) are marked done, leaving `pip` and the security-updates decision. It also corrects the claim that pip requirements are unwatched even with alerts on: alerts come from the dependency graph, which reads the `requirements*.txt` manifests independently of `dependabot.yml`, so what pip lacks is version-update PRs, and only pip installs without a manifest are not covered. Docs only; `dependabot.yml` is unchanged.
+- The Vagrant box preflight is architecture-aware (D-UPS-13 follow-up, #103). `scripts/up.sh` now pipes `vagrant box list` into `scripts/cluster/vagrant-box-pin.py preflight`, which skips the catalog check only when the pinned version is installed for the provider **and** the architecture Vagrant 2.4 picks on this host (`VAGRANT_HOST_ARCHITECTURE`, else the CPU name); before, a 0.3.6 box installed for another architecture skipped the check while Vagrant downloaded the host's architecture unverified. An undetermined architecture (unknown CPU, Python under Rosetta, a box listed without an architecture) verifies the catalog. `verify-catalog` now checks only the host's (provider, architecture) entry, which must be pinned; catalog entries for other architectures are logged as ignored instead of failing (strict behaviour stays when the architecture is undetermined). Docs: "never on Vagrant Cloud" became "is not on Vagrant Cloud", the kube-ready-box contract cites `configs/cluster.env`/`Vagrantfile` by key instead of stale line numbers, and the endpoint inventory names the release-asset redirect (redirect targets stay out of the literal-host baseline). Evidence: unit tests and the preflight run read-only against the live catalog; no box was added and no VM touched.
+- Streaming docs match the chart after #610-#614. `docs/critical-interfaces-inventory.md` (and `-ko`): Debezium Connect on 9095 (SASL_SSL, SCRAM-SHA-512, KafkaUser `debezium-connect`, PEM truststore from `beluga-kafka-cluster-ca-cert`) instead of 9092 PLAINTEXT; Flink on 9092 for the running jobs until the owner-approved D-KTLS-5b cutover and on 9095 as rendered (D-KTLS-5a); Flink to Lakekeeper with OAuth2 client credentials (OpenFGA on by default); a new clickstream generator row (9095). Those rows link files and named resources instead of line ranges, which had rotted (`03-strimzi-kafka.yaml:244-255` now points at the `flink-sql` KafkaUser). `docs/source-onboarding-and-intake.md` (and `-ko`) drops the stale `03-strimzi-kafka.yaml` line references in its Debezium section. `docs/data-lifecycle-policy.md` (and `-ko`) no longer tells operators to check Kafka retention with `kafka-configs.sh` (the #613 OOM pattern): `scripts/common/kafka_probe.py` gains a read-only `topic-configs <topic>...` mode (kafka-python `DescribeConfigs` from the clickstream-gen pod, same watchdog, fails closed on a resource error or missing topic, never prints a sensitive value), unit-tested in `tests/test_kafka_broker_cli_guard.py`, whose no-broker-CLI scan now also covers `docs/` (history records excepted: mistakes-log, ADRs, dated superpowers plans/specs).
+- Live verification no longer starts a Kafka JVM CLI inside a broker pod (#613). On 2026-12-07 such an exec OOMKilled broker `beluga-kafka-mixed-0` (2Gi limit). `tests/02-ingest-cdc.sh` (steps 4 and 6), `tests/42-streaming-netpol.sh` (`offset_sum`) and `scripts/ops/pipeline_e2e.py` (starting offsets and the CDC event read) now stream `scripts/common/kafka_probe.py` to the pure-Python Kafka client already in the clickstream-gen pod (`kubectl exec -i deploy/clickstream-gen -- python -`). The probe uses the generator's own listener, KafkaUser and CA, so no KafkaUser, ACL, RBAC or NetworkPolicy changes. It lists topics from cluster metadata, reads end offsets and consumes from a given offset up to the current end. Every mode fails closed, so a missing topic or an unreadable offset fails the check instead of reading as 0. `pipeline_e2e.py`'s preflight now requires a cluster without authorization (under ACLs the probe user has only Write and Describe on `events.clickstream`, so it cannot consume CDC topics); every probe run is bounded by an in-process watchdog. New `tests/test_kafka_broker_cli_guard.py` (`make validate`) fails on any `exec` of `kafka-*.sh`, `kafka-run-class` or `/opt/kafka/bin` into a `beluga-kafka-*` pod under `tests/`, `scripts/`, `demo/` or `csp/`, and unit-tests the probe. The broker-to-broker 9092 rule in `kafka-ingress`/`kafka-egress` has no client left and is kept (marked as a leftover) until a separate policy change drops it.
+- D-TRINO-TX-1 (found 2026-12-04 while checking the Flink `invalid_client` noise): Trino 483's Iceberg REST catalog (Iceberg 1.11.0) refreshed its OAuth2 token by RFC 8693 token exchange, which Keycloak refuses for the `trino` client (`Standard token exchange is not enabled`); Iceberg then abandons the refresh, so the coordinator logged retries and `Failed to clean up on failure` in bursts after each maintenance run (about 1355 WARN and 271 ERROR lines in about 4 hours) and every catalog session held a token that stopped refreshing. No query failed (the longest ran 30s, under the 300s token lifetime), but a write holding a table past the token lifetime would have hit a 401. The catalog now sets `iceberg.rest-catalog.oauth2.token-exchange-enabled=false`, so refresh is a fresh `client_credentials` grant with the same client and scope. `trino` deliberately does not get the exchange attribute: it is also the human login client. New `tests/test_trino_catalog_token_refresh.py` (in `make validate`). Live 2026-12-04 (#578 synced, coordinator and workers restarted explicitly because the catalog ConfigMap is outside `checksum/config`): the startup property table shows `token-exchange-enabled` runtime `false`; all 91 `trino` `TOKEN_EXCHANGE_ERROR` events of the 23:30 UTC maintenance burst came from the old coordinator before the restart. An Iceberg query through the gateway at 23:52:36 UTC opened a catalog session on the new coordinator (Lakekeeper logged `service-account-trino` requests); at 23:59 UTC, past the 300s token lifetime when the old code's refresh failed, the coordinator had no `org.apache.iceberg.util.Tasks` or `Failed to clean up on failure` lines and Keycloak no `trino` exchange errors. (`tests/04` and `tests/40` also pass but do not exercise the Iceberg catalog.)
+- D-NP-STREAM-API-1 (#125, regression from #574): Kafka brokers read the `beluga-kafka-trustbundle` and per-broker Secrets from the Kubernetes API at every start (Strimzi `KubernetesSecretConfigProvider`, first in the KRaft storage-format step, then during server start), which the streaming default-deny blocked; running brokers make no API calls, so the pre-change Hubble inventory and review missed it. On the first broker roll after #574 (2026-12-04) `beluga-kafka-mixed-0` crash-looped with `Failed to retrieve Secret beluga-kafka-trustbundle` / `HTTP connect timed out`. New CiliumNetworkPolicy `kafka-broker-kube-apiserver-egress` (`toEntities: [kube-apiserver]` 6443/443, behind `strimzi.ciliumEntityEgress`). The live cluster was mitigated with a temporary, untracked CNP of the same spec until this syncs.
+- D-AIRFLOW-EXIT-1 (#125, found in the #569 live check): the Airflow webserver container ran four Airflow processes and two `/clean-logs` loops under one start script whose `cleanup` did an unbounded `wait`. `/clean-logs` traps TERM, but bash runs the trap only after its foreground `sleep` (up to 15 minutes) returns, so when the scheduler exited after the 2026-12-04 postgres-main restart the container stayed alive and 0/1 Ready instead of being restarted. `cleanup` now gives the children 20 seconds after TERM and then sends SIGKILL, so the container exits and the kubelet restarts it. Cost: a child still flushing after 20 seconds is killed. New `tests/test_airflow_bounded_shutdown.py` (in `make validate`) runs the rendered `cleanup` with a TERM-trapping child in bash: the new function returns in about 21 seconds, the previous one hit the 90-second timeout.
+- D-PIPE-9 (#125, regression from #560): `scripts/common/live_checks.py` `internal_query` (used by `tests/33-pipeline-e2e.sh`) ran its token request against `keycloak.iam:8080` and its query against `trino.analytics:8443` from the Airflow pod, both blocked by the orchestration default-deny. It now goes through the gateway (`https://sso.<baseDomain>` and `https://trino.<baseDomain>`, `BASE_DOMAIN` default `local.beluga.internal`), the only egress the Airflow pod has on 443. Live 2026-12-04: `PIPELINE_E2E=1 tests/33` passes every hop (INSERT, UPDATE, DELETE into Iceberg, cleanup).
+- D-DNS-HA-1 / D-CP-SOFT-1 (#548): `scripts/cluster/apply-coredns-ha.sh` scales the k3s CoreDNS to `COREDNS_REPLICAS` (default 2, capped at the number of Ready schedulable nodes, so single-node Colima gets 1) after tainting control-plane nodes `node-role.kubernetes.io/control-plane:PreferNoSchedule` (`CONTROL_PLANE_PREFER_NO_SCHEDULE`, default true); new Vagrant clusters get the taint from the k3s server flag and `scripts/up.sh` runs the procedure on master-1. The soft taint lowers scheduler preference only; DaemonSets and local-path PV pods still run on master-1. k3s v1.36.6+k3s1's applied addon manifest does not own `spec.replicas`, so reconciliation keeps the scaled count (inferred from the manifest; a k3s restart was not observed). Gating: the procedure and `tests/37` act automatically only when the kubeconfig server host equals `MASTER_IP` (Vagrant), otherwise only with `COREDNS_HA_ENABLE=1` (Colima, also with a direct-VM-IP kubeconfig); Kakao never opts in and its node bootstrap skips the taint (`BELUGA_SRC=/opt/beluga`). Added live `tests/37` and offline fake-kubectl `tests/test_cluster_dns_ha.py`. Live on the Vagrant cluster (2026-12-03), re-run on the final scripts at commit f4ae3af: the procedure tainted master-1, kept CoreDNS at 2 ready replicas on distinct nodes (worker-1, master-1), re-runs were idempotent, `COREDNS_REPLICAS=0` exited 2, and `tests/36`, `tests/37` and `tests/01` passed.
+- Strimzi entity operator resources (D-STRIMZI-EO-RES-1): the topic and user operators now request 50m CPU / 256Mi memory each (limits 500m / 512Mi). They were BestEffort; on 2026-12-03 the pod landed on master-1, which a rollout had pushed to 145% memory, and both containers crash-looped (topic-operator OOMKilled). Requests keep the pod off a full node and out of the first eviction class. Changing the Kafka CR's entity operator restarts only the entity operator pod, not the brokers.
+- The restore drill memory guard (D-BCP-6, follow-up to #538) now fails closed: every non-control-plane worker must have a `kubectl top nodes` line, and an empty worker list, a missing metric or an unparseable one (`<unknown>`) refuses the drill (new unit cases; the busy/healthy cases are kept). Docs: `RESTORE_DRILL=1 tests/34` passed live on 2026-12-03 against both plugin ObjectStores (`postgres-main` 61 s, `manager-db` 62 s), which closes the drill half of T8; `docs/ha-dr-objectives.md` 2.6 records the D-BCP-3 rollout as live, and the upgrade gate "recovery point exists" in `docs/upgrade-rollback-procedures.md` no longer says it fails (L3 was October evidence).
+- `tests/34` (restore drill) refused to start on every run after D-NODE-RES-1: its memory guard read `kubectl top nodes` percentages, which report the control-plane node against its reduced allocatable (about 119% in normal operation). The guard now checks only the non-control-plane nodes the restore instance can be scheduled on, and fails if there are none.
+- `tests/31` skipped the backup copy follower checks (D-ALERT-33) on a cluster that runs the follower: it looked the Deployment up by the `app` label, which the chart sets only on the pod template. It now looks it up by name.
+- Cluster DNS no longer depends on the VMware NAT DNS (D-POD-DNS-1..3). From 2026-12-01 15:14Z to 2026-12-02 about 14:00Z every ArgoCD sync failed with `lookup github.com on 10.43.0.10:53: no such host`: on the Vagrant/VMware nodes k3s's CoreDNS forwarded to the node's resolv.conf, whose VMware NAT DNS proxy answers EDNS queries with a bogus OPT record, which breaks Go resolvers (glibc tools kept working). The bootstrap's in-place Corefile edit that had avoided it was reverted by k3s, which re-applies its CoreDNS manifest at every server start. Vagrant nodes now get a k3s `resolv-conf` drop-in pointing the kubelet at `/etc/beluga/k3s-resolv.conf` (master-1 dnsmasq, 8.8.8.8, 1.1.1.1), written by `scripts/cluster/k3s-pod-dns.sh` before k3s starts; this also covers hostNetwork pods (Cilium, MetalLB). The Corefile stays k3s-managed. Kakao and Colima are unchanged unless `K3S_POD_UPSTREAM_DNS` is set. Existing clusters: `scripts/cluster/apply-pod-dns.sh` (plan and EDNS preflight by default, `--apply` node by node, `--verify`). New live test `tests/36-cluster-dns-upstream.sh` (Go lookup through CoreDNS from argocd-repo-server) and offline `tests/test_pod_dns_upstream.py`. Runbook: [docs/runbooks/cluster-dns-upstream.md](docs/runbooks/cluster-dns-upstream.md).
+- manager-db stayed OutOfSync after the Barman Cloud Plugin change (D-BCP-5). CNPG defaults `spec.plugins[].enabled` to `true`; the chart left it out and `plugins` is an atomic list, so ArgoCD saw a difference on every comparison and selfHeal re-synced the Cluster in a loop. The chart now spells out `enabled: true`.
+- `postgres-main` OOM kill (D-PGMEM-1, D-PGMEM-2). On 2026-12-01 at 14:30:14Z the single PostgreSQL instance was OOMKilled at its 1536Mi limit, 11 s after the hourly `iceberg_table_maintenance` run started; after the restart it sat at 1250–1311Mi. Measured live (read-only): about 850MiB of the container's 1.07GiB anonymous memory was held by eight idle Lakekeeper backends (60–187MB each, only a few MB in PostgreSQL memory contexts). Lakekeeper's `load_tables()` aggregates every snapshot of a table into one row (orders has 9,304 snapshots; 30 s commits with 7-day retention reach about 20,000), spilling 4–8MB sorts to temp files every few seconds, and glibc kept that transient memory on each pooled backend's heap. A local reproduction with the same image kept 55–58MB per backend after repeated loads and 6–7MB with a fixed glibc mmap/trim threshold; the per-load peak (136MB at 9,304 snapshots, 235MB at 20,160) is unchanged. `postgres-main` now sets `MALLOC_MMAP_THRESHOLD_`/`MALLOC_TRIM_THRESHOLD_`, requests 1536Mi (was 512Mi, below its real use) with a 2Gi limit and shm, and logs temp files over 10MB; Lakekeeper's pools are capped at 4 read + 2 write connections (default 10 + 5) and recycled every 30 min. `tests/test_postgres_memory_budget.py` checks that the limit holds the base plus every Lakekeeper connection at the 7-day peak. Syncing restarts the single `postgres-main` instance once (short outage for every database user) and rolls Lakekeeper. Not live until synced; the effect on the live working set is not measured yet.
+- Control-plane node headroom (D-NODE-RES-1, D-FLINK-NODE-1): the node bootstrap now writes a k3s kubelet drop-in that reserves memory for k3s and the OS, sized by the node's memory (6 GiB master 1536Mi + 512Mi, 4 GiB master 768Mi + 256Mi, workers 512Mi + 512Mi/256Mi) and restores a `memory.available<300Mi` eviction threshold, which k3s's own `eviction-hard` default dropped. Measured on master-1: k3s-server uses 1.6 GiB that the scheduler did not count, so master-1 looked emptiest while it was fullest, and with no memory eviction the kernel OOM killer acted instead (2026-11-30, 2026-12-01). The Flink JobManager and TaskManagers also stay off the control-plane node (`flink.avoidControlPlane`, default true). Existing clusters use `scripts/cluster/apply-kubelet-reserve.sh` (plan by default; refuses if a node's pod requests would not fit; waits for the kubelet to report the change).
+- Test and doc hygiene (2026-12-01): `tests/13` no longer fails about 3% of runs with exit 141 (the two-awk FlinkDeployment extraction is one awk with byte-identical output, so no SIGPIPE under `pipefail`); `tests/34` judges WAL distance only on segment-shaped names (a `.history` file gives "unknown" instead of a cast error) and re-reads once before failing on 2 segments behind, and its missing-table list no longer uses `| head`; the Colima guide now says a lost CDC slot loses the change events and needs the reviewed re-snapshot procedure; PII decisions D3 (keep analysts denied on `lake.customers`) and D4 (`null` masks by default; `hash` only by a separately approved exception) are recorded as decided (owner, recommended option, 2026-12-01).
+- Supply chain (#103, D-UPS-1..6): the node bootstrap no longer pipes mutable remote scripts to a shell. Helm v3.16.4 comes from the exact release tarball per architecture and the k3s installer from the `v1.36.6+k3s1` tag, both SHA-256 pinned in `configs/upstream-artifacts.sha256` and fetched with `fetch_verified` (fail-closed). The k3s binary is still resolved by the approved channel (D16), now a documented exception with owner, reason and issue. `check-upstream-artifacts.py` also scans `csp/`, rejects `curl`/`wget` downloads to a file outside `fetch_verified`, Dockerfile `pip install` without `--require-hashes` and channel-based k3s installs without an exception, and fails on stale or incomplete exceptions. The demo clickstream image installs with hashes. `verified-fetch.sh` no longer uses a `{64}` regex repetition that old `mawk` (Debian bookworm) lacks; this was why the gate failed in the bookworm validation container. Exceptions are scoped to one rule (only `k3s-channel` accepts one), so an exception cannot re-admit `curl | sh`; the gate joins backslash continuations, catches `sudo`/`env`/process-substitution/`sh -c "$(curl ...)"`/redirect/`--remote-name`/`kubectl --filename=URL` forms, checks each `RUN` segment and `ADD` URLs in Dockerfiles, and keeps the installer URLs and the new `VERSIONS.md` rows (Helm CLI v3.16.4, k3s installer v1.36.6+k3s1) consistent with the lock. It remains a line-based heuristic (URLs in variables and downloads inside other languages are not detected).
+- Debezium Connect stays off the control-plane node and is replaced without overlapping workers (`maxSurge: 0`) (D-CDC-NODE-1, D-CDC-RECREATE-1, #525). On 2026-12-01 a replacement Connect pod scheduled on `master-1` put it into System OOM (MetalLB, Alertmanager and Connect itself were OOMKilled). A single-node cluster whose only node is the control plane must set `debezium.avoidControlPlane: false`, or Connect stays Pending. `tests/02` now waits up to 90 s for RUNNING after a rebalance.
+- CDC no longer stalls unnoticed after a Kafka broker roll (#521 follow-up). On 2026-12-01 the `shop-cdc` connector stayed UNASSIGNED with a stuck task after the brokers restarted, and `tests/02` passed because it only read the task state. `tests/02` now also requires the connector RUNNING, a resolvable worker id, the replication slot active and the CDC end offsets advancing while the shop generator writes. Debezium Connect advertises its pod IP (D-CDC-ADV-1; under Cilium the image advertised `cilium_cni:eth0`, so the worker id read `null:-1`), and a liveness probe restarts Connect when `shop-cdc` stays UNASSIGNED or FAILED for about 10 minutes (D-CDC-LIVE-1). Applying this restarts Connect once.
+- SeaweedFS writes are now synchronous (D-FSYNC-4, #412). SeaweedFS 4.41 never fsyncs on the S3 PUT path, so acknowledged objects (Flink HA handles, Iceberg files, PostgreSQL backups) could be lost with the page cache. Two init containers set the filesystem sync attribute (`chattr +S`) on the data volume before SeaweedFS starts: `sync-data-dir` (root, no capability, the root-owned `/data` itself) and `sync-data-files` (uid 1000, no capabilities, everything inside); each checks its result and blocks start-up on failure, because BusyBox `chattr` exits 0 even when it fails. Scratch crash test on worker-3 with the same commands and identities: every acknowledged object kept while the control lost all of them; about 5% slower for 8 MiB objects and about twice as slow for 6.6 KB objects. Rollback: `seaweedfs.syncWrites: false`. Not covered: a real power cut and the platform's write throughput.
+- The governance JVMs (OpenMetadata server, the `openmetadata-migration` hook and OpenSearch) no longer schedule onto the control-plane node: they carry a required node affinity on `node-role.kubernetes.io/control-plane` `DoesNotExist` (D-GOV-NODE-1, #516), switched by `openmetadata.avoidControlPlane` (default `true`). On 2026-11-30 those JVMs drove the 5.25Gi `master-1` into System OOM. Single-node clusters that enable OpenMetadata must set the value to `false`, otherwise the pods stay Pending. Not yet verified live.
+- OpenSearch index runbook (`docs/runbooks/opensearch-index-pvc.md`): records the lab rollout of 2026-11-30, in which the control-plane node `master-1` (5.25Gi) ran out of memory. The rollout's migration hook JVM and then the CLI reindex JVMs ran there; the node logged 9 System OOM events and killed manager-web, alertmanager, openfga, the OpenMetadata server and MetalLB containers. The runbook now prefers the in-server reindex (UI, not exercised), requires a node-memory check before any CLI reindex, and keeps the heap-capped CLI command only as a fallback that completed once while node OOM kills were still happening. Where the governance JVMs may schedule is recorded as an open problem (#408).
+- Flink HA handle guard (`repair` mode): a removal whose outcome is unknown (timeout, dropped connection or a 5xx reply after the patch was sent) now keeps the backup entry instead of dropping it, so the saved copy survives if the API server did apply the removal. Only a definite 4xx rejection drops the entry.
+- A broken Flink HA checkpoint handle is now detected before the JobManager starts (#412, D-FHA-1). A JobManager init container (`ha-handle-guard`) waits for the API server and storage after a cold boot (up to `startupWaitSeconds`, default 600), then reads every retained `checkpointID-*` handle's object. A handle whose object stays unreadable (404, empty or truncated body) for the grace period (default 300s) while a `jobGraph-*` control object reads fine is confirmed broken. The default `report` mode logs it with the exact recovery command and changes nothing, so the JobManager still crash-loops until an operator runs the runbook. The opt-in `repair` mode saves the value to ConfigMap `flink-cluster-ha-guard-backup` and removes the key, so the job restarts without that checkpoint's state; it has not been exercised live. `flink.haHandleGuard.mode=off` removes the guard.
+- The bootstrap applies the chart-owned ephemeral-storage LimitRanges before it installs operators (D-ES-LR-2, #408). The Strimzi and Flink operator pods start before the charts sync, so on a new cluster they had no ephemeral-storage limit until their first restart. Existing clusters are unchanged until those pods are replaced.
+- Manager architecture view: pipeline stages that share a service (for example two Iceberg tables behind `svc-iceberg`) now get their own graph node. They shared one node id before, so the graph collapsed them and a click always opened the first stage.
+- Manager sign-in no longer stops at "Sign-in failed: No matching state found in storage" when the OIDC callback's state is missing from the tab (browser Back to Keycloak, a reloaded or bookmarked callback URL, a login finished in another tab, or a login left open past 15 minutes). It restarts sign-in once automatically (no prompt with the Keycloak SSO cookie); a repeat within 5 minutes shows a localized notice and the sign-in button instead of looping (D-MLOGIN-5).
+- The Superset Deployment now rolls when its config Secret changes (`checksum/config`). `superset_config.py` is a subPath mount, so the D-SSQL role mapping change only took effect after a manual restart on 2026-11-29.
+- Shop generator order lifecycle: orders are inserted `PENDING` and only advance `PENDING -> SHIPPED -> COMPLETED` (or `PENDING -> CANCELLED`) with their amount unchanged. Before, every update rewrote both status and amount at random (an order's value changed on shipping and `COMPLETED` could go back to `PENDING`), which made Gold `completed_revenue` meaningless once the generator is enabled. The dbt docs now state that Gold dates are UTC calendar dates of the latest update.
+- The Manager query workspace listed no tables on a Lakekeeper catalog; it now requests `kind=table` (#452).
+- `postgres-main` connection budget: `max_connections` 200 and capped OpenMetadata/OpenFGA pools, so the OpenMetadata migration hook no longer stalls beluga-data syncs (#456).
+- Superset metadata now lives in a dedicated Postgres `superset` DB instead of a pod-local SQLite file that was lost on every pod replacement (#457); dashboards are imported only after the new pod is Ready (#458).
+- The `superset` and `openfga` databases are CNPG `Database` resources, because the `db-roles-setup` hook role has no CREATEDB (#457, #459).
+- Place opt-in shop-gen after all other sync waves and preserve seed customers/orders during updates; clarify aggregate health versus sync waiting. Offline regression checks added; live behavior remains unverified.
+- Close #428 alert follow-ups: warn on missing memory inputs after 15m and inhibit same-node memory warnings during critical alerts. Preserve the deliberate controller-only restart coverage; enforce the contracts with offline regression tests. Live verification pending.
+- Apply and verify SeaweedFS fsync for the shared Flink HA/checkpoint prefix via an idempotent Sync hook (#412); add offline mismatch fixtures and a fail-closed live assertion. This narrows the durability window; it does not repair broken handles.
+- Live-suite follow-ups (#412): normalize Go timestamp fractions for Python 3.10, fail on missing Flink resources when its CRD exists, and cover TLS step 3 wiring offline.
+
+### Security
+- D-UPS-8 (#103): replaced all four chart pod-start Python installs with universal, fully pinned SHA-256 locks served from read-only ConfigMaps; Airflow resolution uses its official version/Python constraints. The rendered-manifest gate now uses an explicit container and canonical-command allowlist (the command must stand alone as a shell command, exactly once, with no other installer word in any normalized form), recursively scans operator CRD pod specs, lifecycle hooks, exec probes and ephemeral containers per value profile, validates lock mounts and byte-identical ConfigMap data, and rejects non-hash pip options in lock lines. It prevents accidental or unreviewed rendered-manifest drift, not deliberate runtime obfuscation (independent review remains the control). Added uv 0.9.11 lock regeneration with a 14-day cooling window. Verified: regression fixtures and rendered charts; native linux/arm64 dry-run installs in all four exact images were previously verified. Live pod behavior is not verified.
+
+- k3s is pinned to the exact release `v1.36.6+k3s1` (D-UPS-7, #103; owner-approved recommended option, replaces the D16 channel install). The node bootstrap fetches `k3s` (amd64) or `k3s-arm64` through `fetch_verified` against SHA-256 values recorded in `configs/upstream-artifacts.sha256` (equal to the release checksum files and a local recomputation; the live arm64 nodes run exactly the pinned binary) and runs the pinned installer with `INSTALL_K3S_SKIP_DOWNLOAD=true`, so the binary is no longer checked only against a checksum file from the same release. The upstream-artifact gate's last exception is gone: a channel install or an installer run without `INSTALL_K3S_SKIP_DOWNLOAD=true` now fails CI, and `K3S_VERSION`, the lock and the `VERSIONS.md` k3s rows must name the same release. Running nodes are unchanged.
+- D-UPS-7 follow-up (#528 review): `check-upstream-artifacts.py` now rejects any run of the k3s installer without `INSTALL_K3S_SKIP_DOWNLOAD=true` (or `binary`, which the pinned `install.sh` also treats as skipping the binary) on the same line: a join with only `K3S_URL`/`K3S_TOKEN`, a bare `sh "${K3S_INSTALLER}"`, `bash`/`env`/`sudo`/absolute-path shells, a directly executed installer, and `export INSTALL_K3S_*` forms. It also checks that the `VERSIONS.md` Kubernetes row names the pinned k3s release. The upgrade steps (bootstrap comment, `VERSIONS.md`, upgrade procedures D6) now list every place a k3s bump touches, including the Kakao egress probe URL; stale channel wording in the design spec (D16) and the vulnerability-assessment triggers is corrected.
+- Kafka gains an internal TLS listener (`tls`, port 9095) with SCRAM-SHA-512 authentication, next to the plaintext 9092 listener, so clients can move one at a time (D-KTLS-1, #6). The clickstream generator moves first (D-KTLS-2): it connects with its own KafkaUser over TLS, verifies the broker against the Strimzi cluster CA and refuses to start rather than fall back to plaintext. The listener security gate now requires an owner and a review-by date on every frozen plaintext listener and pins the exact set of clients still on 9092 (D-KTLS-3). Adding the listener restarts the three brokers one at a time; topics with replication factor 1 are briefly unavailable on each restart. Migration order: `docs/kafka-tls-migration.md`. Rollback: `strimzi.scramTlsListener.enabled: false`.
+- Trino now validates bearer JWTs locally (`use-userinfo-endpoint=false`) and every token-issuing realm client emits an audience, so tokens issued to other services (for example Lakekeeper or Grafana logins) can no longer be replayed to Trino (#454).
+- `hono` 4.13.16 (#421) deployed via the Manager image pin `sha-8f39078b25fc2ca7e63214e33f751ffa149c05a0`.
+
+## [0.2.0] - 2026-11-14
+
+### Added
+
+- [Colima single-node lab guide](docs/colima-single-node.md): macOS API/gateway access,
+  live-test prerequisites, Vagrant differences and recovery after an unclean shutdown.
+- Kakao Cloud deployment path under `csp/kakao-cloud/` (OpenTofu VPC/VMs/NLB/bastion,
+  `kakao-up.sh` bootstrap, ArgoCD overlay). Private nodes egress through a bastion squid
+  proxy; the gateway is exposed as NLB -> worker NodePort 31080/31443 -> APISIX. The default
+  Vagrant path and the default `beluga-platform` render are unchanged. Applied live once
+  on 2026-10-16 (see Fixed).
+- Kakao Cloud public IPs are now stable across VM/NLB recreation (D-KAKAO-12): the bastion
+  uses a standalone network interface and both `kakaocloud_public_ip` resources ignore
+  `related_resource` changes. NLB re-association after replacement is a manual console step
+  (`csp/kakao-cloud/README.md`). Verified live 2026-10-16.
+- Kakao Cloud keeps its own platform domain `kakao.beluga.internal`, separate from the Vagrant
+  `local.beluga.internal` (`gitops/values/domain-kakao.yaml`, checked against terraform
+  `base_domain` by `tests/19`).
+- Beluga Manager runs on the cluster behind `manager.<baseDomain>` with Keycloak PKCE login and
+  bearer-JWT API authentication. Manager images are built and published to GHCR from `main`
+  (arm64 on native runners, #359) and pinned by digest in the chart. Unauthenticated users go
+  straight to SSO sign-in (#342); the user menu shows groups from the verified access token via
+  `GET /api/v1/me` (#348).
+- Manager reads live platform state instead of fixtures: service health and events from the
+  Kubernetes API (#347), workloads, resources, policies and audit decisions on the overview
+  (#365; decisions are admins-only), Flink pipelines (#344), Grafana/VictoriaMetrics health
+  (#366), and Lakekeeper data-asset names through a describe-only service identity (#372,
+  [ADR-0010](docs/adr/0010-manager-lakekeeper-read-identity.md)). Local development runs against
+  fake upstreams (#252).
+- SSO change requests through a GitHub pull request (ADR-0009, see
+  [manager/docs/adr](manager/docs/adr/0009-sso-change-requests-via-git-pr.md)): read-only SSO view
+  backed by `gitops/values/sso.yaml` (label form, resolved against `BASE_DOMAIN`), audit database
+  with preview/submit (step 3), and a GitHub App pull-request writer with reconciler, cancel and UI
+  (step 4). Live acceptance in `tests/23` and `tests/24`.
+- Gateway and application SSO ([ADR-0006](docs/adr/0006-gateway-sso-oidc-architecture.md)): OIDC at
+  the gateway for UIs without their own login, ArgoCD SSO (D-SSO-1..4), per-route `allowedGroups`
+  for Flink and the filer (D-MSSO-14), working app-level logins for OpenMetadata, Airflow, the
+  Trino UI and the Lakekeeper UI, and a Beluga-branded Keycloak login theme (#343).
+- dbt Core transformation layer ([ADR-0007](docs/adr/0007-dbt-core-transformation-layer.md), #95):
+  DuckDB CI and a digest-pinned runtime image (#381), the `dbt_shop_medallion` Airflow DAG running
+  in-cluster as the `svc-dbt` service identity limited to `silver_shop`/`gold_shop` (#382,
+  `tests/27`), and a per-node run audit in `gold_shop.dbt_run_audit` (#395).
+- Iceberg table maintenance runs under a procedure-only identity
+  ([ADR-0008](docs/adr/0008-iceberg-maintenance-service-identity.md), #387): the `maintenance`
+  Keycloak client and `maintainers` group are limited to `optimize` and `expire_snapshots` on five
+  tables via wildcard-free `procedureGrants` in the policy compiler (`tests/28`). The DAG had never
+  run before.
+- Data-contract tooling: ODCS contract with DDL drift validator for `lake.events_enriched` (#91),
+  OpenAPI source-contract drift validator (#78), shop CDC source manifest with connector preflight
+  (#71), and static column-level lineage extracted from Flink SQL (#88). dbt lineage visibility and
+  a Silver publish gate are proposed in docs (#396).
+- Observability: VictoriaMetrics and Grafana (SSO-only, group-mapped roles) at
+  `grafana.<baseDomain>` (#366; the AGPL-3.0 Grafana exception is recorded as a license review),
+  and vmalert + Alertmanager with node filesystem, PVC fill and CDC replication-slot WAL rules
+  ([ADR-0011](docs/adr/0011-alerting-vmalert-alertmanager.md), #408, `tests/31`).
+- 48/64GB profile components (OpenMetadata, Trino worker) are managed by ArgoCD through
+  `gitops/values/profile-full.yaml` and the `gitops/profiles/full` overlay (#333); bootstrap applies
+  only the root Application when switching profiles.
+- Flink runs on a Beluga image with the connector JARs built in, so pod starts no longer download
+  from Maven Central (#361, #362, #364).
+- CI: weekly GitHub Actions research-evidence backfill (#375), a manager compose runtime smoke
+  test, and Dependabot ignores semver-major Docker base bumps.
+
+### Fixed
+
+- Live-test fixes (#413): `tests/01` accepts `EXPECTED_NODES` (default 4; use 1 on Colima),
+  `tests/03` fails instead of skipping when Flink is declared but down, and `tests/10` uses
+  OpenSSL with a public-root bundle for the negative TLS check independently of macOS login
+  keychain trust.
+- Kakao Cloud first live apply (2026-10-16): attach an internet gateway to the VPC (D-KAKAO-13,
+  public IP association failed with 409), route the subnets through a `0.0.0.0/0 -> igw` route
+  table (D-KAKAO-14, bastion SSH timed out), filter AAAA in a bastion-local dnsmasq for squid
+  (D-KAKAO-15, `CONNECT` 503 over IPv6), and default `bastion_ip_offset` to 11 with validation
+  (`.5` is Kakao-reserved). The LB module now also waits for the network and the bastion NIC.
+- `tests/01-cluster-health.sh` follows the gateway exposure mode (`BELUGA_LB_MODE` or the live
+  `apisix-gateway` Service type): NodePort mode needs no MetalLB and expects 80:31080/443:31443.
+- Kakao Cloud bastion: the VPC DHCP DNS (169.254.169.253) timed out from every VM live (second
+  deployment, 2026-10-16), so cloud-init `packages` failed and squid never ran. A `bootcmd` now adds
+  `bastion_upstream_dns` (default 1.1.1.1, 8.8.8.8; `[]` disables) to systemd-resolved (D-KAKAO-16).
+  A `user_data` change does not replace an existing bastion; use `-replace`.
+- CDC replication slot WAL growth (#399, #401): on 2026-11-12 an idle `shop` database let the
+  Debezium slot retain 22.85 GB of WAL and the full disk evicted pods in every namespace. Debezium
+  now writes a 10 s heartbeat, CNPG sets `max_slot_wal_keep_size=1GB` (a lagging slot is then
+  invalidated and needs a re-snapshot), debezium-connect logs to console with bounded ephemeral
+  storage, and `tests/29` checks slot state and node headroom. Incident record under
+  `research/incidents/2026-11-12-cdc-slot-wal-disk-pressure`.
+- Flink survives JobManager restarts: Kubernetes HA with durable checkpoints on SeaweedFS and
+  Kafka sources that resume from committed offsets, so resubmission no longer re-reads topics and
+  re-appends to Iceberg (#350).
+- ArgoCD now sees Sync-hook-only changes: each chart renders a `*-hook-revision` ConfigMap holding a
+  hash per hook, so such a commit makes the Application OutOfSync and re-runs hooks (#404).
+- Live dbt run findings: keycloak-clients crash loop on Keycloak 26 mapper defaults (D-DBT-12),
+  Trino system metadata rules (D-DBT-13), TLS verification enabled for dbt-trino (D-DBT-14), and
+  read access to analytics pod events for the Airflow pod operator (#383, #384, #385).
+- Iceberg maintenance policy matched to Trino's live input shape: upper-case procedure names and
+  the zero-column scan planned by `optimize` (#391, #393).
+- OpenMetadata is rolled out only after its migration hook completes (#329); fresh installs assign
+  the missing default scopes to `beluga-manager` (#331); Trino rolls on config change and the
+  OpenMetadata auth config is reseeded; client-origin reconcile works by replacement with
+  per-domain hosts; Airflow stays on LocalExecutor.
+- Manager compose web container serves the real nginx config (CSP, SPA fallback) and the Vite dev
+  server binds to loopback (#252).
+- Demo `clickstream-gen` image builds from the chart's producer script.
+
+### Changed
+
+- Version inventory now distinguishes the Flink operator 1.15.0 release tag from the official Helm chart's default image (repository `ghcr.io/apache/flink-kubernetes-operator`, tag `79d730b`), confirmed against the chart archive and live deployment.
+- `csp/kakao-cloud` documents the live verification (public IP stability, import, NLB source IP,
+  tests, bootstrap timing) and operational gotchas; `tests/19` asserts the new contracts.
+- `csp/kakao-cloud` records measured deployment timings (apply ~8 min, `kakao-up.sh` 21 min,
+  ~38 min end to end) in place of the earlier ~13 min bootstrap estimate.
+- Ephemeral storage is bounded across both charts (#403, #408; sizing in
+  [docs/ephemeral-storage-bounds.md](docs/ephemeral-storage-bounds.md)): every disk-backed
+  `emptyDir` has a `sizeLimit`, every container an ephemeral-storage request/limit,
+  KubernetesPodOperator, CNPG and Flink job pods carry bounds, and chart-owned namespaces get an
+  ephemeral-storage LimitRange default. Both single-instance CNPG clusters restart when this syncs.
+- Dockerfile base images are pinned by digest (#103), and Trivy HIGH findings are now blocking (#117).
+- Routine dependency updates (Manager npm packages, GitHub Actions) were merged through Dependabot
+  without individual entries.
+
+### Security
+
+- VictoriaMetrics admin endpoints (`delete_series`, `snapshot`, `flags`, `pprof`, ...) require a
+  random key from a bootstrap-generated Secret (#369).
+- keycloak-clients no longer logs client secret prefixes (#386); the identity bootstrap checker
+  rejects secret-derived output and propagates taint (#394).
+- Read-only root filesystem for Airflow, Superset, flink-sql-submit and the OpenMetadata init
+  containers (#117, KSV-0014).
+- Manager audit decisions are restricted to the `admins` group (#365). Service identities for dbt,
+  Iceberg maintenance and the Manager catalog reader are scoped to their own secrets and grants.
+
+### Known limitations
+
+- Flink HA cannot recover automatically from an unreadable checkpoint handle after unclean
+  storage loss, and there is no Flink alert yet (#412).
+- The changes since 0.1.0 were verified live on a single-node colima k3s cluster. Re-validation on
+  the Vagrant multi-node reference environment is deferred.
+- Alertmanager ships with a null receiver: alerts fire and are visible in Grafana and Alertmanager
+  but are not delivered anywhere until a notification channel is configured (#408).
+- Namespace LimitRange defaults apply to pods at creation. Operator-created pods that existed
+  before the upgrade stay unbounded until they are restarted.
+- Risk-accepted issues #6 (Kafka TLS-only and authentication) and #103 (fail-closed build
+  dependencies) remain open.
+
+## [0.1.0] - 2026-10-15
+
+First tagged release.
+
+### Added
+
+- Core data platform: Kafka(+CDC) -> Flink -> Iceberg lakehouse -> Trino/Superset ->
+  Airflow, deployed via Vagrant + k3s + ArgoCD GitOps. Clean-install E2E verified.
+- Two end-to-end demos: a synthetic clickstream event pipeline and a Postgres CDC
+  pipeline.
+- Gateway and identity: APISIX unifies the HTTP UIs under `*.local.beluga.internal`;
+  Keycloak + OpenLDAP provide SSO and accounts; Lakekeeper authorization via OpenFGA
+  (#159).
+- `manager/` control plane (TypeScript npm workspaces: `domain-api`, `policy-compiler`,
+  `web`), consolidated into this repository from `beluga-manager` (#261,
+  [ADR-0005](docs/adr/0005-consolidate-beluga-manager-into-monorepo.md)).
+- Policy compiler: declarative YAML in `policies/` compiles to OPA Rego
+  (`trino.rego`), the generated body of `db-roles.sql` and Keycloak outputs; seam test
+  `tests/14-policy-compiler-seam.sh` recompiles in-repo and diffs the generated files.
+- Tag-triggered release pipeline (#100, #181): gate on main ancestry, vulnerability
+  scans, `make lint` and `make validate` (including the license-change gate), then a
+  CycloneDX SBOM, license inventory, platform asset inventory and checksummed evidence
+  bundle with GitHub build provenance. See `docs/development.md` "Release evidence".
+- Independent-review merge gate: SHA-bound `independent-review` commit status
+  (#201, `scripts/ci/mark-review-pass.py`).
+- Bootstrap-time random credential generation into a Kubernetes Secret (no committed
+  credentials — see [SECURITY.md](SECURITY.md)).
+- SBOM generation against live cluster images (`scripts/generate-sbom.sh`).
+- OpenForge compliance baseline: bilingual documentation set, `docs/adr/`, GitHub
+  templates, and CI workflows (lint, static validation, doc/ADR pairing check,
+  supply-chain policy check, IaC static analysis).
+
+### Security
+
+- APISIX request-size limit (#165) and PostgreSQL backup retention (#166).
+
+### Known limitations
+
+- Live deployment/verification of the policy compiler outputs against a cluster (Trino
+  LDAP group provider, policy cutover, Superset role mapping, catalog-browsing gaps) is
+  outstanding. The live suite (`tests/01`-`18`) passed against the local cluster on
+  2026-10-15 for this release, but it covers those paths only statically (group-name
+  seam, `tests/14`), not end to end.
+- Kafka listeners are not yet TLS-only and authenticated (#6); the platform assumes a
+  single-host local lab network.
+- Fail-closed build dependency and upstream artifact verification is not complete
+  (#103); image-digest attestation against a live cluster and tag signing are not
+  covered by the release evidence.
+
+See [docs/mistakes-log.md](docs/mistakes-log.md) for the detailed, dated record of
+defects found and fixed during development.
+
+[Unreleased]: https://github.com/dasomel/beluga/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/dasomel/beluga/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/dasomel/beluga/releases/tag/v0.1.0
