@@ -13,7 +13,7 @@
 
 ### Added
 
-- `docs/runbooks/cnpg-failure.md`, `docs/runbooks/trino-saturation.md`(및 `-ko`, #14): `postgres-main`/`manager-db` 장애와 Trino 포화 런북이며 모니터링 커버리지 문서에서 연결한다. base backup 실패·노후와 Trino 전용 알림이 없고, 현재 OPA 정책은 어떤 그룹에도 `system.runtime`이나 쿼리 종료를 허용하지 않으며, 운영 클러스터 위로 복원하는 절차가 없다는 점을 기록한다. 저장소를 근거로 작성했고 라이브 클러스터에서 실행하지 않았다.
+- `docs/runbooks/cnpg-failure.md`, `docs/runbooks/trino-saturation.md`(및 `-ko`, #14): `postgres-main`/`manager-db` 장애와 Trino 포화 런북이며 모니터링 커버리지 문서에서 연결한다. base backup 실패·노후와 Trino 전용 알림이 없고, 현재 OPA 정책은 어떤 그룹에도 `system.runtime`이나 다른 사용자의 쿼리 종료를 허용하지 않으며, 운영 클러스터 위로 복원하는 절차가 없다는 점을 기록한다. 저장소를 근거로 작성했고 라이브 클러스터에서 실행하지 않았다.
 - **gitops:** 릴리스 SBOM이 잠긴 업스트림 아티팩트가 선언한 컨테이너 이미지를 나열합니다 (#666, #103):
   `scripts/ci/bootstrap-upstream-images.yaml`의 참조마다 구성요소 하나(오버레이가 대체하는 항목 제외), 이미 있는 참조는
   그 구성요소에 주석을 붙입니다. 태그만 있는 참조는 해시가 없고, `verify`는 빠지거나 더해지거나 바뀐 것을 거부합니다.

@@ -63,28 +63,54 @@ CNPG 오퍼레이터는 `cnpg-system/cnpg-controller-manager`, 백업 플러그�
 이 런북의 모든 명령은 격리 kubeconfig가 설정된 셸에서 실행한다([AGENTS.md](../../AGENTS.md)). 공유 current-context는
 쓰지 않는다.
 
+먼저 격리 kubeconfig를 설정한다.
+
 ```bash
 kubectl --kubeconfig .kube/config config view --minify --flatten > /tmp/beluga-kubeconfig.yaml
 export KUBECONFIG=/tmp/beluga-kubeconfig.yaml
-NS=database; C=postgres-main          # 또는: NS=platform-system; C=manager-db
+```
 
-# 1. Cluster, 파드, 볼륨, 이벤트
+그다음 두 클러스터 중 **하나**를 고른다. `postgres-main`:
+
+```bash
+NS=database
+C=postgres-main
+```
+
+`manager-db`:
+
+```bash
+NS=platform-system
+C=manager-db
+```
+
+선택을 확인하고 Cluster, 파드, 볼륨, 이벤트를 본다.
+
+```bash
+echo "$NS/$C"
 kubectl -n $NS get cluster.postgresql.cnpg.io $C -o jsonpath='{.status.phase}{"\n"}{range .status.conditions[*]}{.type}={.status} {.message}{"\n"}{end}'
 kubectl -n $NS get pod -l cnpg.io/cluster=$C -o wide
 kubectl -n $NS get pvc -l cnpg.io/cluster=$C
 kubectl -n $NS describe pod -l cnpg.io/cluster=$C
 kubectl -n $NS get events --sort-by=.lastTimestamp | tail -30
-kubectl top nodes; kubectl -n $NS top pod -l cnpg.io/cluster=$C --containers
+kubectl top nodes
+kubectl -n $NS top pod -l cnpg.io/cluster=$C --containers
+```
 
-# 2. 로그
+로그:
+
+```bash
 kubectl -n $NS logs -l cnpg.io/cluster=$C -c postgres --tail=200
 kubectl -n $NS logs -l cnpg.io/cluster=$C -c plugin-barman-cloud --tail=200
 kubectl -n cnpg-system get deploy cnpg-controller-manager barman-cloud
 kubectl -n cnpg-system logs deploy/cnpg-controller-manager --tail=100
+```
 
-# 3. 백업
+백업(수동 백업도 보이도록 label selector 없이 조회한다):
+
+```bash
 kubectl -n $NS get scheduledbackup.postgresql.cnpg.io
-kubectl -n $NS get backup.postgresql.cnpg.io -l cnpg.io/cluster=$C
+kubectl -n $NS get backup.postgresql.cnpg.io
 kubectl -n $NS get objectstore.barmancloud.cnpg.io $C-backups -o jsonpath='{.status.serverRecoveryWindow}{"\n"}'
 ```
 
@@ -127,7 +153,8 @@ kubectl -n $NS exec $P -c postgres -- psql -U postgres -AtXc "select pg_size_pre
 
 1. **`pg_wal`의 파일을 손으로 지우거나 옮기지 않는다.** `pg_resetwal`도 실행하지 않는다. 복구 가능성이 사라진다.
 2. WAL이 남는 이유를 찾는다: 아카이빙 실패(C로), 지연 슬롯([CDC 슬롯 WAL](cdc-slot-wal-retention-ko.md); 검토된 복구
-   계획 없이 슬롯을 삭제하지 않는다), 실제 데이터 증가.
+   계획 없이 슬롯을 삭제하지 않는다.
+   슬롯을 잃으면 CDC를 다시 스냅숏해야 한다), 실제 데이터 증가.
 3. 노드의 무관한 공간을 비우거나 노드 디스크를 늘린다(운영자 작업). `storage.size`를 키운다고 디스크가 늘어나리라
    기대하지 않는다. 이 변경은 시험하지 않았다.
 
@@ -151,7 +178,10 @@ kubectl -n $NS exec $P -c postgres -- psql -U postgres -AtXc "select pg_size_pre
    kubectl -n $NS create -f - <<EOF
    apiVersion: postgresql.cnpg.io/v1
    kind: Backup
-   metadata: {generateName: $C-manual-}
+   metadata:
+     generateName: $C-manual-
+     labels:
+       cnpg.io/cluster: $C
    spec:
      cluster: {name: $C}
      method: plugin
@@ -174,8 +204,26 @@ kubectl -n $NS exec $P -c postgres -- psql -U postgres -AtXc "select pg_size_pre
    - 인스턴스가 응답하면 메모리 여유를 확인한 뒤 필요한 DB를 하나씩 운영자 호스트로 덤프한다(`pg_dump`는 DB 파드에서
      실행된다. 여기서는 실행해 보지 않았다). 파일에는 민감 데이터가 있으므로 안전하게 보관한다.
 
+     DB 이름을 정해 덤프하고, 운영자 호스트의 PostgreSQL 18 `pg_restore`로 파일 전체를 다시 읽는다. 모든 명령이 `0`을 출력해야 한다. `pg_restore --list`만으로는 데이터 부분이 잘린 것을 잡지 못한다.
+
      ```bash
-     kubectl -n $NS exec $P -c postgres -- pg_dump -U postgres -Fc <database> > <database>.dump
+     DB=shop
+     ```
+
+     ```bash
+     kubectl -n $NS exec $P -c postgres -- pg_dump -U postgres -Fc $DB > $DB.dump
+     echo $?
+     pg_restore --list $DB.dump > /dev/null
+     echo $?
+     pg_restore -f /dev/null $DB.dump
+     echo $?
+     ```
+
+     롤과 암호는 데이터베이스 덤프에 **포함되지 않는다**. 따로 저장한다(파일에 암호 해시가 있다).
+
+     ```bash
+     kubectl -n $NS exec $P -c postgres -- pg_dumpall -U postgres --globals-only > globals.sql
+     echo $?
      ```
 
    - 응답하지 않으면 노드에서 볼륨 디렉터리를 복사한다. 노드와 경로는 `kubectl get pv <이름> -o yaml`로 찾는다.
@@ -183,12 +231,20 @@ kubectl -n $NS exec $P -c postgres -- psql -U postgres -AtXc "select pg_size_pre
    - 조사하는 동안에도 보존(30d)은 계속 돌아 오래된 백업이 만료된다.
 2. **백업이 복원되는지 증명한다**(임시 클러스터를 만들고 지운다. 메모리 여유가 있는 워커 노드가 필요하다).
 
+   `postgres-main` 훈련:
+
    ```bash
-   RESTORE_DRILL=1 bash tests/34-postgres-restore-verify.sh                                              # postgres-main
-   RESTORE_DRILL=1 RESTORE_SOURCE=platform-system/manager-db bash tests/34-postgres-restore-verify.sh   # manager-db
+   RESTORE_DRILL=1 bash tests/34-postgres-restore-verify.sh
    ```
 
-   이 스크립트는 운영 중인 원본 primary를 읽는다. 원본이 내려가 있으면 그대로는 실행할 수 없다.
+   `manager-db` 훈련:
+
+   ```bash
+   RESTORE_DRILL=1 RESTORE_SOURCE=platform-system/manager-db bash tests/34-postgres-restore-verify.sh
+   ```
+
+   이 스크립트는 운영 중인 원본 primary를 읽는다. 원본이 내려가 있거나, `ContinuousArchiving`이 `True`가 아니거나, 워커
+   노드 중 하나라도 메모리가 80%(`MAX_NODE_MEM_PERCENT`)를 넘으면 시작을 거부한다.
 3. 원본 오브젝트 스토어까지 잃었으면 버킷부터 복원한다: [HA/DR 목표](../ha-dr-objectives-ko.md) 2.5의 사본 복원
    절차(실행하지 않음; `postgres-main` 버킷만 다룬다).
 4. **실제 복원(작성된 절차 없음. 소유자와 함께 계획한다).** CNPG 복구는 `bootstrap.recovery`로 새 클러스터를 만든다.

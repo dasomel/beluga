@@ -40,18 +40,34 @@ heap OOM 뒤의 일반 오류 종료), 파드 `Evicted`나 `Pending`.
 
 이 런북의 모든 명령은 격리 kubeconfig로 실행한다([AGENTS.md](../../AGENTS.md)).
 
+격리 kubeconfig를 설정하고 파드, 노드, 이벤트를 본다. `describe`는 마지막 상태, 사유, 종료 코드, limit을 보여준다.
+
 ```bash
 kubectl --kubeconfig .kube/config config view --minify --flatten > /tmp/beluga-kubeconfig.yaml
 export KUBECONFIG=/tmp/beluga-kubeconfig.yaml
-
 kubectl -n analytics get pod -l app=trino -o wide
 kubectl -n analytics top pod -l app=trino --containers
 kubectl top nodes
-kubectl -n analytics describe pod -l app=trino        # Last State, reason, exit code, limits, events
+kubectl -n analytics describe pod -l app=trino
 kubectl -n analytics get events --sort-by=.lastTimestamp | tail -30
+```
+
+코디네이터 로그:
+
+```bash
 kubectl -n analytics logs deploy/trino-coordinator --tail=300
-kubectl -n analytics logs deploy/trino-coordinator --previous --tail=300   # 재시작 후
-kubectl -n analytics logs deploy/trino-worker --tail=300                   # 워커가 있을 때
+```
+
+이전 컨테이너의 코디네이터 로그(재시작 뒤에만):
+
+```bash
+kubectl -n analytics logs deploy/trino-coordinator --previous --tail=300
+```
+
+워커 로그(워커가 있을 때만):
+
+```bash
+kubectl -n analytics logs deploy/trino-worker --tail=300
 ```
 
 Trino 파드 안에서 Trino CLI, `jcmd`, `jmap`, `jstack`을 띄우지 않는다. JVM이 하나 더 같은 메모리 limit에 잡힌다(여기서
@@ -65,30 +81,43 @@ JVM CLI가 Kafka 브로커를 OOM 종료시킨 적이 있다). 쿼리는 파드 
 
 - 어떤 그룹도 `system.runtime`에 접근할 수 없다(`system` 규칙은 `jdbc`, `metadata` 스키마만 다룬다). 따라서
   `system.runtime.queries`, `system.runtime.nodes`는 **`admins`를 포함해** 거부될 것으로 예상한다;
-- 다른 사용자의 쿼리를 보거나 종료하는 규칙(`ViewQueryOwnedBy`, `FilterViewQueryOwnedBy`, `KillQueryOwnedBy`)이 없어,
-  Web UI와 `/v1/query`는 다른 사용자의 쿼리를 보여주지 않을 것으로 예상한다.
+- 다른 사용자의 쿼리에 대한 규칙(`ViewQueryOwnedBy`, `FilterViewQueryOwnedBy`, `KillQueryOwnedBy`)과
+  `ExecuteProcedure` 규칙이 없다.
 
-이런 규칙 없이도 Trino가 자신의 쿼리는 보고 취소하게 하는지는 여기서 확인하지 않았다. 위 내용은 어느 것도 라이브로
-확인하지 않았다. 인시던트 중에 `trino.rego`(생성물)를 고치거나 권한을 넓히지 않는다. 쿼리를 운영할 수 있는 주체는
-`policies/`에서 정하는 소유자 결정이다. 남는 기록은 코디네이터 로그와 OPA 결정 로그(`opa.log-requests=true`)다.
+**자신의** 쿼리는 다르다. Trino 484는 호출자가 쿼리 소유자이면 조회와 종료의 접근 통제를 건너뛴다
+(`AccessControlUtil`; 소스에서 확인, 실행해 보지 않음). 따라서 사용자는 Web UI와 `/v1/query`에서 자신의 쿼리를 보고,
+다른 사용자의 쿼리는 아무도 보지 못할 것으로 예상한다. Superset과 DAG 쿼리는 각자의 계정으로 실행된다.
+여기의 어느 것도 라이브로 확인하지 않았다. 인시던트 중에 `trino.rego`(생성물)를 고치거나 권한을 넓히지 않는다. 쿼리를
+운영할 수 있는 주체는 `policies/`에서 정하는 소유자 결정이다.
+
+접근 결정 기록은 OPA 로그를 읽는다(OPA는 `decision_logs.console: true`로 실행된다). Trino의 `opa.log-requests=true`는
+DEBUG 레벨로만 쓰며, 여기서는 그 레벨을 켜는 설정이 없다.
+
+```bash
+kubectl -n iam logs deploy/opa --since=15m --tail=200
+```
+
+이 로그에는 사용자 이름과 쿼리 맥락이 들어 있을 수 있다. 가리지 않은 채 티켓에 붙이지 않는다.
 
 ## 즉시 완화
 
 순서대로 하고 압박이 풀리면 멈춘다. 어느 것도 실행해 보지 않았다.
 
-1. **쿼리를 보낸 클라이언트에서 취소한다**(CLI `Ctrl-C`, 클라이언트의 중지 버튼, Airflow 태스크 중지). Trino 클라이언트
-   프로토콜 동작이며 이 플랫폼에서 확인하지 않았다.
+1. **쿼리 소유자가 취소한다.** 쿼리를 보낸 클라이언트(CLI `Ctrl-C`, 클라이언트의 중지 버튼, Airflow 태스크 중지)나 그
+   사용자로 로그인한 Web UI에서 한다(Trino는 소유자의 자기 쿼리 종료를 허용한다. 소스에서 확인, 실행해 보지 않음).
 2. 사용자와 대시보드 담당자에게 새로고침을 멈춰 달라고 하고, Airflow에서 다음 DAG 실행을 보류한다(DAG 일시정지는 실행
    중인 태스크를 멈추지 않는다).
-3. `KILL QUERY` / `system.runtime.kill_query`: 현재 정책은 **어떤 그룹에도 허용하지 않으므로** 계획에 넣지 않는다.
+3. `CALL system.runtime.kill_query`는 계획에 넣지 않는다. `ExecuteProcedure`를 허용하는 규칙이 없어 OPA가 자신의
+   쿼리에 대해서도 거부할 것으로 예상한다(실행해 보지 않음).
 4. **Trino 재시작(소유자 승인 필요): 실행 중인 모든 쿼리가 실패한다**(유지보수나 dbt 실행 포함).
 
    ```bash
-   kubectl -n analytics delete pod -l app=trino,role=coordinator     # 또는 role=worker
+   kubectl -n analytics delete pod -l app=trino,role=coordinator
    ```
 
-   파드를 삭제하면 대체 파드가 뜨기 전에 메모리가 반환된다. `rollout restart`는 새 코디네이터를 기존 것 옆에 띄우므로
-   메모리가 부족한 노드에서는 `Pending`에 머물 수 있다. 증상만 완화하며 같은 쿼리가 다시 포화시킬 수 있다.
+   워커는 selector에 `role=worker`를 쓴다. 기존 파드가 종료되는 중에 대체 파드가 만들어질 수 있으므로 메모리가 먼저
+   반환된다고 보장할 수 없다. `rollout restart`는 새 코디네이터를 기존 것 옆에 띄우므로 메모리가 부족한 노드에서는
+   `Pending`에 머물 수 있다. 재시작은 증상만 완화하며 같은 쿼리가 다시 포화시킬 수 있다.
 
 ## 지속 변경 (Git으로만)
 

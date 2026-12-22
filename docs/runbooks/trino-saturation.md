@@ -41,18 +41,34 @@ Slow or queued queries, clients timing out, errors about exceeded memory limits,
 
 Use the isolated kubeconfig for every command in this runbook ([AGENTS.md](../../AGENTS.md)).
 
+Set the isolated kubeconfig, then look at pods, nodes and events. `describe` shows the last state, reason, exit code and limits.
+
 ```bash
 kubectl --kubeconfig .kube/config config view --minify --flatten > /tmp/beluga-kubeconfig.yaml
 export KUBECONFIG=/tmp/beluga-kubeconfig.yaml
-
 kubectl -n analytics get pod -l app=trino -o wide
 kubectl -n analytics top pod -l app=trino --containers
 kubectl top nodes
-kubectl -n analytics describe pod -l app=trino        # Last State, reason, exit code, limits, events
+kubectl -n analytics describe pod -l app=trino
 kubectl -n analytics get events --sort-by=.lastTimestamp | tail -30
+```
+
+Coordinator log:
+
+```bash
 kubectl -n analytics logs deploy/trino-coordinator --tail=300
-kubectl -n analytics logs deploy/trino-coordinator --previous --tail=300   # after a restart
-kubectl -n analytics logs deploy/trino-worker --tail=300                   # if the worker exists
+```
+
+Coordinator log of the previous container (only after a restart):
+
+```bash
+kubectl -n analytics logs deploy/trino-coordinator --previous --tail=300
+```
+
+Worker log (only if the worker exists):
+
+```bash
+kubectl -n analytics logs deploy/trino-worker --tail=300
 ```
 
 Do not start a Trino CLI, `jcmd`, `jmap` or `jstack` inside a Trino pod: another JVM counts against the same memory
@@ -66,32 +82,45 @@ The generated policy `files/opa/trino.rego` is `default allow := false` and cont
 
 - no access to `system.runtime` for any group (the `system` rules cover only the `jdbc` and `metadata` schemas), so
   `system.runtime.queries` and `system.runtime.nodes` are expected to be denied, **including for `admins`**;
-- no rule for viewing or killing other users' queries (`ViewQueryOwnedBy`, `FilterViewQueryOwnedBy`,
-  `KillQueryOwnedBy`), so the Web UI and `/v1/query` are expected not to show other users' queries.
+- no rule for other users' queries (`ViewQueryOwnedBy`, `FilterViewQueryOwnedBy`, `KillQueryOwnedBy`) and none for
+  `ExecuteProcedure`.
 
-Whether Trino still lets a user see and cancel their own queries without such a rule is not verified here. None of this
-was checked live. Do not edit `trino.rego` (generated) or widen grants during an incident; who may operate queries is an
-owner decision made in `policies/`. The coordinator log and OPA decision logging (`opa.log-requests=true`) are the
-available records.
+A user's **own** queries are different: Trino 484 skips access control for viewing and killing when the caller is the
+query owner (`AccessControlUtil`; from source, not exercised). So a user should see their own queries in the Web UI and
+`/v1/query`, and nobody sees other users' queries. Superset and DAG queries run as their own accounts.
+Nothing here was checked live. Do not edit `trino.rego` (generated) or widen grants during an incident; who may operate
+queries is an owner decision made in `policies/`.
+
+For a record of access decisions, read the OPA logs (OPA runs with `decision_logs.console: true`). Trino's
+`opa.log-requests=true` writes only at DEBUG level, which nothing enables here.
+
+```bash
+kubectl -n iam logs deploy/opa --since=15m --tail=200
+```
+
+These logs may contain user names and query context: do not paste them into tickets unredacted.
 
 ## Immediate relief
 
 In this order, stopping when pressure drops. None of these was exercised.
 
-1. **Cancel from the client that submitted the query** (CLI `Ctrl-C`, the client's stop button, or stopping the Airflow
-   task). This is Trino client-protocol behaviour, not verified on this platform.
+1. **The query owner cancels it** from the client that submitted it (CLI `Ctrl-C`, the client's stop button, stopping
+   the Airflow task) or from the Web UI signed in as that user (Trino allows owners to kill their own query; from
+   source, not exercised).
 2. Ask users and dashboard owners to stop refreshing; hold the next DAG run in Airflow (pausing a DAG does not stop a
    running task).
-3. `KILL QUERY` / `system.runtime.kill_query`: **no group is granted this** by the current policy, so do not plan on it.
+3. Do not plan on `CALL system.runtime.kill_query`: no rule allows `ExecuteProcedure`, so OPA is expected to deny it
+   even for one's own query (not exercised).
 4. **Restart Trino (needs owner approval): every running query fails**, including a maintenance or dbt run.
 
    ```bash
-   kubectl -n analytics delete pod -l app=trino,role=coordinator     # or role=worker
+   kubectl -n analytics delete pod -l app=trino,role=coordinator
    ```
 
-   Deleting the pod frees its memory before the replacement starts. `rollout restart` would start the new coordinator
-   beside the old one and may stay `Pending` on a node short of memory. This relieves the symptom only; the same query
-   can saturate it again.
+   For the worker, use `role=worker` in the selector. The replacement may be created while the old pod is still
+   terminating, so memory is not guaranteed to be free first. `rollout restart` starts the new coordinator beside the
+   old one and may stay `Pending` on a node short of memory. A restart relieves the symptom only; the same query can
+   saturate Trino again.
 
 ## Lasting changes (Git only)
 

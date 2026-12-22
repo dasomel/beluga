@@ -63,28 +63,54 @@ There is **no alert** for:
 Run every command in this runbook in a shell that has the isolated kubeconfig
 ([AGENTS.md](../../AGENTS.md)); never use the shared current-context.
 
+Set the isolated kubeconfig first:
+
 ```bash
 kubectl --kubeconfig .kube/config config view --minify --flatten > /tmp/beluga-kubeconfig.yaml
 export KUBECONFIG=/tmp/beluga-kubeconfig.yaml
-NS=database; C=postgres-main          # or: NS=platform-system; C=manager-db
+```
 
-# 1. Cluster, pod, volume, events
+Then pick **one** of the two clusters. For `postgres-main`:
+
+```bash
+NS=database
+C=postgres-main
+```
+
+For `manager-db`:
+
+```bash
+NS=platform-system
+C=manager-db
+```
+
+Confirm the choice, then look at the cluster, pod, volume and events:
+
+```bash
+echo "$NS/$C"
 kubectl -n $NS get cluster.postgresql.cnpg.io $C -o jsonpath='{.status.phase}{"\n"}{range .status.conditions[*]}{.type}={.status} {.message}{"\n"}{end}'
 kubectl -n $NS get pod -l cnpg.io/cluster=$C -o wide
 kubectl -n $NS get pvc -l cnpg.io/cluster=$C
 kubectl -n $NS describe pod -l cnpg.io/cluster=$C
 kubectl -n $NS get events --sort-by=.lastTimestamp | tail -30
-kubectl top nodes; kubectl -n $NS top pod -l cnpg.io/cluster=$C --containers
+kubectl top nodes
+kubectl -n $NS top pod -l cnpg.io/cluster=$C --containers
+```
 
-# 2. Logs
+Logs:
+
+```bash
 kubectl -n $NS logs -l cnpg.io/cluster=$C -c postgres --tail=200
 kubectl -n $NS logs -l cnpg.io/cluster=$C -c plugin-barman-cloud --tail=200
 kubectl -n cnpg-system get deploy cnpg-controller-manager barman-cloud
 kubectl -n cnpg-system logs deploy/cnpg-controller-manager --tail=100
+```
 
-# 3. Backups
+Backups (listed without a label selector, so manual backups appear too):
+
+```bash
 kubectl -n $NS get scheduledbackup.postgresql.cnpg.io
-kubectl -n $NS get backup.postgresql.cnpg.io -l cnpg.io/cluster=$C
+kubectl -n $NS get backup.postgresql.cnpg.io
 kubectl -n $NS get objectstore.barmancloud.cnpg.io $C-backups -o jsonpath='{.status.serverRecoveryWindow}{"\n"}'
 ```
 
@@ -127,7 +153,8 @@ Evidence: a `postgres-main` OOM kill was observed on 2026-12-01 (D-PGMEM-1) and 
 
 1. **Never delete or move files in `pg_wal` by hand**, and do not run `pg_resetwal`. That destroys recoverability.
 2. Find why WAL is kept: archiving failing (go to C), a lagging slot
-   ([CDC slot WAL](cdc-slot-wal-retention.md); do not drop the slot without a reviewed recovery plan), or real data growth.
+   ([CDC slot WAL](cdc-slot-wal-retention.md); do not drop the slot without a reviewed recovery plan:
+   losing the slot means a CDC re-snapshot), or real data growth.
 3. Free unrelated space on the node or enlarge the node disk (operator action). Do not expect a larger `storage.size`
    to add disk space; that change is untested.
 
@@ -152,7 +179,10 @@ recovery point stops advancing.
    kubectl -n $NS create -f - <<EOF
    apiVersion: postgresql.cnpg.io/v1
    kind: Backup
-   metadata: {generateName: $C-manual-}
+   metadata:
+     generateName: $C-manual-
+     labels:
+       cnpg.io/cluster: $C
    spec:
      cluster: {name: $C}
      method: plugin
@@ -176,8 +206,26 @@ throwaway namespace and deletes it. Evidence: passed live 2026-12-01, 2026-12-03
    - If the instance still answers, dump each needed database to the operator host, one at a time, after checking memory
      headroom (`pg_dump` runs in the database pod; not exercised here). The file holds sensitive data: store it securely.
 
+     Set the database name, dump it, and read the whole file back with a PostgreSQL 18 `pg_restore` on the operator host. Every command must print `0`; `pg_restore --list` alone does not detect a truncated data section:
+
      ```bash
-     kubectl -n $NS exec $P -c postgres -- pg_dump -U postgres -Fc <database> > <database>.dump
+     DB=shop
+     ```
+
+     ```bash
+     kubectl -n $NS exec $P -c postgres -- pg_dump -U postgres -Fc $DB > $DB.dump
+     echo $?
+     pg_restore --list $DB.dump > /dev/null
+     echo $?
+     pg_restore -f /dev/null $DB.dump
+     echo $?
+     ```
+
+     Roles and their passwords are **not** in a database dump. Save them separately (the file holds password hashes):
+
+     ```bash
+     kubectl -n $NS exec $P -c postgres -- pg_dumpall -U postgres --globals-only > globals.sql
+     echo $?
      ```
 
    - If it does not answer, copy the volume directory from its node. Find node and path with
@@ -185,12 +233,20 @@ throwaway namespace and deletes it. Evidence: passed live 2026-12-01, 2026-12-03
    - Note that retention (30d) keeps running: old backups age out while you investigate.
 2. **Prove the backup restores** (creates and deletes a scratch cluster; needs a worker node with memory headroom):
 
+   Drill for `postgres-main`:
+
    ```bash
-   RESTORE_DRILL=1 bash tests/34-postgres-restore-verify.sh                                              # postgres-main
-   RESTORE_DRILL=1 RESTORE_SOURCE=platform-system/manager-db bash tests/34-postgres-restore-verify.sh   # manager-db
+   RESTORE_DRILL=1 bash tests/34-postgres-restore-verify.sh
    ```
 
-   The script reads the running source primary. If the source is down it cannot run as written.
+   Drill for `manager-db`:
+
+   ```bash
+   RESTORE_DRILL=1 RESTORE_SOURCE=platform-system/manager-db bash tests/34-postgres-restore-verify.sh
+   ```
+
+   The script reads the running source primary. It refuses to start when the source is down, when
+   `ContinuousArchiving` is not `True`, or when any worker node is above 80% memory (`MAX_NODE_MEM_PERCENT`).
 3. If the primary object store is lost too, restore the buckets first: [HA/DR objectives](../ha-dr-objectives.md) 2.5
    "Restore from the copy" (not exercised; it covers only the `postgres-main` bucket).
 4. **Restore for real (not written down; plan it with the owner).** CNPG recovery creates a new cluster from
