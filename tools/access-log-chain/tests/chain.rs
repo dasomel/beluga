@@ -1,7 +1,7 @@
 //! Library-level golden vector and tamper tests.
 
 use access_log_chain::{
-    ErrorKind, GENESIS_PREV_HASH, MAX_LINE_BYTES, Manifest, append, build_manifest,
+    ErrorKind, GENESIS_PREV_HASH, MAX_LINE_BYTES, Manifest, RecordFields, append, build_manifest,
     canonical_bytes, parse_manifest, parse_unchained, to_hex, to_jsonl, verify_segment,
     verify_segment_allow_empty, verify_with_manifest,
 };
@@ -241,4 +241,89 @@ fn malformed_manifest_is_reported_without_values() {
     assert_eq!(err.kind, ErrorKind::Malformed);
     assert_eq!(err.field, Some("record_count"));
     assert!(!format!("{err}").contains("900101"));
+}
+
+/// First golden record with `task` padded so its chained line has `len` bytes.
+fn record_with_chained_line_len(len: usize) -> RecordFields {
+    let mut r = parse_unchained(RECORDS.as_bytes()).unwrap().remove(0);
+    let line = to_jsonl(&append(GENESIS_PREV_HASH, vec![r.clone()]).unwrap()).unwrap();
+    r.task.push_str(&"x".repeat(len - (line.len() - 1)));
+    r
+}
+
+#[test]
+fn chained_line_at_the_limit_appends_and_verifies() {
+    let r = record_with_chained_line_len(MAX_LINE_BYTES);
+    let text = to_jsonl(&append(GENESIS_PREV_HASH, vec![r]).unwrap()).unwrap();
+    assert_eq!(text.len(), MAX_LINE_BYTES + 1);
+    verify_segment(text.as_bytes(), GENESIS_PREV_HASH).unwrap();
+    build_manifest(text.as_bytes(), GENESIS_PREV_HASH).unwrap();
+}
+
+#[test]
+fn chained_line_over_the_limit_is_rejected_by_append_and_to_jsonl() {
+    let fits = record_with_chained_line_len(MAX_LINE_BYTES);
+    let mut over = fits.clone();
+    over.task.push('x');
+    let err = append(GENESIS_PREV_HASH, vec![fits.clone(), over]).unwrap_err();
+    assert_eq!(err.index, Some(1));
+    assert_eq!(err.kind, ErrorKind::Malformed);
+
+    let mut records = append(GENESIS_PREV_HASH, vec![fits]).unwrap();
+    records[0].task.push('x');
+    let err = to_jsonl(&records).unwrap_err();
+    assert_eq!(err.index, Some(0));
+    assert_eq!(err.kind, ErrorKind::Malformed);
+}
+
+/// JSON array of an object's values in schema order (serde accepts it positionally).
+fn positional(object: &str, names: &[&str]) -> String {
+    let v: serde_json::Value = serde_json::from_str(object).unwrap();
+    serde_json::Value::Array(names.iter().map(|n| v[n].clone()).collect()).to_string()
+}
+
+const UNCHAINED_NAMES: [&str; 11] = [
+    "actor_id",
+    "auth_method",
+    "accessed_at",
+    "client_addr",
+    "target_system",
+    "target_object",
+    "subject_id",
+    "task",
+    "action",
+    "outcome",
+    "correlation_id",
+];
+
+#[test]
+fn json_arrays_are_not_records_or_manifests() {
+    let array = positional(RECORDS.lines().next().unwrap(), &UNCHAINED_NAMES);
+    let err = parse_unchained(format!(" \t{array}\n").as_bytes()).unwrap_err();
+    assert_eq!((err.index, err.kind), (Some(0), ErrorKind::Malformed));
+    assert_eq!(err.detail, "not a JSON object");
+
+    let mut names = UNCHAINED_NAMES.to_vec();
+    names.extend(["prev_hash", "record_hash"]);
+    let array = positional(&lines()[0], &names);
+    let err = verify_segment(format!("{array}\n").as_bytes(), GENESIS_PREV_HASH).unwrap_err();
+    assert_eq!((err.index, err.kind), (Some(0), ErrorKind::Malformed));
+    assert_eq!(err.detail, "not a JSON object");
+
+    let array = positional(
+        MANIFEST,
+        &[
+            "format",
+            "start_prev_hash",
+            "record_count",
+            "first_record_hash",
+            "last_record_hash",
+            "min_accessed_at",
+            "max_accessed_at",
+            "sha256",
+        ],
+    );
+    let err = parse_manifest(array.as_bytes()).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Malformed);
+    assert_eq!(err.detail, "not a JSON object");
 }

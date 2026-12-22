@@ -58,8 +58,9 @@ impl Outcome {
 
 /// One access-log record without chain fields (the input of `append`).
 ///
-/// No payload field exists on purpose: request bodies, row values, SQL bind
-/// parameters and Secret contents are never part of a record.
+/// There is no dedicated payload field. Keeping request bodies, row values,
+/// SQL bind parameters, Secret contents and personal data out of the free-text
+/// fields is the producer's responsibility; nothing here checks their content.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecordFields {
@@ -153,7 +154,8 @@ impl ChainedRecord {
 }
 
 /// Maximum bytes of one JSONL line (and so of any single field), excluding
-/// the newline. Longer lines are rejected as `malformed`.
+/// the newline. Longer lines are rejected as `malformed`, both when reading
+/// and when a chained line would be written.
 pub const MAX_LINE_BYTES: usize = 64 * 1024;
 
 const RECORD_FIELD_NAMES: &[&str] = &[
@@ -382,6 +384,25 @@ fn json_error(
     }
 }
 
+/// Parses `src` as one JSON object. serde also accepts an array of values in
+/// declaration order for a struct, so arrays are rejected first.
+fn parse_object<T: serde::de::DeserializeOwned>(
+    index: Option<usize>,
+    src: &str,
+    allowed: &[&'static str],
+) -> Result<T, ChainError> {
+    if src.trim_start().starts_with('[') {
+        return Err(ChainError {
+            index,
+            kind: ErrorKind::Malformed,
+            field: None,
+            column: None,
+            detail: "not a JSON object",
+        });
+    }
+    serde_json::from_str(src).map_err(|e| json_error(index, &e, src, allowed))
+}
+
 const TIMESTAMP_RULE: &str =
     "must be RFC 3339 UTC YYYY-MM-DDTHH:MM:SS[.1-9 digits]Z, year 0001-9999, no leap second";
 
@@ -552,7 +573,8 @@ pub fn compute_record_hash(prev_hash: &str, fields: &RecordFields) -> Result<Str
 
 /// Chains `records` starting after `prev_hash` (use [`GENESIS_PREV_HASH`]
 /// for a new chain, or the `record_hash` of the last stored record to
-/// continue one). Fails on the first invalid record.
+/// continue one). Fails on the first invalid record, including one whose
+/// chained line would be longer than [`MAX_LINE_BYTES`].
 pub fn append(
     prev_hash: &str,
     records: Vec<RecordFields>,
@@ -564,7 +586,9 @@ pub fn append(
         validate_fields(&fields).map_err(|e| ChainError::from_field(Some(i), e))?;
         let hash =
             compute_record_hash(&prev, &fields).map_err(|e| ChainError::from_field(Some(i), e))?;
-        out.push(ChainedRecord::from_fields(fields, prev, hash.clone()));
+        let record = ChainedRecord::from_fields(fields, prev, hash.clone());
+        chained_line(i, &record)?;
+        out.push(record);
         prev = hash;
     }
     Ok(out)
@@ -598,21 +622,39 @@ fn split_lines(data: &[u8]) -> Result<Vec<&str>, ChainError> {
 pub fn parse_unchained(data: &[u8]) -> Result<Vec<RecordFields>, ChainError> {
     let mut out = Vec::new();
     for (i, line) in split_lines(data)?.into_iter().enumerate() {
-        let fields: RecordFields = serde_json::from_str(line)
-            .map_err(|e| json_error(Some(i), &e, line, RECORD_FIELD_NAMES))?;
-        out.push(fields);
+        out.push(parse_object(Some(i), line, RECORD_FIELD_NAMES)?);
     }
     Ok(out)
 }
 
+/// The JSONL line of one record (no newline), rejected if a reader would
+/// refuse it for its length.
+fn chained_line(index: usize, record: &ChainedRecord) -> Result<String, ChainError> {
+    let line = serde_json::to_string(record).map_err(|_| {
+        ChainError::at(
+            index,
+            ErrorKind::Malformed,
+            None,
+            "record cannot be serialised",
+        )
+    })?;
+    if line.len() > MAX_LINE_BYTES {
+        return Err(ChainError::at(
+            index,
+            ErrorKind::Malformed,
+            None,
+            "chained line would be longer than 65536 bytes",
+        ));
+    }
+    Ok(line)
+}
+
 /// Serialises records as JSONL (one compact object per line, trailing newline).
+/// Fails on a record whose line would be longer than [`MAX_LINE_BYTES`].
 pub fn to_jsonl(records: &[ChainedRecord]) -> Result<String, ChainError> {
     let mut s = String::new();
     for (i, r) in records.iter().enumerate() {
-        let line = serde_json::to_string(r).map_err(|_| {
-            ChainError::at(i, ErrorKind::Malformed, None, "record cannot be serialised")
-        })?;
-        s.push_str(&line);
+        s.push_str(&chained_line(i, r)?);
         s.push('\n');
     }
     Ok(s)
@@ -672,8 +714,7 @@ fn verify_inner(
         .copied()
         .collect();
     for (i, line) in lines.into_iter().enumerate() {
-        let rec: ChainedRecord =
-            serde_json::from_str(line).map_err(|e| json_error(Some(i), &e, line, &allowed))?;
+        let rec: ChainedRecord = parse_object(Some(i), line, &allowed)?;
         let fields = rec.fields();
         validate_fields(&fields).map_err(|e| ChainError::from_field(Some(i), e))?;
         check_hash("prev_hash", &rec.prev_hash)
@@ -745,8 +786,7 @@ pub struct Manifest {
 pub fn parse_manifest(data: &[u8]) -> Result<Manifest, ChainError> {
     let text = std::str::from_utf8(data)
         .map_err(|_| ChainError::segment(ErrorKind::Malformed, None, "manifest is not UTF-8"))?;
-    serde_json::from_str(text).map_err(|e| {
-        let mut err = json_error(None, &e, text, MANIFEST_FIELD_NAMES);
+    parse_object(None, text, MANIFEST_FIELD_NAMES).map_err(|mut err| {
         err.kind = ErrorKind::Malformed;
         err
     })

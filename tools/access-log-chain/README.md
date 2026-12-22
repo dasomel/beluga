@@ -19,8 +19,8 @@ document. The deviations are listed below.
 
 ## Record
 
-One JSON object per line (JSONL). Unknown fields are rejected, so a payload
-cannot be smuggled in; duplicate keys are rejected.
+One JSON object per line (JSONL); arrays are not accepted. Unknown fields and
+duplicate keys are rejected.
 
 | Field | Required | Meaning (접속기록) |
 |---|---|---|
@@ -39,11 +39,15 @@ cannot be smuggled in; duplicate keys are rejected.
 | `record_hash` | chained only | lowercase hex SHA-256 of the canonical encoding |
 
 Required strings must be non-empty. An absent optional field is omitted or
-`null`, never `""`. There is no payload field: request bodies, row values, SQL
-bind parameters and Secret contents are never recorded. Data classified `pii` in
-[`policies/data-standards.yaml`](../../policies/data-standards.yaml) must not be
-copied into any field; `subject_id` is an identifier, ideally a dataset or a
-pseudonymous key.
+`null`, never `""`. There is no dedicated payload field, but the string fields
+are free text and their content is **not checked**: keeping request bodies, row
+values, SQL bind parameters, Secret contents and data classified `pii` in
+[`policies/data-standards.yaml`](../../policies/data-standards.yaml) out of them
+is the producer's responsibility. `subject_id` is an identifier, ideally a
+dataset or a pseudonymous key.
+
+`actor_id` and `client_addr` are themselves personal data. They are part of the
+hash, so erasing or rewriting them later breaks the chain.
 
 ## Canonical encoding and hash
 
@@ -83,7 +87,8 @@ cargo run -p access-log-chain -- verify   [--prev HASH] [--manifest segment.mani
 chain, pass the previous segment's `last_record_hash`. `append` refuses records
 that already carry hashes. An empty segment fails (`empty_segment`) unless
 `verify --allow-empty` is given; `manifest` always refuses one. A line may hold at
-most 65536 bytes. `verify` prints a JSON report; on failure it names the first
+most 65536 bytes (a trailing `\r` counts), and `append` rejects a record whose
+chained line would be longer. `verify` prints a JSON report; on failure it names the first
 broken 0-based `index` (and 1-based `line`), the JSON `column` where known, the
 schema `field` where known, and a `reason`:
 
@@ -120,7 +125,14 @@ because signing-key custody is an owner decision (audit-retention D4).
   anchor: the manifest (or at least `last_record_hash`) stored where the writer
   cannot change it, or signed with a key the writer does not hold. Where it is
   stored and who holds that key are owner decisions (privileged-access D4,
-  audit-retention D3, D4 and D5).
+  audit-retention D3, D4 and D5). The same holds for rewriting any suffix of a
+  segment: without an anchor, records from any point on can be replaced and
+  rehashed.
+- **Whole segments are not tracked.** Deleting a segment together with its
+  manifest, or swapping in another self-consistent pair, is not detected unless
+  the reader checks anchors across segments (each `start_prev_hash` against the
+  previous segment's `last_record_hash`, and the newest hash against a copy kept
+  elsewhere). This crate does not do that.
 - **A truncated tail is not detectable without the manifest.** `verify` without
   `--manifest` reports `tail_truncation_detectable: false`.
 - **Byte-level changes that keep field values** (reformatting, CRLF) are only

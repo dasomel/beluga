@@ -58,9 +58,17 @@ fn parse_args(raw: Vec<String>) -> Result<Parsed, String> {
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(Parsed::Help),
-            "--prev" => prev = Some(it.next().ok_or("--prev needs a value")?),
+            "--prev" => {
+                let value = it.next().ok_or("--prev needs a value")?;
+                if prev.replace(value).is_some() {
+                    return Err("--prev given more than once".into());
+                }
+            }
             "--manifest" if command == "verify" => {
-                manifest = Some(it.next().ok_or("--manifest needs a value")?)
+                let value = it.next().ok_or("--manifest needs a value")?;
+                if manifest.replace(value).is_some() {
+                    return Err("--manifest given more than once".into());
+                }
             }
             "--allow-empty" if command == "verify" => allow_empty = true,
             a if a.starts_with("--") => return Err("unknown option".into()),

@@ -424,3 +424,57 @@ fn help_is_only_a_flag_outside_option_values() {
     assert_eq!(out.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("usage:"));
 }
+
+#[test]
+fn append_output_at_the_line_limit_verifies_and_over_it_fails() {
+    let records = std::fs::read_to_string(fixture("records.jsonl")).unwrap();
+    let first = records.lines().next().unwrap();
+    let plain = tmp("limit-probe.jsonl", format!("{first}\n").as_bytes());
+    let probe = run(&["append", plain.to_str().unwrap()]);
+    let pad = 65536 - (probe.stdout.len() - 1);
+    let padded = |n: usize| {
+        let mut v: serde_json::Value = serde_json::from_str(first).unwrap();
+        let task = format!("{}{}", v["task"].as_str().unwrap(), "x".repeat(n));
+        v["task"] = task.into();
+        format!("{v}\n").into_bytes()
+    };
+
+    let fits = tmp("limit-fits.jsonl", &padded(pad));
+    let out = run(&["append", fits.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0));
+    let segment = tmp("limit-segment.jsonl", &out.stdout);
+    let verified = run(&["verify", segment.to_str().unwrap()]);
+    assert_eq!(verified.status.code(), Some(0));
+    let manifest = run(&["manifest", segment.to_str().unwrap()]);
+    assert_eq!(manifest.status.code(), Some(0));
+
+    let over = tmp("limit-over.jsonl", &padded(pad + 1));
+    let out = run(&["append", over.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let report = json(&out);
+    assert_eq!(report["reason"], "malformed");
+    assert_eq!(report["line"], 1);
+}
+
+#[test]
+fn repeated_prev_or_manifest_is_a_usage_error() {
+    let zero = "0".repeat(64);
+    let segment = fixture("chained.jsonl");
+    let manifest = fixture("manifest.json");
+    for args in [
+        vec!["verify", "--prev", &zero, "--prev", &zero, &segment],
+        vec![
+            "verify",
+            "--manifest",
+            &manifest,
+            "--manifest",
+            &manifest,
+            &segment,
+        ],
+        vec!["manifest", "--prev", &zero, "--prev", &zero, &segment],
+    ] {
+        let out = run(&args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty());
+    }
+}

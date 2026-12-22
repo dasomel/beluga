@@ -106,7 +106,7 @@ Two further fields come from the access-record (접속기록) fields of the Kore
 A subject identifier is an identifier, not a copy of data classified `pii` in [`policies/data-standards.yaml`](../policies/data-standards.yaml).
 Whether these fields satisfy a given legal obligation is not assessed here.
 
-**Reference implementation (added 2026-12-21, #44):** [`tools/access-log-chain`](../tools/access-log-chain/README.md) is a Rust library and CLI that fixes this record format as strict JSONL
+**Reference implementation (added 2026-12-22, #44):** [`tools/access-log-chain`](../tools/access-log-chain/README.md) is a Rust library and CLI that fixes this record format as strict JSONL
 (`actor_id`, `auth_method`, `accessed_at`, `client_addr`, `target_system`, `target_object`, `subject_id`, `task`, `action`, `outcome`, `correlation_id`; unknown fields rejected; UTC `Z` timestamps only)
 and a SHA-256 hash chain over it (`prev_hash`, `record_hash`) with segment verification and a per-segment manifest partially aligned with [`audit-retention.md`](audit-retention.md) 4.3 (no sequence number, manifest chaining or signing), with a committed golden vector.
 It is ported from the Apache-2.0 [egovframe-boot-starter-access-log](https://github.com/dasomel/egovframe-boot-starter-access-log) with an unambiguous length-prefixed encoding instead of its `|` join.

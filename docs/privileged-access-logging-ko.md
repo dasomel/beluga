@@ -105,7 +105,7 @@ k3s API 감사, PostgreSQL 연결/문장 로깅과 pgaudit, Trino 이벤트 리�
 주체 식별자는 식별자일 뿐이며 [`policies/data-standards.yaml`](../policies/data-standards.yaml)에서 `pii`로 분류된 데이터의 사본이 아닙니다.
 이 필드들이 특정 법적 의무를 충족하는지는 여기서 판단하지 않습니다.
 
-**참조 구현(2026-12-21 추가, #44):** [`tools/access-log-chain`](../tools/access-log-chain/README.md)은 이 레코드 형식을 엄격한 JSONL로 고정하는 Rust 라이브러리와 CLI입니다
+**참조 구현(2026-12-22 추가, #44):** [`tools/access-log-chain`](../tools/access-log-chain/README.md)은 이 레코드 형식을 엄격한 JSONL로 고정하는 Rust 라이브러리와 CLI입니다
 (`actor_id`, `auth_method`, `accessed_at`, `client_addr`, `target_system`, `target_object`, `subject_id`, `task`, `action`, `outcome`, `correlation_id`; 알 수 없는 필드 거부; UTC `Z` 타임스탬프만 허용).
 그 위에 SHA-256 해시 체인(`prev_hash`, `record_hash`), 세그먼트 검증, [`audit-retention-ko.md`](audit-retention-ko.md) 4.3에 부분적으로 맞춘 세그먼트별 매니페스트(순번, 매니페스트 체인, 서명 없음)를 두며, 골든 벡터를 커밋했습니다.
 Apache-2.0 [egovframe-boot-starter-access-log](https://github.com/dasomel/egovframe-boot-starter-access-log)를 이식하되 `|` 결합 대신 모호하지 않은 길이 접두 인코딩을 씁니다.
