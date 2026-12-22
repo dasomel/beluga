@@ -13,6 +13,9 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- **gitops:** alerts for the two CNPG clusters (#5, D-ALERT-37): database down or pod gone, base backup failed, older
+  than 26h, never completed, and plugin backup metrics missing. The `cnpg` scrape job keeps three more series. Static
+  checks and a `vmalert-tool` test (skipped where the tool is absent); live verification pending.
 - **gitops:** the release evidence bundle now carries `contracts.json` (#78): path, kind, id or title, version and SHA-256
   of every data contract, API contract and the intake schema under `contracts/`, covered by `SHA256SUMS` and provenance
   like every member. `verify` regenerates it from the checkout and rejects any difference; a symlink, stray file,

@@ -1,6 +1,47 @@
 # Service-Level Monitoring, Alerting and Incident Response Coverage (Proposal)
 
 
+## CNPG backup and database alerts (2026-12-23, #5)
+
+33 rules in 5 groups across the same 14 scrape jobs: one new rule file `rules/cnpg.yml` and three more series kept by the
+`cnpg` scrape job. No RBAC, NetworkPolicy, version or backup-schedule change.
+
+- **D-ALERT-37:** nothing alerted on a failed or stale base backup, or on a CNPG database being down, for
+  `postgres-main` and `manager-db`. All five alerts link the [CNPG failure runbook](runbooks/cnpg-failure.md).
+
+  | Alert | Severity, `for` | Fires when |
+  |---|---|---|
+  | `CNPGDatabaseDown` | critical, 10m | `cnpg_collector_up` is 0, or the cluster has no series at all (pod gone, not `Running`, not scraped) |
+  | `CNPGBackupMetricsMissing` | warning, 15m | the database is up but a plugin backup series is absent (plugin disabled or renamed) |
+  | `CNPGBackupFailed` | warning, 5m | last failed backup is newer than the last completed one |
+  | `CNPGBackupStale` | critical, 1h | last completed backup is older than 26h |
+  | `CNPGBackupNeverSucceeded` | critical, 1h | the completed-backup timestamp is 0 |
+
+  - *Plugin series only.* With the Barman Cloud Plugin the exporter's `cnpg_collector_*_backup_timestamp` and
+    `..._first_recoverability_point` are always 0; the rules read `barman_cloud_cloudnative_pg_io_*`. The exporter's own
+    `cluster` label collides with the scrape target label and becomes `exported_cluster`; the rules use `cluster`, set
+    from the pod label `cnpg.io/cluster`.
+  - *26h.* Both `ScheduledBackup`s are daily (02:00 and 02:30 UTC): 24h period plus 2h for the run. A timestamp of 0
+    means never and is not treated as an age.
+  - *VM switched off (laptop).* After a boot past the schedule, `Stale` is true and correct. CNPG 1.30.2 creates a
+    backup as soon as the next run time after `lastCheckTime` is past (read in
+    `scheduledbackup_controller.go`, not exercised), so `for: 1h` leaves time for start-up and that run. A catch-up whose
+    upload errors raises `CNPGBackupFailed`: plugin v0.16.0 sets the failed timestamp only when `backupCmd.Take`
+    errors. A backup that CNPG marks `failed` after an instance-manager restart leaves the series untouched, so only
+    `CNPGBackupStale` fires (about 27h after the last good backup). Limit: if the VM never stays up for an hour, `Stale` never fires.
+  - *Fresh cluster.* `immediate: true` takes the first backup at creation; `NeverSucceeded` waits 1h. A cluster that
+    existed before the plugin was enabled can show it until the next scheduled run.
+  - *Per cluster by name.* `absent()` needs the two cluster names; a new CNPG cluster has to be added to the rules, the
+    scrape job and `check-alerting-pipeline.py`. With `managerDb.backup.enabled=false`,
+    `CNPGBackupMetricsMissing` fires for `manager-db`: it has no backup.
+  - *Not covered.* `ContinuousArchiving=False` as such (only `WalArchiveBacklog`), a backup that is restorable (see
+    `tests/34`), and failure of the whole VM, which also stops the alerting stack.
+- **Evidence.** Series and values read by the lead from each instance's `:9187/metrics` on 2026-12-22.
+  Static: `check-alerting-pipeline.py` and `tests/test_alerting_pipeline_contract.py` (exact expressions, windows,
+  severities, keep filter). Behaviour: `tests/test_cnpg_backup_alerts.py` with `vmalert-tool` v1.158.0, run on the
+  author's host; it is skipped where `vmalert-tool` is absent, including the current CI. **Live verification pending:**
+  the series through VictoriaMetrics, rule load (`tests/31` now expects 33 rules) and any firing.
+
 ## ArgoCD Application alerts (2026-12-21, #14)
 
 28 rules in 4 groups across the same 14 scrape jobs: two rules added to `rules/pipeline.yml`; no scrape job, component,
@@ -371,7 +412,7 @@ Metric names are quoted only where an official page was read; other rows say "co
 |---|---|---|---|
 | GitOps | Application not `Synced` for 30m (`ArgoCDAppOutOfSync`) or health `Degraded`/`Missing`/`Unknown` for 15m (`ArgoCDAppUnhealthy`, D-ALERT-36, [runbook](runbooks/gitops-state-recovery.md#symptoms-and-alerts)) | `argocd_app_info{job="argocd-application-controller"}` [S3], aggregated `max by (namespace, name, project)` | warning (both; Degraded stays warning, see [D-ALERT-36](#argocd-application-alerts-2026-12-21-14)) |
 | GitOps drift | unauthorized drift reported | `make drift-live` JSON (see [GitOps drift control](gitops-drift-control.md)) | warning |
-| PostgreSQL | instance down; replication lag; **no recent successful backup / no recoverability point** | `cnpg_collector_up`, `cnpg_pg_replication_lag`, `cnpg_collector_last_failed_backup_timestamp`, `cnpg_collector_last_available_backup_timestamp` (port 9187, PodMonitor created manually) [S4]; with the Barman Cloud Plugin (manager-db, and postgres-main after D-BCP-3) the backup ones are `barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp`, `..._last_available_backup_timestamp`, `..._first_recoverability_point` (plugin v0.16.0 `web/docs/observability.md`; not scraped yet) | critical (down, backup stale) |
+| PostgreSQL | instance down; replication lag; **no recent successful backup / no recoverability point** | `cnpg_collector_up`, `cnpg_pg_replication_lag`, `cnpg_collector_last_failed_backup_timestamp`, `cnpg_collector_last_available_backup_timestamp` (port 9187, PodMonitor created manually) [S4]; with the Barman Cloud Plugin (manager-db, and postgres-main after D-BCP-3) the backup ones are `barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp`, `..._last_available_backup_timestamp`, `..._first_recoverability_point` (plugin v0.16.0 `web/docs/observability.md`; scraped and alerted since [D-ALERT-37](#cnpg-backup-and-database-alerts-2026-12-23-5); replication lag is not) | critical (down, backup stale) |
 | Kafka | broker/controller down, under-replicated partitions, consumer lag (CDC) | needs `metricsConfig` (JMX exporter or Strimzi Metrics Reporter) and Strimzi's example rules [S5]; metric names: confirm | critical / warning |
 | Kafka Connect (Debezium) | connector or task `FAILED` | Strimzi `KafkaConnector` status; metric names: confirm | critical |
 | Flink | job not `RUNNING` / JobManager not serving (`FlinkNoRunningJobs`); JobManager restarting repeatedly (`FlinkJobManagerRestarting`); data freshness: no completed checkpoint, hence no Iceberg commit, for 10m (`FlinkCheckpointsStalled`) or repeated checkpoint failures (`FlinkCheckpointsFailing`, D-ALERT-29) | Prometheus reporter on port 9249 [S6] via static `Service/flink-cluster-metrics` (`flink_jobmanager_numRunningJobs`, `flink_jobmanager_Status_JVM_CPU_Time`, per-job `flink_jobmanager_job_numberOf{Completed,Failed}Checkpoints`) plus `kubelet-resource` `container_start_time_seconds` (`D-ALERT-21`, [runbook](runbooks/flink-ha-broken-checkpoint.md)) | critical (`FlinkNoRunningJobs`, `FlinkCheckpointsStalled`, 5m) / warning (`FlinkJobManagerRestarting`, `FlinkCheckpointsFailing`, 5m) |
@@ -401,8 +442,9 @@ Directory `docs/runbooks/` (+ `-ko`), one page per issue-listed failure, each wi
 
 Written so far for the two pages that had none: [CNPG failure](runbooks/cnpg-failure.md) (`postgres-main` and
 `manager-db`) and [Trino saturation](runbooks/trino-saturation.md). Neither has been exercised on a live cluster.
-Follow-up: no alert annotation points at them yet (changing `runbook_url`, for example on `WalArchiveBacklog`, is a
-chart change), and there is still no alert for failed or stale base backups and no Trino alert.
+The CNPG backup and database alerts (D-ALERT-37) link the CNPG failure page. Follow-up: other alerts that concern
+these pages do not (changing `runbook_url`, for example on `WalArchiveBacklog`, is a chart change), and there is still
+no Trino alert.
 
 ### 4.6 Periodic health report
 
@@ -448,7 +490,7 @@ Run each against a rehearsal cluster only; none was run in this lane.
 |---|---|---|
 | T1 | Deploy the metrics stack (ArgoCD Application) and Alertmanager with a null receiver | `kubectl get prometheusrules` works; targets up |
 | T2 | Expose Kafka, Flink and CNPG metrics (PodMonitors) | targets listed for each |
-| T3 | Rules: CNPG backup stale, ArgoCD not synced (done: D-ALERT-36), certificates (done: D-ALERT-35), pod restarts | rules load; a forced fault fires |
+| T3 | Rules: CNPG backup stale (done: D-ALERT-37), ArgoCD not synced (done: D-ALERT-36), certificates (done: D-ALERT-35), pod restarts | rules load; a forced fault fires |
 | T4 | `docs/runbooks/` skeleton and annotation links | CI check that each rule has a runbook URL |
 | T5 | `scripts/ops/health-report.py` | repeatable output on two runs |
 | T6 | Controlled fault drills (section 5) | one evidence file per layer |

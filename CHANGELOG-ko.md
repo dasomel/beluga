@@ -13,6 +13,9 @@
 
 ### Added
 
+- **gitops:** CNPG 두 클러스터에 대한 경보를 추가합니다 (#5, D-ALERT-37): DB 중단 또는 파드 삭제, base backup 실패,
+  26시간 초과, 완료 이력 없음, 플러그인 백업 메트릭 부재. `cnpg` scrape job이 시리즈 세 개를 더 보존합니다. 정적 검사와
+  `vmalert-tool` 시험(도구가 없으면 건너뜀)이며 라이브 검증은 대기 중입니다.
 - **gitops:** 릴리스 증적 번들에 `contracts.json`이 추가됩니다 (#78): `contracts/`의 모든 데이터 계약, API 계약, intake
   스키마의 경로, 종류, id 또는 title, 버전, SHA-256이며 다른 구성원처럼 `SHA256SUMS`와 provenance에 포함됩니다.
   `verify`는 체크아웃에서 다시 생성해 차이가 있으면 거부하고, 심볼릭 링크, 분류되지 않는 파일, 읽을 수 없거나 분류할 수
