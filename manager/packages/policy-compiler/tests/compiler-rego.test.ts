@@ -55,7 +55,9 @@ test("partial 마스크는 2자 이하 값을 통째로 가린다 (실행 검증
   const rego = compileRego({ ...decl, resources: decl.resources.map((r) => ({
     ...r, grants: r.grants.map((g) => (g.columnMask ? { ...g, columnMask: { email: "partial" as const } } : g)),
   })) });
-  expect(rego).toContain(`"if(length(email) <= 2, '***', concat(substr(email, 1, 2), '***'))"`);
+  expect(rego).toContain(JSON.stringify(
+    `if(length(regexp_replace(email, '[\\p{Z}\\s\\p{C}]', '')) <= 2, '***', concat(substr(email, 1, 2), '***'))`,
+  ));
 });
 
 test("결정론적이다 — 두 번 호출해도 같다", () => {

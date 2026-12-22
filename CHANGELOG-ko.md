@@ -23,6 +23,7 @@
 
 ### Fixed
 
+- **analytics:** 컬럼 마스크(#8): 길이 제한 없는 varchar가 아닌 컬럼의 `hash`·`partial` 마스크를 `make validate`가 거부한다(Flink `STRING`만 허용. 알 수 없는 타입·컬럼과 레지스트리에 없는 리소스는 실패). Trino에서 마스킹 대상 롤의 해당 테이블 쿼리가 모두 실패하기 때문이다. `null`은 알려진 모든 컬럼에 계속 허용한다. `partial`은 이제 공백을 덧댄 1~2자 값도 통째로 가린다(공백·제어·서식 문자를 뺀 길이로 판단). 배포된 그랜트에는 마스크가 없어 배포 정책 파일은 바뀌지 않는다.
 - **analytics:** 컴파일된 `partial` 컬럼 마스크가 1~2자 값을 그대로 드러내던 것을 `***`로 가린다(#8). 배포된 그랜트 중 마스크를 선언한 것은 없어 배포 정책은 바뀌지 않는다. `tests/test_trino_mask_e2e.py`(`make validate`에 포함, Docker 필요)가 컴파일된 마스크를 실제 Trino + OPA 컨테이너에서 실행한다. 컨테이너 증거이며 라이브 클러스터 증거가 아니다.
 - `tests/42`가 RUNNING이 아닌 Flink 잡을 "overview unavailable" 대신 이름으로 보고합니다 (#757).
 

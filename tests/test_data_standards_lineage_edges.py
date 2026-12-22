@@ -2,11 +2,15 @@
 """D-PII-4 (#8 G7, #19 L1b): declared lineage edges must equal the edges derived from the real
 Flink SQL, dbt models and Debezium connector config. Each case mutates a scratch copy of the real
 registry and sources and proves the gate fires (edge mismatch, then PII propagation once declared)."""
+import contextlib
 import importlib.util
+import io
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -19,6 +23,7 @@ COPIED = ("policies/data-standards.yaml", "gitops/charts/beluga-data/files", "gi
 SILVER = "dbt/models/silver/orders.sql"
 GOLD = "dbt/models/gold/daily_revenue.sql"
 CDC_ORDERS = "gitops/charts/beluga-data/files/flink-sql/cdc_orders.sql"
+CDC_CUSTOMERS = "gitops/charts/beluga-data/files/flink-sql/cdc_customers.sql"
 CONNECT = "gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml"
 AUDIT_MACROS = "dbt/macros/dbt_run_audit.sql"
 
@@ -378,6 +383,96 @@ class LineageEdgesTest(unittest.TestCase):
             yaml.safe_load((ROOT / "policies/data-standards.yaml").read_text(encoding="utf-8")),
             yaml.safe_load((self.root / "policies/data-standards.yaml").read_text(encoding="utf-8")),
         )
+
+
+class MaskTypeGateTest(unittest.TestCase):
+    """D-PII-9 (#8): `hash`/`partial` column masks only on columns Trino sees as unbounded varchar.
+    Cases mutate the same scratch copy of the real registry and DDL and run the real CLI entry."""
+
+    setUp = LineageEdgesTest.setUp
+    tearDown = LineageEdgesTest.tearDown
+    replace = LineageEdgesTest.replace
+
+    def run_gate(self, resource: str, mask: dict, engine: str | None = None) -> tuple[int, str]:
+        resources = yaml.safe_load((ROOT / "policies/resources.yaml").read_text(encoding="utf-8"))
+        items = resources["resources"]
+        entry = next((item for item in items if item["resource"] == resource and item.get("engine") == engine), None)
+        if entry is None:
+            entry = {"resource": resource, "classification": "internal", "grants": []}
+            items.append(entry)
+        entry["grants"].append({"roles": ["analysts"], "privileges": ["select"], "columnMask": mask})
+        path = self.root / "policies/resources.yaml"
+        path.write_text(yaml.safe_dump(resources), encoding="utf-8")
+        argv = ["check-data-standards.py", "--root", str(self.root),
+                "--policy", str(self.root / "policies/data-standards.yaml"), "--resources", str(path)]
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = checker.main()
+        return code, out.getvalue()
+
+    def assert_rejected(self, resource: str, column: str, kind: str, type_text: str, engine: str | None = None) -> None:
+        code, output = self.run_gate(resource, {column: kind}, engine)
+        self.assertEqual(code, 1, output)
+        expected = f"resource {resource} column {column}: {kind} mask needs an unbounded varchar column, type is {type_text}"
+        self.assertIn(expected, output)
+        self.assertIn('use "null"', output)
+
+    def assert_accepted(self, resource: str, mask: dict) -> None:
+        code, output = self.run_gate(resource, mask)
+        self.assertEqual(code, 0, output)
+
+    def retype(self, new: str) -> None:
+        self.replace(CDC_CUSTOMERS, "city STRING,\n    created_at TIMESTAMP(3)", f"city {new},\n    created_at TIMESTAMP(3)")
+
+    def test_string_columns_accept_hash_and_partial(self):
+        self.assert_accepted("lake.customers", {"email": "hash", "name": "partial", "city": "null"})
+
+    def test_null_is_accepted_on_any_type_of_a_known_column(self):
+        self.assert_accepted("lake.customers", {"customer_id": "null", "created_at": "null"})
+        self.assert_accepted("gold_shop.daily_revenue", {"order_date": "null", "completed_revenue": "null"})
+
+    def test_integer_and_timestamp_are_rejected(self):
+        for kind in ("hash", "partial"):
+            self.assert_rejected("lake.customers", "customer_id", kind, "INT")
+        self.assert_rejected("lake.customers", "created_at", "hash", "TIMESTAMP(3)")
+
+    def test_bounded_and_non_string_types_are_rejected(self):
+        original = (self.root / CDC_CUSTOMERS).read_text(encoding="utf-8")
+        for declared in ("VARCHAR(10)", "VARCHAR", "CHAR(3)", "CHAR", "VARBINARY(8)", "BYTES", "STRING ARRAY", "ARRAY<STRING>"):
+            with self.subTest(declared):
+                (self.root / CDC_CUSTOMERS).write_text(original, encoding="utf-8")
+                self.retype(declared)
+                self.assert_rejected("lake.customers", "city", "partial", declared)
+
+    def test_string_with_constraints_is_accepted(self):
+        self.retype("STRING NOT NULL COMMENT 'home city'")
+        self.assert_accepted("lake.customers", {"city": "hash"})
+
+    def test_dbt_model_columns_have_no_trusted_type(self):
+        for resource, column in (("silver_shop.orders", "status"), ("gold_shop.daily_revenue", "order_date")):
+            self.assert_rejected(resource, column, "hash", "undeclared")
+
+    def test_postgres_resources_are_rejected(self):
+        self.assert_rejected("public.customers", "name", "partial", "VARCHAR(100) NOT NULL", engine="postgres")
+
+    def test_unknown_column_is_rejected_for_every_mask_kind(self):
+        for kind in ("hash", "partial", "null"):
+            code, output = self.run_gate("lake.customers", {"nickname": kind})
+            self.assertEqual(code, 1, output)
+            self.assertIn(f"resource lake.customers column nickname: {kind} mask on an unknown column", output)
+
+    def test_unregistered_resource_is_rejected_for_every_mask_kind(self):
+        for kind in ("hash", "partial", "null"):
+            code, output = self.run_gate("lake.unlisted", {"name": kind})
+            self.assertEqual(code, 1, output)
+            self.assertIn(f"resource lake.unlisted column name: {kind} mask on a resource with no registry entry", output)
+
+    def test_registry_entry_pointing_at_another_ddl_object_is_rejected(self):
+        self.replace("policies/data-standards.yaml", "id: iceberg.lake.orders\n", "id: iceberg.lake.orders_alias\n")
+        self.replace("policies/data-standards.yaml", "derived_from: [iceberg.lake.orders]", "derived_from: [iceberg.lake.orders_alias]")
+        code, output = self.run_gate("lake.orders_alias", {"status": "hash"})
+        self.assertEqual(code, 1, output)
+        self.assertIn("resource lake.orders_alias column status: hash mask needs an unbounded varchar column, type is undeclared", output)
 
 
 if __name__ == "__main__":
