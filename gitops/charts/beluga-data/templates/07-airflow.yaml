@@ -414,14 +414,21 @@ spec:
             initialDelaySeconds: 15
             periodSeconds: 10
             timeoutSeconds: 5
+          # D-AIRFLOW-MEM-1 (#757 v0.3.0 라이브 재구축 실측): Airflow 3.4.0/Python 3.14 단일 컨테이너가 유휴에서 cgroup anon 1.83GiB,
+          # 태스크 실행 중 피크 2.39GiB(dag-processor 407Mi, api-server 378Mi, triggerer 2개 483Mi, scheduler 217Mi,
+          # LocalExecutor 워커 약 130-270Mi씩). 이전 실측은 1313Mi였다. 2Gi 한도는 `airflow` CLI exec 한 번(`tests/38`
+          # exit 137)이나 스케줄된 태스크에서 OOMKill 루프(`try_number` 16)를 냈다. 한도 3Gi = 피크 2.39Gi + 약 25%.
+          # 원인 가설(미검증): Python 3.14 multiprocessing 기본 start method가 fork에서 forkserver로 바뀌어 자식 프로세스가
+          # 페이지를 공유하지 못한다. 비용: 노드 한도 합계 증가(worker 요청 합계가 이미 69-94%) — request는 1.5Gi로만 올린다.
+          # 탈출구: parallelism 축소(values.yaml airflow.parallelism) 또는 python3.13 이미지 변형 실측 후 재산정.
           resources:
             requests:
               ephemeral-storage: 2304Mi
-              memory: "1024Mi"
+              memory: "1536Mi"
               cpu: "500m"
             limits:
               ephemeral-storage: 7Gi
-              memory: "2048Mi"
+              memory: "3072Mi"
               cpu: "1000m"
           volumeMounts:
             - name: pylock
