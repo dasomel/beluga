@@ -40,6 +40,44 @@ exposures:
     type: dashboard
     depends_on: [ref('other')]
 '''
+DBT = {
+    'dbt/dbt_project.yml': 'name: beluga\nprofile: beluga\nmodel-paths: [models]\nmodels:\n  beluga:\n    silver:\n      +schema: silver_shop\n    gold:\n      +schema: gold_shop\n',
+    'dbt/profiles.yml': 'beluga:\n  outputs:\n    trino:\n      database: iceberg\n      schema: s\n',
+    'dbt/macros/generate_schema_name.sql': (
+        '{% macro generate_schema_name(custom_schema_name, node) -%} '
+        '{{ custom_schema_name | trim if custom_schema_name else target.schema }} {%- endmacro %}\n'),
+}
+SOURCES = '''version: 2
+sources:
+  - name: lake
+    database: iceberg
+    schema: lake
+    tables:
+      - name: orders
+        columns:
+          - {name: order_id, data_type: integer}
+          - {name: total_amount, data_type: 'decimal(10,2)', description: d}
+'''
+MEDALLION = {
+    **DBT,
+    'sql/a.sql': '''CREATE TABLE cdc_orders_source (order_id INT, total_amount STRING);
+INSERT INTO lakekeeper.lake.orders (order_id, total_amount) SELECT order_id, CAST(total_amount AS DECIMAL(10,2)) AS total_amount FROM cdc_orders_source;
+''',
+    'dbt/models/sources.yml': SOURCES,
+    'dbt/models/silver/orders.sql': (
+        "select order_id, cast(total_amount as decimal(10,2)) as total_amount from {{ source('lake', 'orders') }}\n"),
+    'dbt/models/gold/revenue.sql': "select sum(total_amount) as revenue from {{ ref('orders') }}\n",
+    'dbt/models/exposures.yml': '''version: 2
+exposures:
+  - name: bronze_dashboard
+    type: dashboard
+    depends_on:
+      - source('lake', 'orders')
+  - name: gold_report
+    type: dashboard
+    depends_on: [ref('revenue')]
+''',
+}
 
 
 class Repo:
@@ -190,7 +228,7 @@ class PrImpactTest(unittest.TestCase):
         self.assertIn('No column changes detected', self.run_script(base, head))
 
     def test_exposures_affected(self):
-        files = {**SQL, 'dbt/models/exposures.yml': EXPOSURES}
+        files = {**SQL, **DBT, 'dbt/models/exposures.yml': EXPOSURES}
         text = self.change('email STRING', 'email VARCHAR', files)
         section = self.section(text, 'Exposures')
         self.assertIn('contact_dashboard', section)
@@ -199,7 +237,10 @@ class PrImpactTest(unittest.TestCase):
         self.assertIn('cannot determine', section.lower())
 
     def test_broken_exposure_yaml_is_incomplete(self):
-        text = self.change('email STRING', 'email VARCHAR', {**SQL, 'dbt/models/e.yml': 'exposures: [\n'})
+        base = self.repo.commit(SQL)
+        self.repo.commit({'sql/a.sql': SQL['sql/a.sql'].replace('email STRING', 'email VARCHAR')})
+        head = self.repo.commit({'dbt/models/e.yml': 'exposures: [\n'}, report=False)
+        text = self.run_script(base, head)
         self.assertIn('cannot determine', self.section(text, 'Exposures').lower())
 
     def test_untrusted_names_are_escaped(self):
@@ -209,6 +250,56 @@ class PrImpactTest(unittest.TestCase):
             self.assertNotIn(marker, self.raw)
         self.assertNotIn('<img', self.stdout)
         self.assertFalse((self.repo.path / 'pwned').exists())
+
+    def edit(self, path, old, new, report=True):
+        base = self.repo.commit(MEDALLION)
+        self.assertIn(old, MEDALLION[path])
+        head = self.repo.commit({path: MEDALLION[path].replace(old, new)}, report=report)
+        return self.run_script(base, head)
+
+    def test_flink_change_reaches_dbt_models_and_exposures_transitively(self):
+        text = self.edit('sql/a.sql', 'DECIMAL(10,2)', 'DECIMAL(12,2)')
+        down = self.section(text, 'Affected downstream columns')
+        self.assertIn('lakekeeper.silver_shop.orders.total_amount', down)
+        self.assertIn('lakekeeper.gold_shop.revenue.revenue', down)
+        exposed = self.section(text, 'Exposures')
+        self.assertIn('Affected: bronze_dashboard', exposed)
+        self.assertIn('Affected: gold_report', exposed)
+
+    def test_dbt_model_change_marks_its_columns_not_upstream_exposures(self):
+        text = self.edit('dbt/models/silver/orders.sql', 'decimal(10,2)', 'decimal(12,2)')
+        self.assertIn('lakekeeper.silver_shop.orders.total_amount', self.section(text, 'Changed columns'))
+        self.assertIn('lakekeeper.gold_shop.revenue.revenue', self.section(text, 'Affected downstream columns'))
+        exposed = self.section(text, 'Exposures')
+        self.assertIn('Affected: gold_report', exposed)
+        self.assertNotIn('bronze_dashboard', exposed)
+
+    def test_dbt_comment_only_change_cannot_be_determined(self):
+        text = self.edit('dbt/models/silver/orders.sql', 'select order_id', '-- note\nselect order_id')
+        self.assertIn('Cannot determine', text)
+        self.assertNotIn('No column changes detected', text)
+
+    def test_source_column_type_change(self):
+        text = self.edit('dbt/models/sources.yml', "'decimal(10,2)'", "'decimal(12,2)'")
+        self.assertIn('lakekeeper.lake.orders.total_amount', self.section(text, 'Changed columns'))
+        self.assertIn('lakekeeper.gold_shop.revenue.revenue', self.section(text, 'Affected downstream columns'))
+
+    def test_sources_change_without_derivable_column_cannot_be_determined(self):
+        text = self.edit('dbt/models/sources.yml', 'description: d', 'description: e')
+        self.assertIn('Cannot determine', text)
+        self.assertNotIn('No column changes detected', text)
+
+    def test_unsupported_dbt_sql_cannot_be_determined(self):
+        text = self.edit('dbt/models/silver/orders.sql', 'select order_id', 'select mystery(order_id) as order_id')
+        self.assertIn('Cannot determine', text)
+
+    def test_dbt_project_wide_change_cannot_be_determined(self):
+        base = self.repo.commit(MEDALLION)
+        head = self.repo.commit({'dbt/macros/extra.sql': '-- x\n'}, report=False)
+        self.assertIn('Cannot determine', self.run_script(base, head))
+        head = self.repo.commit({'dbt/macros/extra.sql': None,
+                                 'dbt/profiles.yml': DBT['dbt/profiles.yml'] + '# c\n'})
+        self.assertIn('Cannot determine', self.run_script(base, head))
 
 
 class WorkflowTest(unittest.TestCase):

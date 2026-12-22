@@ -147,10 +147,14 @@ merge-base(base, head)와 head의 커밋된 lineage 보고서 및 그 입력 SQL
   `FROM`/`JOIN`/`WHERE`/`GROUP BY`/`DISTINCT` 변경(대상 전 컬럼). 주석·공백 변경은 무시한다.
 - 하위 영향은 base와 head 양쪽 보고서에서 `column_lineage_impact.py`로 추적하므로 삭제된 컬럼의 소비자도 나온다.
 - `Cannot determine`: base 사용 불가, 보고서 없음/stale, 보고서에 없는 변경 SQL(dbt macro/seed 포함),
-  분석하지 않는 문장 변경(`ALTER` 등), 미해석 변환. 컬럼 변경이 있을 때 head 보고서에 unresolved가 하나라도 있으면
+  분석하지 않는 문장 변경(`ALTER` 등), 미해석 변환.
+- dbt: 모델 SQL은 토큰이 하나라도 바뀌면 그 모델의 전 컬럼을 변경으로 본다. `sources.yml`의 컬럼/식별자 선언과
+  모델 contract/config 변경도 비교한다. 바뀐 모델 SQL이나 source 선언에서 변경 컬럼을 끌어낼 수 없거나(주석·설명만
+  바뀐 경우 포함), `dbt_project.yml`/`profiles.yml`/macro/seed가 바뀌면 `Cannot determine`이다.
+  하위 추적은 값 lineage뿐이라 필터·중복 제거가 `count(*)` 같은 하위 집계에 주는 행 집합 영향은 추적하지 않는다. 컬럼 변경이 있을 때 head 보고서에 unresolved가 하나라도 있으면
   (현재 shop-schema의 `orders` 시드 문장 포함; 민감도 검사의 허용 목록은 적용하지 않는다) 목록은 하한값이다.
-- Exposure: `dbt/models/**`의 표준 `exposures:` 중 `depends_on`의 `ref`/`source` 이름(마지막 이름 일치)이 영향받는
-  데이터셋을 **직접** 가리키는 것을 나열한다. 보고서가 모르는 이름은 `Cannot determine`, 선언이 없으면 `none declared`.
+- Exposure: `dbt/models/**`의 표준 `exposures:` 중 `depends_on`의 `ref`/`source`가 변경되었거나
+  그 하위(전이적)인 데이터셋을 가리키는 것을 나열한다. 보고서가 모르는 이름은 `Cannot determine`, 선언이 없으면 `none declared`.
 
 로컬 실행: `BASE_SHA=$(git rev-parse origin/main) HEAD_SHA=$(git rev-parse HEAD) make column-lineage-pr-impact`
 (전체 40자 SHA, 커밋된 내용만 비교).
