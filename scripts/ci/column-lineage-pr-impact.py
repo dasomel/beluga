@@ -10,6 +10,7 @@ shell, commit ids must be hex, and every name is entity-encoded in the output.
 """
 
 import argparse
+import collections
 import hashlib
 import os
 import re
@@ -23,9 +24,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
 sys.path.insert(0, str(ROOT / 'scripts/lineage'))
-from column_lineage_impact import build_edges, impact, load_report, unresolved_items  # noqa: E402
-from dbt_lineage import PROFILES, literal, relation  # noqa: E402
-from sql_lineage import closing, identifier, name, schema, split, tokens  # noqa: E402
+try:
+    from column_lineage_impact import build_edges, impact, load_aliases, load_report, unresolved_items  # noqa: E402
+    from dbt_lineage import PROFILES, literal, relation  # noqa: E402
+    from sql_lineage import closing, identifier, name, schema, split, tokens  # noqa: E402
+    IMPORT_ERROR = None
+except Exception as exc:  # a broken module must still produce a visible summary and exit 0
+    IMPORT_ERROR = exc
 
 REPORT = 'docs/generated/column-lineage.json'
 SHA = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
@@ -34,6 +39,16 @@ REF = re.compile(r'\b(ref|source)\s*\(([^()]*)\)')
 DOC_KEYS = {'description', 'data_tests', 'tests', 'meta'}
 PROJECT_WIDE = ('dbt/dbt_project.yml', 'dbt/profiles.yml', 'dbt/packages.yml', 'dbt/dependencies.yml',
                 'dbt/macros/', 'dbt/seeds/', 'dbt/snapshots/')
+MAPPING = 'policies/column-lineage-sources.yaml'
+REGISTRY = 'policies/data-standards.yaml'
+# YAML and Helm templates that define pipelines: they carry one of these, a lineage SQL file name or a topic.
+PIPELINE_MARKERS = ('io.debezium.', 'table.include.list', 'KafkaConnector', 'FlinkSessionJob')
+# An unanalysed statement with one of these words can read the tables it names.
+READ_WORDS = {'select', 'from', 'join', 'using', 'copy', 'update', 'delete', 'merge', 'like'}
+COVERAGE = ('Coverage limits: value lineage of gitops and sql SQL files and dbt models, plus the declared'
+            ' PostgreSQL to CDC source mapping (same column names). Changes to pipeline YAML and Helm templates'
+            ' are flagged but not analysed. Helm values, producer scripts, Airflow DAGs, Superset definitions and'
+            ' consumers outside this repository are not checked.')
 
 
 class Incomplete(Exception):
@@ -81,21 +96,23 @@ def shape(statement):
     return ' '.join(statement)
 
 
+def dotted_names(items):
+    found, parts = set(), []
+    for token in [*items, ';']:
+        if identifier(token) and (not parts or parts[-1] == '.'):
+            parts.append(name(token))
+        elif token == '.' and parts and parts[-1] != '.':
+            parts.append('.')
+        else:
+            if parts:
+                found.add(''.join(parts))
+            parts = [name(token)] if identifier(token) else []
+    return found
+
+
 def relations_read(statement):
     """Names after FROM: a superset of the tables a statement reads, including filter and join only ones."""
-    found = set()
-    if 'from' in statement:
-        parts = []
-        for token in statement[statement.index('from') + 1:] + [';']:
-            if identifier(token) and (not parts or parts[-1] == '.'):
-                parts.append(name(token))
-            elif token == '.' and parts and parts[-1] != '.':
-                parts.append('.')
-            else:
-                if parts:
-                    found.add(''.join(parts))
-                parts = [name(token)] if identifier(token) else []
-    return found
+    return dotted_names(statement[statement.index('from') + 1:]) if 'from' in statement else set()
 
 
 def dependency(call):
@@ -145,6 +162,46 @@ def dbt_properties(repo, commit, path, database, snap):
         snap['models'][str(model['name'])] = (repr(without(model, 'name', 'columns')), columns)
 
 
+def source_links(repo, commit, snap, label, notes):
+    """Declared source-database -> connector column edges (e.g. PostgreSQL orders -> cdc_orders_source).
+
+    The mapping names a registry table; the registry names its DDL file and object. Columns link by name.
+    """
+    if MAPPING not in snap['files']:
+        return [], set()
+    try:
+        import yaml
+        with tempfile.NamedTemporaryFile(suffix='.yaml') as handle:
+            handle.write(blob(repo, commit, MAPPING))
+            handle.flush()
+            aliases = load_aliases(handle.name)
+        registry = yaml.safe_load(blob(repo, commit, REGISTRY).decode('utf-8'))
+        links, sources = [], set()
+        for table in registry['tables']:
+            path = str(table.get('source', ''))
+            if path not in snap['inputs'] or not path.endswith('.sql'):
+                continue
+            for dataset in aliases.get(table['id'], []):
+                origin = str(table['ddl_object'])
+                columns = sorted({c for d, c in snap['ddl'] if d == origin}
+                                 & {c for d, c in snap['ddl'] if d == dataset})
+                if columns and origin != dataset:
+                    sources.add(path)
+                    snap['reads'].setdefault(dataset, set()).add(origin)
+                    links.append({'target': dataset, 'status': 'resolved', 'path': MAPPING, 'statement': 0,
+                                  'columns': [{'target_column': c, 'status': 'resolved', 'expression': c,
+                                               'sources': [{'dataset': origin, 'column': c}]} for c in columns]})
+        return links, sources
+    except Exception as exc:  # untrusted YAML: an unreadable mapping is "unknown", never "no link"
+        notes.add(f'cannot read the source mapping at the {label} commit ({esc(type(exc).__name__)})')
+        return [], set()
+
+
+def topics(statement):
+    return {statement[i + 2][1:-1] for i in range(len(statement) - 2)
+            if statement[i] == "'topic'" and statement[i + 1] == '=' and statement[i + 2].startswith("'")}
+
+
 def snapshot(repo, commit, label, notes):
     """Lineage report plus comparable DDL, transformation and leftover-statement maps of one commit."""
     files = tree(repo, commit)
@@ -155,9 +212,10 @@ def snapshot(repo, commit, label, notes):
         handle.flush()
         report = load_report(handle.name)
     snap = {'report': report, 'files': files, 'ddl': {}, 'tables': {}, 'sources': {}, 'models': {},
-            'file_datasets': {}, 'model_targets': {}, 'generated': set(), 'reads': {}}
+            'file_datasets': {}, 'model_targets': {}, 'generated': set(), 'reads': {}, 'order': {}}
     calls = {}  # dbt model target -> ref()/source() calls in its SQL
-    targets, other, statements, inputs, properties = {}, [], {}, set(), []
+    targets, statements, inputs, properties = {}, {}, set(), []
+    sequence, markers = {}, set()  # path -> ordered (kind, value) per statement; pipeline file contents
     for entry in report['inputs']:
         path = entry['path']
         data = blob(repo, commit, path) if path in files else None
@@ -199,7 +257,8 @@ def snapshot(repo, commit, label, notes):
             snap['file_datasets'].setdefault(path, set()).add(t['target'])
             read = set()
         elif statement and is_transform(statement):
-            mapped.setdefault(path, set()).add(number)
+            mapped.setdefault(path, {})[number] = t['target']
+            markers |= {Path(path).name} | {topic for s in raw for topic in topics(s)}
             signature = shape(statement) if t['status'] == 'resolved' else ' '.join(statement)
             read = relations_read(statement)
         else:
@@ -228,6 +287,8 @@ def snapshot(repo, commit, label, notes):
             entry = schema(statement)
             if entry:
                 table = entry[0]
+                sequence.setdefault(path, []).append(('ddl', table))
+                snap['order'].setdefault(table, []).append(tuple(entry[1]))
                 start = statement.index('(')
                 end = closing(statement, start)
                 rest = statement[end + 1:]
@@ -237,17 +298,22 @@ def snapshot(repo, commit, label, notes):
                     else:
                         rest = rest + [','] + field
                 snap['tables'].setdefault(table, []).append(' '.join(rest))
-            elif not (is_transform(statement) and number in mapped.get(path, set())) \
-                    and statement[0] not in ('grant', 'revoke') \
+            elif is_transform(statement) and number in mapped.get(path, {}):
+                sequence.setdefault(path, []).append(('transform', mapped[path][number]))
+            elif statement[0] not in ('grant', 'revoke') \
                     and not (statement[:2] == ['insert', 'into'] and 'select' not in statement):
-                other.append((path, ' '.join(statement)))
+                sequence.setdefault(path, []).append(('other', tuple(statement)))
     for target in targets.values():
         target['statements'].sort()
         for values in target['columns'].values():
             values.sort()
-    for key in ('ddl', 'tables'):
+    for key in ('ddl', 'tables', 'order'):
         snap[key] = {k: sorted(v) for k, v in snap[key].items()}
-    return {**snap, 'inputs': inputs, 'other': sorted(other), 'targets': targets}
+    snap['inputs'] = inputs
+    links, linked_sources = source_links(repo, commit, snap, label, notes)
+    markers |= {Path(path).name for path in linked_sources}
+    linked = {**report, 'transformations': report['transformations'] + links}
+    return {**snap, 'sequence': sequence, 'targets': targets, 'linked': linked, 'markers': markers}
 
 
 def changed_columns(base, head, notes):
@@ -263,6 +329,15 @@ def changed_columns(base, head, notes):
             mark(node, before, after, 'definition changed')
         elif base['tables'].get(node[0]) != head['tables'].get(node[0]):
             mark(node, before, after, 'table options or constraints changed')
+    for table in set(base['order']) & set(head['order']):
+        # Positional INSERT depends on the declared order, so a moved column is a change.
+        for old_columns, new_columns in zip(base['order'][table], head['order'][table]):
+            common = set(old_columns) & set(new_columns)
+            before = [c for c in old_columns if c in common]
+            after = [c for c in new_columns if c in common]
+            for column, moved in zip(before, after):
+                if column != moved:
+                    mark((table, column), True, True, 'column order changed')
     empty = {'statements': [], 'columns': {}, 'unknown': False}
     for target in set(base['targets']) | set(head['targets']):
         old, new = base['targets'].get(target, empty), head['targets'].get(target, empty)
@@ -285,14 +360,16 @@ def changed_columns(base, head, notes):
     for model in set(base['models']) | set(head['models']):
         old, new = base['models'].get(model, (None, {})), head['models'].get(model, (None, {}))
         target = head['model_targets'].get(model.lower()) or base['model_targets'].get(model.lower())
+        # A new or removed entry that declares nothing but documentation equals "not declared".
+        old = (old[0] or '{}', old[1])
+        new = (new[0] or '{}', new[1])
         if old == new or target is None:
             continue
         outputs = set(base['targets'].get(target, empty)['columns']) | set(head['targets'].get(target, empty)['columns'])
         for column in outputs | set(old[1]) | set(new[1]):
             # A declaration that only adds or drops documentation compares equal to "not declared".
             before, after = old[1].get(column, '{}'), new[1].get(column, '{}')
-            config_changed = old[0] is not None and new[0] is not None and old[0] != new[0]
-            if before != after or config_changed:
+            if before != after or old[0] != new[0]:
                 mark((target, column), True, True, 'model contract or config changed')
     return changed
 
@@ -310,32 +387,91 @@ def underived(base, head, paths, changed, notes):
 
 
 def unrulable(base, head, changed, notes):
-    """Filter, join and grouping uses have no lineage edge: a changed column without one is not harmless."""
-    edges = set(build_edges(base['report'])[0]) | set(build_edges(head['report'])[0])
+    """A changed column without a lineage edge is not harmless unless it is a leaf output.
+
+    Filter, join and grouping uses have no edge, and a column that no analysed transformation produces may
+    be consumed outside the analysed SQL.
+    """
+    edges = set(build_edges(base['linked'])[0]) | set(build_edges(head['linked'])[0])
+    outputs = {(t['target'], c['target_column']) for side in (base, head)
+               for t in side['report']['transformations'] for c in t['columns']}
     readers = {}
     for side in (base, head):
         for target, datasets in side['reads'].items():
             for dataset in datasets:
                 readers.setdefault(dataset, set()).add(target)
     for (dataset, column), kinds in changed.items():
-        if kinds != {'added'} and (dataset, column) not in edges and readers.get(dataset, set()) - {dataset}:
+        if kinds == {'added'} or (dataset, column) in edges:
+            continue
+        if readers.get(dataset, set()) - {dataset}:
             notes.add(f'{esc(dataset + "." + column)} has no value edge but its table is read, so filter'
                       ' join or grouping use cannot be ruled out')
+        elif (dataset, column) not in outputs:
+            notes.add(f'{esc(dataset + "." + column)} has no downstream edge and is not an analysed output,'
+                      ' so its consumers are unknown')
 
 
 def downstream_columns(base, head, changed, notes):
     found = {}
     for side in (head, base):
-        _, nodes = build_edges(side['report'])
+        _, nodes = build_edges(side['linked'])
         for dataset, column in sorted(set(changed) & nodes):
             if '.' in column:
                 notes.add(f'column {esc(column)} contains a dot and cannot be traced')
                 continue
-            for item in impact(side['report'], f'{dataset}.{column}')['downstream']:
+            for item in impact(side['linked'], f'{dataset}.{column}')['downstream']:
                 best = found.get(item['column'])
                 if best is None or item['depth'] < best['depth']:
                     found[item['column']] = item
     return sorted(found.values(), key=lambda d: (d['depth'], d['column']))
+
+
+def unanalysed_readers(base, head, changed, downstream, notes):
+    """A statement outside the lineage report, changed or not, that reads an affected table."""
+    affected = {d for d, _ in changed} | {i['column'].rsplit('.', 1)[0] for i in downstream}
+    for side in (base, head):
+        for path, items in side['sequence'].items():
+            for kind, statement in items:
+                if kind != 'other' or not READ_WORDS & set(statement):
+                    continue
+                names = dotted_names(statement)
+                if any(n == d or n.endswith('.' + d) or d.endswith('.' + n) for n in names for d in affected):
+                    notes.add(f'a statement in {esc(path)} that is not analysed reads an affected table')
+
+
+def reordered(base, head):
+    """True when unanalysed statements differ, or moved relative to the other statements of a file."""
+    old_other = [v for k, v in base if k == 'other']
+    new_other = [v for k, v in head if k == 'other']
+    if old_other != new_other:
+        return True
+    if not old_other:
+        return False
+
+    def keep(items, wanted):
+        wanted = wanted.copy()
+        kept = []
+        for item in items:
+            if wanted[item]:
+                wanted[item] -= 1
+                kept.append(item)
+        return kept
+
+    common = collections.Counter(base) & collections.Counter(head)
+    return keep(base, common) != keep(head, common)
+
+
+def pipeline_changes(repo, commits, sides, paths, notes):
+    """Changed YAML or templates that define a pipeline: their effect on columns is not derived."""
+    markers = PIPELINE_MARKERS + tuple(sides[0]['markers'] | sides[1]['markers'])
+    for path in paths:
+        if not (path.startswith('gitops/') and path.endswith(('.yml', '.yaml', '.tpl'))):
+            continue
+        for commit, side in zip(commits, sides):
+            if path in side['files']:
+                text = blob(repo, commit, path).decode('utf-8', 'replace')
+                if any(marker in text for marker in markers):
+                    notes.add(f'changed pipeline file {esc(path)} is not analysed')
 
 
 def exposures(repo, commit, files):
@@ -377,7 +513,7 @@ def exposure_lines(repo, head_sha, head, base, changed, downstream, incomplete):
     affected = {d for d, _ in changed} | {i['column'].rsplit('.', 1)[0] for i in downstream}
     known = set()
     for side in (base, head):
-        known |= {d for d, _ in build_edges(side['report'])[1]} | set(side['targets'])
+        known |= {d for d, _ in build_edges(side['linked'])[1]} | set(side['targets'])
     for title, deps in declared[:MAX_ROWS]:
         hits, missing = set(), set()
         for dep in deps:
@@ -429,12 +565,15 @@ def summarize(repo, base_sha, head_sha):
         covered = path in head['inputs'] if path in head['files'] else path in base['inputs']
         if relevant(path) and not covered:
             notes.add(f'changed file {esc(path)} is not covered by the lineage report')
-    for path, _ in sorted(set(base['other']) ^ set(head['other'])):
-        notes.add(f'a changed statement in {esc(path)} is not analysed')
+    for path in sorted(set(base['sequence']) | set(head['sequence'])):
+        if reordered(base['sequence'].get(path, []), head['sequence'].get(path, [])):
+            notes.add(f'a changed or reordered statement in {esc(path)} is not analysed')
+    pipeline_changes(repo, (merge_base, head_sha), (base, head), paths, notes)
     changed = changed_columns(base, head, notes)
     underived(base, head, [p for p in paths if relevant(p)], changed, notes)
     unrulable(base, head, changed, notes)
     downstream = downstream_columns(base, head, changed, notes)
+    unanalysed_readers(base, head, changed, downstream, notes)
     unresolved = unresolved_items(head['report']) if changed or notes else []
     incomplete = bool(notes or unresolved)
 
@@ -464,6 +603,7 @@ def summarize(repo, base_sha, head_sha):
                         f" | {esc('; '.join(map(str, u['reasons'])))} |" for u in unresolved])
     lines += ['', '### Exposures', '']
     lines += exposure_lines(repo, head_sha, head, base, changed, downstream, incomplete)
+    lines += ['', COVERAGE]
     return '\n'.join(lines) + '\n'
 
 
@@ -472,6 +612,8 @@ def main(argv=None):
     parser.add_argument('--repo', type=Path, default=ROOT)
     args = parser.parse_args(argv)
     try:
+        if IMPORT_ERROR:
+            raise IMPORT_ERROR
         text = summarize(args.repo, os.environ.get('BASE_SHA', ''), os.environ.get('HEAD_SHA', ''))
     except Exception as exc:  # informational step: report the gap instead of failing the job
         reason = str(exc) if isinstance(exc, Incomplete) else f'analysis error ({type(exc).__name__})'

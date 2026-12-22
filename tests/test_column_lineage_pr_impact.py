@@ -5,6 +5,7 @@ import importlib.util
 import html
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -80,6 +81,27 @@ exposures:
 }
 
 
+# Source database -> CDC -> lake, linked only by the declared mapping. No statement here is unresolved.
+PIPELINE = {
+    'sql/pg.sql': '''CREATE TABLE orders (order_id INT, status VARCHAR(20), note VARCHAR(20));
+INSERT INTO orders VALUES (1, 'a', 'b');
+''',
+    'sql/cdc.sql': '''CREATE TABLE cdc_orders_source (order_id INT, status STRING) WITH ('topic' = 'cdc.public.orders');
+CREATE TABLE lake_orders (order_id INT, status STRING);
+INSERT INTO lake_orders SELECT order_id, status FROM cdc_orders_source;
+''',
+    'policies/column-lineage-sources.yaml': 'datasets:\n  cdc_orders_source:\n    table: postgres.public.orders\n',
+    'policies/data-standards.yaml': ('tables:\n  - id: postgres.public.orders\n    source: sql/pg.sql\n'
+                                     '    ddl_object: orders\n'),
+    'gitops/t/connector.yaml': ('"connector.class": "io.debezium.connector.postgresql.PostgresConnector",\n'
+                                '"table.include.list": "public.orders,public.customers",\n'
+                                '"decimal.handling.mode": "string",\n'),
+    'gitops/t/jobs.yaml': 'submit /work/cdc.sql\n',
+    'gitops/t/topics.yaml': 'topicName: cdc.public.orders\npartitions: 1\n',
+    'gitops/t/unrelated.yaml': 'replicas: 1\n',
+}
+
+
 class Repo:
     def __init__(self, path):
         self.path = Path(path)
@@ -114,12 +136,12 @@ class PrImpactTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.repo = Repo(tmp.name)
 
-    def run_script(self, base, head):
+    def run_script(self, base, head, script=SCRIPT):
         with tempfile.NamedTemporaryFile(delete=False) as handle:
             summary = Path(handle.name)
         self.addCleanup(summary.unlink)
         env = {**os.environ, 'BASE_SHA': base, 'HEAD_SHA': head, 'GITHUB_STEP_SUMMARY': str(summary)}
-        proc = subprocess.run([sys.executable, str(SCRIPT), '--repo', str(self.repo.path)],
+        proc = subprocess.run([sys.executable, str(script), '--repo', str(self.repo.path)],
                               capture_output=True, text=True, env=env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.stdout = proc.stdout
@@ -364,9 +386,136 @@ INSERT INTO mid SELECT o.id FROM other o JOIN src s ON o.id = s.id;
         text = self.run_edit(sql, 'city STRING', 'city INT')
         self.assertIn('Cannot determine', self.section(text, 'Affected downstream columns'))
 
-    def test_unread_column_stays_determinable(self):
+    def test_unread_source_column_is_not_a_known_leaf(self):
         sql = 'CREATE TABLE src (id INT, city STRING);\n'
-        self.assertNotIn('Cannot determine', self.run_edit(sql, 'city STRING', 'city INT'))
+        text = self.run_edit(sql, 'city STRING', 'city INT')
+        self.assertIn('src.city', text.split('### ', 1)[0])
+        self.assert_cannot_determine(text)
+
+    def test_leaf_output_column_stays_determinable(self):
+        sql = 'CREATE TABLE src (a INT, b INT);\nCREATE TABLE sink (v INT);\nINSERT INTO sink SELECT a FROM src;\n'
+        text = self.run_edit(sql, 'SELECT a', 'SELECT b')
+        self.assertNotIn('Cannot determine', text)
+        self.assertIn('1 changed columns', text)
+
+    def assert_cannot_determine(self, text):
+        self.assertIn('Cannot determine', text.split('### ', 1)[0])
+        self.assertNotIn('No column changes detected', text)
+
+    def pipeline(self, path, old, new, files=PIPELINE, report=True):
+        base = self.repo.commit(files)
+        self.assertIn(old, files[path])
+        head = self.repo.commit({path: files[path].replace(old, new)}, report=report)
+        return self.run_script(base, head)
+
+    def test_source_database_type_change_crosses_cdc(self):
+        text = self.pipeline('sql/pg.sql', 'status VARCHAR(20)', 'status INT')
+        down = self.section(text, 'Affected downstream columns')
+        self.assertIn('cdc_orders_source.status', down)
+        self.assertIn('lake_orders.status', down)
+        self.assertNotIn('Cannot determine', text)
+
+    def test_source_database_rename_crosses_cdc(self):
+        text = self.pipeline('sql/pg.sql', 'status VARCHAR(20)', 'state VARCHAR(20)')
+        self.assertIn('lake_orders.status', self.section(text, 'Affected downstream columns'))
+
+    def test_source_database_column_without_cdc_counterpart_is_incomplete(self):
+        self.assert_cannot_determine(self.pipeline('sql/pg.sql', 'note VARCHAR(20)', 'note INT'))
+
+    def test_unreadable_source_mapping_is_incomplete(self):
+        self.assert_cannot_determine(self.pipeline('policies/data-standards.yaml', 'tables:', 'tables: [',
+                                                   {**PIPELINE, 'README.md': 'x'}))
+
+    def test_unchanged_unanalysed_reader_of_a_changed_table_is_incomplete(self):
+        sql = SQL['sql/a.sql'] + 'CREATE MATERIALIZED VIEW mv AS SELECT email FROM src;\n'
+        text = self.run_edit(sql, 'email STRING', 'email VARCHAR')
+        self.assert_cannot_determine(text)
+
+    def test_unchanged_unanalysed_reader_of_a_downstream_table_is_incomplete(self):
+        sql = SQL['sql/a.sql'] + 'CREATE MATERIALIZED VIEW mv AS SELECT contact FROM mid;\n'
+        self.assert_cannot_determine(self.run_edit(sql, 'email STRING', 'email VARCHAR'))
+
+    def assert_pipeline_note(self, text, path):
+        self.assert_cannot_determine(text)
+        self.assertIn(path, text.split('### ', 1)[0])
+
+    def test_debezium_include_list_change_is_incomplete(self):
+        self.assert_pipeline_note(self.pipeline('gitops/t/connector.yaml', 'public.orders,', ''),
+                                  'gitops/t/connector.yaml')
+
+    def test_debezium_decimal_mode_change_is_incomplete(self):
+        self.assert_pipeline_note(self.pipeline('gitops/t/connector.yaml', '"string"', '"double"'),
+                                  'gitops/t/connector.yaml')
+
+    def test_dropped_job_submission_is_incomplete(self):
+        self.assert_pipeline_note(self.pipeline('gitops/t/jobs.yaml', 'submit /work/cdc.sql\n', ''),
+                                  'gitops/t/jobs.yaml')
+
+    def test_pipeline_topic_change_is_incomplete(self):
+        self.assert_pipeline_note(self.pipeline('gitops/t/topics.yaml', 'partitions: 1', 'partitions: 2'),
+                                  'gitops/t/topics.yaml')
+
+    def test_unrelated_yaml_is_not_a_pipeline_change_and_limits_are_stated(self):
+        text = self.pipeline('gitops/t/unrelated.yaml', '1', '2')
+        self.assertIn('No column changes detected', text)
+        self.assertNotIn('cannot determine', text.lower())
+        self.assertIn('Coverage limits', text)
+
+    ORDERED = '''CREATE TABLE src (k INT);
+CREATE TABLE sink (v INT);
+ALTER TABLE src RENAME COLUMN a TO b;
+ALTER TABLE src RENAME COLUMN b TO c;
+USE one;
+INSERT INTO sink SELECT k FROM src;
+'''
+
+    def test_swapped_alter_statements_are_a_change(self):
+        self.assert_cannot_determine(self.run_edit(
+            self.ORDERED, 'a TO b;\nALTER TABLE src RENAME COLUMN b TO c',
+            'b TO c;\nALTER TABLE src RENAME COLUMN a TO b'))
+
+    def test_use_moved_after_insert_is_a_change(self):
+        self.assert_cannot_determine(self.run_edit(
+            self.ORDERED, 'USE one;\nINSERT INTO sink SELECT k FROM src;',
+            'INSERT INTO sink SELECT k FROM src;\nUSE one;'))
+
+    def test_duplicated_statement_is_a_change(self):
+        self.assert_cannot_determine(self.run_edit(self.ORDERED, 'USE one;', 'USE one;\nUSE one;'))
+
+    def test_reordered_table_columns_are_reported(self):
+        sql = 'CREATE TABLE src (a INT, b INT);\nINSERT INTO src VALUES (1, 2);\n'
+        text = self.run_edit(sql, 'a INT, b INT', 'b INT, a INT')
+        changed = self.section(text, 'Changed columns')
+        self.assertIn('src.a', changed)
+        self.assertIn('column order changed', changed)
+        self.assertNotIn('No column changes detected', text)
+
+    def test_model_entry_with_only_config_is_reported(self):
+        files = {**MEDALLION, 'dbt/models/schema.yml': 'version: 2\nmodels: []\n'}
+        text = self.pipeline('dbt/models/schema.yml', 'models: []',
+                             'models:\n  - name: revenue\n    config: {materialized: view}', files)
+        self.assertIn('lakekeeper.gold_shop.revenue.revenue', self.section(text, 'Changed columns'))
+
+    def test_model_entry_with_only_description_is_not_a_change(self):
+        files = {**MEDALLION, 'dbt/models/schema.yml': 'version: 2\nmodels: []\n'}
+        text = self.pipeline('dbt/models/schema.yml', 'models: []',
+                             'models:\n  - name: revenue\n    description: d', files)
+        self.assertNotIn('model contract or config changed', text)
+
+    def test_broken_lineage_module_still_exits_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copytree(ROOT / 'scripts', Path(tmp) / 'scripts', ignore=shutil.ignore_patterns('__pycache__'))
+            with open(Path(tmp) / 'scripts/lineage/sql_lineage.py', 'a', encoding='utf-8') as handle:
+                handle.write('def (:\n')
+            head = self.repo.commit(SQL)
+            text = self.run_script(head, head, Path(tmp) / 'scripts/ci' / SCRIPT.name)
+        self.assert_cannot_determine_impact(text)
+        self.assertIn('SyntaxError', text)
+        self.assertIn('::warning::', self.stdout)
+
+    def assert_cannot_determine_impact(self, text):
+        self.assertIn('Cannot determine impact', text)
+        self.assertNotIn('No column changes detected', text)
 
     def test_dbt_source_column_used_only_in_filter_is_incomplete(self):
         files = {**MEDALLION, 'dbt/models/sources.yml': SOURCES + '          - {name: status, data_type: varchar}\n',

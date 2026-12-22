@@ -144,15 +144,27 @@ summary(`$GITHUB_STEP_SUMMARY`)에만 결과를 쓴다. PR 코멘트나 추가 �
 merge-base(base, head)와 head의 커밋된 lineage 보고서 및 그 입력 SQL을 git 객체에서 읽어 비교한다.
 
 - 변경 컬럼: `CREATE TABLE` 컬럼 추가/삭제/정의 변경, 테이블 옵션 변경(전 컬럼), 변환의 표현식/소스 변경,
-  `FROM`/`JOIN`/`WHERE`/`GROUP BY`/`DISTINCT` 변경(대상 전 컬럼). 주석·공백 변경은 무시한다.
+  `FROM`/`JOIN`/`WHERE`/`GROUP BY`/`DISTINCT` 변경(대상 전 컬럼), `CREATE TABLE` 컬럼 순서 변경(위치가 바뀐
+  컬럼; 위치 기반 `INSERT ... VALUES`가 순서에 의존한다). 주석·공백 변경은 무시한다.
 - 하위 영향은 base와 head 양쪽 보고서에서 `column_lineage_impact.py`로 추적하므로 삭제된 컬럼의 소비자도 나온다.
+- 원천 DB와 CDC 연결: `policies/column-lineage-sources.yaml`이 커넥터 데이터셋에 매핑한 레지스트리 테이블의 원천이
+  SQL DDL(shop-schema의 `orders`, `customers`)이면, 같은 이름의 컬럼끼리 연결해 PostgreSQL 컬럼 변경을 Flink와
+  dbt까지 추적한다. 이 연결은 선언에 근거하며 Debezium 설정을 해석한 것이 아니다. 매핑이나
+  `policies/data-standards.yaml`을 읽을 수 없으면 `Cannot determine`이다.
 - `Cannot determine`: base 사용 불가, 보고서 없음/stale, 보고서에 없는 변경 SQL(dbt macro/seed 포함),
-  분석하지 않는 문장 변경(`ALTER` 등), 미해석 변환.
+  분석하지 않는 문장(`ALTER`, `SET`, `USE` 등)의 변경·중복·순서 이동, 영향 받는 테이블을 읽는 분석 대상 밖 문장
+  (바뀌지 않았어도 해당; `CREATE MATERIALIZED VIEW` 등), 파이프라인 파일 변경, 미해석 변환.
+- 파이프라인 파일: `gitops/**`의 YAML/Helm 템플릿 중 Debezium 커넥터(`io.debezium.`, `table.include.list`),
+  `KafkaConnector`, `FlinkSessionJob`, lineage SQL 파일 이름 또는 그 SQL의 Kafka topic을 담은 파일. 내용은
+  분석하지 않으므로 컬럼과 무관한 변경(같은 파일의 ACL 등)도 `Cannot determine`이 된다.
+- 검사하지 않는 범위(요약에도 표시): Helm values(`flink.sqlJobsEnabled` 등), producer 스크립트, Airflow DAG,
+  Superset 정의, 저장소 밖 소비자.
 - dbt: 모델 SQL은 토큰이 하나라도 바뀌면 그 모델의 전 컬럼을 변경으로 본다. `sources.yml`의 컬럼/식별자 선언과
   모델 contract/config 변경도 비교한다. 바뀐 모델 SQL이나 source 선언에서 변경 컬럼을 끌어낼 수 없거나(주석·설명만
   바뀐 경우 포함), `dbt_project.yml`/`profiles.yml`/macro/seed가 바뀌면 `Cannot determine`이다.
-  값 edge가 없는 변경 컬럼(추가만 된 것 제외)의 테이블을 다른 변환이 읽으면 필터·조인·그룹 사용을 배제할 수 없어
-  `Cannot determine`이다. 분석 자체가 예외로 끝나면 step 로그에 traceback과 고정 문구 경고를 남기고 종료코드는 0이다.
+  값 edge가 없는 변경 컬럼(추가만 된 것 제외)은 그 테이블을 다른 변환이 읽거나(필터·조인·그룹 사용을 배제할 수
+  없음), 분석된 변환의 출력이 아니면(소비자를 알 수 없음) `Cannot determine`이다. 분석 자체가 예외로 끝나면(import한
+  lineage 모듈의 문법 오류 포함) step 로그에 traceback과 고정 문구 경고를 남기고 종료코드는 0이다.
   하위 추적은 값 lineage뿐이라 필터·중복 제거가 `count(*)` 같은 하위 집계에 주는 행 집합 영향은 추적하지 않는다. 컬럼 변경이 있을 때 head 보고서에 unresolved가 하나라도 있으면
   (현재 shop-schema의 `orders` 시드 문장 포함; 민감도 검사의 허용 목록은 적용하지 않는다) 목록은 하한값이다.
 - Exposure: `dbt/models/**`의 표준 `exposures:` 중 `depends_on`의 `ref`/`source`가 변경되었거나
