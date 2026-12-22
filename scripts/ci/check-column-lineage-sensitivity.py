@@ -22,6 +22,7 @@ report, not that runtime data is masked. Names are matched exactly.
 """
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import re
@@ -47,13 +48,19 @@ SHA256 = re.compile(r'[0-9a-f]{64}')
 
 
 def file_statement_hash(root):
-    """Provider (path, statement index) -> hash, read from the SQL file by path."""
+    """Provider (path, statement index) -> hash, read from the SQL file by path.
+
+    A dbt model is pinned by its raw bytes: Jinja inside a SQL comment still renders.
+    """
     cache = {}
 
     def lookup(path, index):
         if path not in cache:
             try:
-                cache[path] = statement_hashes((Path(root) / path).read_text(encoding='utf-8'))
+                if path.startswith('dbt/'):
+                    cache[path] = {1: hashlib.sha256((Path(root) / path).read_bytes()).hexdigest()}
+                else:
+                    cache[path] = statement_hashes((Path(root) / path).read_text(encoding='utf-8'))
             except (OSError, UnicodeError, TypeError):
                 cache[path] = {}
         return cache[path].get(index)
@@ -101,6 +108,9 @@ def check(report, policy, mapping, statement_hash=None):
             violations.append(f'[source-map-invalid] dataset {name}: must name exactly one existing registry table or transport')
 
     def table_for_ddl(path, ddl):
+        spec = datasets.get(ddl)
+        if isinstance(spec, dict) and spec.get('table') in tables:
+            return tables[spec['table']]
         exact = [t for t in tables.values() if t.get('ddl_object') == ddl and t.get('source') == path]
         if len(exact) == 1:
             return exact[0]

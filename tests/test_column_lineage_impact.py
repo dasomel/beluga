@@ -4,6 +4,7 @@
 import copy
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -280,6 +281,7 @@ class SensitivityTests(unittest.TestCase):
                 dest = root / sql.relative_to(ROOT)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_text(sql.read_text())
+            shutil.copytree(ROOT / 'dbt', root / 'dbt', ignore=shutil.ignore_patterns('target', 'logs'))
             self.assertEqual(run(root).returncode, 0)
             shop = root / 'gitops/charts/beluga-data/files/shop-schema.sql'
             shop.write_text(shop.read_text() + '\nINSERT INTO orders SELECT * FROM (SELECT * FROM customers) c WHERE NOT EXISTS (SELECT 1 FROM orders);\n')

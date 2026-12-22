@@ -114,6 +114,9 @@ def expression(items, relations, schemas):
     refs, reasons, i = set(), [], 0
     while i < len(items):
         token = items[i]
+        if items[i:i + 4] == ['count', '(', '*', ')']:
+            i += 4  # a row count reads no column values
+            continue
         if token == '*' and (i == 0 or items[i - 1] in ('(', '.')):
             reasons.append('wildcard requires expansion')
         if identifier(token):

@@ -1,6 +1,7 @@
 # 정적 컬럼 lineage (#88)
 
-저장소의 실제 SQL을 분석하는 오프라인 도구다. stdlib Python만 사용하며 SQL을
+저장소의 실제 SQL과 dbt 모델을 분석하는 오프라인 도구다. SQL 파서는 stdlib만 쓰고 dbt 프로젝트
+설정을 읽을 때만 PyYAML(`requirements-ci.txt`)이 필요하다. dbt도 Jinja 엔진도 필요 없으며 SQL을
 실행하거나 클러스터·카탈로그에 접근하지 않는다. 기존
 [lineage 제안](lineage-and-metadata-quality.md)의 L4에 대한 제한된 첫 구현이다.
 별도의 lineage 레지스트리는 없으며 `policies/data-standards.yaml`은
@@ -13,6 +14,7 @@ python3 scripts/ci/check-column-lineage.py > /tmp/column-lineage.json
 python3 scripts/ci/check-column-lineage.py --output docs/generated/column-lineage.json
 python3 scripts/ci/check-column-lineage.py --check
 python3 tests/test_column_lineage.py
+python3 tests/test_column_lineage_dbt.py
 ```
 
 `make validate`는 테스트와 커밋된 보고서의 재생성 일치 검사를 실행한다.
@@ -25,15 +27,19 @@ python3 tests/test_column_lineage.py
 
 - 입력: `gitops/**/*.sql`, `sql/**/*.sql` 전체(경로 정렬). YAML/Python/shell에
   내장된 SQL과 Helm 렌더 결과는 읽지 않는다. 현재 Trino 뷰 파일은 없다.
+- dbt 입력: `dbt_project.yml`의 `model-paths` 아래 `.sql` 모델. 해석에 쓰는 `dbt_project.yml`,
+  `profiles.yml`, properties YAML, `macros/generate_schema_name.sql`도 입력 해시에 포함한다
+  (schema.yml 설명만 고쳐도 보고서를 재생성해야 한다). 아래 [dbt 모델 해석](#dbt-모델-해석) 참고.
 - 지원: Flink `INSERT INTO … SELECT`, 선택적인 대상 컬럼 목록,
   Trino `CREATE [OR REPLACE] VIEW … AS SELECT`, 명시적/간단한 암시적 별칭,
   단순 산술/CASE 표현식, 평면 JOIN의 한정된 컬럼 참조, CAST/REPLACE,
   SUM/COUNT/MIN/MAX/AVG, COALESCE/NULLIF, UPPER/LOWER/TRIM/ABS/ROUND,
-  TUMBLE_START/END. GROUP BY 집계의 출력 값 참조도 추출한다.
+  TUMBLE_START/END. GROUP BY 집계의 출력 값 참조도 추출한다. `count(*)`는 컬럼 값을 읽지 않으므로
+  sources가 빈 resolved 출력이다.
 - 소스 스키마는 같은 파일의 일반 `CREATE TABLE` DDL에서만 확인한다.
   커넥터 테이블을 물리적 Kafka/PostgreSQL 엔터티로 추측해 변환하지 않는다.
   대상 INSERT의 위치 매핑은 DDL 순서 또는 명시적 컬럼 순서에 따른다.
-- CTE, 하위 쿼리, UNION 등 집합 연산, OVER 윈도 함수, 테이블 함수,
+- CTE(dbt 모델은 예외, 아래 참고), 하위 쿼리, UNION 등 집합 연산, OVER 윈도 함수, 테이블 함수,
   NATURAL/USING JOIN, `*`, 알 수 없는 함수/컬럼, 모호한 비한정 JOIN 컬럼,
   누락된 스키마/대상 이름, 컬럼 개수 불일치는 사유를 붙여 `unknown`으로 남긴다.
   부분적으로만 해석된 출력 컬럼의 sources는 비워 완전한 매핑으로 오인하지 않게 한다.
@@ -41,10 +47,33 @@ python3 tests/test_column_lineage.py
   GROUP BY/HAVING의 행 선택 의존성, SQL 유효성·타입 검증, 마스킹의 안전성은
   보장하지 않는다. 범용 SQL 파서가 아니므로 지원 범위 확대 시 fixture가 필요하다.
 
+## dbt 모델 해석
+
+항상 운영(`trino`) 타깃 기준으로, 프로젝트가 실제로 쓰는 Jinja 형태만 해석한다.
+
+- `{# #}` 주석, `{% if target.name == 'ci' %}…{% endif %}`(else/중첩 태그 없는 블록은 제거),
+  리터럴 인자의 `ref('model')`·`source('group','table')`, `{{ dbt.type_string() }}`,
+  sources.yml의 `… if target.name == 'ci' else '리터럴'`.
+- 모델 스키마는 `dbt_project.yml`의 `+schema`, database는 `profiles.yml`의 trino 출력에서 온다.
+- 비재귀 CTE는 입력 컬럼까지 평탄화한다. `*`는 CTE나 ref한 모델에만 확장한다(sources.yml의 컬럼 목록은
+  일부일 수 있으므로 source에 대한 `*`는 unknown). 윈도 함수 컬럼은 unknown이며 출력에 참조될 때만
+  영향을 준다. 따라서 silver의 `row_number()` 중복 제거(WHERE `row_rank = 1`)는 행 선택 의존성으로,
+  다른 WHERE처럼 추적하지 않는다.
+- fail-closed: 그 밖의 Jinja, 알 수 없는 ref/source, ref/source/CTE가 아닌 테이블 직접 참조, 이름을 바꾸는
+  모델 config(`alias`, `schema` 등), 달라진 `generate_schema_name`은 사유가 붙은 `unknown`이고 하위 모델로
+  전파된다. 프로젝트 수준의 다른 `+` 설정, Python 모델, `dbt_project.yml` 누락은 생성 자체가 실패한다.
+- 데이터셋 이름: 상류 Flink 잡이 `lakekeeper.lake.orders`로 쓰는 테이블을 dbt는 `iceberg.lake.orders`로
+  읽는다. 둘 다 웨어하우스 `lake`이므로 `iceberg` 카탈로그를 `lakekeeper`로 통일한다
+  (`scripts/lineage/dbt_lineage.py`의 `CATALOG_ALIASES`). 따라서 모델 대상은
+  `lakekeeper.silver_shop.orders`, `lakekeeper.gold_shop.daily_revenue`이고
+  `policies/column-lineage-sources.yaml`이 이를 레지스트리 id에 연결한다.
+- unknown dbt 모델을 허용 목록에 넣는 경우 `statement_sha256`은 정규화 문장이 아니라 모델 파일 원본
+  바이트의 sha256이다(SQL 주석 안의 Jinja도 렌더되기 때문).
+
 ## JSON 계약과 현재 증거
 
 [생성 보고서](generated/column-lineage.json)는 `version: 1`,
-`extractor_version: 1`, `source: static`, confidence와 입력 파일의 SHA-256을
+`extractor_version: 2`, `source: static`, confidence와 입력 파일의 SHA-256을
 포함한다. Git 이력과 해시가 분석 입력 버전을 식별하며 실행 시간은 넣지 않아
 재생성이 결정적이다. 추출 의미가 바뀌면 `extractor_version`을 올린다.
 
@@ -55,7 +84,7 @@ python3 tests/test_column_lineage.py
 변환 수준의 reasons를, 특정 출력이 unknown이면 해당 컬럼의 reasons를 확인한다.
 관계는 sources 각 항목에서 transformation.target/column.target_column으로 향한다.
 
-현재 CDC customers/orders 및 events sessionization의 15개 출력 컬럼이 resolved다.
+현재 CDC customers/orders, events sessionization, dbt silver/gold의 24개 출력 컬럼이 resolved다.
 shop-schema의 시드용 중첩 VALUES INSERT…SELECT는 unknown이다. 단순 VALUES
 INSERT와 DDL은 변환으로 세지 않지만 모든 입력 파일의 해시는 보관한다.
 정상·별칭·CAST·JOIN·집계·따옴표/주석 fixture와 미지원·누락·변조 fixture가 있다.
@@ -99,7 +128,7 @@ python3 tests/test_column_lineage_impact.py
   보고서에 나타나지 않는(해시가 맞는 엣지가 없는) 낡은 항목은 `allowlist-stale`로 실패하고, 민감 레지스트리 테이블을 향한 항목은 허용 목록에
   있어도 `unresolved-sensitive`로 실패한다. 현재 허용 항목은 shop-schema의 시드용 `orders`
   (리터럴 시드 행과 대상 테이블 자체만 읽음, 파일 확인) 하나다.
-  한계: 지원 SQL의 출력 값 의존성만 본다(행 선택·마스킹 안전성 아님). 보고서에 없는 dbt 모델·미지원
+  한계: 지원 SQL의 출력 값 의존성만 본다(행 선택·마스킹 안전성 아님). 보고서에 없는 미지원
   SQL은 보지 못하며, 대상 테이블 수준 분류는 기존 D-PII-3 검사가 계속 담당한다. 라이브 클러스터 증거 아님.
 
 남은 #88 범위: source-to-Gold 전체 경로, 런타임/OpenLineage, OpenMetadata/카탈로그 표시,
