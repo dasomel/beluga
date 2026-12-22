@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Beluga Test 17: flink 클라이언트의 Keycloak 토큰 교환 속성이 두 경로 모두에 렌더되는지 정적 검증.
 #
-# Iceberg 1.7.1 S3 서명 클라이언트는 5분짜리 토큰을 RFC 8693 교환으로 갱신한다. 속성이 빠지면
+# Iceberg 1.7.1 이후(현재 1.12.0) S3 서명 클라이언트는 5분짜리 토큰을 RFC 8693 교환으로 갱신한다. 속성이 빠지면
 # Lakekeeper /signer/.../s3/sign만 401 ExpiredSignature가 되고 Flink 잡이 재시작을 반복한다
 # (docs/mistakes-log.md 2026-10-07). realm import는 1회성이라 신규 realm(keycloak.yaml)과 이미
 # 부트스트랩된 realm(keycloak-clients Job) 두 경로가 모두 필요하다. "렌더 통과"만 증명한다.

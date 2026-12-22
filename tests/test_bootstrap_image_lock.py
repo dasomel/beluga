@@ -36,8 +36,8 @@ PLUGIN = "ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0@sha256:6404a416718b
 SIDECAR = ("ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0@sha256:"
            "c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0")
 CURL = "curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93"
-FLINK = ("ghcr.io/dasomel/beluga-flink:sha-7b897d214759c3c0989b4338fa91b4bac05c3dab@sha256:"
-         "d3a9b60ac8e0ae919787d67da21ab10aaeea2aa06fba3c6d2d489e088eb030c7")
+FLINK = ("ghcr.io/dasomel/beluga-flink:sha-45a350ebcc99a5cd096f7bcd726792893fc01a66@sha256:"
+         "da7da5aa1afd8461b81ca7065ef592cc92df612510fce57ade30cec3f8a01e82")
 # The image references present when D-UPS-17 landed (file -> literal reference), plus the tests/ probe images D-UPS-18
 # added to the scan (the curl probe in 13 live tests, the Flink image test 13 expects).
 EXPECTED = {

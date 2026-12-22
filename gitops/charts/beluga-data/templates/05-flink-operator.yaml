@@ -18,8 +18,8 @@ metadata:
   name: flink-cluster
   namespace: streaming
 spec:
-  image: ghcr.io/dasomel/beluga-flink:sha-7b897d214759c3c0989b4338fa91b4bac05c3dab@sha256:d3a9b60ac8e0ae919787d67da21ab10aaeea2aa06fba3c6d2d489e088eb030c7
-  flinkVersion: v1_20
+  image: ghcr.io/dasomel/beluga-flink:sha-45a350ebcc99a5cd096f7bcd726792893fc01a66@sha256:da7da5aa1afd8461b81ca7065ef592cc92df612510fce57ade30cec3f8a01e82
+  flinkVersion: v2_3
   flinkConfiguration:
     # 32 GB profile (owner decision 2026-12-15): three pipelines (events_sessionization, cdc_orders, cdc_customers)
     # share one 2 GiB TaskManager. With 2 slots a second TaskManager stayed Pending (no worker had 2 GiB of request
@@ -45,7 +45,7 @@ spec:
     high-availability.type: kubernetes
     high-availability.storageDir: "{{ $haDir }}"
     state.checkpoints.dir: "s3://{{ .Values.flink.storage.bucket }}/{{ .Values.flink.storage.systemPrefix }}/checkpoints"
-    # #412 D-ALERT-21: 기본 이미지 내장(/opt/flink/plugins/metrics-prometheus/flink-metrics-prometheus-1.20.0.jar)
+    # #412 D-ALERT-21: 기본 이미지 내장(/opt/flink/plugins/metrics-prometheus/flink-metrics-prometheus-2.3.1.jar)
     # Prometheus 리포터를 9249 포트에 노출하고, 내부 RPC/blob/data/metric-query 포트를 명시적으로 고정해 pod-scoped NetworkPolicy가
     # 에페메랄 포트를 차단하지 않게 한다(ENABLE_BUILT_IN_PLUGINS는 /opt/flink/opt/ 전용이므로 추가 금지).
     # 비용: 고정 포트; 탈출구: 아래 키와 flink-cluster-metrics Service·flink-cluster-ingress를 함께 제거.
@@ -219,7 +219,7 @@ spec:
             # /opt/flink/opt에 내장된 jar를 엔트리포인트가 plugins/로 링크한다(새 이미지·버전 없음).
             # 커넥터용 s3 클라이언트(iceberg-aws-bundle)와는 별개 클래스로더(플러그인 격리).
             - name: ENABLE_BUILT_IN_PLUGINS
-              value: flink-s3-fs-hadoop-1.20.0.jar
+              value: flink-s3-fs-hadoop-2.3.1.jar
             # D4: HA 저장소/체크포인트의 s3a 클라이언트 자격증명. 아래 FLINK_PROPERTIES 훅은 오퍼레이터가
             # 쓰는 기동 명령(kubernetes-jobmanager.sh)에선 도커 엔트리포인트가 적용하지 않아 무효임을
             # 라이브로 확인(2026-11-08: s3.access-key가 설정에 로드되지 않음, JM이 NoAuthWithAWSException

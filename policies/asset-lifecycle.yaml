@@ -67,7 +67,7 @@ components:
     eol_date: null
     eol_source: "https://flink.apache.org/downloads/"
     owner: "Platform owner"
-    note: "First-party image; the Dockerfile base is Apache Flink 2.3.1 (VERSIONS.md, #757), the current minor on the read date, but the deployed image is still the Flink 1.20.0 build until the adoption PR pins the newly published image. Flink's update policy supports the current and previous minor releases (2.3.x and 2.2.x on the read date); no EOL date is stated, so the status is not settled."
+    note: "First-party image; the image is built on Apache Flink 2.3.1 (VERSIONS.md, #757), the current minor on the read date, and the chart pins the published 2.3.1 build. Flink's update policy supports the current and previous minor releases (2.3.x and 2.2.x on the read date); no EOL date is stated, so the status is not settled."
   - component: "Beluga Manager domain-api"
     support_status: unknown
     eol_date: null

@@ -275,7 +275,7 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
 |---|---|---|
 | OpenMetadata 리니지 생성 | 쿼리 로그 리니지 워크플로, 수집 중 뷰 리니지, UI 수동 리니지, dbt, CSV 쿼리 로그; 해당 페이지의 지원 서비스: BigQuery, Snowflake, MSSQL, Redshift, Clickhouse, PostgreSQL, Databricks [S1] | Trino와 Iceberg는 **그 목록에 없다**; Trino 커넥터 페이지는 별도로 `Lineage`와 `Column-level Lineage`를 나열하지만 얻는 방법은 밝히지 않는다 [S2]. 의존하기 전에 테스트 실행으로 확인한다 |
 | OpenMetadata OpenLineage 커넥터 | Kafka 또는 Kinesis에서 OpenLineage 이벤트를 소비; OpenLineage 1.7.0까지 통합; Airflow와 Spark 설정 문서화; Flink 언급 없음; 파이프라인 상태, 소유자, 태그 미지원 [S3] | Airflow 이벤트에는 사용 가능한 런타임 경로가 있고 Flink에는 문서화된 경로가 없다 |
-| Flink용 OpenLineage | Flink 1.x 통합은 "Flink SQL을 지원하지 않는다"; Flink 2.x는 Flink 네이티브 리니지 인터페이스(FLIP-314)를 쓰고 잡 코드 변경이 필요 없으며 Flink SQL을 지원한다 [S4] | Beluga는 Flink 1.20을 쓰며 2.x 커넥터가 없어 유지한다(`VERSIONS.md:34,50`); 잡은 SQL이다. 따라서 문서화된 1.x 통합으로는 Flink 런타임 OpenLineage를 **쓸 수 없다** |
+| Flink용 OpenLineage | Flink 1.x 통합은 "Flink SQL을 지원하지 않는다"; Flink 2.x는 Flink 네이티브 리니지 인터페이스(FLIP-314)를 쓰고 잡 코드 변경이 필요 없으며 Flink SQL을 지원한다 [S4] | Beluga는 #757에서 Flink 2.3.1로 옮겼다(2026-10 평가는 2.x 커넥터가 없어 1.20을 유지); 잡은 SQL이다. Flink 2.x 네이티브 리니지를 여기서 쓸 수 있는지(OpenLineage/Marquez 연동)는 평가하지 않았고 배포된 것도 없다 |
 | Airflow용 OpenLineage | Airflow 2.7+용 네이티브 프로바이더 [S5] | Beluga는 Airflow 3.4.0을 쓴다(`VERSIONS.md:36`); 3.x 지원은 **읽은 페이지에 명시되어 있지 않다**; 유일한 DAG는 유지보수이며 데이터 리니지를 만들지 않는다 |
 | Iceberg 최신성 원천 | Trino는 `committed_at`, `snapshot_id`, `parent_id`, `operation`, `summary`가 있는 `"<table>$snapshots"`를 노출한다 [S6] | 새 인프라 없이 카탈로그에서 최신성을 계산할 수 있다 |
 
