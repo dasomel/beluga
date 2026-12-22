@@ -124,6 +124,37 @@ class AlertingPipelineContractTest(unittest.TestCase):
         self.data['certificates.yml'] = yaml.safe_dump(original)
         self.validate()
 
+    def test_cnpg_rule_and_scrape_filter_drift_rejected(self):
+        # D-ALERT-37 (#5): windows, the 26h bound, the value-0 guard, the per-cluster absent() and the
+        # plugin metric names are exact; the backup series must survive the scrape keep filter.
+        original = yaml.safe_load(self.data['cnpg.yml'])
+        rules = {r['alert']: r for r in original['groups'][0]['rules']}
+        for alert, field, value in (
+                ('CNPGBackupStale', 'expr', rules.get('CNPGBackupStale', {}).get('expr', '').replace(' > 0)', ')')),
+                ('CNPGBackupStale', 'expr', rules['CNPGBackupStale']['expr'].replace('93600', '936000')),
+                ('CNPGBackupStale', 'for', '10m'),
+                ('CNPGDatabaseDown', 'expr', 'cnpg_collector_up{job="cnpg"} == 0'),
+                ('CNPGBackupFailed', 'expr', rules['CNPGBackupFailed']['expr'].replace(
+                    'barman_cloud_cloudnative_pg_io_', 'cnpg_collector_')),
+                ('CNPGBackupNeverSucceeded', 'labels', {'severity': 'info'}),
+                ('CNPGBackupMetricsMissing', 'for', '1d')):
+            with self.subTest(alert=alert, field=field, value=value):
+                bad = copy.deepcopy(original)
+                next(r for r in bad['groups'][0]['rules'] if r['alert'] == alert)[field] = value
+                self.data['cnpg.yml'] = yaml.safe_dump(bad)
+                with self.assertRaises(ValueError):
+                    self.validate()
+        self.data.pop('cnpg.yml')
+        with self.assertRaisesRegex(ValueError, 'CNPG rule file missing'):
+            self.validate()
+        self.data['cnpg.yml'] = yaml.safe_dump(original)
+        self.validate()
+        self.jobs = copy.deepcopy(self.jobs)
+        self.jobs['cnpg']['metric_relabel_configs'][0]['regex'] = \
+            'cnpg_pg_replication_slots_(pg_wal_lsn_diff|active)|cnpg_collector_pg_wal(_archive_status)?'
+        with self.assertRaisesRegex(ValueError, 'CNPG keep filter'):
+            self.validate()
+
     def test_argocd_rule_drift_rejected(self):
         # D-ALERT-36 (#14): job filter, exclusions, per-Application aggregation, window, severity and the
         # Application name in the summary are exact; no Application name may be matched.

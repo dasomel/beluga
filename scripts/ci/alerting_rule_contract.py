@@ -52,6 +52,7 @@ def validate_rule_inputs(data, selectors, jobs):
             require(rule['expr'] == '(time() - max by (backup_path) (SeaweedFS_filerSync_sync_offset{job="seaweedfs-backup-sync"}) / 1e9 > 900) or on(backup_path) (up{job="seaweedfs-backup-sync"} == 1 unless on(backup_path) SeaweedFS_filerSync_sync_offset{job="seaweedfs-backup-sync"})' and
                     rule['for'] == '10m' and rule['labels']['severity'] == 'warning', 'backup copy sync rule drift')
     validate_certificate_rules(data)
+    validate_cnpg_rules(data, jobs)
     require(jobs['kubelet']['metric_relabel_configs'] == [
         {'source_labels': ['__name__'], 'action': 'keep',
          'regex': 'kubelet_volume_stats_(used|capacity|available)_bytes|kubelet_evictions'},
@@ -138,6 +139,48 @@ def validate_argocd_rules(pipeline_rules):
                 rule.get('labels', {}).get('severity') == severity, f'{name} rule drift')
         require('{{ $labels.name }}' in rule.get('annotations', {}).get('summary', ''),
                 f'{name} summary must name the Application')
+
+
+# D-ALERT-37 (#5): exact expression, window and severity per CNPG alert. Backups are read only from the Barman
+# Cloud Plugin series (the cnpg_collector_*_backup_timestamp ones stay 0 with the plugin). 93600s = the daily
+# ScheduledBackup period plus 2h; values of 0 mean never and are excluded from the age.
+_AVAILABLE = 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp'
+_FAILED = 'barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp'
+_PG = '{job="cnpg",namespace="database",cluster="postgres-main"}'
+_MDB = '{job="cnpg",namespace="platform-system",cluster="manager-db"}'
+_ANY = '{job="cnpg"}'
+CNPG_RULES = {
+    'CNPGDatabaseDown': (
+        f'absent(cnpg_collector_up{_PG}) or absent(cnpg_collector_up{_MDB}) or '
+        f'max by (job, namespace, cluster) (cnpg_collector_up{_ANY}) == 0', '10m', 'critical'),
+    'CNPGBackupMetricsMissing': (
+        f'(absent({_AVAILABLE}{_PG}) or absent({_FAILED}{_PG}) or absent({_AVAILABLE}{_MDB}) or '
+        f'absent({_FAILED}{_MDB})) and on(cluster) max by (cluster) (cnpg_collector_up{_ANY}) == 1', '15m', 'warning'),
+    'CNPGBackupFailed': (
+        f'max by (namespace, cluster) ({_FAILED}{_ANY}) > max by (namespace, cluster) ({_AVAILABLE}{_ANY})',
+        '5m', 'warning'),
+    'CNPGBackupStale': (
+        f'time() - max by (namespace, cluster) ({_AVAILABLE}{_ANY} > 0) > 93600', '1h', 'critical'),
+    'CNPGBackupNeverSucceeded': (
+        f'max by (namespace, cluster) ({_AVAILABLE}{_ANY}) == 0', '1h', 'critical'),
+}
+CNPG_KEEP = ('cnpg_pg_replication_slots_(pg_wal_lsn_diff|active)|cnpg_collector_pg_wal(_archive_status)?|'
+             f'cnpg_collector_up|{_AVAILABLE}|{_FAILED}')
+
+
+def validate_cnpg_rules(data, jobs):
+    require('cnpg.yml' in data, 'CNPG rule file missing')
+    groups = yaml.safe_load(data['cnpg.yml'])['groups']
+    require([g['name'] for g in groups] == ['cnpg'], 'CNPG rule group drift')
+    rules = {r['alert']: r for r in groups[0]['rules']}
+    require(set(rules) == set(CNPG_RULES) and len(groups[0]['rules']) == len(CNPG_RULES),
+            'CNPG alerts missing or duplicated')
+    for name, (expr, window, severity) in CNPG_RULES.items():
+        rule = rules[name]
+        require(rule['expr'] == expr and rule['for'] == window and rule['labels']['severity'] == severity,
+                f'{name} rule drift')
+    require(jobs['cnpg']['metric_relabel_configs'] == [
+        {'source_labels': ['__name__'], 'action': 'keep', 'regex': CNPG_KEEP}], 'CNPG keep filter drift')
 
 
 # D-ALERT-35 (#47): exact expression, window and severity per certificate alert. The 1h grace and the 7d floor

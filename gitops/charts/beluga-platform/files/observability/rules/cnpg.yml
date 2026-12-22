@@ -1,0 +1,62 @@
+# D-ALERT-37 (#5): CNPG database down and base backup state for postgres-main and manager-db. Backup times come
+# from the Barman Cloud Plugin series; cnpg_collector_*_backup_timestamp stay 0 with the plugin. Both
+# ScheduledBackups are daily: 93600s = 24h period + 2h for the run. Cost: cluster names are listed (absent());
+# escape hatch: add a new cluster here, in the cnpg scrape job and in check-alerting-pipeline.py together.
+groups:
+- name: cnpg
+  interval: 30s
+  rules:
+  - alert: CNPGDatabaseDown
+    expr: >-
+      absent(cnpg_collector_up{job="cnpg",namespace="database",cluster="postgres-main"}) or absent(cnpg_collector_up{job="cnpg",namespace="platform-system",cluster="manager-db"}) or max by (job, namespace, cluster) (cnpg_collector_up{job="cnpg"}) == 0
+    for: 10m
+    labels:
+      severity: critical
+    annotations:
+      summary: CNPG database {{ $labels.namespace }}/{{ $labels.cluster }} is down or not scraped
+      description: For 10m the exporter has reported PostgreSQL down, or there has been no series at all (pod gone, not Running or
+        not scraped).
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/cnpg-failure.md
+  - alert: CNPGBackupMetricsMissing
+    expr: >-
+      (absent(barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{job="cnpg",namespace="database",cluster="postgres-main"}) or absent(barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{job="cnpg",namespace="database",cluster="postgres-main"}) or absent(barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{job="cnpg",namespace="platform-system",cluster="manager-db"}) or absent(barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{job="cnpg",namespace="platform-system",cluster="manager-db"})) and on(cluster) max by (cluster) (cnpg_collector_up{job="cnpg"}) == 1
+    for: 15m
+    labels:
+      severity: warning
+    annotations:
+      summary: No backup metrics for {{ $labels.namespace }}/{{ $labels.cluster }}
+      description: The database is up but a Barman Cloud Plugin backup series is missing, so the backup alerts cannot evaluate.
+        Check the plugin, its sidecar and managerDb.backup.enabled.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/cnpg-failure.md
+  - alert: CNPGBackupFailed
+    expr: >-
+      max by (namespace, cluster) (barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{job="cnpg"}) > max by (namespace, cluster) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{job="cnpg"})
+    for: 5m
+    labels:
+      severity: warning
+    annotations:
+      summary: Base backup of {{ $labels.namespace }}/{{ $labels.cluster }} failed
+      description: The last failed base backup is newer than the last completed one. Read the Backup objects and the
+        plugin-barman-cloud log.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/cnpg-failure.md
+  - alert: CNPGBackupStale
+    expr: >-
+      time() - max by (namespace, cluster) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{job="cnpg"} > 0) > 93600
+    for: 1h
+    labels:
+      severity: critical
+    annotations:
+      summary: Base backup of {{ $labels.namespace }}/{{ $labels.cluster }} is stale
+      description: Last completed base backup is {{ $value }}s old (bound 93600s, daily schedule). After the VM was off, the
+        missed backup should run on boot and clear this before it fires.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/cnpg-failure.md
+  - alert: CNPGBackupNeverSucceeded
+    expr: >-
+      max by (namespace, cluster) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{job="cnpg"}) == 0
+    for: 1h
+    labels:
+      severity: critical
+    annotations:
+      summary: No completed base backup for {{ $labels.namespace }}/{{ $labels.cluster }}
+      description: The plugin reports no completed base backup for this cluster, so it cannot be restored from the object store.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/cnpg-failure.md

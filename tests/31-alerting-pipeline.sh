@@ -177,6 +177,16 @@ def check():
             'certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"}',
             # D-ALERT-36 (#14): one info series per ArgoCD Application; no Application name is required.
             'argocd_app_info{job="argocd-application-controller"}',
+            # D-ALERT-37 (#5): exported by every CNPG instance with the plugin; a failed timestamp of 0 means never.
+            'cnpg_collector_up{job="cnpg"}',
+            'cnpg_collector_up{job="cnpg",namespace="database",cluster="postgres-main"}',
+            'cnpg_collector_up{job="cnpg",namespace="platform-system",cluster="manager-db"}',
+            'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{job="cnpg"}',
+            'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{job="cnpg",namespace="database",cluster="postgres-main"}',
+            'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{job="cnpg",namespace="platform-system",cluster="manager-db"}',
+            'barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{job="cnpg"}',
+            'barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{job="cnpg",namespace="database",cluster="postgres-main"}',
+            'barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{job="cnpg",namespace="platform-system",cluster="manager-db"}',
         )
         # D-ALERT-31: inputs with no samples until the event occurs. Listed for the static
         # selector contract only; presence cannot be required on a healthy cluster.
@@ -208,9 +218,9 @@ def check():
                 require({v['metric'].get('node') for v in samples} == nodes and
                         all(float(v['value'][1]) > 0 for v in samples),
                         'positive memory input missing on a node: ' + expr)
-            elif expr.startswith('cnpg_collector_'):
+            elif expr.startswith(('cnpg_collector_', 'barman_cloud_')) and 'cluster=' not in expr:
                 require({v['metric'].get('cluster') for v in samples} == {'postgres-main', 'manager-db'},
-                        'WAL metric missing on a CNPG cluster: ' + expr)
+                        'metric missing on a CNPG cluster: ' + expr)
             elif expr.startswith('certmanager_certificate_ready_status'):
                 # Every live Certificate must be visible to CertificateNotReady. The timestamp series exist
                 # for every Certificate too, with value 0 until it is issued (the rules ignore 0 samples).
@@ -227,9 +237,9 @@ def check():
         print('PASS all rule input series; host filesystem on every node; slot on postgres-main; every Certificate; '
               'every ArgoCD Application')
         groups = get(va, '/api/v1/rules')['data']['groups']
-        require({g['name'] for g in groups} == {'storage', 'cdc-wal', 'pipeline', 'certificates'}, 'rule groups missing')
+        require({g['name'] for g in groups} == {'storage', 'cdc-wal', 'pipeline', 'certificates', 'cnpg'}, 'rule groups missing')
         rules = [r for g in groups for r in g['rules']]
-        require(len(rules) == 28, 'expected 28 rules')
+        require(len(rules) == 33, 'expected 33 rules')
         for rule in rules:
             require(rule.get('health') == 'ok' and not rule.get('lastError'), 'rule evaluation error')
             # BEGIN ALERT_TIMESTAMP
@@ -247,7 +257,7 @@ def check():
         received = get(am, '/api/v2/alerts')
         require(any(a['labels'].get('alertname') == 'Watchdog' and a['status']['state'] in
                     ('active', 'suppressed') for a in received), 'Watchdog absent from Alertmanager')
-        print(f'PASS 4 groups/{len(rules)} healthy evaluated rules; Watchdog firing and delivered to Alertmanager')
+        print(f'PASS 5 groups/{len(rules)} healthy evaluated rules; Watchdog firing and delivered to Alertmanager')
         check_portal(am)
 
 

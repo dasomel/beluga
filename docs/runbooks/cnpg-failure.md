@@ -46,16 +46,19 @@ Rules are in `gitops/charts/beluga-platform/files/observability/rules/`.
 | `PgWalDirectoryLarge` | `pg_wal` above 2 GiB |
 | `ReplicationSlotRetainedWALHigh`, `ReplicationSlotInactive` | a lagging or idle slot holds WAL; see [CDC slot WAL](cdc-slot-wal-retention.md) |
 | `DataFilesystemLow`, `NodeRootFilesystemLow`, `KubeletPodEvictions`, `NodeMemoryLow` | node or volume pressure around the instance |
+| `CNPGDatabaseDown` | critical: PostgreSQL reported down, or no series for the cluster (pod gone) for 10m |
+| `CNPGBackupFailed` | warning: the last failed base backup is newer than the last completed one |
+| `CNPGBackupStale` | critical: no completed base backup for 26h, held 1h (after the VM was off, the missed run should clear it first) |
+| `CNPGBackupNeverSucceeded` | critical: no completed base backup at all, held 1h |
+| `CNPGBackupMetricsMissing` | warning: database up, plugin backup series absent for 15m, so backup alerts cannot evaluate |
 | `BackupCopySyncStalled` | the off-node copy is behind; says nothing about whether backups are made |
 | `ScrapeTargetDown` | a discovered, `Running` CNPG pod fails its scrape |
 | `ArgoCDAppUnhealthy`, `ArgoCDAppOutOfSync` | only if ArgoCD marks the Application so; not verified for a failed CNPG Cluster |
 
 There is **no alert** for:
 
-- a failed, missing or stale base backup (check by hand, step 3);
 - `ContinuousArchiving=False` as such (only the backlog threshold);
-- the database being down: a pod that is gone or not `Running` drops out of the scrape, and
-  `ContainerRestartingFrequently` does not include CNPG pods;
+- CNPG container restarts (`ContainerRestartingFrequently` does not include CNPG pods);
 - failed logins or connection exhaustion.
 
 ## Diagnose first (read-only)
@@ -115,7 +118,10 @@ kubectl -n $NS get objectstore.barmancloud.cnpg.io $C-backups -o jsonpath='{.sta
 ```
 
 Read the recovery window from the ObjectStore: with the plugin the Cluster's `firstRecoverabilityPoint` stays empty.
-A newest completed backup older than about a day, or a phase other than `completed`, is a problem no alert reports.
+The backup alerts read the plugin's last completed and last failed times
+([D-ALERT-37](../monitoring-alerting-coverage.md#cnpg-backup-and-database-alerts-2026-12-23-5); not yet verified live).
+Check the Backup objects for a phase other than `completed`, including a backup that hangs: that shows only as
+`CNPGBackupStale`.
 
 If the instance answers, short queries only (do not start heavy tools inside the pod; `manager-db` has a 512Mi limit and
 `postgres-main` has been OOM-killed under load before):
