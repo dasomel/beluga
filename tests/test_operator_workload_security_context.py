@@ -6,7 +6,7 @@ the operators' own configuration surface:
 1. Strimzi: the `mixed` KafkaNodePool and the Kafka CR (`template.pod`, `template.kafkaContainer`,
    `template.initContainer`) and the entity operator (`template.pod`, `topicOperatorContainer`,
    `userOperatorContainer`). The broker and both entity-operator containers have a read-only root;
-   `kafka-init` (opt-in NodePort listener only) does not.
+   `kafka-init` (rack awareness or a NodePort listener; neither is rendered) does not.
 2. Flink: the top-level FlinkDeployment `podTemplate` (JobManager and TaskManagers) sets the pod and
    `flink-main-container` contexts; the JobManager role template must not override them, and the
    `ha-handle-guard` init container stays restricted with a read-only root. No read-only root on the

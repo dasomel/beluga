@@ -51,6 +51,8 @@ not yet meet the production profile:
   UI, and Lakekeeper (`openfga.enabled: false`) rely only on backend auth (or none).
 - Kafka's Strimzi `external` listener is a plaintext NodePort (`30094`, `tls: false`,
   `aclAuthorizer: false`) reachable on every node IP outside the gateway (#138).
+  **Update 2026-12-23 (#6): the listener was removed by owner decision. Every `:30094` statement in
+  this package, here and below, describes the earlier state.**
 - The Superset `install-authlib` init container runs as UID 0; Airflow
   KubernetesPodOperator pods (`files/dags/iceberg_maintenance.py`) and the operator-rendered
   Flink/Strimzi pod templates set no `securityContext` (#138).
