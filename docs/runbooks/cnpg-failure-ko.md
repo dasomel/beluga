@@ -204,25 +204,25 @@ kubectl -n $NS exec $P -c postgres -- psql -U postgres -AtXc "select pg_size_pre
    - 인스턴스가 응답하면 메모리 여유를 확인한 뒤 필요한 DB를 하나씩 운영자 호스트로 덤프한다(`pg_dump`는 DB 파드에서
      실행된다. 여기서는 실행해 보지 않았다). 파일에는 민감 데이터가 있으므로 안전하게 보관한다.
 
-     DB 이름을 정해 덤프하고, 운영자 호스트의 PostgreSQL 18 `pg_restore`로 파일 전체를 다시 읽는다. 모든 명령이 `0`을 출력해야 한다. `pg_restore --list`만으로는 데이터 부분이 잘린 것을 잡지 못한다.
+     DB 이름을 정해(`manager-db`는 `manager`) 덤프하고, 운영자 호스트의 PostgreSQL 18 `pg_restore`로 파일 전체를 다시 읽는다. 모든 명령이 `0`을 출력해야 한다. `pg_restore --list`만으로는 데이터 부분이 잘린 것을 잡지 못한다.
 
      ```bash
      DB=shop
      ```
 
      ```bash
-     kubectl -n $NS exec $P -c postgres -- pg_dump -U postgres -Fc $DB > $DB.dump
+     kubectl -n ${NS:?} exec ${P:?} -c postgres -- pg_dump -U postgres -Fc ${DB:?} > ${DB:?}.dump
      echo $?
-     pg_restore --list $DB.dump > /dev/null
+     pg_restore --list ${DB:?}.dump > /dev/null
      echo $?
-     pg_restore -f /dev/null $DB.dump
+     pg_restore -f /dev/null ${DB:?}.dump
      echo $?
      ```
 
      롤과 암호는 데이터베이스 덤프에 **포함되지 않는다**. 따로 저장한다(파일에 암호 해시가 있다).
 
      ```bash
-     kubectl -n $NS exec $P -c postgres -- pg_dumpall -U postgres --globals-only > globals.sql
+     kubectl -n ${NS:?} exec ${P:?} -c postgres -- pg_dumpall -U postgres --globals-only > globals.sql
      echo $?
      ```
 
