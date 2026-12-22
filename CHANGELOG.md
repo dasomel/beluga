@@ -13,6 +13,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- **analytics:** the `admins` group, and only it, may view and kill other users' Trino queries (#14, owner decision 2026-12-23): a `queryOwnerGrants` declaration in `policies/catalog.yaml` compiles to one OPA rule. **Permission expansion:** query text, literals included, becomes visible to admins. No system table, system information, impersonation or procedure access. Verified with OPA and a local Trino 484; not on a live cluster.
 - **gitops:** the release evidence bundle now carries `contracts.json` (#78): path, kind, id or title, version and SHA-256
   of every data contract, API contract and the intake schema under `contracts/`, covered by `SHA256SUMS` and provenance
   like every member. `verify` regenerates it from the checkout and rejects any difference; a symlink, stray file,

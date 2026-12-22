@@ -56,3 +56,25 @@ test_no_mask_is_emitted_while_no_masked_grant_exists if {
 	not trino.columnMask with input as column(["analysts"], "lake", "customers", "email")
 	not trino.columnMask with input as column(["analysts", "engineers"], "lake", "customers", "email")
 }
+
+# issue #14: only admins may view and kill other users' queries.
+query_owner_ops := {"ViewQueryOwnedBy", "FilterViewQueryOwnedBy", "KillQueryOwnedBy"}
+
+query_of_another_user(groups, op) := {
+	"context": {"identity": {"user": "u", "groups": groups}},
+	"action": {"operation": op, "resource": {"user": {"user": "someone-else", "groups": ["analysts"]}}},
+}
+
+test_admin_views_and_kills_other_users_queries if {
+	every op in query_owner_ops {
+		trino.allow with input as query_of_another_user(["admins"], op)
+	}
+}
+
+test_only_admins_view_or_kill_other_users_queries if {
+	every op in query_owner_ops {
+		every groups in [["analysts"], ["analysts", "engineers"], ["engineers"], ["transformers"], ["maintainers"], ["unknown"], []] {
+			not trino.allow with input as query_of_another_user(groups, op)
+		}
+	}
+}

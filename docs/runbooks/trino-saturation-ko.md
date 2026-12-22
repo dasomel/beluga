@@ -81,14 +81,16 @@ JVM CLI가 Kafka 브로커를 OOM 종료시킨 적이 있다). 쿼리는 파드 
 
 - 어떤 그룹도 `system.runtime`에 접근할 수 없다(`system` 규칙은 `jdbc`, `metadata` 스키마만 다룬다). 따라서
   `system.runtime.queries`, `system.runtime.nodes`는 **`admins`를 포함해** 거부될 것으로 예상한다;
-- 다른 사용자의 쿼리에 대한 규칙(`ViewQueryOwnedBy`, `FilterViewQueryOwnedBy`, `KillQueryOwnedBy`)과
-  `ExecuteProcedure` 규칙이 없다.
+- 다른 사용자의 쿼리에 대한 규칙 세 가지(`ViewQueryOwnedBy`, `FilterViewQueryOwnedBy`, `KillQueryOwnedBy`)는
+  `admins` 그룹에만 있고([`policies/catalog.yaml`](../../policies/catalog.yaml), 2026-12-23 소유자 결정), 이를 위한
+  `ExecuteProcedure` 규칙은 없다.
 
-**자신의** 쿼리는 다르다. Trino 484는 호출자가 쿼리 소유자이면 조회와 종료의 접근 통제를 건너뛴다
-(`AccessControlUtil`; 소스에서 확인, 실행해 보지 않음). 따라서 사용자는 Web UI와 `/v1/query`에서 자신의 쿼리를 보고,
-다른 사용자의 쿼리는 아무도 보지 못할 것으로 예상한다. Superset과 DAG 쿼리는 각자의 계정으로 실행된다.
-여기의 어느 것도 라이브로 확인하지 않았다. 인시던트 중에 `trino.rego`(생성물)를 고치거나 권한을 넓히지 않는다. 쿼리를
-운영할 수 있는 주체는 `policies/`에서 정하는 소유자 결정이다.
+따라서 `admins` 구성원은 Web UI와 `/v1/query`에서 모든 사용자의 쿼리를 보고 종료할 수 있다. 쿼리 본문이 리터럴까지
+보이므로 민감 정보로 다룬다. 다른 사용자는 **자신의** 쿼리만 본다. Trino 484는 호출자가 쿼리 소유자이면 접근 통제를
+건너뛴다(`AccessControlUtil`). Superset과 DAG 쿼리는 각자의 계정으로 실행된다. 로컬 Trino 484와 OPA로 확인했고
+(REST API, 그리고 고정 인증을 쓴 Web UI 엔드포인트), 라이브 클러스터나 OAuth2/LDAP 구성에서는 확인하지 않았다.
+인시던트 중에 `trino.rego`(생성물)를 고치거나 권한을 넓히지 않는다. 쿼리를 운영할 수 있는 주체는 `policies/`에서 정하는
+소유자 결정이다.
 
 접근 결정 기록은 OPA 로그를 읽는다(OPA는 `decision_logs.console: true`로 실행된다). Trino의 `opa.log-requests=true`는
 DEBUG 레벨로만 쓰며, 여기서는 그 레벨을 켜는 설정이 없다.
@@ -104,11 +106,14 @@ kubectl -n iam logs deploy/opa --since=15m --tail=200
 순서대로 하고 압박이 풀리면 멈춘다. 어느 것도 실행해 보지 않았다.
 
 1. **쿼리 소유자가 취소한다.** 쿼리를 보낸 클라이언트(CLI `Ctrl-C`, 클라이언트의 중지 버튼, Airflow 태스크 중지)나 그
-   사용자로 로그인한 Web UI에서 한다(Trino는 소유자의 자기 쿼리 종료를 허용한다. 소스에서 확인, 실행해 보지 않음).
-2. 사용자와 대시보드 담당자에게 새로고침을 멈춰 달라고 하고, Airflow에서 다음 DAG 실행을 보류한다(DAG 일시정지는 실행
-   중인 태스크를 멈추지 않는다).
-3. `CALL system.runtime.kill_query`는 계획에 넣지 않는다. `ExecuteProcedure`를 허용하는 규칙이 없어 OPA가 자신의
-   쿼리에 대해서도 거부할 것으로 예상한다(실행해 보지 않음).
+   사용자로 로그인한 Web UI에서 한다.
+2. **`admins` 구성원이 종료한다**(다른 사용자의 쿼리). 본인으로 로그인한 Web UI에서 쿼리를 열어 *Kill*을 쓰거나, 본인
+   자격증명으로 `PUT /v1/query/<queryId>/killed`(요청 본문이 소유자에게 보이는 사유) 또는
+   `DELETE /v1/query/<queryId>`를 호출한다. 종료된 Airflow 태스크는 재시도할 수 있다. 라이브 클러스터에서는 실행해 보지
+   않았다.
+3. 사용자와 대시보드 담당자에게 새로고침을 멈춰 달라고 하고, Airflow에서 다음 DAG 실행을 보류한다(DAG 일시정지는 실행
+   중인 태스크를 멈추지 않는다). `CALL system.runtime.kill_query`는 계획에 넣지 않는다. `ExecuteProcedure`도 필요한데
+   이를 허용하는 규칙이 없어 `admins`를 포함해 OPA가 거부한다.
 4. **Trino 재시작(소유자 승인 필요): 실행 중인 모든 쿼리가 실패한다**(유지보수나 dbt 실행 포함).
 
    ```bash

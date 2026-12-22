@@ -96,6 +96,16 @@ export const procedureGrantSchema = z.strictObject({
   roles: z.array(z.string().min(1)).min(1),
 });
 
+// D-QOWN-1 (issue #14): abilities on OTHER users' queries (Trino checks nothing for one's own).
+// Query text is visible to the holder, so the operation list is closed. Cost: no system table or
+// procedure access comes with it; escape hatch: review another grant that names it.
+export const queryOwnerOperationSchema = z.enum(["ViewQueryOwnedBy", "FilterViewQueryOwnedBy", "KillQueryOwnedBy"]);
+
+export const queryOwnerGrantSchema = z.strictObject({
+  roles: z.array(z.string().min(1)).min(1),
+  operations: z.array(queryOwnerOperationSchema).min(1),
+});
+
 export const catalogGrantSchema = z.strictObject({
   catalog: z.string().min(1),
   roles: z.array(z.string()).min(1),
@@ -122,6 +132,7 @@ export const declarationSchema = z.strictObject({
   schemaGrants: z.array(schemaGrantSchema).optional(),
   procedureGrants: z.array(procedureGrantSchema).optional(),
   catalogGrants: z.array(catalogGrantSchema).optional(),
+  queryOwnerGrants: z.array(queryOwnerGrantSchema).optional(),
   logins: z.array(pgLoginSchema).optional(),
 });
 
@@ -136,6 +147,8 @@ export type Role = z.infer<typeof roleSchema>;
 export type Group = z.infer<typeof groupSchema>;
 export type QueryOperation = z.infer<typeof queryOperationSchema>;
 export type CatalogGrant = z.infer<typeof catalogGrantSchema>;
+export type QueryOwnerOperation = z.infer<typeof queryOwnerOperationSchema>;
+export type QueryOwnerGrant = z.infer<typeof queryOwnerGrantSchema>;
 export type SchemaGrant = z.infer<typeof schemaGrantSchema>;
 export type SchemaOperation = z.infer<typeof schemaOperationSchema>;
 export type PgLogin = z.infer<typeof pgLoginSchema>;

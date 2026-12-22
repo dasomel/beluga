@@ -7,3 +7,10 @@ catalogGrants:
         ShowTables, ShowColumns, ShowCreateTable, ShowFunctions, SetCatalogSessionProperty,
         FilterCatalogs, FilterSchemas, FilterTables, FilterColumns,
       ]
+
+# D-QOWN-1 (issue #14, owner decision 2026-12-23): admins, and only admins, may view and kill
+# other users' Trino queries. This exposes their SQL text, literals included. No system table,
+# system information or procedure access comes with it.
+queryOwnerGrants:
+  - roles: [admins]
+    operations: [ViewQueryOwnedBy, FilterViewQueryOwnedBy, KillQueryOwnedBy]
