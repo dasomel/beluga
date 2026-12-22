@@ -14,6 +14,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 REGISTRY = Path("policies/data-standards.yaml")
 CONTRACTS_DIR = Path("contracts")
 API_LINK_ROOT = "contracts/apis/"
+# JSON under contracts/ that is not a data product contract, each read by its own gate
+# (check-api-contract-drift.py, intake_reconcile.py).
+OTHER_GATE_PATHS = (API_LINK_ROOT, "contracts/intake/run-record.schema.json")
 DEFAULT_BASE_REF = "origin/main"
 BASE_ENV = "CONTRACT_BASE_REF"
 REPORT = Path("target/contract-compat.json")
@@ -401,8 +404,11 @@ def policy_breaking(base, new):
             # A rename cannot be told from a removal plus an addition: fail closed.
             lower = [n for n in added if cur[n] != before]
             if lower:
+                # Splitting only helps while another column above internal remains.
+                advice = ("; if this is a genuine removal and not a rename, do the removal and the "
+                          "addition in separate PRs") if set(cur.values()) - {None, "internal"} else ""
                 reasons.append(f"column {name} ({before}) removed while {lower} added with a lower "
-                               "classification (possible rename)")
+                               f"classification (possible rename{advice})")
     # The product classification is derived: anything above internal in any column.
     if set(old.values()) - {None, "internal"} and not set(cur.values()) - {None, "internal"}:
         reasons.append("product classification lowered: no column above internal remains")
@@ -412,13 +418,21 @@ def policy_breaking(base, new):
             reasons.append("retention removed")
         else:
             entries = before_sla + after_sla
-            comparable = (len(entries) == 2 and all(type(e.get("value")) is int and e.get("unit") == "d"
-                                                    for e in entries)
-                          and len({json.dumps({k: v for k, v in e.items() if k != "value"}, sort_keys=True)
-                                   for e in entries}) == 1)
-            if not comparable:
-                reasons.append(f"retention not comparable (only day values compare): base={before_sla}; "
-                               f"contract={after_sla}")
+            days = all(type(e.get("value")) is int and e.get("unit") == "d" for e in entries)
+            others = [{k: v for k, v in e.items() if k != "value"} for e in entries]
+            why = None
+            if not (len(before_sla) == len(after_sla) == 1):
+                why = "exactly one retention entry on each side is needed"
+            elif not days:
+                why = "only integer day values compare"
+            elif json.dumps(others[0], sort_keys=True) != json.dumps(others[1], sort_keys=True):
+                differ = sorted(k for k in set(others[0]) | set(others[1])
+                                if json.dumps(others[0].get(k), sort_keys=True)
+                                != json.dumps(others[1].get(k), sort_keys=True)
+                                or (k in others[0]) != (k in others[1]))
+                why = f"both are day values but other properties differ: {differ}; they must be identical"
+            if why:
+                reasons.append(f"retention not comparable ({why}): base={before_sla}; contract={after_sla}")
             elif after_sla[0]["value"] < before_sla[0]["value"]:
                 reasons.append(f"retention shortened {before_sla[0]['value']}d -> {after_sla[0]['value']}d")
     return reasons
@@ -495,22 +509,52 @@ def git(root, *args):
     return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=False)
 
 
+def is_contract_json(path):
+    """Whether a repo path under contracts/ is JSON that this gate has to account for."""
+    other = any(path == p or (p.endswith("/") and path.startswith(p)) for p in OTHER_GATE_PATHS)
+    return path.lower().endswith(".json") and not other
+
+
+def head_contracts(root):
+    """Top-level contracts/*.json files; any other JSON this gate would not read fails."""
+    paths = []
+    for path in sorted((root / CONTRACTS_DIR).rglob("*")):
+        rel = path.relative_to(root).as_posix()
+        if path.is_dir() or not is_contract_json(rel):
+            continue
+        require(path.parent == root / CONTRACTS_DIR and path.name.endswith(".json"),
+                f"{rel!r}: JSON file not read by this gate; data contracts are {CONTRACTS_DIR}/<name>.json")
+        paths.append(path)
+    return paths
+
+
 def base_contracts(root, ref):
-    """Return {repo path: text} of contracts/*.json at ref, or None if the base is unavailable."""
+    """Return {repo path: text} of all contract JSON at ref (subdirectories included), or None
+    if the base is unavailable. Names are read NUL-separated, so git never quotes or splits them."""
     try:
         if git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").returncode:
             return None
-        listing = git(root, "ls-tree", "--name-only", ref, f"{CONTRACTS_DIR.as_posix()}/")
+        listing = subprocess.run(["git", "-C", str(root), "ls-tree", "-r", "-z", "--name-only", ref, "--",
+                                  f"{CONTRACTS_DIR.as_posix()}/"], capture_output=True, check=False)
     except OSError:
         return None
-    if listing.returncode:
-        return None
+    require(listing.returncode == 0,
+            f"base {ref}: cannot list {CONTRACTS_DIR}: {listing.stderr.decode('utf-8', 'replace').strip()}")
     result = {}
-    for path in listing.stdout.split():
-        if re.fullmatch(rf"{CONTRACTS_DIR.as_posix()}/[^/]+\.json", path):
-            shown = git(root, "show", f"{ref}:{path}")
-            require(shown.returncode == 0, f"base {ref}: cannot read {path}")
-            result[path] = shown.stdout
+    for raw in listing.stdout.split(b"\0"):
+        if not is_contract_json(raw.decode("utf-8", "replace")):
+            continue
+        try:
+            path = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"base {ref}: file name {raw!r} is not valid UTF-8; cannot compare it") from exc
+        shown = subprocess.run(["git", "-C", str(root), "show", f"{ref}:{path}"],
+                               capture_output=True, check=False)
+        require(shown.returncode == 0, f"base {ref}: cannot read {path}")
+        try:
+            result[path] = shown.stdout.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"base {ref}: {path} is not valid UTF-8: {exc}") from exc
     return result
 
 
@@ -542,7 +586,7 @@ def check_repository(root, ref, report_path=None):
     report_path.unlink(missing_ok=True)  # no stale report survives an early failure
     registry_text = (root / REGISTRY).read_text(encoding="utf-8")
     current = {}
-    paths = sorted((root / CONTRACTS_DIR).glob("*.json"))
+    paths = head_contracts(root)
     require(paths, f"no contracts under {CONTRACTS_DIR}")
     for path in paths:
         rel = path.relative_to(root).as_posix()
@@ -567,7 +611,10 @@ def check_repository(root, ref, report_path=None):
         return notes
     old_by_id = {}
     for rel, text in base.items():
-        old = json.loads(text, object_pairs_hook=unique_pairs)
+        try:
+            old = json.loads(text, object_pairs_hook=unique_pairs)
+        except ValueError as exc:
+            raise ValueError(f"base {ref}: {rel} is not valid contract JSON: {exc}") from exc
         require(isinstance(old, dict) and isinstance(old.get("id"), str) and old["id"],
                 f"base {ref}: {rel} has no contract id")
         require(old["id"] not in old_by_id, f"base {ref}: duplicate contract id {old['id']!r}")

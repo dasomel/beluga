@@ -387,6 +387,20 @@ class ContractCoverageTest(unittest.TestCase):
         subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
                         "-c", "commit.gpgsign=false", *args], cwd=repo, check=True, capture_output=True)
 
+    def test_unusual_base_directory_names_are_not_dropped(self):
+        for name in ("a b", "\uacc4\uc57d", 'q"uote', "tab\there"):
+            old = f"contracts/apis/{name}/openapi.json"
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                repo = self.make_repo(tmp, {old: self.openapi()})
+                self.assertEqual(mod.base_contract_paths(repo, "HEAD"), [old])
+                shutil.rmtree(repo / old.rsplit("/", 1)[0])
+                new = "contracts/apis/moved/openapi.json"
+                self.write(repo, new, self.openapi(drop_name=True))
+                result = self.cli("--root", repo, "--declared", repo / new, "--observed", repo / new,
+                                  "--base-ref", "HEAD")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("breaking change requires a contract version increase", result.stdout)
+
     def test_makefile_step_covers_every_contract_directory(self):
         makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
         recipe = [line for line in makefile.splitlines()
