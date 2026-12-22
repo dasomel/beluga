@@ -110,7 +110,7 @@ log directory reached 10.9GB (issue #401), not 4KiB.
 | `Deployment/lakehouse/lakekeeper` | — | lakekeeper=32Mi/256Mi | not sampled |
 | `Deployment/orchestration/airflow-webserver` | ca-bundle=8Mi, airflow-home=4Gi, airflow-state=2Gi, tmp=512Mi | airflow=2304Mi/7Gi; init:build-ca-bundle=16Mi/256Mi; init:copy-airflow-home=2Gi/4608Mi | 2,009,600KiB (airflow-home) |
 | `Deployment/platform-system/apisix` | conf-rw=16Mi, apisix-logs=256Mi, tmp=128Mi, client-body-temp=64Mi, proxy-temp=64Mi, fastcgi-temp=64Mi, uwsgi-temp=64Mi, scgi-temp=64Mi | apisix=64Mi/1Gi; init:init-conf=16Mi/256Mi | 60KiB (conf-rw) |
-| `Deployment/platform-system/apisix-ingress-controller` | socket=16Mi, adc-tmp=64Mi | ingress-controller=32Mi/256Mi; adc-server=32Mi/256Mi | not sampled (2.2.0 layout, #757) |
+| `Deployment/platform-system/apisix-ingress-controller` | socket=16Mi, adc-tmp=64Mi (controller·ADC 공유 /tmp) | ingress-controller=32Mi/256Mi; adc-server=32Mi/256Mi | not sampled (2.2.0 layout, #757) |
 | `Deployment/platform-system/grafana` | tmp=64Mi | grafana=32Mi/256Mi | 4KiB (tmp) |
 | `Deployment/platform-system/manager-domain-api` | tmp=64Mi | domain-api=32Mi/256Mi | 4KiB (tmp) |
 | `Deployment/platform-system/manager-web` | nginx-conf=8Mi, nginx-cache=64Mi, nginx-run=8Mi | web=16Mi/256Mi | 24KiB (nginx-cache) |
