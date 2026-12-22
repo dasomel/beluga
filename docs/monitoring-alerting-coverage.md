@@ -399,6 +399,11 @@ The repository names no on-call owner. Proposed: a table in the runbook index wi
 
 Directory `docs/runbooks/` (+ `-ko`), one page per issue-listed failure, each with: symptom and alert, first three read-only checks, safe mitigations, escalate-when, post-incident log entry (in `mistakes-log.md`). Pages: Kafka lag; connector failure; Flink job failure (include the hook-resubmit path and the JobManager-restart job loss, see [upgrade procedures](upgrade-rollback-procedures.md) G1/G2); Trino saturation; CNPG failure and failed backups; object-storage capacity; Keycloak/LDAP failure; ArgoCD drift. Alert annotations carry the `runbook_url`.
 
+Written so far for the two pages that had none: [CNPG failure](runbooks/cnpg-failure.md) (`postgres-main` and
+`manager-db`) and [Trino saturation](runbooks/trino-saturation.md). Neither has been exercised on a live cluster.
+Follow-up: no alert annotation points at them yet (changing `runbook_url`, for example on `WalArchiveBacklog`, is a
+chart change), and there is still no alert for failed or stale base backups and no Trino alert.
+
 ### 4.6 Periodic health report
 
 A read-only script `scripts/ops/health-report.py` writing deterministic JSON plus a short Markdown summary: node and pod health, Application sync/health, CNPG backup freshness, Flink job states, certificate expiry, restart outliers (the measurements L5-L9 are the first set). It reuses the `drift-live --out` pattern. Cadence and retention are an **Owner decision**.

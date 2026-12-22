@@ -13,6 +13,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- `docs/runbooks/cnpg-failure.md` and `docs/runbooks/trino-saturation.md` (and `-ko`, #14): failure runbooks for `postgres-main`/`manager-db` and for Trino saturation, linked from the monitoring coverage document. They record that no alert covers failed or stale base backups or anything Trino-specific, that the current OPA policy grants no group `system.runtime` or the kill of other users' queries, and that restoring over a live cluster has no written procedure. Written from the repository; not exercised on a live cluster.
 - **gitops:** the release SBOM now lists the container images declared by the locked upstream artifacts (#666, #103):
   one component per reference of `scripts/ci/bootstrap-upstream-images.yaml` (overlay-replaced entries left out), or an
   annotation on the component that already has it; tag-only references carry no hash, and `verify` rejects a missing,
