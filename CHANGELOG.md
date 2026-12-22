@@ -11,6 +11,34 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
+This release refreshes every deployed component, including k3s (v1.36.7+k3s1), and replaces the gateway data store
+(#757). Live evidence comes from one four-node Vagrant cluster built from scratch at commit `b61f4d35` and then synced to
+`4956fb4b` through the fixes made during verification; an in-place upgrade of an existing cluster was not tested.
+
+### Upgrade notes
+
+- **Flink operator CRDs:** Helm does not update `crds/`; on an existing cluster apply the 1.16.1 CRDs by hand before the
+  operator moves from 1.15.0 (a fresh install is not affected).
+- **Flink jobs:** `flink-sql-submit` skips submission while a pipeline job is active, so on an existing cluster cancel the
+  running Flink jobs once for the new catalog options (`token-exchange-enabled=false`) to take effect.
+- **PostgreSQL 18:** the image change applies to fresh installs. During the rebuild (observation, not recorded elsewhere in the
+  repo) the CNPG in-place major upgrade (PG17 to PG18) jobs on the old cluster were in `Error`; do not rely on in-place upgrade
+  without testing it first.
+- **Gateway:** APISIX runs in standalone mode without etcd. The controller re-pushes routes and certificates on its one-minute sync loop; the exact delay after an APISIX restart was not measured.
+
+### Known limitations
+
+- The Airflow container needs more memory than before (limit 3072Mi; measured 1.83 GiB idle on the first pod and about 1.5 GiB on the later pod, 2.39 GiB peak); the cause of the
+  growth is not proven and the request (1024Mi) is below real use, so it can be evicted first under node memory pressure.
+- Digest pins of upstream tags that are re-pushed daily (Debezium) can disappear from the registry (#777).
+- `tests/46-platform-system-netpol.sh` fails on two Grafana 13 start-up SQLite log lines although Grafana is healthy (#776).
+- OpenMetadata and OpenSearch are disabled by default (`openmetadata.enabled: false`), so their refreshed versions (2.1.1 and
+  3.10.1) were rendered and reviewed but not exercised on the live cluster.
+- Not run for this release: the PostgreSQL restore drill (`tests/34`, refused by its worker-memory gate: worker-1 at 88 %),
+  the manual UI compatibility check, and `tests/25` PR steps (no GitHub App Secret).
+
 ### Added
 
 - **ingest:** data.go.kr Open API extractor in Rust (#77). New Cargo workspace `tools/` with the crate `tools/datagokr` (library plus the CLI `datagokr fetch|parse`), a committed `Cargo.lock`, and the toolchain pinned to 1.100.1 in `tools/rust-toolchain.toml`. It ports the response handling of dasomel/egovframe-boot-starter-opendata (Apache-2.0). It parses JSON and XML envelopes, including the XML `OpenAPI_ServiceResponse` error envelope that the Java starter cannot read, and refuses a DOCTYPE. It normalises items (an array, a single object, `""`, missing) and classifies result codes Ok / Retryable (`04 05 22`, plus HTTP 429 and 5xx, which Java does not retry) / Fail / Quarantine (`03` NODATA, a missing code, a non-envelope body). It plans page-number pagination from `totalCount` with a max-pages guard and quarantines inconsistent pages. It has a token-bucket rate limiter, bounded retries with `Retry-After`, a per-attempt timeout and a run deadline. The `serviceKey` is read from an env var or a file only, never from argv; the encoded and decoded portal forms are normalised so the key is encoded exactly once; and the key is redacted from `Debug` output, errors, logged URLs and quarantined bodies (literal, `%HH` in either hex case, `%25HH`, JSON `\/`, `+` as space; not `\uXXXX` or partial keys). Transport: ureq with rustls (ring) and the OS trust store, no OpenSSL, no environment proxy, no redirects, no decompression, a body cap. Per-page item, node and container caps (`--max-items-per-page`, default 10,000) keep peak memory under about 90 MiB; output goes through an `O_EXCL` temp file that is fsynced before the rename. Every locked crate is at least 14 days old (D4, checked 2026-12-21 against the crates.io API; `quick-xml` lowered to 0.42.0). `make tools-check` (fmt, clippy `-D warnings`, `cargo test --locked --offline`: 77 tests, including fixture tests, CLI tests against a 127.0.0.1 server, and a dependency license allow-list over all 57 locked packages) runs in the new CI job `tools`, outside `make validate`. Its Harden-Runner allow-list adds `index.crates.io`, `static.crates.io` and `static.rust-lang.org`. Dependabot covers `cargo` in `/tools`. No live call to data.go.kr was made. Egress to `apis.data.go.kr`, the credential Secret, a runner image and DAG wiring remain owner decisions (`docs/source-onboarding-and-intake.md` 4.3.5).
@@ -468,6 +496,7 @@ First tagged release.
 See [docs/mistakes-log.md](docs/mistakes-log.md) for the detailed, dated record of
 defects found and fixed during development.
 
-[Unreleased]: https://github.com/dasomel/beluga/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/dasomel/beluga/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/dasomel/beluga/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/dasomel/beluga/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/dasomel/beluga/releases/tag/v0.1.0
