@@ -6,6 +6,8 @@
 
 > **상태: 제안(PROPOSAL). 문서 전용.** 본 문서로 변경되는 매니페스트, DAG, 스크립트, 정책, 레지스트리 또는 `VERSIONS.md` 값은 없습니다. 저장소 관련 진술은 `origin/main` 기준 검증된 `file:line`을 인용합니다. 실측되지 않은 런타임 동작은 **라이브 미검증** 또는 **고정 버전에 대한 업스트림 문서 검증 대상**으로 명시했습니다. 외부 도구 라이선스는 공식 프로젝트 약관 또는 `VERSIONS.md`를 인용합니다. **제안(Proposed)**으로 표시된 항목은 설계 제안이며 구현되지 않았습니다.
 
+> **갱신(정적 컬럼 계보, Option D / 작업 4):** 오프라인으로 구현했다. 이제 `docs/generated/column-lineage.json`은 `dbt/models/**/*.sql`을 포함하고 Flink가 쓰는 lake 테이블과 연결되어, `scripts/column_lineage_impact.py`가 소스 컬럼을 Silver·Gold까지 추적한다. `ref()`/`source()`는 프로젝트 파일에서 해석하며(dbt·컴파일 SQL·`manifest.json` 불필요) 미지원 Jinja/SQL은 `unknown`으로 보고한다. 상세와 한계는 [`column-lineage.md`](column-lineage.md). 아래의 저장소 서술은 제안 시점 기준이다. 카탈로그 수집과 `dbt docs` 게시(Option B)는 아직 구현되지 않았다.
+
 관련 문서:
 - [`adr/0007-dbt-core-transformation-layer-ko.md`](adr/0007-dbt-core-transformation-layer-ko.md) (dbt Core 채택 결정 D-DBT-1 ~ D-DBT-15)
 - [`transformation-and-semantic-layer-ko.md`](transformation-and-semantic-layer-ko.md) (배치 Silver/Gold 변환 프레임워크, OD-TR-1, OD-TR-6)

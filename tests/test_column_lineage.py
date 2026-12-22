@@ -40,8 +40,8 @@ class ColumnLineageTests(unittest.TestCase):
 
     def test_repository(self):
         report = module.generate(ROOT)
-        self.assertEqual(len(report['transformations']), 4)
-        self.assertEqual(sum(len(t['columns']) for t in report['transformations']), 15)
+        self.assertEqual(len(report['transformations']), 6)
+        self.assertEqual(sum(len(t['columns']) for t in report['transformations']), 24)
         self.assertTrue(all(t['status'] == 'resolved' for t in report['transformations'][:3]))
         self.assertEqual(report, module.generate(ROOT))
 

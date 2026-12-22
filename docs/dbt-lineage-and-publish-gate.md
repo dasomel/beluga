@@ -6,6 +6,8 @@ Refs issue #95 ("Adopt dbt Core as governed SQL transformation layer").
 
 > **Status: PROPOSAL. Documentation only.** No manifest, DAG, script, policy, registry, or `VERSIONS.md` value is changed by this document. Repository statements carry a `file:line` verified against `origin/main`. Unprobed runtime behaviors are explicitly marked **not verified live** or **to verify against upstream docs for the pinned version**. External tool licenses cite official project terms or `VERSIONS.md`. Items labelled **Proposed** are design proposals and are not implemented.
 
+> **Update (static column lineage, Option D / Task 4):** implemented offline. `docs/generated/column-lineage.json` now covers `dbt/models/**/*.sql`, joined to the Flink-written lake tables, so `scripts/column_lineage_impact.py` follows a source column into Silver and Gold. It resolves `ref()`/`source()` from the project files (no dbt, compiled SQL or `manifest.json`), and unsupported Jinja or SQL is reported as `unknown`. Details and limits: [`column-lineage.md`](column-lineage.md). Repository statements below describe the state at proposal time. Catalog ingestion and `dbt docs` publication (Option B) remain unimplemented.
+
 Related documents:
 - [`adr/0007-dbt-core-transformation-layer.md`](adr/0007-dbt-core-transformation-layer.md) (dbt Core adoption decisions D-DBT-1 through D-DBT-15)
 - [`transformation-and-semantic-layer.md`](transformation-and-semantic-layer.md) (batch Silver/Gold transformation framework, OD-TR-1, OD-TR-6)
