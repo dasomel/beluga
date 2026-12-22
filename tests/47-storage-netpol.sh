@@ -129,6 +129,14 @@ tcp_state() {
   if [[ -n "${container}" ]]; then cflag=(-c "${container}"); fi
   out="$(kubectl -n "${ns}" exec "${pod}" ${cflag[@]+"${cflag[@]}"} -- curl -s -o /dev/null \
     -w '\n%{num_connects} %{time_namelookup}' --max-time 6 "telnet://${host}:${port}" </dev/null 2>/dev/null)" || rc=$?
+  # curl rc 1 = unsupported protocol: the Trino 484 image's curl 8.23.0 is built without telnet (Protocols: file ftp ftps
+  # http https ipfs ipns; #757 live check). Repeat the probe as http://, which still opens the TCP connection and
+  # reports it in %{num_connects}; the classification below is unchanged.
+  if [[ "${rc}" -eq 1 ]]; then
+    rc=0
+    out="$(kubectl -n "${ns}" exec "${pod}" ${cflag[@]+"${cflag[@]}"} -- curl -s -o /dev/null \
+      -w '\n%{num_connects} %{time_namelookup}' --max-time 6 "http://${host}:${port}/" </dev/null 2>/dev/null)" || rc=$?
+  fi
   read -r connects lookup <<<"$(tail -n 1 <<<"${out}")" || true
   connects="$(tr -dc '0-9' <<<"${connects:-}")"
   if [[ -n "${connects}" && "${connects}" -ge 1 ]]; then echo connected
