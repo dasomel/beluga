@@ -137,6 +137,14 @@ jobs:
       - name: Install PyYAML
         run: pip install --quiet --require-hashes -r requirements-ci.txt
 
+      # Issue #19: informational job summary only (read-only token, no PR comment, never fails on impact).
+      - name: Column lineage impact summary
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: make column-lineage-pr-impact
+
       # D107 (issue #107): test 14 diffs policies/ recompiled by the policy compiler against the
       # committed artifacts; a missing compiler used to only warn ("false-green"), so CI=true
       # now fails closed. D-MONO-2: the compiler lives in manager/ of this repo, so the former
