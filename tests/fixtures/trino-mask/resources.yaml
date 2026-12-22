@@ -1,0 +1,38 @@
+# lake.undeclared is deliberately absent: the test creates it and expects a denial.
+resources:
+  - resource: lake.customers
+    classification: pii
+    sensitiveColumns: [email, name, city, birth_year]
+    grants:
+      - roles: [engineers]
+        privileges: [select, insert]
+        allowUnmasked: true
+      - roles: [analysts]
+        privileges: [select]
+        columnMask: {email: hash, name: partial, city: "null", birth_year: "null"}
+  # Masks the compiler cannot express for the column type. Trino must reject the query.
+  - resource: lake.bounded
+    classification: pii
+    sensitiveColumns: [code]
+    grants:
+      - roles: [engineers]
+        privileges: [select, insert]
+        allowUnmasked: true
+      - roles: [analysts]
+        privileges: [select]
+        columnMask: {code: hash}
+  - resource: lake.numeric
+    classification: pii
+    sensitiveColumns: [code]
+    grants:
+      - roles: [engineers]
+        privileges: [select, insert]
+        allowUnmasked: true
+      - roles: [analysts]
+        privileges: [select]
+        columnMask: {code: hash}
+schemaGrants:
+  - catalog: iceberg
+    schemas: [lake]
+    roles: [engineers]
+    operations: [CreateSchema, CreateTable]

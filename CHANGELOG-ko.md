@@ -23,6 +23,7 @@
 
 ### Fixed
 
+- **analytics:** 컴파일된 `partial` 컬럼 마스크가 1~2자 값을 그대로 드러내던 것을 `***`로 가린다(#8). 배포된 그랜트 중 마스크를 선언한 것은 없어 배포 정책은 바뀌지 않는다. `tests/test_trino_mask_e2e.py`(`make validate`에 포함, Docker 필요)가 컴파일된 마스크를 실제 Trino + OPA 컨테이너에서 실행한다. 컨테이너 증거이며 라이브 클러스터 증거가 아니다.
 - `tests/42`가 RUNNING이 아닌 Flink 잡을 "overview unavailable" 대신 이름으로 보고합니다 (#757).
 
 ## [0.3.0] - 2026-12-22

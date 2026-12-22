@@ -29,6 +29,15 @@
 | G7 / 작업 7 (간선) | D-PII-4 | 선언된 테이블 수준 간선은 Flink SQL 파일, dbt 모델, Debezium 커넥터 JSON에서 도출한 간선과 같아야 한다(정확히 일치, 파싱 못 한 구문은 실패 폐쇄). 남은 한계는 아래 참고. |
 | G3(라이브) / 작업 3 | D-PII-7 | `tests/49-new-table-default-deny.sh`(명시 활성화 `NEW_TABLE_DENY=1`, 로직은 `scripts/ops/new_table_deny_probe.py`). `transformers` 스키마 그랜트로 `silver_shop`에서 CreateTable/Insert/Select/Drop이 허용되는 svc-dbt가 고유 이름의 테이블 `iceberg.silver_shop.zz_probe_new_table_<epoch>_<hex>`를 만들고 행 하나를 넣어 다시 읽는다(양성 대조군: 이후의 거부가 테이블 없음이 아님을 보인다). `beluga-analyst`, `beluga-engineer`, `beluga-admin`은 각각 먼저 선언된 `silver_shop.orders`를 읽고(토큰, groups 클레임, 쿼리 경로 확인), 새 테이블의 `SELECT`와 `count(*)`에서 그 테이블 이름이 든 `Access Denied:` 메시지의 `PERMISSION_DENIED`를 받아야 한다. 테이블 없음, HTTP 401/403, 다른 대상에 대한 거부, 행 반환은 모두 실패다. EXIT 트랩이 svc-dbt로 테이블을 삭제하고 `information_schema`에 더 이상 없는지 확인하며, 실패하면 이름과 함께 `MANUAL CLEANUP REQUIRED`를 출력한다. 분석가에게 이름이 숨겨지는지는 단언하지 않는다. `FilterTables`가 카탈로그 전체에 허용되기 때문이며(D5) 스크립트는 관찰 결과만 출력한다. dbt 소유 스키마에 쓰고 dbt 실행으로 만들어진 스키마가 필요하므로 테스트 33/34처럼 명시 활성화이며, 기본 릴리스 경로에는 없다. |
 
+**실제 엔진에서의 마스크 실행(D-PII-8).** `tests/test_trino_mask_e2e.py`(`make validate`에 포함. Docker가 필요하며 CI 밖에서 Docker가 없으면 건너뛴다)는 `tests/fixtures/trino-mask`를 실제 정책 컴파일러로 컴파일하고, 차트의 Trino·OPA 이미지에서 차트의 OPA URI와 `iceberg`라는 이름의 memory 카탈로그로 쿼리를 실행한다.
+
+- 분석가: `hash`는 UTF-8 값의 대문자 SHA-256 16진수(테스트가 독립적으로 계산), `null`은 NULL(문자열·정수 컬럼), NULL 입력은 NULL로 남고, 조건절도 마스킹된 값만 본다. 엔지니어는 원본 값을 받는다. 선언되지 않은 테이블은 둘 다 거부된다.
+- `hash` 식 `to_hex(sha256(cast(col as varbinary)))`는 Trino 484에서 실행되므로 바꾸지 않았다(Trino가 varchar를 varbinary로 변환하지 못한다는 우려는 재현되지 않았다).
+- `partial`은 1~2자 값(예: 두 글자 이름)을 그대로 드러냈다. 이제 그런 값은 `***`를 반환한다. 더 긴 값은 여전히 접두 2자를 드러낸다.
+- 테스트가 단언하는 실패 폐쇄 한계: `varchar(n)` 컬럼의 `hash` 마스크는 그 컬럼을 선택하지 않는 쿼리까지 해당 테이블의 모든 쿼리를 실패시킨다(Trino는 마스크가 컬럼 타입과 같기를 요구한다. Iceberg 카탈로그에는 길이 제한 varchar가 없다). 정수 컬럼의 `hash` 마스크는 변환 오류로 실패한다. 컴파일러는 컬럼 타입을 모르므로 두 선언 모두 거부하지 않는다.
+
+증거 등급: memory 카탈로그와 Trino 파일 그룹 제공자를 쓴 컨테이너 종단 간 검증. 보이지 않은 것: Iceberg 커넥터, OIDC 그룹 클레임, 라이브 클러스터. 배포된 그랜트 중 마스크를 선언한 것은 없다(D3).
+
 **전파 규칙(D-PII-3).** 계보 노드는 레지스트리 테이블과 `transport_sources`(Kafka 토픽, Flink 잡)다. 모든 노드가
 분류를 가지므로 규칙은 간선마다 검사되고, 따라서 전이적으로 성립한다.
 
@@ -75,7 +84,7 @@ CTAS, 리터럴 `ref()`/`source()`/`dbt.type_*()` 이외의 Jinja, 따옴표 문
 `declassified_by`가 필요 없고 없다. `resources.yaml`의 D-DBT-17 메모와도 일치한다: silver는 불투명한 `customer_id`만
 유지하며, 이 컬럼은 모든 customers 테이블에서 `internal`이다.
 
-증거 등급: 정적 검사와 정책 엔진(OPA) 평가. 보이지 않은 것: 라이브 Trino 쿼리를 통한 마스킹. 마스킹 그랜트(D3)가
+증거 등급: 정적 검사와 정책 엔진(OPA) 평가. 마스크는 컨테이너에서도 실행한다(D-PII-8). 보이지 않은 것: 라이브 Trino 쿼리를 통한 마스킹. 마스킹 그랜트(D3)가
 필요하며 소유자가 승인하기 전까지는 범위 밖이다. 라이브 테스트 07은 여전히 분석가의 `lake.customers` 거부를 확인한다.
 새 테이블 주장에는 라이브 테스트가 있다(D-PII-7, `tests/49`, 임시 테이블을 쓰므로 명시 활성화). 추가 시점에는
 구조만 검사했으며(`tests/test_new_table_default_deny.py`, 매트릭스 게이트) 이는 실행 중인 클러스터에 대해 아무것도 증명하지 않는다.
@@ -225,7 +234,7 @@ PII는 명시적이고 검토된 grant를 통해서만 롤에 도달한다.
   `lake.customers`에 `analysts`용 `privileges: [select]` grant를 추가하고 레지스트리 `pii` 컬럼 **전부**(`name`, `email`, `city`)에 컴파일러의 기존 마스크 종류로
   `columnMask`를 건다. 컴파일러는 `sensitiveColumns`만 마스킹을 요구하므로 먼저 `sensitiveColumns`를 `[name, email, city]`로 확장해야 한다(G1).
 - 컬럼별 마스크 종류는 소유자 결정이다(D4). 판단이며 업스트림 권고가 아니다(**공식 권고 없음**): `hash`는 조인 가능성을 유지하지만 저엔트로피 값의 결정적 해시라
-  사전 대입으로 복원될 수 있다; `null`이 가장 안전한 기본값이다; `partial`(`substr(col,1,2)||'***'`)은 여전히 접두부를 드러낸다.
+  사전 대입으로 복원될 수 있다; `null`이 가장 안전한 기본값이다; `partial`(`substr(col,1,2)||'***'`, 2자 이하 값은 `***`)은 여전히 접두부를 드러낸다.
 - `engineers`는 `allowUnmasked: true`를 유지하며 컴파일러는 이미 이들을 분석가 마스크에서 제외한다(`rego.ts:104-138`).
 - Trino 전용 한계(2.4)로 인해 마스킹 grant는 **Trino 전용**이다: 분석가 마스킹 grant가 있는 테이블은 마스크를 적용할 수 없는 어떤 엔진을 통해서도 사람에게 노출되어서는 안 된다.
 

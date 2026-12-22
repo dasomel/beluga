@@ -23,6 +23,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Fixed
 
+- **analytics:** the compiled `partial` column mask returned values of 1-2 characters whole; it now returns `***` for them (#8). No deployed grant declares a mask, so the deployed policy is unchanged. `tests/test_trino_mask_e2e.py` (in `make validate`, needs Docker) now executes compiled masks in real Trino + OPA containers; this is container evidence, not live-cluster evidence.
 - `tests/42` now reports which Flink jobs are not RUNNING instead of "overview unavailable" (#757).
 
 ## [0.3.0] - 2026-12-22

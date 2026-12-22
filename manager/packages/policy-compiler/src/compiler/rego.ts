@@ -8,7 +8,8 @@ import { compileSystemMetadata } from "./system-metadata-rego.js";
 
 const MASK_EXPR: Record<MaskKind, (col: string) => string> = {
   hash: (col) => `to_hex(sha256(cast(${col} as varbinary)))`,
-  partial: (col) => `concat(substr(${col}, 1, 2), '***')`,
+  // 2자 이하 값은 접두 2자가 값 전체이므로 통째로 가린다. NULL은 else 분기에서 NULL로 남는다.
+  partial: (col) => `if(length(${col}) <= 2, '***', concat(substr(${col}, 1, 2), '***'))`,
   null: () => `null`,
 };
 
