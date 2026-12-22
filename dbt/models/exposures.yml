@@ -1,0 +1,21 @@
+version: 2
+
+# Only consumers that exist in this repository. None reads silver_shop.orders or
+# gold_shop.daily_revenue yet, so none is declared for them (see dbt/README.md).
+exposures:
+  - name: beluga_overview_dashboard
+    label: Beluga Overview
+    type: dashboard
+    description: >-
+      Superset dashboard provisioned by the superset-dashboard-import Job. Its chart
+      "Orders by Status" reads the dataset lake.orders, the dbt source (not the Silver or
+      Gold model). Evidence in gitops/charts/beluga-data/templates/15-superset-import.yaml:
+      SCHEMA = "lake" (line 89), ensure_dataset for "orders" (line 338), chart (line 366),
+      dashboard (line 390), chart-to-dashboard link (line 393). The dashboard also reads
+      lake.events_enriched (line 337), which dbt does not declare. The repository names no
+      dashboard owner; owner below is the registry owner of lake.orders
+      (policies/data-standards.yaml:123).
+    depends_on:
+      - source('lake', 'orders')
+    owner:
+      name: data-platform

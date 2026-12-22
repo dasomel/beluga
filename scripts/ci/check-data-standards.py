@@ -991,8 +991,11 @@ DBT_ALLOWED_MODEL_PROPERTY_KEYS = {
 # else (catalog_name, properties/location, incremental settings, grants, ...) fails closed.
 DBT_ALLOWED_MODEL_CONFIG = {"enabled", "tags", "meta", "docs", "persist_docs", "contract", "access", "group"}
 # Top-level keys of a dbt property YAML file that the project uses today (D-PII-6 review); every
-# other key (snapshots, seeds, unit_tests, exposures, semantic_models, metrics, ...) fails closed.
-DBT_ALLOWED_PROPERTY_FILE_KEYS = {"version", "models", "sources"}
+# other key (snapshots, seeds, unit_tests, semantic_models, metrics, ...) fails closed.
+# `exposures` (#95) build nothing; exposure_errors() allowlists their keys and resolves depends_on.
+DBT_ALLOWED_PROPERTY_FILE_KEYS = {"version", "models", "sources", "exposures"}
+DBT_ALLOWED_EXPOSURE_KEYS = {"name", "label", "type", "owner", "description", "depends_on"}
+DBT_EXPOSURE_DEPENDENCY_RE = re.compile(r"ref\('(?P<model>\w+)'\)|source\('(?P<source>\w+)', '(?P<table>\w+)'\)")
 # clean-targets entries whose contents are dbt output, not project input (skipped by the YAML scan).
 DBT_CLEAN_TARGET_DIRS = {"target", "logs"}
 # Extensions dbt parses somewhere in a project (models, macros, tests, snapshots, analyses: .sql;
@@ -1299,6 +1302,37 @@ def production_value(value, what: str) -> tuple[str | None, str | None]:
     return match.group("prod"), None
 
 
+def exposure_errors(exposures, models: set[str], sources: set[tuple[str, str]], rel: str) -> list[str]:
+    """#95: every exposure depends_on entry is a literal ref()/source() of a model or source that exists."""
+    if not isinstance(exposures, list):
+        return [f"{rel}: exposures is not a list"]
+    errors: list[str] = []
+    for exposure in exposures:
+        if not isinstance(exposure, dict) or not exposure.get("name"):
+            errors.append(f"{rel}: every exposure must be a mapping with a name")
+            continue
+        where = f"{rel}: exposure {exposure['name']}"
+        for key in sorted(set(exposure) - DBT_ALLOWED_EXPOSURE_KEYS, key=str):
+            errors.append(f"{where} property {key} is not reviewed")
+        # Leaf values only: str() of a nested mapping itself ends in "}}".
+        leaves = [leaf for value in exposure.values() for leaf in (value.values() if isinstance(value, dict) else [value])]
+        if any(delimiter in str(leaf) for leaf in leaves for delimiter in JINJA_DELIMITERS):
+            errors.append(f"{where} contains Jinja, which is not reviewed")
+        depends_on = exposure.get("depends_on")
+        if not isinstance(depends_on, list) or not depends_on:
+            errors.append(f"{where} depends_on must be a non-empty list")
+            continue
+        for entry in depends_on:
+            match = DBT_EXPOSURE_DEPENDENCY_RE.fullmatch(entry) if isinstance(entry, str) else None
+            if not match:
+                errors.append(f"{where} depends_on {entry!r} is not a literal ref('model') or source('name', 'table')")
+            elif match["model"] and match["model"] not in models:
+                errors.append(f"{where} depends_on {entry} does not resolve to a model")
+            elif match["source"] and (match["source"], match["table"]) not in sources:
+                errors.append(f"{where} depends_on {entry} does not resolve to a source table")
+    return errors
+
+
 def dbt_surface_errors(root: Path, properties: str) -> list[str]:
     """Fail closed on dbt surfaces outside the parsed model SQL: Python models, snapshot and analysis
     files, YAML snapshots and other unreviewed property-file keys anywhere in the project, hooks,
@@ -1364,7 +1398,7 @@ def dbt_surface_errors(root: Path, properties: str) -> list[str]:
     # them. The seed, test, macro, snapshot and analysis paths already reject YAML files; here every
     # other YAML file under the project directory (except dbt_project.yml and profiles.yml, and the
     # clean-target directories) must hold only the top-level keys used today. `seeds` would move seed
-    # config out of dbt_project.yml; `snapshots` builds tables; `unit_tests`, `exposures`,
+    # config out of dbt_project.yml; `snapshots` builds tables; `unit_tests`,
     # `semantic_models`, `metrics`, `saved_queries`, `groups`, `analyses` and `macros` are not used
     # and fail closed too. store_failures writes a table.
     model_paths = project.get("model-paths") or ["models"]
@@ -1372,6 +1406,10 @@ def dbt_surface_errors(root: Path, properties: str) -> list[str]:
         errors.append(f"{project_dir.relative_to(root).as_posix()}/dbt_project.yml: model-paths {model_paths!r} must be exactly the one parsed model directory")
     skipped = {project_dir / "dbt_project.yml", project_dir / "profiles.yml"}
     clean = [project_dir / str(path) for path in project.get("clean-targets") or [] if str(path) in DBT_CLEAN_TARGET_DIRS]
+    # #95: what an exposure may depend on; resolved after every property file has been read.
+    models = {path.stem for path in models_dir.rglob("*.sql")}
+    sources: set[tuple[str, str]] = set()
+    exposures: list[tuple[str, object]] = []
     for properties_file in sorted([*project_dir.rglob("*.yml"), *project_dir.rglob("*.yaml")]):
         if properties_file in skipped or any(base in properties_file.parents for base in clean):
             continue
@@ -1389,10 +1427,18 @@ def dbt_surface_errors(root: Path, properties: str) -> list[str]:
         if not isinstance(data, dict):
             errors.append(f"{rel}: dbt property file is not a mapping")
             continue
+        for source in data.get("sources") or []:
+            if isinstance(source, dict):
+                sources.update((str(source.get("name")), str(table.get("name")))
+                               for table in source.get("tables") or [] if isinstance(table, dict))
+        if "exposures" in data:
+            exposures.append((rel, data["exposures"]))
         if "seeds" in data:
             errors.append(f"{rel}: seed properties can change a seed's schema, alias or enabled state; not parsed for lineage")
         for key in sorted(set(data) - DBT_ALLOWED_PROPERTY_FILE_KEYS - {"seeds"}, key=str):
-            errors.append(f"{rel}: top-level property key {key} is not reviewed (snapshots build tables; unit_tests, exposures, metrics, ... are not parsed for lineage)")
+            errors.append(f"{rel}: top-level property key {key} is not reviewed (snapshots build tables; unit_tests, metrics, ... are not parsed for lineage)")
+    for rel, declared in exposures:
+        errors.extend(exposure_errors(declared, models, sources, rel))
     if re.search(r"store_failures", (project_dir / "dbt_project.yml").read_text(encoding="utf-8", errors="replace"), re.I):
         errors.append(f"{project_dir.relative_to(root).as_posix()}/dbt_project.yml: store_failures writes test failures to a table; not parsed for lineage")
     for package_file in ("packages.yml", "dependencies.yml", "package-lock.yml", "dbt_packages"):
