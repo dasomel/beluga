@@ -26,7 +26,13 @@ Beluga 자체는 버전화된 산출물을 배포하지 않는다(배포 시점�
    `values.yaml` 참조 이미지 간 드리프트 없음).
 4. [CHANGELOG.md](CHANGELOG.md)와 [CHANGELOG-ko.md](CHANGELOG-ko.md)를 갱신해
    `[Unreleased]` 항목을 신규 버전 헤딩 아래로 이동한다.
-5. 커밋에 태그: `git tag -a vX.Y.Z -m "vX.Y.Z"` 후 태그를 푸시한다. 푸시하면 [release.yml](.github/workflows/release.yml)이 취약점/라이선스/SBOM 게이트로 릴리스를 차단하고 증명된 증적 번들을 게시한다([docs/development-ko.md](docs/development-ko.md) 참고).
+5. 태그 직전에 태그할 커밋에서 `make release-pull-check`를 실행한다(공개 레지스트리에 대한 네트워크가 필요하며 CI에는
+   포함되지 않는다). 추적 파일의 모든 digest 고정 이미지 참조에 대해 매니페스트가 아직 레지스트리에 남아 있는지 묻는다:
+   업스트림이 태그를 다시 push하면 대체된 digest가 삭제될 수 있다(#777). 종료 코드 0만 통과다. `MISSING`(HTTP 404)은
+   태그 전에 그 고정을 교체해야 한다는 뜻이고, `UNCHECKED`(네트워크, 인증, rate limit, 서버 오류, 또는 스캔이 해석하지
+   못한 고정)도 통과가 아니다: 원인을 해결하고 다시 실행한다. 실행 날짜와 요약 줄을 기록한다. 최상위 매니페스트만
+   확인하며 플랫폼별 하위 매니페스트와 레이어 blob은 확인하지 않고, 통과가 이후에도 digest가 남는다는 보장은 아니다.
+6. 커밋에 태그: `git tag -a vX.Y.Z -m "vX.Y.Z"` 후 태그를 푸시한다. 푸시하면 [release.yml](.github/workflows/release.yml)이 취약점/라이선스/SBOM 게이트로 릴리스를 차단하고 증명된 증적 번들을 게시한다([docs/development-ko.md](docs/development-ko.md) 참고).
    `sast.yml`은 `cancel-in-progress`를 쓰므로 이후 `main` push가 태그 커밋의 SAST 실행을 취소할 수 있고, 이 경우 게이트는
    fail-closed로 실패한다. 태그 커밋의 SAST가 끝날 때까지 기다리거나 `main`에서 재실행한 뒤 실패한 `Release` 워크플로를
    재실행한다. 재실행은 안전하다: 기존 릴리스는 자산이 같은 워크플로 실행에서 나왔을 때만(`manifest.json`에 기록된 실행 시도 외에는 동일) 유지되고,
@@ -36,7 +42,7 @@ Beluga 자체는 버전화된 산출물을 배포하지 않는다(배포 시점�
    먼저 그 커밋의 SAST를 재실행하고(GitHub는 실행 후 30일 안에만 재실행을 허용하므로 더 오래된 커밋이면 대신 더 새로운
    `main` 커밋에 태그를 단다) 성공을 기다린 뒤 태그를 달거나 `Release`를 재실행한다. 릴리스가 게시된 뒤 그 커밋의 SAST를
    재실행하면 기록되는 실행 시도가 바뀌므로, 이후 `Release`를 재실행하면 다른 번들이 만들어지고 게시 검사가 이를 거부한다.
-6. 배포 컴포넌트 버전이 바뀌었다면 라이브 클러스터에서
+7. 배포 컴포넌트 버전이 바뀌었다면 라이브 클러스터에서
    `bash scripts/generate-sbom.sh`를 다시 실행해 산출물을 릴리스 노트와 함께
    보관한다(SBOM 절차는 [NOTICE](NOTICE) 참고).
 

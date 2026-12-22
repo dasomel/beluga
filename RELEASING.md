@@ -27,7 +27,15 @@ remains the single source of truth regardless of repository tags.
    and `values.yaml`-referenced images).
 4. Update [CHANGELOG.md](CHANGELOG.md) and [CHANGELOG-ko.md](CHANGELOG-ko.md), moving
    `[Unreleased]` entries under the new version heading.
-5. Tag the commit: `git tag -a vX.Y.Z -m "vX.Y.Z"` and push the tag. This triggers
+5. Immediately before tagging, run `make release-pull-check` on the commit to be tagged (needs
+   network access to the public registries; it is not part of CI). It asks each registry whether
+   every digest-pinned image reference in the tracked files still has its manifest: an upstream that
+   re-pushes a tag can delete the superseded digest (#777). Only exit 0 passes. `MISSING` (HTTP 404)
+   means the pin must be replaced before tagging; `UNCHECKED` (network, authentication, rate limit,
+   server error or a pin the scan cannot resolve) is not a pass either: fix the cause and run it
+   again. Record the date and the summary line. It checks the top-level manifest only, not platform
+   child manifests or layer blobs, and a pass does not promise the digest stays available afterwards.
+6. Tag the commit: `git tag -a vX.Y.Z -m "vX.Y.Z"` and push the tag. This triggers
    [release.yml](.github/workflows/release.yml), which blocks on the vulnerability/license/SBOM
    gates and publishes the attested evidence bundle (see [docs/development.md](docs/development.md)).
    `sast.yml` uses `cancel-in-progress`, so a later push to `main` can cancel its run for the
@@ -42,7 +50,7 @@ remains the single source of truth regardless of repository tags.
    tag a newer `main` commit instead), wait for it to succeed, then tag or re-run `Release`. Once a
    release is published, re-running SAST for its commit changes the recorded run attempt, so a
    later re-run of `Release` builds a different bundle and its publish check refuses it.
-6. If the release changes deployed component versions, re-run
+7. If the release changes deployed component versions, re-run
    `bash scripts/generate-sbom.sh` against a live cluster and archive the output
    alongside the release notes (see [NOTICE](NOTICE) for the SBOM process).
 

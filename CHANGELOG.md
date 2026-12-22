@@ -11,6 +11,9 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ## [Unreleased]
 
+- **gitops:** `make release-pull-check` is a new release step (#777) that asks the public registries whether every
+  digest-pinned image in the repository still has its manifest; a missing or uncheckable pin fails it. It is not part of CI.
+
 ## [0.3.0] - 2026-12-22
 
 This release refreshes every deployed component, including k3s (v1.36.7+k3s1), and replaces the gateway data store
