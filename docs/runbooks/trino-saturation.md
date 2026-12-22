@@ -1,0 +1,143 @@
+# Trino saturation
+
+English | [한국어](trino-saturation-ko.md)
+
+For [issue #14](https://github.com/dasomel/beluga/issues/14). Applies to Trino 484 (pin in
+[VERSIONS.md](../../VERSIONS.md)).
+**Status: written from the repository. This procedure has not been exercised on a live cluster, and no saturation test
+has been run.** Response targets, incident owners and on-call are not decided (owner decisions D2-D5 in
+[monitoring coverage](../monitoring-alerting-coverage.md)).
+
+## What runs
+
+| Fact | Value (`beluga-data` chart, `06-trino.yaml`) |
+|---|---|
+| Namespace / Service | `analytics` / `trino` (8080, HTTPS 8443); gateway `https://trino.local.beluga.internal` (your `baseDomain`) |
+| Coordinator | Deployment `trino-coordinator`, 1 replica, also executes query work (`node-scheduler.include-coordinator=true`) |
+| Worker | Deployment `trino-worker`, 1 replica, only with `trino.workerEnabled` (off by default, on in the full profile) |
+| Each pod | requests 500m / 2Gi, limits 2 CPU / 3584Mi; `/data/trino` emptyDir 2Gi, `/tmp` 256Mi, ephemeral limit 2560Mi |
+| JVM | heap 80% of the memory limit; exits on a Java `OutOfMemoryError` |
+| Limits and queues | **none configured**: no resource groups, no `query.max-*` settings, so Trino's defaults apply |
+| Probes, priority class | none declared |
+
+Clients: interactive users, Superset, the Manager, and the Airflow DAGs `dbt_shop_medallion` (daily) and
+`iceberg_table_maintenance` (hourly at :30; `optimize` and `expire_snapshots`). Trino needs OPA (`iam`), Keycloak,
+OpenLDAP, Lakekeeper and SeaweedFS. If OPA is unreachable, queries are refused, which is not saturation.
+
+## Symptoms
+
+Slow or queued queries, clients timing out, errors about exceeded memory limits, the coordinator or worker restarting
+(`OOMKilled`, or a plain error exit after a Java heap OOM), pods `Evicted` or `Pending`.
+
+## Alerts
+
+**There is no Trino alert, exporter or scrape job.** Only generic alerts can point here:
+
+- `ContainerRestartingFrequently`: needs at least three restarts in 30m; a single OOM kill raises nothing.
+- `NodeMemoryLow`, `KubeletPodEvictions`, `NodeRootFilesystemLow`: node pressure.
+- `ArgoCDAppUnhealthy`: only if the Deployment becomes unhealthy. Without probes, a hung but running Trino stays healthy.
+
+## Diagnose (read-only)
+
+Use the isolated kubeconfig for every command in this runbook ([AGENTS.md](../../AGENTS.md)).
+
+Set the isolated kubeconfig, then look at pods, nodes and events. `describe` shows the last state, reason, exit code and limits.
+
+```bash
+kubectl --kubeconfig .kube/config config view --minify --flatten > /tmp/beluga-kubeconfig.yaml
+export KUBECONFIG=/tmp/beluga-kubeconfig.yaml
+kubectl -n analytics get pod -l app=trino -o wide
+kubectl -n analytics top pod -l app=trino --containers
+kubectl top nodes
+kubectl -n analytics describe pod -l app=trino
+kubectl -n analytics get events --sort-by=.lastTimestamp | tail -30
+```
+
+Coordinator log:
+
+```bash
+kubectl -n analytics logs deploy/trino-coordinator --tail=300
+```
+
+Coordinator log of the previous container (only after a restart):
+
+```bash
+kubectl -n analytics logs deploy/trino-coordinator --previous --tail=300
+```
+
+Worker log (only if the worker exists):
+
+```bash
+kubectl -n analytics logs deploy/trino-worker --tail=300
+```
+
+Do not start a Trino CLI, `jcmd`, `jmap` or `jstack` inside a Trino pod: another JVM counts against the same memory
+limit (a JVM CLI has OOM-killed a Kafka broker here). Query from outside the pod.
+
+Also check whether a scheduled DAG is running now (Airflow UI), especially the hourly maintenance.
+
+### Seeing the running queries
+
+The generated policy `files/opa/trino.rego` is `default allow := false` and contains:
+
+- no access to `system.runtime` for any group (the `system` rules cover only the `jdbc` and `metadata` schemas), so
+  `system.runtime.queries` and `system.runtime.nodes` are expected to be denied, **including for `admins`**;
+- no rule for other users' queries (`ViewQueryOwnedBy`, `FilterViewQueryOwnedBy`, `KillQueryOwnedBy`) and none for
+  `ExecuteProcedure`.
+
+A user's **own** queries are different: Trino 484 skips access control for viewing and killing when the caller is the
+query owner (`AccessControlUtil`; from source, not exercised). So a user should see their own queries in the Web UI and
+`/v1/query`, and nobody sees other users' queries. Superset and DAG queries run as their own accounts.
+Nothing here was checked live. Do not edit `trino.rego` (generated) or widen grants during an incident; who may operate
+queries is an owner decision made in `policies/`.
+
+For a record of access decisions, read the OPA logs (OPA runs with `decision_logs.console: true`). Trino's
+`opa.log-requests=true` writes only at DEBUG level, which nothing enables here.
+
+```bash
+kubectl -n iam logs deploy/opa --since=15m --tail=200
+```
+
+These logs may contain user names and query context: do not paste them into tickets unredacted.
+
+## Immediate relief
+
+In this order, stopping when pressure drops. None of these was exercised.
+
+1. **The query owner cancels it** from the client that submitted it (CLI `Ctrl-C`, the client's stop button, stopping
+   the Airflow task) or from the Web UI signed in as that user (Trino allows owners to kill their own query; from
+   source, not exercised).
+2. Ask users and dashboard owners to stop refreshing; hold the next DAG run in Airflow (pausing a DAG does not stop a
+   running task).
+3. Do not plan on `CALL system.runtime.kill_query`: no rule allows `ExecuteProcedure`, so OPA is expected to deny it
+   even for one's own query (not exercised).
+4. **Restart Trino (needs owner approval): every running query fails**, including a maintenance or dbt run.
+
+   ```bash
+   kubectl -n analytics delete pod -l app=trino,role=coordinator
+   ```
+
+   For the worker, use `role=worker` in the selector. The replacement may be created while the old pod is still
+   terminating, so memory is not guaranteed to be free first. `rollout restart` starts the new coordinator beside the
+   old one and may stay `Pending` on a node short of memory. A restart relieves the symptom only; the same query can
+   saturate Trino again.
+
+## Lasting changes (Git only)
+
+`beluga-data` has `selfHeal: true`, so `kubectl scale`, `edit` or `patch` on these objects is reverted. Change the chart,
+merge, and let ArgoCD sync; see [GitOps break-glass](gitops-break-glass.md) if a manual change must hold. Candidates,
+each a reviewed design change with capacity checked first:
+
+- enable the worker (`trino.workerEnabled`) if off; more replicas need a template change (`replicas: 1` is fixed);
+- memory and CPU limits, within node capacity;
+- query memory limits or resource groups (none exist today);
+- DAG schedules that collide with interactive load;
+- a Trino exporter and alerts, and probes (not present).
+
+After the change, check through both the Service and the gateway with a real query that reads data: a metadata-only
+`SHOW TABLES` does not prove the storage path.
+
+## Escalate and record
+
+Escalate to the repository owner if restarts repeat, a node is short of memory, or a permission change is needed.
+Record the incident in [mistakes-log](../mistakes-log.md).
