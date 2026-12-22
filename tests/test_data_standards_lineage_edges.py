@@ -344,6 +344,34 @@ class LineageEdgesTest(unittest.TestCase):
         seed["derived_from"] = ["iceberg.lake.customers"]
         self.assertReports(checker.derived_edge_errors(self.root, policy), "iceberg.lake.regions is built by a dbt seed in production and must declare root")
 
+    def test_exposure_depends_on_must_resolve(self):
+        # #95: the real exposures pass; a dependency on anything that does not exist fails.
+        exposures = "dbt/models/exposures.yml"
+        declared = yaml.safe_load((self.root / exposures).read_text(encoding="utf-8"))["exposures"]
+        self.assertTrue(declared)
+        self.assertEqual(checker.derived_edge_errors(self.root, self.policy()), [])
+        entry = "      - source('lake', 'orders')\n"
+        pristine = (self.root / exposures).read_text(encoding="utf-8")
+        for new, needle in (
+                ("      - ref('daily_revenue')\n", None),
+                ("      - ref('nope')\n", "depends_on ref('nope') does not resolve to a model"),
+                ("      - ref('orders_fixture')\n", "does not resolve to a model"),
+                ("      - source('lake', 'events_enriched')\n", "does not resolve to a source table"),
+                ("      - source('nope', 'orders')\n", "does not resolve to a source table"),
+                ("      - lake.orders\n", "is not a literal ref('model') or source('name', 'table')"),
+                ("      []\n", "depends_on must be a non-empty list"),
+                (entry + "    config: {enabled: true}\n", "property config is not reviewed"),
+                (entry + '    label: "{{ run_query(1) }}"\n', "contains Jinja"),
+        ):
+            with self.subTest(new):
+                (self.root / exposures).write_text(pristine, encoding="utf-8")
+                self.replace(exposures, entry, new)
+                errors = checker.derived_edge_errors(self.root, self.policy())
+                if needle is None:
+                    self.assertEqual(errors, [])
+                else:
+                    self.assertReports(errors, needle)
+
     def test_registry_file_is_unchanged_by_the_copy(self):
         # Guard against a test silently editing the real registry.
         self.assertEqual(
