@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "extractor_version": 1,
+  "extractor_version": 2,
   "source": "static",
   "confidence": "supported-syntax-with-declared-schema",
   "inputs": [
@@ -35,6 +35,42 @@
     {
       "path": "gitops/charts/beluga-platform/files/manager-db/migrations/0002_alerts.sql",
       "sha256": "74017096e8330d07e2ec416406196b343cefc3c601b3fa2e098132bdf3f48bd9"
+    },
+    {
+      "path": "dbt/dbt_project.yml",
+      "sha256": "4fcba6886711a8b335f0020ae3a1ac5b1da19d091effb05564f8fc56992c4188"
+    },
+    {
+      "path": "dbt/macros/dbt_run_audit.sql",
+      "sha256": "89d6503b9de1ce68a6f3819d714b96fe0035d2a9ba807b4fdcca04fc65cd97a6"
+    },
+    {
+      "path": "dbt/macros/generate_schema_name.sql",
+      "sha256": "1e3564dcde1271f87250567aaae93330565cd3ab7153a83a57b22a2a597dcc53"
+    },
+    {
+      "path": "dbt/models/exposures.yml",
+      "sha256": "d7858e9bfed9f619558f85baf13a20d9bcad69318024d8da5b923113192c13cf"
+    },
+    {
+      "path": "dbt/models/gold/daily_revenue.sql",
+      "sha256": "62eb1364d873f5b580ae852e643e3814a4f16a0d02006178501ae35b2d7b416f"
+    },
+    {
+      "path": "dbt/models/schema.yml",
+      "sha256": "165bc4721d52527264c902f6f0fb79d7e39f0fc32440702f286c53daed5da2d3"
+    },
+    {
+      "path": "dbt/models/silver/orders.sql",
+      "sha256": "5698cd8edc8ece40af8346f9524afe3bc5e1096640bbe6381a685c276cbffd5c"
+    },
+    {
+      "path": "dbt/models/sources.yml",
+      "sha256": "fc1c6701c0002204ea4e899c341eef25d3d15d9d7716fd253adb91c40f5ba301"
+    },
+    {
+      "path": "dbt/profiles.yml",
+      "sha256": "c19a72f591cca5de9af7a926d7e4ed134ddcf66b1eb6ece370c79eb9d58c4809"
     }
   ],
   "transformations": [
@@ -254,6 +290,131 @@
       ],
       "statement": 6,
       "path": "gitops/charts/beluga-data/files/shop-schema.sql"
+    },
+    {
+      "target": "lakekeeper.gold_shop.daily_revenue",
+      "status": "resolved",
+      "columns": [
+        {
+          "target_column": "order_date",
+          "expression": "cast ( updated_at as date )",
+          "sources": [
+            {
+              "dataset": "lakekeeper.silver_shop.orders",
+              "column": "updated_at"
+            }
+          ],
+          "status": "resolved",
+          "reasons": []
+        },
+        {
+          "target_column": "order_count",
+          "expression": "count ( * )",
+          "sources": [],
+          "status": "resolved",
+          "reasons": []
+        },
+        {
+          "target_column": "completed_order_count",
+          "expression": "cast ( sum ( case when status = 'completed' then 1 else 0 end ) as bigint )",
+          "sources": [
+            {
+              "dataset": "lakekeeper.silver_shop.orders",
+              "column": "status"
+            }
+          ],
+          "status": "resolved",
+          "reasons": []
+        },
+        {
+          "target_column": "completed_revenue",
+          "expression": "cast ( sum ( case when status = 'completed' then total_amount else 0 end ) as decimal ( 18 , 2 ) )",
+          "sources": [
+            {
+              "dataset": "lakekeeper.silver_shop.orders",
+              "column": "status"
+            },
+            {
+              "dataset": "lakekeeper.silver_shop.orders",
+              "column": "total_amount"
+            }
+          ],
+          "status": "resolved",
+          "reasons": []
+        }
+      ],
+      "reasons": [],
+      "statement": 1,
+      "path": "dbt/models/gold/daily_revenue.sql"
+    },
+    {
+      "target": "lakekeeper.silver_shop.orders",
+      "status": "resolved",
+      "columns": [
+        {
+          "target_column": "order_id",
+          "expression": "order_id",
+          "sources": [
+            {
+              "dataset": "lakekeeper.lake.orders",
+              "column": "order_id"
+            }
+          ],
+          "status": "resolved",
+          "reasons": []
+        },
+        {
+          "target_column": "customer_id",
+          "expression": "customer_id",
+          "sources": [
+            {
+              "dataset": "lakekeeper.lake.orders",
+              "column": "customer_id"
+            }
+          ],
+          "status": "resolved",
+          "reasons": []
+        },
+        {
+          "target_column": "total_amount",
+          "expression": "total_amount",
+          "sources": [
+            {
+              "dataset": "lakekeeper.lake.orders",
+              "column": "total_amount"
+            }
+          ],
+          "status": "resolved",
+          "reasons": []
+        },
+        {
+          "target_column": "status",
+          "expression": "status",
+          "sources": [
+            {
+              "dataset": "lakekeeper.lake.orders",
+              "column": "status"
+            }
+          ],
+          "status": "resolved",
+          "reasons": []
+        },
+        {
+          "target_column": "updated_at",
+          "expression": "updated_at",
+          "sources": [
+            {
+              "dataset": "lakekeeper.lake.orders",
+              "column": "updated_at"
+            }
+          ],
+          "status": "resolved",
+          "reasons": []
+        }
+      ],
+      "reasons": [],
+      "statement": 1,
+      "path": "dbt/models/silver/orders.sql"
     }
   ]
 }

@@ -83,7 +83,7 @@ def build_edges(report):
         for c in t['columns']:
             to = (t['target'], c['target_column'])
             nodes.add(to)
-            if c['status'] != 'resolved' or t['status'] != 'resolved':
+            if c['status'] != 'resolved':
                 continue
             for s in c['sources']:
                 frm = (s['dataset'], s['column'])

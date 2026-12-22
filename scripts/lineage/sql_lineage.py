@@ -6,7 +6,10 @@ import re
 TOKEN = re.compile(r"--[^\n]*|/\*[\s\S]*?\*/|'(?:[^']|'')*'|`(?:[^`]|``)*`|\"(?:[^\"]|\"\")*\"|[A-Za-z_][\w$]*|\d+(?:\.\d+)?|\s+|.")
 IDENT = re.compile(r'^[a-z_][\w$]*$')
 FUNCTIONS = {'cast', 'replace', 'sum', 'count', 'min', 'max', 'avg', 'coalesce', 'nullif', 'upper', 'lower', 'trim', 'abs', 'round', 'tumble_start', 'tumble_end'}
-WORDS = set('as distinct null true false case when then else end and or not is in between like interval second minute hour day int integer bigint string varchar decimal double float boolean date timestamp'.split())
+KEYWORDS = set('as distinct null true false case when then else end and or not is in between like'.split())
+# Type and unit words are also legal column names: keywords only in a type/interval position.
+TYPE_WORDS = set('interval second minute hour day int integer bigint string varchar decimal double float boolean date timestamp'.split())
+WORDS = KEYWORDS | TYPE_WORDS
 
 
 def tokens(sql):
@@ -110,10 +113,20 @@ def sources(items):
     return result
 
 
+def type_position(items, i):
+    """`as <type>`, a typed literal / `interval '1'`, or the unit after `interval '1'`."""
+    return (i > 0 and items[i - 1] == 'as'
+            or i + 1 < len(items) and items[i + 1].startswith("'")
+            or i > 1 and items[i - 2] == 'interval')
+
+
 def expression(items, relations, schemas):
     refs, reasons, i = set(), [], 0
     while i < len(items):
         token = items[i]
+        if items[i:i + 4] == ['count', '(', '*', ')']:
+            i += 4  # a row count reads no column values
+            continue
         if token == '*' and (i == 0 or items[i - 1] in ('(', '.')):
             reasons.append('wildcard requires expansion')
         if identifier(token):
@@ -122,7 +135,8 @@ def expression(items, relations, schemas):
                     reasons.append('unsupported function: ' + token)
                 i += 1
                 continue
-            if token in WORDS and (i > 0 and items[i - 1] == 'as' or not any(token in schemas.get(table, []) for table in relations.values())):
+            declared = any(token in schemas.get(table, []) for table in relations.values())
+            if token in TYPE_WORDS and type_position(items, i) or token in KEYWORDS and (i > 0 and items[i - 1] == 'as' or not declared):
                 i += 1
                 continue
             ref, end = object_name(items, i)
