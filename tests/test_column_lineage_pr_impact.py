@@ -123,6 +123,7 @@ class PrImpactTest(unittest.TestCase):
                               capture_output=True, text=True, env=env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.stdout = proc.stdout
+        self.stderr = proc.stderr
         self.raw = summary.read_text(encoding='utf-8')
         return html.unescape(self.raw)
 
@@ -217,6 +218,10 @@ class PrImpactTest(unittest.TestCase):
         head = self.repo.commit({str(generator.REPORT): '{"version": 1, "transformations": [], "inputs": 5}'},
                                 report=False)
         self.assertIn('Cannot determine', self.run_script(base, head))
+        self.assertIn('Traceback', self.stderr)
+        self.assertIn('::warning::Column lineage impact analysis crashed; see the step log.\n', self.stdout)
+        token = self.stderr.split('::stop-commands::', 1)[1].split('\n', 1)[0]
+        self.assertTrue(self.stderr.rstrip().endswith(f'::{token}::'))
 
     def test_compares_from_merge_base(self):
         start = self.repo.commit(SQL)
@@ -300,6 +305,79 @@ class PrImpactTest(unittest.TestCase):
         head = self.repo.commit({'dbt/macros/extra.sql': None,
                                  'dbt/profiles.yml': DBT['dbt/profiles.yml'] + '# c\n'})
         self.assertIn('Cannot determine', self.run_script(base, head))
+
+    def run_edit(self, sql, old, new, extra=None):
+        base = self.repo.commit({**(extra or {}), 'sql/a.sql': sql})
+        self.assertIn(old, sql)
+        head = self.repo.commit({'sql/a.sql': sql.replace(old, new)})
+        return self.run_script(base, head)
+
+    def test_swapped_filters_between_inserts_are_a_change(self):
+        sql = '''CREATE TABLE src (k INT, a INT, b INT);
+CREATE TABLE sink (v INT);
+INSERT INTO sink SELECT a FROM src WHERE k = 1;
+INSERT INTO sink SELECT b FROM src WHERE k = 2;
+'''
+        text = self.run_edit(sql, 'k = 1;\nINSERT INTO sink SELECT b FROM src WHERE k = 2',
+                             'k = 2;\nINSERT INTO sink SELECT b FROM src WHERE k = 1')
+        self.assertNotIn('No column changes detected', text)
+        self.assertIn('sink.v', self.section(text, 'Changed columns'))
+
+    def test_column_pairing_swapped_between_inserts_is_a_change(self):
+        sql = '''CREATE TABLE src (a INT, b INT, c INT, d INT);
+CREATE TABLE sink (x INT, y INT);
+INSERT INTO sink SELECT a, b FROM src;
+INSERT INTO sink SELECT c, d FROM src;
+'''
+        text = self.run_edit(sql, 'a, b FROM src;\nINSERT INTO sink SELECT c, d',
+                             'a, d FROM src;\nINSERT INTO sink SELECT c, b')
+        changed = self.section(text, 'Changed columns')
+        self.assertIn('sink.x', changed)
+        self.assertIn('sink.y', changed)
+
+    FILTERED = '''CREATE TABLE src (id INT, city STRING);
+CREATE TABLE mid (id INT);
+INSERT INTO mid SELECT id FROM src WHERE city = 'x';
+'''
+
+    def assert_unrulable(self, text):
+        self.assertIn('Cannot determine', text.split('### ', 1)[0])
+        self.assertIn('src.city', text.split('### ', 1)[0])
+        self.assertIn('Cannot determine', self.section(text, 'Affected downstream columns'))
+        self.assertNotIn('No declared exposure', text)
+
+    def test_retyped_filter_only_column_is_incomplete(self):
+        files = {**DBT, 'dbt/models/exposures.yml': EXPOSURES}
+        text = self.run_edit(self.FILTERED, 'city STRING', 'city INT', files)
+        self.assert_unrulable(text)
+        self.assertIn('Cannot determine', self.section(text, 'Exposures'))
+
+    def test_removed_filter_only_column_is_incomplete(self):
+        self.assert_unrulable(self.run_edit(self.FILTERED, ', city STRING', ''))
+
+    def test_join_only_table_column_is_incomplete(self):
+        sql = '''CREATE TABLE src (id INT, city STRING);
+CREATE TABLE other (id INT);
+CREATE TABLE mid (id INT);
+INSERT INTO mid SELECT o.id FROM other o JOIN src s ON o.id = s.id;
+'''
+        text = self.run_edit(sql, 'city STRING', 'city INT')
+        self.assertIn('Cannot determine', self.section(text, 'Affected downstream columns'))
+
+    def test_unread_column_stays_determinable(self):
+        sql = 'CREATE TABLE src (id INT, city STRING);\n'
+        self.assertNotIn('Cannot determine', self.run_edit(sql, 'city STRING', 'city INT'))
+
+    def test_dbt_source_column_used_only_in_filter_is_incomplete(self):
+        files = {**MEDALLION, 'dbt/models/sources.yml': SOURCES + '          - {name: status, data_type: varchar}\n',
+                 'dbt/models/silver/orders.sql': MEDALLION['dbt/models/silver/orders.sql'].rstrip()
+                 + " where status = 'x'\n"}
+        base = self.repo.commit(files)
+        head = self.repo.commit({'dbt/models/sources.yml': files['dbt/models/sources.yml'].replace(
+            'data_type: varchar', 'data_type: integer')})
+        text = self.run_script(base, head)
+        self.assertIn('Cannot determine', text)
+        self.assertIn('lakekeeper.lake.orders.status', text.split('### ', 1)[0])
 
 
 class WorkflowTest(unittest.TestCase):

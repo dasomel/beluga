@@ -151,6 +151,8 @@ merge-base(base, head)와 head의 커밋된 lineage 보고서 및 그 입력 SQL
 - dbt: 모델 SQL은 토큰이 하나라도 바뀌면 그 모델의 전 컬럼을 변경으로 본다. `sources.yml`의 컬럼/식별자 선언과
   모델 contract/config 변경도 비교한다. 바뀐 모델 SQL이나 source 선언에서 변경 컬럼을 끌어낼 수 없거나(주석·설명만
   바뀐 경우 포함), `dbt_project.yml`/`profiles.yml`/macro/seed가 바뀌면 `Cannot determine`이다.
+  값 edge가 없는 변경 컬럼(추가만 된 것 제외)의 테이블을 다른 변환이 읽으면 필터·조인·그룹 사용을 배제할 수 없어
+  `Cannot determine`이다. 분석 자체가 예외로 끝나면 step 로그에 traceback과 고정 문구 경고를 남기고 종료코드는 0이다.
   하위 추적은 값 lineage뿐이라 필터·중복 제거가 `count(*)` 같은 하위 집계에 주는 행 집합 영향은 추적하지 않는다. 컬럼 변경이 있을 때 head 보고서에 unresolved가 하나라도 있으면
   (현재 shop-schema의 `orders` 시드 문장 포함; 민감도 검사의 허용 목록은 적용하지 않는다) 목록은 하한값이다.
 - Exposure: `dbt/models/**`의 표준 `exposures:` 중 `depends_on`의 `ref`/`source`가 변경되었거나

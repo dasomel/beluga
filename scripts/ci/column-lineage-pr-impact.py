@@ -13,9 +13,11 @@ import argparse
 import hashlib
 import os
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
+import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -79,6 +81,38 @@ def shape(statement):
     return ' '.join(statement)
 
 
+def relations_read(statement):
+    """Names after FROM: a superset of the tables a statement reads, including filter and join only ones."""
+    found = set()
+    if 'from' in statement:
+        parts = []
+        for token in statement[statement.index('from') + 1:] + [';']:
+            if identifier(token) and (not parts or parts[-1] == '.'):
+                parts.append(name(token))
+            elif token == '.' and parts and parts[-1] != '.':
+                parts.append('.')
+            else:
+                if parts:
+                    found.add(''.join(parts))
+                parts = [name(token)] if identifier(token) else []
+    return found
+
+
+def dependency(call):
+    """A REF match -> (kind, quoted arguments), or None when it has no literal argument."""
+    quoted = re.findall(r'''['"]([^'"]+)['"]''', re.sub(r'\b(?:v|version)\s*=.*', '', call.group(2)))
+    return (call.group(1), tuple(quoted)) if quoted else None
+
+
+def named(dep, side):
+    """Datasets a ref()/source() dependency names in one snapshot."""
+    if dep is None:
+        return set()
+    kind, args = dep
+    found = side['sources'].get(args) if kind == 'source' else side['model_targets'].get(args[-1].lower())
+    return {found} - {None}
+
+
 def is_model(path):
     return path.startswith('dbt/models/') and path.endswith('.sql')
 
@@ -121,7 +155,8 @@ def snapshot(repo, commit, label, notes):
         handle.flush()
         report = load_report(handle.name)
     snap = {'report': report, 'files': files, 'ddl': {}, 'tables': {}, 'sources': {}, 'models': {},
-            'file_datasets': {}, 'model_targets': {}, 'generated': set()}
+            'file_datasets': {}, 'model_targets': {}, 'generated': set(), 'reads': {}}
+    calls = {}  # dbt model target -> ref()/source() calls in its SQL
     targets, other, statements, inputs, properties = {}, [], {}, set(), []
     for entry in report['inputs']:
         path = entry['path']
@@ -134,7 +169,10 @@ def snapshot(repo, commit, label, notes):
         if is_properties(path):
             properties.append(path)
         elif not path.startswith('dbt/') or is_model(path):
-            statements[path] = split(tokens(data.decode('utf-8', 'replace')), ';')
+            text = data.decode('utf-8', 'replace')
+            statements[path] = split(tokens(text), ';')
+            if is_model(path):
+                calls[path] = [dependency(c) for c in REF.finditer(text)]
     database = None
     if PROFILES in files:
         try:
@@ -159,19 +197,30 @@ def snapshot(repo, commit, label, notes):
             snap['generated'].add(t['target'])
             snap['model_targets'][Path(path).stem.lower()] = t['target']
             snap['file_datasets'].setdefault(path, set()).add(t['target'])
+            read = set()
         elif statement and is_transform(statement):
             mapped.setdefault(path, set()).add(number)
             signature = shape(statement) if t['status'] == 'resolved' else ' '.join(statement)
+            read = relations_read(statement)
         else:
             raise Incomplete(f'a transformation in the {label} report does not match its SQL statement')
-        target = targets.setdefault(t['target'], {'shapes': [], 'columns': {}, 'unknown': False})
-        target['shapes'].append(signature)
+        target = targets.setdefault(t['target'], {'statements': [], 'columns': {}, 'unknown': False})
         target['unknown'] |= t['status'] != 'resolved'
+        outputs = []
         for c in t['columns']:
             sources = sorted((s['dataset'], s['column']) for s in c['sources'])
-            target['columns'].setdefault(c['target_column'], []).append(
-                repr((c.get('expression'), sources, c['status'])))
+            read |= {dataset for dataset, _ in sources}
+            value = repr((c.get('expression'), sources, c['status']))
+            outputs.append((c['target_column'], value))
+            target['columns'].setdefault(c['target_column'], []).append((value, signature))
             target['unknown'] |= c['status'] != 'resolved'
+        # One entry per statement keeps each filter paired with the expressions it selects.
+        target['statements'].append((signature, sorted(outputs)))
+        snap['reads'].setdefault(t['target'], set()).update(read)
+    for path, deps in calls.items():
+        for target in snap['file_datasets'].get(path, ()):
+            for dep in deps:
+                snap['reads'][target] |= named(dep, snap)
     for path, raw in statements.items():
         if is_model(path):
             continue
@@ -193,7 +242,7 @@ def snapshot(repo, commit, label, notes):
                     and not (statement[:2] == ['insert', 'into'] and 'select' not in statement):
                 other.append((path, ' '.join(statement)))
     for target in targets.values():
-        target['shapes'].sort()
+        target['statements'].sort()
         for values in target['columns'].values():
             values.sort()
     for key in ('ddl', 'tables'):
@@ -214,21 +263,25 @@ def changed_columns(base, head, notes):
             mark(node, before, after, 'definition changed')
         elif base['tables'].get(node[0]) != head['tables'].get(node[0]):
             mark(node, before, after, 'table options or constraints changed')
-    empty = {'shapes': [], 'columns': {}, 'unknown': False}
+    empty = {'statements': [], 'columns': {}, 'unknown': False}
     for target in set(base['targets']) | set(head['targets']):
         old, new = base['targets'].get(target, empty), head['targets'].get(target, empty)
         if old == new:
             continue
         if old['unknown'] or new['unknown']:
             notes.add(f'a changed transformation into {esc(target)} is unresolved')
-        for column in set(old['columns']) | set(new['columns']):
+        columns = set(old['columns']) | set(new['columns'])
+        differing = {c for c in columns if old['columns'].get(c) != new['columns'].get(c)}
+        # Columns re-paired across statements leave every per-column list equal: mark them all.
+        for column in differing or columns:
             before, after = old['columns'].get(column), new['columns'].get(column)
-            if before != after:
-                mark((target, column), before, after, 'expression or sources changed')
-            elif old['shapes'] != new['shapes']:
-                generated = target in base['generated'] | head['generated']
-                mark((target, column), before, after,
-                     'model SQL changed' if generated else 'filter join or grouping changed')
+            if [v for v, _ in before or []] != [v for v, _ in after or []]:
+                why = 'expression or sources changed'
+            elif target in base['generated'] | head['generated']:
+                why = 'model SQL changed'
+            else:
+                why = 'filter join or grouping changed'
+            mark((target, column), before, after, why)
     for model in set(base['models']) | set(head['models']):
         old, new = base['models'].get(model, (None, {})), head['models'].get(model, (None, {}))
         target = head['model_targets'].get(model.lower()) or base['model_targets'].get(model.lower())
@@ -254,6 +307,20 @@ def underived(base, head, paths, changed, notes):
         declared = base['file_datasets'].get(path, set()) | head['file_datasets'].get(path, set())
         if (is_model(path) or declared and is_properties(path)) and not declared & datasets:
             notes.add(f'no column change could be derived from the changed file {esc(path)}')
+
+
+def unrulable(base, head, changed, notes):
+    """Filter, join and grouping uses have no lineage edge: a changed column without one is not harmless."""
+    edges = set(build_edges(base['report'])[0]) | set(build_edges(head['report'])[0])
+    readers = {}
+    for side in (base, head):
+        for target, datasets in side['reads'].items():
+            for dataset in datasets:
+                readers.setdefault(dataset, set()).add(target)
+    for (dataset, column), kinds in changed.items():
+        if kinds != {'added'} and (dataset, column) not in edges and readers.get(dataset, set()) - {dataset}:
+            notes.add(f'{esc(dataset + "." + column)} has no value edge but its table is read, so filter'
+                      ' join or grouping use cannot be ruled out')
 
 
 def downstream_columns(base, head, changed, notes):
@@ -282,9 +349,7 @@ def exposures(repo, commit, files):
                 deps = []
                 for ref in item.get('depends_on') or []:
                     call = REF.search(str(ref))
-                    quoted = re.findall(r'''['"]([^'"]+)['"]''',
-                                        re.sub(r'\b(?:v|version)\s*=.*', '', call.group(2))) if call else []
-                    deps.append((call.group(1), tuple(quoted)) if quoted else None)
+                    deps.append(dependency(call) if call else None)
                 declared.append((str(item['name']), deps))
         except Exception as exc:  # untrusted YAML: any failure means "unknown", never "none"
             problems.append(f'cannot read {esc(path)} ({esc(type(exc).__name__)})')
@@ -334,6 +399,8 @@ def exposure_lines(repo, head_sha, head, base, changed, downstream, incomplete):
     if not lines:
         lines = ['Cannot determine: analysis is incomplete.' if incomplete
                  else 'No declared exposure is downstream of a detected change.']
+    elif incomplete:
+        lines.append('- Cannot determine: analysis is incomplete, so exposures not listed may be affected.')
     return lines
 
 
@@ -366,6 +433,7 @@ def summarize(repo, base_sha, head_sha):
         notes.add(f'a changed statement in {esc(path)} is not analysed')
     changed = changed_columns(base, head, notes)
     underived(base, head, [p for p in paths if relevant(p)], changed, notes)
+    unrulable(base, head, changed, notes)
     downstream = downstream_columns(base, head, changed, notes)
     unresolved = unresolved_items(head['report']) if changed or notes else []
     incomplete = bool(notes or unresolved)
@@ -407,6 +475,12 @@ def main(argv=None):
         text = summarize(args.repo, os.environ.get('BASE_SHA', ''), os.environ.get('HEAD_SHA', ''))
     except Exception as exc:  # informational step: report the gap instead of failing the job
         reason = str(exc) if isinstance(exc, Incomplete) else f'analysis error ({type(exc).__name__})'
+        if not isinstance(exc, Incomplete):
+            # The traceback may quote pull-request text, so workflow commands are disabled around it.
+            token = secrets.token_hex(16)
+            sys.stderr.write(f'::stop-commands::{token}\n{traceback.format_exc()}::{token}::\n')
+            sys.stderr.flush()
+            print('::warning::Column lineage impact analysis crashed; see the step log.', flush=True)
         text = ('## Column lineage impact (informational)\n\n'
                 f'**Cannot determine impact: unresolved.** {esc(reason)}.\n')
     summary = os.environ.get('GITHUB_STEP_SUMMARY')
