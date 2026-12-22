@@ -2,11 +2,11 @@
 
 [English](cnpg-barman-cloud-plugin.md) | 한국어
 
-CNPG 1.30.0, CloudNativePG Barman Cloud Plugin v0.16.0, SeaweedFS 4.41 기준이다(고정 버전은
+CNPG 1.30.2, CloudNativePG Barman Cloud Plugin v0.16.0, SeaweedFS 4.57 기준이다(고정 버전은
 [VERSIONS.md](../../VERSIONS.md)). 이슈 #5. 오너가 2026-12-01에 권장안을, 2026-12-03에 postgres-main 이전(D-BCP-3)을 승인했다.
 
 CNPG 1.30은 in-tree Barman Cloud 지원(`spec.backup.barmanObjectStore`, `externalClusters[].barmanObjectStore`)을
-deprecated로 두고 1.31.0에서 제거한다고 경고한다. 대체재는 Barman Cloud Plugin(CNPG-I)이다. `cnpg-system`의
+deprecated로 둔다. 1.30.0 admission 경고는 1.31.0 제거라고 했지만 v1.30.2 릴리스 노트(#11725)는 제거를 1.32로 옮겼다. 대체재는 Barman Cloud Plugin(CNPG-I)이다. `cnpg-system`의
 오퍼레이터와, 플러그인을 쓰는 Cluster의 모든 인스턴스 파드에 CNPG가 주입하는 사이드카로 이루어진다.
 
 | ID | 결정 | 상태 |
@@ -210,7 +210,7 @@ kubectl -n database top pod postgres-main-1 --containers                     # �
 넣지 않는다: 두 번째 카탈로그가 시작된다.
 
 이 변경이 라이브로 반영·검증되면 1.30 이후의 CNPG 업그레이드는 더 이상 Barman Cloud에 막히지 않는다(CNPG 1.30 admission
-경고는 1.31.0 제거, 플러그인 v0.16.0 문서는 1.32.0이라고 적는다).
+경고는 1.31.0 제거라고 했고, 플러그인 v0.16.0 문서와 CNPG v1.30.2 릴리스 노트는 1.32라고 적는다).
 
 ## 탈출구
 

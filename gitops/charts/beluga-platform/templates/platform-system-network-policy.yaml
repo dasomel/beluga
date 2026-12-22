@@ -4,8 +4,7 @@
 # platform-system namespace-wide default-deny (Ingress + Egress), #125 T-011/T-015 (D-NP-PS-1). The last namespace of
 # the coverage ceiling: after this file scripts/ci/networkpolicy-baseline.yaml and ACCEPTED_BASELINE_NAMESPACES are
 # empty.
-# Ownership: this chart renders every workload in platform-system (apisix-gateway.yaml, apisix-infra.yaml,
-# manager.yaml, manager-db.yaml (+ the CNPG instance and Job pods the operator creates from it), observability.yaml,
+# Ownership: this chart renders every workload in platform-system (apisix-gateway.yaml, manager.yaml, manager-db.yaml (+ the CNPG instance and Job pods the operator creates from it), observability.yaml,
 # observability-alerting.yaml and the internal-ca-distribution / manager-db-migrate Sync hooks). beluga-data renders
 # no workload here (only ApisixRoutes/Upstreams in their own namespaces). No DaemonSet, no hostNetwork pod.
 # CRITICAL: APISIX is every *.<baseDomain> entry point and the in-cluster hairpin for sso.<baseDomain> (every
@@ -28,15 +27,16 @@
 #     ingress controller. All three stay as apisix-admin-restrict has them: the data-plane ports open to every source
 #     (a NetworkPolicy cannot name the world/host identity without an ipBlock), so in-cluster callers are bounded by
 #     their own namespace's egress allows (every other Beluga namespace is egress-isolated; render-tested).
-#     Egress: apisix-etcd 2379 (config_provider etcd, long-lived watch); the ApisixUpstream targets (keycloak 8080,
+#     Egress (#757: no etcd any more, APISIX runs API-driven standalone and holds its config in memory): the
+#     ApisixUpstream targets (keycloak 8080,
 #     trino 8443, superset 8088, airflow 8080, lakekeeper 8181, seaweedfs 8333/8888, flink-cluster 8081, openmetadata
 #     8585, argocd-server 8080, grafana 3000, manager-domain-api 8787, manager-web 80; each admitted by the target's
 #     ingress policy); and itself on 443: the openid-connect plugin (lakekeeper-ui, filer, flink routes) fetches
 #     discovery/JWKS and exchanges codes at https://sso.<baseDomain>, which resolves to the gateway (Vagrant VIP,
 #     Kakao fixed ClusterIP).
-#   - apisix-ingress-controller: watches the API (CRDs, Endpoints, leases) and pushes to the admin API 9180 (its
-#     init container waits on the same port). No ingress.
-#   - apisix-etcd: serves 2379 to apisix only; single member, no 2380 peer traffic; exec probe; no egress.
+#   - apisix-ingress-controller (2.2.0, #757): watches the API (CRDs, EndpointSlices, leases); its ADC sidecar
+#     pushes the whole configuration to each APISIX pod's admin API 9180 (PUT /apisix/admin/configs, pod IPs from
+#     the apisix-admin EndpointSlice). No ingress (the kubelet probes 8081/3001 come from the node).
 #   - manager-domain-api: Keycloak token endpoint 8080 and Lakekeeper 8181 (catalog reader), Trino 8443 (query
 #     history), Flink REST 8081, manager-db-rw 5432, the gateway 443 (JWKS of the issuer sso.<baseDomain>), the
 #     Kubernetes API (ArgoCD Application get, manager-live-reader) and api.github.com 443 (GitHub SSO read adapter,
@@ -50,9 +50,8 @@
 #   - Sync hooks: internal-ca-distribution (wave -1) reads cert-manager's CA Secret and writes ConfigMaps through the
 #     API only; manager-db-migrate (wave 5) runs psql to manager-db-rw 5432 only.
 # Kubelet probes come from the node (reserved:host), which Cilium does not police.
-# Not allowed: any API use by apisix, apisix-etcd, manager-web, manager-db-migrate or the observability pods (other
-# than VictoriaMetrics' existing CNP), any internet egress except api.github.com from manager-domain-api, apisix-etcd
-# from anything but apisix.
+# Not allowed: any API use by apisix, manager-web, manager-db-migrate or the observability pods (other than
+# VictoriaMetrics' existing CNP), any internet egress except api.github.com from manager-domain-api.
 # Ordering: allows sync-wave -3, default-deny -2; ObjectStore -2, Cluster and internal-ca-distribution -1, the
 # Deployments 0 and manager-db-migrate 5 come after both.
 # Cost: a missing flow times out (Cilium drops, no RST): every gateway route or SSO login can fail. Escape hatch: the
@@ -88,7 +87,7 @@ spec:
         - protocol: TCP
           port: 53
 ---
-# Egress (APISIX data plane): its etcd, every ApisixUpstream target (each matches the target namespace's ingress allow
+# Egress (APISIX data plane): every ApisixUpstream target (each matches the target namespace's ingress allow
 # for platform-system app=apisix) and its own HTTPS listener (the openid-connect plugin's sso.<baseDomain> hairpin).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -106,13 +105,6 @@ spec:
   policyTypes:
     - Egress
   egress:
-    - to:
-        - podSelector:
-            matchLabels:
-              app: apisix-etcd
-      ports:
-        - protocol: TCP
-          port: 2379
     - to:
         - podSelector:
             matchLabels:
@@ -235,32 +227,7 @@ spec:
         - protocol: TCP
           port: 8585
 ---
-# Ingress to apisix-etcd: the APISIX data plane only (the controller talks to the admin API, not to etcd).
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: apisix-etcd-ingress
-  namespace: platform-system
-  labels:
-    {{- toYaml $set | nindent 4 }}
-  annotations:
-    argocd.argoproj.io/sync-wave: "-3"
-spec:
-  podSelector:
-    matchLabels:
-      app: apisix-etcd
-  policyTypes:
-    - Ingress
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app: apisix
-      ports:
-        - protocol: TCP
-          port: 2379
----
-# Egress (ingress controller, its wait-for-apisix-admin init container included): the APISIX admin API. Its API
+# Egress (ingress controller and its ADC sidecar, one pod): the APISIX admin API 9180 of every apisix pod. Its API
 # traffic is in the CiliumNetworkPolicy platform-system-kube-apiserver-egress.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

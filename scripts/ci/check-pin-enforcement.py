@@ -1608,9 +1608,12 @@ def _kubectl_patch_refs(rel: str, number: int, line: str, errors: list[str]) -> 
 HELM_OVERRIDE_SUBCOMMANDS = frozenset({"install", "upgrade", "template"})
 HELM_GLOBAL_VALUE_FLAGS = frozenset({"--namespace", "-n", "--kubeconfig", "--kube-context", "--repository-config",
                                      "--repository-cache", "--registry-config", "--burst-limit", "--qps",
+                                     "--color", "--colour", "--content-cache",
                                      "--kube-apiserver", "--kube-as-user", "--kube-as-group", "--kube-ca-file",
                                      "--kube-tls-server-name", "--kube-token"})
-# helm v3.16.4 `install`, `upgrade` and `template` flags that take a value (`--dry-run` takes one only after `=`)
+# helm v4.3.3 `install`, `upgrade` and `template` flags that take a value (`--dry-run` and `--wait` take one only after
+# `=`). #757: v4 added the global `--color`/`--colour`/`--content-cache` (always a value). `--server-side` is left out on
+# purpose: a value on `upgrade` but a bool on `install`, so reading it as a value could swallow a following `--set`.
 HELM_VALUE_FLAGS = HELM_GLOBAL_VALUE_FLAGS | frozenset({
     "--api-versions", "--ca-file", "--cert-file", "--description", "--history-max", "--key-file", "--keyring",
     "--kube-version", "--labels", "--name-template", "--output", "--output-dir", "--password", "--post-renderer",

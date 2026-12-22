@@ -439,7 +439,7 @@ Date를 읽고 미래 heartbeat/시차를 거부해야 한다. 별도 승인된 
 [영문 증거 절](monitoring-alerting-coverage.md#2026-11-12-update-emptydir-and-ephemeral-storage-bounds-403)을 본다.
 
 Airflow home 2,009,600KiB는 `/home/airflow` 설치본 포함 볼륨 전체 값이며 로그 크기로
-단정하지 않는다. `/opt/airflow/logs`와 `/home/airflow/logs`에 공식 3.3.0 이미지
+단정하지 않는다. `/opt/airflow/logs`와 `/home/airflow/logs`에 공식 3.4.0 이미지
 `/clean-logs`(3일 보존·15분 간격)를 기동한다. 로그 burst/열린 파일은 상한을 넘겨 단일
 LocalExecutor 파드를 퇴거시키고 태스크를 중단할 수 있다. 확인한 것은 소스·정적 렌더·문법이며
 실제 로그 정리·퇴거·복구는 라이브 미검증이다. **자동 수집/경보 평가/알림 파이프라인은 여전히 없다.**

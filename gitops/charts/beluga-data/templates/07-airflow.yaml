@@ -290,7 +290,7 @@ spec:
               export AIRFLOW_CONN_{{ upper $rl.connId }}
               {{- end }}
 
-              # D-ES-AIRFLOW-RETENTION (#403): 3.3.0 공식 이미지 /clean-logs의 지원 변수로
+              # D-ES-AIRFLOW-RETENTION (#403): 3.4.0 공식 이미지 /clean-logs의 지원 변수로
               # task/DAG-processor *.log를 3일 보존, 15분마다 정리한다(core 설정 아님).
               # 비용: 오래된 로컬 로그 삭제; burst/열린 파일은 상한을 넘겨 단일 LocalExecutor
               # 파드 퇴거·태스크 중단 가능. 끝난 로그는 D-AIRFLOW-RLOG-1 원격 로그(S3)에 남는다.
@@ -323,7 +323,7 @@ spec:
               value: "15"
             {{- if $rl.enabled }}
             # D-AIRFLOW-RLOG-1 (#408): task logs also go to SeaweedFS S3 through the amazon provider's
-            # S3RemoteLogIO (selected by the s3:// prefix; provider 9.31.0 in the 3.3.0 image). Local logs
+            # S3RemoteLogIO (selected by the s3:// prefix; provider 9.39.0 in the 3.4.0 image). Local logs
             # and /clean-logs stay: the running task is read locally, the upload happens when it ends,
             # after which the local file is emptied (delete_local_logs stays False) and the UI reads S3.
             # Remote objects are not pruned. Escape hatch: airflow.remoteLogging.enabled=false.
@@ -373,8 +373,11 @@ spec:
                 secretKeyRef:
                   name: postgres-admin-credential
                   key: password
+            # #757: Airflow 3.4 makes psycopg3 the default Postgres driver (sync and async engines); the
+            # 3.4 image carries it with the postgres provider, so the URL names it explicitly instead of the
+            # old +psycopg2. Escape hatch: postgresql+psycopg2:// still works (psycopg2-binary is also in the image).
             - name: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN
-              value: "postgresql+psycopg2://beluga_admin:$(PGPASSWORD)@postgres-main-rw.database.svc.cluster.local:5432/beluga_meta"
+              value: "postgresql+psycopg://beluga_admin:$(PGPASSWORD)@postgres-main-rw.database.svc.cluster.local:5432/beluga_meta"
             - name: AIRFLOW_OIDC_CLIENT_SECRET
               valueFrom:
                 secretKeyRef:
@@ -391,7 +394,7 @@ spec:
               value: "/etc/ca-bundle/ca-bundle.crt"
             # 이슈 #2: APISIX가 TLS를 종단하고 X-Forwarded-Proto: https로 프록시하므로,
             # ProxyFix 없이는 웹서버가 생성하는 redirect_uri가 http://...가 되어 Keycloak이
-            # 거부한다(Invalid parameter: redirect_uri). Airflow 3.3.0 실측 키는
+            # 거부한다(Invalid parameter: redirect_uri). Airflow 3.4.0 설정 키는
             # [fab] enable_proxy_fix ([webserver] 아님).
             - name: AIRFLOW__FAB__ENABLE_PROXY_FIX
               value: "True"
@@ -411,6 +414,14 @@ spec:
             initialDelaySeconds: 15
             periodSeconds: 10
             timeoutSeconds: 5
+          # D-AIRFLOW-MEM-1 (#757 v0.3.0 라이브 재구축 실측): Airflow 3.4.0/Python 3.14 단일 컨테이너가 유휴에서 cgroup anon 1.83GiB,
+          # 태스크 실행 중 피크 2.39GiB(dag-processor 407Mi, api-server 378Mi, triggerer 2개 483Mi, scheduler 217Mi,
+          # LocalExecutor 워커 약 130-270Mi씩). 이전 실측은 1313Mi였다. 2Gi 한도는 `airflow` CLI exec 한 번(`tests/38`
+          # exit 137)이나 스케줄된 태스크에서 OOMKill 루프(`try_number` 16)를 냈다. 한도 3Gi = 피크 2.39Gi + 약 25%.
+          # 원인 가설(미검증): Python 3.14 multiprocessing 기본 start method가 fork에서 forkserver로 바뀌어 자식 프로세스가
+          # 페이지를 공유하지 못한다. request는 1024Mi로 둔다: 1536Mi로 올렸더니(#772) 롤링 업데이트의 surge 파드가 4개 노드 모두에서
+          # Insufficient memory로 Pending이 됐다(worker-1 남은 요청 용량 약 1523Mi, worker 요청 합계 75-92%). 비용: 한도 합계 증가와
+          # request < 실사용(노드 압박 시 먼저 축출될 수 있음). 탈출구: 노드 증설 후 request 재산정 또는 parallelism 축소·python3.13 변형 실측.
           resources:
             requests:
               ephemeral-storage: 2304Mi
@@ -418,7 +429,7 @@ spec:
               cpu: "500m"
             limits:
               ephemeral-storage: 7Gi
-              memory: "2048Mi"
+              memory: "3072Mi"
               cpu: "1000m"
           volumeMounts:
             - name: pylock

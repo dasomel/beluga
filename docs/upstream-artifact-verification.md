@@ -26,6 +26,15 @@ input.
 This section supersedes the rows and statements below where they disagree; sections 1-6 keep the
 2026-10-07 baseline for the record.
 
+- **#757 version refresh (2026-12-21, owner-approved targets):** the pins described in this section moved to k3s
+  `v1.36.7+k3s1` (installer and both binaries; `install.sh` is byte-identical to the v1.36.6+k3s1 one), Helm CLI
+  `v4.3.3` (bootstrap tarballs and the CI `azure/setup-helm` pin, a major version: both charts render YAML-equal to
+  v3.16.4), Vagrant box `0.3.7`, Cilium chart `1.20.5`, MetalLB chart `0.16.2`, Argo CD `install.yaml` `v3.6.4`,
+  cert-manager `v1.21.3` and the DNS probe `busybox:1.38@sha256:850f8d5d...`. Every new lock entry was re-downloaded
+  and its SHA-256 recomputed locally (boxes: catalog, release `BOX-SHA256SUMS` and GitHub asset digest agree), and the
+  upstream image inventory (`scripts/ci/bootstrap-upstream-images.yaml`) was redone from the new bytes. The bullets
+  below keep the versions of their own date.
+
 - **D-UPS-2, Helm (row 4):** `scripts/cluster/03-cni-metallb.sh` installs Helm v3.16.4 from the exact
   release tarball for the node architecture (`amd64` or `arm64`) through `fetch_verified`; both tarballs
   are SHA-256 pinned in `configs/upstream-artifacts.sha256` (the upstream `.sha256sum` files and a local
@@ -89,7 +98,7 @@ This section supersedes the rows and statements below where they disagree; secti
   It now uses `length()` plus a character class.
 
 - **D-UPS-9, Helm chart archives (#103):** the Cilium 1.20.0, MetalLB 0.16.1 and Flink Kubernetes
-  Operator 1.15.0 chart archives are pinned by exact URL and SHA-256 in `configs/upstream-artifacts.sha256`.
+  Operator 1.16.1 chart archives are pinned by exact URL and SHA-256 in `configs/upstream-artifacts.sha256`.
   Bootstrap fetches them with `fetch_verified` and installs local `.tgz` files; no Helm repository is added.
   `check-upstream-artifacts.py` enforces this in two layers: a token rule rejects `helm repo add`, `pull`/`fetch`,
   `--repo`, HTTP(S)/OCI chart URLs and `repo/chart` references, and an exact allowlist (`HELM_LINES`) requires every
@@ -369,9 +378,10 @@ This section supersedes the rows and statements below where they disagree; secti
     Dockerfiles or 7 external bases. The deployed-image lock (D-UPS-15) does not read these tokens.
   - *Records added (no value changed):* the tokens sit in the notes column of the row of the image each Dockerfile
     builds, with the digests copied from the Dockerfiles: Beluga Flink (`images/flink/Dockerfile`,
-    `flink:1.20.0-scala_2.12-java17`), Beluga dbt (`images/dbt/Dockerfile`, `python:3.12-slim`), Beluga Manager
-    domain-api (`node:22-alpine`, build and runtime stages), Beluga Manager web (`node:22-alpine` build,
-    `nginx:1.31.9-alpine` runtime) and Python (`demo/clickstream-gen/Dockerfile`, `python:3.12-slim`). No component
+    `flink:2.3.1-scala_2.12-java17`), Beluga dbt (`images/dbt/Dockerfile`, `python:3.12-slim`), Beluga Manager
+    domain-api (`node:22-alpine`, build and runtime stages; superseded by #757: `node:26.15.0-alpine`), Beluga Manager
+    web (`node:22-alpine` build, `nginx:1.31.9-alpine` runtime; superseded by #757: `node:26.15.0-alpine` and
+    `nginx:1.31.11-alpine`) and Python (`demo/clickstream-gen/Dockerfile`, `python:3.12-slim`). No component
     row was added: a new row would be a new component for the license policy, the license-change review, `NOTICE` and
     the release SBOM (Node.js and nginx carry licenses the policy does not list), which is an owner decision, not part
     of this lock.
@@ -424,10 +434,10 @@ This section supersedes the rows and statements below where they disagree; secti
     | CNPG 1.30.0 (`kubectl apply`) | `ghcr.io/cloudnative-pg/cloudnative-pg:1.30.0` (the PostgreSQL operand comes from each Cluster's digest-pinned `imageName`) | tag-only |
     | Barman Cloud plugin v0.16.0 (Kustomize overlay) | `plugin-barman-cloud:v0.16.0`, `plugin-barman-cloud-sidecar:v0.16.0` | replaced by the overlay's digests |
     | Strimzi 1.1.0 (`kubectl apply`) | `quay.io/strimzi/operator:1.1.0` (operator, entity operator), `quay.io/strimzi/kafka:1.1.0-kafka-4.3.0` (the brokers; 4.2.0 and 4.2.1 also listed), `kafka-bridge:1.0.0`, `kaniko-executor`, `buildah`, `maven-builder` `:1.1.0` | tag-only |
-    | APISIX Ingress Controller v1.8.0, 7 CRDs (`kubectl apply`) | none | - |
+    | APISIX Ingress Controller 2.2.0, 12 CRDs from `config/crd/bases` (`kubectl apply --server-side`, #757) | none (the controller and its ADC sidecar are chart images, digest-pinned in VERSIONS.md) | - |
     | Cilium 1.20.0 chart (`helm upgrade --install`) | `cilium`, `operator-generic` `:v1.20.0`, `cilium-envoy:v1.37.5-...` | digest (chart values) |
     | MetalLB 0.16.1 chart (Vagrant only) | `quay.io/metallb/{controller,speaker}:v0.16.1`, `quay.io/metallb/frr-k8s:v0.0.25`, `quay.io/frrouting/frr:10.4.3` | tag-only |
-    | Flink Kubernetes Operator 1.15.0 chart | `ghcr.io/apache/flink-kubernetes-operator:79d730b` | tag-only (commit tag) |
+    | Flink Kubernetes Operator 1.16.1 chart | `ghcr.io/apache/flink-kubernetes-operator:1c895a3` | tag-only (commit tag) |
     | k3s v1.36.6+k3s1 binary (amd64, arm64) | running: `rancher/mirrored-coredns-coredns:1.14.7`, `rancher/local-path-provisioner:v0.0.37`, `rancher/mirrored-library-busybox:1.37.0`, `rancher/mirrored-metrics-server:v0.9.0`, `rancher/mirrored-pause:3.10.2`; listed but disabled or unused: `klipper-helm`, `klipper-lb`, `traefik` | tag-only |
     | Helm CLI tarballs, k3s `install.sh`, Vagrant boxes | none pulled by the repository (the boxes are not inspected for preloaded images) | - |
 
@@ -1462,6 +1472,18 @@ This section supersedes the rows and statements below where they disagree; secti
     download path is visible only in its setup-node log ("Found in cache" vs "Acquiring 22.23.5"). The runner image
     content behind the label still updates. A newer Node 22 patch with a security fix is not picked up until someone
     bumps the pin.
+  - *Bump to `26.14.0` (#757, v0.3.0 version refresh, 2026-12-21):* the four steps moved from `'22.23.5'` to
+    `'26.14.0'`, the same Node major as the Manager Dockerfile bases (`node:26.15.0-alpine`, D-UPS-16 records in
+    `VERSIONS.md`). Selection by the same rule: `26.15.0` was published to `actions/node-versions` on 2026-12-09 (12
+    days old, eligible 2026-12-23) and `26.15.1` on 2026-12-18, both rejected; `26.14.0` was published on 2026-12-01
+    (release `26.14.0-46561881984`, 20 days old). Its `versions-manifest.json` entry is `stable: true` and lists `linux`
+    `x64` `node-26.14.0-linux-x64.tar.gz` (release asset digest
+    `sha256:604b265a41c787cb35d7cd28c1f172bf38cc4409c369917a48393f7d449fee5d`, recomputed with `shasum -a 256` on the
+    downloaded tarball; the download URL answers `302` to `release-assets.githubusercontent.com`, checked 2026-12-21).
+    `manager/package.json` `engines` (`^22.22.2 || ^24.15.0 || >=26.0.0`) accepts it unchanged. The allow-lists and
+    G25 are unchanged; `tests/test_harden_runner_policy.py` reads the new pin from `release.yml`. CI then runs Node
+    26.14.0 while the images build on 26.15.0: the CI pin follows the 14-day rule on `actions/node-versions`, the image
+    tag is a security-fix exception recorded in section 3.4. The next CI pin bump aligns them.
 
 **Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16, D-UPS-17, D-UPS-18, D-UPS-19, D-UPS-20, D-UPS-21, D-UPS-22, D-UPS-23, D-UPS-24, D-UPS-25, D-UPS-26, D-UPS-27, D-UPS-28 and D10): whether a pinned version is compromised (the D-UPS-26 quarantine gate enforces only the entries people add) and dependencies no scanned lock lists, the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the 29 deployed tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (31 listed, of which the Barman overlay replaces 2 with digests; inventoried, not pinned: owner decision D9),
 and apt packages (signed by the OS package
@@ -1528,7 +1550,7 @@ manager, not by this repository). The Vagrant box is pinned and checked against 
    every `actions/setup-node` step an explicit Node version; the Harden-Runner policy gate rejects any label
    containing `latest`, unversioned GitHub-hosted `ubuntu*`/`macos*`/`windows*` labels (such as `ubuntu-slim`) and
    Node values other than `N` or `N.N.N`. Since D10 (approved 2026-12-14) the four block-mode Node jobs pin
-   `22.23.5` exactly and allow `release-assets.githubusercontent.com:443` (see the D10 bullet above).
+   `26.14.0` exactly and allow `release-assets.githubusercontent.com:443` (see the D10 bullet above).
 20. k3s: owner decision on an exact version (`INSTALL_K3S_VERSION`) with the binary hash in the lock,
    which would remove the last exception.
 
@@ -1536,16 +1558,16 @@ manager, not by this repository). The Vagrant box is pinned and checked against 
 
 The four chart pod-start installs use exact, hash-verified requirement files under
 `gitops/charts/beluga-data/files/pylock/`, served from namespace-local `runtime-pylocks`
-ConfigMaps mounted read-only at `/pylock`; each pod template hashes its lock so a lock change triggers a rollout. Airflow uses Python 3.11 and the official
-Airflow 3.3.0 `constraints-3.11.txt`; Superset 6.1.0 uses Python 3.10; both generator
-images use Python 3.12. `uv pip compile --generate-hashes --universal` records hashes
+ConfigMaps mounted read-only at `/pylock`; each pod template hashes its lock so a lock change triggers a rollout. Airflow uses Python 3.14 and the official
+Airflow 3.4.0 `constraints-3.14.txt`; Superset 6.1.0 uses Python 3.10; both generator
+images use Python 3.14 (#757). `uv pip compile --generate-hashes --universal` records hashes
 for all published artifacts, including platform-specific wheels. The generated files
 include transitive dependencies. Superset and shop use `--no-deps` because their complete
 closures are explicitly present in the lock; Superset retains removal of SQLAlchemy,
 greenlet and typing_extensions after installation. Regenerate with
 `scripts/ci/regenerate-runtime-pylocks.sh` (requires uv 0.9.11 and network access); its
 14-day `--exclude-newer` cutoff implements dependency cooling. The Airflow constraints
-file is committed alongside the source requirements for repeatability. Additional Airflow constraints pin the image's preinstalled Airflow 3.3.0 core and task SDK 1.3.0 so resolution cannot upgrade them.
+file is committed alongside the source requirements for repeatability. Additional Airflow constraints pin the image's preinstalled Airflow 3.4.0 core and task SDK 1.4.0 so resolution cannot upgrade them.
 
 `make validate` runs `scripts/ci/check-runtime-pylocks.py`. It recursively inspects every rendered pod spec, including operator CRDs, covering command/args, lifecycle hooks, exec probes and ephemeral containers, and validates each value profile separately so no profile borrows another profile's ConfigMap. Installer words are allowed only in explicitly listed containers, where the canonical install line must appear exactly once as its own shell command (preceded by start, whitespace or `;&|(`, followed by end, `;`, `&&`, `||`, `|` or `)`; a redirection is not a boundary because later words still reach the installer) and no other installer word may remain in the raw, continuation-joined or quote-stripped forms. It verifies the read-only lock mount (no `subPath`/`subPathExpr`, no shadowing mount after path normalization), ConfigMap keys and byte-for-byte lock contents, and rejects requirement options other than SHA-256 hashes (short `-X` options included). This prevents accidental or unreviewed drift to unpinned installs in rendered manifests. It is not a sandbox against deliberately obfuscated commands, such as runtime-decoded scripts; the independent review gate remains responsible for that threat. Native linux/arm64 dry-run installs succeeded against all four exact chart images; live pod rollout and runtime application behavior are not verified.
 
@@ -1558,14 +1580,14 @@ step on mismatch. It says nothing about whether the recorded hash itself was rev
 
 | # | Phase | Artifact | Fetched by | Version selector | Verified by repo code? | Evidence |
 |---|---|---|---|---|---|---|
-| 1 | host-install | Vagrant box `dasomel/ubuntu-26.04-xfs` **Superseded 2026-12-08 (D-UPS-13, section 0).** | `vagrant up` (catalog `BOX_URL`) | exact `BOX_VERSION` 0.3.6 from `configs/cluster.env` | **Yes** when started by `scripts/up.sh` (catalog checked against the locked `.box` SHA-256, then Vagrant checks the download against the catalog checksum). A pinned box already installed for the provider and the host's architecture skips this check; it was verified only against the catalog checksum when it was added | [`configs/cluster.env`](../configs/cluster.env), [`Vagrantfile`](../Vagrantfile), [`vagrant-box-pin.py`](../scripts/cluster/vagrant-box-pin.py) |
+| 1 | host-install | Vagrant box `dasomel/ubuntu-26.04-xfs` **Superseded 2026-12-08 (D-UPS-13, section 0).** | `vagrant up` (catalog `BOX_URL`) | exact `BOX_VERSION` 0.3.7 from `configs/cluster.env` | **Yes** when started by `scripts/up.sh` (catalog checked against the locked `.box` SHA-256, then Vagrant checks the download against the catalog checksum). A pinned box already installed for the provider and the host's architecture skips this check; it was verified only against the catalog checksum when it was added | [`configs/cluster.env`](../configs/cluster.env), [`Vagrantfile`](../Vagrantfile), [`vagrant-box-pin.py`](../scripts/cluster/vagrant-box-pin.py) |
 | 2 | host-install | apt package `dnsmasq` | `apt-get install` | distribution default | Not by repo code (relies on the OS package manager; not examined) | [`10-dnsmasq.sh:47-48`](../scripts/cluster/10-dnsmasq.sh#L47-L48) |
 | 3 | host-install | k3s installer script, then the k3s binary it downloads **Superseded 2026-12-01, see section 0.** | `curl -sfL https://get.k3s.io \| sh -` (server and agent) | release **channel** `v${K8S_VERSION}` (`1.36`), a moving minor line | **No** (allow-listed) | [`02-k8s-init.sh:32`](../scripts/cluster/02-k8s-init.sh#L32), [`:61`](../scripts/cluster/02-k8s-init.sh#L61), [`check-upstream-artifacts.py:29-30`](../scripts/ci/check-upstream-artifacts.py#L29-L30) |
 | 4 | host-install | Helm installer script (`get-helm-3`, Helm `main` branch), only if `helm` is absent **Superseded 2026-12-01, see section 0.** | `curl -sfL ... \| bash` | branch `main` (mutable) | **No** (allow-listed) | [`03-cni-metallb.sh:15-17`](../scripts/cluster/03-cni-metallb.sh#L15-L17), [`check-upstream-artifacts.py:31-32`](../scripts/ci/check-upstream-artifacts.py#L31-L32) |
-| 5 | host-install | Helm chart `cilium/cilium` | exact `.tgz` URL via `fetch_verified`, then local archive install | exact chart version 1.20.0 | **Yes**, fail-closed (archive SHA-256 in lock; index digest agrees) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`03-cni-metallb.sh`](../scripts/cluster/03-cni-metallb.sh) |
-| 6 | host-install | Helm chart `metallb/metallb` | exact `.tgz` URL via `fetch_verified`, then local archive install | exact chart version 0.16.1 | **Yes**, fail-closed (archive SHA-256 in lock; index digest agrees) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`03-cni-metallb.sh`](../scripts/cluster/03-cni-metallb.sh) |
-| 7-17 | deploy-bootstrap | 11 upstream manifests: Argo CD `install.yaml` v3.5.0, cert-manager v1.21.1, CloudNativePG v1.30.0, Strimzi 1.1.0, 7 APISIX CRDs v1.8.0 | `fetch_verified` (curl, `--proto =https`, SHA-256 against the lock, temp file then `mv`) | exact tag in the URL (branch-like URL segments rejected by the lock loader) | **Yes**, fail-closed | [`configs/upstream-artifacts.sha256:3-13`](../configs/upstream-artifacts.sha256#L3-L13), [`verified-fetch.sh:17-42`](../scripts/common/verified-fetch.sh#L17-L42), [`01-argocd-bootstrap.sh:23`](../scripts/gitops/01-argocd-bootstrap.sh#L23), [`:299`](../scripts/gitops/01-argocd-bootstrap.sh#L299), [`:306`](../scripts/gitops/01-argocd-bootstrap.sh#L306), [`:313`](../scripts/gitops/01-argocd-bootstrap.sh#L313), [`:334`](../scripts/gitops/01-argocd-bootstrap.sh#L334) |
-| 18 | deploy-bootstrap | Helm chart `flink-kubernetes-operator` 1.15.0 from `archive.apache.org` | exact `.tgz` URL via `fetch_verified`, then local archive install | exact chart version 1.15.0 | **Yes**, fail-closed (archive SHA-256 in lock; Apache `.sha512` and `.asc` also published) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`01-argocd-bootstrap.sh`](../scripts/gitops/01-argocd-bootstrap.sh) |
+| 5 | host-install | Helm chart `cilium/cilium` | exact `.tgz` URL via `fetch_verified`, then local archive install | exact chart version 1.20.5 | **Yes**, fail-closed (archive SHA-256 in lock; index digest agrees) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`03-cni-metallb.sh`](../scripts/cluster/03-cni-metallb.sh) |
+| 6 | host-install | Helm chart `metallb/metallb` | exact `.tgz` URL via `fetch_verified`, then local archive install | exact chart version 0.16.2 | **Yes**, fail-closed (archive SHA-256 in lock; index digest agrees) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`03-cni-metallb.sh`](../scripts/cluster/03-cni-metallb.sh) |
+| 7-17 | deploy-bootstrap | 16 upstream manifests: Argo CD `install.yaml` v3.6.4, cert-manager v1.21.3, CloudNativePG v1.30.2, Strimzi 1.1.0, 12 APISIX Ingress Controller CRDs 2.2.0 (#757) | `fetch_verified` (curl, `--proto =https`, SHA-256 against the lock, temp file then `mv`) | exact tag in the URL (branch-like URL segments rejected by the lock loader) | **Yes**, fail-closed | [`configs/upstream-artifacts.sha256:3-13`](../configs/upstream-artifacts.sha256#L3-L13), [`verified-fetch.sh:17-42`](../scripts/common/verified-fetch.sh#L17-L42), [`01-argocd-bootstrap.sh:23`](../scripts/gitops/01-argocd-bootstrap.sh#L23), [`:299`](../scripts/gitops/01-argocd-bootstrap.sh#L299), [`:306`](../scripts/gitops/01-argocd-bootstrap.sh#L306), [`:313`](../scripts/gitops/01-argocd-bootstrap.sh#L313), [`:334`](../scripts/gitops/01-argocd-bootstrap.sh#L334) |
+| 18 | deploy-bootstrap | Helm chart `flink-kubernetes-operator` 1.16.1 from `archive.apache.org` | exact `.tgz` URL via `fetch_verified`, then local archive install | exact chart version 1.16.1 | **Yes**, fail-closed (archive SHA-256 in lock; Apache `.sha512` and `.asc` also published) | [`configs/upstream-artifacts.sha256`](../configs/upstream-artifacts.sha256), [`01-argocd-bootstrap.sh`](../scripts/gitops/01-argocd-bootstrap.sh) |
 | 19 | gitops-sync | This repository itself, synced by Argo CD | Argo CD Applications | `targetRevision: HEAD` (self-reference; excluded on purpose from the exact-version rule of the pin gate, and since D-UPS-15 required to be `HEAD` on every path source in this repository so the deployed tree is the one the digest lock renders) | n/a (own repo) | [`gitops/apps/beluga-data.yaml:9-10`](../gitops/apps/beluga-data.yaml#L9-L10), [`check-pin-enforcement.py:5-6`](../scripts/ci/check-pin-enforcement.py#L5-L6) |
 | 20-38 | image-registry | **19 distinct container images** declared by the two charts (18 formerly tag-only repositories are now digest-pinned; the other image repositories already had digests) | kubelet pull | tag + OCI index digest | all 18 index digests resolved twice over HTTPS on 2026-12-03; etcd index digest `sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39` confirmed | [`platform-asset-inventory.md:104`](platform-asset-inventory.md#L104), [`image-digest-baseline.yaml`](../scripts/ci/image-digest-baseline.yaml), [`check-pin-enforcement.py:40`](../scripts/ci/check-pin-enforcement.py#L40) |
 | 39-42 | pod-runtime | 4 Flink jars from `repo1.maven.org` (Kafka SQL connector 3.4.0-1.20, iceberg-flink-runtime 1.7.1, iceberg-aws-bundle 1.7.1, flink-shaded-hadoop-2-uber 2.8.3-10.0); downloaded at **two** sites **Superseded: baked into `images/flink/Dockerfile` at image build (D-UPS-14, section 0).** | `curl` + `sha256sum -c` in an initContainer and in the SQL-submit job; script runs under `set -e` / `set -eu` | exact versions in the URL | **Yes**, fail-closed (hash recorded in the chart) | [`05-flink-operator.yaml:45-56`](../gitops/charts/beluga-data/templates/05-flink-operator.yaml#L45-L56), [`14-flink-jobs.yaml:84`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L84), [`:98-108`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L98-L108) |
@@ -1593,10 +1615,10 @@ observation, not a stable fact.
 | GitHub Actions | All 37 `uses:` lines (8 distinct actions) pinned to 40-hex SHAs; checked by a grep gate (G16) | [`supply-chain.yml:100-112`](../.github/workflows/supply-chain.yml#L100-L112) |
 | Python (CI) | `pyyaml==6.0.3` with three `--hash` values; `pip install --require-hashes` in `ci.yml` and twice in `release.yml`; a static checker rejects regressions (its own run prints `Dependency integrity OK: 1 pinned requirements; 4 protected installs`). The dbt CI lock [`requirements-dbt-ci.txt`](../requirements-dbt-ci.txt) is hashed and installed with `--require-hashes` in `ci.yml`; both CI locks are in the release SBOM with `beluga:scope=ci` (D-UPS-11, D-UPS-12) | [`requirements-ci.txt`](../requirements-ci.txt), [`ci.yml:57`](../.github/workflows/ci.yml#L57), [`release.yml:111`](../.github/workflows/release.yml#L111), [`:192`](../.github/workflows/release.yml#L192), [`check-dependency-integrity.py:1-9`](../scripts/ci/check-dependency-integrity.py#L1-L9) |
 | Python (research lane) | 6 pinned and hashed packages, separate lock; not a release input, so not in the release SBOM | [`requirements-research.txt`](../requirements-research.txt), [`research-evidence.yml:36`](../.github/workflows/research-evidence.yml#L36) |
-| Helm in CI | `v3.16.4` via `azure/setup-helm` (version pinned; the action's download verification was not examined) | [`ci.yml:29-32`](../.github/workflows/ci.yml#L29-L32) |
+| Helm in CI | `v4.3.3` via `azure/setup-helm` (version pinned; the action's download verification was not examined) | [`ci.yml:29-32`](../.github/workflows/ci.yml#L29-L32) |
 | Trivy | `v0.70.0` via `trivy-action` (SHA-pinned); Trivy's vulnerability/check databases are fetched at run time and are not pinned by this repository | [`sast.yml:108-111`](../.github/workflows/sast.yml#L108-L111), air-gap page [S6] |
 | manager seam | `npm ci` in the in-repo `manager/` tree (D-MONO-2: no pinned external checkout; both workflows use the same tree); the lock file is `manager/package-lock.json`. Line references from the earlier pinned-checkout audit no longer apply. Production dependencies are in the release SBOM (`beluga:scope=manager-runtime`, D-UPS-12); dev dependencies are not. Type-only `devOptional` packages (e.g. `@types/*`, `csstype`) are included because the selection matches the license gate (`check-license-policy.mjs`), and are marked `scope: optional`. The `cyclonedx-npm` SBOM from `manager-ci.yml` is a CI artifact, not part of the release bundle | [`ci.yml`](../.github/workflows/ci.yml), [`release.yml`](../.github/workflows/release.yml) |
-| Node | `node-version: '22.23.5'` (exact; the patch no longer floats with the runner toolcache) in all four `actions/setup-node` steps, whose jobs allow `release-assets.githubusercontent.com:443` for the download on a toolcache miss (D10, approved by the owner 2026-12-14); `check-harden-runner-policy.py` requires `N` or `N.N.N` everywhere (D-UPS-28) and an exact `N.N.N` plus that host in those four jobs (D10) | [`ci.yml:120`](../.github/workflows/ci.yml#L120), [`manager-ci.yml:121`](../.github/workflows/manager-ci.yml#L121), [`:171`](../.github/workflows/manager-ci.yml#L171), [`release.yml:121`](../.github/workflows/release.yml#L121) |
+| Node | `node-version: '26.14.0'` (exact; the patch no longer floats with the runner toolcache) in all four `actions/setup-node` steps, whose jobs allow `release-assets.githubusercontent.com:443` for the download on a toolcache miss (D10, approved by the owner 2026-12-14); `check-harden-runner-policy.py` requires `N` or `N.N.N` everywhere (D-UPS-28) and an exact `N.N.N` plus that host in those four jobs (D10) | [`ci.yml:120`](../.github/workflows/ci.yml#L120), [`manager-ci.yml:123`](../.github/workflows/manager-ci.yml#L123), [`:173`](../.github/workflows/manager-ci.yml#L173), [`release.yml:156`](../.github/workflows/release.yml#L156) |
 | Runner image | Explicit label `ubuntu-26.04` (was `ubuntu-latest`; ARM legs `ubuntu-24.04-arm`), no label containing `latest` and no unversioned GitHub-hosted `ubuntu*`/`macos*`/`windows*` label allowed (D-UPS-28). The hosted image behind the label still updates about weekly, so its content is not pinned | [`ci.yml:19`](../.github/workflows/ci.yml#L19) |
 | Egress control | D-CI-EGRESS-1: every job in `.github/workflows/*.yml` starts with `step-security/harden-runner`; all jobs use `egress-policy: block` with a `host:port` allow-list (derived statically, except the two tag-only `release.yml` jobs, whose lists come from the audit logs of two release runs); [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml) is empty; `check-harden-runner-policy.py` enforces the shape in `make validate` | [`ci.yml:24`](../.github/workflows/ci.yml#L24), [`release.yml:38`](../.github/workflows/release.yml#L38), [`:153`](../.github/workflows/release.yml#L153), [`sast.yml:22`](../.github/workflows/sast.yml#L22), [`supply-chain.yml:27`](../.github/workflows/supply-chain.yml#L27) |
 | Update cooling | Dependabot `github-actions` (`/`), `npm` (`/manager`) and `docker` (Dockerfiles in `/demo/clickstream-gen`, `/manager/packages/domain-api`, `/manager/packages/web`, `/images/flink`; semver-major ignored, plus `python` semver-minor for `/demo/clickstream-gen`), all weekly with `cooldown.default-days: 14`; no entry for `images/dbt/Dockerfile`, `pip` or `helm`; security patches handled manually (G17) | [`dependabot.yml:7-17`](../.github/dependabot.yml#L7-L17), [`:20-30`](../.github/dependabot.yml#L20-L30), [`:34-49`](../.github/dependabot.yml#L34-L49), [`:51-85`](../.github/dependabot.yml#L51-L85) |
@@ -1692,6 +1714,32 @@ the whole closure listed, because pip's hash-checking mode requires pinned requi
   with a recorded reason. N is an **Owner decision** (no official recommendation; the repository's only number is 14 days).
   Whether Dependabot can read the repository's chart `values.yaml`/`VERSIONS.md` image references must be tested; this document
   does not claim it can.
+- **Recorded security-fix exceptions** (the reason this rule requires; the rule prescribes no other form, so each
+  exception is recorded here and in the CHANGELOG entry of its change). N = 14 days (D4), cutoff for the v0.3.0 refresh
+  2026-12-07:
+  - `node:26.15.0-alpine` (Manager `domain-api` build and runtime, `web` build, `manager/compose.yaml` `mock-upstreams`;
+    #757, recorded 2026-12-21, owner decision). Upstream Node.js 26.15.0 was released on 2026-12-09 and is a security
+    release ([release notes](https://nodejs.org/en/blog/release/v26.15.0): "This is a security release";
+    [advisory](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases), 26.x, 24.x and 22.x lines). It
+    fixes CVE-2026-143941, CVE-2026-143942, CVE-2026-143943, CVE-2026-143948 (High), CVE-2026-143884, CVE-2026-143936,
+    CVE-2026-143937, CVE-2026-143938, CVE-2026-143940, CVE-2026-143946, CVE-2026-143947, CVE-2026-143949,
+    CVE-2026-144275, CVE-2026-144276, CVE-2026-144277, CVE-2026-144283 (Medium) and CVE-2026-123873 (Low), and updates
+    OpenSSL to 3.5.10. The Docker Hub tag was pushed on 2026-12-16 (5 days old at pin time); the newest cooled tag was
+    `node:26.14.0-alpine` (pushed 2026-12-04), which carries these vulnerabilities.
+  - `nginx:1.31.11-alpine` (Manager `web` runtime; #757, recorded 2026-12-21, owner decision). nginx 1.31.11 mainline
+    (with 1.30.9 stable) was released on 2026-12-09 with six vulnerability fixes
+    ([nginx.org news](https://nginx.org/), [security advisories](https://nginx.org/en/security_advisories.html), each
+    "Not vulnerable: 1.31.11+, 1.30.9+", "Vulnerable: ...-1.31.10"): CVE-2026-137663 (use-after-free when discarding
+    request body), CVE-2026-141128 (segmentation fault in TLS 1.3 keepalive connections), CVE-2026-141132 (buffer
+    overflow with `underscores_in_headers`), CVE-2026-141133 (memory disclosure via `$document_root`), CVE-2026-141135
+    (use-after-free in HTTP/3 with OCSP) and CVE-2026-141138 (buffer overflow in `ngx_http_mp4_module`). The Docker Hub
+    tag was pushed on 2026-12-14 (7 days old at pin time); the previous pin 1.31.10 is in every vulnerable range.
+  - Not an exception: the CI `node-version` of the four D10 jobs stays on `26.14.0` (cooled), because Node 26.15.0 in
+    `actions/node-versions` was published on 2026-12-09 and is eligible only on 2026-12-23. CI therefore runs Node
+    26.14.0 while the Manager images build and run on 26.15.0 (the CI test runs do not have the 26.15.0 security fixes);
+    the next CI pin bump to 26.15.0 or later aligns them.
+  - Not yet proven: the Dockerfile `FROM` change on Node 26 and nginx 1.31.11 has not been built. The PR image build and the
+    compose smoke are the first proof, and the first `main` build is the one that publishes the images.
 
 ### 3.5 Egress restriction in CI
 
@@ -1758,7 +1806,7 @@ image updates).
 **D10 widening (2026-12-14, owner-approved).** `release-assets.githubusercontent.com:443` was added to four more
 block-mode allow-lists: `ci.yml` validate, `manager-ci.yml` audit and test, `release.yml` gate. This widens egress for
 those four jobs, with the owner's approval of D10 (section 5), so that setup-node can download the exactly pinned Node
-(`22.23.5`) from `actions/node-versions` on a toolcache miss; no other job changed and `nodejs.org` is not allowed
+(`26.14.0`) from `actions/node-versions` on a toolcache miss; no other job changed and `nodejs.org` is not allowed
 (details and the setup-node code path in the D10 bullet of section 0). G25 fails any block-mode job that pins an exact
 Node version without this host. Residual: the host serves every GitHub release asset, so those four jobs can now fetch
 release assets of any repository, as `ci.yml` dbt and `release.yml` release already could.
@@ -1817,7 +1865,7 @@ release assets of any repository, as `ci.yml` dbt and `release.yml` release alre
 | D7 | Whether an offline install profile is in scope now, and who maintains the bundle | Decide with the #10 and environment-profile owners; do not start before D3 |
 | D8 | ~~Pin the CI beluga-manager SHA to one value in `ci.yml` and `release.yml`~~ | Resolved by D-MONO-2: no pin remains |
 | D9 | Pin the 29 deployed tag-only images inside the locked upstream artifacts (31 listed, less the 2 Barman plugin references the repository overlay replaces with digests) (Argo CD, cert-manager, CNPG, Strimzi including the Kafka broker image map, MetalLB, Flink operator, k3s system images; D-UPS-17 inventory), and whether busybox gets its own `VERSIONS.md` row | Per component at its next version bump: a digest overlay or `--set` digest, verified live on the cluster; busybox stays a notes record unless the license policy adds it |
-| D10 | **Approved by owner 2026-12-14, implemented** (D10 bullet in section 0: `22.23.5`, host added to the four jobs only, G25 enforces both). Pin Node exactly in the four block-mode Node jobs (`ci.yml` validate, `manager-ci.yml` audit and test, `release.yml` gate). The hosted toolcache keeps only the newest 22.* patch, so an exact pin misses the cache after an image rotation and setup-node downloads from `github.com` -> `release-assets.githubusercontent.com` (fallback `nodejs.org`), which those jobs do not allow; until then Node is held to major `22` (D-UPS-28) | Exact pin plus allowing `release-assets.githubusercontent.com:443` for the 4 Node jobs (already allowed in other jobs); bump the pin when the image rotates. Allowing that host in those jobs is an egress permission expansion and needs owner approval |
+| D10 | **Approved by owner 2026-12-14, implemented** (D10 bullet in section 0: `26.14.0`, host added to the four jobs only, G25 enforces both). Pin Node exactly in the four block-mode Node jobs (`ci.yml` validate, `manager-ci.yml` audit and test, `release.yml` gate). (Rationale as of the decision date, when Node was held to major `22`; the pin is now `26.14.0`, #757.) The hosted toolcache keeps only the newest 22.* patch, so an exact pin misses the cache after an image rotation and setup-node downloads from `github.com` -> `release-assets.githubusercontent.com` (fallback `nodejs.org`), which those jobs do not allow; until then Node was held to major `22` (D-UPS-28) | Exact pin plus allowing `release-assets.githubusercontent.com:443` for the 4 Node jobs (already allowed in other jobs); bump the pin when the image rotates. Allowing that host in those jobs is an egress permission expansion and needs owner approval |
 
 ## 6. Follow-up implementation tasks (ordered, small)
 
@@ -1854,4 +1902,4 @@ All accessed 2026-10-07.
 | S9 | Strimzi, Deploying and managing (1.2.0 page searched; no signature/SBOM/cosign statement found): https://strimzi.io/docs/operators/latest/deploying.html |
 | S10 | step-security/harden-runner README (baseline-derived domain allow-list for blocking egress; the audit/block definitions are on https://docs.stepsecurity.io/harden-runner, not read): https://github.com/step-security/harden-runner |
 
-Opt-in Shop CDC generator: the existing Python runtime installs `psycopg2-binary==2.9.10` from the D-UPS-8 SHA-256 lock at startup, with HTTPS egress to `pypi.org` and `files.pythonhosted.org`. Its unmeasured ephemeral bounds are request 32Mi / limit 384Mi, libraries 32Mi + tmp 128Mi. See [configuration and validation](shop-traffic-generator.md).
+Opt-in Shop CDC generator: the existing Python runtime installs `psycopg2-binary==2.9.13` from the D-UPS-8 SHA-256 lock at startup, with HTTPS egress to `pypi.org` and `files.pythonhosted.org`. Its unmeasured ephemeral bounds are request 32Mi / limit 384Mi, libraries 32Mi + tmp 128Mi. See [configuration and validation](shop-traffic-generator.md).

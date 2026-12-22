@@ -17,6 +17,7 @@ help:
 	@echo "  make drift-live - 라이브 클러스터 GitOps drift 읽기 전용 점검 (KUBECONFIG 필요, Issue #39; validate에 포함되지 않음)"
 	@echo "  make release-preflight - 릴리스 사전 점검: validate + RELEASE_REV 대비 라이브 drift (프로모션 전=현재 배포된 SHA, 동기화 후=릴리스 SHA; KUBECONFIG 필수, Issue #39 T7)"
 	@echo "  make acceptance-report - 릴리스 인수 실행·보고서: run-all 매트릭스 항목을 하나씩 실행해 로그·results.json·qa-input.json·qa-report.md 생성 (RELEASE_REV, KUBECONFIG 필수; PREFLIGHT_META 생략 시 release-preflight가 not-run=fail이라 항상 exit 1, Issue #23)"
+	@echo "  make tools-check - tools/ Rust 워크스페이스 fmt·clippy·test·의존성 라이선스 (cargo·crates.io 필요, Issue #77; validate에 포함되지 않음)"
 	@echo "  make clean      - 임시 파일 및 Kubeconfig 캐시 삭제"
 
 up:
@@ -367,3 +368,14 @@ research-check:
 .PHONY: airflow-lock-offline
 airflow-lock-offline:
 	bash scripts/ci/check-airflow-offline-install.sh
+
+# Issue #77: the Rust tools workspace (tools/, data.go.kr extractor). The toolchain is pinned in
+# tools/rust-toolchain.toml. `cargo fetch` needs crates.io, so it is a separate CI job and deliberately
+# NOT part of `make validate`; every later step runs --locked --offline against the fetched Cargo.lock.
+# The test suite includes the dependency license allow-list (tools/datagokr/tests/dependency_licenses.rs).
+.PHONY: tools-check
+tools-check:
+	cd tools && cargo fetch --locked
+	cd tools && cargo fmt --all --check
+	cd tools && cargo clippy --locked --offline --all-targets -- -D warnings
+	cd tools && cargo test --locked --offline

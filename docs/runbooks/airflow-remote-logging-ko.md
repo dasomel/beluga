@@ -7,7 +7,7 @@
 [ephemeral storage 한도](../ephemeral-storage-bounds.md#airflow-log-retention-and-the-2gib-observation) 참고). 단일
 LocalExecutor 파드가 퇴거되거나 재시작되면 사라졌고, 오래된 로그는 UI에서 볼 수 없었다.
 
-상태: 정적·렌더 검증과, 고정된 Airflow 3.3.0 이미지를 로컬 SeaweedFS 4.41에 붙인 로컬 실행으로 확인했다(아래 검증).
+상태: 정적·렌더 검증과, 당시 고정이던 Airflow 3.3.0 이미지(고정은 #757에서 3.4.0으로 이동했고 이 증거는 그 이전이므로 3.4.0에서 S3 원격 로그 경로를 `tests/38-*`로 재검증해야 한다)를 로컬 SeaweedFS 4.41에 붙인 로컬 실행으로 확인했다(아래 검증).
 **라이브 클러스터에는 아직 적용·검증하지 않았다.**
 
 | 구성 | 위치 |
@@ -86,7 +86,7 @@ LocalExecutor 파드가 퇴거되거나 재시작되면 사라졌고, 오래된 
 ## 지금까지의 검증(2026-12-03, 로컬, 라이브 아님)
 
 - 모든 프로필 렌더, `tests/test_airflow_remote_logging.py`, `make validate`.
-- 고정된 `apache/airflow:3.3.0-python3.11` 이미지(amazon provider 9.31.0, boto3 1.43.0)를 렌더된 identities와 버킷 훅
+- 당시 고정이던 `apache/airflow:3.3.0-python3.11` 이미지(amazon provider 9.31.0, boto3 1.43.0)를 렌더된 identities와 버킷 훅
   스크립트로 띄운 로컬 `chrislusf/seaweedfs:4.41`에 붙여: 로깅 설정이 `S3RemoteLogIO`를 고르고, 연결이 supervisor의
   `get_uri()` 왕복 뒤에도 endpoint·region·path style을 유지하며, 업로드·이어 붙이기·다시 읽기가 되고, 업로드 뒤 로컬
   파일이 비워지며, 로그 자격 증명은 `beluga-lake`, `beluga-postgres-backups`, `DeleteBucket airflow-logs`에서

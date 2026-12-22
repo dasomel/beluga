@@ -15,6 +15,10 @@ own_project_marker:
   rationale: Dasomel projects carry their own upstream license and NOTICE; VERSIONS.md points to that source.
 # Reviewed changes require the exact component and new license plus named approval and rationale.
 license_change_reviews:
+  - component: "APISIX ADC (Ingress Controller 사이드카)"
+    new_license: "Apache-2.0"
+    approved_by: "dasomel"
+    rationale: "Owner approved all three gateway items on 2026-12-22 in the v0.3.0 refresh (#757, PR #764): the new ADC component, the Ingress Controller ClusterRole read-only widening, and the etcd removal (APISIX API-driven standalone). ADC 0.27.1 is the version pinned by the APISIX Ingress Controller 2.2.0 Makefile (ADC_VERSION) and the official chart 1.5.1 default; the image is digest-pinned (ghcr.io/api7/adc:0.27.1@sha256:f65f53dd966827ff485471d00b9ce8ca146f7aba187519817b7453e476a274b8)."
   - component: "CNPG Barman Cloud Plugin"
     new_license: "Apache-2.0"
     approved_by: "dasomel"

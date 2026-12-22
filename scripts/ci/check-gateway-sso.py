@@ -26,6 +26,13 @@ Enforces D-SSO architecture contracts across rendered Helm manifests:
    is public with PKCE S256, no direct grants, no shared `groups` scope and client-specific sub, groups (full.path=true) and
    audience mappers, and an exact post-logout URI, the Domain API Deployment runs AUTH_MODE=oidc with the sso.yaml issuer and SSO_SOURCE=github, and the
    SPA config.json does not request the `groups` scope.
+11. Ingress Controller 2.x binding (#757, D-GW-1/D-GW-2): exactly one IngressClass names the APISIX controller and
+   points at an existing GatewayProxy (ControlPlane, mode apisix-standalone, the apisix-admin Service on 9180, admin key
+   only from the apisix-admin-credential Secret); every rendered apisix.apache.org resource sets
+   spec.ingressClassName to that class (a 2.x controller skips any other resource silently, i.e. 404); the
+   controller config carries none of the removed 1.x sections (apisix, kubernetes, etcdserver, ingress_publish_service
+   and friends), the same controller_name, provider.type apisix-standalone and disable_gateway_api; the data plane
+   runs role traditional with config_provider yaml and every admin_key entry carries a role (required from 3.21).
 """
 from __future__ import annotations
 
@@ -476,6 +483,173 @@ def audit_apisix_platform(docs: list[dict[str, Any]], context_label: str = "defa
         errors.append(f"[{context_label}] apisix Deployment not found in beluga-platform")
 
     return errors, checked
+
+
+APISIX_CONTROLLER_NAME = "apisix.apache.org/apisix-ingress-controller"
+APISIX_CONTROLLER_CONFIGMAP = "apisix-ingress-controller-config"
+# Top-level sections of the 1.x controller config that 2.x no longer reads; left in place they are ignored silently.
+REMOVED_1X_CONTROLLER_KEYS = ("apisix", "kubernetes", "etcdserver", "ingress_publish_service", "ingress_status_address",
+                              "http_listen", "https_listen", "cert_file", "key_file", "enable_profiling",
+                              "apisix_resource_sync_interval", "plugin_metadata_cm")
+
+
+def audit_apisix_controller_binding(docs: list[dict[str, Any]], context_label: str = "default") -> tuple[list[str], list[str]]:
+    """#757: the 2.x controller only reconciles resources whose ingressClassName names its IngressClass."""
+    errors: list[str] = []
+    checked: list[str] = []
+    label = f"[{context_label}]"
+
+    classes = [d for d in docs if d.get("kind") == "IngressClass"
+               and (d.get("spec") or {}).get("controller") == APISIX_CONTROLLER_NAME]
+    if len(classes) != 1:
+        errors.append(f"{label} expected exactly one IngressClass with controller {APISIX_CONTROLLER_NAME}, found {len(classes)}")
+        return errors, checked
+    ic = classes[0]
+    class_name = ic.get("metadata", {}).get("name", "")
+    params = (ic.get("spec") or {}).get("parameters") or {}
+    if (params.get("apiGroup"), params.get("kind"), params.get("scope")) != ("apisix.apache.org", "GatewayProxy", "Namespace"):
+        errors.append(f"{label} IngressClass {class_name}: parameters must be apisix.apache.org GatewayProxy with scope Namespace, got {params!r}")
+    gp = next((d for d in docs if d.get("kind") == "GatewayProxy"
+               and d.get("metadata", {}).get("name") == params.get("name")
+               and d.get("metadata", {}).get("namespace") == params.get("namespace")), None)
+    if gp is None:
+        errors.append(f"{label} IngressClass {class_name}: GatewayProxy {params.get('namespace')}/{params.get('name')} is not rendered")
+    else:
+        provider = (gp.get("spec") or {}).get("provider") or {}
+        cp = provider.get("controlPlane") or {}
+        service = cp.get("service") or {}
+        auth = cp.get("auth") or {}
+        key = (auth.get("adminKey") or {})
+        ref = (key.get("valueFrom") or {}).get("secretKeyRef") or {}
+        if provider.get("type") != "ControlPlane" or cp.get("mode") != "apisix-standalone":
+            errors.append(f"{label} GatewayProxy {gp['metadata']['name']}: provider must be ControlPlane with mode apisix-standalone")
+        if (service.get("name"), service.get("port")) != ("apisix-admin", 9180) or cp.get("endpoints"):
+            errors.append(f"{label} GatewayProxy {gp['metadata']['name']}: must target Service apisix-admin:9180 (not static endpoints)")
+        if auth.get("type") != "AdminKey" or "value" in key or ref.get("name") != "apisix-admin-credential":
+            errors.append(f"{label} GatewayProxy {gp['metadata']['name']}: admin key must come only from Secret apisix-admin-credential")
+        if not any(d.get("kind") == "Service" and d.get("metadata", {}).get("name") == "apisix-admin" for d in docs):
+            errors.append(f"{label} GatewayProxy {gp['metadata']['name']}: Service apisix-admin is not rendered")
+        checked.append(f"{label} IngressClass {class_name} -> GatewayProxy {gp['metadata']['name']} (apisix-standalone, apisix-admin:9180)")
+
+    bound = 0
+    for d in docs:
+        if not str(d.get("apiVersion", "")).startswith("apisix.apache.org/") or d.get("kind") == "GatewayProxy":
+            continue
+        got = (d.get("spec") or {}).get("ingressClassName")
+        if got != class_name:
+            errors.append(f"{label} {d.get('kind')} {d.get('metadata', {}).get('namespace', '')}/{d.get('metadata', {}).get('name', '')}: "
+                          f"spec.ingressClassName must be {class_name!r} (the 2.x controller skips it silently), got {got!r}")
+        else:
+            bound += 1
+    checked.append(f"{label} {bound} apisix.apache.org resource(s) bound to IngressClass {class_name}")
+
+    cm = next((d for d in docs if d.get("kind") == "ConfigMap" and d.get("metadata", {}).get("name") == APISIX_CONTROLLER_CONFIGMAP), None)
+    if cm is None:
+        errors.append(f"{label} ConfigMap {APISIX_CONTROLLER_CONFIGMAP} not rendered")
+    else:
+        try:
+            ccfg = yaml.safe_load((cm.get("data") or {}).get("config.yaml", "")) or {}
+        except yaml.YAMLError as exc:
+            ccfg = {}
+            errors.append(f"{label} {APISIX_CONTROLLER_CONFIGMAP}: invalid YAML: {exc}")
+        stale = [k for k in REMOVED_1X_CONTROLLER_KEYS if k in ccfg]
+        if stale:
+            errors.append(f"{label} {APISIX_CONTROLLER_CONFIGMAP}: removed 1.x section(s) {stale} (2.x ignores them silently)")
+        if ccfg.get("controller_name") != APISIX_CONTROLLER_NAME:
+            errors.append(f"{label} {APISIX_CONTROLLER_CONFIGMAP}: controller_name must be {APISIX_CONTROLLER_NAME}")
+        if (ccfg.get("provider") or {}).get("type") != "apisix-standalone":
+            errors.append(f"{label} {APISIX_CONTROLLER_CONFIGMAP}: provider.type must be apisix-standalone")
+        if ccfg.get("disable_gateway_api") is not True:
+            errors.append(f"{label} {APISIX_CONTROLLER_CONFIGMAP}: disable_gateway_api must be true (no Gateway API RBAC is granted)")
+        checked.append(f"{label} {APISIX_CONTROLLER_CONFIGMAP} is a 2.x config (apisix-standalone, no 1.x sections)")
+
+    ctrl = next((d for d in docs if d.get("kind") == "Deployment" and d.get("metadata", {}).get("name") == "apisix-ingress-controller"), None)
+    if ctrl is None:
+        errors.append(f"{label} Deployment apisix-ingress-controller not rendered")
+    else:
+        # 컨트롤러는 읽기 전용 루트 FS에서 /tmp/adc-task-*.json을 쓰고 같은 경로를 ADC 소켓으로 넘긴다.
+        # /tmp가 쓰기 가능한 볼륨이 아니거나 adc-server와 같은 볼륨이 아니면 동기화가 전부 실패한다(#757 라이브 검증에서 실측).
+        tmp_vols = {}
+        for c in (ctrl.get("spec", {}).get("template", {}).get("spec", {}).get("containers") or []):
+            for vm in c.get("volumeMounts") or []:
+                if vm.get("mountPath") == "/tmp":
+                    tmp_vols[c.get("name")] = vm
+        ctl, adc = tmp_vols.get("ingress-controller"), tmp_vols.get("adc-server")
+        if ctl is None or adc is None or ctl.get("name") != adc.get("name") or ctl.get("readOnly") or adc.get("readOnly"):
+            errors.append(f"{label} apisix-ingress-controller: ingress-controller and adc-server must share one writable /tmp volume "
+                          f"(controller writes /tmp/adc-task-*.json that ADC reads; got {tmp_vols})")
+        else:
+            checked.append(f"{label} apisix-ingress-controller shares writable /tmp ({ctl['name']}) with adc-server")
+
+    apisix_cm = next((d for d in docs if d.get("kind") == "ConfigMap" and d.get("metadata", {}).get("name") == "apisix-config"), None)
+    if apisix_cm is not None:
+        try:
+            acfg = yaml.safe_load((apisix_cm.get("data") or {}).get("config.yaml", "")) or {}
+        except yaml.YAMLError:
+            acfg = {}
+        dep = acfg.get("deployment") or {}
+        if dep.get("role") != "traditional" or (dep.get("role_traditional") or {}).get("config_provider") != "yaml" or "etcd" in dep:
+            errors.append(f"{label} apisix-config: deployment must be role traditional with config_provider yaml and no etcd block")
+        keys = ((dep.get("admin") or {}).get("admin_key")) or []
+        if not keys or any(not isinstance(k, dict) or k.get("role") not in ("admin", "viewer") for k in keys):
+            errors.append(f"{label} apisix-config: every deployment.admin.admin_key entry needs a role (APISIX 3.21)")
+        checked.append(f"{label} apisix-config runs API-driven standalone with role-bearing admin keys")
+    return errors, checked
+
+
+def apisix_controller_binding_mutation_self_test(docs: list[dict[str, Any]]) -> int:
+    """Each tampering of the rendered 2.x binding must be caught (#757)."""
+    errors, _ = audit_apisix_controller_binding(docs, "self-test")
+    assert not errors, f"baseline render must pass: {errors}"
+
+    def first(m, kind, name=None):
+        return next(d for d in m if d.get("kind") == kind and (name is None or d.get("metadata", {}).get("name") == name))
+
+    def route(m):
+        return next(d for d in m if d.get("kind") == "ApisixRoute")
+
+    def ccfg_mut(fn):
+        def mut(m):
+            cm = first(m, "ConfigMap", APISIX_CONTROLLER_CONFIGMAP)
+            cfg = yaml.safe_load(cm["data"]["config.yaml"])
+            fn(cfg)
+            cm["data"]["config.yaml"] = yaml.safe_dump(cfg)
+        return mut
+
+    def acfg_mut(fn):
+        def mut(m):
+            cm = first(m, "ConfigMap", "apisix-config")
+            cfg = yaml.safe_load(cm["data"]["config.yaml"])
+            fn(cfg)
+            cm["data"]["config.yaml"] = yaml.safe_dump(cfg)
+        return mut
+
+    mutations = [
+        ("route without ingressClassName", lambda m: route(m)["spec"].pop("ingressClassName")),
+        ("route with another class", lambda m: route(m)["spec"].__setitem__("ingressClassName", "nginx")),
+        ("tls without ingressClassName", lambda m: first(m, "ApisixTls")["spec"].pop("ingressClassName")),
+        ("IngressClass parameters to a missing GatewayProxy",
+         lambda m: first(m, "IngressClass")["spec"]["parameters"].__setitem__("name", "missing")),
+        ("IngressClass for another controller", lambda m: first(m, "IngressClass")["spec"].__setitem__("controller", "x/y")),
+        ("GatewayProxy inline admin key", lambda m: first(m, "GatewayProxy")["spec"]["provider"]["controlPlane"]["auth"]["adminKey"]
+         .__setitem__("value", "inline")),
+        ("GatewayProxy etcd-mode provider", lambda m: first(m, "GatewayProxy")["spec"]["provider"]["controlPlane"]
+         .__setitem__("mode", "apisix")),
+        ("controller config 1.x apisix section", ccfg_mut(lambda c: c.__setitem__("apisix", {"admin_api_version": "v3"}))),
+        ("controller config etcd provider", ccfg_mut(lambda c: c["provider"].__setitem__("type", "apisix"))),
+        ("controller config Gateway API on", ccfg_mut(lambda c: c.__setitem__("disable_gateway_api", False))),
+        ("controller without shared /tmp", lambda m: first(m, "Deployment", "apisix-ingress-controller")["spec"]["template"]["spec"]
+         ["containers"][0]["volumeMounts"].__setitem__(slice(None), [v for v in first(m, "Deployment", "apisix-ingress-controller")["spec"]
+         ["template"]["spec"]["containers"][0]["volumeMounts"] if v.get("mountPath") != "/tmp"])),
+        ("data plane back on etcd", acfg_mut(lambda c: c["deployment"]["role_traditional"].__setitem__("config_provider", "etcd"))),
+        ("admin key without role", acfg_mut(lambda c: c["deployment"]["admin"]["admin_key"][0].pop("role"))),
+    ]
+    for name, mutate in mutations:
+        bad = copy.deepcopy(docs)
+        mutate(bad)
+        errs, _ = audit_apisix_controller_binding(bad, "self-test")
+        assert errs, f"controller binding tampering not caught: {name}"
+    return len(mutations)
 
 
 def audit_app_sso_contracts(data_docs: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
@@ -1208,6 +1382,18 @@ def main() -> int:
     kakao_errors, kakao_checked = audit_apisix_platform(kakao_docs, "kakao-overlay")
     all_errors.extend(kakao_errors)
     all_checked.extend(kakao_checked)
+
+    # #757: the platform chart owns the IngressClass/GatewayProxy and some routes; beluga-data adds the rest.
+    for blabel, bdocs in (("default", platform_docs + data_docs), ("kakao-overlay", kakao_docs + kakao_data_docs)):
+        binding_errors, binding_checked = audit_apisix_controller_binding(bdocs, blabel)
+        all_errors.extend(binding_errors)
+        all_checked.extend(binding_checked)
+    try:
+        binding_mutations = apisix_controller_binding_mutation_self_test(platform_docs + data_docs)
+        print(f"Ingress Controller binding mutation self-test passed: {binding_mutations} tamperings detected.")
+    except AssertionError as exc:
+        print(f"FAIL: Ingress Controller binding mutation self-test failed: {exc}", file=sys.stderr)
+        return 1
 
     secret_errors, secret_checked = audit_plaintext_secrets(manifest_texts)
     all_errors.extend(secret_errors)

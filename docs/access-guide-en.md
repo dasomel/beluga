@@ -231,7 +231,7 @@ If a domain cannot be accessed or an HTTP error occurs, check the cause with the
 4. **Step 4: Check the number and status of APISIX routes**
    ```bash
    # Check the number of routes registered in APISIX
-   kubectl exec -n platform-system deployment/apisix -- curl -s http://127.0.0.1:9180/apisix/admin/routes | grep -c '"id"'
+   kubectl exec -n platform-system deployment/apisix -- sh -c 'curl -s -H "X-API-KEY: ${APISIX_ADMIN_KEY}" -H "Accept: application/json" http://127.0.0.1:9180/apisix/admin/configs' | python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("routes") or []))'
    ```
 
 ### 7.2 Causes and Actions by Major Symptom
@@ -239,7 +239,7 @@ If a domain cannot be accessed or an HTTP error occurs, check the cause with the
 | Symptom | Primary cause | Inspection and corrective action |
 |------|-----------|-------------------|
 | **000 (Connection Refused / Name Not Resolved)** | Host DNS resolution failure | Check whether `/etc/resolver/local.beluga.internal` exists and whether `nameserver 192.168.77.10` is registered. Check the master-1 DNS status with `systemctl status dnsmasq` |
-| **HTTP 404 Not Found (all domains)** | Zero APISIX routes registered | ApisixRoute CRD not applied, or etcd / Ingress Controller synchronization failed. Check `kubectl get apisixroute -A` and `kubectl logs -n platform-system deployment/apisix-ingress-controller` |
+| **HTTP 404 Not Found (all domains)** | Zero APISIX routes registered | ApisixRoute CRD not applied, `ingressClassName: apisix` missing (the 2.x controller skips the resource silently), or the Ingress Controller failed to push its config to APISIX (up to one minute right after an APISIX restart is normal). Check `kubectl get apisixroute -A`, `kubectl logs -n platform-system deployment/apisix-ingress-controller -c ingress-controller` and `-c adc-server`, and `tests/12-gateway-route-consistency.sh` |
 | **HTTP 502 Bad Gateway** | Upstream Pod unhealthy | The backend Pod targeted by APISIX routing is down or unhealthy. Use `kubectl get pods -A -l app=<service-name>` to check the target Pod's namespace and CrashLoopBackOff or status (see §4 for service namespaces) |
 
 ## dbt service identity (D-DBT-2/9)
@@ -280,7 +280,7 @@ must finish within that lifetime. Longer runs need reviewed token renewal.
 Offline render checks do not prove live acceptance; verify actual
 `iss`/`aud`/UserInfo principal, LDAP groups, Trino queries and browser SSO on rollout.
 
-[Keycloak 26.7.1 scope handling](https://github.com/keycloak/keycloak/blob/26.7.1/services/src/main/java/org/keycloak/services/util/DefaultClientSessionContext.java#L182-L192) preserves explicitly requested `openid` independently of linked client scopes.
+[Keycloak 26.8.2 scope handling](https://github.com/keycloak/keycloak/blob/26.8.2/services/src/main/java/org/keycloak/services/util/DefaultClientSessionContext.java#L195-L227) (unchanged in effect from 26.7.1; 26.8 also keeps it on refresh) preserves explicitly requested `openid` independently of linked client scopes.
 
 ## Iceberg maintenance service identity (D-MAINT-1–7)
 

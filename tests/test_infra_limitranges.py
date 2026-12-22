@@ -151,7 +151,7 @@ class InfraLimitRangeTest(unittest.TestCase):
         order = [
             ("apply_infra_limitrange argocd", "manifests/install.yaml"),
             ("apply_infra_limitrange cert-manager", "cert-manager.yaml"),
-            ("apply_infra_limitrange cnpg-system", "cnpg-1.30.0.yaml"),
+            ("apply_infra_limitrange cnpg-system", "cnpg-1.30.2.yaml"),
         ]
         for call, install in order:
             with self.subTest(call=call):
@@ -166,7 +166,7 @@ class InfraLimitRangeTest(unittest.TestCase):
     def test_metallb_is_bounded_before_its_helm_install_and_only_in_metallb_mode(self):
         ensure = CNI.index("ensure_infra_namespace metallb-system")
         apply = CNI.index("apply_infra_limitrange metallb-system")
-        install = CNI.index('helm upgrade --install metallb "${FETCH_DIR}/metallb-0.16.1.tgz"')
+        install = CNI.index('helm upgrade --install metallb "${FETCH_DIR}/metallb-0.16.2.tgz"')
         nodeport_exit = CNI.index('if [[ "${BELUGA_LB_MODE}" == "nodeport" ]]; then')
         self.assertLess(nodeport_exit, ensure)
         self.assertLess(ensure, apply)

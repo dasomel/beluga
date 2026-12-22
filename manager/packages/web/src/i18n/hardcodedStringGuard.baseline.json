@@ -110,19 +110,19 @@
   {
     "file": "src/views/OverviewView.tsx",
     "line": 392,
-    "text": "Keycloak SSO 26.7.1 + OpenLDAP",
+    "text": "Keycloak SSO 26.8.2 + OpenLDAP",
     "reason": "infrastructure component name + version string, a technical descriptor not user-facing prose"
   },
   {
     "file": "src/views/OverviewView.tsx",
     "line": 396,
-    "text": "Trino OPA 1.19.0 Rego + Postgres DDL",
+    "text": "Trino OPA 1.23.0 Rego + Postgres DDL",
     "reason": "infrastructure component name + version string, a technical descriptor not user-facing prose"
   },
   {
     "file": "src/views/OverviewView.tsx",
     "line": 400,
-    "text": "APISIX 3.17.0 (192.168.77.200:80)",
+    "text": "APISIX 3.21.0 (192.168.77.200:80)",
     "reason": "infrastructure component name + version + IP:port, a technical descriptor not user-facing prose"
   }
 ]

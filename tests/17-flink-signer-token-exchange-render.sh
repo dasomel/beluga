@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Beluga Test 17: flink 클라이언트의 Keycloak 토큰 교환 속성이 두 경로 모두에 렌더되는지 정적 검증.
 #
-# Iceberg 1.7.1 S3 서명 클라이언트는 5분짜리 토큰을 RFC 8693 교환으로 갱신한다. 속성이 빠지면
+# Iceberg 1.7.1 이후(현재 1.12.0) S3 서명 클라이언트는 5분짜리 토큰을 RFC 8693 교환으로 갱신한다. 속성이 빠지면
 # Lakekeeper /signer/.../s3/sign만 401 ExpiredSignature가 되고 Flink 잡이 재시작을 반복한다
 # (docs/mistakes-log.md 2026-10-07). realm import는 1회성이라 신규 realm(keycloak.yaml)과 이미
 # 부트스트랩된 realm(keycloak-clients Job) 두 경로가 모두 필요하다. "렌더 통과"만 증명한다.
@@ -112,4 +112,40 @@ must_fail(assert_clients_job, src.replace('"flink": {"standard', '"trino": {"sta
 must_fail(assert_clients_job, src.replace('"true"}', '"false"}', 1), "job with the attribute disabled")
 must_fail(assert_job_reconciles, src.replace("in CLIENT_ATTRIBUTES.items()", "in {}.items()"), "job with an empty reconcile loop")
 print("Flink signer token-exchange render contract passed (realm import + clients Job AST + negative self-checks).")
+PY
+
+# Flink 카탈로그 측: 토큰 교환 갱신을 끈다(D-FLINK-TOK-1, #757). 교환은 만료된 서명 토큰을 복구하지 못한다.
+helm template gitops/charts/beluga-data > "$TMP/data.yaml"
+python3 - "$TMP/data.yaml" <<'PY'
+import sys
+from pathlib import Path
+
+import yaml
+
+docs = [d for d in yaml.safe_load_all(Path(sys.argv[1]).read_text()) if d]
+sql = []
+for d in docs:
+    if d.get("kind") == "ConfigMap" and d.get("metadata", {}).get("name", "").startswith("flink-sql"):
+        sql.extend(v for v in (d.get("data") or {}).values() if "'catalog-type' = 'rest'" in v)
+if not sql:
+    raise AssertionError("no rendered Flink SQL with a REST catalog found")
+def assert_catalog(body):
+    if "'rest.auth.type' = 'oauth2'" not in body:
+        raise AssertionError("Flink REST catalog is not oauth2 (Lakekeeper authz enabled expected in the default render)")
+    if "'token-exchange-enabled' = 'false'" not in body:
+        raise AssertionError("Flink REST catalog must set 'token-exchange-enabled' = 'false' (expired signer tokens cannot be exchanged)")
+
+for body in sql:
+    assert_catalog(body)
+# 음성 자체 점검: 실제 판정 함수에 변형 입력을 넣어 반드시 거부되는지 확인한다.
+for label, bad in (
+    ("exchange left on", sql[0].replace("'token-exchange-enabled' = 'false'", "'token-exchange-enabled' = 'true'")),
+    ("option removed", sql[0].replace("    'token-exchange-enabled' = 'false',\n", "")),
+):
+    try:
+        assert_catalog(bad)
+    except AssertionError:
+        continue
+    raise AssertionError(f"negative self-check failed: {label} was accepted")
+print(f"Flink catalog token-exchange-enabled=false render contract passed ({len(sql)} SQL file(s)).")
 PY

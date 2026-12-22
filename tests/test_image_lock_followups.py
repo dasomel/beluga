@@ -36,8 +36,8 @@ pin = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = pin
 SPEC.loader.exec_module(pin)
 VERSIONS = (ROOT / "VERSIONS.md").read_text(encoding="utf-8")
-BUSYBOX = "busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662"
-SEAWEED = "docker.io/chrislusf/seaweedfs:4.41@sha256:43b768cd62b00d132439cda881b93fd1adebf1b315e996e794087743821d771d"
+BUSYBOX = "busybox:1.38@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"
+SEAWEED = "docker.io/chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f"
 SCRIPT = "scripts/common/barman-cloud-plugin.sh"
 OVERLAY = "scripts/gitops/barman-cloud-plugin/kustomization.yaml"
 INVENTORY = "scripts/ci/bootstrap-upstream-images.yaml"
@@ -110,23 +110,23 @@ class KubectlPatchTests(Base):
 
     def test_json_patch_value_is_checked(self):
         for line in (
-            f"kubectl -n cnpg-system patch deployment barman-cloud --type=json -p '{self.JSON_OP.format('busybox:1.36')}'\n",
-            f"kubectl -n cnpg-system patch deployment/barman-cloud --type json --patch '{self.JSON_OP.format('busybox:1.36')}'\n",
-            f"kubectl patch deploy barman-cloud --type=json \\\n  --patch='{self.JSON_OP.format('busybox:1.36')}'\n",
-            "kubectl patch deploy x -p 'spec: {template: {spec: {containers: [{name: c, image: \"busybox:1.36\"}]}}}'\n",
+            f"kubectl -n cnpg-system patch deployment barman-cloud --type=json -p '{self.JSON_OP.format('busybox:1.38')}'\n",
+            f"kubectl -n cnpg-system patch deployment/barman-cloud --type json --patch '{self.JSON_OP.format('busybox:1.38')}'\n",
+            f"kubectl patch deploy barman-cloud --type=json \\\n  --patch='{self.JSON_OP.format('busybox:1.38')}'\n",
+            "kubectl patch deploy x -p 'spec: {template: {spec: {containers: [{name: c, image: \"busybox:1.38\"}]}}}'\n",
             "kubectl patch deploy x --type=json -p '[{\"op\":\"add\",\"path\":\"/spec/template/spec/containers/-\","
-            "\"value\":{\"name\":\"c\",\"image\":\"busybox:1.36\"}}]'\n",
+            "\"value\":{\"name\":\"c\",\"image\":\"busybox:1.38\"}}]'\n",
         ):
             with self.subTest(line=line):
                 tmp = self.copy_tree()
                 self.append(tmp, SCRIPT, line)
-                self.assertFailsAt(self.scan(tmp), f"{SCRIPT}:", "busybox:1.36")
+                self.assertFailsAt(self.scan(tmp), f"{SCRIPT}:", "busybox:1.38")
 
     def test_secret_and_configmap_image_data_is_checked(self):
-        b64 = base64.b64encode(b"busybox:1.36").decode()
+        b64 = base64.b64encode(b"busybox:1.38").decode()
         for line in (
             f"kubectl -n cnpg-system patch secret plugin-barman-cloud --type merge -p '{{\"data\":{{\"SIDECAR_IMAGE\":\"{b64}\"}}}}'\n",
-            "kubectl patch cm x --type merge -p '{\"data\":{\"OPERATOR_IMAGE\":\"busybox:1.36\"}}'\n",
+            "kubectl patch cm x --type merge -p '{\"data\":{\"OPERATOR_IMAGE\":\"busybox:1.38\"}}'\n",
             f"kubectl patch secret x --type=json -p '[{{\"op\":\"replace\",\"path\":\"/data/SIDECAR_IMAGE\",\"value\":\"{b64}\"}}]'\n",
         ):
             with self.subTest(line=line):
@@ -198,7 +198,7 @@ class EnvironmentOverrideTests(Base):
             "command prefix only": f"PROBE_IMAGE='{BUSYBOX}' true\n" + use,
             "inside a heredoc": f"cat <<EOF\nPROBE_IMAGE='{BUSYBOX}'\nEOF\n" + use,
         }
-        records = {"s.sh": {("busybox", "1.36"): {BUSYBOX.split("@")[1]}}}
+        records = {"s.sh": {("busybox", "1.38"): {BUSYBOX.split("@")[1]}}}
         for label, text in cases.items():
             with self.subTest(label):
                 refs, errors = pin.shell_image_refs("s.sh", text)
@@ -206,7 +206,7 @@ class EnvironmentOverrideTests(Base):
                 self.assertTrue([e for e in errors if "stale" not in e], f"{label}: {errors}")
 
     def test_unconditional_assignments_still_pass(self):
-        records = {"s.sh": {("busybox", "1.36"): {BUSYBOX.split("@")[1]}}}
+        records = {"s.sh": {("busybox", "1.38"): {BUSYBOX.split("@")[1]}}}
         for label, text in {
             "top level": f"PROBE_IMAGE='{BUSYBOX}'\nrun() {{\n  kubectl run p --image=\"$PROBE_IMAGE\"\n}}\nrun\n",
             "export": f"export PROBE_IMAGE=\"{BUSYBOX}\"\nkubectl run p --image=\"${{PROBE_IMAGE}}\"\n",
@@ -236,16 +236,16 @@ class PythonTests(Base):
 
     def test_tag_only_images_in_python_fail(self):
         cases = {
-            "command list": 'import subprocess\nsubprocess.run(["kubectl", "run", "p", "--image=busybox:1.36"])\n',
-            "command list, separate value": 'subprocess.run(["kubectl", "run", "p", "--image", "busybox:1.36"])\n',
-            "docker run list": 'subprocess.run(["docker", "run", "--rm", "busybox:1.36", "true"])\n',
-            "shell string": 'subprocess.run("kubectl run p --image=busybox:1.36", shell=True)\n',
-            "IMAGE constant": 'PROBE_IMAGE = "busybox:1.36"\n',
-            "manifest string": 'M = """\nspec:\n  containers:\n  - name: c\n    image: busybox:1.36\n"""\n',
-            "manifest dict": 'POD = {"name": "c", "image": "busybox:1.36"}\n',
-            "keyword": 'container = client.V1Container(name="c", image="busybox:1.36")\n',
+            "command list": 'import subprocess\nsubprocess.run(["kubectl", "run", "p", "--image=busybox:1.38"])\n',
+            "command list, separate value": 'subprocess.run(["kubectl", "run", "p", "--image", "busybox:1.38"])\n',
+            "docker run list": 'subprocess.run(["docker", "run", "--rm", "busybox:1.38", "true"])\n',
+            "shell string": 'subprocess.run("kubectl run p --image=busybox:1.38", shell=True)\n',
+            "IMAGE constant": 'PROBE_IMAGE = "busybox:1.38"\n',
+            "manifest string": 'M = """\nspec:\n  containers:\n  - name: c\n    image: busybox:1.38\n"""\n',
+            "manifest dict": 'POD = {"name": "c", "image": "busybox:1.38"}\n',
+            "keyword": 'container = client.V1Container(name="c", image="busybox:1.38")\n',
             "patch list": 'subprocess.run(["kubectl", "patch", "deploy", "x", "--type=json", "-p", '
-                          '\'[{"op":"replace","path":"/spec/template/spec/containers/0/image","value":"busybox:1.36"}]\'])\n',
+                          '\'[{"op":"replace","path":"/spec/template/spec/containers/0/image","value":"busybox:1.38"}]\'])\n',
         }
         for label, text in cases.items():
             with self.subTest(label):
@@ -260,7 +260,7 @@ class PythonTests(Base):
             "runtime without a literal": 'def f(i):\n    subprocess.run(["docker", "run", i])\n',
             "container dict from a variable": 'def f(i):\n    return {"name": "c", "image": i, "command": ["true"]}\n',
             "keyword from a variable": 'def f(i):\n    return client.V1Container(name="c", image=i)\n',
-            "computed IMAGE constant": 'PROBE_IMAGE = "busybox" + ":1.36"\n',
+            "computed IMAGE constant": 'PROBE_IMAGE = "busybox" + ":1.38"\n',
             "unparsable": "def f(:\n",
         }
         for label, text in cases.items():
@@ -291,9 +291,9 @@ class KustomizeResourceTests(Base):
 
     def test_resource_outside_the_scan_roots_is_followed(self):
         for entry, files, failing in (
-            ("../../../gitops/extra.yaml", {"gitops/extra.yaml": self.DEPLOY.format("busybox:1.36")}, "gitops/extra.yaml"),
+            ("../../../gitops/extra.yaml", {"gitops/extra.yaml": self.DEPLOY.format("busybox:1.38")}, "gitops/extra.yaml"),
             ("../../../gitops/extra", {"gitops/extra/kustomization.yaml": "resources: [deploy.yaml]\n",
-                                       "gitops/extra/deploy.yaml": self.DEPLOY.format("busybox:1.36")},
+                                       "gitops/extra/deploy.yaml": self.DEPLOY.format("busybox:1.38")},
              "gitops/extra/deploy.yaml"),
             ("../../../gitops/extra", {"gitops/extra/kustomization.yaml": "resources: [deploy.yaml]\n"
                                                                           "images:\n- name: x\n  newTag: '2'\n",
@@ -313,7 +313,7 @@ class KustomizeResourceTests(Base):
 
     def test_bases_entry_is_followed(self):
         tmp = self.copy_tree()
-        self.write(tmp, "gitops/extra.yaml", self.DEPLOY.format("busybox:1.36"))
+        self.write(tmp, "gitops/extra.yaml", self.DEPLOY.format("busybox:1.38"))
         self.add_resource(tmp, "../../../gitops/extra.yaml", key="bases")
         self.assertFailsAt(self.scan(tmp), "gitops/extra.yaml", "tag-only")
 
@@ -356,8 +356,8 @@ class KustomizeResourceTests(Base):
                 self.assertFailsAt(self.scan(tmp), patch, "fail closed")
 
 
-BB_RECORDS = {"s.sh": {("busybox", "1.36"): {BUSYBOX.split("@")[1]}}}
-JSON_IMAGE_OP = '[{"op":"replace","path":"/spec/template/spec/containers/0/image","value":"busybox:1.36"}]'
+BB_RECORDS = {"s.sh": {("busybox", "1.38"): {BUSYBOX.split("@")[1]}}}
+JSON_IMAGE_OP = '[{"op":"replace","path":"/spec/template/spec/containers/0/image","value":"busybox:1.38"}]'
 SECRET_IMAGE = '{"data":{"SIDECAR_IMAGE":"YnVzeWJveDoxLjM2"}}'
 P_LIT = f"PROBE_IMAGE='{BUSYBOX}'\n"
 P_USE = 'kubectl run p --image="${PROBE_IMAGE}"\n'
@@ -431,7 +431,7 @@ class ReviewRegressionTests(unittest.TestCase):
             "BoolOp env override": PY_LIT + 'PROBE_IMAGE = os.getenv("PROBE_REF") or PROBE_IMAGE\n' + PY_USE,
             "IfExp argv override": PY_LIT + "PROBE_IMAGE = sys.argv[1] if len(sys.argv) > 1 else PROBE_IMAGE\n" + PY_USE,
             "environ.copy().get": PY_LIT + 'PROBE_IMAGE = os.environ.copy().get("PROBE_IMAGE", PROBE_IMAGE)\n' + PY_USE,
-            "BoolOp only": 'import os\nPROBE_IMAGE = os.getenv("PROBE_REF") or "busybox:1.36"\n'
+            "BoolOp only": 'import os\nPROBE_IMAGE = os.getenv("PROBE_REF") or "busybox:1.38"\n'
                            'POD = {"name": "c", "image": PROBE_IMAGE, "command": ["true"]}\n',
             "input()": PY_LIT + "PROBE_IMAGE = input()\n" + PY_USE,
             "augmented": PY_LIT + "PROBE_IMAGE += sys.argv[1]\n" + PY_USE,
@@ -442,7 +442,7 @@ class ReviewRegressionTests(unittest.TestCase):
             "with target": PY_LIT + "with open('f') as PROBE_IMAGE:\n    pass\n" + PY_USE,
             "global rebinding": PY_LIT + "def f():\n    global PROBE_IMAGE\n    PROBE_IMAGE = 'x'\n" + PY_USE,
             "function parameter": PY_LIT + "def f(PROBE_IMAGE):\n    " + PY_USE,
-            "second different literal": PY_LIT + f'PROBE_IMAGE = "{BUSYBOX.replace("73aa", "0000")}"\n' + PY_USE,
+            "second different literal": PY_LIT + f'PROBE_IMAGE = "{BUSYBOX.replace("850f", "0000")}"\n' + PY_USE,
             "literal inside if": "import sys, subprocess\nif sys.argv[1:]:\n"
                                  f'    PROBE_IMAGE = "{BUSYBOX}"\n' + PY_USE,
             "literal in a function": f'import subprocess\ndef f():\n    PROBE_IMAGE = "{BUSYBOX}"\n    ' + PY_USE,
@@ -481,12 +481,12 @@ class ReviewRegressionTests(unittest.TestCase):
     def test_m3_printf_escapes_fail_closed(self):
         tail = " | kubectl patch secret s --type merge --patch-file /dev/stdin\n"
         self.assertAllFail("sh", {
-            "\\x escape": "printf '{\"stringData\":{\"SIDECAR_\\x49MAGE\":\"busybox:1.36\"}}'" + tail,
-            "octal escape": "printf '{\"stringData\":{\"SIDECAR_\\111MAGE\":\"busybox:1.36\"}}'" + tail,
-            "\\u escape": "printf '{\"stringData\":{\"SIDECAR_\\u0049MAGE\":\"busybox:1.36\"}}'" + tail,
-            "JSON \\u escape": "printf '{\"stringData\":{\"SIDECAR_\\\\u0049MAGE\":\"busybox:1.36\"}}'" + tail,
-            "%b argument": "printf '{\"stringData\":{\"%b\":\"busybox:1.36\"}}' 'SIDECAR_\\x49MAGE'" + tail,
-            "escaped literal argument": "printf '{\"stringData\":{\"%s\":\"busybox:1.36\"}}' 'SIDECAR_\\u0049MAGE'" + tail,
+            "\\x escape": "printf '{\"stringData\":{\"SIDECAR_\\x49MAGE\":\"busybox:1.38\"}}'" + tail,
+            "octal escape": "printf '{\"stringData\":{\"SIDECAR_\\111MAGE\":\"busybox:1.38\"}}'" + tail,
+            "\\u escape": "printf '{\"stringData\":{\"SIDECAR_\\u0049MAGE\":\"busybox:1.38\"}}'" + tail,
+            "JSON \\u escape": "printf '{\"stringData\":{\"SIDECAR_\\\\u0049MAGE\":\"busybox:1.38\"}}'" + tail,
+            "%b argument": "printf '{\"stringData\":{\"%b\":\"busybox:1.38\"}}' 'SIDECAR_\\x49MAGE'" + tail,
+            "escaped literal argument": "printf '{\"stringData\":{\"%s\":\"busybox:1.38\"}}' 'SIDECAR_\\u0049MAGE'" + tail,
         })
         self.assertAllPass("sh", {
             "rbac newline": "printf '{\"data\":{\"policy.csv\":\"g, admins, role:admin\\\\n\"}}'"
@@ -507,7 +507,7 @@ class ReviewRegressionTests(unittest.TestCase):
             "command name from a variable": 'KUBECTL = "kubectl"\ndef f(i):\n'
                                             '    subprocess.run([KUBECTL, "run", "p", "--image", i])\n',
             "list concatenation": 'def f(i):\n    subprocess.run(["kubectl"] + ["run", "p", "--image", i])\n',
-            "bytes": 'import subprocess\nsubprocess.run(b"kubectl run p --image=busybox:1.36", shell=True)\n',
+            "bytes": 'import subprocess\nsubprocess.run(b"kubectl run p --image=busybox:1.38", shell=True)\n',
             "environ imported by name": 'from os import environ\nimg = environ.get("PROBE_IMAGE")\n',
             "computed environment key": 'import os\nk = "PROBE_" + "IMAGE"\nimg = os.environ[k]\n',
             "copied environment": 'import os\ne = dict(os.environ)\nimg = e["PROBE_IMAGE"]\n',
@@ -520,7 +520,7 @@ class ReviewRegressionTests(unittest.TestCase):
     def test_l1_env_value_by_index_fails_closed(self):
         self.assertAllFail("sh", {
             "env value": "kubectl patch deploy x --type=json -p '[{\"op\":\"replace\","
-                         "\"path\":\"/spec/template/spec/containers/0/env/0/value\",\"value\":\"busybox:1.36\"}]'\n",
+                         "\"path\":\"/spec/template/spec/containers/0/env/0/value\",\"value\":\"busybox:1.38\"}]'\n",
             "env name": "kubectl patch deploy x --type=json -p '[{\"op\":\"replace\","
                         "\"path\":\"/spec/template/spec/containers/0/env/0/name\",\"value\":\"SIDECAR_IMAGE\"}]'\n",
         })
@@ -675,7 +675,7 @@ class DUps22Tests(Base):
             "argv after --image": WRAP + f"kubectl('-n', 'x', 'run', 'p', '--image', {ARGV})\n",
             "f-string --image=": WRAP + "def f(x):\n    kubectl('run', 'p', f'--image={x}')\n",
             "parameter after --image": WRAP + "def f(x):\n    kubectl('run', 'p', '--image', x)\n",
-            "tag-only literal": WRAP + "kubectl('run', 'p', '--image', 'busybox:1.36')\n",
+            "tag-only literal": WRAP + "kubectl('run', 'p', '--image', 'busybox:1.38')\n",
             "trailing bare --image": WRAP + "kubectl('run', 'p', '--image')\n",
             "opaque splice into run": WRAP + "kubectl('run', 'p', *sys.argv[2:])\n",
             "opaque splice into set image": WRAP + "kubectl('set', 'image', *sys.argv[1:])\n",

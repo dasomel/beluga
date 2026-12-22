@@ -77,8 +77,8 @@ def apisix_configmaps(docs: list[dict[str, Any]], source: str) -> tuple[list[tup
         except yaml.YAMLError as exc:
             errors.append(f"{identity} is invalid YAML: {exc}")
             continue
-        # The ingress controller also has a config.yaml with an `apisix` section;
-        # only nginx_config identifies a data-plane APISIX runtime configuration.
+        # The ingress controller also has a config.yaml (2.x: provider/leader_election, no
+        # nginx settings); only nginx_config identifies a data-plane APISIX runtime configuration.
         if isinstance(parsed, dict) and "nginx_config" in parsed:
             configs.append((identity, raw))
     return configs, errors

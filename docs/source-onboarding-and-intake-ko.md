@@ -65,7 +65,7 @@
 현재 플랫폼은 특정 수집 컴포넌트를 구현하고 있으나, 범용적인 온보딩 및 수집 제어 평면은 부재합니다:
 
 - **Debezium CDC 수집**:
-  - Debezium Kafka Connect는 `gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml`의 독립 Deployment `debezium-connect`로 배포되어 이미지 `quay.io/debezium/connect:3.6.1.Final`(digest 고정, [`VERSIONS.md`](../VERSIONS.md))을 사용하며, 포트 8083의 Service `debezium-connect`를 엽니다. Kafka에는 KafkaUser `debezium-connect`로 SCRAM-SHA-512-over-TLS 리스너(9095)에 씁니다(D-KTLS-4, [Kafka TLS 전환](kafka-tls-migration-ko.md)).
+  - Debezium Kafka Connect는 `gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml`의 독립 Deployment `debezium-connect`로 배포되어 이미지 `quay.io/debezium/connect:3.7.1.Final`(digest 고정, [`VERSIONS.md`](../VERSIONS.md))을 사용하며, 포트 8083의 Service `debezium-connect`를 엽니다. Kafka에는 KafkaUser `debezium-connect`로 SCRAM-SHA-512-over-TLS 리스너(9095)에 씁니다(D-KTLS-4, [Kafka TLS 전환](kafka-tls-migration-ko.md)).
   - 커넥터 등록 Job `debezium-register-shop`(같은 파일)은 `http://debezium-connect.streaming.svc.cluster.local:8083/connectors/shop-cdc/config`에 멱등한 HTTP PUT 요청을 보내 `shop-cdc` 커넥터를 등록합니다.
   - 커넥터 설정(Job의 요청 본문)은 `io.debezium.connector.postgresql.PostgresConnector`, 호스트 `postgres-main-rw.database.svc.cluster.local`, 데이터베이스 `shop`, 토픽 접두사 `cdc.shop`, 복제 슬롯 `beluga_shop_slot`, 테이블 목록 `public.orders,public.customers,public.cdc_heartbeat`를 지정합니다.
   - 운영 테이블 `public.cdc_heartbeat`는 10초 단일 행 UPSERT이며 `filtered` / `dbz_publication`에 포함됩니다. 두 heartbeat 토픽은 GitOps KafkaTopic으로 생성하고 Flink는 업무 토픽만 명시 구독합니다. [WAL 복구·탐지 런북](runbooks/cdc-slot-wal-retention-ko.md)을 따릅니다.
@@ -76,7 +76,7 @@
   - 수집 토픽은 `cdc.shop.public.customers`이며 포맷은 `debezium-json`(`:34-40`)입니다. 체크포인트 간격은 30초로 강제되어 있습니다(`:2`).
   - [`medallion-architecture-ko.md`](medallion-architecture-ko.md) 4절(`:98-138`)에서 확인된 바와 같이, 이 테이블들은 불변의 브론즈 원본 복사본 없이 타입 변환과 중복 제거를 거쳐 `lake` 네임스페이스로 바로 업서트됩니다.
 - **Airflow 오케스트레이션**:
-  - Airflow 3.3.0(`VERSIONS.md:36`)의 실행 executor는 `LocalExecutor`(단일 파드 다중 프로세스)입니다; `KubernetesExecutor` 전환은 `D-AIRFLOW-EXECUTOR` 탈출구(`orchestration` ns RBAC, pod template, `kubernetes_executor.namespace`)가 필요합니다(`gitops/charts/beluga-data/templates/07-airflow.yaml:186-196`).
+  - Airflow 3.4.0(`VERSIONS.md:36`)의 실행 executor는 `LocalExecutor`(단일 파드 다중 프로세스)입니다; `KubernetesExecutor` 전환은 `D-AIRFLOW-EXECUTOR` 탈출구(`orchestration` ns RBAC, pod template, `kubernetes_executor.namespace`)가 필요합니다(`gitops/charts/beluga-data/templates/07-airflow.yaml:186-196`).
   - 네임스페이스 `orchestration`의 Airflow ServiceAccount `airflow`는 `orchestration`(`07-airflow.yaml:8-34`) 및 `analytics`(`:39-60`) 네임스페이스에서 파드에 대한 `create`, `get`, `list`, `watch`, `delete`, `patch` 권한을 갖는 Role/RoleBinding `airflow-pod-operator`를 보유합니다(`:14-16, 45-47`).
   - 현재 존재하는 유일한 DAG는 `iceberg_table_maintenance`(`gitops/charts/beluga-data/files/dags/iceberg_maintenance.py:1-53`)이며, `KubernetesPodOperator`를 통해 Trino 상에서 컴팩션과 스냅샷 만료를 실행합니다(`:24-50`). 현재 데이터 수집이나 정합성 조정 전용 DAG는 없습니다.
 - **데이터 표준 및 거버넌스**:
@@ -84,8 +84,8 @@
   - 스키마 발견은 정적입니다. `policies/data-standards.yaml`에 DDL 원천 파일이 나열되어 있으며(`:8-16`), `make validate` 시 `scripts/ci/check-data-standards.py`로 검증됩니다.
   - 공식 API 계약(OpenAPI 규격) 및 수집 정합성 매니페스트는 부재합니다(`docs/critical-interfaces-inventory.md:78`에서 공식 계약 아티팩트 미수립 확인).
 - **메타데이터 및 거버넌스 엔진**:
-  - Lakekeeper v0.13.1(`VERSIONS.md:33`)이 SeaweedFS S3를 스토리지로 하는 `lake` 웨어하우스의 Iceberg REST 카탈로그를 관리합니다(`gitops/charts/beluga-data/templates/12-lakekeeper-bootstrap.yaml:1-120`).
-  - OpenMetadata 1.13.3(`VERSIONS.md:43`) 및 OpenSearch 2.18.0(`VERSIONS.md:44`)이 `gitops/charts/beluga-data/templates/11-openmetadata.yaml:1-348`에 정의되어 있습니다.
+  - Lakekeeper v0.15.1(`VERSIONS.md:40`)이 SeaweedFS S3를 스토리지로 하는 `lake` 웨어하우스의 Iceberg REST 카탈로그를 관리합니다(`gitops/charts/beluga-data/templates/12-lakekeeper-bootstrap.yaml:1-120`).
+  - OpenMetadata 2.1.1(`VERSIONS.md:43`) 및 OpenSearch 3.10.1(`VERSIONS.md:44`)이 `gitops/charts/beluga-data/templates/11-openmetadata.yaml:1-348`에 정의되어 있습니다.
 
 ### 2.2 라이브 클러스터 상태 (2026-10-08 실측)
 
@@ -282,6 +282,19 @@ Beluga는 네임스페이스 `orchestration`에서 Airflow `KubernetesPodOperato
 - **전송 안전성.** 양수 타임아웃과 데드라인이 필수이고, 응답 크기는 상한(`max_bytes`, 기본 8 MiB; 선언된 `Content-Length`와 스트리밍 읽기 모두, 길이 없는 chunked 본문 포함)이 있으며, TLS는 `ssl.create_default_context()`를 쓰고 검증을 끄는 옵션이 없습니다. 평문 `http`는 `allow_plaintext_loopback=True`이면서 호스트가 정확히 `localhost`이거나 파싱된 loopback IP 리터럴일 때만 허용됩니다(`127.0.0.1.evil.com`과 IPv4-mapped IPv6은 거부, 테스트 전용). 클라이언트는 하나의 origin만 대상으로 하며 GET/HEAD 리다이렉트를 같은 origin 안에서만(최대 `max_redirects`, 기본 3, 0 이상) 따라가고 다른 origin이면 `RedirectRefused`를 발생시킵니다. `Content-Encoding`은 해제하지 않습니다(압축 해제 폭탄 없음).
 
 존재하지 않는 것: Airflow DAG 또는 `KubernetesPodOperator` 통합과 러너 이미지(OD-INT-3은 아직 제안); Kubernetes Secret/Vault에서의 자격증명 주입과 로테이션(주입형 provider 이음새만 있음); OAuth2/OIDC/mTLS 흐름과 쿼리 파라미터 API 키(지원 경로는 헤더 인증); 페이지 번호 방식, 클라이언트 토큰 버킷 레이트 리밋, 서킷 브레이커, 4.3.2의 증분 워터마크; 4.3.3의 웹훅 경로; 원본 페이로드·출처·격리 배치의 Bronze/SeaweedFS 기록과 수집 실행 레코드(`scripts/intake_reconcile.py`) 발행; JSON이 아닌 소스나 파일 소스; 실제 API(런타임에 대해 G-INT-5는 열린 상태). 실제 TLS 엔드포인트, 실제 인증서 체인, 실제 제공자에 대한 동작은 검증되지 않았습니다.
+
+#### 4.3.5 구현된 범위: data.go.kr Rust 추출기 (이슈 #77)
+
+존재하는 것(정적·단위·루프백 증거만 해당하며 data.go.kr이나 클러스터에는 접속하지 않음): Rust 크레이트 [`tools/datagokr`](../tools/datagokr/README.md). 라이브러리와 CLI `datagokr fetch|parse`로 이루어지며, `tools/`의 Cargo 워크스페이스에 들어 있고 `Cargo.lock`을 커밋했다. 툴체인은 `tools/rust-toolchain.toml`에서 1.100.1로 고정한다. `make tools-check`(CI `tools` 잡이며, `cargo fetch`가 crates.io를 필요로 하므로 `make validate` 밖에 둔다)는 `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test --locked --offline`를 실행한다. 테스트에는 잠금 파일의 모든 패키지에 대한 의존성 라이선스 허용 목록 검사가 포함된다. 이 크레이트는 dasomel/egovframe-boot-starter-opendata(Apache-2.0)의 응답 처리를 이식했고, 4.3.4가 Python 추출기에 대해 적은 공백 세 가지를 data.go.kr에 한해 메운다:
+- **페이지 번호 페이지네이션**(`pageNo`/`numOfRows`). `totalCount`로 페이지를 계획하며, 최대 페이지 가드를 넘으면 잘라 내지 않고 실패한다. 페이지 사이에 `totalCount`가 바뀌거나, 페이지가 다른 `pageNo`를 돌려주거나, 페이지의 항목 수가 틀리거나, 최종 건수가 다르면 실행을 격리(quarantine)한다.
+- **쿼리 파라미터 API 키**(`serviceKey`). 키는 환경 변수나 파일(Secret 마운트)에서만 읽고 argv에서는 받지 않는다. 포털이 발급하는 인코딩/디코딩 두 형태를 정규화해 정확히 한 번만 퍼센트 인코딩하므로, 이중 인코딩된 키는 거부한다. 로그 URL에는 `serviceKey=REDACTED`가 찍힌다. 모든 로그 줄과 요약, 격리된 본문에서는 키의 각 문자가 그 자체(대소문자 구분), 두 가지 16진 대소문자의 `%HH`, 이중 인코딩된 `%25HH`, JSON `\/`로 쓴 `/`, 공백으로 쓴 `+`로 나타나는 경우를 섞여 있어도 찾아 지운다. JSON `\uXXXX` 이스케이프, HTML 엔티티, 키의 일부는 인식하지 않는다. 테스트는 이 표기들을 손으로 만들어 오류, `Debug` 출력, 로그 URL, 격리된 본문에 키가 없음을 단언한다. drop 시 지우는 것은 키 자신의 디코딩 사본뿐이며, 요청 URL, HTTP 버퍼, 환경 변수는 지우지 않는다.
+- **클라이언트 측 토큰 버킷**(GCRA, 주입한 시계로 테스트).
+
+이 밖에 JSON과 XML 엔벌로프를 파싱하며, Java 스타터가 읽지 못하는 XML `OpenAPI_ServiceResponse` 서비스 오류 엔벌로프도 읽는다. DOCTYPE은 거부하므로 XXE가 없다. items는 배열, 단일 객체, `""`, 누락의 네 형태로 정규화한다. 결과 코드는 Ok / Retryable(`04 05 22`, HTTP 429와 5xx) / Fail / Quarantine(`03` NODATA, 코드 누락, 엔벌로프가 아닌 본문)으로 분류하고, 코드마다 `src/result_code.rs`에 문서화했다. 결과 코드 `000`(일부 최신 API)은 알 수 없는 코드로서 Java와 같이 실패로 처리한다. 계획에는 1페이지에서 서버가 알려 준 `numOfRows`를 쓰며, 이후 페이지가 다른 `numOfRows`를 보고하면 격리한다. 시도마다 타임아웃이, 실행 전체에는 데드라인이 걸리고, 환경 변수의 프록시 설정은 무시한다. 한 페이지에는 기본적으로 항목 10,000개까지(`--max-items-per-page`), 그리고 정해진 수까지의 XML 요소 또는 JSON 값과 컨테이너만 허용하며, 이를 트리를 만들기 전에 센다. 측정한 최대 메모리는 약 90 MiB 미만이므로 러너 파드에는 256 MiB 한도가 필요하다. 출력은 NDJSON이며, 예측할 수 없는 이름의 `O_EXCL` 임시 파일에 써서 fsync한 뒤 실행이 완료되었을 때만 이름을 바꾼다.
+
+의존성 냉각(D4): `tools/Cargo.lock`의 모든 패키지를 2026-12-21에 crates.io API(`/api/v1/crates/<name>/<version>`, `version.created_at`)로 확인했으며, 기준은 "2026-12-07T00:00:00Z 이전 생성"(최소 14일 경과)이다. 이를 맞추려고 `quick-xml`을 0.42.0으로 낮추고 전이 크레이트 여덟 개를 더 오래된 버전으로 고정했다. 가장 최근 패키지는 `serde_json` 1.0.156(14.2일)이다. 확인은 수동이므로 잠금 파일이 바뀔 때마다 다시 해야 한다.
+
+존재하지 않는 것(오너 결정 필요): `apis.data.go.kr`로 나가는 egress NetworkPolicy, 자격 증명 Secret과 그 교체, 러너 이미지, Airflow DAG 연결(OD-INT-3), Bronze 적재, intake 실행 레코드. 실행 레코드 계약은 추출기가 알 수 없는 플랫폼 측 건수와 스냅숏 ID를 요구하므로, 이후의 러너가 기록한다. 실제 포털을 상대로 한 동작은 검증하지 않았다.
 
 ---
 

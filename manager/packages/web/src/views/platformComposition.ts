@@ -61,7 +61,7 @@ export interface CompositionFlow {
 }
 
 export const COMPOSITION_COMPONENTS: readonly CompositionComponent[] = [
-  { id: 'apisix', name: 'APISIX', layer: 'access', namespace: 'platform-system', workloads: ['Deployment/apisix', 'Deployment/apisix-ingress-controller', 'Deployment/apisix-etcd'], cell: { column: 3, row: 2 } },
+  { id: 'apisix', name: 'APISIX', layer: 'access', namespace: 'platform-system', workloads: ['Deployment/apisix', 'Deployment/apisix-ingress-controller'], cell: { column: 3, row: 2 } },
   { id: 'keycloak', name: 'Keycloak', layer: 'identity', namespace: 'iam', workloads: ['Deployment/keycloak'], cell: { column: 4, row: 2 } },
   { id: 'openldap', name: 'OpenLDAP', layer: 'identity', namespace: 'iam', workloads: ['Deployment/openldap'], cell: { column: 5, row: 2 } },
   { id: 'opa', name: 'OPA', layer: 'identity', namespace: 'iam', workloads: ['Deployment/opa'], cell: { column: 4, row: 1 } },

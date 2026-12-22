@@ -12,7 +12,7 @@ cluster under the deny**: restart the three Deployments after the sync and run `
 
 ## Ownership
 
-The bootstrap (`scripts/gitops/01-argocd-bootstrap.sh`) creates the namespace and installs cert-manager v1.21.1 from
+The bootstrap (`scripts/gitops/01-argocd-bootstrap.sh`) creates the namespace and installs cert-manager v1.21.3 from
 the pinned upstream `cert-manager.yaml` (`VERSIONS.md`, `configs/upstream-artifacts.sha256`) before ArgoCD exists.
 `beluga-platform` already declares the `cert-manager` Namespace (`platform-services.yaml`, Pod Security labels) and
 owns the `beluga-internal-ca` Certificate in it (`cert-manager-issuer.yaml`), so the namespace's policies live in the

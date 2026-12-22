@@ -389,15 +389,15 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ t, locale = 'en-US',
                 <div className="mt-4 space-y-2.5">
                   <div className="rounded-lg bg-slate-50 dark:bg-slate-950 p-3 border border-slate-200 dark:border-slate-800 text-xs">
                     <div className="font-bold text-slate-800 dark:text-slate-200">{t.overview.identityProvider}</div>
-                    <div className="text-slate-600 dark:text-slate-400 mt-0.5 font-mono text-[11px] font-medium">Keycloak SSO 26.7.1 + OpenLDAP</div>
+                    <div className="text-slate-600 dark:text-slate-400 mt-0.5 font-mono text-[11px] font-medium">Keycloak SSO 26.8.2 + OpenLDAP</div>
                   </div>
                   <div className="rounded-lg bg-slate-50 dark:bg-slate-950 p-3 border border-slate-200 dark:border-slate-800 text-xs">
                     <div className="font-bold text-slate-800 dark:text-slate-200">{t.overview.authzEngine}</div>
-                    <div className="text-slate-600 dark:text-slate-400 mt-0.5 font-mono text-[11px] font-medium">Trino OPA 1.19.0 Rego + Postgres DDL</div>
+                    <div className="text-slate-600 dark:text-slate-400 mt-0.5 font-mono text-[11px] font-medium">Trino OPA 1.23.0 Rego + Postgres DDL</div>
                   </div>
                   <div className="rounded-lg bg-slate-50 dark:bg-slate-950 p-3 border border-slate-200 dark:border-slate-800 text-xs">
                     <div className="font-bold text-slate-800 dark:text-slate-200">{t.overview.gatewayBoundary}</div>
-                    <div className="text-slate-600 dark:text-slate-400 mt-0.5 font-mono text-[11px] font-medium">APISIX 3.17.0 (192.168.77.200:80)</div>
+                    <div className="text-slate-600 dark:text-slate-400 mt-0.5 font-mono text-[11px] font-medium">APISIX 3.21.0 (192.168.77.200:80)</div>
                   </div>
                 </div>
               </div>

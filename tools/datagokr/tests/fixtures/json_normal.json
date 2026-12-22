@@ -1,0 +1,1 @@
+{"response":{"header":{"resultCode":"00","resultMsg":"NORMAL SERVICE."},"body":{"items":{"item":[{"stationName":"Station A","dataTime":"2026-12-01 10:00","pm10Value":"31"},{"stationName":"Station B","dataTime":"2026-12-01 10:00","pm10Value":"-"},{"stationName":"Station C","dataTime":"2026-12-01 10:00","pm10Value":"18"}]},"numOfRows":10,"pageNo":1,"totalCount":3}}}

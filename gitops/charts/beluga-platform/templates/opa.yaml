@@ -51,8 +51,10 @@ spec:
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       containers:
         - name: opa
-          # -static 변형만 arm64 멀티아치 (일반 태그는 amd64 전용 — 2026-08-10 manifest 확인)
-          image: openpolicyagent/opa:1.19.0-static@sha256:2f42ca765bb739b40fc23ee625b3287012acdf8120ad4fcbdab68433a17be144
+          # #757: 일반 태그(1.23.0)가 amd64+arm64 멀티아치 인덱스다(2026-12-21 레지스트리 확인). -static 바이너리는
+          # 업스트림에서 deprecated라 일반 태그로 옮겼다. 번들/데이터 파일이 없어 1.21 YAML 1.2 파싱·1.23 번들 루트 변경은
+          # 해당 없음(config.yaml의 console: true는 YAML 1.2에서도 불리언).
+          image: openpolicyagent/opa:1.23.0@sha256:e9feba5a5a7c563f8f2f99a14561f0eb828a49b952ef1f4be1a7a8260c7341c0
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

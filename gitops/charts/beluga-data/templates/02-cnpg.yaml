@@ -7,7 +7,13 @@ spec:
   # #701: see 00-priorityclass.yaml.
   priorityClassName: beluga-stateful-data
   instances: 1
-  imageName: "ghcr.io/cloudnative-pg/postgresql:17.6@sha256:30b304a2e300ed80b6d1b740e4369e9b0f25599fb518de78c01fd9f25531791b"
+  # #757: PostgreSQL 17.6 -> 18.7 (major; fresh install, no pg_upgrade path for an existing PGDATA). The system variant
+  # (standard + Barman Cloud binaries) keeps the D-BCP-3 in-tree rollback and the tests/34 in-tree restore working; move
+  # to -standard- once CNPG drops in-tree Barman (1.32). PG 18 initdb enables data checksums by default and CNPG 1.30.2
+  # passes --no-data-checksums only when spec.postgresql.dataChecksums is false (unset here, so checksums are on).
+  # Passwords: SCRAM-SHA-256 (password_encryption default since PG 14); no role here sets an MD5 password, which PG 18
+  # deprecates with a warning.
+  imageName: "ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:c3c5892ccc22ed7767e3ba27dedfe6befe460d4b2a8aaa4b0371c1041b2dc701"
   # D-ES-CNPG-1: scratch-data 실측 57Mi보다 넉넉한 1Gi + 로그/쓰기 계층 256Mi.
   # shared_buffers 재정의 없음(PG 기본 128MB); shm은 컨테이너 메모리 상한까지 허용해
   # 병렬 쿼리의 동적 공유 메모리가 작은 /dev/shm 상한으로 먼저 ENOSPC 나지 않게 한다.
@@ -76,7 +82,7 @@ spec:
 {{- end }}
   postgresql:
     # CNPG pg_hba docs: https://cloudnative-pg.io/documentation/1.30/postgresql_conf/#pg_hba
-    # PG 17 LDAP docs: https://www.postgresql.org/docs/17/auth-ldap.html
+    # PG 18 LDAP docs: https://www.postgresql.org/docs/18/auth-ldap.html (simple bind ldapprefix/ldapsuffix unchanged from 17)
     # TLS 미사용(평문): 클러스터 내부 통신(openldap.iam.svc.cluster.local) 전제로 평문 전송 수용
     # D-K(이슈 #104): pg_hba.conf는 Postgres가 직접 읽는 텍스트 파일이라 K8s secretKeyRef로
     # 값을 주입할 방법이 없다 — search+bind 모드(ldapbinddn/ldapbindpasswd)를 쓰는 한 admin

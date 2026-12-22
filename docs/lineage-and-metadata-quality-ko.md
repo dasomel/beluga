@@ -265,7 +265,7 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
 
 ### 2.3 카탈로그 계층: OpenMetadata
 
-- 선택적(`openmetadata.enabled: false` 기본, `values.yaml:58-59`; `README.md:65,78-79`에 따라 48GB 이상 프로파일에서만 활성). **라이브:** `governance` 네임스페이스에서 `openmetadata`와 `opensearch`(1.13.3)가 실행 중이며, 어떤 네임스페이스에도 이름에 `ingest`가 들어간 파드는 없다.
+- 선택적(`openmetadata.enabled: false` 기본, `values.yaml:58-59`; `README.md:65,78-79`에 따라 48GB 이상 프로파일에서만 활성). **라이브:** `governance` 네임스페이스에서 `openmetadata`와 `opensearch`(1.13.3, 갱신 전 관찰; 현재 핀은 2.1.1/3.10.1이며 재관찰하지 않음)가 실행 중이며, 어떤 네임스페이스에도 이름에 `ingest`가 들어간 파드는 없다.
 - 저장소에는 수집(ingestion) 워크플로, 리니지 워크플로, 분류 동기화가 정의되어 있지 않다(`11-openmetadata.yaml`은 서버, 검색, OIDC 로그인, 네트워크 정책만 배포). 라이브 카탈로그에 엔티티가 있는지는 **라이브 미검증**이다(API 토큰 미사용).
 - Lakekeeper는 Iceberg REST 카탈로그이며 테이블 존재와 스키마의 권위다(`06-trino.yaml:10-16`, Flink `CREATE CATALOG lakekeeper`). OpenMetadata는 그 메타데이터의 두 번째 사본이 되며 현재 동기화되지 않는다.
 
@@ -275,8 +275,8 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
 |---|---|---|
 | OpenMetadata 리니지 생성 | 쿼리 로그 리니지 워크플로, 수집 중 뷰 리니지, UI 수동 리니지, dbt, CSV 쿼리 로그; 해당 페이지의 지원 서비스: BigQuery, Snowflake, MSSQL, Redshift, Clickhouse, PostgreSQL, Databricks [S1] | Trino와 Iceberg는 **그 목록에 없다**; Trino 커넥터 페이지는 별도로 `Lineage`와 `Column-level Lineage`를 나열하지만 얻는 방법은 밝히지 않는다 [S2]. 의존하기 전에 테스트 실행으로 확인한다 |
 | OpenMetadata OpenLineage 커넥터 | Kafka 또는 Kinesis에서 OpenLineage 이벤트를 소비; OpenLineage 1.7.0까지 통합; Airflow와 Spark 설정 문서화; Flink 언급 없음; 파이프라인 상태, 소유자, 태그 미지원 [S3] | Airflow 이벤트에는 사용 가능한 런타임 경로가 있고 Flink에는 문서화된 경로가 없다 |
-| Flink용 OpenLineage | Flink 1.x 통합은 "Flink SQL을 지원하지 않는다"; Flink 2.x는 Flink 네이티브 리니지 인터페이스(FLIP-314)를 쓰고 잡 코드 변경이 필요 없으며 Flink SQL을 지원한다 [S4] | Beluga는 Flink 1.20을 쓰며 2.x 커넥터가 없어 유지한다(`VERSIONS.md:34,50`); 잡은 SQL이다. 따라서 문서화된 1.x 통합으로는 Flink 런타임 OpenLineage를 **쓸 수 없다** |
-| Airflow용 OpenLineage | Airflow 2.7+용 네이티브 프로바이더 [S5] | Beluga는 Airflow 3.3.0을 쓴다(`VERSIONS.md:36`); 3.x 지원은 **읽은 페이지에 명시되어 있지 않다**; 유일한 DAG는 유지보수이며 데이터 리니지를 만들지 않는다 |
+| Flink용 OpenLineage | Flink 1.x 통합은 "Flink SQL을 지원하지 않는다"; Flink 2.x는 Flink 네이티브 리니지 인터페이스(FLIP-314)를 쓰고 잡 코드 변경이 필요 없으며 Flink SQL을 지원한다 [S4] | Beluga는 #757에서 Flink 2.3.1로 옮겼다(2026-10 평가는 2.x 커넥터가 없어 1.20을 유지); 잡은 SQL이다. Flink 2.x 네이티브 리니지를 여기서 쓸 수 있는지(OpenLineage/Marquez 연동)는 평가하지 않았고 배포된 것도 없다 |
+| Airflow용 OpenLineage | Airflow 2.7+용 네이티브 프로바이더 [S5] | Beluga는 Airflow 3.4.0을 쓴다(`VERSIONS.md:36`); 3.x 지원은 **읽은 페이지에 명시되어 있지 않다**; 유일한 DAG는 유지보수이며 데이터 리니지를 만들지 않는다 |
 | Iceberg 최신성 원천 | Trino는 `committed_at`, `snapshot_id`, `parent_id`, `operation`, `summary`가 있는 `"<table>$snapshots"`를 노출한다 [S6] | 새 인프라 없이 카탈로그에서 최신성을 계산할 수 있다 |
 
 ## 3. 인수 기준 대비 격차
@@ -311,8 +311,8 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
 
 - **L1, 선언된 리니지(첫 산출물).** 테이블별 `derived_from`과 작은 `transport_sources` 목록(데이터셋이 아닌 노드로서의 Kafka 토픽과 Flink 잡 이름). 정적 검사가 참조된 모든 id의 존재를 확인한다. 등록된 테이블 8개 모두(원래 제안은 5개로 셌다)에 순환 검사와 함께 **구현됨(D-PII-3)**.
   런타임 도구 없이 5개 테이블 전부의 테이블 단위 리니지를 제공하며 Flink 1.20 SQL에서도 동작한다.
-- **L2, 카탈로그 가시성.** OpenMetadata가 활성일 때 reconcile 잡이 L1 간선을 푸시한다(리니지 API 또는 UI가 지원하는 경로; API 엔드포인트는 **읽은 페이지에 문서화되어 있지 않으므로** [S1] 구현 전에 1.13.3 기준으로 확인해야 한다).
-- **L3, 런타임 이벤트(선택).** Airflow OpenLineage 프로바이더에서 OpenMetadata의 OpenLineage 커넥터로, Airflow 3.3.0 지원이 확인된 뒤에만 [S3, S5]. Flink 런타임 리니지는 SQL을 지원하는 Flink 버전을 기다린다 [S4].
+- **L2, 카탈로그 가시성.** OpenMetadata가 활성일 때 reconcile 잡이 L1 간선을 푸시한다(리니지 API 또는 UI가 지원하는 경로; API 엔드포인트는 **읽은 페이지에 문서화되어 있지 않으므로** [S1] 구현 전에 2.1.1 기준으로 확인해야 한다).
+- **L3, 런타임 이벤트(선택).** Airflow OpenLineage 프로바이더에서 OpenMetadata의 OpenLineage 커넥터로, Airflow 3.4.0 지원이 확인된 뒤에만 [S3, S5]. Flink 런타임 리니지는 SQL을 지원하는 Flink 버전을 기다린다 [S4].
 - **L4, 컬럼 단위 리니지:** 여기서는 범위 밖(이슈 #88).
 - 메달리온 정렬: 메달리온 6절의 레이어 id와 `_batch_id`/스냅샷 id 증거는 Bronze가 생기면 L1 간선에 붙는다.
 
@@ -365,7 +365,7 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
 | D1 | 선언된(Git) 리니지를 첫 산출물로 수용 | 예; 런타임 리니지는 나중에 |
 | D2 | Git과 OpenMetadata가 다를 때 리니지의 권위 | Git |
 | D3 | 선언된 `PT5M`을 넘는 최신성 알림 유예 | 공식 권고 없음; 소유자가 정함 |
-| D4 | Airflow 3.3.0에서 Airflow OpenLineage 추진 | 프로바이더 지원이 확인된 뒤에만 |
+| D4 | Airflow 3.4.0에서 Airflow OpenLineage 추진 | 프로바이더 지원이 확인된 뒤에만 |
 | D5 | 고아 OpenMetadata 엔티티: 보고만 또는 제거 | 보고만 |
 | D6 | 이 이슈를 위해 모든 프로파일에서 OpenMetadata가 필요한가 | 아니오; 보고서는 OpenMetadata 없이 동작 |
 | D7 | 라이브 드리프트와 최신성 검사용 새 읽기 전용 Trino 주체 생성(`information_schema`, `$snapshots`만) | 예, `engineers`에서 파생되지 않는 전용 롤로; 품질 문서의 D2도 승인될 때만 품질 러너 롤과 공유 |
@@ -377,8 +377,8 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
 3. Trino `information_schema`를 통한 라이브 스키마 드리프트 검사. 테스트: 위의 컬럼 추가/삭제 케이스.
 4. `operation` 필터를 둔 `$snapshots` 기반 최신성 검사. 테스트: 잡 중지 케이스.
 5. 3자 조정 보고서. 테스트: 테이블 삭제 케이스.
-6. OpenMetadata reconcile 잡(라벨, 소유자, steward, 리니지 간선, 활성 시). 테스트: 1.13.3에서 간선이 보임.
-7. Airflow 3.3.0의 Airflow OpenLineage 프로바이더 지원 평가. 테스트: 샘플 DAG 이벤트가 OpenMetadata에 도착.
+6. OpenMetadata reconcile 잡(라벨, 소유자, steward, 리니지 간선, 활성 시). 테스트: 2.1.1에서 간선이 보임.
+7. Airflow 3.4.0의 Airflow OpenLineage 프로바이더 지원 평가. 테스트: 샘플 DAG 이벤트가 OpenMetadata에 도착.
 
 ## 출처
 

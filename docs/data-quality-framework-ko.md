@@ -43,7 +43,7 @@
 
 ### 2.2 카탈로그 계층과 데이터셋
 
-- OpenMetadata 1.13.3은 선택적이며(`values.yaml:58-59`) OIDC 로그인과 `DefaultAuthorizer`로 배포된다(`11-openmetadata.yaml:179-205`); **라이브:** `governance`에서 실행 중; 수집 러너 파드는 발견되지 않음; 저장소에 정의된 테스트 스위트 없음. 라이브 내용은 **미검증**이다.
+- OpenMetadata 1.13.3(갱신 전 관찰; 현재 핀은 2.1.1)은 선택적이며(`values.yaml:58-59`) OIDC 로그인과 `DefaultAuthorizer`로 배포된다(`11-openmetadata.yaml:179-205`); **라이브:** `governance`에서 실행 중; 수집 러너 파드는 발견되지 않음; 저장소에 정의된 테스트 스위트 없음. 라이브 내용은 **미검증**이다.
 - 현재 후보 데이터셋은 정형뿐이다: `lake.customers`, `lake.orders`, `lake.events_enriched`와 그 PostgreSQL 원천(`policies/data-standards.yaml:33-112`). 저장소에는 API 유래, 문서 유래, 멀티미디어 유래 데이터셋이 없으므로
   이슈의 네 가지 데이터셋 종류를 지금 모두 시연할 수는 없다.
 - 실행 식별자(#82)는 저장소에 없다; 가장 가까운 안정 식별자는 Iceberg 스냅샷 id와 Airflow/Flink 잡 이름이다.

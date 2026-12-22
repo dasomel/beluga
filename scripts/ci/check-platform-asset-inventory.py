@@ -20,7 +20,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DOC_EN = REPO_ROOT / "docs" / "platform-asset-inventory.md"
 DOC_KO = REPO_ROOT / "docs" / "platform-asset-inventory-ko.md"
-CI_HELM_VERSION = "v3.16.4"
+CI_HELM_VERSION = "v4.3.3"
 
 
 def helm_version_report(actual: str) -> str:
@@ -117,8 +117,8 @@ def lifecycle_self_test(inventory: dict) -> None:
     expect(real, "is past its EOL date 2027-07-20", datetime.date(2027, 7, 21))
     assert not errors_for(real, datetime.date(2027, 7, 20)) or all(
         "Grafana" not in err for err in errors_for(real, datetime.date(2027, 7, 20)))
-    expect(real, "is past its EOL date 2028-10", datetime.date(2028, 11, 1))
-    assert all("'Python'" not in err for err in errors_for(real, datetime.date(2028, 10, 31)))
+    expect(real, "is past its EOL date 2030-10", datetime.date(2030, 11, 1))
+    assert all("'Python'" not in err for err in errors_for(real, datetime.date(2030, 10, 31)))
     eol_marked = fixture()
     entry(eol_marked, "Grafana").update({"support_status": "eol", "eol_date": "2026-06-01"})
     expect(eol_marked, "component 'Grafana' is past its EOL date 2026-06-01 and has no unexpired exception")
@@ -181,7 +181,7 @@ def self_test() -> None:
     assert "Unsupported/EOL assets are flagged. | **Complete**" not in content_en
     lifecycle_self_test(inventory)
     assert CI_HELM_VERSION in content_en and CI_HELM_VERSION in content_ko
-    assert helm_version_report("v4-fixture").startswith("Helm: v4-fixture (CI pin: v3.16.4")
+    assert helm_version_report("v4-fixture").startswith("Helm: v4-fixture (CI pin: v4.3.3")
     assert "v4-fixture" not in content_en + content_ko
 
     cronjob = {"kind": "CronJob", "spec": {"jobTemplate": {"spec": {"template": {"spec": {
@@ -192,8 +192,8 @@ def self_test() -> None:
     assert gen.extract_custom_resources([unknown])[0]["operator"] == "Uncategorized (example.io)"
     versions = gen.parse_versions(gen.VERSIONS_PATH)
     assert "flink:1.20.0-scala_2.12-java17" not in versions
-    assert "ghcr.io/dasomel/beluga-flink:sha-7b897d214759c3c0989b4338fa91b4bac05c3dab" in versions
-    assert "apache/airflow:3.3.0-python3.11" in versions
+    assert "ghcr.io/dasomel/beluga-flink:sha-45a350ebcc99a5cd096f7bcd726792893fc01a66" in versions
+    assert "apache/airflow:3.4.0-python3.14" in versions
     assert not gen.check_relative_links(content_en, gen.DOC_EN)
     assert not gen.check_relative_links(content_ko, gen.DOC_KO)
     assert gen.check_relative_links("[missing](../gitops/charts/no-such-template.yaml)", gen.DOC_EN)

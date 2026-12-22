@@ -1,0 +1,5 @@
+# Issue #77: exact Rust toolchain for tools/ (rustup reads this file; CI installs it).
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

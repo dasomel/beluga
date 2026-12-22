@@ -109,6 +109,10 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+          # #757: v0.15부터 serve는 마이그레이션된 DB에서만 기동한다(v0.15.1 CHANGELOG). 위 lakekeeper-migrate Sync 훅
+          # (wave -2)이 먼저 돌고, 같은 migrate가 OpenFGA 인가 모델(v0.15.x: v4.15)도 올린다. 그래서
+          # LAKEKEEPER__OPENFGA__AUTHORIZATION_MODEL_VERSION/PREFIX는 두지 않는다(두면 migrate가 OpenFGA를 건드리지 않는다).
+          # LAKEKEEPER__OPENID_SCOPE도 두지 않는다(v0.14: 한 단어여야 하고 빈 문자열은 "스코프 없음"이 아니다).
           args:
             - "serve"
           env:
@@ -124,7 +128,8 @@ spec:
             # D-PGMEM-2: load_tables()는 스냅숏 수에 비례해 백엔드당 수백 MB까지 쓰므로(D-PGMEM-1, 02-cnpg.yaml)
             # 동시에 정점에 오를 수 있는 연결 수를 기본 10+5에서 4+2로 묶고, 연결을 30분마다 교체해 백엔드에 남는
             # 상태(캐시·힙)를 주기적으로 비운다. 2026-12-01 실측 동시 active는 최대 2. 변수명·기본값은 v0.13.1
-            # docs/docs/configuration.md, crates/lakekeeper-storage-postgres/src/config.rs에서 확인.
+            # docs/docs/configuration.md, crates/lakekeeper-storage-postgres/src/config.rs에서 확인(#757: v0.15.1
+            # configuration.md에도 같은 이름으로 남아 있음).
             # 비용: 부하 폭주 시 연결 대기(PG_ACQUIRE_TIMEOUT 기본 5초) 후 5xx 가능. 탈출구: 값 상향 + 메모리 예산 재산정
             # (tests/test_postgres_memory_budget.py).
             - name: LAKEKEEPER__PG_READ_POOL_CONNECTIONS

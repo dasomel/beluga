@@ -13,7 +13,7 @@ source "${SCRIPT_DIR}/../scripts/common/logging.sh"
 source "${SCRIPT_DIR}/../scripts/common/cilium-endpoint.sh"
 export KUBECONFIG="${KUBECONFIG:-${SCRIPT_DIR}/../.kube/config}"
 
-PROBE_IMAGE="curlimages/curl:8.21.0@sha256:7c12af72ceb38b7432ab85e1a265cff6ae58e06f95539d539b654f2cfa64bb13"
+PROBE_IMAGE="curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93"
 LK_SVC="http://lakekeeper.lakehouse.svc.cluster.local:8181"
 PROBES=(
   "default lk-netpol-default"
