@@ -17,6 +17,12 @@ datasets:
     table: postgres.public.orders
   kafka_clickstream:
     transport: kafka.events.clickstream
+  # dbt outputs: the report prefixes the writer's catalog name (lakekeeper), and their
+  # short registry ddl_object cannot be matched by name.
+  lakekeeper.silver_shop.orders:
+    table: iceberg.silver_shop.orders
+  lakekeeper.gold_shop.daily_revenue:
+    table: iceberg.gold_shop.daily_revenue
 
 # Reviewed exceptions for unresolved (unknown) lineage. The report blanks the
 # sources of an unknown output, so by default every unresolved edge FAILS the

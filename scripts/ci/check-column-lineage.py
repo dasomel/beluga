@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts/lineage'))
+from dbt_lineage import analyze  # noqa: E402
 from sql_lineage import parse  # noqa: E402
 
 REPORT = Path('docs/generated/column-lineage.json')
@@ -16,7 +17,10 @@ REPORT = Path('docs/generated/column-lineage.json')
 
 def generate(root):
     paths = sorted(set(root.glob('gitops/**/*.sql')) | set(root.glob('sql/**/*.sql')))
-    if not paths:
+    dbt_inputs, dbt_transformations = [], []
+    if (root / 'dbt/dbt_project.yml').exists() or (root / 'dbt/models').exists():
+        dbt_inputs, dbt_transformations = analyze(root)
+    if not paths and not dbt_transformations:
         raise ValueError('no SQL input files found')
     inputs, transformations = [], []
     for path in paths:
@@ -26,7 +30,10 @@ def generate(root):
         for transformation in parse(data.decode('utf-8')):
             transformation['path'] = relative
             transformations.append(transformation)
-    return {'version': 1, 'extractor_version': 1, 'source': 'static',
+    for path in sorted(set(dbt_inputs)):
+        inputs.append({'path': path.relative_to(root).as_posix(), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
+    transformations += dbt_transformations
+    return {'version': 1, 'extractor_version': 2, 'source': 'static',
             'confidence': 'supported-syntax-with-declared-schema',
             'inputs': inputs, 'transformations': transformations}
 
@@ -45,7 +52,7 @@ def main():
             expected = args.output or root / REPORT
             if expected.read_text(encoding='utf-8') != text:
                 raise ValueError(f'stale or tampered report: {expected}; regenerate it')
-            print(f"PASS: column lineage report matches {len(report['inputs'])} SQL files, {len(report['transformations'])} transformations")
+            print(f"PASS: column lineage report matches {len(report['inputs'])} input files, {len(report['transformations'])} transformations")
         elif args.output:
             args.output.parent.mkdir(parents=True, exist_ok=True)
             args.output.write_text(text, encoding='utf-8')
