@@ -5,6 +5,7 @@ sources, narrowing and the compatibility report; no cluster or dependencies."""
 import copy
 import json
 import os
+import re
 import runpy
 import subprocess
 import sys
@@ -333,6 +334,140 @@ class BaseRefCliTest(unittest.TestCase):
                 (plain / rel).write_bytes((ROOT / rel).read_bytes())
             self.assertEqual(self.run_checker(plain).returncode, 0)
             self.assertEqual(self.run_checker(plain, ci=True).returncode, 1)
+
+
+class PolicyBreakingTest(unittest.TestCase):
+    """Base and head commits in a throwaway repo; head changes contract, registry and DDL together."""
+
+    BASE = {"user_id": "pii", "window_start": "internal"}
+    TABLE = "  - id: iceberg.lake.events_enriched"
+    run_git = BaseRefCliTest.run_git
+    make_repo = BaseRefCliTest.make_repo
+    run_checker = BaseRefCliTest.run_checker
+
+    def edit(self, repo, classes, days=90, version="1.0.0", rename=(), drop=(), change=None, registry=True):
+        contract = copy.deepcopy(GATE["load_contract"](ROOT / CONTRACT))
+        contract["version"] = version
+        contract["slaProperties"][0]["value"] = days
+        props = contract["schema"][0]["properties"]
+        for prop in props:
+            prop["classification"] = classes.get(prop["name"], "internal")
+            if prop["name"] in dict(rename):
+                prop["name"], prop["classification"] = dict(rename)[prop["name"]], "internal"
+        props[:] = [p for p in props if p["name"] not in drop]
+        if change:
+            change(contract)
+        (repo / CONTRACT).write_text(json.dumps(contract), encoding="utf-8")
+        ddl = (ROOT / DDL).read_text(encoding="utf-8")
+        text = (ROOT / GATE["REGISTRY"]).read_text(encoding="utf-8")
+        head, block = text.split(self.TABLE)
+        block, tail = block.split("\n  # D-PII-3", 1)
+        table = "pii" if any(p.get("classification") == "pii" for p in props) else "internal"
+        block = block.replace("      classification: internal\n", f"      classification: {table}\n")
+        block = block.replace("retention: P90D", f"retention: P{days}D")
+        for name, value in classes.items():
+            block = re.sub(rf"(      {name}: \{{.*classification: )internal", rf"\g<1>{value}", block)
+        for old, new in rename:
+            block = re.sub(rf"      {old}: \{{(.*classification: )\w+", rf"      {new}: {{\g<1>internal", block)
+            ddl = re.sub(rf"\b{old}\b", new, ddl)
+        for name in drop:
+            block = re.sub(rf"\n      {name}: \{{.*", "", block)
+            ddl = re.sub(rf"\n\s*{name} [A-Z]+(\(3\))?,", "", ddl)
+        (repo / DDL).write_text(ddl, encoding="utf-8")
+        if registry:
+            (repo / GATE["REGISTRY"]).write_text(head + self.TABLE + block + "\n  # D-PII-3" + tail,
+                                                 encoding="utf-8")
+
+    def check(self, base=None, **head):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.make_repo(directory, GATE["load_contract"](ROOT / CONTRACT))
+            self.edit(repo, **{"classes": self.BASE, **(base or {})})
+            self.run_git(repo, "commit", "-q", "--allow-empty", "-am", "classified base")
+            self.edit(repo, **{"classes": self.BASE, **head})
+            self.run_git(repo, "commit", "-q", "--allow-empty", "-am", "head")
+            return self.run_checker(repo, "--base-ref", "HEAD~1", ci=True)
+
+    def assert_rejected(self, result, *messages):
+        self.assertEqual(result.returncode, 1, result.stdout)
+        for message in messages:
+            self.assertIn(message, result.stderr)
+
+    def assert_passes(self, result):
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_unchanged_and_tightening_pass(self):
+        self.assert_passes(self.check())
+        self.assert_passes(self.check(classes={"user_id": "pii", "window_start": "pii"}, days=365))
+        self.assert_passes(self.check(base={"classes": {}}))
+
+    def test_downgrade_in_contract_only(self):
+        self.assert_rejected(self.check(classes={}, registry=False), "classification")
+
+    def test_downgrade_in_contract_and_registry(self):
+        for version in ("1.0.0", "2.0.0"):
+            with self.subTest(version=version):
+                self.assert_rejected(self.check(classes={}, version=version),
+                                     "policy-breaking", "column user_id classification lowered pii -> internal",
+                                     "product classification lowered", "owner")
+
+    def test_classification_removed(self):
+        def remove(contract):
+            del contract["schema"][0]["properties"][0]["classification"]
+        self.assert_rejected(self.check(change=remove), "classification")
+
+    def test_retention_shortened_and_removed(self):
+        self.assert_rejected(self.check(days=30, version="2.0.0"), "policy-breaking", "retention shortened 90d -> 30d")
+        self.assert_rejected(self.check(change=lambda c: c.pop("slaProperties")), "retention")
+
+    def test_non_comparable_retention(self):
+        def years(contract):
+            contract["slaProperties"][0].update(value=1, unit="y")
+
+        def scoped(contract):
+            contract["slaProperties"][0]["element"] = "events_enriched.event_count"
+        self.assert_rejected(self.check(base={"change": years}, days=365), "policy-breaking", "not comparable")
+        self.assert_rejected(self.check(change=scoped), "policy-breaking", "not comparable")
+
+    def test_rename_cannot_launder_a_downgrade(self):
+        for base in (self.BASE, {"user_id": "pii", "window_start": "pii"}):
+            with self.subTest(base=base):
+                result = self.check(base={"classes": base}, classes=base, version="2.0.0",
+                                    rename=(("user_id", "visitor_id"),))
+                self.assert_rejected(result, "policy-breaking", "user_id", "visitor_id")
+
+    def test_removing_a_pii_column(self):
+        both = {"user_id": "pii", "window_start": "pii"}
+        self.assert_passes(self.check(base={"classes": both}, classes=both, drop=("user_id",), version="2.0.0"))
+        self.assert_rejected(self.check(drop=("user_id",), version="2.0.0"),
+                             "policy-breaking", "product classification lowered")
+
+    def test_id_change_and_file_rename(self):
+        def new_id(contract):
+            contract["id"] = "00000000-0000-0000-0000-000000000000"
+        self.assert_rejected(self.check(classes={}, change=new_id), "policy-breaking", "lowered", "deletion")
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.make_repo(directory, GATE["load_contract"](ROOT / CONTRACT))
+            self.edit(repo, self.BASE)
+            self.run_git(repo, "commit", "-q", "-am", "classified base")
+            self.edit(repo, {}, change=new_id)
+            (repo / CONTRACT).rename(repo / "contracts/recreated.json")
+            self.run_git(repo, "add", "-A")
+            self.run_git(repo, "commit", "-q", "-m", "head")
+            env = {k: v for k, v in os.environ.items() if k != "CONTRACT_BASE_REF"}
+            result = subprocess.run([sys.executable, str(CHECKER), "--root", str(repo), "--base-ref", "HEAD~1"],
+                                    capture_output=True, text=True, check=False, env=env)
+            self.assert_rejected(result, "policy-breaking", "lowered")
+            report = json.loads((repo / GATE["REPORT"]).read_text(encoding="utf-8"))
+            self.assertTrue(any(e.get("policyBreaking") and e["result"] == "fail" for e in report["contracts"]))
+
+    def test_missing_classification_and_retention_are_named(self):
+        base = GATE["load_contract"](ROOT / CONTRACT)
+        head = copy.deepcopy(base)
+        del head["schema"][0]["properties"][0]["classification"]
+        del head["slaProperties"]
+        reasons = "; ".join(GATE["policy_breaking"](base, head))
+        self.assertIn("column user_id classification removed", reasons)
+        self.assertIn("retention removed", reasons)
 
 
 class GoldDbtContractTest(unittest.TestCase):

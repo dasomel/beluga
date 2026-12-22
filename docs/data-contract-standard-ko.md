@@ -32,7 +32,20 @@
 
 증거 등급: 계약 게이트와 그 테스트는 정적(`make validate`)이다. dbt 계약 거부는 오프라인 DuckDB 빌드로만 증명된다(`make dbt-check`; 로컬에서는 해시 3.12 잠금이 아니라 Python 3.11에 고정 버전 dbt-core 1.12.8/dbt-duckdb 1.11.1/dbt-trino 1.12.0으로 실행, CI는 해시 잠금으로 실행). **라이브 Trino 집행은 증명되지 않았다**: Airflow DAG는 고정된 `beluga-dbt` 이미지를 실행하고 그 이미지에는 이전 dbt 프로젝트가 들어 있으므로, 소유자가 승인한 이미지 재빌드와 digest 갱신(`VERSIONS.md`, DAG 고정값) 및 라이브 `tests/27-dbt-medallion.sh` 실행 전까지 라이브 빌드는 계약 없이 돈다. Iceberg 타입에 대한 dbt-trino의 타입 비교는 관측하지 않았다. `contract.enforced`이면 dbt-trino 1.12.0은 단일 CTAS 대신 `__dbt_tmp` relation에 타입이 지정된 `CREATE TABLE`과 `INSERT`로 테이블을 만든다(기본 `on_table_exists=rename`에서 라이브 Gold 테이블은 성공 뒤에만 교체된다). 이는 D-DBT-7과 다른 Iceberg 쓰기 패턴이며 라이브로 증명되지 않았다. Trino에서 계약 타입 검사는 기본 타입 이름만 비교하므로(`data_type_code_to_name`이 파라미터를 버림) DECIMAL 정밀도/스케일 변경은 dbt-trino 런타임이 아니라 CI 계약 게이트가 잡는다.
 
-아직 열려 있음: 분류 하향/보존 단축(policy-breaking) 탐지, nullable/`required`/키 변경(프로파일에 없음), 카탈로그(OpenMetadata) 및 리니지 가시성, 품질/SLA 검증, AsyncAPI 참조, 라이브(Trino) 발행 게이트 증거와 라이브 스키마 비교, 승인/상태 수명주기 검사, 신선도 동일성.
+아직 열려 있음: 보존 외 SLA 약화(신선도), policy-breaking 변경의 소유자 승인 기록, nullable/`required`/키 변경(프로파일에 없음), 카탈로그(OpenMetadata) 및 리니지 가시성, 품질/SLA 검증, AsyncAPI 참조, 라이브(Trino) 발행 게이트 증거와 라이브 스키마 비교, 승인/상태 수명주기 검사, 신선도 동일성.
+
+## 이 슬라이스에서 구현됨 (#91): policy-breaking 변경 거부
+
+`scripts/ci/check-data-contracts.py`는 `id` 또는 `beluga.registry` 대상이 같은 모든 베이스 계약과 분류·보존도 비교한다. 따라서 새 id, id 교체, 파일 재생성으로 피할 수 없다. 다음은 **버전 증가와 무관하게** 거부한다.
+
+- 컬럼 분류 삭제 또는 하향(허용되는 변경은 `internal`에서 `pii`뿐이며, 알 수 없는 분류는 fail closed);
+- 제품 분류 하향(마지막 `pii` 컬럼 삭제 포함);
+- `pii` 컬럼을 삭제하면서 더 낮은 분류의 컬럼을 추가(이름 변경과 구분할 수 없으므로 fail closed). 그런 추가 없이 `pii` 컬럼을 삭제하고 다른 `pii` 컬럼이 남으면 일반 파괴적 변경 규칙을 따른다;
+- 보존 삭제 또는 단축. 단위 `d`의 정수 값이고 나머지 항목이 같을 때만 비교하며, 그 밖의 차이(연 단위 등 다른 단위, `element`·`driver` 추가)는 "비교 불가"로, 항목이 바뀌지 않은 경우가 아니면 실패한다.
+
+**소유자 결정 필요.** 4.3은 기록된 소유자 승인을 요구하지만 기록 형식이나 위치가 정의되어 있지 않고 게이트에는 우회 수단이 없다. 소유자가 정의하기 전에는 이런 변경은 이 검사를 통과해 머지할 수 없다.
+
+한계(정적 검사만): 계약이 없는 테이블은 대상이 아니다. 두 번의 머지로 나눈 하향(컬럼 삭제 후 다른 이름으로 재추가)이나 `id`와 registry 대상이 모두 새로운 제품으로 옮긴 경우는 연결하지 못한다. 베이스가 head 자신인 실행(`main` push)은 비교할 것이 없다. 기존 컬럼 이름을 재사용한 이름 변경은 탐지하지 못한다.
 
 ## 1. 목적과 이슈 매핑
 
