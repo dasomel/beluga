@@ -359,14 +359,85 @@ def check_links(contract, root, label):
 # D7: `narrowed` names the type changes that lose range (BIGINT->INTEGER; a DECIMAL
 # with fewer total, fractional or integer digits); every other type change, widening
 # included, is `retyped`. Both are breaking: Iceberg type promotion is not assumed safe
-# for consumers until an owner rule says so. Policy-breaking changes (classification
-# lowered, retention shortened) and nullable/required/key changes are not modelled.
+# for consumers until an owner rule says so. Policy-breaking changes are checked apart
+# (policy_breaking); nullable/required/key changes and SLA weakening are not modelled.
 def columns_of(contract):
     cols = {}
     for obj in contract.get("schema") or []:
         for prop in obj.get("properties") or []:
             cols[prop["name"]] = (prop["physicalType"], prop["logicalType"])
     return cols
+
+
+# --- policy-breaking changes against the base (proposal 4.3) ---------------
+# D9: the standard rejects these without a recorded owner approval and defines no
+# record for one, so they are rejected outright; no version bump permits them. Only
+# `internal` -> `pii` and a numerically longer day retention are accepted as changes;
+# unknown classes and retention forms that cannot be compared fail closed.
+def property_classes(contract):
+    return {prop["name"]: prop.get("classification")
+            for obj in contract.get("schema") or [] for prop in obj.get("properties") or []}
+
+
+def retention_entries(contract):
+    return [p for p in contract.get("slaProperties") or []
+            if isinstance(p, dict) and p.get("property") == "retention"]
+
+
+def policy_breaking(base, new):
+    """Reasons why the change from base to new weakens classification or retention."""
+    old, cur, reasons = property_classes(base), property_classes(new), []
+    added = sorted(set(cur) - set(old))
+    for name, before in sorted(old.items()):
+        if before is None:
+            continue
+        if name in cur:
+            after = cur[name]
+            if after is None:
+                reasons.append(f"column {name} classification removed (was {before})")
+            elif after != before and (before, after) != ("internal", "pii"):
+                reasons.append(f"column {name} classification lowered {before} -> {after}")
+        elif before != "internal":
+            # A rename cannot be told from a removal plus an addition: fail closed.
+            lower = [n for n in added if cur[n] != before]
+            if lower:
+                reasons.append(f"column {name} ({before}) removed while {lower} added with a lower "
+                               "classification (possible rename)")
+    # The product classification is derived: anything above internal in any column.
+    if set(old.values()) - {None, "internal"} and not set(cur.values()) - {None, "internal"}:
+        reasons.append("product classification lowered: no column above internal remains")
+    before_sla, after_sla = retention_entries(base), retention_entries(new)
+    if before_sla and before_sla != after_sla:
+        if not after_sla:
+            reasons.append("retention removed")
+        else:
+            entries = before_sla + after_sla
+            comparable = (len(entries) == 2 and all(type(e.get("value")) is int and e.get("unit") == "d"
+                                                    for e in entries)
+                          and len({json.dumps({k: v for k, v in e.items() if k != "value"}, sort_keys=True)
+                                   for e in entries}) == 1)
+            if not comparable:
+                reasons.append(f"retention not comparable (only day values compare): base={before_sla}; "
+                               f"contract={after_sla}")
+            elif after_sla[0]["value"] < before_sla[0]["value"]:
+                reasons.append(f"retention shortened {before_sla[0]['value']}d -> {after_sla[0]['value']}d")
+    return reasons
+
+
+def policy_violations(rel, contract, ref, bases):
+    """Compare with every base contract sharing id or registry target (the product), so a new id,
+    a swapped id or a re-created file cannot launder a downgrade."""
+    errors = []
+    for base_rel, old in bases:
+        target = contract_registry_id(old)
+        if old["id"] == contract["id"] or (target is not None and target == contract_registry_id(contract)):
+            reasons = policy_breaking(old, contract)
+            if reasons:
+                errors.append(
+                    f"{rel}: policy-breaking change vs {ref}:{base_rel}: {'; '.join(reasons)}. Rejected: "
+                    "docs/data-contract-standard.md 4.3 requires a recorded owner approval and no approval "
+                    "record is defined, so an owner decision is needed (a version bump does not permit it)")
+    return errors
 
 
 def version_tuple(contract):
@@ -502,21 +573,25 @@ def check_repository(root, ref, report_path=None):
         require(old["id"] not in old_by_id, f"base {ref}: duplicate contract id {old['id']!r}")
         old_by_id[old["id"]] = (rel, old)
     entries, errors = [], []
+    bases = list(old_by_id.values())
     for rel, contract in current.items():
+        policy = policy_violations(rel, contract, ref, bases)
+        errors.extend(policy)
         if contract["id"] not in old_by_id:
             entries.append({"path": rel, "id": contract["id"], "name": contract["name"], "class": "new",
                             "basePath": None, "baseVersion": None,
                             "version": contract["version"], "added": sorted(columns_of(contract)),
-                            "removed": [], "retyped": [], "narrowed": [], "result": "pass"})
+                            "removed": [], "retyped": [], "narrowed": [], "policyBreaking": policy,
+                            "result": "fail" if policy else "pass"})
             notes.append(f"{rel}: new contract (id absent on {ref})")
             continue
         base_rel, old = old_by_id.pop(contract["id"])
         entry = {"path": rel, "id": contract["id"], "name": contract["name"], "basePath": base_rel,
-                 **compat_report(old, contract)}
+                 **compat_report(old, contract), "policyBreaking": policy}
         moved = f" (moved from {base_rel})" if base_rel != rel else ""
         try:
             check_compat(old, contract, rel + moved, entry)
-            entry["result"] = "pass"
+            entry["result"] = "fail" if policy else "pass"
             notes.append(f"{rel}: {entry['class']} vs {ref}{moved}")
         except ValueError as exc:
             entry["result"], entry["error"] = "fail", str(exc)

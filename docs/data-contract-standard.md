@@ -33,7 +33,20 @@ Related: [`medallion-architecture.md`](medallion-architecture.md) (section 5.1 s
 
 Evidence levels: the contract gate and its tests are static (`make validate`). The dbt contract rejection is proven only by an offline DuckDB build (`make dbt-check`; locally run with the pinned dbt-core 1.12.8/dbt-duckdb 1.11.1/dbt-trino 1.12.0 on Python 3.11, not the hashed 3.12 lock; CI runs the hashed lock). **Live Trino enforcement is unproven**: the Airflow DAG runs the pinned `beluga-dbt` image, which still holds the previous dbt project, so live builds keep running without the contract until an owner-approved image rebuild and digest bump (`VERSIONS.md`, DAG pin), followed by a live `tests/27-dbt-medallion.sh` run. dbt-trino's type comparison against Iceberg types has not been observed. With `contract.enforced`, dbt-trino 1.12.0 builds the table as a typed `CREATE TABLE` plus `INSERT` on the `__dbt_tmp` relation instead of one CTAS (with the default `on_table_exists=rename` the live Gold table is only swapped after success), a different Iceberg write pattern from D-DBT-7 that is unproven live. On Trino the contract type check compares base type names only (`data_type_code_to_name` drops the parameters), so a DECIMAL precision or scale change is caught by the CI contract gate, not by dbt-trino at runtime.
 
-Still open: classification-lowered/retention-shortened (policy-breaking) detection, nullable/`required`/key changes (not in the profile), catalog (OpenMetadata) and lineage visibility, quality/SLA validation, AsyncAPI references, live (Trino) publication gate evidence and a live-schema comparison, approval/status-lifecycle checks, and freshness equality.
+Still open: SLA weakening other than retention (freshness), an owner approval record for policy-breaking changes, nullable/`required`/key changes (not in the profile), catalog (OpenMetadata) and lineage visibility, quality/SLA validation, AsyncAPI references, live (Trino) publication gate evidence and a live-schema comparison, approval/status-lifecycle checks, and freshness equality.
+
+## Implemented in this slice (#91): policy-breaking changes are rejected
+
+`scripts/ci/check-data-contracts.py` also compares classification and retention with every base contract that has the same `id` or the same `beluga.registry` target, so a new id, a swapped id or a re-created file does not avoid it. It rejects, **whatever the version bump**:
+
+- a column classification removed or lowered (the only accepted change is `internal` to `pii`; unknown classes fail closed);
+- the product classification lowered, including by dropping the last `pii` column;
+- a `pii` column removed while a column with a lower classification is added (a rename cannot be told apart, so it fails closed). Removing a `pii` column with no such addition, while another `pii` column remains, follows the normal breaking-change rule;
+- retention removed or shortened. Only integer values with unit `d` and otherwise identical entries are compared; any other difference (another unit such as years, an added `element` or `driver`) is "not comparable" and fails unless the entry is unchanged.
+
+**Open owner decision.** Section 4.3 requires a recorded owner approval, but no record format or place is defined, and the gate has no bypass: such a change cannot merge through this check until the owner defines one.
+
+Limits (static only): tables without a contract are not covered; a downgrade split over two merged changes (remove the column, add it again under another name) or moved to a product with both a new `id` and a new registry target is not linked; a run whose base is the head itself (a push to `main`) compares nothing; renames that reuse an existing column name are not detected.
 
 ## 1. Purpose and issue mapping
 
