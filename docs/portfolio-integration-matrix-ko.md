@@ -45,7 +45,7 @@ Beluga 열 = 이 저장소가 오늘 실제로 배포하거나 문서화한 것.
 | 7 | 관리 컨트롤 서피스 | `manager/`, `.openforge/status.json` (`policy-compiler` 역량) | beluga `manager/` (저장소 내; 별도 `beluga-manager` 레지스트리 항목은 `dasomel/openforge`에서 폐기 진행 중) | 서피스가 사용 | `supported` |
 | 8 | 클러스터 라이프사이클: k3s, Cilium, MetalLB, ArgoCD 부트스트랩 | `scripts/cluster/`, `scripts/gitops/01-argocd-bootstrap.sh`, `scripts/up.sh` | narwhal (`kubernetes-platform-control-plane`) | 독립 자체 부트스트랩, 아래 D1 | `not-applicable` (peer, ADR-0003 Q1) |
 | 9 | ID 공급자·SSO (Keycloak) | `gitops/charts/beluga-platform/templates/keycloak.yaml`, 설계 D13 | narwhal (플랫폼 보안 범위) / upstream Keycloak | 데이터 플랫폼 realm용 자체 호스팅, 아래 D2 | `partial` |
-| 10 | API 게이트웨이 (APISIX + etcd) | `apisix-gateway.yaml`, 설계 D11 | narwhal (플랫폼 범위) / upstream APISIX | 자체 호스팅, 아래 D3 | `partial` |
+| 10 | API 게이트웨이 (APISIX standalone + Ingress Controller) | `apisix-gateway.yaml`, 설계 D11 | narwhal (플랫폼 범위) / upstream APISIX | 자체 호스팅, 아래 D3 | `partial` |
 | 11 | 인증서 (cert-manager, 내부 CA) | `internal-ca-distribution.yaml`, `openldap.yaml` | narwhal (플랫폼 보안 범위) / upstream cert-manager | upstream 직접 사용 | `partial` |
 | 12 | 메트릭·로그·트레이스 | `VERSIONS.md`에 Prometheus Stack 기재, `platform-services.yaml`에 `grafana-external` Service 껍데기만 존재, `docs/platform-asset-inventory.md`에 Prometheus/Loki/Tempo 워크로드 없음 | narwhal (관측성 범위) | 배포된 것 없음 | `unavailable` |
 | 13 | PostgreSQL (CNPG)과 오브젝트 스토리지 백업 | `02-cnpg.yaml`, `scripts/ci/check-postgres-backup-config.py` | upstream CloudNativePG; 백업 설정은 beluga 소유 | 데이터 플랫폼 백업 소유 | `supported` |

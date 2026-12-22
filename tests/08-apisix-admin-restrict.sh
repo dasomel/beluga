@@ -33,7 +33,7 @@ trap 'kubectl -n "${PROBE_NS}" delete pod "${PROBE_POD}" --ignore-not-found --wa
 # 라벨 beluga-test=08은 어떤 Service/NetworkPolicy도 선택하지 않는다(default 네임스페이스 신원은 그대로).
 kubectl -n "${PROBE_NS}" run "${PROBE_POD}" --restart=Never \
   --image=curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93 --labels="beluga-test=08" \
-  --command -- sh -c "curl -s --max-time 8 -o /dev/null -w '%{http_code}' http://apisix-admin.platform-system.svc.cluster.local:9180/apisix/admin/routes; echo \" rc=\$?\"" >/dev/null
+  --command -- sh -c "curl -s --max-time 8 -o /dev/null -w '%{http_code}' http://apisix-admin.platform-system.svc.cluster.local:9180/apisix/admin/configs; echo \" rc=\$?\"" >/dev/null
 
 PHASE=""
 for _ in $(seq 1 30); do

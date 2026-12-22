@@ -575,8 +575,8 @@ def self_test_network(docs):
         )['spec']['endpointSelector']['matchExpressions'][0]['values'].append('argocd-repo-server'))
     ps_api = 'platform-system-kube-apiserver-egress'
     if any(d['kind'] == 'CiliumNetworkPolicy' and d['metadata']['name'] == ps_api for d in docs):
-        # The gateway data plane and etcd must never gain API access through the shared selector.
-        for extra in ('apisix', 'apisix-etcd'):
+        # The gateway data plane must never gain API access (etcd left in #757) through the shared selector.
+        for extra in ('apisix',):
             mutations.append(lambda d, e=extra: next(
                 r for r in d if r['kind'] == 'CiliumNetworkPolicy' and r['metadata']['name'] == ps_api
             )['spec']['endpointSelector']['matchExpressions'][0]['values'].append(e))

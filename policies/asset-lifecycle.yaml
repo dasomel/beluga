@@ -55,13 +55,19 @@ components:
     eol_date: null
     eol_source: "https://github.com/apache/apisix/blob/master/SECURITY.md"
     owner: "Platform owner"
-    note: "SECURITY.md follows the ASF disclosure policy and names no supported release lines; no EOL page found. Pin 3.17.0, latest 3.21.0."
+    note: "SECURITY.md follows the ASF disclosure policy and names no supported release lines; no EOL page found. Pin 3.21.0, latest 3.21.0 (#757)."
   - component: "APISIX Ingress Controller"
     support_status: unknown
     eol_date: null
     eol_source: "https://github.com/apache/apisix-ingress-controller/blob/master/SECURITY.md"
     owner: "Platform owner"
-    note: "SECURITY.md names no supported release lines; no EOL page found. Pin 1.8.0, latest 2.2.0."
+    note: "SECURITY.md names no supported release lines; no EOL page found. Pin 2.2.0, latest 2.2.0 (#757)."
+  - component: "APISIX ADC (Ingress Controller 사이드카)"
+    support_status: unknown
+    eol_date: null
+    eol_source: "https://github.com/api7/adc/releases"
+    owner: "Platform owner"
+    note: "The releases page states no supported versions or EOL dates. Pin 0.27.1, the version the 2.2.0 controller is built and tested against (controller Makefile ADC_VERSION); newer ADC releases exist but are paired with later controller charts (#757)."
   - component: "Beluga Flink"
     support_status: unknown
     eol_date: null
@@ -92,12 +98,6 @@ components:
     eol_source: "https://debezium.io/releases/"
     owner: "Component owner"
     note: "The releases page states no support window or EOL date. Pin 3.7.1.Final; 3.8.0.Final (2026-12-17) was inside the D4 14-day cooling window on 2026-12-22."
-  - component: "etcd (APISIX용)"
-    support_status: supported
-    eol_date: null
-    eol_source: "https://etcd.io/docs/v3.7/op-guide/versioning/"
-    owner: "Platform owner"
-    note: "The etcd project maintains the current release and the two previous minors (v3.7 current, so v3.6 and v3.5 supported); v3.5 goes out of support when v3.8 is released, no date given."
   - component: "Grafana"
     support_status: supported
     eol_date: "2027-07-20"

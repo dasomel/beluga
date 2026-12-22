@@ -24,7 +24,7 @@ License column — is the Single Source of Truth at VERSIONS.md, not
 duplicated here. CI enforces approved license names from the machine-readable
 policy at `policies/license-policy.yaml`. The large majority are Apache License 2.0 (Kubernetes,
 Cilium, ArgoCD, Trino, Airflow, Superset, Keycloak, OPA, OpenFGA,
-OpenMetadata, OpenSearch, APISIX, etcd, and others). Exceptions worth
+OpenMetadata, OpenSearch, APISIX, and others). Exceptions worth
 naming directly:
 
 - OpenLDAP server binary — OpenLDAP Public License, Version 2.8 (the

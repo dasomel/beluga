@@ -827,15 +827,17 @@ helm upgrade --install flink-kubernetes-operator "${FETCH_DIR}/flink-kubernetes-
   --namespace streaming \
   --set webhook.create=false
 
-# 4. APISIX Ingress Controller CRDs — 컨트롤러 버전 태그(v1.8.0)의 전체 세트
-# master 브랜치는 이미 2.x(ADC 개편) 라인이라 1.8.0과 불일치하고, 일부만 설치하면
-# 컨트롤러 informer가 없는 CRD를 watch하다 캐시 sync에 영원히 실패해 라우트가
-# 하나도 반영되지 않는다 (라우트 0개·전 도메인 404로 실측)
-log_info "Installing APISIX Ingress Controller CRDs (full set, v1.8.0)..."
-APISIX_CRD_BASE="https://raw.githubusercontent.com/apache/apisix-ingress-controller/v1.8.0/samples/deploy/crd/v1"
-for crd in ApisixRoute ApisixUpstream ApisixTls ApisixClusterConfig ApisixConsumer ApisixGlobalRule ApisixPluginConfig; do
-  fetch_verified "${APISIX_CRD_BASE}/${crd}.yaml" "${FETCH_DIR}/${crd}.yaml"
-  kubectl apply -f "${FETCH_DIR}/${crd}.yaml"
+# 4. APISIX Ingress Controller CRDs — 컨트롤러 버전 태그(2.2.0)의 config/crd/bases 전체 세트(#757)
+# 2.x 컨트롤러는 ApisixRoute/Upstream/Tls/GlobalRule 외에도 GatewayProxy·ApisixPluginConfig·
+# BackendTrafficPolicy·HTTPRoutePolicy 등을 무조건 watch한다. 일부만 설치하면 1.x 때와 같이
+# informer 캐시 sync가 끝나지 않아 라우트가 하나도 반영되지 않는다 (1.8.0 시절 라우트 0개·전 도메인 404로 실측).
+# 차트(beluga-platform)의 GatewayProxy·IngressClass·Apisix* 리소스보다 먼저 있어야 한다.
+log_info "Installing APISIX Ingress Controller CRDs (full set, 2.2.0)..."
+APISIX_CRD_BASE="https://raw.githubusercontent.com/apache/apisix-ingress-controller/2.2.0/config/crd/bases"
+for crd in apisixroutes apisixupstreams apisixtlses apisixglobalrules apisixpluginconfigs apisixconsumers \
+  gatewayproxies backendtrafficpolicies httproutepolicies pluginconfigs consumers l4routepolicies; do
+  fetch_verified "${APISIX_CRD_BASE}/apisix.apache.org_${crd}.yaml" "${FETCH_DIR}/apisix.apache.org_${crd}.yaml"
+  kubectl apply --server-side --force-conflicts -f "${FETCH_DIR}/apisix.apache.org_${crd}.yaml"
 done
 
 log_info "Waiting for operators to become ready (webhook race 방지 — sleep 금지)..."
