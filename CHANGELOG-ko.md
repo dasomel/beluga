@@ -11,6 +11,31 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
+이 릴리스는 k3s(v1.36.7+k3s1)를 포함해 배포된 모든 컴포넌트를 갱신하고 게이트웨이의 데이터 저장소를 교체한다(#757). 라이브
+증거는 커밋 `b61f4d35`에서 처음부터 구축하고 검증 중 만든 수정을 거쳐 `4956fb4b`로 동기화한 4노드 Vagrant 클러스터 한 대에서
+나왔다. 기존 클러스터의 제자리 업그레이드는 시험하지 않았다.
+
+### 업그레이드 주의사항
+
+- **Flink operator CRD:** Helm은 `crds/`를 갱신하지 않는다. 기존 클러스터는 operator가 1.15.0에서 올라가기 전에 1.16.1 CRD를
+  직접 적용해야 한다(새 설치는 해당 없음).
+- **Flink 잡:** `flink-sql-submit`은 파이프라인 잡이 활성이면 제출을 건너뛰므로, 기존 클러스터는 새 카탈로그 옵션
+  (`token-exchange-enabled=false`)이 적용되도록 실행 중인 Flink 잡을 한 번 취소해야 한다.
+- **PostgreSQL 18:** 이미지 변경은 새 설치에 적용된다. 재구축 전 클러스터에서는 CNPG 제자리 메이저 업그레이드(PG17→PG18) 잡이
+  `Error`로 끝났다. 시험 없이 제자리 업그레이드에 의존하지 않는다.
+- **게이트웨이:** APISIX는 etcd 없이 standalone으로 동작하며, APISIX 재시작 뒤 라우트는 약 1분 안에 돌아온다.
+
+### 알려진 한계
+
+- Airflow 컨테이너가 이전보다 메모리를 더 쓴다(limit 3072Mi, 유휴 1.5GiB, 피크 2.39GiB 실측). 증가 원인은 증명되지 않았고
+  request(1024Mi)가 실사용보다 낮아 노드 메모리 압박 시 먼저 축출될 수 있다.
+- 매일 다시 push되는 업스트림 태그(Debezium)의 digest 고정은 레지스트리에서 사라질 수 있다(#777).
+- Grafana가 정상인데도 Grafana 13 시작 시 SQLite 로그 두 줄 때문에 `tests/46-platform-system-netpol.sh`가 실패한다(#776).
+- 이번 릴리스에서 실행하지 않은 것: PostgreSQL 복구 훈련(`tests/34`, worker 메모리 게이트가 거부: worker-1 88%), 수동 UI 호환성
+  확인, `tests/25`의 PR 단계(GitHub App Secret 없음).
+
 ### Added
 
 - **ingest:** Rust로 작성한 data.go.kr Open API 추출기(#77). 새 Cargo 워크스페이스 `tools/`에 크레이트 `tools/datagokr`(라이브러리와 CLI `datagokr fetch|parse`)를 두고 `Cargo.lock`을 커밋했으며, 툴체인은 `tools/rust-toolchain.toml`에서 1.100.1로 고정한다. dasomel/egovframe-boot-starter-opendata(Apache-2.0)의 응답 처리를 이식했다. JSON과 XML 엔벌로프를 파싱하며, Java 스타터가 읽지 못하는 XML `OpenAPI_ServiceResponse` 오류 엔벌로프도 읽고 DOCTYPE은 거부한다. items(배열, 단일 객체, `""`, 누락)를 정규화하고, 결과 코드를 Ok / Retryable(`04 05 22`와 Java가 재시도하지 않는 HTTP 429·5xx) / Fail / Quarantine(`03` NODATA, 코드 누락, 엔벌로프가 아닌 본문)으로 분류한다. 페이지 번호 페이지네이션은 `totalCount`로 계획하고 최대 페이지 가드를 두며, 일관되지 않은 페이지는 격리한다. 토큰 버킷 속도 제한, `Retry-After`를 따르는 유한 재시도, 시도별 타임아웃과 실행 데드라인을 갖췄다. `serviceKey`는 환경 변수나 파일에서만 읽고 argv에서는 받지 않는다. 포털의 인코딩/디코딩 두 형태를 정규화해 키를 정확히 한 번만 인코딩하며, `Debug` 출력·오류·로그 URL·격리된 본문에서 키를 가린다(그대로, 두 16진 대소문자의 `%HH`, `%25HH`, JSON `\/`, 공백으로 쓴 `+`; `\uXXXX`와 키 일부는 제외). 전송 계층은 rustls(ring)와 OS 신뢰 저장소를 쓰는 ureq로, OpenSSL·환경 변수 프록시·리다이렉트·압축 해제가 없고 본문 크기 상한이 있다. 페이지별 항목·노드·컨테이너 상한(`--max-items-per-page`, 기본 10,000)으로 최대 메모리를 약 90 MiB 미만으로 유지하고, 출력은 `O_EXCL` 임시 파일에 써서 이름을 바꾸기 전에 fsync한다. 잠긴 크레이트는 모두 14일 이상 지났다(D4, 2026-12-21 crates.io API로 확인, `quick-xml`은 0.42.0으로 낮춤). `make tools-check`(fmt, clippy `-D warnings`, `cargo test --locked --offline`: 테스트 77개로, 픽스처 테스트, 127.0.0.1 서버를 상대로 한 CLI 테스트, 잠긴 패키지 57개 전체에 대한 의존성 라이선스 허용 목록 검사를 포함)는 `make validate` 밖의 새 CI 잡 `tools`에서 실행된다. 이 잡의 Harden-Runner 허용 목록에는 `index.crates.io`, `static.crates.io`, `static.rust-lang.org`가 추가된다. Dependabot이 `/tools`의 `cargo`를 다룬다. data.go.kr 라이브 호출은 하지 않았다. `apis.data.go.kr`로의 egress, 자격 증명 Secret, 러너 이미지, DAG 연결은 오너 결정으로 남는다(`docs/source-onboarding-and-intake-ko.md` 4.3.5).
@@ -457,6 +482,7 @@
 개발 중 발견·수정한 결함의 상세하고 날짜별인 기록은
 [docs/mistakes-log.md](docs/mistakes-log.md)를 참고한다.
 
-[Unreleased]: https://github.com/dasomel/beluga/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/dasomel/beluga/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/dasomel/beluga/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/dasomel/beluga/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/dasomel/beluga/releases/tag/v0.1.0
