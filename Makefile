@@ -1,6 +1,6 @@
 # Beluga Data Platform Makefile
 
-.PHONY: up down status test test-agent test-qa-report dbt-check lint validate drift-live clean help release-evidence release-evidence-verify release-evidence-dryrun release-preflight acceptance-report
+.PHONY: up down status test test-agent test-qa-report dbt-check lint validate drift-live clean help release-evidence release-evidence-verify release-evidence-dryrun release-preflight release-pull-check acceptance-report
 
 help:
 	@echo "Beluga Data Platform Helper Targets:"
@@ -17,6 +17,7 @@ help:
 	@echo "  make drift-live - 라이브 클러스터 GitOps drift 읽기 전용 점검 (KUBECONFIG 필요, Issue #39; validate에 포함되지 않음)"
 	@echo "  make release-preflight - 릴리스 사전 점검: validate + RELEASE_REV 대비 라이브 drift (프로모션 전=현재 배포된 SHA, 동기화 후=릴리스 SHA; KUBECONFIG 필수, Issue #39 T7)"
 	@echo "  make acceptance-report - 릴리스 인수 실행·보고서: run-all 매트릭스 항목을 하나씩 실행해 로그·results.json·qa-input.json·qa-report.md 생성 (RELEASE_REV, KUBECONFIG 필수; PREFLIGHT_META 생략 시 release-preflight가 not-run=fail이라 항상 exit 1, Issue #23)"
+	@echo "  make release-pull-check - 릴리스 직전: 모든 digest 고정 이미지가 레지스트리에 남아 있는지 확인 (네트워크 필요, CI 미포함, Issue #777)"
 	@echo "  make tools-check - tools/ Rust 워크스페이스 fmt·clippy·test·의존성 라이선스·골든 벡터 (cargo·crates.io·python3 필요, Issue #77/#44; validate에 포함되지 않음)"
 	@echo "  make clean      - 임시 파일 및 Kubeconfig 캐시 삭제"
 
@@ -208,6 +209,8 @@ validate:
 	python3 tests/test_live_drift.py
 	@echo "Running release preflight wrapper offline unit tests (Issue #39 T7)..."
 	python3 tests/test_release_preflight.py
+	@echo "Running release pull check offline unit tests (Issue #777)..."
+	python3 tests/test_release_pull_check.py
 	@echo "Running release acceptance runner offline unit tests (Issue #23)..."
 	python3 tests/test_acceptance_run.py
 	@echo "Checking Manager live RBAC against workload adapter targets..."
@@ -341,6 +344,11 @@ drift-live:
 export PREFLIGHT_OUT ?= dist/preflight
 release-preflight:
 	python3 scripts/release/preflight.py --rev "$$RELEASE_REV" --out-dir "$$PREFLIGHT_OUT"
+
+# Issue #777: asks the public registries whether every digest pin still has its manifest. Network-dependent by
+# design, so it is a release step (RELEASING.md) and never part of validate or CI.
+release-pull-check:
+	python3 scripts/release/pull_check.py
 
 # Issue #23 criterion 5: release acceptance run + report. Preconditions as release-preflight (40-hex RELEASE_REV,
 # KUBECONFIG set, clean tree at HEAD == RELEASE_REV), then every matrix entry invoked by tests/run-all.sh runs one by
