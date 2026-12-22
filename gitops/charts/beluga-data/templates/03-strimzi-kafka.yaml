@@ -364,7 +364,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: connect
-          image: quay.io/debezium/connect:3.7.1.Final@sha256:d7b1d4a984bee6b903916be3d2d5a047586086660aa6b6042997ba4a2254caa8  # #757: 2026-12-22 레지스트리 인덱스로 amd64+arm64 확인 (3.7 진입점은 3.6과 동일, 베이스 Kafka 4.3.1)
+          image: quay.io/debezium/connect:3.7.1.Final@sha256:6b01dc3956be6a8c5d1136b9f8e3c51e8212a728bdfddbbab3e1a7a46405ad33  # #757: 2026-12-22 재구축 시 d7b1…이 레지스트리에서 사라져(404) 같은 날 인덱스 6b01…(amd64+arm64)로 재고정 확인 (3.7 진입점은 3.6과 동일, 베이스 Kafka 4.3.1)
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
