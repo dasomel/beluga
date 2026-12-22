@@ -14,6 +14,10 @@ SOURCES = "dbt/models/sources.yml"
 FLINK = "gitops/charts/beluga-data/files/flink-sql"
 SINK = f"{FLINK}/cdc_orders.sql"
 SHOP = "gitops/charts/beluga-data/files/shop-schema.sql"
+JOBS = "gitops/charts/beluga-data/templates/14-flink-jobs.yaml"
+STATUS = "    status VARCHAR(20) NOT NULL,\n"
+AMOUNT = "CAST(total_amount AS DECIMAL(10, 2)),"
+UPDATED = "CAST(REPLACE(REPLACE(updated_at, 'T', ' '), 'Z', '') AS TIMESTAMP(3))"
 
 # (name, file, old, new, expected diagnostic). `old` must occur exactly once.
 TAMPERED = [
@@ -68,6 +72,38 @@ TAMPERED = [
     ("postgres unknown type", SHOP, "status VARCHAR(20) NOT NULL", "status order_state NOT NULL", "unsupported"),
     ("postgres alter", SHOP, "ALTER TABLE orders REPLICA IDENTITY FULL;",
      "ALTER TABLE orders REPLICA IDENTITY FULL;\nALTER TABLE orders DROP COLUMN status;", "unsupported statement"),
+    # H1: array and other trailing type syntax
+    ("postgres varchar array", SHOP, STATUS, "    status VARCHAR(20)[] NOT NULL,\n", "unsupported"),
+    ("postgres ARRAY keyword", SHOP, STATUS, "    status VARCHAR(20) ARRAY NOT NULL,\n", "unsupported"),
+    ("postgres decimal array", SHOP, "DECIMAL(10, 2) NOT NULL", "DECIMAL(10, 2)[] NOT NULL", "unsupported"),
+    ("postgres int array", SHOP, "customer_id INT REFERENCES", "customer_id INT[] REFERENCES", "unsupported"),
+    ("postgres unknown constraint", SHOP, STATUS, "    status VARCHAR(20) COLLATE \"C\" NOT NULL,\n", "unsupported"),
+    # H2: table tail
+    ("postgres inherits", SHOP, "CURRENT_TIMESTAMP\n);\n\n-- D-WAL-2",
+     "CURRENT_TIMESTAMP\n) INHERITS (cdc_heartbeat);\n\n-- D-WAL-2", "unsupported CREATE TABLE"),
+    # M3: INSERT expressions
+    ("insert narrowing cast", SINK, AMOUNT, "CAST(total_amount AS DECIMAL(10, 0)),", "unsupported INSERT expression"),
+    ("insert arithmetic", SINK, "SELECT\n    order_id,", "SELECT\n    order_id + 1,", "unsupported INSERT expression"),
+    ("insert nullif", SINK, "    status,\n    CAST", "    NULLIF(status, 'x'),\n    CAST", "unsupported INSERT expression"),
+    ("insert uncast string", SINK, AMOUNT, "total_amount,", "unsupported INSERT expression"),
+    ("insert other replace", SINK, UPDATED, "CAST(REPLACE(updated_at, 'T', ' ') AS TIMESTAMP(3))",
+     "unsupported INSERT expression"),
+    ("insert filtered", SINK, "FROM cdc_orders_source;", "FROM cdc_orders_source WHERE order_id > 0;",
+     "unsupported INSERT"),
+    # L4: CDC source types and format
+    ("source column type", SINK, "    status STRING,\n    updated_at STRING,",
+     "    status INT,\n    updated_at STRING,", "CDC source type"),
+    ("source format", SINK, "'format' = 'debezium-json'", "'format' = 'json'", "debezium-json"),
+    # L5: case-only renames (Flink identifiers are case sensitive)
+    ("source column case", SINK, "    status STRING,\n    updated_at STRING,",
+     "    Status STRING,\n    updated_at STRING,", "lower-case"),
+    ("sink column case", SINK, "    updated_at TIMESTAMP(3),\n", "    Updated_At TIMESTAMP(3),\n", "lower-case"),
+    # L6: nested comments differ between PostgreSQL and this tokenizer
+    ("postgres block comment", SHOP, "-- Seed Data", "/* /* nested */ Seed Data */", "block comment"),
+    # L7: only the files the chart ships count
+    ("sink file not shipped", JOBS, '"cdc_orders" ', "", "exactly one CREATE TABLE"),
+    ("shipped file missing", JOBS, '"cdc_orders" ', '"cdc_orders" "gone" ', "gone.sql"),
+    ("unreadable ship list", JOBS, 'range $file := list ', 'range $file := .Values.files ', "file list"),
 ]
 
 
@@ -80,6 +116,8 @@ class DbtSourceDriftTests(unittest.TestCase):
         shutil.copytree(ROOT / "dbt/models", root / "dbt/models")
         shutil.copytree(ROOT / FLINK, root / FLINK)
         shutil.copy(ROOT / SHOP, root / SHOP)
+        (root / JOBS).parent.mkdir(parents=True)
+        shutil.copy(ROOT / JOBS, root / JOBS)
 
     def assert_fails(self, root, expected):
         result = self.run_check(root)
@@ -108,17 +146,27 @@ class DbtSourceDriftTests(unittest.TestCase):
         ddl = "CREATE TABLE lakekeeper.lake.orders (order_id INT);\n"
         extra = "version: 2\nsources:\n  - name: other\n    tables: [{name: t}]\n"
         for name, path, content, expected in (
-            ("second sink DDL", f"{FLINK}/again.sql", ddl, "exactly one CREATE TABLE"),
+            ("second sink DDL", f"{FLINK}/events_sessionization.sql", ddl, "exactly one CREATE TABLE"),
             ("sources in another file", "dbt/models/more.yml", extra, "sources.yml"),
         ):
             with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 self.prepare(root)
-                (root / path).write_text(content, encoding="utf-8")
+                target = root / path
+                before = target.read_text(encoding="utf-8") if target.exists() else ""
+                target.write_text(before + content, encoding="utf-8")
                 self.assert_fails(root, expected)
 
+    def test_unshipped_sql_is_ignored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.prepare(root)
+            (root / FLINK / "scratch.sql").write_text("CREATE TABLE lakekeeper.lake.orders (x INT);\n")
+            result = self.run_check(root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_missing_input_fails_closed(self):
-        for path in (SOURCES, SINK, SHOP):
+        for path in (SOURCES, SINK, SHOP, JOBS):
             with self.subTest(path=path), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 self.prepare(root)

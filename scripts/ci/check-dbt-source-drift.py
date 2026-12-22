@@ -2,8 +2,16 @@
 """Fail when dbt source columns/types drift from the committed definitions that produce them.
 
 Chain per source table (Issue #71, #91): dbt/models sources.yml -> Flink Iceberg sink DDL ->
-the sink's INSERT -> its Debezium Kafka source -> PostgreSQL DDL. Check only: it never writes
-sources.yml. Anything it cannot parse or map fails. Static: the live catalog is not read.
+the sink's INSERT -> its Debezium Kafka source -> PostgreSQL DDL. Only the SQL files that
+14-flink-jobs.yaml ships are read. Check only: it never writes sources.yml. Anything on this
+chain that it cannot parse or map fails.
+
+Not checked (static, committed text only):
+- the live Trino/Iceberg schema, including a table that predates the DDL (IF NOT EXISTS);
+- writers of the table outside the shipped Flink SQL (Trino, dbt, DAGs, manual SQL) and SQL
+  that alters the PostgreSQL table outside shop-schema.sql;
+- the Debezium wire encoding (e.g. decimal.handling.mode) behind the STRING source columns;
+- nullability, keys and constraints.
 """
 
 import argparse
@@ -19,10 +27,15 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/lineage"))
-from sql_lineage import closing, name, object_name, parse, split, tokens  # noqa: E402
+from sql_lineage import TOKEN, closing, name, object_name, parse, split, tokens  # noqa: E402
 
 SOURCES = Path("dbt/models/sources.yml")
 FLINK_SQL = Path("gitops/charts/beluga-data/files/flink-sql")
+FLINK_JOBS = Path("gitops/charts/beluga-data/templates/14-flink-jobs.yaml")
+# The ConfigMap loop that decides which SQL files are shipped; any other shape fails.
+SHIP_LIST = re.compile(
+    r'\{\{- range \$file := list ((?:"[a-z0-9_]+" )+)\}\}\n  \{\{ \$file \}\}\.sql: \|-\n'
+    r'\{\{ \$\.Files\.Get \(printf "files/flink-sql/%s\.sql" \$file\)')
 SHOP_SCHEMA = Path("gitops/charts/beluga-data/files/shop-schema.sql")
 # D1: Trino catalog `iceberg` and Flink catalog `lakekeeper` are the same Lakekeeper warehouse
 # `lake` (06-trino.yaml). Cost: a second warehouse needs an explicit entry here.
@@ -131,6 +144,23 @@ def statements(path):
     return text, split(found, ";")
 
 
+def shipped_files(root):
+    loops = SHIP_LIST.findall((root / FLINK_JOBS).read_text(encoding="utf-8"))
+    require(len(loops) == 1, f"{FLINK_JOBS.name}: cannot read the shipped Flink SQL file list")
+    return [root / FLINK_SQL / f"{stem}.sql" for stem in re.findall(r'"([a-z0-9_]+)"', loops[0])]
+
+
+def require_lower_case(text, identifiers, label):
+    """tokens() lower-cases, but Flink identifiers are case sensitive: compare the raw text.
+
+    A column named like a type keyword written in capitals would also fail (closed).
+    """
+    mixed = sorted({word for word in TOKEN.findall(text)
+                    if word != word.lower() and word.strip("`").lower() in identifiers
+                    and not word.startswith(("'", "-", "/"))})
+    require(not mixed, f"{label}: identifiers must be lower-case: {mixed}")
+
+
 def create_table(statement):
     """(table, column definitions, tail) for `CREATE TABLE [IF NOT EXISTS] t (...)`, else None."""
     if statement[:2] != ["create", "table"]:
@@ -171,13 +201,32 @@ def flink_columns(definitions, table):
     return columns
 
 
+def after_constraint(rest, label):
+    """The tokens after one known column constraint; anything else fails."""
+    for words in (["not", "null"], ["primary", "key"], ["null"], ["unique"]):
+        if rest[:len(words)] == words:
+            return rest[len(words):]
+    if rest[0] == "default" and rest[1:] and (
+            rest[1] == "current_timestamp" or rest[1].isdigit() or rest[1].startswith("'")):
+        return rest[2:]
+    if rest[0] == "check" and rest[1:2] == ["("]:
+        return rest[closing(rest, 1) + 1:]
+    if rest[0] == "references" and rest[1:]:
+        _, end = object_name(rest, 1)
+        return rest[closing(rest, end) + 1:] if rest[end:end + 1] == ["("] else rest[end:]
+    raise ValueError(f"{label}: unsupported PostgreSQL type or constraint: {' '.join(rest)}")
+
+
 def postgres_columns(definitions, table):
     columns = {}
     for part in definitions:
         require(len(part) >= 2 and IDENTIFIER.fullmatch(part[0])
                 and part[0] not in {"primary", "constraint", "foreign", "unique", "check", "like"},
                 f"{table}: unsupported table constraint")
-        column, (physical, _) = part[0], type_name(part[1:])
+        column, (physical, rest) = part[0], type_name(part[1:])
+        # Anything left over could change the type (`[]`, ARRAY, COLLATE ...).
+        while rest:
+            rest = after_constraint(rest, f"{table}.{column}")
         if re.fullmatch(r"decimal\(\d+,\d+\)", physical):
             mapped = physical
         elif re.fullmatch(r"varchar\(\d+\)", physical):
@@ -191,11 +240,15 @@ def postgres_columns(definitions, table):
 
 
 def shop_table(root, table):
-    _, parsed = statements(root / SHOP_SCHEMA)
+    text, parsed = statements(root / SHOP_SCHEMA)
+    # PostgreSQL nests block comments and this tokenizer does not.
+    require("/*" not in text, f"{SHOP_SCHEMA.name}: unsupported block comment (use --)")
     matches = []
     for statement in parsed:
         created = create_table(statement)
         if created:
+            # INHERITS, PARTITION BY and the like change the columns.
+            require(not created[2], f"{SHOP_SCHEMA.name}: unsupported CREATE TABLE form: {created[0]}")
             if created[0] in (table, f"public.{table}"):
                 matches.append(created[1])
         elif statement[:1] not in (["insert"], ["grant"]):
@@ -215,9 +268,7 @@ def option(words, key):
 def producing_file(root, sink):
     """The one Flink SQL file that creates and fills `sink`; any other use of it fails."""
     creates, inserts = [], []
-    paths = sorted((root / FLINK_SQL).rglob("*.sql"))
-    require(paths, f"no Flink SQL under {FLINK_SQL}")
-    for path in paths:
+    for path in shipped_files(root):
         text, parsed = statements(path)
         for statement in parsed:
             # USE would let a later statement name the sink without its full path.
@@ -242,6 +293,25 @@ def compare(left, right, left_label, right_label):
     require(left == right, "drift: " + "; ".join(
         f"{column}: {left_label}={left.get(column, 'absent')}, {right_label}={right.get(column, 'absent')}"
         for column in sorted(set(left) | set(right)) if left.get(column) != right.get(column)))
+
+
+def check_insert(statement, edges, origin, read, produced, label):
+    """Each projection is the bare column, a CAST to the sink type, or the ISO-8601 REPLACE form."""
+    require(statement[-2:] == ["from", origin], f"{label}: unsupported INSERT: nothing may follow FROM")
+    require("distinct" not in statement, f"{label}: unsupported INSERT: DISTINCT")
+    for edge in edges:
+        column, expression = edge["target_column"], edge["expression"]
+        target = produced[column]
+        allowed = []
+        if read[column] == target:
+            allowed.append(column)
+        if target.startswith("decimal("):
+            precision, scale = target[len("decimal("):-1].split(",")
+            allowed.append(f"cast ( {column} as decimal ( {precision} , {scale} ) )")
+        if target == "timestamp(3)":
+            allowed.append(f"cast ( replace ( replace ( {column} , 'T' , ' ' ) , 'Z' , '' )"
+                           " as timestamp ( 3 ) )")
+        require(expression in allowed, f"{label}: unsupported INSERT expression for {column}: {expression}")
 
 
 def check_table(root, key, declared):
@@ -272,10 +342,19 @@ def check_table(root, key, declared):
     topic = CDC_TOPIC.fullmatch(option(options, "topic"))
     require(topic, f"{origin}: not a shop CDC topic, cannot trace upstream")
     upstream = shop_table(root, topic.group(1))
-    # The CDC source reads DECIMAL and timestamps as STRING, so only names are comparable here.
+    require(option(options, "format") == "debezium-json", f"{origin}: format must be debezium-json")
     read = flink_columns(origin_definitions, origin)
     compare(dict.fromkeys(read, "present"), dict.fromkeys(upstream, "present"), origin, "PostgreSQL")
     compare(upstream, produced, f"PostgreSQL public.{topic.group(1)}", path.name)
+    for column, kind in read.items():
+        # The CDC source may read DECIMAL and timestamps as STRING; other types must match.
+        textual = upstream[column].startswith(("decimal(", "timestamp(")) and kind == "varchar"
+        require(kind == upstream[column] or textual,
+                f"{origin}.{column}: unsupported CDC source type {kind} for PostgreSQL {upstream[column]}")
+    require_lower_case(text, set(produced) | set(sink.split(".")) | {origin}, path.name)
+    inserts = [s for s in split(tokens(text), ";")
+               if s[:2] == ["insert", "into"] and object_name(s, 2)[0] == sink]
+    check_insert(inserts[0], edges, origin, read, produced, path.name)
 
 
 def check(root):
