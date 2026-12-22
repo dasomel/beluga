@@ -32,6 +32,9 @@ Beluga 자체는 버전화된 산출물을 배포하지 않는다(배포 시점�
    태그 전에 그 고정을 교체해야 한다는 뜻이고, `UNCHECKED`(네트워크, 인증, rate limit, 서버 오류, 또는 스캔이 해석하지
    못한 고정)도 통과가 아니다: 원인을 해결하고 다시 실행한다. 실행 날짜와 요약 줄을 기록한다. 최상위 매니페스트만
    확인하며 플랫폼별 하위 매니페스트와 레이어 blob은 확인하지 않고, 통과가 이후에도 digest가 남는다는 보장은 아니다.
+   스크립트는 작업 트리의 파일을 읽으므로 해당 커밋의 깨끗한 체크아웃에서 실행한다(`git status --porcelain` 출력이 없어야
+   한다). `make`는 두 실패(스크립트 종료 코드 1 없음, 2 확인 불가)를 모두 자체 종료 코드 2로 합치므로, 요약 줄을 읽거나
+   `python3 scripts/release/pull_check.py`를 직접 실행해 스크립트의 종료 코드를 확인한다.
 6. 커밋에 태그: `git tag -a vX.Y.Z -m "vX.Y.Z"` 후 태그를 푸시한다. 푸시하면 [release.yml](.github/workflows/release.yml)이 취약점/라이선스/SBOM 게이트로 릴리스를 차단하고 증명된 증적 번들을 게시한다([docs/development-ko.md](docs/development-ko.md) 참고).
    `sast.yml`은 `cancel-in-progress`를 쓰므로 이후 `main` push가 태그 커밋의 SAST 실행을 취소할 수 있고, 이 경우 게이트는
    fail-closed로 실패한다. 태그 커밋의 SAST가 끝날 때까지 기다리거나 `main`에서 재실행한 뒤 실패한 `Release` 워크플로를

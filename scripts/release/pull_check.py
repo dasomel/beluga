@@ -44,8 +44,15 @@ REF_TAIL = re.compile(r"[A-Za-z0-9._/:-]*$")
 REF = re.compile(
     r"(?P<name>(?:[A-Za-z0-9.-]+(?::\d+)?/)?[a-z0-9]+(?:[._-]+[a-z0-9]+)*(?:/[a-z0-9]+(?:[._-]+[a-z0-9]+)*)*)"
     r"(?::(?P<tag>[A-Za-z0-9_][A-Za-z0-9._-]*))?")
-# A digest given apart from its repository (`digest: sha256:...`) is a pin this scan cannot resolve.
-SPLIT_DIGEST = re.compile(r"(?i)\bdigest[\"']?\s*[:=]\s*[\"']?sha256:[0-9a-f]{64}")
+# `@sha256:` followed by something literal that is not 64 lowercase hex: a typo, not a variable or placeholder.
+MALFORMED = re.compile(r"@(?i:sha256):(?=[0-9A-Za-z])(?!(?<=@sha256:)[0-9a-f]{64}(?![0-9A-Za-z]))")
+# A digest given apart from its repository is a pin this scan cannot resolve: under a key naming a digest or
+# sha (`imageDigest:`, `IMAGE_DIGEST=`, `sha:`), or alone on its line (the value of a multi-line `digest: >-`).
+SPLIT_DIGEST = re.compile(
+    r"(?i)(?:digest|sha)[\w.-]*[\"']?\s*[:=]\s*[\"']?sha256:[0-9a-f]{64}"
+    r"|^\s*(?:-\s+)?[\"']?sha256:[0-9a-f]{64}[\"']?\s*,?\s*$")
+# Lock files record package hashes, not image pins.
+LOCK_FILE = re.compile(r".*\.lock|package-lock\.json|pylock(\..+)?\.toml|requirements.*\.txt")
 
 
 def scanned(rel: str) -> bool:
@@ -53,7 +60,7 @@ def scanned(rel: str) -> bool:
     name = rel.rsplit("/", 1)[-1]
     if rel == "VERSIONS.md":
         return True
-    return not (name.endswith(".md") or rel.startswith(("docs/", "tests/fixtures/"))
+    return not (name.endswith(".md") or LOCK_FILE.fullmatch(name) or rel.startswith(("docs/", "tests/fixtures/"))
                 or (rel.startswith("tests/") and name.startswith("test_"))
                 or (rel.startswith("scripts/ci/") and name.endswith(".py"))
                 or rel == "policies/quarantine.yaml" or ".test." in name)
@@ -86,12 +93,14 @@ def collect(root: Path, files: list[str]) -> tuple[dict[tuple[str, str, str], di
         except OSError as exc:
             unresolved.append(f"{rel}: unreadable ({type(exc).__name__})")
             continue
-        if b"sha256:" not in data:
+        if b"sha256:" not in data.lower():
             continue
         for number, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
             where = f"{rel}:{number}"
             if SPLIT_DIGEST.search(line):
                 unresolved.append(f"{where}: digest given apart from its image reference")
+            if MALFORMED.search(line):
+                unresolved.append(f"{where}: malformed digest after @sha256:")
             for match in PIN.finditer(line):
                 before = line[:match.start()]
                 word = REF_TAIL.search(before).group(0)
@@ -100,8 +109,8 @@ def collect(root: Path, files: list[str]) -> tuple[dict[tuple[str, str, str], di
                 if word.startswith("docker://"):
                     word = word[len("docker://"):]
                 ref = REF.fullmatch(word)
-                # A bare word is most likely a split `tag: "1.2@sha256:..."`; `}repo` is a built-up reference.
-                if not ref or not (":" in word or "/" in word) or lead.endswith("}"):
+                # A bare word is most likely a split `tag: "1.2@sha256:..."`; `$REG/a`, `}repo` are built-up.
+                if not ref or not (":" in word or "/" in word) or lead.endswith(("$", "}")):
                     unresolved.append(f"{where}: cannot resolve the image reference before @{match.group(1)[:19]}")
                     continue
                 key = (*registry_and_repo(ref.group("name")), match.group(1))

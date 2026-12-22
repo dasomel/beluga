@@ -144,6 +144,27 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(pins, {})
         self.assertEqual(len(unresolved), 5, unresolved)
 
+    def test_every_digest_spelling_is_reported_not_dropped(self):
+        hexa = GOOD[len("sha256:"):]
+        spellings = [f"imageDigest: {GOOD}", f"IMAGE_DIGEST={GOOD}", f"image_digest: '{GOOD}'",
+                     f'"imageDigest": "{GOOD}"', f"sha: {GOOD}", f"imageSha={GOOD}",
+                     f"digest: >-\n  {GOOD}", f"digest:\n  - \"{GOOD}\"",
+                     f"image: a/b:1@sha256:{hexa[:63]}", f"image: a/b:1@sha256:{hexa.upper()}",
+                     f"image: a/b:1@SHA256:{hexa}", f"image: a/b:1@sha256:{hexa}0",
+                     f"image: $REG/a@{GOOD}", f"image: $REG:5000/a:1@{GOOD}", f"image: ${{REG}}/a:1@{GOOD}"]
+        for text in spellings:
+            with self.subTest(text=text):
+                pins, unresolved = pc.collect(self.root, [self.write("gitops/s.yaml", text + "\n")])
+                self.assertEqual(pins, {})
+                self.assertEqual(len(unresolved), 1, unresolved)
+
+    def test_non_pins_and_lock_files_stay_quiet(self):
+        files = [self.write("src/a.ts", f'contentHash: "{GOOD}", "version":"{GOOD}"\n'),
+                 self.write("ci.sh", 'refs+=("${IMAGE}@sha256:${digest}")\n# repo@sha256:<64 hex> @sha256:[0-9a-f]\n'),
+                 self.write("requirements.txt", f"    --hash={GOOD}\n"),
+                 self.write("a.lock", f"{GOOD}\n"), self.write("package-lock.json", f"digest: {GOOD}\n")]
+        self.assertEqual(pc.collect(self.root, files), ({}, []))
+
     def run_check(self, handler, text, minimum=1):
         out = io.StringIO()
         registry = pc.Registry(Opener(handler), sleep=lambda _: None)

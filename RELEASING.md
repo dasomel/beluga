@@ -35,6 +35,10 @@ remains the single source of truth regardless of repository tags.
    server error or a pin the scan cannot resolve) is not a pass either: fix the cause and run it
    again. Record the date and the summary line. It checks the top-level manifest only, not platform
    child manifests or layer blobs, and a pass does not promise the digest stays available afterwards.
+   The script reads the files in the working tree, so run it on a clean checkout of that commit
+   (`git status --porcelain` prints nothing). `make` reports both failures (script exit 1 missing,
+   exit 2 unchecked) as its own exit 2: read the summary line, or run
+   `python3 scripts/release/pull_check.py` directly to get the script's exit code.
 6. Tag the commit: `git tag -a vX.Y.Z -m "vX.Y.Z"` and push the tag. This triggers
    [release.yml](.github/workflows/release.yml), which blocks on the vulnerability/license/SBOM
    gates and publishes the attested evidence bundle (see [docs/development.md](docs/development.md)).

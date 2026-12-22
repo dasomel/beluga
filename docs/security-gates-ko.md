@@ -63,7 +63,7 @@ Dependabot 보안 업데이트는 **비활성**; 저장소 ruleset 없음.
 |---|---|---|
 | 정적 분석 | G5(셸/차트 린트), G6, G1-G3(Trivy IaC). `sast.yml`은 IaC와 시크릿 범위이며 저장소에 애플리케이션 소스가 없다고 설명([`sast.yml:1-9`](../.github/workflows/sast.yml#L1-L9))하지만 실행 가능한 Python이 있음: [`scripts/agent/operations_agent.py`](../scripts/agent/operations_agent.py)(operations agent)와 배포되는 Airflow DAG [`gitops/charts/beluga-data/files/dags/iceberg_maintenance.py`](../gitops/charts/beluga-data/files/dags/iceberg_maintenance.py). 현재 커버리지: 에이전트에 한해 `py_compile`과 정책/경계 테스트([`operations-agent-security.yml:42-44`](../.github/workflows/operations-agent-security.yml#L42-L44)); DAG는 이미지 태그 불변성 검사([`check-image-tag-immutability.py:217-219`](../scripts/ci/check-image-tag-immutability.py#L217-L219))와 Trivy 시크릿 스캔뿐. 둘 다 Python 정적 분석기(bandit, ruff, semgrep 등)는 실행되지 않음 | IaC/셸은 충족; Python 코드에 대한 코드 수준 SAST는 **공백** |
 | 의존성 검사 | G15, G16, G17, G18. 고정, 해시, 라이선스를 검사함. **어떤 의존성에 대해서도 알려진 취약점(CVE) 스캔 없음** | **공백**(고정은 있음, 취약점은 없음) |
-| 컨테이너/이미지 검사 | 불변 태그와 digest 래칫(G15). **CI에 이미지 CVE 스캔 없음**: `sast.yml`이 이미지 스캔은 해당 없음이라고 명시([`sast.yml:1-9`](../.github/workflows/sast.yml#L1-L9)); `scripts/generate-sbom.sh`는 라이브 클러스터를 수동 스캔([`generate-sbom.sh:1-13`](../scripts/generate-sbom.sh#L1-L13), [`RELEASING.md:35-37`](../RELEASING.md#L35-L37)) | **공백** |
+| 컨테이너/이미지 검사 | 불변 태그와 digest 래칫(G15). **CI에 이미지 CVE 스캔 없음**: `sast.yml`이 이미지 스캔은 해당 없음이라고 명시([`sast.yml:1-9`](../.github/workflows/sast.yml#L1-L9)); `scripts/generate-sbom.sh`는 라이브 클러스터를 수동 스캔([`generate-sbom.sh:1-13`](../scripts/generate-sbom.sh#L1-L13), [`RELEASING.md:57-59`](../RELEASING.md#L57-L59)) | **공백** |
 | 매니페스트/구성 검사 | G1-G3, G6, G7, G8, G9, G10, G11, G12 | 충족(래칫이 알려진 부채를 동결) |
 | 인증/인가 회귀 테스트 | 정적: G11, G12, G13, G14. 라이브 클러스터 테스트 `tests/06`, `07`, `09`, `10`은 있으나 클러스터가 필요한 `make test`에서만 실행([`Makefile:32-33`](../Makefile#L32-L33), [`tests/run-all.sh:19-23`](../tests/run-all.sh#L19-L23)); CI나 릴리스 게이트에서는 실행 안 됨([`docs/security-control-evidence-map.md:26`](security-control-evidence-map-ko.md#L26) C04 행: tests 08, 16은 `make test`에서만, 라이브 전용) | 정적은 충족; **라이브는 릴리스 검증에 없음** |
 | TLS 회귀 테스트 | G8, G9, G12(정적); `tests/10-tls-identity-boundary.sh`는 라이브 전용 | 부분 |
@@ -112,7 +112,7 @@ Dependabot 보안 업데이트는 **비활성**; 저장소 ruleset 없음.
 `github-actions`, `/manager`의 `npm`, Dockerfile 네 개의 `docker` 베이스 이미지만 다루며(G17, [`dependabot.yml:7-85`](../.github/dependabot.yml#L7-L85); `images/dbt/Dockerfile`은 항목 없음)
 `VERSIONS.md`의 차트/이미지 버전은 다루지 않으므로 그 버전들에 대한 자동 의존성 취약점 신호가 없습니다. SAST는 cancel-in-progress
 ([`sast.yml:10-12`](../.github/workflows/sast.yml#L10-L12))라 재실행 전까지 릴리스 게이트가 실패할 수 있습니다
-([`RELEASING.md:31-34`](../RELEASING.md#L31-L34)).
+([`RELEASING.md:43-46`](../RELEASING.md#L43-L46)).
 
 ---
 
