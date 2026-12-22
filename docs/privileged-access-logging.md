@@ -101,6 +101,18 @@ k3s API audit, PostgreSQL connection/statement logging and pgaudit, and the Trin
 Each privileged-action record carries: actor (identity and authentication method), timestamp (UTC RFC 3339 with `Z`, see the time document), source (address/host), target (system and object), action, outcome (success/denied/error),
 and a correlation id that is propagated across gateway, application and database where the system allows it. Request or row payloads are not logged by default (issue requirement); Secrets and ConfigMaps at metadata level only [S1].
 
+Two further fields come from the access-record (접속기록) fields of the Korean Personal Information Protection Act and its enforcement decree, which name the processor, processing time, access location, the data subject (정보주체) and the work performed (수행업무):
+`subject_id`, the data subject or a dataset-level subject (optional; for Trino it can only be coarse, a table or dataset, since the engine sees queries and not persons), and `task`, the purpose of the work.
+A subject identifier is an identifier, not a copy of data classified `pii` in [`policies/data-standards.yaml`](../policies/data-standards.yaml).
+Whether these fields satisfy a given legal obligation is not assessed here.
+
+**Reference implementation (added 2026-12-22, #44):** [`tools/access-log-chain`](../tools/access-log-chain/README.md) is a Rust library and CLI that fixes this record format as strict JSONL
+(`actor_id`, `auth_method`, `accessed_at`, `client_addr`, `target_system`, `target_object`, `subject_id`, `task`, `action`, `outcome`, `correlation_id`; unknown fields rejected; UTC `Z` timestamps only)
+and a SHA-256 hash chain over it (`prev_hash`, `record_hash`) with segment verification and a per-segment manifest partially aligned with [`audit-retention.md`](audit-retention.md) 4.3 (no sequence number, manifest chaining or signing), with a committed golden vector.
+It is ported from the Apache-2.0 [egovframe-boot-starter-access-log](https://github.com/dasomel/egovframe-boot-starter-access-log) with an unambiguous length-prefixed encoding instead of its `|` join.
+It is **not wired to any capture**: no Trino event listener, pgaudit, Kubernetes audit or Keycloak listener writes these records, and the log store (D4 here, audit-retention D3/D5), retention (D1 here, audit-retention D1) and manifest signing-key custody (audit-retention D4) remain owner decisions.
+Without a manifest stored apart from the writer or signed, a wholesale rewrite of a segment is not detectable, and the chain requires a single serialised writer.
+
 ### 4.2 Per-system capture mechanisms
 
 | System | Privileged operations (from the inventory) | Mechanism candidate | Notes |

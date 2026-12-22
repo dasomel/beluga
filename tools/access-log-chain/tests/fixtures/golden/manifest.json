@@ -1,0 +1,10 @@
+{
+  "format": "beluga-access-log-segment-manifest/v1",
+  "start_prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+  "record_count": 4,
+  "first_record_hash": "d017d336b48e368f34b4dd30b057de328e93b62a10b905c7158c23e6cf2c165c",
+  "last_record_hash": "a2a882b7572f2da584bd6f8645b3bd2b9e3d5c4017826f310cf39fd47257ecd7",
+  "min_accessed_at": "2026-07-03T00:59:59Z",
+  "max_accessed_at": "2026-07-03T01:02:00.000001Z",
+  "sha256": "7348b659d6d14c542bfc556353f97226e5c4ba24e557578fa5462785b2e0bfc8"
+}
