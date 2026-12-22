@@ -11,7 +11,8 @@ environment variables and validated strictly, or `{"builder": "local"}` for a dr
 no network, but does need a checkout of the release commit: it recomputes
 checksums, cross-checks the manifest, SBOM and inventory, and requires the shipped
 NOTICE/LICENSE, the SBOM's VERSIONS.md components and (D-UPS-27) its dependency lock-file SHA-256
-bindings and VERSIONS.md image pins to match that checkout. The asset
+bindings and VERSIONS.md image pins to match that checkout, as must (#666) the images declared by the
+locked upstream artifacts (bootstrap-upstream-images.yaml minus `overridden_by` entries). The asset
 inventory is NOT regenerated at verify time (that needs helm at the CI-pinned version, and
 other versions may render differently): verify checks its shape and that the shipped
 Markdown is exactly the generator's rendering of the shipped JSON. The sizing report (declared
@@ -431,6 +432,7 @@ def verify(bundle: Path, expect_commit: str | None = None, repo_root: Path = REP
     if shipped != expected:
         raise EvidenceError("SBOM VERSIONS.md components do not match the checked-out VERSIONS.md")
     check_dependency_bindings(bom, sbom_mod, dependency_root, versions_md)
+    check_upstream_images(bom, sbom_mod, dependency_root)
     # Deterministic and helm-free, so (unlike the asset inventory) it is regenerated from the checkout.
     tpl_mod = _load("release_third_party_licenses", "scripts/release/third_party_licenses.py")
     try:
@@ -444,8 +446,8 @@ def verify(bundle: Path, expect_commit: str | None = None, repo_root: Path = REP
     check_security_results(bundle, manifest["commit"])
 
 
-def _by_source(bom: dict, source: str) -> dict[str, dict]:
-    return {c["bom-ref"]: c for c in bom["components"]
+def _by_source(components: list[dict], source: str) -> dict[str, dict]:
+    return {c["bom-ref"]: c for c in components
             if any(p.get("name") == "beluga:source" and p.get("value") == source for p in c.get("properties", []))}
 
 
@@ -457,8 +459,10 @@ def check_dependency_bindings(bom: dict, sbom_mod, dependency_root: Path, versio
         expected_images = {c["bom-ref"]: c for c in sbom_mod.versions_image_components(versions_md)}
     except (OSError, UnicodeError, ValueError) as exc:
         raise EvidenceError(f"cannot recompute the dependency bindings from the checkout: {exc}") from exc
-    for label, shipped, expected in (("dependency lock file", _by_source(bom, sbom_mod.LOCK_SOURCE), expected_locks),
-                                     ("VERSIONS.md image pin", _by_source(bom, sbom_mod.VERSIONS_PIN_SOURCE),
+    components = sbom_mod.strip_upstream_images(bom["components"])  # annotations: check_upstream_images
+    for label, shipped, expected in (("dependency lock file", _by_source(components, sbom_mod.LOCK_SOURCE),
+                                      expected_locks),
+                                     ("VERSIONS.md image pin", _by_source(components, sbom_mod.VERSIONS_PIN_SOURCE),
                                       expected_images)):
         missing = sorted(set(expected) - set(shipped))
         extra = sorted(set(shipped) - set(expected))
@@ -466,6 +470,24 @@ def check_dependency_bindings(bom: dict, sbom_mod, dependency_root: Path, versio
         if missing or extra or changed:
             raise EvidenceError(f"SBOM {label} bindings do not match the checkout (verify from the release commit): "
                                 f"missing {missing}, unexpected {extra}, differing {changed}")
+
+
+def check_upstream_images(bom: dict, sbom_mod, dependency_root: Path) -> None:
+    """#666: the SBOM's upstream-declared images must equal their recomputation from the checked-out inventory:
+    strip them from the shipped components, merge the expected set back and compare component by component."""
+    try:
+        declared = sbom_mod.upstream_image_declarations(dependency_root)
+        shipped = {c["bom-ref"]: c for c in bom["components"]}
+        expected = {c["bom-ref"]: c for c in sbom_mod.merge_upstream_images(
+            sbom_mod.strip_upstream_images(bom["components"]), declared)}
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise EvidenceError(f"cannot recompute the upstream artifact images from the checkout: {exc}") from exc
+    missing = sorted(set(expected) - set(shipped))
+    extra = sorted(set(shipped) - set(expected))
+    changed = sorted(ref for ref in set(expected) & set(shipped) if expected[ref] != shipped[ref])
+    if missing or extra or changed:
+        raise EvidenceError(f"SBOM upstream artifact images do not match the checkout (verify from the release "
+                            f"commit): missing {missing}, unexpected {extra}, differing {changed}")
 
 
 def same_run(published: Path, rebuilt: Path) -> None:

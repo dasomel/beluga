@@ -16,6 +16,10 @@ quarantine gate scans, plus the image locks bootstrap-upstream-images.yaml and V
 bound by its SHA-256 (`beluga:source: dependency-lock`), and every VERSIONS.md image pin is a `container` component
 (`beluga:source: VERSIONS.md#image-pins`) with its digest as a SHA-256 hash; tag-only images are listed as
 `beluga:image-pinning: tag-only` without a hash. evidence_bundle.py verify recomputes both from the checkout.
+#666: every image declared by a locked upstream artifact (the reviewed inventory bootstrap-upstream-images.yaml,
+entries with `overridden_by` left out) is a `container` component `upstream-image:<ref>`, or an annotation on the
+container component with the same reference, naming the artifacts in `beluga:upstream-declared-by`. A declaration is
+not evidence of deployment. verify recomputes this set too.
 Metadata carries the generator (`metadata.tools`), the source commit and the build identity
 (`beluga:build-*`: GitHub Actions run id, workflow ref, repository, runner; or `local`).
 No timestamp by default (determinism; the attestation carries the signing time) and no supplier
@@ -539,6 +543,89 @@ def versions_image_components(versions_md: Path) -> list[dict]:
     return comps
 
 
+UPSTREAM_INVENTORY = "scripts/ci/bootstrap-upstream-images.yaml"
+UPSTREAM_BOM_PREFIX = "upstream-image:"
+UPSTREAM_PROPERTY_PREFIX = "beluga:upstream-"
+UPSTREAM_DECLARATION = "declared by a locked upstream artifact; not evidence that it is deployed"
+
+
+def upstream_image_declarations(root: Path = REPO_ROOT) -> dict[str, list[str]]:
+    """#666: image reference -> URLs of the locked upstream artifacts that declare it, from the reviewed inventory.
+
+    Entries with `overridden_by` are left out (the repository overlay replaces their references before they are
+    applied); a reference another entry also declares stays. The inventory must pass check-pin-enforcement's own
+    rules against the upstream lock (D-UPS-17); a missing, empty or malformed one fails."""
+    root = Path(root)
+    path = root / UPSTREAM_INVENTORY
+    if path.is_symlink() or not path.is_file():
+        raise SbomError(f"{UPSTREAM_INVENTORY}: expected a regular file, found none at {path}")
+    pin_gate = _load_pin_gate()
+    try:
+        lock = pin_gate.load_upstream_lock((root / UPSTREAM_LOCK).read_text(encoding="utf-8"))
+        inventory = pin_gate.yaml.safe_load(path.read_text(encoding="utf-8"))
+        errors = pin_gate.evaluate_upstream_images(lock, inventory)
+    except (OSError, UnicodeError, ValueError, TypeError, AttributeError, pin_gate.yaml.YAMLError) as exc:
+        raise SbomError(f"cannot read {UPSTREAM_INVENTORY}: {exc}") from exc
+    if errors:
+        raise SbomError("; ".join(errors))
+    declared: dict[str, set[str]] = {}
+    for entry in inventory["artifacts"]:
+        if entry.get("overridden_by"):
+            continue
+        for ref in entry["images"]:
+            split_image(ref)  # needs a tag or a digest
+            image_digest(ref)  # a digest, when present, must be well formed
+            declared.setdefault(ref, set()).add(entry["url"])
+    if not declared:
+        raise SbomError(f"{UPSTREAM_INVENTORY}: field images: expected at least one image reference, found none")
+    return {ref: sorted(urls) for ref, urls in sorted(declared.items())}
+
+
+def _image_reference(comp: dict) -> str | None:
+    return next((p.get("value") for p in comp.get("properties", [])
+                 if p.get("name") == "beluga:image-reference"), None)
+
+
+def merge_upstream_images(components: list[dict], declared: dict[str, list[str]]) -> list[dict]:
+    """Add the upstream declarations to `components` (not modified). A reference that already is a container
+    component (rendered chart first, then VERSIONS.md pin) is annotated; any other becomes its own component."""
+    out = list(components)
+    existing: dict[str, int] = {}
+    order = sorted(range(len(out)), key=lambda i: (not out[i]["bom-ref"].startswith("image:"), out[i]["bom-ref"]))
+    for index in order:
+        ref = _image_reference(out[index])
+        if out[index].get("type") == "container" and ref is not None:
+            existing.setdefault(ref, index)
+    for ref, urls in sorted(declared.items()):
+        annotation = [{"name": "beluga:upstream-declared-by", "value": url} for url in urls]
+        annotation.append({"name": "beluga:upstream-declaration", "value": UPSTREAM_DECLARATION})
+        if ref in existing:
+            comp = out[existing[ref]]
+            out[existing[ref]] = {**comp, "properties": comp["properties"] + annotation}
+            continue
+        name, version = split_image(ref)
+        digest = image_digest(ref)
+        props = [{"name": "beluga:image-reference", "value": ref}]
+        if digest:
+            props.append({"name": "beluga:image-digest", "value": digest})
+        props += [{"name": "beluga:image-pinning", "value": "digest" if digest else "tag-only"},
+                  {"name": "beluga:source", "value": UPSTREAM_INVENTORY}]
+        comp = {"type": "container", "bom-ref": UPSTREAM_BOM_PREFIX + ref, "name": name, "version": version,
+                "properties": props + annotation}
+        if digest:
+            comp["hashes"] = [{"alg": "SHA-256", "content": digest.split(":", 1)[1]}]
+        out.append(comp)
+    return out
+
+
+def strip_upstream_images(components: list[dict]) -> list[dict]:
+    """Undo merge_upstream_images: drop the standalone components and the annotations on the others."""
+    return [{**c, "properties": [p for p in c.get("properties", [])
+                                 if not str(p.get("name", "")).startswith(UPSTREAM_PROPERTY_PREFIX)]}
+            if "properties" in c else c
+            for c in components if not str(c.get("bom-ref", "")).startswith(UPSTREAM_BOM_PREFIX)]
+
+
 def dependency_components(root: Path = REPO_ROOT) -> list[dict]:
     comps = upstream_components(root / UPSTREAM_LOCK)
     lock_dir = root / PYLOCK_DIR
@@ -575,6 +662,7 @@ def build_bom(version: str, commit: str, versions_md: Path, policy_yaml: Path,
     components = (versions_components(versions_md, policy_yaml) + image_components(rendered)
                   + dependency_components(dependency_root) + versions_image_components(versions_md)
                   + lock_file_components(dependency_root, versions_md))
+    components = merge_upstream_images(components, upstream_image_declarations(dependency_root))
     components.sort(key=lambda c: (c["name"].lower(), c.get("version", ""), c["bom-ref"]))
     refs = [c["bom-ref"] for c in components]
     if len(refs) != len(set(refs)):
@@ -622,7 +710,7 @@ def validate_bom(bom) -> None:
             expected = [{"alg": "SHA-256", "content": digest.split(":", 1)[1]}] if digest else None
             if comp.get("hashes") != expected:
                 raise SbomError(f"image component hashes do not match its digest: {comp['bom-ref']}")
-            if cprops.get("beluga:source") == VERSIONS_PIN_SOURCE:
+            if cprops.get("beluga:source") in (VERSIONS_PIN_SOURCE, UPSTREAM_INVENTORY):
                 pinning = "digest" if digest else "tag-only"
                 if cprops.get("beluga:image-pinning") != pinning:
                     raise SbomError(f"image pin component must be marked {pinning}: {comp['bom-ref']}")
