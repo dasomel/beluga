@@ -11,7 +11,8 @@ Not checked (static, committed text only):
 - writers of the table outside the shipped Flink SQL (Trino, dbt, DAGs, manual SQL) and SQL
   that alters the PostgreSQL table outside shop-schema.sql;
 - the Debezium wire encoding (e.g. decimal.handling.mode) behind the STRING source columns;
-- nullability, keys and constraints.
+- nullability, keys and constraints;
+- the option text the chart and the submit Job substitute for the __...__ placeholders.
 """
 
 import argparse
@@ -32,10 +33,15 @@ from sql_lineage import TOKEN, closing, name, object_name, parse, split, tokens 
 SOURCES = Path("dbt/models/sources.yml")
 FLINK_SQL = Path("gitops/charts/beluga-data/files/flink-sql")
 FLINK_JOBS = Path("gitops/charts/beluga-data/templates/14-flink-jobs.yaml")
-# The ConfigMap loop that decides which SQL files are shipped; any other shape fails.
+# The ConfigMap loop that decides which SQL files are shipped. The whole Files.Get pipeline is
+# pinned so no new transformation of the SQL goes unnoticed; any other shape fails.
 SHIP_LIST = re.compile(
     r'\{\{- range \$file := list ((?:"[a-z0-9_]+" )+)\}\}\n  \{\{ \$file \}\}\.sql: \|-\n'
-    r'\{\{ \$\.Files\.Get \(printf "files/flink-sql/%s\.sql" \$file\)')
+    r'\{\{ \$\.Files\.Get \(printf "files/flink-sql/%s\.sql" \$file\) '
+    r'\| replace "__LK_AUTH_OPTIONS__" \$lkAuthOptions \| replace "__KAFKA_CLIENT_OPTIONS__" \$kafkaOptions '
+    r'\| indent 4 \}\}\n\{\{- end \}\}')
+SUBMIT = re.compile(r"^\s*submit /work/flink-sql/([a-z0-9_]+)\.sql\s*$", re.M)
+SET_KEYS = {"'execution.checkpointing.interval'", "'pipeline.name'"}
 SHOP_SCHEMA = Path("gitops/charts/beluga-data/files/shop-schema.sql")
 # D1: Trino catalog `iceberg` and Flink catalog `lakekeeper` are the same Lakekeeper warehouse
 # `lake` (06-trino.yaml). Cost: a second warehouse needs an explicit entry here.
@@ -145,9 +151,13 @@ def statements(path):
 
 
 def shipped_files(root):
-    loops = SHIP_LIST.findall((root / FLINK_JOBS).read_text(encoding="utf-8"))
+    template = (root / FLINK_JOBS).read_text(encoding="utf-8")
+    loops = SHIP_LIST.findall(template)
     require(len(loops) == 1, f"{FLINK_JOBS.name}: cannot read the shipped Flink SQL file list")
-    return [root / FLINK_SQL / f"{stem}.sql" for stem in re.findall(r'"([a-z0-9_]+)"', loops[0])]
+    stems = re.findall(r'"([a-z0-9_]+)"', loops[0])
+    require(sorted(SUBMIT.findall(template)) == sorted(stems),
+            f"{FLINK_JOBS.name}: each shipped file must be submitted exactly once")
+    return [root / FLINK_SQL / f"{stem}.sql" for stem in stems]
 
 
 def require_lower_case(text, identifiers, label):
@@ -241,6 +251,10 @@ def postgres_columns(definitions, table):
 
 def shop_table(root, table):
     text, parsed = statements(root / SHOP_SCHEMA)
+    words = TOKEN.findall(text)
+    # \' inside E'...' does not end the literal in PostgreSQL but does for this tokenizer.
+    require(not any(a.lower() == "e" and b.startswith("'") for a, b in zip(words, words[1:])),
+            f"{SHOP_SCHEMA.name}: unsupported escape string (E'...')")
     # PostgreSQL nests block comments and this tokenizer does not.
     require("/*" not in text, f"{SHOP_SCHEMA.name}: unsupported block comment (use --)")
     matches = []
@@ -265,26 +279,51 @@ def option(words, key):
     return values[0][1:-1]
 
 
+def with_options_only(tail):
+    return tail[:2] == ["with", "("] and closing(tail, 1) == len(tail) - 1
+
+
+def allowed_statement(statement):
+    """The statement kinds the shipped files use; CREATE TABLE is checked by the caller."""
+    if statement[:1] == ["set"]:
+        return len(statement) == 4 and statement[1] in SET_KEYS and statement[2] == "="
+    if statement[:3] == ["create", "catalog", "lakekeeper"]:
+        return with_options_only(statement[3:])
+    if statement[:5] == ["create", "database", "if", "not", "exists"]:
+        name_, end = object_name(statement, 5)
+        return end == len(statement) and name_.startswith("lakekeeper.")
+    return statement[:2] == ["insert", "into"]
+
+
 def producing_file(root, sink):
     """The one Flink SQL file that creates and fills `sink`; any other use of it fails."""
     creates, inserts = [], []
     for path in shipped_files(root):
         text, parsed = statements(path)
+        defined = set()
         for statement in parsed:
-            # USE would let a later statement name the sink without its full path.
-            require(statement[0] != "use", f"{path.name}: unsupported statement: USE")
             created = create_table(statement)
-            if created and created[0] == sink:
-                creates.append((path, text, parsed, created[1], created[2]))
-            elif statement[:2] == ["insert", "into"] and object_name(statement, 2)[0] == sink:
-                inserts.append(path)
+            if not created:
+                require(allowed_statement(statement),
+                        f"{path.name}: unsupported statement: {' '.join(statement[:6])}")
+                if statement[:2] == ["insert", "into"] and object_name(statement, 2)[0] == sink:
+                    inserts.append(path)
+                continue
+            table, definitions, tail = created
+            parts = table.split(".")
+            # A bare name is a session source; anything else must be a full Iceberg path.
+            require(len(parts) == 1 or (len(parts) == 3 and parts[0] == "lakekeeper"),
+                    f"{path.name}: unsupported statement: CREATE TABLE {table}")
+            require(table not in defined, f"{path.name}: {table} is defined twice")
+            defined.add(table)
+            if table == sink:
+                creates.append((path, text, parsed, definitions, tail))
             else:
-                words = [name(word) if word.startswith("`") else word for word in statement]
-                require(sink not in "".join(words), f"{path.name}: unsupported statement on {sink}")
+                require(with_options_only(tail), f"{path.name}: unsupported CREATE TABLE form: {table}")
     require(len(creates) == 1, f"{sink}: expected exactly one CREATE TABLE in {FLINK_SQL}, found {len(creates)}")
     require(inserts == [creates[0][0]], f"{sink}: expected exactly one INSERT, in the file that creates it")
     path, text, parsed, definitions, tail = creates[0]
-    require(tail[:2] == ["with", "("] and closing(tail, 1) == len(tail) - 1,
+    require(with_options_only(tail),
             f"{path.name}: unsupported CREATE TABLE form: {sink}")
     return path, text, parsed, definitions
 

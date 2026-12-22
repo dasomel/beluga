@@ -54,7 +54,7 @@ TAMPERED = [
      "exactly one INSERT"),
     ("sink altered via USE", SINK, "INSERT INTO lakekeeper.lake.orders",
      "USE lakekeeper.lake;\nALTER TABLE orders ADD note STRING;\nINSERT INTO lakekeeper.lake.orders",
-     "USE"),
+     "unsupported statement"),
     ("sink extra clause", SINK, "    PRIMARY KEY (order_id) NOT ENFORCED\n) WITH (\n    'format-version'",
      "    PRIMARY KEY (order_id) NOT ENFORCED\n) PARTITIONED BY (status) WITH (\n    'format-version'",
      "unsupported CREATE TABLE"),
@@ -101,8 +101,6 @@ TAMPERED = [
     # L6: nested comments differ between PostgreSQL and this tokenizer
     ("postgres block comment", SHOP, "-- Seed Data", "/* /* nested */ Seed Data */", "block comment"),
     # L7: only the files the chart ships count
-    ("sink file not shipped", JOBS, '"cdc_orders" ', "", "exactly one CREATE TABLE"),
-    ("shipped file missing", JOBS, '"cdc_orders" ', '"cdc_orders" "gone" ', "gone.sql"),
     ("unreadable ship list", JOBS, 'range $file := list ', 'range $file := .Values.files ', "file list"),
 ]
 
@@ -164,6 +162,23 @@ class DbtSourceDriftTests(unittest.TestCase):
             (root / FLINK / "scratch.sql").write_text("CREATE TABLE lakekeeper.lake.orders (x INT);\n")
             result = self.run_check(root)
             self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_ship_list_decides_what_is_read(self):
+        submit = "              submit /work/flink-sql/cdc_orders.sql\n"
+        gone = "              submit /work/flink-sql/gone.sql\n"
+        for name, listed, submitted, expected in (
+            ("sink file not shipped", "", "", "exactly one CREATE TABLE"),
+            ("shipped file missing", '"cdc_orders" "gone" ', submit + gone, "gone.sql"),
+        ):
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.prepare(root)
+                text = (root / JOBS).read_text(encoding="utf-8")
+                for old, new in (('"cdc_orders" ', listed), (submit, submitted)):
+                    self.assertEqual(text.count(old), 1, "stale tamper fixture")
+                    text = text.replace(old, new)
+                (root / JOBS).write_text(text, encoding="utf-8")
+                self.assert_fails(root, expected)
 
     def test_missing_input_fails_closed(self):
         for path in (SOURCES, SINK, SHOP, JOBS):
