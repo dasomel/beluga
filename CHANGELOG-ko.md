@@ -29,6 +29,13 @@
   바꾼다). 자격증명·Secret 이름·RBAC·네트워크는 바꾸지 않았다. 동기화하면 Superset이 롤아웃된다. `make validate`가 해당
   인자 형태를 거부한다(`scripts/ci/check-secret-argv.py`, 보지 못하는 범위는 그 docstring에 적었다). 정적·렌더·스텁
   검사만 했다.
+- **`scripts/credentials.sh`는 자격증명을 읽지 못하면 실패하고, `tests/45`는 더 이상 Keycloak 관리자로 로그인하지
+  않는다** (Refs #3). Secret이나 키가 없거나 읽을 수 없으면 1로 끝나며 stderr에 이름이 나온다. `--raw`는 읽지 못한
+  값의 줄을 뺀다. ArgoCD 초기 Secret만 삭제된 경우 목록 출력(기본, `--show-all`, `--raw`)은 그대로 성공이지만
+  `--show argocd-admin-password`는 1로 끝난다. `--raw`의 stdout에는 이제 `key=value` 줄만 나오고 RAM 프로필 로그는
+  stderr로 간다. `tests/45`는 분석가 계정의 LDAP 페더레이션을
+  Keycloak 데이터베이스의 읽기 전용 쿼리로 확인하므로, 게이트웨이 경유 master realm 토큰과 Admin REST API는 더 이상
+  검사하지 않는다. 정적·스텁 검사만 했다.
 - **`scripts/credentials.sh`는 더 이상 비밀값을 기본 출력하지 않는다** (#3). 인자 없이 실행하면 각 자격증명의 이름, 계정,
   `namespace/Secret/key`, Secret 존재 여부만 나열하고 값은 읽지 않는다. `platform-system/beluga-credentials`가 없거나
   읽을 수 없으면 1로 끝난다. **동작 변경:** 예전 전체 요약은 `--show-all`, 값 하나는 `--show <name>`(stdout에는 값만)을

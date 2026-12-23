@@ -18,11 +18,14 @@ and every beluga-data profile (chart default, sso, Vagrant, full, Kakao):
    (postgres-main-ingress admits Keycloak and OpenFGA on 5432; victoria-metrics-egress names opa 8181).
 6. Keycloak's own flows match its configuration (KC_DB_URL, LDAPS federation URL, single Service port 8080, health on
    the management port 9000 only), and the live test is registered.
+7. The live test's LDAP-federation check is a read-only database query that fails closed, with no Keycloak admin login.
 """
 import json
 import os
 import re
+import sqlite3
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -395,6 +398,91 @@ class IamNetpolRender(unittest.TestCase):
         for needle in ("/.well-known/openid-configuration", "grant_type", "expect_blocked",
                        "postgres-main-rw.database.svc.cluster.local", "up{job=\"opa\"}", *EXPECTED_NP):
             self.assertIn(needle, live)
+
+
+class LiveFederationCheck(unittest.TestCase):
+    """tests/45 reads the analyst's federation link from the Keycloak database, never with the Keycloak admin (#3)."""
+
+    live = (ROOT / "tests" / LIVE_TEST).read_text(encoding="utf-8")
+
+    def test_no_keycloak_admin_login(self):
+        for pattern in (r"kcadm", r"KC_BOOTSTRAP_ADMIN", r"KEYCLOAK_ADMIN", r"keycloak-admin", r"credentials\.sh",
+                        r"admin-cli", r"realms/master", r"/admin/(realms|master|serverinfo)", r"admin\.pass",
+                        r"admin_token"):
+            with self.subTest(pattern=pattern):
+                self.assertIsNone(re.search(pattern, self.live, re.I))
+
+    def test_federation_check_runs_once_after_the_valid_grant(self):
+        code = "\n".join(line for line in self.live.splitlines() if not line.lstrip().startswith("#"))
+        uses = re.findall(r"^.*\brequire_ldap_federated\b(?!\(\)).*$", code, re.M)
+        # Exactly one call, unindented: not in a branch, not `|| true`, not in a subshell.
+        self.assertEqual(uses, ["require_ldap_federated"])
+        valid_grant = re.search(r'^code="\$\(grant "\$\{CHECK_DIR\}/analyst\.pass"\)"\n'
+                                r'if \[\[ "\$\{code\}" != "200" \]\].*?^fi$', code, re.M | re.S)
+        self.assertIsNotNone(valid_grant, "the valid password grant and its status check were not found")
+        self.assertGreater(code.index("\nrequire_ldap_federated\n"), valid_grant.end() - 1)
+
+    def run_check(self, stdout="ldap", exec_rc=0, primary="postgres-main-1", sql_file=os.devnull):
+        function = re.search(r"^require_ldap_federated\(\) \{.*?^\}$", self.live, re.M | re.S)
+        self.assertIsNotNone(function, "require_ldap_federated() not found")
+        script = "\n".join([
+            "set -euo pipefail",
+            'log_error() { echo "ERROR $*" >&2; }',
+            'log_success() { echo "OK $*"; }',
+            "kubectl() {",
+            '  if [[ "$3" == get ]]; then printf %s "$STUB_PRIMARY"; return 0; fi',
+            '  printf "%s\\n" "$*" >&2; printf "%s" "${@: -1}" >"$STUB_SQL"; printf %s "$STUB_OUT"; return "$STUB_RC"',
+            "}",
+            function.group(0),
+            "require_ldap_federated",
+        ])
+        env = {"PATH": "/usr/bin:/bin", "STUB_OUT": stdout, "STUB_RC": str(exec_rc), "STUB_PRIMARY": primary,
+               "STUB_SQL": str(sql_file)}
+        return subprocess.run(["/bin/bash", "-c", script], env=env, capture_output=True, text=True, timeout=30)
+
+    def test_federated_user_passes_with_a_read_only_query(self):
+        proc = self.run_check()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        for needle in ("-n database exec postgres-main-1 -c postgres", "default_transaction_read_only=on",
+                       "-d keycloak", "federation_link", "beluga-analyst"):
+            self.assertIn(needle, proc.stderr)
+        self.assertIsNone(re.search(r"\b(INSERT|UPDATE|DELETE|ALTER|DROP|CREATE|GRANT)\b", proc.stderr, re.I))
+
+    def test_query_reads_the_analyst_of_realm_beluga_through_the_federation_link(self):
+        """Run the script's SQL on a miniature of the Keycloak tables: the meaning is pinned, not the spelling."""
+        with tempfile.TemporaryDirectory() as tmp:
+            sql_file = Path(tmp) / "query.sql"
+            self.assertEqual(self.run_check(sql_file=sql_file).returncode, 0)
+            sql = sql_file.read_text(encoding="utf-8")
+
+        def query(analyst_link):
+            db = sqlite3.connect(":memory:")
+            self.addCleanup(db.close)
+            db.executescript("""
+                CREATE TABLE realm (id TEXT, name TEXT);
+                CREATE TABLE component (id TEXT, provider_id TEXT, realm_id TEXT);
+                CREATE TABLE user_entity (username TEXT, realm_id TEXT, federation_link TEXT);
+                INSERT INTO realm VALUES ('r-b', 'beluga'), ('r-m', 'master');
+                INSERT INTO component VALUES ('c-ldap', 'ldap', 'r-b'), ('c-krb', 'kerberos', 'r-b'),
+                                             ('c-master', 'master-provider', 'r-m');
+                INSERT INTO user_entity VALUES ('beluga-admin', 'r-b', 'c-ldap'),
+                                               ('beluga-analyst', 'r-m', 'c-master');
+            """)
+            db.execute("INSERT INTO user_entity VALUES ('beluga-analyst', 'r-b', ?)", (analyst_link,))
+            return [row[0] for row in db.execute(sql)]
+
+        self.assertEqual(query("c-ldap"), ["ldap"])
+        self.assertEqual(query("c-krb"), ["kerberos"])
+        self.assertEqual(query(None), [])
+
+    def test_fails_closed(self):
+        for case in (dict(stdout=""), dict(stdout="kerberos"), dict(stdout="ldap\nldap"),
+                     dict(exec_rc=1), dict(stdout="ldap", exec_rc=2), dict(primary="")):
+            with self.subTest(case=case):
+                proc = self.run_check(**case)
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn("ERROR", proc.stderr)
+                self.assertNotIn("OK ", proc.stdout)
 
 
 if __name__ == "__main__":

@@ -30,6 +30,13 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   TaskManagers (the image entrypoint turns `FLINK_PROPERTIES` into `-D` arguments). No credential, Secret name, RBAC or
   network change. Syncing rolls Superset. `make validate` rejects the listed argument shapes
   (`scripts/ci/check-secret-argv.py`, which states what it cannot see). Static, render and stub checks only.
+- **`scripts/credentials.sh` fails when it cannot read a credential, and `tests/45` no longer logs in as the Keycloak
+  admin** (Refs #3). A missing or unreadable Secret or key exits 1 and is named on stderr; `--raw` omits the line of a
+  value it could not read. A deleted ArgoCD initial Secret alone is still success for the listing modes (default,
+  `--show-all`, `--raw`), but `--show argocd-admin-password` exits 1. `--raw` stdout now holds only the `key=value`
+  lines; the RAM-profile log line goes to stderr. `tests/45` checks the analyst's
+  LDAP federation with a read-only query in the Keycloak database, so it no longer covers the master-realm token or the
+  Admin REST API through the gateway. Static and stub checks only.
 - **`scripts/credentials.sh` no longer prints secret values by default** (#3). A plain run lists each credential's name,
   account, `namespace/Secret/key` and whether the Secret exists, without reading any value; it exits 1 if
   `platform-system/beluga-credentials` is missing or unreadable. **Behaviour change:** for the previous full summary run
