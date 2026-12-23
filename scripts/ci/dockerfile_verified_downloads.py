@@ -20,7 +20,8 @@ those rules the parsers agree; outside them the file is
 rejected.
 
 A download `RUN` is any `RUN` whose text mentions `curl`/`wget`, also after removing shell quotes and backslashes
-(`c'u'rl`, `c\\url`). Rules for each download `RUN`:
+(`c'u'rl`, `c\\url`). One form is exempt: a `RUN` that is only `apk add --no-cache name=version-rN ...` (exact
+versions, no other flag, command or operator), because apk verifies signed packages (#777). Rules for each download `RUN`:
 
 * fully parseable: only `;`, `&&` and the one verification pipe; no `||`, `&`, subshells, redirections,
   `$`/backtick expansion, comments, heredocs or exec form;
@@ -79,6 +80,7 @@ PINNED_FROM = re.compile(r"^(?:--platform=[A-Za-z0-9_/.-]+\s+)?[A-Za-z0-9][A-Za-
 DIRECTIVE = re.compile(r"^\s*#\s*(syntax|escape|check)\s*=", re.I)
 # Leading parser-directive block (BuildKit: `# key=value`, key case-insensitive, blanks around `=` allowed).
 DIRECTIVE_LINE = re.compile(r"^#[ \t]*([A-Za-z][A-Za-z0-9_-]*)[ \t]*=[ \t]*(.*?)[ \t]*$")
+PINNED_APK_ADD = re.compile(r"apk add --no-cache(?:[ \t]+[a-z0-9][a-z0-9+.-]*=[0-9][A-Za-z0-9._]*-r[0-9]+)+")
 ALLOWED_SYNTAX = "docker/dockerfile:1"
 SLASH_DIRECTIVE = re.compile(r"^//[ \t]*[A-Za-z][A-Za-z0-9_-]*[ \t]*=")
 CONTINUATION = re.compile(r"\\[ \t]*$")
@@ -269,7 +271,11 @@ def _split(start: int, code: str):
 
 
 def is_download_run(args: str) -> bool:
-    """A RUN is a download RUN when curl/wget appears in its text, also after removing shell quoting and backslashes."""
+    """A RUN is a download RUN when curl/wget appears in its text, also after removing shell quoting and backslashes.
+
+    Except a RUN that is nothing but `apk add --no-cache name=version-rN ...` (#777): apk verifies signed packages."""
+    if PINNED_APK_ADD.fullmatch(args.strip()):
+        return False
     return bool(DL_WORD.search(args) or DL_WORD.search(re.sub(r"[\"'\\]", "", args)))
 
 

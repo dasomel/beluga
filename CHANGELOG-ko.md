@@ -11,6 +11,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- **stream:** `images/debezium-connect`가 `apache/kafka:4.3.2` 위에 PostgreSQL Debezium 커넥터만 담은 Kafka Connect를
+  빌드하며, `main`에서 `ghcr.io/dasomel/beluga-debezium-connect`로 게시합니다(#777,
+  [docs/debezium-connect-image-ko.md](docs/debezium-connect-image-ko.md)). 아직 배포하는 것은 없습니다. 증명하지 않은 것:
+  TLS 위의 SCRAM, 실제 복제 슬롯, 기존 Connect 토픽에서 이어받기.
+
 ### Changed
 
 - **lake:** beluga-dbt 이미지 핀을 `sha-13e903e`로 옮깁니다(#18). **이 핀부터 모든 `dbt build`가 90일보다 오래된

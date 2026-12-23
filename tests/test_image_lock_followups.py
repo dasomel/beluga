@@ -1011,7 +1011,7 @@ class ContentLockFollowupTests(unittest.TestCase):
 
     def test_real_repository_dockerfiles_unchanged(self):
         names = {str(p.relative_to(ROOT)) for p in pin.dockerfile_paths(ROOT)}
-        self.assertEqual(names, {"demo/clickstream-gen/Dockerfile", "images/dbt/Dockerfile",
+        self.assertEqual(names, {"demo/clickstream-gen/Dockerfile", "images/dbt/Dockerfile", "images/debezium-connect/Dockerfile",
                                  "images/flink/Dockerfile", "manager/packages/domain-api/Dockerfile",
                                  "manager/packages/web/Dockerfile"})
         self.assertEqual([e for e in pin.scan_dockerfiles() if "submodule" in e or ".gitmodules" in e], [])

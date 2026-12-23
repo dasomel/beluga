@@ -406,5 +406,22 @@ class StructuralRules(unittest.TestCase):
             self.assertFalse(vd.sha256sum_check([], root)[0])
 
 
+class PinnedPackageInstallTest(unittest.TestCase):
+    """#777: an exact-version `apk add` that names curl is a signed package install, not a download."""
+
+    def test_only_the_exact_pinned_form_is_exempt(self):
+        self.assertFalse(vd.is_download_run("apk add --no-cache curl=8.23.0-r0 libcurl=8.23.0-r0"))
+        for args in ("apk add --no-cache curl", "apk add --no-cache curl=8.23.0-r0 wget",
+                     "apk add --no-cache curl>8.0.0-r0", "apk add curl=8.23.0-r0",
+                     "apk add --allow-untrusted --no-cache curl=8.23.0-r0",
+                     "apk add --no-cache --repository https://example.com/r curl=8.23.0-r0",
+                     "apk add --no-cache curl=8.23.0-r0 && curl -o /x https://example.com/x",
+                     "apk add --no-cache curl=8.23.0-r0; wget https://example.com/x",
+                     "apk add --no-cache curl=8.23.0-r0 https://example.com/x.apk",
+                     "apk add --no-cache curl=$(curl https://example.com)-r0"):
+            with self.subTest(args=args):
+                self.assertTrue(vd.is_download_run(args))
+
+
 if __name__ == "__main__":
     unittest.main()

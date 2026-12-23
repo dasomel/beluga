@@ -1,0 +1,247 @@
+# #777: build first on main; adopt the attested index digest in a separate chart PR. See docs/debezium-connect-image.md.
+name: Debezium Connect Image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'images/debezium-connect/**'
+      - '.github/workflows/debezium-connect-image.yml'
+  pull_request:
+    paths:
+      - 'images/debezium-connect/**'
+      - '.github/workflows/debezium-connect-image.yml'
+      - 'scripts/ci/smoke-debezium-connect.sh'
+      - 'gitops/charts/beluga-data/files/connect-log4j.properties'
+      - 'gitops/charts/beluga-data/files/connect-liveness.sh'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # main 게시는 커밋마다 이미지를 남겨야 하므로 PR에서만 진행 중 실행을 취소한다.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and smoke test debezium-connect (no push)
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # D1: Native runners avoid emulation failures; two builds cost extra runner slots.
+        # If arm runners are unavailable, change the runner mapping to another native host.
+        platform:
+          - name: linux/amd64
+            runner: ubuntu-26.04
+            slug: linux-amd64
+          - name: linux/arm64
+            runner: ubuntu-24.04-arm
+            slug: linux-arm64
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          # D-CI-EGRESS-1: allow-list derived statically from this job's steps (docs/security-gates.md G25).
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            auth.docker.io:443
+            dl-cdn.alpinelinux.org:443
+            docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com:443
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
+            github.com:443
+            production.cloudflare.docker.com:443
+            production.cloudfront.docker.com:443
+            registry-1.docker.io:443
+            repo1.maven.org:443
+            tuf-repo-cdn.sigstore.dev:443
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build (Dockerfile regression check)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/debezium-connect
+          file: images/debezium-connect/Dockerfile
+          build-args: VCS_REF=${{ github.sha }}
+          platforms: ${{ matrix.platform.name }}
+          push: false
+          load: true
+          tags: debezium-connect:smoke
+          provenance: false
+
+      - name: Smoke test (uid 1000, read-only root, single-node Kafka)
+        run: scripts/ci/smoke-debezium-connect.sh debezium-connect:smoke
+
+  publish:
+    name: Publish debezium-connect (${{ matrix.platform.name }}) to GHCR
+    # 리뷰 게이트를 거친 main만 공식 이미지로 게시한다(workflow_dispatch로 임의 브랜치 게시 금지).
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # D1: Native runners avoid emulation failures; two builds cost extra runner slots.
+        # If arm runners are unavailable, change the runner mapping to another native host.
+        platform:
+          - name: linux/amd64
+            runner: ubuntu-26.04
+            slug: linux-amd64
+          - name: linux/arm64
+            runner: ubuntu-24.04-arm
+            slug: linux-arm64
+    env:
+      IMAGE: ghcr.io/dasomel/beluga-debezium-connect
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          # D-CI-EGRESS-1: allow-list derived statically from this job's steps (docs/security-gates.md G25).
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            auth.docker.io:443
+            dl-cdn.alpinelinux.org:443
+            docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com:443
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
+            ghcr.io:443
+            github.com:443
+            pkg-containers.githubusercontent.com:443
+            production.cloudflare.docker.com:443
+            production.cloudfront.docker.com:443
+            registry-1.docker.io:443
+            repo1.maven.org:443
+            tuf-repo-cdn.sigstore.dev:443
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/debezium-connect
+          file: images/debezium-connect/Dockerfile
+          build-args: VCS_REF=${{ github.sha }}
+          platforms: ${{ matrix.platform.name }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          provenance: mode=max
+          sbom: true
+
+      - name: Export digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digests-debezium-connect-${{ matrix.platform.slug }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: Merge debezium-connect manifest
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: publish
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/dasomel/beluga-debezium-connect
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          # D-CI-EGRESS-1: allow-list derived statically from this job's steps (docs/security-gates.md G25).
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            auth.docker.io:443
+            docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com:443
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
+            ghcr.io:443
+            github.com:443
+            pkg-containers.githubusercontent.com:443
+            production.cloudflare.docker.com:443
+            production.cloudfront.docker.com:443
+            registry-1.docker.io:443
+            tuf-repo-cdn.sigstore.dev:443
+
+      - name: Download digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-debezium-connect-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Merge and verify attestations
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          shopt -s nullglob
+          digests=(*)
+          [[ "${#digests[@]}" -eq 2 ]] || exit 1
+          refs=()
+          for digest in "${digests[@]}"; do
+            [[ "$digest" =~ ^[a-f0-9]{64}$ ]] || exit 1
+            refs+=("${IMAGE}@sha256:${digest}")
+          done
+          # D2: Merge whole build indexes to preserve attestation descriptors; adds registry reads.
+          # Missing attestations fail closed; repair the build/merge before chart pins are updated.
+          docker buildx imagetools create -t "${IMAGE}:sha-${GITHUB_SHA}" "${refs[@]}"
+          docker buildx imagetools inspect "${IMAGE}:sha-${GITHUB_SHA}"
+          digest=$(docker buildx imagetools inspect "${IMAGE}:sha-${GITHUB_SHA}" --format '{{json .Manifest}}' | jq -er '.digest')
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
+          reference="${IMAGE}@${digest}"
+          docker buildx imagetools inspect "$reference" --format '{{json .Provenance}}' > provenance.json
+          docker buildx imagetools inspect "$reference" --format '{{json .SBOM}}' > sbom.json
+          for platform in linux/amd64 linux/arm64; do
+            jq -e --arg platform "$platform" '.[$platform].SLSA | type == "object" and length > 0' provenance.json
+            jq -e --arg platform "$platform" '.[$platform].SPDX | type == "object" and length > 0' sbom.json
+          done
+          {
+            echo "### ${IMAGE}"
+            echo
+            echo "- tag: \`sha-${GITHUB_SHA}\`"
+            echo "- digest (pin charts by this): \`${digest}\`"
+            echo "- reference: \`${reference}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

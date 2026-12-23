@@ -11,6 +11,13 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ## [Unreleased]
 
+### Added
+
+- **stream:** `images/debezium-connect` builds Kafka Connect with only the PostgreSQL Debezium connector on
+  `apache/kafka:4.3.2`, published from `main` as `ghcr.io/dasomel/beluga-debezium-connect` (#777,
+  [docs/debezium-connect-image.md](docs/debezium-connect-image.md)). Nothing is deployed from it yet. Not proven:
+  SCRAM over TLS, a real replication slot, resuming from the existing Connect topics.
+
 ### Changed
 
 - **lake:** the beluga-dbt image pin moves to `sha-13e903e` (#18). **From this pin on, every `dbt build` deletes

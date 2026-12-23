@@ -28,6 +28,7 @@ FROM_PIN = re.compile(r"^FROM (?P<ref>\S+@(?P<digest>sha256:[0-9a-f]{64}))", re.
 # The Dockerfiles and external bases present when D-UPS-16 landed (file -> external FROM line count).
 EXPECTED = {
     "demo/clickstream-gen/Dockerfile": 1,
+    "images/debezium-connect/Dockerfile": 1,
     "images/dbt/Dockerfile": 1,
     "images/flink/Dockerfile": 1,
     "manager/packages/domain-api/Dockerfile": 2,
