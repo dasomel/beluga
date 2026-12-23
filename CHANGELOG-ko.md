@@ -13,6 +13,9 @@
 
 ### Security
 
+- **gitops:** 게이트웨이 OIDC 로그인 라우트 세 개가 PKCE(S256)를 쓰고 realm `beluga`의 인가 코드 수명을 60초로 고정해,
+  게이트웨이 오류 로그에 남은 code를 악용하기 어렵게 했다. 오류 로그에는 여전히 쿼리 문자열이 남는다.
+  `docs/privileged-access-logging-ko.md` 2.1.2 참고(Refs #9).
 - **gitops:** APISIX 게이트웨이 액세스 로그가 쿼리 문자열(OIDC `code`/`state`, `id_token_hint`, 서명 URL 파라미터)을 더는
   기록하지 않는다(#9). 메서드, 경로, 프로토콜과 새로 추가한 nginx 요청 ID를 기록한다. nginx 오류 로그와 Manager web 액세스
   로그에는 쿼리가 남을 수 있다([docs/privileged-access-logging-ko.md](docs/privileged-access-logging-ko.md) 2.1.1).

@@ -40,7 +40,7 @@
 | PostgreSQL 인증 | `pg_hba` 항목은 세 애플리케이션 로그인 롤에 대한 `host ... ldap`; 클러스터 슈퍼유저 경로는 여기에 선언되지 않음 | [`02-cnpg.yaml:46-47`](../gitops/charts/beluga-data/templates/02-cnpg.yaml#L46-L47) |
 | APISIX 게이트웨이 | 액세스 로그는 `/dev/stdout`, 형식 `$remote_addr - $remote_user [$time_local] $http_host "$request_method $beluga_log_path $server_protocol" $status $body_bytes_sent $request_time $request_id`(#9부터. `$beluga_log_path`는 쿼리 문자열을 뺀 클라이언트 경로, 2.1.1 참고): 요청 ID는 게이트웨이 로그에만 있고 `$remote_user` 이상의 인증 신원 없음. 관리 변경 감사는 확립되지 않음 | [`apisix-gateway.yaml:70-81`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml#L70-L81) |
 | OPA (Trino 인가) | 결정 로그가 콘솔로 활성화됨 | [`opa.yaml:10-11`](../gitops/charts/beluga-platform/templates/opa.yaml#L10-L11) |
-| Keycloak (realm `beluga`) | **2026-12-21 정정.** keycloak-clients Sync 훅(#49 C2)이 사용자 이벤트(`eventsEnabled`, `eventsExpiration` 2592000초 = 30일)와 관리자 이벤트(`adminEventsEnabled`)가 꺼져 있으면 켬; 관리자 이벤트 details(`adminEventsDetailsEnabled`, 자격증명이 섞일 수 있는 representation)는 설정하지 않아 Keycloak 기본값 꺼짐 유지. 이벤트는 Keycloak DB에 저장되며 다른 곳으로 보내는 이벤트 리스너는 없음. `master` realm은 reconcile하지 않음(이벤트 꺼짐; 범위 밖, D5/D6) | [`keycloak-clients.yaml:1130-1176`](../gitops/charts/beluga-platform/templates/keycloak-clients.yaml#L1130-L1176) |
+| Keycloak (realm `beluga`) | **2026-12-21 정정.** keycloak-clients Sync 훅(#49 C2)이 사용자 이벤트(`eventsEnabled`, `eventsExpiration` 2592000초 = 30일)와 관리자 이벤트(`adminEventsEnabled`)가 꺼져 있으면 켬; 관리자 이벤트 details(`adminEventsDetailsEnabled`, 자격증명이 섞일 수 있는 representation)는 설정하지 않아 Keycloak 기본값 꺼짐 유지. 이벤트는 Keycloak DB에 저장되며 다른 곳으로 보내는 이벤트 리스너는 없음. `master` realm은 reconcile하지 않음(이벤트 꺼짐; 범위 밖, D5/D6) | [`keycloak-clients.yaml:1149-1195`](../gitops/charts/beluga-platform/templates/keycloak-clients.yaml#L1149-L1195) |
 | Trino | 렌더된 차트에 이벤트 리스너(`event-listener.properties`, `event-listener.config-files`) 없음 | 렌더된 `beluga-data` 차트(게이트 INFO 줄) |
 | Kafka | values에 따라 인가자는 OPA(`OpaAuthorizer`) 또는 Strimzi `simple` ACL | [`03-strimzi-kafka.yaml:49`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L49), [`:51-55`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L51-L55) |
 | 기타 시스템 | `gitops/`와 `scripts/`(CI/릴리스/에이전트/리서치 도구 제외)에서 `audit`(대소문자 무시) 검색: 일치 없음. `gitops/`에서 `accesslog`, `slapo`, `loglevel`, `eventsEnabled`, `adminEventsEnabled`, `jboss-logging` 검색: `9f74c2b`에서 일치 없음. #49 C2 이후 `eventsEnabled`, `adminEventsEnabled`는 위 Keycloak 행에 일치; 나머지 용어는 여전히 일치 없음 | `9f74c2b` 기준 검색, 2026-12-21 재확인 |
@@ -53,7 +53,7 @@
 - 기록 경로: 클라이언트가 보낸 `$request_uri`(퍼센트 인코딩 유지, 리라이트 전)를 첫 `?` 또는 `#`에서 자른 값. 인코딩된 `%3F`는 경로의 일부라 남는다. 쿼리 문자열은 기록하지 않으므로 운영자는 요청 파라미터(S3 목록 prefix, OAuth `error=`, 페이지 번호)와 잘못된 요청의 원본 요청 줄을 더는 볼 수 없다.
 - 이스케이프는 nginx `default`: `"`, `\`, 비출력 바이트는 `\xXX`로 기록된다.
 - `$request_id`는 nginx가 생성한다. 업스트림에 전달하지 않고 `request-id` 플러그인을 켠 라우트가 없어 업스트림 로그와는 연결되지 않는다.
-- **다루지 않는 것:** nginx 오류 로그(stderr, 레벨 `warn`)는 요청 처리 중 발생한 경고·오류(예: OIDC 콜백 실패)에 쿼리를 포함한 전체 `request:` 줄과 `upstream:`, `referrer:`를 덧붙인다. Manager web nginx(이미지 기본 `combined` 형식)는 `/auth/callback`의 쿼리 문자열과 Referer를 기록한다. 업스트림 애플리케이션은 각자의 로그를 남긴다.
+- **다루지 않는 것:** nginx 오류 로그(stderr, 레벨 `warn`)는 요청 처리 중 발생한 경고·오류(예: OIDC 콜백 실패)에 쿼리를 포함한 전체 `request:` 줄과 `upstream:`, `referrer:`를 덧붙인다. Manager web nginx(이미지 기본 `combined` 형식)는 `/auth/callback`의 쿼리 문자열과 Referer를 기록한다. 업스트림 애플리케이션은 각자의 로그를 남긴다. 2.1.2 참고.
 - 롤아웃: `apisix` Deployment에는 설정 checksum 애너테이션이 없어 재시작 전까지 이전 형식이 유지된다.
   1. 동기화된 ConfigMap에 새 형식이 있는지 확인한다: `kubectl -n platform-system get cm apisix-config -o yaml | grep beluga_log_path`.
   2. `kubectl -n platform-system rollout restart deploy/apisix`
@@ -62,6 +62,29 @@
 
   새 파드는 컨트롤러가 설정을 다시 밀어 넣기 전까지 라우트 없이 뜨므로 짧은 404 구간이 생길 수 있다. 그 길이는 측정하지 않았다.
 - 검사: `scripts/ci/check-apisix-access-log.py`(`make validate`), 라이브 전용 `tests/20-gateway-sso.sh`.
+
+#### 2.1.2 게이트웨이 오류 로그: 남아 있는 쿼리 문자열 누출 (#9)
+
+`apisix` 컨테이너의 stderr(`error_log /dev/stderr warn`)에는 OIDC 콜백 파라미터가 여전히 남을 수 있다. 아래 메시지 문구는 lua-resty-openidc 1.9.3과 APISIX 3.21.0 소스에서 읽은 것이며, 라이브 오류 로그 줄은 수집하지 않았다(**라이브 미검증**).
+
+경고·오류가 발생한 요청에서 남을 수 있는 것:
+
+- **nginx 접미부:** `request: "GET /...?<query>"`와 `upstream:`, `referrer:`. 게이트웨이 뒤의 모든 호스트에 해당한다. 자체 OIDC 로그인을 하는 애플리케이션의 콜백과, `id_token_hint`(code가 아니라 토큰)가 붙은 로그아웃 같은 Keycloak URL도 포함된다.
+- **openidc가 직접 쓰는 메시지:** `code`나 `state`가 없으면 `unhandled request to the redirect_uri: <경로와 쿼리>`(APISIX가 `OIDC authentication failed: ...`로 한 번 더 기록), state 불일치 시 전달된 `state`와 저장된 `state` 둘 다, `iss`·`client_id` 불일치 시 전달된 값. 토큰 엔드포인트·ID 토큰 실패에는 공급자의 오류 응답과 클레임 값이 들어갈 수 있다.
+
+읽을 수 있는 주체: 노드의 root(컨테이너 로그 파일), k3s admin kubeconfig 또는 `platform-system`의 `pods/log` 권한을 가진 신원, ArgoCD `role:admin`에 매핑된 Keycloak `admins`([`01-argocd-bootstrap.sh`](../scripts/gitops/01-argocd-bootstrap.sh); 이 내장 정책에는 파드 로그가 포함된다, 라이브 미검증). 이 저장소의 `pods/log` Role(Airflow)은 `orchestration`과 `analytics`에만 해당한다.
+
+마스킹하지 않는 이유: 접미부는 nginx가 직접 붙이고, `error_log`는 목적지와 레벨만 받으며(형식 지정 없음), APISIX `data-mask` 플러그인은 log 단계에서 실행되어 오류 로그 줄에는 영향이 없다. 레벨을 올리면 진단 정보를 잃고 error 줄은 그대로 남는다.
+
+**규칙: 쿼리 문자열과 위 메시지 값을 먼저 마스킹하지 않는다면, 이 스트림을 읽는 로그 수집기·전달기·저장소를 추가하지 않는다.** APISIX `error-log-logger`도 같은 줄을 내보내므로 이 규칙의 대상이다.
+
+완화책이 하는 일과 하지 않는 일:
+
+- 게이트웨이 로그인 라우트 세 개(Flink, SeaweedFS filer, Lakekeeper UI)는 PKCE(`use_pkce: true`, S256)를 보낸다. 이런 로그인에 발급된 code는 code와 client secret만으로는 교환할 수 없다. Keycloak이 verifier도 요구하며, verifier는 암호화된 세션 쿠키에 있다.
+- realm 인가 코드 수명(`accessCodeLifespan`)은 60초이며 realm import에 설정하고, 기존 realm에는 `keycloak-clients` Sync 훅이 다시 적용한다. realm `beluga`의 모든 클라이언트에 적용된다. code는 일회용이기도 하다.
+- 로그에 남는 것 자체는 **줄이지 않는다.** `state`, `id_token_hint`, 그 밖의 쿼리 파라미터와 메시지 값은 계속 기록되며 PKCE는 이들을 보호하지 않는다.
+- 자체 로그인을 하는 애플리케이션(ArgoCD, Grafana, Trino, Superset, Airflow)의 code는 다루지 않는다. 이들에는 수명만 적용된다. Manager 콘솔은 이미 PKCE를 쓴다.
+- Keycloak은 `apisix-gateway` 클라이언트에 아직 PKCE를 **요구하지 않으므로**, challenge 없는 인가 요청도 여전히 받아들인다. 요구 설정은 게이트웨이 변경을 라이브에서 확인한 뒤의 후속 작업이다.
 
 ### 2.2 라이브 상태 (2026-10-07 실측)
 

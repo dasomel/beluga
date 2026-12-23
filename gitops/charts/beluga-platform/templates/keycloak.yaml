@@ -30,6 +30,7 @@ data:
       "enabled": true,
       "registrationAllowed": false,
       "resetPasswordAllowed": true,
+      "accessCodeLifespan": 60,
       "roles": {
         "realm": [
           {
