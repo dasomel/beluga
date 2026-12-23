@@ -72,3 +72,15 @@ test("maintainers projection preserves exact procedures without data privileges"
   expect(role.permissions.filter((permission) => !procedures.includes(permission))
     .map((permission) => permission.operation)).toEqual(["ExecuteQuery", "AccessCatalog", "FilterCatalogs"]);
 });
+
+
+test("query-owner abilities are not labelled as access to the system catalog", () => {
+  const policy = policyProjectionSchema.parse(generateOverviewPolicy());
+  const owner = policy.roles.flatMap((role) => role.permissions.filter((p) => p.operation.endsWith("QueryOwnedBy"))
+    .map((p) => [role.name, p.catalog, p.resource, p.operation, p.accessType]));
+  expect(owner).toEqual([
+    ["admins", "trino-coordinator", "other-users-queries", "ViewQueryOwnedBy", "read-only"],
+    ["admins", "trino-coordinator", "other-users-queries", "FilterViewQueryOwnedBy", "read-only"],
+    ["admins", "trino-coordinator", "other-users-queries", "KillQueryOwnedBy", "mutating"],
+  ]);
+});

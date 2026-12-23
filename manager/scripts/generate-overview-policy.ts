@@ -40,6 +40,11 @@ export function generateOverviewPolicy(root = new URL("../../", import.meta.url)
         for (const operation of grant.operations) permissions.push({ resource: `${grant.catalog}.*`, catalog: grant.catalog,
           engine: "trino", operation, accessType: POLICY_OPERATION_ACCESS_TYPE[operation] });
       }
+      // D-QOWN-1: abilities on other users' queries; no catalog or table is granted by them.
+      for (const grant of declaration.queryOwnerGrants ?? []) if (grant.roles.includes(role.name)) {
+        for (const operation of grant.operations) permissions.push({ resource: "other-users-queries", catalog: "trino-coordinator",
+          engine: "trino", operation, accessType: POLICY_OPERATION_ACCESS_TYPE[operation] });
+      }
       // D-DBT-12: project declared schema grants with their exact schema boundary.
       // Cost: one row per schema/operation; escape hatch: a dedicated schema-grant view.
       for (const grant of declaration.schemaGrants ?? []) if (grant.roles.includes(role.name)) {

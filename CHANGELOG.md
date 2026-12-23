@@ -22,6 +22,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- **analytics:** the `admins` group, and only it, may view and kill other users' Trino queries (#14, owner decision 2026-12-23): a `queryOwnerGrants` declaration in `policies/catalog.yaml` compiles to one OPA rule. **Permission expansion:** query text, literals included, becomes visible to admins. No system table, system information, impersonation or procedure access. Verified with OPA and a local Trino 484; not on a live cluster.
 - **gitops:** alerts for the two CNPG clusters (#5, D-ALERT-37): database down or pod gone, base backup failed, older
   than 26h, never completed, and plugin backup metrics missing. The `cnpg` scrape job keeps three more series. Static
   checks and a `vmalert-tool` test (skipped where the tool is absent); live verification pending.

@@ -30,5 +30,8 @@ test("policy operation access types classify every declaration operation", () =>
     CreateView: "mutating",
     DropView: "mutating",
     CreateViewWithSelectFromColumns: "mutating",
+    ViewQueryOwnedBy: "read-only",
+    FilterViewQueryOwnedBy: "read-only",
+    KillQueryOwnedBy: "mutating",
   });
 });

@@ -4,7 +4,8 @@
 The fixture policy (tests/fixtures/trino-mask) is compiled by the real policy compiler. OPA and
 Trino run in containers from the images the charts deploy, with the OPA URIs of the chart's
 access-control.properties and a memory catalog named like the deployed one (`iceberg`). Users and
-groups come from Trino's file group provider, not from Keycloak. This is container evidence: it
+groups come from Trino's file group provider, not from Keycloak. It also runs the query-owner grant
+(issue #14) over the coordinator REST API: admins view and kill, others cannot. This is container evidence: it
 does not show the Iceberg connector, OIDC group claims or a live cluster.
 
 Needs Docker and the manager/ npm dependencies. Outside CI a missing Docker skips with a notice;
@@ -29,8 +30,11 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/fixtures/trino-mask"
 TRINO_VALUES = ROOT / "gitops/charts/beluga-data/values.yaml"
 TRINO_TEMPLATE = ROOT / "gitops/charts/beluga-data/templates/06-trino.yaml"
-GROUPS = "analysts:alice,eve\nengineers:eve\n"  # Keycloak composites: an engineer is also an analyst
-ANALYST, ENGINEER = "alice", "eve"
+GROUPS = "analysts:alice,eve,root\nengineers:eve,root\nadmins:root\n"  # Keycloak composites: an engineer is also an analyst
+ANALYST, ENGINEER, ADMIN = "alice", "eve", "root"
+# Cross join of 10^15 rows: keeps running until somebody kills it.
+SLOW_SQL = "select count(*) from " + ", ".join(
+    f"unnest(sequence(1, 10000)) as t{n}(c{n})" for n in range(4))
 
 
 def trino_image() -> str:
@@ -117,6 +121,20 @@ class Stack:
             return None, result.stdout + result.stderr
         return [list(json.loads(line).values()) for line in result.stdout.splitlines() if line.startswith("{")], None
 
+    def api(self, user: str, method: str, url: str, body=None):
+        """REST call to the coordinator as `user`; returns (HTTP status, response body)."""
+        if url.startswith("/"):
+            url = "http://localhost:8080" + url
+        args = ["docker", "exec", self.trino, "curl", "-sS", "-X", method, "-H", f"X-Trino-User: {user}",
+                "-w", "\n%{http_code}", url]
+        if body is not None:
+            args += ["--data-binary", body]
+        result = subprocess.run(args, capture_output=True, text=True, timeout=120)
+        if result.returncode != 0:
+            raise AssertionError(f"{method} {url} failed:\n{result.stderr}")
+        text, _, status = result.stdout.rpartition("\n")
+        return int(status), text
+
     def close(self):
         for args in (["rm", "-f", self.trino], ["rm", "-f", self.opa], ["network", "rm", self.network]):
             subprocess.run(["docker", *args], capture_output=True, timeout=120)
@@ -192,6 +210,53 @@ class TrinoMaskTest(unittest.TestCase):
         rows, error = self.stack.query(user, sql)
         self.assertIsNotNone(error, f"{user}: {sql} must fail, returned {rows}")
         self.assertIn(expected, error)
+
+    def start_slow_query(self, user):
+        status, text = self.stack.api(user, "POST", "/v1/statement", SLOW_SQL)
+        self.assertEqual(status, 200, text)
+        first = json.loads(text)
+        query_id = first["id"]
+        self.addCleanup(self.stack.api, user, "DELETE", f"/v1/query/{query_id}")
+        status, text = self.stack.api(user, "GET", first["nextUri"])  # dispatches the query
+        self.assertEqual(status, 200, text)
+        return query_id
+
+    def visible_queries(self, user):
+        status, text = self.stack.api(user, "GET", "/v1/query")
+        self.assertEqual(status, 200, text)
+        return {query["queryId"] for query in json.loads(text)}
+
+    def state(self, user, query_id):
+        status, text = self.stack.api(user, "GET", f"/v1/query/{query_id}")
+        self.assertEqual(status, 200, text)
+        return json.loads(text)
+
+    def test_admin_sees_and_kills_another_users_query(self):
+        query_id = self.start_slow_query(ANALYST)
+        self.assertIn(query_id, self.visible_queries(ADMIN))
+        self.assertNotIn(self.state(ADMIN, query_id)["state"], ("FINISHED", "FAILED"))
+        status, text = self.stack.api(ADMIN, "PUT", f"/v1/query/{query_id}/killed", "stopped by admin")
+        self.assertEqual(status, 202, text)
+        deadline = time.monotonic() + 60
+        while (info := self.state(ANALYST, query_id))["state"] != "FAILED":
+            self.assertLess(time.monotonic(), deadline, info["state"])
+            time.sleep(1)
+        self.assertEqual(info["errorCode"]["name"], "ADMINISTRATIVELY_KILLED")
+
+    def test_others_cannot_see_or_kill_an_admins_query(self):
+        query_id = self.start_slow_query(ADMIN)
+        for user in (ANALYST, ENGINEER):
+            self.assertNotIn(query_id, self.visible_queries(user))
+            status, text = self.stack.api(user, "GET", f"/v1/query/{query_id}")
+            self.assertEqual(status, 403, f"{user} view: {text}")
+            status, text = self.stack.api(user, "PUT", f"/v1/query/{query_id}/killed", "no")
+            self.assertEqual(status, 403, f"{user} kill: {text}")
+        self.assertNotEqual(self.state(ADMIN, query_id)["state"], "FAILED")
+
+    def test_admin_still_cannot_kill_through_the_system_procedure(self):
+        # Only the two query abilities were granted: CALL also needs ExecuteProcedure.
+        self.error(ADMIN, "call system.runtime.kill_query(query_id => '20000101_000000_00000_aaaaa')",
+                   "Access Denied")
 
     def test_analyst_gets_masked_values(self):
         got = self.rows(ANALYST, "select * from iceberg.lake.customers order by id")

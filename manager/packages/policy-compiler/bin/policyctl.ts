@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { compileAll } from "../src/compiler/index.js";
 import {
   catalogGrantSchema,
+  queryOwnerGrantSchema,
   declarationSchema,
   groupSchema,
   pgLoginSchema,
@@ -11,7 +12,6 @@ import {
   roleSchema,
   schemaGrantSchema,
   procedureGrantSchema,
-  type CatalogGrant,
   type Declaration,
   type PgLogin,
 } from "../src/schema.js";
@@ -73,15 +73,17 @@ function readPolicyFile<T>(dir: string, name: string, schema: z.ZodType<T>): T {
   return result.data;
 }
 
-const catalogFileSchema = z.strictObject({ catalogGrants: z.array(catalogGrantSchema) });
+const catalogFileSchema = z.strictObject({
+  catalogGrants: z.array(catalogGrantSchema),
+  queryOwnerGrants: z.array(queryOwnerGrantSchema).optional(),
+});
 
 // catalog.yaml은 선택적 4번째 정책 파일이다(Task 12) — 없으면 빈 배열, 기존 3파일짜리
 // 정책 디렉터리(기존 CLI 테스트가 만드는 임시 디렉터리 포함)도 그대로 컴파일돼야 한다.
-function loadCatalogGrantsFile(dir: string): CatalogGrant[] {
+function loadCatalogFile(dir: string): z.infer<typeof catalogFileSchema> {
   const path = join(dir, "catalog.yaml");
-  if (!existsSync(path)) return [];
-  const { catalogGrants } = readPolicyFile(dir, "catalog.yaml", catalogFileSchema);
-  return catalogGrants;
+  if (!existsSync(path)) return { catalogGrants: [] };
+  return readPolicyFile(dir, "catalog.yaml", catalogFileSchema);
 }
 
 const loginsFileSchema = z.strictObject({ logins: z.array(pgLoginSchema) });
@@ -108,9 +110,9 @@ function loadPolicies(dir: string): Declaration {
   const { roles } = readPolicyFile(dir, "roles.yaml", rolesFileSchema);
   const { groups } = readPolicyFile(dir, "groups.yaml", groupsFileSchema);
   const { resources, schemaGrants, procedureGrants } = readPolicyFile(dir, "resources.yaml", resourcesFileSchema);
-  const catalogGrants = loadCatalogGrantsFile(dir);
+  const { catalogGrants, queryOwnerGrants } = loadCatalogFile(dir);
   const logins = loadLoginsFile(dir);
-  return declarationSchema.parse({ roles, groups, resources, schemaGrants, procedureGrants, catalogGrants, logins });
+  return declarationSchema.parse({ roles, groups, resources, schemaGrants, procedureGrants, catalogGrants, queryOwnerGrants, logins });
 }
 
 function parseArgs(argv: string[]): { dir: string; outDir: string } {
