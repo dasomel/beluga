@@ -295,6 +295,8 @@ validate:
 	python3 tests/test_security_exceptions.py
 	@echo "Running independent-review status helper tests..."
 	python3 tests/test_mark_review_pass.py
+	@echo "Checking credentials.sh reveals secrets only on request (issue #3)..."
+	python3 tests/test_credentials_script.py
 	@echo "Running live-test fail-closed regression tests (EXPECTED_NODES, declared Flink)..."
 	python3 tests/test_live_test_portability.py
 	@echo "Checking bootstrap readiness waits fail closed (D-WAIT-1)..."

@@ -13,6 +13,12 @@
 
 ### Security
 
+- **`scripts/credentials.sh`는 더 이상 비밀값을 기본 출력하지 않는다** (#3). 인자 없이 실행하면 각 자격증명의 이름, 계정,
+  `namespace/Secret/key`, Secret 존재 여부만 나열하고 값은 읽지 않는다. `platform-system/beluga-credentials`가 없거나
+  읽을 수 없으면 1로 끝난다. **동작 변경:** 예전 전체 요약은 `--show-all`, 값 하나는 `--show <name>`(stdout에는 값만)을
+  쓴다. `--raw` 출력은 그대로다. 값을 출력할 때는 stderr에 알림이 나온다(감사 기록이 아니다). 알 수 없는 옵션·이름은
+  무시하지 않고 사용법과 함께 2로 끝난다. 접속 가이드에서 파드 로그로 Airflow 비밀번호를 찾던 절차를 지웠다. Airflow는
+  Keycloak으로 로그인한다.
 - **manager:** `domain-api` 이미지를 main `536a4da` 빌드로 고정했다(OCI index digest, amd64 + arm64, 실행
   [51354729915](https://github.com/dasomel/beluga/actions/runs/51354729915). 이전 고정은 `a7ee1cb` 빌드)(#757). 실 API가
   Node 22.23.5에서 26.15.1로 올라가며 12월 9일 수정이 포함된다. 이미지에는 `jose` 6.2.18 -> 6.3.1,

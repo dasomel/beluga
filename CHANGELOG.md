@@ -13,6 +13,12 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Security
 
+- **`scripts/credentials.sh` no longer prints secret values by default** (#3). A plain run lists each credential's name,
+  account, `namespace/Secret/key` and whether the Secret exists, without reading any value; it exits 1 if
+  `platform-system/beluga-credentials` is missing or unreadable. **Behaviour change:** for the previous full summary run
+  `--show-all`; for one value run `--show <name>` (only the value goes to stdout). `--raw` output is unchanged. Reveals
+  print a notice on stderr (not an audit record). Unknown options and names now exit 2 with usage instead of being
+  ignored. The access guide drops the Airflow password-from-pod-log step: Airflow signs in through Keycloak.
 - **manager:** the `domain-api` image is pinned to the main `536a4da` build (OCI index digest, amd64 + arm64, run
   [51354729915](https://github.com/dasomel/beluga/actions/runs/51354729915); the previous pin was the `a7ee1cb` build)
   (#757). The live API moves from Node 22.23.5 to 26.15.1, which includes the 9 December fixes. Also in the image:

@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
-# Beluga 자격증명 일괄 조회 (D15) — narwhal의 요약 출력 패턴 승계.
+# Beluga 자격증명 조회 (D15, 이슈 #3) — 비밀값은 요청할 때만 출력한다.
 #
-# 사용법:
-#   bash scripts/credentials.sh          # 서비스별 URL·계정·비밀번호를 한 번에 출력
-#   bash scripts/credentials.sh --raw    # key=value 형태만 (스크립트/파이프용)
-#
+# 사용법: bash scripts/credentials.sh --help
 # 값은 전부 K8s Secret에서 실시간 조회한다 — 리포에는 실값이 없다(D15).
 
 set -euo pipefail
@@ -13,15 +10,150 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BELUGA_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/common/logging.sh"
-# shellcheck source=/dev/null
-source "${SCRIPT_DIR}/common/env.sh"
 
-RAW=0
-[[ "${1:-}" == "--raw" ]] && RAW=1
+# 이름은 beluga-credentials의 키 이름이다(argocd-admin-password만 별도 Secret).
+NAMES=(pg-password keycloak-admin-password superset-admin-password apisix-admin-key
+  argocd-admin-password user-password-admin user-password-engineer user-password-analyst)
+
+usage() {
+  cat <<EOF
+사용법:
+  bash scripts/credentials.sh                 # 이름·계정·저장 위치만 출력 (비밀값 없음)
+  bash scripts/credentials.sh --show <name>   # 하나만: stdout에는 값만 출력
+  bash scripts/credentials.sh --show-all      # 전체 요약 (비밀값 포함)
+  bash scripts/credentials.sh --raw           # key=value 형태 (비밀값 포함, 스크립트/파이프용)
+  bash scripts/credentials.sh --help
+
+<name>: ${NAMES[*]}
+EOF
+}
+
+usage_error() {
+  log_error "$1"
+  usage >&2
+  exit 2
+}
+
+MODE=list
+SHOW_NAME=""
+if [[ $# -gt 0 ]]; then
+  case "$1" in
+    -h | --help | --raw | --show-all)
+      [[ $# -eq 1 ]] || usage_error "$1 은(는) 인자를 받지 않는다 (추가 인자 $(($# - 1))개)."
+      case "$1" in
+        --raw) MODE=raw ;;
+        --show-all) MODE=all ;;
+        *)
+          usage
+          exit 0
+          ;;
+      esac
+      ;;
+    --show)
+      [[ $# -eq 2 ]] || usage_error "--show 는 <name> 하나가 필요하다 (받은 인자 $(($# - 1))개)."
+      for n in "${NAMES[@]}"; do
+        if [[ "$2" == "$n" ]]; then SHOW_NAME="$n"; fi
+      done
+      [[ -n "${SHOW_NAME}" ]] || usage_error "알 수 없는 자격증명 이름: '$2'"
+      MODE=show
+      ;;
+    *) usage_error "알 수 없는 옵션: '$1'" ;;
+  esac
+fi
+
+# --show의 stdout은 값 하나뿐이어야 하므로 env.sh의 안내 로그를 stderr로 보낸다.
+if [[ ${MODE} == show ]]; then
+  # shellcheck source=/dev/null
+  source "${SCRIPT_DIR}/common/env.sh" >&2
+else
+  # shellcheck source=/dev/null
+  source "${SCRIPT_DIR}/common/env.sh"
+fi
 
 export KUBECONFIG="${KUBECONFIG:-${BELUGA_ROOT}/.kube/config}"
 [[ -f "${KUBECONFIG}" ]] || { log_error "kubeconfig가 없다. 먼저 실행: bash scripts/kubeconfig.sh"; exit 1; }
 kubectl get ns platform-system >/dev/null 2>&1 || { log_error "클러스터에 접속할 수 없다. bash scripts/kubeconfig.sh 로 확인."; exit 1; }
+
+D="${BASE_DOMAIN:-local.beluga.internal}"
+
+# 이름 -> 저장 위치(NS, SECRET, KEY)와 계정(ACCOUNT)
+locate() {
+  NS=platform-system SECRET=beluga-credentials KEY="$1"
+  case "$1" in
+    pg-password) ACCOUNT=beluga_admin ;;
+    keycloak-admin-password) ACCOUNT=admin ;;
+    superset-admin-password) ACCOUNT=superset-admin ;;
+    apisix-admin-key) ACCOUNT=- ;;
+    argocd-admin-password) NS=argocd SECRET=argocd-initial-admin-secret KEY=password ACCOUNT=admin ;;
+    user-password-admin) ACCOUNT="beluga-admin, admin" ;;
+    user-password-engineer) ACCOUNT=beluga-engineer ;;
+    user-password-analyst) ACCOUNT=beluga-analyst ;;
+  esac
+}
+
+# 값을 읽지 않고 Secret 존재만 확인한다: -o 없는 get은 서버가 표(이름·타입·개수)만 돌려준다.
+secret_state() {
+  local out
+  if ! out="$(kubectl -n "$1" get secret "$2" --ignore-not-found 2>/dev/null)"; then
+    echo UNREADABLE
+  elif [[ -n "${out}" ]]; then
+    echo present
+  else
+    echo MISSING
+  fi
+}
+
+reveal_notice() {
+  log_warn "비밀값을 출력한다 ($1). 터미널 스크롤백·로그에 남지 않게 주의." >&2
+}
+
+if [[ ${MODE} == list ]]; then
+  platform_state="$(secret_state platform-system beluga-credentials)"
+  argocd_state="$(secret_state argocd argocd-initial-admin-secret)"
+  cat <<EOF
+
+Beluga 자격증명 (D15) — 비밀값은 출력하지 않는다.
+
+[웹 UI]  https://<서브도메인>.${D}
+  superset · airflow · sso · argocd · metadata · trino · flink · filer · catalog · s3
+  예: https://airflow.${D} (Keycloak SSO 로그인)
+
+EOF
+  printf '  %-24s %-20s %-60s %s\n' NAME ACCOUNT NAMESPACE/SECRET/KEY SECRET
+  for n in "${NAMES[@]}"; do
+    locate "$n"
+    state="${platform_state}"
+    [[ ${NS} == argocd ]] && state="${argocd_state}"
+    printf '  %-24s %-20s %-60s %s\n' "$n" "${ACCOUNT}" "${NS}/${SECRET}/${KEY}" "${state}"
+  done
+  cat <<EOF
+
+  하나 보기: bash scripts/credentials.sh --show <name>
+  전체 보기: bash scripts/credentials.sh --show-all   (key=value: --raw)
+  SECRET 열은 Secret 존재 여부이며 키의 존재는 확인하지 않는다.
+
+EOF
+  # ArgoCD 초기 Secret은 비밀번호 변경 후 지우는 것이 권장이라 없어도 실패가 아니다.
+  if [[ ${platform_state} != present ]]; then
+    log_error "Secret platform-system/beluga-credentials: expected present, actual ${platform_state}."
+    exit 1
+  fi
+  exit 0
+fi
+
+if [[ ${MODE} == show ]]; then
+  locate "${SHOW_NAME}"
+  if ! value="$(kubectl -n "${NS}" get secret "${SECRET}" -o jsonpath="{.data.${KEY}}" 2>/dev/null | base64 -d)" ||
+    [[ -z "${value}" ]]; then
+    log_error "${SHOW_NAME}: ${NS}/${SECRET}/${KEY} expected a value, actual missing or unreadable."
+    exit 1
+  fi
+  reveal_notice "--show ${SHOW_NAME}"
+  printf '%s\n' "${value}"
+  exit 0
+fi
+
+if [[ ${MODE} == raw ]]; then reveal_notice --raw; else reveal_notice --show-all; fi
 
 cred() { kubectl -n platform-system get secret beluga-credentials -o jsonpath="{.data.$1}" 2>/dev/null | base64 -d; }
 
@@ -34,7 +166,7 @@ USER_PASS_ENGINEER="$(cred user-password-engineer)"
 USER_PASS_ANALYST="$(cred user-password-analyst)"
 ARGOCD_PASS="$(kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' 2>/dev/null | base64 -d || true)"
 
-if [[ ${RAW} -eq 1 ]]; then
+if [[ ${MODE} == raw ]]; then
   cat <<EOF
 PG_PASSWORD=${PG_PASS}
 KEYCLOAK_ADMIN_PASSWORD=${KC_PASS}
@@ -48,7 +180,6 @@ EOF
   exit 0
 fi
 
-D="${BASE_DOMAIN:-local.beluga.internal}"
 cat <<EOF
 
 ==========================================================

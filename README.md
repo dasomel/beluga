@@ -203,8 +203,10 @@ with `openssl rand` at bootstrap time and stored in a Kubernetes Secret
 defaults are all `SET-AT-BOOTSTRAP` placeholders.
 
 ```bash
-bash scripts/credentials.sh          # print a per-service URL/account/password summary
-bash scripts/credentials.sh --raw    # key=value form (for scripts/pipes)
+bash scripts/credentials.sh                            # names, accounts and Secret locations; no secret values
+bash scripts/credentials.sh --show user-password-admin # reveal one credential (value only on stdout)
+bash scripts/credentials.sh --show-all                 # reveal the full per-service summary
+bash scripts/credentials.sh --raw                      # reveal all as key=value (for scripts/pipes)
 ```
 
 To read the underlying Secret directly:
