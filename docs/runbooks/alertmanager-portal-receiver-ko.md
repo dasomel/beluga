@@ -41,7 +41,9 @@ Manager 이미지를 인테이크가 든 main `2f3ed0d` 빌드로 고정한 뒤�
    KUBECONFIG=/tmp/beluga-kubeconfig.yaml tests/31-alerting-pipeline.sh
    ```
 
-   `PASS portal receiver: ...`가 나와야 한다. 첫 `Watchdog` 전달은 Alertmanager 시작 약 10초 뒤에 나간다.
+   `PASS portal receiver: ...`가 나와야 한다. 통지 로그에 이전 전달이 없으면(처음 켤 때)
+   Alertmanager는 약 10초 뒤 첫 `Watchdog`을 보낸다. 재시작 뒤에는 최대 약 15분이 걸릴 수 있다. 통지 로그가 PVC에
+   남아 `repeat_interval`(10m) 안에 보낸 `Watchdog`은 다시 보내지 않고, flush는 `group_interval`(5m)마다 일어난다.
    이어서 `https://manager.<baseDomain>` -> **플랫폼 경보**에서 하트비트가 `ok`와 마지막 전달 시각을 보이는지 본다.
 
 토글이 동기화될 때 Secret이 없으면 두 파드는 시작하지만(마운트가 optional) 전달은 모두 실패한다. 1단계로 Secret을

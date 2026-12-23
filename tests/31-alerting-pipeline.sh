@@ -299,7 +299,8 @@ def check_portal(am):
                    if line.startswith(name + '{') and 'integration="webhook"' in line)
     attempts, failures = total('alertmanager_notifications_total'), total('alertmanager_notifications_failed_total')
     require(attempts > failures, f'no successful webhook delivery yet ({attempts:.0f} attempts, {failures:.0f} failed); '
-            'Watchdog goes out within ~10s of an Alertmanager start, then every 10m; ' + hint)
+            'after an Alertmanager restart this can take up to about 15 min (notification log on its PVC: no Watchdog '
+            'repeat within repeat_interval 10m of the last one, flushes every group_interval 5m); ' + hint)
     with forward('manager-domain-api', 8787) as manager:
         health = get(manager, '/api/v1/health')
     require(health.get('components', {}).get('alertIntake') == 'configured',

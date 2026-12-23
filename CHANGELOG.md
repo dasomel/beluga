@@ -25,6 +25,11 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   tests the pinned digest on amd64 and arm64. Reverting only works where the old image is still cached
   ([rollback](docs/debezium-connect-image.md#rollback)). Not proven until the live switch: SCRAM over TLS, resuming the
   existing replication slot and offsets.
+- **lake:** the `contracts/` checks (data, API, governance, source onboarding, release `contracts.json`) share one
+  listing (#91). Git-ignored files such as `.DS_Store` no longer fail them; untracked files that are not ignored still
+  do. **Every symlink under `contracts/` is now rejected**, in the working tree and in the compared base revision.
+- **orch:** the alerting live test's failure hint and the portal receiver runbook no longer promise a `Watchdog` about
+  10 s after every Alertmanager start: after a restart it can take up to about 15 minutes (#14). Text only.
 - **lake:** the beluga-dbt image pin moves to `sha-13e903e` (#18). **From this pin on, every `dbt build` deletes
   `dbt_run_audit` rows older than 90 days; the deletion is irreversible once older snapshots expire (7 days).** The
   retention check now ignores Jinja comments and rejects unknown or duplicate keys in `run_metadata_tables`. Static and
@@ -33,7 +38,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   A last `on-run-end` hook deletes them as `svc-dbt` (existing `DeleteFromTable` on `gold_shop`); the table is added to
   the hourly maintenance DAG and to the `maintainers` `procedureGrants` (`optimize`, `expire_snapshots`, plus the
   zero-column scan `optimize` needs; no data privilege), and declared as `P90D` under `run_metadata_tables`. **The
-  deletion is irreversible once older snapshots expire (7 days).** The hook takes effect with the image pin below. Static and DuckDB evidence only; not run on Trino or a cluster.
+  deletion is irreversible once older snapshots expire (7 days).** The hook takes effect with the image pin above. Static and DuckDB evidence only; not run on Trino or a cluster.
 
 ### Removed
 

@@ -77,7 +77,8 @@ def _entries(policy):
 
 
 def _contracts(root, entries):
-    paths = sorted((root / CONTRACTS_DIR).glob('*.json'))
+    paths = sorted(root / rel for rel in contracts_gate.contract_tree.files(root)
+                   if Path(rel).parent == CONTRACTS_DIR and rel.endswith('.json'))
     found, errors = [], []
     for path in paths:
         rel = path.relative_to(root).as_posix()

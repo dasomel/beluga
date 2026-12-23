@@ -25,6 +25,11 @@
   digest를 amd64와 arm64에서 smoke 테스트합니다. revert는 이전 이미지가 캐시에 남은 노드에서만 동작합니다
   ([롤백](docs/debezium-connect-image-ko.md#롤백)). 라이브 전환 전까지 증명하지 않은 것: TLS 위의 SCRAM, 기존 복제 슬롯과
   offset에서 이어받기.
+- **lake:** `contracts/` 검사(데이터·API·거버넌스·소스 온보딩·릴리스 `contracts.json`)가 하나의 파일 목록을
+  씁니다(#91). `.DS_Store`처럼 Git이 무시하는 파일로는 더 이상 실패하지 않으며, 무시되지 않은 미추적 파일은 계속
+  보고합니다. **이제 `contracts/` 아래의 모든 심볼릭 링크를 작업 트리와 비교 대상 베이스 리비전 모두에서 거부합니다.**
+- **orch:** 경보 라이브 테스트의 실패 힌트와 포털 수신자 런북은 Alertmanager가 시작할 때마다 약 10초 뒤 `Watchdog`이
+  나간다고 더 이상 안내하지 않습니다. 재시작 뒤에는 최대 약 15분이 걸릴 수 있습니다(#14). 문구만 바꿨습니다.
 - **lake:** beluga-dbt 이미지 핀을 `sha-13e903e`로 옮깁니다(#18). **이 핀부터 모든 `dbt build`가 90일보다 오래된
   `dbt_run_audit` 행을 삭제하며, 이전 스냅샷이 만료되면(7일) 삭제는 되돌릴 수 없습니다.** 보존 검사는 이제 Jinja 주석을
   무시하고 `run_metadata_tables`의 알 수 없는 키와 중복 키를 거부합니다. 증거는 정적 검사와 레지스트리 확인뿐이며
@@ -33,7 +38,7 @@
   마지막 `on-run-end` 훅이 `svc-dbt`(기존 `gold_shop` `DeleteFromTable`)로 삭제하고, 이 테이블을 매시 유지보수 DAG와
   `maintainers`의 `procedureGrants`(`optimize`, `expire_snapshots`와 `optimize`에 필요한 0컬럼 스캔. 데이터 권한 없음)에
   추가하며 `run_metadata_tables`에 `P90D`로 선언합니다. **이전 스냅샷이 만료되면(7일) 삭제는 되돌릴 수 없습니다.**
-  훅은 아래의 이미지 핀부터 동작합니다. 증거는 정적 검사와 DuckDB뿐이며 Trino나 클러스터에서는
+  훅은 위의 이미지 핀부터 동작합니다. 증거는 정적 검사와 DuckDB뿐이며 Trino나 클러스터에서는
   실행하지 않았습니다.
 
 ### Removed
