@@ -212,26 +212,21 @@ class CredentialsScriptTest(unittest.TestCase):
         self.assertIn("--show-all", err)
         self.assert_no_values(err)
 
-    def strip_profile_line(self, out):
-        # env.sh has always logged its RAM profile to stdout; --raw keeps that byte for byte.
-        first, _, rest = out.partition("\n")
-        self.assertRegex(first, r"^\x1b\[36m\[INFO\] \[[^]]+\] RAM Profile applied: .*\x1b\[0m$")
-        return rest
-
     def raw_expected(self, values):
         return "".join(f"{CREDENTIALS[n][2]}={values[n]}\n" for n in RAW_ORDER)
 
-    def test_raw_output_is_unchanged(self):
+    def test_raw_stdout_is_only_key_value_lines(self):
         code, out, err, _ = self.run_script("--raw")
         self.assertEqual(code, 0, err)
-        self.assertEqual(self.strip_profile_line(out), self.raw_expected(FAKE))
+        self.assertEqual(out, self.raw_expected(FAKE))
         self.assertIn("--raw", err)
+        self.assertIn("RAM Profile applied", err)  # env.sh's log line must not sit among the key=value lines
         self.assert_no_values(err)
 
     def test_raw_keeps_an_empty_argocd_value_when_its_secret_is_gone(self):
         code, out, err, _ = self.run_script("--raw", drop=[ARGOCD])
         self.assertEqual(code, 0, err)
-        self.assertEqual(self.strip_profile_line(out), self.raw_expected(dict(FAKE, **{"argocd-admin-password": ""})))
+        self.assertEqual(out, self.raw_expected(dict(FAKE, **{"argocd-admin-password": ""})))
 
     def test_missing_key_fails_and_names_it(self):
         for name in ("pg-password", "user-password-analyst", "argocd-admin-password"):
@@ -280,7 +275,7 @@ class CredentialsScriptTest(unittest.TestCase):
     def test_special_characters_survive(self):
         code, out, err, _ = self.run_script("--raw", values=SPECIAL)
         self.assertEqual(code, 0, err)
-        self.assertEqual(self.strip_profile_line(out), self.raw_expected(SPECIAL))
+        self.assertEqual(out, self.raw_expected(SPECIAL))
         code, all_out, err, _ = self.run_script("--show-all", values=SPECIAL)
         self.assertEqual(code, 0, err)
         for name, value in SPECIAL.items():

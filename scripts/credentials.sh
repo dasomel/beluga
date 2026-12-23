@@ -63,8 +63,8 @@ if [[ $# -gt 0 ]]; then
   esac
 fi
 
-# --show의 stdout은 값 하나뿐이어야 하므로 env.sh의 안내 로그를 stderr로 보낸다.
-if [[ ${MODE} == show ]]; then
+# --show의 stdout은 값 하나, --raw의 stdout은 key=value 줄뿐이어야 하므로 env.sh의 안내 로그를 stderr로 보낸다.
+if [[ ${MODE} == show || ${MODE} == raw ]]; then
   # shellcheck source=/dev/null
   source "${SCRIPT_DIR}/common/env.sh" >&2
 else

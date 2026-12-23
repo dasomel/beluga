@@ -24,7 +24,9 @@
   검사만 했다.
 - **`scripts/credentials.sh`는 자격증명을 읽지 못하면 실패하고, `tests/45`는 더 이상 Keycloak 관리자로 로그인하지
   않는다** (Refs #3). Secret이나 키가 없거나 읽을 수 없으면 1로 끝나며 stderr에 이름이 나온다. `--raw`는 읽지 못한
-  값의 줄을 빼고, ArgoCD 초기 Secret만 삭제된 경우는 그대로 성공이다. `tests/45`는 분석가 계정의 LDAP 페더레이션을
+  값의 줄을 뺀다. ArgoCD 초기 Secret만 삭제된 경우 목록 출력(기본, `--show-all`, `--raw`)은 그대로 성공이지만
+  `--show argocd-admin-password`는 1로 끝난다. `--raw`의 stdout에는 이제 `key=value` 줄만 나오고 RAM 프로필 로그는
+  stderr로 간다. `tests/45`는 분석가 계정의 LDAP 페더레이션을
   Keycloak 데이터베이스의 읽기 전용 쿼리로 확인하므로, 게이트웨이 경유 master realm 토큰과 Admin REST API는 더 이상
   검사하지 않는다. 정적·스텁 검사만 했다.
 - **`scripts/credentials.sh`는 더 이상 비밀값을 기본 출력하지 않는다** (#3). 인자 없이 실행하면 각 자격증명의 이름, 계정,
