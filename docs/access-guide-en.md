@@ -181,6 +181,9 @@ bash scripts/credentials.sh --raw         # Reveal all in key=value format (for 
 The default run neither reads nor prints secret values. `--show`, `--show-all`, and `--raw` print a short notice on stderr; it is
 not an audit record (Secret reads are recorded in the Kubernetes API audit log, if that is enabled).
 
+A Secret or key that cannot be read makes the script exit 1 and name it on stderr; `--raw` omits that line. A deleted
+ArgoCD initial Secret alone is not a failure (its value is left empty).
+
 ### Retrieve individually (without the script)
 
 ```bash

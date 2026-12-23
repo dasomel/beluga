@@ -11,10 +11,12 @@
 #     after the deny and completed;
 #   database: Keycloak reaches postgres-main-rw 5432 and its /health/ready (database check) is UP; OpenFGA's init
 #     containers (pg_isready, migrate) exited 0 under the deny;
-#   gateway: https://sso.<baseDomain> discovery and JWKS; the master-realm admin token; beluga-analyst is an LDAP
-#     federated user (federationLink); a password grant as beluga-analyst through the gateway returns a token (Keycloak
-#     binds to OpenLDAP over LDAPS for the password check) and a wrong password is rejected (400 invalid_grant, with
-#     no LDAP connection error in the Keycloak log: the response alone cannot tell a wrong password from an outage);
+#   gateway: https://sso.<baseDomain> discovery and JWKS; a password grant as beluga-analyst through the gateway
+#     returns a token (Keycloak binds to OpenLDAP over LDAPS for the password check) and a wrong password is rejected
+#     (400 invalid_grant, with no LDAP connection error in the Keycloak log: the response alone cannot tell a wrong
+#     password from an outage); beluga-analyst is an LDAP federated user (user_entity.federation_link names an `ldap`
+#     component), read with a read-only SELECT in the CNPG primary (#3). This test does not log in as the Keycloak
+#     admin, so it no longer covers the master-realm token or the Admin REST API through the gateway;
 #   legitimate clients, directly: Trino (Keycloak 8080, OPA 8181, OpenLDAP 389/636), the Flink JobManager and the
 #     manager (Keycloak 8080), PostgreSQL (OpenLDAP 389); stand-ins carrying the selected labels for the DAG task pod,
 #     the lakekeeper-bootstrap/migrate and flink-sql-submit Jobs and the iam hooks;
@@ -32,9 +34,9 @@
 # was ignored).
 # Restart-aware: a pod older than the deny fails the run with the restart order (this script never restarts anything).
 # Writes: throwaway curl pods (label purpose=tmp-netpol-check) in default, iam, analytics, lakehouse and streaming, a
-# short-lived port-forward to VictoriaMetrics and temp files; all removed on exit. Reads the Keycloak admin password,
-# the Trino client secret and the analyst password into 0600 temp files (as tests/07 and 22); prints no credentials.
-# A password grant and an admin token create short Keycloak sessions (as tests/07 and 22).
+# short-lived port-forward to VictoriaMetrics and temp files; all removed on exit. Reads the Trino client secret and
+# the analyst password into 0600 temp files (as tests/07 and 22); prints no credentials.
+# A password grant creates a short Keycloak session (as tests/07 and 22).
 # BASE_DOMAIN: derived from the Keycloak ApisixRoute; if BASE_DOMAIN is set it must match. BELUGA_GATEWAY_IP: the
 # gateway address for curl --resolve (default 127.0.0.1, as tests/20 and 22).
 set -euo pipefail
@@ -223,6 +225,29 @@ newest_running() { # <ns> <selector>
     -o jsonpath='{range .items[*]}{.metadata.deletionTimestamp}{"|"}{.metadata.name}{"\n"}{end}' | awk -F'|' '$1 == "" {print $2; exit}'
 }
 
+# beluga-analyst must be federated from LDAP, or a password grant would not exercise the LDAP bind path. Read from the
+# Keycloak database (read-only session, local peer auth in the CNPG pod: no password anywhere). Run it after a grant:
+# Keycloak imports the LDAP user on first lookup.
+require_ldap_federated() {
+  local primary provider
+  if ! primary="$(kubectl -n database get cluster postgres-main -o jsonpath='{.status.currentPrimary}')" ||
+      [[ -z "${primary}" ]]; then
+    log_error "no current primary for the CNPG cluster database/postgres-main"
+    exit 1
+  fi
+  if ! provider="$(kubectl -n database exec "${primary}" -c postgres -- \
+      env PGOPTIONS='-c default_transaction_read_only=on' psql -X -U postgres -d keycloak -v ON_ERROR_STOP=1 -Atc \
+      "SELECT c.provider_id FROM user_entity u JOIN realm r ON r.id = u.realm_id JOIN component c ON c.id = u.federation_link WHERE r.name = 'beluga' AND u.username = 'beluga-analyst'")"; then
+    log_error "cannot read user_entity.federation_link from database keycloak on ${primary}"
+    exit 1
+  fi
+  if [[ "${provider}" != ldap ]]; then
+    log_error "beluga-analyst (realm beluga) federation provider: expected 'ldap', actual '${provider:-no row or no federation_link}': not an LDAP user, so a login would not exercise the LDAP bind path"
+    exit 1
+  fi
+  log_success "beluga-analyst is federated from LDAP (user_entity.federation_link)."
+}
+
 log_info "[TEST 45] iam default-deny NetworkPolicy enforcement..."
 
 log_info "1. Policies deployed (and nothing else in iam)..."
@@ -328,27 +353,13 @@ if ! grep -q '"keys"' <<<"${jwks}"; then
 fi
 log_success "issuer discovery and JWKS through the gateway."
 umask_old="$(umask)"; umask 077
-kubectl -n "${NS}" get secret keycloak-admin-credential -o jsonpath='{.data.password}' | base64 -d > "${CHECK_DIR}/admin.pass"
 kubectl -n "${NS}" get secret keycloak-client-secrets -o jsonpath='{.data.trino}' | base64 -d > "${CHECK_DIR}/trino.secret"
 kubectl -n platform-system get secret beluga-credentials -o jsonpath='{.data.user-password-analyst}' | base64 -d > "${CHECK_DIR}/analyst.pass"
 printf 'not-the-password' > "${CHECK_DIR}/wrong.pass"
 umask "${umask_old}"
-for f in admin.pass trino.secret analyst.pass; do
+for f in trino.secret analyst.pass; do
   if [[ ! -s "${CHECK_DIR}/${f}" ]]; then log_error "credential ${f} not readable"; exit 1; fi
 done
-ADMIN_USER="$(kubectl -n "${NS}" get secret keycloak-admin-credential -o jsonpath='{.data.username}' | base64 -d)"
-admin_token="$(gw_curl -d grant_type=password -d client_id=admin-cli --data-urlencode "username=${ADMIN_USER}" \
-  --data-urlencode "password@${CHECK_DIR}/admin.pass" "https://${SSO_HOST}/realms/master/protocol/openid-connect/token" |
-  python3 -c 'import json,sys; print(json.load(sys.stdin).get("access_token",""))' 2>/dev/null || true)"
-if [[ -z "${admin_token}" ]]; then log_error "no master-realm admin token through the gateway"; exit 1; fi
-fed="$(gw_curl -H @<(printf 'Authorization: Bearer %s\n' "${admin_token}") \
-  "https://${SSO_HOST}/admin/realms/beluga/users?username=beluga-analyst&exact=true" |
-  python3 -c 'import json,sys; u=json.load(sys.stdin); print(u[0].get("federationLink","") if u else "")' 2>/dev/null || true)"
-if [[ -z "${fed}" ]]; then
-  log_error "beluga-analyst has no federationLink: not an LDAP user, so a login would not exercise the LDAP bind path"
-  exit 1
-fi
-log_success "beluga-analyst is federated from LDAP (component ${fed})."
 grant() { # <password file> -> HTTP status and body (the password grant, as tests/07)
   gw_curl -o "${CHECK_DIR}/grant.json" -w '%{http_code}' -d grant_type=password -d client_id=trino \
     --data-urlencode "client_secret@${CHECK_DIR}/trino.secret" -d username=beluga-analyst \
@@ -360,6 +371,7 @@ if [[ "${code}" != "200" ]] || ! grep -q '"access_token"' "${CHECK_DIR}/grant.js
   log_error "password grant as beluga-analyst through the gateway: HTTP ${code} (Keycloak -> OpenLDAP 636 bind?)"
   exit 1
 fi
+require_ldap_federated
 # A wrong password on the password grant is HTTP 400 invalid_grant "Invalid user credentials" (RFC 6749 5.2; Keycloak
 # 26.7.1 directgrant ValidatePassword). The response cannot tell a wrong password from an LDAP outage at the bind:
 # LDAPOperationManager.authenticate wraps any non-authentication NamingException (CommunicationException, an LDAPS

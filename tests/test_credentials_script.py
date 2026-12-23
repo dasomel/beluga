@@ -233,6 +233,50 @@ class CredentialsScriptTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(self.strip_profile_line(out), self.raw_expected(dict(FAKE, **{"argocd-admin-password": ""})))
 
+    def test_missing_key_fails_and_names_it(self):
+        for name in ("pg-password", "user-password-analyst", "argocd-admin-password"):
+            ref, key, var = CREDENTIALS[name]
+            for args in (("--raw",), ("--show-all",)):
+                with self.subTest(name=name, args=args):
+                    code, out, err, _ = self.run_script(*args, drop=[name])
+                    self.assertEqual(code, 1, err)
+                    self.assertIn(f"{ref}/{key}", err)
+                    self.assert_no_values(err, allowed=())
+                    # What could be read is still printed; an empty KEY= line never stands in for a missing one.
+                    self.assertIn(FAKE["keycloak-admin-password"], out)
+                    self.assertNotIn(f"{var}=", out)
+
+    def test_missing_or_unreadable_platform_secret_is_named(self):
+        for case, state in ((dict(drop=[PLATFORM]), "MISSING"), (dict(forbidden=[PLATFORM]), "UNREADABLE")):
+            for args in (("--raw",), ("--show-all",), ("--show", "pg-password")):
+                with self.subTest(state=state, args=args):
+                    code, out, err, _ = self.run_script(*args, **case)
+                    self.assertEqual(code, 1)
+                    self.assertNotIn("PG_PASSWORD", out)
+                    self.assertNotIn(FAKE["argocd-admin-password"], out)
+                    self.assertIn(PLATFORM, err)
+                    self.assertIn(state, err)
+                    self.assertIn("RBAC" if state == "UNREADABLE" else "01-argocd-bootstrap.sh", err)
+                    self.assert_no_values(out, err)
+
+    def test_unreadable_argocd_secret_is_not_success(self):
+        for args in ((), ("--raw",), ("--show-all",)):
+            with self.subTest(args=args):
+                code, out, err, _ = self.run_script(*args, forbidden=[ARGOCD])
+                self.assertEqual(code, 1, err)
+                self.assertIn(ARGOCD, err)
+                self.assertIn("UNREADABLE", err)
+                self.assertNotIn("ARGOCD_ADMIN_PASSWORD=", out)
+                if args:
+                    self.assertIn(FAKE["pg-password"], out)
+
+    def test_show_of_a_deleted_argocd_secret_says_why(self):
+        code, out, err, _ = self.run_script("--show", "argocd-admin-password", drop=[ARGOCD])
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn(ARGOCD, err)
+        self.assertIn("MISSING", err)
+
     def test_special_characters_survive(self):
         code, out, err, _ = self.run_script("--raw", values=SPECIAL)
         self.assertEqual(code, 0, err)

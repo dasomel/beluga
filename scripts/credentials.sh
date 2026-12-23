@@ -24,6 +24,8 @@ usage() {
   bash scripts/credentials.sh --raw           # key=value 형태 (비밀값 포함, 스크립트/파이프용)
   bash scripts/credentials.sh --help
 
+종료 코드: 0 정상, 1 필요한 Secret/키를 읽지 못함(이름은 stderr), 2 사용법 오류.
+
 <name>: ${NAMES[*]}
 EOF
 }
@@ -103,6 +105,38 @@ secret_state() {
   fi
 }
 
+# Secret 자체를 읽을 수 없는 이유. 값도 kubectl 출력도 싣지 않는다. 인자: ns secret state [key]
+secret_error() {
+  local cause
+  if [[ $3 == MISSING ]]; then
+    case "$1/$2" in
+      argocd/argocd-initial-admin-secret) cause="초기 비밀번호 변경 후 삭제했거나 ArgoCD가 설치되지 않았다" ;;
+      *) cause="bash scripts/gitops/01-argocd-bootstrap.sh 가 만들기 전이거나 다른 클러스터다" ;;
+    esac
+  else
+    cause="RBAC 거부 또는 API 서버 오류. 확인: kubectl -n $1 get secret $2"
+  fi
+  log_error "Secret $1/$2${4:+/$4}: expected present, actual $3 (${cause})."
+}
+
+# stdout에 값 하나. 실패하면 이유를 stderr에 적고 1. 인자: (locate가 채운) NS SECRET KEY, Secret 상태
+read_value() {
+  local v
+  if [[ $1 != present ]]; then
+    secret_error "${NS}" "${SECRET}" "$1" "${KEY}"
+    return 1
+  fi
+  if ! v="$(kubectl -n "${NS}" get secret "${SECRET}" -o jsonpath="{.data.${KEY}}" 2>/dev/null | base64 -d)"; then
+    secret_error "${NS}" "${SECRET}" UNREADABLE "${KEY}"
+    return 1
+  fi
+  if [[ -z "${v}" ]]; then
+    log_error "Secret ${NS}/${SECRET}/${KEY}: expected a value, actual key missing or empty."
+    return 1
+  fi
+  printf '%s' "${v}"
+}
+
 reveal_notice() {
   log_warn "비밀값을 출력한다 ($1). 터미널 스크롤백·로그에 남지 않게 주의." >&2
 }
@@ -133,52 +167,74 @@ EOF
   SECRET 열은 Secret 존재 여부이며 키의 존재는 확인하지 않는다.
 
 EOF
-  # ArgoCD 초기 Secret은 비밀번호 변경 후 지우는 것이 권장이라 없어도 실패가 아니다.
+  # ArgoCD 초기 Secret은 비밀번호 변경 후 지우는 것이 권장이라 없어도 실패가 아니다. 읽지 못한 것은 실패다.
+  failed=0
   if [[ ${platform_state} != present ]]; then
-    log_error "Secret platform-system/beluga-credentials: expected present, actual ${platform_state}."
-    exit 1
+    secret_error platform-system beluga-credentials "${platform_state}"
+    failed=1
   fi
-  exit 0
+  if [[ ${argocd_state} == UNREADABLE ]]; then
+    secret_error argocd argocd-initial-admin-secret "${argocd_state}"
+    failed=1
+  fi
+  exit "${failed}"
 fi
 
 if [[ ${MODE} == show ]]; then
   locate "${SHOW_NAME}"
-  if ! value="$(kubectl -n "${NS}" get secret "${SECRET}" -o jsonpath="{.data.${KEY}}" 2>/dev/null | base64 -d)" ||
-    [[ -z "${value}" ]]; then
-    log_error "${SHOW_NAME}: ${NS}/${SECRET}/${KEY} expected a value, actual missing or unreadable."
-    exit 1
-  fi
+  value="$(read_value "$(secret_state "${NS}" "${SECRET}")")" || exit 1
   reveal_notice "--show ${SHOW_NAME}"
   printf '%s\n' "${value}"
   exit 0
 fi
 
+# --raw/--show-all: platform Secret이 없거나 못 읽으면 아무것도 출력하지 않고 끝낸다. 그 밖의 누락은
+# 읽은 값은 출력하되 1로 끝낸다. 지워진 ArgoCD 초기 Secret만 정상(빈 값)이다.
+platform_state="$(secret_state platform-system beluga-credentials)"
+if [[ ${platform_state} != present ]]; then
+  secret_error platform-system beluga-credentials "${platform_state}"
+  exit 1
+fi
+argocd_state="$(secret_state argocd argocd-initial-admin-secret)"
+
+# NAMES와 같은 순서. --raw의 변수 이름이다.
+RAW_VARS=(PG_PASSWORD KEYCLOAK_ADMIN_PASSWORD SUPERSET_ADMIN_PASSWORD APISIX_ADMIN_KEY ARGOCD_ADMIN_PASSWORD
+  KEYCLOAK_USER_ADMIN_PASSWORD KEYCLOAK_USER_ENGINEER_PASSWORD KEYCLOAK_USER_ANALYST_PASSWORD)
+VALUES=()
+READ=()
+failed=0
+for i in "${!NAMES[@]}"; do
+  locate "${NAMES[$i]}"
+  VALUES[i]="" READ[i]=1
+  state="${platform_state}"
+  if [[ ${NS} == argocd ]]; then
+    state="${argocd_state}"
+    if [[ ${state} == MISSING ]]; then
+      log_warn "Secret ${NS}/${SECRET}: 없음 (초기 비밀번호 변경 후 삭제했으면 정상). 값은 비워 둔다." >&2
+      continue
+    fi
+  fi
+  VALUES[i]="$(read_value "${state}")" || { READ[i]=0 failed=1; }
+done
+
 if [[ ${MODE} == raw ]]; then reveal_notice --raw; else reveal_notice --show-all; fi
 
-cred() { kubectl -n platform-system get secret beluga-credentials -o jsonpath="{.data.$1}" 2>/dev/null | base64 -d; }
-
-PG_PASS="$(cred pg-password)"
-KC_PASS="$(cred keycloak-admin-password)"
-SUPERSET_PASS="$(cred superset-admin-password)"
-APISIX_KEY="$(cred apisix-admin-key)"
-USER_PASS_ADMIN="$(cred user-password-admin)"
-USER_PASS_ENGINEER="$(cred user-password-engineer)"
-USER_PASS_ANALYST="$(cred user-password-analyst)"
-ARGOCD_PASS="$(kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' 2>/dev/null | base64 -d || true)"
-
 if [[ ${MODE} == raw ]]; then
-  cat <<EOF
-PG_PASSWORD=${PG_PASS}
-KEYCLOAK_ADMIN_PASSWORD=${KC_PASS}
-SUPERSET_ADMIN_PASSWORD=${SUPERSET_PASS}
-APISIX_ADMIN_KEY=${APISIX_KEY}
-ARGOCD_ADMIN_PASSWORD=${ARGOCD_PASS}
-KEYCLOAK_USER_ADMIN_PASSWORD=${USER_PASS_ADMIN}
-KEYCLOAK_USER_ENGINEER_PASSWORD=${USER_PASS_ENGINEER}
-KEYCLOAK_USER_ANALYST_PASSWORD=${USER_PASS_ANALYST}
-EOF
-  exit 0
+  # 읽지 못한 값은 줄째 뺀다. 빈 KEY= 줄은 파이프 쪽에서 빈 비밀번호로 쓰일 수 있다.
+  for i in "${!NAMES[@]}"; do
+    if [[ ${READ[$i]} == 1 ]]; then printf '%s=%s\n' "${RAW_VARS[$i]}" "${VALUES[$i]}"; fi
+  done
+  exit "${failed}"
 fi
+
+PG_PASS="${VALUES[0]:-<미조회>}"
+KC_PASS="${VALUES[1]:-<미조회>}"
+SUPERSET_PASS="${VALUES[2]:-<미조회>}"
+APISIX_KEY="${VALUES[3]:-<미조회>}"
+ARGOCD_PASS="${VALUES[4]:-<미조회>}"
+USER_PASS_ADMIN="${VALUES[5]:-<미조회>}"
+USER_PASS_ENGINEER="${VALUES[6]:-<미조회>}"
+USER_PASS_ANALYST="${VALUES[7]:-<미조회>}"
 
 cat <<EOF
 
@@ -193,7 +249,7 @@ cat <<EOF
   Superset      https://superset.${D}  Keycloak SSO / 로컬 API: superset-admin / ${SUPERSET_PASS}
   Airflow       https://airflow.${D}   Keycloak SSO (app-oidc, FAB)
   Keycloak      https://sso.${D}       admin / ${KC_PASS}
-  ArgoCD        https://argocd.${D}    admin / ${ARGOCD_PASS:-<미조회>}
+  ArgoCD        https://argocd.${D}    admin / ${ARGOCD_PASS}
   OpenMetadata  https://metadata.${D}  admin (custom-oidc)
   Trino         https://trino.${D}     Keycloak OAuth2 (+ LDAP basic for services)
   Flink         https://flink.${D}     Keycloak SSO (gateway-oidc)
@@ -223,3 +279,4 @@ cat <<EOF
 ==========================================================
 
 EOF
+exit "${failed}"

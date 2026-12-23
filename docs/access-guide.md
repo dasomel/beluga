@@ -180,6 +180,9 @@ bash scripts/credentials.sh --raw         # 전체를 key=value 형태로 (스�
 기본 실행은 비밀값을 읽지도 출력하지도 않는다. `--show`·`--show-all`·`--raw`는 stderr에 짧은 알림을 내며, 이는 감사 기록이
 아니다(Secret 조회 기록은 Kubernetes API 감사 로그가 켜져 있을 때 거기에 남는다).
 
+Secret이나 키를 읽지 못하면 스크립트는 1로 끝나고 stderr에 이름을 적으며, `--raw`는 그 줄을 뺀다. ArgoCD 초기 Secret만
+삭제된 경우는 실패가 아니다(값은 비워 둔다).
+
 ### 개별 조회 (스크립트 없이)
 
 ```bash
