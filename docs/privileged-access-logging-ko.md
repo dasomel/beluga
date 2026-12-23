@@ -85,45 +85,61 @@
 - 로그에 남는 것 자체는 **줄이지 않는다.** `state`, `id_token_hint`, 그 밖의 쿼리 파라미터와 메시지 값은 계속 기록되며 PKCE는 이들을 보호하지 않는다.
 - 자체 로그인을 하는 애플리케이션 중 Manager 콘솔과 Grafana([`grafana.ini`](../gitops/charts/beluga-platform/files/observability/grafana.ini)의 `use_pkce = true`)는 이미 PKCE를 쓴다. 여기의 PKCE 변경은 ArgoCD, Trino, Superset, Airflow, OpenMetadata(`full` 프로파일)의 code를 다루지 않으며 이들에는 수명만 적용된다.
 - Keycloak은 기밀 클라이언트 `apisix-gateway`에 PKCE S256을 요구한다(`pkce.code.challenge.method`. realm import에 선언하고 기존 realm에는 `keycloak-clients` Sync 훅이 다시 적용한다). 따라서 challenge 없는 인가 요청은 `invalid_request`로 거부된다. 검사: `scripts/ci/check-gateway-sso.py`, 라이브 전용 `tests/20-gateway-sso.sh`.
-- 업그레이드 순서(#819가 아직 없는 클러스터, 예: 한동안 동기화하지 않은 Kakao 클러스터): **`beluga-data`를 먼저** 동기화한 뒤 `beluga-platform`을 동기화한다. 게이트웨이 로그인 라우트 세 개(`use_pkce`)는 `beluga-data`가, realm import와 `keycloak-clients` 훅(PKCE 요구)은 `beluga-platform`이 소유한다. 저장소에는 이 순서를 강제하는 장치가 없다. 두 Application은 `HEAD`에서 자동 동기화하며 둘 사이에 sync wave나 의존 관계가 없다. `beluga-platform`이 먼저 적용되면 `beluga-data`가 동기화될 때까지 세 라우트의 로그인이 실패한다. 순서를 지키려면 다음과 같이 한다.
 
-  ```bash
-  # 클러스터가 새 리비전을 가져가기 전에
-  kubectl -n argocd patch application beluga-root --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}'
-  kubectl -n argocd patch application beluga-platform --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}'
-  # beluga-data를 동기화한 뒤(ArgoCD UI 또는 CLI) 3이 나와야 한다
-  kubectl get apisixroute -A -o yaml | grep -c 'use_pkce: true'
-  # beluga-platform의 자동 동기화도 함께 복구된다
-  kubectl -n argocd patch application beluga-root --type merge -p '{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":true}}}}'
-  ```
+아래 두 절차는 라이브 클러스터를 바꾼다. 모든 셸에서 [break-glass 사전 조건](runbooks/gitops-break-glass-ko.md#사전-조건)의 격리된 `KUBECONFIG`를 쓰고 어느 클러스터를 가리키는지 확인한다. Vagrant와 Kakao는 리소스 이름이 같아, 잘못된 클러스터도 이 명령을 오류 없이 받아들인다.
 
-- 롤백: 라우트에서 `use_pkce`를 빼기 전에 Keycloak의 요구를 먼저 해제한다. 그렇지 않으면 모든 게이트웨이 로그인이 실패한다. 두 revert를 한 번에 push하면 두 Application의 동기화 순서가 정해지지 않으므로 push를 두 번으로 나눈다.
-  1. #822만 되돌려 push하고, `beluga-platform`이 그 리비전을 동기화해 훅까지 끝날 때까지 기다린다(`kubectl -n argocd get application beluga-platform -o jsonpath='{.status.operationState.phase} {.status.operationState.syncResult.revision}'`). 선언이 남아 있으면 훅이 다음 실행에서 속성을 다시 설정한다.
-  2. 훅은 선언한 속성만 쓰므로 기존 클라이언트에는 속성이 남는다. 훅이 쓰는 관리자 자격증명(`iam`의 Secret `keycloak-admin-credential`)으로 관리 API에서 비우거나, 관리 콘솔에서 `apisix-gateway` 클라이언트의 PKCE method를 비운다.
+**업그레이드 순서**(#819가 아직 없는 클러스터, 예: 한동안 동기화하지 않은 Kakao 클러스터). `beluga-data`가 `beluga-platform`보다 **먼저** 동기화되어야 한다. 앞의 것은 게이트웨이 로그인 라우트 세 개(`use_pkce`)를, 뒤의 것은 realm import와 PKCE를 요구하는 `keycloak-clients` 훅을 소유한다. 둘 다 sync wave나 의존 관계 없이 `HEAD`에서 자동 동기화하므로 저장소에는 이 순서를 강제하는 장치가 없다. `beluga-platform`이 먼저 적용되면 `beluga-data`가 동기화될 때까지 세 라우트의 로그인이 실패한다. 순서를 지키려면 다음과 같이 한다.
 
-  ```bash
-  kubectl -n iam port-forward svc/keycloak 18080:8080   # 계속 실행해 두고 다른 셸을 사용
-  ```
+1. 클러스터가 새 리비전을 가져가기 전에 `beluga-root`, 그다음 `beluga-platform`을 중지하고 확인한다. [break-glass](runbooks/gitops-break-glass-ko.md#절차) 1·2단계를 `<app>` = `beluga-platform`으로 따르며, 진행 중인 sync 재확인까지 한다. `beluga-data`는 자동 동기화 상태로 둔다.
+2. `beluga-data`가 동기화되기를 기다린 뒤 다음을 실행한다. 로그인이 아니라 라우트 리소스를 확인한다.
 
-  ```bash
-  KC=http://127.0.0.1:18080
-  TOKEN=$(kubectl -n iam get secret keycloak-admin-credential -o jsonpath='{.data.password}' | base64 -d |
-    curl -sf "$KC/realms/master/protocol/openid-connect/token" -d client_id=admin-cli -d grant_type=password \
-      -d username=admin --data-urlencode password@- |
-    python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
-  kc() { printf 'Authorization: Bearer %s' "$TOKEN" | curl -sf -H @- "$@"; }
-  ID=$(kc "$KC/admin/realms/beluga/clients?clientId=apisix-gateway" |
-    python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')
-  kc -X PUT -H 'Content-Type: application/json' -d '{"attributes":{"pkce.code.challenge.method":""}}' \
-    "$KC/admin/realms/beluga/clients/$ID"
-  # None 또는 ''이어야 한다. 응답에는 client secret도 들어 있으므로 이 필드만 출력한다
-  kc "$KC/admin/realms/beluga/clients/$ID" |
-    python3 -c 'import json,sys; print(repr(json.load(sys.stdin)["attributes"].get("pkce.code.challenge.method")))'
-  unset TOKEN
-  ```
+   ```bash
+   n=$(kubectl get apisixroute -A -o yaml | grep -c 'use_pkce: true')
+   if [ "$n" = 3 ]; then echo "OK: 3 routes, restore"; else echo "STOP: $n of 3, do not restore"; fi
+   ```
 
-  3. 필요하면 그 뒤에만 #819의 `use_pkce` 변경을 되돌려 push한다.
-- **라이브 클러스터에서 실행하지 않은 것:** 업그레이드 순서, 자동 동기화 중지·복구, 모든 롤백 명령(Keycloak이 빈 값을 요구 없음으로 처리하는지 포함). 위 동작은 차트와 훅 스크립트를 읽고 확인했다.
+3. **`OK`가 나온 뒤에만** break-glass 5~7단계(복구, Synced/Healthy 확인, 남은 `kubectl-patch` field manager 제거)로 복구한다.
+
+`beluga-root`를 중지한 동안 `beluga-data`는 기존 Application spec을 유지하고 차트만 `HEAD`에서 가져온다. #819부터 #824까지의 커밋은 이 spec을 바꾸지 않았다. 그보다 앞선 spec 변경(예: values 파일 추가)이 없는 오래된 클러스터는 평가하지 않았다.
+
+**롤백.** 라우트에서 `use_pkce`를 빼기 전에 Keycloak의 요구를 먼저 해제한다. 그렇지 않으면 모든 게이트웨이 로그인이 실패한다. 두 revert를 하나의 변경에 담으면 두 Application의 동기화 순서가 정해지지 않으므로 `main`에 따로 머지한다.
+
+1. #822를 되돌려(`git revert d7b74352`) 머지한다. CHANGELOG 두 개와 이 문서의 두 언어판에서 충돌하므로, 이 안내가 남도록 현재 본문을 유지한다. `beluga-platform`이 그 리비전에 대해 `Succeeded`가 될 때까지 기다린다(`kubectl -n argocd get application beluga-platform -o jsonpath='{.status.operationState.phase} {.status.operationState.syncResult.revision}'`). 선언이 남아 있으면 훅이 다음 실행에서 속성을 다시 설정한다.
+2. 훅은 선언한 속성만 쓰므로 기존 클라이언트에는 속성이 남는다. 관리 콘솔에서 `apisix-gateway` 클라이언트의 PKCE method를 비우거나, 훅이 쓰는 관리자 자격증명으로 관리 API에서 비운다. 다음 명령은 다른 셸에서 계속 실행해 둔다.
+
+   ```bash
+   kubectl -n iam port-forward svc/keycloak 18080:8080
+   ```
+
+   그다음 블록 전체를 실행한다. 첫 실패에서 멈추며, `cleared: None`으로 끝나야 성공이다. 클라이언트 응답에는 client secret도 들어 있으므로 필드 하나씩만 출력한다.
+
+   ```bash
+   (
+     set -eu -o pipefail
+     KC=http://127.0.0.1:18080
+     TOKEN=$(kubectl -n iam get secret keycloak-admin-credential -o jsonpath='{.data.password}' | base64 -d |
+       curl -sSf "$KC/realms/master/protocol/openid-connect/token" -d client_id=admin-cli -d grant_type=password \
+         -d username=admin --data-urlencode password@- |
+       python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+     [ -n "$TOKEN" ] || { echo "STOP: empty token"; exit 1; }
+     kc() { printf 'Authorization: Bearer %s' "$TOKEN" | curl -sSf -H @- "$@"; }
+     ID=$(kc "$KC/admin/realms/beluga/clients?clientId=apisix-gateway" |
+       python3 -c 'import json,sys; c=json.load(sys.stdin); print(c[0]["id"] if c else "")')
+     [ -n "$ID" ] || { echo "STOP: client apisix-gateway not found"; exit 1; }
+     kc -X PUT -H 'Content-Type: application/json' -d '{"attributes":{"pkce.code.challenge.method":""}}' \
+       "$KC/admin/realms/beluga/clients/$ID"
+     LEFT=$(kc "$KC/admin/realms/beluga/clients/$ID" |
+       python3 -c 'import json,sys; print(json.load(sys.stdin)["attributes"].get("pkce.code.challenge.method"))')
+     [ "$LEFT" = None ] || { echo "STOP: attribute is still $LEFT"; exit 1; }
+     echo "cleared: $LEFT"
+   )
+   ```
+
+3. 라우트도 PKCE를 보내지 않아야 할 때만 #819 **전체**를 되돌려(`git revert 5051a282`, 충돌 처리는 같음) 머지한다. `use_pkce: true`만 지우면 `make validate`가 실패한다(`scripts/ci/check-gateway-sso.py` 규칙 12). 전체 revert는 선언된 60초 `accessCodeLifespan`과 그 검사도 제거한다. 훅 코드상 기존 realm은 다시 쓰는 곳이 없으므로 60초를 유지한다.
+
+Keycloak 26.8.2 소스에서 PKCE는 값이 null이 아니고 비어 있지 않을 때만 강제되며([`AuthorizationEndpointChecker.java:343-350`](https://github.com/keycloak/keycloak/blob/26.8.2/services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpointChecker.java#L343-L350)), 빈 값을 설정하면 저장된 속성이 삭제된다([JPA `ClientAdapter.java:306-318`](https://github.com/keycloak/keycloak/blob/26.8.2/model/jpa/src/main/java/org/keycloak/models/jpa/ClientAdapter.java#L306-L318)).
+
+**라이브 증거:** `beluga-root`와 `beluga-platform`의 중지·복구는 2026-12-20에 실행했다([break-glass dry run](runbooks/gitops-break-glass-ko.md#모의-실행-증거-2026-12-20)). 이 업그레이드 순서, 라우트 개수 확인, 관리 API 롤백은 **라이브 클러스터에서 실행하지 않았다.**
 
 ### 2.2 라이브 상태 (2026-10-07 실측)
 
