@@ -255,6 +255,17 @@ def inventory(resources):
                 raise ValueError("renewBefore must be less than duration")
             if "renewBeforePercentage" in spec:
                 raise ValueError("renewBeforePercentage conflicts with explicit renewBefore")
+            is_ca = spec.get("isCA", False)
+            if not isinstance(is_ca, bool):
+                raise ValueError(f"spec.isCA: expected a boolean, got {is_ca!r}")
+            if is_ca:
+                # #47: the cert-manager default (Always since 1.18) replaces the CA key on renewal,
+                # while consumers still trust only the CA copied at the last ArgoCD sync.
+                private_key = spec.get("privateKey")
+                policy = private_key.get("rotationPolicy") if isinstance(private_key, dict) else None
+                if policy != "Never":
+                    raise ValueError("spec.privateKey.rotationPolicy: expected 'Never' on a CA "
+                                     f"certificate, got {policy!r}")
             ref = spec["issuerRef"]
             issuer_kind = ref.get("kind", "Issuer")
             issuer = (issuer_kind, namespace if issuer_kind == "Issuer" else "", text(ref["name"]))
@@ -265,7 +276,7 @@ def inventory(resources):
                 raise ValueError(f"multiple Certificates manage Secret/{namespace}/{secret}")
             certificates[key] = {
                 "certificate": label, "secret": f"{namespace}/{secret}", "dnsNames": sorted(dns),
-                "commonName": common_name, "isCA": spec.get("isCA", False),
+                "commonName": common_name, "isCA": is_ca,
                 "issuer": "/".join(part for part in issuer if part),
                 "duration": spec["duration"], "renewBefore": spec["renewBefore"], "consumers": [],
             }

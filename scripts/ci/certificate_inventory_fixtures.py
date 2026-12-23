@@ -166,6 +166,25 @@ spec:
     if inventory(baseline + [custom_kafka])["strimziCertificates"][0]["authority"] != "Strimzi cluster CA":
         raise ValueError("self-test: clients CA override changed listener certificate ownership")
 
+    # #47: a CA Certificate must keep its key across renewals.
+    ca_certificate = deepcopy(baseline)
+    ca_certificate[1]["spec"]["isCA"] = True
+    ca_certificate[1]["spec"]["privateKey"] = {"rotationPolicy": "Never"}
+    inventory(ca_certificate)
+    for private_key in (None, {}, {"algorithm": "RSA"}, {"rotationPolicy": "Always"},
+                        {"rotationPolicy": "never"}, {"rotationPolicy": None}, "Never"):
+        broken = deepcopy(ca_certificate)
+        if private_key is None:
+            del broken[1]["spec"]["privateKey"]
+        else:
+            broken[1]["spec"]["privateKey"] = private_key
+        rejected(f"CA privateKey {private_key!r}", broken,
+                 "Certificate/apps/server: spec.privateKey.rotationPolicy")
+    for value in ("true", 1, None):
+        broken = deepcopy(baseline)
+        broken[1]["spec"]["isCA"] = value
+        rejected(f"non-boolean isCA {value!r}", broken, "Certificate/apps/server: spec.isCA")
+
     for field in ("duration", "renewBefore", "dnsNames", "secretName", "issuerRef"):
         broken = deepcopy(baseline)
         del broken[1]["spec"][field]
