@@ -127,4 +127,6 @@ scrape_configs:
     metric_relabel_configs:
       - source_labels: [__name__]
         action: keep
-        regex: 'cnpg_pg_replication_slots_(pg_wal_lsn_diff|active)|cnpg_collector_pg_wal(_archive_status)?'
+        # D-ALERT-37 (#5): database up and the plugin's base backup times (rules/cnpg.yml). The exporter's own
+        # `cluster` label collides with the target label and is kept as exported_cluster; rules use `cluster`.
+        regex: 'cnpg_pg_replication_slots_(pg_wal_lsn_diff|active)|cnpg_collector_pg_wal(_archive_status)?|cnpg_collector_up|barman_cloud_cloudnative_pg_io_last_available_backup_timestamp|barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp'

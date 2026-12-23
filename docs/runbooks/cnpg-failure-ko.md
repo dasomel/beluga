@@ -46,16 +46,19 @@ CNPG 오퍼레이터는 `cnpg-system/cnpg-controller-manager`, 백업 플러그�
 | `PgWalDirectoryLarge` | `pg_wal`이 2 GiB 초과 |
 | `ReplicationSlotRetainedWALHigh`, `ReplicationSlotInactive` | 지연되거나 비활성인 슬롯이 WAL을 붙잡음; [CDC 슬롯 WAL](cdc-slot-wal-retention-ko.md) 참고 |
 | `DataFilesystemLow`, `NodeRootFilesystemLow`, `KubeletPodEvictions`, `NodeMemoryLow` | 인스턴스 주변의 노드/볼륨 압박 |
+| `CNPGDatabaseDown` | critical: PostgreSQL이 down으로 보고되거나 클러스터 시리즈가 없는(파드 삭제) 상태 10분 |
+| `CNPGBackupFailed` | warning: 마지막 실패 base backup이 마지막 완료 백업보다 최신 |
+| `CNPGBackupStale` | critical: 26시간 동안 완료 백업 없음, 1시간 유지(VM을 꺼 두었다면 놓친 백업이 먼저 해소해야 함) |
+| `CNPGBackupNeverSucceeded` | critical: 완료된 base backup이 전혀 없음, 1시간 유지 |
+| `CNPGBackupMetricsMissing` | warning: DB는 떠 있는데 플러그인 백업 시리즈가 15분간 없어 백업 경보를 평가할 수 없음 |
 | `BackupCopySyncStalled` | 노드 밖 사본이 뒤처짐; 백업이 만들어지는지는 알려주지 않음 |
 | `ScrapeTargetDown` | 발견된 `Running` CNPG 파드의 스크레이프 실패 |
 | `ArgoCDAppUnhealthy`, `ArgoCDAppOutOfSync` | ArgoCD가 Application을 그렇게 표시할 때만; CNPG Cluster 장애에서는 확인하지 않음 |
 
 다음에 대한 알림은 **없다**.
 
-- base backup의 실패, 누락, 노후(3단계에서 직접 확인);
 - `ContinuousArchiving=False` 자체(백로그 임계값만 있음);
-- DB 중단: 파드가 사라지거나 `Running`이 아니면 스크레이프 대상에서 빠지고, `ContainerRestartingFrequently`에는 CNPG
-  파드가 포함되지 않음;
+- CNPG 컨테이너 재시작(`ContainerRestartingFrequently`에는 CNPG 파드가 포함되지 않음);
 - 로그인 실패나 연결 고갈.
 
 ## 먼저 진단 (읽기 전용)
@@ -114,8 +117,11 @@ kubectl -n $NS get backup.postgresql.cnpg.io
 kubectl -n $NS get objectstore.barmancloud.cnpg.io $C-backups -o jsonpath='{.status.serverRecoveryWindow}{"\n"}'
 ```
 
-복구 구간은 ObjectStore에서 읽는다. 플러그인을 쓰면 Cluster의 `firstRecoverabilityPoint`는 비어 있다. 가장 최근
-완료 백업이 하루보다 오래됐거나 phase가 `completed`가 아니면 문제이며, 어떤 알림도 이를 알려주지 않는다.
+복구 구간은 ObjectStore에서 읽는다. 플러그인을 쓰면 Cluster의 `firstRecoverabilityPoint`는 비어 있다.
+백업 경보는 플러그인의 마지막 완료·실패 시각을 읽는다
+([D-ALERT-37](../monitoring-alerting-coverage-ko.md#cnpg-백업db-경보-2026-12-23-5); 라이브 미검증). Backup 객체에서
+`completed`가 아닌 phase를 확인한다. 멈춘 백업과 instance manager 재시작 뒤 `failed`로
+표시된 백업은 실패 시각을 갱신하지 않으므로 `CNPGBackupStale`로만 드러난다.
 
 인스턴스가 응답하면 짧은 쿼리만 실행한다(파드 안에서 무거운 도구를 띄우지 않는다. `manager-db`의 limit은 512Mi이고,
 `postgres-main`은 부하에서 OOM 종료된 적이 있다).
