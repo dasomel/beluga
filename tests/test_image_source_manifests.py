@@ -175,6 +175,11 @@ class CoverageTest(Case):
         (shipped / "spdx/Zlib.txt").unlink()
         self.assert_coverage_fails(self.coverage(apk_database(self.rows, "linux/amd64"), shipped=shipped), "Zlib")
 
+    def test_failure_hint_says_to_repin_a_deployed_image(self):
+        result = self.coverage("not an apk database\n")
+        self.assertIn("do not regenerate from it", result.stderr)
+        self.assertIn("Pin the image that main published", result.stderr)
+
     def test_unreadable_database(self):
         self.assert_coverage_fails(self.coverage("not an apk database\n"), "apk field")
 
