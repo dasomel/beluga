@@ -41,7 +41,10 @@ contains the intake. On a cluster that predates that pin, before it is synced:
    KUBECONFIG=/tmp/beluga-kubeconfig.yaml tests/31-alerting-pipeline.sh
    ```
 
-   Expect `PASS portal receiver: ...`. The first `Watchdog` delivery leaves about 10 s after Alertmanager starts.
+   Expect `PASS portal receiver: ...`. With no earlier delivery in its notification log (first enable),
+   Alertmanager sends the first `Watchdog` after about 10 s. After a restart it can take up to about 15 minutes: the
+   log is kept on its PVC, so a `Watchdog` sent less than `repeat_interval` (10m) earlier is not repeated, and flushes
+   come every `group_interval` (5m).
    Then open `https://manager.<baseDomain>` -> **Alerts**: the heartbeat shows `ok` and the time of the last delivery.
 
 If the Secret is missing when the toggle syncs, both pods still start (the mounts are optional) but every delivery

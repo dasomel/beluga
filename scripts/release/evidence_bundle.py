@@ -289,25 +289,19 @@ def contract_listing(root: Path) -> str:
     check-data-contracts.py (data contracts, and no unread JSON), its OTHER_GATE_PATHS (the intake schema) and
     `discover` of check-api-contract-drift.py (API contracts). Every other entry under contracts/ must be a
     `README.md` or an `observed-*.json` drift fixture (neither is a contract, so neither is listed); anything else,
-    and any symlink, fails. Sorted by path; no timestamp or host data."""
+    and any symlink, fails. Files that Git ignores do not count (contract_tree.py). Sorted by path; no timestamp or host data."""
     top = root / "contracts"
     if top.is_symlink() or not top.is_dir():
         raise EvidenceError(f"contracts: {top} is missing, not a directory or a symlink")
 
-    def unreadable(exc: OSError):
-        raise EvidenceError(f"contracts: cannot list {exc.filename}: {exc}") from exc
-
-    files = []
-    for directory, dirs, names in os.walk(top, onerror=unreadable):  # does not follow symlinked directories
-        for name in sorted(dirs + names):
-            path = Path(directory) / name
-            rel = path.relative_to(root).as_posix()
-            if path.is_symlink():
-                raise EvidenceError(f"{rel}: symlink not allowed under contracts/")
-            if name in names:
-                if not path.is_file():
-                    raise EvidenceError(f"{rel}: not a regular file")
-                files.append(rel)
+    tree = _load("release_contract_tree", "scripts/ci/contract_tree.py")
+    try:
+        files = tree.files(root)  # the shared listing: Git-ignored files out, symlinks rejected
+    except (OSError, ValueError) as exc:
+        raise EvidenceError(f"contracts: {exc}") from exc
+    for rel in sorted(files):
+        if not (root / rel).is_file():
+            raise EvidenceError(f"{rel}: not a regular file")
     data_mod = _load("release_data_contracts", "scripts/ci/check-data-contracts.py")
     api_mod = _load("release_api_contracts", "scripts/ci/check-api-contract-drift.py")
     try:

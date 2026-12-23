@@ -19,6 +19,21 @@ COMMIT = "a" * 40
 RENDERED = "kind: Pod\nspec:\n  containers:\n    - image: quay.io/x/app:1.2.3\n    - image: ghcr.io/y/z@sha256:" + "b" * 64 + "\n"
 
 
+def ignored_contract_files():
+    """copytree filter for what Git ignores under contracts/ (a copy has no ignore rules of its own)."""
+    tree = bundle._load("test_contract_tree", "scripts/ci/contract_tree.py")
+    kept = tree.files(ROOT)
+
+    def junk(path):
+        if ROOT / "contracts" not in path.parents or path.is_symlink():
+            return False
+        if path.is_dir():
+            return tree.only_ignored(ROOT, path, kept)
+        return path.relative_to(ROOT).as_posix() not in kept
+
+    return lambda directory, names: {name for name in names if junk(Path(directory) / name)}
+
+
 def github_filter_to_regex(pattern):
     """Approximate GitHub's tag filter matcher (documented "Filter pattern cheat sheet").
 
@@ -1019,14 +1034,17 @@ class ContractsEvidenceTests(Fixture):
     def checkout(self, name="dep"):
         """Writable copy of the parts of this repository that build/verify read from dependency_root."""
         dest = self.tmp / name
+        patterns = shutil.ignore_patterns(".git", "node_modules", "target", "dist", "__pycache__", ".omc")
+        ignored = ignored_contract_files()
         shutil.copytree(ROOT, dest, symlinks=True,
-                        ignore=shutil.ignore_patterns(".git", "node_modules", "target", "dist", "__pycache__", ".omc"))
+                        ignore=lambda directory, names: patterns(directory, names)
+                        | ignored(directory, names))
         return dest
 
     def contracts_dir(self):
         """Just contracts/ in an otherwise empty tree, for the listing's own rejections."""
         root = Path(tempfile.mkdtemp(dir=self.tmp))
-        shutil.copytree(ROOT / "contracts", root / "contracts")
+        shutil.copytree(ROOT / "contracts", root / "contracts", ignore=ignored_contract_files())
         return root
 
     def rejected(self, root, pattern):
@@ -1163,6 +1181,18 @@ class ContractsEvidenceTests(Fixture):
                 path.unlink()
             path.symlink_to(target)
             self.rejected(root, "symlink")
+
+    def test_git_ignored_files_are_not_contracts(self):
+        root = self.contracts_dir()
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        (root / ".gitignore").write_text(".DS_Store\nlocal.json\n", encoding="utf-8")
+        clean = bundle.contract_listing(root)
+        for path in ("contracts/.DS_Store", "contracts/local.json", "contracts/apis/junk/.DS_Store"):
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_text("{}", encoding="utf-8")
+        self.assertEqual(bundle.contract_listing(root), clean)
+        (root / "contracts/forgotten.txt").write_text("x", encoding="utf-8")
+        self.rejected(root, "contracts/forgotten.txt")
 
     def test_unexpected_file_types_rejected(self):
         for path in ("contracts/x.yaml", "contracts/notes.txt", "contracts/sub/x.json", "contracts/intake/other.json",
@@ -1695,7 +1725,8 @@ class ProvenanceClosureTests(Fixture):
         for rel in rels:
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / rel, root / rel)
-        shutil.copytree(ROOT / "contracts", root / "contracts", dirs_exist_ok=True)
+        shutil.copytree(ROOT / "contracts", root / "contracts", dirs_exist_ok=True,
+                        ignore=ignored_contract_files())
         return root
 
     def test_real_lock_files_are_bound_by_sha256(self):

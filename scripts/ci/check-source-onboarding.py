@@ -8,6 +8,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import contract_tree  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = Path("sources/shop/shop-cdc.json")
 CONNECTOR = Path("gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml")
@@ -222,7 +225,8 @@ def check_api_contract(root, manifest):
             and path.parts[:2] == CONTRACT_DIR.parts and len(path.parts) == 4
             and path.name in ("openapi.json", "contract.json"),
             "apiContract.contract must be a contracts/apis/<source>/openapi.json or contract.json path")
-    require((root / path).is_file(), f"apiContract.contract not found: {link['contract']}")
+    require(path.as_posix() in contract_tree.files(root) and (root / path).is_file(),
+            f"apiContract.contract not found: {link['contract']}")
     drift = load_drift_module()
     doc = drift.load(root / path)
     operations = {entry["operationId"] for entry in drift.inventory(doc).values()}

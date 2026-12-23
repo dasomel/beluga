@@ -52,6 +52,14 @@ class GovernanceReportTests(unittest.TestCase):
         return subprocess.run([sys.executable, str(SCRIPT), '--root', str(root), *args],
                               capture_output=True, text=True, check=False)
 
+    def test_git_ignored_contract_is_not_read(self):
+        root = self.scratch()
+        subprocess.run(['git', 'init', '-q', str(root)], check=True)
+        (root / '.gitignore').write_text('local.json\n', encoding='utf-8')
+        (root / module.CONTRACTS_DIR / 'local.json').write_text('not json', encoding='utf-8')
+        result = self.run_cli(root, '--check')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_every_registry_id_is_reported(self):
         report = module.generate(ROOT)
         ids = [entry['id'] for entry in report['entries']]

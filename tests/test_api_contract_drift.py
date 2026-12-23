@@ -387,6 +387,41 @@ class ContractCoverageTest(unittest.TestCase):
         subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
                         "-c", "commit.gpgsign=false", *args], cwd=repo, check=True, capture_output=True)
 
+    def test_ignored_files_do_not_matter_and_forgotten_ones_do(self):
+        contract = "contracts/apis/demo/openapi.json"
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.make_repo(tmp, {contract: self.openapi()})
+            (repo / ".gitignore").write_text(".DS_Store\n*.local.json\n")
+            for relative in ("contracts/apis/demo/x.local.json", "contracts/apis/junk/.DS_Store",
+                             "contracts/apis/junk/deep/openapi.local.json"):
+                self.write(repo, relative, {})
+            result = self.cli("--root", repo, "--all", "--base-ref", "HEAD")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.write(repo, "contracts/apis/demo/forgotten.json", {})
+            result = self.cli("--root", repo, "--all")
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("contracts/apis/demo/forgotten.json", result.stderr)
+
+    def test_symlinks_are_rejected_in_the_tree_and_at_the_base(self):
+        contract = "contracts/apis/demo/openapi.json"
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.make_repo(tmp, {contract: self.openapi()})
+            link = repo / "contracts/apis/linked"
+            link.symlink_to("demo")
+            for args in (("--all",), ("--declared", repo / contract, "--observed", repo / contract)):
+                result = self.cli("--root", repo, *args)
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn("contracts/apis/linked: symlink not allowed under contracts/", result.stderr)
+            self.git(repo, "add", "contracts/apis/linked")
+            self.git(repo, "commit", "-q", "-m", "link")
+            link.unlink()
+            for args in (("--all",), ("--declared", repo / contract, "--observed", repo / contract)):
+                result = self.cli("--root", repo, *args, "--base-ref", "HEAD")
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn("base HEAD: contracts/apis/linked: symlink not allowed", result.stderr)
+            with self.assertRaisesRegex(ValueError, "symlink not allowed"):
+                mod.base_contract_paths(repo, "HEAD")
+
     def test_unusual_base_directory_names_are_not_dropped(self):
         for name in ("a b", "\uacc4\uc57d", 'q"uote', "tab\there"):
             old = f"contracts/apis/{name}/openapi.json"
@@ -410,7 +445,9 @@ class ContractCoverageTest(unittest.TestCase):
         self.assertNotIn("contracts/apis/", "\n".join(recipe))
         result = self.cli("--all")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        directories = sorted(p.name for p in (ROOT / "contracts/apis").iterdir() if p.is_dir())
+        kept = mod.contract_tree.files(ROOT)
+        directories = sorted(p.name for p in (ROOT / "contracts/apis").iterdir()
+                             if p.is_dir() and not mod.contract_tree.only_ignored(ROOT, p, kept))
         self.assertTrue(directories)
         for name in directories:
             self.assertRegex(result.stdout, rf"== contracts/apis/{name}/(openapi|contract)\.json")
