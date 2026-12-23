@@ -11,6 +11,14 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ## [Unreleased]
 
+### Security
+
+- **gitops:** the APISIX gateway access log no longer records query strings (OIDC `code`/`state`, `id_token_hint`,
+  signed-URL parameters) (#9). It logs method, path, protocol and, new, the nginx request ID. The nginx error log and
+  the Manager web access log can still contain queries
+  ([docs/privileged-access-logging.md](docs/privileged-access-logging.md) 2.1.1). Takes effect only after
+  restarting `deploy/apisix` (steps in section 2.1.1; a short window of 404s is possible). Static and render checks only; not run on a cluster.
+
 ### Added
 
 - **stream:** `images/debezium-connect` builds Kafka Connect with only the PostgreSQL Debezium connector on

@@ -15,6 +15,7 @@
 # 4) ArgoCD OIDC 로그인 완주 및 구성 확인:
 #    - ArgoCD Settings API: https://argocd.local.beluga.internal/api/v1/settings (oidcConfig 선언)
 #    - /auth/login -> Keycloak -> /auth/callback 토큰 교환 -> userinfo(loggedIn=true, groups=[admins]) 및 applications 200 OK.
+# 6) 게이트웨이 액세스 로그(이슈 #9): 경로 표식은 남고 쿼리 표식은 남지 않으며 request id로 끝난다 (라이브 전용).
 # 5) 게이트웨이 TLS 인증서 체인은 Beluga internal-ca로 검증 (--cacert 필수, -k 금지).
 set -euo pipefail
 
@@ -120,6 +121,26 @@ verify_group_gate "filer" "filer.${BASE_DOMAIN}" "/" "beluga-analyst" "analyst" 
 # 4. ArgoCD OIDC 로그인 완주 확인
 log_info "4/4: ArgoCD OIDC 로그인 완주 확인..."
 verify_argocd_oidc_login "argocd.${BASE_DOMAIN}"
+
+# 5. 게이트웨이 액세스 로그에 쿼리 문자열이 남지 않는지 확인 (이슈 #9, 라이브 전용)
+log_info "액세스 로그 쿼리 문자열 비기록 확인..."
+LOG_MARK="aclog-$$-$(date +%s)"
+run_curl "${CATALOG_HOST}" -o /dev/null "${CATALOG_HEALTH_URL}/path-${LOG_MARK}?code=query-${LOG_MARK}" || fail "표식 요청 전송 실패"
+access_lines=""
+for _ in $(seq 1 10); do
+  # nginx 로그 버퍼 flush=3초. 액세스 로그 줄만 고른다(오류 로그의 'request: "..."'는 쿼리를 포함할 수 있음: 알려진 한계).
+  gateway_log="$(kubectl -n platform-system logs deploy/apisix -c apisix --since=5m 2>/dev/null || true)"
+  access_lines="$(grep -F "${LOG_MARK}" <<<"${gateway_log}" | grep -E '^[^ ]+ - [^[]* \[' || true)"
+  [[ -n "${access_lines}" ]] && break
+  sleep 2
+done
+if ! grep -Eq "\"GET /health/path-${LOG_MARK} HTTP/[0-9.]+\" .* [0-9a-f]{32}$" <<<"${access_lines}"; then
+  fail "액세스 로그에 경로 표식과 request id가 있는 줄이 없음"
+elif grep -qF "query-${LOG_MARK}" <<<"${access_lines}"; then
+  fail "액세스 로그에 쿼리 문자열 표식이 남음"
+else
+  log_success "액세스 로그: 경로만 기록, 쿼리 문자열 비기록 확인."
+fi
 
 if [ "${FAILED}" -ne 0 ]; then
   log_error "[TEST 20] Gateway SSO 라이브 검증 실패."

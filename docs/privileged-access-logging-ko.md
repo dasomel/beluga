@@ -38,7 +38,7 @@
 | Kubernetes API (k3s) | 감사 옵션이 없는 플래그로 서버 시작 | [`02-k8s-init.sh:27`](../scripts/cluster/02-k8s-init.sh#L27) |
 | PostgreSQL | `postgresql.parameters`는 `wal_level`, `max_wal_senders`, `max_replication_slots`만 설정; `pgaudit.*`, `log_connections`, `log_disconnections`, `log_statement` 없음 | [`02-cnpg.yaml:48-51`](../gitops/charts/beluga-data/templates/02-cnpg.yaml#L48-L51) |
 | PostgreSQL 인증 | `pg_hba` 항목은 세 애플리케이션 로그인 롤에 대한 `host ... ldap`; 클러스터 슈퍼유저 경로는 여기에 선언되지 않음 | [`02-cnpg.yaml:46-47`](../gitops/charts/beluga-data/templates/02-cnpg.yaml#L46-L47) |
-| APISIX 게이트웨이 | 액세스 로그는 `/dev/stdout`, 형식 `$remote_addr - $remote_user [$time_local] $http_host "$request" $status $body_bytes_sent $request_time`: 요청 ID나 `$remote_user` 이상의 인증 신원 없음. 관리 변경 감사는 확립되지 않음 | [`apisix-gateway.yaml:52-60`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml#L52-L60) |
+| APISIX 게이트웨이 | 액세스 로그는 `/dev/stdout`, 형식 `$remote_addr - $remote_user [$time_local] $http_host "$request_method $beluga_log_path $server_protocol" $status $body_bytes_sent $request_time $request_id`(#9부터. `$beluga_log_path`는 쿼리 문자열을 뺀 클라이언트 경로, 2.1.1 참고): 요청 ID는 게이트웨이 로그에만 있고 `$remote_user` 이상의 인증 신원 없음. 관리 변경 감사는 확립되지 않음 | [`apisix-gateway.yaml:70-81`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml#L70-L81) |
 | OPA (Trino 인가) | 결정 로그가 콘솔로 활성화됨 | [`opa.yaml:10-11`](../gitops/charts/beluga-platform/templates/opa.yaml#L10-L11) |
 | Keycloak (realm `beluga`) | **2026-12-21 정정.** keycloak-clients Sync 훅(#49 C2)이 사용자 이벤트(`eventsEnabled`, `eventsExpiration` 2592000초 = 30일)와 관리자 이벤트(`adminEventsEnabled`)가 꺼져 있으면 켬; 관리자 이벤트 details(`adminEventsDetailsEnabled`, 자격증명이 섞일 수 있는 representation)는 설정하지 않아 Keycloak 기본값 꺼짐 유지. 이벤트는 Keycloak DB에 저장되며 다른 곳으로 보내는 이벤트 리스너는 없음. `master` realm은 reconcile하지 않음(이벤트 꺼짐; 범위 밖, D5/D6) | [`keycloak-clients.yaml:1130-1176`](../gitops/charts/beluga-platform/templates/keycloak-clients.yaml#L1130-L1176) |
 | Trino | 렌더된 차트에 이벤트 리스너(`event-listener.properties`, `event-listener.config-files`) 없음 | 렌더된 `beluga-data` 차트(게이트 INFO 줄) |
@@ -47,6 +47,21 @@
 | 다른 곳의 기존 레코드 | 운영 에이전트는 UTC 타임스탬프의 구조화된 레코드를 쓰고 상관 ID를 요구(에이전트 도구이며 플랫폼 감사가 아님) | [`operations_agent.py:96`](../scripts/agent/operations_agent.py#L96), [`:123`](../scripts/agent/operations_agent.py#L123) |
 | 검증기 | 증거 맵 C10 "Logging and audit trail" 행은 `partial`(2026-12-21): `scripts/ci/check-audit-logging-controls.py`는 OPA 결정 로그나 Keycloak 이벤트 reconcile이 후퇴하면 `make validate`를 실패시키고, k3s 감사(D2), PostgreSQL/pgaudit 로깅(D3), Trino 이벤트 리스너(D4)는 INFO 공백으로 출력; 라이브 대응 `tests/51-audit-logging-live.sh` | [`security-control-evidence-map-ko.md`](security-control-evidence-map-ko.md) |
 | 로그 목적지 | 이 저장소에서 배포되는 로그 수집기나 저장소 없음(라이브 점검은 2.2) | 라이브 |
+
+#### 2.1.1 게이트웨이 액세스 로그 내용 (#9)
+
+- 기록 경로: 클라이언트가 보낸 `$request_uri`(퍼센트 인코딩 유지, 리라이트 전)를 첫 `?` 또는 `#`에서 자른 값. 인코딩된 `%3F`는 경로의 일부라 남는다. 쿼리 문자열은 기록하지 않으므로 운영자는 요청 파라미터(S3 목록 prefix, OAuth `error=`, 페이지 번호)와 잘못된 요청의 원본 요청 줄을 더는 볼 수 없다.
+- 이스케이프는 nginx `default`: `"`, `\`, 비출력 바이트는 `\xXX`로 기록된다.
+- `$request_id`는 nginx가 생성한다. 업스트림에 전달하지 않고 `request-id` 플러그인을 켠 라우트가 없어 업스트림 로그와는 연결되지 않는다.
+- **다루지 않는 것:** nginx 오류 로그(stderr, 레벨 `warn`)는 요청 처리 중 발생한 경고·오류(예: OIDC 콜백 실패)에 쿼리를 포함한 전체 `request:` 줄과 `upstream:`, `referrer:`를 덧붙인다. Manager web nginx(이미지 기본 `combined` 형식)는 `/auth/callback`의 쿼리 문자열과 Referer를 기록한다. 업스트림 애플리케이션은 각자의 로그를 남긴다.
+- 롤아웃: `apisix` Deployment에는 설정 checksum 애너테이션이 없어 재시작 전까지 이전 형식이 유지된다.
+  1. 동기화된 ConfigMap에 새 형식이 있는지 확인한다: `kubectl -n platform-system get cm apisix-config -o yaml | grep beluga_log_path`.
+  2. `kubectl -n platform-system rollout restart deploy/apisix`
+  3. `kubectl -n platform-system rollout status deploy/apisix`
+  4. `tests/12-gateway-route-consistency.sh`와 `tests/20-gateway-sso.sh`를 실행한다.
+
+  새 파드는 컨트롤러가 설정을 다시 밀어 넣기 전까지 라우트 없이 뜨므로 짧은 404 구간이 생길 수 있다. 그 길이는 측정하지 않았다.
+- 검사: `scripts/ci/check-apisix-access-log.py`(`make validate`), 라이브 전용 `tests/20-gateway-sso.sh`.
 
 ### 2.2 라이브 상태 (2026-10-07 실측)
 
@@ -119,7 +134,7 @@ Apache-2.0 [egovframe-boot-starter-access-log](https://github.com/dasomel/egovfr
 | Kubernetes | cluster-admin kubeconfig 사용, RBAC 변경, Secret 읽기 | k3s 감사 정책과 로그/웹훅 백엔드 [S1, S2] | 시작 정책 `Metadata`; Secret/ConfigMap은 `Metadata`; 보안 프로파일은 로테이션 설정 필요(**D2**) |
 | PostgreSQL | 슈퍼유저/소유자 연결, 롤/DDL 변경, 보호 테이블 접근 | `ROLE`, `DDL` 클래스와 보호 테이블에 대한 객체 감사(`pgaudit.role`)를 쓰는 pgaudit; `log_connections`/`log_disconnections` 켬 [S3, S4, S5] | 파라미터 로깅은 끔 유지 [S3]; `log_timezone`을 명시 설정 [S5] |
 | Keycloak | 관리 콘솔/REST 작업, 로그인 이벤트 | 로깅 리스너를 쓰는 관리 이벤트와 로그인 이벤트 [S6] | realm `beluga`에서 활성(2.1), Keycloak DB에 저장; 남은 것: 로그 저장소로 보내는 리스너(D4)와 `master` realm(D5/D6) |
-| APISIX | 관리 API 키 사용, 라우트 변경 | 요청 ID 필드와 신원이 있는 액세스 로그; 관리 API 액세스 로그 | `apisix-gateway.yaml:60`의 형식 변경 |
+| APISIX | 관리 API 키 사용, 라우트 변경 | 요청 ID 필드와 신원이 있는 액세스 로그; 관리 API 액세스 로그 | `apisix-gateway.yaml:81`의 형식 변경 |
 | ArgoCD | sync/삭제, 관리자 로그인 | 이번 조사에서 조사하지 않음 | 소유자 후속 |
 | Kafka | ACL/인가 결정 | 인가자 로깅 | 이번 조사에서 조사하지 않음 |
 | OPA / Trino 인가 | 허용/거부 결정 | 기존 결정 로그(콘솔) [`opa.yaml:10-11`] | 수집하고 내용을 확인 |

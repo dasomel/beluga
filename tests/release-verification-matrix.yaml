@@ -372,7 +372,7 @@ verifications:
     category: security
     scope: security
     environment: live
-    requirement: Gateway OIDC protects Flink, filer and catalog UI (login completes, cookie-less requests redirect), health bypass works, allowedGroups returns 403 to analysts and ArgoCD OIDC login completes.
+    requirement: Gateway OIDC protects Flink, filer and catalog UI (login completes, cookie-less requests redirect), health bypass works, allowedGroups returns 403 to analysts and ArgoCD OIDC login completes; the gateway access log records a request path but not its query string.
     pass_criterion: exit 0.
     evidence: stdout transcript.
     release_critical: true

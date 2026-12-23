@@ -241,6 +241,7 @@ validate:
 	python3 scripts/ci/check-kafka-listener-security.py
 	python3 scripts/ci/check-apisix-route-rate-limit.py
 	python3 scripts/ci/check-apisix-request-size-limit.py
+	python3 scripts/ci/check-apisix-access-log.py
 	@echo "Checking manager audit DB render contract (ADR-0009 rollout 3)..."
 	python3 scripts/ci/check-manager-db.py
 	@echo "Checking manager GitHub writer / ArgoCD reader render contract (ADR-0009 rollout 4)..."
