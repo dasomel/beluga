@@ -29,7 +29,7 @@ certificates), not "cert-manager is absent".
 | Area | Fact | Source |
 |---|---|---|
 | Installer | cert-manager v1.21.3 applied from a SHA-256-verified release manifest | [`01-argocd-bootstrap.sh:295-300`](../scripts/gitops/01-argocd-bootstrap.sh#L295-L300), [`VERSIONS.md:18`](../VERSIONS.md#L18) |
-| Issuer model | Self-signed bootstrap `ClusterIssuer` -> CA `Certificate` `beluga-internal-ca` (isCA, RSA 2048, duration 8760h, renewBefore 2920h) -> CA `ClusterIssuer` `beluga-internal-ca-issuer`. The file states that no external ACME issuer is needed | [`cert-manager-issuer.yaml:1-4`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L1-L4), [`:11-18`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L11-L18), [`:21-38`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L21-L38), [`:44-51`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L44-L51) |
+| Issuer model | Self-signed bootstrap `ClusterIssuer` -> CA `Certificate` `beluga-internal-ca` (isCA, RSA 2048, duration 8760h, renewBefore 2920h, `rotationPolicy: Never`, see 3.2) -> CA `ClusterIssuer` `beluga-internal-ca-issuer`. The file states that no external ACME issuer is needed | [`cert-manager-issuer.yaml:1-4`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L1-L4), [`:11-18`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L11-L18), [`:21-38`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L21-L38), [`:44-51`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L44-L51) |
 | Leaf certificates | Gateway wildcard, Trino coordinator (with PKCS12 keystore), OpenLDAP, and the Kafka OAuth trust certificate: all `duration: 2160h`, `renewBefore: 720h`, issuer `beluga-internal-ca-issuer` | [`apisix-gateway.yaml:247-265`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml#L247-L265), [`06-trino.yaml:124-150`](../gitops/charts/beluga-data/templates/06-trino.yaml#L124-L150), [`openldap.yaml:34-52`](../gitops/charts/beluga-platform/templates/openldap.yaml#L34-L52), [`03-strimzi-kafka.yaml:380-394`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L380-L394) |
 | Kafka OAuth trust certificate | Rendered only when `strimzi.oauthListener` is true | [`03-strimzi-kafka.yaml:373`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L373) (closing `end` at `:395`) |
 | Kafka listener TLS | Internal `plain` listener has `tls: false` unless `strimzi.listenerTls` is set | [`03-strimzi-kafka.yaml:64-67`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L64-L67) |
@@ -139,6 +139,39 @@ repository does not define):
 Response: `kubectl describe certificate <name> -n <namespace>` and its latest CertificateRequest show the failing
 condition; check the issuer (`kubectl get clusterissuer beluga-internal-ca-issuer`); after the cause is fixed,
 `cmctl renew <name> -n <namespace>` forces a new issuance, then confirm the consumer serves the new certificate (4.3).
+
+### 3.2 CA certificate renewal keeps the key (#47, 2026-12-23)
+
+`beluga-internal-ca` sets `privateKey.rotationPolicy: Never`, and `check-certificate-inventory.py` rejects any rendered
+`isCA` Certificate without it.
+
+- **Why.** Since cert-manager 1.18 the default is `Always` [S1], so a renewal would create a new CA key. Distribution copies one CA
+  and runs only on an ArgoCD sync, so clients holding the old CA would reject leaves signed by the new key, and the reverse.
+- **What `Never` does** (read in the v1.21.3 source): renewal reuses the key in `beluga-internal-ca-secret`; a key is generated only
+  if the Secret or its key is missing or cannot be decoded. Adding the field does not by itself reissue (no trigger policy reads it).
+- **Compatibility** (checked locally with OpenSSL 3.5 and LibreSSL 3.3, not on a cluster): with the same subject and key, leaves from
+  the old or the renewed CA verify against either CA certificate; with a new key both directions fail. Go derives the subject key
+  identifier from the public key, so it stays the same as long as the Go derivation does (it changed in Go 1.25; cert-manager
+  1.21.1 and 1.21.3 both build with Go 1.26).
+- **Cost.** The key is reused, so renewal is not a key rotation. Deliberate rotation, including an algorithm or size change (which
+  cert-manager will not apply by itself under `Never`), is a separate planned procedure with a trust bundle (4.3).
+- **Leaf certificates are unchanged** (default `Always`): consumers trust the CA, not a leaf key.
+
+**Still required before the old CA certificate expires.** Renewal does not extend the copies clients already hold. cert-manager
+renews 2920h (about 122 days) before the old `notAfter`; inside that window:
+
+1. An ArgoCD sync of `beluga-platform` must run, so the Sync hook rewrites ConfigMap `beluga-internal-ca` (in `iam`, `analytics`,
+   `orchestration`, `lakehouse`, `platform-system`, `governance`). The renewal itself triggers no sync.
+2. Consumers that read the CA at start (including init containers that build a truststore) must be restarted afterwards.
+3. Consumers that take `ca.crt` from a leaf Secret (OpenLDAP, Kafka OAuth trust) get the new CA certificate when that leaf is next
+   issued, and may also need a restart.
+
+After the old certificate expires, any trust store still holding only it rejects the chain, even though the key is the same.
+**Alerts do not cover this.** `CertificateExpiringSoon` and `CertificateRenewalOverdue` (3.1) watch the Certificate's current state:
+they fire for the CA only if its renewal fails. After a successful renewal nothing watches the old CA certificate's expiry, stale
+ConfigMaps, or consumers that were not restarted. No alert is added by this change.
+
+**No live renewal has been performed**: this is source reading, a local OpenSSL check and static render checks.
 
 ## 4. Proposal (all items Proposed)
 

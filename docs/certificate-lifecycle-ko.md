@@ -25,7 +25,7 @@
 | 영역 | 사실 | 출처 |
 |---|---|---|
 | 설치 | SHA-256 검증된 릴리스 매니페스트로 cert-manager v1.21.3 적용 | [`01-argocd-bootstrap.sh:295-300`](../scripts/gitops/01-argocd-bootstrap.sh#L295-L300), [`VERSIONS.md:18`](../VERSIONS.md#L18) |
-| 발급자 모델 | 자체서명 부트스트랩 `ClusterIssuer` -> CA `Certificate` `beluga-internal-ca`(isCA, RSA 2048, duration 8760h, renewBefore 2920h) -> CA `ClusterIssuer` `beluga-internal-ca-issuer`. 파일은 외부 ACME 발급자가 불필요하다고 명시 | [`cert-manager-issuer.yaml:1-4`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L1-L4), [`:11-18`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L11-L18), [`:21-38`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L21-L38), [`:44-51`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L44-L51) |
+| 발급자 모델 | 자체서명 부트스트랩 `ClusterIssuer` -> CA `Certificate` `beluga-internal-ca`(isCA, RSA 2048, duration 8760h, renewBefore 2920h, `rotationPolicy: Never`, 3.2 참조) -> CA `ClusterIssuer` `beluga-internal-ca-issuer`. 파일은 외부 ACME 발급자가 불필요하다고 명시 | [`cert-manager-issuer.yaml:1-4`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L1-L4), [`:11-18`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L11-L18), [`:21-38`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L21-L38), [`:44-51`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L44-L51) |
 | 리프 인증서 | 게이트웨이 와일드카드, Trino 코디네이터(PKCS12 키스토어 포함), OpenLDAP, Kafka OAuth 신뢰 인증서: 모두 `duration: 2160h`, `renewBefore: 720h`, 발급자 `beluga-internal-ca-issuer` | [`apisix-gateway.yaml:247-265`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml#L247-L265), [`06-trino.yaml:124-150`](../gitops/charts/beluga-data/templates/06-trino.yaml#L124-L150), [`openldap.yaml:34-52`](../gitops/charts/beluga-platform/templates/openldap.yaml#L34-L52), [`03-strimzi-kafka.yaml:380-394`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L380-L394) |
 | Kafka OAuth 신뢰 인증서 | `strimzi.oauthListener`가 true일 때만 렌더링 | [`03-strimzi-kafka.yaml:373`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L373) (닫는 `end`는 `:395`) |
 | Kafka 리스너 TLS | 내부 `plain` 리스너는 `strimzi.listenerTls`를 설정하지 않으면 `tls: false` | [`03-strimzi-kafka.yaml:64-67`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L64-L67) |
@@ -130,6 +130,38 @@
 대응: `kubectl describe certificate <name> -n <namespace>`와 최신 CertificateRequest에서 실패 조건을 확인하고, 발급자
 (`kubectl get clusterissuer beluga-internal-ca-issuer`)를 점검한다. 원인을 고친 뒤 `cmctl renew <name> -n <namespace>`로 재발급을 강제하고
 소비자가 새 인증서를 제공하는지 확인한다(4.3).
+
+### 3.2 CA 인증서 갱신 시 키 유지 (#47, 2026-12-23)
+
+`beluga-internal-ca`는 `privateKey.rotationPolicy: Never`를 설정하며, `check-certificate-inventory.py`는 이 값이 없는 렌더된
+`isCA` Certificate를 거부합니다.
+
+- **이유.** cert-manager 1.18부터 기본값이 `Always`라서[S1] 갱신하면 새 CA 키가 생깁니다. 배포 Job은 CA 하나만 복사하고 ArgoCD 동기화
+  때만 실행되므로, 이전 CA를 가진 클라이언트는 새 키로 서명된 리프를 거부하고 그 반대도 마찬가지입니다.
+- **`Never`의 동작**(v1.21.3 소스 확인): 갱신은 `beluga-internal-ca-secret`의 키를 재사용합니다. Secret이나 키가 없거나 디코딩할 수
+  없을 때만 새로 만듭니다. 필드를 추가하는 것만으로는 재발급되지 않습니다(어떤 트리거 정책도 이 값을 읽지 않음).
+- **호환성**(로컬 OpenSSL 3.5와 LibreSSL 3.3 확인, 클러스터 아님): subject와 키가 같으면 이전/갱신 CA가 발급한 리프는 두 CA 인증서
+  어느 쪽으로도 검증됩니다. 새 키면 양방향 모두 실패합니다. Go는 subject key identifier를 공개키에서 유도하므로 Go의 유도 방식이 같은
+  한 값이 유지됩니다(Go 1.25에서 방식이 바뀌었고, cert-manager 1.21.1과 1.21.3은 모두 Go 1.26 빌드).
+- **비용.** 키를 재사용하므로 갱신은 키 교체가 아닙니다. 알고리즘/크기 변경(`Never`에서는 cert-manager가 스스로 적용하지 않음)을 포함한
+  의도적인 교체는 신뢰 번들을 쓰는 별도의 계획된 절차입니다(4.3).
+- **리프 인증서는 변경 없음**(기본값 `Always`): 소비자는 리프 키가 아니라 CA를 신뢰합니다.
+
+**이전 CA 인증서 만료 전에 여전히 필요한 일.** 갱신은 클라이언트가 이미 가진 사본의 기간을 늘리지 않습니다. cert-manager는 이전
+`notAfter`의 2920h(약 122일) 전에 갱신하며, 그 기간 안에 다음이 필요합니다.
+
+1. `beluga-platform`의 ArgoCD 동기화가 실행되어 Sync 훅이 ConfigMap `beluga-internal-ca`(`iam`, `analytics`, `orchestration`,
+   `lakehouse`, `platform-system`, `governance`)를 다시 써야 합니다. 갱신 자체는 동기화를 일으키지 않습니다.
+2. CA를 기동 시 읽는 소비자(truststore를 만드는 init 컨테이너 포함)는 그 뒤 재시작해야 합니다.
+3. 리프 Secret의 `ca.crt`를 쓰는 소비자(OpenLDAP, Kafka OAuth 신뢰)는 해당 리프가 다음에 발급될 때 새 CA 인증서를 받으며, 재시작이
+   필요할 수 있습니다.
+
+이전 인증서가 만료되면, 키가 같아도 그 인증서만 가진 신뢰 저장소는 체인을 거부합니다.
+**알림은 이를 다루지 않습니다.** `CertificateExpiringSoon`과 `CertificateRenewalOverdue`(3.1)는 Certificate의 현재 상태를 보므로, CA에
+대해서는 갱신이 실패할 때만 발생합니다. 갱신에 성공한 뒤에는 이전 CA 인증서의 만료, 오래된 ConfigMap, 재시작하지 않은 소비자를
+감시하는 것이 없습니다. 이 변경은 알림을 추가하지 않습니다.
+
+**라이브 갱신은 수행한 적이 없습니다.** 근거는 소스 확인, 로컬 OpenSSL 확인, 정적 렌더 검사입니다.
 
 ## 4. 제안 (모든 항목은 제안)
 

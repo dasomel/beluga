@@ -25,6 +25,10 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   tests the pinned digest on amd64 and arm64. Reverting only works where the old image is still cached
   ([rollback](docs/debezium-connect-image.md#rollback)). Not proven until the live switch: SCRAM over TLS, resuming the
   existing replication slot and offsets.
+- **lake:** **the API contract gate now rejects a removed contract** (#91). With a base ref (pull-request CI), deleting
+  `contracts/apis/<dir>/` or its `openapi.json`/`contract.json` fails unless a new contract at another path satisfies
+  the version rule against it, or an `--allow-new-contract` pair accepts one; each new contract replaces only one. As
+  for data contracts, deletion has no approval record. No merge base with the base ref now fails. Static evidence only.
 - **lake:** the `contracts/` checks (data, API, governance, source onboarding, release `contracts.json`) share one
   listing (#91). Git-ignored files such as `.DS_Store` no longer fail them; untracked files that are not ignored still
   do. **Every symlink under `contracts/` is now rejected**, in the working tree and in the compared base revision.
@@ -91,6 +95,11 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Fixed
 
+- **gitops:** the internal CA certificate `beluga-internal-ca` sets `privateKey.rotationPolicy: Never` (#47), so a
+  renewal keeps the CA key (the cert-manager default since 1.18 would replace it), and the certificate inventory gate
+  requires this on every `isCA` Certificate. The key is reused, so deliberate rotation stays a separate procedure. CA
+  redistribution is still needed before the old CA certificate expires, and no alert covers that. No live renewal has
+  been performed.
 - **analytics:** column masks (#8): `make validate` now rejects a `hash` or `partial` mask on a column that is not unbounded varchar (only Flink `STRING` is accepted; unknown types, columns and unregistered resources fail), because Trino would fail every query on that table for the masked role. `null` stays allowed on any known column. `partial` now masks a padded 1-2 character value whole (length counted without whitespace, control and format characters). No deployed grant declares a mask, so deployed policy files are unchanged.
 - **analytics:** the compiled `partial` column mask returned values of 1-2 characters whole; it now returns `***` for them (#8). No deployed grant declares a mask, so the deployed policy is unchanged. `tests/test_trino_mask_e2e.py` (in `make validate`, needs Docker) now executes compiled masks in real Trino + OPA containers; this is container evidence, not live-cluster evidence.
 - `tests/42` now reports which Flink jobs are not RUNNING instead of "overview unavailable" (#757).

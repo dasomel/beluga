@@ -335,15 +335,18 @@ def base_contract_paths(root, ref):
 
 
 def fork_point(root, ref):
-    """The commit this checkout diverged from ref (git merge-base ref HEAD), else ref itself.
+    """The commit this checkout diverged from ref (git merge-base ref HEAD).
 
     Renames and removals are what this change did since its fork point. Enumerating base
     contracts at ref directly would make contracts added on ref after a stale branch forked
     look "gone" locally. In PR CI HEAD is the merge ref, whose merge-base with the base ref is
-    the base tip, so the result there equals ref.
+    the base tip, so the result there equals ref. Without a merge base (for example a shallow
+    clone) that difference cannot be told apart, so this fails closed.
     """
     merged = git(root, "merge-base", ref, "HEAD")
-    return merged.stdout.strip() if merged.returncode == 0 and merged.stdout.strip() else ref
+    if merged.returncode or not merged.stdout.strip():
+        raise ValueError(f"cannot determine the merge base: no merge base of {ref} and HEAD; fetch full history")
+    return merged.stdout.strip()
 
 
 def current_titles(root):
@@ -407,6 +410,67 @@ def parse_acknowledgements(values):
                              "renamed base contract and the new contract it is compared with")
         pairs.add((old, new))
     return pairs
+
+
+def removed_contracts(root, ref, declared, used):
+    """(NOTICE lines, FAIL lines) for base contracts that this change removed (Issue #91).
+
+    A contract is removed when its path (read at the fork point) is no longer in the working tree.
+    Its successor is a declared contract at a new path that either satisfies the version rule
+    against it or is the NEW side of a matched --allow-new-contract pair naming it. One new
+    contract succeeds at most one removed contract. As in check-data-contracts.py, deletion
+    itself has no approval record.
+    """
+    check_ref(root, ref)
+    at = fork_point(root, ref)
+    base_paths = base_contract_paths(root, at)
+    kept = contract_tree.files(root)
+    gone = {}
+    for path in base_paths:
+        if path in kept:
+            continue
+        try:  # an unreadable base contract cannot be judged: fail closed
+            doc = base_document(root, at, path)
+            inventory(doc)
+            parse_version(contract_info(doc)["version"], "info/version")
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f"base {at}: {path}: cannot read the removed contract: {exc}") from exc
+        gone[path] = doc
+    new = {}
+    for contract in declared:
+        relative = relative_to_root(contract, root)
+        if relative not in base_paths:
+            new[relative] = load(contract)
+
+    def compatible(old, candidate):
+        try:
+            return version_rule(old, candidate)[1] is None
+        except (ValueError, TypeError):
+            return False
+
+    def title(doc):
+        return contract_info(doc)["title"]
+
+    taken = {}  # successor path -> removed path (augmenting-path matching, order independent)
+
+    def assign(path, seen):
+        for successor, doc in sorted(new.items(), key=lambda kv: (title(kv[1]) != title(gone[path]), kv[0])):
+            if successor in seen or not ((path, successor) in used or compatible(gone[path], doc)):
+                continue
+            seen.add(successor)
+            if successor not in taken or assign(taken[successor], seen):
+                taken[successor] = path
+                return True
+        return False
+
+    failures = [f"FAIL: {path}: API contract removed: expected the file to stay, or a compatible "
+                f"successor at a new path (version rule against {at}:{path}); actual: no contract at "
+                "this path and no compatible successor of its own. Removal is not supported: keep the file"
+                for path in sorted(gone) if not assign(path, set())]
+    notices = [f"NOTICE: {successor} accepted as the successor of removed {path}, but info.title differs "
+               f"({title(gone[path])!r} -> {title(new[successor])!r}); confirm that it replaces it"
+               for successor, path in sorted(taken.items()) if title(gone[path]) != title(new[successor])]
+    return notices, failures
 
 
 def discover(root):
@@ -506,8 +570,8 @@ def check_contract(declared, observed, root, base_ref, base_file, require_base, 
                     problem = f"cannot compare: {exc}"
                 if problem:
                     problems.append(f"{problem} ({'renamed' if same_title else 'possible successor'} "
-                                    f"from {path}; if {relative} is not its successor or the change "
-                                    f"is accepted, acknowledge with --allow-new-contract "
+                                    f"from {path}; if the change is accepted, or {relative} is "
+                                    f"unrelated to a contract that stays, acknowledge with --allow-new-contract "
                                     f"{path}={relative}, env API_CONTRACT_ALLOW_NEW)")
             version_problem = "; ".join(problems) or None
             if version_problem:
@@ -554,9 +618,10 @@ def main():
                         help="fail closed when no base is supplied (CI; env API_CONTRACT_REQUIRE_BASE=1)")
     parser.add_argument("--allow-new-contract", action="append", metavar="BASE=NEW",
                         default=[p for p in os.environ.get("API_CONTRACT_ALLOW_NEW", "").split(",") if p],
-                        help="acknowledge that the new contract NEW is not the successor of the removed "
-                             "or renamed base contract BASE (or that the break is accepted), skipping that "
-                             "one comparison (repeatable; env API_CONTRACT_ALLOW_NEW, comma separated)")
+                        help="accept the new contract NEW without comparing it with the base contract BASE "
+                             "(unrelated, or the break is accepted). If BASE is removed, NEW also counts "
+                             "as its successor; one NEW replaces one removed contract (repeatable; env "
+                             "API_CONTRACT_ALLOW_NEW, comma separated)")
     args = parser.parse_args()
     if args.all and (args.declared or args.observed or args.base_file):
         parser.error("--all cannot be combined with --declared/--observed/--base-file")
@@ -594,6 +659,17 @@ def main():
         print("\n".join(lines))
         if failed and status == 0:
             status = 1
+    if args.all and args.base_ref:
+        try:
+            notices, removed = removed_contracts(root, args.base_ref, [job[0] for job in jobs], used)
+            for notice in notices:
+                print(notice)
+        except (OSError, UnicodeError, ValueError, TypeError, RecursionError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            removed, status = [], 2
+        if removed:
+            print("\n".join(removed))
+            status = status or 1
     for base, new in sorted(acks - used):
         print(f"WARNING: acknowledgement {base}={new} matched no comparison", file=sys.stderr)
     if args.all and status == 0:

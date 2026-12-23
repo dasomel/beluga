@@ -25,6 +25,10 @@
   digest를 amd64와 arm64에서 smoke 테스트합니다. revert는 이전 이미지가 캐시에 남은 노드에서만 동작합니다
   ([롤백](docs/debezium-connect-image-ko.md#롤백)). 라이브 전환 전까지 증명하지 않은 것: TLS 위의 SCRAM, 기존 복제 슬롯과
   offset에서 이어받기.
+- **lake:** **API 계약 게이트가 이제 계약 삭제를 거부합니다**(#91). 기준 ref가 있으면(pull request CI)
+  `contracts/apis/<dir>/`나 그 `openapi.json`/`contract.json`을 지우는 변경은, 다른 경로의 새 계약이 버전 규칙을
+  만족하거나 `--allow-new-contract` 쌍으로 수용되지 않는 한 실패합니다. 새 계약 하나는 삭제 하나만 대체합니다.
+  데이터 계약처럼 삭제 승인 기록은 없습니다. 기준 ref와 merge base가 없으면 이제 실패합니다. 정적 증거만 있습니다.
 - **lake:** `contracts/` 검사(데이터·API·거버넌스·소스 온보딩·릴리스 `contracts.json`)가 하나의 파일 목록을
   씁니다(#91). `.DS_Store`처럼 Git이 무시하는 파일로는 더 이상 실패하지 않으며, 무시되지 않은 미추적 파일은 계속
   보고합니다. **이제 `contracts/` 아래의 모든 심볼릭 링크를 작업 트리와 비교 대상 베이스 리비전 모두에서 거부합니다.**
@@ -91,6 +95,10 @@
 
 ### Fixed
 
+- **gitops:** 내부 CA 인증서 `beluga-internal-ca`에 `privateKey.rotationPolicy: Never`를 설정해(#47) 갱신 때 CA 키를
+  유지합니다(1.18 이후 cert-manager 기본값은 키를 교체). 인증서 인벤토리 게이트는 모든 `isCA` Certificate에 이 값을
+  요구합니다. 키를 재사용하므로 의도적인 키 교체는 별도 절차입니다. 이전 CA 인증서 만료 전 CA 재배포는 여전히 필요하며
+  이를 감시하는 알림은 없습니다. 라이브 갱신은 수행하지 않았습니다.
 - **analytics:** 컬럼 마스크(#8): 길이 제한 없는 varchar가 아닌 컬럼의 `hash`·`partial` 마스크를 `make validate`가 거부한다(Flink `STRING`만 허용. 알 수 없는 타입·컬럼과 레지스트리에 없는 리소스는 실패). Trino에서 마스킹 대상 롤의 해당 테이블 쿼리가 모두 실패하기 때문이다. `null`은 알려진 모든 컬럼에 계속 허용한다. `partial`은 이제 공백을 덧댄 1~2자 값도 통째로 가린다(공백·제어·서식 문자를 뺀 길이로 판단). 배포된 그랜트에는 마스크가 없어 배포 정책 파일은 바뀌지 않는다.
 - **analytics:** 컴파일된 `partial` 컬럼 마스크가 1~2자 값을 그대로 드러내던 것을 `***`로 가린다(#8). 배포된 그랜트 중 마스크를 선언한 것은 없어 배포 정책은 바뀌지 않는다. `tests/test_trino_mask_e2e.py`(`make validate`에 포함, Docker 필요)가 컴파일된 마스크를 실제 Trino + OPA 컨테이너에서 실행한다. 컨테이너 증거이며 라이브 클러스터 증거가 아니다.
 - `tests/42`가 RUNNING이 아닌 Flink 잡을 "overview unavailable" 대신 이름으로 보고합니다 (#757).

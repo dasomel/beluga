@@ -15,6 +15,10 @@ own_project_marker:
   rationale: Dasomel projects carry their own upstream license and NOTICE; VERSIONS.md points to that source.
 # Reviewed changes require the exact component and new license plus named approval and rationale.
 license_change_reviews:
+  - component: "Beluga Debezium Connect"
+    new_license: "Apache-2.0"
+    approved_by: "dasomel"
+    rationale: "Owner decision 2026-12-23 (#777, PR #813): approve the Beluga Debezium Connect image and switch the deployment now; add the missing licence texts and source pointers to the image in a follow-up. Apache-2.0 describes Kafka and Debezium; the image also holds EPL, CDDL, GPL and LGPL components, as listed in docs/debezium-connect-image.md#licences. The licence texts and source pointers are still missing and follow separately. No written source offer was approved."
   - component: "APISIX ADC (Ingress Controller 사이드카)"
     new_license: "Apache-2.0"
     approved_by: "dasomel"
