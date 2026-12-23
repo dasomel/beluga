@@ -7,7 +7,7 @@
 # docs/adr/0002-backend-api-technology.md Decision Drivers #6), so alpine is used for both
 # stages; verified by building this image, not assumed.
 
-FROM node:26.15.0-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 AS build
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS build
 WORKDIR /app
 
 # Install only this workspace's dependency closure (+ root devDependencies for the
@@ -33,7 +33,7 @@ COPY packages/domain-api packages/domain-api
 RUN npm run typecheck --workspace=packages/domain-api \
  && npm run build --workspace=packages/domain-api
 
-FROM node:26.15.0-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 AS runtime
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 

@@ -13,6 +13,14 @@
 
 ### Security
 
+- **manager:** CVE-2026-143945(Critical, `JSON.parse` 메모리 손상: 중단 또는 원격 코드 실행,
+  [권고](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability)) 때문에 Node.js를 26.15.0에서
+  26.15.1로 올렸다(#757). 대상은 Manager Dockerfile 베이스, `manager/compose.yaml`, `ci.yml`·`manager-ci.yml`·
+  `release.yml`의 CI `node-version`이다. 냉각 기간 예외로 기록했고
+  ([docs/upstream-artifact-verification-ko.md](docs/upstream-artifact-verification-ko.md) 3.4), 새 테스트가 26.15.1 미만의
+  Node 26 이미지를 거부한다. 게시된 `b4cc412` `domain-api` 이미지(26.15.0)는 배포한 적이 없으며 고정해서는 안 된다.
+  배포 중인 `domain-api`는 여전히 Node 22.23.5의 `a7ee1cb` 빌드로, 이 CVE의 영향은 없지만 12월 9일 수정은 들어 있지
+  않다. 배포 이미지 고정은 바꾸지 않는다. 아래 #757 항목의 Node 26.15.0 및 CI 26.14.0 서술을 대체한다.
 - **gitops:** 게이트웨이 OIDC 로그인 라우트 세 개가 PKCE(S256)를 쓰고 realm `beluga`의 인가 코드 수명을 60초로 고정해,
   게이트웨이 오류 로그에 남은 code를 악용하기 어렵게 했다. 오류 로그에는 여전히 쿼리 문자열이 남는다.
   `docs/privileged-access-logging-ko.md` 2.1.2 참고(Refs #9).

@@ -13,6 +13,15 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Security
 
+- **manager:** Node.js 26.15.0 -> 26.15.1 for CVE-2026-143945 (Critical, `JSON.parse` memory corruption: crash or remote
+  code execution; [advisory](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability)) (#757):
+  the Manager Dockerfile bases, `manager/compose.yaml` and the CI `node-version` of `ci.yml`, `manager-ci.yml` and
+  `release.yml`. A recorded cooling exception
+  ([docs/upstream-artifact-verification.md](docs/upstream-artifact-verification.md) 3.4); a new test rejects a Node 26
+  image below 26.15.1. The published `b4cc412` `domain-api` image (26.15.0) was never deployed and must not be pinned.
+  The deployed `domain-api` is still the `a7ee1cb` build on Node 22.23.5, which this CVE does not affect but which lacks
+  the 9 December fixes. No deployed image pin changes here. This supersedes the Node 26.15.0 and CI 26.14.0 statements
+  in the #757 entry below.
 - **gitops:** the three gateway OIDC login routes now use PKCE (S256) and realm `beluga` pins the authorization code
   lifetime to 60 s, so a code left in the gateway error log is harder to use. The error log itself still records query
   strings; see `docs/privileged-access-logging.md` 2.1.2 (Refs #9).
