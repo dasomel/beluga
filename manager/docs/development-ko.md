@@ -242,6 +242,12 @@ OPA 평가는 입력에 대한 정책 판단을 증명하며, 실제 dbt/Trino S
   권한 없음 패널을 보여 줍니다. 둘 다 재시도하지 않습니다.
 - `/auth/callback`은 `AuthProvider`가 `location.pathname`으로 처리하며, nginx는 일반 `try_files`
   폴백으로 `index.html`을 내줍니다.
+- 웹 컨테이너의 액세스 로그에는 클라이언트 주소, 시각, 메서드, 쿼리 문자열을 뺀 경로, 프로토콜,
+  상태 코드, 바이트 수, user agent, `X-Forwarded-For`를 남기며 `Referer`는 남기지 않습니다. 기본
+  형식을 쓰면 콜백의 인가 코드가 파드 로그에 남습니다. 이 조치는 액세스 로그에만 적용됩니다. nginx
+  에러 로그는 해당 요청에서 `error` 수준 메시지가 나면(예: `index.html` 누락이나 읽기 불가, 너무 큰
+  요청 본문) 쿼리를 포함한 요청 줄 전체와 referrer를 그대로 덧붙입니다. 정상 콜백에서는 그런 메시지가
+  나지 않습니다. 에러 로그 줄은 민감 정보로 다루세요.
 - 콜백의 `state`가 이 탭의 `sessionStorage`에 없으면("No matching state found in storage": 브라우저
   뒤로 가기로 Keycloak 페이지에 돌아간 경우, 콜백 URL을 새로고침하거나 북마크로 연 경우, 다른 탭에서
   로그인을 마친 경우, 로그인 화면을 15분 넘게 띄워 둬 오래된 상태가 정리된 경우) 로그인을 한 번

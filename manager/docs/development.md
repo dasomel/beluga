@@ -251,6 +251,12 @@ Configuration is the optional `oidc` section of the runtime `/config.json`:
   session and shows an access-denied panel in the affected view. Neither is retried.
 - `/auth/callback` is handled in `AuthProvider` by `location.pathname`; nginx serves `index.html`
   for it through the generic `try_files` fallback.
+- The web container's access log records client address, time, method, path without the query
+  string, protocol, status, bytes, user agent and `X-Forwarded-For`; no `Referer`. The stock format
+  would write the callback's authorization code to the pod log. This covers the access log only:
+  nginx's error log still appends the full request line (query included) and the referrer to any
+  `error`-level message raised for that request (for example a missing or unreadable `index.html`,
+  or an oversized request body). A normal callback raises none. Treat error-log lines as sensitive.
 - A callback whose `state` has no entry in this tab's `sessionStorage` ("No matching state found
   in storage": browser Back to the Keycloak page, a reloaded or bookmarked callback URL, a login
   finished in another tab, or a login left open past the 15-minute stale-state sweep) restarts

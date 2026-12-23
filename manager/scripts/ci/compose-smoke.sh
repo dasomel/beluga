@@ -62,6 +62,30 @@ grep -i '^Content-Security-Policy:' <<<"${headers}" | grep -Eq 'connect-src [^;]
   || fail "CSP connect-src does not allow http://localhost:8787"
 echo "ok: callback 200, security headers + connect-src present, API health 200"
 
+echo "== access log: no query string (#9) =="
+# Unique user agent: the healthcheck and the checks above also request /auth/callback.
+ua="beluga-smoke-log-$$"
+marker="SECRETMARKER$$"
+query="code=${marker}&state=${marker}"
+curl -sS -o /dev/null --max-time 5 -A "${ua}" -e "${WEB}/auth/callback?${query}" "${WEB}/auth/callback?${query}"
+# Absolute-form request target (as a proxy would send it).
+curl -sS -o /dev/null --max-time 5 -A "${ua}" --request-target "${WEB}/auth/callback?${query}" "${WEB}/"
+hits=0
+for _ in $(seq 1 10); do
+  web_logs="$("${COMPOSE[@]}" logs --no-color web 2>&1)"
+  hits="$(grep -c "${ua}" <<<"${web_logs}" || true)"
+  [[ "${hits}" -ge 2 ]] && break
+  sleep 1
+done
+# Exactly two: none means the log is not observable, more means a second (stock) access log.
+[[ "${hits}" -eq 2 ]] || fail "expected 2 access log lines for ${ua}, got ${hits}"
+path_hits="$(grep "${ua}" <<<"${web_logs}" | grep -c '"GET /auth/callback HTTP/1.1" 200 ' || true)"
+[[ "${path_hits}" -eq 2 ]] || fail "access log does not record the callback path: $(grep "${ua}" <<<"${web_logs}")"
+if grep -q "${marker}" <<<"${web_logs}"; then
+  fail "web container log contains the callback query string"
+fi
+echo "ok: callback path logged, query absent from web logs"
+
 echo "== negative: web image without a writable conf.d must not serve =="
 docker run -d --name "${NEG_NAME}" \
   --user 101:101 --read-only --cap-drop ALL --security-opt no-new-privileges:true \
