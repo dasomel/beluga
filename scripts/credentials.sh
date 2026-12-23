@@ -80,14 +80,14 @@ D="${BASE_DOMAIN:-local.beluga.internal}"
 locate() {
   NS=platform-system SECRET=beluga-credentials KEY="$1"
   case "$1" in
-    pg-password) ACCOUNT=beluga_admin ;;
-    keycloak-admin-password) ACCOUNT=admin ;;
-    superset-admin-password) ACCOUNT=superset-admin ;;
-    apisix-admin-key) ACCOUNT=- ;;
-    argocd-admin-password) NS=argocd SECRET=argocd-initial-admin-secret KEY=password ACCOUNT=admin ;;
+    pg-password) ACCOUNT="beluga_admin" ;;
+    keycloak-admin-password) ACCOUNT="admin" ;;
+    superset-admin-password) ACCOUNT="superset-admin" ;;
+    apisix-admin-key) ACCOUNT="-" ;;
+    argocd-admin-password) NS=argocd SECRET=argocd-initial-admin-secret KEY=password ACCOUNT="admin" ;;
     user-password-admin) ACCOUNT="beluga-admin, admin" ;;
-    user-password-engineer) ACCOUNT=beluga-engineer ;;
-    user-password-analyst) ACCOUNT=beluga-analyst ;;
+    user-password-engineer) ACCOUNT="beluga-engineer" ;;
+    user-password-analyst) ACCOUNT="beluga-analyst" ;;
   esac
 }
 
