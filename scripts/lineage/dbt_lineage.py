@@ -31,7 +31,8 @@ TOP_KEYS = set('name version config-version require-dbt-version profile model-pa
 # The only definitions this project may have. An allow-list, because a macro, adapter dispatch
 # or materialization of any other name can override how dbt names or builds a model.
 MACROS = {'generate_schema_name', 'dbt_run_audit_nodes', 'dbt_run_audit_relation', 'dbt_audit_literal',
-          'dbt_run_audit_schema', 'dbt_run_audit_table', 'dbt_run_audit_insert'}
+          'dbt_run_audit_schema', 'dbt_run_audit_table', 'dbt_run_audit_insert',
+          'dbt_run_audit_retention_days', 'dbt_run_audit_purge'}
 DEFINITION = re.compile(r'\{%-?\s*(?:macro|materialization|test|data_test|snapshot)\s+(\w+)')
 MODEL_KEYS = {'name', 'description', 'columns', 'config', 'data_tests', 'tests'}
 CONFIG_KEYS = {'contract', 'materialized', 'tags', 'meta'}

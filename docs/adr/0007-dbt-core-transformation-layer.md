@@ -219,9 +219,9 @@ existing `analytics` pod-operator Role gains read-only `events` (get/list/watch)
 Cost: event visibility in `analytics`; escape hatch: drop it if the provider can skip
 event reads.
 
-### D-DBT-16: Append-only run audit in the existing Gold schema
+### D-DBT-16: Run audit in the existing Gold schema (append per build, 90-day retention)
 
-Every `dbt build` with node results uses three `on-run-end` SQL hooks to create the
+Every `dbt build` with node results uses `on-run-end` SQL hooks (three to write the audit, one for retention, below) to create the
 Gold schema/table if missing and append **one multi-row INSERT** to
 `gold_shop.dbt_run_audit`. Both DuckDB CI and Trino use explicit portable types
 (`timestamp(6)` stores UTC without a zone; dbt cross-database string/float/bigint
@@ -253,16 +253,24 @@ failures, which remain in `run_results.json`; audit failure on a successful buil
 fails the build rather than silently losing evidence. Parse/startup failures and
 process termination before `on-run-end` cannot write this trail.
 
-Cost: growing Iceberg data/snapshots and three statements per build; no retention,
-compaction or snapshot expiration is currently configured for this table. The
-maintenance DAG covers it **only after** its table inventory and the maintainer
-procedure allowlist are separately extended; neither changes here. Source snapshot
-ID is deliberately absent: `transformers` can SELECT `lake.orders`, but cannot
+**Retention (#18, owner decision 2026-12-23).** Rows older than 90 days are deleted: a fourth `on-run-end`
+hook, after the insert, runs `delete ... where run_started_at < <build start, UTC> - 90 days` as `svc-dbt`,
+which already holds `DeleteFromTable` on `gold_shop`; no data privilege is added. The period is defined once
+(`dbt_run_audit_retention_days()`), declared as `P90D` under `run_metadata_tables` in
+`policies/data-standards.yaml` (the table has no DDL source and is not a lineage node), and the two are
+checked to agree. A failing delete is one more operation error with the semantics above; it cannot change
+node results or remove this run's rows. The table is now in the maintenance DAG and the `maintainers`
+`procedureGrants` (`optimize`, `expire_snapshots`; ADR-0008 D-MAINT-2), so deleted rows leave storage once
+older snapshots expire (7 days), after which **the deletion is irreversible**. Cost: growing data between
+purges, four statements per build, a delete only when a build runs, and an `optimize` commit conflict could
+fail a delete until the next build. Evidence: static and DuckDB; the Trino delete is unverified.
+
+Source snapshot ID is deliberately absent: `transformers` can SELECT `lake.orders`, but cannot
 SELECT `lake."orders$snapshots"` or other metadata tables. Start time and git SHA
 identify code/run provenance, not a reproducible input snapshot.
 
-Escape hatch: retain protected run artifacts/logs for storage failures, review an
-explicit maintenance/retention addition, and separately authorize a table-scoped
+Escape hatch: retain protected run artifacts/logs for storage failures; to keep rows longer, change the
+declared period and the macro together, before the rows age out; and separately authorize a table-scoped
 snapshot metadata read (or provide an upstream snapshot contract) before claiming
 input-snapshot traceability. Rebuild/publish the image and update its deployment pin
 before live audit validation; this source change does not bump the pin.

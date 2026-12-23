@@ -238,3 +238,14 @@ transport_sources:
 # D2: This is a ratchet, not a waiver list. A listed violation must still be
 # observed or the checker fails it as stale; new violations never self-baseline.
 baselines: []
+
+# #18: run metadata written by dbt's on-run-end hooks. Not a dataset: no DDL source and no lineage
+# node, so it is not in `tables`. The checker ties `retention` to the number the delete hook uses
+# (dbt/macros/dbt_run_audit.sql). `message` holds only allowlisted status text (D-DBT-16).
+run_metadata_tables:
+  - id: iceberg.gold_shop.dbt_run_audit
+    owner: data-platform
+    steward: data-platform
+    classification: internal
+    description: One row per dbt build node result; rows older than the retention are deleted by the next build.
+    retention: P90D

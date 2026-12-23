@@ -71,7 +71,7 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
   원시 릴레이션.
 - dbt 프로젝트 표면:
   - 매크로 경로: 파일에는 `{% macro <name> %} ... {% endmacro %}` 블록과 Jinja 주석만 있을 수 있고, `<name>`은 현재 존재하는
-    7개(`generate_schema_name`과 `dbt_run_audit*`/`dbt_audit_literal` 6개) 중 하나여야 한다. 그 밖의 최상위 블록(`materialization`,
+    9개(`generate_schema_name`과 `dbt_run_audit*`/`dbt_audit_literal` 8개) 중 하나여야 한다. 그 밖의 최상위 블록(`materialization`,
     `test`, `snapshot`, `call`, `set`, `docs` 등), 최상위 `{{ ... }}`, 중첩되거나 닫히지 않은 매크로, `{% raw %}`, `.sql`이 아닌
     파일은 실패한다. 따라서 `ref`, `source`, `dbt.type_*` 디스패치 구현(`default__`/`trino__`/`duckdb__type_*`)의 재정의는
     실패한다. 파일은 모델과 같은 따옴표·괄호 인식 렉서로 읽으며, 따옴표 문자열 안(또는 태그 안 어디든)의 Jinja 구분자, 닫히지
@@ -80,9 +80,11 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
   - 매크로 본문(D-PII-6): 허용된 각 매크로의 시그니처와 본문(Jinja 주석 제거, 공백 축약)의 sha256이
     `DBT_REVIEWED_MACRO_BODIES`의 검토된 값과 같아야 하므로, 본문을 고치면 검사기를 함께 고치기 전까지 실패한다. 검토된 본문이
     하는 일: `generate_schema_name`은 사용자 지정 스키마를 그대로(없으면 `target.schema`) 돌려준다. `dbt_run_audit_relation`은
-    `api.Relation.create`로 상수 `<target.database>.gold_shop.dbt_run_audit`을 만든다. 훅 매크로 3개는 그 스키마와 테이블을
+    `api.Relation.create`로 상수 `<target.database>.gold_shop.dbt_run_audit`을 만든다. 기록 훅 매크로 3개는 그 스키마와 테이블을
     만들고 `results`에서 노드마다 실행 메타데이터 한 행을 넣는다(`env_var` 값은 따옴표 리터럴을 내는 `dbt_audit_literal`을
-    통해서만). 어느 것도 테이블을 읽지 않는다. 해시와 별개로 본문은 다음에서 실패한다: `set`/`if`/`elif`/`else`/`for`/`do`
+    통해서만). `dbt_run_audit_purge`는 `dbt_run_audit_retention_days()`보다 오래된 감사 행을 지운다(#18. 검토된
+    유일한 `delete`이며 그 매크로의 SQL 전체가 감사 릴레이션과 그 기준 시각에 대한 것이어야 한다). 어느 것도 다른
+    테이블을 읽지 않는다. 해시와 별개로 본문은 다음에서 실패한다: `set`/`if`/`elif`/`else`/`for`/`do`
     이외의 Jinja 문(따라서 `{% call statement() %}` 실패), 현재 본문이 쓰는 호출 이외의 호출(따라서 `ref`, `source`, `var`,
     `run_query`, `adapter.*`, `load_relation`, 다른 매크로 실패), 첨자나 괄호 식을 거친 호출(`adapter['get_relation'](...)`,
     `(adapter.get_relation)(...)`), 문자열 키 첨자나 `attr` 필터, 감사용 `api.Relation.create` 이외의 `adapter`, `api`,
@@ -136,7 +138,7 @@ D-PII-3의 한계 "틀렸지만 존재하는 간선은 통과한다"를 저장�
     `<model>_v<N>`을 만든다. 현재 쓰지 않는다), 모델 수준 `config:`에는 `enabled`, `tags`, `meta`, `docs`, `persist_docs`,
     `contract`, `access`, `group`만 둘 수 있다(따라서 `catalog_name`, `properties`, 증분 설정, `grants`는 실패). 컬럼 항목
     (`columns[]`, 컬럼 `config:` 포함)은 검사하지 않는다: 컬럼을 설명·테스트할 뿐 모델이 쓰는 릴레이션을 바꿀 수 없다. Python 모델(`models/**/*.py`). 프로젝트나 모델 디렉터리 어디든 있는 `pre-hook`/`post-hook`.
-    검토된 D-DBT-16 감사 훅 3개가 아닌 `on-run-end`.
+    검토된 D-DBT-16 감사 훅 4개가 아닌 `on-run-end`.
 - Debezium: 설정을 `json.loads`로 디코드하므로(이스케이프한 키나 키 순서로 설정을 숨길 수 없다) 중복 키는 실패한다. 현재
   shop 커넥터가 쓰는 키 허용 목록 밖의 모든 키(`transforms`, predicates, `topic.naming.strategy`,
   `snapshot.select.statement.overrides`, 컬럼 필터, 사용자 정의 스냅숏 클래스)가 실패하며, PostgreSQL 커넥터가 아닌 클래스,

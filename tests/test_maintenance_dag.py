@@ -3,6 +3,7 @@ import ast
 import contextlib
 import io
 from pathlib import Path
+import re
 import sys
 from types import SimpleNamespace
 import unittest
@@ -14,7 +15,8 @@ SOURCE = (DAGS / 'iceberg_maintenance.py').read_text()
 TREE = ast.parse(SOURCE)
 BOOTSTRAP = next(ast.literal_eval(n.value) for n in TREE.body
                  if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'BOOTSTRAP' for t in n.targets))
-TABLES = ('lake.orders', 'lake.customers', 'lake.events_enriched', 'silver_shop.orders', 'gold_shop.daily_revenue')
+TABLES = ('lake.orders', 'lake.customers', 'lake.events_enriched', 'silver_shop.orders', 'gold_shop.daily_revenue',
+          'gold_shop.dbt_run_audit')
 
 
 class QueryError(Exception):
@@ -75,6 +77,14 @@ class MaintenanceTest(unittest.TestCase):
             self.assertNotIn('synthetic-token', output.getvalue())
         return executed, fetched, output.getvalue()
 
+    def test_table_list_matches_the_procedure_grant(self):
+        # D-MAINT-2: the DAG list and the maintainers' exact table allowlist are the same list.
+        resources = (ROOT / 'policies/resources.yaml').read_text()
+        granted = re.findall(r'(?m)^\s+tables: \[([^\]]*)\]\n\s+procedures: \[optimize, expire_snapshots\]\n\s+roles: \[maintainers\]$',
+                             resources)
+        self.assertEqual(len(granted), 1)
+        self.assertEqual(tuple(item.strip() for item in granted[0].split(',')), TABLES)
+
     def test_all_tables_and_procedures_fetch_results(self):
         executed, fetched, output = self.run_bootstrap()
         expected = [f'ALTER TABLE iceberg.{table} EXECUTE {procedure}' for table in TABLES
@@ -88,9 +98,9 @@ class MaintenanceTest(unittest.TestCase):
             for fail_fetch in (False, True):
                 executed, fetched, output = self.run_bootstrap('TABLE_NOT_FOUND', table, fail_fetch)
                 self.assertIn(f'SKIP: iceberg.{table}: TABLE_NOT_FOUND', output)
-                self.assertEqual(len(executed), 9)
-                self.assertEqual(len(fetched), 8)
-                self.assertIn('iceberg.gold_shop.daily_revenue', executed[-1])
+                self.assertEqual(len(executed), 11)
+                self.assertEqual(len(fetched), 10)
+                self.assertIn('iceberg.gold_shop.dbt_run_audit', executed[-1])
 
     def test_other_errors_fail_task(self):
         # trino 0.340.0 raises TrinoUserError for USER_ERROR, TrinoExternalError for EXTERNAL and
@@ -102,7 +112,7 @@ class MaintenanceTest(unittest.TestCase):
             for fail_fetch in (False, True):
                 with self.assertRaises(error_class):
                     self.run_bootstrap(name, fail_fetch=fail_fetch, error_class=error_class)
-                self.assertIn('iceberg.gold_shop.daily_revenue', self.last_executed[-1])
+                self.assertIn('iceberg.gold_shop.dbt_run_audit', self.last_executed[-1])
                 self.assertIn(f'FAIL: iceberg.silver_shop.orders: {name}', self.last_output.getvalue())
 
     def test_one_failing_table_does_not_skip_the_others(self):
@@ -111,8 +121,8 @@ class MaintenanceTest(unittest.TestCase):
         for fail_fetch in (False, True):
             with self.assertRaises(ExternalError):
                 self.run_bootstrap('ICEBERG_COMMIT_ERROR', 'lake.orders', fail_fetch, ExternalError)
-            self.assertIn('iceberg.gold_shop.daily_revenue', self.last_executed[-1])
-            self.assertEqual(len(self.last_executed), 9)  # 1 failed statement + 4 tables x 2
+            self.assertIn('iceberg.gold_shop.dbt_run_audit', self.last_executed[-1])
+            self.assertEqual(len(self.last_executed), 11)  # 1 failed statement + 5 tables x 2
             self.assertIn('FAIL: iceberg.lake.orders: ICEBERG_COMMIT_ERROR', self.last_output.getvalue())
 
     def test_both_kpo_resource_bounds(self):

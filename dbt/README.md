@@ -111,8 +111,8 @@ It does not check the dashboard definition itself against the exposure.
 ## Queryable run audit (D-DBT-16)
 
 Every `dbt build` with node results appends one row per model/test/CI seed, including
-failed and skipped results, to `gold_shop.dbt_run_audit`. Three `on-run-end` SQL hooks
-create the schema/table if missing, then issue one multi-row INSERT. The table is
+failed and skipped results, to `gold_shop.dbt_run_audit`. Four `on-run-end` SQL hooks
+create the schema/table if missing, issue one multi-row INSERT, then delete rows older than 90 days. The table is
 outside the model graph, so model rebuilds leave previous invocations intact. Empty
 results emit no SQL. Hook SQL errors are reported alongside original node failures;
 `run_results.json` retains both. A successful build fails if its audit write fails.
@@ -150,10 +150,17 @@ No new privileges, bucket or service are required. Source snapshot IDs are absen
 `lake."orders$snapshots"` and other source metadata reads are not authorized. Code/run
 provenance does not prove a reproducible input snapshot. Any snapshot grant or
 upstream snapshot contract needs a separate review (ADR-0007 D-DBT-16).
-Retention, compaction and snapshot expiration are follow-ups: the maintenance DAG
-covers the audit table only after its inventory **and** maintainer procedure allowlist
-are extended. Neither is changed here. Rebuild/publish the image and bump its pin
-before using the live audit assertion; the currently pinned image lacks these hooks.
+### Retention: 90 days (#18)
+
+The last hook deletes rows whose `run_started_at` is earlier than this build's start (UTC) minus 90 days
+(a row exactly 90 days old stays). The number is defined once, in `dbt_run_audit_retention_days()`, and
+declared as `P90D` in `policies/data-standards.yaml`; `make validate` fails if they differ or the macro does
+not return a positive integer literal. A failing delete is one more operation error, like the other audit
+hooks: node results and this run's audit rows are unchanged, and the build exits non-zero. The maintenance
+DAG runs `optimize` and `expire_snapshots(7d)` on the table. **The deletion is irreversible once the older
+snapshots are expired (7 days).** Evidence is static and DuckDB only; the Trino delete has not been run.
+The maintenance DAG and grant take effect through GitOps; the delete needs a rebuilt image and a pin bump,
+which also is required before the live audit assertion (the currently pinned image lacks these hooks).
 
 ## Phase B run (live cluster only)
 
@@ -233,5 +240,13 @@ Silver는 주문별 최신 상태, Gold는 최신 수정일 기준 완료 주문
 원자적 게시나 롤백이 아니다. Phase B 실행 절차는 위와 같다. 실제 클러스터 검증과 계보 연동은 별도 증거가 필요하다.
 
 실행 이력은 `gold_shop.dbt_run_audit`에서 run ID·invocation ID로 조회한다. 이미지 SHA와
-Airflow run ID를 보존하며 원천 snapshot ID는 권한 부족으로 기록하지 않는다. 감사 테이블의
-유지보수·보존 정책과 재빌드 이미지의 라이브 검증은 별도 후속이다(D-DBT-16).
+Airflow run ID를 보존하며 원천 snapshot ID는 권한 부족으로 기록하지 않는다(D-DBT-16).
+
+보존 90일(#18): 마지막 `on-run-end` 훅이 `run_started_at`이 이번 빌드 시작(UTC)에서 90일을 뺀 값보다 이른 행을
+삭제한다(정확히 90일 된 행은 남는다). 숫자는 `dbt_run_audit_retention_days()` 한 곳에서 정의하고
+`policies/data-standards.yaml`에 `P90D`로 선언하며, 둘이 다르거나 매크로가 양의 정수 리터럴을 돌려주지 않으면
+`make validate`가 실패한다. 삭제가 실패하면 다른 감사 훅처럼 operation 오류가 하나 더해질 뿐 노드 결과와 이번 실행의
+감사 행은 그대로이고 빌드는 0이 아닌 코드로 끝난다. 유지보수 DAG가 이 테이블에 `optimize`와
+`expire_snapshots(7d)`를 실행한다. **이전 스냅샷이 만료되면(7일) 삭제는 되돌릴 수 없다.** 증거는 정적 검사와
+DuckDB뿐이며 Trino 삭제는 실행해 보지 않았다. DAG와 권한은 GitOps로 반영되지만 삭제는 이미지 재빌드와 핀 갱신이
+필요하다. 재빌드 이미지의 라이브 검증은 별도 후속이다.

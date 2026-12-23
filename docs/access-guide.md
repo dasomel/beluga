@@ -300,7 +300,7 @@ Trino UserInfo 검증은 유지한다.
 
 매시간 DAG는 활성 상태로 생성되며(D-MAINT-7) 동시 실행은 하나다. 정확히
 `iceberg.lake.orders`, `iceberg.lake.customers`, `iceberg.lake.events_enriched`,
-`iceberg.silver_shop.orders`, `iceberg.gold_shop.daily_revenue`에 optimize 후
+`iceberg.silver_shop.orders`, `iceberg.gold_shop.daily_revenue`, `iceberg.gold_shop.dbt_run_audit`에 optimize 후
 expire_snapshots(7d)를 실행한다. TABLE_NOT_FOUND만 해당 테이블을 건너뛰고 다른 오류는
 실패한다. `maintainers`는 테이블 프로시저와 쿼리·카탈로그 진입 권한 및 optimize의
 정확한 테이블 0컬럼 스캔 권한을 가진다(D-MAINT-6). PII `lake.customers`를 포함해

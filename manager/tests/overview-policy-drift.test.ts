@@ -61,9 +61,9 @@ test("maintainers projection preserves exact procedures without data privileges"
   const role = policy.roles.find((item) => item.name === "maintainers")!;
   expect(role.includes).toEqual([]);
   const procedures = role.permissions.filter((permission) => permission.operation.startsWith("ExecuteTableProcedure:"));
-  expect(procedures).toHaveLength(10);
+  expect(procedures).toHaveLength(12);
   expect(new Set(procedures.map((permission) => permission.resource))).toEqual(new Set([
-    "lake.orders", "lake.customers", "lake.events_enriched", "silver_shop.orders", "gold_shop.daily_revenue",
+    "lake.orders", "lake.customers", "lake.events_enriched", "silver_shop.orders", "gold_shop.daily_revenue", "gold_shop.dbt_run_audit",
   ]));
   expect(new Set(procedures.map((permission) => permission.operation))).toEqual(new Set([
     "ExecuteTableProcedure:optimize", "ExecuteTableProcedure:expire_snapshots",

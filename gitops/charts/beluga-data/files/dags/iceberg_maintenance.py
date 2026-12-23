@@ -35,7 +35,7 @@ connection = connect(
 # (EXTERNAL, so TrinoExternalError). HTTP/auth/connection errors still abort the run.
 failures = []
 for table in ('lake.orders', 'lake.customers', 'lake.events_enriched',
-              'silver_shop.orders', 'gold_shop.daily_revenue'):
+              'silver_shop.orders', 'gold_shop.daily_revenue', 'gold_shop.dbt_run_audit'):
     cursor = connection.cursor()
     try:
         for procedure in ('optimize', "expire_snapshots(retention_threshold => '7d')"):

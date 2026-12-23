@@ -334,6 +334,52 @@ class LineageEdgesTest(unittest.TestCase):
                 for path in created:
                     path.unlink()
 
+    def test_audit_purge_is_the_only_reviewed_delete(self):
+        # #18: the retention delete is one exact statement on the audit table; anything else fails.
+        cases = {
+            "purge another relation": ("delete from {{ dbt_run_audit_relation() }}", "delete from iceberg.lake.customers",
+                                       "the only reviewed delete"),
+            "purge without cutoff": ("    where run_started_at < cast(", "    where 1 = 1 or run_started_at < cast(", "the only reviewed delete"),
+            "purge literal days": ("interval '{{ dbt_run_audit_retention_days() }}' day", "interval '0' day", "the only reviewed delete"),
+            "second delete": ("' day\n", "' day; delete from {{ dbt_run_audit_relation() }}\n", "the only reviewed delete"),
+            "delete in the insert macro": ("    insert into {{ dbt_run_audit_relation() }} (",
+                                           "    delete from {{ dbt_run_audit_relation() }}; insert into {{ dbt_run_audit_relation() }} (",
+                                           "SQL keyword 'delete'"),
+        }
+        pristine = (self.root / AUDIT_MACROS).read_text(encoding="utf-8")
+        for name, (old, new, needle) in cases.items():
+            with self.subTest(name):
+                (self.root / AUDIT_MACROS).write_text(pristine, encoding="utf-8")
+                self.replace(AUDIT_MACROS, old, new)
+                self.assertReports(checker.derived_edge_errors(self.root, self.policy()), needle)
+
+    def test_audit_retention_is_declared_and_matches_the_macro(self):
+        self.assertEqual(checker.run_metadata_errors(self.root, self.policy()), [])
+        value = "{{ return(90) }}"
+        pristine = (self.root / AUDIT_MACROS).read_text(encoding="utf-8")
+        for new in ("{{ return(0) }}", "{{ return(-1) }}", "{{ return('') }}", "{{ return() }}", "{{ return(none) }}",
+                    "{{ return(var('days', 90)) }}"):
+            with self.subTest(new):
+                (self.root / AUDIT_MACROS).write_text(pristine, encoding="utf-8")
+                self.replace(AUDIT_MACROS, value, new)
+                self.assertReports(checker.run_metadata_errors(self.root, self.policy()), "one positive integer literal")
+        (self.root / AUDIT_MACROS).write_text(pristine, encoding="utf-8")
+        self.replace(AUDIT_MACROS, value, "{{ return(30) }}")
+        self.assertReports(checker.run_metadata_errors(self.root, self.policy()), "retention expected 'P30D', actual 'P90D'")
+        (self.root / AUDIT_MACROS).write_text(pristine, encoding="utf-8")
+        for name, mutate, needle in (
+                ("missing section", lambda p: p.pop("run_metadata_tables"), "run_metadata_tables"),
+                ("empty section", lambda p: p.update(run_metadata_tables=[]), "run_metadata_tables"),
+                ("other table", lambda p: p["run_metadata_tables"][0].update(id="iceberg.lake.orders"), "run_metadata_tables"),
+                ("no owner", lambda p: p["run_metadata_tables"][0].pop("owner"), "owner"),
+                ("bad classification", lambda p: p["run_metadata_tables"][0].update(classification="public"), "classification"),
+                ("zero retention", lambda p: p["run_metadata_tables"][0].update(retention="P0D"), "retention expected 'P90D'"),
+        ):
+            with self.subTest(name):
+                policy = self.policy()
+                mutate(policy)
+                self.assertReports(checker.run_metadata_errors(self.root, policy), needle)
+
     def test_registered_production_seed_must_be_a_root(self):
         # D-PII-6: a production seed is accepted only as a registered root; a ref() to it is an edge.
         self.replace("dbt/dbt_project.yml", "    +schema: fixtures\n", "    +schema: fixtures\n    prod:\n      +enabled: true\n      +schema: lake\n")

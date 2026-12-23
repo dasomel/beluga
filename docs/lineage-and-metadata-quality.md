@@ -76,7 +76,7 @@ neither listed here nor parsed are named under "Remaining limits".
   one-part raw relation.
 - dbt project surfaces:
   - Macro paths: a file may contain only `{% macro <name> %} ... {% endmacro %}` blocks and Jinja comments, and `<name>`
-    must be one of the seven macros that exist today (`generate_schema_name` and the six `dbt_run_audit*`/
+    must be one of the nine macros that exist today (`generate_schema_name` and the eight `dbt_run_audit*`/
     `dbt_audit_literal` macros). Any other top-level block (`materialization`, `test`, `snapshot`, `call`, `set`, `docs`,
     ...), a top-level `{{ ... }}`, a nested or unterminated macro, `{% raw %}`, or a non-`.sql` file fails. This rejects
     overrides of `ref`, `source` and the `dbt.type_*` dispatch implementations (`default__`/`trino__`/`duckdb__type_*`).
@@ -90,7 +90,9 @@ neither listed here nor parsed are named under "Remaining limits".
     verbatim (else `target.schema`); `dbt_run_audit_relation` builds the constant
     `<target.database>.gold_shop.dbt_run_audit` with `api.Relation.create`; the three hook macros create that schema and
     table and insert one row of run metadata per node from `results` (`env_var` values only through
-    `dbt_audit_literal`, which emits a quoted literal); none reads a table. Independently of the hash, a body fails on: a
+    `dbt_audit_literal`, which emits a quoted literal); `dbt_run_audit_purge` deletes audit rows older than
+    `dbt_run_audit_retention_days()` (#18; the only reviewed `delete`, as that macro's whole SQL, on the audit
+    relation with that cutoff); none reads another table. Independently of the hash, a body fails on: a
     Jinja statement other than `set`/`if`/`elif`/`else`/`for`/`do` (so `{% call statement() %}` fails); a call outside
     the calls these bodies use today (so `ref`, `source`, `var`, `run_query`, `adapter.*`, `load_relation` and other
     macros fail); a call through a subscript or a parenthesised expression (`adapter['get_relation'](...)`,
@@ -155,7 +157,7 @@ neither listed here nor parsed are named under "Remaining limits".
     `enabled`, `tags`, `meta`, `docs`, `persist_docs`, `contract`, `access` and `group` (so `catalog_name`, `properties`,
     incremental settings and `grants` fail). Column entries (`columns[]`, including a column `config:`) are not checked:
     they describe or test a column and cannot change the relation a model writes. A Python model (`models/**/*.py`); `pre-hook`/`post-hook` anywhere in
-    the project or model directory; `on-run-end` other than the three reviewed D-DBT-16 audit hooks.
+    the project or model directory; `on-run-end` other than the four reviewed D-DBT-16 audit hooks.
 - Debezium: the config is decoded with `json.loads` (escaped keys and key order cannot hide a setting) and duplicate keys
   fail. Any key outside the allowlist of the keys the shop connector uses today fails (`transforms`, predicates,
   `topic.naming.strategy`, `snapshot.select.statement.overrides`, column filters, custom snapshot classes); so do a

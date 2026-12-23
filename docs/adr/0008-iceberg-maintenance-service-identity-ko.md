@@ -38,7 +38,7 @@ LDAP은 비밀번호 없는 `svc-maintenance`와 `maintainers` 멤버십을 시�
 ### D-MAINT-2: 테이블과 프로시저를 함께 제한
 
 `procedureGrants`는 카탈로그 `iceberg`, 테이블 `lake.orders`, `lake.customers`,
-`lake.events_enriched`, `silver_shop.orders`, `gold_shop.daily_revenue`, 프로시저
+`lake.events_enriched`, `silver_shop.orders`, `gold_shop.daily_revenue`, `gold_shop.dbt_run_audit` (#18), 프로시저
 `optimize`, `expire_snapshots`를 명시한다. 와일드카드는 거부한다. 생성된 OPA
 `ExecuteTableProcedure` 규칙은 테이블과 프로시저가 모두 일치해야 허용한다.
 `resource.table.{catalogName,schemaName,tableName}`과
@@ -125,7 +125,7 @@ optimize/upsert 충돌을 외부 오류인 `ICEBERG_COMMIT_ERROR`로 보고한�
 충돌한다. 이는 dbt 빌드가 30분 안에 끝나고 재시도가 빠르게 실패하는 동안 성립한다(라이브 빌드는 1분 미만,
 ADR-0007 D-DBT-19). `dbt_shop_medallion`도
 생성 시 활성이다(ADR-0007 D-DBT-18).
-`expire_snapshots(7d)`가 이제 실제로 실행되므로 다섯 테이블의 타임트래블은 7일로 제한된다. dbt·문서·
+`expire_snapshots(7d)`가 이제 실제로 실행되므로 나열한 테이블의 타임트래블은 7일로 제한된다. dbt·문서·
 테스트 중 더 오래된 스냅샷을 읽는 것은 없다. 탈출구: Airflow에서 DAG 일시정지(상태는 Airflow DB에 보존) 또는 revert.
 `is_paused_upon_creation`은 Airflow가 DAG를 처음 등록할 때만 적용되므로, 기존 클러스터는 운영자가
 해제할 때까지 현재 일시정지 상태를 유지한다.

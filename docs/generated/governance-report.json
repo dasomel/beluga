@@ -389,7 +389,7 @@
     },
     {
       "path": "policies/data-standards.yaml",
-      "sha256": "b4743b9ae56540d704e3fac38d7ce98dd24e86d815a35269645745023b086e79"
+      "sha256": "39870efa354a605bb2a9774903199ebae561957f7781260f879dcb97ee7687d3"
     }
   ],
   "source": "static",
