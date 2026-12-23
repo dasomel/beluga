@@ -18,7 +18,8 @@
   `docs/privileged-access-logging-ko.md` 2.1.2 참고(Refs #9).
 - **gitops:** Keycloak이 이제 `apisix-gateway` 클라이언트에 PKCE S256을 요구해, challenge 없는 인가 요청을 거부한다.
   게이트웨이 사용자가 느끼는 변화는 없을 것으로 본다. PKCE를 롤백하려면 라우트에서 `use_pkce`를 빼기 전에 Keycloak의
-  요구를 먼저 해제한다(같은 문서 2.1.2). 정적·렌더 검사만 했고 클러스터에서는 실행하지 않았다(Refs #9).
+  요구를 먼저 해제한다. 라우트 변경이 없는 클러스터는 `beluga-data`를 `beluga-platform`보다 먼저 동기화한다(순서와
+  명령은 같은 문서 2.1.2). 정적·렌더 검사만 했고 클러스터에서는 실행하지 않았다(Refs #9).
 - **gitops:** APISIX 게이트웨이 액세스 로그가 쿼리 문자열(OIDC `code`/`state`, `id_token_hint`, 서명 URL 파라미터)을 더는
   기록하지 않는다(#9). 메서드, 경로, 프로토콜과 새로 추가한 nginx 요청 ID를 기록한다. nginx 오류 로그에는
   쿼리가 남을 수 있다([docs/privileged-access-logging-ko.md](docs/privileged-access-logging-ko.md) 2.1.1).

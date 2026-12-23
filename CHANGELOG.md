@@ -18,7 +18,8 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   strings; see `docs/privileged-access-logging.md` 2.1.2 (Refs #9).
 - **gitops:** Keycloak now requires PKCE S256 from the `apisix-gateway` client, so an authorization request for it
   without a challenge is refused; gateway users should notice nothing. To roll back PKCE, remove this requirement in
-  Keycloak before removing `use_pkce` from the routes (same section 2.1.2). Static and render checks only; not run on a
+  Keycloak before removing `use_pkce` from the routes; on a cluster without the route change, sync `beluga-data` before
+  `beluga-platform` (order and commands: same section 2.1.2). Static and render checks only; not run on a
   cluster (Refs #9).
 - **gitops:** the APISIX gateway access log no longer records query strings (OIDC `code`/`state`, `id_token_hint`,
   signed-URL parameters) (#9). It logs method, path, protocol and, new, the nginx request ID. The nginx error log can

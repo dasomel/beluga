@@ -86,7 +86,45 @@ What the mitigation does and does not do:
 - It does **not** keep anything out of the log. `state`, `id_token_hint`, other query parameters and message values are still written, and PKCE protects none of them.
 - Among applications with their own login, the Manager console and Grafana (`use_pkce = true` in [`grafana.ini`](../gitops/charts/beluga-platform/files/observability/grafana.ini)) already use PKCE. The PKCE change here does not cover codes of ArgoCD, Trino, Superset, Airflow or OpenMetadata (profile `full`); only the lifetime applies to them.
 - Keycloak requires PKCE S256 from the confidential `apisix-gateway` client (`pkce.code.challenge.method`, set in the realm import and re-applied to an existing realm by the `keycloak-clients` Sync hook), so an authorization request without a challenge is refused with `invalid_request`. Checks: `scripts/ci/check-gateway-sso.py` and, live only, `tests/20-gateway-sso.sh`.
-- Rollback order: remove the Keycloak requirement before `use_pkce` is removed from the routes, otherwise every gateway login fails. Reverting the declaration alone does not remove it, because the attribute stays on the existing client: revert the declaration, sync, then clear the PKCE method on client `apisix-gateway` in the Keycloak admin console.
+- Upgrade order (a cluster that does not yet have #819, for example a Kakao cluster not synced for a while): sync **`beluga-data` first**, then `beluga-platform`. `beluga-data` owns the three gateway login routes (`use_pkce`); `beluga-platform` owns the realm import and the `keycloak-clients` hook (the requirement). Nothing in the repository enforces this order: both Applications sync automatically from `HEAD`, with no sync wave or dependency between them. If `beluga-platform` applies first, logins on the three routes fail until `beluga-data` has synced. To hold the order:
+
+  ```bash
+  # before the cluster picks up the new revision
+  kubectl -n argocd patch application beluga-root --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}'
+  kubectl -n argocd patch application beluga-platform --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}'
+  # sync beluga-data (ArgoCD UI or CLI), then expect 3
+  kubectl get apisixroute -A -o yaml | grep -c 'use_pkce: true'
+  # restores automated sync on beluga-platform as well
+  kubectl -n argocd patch application beluga-root --type merge -p '{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":true}}}}'
+  ```
+
+- Rollback: remove the Keycloak requirement before `use_pkce` is removed from the routes, otherwise every gateway login fails. Use two separate pushes, because one push containing both reverts syncs the two Applications in no fixed order.
+  1. Revert #822 only, push, and wait until `beluga-platform` has synced that revision and its hooks have finished (`kubectl -n argocd get application beluga-platform -o jsonpath='{.status.operationState.phase} {.status.operationState.syncResult.revision}'`). While the declaration remains, the hook sets the attribute again on its next run.
+  2. The attribute stays on the existing client, because the hook writes only the attributes it declares. Clear it through the admin API, with the admin credential the hooks use (Secret `keycloak-admin-credential` in `iam`), or clear the PKCE method on client `apisix-gateway` in the admin console:
+
+  ```bash
+  kubectl -n iam port-forward svc/keycloak 18080:8080   # keep running; use a second shell
+  ```
+
+  ```bash
+  KC=http://127.0.0.1:18080
+  TOKEN=$(kubectl -n iam get secret keycloak-admin-credential -o jsonpath='{.data.password}' | base64 -d |
+    curl -sf "$KC/realms/master/protocol/openid-connect/token" -d client_id=admin-cli -d grant_type=password \
+      -d username=admin --data-urlencode password@- |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+  kc() { printf 'Authorization: Bearer %s' "$TOKEN" | curl -sf -H @- "$@"; }
+  ID=$(kc "$KC/admin/realms/beluga/clients?clientId=apisix-gateway" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')
+  kc -X PUT -H 'Content-Type: application/json' -d '{"attributes":{"pkce.code.challenge.method":""}}' \
+    "$KC/admin/realms/beluga/clients/$ID"
+  # expect None or an empty string; the response also holds the client secret, so print only this field
+  kc "$KC/admin/realms/beluga/clients/$ID" |
+    python3 -c 'import json,sys; print(repr(json.load(sys.stdin)["attributes"].get("pkce.code.challenge.method")))'
+  unset TOKEN
+  ```
+
+  3. Only then revert the `use_pkce` change of #819, if that is needed, and push.
+- **Not exercised on a live cluster:** the upgrade order, pausing and restoring automated sync, and every rollback command, including that Keycloak treats the empty value as no requirement. The behaviour above was read from the charts and the hook script.
 
 ### 2.2 Live state (measured 2026-10-07)
 
