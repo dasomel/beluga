@@ -210,12 +210,18 @@ class AlertingPipelineContractTest(unittest.TestCase):
 
         keycloak = next(i for i, r in enumerate(rules) if r['labels'].get('service') == 'keycloak')
         missing = next(i for i, r in enumerate(rules) if r['alert'] == 'KafkaBrokerMissing')
+        quorum = next(i for i, r in enumerate(rules) if r['alert'] == 'KafkaQuorumLost')
         for index, field, value in (
                 (keycloak, 'expr', rules[keycloak]['expr'].split(' and on()')[0]),
                 (keycloak, 'expr', rules[keycloak]['expr'].replace('namespace="iam",', '')),
                 (keycloak, 'for', '1h'),
                 (keycloak, 'labels', {'severity': 'critical'}),
                 (missing, 'expr', rules[missing]['expr'].replace('< 3', '< 2')),
+                (missing, 'expr', rules[missing]['expr'].replace('< 3', '< 3 >= 2')),
+                (missing, 'expr', rules[missing]['expr'].replace(' or vector(0)', '')),
+                (quorum, 'expr', rules[quorum]['expr'].replace('>= 10', '>= 1')),
+                (quorum, 'expr', rules[quorum]['expr'].split(' and on() ((')[0]),
+                (quorum, 'for', '10m'),
                 (missing, 'labels', {'severity': 'info', 'service': 'kafka', 'namespace': 'streaming'})):
             with self.subTest(index=index, field=field, value=value):
                 mutate(index, field, value)
@@ -266,6 +272,21 @@ class AlertingPipelineContractTest(unittest.TestCase):
         bad['inhibit_rules'].pop(1)
         with self.assertRaisesRegex(ValueError, 'certificate inhibition'):
             validate_memory_inhibition(bad)
+
+    def test_kafka_inhibition_drift_rejected(self):
+        # D-ALERT-38: the more severe broker alert suppresses the lesser one; nothing else may be matched.
+        kafka = [i for i, r in enumerate(self.config['inhibit_rules']) if 'Kafka' in r['source_matchers'][0]]
+        self.assertEqual(len(kafka), 2)
+        for index in kafka:
+            for field, value in (('equal', []), ('target_matchers', ['service="kafka"']), (None, None)):
+                with self.subTest(index=index, field=field):
+                    bad = copy.deepcopy(self.config)
+                    if field is None:
+                        bad['inhibit_rules'].pop(index)
+                    else:
+                        bad['inhibit_rules'][index][field] = value
+                    with self.assertRaisesRegex(ValueError, 'broker inhibition'):
+                        validate_memory_inhibition(bad)
 
     def test_inhibition_required_even_with_matching_values_override(self):
         # D-ALERT-28: check semantics separately from values equality; cost: fixed

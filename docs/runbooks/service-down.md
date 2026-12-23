@@ -15,13 +15,16 @@ raises nothing here.
 
 ## Check
 
-Use an isolated kubeconfig ([AGENTS.md](../../AGENTS.md)). `<namespace>` is the alert's `namespace` label.
+Use an isolated kubeconfig ([AGENTS.md](../../AGENTS.md)). Set `NS` to the alert's `namespace` label, and `POD` to a pod
+name from the first command.
 
 ```bash
-kubectl -n <namespace> get pods -o wide
-kubectl -n <namespace> get deployments,statefulsets
-kubectl -n <namespace> describe pod <pod>
-kubectl -n <namespace> get events --sort-by=.lastTimestamp
+NS=
+POD=
+kubectl -n "${NS:?}" get pods -o wide
+kubectl -n "${NS:?}" get deployments,statefulsets
+kubectl -n "${NS:?}" describe pod "${POD:?}"
+kubectl -n "${NS:?}" get events --sort-by=.lastTimestamp
 kubectl get nodes
 ```
 
@@ -36,8 +39,8 @@ kubectl get nodes
 
 ## Kafka
 
-- `KafkaBrokerMissing` (2 of 3): quorum holds. Do not delete PVCs. See [Kafka broker loss](kafka-broker-loss.md).
-- `KafkaQuorumLost` (1 of 3) and `KafkaAllBrokersDown`: stream, CDC and sinks stop. Same runbook; also check the
+- `KafkaBrokerMissing` alone (2 of 3): quorum holds. The more severe broker alerts mute its notification. Do not delete PVCs. See [Kafka broker loss](kafka-broker-loss.md).
+- `KafkaQuorumLost` (fewer than 2) and `KafkaAllBrokersDown`: stream, CDC and sinks stop. Same runbook; also check the
   Strimzi cluster operator in `streaming`. A stopped CDC consumer makes the PostgreSQL slot retain WAL
   ([CDC slot WAL retention](cdc-slot-wal-retention.md)).
 

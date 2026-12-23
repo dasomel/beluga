@@ -5,6 +5,10 @@
 # does not page every service at once (ScrapeTargetDown / NodeMemoryMetricsMissing report that instead). A lost
 # node does fire for what it ran. Rule files are not templated: the list and the broker count 3 are checked
 # against the rendered charts by alerting_rule_contract.py. CNPG is CNPGDatabaseDown, Flink is FlinkNoRunningJobs.
+# Kafka conditions are cumulative (quorum lost implies broker missing; `or vector(0)` covers none running), so
+# a changing count does not reset them; Alertmanager inhibition mutes the lesser one. KafkaQuorumLost counts
+# below-quorum minutes (10 of 15) so a flapping broker cannot reset it, and needs a broker still missing now so
+# it never outlives KafkaBrokerMissing (a resolve while inhibited is never notified).
 # for 10m: longer than a rollout or a laptop boot. Cost: hand-kept list; escape: kube-state-metrics, if added.
 groups:
 - name: services
@@ -166,7 +170,7 @@ groups:
       runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/service-down.md
   - alert: KafkaBrokerMissing
     expr: >-
-      count(count by (pod) (container_start_time_seconds{job="kubelet-resource",namespace="streaming",container="kafka",pod=~"beluga-kafka-mixed-[0-9]+"})) < 3 >= 2 and on() max(up{job="kubelet-resource"}) == 1
+      (count(count by (pod) (container_start_time_seconds{job="kubelet-resource",namespace="streaming",container="kafka",pod=~"beluga-kafka-mixed-[0-9]+"})) or vector(0)) < 3 and on() max(up{job="kubelet-resource"}) == 1
     for: 10m
     labels:
       severity: warning
@@ -174,19 +178,19 @@ groups:
       namespace: streaming
     annotations:
       summary: A Kafka broker is not running
-      description: "{{ $value }} of 3 brokers have run for 10m. The KRaft quorum holds, but replication factor 1 topics on the missing broker are offline."
+      description: "{{ $value }} of 3 brokers are running; fewer than 3 for 10m. Replication factor 1 topics on a missing broker are offline. Stays firing under KafkaQuorumLost, which inhibits its notification."
       runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/service-down.md
   - alert: KafkaQuorumLost
     expr: >-
-      count(count by (pod) (container_start_time_seconds{job="kubelet-resource",namespace="streaming",container="kafka",pod=~"beluga-kafka-mixed-[0-9]+"})) < 2 and on() max(up{job="kubelet-resource"}) == 1
-    for: 10m
+      count_over_time((((count(count by (pod) (container_start_time_seconds{job="kubelet-resource",namespace="streaming",container="kafka",pod=~"beluga-kafka-mixed-[0-9]+"})) or vector(0)) < 2) and on() max(up{job="kubelet-resource"}) == 1)[15m:1m]) >= 10 and on() ((count(count by (pod) (container_start_time_seconds{job="kubelet-resource",namespace="streaming",container="kafka",pod=~"beluga-kafka-mixed-[0-9]+"})) or vector(0)) < 3) and on() max(up{job="kubelet-resource"}) == 1
+    for: 0m
     labels:
       severity: critical
       service: kafka
       namespace: streaming
     annotations:
       summary: Kafka lost its quorum
-      description: "Only {{ $value }} of 3 brokers have run for 10m, below the controller quorum of 2, so Kafka cannot serve metadata changes or elect leaders."
+      description: "Fewer brokers than the controller quorum of 2 ran for {{ $value }} of the last 15 minutes, so Kafka could not serve metadata changes or elect leaders."
       runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/service-down.md
   - alert: KafkaAllBrokersDown
     expr: >-

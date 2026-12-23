@@ -217,7 +217,7 @@ KAFKA_QUORUM = KAFKA_REPLICAS // 2 + 1
 _STARTED = 'container_start_time_seconds{job="kubelet-resource",'
 _GATE = ' and on() max(up{job="kubelet-resource"}) == 1'
 _BROKERS = _STARTED + 'namespace="streaming",container="kafka",pod=~"beluga-kafka-mixed-[0-9]+"}'
-_BROKER_COUNT = f'count(count by (pod) ({_BROKERS}))'
+_BROKER_COUNT = f'(count(count by (pod) ({_BROKERS})) or vector(0))'
 
 
 def service_selector(namespace, kind, workload, container):
@@ -226,13 +226,17 @@ def service_selector(namespace, kind, workload, container):
 
 
 def expected_service_rules():
-    rules = {('ServiceDown', name): (f'absent({service_selector(*spec)}){_GATE}', {'severity': 'critical', 'service': name})
+    """(alert, service) -> (expr, labels, for). The broker conditions are cumulative; see rules/services.yml."""
+    rules = {('ServiceDown', name): (f'absent({service_selector(*spec)}){_GATE}',
+                                     {'severity': 'critical', 'service': name}, '10m')
              for name, spec in CORE_SERVICES.items()}
-    for alert, expr, severity in (
-            ('KafkaBrokerMissing', f'{_BROKER_COUNT} < {KAFKA_REPLICAS} >= {KAFKA_QUORUM}', 'warning'),
-            ('KafkaQuorumLost', f'{_BROKER_COUNT} < {KAFKA_QUORUM}', 'critical'),
-            ('KafkaAllBrokersDown', f'absent({_BROKERS})', 'critical')):
-        rules[(alert, 'kafka')] = (expr + _GATE, {'severity': severity, 'service': 'kafka', 'namespace': 'streaming'})
+    below_quorum = f'count_over_time((({_BROKER_COUNT} < {KAFKA_QUORUM}){_GATE})[15m:1m]) >= 10'
+    for alert, expr, severity, window in (
+            ('KafkaBrokerMissing', f'{_BROKER_COUNT} < {KAFKA_REPLICAS}', 'warning', '10m'),
+            ('KafkaQuorumLost', f'{below_quorum} and on() ({_BROKER_COUNT} < {KAFKA_REPLICAS})', 'critical', '0m'),
+            ('KafkaAllBrokersDown', f'absent({_BROKERS})', 'critical', '10m')):
+        rules[(alert, 'kafka')] = (expr + _GATE, {'severity': severity, 'service': 'kafka', 'namespace': 'streaming'},
+                                   window)
     return rules
 
 
@@ -244,10 +248,10 @@ def validate_service_rules(data):
     rules = {(r['alert'], r['labels'].get('service')): r for r in groups[0]['rules']}
     require(set(rules) == set(expected) and len(groups[0]['rules']) == len(expected),
             f'service alerts missing, unlisted or duplicated: {sorted(set(rules) ^ set(expected), key=str)}')
-    for key, (expr, labels) in expected.items():
+    for key, (expr, labels, window) in expected.items():
         rule = rules[key]
-        require(rule['expr'] == expr and rule['for'] == '10m' and rule['labels'] == labels,
-                f'{key[0]} {key[1]} rule drift: expected {expr!r} for 10m, got {rule["expr"]!r} for {rule["for"]}')
+        require(rule['expr'] == expr and rule['for'] == window and rule['labels'] == labels,
+                f'{key[0]} {key[1]} rule drift: expected {expr!r} for {window}, got {rule["expr"]!r} for {rule["for"]}')
 
 
 def validate_service_workloads(docs):
@@ -371,6 +375,11 @@ def validate_memory_inhibition(config):
         'equal': ['namespace', 'name'],
     }
     require(certificate in config.get('inhibit_rules', []), 'certificate inhibition missing or drifted')
+    # D-ALERT-38: broker alerts are cumulative, so the more severe one mutes the notification of the lesser.
+    for source, target in (('alertname="KafkaAllBrokersDown"', 'alertname=~"KafkaQuorumLost|KafkaBrokerMissing"'),
+                           ('alertname="KafkaQuorumLost"', 'alertname="KafkaBrokerMissing"')):
+        require({'source_matchers': [source], 'target_matchers': [target], 'equal': ['namespace', 'service']}
+                in config.get('inhibit_rules', []), f'broker inhibition missing or drifted: {source}')
 
 
 RECEIVER_URL_FILE = '/etc/alertmanager-receiver/url'

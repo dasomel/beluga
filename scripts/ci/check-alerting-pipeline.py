@@ -45,7 +45,7 @@ METRICS = {
 }
 # D-ALERT-10: deliberately bounded lexer rejects unreviewed metric/function names.
 # Cost: new PromQL syntax needs a reviewed extension; escape: use a real offline evaluator.
-FUNCTIONS = {'vector', 'time', 'absent', 'absent_over_time', 'rate', 'min', 'max', 'sum', 'avg', 'count', 'changes', 'resets'}
+FUNCTIONS = {'vector', 'time', 'absent', 'absent_over_time', 'count_over_time', 'rate', 'min', 'max', 'sum', 'avg', 'count', 'changes', 'resets'}
 OPERATORS = {'and', 'or', 'unless', 'bool'}
 FLINK_ALERTS = {'FlinkNoRunningJobs', 'FlinkJobManagerRestarting', 'FlinkCheckpointsStalled', 'FlinkCheckpointsFailing',
                 'FlinkJobMissing'}

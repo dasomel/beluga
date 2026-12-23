@@ -24,7 +24,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 - **gitops:** alerts when a core service or Kafka broker is gone (#14, D-ALERT-38): `ServiceDown` per service
   (critical, 10m), `KafkaBrokerMissing`, `KafkaQuorumLost` and `KafkaAllBrokersDown`; the brokers joined the
-  restart-loop alert. A hung or not-Ready container is not detected. Static, render and `vmalert-tool` evidence plus a
+  restart-loop alert. Alertmanager inhibition notifies only the most severe broker alert. A hung or not-Ready container is not detected. Static, render and `vmalert-tool` evidence plus a
   read-only selector query; firing not demonstrated live.
 - **lake:** a data contract classification downgrade (`pii` to `internal`) or a shortened day retention is now accepted
   only with an approval record (approver, reason, date) added in the same change to `policies/contract-approvals.json`

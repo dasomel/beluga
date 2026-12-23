@@ -23,7 +23,7 @@
 ### Added
 
 - **gitops:** 핵심 서비스나 Kafka 브로커가 없으면 알린다(#14, D-ALERT-38). 서비스별 `ServiceDown`(critical, 10m),
-  `KafkaBrokerMissing`, `KafkaQuorumLost`, `KafkaAllBrokersDown`. 브로커는 재시작 루프 경보에도 포함했다. 멈췄거나
+  `KafkaBrokerMissing`, `KafkaQuorumLost`, `KafkaAllBrokersDown`. 브로커는 재시작 루프 경보에도 포함했다. 브로커 경보는 Alertmanager inhibition으로 가장 심각한 것만 통지한다. 멈췄거나
   Ready가 아닌 컨테이너는 탐지하지 않는다. 정적·렌더·`vmalert-tool` 증거와 읽기 전용 selector 질의이며 라이브 발화는
   확인하지 않았다.
 - **lake:** 데이터 계약의 분류 하향(`pii`에서 `internal`)이나 일 단위 보존 단축은 이제 같은 변경에서

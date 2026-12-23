@@ -14,13 +14,16 @@
 
 ## 확인
 
-격리된 kubeconfig를 쓴다([AGENTS.md](../../AGENTS.md)). `<namespace>`는 경보의 `namespace` 레이블이다.
+격리된 kubeconfig를 쓴다([AGENTS.md](../../AGENTS.md)). `NS`는 경보의 `namespace` 레이블, `POD`는 첫 명령에서 본 파드
+이름으로 설정한다.
 
 ```bash
-kubectl -n <namespace> get pods -o wide
-kubectl -n <namespace> get deployments,statefulsets
-kubectl -n <namespace> describe pod <pod>
-kubectl -n <namespace> get events --sort-by=.lastTimestamp
+NS=
+POD=
+kubectl -n "${NS:?}" get pods -o wide
+kubectl -n "${NS:?}" get deployments,statefulsets
+kubectl -n "${NS:?}" describe pod "${POD:?}"
+kubectl -n "${NS:?}" get events --sort-by=.lastTimestamp
 kubectl get nodes
 ```
 
@@ -35,8 +38,8 @@ kubectl get nodes
 
 ## Kafka
 
-- `KafkaBrokerMissing`(3개 중 2개): 쿼럼 유지. PVC를 지우지 않는다. [Kafka 브로커 손실](kafka-broker-loss-ko.md) 참고.
-- `KafkaQuorumLost`(3개 중 1개), `KafkaAllBrokersDown`: 스트림, CDC, sink가 멈춘다. 같은 런북을 보고 `streaming`의
+- `KafkaBrokerMissing`만 있음(3개 중 2개): 쿼럼 유지. 더 심각한 브로커 경보가 있으면 이 경보의 통지는 억제된다. PVC를 지우지 않는다. [Kafka 브로커 손실](kafka-broker-loss-ko.md) 참고.
+- `KafkaQuorumLost`(2개 미만), `KafkaAllBrokersDown`: 스트림, CDC, sink가 멈춘다. 같은 런북을 보고 `streaming`의
   Strimzi cluster operator도 확인한다. CDC 소비가 멈추면 PostgreSQL 슬롯이 WAL을 쌓는다
   ([CDC 슬롯 WAL 보존](cdc-slot-wal-retention-ko.md)).
 
