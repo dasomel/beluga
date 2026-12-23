@@ -69,7 +69,7 @@ def main():
     assert 'CLIENT_SECRET_MANAGER_QUERY_HISTORY="$(get_cred client-secret-manager-query-history)"' in bootstrap
     loop = next(b for b in bootstrap.split("for ns in ") if "create secret generic keycloak-manager-query-history-secret " in b)
     assert loop.startswith("iam platform-system; do\n")
-    assert '--from-literal=manager-query-history="${CLIENT_SECRET_MANAGER_QUERY_HISTORY}"' in loop.split("done", 1)[0]
+    assert "--from-file=manager-query-history=<(printf '%s' \"${CLIENT_SECRET_MANAGER_QUERY_HISTORY}\")" in loop.split("done", 1)[0]
     shared = next(b for b in bootstrap.split("for ns in ") if b.startswith("iam analytics orchestration governance platform-system; do"))
     assert CLIENT not in shared.split("done", 1)[0]
     # The certificate/credential inventory must know the bootstrap Secret, or enabling the toggle

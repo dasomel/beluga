@@ -13,6 +13,15 @@
 
 ### Security
 
+- **gitops:** 여러 곳에서 비밀 값을 프로세스 인자와 Pod spec에 넣지 않게 했다(Refs #3). `openldap-init`은 마운트한 Secret
+  파일을 읽고(`ldap* -y`, `slappasswd -T`), Superset은 FAB 비밀번호 명령을 프로세스 안에서 호출한다. Lakekeeper
+  부트스트랩·Flink 제출 Job은 curl 자격증명을 stdin으로 넘기고, Flink 제출 Job은 `sed` 스크립트를 stdin으로 넘긴다.
+  `01-argocd-bootstrap.sh`는 `--from-literal` 대신 `--from-file`을 쓰고, `tests/07`·`12`·`45`는 헤더를 stdin이나 파일
+  디스크립터로 넘긴다. 아직 프로세스 인자에 남은 것: SeaweedFS `render-s3-identities` init 컨테이너의 S3 키(다음 계획된
+  SeaweedFS 재시작 때 처리)와 Flink JobManager·TaskManager의 S3 키(이미지 entrypoint가 `FLINK_PROPERTIES`를 `-D` 인자로
+  바꾼다). 자격증명·Secret 이름·RBAC·네트워크는 바꾸지 않았다. 동기화하면 Superset이 롤아웃된다. `make validate`가 해당
+  인자 형태를 거부한다(`scripts/ci/check-secret-argv.py`, 보지 못하는 범위는 그 docstring에 적었다). 정적·렌더·스텁
+  검사만 했다.
 - **`scripts/credentials.sh`는 더 이상 비밀값을 기본 출력하지 않는다** (#3). 인자 없이 실행하면 각 자격증명의 이름, 계정,
   `namespace/Secret/key`, Secret 존재 여부만 나열하고 값은 읽지 않는다. `platform-system/beluga-credentials`가 없거나
   읽을 수 없으면 1로 끝난다. **동작 변경:** 예전 전체 요약은 `--show-all`, 값 하나는 `--show <name>`(stdout에는 값만)을

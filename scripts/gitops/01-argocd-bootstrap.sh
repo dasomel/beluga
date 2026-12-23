@@ -420,20 +420,20 @@ done
 if ! kubectl get secret beluga-credentials -n platform-system >/dev/null 2>&1; then
   log_info "Generating random platform credentials into secret 'beluga-credentials'..."
   kubectl create secret generic beluga-credentials -n platform-system \
-    --from-literal=pg-password="$(openssl rand -hex 16)" \
-    --from-literal=keycloak-admin-password="$(openssl rand -hex 12)" \
-    --from-literal=ldap-admin-password="$(openssl rand -hex 12)" \
-    --from-literal=superset-secret-key="$(openssl rand -hex 24)" \
-    --from-literal=superset-admin-password="$(openssl rand -hex 8)" \
-    --from-literal=client-secret-superset="$(openssl rand -hex 16)" \
-    --from-literal=client-secret-airflow="$(openssl rand -hex 16)" \
-    --from-literal=client-secret-openmetadata="$(openssl rand -hex 16)" \
-    --from-literal=client-secret-grafana="$(openssl rand -hex 16)" \
-    --from-literal=client-secret-trino="$(openssl rand -hex 16)" \
-    --from-literal=client-secret-dbt="$(openssl rand -hex 16)" \
-    --from-literal=client-secret-flink="$(openssl rand -hex 16)" \
-    --from-literal=client-secret-lakekeeper-admin="$(openssl rand -hex 16)" \
-    --from-literal=openfga-preshared-key="$(openssl rand -hex 32)"
+    --from-file=pg-password=<(printf '%s' "$(openssl rand -hex 16)") \
+    --from-file=keycloak-admin-password=<(printf '%s' "$(openssl rand -hex 12)") \
+    --from-file=ldap-admin-password=<(printf '%s' "$(openssl rand -hex 12)") \
+    --from-file=superset-secret-key=<(printf '%s' "$(openssl rand -hex 24)") \
+    --from-file=superset-admin-password=<(printf '%s' "$(openssl rand -hex 8)") \
+    --from-file=client-secret-superset=<(printf '%s' "$(openssl rand -hex 16)") \
+    --from-file=client-secret-airflow=<(printf '%s' "$(openssl rand -hex 16)") \
+    --from-file=client-secret-openmetadata=<(printf '%s' "$(openssl rand -hex 16)") \
+    --from-file=client-secret-grafana=<(printf '%s' "$(openssl rand -hex 16)") \
+    --from-file=client-secret-trino=<(printf '%s' "$(openssl rand -hex 16)") \
+    --from-file=client-secret-dbt=<(printf '%s' "$(openssl rand -hex 16)") \
+    --from-file=client-secret-flink=<(printf '%s' "$(openssl rand -hex 16)") \
+    --from-file=client-secret-lakekeeper-admin=<(printf '%s' "$(openssl rand -hex 16)") \
+    --from-file=openfga-preshared-key=<(printf '%s' "$(openssl rand -hex 32)")
 fi
 
 
@@ -545,6 +545,23 @@ SEAWEEDFS_MANAGER_DB_BACKUP_SECRET_KEY="$(get_cred seaweedfs-manager-db-backup-s
 SEAWEEDFS_AIRFLOW_LOG_ACCESS_KEY="$(get_cred seaweedfs-airflow-log-access-key)"
 SEAWEEDFS_AIRFLOW_LOG_SECRET_KEY="$(get_cred seaweedfs-airflow-log-secret-key)"
 
+# #3: inside <( ) an unset variable only ends that subshell, so set -u would no longer stop the script and an empty
+# value would be stored. Check them here first (unset aborts, as it did with --from-literal).
+: "${PG_PASS?}" "${KC_ADMIN_PASS?}" "${OPENFGA_PRESHARED_KEY?}" "${TRINO_KEYSTORE_PASSWORD?}" \
+  "${LDAP_ADMIN_PASS?}" "${LDAP_READER_PASSWORD?}" "${TRINO_LDAP_SERVICE_PASSWORD?}" "${USER_PASS_ADMIN?}" \
+  "${USER_PASS_ENGINEER?}" "${USER_PASS_ANALYST?}" "${CLIENT_SECRET_SUPERSET?}" "${CLIENT_SECRET_AIRFLOW?}" \
+  "${CLIENT_SECRET_OPENMETADATA?}" "${CLIENT_SECRET_GRAFANA?}" "${CLIENT_SECRET_TRINO?}" \
+  "${CLIENT_SECRET_DBT?}" "${CLIENT_SECRET_MAINTENANCE?}" "${CLIENT_SECRET_MANAGER_CATALOG_READER?}" \
+  "${CLIENT_SECRET_MANAGER_QUERY_HISTORY?}" "${CLIENT_SECRET_FLINK?}" "${CLIENT_SECRET_LAKEKEEPER_ADMIN?}" \
+  "${SUPERSET_SECRET_KEY?}" "${SUPERSET_ADMIN_PASS?}" "${APISIX_ADMIN_KEY?}" "${VM_ADMIN_KEY?}" \
+  "${TRINO_INTERNAL_SHARED_SECRET?}" "${SEAWEEDFS_TRINO_ACCESS_KEY?}" "${SEAWEEDFS_TRINO_SECRET_KEY?}" \
+  "${SEAWEEDFS_FLINK_ACCESS_KEY?}" "${SEAWEEDFS_FLINK_SECRET_KEY?}" "${SEAWEEDFS_LAKEKEEPER_ACCESS_KEY?}" \
+  "${SEAWEEDFS_LAKEKEEPER_SECRET_KEY?}" "${SEAWEEDFS_POSTGRES_BACKUP_ACCESS_KEY?}" \
+  "${SEAWEEDFS_POSTGRES_BACKUP_SECRET_KEY?}" "${SEAWEEDFS_POSTGRES_BACKUP_ADMIN_ACCESS_KEY?}" \
+  "${SEAWEEDFS_POSTGRES_BACKUP_ADMIN_SECRET_KEY?}" "${SEAWEEDFS_MANAGER_DB_BACKUP_ACCESS_KEY?}" \
+  "${SEAWEEDFS_MANAGER_DB_BACKUP_SECRET_KEY?}" "${SEAWEEDFS_AIRFLOW_LOG_ACCESS_KEY?}" \
+  "${SEAWEEDFS_AIRFLOW_LOG_SECRET_KEY?}"
+
 log_info "Creating derived credential secrets..."
 # postgres-admin-credential: CNPG Cluster(database)의 bootstrap.initdb.secret,
 # OpenMetadata(governance)의 DB_USER_PASSWORD 외에도 Lakekeeper(lakehouse), Airflow(orchestration),
@@ -554,35 +571,35 @@ log_info "Creating derived credential secrets..."
 for ns in database governance streaming lakehouse orchestration analytics; do
   kubectl create secret generic postgres-admin-credential -n "${ns}" \
     --from-literal=username=beluga_admin \
-    --from-literal=password="${PG_PASS}" \
+    --from-file=password=<(printf '%s' "${PG_PASS}") \
     --dry-run=client -o yaml | kubectl apply -f -
 done
 
 kubectl create secret generic keycloak-admin-credential -n iam \
   --from-literal=username=admin \
-  --from-literal=password="${KC_ADMIN_PASS}" \
+  --from-file=password=<(printf '%s' "${KC_ADMIN_PASS}") \
   --dry-run=client -o yaml | kubectl apply -f -
 
 kubectl create secret generic keycloak-db-credential -n iam \
   --from-literal=username=beluga_admin \
-  --from-literal=password="${PG_PASS}" \
+  --from-file=password=<(printf '%s' "${PG_PASS}") \
   --dry-run=client -o yaml | kubectl apply -f -
 
 kubectl create secret generic openfga-db-credential -n iam \
-  --from-literal=password="${PG_PASS}" \
+  --from-file=password=<(printf '%s' "${PG_PASS}") \
   --dry-run=client -o yaml | kubectl apply -f -
 kubectl create secret generic openfga-authn-credential -n iam \
-  --from-literal=keys="${OPENFGA_PRESHARED_KEY}" \
+  --from-file=keys=<(printf '%s' "${OPENFGA_PRESHARED_KEY}") \
   --dry-run=client -o yaml | kubectl apply -f -
 kubectl create secret generic openfga-authn-credential -n lakehouse \
-  --from-literal=key="${OPENFGA_PRESHARED_KEY}" \
+  --from-file=key=<(printf '%s' "${OPENFGA_PRESHARED_KEY}") \
   --dry-run=client -o yaml | kubectl apply -f -
 
 # Task 15: trino-keystore-password — cert-manager Certificate(analytics)의
 # keystores.pkcs12.passwordSecretRef가 참조한다. cert-manager 문서상 이 Secret은
 # Certificate와 같은 네임스페이스(analytics)에 있어야 한다.
 kubectl create secret generic trino-keystore-password -n analytics \
-  --from-literal=password="${TRINO_KEYSTORE_PASSWORD}" \
+  --from-file=password=<(printf '%s' "${TRINO_KEYSTORE_PASSWORD}") \
   --dry-run=client -o yaml | kubectl apply -f -
 
 # D-K(이슈 #104): 아래부터는 예전에 helm --set credentials.*로 렌더 시점에 굽던 값들이다.
@@ -592,7 +609,7 @@ kubectl create secret generic trino-keystore-password -n analytics \
 # 재사용하지 않는다(아래 ldap-reader-credential로 교체). analytics에 이 admin Secret을
 # 복제할 이유가 사라져 iam에만 생성한다.
 kubectl create secret generic ldap-admin-credential -n iam \
-  --from-literal=password="${LDAP_ADMIN_PASS}" \
+  --from-file=password=<(printf '%s' "${LDAP_ADMIN_PASS}") \
   --dry-run=client -o yaml | kubectl apply -f -
 
 # D-N(이슈 #106): ldap-reader-credential — Trino group-provider가 그룹 조회에만 쓰는
@@ -604,7 +621,7 @@ kubectl create secret generic ldap-admin-credential -n iam \
 for ns in iam analytics; do
   kubectl create secret generic ldap-reader-credential -n "${ns}" \
     --from-literal=username=trino-reader \
-    --from-literal=password="${LDAP_READER_PASSWORD}" \
+    --from-file=password=<(printf '%s' "${LDAP_READER_PASSWORD}") \
     --dry-run=client -o yaml | kubectl apply -f -
 done
 
@@ -614,16 +631,16 @@ done
 for ns in iam analytics; do
   kubectl create secret generic trino-ldap-service-credential -n "${ns}" \
     --from-literal=username=trino-svc \
-    --from-literal=password="${TRINO_LDAP_SERVICE_PASSWORD}" \
+    --from-file=password=<(printf '%s' "${TRINO_LDAP_SERVICE_PASSWORD}") \
     --dry-run=client -o yaml | kubectl apply -f -
 done
 
 # keycloak-user-passwords: keycloak-users Job(iam)이 beluga-admin/-engineer/-analyst
 # 계정 생성에 쓴다.
 kubectl create secret generic keycloak-user-passwords -n iam \
-  --from-literal=admin="${USER_PASS_ADMIN}" \
-  --from-literal=engineer="${USER_PASS_ENGINEER}" \
-  --from-literal=analyst="${USER_PASS_ANALYST}" \
+  --from-file=admin=<(printf '%s' "${USER_PASS_ADMIN}") \
+  --from-file=engineer=<(printf '%s' "${USER_PASS_ENGINEER}") \
+  --from-file=analyst=<(printf '%s' "${USER_PASS_ANALYST}") \
   --dry-run=client -o yaml | kubectl apply -f -
 
 # keycloak-client-secrets: keycloak-clients Job(iam)이 realm 클라이언트 시크릿을 교정할 때,
@@ -632,69 +649,69 @@ kubectl create secret generic keycloak-user-passwords -n iam \
 # (이슈 #366: Grafana(platform-system)가 grafana 키로 generic_oauth client_secret을 읽는다).
 for ns in iam analytics orchestration governance platform-system; do
   kubectl create secret generic keycloak-client-secrets -n "${ns}" \
-    --from-literal=superset="${CLIENT_SECRET_SUPERSET}" \
-    --from-literal=airflow="${CLIENT_SECRET_AIRFLOW}" \
-    --from-literal=openmetadata="${CLIENT_SECRET_OPENMETADATA}" \
-    --from-literal=grafana="${CLIENT_SECRET_GRAFANA}" \
-    --from-literal=trino="${CLIENT_SECRET_TRINO}" \
+    --from-file=superset=<(printf '%s' "${CLIENT_SECRET_SUPERSET}") \
+    --from-file=airflow=<(printf '%s' "${CLIENT_SECRET_AIRFLOW}") \
+    --from-file=openmetadata=<(printf '%s' "${CLIENT_SECRET_OPENMETADATA}") \
+    --from-file=grafana=<(printf '%s' "${CLIENT_SECRET_GRAFANA}") \
+    --from-file=trino=<(printf '%s' "${CLIENT_SECRET_TRINO}") \
     --dry-run=client -o yaml | kubectl apply -f -
 done
 # D1: dbt credentials reach only the reconciler and dbt pods; cost: one dedicated
 # Secret per namespace; escape hatch: extend this list when a new consumer is approved.
 for ns in iam analytics; do
   kubectl create secret generic keycloak-dbt-client-secret -n "${ns}" \
-    --from-literal=dbt="${CLIENT_SECRET_DBT}" \
+    --from-file=dbt=<(printf '%s' "${CLIENT_SECRET_DBT}") \
     --dry-run=client -o yaml | kubectl apply -f -
 done
 # D-MAINT-1: only reconciler and maintenance pods consume this credential.
 # Cost: two Secret copies; escape hatch: remove both when retiring the identity.
 for ns in iam analytics; do
   kubectl create secret generic keycloak-maintenance-client-secret -n "${ns}" \
-    --from-literal=maintenance="${CLIENT_SECRET_MAINTENANCE}" \
+    --from-file=maintenance=<(printf '%s' "${CLIENT_SECRET_MAINTENANCE}") \
     --dry-run=client -o yaml | kubectl apply -f -
 done
 # D-MCAT-1: only Keycloak reconcile and Manager receive this credential.
 # Cost: two Secret copies; escape hatch: retire together, never use shared secrets.
 for ns in iam platform-system; do
   kubectl create secret generic keycloak-manager-catalog-reader-secret -n "${ns}" \
-    --from-literal=manager-catalog-reader="${CLIENT_SECRET_MANAGER_CATALOG_READER}" \
+    --from-file=manager-catalog-reader=<(printf '%s' "${CLIENT_SECRET_MANAGER_CATALOG_READER}") \
     --dry-run=client -o yaml | kubectl apply -f -
 done
 # D-MQH-1: only Keycloak reconcile and Manager receive this credential.
 # Cost: two Secret copies; escape hatch: retire together, never use shared secrets.
 for ns in iam platform-system; do
   kubectl create secret generic keycloak-manager-query-history-secret -n "${ns}" \
-    --from-literal=manager-query-history="${CLIENT_SECRET_MANAGER_QUERY_HISTORY}" \
+    --from-file=manager-query-history=<(printf '%s' "${CLIENT_SECRET_MANAGER_QUERY_HISTORY}") \
     --dry-run=client -o yaml | kubectl apply -f -
 done
 for ns in iam streaming; do
   kubectl create secret generic keycloak-flink-client-secret -n "${ns}" \
-    --from-literal=flink="${CLIENT_SECRET_FLINK}" \
+    --from-file=flink=<(printf '%s' "${CLIENT_SECRET_FLINK}") \
     --dry-run=client -o yaml | kubectl apply -f -
 done
 for ns in iam lakehouse; do
   kubectl create secret generic keycloak-lakekeeper-admin-secret -n "${ns}" \
-    --from-literal=lakekeeper-admin="${CLIENT_SECRET_LAKEKEEPER_ADMIN}" \
+    --from-file=lakekeeper-admin=<(printf '%s' "${CLIENT_SECRET_LAKEKEEPER_ADMIN}") \
     --dry-run=client -o yaml | kubectl apply -f -
 done
 
 # superset-credential: Superset Deployment/import Job(analytics)이 SECRET_KEY와 admin 계정
 # 비밀번호를 읽는다.
 kubectl create secret generic superset-credential -n analytics \
-  --from-literal=secret-key="${SUPERSET_SECRET_KEY}" \
-  --from-literal=admin-password="${SUPERSET_ADMIN_PASS}" \
+  --from-file=secret-key=<(printf '%s' "${SUPERSET_SECRET_KEY}") \
+  --from-file=admin-password=<(printf '%s' "${SUPERSET_ADMIN_PASS}") \
   --dry-run=client -o yaml | kubectl apply -f -
 
 # apisix-admin-credential: APISIX 데이터 플레인(config.yaml 환경변수 치환)과 ingress
 # controller(platform-system)가 admin API 인증에 쓴다.
 kubectl create secret generic apisix-admin-credential -n platform-system \
-  --from-literal=key="${APISIX_ADMIN_KEY}" \
+  --from-file=key=<(printf '%s' "${APISIX_ADMIN_KEY}") \
   --dry-run=client -o yaml | kubectl apply -f -
 
 # victoria-metrics-admin-credential: VictoriaMetrics(platform-system)가 -deleteAuthKey 등 관리 엔드포인트
 # 인증 키를 file:// 로 읽는다(이슈 #366b). 기존 클러스터는 롤아웃 전에 이 Secret이 있어야 파드가 뜬다.
 kubectl create secret generic victoria-metrics-admin-credential -n platform-system \
-  --from-literal=auth-key="${VM_ADMIN_KEY}" \
+  --from-file=auth-key=<(printf '%s' "${VM_ADMIN_KEY}") \
   --dry-run=client -o yaml | kubectl apply -f -
 
 # D-SSO-3: apisix-oidc-credential — APISIX openid-connect 플러그인용 (platform-system)
@@ -737,52 +754,52 @@ EOF
 # trino-internal-shared-secret: Task 16(D-E 2/2) — 코디네이터·워커(둘 다 analytics) 내부
 # 통신 인증용, 두 노드가 동일 값을 써야 한다.
 kubectl create secret generic trino-internal-shared-secret -n analytics \
-  --from-literal=secret="${TRINO_INTERNAL_SHARED_SECRET}" \
+  --from-file=secret=<(printf '%s' "${TRINO_INTERNAL_SHARED_SECRET}") \
   --dry-run=client -o yaml | kubectl apply -f -
 
 # SeaweedFS S3 자격증명: storage에는 전체 identities 렌더링용 풀 세트를, 각 소비자
 # 네임스페이스에는 자기 자신의 access/secret pair만 복제한다(최소 권한 + 최소 배포).
 kubectl create secret generic seaweedfs-s3-credentials -n storage \
-  --from-literal=trino-access-key="${SEAWEEDFS_TRINO_ACCESS_KEY}" \
-  --from-literal=trino-secret-key="${SEAWEEDFS_TRINO_SECRET_KEY}" \
-  --from-literal=flink-access-key="${SEAWEEDFS_FLINK_ACCESS_KEY}" \
-  --from-literal=flink-secret-key="${SEAWEEDFS_FLINK_SECRET_KEY}" \
-  --from-literal=lakekeeper-access-key="${SEAWEEDFS_LAKEKEEPER_ACCESS_KEY}" \
-  --from-literal=lakekeeper-secret-key="${SEAWEEDFS_LAKEKEEPER_SECRET_KEY}" \
-  --from-literal=postgres-backup-access-key="${SEAWEEDFS_POSTGRES_BACKUP_ACCESS_KEY}" \
-  --from-literal=postgres-backup-secret-key="${SEAWEEDFS_POSTGRES_BACKUP_SECRET_KEY}" \
-  --from-literal=postgres-backup-admin-access-key="${SEAWEEDFS_POSTGRES_BACKUP_ADMIN_ACCESS_KEY}" \
-  --from-literal=postgres-backup-admin-secret-key="${SEAWEEDFS_POSTGRES_BACKUP_ADMIN_SECRET_KEY}" \
-  --from-literal=manager-db-backup-access-key="${SEAWEEDFS_MANAGER_DB_BACKUP_ACCESS_KEY}" \
-  --from-literal=manager-db-backup-secret-key="${SEAWEEDFS_MANAGER_DB_BACKUP_SECRET_KEY}" \
-  --from-literal=airflow-log-access-key="${SEAWEEDFS_AIRFLOW_LOG_ACCESS_KEY}" \
-  --from-literal=airflow-log-secret-key="${SEAWEEDFS_AIRFLOW_LOG_SECRET_KEY}" \
+  --from-file=trino-access-key=<(printf '%s' "${SEAWEEDFS_TRINO_ACCESS_KEY}") \
+  --from-file=trino-secret-key=<(printf '%s' "${SEAWEEDFS_TRINO_SECRET_KEY}") \
+  --from-file=flink-access-key=<(printf '%s' "${SEAWEEDFS_FLINK_ACCESS_KEY}") \
+  --from-file=flink-secret-key=<(printf '%s' "${SEAWEEDFS_FLINK_SECRET_KEY}") \
+  --from-file=lakekeeper-access-key=<(printf '%s' "${SEAWEEDFS_LAKEKEEPER_ACCESS_KEY}") \
+  --from-file=lakekeeper-secret-key=<(printf '%s' "${SEAWEEDFS_LAKEKEEPER_SECRET_KEY}") \
+  --from-file=postgres-backup-access-key=<(printf '%s' "${SEAWEEDFS_POSTGRES_BACKUP_ACCESS_KEY}") \
+  --from-file=postgres-backup-secret-key=<(printf '%s' "${SEAWEEDFS_POSTGRES_BACKUP_SECRET_KEY}") \
+  --from-file=postgres-backup-admin-access-key=<(printf '%s' "${SEAWEEDFS_POSTGRES_BACKUP_ADMIN_ACCESS_KEY}") \
+  --from-file=postgres-backup-admin-secret-key=<(printf '%s' "${SEAWEEDFS_POSTGRES_BACKUP_ADMIN_SECRET_KEY}") \
+  --from-file=manager-db-backup-access-key=<(printf '%s' "${SEAWEEDFS_MANAGER_DB_BACKUP_ACCESS_KEY}") \
+  --from-file=manager-db-backup-secret-key=<(printf '%s' "${SEAWEEDFS_MANAGER_DB_BACKUP_SECRET_KEY}") \
+  --from-file=airflow-log-access-key=<(printf '%s' "${SEAWEEDFS_AIRFLOW_LOG_ACCESS_KEY}") \
+  --from-file=airflow-log-secret-key=<(printf '%s' "${SEAWEEDFS_AIRFLOW_LOG_SECRET_KEY}") \
   --dry-run=client -o yaml | kubectl apply -f -
 
 kubectl create secret generic trino-s3-credential -n analytics \
-  --from-literal=access-key="${SEAWEEDFS_TRINO_ACCESS_KEY}" \
-  --from-literal=secret-key="${SEAWEEDFS_TRINO_SECRET_KEY}" \
+  --from-file=access-key=<(printf '%s' "${SEAWEEDFS_TRINO_ACCESS_KEY}") \
+  --from-file=secret-key=<(printf '%s' "${SEAWEEDFS_TRINO_SECRET_KEY}") \
   --dry-run=client -o yaml | kubectl apply -f -
 
 kubectl create secret generic flink-s3-credential -n streaming \
-  --from-literal=access-key="${SEAWEEDFS_FLINK_ACCESS_KEY}" \
-  --from-literal=secret-key="${SEAWEEDFS_FLINK_SECRET_KEY}" \
+  --from-file=access-key=<(printf '%s' "${SEAWEEDFS_FLINK_ACCESS_KEY}") \
+  --from-file=secret-key=<(printf '%s' "${SEAWEEDFS_FLINK_SECRET_KEY}") \
   --dry-run=client -o yaml | kubectl apply -f -
 
 kubectl create secret generic lakekeeper-s3-credential -n lakehouse \
-  --from-literal=access-key="${SEAWEEDFS_LAKEKEEPER_ACCESS_KEY}" \
-  --from-literal=secret-key="${SEAWEEDFS_LAKEKEEPER_SECRET_KEY}" \
+  --from-file=access-key=<(printf '%s' "${SEAWEEDFS_LAKEKEEPER_ACCESS_KEY}") \
+  --from-file=secret-key=<(printf '%s' "${SEAWEEDFS_LAKEKEEPER_SECRET_KEY}") \
   --dry-run=client -o yaml | kubectl apply -f -
 
 # 버킷 프로비저닝 훅 Job(storage ns)용 전용 pair — 집계 Secret 전체를 Job에 노출하지 않는다.
 kubectl create secret generic postgres-backup-provisioner-credential -n storage \
-  --from-literal=access-key="${SEAWEEDFS_POSTGRES_BACKUP_ADMIN_ACCESS_KEY}" \
-  --from-literal=secret-key="${SEAWEEDFS_POSTGRES_BACKUP_ADMIN_SECRET_KEY}" \
+  --from-file=access-key=<(printf '%s' "${SEAWEEDFS_POSTGRES_BACKUP_ADMIN_ACCESS_KEY}") \
+  --from-file=secret-key=<(printf '%s' "${SEAWEEDFS_POSTGRES_BACKUP_ADMIN_SECRET_KEY}") \
   --dry-run=client -o yaml | kubectl apply -f -
 
 kubectl create secret generic postgres-backup-s3-credential -n database \
-  --from-literal=access-key="${SEAWEEDFS_POSTGRES_BACKUP_ACCESS_KEY}" \
-  --from-literal=secret-key="${SEAWEEDFS_POSTGRES_BACKUP_SECRET_KEY}" \
+  --from-file=access-key=<(printf '%s' "${SEAWEEDFS_POSTGRES_BACKUP_ACCESS_KEY}") \
+  --from-file=secret-key=<(printf '%s' "${SEAWEEDFS_POSTGRES_BACKUP_SECRET_KEY}") \
   --dry-run=client -o yaml | kubectl apply -f -
 
 # D-BCP-2: platform-system/manager-db-backup-s3-credential (ObjectStore manager-db-backups).
