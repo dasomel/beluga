@@ -169,7 +169,7 @@ def audit_gateway_routes(
         for rule in rules:
             rule_name = rule.get("name", "unnamed")
             paths = rule.get("match", {}).get("paths", [])
-            plugins = {p.get("name"): p for p in rule.get("plugins", []) if p.get("enable", False)}
+            plugins = {p.get("name"): p for p in rule.get("plugins", []) if p.get("enable", True)}
 
             # Catalog API paths must NOT have openid-connect
             is_catalog_api = any(p in ("/catalog/*", "/management/*", "/health", "/v1/*") for p in paths)
@@ -315,7 +315,7 @@ def audit_allowed_groups(
 
         for rule in rules:
             rule_name = rule.get("name", "unnamed")
-            plugin_list = [p for p in rule.get("plugins", []) if p.get("enable", False)]
+            plugin_list = [p for p in rule.get("plugins", []) if p.get("enable", True)]
             order = [p.get("name") for p in plugin_list]
             plugins = {p.get("name"): p for p in plugin_list}
             oidc_cfg = plugins.get("openid-connect", {}).get("config", {})
@@ -658,13 +658,17 @@ def apisix_controller_binding_mutation_self_test(docs: list[dict[str, Any]]) -> 
 
 
 MAX_ACCESS_CODE_LIFESPAN = 60
+GATEWAY_CLIENT = "apisix-gateway"
 
 
 def openid_connect_plugins(node: Any, where: str) -> list[tuple[str, dict[str, Any]]]:
-    """Every enabled openid-connect plugin entry anywhere in a rendered resource (routes, plugin configs, global rules)."""
+    """Every enabled openid-connect plugin entry anywhere in a rendered resource (routes, plugin configs, global rules).
+
+    The CRDs default `enable` to true, so only an explicit false disables an entry.
+    """
     found: list[tuple[str, dict[str, Any]]] = []
     if isinstance(node, dict):
-        if node.get("name") == "openid-connect" and node.get("enable", False):
+        if node.get("name") == "openid-connect" and node.get("enable", True):
             found.append((where, node.get("config") or {}))
         if isinstance(node.get("name"), str):
             where = f"{where}/{node['name']}"
@@ -674,6 +678,25 @@ def openid_connect_plugins(node: Any, where: str) -> list[tuple[str, dict[str, A
         for item in node:
             found.extend(openid_connect_plugins(item, where))
     return found
+
+
+def other_code_lifespan_writes(tree: ast.Module) -> bool:
+    """True if the script can send or compute a realm code lifetime other than ACCESS_CODE_LIFESPAN (#9)."""
+    name_stores = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == "ACCESS_CODE_LIFESPAN" and isinstance(node.ctx, ast.Store):
+            name_stores += 1
+        values: list[ast.expr | None] = []
+        if isinstance(node, ast.Dict):
+            values = [v for k, v in zip(node.keys, node.values) if getattr(k, "value", None) == "accessCodeLifespan"]
+        elif isinstance(node, ast.keyword) and node.arg == "accessCodeLifespan":
+            values = [node.value]
+        elif (isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store)
+              and getattr(node.slice, "value", None) == "accessCodeLifespan"):
+            values = [None]
+        if any(getattr(v, "id", None) != "ACCESS_CODE_LIFESPAN" for v in values):
+            return True
+    return name_stores != 1
 
 
 def reconciled_access_code_lifespan(script: str) -> int | None:
@@ -691,7 +714,7 @@ def reconciled_access_code_lifespan(script: str) -> int | None:
         if isinstance(n, ast.Assign) and [getattr(t, "id", None) for t in n.targets] == ["ACCESS_CODE_LIFESPAN"]
         and isinstance(n.value, ast.Constant) and type(n.value.value) is int
     ]
-    if len(values) != 1:
+    if len(values) != 1 or other_code_lifespan_writes(tree):
         return None
     wanted_test = ast.dump(ast.parse('realm_now.get("accessCodeLifespan") != ACCESS_CODE_LIFESPAN', mode="eval").body)
     wanted_data = ast.dump(ast.parse('{"accessCodeLifespan": ACCESS_CODE_LIFESPAN}', mode="eval").body)
@@ -706,8 +729,41 @@ def reconciled_access_code_lifespan(script: str) -> int | None:
     return None
 
 
+def reconciled_client_pkce(script: str, client_id: str) -> str | None:
+    """The PKCE method the keycloak-clients script PUTs to an existing client, or None if it does not (#9).
+
+    Parsed: one module-level CLIENT_ATTRIBUTES literal, and the module-level loop over its items() that PUTs
+    {"attributes": target_attrs}.
+    """
+    try:
+        tree = ast.parse(script)
+    except SyntaxError:
+        return None
+    declared = [
+        n.value for n in tree.body
+        if isinstance(n, ast.Assign) and [getattr(t, "id", None) for t in n.targets] == ["CLIENT_ATTRIBUTES"]
+    ]
+    if len(declared) != 1:
+        return None
+    try:
+        method = ast.literal_eval(declared[0]).get(client_id, {}).get("pkce.code.challenge.method")
+    except (ValueError, AttributeError):
+        return None
+    wanted_iter = ast.dump(ast.parse("CLIENT_ATTRIBUTES.items()", mode="eval").body)
+    wanted_data = ast.dump(ast.parse('{"attributes": target_attrs}', mode="eval").body)
+    for loop in (n for n in tree.body if isinstance(n, ast.For) and ast.dump(n.iter) == wanted_iter):
+        for call in (c for c in ast.walk(loop) if isinstance(c, ast.Call)):
+            keywords = {k.arg: k.value for k in call.keywords}
+            if (getattr(call.func, "id", None) == "make_req" and "data" in keywords
+                    and ast.dump(keywords["data"]) == wanted_data
+                    and getattr(keywords.get("method"), "value", None) == "PUT"):
+                return method
+    return None
+
+
 def audit_code_protection(docs: list[dict[str, Any]], context_label: str = "default") -> tuple[list[str], list[str]]:
-    """#9: every gateway login flow uses PKCE and authorization codes live at most 60 s.
+    """#9: every gateway login flow uses PKCE, Keycloak requires S256 for the gateway client, and
+    authorization codes live at most 60 s.
 
     docs must hold both charts of one overlay. The gateway error log can keep a callback's query string.
     """
@@ -737,18 +793,29 @@ def audit_code_protection(docs: list[dict[str, Any]], context_label: str = "defa
 
     realm_cm = next((d for d in docs if d.get("kind") == "ConfigMap" and d.get("metadata", {}).get("name") == "keycloak-realm"), None)
     imported = None
+    imported_pkce = None
     try:
-        imported = json.loads(realm_cm["data"]["beluga-realm.json"]).get("accessCodeLifespan")
+        realm = json.loads(realm_cm["data"]["beluga-realm.json"])
+        imported = realm.get("accessCodeLifespan")
+        imported_pkce = next((c.get("attributes", {}).get("pkce.code.challenge.method")
+                              for c in realm.get("clients", []) if c.get("clientId") == GATEWAY_CLIENT), None)
     except (TypeError, KeyError, ValueError) as exc:
         errors.append(f"{label} keycloak-realm beluga-realm.json is missing or unreadable: {exc}")
     if not valid(imported):
         errors.append(f"{label} keycloak-realm beluga-realm.json accessCodeLifespan must be an integer in 1..{MAX_ACCESS_CODE_LIFESPAN}, got {imported!r}")
 
     job = next((d for d in docs if d.get("kind") == "Job" and d.get("metadata", {}).get("name") == "keycloak-clients"), None)
-    reconciled = None
+    script = ""
     if job:
         command = job["spec"]["template"]["spec"]["containers"][0].get("command", [])
-        reconciled = reconciled_access_code_lifespan(command[2] if len(command) > 2 else "")
+        script = command[2] if len(command) > 2 else ""
+    for where, got in (("keycloak-realm beluga-realm.json", imported_pkce),
+                       ("keycloak-clients Job", reconciled_client_pkce(script, GATEWAY_CLIENT))):
+        if got != "S256":
+            errors.append(f"{label} {where}: client {GATEWAY_CLIENT} attribute pkce.code.challenge.method must be 'S256', got {got!r}")
+        else:
+            checked.append(f"{label} {where}: Keycloak requires PKCE S256 for {GATEWAY_CLIENT}")
+    reconciled = reconciled_access_code_lifespan(script)
     if not valid(reconciled) or reconciled != imported:
         errors.append(f"{label} keycloak-clients Job must reconcile realm accessCodeLifespan to the imported value {imported!r}, got {reconciled!r}")
     elif valid(imported):
@@ -779,7 +846,40 @@ def code_protection_mutation_self_test(docs: list[dict[str, Any]]) -> int:
         assert old in command[2], f"mutation target missing from the Job script: {old!r}"
         command[2] = command[2].replace(old, new)
 
+    def set_client_pkce(bad: list[dict[str, Any]], value: str | None) -> None:
+        cm = next(d for d in bad if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "keycloak-realm")
+        realm = json.loads(cm["data"]["beluga-realm.json"])
+        attrs = next(c for c in realm["clients"] if c.get("clientId") == GATEWAY_CLIENT).setdefault("attributes", {})
+        attrs.pop("pkce.code.challenge.method", None)
+        if value is not None:
+            attrs["pkce.code.challenge.method"] = value
+        cm["data"]["beluga-realm.json"] = json.dumps(realm)
+
+    def omit_enable(bad: list[dict[str, Any]], i: int) -> None:
+        """A login route without `enable` (CRD default true) and without PKCE."""
+        entries = [n for d in bad if d.get("kind") == "ApisixRoute"
+                   for rule in d["spec"].get("http", []) for n in rule.get("plugins", [])
+                   if n.get("name") == "openid-connect" and (n.get("config") or {}).get("bearer_only") is not True]
+        entries[i].pop("enable", None)
+        entries[i]["config"].pop("use_pkce")
+
     tampers: list[tuple[str, Any]] = []
+    for value in (None, "", "plain"):
+        tampers.append((f"realm client pkce={value!r}", lambda bad, v=value: set_client_pkce(bad, v)))
+    gateway_entry = '"apisix-gateway": {"pkce.code.challenge.method": "S256"}'
+    tampers.extend([
+        ("reconcile client attribute removed", lambda bad: edit_script(bad, gateway_entry, '"apisix-gateway": {}')),
+        ("reconcile client attribute plain", lambda bad: edit_script(bad, gateway_entry, gateway_entry.replace("S256", "plain"))),
+        ("reconcile attribute PUT removed", lambda bad: edit_script(bad, 'data={"attributes": target_attrs}', "data={}")),
+        ("second PUT with another lifetime", lambda bad: edit_script(
+            bad, "# 8. ", 'make_req(admin_realm_url, data={"accessCodeLifespan": 300}, method="PUT")\n# 8. ')),
+        ("lifetime set by subscript", lambda bad: edit_script(
+            bad, "# 8. ", 'audit_patch = {}\naudit_patch["accessCodeLifespan"] = 300\n# 8. ')),
+        ("lifetime constant reassigned", lambda bad: edit_script(
+            bad, "# 8. ", "ACCESS_CODE_LIFESPAN = int('300')\n# 8. ")),
+    ])
+    for index in range(len(logins(docs))):
+        tampers.append((f"login route {index} without enable and PKCE", lambda bad, i=index: omit_enable(bad, i)))
     for index in range(len(logins(docs))):
         for value in (None, False, "true"):
             def pkce(bad: list[dict[str, Any]], i: int = index, v: Any = value) -> None:

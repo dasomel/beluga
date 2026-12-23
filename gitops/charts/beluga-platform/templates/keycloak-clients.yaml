@@ -329,8 +329,11 @@ spec:
               # 클라이언트별 속성 선언. 생성 본문(아래 CLIENT_SPECS)과 5b 단계의 reconcile이 같은 선언을 쓴다.
               #  - flink: 5b 주석 참고(토큰 교환).
               #  - beluga-manager (D-MSSO-6): PKCE S256 강제 + 로그아웃 후 리다이렉트 허용 URI.
+              #  - apisix-gateway (#9): PKCE S256 강제. 게이트웨이 로그인 라우트는 모두 use_pkce: true다.
+              #    롤백 순서: 이 강제를 먼저 해제한 뒤에만 라우트의 use_pkce를 뺀다(속성은 선언을 지워도 realm에 남는다).
               CLIENT_ATTRIBUTES = {
                   "flink": {"standard.token.exchange.enabled": "true"},
+                  "apisix-gateway": {"pkce.code.challenge.method": "S256"},
                   "beluga-manager": {
                       "pkce.code.challenge.method": "S256",
                       "post.logout.redirect.uris": "https://{{ $managerHost }}/",
@@ -430,6 +433,7 @@ spec:
                       "protocol": "openid-connect",
                       "directAccessGrantsEnabled": False,
                       "standardFlowEnabled": True,
+                      "attributes": CLIENT_ATTRIBUTES["apisix-gateway"],
                       "redirectUris": CLIENT_REDIRECT_URIS.get("apisix-gateway", []),
                       "webOrigins": ["+"],
                       "defaultClientScopes": ["web-origins", "acr", "profile", "roles", "email", "groups"],
@@ -1073,7 +1077,8 @@ spec:
 
               # 7. D-KCTHEME-3: 로그인 테마 활성화 reconcile. realm JSON(keycloak.yaml)의 loginTheme/displayName/i18n은
               #    `--import-realm`이 최초 1회만 적용하므로 이미 만들어진 realm에는 여기서 반영한다(멱등).
-              #    - loginTheme/displayName: 목표값과 다를 때만 PUT. PUT에는 대상 키만 실어 보내고 Keycloak은 나머지 realm 설정을 보존한다.
+              #    - loginTheme/displayName: 목표값과 다를 때만 PUT. PUT에는 대상 키만 실어 보낸다. 다만 realm의 부분 PUT이 모든 설정을 보존하지는 않는다:
+              #      Keycloak 26.8.2는 요청에 없는 device code, CIBA, PAR 수명 설정을 기본값으로 되돌린다(이 저장소는 그 값을 설정하지 않는다).
               #    - i18n(ko 기본): 운영자가 이미 켜 둔 realm은 건드리지 않는다. 꺼져 있을 때만 켜고 기본 로케일을 ko로 둔다.
               #      Reason: 안내 문구(ko/en)가 로케일 메시지로 제공됨; Cost: 신규 realm 기본 언어가 ko; Escape hatch: 콘솔에서 defaultLocale 변경(이후 재실행 시 유지됨).
               admin_realm_url = f"{KC_BASE}/admin/realms/{REALM}"

@@ -16,9 +16,13 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 - **gitops:** the three gateway OIDC login routes now use PKCE (S256) and realm `beluga` pins the authorization code
   lifetime to 60 s, so a code left in the gateway error log is harder to use. The error log itself still records query
   strings; see `docs/privileged-access-logging.md` 2.1.2 (Refs #9).
+- **gitops:** Keycloak now requires PKCE S256 from the `apisix-gateway` client, so an authorization request for it
+  without a challenge is refused; gateway users should notice nothing. To roll back PKCE, remove this requirement in
+  Keycloak before removing `use_pkce` from the routes (same section 2.1.2). Static and render checks only; not run on a
+  cluster (Refs #9).
 - **gitops:** the APISIX gateway access log no longer records query strings (OIDC `code`/`state`, `id_token_hint`,
-  signed-URL parameters) (#9). It logs method, path, protocol and, new, the nginx request ID. The nginx error log and
-  the Manager web access log can still contain queries
+  signed-URL parameters) (#9). It logs method, path, protocol and, new, the nginx request ID. The nginx error log can
+  still contain queries
   ([docs/privileged-access-logging.md](docs/privileged-access-logging.md) 2.1.1). Takes effect only after
   restarting `deploy/apisix` (steps in section 2.1.1; a short window of 404s is possible). Static and render checks only; not run on a cluster.
 - **manager:** Manager web access log no longer records query strings or Referer, so OIDC authorization codes stay
@@ -26,7 +30,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   run [51324367930](https://github.com/dasomel/beluga/actions/runs/51324367930); the previous pin was the `89ed400`
   build). The pin also brings the rest of `web` in `89ed400..b4cc412`: nginx 1.31.10 -> 1.31.11-alpine and build image
   `node:22-alpine` -> `node:26.15.0-alpine` (#758); `@xyflow/react` 12.12.0 -> 13.0.3, a major (#670; with it
-  `@xyflow/system` 0.0.83 -> 1.0.1 and `zustand` 4.5.7 -> 5.1.0); `lucide-react` 1.73.0 -> 1.88.0 (#641, #728);
+  `@xyflow/system` 0.0.83 -> 1.0.1, `zustand` 4.5.7 -> 5.1.0 and the new dependency `react-compiler-runtime` 1.0.0); `lucide-react` 1.73.0 -> 1.88.0 (#641, #728);
   `@tanstack/react-query` 5.108.4 -> 5.108.7 (#729, #810); build tools `vite` 8.4.0 -> 8.4.2 and
   `@vitejs/plugin-react` 6.1.2 -> 6.3.1; patch updates of d3, CodeMirror/Lezer and TanStack store packages; APISIX
   3.21.0 and OPA/Keycloak version labels, and no `apisix-etcd` in the composition view (#761, #764). `domain-api`
