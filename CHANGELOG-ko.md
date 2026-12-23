@@ -11,6 +11,13 @@
 
 ## [Unreleased]
 
+### Security
+
+- **gitops:** APISIX 게이트웨이 액세스 로그가 쿼리 문자열(OIDC `code`/`state`, `id_token_hint`, 서명 URL 파라미터)을 더는
+  기록하지 않는다(#9). 메서드, 경로, 프로토콜과 새로 추가한 nginx 요청 ID를 기록한다. nginx 오류 로그와 Manager web 액세스
+  로그에는 쿼리가 남을 수 있다([docs/privileged-access-logging-ko.md](docs/privileged-access-logging-ko.md) 2.1.1).
+  `kubectl rollout restart deploy/apisix -n platform-system` 이후에야 적용된다. 정적·렌더 검사만 했고 클러스터에서는 실행하지 않았다.
+
 ### Added
 
 - **stream:** `images/debezium-connect`가 `apache/kafka:4.3.2` 위에 PostgreSQL Debezium 커넥터만 담은 Kafka Connect를
