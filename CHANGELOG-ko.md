@@ -17,6 +17,18 @@
   기록하지 않는다(#9). 메서드, 경로, 프로토콜과 새로 추가한 nginx 요청 ID를 기록한다. nginx 오류 로그와 Manager web 액세스
   로그에는 쿼리가 남을 수 있다([docs/privileged-access-logging-ko.md](docs/privileged-access-logging-ko.md) 2.1.1).
   `deploy/apisix`를 재시작해야 적용된다(절차는 2.1.1. 짧은 404 구간이 생길 수 있음). 정적·렌더 검사만 했고 클러스터에서는 실행하지 않았다.
+- **manager:** Manager web 액세스 로그가 쿼리 문자열과 Referer를 더는 기록하지 않아 OIDC authorization code가 파드
+  로그에 남지 않는다(#9, #817). `web` 이미지를 main `b4cc412` 빌드로 고정했다(OCI index digest, amd64 + arm64, 실행
+  [51324367930](https://github.com/dasomel/beluga/actions/runs/51324367930). 이전 고정은 `89ed400` 빌드). 이 고정은
+  `89ed400..b4cc412`의 나머지 `web` 변경도 함께 반영한다. nginx 1.31.10 -> 1.31.11-alpine, 빌드 이미지 `node:22-alpine`
+  -> `node:26.15.0-alpine`(#758), 메이저 갱신인 `@xyflow/react` 12.12.0 -> 13.0.3(#670. 함께 `@xyflow/system` 0.0.83
+  -> 1.0.1, `zustand` 4.5.7 -> 5.1.0), `lucide-react` 1.73.0 -> 1.88.0(#641, #728), `@tanstack/react-query` 5.108.4 ->
+  5.108.7(#729, #810), 빌드 도구 `vite` 8.4.0 -> 8.4.2와 `@vitejs/plugin-react` 6.1.2 -> 6.3.1, d3·CodeMirror/Lezer·
+  TanStack store 패키지의 패치 갱신, APISIX 3.21.0과 OPA/Keycloak 버전 표기, 구성 화면에서 `apisix-etcd` 제거(#761, #764).
+  `domain-api`는 `a7ee1cb` 빌드에 그대로 둔다. 두 커밋 사이에서 `web`의 API 클라이언트, 인증, `config.json` 처리, CSP
+  변수와 API 라우트·스키마 소스는 바뀌지 않았다. 적용 범위는 web 액세스 로그뿐이며 nginx 오류 로그에는 요청 라인이 남을
+  수 있다. 동기화하면 `manager-web`이 한 번 롤아웃되고, 롤백은 `89ed400` 참조를 되돌리면 된다. 정적·레지스트리 검사만
+  했고 클러스터에서는 실행하지 않았다.
 
 ### Added
 
