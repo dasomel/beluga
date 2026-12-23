@@ -102,6 +102,40 @@ class GateFixtures(unittest.TestCase):
                 self.assertTrue(GATE.scan_resource(job(container)))
         self.assertEqual(GATE.scan_resource(job({"name": "c", "args": ["--url=$(DB_HOST)"]})), [])
 
+    def test_secret_in_flink_properties_is_rejected(self):
+        secret = {"name": "S3_KEY", "valueFrom": {"secretKeyRef": {"name": "s", "key": "k"}}}
+        opaque = {"name": "S3_ID", "valueFrom": {"secretKeyRef": {"name": "s", "key": "k"}}}
+
+        def flink(*env, job_manager_env=(), env_from=()):
+            main = {"name": "flink-main-container", "env": list(env), "envFrom": list(env_from)}
+            spec = {"podTemplate": {"spec": {"containers": [main]}}}
+            if job_manager_env:
+                other = {"name": "flink-main-container", "env": list(job_manager_env)}
+                spec["jobManager"] = {"podTemplate": {"spec": {"containers": [other]}}}
+            return {"kind": "FlinkDeployment", "metadata": {"name": "f"}, "spec": spec}
+
+        def properties(value):
+            return {"name": "FLINK_PROPERTIES", "value": value}
+
+        leaks = {
+            "k8s reference": flink(secret, properties("s3.secret-key: $(S3_KEY)\n")),
+            "secret-backed name that does not say so": flink(opaque, properties("s3.access-key: $(S3_ID)")),
+            "entrypoint envsubst": flink(secret, properties("s3.secret-key: ${S3_KEY}")),
+            "through another variable": flink(opaque, {"name": "A", "value": "$(S3_ID)"}, properties("a: $(A)")),
+            "across pod templates": flink(opaque, job_manager_env=[properties("a: $(S3_ID)")]),
+            "secretKeyRef itself": flink({"name": "FLINK_PROPERTIES", "valueFrom": secret["valueFrom"]}),
+            "envFrom secret": flink(properties("a: $(UNDECLARED)"), env_from=[{"secretRef": {"name": "s"}}]),
+            "Job": {"kind": "Job", "metadata": {"name": "j"}, "spec": {"template": {"spec": {
+                "containers": [{"name": "c", "env": [secret, properties("k: $(S3_KEY)")]}]}}}},
+        }
+        for name, resource in leaks.items():
+            with self.subTest(name):
+                self.assertEqual([f for f in GATE.scan_resource(resource) if f.endswith(GATE.FLINK_RULE)],
+                                 GATE.scan_resource(resource))
+                self.assertEqual(len(GATE.scan_resource(resource)), 1)
+        host = {"name": "HOST", "valueFrom": {"fieldRef": {"fieldPath": "status.podIP"}}}
+        self.assertEqual(GATE.scan_resource(flink(host, secret, properties("jobmanager.rpc.address: $(HOST)"))), [])
+
     def test_configmap_shell_scripts_are_scanned(self):
         cm = {"kind": "ConfigMap", "metadata": {"name": "c", "namespace": "n"},
               "data": {"run.sh": 'curl -u "a:$PASSWORD" http://x'}}
