@@ -17,7 +17,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   signed-URL parameters) (#9). It logs method, path, protocol and, new, the nginx request ID. The nginx error log and
   the Manager web access log can still contain queries
   ([docs/privileged-access-logging.md](docs/privileged-access-logging.md) 2.1.1). Takes effect only after
-  `kubectl rollout restart deploy/apisix -n platform-system`. Static and render checks only; not run on a cluster.
+  restarting `deploy/apisix` (steps in section 2.1.1; a short window of 404s is possible). Static and render checks only; not run on a cluster.
 
 ### Added
 

@@ -3,9 +3,14 @@
 
 The access log must never carry the query string (OIDC code/state, id_token_hint,
 presigned URL signatures) or credential headers. Renders every gateway overlay and
-rejects a missing format, a forbidden nginx variable, an extra log directive in a
-configuration snippet, and a $beluga_log_path that is not the query-stripping map.
+requires: only reviewed variables in the format (allowlist), the query-stripping map
+as the sole configuration snippet content, and the reviewed values for the other
+access_log settings that APISIX copies verbatim into nginx.conf.
 Colima deploys the chart with no overlay, so the default render covers it.
+
+Limits (this is not an nginx parser): other nginx_config values that APISIX copies
+verbatim into nginx.conf, logger plugins on routes, a changed APISIX template or
+image, and the nginx error log are not checked.
 """
 from __future__ import annotations
 
@@ -25,19 +30,16 @@ RENDERS: list[tuple[str, list[str]]] = [
     ("kakao", ["-f", f"{CHART}/values-kakao.yaml", "-f", "gitops/values/sso.yaml",
                "-f", "gitops/values/domain-kakao.yaml"]),
 ]
-# nginx variable names are case-insensitive and may be written ${name}. The trailing
-# lookahead makes the match word-exact, so $request_method and $request_id pass.
-FORBIDDEN = re.compile(
-    r"\$\{?(request|request_uri|args|query_string|arg_[a-z0-9_]+|upstream_uri"
-    r"|http_referer|http_cookie|http_authorization)\}?(?![a-z0-9_])",
-    re.IGNORECASE,
-)
-PATH_VAR = re.compile(r"\$\{?beluga_log_path\}?(?![a-z0-9_])", re.IGNORECASE)
-PATH_MAP = re.compile(
-    r'map\s+\$request_uri\s+\$beluga_log_path\s*\{\s*'
-    r'"~\^\(\?<beluga_path>\[\^\?#\]\*\)"\s+\$beluga_path;\s*\}'
-)
-LOG_DIRECTIVE = re.compile(r"(?m)(?:^|[;{}])[ \t]*(log_format|access_log)[ \t]+(?!off[ \t]*;)")
+# The variables of the reviewed format. To add one: confirm it cannot carry a query string,
+# a credential or a body in the pinned APISIX version, then add it here in the same PR.
+ALLOWED = frozenset({
+    "remote_addr", "remote_user", "time_local", "http_host", "request_method", "beluga_log_path",
+    "server_protocol", "status", "body_bytes_sent", "request_time", "request_id",
+})
+# $name, ${name}, or a bare "$" that is neither (rejected). nginx names are case-insensitive.
+VARIABLE = re.compile(r"\$(?:\{([A-Za-z0-9_]+)\}|([A-Za-z0-9_]+))?")
+# The only permitted snippet content, compared with whitespace collapsed and comment lines removed.
+PATH_MAP = 'map $request_uri $beluga_log_path { "~^(?<beluga_path>[^?#]*)" $beluga_path; }'
 
 
 def audit_config(config: object, identity: str) -> list[str]:
@@ -47,26 +49,43 @@ def audit_config(config: object, identity: str) -> list[str]:
     if not isinstance(http, dict):
         return [f"{identity}: missing nginx_config.http map"]
     errors: list[str] = []
-    snippets = ""
+    snippets: dict[str, str] = {}
     for key, value in nginx.items():
         if str(key).endswith("_snippet") and value is not None:
             if not isinstance(value, str):
                 errors.append(f"{identity}: nginx_config.{key} must be a string, got {type(value).__name__}")
                 continue
-            code = re.sub(r"(?m)^\s*#.*$", "", value)
-            found = LOG_DIRECTIVE.search(code)
-            if found:
-                errors.append(f"{identity}: nginx_config.{key} must not declare {found.group(1)}")
-            if key == "http_configuration_snippet":
-                snippets = code
+            code = " ".join(re.sub(r"(?m)^\s*#.*$", "", value).split())
+            if code:
+                snippets[str(key)] = code
+    for key, code in snippets.items():
+        if key != "http_configuration_snippet" or code != PATH_MAP:
+            errors.append(
+                f"{identity}: nginx_config.{key} may hold only the query-stripping map in "
+                "http_configuration_snippet; review the addition and update PATH_MAP in this gate"
+            )
+    for key, allowed in (
+        ("access_log", ("/dev/stdout",)),
+        ("access_log_format_escape", (None, "default", "json")),
+        ("access_log_buffer", (None,)),
+    ):
+        if http.get(key) not in allowed:
+            errors.append(f"{identity}: nginx_config.http.{key} must be one of {allowed}, got {http.get(key)!r}")
     fmt = http.get("access_log_format")
     if not isinstance(fmt, str) or not fmt.strip():
         # Fail closed: APISIX's default format logs $request and $http_referer.
         errors.append(f"{identity}: nginx_config.http.access_log_format must be a non-empty string, got {fmt!r}")
         return errors
-    for match in FORBIDDEN.finditer(fmt):
-        errors.append(f"{identity}: access_log_format must not contain ${match.group(1)}")
-    if PATH_VAR.search(fmt) and not PATH_MAP.search(snippets):
+    if "'" in fmt:
+        errors.append(f"{identity}: access_log_format must not contain a single quote (it ends the nginx string)")
+    for match in VARIABLE.finditer(fmt):
+        name = (match.group(1) or match.group(2) or "").lower()
+        if name not in ALLOWED:
+            errors.append(
+                f"{identity}: access_log_format variable {match.group(0)!r} is not reviewed; confirm it "
+                "carries no query string or credential, then add it to ALLOWED in this gate"
+            )
+    if "beluga_log_path" in fmt.lower() and snippets.get("http_configuration_snippet") != PATH_MAP:
         errors.append(f"{identity}: $beluga_log_path needs the query-stripping map in http_configuration_snippet")
     return errors
 
@@ -88,31 +107,49 @@ def audit_manifest(manifest: str, source: str) -> list[str]:
 
 def self_test() -> int:
     good_map = 'map $request_uri $beluga_log_path {\n  "~^(?<beluga_path>[^?#]*)" $beluga_path;\n}\n'
+    count = 0
 
-    def run(fmt: object, **nginx: str) -> list[str]:
-        http = {} if fmt is None else {"access_log_format": fmt}
-        return audit_config({"nginx_config": {"http": http, **nginx}}, "fixture")
+    def run(fmt: object = "$status", http: dict | None = None, **nginx: str) -> list[str]:
+        settings = {"access_log": "/dev/stdout", "access_log_format": fmt, **(http or {})}
+        nginx.setdefault("http_configuration_snippet", good_map)
+        return audit_config({"nginx_config": {"http": settings, **nginx}}, "fixture")
+
+    def reject(label: str, errors: list[str], expected: str = "") -> None:
+        nonlocal count
+        assert errors and expected in " ".join(errors), f"accepted {label}: {errors}"
+        count += 1
 
     good = '"$request_method $beluga_log_path $server_protocol" $request_time $request_id'
-    count = 0
-    assert not run(good, http_configuration_snippet=good_map), "safe format rejected"
-    assert not run("$status $request_method $request_id $arg $args_x $upstream_status"), "word-exact match broken"
-    count += 2
-    for name in ("request", "request_uri", "args", "query_string", "arg_code", "upstream_uri",
-                 "http_referer", "http_cookie", "http_authorization"):
-        for variant in (f"${name}", f"${{{name}}}", f"${name.upper()}"):
-            assert run(f'$status "{variant}"'), f"accepted {variant}"
-            count += 1
-    for bad in (None, "", 7):
-        assert run(bad), f"accepted format {bad!r}"
+    for fmt in (good, "${status} $Request_Method $request_id"):
+        assert not run(fmt), f"safe format rejected: {run(fmt)}"
         count += 1
-    assert run(good), "accepted $beluga_log_path without a map"
-    assert run(good, http_configuration_snippet=good_map.replace("[^?#]*", ".*")), "accepted a non-stripping map"
-    assert run("$status", http_server_configuration_snippet="access_log /dev/stdout combined;"), "extra access_log"
-    assert run("$status", http_configuration_snippet="log_format x '$request';"), "extra log_format"
-    assert not run("$status", http_server_configuration_snippet="access_log off;"), "access_log off rejected"
-    assert audit_manifest("kind: ConfigMap\nmetadata: {name: other}\n", "none"), "accepted missing gateway config"
-    return count + 6
+    for name in ("request", "request_uri", "args", "query_string", "arg_code", "upstream_uri",
+                 "http_referer", "http_cookie", "http_authorization", "request_line",
+                 "sent_http_location", "upstream_http_location", "cookie_session",
+                 "sent_http_set_cookie", "http_x_api_key", "request_body", "upstream_mirror_uri", "is_args"):
+        for variant in (f"${name}", f"${{{name}}}", f"${name.upper()}"):
+            reject(variant, run(f'$status "{variant}"'), variant)
+    for fmt in (None, "", 7, "$status $", "$status ${request", "$status'; access_log /dev/stderr; #"):
+        reject(f"format {fmt!r}", run(fmt))
+    reject("missing map", run(good, http_configuration_snippet=""), "needs the query-stripping map")
+    for label, snippet in (
+        ("non-stripping map", good_map.replace("[^?#]*", ".*")),
+        ("second map", good_map + "map $uri $beluga_log_path { default $request_uri; }"),
+        ("new variable from request_uri", good_map + "map $request_uri $leak { default $request_uri; }"),
+        ("log_format newline", good_map + "log_format\n x '$request';"),
+    ):
+        reject(label, run(good, http_configuration_snippet=snippet))
+    reject("server set override", run(good, http_server_configuration_snippet="set $beluga_log_path $request_uri;"))
+    reject("location access_log", run(http_server_location_configuration_snippet="access_log /dev/stdout combined;"))
+    for key, value in (
+        ("access_log", "/dev/stdout combined; access_log /dev/stderr"),
+        ("access_log_format_escape", "default 'x';"),
+        ("access_log_buffer", "1k; access_log /dev/stderr"),
+    ):
+        reject(f"{key} injection", run(http={key: value}), key)
+    assert not run(http_server_configuration_snippet="  # comment only\n"), "comment-only snippet rejected"
+    reject("missing gateway config", audit_manifest("kind: ConfigMap\nmetadata: {name: other}\n", "none"))
+    return count + 1
 
 
 def main() -> int:

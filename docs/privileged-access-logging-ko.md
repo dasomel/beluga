@@ -54,7 +54,13 @@
 - 이스케이프는 nginx `default`: `"`, `\`, 비출력 바이트는 `\xXX`로 기록된다.
 - `$request_id`는 nginx가 생성한다. 업스트림에 전달하지 않고 `request-id` 플러그인을 켠 라우트가 없어 업스트림 로그와는 연결되지 않는다.
 - **다루지 않는 것:** nginx 오류 로그(stderr, 레벨 `warn`)는 요청 처리 중 발생한 경고·오류(예: OIDC 콜백 실패)에 쿼리를 포함한 전체 `request:` 줄과 `upstream:`, `referrer:`를 덧붙인다. Manager web nginx(이미지 기본 `combined` 형식)는 `/auth/callback`의 쿼리 문자열과 Referer를 기록한다. 업스트림 애플리케이션은 각자의 로그를 남긴다.
-- 롤아웃: `apisix` Deployment에는 설정 checksum 애너테이션이 없다. ConfigMap 동기화 뒤 `kubectl rollout restart deploy/apisix -n platform-system`을 실행해야 하며 그 전까지는 이전 형식이 유지된다. 복제본이 1개라 컨트롤러가 설정을 다시 밀어 넣을 때까지 게이트웨이가 중단된다.
+- 롤아웃: `apisix` Deployment에는 설정 checksum 애너테이션이 없어 재시작 전까지 이전 형식이 유지된다.
+  1. 동기화된 ConfigMap에 새 형식이 있는지 확인한다: `kubectl -n platform-system get cm apisix-config -o yaml | grep beluga_log_path`.
+  2. `kubectl -n platform-system rollout restart deploy/apisix`
+  3. `kubectl -n platform-system rollout status deploy/apisix`
+  4. `tests/12-gateway-route-consistency.sh`와 `tests/20-gateway-sso.sh`를 실행한다.
+
+  새 파드는 컨트롤러가 설정을 다시 밀어 넣기 전까지 라우트 없이 뜨므로 짧은 404 구간이 생길 수 있다. 그 길이는 측정하지 않았다.
 - 검사: `scripts/ci/check-apisix-access-log.py`(`make validate`), 라이브 전용 `tests/20-gateway-sso.sh`.
 
 ### 2.2 라이브 상태 (2026-10-07 실측)
