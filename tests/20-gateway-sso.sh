@@ -7,6 +7,7 @@
 #    - Lakekeeper Catalog UI: https://catalog.local.beluga.internal/ui
 #    Keycloak 로그인 완료 및 콜백 토큰 교환 완주(200 OK) 확인, 쿠키 없는 재요청 시 302 리다이렉트 확인.
 #    위 세 경로의 인가 리다이렉트에 PKCE code_challenge(S256)가 있는지 확인(이슈 #9).
+#    code_challenge 없는 apisix-gateway 인가 요청은 Keycloak이 로그인 폼 없이 거부해야 한다(이슈 #9).
 # 2) Iceberg REST / Management / Health API 경로 SSO 바이패스:
 #    - Lakekeeper Health: https://catalog.local.beluga.internal/health -> 200 OK (인증 없이 접근 허용).
 # 3) allowedGroups(D-MSSO-14) 그룹 게이트 — gitops/values/sso.yaml의 flink/filer allowedGroups=[admins, engineers]:
@@ -72,6 +73,24 @@ verify_pkce_redirect() {
 verify_pkce_redirect "flink" "flink.${BASE_DOMAIN}" "/"
 verify_pkce_redirect "filer" "filer.${BASE_DOMAIN}" "/"
 verify_pkce_redirect "catalog-ui" "catalog.${BASE_DOMAIN}" "/ui/"
+
+# 1-2. Keycloak의 PKCE 강제 (이슈 #9): code_challenge 없는 apisix-gateway 인가 요청은 로그인 폼 없이
+# 등록된 콜백으로 invalid_request(code_challenge 누락)를 돌려야 한다. 다른 원인의 400은 통과시키지 않는다.
+verify_gateway_client_requires_pkce() {
+  local sso_host="sso.${BASE_DOMAIN}" redirect_uri="https://flink.${BASE_DOMAIN}/.apisix/redirect"
+  local headers code location
+  headers="$(run_curl "${sso_host}" -o /dev/null -D - "https://${sso_host}/realms/beluga/protocol/openid-connect/auth?client_id=apisix-gateway&response_type=code&scope=openid&state=pkce-check&redirect_uri=https%3A%2F%2Fflink.${BASE_DOMAIN}%2F.apisix%2Fredirect" 2>/dev/null || true)"
+  code="$(awk '/^HTTP\/[0-9.]+ / {print $2}' <<<"${headers}" | tail -n1)"
+  location="$(awk 'tolower($1)=="location:" {print $2}' <<<"${headers}" | tr -d '\r' | tail -n1)"
+  if [[ "${code}" == "302" && "${location}" == "${redirect_uri}?"* ]] \
+    && grep -Eq '[?&]error=invalid_request(&|$)' <<<"${location}" \
+    && grep -Eq '[?&]error_description=[^&]*code_challenge' <<<"${location}"; then
+    log_success "[apisix-gateway] code_challenge 없는 authorize 요청 거부 확인 (Keycloak PKCE 강제)"
+  else
+    fail "[apisix-gateway] code_challenge 없는 authorize 요청이 거부되지 않음 (HTTP ${code:-없음}, Location: ${location%%\?*})"
+  fi
+}
+verify_gateway_client_requires_pkce
 
 # 2. Iceberg REST / Catalog API 바이패스 검증
 log_info "2/4: Catalog API (/health) SSO 바이패스 및 200 OK 검증..."
