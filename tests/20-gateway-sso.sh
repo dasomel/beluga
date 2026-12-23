@@ -6,6 +6,7 @@
 #    - SeaweedFS Filer: https://filer.local.beluga.internal/
 #    - Lakekeeper Catalog UI: https://catalog.local.beluga.internal/ui
 #    Keycloak 로그인 완료 및 콜백 토큰 교환 완주(200 OK) 확인, 쿠키 없는 재요청 시 302 리다이렉트 확인.
+#    위 세 경로의 인가 리다이렉트에 PKCE code_challenge(S256)가 있는지 확인(이슈 #9).
 # 2) Iceberg REST / Management / Health API 경로 SSO 바이패스:
 #    - Lakekeeper Health: https://catalog.local.beluga.internal/health -> 200 OK (인증 없이 접근 허용).
 # 3) allowedGroups(D-MSSO-14) 그룹 게이트 — gitops/values/sso.yaml의 flink/filer allowedGroups=[admins, engineers]:
@@ -50,6 +51,27 @@ log_info "1/4: Gateway OIDC 보호 엔드포인트 로그인 완주 및 미인�
 verify_apisix_oidc_login "flink" "flink.${BASE_DOMAIN}" "/" "/config" '("flink-version"|"features"|"taskmanagers")'
 verify_apisix_oidc_login "filer" "filer.${BASE_DOMAIN}" "/" "/" 'SeaweedFS'
 verify_apisix_oidc_login "catalog-ui" "catalog.${BASE_DOMAIN}" "/ui/" "/ui/" '(<!DOCTYPE html>|<html|Lakekeeper)'
+
+# 1-1. 인가 요청의 PKCE 확인 (이슈 #9): 게이트웨이 302의 Location에 code_challenge(S256, 43자)가 있어야 한다.
+# Location에는 state가 들어 있으므로 출력하지 않는다.
+verify_pkce_redirect() {
+  local name="$1" host="$2" path="$3" headers code location
+  headers="$(run_curl "${host}" -o /dev/null -D - "https://${host}${path}" 2>/dev/null || true)"
+  code="$(awk '/^HTTP\/[0-9.]+ / {print $2}' <<<"${headers}" | tail -n1)"
+  location="$(awk 'tolower($1)=="location:" {print $2}' <<<"${headers}" | tr -d '\r' | tail -n1)"
+  if [[ "${code}" != "302" || "${location}" != *"/protocol/openid-connect/auth?"* ]]; then
+    fail "[${name}] 인가 리다이렉트를 받지 못함 (HTTP ${code:-없음})"
+  elif ! grep -Eq '[?&]code_challenge_method=S256(&|$)' <<<"${location}"; then
+    fail "[${name}] 인가 리다이렉트에 code_challenge_method=S256 없음"
+  elif ! grep -Eq '[?&]code_challenge=[A-Za-z0-9_-]{43}(&|$)' <<<"${location}"; then
+    fail "[${name}] 인가 리다이렉트에 43자 code_challenge 없음"
+  else
+    log_success "[${name}] 인가 리다이렉트 PKCE(S256) 확인"
+  fi
+}
+verify_pkce_redirect "flink" "flink.${BASE_DOMAIN}" "/"
+verify_pkce_redirect "filer" "filer.${BASE_DOMAIN}" "/"
+verify_pkce_redirect "catalog-ui" "catalog.${BASE_DOMAIN}" "/ui/"
 
 # 2. Iceberg REST / Catalog API 바이패스 검증
 log_info "2/4: Catalog API (/health) SSO 바이패스 및 200 OK 검증..."

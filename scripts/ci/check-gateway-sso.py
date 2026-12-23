@@ -33,11 +33,16 @@ Enforces D-SSO architecture contracts across rendered Helm manifests:
    controller config carries none of the removed 1.x sections (apisix, kubernetes, etcdserver, ingress_publish_service
    and friends), the same controller_name, provider.type apisix-standalone and disable_gateway_api; the data plane
    runs role traditional with config_provider yaml and every admin_key entry carries a role (required from 3.21).
+12. Authorization code protection (#9): every rendered openid-connect login flow (bearer_only not true) sets
+   use_pkce: true, and realm accessCodeLifespan is at most 60 s in both the realm import and the keycloak-clients
+   reconcile (default and Kakao renders).
 """
 from __future__ import annotations
 
 import argparse
+import ast
 import copy
+import json
 import os
 import re
 import subprocess
@@ -650,6 +655,153 @@ def apisix_controller_binding_mutation_self_test(docs: list[dict[str, Any]]) -> 
         errs, _ = audit_apisix_controller_binding(bad, "self-test")
         assert errs, f"controller binding tampering not caught: {name}"
     return len(mutations)
+
+
+MAX_ACCESS_CODE_LIFESPAN = 60
+
+
+def openid_connect_plugins(node: Any, where: str) -> list[tuple[str, dict[str, Any]]]:
+    """Every enabled openid-connect plugin entry anywhere in a rendered resource (routes, plugin configs, global rules)."""
+    found: list[tuple[str, dict[str, Any]]] = []
+    if isinstance(node, dict):
+        if node.get("name") == "openid-connect" and node.get("enable", False):
+            found.append((where, node.get("config") or {}))
+        if isinstance(node.get("name"), str):
+            where = f"{where}/{node['name']}"
+        for value in node.values():
+            found.extend(openid_connect_plugins(value, where))
+    elif isinstance(node, list):
+        for item in node:
+            found.extend(openid_connect_plugins(item, where))
+    return found
+
+
+def reconciled_access_code_lifespan(script: str) -> int | None:
+    """The lifetime the keycloak-clients script PUTs to the realm when it differs, or None if it does not (#9).
+
+    Parsed, not substring matched: module constant ACCESS_CODE_LIFESPAN, compared with != against
+    realm_now.get("accessCodeLifespan"), and sent by a PUT to admin_realm_url inside that branch.
+    """
+    try:
+        tree = ast.parse(script)
+    except SyntaxError:
+        return None
+    values = [
+        n.value.value for n in tree.body
+        if isinstance(n, ast.Assign) and [getattr(t, "id", None) for t in n.targets] == ["ACCESS_CODE_LIFESPAN"]
+        and isinstance(n.value, ast.Constant) and type(n.value.value) is int
+    ]
+    if len(values) != 1:
+        return None
+    wanted_test = ast.dump(ast.parse('realm_now.get("accessCodeLifespan") != ACCESS_CODE_LIFESPAN', mode="eval").body)
+    wanted_data = ast.dump(ast.parse('{"accessCodeLifespan": ACCESS_CODE_LIFESPAN}', mode="eval").body)
+    for branch in (n for n in tree.body if isinstance(n, ast.If) and ast.dump(n.test) == wanted_test):
+        for call in (c for stmt in branch.body for c in ast.walk(stmt) if isinstance(c, ast.Call)):
+            keywords = {k.arg: k.value for k in call.keywords}
+            if (getattr(call.func, "id", None) == "make_req"
+                    and call.args and getattr(call.args[0], "id", None) == "admin_realm_url"
+                    and "data" in keywords and ast.dump(keywords["data"]) == wanted_data
+                    and getattr(keywords.get("method"), "value", None) == "PUT"):
+                return values[0]
+    return None
+
+
+def audit_code_protection(docs: list[dict[str, Any]], context_label: str = "default") -> tuple[list[str], list[str]]:
+    """#9: every gateway login flow uses PKCE and authorization codes live at most 60 s.
+
+    docs must hold both charts of one overlay. The gateway error log can keep a callback's query string.
+    """
+    errors: list[str] = []
+    checked: list[str] = []
+    label = f"[{context_label}]"
+
+    logins = 0
+    for doc in docs:
+        if not str(doc.get("apiVersion", "")).startswith("apisix.apache.org/"):
+            continue
+        meta = doc.get("metadata", {})
+        where = f"{doc.get('kind')} {meta.get('namespace', '')}/{meta.get('name', '')}"
+        for rule, config in openid_connect_plugins(doc.get("spec", {}), where):
+            if config.get("bearer_only") is True:
+                continue
+            logins += 1
+            if config.get("use_pkce") is not True:
+                errors.append(f"{label} {rule}: openid-connect use_pkce must be true on a login route, got {config.get('use_pkce')!r}")
+            else:
+                checked.append(f"{label} {rule}: login flow uses PKCE")
+    if not logins:
+        errors.append(f"{label} no openid-connect login route rendered (PKCE cannot be verified)")
+
+    def valid(value: Any) -> bool:
+        return type(value) is int and 0 < value <= MAX_ACCESS_CODE_LIFESPAN
+
+    realm_cm = next((d for d in docs if d.get("kind") == "ConfigMap" and d.get("metadata", {}).get("name") == "keycloak-realm"), None)
+    imported = None
+    try:
+        imported = json.loads(realm_cm["data"]["beluga-realm.json"]).get("accessCodeLifespan")
+    except (TypeError, KeyError, ValueError) as exc:
+        errors.append(f"{label} keycloak-realm beluga-realm.json is missing or unreadable: {exc}")
+    if not valid(imported):
+        errors.append(f"{label} keycloak-realm beluga-realm.json accessCodeLifespan must be an integer in 1..{MAX_ACCESS_CODE_LIFESPAN}, got {imported!r}")
+
+    job = next((d for d in docs if d.get("kind") == "Job" and d.get("metadata", {}).get("name") == "keycloak-clients"), None)
+    reconciled = None
+    if job:
+        command = job["spec"]["template"]["spec"]["containers"][0].get("command", [])
+        reconciled = reconciled_access_code_lifespan(command[2] if len(command) > 2 else "")
+    if not valid(reconciled) or reconciled != imported:
+        errors.append(f"{label} keycloak-clients Job must reconcile realm accessCodeLifespan to the imported value {imported!r}, got {reconciled!r}")
+    elif valid(imported):
+        checked.append(f"{label} authorization code lifetime is {imported} s in the realm import and the reconcile Job")
+    return errors, checked
+
+
+def code_protection_mutation_self_test(docs: list[dict[str, Any]]) -> int:
+    """Each way of losing PKCE or the short code lifetime must be caught (#9)."""
+    errors, _ = audit_code_protection(docs, "self-test")
+    assert not errors, f"baseline render must pass: {errors}"
+
+    def logins(bad: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [c for d in bad if d.get("kind") == "ApisixRoute"
+                for _, c in openid_connect_plugins(d.get("spec", {}), "") if c.get("bearer_only") is not True]
+
+    def set_realm(bad: list[dict[str, Any]], value: Any) -> None:
+        cm = next(d for d in bad if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "keycloak-realm")
+        realm = json.loads(cm["data"]["beluga-realm.json"])
+        realm.pop("accessCodeLifespan")
+        if value is not None:
+            realm["accessCodeLifespan"] = value
+        cm["data"]["beluga-realm.json"] = json.dumps(realm)
+
+    def edit_script(bad: list[dict[str, Any]], old: str, new: str) -> None:
+        job = next(d for d in bad if d.get("kind") == "Job" and d["metadata"]["name"] == "keycloak-clients")
+        command = job["spec"]["template"]["spec"]["containers"][0]["command"]
+        assert old in command[2], f"mutation target missing from the Job script: {old!r}"
+        command[2] = command[2].replace(old, new)
+
+    tampers: list[tuple[str, Any]] = []
+    for index in range(len(logins(docs))):
+        for value in (None, False, "true"):
+            def pkce(bad: list[dict[str, Any]], i: int = index, v: Any = value) -> None:
+                config = logins(bad)[i]
+                config.pop("use_pkce")
+                if v is not None:
+                    config["use_pkce"] = v
+            tampers.append((f"login route {index} use_pkce={value!r}", pkce))
+    for value in (None, 0, 61, 300, "60", True):
+        tampers.append((f"realm accessCodeLifespan={value!r}", lambda bad, v=value: set_realm(bad, v)))
+    tampers.extend([
+        ("reconcile constant above 60", lambda bad: edit_script(bad, "ACCESS_CODE_LIFESPAN = 60", "ACCESS_CODE_LIFESPAN = 300")),
+        ("reconcile constant differs from import", lambda bad: edit_script(bad, "ACCESS_CODE_LIFESPAN = 60", "ACCESS_CODE_LIFESPAN = 30")),
+        ("reconcile PUT removed", lambda bad: edit_script(bad, 'data={"accessCodeLifespan": ACCESS_CODE_LIFESPAN}', "data={}")),
+        ("reconcile condition disabled", lambda bad: edit_script(bad, 'if realm_now.get("accessCodeLifespan") != ACCESS_CODE_LIFESPAN:', "if False:")),
+    ])
+    for what, tamper in tampers:
+        bad = copy.deepcopy(docs)
+        tamper(bad)
+        errs, _ = audit_code_protection(bad, "self-test")
+        assert errs, f"not detected: {what}"
+    return len(tampers)
 
 
 def audit_app_sso_contracts(data_docs: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
@@ -1394,6 +1546,19 @@ def main() -> int:
     except AssertionError as exc:
         print(f"FAIL: Ingress Controller binding mutation self-test failed: {exc}", file=sys.stderr)
         return 1
+
+    # #9: PKCE on every login route and a short code lifetime; the realm and the routes live in different charts.
+    for clabel, cdocs in (("default", platform_docs + data_docs), ("kakao-overlay", kakao_docs + kakao_data_docs)):
+        code_errors, code_checked = audit_code_protection(cdocs, clabel)
+        all_errors.extend(code_errors)
+        all_checked.extend(code_checked)
+    if not all_errors:
+        try:
+            code_mutations = code_protection_mutation_self_test(platform_docs + data_docs)
+            print(f"Code protection mutation self-test passed: {code_mutations} tamperings detected.")
+        except AssertionError as exc:
+            print(f"FAIL: Code protection mutation self-test failed: {exc}", file=sys.stderr)
+            return 1
 
     secret_errors, secret_checked = audit_plaintext_secrets(manifest_texts)
     all_errors.extend(secret_errors)

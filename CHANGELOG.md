@@ -13,6 +13,9 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Security
 
+- **gitops:** the three gateway OIDC login routes now use PKCE (S256) and realm `beluga` pins the authorization code
+  lifetime to 60 s, so a code left in the gateway error log is harder to use. The error log itself still records query
+  strings; see `docs/privileged-access-logging.md` 2.1.2 (Refs #9).
 - **gitops:** the APISIX gateway access log no longer records query strings (OIDC `code`/`state`, `id_token_hint`,
   signed-URL parameters) (#9). It logs method, path, protocol and, new, the nginx request ID. The nginx error log and
   the Manager web access log can still contain queries

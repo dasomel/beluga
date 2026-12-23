@@ -214,6 +214,8 @@ spec:
             redirect_uri: {{ printf "https://%s%s" (include "beluga.ssoHost" (dict "host" $catalogUiEp.host "root" $)) $catalogUiEp.redirectPath | quote }}
             logout_path: {{ $catalogUiEp.logoutPath | default "/logout" | quote }}
             ssl_verify: true
+            # #9: the gateway error log can keep a callback's ?code=; PKCE binds the code to this session's verifier.
+            use_pkce: true
             set_userinfo_header: {{ if $catalogUiEp.allowedGroups }}true{{ else }}false{{ end }}
             scope: "openid profile email"
         - name: proxy-rewrite
@@ -326,6 +328,7 @@ spec:
             redirect_uri: {{ printf "https://%s%s" (include "beluga.ssoHost" (dict "host" $filerEp.host "root" $)) $filerEp.redirectPath | quote }}
             logout_path: {{ $filerEp.logoutPath | default "/logout" | quote }}
             ssl_verify: true
+            use_pkce: true
             set_userinfo_header: {{ if $filerEp.allowedGroups }}true{{ else }}false{{ end }}
             scope: "openid profile email"
         - name: proxy-rewrite
@@ -401,6 +404,7 @@ spec:
             redirect_uri: {{ printf "https://%s%s" (include "beluga.ssoHost" (dict "host" $flinkEp.host "root" $)) $flinkEp.redirectPath | quote }}
             logout_path: {{ $flinkEp.logoutPath | default "/logout" | quote }}
             ssl_verify: true
+            use_pkce: true
             set_userinfo_header: {{ if $flinkEp.allowedGroups }}true{{ else }}false{{ end }}
             scope: "openid profile email"
         - name: proxy-rewrite

@@ -1127,6 +1127,25 @@ spec:
               else:
                   print(f"Realm {REALM}: login theme already up to date, skipping.")
 
+              # 7b. #9: 인가 코드 수명을 60초로 명시(멱등). 게이트웨이 오류 로그에 콜백의 code가 남을 수 있어 수명을 고정한다.
+              #    realm import는 최초 1회뿐이라 기존 realm에는 여기서 반영한다. 비용: 콘솔에서 바꾼 값은 다음 동기화에 되돌려진다.
+              #    탈출구: 값을 바꾸려면 여기와 keycloak.yaml을 함께 바꾼다(check-gateway-sso.py가 60초 초과를 거부).
+              ACCESS_CODE_LIFESPAN = 60
+              if realm_now.get("accessCodeLifespan") != ACCESS_CODE_LIFESPAN:
+                  print(f"Realm {REALM}: setting accessCodeLifespan to {ACCESS_CODE_LIFESPAN}s...")
+                  status, _ = make_req(admin_realm_url, data={"accessCodeLifespan": ACCESS_CODE_LIFESPAN},
+                                       headers={"Authorization": f"Bearer {get_admin_token()}"}, method="PUT")
+                  if status != 204:
+                      print(f"Failed to update realm accessCodeLifespan, status: {status}")
+                      sys.exit(1)
+                  status, body = make_req(admin_realm_url, headers={"Authorization": f"Bearer {get_admin_token()}"})
+                  if status != 200 or json.loads(body).get("accessCodeLifespan") != ACCESS_CODE_LIFESPAN:
+                      print(f"Realm accessCodeLifespan verification failed, status: {status}")
+                      sys.exit(1)
+                  print(f"Realm {REALM}: accessCodeLifespan verified.")
+              else:
+                  print(f"Realm {REALM}: accessCodeLifespan already {ACCESS_CODE_LIFESPAN}s, skipping.")
+
               # 8. #49 C2: 보안 이벤트 감사 + 무차별 대입 방어 reconcile(멱등). realm JSON 임포트는 최초 1회뿐이라 기존 realm에는 여기서 반영한다.
               #    - 이벤트/관리자 이벤트: 꺼져 있을 때만 켠다(로그인 실패·권한 변경 추적의 전제). 관리자 이벤트 details(representation)는
               #      자격증명이 섞일 수 있어 켜지 않는다(Keycloak 기본 꺼짐이라 건드리지 않음). 만료 30일로 이벤트 테이블 증가를 제한한다.
