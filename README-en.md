@@ -141,8 +141,10 @@ make down     # Delete all VMs
 **No passwords are committed to the repository.** Every value is randomly generated with `openssl rand` at bootstrap and stored in the Kubernetes Secret (`beluga-credentials`); Helm charts receive values only through `--set`. All values defaults in the repository are `SET-AT-BOOTSTRAP` placeholders.
 
 ```bash
-bash scripts/credentials.sh          # Print a summary of URLs, accounts, and passwords by service
-bash scripts/credentials.sh --raw    # key=value form (for scripts/pipes)
+bash scripts/credentials.sh                            # Names, accounts, and Secret locations; no secret values
+bash scripts/credentials.sh --show user-password-admin # Reveal one credential (only the value on stdout)
+bash scripts/credentials.sh --show-all                 # Reveal the full per-service summary
+bash scripts/credentials.sh --raw                      # Reveal all as key=value (for scripts/pipes)
 ```
 
 To retrieve the original Secret directly:

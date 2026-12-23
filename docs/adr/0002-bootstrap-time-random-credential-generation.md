@@ -26,7 +26,8 @@ Kubernetes Secret `beluga-credentials` in the `platform-system` namespace. Helm 
 receive these values exclusively via `--set` at apply time; every values-file default is
 a `SET-AT-BOOTSTRAP` placeholder that is never itself a usable credential.
 `scripts/credentials.sh` is the sanctioned read path for retrieving them after
-bootstrap.
+bootstrap. Its default output lists names, accounts and Secret locations only; a value is
+revealed on request (`--show <name>`, `--show-all`, `--raw`) (issue #3).
 
 ## Alternatives considered
 
@@ -64,7 +65,7 @@ the platform trilogy consistent.
   recreation without re-running the generation step — there is no backup/restore story
   for credentials by design.
 - Any future automation (CI E2E against a live cluster, external tooling) must call
-  `scripts/credentials.sh` rather than assume a known value, which is a small integration
+  `scripts/credentials.sh` (`--raw` or `--show <name>`) rather than assume a known value, which is a small integration
   cost compared to the status quo ante.
 
 ## Affected standards, templates, and projects
