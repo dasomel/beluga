@@ -190,7 +190,7 @@ python3 scripts/ci/check-certificate-inventory.py > /tmp/certificate-inventory.j
 ```
 
 두 차트를 `KUBECONFIG=/dev/null`로 RAM 프로필(32/48/64) 각각에서 OAuth 리스너를
-끄고 켠 두 경우로 렌더한다. 32GB에서는 `listenerTls`, `externalListenerEnabled`,
+끄고 켠 두 경우로 렌더한다. 32GB에서는 `listenerTls`,
 `aclAuthorizer`를 각각 켠 변형도 렌더한다. `openmetadata.enabled`, `trino.workerEnabled`는
 `scripts/gitops/01-argocd-bootstrap.sh`가 전달하는 값과 같아서, 프로필별 엔드포인트와
 옵션인 Kafka OAuth 리스너도 검사된다.

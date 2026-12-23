@@ -433,7 +433,7 @@ entries:
   - id: SE-014
     title: Kafka plaintext listeners
     control: Listener TLS + authentication (`REQ-010`)
-    scope: "`streaming/beluga-kafka` `plain` 9092, `external` NodePort"
+    scope: "`streaming/beluga-kafka` `plain` 9092 (insecure dev profile)"
     status: accepted, gate-pinned
     kind: exception
     owner: dasomel
@@ -445,18 +445,18 @@ entries:
       review_by 2027-03-31 in check-kafka-listener-security.py; that gate fails once the date has
       passed (D-KTLS-3). The T-034 consumer notice is still open.
     rationale: >-
-      The plain listener stays while clients move to the SCRAM-over-TLS listener one at a time
-      (docs/kafka-tls-migration.md); the opt-in external NodePort listener (off by default,
-      externalListenerEnabled: false, #169) has no TLS and no authentication when enabled.
+      The plain listener renders only in the explicit insecure dev profile
+      (strimzi.scramTlsListener.enabled=false); every client in other profiles uses the SCRAM-over-TLS
+      listener (docs/kafka-tls-migration.md). The external NodePort listener was removed (#6).
     mitigation: >-
-      The external listener is off unless explicitly enabled; plaintext clients are pinned
-      (PLAINTEXT_CLIENTS), so a new client on 9092 fails the gate.
+      No shipped profile renders the plain listener (the gate fails if one does); plaintext clients are
+      pinned (PLAINTEXT_CLIENTS), so a new client on 9092 fails the gate. Any non-internal listener fails.
     evidence:
-      - scripts/ci/check-kafka-listener-security.py#L16-L63
+      - scripts/ci/check-kafka-listener-security.py#L16-L30
     gate_source: scripts/ci/check-kafka-listener-security.py
     summary:
       trigger: review by 2027-03-31 (enforced)
       ko:
         control: 리스너 TLS + 인증(`REQ-010`)
-        scope: "`streaming/beluga-kafka` `plain` 9092, `external` NodePort"
+        scope: "`streaming/beluga-kafka` `plain` 9092 (insecure dev profile)"
         trigger: 2027-03-31까지 재검토(강제됨)

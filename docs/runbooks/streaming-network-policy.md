@@ -119,8 +119,7 @@ Jobs 1.
   any-source and matches `kafka-ingress`; `tests/42` asserts that a pod in `default` is dropped there. Still wider than
   git: the entity operator's health ports 8080/8081 admit any source; 9090/9091/8443 stay restricted by Strimzi's own
   peers.
-- Opt-in modes: `strimzi.externalListenerEnabled` (NodePort 9094) is admitted only by Strimzi's generated policy;
-  `strimzi.opaAuthorizer` has no OPA URL in this repo and gets no egress here.
+- Opt-in modes: `strimzi.opaAuthorizer` has no OPA URL in this repo and gets no egress here.
 - Pods that started before the deny keep their established connections (Cilium conntrack); the deny is only proven
   once every long-lived pod restarts under it (`tests/42` refuses older pods).
 

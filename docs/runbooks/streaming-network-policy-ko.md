@@ -112,8 +112,7 @@ clickstream-gen의 인덱스 호스트 2개를 제외한 `streaming` 파드의 �
   모든 출발지를 허용하지 않고 `kafka-ingress`와 같다. `tests/42`가 `default` 파드가 그곳에서 드롭되는지 검증한다.
   git보다 넓게 남은 것: 엔티티 오퍼레이터 헬스 포트 8080/8081은 모든 출발지를 허용한다. 9090/9091/8443은
   Strimzi 자체 피어로 제한된다.
-- 옵트인 모드: `strimzi.externalListenerEnabled`(NodePort 9094)는 Strimzi 생성 정책만 허용한다.
-  `strimzi.opaAuthorizer`는 이 저장소에 OPA URL이 없어 여기서 egress를 받지 않는다.
+- 옵트인 모드: `strimzi.opaAuthorizer`는 이 저장소에 OPA URL이 없어 여기서 egress를 받지 않는다.
 - deny 전에 시작한 파드는 기존 연결을 유지한다(Cilium conntrack). 모든 장기 실행 파드가 deny 아래에서 재시작해야
   deny가 증명된다(`tests/42`는 오래된 파드를 거부한다).
 
