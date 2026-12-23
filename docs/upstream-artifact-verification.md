@@ -1773,13 +1773,16 @@ the whole closure listed, because pip's hash-checking mode requires pinned requi
     2026-12-17 (6 days old at pin time) and `actions/node-versions` published it on 2026-12-18 (5 days old). No cooled
     version is an option on the 26 line: every release up to 26.15.0, including the previous pins 26.15.0 (images) and
     26.14.0 (CI), is affected. The domain-api parses token headers with `JSON.parse` before the signature check, so
-    unauthenticated input reaches it. The published `b4cc412` `domain-api` image (built on 26.15.0) was never deployed
-    and must not be pinned. The deployed build is still on Node 22.23.5, which this CVE does not affect but which lacks
-    the [9 December fixes](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases) (22.24.0).
+    unauthenticated input reaches it. The 16 `domain-api` images published from Node
+    26.15.0 (main commits `0c577302` to `b4cc412`) were never deployed and must not be pinned;
+    `tests/test_manager_affected_images.py` rejects their digests. Before the pin moved to the `536a4da` build (26.15.1)
+    the deployed build ran Node 22.23.5, which this CVE does not affect but which lacks the
+    [9 December fixes](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases) (22.24.0).
     `manager/tests/node-base-floor.test.ts` rejects a Node 26 image below 26.15.1 in the Manager Dockerfiles and
     `compose.yaml`.
-  - Not yet proven for `26.15.1`: no image has been built from the new Dockerfile base. The PR image build and the compose
-    smoke are the first proof, and the first `main` build publishes the images that can then be pinned.
+  - Built and published for `26.15.1`: Manager Images run
+    [51354729915](https://github.com/dasomel/beluga/actions/runs/51354729915) on main `536a4da`. Not proven by that:
+    behaviour in the cluster.
 
 ### 3.5 Egress restriction in CI
 
@@ -1905,7 +1908,7 @@ release assets of any repository, as `ci.yml` dbt and `release.yml` release alre
 | D7 | Whether an offline install profile is in scope now, and who maintains the bundle | Decide with the #10 and environment-profile owners; do not start before D3 |
 | D8 | ~~Pin the CI beluga-manager SHA to one value in `ci.yml` and `release.yml`~~ | Resolved by D-MONO-2: no pin remains |
 | D9 | Pin the deployed tag-only images inside the locked upstream artifacts (`make validate` prints the current count; the Barman plugin references the repository overlay replaces with digests are not among them) (Argo CD, cert-manager, CNPG, Strimzi including the Kafka broker image map, MetalLB, Flink operator, k3s system images; D-UPS-17 inventory), and whether busybox gets its own `VERSIONS.md` row | Per component at its next version bump: a digest overlay or `--set` digest, verified live on the cluster; busybox stays a notes record unless the license policy adds it |
-| D10 | **Approved by owner 2026-12-14, implemented** (D10 bullet in section 0: `26.14.0` at the time, `26.15.1` since 2026-12-23, host added to the four jobs only, G25 enforces both). Pin Node exactly in the four block-mode Node jobs (`ci.yml` validate, `manager-ci.yml` audit and test, `release.yml` gate). (Rationale as of the decision date, when Node was held to major `22`; the pin is now `26.14.0`, #757.) The hosted toolcache keeps only the newest 22.* patch, so an exact pin misses the cache after an image rotation and setup-node downloads from `github.com` -> `release-assets.githubusercontent.com` (fallback `nodejs.org`), which those jobs do not allow; until then Node was held to major `22` (D-UPS-28) | Exact pin plus allowing `release-assets.githubusercontent.com:443` for the 4 Node jobs (already allowed in other jobs); bump the pin when the image rotates. Allowing that host in those jobs is an egress permission expansion and needs owner approval |
+| D10 | **Approved by owner 2026-12-14, implemented** (D10 bullet in section 0: `26.14.0` at the time, `26.15.1` since 2026-12-23, host added to the four jobs only, G25 enforces both). Pin Node exactly in the four block-mode Node jobs (`ci.yml` validate, `manager-ci.yml` audit and test, `release.yml` gate). (Rationale as of the decision date, when Node was held to major `22`; the pin is now `26.15.1`, #757.) The hosted toolcache keeps only the newest 22.* patch, so an exact pin misses the cache after an image rotation and setup-node downloads from `github.com` -> `release-assets.githubusercontent.com` (fallback `nodejs.org`), which those jobs do not allow; until then Node was held to major `22` (D-UPS-28) | Exact pin plus allowing `release-assets.githubusercontent.com:443` for the 4 Node jobs (already allowed in other jobs); bump the pin when the image rotates. Allowing that host in those jobs is an egress permission expansion and needs owner approval |
 
 ## 6. Follow-up implementation tasks (ordered, small)
 

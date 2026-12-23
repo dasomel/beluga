@@ -182,6 +182,8 @@ validate:
 	python3 tests/test_image_digest_lock.py
 	@echo "Checking Dockerfile base digest substitution fails against VERSIONS.md (D-UPS-16, Issue #103)..."
 	python3 tests/test_dockerfile_base_lock.py
+	@echo "Checking no domain-api image built on Node 26.15.0 is pinned (CVE-2026-143945, #757)..."
+	python3 tests/test_manager_affected_images.py
 	@echo "Checking bootstrap image digests and the upstream image inventory against VERSIONS.md (D-UPS-17, Issue #103)..."
 	python3 tests/test_bootstrap_image_lock.py
 	@echo "Checking build-time base overrides, ONBUILD and tests/ probe image pins (D-UPS-18, Issue #103)..."

@@ -1528,13 +1528,15 @@ D-UPS-10 이전에 태그만 있던 차트 이미지 저장소 18개 모두 OCI 
     ([릴리스 노트](https://nodejs.org/en/blog/release/v26.15.1)), Docker Hub 태그는 2026-12-17에 push되었으며(고정 시점
     6일 경과) `actions/node-versions`는 2026-12-18에 게시했다(5일 경과). 26 라인에는 선택할 수 있는 냉각된 버전이 없다.
     이전 고정값 26.15.0(이미지)과 26.14.0(CI)을 포함해 26.15.0까지의 모든 릴리스가 영향을 받는다. domain-api는 서명
-    확인 전에 토큰 헤더를 `JSON.parse`로 읽으므로 인증되지 않은 입력이 여기에 도달한다. 게시된 `b4cc412` `domain-api`
-    이미지(26.15.0으로 빌드)는 배포한 적이 없으며 고정해서는 안 된다. 배포된 빌드는 여전히 Node 22.23.5이며, 이 CVE의
-    영향은 없지만 [12월 9일 수정](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases)(22.24.0)은
-    들어 있지 않다. `manager/tests/node-base-floor.test.ts`는 Manager Dockerfile과 `compose.yaml`에서 26.15.1 미만의
+    확인 전에 토큰 헤더를 `JSON.parse`로 읽으므로 인증되지 않은 입력이 여기에 도달한다. Node 26.15.0으로 게시된 `domain-api`
+    이미지 16개(main 커밋 `0c577302`~`b4cc412`)는 배포한 적이 없으며 고정해서는 안 된다.
+    `tests/test_manager_affected_images.py`가 해당 digest를 거부한다. 고정을 `536a4da` 빌드(26.15.1)로 옮기기 전에 배포된
+    빌드는 Node 22.23.5였으며, 이 CVE의 영향은 없지만
+    [12월 9일 수정](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases)(22.24.0)은 들어 있지 않다.
+    `manager/tests/node-base-floor.test.ts`는 Manager Dockerfile과 `compose.yaml`에서 26.15.1 미만의
     Node 26 이미지를 거부한다.
-  - `26.15.1`에 대해 아직 증명되지 않음: 새 Dockerfile 베이스로 빌드한 이미지는 없다. PR의 이미지 빌드와 compose smoke가
-    첫 증명이고, 첫 `main` 빌드가 게시한 이미지부터 고정할 수 있다.
+  - `26.15.1`로 빌드·게시됨: main `536a4da`의 Manager Images 실행
+    [51354729915](https://github.com/dasomel/beluga/actions/runs/51354729915). 클러스터에서의 동작은 이것으로 증명되지 않는다.
 
 ### 3.5 CI의 이그레스 제한
 
@@ -1655,7 +1657,7 @@ Buildx와 기본 빌드 정책을 바꿀 수 있다; 그때 다른 호스트를 
 | D7 | 오프라인 설치 프로파일을 지금 범위에 넣을지, 번들은 누가 유지할지 | #10 및 환경 프로파일 소유자와 함께 결정; D3 이전에는 시작하지 않음 |
 | D8 | ~~CI의 beluga-manager SHA를 `ci.yml`과 `release.yml`에서 하나의 값으로 고정~~ | D-MONO-2로 해결: pin 없음 |
 | D9 | 잠긴 업스트림 아티팩트 안의 배포되는 태그만 있는 이미지(현재 개수는 `make validate`가 출력; 저장소 오버레이가 digest로 바꾸는 Barman 플러그인 참조는 제외; Argo CD, cert-manager, CNPG, Kafka 브로커 이미지 맵을 포함한 Strimzi, MetalLB, Flink 오퍼레이터, k3s 시스템 이미지; D-UPS-17 인벤토리) 고정, busybox에 별도 `VERSIONS.md` 행을 둘지 | 컴포넌트마다 다음 버전 상향 때: digest 오버레이나 `--set` digest, 클러스터에서 라이브 검증; busybox는 라이선스 정책이 추가하지 않는 한 비고 기록으로 둔다 |
-| D10 | **2026-12-14 소유자 승인, 구현 완료**(0절 D10 항목: 당시 `26.14.0`, 2026-12-23부터 `26.15.1`, 호스트는 네 잡에만 추가, G25가 둘 다 강제). block 모드 Node 잡 4개(`ci.yml` validate, `manager-ci.yml` audit·test, `release.yml` gate)에서 Node를 정확히 고정. (결정 시점의 근거이며 당시 Node는 메이저 `22`로 묶여 있었다. 현재 고정값은 `26.14.0`, #757.) 호스티드 toolcache는 가장 새로운 22.* 패치만 두므로 정확한 고정은 이미지 교체 뒤 캐시에 없고, setup-node가 `github.com` -> `release-assets.githubusercontent.com`(대체 `nodejs.org`)에서 내려받는데 이 잡들은 허용하지 않음; 그때까지 Node는 메이저 `22`로 유지(D-UPS-28) | 정확한 고정 + Node 잡 4개에 `release-assets.githubusercontent.com:443` 허용(다른 잡에서는 이미 허용); 이미지 교체 때 고정값 상향. 이 잡들에 그 호스트를 허용하는 것은 이그레스 권한 확대이므로 소유자 승인이 필요하다 |
+| D10 | **2026-12-14 소유자 승인, 구현 완료**(0절 D10 항목: 당시 `26.14.0`, 2026-12-23부터 `26.15.1`, 호스트는 네 잡에만 추가, G25가 둘 다 강제). block 모드 Node 잡 4개(`ci.yml` validate, `manager-ci.yml` audit·test, `release.yml` gate)에서 Node를 정확히 고정. (결정 시점의 근거이며 당시 Node는 메이저 `22`로 묶여 있었다. 현재 고정값은 `26.15.1`, #757.) 호스티드 toolcache는 가장 새로운 22.* 패치만 두므로 정확한 고정은 이미지 교체 뒤 캐시에 없고, setup-node가 `github.com` -> `release-assets.githubusercontent.com`(대체 `nodejs.org`)에서 내려받는데 이 잡들은 허용하지 않음; 그때까지 Node는 메이저 `22`로 유지(D-UPS-28) | 정확한 고정 + Node 잡 4개에 `release-assets.githubusercontent.com:443` 허용(다른 잡에서는 이미 허용); 이미지 교체 때 고정값 상향. 이 잡들에 그 호스트를 허용하는 것은 이그레스 권한 확대이므로 소유자 승인이 필요하다 |
 
 ## 6. 후속 구현 작업 (순서대로, 작게)
 
