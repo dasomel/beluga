@@ -13,6 +13,9 @@ import sys
 import unicodedata
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import contract_tree  # noqa: E402
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REGISTRY = Path("policies/data-standards.yaml")
 CONTRACTS_DIR = Path("contracts")
@@ -389,6 +392,8 @@ def check_links(contract, root, label):
             allowed = (root / API_LINK_ROOT).resolve()
             require(allowed in (root / url).resolve().parents,
                     f"{label}: authoritativeDefinitions url {url}: resolves outside {API_LINK_ROOT} (symlink)")
+            require(Path(url).as_posix() in contract_tree.files(root),
+                    f"{label}: dangling authoritativeDefinitions link: {url} is ignored by Git")
 
 
 # --- (a) compatibility against a git base (proposal 4.3) -------------------
@@ -677,10 +682,10 @@ def is_contract_json(path):
 def head_contracts(root):
     """Top-level contracts/*.json files; any other JSON this gate would not read fails."""
     paths = []
-    for path in sorted((root / CONTRACTS_DIR).rglob("*")):
-        rel = path.relative_to(root).as_posix()
-        if path.is_dir() or not is_contract_json(rel):
+    for rel in sorted(contract_tree.files(root)):
+        if not is_contract_json(rel):
             continue
+        path = root / rel
         require(path.parent == root / CONTRACTS_DIR and path.name.endswith(".json"),
                 f"{rel!r}: JSON file not read by this gate; data contracts are {CONTRACTS_DIR}/<name>.json")
         paths.append(path)
@@ -693,19 +698,17 @@ def base_contracts(root, ref):
     try:
         if git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").returncode:
             return None
-        listing = subprocess.run(["git", "-C", str(root), "ls-tree", "-r", "-z", "--name-only", ref, "--",
-                                  f"{CONTRACTS_DIR.as_posix()}/"], capture_output=True, check=False)
+        listing = contract_tree.base_files(root, ref)
     except OSError:
         return None
-    require(listing.returncode == 0,
-            f"base {ref}: cannot list {CONTRACTS_DIR}: {listing.stderr.decode('utf-8', 'replace').strip()}")
     result = {}
-    for raw in listing.stdout.split(b"\0"):
-        if not is_contract_json(raw.decode("utf-8", "replace")):
+    for path in listing:
+        if not is_contract_json(path):
             continue
         try:
-            path = raw.decode("utf-8")
-        except UnicodeDecodeError as exc:
+            path.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raw = path.encode("utf-8", "surrogateescape")
             raise ValueError(f"base {ref}: file name {raw!r} is not valid UTF-8; cannot compare it") from exc
         shown = subprocess.run(["git", "-C", str(root), "show", f"{ref}:{path}"],
                                capture_output=True, check=False)

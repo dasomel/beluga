@@ -9,6 +9,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import contract_tree  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "contracts/apis/mock-rest"
 METHODS = {"get", "put", "post", "delete", "options", "head", "patch", "trace"}
@@ -321,17 +324,14 @@ def load_base(declared, root, ref, base_file):
         return load(base_file)
     relative = relative_to_root(declared, root)
     check_ref(root, ref)
+    contract_tree.base_files(root, ref)  # rejects a symlink under contracts/ at the base
     if git(root, "cat-file", "-e", f"{ref}:{relative}").returncode:
         return None
     return base_document(root, ref, relative)
 
 
 def base_contract_paths(root, ref):
-    # -z: without it git quotes non-ASCII and control characters and the path is silently missed.
-    listing = git(root, "ls-tree", "-r", "-z", "--name-only", ref, "--", "contracts/apis")
-    if listing.returncode:
-        raise ValueError(f"git ls-tree {ref} failed: {listing.stderr.strip()}")
-    return sorted(p for p in listing.stdout.split("\0") if BASE_CONTRACT.fullmatch(p))
+    return sorted(p for p in contract_tree.base_files(root, ref) if BASE_CONTRACT.fullmatch(p))
 
 
 def fork_point(root, ref):
@@ -349,9 +349,10 @@ def fork_point(root, ref):
 def current_titles(root):
     """info.title of every readable contracts/apis/<dir>/ declared contract in the working tree."""
     titles = set()
+    kept = contract_tree.files(root)
     for directory in sorted(d for d in (root / "contracts/apis").glob("*/") if d.is_dir()):
         for name in CONTRACT_NAMES:
-            if (directory / name).is_file():
+            if (directory / name).relative_to(root).as_posix() in kept:
                 try:
                     titles.add(contract_info(load(directory / name))["title"])
                 except (OSError, UnicodeError, ValueError, TypeError):
@@ -379,6 +380,7 @@ def predecessor_candidates(declared_doc, relative, root, ref):
     title = contract_info(declared_doc)["title"]
     base = fork_point(root, ref)
     live = current_titles(root)
+    kept = contract_tree.files(root)
     result = []
     for path in base_contract_paths(root, base):
         if path == relative:
@@ -386,7 +388,7 @@ def predecessor_candidates(declared_doc, relative, root, ref):
         doc = base_document(root, base, path)
         base_title = contract_info(doc)["title"]
         same_title = base_title == title
-        if same_title or not (root / path).is_file() or base_title not in live:
+        if same_title or path not in kept or base_title not in live:
             result.append((path, doc, same_title))
     return result
 
@@ -419,7 +421,10 @@ def discover(root):
     found, errors, titles = [], [], {}
     if not base.is_dir():
         return [], ["contracts/apis: directory not found"]
-    for path in sorted(p for p in base.rglob("*") if p.is_file()):
+    kept = contract_tree.files(root)
+    for path in sorted(root / r for r in kept if r.startswith("contracts/apis/")):
+        if not path.is_file():
+            continue
         rel = path.relative_to(root).as_posix()
         depth = len(path.relative_to(base).parts)
         if depth > 2:
@@ -432,12 +437,13 @@ def discover(root):
             # Other files (README.md and similar notes) are allowed.
             errors.append(f"{rel}: contract-like file the gate does not read; allowed are "
                           "contracts/apis/<dir>/openapi.json or contract.json and observed-*.json")
-    directories = sorted(d for d in base.iterdir() if d.is_dir())
+    directories = sorted(d for d in base.iterdir()
+                         if d.is_dir() and not contract_tree.only_ignored(root, d, kept))
     if not directories:
         errors.append("contracts/apis: no contract directories found")
     for directory in directories:
-        names = [n for n in CONTRACT_NAMES if (directory / n).is_file()]
         rel = directory.relative_to(root).as_posix()
+        names = [n for n in CONTRACT_NAMES if f"{rel}/{n}" in kept]
         if not names:
             errors.append(f"{rel}: no declared contract (expected openapi.json or contract.json)")
             continue
@@ -456,8 +462,9 @@ def discover(root):
             continue
         titles[title] = rel
         additive = directory / "observed-additive.json"
-        others = sorted(p for p in directory.glob("observed-*.json") if p != additive)
-        found.append((declared, additive if additive.is_file() else declared, others))
+        others = sorted(p for p in directory.glob("observed-*.json")
+                        if p != additive and f"{rel}/{p.name}" in kept)
+        found.append((declared, additive if f"{rel}/{additive.name}" in kept else declared, others))
     return found, errors
 
 
@@ -557,6 +564,7 @@ def main():
     status, used = 0, set()
     try:
         acks = parse_acknowledgements(args.allow_new_contract)
+        contract_tree.files(root)  # rejects a symlink under contracts/ in every mode
         if args.all:
             jobs, errors = discover(root)
             for error in errors:  # every invalid contract is reported, each with its path

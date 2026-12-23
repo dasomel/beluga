@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CHECKER = ROOT / "scripts/ci/check-data-contracts.py"
 GATE = runpy.run_path(str(CHECKER))
 FIXTURES = ROOT / "tests/fixtures/data-contracts"
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+import contract_tree as TREE  # noqa: E402
 # Inputs that tests edit or assert values of: a frozen copy, so an approved change of a live contract or
 # registry value cannot break the suite. The live files are checked by the gate run and by the *live* tests.
 FROZEN = FIXTURES / "frozen"
@@ -1138,6 +1140,95 @@ class GoldCliTest(unittest.TestCase):
             self.assertTrue(any(GOLD.as_posix() in note for note in notes), notes)
             paths = {e["path"] for e in json.loads(report.read_text(encoding="utf-8"))["contracts"]}
             self.assertEqual(paths, {CONTRACT.as_posix(), GOLD.as_posix()})
+
+
+class ContractTreeTest(unittest.TestCase):
+    """#91: Git-ignored files do not matter, forgotten files do, and contracts/ holds no symlink."""
+
+    run_git = GoldCliTest.run_git
+    run_checker = GoldCliTest.run_checker
+    make_repo = GoldCliTest.make_repo
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.repo = self.make_repo(temporary.name)
+        (self.repo / ".gitignore").write_text(".DS_Store\nlocal*.json\n", encoding="utf-8")
+
+    def put(self, rel, text="{}"):
+        (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / rel).write_text(text, encoding="utf-8")
+
+    def assert_fails(self, *parts):
+        result = self.run_checker(self.repo)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        for part in parts:
+            self.assertIn(part, result.stderr)
+
+    def test_ignored_files_do_not_matter(self):
+        for rel in ("contracts/.DS_Store", "contracts/local.json", "contracts/sub/local-x.json"):
+            self.put(rel, "not json")
+        result = self.run_checker(self.repo)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_untracked_files_that_are_not_ignored_are_reported(self):
+        self.put("contracts/sub/forgotten.json")
+        self.assert_fails("contracts/sub/forgotten.json", "not read by this gate")
+
+    def test_tracked_file_matching_an_ignore_rule_is_still_read(self):
+        self.put("contracts/sub/local.json")
+        self.run_git(self.repo, "add", "-f", "contracts/sub/local.json")
+        self.assert_fails("contracts/sub/local.json", "not read by this gate")
+
+    def test_tree_that_is_not_a_repository_root_hides_nothing(self):
+        # A fixture tree inside another repository must not inherit that repository's ignore rules.
+        nested = self.repo / "nested"
+        self.put("nested/contracts/local.json")
+        shutil.rmtree(self.repo / "contracts")
+        self.assertEqual(TREE.files(nested), {"contracts/local.json"})
+        shutil.rmtree(self.repo / ".git")
+        self.put("contracts/.DS_Store")
+        self.assertIn("contracts/.DS_Store", TREE.files(self.repo))
+
+    def test_unreadable_git_metadata_fails_closed(self):
+        shutil.rmtree(self.repo / ".git")
+        (self.repo / ".git").write_text("gitdir: /nonexistent\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "cannot list Git-ignored files"):
+            TREE.files(self.repo)
+
+    def test_working_tree_symlinks_are_rejected(self):
+        for link, target in (("contracts/linkdir", "../dbt"), ("contracts/link.json", GOLD.name),
+                             ("contracts/sub/dangling", "nowhere"), ("contracts/local.json", GOLD.name)):
+            with self.subTest(link=link):
+                path = self.repo / link
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.symlink_to(target)
+                self.assert_fails(link, "symlink not allowed under contracts/")
+                path.unlink()
+
+    def test_symlinked_contracts_directory_is_rejected(self):
+        (self.repo / "contracts").rename(self.repo / "elsewhere")
+        (self.repo / "contracts").symlink_to("elsewhere")
+        self.assert_fails("contracts: symlink not allowed")
+
+    def test_base_symlinks_are_rejected(self):
+        for link, target in (("contracts/linkdir", "../dbt"), ("contracts/sub/link.json", "../../x")):
+            with self.subTest(link=link):
+                path = self.repo / link
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.symlink_to(target)
+                self.run_git(self.repo, "add", link)
+                self.run_git(self.repo, "commit", "-q", "-m", "link")
+                path.unlink()  # gone from the working tree, still in the base revision
+                self.assert_fails("base main", link, "symlink not allowed under contracts/")
+                self.run_git(self.repo, "rm", "-q", "--cached", link)
+                self.run_git(self.repo, "commit", "-q", "-m", "unlink")
+
+    def test_ignored_link_target_is_dangling(self):
+        self.put("contracts/apis/x/local.json")
+        contract = {"authoritativeDefinitions": [{"type": "t", "url": "contracts/apis/x/local.json"}]}
+        with self.assertRaisesRegex(ValueError, "dangling"):
+            GATE["check_links"](contract, self.repo, "c")
 
 
 if __name__ == "__main__":

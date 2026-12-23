@@ -46,6 +46,19 @@ class SourceOnboardingTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("static only", result.stdout)
 
+    def test_api_contract_link_follows_the_shared_listing(self):
+        link = {"contract": "contracts/apis/mock-rest/openapi.json", "operationId": "x", "version": "1.0.0"}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.prepare(root)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            (root / ".gitignore").write_text("openapi.json\n")
+            with self.assertRaisesRegex(ValueError, "apiContract.contract not found"):
+                checker.check_api_contract(root, {"apiContract": link})
+            (root / "contracts/apis/linked").symlink_to("mock-rest")
+            with self.assertRaisesRegex(ValueError, "contracts/apis/linked: symlink not allowed"):
+                checker.check_api_contract(root, {"apiContract": link})
+
     def test_bad_fixtures_fail_closed(self):
         cases = json.loads((FIXTURES / "bad-cases.json").read_text())
         good = json.loads((FIXTURES / "good.json").read_text())
