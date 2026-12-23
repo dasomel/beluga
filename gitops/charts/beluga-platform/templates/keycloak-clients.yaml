@@ -758,36 +758,15 @@ spec:
               # web-origins/acr이 없으니 로그인 시 Keycloak이 invalid_scope로 거부해
               # Superset/Airflow SSO가 전부 깨져 있었다.
               #
-              # email/web-origins/acr의 protocolMapper 정의를 손으로 추측해 박지 않는다 —
-              # 스크래치 realm을 하나 만들어(POST /admin/realms, clientScopes 오버라이드 없이)
-              # 이 클러스터에 실제로 떠 있는 Keycloak 26.7.1이 자기 자신의 기본값으로 만든
-              # client-scope JSON을 그대로 GET해 온 뒤 beluga realm에 이식하고, 스크래치
-              # realm은 성공/실패 관계없이 finally로 삭제한다(Job이 크래시해도 다음 실행
-              # 시작 시 동일 이름의 잔존 realm부터 정리 — 멱등·재실행 가능, D1).
+              # #3: realm JSON에 clientScopes가 있으면 Keycloak은 내장 스코프를 만들지 않는다. 내장 스코프를 복사하려고
+              # 스크래치 realm을 만들던 단계(POST/DELETE /admin/realms, beluga realm 밖 권한)를 없앴다. 정의는
+              # files/keycloak-client-scopes.json 한 곳에 두고 realm import(keycloak.yaml)와 이 Job이 같이 읽는다.
+              # D-SCOPE-1: email/web-origins/acr은 Keycloak 26.8.2 기본값의 고정 사본이다. 비용: Keycloak 버전을 올릴 때
+              # tests/test_keycloak_client_scopes.py의 소스 대조를 다시 해야 한다. 탈출구: 이 파일의 내장 3개를 고쳐
+              # 반영하되, 이미 있는 스코프는 덮어쓰지 않으므로 기존 realm에는 관리 콘솔에서 반영한다.
               REQUIRED_SCOPES = ["web-origins", "acr", "profile", "roles", "email", "groups"]
               TARGET_CLIENTS_FOR_SCOPES = ["superset", "airflow", "openmetadata", "grafana", "trino", "apisix-gateway", "argocd", "lakekeeper"]
-              SCRATCH_REALM = "beluga-scope-source-tmp"
-
-              def strip_ids(obj):
-                  """스크래치 realm에서 떠온 객체의 서버 생성 id를 재귀적으로 제거 —
-                  다른 realm에 그대로 POST하면 남의 realm의 id를 그대로 쓰려다 충돌/무시된다."""
-                  if isinstance(obj, dict):
-                      return {k: strip_ids(v) for k, v in obj.items() if k != "id"}
-                  if isinstance(obj, list):
-                      return [strip_ids(v) for v in obj]
-                  return obj
-
-              def delete_scratch_realm_best_effort():
-                  """make_req는 비2xx에서 예외를 던지므로, realm이 이미 없는(404) 정상적인
-                  경우까지 크래시로 이어지지 않게 정리 전용으로 예외를 흡수한다."""
-                  try:
-                      make_req(
-                          f"{KC_BASE}/admin/realms/{SCRATCH_REALM}",
-                          headers={"Authorization": f"Bearer {get_admin_token()}"},
-                          method="DELETE",
-                      )
-                  except Exception as e:
-                      print(f"(scratch realm cleanup: {e} — ignored, best-effort)")
+              CLIENT_SCOPES = {s["name"]: s for s in json.loads(r'''{{ include "beluga.keycloakClientScopes" . }}''')}
 
               print("Reconciling realm client scopes (web-origins/acr/profile/roles/email/groups)...")
               auth_headers = {"Authorization": f"Bearer {get_admin_token()}"}
@@ -805,52 +784,24 @@ spec:
               missing_names = [n for n in REQUIRED_SCOPES if n not in existing_scopes]
 
               if missing_names:
-                  print(f"Missing client scopes in '{REALM}': {missing_names} — sourcing real defaults from a scratch realm...")
-
-                  # 이전 실행이 정리 없이 죽었을 수 있으니 먼저 잔존 스크래치 realm부터 치운다.
-                  delete_scratch_realm_best_effort()
-
-                  try:
+                  print(f"Missing client scopes in '{REALM}': {missing_names} — creating from the chart definitions...")
+                  for scope_name in missing_names:
                       auth_headers = {"Authorization": f"Bearer {get_admin_token()}"}
-                      realms_url = f"{KC_BASE}/admin/realms"
-                      status, _ = make_req(
-                          realms_url,
-                          data={"realm": SCRATCH_REALM, "enabled": True},
-                          headers=auth_headers,
-                          method="POST",
-                      )
+                      status, _ = make_req(scopes_url, data=CLIENT_SCOPES[scope_name], headers=auth_headers, method="POST")
                       if status != 201:
-                          print(f"Failed to create scratch realm, status: {status}")
+                          print(f"Failed to create client scope '{scope_name}', status: {status}")
                           sys.exit(1)
-
-                      auth_headers = {"Authorization": f"Bearer {get_admin_token()}"}
-                      scratch_scopes_url = f"{KC_BASE}/admin/realms/{SCRATCH_REALM}/client-scopes"
-                      status, body = make_req(scratch_scopes_url, headers=auth_headers)
-                      if status != 200:
-                          print(f"Failed to list scratch realm client scopes, status: {status}")
-                          sys.exit(1)
-                      scratch_scopes = {s["name"]: s for s in json.loads(body)}
-
-                      for scope_name in missing_names:
-                          source = scratch_scopes.get(scope_name)
-                          if source is None:
-                              print(f"Scratch realm did not produce a default scope named '{scope_name}' — cannot source it safely.")
-                              sys.exit(1)
-                          print(f"Creating client scope '{scope_name}' in '{REALM}' from live Keycloak default...")
-                          auth_headers = {"Authorization": f"Bearer {get_admin_token()}"}
-                          status, _ = make_req(scopes_url, data=strip_ids(source), headers=auth_headers, method="POST")
-                          if status != 201:
-                              print(f"Failed to create client scope '{scope_name}', status: {status}")
-                              sys.exit(1)
-                  finally:
-                      delete_scratch_realm_best_effort()
 
                   auth_headers = {"Authorization": f"Bearer {get_admin_token()}"}
                   status, body = make_req(scopes_url, headers=auth_headers)
                   existing_scopes = {s["name"]: s for s in json.loads(body)}
+                  still_missing = [n for n in REQUIRED_SCOPES if n not in existing_scopes]
+                  if status != 200 or still_missing:
+                      print(f"Client scopes still missing after creation (status {status}): {still_missing}")
+                      sys.exit(1)
                   print(f"Client scopes now present: {sorted(existing_scopes.keys())}")
               else:
-                  print("All required client scopes already exist — nothing to source.")
+                  print("All required client scopes already exist — nothing to create.")
 
               scope_ids = {name: existing_scopes[name]["id"] for name in REQUIRED_SCOPES}
 
@@ -998,10 +949,10 @@ spec:
                       if status != 204:
                           print(f"Failed to remove 'groups' scope from beluga-manager, status: {status}")
                           sys.exit(1)
-                  # D-MSSO-7b: 신규 설치에서는 이 클라이언트를 만들 때(위 생성 단계) realm에 email/acr/web-origins가
-                  # 아직 없어 Keycloak이 없는 스코프를 조용히 버리고 profile/roles만 붙인다. 위 6단계 재조정은
-                  # TARGET_CLIENTS_FOR_SCOPES만 돌아 여기는 빠지므로, 웹 콘솔이 scope=openid profile email을 요청하면
-                  # invalid_scope로 거부된다(colima 신규 설치 라이브 실측). groups를 뺀 필수 스코프를 여기서 붙인다.
+                  # D-MSSO-7b: realm에 email/acr/web-origins가 없는 상태에서 이 클라이언트가 만들어지면 Keycloak이 없는 스코프를
+                  # 조용히 버리고 profile/roles만 붙인다. 위 6단계 재조정은 TARGET_CLIENTS_FOR_SCOPES만 돌아 여기는 빠지므로,
+                  # 웹 콘솔이 scope=openid profile email을 요청하면 invalid_scope로 거부된다(colima 신규 설치 라이브 실측).
+                  # groups를 뺀 필수 스코프를 여기서 붙인다.
                   for scope_name in [n for n in REQUIRED_SCOPES if n != "groups"]:
                       if scope_name in manager_scopes:
                           continue

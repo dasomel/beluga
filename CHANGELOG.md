@@ -13,6 +13,14 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Security
 
+- **`keycloak-clients` no longer creates a scratch realm** (#3). The `email`, `web-origins` and `acr` client scopes
+  were copied from a temporary realm (`POST`/`DELETE /admin/realms`), the only Keycloak Job step that needed rights
+  outside the `beluga` realm. All realm client scopes are now defined in
+  `gitops/charts/beluga-platform/files/keycloak-client-scopes.json` (the three built-ins copied from Keycloak 26.8.2),
+  read by both the realm import and the Job. Existing scopes are never overwritten. On a **new** install the three
+  also become realm default scopes, so a client created later without its own scope list inherits them; every client
+  the chart declares lists its scopes. A missing `profile`, `roles` or `groups` scope is now recreated from the Beluga
+  definition. The ROPC admin login is unchanged.
 - **`scripts/credentials.sh` no longer prints secret values by default** (#3). A plain run lists each credential's name,
   account, `namespace/Secret/key` and whether the Secret exists, without reading any value; it exits 1 if
   `platform-system/beluga-credentials` is missing or unreadable. **Behaviour change:** for the previous full summary run

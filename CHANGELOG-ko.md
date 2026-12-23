@@ -13,6 +13,13 @@
 
 ### Security
 
+- **`keycloak-clients`는 더 이상 스크래치 realm을 만들지 않는다** (#3). `email`, `web-origins`, `acr` client scope를
+  임시 realm에서 복사해 왔고(`POST`/`DELETE /admin/realms`), 이것이 Keycloak Job 중 `beluga` realm 밖의 권한이 필요한
+  유일한 단계였다. 이제 realm의 client scope 정의는 모두
+  `gitops/charts/beluga-platform/files/keycloak-client-scopes.json` 한 곳에 있고(내장 3개는 Keycloak 26.8.2에서 옮김),
+  realm import와 Job이 같이 읽는다. 이미 있는 scope는 덮어쓰지 않는다. **신규** 설치에서는 이 3개가 realm 기본 scope도
+  되므로, 나중에 scope 목록 없이 만든 클라이언트는 이를 물려받는다. 차트가 선언한 클라이언트는 모두 목록을 갖고 있다.
+  `profile`, `roles`, `groups` scope가 없으면 이제 Beluga 정의로 다시 만든다. 관리자 ROPC 로그인은 그대로다.
 - **`scripts/credentials.sh`는 더 이상 비밀값을 기본 출력하지 않는다** (#3). 인자 없이 실행하면 각 자격증명의 이름, 계정,
   `namespace/Secret/key`, Secret 존재 여부만 나열하고 값은 읽지 않는다. `platform-system/beluga-credentials`가 없거나
   읽을 수 없으면 1로 끝난다. **동작 변경:** 예전 전체 요약은 `--show-all`, 값 하나는 `--show <name>`(stdout에는 값만)을
