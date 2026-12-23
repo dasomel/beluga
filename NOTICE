@@ -96,7 +96,7 @@ LICENSE/NOTICE:
   and other licences. It ships no corresponding source. Images built from
   images/debezium-connect/ hold generic SPDX licence texts for the Alpine
   packages and a list of third-party source locations in
-  /usr/share/licenses/beluga/ (the digest pinned before that change does not).
+  /usr/share/licenses/beluga/.
   Components and licence file locations:
   docs/debezium-connect-image.md#licences.
 - beluga-flink (`ghcr.io/dasomel/beluga-flink`) — https://github.com/dasomel/beluga/tree/main/images/flink

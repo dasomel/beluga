@@ -70,7 +70,7 @@ Every `scripts/ci/check-*.py` must be mapped above or listed here with a reason.
 | `scripts/ci/check-governance-report.py` | Static governance report freshness check from the data-standards registry and contracts (#19 task 2); governance metadata, not a security control |
 | `scripts/ci/check-dbt-project.py` | Synthetic dbt transformation builds and Gold blocking CI (#95); data transformation verification, not a security control |
 | `scripts/ci/check-control-evidence-map.py` | Meta-gate that validates this map itself |
-| `scripts/ci/check-image-apk-coverage.py` | Needs a built image; run by the Debezium Connect image workflow. Its rules are tested offline under C13 |
+| `scripts/ci/check-image-apk-coverage.py` | Needs a built image; run by the Debezium Connect image and pin workflows. Its rules are tested offline under C13 |
 <!-- out-of-scope:end -->
 
 ## Enforcement

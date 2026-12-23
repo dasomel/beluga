@@ -106,6 +106,45 @@ class GateTest(Case):
                 self.assert_gate_fails("read-from", lib.pinned_digest(ROOT, name))
 
 
+    def test_output_counts_rows(self):
+        done = self.gate()
+        for needle in ("debezium-connect manifest rows", "flink package rows", "dbt package rows"):
+            self.assertIn(needle, done.stdout)
+        self.assertNotIn(" packages", done.stdout)
+
+
+class LocalDatabaseRecordTest(Case):
+    """A manifest built with --apk-db was not read from the pinned image, and its record must not say so."""
+
+    def write_record(self, digest=None, platforms=lib.PLATFORMS):
+        built = [f"# built-db: {p} sha256:{'1' * 64}" for p in platforms]
+        manifest = hashlib.sha256((self.root / lib.APK_MANIFEST).read_bytes()).hexdigest()
+        text = lib.pin_record(digest or lib.pinned_digest(ROOT, "debezium-connect"), built, manifest)
+        (self.root / lib.PIN_RECORD).write_text(text)
+        return text
+
+    def test_record_names_the_pin_without_claiming_it_was_read(self):
+        text = self.write_record()
+        self.assertNotIn("# read-from:", text)
+        self.assertIn("# pinned: ghcr.io/dasomel/beluga-debezium-connect@sha256:", text)
+        done = self.gate()
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_stale_pin(self):
+        self.write_record(digest="sha256:" + "0" * 64)
+        self.assert_gate_fails("pinned", lib.pinned_digest(ROOT, "debezium-connect"))
+
+    def test_one_database_is_not_enough(self):
+        self.write_record(platforms=lib.PLATFORMS[:1])
+        self.assert_gate_fails("built-db", "linux/arm64")
+
+    def test_record_may_not_also_claim_a_read(self):
+        self.write_record()
+        with (self.root / lib.PIN_RECORD).open("a") as handle:
+            handle.write(f"# read-from: x@{lib.pinned_digest(ROOT, 'debezium-connect')}\n")
+        self.assert_gate_fails("read-from")
+
+
 class CoverageTest(Case):
     def test_matching_image_passes_on_both_platforms(self):
         for platform in lib.PLATFORMS:
@@ -149,7 +188,9 @@ class WiringTest(unittest.TestCase):
         for job in (build, publish.partition("\n  merge:\n")[0]):
             self.assertIn("check-image-apk-coverage.py", job)
         pin = (ROOT / ".github/workflows/debezium-connect-pin.yml").read_text()
-        self.assertNotIn("check-image-apk-coverage", pin)  # the old pinned image has no texts
+        self.assertIn('check-image-apk-coverage.py "$REF" --platform "$PLATFORM"', pin)
+        for needs in ("scripts/ci/check-image-apk-coverage.py", "scripts/ci/image_source_manifests.py"):
+            self.assertEqual(pin.count(f"      - '{needs}'\n"), 2, needs)  # push and pull_request
         self.assertIn("check-image-source-manifests.py", (ROOT / "Makefile").read_text())
 
 

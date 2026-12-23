@@ -22,10 +22,12 @@
 ## 라이선스
 
 이미지 라벨 `org.opencontainers.image.licenses="Apache-2.0"`은 Kafka와 Debezium만 설명하며 이미지 전체에는 맞지 않습니다.
-아래 목록은 게시된 인덱스 `sha256:74742ba7…`를 익명 레지스트리 접근으로 읽은
+아래 목록은 게시된 인덱스 `sha256:74742ba7…`(차트가 이 이미지를 처음 고정한 digest)를 익명 레지스트리 접근으로 읽은
 것입니다. SPDX attestation(Alpine 패키지 85개, Java 산출물 120개, JDK)과 계층 안의 라이선스 파일·apk 데이터베이스입니다.
 amd64와 arm64의 패키지·jar·라이선스 파일은 같습니다. 이 출처들이 말하는 내용을 적었을 뿐이며 법률 자문이 아니고,
-업스트림 소스 코드와 대조하지 않았습니다.
+업스트림 소스 코드와 대조하지 않았습니다. 지금 고정한
+digest(`sha256:6f5572fe…`)는 두 아키텍처 모두 파일 시스템에서 `/usr/share/licenses/`와 `/var/log/apk.log`만 다르므로
+jar, JRE, apk 데이터베이스는 같은 파일입니다.
 
 | 라이선스 | 구성 요소 | 출처 | 읽은 곳 |
 |---|---|---|---|
@@ -90,8 +92,8 @@ jar 안에 든 네이티브 라이브러리(rocksdbjni, snappy-java, zstd-jni, j
 
 ### Alpine 라이선스 원문과 소스 위치
 
-이 변경부터의 모든 빌드는 `images/debezium-connect/licenses/`를 `/usr/share/licenses/beluga/`로 복사합니다. 지금 차트가
-고정한 digest는 그 전에 빌드한 것이라 다시 고정하기 전까지 **이 파일들이 없습니다**.
+이미지 빌드는 `images/debezium-connect/licenses/`를 `/usr/share/licenses/beluga/`로 복사하며, 고정한 digest에 이
+파일들이 있습니다.
 
 - `spdx/`: apk 데이터베이스의 식별자 26개 각각의 SPDX 일반 원문(license-list-data v3.29.0)과 `SHA256SUMS`.
   `README.md`는 일반 원문에 없는 것을 적습니다. 퍼블릭 도메인 항목(`encodings`, `tzdata`)의 원문과 프로젝트별 저작권
@@ -99,19 +101,33 @@ jar 안에 든 네이티브 라이브러리(rocksdbjni, snappy-java, zstd-jni, j
 - `SOURCES.tsv`: 패키지 85개의 버전, 라이선스 식, origin, `aports` 커밋, APKBUILD URL, 소스 URL(Alpine distfiles, 패치나
   로컬 파일이 있으면 `aports` 디렉터리). URL은 생성할 때 응답을 확인했을 뿐이며, 파일을 내려받아 APKBUILD 체크섬과
   대조하지는 않았습니다.
-- `docs/image-sources/debezium-connect.pin`은 매니페스트를 읽은 이미지 digest를 적습니다.
+- `docs/image-sources/debezium-connect.pin`은 고정 이미지 digest를 적습니다. 생성기가 그 이미지에서 매니페스트를
+  읽었으면 `read-from`, 로컬 데이터베이스를 읽었으면(`--apk-db`) `pinned`와 `built-db` 체크섬입니다.
   `docs/image-sources/flink.tsv`(Ubuntu 패키지, Launchpad)와 `dbt.tsv`(Debian 패키지와 `Built-Using` 소스,
   snapshot.debian.org)는 Flink와 dbt 이미지에 대한 것입니다. 이 둘은 레포에만 있고 이미지는 바꾸지 않았습니다.
 
 `scripts/generate_image_source_manifests.py`가 `VERSIONS.md`의 digest에서 이 파일들을 만듭니다(네트워크 필요).
-`make validate`는 오프라인으로 검사합니다. 모든 식별자에 원문이 있고, 체크섬이 맞고, 적힌 digest가 고정값과 같고, 모든
-행에 소스 항목이 있어야 합니다. 이미지 워크플로는 pull request와 `main` 게시 모두에서 amd64와 arm64의 빌드된 이미지의
-apk 데이터베이스와 원문을 이 파일들과 비교합니다. `curl`과 `libcurl`은 정확히 고정하지만 `c-ares`, `libpsl`,
-`nghttp2-libs`는 빌드할 때 결정되므로, 새 리비전이 나오면 이 비교가 실패하고 매니페스트를 다시 생성해야 합니다
-(`--apk-db`, `scripts/ci/check-image-apk-coverage.py` 참고).
+`make validate`는 오프라인으로 검사합니다. Debezium 매니페스트의 모든 식별자에 원문이 있고, 체크섬이 맞고, 적힌 digest가
+고정값과 같고, 모든 행에 소스 항목이 있어야 합니다. 오프라인에서 Flink와 dbt의 행은 **형식과 digest만** 검사합니다.
+틀리거나 빠졌거나 오래된 행도 통과하므로(예: digest 줄만 고친 경우) 고정값이 바뀌면 다시 생성해야 합니다. Debezium 행도
+이미지와의 비교는 아래 워크플로만 합니다.
 
-대응 소스: 이미지에는 소스 코드가 없고, Beluga는 GPL·LGPL 부분을 포함해 소스를 게시하거나 미러링하지 않으며 서면 제공
-약정도 하지 않습니다. 위 URL은 Beluga가 통제하지 않는 서드파티 위치이며 바뀌거나 사라질 수 있습니다. 이런 위치 안내가
+이미지 워크플로는 pull request와 `main` 게시에서 amd64와 arm64의 빌드된 이미지의 apk 데이터베이스와 원문을 커밋된
+파일과 비교합니다. pin 워크플로는 고정 digest에 대해 같은 비교를 합니다.
+
+- `main`에서는 digest로 push한 **뒤**, 태그를 붙이기 전에 비교합니다. 실패하면 그 플랫폼의 digest를 내보내지 않고 merge
+  잡을 건너뛰므로 `sha-…` 태그, 결합 인덱스, 잡 summary가 생기지 않고 차트 고정값은 영향이 없습니다. 태그 없는 attested
+  digest(플랫폼마다 하나씩일 수 있음)는 GHCR에 남습니다. 이 검사는 채택을 막을 뿐 바이트의 게시는 막지 않습니다.
+- `curl`과 `libcurl`은 정확히 고정하지만 `c-ares`, `libpsl`, `nghttp2-libs`는 빌드할 때 결정됩니다. Alpine에 새 리비전이
+  나오면 이미지 워크플로를 실행하는 모든 pull request에서(PR 빌드 뒤에 바뀌었으면 `main` 게시에서) 실패합니다. 복구하려면
+  Docker가 있는 호스트에서 두 플랫폼 이미지를 빌드해 각각 `/lib/apk/db/installed`를 읽고 `--apk-db`로 다시 생성합니다
+  (명령은 `scripts/ci/check-image-apk-coverage.py`의 실패 메시지에 있음. CI는 데이터베이스를 업로드하지 않음). 결과를
+  커밋하고 `main`이 게시한 뒤 다시 고정합니다.
+- 다시 고정하기 전까지는 커밋된 파일이 고정 이미지와 다르므로, pin 워크플로를 실행하는 모든 변경에서 실패합니다.
+  `images/debezium-connect/licenses/`의 다른 변경도 마찬가지입니다.
+
+대응 소스: Debezium Connect 이미지에는 이 패키지들의 소스 코드가 없고, Beluga는 세 이미지 어느 것에 대해서도 GPL·LGPL
+부분을 포함해 소스를 게시하거나 미러링하지 않으며 서면 제공 약정도 하지 않습니다. 위 URL은 Beluga가 통제하지 않는 서드파티 위치이며 바뀌거나 사라질 수 있습니다. 이런 위치 안내가
 GPL·LGPL 조건을 충족하는지는 평가하지 않았고, 이 문서는 법률 자문이 아닙니다. Temurin 소스는 Eclipse Adoptium이
 게시합니다(`/opt/java/openjdk/release` 참고). Kafka 베이스의 Alpine 패키지와 JRE는 `apache/kafka` 이미지에서 그대로
 온 것이고, Beluga 계층의 패키지 5개(curl, libcurl, c-ares, libpsl, nghttp2-libs)는 이 레포가 추가합니다.
@@ -129,7 +145,7 @@ CPython, 그 밖에 패키지 데이터베이스 밖에 설치한 모든 것.
 `tests/test_debezium_connect_image.py`(`make validate`)가 entrypoint를 오프라인으로 확인합니다.
 
 `.github/workflows/debezium-connect-pin.yml`은 차트의 고정 digest가 바뀌면 같은 smoke 테스트를 그 digest에 대해 amd64와 arm64에서
-실행합니다(게시 없음). `main` 게시는 PR에서 시험한 바이트가 아니라 다시 빌드한 것이므로, 채택하는 digest는 이 잡이 확인합니다.
+실행하고(게시 없음), 그 digest를 커밋된 소스 매니페스트·라이선스 원문과 비교합니다. `main` 게시는 PR에서 시험한 바이트가 아니라 다시 빌드한 것이므로, 채택하는 digest는 이 잡이 확인합니다.
 
 ## 로깅
 
@@ -158,13 +174,16 @@ CPython, 그 밖에 패키지 데이터베이스 밖에 설치한 모든 것.
 
 ## 롤백
 
-이전의 `quay.io/debezium/connect:3.7.1.Final@sha256:6b01dc39…`는 quay.io에서 삭제됐습니다. 도입 PR을 revert하면 그 이미지를
-아직 캐시한 노드에서만 동작합니다(2026-12-23에 현재 Vagrant 클러스터의 worker-3으로 보고됐고 여기서 다시 확인하지 않음. 이미지 GC로 사라질 수 있음).
-현실적인 롤백은 이전의 자체 이미지 digest(이번 첫 도입에는 없음)이거나, 새 업스트림 digest를 다시 고정하는 것입니다(하루
-안팎에 삭제될 수 있음). 새 이미지가 저장 토픽에 쓴 뒤 업스트림 이미지로 돌아가는 것도 확인하지 않았습니다.
+지금 고정값의 롤백은 이전 GHCR 고정값
+`ghcr.io/dasomel/beluga-debezium-connect:sha-537e6a28dcf76b4a9d9ec4fe00c7a65959c0c625@sha256:74742ba7f890627c053f1e15d8eef96fad8ea28823835751781d90778918bf0a`
+입니다. jar와 패키지는 같고 라이선스 파일만 없습니다. 차트 줄만이 아니라 재고정 변경 전체를 revert합니다. pin 워크플로가
+고정 이미지를 라이선스 파일과 비교하는데 그 이미지에는 없기 때문입니다. 동기화하면 Connect가 한 번 재시작합니다.
 
-따라서 도입을 그대로 revert하는 것만으로는 부족합니다. 같은 변경에서 Connect 파드를 이전 digest가 캐시에 남은 노드에
-고정해야 합니다(노드에서 `crictl images --digests`로 확인). 그렇지 않으면 파드가 이미지를 가져올 수 없습니다.
+그보다 앞의 `quay.io/debezium/connect:3.7.1.Final@sha256:6b01dc39…`로 돌아가는 것은 단순 revert가 아닙니다. quay.io에서
+삭제됐기 때문입니다. 그 이미지를 아직 캐시한 노드에서만 동작하므로(2026-12-23에 현재 Vagrant 클러스터의 worker-3으로
+보고됐고 여기서 다시 확인하지 않음. 이미지 GC로 사라질 수 있음) 같은 변경에서 Connect 파드를 그런 노드에 고정해야
+합니다(`crictl images --digests`로 확인). 아니면 새 업스트림 digest를 고정해야 하는데 하루 안팎에 삭제될 수 있습니다. 이
+이미지가 저장 토픽에 쓴 뒤 업스트림 이미지로 돌아가는 것도 확인하지 않았습니다.
 
 ## 증명하지 않은 것
 

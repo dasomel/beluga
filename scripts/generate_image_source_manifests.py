@@ -5,7 +5,7 @@ Reads each image at the digest VERSIONS.md pins, through the registry API, for a
 apk (debezium-connect) or dpkg (flink, dbt) database. Output is deterministic for the same digests.
 A source location that cannot be confirmed is written as 'GAP: <reason>'; a failed request is an error.
 --apk-db PLATFORM=FILE reads the Debezium packages from a built image's database instead (see
-scripts/ci/check-image-apk-coverage.py); the pin record then says so.
+scripts/ci/check-image-apk-coverage.py); the pin record then says 'pinned', not 'read-from'.
 
 Run with `python3 -I`. Downloaded layers are only read in memory, never extracted.
 """
@@ -194,10 +194,7 @@ def debezium(overrides):
           lib.APK_COLUMNS, rows)
     record = ROOT / lib.PIN_RECORD
     record.parent.mkdir(parents=True, exist_ok=True)
-    record.write_text("\n".join([
-        f"# Which image {lib.APK_MANIFEST} was read from. Kept outside the image so a re-pin does not rebuild it.",
-        f"# read-from: {lib.IMAGES['debezium-connect'][1]}@{digest}", *built,
-        f"# manifest-sha256: {hashlib.sha256(manifest.read_bytes()).hexdigest()}"]) + "\n")
+    record.write_text(lib.pin_record(digest, built, hashlib.sha256(manifest.read_bytes()).hexdigest()))
 
 
 def dpkg_packages(status, where):

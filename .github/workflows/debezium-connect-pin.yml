@@ -10,6 +10,8 @@ on:
       - 'gitops/charts/beluga-data/files/connect-log4j.properties'
       - 'gitops/charts/beluga-data/files/connect-liveness.sh'
       - 'scripts/ci/smoke-debezium-connect.sh'
+      - 'scripts/ci/check-image-apk-coverage.py'
+      - 'scripts/ci/image_source_manifests.py'
       - '.github/workflows/debezium-connect-pin.yml'
   pull_request:
     paths:
@@ -17,6 +19,8 @@ on:
       - 'gitops/charts/beluga-data/files/connect-log4j.properties'
       - 'gitops/charts/beluga-data/files/connect-liveness.sh'
       - 'scripts/ci/smoke-debezium-connect.sh'
+      - 'scripts/ci/check-image-apk-coverage.py'
+      - 'scripts/ci/image_source_manifests.py'
       - '.github/workflows/debezium-connect-pin.yml'
 
 permissions:
@@ -73,3 +77,9 @@ jobs:
         env:
           REF: ${{ steps.pin.outputs.ref }}
         run: scripts/ci/smoke-debezium-connect.sh "$REF"
+
+      - name: Check the pinned digest against the source manifest and licence texts
+        env:
+          REF: ${{ steps.pin.outputs.ref }}
+          PLATFORM: ${{ matrix.platform.name }}
+        run: python3 scripts/ci/check-image-apk-coverage.py "$REF" --platform "$PLATFORM"
