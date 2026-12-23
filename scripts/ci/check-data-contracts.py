@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -29,6 +30,11 @@ APPROVALS = Path("policies/contract-approvals.json")
 APPROVALS_SCHEMA = "beluga-contract-approvals/v1"
 APPROVAL_KEYS = {"contract", "contractId", "field", "from", "to", "approver", "reason", "date"}
 GITHUB_LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}")
+# A reason needs this many letters or digits; punctuation, spaces and invisible characters do not count
+# (the Hangul fillers are letters to Unicode but render as nothing).
+MIN_REASON = 10
+HANGUL_FILLERS = "\u115f\u1160\u3164\uffa0"
+EARLIEST_APPROVAL = datetime.date(2026, 1, 1)
 EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
 # D5: a schema source is `<repo path>#<object>` and must equal the registry entry's
 # `source#ddl_object`; the path prefix selects the reader. Unknown prefixes fail closed.
@@ -71,8 +77,19 @@ def unique_pairs(pairs):
     return result
 
 
+def parse_json(text):
+    """Strict JSON: duplicate keys and nesting beyond the parser's limit are ValueErrors."""
+    try:
+        return json.loads(text, object_pairs_hook=unique_pairs)
+    except RecursionError:
+        raise ValueError("JSON nested too deeply") from None
+
+
 def load_contract(path):
-    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_pairs)
+    try:
+        return parse_json(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise ValueError(f"{path}: {exc}") from exc
 
 
 # D1: JSON avoids another YAML dependency; cost: no YAML input. Extend the
@@ -507,6 +524,8 @@ def check_approval(record, where):
         require(not EMAIL.search(record[key]), f"{where}.{key}: email addresses must not be recorded")
     require(re.fullmatch(r"contracts/[^/\\]+\.json", record["contract"]),
             f"{where}.contract: expected contracts/<name>.json, got {record['contract']!r}")
+    visible = sum(unicodedata.category(c)[0] in "LN" and c not in HANGUL_FILLERS for c in record["reason"])
+    require(visible >= MIN_REASON, f"{where}.reason: needs at least {MIN_REASON} letters or digits, got {visible}")
     require(re.fullmatch(r"\S+", record["contractId"]), f"{where}.contractId: whitespace is not allowed")
     if field == "column-classification":
         require(re.fullmatch(r"[a-z_][a-z0-9_]*", record["column"]),
@@ -528,14 +547,14 @@ def check_approval(record, where):
         raise ValueError(f"{where}.date: {record['date']!r} is not a date: {exc}") from exc
     today = datetime.datetime.now(datetime.timezone.utc).date()
     require(day <= today, f"{where}.date: {record['date']} is in the future (today is {today} UTC)")
+    require(day >= EARLIEST_APPROVAL, f"{where}.date: {record['date']} is before {EARLIEST_APPROVAL}")
 
 
 def load_approvals(text, label):
     """The records of one version of the approvals file; anything unexpected fails."""
     name = f"{label}: {APPROVALS.as_posix()}"
     try:
-        document = json.loads(text.decode("utf-8") if isinstance(text, bytes) else text,
-                              object_pairs_hook=unique_pairs)
+        document = parse_json(text.decode("utf-8") if isinstance(text, bytes) else text)
     except ValueError as exc:
         raise ValueError(f"{name}: {exc}") from exc
     require(isinstance(document, dict) and set(document) == {"schema", "approvals"}
@@ -571,7 +590,9 @@ def new_approvals(old, records, ref):
     """Records added since ref, by binding. Older records are history: unchanged, authorising nothing."""
     require(records[:len(old)] == old,
             f"{APPROVALS.as_posix()}: append-only: the {len(old)} record(s) on {ref} must stay unchanged and "
-            "in order at the start of the list (merge or rebase the base if the branch is behind)")
+            "in order at the start of the list. A branch behind the base: merge or rebase it. Reverting an "
+            "approved change: keep the record. An older release tag cannot pass against a newer base: release "
+            "a newer commit instead (RELEASING.md)")
     added = {}
     for index, record in enumerate(records[len(old):], len(old)):
         binding = approval_binding(record)
@@ -740,7 +761,7 @@ def check_repository(root, ref, report_path=None):
     old_by_id = {}
     for rel, text in base.items():
         try:
-            old = json.loads(text, object_pairs_hook=unique_pairs)
+            old = parse_json(text)
         except ValueError as exc:
             raise ValueError(f"base {ref}: {rel} is not valid contract JSON: {exc}") from exc
         require(isinstance(old, dict) and isinstance(old.get("id"), str) and old["id"],
@@ -814,7 +835,7 @@ def main():
         if args.contract is not None:
             validate(load_contract(args.contract), root=args.root)
         notes = check_repository(args.root, args.base_ref, args.report)
-    except (OSError, UnicodeError, ValueError, KeyError, TypeError, AttributeError) as exc:
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
         print(f"FAIL data contracts: {exc}", file=sys.stderr)
         return 1
     for note in notes:

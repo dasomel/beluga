@@ -45,6 +45,10 @@ Beluga 자체는 버전화된 산출물을 배포하지 않는다(배포 시점�
    먼저 그 커밋의 SAST를 재실행하고(GitHub는 실행 후 30일 안에만 재실행을 허용하므로 더 오래된 커밋이면 대신 더 새로운
    `main` 커밋에 태그를 단다) 성공을 기다린 뒤 태그를 달거나 `Release`를 재실행한다. 릴리스가 게시된 뒤 그 커밋의 SAST를
    재실행하면 기록되는 실행 시도가 바뀌므로, 이후 `Release`를 재실행하면 다른 번들이 만들어지고 게시 검사가 이를 거부한다.
+   또한 `make validate`는 데이터 계약을 현재 `origin/main`과 비교한다. 이전 태그에 없는 계약 승인 기록
+   (`policies/contract-approvals.json`, #91)이 `main`에 추가된 뒤 그 태그의 `Release`를 재실행하면 "append-only"로
+   실패한다. 기록을 고치거나 지우지 말고 더 새로운 `main` 커밋에 다음 버전 태그를 단다. 이전 커밋을 로컬에서 확인만
+   하려면 그 커밋에서 `make validate CONTRACT_BASE_REF=HEAD`를 실행한다(베이스와 비교하지 않으며 아무것도 게시하지 않는다).
 7. 배포 컴포넌트 버전이 바뀌었다면 라이브 클러스터에서
    `bash scripts/generate-sbom.sh`를 다시 실행해 산출물을 릴리스 노트와 함께
    보관한다(SBOM 절차는 [NOTICE](NOTICE) 참고).
