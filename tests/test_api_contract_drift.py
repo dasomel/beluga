@@ -682,6 +682,138 @@ class ContractCoverageTest(unittest.TestCase):
         self.assertIn("ALL:", result.stdout)
         self.assertNotIn("ERROR", result.stderr)
 
+    def run_all(self, repo, *args, ref="HEAD"):
+        return self.cli("--all", "--root", repo, "--base-ref", ref, *args)
+
+    def two_contracts(self, tmp):
+        return self.make_repo(tmp, {"contracts/apis/a/openapi.json": self.openapi("A"),
+                                    "contracts/apis/b/openapi.json": self.openapi("B")})
+
+    def assert_removed(self, result, path="contracts/apis/a/openapi.json", status=1):
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+        self.assertIn(f"FAIL: {path}: API contract removed: expected", result.stdout)
+        self.assertIn("actual: no", result.stdout)
+        self.assertNotIn("ALL:", result.stdout)
+
+    def test_deleting_a_contract_directory_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.two_contracts(tmp)
+            shutil.rmtree(repo / "contracts/apis/a")
+            self.assert_removed(self.run_all(repo))
+
+    def test_deleting_every_contract_directory_reports_each(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.two_contracts(tmp)
+            shutil.rmtree(repo / "contracts/apis")
+            result = self.run_all(repo)
+            for name in ("a", "b"):
+                self.assert_removed(result, f"contracts/apis/{name}/openapi.json", status=2)
+
+    def test_partial_removals_fail(self):
+        contract = "contracts/apis/a/openapi.json"
+        no_operations = self.openapi("A", "2.0.0")
+        no_operations["paths"] = {}
+        for label, content in {"file removed": None, "empty file": "", "empty object": "{}",
+                               "unparsable": "{not json", "no operations": json.dumps(no_operations)}.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                repo = self.two_contracts(tmp)
+                (repo / "contracts/apis/a/README.md").write_text("stays")
+                if content is None:
+                    (repo / contract).unlink()
+                else:
+                    (repo / contract).write_text(content)
+                result = self.run_all(repo)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("contracts/apis/a", result.stderr)
+                if content is None:
+                    self.assert_removed(result, status=2)
+
+    def test_one_new_contract_cannot_succeed_two_removed_ones(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.two_contracts(tmp)
+            shutil.rmtree(repo / "contracts/apis/a")
+            shutil.rmtree(repo / "contracts/apis/b")
+            self.write(repo, "contracts/apis/c/openapi.json", self.openapi("C", "2.0.0"))
+            result = self.run_all(repo)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertEqual(result.stdout.count("API contract removed"), 1, result.stdout)
+            self.write(repo, "contracts/apis/d/openapi.json", self.openapi("D", "2.0.0"))
+            ok = self.run_all(repo)
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+
+    def test_successors_are_matched_one_to_one_in_any_order(self):
+        # c can succeed a or b, d only a: a greedy a->c would wrongly leave b without one.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.make_repo(tmp, {"contracts/apis/a/openapi.json": self.openapi("A"),
+                                        "contracts/apis/b/openapi.json": self.openapi("B", "3.0.0")})
+            shutil.rmtree(repo / "contracts/apis/a")
+            shutil.rmtree(repo / "contracts/apis/b")
+            self.write(repo, "contracts/apis/c/openapi.json", self.openapi("C", "3.0.0"))
+            self.write(repo, "contracts/apis/d/openapi.json", self.openapi("D", "1.0.0"))
+            result = self.run_all(repo)
+            self.assertNotIn("API contract removed", result.stdout)
+
+    def test_an_existing_contract_is_not_a_successor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.two_contracts(tmp)
+            shutil.rmtree(repo / "contracts/apis/a")
+            self.write(repo, "contracts/apis/b/openapi.json", self.openapi("A", "2.0.0"))
+            self.assert_removed(self.run_all(repo))
+
+    def test_an_incompatible_rename_is_also_a_removal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.two_contracts(tmp)
+            self.git(repo, "mv", "contracts/apis/a", "contracts/apis/a2")
+            self.write(repo, "contracts/apis/a2/openapi.json", self.openapi("A", drop_name=True))
+            self.assert_removed(self.run_all(repo))
+
+    def test_removal_is_measured_from_the_fork_point(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.two_contracts(tmp)
+            self.git(repo, "branch", "-q", "-M", "main")
+            self.git(repo, "checkout", "-q", "-b", "feature")
+            self.git(repo, "checkout", "-q", "main")
+            self.write(repo, "contracts/apis/z/openapi.json", self.openapi("Z"))
+            self.git(repo, "add", ".")
+            self.git(repo, "commit", "-q", "-m", "added on main")
+            self.git(repo, "checkout", "-q", "feature")
+            ok = self.run_all(repo, ref="main")
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            self.git(repo, "rm", "-q", "-r", "contracts/apis/a")
+            self.git(repo, "commit", "-q", "-m", "remove a")
+            self.assert_removed(self.run_all(repo, ref="main"))
+
+    def test_unreadable_base_state_of_a_removed_contract_fails_closed(self):
+        for content in ("{not json", "{}", ""):
+            with self.subTest(content=content), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                self.write(repo, "contracts/apis/b/openapi.json", self.openapi("B"))
+                (repo / "contracts/apis/a").mkdir()
+                (repo / "contracts/apis/a/openapi.json").write_text(content)
+                self.git(repo, "init", "-q")
+                self.git(repo, "add", ".")
+                self.git(repo, "commit", "-q", "-m", "base")
+                shutil.rmtree(repo / "contracts/apis/a")
+                result = self.run_all(repo)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("contracts/apis/a/openapi.json", result.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.two_contracts(tmp)
+            shutil.rmtree(repo / "contracts/apis")
+            result = self.run_all(repo, ref="no-such-ref")
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("does not resolve", result.stderr)
+
+    def test_deleting_a_checked_in_contract_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            shutil.copytree(ROOT / "contracts/apis", repo / "contracts/apis")
+            self.git(repo, "init", "-q")
+            self.git(repo, "add", ".")
+            self.git(repo, "commit", "-q", "-m", "base")
+            shutil.rmtree(repo / "contracts/apis/mock-rest")
+            self.assert_removed(self.run_all(repo), "contracts/apis/mock-rest/openapi.json")
+
     def test_genuinely_new_contract_still_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = self.make_repo(tmp, {"contracts/apis/a/openapi.json": self.openapi("A")})

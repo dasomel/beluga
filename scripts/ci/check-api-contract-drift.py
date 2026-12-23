@@ -409,6 +409,59 @@ def parse_acknowledgements(values):
     return pairs
 
 
+def removed_contracts(root, ref, declared, used):
+    """FAIL lines for base contracts that this change removed without a successor (Issue #91).
+
+    A contract is removed when its path (read at the fork point) is no longer in the working tree.
+    Its successor is a declared contract at a new path that satisfies the version rule against it,
+    or the NEW side of a matched --allow-new-contract pair. One new contract succeeds at most one
+    removed contract. As in check-data-contracts.py, deletion itself has no approval record.
+    """
+    check_ref(root, ref)
+    at = fork_point(root, ref)
+    base_paths = base_contract_paths(root, at)
+    kept = contract_tree.files(root)
+    gone = {}
+    for path in base_paths:
+        if path in kept or any(old == path for old, _ in used):
+            continue
+        try:  # an unreadable base contract cannot be judged: fail closed
+            doc = base_document(root, at, path)
+            inventory(doc)
+            parse_version(contract_info(doc)["version"], "info/version")
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f"base {at}: {path}: cannot read the removed contract: {exc}") from exc
+        gone[path] = doc
+    new = {}
+    for contract in declared:
+        relative = relative_to_root(contract, root)
+        if relative not in base_paths and not any(n == relative for _, n in used):
+            new[relative] = load(contract)
+
+    def compatible(old, candidate):
+        try:
+            return version_rule(old, candidate)[1] is None
+        except (ValueError, TypeError):
+            return False
+
+    taken = {}  # successor path -> removed path (augmenting-path matching, order independent)
+
+    def assign(path, seen):
+        for successor, doc in sorted(new.items()):
+            if successor in seen or not compatible(gone[path], doc):
+                continue
+            seen.add(successor)
+            if successor not in taken or assign(taken[successor], seen):
+                taken[successor] = path
+                return True
+        return False
+
+    return [f"FAIL: {path}: API contract removed: expected the file to stay, or a compatible "
+            f"successor at a new path (version rule against {at}:{path}); actual: no contract at "
+            "this path and no compatible successor of its own. Removal is not supported: keep the file"
+            for path in sorted(gone) if not assign(path, set())]
+
+
 def discover(root):
     """Return ([(declared, observed, [other observed-*.json])], [errors]) for contracts/apis/.
 
@@ -594,6 +647,15 @@ def main():
         print("\n".join(lines))
         if failed and status == 0:
             status = 1
+    if args.all and args.base_ref:
+        try:
+            removed = removed_contracts(root, args.base_ref, [job[0] for job in jobs], used)
+        except (OSError, UnicodeError, ValueError, TypeError, RecursionError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            removed, status = [], 2
+        if removed:
+            print("\n".join(removed))
+            status = status or 1
     for base, new in sorted(acks - used):
         print(f"WARNING: acknowledgement {base}={new} matched no comparison", file=sys.stderr)
     if args.all and status == 0:
