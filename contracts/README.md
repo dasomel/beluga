@@ -51,12 +51,39 @@ self-test는 `tests/fixtures/data-contracts/`의 정상/누락/변조 파일과
 git 베이스(`--base-ref`, 환경변수 `CONTRACT_BASE_REF`, 기본 `origin/main`) 대비 새 컬럼은 마이너 이상,
 삭제/이름 변경/타입 변경(축소 포함, 확장도 보수적으로 파괴적)은 메이저 증가가 필요하고 버전 하향은 실패한다. 베이스에 없는 계약은 신규다.
 베이스를 찾을 수 없으면 로컬은 `SKIPPED`로 통과하고 CI(`CI`/`GITHUB_ACTIONS`)는 실패한다.
-분류 삭제/하향과 보존 삭제/단축은 버전 증가와 무관하게 거부한다. 소유자 승인 기록이 정의되어 있지 않아 우회 수단은 없다.
+분류 삭제/하향과 보존 삭제/단축은 버전 증가와 무관하게 거부한다. 예외는 아래 승인 기록이 있는 `pii` -> `internal` 하향과 일 단위 보존 단축뿐이다.
 데이터 계약은 `contracts/<name>.json`에 둔다. 베이스의 `contracts/` 아래 `.json`(`apis/`, `intake/run-record.schema.json` 제외)은 하위 디렉터리까지 모두 비교하며, 작업 트리에서 이 게이트가 읽지 않는 위치의 `.json`은 실패한다.
 
 릴리스 증적 번들의 `contracts.json`(#78)은 릴리스 커밋의 모든 계약 파일(경로, 종류, id, 버전, SHA-256)을 나열한다.
 승인·시험 여부는 주장하지 않는다. `contracts/`에는 계약, `observed-*.json`, `README.md`만 둘 수 있고 다른 파일이나
 심볼릭 링크는 `make validate`의 번들 드라이런이 실패시킨다(자세한 내용은 [개발 문서](../docs/development-ko.md)).
+
+## 정책 약화 승인 기록
+
+승인은 [`policies/contract-approvals.json`](../policies/contract-approvals.json)에, 그 약화를 담은 **같은 PR**에서 기록을 목록 끝에 추가한다.
+기록 하나는 변경 하나에만 묶인다. 아래는 형식 예시이며 실제 승인이 아니다.
+
+```json
+{"schema": "beluga-contract-approvals/v1", "approvals": [
+  {"contract": "contracts/<name>.json", "contractId": "<ODCS id>", "field": "column-classification",
+   "column": "<column>", "from": "pii", "to": "internal",
+   "approver": "<GitHub login>", "reason": "<사유>", "date": "YYYY-MM-DD"}
+]}
+```
+
+- `field`: `column-classification`(`column` 필수), `table-classification`(제품 분류, `column` 없음), `retention`(`column` 없음, `from`/`to`는 정수 일수).
+  마지막 `pii` 컬럼을 낮추면 컬럼과 테이블, 두 기록이 필요하다.
+- 승인 가능한 것은 `pii` -> `internal`과 일 단위 보존 단축뿐이다. 분류/보존 삭제, 비교 불가, 알 수 없는 분류, 이름 변경 의심, `id`나 registry 대상이 바뀐 계약은 거부된다.
+- 베이스보다 **새로 추가된** 기록만 효력이 있다. 베이스에 있는 기록은 감사 이력이며 같은 변경이 다시 생겨도 승인하지 않는다(새 기록이 필요하다).
+  기존 기록의 수정, 삭제, 재정렬, 완전히 같은 기록의 반복은 실패한다(append-only). 뒤처진 브랜치는 베이스를 병합/리베이스해야 한다.
+- 실제 변경과 일치하지 않는 새 기록, 같은 변경에 대한 새 기록 두 개, 누락/미지/중복 키, 빈 사유, 잘못된 날짜나 미래 날짜(UTC 기준), 이메일 주소, 심볼릭 링크는 실패한다. 이 게이트가 읽는 JSON(계약, 승인 파일)은 배열/객체 중첩이 32단계를 넘으면 실패한다.
+- `reason`은 글자나 숫자가 10자 이상이어야 한다(문장 부호, 공백, 보이지 않는 문자는 세지 않는다). `date`는 2026-01-01 이후, UTC 오늘 이전이다.
+- 승인한 변경을 되돌릴 때는 **기록을 남긴다**. 단순 `git revert`는 기록까지 지워 실패한다. `git revert -n <커밋>` 뒤
+  `git checkout HEAD -- policies/contract-approvals.json`으로 파일을 복원하고, 계약 `version`은 낮추지 않는다.
+- main에 승인 기록이 추가된 뒤에는 그 기록이 없는 이전 릴리스 태그의 검증 재실행이 실패한다. 대신 할 일은 [RELEASING-ko.md](../RELEASING-ko.md) 참고.
+- `approver`는 GitHub 로그인이며 형식만 검사한다. 저장소에는 CODEOWNERS가 없고 계약 `owner`는 팀 이름일 수 있어 목록 대조는 하지 않는다.
+  **이 기록은 절차적 통제이지 신원 증명이 아니다.** 승인자가 실제로 승인했는지는 PR 리뷰가 확인한다.
+- 적용된 승인은 출력과 호환성 보고서의 `approvedPolicyChanges`에 기록 경로(`...#/approvals/<n>`)로 표시된다.
 
 계약 변경은 버전을 올리고 Git/PR 리뷰에 근거를 남긴다. 스키마 변경의 버전 증가는 위 베이스 호환성
 검사가 강제하지만 승인 자체는 강제하지 않는다. DDL과 계약을 동시에 변경하면 DDL 드리프트 검사는

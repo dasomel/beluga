@@ -22,6 +22,11 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- **lake:** a data contract classification downgrade (`pii` to `internal`) or a shortened day retention is now accepted
+  only with an approval record (approver, reason, date) added in the same change to `policies/contract-approvals.json`
+  (#91). A record binds one contract, field, column and old/new value; records already on the base authorise nothing and
+  are append-only, and an unmatched or malformed record fails. It is a procedural control, not proof of identity: the PR
+  review verifies the approver. No approval is recorded and no contract or policy value changed. Static only.
 - **analytics:** the `admins` group, and only it, may view and kill other users' Trino queries (#14, owner decision 2026-12-23): a `queryOwnerGrants` declaration in `policies/catalog.yaml` compiles to one OPA rule. **Permission expansion:** query text, literals included, becomes visible to admins. No system table, system information, impersonation or procedure access. Verified with OPA and a local Trino 484; not on a live cluster.
 - **gitops:** alerts for the two CNPG clusters (#5, D-ALERT-37): database down or pod gone, base backup failed, older
   than 26h, never completed, and plugin backup metrics missing. The `cnpg` scrape job keeps three more series. Static

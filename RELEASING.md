@@ -54,6 +54,11 @@ remains the single source of truth regardless of repository tags.
    tag a newer `main` commit instead), wait for it to succeed, then tag or re-run `Release`. Once a
    release is published, re-running SAST for its commit changes the recorded run attempt, so a
    later re-run of `Release` builds a different bundle and its publish check refuses it.
+   Also, `make validate` compares data contracts with the current `origin/main`. Once `main` has gained a
+   contract approval record (`policies/contract-approvals.json`, #91) that an older tag does not contain,
+   re-running `Release` for that tag fails as "append-only". Do not edit or remove the record: tag a newer
+   `main` commit as the next version. To only check the old commit locally, run
+   `make validate CONTRACT_BASE_REF=HEAD` on it (this compares nothing with a base and publishes nothing).
 7. If the release changes deployed component versions, re-run
    `bash scripts/generate-sbom.sh` against a live cluster and archive the output
    alongside the release notes (see [NOTICE](NOTICE) for the SBOM process).

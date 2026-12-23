@@ -33,18 +33,27 @@ Related: [`medallion-architecture.md`](medallion-architecture.md) (section 5.1 s
 
 Evidence levels: the contract gate and its tests are static (`make validate`). The dbt contract rejection is proven only by an offline DuckDB build (`make dbt-check`; locally run with the pinned dbt-core 1.12.8/dbt-duckdb 1.11.1/dbt-trino 1.12.0 on Python 3.11, not the hashed 3.12 lock; CI runs the hashed lock). **Live Trino enforcement is unproven**: the Airflow DAG runs the pinned `beluga-dbt` image, which still holds the previous dbt project, so live builds keep running without the contract until an owner-approved image rebuild and digest bump (`VERSIONS.md`, DAG pin), followed by a live `tests/27-dbt-medallion.sh` run. dbt-trino's type comparison against Iceberg types has not been observed. With `contract.enforced`, dbt-trino 1.12.0 builds the table as a typed `CREATE TABLE` plus `INSERT` on the `__dbt_tmp` relation instead of one CTAS (with the default `on_table_exists=rename` the live Gold table is only swapped after success), a different Iceberg write pattern from D-DBT-7 that is unproven live. On Trino the contract type check compares base type names only (`data_type_code_to_name` drops the parameters), so a DECIMAL precision or scale change is caught by the CI contract gate, not by dbt-trino at runtime.
 
-Still open: SLA weakening other than retention (freshness), an owner approval record for policy-breaking changes, nullable/`required`/key changes (not in the profile), catalog (OpenMetadata) and lineage visibility, quality/SLA validation, AsyncAPI references, live (Trino) publication gate evidence and a live-schema comparison, approval/status-lifecycle checks, and freshness equality.
+Still open: SLA weakening other than retention (freshness), nullable/`required`/key changes (not in the profile), catalog (OpenMetadata) and lineage visibility, quality/SLA validation, AsyncAPI references, live (Trino) publication gate evidence and a live-schema comparison, approval/status-lifecycle checks, and freshness equality.
 
-## Implemented in this slice (#91): policy-breaking changes are rejected
+## Implemented in this slice (#91): policy-breaking changes are rejected unless approved
 
-`scripts/ci/check-data-contracts.py` also compares classification and retention with every base contract that has the same `id` or the same `beluga.registry` target, so a new id, a swapped id or a re-created file does not avoid it. It rejects, **whatever the version bump**:
+`scripts/ci/check-data-contracts.py` also compares classification and retention with every base contract that has the same `id` or the same `beluga.registry` target, so a new id, a swapped id or a re-created file does not avoid it. It rejects, **whatever the version bump** (two cases can be approved, see below):
 
 - a column classification removed or lowered (the only accepted change is `internal` to `pii`; unknown classes fail closed);
 - the product classification lowered, including by dropping the last `pii` column;
 - a `pii` column removed while a column with a lower classification is added (a rename cannot be told apart, so it fails closed). Removing a `pii` column with no such addition, while another `pii` column remains, follows the normal breaking-change rule;
 - retention removed or shortened. Only integer values with unit `d` and otherwise identical entries are compared; any other difference (another unit such as years, an added `element` or `driver`) is "not comparable" and fails unless the entry is unchanged.
 
-**Open owner decision.** Section 4.3 requires a recorded owner approval, but no record format or place is defined, and the gate has no bypass: such a change cannot merge through this check until the owner defines one.
+**Approval record (owner decision 2026-12-23).** A classification downgrade `pii` to `internal` or a shortened day retention is accepted only with a record in [`policies/contract-approvals.json`](../policies/contract-approvals.json) added in the same PR, stating approver, reason and date. The format and an example are in [`contracts/README.md`](../contracts/README.md).
+
+- One record binds one change: contract path and `id`, `field` (`column-classification` with `column`, `table-classification`, or `retention`), and the exact `from` and `to`. Lowering the last `pii` column therefore needs a column record and a table record.
+- Only records that are new against the base authorise anything. Records on the base are audit history: they are append-only (editing, deleting or reordering one fails) and never authorise a later repeat of the same change. A new record that matches no actual change fails.
+- Not approvable: removed or non-comparable retention or classification, unknown classes, a possible rename, and a contract whose `id` or registry target differs from the base one (swapped, new or re-created).
+- **Reverting an approved change must keep its record.** A plain `git revert` removes it and fails: use `git revert -n <commit>`, then `git checkout HEAD -- policies/contract-approvals.json`, and do not lower the contract `version`.
+- After the base gains a record, a validation run of an older release tag (which lacks it) fails; see [RELEASING.md](../RELEASING.md) for what to do instead.
+- Records are strict (exact keys, a reason with at least 10 letters or digits, punctuation, spaces and invisible characters not counted, a real date from 2026-01-01 up to today in UTC, GitHub login, no email address). `approver` is not matched against a list: the repository has no CODEOWNERS and a contract `owner` may be a team name. **This is a procedural control, not proof of identity**: the PR review is what verifies the approver.
+- JSON this gate reads (contracts and the approvals file) may nest arrays and objects at most 32 levels deep.
+- The compatibility report lists applied records under `approvedPolicyChanges` with their path.
 
 Limits (static only): tables without a contract are not covered; a downgrade split over two merged changes (remove the column, add it again under another name) or moved to a product with both a new `id` and a new registry target is not linked; a run whose base is the head itself (a push to `main`) compares nothing; renames that reuse an existing column name are not detected.
 
@@ -59,7 +68,7 @@ Limits (static only): tables without a contract are not covered; a downgrade spl
 | Quality/SLA expectations are validated against the contract | 4.4 | Open (quality runs as dbt tests, not from the contract) |
 | Contract metadata visible from the catalog and linked to lineage | 4.5 | Open |
 | API/event/data contracts related without duplicating incompatible definitions | 4.7 | Partial (repo links only; no applicable link yet) |
-| Contract history and approvals are auditable | 4.8 | Partial (Git/PR history; no approval check) |
+| Contract history and approvals are auditable | 4.8 | Partial (Git/PR history; approval records for policy weakening only) |
 
 Correction to the issue's reference: the link `github.com/datacontract/datacontract-specification` is the **Data Contract Specification**, whose README states it is deprecated with the release of ODCS v3.1.0 (support stated to continue through the end of 2026) [S1]. The Open Data Contract Standard is maintained at `github.com/bitol-io/open-data-contract-standard` [S2].
 
@@ -214,7 +223,7 @@ Git history plus pull-request review is the audit trail; `status` follows `draft
 4. Partial: the compatibility report is generated (`target/contract-compat.json`); no documentation page, not uploaded as a CI artifact.
 5. Partial: `gold_shop.daily_revenue` has an enforced dbt contract, so `dbt build` fails before creating Gold on drift (offline DuckDB proven). Live: needs the dbt image rebuild and digest bump, then `tests/27`. A live Iceberg schema comparison is not built.
 6. OpenMetadata link of contract metadata (when enabled). Test: contract id/version visible on the table.
-7. Status lifecycle and approval check in CI. Test: `active` edit without version bump fails.
+7. Partial: approval records for classification downgrade and shortened retention are checked in CI. Open: status lifecycle. Test: `active` edit without version bump fails.
 
 ## Sources
 

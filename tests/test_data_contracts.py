@@ -7,6 +7,7 @@ import json
 import os
 import re
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,13 +18,16 @@ ROOT = Path(__file__).resolve().parents[1]
 CHECKER = ROOT / "scripts/ci/check-data-contracts.py"
 GATE = runpy.run_path(str(CHECKER))
 FIXTURES = ROOT / "tests/fixtures/data-contracts"
+# Inputs that tests edit or assert values of: a frozen copy, so an approved change of a live contract or
+# registry value cannot break the suite. The live files are checked by the gate run and by the *live* tests.
+FROZEN = FIXTURES / "frozen"
 CONTRACT = Path("contracts/lake.events_enriched.json")
 DDL = Path("gitops/charts/beluga-data/files/flink-sql/events_sessionization.sql")
 GOLD = Path("contracts/gold_shop.daily_revenue.json")
 DBT_SCHEMA = Path("dbt/models/schema.yml")
 GOLD_SQL = Path("dbt/models/gold/daily_revenue.sql")
-SQL = (ROOT / DDL).read_text(encoding="utf-8")
-SCHEMA_YML = (ROOT / DBT_SCHEMA).read_text(encoding="utf-8")
+SQL = (FROZEN / DDL).read_text(encoding="utf-8")
+SCHEMA_YML = (FROZEN / DBT_SCHEMA).read_text(encoding="utf-8")
 
 
 class DataContractsTest(unittest.TestCase):
@@ -32,7 +36,8 @@ class DataContractsTest(unittest.TestCase):
 
     def test_good_and_repository_contract(self):
         GATE["validate"](self.good, SQL)
-        GATE["validate"](GATE["load_contract"](ROOT / CONTRACT), SQL)
+        for live in (CONTRACT, GOLD):
+            GATE["validate"](GATE["load_contract"](ROOT / live))
 
     def test_bad_fixtures(self):
         for name, message in (("missing-id.json", "contract.id"),
@@ -96,7 +101,7 @@ class DataContractsTest(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stderr)
 
 
-REGISTRY_TEXT = (ROOT / GATE["REGISTRY"]).read_text(encoding="utf-8")
+REGISTRY_TEXT = (FROZEN / GATE["REGISTRY"]).read_text(encoding="utf-8")
 
 
 def bumped(contract, version, mutate=None):
@@ -115,7 +120,9 @@ class RegistryAndLinkTest(unittest.TestCase):
         GATE["check_registry"](self.good, REGISTRY_TEXT, "good")
 
     def test_registry_mismatches_name_the_reason(self):
-        GATE["check_registry"](GATE["load_contract"](ROOT / CONTRACT), REGISTRY_TEXT, "repo")
+        live_registry = (ROOT / GATE["REGISTRY"]).read_text(encoding="utf-8")
+        for live in (CONTRACT, GOLD):
+            GATE["check_registry"](GATE["load_contract"](ROOT / live), live_registry, "repo")
         with self.assertRaisesRegex(ValueError, "owner mismatch"):
             GATE["check_registry"](GATE["load_contract"](FIXTURES / "registry-owner-mismatch.json"), REGISTRY_TEXT, "x")
         cases = {
@@ -263,7 +270,7 @@ class BaseRefCliTest(unittest.TestCase):
         repo = Path(directory)
         for rel in (DDL, GATE["REGISTRY"], Path("contracts/apis/mock-rest/openapi.json")):
             (repo / rel).parent.mkdir(parents=True, exist_ok=True)
-            (repo / rel).write_bytes((ROOT / rel).read_bytes())
+            (repo / rel).write_bytes((FROZEN / rel).read_bytes())
         (repo / "contracts").mkdir(exist_ok=True)
         if base_contract is not None:
             (repo / CONTRACT).write_text(json.dumps(base_contract), encoding="utf-8")
@@ -283,13 +290,13 @@ class BaseRefCliTest(unittest.TestCase):
     def test_new_contract_passes(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = self.make_repo(directory, None)
-            (repo / CONTRACT).write_bytes((ROOT / CONTRACT).read_bytes())
+            (repo / CONTRACT).write_bytes((FROZEN / CONTRACT).read_bytes())
             result = self.run_checker(repo, "--base-ref", "main", ci=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("new contract (id absent on main)", result.stdout)
 
     def test_unchanged_and_bad_bump_through_git_base(self):
-        good = GATE["load_contract"](ROOT / CONTRACT)
+        good = GATE["load_contract"](FROZEN / CONTRACT)
         with tempfile.TemporaryDirectory() as directory:
             repo = self.make_repo(directory, good)
             result = self.run_checker(repo, "--base-ref", "main", ci=True)
@@ -318,7 +325,7 @@ class BaseRefCliTest(unittest.TestCase):
             self.assertIn("breaking vs main", result.stdout)
 
     def test_base_unavailable_skips_locally_and_fails_in_ci(self):
-        good = GATE["load_contract"](ROOT / CONTRACT)
+        good = GATE["load_contract"](FROZEN / CONTRACT)
         with tempfile.TemporaryDirectory() as directory:
             repo = self.make_repo(directory, good)
             local = self.run_checker(repo, "--base-ref", "does-not-exist")
@@ -331,7 +338,7 @@ class BaseRefCliTest(unittest.TestCase):
             plain = Path(directory)  # not a git repository at all
             for rel in (DDL, GATE["REGISTRY"], CONTRACT):
                 (plain / rel).parent.mkdir(parents=True, exist_ok=True)
-                (plain / rel).write_bytes((ROOT / rel).read_bytes())
+                (plain / rel).write_bytes((FROZEN / rel).read_bytes())
             self.assertEqual(self.run_checker(plain).returncode, 0)
             self.assertEqual(self.run_checker(plain, ci=True).returncode, 1)
 
@@ -346,7 +353,7 @@ class PolicyBreakingTest(unittest.TestCase):
     run_checker = BaseRefCliTest.run_checker
 
     def edit(self, repo, classes, days=90, version="1.0.0", rename=(), drop=(), change=None, registry=True):
-        contract = copy.deepcopy(GATE["load_contract"](ROOT / CONTRACT))
+        contract = copy.deepcopy(GATE["load_contract"](FROZEN / CONTRACT))
         contract["version"] = version
         contract["slaProperties"][0]["value"] = days
         props = contract["schema"][0]["properties"]
@@ -358,8 +365,8 @@ class PolicyBreakingTest(unittest.TestCase):
         if change:
             change(contract)
         (repo / CONTRACT).write_text(json.dumps(contract), encoding="utf-8")
-        ddl = (ROOT / DDL).read_text(encoding="utf-8")
-        text = (ROOT / GATE["REGISTRY"]).read_text(encoding="utf-8")
+        ddl = (FROZEN / DDL).read_text(encoding="utf-8")
+        text = (FROZEN / GATE["REGISTRY"]).read_text(encoding="utf-8")
         head, block = text.split(self.TABLE)
         block, tail = block.split("\n  # D-PII-3", 1)
         table = "pii" if any(p.get("classification") == "pii" for p in props) else "internal"
@@ -380,7 +387,7 @@ class PolicyBreakingTest(unittest.TestCase):
 
     def check(self, base=None, **head):
         with tempfile.TemporaryDirectory() as directory:
-            repo = self.make_repo(directory, GATE["load_contract"](ROOT / CONTRACT))
+            repo = self.make_repo(directory, GATE["load_contract"](FROZEN / CONTRACT))
             self.edit(repo, **{"classes": self.BASE, **(base or {})})
             self.run_git(repo, "commit", "-q", "--allow-empty", "-am", "classified base")
             self.edit(repo, **{"classes": self.BASE, **head})
@@ -446,7 +453,7 @@ class PolicyBreakingTest(unittest.TestCase):
             contract["id"] = "00000000-0000-0000-0000-000000000000"
         self.assert_rejected(self.check(classes={}, change=new_id), "policy-breaking", "lowered", "deletion")
         with tempfile.TemporaryDirectory() as directory:
-            repo = self.make_repo(directory, GATE["load_contract"](ROOT / CONTRACT))
+            repo = self.make_repo(directory, GATE["load_contract"](FROZEN / CONTRACT))
             self.edit(repo, self.BASE)
             self.run_git(repo, "commit", "-q", "-am", "classified base")
             self.edit(repo, {}, change=new_id)
@@ -461,7 +468,7 @@ class PolicyBreakingTest(unittest.TestCase):
             self.assertTrue(any(e.get("policyBreaking") and e["result"] == "fail" for e in report["contracts"]))
 
     def test_missing_classification_and_retention_are_named(self):
-        base = GATE["load_contract"](ROOT / CONTRACT)
+        base = GATE["load_contract"](FROZEN / CONTRACT)
         head = copy.deepcopy(base)
         del head["schema"][0]["properties"][0]["classification"]
         del head["slaProperties"]
@@ -505,7 +512,7 @@ class PolicyBreakingTest(unittest.TestCase):
     def test_unread_head_json_fails(self):
         for name in ("contracts/sub/x.json", "contracts/intake/x.json", "contracts/X.JSON"):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
-                repo = self.make_repo(directory, GATE["load_contract"](ROOT / CONTRACT))
+                repo = self.make_repo(directory, GATE["load_contract"](FROZEN / CONTRACT))
                 (repo / name).parent.mkdir(parents=True, exist_ok=True)
                 (repo / name).write_text("{}", encoding="utf-8")
                 self.run_git(repo, "add", "-A")
@@ -517,7 +524,7 @@ class PolicyBreakingTest(unittest.TestCase):
                                        (b"contracts/latin.json", b"\xff", "contracts/latin.json"),
                                        (b"contracts/broken.json", b"{", "contracts/broken.json")):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
-                repo = self.make_repo(directory, GATE["load_contract"](ROOT / CONTRACT))
+                repo = self.make_repo(directory, GATE["load_contract"](FROZEN / CONTRACT))
                 blob = subprocess.run(["git", "-C", str(repo), "hash-object", "-w", "--stdin"], input=content,
                                       capture_output=True, check=True).stdout.strip()
                 # Through the index only: macOS cannot create a non-UTF-8 file name.
@@ -528,7 +535,7 @@ class PolicyBreakingTest(unittest.TestCase):
                 self.assert_rejected(self.run_repository(repo), message)
 
     def test_same_id_is_linked_without_a_shared_registry_target(self):
-        base = GATE["load_contract"](ROOT / CONTRACT)
+        base = GATE["load_contract"](FROZEN / CONTRACT)
         base["schema"][0]["properties"][0]["classification"] = "pii"
         head = copy.deepcopy(base)
         head["schema"][0]["properties"][0]["classification"] = "internal"
@@ -539,7 +546,7 @@ class PolicyBreakingTest(unittest.TestCase):
         self.assertIn("lowered pii -> internal", errors[0])
 
     def test_non_day_retention_never_compares(self):
-        base = GATE["load_contract"](ROOT / CONTRACT)
+        base = GATE["load_contract"](FROZEN / CONTRACT)
         base["slaProperties"][0].update(value=1, unit="y")
         head = copy.deepcopy(base)
         head["slaProperties"][0]["value"] = 2
@@ -547,7 +554,7 @@ class PolicyBreakingTest(unittest.TestCase):
         self.assertIn("retention not comparable (only integer day values compare)", reasons)
 
     def test_retention_message_names_differing_properties(self):
-        base = GATE["load_contract"](ROOT / CONTRACT)
+        base = GATE["load_contract"](FROZEN / CONTRACT)
         head = copy.deepcopy(base)
         head["slaProperties"][0]["description"] = "kept for audit"
         reasons = "; ".join(GATE["policy_breaking"](base, head))
@@ -579,11 +586,281 @@ class PolicyBreakingTest(unittest.TestCase):
             self.assertTrue(entry["policyBreaking"])
 
 
+class ApprovalTest(unittest.TestCase):
+    """A downgrade or shortened retention passes only with an approval record added in the same change."""
+
+    BASE = PolicyBreakingTest.BASE
+    TABLE = PolicyBreakingTest.TABLE
+    run_git = BaseRefCliTest.run_git
+    make_repo = BaseRefCliTest.make_repo
+    edit = PolicyBreakingTest.edit
+    run_repository = PolicyBreakingTest.run_repository
+    assert_rejected = PolicyBreakingTest.assert_rejected
+    assert_passes = PolicyBreakingTest.assert_passes
+    ID = json.loads((FROZEN / CONTRACT).read_text(encoding="utf-8"))["id"]
+
+    def record(self, field, old, new, column=None, **extra):
+        record = {"contract": CONTRACT.as_posix(), "contractId": self.ID, "field": field, "from": old, "to": new,
+                  "approver": "octo-cat", "reason": "user_id is now a random token", "date": "2026-01-05"}
+        if column:
+            record["column"] = column
+        return {**record, **extra}
+
+    def downgrade(self):
+        """The two approvals that lowering the only pii column needs."""
+        return [self.record("column-classification", "pii", "internal", "user_id"),
+                self.record("table-classification", "pii", "internal")]
+
+    def write(self, repo, records):
+        path = repo / GATE["APPROVALS"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        text = records if isinstance(records, str) else json.dumps(
+            {"schema": GATE["APPROVALS_SCHEMA"], "approvals": records})
+        path.write_text(text, encoding="utf-8")
+
+    def run_case(self, records=(), base_records=None, base=None, after=None, report=False, **head):
+        """records None deletes the file at head; base_records None means no file at the base."""
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.make_repo(directory, GATE["load_contract"](FROZEN / CONTRACT))
+            self.edit(repo, **{"classes": self.BASE, **(base or {})})
+            if base_records is not None:
+                self.write(repo, base_records)
+            self.run_git(repo, "add", "-A")
+            self.run_git(repo, "commit", "-q", "--allow-empty", "-m", "base")
+            self.edit(repo, **{"classes": self.BASE, **head})
+            if records is None:
+                (repo / GATE["APPROVALS"]).unlink()
+            elif records != ():
+                self.write(repo, records)
+            if after:
+                after(repo)
+            self.run_git(repo, "add", "-A")
+            self.run_git(repo, "commit", "-q", "--allow-empty", "-m", "head")
+            result = self.run_repository(repo)
+            if report:
+                return result, json.loads((repo / GATE["REPORT"]).read_text(encoding="utf-8"))
+            return result
+
+    def test_live_approvals_file_is_valid(self):
+        self.assertTrue((ROOT / GATE["APPROVALS"]).is_file())
+        GATE["head_approvals"](ROOT)  # raises on anything invalid; records may exist
+
+    def test_approved_downgrade_passes_and_is_reported(self):
+        result, report = self.run_case(self.downgrade(), classes={}, report=True)
+        self.assert_passes(result)
+        self.assertIn("policies/contract-approvals.json#/approvals/0", result.stdout)
+        entry = next(e for e in report["contracts"] if e["path"] == CONTRACT.as_posix())
+        self.assertEqual((entry["result"], entry["policyBreaking"]), ("pass", []))
+        self.assertEqual([(a["approval"], a["approver"]) for a in entry["approvedPolicyChanges"]],
+                         [(f"policies/contract-approvals.json#/approvals/{i}", "octo-cat") for i in (0, 1)])
+
+    def test_approved_retention_passes(self):
+        self.assert_passes(self.run_case([self.record("retention", 90, 30)], days=30))
+
+    def test_approval_appended_after_history(self):
+        old = [self.record("retention", 365, 90, date="2026-01-01")]
+        self.assert_passes(self.run_case(old + [self.record("retention", 90, 30)], base_records=old, days=30))
+
+    def test_every_weakening_needs_its_own_record(self):
+        for kept, missing in ((0, "product classification lowered"), (1, "column user_id classification lowered")):
+            with self.subTest(kept=kept):
+                self.assert_rejected(self.run_case([self.downgrade()[kept]], classes={}), "policy-breaking", missing)
+        self.assert_rejected(self.run_case(self.downgrade(), classes={}, days=30), "retention shortened 90d -> 30d")
+
+    def test_wrong_value_column_or_contract(self):
+        for name, wrong in (("value", {"to": 7}), ("old value", {"from": 365}),
+                            ("path", {"contract": "contracts/other.json"}),
+                            ("id", {"contractId": "00000000-0000-0000-0000-000000000000"})):
+            with self.subTest(name=name):
+                self.assert_rejected(self.run_case([{**self.record("retention", 90, 30), **wrong}], days=30),
+                                     "retention shortened 90d -> 30d", "matches no policy-breaking change")
+        wrong_column = [self.record("column-classification", "pii", "internal", "window_start"), self.downgrade()[1]]
+        self.assert_rejected(self.run_case(wrong_column, classes={}),
+                             "column user_id classification lowered", "matches no policy-breaking change")
+
+    def test_record_from_base_authorises_nothing(self):
+        old = self.downgrade()
+        # pii -> internal was approved once, the column went back to pii, and is now lowered again.
+        self.assert_rejected(self.run_case(base_records=old, classes={}), "policy-breaking", "user_id")
+        self.assert_rejected(self.run_case(old, base_records=old, classes={}), "policy-breaking", "user_id")
+        self.assert_rejected(self.run_case(old + old, base_records=old, classes={}), "duplicate")
+        again = old + [{**r, "date": "2026-02-02", "reason": "approved again"} for r in old]
+        self.assert_passes(self.run_case(again, base_records=old, classes={}))
+
+    def test_history_is_append_only(self):
+        first, second = self.record("retention", 365, 90), self.record("retention", 180, 90)
+        for name, head in (("edited", [{**first, "reason": "rewritten later"}, second]), ("removed", [first]),
+                           ("reordered", [second, first]), ("file deleted", None),
+                           ("replaced", [first, self.record("retention", 90, 30)])):
+            with self.subTest(name=name):
+                result = self.run_case(head, base_records=[first, second])
+                self.assert_rejected(result, "append-only", "keep the record", "RELEASING.md")
+
+    def test_unused_approval_fails(self):
+        self.assert_rejected(self.run_case([self.record("retention", 90, 30)]), "matches no policy-breaking change")
+
+    def test_two_records_for_one_change(self):
+        record = self.record("retention", 90, 30)
+        self.assert_rejected(self.run_case([record, {**record, "reason": "a second reason"}], days=30), "more than one")
+
+    def test_only_downgrade_and_shortened_retention_are_approvable(self):
+        removed = self.run_case([self.record("retention", 90, 30)],
+                                change=lambda c: c.pop("slaProperties"))
+        self.assert_rejected(removed, "retention")
+        renamed = self.run_case(self.downgrade(), version="2.0.0", rename=(("user_id", "visitor_id"),))
+        self.assert_rejected(renamed, "possible rename")
+        self.assert_rejected(self.run_case(self.downgrade(), classes={"user_id": "public"}), "public")
+
+    def test_swapped_or_new_identity_is_not_approvable(self):
+        other = "00000000-0000-0000-0000-000000000000"
+
+        def new_id(contract):
+            contract["id"] = other
+        records = [{**r, "contractId": other} for r in self.downgrade()]
+        self.assert_rejected(self.run_case(records, classes={}, change=new_id),
+                             "policy-breaking", "lowered", "matches no policy-breaking change")
+
+        def recreated(repo):
+            (repo / CONTRACT).rename(repo / "contracts/recreated.json")
+        moved = [{**r, "contract": "contracts/recreated.json", "contractId": other} for r in self.downgrade()]
+        self.assert_rejected(self.run_case(moved, classes={}, change=new_id, after=recreated),
+                             "policy-breaking", "lowered")
+
+    def test_retargeted_registry_is_not_approvable(self):
+        base = GATE["load_contract"](FROZEN / CONTRACT)
+        base["slaProperties"][0]["value"] = 90
+        head = copy.deepcopy(base)
+        head["slaProperties"][0]["value"] = 30
+        head["customProperties"] = [{"property": "beluga.registry",
+                                     "value": "policies/data-standards.yaml#iceberg.lake.other"}]
+        record = self.record("retention", 90, 30)
+        errors = GATE["policy_violations"](CONTRACT.as_posix(), head, "main", [(CONTRACT.as_posix(), base)],
+                                           {GATE["approval_binding"](record): (0, record)}, [])
+        self.assertEqual(len(errors), 1)
+
+    def test_malformed_records_fail_closed(self):
+        good = self.record("retention", 90, 30)
+        column = self.record("column-classification", "pii", "internal", "user_id")
+        cases = [{k: v for k, v in good.items() if k != key} for key in good]
+        cases += [{**good, **bad} for bad in (
+            {"extra": "x"}, {"column": "user_id"}, {"reason": " "}, {"reason": 1}, {"date": "2999-01-01"},
+            {"date": "2026-02-30"}, {"date": "20260105"}, {"date": "2026-01-05T00:00"}, {"approver": "a@b.example"},
+            {"approver": "-x"}, {"approver": "x--y"}, {"approver": ""}, {"reason": "ask a@b.example"},
+            {"field": "owner"}, {"field": ["retention"]}, {"from": "90"}, {"to": True}, {"to": 30.0},
+            {"from": 30, "to": 90}, {"to": -1}, {"contract": "policies/x.json"},
+            {"reason": "."}, {"reason": "too short"}, {"reason": "\u200b" * 20}, {"reason": "\u3164" * 20},
+            {"reason": ". - ! ? " * 5}, {"date": "0001-01-01"}, {"date": "2025-12-31"}, {"contract": "contracts/a/../x.json"},
+            {"contractId": "a b"})]
+        cases += [{k: v for k, v in column.items() if k != "column"}, {**column, "column": "User Id"},
+                  {**column, "from": "internal", "to": "pii"}, {**column, "to": "public"}, "record", None]
+        for case in cases:
+            with self.subTest(case=case), self.assertRaisesRegex(ValueError, "contract-approvals.json"):
+                GATE["load_approvals"](json.dumps({"schema": GATE["APPROVALS_SCHEMA"], "approvals": [case]}), "head")
+        duplicate_key = '{"schema": "%s", "approvals": [], "approvals": []}' % GATE["APPROVALS_SCHEMA"]
+        for text in (duplicate_key, "[]", "{", '{"approvals": []}', '{"schema": "v0", "approvals": []}',
+                     '{"schema": "%s", "approvals": {}}' % GATE["APPROVALS_SCHEMA"],
+                     '{"schema": "%s", "approvals": [], "x": 1}' % GATE["APPROVALS_SCHEMA"]):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, "contract-approvals.json"):
+                GATE["load_approvals"](text, "head")
+        self.assert_rejected(self.run_case([{**good, "date": "2999-01-01"}], days=30), "date", "future")
+        self.assert_rejected(self.run_case("{"), "contract-approvals.json")
+
+    def test_malformed_base_file_fails(self):
+        self.assert_rejected(self.run_case([], base_records="{"), "base HEAD~1", "contract-approvals.json")
+
+    def test_meaningful_reason_and_first_day_are_accepted(self):
+        for extra in ({"reason": "\ubcf4\uc874 \uae30\uac04\uc744 \uc904\uc774\uae30\ub85c \ud569\uc758"}, {"date": "2026-01-01"}):
+            with self.subTest(extra=extra):
+                GATE["check_approval"](self.record("retention", 90, 30, **extra), "x")
+
+    def test_deeply_nested_json_fails_without_traceback(self):
+        deep = "[" * 100000 + "]" * 100000
+        document = '{"schema": "%s", "approvals": %s}' % (GATE["APPROVALS_SCHEMA"], deep)
+        for records in (document, deep):
+            result = self.run_case(records)
+            self.assert_rejected(result, "contract-approvals.json", "nested too deeply")
+            self.assertNotIn("Traceback", result.stderr)
+        result = self.run_case(after=lambda repo: (repo / CONTRACT).write_text(deep, encoding="utf-8"))
+        self.assert_rejected(result, CONTRACT.as_posix(), "nested too deeply")
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_nesting_limit_is_explicit(self):
+        limit = GATE["MAX_JSON_DEPTH"]
+        self.assertEqual(limit, 32)
+        for opening, closing in (("[", "]"), ('{"a":', "}")):
+            with self.subTest(opening=opening):
+                GATE["parse_json"](opening * limit + "0" + closing * limit)
+                with self.assertRaisesRegex(ValueError, "nested too deeply"):
+                    GATE["parse_json"](opening * (limit + 1) + "0" + closing * (limit + 1))
+        # Siblings do not add depth; brackets in strings, after escapes too, are not nesting.
+        GATE["parse_json"]("[" + ",".join(["[]"] * 100) + "]")
+        for text in ("[" * 100, '\\"' + "{" * 100, "\\\\", "]" * 100 + "[" * 100):
+            GATE["parse_json"](json.dumps([text, text]))
+
+    def test_moved_contract_is_approved_at_its_new_path(self):
+        moved = "contracts/events.json"
+
+        def move(repo):
+            (repo / CONTRACT).rename(repo / moved)
+        record = self.record("retention", 90, 30)
+        self.assert_passes(self.run_case([{**record, "contract": moved}], days=30, after=move))
+        self.assert_rejected(self.run_case([record], days=30, after=move),
+                             "retention shortened 90d -> 30d", "matches no policy-breaking change")
+
+    def test_base_listing_error_fails(self):
+        with self.assertRaisesRegex(ValueError, "base no-such-ref: cannot list policies/contract-approvals.json"):
+            GATE["base_approvals"](ROOT, "no-such-ref")
+
+    def test_approved_changes_of_both_products_pass_the_whole_gate(self):
+        """The two real-style changes, end to end: the CLI over both contracts, with and without records."""
+        gold = json.loads((FROZEN / GOLD).read_text(encoding="utf-8"))
+        records = [self.record("retention", 90, 30),
+                   self.record("retention", 365, 180, contract=GOLD.as_posix(), contractId=gold["id"])]
+
+        def shorten(repo, text, approvals):
+            table = "  - id: iceberg." + text
+            registry = repo / GATE["REGISTRY"]
+            head, tail = registry.read_text(encoding="utf-8").split(table)
+            old, new = ("P90D", "P30D") if text.startswith("lake") else ("P365D", "P180D")
+            registry.write_text(head + table + tail.replace(f"retention: {old}", f"retention: {new}", 1),
+                                encoding="utf-8")
+            path = repo / (CONTRACT if text.startswith("lake") else GOLD)
+            contract = json.loads(path.read_text(encoding="utf-8"))
+            contract["slaProperties"][0]["value"] = int(new[1:-1])
+            path.write_text(json.dumps(contract), encoding="utf-8")
+            if approvals:
+                self.write(repo, approvals)
+
+        for approvals in (records, []):
+            with self.subTest(records=len(approvals)), tempfile.TemporaryDirectory() as directory:
+                repo = Path(directory)
+                shutil.copytree(FROZEN, repo, dirs_exist_ok=True)
+                self.run_git(repo, "init", "-q", "-b", "main")
+                self.run_git(repo, "add", "-A")
+                self.run_git(repo, "commit", "-q", "-m", "base")
+                for table in ("lake.events_enriched", "gold_shop.daily_revenue"):
+                    shorten(repo, table, approvals)
+                self.run_git(repo, "add", "-A")
+                self.run_git(repo, "commit", "-q", "-m", "head")
+                result = self.run_repository(repo)
+                if approvals:
+                    self.assert_passes(result)
+                    self.assertEqual(result.stdout.count("approved policy change"), 2)
+                else:
+                    self.assert_rejected(result, "90d -> 30d", "365d -> 180d")
+
+    def test_symlinked_file_fails(self):
+        def link(repo):
+            (repo / GATE["APPROVALS"]).rename(repo / "elsewhere.json")
+            (repo / GATE["APPROVALS"]).symlink_to(repo / "elsewhere.json")
+        self.assert_rejected(self.run_case([], after=link), "symlink")
+
+
 class GoldDbtContractTest(unittest.TestCase):
     """gold_shop.daily_revenue: schema source is the enforced dbt model contract in schema.yml."""
 
     def setUp(self):
-        self.gold = GATE["load_contract"](ROOT / GOLD)
+        self.gold = GATE["load_contract"](FROZEN / GOLD)
 
     def test_real_contract_matches_schema_yml(self):
         GATE["validate"](self.gold)
@@ -639,7 +916,7 @@ class GoldDbtContractTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / GOLD_SQL).parent.mkdir(parents=True)
-            sql = (ROOT / GOLD_SQL).read_text(encoding="utf-8")
+            sql = (FROZEN / GOLD_SQL).read_text(encoding="utf-8")
             (root / GOLD_SQL).write_text(sql, encoding="utf-8")
             GATE["validate"](self.gold, SCHEMA_YML, root)
             (root / GOLD_SQL).write_text("{{ config(contract={'enforced': false}) }}\n" + sql, encoding="utf-8")
@@ -657,7 +934,7 @@ class GoldDbtContractTest(unittest.TestCase):
 
 class NarrowingTest(unittest.TestCase):
     def setUp(self):
-        self.base = GATE["load_contract"](ROOT / GOLD)
+        self.base = GATE["load_contract"](FROZEN / GOLD)
 
     def test_narrowing_classification(self):
         for old, new, narrowed in (("BIGINT", "INTEGER", True), ("INTEGER", "BIGINT", False),
@@ -712,7 +989,7 @@ class GoldCliTest(unittest.TestCase):
         repo = Path(directory)
         for rel in (GATE["REGISTRY"], GOLD, DBT_SCHEMA, GOLD_SQL):
             (repo / rel).parent.mkdir(parents=True, exist_ok=True)
-            (repo / rel).write_bytes((ROOT / rel).read_bytes())
+            (repo / rel).write_bytes((FROZEN / rel).read_bytes())
         self.run_git(repo, "init", "-q", "-b", "main")
         self.run_git(repo, "add", "-A")
         self.run_git(repo, "commit", "-q", "-m", "base")
@@ -722,7 +999,7 @@ class GoldCliTest(unittest.TestCase):
         (repo / GOLD).write_text(json.dumps(contract), encoding="utf-8")
 
     def test_breaking_removal_rejected_without_major_and_reported(self):
-        gold = GATE["load_contract"](ROOT / GOLD)
+        gold = GATE["load_contract"](FROZEN / GOLD)
         with tempfile.TemporaryDirectory() as directory:
             repo = self.make_repo(directory)
             result = self.run_checker(repo)
@@ -778,7 +1055,7 @@ class GoldCliTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_rename_with_breaking_change_needs_major(self):
-        gold = GATE["load_contract"](ROOT / GOLD)
+        gold = GATE["load_contract"](FROZEN / GOLD)
         moved = Path("contracts/shop.daily_revenue.json")
         with tempfile.TemporaryDirectory() as directory:
             repo = self.make_repo(directory)
@@ -819,10 +1096,10 @@ class GoldCliTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             repo = self.make_repo(directory)
             (repo / GOLD).unlink()
-            (repo / "contracts/placeholder.json").write_bytes((ROOT / CONTRACT).read_bytes())
+            (repo / "contracts/placeholder.json").write_bytes((FROZEN / CONTRACT).read_bytes())
             for rel in (DDL,):
                 (repo / rel).parent.mkdir(parents=True, exist_ok=True)
-                (repo / rel).write_bytes((ROOT / rel).read_bytes())
+                (repo / rel).write_bytes((FROZEN / rel).read_bytes())
             result = self.run_checker(repo)
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("deletion is not supported", result.stderr)
@@ -830,10 +1107,10 @@ class GoldCliTest(unittest.TestCase):
             self.assertEqual((entry["basePath"], entry["result"]), (GOLD.as_posix(), "fail"))
 
     def test_duplicates_and_stale_report(self):
-        gold = GATE["load_contract"](ROOT / GOLD)
+        gold = GATE["load_contract"](FROZEN / GOLD)
         with tempfile.TemporaryDirectory() as directory:
             repo = self.make_repo(directory)
-            (repo / "contracts/copy.json").write_bytes((ROOT / GOLD).read_bytes())
+            (repo / "contracts/copy.json").write_bytes((FROZEN / GOLD).read_bytes())
             result = self.run_checker(repo)
             self.assertEqual(result.returncode, 1)
             self.assertIn("duplicate contract id", result.stderr)
