@@ -49,6 +49,11 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Changed
 
+- **stream:** the chart pins the `beluga-debezium-connect` build from `176071fe`, which holds the licence texts and
+  source manifest under `/usr/share/licenses/beluga/` (#777). Jars and Alpine packages are unchanged. The sync restarts
+  Connect once. The pin workflow now also compares the pinned digest with the committed files, and the source-manifest
+  gate reports rows. Rollback is the previous GHCR pin
+  ([details](docs/debezium-connect-image.md#rollback)). Registry and static checks only; not run on a cluster.
 - **stream:** the chart now runs `ghcr.io/dasomel/beluga-debezium-connect` (PostgreSQL connector 3.7.1.Final only, Kafka
   4.3.2) instead of `quay.io/debezium/connect:3.7.1.Final`, whose pinned digest quay.io had deleted (#777). CI smoke
   tests the pinned digest on amd64 and arm64. Reverting only works where the old image is still cached

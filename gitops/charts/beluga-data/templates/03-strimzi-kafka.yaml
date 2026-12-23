@@ -355,7 +355,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: connect
-          image: ghcr.io/dasomel/beluga-debezium-connect:sha-537e6a28dcf76b4a9d9ec4fe00c7a65959c0c625@sha256:74742ba7f890627c053f1e15d8eef96fad8ea28823835751781d90778918bf0a  # #777: images/debezium-connect (PostgreSQL 커넥터 3.7.1.Final만, Kafka 4.3.2), main 537e6a2 게시, amd64+arm64
+          image: ghcr.io/dasomel/beluga-debezium-connect:sha-176071fe65ca72b8df16f6d2bc18714f86e58ae3@sha256:6f5572fe7ce2b890301291b05bb6734f9282468e18d78df9dff3b59be0099bcd  # #777: images/debezium-connect (PostgreSQL 커넥터 3.7.1.Final만, Kafka 4.3.2), main 176071f 게시, amd64+arm64
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

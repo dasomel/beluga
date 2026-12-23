@@ -1,3 +1,3 @@
-# Which image images/debezium-connect/licenses/SOURCES.tsv was read from. Kept outside the image so a re-pin does not rebuild it.
-# read-from: ghcr.io/dasomel/beluga-debezium-connect@sha256:74742ba7f890627c053f1e15d8eef96fad8ea28823835751781d90778918bf0a
+# Which image images/debezium-connect/licenses/SOURCES.tsv belongs to. Kept outside the image so a re-pin does not rebuild it.
+# read-from: ghcr.io/dasomel/beluga-debezium-connect@sha256:6f5572fe7ce2b890301291b05bb6734f9282468e18d78df9dff3b59be0099bcd
 # manifest-sha256: fdfb506ff9e84469b2a9039d76cc2840bfc7a0d3760d1487b8ac3f243b247bf7

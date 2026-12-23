@@ -161,17 +161,41 @@ def check_named_digest(root: Path, path: Path, comments: list[str], name: str) -
                             "regenerate with scripts/generate_image_source_manifests.py")
 
 
+def pin_record(digest: str, built: list[str], manifest_sha: str) -> str:
+    """Text of the Debezium pin record. With built databases the pinned image was not read, so it says 'pinned'."""
+    verb = "pinned" if built else "read-from"
+    return "\n".join([
+        f"# Which image {APK_MANIFEST} belongs to. Kept outside the image so a re-pin does not rebuild it.",
+        f"# {verb}: {IMAGES['debezium-connect'][1]}@{digest}", *built,
+        f"# manifest-sha256: {manifest_sha}"]) + "\n"
+
+
+def check_pin_record(root: Path, record: Path, lines: list[str]) -> None:
+    """Either 'read-from' the pin, or 'pinned' plus one built database per platform (--apk-db)."""
+    if not any(x.startswith(("# pinned: ", "# built-db: ")) for x in lines):
+        check_named_digest(root, record, lines, "debezium-connect")
+        return
+    expected = f"# pinned: {IMAGES['debezium-connect'][1]}@{pinned_digest(root, 'debezium-connect')}"
+    named = [x for x in lines if x.startswith(("# pinned: ", "# read-from: "))]
+    if named != [expected]:
+        raise ManifestError(f"{record}: pinned: expected only {expected!r} (no read-from line), got {named}")
+    built = [x for x in lines if x.startswith("# built-db: ")]
+    matches = [re.fullmatch(r"# built-db: (\S+) sha256:[0-9a-f]{64}", x) for x in built]
+    if sorted(m[1] for m in matches if m) != sorted(PLATFORMS) or len(built) != len(PLATFORMS):
+        raise ManifestError(f"{record}: built-db: expected one sha256 line for each of {PLATFORMS}, got {built}")
+
+
 def check_repository(root: Path) -> dict[str, int]:
     """Every offline rule. Returns coverage counts."""
     _, rows = read_manifest(root / APK_MANIFEST, APK_COLUMNS)
-    counts = {"debezium-connect packages": len(rows), "licence texts": check_texts(root / LICENSES, rows),
+    counts = {"debezium-connect manifest rows": len(rows), "licence texts": check_texts(root / LICENSES, rows),
               "debezium-connect gaps": sum(r["source_url"].startswith("GAP:") for r in rows)}
     # The in-image manifest names no digest (a re-pin must not change the image); this record does.
     record = root / PIN_RECORD
     if not record.is_file():
         raise ManifestError(f"{record}: expected the pin record, got no file")
     lines = record.read_text().splitlines()
-    check_named_digest(root, record, lines, "debezium-connect")
+    check_pin_record(root, record, lines)
     actual = hashlib.sha256((root / APK_MANIFEST).read_bytes()).hexdigest()
     if f"# manifest-sha256: {actual}" not in lines:
         raise ManifestError(f"{record}: manifest-sha256: expected {actual} (of {APK_MANIFEST}), got "
@@ -181,7 +205,7 @@ def check_repository(root: Path) -> dict[str, int]:
         comments, rows = read_manifest(path, DPKG_COLUMNS)
         check_named_digest(root, path, comments, name)
         used = sum("Built-Using: " in r["package"] for r in rows)
-        counts[f"{name} packages"] = len(rows) - used
-        counts[f"{name} built-using sources"] = used
+        counts[f"{name} package rows"] = len(rows) - used
+        counts[f"{name} built-using source rows"] = used
         counts[f"{name} gaps"] = sum(r["source_url"].startswith("GAP:") for r in rows)
     return counts

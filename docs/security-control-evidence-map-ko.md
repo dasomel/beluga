@@ -70,7 +70,7 @@
 | `scripts/ci/check-governance-report.py` | 데이터 표준 레지스트리와 계약에서 생성한 정적 거버넌스 보고서 최신성 점검(#19 과제 2); 거버넌스 메타데이터이며 보안 통제가 아님 |
 | `scripts/ci/check-dbt-project.py` | 합성 dbt 변환 빌드·Gold 차단 CI(#95); 데이터 변환 검증이며 보안 통제가 아님 |
 | `scripts/ci/check-control-evidence-map.py` | 이 맵 자체를 검증하는 메타 게이트 |
-| `scripts/ci/check-image-apk-coverage.py` | 빌드된 이미지가 필요하며 Debezium Connect 이미지 워크플로가 실행합니다. 규칙은 C13에서 오프라인으로 시험합니다 |
+| `scripts/ci/check-image-apk-coverage.py` | 빌드된 이미지가 필요하며 Debezium Connect 이미지 워크플로와 pin 워크플로가 실행합니다. 규칙은 C13에서 오프라인으로 시험합니다 |
 <!-- out-of-scope:end -->
 
 ## 집행

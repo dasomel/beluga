@@ -46,6 +46,11 @@
 
 ### Changed
 
+- **stream:** 차트가 `176071fe`에서 빌드한 `beluga-debezium-connect`를 고정합니다. 이 이미지는
+  `/usr/share/licenses/beluga/`에 라이선스 원문과 소스 매니페스트를 담고 있습니다(#777). jar와 Alpine 패키지는 같습니다.
+  동기화하면 Connect가 한 번 재시작합니다. pin 워크플로가 고정 digest를 커밋된 파일과도 비교하고, 소스 매니페스트 게이트는
+  행 수를 출력합니다. 롤백은 이전 GHCR 고정값입니다([상세](docs/debezium-connect-image-ko.md#롤백)). 레지스트리와 정적
+  검사만 했고 클러스터에서는 실행하지 않았습니다.
 - **stream:** 차트가 quay.io에서 고정 digest가 삭제된 `quay.io/debezium/connect:3.7.1.Final` 대신
   `ghcr.io/dasomel/beluga-debezium-connect`(PostgreSQL 커넥터 3.7.1.Final만, Kafka 4.3.2)를 실행합니다(#777). CI가 고정
   digest를 amd64와 arm64에서 smoke 테스트합니다. revert는 이전 이미지가 캐시에 남은 노드에서만 동작합니다

@@ -23,9 +23,11 @@ Alpine packages and a Temurin JRE under their own licences.
 
 The image label `org.opencontainers.image.licenses="Apache-2.0"` describes Kafka and Debezium only, not the whole image.
 The list below was read from the published index
-`sha256:74742ba7…` by anonymous registry access: its SPDX attestations (85 Alpine packages, 120 Java artifacts, the JDK)
+`sha256:74742ba7…` (the chart's first pin of this image) by anonymous registry access: its SPDX attestations (85 Alpine packages, 120 Java artifacts, the JDK)
 and the licence files and apk database in its layers. amd64 and arm64 have the same packages, jars and licence files.
-It records what those sources say; it is not legal advice and was not checked against upstream source code.
+It records what those sources say; it is not legal advice and was not checked against upstream source code. The digest
+pinned now (`sha256:6f5572fe…`) differs from that one in its filesystem only by `/usr/share/licenses/` and
+`/var/log/apk.log`, on both architectures, so the jars, the JRE and the apk database are the same files.
 
 | Licence | Components | Comes from | Read from |
 |---|---|---|---|
@@ -92,8 +94,8 @@ Licence texts and copyright files inside the image:
 
 ### Alpine licence texts and source pointers
 
-`images/debezium-connect/licenses/` is copied to `/usr/share/licenses/beluga/` by every build from this change on. The
-digest the chart pins today was built earlier and **does not contain it** until the re-pin.
+`images/debezium-connect/licenses/` is copied to `/usr/share/licenses/beluga/` by the image build; the pinned digest
+contains it.
 
 - `spdx/`: the generic SPDX text (license-list-data v3.29.0) of each of the 26 identifiers in the apk database, with
   `SHA256SUMS`. `README.md` says what generic texts lack: no text for the public-domain entries (`encodings`,
@@ -101,20 +103,36 @@ digest the chart pins today was built earlier and **does not contain it** until 
 - `SOURCES.tsv`: for each of the 85 packages the version, licence expression, origin, `aports` commit, APKBUILD URL and
   source URLs (Alpine distfiles, and the `aports` directory where it holds patches or local files). URLs were
   confirmed to answer when generated; the files were not downloaded or checked against the APKBUILD checksums.
-- `docs/image-sources/debezium-connect.pin` names the image digest the manifest was read from.
+- `docs/image-sources/debezium-connect.pin` names the pinned image digest: `read-from` when the generator read the
+  manifest from that image, `pinned` plus `built-db` checksums when it read local databases (`--apk-db`).
   `docs/image-sources/flink.tsv` (Ubuntu packages, Launchpad) and `dbt.tsv` (Debian packages and their `Built-Using`
   sources, snapshot.debian.org) do the same for the Flink and dbt images. Those two are in the repository only; the
   images are unchanged.
 
 `scripts/generate_image_source_manifests.py` writes all of these from the digests in `VERSIONS.md` (network needed).
-`make validate` checks them offline: every identifier has a text, checksums match, the named digests equal the pins and
-every row has a source entry. The image workflow compares the built image's apk database and texts with them on amd64
-and arm64, both on pull requests and on the `main` publish. `curl` and `libcurl` are pinned exactly; `c-ares`, `libpsl`
-and `nghttp2-libs` are resolved at build time, so a newer revision fails that comparison and the manifest has to be
-regenerated (`--apk-db`, see `scripts/ci/check-image-apk-coverage.py`).
+`make validate` checks them offline: every identifier in the Debezium manifest has a text, checksums match, the named
+digests equal the pins and every row has a source entry. Offline, the Flink and dbt rows are checked **for format and
+digest only**: a wrong, missing or stale row passes, for example after editing just the digest line, so regenerate them
+whenever their pins change. The Debezium rows are likewise only compared with an image by the workflows below.
 
-Corresponding source: the images contain no source code, Beluga publishes and mirrors none and makes no written offer
-for it, for the GPL and LGPL parts included. The URLs above are third-party locations that Beluga does not control;
+The image workflow compares the built image's apk database and texts with the committed files on amd64 and arm64, on
+pull requests and on the `main` publish. The pin workflow does the same for the pinned digest.
+
+- On `main` the comparison runs **after** the push by digest and before the tag. If it fails, that platform's digest is
+  not exported and the merge job is skipped, so there is no `sha-…` tag, combined index or job summary, and the chart
+  pin is unaffected. The untagged, attested digest (possibly one for each platform) stays in GHCR: the check blocks
+  adoption, not publication of the bytes.
+- `curl` and `libcurl` are pinned exactly; `c-ares`, `libpsl` and `nghttp2-libs` are resolved at build time. When Alpine
+  ships a newer revision, the image workflow fails on any pull request that triggers it (or on the `main` publish, if
+  Alpine moved after the pull request build). To recover, on a host with Docker build the image for both platforms,
+  read `/lib/apk/db/installed` from each and regenerate with `--apk-db` (commands in the failure message of
+  `scripts/ci/check-image-apk-coverage.py`; CI does not upload the databases). Commit the result, let `main` publish,
+  then re-pin.
+- Until that re-pin, the committed files differ from the pinned image, so the pin workflow fails on any change that
+  triggers it. The same applies to any other change under `images/debezium-connect/licenses/`.
+
+Corresponding source: the Debezium Connect image contains no source code for these packages, and Beluga publishes and
+mirrors no source for any of the three images and makes no written offer for it, for the GPL and LGPL parts included. The URLs above are third-party locations that Beluga does not control;
 they can change or disappear. Whether such pointers meet the GPL or LGPL conditions has not been assessed, and this is
 not legal advice. Temurin source is published by Eclipse Adoptium (see `/opt/java/openjdk/release`). The Alpine packages
 and the JRE in the Kafka base come from the `apache/kafka` image unchanged; the five packages in the Beluga layer (curl,
@@ -133,8 +151,8 @@ newly published GHCR package is normally private, so the owner sets it to public
 `tests/test_debezium_connect_image.py` (in `make validate`) covers the entrypoint offline.
 
 `.github/workflows/debezium-connect-pin.yml` runs the same smoke test on the digest the chart pins, on amd64 and arm64,
-whenever that pin changes (no publishing). A `main` publish is a rebuild, not the bytes a PR tested, so this job is what
-checks the adopted digest.
+whenever that pin changes (no publishing), and compares that digest with the committed source manifest and licence
+texts. A `main` publish is a rebuild, not the bytes a PR tested, so this job is what checks the adopted digest.
 
 ## Logging
 
@@ -163,14 +181,18 @@ deprecation notice). Upstream works the same way. `/kafka/logs` stays the log di
 
 ## Rollback
 
-The previous `quay.io/debezium/connect:3.7.1.Final@sha256:6b01dc39…` is gone from quay.io. Reverting the adoption works
-only on a node that still caches it (reported 2026-12-23 for worker-3 of the current Vagrant cluster, not rechecked here; image garbage
-collection can remove it). The realistic rollback is an earlier Beluga image digest (there is none for this first
-adoption) or a freshly resolved upstream digest (which can be deleted within about a day). Going back to the upstream
-image after this one has written to the storage topics is not tested either.
+The rollback for the current pin is the previous GHCR pin,
+`ghcr.io/dasomel/beluga-debezium-connect:sha-537e6a28dcf76b4a9d9ec4fe00c7a65959c0c625@sha256:74742ba7f890627c053f1e15d8eef96fad8ea28823835751781d90778918bf0a`.
+It has the same jars and packages without the licence files. Revert the whole re-pin change, not only the chart line:
+the pin workflow compares the pinned image with the licence files, which that image does not have. The sync restarts
+Connect once.
 
-A plain revert of the adoption is therefore not enough. The same change must also pin the Connect pod to a node that
-still caches the old digest (check with `crictl images --digests` on the node), or the pod cannot pull the image.
+Going back further, to `quay.io/debezium/connect:3.7.1.Final@sha256:6b01dc39…`, is not a plain revert: quay.io deleted
+it. It works only on a node that still caches it (reported 2026-12-23 for worker-3 of the current Vagrant cluster, not
+rechecked here; image garbage collection can remove it), so the same change must also pin the Connect pod to such a
+node (check with `crictl images --digests`). Otherwise the choice is a freshly resolved upstream digest, which can be
+deleted within about a day. Going back to the upstream image after this one has written to the storage topics is not
+tested either.
 
 ## Not proven
 
