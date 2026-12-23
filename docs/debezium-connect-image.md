@@ -202,12 +202,16 @@ tested either.
 
 On the Vagrant cluster on 2026-12-23, for the switch from the upstream image and again for the first re-pin (#777):
 
-- SCRAM-SHA-512 over TLS with the Strimzi CA (`tests/48`, and the connector itself).
+- SCRAM-SHA-512 over TLS with the Strimzi CA: the connector runs with these settings. (`tests/48` checks the listener from
+  another pod, not this image.)
 - The registered `shop-cdc` connector and its task RUNNING on the existing replication slot, with change events arriving
   (`tests/02`, `tests/29`).
-- Resuming from the config, offset and status topics written by the upstream image: the snapshot was skipped.
-- Service names resolve, and the pod becomes ready after a replacement.
+- Resuming from the offsets that the upstream image had written (first switch): the snapshot was skipped.
+- The pod becomes ready after a replacement. That service names resolve under musl is inferred from the working
+  connections to Kafka and PostgreSQL.
 
 ## Not proven
 
-- Memory use over a longer period, and recovery through the liveness probe on the cluster.
+- Reuse of the config and status topics written by the upstream image: the registration job writes the connector config
+  again on every sync, so a RUNNING connector does not show it.
+- Memory use over a longer period, a container restart in place, and recovery through the liveness probe on the cluster.
