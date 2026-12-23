@@ -15,11 +15,16 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 - **stream:** `images/debezium-connect` builds Kafka Connect with only the PostgreSQL Debezium connector on
   `apache/kafka:4.3.2`, published from `main` as `ghcr.io/dasomel/beluga-debezium-connect` (#777,
-  [docs/debezium-connect-image.md](docs/debezium-connect-image.md)). Nothing is deployed from it yet. Not proven:
+  [docs/debezium-connect-image.md](docs/debezium-connect-image.md)). Adopted in the chart by the entry under Changed. Not proven:
   SCRAM over TLS, a real replication slot, resuming from the existing Connect topics.
 
 ### Changed
 
+- **stream:** the chart now runs `ghcr.io/dasomel/beluga-debezium-connect` (PostgreSQL connector 3.7.1.Final only, Kafka
+  4.3.2) instead of `quay.io/debezium/connect:3.7.1.Final`, whose pinned digest quay.io had deleted (#777). CI smoke
+  tests the pinned digest on amd64 and arm64. Reverting only works where the old image is still cached
+  ([rollback](docs/debezium-connect-image.md#rollback)). Not proven until the live switch: SCRAM over TLS, resuming the
+  existing replication slot and offsets.
 - **lake:** **the API contract gate now rejects a removed contract** (#91). With a base ref (pull-request CI), deleting
   `contracts/apis/<dir>/` or its `openapi.json`/`contract.json` fails unless a new contract at another path satisfies
   the version rule against it, or an `--allow-new-contract` pair accepts one; each new contract replaces only one. As

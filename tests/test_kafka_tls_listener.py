@@ -60,8 +60,8 @@ def connect_env(docs):
     return {e["name"]: e for e in container["env"]}, container
 
 
-# Debezium Connect image (quay.io/debezium/connect:3.7.1.Final) /docker-entrypoint.sh default
-# SENSITIVE_PROPERTIES entries for the JAAS config; the entrypoint prints every other CONNECT_* value.
+# The only names that carry the JAAS config: the worker, producer and consumer prefixes. No admin.* override is
+# needed. (images/debezium-connect/entrypoint.sh prints names only.)
 MASKED_JAAS = {"CONNECT_SASL_JAAS_CONFIG", "CONNECT_PRODUCER_SASL_JAAS_CONFIG", "CONNECT_CONSUMER_SASL_JAAS_CONFIG"}
 
 
@@ -204,7 +204,7 @@ class KafkaTlsListenerTest(unittest.TestCase):
                              {"name": "debezium-connect", "key": "sasl.jaas.config"})
             self.assertEqual(env[f"{prefix}SSL_TRUSTSTORE_TYPE"]["value"], "PEM")
             self.assertEqual(env[f"{prefix}SSL_TRUSTSTORE_LOCATION"]["value"], "/kafka-ca/ca.crt")
-        # Secret-backed values only under the names the entrypoint masks; no admin.* override.
+        # Secret-backed values only under the three client prefixes; no admin.* override.
         secret_names = {name for name, e in env.items() if "secretKeyRef" in (e.get("valueFrom") or {})}
         self.assertEqual(secret_names, MASKED_JAAS)
         self.assertFalse([name for name in env if name.startswith("CONNECT_ADMIN_")])

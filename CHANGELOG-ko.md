@@ -15,11 +15,16 @@
 
 - **stream:** `images/debezium-connect`가 `apache/kafka:4.3.2` 위에 PostgreSQL Debezium 커넥터만 담은 Kafka Connect를
   빌드하며, `main`에서 `ghcr.io/dasomel/beluga-debezium-connect`로 게시합니다(#777,
-  [docs/debezium-connect-image-ko.md](docs/debezium-connect-image-ko.md)). 아직 배포하는 것은 없습니다. 증명하지 않은 것:
+  [docs/debezium-connect-image-ko.md](docs/debezium-connect-image-ko.md)). 차트 도입은 Changed 항목을 참고합니다. 증명하지 않은 것:
   TLS 위의 SCRAM, 실제 복제 슬롯, 기존 Connect 토픽에서 이어받기.
 
 ### Changed
 
+- **stream:** 차트가 quay.io에서 고정 digest가 삭제된 `quay.io/debezium/connect:3.7.1.Final` 대신
+  `ghcr.io/dasomel/beluga-debezium-connect`(PostgreSQL 커넥터 3.7.1.Final만, Kafka 4.3.2)를 실행합니다(#777). CI가 고정
+  digest를 amd64와 arm64에서 smoke 테스트합니다. revert는 이전 이미지가 캐시에 남은 노드에서만 동작합니다
+  ([롤백](docs/debezium-connect-image-ko.md#롤백)). 라이브 전환 전까지 증명하지 않은 것: TLS 위의 SCRAM, 기존 복제 슬롯과
+  offset에서 이어받기.
 - **lake:** **API 계약 게이트가 이제 계약 삭제를 거부합니다**(#91). 기준 ref가 있으면(pull request CI)
   `contracts/apis/<dir>/`나 그 `openapi.json`/`contract.json`을 지우는 변경은, 다른 경로의 새 계약이 버전 규칙을
   만족하거나 `--allow-new-contract` 쌍으로 수용되지 않는 한 실패합니다. 새 계약 하나는 삭제 하나만 대체합니다.

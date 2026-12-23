@@ -42,11 +42,9 @@ TLS listener first, then one client at a time, then the plaintext listener goes 
   `CONNECT_PRODUCER_*` (the source tasks' producer) and `CONNECT_CONSUMER_*` (any future sink task) each
   set `SASL_SSL`, `SCRAM-SHA-512`, the JAAS config from the Secret key `sasl.jaas.config` and a PEM
   truststore at `/kafka-ca/ca.crt` (only `ca.crt` of `beluga-kafka-cluster-ca-cert`, read-only).
-  - **Why no `CONNECT_ADMIN_*`:** the image entrypoint (`quay.io/debezium/connect:3.7.1.Final`,
-    `/docker-entrypoint.sh`) prints every `CONNECT_*` value at start-up except the names in its
-    `SENSITIVE_PROPERTIES`. That list masks `CONNECT_SASL_JAAS_CONFIG`,
-    `CONNECT_PRODUCER_SASL_JAAS_CONFIG` and `CONNECT_CONSUMER_SASL_JAAS_CONFIG`, but not
-    `CONNECT_ADMIN_SASL_JAAS_CONFIG`. An admin override is not needed either: in connect-runtime
+  - **Why no `CONNECT_ADMIN_*`:** the image entrypoint (`images/debezium-connect/entrypoint.sh`, since #777)
+    prints property and variable names only. (The upstream `quay.io/debezium/connect` entrypoint used before
+    printed `CONNECT_ADMIN_SASL_JAAS_CONFIG` in clear text.) An admin override is not needed either: in connect-runtime
     4.3.0, `ConnectDistributed` builds the `SharedTopicAdmin` from `new HashMap<>(config.originals())`,
     the worker-level settings (checked in the bytecode).
   - **ACLs** (only where cluster authorization is on, as for D-KTLS-2): Read, Write, Describe,

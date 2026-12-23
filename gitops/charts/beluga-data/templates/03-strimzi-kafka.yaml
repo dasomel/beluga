@@ -302,8 +302,8 @@ spec:
 ---
 # D6 수정: Debezium Connect는 Strimzi CR이 아닌 독립 Deployment.
 # Strimzi KafkaConnect CR은 Strimzi 빌드 이미지 전용 런처(/opt/kafka/kafka_connect_run.sh)를
-# 강제해 debezium/connect 독립 이미지와 구조적으로 비호환 (E2E 실측). 레지스트리 없는
-# 로컬 환경에서는 spec.build도 불가 — Debezium 공식 독립 이미지 방식이 정석.
+# 강제해 독립 Connect 이미지와 구조적으로 비호환 (E2E 실측). 레지스트리 없는
+# 로컬 환경에서는 spec.build도 불가 — 독립 이미지 방식이 정석 (#777부터 images/debezium-connect 자체 이미지).
 kind: Deployment
 apiVersion: apps/v1
 metadata:
@@ -355,7 +355,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: connect
-          image: quay.io/debezium/connect:3.7.1.Final@sha256:6b01dc3956be6a8c5d1136b9f8e3c51e8212a728bdfddbbab3e1a7a46405ad33  # #757: 2026-12-22 재구축 시 d7b1…이 레지스트리에서 사라져(404) 같은 날 인덱스 6b01…(amd64+arm64)로 재고정 확인 (3.7 진입점은 3.6과 동일, 베이스 Kafka 4.3.1)
+          image: ghcr.io/dasomel/beluga-debezium-connect:sha-537e6a28dcf76b4a9d9ec4fe00c7a65959c0c625@sha256:74742ba7f890627c053f1e15d8eef96fad8ea28823835751781d90778918bf0a  # #777: images/debezium-connect (PostgreSQL 커넥터 3.7.1.Final만, Kafka 4.3.2), main 537e6a2 게시, amd64+arm64
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -365,10 +365,9 @@ spec:
             # 힙 상한 미명시 시 기본 -Xmx2G가 컨테이너 리밋 초과로 OOMKilled (E2E 실측, §9 대응책)
             - name: HEAP_OPTS
               value: "-Xms256M -Xmx1024M"
-            # D-CDC-ADV-1: the image derives its REST host from the second line after the BROADCAST line
-            # in `ip addr`. Under Cilium that line is "altname cilium_cni:eth0", so the worker advertised
-            # http://cilium_cni:eth0:8083/ and its id read "null:-1" (measured 2026-12-01). REST calls
-            # that the herder forwards to the group leader use that URL. Advertise the pod IP instead.
+            # D-CDC-ADV-1: advertise the pod IP; REST calls that the herder forwards to the group leader use this
+            # URL. (The upstream image used before #777 guessed it from `ip addr` and advertised
+            # http://cilium_cni:eth0:8083/ under Cilium; images/debezium-connect does not guess.)
             # The REST listener itself binds all interfaces (Kafka 4 ignores rest.host.name).
             - name: ADVERTISED_HOST_NAME
               valueFrom:
@@ -376,14 +375,12 @@ spec:
                   fieldPath: status.podIP
             {{- if $tls }}
             # D-KTLS-4: SCRAM-SHA-512 over TLS. The host is the bootstrap FQDN in the broker certificate SAN.
-            # The image entrypoint turns CONNECT_<X> into the worker property <x> (CONNECT_PRODUCER_<X> into
-            # producer.<x>, CONNECT_CONSUMER_<X> into consumer.<x>) and prints every value except the names in
-            # its SENSITIVE_PROPERTIES, which include CONNECT_SASL_JAAS_CONFIG, CONNECT_PRODUCER_SASL_JAAS_CONFIG
-            # and CONNECT_CONSUMER_SASL_JAAS_CONFIG but not CONNECT_ADMIN_SASL_JAAS_CONFIG. The worker settings
-            # cover its storage-topic clients and the shared admin client (built from the worker originals);
-            # the source tasks' producer reads only producer.*, and consumer.* is there for any future sink
-            # connector. No admin.* override: it would print the JAAS config and the admin client already
-            # inherits the worker settings.
+            # The image entrypoint (images/debezium-connect/entrypoint.sh) turns CONNECT_<X> into the worker property
+            # <x> (CONNECT_PRODUCER_<X> into producer.<x>, CONNECT_CONSUMER_<X> into consumer.<x>) and prints property
+            # and variable names only, never values. The worker settings cover its storage-topic clients and the
+            # shared admin client (built from the worker originals); the source tasks' producer reads only
+            # producer.*, and consumer.* is there for any future sink connector. No admin.* override: the admin
+            # client already inherits the worker settings.
             # The PEM truststore is read at start-up only: a renewed Strimzi cluster CA needs a Connect restart.
             - name: BOOTSTRAP_SERVERS
               value: "beluga-kafka-kafka-bootstrap.streaming.svc.cluster.local:{{ .Values.strimzi.scramTlsListener.port }}"
@@ -428,7 +425,7 @@ spec:
             # configs from the read-only Secret file below. The REST API (/config, /tasks, ?expand=info) and
             # the debezium-cluster-configs topic then hold only the placeholder, not the DB password. The
             # entrypoint maps these to config.providers, config.providers.dir.class and
-            # config.providers.dir.param.allowed.paths (checked against the image's /docker-entrypoint.sh).
+            # config.providers.dir.param.allowed.paths (images/debezium-connect/entrypoint.sh).
             # allowed.paths keeps connector configs from reading any other directory through this provider.
             - name: CONNECT_CONFIG_PROVIDERS
               value: dir
@@ -467,8 +464,8 @@ spec:
               # kubelet 주기 검사이므로 nodefs hard quota는 아니다.
               ephemeral-storage: "512Mi"
           volumeMounts:
-            # 3.6/3.7 진입점은 KAFKA_LOG4J_OPTS를 덮어쓴다. 기본 파일을 제공하고
-            # LOG_LEVEL/CONNECT_LOG4J_*의 sed 쓰기를 사용하지 않는다(읽기 전용).
+            # 진입점이 KAFKA_LOG4J_OPTS를 이 파일(log4j 1.x 형식)로 지정한다. LOG_LEVEL/CONNECT_LOG4J_*는
+            # 지원하지 않으며 설정하면 기동이 실패한다.
             - name: logging
               mountPath: /kafka/config/log4j.properties
               subPath: log4j.properties

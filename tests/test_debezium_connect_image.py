@@ -10,6 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE_DIR = ROOT / "images/debezium-connect"
 ENTRYPOINT = IMAGE_DIR / "entrypoint.sh"
@@ -58,6 +60,53 @@ class Run:
                 self.env = dict(line.split("=", 1) for line in (home / "env").read_text().splitlines() if "=" in line)
 
 
+def unsupported(names):
+    """Names whose value does not reach the worker: ignored by the entrypoint, or start-up fails."""
+    bad = []
+    for name in names:
+        marker = "marker-" + name.lower().replace("_", "-")
+        run = Run({**REQUIRED, name: marker})
+        if run.code != 0 or marker not in list(run.props.values()) + [run.env.get("KAFKA_HEAP_OPTS")]:
+            bad.append(name)
+    return bad
+
+
+CHART_KAFKA = "gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml"
+
+
+def template_env_names(text):
+    """Every env name written in the connect container, whatever values gate it. Unknown syntax fails."""
+    block = text[text.index("\n        - name: connect\n"):]
+    block = block[block.index("\n          env:\n"):block.index("\n          ports:\n")].split("\n")[2:]
+    names, prefixes = [], None
+    for line in block:
+        code = line.strip()
+        if not code or code.startswith("#"):
+            continue
+        loop = re.fullmatch(r'\{\{- range list ((?:"[A-Z_]+" ?)+)\}\}', code)
+        if loop:
+            prefixes = re.findall(r'"([A-Z_]+)"', loop.group(1))
+        elif code.startswith("{{"):
+            assert re.fullmatch(r"\{\{- (if [^}]+|else|end) \}\}", code), f"{CHART_KAFKA}: env: unreadable {code!r}"
+        elif code.startswith("-"):
+            entry = re.fullmatch(r"- name: (\{\{ \. \}\})?([A-Z0-9_]+)", code)
+            assert entry and (not entry.group(1) or prefixes), f"{CHART_KAFKA}: env: unreadable {code!r}"
+            names += [p + entry.group(2) for p in prefixes] if entry.group(1) else [entry.group(2)]
+    return names
+
+
+def chart_env_names(flags):
+    out = subprocess.run(["helm", "template", str(ROOT / "gitops/charts/beluga-data"),
+                          "-f", str(ROOT / "gitops/values/sso.yaml"), *flags,
+                          "--show-only", "templates/03-strimzi-kafka.yaml"],
+                         env={**os.environ, "KUBECONFIG": "/dev/null"}, capture_output=True, text=True, check=True).stdout
+    docs = [d for d in yaml.safe_load_all(out)
+            if d and d["kind"] == "Deployment" and d["metadata"]["name"] == "debezium-connect"]
+    (container,) = docs[0]["spec"]["template"]["spec"]["containers"]
+    assert "envFrom" not in container and "command" not in container and "args" not in container
+    return [e["name"] for e in container["env"]]
+
+
 class EntrypointTest(unittest.TestCase):
     def test_defaults_match_upstream_worker_settings(self):
         run = Run(REQUIRED)
@@ -93,12 +142,38 @@ class EntrypointTest(unittest.TestCase):
         self.assertEqual(run.props["offset.flush.interval.ms"], "1234")  # CONNECT_* beats our default
         self.assertEqual(run.env["KAFKA_HEAP_OPTS"], "-Xms256M -Xmx1024M")
 
-    def test_every_chart_env_name_is_handled(self):
-        chart = (ROOT / "gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml").read_text()
-        block = chart.split("- name: connect\n", 1)[1].split("\n          ports:\n", 1)[0]
-        names = set(re.findall(r"- name: ([A-Z_]+)$", block, re.M))
-        handled = set(REQUIRED) | {"HEAP_OPTS", "ADVERTISED_HOST_NAME"}
-        self.assertEqual({n for n in names - handled if not n.startswith("CONNECT_")}, set())
+    def test_every_chart_env_name_is_supported(self):
+        for label, flags in (("default", []), ("insecure", ["--set", "strimzi.scramTlsListener.enabled=false"]),
+                             ("full", ["-f", str(ROOT / "gitops/values/profile-full.yaml")])):
+            with self.subTest(label):
+                names = chart_env_names(flags)
+                self.assertIn("BOOTSTRAP_SERVERS", names)
+                self.assertEqual(unsupported(names), [])
+
+    def test_env_names_in_every_template_branch_are_supported(self):
+        names = template_env_names((ROOT / CHART_KAFKA).read_text())
+        self.assertIn("CONNECT_PRODUCER_SASL_JAAS_CONFIG", names)
+        self.assertLessEqual(set(chart_env_names([])), set(names))
+        self.assertEqual(unsupported(names), [])
+
+    def test_env_name_in_a_gated_branch_is_detected(self):
+        template = (ROOT / CHART_KAFKA).read_text()
+        gated = template.replace("            - name: GROUP_ID\n",
+                                 "            {{- if .Values.strimzi.aclAuthorizer }}\n"
+                                 "            - name: REST_PORT\n              value: \"8083\"\n"
+                                 "            {{- end }}\n            - name: GROUP_ID\n")
+        self.assertEqual(unsupported(template_env_names(gated)), ["REST_PORT"])
+        for unreadable in ("            {{- include \"x\" . }}\n", "            - {name: REST_PORT}\n",
+                           "            - name: {{ .Values.x }}\n"):
+            with self.subTest(unreadable), self.assertRaises(AssertionError):
+                template_env_names(template.replace("            - name: GROUP_ID\n",
+                                                    unreadable + "            - name: GROUP_ID\n"))
+
+    def test_ignored_or_refused_env_names_are_detected(self):
+        names = ["ENABLE_DEBEZIUM_KC_REST_EXTENSION", "ENABLE_CHRONICLE_QUEUE", "OFFSET_FLUSH_INTERVAL_MS",
+                 "SHUTDOWN_TIMEOUT", "ADVERTISED_PORT", "REST_PORT", "ENABLE_JOLOKIA", "LOG_LEVEL",
+                 "CONNECT_LOG4J_LOGGERS"]
+        self.assertEqual(unsupported(names), names)
 
     def test_secret_values_never_reach_output(self):
         env = {**REQUIRED, "CONNECT_SASL_JAAS_CONFIG": JAAS, "CONNECT_ADMIN_SASL_JAAS_CONFIG": JAAS,
@@ -170,6 +245,13 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("secrets.", build)
         self.assertIn("smoke-debezium-connect.sh", build)
         self.assertEqual(publish.count("github.ref == 'refs/heads/main'"), 2)  # publish and merge
+
+    def test_pinned_digest_smoke_covers_the_chart_on_both_architectures(self):
+        text = (ROOT / ".github/workflows/debezium-connect-pin.yml").read_text()
+        self.assertEqual(text.count("gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml"), 3)
+        for needle in ("linux-amd64", "linux-arm64", "smoke-debezium-connect.sh", "permissions:\n  contents: read\n"):
+            self.assertIn(needle, text)
+        self.assertNotRegex(text, r"packages: write|secrets\.|--push|docker push")
 
 
 if __name__ == "__main__":

@@ -46,11 +46,14 @@ naming directly:
   to third parties requires adding the AGPL text and a corresponding-source notice first.
   Third-party Grafana plugins need their own license review.
 
-On copyleft: Beluga links no third-party code into anything it ships. It
-deploys each component as its own container and reaches it over a network
-protocol, so a copyleft component deployed this way carries no obligation
-beyond attribution — the boundary is a separate process, not a derived
-work. GPL and LGPL components are therefore acceptable in that position.
+On copyleft: this paragraph covers only third-party images that Beluga
+references and runs unmodified, each as its own container reached over a
+network protocol. Beluga accepts GPL and LGPL components in that position
+because the process boundary keeps its own code from being a derived work.
+It does not cover images that Beluga builds and publishes itself
+(`ghcr.io/dasomel/beluga-*`): publishing them distributes what they contain,
+including any GPL or LGPL packages, and the obligations that come with that
+are not reduced by the reasoning above and are not assessed in this file.
 AGPL is the exception to check for, since network use alone triggers its
 source-offer obligation; the only AGPL component in VERSIONS.md is Grafana (named above),
 approved as a recorded, unmodified-upstream exception.
@@ -85,6 +88,14 @@ LICENSE/NOTICE:
 - beluga-manager-domain-api (`ghcr.io/dasomel/beluga-manager-domain-api`) — https://github.com/dasomel/beluga/tree/main/manager
   The Beluga Manager control-plane API, built from this repository's
   `manager/` workspace (Apache-2.0); deployed by the beluga-platform chart.
+- beluga-debezium-connect (`ghcr.io/dasomel/beluga-debezium-connect`) — https://github.com/dasomel/beluga/tree/main/images/debezium-connect
+  Pinned upstream Apache Kafka with the Debezium PostgreSQL connector.
+  Apache-2.0 describes Kafka and Debezium only. The image also holds Java
+  libraries under EPL-2.0, CDDL 1.1, MIT, BSD and Go licences, a Temurin JRE
+  (GPL-2.0 with Classpath Exception) and Alpine packages under GPL, LGPL, MPL
+  and other licences. It ships no corresponding source. Components, licence
+  file locations and the one unknown licence:
+  docs/debezium-connect-image.md#licences.
 - beluga-flink (`ghcr.io/dasomel/beluga-flink`) — https://github.com/dasomel/beluga/tree/main/images/flink
   Pinned upstream Flink with Kafka SQL, Iceberg runtime/AWS bundle and Hadoop
   uber JARs; publication precedes chart adoption in a separate PR.

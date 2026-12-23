@@ -6,8 +6,7 @@ English | [한국어](debezium-connect-image-ko.md)
 `images/debezium-connect/` (#777). Beluga runs only `PostgresConnector`, and quay.io deletes the pinned index of
 `quay.io/debezium/connect:3.7.1.Final` within about a day of each re-push.
 
-**Nothing is deployed from this image yet.** The chart and the image pin in `VERSIONS.md` are unchanged; adoption is a
-separate PR.
+The chart pins this image by digest (`VERSIONS.md`). Until a live switch confirms them, the items under "Not proven" stand.
 
 ## Inputs
 
@@ -20,6 +19,83 @@ separate PR.
 The plugin carries one JDBC driver, PostgreSQL (BSD-2-Clause). Debezium and Kafka are Apache-2.0; the base also holds
 Alpine packages and a Temurin JRE under their own licences.
 
+## Licences
+
+The image label `org.opencontainers.image.licenses="Apache-2.0"` describes Kafka and Debezium only, not the whole image;
+the label changes with the next image build. The list below was read from the published index
+`sha256:74742ba7…` by anonymous registry access: its SPDX attestations (85 Alpine packages, 120 Java artifacts, the JDK)
+and the licence files and apk database in its layers. amd64 and arm64 have the same packages, jars and licence files.
+It records what those sources say; it is not legal advice and was not checked against upstream source code.
+
+| Licence | Components | Comes from | Read from |
+|---|---|---|---|
+| Apache-2.0 | Apache Kafka 4.3.2, Scala, Jackson, Jetty (SPDX: Apache-2.0 and EPL-2.0), Log4j and the other jars in the Apache list | Kafka base | `/opt/kafka/LICENSE`, SPDX |
+| Apache-2.0 | Debezium 3.7.1.Final (7 jars) | plugin | `LICENSE.txt` in the plugin directory; SPDX has none |
+| EPL-2.0 (SPDX: or GPL-2.0 with Classpath Exception) | Jersey (6 jars; SPDX also lists Apache-2.0, BSD, MIT, CC0, W3C and jQuery licences for parts of them), HK2, osgi-resource-locator, aopalliance-repackaged, jakarta.ws.rs-api, jakarta.annotation-api | Kafka base | `/opt/kafka/LICENSE`, SPDX |
+| CDDL 1.1 + GPL-2.0 with Classpath Exception | jaxb-api, activation, javax.activation-api, jakarta.servlet-api, jakarta.activation-api, jakarta.xml.bind-api. SPDX differs: EPL-2.0 or GPL-2.0 with exception for servlet-api, BSD-3-Clause for activation-api and xml.bind-api | Kafka base | `/opt/kafka/LICENSE`, SPDX |
+| Apache-2.0, LGPL-2.1, MPL-1.1 (all three named) | javassist (Kafka lists it under Apache-2.0) | Kafka base | jar manifest, SPDX |
+| MIT | argparse4j, classgraph, jopt-simple, slf4j-api, pcollections | Kafka base | `/opt/kafka/LICENSE` |
+| BSD-2-Clause | zstd-jni, HdrHistogram (SPDX also CC0) | Kafka base | `/opt/kafka/LICENSE` |
+| BSD-3-Clause | jline (3 jars), protobuf-java, jakarta.activation | Kafka base | `/opt/kafka/LICENSE` |
+| Go licence | re2j | Kafka base | `/opt/kafka/LICENSE` |
+| BSD-2-Clause | PostgreSQL JDBC driver, with OnGres SCRAM and StringPrep classes under their own licence files | plugin | SPDX, `META-INF/` in the jar |
+| BSD-3-Clause | protobuf-java (second copy) | plugin | SPDX, `LICENSE-3rd-PARTIES.txt` |
+| **Unknown** | sketches-java 0.8.2: neither the SPDX document nor any file in the image states its licence | plugin | - |
+| GPL-2.0 with Classpath Exception, plus third-party parts under their own terms | Eclipse Temurin JRE 21.0.12.1 and its `jrt-fs.jar` | Kafka base | `/opt/java/openjdk/NOTICE` and `legal/`; SPDX has none |
+| BSD-3-Clause OR GPL-2.0-or-later | zstd-libs | Kafka base: Alpine package | apk database (SPDX agrees) |
+| FTL OR GPL-2.0-or-later | freetype | Kafka base: Alpine package | apk database (SPDX agrees) |
+| GPL-2.0-only | alpine-baselayout, alpine-baselayout-data, apk-tools, busybox, busybox-binsh, libapk, scanelf, ssl_client | Kafka base: Alpine package | apk database (SPDX agrees) |
+| GPL-2.0-or-later | musl-obstack, pinentry | Kafka base: Alpine package | apk database (SPDX agrees) |
+| GPL-2.0-or-later AND LGPL-2.1-or-later | libgpg-error, libproc2, procps-ng | Kafka base: Alpine package | apk database (SPDX agrees) |
+| GPL-2.0-or-later OR LGPL-3.0-or-later | libidn2, libunistring, nettle | Kafka base: Alpine package | apk database (SPDX agrees) |
+| GPL-3.0-or-later | bash, coreutils, coreutils-env, coreutils-fmt, coreutils-sha512sum, gdbm, gnupg, gnupg-dirmngr, gnupg-gpgconf, gnupg-keyboxd, gnupg-utils, gnupg-wks-client, gpg, gpg-agent, gpg-wks-server, gpgsm, gpgv, readline | Kafka base: Alpine package | apk database (SPDX agrees) |
+| LGPL-2.1-or-later AND GPL-2.0-or-later | acl-libs, libgcrypt | Kafka base: Alpine package | apk database (SPDX agrees) |
+| LGPL-3.0-only AND GPL-2.0-only AND GPL-3.0-only | libksba | Kafka base: Alpine package | apk database (SPDX agrees) |
+| LGPL-3.0-or-later OR GPL-2.0-or-later | gmp | Kafka base: Alpine package | apk database (SPDX agrees) |
+| MIT AND BSD-2-Clause AND GPL-2.0-or-later | musl-utils | Kafka base: Alpine package | apk database (SPDX agrees) |
+| LGPL-2.0-or-later | npth | Kafka base: Alpine package | apk database (SPDX agrees) |
+| LGPL-2.1-or-later | gnutls, libassuan, libattr, libintl, libtasn1 | Kafka base: Alpine package | apk database (SPDX agrees) |
+| LGPL-3.0-only | musl-locales | Kafka base: Alpine package | apk database (SPDX agrees) |
+| MPL-2.0 AND MIT | ca-certificates, ca-certificates-bundle | Kafka base: Alpine package | apk database (SPDX agrees) |
+| Apache-2.0 | libcrypto3, libssl3, openssl | Kafka base: Alpine package | apk database (SPDX agrees) |
+| BSD-3-Clause | p11-kit, p11-kit-trust | Kafka base: Alpine package | apk database (SPDX agrees) |
+| BSD-3-Clause-Attribution AND BSD-4-Clause | libsasl | Kafka base: Alpine package | apk database (SPDX agrees) |
+| Bitstream-Vera | font-dejavu | Kafka base: Alpine package | apk database (SPDX agrees) |
+| ISC | libucontext, skalibs-libs, utmps-libs | Kafka base: Alpine package | apk database (SPDX agrees) |
+| Libpng | libpng | Kafka base: Alpine package | apk database (SPDX agrees) |
+| MIT | alpine-keys, alpine-release, brotli-libs, fontconfig, libexpat, libffi, libfontenc, mkfontscale, musl, musl-locales-lang | Kafka base: Alpine package | apk database (SPDX agrees) |
+| NCSA | gcompat | Kafka base: Alpine package | apk database (SPDX agrees) |
+| OLDAP-2.8 | libldap | Kafka base: Alpine package | apk database (SPDX agrees) |
+| Public Domain | encodings | Kafka base: Alpine package | apk database (SPDX agrees) |
+| Public-Domain | tzdata | Kafka base: Alpine package | apk database (SPDX agrees) |
+| X11 | libncursesw, ncurses-terminfo-base | Kafka base: Alpine package | apk database (SPDX agrees) |
+| Zlib | zlib | Kafka base: Alpine package | apk database (SPDX agrees) |
+| blessing | sqlite-libs | Kafka base: Alpine package | apk database (SPDX agrees) |
+| bzip2-1.0.6 | libbz2 | Kafka base: Alpine package | apk database (SPDX agrees) |
+| MIT | c-ares, libpsl, nghttp2-libs | Beluga `apk add` layer | apk database (SPDX agrees) |
+| curl | curl, libcurl | Beluga `apk add` layer | apk database (SPDX agrees) |
+
+The SPDX documents leave 17 entries without a licence: the 7 Debezium jars, hash4j, metrics-core, opentelemetry-proto,
+rocksdbjni, pcollections, slf4j-api, re2j, sketches-java, `jrt-fs.jar` and the JDK. The table gives the file that
+names each one, except sketches-java. Native libraries packed inside jars (rocksdbjni, snappy-java, zstd-jni,
+jline-native) were not analysed separately.
+
+Licence texts and copyright files inside the image:
+
+- Kafka: `/opt/kafka/LICENSE`, `/opt/kafka/NOTICE`, `/opt/kafka/licenses/`.
+- Plugin: `LICENSE.txt`, `COPYRIGHT.txt`, `LICENSE-3rd-PARTIES.txt` in `/kafka/connect/debezium-connector-postgres/`
+  (the last one is written for all Debezium connectors and names things this image does not hold), and `META-INF/` in the
+  PostgreSQL JDBC jar.
+- JRE: `/opt/java/openjdk/NOTICE` and `/opt/java/openjdk/legal/`.
+- Alpine packages: **no licence texts and no copyright files**. `/lib/apk/db/installed` holds each package's licence
+  identifier and the `aports` commit it was built from.
+
+Corresponding source: the image contains no source code, and Beluga publishes none and makes no written offer for it,
+for the GPL and LGPL parts included. Alpine build recipes are in Alpine's `aports` repository (commit in the apk
+database) and point to the upstream source; Temurin source is published by Eclipse Adoptium; Java library sources by
+their projects. The Alpine packages and the JRE in the Kafka base come from the `apache/kafka` image unchanged; the
+five packages in the Beluga layer (curl, libcurl, c-ares, libpsl, nghttp2-libs) are added by this repository.
+
 ## Build, test, publish
 
 `.github/workflows/debezium-connect-image.yml`: pull requests build on native amd64 and arm64 runners and run
@@ -28,6 +104,10 @@ throwaway single-node broker). `main` publishes with provenance and SBOM; adopt 
 newly published GHCR package is normally private, so the owner sets it to public once before adoption.
 
 `tests/test_debezium_connect_image.py` (in `make validate`) covers the entrypoint offline.
+
+`.github/workflows/debezium-connect-pin.yml` runs the same smoke test on the digest the chart pins, on amd64 and arm64,
+whenever that pin changes (no publishing). A `main` publish is a rebuild, not the bytes a PR tested, so this job is what
+checks the adopted digest.
 
 ## Logging
 
@@ -48,10 +128,19 @@ deprecation notice). Upstream works the same way. `/kafka/logs` stays the log di
 | `BOOTSTRAP_SERVERS` and `GROUP_ID` have fallbacks | Required, as are the config and offset storage topics |
 | `ADVERTISED_HOST_NAME` guessed from `ip addr` | Not set unless given (Kafka then uses the host name) |
 | Sets `rest.port` and `rest.host.name` | Not set: Kafka 4 ignores both, REST listens on 8083 |
-| `LOG_LEVEL`, `CONNECT_LOG4J_*`, `KEY_CONVERTER`, `VALUE_CONVERTER`, `ENABLE_*`, `APICURIO_REGISTRY`, JMX/JFR variables | Start-up fails for these (JMX/JFR variables are not read) |
+| `LOG_LEVEL`, `CONNECT_LOG4J_*`, `KEY_CONVERTER`, `VALUE_CONVERTER`, `APICURIO_REGISTRY`, `ENABLE_APICURIO_CONVERTERS`, `ENABLE_DEBEZIUM_SCRIPTING`, `ENABLE_JOLOKIA`, `ENABLE_OTEL`, `ENABLE_JMX_EXPORTER` | Start-up fails when the value is non-empty (including `false`) |
+| `ENABLE_DEBEZIUM_KC_REST_EXTENSION`, `ENABLE_CHRONICLE_QUEUE`, `OFFSET_FLUSH_INTERVAL_MS`, `OFFSET_FLUSH_TIMEOUT_MS`, `SHUTDOWN_TIMEOUT`, `ADVERTISED_PORT`, `REST_PORT`, `REST_HOST_NAME`, `HOST_NAME`, `SENSITIVE_PROPERTIES`, JMX/JFR variables | Silently ignored; set worker properties with `CONNECT_*` |
 | Accepts any value bytes | Rejects control and non-ASCII characters in values |
 | Container user `kafka` (1001) | uid 1000, the uid the chart sets |
 | Image volumes `/kafka/*` | Inherits the base's unused volumes `/etc/kafka/secrets`, `/mnt/shared/config`, `/var/lib/kafka/data` |
+
+## Rollback
+
+The previous `quay.io/debezium/connect:3.7.1.Final@sha256:6b01dc39…` is gone from quay.io. Reverting the adoption works
+only on a node that still caches it (reported 2026-12-23 for worker-3 of the current Vagrant cluster, not rechecked here; image garbage
+collection can remove it). The realistic rollback is an earlier Beluga image digest (there is none for this first
+adoption) or a freshly resolved upstream digest (which can be deleted within about a day). Going back to the upstream
+image after this one has written to the storage topics is not tested either.
 
 ## Not proven
 
