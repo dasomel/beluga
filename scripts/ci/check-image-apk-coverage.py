@@ -17,7 +17,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import image_source_manifests as lib  # noqa: E402
 
 IMAGE_DIR = "/usr/share/licenses/beluga"
-REGENERATE = """The image and the committed manifest differ. To regenerate (needs network):
+REGENERATE = """The image and the committed manifest differ.
+If <image> is the deployed pin (Debezium Connect Pin workflow), do not regenerate from it: the committed files are
+normally newer than the pin, and regenerating would undo them. Pin the image that main published from them instead.
+If <image> is a new build, regenerate the manifest from it (needs network):
   for each platform: docker run --rm --platform <platform> --entrypoint cat <image> /lib/apk/db/installed > <arch>.db
   python3 scripts/generate_image_source_manifests.py --only debezium-connect \\
     --apk-db linux/amd64=amd64.db --apk-db linux/arm64=arm64.db"""

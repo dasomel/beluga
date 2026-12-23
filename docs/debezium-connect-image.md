@@ -6,7 +6,7 @@ English | [한국어](debezium-connect-image-ko.md)
 `images/debezium-connect/` (#777). Beluga runs only `PostgresConnector`, and quay.io deletes the pinned index of
 `quay.io/debezium/connect:3.7.1.Final` within about a day of each re-push.
 
-The chart pins this image by digest (`VERSIONS.md`). Until a live switch confirms them, the items under "Not proven" stand.
+The chart pins this image by digest (`VERSIONS.md`). What the live switch confirmed is under "Shown on the cluster"; the items under "Not proven" stand.
 
 ## Inputs
 
@@ -129,7 +129,11 @@ pull requests and on the `main` publish. The pin workflow does the same for the 
   `scripts/ci/check-image-apk-coverage.py`; CI does not upload the databases). Commit the result, let `main` publish,
   then re-pin.
 - Until that re-pin, the committed files differ from the pinned image, so the pin workflow fails on any change that
-  triggers it. The same applies to any other change under `images/debezium-connect/licenses/`.
+  triggers it. The same applies to any other change under `images/debezium-connect/licenses/`. The way out is to pin the
+  newly published image, not to regenerate from the old one. Keep the first pull request to the licence files and the
+  pin record, which do not trigger the pin workflow, and re-pin soon after. A change that needs the shared check code
+  and the licence files together cannot pass the pin workflow before the re-pin; that is a case for an administrator
+  merge with the reason in the pull request body.
 
 Corresponding source: the Debezium Connect image contains no source code for these packages, and Beluga publishes and
 mirrors no source for any of the three images and makes no written offer for it, for the GPL and LGPL parts included. The URLs above are third-party locations that Beluga does not control;
@@ -194,9 +198,16 @@ node (check with `crictl images --digests`). Otherwise the choice is a freshly r
 deleted within about a day. Going back to the upstream image after this one has written to the storage topics is not
 tested either.
 
+## Shown on the cluster
+
+On the Vagrant cluster on 2026-12-23, for the switch from the upstream image and again for the first re-pin (#777):
+
+- SCRAM-SHA-512 over TLS with the Strimzi CA (`tests/48`, and the connector itself).
+- The registered `shop-cdc` connector and its task RUNNING on the existing replication slot, with change events arriving
+  (`tests/02`, `tests/29`).
+- Resuming from the config, offset and status topics written by the upstream image: the snapshot was skipped.
+- Service names resolve, and the pod becomes ready after a replacement.
+
 ## Not proven
 
-- SCRAM-SHA-512 over TLS with the Strimzi CA.
-- A real PostgreSQL replication slot, a registered `shop-cdc` connector, and change events.
-- Resuming from the existing config, offset and status topics written by the upstream image.
-- Behaviour on the cluster: DNS under musl, memory use, probes, and a pod restart.
+- Memory use over a longer period, and recovery through the liveness probe on the cluster.
