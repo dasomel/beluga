@@ -85,6 +85,12 @@ LICENSE/NOTICE:
 - beluga-manager-domain-api (`ghcr.io/dasomel/beluga-manager-domain-api`) — https://github.com/dasomel/beluga/tree/main/manager
   The Beluga Manager control-plane API, built from this repository's
   `manager/` workspace (Apache-2.0); deployed by the beluga-platform chart.
+- beluga-debezium-connect (`ghcr.io/dasomel/beluga-debezium-connect`) — https://github.com/dasomel/beluga/tree/main/images/debezium-connect
+  Pinned upstream Apache Kafka with the Debezium PostgreSQL connector.
+  Apache-2.0 describes Kafka and Debezium. The image also carries the
+  PostgreSQL JDBC driver (BSD-2-Clause), a Temurin JRE (GPL-2.0 with
+  Classpath Exception) and Alpine packages, several of them under the GPL;
+  see docs/debezium-connect-image.md.
 - beluga-flink (`ghcr.io/dasomel/beluga-flink`) — https://github.com/dasomel/beluga/tree/main/images/flink
   Pinned upstream Flink with Kafka SQL, Iceberg runtime/AWS bundle and Hadoop
   uber JARs; publication precedes chart adoption in a separate PR.

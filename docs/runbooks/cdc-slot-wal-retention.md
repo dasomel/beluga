@@ -82,15 +82,11 @@ outage rate). This is the accepted failure mode (D-LOG-4): one Pod restarts inst
 whole node losing nodefs. Treat repeated Connect evictions (`kubectl -n streaming get
 events`) as a signal that the logging config was not applied; fix the config, do not raise limits.
 
-Offline basis: the [upstream 3.6 entrypoint](https://github.com/debezium/container-images/blob/main/connect-base/3.6/docker-entrypoint.sh)
-loads `/kafka/config/log4j.properties`, rewrites `KAFKA_LOG4J_OPTS`, uses
-`CONNECT_LOG4J_LOGGERS` for the root logger, and translates `CONNECT_LOG4J_*` / `LOG_LEVEL`
-by editing that file. The [3.6 properties](https://github.com/debezium/container-images/blob/main/connect-base/3.6/log4j.properties)
-use **Log4j 1 properties syntax**, with stdout plus DailyRollingFileAppender.
-The mounted file avoids env-driven edits to a read-only mount. This source and the
-incident filenames/pattern agree; the actual pinned `quay.io/debezium/connect:3.7.1.Final`
-layers could not be inspected here (Docker socket denied, registry DNS unavailable).
-Do not infer its exact logging implementation/JAR version from the source branch.
+Basis: the image since #777 is `images/debezium-connect` ([what it does](../debezium-connect-image.md)). Its
+entrypoint points `KAFKA_LOG4J_OPTS` at `/kafka/config/log4j.properties` (Log4j 1 properties syntax, read through
+Log4j 2's compatibility mode) and never edits it; `LOG_LEVEL` and `CONNECT_LOG4J_*` make start-up fail. The CI smoke
+test starts the pinned image with this file and checks its pattern in the output; it does not cover an outage or an
+hourly rollover.
 Before closing rollout, confirm the image's entrypoint/config contract, successful
 startup, console output, applied logger levels and no new files through an outage
 and an hourly rollover. Also confirm kubelet rotation and per-Pod eviction accounting.

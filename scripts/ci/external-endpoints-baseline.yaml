@@ -49,10 +49,10 @@ endpoints:
   reason: "Docker Hub images (bare or namespaced names) pulled by the kubelet for rendered workloads and the Airflow DAG pod"
 - host: ghcr.io
   phase: image-registry
-  reason: "GitHub Container Registry images (CloudNativePG PostgreSQL, ldapium, API7 ADC sidecar of the APISIX Ingress Controller)"
+  reason: "GitHub Container Registry images (Debezium Connect, CloudNativePG PostgreSQL, ldapium, API7 ADC sidecar of the APISIX Ingress Controller)"
 - host: quay.io
   phase: image-registry
-  reason: "Quay images (Debezium Connect, Lakekeeper, Keycloak)"
+  reason: "Quay images (Lakekeeper, Keycloak)"
 - host: docker.io
   phase: demo-build
   reason: "Base image of demo/clickstream-gen/Dockerfile (not deployed by the charts)"

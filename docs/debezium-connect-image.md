@@ -6,8 +6,7 @@ English | [한국어](debezium-connect-image-ko.md)
 `images/debezium-connect/` (#777). Beluga runs only `PostgresConnector`, and quay.io deletes the pinned index of
 `quay.io/debezium/connect:3.7.1.Final` within about a day of each re-push.
 
-**Nothing is deployed from this image yet.** The chart and the image pin in `VERSIONS.md` are unchanged; adoption is a
-separate PR.
+The chart pins this image by digest (`VERSIONS.md`). Until a live switch confirms them, the items under "Not proven" stand.
 
 ## Inputs
 
@@ -20,6 +19,15 @@ separate PR.
 The plugin carries one JDBC driver, PostgreSQL (BSD-2-Clause). Debezium and Kafka are Apache-2.0; the base also holds
 Alpine packages and a Temurin JRE under their own licences.
 
+## Licences
+
+The image label `org.opencontainers.image.licenses="Apache-2.0"` describes Kafka and Debezium only, not the whole
+image; the label changes with the next image build. Besides the Apache-2.0 parts the image holds the PostgreSQL JDBC
+driver (BSD-2-Clause), a Temurin JRE (GPL-2.0 with Classpath Exception) and Alpine packages, several under the GPL:
+busybox and apk-tools (GPL-2.0), bash, coreutils and gnupg (GPL-3.0-or-later) among them (from the base's apk
+database; musl is MIT). They come unchanged from the upstream `apache/kafka` image, and publishing makes Beluga a
+distributor of them too. Not legal advice.
+
 ## Build, test, publish
 
 `.github/workflows/debezium-connect-image.yml`: pull requests build on native amd64 and arm64 runners and run
@@ -28,6 +36,10 @@ throwaway single-node broker). `main` publishes with provenance and SBOM; adopt 
 newly published GHCR package is normally private, so the owner sets it to public once before adoption.
 
 `tests/test_debezium_connect_image.py` (in `make validate`) covers the entrypoint offline.
+
+`.github/workflows/debezium-connect-pin.yml` runs the same smoke test on the digest the chart pins, on amd64 and arm64,
+whenever that pin changes (no publishing). A `main` publish is a rebuild, not the bytes a PR tested, so this job is what
+checks the adopted digest.
 
 ## Logging
 
@@ -48,10 +60,19 @@ deprecation notice). Upstream works the same way. `/kafka/logs` stays the log di
 | `BOOTSTRAP_SERVERS` and `GROUP_ID` have fallbacks | Required, as are the config and offset storage topics |
 | `ADVERTISED_HOST_NAME` guessed from `ip addr` | Not set unless given (Kafka then uses the host name) |
 | Sets `rest.port` and `rest.host.name` | Not set: Kafka 4 ignores both, REST listens on 8083 |
-| `LOG_LEVEL`, `CONNECT_LOG4J_*`, `KEY_CONVERTER`, `VALUE_CONVERTER`, `ENABLE_*`, `APICURIO_REGISTRY`, JMX/JFR variables | Start-up fails for these (JMX/JFR variables are not read) |
+| `LOG_LEVEL`, `CONNECT_LOG4J_*`, `KEY_CONVERTER`, `VALUE_CONVERTER`, `APICURIO_REGISTRY`, `ENABLE_APICURIO_CONVERTERS`, `ENABLE_DEBEZIUM_SCRIPTING`, `ENABLE_JOLOKIA`, `ENABLE_OTEL`, `ENABLE_JMX_EXPORTER` | Start-up fails when the value is non-empty (including `false`) |
+| `ENABLE_DEBEZIUM_KC_REST_EXTENSION`, `ENABLE_CHRONICLE_QUEUE`, `OFFSET_FLUSH_INTERVAL_MS`, `OFFSET_FLUSH_TIMEOUT_MS`, `SHUTDOWN_TIMEOUT`, `ADVERTISED_PORT`, `REST_PORT`, `REST_HOST_NAME`, `HOST_NAME`, `SENSITIVE_PROPERTIES`, JMX/JFR variables | Silently ignored; set worker properties with `CONNECT_*` |
 | Accepts any value bytes | Rejects control and non-ASCII characters in values |
 | Container user `kafka` (1001) | uid 1000, the uid the chart sets |
 | Image volumes `/kafka/*` | Inherits the base's unused volumes `/etc/kafka/secrets`, `/mnt/shared/config`, `/var/lib/kafka/data` |
+
+## Rollback
+
+The previous `quay.io/debezium/connect:3.7.1.Final@sha256:6b01dc39…` is gone from quay.io. Reverting the adoption works
+only on a node that still caches it (reported 2026-12-23 for worker-3 of the current Vagrant cluster, not rechecked here; image garbage
+collection can remove it). The realistic rollback is an earlier Beluga image digest (there is none for this first
+adoption) or a freshly resolved upstream digest (which can be deleted within about a day). Going back to the upstream
+image after this one has written to the storage topics is not tested either.
 
 ## Not proven
 

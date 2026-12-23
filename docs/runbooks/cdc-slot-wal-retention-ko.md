@@ -74,15 +74,11 @@ ephemeral-storage request 128Mi / limit 512Mi다. emptyDir 384Mi에 런타임 �
 nodefs 대신 Pod 하나만 재시작한다. Connect eviction 반복(`kubectl -n streaming get events`)은
 로깅 설정 미적용 신호로 보고, 한도를 올리지 말고 설정을 고친다.
 
-오프라인 근거: [상류 3.6 진입점](https://github.com/debezium/container-images/blob/main/connect-base/3.6/docker-entrypoint.sh)은
-`/kafka/config/log4j.properties`를 읽고 `KAFKA_LOG4J_OPTS`를 덮어쓴다.
-`CONNECT_LOG4J_LOGGERS`로 root logger를 설정하며 `CONNECT_LOG4J_*` / `LOG_LEVEL`은
-파일을 직접 편집한다. [3.6 properties](https://github.com/debezium/container-images/blob/main/connect-base/3.6/log4j.properties)는
-**Log4j 1 properties 문법**으로 stdout과 DailyRollingFileAppender를 함께 사용한다.
-마운트 파일 방식은 읽기 전용 파일에 env 기반 쓰기를 하지 않는다. 이 소스와 사고의 파일명·패턴은
-일치하지만 고정 `quay.io/debezium/connect:3.7.1.Final` 이미지 계층은 여기서 검사하지 못했다
-(Docker 소켓 거부, 레지스트리 DNS 실패). 소스 브랜치만으로 이미지의 정확한 로깅 구현/JAR
-버전을 단정하지 않는다. 롤아웃 완료 전 실제 이미지의 진입점/설정 계약, 기동 성공, 콘솔 출력,
+근거: #777부터 이미지는 `images/debezium-connect`다([동작 설명](../debezium-connect-image-ko.md)). 진입점은
+`KAFKA_LOG4J_OPTS`가 `/kafka/config/log4j.properties`(Log4j 1 properties 문법, Log4j 2 호환 모드로 읽음)를 가리키게 하고
+파일을 고치지 않는다. `LOG_LEVEL`과 `CONNECT_LOG4J_*`를 설정하면 기동이 실패한다. CI smoke 테스트는 고정 이미지를 이
+파일로 기동해 출력 패턴을 확인하지만, Kafka 장애나 시간 회전 경계는 다루지 않는다.
+롤아웃 완료 전 실제 이미지의 진입점/설정 계약, 기동 성공, 콘솔 출력,
 로거 레벨, Kafka 장애·시간 회전 경계를 지나는 동안 새 로그 파일 부재를 확인한다.
 kubelet 로그 회전과 Pod별 eviction 집계도 실측해야 한다.
 

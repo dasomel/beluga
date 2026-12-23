@@ -325,6 +325,8 @@ Every CI workflow check step maps to a documented `Makefile` target or is explic
 | `.github/workflows/debezium-connect-image.yml` | `Upload digest` | *(none)* | Non-make: transfers each platform digest to the merge job |
 | `.github/workflows/debezium-connect-image.yml` | `Download digests` | *(none)* | Non-make: collects only Debezium Connect platform digests |
 | `.github/workflows/debezium-connect-image.yml` | `Merge and verify attestations` | *(none)* | Non-make: merges both indexes and verifies SLSA/SPDX before reporting the chart pin |
+| `.github/workflows/debezium-connect-pin.yml` | `Read the pinned image from the chart` | *(none)* | Non-make: extracts the one digest-pinned reference |
+| `.github/workflows/debezium-connect-pin.yml` | `Smoke test the pinned digest` | *(none)* | Non-make: runs the published image against a throwaway broker (needs Docker) |
 | `.github/workflows/ci.yml` | `Set up Python for dbt` | *(none)* | Non-make: selects Python 3.12 for the dbt adapters |
 | `.github/workflows/ci.yml` | `dbt fixture build and publication gate` | `dbt-check` | Makefile target |
 | `.github/workflows/ci.yml` | `Install pinned Rust toolchain` | *(none)* | Non-make: rustup installs the exact toolchain pinned in `tools/rust-toolchain.toml` |

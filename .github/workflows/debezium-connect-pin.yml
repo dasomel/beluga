@@ -1,0 +1,75 @@
+# #777: smoke test the published Debezium Connect digest that the chart pins. A main publish is a rebuild, so the
+# bytes a PR tested are not the bytes adopted. Pulls anonymously; publishes nothing.
+name: Debezium Connect Pin
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml'
+      - 'gitops/charts/beluga-data/files/connect-log4j.properties'
+      - 'gitops/charts/beluga-data/files/connect-liveness.sh'
+      - 'scripts/ci/smoke-debezium-connect.sh'
+      - '.github/workflows/debezium-connect-pin.yml'
+  pull_request:
+    paths:
+      - 'gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml'
+      - 'gitops/charts/beluga-data/files/connect-log4j.properties'
+      - 'gitops/charts/beluga-data/files/connect-liveness.sh'
+      - 'scripts/ci/smoke-debezium-connect.sh'
+      - '.github/workflows/debezium-connect-pin.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Smoke test the pinned digest
+    runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # D1: Native runners avoid emulation failures; two builds cost extra runner slots.
+        # If arm runners are unavailable, change the runner mapping to another native host.
+        platform:
+          - name: linux/amd64
+            runner: ubuntu-26.04
+            slug: linux-amd64
+          - name: linux/arm64
+            runner: ubuntu-24.04-arm
+            slug: linux-arm64
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          # D-CI-EGRESS-1: allow-list derived statically from this job's steps (docs/security-gates.md G25).
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            auth.docker.io:443
+            docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com:443
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
+            ghcr.io:443
+            github.com:443
+            pkg-containers.githubusercontent.com:443
+            production.cloudflare.docker.com:443
+            production.cloudfront.docker.com:443
+            registry-1.docker.io:443
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Read the pinned image from the chart
+        id: pin
+        run: |
+          chart=gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml
+          ref=$(awk '$1 == "image:" && $2 ~ /beluga-debezium-connect/ {print $2}' "$chart")
+          [[ "$ref" =~ ^ghcr\.io/dasomel/beluga-debezium-connect:sha-[a-f0-9]{40}@sha256:[a-f0-9]{64}$ ]] || {
+            echo "$chart: expected one digest-pinned beluga-debezium-connect image, got '$ref'" >&2; exit 1; }
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke test the pinned digest
+        env:
+          REF: ${{ steps.pin.outputs.ref }}
+        run: scripts/ci/smoke-debezium-connect.sh "$REF"

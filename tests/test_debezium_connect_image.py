@@ -10,6 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE_DIR = ROOT / "images/debezium-connect"
 ENTRYPOINT = IMAGE_DIR / "entrypoint.sh"
@@ -58,6 +60,29 @@ class Run:
                 self.env = dict(line.split("=", 1) for line in (home / "env").read_text().splitlines() if "=" in line)
 
 
+def unsupported(names):
+    """Names whose value does not reach the worker: ignored by the entrypoint, or start-up fails."""
+    bad = []
+    for name in names:
+        marker = "marker-" + name.lower().replace("_", "-")
+        run = Run({**REQUIRED, name: marker})
+        if run.code != 0 or marker not in list(run.props.values()) + [run.env.get("KAFKA_HEAP_OPTS")]:
+            bad.append(name)
+    return bad
+
+
+def chart_env_names(flags):
+    out = subprocess.run(["helm", "template", str(ROOT / "gitops/charts/beluga-data"),
+                          "-f", str(ROOT / "gitops/values/sso.yaml"), *flags,
+                          "--show-only", "templates/03-strimzi-kafka.yaml"],
+                         env={**os.environ, "KUBECONFIG": "/dev/null"}, capture_output=True, text=True, check=True).stdout
+    docs = [d for d in yaml.safe_load_all(out)
+            if d and d["kind"] == "Deployment" and d["metadata"]["name"] == "debezium-connect"]
+    (container,) = docs[0]["spec"]["template"]["spec"]["containers"]
+    assert "envFrom" not in container and "command" not in container and "args" not in container
+    return [e["name"] for e in container["env"]]
+
+
 class EntrypointTest(unittest.TestCase):
     def test_defaults_match_upstream_worker_settings(self):
         run = Run(REQUIRED)
@@ -93,12 +118,19 @@ class EntrypointTest(unittest.TestCase):
         self.assertEqual(run.props["offset.flush.interval.ms"], "1234")  # CONNECT_* beats our default
         self.assertEqual(run.env["KAFKA_HEAP_OPTS"], "-Xms256M -Xmx1024M")
 
-    def test_every_chart_env_name_is_handled(self):
-        chart = (ROOT / "gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml").read_text()
-        block = chart.split("- name: connect\n", 1)[1].split("\n          ports:\n", 1)[0]
-        names = set(re.findall(r"- name: ([A-Z_]+)$", block, re.M))
-        handled = set(REQUIRED) | {"HEAP_OPTS", "ADVERTISED_HOST_NAME"}
-        self.assertEqual({n for n in names - handled if not n.startswith("CONNECT_")}, set())
+    def test_every_chart_env_name_is_supported(self):
+        for label, flags in (("default", []), ("insecure", ["--set", "strimzi.scramTlsListener.enabled=false"]),
+                             ("full", ["-f", str(ROOT / "gitops/values/profile-full.yaml")])):
+            with self.subTest(label):
+                names = chart_env_names(flags)
+                self.assertIn("BOOTSTRAP_SERVERS", names)
+                self.assertEqual(unsupported(names), [])
+
+    def test_ignored_or_refused_env_names_are_detected(self):
+        names = ["ENABLE_DEBEZIUM_KC_REST_EXTENSION", "ENABLE_CHRONICLE_QUEUE", "OFFSET_FLUSH_INTERVAL_MS",
+                 "SHUTDOWN_TIMEOUT", "ADVERTISED_PORT", "REST_PORT", "ENABLE_JOLOKIA", "LOG_LEVEL",
+                 "CONNECT_LOG4J_LOGGERS"]
+        self.assertEqual(unsupported(names), names)
 
     def test_secret_values_never_reach_output(self):
         env = {**REQUIRED, "CONNECT_SASL_JAAS_CONFIG": JAAS, "CONNECT_ADMIN_SASL_JAAS_CONFIG": JAAS,
@@ -170,6 +202,13 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("secrets.", build)
         self.assertIn("smoke-debezium-connect.sh", build)
         self.assertEqual(publish.count("github.ref == 'refs/heads/main'"), 2)  # publish and merge
+
+    def test_pinned_digest_smoke_covers_the_chart_on_both_architectures(self):
+        text = (ROOT / ".github/workflows/debezium-connect-pin.yml").read_text()
+        self.assertEqual(text.count("gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml"), 3)
+        for needle in ("linux-amd64", "linux-arm64", "smoke-debezium-connect.sh", "permissions:\n  contents: read\n"):
+            self.assertIn(needle, text)
+        self.assertNotRegex(text, r"packages: write|secrets\.|--push|docker push")
 
 
 if __name__ == "__main__":

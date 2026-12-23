@@ -15,11 +15,16 @@
 
 - **stream:** `images/debezium-connect`가 `apache/kafka:4.3.2` 위에 PostgreSQL Debezium 커넥터만 담은 Kafka Connect를
   빌드하며, `main`에서 `ghcr.io/dasomel/beluga-debezium-connect`로 게시합니다(#777,
-  [docs/debezium-connect-image-ko.md](docs/debezium-connect-image-ko.md)). 아직 배포하는 것은 없습니다. 증명하지 않은 것:
+  [docs/debezium-connect-image-ko.md](docs/debezium-connect-image-ko.md)). 차트 도입은 Changed 항목을 참고합니다. 증명하지 않은 것:
   TLS 위의 SCRAM, 실제 복제 슬롯, 기존 Connect 토픽에서 이어받기.
 
 ### Changed
 
+- **stream:** 차트가 quay.io에서 고정 digest가 삭제된 `quay.io/debezium/connect:3.7.1.Final` 대신
+  `ghcr.io/dasomel/beluga-debezium-connect`(PostgreSQL 커넥터 3.7.1.Final만, Kafka 4.3.2)를 실행합니다(#777). CI가 고정
+  digest를 amd64와 arm64에서 smoke 테스트합니다. revert는 이전 이미지가 캐시에 남은 노드에서만 동작합니다
+  ([롤백](docs/debezium-connect-image-ko.md#롤백)). 라이브 전환 전까지 증명하지 않은 것: TLS 위의 SCRAM, 기존 복제 슬롯과
+  offset에서 이어받기.
 - **lake:** beluga-dbt 이미지 핀을 `sha-13e903e`로 옮깁니다(#18). **이 핀부터 모든 `dbt build`가 90일보다 오래된
   `dbt_run_audit` 행을 삭제하며, 이전 스냅샷이 만료되면(7일) 삭제는 되돌릴 수 없습니다.** 보존 검사는 이제 Jinja 주석을
   무시하고 `run_metadata_tables`의 알 수 없는 키와 중복 키를 거부합니다. 증거는 정적 검사와 레지스트리 확인뿐이며
