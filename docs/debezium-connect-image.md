@@ -21,8 +21,8 @@ Alpine packages and a Temurin JRE under their own licences.
 
 ## Licences
 
-The image label `org.opencontainers.image.licenses="Apache-2.0"` describes Kafka and Debezium only, not the whole image;
-the label changes with the next image build. The list below was read from the published index
+The image label `org.opencontainers.image.licenses="Apache-2.0"` describes Kafka and Debezium only, not the whole image.
+The list below was read from the published index
 `sha256:74742ba7…` by anonymous registry access: its SPDX attestations (85 Alpine packages, 120 Java artifacts, the JDK)
 and the licence files and apk database in its layers. amd64 and arm64 have the same packages, jars and licence files.
 It records what those sources say; it is not legal advice and was not checked against upstream source code.
@@ -32,7 +32,8 @@ It records what those sources say; it is not legal advice and was not checked ag
 | Apache-2.0 | Apache Kafka 4.3.2, Scala, Jackson, Jetty (SPDX: Apache-2.0 and EPL-2.0), Log4j and the other jars in the Apache list | Kafka base | `/opt/kafka/LICENSE`, SPDX |
 | Apache-2.0 | Debezium 3.7.1.Final (7 jars) | plugin | `LICENSE.txt` in the plugin directory; SPDX has none |
 | EPL-2.0 (SPDX: or GPL-2.0 with Classpath Exception) | Jersey (6 jars; SPDX also lists Apache-2.0, BSD, MIT, CC0, W3C and jQuery licences for parts of them), HK2, osgi-resource-locator, aopalliance-repackaged, jakarta.ws.rs-api, jakarta.annotation-api | Kafka base | `/opt/kafka/LICENSE`, SPDX |
-| CDDL 1.1 + GPL-2.0 with Classpath Exception | jaxb-api, activation, javax.activation-api, jakarta.servlet-api, jakarta.activation-api, jakarta.xml.bind-api. SPDX differs: EPL-2.0 or GPL-2.0 with exception for servlet-api, BSD-3-Clause for activation-api and xml.bind-api | Kafka base | `/opt/kafka/LICENSE`, SPDX |
+| CDDL 1.1 + GPL-2.0 with Classpath Exception | jaxb-api, javax.activation-api, jakarta.servlet-api, jakarta.activation-api, jakarta.xml.bind-api. SPDX differs: EPL-2.0 or GPL-2.0 with exception for servlet-api, BSD-3-Clause for activation-api and xml.bind-api | Kafka base | `/opt/kafka/LICENSE`, SPDX |
+| Two statements, both recorded: CDDL 1.0 (jar and POM); CDDL 1.1 + GPL-2.0 with Classpath Exception (Kafka, file `licenses/CDDL+GPL-1.1`) | activation 1.1.1 | Kafka base | jar `META-INF/LICENSE.txt`, [POM](https://repo1.maven.org/maven2/javax/activation/activation/1.1.1/activation-1.1.1.pom); `/opt/kafka/LICENSE` |
 | Apache-2.0, LGPL-2.1, MPL-1.1 (all three named) | javassist (Kafka lists it under Apache-2.0) | Kafka base | jar manifest, SPDX |
 | MIT | argparse4j, classgraph, jopt-simple, slf4j-api, pcollections | Kafka base | `/opt/kafka/LICENSE` |
 | BSD-2-Clause | zstd-jni, HdrHistogram (SPDX also CC0) | Kafka base | `/opt/kafka/LICENSE` |
@@ -40,7 +41,7 @@ It records what those sources say; it is not legal advice and was not checked ag
 | Go licence | re2j | Kafka base | `/opt/kafka/LICENSE` |
 | BSD-2-Clause | PostgreSQL JDBC driver, with OnGres SCRAM and StringPrep classes under their own licence files | plugin | SPDX, `META-INF/` in the jar |
 | BSD-3-Clause | protobuf-java (second copy) | plugin | SPDX, `LICENSE-3rd-PARTIES.txt` |
-| **Unknown** | sketches-java 0.8.2: neither the SPDX document nor any file in the image states its licence | plugin | - |
+| Apache-2.0 | sketches-java 0.8.2; neither the SPDX document nor any file in the image states it | plugin | [POM](https://repo1.maven.org/maven2/com/datadoghq/sketches-java/0.8.2/sketches-java-0.8.2.pom) on Maven Central |
 | GPL-2.0 with Classpath Exception, plus third-party parts under their own terms | Eclipse Temurin JRE 21.0.12.1 and its `jrt-fs.jar` | Kafka base | `/opt/java/openjdk/NOTICE` and `legal/`; SPDX has none |
 | BSD-3-Clause OR GPL-2.0-or-later | zstd-libs | Kafka base: Alpine package | apk database (SPDX agrees) |
 | FTL OR GPL-2.0-or-later | freetype | Kafka base: Alpine package | apk database (SPDX agrees) |
@@ -77,7 +78,7 @@ It records what those sources say; it is not legal advice and was not checked ag
 
 The SPDX documents leave 17 entries without a licence: the 7 Debezium jars, hash4j, metrics-core, opentelemetry-proto,
 rocksdbjni, pcollections, slf4j-api, re2j, sketches-java, `jrt-fs.jar` and the JDK. The table gives the file that
-names each one, except sketches-java. Native libraries packed inside jars (rocksdbjni, snappy-java, zstd-jni,
+names each one; for sketches-java it is the POM, outside the image. Native libraries packed inside jars (rocksdbjni, snappy-java, zstd-jni,
 jline-native) were not analysed separately.
 
 Licence texts and copyright files inside the image:
@@ -87,14 +88,40 @@ Licence texts and copyright files inside the image:
   (the last one is written for all Debezium connectors and names things this image does not hold), and `META-INF/` in the
   PostgreSQL JDBC jar.
 - JRE: `/opt/java/openjdk/NOTICE` and `/opt/java/openjdk/legal/`.
-- Alpine packages: **no licence texts and no copyright files**. `/lib/apk/db/installed` holds each package's licence
-  identifier and the `aports` commit it was built from.
+- Alpine packages: the Kafka base has **no licence texts and no copyright files** for them.
 
-Corresponding source: the image contains no source code, and Beluga publishes none and makes no written offer for it,
-for the GPL and LGPL parts included. Alpine build recipes are in Alpine's `aports` repository (commit in the apk
-database) and point to the upstream source; Temurin source is published by Eclipse Adoptium; Java library sources by
-their projects. The Alpine packages and the JRE in the Kafka base come from the `apache/kafka` image unchanged; the
-five packages in the Beluga layer (curl, libcurl, c-ares, libpsl, nghttp2-libs) are added by this repository.
+### Alpine licence texts and source pointers
+
+`images/debezium-connect/licenses/` is copied to `/usr/share/licenses/beluga/` by every build from this change on. The
+digest the chart pins today was built earlier and **does not contain it** until the re-pin.
+
+- `spdx/`: the generic SPDX text (license-list-data v3.29.0) of each of the 26 identifiers in the apk database, with
+  `SHA256SUMS`. `README.md` says what generic texts lack: no text for the public-domain entries (`encodings`,
+  `tzdata`), and no per-project copyright lines.
+- `SOURCES.tsv`: for each of the 85 packages the version, licence expression, origin, `aports` commit, APKBUILD URL and
+  source URLs (Alpine distfiles, and the `aports` directory where it holds patches or local files). URLs were
+  confirmed to answer when generated; the files were not downloaded or checked against the APKBUILD checksums.
+- `docs/image-sources/debezium-connect.pin` names the image digest the manifest was read from.
+  `docs/image-sources/flink.tsv` (Ubuntu packages, Launchpad) and `dbt.tsv` (Debian packages and their `Built-Using`
+  sources, snapshot.debian.org) do the same for the Flink and dbt images. Those two are in the repository only; the
+  images are unchanged.
+
+`scripts/generate_image_source_manifests.py` writes all of these from the digests in `VERSIONS.md` (network needed).
+`make validate` checks them offline: every identifier has a text, checksums match, the named digests equal the pins and
+every row has a source entry. The image workflow compares the built image's apk database and texts with them on amd64
+and arm64, both on pull requests and on the `main` publish. `curl` and `libcurl` are pinned exactly; `c-ares`, `libpsl`
+and `nghttp2-libs` are resolved at build time, so a newer revision fails that comparison and the manifest has to be
+regenerated (`--apk-db`, see `scripts/ci/check-image-apk-coverage.py`).
+
+Corresponding source: the images contain no source code, Beluga publishes and mirrors none and makes no written offer
+for it, for the GPL and LGPL parts included. The URLs above are third-party locations that Beluga does not control;
+they can change or disappear. Whether such pointers meet the GPL or LGPL conditions has not been assessed, and this is
+not legal advice. Temurin source is published by Eclipse Adoptium (see `/opt/java/openjdk/release`). The Alpine packages
+and the JRE in the Kafka base come from the `apache/kafka` image unchanged; the five packages in the Beluga layer (curl,
+libcurl, c-ares, libpsl, nghttp2-libs) are added by this repository.
+
+Not covered by these texts or manifests: jars (including native code inside them) in all three images, the JRE, Python
+wheels and CPython in the dbt image, and anything else installed outside the package databases.
 
 ## Build, test, publish
 
@@ -141,6 +168,9 @@ only on a node that still caches it (reported 2026-12-23 for worker-3 of the cur
 collection can remove it). The realistic rollback is an earlier Beluga image digest (there is none for this first
 adoption) or a freshly resolved upstream digest (which can be deleted within about a day). Going back to the upstream
 image after this one has written to the storage topics is not tested either.
+
+A plain revert of the adoption is therefore not enough. The same change must also pin the Connect pod to a node that
+still caches the old digest (check with `crictl images --digests` on the node), or the pod cannot pull the image.
 
 ## Not proven
 

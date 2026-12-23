@@ -21,6 +21,11 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- **stream:** the Debezium Connect image build adds SPDX licence texts and a source manifest for its Alpine packages
+  under `/usr/share/licenses/beluga/`; `docs/image-sources/` lists source locations for the Ubuntu (Flink) and Debian
+  (dbt) packages (#777). `make validate` and the image workflow check them. These are third-party locations, not a written
+  source offer. The pinned digest does not change in this entry
+  ([details](docs/debezium-connect-image.md#licences)).
 - **stream:** `images/debezium-connect` builds Kafka Connect with only the PostgreSQL Debezium connector on
   `apache/kafka:4.3.2`, published from `main` as `ghcr.io/dasomel/beluga-debezium-connect` (#777,
   [docs/debezium-connect-image.md](docs/debezium-connect-image.md)). Adopted in the chart by the entry under Changed. Not proven:

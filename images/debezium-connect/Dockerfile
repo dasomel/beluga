@@ -21,6 +21,8 @@ RUN set -eu; \
   chmod -R a+rX,go-w /kafka/connect; \
   chown 1000:1000 /kafka/logs
 
+# Licence texts for the Alpine packages and the source manifest (docs/debezium-connect-image.md).
+COPY licenses /usr/share/licenses/beluga/
 COPY --chmod=0644 log4j.properties /kafka/config/log4j.properties
 COPY --chmod=0755 entrypoint.sh /docker-entrypoint.sh
 

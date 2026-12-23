@@ -22,7 +22,7 @@
 ## 라이선스
 
 이미지 라벨 `org.opencontainers.image.licenses="Apache-2.0"`은 Kafka와 Debezium만 설명하며 이미지 전체에는 맞지 않습니다.
-라벨은 다음 이미지 빌드에서 고칩니다. 아래 목록은 게시된 인덱스 `sha256:74742ba7…`를 익명 레지스트리 접근으로 읽은
+아래 목록은 게시된 인덱스 `sha256:74742ba7…`를 익명 레지스트리 접근으로 읽은
 것입니다. SPDX attestation(Alpine 패키지 85개, Java 산출물 120개, JDK)과 계층 안의 라이선스 파일·apk 데이터베이스입니다.
 amd64와 arm64의 패키지·jar·라이선스 파일은 같습니다. 이 출처들이 말하는 내용을 적었을 뿐이며 법률 자문이 아니고,
 업스트림 소스 코드와 대조하지 않았습니다.
@@ -32,7 +32,8 @@ amd64와 arm64의 패키지·jar·라이선스 파일은 같습니다. 이 출�
 | Apache-2.0 | Apache Kafka 4.3.2, Scala, Jackson, Jetty(SPDX: Apache-2.0과 EPL-2.0), Log4j와 Apache 목록의 나머지 jar | Kafka 베이스 | `/opt/kafka/LICENSE`, SPDX |
 | Apache-2.0 | Debezium 3.7.1.Final(jar 7개) | 플러그인 | 플러그인 디렉터리의 `LICENSE.txt`. SPDX에는 없음 |
 | EPL-2.0(SPDX: 또는 GPL-2.0 with Classpath Exception) | Jersey(jar 6개. SPDX는 일부에 Apache-2.0, BSD, MIT, CC0, W3C, jQuery 라이선스도 적음), HK2, osgi-resource-locator, aopalliance-repackaged, jakarta.ws.rs-api, jakarta.annotation-api | Kafka 베이스 | `/opt/kafka/LICENSE`, SPDX |
-| CDDL 1.1 + GPL-2.0 with Classpath Exception | jaxb-api, activation, javax.activation-api, jakarta.servlet-api, jakarta.activation-api, jakarta.xml.bind-api. SPDX는 다름: servlet-api는 EPL-2.0 또는 GPL-2.0(예외 포함), activation-api와 xml.bind-api는 BSD-3-Clause | Kafka 베이스 | `/opt/kafka/LICENSE`, SPDX |
+| CDDL 1.1 + GPL-2.0 with Classpath Exception | jaxb-api, javax.activation-api, jakarta.servlet-api, jakarta.activation-api, jakarta.xml.bind-api. SPDX는 다름: servlet-api는 EPL-2.0 또는 GPL-2.0(예외 포함), activation-api와 xml.bind-api는 BSD-3-Clause | Kafka 베이스 | `/opt/kafka/LICENSE`, SPDX |
+| 표기가 둘이라 모두 기록: CDDL 1.0(jar와 POM), CDDL 1.1 + GPL-2.0 with Classpath Exception(Kafka, 파일 `licenses/CDDL+GPL-1.1`) | activation 1.1.1 | Kafka 베이스 | jar의 `META-INF/LICENSE.txt`, [POM](https://repo1.maven.org/maven2/javax/activation/activation/1.1.1/activation-1.1.1.pom), `/opt/kafka/LICENSE` |
 | Apache-2.0, LGPL-2.1, MPL-1.1(셋 다 표기) | javassist(Kafka는 Apache-2.0으로 분류) | Kafka 베이스 | jar manifest, SPDX |
 | MIT | argparse4j, classgraph, jopt-simple, slf4j-api, pcollections | Kafka 베이스 | `/opt/kafka/LICENSE` |
 | BSD-2-Clause | zstd-jni, HdrHistogram(SPDX는 CC0도 표기) | Kafka 베이스 | `/opt/kafka/LICENSE` |
@@ -40,7 +41,7 @@ amd64와 arm64의 패키지·jar·라이선스 파일은 같습니다. 이 출�
 | Go 라이선스 | re2j | Kafka 베이스 | `/opt/kafka/LICENSE` |
 | BSD-2-Clause | PostgreSQL JDBC 드라이버와 자체 라이선스 파일이 있는 OnGres SCRAM·StringPrep 클래스 | 플러그인 | SPDX, jar 안의 `META-INF/` |
 | BSD-3-Clause | protobuf-java(두 번째 사본) | 플러그인 | SPDX, `LICENSE-3rd-PARTIES.txt` |
-| **알 수 없음** | sketches-java 0.8.2: SPDX 문서에도 이미지 안의 어떤 파일에도 라이선스가 없음 | 플러그인 | - |
+| Apache-2.0 | sketches-java 0.8.2. SPDX 문서에도 이미지 안의 파일에도 표기가 없음 | 플러그인 | Maven Central의 [POM](https://repo1.maven.org/maven2/com/datadoghq/sketches-java/0.8.2/sketches-java-0.8.2.pom) |
 | GPL-2.0 with Classpath Exception, 그리고 자체 조건의 서드파티 부분 | Eclipse Temurin JRE 21.0.12.1과 `jrt-fs.jar` | Kafka 베이스 | `/opt/java/openjdk/NOTICE`와 `legal/`. SPDX에는 없음 |
 | BSD-3-Clause OR GPL-2.0-or-later | zstd-libs | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
 | FTL OR GPL-2.0-or-later | freetype | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
@@ -76,7 +77,7 @@ amd64와 arm64의 패키지·jar·라이선스 파일은 같습니다. 이 출�
 | curl | curl, libcurl | Beluga `apk add` 계층 | apk DB (SPDX와 같음) |
 
 SPDX 문서가 라이선스를 비워 둔 항목은 17개입니다. Debezium jar 7개, hash4j, metrics-core, opentelemetry-proto, rocksdbjni,
-pcollections, slf4j-api, re2j, sketches-java, `jrt-fs.jar`, JDK입니다. sketches-java를 빼고는 표에 이를 명시한 파일이 있습니다.
+pcollections, slf4j-api, re2j, sketches-java, `jrt-fs.jar`, JDK입니다. 표에 각각을 명시한 파일이 있으며, sketches-java는 이미지 밖의 POM입니다.
 jar 안에 든 네이티브 라이브러리(rocksdbjni, snappy-java, zstd-jni, jline-native)는 따로 분석하지 않았습니다.
 
 이미지 안의 라이선스 원문과 저작권 파일:
@@ -85,13 +86,38 @@ jar 안에 든 네이티브 라이브러리(rocksdbjni, snappy-java, zstd-jni, j
 - 플러그인: `/kafka/connect/debezium-connector-postgres/`의 `LICENSE.txt`, `COPYRIGHT.txt`, `LICENSE-3rd-PARTIES.txt`(마지막
   파일은 모든 Debezium 커넥터용이라 이 이미지에 없는 것도 적혀 있음)와 PostgreSQL JDBC jar의 `META-INF/`.
 - JRE: `/opt/java/openjdk/NOTICE`와 `/opt/java/openjdk/legal/`.
-- Alpine 패키지: **라이선스 원문과 저작권 파일이 없음**. `/lib/apk/db/installed`에 패키지별 라이선스 식별자와 빌드한 `aports`
-  커밋만 있습니다.
+- Alpine 패키지: Kafka 베이스에는 이 패키지들의 **라이선스 원문과 저작권 파일이 없음**.
 
-대응 소스: 이미지에는 소스 코드가 없고, GPL·LGPL 부분을 포함해 Beluga는 소스를 게시하지 않으며 서면 제안도 하지 않습니다.
-Alpine 빌드 레시피는 Alpine의 `aports` 저장소(커밋은 apk 데이터베이스에 있음)에 있고 업스트림 소스를 가리킵니다. Temurin 소스는
-Eclipse Adoptium이, Java 라이브러리 소스는 각 프로젝트가 게시합니다. Kafka 베이스의 Alpine 패키지와 JRE는 `apache/kafka`
-이미지의 것 그대로이며, Beluga 계층의 패키지 다섯 개(curl, libcurl, c-ares, libpsl, nghttp2-libs)는 이 저장소가 추가합니다.
+### Alpine 라이선스 원문과 소스 위치
+
+이 변경부터의 모든 빌드는 `images/debezium-connect/licenses/`를 `/usr/share/licenses/beluga/`로 복사합니다. 지금 차트가
+고정한 digest는 그 전에 빌드한 것이라 다시 고정하기 전까지 **이 파일들이 없습니다**.
+
+- `spdx/`: apk 데이터베이스의 식별자 26개 각각의 SPDX 일반 원문(license-list-data v3.29.0)과 `SHA256SUMS`.
+  `README.md`는 일반 원문에 없는 것을 적습니다. 퍼블릭 도메인 항목(`encodings`, `tzdata`)의 원문과 프로젝트별 저작권
+  줄은 없습니다.
+- `SOURCES.tsv`: 패키지 85개의 버전, 라이선스 식, origin, `aports` 커밋, APKBUILD URL, 소스 URL(Alpine distfiles, 패치나
+  로컬 파일이 있으면 `aports` 디렉터리). URL은 생성할 때 응답을 확인했을 뿐이며, 파일을 내려받아 APKBUILD 체크섬과
+  대조하지는 않았습니다.
+- `docs/image-sources/debezium-connect.pin`은 매니페스트를 읽은 이미지 digest를 적습니다.
+  `docs/image-sources/flink.tsv`(Ubuntu 패키지, Launchpad)와 `dbt.tsv`(Debian 패키지와 `Built-Using` 소스,
+  snapshot.debian.org)는 Flink와 dbt 이미지에 대한 것입니다. 이 둘은 레포에만 있고 이미지는 바꾸지 않았습니다.
+
+`scripts/generate_image_source_manifests.py`가 `VERSIONS.md`의 digest에서 이 파일들을 만듭니다(네트워크 필요).
+`make validate`는 오프라인으로 검사합니다. 모든 식별자에 원문이 있고, 체크섬이 맞고, 적힌 digest가 고정값과 같고, 모든
+행에 소스 항목이 있어야 합니다. 이미지 워크플로는 pull request와 `main` 게시 모두에서 amd64와 arm64의 빌드된 이미지의
+apk 데이터베이스와 원문을 이 파일들과 비교합니다. `curl`과 `libcurl`은 정확히 고정하지만 `c-ares`, `libpsl`,
+`nghttp2-libs`는 빌드할 때 결정되므로, 새 리비전이 나오면 이 비교가 실패하고 매니페스트를 다시 생성해야 합니다
+(`--apk-db`, `scripts/ci/check-image-apk-coverage.py` 참고).
+
+대응 소스: 이미지에는 소스 코드가 없고, Beluga는 GPL·LGPL 부분을 포함해 소스를 게시하거나 미러링하지 않으며 서면 제공
+약정도 하지 않습니다. 위 URL은 Beluga가 통제하지 않는 서드파티 위치이며 바뀌거나 사라질 수 있습니다. 이런 위치 안내가
+GPL·LGPL 조건을 충족하는지는 평가하지 않았고, 이 문서는 법률 자문이 아닙니다. Temurin 소스는 Eclipse Adoptium이
+게시합니다(`/opt/java/openjdk/release` 참고). Kafka 베이스의 Alpine 패키지와 JRE는 `apache/kafka` 이미지에서 그대로
+온 것이고, Beluga 계층의 패키지 5개(curl, libcurl, c-ares, libpsl, nghttp2-libs)는 이 레포가 추가합니다.
+
+이 원문과 매니페스트가 다루지 않는 것: 세 이미지의 jar(안에 든 네이티브 코드 포함), JRE, dbt 이미지의 Python wheel과
+CPython, 그 밖에 패키지 데이터베이스 밖에 설치한 모든 것.
 
 ## 빌드, 시험, 게시
 
@@ -136,6 +162,9 @@ Eclipse Adoptium이, Java 라이브러리 소스는 각 프로젝트가 게시�
 아직 캐시한 노드에서만 동작합니다(2026-12-23에 현재 Vagrant 클러스터의 worker-3으로 보고됐고 여기서 다시 확인하지 않음. 이미지 GC로 사라질 수 있음).
 현실적인 롤백은 이전의 자체 이미지 digest(이번 첫 도입에는 없음)이거나, 새 업스트림 digest를 다시 고정하는 것입니다(하루
 안팎에 삭제될 수 있음). 새 이미지가 저장 토픽에 쓴 뒤 업스트림 이미지로 돌아가는 것도 확인하지 않았습니다.
+
+따라서 도입을 그대로 revert하는 것만으로는 부족합니다. 같은 변경에서 Connect 파드를 이전 digest가 캐시에 남은 노드에
+고정해야 합니다(노드에서 `crictl images --digests`로 확인). 그렇지 않으면 파드가 이미지를 가져올 수 없습니다.
 
 ## 증명하지 않은 것
 

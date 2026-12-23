@@ -306,6 +306,9 @@ validate:
 	python3 scripts/ci/check-time-sync.py
 	python3 tests/test_time_sync_policy.py
 	python3 tests/test_pipeline_e2e.py
+	@echo "Checking licence texts and source manifests of the Beluga images (Issue #777)..."
+	python3 scripts/ci/check-image-source-manifests.py
+	python3 tests/test_image_source_manifests.py
 	@echo "Checking the opt-in new-table default-deny live test structure (Issue #8, D-PII-7)..."
 	python3 tests/test_new_table_default_deny.py
 	@echo "Checking release SBOM/evidence bundle fail-closed tests and dry-run (Issue #100)..."
