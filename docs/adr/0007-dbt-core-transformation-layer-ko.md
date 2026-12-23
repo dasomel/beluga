@@ -199,9 +199,9 @@ cncf.kubernetes provider는 파드 시작을 기다리며 이벤트를 list/watc
 읽기 전용 `events`(get/list/watch)만 추가한다. 비용: `analytics` 이벤트 가시성. 탈출구:
 provider가 이벤트 조회를 끌 수 있으면 제거한다.
 
-### D-DBT-16: 기존 Gold 스키마에 추가 전용 실행 감사
+### D-DBT-16: 기존 Gold 스키마의 실행 감사 (빌드마다 추가, 90일 보존)
 
-노드 결과가 있는 모든 `dbt build`는 `on-run-end` SQL 훅 세 개로 Gold 스키마·테이블을
+노드 결과가 있는 모든 `dbt build`는 `on-run-end` SQL 훅(감사 기록 3개와 아래 보존 삭제 1개)으로 Gold 스키마·테이블을
 없을 때 생성하고 `gold_shop.dbt_run_audit`에 **다중 행 INSERT 한 번**으로 추가한다.
 DuckDB CI·Trino 모두 명시 타입을 사용한다. `timestamp(6)`은 시간대 없는 UTC이며
 문자열·실수·bigint는 dbt 교차 DB 타입 매크로를 쓴다. 모델 물질화 밖의 테이블이라
@@ -228,15 +228,22 @@ Gold create/insert/select 권한으로 충분하다. 일반 노드 실패 뒤에
 정상 빌드에서 감사 쓰기만 실패하면 증거 유실을 숨기지 않고 빌드도 실패한다.
 파싱·시작 실패나 `on-run-end` 이전 프로세스 종료에는 기록할 수 없다.
 
-비용: 실행당 SQL 세 번과 Iceberg 데이터·스냅샷 증가. 현재 이 테이블의 보존 기간·압축·
-스냅샷 만료는 설정하지 않는다. 유지보수 DAG의 테이블 목록과 maintainer 프로시저
-allowlist에 별도 추가한 **이후에만** 유지보수 대상이며 이번에는 둘 다 변경하지 않는다.
+**보존 (#18, 2026-12-23 소유자 결정).** 90일보다 오래된 행은 삭제한다. insert 다음의 네 번째 `on-run-end` 훅이
+`svc-dbt`로 `delete ... where run_started_at < <빌드 시작 UTC> - 90일`을 실행한다. `svc-dbt`는 이미 `gold_shop`에
+`DeleteFromTable`을 가지므로 데이터 권한은 늘지 않는다. 기간은 한 곳(`dbt_run_audit_retention_days()`)에서 정의하고
+`policies/data-standards.yaml`의 `run_metadata_tables`에 `P90D`로 선언하며(이 테이블은 DDL 원천이 없고 계보 노드가
+아니다), 둘의 일치를 검사한다. 삭제 실패는 위와 같은 의미의 operation 오류 하나이며 노드 결과를 바꾸거나 이번 실행의
+행을 지우지 않는다. 이 테이블은 이제 유지보수 DAG와 `maintainers`의 `procedureGrants`(`optimize`,
+`expire_snapshots`, ADR-0008 D-MAINT-2)에 있으므로, 삭제한 행은 이전 스냅샷이 만료되면(7일) 저장소에서 사라지고
+그 뒤에는 **삭제를 되돌릴 수 없다**. 비용: 삭제 사이의 데이터 증가, 빌드당 SQL 네 번, 빌드가 돌 때만 삭제,
+`optimize`와의 커밋 충돌로 삭제가 실패하면 다음 빌드까지 지연. 증거: 정적 검사와 DuckDB이며 Trino 삭제는 미검증이다.
+
 원천 snapshot ID는 의도적으로 없다. `transformers`는 `lake.orders`만 SELECT 가능하며
 `lake."orders$snapshots"`나 다른 메타데이터 테이블은 읽을 수 없다. 시각·git SHA는
 코드·실행 출처이지 재현 가능한 입력 스냅샷 증거가 아니다.
 
-탈출구: 저장 실패에는 보호된 실행 산출물·로그를 보존하고 유지보수·보존 정책 추가를
-별도 검토한다. 입력 스냅샷 추적성을 주장하기 전에 테이블 한정 스냅샷 메타데이터 읽기를
+탈출구: 저장 실패에는 보호된 실행 산출물·로그를 보존한다. 행을 더 오래 두려면 만료되기 전에 선언 기간과 매크로를
+함께 바꾼다. 입력 스냅샷 추적성을 주장하기 전에 테이블 한정 스냅샷 메타데이터 읽기를
 별도 승인하거나 상위 시스템의 스냅샷 계약을 제공한다. 이미지 재빌드·게시 후 배포 핀을
 갱신해야 라이브 감사를 검증할 수 있으며 이번 소스 변경에서는 핀을 바꾸지 않는다.
 

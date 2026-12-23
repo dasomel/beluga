@@ -14,6 +14,7 @@ on-run-end:
   - "{{ dbt_run_audit_schema(results) }}"
   - "{{ dbt_run_audit_table(results) }}"
   - "{{ dbt_run_audit_insert(results) }}"
+  - "{{ dbt_run_audit_purge(results) }}"
 
 flags:
   send_anonymous_usage_stats: false

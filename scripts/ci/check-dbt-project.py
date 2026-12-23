@@ -3,9 +3,11 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -120,6 +122,90 @@ def check_audit(binary: str, directory: Path, previous: tuple[dict, ...] = ()) -
   return tuple(all_rows)
 
 
+# dbt 1.12 lists a successful hook nowhere in run_results.json, so read the SQL from the debug log.
+PURGE_SQL = re.compile(r"delete from [^;]*?run_started_at < cast\('([0-9 :.-]+)' as timestamp\(6\)\)\s*- interval '90' day")
+
+
+def check_retention(binary: str, directory: Path) -> None:
+  """#18: rows older than 90 days are deleted by the build; nothing else is."""
+  shutil.rmtree(directory, ignore_errors=True)
+  directory.mkdir(parents=True)
+  build = ("build", "ci", directory, ("--vars", '{"gate_negative": false}'))
+
+  def sql(statement: str) -> None:
+    run(binary, "run-operation", "ci", directory,
+        ("run_query", "--args", json.dumps({"sql": statement})))
+
+  def seed(rows: dict) -> None:
+    values = ", ".join(f"('{name}', cast('{stamp:%Y-%m-%d %H:%M:%S.%f}' as timestamp(6)))"
+                       for name, stamp in rows.items())
+    sql(f"insert into gold_shop.dbt_run_audit (invocation_id, run_started_at) values {values}")
+
+  def seeded() -> set:
+    output = run(binary, "show", "ci", directory,
+                 ("--inline", "select invocation_id from gold_shop.dbt_run_audit "
+                  "where invocation_id like 'seed-%'", "--output", "json", "--limit", "1000"))
+    return {r["invocation_id"] for r in json.loads(output)["show"]}
+
+  # First run: the table is created by the same build that purges it.
+  require(PURGE_SQL.search(run(binary, *build[:3], build[3] + ("--debug",))) is not None,
+          "first build must run the audit retention delete")
+  first = check_audit(binary, directory)
+
+  now = datetime.now(timezone.utc).replace(tzinfo=None)
+  hour = timedelta(hours=1)
+  seed({"seed-89d": now - timedelta(days=89), "seed-under-90d": now - timedelta(days=90) + hour,
+        "seed-over-90d": now - timedelta(days=90) - hour, "seed-91d": now - timedelta(days=91)})
+  log = run(binary, *build[:3], build[3] + ("--debug",))
+  require(seeded() == {"seed-89d", "seed-under-90d"},
+          f"build must delete only rows older than 90 days; left {sorted(seeded())}")
+  output = run(binary, "show", "ci", directory,
+               ("--inline", "select * from gold_shop.dbt_run_audit where invocation_id not like 'seed-%'",
+                "--output", "json", "--limit", "10000"))
+  require(all(row in json.loads(output)["show"] for row in first), "purge removed a recent audit row")
+
+  # Exact boundary, repeat and empty table: replay the SQL dbt actually compiled.
+  match = PURGE_SQL.search(log)
+  require(match is not None, "build log must hold the retention delete")
+  delete = match.group(0)
+  cutoff = datetime.strptime(match.group(1), "%Y-%m-%d %H:%M:%S.%f") - timedelta(days=90)
+  sql("delete from gold_shop.dbt_run_audit")
+  seed({"seed-89d": cutoff + timedelta(days=1), "seed-exactly-90d": cutoff,
+        "seed-90d-and-1us": cutoff - timedelta(microseconds=1), "seed-91d": cutoff - timedelta(days=1)})
+  for attempt in ("first", "repeated"):
+    sql(delete)
+    require(seeded() == {"seed-89d", "seed-exactly-90d"},
+            f"{attempt} purge: only rows strictly older than 90 days go; left {sorted(seeded())}")
+  sql("delete from gold_shop.dbt_run_audit")
+  sql(delete)
+  require(seeded() == set(), "purge of an empty table must succeed and leave it empty")
+  print("PASS: audit retention at 89/90/91 days, first run, repeat and empty table", flush=True)
+
+  # A failing delete is an added error; node results and this run's audit rows stay.
+  project = directory / "project"
+  shutil.copytree(PROJECT, project, ignore=shutil.ignore_patterns(
+    "target", "dbt_packages", "logs", "*.duckdb", "*.duckdb.wal"))
+  macros = project / "macros/dbt_run_audit.sql"
+  text = macros.read_text(encoding="utf-8")
+  require(text.count("where run_started_at <") == 1, "purge macro changed; update check_retention")
+  macros.write_text(text.replace("where run_started_at <", "where no_such_column <"), encoding="utf-8")
+  run(binary, "build", "ci", directory, ("--vars", '{"gate_negative": false}'),
+      expect_success=False, project=project)
+  results = read_artifact(directory, "run_results.json")["results"]
+  # The purge is the fourth and last on-run-end hook (index 3).
+  require([r["unique_id"] for r in results if r["status"] == "error"]
+          == ["operation.beluga.beluga-on-run-end-3"]
+          and all(r["status"] in ("success", "pass", "no-op") for r in results
+                  if not r["unique_id"].startswith("operation.")),
+          "a failing purge must not change any node status")
+  invocation = read_artifact(directory, "run_results.json")["metadata"]["invocation_id"]
+  output = run(binary, "show", "ci", directory,
+               ("--inline", f"select count(*) as n from gold_shop.dbt_run_audit where invocation_id = '{invocation}'",
+                "--output", "json"))
+  require(json.loads(output)["show"][0]["n"] > 0, "a failing purge must keep this run's audit rows")
+  print("PASS: failing purge preserved node results and the run's audit rows", flush=True)
+
+
 def check_contract_break(binary: str, name: str, old: str, new: str) -> None:
   directory = TARGET / f"gate-contract-{name}"
   shutil.rmtree(directory, ignore_errors=True)
@@ -181,6 +267,8 @@ def main() -> int:
     run(binary, "build", "ci", TARGET, ("--vars", '{"gate_negative": false}'))
     check_audit(binary, TARGET, previous=audit)
     print("PASS: repeat build appended audit rows; prior invocation unchanged", flush=True)
+
+    check_retention(binary, TARGET / "gate-retention")
 
     negative = TARGET / "gate-negative"
     run(binary, "build", "ci", negative, ("--vars", '{"gate_negative": true}'),

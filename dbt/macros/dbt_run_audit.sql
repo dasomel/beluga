@@ -85,3 +85,20 @@
     {% endfor %}
   {% endif %}
 {%- endmacro %}
+
+{# #18: the single definition of the retention period; policies/data-standards.yaml
+   (run_metadata_tables) must declare the same number, checked by make validate. #}
+{% macro dbt_run_audit_retention_days() -%}
+  {{ return(90) }}
+{%- endmacro %}
+
+{# #18: the last hook, after the insert, so this run's rows are already stored. A failure is
+   one more operation error (D-DBT-16); node results are unchanged. Irreversible once
+   maintenance expires the older snapshots. #}
+{% macro dbt_run_audit_purge(results) -%}
+  {% if dbt_run_audit_nodes(results) | length %}
+    delete from {{ dbt_run_audit_relation() }}
+    where run_started_at < cast({{ dbt_audit_literal(run_started_at.strftime('%Y-%m-%d %H:%M:%S.%f')) }} as timestamp(6))
+      - interval '{{ dbt_run_audit_retention_days() }}' day
+  {% endif %}
+{%- endmacro %}

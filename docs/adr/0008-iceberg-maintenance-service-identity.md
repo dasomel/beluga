@@ -39,7 +39,7 @@ Cost: one identity and two Secret copies. Escape hatch: retire these together.
 ### D-MAINT-2: Explicit table AND procedure allowlists
 
 `procedureGrants` names catalog `iceberg`, tables `lake.orders`, `lake.customers`,
-`lake.events_enriched`, `silver_shop.orders`, `gold_shop.daily_revenue`, and procedures
+`lake.events_enriched`, `silver_shop.orders`, `gold_shop.daily_revenue`, `gold_shop.dbt_run_audit` (#18), and procedures
 `optimize`, `expire_snapshots`. Wildcards are rejected. The generated OPA
 `ExecuteTableProcedure` rule requires both the exact table and procedure; it examines
 `resource.table.{catalogName,schemaName,tableName}` and
@@ -132,7 +132,7 @@ table (user, external or internal; Trino 483 reports the optimize/upsert conflic
 connection errors still abort the run. The DAG runs at half past every hour (`30 * * * *`), so
 it does not start together with the `@daily` dbt build, whose `table` rebuilds would otherwise
 collide with `optimize` on the dbt outputs; this holds while the dbt build finishes within 30
-minutes (live builds: under a minute) and its retries fail fast (ADR-0007 D-DBT-19). `dbt_shop_medallion` is unpaused on creation too (ADR-0007 D-DBT-18). `expire_snapshots(7d)` now actually runs, so time travel on the five tables
+minutes (live builds: under a minute) and its retries fail fast (ADR-0007 D-DBT-19). `dbt_shop_medallion` is unpaused on creation too (ADR-0007 D-DBT-18). `expire_snapshots(7d)` now actually runs, so time travel on the listed tables
 is limited to 7 days; nothing in dbt, docs or tests reads older snapshots.
 Escape hatch: pause the DAG in Airflow (state is kept in the Airflow DB) or revert.
 `is_paused_upon_creation` applies only when Airflow first registers the DAG; an

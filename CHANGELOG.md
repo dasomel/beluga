@@ -11,6 +11,15 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ## [Unreleased]
 
+### Changed
+
+- **lake:** rows of `iceberg.gold_shop.dbt_run_audit` older than 90 days are deleted (#18, owner decision 2026-12-23).
+  A last `on-run-end` hook deletes them as `svc-dbt` (existing `DeleteFromTable` on `gold_shop`); the table is added to
+  the hourly maintenance DAG and to the `maintainers` `procedureGrants` (`optimize`, `expire_snapshots`, plus the
+  zero-column scan `optimize` needs; no data privilege), and declared as `P90D` under `run_metadata_tables`. **The
+  deletion is irreversible once older snapshots expire (7 days).** The hook takes effect only after the dbt image is
+  rebuilt and its pin bumped. Static and DuckDB evidence only; not run on Trino or a cluster.
+
 ### Removed
 
 - **stream:** the opt-in external Kafka listener (9094, NodePort 30094, no TLS, anonymous) is removed (#6): the

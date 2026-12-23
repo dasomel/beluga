@@ -963,6 +963,7 @@ DBT_ALLOWED_PROJECT_HOOKS = {
         "{{ dbt_run_audit_schema(results) }}",
         "{{ dbt_run_audit_table(results) }}",
         "{{ dbt_run_audit_insert(results) }}",
+        "{{ dbt_run_audit_purge(results) }}",
     ],
 }
 # Project macros that exist today (dbt/macros). Any other macro name fails, which also rejects
@@ -971,6 +972,7 @@ DBT_ALLOWED_PROJECT_HOOKS = {
 DBT_ALLOWED_MACROS = {
     "generate_schema_name", "dbt_run_audit_nodes", "dbt_run_audit_relation", "dbt_audit_literal",
     "dbt_run_audit_schema", "dbt_run_audit_table", "dbt_run_audit_insert",
+    "dbt_run_audit_retention_days", "dbt_run_audit_purge",
 }
 # D-PII-6: the reviewed body of each allowed macro, as sha256 of macro_body_shape() (signature and
 # body with Jinja comments dropped and whitespace collapsed). Any other body fails closed, so a hook
@@ -990,6 +992,8 @@ DBT_REVIEWED_MACRO_BODIES = {
     "dbt_run_audit_schema": "0a7c38f7e2f296455928ff6b4a3aeee10db2bd4636600bb04376c27efcec3c66",
     "dbt_run_audit_table": "0fa663d73d87be73ac8996573b68aa54469120096ee0977d3853fbc82ddeb2d9",
     "dbt_run_audit_insert": "73c2493fe159b05194e0aac22a8beb6ca15f4044f6f809146c29a759c7fd5b89",
+    "dbt_run_audit_retention_days": "593723a531bbd830107cda50dcb7b6613d185c2e579ba05ce0d1fa3121b72925",
+    "dbt_run_audit_purge": "fa8c3e8cbb55d4c3383c69a58510ef516f0c3d554b1defc49b8dea0e60978c43",
 }
 # Construct allowlist for the allowed macro bodies (independent of the pin): the Jinja statements and
 # calls those bodies use today. ref/source/var/run_query/statement/adapter.*/load_relation, a
@@ -999,10 +1003,21 @@ DBT_MACRO_BODY_STATEMENTS = {"set", "if", "elif", "else", "endif", "for", "endfo
 DBT_MACRO_BODY_CALLS = {
     "return", "api.Relation.create", "dbt_run_audit_nodes", "dbt_run_audit_relation", ".without_identifier",
     "dbt_audit_literal", "env_var", "nodes.append", "result.adapter_response.get", "run_started_at.strftime",
-    ".replace", "join",
+    ".replace", "join", "dbt_run_audit_retention_days",
 }
 DBT_AUDIT_RELATION_RE = re.compile(
     r"api\.Relation\.create\(\s*database\s*=\s*target\.database\s*,\s*schema\s*=\s*'gold_shop'\s*,\s*identifier\s*=\s*'dbt_run_audit'\s*\)"
+)
+# #18: the one delete allowed, only as the whole SQL of macro dbt_run_audit_purge. The groups are
+# Jinja placeholders whose expressions (whitespace removed) must equal DBT_AUDIT_PURGE_EXPRESSIONS.
+DBT_AUDIT_PURGE_RE = re.compile(
+    r"\s*delete\s+from\s+(__jinja_\d+__)\s+where\s+run_started_at\s+<\s+cast\(\s*(__jinja_\d+__)\s+as\s+timestamp\(6\)\)"
+    r"\s+-\s+interval\s+'\s*(__jinja_\d+__)\s*'\s+day\s*"
+)
+DBT_AUDIT_PURGE_EXPRESSIONS = (
+    "dbt_run_audit_relation()",
+    "dbt_audit_literal(run_started_at.strftime('%Y-%m-%d%H:%M:%S.%f'))",
+    "dbt_run_audit_retention_days()",
 )
 # SQL text of a macro body (outside Jinja) may write only through these forms, and their target must
 # be `{{ dbt_run_audit_relation() }}` (or `.without_identifier()` for the schema); it may not name a
@@ -1880,7 +1895,15 @@ def macro_body_errors(text: str, name: str, signature: str, body_start: int, bod
             if not re.match(r"api\s*\.\s*Relation\s*\.\s*create\s*\(", blanked[context.start():]):
                 errors.append(f"{where}: reference to the dbt context object {context.group(1)!r} is not a reviewed macro-body construct")
     rendered.append(text[position:body_end])
-    sql = blank_literals("".join(rendered))
+    joined = "".join(rendered)
+    if name == "dbt_run_audit_purge":
+        # The placeholders of the {% if %}/{% endif %} tags are spaces, so the SQL is the statement alone.
+        purge = DBT_AUDIT_PURGE_RE.fullmatch(joined)
+        if purge and tuple(placeholders.get(group) for group in purge.groups()) == DBT_AUDIT_PURGE_EXPRESSIONS:
+            joined = ""
+        else:
+            errors.append(f"{where}: SQL is not the only reviewed delete (audit rows older than the retention cutoff)")
+    sql = blank_literals(joined)
     for match in DBT_MACRO_SQL_WRITE_RE.finditer(sql):
         target = placeholders.get(match.group(2))
         if target is None or not DBT_AUDIT_TARGET_RE.match(target):
@@ -1893,6 +1916,42 @@ def macro_body_errors(text: str, name: str, signature: str, body_start: int, bod
     keyword = DBT_MACRO_SQL_FORBIDDEN_RE.search(remainder)
     if keyword:
         errors.append(f"{where}: SQL keyword {keyword.group(0)!r} outside the reviewed audit writes; not parsed for lineage")
+    return errors
+
+
+# #18: tables the dbt run hooks write. They have no DDL source and are not lineage nodes, so they are
+# declared apart from `tables`, with the retention the hook enforces.
+RUN_METADATA_TABLES = {"iceberg.gold_shop.dbt_run_audit": ("dbt/macros/dbt_run_audit.sql", "dbt_run_audit_retention_days")}
+
+
+def run_metadata_errors(root: Path, policy: dict) -> list[str]:
+    """`run_metadata_tables` must list exactly RUN_METADATA_TABLES, with table metadata, and its
+    retention must equal the positive integer literal the purge hook uses (never 0, empty or a var)."""
+    entries = policy.get("run_metadata_tables")
+    ids = [entry.get("id") for entry in entries if isinstance(entry, dict)] if isinstance(entries, list) else None
+    if ids != sorted(RUN_METADATA_TABLES) or len(entries) != len(RUN_METADATA_TABLES):
+        return [f"policies/data-standards.yaml run_metadata_tables: expected {sorted(RUN_METADATA_TABLES)}, actual {ids}"]
+    errors: list[str] = []
+    required = ("owner", "steward", "classification", "description", "retention")
+    for entry in entries:
+        where = f"policies/data-standards.yaml run_metadata_tables {entry['id']}"
+        for field in required:
+            if not isinstance(entry.get(field), str) or not entry[field].strip():
+                errors.append(f"{where}: {field} expected a non-empty string, actual {entry.get(field)!r}")
+        if entry.get("classification") not in policy["metadata"]["classifications"]:
+            errors.append(f"{where}: classification expected one of {policy['metadata']['classifications']}, actual {entry.get('classification')!r}")
+        relative, macro = RUN_METADATA_TABLES[entry["id"]]
+        try:
+            text = (root / relative).read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            errors.append(f"{relative}: cannot read the retention macro: {exc}")
+            continue
+        found = re.findall(r"\{% macro " + macro + r"\(\) -%\}\s*\{\{ return\(([1-9][0-9]*)\) \}\}\s*\{%- endmacro %\}", text)
+        if len(found) != 1:
+            errors.append(f"{relative}: macro {macro} must return one positive integer literal")
+            continue
+        if entry.get("retention") != f"P{found[0]}D":
+            errors.append(f"{where}: retention expected 'P{found[0]}D', actual {entry.get('retention')!r}")
     return errors
 
 
@@ -3044,6 +3103,7 @@ def main() -> int:
         errors += mask_type_errors(args.root.resolve(), policy, resources)
         errors += lineage_errors(args.root.resolve(), policy)
         errors += derived_edge_errors(args.root.resolve(), policy)
+        errors += run_metadata_errors(args.root.resolve(), policy)
     except (OSError, ValueError) as exc:
         print(f"data standards check FAIL: {exc}", file=sys.stderr)
         return 1

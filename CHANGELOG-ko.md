@@ -11,6 +11,15 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **lake:** `iceberg.gold_shop.dbt_run_audit`에서 90일보다 오래된 행을 삭제합니다(#18, 2026-12-23 소유자 결정).
+  마지막 `on-run-end` 훅이 `svc-dbt`(기존 `gold_shop` `DeleteFromTable`)로 삭제하고, 이 테이블을 매시 유지보수 DAG와
+  `maintainers`의 `procedureGrants`(`optimize`, `expire_snapshots`와 `optimize`에 필요한 0컬럼 스캔. 데이터 권한 없음)에
+  추가하며 `run_metadata_tables`에 `P90D`로 선언합니다. **이전 스냅샷이 만료되면(7일) 삭제는 되돌릴 수 없습니다.**
+  훅은 dbt 이미지를 재빌드하고 핀을 올린 뒤에야 동작합니다. 증거는 정적 검사와 DuckDB뿐이며 Trino나 클러스터에서는
+  실행하지 않았습니다.
+
 ### Removed
 
 - **stream:** opt-in 외부 Kafka 리스너(9094, NodePort 30094, TLS 없음, 익명)를 제거합니다 (#6):

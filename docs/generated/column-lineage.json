@@ -38,11 +38,11 @@
     },
     {
       "path": "dbt/dbt_project.yml",
-      "sha256": "4fcba6886711a8b335f0020ae3a1ac5b1da19d091effb05564f8fc56992c4188"
+      "sha256": "f98d8ade6ed1037c0656a4da42128457ae04eb6c48607aefd8ceaa5ef4a5167f"
     },
     {
       "path": "dbt/macros/dbt_run_audit.sql",
-      "sha256": "89d6503b9de1ce68a6f3819d714b96fe0035d2a9ba807b4fdcca04fc65cd97a6"
+      "sha256": "26eb561db3a70e2a7d6113c9d71c6ba4d2ada8aac579e8e1a69a919dd98c120f"
     },
     {
       "path": "dbt/macros/generate_schema_name.sql",
