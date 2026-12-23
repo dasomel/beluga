@@ -42,7 +42,7 @@ export function generateOverviewPolicy(root = new URL("../../", import.meta.url)
       }
       // D-QOWN-1: abilities on other users' queries; no catalog or table is granted by them.
       for (const grant of declaration.queryOwnerGrants ?? []) if (grant.roles.includes(role.name)) {
-        for (const operation of grant.operations) permissions.push({ resource: "queries.*", catalog: "system",
+        for (const operation of grant.operations) permissions.push({ resource: "other-users-queries", catalog: "trino-coordinator",
           engine: "trino", operation, accessType: POLICY_OPERATION_ACCESS_TYPE[operation] });
       }
       // D-DBT-12: project declared schema grants with their exact schema boundary.

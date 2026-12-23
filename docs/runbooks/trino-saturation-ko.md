@@ -81,12 +81,13 @@ JVM CLI가 Kafka 브로커를 OOM 종료시킨 적이 있다). 쿼리는 파드 
 
 - 어떤 그룹도 `system.runtime`에 접근할 수 없다(`system` 규칙은 `jdbc`, `metadata` 스키마만 다룬다). 따라서
   `system.runtime.queries`, `system.runtime.nodes`는 **`admins`를 포함해** 거부될 것으로 예상한다;
-- 다른 사용자의 쿼리에 대한 규칙 세 가지(`ViewQueryOwnedBy`, `FilterViewQueryOwnedBy`, `KillQueryOwnedBy`)는
+- 다른 사용자의 쿼리에 대한 오퍼레이션 세 가지를 다루는 규칙 하나(`ViewQueryOwnedBy`, `FilterViewQueryOwnedBy`, `KillQueryOwnedBy`)는
   `admins` 그룹에만 있고([`policies/catalog.yaml`](../../policies/catalog.yaml), 2026-12-23 소유자 결정), 이를 위한
   `ExecuteProcedure` 규칙은 없다.
 
-따라서 `admins` 구성원은 Web UI와 `/v1/query`에서 모든 사용자의 쿼리를 보고 종료할 수 있다. 쿼리 본문이 리터럴까지
-보이므로 민감 정보로 다룬다. 다른 사용자는 **자신의** 쿼리만 본다. Trino 484는 호출자가 쿼리 소유자이면 접근 통제를
+따라서 `admins` 구성원은 Web UI와 `/v1/query`에서 모든 사용자의 쿼리를 보고 종료할 수 있다. 보이는 내용은 민감 정보로
+다룬다. 리터럴을 포함한 SQL 본문, 그리고 `/v1/query/<queryId>`로 보이는 소유자 세션(그룹, 클라이언트 주소, user agent,
+세션 속성), 스테이지, 입력, 참조 테이블이 해당한다. 다른 사용자는 **자신의** 쿼리만 본다. Trino 484는 호출자가 쿼리 소유자이면 접근 통제를
 건너뛴다(`AccessControlUtil`). Superset과 DAG 쿼리는 각자의 계정으로 실행된다. 로컬 Trino 484와 OPA로 확인했고
 (REST API, 그리고 고정 인증을 쓴 Web UI 엔드포인트), 라이브 클러스터나 OAuth2/LDAP 구성에서는 확인하지 않았다.
 인시던트 중에 `trino.rego`(생성물)를 고치거나 권한을 넓히지 않는다. 쿼리를 운영할 수 있는 주체는 `policies/`에서 정하는
@@ -109,8 +110,19 @@ kubectl -n iam logs deploy/opa --since=15m --tail=200
    사용자로 로그인한 Web UI에서 한다.
 2. **`admins` 구성원이 종료한다**(다른 사용자의 쿼리). 본인으로 로그인한 Web UI에서 쿼리를 열어 *Kill*을 쓰거나, 본인
    자격증명으로 `PUT /v1/query/<queryId>/killed`(요청 본문이 소유자에게 보이는 사유) 또는
-   `DELETE /v1/query/<queryId>`를 호출한다. 종료된 Airflow 태스크는 재시도할 수 있다. 라이브 클러스터에서는 실행해 보지
-   않았다.
+   `DELETE /v1/query/<queryId>`를 호출한다. 라이브 클러스터에서는 실행해 보지 않았다.
+
+   `svc-dbt`, `svc-maintenance`를 포함한 서비스 계정의 쿼리도 종료할 수 있고, 해당 DAG는 재시도한다.
+   - `iceberg_table_maintenance`(`retries: 1`, 5분 뒤): `optimize`나 `expire_snapshots`가 종료되면 그 테이블의 남은
+     작업을 건너뛰고 다른 테이블을 계속한 뒤 실패한다. 재시도는 모든 테이블을 다시 실행한다. 종료된 `optimize`는 압축을
+     커밋하지 않으며, 이미 쓴 파일은 참조되지 않은 채 남을 수 있다.
+   - `dbt_shop_medallion`(`retries: 2`, 10분 간격): 종료된 모델은 실패하고 그에 의존하는 모델과 테스트는 건너뛰며, 재시도
+     마다 전체 `dbt build`를 다시 한다. dbt-trino 기본값 `on_table_exists=rename`에서는 새 테이블을 만드는 중에 종료되면
+     기존 테이블이 그대로다. rename이나 drop 단계에서 종료되면 테이블이 없어지거나 `__dbt_tmp`/`__dbt_backup` relation이
+     남을 수 있다.
+
+   따라서 한 번 종료해도 작업은 멈추지 않는다. 재시도를 막으려면 Airflow 태스크를 failed로 표시한다. 이 결과는 DAG와
+   도구 기본값에서 읽은 것이며 실행해 보지 않았다.
 3. 사용자와 대시보드 담당자에게 새로고침을 멈춰 달라고 하고, Airflow에서 다음 DAG 실행을 보류한다(DAG 일시정지는 실행
    중인 태스크를 멈추지 않는다). `CALL system.runtime.kill_query`는 계획에 넣지 않는다. `ExecuteProcedure`도 필요한데
    이를 허용하는 규칙이 없어 `admins`를 포함해 OPA가 거부한다.
