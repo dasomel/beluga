@@ -39,9 +39,33 @@ DOLLAR_QUOTE_RE = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*\$|\$)")
 # governed catalog becomes authoritative without weakening this static gate.
 
 
+def reject_duplicate_run_metadata_keys(text: str, path: Path) -> None:
+    """safe_load keeps the last of two equal keys, so a second `retention` would silently win."""
+    root = yaml.compose(text, Loader=yaml.SafeLoader)
+
+    def check(node, where: str, only: str | None = None) -> None:
+        seen: set[str] = set()
+        for key, value in node.value:
+            name = getattr(key, "value", None)
+            if only is not None and name != only:
+                continue
+            if name in seen:
+                raise ValueError(f"{path}: {where}: duplicate key {name!r}")
+            seen.add(name)
+            if name == "run_metadata_tables" and isinstance(value, yaml.SequenceNode):
+                for entry in value.value:
+                    if isinstance(entry, yaml.MappingNode):
+                        check(entry, "run_metadata_tables entry")
+
+    if isinstance(root, yaml.MappingNode):
+        check(root, "top level", "run_metadata_tables")
+
+
 def load_policy(path: Path) -> dict:
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        data = yaml.safe_load(text)
+        reject_duplicate_run_metadata_keys(text, path)
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
         raise ValueError(f"cannot load data standards policy {path}: {exc}") from exc
     if not isinstance(data, dict):
@@ -1935,6 +1959,8 @@ def run_metadata_errors(root: Path, policy: dict) -> list[str]:
     required = ("owner", "steward", "classification", "description", "retention")
     for entry in entries:
         where = f"policies/data-standards.yaml run_metadata_tables {entry['id']}"
+        for key in sorted(set(entry) - {"id", *required}, key=str):
+            errors.append(f"{where}: unknown key {key!r}, expected only {['id', *required]}")
         for field in required:
             if not isinstance(entry.get(field), str) or not entry[field].strip():
                 errors.append(f"{where}: {field} expected a non-empty string, actual {entry.get(field)!r}")
@@ -1946,6 +1972,14 @@ def run_metadata_errors(root: Path, policy: dict) -> list[str]:
         except (OSError, UnicodeError) as exc:
             errors.append(f"{relative}: cannot read the retention macro: {exc}")
             continue
+        # Drop Jinja comments with the quote-aware lexer, so a commented-out value cannot satisfy the match.
+        tokens, lex_errors = jinja_tokens(text, relative)
+        if lex_errors:
+            errors.extend(lex_errors)
+            continue
+        for kind, _, start, end in reversed(tokens):
+            if kind == "comment":
+                text = text[:start] + text[end:]
         found = re.findall(r"\{% macro " + macro + r"\(\) -%\}\s*\{\{ return\(([1-9][0-9]*)\) \}\}\s*\{%- endmacro %\}", text)
         if len(found) != 1:
             errors.append(f"{relative}: macro {macro} must return one positive integer literal")

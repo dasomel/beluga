@@ -159,8 +159,9 @@ not return a positive integer literal. A failing delete is one more operation er
 hooks: node results and this run's audit rows are unchanged, and the build exits non-zero. The maintenance
 DAG runs `optimize` and `expire_snapshots(7d)` on the table. **The deletion is irreversible once the older
 snapshots are expired (7 days).** Evidence is static and DuckDB only; the Trino delete has not been run.
-The maintenance DAG and grant take effect through GitOps; the delete needs a rebuilt image and a pin bump,
-which also is required before the live audit assertion (the currently pinned image lacks these hooks).
+The maintenance DAG and grant take effect through GitOps, and the pinned image contains all four audit
+hooks: once it is synced, builds delete rows older than 90 days. The live audit assertion has not been run
+with this image.
 
 ## Phase B run (live cluster only)
 
@@ -168,8 +169,8 @@ which also is required before the live audit assertion (the currently pinned ima
 retries 10 minutes apart (D-DBT-19). Its KubernetesPodOperator creates a pod in `analytics`, fetches a
 client-credentials token over the in-cluster Keycloak endpoint, then replaces Python
 with `dbt build --target trino --project-dir /opt/beluga/dbt`. The image is the
-published sha-4e267748046918a3d5219940f3517e9403591874 tag pinned to index digest
-sha256:5a4df6fd1142b8c7489e11925e3ecaeb863e3f1b51a411eceefb8f30f5c37307.
+published sha-13e903e7c30c0454fae3c79b0147cf9be5818a8f tag pinned to index digest
+sha256:2edfb18da46bc28fa7c0a205c0904ff941e4b1f51ba1275e434a00912ccf0b29.
 
 Prerequisites: the identity lane deploys client `dbt`, its `trino` audience and
 `preferred_username=svc-dbt` claims, LDAP user `svc-dbt` in `transformers`, and
@@ -248,5 +249,5 @@ Airflow run ID를 보존하며 원천 snapshot ID는 권한 부족으로 기록�
 `make validate`가 실패한다. 삭제가 실패하면 다른 감사 훅처럼 operation 오류가 하나 더해질 뿐 노드 결과와 이번 실행의
 감사 행은 그대로이고 빌드는 0이 아닌 코드로 끝난다. 유지보수 DAG가 이 테이블에 `optimize`와
 `expire_snapshots(7d)`를 실행한다. **이전 스냅샷이 만료되면(7일) 삭제는 되돌릴 수 없다.** 증거는 정적 검사와
-DuckDB뿐이며 Trino 삭제는 실행해 보지 않았다. DAG와 권한은 GitOps로 반영되지만 삭제는 이미지 재빌드와 핀 갱신이
-필요하다. 재빌드 이미지의 라이브 검증은 별도 후속이다.
+DuckDB뿐이며 Trino 삭제는 실행해 보지 않았다. DAG와 권한은 GitOps로 반영되고 고정된 이미지는 감사 훅 4개를 모두
+담고 있으므로, 동기화 후의 빌드는 90일 넘은 행을 삭제한다. 이 이미지의 라이브 검증은 아직 하지 않았다.

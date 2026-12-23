@@ -45,7 +45,7 @@ number in `dbt/macros/dbt_run_audit.sql` differ. Rows are only removed when a bu
 through older snapshots until `iceberg_maintenance` expires them (`7d`); **after that the deletion is irreversible**, so a
 row is physically gone roughly 97 days after its build at the earliest, later if maintenance or builds do not run.
 Orphan files are not removed (no `remove_orphan_files` job). Evidence: static and DuckDB only; not run on Trino or a
-cluster, and the deployed dbt image does not contain the hook until its pin is bumped.
+cluster. The pinned dbt image contains the hook, so builds delete rows once it is synced.
 
 Airflow task logs (D-AIRFLOW-RLOG-1) are operational logs, not one of the data classes above. Finished task logs go to
 the SeaweedFS bucket `airflow-logs` (prefix `logs/`) and are **not pruned**: no bucket lifecycle rule exists in the repo.
