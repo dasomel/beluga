@@ -66,9 +66,17 @@ spec:
 
               LAKEKEEPER_URL="http://lakekeeper.lakehouse.svc.cluster.local:8181"
               {{- if .Values.lakekeeper.openfga.enabled }}
+              # #3: credentials go to curl on stdin (-H @-), never as an argument. printf is a shell builtin.
+              # The header is the same HTTP Basic header curl builds from its user option.
+              basic_curl() {
+                cred="$1:$2"
+                shift 2
+                printf 'Authorization: Basic %s\n' "$(printf '%s' "${cred}" | base64 | tr -d '\n')" | curl -H @- "$@"
+              }
+              lk_curl() { printf '%s\n' "${AUTH_HEADER}" | curl -H @- "$@"; }
               TOKEN=""
               for attempt in $(seq 1 60); do
-                TOKEN=$(curl -fsS -u "lakekeeper-admin:${LAKEKEEPER_ADMIN_CLIENT_SECRET}" \
+                TOKEN=$(basic_curl lakekeeper-admin "${LAKEKEEPER_ADMIN_CLIENT_SECRET}" -fsS \
                   -d grant_type=client_credentials \
                   "http://keycloak.iam.svc.cluster.local:8080/realms/beluga/protocol/openid-connect/token" 2>/dev/null \
                   | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p' || true)
@@ -78,7 +86,7 @@ spec:
               test -n "${TOKEN}"
               AUTH_HEADER="Authorization: Bearer ${TOKEN}"
               {{- else }}
-              AUTH_HEADER=""
+              lk_curl() { curl "$@"; }
               {{- end }}
               SEAWEEDFS_S3_URL="http://seaweedfs-s3.storage.svc.cluster.local:8333"
               TMPDIR_L="$(mktemp -d)"
@@ -92,11 +100,8 @@ spec:
               echo "Lakekeeper is healthy."
 
               echo "Executing Lakekeeper bootstrap..."
-              BOOTSTRAP_RES=$(curl -s -w "\n%{http_code}" -X POST "${LAKEKEEPER_URL}/management/v1/bootstrap" \
+              BOOTSTRAP_RES=$(lk_curl -s -w "\n%{http_code}" -X POST "${LAKEKEEPER_URL}/management/v1/bootstrap" \
                 -H "Content-Type: application/json" \
-                {{- if .Values.lakekeeper.openfga.enabled }}
-                -H "${AUTH_HEADER}" \
-                {{- end }}
                 -d '{"accept-terms-of-use":true,"is-operator":true,"user-type":"application"}')
               BOOTSTRAP_CODE=$(echo "$BOOTSTRAP_RES" | tail -n1)
               BOOTSTRAP_BODY=$(echo "$BOOTSTRAP_RES" | sed '$d')
@@ -127,10 +132,7 @@ spec:
               echo "SeaweedFS bucket creation HTTP status code: ${BUCKET_CODE}"
 
               echo "Checking if warehouse 'lake' exists..."
-              WH_LIST=$(curl -fsS \
-                {{- if .Values.lakekeeper.openfga.enabled }}
-                -H "${AUTH_HEADER}" \
-                {{- end }}
+              WH_LIST=$(lk_curl -fsS \
                 "${LAKEKEEPER_URL}/management/v1/warehouse")
               WAREHOUSE_ID=$(echo "${WH_LIST}" | tr '{' '\n' | grep '"name":"lake"' | \
                 sed -n 's/.*"warehouse-id":"\([0-9a-fA-F-]*\)".*/\1/p' | head -n1)
@@ -141,11 +143,8 @@ spec:
                 # 위 s3.netrc와 동일한 이유로 히어독 대신 printf(종결자 매칭 문제 자체를 없앤다).
                 printf '{"warehouse-name":"lake","storage-profile":{"type":"s3","bucket":"beluga-lake","endpoint":"http://seaweedfs-s3.storage.svc.cluster.local:8333","path-style-access":true,"region":"us-east-1","sts-enabled":false},"storage-credential":{"type":"s3","credential-type":"access-key","aws-access-key-id":"%s","aws-secret-access-key":"%s"}}' \
                   "${LAKEKEEPER_S3_ACCESS_KEY}" "${LAKEKEEPER_S3_SECRET_KEY}" > "${TMPDIR_L}/warehouse.json"
-                CREATE_RES=$(curl -s -w "\n%{http_code}" -X POST "${LAKEKEEPER_URL}/management/v1/warehouse" \
+                CREATE_RES=$(lk_curl -s -w "\n%{http_code}" -X POST "${LAKEKEEPER_URL}/management/v1/warehouse" \
                   -H "Content-Type: application/json" \
-                  {{- if .Values.lakekeeper.openfga.enabled }}
-                  -H "${AUTH_HEADER}" \
-                  {{- end }}
                   --data-binary @"${TMPDIR_L}/warehouse.json")
                 CREATE_CODE=$(echo "$CREATE_RES" | tail -n1)
                 echo "Warehouse creation HTTP status code: ${CREATE_CODE}"
@@ -163,7 +162,7 @@ spec:
               ASSIGN_URL="${LAKEKEEPER_URL}/management/v1/permissions/warehouse/${WAREHOUSE_ID}/assignments"
               # 파이프에 pipefail이 없어 `curl | tr`의 종료 코드는 tr의 것이다 -> 조회 실패(401/5xx)가 빈 목록으로 가려져
               # 8개 전부 POST되고 재실행에서 원인이 가려진 409로 나온다. 먼저 받아 종료 코드를 직접 검사한다.
-              CURRENT_RAW=$(curl -fsS -H "${AUTH_HEADER}" "${ASSIGN_URL}") || { echo "Failed to list warehouse assignments (GET ${ASSIGN_URL})" >&2; exit 1; }
+              CURRENT_RAW=$(lk_curl -fsS "${ASSIGN_URL}") || { echo "Failed to list warehouse assignments (GET ${ASSIGN_URL})" >&2; exit 1; }
               CURRENT_ASSIGNS=$(printf '%s' "${CURRENT_RAW}" | tr '}' '\n')
               # Keycloak client-credentials preferred_username values map to Lakekeeper's configured subject claim.
               # #757 (v0.13.1 -> v0.15.1): the set below is unchanged on purpose; under the 0.15 model it grants the
@@ -197,8 +196,8 @@ spec:
                 echo "Warehouse lake (${WAREHOUSE_ID}) assignments already up to date."
               else
                 printf '{"writes":[%s],"deletes":[]}' "${WRITES}" > "${TMPDIR_L}/assignments.json"
-                ASSIGN_RES=$(curl -s -w "\n%{http_code}" -X POST "${ASSIGN_URL}" \
-                  -H "${AUTH_HEADER}" -H "Content-Type: application/json" \
+                ASSIGN_RES=$(lk_curl -s -w "\n%{http_code}" -X POST "${ASSIGN_URL}" \
+                  -H "Content-Type: application/json" \
                   --data-binary @"${TMPDIR_L}/assignments.json")
                 ASSIGN_CODE=$(echo "${ASSIGN_RES}" | tail -n1)
                 [ "${ASSIGN_CODE}" = "204" ] || { echo "Warehouse assignment update failed: ${ASSIGN_RES}" >&2; exit 1; }

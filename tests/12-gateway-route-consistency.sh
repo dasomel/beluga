@@ -24,8 +24,6 @@ if [[ "${CR_COUNT}" -eq 0 ]]; then
 fi
 
 log_info "2. Admin API 실측 라우트 수 조회 (break-glass 절차: apisix-gateway.yaml의 allow_admin CIDR은 애플리케이션 레벨 소스 IP 검사라 kubectl port-forward의 127.0.0.1 출발지는 통과 못 한다 — apisix-ingress-controller 라벨을 빌린 임시 디버그 파드로 조회)..."
-ADMIN_KEY=$(kubectl -n platform-system get secret apisix-admin-credential -o jsonpath='{.data.key}' | base64 -d)
-
 PROBE_NS=platform-system
 PROBE_POD="admin-route-count-probe-$$"
 trap 'kubectl -n "${PROBE_NS}" delete pod "${PROBE_POD}" --ignore-not-found --wait=false >/dev/null 2>&1 || true' EXIT
@@ -33,12 +31,16 @@ trap 'kubectl -n "${PROBE_NS}" delete pod "${PROBE_POD}" --ignore-not-found --wa
 # `kubectl run --rm -i`는 컨테이너가 attach보다 먼저 끝나면 stdout을 잃고(실측: 10회 중 3회 rc=1),
 # 정상 출력에도 "pod ... deleted" 안내가 섞인다. 정적 파드(restartPolicy Never) 완료를 기다린 뒤
 # `kubectl logs`로 읽고 삭제는 EXIT trap에 맡겨 출력 캡처와 파드 생명주기를 분리한다 (tests/09와 같은 패턴).
+# #3: 관리 키는 Secret 참조 env로만 넘긴다(Pod spec·argv에 값이 없다). 키는 curl stdin(-H @-)으로 들어간다.
 # 프로브는 HTTP 코드를 마지막 줄에 덧붙여 "무응답 / HTTP 오류 / 개수 불일치"를 구분한다.
 # 라벨 app=apisix-ingress-controller는 어떤 Service도 선택하지 않음(실측)이라 엔드포인트에 섞이지 않는다.
+# shellcheck disable=SC2016 # $ADMIN_KEY는 파드 안의 sh가 전개한다
 kubectl -n "${PROBE_NS}" run "${PROBE_POD}" --restart=Never \
   --image=curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93 \
   --labels="app=apisix-ingress-controller,beluga-test=12" \
-  --command -- sh -c "curl -s --max-time 8 -w '\n%{http_code}' -H 'Accept: application/json' -H 'X-API-KEY: ${ADMIN_KEY}' http://apisix-admin.platform-system.svc.cluster.local:9180/apisix/admin/configs" >/dev/null
+  --override-type=strategic \
+  --overrides="{\"spec\":{\"containers\":[{\"name\":\"${PROBE_POD}\",\"env\":[{\"name\":\"ADMIN_KEY\",\"valueFrom\":{\"secretKeyRef\":{\"name\":\"apisix-admin-credential\",\"key\":\"key\"}}}]}]}}" \
+  --command -- sh -c 'printf "X-API-KEY: %s\n" "$ADMIN_KEY" | curl -s --max-time 8 -w "\n%{http_code}" -H "Accept: application/json" -H @- http://apisix-admin.platform-system.svc.cluster.local:9180/apisix/admin/configs' >/dev/null
 
 PHASE=""
 for _ in $(seq 1 30); do

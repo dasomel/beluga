@@ -45,7 +45,7 @@ run_query() {
   local page_file="${data_out}.page"
   echo "[]" > "${data_out}"
   resp=$(curl -s -X POST --cacert "${CA_CRT_FILE}" "${TRINO_BASE}/v1/statement" \
-    -H "Authorization: Bearer ${token}" -H "X-Trino-User: beluga-analyst" \
+    -H @<(printf 'Authorization: Bearer %s\n' "${token}") -H "X-Trino-User: beluga-analyst" \
     --data-binary "${sql}")
   printf '%s' "${resp}" > "${page_file}"
   next=$(python3 -c "import json; print(json.load(open('${page_file}')).get('nextUri') or '')")
@@ -56,7 +56,7 @@ run_query() {
     # Trino가 nextUri에 실어 보내는 :9080 같은 내부 포트는 클러스터 밖에서 접근 불가 —
     # local.beluga.internal 뒤의 포트 부분만 제거하고 경로는 그대로 따라간다.
     url=$(echo "${next}" | sed -E 's/(local\.beluga\.internal):[0-9]+/\1/')
-    resp=$(curl -s -X GET --cacert "${CA_CRT_FILE}" "${url}" -H "Authorization: Bearer ${token}" -H "X-Trino-User: beluga-analyst")
+    resp=$(curl -s -X GET --cacert "${CA_CRT_FILE}" "${url}" -H @<(printf 'Authorization: Bearer %s\n' "${token}") -H "X-Trino-User: beluga-analyst")
     printf '%s' "${resp}" > "${page_file}"
     error=$(python3 -c "import json; print(json.dumps(json.load(open('${page_file}')).get('error')))")
     # 각 페이지의 data를 누적한다 — 마지막 페이지는 성공해도 보통 data: null이라
@@ -142,7 +142,7 @@ if [[ -z "${FOREIGN_TOKEN}" ]]; then
   exit 1
 fi
 HTTP_CODE=$(curl -s -o /dev/null -w '%{http_code}' --cacert "${CA_CRT_FILE}" "${TRINO_BASE}/v1/query" \
-  -H "Authorization: Bearer ${FOREIGN_TOKEN}")
+  -H @<(printf 'Authorization: Bearer %s\n' "${FOREIGN_TOKEN}"))
 if [[ "${HTTP_CODE}" != "401" ]]; then
   log_error "aud=lakekeeper 토큰이 Trino에서 HTTP ${HTTP_CODE} — audience 검증 회귀 (06-trino.yaml use-userinfo-endpoint)"
   exit 1
@@ -162,7 +162,7 @@ if [[ -z "${DEPUTY_TOKEN}" ]]; then
   exit 1
 fi
 HTTP_CODE=$(curl -s -o /dev/null -w '%{http_code}' --cacert "${CA_CRT_FILE}" "${TRINO_BASE}/v1/query" \
-  -H "Authorization: Bearer ${DEPUTY_TOKEN}")
+  -H @<(printf 'Authorization: Bearer %s\n' "${DEPUTY_TOKEN}"))
 if [[ "${HTTP_CODE}" != "401" ]]; then
   log_error "superset이 받은 토큰이 Trino에서 HTTP ${HTTP_CODE} — 클라이언트 audience 매퍼(keycloak.yaml/6c) 회귀"
   exit 1

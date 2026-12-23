@@ -266,6 +266,10 @@ validate:
 	@echo "Checking Manager composition catalog names real workloads (D-MCOMP-1)..."
 	python3 tests/test_manager_composition_catalog.py
 	python3 scripts/ci/check-identity-bootstrap-ropc.py
+	@echo "Checking for secrets in process arguments and Pod specs (Issue #3)..."
+	python3 tests/test_secret_argv.py
+	python3 tests/test_secret_argv_runtime.py
+	python3 scripts/ci/check-secret-argv.py
 	@echo "Checking Gateway SSO static contracts (Issue #16/D-SSO)..."
 	python3 scripts/ci/check-gateway-sso.py
 	@echo "Checking rendered ArgoCD hook revisions and sensitivity (Issue #404)..."

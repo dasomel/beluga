@@ -116,7 +116,7 @@ class InstallTest(unittest.TestCase):
         only = only[:only.index("exit 0")]
         self.assertIn("ensure_manager_db_backup_secrets", only)
         main = BOOTSTRAP[BOOTSTRAP.index('kubectl create secret generic seaweedfs-s3-credentials -n storage'):]
-        self.assertIn("--from-literal=manager-db-backup-access-key=", main)
+        self.assertIn("--from-file=manager-db-backup-access-key=", main)
         self.assertIn("\nensure_manager_db_backup_secrets\n", main)
         fn = BOOTSTRAP[BOOTSTRAP.index("ensure_manager_db_backup_secrets() {"):]
         fn = fn[:fn.index("\n}\n")]

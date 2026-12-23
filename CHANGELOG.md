@@ -21,6 +21,15 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   also become realm default scopes, so a client created later without its own scope list inherits them; every client
   the chart declares lists its scopes. A missing `profile`, `roles` or `groups` scope is now recreated from the Beluga
   definition. The ROPC admin login is unchanged.
+- **gitops:** several places no longer put secret values in process arguments or in a Pod spec (Refs #3).
+  `openldap-init` reads the mounted Secret files (`ldap* -y`, `slappasswd -T`); Superset calls the FAB password commands
+  in-process; the Lakekeeper bootstrap and Flink submit Jobs give curl its credentials on stdin; the Flink submit Job
+  gives `sed` its script on stdin; `01-argocd-bootstrap.sh` uses `--from-file` instead of `--from-literal`; `tests/07`,
+  `12` and `45` pass headers on stdin or a file descriptor. Still in process arguments: the S3 keys in the SeaweedFS
+  `render-s3-identities` init container (left for the next planned SeaweedFS restart) and in the Flink JobManager and
+  TaskManagers (the image entrypoint turns `FLINK_PROPERTIES` into `-D` arguments). No credential, Secret name, RBAC or
+  network change. Syncing rolls Superset. `make validate` rejects the listed argument shapes
+  (`scripts/ci/check-secret-argv.py`, which states what it cannot see). Static, render and stub checks only.
 - **`scripts/credentials.sh` no longer prints secret values by default** (#3). A plain run lists each credential's name,
   account, `namespace/Secret/key` and whether the Secret exists, without reading any value; it exits 1 if
   `platform-system/beluga-credentials` is missing or unreadable. **Behaviour change:** for the previous full summary run

@@ -247,8 +247,8 @@ class BootstrapAndInventory(unittest.TestCase):
         self.assertIn('if [[ "${1:-}" == "--airflow-log-secrets-only" ]]; then', BOOTSTRAP)
         self.assertRegex(BOOTSTRAP, r"--airflow-log-secrets-only.*?\n(?:.*\n)*?  ensure_airflow_log_secrets\n  log_success")
         # Full bootstrap: the aggregate carries the pair and the function runs after it exists.
-        self.assertIn('--from-literal=airflow-log-access-key="${SEAWEEDFS_AIRFLOW_LOG_ACCESS_KEY}"', BOOTSTRAP)
-        self.assertIn('--from-literal=airflow-log-secret-key="${SEAWEEDFS_AIRFLOW_LOG_SECRET_KEY}"', BOOTSTRAP)
+        self.assertIn("--from-file=airflow-log-access-key=<(printf '%s' \"${SEAWEEDFS_AIRFLOW_LOG_ACCESS_KEY}\")", BOOTSTRAP)
+        self.assertIn("--from-file=airflow-log-secret-key=<(printf '%s' \"${SEAWEEDFS_AIRFLOW_LOG_SECRET_KEY}\")", BOOTSTRAP)
         aggregate = BOOTSTRAP.index("kubectl create secret generic seaweedfs-s3-credentials -n storage")
         self.assertLess(aggregate, BOOTSTRAP.rindex("\nensure_airflow_log_secrets\n"))
 

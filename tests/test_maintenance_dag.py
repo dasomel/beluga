@@ -196,9 +196,9 @@ class MaintenanceTest(unittest.TestCase):
         loops = bootstrap.split('for ns in ')
         dedicated = next(b for b in loops if 'create secret generic keycloak-maintenance-client-secret ' in b)
         self.assertTrue(dedicated.startswith('iam analytics; do\n'))
-        self.assertIn('--from-literal=maintenance="${CLIENT_SECRET_MAINTENANCE}"', dedicated.split('done', 1)[0])
+        self.assertIn("--from-file=maintenance=<(printf '%s' \"${CLIENT_SECRET_MAINTENANCE}\")", dedicated.split('done', 1)[0])
         shared = next(b for b in loops if b.startswith('iam analytics orchestration governance platform-system; do'))
-        self.assertNotIn('--from-literal=maintenance=', shared.split('done', 1)[0])
+        self.assertNotIn('--from-file=maintenance=', shared.split('done', 1)[0])
 
 
 if __name__ == '__main__':
