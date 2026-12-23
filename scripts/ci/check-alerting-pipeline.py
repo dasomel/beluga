@@ -38,6 +38,9 @@ METRICS = {
     'certmanager_certificate_not_after_timestamp_seconds',
     # D-ALERT-36 (#14): ArgoCD v3.5.0 application controller info metric, measured live 2026-12-21.
     'argocd_app_info',
+    # D-ALERT-37 (#5): CNPG exporter and Barman Cloud Plugin v0.16.0, measured live 2026-12-22.
+    'cnpg_collector_up', 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp',
+    'barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp',
 }
 # D-ALERT-10: deliberately bounded lexer rejects unreviewed metric/function names.
 # Cost: new PromQL syntax needs a reviewed extension; escape: use a real offline evaluator.
@@ -47,13 +50,15 @@ FLINK_ALERTS = {'FlinkNoRunningJobs', 'FlinkJobManagerRestarting', 'FlinkCheckpo
                 'FlinkJobMissing'}
 CERT_ALERTS = {'CertificateNotReady', 'CertificateRenewalOverdue', 'CertificateExpiringSoon'}
 ARGOCD_ALERTS = {'ArgoCDAppOutOfSync', 'ArgoCDAppUnhealthy'}
+CNPG_ALERTS = {'CNPGDatabaseDown', 'CNPGBackupMetricsMissing', 'CNPGBackupFailed', 'CNPGBackupStale',
+               'CNPGBackupNeverSucceeded'}
 # D-ALERT-36: the ArgoCD alerts link one section of the GitOps runbook; the heading must exist there.
 ARGOCD_RUNBOOK = '/docs/runbooks/gitops-state-recovery.md#symptoms-and-alerts'
 ARGOCD_RUNBOOK_HEADING = '## Symptoms and alerts'
 ALERTS = {'NodeRootFilesystemMetricAbsent', 'NodeRootFilesystemLow', 'DataFilesystemLow', 'ReplicationSlotRetainedWALHigh',
           'ReplicationSlotInactive', 'PgWalDirectoryLarge', 'WalArchiveBacklog',
           'ScrapeTargetDown', 'Watchdog', 'NodeMemoryLow', 'NodeMemoryMetricsMissing', 'ContainerRestartingFrequently',
-          'KubeletPodEvictions', 'BackupCopySyncStalled'} | FLINK_ALERTS | CERT_ALERTS | ARGOCD_ALERTS
+          'KubeletPodEvictions', 'BackupCopySyncStalled'} | FLINK_ALERTS | CERT_ALERTS | ARGOCD_ALERTS | CNPG_ALERTS
 # Alerts shipped as a warning + critical pair; every other alert has exactly one rule.
 TWO_TIER_ALERTS = {'NodeRootFilesystemLow', 'DataFilesystemLow', 'ReplicationSlotRetainedWALHigh', 'NodeMemoryLow'}
 
@@ -81,7 +86,7 @@ def auth(config):
 
 def validate(docs, expected_config):
     data = find(docs, 'ConfigMap', 'vmalert-rules')['data']
-    require(set(data) == {'storage.yml', 'cdc-wal.yml', 'pipeline.yml', 'certificates.yml'}, 'rule ConfigMap keys drift')
+    require(set(data) == {'storage.yml', 'cdc-wal.yml', 'pipeline.yml', 'certificates.yml', 'cnpg.yml'}, 'rule ConfigMap keys drift')
     selectors = live_selectors(ROOT)
     covered_metrics = {s.split("{", 1)[0] for s in selectors} | {"up"}
     names = set()
@@ -112,6 +117,7 @@ def validate(docs, expected_config):
                                     '/docs/ha-dr-objectives.md' if name == 'BackupCopySyncStalled' else
                                     '/docs/certificate-lifecycle.md' if name in CERT_ALERTS else
                                     ARGOCD_RUNBOOK if name in ARGOCD_ALERTS else
+                                    '/docs/runbooks/cnpg-failure.md' if name in CNPG_ALERTS else
                                     '/docs/runbooks/cdc-slot-wal-retention.md')
                 require(annotations['runbook_url'].endswith(expected_runbook),
                         'runbook path drift')

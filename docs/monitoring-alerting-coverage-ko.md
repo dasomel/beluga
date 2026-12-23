@@ -1,6 +1,47 @@
 # 서비스 수준 모니터링, 알림 및 인시던트 대응 커버리지 (제안)
 
 
+## CNPG 백업·DB 경보 (2026-12-23, #5)
+
+규칙 33개(그룹 5개), scrape job은 그대로 14개: 새 규칙 파일 `rules/cnpg.yml`과 `cnpg` scrape job이 보존하는 시리즈 세 개
+추가. RBAC·NetworkPolicy·버전·백업 일정은 바꾸지 않았다.
+
+- **D-ALERT-37:** `postgres-main`과 `manager-db`의 base backup 실패·노후, DB 중단을 알리는 경보가 없었다. 다섯 경보는 모두
+  [CNPG 장애 런북](runbooks/cnpg-failure-ko.md)(경보 링크는 영문판)으로 연결된다.
+
+  | 경보 | 심각도, `for` | 발생 조건 |
+  |---|---|---|
+  | `CNPGDatabaseDown` | critical, 10m | `cnpg_collector_up`이 0이거나 클러스터의 시리즈가 아예 없음(파드 삭제, `Running` 아님, 미수집) |
+  | `CNPGBackupMetricsMissing` | warning, 15m | DB는 떠 있는데 플러그인 백업 시리즈가 없음(플러그인 비활성·이름 변경) |
+  | `CNPGBackupFailed` | warning, 5m | 마지막 실패 백업이 마지막 완료 백업보다 최신 |
+  | `CNPGBackupStale` | critical, 1h | 마지막 완료 백업이 26시간보다 오래됨 |
+  | `CNPGBackupNeverSucceeded` | critical, 1h | 완료 백업 시각이 0 |
+
+  - *플러그인 시리즈만 사용.* Barman Cloud Plugin에서는 exporter의 `cnpg_collector_*_backup_timestamp`와
+    `..._first_recoverability_point`가 항상 0이므로 규칙은 `barman_cloud_cloudnative_pg_io_*`를 읽는다. exporter의
+    `cluster` 레이블은 스크레이프 타깃 레이블과 충돌해 `exported_cluster`가 되고, 규칙은 파드 레이블 `cnpg.io/cluster`에서
+    온 `cluster`를 쓴다.
+  - *26시간.* 두 `ScheduledBackup`은 매일(02:00, 02:30 UTC) 돈다: 주기 24시간에 실행 시간 2시간. 0은 "없음"이며 경과
+    시간으로 계산하지 않는다.
+  - *VM을 꺼 둔 경우(노트북).* 일정을 지나 부팅하면 `Stale` 조건은 참이며 옳다. CNPG 1.30.2는 `lastCheckTime` 다음 실행
+    시각이 지났으면 바로 백업을 만들므로(`scheduledbackup_controller.go` 코드 확인, 실행 검증 안 함) `for: 1h`는 기동과 그
+    백업에 시간을 준다. 보충 백업의 업로드가 오류를 내면 `CNPGBackupFailed`가 발생한다.
+    플러그인 v0.16.0은 `backupCmd.Take`가 오류를 낼 때만 실패 시각을 기록한다. instance manager 재시작 뒤 CNPG가 `failed`로
+    표시한 백업은 시리즈를 바꾸지 않으므로 `CNPGBackupStale`만 발생한다(마지막 정상 백업 후 약 27시간). 한계: VM이 한 시간 이상 켜져 있지 않으면
+    `Stale`은 발생하지 않는다.
+  - *새 클러스터.* `immediate: true`가 생성 직후 첫 백업을 만들고 `NeverSucceeded`는 1시간 기다린다. 플러그인을 켜기 전부터
+    있던 클러스터는 다음 정기 실행까지 이 경보가 날 수 있다.
+  - *클러스터 이름 명시.* `absent()`에는 두 클러스터 이름이 필요하다. CNPG 클러스터를 추가하면 규칙, scrape job,
+    `check-alerting-pipeline.py`에도 추가해야 한다. `managerDb.backup.enabled=false`면 `manager-db`에
+    `CNPGBackupMetricsMissing`이 발생한다(백업이 없는 상태다).
+  - *다루지 않음.* `ContinuousArchiving=False` 자체(`WalArchiveBacklog`만 있음), 백업의 복원 가능 여부(`tests/34` 참고),
+    경보 스택까지 멈추는 VM 전체 장애.
+- **증거.** 시리즈와 값은 리드가 2026-12-22에 각 인스턴스의 `:9187/metrics`에서 읽었다. 정적:
+  `check-alerting-pipeline.py`, `tests/test_alerting_pipeline_contract.py`(식·윈도우·심각도·keep 필터 고정). 동작:
+  `tests/test_cnpg_backup_alerts.py`를 `vmalert-tool` v1.158.0으로 작성자 호스트에서 실행했다. `vmalert-tool`이 없는 곳(현재
+  CI 포함)에서는 건너뛴다. **라이브 검증 대기:** VictoriaMetrics를 거친 시리즈, 규칙 로드(`tests/31`은 이제 33개를 기대),
+  실제 발생.
+
 ## ArgoCD Application 경보 (2026-12-21, #14)
 
 규칙 28개(그룹 4개), scrape job은 그대로 14개: `rules/pipeline.yml`에 규칙 두 개 추가. scrape job·컴포넌트·RBAC·네트워크
@@ -349,7 +390,7 @@ Date를 읽고 미래 heartbeat/시차를 거부해야 한다. 별도 승인된 
 |---|---|---|---|
 | GitOps | Application이 30분 동안 `Synced`가 아님(`ArgoCDAppOutOfSync`) 또는 15분 동안 헬스 `Degraded`/`Missing`/`Unknown`(`ArgoCDAppUnhealthy`, D-ALERT-36, [런북](runbooks/gitops-state-recovery-ko.md)) | `argocd_app_info{job="argocd-application-controller"}` [S3], `max by (namespace, name, project)`로 집계 | warning(둘 다; Degraded도 warning, [D-ALERT-36](#argocd-application-경보-2026-12-21-14) 참고) |
 | GitOps 드리프트 | 비인가 드리프트 보고됨 | `make drift-live` JSON ([GitOps 드리프트 제어](gitops-drift-control-ko.md) 참고) | warning |
-| PostgreSQL | 인스턴스 다운. 복제 지연. **최근 성공한 백업 없음 / 복구 지점 없음** | `cnpg_collector_up`, `cnpg_pg_replication_lag`, `cnpg_collector_last_failed_backup_timestamp`, `cnpg_collector_last_available_backup_timestamp` (포트 9187, PodMonitor는 수동 생성) [S4]. Barman Cloud Plugin(manager-db, D-BCP-3 이후 postgres-main)에서는 백업 메트릭이 `barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp`, `..._last_available_backup_timestamp`, `..._first_recoverability_point`다(플러그인 v0.16.0 `web/docs/observability.md`, 아직 스크레이프하지 않음) | critical (다운, 백업 오래됨) |
+| PostgreSQL | 인스턴스 다운. 복제 지연. **최근 성공한 백업 없음 / 복구 지점 없음** | `cnpg_collector_up`, `cnpg_pg_replication_lag`, `cnpg_collector_last_failed_backup_timestamp`, `cnpg_collector_last_available_backup_timestamp` (포트 9187, PodMonitor는 수동 생성) [S4]. Barman Cloud Plugin(manager-db, D-BCP-3 이후 postgres-main)에서는 백업 메트릭이 `barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp`, `..._last_available_backup_timestamp`, `..._first_recoverability_point`다(플러그인 v0.16.0 `web/docs/observability.md`, [D-ALERT-37](#cnpg-백업db-경보-2026-12-23-5)부터 스크레이프·경보; 복제 지연은 아님) | critical (다운, 백업 오래됨) |
 | Kafka | 브로커/컨트롤러 다운, under-replicated 파티션, 컨슈머 랙(CDC) | `metricsConfig`(JMX exporter 또는 Strimzi Metrics Reporter)와 Strimzi 예시 규칙 필요 [S5]. 메트릭 이름: 확인 | critical / warning |
 | Kafka Connect (Debezium) | 커넥터 또는 태스크 `FAILED` | Strimzi `KafkaConnector` 상태. 메트릭 이름: 확인 | critical |
 | Flink | 잡이 `RUNNING`이 아님 / JobManager 비응답(`FlinkNoRunningJobs`); JobManager 반복 재시작(`FlinkJobManagerRestarting`); 데이터 신선도: 10분간 완료된 체크포인트(=Iceberg 커밋) 없음(`FlinkCheckpointsStalled`) 또는 체크포인트 반복 실패(`FlinkCheckpointsFailing`, D-ALERT-29) | 정적 `Service/flink-cluster-metrics` 경유 포트 9249 Prometheus reporter [S6](`flink_jobmanager_numRunningJobs`, `flink_jobmanager_Status_JVM_CPU_Time`, 잡별 `flink_jobmanager_job_numberOf{Completed,Failed}Checkpoints`) + `kubelet-resource` `container_start_time_seconds`(`D-ALERT-21`, [런북](runbooks/flink-ha-broken-checkpoint-ko.md)) | critical(`FlinkNoRunningJobs`, `FlinkCheckpointsStalled`, 5m) / warning(`FlinkJobManagerRestarting`, `FlinkCheckpointsFailing`, 5m) |
@@ -378,9 +419,9 @@ Date를 읽고 미래 heartbeat/시차를 거부해야 한다. 별도 승인된 
 디렉터리 `docs/runbooks/`(+ `-ko`)에 이슈에 나열된 장애마다 한 페이지를 둔다. 각 페이지에는 증상과 알림, 처음 수행할 읽기 전용 확인 세 가지, 안전한 완화 조치, 에스컬레이션 시점, 사후 로그 항목(`mistakes-log.md`에 기록)을 담는다. 페이지: Kafka 랙, 커넥터 장애, Flink 잡 장애(훅 재제출 경로와 JobManager 재시작 시 잡 손실 포함, [업그레이드 절차](upgrade-rollback-procedures-ko.md) G1/G2 참고), Trino 포화, CNPG 장애와 실패한 백업, 오브젝트 스토리지 용량, Keycloak/LDAP 장애, ArgoCD 드리프트. 알림 어노테이션에 `runbook_url`을 넣는다.
 
 페이지가 없던 두 항목은 작성했다: [CNPG 장애](runbooks/cnpg-failure-ko.md)(`postgres-main`, `manager-db`)와
-[Trino 포화](runbooks/trino-saturation-ko.md). 둘 다 라이브 클러스터에서 실행한 적이 없다. 후속: 이 런북을 가리키는
-알림 어노테이션은 아직 없고(예를 들어 `WalArchiveBacklog`의 `runbook_url` 변경은 차트 변경이다), base backup 실패·노후
-알림과 Trino 알림은 여전히 없다.
+[Trino 포화](runbooks/trino-saturation-ko.md). 둘 다 라이브 클러스터에서 실행한 적이 없다. CNPG 백업·DB 경보(D-ALERT-37)는 CNPG 장애
+런북을 가리킨다. 후속: 이 런북들과 관련된 다른 알림은 가리키지 않고(예를 들어 `WalArchiveBacklog`의 `runbook_url` 변경은
+차트 변경이다), Trino 알림은 여전히 없다.
 
 ### 4.6 주기적 상태 리포트
 
@@ -426,7 +467,7 @@ Date를 읽고 미래 heartbeat/시차를 거부해야 한다. 별도 승인된 
 |---|---|---|
 | T1 | 메트릭 스택(ArgoCD Application)과 null receiver를 가진 Alertmanager를 배포한다 | `kubectl get prometheusrules`가 동작하고 타깃이 up |
 | T2 | Kafka, Flink, CNPG 메트릭을 노출한다(PodMonitor) | 각각에 대해 타깃이 나열됨 |
-| T3 | 규칙: CNPG 백업 오래됨, ArgoCD 미동기화(완료: D-ALERT-36), 인증서(완료: D-ALERT-35), 파드 재시작 | 규칙이 로드되고 강제 장애에서 발화함 |
+| T3 | 규칙: CNPG 백업 오래됨(완료: D-ALERT-37), ArgoCD 미동기화(완료: D-ALERT-36), 인증서(완료: D-ALERT-35), 파드 재시작 | 규칙이 로드되고 강제 장애에서 발화함 |
 | T4 | `docs/runbooks/` 골격과 어노테이션 링크 | 모든 규칙에 런북 URL이 있는지 CI 검사 |
 | T5 | `scripts/ops/health-report.py` | 두 번 실행해도 출력이 반복 가능 |
 | T6 | 통제된 장애 훈련(5절) | 계층별 증적 파일 1개 |

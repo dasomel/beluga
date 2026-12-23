@@ -200,6 +200,7 @@ validate:
 	python3 scripts/ci/check-certificate-inventory.py
 	python3 scripts/ci/check-alerting-pipeline.py
 	python3 tests/test_alerting_pipeline_contract.py
+	python3 tests/test_cnpg_backup_alerts.py
 	python3 tests/test_alertmanager_receiver.py
 	python3 tests/test_alertmanager_portal_receiver.py
 	@echo "Checking NetworkPolicy coverage ratchet (Issue #11)..."
