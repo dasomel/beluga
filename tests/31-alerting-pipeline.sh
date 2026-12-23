@@ -153,7 +153,7 @@ def check():
         required_series = (
             'node_memory_working_set_bytes{job="kubelet-resource"}',
             'machine_memory_bytes{job="kubelet-cadvisor"}',
-            'container_start_time_seconds{job="kubelet-resource",pod=~"(apisix|apisix-ingress-controller|manager-domain-api|manager-web|vmalert|alertmanager|grafana|keycloak|opa|openfga|openldap|debezium-connect|lakekeeper|trino-coordinator|trino-worker|opensearch|openmetadata|airflow-webserver|superset|clickstream-gen|shop-gen|seaweedfs-backup-sync)-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+|(victoria-metrics|seaweedfs|seaweedfs-backup-copy)-[0-9]+"}',
+            'container_start_time_seconds{job="kubelet-resource",pod=~"(apisix|apisix-ingress-controller|manager-domain-api|manager-web|vmalert|alertmanager|grafana|keycloak|opa|openfga|openldap|debezium-connect|lakekeeper|trino-coordinator|trino-worker|opensearch|openmetadata|airflow-webserver|superset|clickstream-gen|shop-gen|seaweedfs-backup-sync)-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+|(victoria-metrics|seaweedfs|seaweedfs-backup-copy|beluga-kafka-mixed)-[0-9]+"}',
             'container_fs_usage_bytes{job="kubelet-cadvisor",id="/",device=~"/dev/.+",device!="/dev/shm"}',
             'container_fs_limit_bytes{job="kubelet-cadvisor",id="/",device=~"/dev/.+",device!="/dev/shm"}',
             'kubelet_volume_stats_used_bytes{job="kubelet"}',
@@ -187,6 +187,22 @@ def check():
             'barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{job="cnpg"}',
             'barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{job="cnpg",namespace="database",cluster="postgres-main"}',
             'barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{job="cnpg",namespace="platform-system",cluster="manager-db"}',
+            # D-ALERT-38 (#14): every core service and the brokers must be running on a healthy cluster.
+            'container_start_time_seconds{job="kubelet-resource",namespace="platform-system",container="apisix",pod=~"apisix-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}',
+            'container_start_time_seconds{job="kubelet-resource",namespace="platform-system",container="ingress-controller",pod=~"apisix-ingress-controller-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}',
+            'container_start_time_seconds{job="kubelet-resource",namespace="platform-system",container="domain-api",pod=~"manager-domain-api-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}',
+            'container_start_time_seconds{job="kubelet-resource",namespace="platform-system",container="web",pod=~"manager-web-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}',
+            'container_start_time_seconds{job="kubelet-resource",namespace="iam",container="keycloak",pod=~"keycloak-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}',
+            'container_start_time_seconds{job="kubelet-resource",namespace="iam",container="openldap",pod=~"openldap-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}',
+            'container_start_time_seconds{job="kubelet-resource",namespace="iam",container="opa",pod=~"opa-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}',
+            'container_start_time_seconds{job="kubelet-resource",namespace="iam",container="openfga",pod=~"openfga-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}',
+            'container_start_time_seconds{job="kubelet-resource",namespace="lakehouse",container="lakekeeper",pod=~"lakekeeper-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}',
+            'container_start_time_seconds{job="kubelet-resource",namespace="storage",container="master-volume-s3",pod=~"seaweedfs-[0-9]+"}',
+            'container_start_time_seconds{job="kubelet-resource",namespace="orchestration",container="airflow",pod=~"airflow-webserver-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}',
+            'container_start_time_seconds{job="kubelet-resource",namespace="analytics",container="trino",pod=~"trino-coordinator-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}',
+            'container_start_time_seconds{job="kubelet-resource",namespace="analytics",container="superset",pod=~"superset-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}',
+            'container_start_time_seconds{job="kubelet-resource",namespace="streaming",container="connect",pod=~"debezium-connect-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}',
+            'container_start_time_seconds{job="kubelet-resource",namespace="streaming",container="kafka",pod=~"beluga-kafka-mixed-[0-9]+"}',
         )
         # D-ALERT-31: inputs with no samples until the event occurs. Listed for the static
         # selector contract only; presence cannot be required on a healthy cluster.
@@ -237,9 +253,9 @@ def check():
         print('PASS all rule input series; host filesystem on every node; slot on postgres-main; every Certificate; '
               'every ArgoCD Application')
         groups = get(va, '/api/v1/rules')['data']['groups']
-        require({g['name'] for g in groups} == {'storage', 'cdc-wal', 'pipeline', 'certificates', 'cnpg'}, 'rule groups missing')
+        require({g['name'] for g in groups} == {'storage', 'cdc-wal', 'pipeline', 'certificates', 'cnpg', 'services'}, 'rule groups missing')
         rules = [r for g in groups for r in g['rules']]
-        require(len(rules) == 33, 'expected 33 rules')
+        require(len(rules) == 50, 'expected 50 rules')
         for rule in rules:
             require(rule.get('health') == 'ok' and not rule.get('lastError'), 'rule evaluation error')
             # BEGIN ALERT_TIMESTAMP
@@ -257,7 +273,7 @@ def check():
         received = get(am, '/api/v2/alerts')
         require(any(a['labels'].get('alertname') == 'Watchdog' and a['status']['state'] in
                     ('active', 'suppressed') for a in received), 'Watchdog absent from Alertmanager')
-        print(f'PASS 5 groups/{len(rules)} healthy evaluated rules; Watchdog firing and delivered to Alertmanager')
+        print(f'PASS 6 groups/{len(rules)} healthy evaluated rules; Watchdog firing and delivered to Alertmanager')
         check_portal(am)
 
 

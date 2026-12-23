@@ -11,7 +11,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts/ci'))
-from alerting_rule_contract import live_selectors, validate_memory_inhibition, validate_rule_inputs
+from alerting_rule_contract import (live_selectors, validate_memory_inhibition, validate_rule_inputs,
+                                    validate_service_workloads)
 
 SPEC = importlib.util.spec_from_file_location('alerting_checker', ROOT / 'scripts/ci/check-alerting-pipeline.py')
 CHECKER = importlib.util.module_from_spec(SPEC)
@@ -194,6 +195,71 @@ class AlertingPipelineContractTest(unittest.TestCase):
             self.assertIn(selector, selectors)
         self.assertFalse([s for s in selectors if s.startswith('argocd_app_info') and 'name=' in s])
 
+    def test_service_down_rule_drift_rejected(self):
+        # D-ALERT-38 (#14): selector, scrape gate, window, severity and the service label are exact per service;
+        # the broker thresholds are exact; the file must exist.
+        original = yaml.safe_load(self.data['services.yml'])
+        rules = original['groups'][0]['rules']
+
+        def mutate(index, field, value):
+            bad = copy.deepcopy(original)
+            bad['groups'][0]['rules'][index][field] = value
+            self.data['services.yml'] = yaml.safe_dump(bad)
+            with self.assertRaises(ValueError):
+                self.validate()
+
+        keycloak = next(i for i, r in enumerate(rules) if r['labels'].get('service') == 'keycloak')
+        missing = next(i for i, r in enumerate(rules) if r['alert'] == 'KafkaBrokerMissing')
+        quorum = next(i for i, r in enumerate(rules) if r['alert'] == 'KafkaQuorumLost')
+        for index, field, value in (
+                (keycloak, 'expr', rules[keycloak]['expr'].split(' and on()')[0]),
+                (keycloak, 'expr', rules[keycloak]['expr'].replace('namespace="iam",', '')),
+                (keycloak, 'for', '1h'),
+                (keycloak, 'labels', {'severity': 'critical'}),
+                (missing, 'expr', rules[missing]['expr'].replace('< 3', '< 2')),
+                (missing, 'expr', rules[missing]['expr'].replace('< 3', '< 3 >= 2')),
+                (missing, 'expr', rules[missing]['expr'].replace(' or vector(0)', '')),
+                (quorum, 'expr', rules[quorum]['expr'].replace('>= 10', '>= 1')),
+                (quorum, 'expr', rules[quorum]['expr'].split(' and on() ((')[0]),
+                (quorum, 'for', '10m'),
+                (missing, 'labels', {'severity': 'info', 'service': 'kafka', 'namespace': 'streaming'})):
+            with self.subTest(index=index, field=field, value=value):
+                mutate(index, field, value)
+        bad = copy.deepcopy(original)
+        bad['groups'][0]['rules'].pop(keycloak)
+        self.data['services.yml'] = yaml.safe_dump(bad)
+        with self.assertRaisesRegex(ValueError, 'service alerts'):
+            self.validate()
+        self.data.pop('services.yml')
+        with self.assertRaisesRegex(ValueError, 'service rule file missing'):
+            self.validate()
+
+    def test_service_list_follows_the_rendered_charts(self):
+        # D-ALERT-38: a listed container that is no longer rendered, an unlisted new workload and a changed
+        # broker replica count must all fail.
+        validate_service_workloads(self.docs)
+
+        def rejected(mutate, message):
+            bad = copy.deepcopy(self.docs)
+            mutate(bad)
+            with self.assertRaisesRegex(ValueError, message):
+                validate_service_workloads(bad)
+
+        def get(docs, kind, name):
+            return next(d for d in docs if d['kind'] == kind and d['metadata']['name'] == name)
+
+        def containers(docs, kind, name):
+            return get(docs, kind, name)['spec']['template']['spec']['containers']
+
+        rejected(lambda d: d.remove(get(d, 'Deployment', 'keycloak')), 'keycloak.*not rendered')
+        rejected(lambda d: containers(d, 'Deployment', 'superset')[0].update(name='web'), 'superset.*not rendered')
+        rejected(lambda d: get(d, 'StatefulSet', 'seaweedfs')['spec'].update(replicas=0), 'seaweedfs.*replicas')
+        rejected(lambda d: get(d, 'KafkaNodePool', 'mixed')['spec'].update(replicas=5), 'replicas.*expected 3.*5')
+        rejected(lambda d: get(d, 'KafkaNodePool', 'mixed')['metadata'].update(name='brokers'), 'KafkaNodePool')
+        extra = copy.deepcopy(get(self.docs, 'Deployment', 'opa'))
+        extra['metadata']['name'] = 'new-service'
+        rejected(lambda d: d.append(extra), 'new-service.*neither')
+
     def test_certificate_inhibition_drift_rejected(self):
         # D-ALERT-35: ExpiringSoon inhibits RenewalOverdue for the same certificate only.
         for value in (['namespace'], ['name'], []):
@@ -206,6 +272,21 @@ class AlertingPipelineContractTest(unittest.TestCase):
         bad['inhibit_rules'].pop(1)
         with self.assertRaisesRegex(ValueError, 'certificate inhibition'):
             validate_memory_inhibition(bad)
+
+    def test_kafka_inhibition_drift_rejected(self):
+        # D-ALERT-38: the more severe broker alert suppresses the lesser one; nothing else may be matched.
+        kafka = [i for i, r in enumerate(self.config['inhibit_rules']) if 'Kafka' in r['source_matchers'][0]]
+        self.assertEqual(len(kafka), 2)
+        for index in kafka:
+            for field, value in (('equal', []), ('target_matchers', ['service="kafka"']), (None, None)):
+                with self.subTest(index=index, field=field):
+                    bad = copy.deepcopy(self.config)
+                    if field is None:
+                        bad['inhibit_rules'].pop(index)
+                    else:
+                        bad['inhibit_rules'][index][field] = value
+                    with self.assertRaisesRegex(ValueError, 'broker inhibition'):
+                        validate_memory_inhibition(bad)
 
     def test_inhibition_required_even_with_matching_values_override(self):
         # D-ALERT-28: check semantics separately from values equality; cost: fixed

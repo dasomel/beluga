@@ -1,0 +1,206 @@
+# D-ALERT-38 (#14): a core service or Kafka broker with no running container. The kubelet /metrics/resource
+# endpoint reports container_start_time_seconds only for running containers (measured 2026-12-23: all 87 running,
+# none of 17 terminated), so absence means pod gone, scaled to 0, image not pulled or unschedulable. It does NOT
+# detect a hung or not-Ready container. Gate: at least one kubelet resource scrape succeeds, so a lost scrape
+# does not page every service at once (ScrapeTargetDown / NodeMemoryMetricsMissing report that instead). A lost
+# node does fire for what it ran. Rule files are not templated: the list and the broker count 3 are checked
+# against the rendered charts by alerting_rule_contract.py. CNPG is CNPGDatabaseDown, Flink is FlinkNoRunningJobs.
+# Kafka conditions are cumulative (quorum lost implies broker missing; `or vector(0)` covers none running), so
+# a changing count does not reset them; Alertmanager inhibition mutes the lesser one. KafkaQuorumLost counts
+# below-quorum minutes (10 of 15) so a flapping broker cannot reset it, and needs a broker still missing now so
+# it never outlives KafkaBrokerMissing (a resolve while inhibited is never notified).
+# for 10m: longer than a rollout or a laptop boot. Cost: hand-kept list; escape: kube-state-metrics, if added.
+groups:
+- name: services
+  interval: 30s
+  rules:
+  - alert: ServiceDown
+    expr: >-
+      absent(container_start_time_seconds{job="kubelet-resource",namespace="platform-system",container="apisix",pod=~"apisix-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}) and on() max(up{job="kubelet-resource"}) == 1
+    for: 10m
+    labels:
+      severity: critical
+      service: apisix
+    annotations:
+      summary: APISIX gateway is down (no running container in platform-system)
+      description: No running apisix container of Deployment platform-system/apisix for 10m. Every *.baseDomain entry point is unreachable.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/service-down.md
+  - alert: ServiceDown
+    expr: >-
+      absent(container_start_time_seconds{job="kubelet-resource",namespace="platform-system",container="ingress-controller",pod=~"apisix-ingress-controller-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}) and on() max(up{job="kubelet-resource"}) == 1
+    for: 10m
+    labels:
+      severity: critical
+      service: apisix-ingress-controller
+    annotations:
+      summary: APISIX ingress controller is down (no running container in platform-system)
+      description: No running ingress-controller container of Deployment platform-system/apisix-ingress-controller for 10m. Route changes are not applied to the gateway.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/service-down.md
+  - alert: ServiceDown
+    expr: >-
+      absent(container_start_time_seconds{job="kubelet-resource",namespace="platform-system",container="domain-api",pod=~"manager-domain-api-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}) and on() max(up{job="kubelet-resource"}) == 1
+    for: 10m
+    labels:
+      severity: critical
+      service: manager-domain-api
+    annotations:
+      summary: Beluga Manager API is down (no running container in platform-system)
+      description: No running domain-api container of Deployment platform-system/manager-domain-api for 10m. The Manager API and the portal alert intake are unavailable.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/service-down.md
+  - alert: ServiceDown
+    expr: >-
+      absent(container_start_time_seconds{job="kubelet-resource",namespace="platform-system",container="web",pod=~"manager-web-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}) and on() max(up{job="kubelet-resource"}) == 1
+    for: 10m
+    labels:
+      severity: critical
+      service: manager-web
+    annotations:
+      summary: Beluga Manager console is down (no running container in platform-system)
+      description: No running web container of Deployment platform-system/manager-web for 10m. The Manager console is unavailable.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/service-down.md
+  - alert: ServiceDown
+    expr: >-
+      absent(container_start_time_seconds{job="kubelet-resource",namespace="iam",container="keycloak",pod=~"keycloak-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}) and on() max(up{job="kubelet-resource"}) == 1
+    for: 10m
+    labels:
+      severity: critical
+      service: keycloak
+    annotations:
+      summary: Keycloak is down (no running container in iam)
+      description: No running keycloak container of Deployment iam/keycloak for 10m. New logins and token issuing fail.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/service-down.md
+  - alert: ServiceDown
+    expr: >-
+      absent(container_start_time_seconds{job="kubelet-resource",namespace="iam",container="openldap",pod=~"openldap-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}) and on() max(up{job="kubelet-resource"}) == 1
+    for: 10m
+    labels:
+      severity: critical
+      service: openldap
+    annotations:
+      summary: OpenLDAP is down (no running container in iam)
+      description: No running openldap container of Deployment iam/openldap for 10m. Keycloak cannot authenticate federated users.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/service-down.md
+  - alert: ServiceDown
+    expr: >-
+      absent(container_start_time_seconds{job="kubelet-resource",namespace="iam",container="opa",pod=~"opa-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}) and on() max(up{job="kubelet-resource"}) == 1
+    for: 10m
+    labels:
+      severity: critical
+      service: opa
+    annotations:
+      summary: OPA is down (no running container in iam)
+      description: No running opa container of Deployment iam/opa for 10m. Trino cannot authorize queries.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/service-down.md
+  - alert: ServiceDown
+    expr: >-
+      absent(container_start_time_seconds{job="kubelet-resource",namespace="iam",container="openfga",pod=~"openfga-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}) and on() max(up{job="kubelet-resource"}) == 1
+    for: 10m
+    labels:
+      severity: critical
+      service: openfga
+    annotations:
+      summary: OpenFGA is down (no running container in iam)
+      description: No running openfga container of Deployment iam/openfga for 10m. Lakekeeper cannot authorize catalog requests.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/service-down.md
+  - alert: ServiceDown
+    expr: >-
+      absent(container_start_time_seconds{job="kubelet-resource",namespace="lakehouse",container="lakekeeper",pod=~"lakekeeper-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}) and on() max(up{job="kubelet-resource"}) == 1
+    for: 10m
+    labels:
+      severity: critical
+      service: lakekeeper
+    annotations:
+      summary: Lakekeeper is down (no running container in lakehouse)
+      description: No running lakekeeper container of Deployment lakehouse/lakekeeper for 10m. The Iceberg REST catalog is unavailable.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/service-down.md
+  - alert: ServiceDown
+    expr: >-
+      absent(container_start_time_seconds{job="kubelet-resource",namespace="storage",container="master-volume-s3",pod=~"seaweedfs-[0-9]+"}) and on() max(up{job="kubelet-resource"}) == 1
+    for: 10m
+    labels:
+      severity: critical
+      service: seaweedfs
+    annotations:
+      summary: SeaweedFS is down (no running container in storage)
+      description: No running master-volume-s3 container of StatefulSet storage/seaweedfs for 10m. S3 object storage (Iceberg data, checkpoints, backups) is unavailable.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/service-down.md
+  - alert: ServiceDown
+    expr: >-
+      absent(container_start_time_seconds{job="kubelet-resource",namespace="orchestration",container="airflow",pod=~"airflow-webserver-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}) and on() max(up{job="kubelet-resource"}) == 1
+    for: 10m
+    labels:
+      severity: critical
+      service: airflow
+    annotations:
+      summary: Airflow is down (no running container in orchestration)
+      description: No running airflow container of Deployment orchestration/airflow-webserver for 10m. No DAG is scheduled or run.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/service-down.md
+  - alert: ServiceDown
+    expr: >-
+      absent(container_start_time_seconds{job="kubelet-resource",namespace="analytics",container="trino",pod=~"trino-coordinator-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}) and on() max(up{job="kubelet-resource"}) == 1
+    for: 10m
+    labels:
+      severity: critical
+      service: trino-coordinator
+    annotations:
+      summary: Trino coordinator is down (no running container in analytics)
+      description: No running trino container of Deployment analytics/trino-coordinator for 10m. No query can run.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/service-down.md
+  - alert: ServiceDown
+    expr: >-
+      absent(container_start_time_seconds{job="kubelet-resource",namespace="analytics",container="superset",pod=~"superset-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}) and on() max(up{job="kubelet-resource"}) == 1
+    for: 10m
+    labels:
+      severity: critical
+      service: superset
+    annotations:
+      summary: Superset is down (no running container in analytics)
+      description: No running superset container of Deployment analytics/superset for 10m. Dashboards are unavailable.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/service-down.md
+  - alert: ServiceDown
+    expr: >-
+      absent(container_start_time_seconds{job="kubelet-resource",namespace="streaming",container="connect",pod=~"debezium-connect-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}) and on() max(up{job="kubelet-resource"}) == 1
+    for: 10m
+    labels:
+      severity: critical
+      service: debezium-connect
+    annotations:
+      summary: Kafka Connect (Debezium) is down (no running container in streaming)
+      description: No running connect container of Deployment streaming/debezium-connect for 10m. CDC has stopped and the replication slot retains WAL.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/service-down.md
+  - alert: KafkaBrokerMissing
+    expr: >-
+      (count(count by (pod) (container_start_time_seconds{job="kubelet-resource",namespace="streaming",container="kafka",pod=~"beluga-kafka-mixed-[0-9]+"})) or vector(0)) < 3 and on() max(up{job="kubelet-resource"}) == 1
+    for: 10m
+    labels:
+      severity: warning
+      service: kafka
+      namespace: streaming
+    annotations:
+      summary: A Kafka broker is not running
+      description: "{{ $value }} of 3 brokers are running; fewer than 3 for 10m. Replication factor 1 topics on a missing broker are offline. Stays firing under KafkaQuorumLost, which inhibits its notification."
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/service-down.md
+  - alert: KafkaQuorumLost
+    expr: >-
+      count_over_time((((count(count by (pod) (container_start_time_seconds{job="kubelet-resource",namespace="streaming",container="kafka",pod=~"beluga-kafka-mixed-[0-9]+"})) or vector(0)) < 2) and on() max(up{job="kubelet-resource"}) == 1)[15m:1m]) >= 10 and on() ((count(count by (pod) (container_start_time_seconds{job="kubelet-resource",namespace="streaming",container="kafka",pod=~"beluga-kafka-mixed-[0-9]+"})) or vector(0)) < 3) and on() max(up{job="kubelet-resource"}) == 1
+    for: 0m
+    labels:
+      severity: critical
+      service: kafka
+      namespace: streaming
+    annotations:
+      summary: Kafka lost its quorum
+      description: "Fewer brokers than the controller quorum of 2 ran for {{ $value }} of the last 15 minutes, so Kafka could not serve metadata changes or elect leaders."
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/service-down.md
+  - alert: KafkaAllBrokersDown
+    expr: >-
+      absent(container_start_time_seconds{job="kubelet-resource",namespace="streaming",container="kafka",pod=~"beluga-kafka-mixed-[0-9]+"}) and on() max(up{job="kubelet-resource"}) == 1
+    for: 10m
+    labels:
+      severity: critical
+      service: kafka
+      namespace: streaming
+    annotations:
+      summary: No Kafka broker is running
+      description: "No kafka container of the beluga-kafka cluster has run for 10m. All ingestion, CDC and stream processing has stopped."
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/service-down.md

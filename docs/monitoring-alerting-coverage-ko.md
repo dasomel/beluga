@@ -1,6 +1,52 @@
 # 서비스 수준 모니터링, 알림 및 인시던트 대응 커버리지 (제안)
 
 
+## 핵심 서비스·Kafka 브로커 존재 경보 (2026-12-23, #14)
+
+규칙 50개(그룹 6개), scrape job은 그대로 14개: 새 규칙 파일 `rules/services.yml`. exporter·파드·RBAC·NetworkPolicy·버전은
+바꾸지 않았다. 런북: [서비스 중단](runbooks/service-down-ko.md).
+
+- **D-ALERT-38:** 핵심 서비스가 사라져도(파드 삭제, 0으로 축소, 이미지 pull 실패, 스케줄 불가) 경보가 없었고 재시작
+  루프만 잡았다. kubelet `/metrics/resource`는 실행 중인 컨테이너에만 `container_start_time_seconds`를 보고하므로
+  (2026-12-23 실측: 실행 중 87개 전부, 종료된 17개는 0개) 시리즈 부재를 신호로 쓴다.
+
+  | 경보 | 심각도, `for` | 발생 조건 |
+  |---|---|---|
+  | `ServiceDown` (`service`) | critical, 10m | 실행 중 컨테이너 없음: `apisix`, `apisix-ingress-controller`, `manager-domain-api`, `manager-web`, `keycloak`, `openldap`, `opa`, `openfga`, `lakekeeper`, `seaweedfs`(`master-volume-s3`), `airflow`, `trino-coordinator`, `superset`, `debezium-connect` |
+  | `KafkaBrokerMissing` | warning, 10m | 실행 중인 브로커가 3개 미만(0개 포함) |
+  | `KafkaQuorumLost` | critical, 0m | 최근 15분 중 10분 동안 2개 미만(0개 포함)이었고 지금도 빠진 브로커가 있음 |
+  | `KafkaAllBrokersDown` | critical, 10m | 실행 중인 브로커 없음 |
+
+  - *누적 조건.* 브로커 조건 셋은 일부러 겹친다. 배타적 구간은 개수가 바뀔 때마다 `for`가 초기화되어, 깜빡이는
+    브로커가 손실된 브로커를 가리고 순차 손실이 "resolved"로 보였다. `or vector(0)`이 0개인 경우를 포함한다.
+  - *윈도.* `KafkaQuorumLost`는 쿼럼 미만이었던 분 수를 세므로 브로커가 잠깐 돌아와도 초기화되지 않는다. 지금도 빠진
+    브로커가 있어야 하므로 `KafkaBrokerMissing`과 함께 해제된다. 3개가 모두 실행 중인 순간에는 둘 다 해제된다.
+    나머지 둘이 떠 있는데 하나만 깜빡이는 경우는 `ContainerRestartingFrequently`가 담당한다.
+  - *Inhibition.* `KafkaAllBrokersDown`은 나머지 둘을, `KafkaQuorumLost`는 `KafkaBrokerMissing`을 억제한다
+    (`inhibit_rules`, 계약 검사 대상). 억제된 경보는 vmalert에서 계속 firing이다. Alertmanager v0.35.1(로컬 실행,
+    webhook 수신자)은 경보가 억제될 때 "resolved"를 보내지 않으므로, 이미 통지된 하위 경보는 포털에 firing으로 남는다.
+    억제 중에 해제된 경보의 "resolved"도 보내지 않는다. 누적 조건이 하위 경보가 상위보다 먼저 해제되지 않게 한다.
+  - *포털.* `manager-domain-api`의 `ServiceDown`은 Beluga Manager 포털에 전달될 수 없다. 포털이 바로 그 서비스이고
+    기본으로 켜진 유일한 수신자다. vmalert, Alertmanager, Grafana에서만 보인다.
+  - *한계.* 실행 중이지만 멈췄거나 Ready가 아닌 컨테이너는 탐지하지 않는다. 10분 안에 컨테이너가 다시 뜨는 크래시
+    루프도 마찬가지다(`ContainerRestartingFrequently`가 담당하며 이제 브로커도 포함한다).
+  - *10분.* 정상 rolling·recreate 롤아웃, 브로커 순차 재시작, 노트북 부팅보다 길고 `ScrapeTargetDown`과 같다. 그보다
+    오래 걸리는 부팅이나 이미지 pull은 보고되며 그것이 옳다.
+  - *스크레이프 게이트.* `kubelet-resource` 스크레이프가 하나 이상 성공할 때만 평가하므로 수집이 끊겨도 모든 서비스가
+    한꺼번에 울리지 않는다. 조용하지는 않다: 스크레이프 실패는 `ScrapeTargetDown`(warning, 10m), 타깃 디스커버리 상실은
+    `NodeMemoryMetricsMissing`(warning, 15m)이 알린다. VictoriaMetrics나 vmalert가 내려가면 어떤 규칙도 평가되지 않고,
+    Manager의 Watchdog 하트비트가 낡는 것(30분)으로만 드러난다.
+  - *노드 손실.* 실행 중인지 알 수 없으므로 그 노드에 있던 서비스와 브로커에 대해 `ScrapeTargetDown`과 함께 발생한다.
+    비용: 노드는 정상인데 kubelet만 스크레이프되지 않아도 같은 경보가 난다. 이 메트릭으로는 둘을 구분할 수 없다.
+  - *목록 제외.* 모니터링 스택 자체, 선택·실습 전용 워크로드(`trino-worker`, OpenMetadata, OpenSearch,
+    `clickstream-gen`, `shop-gen`, 단일 노드 실습에서 끄는 백업 복사본과 follower), CNPG(`CNPGDatabaseDown`), Flink
+    JobManager(`FlinkNoRunningJobs`), 두 차트 밖에서 설치하는 operator.
+  - *드리프트.* 규칙 파일은 템플릿이 아니다. `check-alerting-pipeline.py`가 제공 프로파일 전부(Colima 오버라이드 포함)를
+    렌더해, 목록의 컨테이너가 렌더되지 않거나 새 Deployment·StatefulSet이 목록에도 제외에도 없거나 `KafkaNodePool`
+    replica 수가 3이 아니면 실패한다.
+  - *증거.* 정적·렌더·`vmalert-tool` v1.158.0. 읽기 전용 라이브 질의에서 모든 selector가 실행 중 컨테이너 하나(브로커는
+    셋)와 일치했고 참인 식은 없었다. 라이브 발화는 확인하지 않았다.
+
 ## CNPG 백업·DB 경보 (2026-12-23, #5)
 
 규칙 33개(그룹 5개), scrape job은 그대로 14개: 새 규칙 파일 `rules/cnpg.yml`과 `cnpg` scrape job이 보존하는 시리즈 세 개

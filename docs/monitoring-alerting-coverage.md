@@ -1,6 +1,55 @@
 # Service-Level Monitoring, Alerting and Incident Response Coverage (Proposal)
 
 
+## Core service and Kafka broker presence (2026-12-23, #14)
+
+50 rules in 6 groups across the same 14 scrape jobs: one new rule file `rules/services.yml`. No exporter, pod, RBAC,
+NetworkPolicy or version change. Runbook: [service down](runbooks/service-down.md).
+
+- **D-ALERT-38:** a core service that disappeared (pod gone, scaled to 0, image pull failure, unschedulable) raised no
+  alert; only restart loops did. The kubelet `/metrics/resource` endpoint reports `container_start_time_seconds` only
+  for running containers (measured 2026-12-23: all 87 running containers, none of 17 terminated), so absence is the
+  signal.
+
+  | Alert | Severity, `for` | Fires when |
+  |---|---|---|
+  | `ServiceDown` (`service`) | critical, 10m | no running container: `apisix`, `apisix-ingress-controller`, `manager-domain-api`, `manager-web`, `keycloak`, `openldap`, `opa`, `openfga`, `lakekeeper`, `seaweedfs` (`master-volume-s3`), `airflow`, `trino-coordinator`, `superset`, `debezium-connect` |
+  | `KafkaBrokerMissing` | warning, 10m | fewer than 3 brokers running, none included |
+  | `KafkaQuorumLost` | critical, 0m | fewer than 2 running (none included) in 10 of the last 15 minutes, and a broker still missing |
+  | `KafkaAllBrokersDown` | critical, 10m | no broker running |
+
+  - *Cumulative.* The three broker conditions overlap on purpose: exclusive bands reset `for` while the count moved,
+    so a flapping broker hid a lost one and a staggered loss read as "resolved". `or vector(0)` covers no broker at all.
+  - *Window.* `KafkaQuorumLost` counts below-quorum minutes, so a broker that comes back briefly does not reset it.
+    It needs a broker still missing now, so it clears together with `KafkaBrokerMissing`. Moments with all 3 running
+    clear both. A single flapping broker with the other two up is left to `ContainerRestartingFrequently`.
+  - *Inhibition.* `KafkaAllBrokersDown` mutes the other two, `KafkaQuorumLost` mutes `KafkaBrokerMissing`
+    (`inhibit_rules`, checked by the contract). Muted alerts stay firing in vmalert. Alertmanager v0.35.1 (local run,
+    webhook receiver) sends no "resolved" when an alert becomes muted, so the portal keeps showing an already notified
+    lesser alert as firing. It also never sends the "resolved" of an alert that resolves while muted; the cumulative
+    conditions keep a lesser alert from resolving before its source.
+  - *Portal.* `ServiceDown` for `manager-domain-api` cannot reach the Beluga Manager portal, which is that service and
+    the only receiver enabled by default. It is visible in vmalert, Alertmanager and Grafana only.
+  - *Limit.* A hung or not-Ready container that is still running is not detected; neither is a crash loop whose
+    container comes back within 10m (`ContainerRestartingFrequently` covers that, now including the brokers).
+  - *10m.* Longer than a normal rolling or recreate rollout, a broker rolling restart and a laptop boot; same as
+    `ScrapeTargetDown`. A boot or image pull that takes longer is reported, correctly.
+  - *Scrape gate.* The rules are evaluated only while at least one `kubelet-resource` scrape succeeds, so lost scraping
+    does not page every service. It is not silent: failed scrapes raise `ScrapeTargetDown` (warning, 10m), lost target
+    discovery raises `NodeMemoryMetricsMissing` (warning, 15m). If VictoriaMetrics or vmalert is down, no rule
+    evaluates; only the stale Watchdog heartbeat in the Manager (30m) shows it.
+  - *Node loss.* Fires for the services and brokers that ran on that node, next to `ScrapeTargetDown`, because they are
+    not known to be running. Cost: a healthy node whose kubelet alone cannot be scraped gives the same alerts; these
+    metrics cannot tell the two apart.
+  - *Not listed.* The monitoring stack itself; optional or lab-only workloads (`trino-worker`, OpenMetadata,
+    OpenSearch, `clickstream-gen`, `shop-gen`, the backup copy and its follower, off on single-node labs); CNPG
+    (`CNPGDatabaseDown`); the Flink JobManager (`FlinkNoRunningJobs`); operators installed outside the two charts.
+  - *Drift.* The rule file is not templated. `check-alerting-pipeline.py` renders every shipped profile (plus the Colima
+    overrides) and fails if a listed container is not rendered, a new Deployment or StatefulSet is neither listed nor
+    exempted, or the `KafkaNodePool` replica count is not 3.
+  - *Evidence.* Static, render and `vmalert-tool` v1.158.0. A read-only live query found every selector matching one
+    running container (three brokers) and no expression true. Firing was not demonstrated live.
+
 ## CNPG backup and database alerts (2026-12-23, #5)
 
 33 rules in 5 groups across the same 14 scrape jobs: one new rule file `rules/cnpg.yml` and three more series kept by the

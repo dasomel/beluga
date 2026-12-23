@@ -130,6 +130,13 @@ observability:
         - source_matchers: ['alertname="CertificateExpiringSoon"']
           target_matchers: ['alertname="CertificateRenewalOverdue"']
           equal: [namespace, name]
+        # D-ALERT-38: broker alerts are cumulative; notify the most severe only. The muted ones stay firing.
+        - source_matchers: ['alertname="KafkaAllBrokersDown"']
+          target_matchers: ['alertname=~"KafkaQuorumLost|KafkaBrokerMissing"']
+          equal: [namespace, service]
+        - source_matchers: ['alertname="KafkaQuorumLost"']
+          target_matchers: ['alertname="KafkaBrokerMissing"']
+          equal: [namespace, service]
       receivers:
         - name: "null"
   grafana:
