@@ -13,14 +13,23 @@
 
 ### Security
 
+- **manager:** `domain-api` 이미지를 main `536a4da` 빌드로 고정했다(OCI index digest, amd64 + arm64, 실행
+  [51354729915](https://github.com/dasomel/beluga/actions/runs/51354729915). 이전 고정은 `a7ee1cb` 빌드)(#757). 실 API가
+  Node 22.23.5에서 26.15.1로 올라가며 12월 9일 수정이 포함된다. 이미지에는 `jose` 6.2.18 -> 6.3.1,
+  `@hono/zod-openapi` 1.6.4, `@hono/swagger-ui` 0.6.3, 서비스별 `Compatibility` 지표, 현재 정책 투영(`admins`의 쿼리 소유자
+  권한, `maintainers`의 `gold_shop.dbt_run_audit` 프로시저. 정책 자체는 이미 배포되어 있음)도 들어 있다. 설정·권한 변경은
+  없다. 새 게이트가 Node 26.15.0 빌드 16개의 digest를 거부한다. `web`은 `b4cc412`에 그대로 둔다. `536a4da` 빌드가 베이스
+  이미지에 더하는 파일이 동일하다. 동기화하면 `manager-domain-api`가 한 번 롤아웃되고, 롤백은
+  `sha-a7ee1cb2097800f1b6f3543d855f9fc7f66a9085@sha256:744d2bbc39fce5370408d870f3ca8669f234688bb377a23fcb70a572b9386ecf`
+  (Node 22.23.5)로 되돌린다. 정적·레지스트리·로컬 검사만 했고 클러스터에서는 실행하지 않았다.
 - **manager:** CVE-2026-143945(Critical, `JSON.parse` 메모리 손상: 중단 또는 원격 코드 실행,
   [권고](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability)) 때문에 Node.js를 26.15.0에서
   26.15.1로 올렸다(#757). 대상은 Manager Dockerfile 베이스, `manager/compose.yaml`, `ci.yml`·`manager-ci.yml`·
   `release.yml`의 CI `node-version`이다. 냉각 기간 예외로 기록했고
   ([docs/upstream-artifact-verification-ko.md](docs/upstream-artifact-verification-ko.md) 3.4), 새 테스트가 26.15.1 미만의
-  Node 26 이미지를 거부한다. 게시된 `b4cc412` `domain-api` 이미지(26.15.0)는 배포한 적이 없으며 고정해서는 안 된다.
-  배포 중인 `domain-api`는 여전히 Node 22.23.5의 `a7ee1cb` 빌드로, 이 CVE의 영향은 없지만 12월 9일 수정은 들어 있지
-  않다. 배포 이미지 고정은 바꾸지 않는다. 아래 #757 항목의 Node 26.15.0 및 CI 26.14.0 서술을 대체한다.
+  Node 26 이미지를 거부한다. Node 26.15.0으로 게시된 `domain-api` 이미지 16개(main `0c577302`~`b4cc412`)는 배포한 적이
+  없으며 고정해서는 안 된다. 그 변경은 배포 고정을 바꾸지 않았다. 아래 #757 항목의 Node 26.15.0 및 CI 26.14.0 서술을
+  대체한다.
 - **gitops:** 게이트웨이 OIDC 로그인 라우트 세 개가 PKCE(S256)를 쓰고 realm `beluga`의 인가 코드 수명을 60초로 고정해,
   게이트웨이 오류 로그에 남은 code를 악용하기 어렵게 했다. 오류 로그에는 여전히 쿼리 문자열이 남는다.
   `docs/privileged-access-logging-ko.md` 2.1.2 참고(Refs #9).

@@ -13,15 +13,24 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Security
 
+- **manager:** the `domain-api` image is pinned to the main `536a4da` build (OCI index digest, amd64 + arm64, run
+  [51354729915](https://github.com/dasomel/beluga/actions/runs/51354729915); the previous pin was the `a7ee1cb` build)
+  (#757). The live API moves from Node 22.23.5 to 26.15.1, which includes the 9 December fixes. Also in the image:
+  `jose` 6.2.18 -> 6.3.1, `@hono/zod-openapi` 1.6.4, `@hono/swagger-ui` 0.6.3, a `Compatibility` metric on each
+  service, and the current policy projection (`admins` query-owner permissions, `maintainers` procedures on
+  `gold_shop.dbt_run_audit`; the policies themselves were deployed earlier). No configuration or permission change.
+  A new gate rejects the digests of the 16 builds on Node 26.15.0. `web` stays on `b4cc412`: the files that the
+  `536a4da` build adds to its base image are identical. Syncing rolls `manager-domain-api` once; roll back by restoring
+  `sha-a7ee1cb2097800f1b6f3543d855f9fc7f66a9085@sha256:744d2bbc39fce5370408d870f3ca8669f234688bb377a23fcb70a572b9386ecf`
+  (Node 22.23.5). Static, registry and local checks only; not run on a cluster.
 - **manager:** Node.js 26.15.0 -> 26.15.1 for CVE-2026-143945 (Critical, `JSON.parse` memory corruption: crash or remote
   code execution; [advisory](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability)) (#757):
   the Manager Dockerfile bases, `manager/compose.yaml` and the CI `node-version` of `ci.yml`, `manager-ci.yml` and
   `release.yml`. A recorded cooling exception
   ([docs/upstream-artifact-verification.md](docs/upstream-artifact-verification.md) 3.4); a new test rejects a Node 26
-  image below 26.15.1. The published `b4cc412` `domain-api` image (26.15.0) was never deployed and must not be pinned.
-  The deployed `domain-api` is still the `a7ee1cb` build on Node 22.23.5, which this CVE does not affect but which lacks
-  the 9 December fixes. No deployed image pin changes here. This supersedes the Node 26.15.0 and CI 26.14.0 statements
-  in the #757 entry below.
+  image below 26.15.1. The 16 `domain-api` images published from Node 26.15.0 (main `0c577302` to `b4cc412`) were
+  never deployed and must not be pinned. That change moved no deployed pin. It supersedes the Node 26.15.0 and CI
+  26.14.0 statements in the #757 entry below.
 - **gitops:** the three gateway OIDC login routes now use PKCE (S256) and realm `beluga` pins the authorization code
   lifetime to 60 s, so a code left in the gateway error log is harder to use. The error log itself still records query
   strings; see `docs/privileged-access-logging.md` 2.1.2 (Refs #9).
