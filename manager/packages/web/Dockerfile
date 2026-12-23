@@ -7,7 +7,7 @@
 # long-running Node process, so only the build stage needs Node; the runtime stage is a
 # static file server with no JS runtime at all.
 
-FROM node:26.15.0-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 AS build
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS build
 WORKDIR /app
 
 # @beluga-manager/web depends on @beluga-manager/domain-api (workspace protocol) purely

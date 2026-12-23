@@ -89,7 +89,7 @@ services:
   # Reachable only on the compose network (no published port). Same pinned node image as the domain-api Dockerfile.
   mock-upstreams:
     profiles: ["upstreams"]
-    image: node:26.15.0-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3
+    image: node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
     command: ["node", "/app/packages/domain-api/dev/mock-upstreams.mjs"]
     environment:
       # Must listen on the container interface so domain-api can reach it; nothing is published to the host.
