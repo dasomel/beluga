@@ -82,6 +82,18 @@ updates:
         update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "docker"
+    directory: "/images/debezium-connect"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 14
+    # Kafka 버전은 Strimzi 브로커(VERSIONS.md)에 맞추므로 마이너·메이저는 수동 결정한다.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
+  - package-ecosystem: "docker"
     directory: "/images/flink"
     schedule:
       interval: "weekly"

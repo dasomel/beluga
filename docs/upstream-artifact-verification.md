@@ -266,6 +266,8 @@ This section supersedes the rows and statements below where they disagree; secti
     `RUN`, so a Dockerfile containing only such a download is outside this check (in a file with a recognised download
     `RUN`, it fails the allowlist). The host allow-list has one entry; a new host, instruction or `ARG` name is a
     reviewed edit of `ALLOWED_HOSTS`, `ALLOWED_INSTRUCTIONS` or `ALLOWED_ARGS`.
+  One narrow exemption (#777): a `RUN` that is only `apk add --no-cache name=version-rN ...` is a signed package
+  install, not a download, even when a package is named `curl`; any other flag, command or operator keeps the rule.
 
 - **D-UPS-15, image digest substitution gate (#103, 2026-12-08):** a deployed image digest must now be the one
   recorded in `VERSIONS.md`, not only present.
