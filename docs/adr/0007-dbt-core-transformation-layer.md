@@ -262,8 +262,10 @@ checked to agree. A failing delete is one more operation error with the semantic
 node results or remove this run's rows. The table is now in the maintenance DAG and the `maintainers`
 `procedureGrants` (`optimize`, `expire_snapshots`; ADR-0008 D-MAINT-2), so deleted rows leave storage once
 older snapshots expire (7 days), after which **the deletion is irreversible**. Cost: growing data between
-purges, four statements per build, a delete only when a build runs, and an `optimize` commit conflict could
-fail a delete until the next build. Evidence: static and DuckDB; the Trino delete is unverified.
+purges, four statements per build, and a delete only when a build runs. An overlap with `optimize` can make
+the purge lose the Iceberg commit (`ICEBERG_COMMIT_ERROR`), so the build exits non-zero and Airflow reruns it
+(two retries, 10 minutes apart, D-DBT-19); no recent row is lost. Evidence: static and DuckDB; the Trino
+delete is unverified.
 
 Source snapshot ID is deliberately absent: `transformers` can SELECT `lake.orders`, but cannot
 SELECT `lake."orders$snapshots"` or other metadata tables. Start time and git SHA
@@ -272,8 +274,8 @@ identify code/run provenance, not a reproducible input snapshot.
 Escape hatch: retain protected run artifacts/logs for storage failures; to keep rows longer, change the
 declared period and the macro together, before the rows age out; and separately authorize a table-scoped
 snapshot metadata read (or provide an upstream snapshot contract) before claiming
-input-snapshot traceability. Rebuild/publish the image and update its deployment pin
-before live audit validation; this source change does not bump the pin.
+input-snapshot traceability. The deployment pin is the image built from the change that added
+the retention hook; live audit validation is still outstanding.
 
 ### D-DBT-17: Analysts read the outputs (2026-11-28)
 

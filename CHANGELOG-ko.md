@@ -13,11 +13,15 @@
 
 ### Changed
 
+- **lake:** beluga-dbt 이미지 핀을 `sha-13e903e`로 옮깁니다(#18). **이 핀부터 모든 `dbt build`가 90일보다 오래된
+  `dbt_run_audit` 행을 삭제하며, 이전 스냅샷이 만료되면(7일) 삭제는 되돌릴 수 없습니다.** 보존 검사는 이제 Jinja 주석을
+  무시하고 `run_metadata_tables`의 알 수 없는 키와 중복 키를 거부합니다. 증거는 정적 검사와 레지스트리 확인뿐이며
+  클러스터에서는 실행하지 않았습니다.
 - **lake:** `iceberg.gold_shop.dbt_run_audit`에서 90일보다 오래된 행을 삭제합니다(#18, 2026-12-23 소유자 결정).
   마지막 `on-run-end` 훅이 `svc-dbt`(기존 `gold_shop` `DeleteFromTable`)로 삭제하고, 이 테이블을 매시 유지보수 DAG와
   `maintainers`의 `procedureGrants`(`optimize`, `expire_snapshots`와 `optimize`에 필요한 0컬럼 스캔. 데이터 권한 없음)에
   추가하며 `run_metadata_tables`에 `P90D`로 선언합니다. **이전 스냅샷이 만료되면(7일) 삭제는 되돌릴 수 없습니다.**
-  훅은 dbt 이미지를 재빌드하고 핀을 올린 뒤에야 동작합니다. 증거는 정적 검사와 DuckDB뿐이며 Trino나 클러스터에서는
+  훅은 아래의 이미지 핀부터 동작합니다. 증거는 정적 검사와 DuckDB뿐이며 Trino나 클러스터에서는
   실행하지 않았습니다.
 
 ### Removed

@@ -13,12 +13,15 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Changed
 
+- **lake:** the beluga-dbt image pin moves to `sha-13e903e` (#18). **From this pin on, every `dbt build` deletes
+  `dbt_run_audit` rows older than 90 days; the deletion is irreversible once older snapshots expire (7 days).** The
+  retention check now ignores Jinja comments and rejects unknown or duplicate keys in `run_metadata_tables`. Static and
+  registry evidence only; not run on a cluster.
 - **lake:** rows of `iceberg.gold_shop.dbt_run_audit` older than 90 days are deleted (#18, owner decision 2026-12-23).
   A last `on-run-end` hook deletes them as `svc-dbt` (existing `DeleteFromTable` on `gold_shop`); the table is added to
   the hourly maintenance DAG and to the `maintainers` `procedureGrants` (`optimize`, `expire_snapshots`, plus the
   zero-column scan `optimize` needs; no data privilege), and declared as `P90D` under `run_metadata_tables`. **The
-  deletion is irreversible once older snapshots expire (7 days).** The hook takes effect only after the dbt image is
-  rebuilt and its pin bumped. Static and DuckDB evidence only; not run on Trino or a cluster.
+  deletion is irreversible once older snapshots expire (7 days).** The hook takes effect with the image pin below. Static and DuckDB evidence only; not run on Trino or a cluster.
 
 ### Removed
 

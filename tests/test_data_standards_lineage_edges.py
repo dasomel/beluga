@@ -380,6 +380,38 @@ class LineageEdgesTest(unittest.TestCase):
                 mutate(policy)
                 self.assertReports(checker.run_metadata_errors(self.root, policy), needle)
 
+    def test_audit_retention_ignores_commented_out_values(self):
+        value = "{{ return(90) }}"
+        for new in ("{{ return(0) }}{# {{ return(90) }} #}", "{# {{ return(90) }} #}{{ return(0) }}"):
+            with self.subTest(new):
+                pristine = (self.root / AUDIT_MACROS).read_text(encoding="utf-8")
+                self.replace(AUDIT_MACROS, value, new)
+                self.assertReports(checker.run_metadata_errors(self.root, self.policy()), "one positive integer literal")
+                (self.root / AUDIT_MACROS).write_text(pristine, encoding="utf-8")
+        # A commented-out copy of the whole macro does not stand in for the real one either.
+        self.replace(AUDIT_MACROS, value, "{{ return(0) }}")
+        path = self.root / AUDIT_MACROS
+        path.write_text("{# {% macro dbt_run_audit_retention_days() -%}{{ return(90) }}{%- endmacro %} #}\n"
+                        + path.read_text(encoding="utf-8"), encoding="utf-8")
+        self.assertReports(checker.run_metadata_errors(self.root, self.policy()), "one positive integer literal")
+
+    def test_audit_retention_entry_rejects_unknown_and_duplicate_keys(self):
+        policy = self.policy()
+        policy["run_metadata_tables"][0]["retention_override"] = "P1D"
+        self.assertReports(checker.run_metadata_errors(self.root, policy), "unknown key 'retention_override'")
+        relative = "policies/data-standards.yaml"
+        pristine = (self.root / relative).read_text(encoding="utf-8")
+        for old, new, key in (
+                ("    retention: P90D\n", "    retention: P1D\n    retention: P90D\n", "retention"),
+                ("run_metadata_tables:\n", "run_metadata_tables: []\nrun_metadata_tables:\n", "run_metadata_tables"),
+        ):
+            with self.subTest(key):
+                head, found, tail = pristine.rpartition(old)
+                self.assertTrue(found)
+                (self.root / relative).write_text(head + new + tail, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, f"duplicate key '{key}'"):
+                    self.policy()
+
     def test_registered_production_seed_must_be_a_root(self):
         # D-PII-6: a production seed is accepted only as a registered root; a ref() to it is an edge.
         self.replace("dbt/dbt_project.yml", "    +schema: fixtures\n", "    +schema: fixtures\n    prod:\n      +enabled: true\n      +schema: lake\n")
