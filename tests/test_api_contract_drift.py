@@ -622,7 +622,15 @@ class ContractCoverageTest(unittest.TestCase):
             self.assertNotIn("possible successor from contracts/apis/a/openapi.json", only_a.stdout)
             both = self.cli("--all", "--root", repo, "--base-ref", "HEAD",
                             env={"API_CONTRACT_ALLOW_NEW": f"{a_pair},{b_pair}"})
-            self.assertEqual(both.returncode, 0, both.stdout + both.stderr)
+            # Both comparisons are settled, but one new contract replaces only one removed contract.
+            self.assertEqual(both.returncode, 1, both.stdout + both.stderr)
+            self.assertNotIn("VERSION: FAIL", both.stdout)
+            self.assertEqual(both.stdout.count("API contract removed"), 1, both.stdout)
+            self.write(repo, "contracts/apis/m/openapi.json", self.openapi("M", "2.0.0"))
+            two = self.cli("--all", "--root", repo, "--base-ref", "HEAD",
+                           env={"API_CONTRACT_ALLOW_NEW": f"{a_pair},{b_pair}"})
+            self.assertEqual(two.returncode, 0, two.stdout + two.stderr)
+            shutil.rmtree(repo / "contracts/apis/m")
             reversed_pair = "contracts/apis/n/openapi.json=contracts/apis/a/openapi.json"
             wrong = self.cli("--all", "--root", repo, "--base-ref", "HEAD", "--allow-new-contract", reversed_pair)
             self.assertEqual(wrong.returncode, 1, wrong.stdout)
@@ -813,6 +821,44 @@ class ContractCoverageTest(unittest.TestCase):
             self.git(repo, "commit", "-q", "-m", "base")
             shutil.rmtree(repo / "contracts/apis/mock-rest")
             self.assert_removed(self.run_all(repo), "contracts/apis/mock-rest/openapi.json")
+
+    def test_acknowledging_a_surviving_contract_keeps_new_free_to_succeed_a_moved_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.make_repo(tmp, {"contracts/apis/a/openapi.json": self.openapi("A"),
+                                        "contracts/apis/b/openapi.json": self.openapi("B", "3.0.0")})
+            self.git(repo, "mv", "contracts/apis/a", "contracts/apis/a2")
+            self.write(repo, "contracts/apis/b/openapi.json", self.openapi("B renamed", "3.0.0"))
+            pair = "contracts/apis/b/openapi.json=contracts/apis/a2/openapi.json"
+            self.assertIn(f"--allow-new-contract {pair}", self.run_all(repo).stdout)
+            result = self.run_all(repo, "--allow-new-contract", pair)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertNotIn("NOTICE", result.stdout)  # a2 kept a's title
+
+    def test_a_successor_with_another_title_is_announced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.two_contracts(tmp)
+            shutil.rmtree(repo / "contracts/apis/a")
+            self.write(repo, "contracts/apis/n/openapi.json", self.openapi("N", "2.0.0"))
+            result = self.run_all(repo)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("NOTICE: contracts/apis/n/openapi.json accepted as the successor of removed "
+                          "contracts/apis/a/openapi.json, but info.title differs ('A' -> 'N')", result.stdout)
+
+    def test_no_merge_base_fails_closed_instead_of_reporting_a_removal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.two_contracts(tmp)
+            self.git(repo, "branch", "-q", "-M", "main")
+            self.git(repo, "checkout", "-q", "--orphan", "feature")  # like a shallow clone: no common commit
+            self.git(repo, "commit", "-q", "-m", "unrelated history")
+            self.git(repo, "checkout", "-q", "main")
+            self.write(repo, "contracts/apis/z/openapi.json", self.openapi("Z"))
+            self.git(repo, "add", ".")
+            self.git(repo, "commit", "-q", "-m", "added on main")
+            self.git(repo, "checkout", "-q", "feature")
+            result = self.run_all(repo, ref="main")
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertIn("no merge base of main and HEAD; fetch full history", result.stderr)
+            self.assertNotIn("API contract removed", result.stdout)
 
     def test_genuinely_new_contract_still_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
