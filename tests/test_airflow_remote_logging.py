@@ -165,7 +165,7 @@ class RemoteLoggingRender(unittest.TestCase):
                 self.assertFalse([k for k, r in refs.items() if r.get("optional") and not k.startswith("airflow-log-")])
                 script = init["command"][2]
                 for ph in ("__AIRFLOW_LOG_ACCESS_KEY__", "__AIRFLOW_LOG_SECRET_KEY__"):
-                    self.assertIn(f"sed_sub {ph} ", script)
+                    self.assertIn(f"s|{ph}|", script)
 
     def test_init_script_runs_with_and_without_keys(self):
         docs = self.profiles["chart default"]

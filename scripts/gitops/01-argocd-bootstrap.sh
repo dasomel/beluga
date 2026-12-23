@@ -545,6 +545,23 @@ SEAWEEDFS_MANAGER_DB_BACKUP_SECRET_KEY="$(get_cred seaweedfs-manager-db-backup-s
 SEAWEEDFS_AIRFLOW_LOG_ACCESS_KEY="$(get_cred seaweedfs-airflow-log-access-key)"
 SEAWEEDFS_AIRFLOW_LOG_SECRET_KEY="$(get_cred seaweedfs-airflow-log-secret-key)"
 
+# #3: inside <( ) an unset variable only ends that subshell, so set -u would no longer stop the script and an empty
+# value would be stored. Check them here first (unset aborts, as it did with --from-literal).
+: "${PG_PASS?}" "${KC_ADMIN_PASS?}" "${OPENFGA_PRESHARED_KEY?}" "${TRINO_KEYSTORE_PASSWORD?}" \
+  "${LDAP_ADMIN_PASS?}" "${LDAP_READER_PASSWORD?}" "${TRINO_LDAP_SERVICE_PASSWORD?}" "${USER_PASS_ADMIN?}" \
+  "${USER_PASS_ENGINEER?}" "${USER_PASS_ANALYST?}" "${CLIENT_SECRET_SUPERSET?}" "${CLIENT_SECRET_AIRFLOW?}" \
+  "${CLIENT_SECRET_OPENMETADATA?}" "${CLIENT_SECRET_GRAFANA?}" "${CLIENT_SECRET_TRINO?}" \
+  "${CLIENT_SECRET_DBT?}" "${CLIENT_SECRET_MAINTENANCE?}" "${CLIENT_SECRET_MANAGER_CATALOG_READER?}" \
+  "${CLIENT_SECRET_MANAGER_QUERY_HISTORY?}" "${CLIENT_SECRET_FLINK?}" "${CLIENT_SECRET_LAKEKEEPER_ADMIN?}" \
+  "${SUPERSET_SECRET_KEY?}" "${SUPERSET_ADMIN_PASS?}" "${APISIX_ADMIN_KEY?}" "${VM_ADMIN_KEY?}" \
+  "${TRINO_INTERNAL_SHARED_SECRET?}" "${SEAWEEDFS_TRINO_ACCESS_KEY?}" "${SEAWEEDFS_TRINO_SECRET_KEY?}" \
+  "${SEAWEEDFS_FLINK_ACCESS_KEY?}" "${SEAWEEDFS_FLINK_SECRET_KEY?}" "${SEAWEEDFS_LAKEKEEPER_ACCESS_KEY?}" \
+  "${SEAWEEDFS_LAKEKEEPER_SECRET_KEY?}" "${SEAWEEDFS_POSTGRES_BACKUP_ACCESS_KEY?}" \
+  "${SEAWEEDFS_POSTGRES_BACKUP_SECRET_KEY?}" "${SEAWEEDFS_POSTGRES_BACKUP_ADMIN_ACCESS_KEY?}" \
+  "${SEAWEEDFS_POSTGRES_BACKUP_ADMIN_SECRET_KEY?}" "${SEAWEEDFS_MANAGER_DB_BACKUP_ACCESS_KEY?}" \
+  "${SEAWEEDFS_MANAGER_DB_BACKUP_SECRET_KEY?}" "${SEAWEEDFS_AIRFLOW_LOG_ACCESS_KEY?}" \
+  "${SEAWEEDFS_AIRFLOW_LOG_SECRET_KEY?}"
+
 log_info "Creating derived credential secrets..."
 # postgres-admin-credential: CNPG Cluster(database)의 bootstrap.initdb.secret,
 # OpenMetadata(governance)의 DB_USER_PASSWORD 외에도 Lakekeeper(lakehouse), Airflow(orchestration),

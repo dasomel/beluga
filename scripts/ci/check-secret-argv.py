@@ -4,20 +4,25 @@
 Scans the rendered workloads (command, args, exec hooks and probes), rendered ConfigMap shell
 scripts and the repository shell scripts for these shapes:
 
-  ldap* -w <variable>, slappasswd -s <variable>, curl -u/--user <variable>,
-  -H/--header with a credential header or a secret-named variable, curl -d/--data*/-F with a
-  secret-named variable, sed s-command built from a secret-named variable,
+  ldap* -w <variable>, slappasswd -s <variable>, curl -u/--user/-U/--proxy-user/--oauth2-bearer
+  <variable>, -H/--header with a credential header or a secret-named variable, curl -d/--data*/-F
+  with a secret-named variable (short flags may be combined, as in -sH), sed s-command (any
+  delimiter) built from a secret-named variable, sed given a *SCRIPT variable as its expression,
   --password-style flags with any variable, kubectl --from-literal of a secret, env NAME=$VAR,
   and Kubernetes $(SECRET_NAME) substitution in a command or args.
 
 It is a line-based pattern check, not a shell parser. It does NOT see:
   - a secret held in a variable whose name does not say so (for -H, -d, sed, env);
-  - flags built in a variable or array ("${ARGS[@]}"), eval, xargs or wrapper functions that
-    add the flag themselves;
+  - sed expressions in a variable not named *SCRIPT, or sed commands other than s;
+  - a long option abbreviated, or a short flag with another flag's value glued in front;
+  - flags or commands built in a variable or array ("${ARGS[@]}", "$CURL"), eval, xargs, aliases or
+    wrapper functions whose name lacks "curl" (for -u and -d) or that add the flag themselves;
+  - a command split over lines without a backslash (a pipe or && at the end of the line);
   - tools not listed above (psql URIs, redis-cli -a, openssl -passin, jq --arg, ...);
   - Python, JavaScript or other code that spawns a process with a secret argument;
   - what an image's own entrypoint or third-party chart does at runtime;
   - a secret written literally (check-identity-bootstrap-ropc.py covers some of those).
+EXCEPTIONS lists the accepted findings; an entry that no longer matches fails the check.
 Findings name the rule and line only; the offending text is never printed.
 """
 from __future__ import annotations
@@ -45,6 +50,15 @@ COMBOS = [
 ]
 SCRIPT_GLOBS = ("scripts/**/*.sh", "tests/*.sh", "csp/**/*.sh", "images/**/*.sh", "gitops/charts/*/files/**/*.sh")
 
+# (finding prefix, rule) -> reason. Each entry excuses exactly one finding of that resource; a second
+# one of the same rule still fails, and an entry with nothing to excuse fails as stale.
+EXCEPTIONS = {
+    (
+        "StatefulSet/storage/seaweedfs container render-s3-identities:",
+        "secret in a sed expression argument (feed the script with -f -)",
+    ): "Issue #3 follow-up: changing it restarts the only S3 pod; do it with the next planned SeaweedFS restart",
+}
+
 SECRET_PARTS = ("pass", "password", "pw", "secret", "token", "key", "apikey", "cred", "credential")
 NON_SECRET_NAMES = {"IDEM_KEY"}  # HTTP idempotency key: a request id, not a credential
 VAR = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)")
@@ -56,16 +70,20 @@ EXPANDS = r"""(?:"[^"]*\$|'[^']*\$|[^\s"']*\$)"""
 LDAP_TOOL = re.compile(r"\bldap(?:add|modify|search|passwd|whoami|delete|compare|modrdn|exop)\b")
 LDAP_W = re.compile(rf"(?<=\s)-[A-Za-z]*w[\s=]*{EXPANDS}")
 SLAPPASSWD_S = re.compile(rf"\bslappasswd\b[^|;]*?\s-s[\s=]*{EXPANDS}")
-CURL_USER = re.compile(rf"(?<=\s)(?:-[A-Za-z]*u\s*|--user(?:\s+|=)){EXPANDS}")
-HEADER = re.compile(rf"(?<=\s)(?:-H|--header)(?:\s+|=)?{VALUE}")
+CURL_USER = re.compile(rf"(?<=\s)(?:-[A-Za-z]*[uU]\s*|--(?:user|proxy-user|oauth2-bearer)(?:\s+|=)){EXPANDS}")
+HEADER = re.compile(rf"(?<=\s)(?:-[A-Za-z]*H|--header)(?:\s+|=)?{VALUE}")
 CREDENTIAL_HEADER = re.compile(
     r"^\s*(?:authorization|proxy-authorization|cookie|x-api-key|api-?key|x-auth-token|x-vault-token|private-token)\s*:",
     re.IGNORECASE,
 )
 CURL_DATA = re.compile(
-    rf"(?<=\s)(?:-d|-F|--data(?:-raw|-binary|-urlencode|-ascii)?|--form(?:-string)?|--json)(?:\s+|=)?{VALUE}"
+    rf"(?<=\s)(?:-[A-Za-z]*[dF]|--data(?:-raw|-binary|-urlencode|-ascii)?|--form(?:-string)?|--json)(?:\s+|=)?{VALUE}"
 )
-SED_SCRIPT = re.compile(r"""(?:"s[|/#,]([^"]*)"|'s[|/#,]([^']*)')""")
+SED_SCRIPT = re.compile(r"""(?:"s[^\w\s\\"']([^"]*)"|'s[^\w\s\\']([^']*)')""")
+# sed -e "$X_SCRIPT" or sed "$X_SCRIPT" (not -f, which takes a file name).
+SED_SCRIPT_VARIABLE = re.compile(
+    r"""\bsed\s+(?:(?:-[a-dg-zA-DG-Z]+|-e\s+(?:'[^']*'|"[^"]*"))\s+)*(?:-[a-zA-Z]*e\s*)?"?\$\{?\w*SCRIPT\b"""
+)
 SECRET_FLAG = re.compile(
     rf"(?<=\s)--(?:password|admin-password|client-secret|token|secret-key|bind-password)(?:\s+|=){EXPANDS}"
 )
@@ -126,6 +144,8 @@ def line_rules(line: str):
                 yield "secret in curl request data argument (use name@file or @-)"
     if re.search(r"\bsed\b", line) and any(has_secret(_value(m)) for m in SED_SCRIPT.finditer(line)):
         yield "secret in a sed expression argument (feed the script with -f -)"
+    if SED_SCRIPT_VARIABLE.search(line):
+        yield "sed script variable as an argument (feed the script with -f -)"
     if SECRET_FLAG.search(line):
         yield "secret flag with a variable"
     for match in FROM_LITERAL.finditer(line):
@@ -180,6 +200,22 @@ def scan_resource(resource: dict[str, Any]) -> list[str]:
     return found
 
 
+def apply_exceptions(per_resource: list[list[str]]) -> tuple[set[str], list[str]]:
+    """Drop one excused finding per exception from each resource's findings; report unused exceptions."""
+    findings: set[str] = set()
+    used = set()
+    for found in per_resource:
+        remaining = list(found)
+        for prefix, rule in EXCEPTIONS:
+            match = next((f for f in remaining if f.startswith(prefix) and f.endswith(f": {rule}")), None)
+            if match:
+                remaining.remove(match)
+                used.add((prefix, rule))
+        findings.update(remaining)
+    stale = [f"stale exception, remove it from EXCEPTIONS: {p} {r}" for p, r in EXCEPTIONS if (p, r) not in used]
+    return findings, stale
+
+
 def render(chart: str, args: list[str]) -> list[dict[str, Any]]:
     result = subprocess.run(
         ["helm", "template", str(CHARTS / chart), *args],
@@ -190,6 +226,7 @@ def render(chart: str, args: list[str]) -> list[dict[str, Any]]:
 
 def main() -> int:
     findings: set[str] = set()
+    per_resource: list[list[str]] = []
     scripts = sorted({path for pattern in SCRIPT_GLOBS for path in ROOT.glob(pattern)})
     try:
         for path in scripts:
@@ -198,19 +235,22 @@ def main() -> int:
             resources = render(chart, args)
             if not resources:
                 raise ValueError(f"{chart}: rendered no resources")
-            for resource in resources:
-                findings.update(scan_resource(resource))
+            per_resource.extend(scan_resource(resource) for resource in resources)
     except subprocess.CalledProcessError as exc:
         print(f"FAIL: helm template exited {exc.returncode}\n{exc.stderr}", file=sys.stderr)
         return 1
     except (OSError, UnicodeError, ValueError, yaml.YAMLError) as exc:
         print(f"FAIL: secret argv check: {exc}", file=sys.stderr)
         return 1
+    remaining, stale = apply_exceptions(per_resource)
+    findings.update(remaining, stale)
     if findings:
         for finding in sorted(findings):
             print(f"FAIL: {finding}", file=sys.stderr)
         return 1
-    print(f"OK: no secret-valued argument found ({len(scripts)} scripts, {len(COMBOS)} renders; see limits in the docstring).")
+    for (prefix, rule), reason in EXCEPTIONS.items():
+        print(f"ACCEPTED: {prefix} {rule} ({reason})")
+    print(f"OK: no other secret-valued argument found ({len(scripts)} scripts, {len(COMBOS)} renders; see limits in the docstring).")
     return 0
 
 

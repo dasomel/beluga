@@ -155,7 +155,12 @@ Beluga 플랫폼은 Keycloak OIDC 기반 단일 인증(SSO)을 제공한다. `be
 | `beluga-analyst` | `beluga-analyst@beluga.local` | `analysts` | **Superset Gamma + sql_lab + beluga_trino_sql** (대시보드/차트 조회 및 공용 Trino 연결을 통한 "Beluga Trino" 데이터베이스 SQL Lab 쿼리. 그 연결의 Trino 정책은 분석가 정책, D-SSQL-1/2) |
 
 > **비밀번호 조회**:
-> `bash scripts/credentials.sh` 실행 시 각 사용자의 동적 생성 비밀번호를 확인할 수 있다.
+> `bash scripts/credentials.sh --show user-password-admin` (`-engineer`, `-analyst`)으로 사용자의 동적 생성 비밀번호를 확인한다.
+
+### Airflow 로그인
+
+Airflow는 별도의 로컬 비밀번호를 쓰지 않는다(FabAuthManager + Keycloak OAuth). `https://airflow.local.beluga.internal`을 열고
+로그인 화면에서 `keycloak` 버튼을 선택한 뒤 위 SSO 계정으로 로그인한다. 그룹 매핑이 없어 모든 SSO 사용자는 `Viewer`로 등록된다.
 
 ---
 
@@ -166,9 +171,14 @@ D15 사양에 따라 플랫폼 서비스 자격증명은 `platform-system` 네�
 ### 권장: 한 번에 조회
 
 ```bash
-bash scripts/credentials.sh          # 서비스별 URL·계정·비밀번호를 한 화면에 출력
-bash scripts/credentials.sh --raw    # key=value 형태 (스크립트/파이프용)
+bash scripts/credentials.sh               # 이름·계정·namespace/Secret/key·Secret 존재 여부 (비밀값 없음)
+bash scripts/credentials.sh --show <name> # 하나만 보기 (이름 목록: --help)
+bash scripts/credentials.sh --show-all    # 서비스별 URL·계정·비밀번호 전체 요약
+bash scripts/credentials.sh --raw         # 전체를 key=value 형태로 (스크립트/파이프용)
 ```
+
+기본 실행은 비밀값을 읽지도 출력하지도 않는다. `--show`·`--show-all`·`--raw`는 stderr에 짧은 알림을 내며, 이는 감사 기록이
+아니다(Secret 조회 기록은 Kubernetes API 감사 로그가 켜져 있을 때 거기에 남는다).
 
 ### 개별 조회 (스크립트 없이)
 
@@ -179,9 +189,6 @@ kubectl -n platform-system get secret beluga-credentials -o jsonpath='{.data.<ke
 
 # ArgoCD admin 초기 비밀번호 (별도 Secret)
 kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
-
-# Airflow 3 standalone 비밀번호 (pod log에서 확인)
-kubectl logs -n orchestration deployment/airflow-webserver | grep 'password'
 ```
 
 ### SeaweedFS 데이터 플레인 자격증명/버킷 정책

@@ -24,7 +24,8 @@ admin, Superset admin, APISIX admin key, 롤별 사용자 비밀번호)은 부�
 Kubernetes Secret `beluga-credentials`에만 기록된다. Helm 차트는 적용 시점에
 `--set`으로만 이 값을 받는다 — values 파일 기본값은 전부 `SET-AT-BOOTSTRAP`
 플레이스홀더이며 그 자체로 사용 가능한 자격증명이 아니다. 부트스트랩 후 값을
-조회하는 공인 경로는 `scripts/credentials.sh`다.
+조회하는 공인 경로는 `scripts/credentials.sh`다. 기본 출력은 이름·계정·Secret 위치뿐이며, 값은
+요청할 때만(`--show <name>`, `--show-all`, `--raw`) 출력한다(이슈 #3).
 
 ## 검토한 대안
 
@@ -60,7 +61,7 @@ Kubernetes Secret `beluga-credentials`에만 기록된다. Helm 차트는 적용
   실행하지 않으면 자격증명이 살아남지 않는다 — 자격증명에 대한 백업/복구
   시나리오는 설계상 없다.
 - 향후 자동화(라이브 클러스터 대상 CI E2E, 외부 툴링)는 값을 미리 안다고
-  가정하지 말고 `scripts/credentials.sh`를 호출해야 한다 — 기존 상태 대비
+  가정하지 말고 `scripts/credentials.sh`(`--raw` 또는 `--show <name>`)를 호출해야 한다 — 기존 상태 대비
   작은 통합 비용이다.
 
 ## 영향받는 표준·템플릿·프로젝트

@@ -5,6 +5,7 @@ For every fragment: the secret is absent from the argv of every external command
 byte for byte on the channel that replaced it (file, stdin or environment). Stubs stand in for
 the real tools, so this proves the shell side only, not the tools' own behaviour.
 """
+import ast
 import base64
 import json
 import os
@@ -21,6 +22,10 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 # Quotes, spaces, $, backslash, #, sed replacement metacharacters and a leading "-". Not a real secret.
 PW = """-fake "pw' $HOME `x` \\n #1 & | end"""
+PLAIN = "fakeplainvalue0123456789"  # no metacharacters: any copy of it in argv is a literal substring
+# Python version inside each pinned Superset image (registry image config PYTHON_VERSION). Update with the pin.
+IMAGE_PYTHON = {"sha256:16b50bbef6648912a79e3293d418fefa743ce555d36c5af6b85d859119ed7f88": (3, 10)}
+PYTHON_310_FLAGS = set("bBcdEhiImOqRsSuvVWXx")  # -P arrived in 3.11
 TOKEN = "fake-bearer-token-value"
 SHELL = shutil.which("dash") or "/bin/sh"  # dash is /bin/sh of the Debian and Ubuntu images
 
@@ -115,9 +120,9 @@ class Sandbox:
         path.write_text(text)
         return path
 
-    def run(self, script, env=None, shell=SHELL):
+    def run(self, script, env=None, shell=SHELL, cwd=None):
         result = subprocess.run([shell, "-c", script], env={**self.env, **(env or {})},
-                                capture_output=True, text=True, timeout=60)
+                                capture_output=True, text=True, timeout=60, cwd=cwd)
         assert result.returncode == 0, f"exit {result.returncode}\n{result.stdout}\n{result.stderr}"
         return result
 
@@ -160,7 +165,8 @@ class ArgvTest(unittest.TestCase):
         for call in box.calls():
             joined = "\x00".join(call["args"])
             for value in values:
-                for form in (value, base64.b64encode(value.encode()).decode()):
+                sed_escaped = re.sub(r"[\\&|]", r"\\\g<0>", value)
+                for form in (value, sed_escaped, base64.b64encode(value.encode()).decode()):
                     self.assertNotIn(form, joined, f"secret in argv of {call['name']}")
 
     def test_openldap_init_reads_password_files(self):
@@ -187,11 +193,37 @@ class ArgvTest(unittest.TestCase):
                          [passwords["trino-ldap-service"], passwords["ldap-reader"]])
         self.assertTrue(any("userPassword: {SSHA}fakehash" in c["stdin"] for c in box.calls("ldapadd")))
 
-    @unittest.skipIf(sys.version_info < (3, 11), "python3 -P needs 3.11+")
+    def test_python_in_the_superset_image_fits_its_version(self):
+        docs = render("beluga-data")
+        image = yaml.safe_load((ROOT / "gitops/charts/beluga-data/values.yaml").read_text())["superset"]["image"]
+        digest = image.partition("@")[2]
+        self.assertIn(digest, IMAGE_PYTHON, "new Superset image: record its Python version in IMAGE_PYTHON")
+        version = IMAGE_PYTHON[digest]
+        pylock = (ROOT / "gitops/charts/beluga-data/files/pylock/superset.txt").read_text()
+        self.assertIn(f"--python-version {version[0]}.{version[1]} ", pylock)
+        checked = 0
+        for doc in docs:
+            spec = (doc.get("spec") or {}).get("template", {}).get("spec") or {}
+            for container in spec.get("containers", []) + spec.get("initContainers", []):
+                if container.get("image") != image:
+                    continue
+                words = container.get("command", []) + container.get("args", [])
+                text = "\n".join(words)
+                for flags in re.findall(r"python3?((?:[ \t]+-[A-Za-z]+)+)", text):
+                    for flag in flags.split():
+                        self.assertLessEqual(set(flag[1:]), PYTHON_310_FLAGS if version == (3, 10) else set(),
+                                             f"{container['name']}: {flag} is not a Python {version} option")
+                programs = re.findall(r"FAB_PASSWORD_PY='([^']*)'", text)
+                for program in programs:
+                    ast.parse(program, feature_version=version)
+                    checked += 1
+        self.assertGreaterEqual(checked, 1, "no inline Python found in a container of the Superset image")
+
     def test_superset_passes_password_in_process(self):
         container = pod(render("beluga-data"), "Deployment", "superset")["containers"][0]
         box = self.box("superset")
         box.file("bin/python3", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n').chmod(0o755)
+        box.file("cwd/secrets.py", "raise SystemExit('the working directory shadows a module')\n")
         box.file("fake/superset/__init__.py", "")
         box.file("fake/superset/cli/__init__.py", "")
         box.file("fake/superset/cli/main.py", "import json, os, subprocess\n"
@@ -202,7 +234,7 @@ class ArgvTest(unittest.TestCase):
                  "                              capture_output=True, text=True).stdout\n"
                  "        with open(os.environ['STUB_DIR'] + '/fab', 'a') as out:\n"
                  "            out.write(json.dumps({'args': args, 'argv': argv}) + '\\n')\n")
-        box.run(script(container), {"SUPERSET_ADMIN_PASSWORD": PW, "PYTHONPATH": str(box.dir / "fake")}, "/bin/bash")
+        box.run(script(container), {"SUPERSET_ADMIN_PASSWORD": PW, "PYTHONPATH": str(box.dir / "fake")}, "/bin/bash", box.dir / "cwd")
         create, reset = [json.loads(line) for line in (box.dir / "fab").read_text().splitlines()]
         self.assertEqual(create["args"][:4], ["fab", "create-admin", "--username", "superset-admin"])
         self.assertEqual(create["args"][-2:], ["--password", PW])
@@ -235,6 +267,11 @@ class ArgvTest(unittest.TestCase):
         self.assertFalse([c for c in self.lakekeeper(False) if "stdin" in c])
 
     def test_flink_submit(self):
+        for base in (PW, PLAIN):
+            with self.subTest(value=base):
+                self.flink_submit(base)
+
+    def flink_submit(self, base):
         docs = render("beluga-data")
         container = pod(docs, "Job", "flink-sql-submit")["containers"][0]
         box = self.box("curl", "sed", "sleep")
@@ -247,34 +284,15 @@ class ArgvTest(unittest.TestCase):
         text = (script(container).replace("/sql-src", str(box.dir / "sql-src"))
                 .replace("/work/flink-sql", str(box.dir / "work"))
                 .replace("/opt/flink/bin/sql-client.sh", str(client)))
-        secrets = [PW + " access", PW + " s3", PW]
+        secrets = [base + " access", base + " s3", base]
         box.run(text, {"FLINK_S3_ACCESS_KEY": secrets[0], "FLINK_S3_SECRET_KEY": secrets[1],
                        "FLINK_LAKEKEEPER_CLIENT_SECRET": secrets[2]})
         self.assert_not_in_argv(box, TOKEN, *secrets)
         self.assertEqual((box.dir / "work/cdc_orders.sql").read_text().splitlines(),
                          [secrets[0], secrets[1], "flink:" + secrets[2]])
         calls = box.calls("curl")
-        self.assertEqual(calls[0]["stdin"], basic("flink", PW))
+        self.assertEqual(calls[0]["stdin"], basic("flink", base))
         self.assertEqual(calls[1]["stdin"], f"Authorization: Bearer {TOKEN}\n")
-
-    def test_seaweedfs_identities(self):
-        docs = render("beluga-data")
-        container = pod(docs, "StatefulSet", "seaweedfs")["initContainers"][0]
-        template = next(d for d in docs if d["kind"] == "ConfigMap"
-                        and d["metadata"]["name"] == "seaweedfs-s3-identities-template")["data"]["identities.json"]
-        box = self.box("sed", "od")
-        box.file("identities-template/identities.json", template)
-        (box.dir / "identities").mkdir()
-        env = {e["name"]: PW + " " + e["name"] for e in container["env"]}
-        box.run(script(container).replace("/identities-template", str(box.dir / "identities-template"))
-                .replace("/identities/", str(box.dir / "identities") + "/"), env)
-        self.assert_not_in_argv(box, *env.values())
-        expected = template
-        for name, value in env.items():
-            placeholder = f"__{name.replace('_S3_', '_')}__"
-            self.assertIn(placeholder, template)
-            expected = expected.replace(placeholder, value)
-        self.assertEqual((box.dir / "identities/identities.json").read_text(), expected)
 
     def test_gateway_probe_pod_takes_the_key_from_the_secret(self):
         box = self.box("kubectl", "sleep")
@@ -292,7 +310,7 @@ class ArgvTest(unittest.TestCase):
     def test_bootstrap_secrets_go_through_from_file(self):
         text = (ROOT / "scripts/gitops/01-argocd-bootstrap.sh").read_text()
         generate = text[text.index("# D15: Platform Secret"):text.index("\nensure_cred apisix-admin-key")]
-        start = text.index('log_info "Creating derived credential secrets..."')
+        start = text.index("# #3: inside <( ) an unset variable")
         derive = text[start:text.index("\n# D-BCP-2: platform-system/", start)]
         names = sorted(set(re.findall(r'''<\(printf '%s' "\$\{([A-Z0-9_]+)\}"\)''', derive)))
         self.assertGreaterEqual(len(names), 30)
@@ -300,10 +318,18 @@ class ArgvTest(unittest.TestCase):
         for name in names:  # an unbound variable inside <( ) would not stop the script: assert assignment
             self.assertIn(f'\n{name}="$(get_cred ', before)
         box = self.box("kubectl", "openssl")
+        heredoc_only = {n: "fake" for n in ("APISIX_OIDC_CLIENT_SECRET", "APISIX_OIDC_SESSION_SECRET", "CLIENT_SECRET_ARGOCD")}
         kubectl = box.dir / "bin/kubectl"
+        for name in names:  # unset: the script must stop before any derived Secret is written
+            with self.subTest(unset=name):
+                env = {**box.env, **heredoc_only, **{n: PLAIN for n in names if n != name}}
+                result = subprocess.run(["/bin/bash", "-c", "set -euo pipefail\nlog_info() { :; }\n" + derive],
+                                        env=env, capture_output=True, text=True, timeout=60)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(name, result.stderr)
+                self.assertFalse((box.dir / "log").exists())
         kubectl.write_text(kubectl.read_text().replace('if "get" in args:', 'if "get" in args and "secret" in args:\n        done(code=1)\n    if "get" in args:'))
         values = {name: f"{PW} {name}" for name in names}
-        heredoc_only = {n: "fake" for n in ("APISIX_OIDC_CLIENT_SECRET", "APISIX_OIDC_SESSION_SECRET", "CLIENT_SECRET_ARGOCD")}
         box.run("set -euo pipefail\nlog_info() { :; }\n" + generate + "\n" + derive, {**heredoc_only, **values}, "/bin/bash")
         self.assert_not_in_argv(box, *values.values(), PW)
         files = [(key, value) for c in box.calls("kubectl") for key, value in c["files"].items()]

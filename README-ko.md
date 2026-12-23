@@ -193,8 +193,10 @@ Helm 차트는 `--set`으로만 그 값을 주입받는다. 리포의 values 기
 `SET-AT-BOOTSTRAP` placeholder다.
 
 ```bash
-bash scripts/credentials.sh          # 서비스별 URL·계정·비밀번호 요약 출력
-bash scripts/credentials.sh --raw    # key=value 형태 (스크립트/파이프용)
+bash scripts/credentials.sh                            # 이름·계정·Secret 위치만 출력 (비밀값 없음)
+bash scripts/credentials.sh --show user-password-admin # 하나만 보기 (stdout에는 값만)
+bash scripts/credentials.sh --show-all                 # 서비스별 전체 요약 (비밀값 포함)
+bash scripts/credentials.sh --raw                      # 전체를 key=value로 (비밀값 포함, 스크립트/파이프용)
 ```
 
 원본 Secret을 직접 조회하려면:

@@ -155,7 +155,13 @@ The Beluga platform provides single sign-on (SSO) based on Keycloak OIDC. The `b
 | `beluga-analyst` | `beluga-analyst@beluga.local` | `analysts` | **Superset Gamma + sql_lab + beluga_trino_sql** (dashboard/chart viewing and SQL Lab queries on the "Beluga Trino" database through the shared Trino connection, whose Trino policy is the analyst one; D-SSQL-1/2) |
 
 > **Retrieve passwords**:
-> `bash scripts/credentials.sh` shows each user's dynamically generated password.
+> `bash scripts/credentials.sh --show user-password-admin` (`-engineer`, `-analyst`) shows that user's dynamically generated password.
+
+### Signing in to Airflow
+
+Airflow has no local password of its own (FabAuthManager with Keycloak OAuth). Open `https://airflow.local.beluga.internal`,
+choose the `keycloak` button on the sign-in page, and log in with one of the SSO accounts above. There is no group mapping, so
+every SSO user is registered as `Viewer`.
 
 ---
 
@@ -166,9 +172,14 @@ Under the D15 specification, platform-service credentials are stored and managed
 ### Recommended: Retrieve all at once
 
 ```bash
-bash scripts/credentials.sh          # Print each service's URL, account, and password on one screen
-bash scripts/credentials.sh --raw    # In key=value format (for scripts/pipes)
+bash scripts/credentials.sh               # Names, accounts, namespace/Secret/key, Secret presence (no secret values)
+bash scripts/credentials.sh --show <name> # Reveal one (list of names: --help)
+bash scripts/credentials.sh --show-all    # Full summary of each service's URL, account, and password
+bash scripts/credentials.sh --raw         # Reveal all in key=value format (for scripts/pipes)
 ```
+
+The default run neither reads nor prints secret values. `--show`, `--show-all`, and `--raw` print a short notice on stderr; it is
+not an audit record (Secret reads are recorded in the Kubernetes API audit log, if that is enabled).
 
 ### Retrieve individually (without the script)
 
@@ -179,9 +190,6 @@ kubectl -n platform-system get secret beluga-credentials -o jsonpath='{.data.<ke
 
 # ArgoCD admin initial password (separate Secret)
 kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
-
-# Airflow 3 standalone password (check in the pod log)
-kubectl logs -n orchestration deployment/airflow-webserver | grep 'password'
 ```
 
 ### SeaweedFS Data-Plane Credentials/Bucket Policy

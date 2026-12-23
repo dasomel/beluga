@@ -13,13 +13,21 @@
 
 ### Security
 
-- **gitops:** 비밀 값이 프로세스 인자와 Pod spec에 나타나지 않게 했다(Refs #3). `openldap-init`은 마운트한 Secret 파일을
-  읽고(`ldap* -y`, `slappasswd -T`), Superset은 FAB 비밀번호 명령을 프로세스 안에서 호출한다. Lakekeeper 부트스트랩·Flink
-  제출 Job은 curl 자격증명을 stdin으로 넘기고, Flink·SeaweedFS는 `sed` 스크립트를 stdin으로 넘긴다.
+- **gitops:** 여러 곳에서 비밀 값을 프로세스 인자와 Pod spec에 넣지 않게 했다(Refs #3). `openldap-init`은 마운트한 Secret
+  파일을 읽고(`ldap* -y`, `slappasswd -T`), Superset은 FAB 비밀번호 명령을 프로세스 안에서 호출한다. Lakekeeper
+  부트스트랩·Flink 제출 Job은 curl 자격증명을 stdin으로 넘기고, Flink 제출 Job은 `sed` 스크립트를 stdin으로 넘긴다.
   `01-argocd-bootstrap.sh`는 `--from-literal` 대신 `--from-file`을 쓰고, `tests/07`·`12`·`45`는 헤더를 stdin이나 파일
-  디스크립터로 넘긴다. 자격증명·Secret 이름·RBAC·네트워크는 바꾸지 않았다. 동기화하면 Superset과 SeaweedFS가 재시작된다
-  (단일 파드라 S3가 잠시 중단). `make validate`가 해당 인자 형태를 거부한다(`scripts/ci/check-secret-argv.py`, 보지 못하는
-  범위는 그 docstring에 적었다). 정적·렌더·스텁 검사만 했고 클러스터에서는 실행하지 않았다.
+  디스크립터로 넘긴다. 아직 프로세스 인자에 남은 것: SeaweedFS `render-s3-identities` init 컨테이너의 S3 키(다음 계획된
+  SeaweedFS 재시작 때 처리)와 Flink JobManager·TaskManager의 S3 키(이미지 entrypoint가 `FLINK_PROPERTIES`를 `-D` 인자로
+  바꾼다). 자격증명·Secret 이름·RBAC·네트워크는 바꾸지 않았다. 동기화하면 Superset이 롤아웃된다. `make validate`가 해당
+  인자 형태를 거부한다(`scripts/ci/check-secret-argv.py`, 보지 못하는 범위는 그 docstring에 적었다). 정적·렌더·스텁
+  검사만 했다.
+- **`scripts/credentials.sh`는 더 이상 비밀값을 기본 출력하지 않는다** (#3). 인자 없이 실행하면 각 자격증명의 이름, 계정,
+  `namespace/Secret/key`, Secret 존재 여부만 나열하고 값은 읽지 않는다. `platform-system/beluga-credentials`가 없거나
+  읽을 수 없으면 1로 끝난다. **동작 변경:** 예전 전체 요약은 `--show-all`, 값 하나는 `--show <name>`(stdout에는 값만)을
+  쓴다. `--raw` 출력은 그대로다. 값을 출력할 때는 stderr에 알림이 나온다(감사 기록이 아니다). 알 수 없는 옵션·이름은
+  무시하지 않고 사용법과 함께 2로 끝난다. 접속 가이드에서 파드 로그로 Airflow 비밀번호를 찾던 절차를 지웠다. Airflow는
+  Keycloak으로 로그인한다.
 - **manager:** `domain-api` 이미지를 main `536a4da` 빌드로 고정했다(OCI index digest, amd64 + arm64, 실행
   [51354729915](https://github.com/dasomel/beluga/actions/runs/51354729915). 이전 고정은 `a7ee1cb` 빌드)(#757). 실 API가
   Node 22.23.5에서 26.15.1로 올라가며 12월 9일 수정이 포함된다. 이미지에는 `jose` 6.2.18 -> 6.3.1,

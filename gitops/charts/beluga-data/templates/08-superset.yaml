@@ -212,16 +212,18 @@ spec:
             # 비용: 기동 시 명령 1개. 탈출구: SSO `admin`을 폐기하면 reset-password 줄 제거.
             # #3: `superset fab create-admin/reset-password` (Flask-AppBuilder 5.0.2) take the password only as
             # --password or a prompt. FAB_PASSWORD_PY calls the same click command in-process, so the value from the
-            # environment is never an argument of a process. -P keeps the working directory off sys.path, like
-            # the `superset` console script.
+            # environment is never an argument of a process. The image runs Python 3.10, which has no -P, so the code
+            # itself drops the working directory ('') that -c puts on sys.path: the `superset` console script has none.
             - |
-              FAB_PASSWORD_PY='import os, secrets, sys
+              FAB_PASSWORD_PY='import sys
+              sys.path[:] = [entry for entry in sys.path if entry]
+              import os, secrets
               from superset.cli.main import superset
               password = os.environ["SUPERSET_ADMIN_PASSWORD"] if sys.argv[1] == "create-admin" else secrets.token_urlsafe(32)
               superset.main(args=["fab", *sys.argv[1:], "--password", password], prog_name="superset")'
               superset db upgrade \
-                && python3 -P -c "$FAB_PASSWORD_PY" create-admin --username superset-admin --firstname Superset --lastname Admin --email superset-admin@beluga.local \
-                && { python3 -P -c "$FAB_PASSWORD_PY" reset-password --username admin >/dev/null 2>&1 || true; } \
+                && python3 -c "$FAB_PASSWORD_PY" create-admin --username superset-admin --firstname Superset --lastname Admin --email superset-admin@beluga.local \
+                && { python3 -c "$FAB_PASSWORD_PY" reset-password --username admin >/dev/null 2>&1 || true; } \
                 && superset init \
                 && superset run -h 0.0.0.0 -p 8088 --with-threads --reload --debugger
           env:

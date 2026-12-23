@@ -34,6 +34,7 @@ trap 'kubectl -n "${PROBE_NS}" delete pod "${PROBE_POD}" --ignore-not-found --wa
 # #3: 관리 키는 Secret 참조 env로만 넘긴다(Pod spec·argv에 값이 없다). 키는 curl stdin(-H @-)으로 들어간다.
 # 프로브는 HTTP 코드를 마지막 줄에 덧붙여 "무응답 / HTTP 오류 / 개수 불일치"를 구분한다.
 # 라벨 app=apisix-ingress-controller는 어떤 Service도 선택하지 않음(실측)이라 엔드포인트에 섞이지 않는다.
+# shellcheck disable=SC2016 # $ADMIN_KEY는 파드 안의 sh가 전개한다
 kubectl -n "${PROBE_NS}" run "${PROBE_POD}" --restart=Never \
   --image=curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93 \
   --labels="app=apisix-ingress-controller,beluga-test=12" \

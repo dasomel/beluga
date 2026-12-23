@@ -130,31 +130,24 @@ spec:
                 AIRFLOW_LOG_S3_SECRET_KEY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
               fi
               {{- end }}
-              # #3: the sed script carries the S3 keys, so it goes to sed on stdin (-f -), never as an argument.
-              # printf is a shell builtin. \ & | are escaped so that sed inserts the value unchanged.
-              sed_sub() {
-                value="$(printf '%s' "$2" | sed 's/[\\&|]/\\&/g')"
-                printf 's|%s|%s|g\n' "$1" "${value}"
-              }
-              SED_SCRIPT="$(
-                sed_sub __TRINO_ACCESS_KEY__ "${TRINO_S3_ACCESS_KEY}"
-                sed_sub __TRINO_SECRET_KEY__ "${TRINO_S3_SECRET_KEY}"
-                sed_sub __FLINK_ACCESS_KEY__ "${FLINK_S3_ACCESS_KEY}"
-                sed_sub __FLINK_SECRET_KEY__ "${FLINK_S3_SECRET_KEY}"
-                sed_sub __LAKEKEEPER_ACCESS_KEY__ "${LAKEKEEPER_S3_ACCESS_KEY}"
-                sed_sub __LAKEKEEPER_SECRET_KEY__ "${LAKEKEEPER_S3_SECRET_KEY}"
-                sed_sub __POSTGRES_BACKUP_ACCESS_KEY__ "${POSTGRES_BACKUP_S3_ACCESS_KEY}"
-                sed_sub __POSTGRES_BACKUP_SECRET_KEY__ "${POSTGRES_BACKUP_S3_SECRET_KEY}"
-                sed_sub __POSTGRES_BACKUP_ADMIN_ACCESS_KEY__ "${POSTGRES_BACKUP_ADMIN_S3_ACCESS_KEY}"
-                sed_sub __POSTGRES_BACKUP_ADMIN_SECRET_KEY__ "${POSTGRES_BACKUP_ADMIN_S3_SECRET_KEY}"
-                sed_sub __MANAGER_DB_BACKUP_ACCESS_KEY__ "${MANAGER_DB_BACKUP_S3_ACCESS_KEY}"
-                sed_sub __MANAGER_DB_BACKUP_SECRET_KEY__ "${MANAGER_DB_BACKUP_S3_SECRET_KEY}"
+              sed \
+                -e "s|__TRINO_ACCESS_KEY__|${TRINO_S3_ACCESS_KEY}|g" \
+                -e "s|__TRINO_SECRET_KEY__|${TRINO_S3_SECRET_KEY}|g" \
+                -e "s|__FLINK_ACCESS_KEY__|${FLINK_S3_ACCESS_KEY}|g" \
+                -e "s|__FLINK_SECRET_KEY__|${FLINK_S3_SECRET_KEY}|g" \
+                -e "s|__LAKEKEEPER_ACCESS_KEY__|${LAKEKEEPER_S3_ACCESS_KEY}|g" \
+                -e "s|__LAKEKEEPER_SECRET_KEY__|${LAKEKEEPER_S3_SECRET_KEY}|g" \
+                -e "s|__POSTGRES_BACKUP_ACCESS_KEY__|${POSTGRES_BACKUP_S3_ACCESS_KEY}|g" \
+                -e "s|__POSTGRES_BACKUP_SECRET_KEY__|${POSTGRES_BACKUP_S3_SECRET_KEY}|g" \
+                -e "s|__POSTGRES_BACKUP_ADMIN_ACCESS_KEY__|${POSTGRES_BACKUP_ADMIN_S3_ACCESS_KEY}|g" \
+                -e "s|__POSTGRES_BACKUP_ADMIN_SECRET_KEY__|${POSTGRES_BACKUP_ADMIN_S3_SECRET_KEY}|g" \
+                -e "s|__MANAGER_DB_BACKUP_ACCESS_KEY__|${MANAGER_DB_BACKUP_S3_ACCESS_KEY}|g" \
+                -e "s|__MANAGER_DB_BACKUP_SECRET_KEY__|${MANAGER_DB_BACKUP_S3_SECRET_KEY}|g" \
                 {{- if .Values.airflow.remoteLogging.enabled }}
-                sed_sub __AIRFLOW_LOG_ACCESS_KEY__ "${AIRFLOW_LOG_S3_ACCESS_KEY}"
-                sed_sub __AIRFLOW_LOG_SECRET_KEY__ "${AIRFLOW_LOG_S3_SECRET_KEY}"
+                -e "s|__AIRFLOW_LOG_ACCESS_KEY__|${AIRFLOW_LOG_S3_ACCESS_KEY}|g" \
+                -e "s|__AIRFLOW_LOG_SECRET_KEY__|${AIRFLOW_LOG_S3_SECRET_KEY}|g" \
                 {{- end }}
-              )"
-              printf '%s\n' "${SED_SCRIPT}" | sed -f - /identities-template/identities.json > /identities/identities.json
+                /identities-template/identities.json > /identities/identities.json
           env:
             - name: TRINO_S3_ACCESS_KEY
               valueFrom:

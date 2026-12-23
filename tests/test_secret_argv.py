@@ -31,6 +31,15 @@ LEAKS = [
     'kubectl create secret generic s \\\n  --from-literal=pg-password="$(openssl rand -hex 16)"',
     'kubectl create secret generic s --from-literal=secret="${V}"',
     'kubectl exec p -- env PGPASSWORD="$pw" psql -c 1',
+    'curl -sH "Authorization: Bearer ${T}" https://x',
+    'curl -fsSd "client_secret=${CLIENT_SECRET}" https://x',
+    'curl --oauth2-bearer "$T" https://x',
+    'curl --proxy-user "a:${P}" https://x',
+    'curl -U "a:$P" https://x',
+    'sed -e "s:__X__:${S3_SECRET_KEY}:g" f',
+    "sed \"s@__X__@$PASSWORD@\" f",
+    'sed -e "${SED_SCRIPT}" "$src"',
+    'printf x | sed "$SED_SCRIPT" f',
 ]
 SAFE = [
     'ldapsearch -x -H "ldap://$LDAP_HOST:389" -D "$ADMIN_DN" -y "$ADMIN_PW_FILE" -b "$BASE_DN"',
@@ -44,6 +53,9 @@ SAFE = [
     'printf "s|__X__|%s|g\\n" "$SECRET_KEY" | sed -f - "$src"',
     'kubectl create secret generic s --from-literal=username=beluga_admin --from-file=password=<(printf "%s" "$PG_PASS")',
     '# curl -u "a:$PASSWORD" is only a comment',
+    'sed -f "$SCRIPT" "$src"',
+    'sed -n -f - "$SCRIPT_DIR/x"',
+    'curl -sH "Accept: application/json" "$URL"',
     "bash -c 'PGPASSWORD=\"$(cat)\" exec psql -c \"$1\"' bash \"$1\"",
 ]
 
@@ -58,6 +70,19 @@ class GateFixtures(unittest.TestCase):
         for script in SAFE:
             with self.subTest(script=script):
                 self.assertEqual(GATE.scan_shell(script), [])
+
+    def test_exception_excuses_one_finding_and_goes_stale(self):
+        (prefix, rule), = GATE.EXCEPTIONS
+        excused = f"{prefix} line 3: {rule}"
+        self.assertEqual(GATE.apply_exceptions([[excused]]), (set(), []))
+        second = f"{prefix} line 9: {rule}"
+        self.assertEqual(GATE.apply_exceptions([[excused, second]]), ({second}, []))
+        other_rule = f"{prefix} line 3: secret flag with a variable"
+        self.assertEqual(GATE.apply_exceptions([[excused, other_rule]]), ({other_rule}, []))
+        other_container = excused.replace("render-s3-identities", "seaweedfs")
+        remaining, stale = GATE.apply_exceptions([[other_container]])
+        self.assertEqual((remaining, len(stale)), ({other_container}, 1))
+        self.assertEqual(len(GATE.apply_exceptions([])[1]), 1)
 
     def test_findings_never_echo_the_line(self):
         for finding in GATE.scan_shell('curl -u "a:hunter2$X" https://x'):
