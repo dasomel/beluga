@@ -13,6 +13,10 @@
 
 ### Changed
 
+- **stream:** quay.io가 고정한 인덱스를 하루 안팎에 삭제하므로, `main` 전용 워크플로가 업스트림 Debezium Connect
+  multi-arch 인덱스를 `ghcr.io/dasomel/beluga-mirror-debezium-connect`로 변경 없이(같은 digest) 복사합니다
+  (#777, [docs/image-mirror-ko.md](docs/image-mirror-ko.md)). 이미지에는 서드파티 JDBC 드라이버(Oracle FDHUTC,
+  MySQL GPLv2 등)가 포함됩니다. 아직 미러에서 배포하는 것은 없고 차트 고정은 그대로입니다.
 - **lake:** `iceberg.gold_shop.dbt_run_audit`에서 90일보다 오래된 행을 삭제합니다(#18, 2026-12-23 소유자 결정).
   마지막 `on-run-end` 훅이 `svc-dbt`(기존 `gold_shop` `DeleteFromTable`)로 삭제하고, 이 테이블을 매시 유지보수 DAG와
   `maintainers`의 `procedureGrants`(`optimize`, `expire_snapshots`와 `optimize`에 필요한 0컬럼 스캔. 데이터 권한 없음)에

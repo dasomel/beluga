@@ -131,7 +131,8 @@ class Registry:
         for attempt in range(1, ATTEMPTS + 1):
             request = urllib.request.Request(url, headers=headers, method=method)
             if token:
-                request.add_unredirected_header("Authorization", "Bearer " + token)  # never follows a redirect
+                request.add_unredirected_header(  # never follows a redirect
+                    "Authorization", token if token.startswith("Basic ") else "Bearer " + token)
             try:
                 with self.opener.open(request, timeout=TIMEOUT) as response:
                     return response.status, response.headers, response.read()

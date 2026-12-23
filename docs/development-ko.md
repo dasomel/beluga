@@ -257,6 +257,9 @@ Certificate 검사를 우선한다. Gateway passthrough는 백엔드 인증서 �
 | `.github/workflows/flink-image.yml` | `Upload digest` | *(none)* | Non-make: transfers each platform digest to the merge job |
 | `.github/workflows/flink-image.yml` | `Download digests` | *(none)* | Non-make: collects only Flink platform digests |
 | `.github/workflows/flink-image.yml` | `Merge and verify attestations` | *(none)* | Non-make: merges both indexes and verifies SLSA/SPDX before reporting the chart pin |
+| `.github/workflows/mirror-upstream-images.yml` | `Resolve upstream and prove a verbatim copy` | *(none)* | Non-make: resolves the upstream tag and dry-runs the copy without pushing |
+| `.github/workflows/mirror-upstream-images.yml` | `Log in to GHCR` | *(none)* | Non-make: authenticates main-only image publication |
+| `.github/workflows/mirror-upstream-images.yml` | `Copy the listed images and read them back` | *(none)* | Non-make: main-only copy of the listed upstream indexes to GHCR |
 | `.github/workflows/ci.yml` | `Set up Python for dbt` | *(none)* | Non-make: selects Python 3.12 for the dbt adapters |
 | `.github/workflows/ci.yml` | `dbt fixture build and publication gate` | `dbt-check` | Makefile target |
 | `.github/workflows/ci.yml` | `Install pinned Rust toolchain` | *(none)* | Non-make: rustup installs the exact toolchain pinned in `tools/rust-toolchain.toml` |

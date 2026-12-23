@@ -223,6 +223,9 @@ validate:
 	python3 tests/test_release_preflight.py
 	@echo "Running release pull check offline unit tests (Issue #777)..."
 	python3 tests/test_release_pull_check.py
+	@echo "Checking the upstream image mirror list and script (Issue #777)..."
+	python3 scripts/ci/mirror_images.py check
+	python3 tests/test_mirror_images.py
 	@echo "Running release acceptance runner offline unit tests (Issue #23)..."
 	python3 tests/test_acceptance_run.py
 	@echo "Checking Manager live RBAC against workload adapter targets..."

@@ -13,6 +13,10 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Changed
 
+- **stream:** a `main`-only workflow copies the upstream Debezium Connect multi-arch index to
+  `ghcr.io/dasomel/beluga-mirror-debezium-connect` unchanged (same digest), because quay.io deletes the pinned index
+  within about a day (#777, [docs/image-mirror.md](docs/image-mirror.md)). The image bundles third-party JDBC drivers
+  (Oracle FDHUTC, MySQL GPLv2 and others). Nothing is deployed from the mirror yet; the chart pin is unchanged.
 - **lake:** rows of `iceberg.gold_shop.dbt_run_audit` older than 90 days are deleted (#18, owner decision 2026-12-23).
   A last `on-run-end` hook deletes them as `svc-dbt` (existing `DeleteFromTable` on `gold_shop`); the table is added to
   the hourly maintenance DAG and to the `maintainers` `procedureGrants` (`optimize`, `expire_snapshots`, plus the

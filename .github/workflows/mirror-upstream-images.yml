@@ -1,0 +1,91 @@
+# #777: upstream re-pushes a tag and quay.io deletes the superseded digest. Copy the index to GHCR unchanged;
+# a separate reviewed PR adopts the mirrored digest. Deliberately no schedule. See docs/image-mirror.md.
+name: Mirror Upstream Images
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'configs/mirror-images.json'
+      - '.github/workflows/mirror-upstream-images.yml'
+  pull_request:
+    paths:
+      - 'configs/mirror-images.json'
+      - 'scripts/ci/mirror_images.py'
+      - 'scripts/release/pull_check.py'
+      - '.github/workflows/mirror-upstream-images.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # main 게시는 중간에 끊지 않는다(태그 확인과 push가 직렬이어야 한다). PR에서만 취소한다.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify mirror list (no push)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          # D-CI-EGRESS-1: allow-list derived statically from this job's steps (docs/security-gates.md G25).
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+            quay.io:443
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve upstream and prove a verbatim copy
+        run: python3 scripts/ci/mirror_images.py verify
+
+  publish:
+    name: Mirror to GHCR
+    # 리뷰 게이트를 거친 main만 게시한다(workflow_dispatch로 임의 브랜치 게시 금지).
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          # D-CI-EGRESS-1: allow-list derived statically from this job's steps (docs/security-gates.md G25).
+          # quay.io redirects blob downloads to its cdn hosts.
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            cdn.quay.io:443
+            cdn01.quay.io:443
+            cdn02.quay.io:443
+            cdn03.quay.io:443
+            ghcr.io:443
+            github.com:443
+            pkg-containers.githubusercontent.com:443
+            quay.io:443
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Copy the listed images and read them back
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/ci/mirror_images.py publish

@@ -1,0 +1,10 @@
+{
+  "images": [
+    {
+      "name": "debezium-connect",
+      "source": "quay.io/debezium/connect",
+      "tag": "3.7.1.Final",
+      "target": "ghcr.io/dasomel/beluga-mirror-debezium-connect"
+    }
+  ]
+}
