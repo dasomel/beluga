@@ -20,6 +20,10 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Changed
 
+- **lake:** **the API contract gate now rejects a removed contract** (#91). With a base ref (pull-request CI), deleting
+  `contracts/apis/<dir>/` or its `openapi.json`/`contract.json` fails unless a new contract at another path satisfies
+  the version rule against it, or an `--allow-new-contract` pair accepts one; each new contract replaces only one. As
+  for data contracts, deletion has no approval record. No merge base with the base ref now fails. Static evidence only.
 - **lake:** the `contracts/` checks (data, API, governance, source onboarding, release `contracts.json`) share one
   listing (#91). Git-ignored files such as `.DS_Store` no longer fail them; untracked files that are not ignored still
   do. **Every symlink under `contracts/` is now rejected**, in the working tree and in the compared base revision.
