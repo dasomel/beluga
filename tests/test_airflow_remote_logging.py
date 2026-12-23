@@ -165,7 +165,7 @@ class RemoteLoggingRender(unittest.TestCase):
                 self.assertFalse([k for k, r in refs.items() if r.get("optional") and not k.startswith("airflow-log-")])
                 script = init["command"][2]
                 for ph in ("__AIRFLOW_LOG_ACCESS_KEY__", "__AIRFLOW_LOG_SECRET_KEY__"):
-                    self.assertIn(f"s|{ph}|", script)
+                    self.assertIn(f"sed_sub {ph} ", script)
 
     def test_init_script_runs_with_and_without_keys(self):
         docs = self.profiles["chart default"]
@@ -247,8 +247,8 @@ class BootstrapAndInventory(unittest.TestCase):
         self.assertIn('if [[ "${1:-}" == "--airflow-log-secrets-only" ]]; then', BOOTSTRAP)
         self.assertRegex(BOOTSTRAP, r"--airflow-log-secrets-only.*?\n(?:.*\n)*?  ensure_airflow_log_secrets\n  log_success")
         # Full bootstrap: the aggregate carries the pair and the function runs after it exists.
-        self.assertIn('--from-literal=airflow-log-access-key="${SEAWEEDFS_AIRFLOW_LOG_ACCESS_KEY}"', BOOTSTRAP)
-        self.assertIn('--from-literal=airflow-log-secret-key="${SEAWEEDFS_AIRFLOW_LOG_SECRET_KEY}"', BOOTSTRAP)
+        self.assertIn("--from-file=airflow-log-access-key=<(printf '%s' \"${SEAWEEDFS_AIRFLOW_LOG_ACCESS_KEY}\")", BOOTSTRAP)
+        self.assertIn("--from-file=airflow-log-secret-key=<(printf '%s' \"${SEAWEEDFS_AIRFLOW_LOG_SECRET_KEY}\")", BOOTSTRAP)
         aggregate = BOOTSTRAP.index("kubectl create secret generic seaweedfs-s3-credentials -n storage")
         self.assertLess(aggregate, BOOTSTRAP.rindex("\nensure_airflow_log_secrets\n"))
 

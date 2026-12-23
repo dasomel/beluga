@@ -1,6 +1,7 @@
 """Offline reader identity, profile wiring and bootstrap idempotency contract (#372)."""
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -63,7 +64,8 @@ def replay_grant(source):
     """Run rendered grant logic against a synthetic curl, never a cluster."""
     start = source.index('ASSIGN_URL=')
     end = source.index('echo "Lakekeeper bootstrap completed', start)
-    block = source[start:end]
+    helper = re.search(r"^\s*lk_curl\(\) \{.*\}$", source, re.M)
+    block = helper.group(0) + "\n" + source[start:end]
     with tempfile.TemporaryDirectory(prefix="beluga-reader-grant-") as tmp:
         path = Path(tmp)
         mock = path / "curl"
@@ -119,7 +121,7 @@ def main():
     assert 'CLIENT_SECRET_MANAGER_CATALOG_READER="$(get_cred client-secret-manager-catalog-reader)"' in bootstrap
     loop = next(b for b in bootstrap.split('for ns in ') if 'create secret generic keycloak-manager-catalog-reader-secret ' in b)
     assert loop.startswith('iam platform-system; do\n')
-    assert '--from-literal=manager-catalog-reader="${CLIENT_SECRET_MANAGER_CATALOG_READER}"' in loop.split('done', 1)[0]
+    assert "--from-file=manager-catalog-reader=<(printf '%s' \"${CLIENT_SECRET_MANAGER_CATALOG_READER}\")" in loop.split('done', 1)[0]
     shared = next(b for b in bootstrap.split('for ns in ') if b.startswith('iam analytics orchestration governance platform-system; do'))
     assert CLIENT not in shared.split('done', 1)[0]
     for profile in ("default", "full", "kakao", "disabled"):

@@ -341,7 +341,7 @@ admin_token="$(gw_curl -d grant_type=password -d client_id=admin-cli --data-urle
   --data-urlencode "password@${CHECK_DIR}/admin.pass" "https://${SSO_HOST}/realms/master/protocol/openid-connect/token" |
   python3 -c 'import json,sys; print(json.load(sys.stdin).get("access_token",""))' 2>/dev/null || true)"
 if [[ -z "${admin_token}" ]]; then log_error "no master-realm admin token through the gateway"; exit 1; fi
-fed="$(gw_curl -H "Authorization: Bearer ${admin_token}" \
+fed="$(gw_curl -H @<(printf 'Authorization: Bearer %s\n' "${admin_token}") \
   "https://${SSO_HOST}/admin/realms/beluga/users?username=beluga-analyst&exact=true" |
   python3 -c 'import json,sys; u=json.load(sys.stdin); print(u[0].get("federationLink","") if u else "")' 2>/dev/null || true)"
 if [[ -z "${fed}" ]]; then

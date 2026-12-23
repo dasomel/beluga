@@ -261,16 +261,16 @@ def main():
     verify_token_request()
     bootstrap = (ROOT / "scripts/gitops/01-argocd-bootstrap.sh").read_text()
     for expected in ('ensure_cred client-secret-dbt', 'CLIENT_SECRET_DBT="$(get_cred client-secret-dbt)"',
-                     '--from-literal=client-secret-dbt="$(openssl rand -hex 16)"',
-                     '--from-literal=dbt="${CLIENT_SECRET_DBT}"',
+                     "--from-file=client-secret-dbt=<(printf '%s' \"$(openssl rand -hex 16)\")",
+                     "--from-file=dbt=<(printf '%s' \"${CLIENT_SECRET_DBT}\")",
                      'for ns in iam analytics orchestration governance platform-system; do'):
         assert expected in bootstrap, expected
     loops = bootstrap.split('for ns in ')
     shared = next(b for b in loops if b.startswith('iam analytics orchestration governance platform-system; do'))
     dedicated = next(b for b in loops if 'create secret generic keycloak-dbt-client-secret ' in b)
-    assert '--from-literal=dbt=' not in shared.split('done', 1)[0]
+    assert '--from-file=dbt=' not in shared.split('done', 1)[0]
     assert dedicated.startswith('iam analytics; do\n')
-    assert '--from-literal=dbt="${CLIENT_SECRET_DBT}"' in dedicated.split('done', 1)[0]
+    assert "--from-file=dbt=<(printf '%s' \"${CLIENT_SECRET_DBT}\")" in dedicated.split('done', 1)[0]
     dag = (ROOT / "gitops/charts/beluga-data/files/dags/dbt_shop_medallion.py").read_text()
     assert 'V1SecretKeySelector(name="keycloak-dbt-client-secret", key="dbt")' in dag
     for profile in ("default", "full", "kakao"):

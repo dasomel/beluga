@@ -13,6 +13,14 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Security
 
+- **gitops:** secret values no longer appear in process arguments or in a Pod spec (Refs #3). `openldap-init` reads
+  the mounted Secret files (`ldap* -y`, `slappasswd -T`); Superset calls the FAB password commands in-process; the
+  Lakekeeper bootstrap and Flink submit Jobs give curl its credentials on stdin; Flink and SeaweedFS give `sed` its
+  script on stdin; `01-argocd-bootstrap.sh` uses `--from-file` instead of `--from-literal`; `tests/07`, `12` and `45`
+  pass headers on stdin or a file descriptor. No credential, Secret name, RBAC or network change. Syncing restarts
+  Superset and SeaweedFS (single pod, short S3 outage). `make validate` now rejects the listed argument shapes
+  (`scripts/ci/check-secret-argv.py`, which states what it cannot see). Static, render and stub checks only; not run
+  on a cluster.
 - **manager:** the `domain-api` image is pinned to the main `536a4da` build (OCI index digest, amd64 + arm64, run
   [51354729915](https://github.com/dasomel/beluga/actions/runs/51354729915); the previous pin was the `a7ee1cb` build)
   (#757). The live API moves from Node 22.23.5 to 26.15.1, which includes the 9 December fixes. Also in the image:

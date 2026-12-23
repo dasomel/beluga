@@ -48,12 +48,13 @@ def main():
         data = render("beluga-data", *extra)
         superset = next(c for c in document(data, "Deployment", "superset")["spec"]["template"]["spec"]["containers"] if c["name"] == "superset")
         script = superset["command"][-1]
-        local_admin = re.search(r"fab create-admin --username (\S+)", script).group(1)
+        local_admin = re.search(r"create-admin --username (\S+)", script).group(1)
         assert local_admin == "superset-admin", (name, local_admin)
         assert local_admin not in users, f"{name}: Superset local admin {local_admin!r} collides with an SSO user"
         # The legacy `admin` row (now the SSO user's) never keeps a known local password.
-        assert "superset fab reset-password --username admin " in script, name
-        assert script.index("fab create-admin") < script.index("reset-password") < script.index("superset init"), name
+        assert 'superset.main(args=["fab", *sys.argv[1:]' in script, name
+        assert "reset-password --username admin " in script, name
+        assert script.index("create-admin --username") < script.index("reset-password") < script.index("superset init"), name
         # The scrub must never abort startup (missing row on a fresh install, CLI error).
         assert re.search(r"reset-password --username admin [^}]*\|\| true; \}", script), name
         subprocess.run(["bash", "-n", "-c", script], check=True)  # well-formed shell

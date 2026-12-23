@@ -13,6 +13,13 @@
 
 ### Security
 
+- **gitops:** 비밀 값이 프로세스 인자와 Pod spec에 나타나지 않게 했다(Refs #3). `openldap-init`은 마운트한 Secret 파일을
+  읽고(`ldap* -y`, `slappasswd -T`), Superset은 FAB 비밀번호 명령을 프로세스 안에서 호출한다. Lakekeeper 부트스트랩·Flink
+  제출 Job은 curl 자격증명을 stdin으로 넘기고, Flink·SeaweedFS는 `sed` 스크립트를 stdin으로 넘긴다.
+  `01-argocd-bootstrap.sh`는 `--from-literal` 대신 `--from-file`을 쓰고, `tests/07`·`12`·`45`는 헤더를 stdin이나 파일
+  디스크립터로 넘긴다. 자격증명·Secret 이름·RBAC·네트워크는 바꾸지 않았다. 동기화하면 Superset과 SeaweedFS가 재시작된다
+  (단일 파드라 S3가 잠시 중단). `make validate`가 해당 인자 형태를 거부한다(`scripts/ci/check-secret-argv.py`, 보지 못하는
+  범위는 그 docstring에 적었다). 정적·렌더·스텁 검사만 했고 클러스터에서는 실행하지 않았다.
 - **manager:** `domain-api` 이미지를 main `536a4da` 빌드로 고정했다(OCI index digest, amd64 + arm64, 실행
   [51354729915](https://github.com/dasomel/beluga/actions/runs/51354729915). 이전 고정은 `a7ee1cb` 빌드)(#757). 실 API가
   Node 22.23.5에서 26.15.1로 올라가며 12월 9일 수정이 포함된다. 이미지에는 `jose` 6.2.18 -> 6.3.1,

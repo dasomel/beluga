@@ -271,7 +271,7 @@ class KafkaTlsListenerTest(unittest.TestCase):
         self.assertEqual(refs, {"FlinkDeployment"})
         job = one(docs, "Job", "flink-sql-submit")["spec"]["template"]["spec"]["containers"][0]
         script = "\n".join(job["command"])
-        self.assertEqual(set(re.findall(r'-e "s\|(__[A-Z_0-9]+__)\|', script)),
+        self.assertEqual(set(re.findall(r'sed_sub (__[A-Z_0-9]+__) ', script)),
                          {"__FLINK_S3_ACCESS_KEY__", "__FLINK_S3_SECRET_KEY__", "__FLINK_LAKEKEEPER_CREDENTIAL__"})
         self.assertNotIn("kafka", script.lower())
         self.assertFalse([m for m in job.get("volumeMounts", []) if m["name"].startswith("kafka")])
