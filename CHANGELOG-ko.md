@@ -13,6 +13,13 @@
 
 ### Security
 
+- **`keycloak-clients`는 더 이상 스크래치 realm을 만들지 않는다** (#3). `email`, `web-origins`, `acr` client scope를
+  임시 realm에서 복사해 왔고(`POST`/`DELETE /admin/realms`), 이것이 Keycloak Job 중 `beluga` realm 밖의 권한이 필요한
+  유일한 단계였다. 이제 realm의 client scope 정의는 모두
+  `gitops/charts/beluga-platform/files/keycloak-client-scopes.json` 한 곳에 있고(내장 3개는 Keycloak 26.8.2에서 옮김),
+  realm import와 Job이 같이 읽는다. 이미 있는 scope는 덮어쓰지 않는다. **신규** 설치에서는 이 3개가 realm 기본 scope도
+  되므로, 나중에 scope 목록 없이 만든 클라이언트는 이를 물려받는다. 차트가 선언한 클라이언트는 모두 목록을 갖고 있다.
+  `profile`, `roles`, `groups` scope가 없으면 이제 Beluga 정의로 다시 만든다. 관리자 ROPC 로그인은 그대로다.
 - **gitops:** 여러 곳에서 비밀 값을 프로세스 인자와 Pod spec에 넣지 않게 했다(Refs #3). `openldap-init`은 마운트한 Secret
   파일을 읽고(`ldap* -y`, `slappasswd -T`), Superset은 FAB 비밀번호 명령을 프로세스 안에서 호출한다. Lakekeeper
   부트스트랩·Flink 제출 Job은 curl 자격증명을 stdin으로 넘기고, Flink 제출 Job은 `sed` 스크립트를 stdin으로 넘긴다.
