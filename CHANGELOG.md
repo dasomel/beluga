@@ -86,6 +86,11 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Fixed
 
+- **gitops:** the internal CA certificate `beluga-internal-ca` sets `privateKey.rotationPolicy: Never` (#47), so a
+  renewal keeps the CA key (the cert-manager default since 1.18 would replace it), and the certificate inventory gate
+  requires this on every `isCA` Certificate. The key is reused, so deliberate rotation stays a separate procedure. CA
+  redistribution is still needed before the old CA certificate expires, and no alert covers that. No live renewal has
+  been performed.
 - **analytics:** column masks (#8): `make validate` now rejects a `hash` or `partial` mask on a column that is not unbounded varchar (only Flink `STRING` is accepted; unknown types, columns and unregistered resources fail), because Trino would fail every query on that table for the masked role. `null` stays allowed on any known column. `partial` now masks a padded 1-2 character value whole (length counted without whitespace, control and format characters). No deployed grant declares a mask, so deployed policy files are unchanged.
 - **analytics:** the compiled `partial` column mask returned values of 1-2 characters whole; it now returns `***` for them (#8). No deployed grant declares a mask, so the deployed policy is unchanged. `tests/test_trino_mask_e2e.py` (in `make validate`, needs Docker) now executes compiled masks in real Trino + OPA containers; this is container evidence, not live-cluster evidence.
 - `tests/42` now reports which Flink jobs are not RUNNING instead of "overview unavailable" (#757).

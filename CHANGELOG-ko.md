@@ -86,6 +86,10 @@
 
 ### Fixed
 
+- **gitops:** 내부 CA 인증서 `beluga-internal-ca`에 `privateKey.rotationPolicy: Never`를 설정해(#47) 갱신 때 CA 키를
+  유지합니다(1.18 이후 cert-manager 기본값은 키를 교체). 인증서 인벤토리 게이트는 모든 `isCA` Certificate에 이 값을
+  요구합니다. 키를 재사용하므로 의도적인 키 교체는 별도 절차입니다. 이전 CA 인증서 만료 전 CA 재배포는 여전히 필요하며
+  이를 감시하는 알림은 없습니다. 라이브 갱신은 수행하지 않았습니다.
 - **analytics:** 컬럼 마스크(#8): 길이 제한 없는 varchar가 아닌 컬럼의 `hash`·`partial` 마스크를 `make validate`가 거부한다(Flink `STRING`만 허용. 알 수 없는 타입·컬럼과 레지스트리에 없는 리소스는 실패). Trino에서 마스킹 대상 롤의 해당 테이블 쿼리가 모두 실패하기 때문이다. `null`은 알려진 모든 컬럼에 계속 허용한다. `partial`은 이제 공백을 덧댄 1~2자 값도 통째로 가린다(공백·제어·서식 문자를 뺀 길이로 판단). 배포된 그랜트에는 마스크가 없어 배포 정책 파일은 바뀌지 않는다.
 - **analytics:** 컴파일된 `partial` 컬럼 마스크가 1~2자 값을 그대로 드러내던 것을 `***`로 가린다(#8). 배포된 그랜트 중 마스크를 선언한 것은 없어 배포 정책은 바뀌지 않는다. `tests/test_trino_mask_e2e.py`(`make validate`에 포함, Docker 필요)가 컴파일된 마스크를 실제 Trino + OPA 컨테이너에서 실행한다. 컨테이너 증거이며 라이브 클러스터 증거가 아니다.
 - `tests/42`가 RUNNING이 아닌 Flink 잡을 "overview unavailable" 대신 이름으로 보고합니다 (#757).

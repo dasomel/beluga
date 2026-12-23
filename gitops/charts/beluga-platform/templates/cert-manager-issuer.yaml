@@ -33,6 +33,9 @@ spec:
   privateKey:
     algorithm: RSA
     size: 2048
+    # #47: 갱신 때 CA 키를 유지한다(1.18부터 기본값 Always). 새 키가 생기면 배포된 ca.crt와 리프가
+    # 서로 검증되지 않는다. 비용: 키 재사용 — 의도적인 키 교체는 별도의 계획된 절차다.
+    rotationPolicy: Never
   issuerRef:
     name: selfsigned-bootstrap
     kind: ClusterIssuer
