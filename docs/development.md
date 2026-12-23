@@ -319,6 +319,7 @@ Every CI workflow check step maps to a documented `Makefile` target or is explic
 | `.github/workflows/debezium-connect-image.yml` | `Set up Docker Buildx` | *(none)* | Non-make: configures the native image builder |
 | `.github/workflows/debezium-connect-image.yml` | `Build (Dockerfile regression check)` | *(none)* | Non-make: builds both native architectures without publishing |
 | `.github/workflows/debezium-connect-image.yml` | `Smoke test (uid 1000, read-only root, single-node Kafka)` | *(none)* | Non-make: runs the built image against a throwaway broker (needs Docker) |
+| `.github/workflows/debezium-connect-image.yml` | `Check apk packages against the source manifest and licence texts` | *(none)* | Non-make: compares the built image's apk database and licence texts with the committed ones, on pull requests and on main publication (needs Docker) |
 | `.github/workflows/debezium-connect-image.yml` | `Log in to GHCR` | *(none)* | Non-make: authenticates main-only image publication |
 | `.github/workflows/debezium-connect-image.yml` | `Build and push` | *(none)* | Non-make: pushes native image indexes by digest with provenance and SBOM |
 | `.github/workflows/debezium-connect-image.yml` | `Export digest` | *(none)* | Non-make: validates and exports the platform index digest |

@@ -13,6 +13,10 @@
 
 ### Added
 
+- **stream:** Debezium Connect 이미지 빌드가 Alpine 패키지의 SPDX 라이선스 원문과 소스 매니페스트를
+  `/usr/share/licenses/beluga/`에 넣고, `docs/image-sources/`에 Ubuntu(Flink)와 Debian(dbt) 패키지의 소스 위치를
+  적습니다(#777). `make validate`와 이미지 워크플로가 검사합니다. 서드파티 위치 안내이며 서면 소스 제공 약정이 아닙니다.
+  이 항목은 고정 digest를 바꾸지 않습니다([상세](docs/debezium-connect-image-ko.md#라이선스)).
 - **stream:** `images/debezium-connect`가 `apache/kafka:4.3.2` 위에 PostgreSQL Debezium 커넥터만 담은 Kafka Connect를
   빌드하며, `main`에서 `ghcr.io/dasomel/beluga-debezium-connect`로 게시합니다(#777,
   [docs/debezium-connect-image-ko.md](docs/debezium-connect-image-ko.md)). 차트 도입은 Changed 항목을 참고합니다. 증명하지 않은 것:

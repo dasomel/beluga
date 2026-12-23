@@ -12,6 +12,8 @@ on:
       - 'images/debezium-connect/**'
       - '.github/workflows/debezium-connect-image.yml'
       - 'scripts/ci/smoke-debezium-connect.sh'
+      - 'scripts/ci/check-image-apk-coverage.py'
+      - 'scripts/ci/image_source_manifests.py'
       - 'gitops/charts/beluga-data/files/connect-log4j.properties'
       - 'gitops/charts/beluga-data/files/connect-liveness.sh'
   workflow_dispatch:
@@ -82,6 +84,11 @@ jobs:
       - name: Smoke test (uid 1000, read-only root, single-node Kafka)
         run: scripts/ci/smoke-debezium-connect.sh debezium-connect:smoke
 
+      - name: Check apk packages against the source manifest and licence texts
+        env:
+          PLATFORM: ${{ matrix.platform.name }}
+        run: python3 scripts/ci/check-image-apk-coverage.py debezium-connect:smoke --platform "$PLATFORM"
+
   publish:
     name: Publish debezium-connect (${{ matrix.platform.name }}) to GHCR
     # 리뷰 게이트를 거친 main만 공식 이미지로 게시한다(workflow_dispatch로 임의 브랜치 게시 금지).
@@ -150,6 +157,13 @@ jobs:
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           provenance: mode=max
           sbom: true
+
+      # A publish is a rebuild: the bytes a PR checked are not these.
+      - name: Check apk packages against the source manifest and licence texts
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          PLATFORM: ${{ matrix.platform.name }}
+        run: python3 scripts/ci/check-image-apk-coverage.py "${IMAGE}@${DIGEST}" --platform "$PLATFORM"
 
       - name: Export digest
         env:

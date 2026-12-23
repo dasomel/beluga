@@ -93,15 +93,22 @@ LICENSE/NOTICE:
   Apache-2.0 describes Kafka and Debezium only. The image also holds Java
   libraries under EPL-2.0, CDDL 1.1, MIT, BSD and Go licences, a Temurin JRE
   (GPL-2.0 with Classpath Exception) and Alpine packages under GPL, LGPL, MPL
-  and other licences. It ships no corresponding source. Components, licence
-  file locations and the one unknown licence:
+  and other licences. It ships no corresponding source. Images built from
+  images/debezium-connect/ hold generic SPDX licence texts for the Alpine
+  packages and a list of third-party source locations in
+  /usr/share/licenses/beluga/ (the digest pinned before that change does not).
+  Components and licence file locations:
   docs/debezium-connect-image.md#licences.
 - beluga-flink (`ghcr.io/dasomel/beluga-flink`) — https://github.com/dasomel/beluga/tree/main/images/flink
   Pinned upstream Flink with Kafka SQL, Iceberg runtime/AWS bundle and Hadoop
   uber JARs; publication precedes chart adoption in a separate PR.
   Apache-2.0 describes the upstream projects. Bundled dependencies also carry
   other licenses (including BSD, MIT and CDDL); their original license and
-  notice texts are retained inside each JAR under META-INF/.
+  notice texts are retained inside each JAR under META-INF/. Third-party source
+  locations for its Ubuntu packages: docs/image-sources/flink.tsv.
+- beluga-dbt (`ghcr.io/dasomel/beluga-dbt`) — https://github.com/dasomel/beluga/tree/main/images/dbt
+  dbt on the Debian Python base image. Third-party source locations for its
+  Debian packages: docs/image-sources/dbt.tsv. Python wheels are not listed there.
 - beluga-manager-web (`ghcr.io/dasomel/beluga-manager-web`) — https://github.com/dasomel/beluga/tree/main/manager
   The Beluga Manager console (static SPA served by nginx), built from this
   repository's `manager/` workspace (Apache-2.0); deployed by the
