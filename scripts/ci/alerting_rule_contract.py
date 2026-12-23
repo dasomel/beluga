@@ -53,6 +53,7 @@ def validate_rule_inputs(data, selectors, jobs):
                     rule['for'] == '10m' and rule['labels']['severity'] == 'warning', 'backup copy sync rule drift')
     validate_certificate_rules(data)
     validate_cnpg_rules(data, jobs)
+    validate_service_rules(data)
     require(jobs['kubelet']['metric_relabel_configs'] == [
         {'source_labels': ['__name__'], 'action': 'keep',
          'regex': 'kubelet_volume_stats_(used|capacity|available)_bytes|kubelet_evictions'},
@@ -86,7 +87,7 @@ def validate_rule_inputs(data, selectors, jobs):
             missing.get('for') == '15m' and missing.get('labels', {}).get('severity') == 'warning',
             'memory input absence rule missing or drifted')
     restart = pipeline_rules['ContainerRestartingFrequently']
-    require(restart['expr'] == 'changes(container_start_time_seconds{job="kubelet-resource",pod=~"(apisix|apisix-ingress-controller|manager-domain-api|manager-web|vmalert|alertmanager|grafana|keycloak|opa|openfga|openldap|debezium-connect|lakekeeper|trino-coordinator|trino-worker|opensearch|openmetadata|airflow-webserver|superset|clickstream-gen|shop-gen|seaweedfs-backup-sync)-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+|(victoria-metrics|seaweedfs|seaweedfs-backup-copy)-[0-9]+"}[30m]) >= 3' and
+    require(restart['expr'] == 'changes(container_start_time_seconds{job="kubelet-resource",pod=~"(apisix|apisix-ingress-controller|manager-domain-api|manager-web|vmalert|alertmanager|grafana|keycloak|opa|openfga|openldap|debezium-connect|lakekeeper|trino-coordinator|trino-worker|opensearch|openmetadata|airflow-webserver|superset|clickstream-gen|shop-gen|seaweedfs-backup-sync)-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+|(victoria-metrics|seaweedfs|seaweedfs-backup-copy|beluga-kafka-mixed)-[0-9]+"}[30m]) >= 3' and
             restart['for'] == '5m' and restart['labels']['severity'] == 'warning', 'container restart drift')
     require(pipeline_rules['FlinkNoRunningJobs']['expr'] ==
             'up{job="flink"} == 0 or absent(flink_jobmanager_numRunningJobs{job="flink"}) '
@@ -181,6 +182,95 @@ def validate_cnpg_rules(data, jobs):
                 f'{name} rule drift')
     require(jobs['cnpg']['metric_relabel_configs'] == [
         {'source_labels': ['__name__'], 'action': 'keep', 'regex': CNPG_KEEP}], 'CNPG keep filter drift')
+
+
+# D-ALERT-38 (#14): one ServiceDown rule per always-on core service, keyed by the `service` label:
+# (namespace, kind, workload, container). Rule files are not templated, so every entry must be rendered in every
+# profile and every other rendered Deployment/StatefulSet must be exempt here for a stated reason.
+CORE_SERVICES = {
+    'apisix': ('platform-system', 'Deployment', 'apisix', 'apisix'),
+    'apisix-ingress-controller': ('platform-system', 'Deployment', 'apisix-ingress-controller', 'ingress-controller'),
+    'manager-domain-api': ('platform-system', 'Deployment', 'manager-domain-api', 'domain-api'),
+    'manager-web': ('platform-system', 'Deployment', 'manager-web', 'web'),
+    'keycloak': ('iam', 'Deployment', 'keycloak', 'keycloak'),
+    'openldap': ('iam', 'Deployment', 'openldap', 'openldap'),
+    'opa': ('iam', 'Deployment', 'opa', 'opa'),
+    'openfga': ('iam', 'Deployment', 'openfga', 'openfga'),
+    'lakekeeper': ('lakehouse', 'Deployment', 'lakekeeper', 'lakekeeper'),
+    'seaweedfs': ('storage', 'StatefulSet', 'seaweedfs', 'master-volume-s3'),
+    'airflow': ('orchestration', 'Deployment', 'airflow-webserver', 'airflow'),
+    'trino-coordinator': ('analytics', 'Deployment', 'trino-coordinator', 'trino'),
+    'superset': ('analytics', 'Deployment', 'superset', 'superset'),
+    'debezium-connect': ('streaming', 'Deployment', 'debezium-connect', 'connect'),
+}
+SERVICE_EXEMPT = {
+    # Monitoring stack: it cannot report its own absence through itself (Watchdog heartbeat covers delivery).
+    'victoria-metrics', 'vmalert', 'alertmanager', 'grafana',
+    # Optional per profile or lab-only.
+    'trino-worker', 'opensearch', 'openmetadata', 'clickstream-gen', 'shop-gen',
+    # Off on single-node labs; BackupCopySyncStalled covers the copy where it runs.
+    'seaweedfs-backup-copy', 'seaweedfs-backup-sync',
+}
+# Must equal strimzi.replicas; the quorum is a majority of the combined controller/broker pool.
+KAFKA_REPLICAS = 3
+KAFKA_QUORUM = KAFKA_REPLICAS // 2 + 1
+_STARTED = 'container_start_time_seconds{job="kubelet-resource",'
+_GATE = ' and on() max(up{job="kubelet-resource"}) == 1'
+_BROKERS = _STARTED + 'namespace="streaming",container="kafka",pod=~"beluga-kafka-mixed-[0-9]+"}'
+_BROKER_COUNT = f'count(count by (pod) ({_BROKERS}))'
+
+
+def service_selector(namespace, kind, workload, container):
+    pod = f'{workload}-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+' if kind == 'Deployment' else f'{workload}-[0-9]+'
+    return f'{_STARTED}namespace="{namespace}",container="{container}",pod=~"{pod}"}}'
+
+
+def expected_service_rules():
+    rules = {('ServiceDown', name): (f'absent({service_selector(*spec)}){_GATE}', {'severity': 'critical', 'service': name})
+             for name, spec in CORE_SERVICES.items()}
+    for alert, expr, severity in (
+            ('KafkaBrokerMissing', f'{_BROKER_COUNT} < {KAFKA_REPLICAS} >= {KAFKA_QUORUM}', 'warning'),
+            ('KafkaQuorumLost', f'{_BROKER_COUNT} < {KAFKA_QUORUM}', 'critical'),
+            ('KafkaAllBrokersDown', f'absent({_BROKERS})', 'critical')):
+        rules[(alert, 'kafka')] = (expr + _GATE, {'severity': severity, 'service': 'kafka', 'namespace': 'streaming'})
+    return rules
+
+
+def validate_service_rules(data):
+    require('services.yml' in data, 'service rule file missing')
+    groups = yaml.safe_load(data['services.yml'])['groups']
+    require([g['name'] for g in groups] == ['services'], 'service rule group drift')
+    expected = expected_service_rules()
+    rules = {(r['alert'], r['labels'].get('service')): r for r in groups[0]['rules']}
+    require(set(rules) == set(expected) and len(groups[0]['rules']) == len(expected),
+            f'service alerts missing, unlisted or duplicated: {sorted(set(rules) ^ set(expected), key=str)}')
+    for key, (expr, labels) in expected.items():
+        rule = rules[key]
+        require(rule['expr'] == expr and rule['for'] == '10m' and rule['labels'] == labels,
+                f'{key[0]} {key[1]} rule drift: expected {expr!r} for 10m, got {rule["expr"]!r} for {rule["for"]}')
+
+
+def validate_service_workloads(docs):
+    workloads = {(d['metadata'].get('namespace', ''), d['kind'], d['metadata']['name']): d['spec']
+                 for d in docs if d['kind'] in ('Deployment', 'StatefulSet')}
+    for name, (namespace, kind, workload, container) in CORE_SERVICES.items():
+        spec = workloads.get((namespace, kind, workload), {})
+        found = [c['name'] for c in spec.get('template', {}).get('spec', {}).get('containers', [])]
+        require(container in found, f'ServiceDown {name}: {kind} {namespace}/{workload} container {container} '
+                                    f'not rendered (containers: {found})')
+        require(spec.get('replicas', 1) >= 1, f'ServiceDown {name}: rendered replicas 0')
+    listed = {spec[:3] for spec in CORE_SERVICES.values()}
+    for key in workloads:
+        require(key in listed or key[2] in SERVICE_EXEMPT,
+                f'workload {key[1]} {key[0]}/{key[2]} is neither in CORE_SERVICES nor SERVICE_EXEMPT')
+    pools = [d for d in docs if d['kind'] == 'KafkaNodePool']
+    require(len(pools) == 1 and pools[0]['metadata']['name'] == 'mixed' and
+            pools[0]['metadata'].get('namespace') == 'streaming' and
+            pools[0]['metadata'].get('labels', {}).get('strimzi.io/cluster') == 'beluga-kafka',
+            'expected exactly one KafkaNodePool streaming/mixed of beluga-kafka (broker pod names beluga-kafka-mixed-N)')
+    replicas = pools[0]['spec'].get('replicas')
+    require(replicas == KAFKA_REPLICAS, f'KafkaNodePool mixed replicas: expected {KAFKA_REPLICAS} (rules/services.yml '
+                                        f'and KAFKA_REPLICAS), rendered {replicas}')
 
 
 # D-ALERT-35 (#47): exact expression, window and severity per certificate alert. The 1h grace and the 7d floor

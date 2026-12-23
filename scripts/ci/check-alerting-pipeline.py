@@ -16,8 +16,9 @@ from pathlib import Path
 import yaml
 
 from alerting_network_contract import follower_targets, self_test_network, validate_network
-from alerting_rule_contract import (expected_alertmanager_config, live_selectors, validate_memory_inhibition,
-                                    validate_receiver_wiring, validate_restart_owners, validate_rule_inputs, validate_wiring)
+from alerting_rule_contract import (CORE_SERVICES, expected_alertmanager_config, live_selectors, validate_memory_inhibition,
+                                    validate_receiver_wiring, validate_restart_owners, validate_rule_inputs,
+                                    validate_service_workloads, validate_wiring)
 
 ROOT = Path(__file__).resolve().parents[2]
 CHART = ROOT / 'gitops/charts/beluga-platform'
@@ -52,13 +53,14 @@ CERT_ALERTS = {'CertificateNotReady', 'CertificateRenewalOverdue', 'CertificateE
 ARGOCD_ALERTS = {'ArgoCDAppOutOfSync', 'ArgoCDAppUnhealthy'}
 CNPG_ALERTS = {'CNPGDatabaseDown', 'CNPGBackupMetricsMissing', 'CNPGBackupFailed', 'CNPGBackupStale',
                'CNPGBackupNeverSucceeded'}
+SERVICE_ALERTS = {'ServiceDown', 'KafkaBrokerMissing', 'KafkaQuorumLost', 'KafkaAllBrokersDown'}
 # D-ALERT-36: the ArgoCD alerts link one section of the GitOps runbook; the heading must exist there.
 ARGOCD_RUNBOOK = '/docs/runbooks/gitops-state-recovery.md#symptoms-and-alerts'
 ARGOCD_RUNBOOK_HEADING = '## Symptoms and alerts'
 ALERTS = {'NodeRootFilesystemMetricAbsent', 'NodeRootFilesystemLow', 'DataFilesystemLow', 'ReplicationSlotRetainedWALHigh',
           'ReplicationSlotInactive', 'PgWalDirectoryLarge', 'WalArchiveBacklog',
           'ScrapeTargetDown', 'Watchdog', 'NodeMemoryLow', 'NodeMemoryMetricsMissing', 'ContainerRestartingFrequently',
-          'KubeletPodEvictions', 'BackupCopySyncStalled'} | FLINK_ALERTS | CERT_ALERTS | ARGOCD_ALERTS | CNPG_ALERTS
+          'KubeletPodEvictions', 'BackupCopySyncStalled'} | FLINK_ALERTS | CERT_ALERTS | ARGOCD_ALERTS | CNPG_ALERTS | SERVICE_ALERTS
 # Alerts shipped as a warning + critical pair; every other alert has exactly one rule.
 TWO_TIER_ALERTS = {'NodeRootFilesystemLow', 'DataFilesystemLow', 'ReplicationSlotRetainedWALHigh', 'NodeMemoryLow'}
 
@@ -86,7 +88,8 @@ def auth(config):
 
 def validate(docs, expected_config):
     data = find(docs, 'ConfigMap', 'vmalert-rules')['data']
-    require(set(data) == {'storage.yml', 'cdc-wal.yml', 'pipeline.yml', 'certificates.yml', 'cnpg.yml'}, 'rule ConfigMap keys drift')
+    require(set(data) == {'storage.yml', 'cdc-wal.yml', 'pipeline.yml', 'certificates.yml', 'cnpg.yml', 'services.yml'},
+            'rule ConfigMap keys drift')
     selectors = live_selectors(ROOT)
     covered_metrics = {s.split("{", 1)[0] for s in selectors} | {"up"}
     names = set()
@@ -101,7 +104,7 @@ def validate(docs, expected_config):
                 require(name in ALERTS, f'unknown alert: {name}')
                 names.add(name)
                 severity = rule.get('labels', {}).get('severity')
-                identity = (name, severity)
+                identity = (name, severity, rule['labels'].get('service'))
                 require(identity not in identities, 'duplicate alert/severity')
                 identities.add(identity)
                 require(severity in {'info', 'warning', 'critical'}, 'severity missing/invalid')
@@ -118,6 +121,7 @@ def validate(docs, expected_config):
                                     '/docs/certificate-lifecycle.md' if name in CERT_ALERTS else
                                     ARGOCD_RUNBOOK if name in ARGOCD_ALERTS else
                                     '/docs/runbooks/cnpg-failure.md' if name in CNPG_ALERTS else
+                                    '/docs/runbooks/service-down.md' if name in SERVICE_ALERTS else
                                     '/docs/runbooks/cdc-slot-wal-retention.md')
                 require(annotations['runbook_url'].endswith(expected_runbook),
                         'runbook path drift')
@@ -134,7 +138,7 @@ def validate(docs, expected_config):
                 require(tokens <= METRICS | FUNCTIONS | OPERATORS,
                         f'unknown metric/function: {sorted(tokens - METRICS - FUNCTIONS - OPERATORS)}')
                 require(tokens & METRICS <= covered_metrics, 'rule metric missing from live test list')
-    require(names == ALERTS and len(identities) == len(ALERTS) + len(TWO_TIER_ALERTS), 'required alerts/severities missing')
+    require(names == ALERTS and len(identities) == len(ALERTS) + len(TWO_TIER_ALERTS) + len(CORE_SERVICES) - 1, 'required alerts/severities missing')
     runbook = (ROOT / 'docs/runbooks/gitops-state-recovery.md').read_text()
     require(ARGOCD_RUNBOOK_HEADING in runbook.splitlines(), 'ArgoCD alert runbook section missing')
 
@@ -199,6 +203,7 @@ def validate(docs, expected_config):
 
     validate_rule_inputs(data, selectors, jobs)
     validate_restart_owners(docs, data)
+    validate_service_workloads(docs)
     role = find(docs, 'ClusterRole', 'victoria-metrics-scraper', '')
     require(role['rules'] == [dict(apiGroups=[''], resources=['nodes'], verbs=['list', 'watch']),
                               dict(apiGroups=[''], resources=['nodes/metrics'], verbs=['get'])], 'RBAC scope drift')
@@ -430,6 +435,9 @@ def main():
     combos += [('portal-off', list(portal_off)), ('portal-off-kakao', ['-f', str(CHART / 'values-kakao.yaml'), '-f',
                str(ROOT / 'gitops/values/sso.yaml'), '-f', str(ROOT / 'gitops/values/domain-kakao.yaml'), *portal_off])]
     portal_off_observability = merge(observability, {'alertmanager': {'portal': {'enabled': False}}})
+    # Colima single-node lab overrides (docs/colima-single-node.md; no values file is committed).
+    combos += [('colima', ['--set', 'debezium.avoidControlPlane=false,flink.avoidControlPlane=false,'
+                                    'seaweedfs.backupCopy.enabled=false,observability.seaweedfsBackupSync.enabled=false'])]
     for label, flags in combos:
         portal_off_combo = label.startswith('portal-off')
         alertmanager = (portal_off_observability if portal_off_combo else observability)['alertmanager']

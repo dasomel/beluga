@@ -1,6 +1,41 @@
 # 서비스 수준 모니터링, 알림 및 인시던트 대응 커버리지 (제안)
 
 
+## 핵심 서비스·Kafka 브로커 존재 경보 (2026-12-23, #14)
+
+규칙 50개(그룹 6개), scrape job은 그대로 14개: 새 규칙 파일 `rules/services.yml`. exporter·파드·RBAC·NetworkPolicy·버전은
+바꾸지 않았다. 런북: [서비스 중단](runbooks/service-down-ko.md).
+
+- **D-ALERT-38:** 핵심 서비스가 사라져도(파드 삭제, 0으로 축소, 이미지 pull 실패, 스케줄 불가) 경보가 없었고 재시작
+  루프만 잡았다. kubelet `/metrics/resource`는 실행 중인 컨테이너에만 `container_start_time_seconds`를 보고하므로
+  (2026-12-23 실측: 실행 중 87개 전부, 종료된 17개는 0개) 시리즈 부재를 신호로 쓴다.
+
+  | 경보 | 심각도, `for` | 발생 조건 |
+  |---|---|---|
+  | `ServiceDown` (`service`) | critical, 10m | 실행 중 컨테이너 없음: `apisix`, `apisix-ingress-controller`, `manager-domain-api`, `manager-web`, `keycloak`, `openldap`, `opa`, `openfga`, `lakekeeper`, `seaweedfs`(`master-volume-s3`), `airflow`, `trino-coordinator`, `superset`, `debezium-connect` |
+  | `KafkaBrokerMissing` | warning, 10m | 브로커 3개 중 2개 실행(쿼럼 유지) |
+  | `KafkaQuorumLost` | critical, 10m | 브로커 3개 중 1개 실행 |
+  | `KafkaAllBrokersDown` | critical, 10m | 실행 중인 브로커 없음 |
+
+  - *한계.* 실행 중이지만 멈췄거나 Ready가 아닌 컨테이너는 탐지하지 않는다. 10분 안에 컨테이너가 다시 뜨는 크래시
+    루프도 마찬가지다(`ContainerRestartingFrequently`가 담당하며 이제 브로커도 포함한다).
+  - *10분.* 정상 rolling·recreate 롤아웃, 브로커 순차 재시작, 노트북 부팅보다 길고 `ScrapeTargetDown`과 같다. 그보다
+    오래 걸리는 부팅이나 이미지 pull은 보고되며 그것이 옳다.
+  - *스크레이프 게이트.* `kubelet-resource` 스크레이프가 하나 이상 성공할 때만 평가하므로 수집이 끊겨도 모든 서비스가
+    한꺼번에 울리지 않는다. 조용하지는 않다: 스크레이프 실패는 `ScrapeTargetDown`(warning, 10m), 타깃 디스커버리 상실은
+    `NodeMemoryMetricsMissing`(warning, 15m)이 알린다. VictoriaMetrics나 vmalert가 내려가면 어떤 규칙도 평가되지 않고,
+    Manager의 Watchdog 하트비트가 낡는 것(30분)으로만 드러난다.
+  - *노드 손실.* 실행 중인지 알 수 없으므로 그 노드에 있던 서비스와 브로커에 대해 `ScrapeTargetDown`과 함께 발생한다.
+    비용: 노드는 정상인데 kubelet만 스크레이프되지 않아도 같은 경보가 난다. 이 메트릭으로는 둘을 구분할 수 없다.
+  - *목록 제외.* 모니터링 스택 자체, 선택·실습 전용 워크로드(`trino-worker`, OpenMetadata, OpenSearch,
+    `clickstream-gen`, `shop-gen`, 단일 노드 실습에서 끄는 백업 복사본과 follower), CNPG(`CNPGDatabaseDown`), Flink
+    JobManager(`FlinkNoRunningJobs`), 두 차트 밖에서 설치하는 operator.
+  - *드리프트.* 규칙 파일은 템플릿이 아니다. `check-alerting-pipeline.py`가 제공 프로파일 전부(Colima 오버라이드 포함)를
+    렌더해, 목록의 컨테이너가 렌더되지 않거나 새 Deployment·StatefulSet이 목록에도 제외에도 없거나 `KafkaNodePool`
+    replica 수가 3이 아니면 실패한다.
+  - *증거.* 정적·렌더·`vmalert-tool` v1.158.0. 읽기 전용 라이브 질의에서 모든 selector가 실행 중 컨테이너 하나(브로커는
+    셋)와 일치했고 참인 식은 없었다. 라이브 발화는 확인하지 않았다.
+
 ## CNPG 백업·DB 경보 (2026-12-23, #5)
 
 규칙 33개(그룹 5개), scrape job은 그대로 14개: 새 규칙 파일 `rules/cnpg.yml`과 `cnpg` scrape job이 보존하는 시리즈 세 개
