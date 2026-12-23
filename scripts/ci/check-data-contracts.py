@@ -77,12 +77,23 @@ def unique_pairs(pairs):
     return result
 
 
+# Arrays and objects open at once. The files read here need about 5; an explicit limit gives every Python
+# version the same answer (the parser's own recursion limit differs between versions).
+MAX_JSON_DEPTH = 32
+JSON_STRING = re.compile(r'''"(?:\\.|[^"\\])*"?''', re.S)
+
+
 def parse_json(text):
-    """Strict JSON: duplicate keys and nesting beyond the parser's limit are ValueErrors."""
+    """Strict JSON: duplicate keys and nesting beyond MAX_JSON_DEPTH are ValueErrors."""
+    too_deep = f"JSON nested too deeply (at most {MAX_JSON_DEPTH} levels)"
+    depth = 0
+    for char in JSON_STRING.sub("", text):  # brackets inside strings are not nesting
+        depth += (char in "[{") - (char in "]}")
+        require(depth <= MAX_JSON_DEPTH, too_deep)
     try:
         return json.loads(text, object_pairs_hook=unique_pairs)
     except RecursionError:
-        raise ValueError("JSON nested too deeply") from None
+        raise ValueError(too_deep) from None
 
 
 def load_contract(path):

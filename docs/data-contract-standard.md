@@ -52,6 +52,7 @@ Still open: SLA weakening other than retention (freshness), nullable/`required`/
 - **Reverting an approved change must keep its record.** A plain `git revert` removes it and fails: use `git revert -n <commit>`, then `git checkout HEAD -- policies/contract-approvals.json`, and do not lower the contract `version`.
 - After the base gains a record, a validation run of an older release tag (which lacks it) fails; see [RELEASING.md](../RELEASING.md) for what to do instead.
 - Records are strict (exact keys, a reason with at least 10 letters or digits, punctuation, spaces and invisible characters not counted, a real date from 2026-01-01 up to today in UTC, GitHub login, no email address). `approver` is not matched against a list: the repository has no CODEOWNERS and a contract `owner` may be a team name. **This is a procedural control, not proof of identity**: the PR review is what verifies the approver.
+- JSON this gate reads (contracts and the approvals file) may nest arrays and objects at most 32 levels deep.
 - The compatibility report lists applied records under `approvedPolicyChanges` with their path.
 
 Limits (static only): tables without a contract are not covered; a downgrade split over two merged changes (remove the column, add it again under another name) or moved to a product with both a new `id` and a new registry target is not linked; a run whose base is the head itself (a push to `main`) compares nothing; renames that reuse an existing column name are not detected.

@@ -784,6 +784,19 @@ class ApprovalTest(unittest.TestCase):
         self.assert_rejected(result, CONTRACT.as_posix(), "nested too deeply")
         self.assertNotIn("Traceback", result.stderr)
 
+    def test_nesting_limit_is_explicit(self):
+        limit = GATE["MAX_JSON_DEPTH"]
+        self.assertEqual(limit, 32)
+        for opening, closing in (("[", "]"), ('{"a":', "}")):
+            with self.subTest(opening=opening):
+                GATE["parse_json"](opening * limit + "0" + closing * limit)
+                with self.assertRaisesRegex(ValueError, "nested too deeply"):
+                    GATE["parse_json"](opening * (limit + 1) + "0" + closing * (limit + 1))
+        # Siblings do not add depth; brackets in strings, after escapes too, are not nesting.
+        GATE["parse_json"]("[" + ",".join(["[]"] * 100) + "]")
+        for text in ("[" * 100, '\\"' + "{" * 100, "\\\\", "]" * 100 + "[" * 100):
+            GATE["parse_json"](json.dumps([text, text]))
+
     def test_moved_contract_is_approved_at_its_new_path(self):
         moved = "contracts/events.json"
 
