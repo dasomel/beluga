@@ -71,6 +71,30 @@ def unsupported(names):
     return bad
 
 
+CHART_KAFKA = "gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml"
+
+
+def template_env_names(text):
+    """Every env name written in the connect container, whatever values gate it. Unknown syntax fails."""
+    block = text[text.index("\n        - name: connect\n"):]
+    block = block[block.index("\n          env:\n"):block.index("\n          ports:\n")].split("\n")[2:]
+    names, prefixes = [], None
+    for line in block:
+        code = line.strip()
+        if not code or code.startswith("#"):
+            continue
+        loop = re.fullmatch(r'\{\{- range list ((?:"[A-Z_]+" ?)+)\}\}', code)
+        if loop:
+            prefixes = re.findall(r'"([A-Z_]+)"', loop.group(1))
+        elif code.startswith("{{"):
+            assert re.fullmatch(r"\{\{- (if [^}]+|else|end) \}\}", code), f"{CHART_KAFKA}: env: unreadable {code!r}"
+        elif code.startswith("-"):
+            entry = re.fullmatch(r"- name: (\{\{ \. \}\})?([A-Z0-9_]+)", code)
+            assert entry and (not entry.group(1) or prefixes), f"{CHART_KAFKA}: env: unreadable {code!r}"
+            names += [p + entry.group(2) for p in prefixes] if entry.group(1) else [entry.group(2)]
+    return names
+
+
 def chart_env_names(flags):
     out = subprocess.run(["helm", "template", str(ROOT / "gitops/charts/beluga-data"),
                           "-f", str(ROOT / "gitops/values/sso.yaml"), *flags,
@@ -125,6 +149,25 @@ class EntrypointTest(unittest.TestCase):
                 names = chart_env_names(flags)
                 self.assertIn("BOOTSTRAP_SERVERS", names)
                 self.assertEqual(unsupported(names), [])
+
+    def test_env_names_in_every_template_branch_are_supported(self):
+        names = template_env_names((ROOT / CHART_KAFKA).read_text())
+        self.assertIn("CONNECT_PRODUCER_SASL_JAAS_CONFIG", names)
+        self.assertLessEqual(set(chart_env_names([])), set(names))
+        self.assertEqual(unsupported(names), [])
+
+    def test_env_name_in_a_gated_branch_is_detected(self):
+        template = (ROOT / CHART_KAFKA).read_text()
+        gated = template.replace("            - name: GROUP_ID\n",
+                                 "            {{- if .Values.strimzi.aclAuthorizer }}\n"
+                                 "            - name: REST_PORT\n              value: \"8083\"\n"
+                                 "            {{- end }}\n            - name: GROUP_ID\n")
+        self.assertEqual(unsupported(template_env_names(gated)), ["REST_PORT"])
+        for unreadable in ("            {{- include \"x\" . }}\n", "            - {name: REST_PORT}\n",
+                           "            - name: {{ .Values.x }}\n"):
+            with self.subTest(unreadable), self.assertRaises(AssertionError):
+                template_env_names(template.replace("            - name: GROUP_ID\n",
+                                                    unreadable + "            - name: GROUP_ID\n"))
 
     def test_ignored_or_refused_env_names_are_detected(self):
         names = ["ENABLE_DEBEZIUM_KC_REST_EXTENSION", "ENABLE_CHRONICLE_QUEUE", "OFFSET_FLUSH_INTERVAL_MS",

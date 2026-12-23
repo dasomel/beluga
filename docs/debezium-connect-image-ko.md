@@ -22,10 +22,76 @@
 ## 라이선스
 
 이미지 라벨 `org.opencontainers.image.licenses="Apache-2.0"`은 Kafka와 Debezium만 설명하며 이미지 전체에는 맞지 않습니다.
-라벨은 다음 이미지 빌드에서 고칩니다. 이미지에는 Apache-2.0 구성 요소 외에 PostgreSQL JDBC(BSD-2-Clause), Temurin JRE
-(GPL-2.0 with Classpath Exception), Alpine 패키지가 있고 그중 busybox·apk-tools(GPL-2.0), bash·coreutils·gnupg
-(GPL-3.0-or-later) 등은 GPL입니다(베이스의 apk 데이터베이스 기준, musl은 MIT). 이 패키지들은 업스트림 `apache/kafka`
-이미지에서 온 그대로이며, 게시하면 Beluga도 배포자가 됩니다. 법률 자문이 아닙니다.
+라벨은 다음 이미지 빌드에서 고칩니다. 아래 목록은 게시된 인덱스 `sha256:74742ba7…`를 익명 레지스트리 접근으로 읽은
+것입니다. SPDX attestation(Alpine 패키지 85개, Java 산출물 120개, JDK)과 계층 안의 라이선스 파일·apk 데이터베이스입니다.
+amd64와 arm64의 패키지·jar·라이선스 파일은 같습니다. 이 출처들이 말하는 내용을 적었을 뿐이며 법률 자문이 아니고,
+업스트림 소스 코드와 대조하지 않았습니다.
+
+| 라이선스 | 구성 요소 | 출처 | 읽은 곳 |
+|---|---|---|---|
+| Apache-2.0 | Apache Kafka 4.3.2, Scala, Jackson, Jetty(SPDX: Apache-2.0과 EPL-2.0), Log4j와 Apache 목록의 나머지 jar | Kafka 베이스 | `/opt/kafka/LICENSE`, SPDX |
+| Apache-2.0 | Debezium 3.7.1.Final(jar 7개) | 플러그인 | 플러그인 디렉터리의 `LICENSE.txt`. SPDX에는 없음 |
+| EPL-2.0(SPDX: 또는 GPL-2.0 with Classpath Exception) | Jersey(jar 6개. SPDX는 일부에 Apache-2.0, BSD, MIT, CC0, W3C, jQuery 라이선스도 적음), HK2, osgi-resource-locator, aopalliance-repackaged, jakarta.ws.rs-api, jakarta.annotation-api | Kafka 베이스 | `/opt/kafka/LICENSE`, SPDX |
+| CDDL 1.1 + GPL-2.0 with Classpath Exception | jaxb-api, activation, javax.activation-api, jakarta.servlet-api, jakarta.activation-api, jakarta.xml.bind-api. SPDX는 다름: servlet-api는 EPL-2.0 또는 GPL-2.0(예외 포함), activation-api와 xml.bind-api는 BSD-3-Clause | Kafka 베이스 | `/opt/kafka/LICENSE`, SPDX |
+| Apache-2.0, LGPL-2.1, MPL-1.1(셋 다 표기) | javassist(Kafka는 Apache-2.0으로 분류) | Kafka 베이스 | jar manifest, SPDX |
+| MIT | argparse4j, classgraph, jopt-simple, slf4j-api, pcollections | Kafka 베이스 | `/opt/kafka/LICENSE` |
+| BSD-2-Clause | zstd-jni, HdrHistogram(SPDX는 CC0도 표기) | Kafka 베이스 | `/opt/kafka/LICENSE` |
+| BSD-3-Clause | jline(jar 3개), protobuf-java, jakarta.activation | Kafka 베이스 | `/opt/kafka/LICENSE` |
+| Go 라이선스 | re2j | Kafka 베이스 | `/opt/kafka/LICENSE` |
+| BSD-2-Clause | PostgreSQL JDBC 드라이버와 자체 라이선스 파일이 있는 OnGres SCRAM·StringPrep 클래스 | 플러그인 | SPDX, jar 안의 `META-INF/` |
+| BSD-3-Clause | protobuf-java(두 번째 사본) | 플러그인 | SPDX, `LICENSE-3rd-PARTIES.txt` |
+| **알 수 없음** | sketches-java 0.8.2: SPDX 문서에도 이미지 안의 어떤 파일에도 라이선스가 없음 | 플러그인 | - |
+| GPL-2.0 with Classpath Exception, 그리고 자체 조건의 서드파티 부분 | Eclipse Temurin JRE 21.0.12.1과 `jrt-fs.jar` | Kafka 베이스 | `/opt/java/openjdk/NOTICE`와 `legal/`. SPDX에는 없음 |
+| BSD-3-Clause OR GPL-2.0-or-later | zstd-libs | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| FTL OR GPL-2.0-or-later | freetype | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| GPL-2.0-only | alpine-baselayout, alpine-baselayout-data, apk-tools, busybox, busybox-binsh, libapk, scanelf, ssl_client | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| GPL-2.0-or-later | musl-obstack, pinentry | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| GPL-2.0-or-later AND LGPL-2.1-or-later | libgpg-error, libproc2, procps-ng | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| GPL-2.0-or-later OR LGPL-3.0-or-later | libidn2, libunistring, nettle | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| GPL-3.0-or-later | bash, coreutils, coreutils-env, coreutils-fmt, coreutils-sha512sum, gdbm, gnupg, gnupg-dirmngr, gnupg-gpgconf, gnupg-keyboxd, gnupg-utils, gnupg-wks-client, gpg, gpg-agent, gpg-wks-server, gpgsm, gpgv, readline | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| LGPL-2.1-or-later AND GPL-2.0-or-later | acl-libs, libgcrypt | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| LGPL-3.0-only AND GPL-2.0-only AND GPL-3.0-only | libksba | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| LGPL-3.0-or-later OR GPL-2.0-or-later | gmp | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| MIT AND BSD-2-Clause AND GPL-2.0-or-later | musl-utils | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| LGPL-2.0-or-later | npth | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| LGPL-2.1-or-later | gnutls, libassuan, libattr, libintl, libtasn1 | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| LGPL-3.0-only | musl-locales | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| MPL-2.0 AND MIT | ca-certificates, ca-certificates-bundle | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| Apache-2.0 | libcrypto3, libssl3, openssl | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| BSD-3-Clause | p11-kit, p11-kit-trust | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| BSD-3-Clause-Attribution AND BSD-4-Clause | libsasl | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| Bitstream-Vera | font-dejavu | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| ISC | libucontext, skalibs-libs, utmps-libs | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| Libpng | libpng | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| MIT | alpine-keys, alpine-release, brotli-libs, fontconfig, libexpat, libffi, libfontenc, mkfontscale, musl, musl-locales-lang | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| NCSA | gcompat | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| OLDAP-2.8 | libldap | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| Public Domain | encodings | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| Public-Domain | tzdata | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| X11 | libncursesw, ncurses-terminfo-base | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| Zlib | zlib | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| blessing | sqlite-libs | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| bzip2-1.0.6 | libbz2 | Kafka 베이스: Alpine 패키지 | apk DB (SPDX와 같음) |
+| MIT | c-ares, libpsl, nghttp2-libs | Beluga `apk add` 계층 | apk DB (SPDX와 같음) |
+| curl | curl, libcurl | Beluga `apk add` 계층 | apk DB (SPDX와 같음) |
+
+SPDX 문서가 라이선스를 비워 둔 항목은 17개입니다. Debezium jar 7개, hash4j, metrics-core, opentelemetry-proto, rocksdbjni,
+pcollections, slf4j-api, re2j, sketches-java, `jrt-fs.jar`, JDK입니다. sketches-java를 빼고는 표에 이를 명시한 파일이 있습니다.
+jar 안에 든 네이티브 라이브러리(rocksdbjni, snappy-java, zstd-jni, jline-native)는 따로 분석하지 않았습니다.
+
+이미지 안의 라이선스 원문과 저작권 파일:
+
+- Kafka: `/opt/kafka/LICENSE`, `/opt/kafka/NOTICE`, `/opt/kafka/licenses/`.
+- 플러그인: `/kafka/connect/debezium-connector-postgres/`의 `LICENSE.txt`, `COPYRIGHT.txt`, `LICENSE-3rd-PARTIES.txt`(마지막
+  파일은 모든 Debezium 커넥터용이라 이 이미지에 없는 것도 적혀 있음)와 PostgreSQL JDBC jar의 `META-INF/`.
+- JRE: `/opt/java/openjdk/NOTICE`와 `/opt/java/openjdk/legal/`.
+- Alpine 패키지: **라이선스 원문과 저작권 파일이 없음**. `/lib/apk/db/installed`에 패키지별 라이선스 식별자와 빌드한 `aports`
+  커밋만 있습니다.
+
+대응 소스: 이미지에는 소스 코드가 없고, GPL·LGPL 부분을 포함해 Beluga는 소스를 게시하지 않으며 서면 제안도 하지 않습니다.
+Alpine 빌드 레시피는 Alpine의 `aports` 저장소(커밋은 apk 데이터베이스에 있음)에 있고 업스트림 소스를 가리킵니다. Temurin 소스는
+Eclipse Adoptium이, Java 라이브러리 소스는 각 프로젝트가 게시합니다. Kafka 베이스의 Alpine 패키지와 JRE는 `apache/kafka`
+이미지의 것 그대로이며, Beluga 계층의 패키지 다섯 개(curl, libcurl, c-ares, libpsl, nghttp2-libs)는 이 저장소가 추가합니다.
 
 ## 빌드, 시험, 게시
 
