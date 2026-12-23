@@ -20,6 +20,11 @@ principal without an LDAP entry (`service-account-flink`) got `200 []`. The gene
 `trino.rego` has no `ViewQueryOwnedBy`/`FilterViewQueryOwnedBy` rule, so others' queries
 are filtered out without any change to OPA.
 
+Update 2026-12-23 (issue #14, D-QOWN-1): the policy now allows `ViewQueryOwnedBy`, `FilterViewQueryOwnedBy` and
+`KillQueryOwnedBy` to `admins` only. By the policy, `beluga-admin` (an `admins` user) should therefore see all queries in Trino; this is not verified on a
+live cluster. This identity has no group, so
+D-MQH-1 is unchanged.
+
 ## Decisions
 
 ### D-MQH-1: Dedicated service identity, own-queries view

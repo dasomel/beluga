@@ -7,7 +7,7 @@ This document establishes the declared-state operational platform asset inventor
 > [!IMPORTANT]
 > **Declared-State Scope Disciplinary Invariant**
 > This inventory is a **declared-state baseline** from GitOps Helm manifests rendered with `KUBECONFIG=/dev/null` across the profiles below and [VERSIONS.md](../VERSIONS.md). It covers workloads, custom resources, container images, and declared storage. Live cluster state is not assessed. Support status, EOL date and owner role per component come from [policies/asset-lifecycle.yaml](../policies/asset-lifecycle.yaml), which records upstream statements read on its `as_of` date; `Unknown` means no upstream statement settles the pinned version, not that it is supported. Runtime reconciliation requires separate evidence.
-> Profiles: `default` (32GB), `48GB+` (`openmetadata.enabled=true`, `trino.workerEnabled=true`), `oauth` (`strimzi.oauthListener=true`), `acl` (`strimzi.aclAuthorizer=true`), `external` (`strimzi.externalListenerEnabled=true`), `shop` (`shopGenerator.enabled=true`), and `all-enabled` (all flags true). Reproducibility checks are scoped to CI-pinned Helm v4.3.3; local Helm versions may render differently.
+> Profiles: `default` (32GB), `48GB+` (`openmetadata.enabled=true`, `trino.workerEnabled=true`), `oauth` (`strimzi.oauthListener=true`), `acl` (`strimzi.aclAuthorizer=true`), `shop` (`shopGenerator.enabled=true`), and `all-enabled` (all flags true). Reproducibility checks are scoped to CI-pinned Helm v4.3.3; local Helm versions may render differently.
 
 ---
 

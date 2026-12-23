@@ -99,7 +99,7 @@ Pod Security dry-runs and the `governance` flows: [`evidence-2026-12-04-live-swe
 | `T-011` | done (2026-12-06) | all 11 namespaces have live-verified allows under their deny: tests 16, 39-46, `governance` by the 2026-12-04 sweep, `storage` by `tests/47` (one probe per allow; main `eafa475`, 2026-12-06 00:25:07-00:31:15Z, rc=0, [`evidence-2026-12-06-storage-netpol.md`](evidence-2026-12-06-storage-netpol.md)) |
 | `T-012` | partial | all 6 original workloads fixed (airflow, superset in #557, live 2026-12-04: restricted dry-run clean, tests 05/20/22/27/28/38 pass); seaweedfs root init is a deliberate gap, registered as `SE-009` in `docs/security-exceptions.md`; governance (full profile) unratcheted |
 | `T-013` | partial | #590 rolled out and verified live 2026-12-04: CNPG, Strimzi Kafka/entity operator, Flink JM/TM and KPO restricted; Flink read-only root residual awaits the owner's exception decision |
-| `T-014` | partial | `grafana-external` removed (#368); Kafka `:30094` opt-in, off by default (#169); Flink/filer behind gateway OIDC (D-MSSO-14); no exception entries |
+| `T-014` | partial | `grafana-external` removed (#368); Kafka `:30094` removed (owner decision 2026-12-23, #6); Flink/filer behind gateway OIDC (D-MSSO-14); no exception entries |
 | `T-015` | done (2026-12-04) | all 8 namespaces merged and live-verified (#560, #565, #569, #574/#576, #580, #583, #585, #588; tests 39-46 rc=0); the G7 ceiling is empty |
 | `T-016` | partial | per-node container AppArmor label `cri-containerd.apparmor.d (enforce)` recorded 2026-12-04; `aa-status` and ufw/nftables/firewalld need a node root shell (not run) |
 | `T-017` | partial (static) | `docs/security-exceptions.md` (+ `-ko.md`) holds 14 entries (2026-12-04); open: owner confirmation of the 2027-03-31 dates, Kakao gateway-separation re-review, `T-013`/`T-014` entries; C18 `partial` since #50: `policies/security-exceptions.yaml` + `check-security-exceptions.py` (form only, no date confirmed) |
@@ -131,14 +131,14 @@ Requirement and acceptance status:
 | `REQ-007` | partial | static G6/G7 and render tests; live `tests/08`, `tests/09`, `tests/16`, `tests/39`-`tests/46`; `governance` has no durable live script |
 | `REQ-008` | partial | AppArmor kept on; `01-node-prep.sh` sets `apparmor_restrict_unprivileged_unconfined=0` so containers keep the `cri-containerd.apparmor.d` profile (#449, mistakes-log 2026-11-27); G6 now rejects `Unconfined` seccomp/AppArmor in rendered pods (this change); live 2026-12-04: a container on every node runs `cri-containerd.apparmor.d (enforce)`; per-node `aa-status` missing |
 | `REQ-009` | partial | register `docs/security-exceptions.md` records the three N/A controls, the host firewall exception and the system-namespace exceptions with rationale, owner and expiry or review trigger; the #138 dates/owner remain pending owner confirmation |
-| `REQ-010` | partial | Kafka NodePort off by default (#169); Flink and filer gateway OIDC + `allowedGroups` (D-MSSO-14, 5b6ea34); catalog UI gateway OIDC, catalog API relies on Lakekeeper authz (OpenFGA in all profiles, D-MCAT-3); no ownership record |
+| `REQ-010` | partial | Kafka NodePort removed (owner decision 2026-12-23, #6); Flink and filer gateway OIDC + `allowedGroups` (D-MSSO-14, 5b6ea34); catalog UI gateway OIDC, catalog API relies on Lakekeeper authz (OpenFGA in all profiles, D-MCAT-3); no ownership record |
 | `REQ-011`, `REQ-012` | not started | live/maintenance-window work |
 | `REQ-013` | partial | `cert-manager` audit/warn=restricted via the chart (this change); `kube-system`, `metallb-system`, `argocd`, `cnpg-system` unlabeled |
 | `REQ-014` | partial | rollback table in `CHANGE.md`; PSA phase 1 rollback = revert the label commit (non-blocking modes); no drill |
 | `REQ-015` | partial | `toEntities: [kube-apiserver]` for VictoriaMetrics (#410) and Airflow's KubernetesPodOperator (D-NP-ORCH-1; verified live by `tests/39` after #560, Kubernetes API reached, and by the KPO runs that followed), `toFQDNs` for shop-gen (#446), gateway hairpin by selecting `platform-system` `app=apisix` (lakekeeper JWKS, #215, fixed after a live 401 on VM restart) |
 | `AC-001` | partial | static 11/11; live required/denied runs for 10 namespaces (tests 16, 39-46, `governance` sweep); `storage`: denied path live (`tests/09`, 2026-12-04 09:40Z), required flows only indirectly |
 | `AC-002` | not met | 2 workloads gapped (`SE-009`); no enforce, so the 2026-12-04 negative probe was admitted with warnings |
-| `AC-003` | met (static) | only the gateway `LoadBalancer`; Kafka NodePort opt-in |
+| `AC-003` | met (static) | only the gateway `LoadBalancer`; Kafka NodePort removed (2026-12-23, #6) |
 | `AC-004`..`AC-012` | partial / not started | `AC-004`: met live per namespace (allowed and denied egress in tests 39-46 and the `governance` sweep); `AC-005`: partial (Flink read-only root exception pending); `AC-006`: register exists, documentation review pending; `AC-007`: container labels recorded, `aa-status` missing; `AC-009`: exception entry exists (`SE-004`), per-node firewall state not recorded; `AC-010`, `AC-011`: not started (owner/scheduled); `AC-012`: system-namespace label dry-runs recorded 2026-12-04, labels not applied |
 
 ## Inspect and establish evidence
@@ -526,13 +526,15 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
       ACLs) with its client scope, and give each unauthenticated management route (Flink REST,
       SeaweedFS filer UI, Lakekeeper) an auth control or a time-bounded exception. Notify
       `beluga-manager` and `:30094` consumers first (`T-034`).
+      - 2026-12-23: the owner decided to remove the external Kafka listener (#6), so no `:30094`
+        exception entry is needed. No consumer notice is recorded (`T-034` stays open).
       - 2026-12-03: **partial.** Done: `grafana-external` NodePort removed; Grafana is a `ClusterIP` behind
         the gateway with Keycloak SSO (#366/#368; `SERVICE_BASELINE` holds only the gateway).
-        Kafka's external NodePort listener is opt-in and off by default
-        (`kafka.externalListenerEnabled: false`, #169). Flink REST and the SeaweedFS filer UI are
+        Kafka's external NodePort listener was then opt-in and off by default
+        (`kafka.externalListenerEnabled: false`, #169; removed 2026-12-23, #6). Flink REST and the SeaweedFS filer UI are
         behind gateway OIDC with `allowedGroups` (D-MSSO-14, 5b6ea34); the catalog UI is gateway
         OIDC and the catalog API is Lakekeeper with OpenFGA in every profile (D-MCAT-3).
-        Remaining: exception/ownership entries for `:30094` when enabled and for the catalog API
+        Remaining: exception/ownership entry for the catalog API
         gateway bypass; `T-034` notice before any further exposure change.
 - [x] `T-015` (`REQ-001`, `REQ-002`, `REQ-014`) Depends on `T-011` for the same namespace.
       Add default-deny ingress+egress `NetworkPolicy` plus DNS allow rules to the 8
@@ -848,6 +850,7 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
         identity (`host`/`remote-node`, D-NP-CM-1), and probe classification of silent servers (#586).
 - [ ] `T-034` (`REQ-010`) Notify `beluga-manager` and Kafka `:30094` consumers before `T-014`
       changes that exposure.
+      - 2026-12-23: the listener was removed (#6); no notice is recorded.
 - [ ] `T-035` Update `docs/access-guide*.md` (NodePorts) and `docs/development*.md` (new
       tests/gates) if the implementation changes them.
       - 2026-12-04: **synced.** `docs/development*.md` lists tests 35-46 and the #125 gates. No NodePort
@@ -913,6 +916,7 @@ revision of this package (formerly `T-015` = allow-list, `T-011` = default-deny)
    replace them.
 8. **Kafka `:30094`** — who are the external clients? Keep it as a scoped exception,
    restrict the source to `192.168.77.0/24`, or remove it (#138)?
+   **Answered 2026-12-23 (owner, #6): removed.**
 9. **Management surfaces** — accept time-bounded exceptions for Flink REST, the SeaweedFS
    filer UI and Lakekeeper (OpenFGA off), or add gateway auth (`openid-connect` plugin) in
    this change? The latter widens scope into auth/gateway behavior and needs both

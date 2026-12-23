@@ -7,7 +7,7 @@
 > [!IMPORTANT]
 > **선언적 상태 범위 규율 (Declared-State Scope Disciplinary Invariant)**
 > 본 인벤토리는 아래 프로파일의 GitOps Helm 매니페스트(`KUBECONFIG=/dev/null`)와 [VERSIONS.md](../VERSIONS.md)로부터 생성한 **선언적 상태 기준선**입니다. 워크로드, 커스텀 리소스, 컨테이너 이미지와 선언된 스토리지를 기록합니다. 라이브 클러스터 상태는 평가하지 않았습니다. 컴포넌트별 지원 상태, EOL 날짜, 소유 역할은 [policies/asset-lifecycle.yaml](../policies/asset-lifecycle.yaml)에서 가져오며, 이 파일은 `as_of` 날짜에 읽은 업스트림 문구를 기록합니다. `미확인`은 업스트림 문구로 선언된 버전의 지원 여부를 판단할 수 없다는 뜻이며 지원됨을 뜻하지 않습니다.
-> 프로파일: `default`(32GB), `48GB+`(`openmetadata.enabled=true`, `trino.workerEnabled=true`), `oauth`(`strimzi.oauthListener=true`), `acl`(`strimzi.aclAuthorizer=true`), `external`(`strimzi.externalListenerEnabled=true`), `shop`(`shopGenerator.enabled=true`), `all-enabled`(모든 플래그 활성). 재현성 검사는 CI 고정 Helm v4.3.3 범위이며 로컬 Helm 버전에 따라 렌더 결과가 다를 수 있습니다.
+> 프로파일: `default`(32GB), `48GB+`(`openmetadata.enabled=true`, `trino.workerEnabled=true`), `oauth`(`strimzi.oauthListener=true`), `acl`(`strimzi.aclAuthorizer=true`), `shop`(`shopGenerator.enabled=true`), `all-enabled`(모든 플래그 활성). 재현성 검사는 CI 고정 Helm v4.3.3 범위이며 로컬 Helm 버전에 따라 렌더 결과가 다를 수 있습니다.
 
 ---
 

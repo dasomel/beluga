@@ -1,3 +1,6 @@
+{{- if .Values.strimzi.externalListenerEnabled }}
+{{- fail "strimzi.externalListenerEnabled was removed: the anonymous plaintext external Kafka listener (NodePort 30094) is no longer supported. Delete the key from your values (#6)." }}
+{{- end }}
 # D6: KRaft 모드 — Strimzi 0.45에서 KRaft는 node-pools + kraft 어노테이션과
 # KafkaNodePool CR이 필수 (zookeeper 섹션 없는 CR은 이것 없이는 리컨실 거부, E2E 실측)
 apiVersion: kafka.strimzi.io/v1
@@ -37,8 +40,8 @@ spec:
   # (_operator-security-context.tpl). readOnlyRootFilesystem: Strimzi mounts every writable path as a
   # volume (/tmp `strimzi-tmp`, /var/opt/kafka `ready-files`, the data PVC, the config map); on
   # 2026-12-04 `find / -xdev -newermt` in the live broker (6h up) found no regular file written to the
-  # root filesystem. `kafka-init` runs only with the opt-in NodePort listener or rack awareness and
-  # was not observed live, so it gets the restricted fields without a read-only root.
+  # root filesystem. `kafka-init` runs only with a NodePort listener (none, #6)
+  # or rack awareness and was not observed live, so it gets the restricted fields without a read-only root.
   # Cost: one rolling restart of every broker when this lands. Escape hatch: remove the template
   # blocks here and in the Kafka CR to return to the operator defaults.
   template:
@@ -130,18 +133,6 @@ spec:
           - podSelector:
               matchLabels:
                 app: flink-cluster
-      {{- end }}
-      {{- if .Values.strimzi.externalListenerEnabled }}
-      # D22 / D24: 외부 NodePort 리스너 — 기본 비활성화, 명시적 opt-in 시에만 노출.
-      # [보안 주의]: oauthListener: true와 함께 활성화하더라도 외부 NodePort는 계속 tls: false 및
-      # 인증 없음(익명 접근 허용) 상태로 열려 있습니다 (이슈 #6 보안 부채).
-      - name: external
-        port: {{ .Values.strimzi.externalPort | default 9094 }}
-        type: nodeport
-        tls: false
-        configuration:
-          bootstrap:
-            nodePort: 30094
       {{- end }}
       {{- if .Values.strimzi.oauthListener }}
       # D20 / D6: Keycloak OAuth 2.0 JWT 인증 리스너 (KRaft 모드 완전 지원)

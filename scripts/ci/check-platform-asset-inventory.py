@@ -165,7 +165,8 @@ def self_test() -> None:
     for profile, listener_names, authorization in (
         ("oauth", {"oauth", "tls"}, "simple"),
         ("acl", {"tls"}, "simple"),
-        ("external", {"tls", "external"}, None),
+        ("default", {"tls"}, None),
+        ("all-enabled", {"oauth", "tls"}, "simple"),
     ):
         rendered = gen.render_chart("beluga-data", gen.PROFILES[profile])
         kafka = next(doc for doc in rendered if doc["kind"] == "Kafka")

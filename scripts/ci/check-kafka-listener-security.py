@@ -27,13 +27,6 @@ BASELINE = {
         "owner": "dasomel",
         "review_by": "2027-03-31",
     },
-    "Kafka/streaming/beluga-kafka/listener/external": {
-        "attributes": {"name": "external", "port": 9094, "type": "nodeport", "tls": False, "authentication": None},
-        "reason": "opt-in external nodeport listener (strimzi.externalListenerEnabled: true) has tls:false and no authentication (allows anonymous access even when oauthListener: true is enabled)",
-        "issue": "#6",
-        "owner": "dasomel",
-        "review_by": "2027-03-31",
-    },
 }
 REQUIRED_BASELINE_FIELDS = ("attributes", "reason", "issue", "owner", "review_by")
 # Rendered clients still on the plaintext 9092 listener. A client leaves this set when it moves to the
@@ -77,7 +70,7 @@ def compliant(listener: dict) -> bool:
         listener.get("tls") is True
         and isinstance(auth, dict)
         and auth.get("type") in AUTH_TYPES
-        and listener.get("type") != "nodeport"
+        and listener.get("type") == "internal"
     )
 
 
@@ -139,8 +132,11 @@ def violations(resources: list[dict]) -> dict[str, str]:
                         for cert in certs:
                             if not isinstance(cert, dict) or not cert.get("secretName"):
                                 errors[lid] = errors.get(lid, "") + ("; " if lid in errors else "") + "OAuth tlsTrustedCertificates requires secretName"
-            if listener.get("type") == "nodeport":
-                errors[lid] = errors.get(lid, "") + ("; " if lid in errors else "") + "nodeport listener requires opt-in externalListenerEnabled"
+            # #6: only cluster-internal listeners are supported. There is no opt-in: every other type (nodeport,
+            # loadbalancer, route, ingress, cluster-ip, missing or unknown) fails, TLS and authentication or not.
+            if listener.get("type") != "internal":
+                errors[lid] = errors.get(lid, "") + ("; " if lid in errors else "") + (
+                    f"listener type must be internal (found: {listener.get('type')!r}); external listeners are not supported")
         enabled_auth[cluster] = auth_types
 
     for user in users:
@@ -213,7 +209,12 @@ spec:
         ("OAuth missing tlsTrustedCertificates", kafka.replace("type: scram-sha-512", "type: oauth"), "OAuth listener requires tlsTrustedCertificates"),
         ("OAuth empty tlsTrustedCertificates", kafka.replace("{type: scram-sha-512}", "{type: oauth, tlsTrustedCertificates: []}"), "OAuth listener requires tlsTrustedCertificates"),
         ("OAuth invalid secretName", kafka.replace("{type: scram-sha-512}", "{type: oauth, tlsTrustedCertificates: [{certificate: ca.crt}]}"), "OAuth tlsTrustedCertificates requires secretName"),
-        ("external listener without opt-in flag", kafka.replace("type: internal", "type: nodeport"), "nodeport listener requires opt-in externalListenerEnabled"),
+        ("nodeport listener with TLS and authentication", kafka.replace("type: internal", "type: nodeport"), "external listeners are not supported"),
+        ("loadbalancer listener with TLS and authentication", kafka.replace("type: internal", "type: loadbalancer"), "external listeners are not supported"),
+        ("route listener with TLS and authentication", kafka.replace("type: internal", "type: route"), "external listeners are not supported"),
+        ("ingress listener with TLS and authentication", kafka.replace("type: internal", "type: ingress"), "external listeners are not supported"),
+        ("cluster-ip listener with TLS and authentication", kafka.replace("type: internal", "type: cluster-ip"), "external listeners are not supported"),
+        ("listener without type", kafka.replace("type: internal, ", ""), "external listeners are not supported"),
     ]
     for label, fixture, expected in fixtures:
         try:
@@ -224,11 +225,9 @@ spec:
             raise AssertionError(f"self-test {label} did not fail as expected: {found}")
 
     baseline_resource = {"apiVersion": "kafka.strimzi.io/v1", "kind": "Kafka", "metadata": {"name": "beluga-kafka", "namespace": "streaming"},
-                         "spec": {"kafka": {"listeners": [dict(entry["attributes"]) for key, entry in BASELINE.items() if key.endswith("/plain") or key.endswith("/external")]}}}
+                         "spec": {"kafka": {"listeners": [dict(entry["attributes"]) for entry in BASELINE.values()]}}}
     frozen = violations([baseline_resource])
     for key, entry in BASELINE.items():
-        if key.endswith("/oauth"):
-            continue
         if key not in frozen:
             raise AssertionError(f"baseline fixture missing violation {key}: {frozen}")
         changed = dict(entry["attributes"], port=entry["attributes"]["port"] + 1)
@@ -274,28 +273,28 @@ spec:
     if violations(parse(valid_oauth_kafka)):
         raise AssertionError(f"valid OAuth listener fixture rejected: {violations(parse(valid_oauth_kafka))}")
 
-    # Acceptance criteria #3 & #4: default render (no overrides) must not contain external nodeport listener
+    # #6: the default render has only internal listeners.
     default_manifest = render("beluga-data", False, False)
     for doc in parse_resources(default_manifest):
         if doc.get("kind") == "Kafka":
             for listener in ((doc.get("spec") or {}).get("kafka") or {}).get("listeners", []):
-                if listener.get("type") == "nodeport" or listener.get("name") == "external":
-                    raise AssertionError("external nodeport listener present in default render without opt-in flag")
+                if listener.get("type") != "internal":
+                    raise AssertionError(f"non-internal listener present in the default render: {listener}")
 
-    # Opt-in render must contain external nodeport listener
-    optin_manifest = render("beluga-data", False, False, external=True)
-    has_nodeport = any(
-        listener.get("type") == "nodeport"
-        for doc in parse_resources(optin_manifest)
-        if doc.get("kind") == "Kafka"
-        for listener in ((doc.get("spec") or {}).get("kafka") or {}).get("listeners", [])
-    )
-    if not has_nodeport:
-        raise AssertionError("external nodeport listener missing when opt-in flag is enabled")
+    # #6: the external listener opt-in was removed. A leftover value must fail the render, not be ignored.
+    for extra in ((), ("strimzi.oauthListener=true",), ("strimzi.scramTlsListener.enabled=false",)):
+        command = ["helm", "template", str(REPO_ROOT / "gitops/charts/beluga-data")]
+        for setting in ("strimzi.externalListenerEnabled=true", *extra):
+            command += ["--set", setting]
+        result = subprocess.run(command, capture_output=True, text=True,
+                                env={**os.environ, "KUBECONFIG": os.devnull})
+        if result.returncode == 0 or "strimzi.externalListenerEnabled was removed" not in result.stderr:
+            raise AssertionError(f"leftover externalListenerEnabled=true {extra} did not fail the render: "
+                                 f"exit {result.returncode}, {result.stderr.strip()[:300]}")
 
     # Follow-up Fix 1: Certificate beluga-kafka-oauth-ca must use internal CA-trust dummy hostname,
     # never claiming SSO or any served domain to prevent leaf key impersonation.
-    oauth_alone_manifest = render("beluga-data", False, False, oauth=True, acl=True, external=False)
+    oauth_alone_manifest = render("beluga-data", False, False, oauth=True, acl=True)
     oauth_alone_docs = parse_resources(oauth_alone_manifest)
     ca_certs = [
         doc for doc in oauth_alone_docs
@@ -330,28 +329,6 @@ spec:
     missing_clients = PLAINTEXT_CLIENTS - set(oauth_observations)
     if missing_clients:
         raise AssertionError(f"oauthListener=true render did not surface incompatible 9092 clients: {missing_clients}")
-
-    # Follow-up Fix 3: oauthListener=true + externalListenerEnabled=true combination must render
-    # both oauth and external nodeport listeners (plain absent), and violations must detect the
-    # unauthenticated external listener security gap.
-    combo_manifest = render("beluga-data", False, False, oauth=True, acl=True, external=True)
-    combo_docs = parse_resources(combo_manifest)
-    combo_listeners = [
-        listener
-        for doc in combo_docs
-        if doc.get("kind") == "Kafka"
-        for listener in ((doc.get("spec") or {}).get("kafka") or {}).get("listeners", [])
-    ]
-    combo_names = {l.get("name") for l in combo_listeners}
-    if "plain" in combo_names:
-        raise AssertionError("plain 9092 listener must be removed in oauth+external combination")
-    if "oauth" not in combo_names:
-        raise AssertionError("oauth listener missing in oauth+external combination")
-    if "external" not in combo_names:
-        raise AssertionError("external nodeport listener missing in oauth+external combination")
-    combo_violations = violations(combo_docs)
-    if "Kafka/streaming/beluga-kafka/listener/external" not in combo_violations:
-        raise AssertionError("external nodeport listener gap not detected in oauth+external combination")
 
     # D-KTLS-1/2/4/5a: the default render carries the SCRAM-over-TLS listener and the migrated clients'
     # KafkaUsers, and no client (clickstream generator, Debezium Connect, Flink SQL files) references the
@@ -416,7 +393,7 @@ spec:
     if not any("issue must be" in e for e in baseline_entry_errors({"k": dict(sample["k"], issue="six")}, datetime.date(2026, 12, 1))):
         raise AssertionError("baseline entry without an issue reference was not rejected")
 
-    return len(fixtures) + 20
+    return len(fixtures) + 19
 
 
 def render(
@@ -425,7 +402,6 @@ def render(
     metadata: bool,
     oauth: bool = False,
     acl: bool = False,
-    external: bool | None = None,
     scram_tls: bool | None = None,
 ) -> str:
     command = ["helm", "template", str(REPO_ROOT / "gitops/charts" / chart)]
@@ -436,8 +412,6 @@ def render(
             "--set", f"strimzi.oauthListener={str(oauth).lower()}",
             "--set", f"strimzi.aclAuthorizer={str(acl).lower()}",
         ]
-        if external is not None:
-            command += ["--set", f"strimzi.externalListenerEnabled={str(external).lower()}"]
         if scram_tls is not None:
             command += ["--set", f"strimzi.scramTlsListener.enabled={str(scram_tls).lower()}"]
     result = subprocess.run(
@@ -472,18 +446,17 @@ def main() -> int:
         client_observations: dict[str, str] = {}
         all_listeners: dict[str, dict] = {}
         matrix = (
-            (False, False, False, False, None, None),
-            (True, True, False, False, None, None),
-            (True, True, True, True, False, None),
-            (False, False, False, False, True, None),
-            (False, False, True, True, True, None),
+            (False, False, False, False, None),
+            (True, True, False, False, None),
+            (True, True, True, True, None),
+            (False, False, True, True, None),
             # D-KTLS-5c: the explicit insecure dev profile, the only one that renders the plain listener.
-            (False, False, False, False, None, False),
+            (False, False, False, False, False),
         )
-        for worker, metadata, oauth, acl, external, scram_tls in matrix:
+        for worker, metadata, oauth, acl, scram_tls in matrix:
             rendered = []
             for chart in ("beluga-platform", "beluga-data"):
-                rendered.extend(parse_resources(render(chart, worker, metadata, oauth, acl, external, scram_tls)))
+                rendered.extend(parse_resources(render(chart, worker, metadata, oauth, acl, scram_tls)))
             for resource in rendered:
                 if resource.get("kind") == "Kafka":
                     for listener in ((resource.get("spec") or {}).get("kafka") or {}).get("listeners", []):

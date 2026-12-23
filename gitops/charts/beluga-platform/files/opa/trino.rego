@@ -359,6 +359,13 @@ allow if {
 	g in {"admins", "analysts", "engineers"}
 }
 
+# queryOwnerGrants — view and kill other users' queries
+allow if {
+	input.action.operation in {"FilterViewQueryOwnedBy", "KillQueryOwnedBy", "ViewQueryOwnedBy"}
+	some g in groups
+	g in {"admins"}
+}
+
 # Trino 내장 system 카탈로그 — AccessCatalog (transformers, Superset 메타데이터 검증용)
 allow if {
 	input.action.operation == "AccessCatalog"

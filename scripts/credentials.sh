@@ -82,8 +82,6 @@ cat <<EOF
   비밀번호: ${PG_PASS}
   DB: shop, beluga_meta, lakekeeper, keycloak, openmetadata
 
-[Kafka]  호스트에서 bootstrap: ${MASTER_IP}:${HOST_PORT_KAFKA:-9094} (인증 없음)
-
 [내부용]  APISIX admin key: ${APISIX_KEY}
 
 원본 Secret 직접 조회:

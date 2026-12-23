@@ -82,14 +82,17 @@ The generated policy `files/opa/trino.rego` is `default allow := false` and cont
 
 - no access to `system.runtime` for any group (the `system` rules cover only the `jdbc` and `metadata` schemas), so
   `system.runtime.queries` and `system.runtime.nodes` are expected to be denied, **including for `admins`**;
-- no rule for other users' queries (`ViewQueryOwnedBy`, `FilterViewQueryOwnedBy`, `KillQueryOwnedBy`) and none for
-  `ExecuteProcedure`.
+- one rule covering three operations on other users' queries (`ViewQueryOwnedBy`, `FilterViewQueryOwnedBy`, `KillQueryOwnedBy`), for the
+  `admins` group only ([`policies/catalog.yaml`](../../policies/catalog.yaml), owner decision 2026-12-23), and no
+  `ExecuteProcedure` rule for them.
 
-A user's **own** queries are different: Trino 484 skips access control for viewing and killing when the caller is the
-query owner (`AccessControlUtil`; from source, not exercised). So a user should see their own queries in the Web UI and
-`/v1/query`, and nobody sees other users' queries. Superset and DAG queries run as their own accounts.
-Nothing here was checked live. Do not edit `trino.rego` (generated) or widen grants during an incident; who may operate
-queries is an owner decision made in `policies/`.
+So an `admins` member sees every user's queries in the Web UI and `/v1/query` and can kill them. Treat what they see as
+sensitive: the SQL text with its literals and, through `/v1/query/<queryId>`, the owner's session (groups, client
+address, user agent, session properties), stages, inputs and referenced tables. Other users see only their **own** queries: Trino 484 skips access
+control when the caller is the query owner (`AccessControlUtil`). Superset and DAG queries run as their own accounts.
+This was checked with a local Trino 484 and OPA (REST API, and the Web UI endpoints with fixed authentication), not on
+a live cluster or with OAuth2/LDAP. Do not edit `trino.rego` (generated) or widen grants during an incident; who may
+operate queries is an owner decision made in `policies/`.
 
 For a record of access decisions, read the OPA logs (OPA runs with `decision_logs.console: true`). Trino's
 `opa.log-requests=true` writes only at DEBUG level, which nothing enables here.
@@ -105,12 +108,25 @@ These logs may contain user names and query context: do not paste them into tick
 In this order, stopping when pressure drops. None of these was exercised.
 
 1. **The query owner cancels it** from the client that submitted it (CLI `Ctrl-C`, the client's stop button, stopping
-   the Airflow task) or from the Web UI signed in as that user (Trino allows owners to kill their own query; from
-   source, not exercised).
-2. Ask users and dashboard owners to stop refreshing; hold the next DAG run in Airflow (pausing a DAG does not stop a
-   running task).
-3. Do not plan on `CALL system.runtime.kill_query`: no rule allows `ExecuteProcedure`, so OPA is expected to deny it
-   even for one's own query (not exercised).
+   the Airflow task) or from the Web UI signed in as that user.
+2. **An `admins` member kills it** (someone else's query): Web UI signed in as that user, open the query and use
+   *Kill*, or call `PUT /v1/query/<queryId>/killed` (the request body is the reason shown to the owner) or
+   `DELETE /v1/query/<queryId>` with their own credentials. Not exercised on a live cluster.
+
+   The service accounts' queries are killable too, `svc-dbt` and `svc-maintenance` included, and their DAGs retry:
+   - `iceberg_table_maintenance` (`retries: 1`, after 5 minutes): after a killed `optimize` or `expire_snapshots`, the
+     run skips what is left for that table, goes on with the other tables, then fails. The retry runs all tables again.
+     A killed `optimize` commits no compaction; files it already wrote may stay unreferenced.
+   - `dbt_shop_medallion` (`retries: 2`, 10 minutes apart): the killed model fails, the models and tests that depend on
+     it are skipped, and each retry is a full `dbt build`. With dbt-trino's default `on_table_exists=rename` the live
+     table stays as it was if the kill lands while the new one is being built; a kill during the rename or drop steps
+     may leave the table missing or a `__dbt_tmp`/`__dbt_backup` relation behind.
+
+   So one kill does not stop the job: mark the Airflow task failed to prevent the retry. These outcomes are read from
+   the DAGs and tool defaults, not exercised.
+3. Ask users and dashboard owners to stop refreshing; hold the next DAG run in Airflow (pausing a DAG does not stop a
+   running task). Do not plan on `CALL system.runtime.kill_query`: it also needs `ExecuteProcedure`, which no rule
+   allows, so OPA denies it, admins included.
 4. **Restart Trino (needs owner approval): every running query fails**, including a maintenance or dbt run.
 
    ```bash

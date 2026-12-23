@@ -45,7 +45,7 @@ SSO(Keycloak)와 API 게이트웨이(APISIX)는 원래 제외였으나 **narwhal
 | D8 | 호스트 RAM 감지 기반 VM 사이징 프로파일 (kubemetal D4 응용) | 32GB/48GB/64GB+ 호스트별 프로파일, 하드코딩 금지 | cluster.env 수동 오버라이드 |
 | D9 | CNPG PostgreSQL 단일 오퍼레이터로 CDC 소스 DB + 메타 DB(Airflow/Superset/Lakekeeper) 통합 | 오퍼레이터 1개로 DB 전부 관리, narwhal에서 검증됨 | 메타 DB 분리는 Cluster CR 추가로 가능 |
 | D10 | 구현 실행 체계 = Fable 지휘 오케스트레이션 + agy 워커 적극 활용 (Agent Team Harness, §7) | 오케스트레이터 컨텍스트는 판단·리뷰·통합에 집중, 기계적 구현은 워커 레인으로 — 토큰 효율 + 병렬 처리량 | 하네스 정의(§7) 수정으로 조정, agy 소진 시 네이티브 서브에이전트 |
-| D11 | 접근 통일 = 자체 APISIX 게이트웨이(+etcd) + MetalLB LB(`.200`) — 전 HTTP UI를 `*.local.beluga.internal:80`으로 | NodePort 개별 포워딩 제거로 호스트 포트 충돌 원천 차단, narwhal 검증 패턴 재사용, 독립 구동 | Kafka(9094)는 비HTTP라 NodePort 유지. Cilium Gateway API로 교체 가능 |
+| D11 | 접근 통일 = 자체 APISIX 게이트웨이(+etcd) + MetalLB LB(`.200`) — 전 HTTP UI를 `*.local.beluga.internal:80`으로 | NodePort 개별 포워딩 제거로 호스트 포트 충돌 원천 차단, narwhal 검증 패턴 재사용, 독립 구동 | Kafka(9094)는 비HTTP라 NodePort 유지. Cilium Gateway API로 교체 가능. [2026-12-23 제거 (#6): 외부 Kafka 리스너(9094/NodePort 30094)는 더 이상 없음] |
 | D12 | 거버넌스 카탈로그 = OpenMetadata (DataHub·Atlas 기각) | arm64 전 태그 확인, Kafka 의존 없음, 메타 DB PostgreSQL → CNPG(D9) 통합, 공식 Helm. ingestion은 K8s CronJob — Airflow 3 플러그인 비호환(OpenMetadata#23556) 우회 | 커넥터가 표준 API 기반이라 DataHub 교체 가능. 32GB 프로파일 기본 off / 48GB+ 기본 on (D8) |
 | D13 | SSO = beluga 자체 Keycloak — 인증 + 그룹/역할의 단일 원천, 전 UI OIDC 통합 | narwhal 비의존 독립성. Keycloak 그룹→앱 롤 매핑(Superset 검증됨), arm64 공식 이미지, 외부 PG=CNPG 전제 ~1.25GB | Airflow 3 롤 매핑은 알려진 버그(§9) — 로그인만 통합, 롤은 수동 시작 |
 | D14 | 데이터 접근제어 = 중앙 OPA 서버 1개(Trino+Kafka, 단일 Rego 번들 + 결정 로그) + OpenFGA(Lakekeeper 전용) — Ranger 기각 | Ranger·Strimzi Keycloak 인가 모두 KRaft 미지원이라 D6과 충돌. opa-kafka-plugin·Trino OPA 모두 원격 OPA HTTP 호출이라 중앙 서버 1개로 성립. Lakekeeper는 OPA 독립 백엔드 미지원 → OpenFGA 필수 | Lakekeeper OPA Bridge로 Trino 정책이 Iceberg 권한 조회 가능. OpenFGA → Cedar 교체 가능 |
@@ -63,7 +63,7 @@ SSO(Keycloak)와 API 게이트웨이(APISIX)는 원래 제외였으나 **narwhal
 
 | 예외 서비스 | 접근 | 비고 |
 |------------|------|------|
-| Kafka bootstrap | 호스트 9094 (NodePort 30094 포워드) | 비HTTP — 클라이언트 직접 연결 |
+| Kafka bootstrap | 호스트 9094 (NodePort 30094 포워드) | 비HTTP — 클라이언트 직접 연결. [2026-12-23 제거 (#6): 호스트 bootstrap 없음, Kafka는 클러스터 내부 전용] |
 | Grafana / Prometheus | NodePort 30000 / 30090 (노드 IP 직접) | 도메인 편입은 후속 — `docs/access-guide.md` 참조 |
 
 충돌 원칙: 새 HTTP 서비스는 §4 도메인 표에 서브도메인을 먼저 유일하게 배정한다.

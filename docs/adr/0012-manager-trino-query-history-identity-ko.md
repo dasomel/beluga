@@ -20,6 +20,10 @@ Trino `GET /v1/query`를 호출하고, 그 결과를 인증된 모든 Manager �
 `ViewQueryOwnedBy`/`FilterViewQueryOwnedBy` 규칙이 없으므로, OPA를 바꾸지 않아도 다른 사용자의
 쿼리는 걸러진다.
 
+2026-12-23 갱신(이슈 #14, D-QOWN-1): 이제 정책은 `ViewQueryOwnedBy`, `FilterViewQueryOwnedBy`, `KillQueryOwnedBy`를
+`admins`에게만 허용한다. 따라서 정책상 `beluga-admin`(`admins` 사용자)은 Trino에서 모든 쿼리를 볼 것으로 예상하며, 라이브에서는 확인하지 않았다. 이 신원은 그룹이 없으므로 D-MQH-1은
+그대로다.
+
 ## 결정
 
 ### D-MQH-1: 전용 서비스 신원, 자기 쿼리만

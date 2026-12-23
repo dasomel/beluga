@@ -4,6 +4,7 @@ import type { Declaration, MaskKind, QueryOperation } from "../schema.js";
 import { holdersOf } from "../validate.js";
 import { compileProcedureGrants } from "./procedure-rego.js";
 import { compileSchemaGrants } from "./schema-rego.js";
+import { compileQueryOwnerGrants } from "./query-owner-rego.js";
 import { compileSystemMetadata } from "./system-metadata-rego.js";
 
 const MASK_EXPR: Record<MaskKind, (col: string) => string> = {
@@ -256,6 +257,9 @@ export function compileRego(d: Declaration): string {
       lines.push(...compileSystemMetadata(effective, effectiveComment));
     }
   }
+
+  // Kept with the catalog-level rules so schema/procedure additions still only append.
+  lines.push(...compileQueryOwnerGrants(d));
 
   // D-DBT-13: dbt-trino lists system.metadata.materialized_views even for scoped roles.
   // Cost: fixed metadata access per new effective role; escape hatch: explicit metadata grants.

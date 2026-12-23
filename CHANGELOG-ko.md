@@ -11,6 +11,15 @@
 
 ## [Unreleased]
 
+### Removed
+
+- **stream:** opt-in 외부 Kafka 리스너(9094, NodePort 30094, TLS 없음, 익명)를 제거합니다 (#6):
+  `strimzi.externalListenerEnabled`/`externalPort` 값, Vagrant 30094 포워딩, `HOST_PORT_KAFKA`,
+  `scripts/credentials.sh`의 Kafka 줄. 남아 있는 `externalListenerEnabled: true`는 렌더를 실패시키고, 리스너 게이트는
+  내부(internal)가 아닌 모든 리스너를 거부합니다. SE-014는 비보안 개발 프로파일의 `plain` 9092만 다룹니다(날짜 불변).
+  Kafka는 클러스터 안에서만 접근할 수 있습니다. 기존 Vagrant VM은 다음 `vagrant reload`까지 호스트 9094 포워딩이
+  남습니다. 정적·렌더 증거뿐입니다.
+
 ### Added
 
 - **lake:** 데이터 계약의 분류 하향(`pii`에서 `internal`)이나 일 단위 보존 단축은 이제 같은 변경에서
@@ -18,6 +27,7 @@
   계약, 필드, 컬럼, 이전/새 값 하나에 묶이고, 베이스에 이미 있는 기록은 아무것도 승인하지 않으며 append-only입니다.
   일치하지 않거나 형식이 잘못된 기록은 실패합니다. 신원 증명이 아닌 절차적 통제이며 승인자는 PR 리뷰가 확인합니다.
   실제 승인은 기록하지 않았고 계약·정책 값은 바꾸지 않았습니다. 정적 검사만입니다.
+- **analytics:** `admins` 그룹만 다른 사용자의 Trino 쿼리를 보고 종료할 수 있다(#14, 2026-12-23 소유자 결정). `policies/catalog.yaml`의 `queryOwnerGrants` 선언이 OPA 규칙 하나로 컴파일된다. **권한 확대:** 리터럴을 포함한 쿼리 본문이 관리자에게 보인다. 시스템 테이블·시스템 정보·impersonation·프로시저 권한은 없다. OPA와 로컬 Trino 484로 검증했고 라이브 클러스터에서는 확인하지 않았다.
 - **gitops:** CNPG 두 클러스터에 대한 경보를 추가합니다 (#5, D-ALERT-37): DB 중단 또는 파드 삭제, base backup 실패,
   26시간 초과, 완료 이력 없음, 플러그인 백업 메트릭 부재. `cnpg` scrape job이 시리즈 세 개를 더 보존합니다. 정적 검사와
   `vmalert-tool` 시험(도구가 없으면 건너뜀)이며 라이브 검증은 대기 중입니다.

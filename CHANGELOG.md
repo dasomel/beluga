@@ -11,6 +11,15 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ## [Unreleased]
 
+### Removed
+
+- **stream:** the opt-in external Kafka listener (9094, NodePort 30094, no TLS, anonymous) is removed (#6): the
+  `strimzi.externalListenerEnabled`/`externalPort` values, the Vagrant 30094 forward, `HOST_PORT_KAFKA` and the Kafka
+  line of `scripts/credentials.sh`. A leftover `externalListenerEnabled: true` now fails the render, and the listener
+  gate fails on any non-internal listener. SE-014 covers only the insecure dev profile's `plain` 9092 (date unchanged).
+  Kafka is reachable only inside the cluster. An existing Vagrant VM keeps its host 9094 forward until the next
+  `vagrant reload`. Static and render evidence only.
+
 ### Added
 
 - **lake:** a data contract classification downgrade (`pii` to `internal`) or a shortened day retention is now accepted
@@ -18,6 +27,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   (#91). A record binds one contract, field, column and old/new value; records already on the base authorise nothing and
   are append-only, and an unmatched or malformed record fails. It is a procedural control, not proof of identity: the PR
   review verifies the approver. No approval is recorded and no contract or policy value changed. Static only.
+- **analytics:** the `admins` group, and only it, may view and kill other users' Trino queries (#14, owner decision 2026-12-23): a `queryOwnerGrants` declaration in `policies/catalog.yaml` compiles to one OPA rule. **Permission expansion:** query text, literals included, becomes visible to admins. No system table, system information, impersonation or procedure access. Verified with OPA and a local Trino 484; not on a live cluster.
 - **gitops:** alerts for the two CNPG clusters (#5, D-ALERT-37): database down or pod gone, base backup failed, older
   than 26h, never completed, and plugin backup metrics missing. The `cnpg` scrape job keeps three more series. Static
   checks and a `vmalert-tool` test (skipped where the tool is absent); live verification pending.

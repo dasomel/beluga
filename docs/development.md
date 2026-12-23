@@ -246,7 +246,7 @@ python3 scripts/ci/check-certificate-inventory.py > /tmp/certificate-inventory.j
 
 The checker renders both charts with `KUBECONFIG=/dev/null` for each RAM profile (32/48/64),
 with OAuth listener both disabled and enabled, plus 32GB variants enabling
-`listenerTls`, `externalListenerEnabled`, and `aclAuthorizer` separately. `openmetadata.enabled` / `trino.workerEnabled` use
+`listenerTls` and `aclAuthorizer` separately. `openmetadata.enabled` / `trino.workerEnabled` use
 the values that `scripts/gitops/01-argocd-bootstrap.sh` passes, so profile-only endpoints are checked too. Successful stdout is deterministic JSON containing every
 Certificate's namespace, Secret, issuer, DNS/common name, requested lifetime,
 renewal window and consuming resources. No certificate/key bytes are emitted.

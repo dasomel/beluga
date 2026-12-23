@@ -1,6 +1,6 @@
 import { cmp } from "./compare.js";
 import { toPgRole } from "./pgrole.js";
-import { DEPLOYED_CATALOG, procedureGrantSchema, schemaGrantSchema } from "./schema.js";
+import { DEPLOYED_CATALOG, procedureGrantSchema, queryOwnerGrantSchema, schemaGrantSchema } from "./schema.js";
 import type { Declaration, Grant, Group, MaskKind } from "./schema.js";
 
 export type ValidationError = { code: string; message: string };
@@ -133,6 +133,26 @@ export function validateDeclaration(d: Declaration): ValidationError[] {
       const key = JSON.stringify([grant.catalog, table, procedure]);
       if (procedureOperations.has(key)) errors.push({ code: "DUPLICATE_PROCEDURE_GRANT", message: `duplicate procedure grant: ${key}` });
       procedureOperations.add(key);
+    }
+  }
+
+  const queryOwnerOperations = new Set<string>();
+  for (const [index, grant] of (d.queryOwnerGrants ?? []).entries()) {
+    const parsed = queryOwnerGrantSchema.safeParse(grant);
+    if (!parsed.success) {
+      const issues = parsed.error.issues.map((i) => `${i.path.join(".") || "(entry)"}: ${i.message}`).join("; ");
+      errors.push({ code: "INVALID_QUERY_OWNER_GRANT", message: `queryOwnerGrants[${index}] is invalid: ${issues}` });
+      continue;
+    }
+    for (const role of grant.roles) {
+      if (!known.has(role)) errors.push({ code: "UNKNOWN_ROLE", message: `queryOwnerGrants[${index}].roles references unknown role '${role}'` });
+      if (!ROLE_NAME.test(role)) errors.push({ code: "INVALID_IDENTIFIER", message: `queryOwnerGrants[${index}].roles has an invalid role name '${role}'` });
+    }
+    for (const operation of grant.operations) {
+      if (queryOwnerOperations.has(operation)) {
+        errors.push({ code: "DUPLICATE_QUERY_OWNER_GRANT", message: `queryOwnerGrants[${index}] repeats operation '${operation}'; declare each once` });
+      }
+      queryOwnerOperations.add(operation);
     }
   }
 

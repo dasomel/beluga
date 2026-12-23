@@ -2,3 +2,6 @@ catalogGrants:
   - catalog: iceberg
     roles: [analysts]
     operations: [ExecuteQuery, AccessCatalog]
+queryOwnerGrants:
+  - roles: [admins]
+    operations: [ViewQueryOwnedBy, FilterViewQueryOwnedBy, KillQueryOwnedBy]
