@@ -13,6 +13,7 @@
 
 ### Security
 
+- **docs/tests:** `tests/53-access-trace-live.sh`가 허용 쿼리와 거부 쿼리를 하나씩 Keycloak 로그인 이벤트부터 Trino query id, OPA 결정, 게이트웨이 요청 id까지 추적하고, 연결이 하나라도 빠지면 실패한다. 로깅·보존 문서에 이를 적고 낡은 서술을 바로잡았다(Refs #9). 오프라인 fixture는 `make validate`에서 실행되며 라이브 실행은 아직이다.
 - **gitops:** Flink JobManager·TaskManager에 S3 키를 `FLINK_PROPERTIES`로 넘기지 않는다. 이미지 entrypoint가 이를 `-D`
   프로세스 인자로 바꿔 넘기고 있었다(Refs #3). 쓰는 곳이 없어진 `FLINK_S3_*` 변수도 제거했고, S3 인증은 그대로
   `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`를 쓴다. `make validate`가 `FLINK_PROPERTIES`의 비밀을 거부한다. 동기화하면

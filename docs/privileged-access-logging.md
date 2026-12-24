@@ -41,7 +41,8 @@ This document addresses criteria 2-5 as a design. Related: [`docs/audit-retentio
 | PostgreSQL authentication | `pg_hba` entry is `host ... ldap` for the three application login roles; the cluster superuser path is not declared there | [`02-cnpg.yaml:46-47`](../gitops/charts/beluga-data/templates/02-cnpg.yaml#L46-L47) |
 | APISIX gateway | Access log to `/dev/stdout`, format `$remote_addr - $remote_user [$time_local] $http_host "$request_method $beluga_log_path $server_protocol" $status $body_bytes_sent $request_time $request_id` (since #9; `$beluga_log_path` is the client's path without the query string, see 2.1.1): the request id exists only in gateway logs, no authenticated identity beyond `$remote_user`. Admin-change auditing is not established | [`apisix-gateway.yaml:70-81`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml#L70-L81) |
 | OPA (Trino authorization) | Decision logs are enabled to the console | [`opa.yaml:10-11`](../gitops/charts/beluga-platform/templates/opa.yaml#L10-L11) |
-| Keycloak (realm `beluga`) | **Corrected 2026-12-21.** The keycloak-clients Sync hook (#49 C2) turns on user events (`eventsEnabled`, `eventsExpiration` 2592000 s = 30 days) and admin events (`adminEventsEnabled`) whenever they are off; admin-event details (`adminEventsDetailsEnabled`, representations that can carry credentials) are never set and stay at the Keycloak default off. Events are stored in the Keycloak database; no event listener ships them elsewhere. The `master` realm is not reconciled (events off; out of scope, D5/D6) | [`keycloak-clients.yaml:1154-1200`](../gitops/charts/beluga-platform/templates/keycloak-clients.yaml#L1154-L1200) |
+| Keycloak (realm `beluga`) | **Corrected 2026-12-21.** The keycloak-clients Sync hook (#49 C2) turns on user events (`eventsEnabled`, `eventsExpiration` 2592000 s = 30 days) and admin events (`adminEventsEnabled`) whenever they are off; admin-event details (`adminEventsDetailsEnabled`, representations that can carry credentials) are never set and stay at the Keycloak default off. Events are stored in the Keycloak database; no event listener ships them elsewhere. The 30-day expiry applies to user events only: admin events are deleted only when the realm attribute `adminEventsExpiration` is set, and this repository does not set it (Keycloak 26.8.2 source [S8]; **not verified live**). The `master` realm is not reconciled (events off; out of scope, D5/D6) | [`keycloak-clients.yaml:1154-1200`](../gitops/charts/beluga-platform/templates/keycloak-clients.yaml#L1154-L1200) |
+| Lakekeeper (#9) | v0.15.1 (pinned in [`VERSIONS.md`](../VERSIONS.md)) emits audit events by default (`LAKEKEEPER__AUDIT__TRACING__ENABLED` defaults to `true` [S7]); the chart sets neither that variable nor `RUST_LOG`. Records are JSON lines with `"event_source": "audit"` on container stdout and contain user identities. Trino calls Lakekeeper with its own service identity, so these records do not name the person who ran a query. Seen live on the Vagrant cluster while preparing #9 | [`04-lakekeeper.yaml`](../gitops/charts/beluga-data/templates/04-lakekeeper.yaml) |
 | Trino | No event listener (`event-listener.properties`, `event-listener.config-files`) in the rendered charts | rendered `beluga-data` chart (gate INFO line) |
 | Kafka | Authorizer is OPA (`OpaAuthorizer`) or Strimzi `simple` ACL depending on values | [`03-strimzi-kafka.yaml:49`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L49), [`:51-55`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L51-L55) |
 | Other systems | Searched `gitops/` and `scripts/` (excluding the CI/release/agent/research tooling) for `audit` (case-insensitive): no match. Searched `gitops/` for `accesslog`, `slapo`, `loglevel`, `eventsEnabled`, `adminEventsEnabled`, `jboss-logging`: no match at `9f74c2b`. Since #49 C2, `eventsEnabled` and `adminEventsEnabled` match the Keycloak row above; the other terms still have no match | search on `9f74c2b`, rechecked 2026-12-21 |
@@ -177,12 +178,38 @@ Run of `tests/51-audit-logging-live.sh` (read-only) on the Vagrant cluster:
 The test reads as the CNPG `postgres` superuser through `kubectl exec psql` (the tests/33 and tests/50 path); that access is itself unaudited until D3/D5 are decided. The OPA probe writes nothing anywhere; it adds one decision log line for the synthetic user to OPA stdout.
 k3s API audit, PostgreSQL connection/statement logging and pgaudit, and the Trino event listener were not re-measured live; the gate reports them absent from the repository.
 
+### 2.5 Tracing one query across control points (#9)
+
+**With the test** (live, read-only, under a minute):
+
+```bash
+KUBECONFIG=/tmp/beluga-kubeconfig.yaml BELUGA_GATEWAY_IP=<gateway ip> bash tests/53-access-trace-live.sh
+```
+
+It logs in as `beluga-analyst`, runs one allowed (`iceberg.lake.orders`) and one denied (`iceberg.lake.customers`) `SELECT`, and prints for each the Trino query id, every OPA decision with that id and the gateway request ids, joined to one Keycloak `LOGIN` event. A missing link, a restarted pod or a rotated log fails the run. `BELUGA_GATEWAY_IP` is only needed when `*.local.beluga.internal` does not already resolve to the gateway.
+
+**By hand.** Note the start time in UTC (`T`) and take the query `id` from the client response. The raw lines below carry identities, column names and request paths: do not paste them into tickets.
+
+| Step | Where | How | Joined by |
+|---|---|---|---|
+| 1 | Client | `id` of the `POST /v1/statement` response | query id |
+| 2 | OPA | `kubectl -n iam logs deploy/opa --since-time=$T \| grep <query id>`; read `decision_id`, `input.action`, `result`, `input.context.identity`. Some decisions carry no `queryId` and cannot be attributed to a query | `input.context.queryId` |
+| 3 | APISIX | `kubectl -n platform-system logs deploy/apisix -c apisix --since-time=$T \| grep <query id>`; the last field is the gateway request id, the status precedes it. The initial `POST /v1/statement` has no query id in its path, so it is not found this way | query id in the path |
+| 4 | Keycloak | On the `postgres-main` primary, database `keycloak`, inside `BEGIN READ ONLY`: `SELECT event_time, type, client_id, session_id, error FROM event_entity WHERE session_id = '<sid>';` | `sid` claim of the access token |
+| 5 | Lakekeeper | `kubectl -n lakehouse logs deploy/lakekeeper --since-time=$T \| grep '"event_source":"audit"'` | time only; **not** attributable to the user |
+
+`sid` equals the event `session_id` for this login: in the Keycloak 26.8.2 source the password grant attaches the user session to the event ([S9]) and the access token takes the same session id ([S10]); the test also checks it. Without the token, the nearest link is the user name and time of the `LOGIN` event, which is not proof that the event belongs to the query.
+
+The test lists Lakekeeper events only between the first and last OPA or gateway evidence of its two queries (plus or minus 2 s). In a live run of a draft of this test the Trino service identity had `get_metadata` with `decision: denied` followed by `allowed` in both queries. **The cause is inferred, not confirmed**: Trino resolves a name as a view before it resolves it as a table, so Lakekeeper would refuse the lookup of a view that does not exist and then allow the table. The report prints `entity` and `failure_reason` so that this can be checked: the inference holds if the denied event names a view with `resource_not_found` or `cannot_see_resource`. Do not read such a pair as a refused user query.
+
+Limits: Trino has no event listener, so no server-side record ties the query text to the query id. The gateway request id is not forwarded to Trino. Logs on the nodes disappear on rotation or pod replacement ([audit-retention](audit-retention.md) 2.4), so trace promptly.
+
 ## 3. Gaps against the acceptance criteria
 
 | Acceptance criterion | Status | Why |
 |---|---|---|
 | Privileged access paths inventoried | **Complete** | [`privileged-access-inventory.md`](privileged-access-inventory.md) |
-| Security-relevant privileged actions generate structured records | **Not met** (partial for OPA decisions, Keycloak realm `beluga` events and the APISIX access log) | API audit off, pgaudit not loaded, no Trino event listener, no LDAP/ArgoCD/APISIX-admin audit established, `master` realm events off; Keycloak user and admin events are on for realm `beluga` (corrected 2026-12-21; stored in the Keycloak DB for 30 days); OPA decision logs and the gateway access log go to container stdout. OPA decision logs and the Keycloak events are pinned against silent regression (gate G28, live test 51) |
+| Security-relevant privileged actions generate structured records | **Not met** (partial for OPA decisions, Keycloak realm `beluga` events and the APISIX access log) | API audit off, pgaudit not loaded, no Trino event listener, no LDAP/ArgoCD/APISIX-admin audit established, `master` realm events off; Keycloak user and admin events are on for realm `beluga` (corrected 2026-12-21; stored in the Keycloak DB, user events for 30 days, admin events with no expiry set); Lakekeeper audit events, OPA decision logs and the gateway access log go to container stdout. OPA decision logs and the Keycloak events are pinned against silent regression (gate G28, live test 51) |
 | DB access logging policy documented and enforced for protected data paths | **Not met** | Not documented before this proposal; nothing enforced; "protected data paths" are not yet defined (see 4.3) |
 | Retention/review rules defined | **Not met** | No rule; no store |
 | Periodic evidence report can be generated | **Not met** | No source of records to report from; the inventory itself is static |
@@ -217,7 +244,8 @@ Without a manifest stored apart from the writer or signed, a wholesale rewrite o
 | ArgoCD | sync/delete, admin login | not researched in this pass | owner follow-up |
 | Kafka | ACL/authorization decisions | authorizer logging | not researched in this pass |
 | OPA / Trino authz | allow/deny decisions | existing decision logs (console) [`opa.yaml:10-11`] | Collect them; confirm content |
-| SeaweedFS, Lakekeeper/OpenFGA, OpenLDAP, Superset, Airflow | admin identities in the inventory | not researched in this pass | owner follow-up |
+| Lakekeeper | catalog authorization decisions | audit events to stdout, on by default (2.1) | Collect them; they name the calling service, not the Trino user |
+| SeaweedFS, OpenFGA, OpenLDAP, Superset, Airflow | admin identities in the inventory | not researched in this pass | owner follow-up |
 
 ### 4.3 Database activity policy (protected data paths)
 
@@ -254,7 +282,7 @@ Output: a deterministic report with period, UTC timestamps, per-system status, e
 | D3 | READ/WRITE auditing scope beyond `pii` tables | `pii` tables and all DDL/ROLE; widen after measuring volume |
 | D4 | Log pipeline/store (shared with certificate, time, audit-retention issues) | One shared decision; the five documents all depend on it |
 | D5 | Whether superuser access should be break-glass only | Yes for production; record each use |
-| D6 | Systems not researched here (ArgoCD, Kafka, SeaweedFS, Lakekeeper, LDAP, Superset, Airflow) | Add per-system rows after reading each official page |
+| D6 | Systems not researched here (ArgoCD, Kafka, SeaweedFS, OpenFGA, LDAP, Superset, Airflow) | Add per-system rows after reading each official page |
 
 ## 7. Follow-up implementation tasks (ordered)
 
@@ -268,7 +296,7 @@ Output: a deterministic report with period, UTC timestamps, per-system status, e
 
 ## Sources
 
-All accessed 2026-10-07.
+All accessed 2026-10-07; S7-S10 on 2026-12-24.
 
 | ID | Source |
 |---|---|
@@ -278,3 +306,7 @@ All accessed 2026-10-07.
 | S4 | CloudNativePG v1.30.0, Logging: https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.30.0/docs/src/logging.md |
 | S5 | PostgreSQL 17, Error Reporting and Logging: https://www.postgresql.org/docs/17/runtime-config-logging.html |
 | S6 | Keycloak, Server Administration Guide (auditing and events): https://www.keycloak.org/docs/latest/server_admin/#auditing-and-events |
+| S7 | Lakekeeper v0.15.1, configuration and logging: https://github.com/lakekeeper/lakekeeper/blob/v0.15.1/docs/docs/logging.md |
+| S8 | Keycloak 26.8.2, `JpaEventStoreProvider` (event expiry): https://github.com/keycloak/keycloak/blob/26.8.2/model/jpa/src/main/java/org/keycloak/events/jpa/JpaEventStoreProvider.java |
+| S9 | Keycloak 26.8.2, `AuthenticationProcessor.attachSession`: https://github.com/keycloak/keycloak/blob/26.8.2/services/src/main/java/org/keycloak/authentication/AuthenticationProcessor.java |
+| S10 | Keycloak 26.8.2, `TokenManager` (`setSessionId`): https://github.com/keycloak/keycloak/blob/26.8.2/services/src/main/java/org/keycloak/protocol/oidc/TokenManager.java |

@@ -13,6 +13,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Security
 
+- **docs/tests:** `tests/53-access-trace-live.sh` traces one allowed and one denied query from the Keycloak login event through the Trino query id, OPA decisions and gateway request ids, and fails on any missing link; the logging and retention documents now describe this and correct outdated statements (Refs #9). Offline fixtures run in `make validate`; the live run is pending.
 - **gitops:** the Flink JobManager and TaskManagers no longer get the S3 keys through `FLINK_PROPERTIES`, which the
   image entrypoint passed on as `-D` process arguments (Refs #3). The unused `FLINK_S3_*` variables are gone too; S3
   authentication stays on `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`. `make validate` rejects a secret in

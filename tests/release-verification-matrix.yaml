@@ -675,3 +675,13 @@ verifications:
     release_critical: true
     invoked_by: [run-all.sh, make test]
     note: "Static counterpart scripts/ci/check-audit-logging-controls.py runs in make validate. Not covered (documented gaps, docs/privileged-access-logging.md): master realm events (D5/D6), k3s API audit (D2), PostgreSQL connection/statement logging and pgaudit (D3), Trino event listener and any log store (D4). The probe adds one decision log line for the synthetic user to OPA stdout and writes nothing else; the organic count is not asserted because an OPA restart resets it."
+  - id: tests/53-access-trace-live.sh
+    category: security
+    scope: e2e
+    environment: live
+    requirement: "Issue #9 read-only: one allowed (iceberg.lake.orders) and one denied (iceberg.lake.customers) SELECT as beluga-analyst are each traced by Trino query id across OPA decision logs and the APISIX access log, joined to the one Keycloak LOGIN event whose session_id equals the token sid; Lakekeeper audit events are time-window context only, not linked to the user."
+    pass_criterion: "exit 0; exit 1 for any missing or unreadable link, a deny in the allowed query, no deny in the denied query, another identity on a query id, evidence outside the window, or a restarted pod or rotated log of opa, apisix or lakekeeper inside the window."
+    evidence: stdout report with ids, user, group, action, resource, result and time; no log lines, tokens, addresses or rows.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+    note: "Parsing and judging are covered offline by tests/test_access_trace.py in make validate. BELUGA_GATEWAY_IP pins *.BASE_DOMAIN to the gateway. Log retention on the nodes is rotation only, so a trace must be taken while the logs still exist."
