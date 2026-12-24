@@ -206,6 +206,8 @@ validate:
 	python3 tests/test_alerting_pipeline_contract.py
 	python3 tests/test_cnpg_backup_alerts.py
 	python3 tests/test_service_down_alerts.py
+	python3 tests/test_ca_staleness_alerts.py
+	python3 tests/test_ca_trust_freshness.py
 	python3 tests/test_alertmanager_receiver.py
 	python3 tests/test_alertmanager_portal_receiver.py
 	@echo "Checking NetworkPolicy coverage ratchet (Issue #11)..."

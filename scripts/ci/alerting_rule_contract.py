@@ -5,9 +5,14 @@ import ast
 import copy
 import fnmatch
 import re
-from pathlib import PurePosixPath
+import sys
+from pathlib import Path, PurePosixPath
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
+from ca_consumers import (CA_CONFIGMAP, CA_CONSUMERS, CA_INIT_READERS, LEAF_CONSUMERS,  # noqa: E402
+                          LEAF_EXEMPT, OPTIONAL_CA_CONSUMERS, start_selector)
 
 
 def require(ok, message):
@@ -287,6 +292,118 @@ CERTIFICATE_RULES = {
     'CertificateExpiringSoon': (
         '(certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"} > 0) - time() < 604800', '5m', 'critical'),
 }
+
+
+def not_before(namespace, name):
+    return ('certmanager_certificate_not_before_timestamp_seconds'
+            f'{{job="cert-manager",namespace="{namespace}",name="{name}"}}')
+
+
+def predates(selectors, namespace, name):
+    return f'({" or ".join(selectors)}) < on() group_left() {not_before(namespace, name)}'
+
+
+CERTIFICATE_RULES['CAConsumerStartedBeforeCA'] = (
+    predates([start_selector(*c) for c in CA_CONSUMERS], 'cert-manager', 'beluga-internal-ca'), '6h', 'warning')
+CERTIFICATE_RULES['LeafConsumerStartedBeforeCertificate'] = (
+    ' or '.join(predates([start_selector(ns, w, c)], ns, cert) for ns, w, c, cert in LEAF_CONSUMERS), '6h', 'warning')
+
+
+def references_ca(node):
+    """True when a manifest subtree reads ConfigMap beluga-internal-ca (volume, projection or env)."""
+    if isinstance(node, list):
+        return any(map(references_ca, node))
+    if not isinstance(node, dict):
+        return False
+    return any((key in ('configMap', 'configMapRef', 'configMapKeyRef') and isinstance(value, dict)
+                and value.get('name') == CA_CONFIGMAP) or references_ca(value) for key, value in node.items())
+
+
+def secret_refs(node):
+    """Secret names a manifest subtree mounts or reads (volume, projection, env)."""
+    if isinstance(node, list):
+        return set().union(*map(secret_refs, node)) if node else set()
+    if not isinstance(node, dict):
+        return set()
+    found = set()
+    for key, value in node.items():
+        if key in ('secret', 'secretRef', 'secretKeyRef') and isinstance(value, dict):
+            found.add(value.get('secretName', value.get('name')))
+        found |= secret_refs(value)
+    return found
+
+
+def validate_leaf_secrets(docs):
+    # #47: a long-running workload that mounts an internal-CA leaf needs a selector or a stated exemption.
+    issued = {(d['metadata'].get('namespace', ''), d['spec']['secretName']) for d in docs
+              if d.get('kind') == 'Certificate'
+              and d['spec'].get('issuerRef', {}).get('name') == 'beluga-internal-ca-issuer'}
+    decided = set(LEAF_EXEMPT) | {
+        (ns, d['spec']['secretName'], workload) for ns, workload, _, certificate in LEAF_CONSUMERS
+        for d in docs if d.get('kind') == 'Certificate' and d['metadata']['name'] == certificate
+        and d['metadata'].get('namespace') == ns}
+    for doc in docs:
+        if doc.get('kind') not in ('Deployment', 'StatefulSet', 'DaemonSet'):
+            continue
+        namespace, name = doc['metadata'].get('namespace', ''), doc['metadata']['name']
+        for secret in sorted(filter(None, secret_refs(doc))):
+            require((namespace, secret) not in issued or (namespace, secret, name) in decided,
+                    f'{doc["kind"]} {namespace}/{name} reads leaf Secret {secret}: add it to LEAF_CONSUMERS '
+                    'or LEAF_EXEMPT')
+
+
+def validate_ca_consumers(docs, require_optional=False):
+    # #47: the alert's list follows the rendered charts in both directions. Jobs are short-lived.
+    listed = {(ns, workload, container) for ns, workload, container in CA_CONSUMERS}
+    workloads = {}
+    for doc in docs:
+        kind = doc.get('kind')
+        if kind in ('ConfigMap', 'Job', 'CronJob') or not references_ca(doc):
+            continue
+        name = doc['metadata']['name']
+        namespace = doc['metadata'].get('namespace', '')
+        require(kind in ('Deployment', 'StatefulSet', 'DaemonSet'),
+                f'{kind} {namespace}/{name} reads {CA_CONFIGMAP}: unsupported kind, add it to the CA consumer contract')
+        spec = doc['spec']['template']['spec']
+        volumes = {v['name'] for v in spec.get('volumes', []) if references_ca(v)}
+        direct = {c['name'] for c in spec['containers']
+                  if references_ca(c) or volumes & {m['name'] for m in c.get('volumeMounts', [])}}
+        selected = {c for ns, w, c in listed if (ns, w) == (namespace, name)}
+        containers = {c['name'] for c in spec['containers']}
+        require(bool(selected) and selected <= containers and direct <= selected,
+                f'{kind} {namespace}/{name} reads {CA_CONFIGMAP} but has no selector in CAConsumerStartedBeforeCA '
+                f'for containers {sorted(direct - selected or containers)} (selected: {sorted(selected)})')
+        require(kind == 'Deployment', f'{kind} {namespace}/{name}: the selector pod pattern covers Deployments only')
+        for container in selected:
+            group, reader = (('initContainers', CA_INIT_READERS[name]) if name in CA_INIT_READERS
+                             else ('containers', container))
+            require(any(c['name'] == reader and (references_ca(c) or volumes & {
+                m['name'] for m in c.get('volumeMounts', [])}) for c in spec.get(group, [])),
+                    f'Deployment {namespace}/{name}: CA reader {group}/{reader} is missing or does not mount the CA')
+            require(group == 'containers' or container not in direct,
+                    f'Deployment {namespace}/{name}: {container} also reads the CA, so init reader {reader} is wrong')
+        workloads[(namespace, name)] = containers
+    deployments = {(d['metadata'].get('namespace', ''), d['metadata']['name']) for d in docs
+                   if d.get('kind') == 'Deployment'}
+    for namespace, workload, _ in CA_CONSUMERS:
+        if workload in OPTIONAL_CA_CONSUMERS and (namespace, workload) not in deployments and not require_optional:
+            continue
+        require((namespace, workload) in deployments, f'CA consumer {namespace}/{workload} is not rendered')
+        require((namespace, workload) in workloads,
+                f'CA consumer {namespace}/{workload} does not reference {CA_CONFIGMAP}')
+    validate_leaf_secrets(docs)
+    for namespace, workload, container, certificate in LEAF_CONSUMERS:
+        secret = [d for d in docs if d.get('kind') == 'Certificate' and d['metadata']['name'] == certificate
+                  and d['metadata'].get('namespace') == namespace]
+        found = [d for d in docs if d.get('kind') == 'Deployment' and d['metadata']['name'] == workload
+                 and d['metadata'].get('namespace') == namespace]
+        require(len(found) == 1 and len(secret) == 1, f'leaf consumer {namespace}/{workload} or '
+                f'Certificate {certificate} is not rendered')
+        spec = found[0]['spec']['template']['spec']
+        require(container in {c['name'] for c in spec['containers']} and
+                secret[0]['spec']['secretName'] in
+                {v.get('secret', {}).get('secretName') for v in spec.get('volumes', [])},
+                f'leaf consumer {namespace}/{workload}: container {container} or Secret of {certificate} not rendered')
 
 
 def validate_certificate_rules(data):
