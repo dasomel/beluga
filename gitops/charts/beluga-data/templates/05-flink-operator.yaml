@@ -220,11 +220,13 @@ spec:
             # 커넥터용 s3 클라이언트(iceberg-aws-bundle)와는 별개 클래스로더(플러그인 격리).
             - name: ENABLE_BUILT_IN_PLUGINS
               value: flink-s3-fs-hadoop-2.3.1.jar
-            # D4: HA 저장소/체크포인트의 s3a 클라이언트 자격증명. 아래 FLINK_PROPERTIES 훅은 오퍼레이터가
-            # 쓰는 기동 명령(kubernetes-jobmanager.sh)에선 도커 엔트리포인트가 적용하지 않아 무효임을
-            # 라이브로 확인(2026-11-08: s3.access-key가 설정에 로드되지 않음, JM이 NoAuthWithAWSException
-            # 으로 CrashLoop) — 그래서 s3a 기본 체인의 EnvironmentVariableCredentialsProvider가 읽는
-            # 표준 AWS_* env로 같은 Secret을 주입한다(설정 파일에 비밀이 남지 않는 이점도 있음).
+            # D4: HA 저장소/체크포인트의 s3a 클라이언트 자격증명. s3a 기본 체인의
+            # EnvironmentVariableCredentialsProvider가 읽는 표준 AWS_* env로 Secret을 주입한다.
+            # #3: FLINK_PROPERTIES에 비밀을 넣지 않는다. 오퍼레이터의 `bash -c kubernetes-*.sh` 기동에서도
+            # /docker-entrypoint.sh는 각 속성을 -D 인자로 config-parser에 넘겨 프로세스 목록에 드러내고,
+            # 그 결과는 ConfigMap으로 마운트된 읽기 전용 conf에 쓰지 못해 설정에 반영되지도 않는다
+            # (라이브 2026-11-08: s3.access-key 미로드). check-secret-argv.py가 거부한다.
+            # 비용: 이 env 제거로 JobManager·TaskManager가 한 번 재시작한다(잡은 HA 저장소에서 복구).
             - name: AWS_ACCESS_KEY_ID
               valueFrom:
                 secretKeyRef:
@@ -235,23 +237,6 @@ spec:
                 secretKeyRef:
                   name: flink-s3-credential
                   key: secret-key
-            - name: FLINK_S3_ACCESS_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: flink-s3-credential
-                  key: access-key
-            - name: FLINK_S3_SECRET_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: flink-s3-credential
-                  key: secret-key
-            # The operator CRD does not let us secretRef directly into
-            # spec.flinkConfiguration, so we feed the exact Flink S3 properties
-            # through the stock FLINK_PROPERTIES entrypoint hook at runtime.
-            - name: FLINK_PROPERTIES
-              value: |
-                s3.access-key: $(FLINK_S3_ACCESS_KEY)
-                s3.secret-key: $(FLINK_S3_SECRET_KEY)
           {{- if $kafkaTls }}
           # D-KTLS-5a (#6): the SQL jobs' Kafka sources run on the JobManager (split enumerator, admin client)
           # and the TaskManagers (readers), so both mount the cluster CA and the flink-sql password read-only

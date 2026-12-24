@@ -13,6 +13,10 @@
 
 ### Security
 
+- **gitops:** Flink JobManager·TaskManager에 S3 키를 `FLINK_PROPERTIES`로 넘기지 않는다. 이미지 entrypoint가 이를 `-D`
+  프로세스 인자로 바꿔 넘기고 있었다(Refs #3). 쓰는 곳이 없어진 `FLINK_S3_*` 변수도 제거했고, S3 인증은 그대로
+  `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`를 쓴다. `make validate`가 `FLINK_PROPERTIES`의 비밀을 거부한다. 동기화하면
+  JobManager와 TaskManager가 한 번 재시작한다(잡은 HA 저장소에서 복구). 정적·렌더 검사만 했다.
 - **`keycloak-clients`는 더 이상 스크래치 realm을 만들지 않는다** (#3). `email`, `web-origins`, `acr` client scope를
   임시 realm에서 복사해 왔고(`POST`/`DELETE /admin/realms`), 이것이 Keycloak Job 중 `beluga` realm 밖의 권한이 필요한
   유일한 단계였다. 이제 realm의 client scope 정의는 모두
@@ -25,8 +29,7 @@
   부트스트랩·Flink 제출 Job은 curl 자격증명을 stdin으로 넘기고, Flink 제출 Job은 `sed` 스크립트를 stdin으로 넘긴다.
   `01-argocd-bootstrap.sh`는 `--from-literal` 대신 `--from-file`을 쓰고, `tests/07`·`12`·`45`는 헤더를 stdin이나 파일
   디스크립터로 넘긴다. 아직 프로세스 인자에 남은 것: SeaweedFS `render-s3-identities` init 컨테이너의 S3 키(다음 계획된
-  SeaweedFS 재시작 때 처리)와 Flink JobManager·TaskManager의 S3 키(이미지 entrypoint가 `FLINK_PROPERTIES`를 `-D` 인자로
-  바꾼다). 자격증명·Secret 이름·RBAC·네트워크는 바꾸지 않았다. 동기화하면 Superset이 롤아웃된다. `make validate`가 해당
+  SeaweedFS 재시작 때 처리). 자격증명·Secret 이름·RBAC·네트워크는 바꾸지 않았다. 동기화하면 Superset이 롤아웃된다. `make validate`가 해당
   인자 형태를 거부한다(`scripts/ci/check-secret-argv.py`, 보지 못하는 범위는 그 docstring에 적었다). 정적·렌더·스텁
   검사만 했다.
 - **`scripts/credentials.sh`는 자격증명을 읽지 못하면 실패하고, `tests/45`는 더 이상 Keycloak 관리자로 로그인하지

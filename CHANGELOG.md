@@ -13,6 +13,11 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Security
 
+- **gitops:** the Flink JobManager and TaskManagers no longer get the S3 keys through `FLINK_PROPERTIES`, which the
+  image entrypoint passed on as `-D` process arguments (Refs #3). The unused `FLINK_S3_*` variables are gone too; S3
+  authentication stays on `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`. `make validate` rejects a secret in
+  `FLINK_PROPERTIES`. Syncing restarts the JobManager and TaskManagers once (jobs recover from the HA store). Static
+  and render checks only.
 - **`keycloak-clients` no longer creates a scratch realm** (#3). The `email`, `web-origins` and `acr` client scopes
   were copied from a temporary realm (`POST`/`DELETE /admin/realms`), the only Keycloak Job step that needed rights
   outside the `beluga` realm. All realm client scopes are now defined in
@@ -26,8 +31,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   in-process; the Lakekeeper bootstrap and Flink submit Jobs give curl its credentials on stdin; the Flink submit Job
   gives `sed` its script on stdin; `01-argocd-bootstrap.sh` uses `--from-file` instead of `--from-literal`; `tests/07`,
   `12` and `45` pass headers on stdin or a file descriptor. Still in process arguments: the S3 keys in the SeaweedFS
-  `render-s3-identities` init container (left for the next planned SeaweedFS restart) and in the Flink JobManager and
-  TaskManagers (the image entrypoint turns `FLINK_PROPERTIES` into `-D` arguments). No credential, Secret name, RBAC or
+  `render-s3-identities` init container (left for the next planned SeaweedFS restart). No credential, Secret name, RBAC or
   network change. Syncing rolls Superset. `make validate` rejects the listed argument shapes
   (`scripts/ci/check-secret-argv.py`, which states what it cannot see). Static, render and stub checks only.
 - **`scripts/credentials.sh` fails when it cannot read a credential, and `tests/45` no longer logs in as the Keycloak

@@ -9,7 +9,10 @@ scripts and the repository shell scripts for these shapes:
   with a secret-named variable (short flags may be combined, as in -sH), sed s-command (any
   delimiter) built from a secret-named variable, sed given a *SCRIPT variable as its expression,
   --password-style flags with any variable, kubectl --from-literal of a secret, env NAME=$VAR,
-  and Kubernetes $(SECRET_NAME) substitution in a command or args.
+  and Kubernetes $(SECRET_NAME) substitution in a command or args. In rendered workloads (FlinkDeployment pod
+templates included) it also rejects a FLINK_PROPERTIES env that takes a secret: a secretKeyRef of its own, or a
+$(NAME)/${NAME}/$NAME reference to a secret-backed or secret-named variable, directly or through another env
+value (the Flink image entrypoint turns each property into a -D argument of a child process).
 
 It is a line-based pattern check, not a shell parser. It does NOT see:
   - a secret held in a variable whose name does not say so (for -H, -d, sed, env);
@@ -49,6 +52,8 @@ COMBOS = [
     ("beluga-data", ["--set", "lakekeeper.openfga.enabled=false"]),
 ]
 SCRIPT_GLOBS = ("scripts/**/*.sh", "tests/*.sh", "csp/**/*.sh", "images/**/*.sh", "gitops/charts/*/files/**/*.sh")
+
+FLINK_RULE = "secret in FLINK_PROPERTIES (the image entrypoint passes each property on as a -D argument)"
 
 # (finding prefix, rule) -> reason. Each entry excuses exactly one finding of that resource; a second
 # one of the same rule still fails, and an entry with nothing to excuse fails as stale.
@@ -166,6 +171,46 @@ def _words(value: Any) -> list[str]:
     return [str(item) for item in value] if isinstance(value, list) else [str(value)]
 
 
+def _pod_specs(resource: dict[str, Any]) -> list[dict[str, Any]]:
+    kind, spec = resource.get("kind"), resource.get("spec") or {}
+    if kind == "Pod":
+        return [spec]
+    if kind == "CronJob":
+        return [spec.get("jobTemplate", {}).get("spec", {}).get("template", {}).get("spec") or {}]
+    if kind == "FlinkDeployment":
+        holders = [spec, spec.get("jobManager") or {}, spec.get("taskManager") or {}]
+        return [(holder.get("podTemplate") or {}).get("spec") or {} for holder in holders]
+    template = spec.get("template")
+    return [(template.get("spec") or {}) if isinstance(template, dict) else {}]
+
+
+def flink_properties_leaks(containers: list[dict[str, Any]]) -> list[str]:
+    """Names of containers whose FLINK_PROPERTIES takes a secret.
+
+    All containers share one name space on purpose: the operator merges a FlinkDeployment's pod templates, so
+    a variable declared in one template can be referenced from another.
+    """
+    env = [entry for container in containers for entry in container.get("env") or []]
+    declared = {entry.get("name") for entry in env}
+    tainted = {e.get("name") for e in env if (e.get("valueFrom") or {}).get("secretKeyRef")}
+    secret_env_from = any(s.get("secretRef") for c in containers for s in c.get("envFrom") or [])
+
+    def takes_secret(value: str) -> bool:
+        names = K8S_REF.findall(value) + VAR.findall(value)
+        return any(n in tainted or is_secret(n) or (secret_env_from and n not in declared) for n in names)
+
+    while True:
+        more = {e.get("name") for e in env if takes_secret(str(e.get("value") or ""))} - tainted
+        if not more:
+            break
+        tainted |= more
+    return [
+        str(container.get("name"))
+        for container in containers
+        if any(e.get("name") == "FLINK_PROPERTIES" and "FLINK_PROPERTIES" in tainted for e in container.get("env") or [])
+    ]
+
+
 def scan_resource(resource: dict[str, Any]) -> list[str]:
     kind = resource.get("kind")
     meta = resource.get("metadata") or {}
@@ -177,16 +222,13 @@ def scan_resource(resource: dict[str, Any]) -> list[str]:
             if key.endswith(".sh") or str(text).startswith("#!")
             for finding in scan_shell(str(text))
         ]
-    spec = resource.get("spec") or {}
-    if kind == "Pod":
-        pod = spec
-    elif kind == "CronJob":
-        pod = spec.get("jobTemplate", {}).get("spec", {}).get("template", {}).get("spec") or {}
-    else:
-        pod = (spec.get("template") or {}).get("spec") if isinstance(spec.get("template"), dict) else None
-        pod = pod or {}
-    found = []
-    for container in (pod.get("containers") or []) + (pod.get("initContainers") or []):
+    containers = [
+        container
+        for pod in _pod_specs(resource)
+        for container in (pod.get("containers") or []) + (pod.get("initContainers") or [])
+    ]
+    found = [f"{ident} container {name}: {FLINK_RULE}" for name in flink_properties_leaks(containers)]
+    for container in containers:
         argv = [_words(container.get("command")) + _words(container.get("args"))]
         hooks = list((container.get("lifecycle") or {}).values())
         hooks += [container.get(p) for p in ("livenessProbe", "readinessProbe", "startupProbe")]

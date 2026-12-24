@@ -87,6 +87,37 @@ EXPECTED_BUILTINS = {
 }
 
 
+def _scope(name, consent, mapper):
+    return {"name": name, "protocol": "openid-connect",
+            "attributes": {"include.in.token.scope": "true", "display.on.consent.screen": consent},
+            "protocolMappers": [mapper]}
+
+
+def _tokens(claim, **extra):
+    return {**extra, "claim.name": claim, "id.token.claim": "true", "access.token.claim": "true",
+            "userinfo.token.claim": "true"}
+
+
+# Beluga's own scopes: a change here changes issued tokens, so it has to be made on purpose.
+EXPECTED_BELUGA = {
+    # Superset (AUTH_ROLES_MAPPING) and Grafana (role_attribute_path) match bare names: full.path stays false.
+    # beluga-manager has its own full-path mapper and drops this scope; Trino takes groups from LDAP.
+    "groups": _scope("groups", "true", _mapper("groups", "oidc-group-membership-mapper",
+                                                _tokens("groups", **{"full.path": "false"}))),
+    # Lakekeeper checks this audience in the access token (see ConsumerContract).
+    "lakekeeper": _scope("lakekeeper", "false", _mapper(
+        "lakekeeper audience", "oidc-audience-mapper",
+        {"included.client.audience": "lakekeeper", "id.token.claim": "false", "access.token.claim": "true"})),
+    # No reader in this repository; pinned as the published token shape.
+    "roles": _scope("roles", "true", _mapper("realm roles", "oidc-usermodel-realm-role-mapper",
+                                             _tokens("roles", multivalued="true"))),
+    # The user identity for Trino, Lakekeeper, Superset, Grafana, OpenMetadata and the Manager.
+    "profile": _scope("profile", "true", _mapper(
+        "username", "oidc-usermodel-property-mapper",
+        _tokens("preferred_username", **{"user.attribute": "username", "jsonType.label": "String"}))),
+}
+
+
 def render(chart, profile="default", query_history=False):
     command = ["helm", "template", str(ROOT / "gitops/charts" / chart)]
     if profile != "default":
@@ -275,6 +306,38 @@ class SharedDefinitions(unittest.TestCase):
                 for mapper in stored["protocolMappers"]:
                     del mapper["id"]
                 self.assertEqual(stored, next(s for s in definitions if s["name"] == name), f"{profile} {name}")
+
+
+class ConsumerContract(unittest.TestCase):
+    def test_beluga_definitions_are_pinned(self):
+        by_name = {s["name"]: s for s in json.loads(DEFINITIONS.read_text())}
+        self.assertEqual({n: by_name[n] for n in EXPECTED_BELUGA}, EXPECTED_BELUGA)
+
+    def test_realm_default_scopes(self):
+        # A client created without its own list gets these: `email` is requested by Superset, Grafana and
+        # Airflow; `lakekeeper` must stay out, or every such client would get the Lakekeeper audience.
+        for profile in ("default", "full", "kakao"):
+            _, realm = job_and_realm(render("beluga-platform", profile))
+            self.assertEqual(realm["defaultDefaultClientScopes"], REQUIRED, profile)
+
+    def test_claims_match_what_the_consumers_are_configured_to_read(self):
+        docs = render("beluga-data", "full")
+        rendered = yaml.safe_dump(docs, width=10_000)
+        audiences = [e["value"] for d in docs if d["kind"] == "Deployment"
+                     for c in d["spec"]["template"]["spec"]["containers"] for e in c.get("env", [])
+                     if e["name"] == "LAKEKEEPER__OPENID_AUDIENCE"]
+        by_name = {s["name"]: s for s in json.loads(DEFINITIONS.read_text())}
+        mappers = {n: by_name[n]["protocolMappers"][0]["config"] for n in EXPECTED_BELUGA}
+        self.assertEqual(audiences, [mappers["lakekeeper"]["included.client.audience"]])
+        self.assertIn("iceberg.rest-catalog.oauth2.scope=lakekeeper", rendered)
+        username = mappers["profile"]["claim.name"]
+        self.assertIn(f"http-server.authentication.oauth2.principal-field={username}", rendered)
+        grafana = (ROOT / "gitops/charts/beluga-platform/files/observability/grafana.ini").read_text()
+        self.assertIn(f"login_attribute_path = {username}\n", grafana)
+        groups = mappers["groups"]["claim.name"]
+        self.assertIn(f"contains({groups}[*], 'admins')", grafana)
+        superset = (ROOT / "gitops/charts/beluga-data/templates/08-superset.yaml").read_text()
+        self.assertIn(f'"role_keys": me.get("{groups}", [])', superset)
 
 
 class Reconcile(unittest.TestCase):
