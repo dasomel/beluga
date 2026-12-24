@@ -11,8 +11,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts/ci'))
+sys.path.insert(0, str(ROOT / 'scripts/common'))
 from alerting_rule_contract import (live_selectors, validate_memory_inhibition, validate_rule_inputs,
-                                    validate_service_workloads)
+                                    validate_ca_consumers, validate_service_workloads)
 
 SPEC = importlib.util.spec_from_file_location('alerting_checker', ROOT / 'scripts/ci/check-alerting-pipeline.py')
 CHECKER = importlib.util.module_from_spec(SPEC)
@@ -124,6 +125,83 @@ class AlertingPipelineContractTest(unittest.TestCase):
             self.validate()
         self.data['certificates.yml'] = yaml.safe_dump(original)
         self.validate()
+
+    def test_ca_staleness_rule_drift_rejected(self):
+        # #47: every listed consumer is in the expression, compared with not_before of the right certificate.
+        original = yaml.safe_load(self.data['certificates.yml'])
+        rules = {r['alert']: r for r in original['groups'][0]['rules']}
+        ca, leaf = rules['CAConsumerStartedBeforeCA'], rules['LeafConsumerStartedBeforeCertificate']
+        for alert, field, value in (
+                ('CAConsumerStartedBeforeCA', 'expr', ca['expr'].replace('not_before', 'not_after')),
+                ('CAConsumerStartedBeforeCA', 'expr', ca['expr'].replace('name="beluga-internal-ca"', 'name="x"')),
+                ('CAConsumerStartedBeforeCA', 'expr', ca['expr'].replace('superset', 'supersett')),
+                ('CAConsumerStartedBeforeCA', 'for', '5m'),
+                ('LeafConsumerStartedBeforeCertificate', 'expr', leaf['expr'].replace('<', '>')),
+                ('LeafConsumerStartedBeforeCertificate', 'labels', {'severity': 'info'})):
+            with self.subTest(alert=alert, field=field, value=value):
+                bad = copy.deepcopy(original)
+                next(r for r in bad['groups'][0]['rules'] if r['alert'] == alert)[field] = value
+                self.data['certificates.yml'] = yaml.safe_dump(bad)
+                with self.assertRaises(ValueError):
+                    self.validate()
+
+    def test_ca_consumers_follow_the_rendered_charts(self):
+        # #47: a workload that mounts the CA ConfigMap without a selector in the alert fails.
+        validate_ca_consumers(self.docs)
+        env = {**os.environ, 'KUBECONFIG': os.devnull}
+        full = []
+        for chart in ('beluga-platform', 'beluga-data'):
+            text = subprocess.check_output(
+                ['helm', 'template', chart, str(ROOT / 'gitops/charts' / chart),
+                 '-f', str(ROOT / 'gitops/values/sso.yaml'),
+                 '-f', str(ROOT / 'gitops/values/profile-full.yaml')], text=True, env=env)
+            full.extend(d for d in yaml.safe_load_all(text) if d)
+        validate_ca_consumers(full, require_optional=True)
+
+        def get(docs, kind, name):
+            return next(d for d in docs if d['kind'] == kind and d['metadata']['name'] == name)
+
+        def rejected(mutate, message):
+            bad = copy.deepcopy(full)
+            mutate(bad)
+            with self.assertRaisesRegex(ValueError, message):
+                validate_ca_consumers(bad, require_optional=True)
+
+        def add(docs, kind, source='superset'):
+            extra = copy.deepcopy(get(full, 'Deployment', source))
+            extra['kind'] = kind
+            extra['metadata']['name'] = 'new-client'
+            docs.append(extra)
+
+        def env_ref(docs):
+            container = get(docs, 'Deployment', 'opa')['spec']['template']['spec']['containers'][0]
+            container['env'] = [{'name': 'CA', 'valueFrom': {'configMapKeyRef': {
+                'name': 'beluga-internal-ca', 'key': 'ca.crt'}}}]
+
+        def projected(docs):
+            spec = get(docs, 'Deployment', 'opa')['spec']['template']['spec']
+            spec.setdefault('volumes', []).append(
+                {'name': 'p', 'projected': {'sources': [{'configMap': {'name': 'beluga-internal-ca'}}]}})
+
+        def second_mount(docs):
+            spec = get(docs, 'Deployment', 'keycloak')['spec']['template']['spec']
+            spec['containers'].append({'name': 'sidecar', 'volumeMounts': [{'name': 'internal-ca', 'mountPath': '/c'}]})
+
+        for kind in ('Deployment', 'StatefulSet', 'DaemonSet'):
+            rejected(lambda d, k=kind: add(d, k), 'new-client.*no selector')
+        rejected(lambda d: add(d, 'FlinkDeployment'), 'new-client.*unsupported kind')
+        rejected(env_ref, 'opa.*no selector')
+        rejected(projected, 'opa.*no selector')
+        rejected(second_mount, "keycloak.*no selector.*'sidecar'")
+        rejected(lambda d: d.remove(get(d, 'Deployment', 'grafana')), 'grafana.*not rendered')
+        rejected(lambda d: d.remove(get(d, 'Deployment', 'openmetadata')), 'openmetadata.*not rendered')
+        rejected(lambda d: get(d, 'Deployment', 'superset')['spec']['template']['spec'].pop('volumes'),
+                 'superset.*does not reference')
+        rejected(lambda d: d.remove(get(d, 'Deployment', 'openldap')), 'openldap.*not rendered')
+        # Jobs are short-lived and need no selector.
+        jobs = copy.deepcopy(full)
+        add(jobs, 'Job')
+        validate_ca_consumers(jobs, require_optional=True)
 
     def test_cnpg_rule_and_scrape_filter_drift_rejected(self):
         # D-ALERT-37 (#5): windows, the 26h bound, the value-0 guard, the per-cluster absent() and the

@@ -13,6 +13,10 @@
 
 ### Security
 
+- **CA 갱신 후 남는 오래된 내부 CA 신뢰를 알림과 점검으로 잡는다** (Refs #47). 기동 시 CA를 읽는 소비자(리프는 OpenLDAP)의
+  컨테이너가 현재 인증서보다 오래되면 vmalert 규칙 두 개가 발생하고, 새 읽기 전용 `tests/52-ca-trust-freshness.sh`가
+  `argocd-cm`을 포함한 모든 CA 사본을 cert-manager Secret과 비교한다. 갱신 후 순서는 `docs/certificate-lifecycle-ko.md` 3.2에 있다.
+  갱신은 실제로 수행한 적이 없다.
 - **`keycloak-clients`는 더 이상 스크래치 realm을 만들지 않는다** (#3). `email`, `web-origins`, `acr` client scope를
   임시 realm에서 복사해 왔고(`POST`/`DELETE /admin/realms`), 이것이 Keycloak Job 중 `beluga` realm 밖의 권한이 필요한
   유일한 단계였다. 이제 realm의 client scope 정의는 모두

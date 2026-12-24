@@ -175,6 +175,11 @@ def check():
             'certmanager_certificate_ready_status{job="cert-manager",condition="True"}',
             'certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"}',
             'certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"}',
+            # #47: the start-before-issuance alerts stay silent without these; the CA and leaf consumers not
+            # already listed for D-ALERT-38 below.
+            'certmanager_certificate_not_before_timestamp_seconds{job="cert-manager",namespace="cert-manager",name="beluga-internal-ca"}',
+            'certmanager_certificate_not_before_timestamp_seconds{job="cert-manager",namespace="iam",name="openldap-tls"}',
+            'container_start_time_seconds{job="kubelet-resource",namespace="platform-system",container="grafana",pod=~"grafana-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}',
             # D-ALERT-36 (#14): one info series per ArgoCD Application; no Application name is required.
             'argocd_app_info{job="argocd-application-controller"}',
             # D-ALERT-37 (#5): exported by every CNPG instance with the plugin; a failed timestamp of 0 means never.
@@ -208,6 +213,8 @@ def check():
         # selector contract only; presence cannot be required on a healthy cluster.
         event_series = (
             'kubelet_evictions{job="kubelet"}',
+            # #47: rendered only with openmetadata.enabled; the static checker matches it to the full profile.
+            'container_start_time_seconds{job="kubelet-resource",namespace="governance",container="openmetadata",pod=~"openmetadata-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}',
             # D-ALERT-36: present only while an Application is not Synced or is Degraded/Missing/Unknown.
             'argocd_app_info{job="argocd-application-controller",sync_status!="Synced"}',
             'argocd_app_info{job="argocd-application-controller",health_status=~"Degraded|Missing|Unknown"}',
@@ -255,7 +262,7 @@ def check():
         groups = get(va, '/api/v1/rules')['data']['groups']
         require({g['name'] for g in groups} == {'storage', 'cdc-wal', 'pipeline', 'certificates', 'cnpg', 'services'}, 'rule groups missing')
         rules = [r for g in groups for r in g['rules']]
-        require(len(rules) == 50, 'expected 50 rules')
+        require(len(rules) == 52, 'expected 52 rules')
         for rule in rules:
             require(rule.get('health') == 'ok' and not rule.get('lastError'), 'rule evaluation error')
             # BEGIN ALERT_TIMESTAMP

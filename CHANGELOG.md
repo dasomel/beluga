@@ -13,6 +13,10 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Security
 
+- **Stale internal CA trust after a renewal is now alerted and checkable** (Refs #47). Two vmalert rules fire when a
+  start-up CA consumer, or OpenLDAP with its leaf, runs a container older than the current certificate; the new read-only
+  `tests/52-ca-trust-freshness.sh` compares every CA copy, including `argocd-cm`, with the cert-manager Secret. The
+  refresh order is in `docs/certificate-lifecycle.md` 3.2. No renewal was exercised.
 - **`keycloak-clients` no longer creates a scratch realm** (#3). The `email`, `web-origins` and `acr` client scopes
   were copied from a temporary realm (`POST`/`DELETE /admin/realms`), the only Keycloak Job step that needed rights
   outside the `beluga` realm. All realm client scopes are now defined in

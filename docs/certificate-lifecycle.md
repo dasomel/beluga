@@ -158,20 +158,46 @@ condition; check the issuer (`kubectl get clusterissuer beluga-internal-ca-issue
 - **Leaf certificates are unchanged** (default `Always`): consumers trust the CA, not a leaf key.
 
 **Still required before the old CA certificate expires.** Renewal does not extend the copies clients already hold. cert-manager
-renews 2920h (about 122 days) before the old `notAfter`; inside that window:
+renews 2920h (about 122 days) before the old `notAfter`. Inside that window, **in this order**:
 
-1. An ArgoCD sync of `beluga-platform` must run, so the Sync hook rewrites ConfigMap `beluga-internal-ca` (in `iam`, `analytics`,
-   `orchestration`, `lakehouse`, `platform-system`, `governance`). The renewal itself triggers no sync.
-2. Consumers that read the CA at start (including init containers that build a truststore) must be restarted afterwards.
-3. Consumers that take `ca.crt` from a leaf Secret (OpenLDAP, Kafka OAuth trust) get the new CA certificate when that leaf is next
-   issued, and may also need a restart.
+1. **ConfigMaps.** Sync `beluga-platform` in ArgoCD, so the Sync hook rewrites ConfigMap `beluga-internal-ca` (in `iam`,
+   `analytics`, `orchestration`, `lakehouse`, `platform-system`, `governance`). The renewal itself triggers no sync.
+2. **ArgoCD.** `argocd-cm` `oidc.config` carries its own copy (`rootCA`), written only by
+   [`01-argocd-bootstrap.sh`](../scripts/gitops/01-argocd-bootstrap.sh). Run
+   `scripts/gitops/01-argocd-bootstrap.sh --argocd-oidc-only` with the same profile and `BASE_DOMAIN` settings as the
+   install; it reads `ca.crt` from `beluga-internal-ca-secret` and restarts `argocd-server`.
+3. **Consumers.** Restart every Deployment that reads the CA at start: `iam/keycloak`, `platform-system/apisix`,
+   `platform-system/grafana`, `platform-system/manager-domain-api`, `lakehouse/lakekeeper`,
+   `orchestration/airflow-webserver`, `analytics/superset`, `analytics/trino-coordinator`, and `governance/openmetadata`
+   where enabled. Restarting before step 1 loads the old CA again. Job and DAG pods read the ConfigMap on each run.
+4. **Check.** Run `tests/52-ca-trust-freshness.sh` (read-only). It compares the Secret's CA with every ConfigMap copy and
+   with `argocd-cm`, and requires each consumer pod to be newer than the CA's `notBefore`. It cannot tell that a pod
+   created after the renewal but before step 1 loaded the old CA.
+
+Consumers that take `ca.crt` from a leaf Secret (OpenLDAP, Kafka OAuth trust) get the new CA certificate when that leaf
+is next issued, and may also need a restart. tests/52 does not check them.
 
 After the old certificate expires, any trust store still holding only it rejects the chain, even though the key is the same.
-**Alerts do not cover this.** `CertificateExpiringSoon` and `CertificateRenewalOverdue` (3.1) watch the Certificate's current state:
-they fire for the CA only if its renewal fails. After a successful renewal nothing watches the old CA certificate's expiry, stale
-ConfigMaps, or consumers that were not restarted. No alert is added by this change.
 
-**No live renewal has been performed**: this is source reading, a local OpenSSL check and static render checks.
+**Alerts (2026-12-24, #47).** `CertificateExpiringSoon` and `CertificateRenewalOverdue` (3.1) fire for the CA only if its
+renewal fails. Two more rules in `rules/certificates.yml` (severity warning, `for` 6h) watch what happens after a success:
+
+| Alert | Fires when a running container started before |
+|---|---|
+| `CAConsumerStartedBeforeCA` | the `notBefore` of `beluga-internal-ca` (the consumers of step 3) |
+| `LeafConsumerStartedBeforeCertificate` | the `notBefore` of its own leaf (`iam/openldap`; fires after **every** leaf renewal, 2160h/720h, until it is restarted) |
+
+The list and how each consumer reads the CA are in [`ca_consumers.py`](../scripts/common/ca_consumers.py).
+`check-alerting-pipeline.py` fails when a chart workload references the ConfigMap without a selector, and `tests/31`
+requires samples for the selectors of default-rendered consumers and both `not_before` series (not for `openmetadata`,
+which is only checked statically). Not listed: the APISIX gateway leaf (pushed at run time by `ApisixTls`), Keycloak (no
+server TLS), the Trino coordinator keystore (start-up-only reading is not provable from this repository), ArgoCD (tests/52
+checks its copy), CNPG and Strimzi certificates, and Kafka OAuth trust.
+**Blind spots of the alerts:** an in-place container restart moves the start time but does not rebuild a truststore made
+by an init container (Trino, Superset, Airflow, OpenMetadata); a pod restarted before step 1 looks fresh; and they do not
+read ConfigMap content. tests/52 covers pod age and content. Alerts load only after merge and ArgoCD sync.
+
+**No live renewal has been performed**: this is source reading, a local OpenSSL check, rule unit tests and static checks.
 
 ## 4. Proposal (all items Proposed)
 

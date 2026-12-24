@@ -46,3 +46,41 @@ groups:
       summary: Certificate {{ $labels.namespace }}/{{ $labels.name }} expires in under 7 days
       description: notAfter is {{ $value }}s away (<7d) and renewal has not replaced it. Clients will fail TLS at expiry. Fix the issuer, then cmctl renew {{ $labels.name }} -n {{ $labels.namespace }} and verify the consumer reloaded the Secret.
       runbook_url: https://github.com/dasomel/beluga/blob/main/docs/certificate-lifecycle.md
+  # #47: a renewal does not reach a process that read the CA or its leaf at start-up. The list and how each
+  # consumer reads the CA are in scripts/common/ca_consumers.py; check-alerting-pipeline.py fails when a chart
+  # workload references ConfigMap beluga-internal-ca without a selector here, and tests/31 requires every
+  # selector of a rendered consumer (and both not_before series) to return samples. `for` 6h leaves time to
+  # run the procedure (both windows are 30 days or more) and survives the reset on a vmalert restart.
+  # Blind spots: an in-place container restart moves the start time without rebuilding an init-container
+  # truststore, and a pod restarted before the ConfigMap was refreshed keeps the old CA. tests/52 covers both
+  # the pod age and the ConfigMap content.
+  - alert: CAConsumerStartedBeforeCA
+    expr: >-
+      (container_start_time_seconds{job="kubelet-resource",namespace="iam",container="keycloak",pod=~"keycloak-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}
+      or container_start_time_seconds{job="kubelet-resource",namespace="platform-system",container="apisix",pod=~"apisix-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}
+      or container_start_time_seconds{job="kubelet-resource",namespace="platform-system",container="grafana",pod=~"grafana-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}
+      or container_start_time_seconds{job="kubelet-resource",namespace="platform-system",container="domain-api",pod=~"manager-domain-api-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}
+      or container_start_time_seconds{job="kubelet-resource",namespace="lakehouse",container="lakekeeper",pod=~"lakekeeper-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}
+      or container_start_time_seconds{job="kubelet-resource",namespace="orchestration",container="airflow",pod=~"airflow-webserver-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}
+      or container_start_time_seconds{job="kubelet-resource",namespace="analytics",container="superset",pod=~"superset-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}
+      or container_start_time_seconds{job="kubelet-resource",namespace="analytics",container="trino",pod=~"trino-coordinator-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}
+      or container_start_time_seconds{job="kubelet-resource",namespace="governance",container="openmetadata",pod=~"openmetadata-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"})
+      < on() group_left() certmanager_certificate_not_before_timestamp_seconds{job="cert-manager",namespace="cert-manager",name="beluga-internal-ca"}
+    for: 6h
+    labels:
+      severity: warning
+    annotations:
+      summary: '{{ $labels.namespace }}/{{ $labels.pod }} started before the current internal CA was issued'
+      description: 'Container {{ $labels.container }} reads ConfigMap beluga-internal-ca only at start-up and may trust only the previous CA certificate. Refresh the ConfigMaps (ArgoCD sync of beluga-platform), run scripts/gitops/01-argocd-bootstrap.sh --argocd-oidc-only, restart the owning Deployment, then run tests/52-ca-trust-freshness.sh (certificate-lifecycle.md 3.2).'
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/certificate-lifecycle.md
+  - alert: LeafConsumerStartedBeforeCertificate
+    expr: >-
+      (container_start_time_seconds{job="kubelet-resource",namespace="iam",container="openldap",pod=~"openldap-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"})
+      < on() group_left() certmanager_certificate_not_before_timestamp_seconds{job="cert-manager",namespace="iam",name="openldap-tls"}
+    for: 6h
+    labels:
+      severity: warning
+    annotations:
+      summary: '{{ $labels.namespace }}/{{ $labels.pod }} started before its current TLS certificate was issued'
+      description: 'Container {{ $labels.container }} loads its certificate only at start-up and may still serve the previous one until that expires. Restart the owning Deployment (kubectl -n {{ $labels.namespace }} rollout restart deployment/openldap), then check the served notBefore.'
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/certificate-lifecycle.md
