@@ -13,6 +13,10 @@
 
 ### Security
 
+- **CA 갱신 후 남는 오래된 내부 CA 신뢰를 알림과 점검으로 잡는다** (Refs #47). 기동 시 CA를 읽는 소비자(리프는 OpenLDAP)의
+  컨테이너가 현재 인증서보다 오래되면 vmalert 규칙 두 개가 발생하고, 새 읽기 전용 `tests/52-ca-trust-freshness.sh`가
+  `argocd-cm`을 포함한 모든 CA 사본을 cert-manager Secret과 비교한다. 갱신 후 순서는 `docs/certificate-lifecycle-ko.md` 3.2에 있다.
+  갱신은 실제로 수행한 적이 없다.
 - **gitops:** Flink JobManager·TaskManager에 S3 키를 `FLINK_PROPERTIES`로 넘기지 않는다. 이미지 entrypoint가 이를 `-D`
   프로세스 인자로 바꿔 넘기고 있었다(Refs #3). 쓰는 곳이 없어진 `FLINK_S3_*` 변수도 제거했고, S3 인증은 그대로
   `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`를 쓴다. `make validate`가 `FLINK_PROPERTIES`의 비밀을 거부한다. 동기화하면

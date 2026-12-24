@@ -16,7 +16,7 @@ from pathlib import Path
 import yaml
 
 from alerting_network_contract import follower_targets, self_test_network, validate_network
-from alerting_rule_contract import (CORE_SERVICES, expected_alertmanager_config, live_selectors, validate_memory_inhibition,
+from alerting_rule_contract import (CORE_SERVICES, expected_alertmanager_config, live_selectors, validate_ca_consumers, validate_memory_inhibition,
                                     validate_receiver_wiring, validate_restart_owners, validate_rule_inputs,
                                     validate_service_workloads, validate_wiring)
 
@@ -37,6 +37,7 @@ METRICS = {
     # D-ALERT-35 (#47): cert-manager v1.21.1 controller metrics, measured live 2026-12-08.
     'certmanager_certificate_ready_status', 'certmanager_certificate_renewal_timestamp_seconds',
     'certmanager_certificate_not_after_timestamp_seconds',
+    'certmanager_certificate_not_before_timestamp_seconds',
     # D-ALERT-36 (#14): ArgoCD v3.5.0 application controller info metric, measured live 2026-12-21.
     'argocd_app_info',
     # D-ALERT-37 (#5): CNPG exporter and Barman Cloud Plugin v0.16.0, measured live 2026-12-22.
@@ -49,7 +50,8 @@ FUNCTIONS = {'vector', 'time', 'absent', 'absent_over_time', 'count_over_time', 
 OPERATORS = {'and', 'or', 'unless', 'bool'}
 FLINK_ALERTS = {'FlinkNoRunningJobs', 'FlinkJobManagerRestarting', 'FlinkCheckpointsStalled', 'FlinkCheckpointsFailing',
                 'FlinkJobMissing'}
-CERT_ALERTS = {'CertificateNotReady', 'CertificateRenewalOverdue', 'CertificateExpiringSoon'}
+CERT_ALERTS = {'CertificateNotReady', 'CertificateRenewalOverdue', 'CertificateExpiringSoon',
+               'CAConsumerStartedBeforeCA', 'LeafConsumerStartedBeforeCertificate'}
 ARGOCD_ALERTS = {'ArgoCDAppOutOfSync', 'ArgoCDAppUnhealthy'}
 CNPG_ALERTS = {'CNPGDatabaseDown', 'CNPGBackupMetricsMissing', 'CNPGBackupFailed', 'CNPGBackupStale',
                'CNPGBackupNeverSucceeded'}
@@ -204,6 +206,7 @@ def validate(docs, expected_config):
     validate_rule_inputs(data, selectors, jobs)
     validate_restart_owners(docs, data)
     validate_service_workloads(docs)
+    validate_ca_consumers(docs)
     role = find(docs, 'ClusterRole', 'victoria-metrics-scraper', '')
     require(role['rules'] == [dict(apiGroups=[''], resources=['nodes'], verbs=['list', 'watch']),
                               dict(apiGroups=[''], resources=['nodes/metrics'], verbs=['get'])], 'RBAC scope drift')

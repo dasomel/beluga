@@ -148,20 +148,47 @@
 - **리프 인증서는 변경 없음**(기본값 `Always`): 소비자는 리프 키가 아니라 CA를 신뢰합니다.
 
 **이전 CA 인증서 만료 전에 여전히 필요한 일.** 갱신은 클라이언트가 이미 가진 사본의 기간을 늘리지 않습니다. cert-manager는 이전
-`notAfter`의 2920h(약 122일) 전에 갱신하며, 그 기간 안에 다음이 필요합니다.
+`notAfter`의 2920h(약 122일) 전에 갱신합니다. 그 기간 안에 **다음 순서로** 진행합니다.
 
-1. `beluga-platform`의 ArgoCD 동기화가 실행되어 Sync 훅이 ConfigMap `beluga-internal-ca`(`iam`, `analytics`, `orchestration`,
-   `lakehouse`, `platform-system`, `governance`)를 다시 써야 합니다. 갱신 자체는 동기화를 일으키지 않습니다.
-2. CA를 기동 시 읽는 소비자(truststore를 만드는 init 컨테이너 포함)는 그 뒤 재시작해야 합니다.
-3. 리프 Secret의 `ca.crt`를 쓰는 소비자(OpenLDAP, Kafka OAuth 신뢰)는 해당 리프가 다음에 발급될 때 새 CA 인증서를 받으며, 재시작이
-   필요할 수 있습니다.
+1. **ConfigMap.** ArgoCD에서 `beluga-platform`을 동기화해 Sync 훅이 ConfigMap `beluga-internal-ca`(`iam`, `analytics`,
+   `orchestration`, `lakehouse`, `platform-system`, `governance`)를 다시 쓰게 합니다. 갱신 자체는 동기화를 일으키지 않습니다.
+2. **ArgoCD.** `argocd-cm`의 `oidc.config`는 자체 사본(`rootCA`)을 가지며
+   [`01-argocd-bootstrap.sh`](../scripts/gitops/01-argocd-bootstrap.sh)만 씁니다. 설치 때와 같은 프로파일·`BASE_DOMAIN` 설정으로
+   `scripts/gitops/01-argocd-bootstrap.sh --argocd-oidc-only`를 실행합니다. `beluga-internal-ca-secret`의 `ca.crt`를 읽고
+   `argocd-server`를 재시작합니다.
+3. **소비자.** CA를 기동 시 읽는 Deployment를 모두 재시작합니다: `iam/keycloak`, `platform-system/apisix`,
+   `platform-system/grafana`, `platform-system/manager-domain-api`, `lakehouse/lakekeeper`,
+   `orchestration/airflow-webserver`, `analytics/superset`, `analytics/trino-coordinator`, 그리고 활성화한 경우
+   `governance/openmetadata`. 1단계 전에 재시작하면 이전 CA를 다시 읽습니다. Job·DAG 파드는 실행마다 ConfigMap을 읽습니다.
+4. **확인.** `tests/52-ca-trust-freshness.sh`(읽기 전용)를 실행합니다. Secret의 CA를 모든 ConfigMap 사본 및 `argocd-cm`과 비교하고,
+   소비자 파드에서 CA를 읽는 컨테이너(truststore를 만드는 init 컨테이너, 없으면 주 컨테이너)가 CA의 `notBefore` 이후에
+   시작했는지 확인합니다(같은 초는 오래된 것으로 봅니다). 파드 나이는 쓰지 않습니다. 신규 설치에서는 파드가 CA보다 먼저 생겨
+   ConfigMap을 기다릴 수 있습니다. 갱신 후 1단계 전에 시작한 컨테이너가 이전 CA를 읽었는지는 알 수 없습니다.
+
+리프 Secret의 `ca.crt`를 쓰는 소비자(OpenLDAP, Kafka OAuth 신뢰)는 해당 리프가 다음에 발급될 때 새 CA 인증서를 받으며, 재시작이
+필요할 수 있습니다. tests/52는 이를 검사하지 않습니다.
 
 이전 인증서가 만료되면, 키가 같아도 그 인증서만 가진 신뢰 저장소는 체인을 거부합니다.
-**알림은 이를 다루지 않습니다.** `CertificateExpiringSoon`과 `CertificateRenewalOverdue`(3.1)는 Certificate의 현재 상태를 보므로, CA에
-대해서는 갱신이 실패할 때만 발생합니다. 갱신에 성공한 뒤에는 이전 CA 인증서의 만료, 오래된 ConfigMap, 재시작하지 않은 소비자를
-감시하는 것이 없습니다. 이 변경은 알림을 추가하지 않습니다.
 
-**라이브 갱신은 수행한 적이 없습니다.** 근거는 소스 확인, 로컬 OpenSSL 확인, 정적 렌더 검사입니다.
+**알림 (2026-12-24, #47).** `CertificateExpiringSoon`과 `CertificateRenewalOverdue`(3.1)는 CA 갱신이 실패할 때만 발생합니다.
+갱신 성공 이후는 `rules/certificates.yml`의 규칙 두 개(severity warning, `for` 6h)가 봅니다.
+
+| 알림 | 실행 중인 컨테이너가 아래 시각보다 먼저 시작했으면 발생 |
+|---|---|
+| `CAConsumerStartedBeforeCA` | `beluga-internal-ca`의 `notBefore`(3단계의 소비자) |
+| `LeafConsumerStartedBeforeCertificate` | 자기 리프의 `notBefore`(`iam/openldap`. 리프가 갱신될 **때마다**(2160h/720h) 재시작 전까지 발생) |
+
+목록과 각 소비자가 CA를 읽는 방식은 [`ca_consumers.py`](../scripts/common/ca_consumers.py)에 있습니다. 차트 워크로드가 ConfigMap을
+참조하는데 셀렉터가 없으면 `check-alerting-pipeline.py`가 실패하고, `tests/31`은 기본 렌더 소비자의 셀렉터와 두 `not_before` 시계열에
+샘플이 있어야 합니다(`openmetadata`는 정적 검사만). 목록에서 뺀 것: APISIX 게이트웨이 리프(`ApisixTls`가 실행 중에 밀어 넣음),
+Keycloak(서버 TLS 없음), Trino 코디네이터 keystore(기동 시에만 읽는다는 것을 이 저장소로 증명할 수 없음), ArgoCD(사본은 tests/52가
+검사), CNPG·Strimzi 인증서, Kafka OAuth 신뢰.
+**알림의 사각지대:** 컨테이너만 재시작하면 시작 시각은 바뀌지만 init 컨테이너가 만든 truststore(Trino, Superset, Airflow,
+OpenMetadata)는 다시 만들어지지 않습니다. 1단계 전에 재시작한 파드는 새것으로 보입니다. ConfigMap 내용은 읽지 않습니다. 메트릭 공백이나
+vmalert 재시작은 6h 타이머를 초기화합니다. CA를 읽는 컨테이너의 시작 시각과 내용은 tests/52가 봅니다. init 컨테이너가 만든
+emptyDir로만 CA를 쓰는 사이드카는 둘 다 탐지하지 못합니다(현재 없음). 알림은 머지와 ArgoCD 동기화 이후에만 로드됩니다.
+
+**라이브 갱신은 수행한 적이 없습니다.** 근거는 소스 확인, 로컬 OpenSSL 확인, 규칙 단위 테스트, 정적 검사입니다.
 
 ## 4. 제안 (모든 항목은 제안)
 

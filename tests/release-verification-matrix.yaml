@@ -675,3 +675,13 @@ verifications:
     release_critical: true
     invoked_by: [run-all.sh, make test]
     note: "Static counterpart scripts/ci/check-audit-logging-controls.py runs in make validate. Not covered (documented gaps, docs/privileged-access-logging.md): master realm events (D5/D6), k3s API audit (D2), PostgreSQL connection/statement logging and pgaudit (D3), Trino event listener and any log store (D4). The probe adds one decision log line for the synthetic user to OPA stdout and writes nothing else; the organic count is not asserted because an OPA restart resets it."
+  - id: tests/52-ca-trust-freshness.sh
+    category: security
+    scope: security
+    environment: live
+    requirement: "Issue #47 read-only: every ConfigMap beluga-internal-ca and argocd-cm oidc.config rootCA hold the CA that is in Secret cert-manager/beluga-internal-ca-secret (tls.crt and ca.crt only, never tls.key), and in every long-running CA consumer pod the container that reads the CA (init truststore builder or main container) started after that CA's notBefore."
+    pass_criterion: "exit 0; exit 1 on a stale, missing or unreadable Secret, ConfigMap or consumer pod, naming the object and the expected and actual fingerprint. openmetadata SKIPs only when its Deployment does not exist."
+    evidence: stdout transcript with one PASS, SKIP or FAIL line per object.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+    note: "Static counterpart: tests/test_ca_trust_freshness.py (stub kubectl) in make validate. It does not see a pod restarted after the renewal but before the ConfigMap refresh once the ConfigMap is current again, and no CA renewal has been exercised."

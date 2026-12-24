@@ -13,6 +13,10 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Security
 
+- **Stale internal CA trust after a renewal is now alerted and checkable** (Refs #47). Two vmalert rules fire when a
+  start-up CA consumer, or OpenLDAP with its leaf, runs a container older than the current certificate; the new read-only
+  `tests/52-ca-trust-freshness.sh` compares every CA copy, including `argocd-cm`, with the cert-manager Secret. The
+  refresh order is in `docs/certificate-lifecycle.md` 3.2. No renewal was exercised.
 - **gitops:** the Flink JobManager and TaskManagers no longer get the S3 keys through `FLINK_PROPERTIES`, which the
   image entrypoint passed on as `-D` process arguments (Refs #3). The unused `FLINK_S3_*` variables are gone too; S3
   authentication stays on `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`. `make validate` rejects a secret in
