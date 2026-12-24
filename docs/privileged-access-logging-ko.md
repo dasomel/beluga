@@ -199,7 +199,7 @@ KUBECONFIG=/tmp/beluga-kubeconfig.yaml BELUGA_GATEWAY_IP=<게이트웨이 IP> ba
 
 이 로그인에서 `sid`는 이벤트의 `session_id`와 같다. Keycloak 26.8.2 소스에서 password grant는 사용자 세션을 이벤트에 붙이고([S9]) access token은 같은 세션 id를 쓴다([S10]). 테스트도 이를 검사한다. 토큰이 없으면 `LOGIN` 이벤트의 사용자 이름과 시각이 가장 가까운 단서이지만, 그 이벤트가 해당 쿼리의 것이라는 증명은 아니다.
 
-테스트는 두 쿼리의 첫 OPA/게이트웨이 증거부터 마지막 증거까지(±2초)의 Lakekeeper 이벤트만 나열한다. 이 테스트 초안의 라이브 실행에서 Trino 서비스 신원은 두 쿼리 모두에서 `get_metadata`가 `decision: denied` 다음에 `allowed`로 나왔다. **원인은 추정이며 확인하지 않았다**: Trino는 이름을 테이블보다 먼저 뷰로 찾으므로, Lakekeeper가 존재하지 않는 뷰 조회를 거부한 뒤 테이블 조회를 허용했을 수 있다. 보고서가 `entity`와 `failure_reason`을 출력하므로 확인할 수 있다. 거부 이벤트가 뷰를 가리키고 `resource_not_found` 또는 `cannot_see_resource`이면 추정이 맞다. 이런 쌍을 사용자 쿼리가 거부된 것으로 읽으면 안 된다.
+테스트는 두 쿼리의 첫 OPA/게이트웨이 증거부터 마지막 증거까지(±2초)의 Lakekeeper 이벤트만 나열한다. 두 쿼리 모두에서 Trino 서비스 신원은 `view:<테이블 이름>`에 대한 `get_metadata`가 `decision: denied`, `failure_reason: resource_not_found`로 나오고, 이어서 테이블 검사가 `allowed`로 나온다. **라이브에서 확인**(Vagrant 클러스터, 2026-12-24, 커밋 `46613a27`): Trino는 이름을 먼저 뷰로 찾고 그런 뷰는 없다. 권한 문제가 아니므로 이 쌍을 사용자 쿼리가 거부된 것으로 읽으면 안 된다.
 
 한계: Trino에 이벤트 리스너가 없어 쿼리 문장과 query id를 묶는 서버 측 기록이 없다. 게이트웨이 요청 id는 Trino로 전달되지 않는다. 노드의 로그는 로테이션이나 파드 교체로 사라지므로([audit-retention](audit-retention-ko.md) 2.4) 바로 추적한다.
 

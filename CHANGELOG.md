@@ -13,7 +13,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Security
 
-- **docs/tests:** `tests/53-access-trace-live.sh` traces one allowed and one denied query from the Keycloak login event through the Trino query id, OPA decisions and gateway request ids, and fails on any missing link; the logging and retention documents now describe this and correct outdated statements (Refs #9). Offline fixtures run in `make validate`; the live run is pending.
+- **docs/tests:** `tests/53-access-trace-live.sh` traces one allowed and one denied query from the Keycloak login event through the Trino query id, OPA decisions and gateway request ids, and fails on any missing link; the logging and retention documents now describe this and correct outdated statements (Refs #9). Offline fixtures run in `make validate`; the live run passed on the Vagrant cluster at `46613a27`.
 - **Stale internal CA trust after a renewal is now alerted and checkable** (Refs #47). Two vmalert rules fire when a
   start-up CA consumer, or OpenLDAP with its leaf, runs a container older than the current certificate; the new read-only
   `tests/52-ca-trust-freshness.sh` compares every CA copy, including `argocd-cm`, with the cert-manager Secret. The
