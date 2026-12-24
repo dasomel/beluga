@@ -4,6 +4,7 @@
 Needs the vmalert-tool of the pinned vmalert release (VMALERT_TOOL=/path or on PATH); without it the test
 is skipped, and only the static contract (check-alerting-pipeline.py, test_alerting_pipeline_contract.py)
 covers these rules. Annotations are stripped from a temporary copy of the rule file.
+A gap in either metric (scrape failure, vmalert restart) resets the 6h `for` timer.
 """
 import os
 from pathlib import Path
@@ -119,4 +120,6 @@ class CaStalenessAlertTests(unittest.TestCase):
 
 
 if __name__ == '__main__':
+    if not TOOL:
+        print('SKIP: vmalert-tool not available (set VMALERT_TOOL); alert behaviour not evaluated', file=sys.stderr)
     unittest.main()

@@ -679,7 +679,7 @@ verifications:
     category: security
     scope: security
     environment: live
-    requirement: "Issue #47 read-only: every ConfigMap beluga-internal-ca and argocd-cm oidc.config rootCA hold the CA that is in Secret cert-manager/beluga-internal-ca-secret (tls.crt and ca.crt only, never tls.key), and every long-running CA consumer pod was created after that CA's notBefore."
+    requirement: "Issue #47 read-only: every ConfigMap beluga-internal-ca and argocd-cm oidc.config rootCA hold the CA that is in Secret cert-manager/beluga-internal-ca-secret (tls.crt and ca.crt only, never tls.key), and in every long-running CA consumer pod the container that reads the CA (init truststore builder or main container) started after that CA's notBefore."
     pass_criterion: "exit 0; exit 1 on a stale, missing or unreadable Secret, ConfigMap or consumer pod, naming the object and the expected and actual fingerprint. openmetadata SKIPs only when its Deployment does not exist."
     evidence: stdout transcript with one PASS, SKIP or FAIL line per object.
     release_critical: true

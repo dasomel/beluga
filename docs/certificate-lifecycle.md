@@ -171,8 +171,10 @@ renews 2920h (about 122 days) before the old `notAfter`. Inside that window, **i
    `orchestration/airflow-webserver`, `analytics/superset`, `analytics/trino-coordinator`, and `governance/openmetadata`
    where enabled. Restarting before step 1 loads the old CA again. Job and DAG pods read the ConfigMap on each run.
 4. **Check.** Run `tests/52-ca-trust-freshness.sh` (read-only). It compares the Secret's CA with every ConfigMap copy and
-   with `argocd-cm`, and requires each consumer pod to be newer than the CA's `notBefore`. It cannot tell that a pod
-   created after the renewal but before step 1 loaded the old CA.
+   with `argocd-cm`, and requires the container that reads the CA in each consumer pod (the init container that builds
+   the truststore, otherwise the main container) to have started after the CA's `notBefore` (the same second counts as
+   stale). Pod age is not used: on a clean install a pod can exist before the CA and wait for the ConfigMap. It cannot
+   tell that a container started after the renewal but before step 1 loaded the old CA.
 
 Consumers that take `ca.crt` from a leaf Secret (OpenLDAP, Kafka OAuth trust) get the new CA certificate when that leaf
 is next issued, and may also need a restart. tests/52 does not check them.
@@ -194,8 +196,10 @@ which is only checked statically). Not listed: the APISIX gateway leaf (pushed a
 server TLS), the Trino coordinator keystore (start-up-only reading is not provable from this repository), ArgoCD (tests/52
 checks its copy), CNPG and Strimzi certificates, and Kafka OAuth trust.
 **Blind spots of the alerts:** an in-place container restart moves the start time but does not rebuild a truststore made
-by an init container (Trino, Superset, Airflow, OpenMetadata); a pod restarted before step 1 looks fresh; and they do not
-read ConfigMap content. tests/52 covers pod age and content. Alerts load only after merge and ArgoCD sync.
+by an init container (Trino, Superset, Airflow, OpenMetadata); a pod restarted before step 1 looks fresh; they do not
+read ConfigMap content; and a metric gap or vmalert restart resets the 6h timer. tests/52 covers the reading
+container's start time and the content. Neither detects a sidecar that uses the CA only through an init-built
+emptyDir (none today). Alerts load only after merge and ArgoCD sync.
 
 **No live renewal has been performed**: this is source reading, a local OpenSSL check, rule unit tests and static checks.
 

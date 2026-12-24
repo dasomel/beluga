@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""#47: does every trust store source hold the current internal CA, and are consumer pods newer than it?
+"""#47: does every trust store source hold the current internal CA, and did each consumer read it after issuance?
+
+A consumer is judged by the start time of the container that reads the CA (the init container that builds its
+truststore, or the main container), not by pod age: a pod may be created before the CA and wait for the
+ConfigMap. Kubernetes times are whole seconds; a start in the same second as notBefore counts as stale, since
+the ConfigMap cannot have been written by then.
 
 Read-only (kubectl get), stdlib plus the openssl CLI for public certificates. Only tls.crt and ca.crt of
 the CA Secret are requested by jsonpath; tls.key is never read. Every unreadable, missing or unparsable
@@ -16,7 +21,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'common'))
-from ca_consumers import (CA_CONFIGMAP, CA_CONFIGMAP_NAMESPACES, CA_CONSUMERS,  # noqa: E402
+from ca_consumers import (CA_CONFIGMAP, CA_CONFIGMAP_NAMESPACES, CA_CONSUMERS, CA_INIT_READERS,  # noqa: E402
                           OPTIONAL_CA_CONSUMERS, pod_regex)
 
 SECRET = 'beluga-internal-ca-secret'
@@ -103,7 +108,30 @@ def check_argocd(expected, failures):
     holds(name, '\n'.join(line.strip() for line in block[1].splitlines()), expected, failures)
 
 
-def check_pods(namespace, workload, expected, issued, failures):
+def reader_start(pod, container, init_reader):
+    """(container name, start time) of the container that read the CA; ValueError when it cannot be told."""
+    field, name = (('initContainerStatuses', init_reader) if init_reader else ('containerStatuses', container))
+    statuses = [c for c in pod.get('status', {}).get(field) or [] if c.get('name') == name]
+    if not statuses:
+        raise ValueError(f'container {name}: no status in {field}')
+    state = statuses[0].get('state') or {}
+    current = state.get('running')
+    if current is None and init_reader and state.get('terminated', {}).get('exitCode', 0) == 0:
+        current = state.get('terminated')
+    if current is None:
+        raise ValueError(f'container {name}: not started or not successfully completed (state '
+                         f'{",".join(state) or "empty"})')
+    started = current.get('startedAt')
+    if not started:
+        raise ValueError(f'container {name}: no startedAt')
+    try:
+        stamp = datetime.datetime.strptime(started, '%Y-%m-%dT%H:%M:%SZ')
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f'container {name}: unparsable startedAt {started!r}') from exc
+    return name, stamp.replace(tzinfo=datetime.timezone.utc)
+
+
+def check_pods(namespace, workload, container, expected, issued, failures):
     target = f'{namespace}/{workload}'
     if workload in OPTIONAL_CA_CONSUMERS and not kubectl(
             '-n', namespace, 'get', 'deployment', workload, '--ignore-not-found', '-o', 'name').strip():
@@ -116,13 +144,16 @@ def check_pods(namespace, workload, expected, issued, failures):
         failures.append(f'Deployment {target}: no live pod, cannot judge which CA it loaded (expected {expected})')
     for pod in pods:
         name = f'Pod {namespace}/{pod["metadata"]["name"]}'
-        created = pod['metadata']['creationTimestamp']
-        stamp = datetime.datetime.strptime(created, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc)
-        if stamp < issued:
-            failures.append(f'{name}: created {created}, before the CA {expected} was issued '
-                            f'({issued:%Y-%m-%dT%H:%M:%SZ}); restart Deployment {workload}')
+        try:
+            reader, started = reader_start(pod, container, CA_INIT_READERS.get(workload))
+        except ValueError as exc:
+            failures.append(f'{name}: {exc}; cannot judge which CA it loaded (expected {expected})')
+            continue
+        if started <= issued:
+            failures.append(f'{name}: container {reader} started {started:%Y-%m-%dT%H:%M:%SZ}, not after the CA '
+                            f'{expected} was issued ({issued:%Y-%m-%dT%H:%M:%SZ}); restart Deployment {workload}')
         else:
-            print(f'PASS {name}: created {created}, after the CA was issued')
+            print(f'PASS {name}: container {reader} started {started:%Y-%m-%dT%H:%M:%SZ}, after the CA was issued')
 
 
 def main():
@@ -135,8 +166,8 @@ def main():
     print(f'current CA {expected}, notBefore {issued:%Y-%m-%dT%H:%M:%SZ}')
     checks = [('ConfigMap copies', lambda: check_configmaps(expected, failures)),
               ('ConfigMap argocd/argocd-cm', lambda: check_argocd(expected, failures))]
-    checks += [(f'Deployment {ns}/{w}', lambda ns=ns, w=w: check_pods(ns, w, expected, issued, failures))
-               for ns, w, _ in CA_CONSUMERS]
+    checks += [(f'Deployment {ns}/{w}', lambda ns=ns, w=w, c=c: check_pods(ns, w, c, expected, issued, failures))
+               for ns, w, c in CA_CONSUMERS]
     for label, run in checks:
         try:
             run()

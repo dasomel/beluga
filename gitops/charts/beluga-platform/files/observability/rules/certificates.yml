@@ -50,10 +50,11 @@ groups:
   # consumer reads the CA are in scripts/common/ca_consumers.py; check-alerting-pipeline.py fails when a chart
   # workload references ConfigMap beluga-internal-ca without a selector here, and tests/31 requires every
   # selector of a rendered consumer (and both not_before series) to return samples. `for` 6h leaves time to
-  # run the procedure (both windows are 30 days or more) and survives the reset on a vmalert restart.
+  # run the procedure (both windows are 30 days or more). A gap in either metric or a vmalert restart resets
+  # the timer.
   # Blind spots: an in-place container restart moves the start time without rebuilding an init-container
-  # truststore, and a pod restarted before the ConfigMap was refreshed keeps the old CA. tests/52 covers both
-  # the pod age and the ConfigMap content.
+  # truststore, and a pod restarted before the ConfigMap was refreshed keeps the old CA. tests/52 covers the
+  # start time of the reading (init) container and the ConfigMap content.
   - alert: CAConsumerStartedBeforeCA
     expr: >-
       (container_start_time_seconds{job="kubelet-resource",namespace="iam",container="keycloak",pod=~"keycloak-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}

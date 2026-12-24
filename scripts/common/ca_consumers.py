@@ -29,6 +29,15 @@ CA_CONSUMERS = (
     ('analytics', 'trino-coordinator', 'trino'),
     ('governance', 'openmetadata', 'openmetadata'),
 )
+# Which container READS the CA: the init container below, or else the selected main container itself.
+# tests/52 judges that container's start time; check-alerting-pipeline.py requires it to mount the CA.
+# Not detected: a sidecar that uses the CA only through an init-built emptyDir (none today).
+CA_INIT_READERS = {
+    'airflow-webserver': 'build-ca-bundle',
+    'superset': 'build-ca-bundle',
+    'trino-coordinator': 'build-truststore',
+    'openmetadata': 'build-truststore',
+}
 # Deployments a default install does not render.
 OPTIONAL_CA_CONSUMERS = ('openmetadata',)
 
@@ -38,6 +47,11 @@ OPTIONAL_CA_CONSUMERS = ('openmetadata',)
 # Trino coordinator keystore (start-up-only reading is not provable from this repository).
 LEAF_CONSUMERS = (
     ('iam', 'openldap', 'openldap', 'openldap-tls'),
+)
+
+# (namespace, Secret, workload) that mount a leaf issued by the internal CA and need no alert selector.
+LEAF_EXEMPT = (
+    ('analytics', 'trino-coordinator-tls-secret', 'trino-coordinator'),  # start-up-only reading not provable
 )
 
 # Namespaces the Sync hook internal-ca-distribution writes the ConfigMap to.

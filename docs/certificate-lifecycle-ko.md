@@ -161,7 +161,9 @@
    `orchestration/airflow-webserver`, `analytics/superset`, `analytics/trino-coordinator`, 그리고 활성화한 경우
    `governance/openmetadata`. 1단계 전에 재시작하면 이전 CA를 다시 읽습니다. Job·DAG 파드는 실행마다 ConfigMap을 읽습니다.
 4. **확인.** `tests/52-ca-trust-freshness.sh`(읽기 전용)를 실행합니다. Secret의 CA를 모든 ConfigMap 사본 및 `argocd-cm`과 비교하고,
-   소비자 파드가 CA의 `notBefore`보다 새것인지 확인합니다. 갱신 후 1단계 전에 생성된 파드가 이전 CA를 읽었는지는 알 수 없습니다.
+   소비자 파드에서 CA를 읽는 컨테이너(truststore를 만드는 init 컨테이너, 없으면 주 컨테이너)가 CA의 `notBefore` 이후에
+   시작했는지 확인합니다(같은 초는 오래된 것으로 봅니다). 파드 나이는 쓰지 않습니다. 신규 설치에서는 파드가 CA보다 먼저 생겨
+   ConfigMap을 기다릴 수 있습니다. 갱신 후 1단계 전에 시작한 컨테이너가 이전 CA를 읽었는지는 알 수 없습니다.
 
 리프 Secret의 `ca.crt`를 쓰는 소비자(OpenLDAP, Kafka OAuth 신뢰)는 해당 리프가 다음에 발급될 때 새 CA 인증서를 받으며, 재시작이
 필요할 수 있습니다. tests/52는 이를 검사하지 않습니다.
@@ -182,8 +184,9 @@
 Keycloak(서버 TLS 없음), Trino 코디네이터 keystore(기동 시에만 읽는다는 것을 이 저장소로 증명할 수 없음), ArgoCD(사본은 tests/52가
 검사), CNPG·Strimzi 인증서, Kafka OAuth 신뢰.
 **알림의 사각지대:** 컨테이너만 재시작하면 시작 시각은 바뀌지만 init 컨테이너가 만든 truststore(Trino, Superset, Airflow,
-OpenMetadata)는 다시 만들어지지 않습니다. 1단계 전에 재시작한 파드는 새것으로 보입니다. ConfigMap 내용은 읽지 않습니다. 파드 나이와
-내용은 tests/52가 봅니다. 알림은 머지와 ArgoCD 동기화 이후에만 로드됩니다.
+OpenMetadata)는 다시 만들어지지 않습니다. 1단계 전에 재시작한 파드는 새것으로 보입니다. ConfigMap 내용은 읽지 않습니다. 메트릭 공백이나
+vmalert 재시작은 6h 타이머를 초기화합니다. CA를 읽는 컨테이너의 시작 시각과 내용은 tests/52가 봅니다. init 컨테이너가 만든
+emptyDir로만 CA를 쓰는 사이드카는 둘 다 탐지하지 못합니다(현재 없음). 알림은 머지와 ArgoCD 동기화 이후에만 로드됩니다.
 
 **라이브 갱신은 수행한 적이 없습니다.** 근거는 소스 확인, 로컬 OpenSSL 확인, 규칙 단위 테스트, 정적 검사입니다.
 

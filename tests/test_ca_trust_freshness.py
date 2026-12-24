@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """#47: tests/52-ca-trust-freshness.sh against a stubbed kubectl and throwaway certificates. No cluster."""
 import base64
+import datetime
 import json
 import os
 from pathlib import Path
@@ -13,10 +14,11 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts/common'))
-from ca_consumers import CA_CONFIGMAP_NAMESPACES, CA_CONSUMERS  # noqa: E402
+from ca_consumers import CA_CONFIGMAP_NAMESPACES, CA_CONSUMERS, CA_INIT_READERS  # noqa: E402
 
 SCRIPT = ROOT / 'tests/52-ca-trust-freshness.sh'
 AFTER, BEFORE = '2099-01-01T00:00:00Z', '2000-01-01T00:00:00Z'
+CONTAINERS = {w: c for _, w, c in CA_CONSUMERS}
 
 STUB = textwrap.dedent('''\
     #!/usr/bin/env python3
@@ -58,9 +60,24 @@ def copies(cas):
                                  for ns, ca in cas.items()]})
 
 
-def pod_list(*entries):
-    return json.dumps({'items': [{'metadata': {'name': name, 'creationTimestamp': created},
-                                  'status': {'phase': phase}} for name, created, phase in entries]})
+def pod(workload, reader=AFTER, main=None, created=BEFORE, phase='Running', name=None):
+    """A consumer pod. Created before the CA by default, as on a clean install; `reader` is when the container
+    that reads the CA started (None: not started yet). `main` defaults to `reader` for direct readers."""
+    def state(kind, stamp):
+        return {kind: {'startedAt': stamp}} if stamp else {'waiting': {'reason': 'PodInitializing'}}
+    container = CONTAINERS[workload]
+    status = {'phase': phase}
+    if workload in CA_INIT_READERS:
+        status['initContainerStatuses'] = [{'name': CA_INIT_READERS[workload],
+                                            'state': state('terminated', reader)}]
+        main = main or AFTER
+    status['containerStatuses'] = [{'name': container, 'state': state('running', main or reader)}]
+    return {'metadata': {'name': name or f'{workload}-bcdfg24567-bcdfg', 'creationTimestamp': created},
+            'status': status}
+
+
+def pod_list(*items):
+    return json.dumps({'items': list(items)})
 
 
 def oidc(ca):
@@ -86,9 +103,8 @@ class CaTrustFreshnessTest(unittest.TestCase):
                  COPIES: copies({ns: self.ca for ns in CA_CONFIGMAP_NAMESPACES}), ARGOCD: oidc(self.ca),
                  OPTIONAL: ''}
         for namespace in {c[0] for c in CA_CONSUMERS}:
-            state[pods(namespace)] = pod_list(*[
-                (f'{w}-bcdfg24567-bcdfg', AFTER, 'Running') for ns, w, _ in CA_CONSUMERS
-                if ns == namespace and w != 'openmetadata'])
+            state[pods(namespace)] = pod_list(*[pod(w) for ns, w, _ in CA_CONSUMERS
+                                                if ns == namespace and w != 'openmetadata'])
         return state
 
     def run_check(self, state):
@@ -155,27 +171,62 @@ class CaTrustFreshnessTest(unittest.TestCase):
         self.fails(lambda s: s.update({SECRET % 'ca\\.crt': ''}), 'ca.crt')
         self.fails(lambda s: s.update({SECRET % 'ca\\.crt': other}), 'ca.crt', self.fingerprint(self.other))
 
-    def test_consumer_pod_created_before_the_ca(self):
-        stale = pod_list(('superset-bcdfg24567-bcdfg', BEFORE, 'Running'),
-                         ('trino-coordinator-bcdfg24567-bcdfg', AFTER, 'Running'))
-        self.fails(lambda s: s.update({pods('analytics'): stale}), 'Pod analytics/superset-bcdfg24567-bcdfg',
-                   BEFORE, self.fingerprint(self.ca))
+    def analytics(self, superset=None, trino=None):
+        return lambda s: s.update({pods('analytics'): pod_list(superset or pod('superset'),
+                                                               trino or pod('trino-coordinator'))})
+
+    def test_clean_install_passes_when_the_reader_started_after_the_ca(self):
+        # Every pod in state() was created before the CA and started its reader afterwards.
+        state = self.state()
+        code, output = self.run_check(state)
+        self.assertEqual(code, 0, output)
+        self.assertIn('PASS Pod iam/keycloak-bcdfg24567-bcdfg', output)
+
+    def test_direct_reader_started_before_the_ca_fails(self):
+        stale = pod_list(pod('keycloak', reader=BEFORE, created=AFTER), pod('openmetadata'))
+        state = self.state()
+        items = [p for p in json.loads(state[pods('iam')])['items'] if not p['metadata']['name'].startswith('keycloak')]
+        items += json.loads(stale)['items'][:1]
+        self.fails(lambda s: s.update({pods('iam'): pod_list(*items)}), 'Pod iam/keycloak-bcdfg24567-bcdfg',
+                   'container keycloak', BEFORE, self.fingerprint(self.ca))
+
+    def test_init_reader_started_before_fails_although_the_main_container_restarted_later(self):
+        self.fails(self.analytics(superset=pod('superset', reader=BEFORE, main=AFTER, created=AFTER)),
+                   'Pod analytics/superset-bcdfg24567-bcdfg', 'build-ca-bundle', BEFORE, self.fingerprint(self.ca))
+
+    def test_start_in_the_same_second_as_the_issuance_is_stale(self):
+        out = subprocess.run(['openssl', 'x509', '-noout', '-startdate'], input=self.ca, check=True,
+                             capture_output=True, text=True).stdout.strip().split('=', 1)[1]
+        stamp = datetime.datetime.strptime(out, '%b %d %H:%M:%S %Y GMT').strftime('%Y-%m-%dT%H:%M:%SZ')
+        self.fails(self.analytics(superset=pod('superset', reader=stamp)), 'build-ca-bundle', stamp)
+
+    def test_reader_without_a_usable_start_time_fails(self):
+        self.fails(self.analytics(superset=pod('superset', reader=None)), 'build-ca-bundle', 'not started')
+        self.fails(self.analytics(superset=pod('superset', reader='yesterday')), 'build-ca-bundle', 'unparsable')
+        broken = pod('superset')
+        broken['status']['initContainerStatuses'][0]['state'] = {'terminated': {}}
+        self.fails(self.analytics(superset=broken), 'build-ca-bundle', 'no startedAt')
+        absent = pod('superset')
+        del absent['status']['initContainerStatuses']
+        self.fails(self.analytics(superset=absent), 'build-ca-bundle', 'no status')
+        stopped = pod('superset')
+        stopped['status']['initContainerStatuses'][0]['state'] = {
+            'waiting': {}}
+        stopped['status']['initContainerStatuses'][0]['lastState'] = {'terminated': {'startedAt': AFTER}}
+        self.fails(self.analytics(superset=stopped), 'build-ca-bundle', 'not started')
 
     def test_consumer_pods_missing_or_unreadable(self):
-        only_job = pod_list(('superset-init-abcde', AFTER, 'Running'),
-                            ('trino-coordinator-bcdfg24567-bcdfg', AFTER, 'Running'))
+        only_job = pod_list(pod('superset', name='superset-init-abcde'), pod('trino-coordinator'))
         self.fails(lambda s: s.update({pods('analytics'): only_job}), 'analytics/superset', 'no')
-        finished = pod_list(('superset-bcdfg24567-bcdfg', AFTER, 'Failed'),
-                            ('trino-coordinator-bcdfg24567-bcdfg', AFTER, 'Running'))
-        self.fails(lambda s: s.update({pods('analytics'): finished}), 'analytics/superset')
+        self.fails(self.analytics(superset=pod('superset', phase='Failed')), 'analytics/superset')
         self.fails(lambda s: s.pop(pods('iam')), 'iam')
         self.fails(lambda s: s.pop(OPTIONAL), 'openmetadata')
 
     def test_enabled_openmetadata_is_checked(self):
         def enable(state):
             state[OPTIONAL] = 'deployment.apps/openmetadata\n'
-            state[pods('governance')] = pod_list(('openmetadata-bcdfg24567-bcdfg', BEFORE, 'Running'))
-        self.fails(enable, 'Pod governance/openmetadata-bcdfg24567-bcdfg')
+            state[pods('governance')] = pod_list(pod('openmetadata', reader=BEFORE))
+        self.fails(enable, 'Pod governance/openmetadata-bcdfg24567-bcdfg', 'build-truststore')
 
     def test_namespace_list_matches_the_distribution_hook(self):
         template = (ROOT / 'gitops/charts/beluga-platform/templates/internal-ca-distribution.yaml').read_text()

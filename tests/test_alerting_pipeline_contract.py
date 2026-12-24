@@ -198,6 +198,35 @@ class AlertingPipelineContractTest(unittest.TestCase):
         rejected(lambda d: get(d, 'Deployment', 'superset')['spec']['template']['spec'].pop('volumes'),
                  'superset.*does not reference')
         rejected(lambda d: d.remove(get(d, 'Deployment', 'openldap')), 'openldap.*not rendered')
+        # The declared CA reader must be the container (or init container) that mounts the CA in the render.
+        def pod_spec(docs, name):
+            return get(docs, 'Deployment', name)['spec']['template']['spec']
+
+        rejected(lambda d: next(c for c in pod_spec(d, 'superset')['initContainers']
+                                if c['name'] == 'build-ca-bundle').update(name='renamed'),
+                 'superset.*reader initContainers/build-ca-bundle')
+        rejected(lambda d: next(c for c in pod_spec(d, 'trino-coordinator')['initContainers']
+                                if c['name'] == 'build-truststore').update(volumeMounts=[]),
+                 'trino-coordinator.*reader initContainers/build-truststore')
+        rejected(lambda d: pod_spec(d, 'keycloak')['containers'][0].update(
+            volumeMounts=[m for m in pod_spec(d, 'keycloak')['containers'][0]['volumeMounts']
+                          if m['name'] != 'internal-ca']), 'keycloak.*reader containers/keycloak')
+        rejected(lambda d: pod_spec(d, 'superset')['containers'][0].setdefault('volumeMounts', []).append(
+            {'name': 'internal-ca', 'mountPath': '/c'}), 'superset.*also reads')
+
+        # A new Deployment that mounts a leaf Secret issued by cert-manager needs a decision.
+        def leaf_copy(docs):
+            extra = copy.deepcopy(get(full, 'Deployment', 'openldap'))
+            extra['metadata']['name'] = 'new-server'
+            docs.append(extra)
+
+        def projected_leaf(docs):
+            pod_spec(docs, 'opa').setdefault('volumes', []).append(
+                {'name': 'p', 'projected': {'sources': [{'secret': {'name': 'apisix-gateway-tls-secret'}}]}})
+            get(docs, 'Deployment', 'opa')['metadata']['namespace'] = 'platform-system'
+
+        rejected(leaf_copy, 'new-server.*openldap-tls-secret')
+        rejected(projected_leaf, 'opa.*apisix-gateway-tls-secret')
         # Jobs are short-lived and need no selector.
         jobs = copy.deepcopy(full)
         add(jobs, 'Job')
