@@ -15,7 +15,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 CHART = ROOT / "gitops/charts/beluga-data"
-DEFERS = re.compile(r"""deferrable["']?\]?\s*[=:]\s*(?!False\b)|\.defer\(|start_from_trigger|\btriggers\b|BaseTrigger"""
+DEFERS = re.compile(r"""deferrable["']?\]?\s*[=:](?!\s*False\b)|\.defer\(|start_from_trigger|\btriggers\b|BaseTrigger"""
                     r"""|AsyncCallback|AssetWatcher|\w+(?:Sensor|Operator)Async\b""")
 
 
@@ -58,7 +58,7 @@ class AirflowTriggererTests(unittest.TestCase):
                      "start_from_trigger = True", "from airflow.providers.standard.triggers import temporal",
                      "DeadlineAlert(callback=AsyncCallback(f))", "AssetWatcher(name='w', trigger=t)"):
             self.assertIsNotNone(DEFERS.search(text), text)
-        for text in ("X(deferrable=False)", "{'deferrable': False}", "trigger_rule='all_done'"):
+        for text in ("X(deferrable=False)", "X(deferrable = False)", "{'deferrable': False}", "trigger_rule='all_done'"):
             self.assertIsNone(DEFERS.search(text), text)
 
 
