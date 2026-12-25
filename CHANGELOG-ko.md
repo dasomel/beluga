@@ -103,6 +103,10 @@
 
 ### Changed
 
+- **orch:** Airflow가 triggerer를 기본으로 띄우지 않는다(`airflow.triggererEnabled: false`). 제공하는 DAG는 deferrable
+  연산자를 쓰지 않는데, 두 프로세스가 메모리 요청의 두 배 이상을 쓰는 컨테이너에서 약 480MiB를 차지했다. 꺼진 상태에서
+  DAG가 defer하면 `make validate`가 실패한다. Airflow UI는 triggerer를 항상 unhealthy로
+  표시하며 이는 정상이다. 동기화하면 Airflow 파드가 한 번 재시작한다.
 - **CI `validate`가 검사를 병렬로 실행한다**. 새 `make validate-parallel`을 쓴다. 검사 목록은 여전히 `validate` 레시피
   하나뿐이다. 실행기는 이 목록을 make에서 기록해 `VALIDATE_JOBS`개씩(기본: CPU 수, 최대 4) 동시에 돌리고, 첫 실패에서 멈추지
   않고 모든 실패를 나열하며, 기록이 부족하면 실패한다. 이미지 핀 게이트는 바뀌지 않은 텍스트를 테스트 케이스마다 다시

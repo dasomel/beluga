@@ -190,6 +190,12 @@ airflow:
   # single airflow container from 1.4 GiB to its 2 GiB limit and an OOMKill in about 7 h. 4 is enough for the shipped
   # DAGs. Cost: at most 4 tasks run at once. Escape hatch: raise it together with the memory limit.
   parallelism: 4
+  # D-AIRFLOW-MEM-2: the triggerer only runs deferrable operators and no shipped DAG has one, yet its two processes hold
+  # about 480 MiB (D-AIRFLOW-MEM-1) of a container that uses more than twice its memory request. Off by default.
+  # Cost: a deferred task hangs until its trigger timeout (if any), and the Airflow UI and health API always report the
+  # triggerer as unhealthy/down. Escape hatch: set true before adding a deferrable operator
+  # (tests/test_airflow_triggerer.py fails until then).
+  triggererEnabled: false
   uiPort: 8085
   # D-NP-ORCH-1 (#125): the CiliumNetworkPolicy airflow-kube-apiserver-egress (toEntities kube-apiserver) lets the
   # KubernetesPodOperator reach the API server under the orchestration default-deny. Same switch as beluga-platform

@@ -12,8 +12,8 @@ Python 잠금 파일을 `--no-index`로 오프라인 설치), #125 T-011/T-015. 
 
 ## 허용되는 흐름
 
-`orchestration`에는 파드 하나, `airflow-webserver`(라벨 `app=airflow`; scheduler, dag-processor, triggerer, API
-서버가 한 LocalExecutor 파드에 있다)만 있다. 표에 없는 흐름은 모두 버려진다(drop).
+`orchestration`에는 파드 하나, `airflow-webserver`(라벨 `app=airflow`; scheduler, dag-processor, API
+서버가 한 LocalExecutor 파드에 있다. triggerer는 기본으로 꺼져 있다)만 있다. 표에 없는 흐름은 모두 버려진다(drop).
 
 | 흐름 | 규칙 | 이유 |
 |---|---|---|

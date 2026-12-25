@@ -12,8 +12,8 @@ cluster**: run `tests/39-orchestration-netpol.sh` after the sync.
 
 ## What is allowed
 
-`orchestration` runs one pod, `airflow-webserver` (label `app=airflow`; scheduler, dag-processor, triggerer and
-API server in one LocalExecutor pod). Everything not listed is dropped.
+`orchestration` runs one pod, `airflow-webserver` (label `app=airflow`; scheduler, dag-processor and
+API server in one LocalExecutor pod; the triggerer is off by default). Everything not listed is dropped.
 
 | Flow | Rule | Why |
 |---|---|---|

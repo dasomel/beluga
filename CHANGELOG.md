@@ -110,6 +110,10 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Changed
 
+- **orch:** Airflow no longer starts the triggerer by default (`airflow.triggererEnabled: false`). No shipped DAG uses a
+  deferrable operator, and its two processes held about 480 MiB of a container that uses more than twice its memory
+  request. `make validate` fails if a DAG defers while it is off. The Airflow UI now
+  always shows the triggerer as unhealthy, which is expected. Syncing restarts the Airflow pod once.
 - **CI `validate` runs its checks in parallel** through the new `make validate-parallel`. The `validate` recipe stays the
   only list of checks: the runner records it from make, runs `VALIDATE_JOBS` commands at a time (default: CPU count, max 4),
   lists every failure instead of stopping at the first, and fails closed if the recording is short. The image pin gates no
