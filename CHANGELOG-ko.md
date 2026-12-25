@@ -13,6 +13,7 @@
 
 ### Security
 
+- **docs/tests:** `tests/53-access-trace-live.sh`가 허용 쿼리와 거부 쿼리를 하나씩 Keycloak 로그인 이벤트부터 Trino query id, OPA 결정, 게이트웨이 요청 id까지 추적하고, 연결이 하나라도 빠지면 실패한다. 로깅·보존 문서에 이를 적고 낡은 서술을 바로잡았다(Refs #9). 오프라인 fixture는 `make validate`에서 실행되며 라이브 실행은 `46613a27`에서 Vagrant 클러스터로 통과했다.
 - **CA 갱신 후 남는 오래된 내부 CA 신뢰를 알림과 점검으로 잡는다** (Refs #47). 기동 시 CA를 읽는 소비자(리프는 OpenLDAP)의
   컨테이너가 현재 인증서보다 오래되면 vmalert 규칙 두 개가 발생하고, 새 읽기 전용 `tests/52-ca-trust-freshness.sh`가
   `argocd-cm`을 포함한 모든 CA 사본을 cert-manager Secret과 비교한다. 갱신 후 순서는 `docs/certificate-lifecycle-ko.md` 3.2에 있다.

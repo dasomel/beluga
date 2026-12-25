@@ -295,6 +295,8 @@ validate:
 	@echo "Checking active privileged-activity logging controls: OPA decision logs, Keycloak events (Issue #44)..."
 	python3 scripts/ci/check-audit-logging-controls.py
 	python3 tests/test_audit_logging_controls.py
+	@echo "Checking access-trace evidence join fixtures (Issue #9)..."
+	python3 tests/test_access_trace.py
 	@echo "Checking security control-to-evidence map (Issue #50)..."
 	python3 scripts/ci/check-control-evidence-map.py
 	python3 tests/test_control_evidence_map.py

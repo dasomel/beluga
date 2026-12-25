@@ -40,7 +40,8 @@
 | PostgreSQL 인증 | `pg_hba` 항목은 세 애플리케이션 로그인 롤에 대한 `host ... ldap`; 클러스터 슈퍼유저 경로는 여기에 선언되지 않음 | [`02-cnpg.yaml:46-47`](../gitops/charts/beluga-data/templates/02-cnpg.yaml#L46-L47) |
 | APISIX 게이트웨이 | 액세스 로그는 `/dev/stdout`, 형식 `$remote_addr - $remote_user [$time_local] $http_host "$request_method $beluga_log_path $server_protocol" $status $body_bytes_sent $request_time $request_id`(#9부터. `$beluga_log_path`는 쿼리 문자열을 뺀 클라이언트 경로, 2.1.1 참고): 요청 ID는 게이트웨이 로그에만 있고 `$remote_user` 이상의 인증 신원 없음. 관리 변경 감사는 확립되지 않음 | [`apisix-gateway.yaml:70-81`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml#L70-L81) |
 | OPA (Trino 인가) | 결정 로그가 콘솔로 활성화됨 | [`opa.yaml:10-11`](../gitops/charts/beluga-platform/templates/opa.yaml#L10-L11) |
-| Keycloak (realm `beluga`) | **2026-12-21 정정.** keycloak-clients Sync 훅(#49 C2)이 사용자 이벤트(`eventsEnabled`, `eventsExpiration` 2592000초 = 30일)와 관리자 이벤트(`adminEventsEnabled`)가 꺼져 있으면 켬; 관리자 이벤트 details(`adminEventsDetailsEnabled`, 자격증명이 섞일 수 있는 representation)는 설정하지 않아 Keycloak 기본값 꺼짐 유지. 이벤트는 Keycloak DB에 저장되며 다른 곳으로 보내는 이벤트 리스너는 없음. `master` realm은 reconcile하지 않음(이벤트 꺼짐; 범위 밖, D5/D6) | [`keycloak-clients.yaml:1154-1200`](../gitops/charts/beluga-platform/templates/keycloak-clients.yaml#L1154-L1200) |
+| Keycloak (realm `beluga`) | **2026-12-21 정정.** keycloak-clients Sync 훅(#49 C2)이 사용자 이벤트(`eventsEnabled`, `eventsExpiration` 2592000초 = 30일)와 관리자 이벤트(`adminEventsEnabled`)가 꺼져 있으면 켬; 관리자 이벤트 details(`adminEventsDetailsEnabled`, 자격증명이 섞일 수 있는 representation)는 설정하지 않아 Keycloak 기본값 꺼짐 유지. 이벤트는 Keycloak DB에 저장되며 다른 곳으로 보내는 이벤트 리스너는 없음. 30일 만료는 사용자 이벤트에만 적용된다. 관리자 이벤트는 realm 속성 `adminEventsExpiration`이 설정된 경우에만 삭제되며 이 저장소는 설정하지 않는다(Keycloak 26.8.2 소스 [S8], **라이브 미검증**). `master` realm은 reconcile하지 않음(이벤트 꺼짐; 범위 밖, D5/D6) | [`keycloak-clients.yaml:1154-1200`](../gitops/charts/beluga-platform/templates/keycloak-clients.yaml#L1154-L1200) |
+| Lakekeeper (#9) | v0.15.1([`VERSIONS.md`](../VERSIONS.md)에 고정)은 감사 이벤트를 기본으로 남긴다(`LAKEKEEPER__AUDIT__TRACING__ENABLED` 기본값 `true` [S7]). 차트는 이 변수도 `RUST_LOG`도 설정하지 않는다. 레코드는 `"event_source": "audit"`인 JSON 줄로 컨테이너 stdout에 남고 사용자 식별자를 담는다. Trino는 Lakekeeper를 자기 서비스 신원으로 호출하므로 쿼리를 실행한 사람은 이 레코드에 나오지 않는다. #9 준비 중 Vagrant 클러스터에서 라이브로 확인 | [`04-lakekeeper.yaml`](../gitops/charts/beluga-data/templates/04-lakekeeper.yaml) |
 | Trino | 렌더된 차트에 이벤트 리스너(`event-listener.properties`, `event-listener.config-files`) 없음 | 렌더된 `beluga-data` 차트(게이트 INFO 줄) |
 | Kafka | values에 따라 인가자는 OPA(`OpaAuthorizer`) 또는 Strimzi `simple` ACL | [`03-strimzi-kafka.yaml:49`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L49), [`:51-55`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L51-L55) |
 | 기타 시스템 | `gitops/`와 `scripts/`(CI/릴리스/에이전트/리서치 도구 제외)에서 `audit`(대소문자 무시) 검색: 일치 없음. `gitops/`에서 `accesslog`, `slapo`, `loglevel`, `eventsEnabled`, `adminEventsEnabled`, `jboss-logging` 검색: `9f74c2b`에서 일치 없음. #49 C2 이후 `eventsEnabled`, `adminEventsEnabled`는 위 Keycloak 행에 일치; 나머지 용어는 여전히 일치 없음 | `9f74c2b` 기준 검색, 2026-12-21 재확인 |
@@ -176,12 +177,38 @@ Vagrant 클러스터에서 `tests/51-audit-logging-live.sh`(읽기 전용)를 �
 테스트는 `kubectl exec psql`로 CNPG `postgres` 슈퍼유저로 읽습니다(tests/33, tests/50 경로). 이 접근 자체도 D3/D5가 결정되기 전까지는 감사되지 않습니다. OPA 프로브는 아무것도 쓰지 않고, 합성 사용자의 결정 로그 한 줄을 OPA stdout에 더할 뿐입니다.
 k3s API 감사, PostgreSQL 연결/문장 로깅과 pgaudit, Trino 이벤트 리스너는 라이브로 다시 측정하지 않았고, 게이트가 저장소에 없음을 보고합니다.
 
+### 2.5 쿼리 하나를 통제 지점 전체에서 추적하기 (#9)
+
+**테스트로**(라이브, 읽기 전용, 1분 이내):
+
+```bash
+KUBECONFIG=/tmp/beluga-kubeconfig.yaml BELUGA_GATEWAY_IP=<게이트웨이 IP> bash tests/53-access-trace-live.sh
+```
+
+`beluga-analyst`로 로그인해 허용 쿼리(`iceberg.lake.orders`)와 거부 쿼리(`iceberg.lake.customers`)를 하나씩 `SELECT`하고, 각각의 Trino query id, 그 id를 가진 모든 OPA 결정, 게이트웨이 요청 id를 Keycloak `LOGIN` 이벤트 하나에 묶어 출력한다. 연결이 하나라도 빠지거나 파드가 재시작했거나 로그가 로테이션되면 실패한다. `BELUGA_GATEWAY_IP`는 `*.local.beluga.internal`이 게이트웨이로 풀리지 않을 때만 필요하다.
+
+**수동으로.** 시작 시각을 UTC(`T`)로 적고 클라이언트 응답에서 쿼리 `id`를 얻는다. 아래 원본 줄에는 식별자, 컬럼 이름, 요청 경로가 있으므로 티켓에 붙여 넣지 않는다.
+
+| 단계 | 위치 | 방법 | 연결 키 |
+|---|---|---|---|
+| 1 | 클라이언트 | `POST /v1/statement` 응답의 `id` | query id |
+| 2 | OPA | `kubectl -n iam logs deploy/opa --since-time=$T \| grep <query id>` 후 `decision_id`, `input.action`, `result`, `input.context.identity` 확인. `queryId`가 없는 결정은 쿼리에 귀속할 수 없다 | `input.context.queryId` |
+| 3 | APISIX | `kubectl -n platform-system logs deploy/apisix -c apisix --since-time=$T \| grep <query id>`. 마지막 필드가 게이트웨이 요청 id, 그 앞쪽에 상태 코드가 있다. 최초 `POST /v1/statement`는 경로에 query id가 없어 이렇게는 찾지 못한다 | 경로의 query id |
+| 4 | Keycloak | `postgres-main` primary의 `keycloak` 데이터베이스에서 `BEGIN READ ONLY` 안에서: `SELECT event_time, type, client_id, session_id, error FROM event_entity WHERE session_id = '<sid>';` | access token의 `sid` 클레임 |
+| 5 | Lakekeeper | `kubectl -n lakehouse logs deploy/lakekeeper --since-time=$T \| grep '"event_source":"audit"'` | 시간뿐. 사용자에게 귀속할 수 **없다** |
+
+이 로그인에서 `sid`는 이벤트의 `session_id`와 같다. Keycloak 26.8.2 소스에서 password grant는 사용자 세션을 이벤트에 붙이고([S9]) access token은 같은 세션 id를 쓴다([S10]). 테스트도 이를 검사한다. 토큰이 없으면 `LOGIN` 이벤트의 사용자 이름과 시각이 가장 가까운 단서이지만, 그 이벤트가 해당 쿼리의 것이라는 증명은 아니다.
+
+테스트는 두 쿼리의 첫 OPA/게이트웨이 증거부터 마지막 증거까지(±2초)의 Lakekeeper 이벤트만 나열한다. 두 쿼리 모두에서 Trino 서비스 신원은 `view:<테이블 이름>`에 대한 `get_metadata`가 `decision: denied`, `failure_reason: resource_not_found`로 나오고, 이어서 테이블 검사가 `allowed`로 나온다. **라이브에서 확인**(Vagrant 클러스터, 2026-12-24, 커밋 `46613a27`): Trino는 이름을 먼저 뷰로 찾고 그런 뷰는 없다. 권한 문제가 아니므로 이 쌍을 사용자 쿼리가 거부된 것으로 읽으면 안 된다.
+
+한계: Trino에 이벤트 리스너가 없어 쿼리 문장과 query id를 묶는 서버 측 기록이 없다. 게이트웨이 요청 id는 Trino로 전달되지 않는다. 노드의 로그는 로테이션이나 파드 교체로 사라지므로([audit-retention](audit-retention-ko.md) 2.4) 바로 추적한다.
+
 ## 3. 수락 기준 대비 간극
 
 | 수락 기준 | 상태 | 이유 |
 |---|---|---|
 | 권한 접근 경로 인벤토리 | **완료** | [`privileged-access-inventory.md`](privileged-access-inventory.md) |
-| 보안 관련 권한 작업이 구조화된 레코드를 생성 | **미충족**(OPA 결정, Keycloak realm `beluga` 이벤트, APISIX 액세스 로그는 부분) | API 감사 꺼짐, pgaudit 미로드, Trino 이벤트 리스너 없음, LDAP/ArgoCD/APISIX 관리 감사 미확립, `master` realm 이벤트 꺼짐; realm `beluga`의 Keycloak 사용자/관리자 이벤트는 켜져 있음(2026-12-21 정정; Keycloak DB에 30일 저장); OPA 결정 로그와 게이트웨이 액세스 로그는 컨테이너 stdout으로 감. OPA 결정 로그와 Keycloak 이벤트는 조용한 후퇴에 대해 고정됨(게이트 G28, 라이브 테스트 51) |
+| 보안 관련 권한 작업이 구조화된 레코드를 생성 | **미충족**(OPA 결정, Keycloak realm `beluga` 이벤트, APISIX 액세스 로그는 부분) | API 감사 꺼짐, pgaudit 미로드, Trino 이벤트 리스너 없음, LDAP/ArgoCD/APISIX 관리 감사 미확립, `master` realm 이벤트 꺼짐; realm `beluga`의 Keycloak 사용자/관리자 이벤트는 켜져 있음(2026-12-21 정정; Keycloak DB에 저장, 사용자 이벤트는 30일, 관리자 이벤트는 만료 미설정); Lakekeeper 감사 이벤트, OPA 결정 로그, 게이트웨이 액세스 로그는 컨테이너 stdout으로 감. OPA 결정 로그와 Keycloak 이벤트는 조용한 후퇴에 대해 고정됨(게이트 G28, 라이브 테스트 51) |
 | 보호 대상 데이터 경로에 DB 접근 로깅 정책이 문서화되고 적용됨 | **미충족** | 이 제안 이전에는 문서화되지 않음; 적용된 것 없음; "보호 대상 데이터 경로"가 아직 정의되지 않음(4.3 참조) |
 | 보존/검토 규칙 정의 | **미충족** | 규칙 없음; 저장소 없음 |
 | 주기적 증거 보고서 생성 가능 | **미충족** | 보고할 레코드 소스가 없음; 인벤토리 자체는 정적 |
@@ -216,7 +243,8 @@ Apache-2.0 [egovframe-boot-starter-access-log](https://github.com/dasomel/egovfr
 | ArgoCD | sync/삭제, 관리자 로그인 | 이번 조사에서 조사하지 않음 | 소유자 후속 |
 | Kafka | ACL/인가 결정 | 인가자 로깅 | 이번 조사에서 조사하지 않음 |
 | OPA / Trino 인가 | 허용/거부 결정 | 기존 결정 로그(콘솔) [`opa.yaml:10-11`] | 수집하고 내용을 확인 |
-| SeaweedFS, Lakekeeper/OpenFGA, OpenLDAP, Superset, Airflow | 인벤토리의 관리 신원 | 이번 조사에서 조사하지 않음 | 소유자 후속 |
+| Lakekeeper | 카탈로그 인가 결정 | stdout 감사 이벤트, 기본 켜짐(2.1) | 수집 필요. Trino 사용자가 아니라 호출 서비스가 기록됨 |
+| SeaweedFS, OpenFGA, OpenLDAP, Superset, Airflow | 인벤토리의 관리 신원 | 이번 조사에서 조사하지 않음 | 소유자 후속 |
 
 ### 4.3 데이터베이스 활동 정책 (보호 대상 데이터 경로)
 
@@ -254,7 +282,7 @@ Apache-2.0 [egovframe-boot-starter-access-log](https://github.com/dasomel/egovfr
 | D3 | `pii` 테이블 외 READ/WRITE 감사 범위 | `pii` 테이블과 모든 DDL/ROLE; 볼륨 측정 후 확대 |
 | D4 | 로그 파이프라인/저장소(인증서, 시간, 감사 보존 이슈와 공유) | 하나의 공통 결정; 다섯 문서가 모두 여기에 의존 |
 | D5 | 슈퍼유저 접근을 비상용(break-glass)으로만 할지 | 프로덕션은 예; 각 사용을 기록 |
-| D6 | 여기서 조사하지 않은 시스템(ArgoCD, Kafka, SeaweedFS, Lakekeeper, LDAP, Superset, Airflow) | 각 공식 페이지를 읽은 후 시스템별 행 추가 |
+| D6 | 여기서 조사하지 않은 시스템(ArgoCD, Kafka, SeaweedFS, OpenFGA, LDAP, Superset, Airflow) | 각 공식 페이지를 읽은 후 시스템별 행 추가 |
 
 ## 7. 후속 구현 작업 (순서대로)
 
@@ -268,7 +296,7 @@ Apache-2.0 [egovframe-boot-starter-access-log](https://github.com/dasomel/egovfr
 
 ## 출처
 
-모두 2026-10-07 접근.
+모두 2026-10-07 접근. S7-S10은 2026-12-24 접근.
 
 | ID | 출처 |
 |---|---|
@@ -278,3 +306,7 @@ Apache-2.0 [egovframe-boot-starter-access-log](https://github.com/dasomel/egovfr
 | S4 | CloudNativePG v1.30.0, Logging: https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.30.0/docs/src/logging.md |
 | S5 | PostgreSQL 17, Error Reporting and Logging: https://www.postgresql.org/docs/17/runtime-config-logging.html |
 | S6 | Keycloak, Server Administration Guide (auditing and events): https://www.keycloak.org/docs/latest/server_admin/#auditing-and-events |
+| S7 | Lakekeeper v0.15.1, configuration and logging: https://github.com/lakekeeper/lakekeeper/blob/v0.15.1/docs/docs/logging.md |
+| S8 | Keycloak 26.8.2, `JpaEventStoreProvider` (event expiry): https://github.com/keycloak/keycloak/blob/26.8.2/model/jpa/src/main/java/org/keycloak/events/jpa/JpaEventStoreProvider.java |
+| S9 | Keycloak 26.8.2, `AuthenticationProcessor.attachSession`: https://github.com/keycloak/keycloak/blob/26.8.2/services/src/main/java/org/keycloak/authentication/AuthenticationProcessor.java |
+| S10 | Keycloak 26.8.2, `TokenManager` (`setSessionId`): https://github.com/keycloak/keycloak/blob/26.8.2/services/src/main/java/org/keycloak/protocol/oidc/TokenManager.java |

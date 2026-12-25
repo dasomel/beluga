@@ -34,7 +34,7 @@ coverage of authentication, authorization, gateway administration, data-access d
 | Backup bucket | `beluga-postgres-backups`, `retentionPolicy: 30d` (ObjectStore `postgres-main-backups`), S3 identity `postgres-backup-service` with Read/Write/List/Tagging on that bucket (no `Admin`) | [`02-cnpg.yaml:192-215`](../gitops/charts/beluga-data/templates/02-cnpg.yaml#L192-L215), [`01-seaweedfs.yaml:34-38`](../gitops/charts/beluga-data/templates/01-seaweedfs.yaml#L34-L38) |
 | Same storage system as lakehouse data | The backup bucket and `beluga-lake` are served by one SeaweedFS StatefulSet with one 5Gi PVC; identity `lakekeeper-service` has `Admin` only on `beluga-lake` | [`01-seaweedfs.yaml:15-36`](../gitops/charts/beluga-data/templates/01-seaweedfs.yaml#L15-L36), [`:185-191`](../gitops/charts/beluga-data/templates/01-seaweedfs.yaml#L185-L191) |
 | Object Lock | Not configured. A repository document states that Object Lock enforcement in SeaweedFS was unverified for the version it names (3.86, while `VERSIONS.md` lists 4.41) | [`configuration-sources.md:47`](configuration-sources.md#L47), [`VERSIONS.md:32`](../VERSIONS.md#L32) |
-| Audit sources | No audit records are produced for Kubernetes API, PostgreSQL, Keycloak, ArgoCD, LDAP (see issue #44 document); OPA decision logs go to the console | [`opa.yaml:10-11`](../gitops/charts/beluga-platform/templates/opa.yaml#L10-L11) |
+| Audit sources | Corrected 2026-12-24: Keycloak realm `beluga` stores user and admin events, and OPA decision logs, Lakekeeper audit events and the gateway access log go to container stdout (2.4). No audit records are produced for Kubernetes API, PostgreSQL, ArgoCD or LDAP (see issue #44 document) | [`opa.yaml:10-11`](../gitops/charts/beluga-platform/templates/opa.yaml#L10-L11) |
 | Log store | None deployed from this repository | live, 2.2 |
 | Evidence-map rows | C10 (logging and audit trail), C17 (incident response), C19 (release readiness gated on control evidence) are `gap`; C14 (release evidence) is `partial` (the map notes the bundle is built by the release workflow with build provenance, but there is no security-control section and no gate on control status) | [`security-control-evidence-map.md`](security-control-evidence-map.md) |
 
@@ -53,6 +53,20 @@ coverage of authentication, authorization, gateway administration, data-access d
 - NIST SP 800-92 (log management guide): its abstract covers log management infrastructure and processes; **no retention period is stated** on the page read [S2]. No official retention figure was found for Beluga's context.
 - Kubernetes audit backends (log file with rotation flags, webhook) are described in the issue #44 document ([`privileged-access-logging.md`](privileged-access-logging.md), sources S1 and S2 there).
 
+### 2.4 Where the trace evidence lives today (#9, from the repository and upstream source)
+
+| Source | Content | Retention mechanism | Who can read |
+|---|---|---|---|
+| Keycloak user events, realm `beluga` | login and other user events: time, client, user, session id, address | Keycloak database (`postgres-main`); realm `eventsExpiration` 2592000 s | realm administrators allowed to view events; anyone with database access to `keycloak` (superuser through `pods/exec`, holders of the database owner credential) |
+| Keycloak admin events, realm `beluga` | administrative changes, without representations | same database; no expiry set by this repository | same as above |
+| OPA decision logs | user, groups, operation, resource, result, query id | container stdout on the node; node log rotation only | root on the node; the k3s admin kubeconfig or another identity with `pods/log` in `iam` |
+| APISIX access log | address, host, path without query string, status, request id | container stdout; node log rotation only | as above, `platform-system` |
+| Lakekeeper audit events | service principal or user, action, resource, decision; contains PII | container stdout; node log rotation only | as above, `lakehouse` |
+
+ArgoCD `role:admin`, which includes pod logs, is mapped to Keycloak `admins` (not verified live; [issue #44 document](privileged-access-logging.md) 2.1.2).
+
+**Node log rotation is not a retention policy.** It deletes by size, its settings are not managed by this repository, and a replaced pod takes its log with it. There is no central log store. Retention periods (**D1**) and a central store (**D3**, **D5**) are open owner decisions.
+
 ## 3. Gaps against the acceptance criteria
 
 | Acceptance criterion | Status | Why |
@@ -60,7 +74,7 @@ coverage of authentication, authorization, gateway administration, data-access d
 | Security evidence retention policy documented | **Not met** | No policy; periods undecided; this document proposes the structure |
 | Retained evidence cannot be altered through normal operator workflows | **Not met** | No audit store; backup bucket has no Object Lock; the same StatefulSet/PVC and cluster operators control it |
 | Integrity verification can detect modification or loss | **Partial (release only)** | Checksums + attestation for the release bundle; nothing for runtime events |
-| Time and correlation metadata consistent across sources | **Not met** | See time document: no time source, no convention beyond two tools; no correlation id in the gateway log |
+| Time and correlation metadata consistent across sources | **Not met** | See time document: no time source, no convention beyond two tools; the gateway request id is not propagated to other sources (Trino queries join on the query id, see the issue #44 document 2.5) |
 | Audit-period evidence package can be generated and verified | **Not met** | The release-bundle `verify` pattern exists; no runtime package |
 
 ## 4. Proposal (all items Proposed)
@@ -69,9 +83,9 @@ coverage of authentication, authorization, gateway administration, data-access d
 
 | Class | Sources (from the issue) | Currently produced | Retention |
 |---|---|---|---|
-| E1 authentication | Keycloak login events, Kubernetes/ArgoCD/LDAP logins | no (issue #44 document) | **D1** |
-| E2 authorization and data-access decisions | OPA decision logs, OpenFGA/Lakekeeper, Kafka authorizer | OPA console only | **D1** |
-| E3 administrative actions | Kubernetes API audit, APISIX admin, Keycloak admin events, pgaudit ROLE/DDL | no | **D1** |
+| E1 authentication | Keycloak login events, Kubernetes/ArgoCD/LDAP logins | Keycloak realm `beluga` yes (database, 2.4); Kubernetes/ArgoCD/LDAP no (issue #44 document) | **D1** |
+| E2 authorization and data-access decisions | OPA decision logs, OpenFGA/Lakekeeper, Kafka authorizer | OPA and Lakekeeper to container stdout (2.4); OpenFGA and Kafka authorizer logs not assessed | **D1** |
+| E3 administrative actions | Kubernetes API audit, APISIX admin, Keycloak admin events, pgaudit ROLE/DDL | Keycloak admin events yes (realm `beluga`); the others no or not established | **D1** |
 | E4 backup/restore | CNPG `Backup` objects, restore drills | `Backup` objects exist (live, with failures); no drill record | **D1** |
 | E5 DR exercise | exercise reports | none | **D1** |
 | E6 release evidence | release bundle | yes, attested | already per GitHub release; **D1** for how long |
