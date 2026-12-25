@@ -175,6 +175,9 @@ Manager 개요는 선언된 스키마 오퍼레이션을 해당 카탈로그의 
 `npm run generate:overview-policy`로 `overviewPolicy.generated.ts`를 재생성합니다.
 이 행은 선언 요약이며 라이브 배포 상태가 아닙니다.
 
+`policies/data-standards.yaml`을 바꾼 뒤에는 `npm run generate:data-standards`로
+`dataStandards.generated.ts`를 재생성합니다(D-DQC-1). 하지 않으면 `tests/data-standards-drift.test.ts`가 실패합니다.
+
 `RenameTable`은 `resource.table`과 `targetResource.table` 양쪽을 검사합니다.
 양쪽 카탈로그가 일치하고 두 스키마 모두 **같은** 선언 항목의 집합 안에 있어야 합니다.
 별도 항목의 권한을 합쳐 이름 변경을 허용하지 않습니다.

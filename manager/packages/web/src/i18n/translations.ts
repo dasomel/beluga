@@ -215,6 +215,21 @@ export interface Translations {
     nullable: string;
     notNullable: string;
     emptyState: string;
+    governance: string;
+    governanceBasis: string;
+    governanceMissing: string;
+    owner: string;
+    steward: string;
+    classification: string;
+    classificationPii: string;
+    classificationInternal: string;
+    freshnessTarget: string;
+    retention: string;
+    lineage: string;
+    lineageTable: string;
+    lineageTopic: string;
+    lineageJob: string;
+    declaredColumns: string;
   };
   query: {
     title: string;
@@ -757,6 +772,21 @@ export const translations: Record<Locale, Translations> = {
       nullable: 'NULL 허용',
       notNullable: 'NOT NULL',
       emptyState: '선택된 테이블이 없습니다',
+      governance: '거버넌스 정보',
+      governanceBasis: '실측값이 아니라 저장소에 선언된 값입니다. 출처:',
+      governanceMissing: '이 테이블에 선언된 거버넌스 정보가 없습니다',
+      owner: '담당 팀',
+      steward: '데이터 관리 팀',
+      classification: '민감도',
+      classificationPii: '개인정보',
+      classificationInternal: '내부용',
+      freshnessTarget: '신선도 목표',
+      retention: '보존 기간',
+      lineage: '계보',
+      lineageTable: '테이블',
+      lineageTopic: 'Kafka 토픽',
+      lineageJob: 'Flink 작업',
+      declaredColumns: '선언된 컬럼',
     },
     query: {
       title: '쿼리 워크스페이스',
@@ -1291,6 +1321,21 @@ export const translations: Record<Locale, Translations> = {
       nullable: 'NULL',
       notNullable: 'NOT NULL',
       emptyState: 'No table selected',
+      governance: 'Governance',
+      governanceBasis: 'Declared in the repository, not measured. Source:',
+      governanceMissing: 'No governance information is declared for this table',
+      owner: 'Owner',
+      steward: 'Steward',
+      classification: 'Classification',
+      classificationPii: 'Personal data',
+      classificationInternal: 'Internal',
+      freshnessTarget: 'Freshness target',
+      retention: 'Retention',
+      lineage: 'Lineage',
+      lineageTable: 'Table',
+      lineageTopic: 'Kafka topic',
+      lineageJob: 'Flink job',
+      declaredColumns: 'Declared columns',
     },
     query: {
       title: 'Query Workspace',

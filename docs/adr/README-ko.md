@@ -26,6 +26,7 @@
 | [ADR-0012](0012-manager-trino-query-history-identity-ko.md) | Manager Trino 쿼리 이력 신원 | Accepted | 2026-11-28 |
 | [ADR-0013](0013-postgres-db-roles-epilogue-ownership-ko.md) | db-roles.sql 수기 Epilogue의 소유 경계 | Accepted | 2026-12-04 |
 | [ADR-0014](0014-kubernetes-security-baseline-ko.md) | Kubernetes 보안 기준선: 네임스페이스별 정책, Cilium CRD, 단계적 적용 | Proposed | 2026-12-04 |
+| [ADR-0015](0015-manager-catalog-governance-and-quality-ko.md) | Manager 카탈로그의 거버넌스 정보와 데이터 검사 결과 | 승인됨 | 2026-12-25 |
 
 ## 신규 ADR 추가 기준
 

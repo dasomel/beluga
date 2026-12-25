@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatDateTime, formatNumber, formatPercent } from './format';
+import { formatDateTime, formatDuration, formatNumber, formatPercent } from './format';
 
 describe('formatDateTime', () => {
   const timestamp = '2026-09-23T10:18:00.000Z';
@@ -62,5 +62,14 @@ describe('formatPercent', () => {
   it('formats decimals into percent strings', () => {
     expect(formatPercent(0.95, 'en-US')).toBe('95%');
     expect(formatPercent(0.95, 'ko-KR')).toBe('95%');
+  });
+});
+
+describe('formatDuration', () => {
+  it('formats the ISO-8601 subset and leaves other text unchanged', () => {
+    expect(formatDuration('P1D', 'en-US')).toBe('1 day');
+    expect(formatDuration('PT5M', 'ko-KR')).toBe('5분');
+    expect(formatDuration('P1DT12H', 'en-US')).toBe('1 day 12 hours');
+    for (const text of ['P', 'PT', 'P1DT', 'soon', '']) expect(formatDuration(text, 'en-US')).toBe(text);
   });
 });

@@ -52,6 +52,11 @@ describe('catalog SQL identifiers', () => {
       .toBe('beluga_lake.default."orders$snapshots"');
   });
 
+  it('selects every column when none are reported, instead of an empty select list', () => {
+    expect(buildCatalogSampleSql({ ...catalogTablesData[0]!, columns: [] }))
+      .toBe('SELECT *\nFROM beluga_lake.default.orders\nLIMIT 20;');
+  });
+
   it('uses the quoted table name in the sample query', () => {
     expect(buildCatalogSampleSql({ ...catalogTablesData[0]!, table: 'orders$snapshots' }))
       .toContain('FROM beluga_lake.default."orders$snapshots"');

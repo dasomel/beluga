@@ -5,6 +5,7 @@ import { useDataAssets, useDataAsset, useDataAssetChildren } from '../api/hooks'
 import { LoadingState, ErrorState } from '../components/QueryState';
 import { StatusBadge } from '../components/StatusBadge';
 import { DataTable, DataTableColumnDef } from '../components/DataTable';
+import { AssetGovernancePanel } from '../components/AssetGovernancePanel';
 import { SqlEditor } from '../components/SqlEditor';
 import type { EditorTheme } from '../components/sqlEditorTheme';
 import { formatDateTime } from '../i18n/format';
@@ -20,7 +21,7 @@ export function toCatalogTable(asset: DataAssetDetail): CatalogTable {
   const table = parts.length > 1 ? parts.slice(1).join('.') : parts[0]!;
   const partitionSpec = asset.metadataSummary?.partitionSpec ?? '';
   return {
-    catalog: 'beluga_lake',
+    catalog: asset.catalog ?? 'beluga_lake',
     schema,
     table,
     format: asset.format ?? 'Iceberg v2 (Parquet)',
@@ -361,7 +362,18 @@ export const DataCatalogView: React.FC<DataCatalogViewProps> = ({
                 </div>
               </div>
 
-              {/* Columns Schema Table */}
+              {selectedTable.kind === 'table' && (
+                <AssetGovernancePanel
+                  assetName={selectedTable.name}
+                  governance={selectedTable.governance}
+                  t={t}
+                  locale={locale}
+                />
+              )}
+
+              {/* Live columns. The deployed names-only reader does not report them (ADR-0010 D-MCAT-6);
+                  "not reported" must not look like a table with no columns. */}
+              {selectedTable.columns !== undefined && (
               <div className="mt-5">
                 <div className="flex items-center justify-between mb-3">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
@@ -380,6 +392,7 @@ export const DataCatalogView: React.FC<DataCatalogViewProps> = ({
                   emptyMessage={t.table.emptyRows}
                 />
               </div>
+              )}
 
               {/* Sample Query Box */}
               {sampleSql && (
