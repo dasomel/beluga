@@ -1736,7 +1736,7 @@ the whole closure listed, because pip's hash-checking mode requires pinned requi
 
 ### 3.4 Cooling and review of newly published versions
 
-- Existing precedent: Dependabot cooldown of 14 days on every entry: Actions ([`dependabot.yml:16-17`](../.github/dependabot.yml#L16-L17)), `npm` in `/manager` ([`:29-30`](../.github/dependabot.yml#L29-L30)) and the four `docker` Dockerfile directories ([`:39-40`](../.github/dependabot.yml#L39-L40), [`:56-57`](../.github/dependabot.yml#L56-L57), [`:68-69`](../.github/dependabot.yml#L68-L69), [`:80-81`](../.github/dependabot.yml#L80-L81)).
+- Existing precedent: Dependabot cooldown of 14 days on every entry: Actions ([`dependabot.yml:16-17`](../.github/dependabot.yml#L16-L17)), `npm` in `/manager` ([`:29-30`](../.github/dependabot.yml#L29-L30)), `cargo` in `/tools` ([`:38-39`](../.github/dependabot.yml#L38-L39)) and the five `docker` Dockerfile directories ([`:48-49`](../.github/dependabot.yml#L48-L49), [`:65-66`](../.github/dependabot.yml#L65-L66), [`:77-78`](../.github/dependabot.yml#L77-L78), [`:89-90`](../.github/dependabot.yml#L89-L90), [`:101-102`](../.github/dependabot.yml#L101-L102)).
   GitHub documents `cooldown` for docker, helm, maven and pip among others; it applies to **version** updates only and security
   updates bypass it; semver-specific cooldowns are not supported for docker/helm [S3].
 - **Proposed:** extend the cooling rule from the Dependabot-managed surfaces to the other version-bearing surfaces by policy: no bump to `VERSIONS.md`,

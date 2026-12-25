@@ -53,7 +53,7 @@ When a dependency already in `package-lock.json` is flagged compromised or yanke
    resulting `integrity` hash for `<package-name>` in `package-lock.json` matches the
    last-known-good commit's hash.
 4. **Verify the fix**: `npm ci`, `npm test`, `npm audit`. Remove the `overrides` entry once
-   upstream ships a patched release past the cooldown and the audit is clean.
+   upstream ships a patched release (do not wait out the cooldown) and the audit is clean.
 
 ## Rollback reproducibility
 
@@ -83,12 +83,12 @@ fully offline, reproducible dependency verification today.
 
 ## Emergency bypass
 
-An urgent security patch may skip the 14-day Dependabot cooldown, but only under these
-constraints:
+A security fix does not wait for the 14-day cooldown, whether or not it is urgent (owner decision
+2026-12-25, see the root `AGENTS.md`). These constraints still apply:
 
 - Must be a **human-reviewed PR**, never auto-merged — the cooldown exists specifically to slow
-  down unreviewed adoption, so bypassing it raises (not lowers) the review bar.
-- The PR description must **link the security advisory** (GHSA/CVE) that justifies the bypass.
+  down unreviewed adoption, so skipping it raises (not lowers) the review bar.
+- The PR description must **link the security advisory** (GHSA/CVE) or the upstream security release notes.
 - The change must be **revertible via the rollback procedure above** — confirm before merging that
   `git checkout <pre-patch-commit> -- package.json package-lock.json && npm ci` would restore the
   prior state if the patch itself turns out to be bad.

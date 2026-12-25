@@ -1494,7 +1494,7 @@ D-UPS-10 이전에 태그만 있던 차트 이미지 저장소 18개 모두 OCI 
 
 ### 3.4 새로 게시된 버전의 쿨링과 검토
 
-- 기존 선례: 모든 Dependabot 항목의 14일 쿨다운: Actions([`dependabot.yml:16-17`](../.github/dependabot.yml#L16-L17)), `/manager`의 `npm`([`:29-30`](../.github/dependabot.yml#L29-L30)), `docker` Dockerfile 디렉터리 네 곳([`:39-40`](../.github/dependabot.yml#L39-L40), [`:56-57`](../.github/dependabot.yml#L56-L57), [`:68-69`](../.github/dependabot.yml#L68-L69), [`:80-81`](../.github/dependabot.yml#L80-L81)).
+- 기존 선례: 모든 Dependabot 항목의 14일 쿨다운: Actions([`dependabot.yml:16-17`](../.github/dependabot.yml#L16-L17)), `/manager`의 `npm`([`:29-30`](../.github/dependabot.yml#L29-L30)), `/tools`의 `cargo`([`:38-39`](../.github/dependabot.yml#L38-L39)), `docker` Dockerfile 디렉터리 다섯 곳([`:48-49`](../.github/dependabot.yml#L48-L49), [`:65-66`](../.github/dependabot.yml#L65-L66), [`:77-78`](../.github/dependabot.yml#L77-L78), [`:89-90`](../.github/dependabot.yml#L89-L90), [`:101-102`](../.github/dependabot.yml#L101-L102)).
   GitHub는 docker, helm, maven, pip 등에 대한 `cooldown`을 문서화하며, 이는 **버전** 업데이트에만 적용되고 보안 업데이트는
   이를 우회하며, docker/helm에서는 semver별 쿨다운이 지원되지 않는다 [S3].
 - **제안(Proposed):** 쿨링 규칙을 Dependabot이 관리하는 표면에서 버전을 담는 다른 표면으로 정책으로 확장한다: 업스트림 게시 후 N일 이내에는
