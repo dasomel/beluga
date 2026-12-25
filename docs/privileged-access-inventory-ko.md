@@ -107,7 +107,7 @@ iam/platform-system의 `keycloak-manager-query-history-secret/manager-query-hist
 이름·상태·건수, 행 값 없음). 스키마·테이블·컬럼 목록은 볼 수 없다. PostgreSQL에는 선언된 다른 롤처럼 권한 없는
 `quality_readers` NOLOGIN 롤이 생긴다. 로그인한 모든 Manager 사용자가 결과를 본다.
 `managerQualityReader.enabled`(beluga-platform)는 Keycloak 클라이언트와 Manager 연결을 켜고 끈다. LDAP 항목과 정책은 토글과
-무관하게 있다. 원천: `policies/`, openldap.yaml, keycloak.yaml, keycloak-clients.yaml, manager.yaml.
+무관하게 있다. Manager 이미지 핀 ebe35f4부터 true다. 원천: `policies/`, openldap.yaml, keycloak.yaml, keycloak-clients.yaml, manager.yaml.
 bootstrap 원장의 `client-secret-manager-quality-reader` → iam/platform-system의
 `keycloak-manager-quality-reader-secret/manager-quality-reader` 전용 복사본이며, 토글을 켜기 전에 있어야 한다. 회전 시 승인된
 bootstrap, Keycloak sync 후 Manager 재시작이 필요하다. 비밀값을 출력하지 않는다.

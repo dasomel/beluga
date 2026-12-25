@@ -101,13 +101,19 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 - **manager:** the Data Catalog shows declared governance for a table: owner, steward, classification, freshness target,
   retention, column descriptions and lineage from `policies/data-standards.yaml` (Refs #81, #85, ADR-0015). The values are
   labelled as declared, not measured. The query template no longer has an empty select list or a fixed catalog name when
-  the catalog reader returns names only. Visible after the Manager images are rebuilt and re-pinned.
+  the catalog reader returns names only. Visible with the image pin below.
 - **manager:** the Data Catalog can show the last dbt test results of a table (Refs #81, #85, ADR-0015). "Passed" needs
-  every expected test in a recent run; anything else is "failed" or "unknown" with a reason. Off by default
-  (`managerQualityReader.enabled`) until the Manager image is pinned. **New read grant:** the service identity
+  every expected test in a recent run; anything else is "failed" or "unknown" with a reason. Toggle:
+  `managerQualityReader.enabled`, on since the image pin below. **New read grant:** the service identity
   `svc-manager-quality-reader` (LDAP group `quality_readers`) can select `gold_shop.dbt_run_audit` and nothing else;
-  the LDAP entry and the OPA rule are deployed now, the Keycloak client only with the toggle. Existing clusters must
-  re-run the bootstrap Secret step before enabling it. `tests/53-manager-quality-reader.sh` checks the grant live.
+  the LDAP entry and the OPA rule are always deployed, the Keycloak client only with the toggle. **Existing clusters
+  must create the Secret `keycloak-manager-quality-reader-secret` first** (re-run the bootstrap, or turn the toggle off);
+  without it the new Manager pod cannot start and the whole `beluga-platform` sync stops there. `tests/53-manager-quality-reader.sh` checks the grant live.
+- **manager:** `domain-api` and `web` are pinned to the main `ebe35f4` build (OCI index digests, amd64 + arm64, run
+  [51733189025](https://github.com/dasomel/beluga/actions/runs/51733189025)), which ships the two entries above. Syncing
+  rolls both Deployments once. Roll back by restoring
+  `domain-api` `sha-536a4da2b9e78f77356a4e09aca6c3661498cf51@sha256:d23f6aff9838d3bca920371c24659436e608506972cf24e992075bf3e6a7513c` and
+  `web` `sha-b4cc412334d9c9103f0df021fe950b0ffab754e3@sha256:7deff7c1cfd2151cb44b51ab26e6adebcbad343951a971d6e37be21317cb3e0f`.
 
 - **stream:** the Debezium Connect image build adds SPDX licence texts and a source manifest for its Alpine packages
   under `/usr/share/licenses/beluga/`; `docs/image-sources/` lists source locations for the Ubuntu (Flink) and Debian

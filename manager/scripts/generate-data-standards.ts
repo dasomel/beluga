@@ -97,7 +97,7 @@ const dbtPropertiesSchema = z.strictObject({
 function rejectTestKeys(value: unknown, file: string): void {
   if (typeof value !== "object" || value === null) return;
   for (const [key, inner] of Object.entries(value)) {
-    if (/test/i.test(key)) throw new Error(`unsupported dbt test location in dbt/models/${file}: ${key}`);
+    if (["tests", "data_tests", "unit_tests", "datatests"].includes(key)) throw new Error(`unsupported dbt test location in dbt/models/${file}: ${key}`);
     rejectTestKeys(inner, file);
   }
 }
@@ -155,10 +155,14 @@ export function generateExpectedQuality(root = new URL("../../", import.meta.url
     if (models.size === 0 || refs.length !== sql.match(/\bref\s*\(/g)?.length || file.includes("/")) throw new Error(`cannot tell which model dbt/tests/${file} checks`);
     for (const model of models) add(model, file.slice(0, -".sql".length), true);
   }
-  // Two generic tests must not be able to claim the same node (models `a`/`a_b` with columns `b_c`/`c` share a name).
-  const generic = Object.values(expected).flatMap((entry) => entry.tests).filter((test) => !test.exact).map((test) => test.idPrefix);
-  for (const [index, id] of generic.entries()) {
-    if (generic.some((other, at) => at !== index && (other === id || other.startsWith(`${id}__`)))) throw new Error(`ambiguous dbt test '${id}'`);
+  // A generic test must not be able to claim another test's node (models `a`/`a_b` with columns `b_c`/`c` share a name).
+  // A singular test may cover several tables, so it is compared by name, not by entry.
+  const all = Object.values(expected).flatMap((entry) => entry.tests);
+  for (const test of all) {
+    if (test.exact) continue;
+    if (all.some((other) => other !== test && (other.idPrefix === test.idPrefix || other.idPrefix.startsWith(`${test.idPrefix}__`)))) {
+      throw new Error(`ambiguous dbt test '${test.name}'`);
+    }
   }
   return expected;
 }
