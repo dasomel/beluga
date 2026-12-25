@@ -66,7 +66,8 @@
 
 [ADR-0010](adr/0010-manager-lakekeeper-read-identity-ko.md): `manager-catalog-reader`는
 `oidc~svc-manager-catalog-reader`로 warehouse `lake`의 `describe`만 받는다. LDAP/공유 Secret을
-사용하지 않는다. 인증된 모든 Manager 사용자는 이름/수만 보며 데이터/columns/location은 받지 않는다.
+사용하지 않는다. 인증된 모든 Manager 사용자는 이름/수를 보며, 이 신원은 데이터·실제 컬럼·location을
+받지 않는다(화면의 선언된 컬럼 이름·설명은 Git에서 온다, ADR-0015 D-DQC-1).
 `managerCatalogReader.enabled`는 양 차트에서 함께 제어한다(Manager 이미지 핀 ea27200부터 양 차트 기본 true, D-MCAT-7).
 원천: keycloak.yaml + keycloak-clients.yaml, lakekeeper-bootstrap, manager.yaml, lakekeeper-ingress.
 bootstrap 원장의 `client-secret-manager-catalog-reader` → iam/platform-system의
@@ -97,6 +98,21 @@ keycloak-clients.yaml, manager.yaml. bootstrap 원장의 `client-secret-manager-
 iam/platform-system의 `keycloak-manager-query-history-secret/manager-query-history` 전용 복사본.
 회전 시 bootstrap, Keycloak sync 후 Manager 재시작이 필요하다. 비밀값을 출력하지 않는다.
 토글을 false로 바꾸면 연결은 사라지지만, 이미 있는 realm의 Keycloak 클라이언트(권한 없음)는 남는다. 승인된 폐기 때 삭제한다.
+
+## Manager 품질 읽기 신원 (ADR-0015)
+
+[ADR-0015](adr/0015-manager-catalog-governance-and-quality-ko.md) D-DQC-2: `manager-quality-reader`는
+`preferred_username=svc-manager-quality-reader`, audience `trino`를 내보내는 confidential 서비스 클라이언트다. 비밀번호 없는 LDAP
+항목이 있고 `quality_readers`의 유일한 구성원이며, 이 그룹의 권한은 `gold_shop.dbt_run_audit`의 `select` 하나다(dbt 검사
+이름·상태·건수, 행 값 없음). 스키마·테이블·컬럼 목록은 볼 수 없다. PostgreSQL에는 선언된 다른 롤처럼 권한 없는
+`quality_readers` NOLOGIN 롤이 생긴다. 로그인한 모든 Manager 사용자가 결과를 본다.
+`managerQualityReader.enabled`(beluga-platform)는 Keycloak 클라이언트와 Manager 연결을 켜고 끈다. LDAP 항목과 정책은 토글과
+무관하게 있다. 원천: `policies/`, openldap.yaml, keycloak.yaml, keycloak-clients.yaml, manager.yaml.
+bootstrap 원장의 `client-secret-manager-quality-reader` → iam/platform-system의
+`keycloak-manager-quality-reader-secret/manager-quality-reader` 전용 복사본이며, 토글을 켜기 전에 있어야 한다. 회전 시 승인된
+bootstrap, Keycloak sync 후 Manager 재시작이 필요하다. 비밀값을 출력하지 않는다.
+토글을 꺼도 이미 있는 realm의 Keycloak 클라이언트는 남는다. 승인된 폐기 때 삭제한다.
+검증: `tests/53-manager-quality-reader.sh` (읽기 전용, 토글이 꺼져 있으면 SKIP).
 
 ## 관측성 수집기 (이슈 #408, 선언 상태)
 

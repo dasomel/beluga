@@ -18,6 +18,16 @@ allow if {
 	g in {"admins", "analysts", "engineers"}
 }
 
+# gold_shop.dbt_run_audit — select (quality_readers)
+allow if {
+	input.action.operation == "SelectFromColumns"
+	input.action.resource.table.catalogName == "iceberg"
+	input.action.resource.table.schemaName == "gold_shop"
+	input.action.resource.table.tableName == "dbt_run_audit"
+	some g in groups
+	g in {"quality_readers"}
+}
+
 # lake.customers — delete (admins, engineers)
 allow if {
 	input.action.operation == "DeleteFromTable"
@@ -178,19 +188,19 @@ allow if {
 	g in {"admins", "analysts", "engineers"}
 }
 
-# 카탈로그 iceberg — AccessCatalog (admins, analysts, engineers)
+# 카탈로그 iceberg — AccessCatalog (admins, analysts, engineers, quality_readers)
 allow if {
 	input.action.operation == "AccessCatalog"
 	input.action.resource.catalog.name == "iceberg"
 	some g in groups
-	g in {"admins", "analysts", "engineers"}
+	g in {"admins", "analysts", "engineers", "quality_readers"}
 }
 
-# 카탈로그 iceberg — ExecuteQuery (admins, analysts, engineers)
+# 카탈로그 iceberg — ExecuteQuery (admins, analysts, engineers, quality_readers)
 allow if {
 	input.action.operation == "ExecuteQuery"
 	some g in groups
-	g in {"admins", "analysts", "engineers"}
+	g in {"admins", "analysts", "engineers", "quality_readers"}
 }
 
 # 카탈로그 iceberg — FilterCatalogs (admins, analysts, engineers)

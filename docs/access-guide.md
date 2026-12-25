@@ -330,7 +330,8 @@ expire_snapshots(7d)를 실행한다. TABLE_NOT_FOUND만 해당 테이블을 건
 
 [ADR-0010](adr/0010-manager-lakekeeper-read-identity-ko.md): `manager-catalog-reader`는
 `oidc~svc-manager-catalog-reader`로 warehouse `lake`의 `describe`만 받는다. LDAP/공유 Secret을
-사용하지 않는다. 인증된 모든 Manager 사용자는 이름/수만 보며 데이터/columns/location은 받지 않는다.
+사용하지 않는다. 인증된 모든 Manager 사용자는 이름/수를 보며, 이 신원은 데이터·실제 컬럼·location을
+받지 않는다(화면의 선언된 컬럼 이름·설명은 Git에서 온다, ADR-0015 D-DQC-1).
 `managerCatalogReader.enabled`는 양 차트에서 함께 제어한다(Manager 이미지 핀 ea27200부터 양 차트 기본 true, D-MCAT-7).
 원천: keycloak.yaml + keycloak-clients.yaml, lakekeeper-bootstrap, manager.yaml, lakekeeper-ingress.
 bootstrap 원장의 `client-secret-manager-catalog-reader` → iam/platform-system의
@@ -351,3 +352,10 @@ keycloak-clients.yaml, manager.yaml. bootstrap 원장의 `client-secret-manager-
 iam/platform-system의 `keycloak-manager-query-history-secret/manager-query-history` 전용 복사본.
 회전 시 bootstrap, Keycloak sync 후 Manager 재시작이 필요하다. 비밀값을 출력하지 않는다.
 토글을 false로 바꾸면 연결은 사라지지만, 이미 있는 realm의 Keycloak 클라이언트(권한 없음)는 남는다. 승인된 폐기 때 삭제한다.
+
+## Manager 품질 읽기 신원 (ADR-0015)
+
+`manager-quality-reader` / `svc-manager-quality-reader`는 Manager 카탈로그의 검사 결과를 위해 Trino에서
+`gold_shop.dbt_run_audit`만 읽는다. 토글은 `managerQualityReader.enabled`(beluga-platform), Secret은 bootstrap이 만드는
+`keycloak-manager-quality-reader-secret`이다. 자세한 내용과 라이브 확인:
+[특권 접근 인벤토리](privileged-access-inventory-ko.md#manager-품질-읽기-신원-adr-0015).

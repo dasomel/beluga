@@ -10,6 +10,7 @@ on:
     paths:
       - 'manager/**'
       - 'policies/**'
+      - 'dbt/**' # D-DQC-3: expected dbt tests are projected into the API image
       - 'gitops/charts/beluga-platform/files/opa/trino.rego'
       - 'gitops/charts/beluga-data/files/db-roles.sql'
       - 'VERSIONS.md'
@@ -18,6 +19,7 @@ on:
     paths:
       - 'manager/**'
       - 'policies/**'
+      - 'dbt/**' # D-DQC-3: expected dbt tests are projected into the API image
       - 'gitops/charts/beluga-platform/files/opa/trino.rego'
       - 'gitops/charts/beluga-data/files/db-roles.sql'
       - 'VERSIONS.md'

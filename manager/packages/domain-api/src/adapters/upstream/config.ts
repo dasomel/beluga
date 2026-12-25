@@ -24,6 +24,8 @@
 //                                    freshness of Flink pipeline sink tables (LoadTable ?snapshots=refs only)
 //   BELUGA_SINK_FRESHNESS_STALE_AFTER_MS   default 900000; a sink with no data commit for longer is "stale"
 //   BELUGA_TRINO_HISTORY_CACHE_TTL_MS   default 5000 (0 = single-flight only)
+// dbt test results      BELUGA_DBT_QUALITY_ENABLED=true (D-DQC-2; requires the Lakekeeper catalog)
+//   BELUGA_DBT_QUALITY_BASE_URL + the same token variables as Trino, prefixed BELUGA_DBT_QUALITY_
 // Shared: BELUGA_UPSTREAM_MAX_CONCURRENT (default 8, per upstream)
 //   BELUGA_UPSTREAM_NEGATIVE_CACHE_TTL_MS   default 2000; how long genuine upstream failures are remembered
 // Shared: BELUGA_UPSTREAM_TIMEOUT_MS (default 2500), BELUGA_UPSTREAM_ALLOW_INSECURE_BEARER=true
@@ -39,6 +41,8 @@ import { createLakekeeperFreshnessProbe } from "./lakekeeperFreshness.js";
 import type { TableFreshnessProbe } from "../sinkFreshness.js";
 import { fileTokenProvider, normalizeToken, staticTokenProvider, verifyTokenFile, type BearerTokenProvider } from "./tokenProvider.js";
 import { createTrinoQueryHistoryAdapter } from "./trinoQueryHistory.js";
+import { createDbtRunReader } from "./dbtRunReader.js";
+import { withMeasuredQuality } from "../measuredQuality.js";
 
 export const TRINO_HISTORY_ACK_VALUE = "shared-service-credential";
 
@@ -147,6 +151,10 @@ export function loadUpstreamWiring(env: Env, fetchImpl?: typeof fetch): Upstream
   if (!lakekeeperEnabled && (env["BELUGA_FLINK_SINK_WAREHOUSES"] ?? "") !== "") {
     diagnostics.push("BELUGA_FLINK_SINK_WAREHOUSES is set but the Lakekeeper reader is disabled; sink freshness is off");
   }
+  const qualityEnabled = bool(env, "BELUGA_DBT_QUALITY_ENABLED");
+  if (qualityEnabled && !lakekeeperEnabled) {
+    throw new ConfigError("BELUGA_DBT_QUALITY_ENABLED requires BELUGA_LAKEKEEPER_ENABLED: results are shown on catalog tables");
+  }
   if (!trinoEnabled && !lakekeeperEnabled) return wiring;
 
   const timeoutMs = int(env, "BELUGA_UPSTREAM_TIMEOUT_MS", 1, 30_000);
@@ -195,6 +203,13 @@ export function loadUpstreamWiring(env: Env, fetchImpl?: typeof fetch): Upstream
       ...(negativeCacheTtlMs !== undefined ? { negativeCacheTtlMs } : {}),
     }));
     diagnostics.push("Lakekeeper catalog source enabled (read-only; node-level authorization NOT enforced)");
+    if (qualityEnabled) {
+      const qualityUrl = required(env, "BELUGA_DBT_QUALITY_BASE_URL", "Trino coordinator origin");
+      const qualityToken = serviceTokenProviderFrom(env, "BELUGA_DBT_QUALITY", "dedicated quality reader", allowInsecureBearer, diagnostics, fetchImpl);
+      const reader = createDbtRunReader({ client: makeClient("trino", qualityUrl, qualityToken, common) });
+      wiring.dataAssetSource = withMeasuredQuality(wiring.dataAssetSource, reader);
+      diagnostics.push("dbt test results enabled (read-only; gold_shop.dbt_run_audit)");
+    }
     const sinkRaw = env["BELUGA_FLINK_SINK_WAREHOUSES"];
     if (sinkRaw !== undefined && sinkRaw.trim() !== "") {
       const sinkWarehouses = parseWarehouses(sinkRaw);

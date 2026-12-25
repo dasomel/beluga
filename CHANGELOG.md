@@ -102,6 +102,12 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   retention, column descriptions and lineage from `policies/data-standards.yaml` (Refs #81, #85, ADR-0015). The values are
   labelled as declared, not measured. The query template no longer has an empty select list or a fixed catalog name when
   the catalog reader returns names only. Visible after the Manager images are rebuilt and re-pinned.
+- **manager:** the Data Catalog can show the last dbt test results of a table (Refs #81, #85, ADR-0015). "Passed" needs
+  every expected test in a recent run; anything else is "failed" or "unknown" with a reason. Off by default
+  (`managerQualityReader.enabled`) until the Manager image is pinned. **New read grant:** the service identity
+  `svc-manager-quality-reader` (LDAP group `quality_readers`) can select `gold_shop.dbt_run_audit` and nothing else;
+  the LDAP entry and the OPA rule are deployed now, the Keycloak client only with the toggle. Existing clusters must
+  re-run the bootstrap Secret step before enabling it. `tests/53-manager-quality-reader.sh` checks the grant live.
 
 - **stream:** the Debezium Connect image build adds SPDX licence texts and a source manifest for its Alpine packages
   under `/usr/share/licenses/beluga/`; `docs/image-sources/` lists source locations for the Ubuntu (Flink) and Debian

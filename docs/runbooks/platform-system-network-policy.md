@@ -88,7 +88,7 @@ here on the same ports; the render test enforces both directions and resolves ev
 | `allow-cluster-dns` | every pod | egress to `kube-system` `k8s-app=kube-dns` UDP/TCP 53 |
 | `apisix-egress` | `app=apisix` | `apisix` 443 (hairpin); grafana 3000, manager-domain-api 8787, manager-web 80; `iam` keycloak 8080; `argocd` argocd-server 8080; `orchestration` airflow 8080; `analytics` trino 8443, superset 8088; `lakehouse` lakekeeper 8181; `storage` seaweedfs 8333/8888; `streaming` flink-cluster 8081; `governance` openmetadata 8585 |
 | `apisix-ingress-controller-egress` | `app=apisix-ingress-controller` | `app=apisix` 9180 |
-| `manager-domain-api-egress` | `app=manager-domain-api` | manager-db 5432; `apisix` 443; `streaming` flink-cluster 8081; with the catalog reader or query history: `iam` keycloak 8080; reader: `lakehouse` lakekeeper 8181; history: `analytics` trino 8443 |
+| `manager-domain-api-egress` | `app=manager-domain-api` | manager-db 5432; `apisix` 443; `streaming` flink-cluster 8081; with the catalog reader, query history or quality reader: `iam` keycloak 8080; catalog reader: `lakehouse` lakekeeper 8181; history or quality reader: `analytics` trino 8443 |
 | `manager-db-egress` | `cnpg.io/cluster=manager-db` | its peers 5432/8000; with backups: `storage` seaweedfs 8333 |
 | `manager-db-migrate-egress` | `app=manager-db-migrate` | manager-db 5432 |
 | `platform-system-kube-apiserver-egress` (CNP) | `app in (apisix-ingress-controller, internal-ca-distribution, manager-domain-api)` | `kube-apiserver` entity 6443/443 |

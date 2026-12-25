@@ -30,6 +30,12 @@ resources:
     grants:
       - roles: [analysts]
         privileges: [select]
+  # D-DQC-2 (ADR-0015): dbt test names, status and counts; no row values. Read by the Manager's quality reader only.
+  - resource: gold_shop.dbt_run_audit
+    classification: internal
+    grants:
+      - roles: [quality_readers]
+        privileges: [select]
   # D-PII-1 (issue #8): sensitiveColumns must equal the `pii` columns of the registry entry in
   # policies/data-standards.yaml (checked by scripts/ci/check-data-standards.py), so any future
   # masked grant has to mask every PII column. D-PII-2: no analyst grant — analysts stay denied

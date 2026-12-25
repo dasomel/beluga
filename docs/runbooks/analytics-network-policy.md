@@ -25,7 +25,7 @@ in `analytics` breaks queries and dashboards, while authentication, ingestion an
 |---|---|---|---|
 | any | -> `kube-system` `kube-dns` UDP/TCP 53 | `allow-cluster-dns` | name resolution |
 | Trino (`app=trino`) | `platform-system` `app=apisix` -> 8443 | `trino-ingress` | `trino.<baseDomain>` route, upstream https 8443 |
-| Trino | `platform-system` `app=manager-domain-api` -> 8443 | `trino-ingress` | Manager query history (`BELUGA_TRINO_BASE_URL`, D-MQH-2) |
+| Trino | `platform-system` `app=manager-domain-api` -> 8443 | `trino-ingress` | Manager query history (`BELUGA_TRINO_BASE_URL`, D-MQH-2) and dbt test results (`BELUGA_DBT_QUALITY_BASE_URL`, D-DQC-2) |
 | Trino | `app=superset`, `app=airflow-trino-task` -> 8443 | `trino-ingress` | "Beluga Trino" database; dbt and maintenance DAG task pods |
 | Trino | `app=trino` <-> `trino.port` (8080) | `trino-ingress`, `trino-egress` | discovery and coordinator/worker traffic (worker only with `trino.workerEnabled`) |
 | Trino | -> `lakehouse` `app=lakekeeper` 8181 | `trino-egress` | Iceberg REST catalog |

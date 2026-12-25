@@ -85,6 +85,8 @@ test("authenticated non-admin overview counts nested namespaces and tables, retu
   expect(schemas.meta.total).toBe(2);
   const detail = dataAssetDetailSchema.parse(await (await app.request(`/api/v1/data-assets/${tables.data[0]!.id}`, auth)).json());
   expect(detail.columns).toBeUndefined();
+  expect(detail.governance).toMatchObject({ basis: "declared", sourceFile: "policies/data-standards.yaml" });
+  expect(detail.quality).toBeUndefined(); // BELUGA_DBT_QUALITY_ENABLED is not set
   expect(JSON.stringify(detail)).not.toMatch(/MUST-NOT-LEAK|location|properties|metadataSummary/);
   expect(calls.filter((c) => c.method === "GET").every((c) => c.headers.get("Authorization") === "Bearer service-token")).toBe(true);
   expect(domainApiHealthSchema.parse(await (await app.request("/api/v1/health")).json()).components.lakekeeper).toBe("live");

@@ -175,8 +175,26 @@ spec:
             - name: BELUGA_TRINO_HISTORY_ACK
               value: shared-service-credential
             {{- end }}
-            {{- if or .Values.managerCatalogReader.enabled .Values.managerQueryHistory.enabled }}
-            # D-MCAT-3 / D-MQH-2: the internal Keycloak token endpoint is plain HTTP inside the cluster.
+            {{- if .Values.managerQualityReader.enabled }}
+            # D-DQC-2 (ADR-0015): last dbt test results per table, read as an identity that can select
+            # gold_shop.dbt_run_audit and nothing else. Same verified TLS path as D-MQH-2.
+            # Cost: one small Trino query per minute at most; escape hatch: managerQualityReader.enabled=false.
+            - name: BELUGA_DBT_QUALITY_ENABLED
+              value: "true"
+            - name: BELUGA_DBT_QUALITY_BASE_URL
+              value: https://trino.analytics.svc.cluster.local:8443
+            - name: BELUGA_DBT_QUALITY_TOKEN_ENDPOINT
+              value: http://keycloak.iam.svc.cluster.local:8080/realms/beluga/protocol/openid-connect/token
+            - name: BELUGA_DBT_QUALITY_CLIENT_ID
+              value: manager-quality-reader
+            - name: BELUGA_DBT_QUALITY_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-manager-quality-reader-secret
+                  key: manager-quality-reader
+            {{- end }}
+            {{- if or .Values.managerCatalogReader.enabled .Values.managerQueryHistory.enabled .Values.managerQualityReader.enabled }}
+            # D-MCAT-3 / D-MQH-2 / D-DQC-2: the internal Keycloak token endpoint is plain HTTP inside the cluster.
             - name: BELUGA_UPSTREAM_ALLOW_INSECURE_BEARER
               value: "true"
             {{- end }}
