@@ -15,6 +15,7 @@ make test       # tests/run-all.sh — 실상태 E2E 검증 (라이브 클러스
 make test-agent # tests/13-operations-agent-security.py — 격리된 에이전트 정책/보안 검증
 make lint       # shellcheck (scripts/, tests/, demo/) + helm lint
 make validate   # 정적 매니페스트/YAML 검증 — 클러스터 불필요
+make validate-parallel # 같은 검사를 VALIDATE_JOBS개씩 동시에 실행 (기본: CPU 수, 최대 4). CI가 사용
 make dbt-check  # 합성 DuckDB 빌드·Gold 차단·오프라인 Trino 파싱 (DBT_BIN 선택 가능)
 make down       # vagrant destroy -f
 make clean      # .kube/ 캐시 삭제
@@ -276,7 +277,7 @@ Certificate 검사를 우선한다. Gateway passthrough는 백엔드 인증서 �
 | `.github/workflows/ci.yml` | `Rust tools format, lint, test, dependency licenses and golden vector` | `tools-check` | Makefile target |
 | `.github/workflows/ci.yml` | `shellcheck + helm lint` | `lint` | Makefile target |
 | `.github/workflows/ci.yml` | `Column lineage impact summary` | `column-lineage-pr-impact` | Makefile 타겟; PR에서만 실행, 참고용 job summary (issue #19) |
-| `.github/workflows/ci.yml` | `helm template render + YAML syntax validation` | `validate` | Makefile target |
+| `.github/workflows/ci.yml` | `helm template render + YAML syntax validation` | `validate-parallel` | Makefile target; `validate` 레시피의 검사를 여러 개씩 동시에 실행 |
 | `.github/workflows/ci.yml` | `Airflow lock offline install (pinned image, no network)` | `airflow-lock-offline` | Makefile target |
 | `.github/workflows/research-evidence.yml` | `Set up Python` | *(none)* | Non-make: 검증기에 사용할 Python 3.12 선택 |
 | `.github/workflows/research-evidence.yml` | `Validate research evidence` | `research-check` | Makefile target |

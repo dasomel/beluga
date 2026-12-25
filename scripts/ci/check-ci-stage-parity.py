@@ -314,7 +314,7 @@ def check_license_base_ref_wiring(makefile_path: Path, ci_yml_path: Path) -> lis
         for step in (job.get("steps") if isinstance(job, dict) else None) or []:
             if not isinstance(step, dict):
                 continue
-            if re.search(r"\bmake\s+validate(?![\w-])", str(step.get("run") or "")):
+            if re.search(r"\bmake\s+validate(?:-parallel)?(?![\w-])", str(step.get("run") or "")):
                 env = step.get("env")
                 value = env.get("LICENSE_BASE_REF") if isinstance(env, dict) else None
                 if value and "github.base_ref" in str(value):
