@@ -1596,7 +1596,7 @@ include transitive dependencies. Superset and shop use `--no-deps` because their
 closures are explicitly present in the lock; Superset retains removal of SQLAlchemy,
 greenlet and typing_extensions after installation. Regenerate with
 `scripts/ci/regenerate-runtime-pylocks.sh` (requires uv 0.9.11 and network access); its
-14-day `--exclude-newer` cutoff implements dependency cooling. The Airflow constraints
+14-day `--exclude-newer` cutoff implements dependency cooling (for a security fix inside that window, add `--exclude-newer-package <package>=<date>` to the affected command for that run, so only that package passes the cutoff; D4). The Airflow constraints
 file is committed alongside the source requirements for repeatability. Additional Airflow constraints pin the image's preinstalled Airflow 3.4.0 core and task SDK 1.4.0 so resolution cannot upgrade them.
 
 `make validate` runs `scripts/ci/check-runtime-pylocks.py`. It recursively inspects every rendered pod spec, including operator CRDs, covering command/args, lifecycle hooks, exec probes and ephemeral containers, and validates each value profile separately so no profile borrows another profile's ConfigMap. Installer words are allowed only in explicitly listed containers, where the canonical install line must appear exactly once as its own shell command (preceded by start, whitespace or `;&|(`, followed by end, `;`, `&&`, `||`, `|` or `)`; a redirection is not a boundary because later words still reach the installer) and no other installer word may remain in the raw, continuation-joined or quote-stripped forms. It verifies the read-only lock mount (no `subPath`/`subPathExpr`, no shadowing mount after path normalization), ConfigMap keys and byte-for-byte lock contents, and rejects requirement options other than SHA-256 hashes (short `-X` options included). This prevents accidental or unreviewed drift to unpinned installs in rendered manifests. It is not a sandbox against deliberately obfuscated commands, such as runtime-decoded scripts; the independent review gate remains responsible for that threat. Native linux/arm64 dry-run installs succeeded against all four exact chart images; live pod rollout and runtime application behavior are not verified.
@@ -1736,15 +1736,15 @@ the whole closure listed, because pip's hash-checking mode requires pinned requi
 
 ### 3.4 Cooling and review of newly published versions
 
-- Existing precedent: Dependabot cooldown of 14 days on every entry: Actions ([`dependabot.yml:16-17`](../.github/dependabot.yml#L16-L17)), `npm` in `/manager` ([`:29-30`](../.github/dependabot.yml#L29-L30)) and the four `docker` Dockerfile directories ([`:39-40`](../.github/dependabot.yml#L39-L40), [`:56-57`](../.github/dependabot.yml#L56-L57), [`:68-69`](../.github/dependabot.yml#L68-L69), [`:80-81`](../.github/dependabot.yml#L80-L81)).
+- Existing precedent: Dependabot cooldown of 14 days on every entry: Actions ([`dependabot.yml:16-17`](../.github/dependabot.yml#L16-L17)), `npm` in `/manager` ([`:29-30`](../.github/dependabot.yml#L29-L30)), `cargo` in `/tools` ([`:38-39`](../.github/dependabot.yml#L38-L39)) and the five `docker` Dockerfile directories ([`:48-49`](../.github/dependabot.yml#L48-L49), [`:65-66`](../.github/dependabot.yml#L65-L66), [`:77-78`](../.github/dependabot.yml#L77-L78), [`:89-90`](../.github/dependabot.yml#L89-L90), [`:101-102`](../.github/dependabot.yml#L101-L102)).
   GitHub documents `cooldown` for docker, helm, maven and pip among others; it applies to **version** updates only and security
   updates bypass it; semver-specific cooldowns are not supported for docker/helm [S3].
 - **Proposed:** extend the cooling rule from the Dependabot-managed surfaces to the other version-bearing surfaces by policy: no bump to `VERSIONS.md`,
-  a Helm chart version, a lock entry or a Flink jar version within N days of upstream publication, unless it is a security fix
-  with a recorded reason. N is an **Owner decision** (no official recommendation; the repository's only number is 14 days).
+  a Helm chart version, a lock entry or a Flink jar version within N days of upstream publication. **A security fix does not
+  wait** (owner decision 2026-12-25): it fixes an advisory (GHSA/CVE) that covers the version in use, or upstream marks the release as a security fix; severity and reachability are no reason to hold it. Only the wait is waived: take the smallest bump that contains the fix, and keep the digest/checksum pin, CI and independent review. N is an **Owner decision** (no official recommendation; the repository's only number is 14 days).
   Whether Dependabot can read the repository's chart `values.yaml`/`VERSIONS.md` image references must be tested; this document
   does not claim it can.
-- **Recorded security-fix exceptions** (the reason this rule requires; the rule prescribes no other form, so each
+- **Recorded security-fix exceptions** (the record is written with the change and is not an approval step; each
   exception is recorded here and in the CHANGELOG entry of its change). N = 14 days (D4), cutoff for the v0.3.0 refresh
   2026-12-07:
   - `node:26.15.0-alpine` (**superseded on 2026-12-23** by the `26.15.1` entry below; Manager `domain-api` build and runtime, `web` build, `manager/compose.yaml` `mock-upstreams`;
@@ -1902,7 +1902,7 @@ release assets of any repository, as `ci.yml` dbt and `release.yml` release alre
 | D1 | Remove the two installer allow-list entries by `fetch_verified` of tagged installers plus exact-version selectors | Yes, first implementation task |
 | D2 | **Approved by owner 2026-12-19 (recommended option).** Signature verification of upstream artifacts: at bump time only, or in CI on every run | Bump time (manual), CI later. CI verification stays a separate later decision |
 | D3 | **Option A approved by owner 2026-12-19 (recommended option).** Runtime pip: option A, B or C of 3.3 | A now; B/C with the offline profile (D7 is not decided by this approval) |
-| D4 | **N = 14 days approved by owner 2026-12-19 (recommended option).** Cooling period N for non-Actions version bumps | No official number; start from the existing 14 days. The policy text and any Dependabot ecosystem additions are follow-up task 9 |
+| D4 | **N = 14 days approved by owner 2026-12-19 (recommended option). Security fixes do not wait: owner decision 2026-12-25 (3.4).** Cooling period N for non-Actions version bumps | No official number; start from the existing 14 days. The policy text and any Dependabot ecosystem additions are follow-up task 9 |
 | D5 | Egress blocking scope (release only, or all workflows) | Release and validate first |
 | D6 | Whether `|| true` after verified applies stays for CNPG/Strimzi/Flink operator | Remove unless a written reason exists |
 | D7 | Whether an offline install profile is in scope now, and who maintains the bundle | Decide with the #10 and environment-profile owners; do not start before D3 |

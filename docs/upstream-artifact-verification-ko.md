@@ -1362,7 +1362,7 @@ apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증
 휠 포함)의 해시를 기록한다. 전이 의존성도 잠금에 모두 포함한다. 완전한 의존성 폐쇄를
 잠근 Superset과 shop은 `--no-deps`를 사용하며, Superset 설치 뒤 SQLAlchemy, greenlet,
 typing_extensions를 제거하는 동작은 유지한다. 재생성은 `scripts/ci/regenerate-runtime-pylocks.sh`로
-한다(uv 0.9.11 및 네트워크 필요). 스크립트는 해당 버전을 요구하며 14일 `--exclude-newer` 기준으로 의존성 냉각 정책을 적용한다.
+한다(uv 0.9.11 및 네트워크 필요). 스크립트는 해당 버전을 요구하며 14일 `--exclude-newer` 기준으로 의존성 냉각 정책을 적용한다(그 기간 안의 보안 수정은 해당 실행의 명령에 `--exclude-newer-package <패키지>=<날짜>`를 더해 그 패키지만 기준을 넘게 한다, D4).
 Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장소에 둔다. 추가 Airflow 제약 파일은 이미지에 이미 설치된 Airflow 3.4.0 core 및 task SDK 1.4.0을 고정해 업그레이드를 막는다.
 
 `make validate`는 `scripts/ci/check-runtime-pylocks.py`를 실행한다. 모든 렌더된 Pod spec을 재귀 검사하며 오퍼레이터 CRD도 포함한다. command/args뿐 아니라 lifecycle 훅과 exec 프로브, ephemeral 컨테이너까지 보며 프로필마다 따로 검사해 다른 프로필의 ConfigMap을 빌려 쓸 수 없다. 설치 단어는 명시적 allowlist 컨테이너에서만 허용되고, 그 canonical 설치 줄은 셸 명령 경계(앞: 시작·공백·`;&|(`, 뒤: 끝·`;`·`&&`·`||`·`|`·`)`; 리다이렉션 뒤의 단어도 설치기에 전달되므로 리다이렉션은 경계가 아니다)로 정확히 한 번 나타나야 하며 원문·백슬래시 개행 제거·따옴표 제거 형태 모두에서 그 밖의 설치 단어가 남으면 실패한다. 읽기 전용 잠금 마운트(`subPath`·`subPathExpr` 금지, 정규화한 경로로 그림자 마운트 금지), ConfigMap 키와 저장소 잠금 파일의 바이트 일치, SHA-256 해시 외 요구사항 옵션(짧은 `-X` 포함) 금지를 검사한다. 이 게이트는 렌더된 매니페스트에서 고정되지 않은 설치로 우발적이거나 검토되지 않은 드리프트를 막는다. 런타임 디코딩 스크립트 같은 의도적 난독화 명령을 막는 샌드박스는 아니며, 해당 위협은 독립 리뷰 게이트의 책임이다. 네 차트 이미지 각각에서 native linux/arm64 해시 검증 dry-run 설치가 성공했다. 라이브 Pod 롤아웃 및 애플리케이션 런타임 동작은 미검증이다.
@@ -1494,14 +1494,14 @@ D-UPS-10 이전에 태그만 있던 차트 이미지 저장소 18개 모두 OCI 
 
 ### 3.4 새로 게시된 버전의 쿨링과 검토
 
-- 기존 선례: 모든 Dependabot 항목의 14일 쿨다운: Actions([`dependabot.yml:16-17`](../.github/dependabot.yml#L16-L17)), `/manager`의 `npm`([`:29-30`](../.github/dependabot.yml#L29-L30)), `docker` Dockerfile 디렉터리 네 곳([`:39-40`](../.github/dependabot.yml#L39-L40), [`:56-57`](../.github/dependabot.yml#L56-L57), [`:68-69`](../.github/dependabot.yml#L68-L69), [`:80-81`](../.github/dependabot.yml#L80-L81)).
+- 기존 선례: 모든 Dependabot 항목의 14일 쿨다운: Actions([`dependabot.yml:16-17`](../.github/dependabot.yml#L16-L17)), `/manager`의 `npm`([`:29-30`](../.github/dependabot.yml#L29-L30)), `/tools`의 `cargo`([`:38-39`](../.github/dependabot.yml#L38-L39)), `docker` Dockerfile 디렉터리 다섯 곳([`:48-49`](../.github/dependabot.yml#L48-L49), [`:65-66`](../.github/dependabot.yml#L65-L66), [`:77-78`](../.github/dependabot.yml#L77-L78), [`:89-90`](../.github/dependabot.yml#L89-L90), [`:101-102`](../.github/dependabot.yml#L101-L102)).
   GitHub는 docker, helm, maven, pip 등에 대한 `cooldown`을 문서화하며, 이는 **버전** 업데이트에만 적용되고 보안 업데이트는
   이를 우회하며, docker/helm에서는 semver별 쿨다운이 지원되지 않는다 [S3].
 - **제안(Proposed):** 쿨링 규칙을 Dependabot이 관리하는 표면에서 버전을 담는 다른 표면으로 정책으로 확장한다: 업스트림 게시 후 N일 이내에는
-  `VERSIONS.md`, Helm 차트 버전, 락 항목, Flink jar 버전을 올리지 않는다. 단, 사유를 기록한 보안 수정은 예외이다. N은
+  `VERSIONS.md`, Helm 차트 버전, 락 항목, Flink jar 버전을 올리지 않는다. **보안 수정은 기다리지 않는다**(소유자 결정 2026-12-25): 사용 중인 버전에 해당하는 권고(GHSA/CVE)를 고치거나 업스트림이 보안 수정으로 표시한 릴리스이며, 심각도나 도달 가능성은 보류 사유가 아니다. 면제되는 것은 대기뿐이다. 수정이 든 가장 작은 상향을 고르고 digest/체크섬 고정, CI, 독립 리뷰는 그대로 거친다. N은
   **소유자 결정(Owner decision)** 이다(공식 권고 없음; 이 저장소의 유일한 수치는 14일). Dependabot이 저장소 차트의
   `values.yaml`/`VERSIONS.md` 이미지 참조를 읽을 수 있는지는 테스트해야 하며, 이 문서는 가능하다고 주장하지 않는다.
-- **기록된 보안 수정 예외**(이 규칙이 요구하는 사유. 규칙은 다른 형식을 정하지 않으므로 예외마다 여기와 해당 변경의 CHANGELOG
+- **기록된 보안 수정 예외**(기록은 변경과 함께 남기며 승인 절차가 아니다. 예외마다 여기와 해당 변경의 CHANGELOG
   항목에 기록한다). N = 14일(D4), v0.3.0 갱신의 기준일 2026-12-07:
   - `node:26.15.0-alpine`(**2026-12-23에 아래 `26.15.1` 항목으로 대체됨**; Manager `domain-api` build·runtime, `web` build, `manager/compose.yaml` `mock-upstreams`; #757,
     2026-12-21 기록, 소유자 결정). 업스트림 Node.js 26.15.0은 2026-12-09에 릴리스된 보안 릴리스다
@@ -1651,7 +1651,7 @@ Buildx와 기본 빌드 정책을 바꿀 수 있다; 그때 다른 호스트를 
 | D1 | 태그된 설치 스크립트와 정확한 버전 선택자의 `fetch_verified`로 설치 스크립트 허용 목록 항목 2개를 제거 | 예(Yes), 첫 구현 작업 |
 | D2 | **소유자 승인 2026-12-19 (권장안).** 업스트림 아티팩트 서명 검증: 버전 상향 시에만, 또는 CI에서 매 실행마다 | 버전 상향 시(수동), CI는 나중에. CI 검증은 별도의 이후 결정으로 남는다 |
 | D3 | **선택지 A 소유자 승인 2026-12-19 (권장안).** 런타임 pip: 3.3의 선택지 A, B, C | 지금은 A; B/C는 오프라인 프로파일과 함께 (이 승인은 D7을 결정하지 않는다) |
-| D4 | **N = 14일 소유자 승인 2026-12-19 (권장안).** Actions 외 버전 상향의 쿨링 기간 N | 공식 수치 없음; 기존 14일에서 시작. 정책 문구와 Dependabot 생태계 추가는 후속 작업 9 |
+| D4 | **N = 14일 소유자 승인 2026-12-19 (권장안). 보안 수정은 기다리지 않음: 소유자 결정 2026-12-25 (3.4절).** Actions 외 버전 상향의 쿨링 기간 N | 공식 수치 없음; 기존 14일에서 시작. 정책 문구와 Dependabot 생태계 추가는 후속 작업 9 |
 | D5 | 이그레스 차단 범위 (릴리스만, 또는 모든 워크플로) | 릴리스와 validate 먼저 |
 | D6 | 검증된 apply 뒤의 `|| true`를 CNPG/Strimzi/Flink 오퍼레이터에 유지할지 | 서면 사유가 없으면 제거 |
 | D7 | 오프라인 설치 프로파일을 지금 범위에 넣을지, 번들은 누가 유지할지 | #10 및 환경 프로파일 소유자와 함께 결정; D3 이전에는 시작하지 않음 |
