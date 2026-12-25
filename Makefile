@@ -1,6 +1,6 @@
 # Beluga Data Platform Makefile
 
-.PHONY: up down status test test-agent test-qa-report dbt-check lint validate drift-live clean help release-evidence release-evidence-verify release-evidence-dryrun release-preflight release-pull-check acceptance-report column-lineage-pr-impact
+.PHONY: up down status test test-agent test-qa-report dbt-check lint validate validate-parallel drift-live clean help release-evidence release-evidence-verify release-evidence-dryrun release-preflight release-pull-check acceptance-report column-lineage-pr-impact
 
 help:
 	@echo "Beluga Data Platform Helper Targets:"
@@ -14,6 +14,7 @@ help:
 	@echo "  make lint       - shellcheck 및 helm lint 검증"
 	@echo "  make validate   - helm template 렌더 + YAML 문법 + 정적 preflight 검증 (클러스터 불필요, CI용)"
 	@echo "  make release-evidence - 릴리스 SBOM/증적 번들 생성 (RELEASE_VERSION, RELEASE_COMMIT 필요, Issue #100)"
+	@echo "  make validate-parallel - make validate와 같은 검사를 여러 개씩 동시에 실행 (VALIDATE_JOBS로 개수 지정, CI가 사용)"
 	@echo "  make drift-live - 라이브 클러스터 GitOps drift 읽기 전용 점검 (KUBECONFIG 필요, Issue #39; validate에 포함되지 않음)"
 	@echo "  make release-preflight - 릴리스 사전 점검: validate + RELEASE_REV 대비 라이브 drift (프로모션 전=현재 배포된 SHA, 동기화 후=릴리스 SHA; KUBECONFIG 필수, Issue #39 T7)"
 	@echo "  make acceptance-report - 릴리스 인수 실행·보고서: run-all 매트릭스 항목을 하나씩 실행해 로그·results.json·qa-input.json·qa-report.md 생성 (RELEASE_REV, KUBECONFIG 필수; PREFLIGHT_META 생략 시 release-preflight가 not-run=fail이라 항상 exit 1, Issue #23)"
@@ -322,9 +323,16 @@ validate:
 	python3 tests/test_image_source_manifests.py
 	@echo "Checking the opt-in new-table default-deny live test structure (Issue #8, D-PII-7)..."
 	python3 tests/test_new_table_default_deny.py
+	@echo "Checking the parallel validate runner records every recipe line and reports failures..."
+	python3 tests/test_run_validate_parallel.py
 	@echo "Checking release SBOM/evidence bundle fail-closed tests and dry-run (Issue #100)..."
 	python3 tests/test_release_evidence.py
 	$(MAKE) --no-print-directory release-evidence-dryrun
+
+# Same checks as `validate`, VALIDATE_JOBS at a time (default: CPU count, max 4). The `validate` recipe above stays the
+# only list: the runner records it from make and fails closed if the recording is short. CI uses this target.
+validate-parallel:
+	@python3 scripts/ci/run-validate-parallel.py $(MAKE) --no-print-directory validate
 
 # Issue #100 release evidence. Real release: RELEASE_VERSION=vX.Y.Z RELEASE_COMMIT=<sha>
 # (release.yml passes both via env); the build identity (run id/attempt, workflow ref, ref, sha)

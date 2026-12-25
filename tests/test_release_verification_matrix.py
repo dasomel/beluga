@@ -226,6 +226,15 @@ class ReleaseVerificationMatrixTests(unittest.TestCase):
         data = self.mutate(lambda d: self.find(d, "make:validate").update(invoked_by=["manual"]))
         self.rejects(self.build(data), "make:validate: invoked_by omits 'CI'")
 
+    def test_parallel_runner_is_followed_into_the_recipe_it_runs(self):
+        gate = importlib.util.module_from_spec(spec := importlib.util.spec_from_file_location(
+            "matrix_gate", ROOT / "scripts/ci/check-release-verification-matrix.py"))
+        spec.loader.exec_module(gate)
+        makefile = ("validate:\n\tpython3 tests/a.py\nvalidate-parallel:\n"
+                    "\t@python3 scripts/ci/run-validate-parallel.py $(MAKE) --no-print-directory validate\n")
+        paths, reached = gate.closure(makefile, ["validate-parallel"])
+        self.assertEqual((paths, reached), ({"tests/a.py", "scripts/ci/run-validate-parallel.py"}, {"validate"}))
+
     def test_run_all_claim_on_make_target(self):
         data = self.mutate(lambda d: self.find(d, "make:preflight").update(invoked_by=["run-all.sh"]))
         self.rejects(self.build(data), "make:preflight: invoked_by claims 'run-all.sh'")

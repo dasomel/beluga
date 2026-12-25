@@ -15,6 +15,7 @@ make test       # tests/run-all.sh — real-state E2E verification (requires a l
 make test-agent # tests/13-operations-agent-security.py — isolated agent policy/security
 make lint       # shellcheck (scripts/, tests/, demo/) + helm lint
 make validate   # static manifest/YAML validation — no cluster required
+make validate-parallel # the same checks, VALIDATE_JOBS at a time (default: CPU count, max 4); used by CI
 make dbt-check  # synthetic DuckDB build, Gold blocking, offline Trino parse (DBT_BIN selectable)
 make down       # vagrant destroy -f
 make clean      # remove .kube/ cache
@@ -335,7 +336,7 @@ Every CI workflow check step maps to a documented `Makefile` target or is explic
 | `.github/workflows/ci.yml` | `Rust tools format, lint, test, dependency licenses and golden vector` | `tools-check` | Makefile target |
 | `.github/workflows/ci.yml` | `shellcheck + helm lint` | `lint` | Makefile target |
 | `.github/workflows/ci.yml` | `Column lineage impact summary` | `column-lineage-pr-impact` | Makefile target; pull requests only, informational job summary (issue #19) |
-| `.github/workflows/ci.yml` | `helm template render + YAML syntax validation` | `validate` | Makefile target |
+| `.github/workflows/ci.yml` | `helm template render + YAML syntax validation` | `validate-parallel` | Makefile target; the `validate` recipe, several checks at a time |
 | `.github/workflows/ci.yml` | `Airflow lock offline install (pinned image, no network)` | `airflow-lock-offline` | Makefile target |
 | `.github/workflows/research-evidence.yml` | `Set up Python` | *(none)* | Non-make: selects Python 3.12 for the validator |
 | `.github/workflows/research-evidence.yml` | `Validate research evidence` | `research-check` | Makefile target |
