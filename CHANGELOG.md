@@ -98,6 +98,11 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- **manager:** the Data Catalog shows declared governance for a table: owner, steward, classification, freshness target,
+  retention, column descriptions and lineage from `policies/data-standards.yaml` (Refs #81, #85, ADR-0015). The values are
+  labelled as declared, not measured. The query template no longer has an empty select list or a fixed catalog name when
+  the catalog reader returns names only. Visible after the Manager images are rebuilt and re-pinned.
+
 - **stream:** the Debezium Connect image build adds SPDX licence texts and a source manifest for its Alpine packages
   under `/usr/share/licenses/beluga/`; `docs/image-sources/` lists source locations for the Ubuntu (Flink) and Debian
   (dbt) packages (#777). `make validate` and the image workflow check them. These are third-party locations, not a written

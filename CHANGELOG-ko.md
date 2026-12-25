@@ -92,6 +92,11 @@
 
 ### Added
 
+- **manager:** 데이터 카탈로그가 테이블에 선언된 거버넌스 정보를 보여 준다: `policies/data-standards.yaml`의 담당 팀, 데이터
+  관리 팀, 민감도, 신선도 목표, 보존 기간, 컬럼 설명, 계보(Refs #81, #85, ADR-0015). 측정값이 아니라 선언된 값이라고
+  표시한다. 카탈로그 리더가 이름만 돌려줄 때 쿼리 템플릿의 컬럼 목록이 비거나 카탈로그 이름이 고정되던 문제도 고쳤다.
+  Manager 이미지를 다시 빌드해 고정한 뒤 보인다.
+
 - **stream:** Debezium Connect 이미지 빌드가 Alpine 패키지의 SPDX 라이선스 원문과 소스 매니페스트를
   `/usr/share/licenses/beluga/`에 넣고, `docs/image-sources/`에 Ubuntu(Flink)와 Debian(dbt) 패키지의 소스 위치를
   적습니다(#777). `make validate`와 이미지 워크플로가 검사합니다. 서드파티 위치 안내이며 서면 소스 제공 약정이 아닙니다.

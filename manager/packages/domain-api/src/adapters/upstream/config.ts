@@ -30,6 +30,7 @@
 //   (allow bearer over plain http to a non-loopback host, e.g. in-cluster ClusterIP).
 import { ConfigError } from "../../config.js";
 import type { DataAssetSource } from "../dataAssetSource.js";
+import { withDeclaredGovernance } from "../declaredGovernance.js";
 import type { QueryHistoryAdapter } from "../queryHistory.js";
 import { clientCredentialsProvider } from "./clientCredentials.js";
 import { UpstreamHttpClient } from "./httpClient.js";
@@ -188,11 +189,11 @@ export function loadUpstreamWiring(env: Env, fetchImpl?: typeof fetch): Upstream
     if (!/^(\/[A-Za-z0-9_.~-]+)+$/.test(basePath)) throw new ConfigError("BELUGA_LAKEKEEPER_BASE_PATH must be an absolute path such as /catalog");
     const cacheTtlMs = int(env, "BELUGA_LAKEKEEPER_CACHE_TTL_MS", 0, 600_000);
     const client = makeClient("lakekeeper", `${baseUrl.replace(/\/+$/, "")}${basePath}`, tokenProvider, common);
-    wiring.dataAssetSource = createLakekeeperDataAssetSource({
+    wiring.dataAssetSource = withDeclaredGovernance(createLakekeeperDataAssetSource({
       client, catalogs, namesOnly: bool(env, "BELUGA_LAKEKEEPER_NAMES_ONLY"),
       ...(cacheTtlMs !== undefined ? { cacheTtlMs } : {}),
       ...(negativeCacheTtlMs !== undefined ? { negativeCacheTtlMs } : {}),
-    });
+    }));
     diagnostics.push("Lakekeeper catalog source enabled (read-only; node-level authorization NOT enforced)");
     const sinkRaw = env["BELUGA_FLINK_SINK_WAREHOUSES"];
     if (sinkRaw !== undefined && sinkRaw.trim() !== "") {

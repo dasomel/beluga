@@ -41,5 +41,7 @@ export function buildCatalogSampleSql(table: CatalogTable): string {
   );
   const orderBy = timestampColumn ? `\nORDER BY ${quoteIdentifier(timestampColumn.name)} DESC` : '';
 
-  return `SELECT\n${columns.join(',\n')}\nFROM ${getCatalogTableName(table)}${orderBy}\nLIMIT 20;`;
+  // The names-only reader reports no columns; an empty select list would not be valid SQL.
+  const selectList = columns.length > 0 ? `\n${columns.join(',\n')}\n` : ' *\n';
+  return `SELECT${selectList}FROM ${getCatalogTableName(table)}${orderBy}\nLIMIT 20;`;
 }

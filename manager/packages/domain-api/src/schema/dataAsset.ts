@@ -67,6 +67,37 @@ export const dataAssetMetadataSummarySchema = z
   })
   .openapi("DataAssetMetadataSummary");
 
+// D-DQC-1 (ADR-0015): declared governance, projected at build time from policies/data-standards.yaml.
+// `basis` marks it as a declaration; nothing in here is measured on the platform.
+export const dataAssetLineageNodeSchema = z
+  .object({
+    id: z.string().min(1).openapi({ example: "iceberg.silver_shop.orders", description: "Registry id" }),
+    kind: z.enum(["table", "kafka_topic", "flink_job"]),
+    name: z.string().min(1).openapi({ example: "silver_shop.orders" }),
+    classification: z.string().min(1).openapi({ example: "internal" }),
+    distance: z.number().int().positive().openapi({ example: 1, description: "Longest number of declared steps from this asset" }),
+  })
+  .openapi("DataAssetLineageNode");
+
+export const dataAssetGovernanceSchema = z
+  .object({
+    basis: z.literal("declared"),
+    sourceFile: z.string().min(1).openapi({ example: "policies/data-standards.yaml" }),
+    owner: z.string().min(1).openapi({ example: "data-platform" }),
+    steward: z.string().min(1).openapi({ example: "data-platform" }),
+    classification: z.string().min(1).openapi({ example: "internal" }),
+    description: z.string().min(1),
+    retention: z.string().min(1).openapi({ example: "P365D", description: "ISO-8601 duration; a target, not proof of enforcement" }),
+    freshnessTarget: z.string().min(1).openapi({ example: "P1D", description: "ISO-8601 duration; a target, not a measurement" }),
+    columns: z.array(z.object({ name: z.string().min(1), description: z.string(), classification: z.string().min(1) })),
+    upstream: z.array(dataAssetLineageNodeSchema),
+    downstream: z.array(dataAssetLineageNodeSchema),
+  })
+  .openapi("DataAssetGovernance");
+
+export type DataAssetLineageNode = z.infer<typeof dataAssetLineageNodeSchema>;
+export type DataAssetGovernance = z.infer<typeof dataAssetGovernanceSchema>;
+
 export const dataAssetDetailSchema = dataAssetSchema
   .extend({
     columns: z
@@ -101,6 +132,9 @@ export const dataAssetDetailSchema = dataAssetSchema
     metadataSummary: dataAssetMetadataSummarySchema
       .optional()
       .openapi({ description: "Metadata summary (present for kind=table)" }),
+    governance: dataAssetGovernanceSchema
+      .optional()
+      .openapi({ description: "Declared governance from the data-standards registry; absent when the table is not declared there" }),
   })
   .openapi("DataAssetDetail");
 

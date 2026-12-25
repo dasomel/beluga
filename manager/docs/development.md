@@ -179,6 +179,9 @@ permission under its catalog, using the compiler access-type classification.
 Regenerate `overviewPolicy.generated.ts` with `npm run generate:overview-policy`
 after policy changes; these rows summarize declarations, not live deployment state.
 
+After changing `policies/data-standards.yaml`, regenerate `dataStandards.generated.ts` with
+`npm run generate:data-standards` (D-DQC-1); `tests/data-standards-drift.test.ts` fails otherwise.
+
 `RenameTable` checks both `resource.table` and `targetResource.table`: both catalogs
 must match, and both schemas must belong to the **same** entry's schema set. Separate
 entries do not combine to authorize a rename. `CreateViewWithSelectFromColumns`
