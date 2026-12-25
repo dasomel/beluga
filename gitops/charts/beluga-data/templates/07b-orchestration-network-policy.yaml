@@ -1,7 +1,7 @@
 {{- $rl := .Values.airflow.remoteLogging }}
 # orchestration namespace-wide default-deny (Ingress + Egress), #125 T-011/T-015 (D-NP-ORCH-1).
 # The namespace runs one workload, Deployment airflow-webserver (pod label app=airflow: scheduler,
-# dag-processor, triggerer and api-server in one LocalExecutor pod). Allow-list derived from the repo:
+# dag-processor, api-server and optionally the triggerer in one LocalExecutor pod). Allow-list derived from the repo:
 #   - 07-airflow.yaml: env (SQL_ALCHEMY_CONN, BELUGA_S3_LOG_ENDPOINT), webserver_config.py (Keycloak URLs),
 #     the start command (pip --no-index, migrations, the four processes) and the two init containers
 #     (build-ca-bundle, copy-airflow-home: file copies only, no network).

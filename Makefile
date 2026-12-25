@@ -158,6 +158,7 @@ validate:
 	python3 tests/test_platform_system_netpol.py
 	python3 tests/test_airflow_bounded_shutdown.py
 	python3 tests/test_airflow_parallelism_bound.py
+	python3 tests/test_airflow_triggerer.py
 	python3 tests/test_openldap_tls_hook.py
 	@echo "Checking reviewed VERSIONS.md license changes (base optional)..."
 	python3 scripts/ci/check-license-change.py $(if $(LICENSE_BASE_REF),--base-ref '$(LICENSE_BASE_REF)')

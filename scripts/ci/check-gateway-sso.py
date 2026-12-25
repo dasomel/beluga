@@ -942,7 +942,7 @@ def audit_app_sso_contracts(data_docs: list[dict[str, Any]]) -> tuple[list[str],
             elif "airflow api-server" not in cmd:
                 errors.append("airflow container command missing 'airflow api-server'")
             else:
-                checked.append("Airflow explicit processes (api-server/scheduler/dag-processor/triggerer) verified without standalone")
+                checked.append("Airflow explicit processes (api-server/scheduler/dag-processor) verified without standalone")
 
             # 단언: standalone 미사용이면 executor가 LocalExecutor이거나 kubernetes_executor namespace가 설정돼 있어야 한다
             if "airflow standalone" not in cmd:

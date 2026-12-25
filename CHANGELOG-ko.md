@@ -103,6 +103,9 @@
 
 ### Changed
 
+- **orch:** Airflow가 triggerer를 기본으로 띄우지 않는다(`airflow.triggererEnabled: false`). 제공하는 DAG는 deferrable
+  연산자를 쓰지 않는데, 두 프로세스가 메모리 요청의 두 배 이상을 쓰는 컨테이너에서 약 480MiB를 차지했다. 꺼진 상태에서
+  DAG가 defer하면 `make validate`가 실패한다. 동기화하면 Airflow 파드가 한 번 재시작한다.
 - **stream:** 차트가 `176071fe`에서 빌드한 `beluga-debezium-connect`를 고정합니다. 이 이미지는
   `/usr/share/licenses/beluga/`에 라이선스 원문과 소스 매니페스트를 담고 있습니다(#777). jar와 Alpine 패키지는 같습니다.
   동기화하면 Connect가 한 번 재시작합니다. pin 워크플로가 고정 digest를 커밋된 파일과도 비교하고, 소스 매니페스트 게이트는

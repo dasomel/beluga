@@ -110,6 +110,9 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Changed
 
+- **orch:** Airflow no longer starts the triggerer by default (`airflow.triggererEnabled: false`). No shipped DAG uses a
+  deferrable operator, and its two processes held about 480 MiB of a container that uses more than twice its memory
+  request. `make validate` fails if a DAG defers while it is off. Syncing restarts the Airflow pod once.
 - **stream:** the chart pins the `beluga-debezium-connect` build from `176071fe`, which holds the licence texts and
   source manifest under `/usr/share/licenses/beluga/` (#777). Jars and Alpine packages are unchanged. The sync restarts
   Connect once. The pin workflow now also compares the pinned digest with the committed files, and the source-manifest
