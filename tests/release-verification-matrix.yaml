@@ -685,3 +685,13 @@ verifications:
     release_critical: true
     invoked_by: [run-all.sh, make test]
     note: "Static counterpart: tests/test_ca_trust_freshness.py (stub kubectl) in make validate. It does not see a pod restarted after the renewal but before the ConfigMap refresh once the ConfigMap is current again, and no CA renewal has been exercised."
+  - id: tests/53-manager-quality-reader.sh
+    category: security
+    scope: security
+    environment: live
+    requirement: "ADR-0015 D-DQC-2 read-only: from the Manager pod, svc-manager-quality-reader selects iceberg.gold_shop.dbt_run_audit through Trino and gets PERMISSION_DENIED for every other declared Iceberg table, information_schema, SHOW TABLES and a DELETE on the audit table."
+    pass_criterion: "exit 0; exit 1 when the audit table is unreadable or empty, or any other statement is not PERMISSION_DENIED. SKIP (exit 0) only when managerQualityReader.enabled is false."
+    evidence: stdout transcript with one PASS or FAIL line per statement.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+    note: "Static counterparts: tests/test_manager_quality_reader_render.py and tests/opa/trino_deployed_test.rego (OPA) in make validate. The gateway view of the results is checked by tests/30 (opt-in)."

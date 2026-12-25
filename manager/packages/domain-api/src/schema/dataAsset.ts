@@ -95,6 +95,30 @@ export const dataAssetGovernanceSchema = z
   })
   .openapi("DataAssetGovernance");
 
+// D-DQC-3 (ADR-0015): last dbt test results. `pass` needs every expected test in a recent run; anything less is
+// `fail` or `unknown` with a reason.
+export const dataAssetQualitySchema = z
+  .object({
+    basis: z.literal("measured"),
+    source: z.string().min(1).openapi({ example: "gold_shop.dbt_run_audit" }),
+    state: z.enum(["pass", "fail", "unknown"]),
+    reason: z
+      .enum(["no_tests", "no_run", "stale_run", "future_run", "tests_not_run", "unexpected_tests", "source_unavailable"])
+      .optional()
+      .openapi({ description: "Why the state is `unknown`; absent otherwise" }),
+    runStartedAt: z.string().optional().openapi({ example: "2026-12-25T00:00:02.884Z", description: "Start of the latest recorded dbt run" }),
+    revision: z.string().optional().openapi({ description: "Git revision of the dbt project in that run" }),
+    tests: z.array(
+      z.object({
+        name: z.string().min(1).openapi({ example: "not_null_orders_order_id" }),
+        state: z.enum(["pass", "fail", "not_run"]),
+        failures: z.number().int().nonnegative().optional().openapi({ description: "Rows that failed the test, when dbt reported it" }),
+      }),
+    ),
+  })
+  .openapi("DataAssetQuality");
+
+export type DataAssetQuality = z.infer<typeof dataAssetQualitySchema>;
 export type DataAssetLineageNode = z.infer<typeof dataAssetLineageNodeSchema>;
 export type DataAssetGovernance = z.infer<typeof dataAssetGovernanceSchema>;
 
@@ -135,6 +159,9 @@ export const dataAssetDetailSchema = dataAssetSchema
     governance: dataAssetGovernanceSchema
       .optional()
       .openapi({ description: "Declared governance from the data-standards registry; absent when the table is not declared there" }),
+    quality: dataAssetQualitySchema
+      .optional()
+      .openapi({ description: "Last dbt test results; absent when the quality reader is not configured" }),
   })
   .openapi("DataAssetDetail");
 

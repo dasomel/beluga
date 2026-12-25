@@ -1,6 +1,6 @@
 import { cmp } from "../compare.js";
 import { DEPLOYED_CATALOG } from "../schema.js";
-import type { Declaration, MaskKind, QueryOperation } from "../schema.js";
+import type { CatalogGrant, Declaration, MaskKind, QueryOperation } from "../schema.js";
 import { holdersOf } from "../validate.js";
 import { compileProcedureGrants } from "./procedure-rego.js";
 import { compileSchemaGrants } from "./schema-rego.js";
@@ -36,6 +36,9 @@ const MASK_EXPR: Record<MaskKind, (col: string) => string> = {
 // "opa check도 테스트도 통과하는데 절대 매치되지 않는 규칙"을 막는 구조적 방어다(Task 12
 // 리뷰 I-2). 단, 새 오퍼레이션을 아무 모양으로나 채우기만 하면 되는 게 아니다 — 실제 리소스
 // 모양이 다르면(예: ShowTables) 이 맵과 아래 CATALOG_GUARD_PATH를 함께 새로 만들어야 한다.
+// Entry gates: needed by any query, they list nothing by themselves (see `browses` below).
+const GATE_OPERATIONS: ReadonlySet<QueryOperation> = new Set(["ExecuteQuery", "AccessCatalog", "FilterCatalogs"]);
+
 type ResourceShape = "none" | "catalog" | "schema" | "table" | "catalogSessionProperty";
 
 const OPERATION_RESOURCE_SHAPE: Record<QueryOperation, ResourceShape> = {
@@ -199,6 +202,18 @@ export function compileRego(d: Declaration): string {
   // 요청 예시가 전혀 없어 이 가정을 문서로 확인하지 못했다 — 라이브 캡처로 검증 전까지
   // 미확정으로 취급할 것.
   const catalogGrants = [...(d.catalogGrants ?? [])].sort((a, b) => cmp(a.catalog, b.catalog));
+  // D-DQC-2 (ADR-0015): the implicit metadata rules below serve browsing. An entry with only entry gates
+  // (GATE_OPERATIONS) lets a role run a query on tables granted elsewhere, so it gets no metadata rule.
+  // Cost: metadata depends on the other operations of the entry; escape hatch: declare a Show*/Filter* operation.
+  const browses = (g: CatalogGrant) => g.operations.some((op) => !GATE_OPERATIONS.has(op));
+  const metadataCovered = new Set<string>(); // `<catalog>\0<role>` that already has the system metadata rules
+  for (const g of catalogGrants) {
+    if (!browses(g) || !g.operations.includes("AccessCatalog")) continue;
+    for (const r of g.roles.flatMap((role) => holdersOf(d, role))) metadataCovered.add(`${g.catalog}\0${r}`);
+  }
+  const accessHolders = (catalog: string) => new Set(catalogGrants
+    .filter((g) => g.catalog === catalog && g.operations.includes("AccessCatalog"))
+    .flatMap((g) => g.roles.flatMap((r) => holdersOf(d, r))));
   for (const cg of catalogGrants) {
     const effective = [...new Set(cg.roles.flatMap((r) => holdersOf(d, r)))].sort(cmp);
     const catalogComment = sanitizeComment(cg.catalog);
@@ -233,6 +248,7 @@ export function compileRego(d: Declaration): string {
     // 항상 자동 제공하는 시스템 스키마라 declarative 선언 대상이 아니므로, 이 카탈로그에
     // 이미 브라우징 권한(catalogGrants)이 있는 롤에는 그 카탈로그의 information_schema
     // SELECT도 함께 부여한다 — 별도 선언 없이 일관되게 동작하게 하는 고정 규칙이다.
+    if (!browses(cg)) continue;
     lines.push(
       `# 카탈로그 ${catalogComment} — information_schema SELECT (${effectiveComment}, SHOW TABLES/COLUMNS 등이 내부적으로 요구)`,
       "allow if {",
@@ -253,8 +269,13 @@ export function compileRego(d: Declaration): string {
     // 바꿔 보고했다. system은 Trino 내장 읽기 전용 카탈로그이므로 DEPLOYED_CATALOG 선언 검증에
     // 넣지 않는다. 대신 원 카탈로그의 AccessCatalog를 가진 실효 롤에만 필요한 메타데이터 경로를
     // 고정 허용한다. system.runtime은 쿼리·노드를 노출하므로 절대 카탈로그 전체를 열지 않는다.
-    if (cg.operations.includes("AccessCatalog")) {
-      lines.push(...compileSystemMetadata(effective, effectiveComment));
+    const access = accessHolders(cg.catalog);
+    const metadataRoles = cg.operations.includes("AccessCatalog")
+      ? effective
+      : effective.filter((r) => access.has(r) && !metadataCovered.has(`${cg.catalog}\0${r}`));
+    for (const r of metadataRoles) metadataCovered.add(`${cg.catalog}\0${r}`);
+    if (metadataRoles.length > 0) {
+      lines.push(...compileSystemMetadata(metadataRoles, metadataRoles.map(sanitizeComment).join(", ")));
     }
   }
 
@@ -264,9 +285,7 @@ export function compileRego(d: Declaration): string {
   // D-DBT-13: dbt-trino lists system.metadata.materialized_views even for scoped roles.
   // Cost: fixed metadata access per new effective role; escape hatch: explicit metadata grants.
   // Keep catalog-grant output byte-identical and add only roles it does not already cover.
-  const catalogMetadataRoles = new Set(catalogGrants
-    .filter((g) => g.operations.includes("AccessCatalog"))
-    .flatMap((g) => g.roles.flatMap((r) => holdersOf(d, r))));
+  const catalogMetadataRoles = new Set([...metadataCovered].map((key) => key.slice(key.indexOf("\0") + 1)));
   const schemaMetadataRoles = [...new Set((d.schemaGrants ?? [])
     .flatMap((g) => g.roles.flatMap((r) => holdersOf(d, r))))]
     .filter((r) => !catalogMetadataRoles.has(r)).sort(cmp);

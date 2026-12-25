@@ -96,6 +96,12 @@
   관리 팀, 민감도, 신선도 목표, 보존 기간, 컬럼 설명, 계보(Refs #81, #85, ADR-0015). 측정값이 아니라 선언된 값이라고
   표시한다. 카탈로그 리더가 이름만 돌려줄 때 쿼리 템플릿의 컬럼 목록이 비거나 카탈로그 이름이 고정되던 문제도 고쳤다.
   Manager 이미지를 다시 빌드해 고정한 뒤 보인다.
+- **manager:** 데이터 카탈로그가 테이블의 마지막 dbt 검사 결과를 보여 줄 수 있다(Refs #81, #85, ADR-0015). "통과"는 기대한
+  모든 검사가 최근 실행에 있고 통과했을 때만이며, 그 밖에는 "실패"이거나 이유가 붙은 "확인 불가"다. Manager 이미지를 고정할
+  때까지 기본으로 꺼져 있다(`managerQualityReader.enabled`). **새 읽기 권한:** 서비스 신원 `svc-manager-quality-reader`(LDAP
+  그룹 `quality_readers`)는 `gold_shop.dbt_run_audit`만 조회할 수 있다. LDAP 항목과 OPA 규칙은 지금 배포되고, Keycloak
+  클라이언트는 토글을 켤 때만 생긴다. 기존 클러스터는 켜기 전에 bootstrap의 Secret 단계를 다시 실행해야 한다.
+  `tests/53-manager-quality-reader.sh`가 권한을 라이브로 확인한다.
 
 - **stream:** Debezium Connect 이미지 빌드가 Alpine 패키지의 SPDX 라이선스 원문과 소스 매니페스트를
   `/usr/share/licenses/beluga/`에 넣고, `docs/image-sources/`에 Ubuntu(Flink)와 Debian(dbt) 패키지의 소스 위치를

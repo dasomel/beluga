@@ -150,12 +150,12 @@ Trino 코디네이터, Keycloak, Lakekeeper, APISIX, Flink JobManager는 레플�
 
 | 사실 | 근거 |
 |---|---|
-| 두 이미지는 차트에 `ghcr.io/dasomel/beluga-manager-{domain-api,web}:sha-<40자 커밋 SHA>@sha256:<인덱스 digest>`로 고정되어 있다. 차트는 이들에 `imagePullPolicy`를 지정하지 않으므로 Kubernetes 기본값이 적용된다 | [`manager.yaml:100`](../gitops/charts/beluga-platform/templates/manager.yaml#L100)(domain-api), [`:396`](../gitops/charts/beluga-platform/templates/manager.yaml#L396)(web) |
+| 두 이미지는 차트에 `ghcr.io/dasomel/beluga-manager-{domain-api,web}:sha-<40자 커밋 SHA>@sha256:<인덱스 digest>`로 고정되어 있다. 차트는 이들에 `imagePullPolicy`를 지정하지 않으므로 Kubernetes 기본값이 적용된다 | [`manager.yaml:100`](../gitops/charts/beluga-platform/templates/manager.yaml#L100)(domain-api), [`:414`](../gitops/charts/beluga-platform/templates/manager.yaml#L414)(web) |
 | 같은 두 참조가 `VERSIONS.md`의 행이기도 하다. 렌더링된 이미지가 행의 태그나 digest와 다르면 `make validate`가 실패하므로 차트 고정값과 `VERSIONS.md` 행은 같은 커밋에서 바꿔야 한다 | [`VERSIONS.md:52-53`](../VERSIONS.md#L52-L53), [`check-version-consistency.py:76-98`](../scripts/ci/check-version-consistency.py#L76-L98) |
 | 이미지는 `main` 푸시(경로 `manager/**`)와 `main`에서의 수동 실행 시 `manager-images.yml`이 빌드·게시한다. 태그는 `sha-<커밋 SHA>`뿐이며(`latest` 없음), 병합 잡이 amd64·arm64 빌드를 하나의 인덱스로 합치고 요약에 `digest (pin charts by this)` 줄을 출력한다. 차트는 이 digest로 고정해야 한다. PR은 푸시 없이 빌드만 한다 | [`manager-images.yml:1-22`](../.github/workflows/manager-images.yml#L1-L22), [`manager/docs/development.md`](../manager/docs/development.md)의 "Container Images (GHCR)" 절 |
 | 컴파일러와 차트가 한 저장소에서 배포되므로 Manager 변경과 차트 고정값을 한 PR에 담을 수 있다 | [ADR-0005](adr/0005-consolidate-beluga-manager-into-monorepo-ko.md) |
 | `beluga-platform`은 ArgoCD가 `targetRevision: HEAD`에서 `automated: {prune: true, selfHeal: true}`로 동기화한다 | [`beluga-platform.yaml:6-26`](../gitops/apps/beluga-platform.yaml#L6-L26) |
-| 일부 차트 스위치는 최소 Manager 이미지를 요구한다. `managerCatalogReader`는 `ea27200` 이후 빌드, `managerQueryHistory`는 `d4ea6bf` 이후 빌드가 필요하다(더 오래된 고정값은 "BELUGA_TRINO_TOKEN_FILE or BELUGA_TRINO_TOKEN is required"로 기동에 실패한다) | [`values.yaml:140-150`](../gitops/charts/beluga-platform/values.yaml#L140-L150) |
+| 일부 차트 스위치는 최소 Manager 이미지를 요구한다. `managerCatalogReader`는 `ea27200` 이후 빌드, `managerQueryHistory`는 `d4ea6bf` 이후 빌드가 필요하다(더 오래된 고정값은 "BELUGA_TRINO_TOKEN_FILE or BELUGA_TRINO_TOKEN is required"로 기동에 실패한다). `managerQualityReader`는 `BELUGA_DBT_QUALITY_*`를 아는 빌드가 필요하며, 옛 빌드는 기동은 하지만 검사 결과를 보여 주지 않는다 | [`values.yaml:140-166`](../gitops/charts/beluga-platform/values.yaml#L140-L166) |
 
 #### 4.8.2 업그레이드 절차 (Proposed)
 

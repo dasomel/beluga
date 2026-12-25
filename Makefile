@@ -255,6 +255,7 @@ validate:
 	python3 scripts/ci/check-manager-github.py
 	python3 tests/test_manager_catalog_reader_render.py
 	python3 tests/test_manager_query_history_render.py
+	python3 tests/test_manager_quality_reader_render.py
 	@echo "Checking Trino bearer-token audience enforcement (D-TAUD-1)..."
 	python3 tests/test_trino_audience_render.py
 	python3 tests/test_trino_catalog_token_refresh.py

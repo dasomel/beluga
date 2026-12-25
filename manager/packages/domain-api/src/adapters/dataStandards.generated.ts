@@ -55,7 +55,7 @@ export const declaredGovernance: Readonly<Record<string, DataAssetGovernance>> =
       {
         "id": "postgres.public.customers",
         "kind": "table",
-        "name": "public.customers",
+        "name": "postgres.public.customers",
         "classification": "pii",
         "distance": 3
       }
@@ -116,7 +116,7 @@ export const declaredGovernance: Readonly<Record<string, DataAssetGovernance>> =
       {
         "id": "postgres.public.orders",
         "kind": "table",
-        "name": "public.orders",
+        "name": "postgres.public.orders",
         "classification": "internal",
         "distance": 3
       }
@@ -253,7 +253,7 @@ export const declaredGovernance: Readonly<Record<string, DataAssetGovernance>> =
       {
         "id": "postgres.public.orders",
         "kind": "table",
-        "name": "public.orders",
+        "name": "postgres.public.orders",
         "classification": "internal",
         "distance": 4
       }
@@ -331,11 +331,78 @@ export const declaredGovernance: Readonly<Record<string, DataAssetGovernance>> =
       {
         "id": "postgres.public.orders",
         "kind": "table",
-        "name": "public.orders",
+        "name": "postgres.public.orders",
         "classification": "internal",
         "distance": 5
       }
     ],
     "downstream": []
+  }
+};
+// D-DQC-3: dbt tests expected per table, from dbt/models/**/*.yml and dbt/tests/*.sql.
+export const expectedQuality: Readonly<Record<string, { maxAgeMs: number; tests: readonly { name: string; idPrefix: string; exact?: true }[] }>> = {
+  "iceberg.silver_shop.orders": {
+    "maxAgeMs": 129600000,
+    "tests": [
+      {
+        "name": "not_null_orders_order_id",
+        "idPrefix": "test.beluga.not_null_orders_order_id"
+      },
+      {
+        "name": "unique_orders_order_id",
+        "idPrefix": "test.beluga.unique_orders_order_id"
+      },
+      {
+        "name": "not_null_orders_total_amount",
+        "idPrefix": "test.beluga.not_null_orders_total_amount"
+      },
+      {
+        "name": "not_null_orders_status",
+        "idPrefix": "test.beluga.not_null_orders_status"
+      },
+      {
+        "name": "accepted_values_orders_status",
+        "idPrefix": "test.beluga.accepted_values_orders_status"
+      },
+      {
+        "name": "not_null_orders_updated_at",
+        "idPrefix": "test.beluga.not_null_orders_updated_at"
+      },
+      {
+        "name": "orders_non_negative",
+        "idPrefix": "test.beluga.orders_non_negative",
+        "exact": true
+      }
+    ]
+  },
+  "iceberg.gold_shop.daily_revenue": {
+    "maxAgeMs": 129600000,
+    "tests": [
+      {
+        "name": "not_null_daily_revenue_order_date",
+        "idPrefix": "test.beluga.not_null_daily_revenue_order_date"
+      },
+      {
+        "name": "unique_daily_revenue_order_date",
+        "idPrefix": "test.beluga.unique_daily_revenue_order_date"
+      },
+      {
+        "name": "not_null_daily_revenue_order_count",
+        "idPrefix": "test.beluga.not_null_daily_revenue_order_count"
+      },
+      {
+        "name": "not_null_daily_revenue_completed_order_count",
+        "idPrefix": "test.beluga.not_null_daily_revenue_completed_order_count"
+      },
+      {
+        "name": "not_null_daily_revenue_completed_revenue",
+        "idPrefix": "test.beluga.not_null_daily_revenue_completed_revenue"
+      },
+      {
+        "name": "revenue_non_negative",
+        "idPrefix": "test.beluga.revenue_non_negative",
+        "exact": true
+      }
+    ]
   }
 };

@@ -23,7 +23,7 @@
 |---|---|---|---|
 | 모두 | -> `kube-system` `kube-dns` UDP/TCP 53 | `allow-cluster-dns` | 이름 해석 |
 | Trino(`app=trino`) | `platform-system` `app=apisix` -> 8443 | `trino-ingress` | `trino.<baseDomain>` 라우트, 업스트림 https 8443 |
-| Trino | `platform-system` `app=manager-domain-api` -> 8443 | `trino-ingress` | Manager 쿼리 이력(`BELUGA_TRINO_BASE_URL`, D-MQH-2) |
+| Trino | `platform-system` `app=manager-domain-api` -> 8443 | `trino-ingress` | Manager 쿼리 이력(`BELUGA_TRINO_BASE_URL`, D-MQH-2)과 dbt 검사 결과(`BELUGA_DBT_QUALITY_BASE_URL`, D-DQC-2) |
 | Trino | `app=superset`, `app=airflow-trino-task` -> 8443 | `trino-ingress` | "Beluga Trino" DB 연결; dbt·maintenance DAG 태스크 파드 |
 | Trino | `app=trino` <-> `trino.port`(8080) | `trino-ingress`, `trino-egress` | discovery와 코디네이터/워커 통신(워커는 `trino.workerEnabled`일 때만) |
 | Trino | -> `lakehouse` `app=lakekeeper` 8181 | `trino-egress` | Iceberg REST 카탈로그 |

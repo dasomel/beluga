@@ -6,6 +6,7 @@ import { LoadingState, ErrorState } from '../components/QueryState';
 import { StatusBadge } from '../components/StatusBadge';
 import { DataTable, DataTableColumnDef } from '../components/DataTable';
 import { AssetGovernancePanel } from '../components/AssetGovernancePanel';
+import { AssetQualityPanel } from '../components/AssetQualityPanel';
 import { SqlEditor } from '../components/SqlEditor';
 import type { EditorTheme } from '../components/sqlEditorTheme';
 import { formatDateTime } from '../i18n/format';
@@ -361,6 +362,9 @@ export const DataCatalogView: React.FC<DataCatalogViewProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* Absent when the quality reader is not configured (ADR-0015 D-DQC-2). */}
+              {selectedTable.quality && <AssetQualityPanel quality={selectedTable.quality} t={t} locale={locale} />}
 
               {selectedTable.kind === 'table' && (
                 <AssetGovernancePanel

@@ -230,6 +230,25 @@ export interface Translations {
     lineageTopic: string;
     lineageJob: string;
     declaredColumns: string;
+    quality: string;
+    qualityBasis: string;
+    qualityPass: string;
+    qualityFail: string;
+    qualityUnknown: string;
+    qualityNotRun: string;
+    qualityReasonNoTests: string;
+    qualityReasonNoRun: string;
+    qualityReasonStaleRun: string;
+    qualityReasonFutureRun: string;
+    qualityReasonTestsNotRun: string;
+    qualityReasonUnexpectedTests: string;
+    qualityReasonSourceUnavailable: string;
+    qualityLastRun: string;
+    qualityRevision: string;
+    qualityPassedTests: string;
+    qualityTest: string;
+    qualityResult: string;
+    qualityFailedRows: string;
   };
   query: {
     title: string;
@@ -787,6 +806,25 @@ export const translations: Record<Locale, Translations> = {
       lineageTopic: 'Kafka 토픽',
       lineageJob: 'Flink 작업',
       declaredColumns: '선언된 컬럼',
+      quality: '데이터 품질',
+      qualityBasis: '마지막 dbt 실행에서 기록된 검사 결과입니다. 출처:',
+      qualityPass: '통과',
+      qualityFail: '실패',
+      qualityUnknown: '확인 불가',
+      qualityNotRun: '실행 안 됨',
+      qualityReasonNoTests: '이 테이블에 정의된 dbt 검사가 없습니다',
+      qualityReasonNoRun: '기록된 dbt 실행이 없습니다',
+      qualityReasonStaleRun: '마지막 실행이 신선도 목표보다 오래되었습니다',
+      qualityReasonFutureRun: '마지막 실행 시각이 미래로 기록되어 있습니다',
+      qualityReasonUnexpectedTests: '마지막 실행에 이 화면이 모르는 검사가 있습니다. Manager 이미지가 dbt보다 오래되었을 수 있습니다',
+      qualityReasonTestsNotRun: '마지막 실행에서 일부 검사가 실행되지 않았습니다',
+      qualityReasonSourceUnavailable: '검사 결과를 읽지 못했습니다',
+      qualityLastRun: '마지막 실행',
+      qualityRevision: '리비전',
+      qualityPassedTests: '통과한 검사',
+      qualityTest: '검사',
+      qualityResult: '결과',
+      qualityFailedRows: '실패 행',
     },
     query: {
       title: '쿼리 워크스페이스',
@@ -1336,6 +1374,25 @@ export const translations: Record<Locale, Translations> = {
       lineageTopic: 'Kafka topic',
       lineageJob: 'Flink job',
       declaredColumns: 'Declared columns',
+      quality: 'Data quality',
+      qualityBasis: 'Test results recorded by the last dbt run. Source:',
+      qualityPass: 'Passed',
+      qualityFail: 'Failed',
+      qualityUnknown: 'Unknown',
+      qualityNotRun: 'Not run',
+      qualityReasonNoTests: 'No dbt test is defined for this table',
+      qualityReasonNoRun: 'No dbt run is recorded',
+      qualityReasonStaleRun: 'The last run is older than the freshness target allows',
+      qualityReasonFutureRun: 'The last run is recorded with a start time in the future',
+      qualityReasonUnexpectedTests: 'The last run has a test this page does not know. The Manager image may be older than dbt',
+      qualityReasonTestsNotRun: 'Some tests did not run in the last run',
+      qualityReasonSourceUnavailable: 'The test results could not be read',
+      qualityLastRun: 'Last run',
+      qualityRevision: 'Revision',
+      qualityPassedTests: 'Tests passed',
+      qualityTest: 'Test',
+      qualityResult: 'Result',
+      qualityFailedRows: 'Failed rows',
     },
     query: {
       title: 'Query Workspace',

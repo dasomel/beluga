@@ -67,7 +67,8 @@ Repository verification demonstrates that dedicated audit logging policies are p
 [ADR-0010](adr/0010-manager-lakekeeper-read-identity.md): confidential service client
 `manager-catalog-reader` maps to `oidc~svc-manager-catalog-reader`, warehouse `lake`,
 `describe` only. No LDAP membership or shared Secret. All authenticated Manager users
-see names/counts; no data, columns or storage locations. `managerCatalogReader.enabled`
+see names/counts; the reader gets no data, live columns or storage locations (declared column names and
+descriptions come from Git, ADR-0015 D-DQC-1). `managerCatalogReader.enabled`
 must be set together in both charts (default true in both charts since the Manager image pin ea27200, D-MCAT-7). Sources: keycloak.yaml,
 keycloak-clients.yaml, lakekeeper-bootstrap, manager.yaml and lakekeeper-ingress.
 Bootstrap master key `client-secret-manager-catalog-reader` supplies only dedicated
@@ -99,6 +100,21 @@ supplies only dedicated `keycloak-manager-query-history-secret/manager-query-his
 iam/platform-system. Rotate via authorized bootstrap, Keycloak sync and Manager restart; never print secrets.
 Setting the toggle false removes the wiring but leaves the (grant-less) Keycloak client in an existing realm;
 delete it on an authorized retirement.
+
+## Manager quality reader (ADR-0015)
+
+[ADR-0015](adr/0015-manager-catalog-governance-and-quality.md) D-DQC-2: confidential service client
+`manager-quality-reader` emits `preferred_username=svc-manager-quality-reader`, audience `trino`. It has a passwordless
+LDAP entry and is the only member of `quality_readers`, whose only grant is `select` on `gold_shop.dbt_run_audit` (dbt
+test names, status and counts; no row values). It cannot list schemas, tables or columns. PostgreSQL gets a
+`quality_readers` NOLOGIN role with no grant, like every declared role. Every signed-in Manager user sees the results.
+`managerQualityReader.enabled` (beluga-platform) controls the Keycloak client and the Manager wiring; the LDAP entry and
+the policy exist either way. Sources: `policies/`, openldap.yaml, keycloak.yaml, keycloak-clients.yaml, manager.yaml.
+Bootstrap master key `client-secret-manager-quality-reader` supplies only
+`keycloak-manager-quality-reader-secret/manager-quality-reader` in iam/platform-system, which must exist before the
+toggle is enabled. Rotate via authorized bootstrap, Keycloak sync and Manager restart; never print secrets.
+Turning the toggle off leaves the Keycloak client in an existing realm; delete it on an authorized retirement.
+Live check: `tests/53-manager-quality-reader.sh` (read-only; SKIP while the toggle is off).
 
 ## Observability collector (issue #408, declared state)
 
