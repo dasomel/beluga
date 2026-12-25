@@ -163,7 +163,7 @@ managerQueryHistory:
 # Manager image that reads BELUGA_DBT_QUALITY_* (an older image ignores them). The bootstrap Secret must exist
 # before the sync that enables it (01-argocd-bootstrap.sh; existing clusters re-run it). Escape hatch: set false.
 managerQualityReader:
-  enabled: false
+  enabled: true
 
 # D-BCP-2 (#5): manager-db (audit DB) backups through the CNPG Barman Cloud Plugin into the dedicated
 # SeaweedFS bucket beluga-manager-db-backups (identity manager-db-backup-service, that bucket only).

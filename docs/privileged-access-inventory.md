@@ -109,7 +109,7 @@ LDAP entry and is the only member of `quality_readers`, whose only grant is `sel
 test names, status and counts; no row values). It cannot list schemas, tables or columns. PostgreSQL gets a
 `quality_readers` NOLOGIN role with no grant, like every declared role. Every signed-in Manager user sees the results.
 `managerQualityReader.enabled` (beluga-platform) controls the Keycloak client and the Manager wiring; the LDAP entry and
-the policy exist either way. Sources: `policies/`, openldap.yaml, keycloak.yaml, keycloak-clients.yaml, manager.yaml.
+the policy exist either way. It is true since the Manager image pin ebe35f4. Sources: `policies/`, openldap.yaml, keycloak.yaml, keycloak-clients.yaml, manager.yaml.
 Bootstrap master key `client-secret-manager-quality-reader` supplies only
 `keycloak-manager-quality-reader-secret/manager-quality-reader` in iam/platform-system, which must exist before the
 toggle is enabled. Rotate via authorized bootstrap, Keycloak sync and Manager restart; never print secrets.

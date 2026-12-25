@@ -97,7 +97,7 @@ spec:
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       containers:
         - name: domain-api
-          image: ghcr.io/dasomel/beluga-manager-domain-api:sha-536a4da2b9e78f77356a4e09aca6c3661498cf51@sha256:d23f6aff9838d3bca920371c24659436e608506972cf24e992075bf3e6a7513c
+          image: ghcr.io/dasomel/beluga-manager-domain-api:sha-ebe35f4e601121aa458c7636139367829e3c69bf@sha256:3857fed15ee3f878a68c6c5d47ca04f9ee816e15ff3797f4d5c15d2dfa60e787
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -411,7 +411,7 @@ spec:
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       containers:
         - name: web
-          image: ghcr.io/dasomel/beluga-manager-web:sha-b4cc412334d9c9103f0df021fe950b0ffab754e3@sha256:7deff7c1cfd2151cb44b51ab26e6adebcbad343951a971d6e37be21317cb3e0f
+          image: ghcr.io/dasomel/beluga-manager-web:sha-ebe35f4e601121aa458c7636139367829e3c69bf@sha256:bcc8234cee3178d718323b188db2677ad44b4a1aff65ec8575e3a35a68691cdb
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

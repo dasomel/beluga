@@ -113,5 +113,8 @@ test("tests in unsupported places, misspelled keys and ambiguous names fail gene
     edit("dbt/models/schema.yml", (text) => text.replace("- name: order_id\n        data_tests: [not_null, unique]",
       "- name: order_id\n        data_tests: [not_null, unique]\n      - name: order_id__x\n        data_tests: [not_null]"));
     expect(() => generateExpectedQuality(root)).toThrow("ambiguous dbt test");
+    cpSync(new URL("../../dbt/models/schema.yml", import.meta.url), new URL("dbt/models/schema.yml", root));
+    writeFileSync(new URL("dbt/tests/not_null_orders_status__strict.sql", root), "select * from {{ ref('orders') }}");
+    expect(() => generateExpectedQuality(root)).toThrow("ambiguous dbt test 'not_null_orders_status'");
   });
 });

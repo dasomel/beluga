@@ -155,7 +155,7 @@ Trino 코디네이터, Keycloak, Lakekeeper, APISIX, Flink JobManager는 레플�
 | 이미지는 `main` 푸시(경로 `manager/**`)와 `main`에서의 수동 실행 시 `manager-images.yml`이 빌드·게시한다. 태그는 `sha-<커밋 SHA>`뿐이며(`latest` 없음), 병합 잡이 amd64·arm64 빌드를 하나의 인덱스로 합치고 요약에 `digest (pin charts by this)` 줄을 출력한다. 차트는 이 digest로 고정해야 한다. PR은 푸시 없이 빌드만 한다 | [`manager-images.yml:1-22`](../.github/workflows/manager-images.yml#L1-L22), [`manager/docs/development.md`](../manager/docs/development.md)의 "Container Images (GHCR)" 절 |
 | 컴파일러와 차트가 한 저장소에서 배포되므로 Manager 변경과 차트 고정값을 한 PR에 담을 수 있다 | [ADR-0005](adr/0005-consolidate-beluga-manager-into-monorepo-ko.md) |
 | `beluga-platform`은 ArgoCD가 `targetRevision: HEAD`에서 `automated: {prune: true, selfHeal: true}`로 동기화한다 | [`beluga-platform.yaml:6-26`](../gitops/apps/beluga-platform.yaml#L6-L26) |
-| 일부 차트 스위치는 최소 Manager 이미지를 요구한다. `managerCatalogReader`는 `ea27200` 이후 빌드, `managerQueryHistory`는 `d4ea6bf` 이후 빌드가 필요하다(더 오래된 고정값은 "BELUGA_TRINO_TOKEN_FILE or BELUGA_TRINO_TOKEN is required"로 기동에 실패한다). `managerQualityReader`는 `BELUGA_DBT_QUALITY_*`를 아는 빌드가 필요하며, 옛 빌드는 기동은 하지만 검사 결과를 보여 주지 않는다 | [`values.yaml:140-166`](../gitops/charts/beluga-platform/values.yaml#L140-L166) |
+| 일부 차트 스위치는 최소 Manager 이미지를 요구한다. `managerCatalogReader`는 `ea27200` 이후 빌드, `managerQueryHistory`는 `d4ea6bf` 이후 빌드가 필요하다(더 오래된 고정값은 "BELUGA_TRINO_TOKEN_FILE or BELUGA_TRINO_TOKEN is required"로 기동에 실패한다). `managerQualityReader`는 `ebe35f4` 이후 빌드가 필요하며, 옛 빌드는 기동은 하지만 검사 결과를 보여 주지 않는다 | [`values.yaml:140-166`](../gitops/charts/beluga-platform/values.yaml#L140-L166) |
 
 #### 4.8.2 업그레이드 절차 (Proposed)
 
