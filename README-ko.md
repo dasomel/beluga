@@ -223,17 +223,18 @@ kubectl -n platform-system get secret beluga-credentials -o jsonpath='{.data.<ke
 
 ## 현재 상태
 
-이 리포를 클론하는 시점의 실제 상태를 숨기지 않는다.
+이 섹션은 특정 클러스터의 가동 여부가 아니라 기본 브랜치에 무엇이 구현돼 있는지를 적는다.
+클러스터 상태는 `make test`로 확인한다.
 
-- **로컬 클러스터는 현재 내려가 있다** (`vagrant status`가 4개 VM 전부 `not running`).
-  최근 변경 사항 일부는 라이브 클러스터에서 재검증되지 않은 상태다.
 - **핵심 데이터 플랫폼**(Kafka/CDC → Flink → Iceberg → Trino/Superset/Airflow, k3s +
   ArgoCD GitOps 부트스트랩)은 클린 인스톨 E2E까지 구현·검증이 완료된 상태다.
-- **정책 컴파일러 통합이 진행 중**이다. `policies/`의 선언 YAML을 Keycloak/Rego/PostgreSQL
-  산출물로 컴파일하는 컴파일러 자체(Task 1~12)는 `manager/`에서 구현·리뷰가
-  끝났지만, 그 산출물을 이 클러스터에 실제로 배포하고 검증하는 단계(Task 13~19 —
-  Trino LDAP 그룹 프로바이더, 정책 컷오버, Superset 롤 매핑, 카탈로그 브라우징 오퍼레이션
-  갭 등)는 라이브 클러스터가 필요해 아직 남아 있다.
+- **정책 컴파일러의 산출물이 배포돼 있다.** `policies/`의 YAML을 `manager/`가 Trino OPA 정책과
+  PostgreSQL 롤로 컴파일하고, Keycloak 그룹이 그 선언과 일치하는지 검사한다. Trino는 LDAP 그룹,
+  OAuth2 로그인, 기본 거부 인가를 쓰고, Superset은 같은 그룹을 자기 롤에 매핑한다.
+  `tests/14`가 컴파일 산출물의 드리프트를, `tests/07`·`tests/10`·`tests/20`이 라이브 클러스터에서
+  Trino 인가, TLS, 게이트웨이 로그인을 검사한다.
+- 구현됨, 부분 구현, 주장하지 않는 항목은
+  [docs/IMPLEMENTATION-STATUS-ko.md](docs/IMPLEMENTATION-STATUS-ko.md)에 정리돼 있다.
 - 알려진 한계와 결함, 그 원인·해결 과정은 [docs/mistakes-log.md](docs/mistakes-log.md)에
   계속 누적해서 기록한다 — 이 리포가 "성공만 기록"하지 않는다는 원칙이다.
 
