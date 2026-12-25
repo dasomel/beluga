@@ -101,12 +101,13 @@
   `managerQualityReader.enabled`이며 아래 이미지 고정부터 켜져 있다. **새 읽기 권한:** 서비스 신원 `svc-manager-quality-reader`(LDAP
   그룹 `quality_readers`)는 `gold_shop.dbt_run_audit`만 조회할 수 있다. LDAP 항목과 OPA 규칙은 항상 배포되고, Keycloak
   클라이언트는 토글이 켜졌을 때만 생긴다. **기존 클러스터는 Secret `keycloak-manager-quality-reader-secret`을 먼저 만들어야
-  한다**(bootstrap을 다시 실행하거나 토글을 끈다).
+  한다**(bootstrap을 다시 실행하거나 토글을 끈다). 없으면 새 Manager 파드가 뜨지 못하고 `beluga-platform` 동기화 전체가 거기서 멈춘다.
   `tests/53-manager-quality-reader.sh`가 권한을 라이브로 확인한다.
 - **manager:** `domain-api`와 `web`을 main `ebe35f4` 빌드로 고정했다(OCI index digest, amd64 + arm64, 실행
   [51733189025](https://github.com/dasomel/beluga/actions/runs/51733189025)). 위 두 항목이 들어 있다. 동기화하면 두 Deployment가
-  한 번씩 롤아웃된다. 롤백은 `domain-api` `sha-536a4da2b9e78f77356a4e09aca6c3661498cf51`과 `web`
-  `sha-b4cc412334d9c9103f0df021fe950b0ffab754e3`를 각 digest와 함께 되돌리면 된다.
+  한 번씩 롤아웃된다. 롤백은 다음 참조로 되돌리면 된다:
+  `domain-api` `sha-536a4da2b9e78f77356a4e09aca6c3661498cf51@sha256:d23f6aff9838d3bca920371c24659436e608506972cf24e992075bf3e6a7513c`,
+  `web` `sha-b4cc412334d9c9103f0df021fe950b0ffab754e3@sha256:7deff7c1cfd2151cb44b51ab26e6adebcbad343951a971d6e37be21317cb3e0f`.
 
 - **stream:** Debezium Connect 이미지 빌드가 Alpine 패키지의 SPDX 라이선스 원문과 소스 매니페스트를
   `/usr/share/licenses/beluga/`에 넣고, `docs/image-sources/`에 Ubuntu(Flink)와 Debian(dbt) 패키지의 소스 위치를

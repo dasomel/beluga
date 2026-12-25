@@ -107,11 +107,13 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   `managerQualityReader.enabled`, on since the image pin below. **New read grant:** the service identity
   `svc-manager-quality-reader` (LDAP group `quality_readers`) can select `gold_shop.dbt_run_audit` and nothing else;
   the LDAP entry and the OPA rule are always deployed, the Keycloak client only with the toggle. **Existing clusters
-  must create the Secret `keycloak-manager-quality-reader-secret` first** (re-run the bootstrap, or turn the toggle off). `tests/53-manager-quality-reader.sh` checks the grant live.
+  must create the Secret `keycloak-manager-quality-reader-secret` first** (re-run the bootstrap, or turn the toggle off);
+  without it the new Manager pod cannot start and the whole `beluga-platform` sync stops there. `tests/53-manager-quality-reader.sh` checks the grant live.
 - **manager:** `domain-api` and `web` are pinned to the main `ebe35f4` build (OCI index digests, amd64 + arm64, run
   [51733189025](https://github.com/dasomel/beluga/actions/runs/51733189025)), which ships the two entries above. Syncing
-  rolls both Deployments once. Roll back by restoring `domain-api` `sha-536a4da2b9e78f77356a4e09aca6c3661498cf51` and
-  `web` `sha-b4cc412334d9c9103f0df021fe950b0ffab754e3` with their digests.
+  rolls both Deployments once. Roll back by restoring
+  `domain-api` `sha-536a4da2b9e78f77356a4e09aca6c3661498cf51@sha256:d23f6aff9838d3bca920371c24659436e608506972cf24e992075bf3e6a7513c` and
+  `web` `sha-b4cc412334d9c9103f0df021fe950b0ffab754e3@sha256:7deff7c1cfd2151cb44b51ab26e6adebcbad343951a971d6e37be21317cb3e0f`.
 
 - **stream:** the Debezium Connect image build adds SPDX licence texts and a source manifest for its Alpine packages
   under `/usr/share/licenses/beluga/`; `docs/image-sources/` lists source locations for the Ubuntu (Flink) and Debian
