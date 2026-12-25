@@ -161,7 +161,7 @@ Trino 코디네이터, Keycloak, Lakekeeper, APISIX, Flink JobManager는 레플�
 
 1. 4.2의 사전 게이트: 모든 Application `Synced/Healthy`, `Failed` 훅 Job 없음, 최근 `manager-db` 복구 지점(`manager-db-backups` ObjectStore가 복구 창을 보고함, 게이트 3).
 2. 새 이미지는 `main`에서 성공한 `manager-images.yml` 실행에서 가져온다. 태그에는 커밋 SHA를, 잡 요약에서는 병합된 인덱스 digest를 쓴다. 태그만으로 고정하지 않는다.
-3. 한 커밋에서 `manager.yaml`의 태그와 digest(domain-api 100행 및/또는 web 396행)와 대응하는 `VERSIONS.md` 행을 바꾼다. 새 Manager 빌드가 차트 스위치(4.8.1 마지막 행)나 새 마이그레이션 파일을 필요로 하면 같은 커밋에 포함한다.
+3. 한 커밋에서 `manager.yaml`의 태그와 digest(domain-api 100행 및/또는 web 414행)와 대응하는 `VERSIONS.md` 행을 바꾼다. 새 Manager 빌드가 차트 스위치(4.8.1 마지막 행)나 새 마이그레이션 파일을 필요로 하면 같은 커밋에 포함한다.
 4. 푸시 전에 `make validate`(버전 일관성 드리프트 검사)를 실행한다. 일반 독립 리뷰 게이트로 PR을 열고 머지한 뒤 ArgoCD가 동기화하게 한다. 푸시되지 않은 변경은 `selfHeal`이 되돌린다(G5).
 5. 새 이미지가 실제로 실행 중인지 확인한다(4.8.3).
 
@@ -195,7 +195,7 @@ Trino 코디네이터, Keycloak, Lakekeeper, APISIX, Flink JobManager는 레플�
 #### 4.8.6 에어갭과 이미지 미러링
 
 - Manager 이미지는 두 Deployment 템플릿 안에 **절대** `ghcr.io/dasomel/...@sha256:...` 문자열로 참조된다. `beluga-platform` 차트는 이들에 대한 레지스트리, 리포지터리, 이미지 태그 값을 **노출하지 않는다**(`values.yaml`에 `registry`/`repository` 키가 없고, `manager.yaml`의 두 `image:` 줄에 `.Values` 참조가 없다). 존재하는 것은 `managerCatalogReader`, `managerQueryHistory`, `managerDb` 스위치뿐이다([`values.yaml:140-170`](../gitops/charts/beluga-platform/values.yaml#L140-L170)). 차트는 `imagePullSecrets`도 지정하지 않는다. `manager/docs/development.md`는 첫 게시 후 소유자가 GHCR 패키지 가시성을 public으로 설정해야 한다(수동 단계)고 기록하며, 현재 가시성은 확인되지 않았다.
-- 새 차트 값 없이 오늘 가능한 방법: 각 이미지를 **digest 기준으로**(두 아키텍처와 증명이 함께 오도록 인덱스를, 예를 들어 `docker buildx imagetools create`나 `crane copy`로. 이 저장소는 이 도구들을 제공하거나 테스트하지 않는다) 사설 레지스트리로 미러링하고, 미러된 digest가 고정값과 같은지 확인한 뒤, `manager.yaml`의 `image:` 참조(100행, 396행)와 `VERSIONS.md` 행을 같은 `@sha256`을 유지한 채 미러 호스트로 바꾼다. digest는 내용 주소 방식이므로 노드는 이전과 같은 내용을 검증한다([이미지 출처 정책](image-provenance-sbom-policy-ko.md)). `VERSIONS.md` 행과 차트는 함께 바꿔야 한다(4.8.1). 외부 엔드포인트 인벤토리([external-dependencies](external-dependencies-ko.md))는 모든 기준선 호스트의 기재를 요구하므로 새 레지스트리 호스트는 인벤토리 변경도 필요할 가능성이 높다(확인되지 않음). **여기서 실행하지 않았다.** `check-version-consistency.py`와 인벤토리 게이트가 이 행들에 `ghcr.io`가 아닌 리포지터리를 허용하는지는 테스트하지 않았다.
+- 새 차트 값 없이 오늘 가능한 방법: 각 이미지를 **digest 기준으로**(두 아키텍처와 증명이 함께 오도록 인덱스를, 예를 들어 `docker buildx imagetools create`나 `crane copy`로. 이 저장소는 이 도구들을 제공하거나 테스트하지 않는다) 사설 레지스트리로 미러링하고, 미러된 digest가 고정값과 같은지 확인한 뒤, `manager.yaml`의 `image:` 참조(100행, 414행)와 `VERSIONS.md` 행을 같은 `@sha256`을 유지한 채 미러 호스트로 바꾼다. digest는 내용 주소 방식이므로 노드는 이전과 같은 내용을 검증한다([이미지 출처 정책](image-provenance-sbom-policy-ko.md)). `VERSIONS.md` 행과 차트는 함께 바꿔야 한다(4.8.1). 외부 엔드포인트 인벤토리([external-dependencies](external-dependencies-ko.md))는 모든 기준선 호스트의 기재를 요구하므로 새 레지스트리 호스트는 인벤토리 변경도 필요할 가능성이 높다(확인되지 않음). **여기서 실행하지 않았다.** `check-version-consistency.py`와 인벤토리 게이트가 이 행들에 `ghcr.io`가 아닌 리포지터리를 허용하는지는 테스트하지 않았다.
 - 미러링으로 Manager의 다른 egress가 사라지지는 않는다. `manager-domain-api`는 `api.github.com`에도 접속하므로(네트워크 정책 주석 [`values.yaml:47-48`](../gitops/charts/beluga-platform/values.yaml#L47-L48) 기준) 완전 오프라인 클러스터는 별도 문제다. 차트 수준의 레지스트리 오버라이드는 [#675](https://github.com/dasomel/beluga/issues/675)의 후속 작업이며, 이 문서는 추가하지 않는다.
 
 ---
