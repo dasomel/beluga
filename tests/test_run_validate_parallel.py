@@ -4,6 +4,8 @@ import contextlib
 import importlib.util
 import io
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -73,6 +75,14 @@ class RunValidateParallelTests(unittest.TestCase):
                 for value in ("0", "-1", "many"):
                     with mock.patch.dict(os.environ, {"VALIDATE_JOBS": value}):
                         self.assertEqual(runner.main([]), 1, value)
+
+
+    def test_leaked_record_variable_fails_instead_of_skipping_the_checks(self):
+        for leaked in ("", "/dev/null"):
+            done = subprocess.run([sys.executable, str(ROOT / "scripts/ci/run-validate-parallel.py"), *MAKE], text=True,
+                                  capture_output=True, env={**os.environ, runner.RECORD_ENV: leaked}, timeout=60)
+            self.assertEqual(done.returncode, 1, done.stdout)
+            self.assertIn("fail closed", done.stdout)
 
 
 if __name__ == "__main__":

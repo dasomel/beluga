@@ -1334,6 +1334,7 @@ def _printf_argument(line: str, position: int) -> str | None:
     return None
 
 
+@functools.lru_cache(maxsize=131072)  # pure: strings in, strings out
 def _mask_shell_quotes(line: str, quote: str | None) -> tuple[str, str | None]:
     """The line with quoted characters replaced by `_` (quote marks kept) and a trailing comment dropped, plus the quote
     still open at its end (a string that continues on the next line); quote is the one open at its start."""
@@ -1356,6 +1357,7 @@ def _mask_shell_quotes(line: str, quote: str | None) -> tuple[str, str | None]:
     return "".join(out), quote
 
 
+@functools.lru_cache(maxsize=4096)  # pure; callers only read the result
 def _shell_structure(text: str) -> dict[int, tuple[bool, bool, bool]]:
     """Logical line number -> (inside a heredoc body, conditional, inside a function body) (D-UPS-20).
     A heuristic over logical lines: if/while/until/for/select/case open a conditional block and fi/done/esac close
@@ -3513,10 +3515,48 @@ def python_image_refs(rel: str, text: str, wrappers: dict[str, dict[str, dict]] 
     """(line, construct, literal reference) for one Python file, plus fail-closed errors (D-UPS-20). `wrappers` maps
     each scanned Python file to its command wrappers (D-UPS-22) so that imported wrappers are resolved; without it
     only the file's own wrappers are."""
+    known = tuple((other, repr(found), found) for other, found in (wrappers or {}).items())
+    pure_refs, pure_errors, shell, mapping, command_lines = _python_shell_text(rel, text, _WrapperKey(known))
+    refs, errors = list(pure_refs), list(pure_errors)
+    if shell is None:
+        return refs, errors
+    shell_refs, shell_errors = shell_image_refs(rel, shell, python_strings=True, root=root,
+                                                python_commands=set(command_lines))
+
+    def where(n: int) -> int:
+        return mapping[n - 1] if 0 < n <= len(mapping) else n
+    refs += [(where(n), kind, ref) for n, kind, ref in shell_refs]
+    for error in shell_errors:
+        match = PY_LINE_REF.match(error)
+        errors.append(f"{rel}:{where(int(match.group('n')))}:{error[match.end():]}" if match and match.group("rel") == rel
+                      else error)
+    return sorted(refs), errors
+
+
+class _WrapperKey:
+    """The wrappers of every scanned file as a cache key: equal when the files and the full wrapper contents are."""
+
+    def __init__(self, known: tuple[tuple[str, str, dict], ...]):
+        self.key = tuple((rel, content) for rel, content, _ in known)
+        self.wrappers = {rel: found for rel, _, found in known}
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _WrapperKey) and self.key == other.key
+
+    def __hash__(self) -> int:
+        return hash(self.key)
+
+
+@functools.lru_cache(maxsize=1024)
+def _python_shell_text(rel: str, text: str, known: _WrapperKey) -> tuple:
+    """The part of python_image_refs that depends on its arguments only (it reads no file): references and errors found
+    in the syntax tree, then the shell-like text of the file (None when it does not parse), the Python line of each of
+    its lines and the lines that are command lists. The caller scans that text, which may read values files under root."""
+    wrappers = known.wrappers
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError) as exc:
-        return [], [f"{rel}: unparsable Python ({exc}) — cannot verify its images (fail closed) (D-UPS-20)"]
+        return (), (f"{rel}: unparsable Python ({exc}) — cannot verify its images (fail closed) (D-UPS-20)",), None, (), frozenset()
     refs: list[tuple[int, str, str]] = []
     errors: list[str] = []
     skip: set[int] = set()
@@ -3651,17 +3691,7 @@ def python_image_refs(rel: str, text: str, wrappers: dict[str, dict[str, dict]] 
         for offset, piece in enumerate(fragment.split("\n")):
             shell.append(piece + " " if piece.endswith("\\") else piece)
             mapping.append(number + offset)
-    shell_refs, shell_errors = shell_image_refs(rel, "\n".join(shell) + "\n", python_strings=True, root=root,
-                                                python_commands=command_lines)
-
-    def where(n: int) -> int:
-        return mapping[n - 1] if 0 < n <= len(mapping) else n
-    refs += [(where(n), kind, ref) for n, kind, ref in shell_refs]
-    for error in shell_errors:
-        match = PY_LINE_REF.match(error)
-        errors.append(f"{rel}:{where(int(match.group('n')))}:{error[match.end():]}" if match and match.group("rel") == rel
-                      else error)
-    return sorted(refs), errors
+    return tuple(refs), tuple(errors), "\n".join(shell) + "\n", tuple(mapping), frozenset(command_lines)
 
 
 def fetched_upstream_resources(root: Path = REPO_ROOT) -> set[tuple[str, str]]:

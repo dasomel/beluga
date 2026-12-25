@@ -7,7 +7,8 @@ not executed. The recorded lines are then run with /bin/sh, up to VALIDATE_JOBS 
 
 Differences from `make validate`: every command runs even after a failure, and all failures are listed at the end.
 Fails closed: an empty or short recording, or a command without a result, is an error.
-The checks must not depend on each other's order or write to the repository.
+The checks must not depend on each other's order or on files another check writes. The recipe must not use $(shell ...)
+or target-specific exports: neither reaches the recorded commands.
 """
 from __future__ import annotations
 
@@ -22,10 +23,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 RECORD_ENV = "BELUGA_VALIDATE_RECORD"
-# A recording far below the real recipe (170+ commands) means the capture broke, not that the checks went away.
-MIN_COMMANDS = 100
+# A recording well below the real recipe (180 commands) means the capture broke, not that the checks went away.
+MIN_COMMANDS = 170
 # Started first so that one long check does not run alone at the end. Affects order only.
-SLOW_FIRST = ("test_build_override_lock", "test_bootstrap_image_lock", "test_image_digest_lock", "tests/14-",
+SLOW_FIRST = ("test_build_override_lock", "test_bootstrap_image_lock", "test_image_lock_followups",
+              "test_trino_mask_e2e", "test_image_digest_lock", "tests/14-",
               "test_data_standards_lineage_edges", "test_release_evidence", "test_helm_override_lock",
               "check-pin-enforcement", "test_airflow_bounded_shutdown", "test_live_drift", "test_runtime_pylocks")
 HEADING = re.compile(r'echo "[^"`$]*"')
@@ -80,6 +82,9 @@ def run_all(commands: list[str], jobs: int, root: Path = ROOT) -> int:
 
 
 def main(argv: list[str]) -> int:
+    if RECORD_ENV in os.environ:
+        print(f"FAIL: {RECORD_ENV} is set outside a recording; the checks would not run (fail closed)")
+        return 1
     commands = recipe_commands(argv or ["make", "--no-print-directory", "validate"])
     if len(commands) < MIN_COMMANDS:
         print(f"FAIL: only {len(commands)} validate command(s) recorded, expected at least {MIN_COMMANDS} — the recipe "
@@ -93,4 +98,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(record(sys.argv[1:]) if os.environ.get(RECORD_ENV) and sys.argv[1:] else main(sys.argv[1:]))
+    # make calls its SHELL as `<shell> -c <command>`; anything else is a normal run
+    sys.exit(record(sys.argv[1:]) if os.environ.get(RECORD_ENV) and sys.argv[1:2] == ["-c"] else main(sys.argv[1:]))
