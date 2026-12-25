@@ -819,8 +819,9 @@ class CliAndRepoTests(unittest.TestCase):
         self.assertIn("omitting it always gives exit 1", text)
         self.assertIn("Omitting PREFLIGHT_META always ends in exit 1", ar.__doc__)
         makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
-        self.assertIn("PREFLIGHT_META", makefile.splitlines()[18], "make help line for acceptance-report")
-        self.assertIn("exit 1", makefile.splitlines()[18])
+        help_line = next(line for line in makefile.splitlines() if "make acceptance-report" in line and "@echo" in line)
+        self.assertIn("PREFLIGHT_META", help_line, "make help line for acceptance-report")
+        self.assertIn("exit 1", help_line)
         for doc in ("docs/quality-assurance-en.md", "docs/release-verification-matrix.md"):
             self.assertIn("always exits 1", (ROOT / doc).read_text(encoding="utf-8"), doc)
         for doc in ("docs/quality-assurance-ko.md", "docs/release-verification-matrix-ko.md"):

@@ -62,6 +62,7 @@ rendered or gated here.
 from __future__ import annotations
 
 import ast
+import functools
 import os
 import re
 import subprocess
@@ -183,13 +184,18 @@ def walk_image_keys(node: object, out: list[str]) -> None:
 
 
 def extract_images_from_yaml(text: str) -> list[str]:
+    return list(_images_in_yaml(text))  # a fresh list: callers may change it
+
+
+@functools.lru_cache(maxsize=512)  # pure: the images depend on the text only
+def _images_in_yaml(text: str) -> tuple[str, ...]:
     seen: dict[str, None] = {}
     for doc in yaml.safe_load_all(text):
         found: list[str] = []
         walk_image_keys(doc, found)
         for ref in found:
             seen.setdefault(ref, None)
-    return list(seen)
+    return tuple(seen)
 
 
 def render(chart: str, overrides: dict[str, str]) -> str:

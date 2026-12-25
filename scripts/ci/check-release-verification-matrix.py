@@ -123,6 +123,9 @@ def _tokens(segment: str) -> list[str]:
         return segment.split()
 
 
+PARALLEL_RUNNER = "scripts/ci/run-validate-parallel.py"
+
+
 def executed(lines: list[str], make_prefix: bool) -> tuple[set[str], set[str]]:
     """(paths, make targets) that these command lines execute; see rule 3 of the module doc."""
     paths: set[str] = set()
@@ -155,6 +158,10 @@ def executed(lines: list[str], make_prefix: bool) -> tuple[set[str], set[str]]:
                 elif "-m" not in rest and "-c" not in rest:
                     script = [w for w in rest if not w.startswith("-")][:1]
                     paths.update(script)
+                    if script == [PARALLEL_RUNNER]:  # its arguments are the make command whose recipe it runs
+                        inner = rest[rest.index(PARALLEL_RUNNER) + 1:]
+                        if inner[:1] in (["make"], ["$(MAKE)"]):
+                            makes.update(w for w in inner[1:] if not w.startswith("-") and "=" not in w)
             else:
                 paths.add(head)
     return paths, makes

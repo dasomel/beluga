@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import ast
 import base64
+import functools
 import importlib.util
 import json
 import os
@@ -334,6 +335,7 @@ def _may_be_dockerfile_start(keyword: str, args: str) -> bool:
     return "FROM".startswith(lead) or "ARG".startswith(lead)
 
 
+@functools.lru_cache(maxsize=8192)  # pure: the verdict depends on the text only
 def _content_verdict(text: str, truncated: bool = False) -> bool:
     """True when the text parses as a Dockerfile with any applicable escape character; with truncated (only the
     leading region was read) a first instruction that cannot be decided within the region also counts as True."""
@@ -832,6 +834,11 @@ def _command_kind(word: str, assigns: dict[str, list[str]]) -> str | None:
 
 def _lex_words(line: str) -> list[str]:
     """Shell words with operators as separate tokens; `$( ... )` collapsed into one word."""
+    return list(_lex_words_cached(line))  # a fresh list: callers may change it
+
+
+@functools.lru_cache(maxsize=65536)  # pure: the words depend on the line only
+def _lex_words_cached(line: str) -> tuple[str, ...]:
     lexer = shlex.shlex(SH_MAKE_VAR.sub(r"${\1}", line), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     try:
@@ -853,7 +860,7 @@ def _lex_words(line: str) -> list[str]:
             continue
         out.append(tokens[i])
         i += 1
-    return out
+    return tuple(out)
 
 
 def _shell_builds(where: str, line: str, assigns: dict[str, list[str]], bases: list[str],
@@ -3391,6 +3398,7 @@ def _py_module_names(rel: str) -> list[str]:
     return [".".join(parts[i:]) for i in range(len(parts))]
 
 
+@functools.lru_cache(maxsize=1024)  # pure in (rel, text); callers only read the result
 def python_wrappers(rel: str, text: str) -> dict[str, dict]:
     """The command wrappers one Python file defines (D-UPS-22); an unparsable file defines none (it fails anyway)."""
     try:

@@ -103,6 +103,10 @@
 
 ### Changed
 
+- **CI `validate`가 검사를 병렬로 실행한다**. 새 `make validate-parallel`을 쓴다. 검사 목록은 여전히 `validate` 레시피
+  하나뿐이다. 실행기는 이 목록을 make에서 기록해 `VALIDATE_JOBS`개씩(기본: CPU 수, 최대 4) 동시에 돌리고, 첫 실패에서 멈추지
+  않고 모든 실패를 나열하며, 기록이 부족하면 실패한다. 이미지 핀 게이트는 바뀌지 않은 텍스트를 테스트 케이스마다 다시
+  파싱하지 않는다. 제거한 검사는 없다.
 - **stream:** 차트가 `176071fe`에서 빌드한 `beluga-debezium-connect`를 고정합니다. 이 이미지는
   `/usr/share/licenses/beluga/`에 라이선스 원문과 소스 매니페스트를 담고 있습니다(#777). jar와 Alpine 패키지는 같습니다.
   동기화하면 Connect가 한 번 재시작합니다. pin 워크플로가 고정 digest를 커밋된 파일과도 비교하고, 소스 매니페스트 게이트는
