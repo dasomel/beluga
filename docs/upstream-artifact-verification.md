@@ -1740,11 +1740,11 @@ the whole closure listed, because pip's hash-checking mode requires pinned requi
   GitHub documents `cooldown` for docker, helm, maven and pip among others; it applies to **version** updates only and security
   updates bypass it; semver-specific cooldowns are not supported for docker/helm [S3].
 - **Proposed:** extend the cooling rule from the Dependabot-managed surfaces to the other version-bearing surfaces by policy: no bump to `VERSIONS.md`,
-  a Helm chart version, a lock entry or a Flink jar version within N days of upstream publication, unless it is a security fix
-  with a recorded reason. N is an **Owner decision** (no official recommendation; the repository's only number is 14 days).
+  a Helm chart version, a lock entry or a Flink jar version within N days of upstream publication. **A security fix does not
+  wait** (owner decision 2026-12-25): it fixes an advisory (GHSA/CVE) that covers the version in use, or upstream marks the release as a security fix; severity and reachability are no reason to hold it. Only the wait is waived: take the smallest bump that contains the fix, and keep the digest/checksum pin, CI and independent review. N is an **Owner decision** (no official recommendation; the repository's only number is 14 days).
   Whether Dependabot can read the repository's chart `values.yaml`/`VERSIONS.md` image references must be tested; this document
   does not claim it can.
-- **Recorded security-fix exceptions** (the reason this rule requires; the rule prescribes no other form, so each
+- **Recorded security-fix exceptions** (the record is written with the change and is not an approval step; each
   exception is recorded here and in the CHANGELOG entry of its change). N = 14 days (D4), cutoff for the v0.3.0 refresh
   2026-12-07:
   - `node:26.15.0-alpine` (**superseded on 2026-12-23** by the `26.15.1` entry below; Manager `domain-api` build and runtime, `web` build, `manager/compose.yaml` `mock-upstreams`;
@@ -1902,7 +1902,7 @@ release assets of any repository, as `ci.yml` dbt and `release.yml` release alre
 | D1 | Remove the two installer allow-list entries by `fetch_verified` of tagged installers plus exact-version selectors | Yes, first implementation task |
 | D2 | **Approved by owner 2026-12-19 (recommended option).** Signature verification of upstream artifacts: at bump time only, or in CI on every run | Bump time (manual), CI later. CI verification stays a separate later decision |
 | D3 | **Option A approved by owner 2026-12-19 (recommended option).** Runtime pip: option A, B or C of 3.3 | A now; B/C with the offline profile (D7 is not decided by this approval) |
-| D4 | **N = 14 days approved by owner 2026-12-19 (recommended option).** Cooling period N for non-Actions version bumps | No official number; start from the existing 14 days. The policy text and any Dependabot ecosystem additions are follow-up task 9 |
+| D4 | **N = 14 days approved by owner 2026-12-19 (recommended option). Security fixes do not wait: owner decision 2026-12-25 (3.4).** Cooling period N for non-Actions version bumps | No official number; start from the existing 14 days. The policy text and any Dependabot ecosystem additions are follow-up task 9 |
 | D5 | Egress blocking scope (release only, or all workflows) | Release and validate first |
 | D6 | Whether `|| true` after verified applies stays for CNPG/Strimzi/Flink operator | Remove unless a written reason exists |
 | D7 | Whether an offline install profile is in scope now, and who maintains the bundle | Decide with the #10 and environment-profile owners; do not start before D3 |

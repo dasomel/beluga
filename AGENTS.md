@@ -19,7 +19,7 @@ Vagrant 독립 K8s 클러스터 위의 풀스택 데이터 플랫폼. 작업과 
 
 호스트 `/etc/hosts`에 다음 이름이 127.0.0.1로 풀려야 한다: `trino airflow superset catalog(Lakekeeper REST) s3(SeaweedFS) argocd sso(Keycloak) manager(Beluga Manager 콘솔/API) grafana(Grafana 대시보드)` 각각 `<이름>.local.beluga.internal`.
 
-플랫폼 도메인의 단일 입력은 차트 값 `baseDomain`이다(기본 `local.beluga.internal`=Vagrant). Kakao 클러스터는 `kakao.beluga.internal`이며 `gitops/values/domain-kakao.yaml`을 두 Kakao Application(`csp/kakao-cloud/gitops/apps/`)이 함께 읽고, terraform `base_domain`과 일치해야 한다(`tests/19`, `kakao-up.sh`가 검증). `gitops/values/sso.yaml`의 `host`는 FQDN이 아니라 라벨(`flink`)이며 FQDN은 `<label>.<baseDomain>`으로 조립된다(점이 든 값은 차트·manager가 거부). 새 도메인 리터럴을 차트/스크립트에 박지 말고 `baseDomain`/`BASE_DOMAIN`을 쓴다. 테스트 스크립트는 `BASE_DOMAIN`(기본 `local.beluga.internal`)을 따른다.
+플랫폼 도메인의 단일 입력은 차트 값 `baseDomain`이다(기본 `local.beluga.internal`=Vagrant). **Kakao 클러스터는 없다**(2026-10-21 소유자 요청으로 스택 삭제). Kakao는 라이브 검증·롤아웃·마이그레이션 대상이 아니며, 기존 Kakao 클러스터용 절차나 경고를 새로 쓰지 않는다. 남은 `.kube/kakao-config`는 쓰지 않는다. `csp/kakao-cloud/`와 Kakao 오버레이는 재배포용 정적 프로필로만 유지하고 정적 검사(`tests/19`, `tests/26`)는 계속 통과시킨다: 도메인은 `kakao.beluga.internal`, `gitops/values/domain-kakao.yaml`을 두 Kakao Application(`csp/kakao-cloud/gitops/apps/`)이 함께 읽고 terraform `base_domain`과 일치해야 한다. `gitops/values/sso.yaml`의 `host`는 FQDN이 아니라 라벨(`flink`)이며 FQDN은 `<label>.<baseDomain>`으로 조립된다(점이 든 값은 차트·manager가 거부). 새 도메인 리터럴을 차트/스크립트에 박지 말고 `baseDomain`/`BASE_DOMAIN`을 쓴다. 테스트 스크립트는 `BASE_DOMAIN`(기본 `local.beluga.internal`)을 따른다.
 
 Keycloak은 Trino OAuth2의 `oauth2.issuer`가 `sso` 호스트명이라, 브라우저/클라이언트가 토큰 발급·리다이렉트를 위해 이 이름을 반드시 해석할 수 있어야 한다.
 
@@ -50,5 +50,6 @@ Keycloak은 Trino OAuth2의 `oauth2.issuer`가 `sso` 호스트명이라, 브라�
 ## 경계
 
 - GitOps 소유권, 네임스페이스/서비스 경계, 버전 단일 원천, 공유 환경 안전 규칙을 보존한다.
+- 새 버전은 업스트림 게시 후 14일을 기다린 뒤 올린다. **취약점 수정은 기다리지 않는다**(소유자 결정 2026-12-25, D4). 사용 중인 버전에 해당하는 보안 권고(GHSA/CVE)를 고치거나 업스트림이 보안 수정으로 표시한 릴리스면, 심각도나 이 저장소에서의 도달 가능성을 이유로 보류하지 않고 바로 진행한다. 냉각 기간만 면제된다: 수정이 든 가장 작은 버전 상향을 고르고, digest/체크섬 고정·CI·독립 리뷰는 그대로 거치며, 권고 ID나 릴리스 노트 링크를 PR과 CHANGELOG에 남긴다.
 - 컴포넌트 버전, GitOps 소유권, 인증/게이트웨이 동작, RBAC 권한 확대, 파괴적 클러스터 작업, 원천 변경은 설계 변경으로 다룬다.
 - 로컬/일회용 작업은 범위 안에서 자율 진행하되, 공유/프로덕션/파괴적/릴리스/자격증명·권한/외부 변경은 이미 허가되지 않았다면 명시적 승인을 받는다.

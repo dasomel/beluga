@@ -13,6 +13,12 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Security
 
+- **docs:** vulnerability fixes no longer wait for the 14-day cooldown (owner decision 2026-12-25, D4). The rule is in
+  `AGENTS.md` and `docs/upstream-artifact-verification.md` 3.4: severity and reachability are no reason to hold a fix, and
+  pins, CI and independent review still apply. Ordinary version bumps keep the 14 days. The `dependabot.yml` comment that
+  said security updates do not bypass `cooldown` was wrong and is corrected.
+- **docs:** the guidance now says that no Kakao cluster exists (destroyed 2026-10-21). `csp/kakao-cloud/` and its overlays
+  stay as a static profile; no manifest or script changed.
 - **Stale internal CA trust after a renewal is now alerted and checkable** (Refs #47). Two vmalert rules fire when a
   start-up CA consumer, or OpenLDAP with its leaf, runs a container older than the current certificate; the new read-only
   `tests/52-ca-trust-freshness.sh` compares every CA copy, including `argocd-cm`, with the cert-manager Secret. The

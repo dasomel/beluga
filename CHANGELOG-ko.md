@@ -13,6 +13,12 @@
 
 ### Security
 
+- **docs:** 취약점 수정은 더 이상 14일 냉각 기간을 기다리지 않는다(소유자 결정 2026-12-25, D4). 규칙은 `AGENTS.md`와
+  `docs/upstream-artifact-verification-ko.md` 3.4절에 있다. 심각도나 도달 가능성은 보류 사유가 아니며, 고정·CI·독립 리뷰는
+  그대로 적용한다. 일반 버전 상향은 14일을 유지한다. 보안 업데이트가 `cooldown`을 우회하지 않는다고 적은
+  `dependabot.yml` 주석은 틀린 내용이라 고쳤다.
+- **docs:** Kakao 클러스터가 없다는 사실(2026-10-21 삭제)을 지침에 반영했다. `csp/kakao-cloud/`와 오버레이는 정적
+  프로필로 유지하며 매니페스트와 스크립트는 바꾸지 않았다.
 - **CA 갱신 후 남는 오래된 내부 CA 신뢰를 알림과 점검으로 잡는다** (Refs #47). 기동 시 CA를 읽는 소비자(리프는 OpenLDAP)의
   컨테이너가 현재 인증서보다 오래되면 vmalert 규칙 두 개가 발생하고, 새 읽기 전용 `tests/52-ca-trust-freshness.sh`가
   `argocd-cm`을 포함한 모든 CA 사본을 cert-manager Secret과 비교한다. 갱신 후 순서는 `docs/certificate-lifecycle-ko.md` 3.2에 있다.

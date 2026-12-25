@@ -4,7 +4,7 @@ English | [한국어](README.ko.md)
 
 Deploys the Beluga platform (k3s + Cilium + ArgoCD GitOps) on Kakao Cloud with the same
 topology as the Vagrant path: `master-1` (.10) + `worker-1..3` (.21-.23), profile 64.
-**Status: applied live once (2026-10-16); see "Live verification".** Remaining unknowns are listed in
+**Status: no Kakao cluster exists. Applied live once (2026-10-16, see "Live verification"), destroyed 2026-10-21 at the owner's request; kept as a static profile for a possible redeploy.** Remaining unknowns are listed in
 "First-apply risks".
 
 ```
@@ -35,7 +35,7 @@ nodes ──► bastion squid :3128 ──► apt / GitHub / Helm / image regist
 Prerequisites: OpenTofu >= 1.13, `ssh`, `rsync`, `python3`, a Kakao Cloud application credential.
 
 1. **Merge first.** ArgoCD tracks the default branch (`HEAD`) of `github.com/dasomel/beluga`; `values-kakao.yaml` and `csp/kakao-cloud/gitops` must be on it before step 4.
-   **Existing clusters that auto-sync `HEAD`** must run, before the CNPG Barman Cloud Plugin change (#530, D-BCP-1..4)
+   **Existing clusters that auto-sync `HEAD`** (none on Kakao now) must run, before the CNPG Barman Cloud Plugin change (#530, D-BCP-1..4)
    syncs, `bash scripts/gitops/install-barman-cloud-plugin.sh` and `bash scripts/gitops/01-argocd-bootstrap.sh --manager-db-secrets-only`
    (both idempotent; see [the runbook](../../docs/runbooks/cnpg-barman-cloud-plugin.md#existing-cluster-rollout-order)).
    Otherwise the single-replica SeaweedFS pod sticks in `CreateContainerConfigError` (its init container references the

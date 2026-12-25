@@ -100,7 +100,8 @@ entries:
       On Vagrant every domain resolves only through /etc/hosts to the single MetalLB VIP on the
       host-only vmnet12 network (192.168.77.0/24); there is no public internet exposure to separate
       from. The Kakao profile puts the gateway behind an NLB with a public IP on 80/443, so for Kakao
-      the separation decision is open.
+      the separation decision is open. No Kakao cluster exists since 2026-10-21, so nothing is
+      exposed now; decide before any redeploy.
     mitigation: >-
       Kakao: nodes have no public IP, the node security group admits no public ingress except the
       gateway NodePorts from the NLB, and the Kubernetes API is never public. Both profiles: gateway

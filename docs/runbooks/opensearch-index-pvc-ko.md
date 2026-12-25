@@ -41,7 +41,7 @@ dry-run은 `spec.strategy.rollingUpdate: Forbidden: may not be specified when st
 
 ## 기존 클러스터의 첫 롤아웃
 
-이 절차는 Vagrant 랩뿐 아니라 Kakao 클러스터를 포함해 **full 프로파일을 렌더하는 모든 기존
+이 절차는 Vagrant 랩뿐 아니라 **full 프로파일을 렌더하는 모든 기존
 클러스터**에 해당한다. 첫 동기화에서 OpenSearch는 **새 빈 볼륨**으로 시작한다. 4단계가 끝날 때까지
 OpenMetadata 검색은 비어 있다. 엔티티·리니지·설정은 PostgreSQL에 있어 영향이 없다.
 
@@ -244,5 +244,5 @@ OpenSearch는 required 노드 어피니티(`node-role.kubernetes.io/control-plan
   - 재색인 뒤 문서 합계(32–38)가 변경 전 합계(77)와 다른 이유. 이전 수치에 오래된 rebuild 인덱스나
     soft-delete된 엔티티가 포함됐을 수 있다.
 - **라이브 미측정:** UI 재색인 경로; 재색인 뒤 게이트웨이 UI를 거친 검색; 인덱스가 전혀 없는
-  OpenSearch에 대한 재색인; 이후 파드 재시작에서 인덱스가 유지되는지; 노드 손실의 모든 갈래; Kakao
-  클러스터.
+  OpenSearch에 대한 재색인; 이후 파드 재시작에서 인덱스가 유지되는지; 노드 손실의 모든
+  갈래.

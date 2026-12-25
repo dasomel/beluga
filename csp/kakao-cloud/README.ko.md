@@ -3,7 +3,7 @@
 [English](README.md) | 한국어
 
 Vagrant 경로와 같은 토폴로지(`master-1`(.10) + `worker-1..3`(.21-.23), 프로파일 64)로 Kakao Cloud 위에
-Beluga(k3s + Cilium + ArgoCD GitOps)를 배포한다. **상태: 2026-10-16 라이브 apply 1회 검증("라이브 검증" 참고).** 남은 미확인 사항은
+Beluga(k3s + Cilium + ArgoCD GitOps)를 배포한다. **상태: Kakao 클러스터는 없다. 2026-10-16 라이브 apply 1회 검증("라이브 검증" 참고) 뒤 2026-10-21 소유자 요청으로 삭제했고, 재배포에 대비한 정적 프로필로만 유지한다.** 남은 미확인 사항은
 "첫 apply 위험"에 둔다.
 
 ```
@@ -34,7 +34,7 @@ Beluga(k3s + Cilium + ArgoCD GitOps)를 배포한다. **상태: 2026-10-16 라�
 사전 조건: OpenTofu >= 1.13, `ssh`, `rsync`, `python3`, Kakao Cloud application credential.
 
 1. **먼저 머지.** ArgoCD 는 `github.com/dasomel/beluga` 기본 브랜치(`HEAD`)를 추적한다. 4단계 전에 `values-kakao.yaml` 과 `csp/kakao-cloud/gitops` 가 거기에 있어야 한다.
-   **`HEAD`를 자동 동기화하는 기존 클러스터**는 CNPG Barman Cloud Plugin 변경(#530, D-BCP-1..4)이 동기화되기 전에
+   **`HEAD`를 자동 동기화하는 기존 클러스터**(현재 Kakao에는 없음)는 CNPG Barman Cloud Plugin 변경(#530, D-BCP-1..4)이 동기화되기 전에
    `bash scripts/gitops/install-barman-cloud-plugin.sh`와 `bash scripts/gitops/01-argocd-bootstrap.sh --manager-db-secrets-only`를
    실행해야 한다(둘 다 멱등. [런북](../../docs/runbooks/cnpg-barman-cloud-plugin-ko.md) 참고). 아니면 단일 복제본 SeaweedFS 파드가
    `CreateContainerConfigError`에 머물고(init 컨테이너가 새 S3 자격 증명 키를 참조한다) 둘을 실행할 때까지 PostgreSQL WAL
