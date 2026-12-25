@@ -103,7 +103,7 @@ export const dataAssetQualitySchema = z
     source: z.string().min(1).openapi({ example: "gold_shop.dbt_run_audit" }),
     state: z.enum(["pass", "fail", "unknown"]),
     reason: z
-      .enum(["no_tests", "no_run", "stale_run", "tests_not_run", "source_unavailable"])
+      .enum(["no_tests", "no_run", "stale_run", "future_run", "tests_not_run", "unexpected_tests", "source_unavailable"])
       .optional()
       .openapi({ description: "Why the state is `unknown`; absent otherwise" }),
     runStartedAt: z.string().optional().openapi({ example: "2026-12-25T00:00:02.884Z", description: "Start of the latest recorded dbt run" }),

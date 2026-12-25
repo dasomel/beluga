@@ -340,7 +340,7 @@ export const declaredGovernance: Readonly<Record<string, DataAssetGovernance>> =
   }
 };
 // D-DQC-3: dbt tests expected per table, from dbt/models/**/*.yml and dbt/tests/*.sql.
-export const expectedQuality: Readonly<Record<string, { maxAgeMs: number; tests: readonly { name: string; idPrefix: string }[] }>> = {
+export const expectedQuality: Readonly<Record<string, { maxAgeMs: number; tests: readonly { name: string; idPrefix: string; exact?: true }[] }>> = {
   "iceberg.silver_shop.orders": {
     "maxAgeMs": 129600000,
     "tests": [
@@ -370,7 +370,8 @@ export const expectedQuality: Readonly<Record<string, { maxAgeMs: number; tests:
       },
       {
         "name": "orders_non_negative",
-        "idPrefix": "test.beluga.orders_non_negative"
+        "idPrefix": "test.beluga.orders_non_negative",
+        "exact": true
       }
     ]
   },
@@ -399,7 +400,8 @@ export const expectedQuality: Readonly<Record<string, { maxAgeMs: number; tests:
       },
       {
         "name": "revenue_non_negative",
-        "idPrefix": "test.beluga.revenue_non_negative"
+        "idPrefix": "test.beluga.revenue_non_negative",
+        "exact": true
       }
     ]
   }

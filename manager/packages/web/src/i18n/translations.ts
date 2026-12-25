@@ -239,7 +239,9 @@ export interface Translations {
     qualityReasonNoTests: string;
     qualityReasonNoRun: string;
     qualityReasonStaleRun: string;
+    qualityReasonFutureRun: string;
     qualityReasonTestsNotRun: string;
+    qualityReasonUnexpectedTests: string;
     qualityReasonSourceUnavailable: string;
     qualityLastRun: string;
     qualityRevision: string;
@@ -813,6 +815,8 @@ export const translations: Record<Locale, Translations> = {
       qualityReasonNoTests: '이 테이블에 정의된 dbt 검사가 없습니다',
       qualityReasonNoRun: '기록된 dbt 실행이 없습니다',
       qualityReasonStaleRun: '마지막 실행이 신선도 목표보다 오래되었습니다',
+      qualityReasonFutureRun: '마지막 실행 시각이 미래로 기록되어 있습니다',
+      qualityReasonUnexpectedTests: '마지막 실행에 이 화면이 모르는 검사가 있습니다. Manager 이미지가 dbt보다 오래되었을 수 있습니다',
       qualityReasonTestsNotRun: '마지막 실행에서 일부 검사가 실행되지 않았습니다',
       qualityReasonSourceUnavailable: '검사 결과를 읽지 못했습니다',
       qualityLastRun: '마지막 실행',
@@ -1379,6 +1383,8 @@ export const translations: Record<Locale, Translations> = {
       qualityReasonNoTests: 'No dbt test is defined for this table',
       qualityReasonNoRun: 'No dbt run is recorded',
       qualityReasonStaleRun: 'The last run is older than the freshness target allows',
+      qualityReasonFutureRun: 'The last run is recorded with a start time in the future',
+      qualityReasonUnexpectedTests: 'The last run has a test this page does not know. The Manager image may be older than dbt',
       qualityReasonTestsNotRun: 'Some tests did not run in the last run',
       qualityReasonSourceUnavailable: 'The test results could not be read',
       qualityLastRun: 'Last run',

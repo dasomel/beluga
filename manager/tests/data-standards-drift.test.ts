@@ -94,3 +94,24 @@ test("a dbt test the generator cannot place fails generation instead of dropping
     }
   });
 });
+
+test("tests in unsupported places, misspelled keys and ambiguous names fail generation", () => {
+  withCopy((root, edit) => {
+    const cases: [string, string, string, string][] = [
+      ["dbt/models/sources.yml", "- {name: order_id, data_type: integer}", "- {name: order_id, data_type: integer, data_tests: [not_null]}", "unsupported dbt test location"],
+      ["dbt/models/schema.yml", "version: 2", "version: 2\nunit_tests: []", "unit_tests"],
+      ["dbt/models/schema.yml", "data_tests: [not_null, unique]", "datatests: [not_null, unique]", "datatests"],
+      ["dbt/tests/orders_non_negative.sql", "{{ ref('orders') }}", "{{ ref('orders') }}, {{ ref('beluga', 'daily_revenue') }}", "cannot tell which model"],
+    ];
+    for (const [file, from, to, message] of cases) {
+      edit(file, (text) => text.replace(from, to));
+      expect(() => generateExpectedQuality(root), message).toThrow(message);
+      cpSync(new URL(`../../${file}`, import.meta.url), new URL(file, root));
+    }
+    edit("dbt/tests/orders_non_negative.sql", (text) => text.replace("ref('orders')", 'ref("orders")'));
+    expect(generateExpectedQuality(root)).toEqual(generateExpectedQuality());
+    edit("dbt/models/schema.yml", (text) => text.replace("- name: order_id\n        data_tests: [not_null, unique]",
+      "- name: order_id\n        data_tests: [not_null, unique]\n      - name: order_id__x\n        data_tests: [not_null]"));
+    expect(() => generateExpectedQuality(root)).toThrow("ambiguous dbt test");
+  });
+});

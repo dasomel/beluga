@@ -17,6 +17,7 @@ const expected: ExpectedQuality = { maxAgeMs: 36 * HOUR, tests: [
   { name: "not_null_orders_id", idPrefix: "test.beluga.not_null_orders_id" },
   { name: "accepted_values_orders_status", idPrefix: "test.beluga.accepted_values_orders_status" },
 ] };
+const ALL = { "iceberg.a.orders": expected };
 const run = (...tests: [string, string, (number | null)?][]): DbtRun => ({
   startedAt: new Date(STARTED), revision: "abc", tests: tests.map(([nodeId, status, failures = 0]) => ({ nodeId, status, failures })),
 });
@@ -30,7 +31,7 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 test("pass needs every expected test, passed, in a recent run", () => {
   const all = run([ID, "pass"], [STATUS, "pass"]);
   const at = (value: DbtRun | undefined, age = HOUR, tests: ExpectedQuality | undefined = expected) => {
-    const quality = dataAssetQualitySchema.parse(evaluateQuality(tests, value, STARTED + age));
+    const quality = dataAssetQualitySchema.parse(evaluateQuality(tests, value, STARTED + age, ALL));
     return [quality.state, quality.reason, quality.tests.map(({ state }) => state)];
   };
   expect(at(all)).toEqual(["pass", undefined, ["pass", "pass"]]);
@@ -42,8 +43,29 @@ test("pass needs every expected test, passed, in a recent run", () => {
   for (const status of ["fail", "error", "warn"]) expect(at(run([ID, "pass"], [STATUS, status, 3]))).toEqual(["fail", undefined, ["pass", "fail"]]);
   expect(at(run([ID, "fail", 1]), 100 * HOUR)[0]).toBe("fail");
   expect(at(undefined)).toEqual(["unknown", "no_run", ["not_run", "not_run"]]);
-  expect(evaluateQuality(undefined, all, STARTED)).toMatchObject({ state: "unknown", reason: "no_tests", tests: [] });
-  expect(evaluateQuality({ maxAgeMs: HOUR, tests: [] }, all, STARTED).state).toBe("unknown");
+  expect(evaluateQuality(undefined, all, STARTED, ALL)).toMatchObject({ state: "unknown", reason: "no_tests", tests: [] });
+  expect(evaluateQuality({ maxAgeMs: HOUR, tests: [] }, all, STARTED, ALL).state).toBe("unknown");
+});
+
+test("a test this image does not know, passing or failing, never leaves the table at pass", () => {
+  for (const status of ["pass", "fail"]) {
+    const newer = run([ID, "pass"], [STATUS, "pass"], ["test.beluga.not_null_orders_customer_id.1a2b3c4d5e", status, 5]);
+    expect(evaluateQuality(expected, newer, STARTED, ALL)).toMatchObject({ state: "unknown", reason: "unexpected_tests" });
+  }
+  const other = { ...ALL, "iceberg.a.other": { maxAgeMs: HOUR, tests: [{ name: "x", idPrefix: "test.beluga.x", exact: true as const }] } };
+  expect(evaluateQuality(expected, run([ID, "pass"], [STATUS, "pass"], ["test.beluga.x", "fail", 1]), STARTED, other).state).toBe("pass");
+});
+
+test("a run from the future is not fresh; a small clock difference is tolerated", () => {
+  const all = run([ID, "pass"], [STATUS, "pass"]);
+  expect(evaluateQuality(expected, all, STARTED - 5 * 60_000, ALL).state).toBe("pass");
+  expect(evaluateQuality(expected, all, STARTED - 5 * 60_000 - 1, ALL)).toMatchObject({ state: "unknown", reason: "future_run" });
+});
+
+test("a singular test is matched by its exact id", () => {
+  const singular: ExpectedQuality = { maxAgeMs: HOUR, tests: [{ name: "check", idPrefix: "test.beluga.check", exact: true }] };
+  expect(evaluateQuality(singular, run(["test.beluga.check", "pass"]), STARTED, { t: singular }).state).toBe("pass");
+  expect(evaluateQuality(singular, run(["test.beluga.check__strict", "pass"]), STARTED, { t: singular }).tests[0]!.state).toBe("not_run");
 });
 
 test("a test is not satisfied by another test whose name starts the same", () => {
@@ -147,7 +169,7 @@ const env = { BELUGA_LAKEKEEPER_ENABLED: "true", BELUGA_LAKEKEEPER_BASE_URL: "ht
 
 test("wired from the environment, each upstream gets its own token and the detail carries both parts", async () => {
   vi.useFakeTimers({ now: STARTED + HOUR, toFake: ["Date"] });
-  const nodes = expectedQuality["iceberg.silver_shop.orders"]!.tests.map(({ idPrefix }) => row(`${idPrefix}.1a2b3c4d5e`));
+  const nodes = expectedQuality["iceberg.silver_shop.orders"]!.tests.map(({ idPrefix, exact }) => row(exact ? idPrefix : `${idPrefix}.1a2b3c4d5e`));
   const { impl, calls } = mockFetch(({ url, method }) => {
     if (url.host === "sso.test") return json({ access_token: "quality-token", expires_in: 300, token_type: "bearer" });
     if (url.host === "trino.test") return method === "POST" ? page(undefined, nodes) : json({}, 500);

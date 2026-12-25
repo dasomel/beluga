@@ -178,7 +178,7 @@ spec:
             {{- if .Values.managerQualityReader.enabled }}
             # D-DQC-2 (ADR-0015): last dbt test results per table, read as an identity that can select
             # gold_shop.dbt_run_audit and nothing else. Same verified TLS path as D-MQH-2.
-            # Cost: one small Trino query per minute at most; escape hatch: managerQualityReader.enabled=false.
+            # Cost: one small Trino query per minute while pages are viewed, more often while Trino fails (10 s memory); escape hatch: managerQualityReader.enabled=false.
             - name: BELUGA_DBT_QUALITY_ENABLED
               value: "true"
             - name: BELUGA_DBT_QUALITY_BASE_URL

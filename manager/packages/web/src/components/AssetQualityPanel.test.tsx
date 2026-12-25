@@ -25,6 +25,7 @@ describe('AssetQualityPanel', () => {
     it(`says why a state is unknown and never shows it as passed (${locale})`, () => {
       for (const [reason, text] of [['no_tests', t.catalog.qualityReasonNoTests], ['no_run', t.catalog.qualityReasonNoRun],
         ['stale_run', t.catalog.qualityReasonStaleRun], ['tests_not_run', t.catalog.qualityReasonTestsNotRun],
+        ['future_run', t.catalog.qualityReasonFutureRun], ['unexpected_tests', t.catalog.qualityReasonUnexpectedTests],
         ['source_unavailable', t.catalog.qualityReasonSourceUnavailable]] as const) {
         const html = render({ basis: 'measured', source: base.source, state: 'unknown', reason, tests: [] });
         expect(html).toContain(text);

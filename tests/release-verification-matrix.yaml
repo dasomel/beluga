@@ -694,4 +694,4 @@ verifications:
     evidence: stdout transcript with one PASS or FAIL line per statement.
     release_critical: true
     invoked_by: [run-all.sh, make test]
-    note: "Static counterparts: tests/test_manager_quality_reader_render.py and manager/packages/policy-compiler/tests/quality-reader.test.ts in CI. The gateway view of the results is checked by tests/30 (opt-in)."
+    note: "Static counterparts: tests/test_manager_quality_reader_render.py and tests/opa/trino_deployed_test.rego (OPA) in make validate. The gateway view of the results is checked by tests/30 (opt-in)."

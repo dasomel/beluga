@@ -30,7 +30,9 @@ export const AssetQualityPanel: React.FC<AssetQualityPanelProps> = ({ quality, t
     no_tests: t.catalog.qualityReasonNoTests,
     no_run: t.catalog.qualityReasonNoRun,
     stale_run: t.catalog.qualityReasonStaleRun,
+    future_run: t.catalog.qualityReasonFutureRun,
     tests_not_run: t.catalog.qualityReasonTestsNotRun,
+    unexpected_tests: t.catalog.qualityReasonUnexpectedTests,
     source_unavailable: t.catalog.qualityReasonSourceUnavailable,
   };
   const badge = (state: State) => (

@@ -72,9 +72,9 @@ export function generateDataStandards(root = new URL("../../", import.meta.url))
 }
 
 // D-DQC-3 (ADR-0015): the dbt tests each table must show in a run before the Manager calls it "pass". `idPrefix`
-// matches the start of dbt's node id (`test.beluga.<name>[__<arguments>].<hash>`). Any form this reader does not
-// understand throws, so a new kind of test cannot silently drop out of the expectation.
-export interface ExpectedQuality { maxAgeMs: number; tests: { name: string; idPrefix: string }[] }
+// matches the start of dbt's node id (`test.beluga.<name>[__<arguments>].<hash>`); a singular test's id is `exact`.
+// Unknown keys and test forms throw, so a new kind of test cannot silently drop out of the expectation.
+export interface ExpectedQuality { maxAgeMs: number; tests: { name: string; idPrefix: string; exact?: true }[] }
 
 const DAY_MS = 86_400_000;
 export function durationMs(value: string): number {
@@ -85,10 +85,22 @@ export function durationMs(value: string): number {
 }
 
 const genericTestSchema = z.union([text, z.record(text, z.unknown())]);
-const columnTests = { data_tests: z.array(genericTestSchema).optional(), tests: z.undefined().optional() };
-const dbtPropertiesSchema = z.object({ models: z.array(z.object({
-  name: text, ...columnTests, columns: z.array(z.object({ name: text, ...columnTests })).optional(),
-})) });
+const described = { name: text, description: z.unknown().optional(), data_tests: z.array(genericTestSchema).optional() };
+const dbtPropertiesSchema = z.strictObject({
+  version: z.literal(2),
+  models: z.array(z.strictObject({
+    ...described, config: z.unknown().optional(),
+    columns: z.array(z.strictObject({ ...described, data_type: text.optional() })).optional(),
+  })).default([]),
+  sources: z.unknown().optional(), exposures: z.unknown().optional(),
+});
+function rejectTestKeys(value: unknown, file: string): void {
+  if (typeof value !== "object" || value === null) return;
+  for (const [key, inner] of Object.entries(value)) {
+    if (/test/i.test(key)) throw new Error(`unsupported dbt test location in dbt/models/${file}: ${key}`);
+    rejectTestKeys(inner, file);
+  }
+}
 const dbtProjectSchema = z.object({ models: z.record(text, z.record(text, z.unknown())) });
 
 function genericTestName(test: z.infer<typeof genericTestSchema>): string {
@@ -114,18 +126,19 @@ export function generateExpectedQuality(root = new URL("../../", import.meta.url
   }));
   const freshness = generateDataStandards(root);
   const expected: Record<string, ExpectedQuality> = {};
-  const add = (model: string, name: string) => {
+  const add = (model: string, name: string, singular = false) => {
     const table = tables.get(model);
     const declared = table === undefined ? undefined : freshness[table];
     if (table === undefined || declared === undefined) throw new Error(`dbt test '${name}' is on '${model}', which has no declared table`);
     const entry = (expected[table] ??= { maxAgeMs: durationMs(declared.freshnessTarget) * 1.5, tests: [] });
     if (entry.tests.some((test) => test.name === name)) throw new Error(`duplicate dbt test '${name}'`);
-    entry.tests.push({ name, idPrefix: `test.beluga.${name}` });
+    entry.tests.push({ name, idPrefix: `test.beluga.${name}`, ...(singular ? { exact: true as const } : {}) });
   };
   for (const file of [...files("models/", ".yml"), ...files("models/", ".yaml")]) {
-    const text_ = readFileSync(new URL(`models/${file}`, dir), "utf8");
-    if (!/^models:/m.test(text_)) continue; // sources.yml
-    for (const model of dbtPropertiesSchema.parse(parse(text_)).models) {
+    const properties = dbtPropertiesSchema.parse(parse(readFileSync(new URL(`models/${file}`, dir), "utf8")));
+    rejectTestKeys([properties.sources, properties.exposures], file);
+    for (const model of properties.models) {
+      rejectTestKeys(model.config, file);
       for (const test of model.data_tests ?? []) add(model.name, `${genericTestName(test)}_${model.name}`);
       for (const column of model.columns ?? []) for (const test of column.data_tests ?? []) {
         add(model.name, `${genericTestName(test)}_${model.name}_${column.name}`);
@@ -137,9 +150,15 @@ export function generateExpectedQuality(root = new URL("../../", import.meta.url
     const enabled = /enabled\s*=\s*([^)]*)\)/.exec(sql)?.[1]?.trim();
     if (enabled === "target.name == 'ci'") continue; // fixtures only, never part of a platform run
     if (enabled !== undefined) throw new Error(`unsupported enabled condition in dbt/tests/${file}: ${enabled}`);
-    const models = new Set([...sql.matchAll(/\bref\(\s*'([a-z_]+)'\s*\)/g)].map((match) => match[1]!));
-    if (models.size === 0 || file.includes("/")) throw new Error(`cannot tell which model dbt/tests/${file} checks`);
-    for (const model of models) add(model, file.slice(0, -".sql".length));
+    const refs = [...sql.matchAll(/\bref\(\s*(['"])([a-z_]+)\1\s*\)/g)];
+    const models = new Set(refs.map((match) => match[2]!));
+    if (models.size === 0 || refs.length !== sql.match(/\bref\s*\(/g)?.length || file.includes("/")) throw new Error(`cannot tell which model dbt/tests/${file} checks`);
+    for (const model of models) add(model, file.slice(0, -".sql".length), true);
+  }
+  // Two generic tests must not be able to claim the same node (models `a`/`a_b` with columns `b_c`/`c` share a name).
+  const generic = Object.values(expected).flatMap((entry) => entry.tests).filter((test) => !test.exact).map((test) => test.idPrefix);
+  for (const [index, id] of generic.entries()) {
+    if (generic.some((other, at) => at !== index && (other === id || other.startsWith(`${id}__`)))) throw new Error(`ambiguous dbt test '${id}'`);
   }
   return expected;
 }
@@ -149,7 +168,7 @@ export function generatedDataStandardsModule() {
     'import type { DataAssetGovernance } from "../schema/dataAsset.js";\n' +
     `export const declaredGovernance: Readonly<Record<string, DataAssetGovernance>> = ${JSON.stringify(generateDataStandards(), null, 2)};\n` +
     "// D-DQC-3: dbt tests expected per table, from dbt/models/**/*.yml and dbt/tests/*.sql.\n" +
-    "export const expectedQuality: Readonly<Record<string, { maxAgeMs: number; tests: readonly { name: string; idPrefix: string }[] }>> = " +
+    "export const expectedQuality: Readonly<Record<string, { maxAgeMs: number; tests: readonly { name: string; idPrefix: string; exact?: true }[] }>> = " +
     `${JSON.stringify(generateExpectedQuality(), null, 2)};\n`;
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
