@@ -192,7 +192,8 @@ airflow:
   parallelism: 4
   # D-AIRFLOW-MEM-2: the triggerer only runs deferrable operators and no shipped DAG has one, yet its two processes hold
   # about 480 MiB (D-AIRFLOW-MEM-1) of a container that uses more than twice its memory request. Off by default.
-  # Cost: a task that defers would wait forever. Escape hatch: set true before adding a deferrable operator
+  # Cost: a deferred task hangs until its trigger timeout (if any), and the Airflow UI and health API always report the
+  # triggerer as unhealthy/down. Escape hatch: set true before adding a deferrable operator
   # (tests/test_airflow_triggerer.py fails until then).
   triggererEnabled: false
   uiPort: 8085
