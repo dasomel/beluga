@@ -143,7 +143,8 @@ check_ha() {
              'value: flink-s3-fs-hadoop-2.3.1.jar' \
              'name: AWS_ACCESS_KEY_ID' \
              'name: AWS_SECRET_ACCESS_KEY'; do
-    if ! printf '%s' "${body}" | grep -qF -- "${pat}"; then
+    # No pipe: grep -q exits at the first match, printf then gets SIGPIPE and pipefail reports a present key as missing.
+    if [[ "${body}" != *"${pat}"* ]]; then
       echo "${pat}"; return 1
     fi
   done
