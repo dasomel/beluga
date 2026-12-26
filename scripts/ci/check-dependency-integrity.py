@@ -116,7 +116,7 @@ def check_install(root: Path, relative: str, command: list[str]) -> None:
     for argument in arguments:
         if argument == "--require-hashes":
             hashed = True
-        elif argument in {"--quiet", "-q"}:
+        elif argument in {"--quiet", "-q", "--no-deps"}:  # --no-deps only narrows what is installed
             continue
         elif argument in {"-r", "--requirement"}:
             requirements.append(next(arguments, ""))
@@ -225,6 +225,7 @@ def self_test() -> None:
             safe.replace("pip ", "python3 -mpip "),
             '"' + safe + '"',
             safe.replace(" --require-hashes", continuation + "  --require-hashes"),
+            safe.replace(" -r ", " --no-deps -r "),
             safe + " > log",
             safe + " >> log",
             safe + " 2>&1",

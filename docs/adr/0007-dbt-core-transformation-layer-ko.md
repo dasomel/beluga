@@ -143,6 +143,15 @@ x86_64-manylinux_2_28`로 생성해 환경 마커가 없고, 기존
 비용: 재생성 때 aarch64 동일성 재확인. 탈출구: 향후 플랫폼별로 갈리는 의존성이
 생기면 게이트를 넓히지 말고 플랫폼별 잠금을 둔다.
 
+### D-DBT-20: dbt 잠금에서 `orjson` 제외 (#780)
+
+2026-12-27 소유자 결정. 최신 릴리스인 `orjson` 3.13.0에는 수정 버전이 없는 권고가 4건 열려 있다(GHSA-x24x-6cph-g679
+치명적, GHSA-gxwc-9pfr-x84p, GHSA-8w9h-qcf8-jg86, GHSA-xx49-6mph-j9xm). `trino`만 이를 요구하며, import가 실패하면
+클라이언트가 표준 `json` 모듈로 대체한다. 두 잠금은 `--no-emit-package orjson`으로 생성하고 `--no-deps`로 설치한다.
+그러지 않으면 pip가 해시 없는 요구 사항을 거부한다. `pip check`가 정확히 이 한 건만 보고하지 않으면 이미지 빌드가
+실패한다. 비용: `trino`가 선언한 요구 사항이 충족되지 않은 채 남고 JSON 파싱이 느려진다. 탈출구: 수정된 `orjson`이
+나오면 플래그를 빼고 다시 잠근 뒤 `--no-deps`를 제거한다. Superset 잠금에는 `orjson`이 남아 있으며 이 결정의 범위가 아니다.
+
 ### D-DBT-9: 주체 `svc-dbt`와 LDAP 그룹 `transformers` (B단계)
 
 Trino의 OPA 입력 그룹은 토큰 클레임이 아니라 기존 LDAP group provider가 주체로 조회한
