@@ -15,7 +15,9 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 - **orch:** the dbt image and the dbt CI environment no longer install `orjson` (#780, D-DBT-20): 3.13.0 has four open
   advisories, one critical (GHSA-x24x-6cph-g679), and no fixed release. The `trino` client uses the standard `json`
-  module instead. Deployed only once a later change pins the new image.
+  module instead. The dbt and Iceberg maintenance DAGs now pin the image built without it (main `d82198f`).
+- **manager:** the domain-api image is pinned to the main `08eb92b` build with `hono` 4.13.28 (#807), which carries the
+  security fixes of 4.13.26 to 4.13.28 (GHSA-fchq-xxfc-3c5m and others). The web image is unchanged.
 - **docs:** a security fix in `manager/` needs the repository's independent review, no longer a human reviewer (owner
   decision 2026-12-27).
 - **docs:** vulnerability fixes no longer wait for the 14-day cooldown (owner decision 2026-12-25, D4). The rule is in

@@ -1,7 +1,7 @@
 # 의존성 인시던트 대응
 
 이 컴포넌트(beluga 모노레포의 `manager/`; 아래 경로와 명령은 `manager/` 기준)에서 손상되었거나(compromised) 회수된(yanked) npm 의존성을 처리하는 절차: 격리
-(quarantine), 롤백, 오프라인 검증, 긴급 우회(emergency bypass). issue #47의 남은 공급망
+(quarantine), 롤백, 오프라인 검증, cooldown 안의 보안 수정. issue #47의 남은 공급망
 (supply-chain) 요구사항을 위해 작성되었습니다.
 
 ## 이미 다루고 있는 부분

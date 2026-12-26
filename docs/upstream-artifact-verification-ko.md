@@ -1537,6 +1537,13 @@ D-UPS-10 이전에 태그만 있던 차트 이미지 저장소 18개 모두 OCI 
     Node 26 이미지를 거부한다.
   - `26.15.1`로 빌드·게시됨: main `536a4da`의 Manager Images 실행
     [51354729915](https://github.com/dasomel/beluga/actions/runs/51354729915). 클러스터에서의 동작은 이것으로 증명되지 않는다.
+  - `manager/`의 `hono` 4.13.28(#807, 2026-12-27 기록, D4). 2026-12-22에 게시되었고 나흘 뒤인 2026-12-26(UTC)에 머지했다.
+    [4.13.26](https://github.com/honojs/hono/releases/tag/v4.13.26)은 Dependabot 경고가 열려 있던 GHSA-fchq-xxfc-3c5m을
+    고치고, [4.13.27](https://github.com/honojs/hono/releases/tag/v4.13.27)과
+    [4.13.28](https://github.com/honojs/hono/releases/tag/v4.13.28)은 보안 수정만 담고 있다. `domain-api`는
+    `@hono/zod-openapi`를 통해 `validator('json')`을 쓰지만, 리뷰에서 이전 버전의 검증 우회(GHSA-j3r2-rrfw-mq2r)를 재현하지
+    못했다. 그 밖에 영향받는 기능의 사용은 찾지 못했다. 이미지: main `08eb92b`의 Manager Images 실행
+    [51972246290](https://github.com/dasomel/beluga/actions/runs/51972246290).
 
 ### 3.5 CI의 이그레스 제한
 
