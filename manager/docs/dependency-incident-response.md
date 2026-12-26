@@ -1,7 +1,7 @@
 # Dependency Incident Response
 
 Procedure for handling a compromised or yanked npm dependency in this component (`manager/` of the beluga monorepo; paths and commands below are relative to `manager/`): quarantine,
-rollback, offline verification, and emergency bypass. Written for issue #47's remaining
+rollback, offline verification, and security fixes inside the cooldown. Written for issue #47's remaining
 supply-chain requirements.
 
 ## What already covers most of this
