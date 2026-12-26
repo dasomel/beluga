@@ -1783,11 +1783,12 @@ the whole closure listed, because pip's hash-checking mode requires pinned requi
   - Built and published for `26.15.1`: Manager Images run
     [51354729915](https://github.com/dasomel/beluga/actions/runs/51354729915) on main `536a4da`. Not proven by that:
     behaviour in the cluster.
-  - `hono` 4.13.28 in `manager/` (#807, recorded 2026-12-27, D4). It was published on 2026-12-22, five days before the merge.
+  - `hono` 4.13.28 in `manager/` (#807, recorded 2026-12-27, D4). It was published on 2026-12-22 and merged on 2026-12-26 (UTC), four days later.
     [4.13.26](https://github.com/honojs/hono/releases/tag/v4.13.26) fixes GHSA-fchq-xxfc-3c5m, for which Dependabot had an
     alert open; [4.13.27](https://github.com/honojs/hono/releases/tag/v4.13.27) and
-    [4.13.28](https://github.com/honojs/hono/releases/tag/v4.13.28) contain only security fixes. No use of an affected
-    feature was found in `domain-api`. Image: Manager Images run
+    [4.13.28](https://github.com/honojs/hono/releases/tag/v4.13.28) contain only security fixes. `domain-api` uses
+    `validator('json')` through `@hono/zod-openapi`, but the reviews could not reproduce a validation bypass
+    (GHSA-j3r2-rrfw-mq2r) on the old version; no other affected feature was found in use. Image: Manager Images run
     [51972246290](https://github.com/dasomel/beluga/actions/runs/51972246290) on main `08eb92b`.
 
 ### 3.5 Egress restriction in CI
