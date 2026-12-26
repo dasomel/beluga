@@ -13,6 +13,11 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Security
 
+- **orch:** the dbt image and the dbt CI environment no longer install `orjson` (#780, D-DBT-20): 3.13.0 has four open
+  advisories, one critical (GHSA-x24x-6cph-g679), and no fixed release. The `trino` client uses the standard `json`
+  module instead. Deployed only once a later change pins the new image.
+- **docs:** a security fix in `manager/` needs the repository's independent review, no longer a human reviewer (owner
+  decision 2026-12-27).
 - **docs:** vulnerability fixes no longer wait for the 14-day cooldown (owner decision 2026-12-25, D4). The rule is in
   `AGENTS.md` and `docs/upstream-artifact-verification.md` 3.4: severity and reachability are no reason to hold a fix, and
   pins, CI and independent review still apply. Ordinary version bumps keep the 14 days. The `dependabot.yml` comment that

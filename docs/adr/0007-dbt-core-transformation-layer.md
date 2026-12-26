@@ -157,6 +157,16 @@ so the offline Trino profile parse runs in CI. Cost: re-check aarch64 parity whe
 regenerating. Escape hatch: if a future dependency diverges per platform, keep one lock
 per platform rather than widening the gate.
 
+### D-DBT-20: no `orjson` in the dbt locks (#780)
+
+Decided by the owner on 2026-12-27. `orjson` 3.13.0, the latest release, has four open advisories without a fixed
+version (GHSA-x24x-6cph-g679 critical, GHSA-gxwc-9pfr-x84p, GHSA-8w9h-qcf8-jg86, GHSA-xx49-6mph-j9xm). Only `trino`
+requires it, and its client falls back to the standard `json` module when the import fails. Both locks are compiled with
+`--no-emit-package orjson` and installed with `--no-deps`, because pip would otherwise reject the unhashed
+requirement. The image build fails unless `pip check` reports exactly this one gap. Cost: `trino`'s declared
+requirement stays unmet, and JSON parsing is slower. Escape hatch: when a fixed `orjson` is released, drop the flag,
+re-lock and remove `--no-deps`. Superset's lock still carries `orjson` and is not covered here.
+
 ### D-DBT-9: Principal `svc-dbt` and LDAP group `transformers` (Phase B)
 
 Trino's OPA input takes groups from the existing LDAP group provider, looked up by

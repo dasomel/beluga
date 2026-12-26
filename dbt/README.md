@@ -12,7 +12,7 @@ Use Python 3.12. From the repository root, install both pre-generated hash locks
 
 ```bash
 python3.12 -m venv .venv-dbt
-.venv-dbt/bin/python -m pip install --require-hashes -r requirements-dbt-ci.txt -r images/dbt/requirements.txt
+.venv-dbt/bin/python -m pip install --require-hashes --no-deps -r requirements-dbt-ci.txt -r images/dbt/requirements.txt
 DBT_BIN=.venv-dbt/bin/dbt make dbt-check
 cd dbt
 DBT_SEND_ANONYMOUS_USAGE_STATS=False ../.venv-dbt/bin/dbt docs generate --target ci

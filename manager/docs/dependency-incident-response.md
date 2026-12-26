@@ -81,12 +81,13 @@ Verified against this component (`manager/`, pre-import history): `npm ci --offl
 packages successfully (`0 vulnerabilities`), confirming the committed lockfile is sufficient for
 fully offline, reproducible dependency verification today.
 
-## Emergency bypass
+## Security fixes and the cooldown
 
 A security fix does not wait for the 14-day cooldown, whether or not it is urgent (owner decision
 2026-12-25, see the root `AGENTS.md`). These constraints still apply:
 
-- Must be a **human-reviewed PR**, never auto-merged — the cooldown exists specifically to slow
+- Must pass the repository's **independent review** of the exact head SHA, never merged on green CI
+  alone (owner decision 2026-12-27: a human reviewer is not required) — the cooldown exists specifically to slow
   down unreviewed adoption, so skipping it raises (not lowers) the review bar.
 - The PR description must **link the security advisory** (GHSA/CVE) or the upstream security release notes.
 - The change must be **revertible via the rollback procedure above** — confirm before merging that
