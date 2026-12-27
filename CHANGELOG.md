@@ -13,6 +13,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Security
 
+- **docs/tests:** `tests/54-access-trace-live.sh` traces one allowed and one denied query from the Keycloak login event through the Trino query id, OPA decisions and gateway request ids, and fails on any missing link; the logging and retention documents now describe this and correct outdated statements (Refs #9). Offline fixtures run in `make validate`; the live run passed on the Vagrant cluster at `46613a27`.
 - **analytics:** Superset no longer installs `orjson` 3.13.0 next to the `trino` client (#780, D-DBT-20). The four open
   advisories have no fixed release; the client uses the standard `json` module instead. Superset restarts once on sync.
 - **orch:** the dbt image and the dbt CI environment no longer install `orjson` (#780, D-DBT-20): 3.13.0 has four open
