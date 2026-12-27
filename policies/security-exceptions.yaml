@@ -3,7 +3,7 @@
 # hand-written. Checked fail-closed by scripts/ci/check-security-exceptions.py (make validate);
 # regenerate the Summary tables with `python3 scripts/ci/check-security-exceptions.py --write`.
 #
-# This file records only what the register already says. It confirms no owner and no date:
+# This file records only what the register already says; it confirms nothing by itself:
 # `owner_confirmed: false` / `date_confirmed: false` mean the repository records no explicit owner
 # confirmation of that value. Flip one to true only in a reviewed PR in which the owner confirms it.
 # Not a policy-compiler input: policyctl reads catalog/groups/resources/roles/logins.yaml by name.
@@ -17,7 +17,7 @@
 # needs gate_source; `pending owner confirmation` forbids owner_confirmed/date_confirmed true.
 #   kind exception: exactly one of `expires_on` (+ `date_confirmed`) or `expiry` with a marker:
 #     pending-owner-decision (the register says a decision/acceptance is pending; review_trigger required)
-#     or none-recorded (no expiry and no owner decision recorded; no review_trigger; surfaced in the
+#     or none-recorded (no expiry recorded and none pending; no review_trigger; surfaced in the
 #     generated count line as "no time bound recorded"). An open exception with owner `unrecorded`
 #     needs `owner_gap: true`, which the count line also surfaces.
 #   kind na: review_trigger required; expires_on (+ date_confirmed) optional.

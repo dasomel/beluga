@@ -18,7 +18,7 @@ dasomel/beluga#125) and covers `REQ-009`, `REQ-011` and `REQ-013`.
 > missing or unsafe evidence path, a stale Summary table, a missing `### SE-NNN` heading in either
 > language, or an SE-014 date that differs from the Kafka listener gate's `review_by` (evidence map
 > control C18 is `partial`, [`security-control-evidence-map.md`](security-control-evidence-map.md)).
-> It checks form, not truth: it confirms no owner or date and does not prove that a cited line says
+> It checks form, not truth: it does not confirm an owner or date and does not prove that a cited line says
 > what the entry claims. Where an exception is already pinned by a CI gate, the gate's file is the
 > source of truth and this register only points to it. Every fact below cites a file in this
 > repository; nothing here was measured on a cluster.
@@ -324,8 +324,8 @@ Except for the Kafka listener baseline (SE-014), **none of them carries an expir
   - `na`: `review_trigger` required; `expires_on` with `date_confirmed` optional.
   - `exception`: exactly one of `expires_on: "YYYY-MM-DD"` with `date_confirmed`, or an `expiry`
     marker: `pending-owner-decision` where the register says a decision or acceptance is pending
-    (`review_trigger` required), or `none-recorded` where no expiry and no owner decision is
-    recorded (no `review_trigger`; SE-009). The generated count line names every open exception with
+    (`review_trigger` required), or `none-recorded` where no expiry is recorded and none is
+    pending (no `review_trigger`; SE-009, SE-015). The generated count line names every open exception with
     no time bound recorded. An open exception whose owner is `unrecorded` needs `owner_gap: true`,
     which the count line names too.
   - Status and kind must agree (`N/A`, `N/A, review triggered` -> `na`; `closed` -> `closed`; the

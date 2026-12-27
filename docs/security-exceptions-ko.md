@@ -348,7 +348,7 @@ SE-007과 SE-012는 더는 겹치지 않습니다: `argocd` default-deny는 차�
   - `na`: `review_trigger` 필수; `expires_on`과 `date_confirmed`는 선택.
   - `exception`: `expires_on: "YYYY-MM-DD"`와 `date_confirmed`, 또는 `expiry` 표지 중 정확히 하나.
     표지는 등록부가 결정이나 수용을 기다린다고 적은 경우 `pending-owner-decision`(`review_trigger`
-    필수), 만료와 소유자 결정이 모두 기록되지 않은 경우 `none-recorded`(`review_trigger` 없음; SE-009).
+    필수), 만료가 기록되지 않았고 결정 대기도 아닌 경우 `none-recorded`(`review_trigger` 없음; SE-009, SE-015).
     생성되는 집계 줄은 시간 제한이 기록되지 않은 열린 예외를 모두 나열합니다. 소유자가 `unrecorded`인
     열린 예외는 `owner_gap: true`가 필요하며 집계 줄에도 나열됩니다.
   - 상태와 kind는 일치해야 합니다(`N/A`, `N/A, review triggered` -> `na`; `closed` -> `closed`; 나머지
