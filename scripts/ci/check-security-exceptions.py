@@ -7,8 +7,8 @@ docs/security-exceptions.md (and its -ko pair). This gate checks:
 1. Schema: closed top-level and entry keys; ids are `SE-NNN`, unique and ascending; required
    fields present and typed; status uses the register vocabulary; kind is na|exception|closed.
 2. Per kind: `exception` carries exactly one of `expires_on` (+ `date_confirmed`) or an `expiry`
-   marker: `pending-owner-decision` (needs `review_trigger`) or `none-recorded` (no expiry and no
-   owner decision recorded; no `review_trigger`); an open exception with owner `unrecorded` needs
+   marker: `pending-owner-decision` (needs `review_trigger`) or `none-recorded` (no expiry
+   recorded and none pending; no `review_trigger`); an open exception with owner `unrecorded` needs
    `owner_gap: true`. `na` needs `review_trigger` (expiry optional); `closed` needs `closed_on` and
    evidence and carries no expiry. Status and kind agree (N/A* -> na, closed -> closed, else
    exception); `accepted, gate-pinned` needs gate_source; `pending owner confirmation` forbids a

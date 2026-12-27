@@ -15,6 +15,14 @@ own_project_marker:
   rationale: Dasomel projects carry their own upstream license and NOTICE; VERSIONS.md points to that source.
 # Reviewed changes require the exact component and new license plus named approval and rationale.
 license_change_reviews:
+  - component: "VictoriaLogs"
+    new_license: "Apache-2.0"
+    approved_by: "dasomel"
+    rationale: "Owner told us on 2026-12-27 to take the recommended option for #9 and approved merging PR #868 (ADR-0016), which adds this component. The licence was not a separate question: Apache-2.0 is already on the approved list, and the upstream image is used unmodified and digest-pinned."
+  - component: "Fluent Bit"
+    new_license: "Apache-2.0"
+    approved_by: "dasomel"
+    rationale: "Owner told us on 2026-12-27 to take the recommended option for #9 and approved merging PR #868 (ADR-0016), which adds this component. The licence was not a separate question: Apache-2.0 is already on the approved list, and the upstream image is used unmodified and digest-pinned."
   - component: "Beluga Debezium Connect"
     new_license: "Apache-2.0"
     approved_by: "dasomel"
