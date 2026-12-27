@@ -143,6 +143,9 @@
 
 ### Changed
 
+- **docs:** 남은 공급망 권장안을 소유자가 승인했다(#664, 2026-12-27). 오프라인 설치 프로파일은 지금 하지 않고(D7), 잠긴
+  업스트림 아티팩트 안의 태그만 있는 이미지는 컴포넌트별 다음 버전 상향 때 digest로 고정한다(D9). Dependabot은 직접 고른
+  Python 고정값에 대해 14일 대기 후 버전 PR을 연다.
 - **deps:** Manager web을 `@xyflow/react` 13.1.0(`@xyflow/system` 1.0.2 포함)과 `lucide-react` 1.91.0으로, 테스트·타입
   패키지를 `jsdom` 31.2.0과 `@types/node` 26.6.12로, `datagokr` 도구를 `rustls` 0.23.49로 올렸다. 바뀐 패키지는 모두 게시된 지
   14일이 넘었다. Manager `web` 이미지는 이들이 든 main `a107bb7` 빌드로 고정했다

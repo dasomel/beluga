@@ -104,3 +104,34 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+
+  # Issue #664, vulnerability-assessment-process.md D9: version-update PRs for the hand-picked Python pins only.
+  # The compiled locks need our own options (--exclude-newer, --no-emit-package orjson), which Dependabot does not know:
+  # treat such a PR as a notice and regenerate the lock with the command in its header before merging. Alerts and
+  # security updates do not depend on this entry.
+  - package-ecosystem: "pip"
+    directories:
+      - "/"
+      - "/images/dbt"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 14
+    allow:
+      - dependency-name: "dbt-core"
+      - dependency-name: "dbt-duckdb"
+      - dependency-name: "dbt-trino"
+      - dependency-name: "pyyaml"
+      - dependency-name: "jsonschema"
+    groups:
+      dbt:
+        patterns: ["dbt-*"]
+
+  - package-ecosystem: "pip"
+    directory: "/demo/clickstream-gen"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 14

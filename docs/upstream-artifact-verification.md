@@ -1912,9 +1912,9 @@ release assets of any repository, as `ci.yml` dbt and `release.yml` release alre
 | D4 | **N = 14 days approved by owner 2026-12-19 (recommended option). Security fixes do not wait: owner decision 2026-12-25 (3.4).** Cooling period N for non-Actions version bumps | No official number; start from the existing 14 days. The policy text and any Dependabot ecosystem additions are follow-up task 9 |
 | D5 | Egress blocking scope (release only, or all workflows) | Release and validate first |
 | D6 | Whether `|| true` after verified applies stays for CNPG/Strimzi/Flink operator | Remove unless a written reason exists |
-| D7 | Whether an offline install profile is in scope now, and who maintains the bundle | Decide with the #10 and environment-profile owners; do not start before D3 |
+| D7 | Whether an offline install profile is in scope now, and who maintains the bundle | **Out of scope for now, owner accepted 2026-12-27.** No offline or production environment exists. Reopen when one is planned; task 10 waits for that |
 | D8 | ~~Pin the CI beluga-manager SHA to one value in `ci.yml` and `release.yml`~~ | Resolved by D-MONO-2: no pin remains |
-| D9 | Pin the deployed tag-only images inside the locked upstream artifacts (`make validate` prints the current count; the Barman plugin references the repository overlay replaces with digests are not among them) (Argo CD, cert-manager, CNPG, Strimzi including the Kafka broker image map, MetalLB, Flink operator, k3s system images; D-UPS-17 inventory), and whether busybox gets its own `VERSIONS.md` row | Per component at its next version bump: a digest overlay or `--set` digest, verified live on the cluster; busybox stays a notes record unless the license policy adds it |
+| D9 | Pin the deployed tag-only images inside the locked upstream artifacts (`make validate` prints the current count; the Barman plugin references the repository overlay replaces with digests are not among them) (Argo CD, cert-manager, CNPG, Strimzi including the Kafka broker image map, MetalLB, Flink operator, k3s system images; D-UPS-17 inventory), and whether busybox gets its own `VERSIONS.md` row | **Accepted by owner 2026-12-27 (recommended option), not implemented for any component yet.** Per component at its next version bump: a digest overlay or `--set` digest, verified live on the cluster; busybox stays a notes record unless the license policy adds it |
 | D10 | **Approved by owner 2026-12-14, implemented** (D10 bullet in section 0: `26.14.0` at the time, `26.15.1` since 2026-12-23, host added to the four jobs only, G25 enforces both). Pin Node exactly in the four block-mode Node jobs (`ci.yml` validate, `manager-ci.yml` audit and test, `release.yml` gate). (Rationale as of the decision date, when Node was held to major `22`; the pin is now `26.15.1`, #757.) The hosted toolcache keeps only the newest 22.* patch, so an exact pin misses the cache after an image rotation and setup-node downloads from `github.com` -> `release-assets.githubusercontent.com` (fallback `nodejs.org`), which those jobs do not allow; until then Node was held to major `22` (D-UPS-28) | Exact pin plus allowing `release-assets.githubusercontent.com:443` for the 4 Node jobs (already allowed in other jobs); bump the pin when the image rotates. Allowing that host in those jobs is an egress permission expansion and needs owner approval |
 
 ## 6. Follow-up implementation tasks (ordered, small)
@@ -1933,7 +1933,7 @@ release assets of any repository, as `ci.yml` dbt and `release.yml` release alre
 8. harden-runner: collect baseline, then blocking policy for `release.yml` (D5). *Acceptance:* a job that curls an unlisted host
    fails on a throwaway branch.
 9. Cooling policy text plus Dependabot ecosystem additions that a test PR proves work (D4).
-10. Offline artifact bundle builder and verifier (D7).
+10. Offline artifact bundle builder and verifier (D7; not started, out of scope since 2026-12-27).
 
 ## Sources
 
