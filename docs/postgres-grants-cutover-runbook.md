@@ -211,8 +211,8 @@ COMMIT;
 [ADR-0013](adr/0013-postgres-db-roles-epilogue-ownership-ko.md) D-PGEPI-2 참고.
 
 `beluga_admin`(CNPG bootstrap owner, 서비스 로그인 계정) 자체에 대한 직접 GRANT도 위 REVOKE
-대상에서 **제외**한다 — db-roles.sql Epilogue E2 주석(Task 18 마이그레이션 설계)이 이미 이유를
-기록했다: Airflow/Superset/OpenMetadata/Lakekeeper 연결이 그 자리에서 끊길 위험이 있다.
+대상에서 **제외**한다 — db-roles.sql Epilogue 끝의 주석이 이유를
+기록한다: Airflow/Superset/OpenMetadata/Lakekeeper 연결이 그 자리에서 끊길 위험이 있다.
 
 ## 4. 재적용 및 검증
 
@@ -338,7 +338,7 @@ GRANT`는 `FOR ROLE`을 생략하면 실행 계정 자신을 defaclrole로 기�
   정책 롤 멤버십, `shop` `CONNECT`는 `policies/logins.yaml`로 선언되고 Generated Body §4–6으로
   생성된다. 컴파일러 코드 변경은 없다.
 - **수기 유지 + 고정(D-PGEPI-2, -3)**: Epilogue E1 `GRANT admins TO beluga_admin;`,
-  `GRANT ALL PRIVILEGES ON DATABASE shop TO admins;`와 E2 레거시 롤 정리 DO 블록만 남고,
+  `GRANT ALL PRIVILEGES ON DATABASE shop TO admins;`만 남고(E2 레거시 롤 정리 블록은 #558에서 제거),
   test 14가 이 구간을 정규화 텍스트 정확 일치(주석 줄 무시)로 고정한다.
 - **권한 변화 없음**: `GRANT CONNECT ON DATABASE shop TO admins`는 더 이상 따로 쓰지 않지만,
   E1의 `ALL PRIVILEGES`가 같은 grantor(`beluga_admin`)로 CONNECT를 이미 포함하므로 `shop`의
