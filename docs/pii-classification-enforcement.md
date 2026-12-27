@@ -123,7 +123,7 @@ proposes the smallest additions that close the acceptance-criteria gaps without 
 
 The issue's evidence line (`REVOKE SELECT ON TABLE customers FROM beluga_analyst`) is **out of date**: the generated body of
 [`db-roles.sql`](../gitops/charts/beluga-data/files/db-roles.sql) (lines 8-42) now contains only explicit `GRANT`s (no `REVOKE`);
-`beluga_analyst` appears only in a legacy cleanup block (lines 70-100).
+`beluga_analyst` no longer appears in the file (the legacy cleanup block that named it was removed in #558).
 
 ## 2. Current state (verified)
 

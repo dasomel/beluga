@@ -115,8 +115,10 @@ updates the D-PGEPI-3 pin.
 Done on 2026-12-27 (#558): the only live cluster (Vagrant) has neither role in `pg_roles`, and the Kakao cluster no
 longer exists. E2 is removed. Test 14 now pins the epilogue as the two E1 statements only, so any DO block fails, and
 rejects the legacy role names anywhere in the SQL code. No privilege changes: the block did nothing on a clean cluster.
-Cost: a cluster restored from a backup taken before Task 18 would keep the old roles. Escape hatch: run the block from
-this file's history once (`git show e0efb272:gitops/charts/beluga-data/files/db-roles.sql`).
+Cost: a cluster restored from a backup taken before Task 18 would keep the old roles. Escape hatch: take the
+`DO` block of section E2 from `git show e0efb272:gitops/charts/beluga-data/files/db-roles.sql` and run it once on `shop`
+as `beluga_admin`, as the Job did. As another role, its `ALTER DEFAULT PRIVILEGES` would not touch the entries that
+`beluga_admin` granted, and `DROP ROLE` would fail.
 
 ## Equivalence (no privilege change)
 

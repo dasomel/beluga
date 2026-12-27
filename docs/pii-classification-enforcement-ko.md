@@ -116,7 +116,7 @@ CTAS, 리터럴 `ref()`/`source()`/`dbt.type_*()` 이외의 Jinja, 따옴표 문
 
 이슈의 증거 줄(`REVOKE SELECT ON TABLE customers FROM beluga_analyst`)은 **최신이 아니다**:
 [`db-roles.sql`](../gitops/charts/beluga-data/files/db-roles.sql)의 생성 본문(8-42행)에는 이제 명시적 `GRANT`만 있고 `REVOKE`는 없다.
-`beluga_analyst`는 레거시 정리 블록(70-100행)에만 나온다.
+`beluga_analyst`는 이 파일에 더는 나오지 않는다(이 이름을 쓰던 레거시 정리 블록은 #558에서 제거했다).
 
 ## 2. 현재 상태 (검증됨)
 

@@ -313,7 +313,6 @@ verify_postgres_epilogue_pin() {
   local db_roles_sql="${1:-${DB_ROLES_SQL}}"
 
   python3 - "${db_roles_sql}" <<'PY'
-import re
 import sys
 
 BEGIN = "-- BEGIN GENERATED BODY: policyctl compile policies --out <dir> / roles.sql"
@@ -579,6 +578,9 @@ PY
     inject_do_block "EXECUTE 'GR' || 'ANT admins TO \"beluga-analyst\"';" "${TAMPERED_EPI_EXECUTE_SQL}"
     inject_do_block 'DROP OWNED BY analysts;' "${TAMPERED_EPI_DROP_OWNED_SQL}"
     inject_do_block 'REVOKE CONNECT ON DATABASE shop FROM analysts;' "${TAMPERED_EPI_REVOKE_SQL}"
+    # DO 블록 밖의 최상위 문장
+    TAMPERED_EPI_TOP_LEVEL_SQL="${COMPILED_DIR}/db-roles-tampered-epilogue-top-level.sql"
+    { cat "${DB_ROLES_SQL}"; echo "ALTER ROLE analysts LOGIN;"; } > "${TAMPERED_EPI_TOP_LEVEL_SQL}"
     TAMPERED_LEGACY_SQL="${COMPILED_DIR}/db-roles-tampered-legacy-role.sql"
     inject_do_block 'DROP ROLE beluga_analyst;' "${TAMPERED_LEGACY_SQL}"
     if verify_postgres_role_seam "${COMPILED_DIR}/roles.sql" "${TAMPERED_LEGACY_SQL}" 2>/dev/null; then
@@ -590,7 +592,8 @@ PY
       "${DB_ROLES_SQL}" > "${TAMPERED_EPI_WIDEN_SQL}"
     for tampered in "${TAMPERED_EPI_GRANT_SQL}" "${TAMPERED_EPI_DO_SQL}" "${TAMPERED_EPI_WIDEN_SQL}" \
       "${TAMPERED_EPI_ALTER_ROLE_SQL}" "${TAMPERED_EPI_ALTER_LOGIN_SQL}" "${TAMPERED_EPI_EXECUTE_SQL}" \
-      "${TAMPERED_EPI_DROP_OWNED_SQL}" "${TAMPERED_EPI_REVOKE_SQL}" "${TAMPERED_LEGACY_SQL}"; do
+      "${TAMPERED_EPI_DROP_OWNED_SQL}" "${TAMPERED_EPI_REVOKE_SQL}" "${TAMPERED_LEGACY_SQL}" \
+      "${TAMPERED_EPI_TOP_LEVEL_SQL}"; do
       if cmp -s "${tampered}" "${DB_ROLES_SQL}"; then
         log_error "자가 검증 준비 실패 — 변조본이 원본과 같음: ${tampered}"
         exit 1

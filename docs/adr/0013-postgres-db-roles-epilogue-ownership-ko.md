@@ -108,8 +108,10 @@ D-PGEPI-3 고정 목록도 함께 고친다.
 2026-12-27 완료(#558): 유일한 라이브 클러스터(Vagrant)의 `pg_roles`에 두 롤이 모두 없고, Kakao 클러스터는 더 이상
 없다. E2를 제거했다. test 14는 이제 Epilogue를 E1의 두 문장으로만 고정하므로 DO 블록이 있으면 실패하고, 레거시 롤
 이름이 SQL 코드 어디에 나와도 실패한다. 권한 변화는 없다: 정리된 클러스터에서 이 블록은 아무 일도 하지 않았다.
-비용: Task 18 이전 백업으로 복원한 클러스터에는 옛 롤이 남는다. 탈출구: 이 파일의 이력에 있는 블록을 한 번 실행한다
-(`git show e0efb272:gitops/charts/beluga-data/files/db-roles.sql`).
+비용: Task 18 이전 백업으로 복원한 클러스터에는 옛 롤이 남는다. 탈출구:
+`git show e0efb272:gitops/charts/beluga-data/files/db-roles.sql`에서 E2 구간의 `DO` 블록만 꺼내, Job이 하던 대로
+`shop`에서 `beluga_admin`으로 한 번 실행한다. 다른 롤로 실행하면 `ALTER DEFAULT PRIVILEGES`가 `beluga_admin`이 부여한
+항목을 건드리지 못해 `DROP ROLE`이 실패한다.
 
 ## 동치성 (권한 변화 없음)
 
