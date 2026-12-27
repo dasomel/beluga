@@ -18,6 +18,7 @@
   없거나, `tests/52` CA 신뢰 검사에 걸리면 실패한다. 오프라인 `tests/test_tls_rejection.py`는 curl, 저장소의 Python
   클라이언트, Node가 만료, 호스트명 불일치, 신뢰하지 않는 CA의 인증서를 거부함을 확인한다. 서드파티 컴포넌트에 대해서는
   아무것도 말해 주지 않는다.
+- **docs/tests:** `tests/54-access-trace-live.sh`가 허용 쿼리와 거부 쿼리를 하나씩 Keycloak 로그인 이벤트부터 Trino query id, OPA 결정, 게이트웨이 요청 id까지 추적하고, 연결이 하나라도 빠지면 실패한다. 로깅·보존 문서에 이를 적고 낡은 서술을 바로잡았다(Refs #9). 오프라인 fixture는 `make validate`에서 실행되며 라이브 실행은 `46613a27`에서 Vagrant 클러스터로 통과했다.
 - **analytics:** Superset이 `trino` 클라이언트와 함께 `orjson` 3.13.0을 더 이상 설치하지 않는다(#780, D-DBT-20). 열린 권고
   4건에 수정 버전이 없으며, 클라이언트는 표준 `json` 모듈을 쓴다. 동기화 때 Superset이 한 번 재시작된다.
 - **orch:** dbt 이미지와 dbt CI 환경에서 `orjson`을 더 이상 설치하지 않는다(#780, D-DBT-20). 3.13.0에 치명적 1건
@@ -140,6 +141,10 @@
 
 ### Changed
 
+- **deps:** Manager web을 `@xyflow/react` 13.1.0(`@xyflow/system` 1.0.2 포함)과 `lucide-react` 1.91.0으로, 테스트·타입
+  패키지를 `jsdom` 31.2.0과 `@types/node` 26.6.12로, `datagokr` 도구를 `rustls` 0.23.49로 올렸다. 바뀐 패키지는 모두 게시된 지
+  14일이 넘었다. 배포된 web 이미지는 다시 고정할 때까지 그대로다. `jsdom`을 따라 테스트에만 쓰는 `undici`도 업스트림
+  [보안 릴리스](https://github.com/nodejs/undici/releases/tag/v8.14.1)인 8.14.1로 올라간다.
 - **orch:** Airflow가 triggerer를 기본으로 띄우지 않는다(`airflow.triggererEnabled: false`). 제공하는 DAG는 deferrable
   연산자를 쓰지 않는데, 두 프로세스가 메모리 요청의 두 배 이상을 쓰는 컨테이너에서 약 480MiB를 차지했다. 꺼진 상태에서
   DAG가 defer하면 `make validate`가 실패한다. Airflow UI는 triggerer를 항상 unhealthy로

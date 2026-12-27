@@ -18,6 +18,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   (the `CertificateExpiringSoon` window), on a missing required certificate, and on a `tests/52` CA trust finding. The
   offline `tests/test_tls_rejection.py` shows that curl, the repository's Python clients and Node refuse expired,
   wrong-hostname and untrusted-CA certificates; it says nothing about third-party components.
+- **docs/tests:** `tests/54-access-trace-live.sh` traces one allowed and one denied query from the Keycloak login event through the Trino query id, OPA decisions and gateway request ids, and fails on any missing link; the logging and retention documents now describe this and correct outdated statements (Refs #9). Offline fixtures run in `make validate`; the live run passed on the Vagrant cluster at `46613a27`.
 - **analytics:** Superset no longer installs `orjson` 3.13.0 next to the `trino` client (#780, D-DBT-20). The four open
   advisories have no fixed release; the client uses the standard `json` module instead. Superset restarts once on sync.
 - **orch:** the dbt image and the dbt CI environment no longer install `orjson` (#780, D-DBT-20): 3.13.0 has four open
@@ -147,6 +148,10 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Changed
 
+- **deps:** Manager web moves to `@xyflow/react` 13.1.0 (with `@xyflow/system` 1.0.2) and `lucide-react` 1.91.0; test and
+  type packages to `jsdom` 31.2.0 and `@types/node` 26.6.12; the `datagokr` tool to `rustls` 0.23.49. Every changed package
+  was published at least 14 days earlier. The deployed web image does not change until it is pinned again. `jsdom` also
+  brings `undici` 8.14.1 (test only), an upstream [security release](https://github.com/nodejs/undici/releases/tag/v8.14.1).
 - **orch:** Airflow no longer starts the triggerer by default (`airflow.triggererEnabled: false`). No shipped DAG uses a
   deferrable operator, and its two processes held about 480 MiB of a container that uses more than twice its memory
   request. `make validate` fails if a DAG defers while it is off. The Airflow UI now

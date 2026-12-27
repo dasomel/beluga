@@ -91,6 +91,7 @@ oldest: `untrusted` 0.9.0 (2021-07-13). To meet the cutoff, `quick-xml` was lowe
 `serde_json` 1.0.156, `libc` 0.2.191, `cc` 1.13.0, `find-msvc-tools` 0.1.17 and `schannel` 0.1.30
 were locked with `cargo update --precise`. Highest `rust-version` in the graph: 1.86, below the
 pinned 1.100.1. The check is manual (it needs network access); repeat it whenever the lock changes.
+Checked again on 2026-12-27 for the one package that changed: `rustls` 0.23.49 (2026-12-11, 15 days).
 
 ## Build and test
 
