@@ -39,6 +39,8 @@ pipeline:
       regex: {{ . | quote }}
 {{- end }}
     - name: record_modifier
+      # The alias labels the per-source count of kept records used by the LogSourceStopped alert.
+      alias: {{ $s.name }}-kept
       match: audit.{{ $s.name }}
       record:
         - audit_source {{ $s.name }}

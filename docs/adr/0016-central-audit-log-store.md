@@ -10,13 +10,13 @@ English | [한국어](0016-central-audit-log-store-ko.md)
 ## Context
 
 Audit-relevant records went only to container stdout. Node log rotation deletes them by size and a replaced pod takes
-its log with it ([audit-retention](../audit-retention.md) 2.4). The measured volume of the four sources is about
-2 MB per hour in total. The lab has one control plane node with little free memory and three workers.
+its log with it ([audit-retention](../audit-retention.md) 2.4). The four sources wrote about
+14 MB per hour in total on 2026-12-27 and about 29 MB per hour while queries ran (see Cost). The lab has one control plane node with little free memory and three workers.
 
 ## Decisions
 
 - **D-LOG-1: store.** VictoriaLogs single node in `platform-system` (same family as the deployed VictoriaMetrics),
-  retention `90d`, a 5Gi `local-path` PVC and `-retention.maxDiskSpaceUsageBytes=4GiB`. No gateway route. `/delete/*`
+  retention `90d`, a 20Gi `local-path` PVC and `-retention.maxDiskSpaceUsageBytes=16GiB`. No gateway route. `/delete/*`
   stays disabled; management endpoints need the key already bootstrapped for VictoriaMetrics.
 - **D-LOG-2: collector.** Fluent Bit DaemonSet that tails only the container log paths of the four sources in
   `/var/log/pods`. No ServiceAccount token, no RBAC, no Kubernetes API egress.
@@ -28,7 +28,13 @@ its log with it ([audit-retention](../audit-retention.md) 2.4). The measured vol
   strings); the error log on stderr can carry OAuth codes ([privileged-access-logging](../privileged-access-logging.md)
   2.1.2). Lakekeeper: only `"event_source":"audit"`. Keycloak: the whole server log; the chart now logs successful
   events at `info` (`KC_SPI_EVENTS_LISTENER__JBOSS_LOGGING__SUCCESS_LEVEL`), by default only failures were printed.
-- **D-LOG-6: alerts.** Store down, a node without a collector, no rows for 30 minutes, delivery retries, data near the cap.
+- **D-LOG-6: alerts.** Store down, a node without a collector, no rows for 30 minutes, one source without a collected
+  record (APISIX 30 minutes, the others 3 hours, then 1 hour pending), delivery retries, data near the cap. Every
+  source is active without users: APISIX logs the ingress controller's sync every 60 seconds; Lakekeeper is written to
+  by Flink and the hourly Iceberg maintenance, which also produces OPA decisions and Keycloak token requests.
+- **D-LOG-7: disabled store.** With `logStore.enabled: false` the alert rules `rules/logs.yml` are not loaded.
+- **D-LOG-8: records outlive the manifests.** The PVC carries `Prune=false,Delete=false`: disabling the store, reverting
+  the change or deleting the Application leaves the claim and the records.
 
 ## Options considered
 
@@ -48,8 +54,17 @@ its log with it ([audit-retention](../audit-retention.md) 2.4). The measured vol
   (worker-2) and 490Mi (worker-3).
 - Duplicates after a collector pod is replaced. A line can be lost when the pod that wrote it is deleted while the
   collector on that node is not running.
-- 2 MB/h is about 4.3 GB of raw lines in 90 days. The stored size was not measured. Above the 4GiB cap the oldest days
-  are dropped before 90 days (alert `LogStoreNearDiskCap`). `local-path` does not enforce the PVC size.
+- Volume, measured 2026-12-27 06:03 UTC with `kubectl logs --timestamps` over the current log files (0.4 h for OPA, about
+  1 h for the others), message bytes only: OPA 3.7, APISIX 1.6, Lakekeeper 8.0, Keycloak 0.5, together 13.8 MB/h. A
+  read earlier the same day saw about 29 MB/h in total while queries ran (Lakekeeper driven by Flink: about 5.9 MB/h
+  over 40 minutes).
+- Compression, measured the same day by ingesting 11.7 MB of copied log lines with the v1.57.0 binary: 1.29 MB on disk
+  (9.1x; an independent run got 8.8x).
+- At a sustained 29 MB/h, 90 days are about 63 GB of raw lines, about 7 GB stored. A 4GiB cap would have removed records
+  after about 54 days, so the cap is 16GiB (about 7 months at that rate; 90 days up to about 70 MB/h). Above the cap the
+  oldest days are dropped first; `LogStoreNearDiskCap` fires at 90% and the [runbook](../runbooks/central-log-store.md)
+  shows how to read the oldest record. `local-path` does not enforce the PVC size; the workers had 41 to 45 of 975 GiB
+  used.
 - Records hold user names and addresses; see the [runbook](../runbooks/central-log-store.md) for who can read them.
 
 ## Not provided
@@ -60,6 +75,7 @@ or signature. **This is not tamper-resistant audit evidence.**
 
 ## Escape hatch
 
-`observability.logStore.enabled: false` removes the store, the collector, its namespace and the scrape jobs; also
-remove `rules/logs.yml`, or `LogStoreDown`, `LogCollectorDown` and `LogIngestionStopped` fire. Deleting the PVC
-deletes the stored records. Moving to an external store means changing the Fluent Bit output.
+`observability.logStore.enabled: false` removes the store, the collector, its namespace, the scrape jobs and the log
+alert rules. The PVC `platform-system/victoria-logs-data` stays with its records (ArgoCD reports it as requiring
+pruning); enabling the store again reuses it. To delete the records, delete the claim by hand. Moving to an external
+store means changing the Fluent Bit output.

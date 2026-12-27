@@ -186,6 +186,9 @@ def check():
             'vl_rows_ingested_total{job="victoria-logs",type="jsonline"}',
             'vl_data_size_bytes{job="victoria-logs"}',
             'vl_storage_is_read_only{job="victoria-logs"}',
+            # LogSourceStopped: per-source kept records; the counters exist from collector start, at 0.
+            'fluentbit_filter_records_total{job="log-collector",name="apisix-kept"}',
+            'fluentbit_filter_records_total{job="log-collector",name=~"(opa|lakekeeper|keycloak)-kept"}',
             # D-ALERT-37 (#5): exported by every CNPG instance with the plugin; a failed timestamp of 0 means never.
             'cnpg_collector_up{job="cnpg"}',
             'cnpg_collector_up{job="cnpg",namespace="database",cluster="postgres-main"}',

@@ -10,13 +10,13 @@
 ## 배경
 
 감사에 필요한 기록은 컨테이너 stdout에만 남았다. 노드 로그 로테이션은 크기 기준으로 지우고, 파드가 교체되면 로그도
-사라진다([audit-retention](../audit-retention-ko.md) 2.4). 네 소스의 실측 양은 합쳐서 시간당 약 2 MB다. 랩은 메모리
+사라진다([audit-retention](../audit-retention-ko.md) 2.4). 네 소스는 2026-12-27에 합쳐서 시간당 약 14 MB, 쿼리가 도는 동안에는 약 29 MB를 썼다(비용 참고). 랩은 메모리
 여유가 적은 컨트롤 플레인 1대와 워커 3대다.
 
 ## 결정
 
 - **D-LOG-1: 저장소.** `platform-system`의 VictoriaLogs 단일 노드(이미 배포한 VictoriaMetrics와 같은 계열), 보존
-  `90d`, 5Gi `local-path` PVC, `-retention.maxDiskSpaceUsageBytes=4GiB`. 게이트웨이 라우트 없음. `/delete/*`는 끈
+  `90d`, 20Gi `local-path` PVC, `-retention.maxDiskSpaceUsageBytes=16GiB`. 게이트웨이 라우트 없음. `/delete/*`는 끈
   상태이며 관리 엔드포인트는 VictoriaMetrics용으로 이미 부트스트랩한 키가 필요하다.
 - **D-LOG-2: 수집기.** `/var/log/pods`에서 네 소스의 컨테이너 로그 경로만 tail하는 Fluent Bit DaemonSet.
   ServiceAccount 토큰, RBAC, Kubernetes API egress가 없다.
@@ -28,7 +28,13 @@
   로그에는 OAuth 코드가 실릴 수 있다([privileged-access-logging](../privileged-access-logging-ko.md) 2.1.2).
   Lakekeeper: `"event_source":"audit"`만. Keycloak: 서버 로그 전체. 기본값은 실패만 출력하므로 차트가 성공 이벤트도
   `info`로 남긴다(`KC_SPI_EVENTS_LISTENER__JBOSS_LOGGING__SUCCESS_LEVEL`).
-- **D-LOG-6: 알림.** 저장소 다운, 수집기 없는 노드, 30분간 적재 0건, 전송 재시도, 데이터 상한 근접.
+- **D-LOG-6: 알림.** 저장소 다운, 수집기 없는 노드, 30분간 적재 0건, 한 소스의 수집 기록 0건(APISIX 30분, 나머지
+  3시간, 그 뒤 1시간 대기), 전송 재시도, 데이터 상한 근접. 모든 소스는 사용자 없이도 활동한다. APISIX는 ingress
+  컨트롤러의 60초 주기 동기화를 기록하고, Lakekeeper에는 Flink와 매시 Iceberg 유지보수가 쓰며, 그 유지보수가 OPA
+  결정과 Keycloak 토큰 요청도 만든다.
+- **D-LOG-7: 저장소 비활성.** `logStore.enabled: false`면 알림 규칙 `rules/logs.yml`을 로드하지 않는다.
+- **D-LOG-8: 기록은 매니페스트보다 오래 남는다.** PVC에 `Prune=false,Delete=false`를 붙였다. 저장소를 끄거나, 변경을
+  revert하거나, Application을 지워도 claim과 기록은 남는다.
 
 ## 검토한 대안
 
@@ -47,8 +53,14 @@
   4 x 128Mi. 2026-12-27에 읽은 미요청 메모리는 약 980Mi(master-1), 1.9Gi(worker-1), 300Mi(worker-2),
   490Mi(worker-3)였다.
 - 수집기 파드가 교체되면 중복이 생긴다. 노드의 수집기가 꺼져 있는 동안 파드가 삭제되면 그 줄은 잃을 수 있다.
-- 2 MB/h는 90일에 원본 약 4.3 GB다. 저장 후 크기는 측정하지 않았다. 4GiB 상한을 넘으면 90일 전에 오래된 날부터
-  지운다(알림 `LogStoreNearDiskCap`). `local-path`는 PVC 크기를 강제하지 않는다.
+- 양: 2026-12-27 06:03 UTC에 현재 로그 파일을 `kubectl logs --timestamps`로 읽어 쟀다(OPA 0.4시간, 나머지 약 1시간,
+  메시지 바이트만). OPA 3.7, APISIX 1.6, Lakekeeper 8.0, Keycloak 0.5, 합계 시간당 13.8 MB. 같은 날 앞선 측정에서는
+  쿼리가 도는 동안 합계 약 29 MB/h였다(Flink가 일으킨 Lakekeeper는 40분 동안 약 5.9 MB/h).
+- 압축: 같은 날 복사한 로그 11.7 MB를 v1.57.0 바이너리에 넣어 디스크 1.29 MB를 얻었다(9.1배, 독립 측정은 8.8배).
+- 29 MB/h가 계속되면 90일에 원본 약 63 GB, 저장 약 7 GB다. 4GiB 상한이었다면 약 54일 만에 지우기 시작하므로 상한을
+  16GiB로 했다(이 속도로 약 7개월, 약 70 MB/h까지 90일). 상한을 넘으면 오래된 날부터 지운다. 90%에서
+  `LogStoreNearDiskCap`이 울리며 가장 오래된 기록을 읽는 방법은 [런북](../runbooks/central-log-store-ko.md)에 있다.
+  `local-path`는 PVC 크기를 강제하지 않는다. 워커는 975 GiB 중 41~45 GiB를 쓰고 있었다.
 - 기록에는 사용자 이름과 주소가 있다. 읽을 수 있는 주체는 [런북](../runbooks/central-log-store-ko.md)을 본다.
 
 ## 제공하지 않는 것
@@ -59,6 +71,6 @@
 
 ## 되돌리기
 
-`observability.logStore.enabled: false`는 저장소, 수집기, 네임스페이스, scrape job을 제거한다. `rules/logs.yml`도
-함께 지워야 한다(아니면 `LogStoreDown`, `LogCollectorDown`, `LogIngestionStopped`가 울린다). PVC를 지우면 저장된
-기록도 지워진다. 외부 저장소로 옮기려면 Fluent Bit output을 바꾼다.
+`observability.logStore.enabled: false`는 저장소, 수집기, 네임스페이스, scrape job, 로그 알림 규칙을 제거한다. PVC
+`platform-system/victoria-logs-data`는 기록과 함께 남고(ArgoCD는 prune이 필요하다고 표시한다), 다시 켜면 그대로 쓴다.
+기록을 지우려면 claim을 직접 삭제한다. 외부 저장소로 옮기려면 Fluent Bit output을 바꾼다.

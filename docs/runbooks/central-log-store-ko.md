@@ -38,11 +38,25 @@ curl -s http://127.0.0.1:9428/select/logsql/query \
   --data-urlencode 'query=_time:24h {audit_source="keycloak"} "org.keycloak.events" | stats count()'
 ```
 
+JSON 한 줄이 256KB(VictoriaLogs `-insert.maxLineSizeBytes` 기본값)를 넘는 기록은 건너뛰면서 200으로 답하므로
+수집기가 재시도하지 않는다. 노드 로그에만 남는다. 개수는 `http://127.0.0.1:9428/metrics`의
+`vl_too_long_lines_skipped_total`. 수집기는 2M를 넘는 줄을 건너뛴다.
+
 웹 화면은 `http://127.0.0.1:9428/select/vmui/`. Grafana 데이터소스는 플러그인 다운로드가 필요해 넣지 않았다.
 
 ## 확인
 
-`bash tests/55-central-log-store.sh`(라이브, 읽기 전용).
+`bash tests/55-central-log-store.sh`(라이브, Vagrant는 `BELUGA_GATEWAY_IP=192.168.77.200`). `beluga-analyst`로 한 번
+로그인하고 읽기 전용 쿼리를 하나 실행한 뒤 모든 소스에서 그보다 새 기록을 요구한다. 아무것도 바꾸지 않는다.
+
+90일 미만 보존: 데이터가 상한에 가까우면 오래된 날부터 지운다. 가장 오래된 기록을 확인한다.
+
+```bash
+curl -s http://127.0.0.1:9428/metrics | grep -E 'vl_storage_log_min_timestamp_seconds|vl_data_size_bytes'
+date +%s
+```
+
+데이터가 16GiB에 가깝고 가장 오래된 기록이 90일보다 새것이면 `maxDiskUsage`(와 PVC 요청)를 올린다.
 
 ## 알림
 
@@ -51,7 +65,8 @@ curl -s http://127.0.0.1:9428/select/logsql/query \
 | `LogStoreDown` | `kubectl -n platform-system get pod -l app=victoria-logs`; PVC Bound; Secret `victoria-metrics-admin-credential` |
 | `LogCollectorDown` | `kubectl -n log-collection get pod -o wide` |
 | `LogIngestionStopped`, `LogDeliveryFailing` | `kubectl -n log-collection logs ds/log-collector`; 두 네임스페이스의 NetworkPolicy |
-| `LogStoreNearDiskCap` | 데이터 크기; 90일이 지난 기록은 원래 지워지고 4GiB를 넘으면 더 일찍 지워진다 |
+| `LogSourceStopped`(라벨 `name`) | 소스 파드와 그 로그; 수집기 로그; `files/logging/fluent-bit.yaml`의 필터; `opa`, `lakekeeper`는 Flink 실행과 DAG `iceberg_table_maintenance`가 pause가 아닌지도 |
+| `LogStoreNearDiskCap` | 데이터 크기; 데이터 크기와 가장 오래된 기록(위); 16GiB를 넘으면 90일 전에 지워진다 |
 
 저장소가 내려가 있으면 수집기가 노드마다 최대 256M을 버퍼링한다. 교체된 수집기는 현재 로그 파일을 다시 읽으므로 중복이
 생긴다. 행 수가 아니라 줄 안의 id로 센다.

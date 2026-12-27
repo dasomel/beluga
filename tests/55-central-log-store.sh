@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# LIVE ONLY, read-only (#9, #35, #44, ADR-0016): the central log store holds a recent record of each audit source
-# (OPA decision logs, APISIX access log, Lakekeeper audit events, Keycloak events), no APISIX error-log record,
-# a collector is Ready on every node and retention is 90d. Prints counts and timestamps, never log lines.
-# A source with no activity in the window FAILS: run tests/54 first, or widen LOG_STORE_WINDOW (default 24h).
+# LIVE ONLY (#9, #35, #44, ADR-0016): after one beluga-analyst login and one read-only query through the gateway,
+# the central log store must hold a newer record of each audit source (OPA decision logs, APISIX access log,
+# Lakekeeper audit events, a successful Keycloak LOGIN), no APISIX error-log record, a collector Ready on every
+# node and 90d retention. Changes nothing in the cluster. Prints counts and timestamps, never log lines.
+# Vagrant: export BELUGA_GATEWAY_IP=192.168.77.200. LOG_STORE_WAIT (default 90s) bounds the wait for records.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/../scripts/common/logging.sh"
-log_info "[TEST 55] central audit log store (read-only)..."
+log_info "[TEST 55] central audit log store ..."
 CHECK_DIR="$(mktemp -d)"
 chmod 700 "${CHECK_DIR}"
 trap 'rm -rf "${CHECK_DIR}"' EXIT

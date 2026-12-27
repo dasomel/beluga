@@ -66,7 +66,7 @@
 
 파드 로그를 포함하는 ArgoCD `role:admin`은 Keycloak `admins`에 매핑되어 있다(라이브 미검증, [이슈 #44 문서](privileged-access-logging-ko.md) 2.1.2).
 
-**노드 로그 로테이션은 보존 정책이 아니다.** 크기 기준으로 지워지고, 설정은 이 저장소가 관리하지 않으며, 파드가 교체되면 노드의 로그도 사라진다. ADR-0016(2026-12-27)부터 OPA, APISIX(stdout만), Lakekeeper 감사 줄, Keycloak 서버 로그를 VictoriaLogs에 90일 동안 복사한다(라이브 미검증). 읽을 수 있는 주체와 조회 방법은 [런북](runbooks/central-log-store-ko.md)에 있다. 데이터 4GiB를 넘으면 오래된 날부터 먼저 지운다. Keycloak 성공 이벤트는 이제 `info`로 stdout에도 남는다. **분리된 도메인과 Object Lock은 제공하지 않는다.**
+**노드 로그 로테이션은 보존 정책이 아니다.** 크기 기준으로 지워지고, 설정은 이 저장소가 관리하지 않으며, 파드가 교체되면 노드의 로그도 사라진다. ADR-0016(2026-12-27)부터 OPA, APISIX(stdout만), Lakekeeper 감사 줄, Keycloak 서버 로그를 VictoriaLogs에 90일 동안 복사한다(라이브 미검증). 읽을 수 있는 주체와 조회 방법은 [런북](runbooks/central-log-store-ko.md)에 있다. 데이터 16GiB를 넘으면 오래된 날부터 먼저 지운다. Keycloak 성공 이벤트는 이제 `info`로 stdout에도 남는다. **분리된 도메인과 Object Lock은 제공하지 않는다.**
 
 ## 3. 수락 기준 대비 간극
 

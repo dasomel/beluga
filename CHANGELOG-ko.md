@@ -14,9 +14,9 @@
 ### Security
 
 - **observability:** 감사 관련 로그의 중앙 저장소를 추가했다(Refs #9, #35, #44, ADR-0016). VictoriaLogs v1.57.0(90일,
-  보안 수정 GHSA-xf94-7395-3395라 냉각 기간 면제)과 새 네임스페이스 `log-collection`의 Fluent Bit 5.2.1 DaemonSet이 OPA 결정
+  [릴리스 노트](https://github.com/VictoriaMetrics/VictoriaLogs/releases/tag/v1.57.0)가 보안 수정으로 표시해 냉각 기간 면제)과 새 네임스페이스 `log-collection`의 Fluent Bit 5.2.1 DaemonSet이 OPA 결정
   로그, APISIX 액세스 로그, Lakekeeper 감사 이벤트, Keycloak 로그를 수집한다. Keycloak은 이제 성공 이벤트를 `info`로
-  남기므로 동기화 때 한 번 재시작한다. 새 테스트 `tests/55-central-log-store.sh`, 알림 5개, 보안 예외 SE-015(읽기 전용
+  남기므로 동기화 때 한 번 재시작한다. 새 테스트 `tests/55-central-log-store.sh`, 알림 6개, 보안 예외 SE-015(읽기 전용
   `hostPath`). 분리된 장애 도메인도 Object Lock도 없어 기록은 변조에 견디지 않는다. 라이브 미검증.
 - **릴리스 사전 점검이 인증서를 검사하고, 잘못된 인증서의 거부 테스트를 추가했다**(Refs #47). `make release-preflight`는 이제
   cert-manager Certificate가 Ready가 아니거나, 만료됐거나, 만료 7일(`CertificateExpiringSoon` 창) 이내이거나, 필수 인증서가

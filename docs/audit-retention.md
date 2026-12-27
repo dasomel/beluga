@@ -67,7 +67,7 @@ coverage of authentication, authorization, gateway administration, data-access d
 
 ArgoCD `role:admin`, which includes pod logs, is mapped to Keycloak `admins` (not verified live; [issue #44 document](privileged-access-logging.md) 2.1.2).
 
-**Node log rotation is not a retention policy.** It deletes by size, its settings are not managed by this repository, and a replaced pod takes its node log with it. Since ADR-0016 (2026-12-27) OPA decision logs, the APISIX stdout access log, Lakekeeper audit lines and the Keycloak server log are copied to VictoriaLogs for 90 days (not verified live); readers and queries are in the [runbook](runbooks/central-log-store.md). Above 4GiB of data the oldest days are dropped earlier. Successful Keycloak events now also reach stdout at `info`. **A separate domain and Object Lock are not provided.**
+**Node log rotation is not a retention policy.** It deletes by size, its settings are not managed by this repository, and a replaced pod takes its node log with it. Since ADR-0016 (2026-12-27) OPA decision logs, the APISIX stdout access log, Lakekeeper audit lines and the Keycloak server log are copied to VictoriaLogs for 90 days (not verified live); readers and queries are in the [runbook](runbooks/central-log-store.md). Above 16GiB of data the oldest days are dropped earlier. Successful Keycloak events now also reach stdout at `info`. **A separate domain and Object Lock are not provided.**
 
 ## 3. Gaps against the acceptance criteria
 

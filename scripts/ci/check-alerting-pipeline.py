@@ -45,6 +45,7 @@ METRICS = {
     'barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp',
     # ADR-0016: VictoriaLogs v1.57.0 and Fluent Bit v5.2.1 metrics (from upstream source; live check pending).
     'vl_rows_ingested_total', 'vl_data_size_bytes', 'vl_storage_is_read_only', 'fluentbit_output_retries_total',
+    'fluentbit_filter_records_total',
 }
 # D-ALERT-10: deliberately bounded lexer rejects unreviewed metric/function names.
 # Cost: new PromQL syntax needs a reviewed extension; escape: use a real offline evaluator.
@@ -58,7 +59,8 @@ ARGOCD_ALERTS = {'ArgoCDAppOutOfSync', 'ArgoCDAppUnhealthy'}
 CNPG_ALERTS = {'CNPGDatabaseDown', 'CNPGBackupMetricsMissing', 'CNPGBackupFailed', 'CNPGBackupStale',
                'CNPGBackupNeverSucceeded'}
 SERVICE_ALERTS = {'ServiceDown', 'KafkaBrokerMissing', 'KafkaQuorumLost', 'KafkaAllBrokersDown'}
-LOG_ALERTS = {'LogStoreDown', 'LogCollectorDown', 'LogIngestionStopped', 'LogDeliveryFailing', 'LogStoreNearDiskCap'}
+LOG_ALERTS = {'LogStoreDown', 'LogCollectorDown', 'LogIngestionStopped', 'LogDeliveryFailing', 'LogStoreNearDiskCap',
+              'LogSourceStopped'}
 # D-ALERT-36: the ArgoCD alerts link one section of the GitOps runbook; the heading must exist there.
 ARGOCD_RUNBOOK = '/docs/runbooks/gitops-state-recovery.md#symptoms-and-alerts'
 ARGOCD_RUNBOOK_HEADING = '## Symptoms and alerts'

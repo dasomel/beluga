@@ -38,11 +38,25 @@ curl -s http://127.0.0.1:9428/select/logsql/query \
   --data-urlencode 'query=_time:24h {audit_source="keycloak"} "org.keycloak.events" | stats count()'
 ```
 
+A record whose JSON line is over 256KB (VictoriaLogs `-insert.maxLineSizeBytes` default) is skipped, and the store
+still answers 200, so the collector does not retry it: it exists only in the node log. Count:
+`vl_too_long_lines_skipped_total` on `http://127.0.0.1:9428/metrics`. The collector itself skips lines over 2M.
+
 A web view is at `http://127.0.0.1:9428/select/vmui/`. Grafana has no data source: it needs a plugin download.
 
 ## Check
 
-`bash tests/55-central-log-store.sh` (live, read-only).
+`bash tests/55-central-log-store.sh` (live; on Vagrant set `BELUGA_GATEWAY_IP=192.168.77.200`). It logs in once as
+`beluga-analyst`, runs one read-only query and requires a newer record of every source. It changes nothing.
+
+Retention below 90 days: when the data is near the cap, the oldest days are removed first. Check the oldest record:
+
+```bash
+curl -s http://127.0.0.1:9428/metrics | grep -E 'vl_storage_log_min_timestamp_seconds|vl_data_size_bytes'
+date +%s
+```
+
+If the data is near 16GiB and the oldest record is younger than 90 days, raise `maxDiskUsage` (and the PVC request).
 
 ## Alerts
 
@@ -51,7 +65,8 @@ A web view is at `http://127.0.0.1:9428/select/vmui/`. Grafana has no data sourc
 | `LogStoreDown` | `kubectl -n platform-system get pod -l app=victoria-logs`; PVC bound; Secret `victoria-metrics-admin-credential` |
 | `LogCollectorDown` | `kubectl -n log-collection get pod -o wide` |
 | `LogIngestionStopped`, `LogDeliveryFailing` | `kubectl -n log-collection logs ds/log-collector`; NetworkPolicies in both namespaces |
-| `LogStoreNearDiskCap` | data size; records older than 90 days are removed anyway, above 4GiB earlier |
+| `LogSourceStopped` (label `name`) | the source pod and its log; collector log; the filter in `files/logging/fluent-bit.yaml`; for `opa` and `lakekeeper` also that Flink runs and DAG `iceberg_table_maintenance` is not paused |
+| `LogStoreNearDiskCap` | data size; data size and the oldest record (above); above 16GiB records go before 90 days |
 
 A collector buffers up to 256M per node while the store is down. A replaced collector reads the current log files again,
 so duplicates are expected; count by the ids inside the line, not by rows.

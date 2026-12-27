@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Offline checks for the central audit log store (ADR-0016): tests/55 judging fixtures and the chart render."""
+import contextlib
+import io
 import json
 import os
 import subprocess
 import sys
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -30,20 +34,56 @@ def one(docs, kind, name, namespace):
 class Judging(unittest.TestCase):
     ARGS = ['-retentionPeriod=90d']
     METRICS = 'flag{name="retentionPeriod", value="90d", is_set="true"} 1\n'
+    SINCE = datetime(2026, 12, 27, tzinfo=timezone.utc)
 
-    def test_source_with_records_passes(self):
-        body = json.dumps({'rows': '3', 'newest': '2026-12-27T00:00:00Z'}) + '\n'
-        self.assertEqual(check.judge_source('opa', body), (3, '2026-12-27T00:00:00Z'))
+    def answer(self, rows, newest):
+        return json.dumps({'rows': rows, 'newest': newest}) + '\n'
+
+    def test_source_with_a_newer_record_passes(self):
+        body = self.answer('3', '2026-12-27T00:00:05.123456789Z')
+        self.assertEqual(check.judge_source('opa', body, self.SINCE), (3, '2026-12-27T00:00:05.123456789Z'))
 
     def test_source_without_records_fails(self):
-        for body in ('', json.dumps({'rows': '0', 'newest': ''}) + '\n'):
+        for body in ('', self.answer('0', '')):
             with self.assertRaisesRegex(ValueError, 'opa: no record'):
-                check.judge_source('opa', body)
+                check.judge_source('opa', body, self.SINCE)
 
-    def test_every_source_has_a_query_and_keycloak_needs_events(self):
+    def test_record_older_than_the_trigger_fails(self):
+        with self.assertRaisesRegex(ValueError, 'older than the trigger'):
+            check.judge_source('keycloak', self.answer('1', '2026-12-26T23:59:59Z'), self.SINCE)
+
+    def test_every_query_is_bounded_and_keycloak_needs_a_successful_login(self):
         for source in check.SOURCES:
-            self.assertIn(f'{{audit_source="{source}"}}', check.source_query(source, '24h'))
-        self.assertIn('org.keycloak.events', check.source_query('keycloak', '24h'))
+            query = check.source_query(source, self.SINCE, self.SINCE)
+            self.assertIn(f'{{audit_source="{source}"}}', query)
+            self.assertIn('_time:[2026-12-27T00:00:00Z, ', query)
+        keycloak = check.source_query('keycloak', self.SINCE, self.SINCE)
+        for part in ('"org.keycloak.events"', '"type=\\"LOGIN\\""', '"username=\\"beluga-analyst\\""'):
+            self.assertIn(part, keycloak)
+
+    def test_live_check_triggers_and_fails_a_source_that_stays_silent(self):
+        def fetch(url, data=None):
+            if url.endswith('/metrics'):
+                return self.METRICS
+            query = data['query']
+            if 'stderr' in query or '{audit_source="opa"}' in query:
+                return self.answer('0', '')
+            return self.answer('1', '2999-01-01T00:00:00Z')
+
+        def kubectl_json(*args):
+            if 'daemonset' in args:
+                return {'status': {'desiredNumberScheduled': 1, 'numberReady': 1}}
+            if 'nodes' in args:
+                return {'items': [{}]}
+            return {'status': {'readyReplicas': 1},
+                    'spec': {'template': {'spec': {'containers': [{'args': self.ARGS}]}}}}
+
+        with mock.patch.object(check, 'fetch', fetch), mock.patch.object(check, 'kubectl_json', kubectl_json), \
+                mock.patch.object(check, 'forward', lambda: contextlib.nullcontext('http://store')), \
+                mock.patch.object(check, 'trigger') as trigger, contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(ValueError, '^opa: no record since the trigger$'):
+                check.check({'LOG_STORE_WAIT': '0'})
+        trigger.assert_called_once()
 
     def test_retention_needs_args_and_running_value(self):
         check.judge_retention(self.ARGS, self.METRICS)
@@ -70,10 +110,13 @@ class Render(unittest.TestCase):
         spec = one(self.docs, 'Deployment', 'victoria-logs', 'platform-system')['spec']['template']['spec']
         args = spec['containers'][0]['args']
         self.assertIn('-retentionPeriod=90d', args)
-        self.assertIn('-retention.maxDiskSpaceUsageBytes=4GiB', args)
+        self.assertIn('-retention.maxDiskSpaceUsageBytes=16GiB', args)
         self.assertFalse([a for a in args if a.startswith('-delete.enable')])
         claim = one(self.docs, 'PersistentVolumeClaim', 'victoria-logs-data', 'platform-system')
-        self.assertEqual(claim['spec']['resources']['requests']['storage'], '5Gi')
+        self.assertEqual(claim['spec']['resources']['requests']['storage'], '20Gi')
+        # Disabling or reverting the store must not delete the records.
+        self.assertEqual(claim['metadata']['annotations']['argocd.argoproj.io/sync-options'],
+                         'Prune=false,Delete=false')
         self.assertNotIn('victoria-logs', json.dumps([d for d in self.docs if d['kind'].startswith('Apisix')]))
 
     def test_exactly_the_four_sources_and_their_containers_exist(self):
@@ -105,6 +148,31 @@ class Render(unittest.TestCase):
         bindings = [d for d in self.docs if d['kind'] in ('RoleBinding', 'ClusterRoleBinding')
                     and any(s.get('namespace') == 'log-collection' for s in d.get('subjects', []))]
         self.assertEqual(bindings, [])
+
+    def test_disabled_store_loads_no_log_rules(self):
+        off = render('beluga-platform', '-f', str(ROOT / 'gitops/values/sso.yaml'),
+                     '--set', 'observability.logStore.enabled=false')
+        rules = one(off, 'ConfigMap', 'vmalert-rules', 'platform-system')['data']
+        self.assertNotIn('logs.yml', rules)
+        self.assertIn('storage.yml', rules)
+        self.assertFalse([d['kind'] for d in off if d['metadata']['name'] in ('victoria-logs', 'log-collector')])
+        self.assertNotIn('job_name: victoria-logs', json.dumps(off).replace('\\n', '\n'))
+        on = one(self.docs, 'ConfigMap', 'vmalert-rules', 'platform-system')['data']
+        self.assertEqual(set(on) - set(rules), {'logs.yml'})
+
+    def test_each_source_has_a_stop_alert_and_a_kept_counter(self):
+        kept = {f['match']: f.get('alias') for f in self.config['pipeline']['filters']
+                if f['name'] == 'record_modifier'}
+        self.assertEqual(kept, {f'audit.{s}': f'{s}-kept' for s in check.SOURCES})
+        rules = yaml.safe_load((ROOT / 'gitops/charts/beluga-platform/files/observability/rules/logs.yml')
+                               .read_text())['groups'][0]['rules']
+        expr = next(r['expr'] for r in rules if r['alert'] == 'LogSourceStopped')
+        self.assertIn('name="apisix-kept"}[30m]', expr)
+        self.assertIn('name=~"(opa|lakekeeper|keycloak)-kept"}[3h]', expr)
+        failing = next(r for r in rules if r['alert'] == 'LogDeliveryFailing')
+        # A window longer than `for` would turn one short outage into an alert.
+        self.assertIn('[5m]', failing['expr'])
+        self.assertEqual(failing['for'], '15m')
 
     def test_live_test_is_registered(self):
         self.assertIn('55-central-log-store.sh', (ROOT / 'tests/run-all.sh').read_text())

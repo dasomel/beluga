@@ -147,8 +147,8 @@ observability:
     image: victoriametrics/victoria-logs:v1.57.0@sha256:371f181146fcf9c3797f9f0a5dbbde2acf202def80529c455b8e889875ab6e3a
     port: 9428
     retention: "90d"
-    storage: 5Gi
-    maxDiskUsage: 4GiB
+    storage: 20Gi
+    maxDiskUsage: 16GiB
     collector:
       image: fluent/fluent-bit:5.2.1@sha256:8db4e4fc1009fd6dabac7e6a3366ad006ca0c3a140ea938db79044d52964943d
       port: 2020
