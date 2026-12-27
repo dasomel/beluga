@@ -91,7 +91,7 @@ Cost: one grant outside `policies/`. Escape hatch: that follow-up.
 
 ### D-PGEPI-3: The hand-maintained parts are pinned
 
-The E2 parts of this decision ended with D-PGEPI-4 on 2026-12-27.
+The E2 parts of this decision ended with D-PGEPI-4 on 2026-12-27, and D-PGEPI-5 made E1 three statements.
 
 `tests/14-policy-compiler-seam.sh` (`verify_postgres_epilogue_pin`) requires that the prelude
 is exactly `\set ON_ERROR_STOP on`; that the epilogue, outside its DO block, is exactly the
@@ -161,6 +161,8 @@ every principal.
 Live proof is still outstanding: runbook §7 snapshots before and after the sync must be equal.
 
 ## Cutover plan
+
+This plan is for the 2026-12-04 change. For D-PGEPI-5, runbook §7 lists the two values that must change.
 
 1. **Offline (this change).** Add `policies/logins.yaml` and regenerate the Generated Body
    (`cd manager && npm run policyctl -- compile <repo>/policies --out <dir>`, copied between the

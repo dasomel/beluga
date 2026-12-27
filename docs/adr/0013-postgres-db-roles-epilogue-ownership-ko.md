@@ -87,7 +87,7 @@ admins;`를 그대로 유지한다. `admins`에 `shop` DB `CREATE`가 필요한�
 
 ### D-PGEPI-3: 수기 구간을 고정한다
 
-이 결정의 E2 부분은 2026-12-27 D-PGEPI-4 완료로 끝났다.
+이 결정의 E2 부분은 2026-12-27 D-PGEPI-4 완료로 끝났고, D-PGEPI-5로 E1은 세 문장이 되었다.
 
 `tests/14-policy-compiler-seam.sh`(`verify_postgres_epilogue_pin`)는 다음을 요구한다: Prelude는
 정확히 `\set ON_ERROR_STOP on`이다. Epilogue의 DO 블록 밖은 정확히 E1의 두 문장이 이 순서로
@@ -153,6 +153,8 @@ test 14가 E1의 세 문장을 순서까지 고정한다.
 라이브 증명은 아직 남아 있다: 런북 §7의 동기화 전후 스냅샷이 같아야 한다.
 
 ## 컷오버 계획
+
+이 계획은 2026-12-04 변경에 대한 것이다. D-PGEPI-5에서 바뀌어야 하는 두 값은 런북 §7에 있다.
 
 1. **오프라인(이 변경).** `policies/logins.yaml`을 추가하고 Generated Body를 재생성한다
    (`cd manager && npm run policyctl -- compile <repo>/policies --out <dir>` 결과를 마커 사이에

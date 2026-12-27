@@ -352,7 +352,10 @@ ACL 검증 절차가 ADR-0013과 별개로 여전히 필요하다.
 
 ## 7. ADR-0013 라이브 확인 (Vagrant 랩)
 
-ADR-0013 변경은 권한을 바꾸지 않으므로 라이브 작업은 "같음"을 실측하는 것이다. §2와 같이
+ADR-0013의 2026-12-04 변경과 #558의 E2 제거는 권한을 바꾸지 않으므로 라이브 작업은 "같음"을 실측하는 것이다.
+**예외는 D-PGEPI-5(`admins`의 `shop` `CREATE` 회수)다.** 이 변경을 반영할 때는 아래 두 값이 바뀌어야 성공이다:
+7-3의 `admins=CTc/beluga_admin` → `admins=Tc/beluga_admin`, 7-4의 `beluga-admin` `create_schema` `t` → `f`. 둘 중
+하나라도 그대로면 회수가 적용되지 않은 것이므로 실패다. 이미 반영된 클러스터에서는 다시 "차이 0"이 기준이다. §2와 같이
 저장소 루트에서 AGENTS.md의 격리 kubeconfig를 만들고, 이 절의 모든 `kubectl`/`argocd`에 그것을
 쓴다(`--context=beluga`나 공유 `~/.kube/config`를 쓰지 않는다):
 
@@ -414,7 +417,8 @@ KUBECONFIG=/tmp/beluga-kubeconfig.yaml \
 2. **반영**: PR 머지 후 `beluga-data` 전체 sync(§4-1과 같이 `--resource` 필터 금지)로
    `db-roles-setup` 훅을 재실행하고 `kubectl -n database logs job/db-roles-setup`이
    `ON_ERROR_STOP` 오류 없이 `db roles and D19 inheritance applied`로 끝났는지 확인한다.
-3. **반영 후 스냅샷**: 7-1~7-7을 다시 실행해 1단계 결과와 diff한다. **성공 조건: 차이 0.**
+3. **반영 후 스냅샷**: 7-1~7-7을 다시 실행해 1단계 결과와 diff한다. **성공 조건: 차이 0**
+   (D-PGEPI-5를 처음 반영할 때는 위의 두 값만 바뀌고 나머지는 차이 0).
    ADR-0013은 `db-roles.sql`의 DB·멤버십 문장만 바꾸므로 7-5~7-7(스키마·테이블·시퀀스 ACL과
    기본 권한)도 그대로여야 한다. 이 셋의 절대값(예: §2-1/§4-3의 구 블랭킷 잔여 여부)은 이 절의
    성공 조건이 아니며 §2–5가 다룬다.
@@ -425,11 +429,12 @@ KUBECONFIG=/tmp/beluga-kubeconfig.yaml \
    7-4는 (connect, create_schema, orders_select, customers_select, orders_insert) 순으로
    `beluga-analyst` `t,f,t,f,f`, `beluga-engineer` `t,f,t,t,t`, `beluga-admin` `t,f,t,t,t`(D-PGEPI-5가
    CREATE를 회수했다). 이 값들은 정적 분석에서 유도한 기대값이며 원천은 실측값이다 —
-   기대값과 다르더라도 1단계와 같다면 이 변경의 성공 조건(차이 0)은 충족이고, 기대값과의 차이는
-   별도 조사 대상이다.
+   권한을 바꾸지 않는 변경이라면 기대값과 다르더라도 1단계와 같으면 성공 조건(차이 0)은 충족이고, 기대값과의
+   차이는 별도 조사 대상이다. D-PGEPI-5의 두 값은 기대값과 같아야 한다.
 4. **실사용 확인**: LDAP 암호로 `beluga-analyst`가 `shop`에 접속해 `SELECT ... FROM orders`는
    성공하고 `customers`는 `permission denied`인지, 라이브 테스트 `tests/06-authz-defaults.sh`가
    통과하는지 확인한다.
-5. **롤백**: 반영 커밋을 `git revert`해 푸시하고 전체 sync한다. Job은 추가만 멱등하고 ACL·멤버십이
-   양쪽에서 같으므로 REVOKE가 필요 없다. 3단계에서 차이가 나오면 원인을 기록하고(실수 로그)
+5. **롤백**: 반영 커밋을 `git revert`해 푸시하고 전체 sync한다. REVOKE는 필요 없다: 권한을 바꾸지
+   않는 변경은 ACL·멤버십이 양쪽에서 같고, D-PGEPI-5를 되돌리면 `GRANT ALL`이 `CREATE`를 다시 준다. 3단계에서
+   성공 조건 밖의 차이가 나오면 원인을 기록하고(실수 로그)
    revert한다.
