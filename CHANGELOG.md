@@ -145,7 +145,10 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 - **deps:** Manager web moves to `@xyflow/react` 13.1.0 (with `@xyflow/system` 1.0.2) and `lucide-react` 1.91.0; test and
   type packages to `jsdom` 31.2.0 and `@types/node` 26.6.12; the `datagokr` tool to `rustls` 0.23.49. Every changed package
-  was published at least 14 days earlier. The deployed web image does not change until it is pinned again. `jsdom` also
+  was published at least 14 days earlier. The Manager `web` image is pinned to
+  the main `a107bb7` build with them ([run](https://github.com/dasomel/beluga/actions/runs/52046666104)); syncing rolls
+  `manager-web` once, and restoring the `web` reference of `ebe35f4`
+  (`sha256:bcc8234cee3178d718323b188db2677ad44b4a1aff65ec8575e3a35a68691cdb`) rolls it back. `jsdom` also
   brings `undici` 8.14.1 (test only), an upstream [security release](https://github.com/nodejs/undici/releases/tag/v8.14.1).
 - **orch:** Airflow no longer starts the triggerer by default (`airflow.triggererEnabled: false`). No shipped DAG uses a
   deferrable operator, and its two processes held about 480 MiB of a container that uses more than twice its memory
