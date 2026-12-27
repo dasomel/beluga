@@ -135,6 +135,9 @@
 
 ### Changed
 
+- **deps:** Manager web을 `@xyflow/react` 13.1.0(`@xyflow/system` 1.0.2 포함)과 `lucide-react` 1.91.0으로, 테스트·타입
+  패키지를 `jsdom` 31.2.0과 `@types/node` 26.6.12로, `datagokr` 도구를 `rustls` 0.23.49로 올렸다. 바뀐 패키지는 모두 게시된 지
+  14일이 넘었다. 배포된 web 이미지는 다시 고정할 때까지 그대로다.
 - **orch:** Airflow가 triggerer를 기본으로 띄우지 않는다(`airflow.triggererEnabled: false`). 제공하는 DAG는 deferrable
   연산자를 쓰지 않는데, 두 프로세스가 메모리 요청의 두 배 이상을 쓰는 컨테이너에서 약 480MiB를 차지했다. 꺼진 상태에서
   DAG가 defer하면 `make validate`가 실패한다. Airflow UI는 triggerer를 항상 unhealthy로
