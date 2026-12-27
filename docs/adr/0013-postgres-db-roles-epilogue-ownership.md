@@ -80,6 +80,8 @@ Escape hatch: delete `logins.yaml` and restore the hand-written lines.
 
 ### D-PGEPI-2: Bootstrap wiring stays hand-written, verbatim
 
+The `CREATE` question below was settled by D-PGEPI-5 on 2026-12-27; E1 is still hand-written.
+
 Epilogue E1 keeps `GRANT admins TO beluga_admin;` and `GRANT ALL PRIVILEGES ON DATABASE shop TO
 admins;` unchanged. Whether `admins` needs database `CREATE` on `shop` is a separate
 least-privilege decision. Narrowing it is a privilege change and needs its own explicit
@@ -89,7 +91,7 @@ Cost: one grant outside `policies/`. Escape hatch: that follow-up.
 
 ### D-PGEPI-3: The hand-maintained parts are pinned
 
-The E2 parts of this decision ended with D-PGEPI-4 on 2026-12-27.
+The E2 parts of this decision ended with D-PGEPI-4 on 2026-12-27, and D-PGEPI-5 made E1 three statements.
 
 `tests/14-policy-compiler-seam.sh` (`verify_postgres_epilogue_pin`) requires that the prelude
 is exactly `\set ON_ERROR_STOP on`; that the epilogue, outside its DO block, is exactly the
@@ -113,7 +115,7 @@ cluster shows no `beluga_analyst`/`beluga_engineer` role (runbook §7-1). The re
 updates the D-PGEPI-3 pin.
 
 Done on 2026-12-27 (#558): the only live cluster (Vagrant) has neither role in `pg_roles`, and the Kakao cluster no
-longer exists. E2 is removed. Test 14 now pins the epilogue as the two E1 statements only, so any DO block fails, and
+longer exists. E2 is removed. Test 14 now pins the epilogue as the E1 statements only, so any DO block fails, and
 rejects the legacy role names anywhere in the SQL code. No privilege changes: the block did nothing on a clean cluster.
 Cost: a cluster restored from a backup taken before Task 18 would keep the old roles. Escape hatch: take the
 `DO` block of section E2 from `git show e0efb272:gitops/charts/beluga-data/files/db-roles.sql` and run it once on `shop`
@@ -122,7 +124,19 @@ as `beluga_admin`, as the Job did. As another role, its `ALTER DEFAULT PRIVILEGE
 granted to `beluga_analyst`, which the block never revoked; if `pg_default_acl` shows it, first run
 `ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM beluga_analyst;` as `beluga_admin`.
 
+### D-PGEPI-5: `admins` has no database `CREATE` on `shop` (2026-12-27)
+
+Owner decision (#558). E1 now grants `admins` only `CONNECT` and `TEMPORARY` and revokes `CREATE`; the `REVOKE` is needed
+because clusters that ran the earlier `GRANT ALL` keep it otherwise. `CREATE` on a database allows new schemas,
+publications and trusted extensions. Nothing in this repository creates those as a human admin. The one login that loses it is
+`beluga-admin`. The service login `beluga_admin` keeps it: it owns `shop` and has its own grant.
+Test 14 pins the three E1 statements in order.
+Cost: a human admin who needs a new schema in `shop` declares it in the repository or uses the owner login.
+Escape hatch: revert this change; the next sync grants `ALL` again.
+
 ## Equivalence (no privilege change)
+
+This section describes the 2026-12-04 change. D-PGEPI-5 later removed one privilege on purpose.
 
 Evidence grade: static only. A normalized statement model of the old and new `db-roles.sql`
 was compared: role attributes, memberships, direct privileges with database `ALL` expanded to
@@ -148,6 +162,8 @@ Live proof is still outstanding: runbook §7 snapshots before and after the sync
 
 ## Cutover plan
 
+This plan is for the 2026-12-04 change. For D-PGEPI-5, runbook §7 lists the two values that must change.
+
 1. **Offline (this change).** Add `policies/logins.yaml` and regenerate the Generated Body
    (`cd manager && npm run policyctl -- compile <repo>/policies --out <dir>`, copied between the
    markers). Reduce the epilogue to E1/E2. Run `npm run generate:overview-policy`. Pin the
@@ -166,8 +182,8 @@ Live proof is still outstanding: runbook §7 snapshots before and after the sync
 ## Consequences
 
 - Every login, membership and `CONNECT` for human PostgreSQL access is now in `policies/` and in
-  the Manager policy projection. The hand-maintained remainder is two pinned grants
+  the Manager policy projection. The hand-maintained remainder is E1, three pinned statements
   (plus one cleanup block until 2026-12-27, D-PGEPI-4).
 - Adding a new D20 login is a `logins.yaml` change, and the matching pg_hba line in
   `02-cnpg.yaml` must still be added by hand. It is not generated.
-- Open follow-ups: the least-privilege review of `admins`' database `CREATE` (D-PGEPI-2).
+- The least-privilege review of `admins`' database `CREATE` (D-PGEPI-2) ended with D-PGEPI-5. No follow-up is open.
