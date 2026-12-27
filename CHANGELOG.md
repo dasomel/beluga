@@ -15,8 +15,9 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 - **cluster:** new clusters keep the Kubernetes API state in embedded etcd instead of SQLite (#872, D-CP-ETCD-1, ADR-0017).
   With the k3s default, each of four power cuts of `master-1` lost the last 0.7 to 1.6 s of acknowledged API writes; with etcd
-  four cuts lost none, at the same latency and about 160 MiB more memory. **An existing SQLite server is converted, with no way
-  back, when `02-k8s-init.sh` runs on it again** (documented by k3s, not tested here); set `K3S_DATASTORE=sqlite` to keep it.
+  four cuts lost none, at the same latency and about 160 MiB more memory. **On an existing SQLite
+  cluster `make up` now stops** until `K3S_DATASTORE=sqlite` is set in `configs/cluster.env`: k3s would convert the datastore, with
+  no documented way back.
 
 ### Fixed
 

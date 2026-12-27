@@ -26,6 +26,23 @@ BELUGA_SRC="${BELUGA_SRC:-/vagrant}"
 
 log_info "Initializing Kubernetes node (${NODE_NAME}, Role: ${ROLE}, IP: ${NODE_IP})..."
 
+# D-CP-ETCD-1 (#872, ADR-0017): the API state of a new cluster lives in embedded etcd, which syncs every commit
+# before it answers. The k3s default (SQLite through kine, synchronous=NORMAL) can lose its last commits on a power loss.
+# k3s converts an existing SQLite datastore when it starts with --cluster-init, with no documented way back, so a server
+# that already has one stops here, before anything is installed. The value comes from configs/cluster.env on the node:
+# a variable set for `make up` on the host does not reach this script.
+K3S_DATASTORE="${K3S_DATASTORE:-etcd}"
+K3S_DB_DIR="${K3S_DB_DIR:-/var/lib/rancher/k3s/server/db}"
+case "${K3S_DATASTORE}" in
+  etcd | sqlite) ;;
+  *) log_error "K3S_DATASTORE must be etcd or sqlite"; exit 2 ;;
+esac
+if [[ "${ROLE}" == "master" && "${K3S_DATASTORE}" == "etcd" ]] \
+  && sudo test -e "${K3S_DB_DIR}/state.db" && ! sudo test -e "${K3S_DB_DIR}/etcd/member/wal"; then
+  log_error "This server runs on SQLite (${K3S_DB_DIR}/state.db) and would be converted to etcd for good. To keep it, set K3S_DATASTORE=sqlite in configs/cluster.env; to convert it, see docs/adr/0017-k3s-embedded-etcd.md."
+  exit 3
+fi
+
 # Cilium provides kube-proxy replacement via eBPF. Disable K3s ServiceLB, Flannel,
 # and kube-proxy so there is a single Service datapath instead of competing implementations.
 # K3s uses its server-side component flag to disable kube-proxy. With kube-proxy absent,
@@ -76,17 +93,8 @@ if [[ "${ROLE}" == "master" && "${BELUGA_SRC:-/vagrant}" != "/opt/beluga" && "${
   K3S_EXEC_FLAGS+=" --node-taint=node-role.kubernetes.io/control-plane:PreferNoSchedule"
 fi
 
-# D-CP-ETCD-1 (#872, ADR-0017): the API state lives in embedded etcd, which syncs every commit before it answers.
-# The k3s default (SQLite through kine, synchronous=NORMAL) can lose its last commits on a power loss.
-# "sqlite" stays selectable for a new cluster. k3s converts an existing SQLite datastore when it starts with
-# --cluster-init and there is no way back, so changing the value of a running cluster needs its own procedure.
-K3S_DATASTORE="${K3S_DATASTORE:-etcd}"
-case "${K3S_DATASTORE}" in
-  etcd | sqlite) ;;
-  *) log_error "K3S_DATASTORE must be etcd or sqlite"; exit 2 ;;
-esac
 if [[ "${ROLE}" == "master" && "${K3S_DATASTORE}" == "etcd" ]]; then
-  K3S_EXEC_FLAGS+=" --cluster-init"
+  K3S_EXEC_FLAGS+=" --cluster-init" # D-CP-ETCD-1
 fi
 
 # D-NODE-RES-1: reserve kubelet memory and restore a memory eviction threshold before k3s starts,

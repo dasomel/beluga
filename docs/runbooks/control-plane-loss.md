@@ -8,7 +8,7 @@ the datastore rows and scenario A were updated on 2026-12-28 (#872). The loss of
 
 ## What the control plane is
 
-Read on 2026-12-19:
+Read on 2026-12-19, the datastore and snapshot rows on 2026-12-28 (the volume and pod rows predate that rebuild):
 
 | Fact | Value | Source |
 |---|---|---|

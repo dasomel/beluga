@@ -18,7 +18,9 @@ pointing at a deleted checkpoint and the JobManager crash-looped.
 
 - **D-CP-ETCD-1.** `scripts/cluster/02-k8s-init.sh` starts a new server with `--cluster-init`, so the API state is in embedded
   etcd, which syncs its log before it answers. There is still one server node: this is about durability, not availability.
-- `K3S_DATASTORE=sqlite` (`configs/cluster.env`) keeps the old behaviour for a new cluster. Any other value stops the script.
+- `K3S_DATASTORE=sqlite` in `configs/cluster.env` selects the old behaviour. The nodes read that file; a variable set for
+  `make up` on the host does not reach them. Any other value stops the script.
+- The script stops, before it installs anything, on a server that has a SQLite datastore and no etcd data.
 
 ## Measurements
 
@@ -36,7 +38,8 @@ second and logged every acknowledged write; `master-1` was then powered off hard
 
 With etcd, all four VMs were then powered off together three times, as in the 2026-12-27 incident. No acknowledged write was lost,
 the HA guard could read the checkpoint handle of every job (3 of 3 each time, nothing repaired), and all three Flink jobs resumed
-from those checkpoints and were running 100 to 165 s after the cut. The same test was not repeated on SQLite.
+from those checkpoints. The JobManager reported them RUNNING 100 to 165 s after the cut; in the third run each job needed ten
+restore attempts until the services it writes to were reachable. All three completed new checkpoints afterwards. The same test was not repeated on SQLite.
 
 Limits of the comparison: the SQLite cluster had run for 9 hours and the etcd cluster for 25 minutes, so the memory and disk
 rows are single samples of different ages. The latency is that of one sequential client. A `vmrun` power-off does not cut the
@@ -48,13 +51,15 @@ power of the host, so whether the host's disk keeps synced writes was not tested
 - k3s takes a local etcd snapshot at 00:00 and 12:00 and keeps five ([k3s documentation](https://docs.k3s.io/cli/etcd-snapshot)).
   They are on the same disk and contain every Secret: they help against a bad change, not against losing `master-1`.
 - etcd listens on TCP 2379 and 2380 of the node address (client certificates required by k3s) and on loopback 2379 to 2382.
-- An etcd cluster cannot be turned back into SQLite: k3s ignores the datastore flags once it finds etcd data on disk.
+- k3s documents no way back: it ignores the datastore flags once it finds etcd data on disk.
 
 ## Existing clusters
 
 k3s documents that restarting a SQLite server with `--cluster-init` converts it. This repository did not test that; the lab was
-rebuilt. Running `02-k8s-init.sh` again on an existing SQLite server now triggers that conversion, so set
-`K3S_DATASTORE=sqlite` first if it is not wanted.
+rebuilt. In the k3s source the keys are copied after etcd has started, so an interrupted conversion may leave incomplete state
+(read, not reproduced). `02-k8s-init.sh`, and so `make up`, therefore refuses to run on such a server until
+`K3S_DATASTORE=sqlite` is set in `configs/cluster.env`. To move to etcd, rebuild the cluster, or convert it by hand with a copy
+of `/var/lib/rancher/k3s/server` taken while k3s is stopped.
 
 ## Options considered
 
