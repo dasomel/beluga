@@ -6,10 +6,10 @@ English | [한국어](colima-single-node-ko.md)
 
 ## Scope and evidence
 
-The Beluga 0.2.0 release candidate is tested on a single-node Colima k3s lab.
+The Beluga 0.2.0 release candidate was tested on a single-node Colima k3s lab.
 Record the exact candidate SHA and suite results in the release QA report; this guide
 does not establish release readiness.
-The four-node Vagrant topology remains the reference; its re-validation is deferred.
+The four-node Vagrant topology remains the reference and carries the evidence of 0.3.0.
 This is an existing-lab run/test guide, not an automated Colima installer or evidence of
 multi-node resilience. `make up`, `make down` and `scripts/kubeconfig.sh` use Vagrant.
 

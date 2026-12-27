@@ -95,7 +95,7 @@ ArgoCD app-of-apps로 스트리밍 수집 · CDC · 스트림 처리 · Iceberg 
   `VAGRANT_PROVIDER`로 선택
 - **도구**: Vagrant, kubectl, helm
 
-Colima 단일 노드 실습 환경의 접근·라이브 테스트는 [별도 안내](docs/colima-single-node-ko.md)를 따른다. Vagrant 4노드 기준 환경의 재검증은 보류했다.
+Colima 단일 노드 실습 환경의 접근·라이브 테스트는 [별도 안내](docs/colima-single-node-ko.md)를 따른다.
 
 32GB 프로파일에서도 상시 메모리 예산이 가용치에 빠듯하게 맞춰져 있다 — 여유가 없는
 호스트에서는 다른 무거운 VM/클러스터와 동시에 띄우지 않는 걸 권장한다.

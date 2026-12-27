@@ -48,7 +48,7 @@ Source scanned: `Vagrantfile`, `Makefile`, `configs/cluster.env`, `scripts/**/*.
 | `dasomel.github.io` | Vagrant box catalog (`config.vm.box_url`; redirects to `cne.io.kr`; the `.box` comes from a `github.com` release, redirected to `release-assets.githubusercontent.com`, SHA-256 pinned, D-UPS-13) | `configs/cluster.env:48` |
 | `apt-os-mirrors` | OS packages (implicit placeholder, not a hostname) | `scripts/cluster/10-dnsmasq.sh:47`<br>`scripts/cluster/10-dnsmasq.sh:48` |
 | `get.helm.sh` | Release tarball (verified) | `scripts/cluster/03-cni-metallb.sh:32`<br>`scripts/cluster/03-cni-metallb.sh:33` |
-| `github.com` | Verified MetalLB chart archive, k3s releases and Barman Cloud Plugin manifest | `scripts/cluster/03-cni-metallb.sh:88`<br>`scripts/cluster/02-k8s-init.sh:48`<br>`scripts/cluster/02-k8s-init.sh:49`<br>`scripts/common/barman-cloud-plugin.sh:15` |
+| `github.com` | Verified MetalLB chart archive, k3s releases and Barman Cloud Plugin manifest | `scripts/cluster/03-cni-metallb.sh:88`<br>`scripts/cluster/02-k8s-init.sh:65`<br>`scripts/cluster/02-k8s-init.sh:66`<br>`scripts/common/barman-cloud-plugin.sh:15` |
 | `helm.cilium.io` | Helm chart archive (fetch_verified, SHA-256 pinned, D-UPS-9) | `scripts/cluster/03-cni-metallb.sh:50` |
 | `raw.githubusercontent.com` | GitHub raw (k3s installer, verified) | `scripts/cluster/02-k8s-init.sh:41` |
 

@@ -100,7 +100,7 @@ This project boots 4 VMs and the full data stack at once — it is not a lightwe
   `VAGRANT_PROVIDER` in `configs/cluster.env`
 - **Tools**: Vagrant, kubectl, helm
 
-For the Colima single-node lab, follow the [access and live-test guide](docs/colima-single-node.md); re-validation of the four-node Vagrant reference is deferred.
+For the Colima single-node lab, follow the [access and live-test guide](docs/colima-single-node.md).
 
 Even on the 32GB profile the steady-state memory budget is tight — avoid running other
 heavy VMs/clusters on the same host at the same time.
