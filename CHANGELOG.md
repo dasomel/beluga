@@ -29,7 +29,8 @@ commit are recorded on #757. An in-place upgrade of an existing cluster was not 
   cluster, or dump and restore the data yourself; no migration runbook exists
   ([details](docs/upgrade-rollback-procedures.md)). The in-place upgrade jobs of the operator ended in `Error` when seen once.
 - **Bootstrap steps on a cluster that is not rebuilt:** several entries below need a Secret or the Barman Cloud Plugin to exist before
-  the sync (`scripts/gitops/01-argocd-bootstrap.sh` with its `--*-secrets-only` options). `make up` does all of them.
+  the sync (`scripts/gitops/01-argocd-bootstrap.sh` with its `--*-secrets-only` options, or the full script where an entry names no
+  option; the plugin has its own installer). See each entry for its command. `make up` does all of them.
 - **Gateway:** APISIX runs in standalone mode without etcd. The controller re-pushes routes and certificates on its one-minute sync loop; the exact delay after an APISIX restart was not measured.
 - **k3s datastore:** `make up` stops on an existing SQLite cluster until `K3S_DATASTORE=sqlite` is set in
   `configs/cluster.env`; moving to etcd means a rebuild or a conversion by hand (#872, ADR-0017).
@@ -322,6 +323,11 @@ commit are recorded on #757. An in-place upgrade of an existing cluster was not 
 
 ### Fixed
 
+- **gitops:** a clean install takes its first PostgreSQL base backup after the backup bucket exists (#5, D-BCP-5). The
+  bootstrap applies the charts without sync-wave order, so on the 2026-12-28 clean install the immediate backup of
+  `postgres-main` ran 76 seconds before its bucket existed and failed. The next attempt was the daily run, so the cluster had
+  no restorable backup until then. The bootstrap now leaves both ScheduledBackups to ArgoCD and waits for the bucket Job
+  first. This order is covered by static tests; it has not yet run on another clean install.
 - **stream:** the Flink HA handle guard recognises the names that Flink 2.x uses (#412). Flink 2.x dropped the
   `configmap-type=high-availability` label and renamed the job reference from `jobGraph-*` to `executionPlan-*`, so
   since the upgrade the guard logged `no checkpoint handles to check` and changed nothing. Found on 2026-12-27, when a

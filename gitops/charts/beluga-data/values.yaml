@@ -65,6 +65,9 @@ cnpg:
   # manager loses the API under the deny: the database default-deny is effectively unsupported there (git revert
   # 02d-database-network-policy.yaml instead), and tests/41 requires the CNP.
   ciliumEntityEgress: true
+  # D-BCP-5 (#5): the ScheduledBackup takes a first base backup as soon as it exists (immediate). Always true in
+  # ArgoCD; only the bootstrap's own `kubectl apply` render sets it to false, because the backup bucket does not exist yet.
+  scheduledBackup: true
   # D-DR-1 (#5): tests/34-postgres-restore-verify.sh recovers this throwaway Cluster in this
   # namespace from the postgres-main backups, then deletes both. The chart only renders the S3
   # ingress allowance for it (01-seaweedfs.yaml); the test reads these names from here.
