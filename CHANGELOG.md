@@ -15,7 +15,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 This release refreshes every deployed component, including k3s (v1.36.7+k3s1), replaces the gateway data store (#757), and
 moves the Kubernetes API state to embedded etcd (#872). Live evidence comes from one four-node Vagrant lab (32 GB profile),
-destroyed and rebuilt on 2026-12-28 with the bootstrap scripts of this release; the acceptance results for the tagged
+destroyed and rebuilt on 2026-12-28 (the check that refuses existing SQLite servers was added after that); the acceptance results for the tagged
 commit are recorded on #757. An in-place upgrade of an existing cluster was not tested.
 
 ### Upgrade notes
@@ -24,13 +24,17 @@ commit are recorded on #757. An in-place upgrade of an existing cluster was not 
   operator moves from 1.15.0 (a fresh install is not affected).
 - **Flink jobs:** `flink-sql-submit` skips submission while a pipeline job is active, so on an existing cluster cancel the
   running Flink jobs once for the new catalog options (`token-exchange-enabled=false`) to take effect.
-- **PostgreSQL 18:** the image change applies to fresh installs. During the rebuild (observation, not recorded elsewhere in the
-  repo) the CNPG in-place major upgrade (PG17 to PG18) jobs on the old cluster were in `Error`; do not rely on in-place upgrade
-  without testing it first.
+- **PostgreSQL 18, rebuild required:** 0.2.0 ran PostgreSQL 17, and PostgreSQL 18 cannot start on that data. ArgoCD applies the new
+  image to an existing cluster as soon as it syncs, so do not sync this release onto PostgreSQL 17 data you need. Rebuild the
+  cluster, or dump and restore the data yourself; no migration runbook exists
+  ([details](docs/upgrade-rollback-procedures.md)). The in-place upgrade jobs of the operator ended in `Error` when seen once.
+- **Bootstrap steps on a cluster that is not rebuilt:** several entries below need a Secret or the Barman Cloud Plugin to exist before
+  the sync (`scripts/gitops/01-argocd-bootstrap.sh` with its `--*-secrets-only` options). `make up` does all of them.
 - **Gateway:** APISIX runs in standalone mode without etcd. The controller re-pushes routes and certificates on its one-minute sync loop; the exact delay after an APISIX restart was not measured.
 - **k3s datastore:** `make up` stops on an existing SQLite cluster until `K3S_DATASTORE=sqlite` is set in
   `configs/cluster.env`; moving to etcd means a rebuild or a conversion by hand (#872, ADR-0017).
-- **Kafka:** the opt-in external listener (9094, NodePort 30094) is removed; `externalListenerEnabled: true` fails the render (#6).
+- **Kafka:** the plaintext listener (9092) is gone; clients use 9095 with TLS and SCRAM. The opt-in external listener (9094,
+  NodePort 30094) is removed; `externalListenerEnabled: true` fails the render (#6).
   Every append is now flushed to disk before it is acknowledged (#867).
 - **Credentials:** `scripts/credentials.sh` no longer prints values by default; use `--show <name>` or `--show-all` (#3).
 - **PostgreSQL:** the role `admins` can no longer create schemas, publications or extensions in `shop` (#558).
@@ -42,7 +46,8 @@ commit are recorded on #757. An in-place upgrade of an existing cluster was not 
   growth is not proven and the request (1024Mi) is below real use, so it can be evicted first under node memory pressure.
 - `master-1` uses more memory than its allocatable (about 111 to 123% on 2026-12-28), and `k3s-server` alone uses more than the
   1536 MiB reserved for it.
-- Kafka has no TLS or authentication inside the cluster (#6), and the topics have one replica.
+- Kafka clients use TLS and SCRAM, but broker authorization is off, so any authenticated client can access every topic (#6).
+  The topics have one replica.
 - The etcd snapshots stay on the disk of `master-1`; restoring one was not tested (ADR-0017).
 - OpenMetadata and OpenSearch are disabled by default (`openmetadata.enabled: false`), so their refreshed versions (2.1.1 and
   3.10.1) were rendered and reviewed but not exercised on the live cluster.
