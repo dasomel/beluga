@@ -103,7 +103,7 @@ log directory reached 10.9GB (issue #401), not 4KiB.
 | `Deployment/analytics/trino-worker` | data-volume=2Gi, tmp=256Mi | trino=128Mi/2560Mi | not sampled |
 | `Deployment/governance/openmetadata` | truststore-volume=16Mi, tmp=512Mi, openmetadata-logs=1Gi | openmetadata=128Mi/2Gi; init:reseed-security-config=64Mi/1664Mi; init:build-truststore=32Mi/768Mi | not sampled |
 | `Deployment/governance/opensearch` | opensearch-config=64Mi, opensearch-logs=1Gi, tmp=512Mi (data on PVC `opensearch-data`) | opensearch=256Mi/2Gi; init:copy-opensearch-config=16Mi/256Mi | 3,468KiB (opensearch-logs) |
-| `Deployment/iam/keycloak` | keycloak-data=128Mi, tmp=128Mi, quarkus-build=256Mi | keycloak=64Mi/768Mi; init:init-quarkus=32Mi/384Mi | 3,304KiB (quarkus-build) |
+| `Deployment/iam/keycloak` | keycloak-data=128Mi, tmp=128Mi, quarkus-build=256Mi | keycloak=64Mi/768Mi; init:wait-for-database=16Mi/256Mi; init:init-quarkus=32Mi/384Mi | 3,304KiB (quarkus-build) |
 | `Deployment/iam/opa` | — | opa=32Mi/256Mi | not sampled |
 | `Deployment/iam/openfga` | — | openfga=32Mi/256Mi; init:wait-for-database=16Mi/256Mi; init:migrate=16Mi/256Mi | not sampled |
 | `Deployment/iam/openldap` | ldap-run=16Mi, tmp=64Mi | openldap=16Mi/256Mi | 12KiB (ldap-run) |

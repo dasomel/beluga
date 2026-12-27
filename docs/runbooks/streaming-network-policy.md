@@ -170,7 +170,9 @@ Policies select pods only: k3s, sshd and the API server stay reachable, so the c
   network contract, `flink-cluster-ingress`).
 - Live, after the sync (the hook Jobs run in the same sync, after the deny):
   1. Restart every long-lived pod so it starts under the deny: the operators
-     (`kubectl -n streaming rollout restart deployment/strimzi-cluster-operator deployment/flink-kubernetes-operator`),
+     (`kubectl -n streaming rollout restart deployment/strimzi-cluster-operator deployment/flink-kubernetes-operator`;
+     `KUBECONFIG=<isolated kubeconfig> bash scripts/gitops/restart-predating-deny.sh streaming` does this only for
+     pods older than the deny, and the bootstrap runs it),
      the brokers (`kubectl -n streaming annotate strimzipodset beluga-kafka-mixed strimzi.io/manual-rolling-update=true`;
      Strimzi rolls one broker at a time and RF=1 partitions pause while their broker restarts), the entity
      operator, `debezium-connect` and `clickstream-gen` (`rollout restart`), and Flink

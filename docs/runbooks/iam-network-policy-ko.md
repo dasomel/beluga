@@ -134,7 +134,7 @@ keycloak 8080, `lakehouse/lakekeeper-migrate`, `lakekeeper-bootstrap` -> openfga
   Superset, Grafana)의 콜백 실패; Trino의 OAuth2/Iceberg REST 토큰 획득 타임아웃.
 - LDAP: admin 로그인은 되는데 페더레이션 사용자 로그인이 실패; Trino 그룹 조회나 비밀번호 인증 타임아웃;
   PostgreSQL `beluga-*` 로그인(pg_hba ldap)이 멈춤.
-- Keycloak 기동: 새 파드가 Ready가 되지 않음(데이터베이스) 또는 JGroups `JOIN` 재시도 로그(7800/57800).
+- Keycloak 기동: 새 파드가 `Init`(`wait-for-database`)에 머묾, Ready가 되지 않음 또는 JGroups `JOIN` 재시도 로그(7800/57800).
 - OpenFGA: 파드가 `Init`(`wait-for-database`)에 머묾; Lakekeeper 인가 호출 실패.
 - 메트릭: VictoriaMetrics `opa` 타깃이 down.
 

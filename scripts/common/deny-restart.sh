@@ -9,12 +9,15 @@
 # This file is the single source of the ordered workload lists. It is sourced by
 # scripts/gitops/01-argocd-bootstrap.sh and scripts/gitops/restart-predating-deny.sh (which restart) and by
 # tests/43-cert-manager-netpol.sh and tests/44-argocd-netpol.sh (which check that every pod started after the
-# deny), so the scripted restart and the live checks cannot drift. The order is the runbooks' manual order
+# deny), so the scripted restart and the live checks cannot drift. The bootstrap also installs the two streaming
+# operators first (tests/42, deny from the beluga-data chart). The order is the runbooks' manual order
 # (docs/runbooks/cert-manager-network-policy.md, docs/runbooks/argocd-network-policy.md):
 #   cert-manager: controller and cainjector first, the webhook LAST (cert-manager object writes fail while the
 #     webhook has no Ready replica, so it goes when everything else already runs under the deny);
 #   argocd: non-critical first, the GitOps path (redis, repo-server, application-controller) last, so a missing
-#     start-up flow shows up while ArgoCD can still sync the fix.
+#     start-up flow shows up while ArgoCD can still sync the fix;
+#   streaming: only the operators, which restart no Kafka broker and no Flink job (docs/runbooks/streaming-network-policy.md).
+#     The other pods of the namespace come from the chart after its deny; they are restarted by hand if needed.
 #
 # Bash 3.2 compatible (tests/43-44 run on a macOS host): indexed arrays only, no namerefs, no mapfile.
 # Requires logging.sh to be sourced first (only restart_predating_deny logs).
@@ -24,6 +27,7 @@ DENY_RESTART_ORDER_CERT_MANAGER=(deployment/cert-manager deployment/cert-manager
 DENY_RESTART_ORDER_ARGOCD=(deployment/argocd-dex-server deployment/argocd-notifications-controller
   deployment/argocd-applicationset-controller deployment/argocd-server deployment/argocd-redis
   deployment/argocd-repo-server statefulset/argocd-application-controller)
+DENY_RESTART_ORDER_STREAMING=(deployment/strimzi-cluster-operator deployment/flink-kubernetes-operator)
 
 # deny_restart_order <namespace>: prints the namespace's workloads (kind/name), one per line, in restart order;
 # returns 1 for a namespace without a list.
@@ -31,6 +35,7 @@ deny_restart_order() {
   case "$1" in
     cert-manager) printf '%s\n' "${DENY_RESTART_ORDER_CERT_MANAGER[@]}" ;;
     argocd) printf '%s\n' "${DENY_RESTART_ORDER_ARGOCD[@]}" ;;
+    streaming) printf '%s\n' "${DENY_RESTART_ORDER_STREAMING[@]}" ;;
     *) return 1 ;;
   esac
 }
@@ -69,7 +74,7 @@ restart_predating_deny() {
   local listing deny="" out deadline workload selector predating settled=0 restarted=0
   local -a order=()
   if ! listing="$(deny_restart_order "${ns}")"; then
-    log_error "restart_predating_deny: no restart order for namespace '${ns}' (known: cert-manager, argocd)."
+    log_error "restart_predating_deny: no restart order for namespace '${ns}' (known: cert-manager, argocd, streaming)."
     return 2
   fi
   while IFS= read -r workload; do order+=("${workload}"); done <<< "${listing}"

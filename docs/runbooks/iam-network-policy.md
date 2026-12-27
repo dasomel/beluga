@@ -137,7 +137,7 @@ Symptoms are timeouts, not refusals:
   Superset, Grafana) fail their callback; Trino's OAuth2/Iceberg REST token fetch times out.
 - LDAP: a federated user's login fails while the admin login works; Trino group lookups or password authentication
   time out; PostgreSQL `beluga-*` logins (pg_hba ldap) hang.
-- Keycloak start-up: the new pod never becomes Ready (database) or logs JGroups `JOIN` retries (7800/57800).
+- Keycloak start-up: the new pod stays in `Init` (`wait-for-database`), never becomes Ready or logs JGroups `JOIN` retries (7800/57800).
 - OpenFGA: the pod stays in `Init` (`wait-for-database`); Lakekeeper authorization calls fail.
 - Metrics: the VictoriaMetrics `opa` target goes down.
 

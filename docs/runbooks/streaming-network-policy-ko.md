@@ -163,7 +163,9 @@ clickstream-gen의 인덱스 호스트 2개를 제외한 `streaming` 파드의 �
   계약, `flink-cluster-ingress`).
 - 라이브, 동기화 뒤(훅 Job은 같은 동기화에서 deny 뒤에 실행):
   1. 모든 장기 실행 파드를 deny 아래에서 재시작한다: 오퍼레이터
-     (`kubectl -n streaming rollout restart deployment/strimzi-cluster-operator deployment/flink-kubernetes-operator`),
+     (`kubectl -n streaming rollout restart deployment/strimzi-cluster-operator deployment/flink-kubernetes-operator`;
+     `KUBECONFIG=<격리 kubeconfig> bash scripts/gitops/restart-predating-deny.sh streaming`은 deny보다 오래된 파드만
+     재시작하며, 부트스트랩이 이를 실행한다),
      브로커(`kubectl -n streaming annotate strimzipodset beluga-kafka-mixed strimzi.io/manual-rolling-update=true`;
      Strimzi가 한 대씩 롤하며 RF=1 파티션은 그 브로커가 재시작하는 동안 멈춘다), 엔티티 오퍼레이터,
      `debezium-connect`, `clickstream-gen`(`rollout restart`), Flink(`kubectl -n streaming delete pod -l app=flink-cluster`;

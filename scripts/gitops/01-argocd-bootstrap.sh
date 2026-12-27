@@ -945,6 +945,11 @@ for entry in "cert-manager cert-manager-network-policy.yaml" "argocd argocd-netw
   restart_predating_deny "${deny_ns}" \
     || BOOTSTRAP_FAILURES+=("${deny_ns}: pods predating default-deny-all not restarted (bash scripts/gitops/restart-predating-deny.sh ${deny_ns})")
 done
+# The Strimzi and Flink operators were installed above too, before the beluga-data apply created the streaming deny
+# (tests/42 failed on the 2026-12-27 clean install, #23). That chart always renders its deny, so there is no gate to probe.
+log_info "Restarting streaming operators that started before default-deny-all..."
+restart_predating_deny streaming \
+  || BOOTSTRAP_FAILURES+=("streaming: operators predating default-deny-all not restarted (bash scripts/gitops/restart-predating-deny.sh streaming)")
 
 # Keycloak and its Jobs use postgres-main (CNPG, created by the beluga-data chart), so these waits must come
 # after the beluga-data apply: before it, a clean bootstrap always timed out here (2 x 180 s) and failed `make up` (#665).
