@@ -76,6 +76,19 @@ if [[ "${ROLE}" == "master" && "${BELUGA_SRC:-/vagrant}" != "/opt/beluga" && "${
   K3S_EXEC_FLAGS+=" --node-taint=node-role.kubernetes.io/control-plane:PreferNoSchedule"
 fi
 
+# D-CP-ETCD-1 (#872, ADR-0017): the API state lives in embedded etcd, which syncs every commit before it answers.
+# The k3s default (SQLite through kine, synchronous=NORMAL) can lose its last commits on a power loss.
+# "sqlite" stays selectable for a new cluster. k3s converts an existing SQLite datastore when it starts with
+# --cluster-init and there is no way back, so changing the value of a running cluster needs its own procedure.
+K3S_DATASTORE="${K3S_DATASTORE:-etcd}"
+case "${K3S_DATASTORE}" in
+  etcd | sqlite) ;;
+  *) log_error "K3S_DATASTORE must be etcd or sqlite"; exit 2 ;;
+esac
+if [[ "${ROLE}" == "master" && "${K3S_DATASTORE}" == "etcd" ]]; then
+  K3S_EXEC_FLAGS+=" --cluster-init"
+fi
+
 # D-NODE-RES-1: reserve kubelet memory and restore a memory eviction threshold before k3s starts,
 # so allocatable excludes k3s itself and the kubelet evicts before the kernel OOM-kills system pods.
 # SCRIPT_DIR was overwritten by env.sh (it points at scripts/common), so use BELUGA_ROOT.
