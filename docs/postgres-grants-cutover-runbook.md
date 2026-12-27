@@ -206,9 +206,9 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO engineers;
 COMMIT;
 ```
 
-`admins`에 직접 부여된 `ALL PRIVILEGES ON DATABASE shop`은 Epilogue(수기 유지 구간, §10.2)가
-의도적으로 존속시키는 항목이므로 **건드리지 않는다** — db-roles.sql Epilogue E1 주석과
-[ADR-0013](adr/0013-postgres-db-roles-epilogue-ownership-ko.md) D-PGEPI-2 참고.
+`admins`의 `shop` DB 권한은 Epilogue(수기 유지 구간, §10.2)가 관리하므로 여기서 **건드리지 않는다** —
+동기화할 때마다 E1이 `CONNECT`와 `TEMPORARY`를 주고 `CREATE`를 회수한다.
+[ADR-0013](adr/0013-postgres-db-roles-epilogue-ownership-ko.md) D-PGEPI-5 참고.
 
 `beluga_admin`(CNPG bootstrap owner, 서비스 로그인 계정) 자체에 대한 직접 GRANT도 위 REVOKE
 대상에서 **제외**한다 — db-roles.sql Epilogue 끝의 주석이 이유를
@@ -337,10 +337,11 @@ GRANT`는 `FOR ROLE`을 생략하면 실행 계정 자신을 defaclrole로 기�
 - **흡수(D-PGEPI-1)**: D20 LDAP 로그인 계정(`beluga-analyst`/`beluga-engineer`/`beluga-admin`),
   정책 롤 멤버십, `shop` `CONNECT`는 `policies/logins.yaml`로 선언되고 Generated Body §4–6으로
   생성된다. 컴파일러 코드 변경은 없다.
-- **수기 유지 + 고정(D-PGEPI-2, -3)**: Epilogue E1 `GRANT admins TO beluga_admin;`,
-  `GRANT ALL PRIVILEGES ON DATABASE shop TO admins;`만 남고(E2 레거시 롤 정리 블록은 #558에서 제거),
+- **수기 유지 + 고정(D-PGEPI-2, -3, -5)**: Epilogue E1 `GRANT admins TO beluga_admin;`,
+  `GRANT CONNECT, TEMPORARY ON DATABASE shop TO admins;`,
+  `REVOKE CREATE ON DATABASE shop FROM admins;`만 남고(E2 레거시 롤 정리 블록은 #558에서 제거),
   test 14가 이 구간을 정규화 텍스트 정확 일치(주석 줄 무시)로 고정한다.
-- **권한 변화 없음**: `GRANT CONNECT ON DATABASE shop TO admins`는 더 이상 따로 쓰지 않지만,
+- **권한 변화 없음(2026-12-04 변경 기준, D-PGEPI-5 이전)**: `GRANT CONNECT ON DATABASE shop TO admins`는 더 이상 따로 쓰지 않지만,
   E1의 `ALL PRIVILEGES`가 같은 grantor(`beluga_admin`)로 CONNECT를 이미 포함하므로 `shop`의
   `datacl`은 같은 `admins=CTc/beluga_admin` 항목 그대로다. 문장 순서(CONNECT가 LOGIN 생성 뒤로
   이동)와 로그인 생성 순서(알파벳순) 외 차이는 없다. 따라서 **이 변경에는 REVOKE가 필요 없다.**
@@ -419,11 +420,11 @@ KUBECONFIG=/tmp/beluga-kubeconfig.yaml \
    성공 조건이 아니며 §2–5가 다룬다.
    예상 출력: 7-3의 `datacl`은 다음 다섯 항목 전체다(순서 무관) — 소유자
    `beluga_admin=CTc/beluga_admin`, PUBLIC 기본값 `=Tc/beluga_admin`, `analysts=c/beluga_admin`,
-   `engineers=c/beluga_admin`, `admins=CTc/beluga_admin`. 그 밖의 항목(예: 데모 생성기를 켠
+   `engineers=c/beluga_admin`, `admins=Tc/beluga_admin`(D-PGEPI-5 이전에는 `CTc`). 그 밖의 항목(예: 데모 생성기를 켠
    프로필의 `shop_generator=c/beluga_admin`, 과거 수동 GRANT)이 있으면 1단계와 같은지만 본다.
    7-4는 (connect, create_schema, orders_select, customers_select, orders_insert) 순으로
-   `beluga-analyst` `t,f,t,f,f`, `beluga-engineer` `t,f,t,t,t`, `beluga-admin` `t,t,t,t,t`(CREATE는
-   E1의 `ALL PRIVILEGES` 때문). 이 값들은 정적 분석에서 유도한 기대값이며 원천은 실측값이다 —
+   `beluga-analyst` `t,f,t,f,f`, `beluga-engineer` `t,f,t,t,t`, `beluga-admin` `t,f,t,t,t`(D-PGEPI-5가
+   CREATE를 회수했다). 이 값들은 정적 분석에서 유도한 기대값이며 원천은 실측값이다 —
    기대값과 다르더라도 1단계와 같다면 이 변경의 성공 조건(차이 0)은 충족이고, 기대값과의 차이는
    별도 조사 대상이다.
 4. **실사용 확인**: LDAP 암호로 `beluga-analyst`가 `shop`에 접속해 `SELECT ... FROM orders`는

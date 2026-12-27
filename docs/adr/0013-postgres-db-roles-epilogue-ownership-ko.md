@@ -77,6 +77,8 @@ AGENTS.md가 금지하는 레거시 롤 별칭이 아니라 로그인 계정이�
 
 ### D-PGEPI-2: 부트스트랩 배선은 수기로, 원문 그대로 둔다
 
+아래의 `CREATE` 문제는 2026-12-27 D-PGEPI-5로 결정되었다. E1은 여전히 수기로 둔다.
+
 Epilogue E1은 `GRANT admins TO beluga_admin;`과 `GRANT ALL PRIVILEGES ON DATABASE shop TO
 admins;`를 그대로 유지한다. `admins`에 `shop` DB `CREATE`가 필요한지는 별도의 최소 권한
 결정이다. 축소는 권한 변화이므로 별도의 명시적 결정이 필요하다. 유지하기로 하면 나중에
@@ -106,7 +108,7 @@ Epilogue E2(구 6번 섹션)는 그대로 둔다. 모든 라이브 클러스터�
 D-PGEPI-3 고정 목록도 함께 고친다.
 
 2026-12-27 완료(#558): 유일한 라이브 클러스터(Vagrant)의 `pg_roles`에 두 롤이 모두 없고, Kakao 클러스터는 더 이상
-없다. E2를 제거했다. test 14는 이제 Epilogue를 E1의 두 문장으로만 고정하므로 DO 블록이 있으면 실패하고, 레거시 롤
+없다. E2를 제거했다. test 14는 이제 Epilogue를 E1 문장으로만 고정하므로 DO 블록이 있으면 실패하고, 레거시 롤
 이름이 SQL 코드 어디에 나와도 실패한다. 권한 변화는 없다: 정리된 클러스터에서 이 블록은 아무 일도 하지 않았다.
 비용: Task 18 이전 백업으로 복원한 클러스터에는 옛 롤이 남는다. 탈출구:
 `git show e0efb272:gitops/charts/beluga-data/files/db-roles.sql`에서 E2 구간의 `DO` 블록만 꺼내, Job이 하던 대로
@@ -115,7 +117,19 @@ D-PGEPI-3 고정 목록도 함께 고친다.
 남아 있을 수 있는데 이 블록은 그것을 회수하지 않는다. `pg_default_acl`에 보이면 먼저 `beluga_admin`으로
 `ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM beluga_analyst;`를 실행한다.
 
+### D-PGEPI-5: `admins`에는 `shop` DB `CREATE`가 없다 (2026-12-27)
+
+소유자 결정(#558). 이제 E1은 `admins`에 `CONNECT`와 `TEMPORARY`만 주고 `CREATE`를 회수한다. 예전 `GRANT ALL`이 실행된
+클러스터에는 권한이 남아 있으므로 `REVOKE`가 필요하다. DB `CREATE`가 있으면 새 스키마, publication, trusted 확장을 만들 수
+있는데, 이 저장소에는 사람 관리자 계정으로 그것을 만드는 곳이 없다. 권한을 잃는 로그인은 `beluga-admin` 하나다. 서비스 로그인
+`beluga_admin`은 `shop`의 소유자이고 직접 받은 권한도 있어 그대로다.
+test 14가 E1의 세 문장을 순서까지 고정한다.
+비용: 사람 관리자가 `shop`에 새 스키마를 만들려면 저장소에 선언하거나 소유자 로그인을 써야 한다.
+탈출구: 이 변경을 되돌리면 다음 동기화가 `ALL`을 다시 준다.
+
 ## 동치성 (권한 변화 없음)
+
+이 절은 2026-12-04 변경에 대한 것이다. 이후 D-PGEPI-5가 권한 하나를 의도적으로 뺐다.
 
 증거 등급: 정적 분석뿐이다. 이전과 이후 `db-roles.sql`을 정규화한 문장 모델로 비교했다: 롤 속성,
 멤버십, 직접 권한(DB `ALL`은 `CONNECT, CREATE, TEMPORARY`로 전개), 정리 블록, 모든 주체의 상속
@@ -158,8 +172,8 @@ D-PGEPI-3 고정 목록도 함께 고친다.
 ## 결과
 
 - 사람의 PostgreSQL 접근에 쓰이는 로그인, 멤버십, `CONNECT`가 모두 `policies/`와 Manager 정책
-  투영 안에 있다. 남은 수기 구간은 고정된 그랜트 두 개다(정리 블록 하나는 2026-12-27 제거,
+  투영 안에 있다. 남은 수기 구간은 고정된 문장 세 개(E1)다(정리 블록 하나는 2026-12-27 제거,
   D-PGEPI-4).
 - 새 D20 로그인 추가는 `logins.yaml` 변경이다. 다만 `02-cnpg.yaml`의 대응 pg_hba 줄은 생성되지
   않으므로 여전히 손으로 추가해야 한다.
-- 열린 후속 과제: `admins`의 DB `CREATE`에 대한 최소 권한 검토(D-PGEPI-2).
+- `admins`의 DB `CREATE`에 대한 최소 권한 검토(D-PGEPI-2)는 D-PGEPI-5로 끝났다. 열린 후속 과제는 없다.

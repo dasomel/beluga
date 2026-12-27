@@ -89,11 +89,13 @@ GRANT CONNECT ON DATABASE shop TO engineers;
 -- adding, removing or changing any statement here fails the seam test.
 
 -- E1. Bootstrap wiring (spec §10.2 D-I, ADR-0013 D-PGEPI-2): the CNPG bootstrap owner and
--- service login beluga_admin joins admins, and admins keeps database-level ALL on shop
--- (CONNECT, CREATE, TEMPORARY — this also covers admins' CONNECT, which the generated body
--- does not repeat). Kept verbatim; narrowing ALL is a separate least-privilege decision.
+-- service login beluga_admin joins admins, and admins keeps CONNECT (which the generated body
+-- does not repeat) and TEMPORARY on shop. admins has no database CREATE (D-PGEPI-5, #558): the
+-- REVOKE takes it back from clusters where the earlier GRANT ALL ran, and does nothing elsewhere.
+-- beluga_admin keeps CREATE as the owner of shop.
 GRANT admins TO beluga_admin;
-GRANT ALL PRIVILEGES ON DATABASE shop TO admins;
+GRANT CONNECT, TEMPORARY ON DATABASE shop TO admins;
+REVOKE CREATE ON DATABASE shop FROM admins;
 
 -- beluga_admin의 기존 직접 GRANT(구버전이 준 것)는 일부러 회수하지 않는다: 서비스 계정의 CONNECT를
 -- 잘못 REVOKE하면 실행 중인 Airflow/Superset/OpenMetadata/Lakekeeper 연결이 끊긴다. 구 D19 롤
