@@ -11,6 +11,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **cluster:** 새 클러스터는 Kubernetes API 상태를 SQLite 대신 내장 etcd에 둔다(#872, D-CP-ETCD-1, ADR-0017). k3s 기본값에서는
+  `master-1` 전원 차단 4회 모두에서 확인 응답한 API 쓰기의 마지막 0.7~1.6초를 잃었고, etcd에서는 4회 모두 잃지 않았다. 지연은 같고 메모리는
+  약 160 MiB 더 쓴다. **기존 SQLite 클러스터에서 `make up`은 이제** `configs/cluster.env`에
+  `K3S_DATASTORE=sqlite`를 둘 때까지 **멈춘다.** 그러지 않으면 k3s가 데이터스토어를 변환하며, 문서에 되돌리는 방법이 없다.
+
 ### Fixed
 
 - **stream:** Flink HA 핸들 가드가 Flink 2.x가 쓰는 이름을 인식한다(#412). Flink 2.x는 `configmap-type=high-availability`

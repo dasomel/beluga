@@ -135,6 +135,7 @@ validate:
 	python3 tests/test_debezium_connect_image.py
 	python3 tests/test_governance_node_placement.py
 	python3 tests/test_control_plane_headroom.py
+	python3 tests/test_k3s_datastore.py
 	python3 tests/test_pod_dns_upstream.py
 	python3 tests/test_cluster_dns_ha.py
 	python3 tests/test_seaweedfs_sync_writes.py

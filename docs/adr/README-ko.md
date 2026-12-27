@@ -28,6 +28,7 @@
 | [ADR-0014](0014-kubernetes-security-baseline-ko.md) | Kubernetes 보안 기준선: 네임스페이스별 정책, Cilium CRD, 단계적 적용 | Proposed | 2026-12-04 |
 | [ADR-0015](0015-manager-catalog-governance-and-quality-ko.md) | Manager 카탈로그의 거버넌스 정보와 데이터 검사 결과 | 승인됨 | 2026-12-25 |
 | [ADR-0016](0016-central-audit-log-store-ko.md) | 감사 로그 중앙 저장소(VictoriaLogs와 Fluent Bit) | 승인 | 2026-12-27 |
+| [ADR-0017](0017-k3s-embedded-etcd-ko.md) | k3s 데이터스토어로 내장 etcd 사용 | 승인 | 2026-12-28 |
 
 ## 신규 ADR 추가 기준
 
