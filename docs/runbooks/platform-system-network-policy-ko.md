@@ -88,7 +88,7 @@ ApisixUpstream을 해당 파드로 풀어 확인한다.
 | `allow-cluster-dns` | 모든 파드 | `kube-system` `k8s-app=kube-dns` UDP/TCP 53으로 egress |
 | `apisix-egress` | `app=apisix` | `apisix` 443(헤어핀); grafana 3000, manager-domain-api 8787, manager-web 80; `iam` keycloak 8080; `argocd` argocd-server 8080; `orchestration` airflow 8080; `analytics` trino 8443, superset 8088; `lakehouse` lakekeeper 8181; `storage` seaweedfs 8333/8888; `streaming` flink-cluster 8081; `governance` openmetadata 8585 |
 | `apisix-ingress-controller-egress` | `app=apisix-ingress-controller` | `app=apisix` 9180 |
-| `manager-domain-api-egress` | `app=manager-domain-api` | manager-db 5432; `apisix` 443; `streaming` flink-cluster 8081; 카탈로그 리더 또는 쿼리 이력이 켜지면 `iam` keycloak 8080; 리더: `lakehouse` lakekeeper 8181; 이력: `analytics` trino 8443 |
+| `manager-domain-api-egress` | `app=manager-domain-api` | manager-db 5432; `apisix` 443; `streaming` flink-cluster 8081; 카탈로그 리더, 쿼리 이력, 품질 리더 중 하나가 켜지면 `iam` keycloak 8080; 카탈로그 리더: `lakehouse` lakekeeper 8181; 이력 또는 품질 리더: `analytics` trino 8443 |
 | `manager-db-egress` | `cnpg.io/cluster=manager-db` | 피어 5432/8000; 백업이 켜지면 `storage` seaweedfs 8333 |
 | `manager-db-migrate-egress` | `app=manager-db-migrate` | manager-db 5432 |
 | `platform-system-kube-apiserver-egress` (CNP) | `app in (apisix-ingress-controller, internal-ca-distribution, manager-domain-api)` | `kube-apiserver` 엔티티 6443/443 |

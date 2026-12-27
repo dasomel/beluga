@@ -42,8 +42,8 @@ OpenSearch needs because its `node.lock` allows one process per data directory.
 
 ## First rollout on an existing cluster
 
-This applies to **every existing cluster that renders the full profile**, the Kakao cluster
-included, not only the Vagrant lab. The first sync starts OpenSearch on a **new, empty** volume.
+This applies to **every existing cluster that renders the full profile**, not only
+the Vagrant lab. The first sync starts OpenSearch on a **new, empty** volume.
 Search in OpenMetadata is empty until step 4 completes. Entities, lineage and settings are in
 PostgreSQL and are not affected.
 
@@ -256,4 +256,4 @@ migration hook Job and OpenSearch carry a required node affinity
     (77). The earlier count may have included stale rebuild indexes or soft-deleted entities.
 - **Not measured live:** the UI reindex route; search through the gateway UI after the reindex;
   a reindex against an OpenSearch with no indexes at all; the index surviving a later pod
-  restart; every node-loss branch; the Kakao cluster.
+  restart; every node-loss branch.

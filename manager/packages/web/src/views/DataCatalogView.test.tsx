@@ -134,6 +134,22 @@ describe('DataCatalogView', () => {
     expect(html).not.toContain('events.raw');
   });
 
+  it('shows declared governance without an empty live-column table when the reader returns names only', () => {
+    const { columns: _columns, ...namesOnly } = testTableDetail;
+    mocks.tableDetail = {
+      ...namesOnly,
+      governance: {
+        basis: 'declared', sourceFile: 'policies/data-standards.yaml', owner: 'data-platform', steward: 'data-platform',
+        classification: 'internal', description: 'Orders.', retention: 'P365D', freshnessTarget: 'P1D',
+        columns: [{ name: 'order_id', description: 'Order id.', classification: 'internal' }], upstream: [], downstream: [],
+      },
+    };
+    const html = renderToStaticMarkup(<DataCatalogView theme="light" t={tEn} locale="en-US" />);
+    expect(html).toContain(tEn.catalog.declaredColumns);
+    expect(html).toContain('Order id.');
+    expect(html).not.toContain(tEn.table.emptyRows);
+  });
+
   it('renders table detail panel with location, format, metadata summary, and columns', () => {
     const html = renderToStaticMarkup(<DataCatalogView theme="light" t={tEn} locale="en-US" />);
     // Table name and format
@@ -203,6 +219,10 @@ describe('DataCatalogView', () => {
     expect(html).toContain(tKo.catalog.columns);
     expect(html).toContain('3개 컬럼');
     expect(html).toContain(tKo.catalog.queryTemplate);
+  });
+
+  it('toCatalogTable uses the catalog reported by the API', () => {
+    expect(toCatalogTable({ ...testTableDetail, catalog: 'iceberg' }).catalog).toBe('iceberg');
   });
 
   it('toCatalogTable correctly parses catalog, schema, table, and partition info', () => {

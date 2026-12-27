@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """LIVE, read-only: run one allowed and one denied query as beluga-analyst and trace both (Issue #9).
 
-Run through tests/53-access-trace-live.sh, which isolates the kubeconfig. Raw logs and secrets
+Run through tests/54-access-trace-live.sh, which isolates the kubeconfig. Raw logs and secrets
 stay in this process's memory; secrets travel in request bodies and headers, never in argv.
 """
 import base64

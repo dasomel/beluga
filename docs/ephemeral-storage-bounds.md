@@ -377,8 +377,8 @@ behavior are **to confirm live**; this does not add automatic retries of failed 
 - OpenSearch on its PVC (D-ES-OS-1): the first rollout was run on the lab on 2026-11-30. The
   storage change worked, and the rollout pushed `master-1` into System OOM (see the runbook's
   evidence section and its open problem). Still to confirm: a safe reindex route, search
-  through the gateway UI, the index surviving a pod restart, the node-loss branches and the
-  Kakao cluster.
+  through the gateway UI, the index surviving a pod restart and the
+  node-loss branches.
 - Installed CNPG CRD: `kubectl explain cluster.spec.ephemeralVolumesSizeLimit` and
   `cluster.spec.resources`; field retention, generated Pod disk budgets/emptyDirs,
   effective shared_buffers, parallel-query shm growth and unchanged memory limits.

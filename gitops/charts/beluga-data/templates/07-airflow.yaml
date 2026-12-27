@@ -302,7 +302,9 @@ spec:
 
               airflow scheduler &
               airflow dag-processor &
+              {{- if .Values.airflow.triggererEnabled }}
               airflow triggerer &
+              {{- end }}
               airflow api-server &
 
               wait -n
@@ -352,7 +354,7 @@ spec:
             # D-AIRFLOW-EXECUTOR: Airflow 3 런타임 실행자(Executor) 구성
             # Reason: 과거 'airflow standalone'은 내부 standalone_command.py:180-181에서 비-로컬
             # 실행자를 LocalExecutor로 강제했으나, 직접 프로세스 분리 기동(scheduler/dag-processor/
-            # triggerer/api-server)으로 전환하면서 선언값(KubernetesExecutor)이 실제 적용됨.
+            # api-server, 선택적으로 triggerer)으로 전환하면서 선언값(KubernetesExecutor)이 실제 적용됨.
             # KubernetesExecutor는 default 네임스페이스 pods CRUD RBAC 부재로 scheduler가 403 Forbidden
             # 에러와 함께 CrashLoopBackOff에 빠지므로, 실제 런타임 동작 보존을 위해 LocalExecutor로 명시.
             # Cost: 단일 파드 내 멀티프로세스로 태스크를 실행하므로 분산 워커 파드 확장성에 제약.
@@ -422,6 +424,7 @@ spec:
           # 페이지를 공유하지 못한다. request는 1024Mi로 둔다: 1536Mi로 올렸더니(#772) 롤링 업데이트의 surge 파드가 4개 노드 모두에서
           # Insufficient memory로 Pending이 됐다(worker-1 남은 요청 용량 약 1523Mi, worker 요청 합계 75-92%). 비용: 한도 합계 증가와
           # request < 실사용(노드 압박 시 먼저 축출될 수 있음). 탈출구: 노드 증설 후 request 재산정 또는 parallelism 축소·python3.13 변형 실측.
+          # D-AIRFLOW-MEM-2: 위 실측은 triggerer를 포함한다. 지금은 기본으로 띄우지 않는다(values.yaml airflow.triggererEnabled).
           resources:
             requests:
               ephemeral-storage: 2304Mi

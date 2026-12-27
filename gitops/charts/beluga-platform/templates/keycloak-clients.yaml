@@ -106,6 +106,14 @@ spec:
                   name: keycloak-manager-query-history-secret
                   key: manager-query-history
             {{- end }}
+            {{- if .Values.managerQualityReader.enabled }}
+            # D-DQC-2: dedicated Secret, never the shared keycloak-client-secrets.
+            - name: CLIENT_SECRET_MANAGER_QUALITY_READER
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-manager-quality-reader-secret
+                  key: manager-quality-reader
+            {{- end }}
             - name: CLIENT_SECRET_FLINK
               valueFrom:
                 secretKeyRef:
@@ -158,6 +166,9 @@ spec:
                   "manager-catalog-reader": os.environ["CLIENT_SECRET_MANAGER_CATALOG_READER"],
                   {{- if .Values.managerQueryHistory.enabled }}
                   "manager-query-history": os.environ["CLIENT_SECRET_MANAGER_QUERY_HISTORY"],
+                  {{- end }}
+                  {{- if .Values.managerQualityReader.enabled }}
+                  "manager-quality-reader": os.environ["CLIENT_SECRET_MANAGER_QUALITY_READER"],
                   {{- end }}
                   "flink": os.environ["CLIENT_SECRET_FLINK"],
                   "lakekeeper-admin": os.environ["CLIENT_SECRET_LAKEKEEPER_ADMIN"],
@@ -356,6 +367,10 @@ spec:
                   # D-MQH-1: own-queries view only; no LDAP entry, group or OPA grant.
                   "manager-query-history": ("svc-manager-query-history", "trino"),
                   {{- end }}
+                  {{- if .Values.managerQualityReader.enabled }}
+                  # D-DQC-2: LDAP group quality_readers, select on gold_shop.dbt_run_audit only.
+                  "manager-quality-reader": ("svc-manager-quality-reader", "trino"),
+                  {{- end }}
               }
               SERVICE_MAPPERS = {client_id: [
                   {
@@ -516,7 +531,7 @@ spec:
 
                   secret_url = f"{KC_BASE}/admin/realms/{REALM}/clients/{internal_id}/client-secret"
                   try:
-                      status, body = make_req(secret_url, headers=auth_headers, sensitive=client_id_name in ("maintenance", "manager-catalog-reader", "manager-query-history"))
+                      status, body = make_req(secret_url, headers=auth_headers, sensitive=client_id_name in ("maintenance", "manager-catalog-reader", "manager-query-history", "manager-quality-reader"))
                       if status != 200:
                           print(f"Failed to fetch current secret for {client_id_name}, status: {status}")
                           sys.exit(1)
@@ -527,7 +542,7 @@ spec:
 
                   # D-MAINT-1: keep the new credential out of legacy prefix logs (#386).
                   # Cost: private verification branch; escape hatch: unify after log cleanup.
-                  if client_id_name in ("maintenance", "manager-catalog-reader", "manager-query-history"):
+                  if client_id_name in ("maintenance", "manager-catalog-reader", "manager-query-history", "manager-quality-reader"):
                       if current_secret != target_secret:
                           status, _ = make_req(
                               f"{KC_BASE}/admin/realms/{REALM}/clients/{internal_id}",

@@ -449,6 +449,8 @@ ensure_cred client-secret-manager-catalog-reader
 # D-MQH-1 (ADR-0012): created even while managerQueryHistory.enabled=false so enabling never
 # depends on a second bootstrap. Cost: one stored key; escape hatch: retire with both copies.
 ensure_cred client-secret-manager-query-history
+# D-DQC-2 (ADR-0015): created even while managerQualityReader.enabled=false, for the same reason.
+ensure_cred client-secret-manager-quality-reader
 ensure_cred client-secret-flink
 ensure_cred client-secret-lakekeeper-admin
 ensure_cred openfga-preshared-key
@@ -514,6 +516,7 @@ CLIENT_SECRET_DBT="$(get_cred client-secret-dbt)"
 CLIENT_SECRET_MAINTENANCE="$(get_cred client-secret-maintenance)"
 CLIENT_SECRET_MANAGER_CATALOG_READER="$(get_cred client-secret-manager-catalog-reader)"
 CLIENT_SECRET_MANAGER_QUERY_HISTORY="$(get_cred client-secret-manager-query-history)"
+CLIENT_SECRET_MANAGER_QUALITY_READER="$(get_cred client-secret-manager-quality-reader)"
 CLIENT_SECRET_FLINK="$(get_cred client-secret-flink)"
 CLIENT_SECRET_LAKEKEEPER_ADMIN="$(get_cred client-secret-lakekeeper-admin)"
 APISIX_OIDC_CLIENT_SECRET="$(get_cred apisix-oidc-client-secret)"
@@ -552,7 +555,8 @@ SEAWEEDFS_AIRFLOW_LOG_SECRET_KEY="$(get_cred seaweedfs-airflow-log-secret-key)"
   "${USER_PASS_ENGINEER?}" "${USER_PASS_ANALYST?}" "${CLIENT_SECRET_SUPERSET?}" "${CLIENT_SECRET_AIRFLOW?}" \
   "${CLIENT_SECRET_OPENMETADATA?}" "${CLIENT_SECRET_GRAFANA?}" "${CLIENT_SECRET_TRINO?}" \
   "${CLIENT_SECRET_DBT?}" "${CLIENT_SECRET_MAINTENANCE?}" "${CLIENT_SECRET_MANAGER_CATALOG_READER?}" \
-  "${CLIENT_SECRET_MANAGER_QUERY_HISTORY?}" "${CLIENT_SECRET_FLINK?}" "${CLIENT_SECRET_LAKEKEEPER_ADMIN?}" \
+  "${CLIENT_SECRET_MANAGER_QUERY_HISTORY?}" "${CLIENT_SECRET_MANAGER_QUALITY_READER?}" \
+  "${CLIENT_SECRET_FLINK?}" "${CLIENT_SECRET_LAKEKEEPER_ADMIN?}" \
   "${SUPERSET_SECRET_KEY?}" "${SUPERSET_ADMIN_PASS?}" "${APISIX_ADMIN_KEY?}" "${VM_ADMIN_KEY?}" \
   "${TRINO_INTERNAL_SHARED_SECRET?}" "${SEAWEEDFS_TRINO_ACCESS_KEY?}" "${SEAWEEDFS_TRINO_SECRET_KEY?}" \
   "${SEAWEEDFS_FLINK_ACCESS_KEY?}" "${SEAWEEDFS_FLINK_SECRET_KEY?}" "${SEAWEEDFS_LAKEKEEPER_ACCESS_KEY?}" \
@@ -682,6 +686,13 @@ done
 for ns in iam platform-system; do
   kubectl create secret generic keycloak-manager-query-history-secret -n "${ns}" \
     --from-file=manager-query-history=<(printf '%s' "${CLIENT_SECRET_MANAGER_QUERY_HISTORY}") \
+    --dry-run=client -o yaml | kubectl apply -f -
+done
+# D-DQC-2: only Keycloak reconcile and Manager receive this credential.
+# Cost: two Secret copies; escape hatch: retire together, never use shared secrets.
+for ns in iam platform-system; do
+  kubectl create secret generic keycloak-manager-quality-reader-secret -n "${ns}" \
+    --from-file=manager-quality-reader=<(printf '%s' "${CLIENT_SECRET_MANAGER_QUALITY_READER}") \
     --dry-run=client -o yaml | kubectl apply -f -
 done
 for ns in iam streaming; do

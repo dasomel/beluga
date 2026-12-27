@@ -295,7 +295,7 @@ spec:
       ports:
         - protocol: TCP
           port: 8081
-{{- if or .Values.managerCatalogReader.enabled .Values.managerQueryHistory.enabled }}
+{{- if or .Values.managerCatalogReader.enabled .Values.managerQueryHistory.enabled .Values.managerQualityReader.enabled }}
     - to:
         - namespaceSelector:
             matchLabels:
@@ -319,7 +319,7 @@ spec:
         - protocol: TCP
           port: 8181
 {{- end }}
-{{- if .Values.managerQueryHistory.enabled }}
+{{- if or .Values.managerQueryHistory.enabled .Values.managerQualityReader.enabled }}
     - to:
         - namespaceSelector:
             matchLabels:

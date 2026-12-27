@@ -22,6 +22,7 @@ BOOTSTRAP_KEYS = {
     "keycloak-maintenance-client-secret": ("iam analytics", "maintenance"),
     "keycloak-manager-catalog-reader-secret": ("iam platform-system", "manager-catalog-reader"),
     "keycloak-manager-query-history-secret": ("iam platform-system", "manager-query-history"),
+    "keycloak-manager-quality-reader-secret": ("iam platform-system", "manager-quality-reader"),
     "keycloak-flink-client-secret": ("iam streaming", "flink"),
     "keycloak-lakekeeper-admin-secret": ("iam lakehouse", "lakekeeper-admin"),
     "keycloak-apisix-client-secret": ("iam", "apisix-gateway"),

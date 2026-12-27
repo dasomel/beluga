@@ -5,7 +5,7 @@
 # beluga-manager로 PKCE 로그인하고, domain-api가 Bearer JWT(RS256)를 직접 검증한다(D-MSSO-6).
 # 인가는 domain-api 안에서 groups 클레임의 admins로 한다(D-MSSO-7).
 #
-# 이미지는 게시된 digest로 고정한다(domain-api는 main 536a4da, web은 main b4cc412 빌드. VERSIONS.md가
+# 이미지는 게시된 digest로 고정한다(domain-api는 main 08eb92b, web은 main ebe35f4 빌드. VERSIONS.md가
 # 단일 원천). 태그는 사람이 읽기 위한 표식이고 실제로 당겨지는 바이트는 digest가 정한다.
 #
 # Egress: 이 네임스페이스는 default-deny 아래에 있다(D-NP-PS-1, platform-system-network-policy.yaml). 그래서
@@ -97,7 +97,7 @@ spec:
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       containers:
         - name: domain-api
-          image: ghcr.io/dasomel/beluga-manager-domain-api:sha-536a4da2b9e78f77356a4e09aca6c3661498cf51@sha256:d23f6aff9838d3bca920371c24659436e608506972cf24e992075bf3e6a7513c
+          image: ghcr.io/dasomel/beluga-manager-domain-api:sha-08eb92b4b69bf9955c47e548a3b7d691050b4532@sha256:e06eaa79dbd8194aa7df7c63c00ab4e6444fdd79dbb5258159316d17e7d1d4e0
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -175,8 +175,26 @@ spec:
             - name: BELUGA_TRINO_HISTORY_ACK
               value: shared-service-credential
             {{- end }}
-            {{- if or .Values.managerCatalogReader.enabled .Values.managerQueryHistory.enabled }}
-            # D-MCAT-3 / D-MQH-2: the internal Keycloak token endpoint is plain HTTP inside the cluster.
+            {{- if .Values.managerQualityReader.enabled }}
+            # D-DQC-2 (ADR-0015): last dbt test results per table, read as an identity that can select
+            # gold_shop.dbt_run_audit and nothing else. Same verified TLS path as D-MQH-2.
+            # Cost: one small Trino query per minute while pages are viewed, more often while Trino fails (10 s memory); escape hatch: managerQualityReader.enabled=false.
+            - name: BELUGA_DBT_QUALITY_ENABLED
+              value: "true"
+            - name: BELUGA_DBT_QUALITY_BASE_URL
+              value: https://trino.analytics.svc.cluster.local:8443
+            - name: BELUGA_DBT_QUALITY_TOKEN_ENDPOINT
+              value: http://keycloak.iam.svc.cluster.local:8080/realms/beluga/protocol/openid-connect/token
+            - name: BELUGA_DBT_QUALITY_CLIENT_ID
+              value: manager-quality-reader
+            - name: BELUGA_DBT_QUALITY_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-manager-quality-reader-secret
+                  key: manager-quality-reader
+            {{- end }}
+            {{- if or .Values.managerCatalogReader.enabled .Values.managerQueryHistory.enabled .Values.managerQualityReader.enabled }}
+            # D-MCAT-3 / D-MQH-2 / D-DQC-2: the internal Keycloak token endpoint is plain HTTP inside the cluster.
             - name: BELUGA_UPSTREAM_ALLOW_INSECURE_BEARER
               value: "true"
             {{- end }}
@@ -393,7 +411,7 @@ spec:
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       containers:
         - name: web
-          image: ghcr.io/dasomel/beluga-manager-web:sha-b4cc412334d9c9103f0df021fe950b0ffab754e3@sha256:7deff7c1cfd2151cb44b51ab26e6adebcbad343951a971d6e37be21317cb3e0f
+          image: ghcr.io/dasomel/beluga-manager-web:sha-ebe35f4e601121aa458c7636139367829e3c69bf@sha256:bcc8234cee3178d718323b188db2677ad44b4a1aff65ec8575e3a35a68691cdb
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

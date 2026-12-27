@@ -13,7 +13,22 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Security
 
-- **docs/tests:** `tests/53-access-trace-live.sh` traces one allowed and one denied query from the Keycloak login event through the Trino query id, OPA decisions and gateway request ids, and fails on any missing link; the logging and retention documents now describe this and correct outdated statements (Refs #9). Offline fixtures run in `make validate`; the live run passed on the Vagrant cluster at `46613a27`.
+- **docs/tests:** `tests/54-access-trace-live.sh` traces one allowed and one denied query from the Keycloak login event through the Trino query id, OPA decisions and gateway request ids, and fails on any missing link; the logging and retention documents now describe this and correct outdated statements (Refs #9). Offline fixtures run in `make validate`; the live run passed on the Vagrant cluster at `46613a27`.
+- **analytics:** Superset no longer installs `orjson` 3.13.0 next to the `trino` client (#780, D-DBT-20). The four open
+  advisories have no fixed release; the client uses the standard `json` module instead. Superset restarts once on sync.
+- **orch:** the dbt image and the dbt CI environment no longer install `orjson` (#780, D-DBT-20): 3.13.0 has four open
+  advisories, one critical (GHSA-x24x-6cph-g679), and no fixed release. The `trino` client uses the standard `json`
+  module instead. The dbt and Iceberg maintenance DAGs now pin the image built without it (main `d82198f`).
+- **manager:** the domain-api image is pinned to the main `08eb92b` build with `hono` 4.13.28 (#807), which carries the
+  security fixes of 4.13.26 to 4.13.28 (GHSA-fchq-xxfc-3c5m and others). The web image is unchanged.
+- **docs:** a security fix in `manager/` needs the repository's independent review, no longer a human reviewer (owner
+  decision 2026-12-27).
+- **docs:** vulnerability fixes no longer wait for the 14-day cooldown (owner decision 2026-12-25, D4). The rule is in
+  `AGENTS.md` and `docs/upstream-artifact-verification.md` 3.4: severity and reachability are no reason to hold a fix, and
+  pins, CI and independent review still apply. Ordinary version bumps keep the 14 days. The `dependabot.yml` comment that
+  said security updates do not bypass `cooldown` was wrong and is corrected.
+- **docs:** the guidance now says that no Kakao cluster exists (destroyed 2026-10-21). `csp/kakao-cloud/` and its overlays
+  stay as a static profile; no manifest or script changed.
 - **Stale internal CA trust after a renewal is now alerted and checkable** (Refs #47). Two vmalert rules fire when a
   start-up CA consumer, or OpenLDAP with its leaf, runs a container older than the current certificate; the new read-only
   `tests/52-ca-trust-freshness.sh` compares every CA copy, including `argocd-cm`, with the cert-manager Secret. The
@@ -99,6 +114,23 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- **manager:** the Data Catalog shows declared governance for a table: owner, steward, classification, freshness target,
+  retention, column descriptions and lineage from `policies/data-standards.yaml` (Refs #81, #85, ADR-0015). The values are
+  labelled as declared, not measured. The query template no longer has an empty select list or a fixed catalog name when
+  the catalog reader returns names only. Visible with the image pin below.
+- **manager:** the Data Catalog can show the last dbt test results of a table (Refs #81, #85, ADR-0015). "Passed" needs
+  every expected test in a recent run; anything else is "failed" or "unknown" with a reason. Toggle:
+  `managerQualityReader.enabled`, on since the image pin below. **New read grant:** the service identity
+  `svc-manager-quality-reader` (LDAP group `quality_readers`) can select `gold_shop.dbt_run_audit` and nothing else;
+  the LDAP entry and the OPA rule are always deployed, the Keycloak client only with the toggle. **Existing clusters
+  must create the Secret `keycloak-manager-quality-reader-secret` first** (re-run the bootstrap, or turn the toggle off);
+  without it the new Manager pod cannot start and the whole `beluga-platform` sync stops there. `tests/53-manager-quality-reader.sh` checks the grant live.
+- **manager:** `domain-api` and `web` are pinned to the main `ebe35f4` build (OCI index digests, amd64 + arm64, run
+  [51733189025](https://github.com/dasomel/beluga/actions/runs/51733189025)), which ships the two entries above. Syncing
+  rolls both Deployments once. Roll back by restoring
+  `domain-api` `sha-536a4da2b9e78f77356a4e09aca6c3661498cf51@sha256:d23f6aff9838d3bca920371c24659436e608506972cf24e992075bf3e6a7513c` and
+  `web` `sha-b4cc412334d9c9103f0df021fe950b0ffab754e3@sha256:7deff7c1cfd2151cb44b51ab26e6adebcbad343951a971d6e37be21317cb3e0f`.
+
 - **stream:** the Debezium Connect image build adds SPDX licence texts and a source manifest for its Alpine packages
   under `/usr/share/licenses/beluga/`; `docs/image-sources/` lists source locations for the Ubuntu (Flink) and Debian
   (dbt) packages (#777). `make validate` and the image workflow check them. These are third-party locations, not a written
@@ -111,6 +143,14 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Changed
 
+- **orch:** Airflow no longer starts the triggerer by default (`airflow.triggererEnabled: false`). No shipped DAG uses a
+  deferrable operator, and its two processes held about 480 MiB of a container that uses more than twice its memory
+  request. `make validate` fails if a DAG defers while it is off. The Airflow UI now
+  always shows the triggerer as unhealthy, which is expected. Syncing restarts the Airflow pod once.
+- **CI `validate` runs its checks in parallel** through the new `make validate-parallel`. The `validate` recipe stays the
+  only list of checks: the runner records it from make, runs `VALIDATE_JOBS` commands at a time (default: CPU count, max 4),
+  lists every failure instead of stopping at the first, and fails closed if the recording is short. The image pin gates no
+  longer re-parse unchanged text for every test case. No check was removed.
 - **stream:** the chart pins the `beluga-debezium-connect` build from `176071fe`, which holds the licence texts and
   source manifest under `/usr/share/licenses/beluga/` (#777). Jars and Alpine packages are unchanged. The sync restarts
   Connect once. The pin workflow now also compares the pinned digest with the committed files, and the source-manifest

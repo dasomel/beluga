@@ -1,9 +1,13 @@
 catalogGrants:
+  # D-DQC-2 (ADR-0015): quality_readers may run a query and enter the catalog, not list schemas, tables or columns.
+  - catalog: iceberg
+    roles: [analysts, quality_readers]
+    operations: [ExecuteQuery, AccessCatalog]
   - catalog: iceberg
     roles: [analysts]
     operations:
       [
-        ExecuteQuery, AccessCatalog, ShowSchemas,
+        ShowSchemas,
         ShowTables, ShowColumns, ShowCreateTable, ShowFunctions, SetCatalogSessionProperty,
         FilterCatalogs, FilterSchemas, FilterTables, FilterColumns,
       ]

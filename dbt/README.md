@@ -12,7 +12,7 @@ Use Python 3.12. From the repository root, install both pre-generated hash locks
 
 ```bash
 python3.12 -m venv .venv-dbt
-.venv-dbt/bin/python -m pip install --require-hashes -r requirements-dbt-ci.txt -r images/dbt/requirements.txt
+.venv-dbt/bin/python -m pip install --require-hashes --no-deps -r requirements-dbt-ci.txt -r images/dbt/requirements.txt
 DBT_BIN=.venv-dbt/bin/dbt make dbt-check
 cd dbt
 DBT_SEND_ANONYMOUS_USAGE_STATS=False ../.venv-dbt/bin/dbt docs generate --target ci
@@ -169,8 +169,8 @@ with this image.
 retries 10 minutes apart (D-DBT-19). Its KubernetesPodOperator creates a pod in `analytics`, fetches a
 client-credentials token over the in-cluster Keycloak endpoint, then replaces Python
 with `dbt build --target trino --project-dir /opt/beluga/dbt`. The image is the
-published sha-13e903e7c30c0454fae3c79b0147cf9be5818a8f tag pinned to index digest
-sha256:2edfb18da46bc28fa7c0a205c0904ff941e4b1f51ba1275e434a00912ccf0b29.
+published sha-d82198f98ca4b3e79998fb02745695bfc042407f tag pinned to index digest
+sha256:cb9134059eac9cd16f1c672cb6163cad483f68d668daa190d2172b60ddc33bfb.
 
 Prerequisites: the identity lane deploys client `dbt`, its `trino` audience and
 `preferred_username=svc-dbt` claims, LDAP user `svc-dbt` in `transformers`, and

@@ -371,7 +371,7 @@ KUBECONFIG=/tmp/beluga-kubeconfig.yaml \
    -- 7-1. 로그인/정책 롤 속성
    SELECT rolname, rolcanlogin, rolinherit, rolcreaterole, rolsuper
    FROM pg_roles
-   WHERE rolname IN ('analysts','engineers','admins','transformers','maintainers',
+   WHERE rolname IN ('analysts','engineers','admins','transformers','maintainers','quality_readers',
                      'beluga-analyst','beluga-engineer','beluga-admin','beluga_admin',
                      'beluga_analyst','beluga_engineer')
    ORDER BY rolname;

@@ -50,7 +50,7 @@ tests/20-gateway-sso.sh                       # 게이트웨이가 SSO로 리다
 
 1. 볼륨이 빈 채로 돌아오게 한다(정상 노드의 새 PV). Keycloak 데이터베이스는 지우지 않는다.
 2. ArgoCD에서 `beluga-platform`을 동기화해 `openldap-init`을 다시 실행한다(`BeforeHookCreation`인 Sync 훅). 구조, 그룹, 서비스
-   계정(`svc-dbt`, `svc-maintenance`, `trino-svc`, `trino-reader`)을 없는 곳에만 추가한다.
+   계정(`svc-dbt`, `svc-maintenance`, `svc-manager-quality-reader`, `trino-svc`, `trino-reader`)을 없는 곳에만 추가한다.
    같은 동기화가 다른 신원 훅도 웨이브 순서로 다시 실행한다: 페더레이션(3), 그룹 매퍼와 롤 마이그레이션(4), 클라이언트와
    사용자(5). 그룹 매퍼가 토큰 `groups`에 `/admins`를 넣고 사용자 Job은 롤 마이그레이션을 필요로 하므로 사용자 Job만 따로
    실행하지 않는다. 그러면 Keycloak이 일반 사용자를 LDAP에 다시 쓴다.

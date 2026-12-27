@@ -52,7 +52,7 @@ database connection first: `postgres-main-rw.database.svc.cluster.local` must an
 
 1. Let the volume come back empty (new PV on a healthy node). Do not delete the Keycloak database.
 2. Run `openldap-init` again by syncing `beluga-platform` in ArgoCD (it is a Sync hook with `BeforeHookCreation`). It adds
-   the structure, groups and service accounts (`svc-dbt`, `svc-maintenance`, `trino-svc`, `trino-reader`) only where
+   the structure, groups and service accounts (`svc-dbt`, `svc-maintenance`, `svc-manager-quality-reader`, `trino-svc`, `trino-reader`) only where
    missing.
    The same sync reruns the other identity hooks in wave order: federation (3), group mapper and role migration (4),
    clients and users (5). The group mapper is what puts `/admins` into the token `groups`, and the users Job needs the

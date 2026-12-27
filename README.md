@@ -233,18 +233,19 @@ kubectl -n platform-system get secret beluga-credentials -o jsonpath='{.data.<ke
 
 ## Current status
 
-We do not hide the actual state of the repo at clone time.
+This section describes what the default branch implements, not the state of any one
+running cluster. To check a cluster, run `make test`.
 
-- **The local cluster is currently down** (`vagrant status` shows all 4 VMs as
-  `not running`). Some recent changes have not been re-verified against a live cluster.
 - **The core data platform** (Kafka/CDC -> Flink -> Iceberg -> Trino/Superset/Airflow,
   k3s + ArgoCD GitOps bootstrap) has been implemented and clean-install E2E verified.
-- **Policy compiler integration is in progress.** The compiler itself (Task 1-12) that
-  turns the declarative YAML in `policies/` into Keycloak/Rego/PostgreSQL outputs has
-  been implemented and reviewed (now in `manager/`), but the stage that
-  actually deploys and verifies those outputs against this cluster (Task 13-19 — Trino
-  LDAP group provider, policy cutover, Superset role mapping, catalog-browsing operation
-  gaps, etc.) still needs a live cluster and remains outstanding.
+- **The policy compiler's outputs are deployed.** The YAML in `policies/` is compiled by
+  `manager/` into the Trino OPA policy and the PostgreSQL roles, and Keycloak groups are
+  checked against it. Trino uses LDAP groups, OAuth2 sign-in and default-deny
+  authorization; Superset maps the same groups to its roles. `tests/14` checks the
+  compiled files for drift; `tests/07`, `tests/10` and `tests/20` check Trino
+  authorization, TLS and gateway sign-in on a live cluster.
+- What is implemented, partial or not claimed is listed in
+  [docs/IMPLEMENTATION-STATUS.md](docs/IMPLEMENTATION-STATUS.md).
 - Known limitations and defects, along with their causes and how they were resolved, are
   accumulated in [docs/mistakes-log.md](docs/mistakes-log.md) as they happen — this repo
   intentionally does not record only successes.

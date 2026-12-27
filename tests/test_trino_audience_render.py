@@ -137,7 +137,8 @@ def main():
         assert not any(line.startswith("http-server.authentication.oauth2.additional-audiences") for line in lines), name
         platform_extra = extra + (["-f", str(ROOT / "gitops/charts/beluga-platform/values-kakao.yaml")] if name == "kakao" else [])
         # Both toggle states explicitly: the chart default became true in #460, so [] alone no longer covers false.
-        for toggles in (["--set", "managerQueryHistory.enabled=false"], ["--set", "managerQueryHistory.enabled=true"]):
+        for state in ("false", "true"):
+            toggles = ["--set", f"managerQueryHistory.enabled={state}", "--set", f"managerQualityReader.enabled={state}"]
             platform = render("beluga-platform", *platform_extra, *toggles)
             realm = json.loads(document(platform, "ConfigMap", "keycloak-realm")["data"]["beluga-realm.json"])
             verify_realm(realm, name)

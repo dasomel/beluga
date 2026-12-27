@@ -9,3 +9,5 @@ roles:
   - name: transformers
   # D-MAINT-2: no inheritance; cost: explicit grants; escape hatch: reviewed policy change.
   - name: maintainers
+  # D-DQC-2 (ADR-0015): one service identity, one readable table; no inheritance in either direction.
+  - name: quality_readers

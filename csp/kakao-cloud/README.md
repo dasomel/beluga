@@ -4,7 +4,7 @@ English | [한국어](README.ko.md)
 
 Deploys the Beluga platform (k3s + Cilium + ArgoCD GitOps) on Kakao Cloud with the same
 topology as the Vagrant path: `master-1` (.10) + `worker-1..3` (.21-.23), profile 64.
-**Status: applied live once (2026-10-16); see "Live verification".** Remaining unknowns are listed in
+**Status: no Kakao cluster exists. Applied live once (2026-10-16, see "Live verification"), destroyed 2026-10-21 at the owner's request; kept as a static profile for a possible redeploy.** Remaining unknowns are listed in
 "First-apply risks".
 
 ```
@@ -35,7 +35,7 @@ nodes ──► bastion squid :3128 ──► apt / GitHub / Helm / image regist
 Prerequisites: OpenTofu >= 1.13, `ssh`, `rsync`, `python3`, a Kakao Cloud application credential.
 
 1. **Merge first.** ArgoCD tracks the default branch (`HEAD`) of `github.com/dasomel/beluga`; `values-kakao.yaml` and `csp/kakao-cloud/gitops` must be on it before step 4.
-   **Existing clusters that auto-sync `HEAD`** must run, before the CNPG Barman Cloud Plugin change (#530, D-BCP-1..4)
+   **Existing clusters that auto-sync `HEAD`** (none on Kakao now) must run, before the CNPG Barman Cloud Plugin change (#530, D-BCP-1..4)
    syncs, `bash scripts/gitops/install-barman-cloud-plugin.sh` and `bash scripts/gitops/01-argocd-bootstrap.sh --manager-db-secrets-only`
    (both idempotent; see [the runbook](../../docs/runbooks/cnpg-barman-cloud-plugin.md#existing-cluster-rollout-order)).
    Otherwise the single-replica SeaweedFS pod sticks in `CreateContainerConfigError` (its init container references the
@@ -148,7 +148,7 @@ Operational gotchas:
 - `tests/07` and `tests/10` resolve `*.${BASE_DOMAIN}` from the operator host (run them with `BASE_DOMAIN=kakao.beluga.internal` for Kakao; the default is `local.beluga.internal`). Because the two clusters now use different domains, a Vagrant entry no longer shadows Kakao; the names still have to point at the NLB public IP (or use `curl --resolve`).
 - A main route table cannot be deleted ("Deleting the main VPC Route Table is not allowed"), and making a new table `is_main = true` did not move existing subnet associations. That is why the stack sets `route_table_id` on the subnets instead. Recovery if a table was made main by hand: set the VPC default table back to main first.
 
-Manager run (2026-10-18/19, ADR-0009 ③④): `tests/20, 22, 23, 24, 25` pass on `kakao.beluga.internal`; the Manager's ArgoCD reader sees only `beluga-platform` and `beluga-data`. With a GitHub App Secret, `tests/25 --create-pr` opened, replayed and cancelled PR #302 (never merged). Test 25 needs `BASE_DOMAIN=kakao.beluga.internal` and `BELUGA_GATEWAY_IP=<NLB IP>`. Existing clusters need `01-argocd-bootstrap.sh --manager-db-secrets-only` before the sync that adds the audit DB. Clusters bootstrapped before ADR-0012 (#453/#460) also need a full `01-argocd-bootstrap.sh` re-run before syncing `managerQueryHistory.enabled: true`: it creates `keycloak-manager-query-history-secret` in `iam`/`platform-system`, without which the `keycloak-clients` Job and the new `manager-domain-api` pod cannot start.
+Manager run (2026-10-18/19, ADR-0009 ③④): `tests/20, 22, 23, 24, 25` pass on `kakao.beluga.internal`; the Manager's ArgoCD reader sees only `beluga-platform` and `beluga-data`. With a GitHub App Secret, `tests/25 --create-pr` opened, replayed and cancelled PR #302 (never merged). Test 25 needs `BASE_DOMAIN=kakao.beluga.internal` and `BELUGA_GATEWAY_IP=<NLB IP>`. Existing clusters (none on Kakao now) need `01-argocd-bootstrap.sh --manager-db-secrets-only` before the sync that adds the audit DB. Clusters bootstrapped before ADR-0012 (#453/#460) also need a full `01-argocd-bootstrap.sh` re-run before syncing `managerQueryHistory.enabled: true`: it creates `keycloak-manager-query-history-secret` in `iam`/`platform-system`, without which the `keycloak-clients` Job and the new `manager-domain-api` pod cannot start.
 
 Teardown (2026-10-21): `tofu apply -refresh-only` then `tofu destroy` removed 32 resources and left the state empty; both public IPs were released and the audit DB contents are gone.
 

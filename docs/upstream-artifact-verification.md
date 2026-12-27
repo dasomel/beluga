@@ -1593,10 +1593,10 @@ Airflow 3.4.0 `constraints-3.14.txt`; Superset 6.1.0 uses Python 3.10; both gene
 images use Python 3.14 (#757). `uv pip compile --generate-hashes --universal` records hashes
 for all published artifacts, including platform-specific wheels. The generated files
 include transitive dependencies. Superset and shop use `--no-deps` because their complete
-closures are explicitly present in the lock; Superset retains removal of SQLAlchemy,
+closures are explicitly present in the lock, except `orjson`, which Superset's lock leaves out on purpose (D-DBT-20); Superset retains removal of SQLAlchemy,
 greenlet and typing_extensions after installation. Regenerate with
 `scripts/ci/regenerate-runtime-pylocks.sh` (requires uv 0.9.11 and network access); its
-14-day `--exclude-newer` cutoff implements dependency cooling. The Airflow constraints
+14-day `--exclude-newer` cutoff implements dependency cooling (for a security fix inside that window, add `--exclude-newer-package <package>=<date>` to the affected command for that run, so only that package passes the cutoff; D4). The Airflow constraints
 file is committed alongside the source requirements for repeatability. Additional Airflow constraints pin the image's preinstalled Airflow 3.4.0 core and task SDK 1.4.0 so resolution cannot upgrade them.
 
 `make validate` runs `scripts/ci/check-runtime-pylocks.py`. It recursively inspects every rendered pod spec, including operator CRDs, covering command/args, lifecycle hooks, exec probes and ephemeral containers, and validates each value profile separately so no profile borrows another profile's ConfigMap. Installer words are allowed only in explicitly listed containers, where the canonical install line must appear exactly once as its own shell command (preceded by start, whitespace or `;&|(`, followed by end, `;`, `&&`, `||`, `|` or `)`; a redirection is not a boundary because later words still reach the installer) and no other installer word may remain in the raw, continuation-joined or quote-stripped forms. It verifies the read-only lock mount (no `subPath`/`subPathExpr`, no shadowing mount after path normalization), ConfigMap keys and byte-for-byte lock contents, and rejects requirement options other than SHA-256 hashes (short `-X` options included). This prevents accidental or unreviewed drift to unpinned installs in rendered manifests. It is not a sandbox against deliberately obfuscated commands, such as runtime-decoded scripts; the independent review gate remains responsible for that threat. Native linux/arm64 dry-run installs succeeded against all four exact chart images; live pod rollout and runtime application behavior are not verified.
@@ -1622,7 +1622,7 @@ step on mismatch. It says nothing about whether the recorded hash itself was rev
 | 20-38 | image-registry | **19 distinct container images** declared by the two charts (18 formerly tag-only repositories are now digest-pinned; the other image repositories already had digests) | kubelet pull | tag + OCI index digest | all 18 index digests resolved twice over HTTPS on 2026-12-03; etcd index digest `sha256:5c3df58a647f0eec0451ca6c8a285a5179f1a64f4d5a79dd65b696f95d152a39` confirmed | [`platform-asset-inventory.md:104`](platform-asset-inventory.md#L104), [`image-digest-baseline.yaml`](../scripts/ci/image-digest-baseline.yaml), [`check-pin-enforcement.py:40`](../scripts/ci/check-pin-enforcement.py#L40) |
 | 39-42 | pod-runtime | 4 Flink jars from `repo1.maven.org` (Kafka SQL connector 3.4.0-1.20, iceberg-flink-runtime 1.7.1, iceberg-aws-bundle 1.7.1, flink-shaded-hadoop-2-uber 2.8.3-10.0); downloaded at **two** sites **Superseded: baked into `images/flink/Dockerfile` at image build (D-UPS-14, section 0).** | `curl` + `sha256sum -c` in an initContainer and in the SQL-submit job; script runs under `set -e` / `set -eu` | exact versions in the URL | **Yes**, fail-closed (hash recorded in the chart) | [`05-flink-operator.yaml:45-56`](../gitops/charts/beluga-data/templates/05-flink-operator.yaml#L45-L56), [`14-flink-jobs.yaml:84`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L84), [`:98-108`](../gitops/charts/beluga-data/templates/14-flink-jobs.yaml#L98-L108) |
 | 43 | pod-runtime | Airflow PyPI requirements and complete transitive closure | `pip install --no-index --require-hashes -r /pylock/airflow.txt` | exact versions + universal SHA-256 lock; offline, every pin already in the pinned image | **Yes**, static contract plus native linux/arm64 dry-run; `--network none` install in the pinned image, run in CI by `make airflow-lock-offline` (D-NP-ORCH-2) | D-UPS-8; `files/pylock/airflow.txt` |
-| 44 | pod-runtime | Superset authlib, Trino, PostgreSQL driver and complete transitive closure | `uv pip install --require-hashes --no-deps --requirement /pylock/superset.txt` | exact versions + universal SHA-256 lock | **Yes**, static contract plus native linux/arm64 dry-run | D-UPS-8; `files/pylock/superset.txt` |
+| 44 | pod-runtime | Superset authlib, Trino, PostgreSQL driver and transitive closure, minus `orjson` (D-DBT-20) | `uv pip install --require-hashes --no-deps --requirement /pylock/superset.txt` | exact versions + universal SHA-256 lock | **Yes**, static contract plus native linux/arm64 dry-run | D-UPS-8; `files/pylock/superset.txt` |
 | 45 | pod-runtime | Clickstream `kafka-python-ng` and shop `psycopg2-binary` requirements | `pip install --require-hashes` from `/pylock/clickstream.txt` and `/pylock/shop.txt` | exact versions + universal SHA-256 locks | **Yes**, static contract plus native linux/arm64 dry-run | D-UPS-8; `files/pylock/{clickstream,shop}.txt` |
 | 46 | demo-build | `python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159` base image and `kafka-python-ng==2.2.2` (not deployed by the charts) **Superseded 2026-12-01, see section 0.** | `docker build` | tag / exact version, no hash | **No** | [`demo/clickstream-gen/Dockerfile:2,6`](../demo/clickstream-gen/Dockerfile#L2), [`requirements.txt`](../demo/clickstream-gen/requirements.txt) |
 
@@ -1736,15 +1736,15 @@ the whole closure listed, because pip's hash-checking mode requires pinned requi
 
 ### 3.4 Cooling and review of newly published versions
 
-- Existing precedent: Dependabot cooldown of 14 days on every entry: Actions ([`dependabot.yml:16-17`](../.github/dependabot.yml#L16-L17)), `npm` in `/manager` ([`:29-30`](../.github/dependabot.yml#L29-L30)) and the four `docker` Dockerfile directories ([`:39-40`](../.github/dependabot.yml#L39-L40), [`:56-57`](../.github/dependabot.yml#L56-L57), [`:68-69`](../.github/dependabot.yml#L68-L69), [`:80-81`](../.github/dependabot.yml#L80-L81)).
+- Existing precedent: Dependabot cooldown of 14 days on every entry: Actions ([`dependabot.yml:16-17`](../.github/dependabot.yml#L16-L17)), `npm` in `/manager` ([`:29-30`](../.github/dependabot.yml#L29-L30)), `cargo` in `/tools` ([`:38-39`](../.github/dependabot.yml#L38-L39)) and the five `docker` Dockerfile directories ([`:48-49`](../.github/dependabot.yml#L48-L49), [`:65-66`](../.github/dependabot.yml#L65-L66), [`:77-78`](../.github/dependabot.yml#L77-L78), [`:89-90`](../.github/dependabot.yml#L89-L90), [`:101-102`](../.github/dependabot.yml#L101-L102)).
   GitHub documents `cooldown` for docker, helm, maven and pip among others; it applies to **version** updates only and security
   updates bypass it; semver-specific cooldowns are not supported for docker/helm [S3].
 - **Proposed:** extend the cooling rule from the Dependabot-managed surfaces to the other version-bearing surfaces by policy: no bump to `VERSIONS.md`,
-  a Helm chart version, a lock entry or a Flink jar version within N days of upstream publication, unless it is a security fix
-  with a recorded reason. N is an **Owner decision** (no official recommendation; the repository's only number is 14 days).
+  a Helm chart version, a lock entry or a Flink jar version within N days of upstream publication. **A security fix does not
+  wait** (owner decision 2026-12-25): it fixes an advisory (GHSA/CVE) that covers the version in use, or upstream marks the release as a security fix; severity and reachability are no reason to hold it. Only the wait is waived: take the smallest bump that contains the fix, and keep the digest/checksum pin, CI and independent review. N is an **Owner decision** (no official recommendation; the repository's only number is 14 days).
   Whether Dependabot can read the repository's chart `values.yaml`/`VERSIONS.md` image references must be tested; this document
   does not claim it can.
-- **Recorded security-fix exceptions** (the reason this rule requires; the rule prescribes no other form, so each
+- **Recorded security-fix exceptions** (the record is written with the change and is not an approval step; each
   exception is recorded here and in the CHANGELOG entry of its change). N = 14 days (D4), cutoff for the v0.3.0 refresh
   2026-12-07:
   - `node:26.15.0-alpine` (**superseded on 2026-12-23** by the `26.15.1` entry below; Manager `domain-api` build and runtime, `web` build, `manager/compose.yaml` `mock-upstreams`;
@@ -1783,6 +1783,13 @@ the whole closure listed, because pip's hash-checking mode requires pinned requi
   - Built and published for `26.15.1`: Manager Images run
     [51354729915](https://github.com/dasomel/beluga/actions/runs/51354729915) on main `536a4da`. Not proven by that:
     behaviour in the cluster.
+  - `hono` 4.13.28 in `manager/` (#807, recorded 2026-12-27, D4). It was published on 2026-12-22 and merged on 2026-12-26 (UTC), four days later.
+    [4.13.26](https://github.com/honojs/hono/releases/tag/v4.13.26) fixes GHSA-fchq-xxfc-3c5m, for which Dependabot had an
+    alert open; [4.13.27](https://github.com/honojs/hono/releases/tag/v4.13.27) and
+    [4.13.28](https://github.com/honojs/hono/releases/tag/v4.13.28) contain only security fixes. `domain-api` uses
+    `validator('json')` through `@hono/zod-openapi`, but the reviews could not reproduce a validation bypass
+    (GHSA-j3r2-rrfw-mq2r) on the old version; no other affected feature was found in use. Image: Manager Images run
+    [51972246290](https://github.com/dasomel/beluga/actions/runs/51972246290) on main `08eb92b`.
 
 ### 3.5 Egress restriction in CI
 
@@ -1902,7 +1909,7 @@ release assets of any repository, as `ci.yml` dbt and `release.yml` release alre
 | D1 | Remove the two installer allow-list entries by `fetch_verified` of tagged installers plus exact-version selectors | Yes, first implementation task |
 | D2 | **Approved by owner 2026-12-19 (recommended option).** Signature verification of upstream artifacts: at bump time only, or in CI on every run | Bump time (manual), CI later. CI verification stays a separate later decision |
 | D3 | **Option A approved by owner 2026-12-19 (recommended option).** Runtime pip: option A, B or C of 3.3 | A now; B/C with the offline profile (D7 is not decided by this approval) |
-| D4 | **N = 14 days approved by owner 2026-12-19 (recommended option).** Cooling period N for non-Actions version bumps | No official number; start from the existing 14 days. The policy text and any Dependabot ecosystem additions are follow-up task 9 |
+| D4 | **N = 14 days approved by owner 2026-12-19 (recommended option). Security fixes do not wait: owner decision 2026-12-25 (3.4).** Cooling period N for non-Actions version bumps | No official number; start from the existing 14 days. The policy text and any Dependabot ecosystem additions are follow-up task 9 |
 | D5 | Egress blocking scope (release only, or all workflows) | Release and validate first |
 | D6 | Whether `|| true` after verified applies stays for CNPG/Strimzi/Flink operator | Remove unless a written reason exists |
 | D7 | Whether an offline install profile is in scope now, and who maintains the bundle | Decide with the #10 and environment-profile owners; do not start before D3 |

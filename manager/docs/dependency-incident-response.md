@@ -1,7 +1,7 @@
 # Dependency Incident Response
 
 Procedure for handling a compromised or yanked npm dependency in this component (`manager/` of the beluga monorepo; paths and commands below are relative to `manager/`): quarantine,
-rollback, offline verification, and emergency bypass. Written for issue #47's remaining
+rollback, offline verification, and security fixes inside the cooldown. Written for issue #47's remaining
 supply-chain requirements.
 
 ## What already covers most of this
@@ -53,7 +53,7 @@ When a dependency already in `package-lock.json` is flagged compromised or yanke
    resulting `integrity` hash for `<package-name>` in `package-lock.json` matches the
    last-known-good commit's hash.
 4. **Verify the fix**: `npm ci`, `npm test`, `npm audit`. Remove the `overrides` entry once
-   upstream ships a patched release past the cooldown and the audit is clean.
+   upstream ships a patched release (do not wait out the cooldown) and the audit is clean.
 
 ## Rollback reproducibility
 
@@ -81,14 +81,15 @@ Verified against this component (`manager/`, pre-import history): `npm ci --offl
 packages successfully (`0 vulnerabilities`), confirming the committed lockfile is sufficient for
 fully offline, reproducible dependency verification today.
 
-## Emergency bypass
+## Security fixes and the cooldown
 
-An urgent security patch may skip the 14-day Dependabot cooldown, but only under these
-constraints:
+A security fix does not wait for the 14-day cooldown, whether or not it is urgent (owner decision
+2026-12-25, see the root `AGENTS.md`). These constraints still apply:
 
-- Must be a **human-reviewed PR**, never auto-merged — the cooldown exists specifically to slow
-  down unreviewed adoption, so bypassing it raises (not lowers) the review bar.
-- The PR description must **link the security advisory** (GHSA/CVE) that justifies the bypass.
+- Must pass the repository's **independent review** of the exact head SHA, never merged on green CI
+  alone (owner decision 2026-12-27: a human reviewer is not required) — the cooldown exists specifically to slow
+  down unreviewed adoption, so skipping it raises (not lowers) the review bar.
+- The PR description must **link the security advisory** (GHSA/CVE) or the upstream security release notes.
 - The change must be **revertible via the rollback procedure above** — confirm before merging that
   `git checkout <pre-patch-commit> -- package.json package-lock.json && npm ci` would restore the
   prior state if the patch itself turns out to be bad.

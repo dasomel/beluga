@@ -78,3 +78,30 @@ test_only_admins_view_or_kill_other_users_queries if {
 		}
 	}
 }
+
+# ADR-0015 D-DQC-2: the Manager's quality reader reads one table and lists nothing.
+test_quality_reader_reads_only_the_dbt_audit_table if {
+	trino.allow with input as select(["quality_readers"], "gold_shop", "dbt_run_audit")
+	every target in [
+		["gold_shop", "daily_revenue"], ["silver_shop", "orders"], ["lake", "orders"], ["lake", "customers"],
+		["lake", "events_enriched"], ["gold_shop", "dbt_run_audit$snapshots"], ["information_schema", "tables"],
+	] {
+		not trino.allow with input as select(["quality_readers"], target[0], target[1])
+	}
+}
+
+test_only_the_quality_reader_role_gained_the_audit_table if {
+	every groups in [["analysts"], ["maintainers"], ["unknown"], []] {
+		not trino.allow with input as select(groups, "gold_shop", "dbt_run_audit")
+	}
+}
+
+test_quality_reader_cannot_list_write_or_see_queries if {
+	table := {"table": {"catalogName": "iceberg", "schemaName": "gold_shop", "tableName": "dbt_run_audit"}}
+	every op in ["ShowColumns", "FilterTables", "InsertIntoTable", "DeleteFromTable", "DropTable"] {
+		not trino.allow with input as {"context": {"identity": {"user": "u", "groups": ["quality_readers"]}}, "action": {"operation": op, "resource": table}}
+	}
+	every op in query_owner_ops {
+		not trino.allow with input as query_of_another_user(["quality_readers"], op)
+	}
+}

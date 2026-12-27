@@ -109,7 +109,7 @@ SE-007과 SE-012는 더는 겹치지 않습니다: `argocd` default-deny는 차�
 | 통제 | 외부(공개)와 내부(비공개) Gateway/LoadBalancer 클래스를 분리. |
 | 범위 | `platform-system/apisix-gateway`, 허용된 유일한 비-`ClusterIP` Service(`SERVICE_BASELINE`, [`check-k8s-security-baseline.py:136`](../scripts/ci/check-k8s-security-baseline.py#L136)). |
 | 근거(토폴로지) | Vagrant에서는 모든 도메인이 `/etc/hosts`를 통해서만 host-only `vmnet12` 네트워크(`192.168.77.0/24`, [`Vagrantfile:31-35`](../Vagrantfile#L31-L35), [`Vagrantfile:74`](../Vagrantfile#L74))의 단일 MetalLB VIP로 풀립니다. 분리할 공개 인터넷 노출이 없습니다. |
-| 이미 발생한 재검토 | **Kakao 프로파일은 "공개 VIP / 클라우드 모드" 트리거에 해당합니다.** 게이트웨이를 80/443 공개 IP의 NLB 뒤에 둡니다([`csp/kakao-cloud/README.md:11`](../csp/kakao-cloud/README.md#L11), [`modules/loadbalancer/main.tf:88-89`](../csp/kakao-cloud/terraform/modules/loadbalancer/main.tf#L88-L89)). 따라서 N/A 근거는 Vagrant에만 성립하며, Kakao의 분리 결정은 열려 있습니다. |
+| 이미 발생한 재검토 | **Kakao 프로파일은 "공개 VIP / 클라우드 모드" 트리거에 해당합니다.** 게이트웨이를 80/443 공개 IP의 NLB 뒤에 둡니다([`csp/kakao-cloud/README.md:11`](../csp/kakao-cloud/README.md#L11), [`modules/loadbalancer/main.tf:88-89`](../csp/kakao-cloud/terraform/modules/loadbalancer/main.tf#L88-L89)). 따라서 N/A 근거는 Vagrant에만 성립하며, Kakao의 분리 결정은 열려 있습니다. 2026-10-21 이후 Kakao 클러스터가 없어 현재 노출은 없으며, 재배포 전에 결정해야 합니다. |
 | 보완 통제 | Kakao: 노드에 공개 IP가 없고, 노드 보안 그룹은 NLB에서 오는 게이트웨이 NodePort 외에 공개 인그레스를 받지 않으며([`modules/security/main.tf`](../csp/kakao-cloud/terraform/modules/security/main.tf)), Kubernetes API는 공개되지 않습니다([`csp/kakao-cloud/README.md:61`](../csp/kakao-cloud/README.md#L61)). 두 프로파일 공통: 관리 경로의 게이트웨이 OIDC + `allowedGroups`(D-MSSO-14), APISIX 속도·본문 크기 제한(C06). |
 | 소유자 | @dasomel(#138 제안, 소유자 확인 대기). |
 | 만료 / 재검토 트리거 | 2027-03-31까지 재검토(소유자 확인 대기), 또는 공개 VIP, 클라우드 모드, host-only 네트워크 밖으로의 포트 포워드가 생기면 그보다 먼저. |

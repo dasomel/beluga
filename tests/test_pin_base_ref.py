@@ -89,7 +89,7 @@ class PinBaseRefTests(unittest.TestCase):
         steps = workflow["jobs"]["validate"]["steps"]
         checkout = next(step for step in steps if step.get("name") == "Checkout")
         self.assertEqual(checkout["with"]["fetch-depth"], 0)
-        validate = next(step for step in steps if step.get("run") == "make validate")
+        validate = next(step for step in steps if step.get("run") == "make validate-parallel")
         self.assertEqual(validate["env"]["PIN_BASE_REF"],
                          "${{ github.event_name == 'pull_request' && "
                          "github.event.pull_request.base.sha || '' }}")

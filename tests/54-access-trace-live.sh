@@ -9,7 +9,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/../scripts/common/logging.sh"
-log_info "[TEST 53] access trace across Keycloak, Trino, OPA and APISIX (read-only)..."
+log_info "[TEST 54] access trace across Keycloak, Trino, OPA and APISIX (read-only)..."
 CHECK_DIR="$(mktemp -d)"
 chmod 700 "${CHECK_DIR}"
 trap 'rm -rf "${CHECK_DIR}"' EXIT
@@ -17,4 +17,4 @@ trap 'rm -rf "${CHECK_DIR}"' EXIT
 kubectl --kubeconfig "${KUBECONFIG:-${SCRIPT_DIR}/../.kube/config}" config view --minify --flatten --raw > "${CHECK_DIR}/kubeconfig"
 export KUBECONFIG="${CHECK_DIR}/kubeconfig"
 python3 "${SCRIPT_DIR}/../scripts/ops/access_trace_live.py"
-log_success "[TEST 53] access trace complete"
+log_success "[TEST 54] access trace complete"

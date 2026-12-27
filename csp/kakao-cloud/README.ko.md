@@ -3,7 +3,7 @@
 [English](README.md) | 한국어
 
 Vagrant 경로와 같은 토폴로지(`master-1`(.10) + `worker-1..3`(.21-.23), 프로파일 64)로 Kakao Cloud 위에
-Beluga(k3s + Cilium + ArgoCD GitOps)를 배포한다. **상태: 2026-10-16 라이브 apply 1회 검증("라이브 검증" 참고).** 남은 미확인 사항은
+Beluga(k3s + Cilium + ArgoCD GitOps)를 배포한다. **상태: Kakao 클러스터는 없다. 2026-10-16 라이브 apply 1회 검증("라이브 검증" 참고) 뒤 2026-10-21 소유자 요청으로 삭제했고, 재배포에 대비한 정적 프로필로만 유지한다.** 남은 미확인 사항은
 "첫 apply 위험"에 둔다.
 
 ```
@@ -34,7 +34,7 @@ Beluga(k3s + Cilium + ArgoCD GitOps)를 배포한다. **상태: 2026-10-16 라�
 사전 조건: OpenTofu >= 1.13, `ssh`, `rsync`, `python3`, Kakao Cloud application credential.
 
 1. **먼저 머지.** ArgoCD 는 `github.com/dasomel/beluga` 기본 브랜치(`HEAD`)를 추적한다. 4단계 전에 `values-kakao.yaml` 과 `csp/kakao-cloud/gitops` 가 거기에 있어야 한다.
-   **`HEAD`를 자동 동기화하는 기존 클러스터**는 CNPG Barman Cloud Plugin 변경(#530, D-BCP-1..4)이 동기화되기 전에
+   **`HEAD`를 자동 동기화하는 기존 클러스터**(현재 Kakao에는 없음)는 CNPG Barman Cloud Plugin 변경(#530, D-BCP-1..4)이 동기화되기 전에
    `bash scripts/gitops/install-barman-cloud-plugin.sh`와 `bash scripts/gitops/01-argocd-bootstrap.sh --manager-db-secrets-only`를
    실행해야 한다(둘 다 멱등. [런북](../../docs/runbooks/cnpg-barman-cloud-plugin-ko.md) 참고). 아니면 단일 복제본 SeaweedFS 파드가
    `CreateContainerConfigError`에 머물고(init 컨테이너가 새 S3 자격 증명 키를 참조한다) 둘을 실행할 때까지 PostgreSQL WAL
@@ -145,7 +145,7 @@ D-KAKAO-12 이전 버전으로 apply 한 스택의 마이그레이션: 실제로
 - `tests/07`, `tests/10` 은 운영 호스트에서 `*.${BASE_DOMAIN}` 을 해석한다(Kakao 는 `BASE_DOMAIN=kakao.beluga.internal` 로 실행, 기본값은 `local.beluga.internal`). 두 클러스터의 도메인이 달라져 Vagrant 항목이 Kakao 를 가리지는 않지만, 이름은 NLB 공인 IP 를 가리키게 하거나 `curl --resolve` 를 써야 한다.
 - main 라우트 테이블은 삭제할 수 없고("Deleting the main VPC Route Table is not allowed"), 새 테이블을 `is_main = true` 로 만들어도 기존 서브넷 연결이 옮겨지지 않았다. 그래서 서브넷의 `route_table_id` 로 연결한다. 수동으로 main 을 바꿨다면 VPC 기본 테이블을 먼저 main 으로 되돌린다.
 
-Manager 실행(2026-10-18/19, ADR-0009 ③④): `kakao.beluga.internal`에서 `tests/20, 22, 23, 24, 25` 통과; Manager의 ArgoCD 리더는 `beluga-platform`과 `beluga-data`만 본다. GitHub App Secret을 둔 뒤 `tests/25 --create-pr`이 PR #302를 열고, 재전송하고, 취소했다(머지 안 함). 테스트 25는 `BASE_DOMAIN=kakao.beluga.internal`, `BELUGA_GATEWAY_IP=<NLB IP>`가 필요하다. 기존 클러스터는 감사 DB를 추가하는 sync 전에 `01-argocd-bootstrap.sh --manager-db-secrets-only`가 필요하다. ADR-0012(#453/#460) 이전에 부트스트랩한 클러스터는 `managerQueryHistory.enabled: true`를 동기화하기 전에 `01-argocd-bootstrap.sh`를 전체 재실행해야 한다. 이 스크립트가 `iam`/`platform-system`에 `keycloak-manager-query-history-secret`을 만들며, 없으면 `keycloak-clients` Job과 새 `manager-domain-api` 파드가 시작하지 못한다.
+Manager 실행(2026-10-18/19, ADR-0009 ③④): `kakao.beluga.internal`에서 `tests/20, 22, 23, 24, 25` 통과; Manager의 ArgoCD 리더는 `beluga-platform`과 `beluga-data`만 본다. GitHub App Secret을 둔 뒤 `tests/25 --create-pr`이 PR #302를 열고, 재전송하고, 취소했다(머지 안 함). 테스트 25는 `BASE_DOMAIN=kakao.beluga.internal`, `BELUGA_GATEWAY_IP=<NLB IP>`가 필요하다. 기존 클러스터(현재 Kakao에는 없음)는 감사 DB를 추가하는 sync 전에 `01-argocd-bootstrap.sh --manager-db-secrets-only`가 필요하다. ADR-0012(#453/#460) 이전에 부트스트랩한 클러스터는 `managerQueryHistory.enabled: true`를 동기화하기 전에 `01-argocd-bootstrap.sh`를 전체 재실행해야 한다. 이 스크립트가 `iam`/`platform-system`에 `keycloak-manager-query-history-secret`을 만들며, 없으면 `keycloak-clients` Job과 새 `manager-domain-api` 파드가 시작하지 못한다.
 
 삭제(2026-10-21): `tofu apply -refresh-only` 뒤 `tofu destroy`로 리소스 32개를 지웠고 state는 비었다. 공인 IP 둘은 반납되었고 감사 DB 내용은 사라졌다.
 

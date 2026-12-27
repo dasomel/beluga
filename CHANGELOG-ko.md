@@ -13,7 +13,22 @@
 
 ### Security
 
-- **docs/tests:** `tests/53-access-trace-live.sh`가 허용 쿼리와 거부 쿼리를 하나씩 Keycloak 로그인 이벤트부터 Trino query id, OPA 결정, 게이트웨이 요청 id까지 추적하고, 연결이 하나라도 빠지면 실패한다. 로깅·보존 문서에 이를 적고 낡은 서술을 바로잡았다(Refs #9). 오프라인 fixture는 `make validate`에서 실행되며 라이브 실행은 `46613a27`에서 Vagrant 클러스터로 통과했다.
+- **docs/tests:** `tests/54-access-trace-live.sh`가 허용 쿼리와 거부 쿼리를 하나씩 Keycloak 로그인 이벤트부터 Trino query id, OPA 결정, 게이트웨이 요청 id까지 추적하고, 연결이 하나라도 빠지면 실패한다. 로깅·보존 문서에 이를 적고 낡은 서술을 바로잡았다(Refs #9). 오프라인 fixture는 `make validate`에서 실행되며 라이브 실행은 `46613a27`에서 Vagrant 클러스터로 통과했다.
+- **analytics:** Superset이 `trino` 클라이언트와 함께 `orjson` 3.13.0을 더 이상 설치하지 않는다(#780, D-DBT-20). 열린 권고
+  4건에 수정 버전이 없으며, 클라이언트는 표준 `json` 모듈을 쓴다. 동기화 때 Superset이 한 번 재시작된다.
+- **orch:** dbt 이미지와 dbt CI 환경에서 `orjson`을 더 이상 설치하지 않는다(#780, D-DBT-20). 3.13.0에 치명적 1건
+  (GHSA-x24x-6cph-g679)을 포함해 권고 4건이 열려 있고 수정 버전이 없다. `trino` 클라이언트는 표준 `json` 모듈을 쓴다.
+  dbt와 Iceberg 유지보수 DAG는 이제 orjson 없이 빌드한 이미지(main `d82198f`)를 고정한다.
+- **manager:** domain-api 이미지를 `hono` 4.13.28(#807)이 든 main `08eb92b` 빌드로 고정했다. 4.13.26~4.13.28의 보안 수정
+  (GHSA-fchq-xxfc-3c5m 등)이 들어 있다. web 이미지는 그대로다.
+- **docs:** `manager/`의 보안 수정에는 저장소의 독립 리뷰가 필요하며, 사람 리뷰어는 더 이상 필수가 아니다(소유자 결정
+  2026-12-27).
+- **docs:** 취약점 수정은 더 이상 14일 냉각 기간을 기다리지 않는다(소유자 결정 2026-12-25, D4). 규칙은 `AGENTS.md`와
+  `docs/upstream-artifact-verification-ko.md` 3.4절에 있다. 심각도나 도달 가능성은 보류 사유가 아니며, 고정·CI·독립 리뷰는
+  그대로 적용한다. 일반 버전 상향은 14일을 유지한다. 보안 업데이트가 `cooldown`을 우회하지 않는다고 적은
+  `dependabot.yml` 주석은 틀린 내용이라 고쳤다.
+- **docs:** Kakao 클러스터가 없다는 사실(2026-10-21 삭제)을 지침에 반영했다. `csp/kakao-cloud/`와 오버레이는 정적
+  프로필로 유지하며 매니페스트와 스크립트는 바꾸지 않았다.
 - **CA 갱신 후 남는 오래된 내부 CA 신뢰를 알림과 점검으로 잡는다** (Refs #47). 기동 시 CA를 읽는 소비자(리프는 OpenLDAP)의
   컨테이너가 현재 인증서보다 오래되면 vmalert 규칙 두 개가 발생하고, 새 읽기 전용 `tests/52-ca-trust-freshness.sh`가
   `argocd-cm`을 포함한 모든 CA 사본을 cert-manager Secret과 비교한다. 갱신 후 순서는 `docs/certificate-lifecycle-ko.md` 3.2에 있다.
@@ -93,6 +108,23 @@
 
 ### Added
 
+- **manager:** 데이터 카탈로그가 테이블에 선언된 거버넌스 정보를 보여 준다: `policies/data-standards.yaml`의 담당 팀, 데이터
+  관리 팀, 민감도, 신선도 목표, 보존 기간, 컬럼 설명, 계보(Refs #81, #85, ADR-0015). 측정값이 아니라 선언된 값이라고
+  표시한다. 카탈로그 리더가 이름만 돌려줄 때 쿼리 템플릿의 컬럼 목록이 비거나 카탈로그 이름이 고정되던 문제도 고쳤다.
+  아래 이미지 고정부터 보인다.
+- **manager:** 데이터 카탈로그가 테이블의 마지막 dbt 검사 결과를 보여 줄 수 있다(Refs #81, #85, ADR-0015). "통과"는 기대한
+  모든 검사가 최근 실행에 있고 통과했을 때만이며, 그 밖에는 "실패"이거나 이유가 붙은 "확인 불가"다. 토글은
+  `managerQualityReader.enabled`이며 아래 이미지 고정부터 켜져 있다. **새 읽기 권한:** 서비스 신원 `svc-manager-quality-reader`(LDAP
+  그룹 `quality_readers`)는 `gold_shop.dbt_run_audit`만 조회할 수 있다. LDAP 항목과 OPA 규칙은 항상 배포되고, Keycloak
+  클라이언트는 토글이 켜졌을 때만 생긴다. **기존 클러스터는 Secret `keycloak-manager-quality-reader-secret`을 먼저 만들어야
+  한다**(bootstrap을 다시 실행하거나 토글을 끈다). 없으면 새 Manager 파드가 뜨지 못하고 `beluga-platform` 동기화 전체가 거기서 멈춘다.
+  `tests/53-manager-quality-reader.sh`가 권한을 라이브로 확인한다.
+- **manager:** `domain-api`와 `web`을 main `ebe35f4` 빌드로 고정했다(OCI index digest, amd64 + arm64, 실행
+  [51733189025](https://github.com/dasomel/beluga/actions/runs/51733189025)). 위 두 항목이 들어 있다. 동기화하면 두 Deployment가
+  한 번씩 롤아웃된다. 롤백은 다음 참조로 되돌리면 된다:
+  `domain-api` `sha-536a4da2b9e78f77356a4e09aca6c3661498cf51@sha256:d23f6aff9838d3bca920371c24659436e608506972cf24e992075bf3e6a7513c`,
+  `web` `sha-b4cc412334d9c9103f0df021fe950b0ffab754e3@sha256:7deff7c1cfd2151cb44b51ab26e6adebcbad343951a971d6e37be21317cb3e0f`.
+
 - **stream:** Debezium Connect 이미지 빌드가 Alpine 패키지의 SPDX 라이선스 원문과 소스 매니페스트를
   `/usr/share/licenses/beluga/`에 넣고, `docs/image-sources/`에 Ubuntu(Flink)와 Debian(dbt) 패키지의 소스 위치를
   적습니다(#777). `make validate`와 이미지 워크플로가 검사합니다. 서드파티 위치 안내이며 서면 소스 제공 약정이 아닙니다.
@@ -104,6 +136,14 @@
 
 ### Changed
 
+- **orch:** Airflow가 triggerer를 기본으로 띄우지 않는다(`airflow.triggererEnabled: false`). 제공하는 DAG는 deferrable
+  연산자를 쓰지 않는데, 두 프로세스가 메모리 요청의 두 배 이상을 쓰는 컨테이너에서 약 480MiB를 차지했다. 꺼진 상태에서
+  DAG가 defer하면 `make validate`가 실패한다. Airflow UI는 triggerer를 항상 unhealthy로
+  표시하며 이는 정상이다. 동기화하면 Airflow 파드가 한 번 재시작한다.
+- **CI `validate`가 검사를 병렬로 실행한다**. 새 `make validate-parallel`을 쓴다. 검사 목록은 여전히 `validate` 레시피
+  하나뿐이다. 실행기는 이 목록을 make에서 기록해 `VALIDATE_JOBS`개씩(기본: CPU 수, 최대 4) 동시에 돌리고, 첫 실패에서 멈추지
+  않고 모든 실패를 나열하며, 기록이 부족하면 실패한다. 이미지 핀 게이트는 바뀌지 않은 텍스트를 테스트 케이스마다 다시
+  파싱하지 않는다. 제거한 검사는 없다.
 - **stream:** 차트가 `176071fe`에서 빌드한 `beluga-debezium-connect`를 고정합니다. 이 이미지는
   `/usr/share/licenses/beluga/`에 라이선스 원문과 소스 매니페스트를 담고 있습니다(#777). jar와 Alpine 패키지는 같습니다.
   동기화하면 Connect가 한 번 재시작합니다. pin 워크플로가 고정 digest를 커밋된 파일과도 비교하고, 소스 매니페스트 게이트는

@@ -1,7 +1,7 @@
 # 의존성 인시던트 대응
 
 이 컴포넌트(beluga 모노레포의 `manager/`; 아래 경로와 명령은 `manager/` 기준)에서 손상되었거나(compromised) 회수된(yanked) npm 의존성을 처리하는 절차: 격리
-(quarantine), 롤백, 오프라인 검증, 긴급 우회(emergency bypass). issue #47의 남은 공급망
+(quarantine), 롤백, 오프라인 검증, cooldown 안의 보안 수정. issue #47의 남은 공급망
 (supply-chain) 요구사항을 위해 작성되었습니다.
 
 ## 이미 다루고 있는 부분
@@ -51,8 +51,8 @@ tooling이 아닙니다.
    그 다음 `npm install`을 실행하여 override가 적용된 lockfile을 재생성하고, 결과
    `package-lock.json`의 `<package-name>` `integrity` hash가 last-known-good 커밋의
    hash와 일치하는지 확인합니다.
-4. **수정 사항을 검증합니다**: `npm ci`, `npm test`, `npm audit`. upstream이 cooldown을
-   지난 패치된 릴리스를 배포하고 audit이 clean해지면 `overrides` 항목을 제거합니다.
+4. **수정 사항을 검증합니다**: `npm ci`, `npm test`, `npm audit`. upstream이 패치된
+   릴리스를 배포하고(cooldown을 기다리지 않음) audit이 clean해지면 `overrides` 항목을 제거합니다.
 
 ## 롤백 재현성
 
@@ -81,15 +81,16 @@ npm ci --offline  # 네트워크 없이 전적으로 캐시에서 재설치합�
 성공적으로 재설치했으며(`0 vulnerabilities`), 커밋된 lockfile이 오늘 기준 완전히 오프라인
 상태에서 재현 가능한 의존성 검증에 충분함을 확인했습니다.
 
-## 긴급 우회(Emergency bypass)
+## 보안 수정과 cooldown
 
-긴급 보안 패치는 14일 Dependabot cooldown을 건너뛸 수 있지만, 다음 제약 조건 하에서만
-가능합니다:
+보안 수정은 긴급 여부와 관계없이 14일 cooldown을 기다리지 않습니다(소유자 결정 2026-12-25, 루트
+`AGENTS.md` 참고). 다음 제약 조건은 그대로 적용됩니다:
 
-- **human-reviewed PR**이어야 하며, 절대 auto-merge되어서는 안 됩니다 — cooldown은 검토되지
+- 정확한 head SHA에 대한 저장소의 **독립 리뷰**를 통과해야 하며, CI 통과만으로 merge하지
+  않습니다(소유자 결정 2026-12-27: 사람 리뷰어는 필수가 아님) — cooldown은 검토되지
   않은 채택을 늦추기 위해 존재하므로, 이를 우회하는 것은 오히려 review bar를 낮추는 것이
   아니라 높이는 것입니다.
-- PR 설명에는 우회를 정당화하는 **보안 권고(GHSA/CVE)를 링크**해야 합니다.
+- PR 설명에는 **보안 권고(GHSA/CVE)** 또는 업스트림 보안 릴리스 노트를 링크해야 합니다.
 - 변경 사항은 **위의 롤백 절차로 되돌릴 수 있어야** 합니다 — 패치 자체가 문제가 있는 것으로
   판명될 경우 `git checkout <pre-patch-commit> -- package.json package-lock.json && npm ci`가
   이전 상태를 복원할 수 있음을 merge 전에 확인합니다.

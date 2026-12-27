@@ -39,3 +39,18 @@ export function formatPercent(
 ): string {
   return formatNumber(value, locale, { style: 'percent', ...options });
 }
+
+const DURATION_UNITS = ['year', 'month', 'week', 'day', 'hour', 'minute', 'second'] as const;
+
+// ISO-8601 duration subset accepted by policies/data-standards.yaml; other text is returned unchanged.
+export function formatDuration(value: string, locale: Locale = 'en-US'): string {
+  const match =
+    /^P(?=.)(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?(?:T(?=.)(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/.exec(value);
+  if (!match) return value;
+  return DURATION_UNITS.flatMap((unit, index) => {
+    const amount = match[index + 1];
+    return amount === undefined
+      ? []
+      : [formatNumber(Number(amount), locale, { style: 'unit', unit, unitDisplay: 'long' })];
+  }).join(' ');
+}

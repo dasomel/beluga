@@ -8,7 +8,14 @@ LABEL org.opencontainers.image.source="https://github.com/dasomel/beluga" \
   org.opencontainers.image.licenses="Apache-2.0"
 
 COPY images/dbt/requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements.txt \
+# D-DBT-20: the lock is the full closure minus orjson (#780: open advisories, no fixed release); the
+# trino client falls back to stdlib json. pip check must report exactly that one gap, nothing else.
+RUN pip install --no-cache-dir --require-hashes --no-deps -r /tmp/requirements.txt \
+  && { pip check > /tmp/pip-check.txt || true; } \
+  && grep -q ' requires orjson, which is not installed\.$' /tmp/pip-check.txt \
+  && ! grep -v ' requires orjson, which is not installed\.$' /tmp/pip-check.txt \
+  && ! python -c 'import orjson' 2>/dev/null \
+  && rm /tmp/pip-check.txt \
   && useradd --create-home --user-group --uid 10001 dbt \
   && install -d -o dbt -g dbt /opt/beluga/dbt
 

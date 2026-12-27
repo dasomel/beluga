@@ -4,7 +4,7 @@ This guide summarizes the Beluga data platform's service access URLs, DNS config
 
 > **For the Vagrant local environment**: All services are accessed consistently through `*.local.beluga.internal` domains on **port 80**, based on the APISIX gateway + MetalLB LoadBalancer.
 
-> **Kakao Cloud deployment**: the IPs/ports in this guide (192.168.77.x, MetalLB) are for Vagrant. On Kakao Cloud the NLB public IP is the gateway entry point — see [csp/kakao-cloud/README.md](../csp/kakao-cloud/README.md).
+> **Kakao Cloud deployment** (no cluster exists now; for a redeploy): the IPs/ports in this guide (192.168.77.x, MetalLB) are for Vagrant. On Kakao Cloud the NLB public IP is the gateway entry point — see [csp/kakao-cloud/README.md](../csp/kakao-cloud/README.md).
 
 > **Colima single node**: use the [Colima guide](colima-single-node.md) for the host API tunnel, gateway relays and live tests.
 
@@ -336,7 +336,8 @@ if rollout checks must come first).
 [ADR-0010](adr/0010-manager-lakekeeper-read-identity.md): confidential service client
 `manager-catalog-reader` maps to `oidc~svc-manager-catalog-reader`, warehouse `lake`,
 `describe` only. No LDAP membership or shared Secret. All authenticated Manager users
-see names/counts; no data, columns or storage locations. `managerCatalogReader.enabled`
+see names/counts; the reader gets no data, live columns or storage locations (declared column names and
+descriptions come from Git, ADR-0015 D-DQC-1). `managerCatalogReader.enabled`
 must be set together in both charts (default true in both charts since the Manager image pin ea27200, D-MCAT-7). Sources: keycloak.yaml,
 keycloak-clients.yaml, lakekeeper-bootstrap, manager.yaml and lakekeeper-ingress.
 Bootstrap master key `client-secret-manager-catalog-reader` supplies only dedicated
@@ -358,3 +359,10 @@ supplies only dedicated `keycloak-manager-query-history-secret/manager-query-his
 iam/platform-system. Rotate via authorized bootstrap, Keycloak sync and Manager restart; never print secrets.
 Setting the toggle false removes the wiring but leaves the (grant-less) Keycloak client in an existing realm;
 delete it on an authorized retirement.
+
+## Manager quality reader (ADR-0015)
+
+`manager-quality-reader` / `svc-manager-quality-reader` reads only `gold_shop.dbt_run_audit` through Trino for the test
+results in the Manager catalog. Toggle `managerQualityReader.enabled` (beluga-platform); Secret
+`keycloak-manager-quality-reader-secret` from the bootstrap. Details and live check:
+[privileged access inventory](privileged-access-inventory.md#manager-quality-reader-adr-0015).

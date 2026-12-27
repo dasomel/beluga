@@ -118,7 +118,7 @@ EXPECTED_BELUGA = {
 }
 
 
-def render(chart, profile="default", query_history=False):
+def render(chart, profile="default", manager_readers=False):
     command = ["helm", "template", str(ROOT / "gitops/charts" / chart)]
     if profile != "default":
         command += ["-f", str(ROOT / "gitops/values/sso.yaml"), "-f", str(ROOT / "gitops/values/profile-full.yaml")]
@@ -126,8 +126,8 @@ def render(chart, profile="default", query_history=False):
         if chart == "beluga-platform":
             command += ["-f", str(ROOT / "gitops/charts/beluga-platform/values-kakao.yaml")]
         command += ["-f", str(ROOT / "gitops/values/domain-kakao.yaml")]
-    if query_history:
-        command += ["--set", "managerQueryHistory.enabled=true"]
+    if manager_readers:
+        command += ["--set", "managerQueryHistory.enabled=true", "--set", "managerQualityReader.enabled=true"]
     out = subprocess.run(command, check=True, capture_output=True, text=True).stdout
     return [d for d in yaml.safe_load_all(out) if d]
 

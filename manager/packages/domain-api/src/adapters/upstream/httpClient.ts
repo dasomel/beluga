@@ -1,4 +1,5 @@
-// Minimal read-only JSON-over-HTTP client for upstream adapters. GET only (no method parameter),
+// Minimal read-only JSON-over-HTTP client for upstream adapters. GET only (no method parameter), except
+// `postText`, which exists for Trino's statement protocol (D-DQC-2) and is called with constant SQL only;
 // bounded time and size, redirects refused (a redirect could carry the bearer token to another host),
 // every failure classified into UpstreamError. Nothing here logs.
 import { UpstreamError } from "./errors.js";
@@ -80,6 +81,15 @@ export class UpstreamHttpClient {
   // `path` is appended to the base path; `query` values are URL-encoded here. `deadlineAt` (epoch ms)
   // bounds a multi-call operation: the per-call timeout is min(timeoutMs, remaining).
   async getJson(path: string, query?: Readonly<Record<string, string | undefined>>, deadlineAt?: number): Promise<unknown> {
+    return this.request(path, query, deadlineAt);
+  }
+
+  async postText(path: string, body: string, deadlineAt?: number): Promise<unknown> {
+    return this.request(path, undefined, deadlineAt, body);
+  }
+
+  private async request(path: string, query: Readonly<Record<string, string | undefined>> | undefined,
+    deadlineAt: number | undefined, body?: string): Promise<unknown> {
     const { upstream } = this.options;
     const budget = deadlineAt === undefined ? this.timeoutMs : Math.min(this.timeoutMs, deadlineAt - Date.now());
     if (budget <= 0) throw new UpstreamError("timeout", upstream);
@@ -104,18 +114,20 @@ export class UpstreamHttpClient {
     const started = Date.now();
     await this.acquire(budget);
     try {
-      return await this.send(url, headers, Math.max(1, budget - (Date.now() - started)));
+      return await this.send(url, headers, Math.max(1, budget - (Date.now() - started)), body);
     } finally {
       this.release();
     }
   }
 
-  private async send(url: URL, headers: Record<string, string>, budgetMs: number): Promise<unknown> {
+  private async send(url: URL, headers: Record<string, string>, budgetMs: number, body?: string): Promise<unknown> {
     const { upstream } = this.options;
     const signal = AbortSignal.timeout(budgetMs);
     let response: Response;
     try {
-      response = await this.fetchImpl(url, { method: "GET", headers, redirect: "error", signal });
+      response = await this.fetchImpl(url, {
+        ...(body === undefined ? { method: "GET" } : { method: "POST", body }), headers, redirect: "error", signal,
+      });
     } catch (error) {
       throw new UpstreamError(isAbort(error) ? "timeout" : "unreachable", upstream);
     }

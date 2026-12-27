@@ -116,6 +116,9 @@ kubectl -n platform-system get secret keycloak-manager-catalog-reader-secret -o 
 run_curl -f --data-urlencode "client_secret@${TMP_DIR}/reader.secret" \
   -d client_id=manager-catalog-reader -d grant_type=client_credentials -d scope=openid \
   "https://sso.${BASE_DOMAIN}/realms/beluga/protocol/openid-connect/token" > "${TMP_DIR}/token.json"
+QUALITY_ENABLED="$(kubectl -n platform-system get deployment manager-domain-api \
+  -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="BELUGA_DBT_QUALITY_ENABLED")].value}')"
+export QUALITY_ENABLED
 CHECK_DIR="${TMP_DIR}" python3 - <<'PYCODE'
 import json
 import os
@@ -184,6 +187,18 @@ for kind, total in [('schema', namespaces), ('table', tables)]:
     assert overview['meta']['total'] == total, (kind, overview['meta']['total'], total)
     assert all(not any(key in row for key in ('columns', 'location', 'properties', 'storage-credentials')) for row in overview['data'])
     print(f'PASS: authenticated non-admin Manager {kind} count = direct catalog {total}')
+# ADR-0015: what a signed-in user sees on a tested table. `quality` is absent only while its reader is off.
+code, detail = request('manager', '/api/v1/data-assets/asset-table-iceberg.silver_shop.orders')
+assert code == 200, code
+assert detail['governance']['basis'] == 'declared' and detail['governance']['columns'], detail
+if os.environ['QUALITY_ENABLED'] == 'true':
+    quality = detail['quality']
+    assert quality['basis'] == 'measured' and quality.get('reason') not in ('source_unavailable', 'no_tests'), quality
+    assert quality['tests'] and quality['runStartedAt'], quality
+    print(f"PASS: table detail shows governance and quality ({quality['state']}, {len(quality['tests'])} tests)")
+else:
+    assert 'quality' not in detail, detail
+    print('PASS: table detail shows governance; the quality reader is off')
 # D-MCAT-7: a unique attempted name avoids collision masking an overprivileged identity.
 # Cost: erroneous grants could create an empty namespace; escape hatch: authorized cleanup of reported name.
 name = 'manager_reader_denial_' + uuid.uuid4().hex

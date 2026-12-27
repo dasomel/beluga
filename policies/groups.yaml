@@ -9,3 +9,5 @@ groups:
     roles: [transformers]
   - name: maintainers
     roles: [maintainers]
+  - name: quality_readers
+    roles: [quality_readers]

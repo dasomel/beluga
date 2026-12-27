@@ -35,6 +35,12 @@ BEGIN
 END $$;
 DO $$
 BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'quality_readers') THEN
+    CREATE ROLE quality_readers WITH NOLOGIN INHERIT;
+  END IF;
+END $$;
+DO $$
+BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'transformers') THEN
     CREATE ROLE transformers WITH NOLOGIN INHERIT;
   END IF;
