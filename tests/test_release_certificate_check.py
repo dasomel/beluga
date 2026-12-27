@@ -4,6 +4,7 @@
 import contextlib
 import datetime as dt
 import io
+import json
 import os
 from pathlib import Path
 import sys
@@ -70,10 +71,30 @@ class CertificateCheckTests(unittest.TestCase):
         self.assertEqual(self.go(trust_rc=1)[0], 1)
         self.assertIs(cc.main.__defaults__[1], cc.ca_trust_freshness.main)
 
+    def test_any_nonzero_ca_check_result_is_a_failure(self):
+        for trust_rc in (2, 127, -9):
+            self.assertEqual(self.go(trust_rc=trust_rc)[0], 1)
+
+    def test_window_comes_from_the_rules_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            rules = Path(directory) / "certificates.yml"
+            rules.write_text(cc.RULES.read_text().replace(f"- time() < {WINDOW}", f"- time() < {90 * 24 * 3600}"))
+            rc, out = self.go(rules=rules)  # healthy() has 60 days left
+            self.assertEqual(rc, 1, out)
+            self.assertIn(f"within {90 * 24 * 3600}s", out)
+
+    def test_default_clock_is_the_real_time(self):
+        real = dt.datetime.now(dt.timezone.utc)
+        for offset, expected in ((dt.timedelta(days=60), 0), (dt.timedelta(minutes=-5), 1)):
+            items = [certificate(name, real + offset) for name in cc.REQUIRED]
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cc.main(certificates=lambda: items, trust=lambda: 0), expected)
+
     def test_kubectl_failures_are_unverifiable(self):
         with tempfile.TemporaryDirectory() as directory:
             stub = Path(directory) / "kubectl"
-            for body in ("exit 1", "echo not-json", "echo '{}'", "echo '{\"items\": []}'"):
+            healthy_then_fail = f"echo '{json.dumps({'items': healthy()})}'; exit 1"
+            for body in ("exit 1", healthy_then_fail, "echo not-json", "echo '{}'", "echo '{\"items\": []}'"):
                 stub.write_text(f"#!/bin/sh\n{body}\n")
                 stub.chmod(0o755)
                 with self.subTest(body=body), mock.patch.dict(os.environ, {"KUBECTL": str(stub)}):

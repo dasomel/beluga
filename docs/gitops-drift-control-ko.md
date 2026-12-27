@@ -86,7 +86,7 @@
 | G4 | **범위 한계.** RBAC, NetworkPolicy, Service 노출, ConfigMap/Secret 내용은 `drift-live` 커버리지 밖이다(2.2). 라이브 워크로드 42개 중 28개가 건너뛰어지며, 모든 오퍼레이터와 ArgoCD, 부트스트랩 스크립트가 설치한 기본 add-on이 여기에 포함된다(L4). **부분 해소(#39 슬라이스):** GitOps 관리 네임스페이스의 Service/NetworkPolicy/Role/RoleBinding 존재를 검사한다(2.2). 남은 것: Argo sync 상태를 넘는 이들의 내용(포트/타입, 정책 규칙, 롤 규칙, 바인딩 subject)과 부트스트랩 설치 객체의 내용, ClusterRole/ClusterRoleBinding, ConfigMap/Secret 내용, 건너뛴 워크로드 | 이슈가 바로 이것들을 명시한다(Helm values, 매니페스트, RBAC, NetworkPolicy, 서비스 노출, 핵심 런타임 설정) |
 | G5 | **생성 상태는 부분적으로만 구분된다.** 자격 증명과 파생 Secret은 설계상 비교하지 않는다. `expected`는 예약만 되어 있고 내보내지 않았으므로, 검사하지 않는 종류의 생성 변경과 비인가 변경을 구분하지 못했다. **부분 해소(#39 슬라이스):** `untracked` 검사가 컨트롤러/소유자가 생성한 객체에 `expected`를 내보낸다(2.2). 남은 것: 문서화된 예외 목록(파생 Secret, Certificate, API 서버 기본값)과 `untracked` 검사 밖 종류에 대한 `expected`. ownerReference는 신뢰하며, 소유자가 Argo 추적 대상이 아니면 존재를 검증하지 않는다 | 기준 3 |
 | G6 | **조정 / break-glass 절차가 없다.** 비인가 드리프트를 알림만 할지, `selfHeal`(이미 켜져 있음)로 복구할지, 기록된 예외가 필요한지 정해지지 않았다. 일시 중지 명령은 이제 [네트워크 정책 런북](runbooks/database-network-policy-ko.md)에 문서화되어 있지만(`beluga-root`를 먼저 끄고 하위 앱을 끈다) 전반적인 결정은 아직 열려 있다. **변경(#39 T7 슬라이스):** `drift-live`가 이제 일시 중지되거나 약화된 자동 sync(`syncpolicy`, 2.2)를 `unauthorized`로 보고하므로, 복원하지 않은 일시 중지는 다음 실행에서 드러난다. **부분 해결(#39 T6 슬라이스):** break-glass 절차와 기록 양식은 [break-glass 런북](runbooks/gitops-break-glass-ko.md)이며 2026-12-20 랩에서 모의 실행했다(일시 중지, 변경, 복원, 필드 매니저 정리, 깨끗한 `drift-live`). Git 커밋 단계, `beluga-data`, `argocd app set`은 실행하지 않았고, 승인자/최대 기간(D2)과 집행 방식(D1)은 아직 열려 있다 | 기준 4 |
-| G7 | **릴리스 사전 점검은 클러스터가 아니라 Git만 다룬다.** 정적 게이트는 Git의 금지된 변경을 막지만, 프로모션 전후에 클러스터를 릴리스와 비교하는 것은 없다. **부분 해소(#39 T7 슬라이스):** `make release-preflight RELEASE_REV=<sha>`(4.5)가 정확히 그 트리에서 `make validate`를 실행한 뒤 `drift-live`로 클러스터를 그 커밋과 비교한다. 프로모션 전에는 현재 배포된 SHA로, 프로모션과 ArgoCD 동기화 후에는 릴리스 SHA로 실행한다. 남은 것: 수동 실행이며(스케줄러 없음, 클러스터에 닿는 CI 잡 없음) `drift-live` 범위(2.2)만 다룬다 | 이슈의 마지막 요구 사항 |
+| G7 | **릴리스 사전 점검은 클러스터가 아니라 Git만 다룬다.** 정적 게이트는 Git의 금지된 변경을 막지만, 프로모션 전후에 클러스터를 릴리스와 비교하는 것은 없다. **부분 해소(#39 T7 슬라이스):** `make release-preflight RELEASE_REV=<sha>`(4.5)가 정확히 그 트리에서 `make validate`를 실행한 뒤 `drift-live`로 클러스터를 그 커밋과 비교한다. 프로모션 전에는 현재 배포된 SHA로, 프로모션과 ArgoCD 동기화 후에는 릴리스 SHA로 실행한다. 남은 것: 수동 실행이며(스케줄러 없음, 클러스터에 닿는 CI 잡 없음) 인증서와 CA 신뢰 검사(#47, 4.5의 8단계) 외에는 `drift-live` 범위(2.2)만 다룬다 | 이슈의 마지막 요구 사항 |
 | G8 | **오퍼레이터와 부트스트랩이 설치한 컴포넌트는 GitOps 밖에 있다**([업그레이드 절차](upgrade-rollback-procedures-ko.md) 2.1 참고). 이들의 드리프트는 ArgoCD로는 전혀 탐지할 수 없다 | "권위 있는 소스"의 범위 |
 
 ---
@@ -153,11 +153,13 @@
    `--skip-if-unreachable`은 절대 넘기지 않으며 래퍼는 추가 인자를 받지 않는다. drift 종료 코드 1이고 읽을 수 있는 보고서가
    `unauthorized > 0`이면 종료 코드 1(비인가 드리프트). 종료 코드 1인데 읽을 수 있는 보고서가 없거나 보고서가 `unauthorized: 0`이면
    종료 코드 2(드리프트 판정 아님). 2 또는 그 밖의 0이 아닌 값은 종료 코드 2(클러스터/리비전 검증 불가, 사전 점검 통과 아님).
-7. 보고서가 `untracked_checked: true`, `RELEASE_REV`, `unauthorized: 0`을 담아야 한다. 아니면 종료 코드 2. 통과하면
-   `PREFLIGHT PASS <sha>`와 증적·메타 경로를 출력하고 종료 코드 0.
+7. 보고서가 `untracked_checked: true`, `RELEASE_REV`, `unauthorized: 0`을 담아야 한다. 아니면 종료 코드 2.
+8. [`certificate_check.py`](../scripts/release/certificate_check.py)(#47, `kubectl get`만 사용. 범위는
+   [인증서 수명주기](certificate-lifecycle-ko.md) 3.3): 인증서 또는 CA 신뢰 문제는 종료 코드 1, 그 밖의 0이 아닌 결과는 종료
+   코드 2. 통과하면 `PREFLIGHT PASS <sha>`와 증적·메타 경로를 출력하고 종료 코드 0.
 
 6단계가 실행된 뒤에는 drift 보고서 옆에 사이드카 `<evidence>.meta.json`을 쓰고 출력한다: `release_rev`, `kubeconfig`,
-`context`, `server`, UTC 타임스탬프(시작, drift 시작, 종료), validate 결과, drift 종료 코드, 사전 점검 종료 코드와 결과. 기본 증적
+`context`, `server`, UTC 타임스탬프(시작, drift 시작, 종료), validate 결과, drift 종료 코드, `certificate_check_exit`(8단계를 실행하지 않았으면 null), 사전 점검 종료 코드와 결과. 기본 증적
 디렉터리 `dist/preflight/`는 gitignore 대상이다(`dist/`). 보존은 여전히 수동이다(4.4). `make`를 거치면 모든 실패가 make의 종료
 코드 2가 되며, 스크립트 자체의 코드는 출력된다(`PREFLIGHT FAIL (exit N)`). 금지된 변경 규칙은 정적 게이트에 두고, 라이브에만
 존재하는 속성이 있을 때만 규칙을 추가한다. 첫 규칙이 `syncpolicy`(2.2), 즉 Application의 automated prune/selfHeal 비활성화이다.
@@ -201,7 +203,7 @@
 | T4 | sync 상태 변경 시 ArgoCD notification | 수동 수정이 알림 기록을 남김 |
 | T5 | 커버리지 확장: NetworkPolicy, Service, RoleBinding. **상태: 부분 구현(#39 슬라이스):** Argo 추적 리소스가 있는 네임스페이스의 추적되지 않는 Service/NetworkPolicy/Role/RoleBinding 존재 검사와 검토된 부트스트랩 기준선 `scripts/ops/drift-untracked-baseline.yaml`. 내용 비교(Service 타입/포트, 정책 규칙, 바인딩 subject)와 ClusterRoleBinding은 아직 아니다 | 종류별 단위 테스트가 `tests/test_live_drift.py`에 있다(오프라인). 라이브 실행에서 비인가 0은 여기서 **not verified live** |
 | T6 | break-glass 런북(문서화된 ArgoCD 일시 중지 명령을 확인한 후). **상태: 구현됨(#39 슬라이스):** 기록 양식과 검증된 `kubectl` 일시 중지/복원/필드 매니저 명령을 담은 [`runbooks/gitops-break-glass-ko.md`](runbooks/gitops-break-glass-ko.md). 승인자/기간은 여전히 D2(**Proposed** 기본값 명시) | 런북에 모의 실행 기록(라이브 클러스터, 2026-12-20: 일시 중지, Git 밖 변경이 240초 유지, 복원이 되돌림, `drift-live` PASS). 실행하지 않음: Git 커밋 단계, `beluga-data`, `argocd app set` |
-| T7 | 릴리스 사전 점검 래퍼(`validate` + `drift-live`). **상태: 구현됨(#39 슬라이스):** `make release-preflight RELEASE_REV=<sha>`(4.5: 프로모션 전에는 배포된 SHA, 프로모션과 동기화 후에는 릴리스 SHA. `KUBECONFIG` 필수, 클러스터 식별 정보를 `.meta.json` 사이드카에 기록)와 `drift-live`의 라이브 전용 `syncpolicy` 규칙 | 종료 코드 1/2에서 실패: `tests/test_release_preflight.py`가 오프라인으로 검증(가짜 git/validate/drift). 라이브 실행은 여기서 **not verified live** |
+| T7 | 릴리스 사전 점검 래퍼(`validate` + `drift-live`, 그리고 #47의 인증서 검사). **상태: 구현됨(#39 슬라이스):** `make release-preflight RELEASE_REV=<sha>`(4.5: 프로모션 전에는 배포된 SHA, 프로모션과 동기화 후에는 릴리스 SHA. `KUBECONFIG` 필수, 클러스터 식별 정보를 `.meta.json` 사이드카에 기록)와 `drift-live`의 라이브 전용 `syncpolicy` 규칙 | 종료 코드 1/2에서 실패: `tests/test_release_preflight.py`가 오프라인으로 검증(가짜 git/validate/drift). 라이브 실행은 여기서 **not verified live** |
 
 ---
 

@@ -87,7 +87,7 @@ block PR merge, but release.yml does not re-run them, so they are not release-cr
    release.yml `gate` job together with the SAST result). Any failure blocks the tag release.
 2. **`make release-preflight RELEASE_REV=<sha>`**: run it on the deployed SHA before promotion,
    then on the release SHA after ArgoCD has synced. It runs `make validate` on a clean tree at
-   that SHA and checks live drift with no skip. Keep `dist/preflight/*.json` and its
+   that SHA, checks live drift with no skip, then certificates and CA trust (#47). Keep `dist/preflight/*.json` and its
    `.meta.json`.
 3. **`make acceptance-report RELEASE_REV=<sha> [PREFLIGHT_META=<preflight .meta.json>]`** on the
    synced cluster ([`scripts/release/acceptance_run.py`](../scripts/release/acceptance_run.py)). It

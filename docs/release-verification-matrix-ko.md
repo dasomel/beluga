@@ -85,7 +85,7 @@ python3 scripts/ci/check-release-verification-matrix.py --render --lang ko  # �
    결과와 함께 다시 실행한다. 하나라도 실패하면 태그 릴리스가 막힌다.
 2. **`make release-preflight RELEASE_REV=<sha>`**: 프로모션 전에는 배포된 SHA에서, ArgoCD
    동기화 후에는 릴리스 SHA에서 실행한다. 그 SHA의 깨끗한 트리에서 `make validate`를 돌리고,
-   건너뛰기 없이 라이브 드리프트를 점검한다. `dist/preflight/*.json`과 `.meta.json`을 보관한다.
+   건너뛰기 없이 라이브 드리프트를 점검한 뒤 인증서와 CA 신뢰를 점검한다(#47). `dist/preflight/*.json`과 `.meta.json`을 보관한다.
 3. **동기화된 클러스터에서 `make acceptance-report RELEASE_REV=<sha> [PREFLIGHT_META=<preflight .meta.json>]`**
    ([`scripts/release/acceptance_run.py`](../scripts/release/acceptance_run.py)). 사전 조건은
    preflight와 같다(40자리 SHA, `KUBECONFIG` 설정, `HEAD == RELEASE_REV`인 깨끗한 트리). 하나라도

@@ -107,15 +107,26 @@ class CaTrustFreshnessTest(unittest.TestCase):
                                                 if ns == namespace and w != 'openmetadata'])
         return state
 
-    def run_check(self, state):
+    def run_check(self, state, kubectl=None):
         state_file, log = self.tmp / 'state.json', self.tmp / 'calls.log'
         state_file.write_text(json.dumps(state))
         log.write_text('')
         env = {**os.environ, 'PATH': f'{self.tmp}{os.pathsep}{os.environ["PATH"]}', 'STUB_STATE': str(state_file),
                'STUB_LOG': str(log), 'KUBECONFIG': os.devnull}
+        env.pop('KUBECTL', None)  # an operator's KUBECTL must not replace the stub
+        if kubectl:
+            env['KUBECTL'] = kubectl
         result = subprocess.run(['bash', str(SCRIPT)], env=env, capture_output=True, text=True, timeout=120)
         self.calls = log.read_text()
         return result.returncode, result.stdout + result.stderr
+
+    def test_kubectl_env_is_honoured(self):
+        other, marker = self.tmp / 'other-kubectl', self.tmp / 'other.log'
+        other.write_text(f'#!/bin/sh\necho used >> "{marker}"\nexec "{self.tmp / "kubectl"}" "$@"\n')
+        other.chmod(0o755)
+        code, output = self.run_check(self.state(), kubectl=str(other))
+        self.assertEqual(code, 0, output)
+        self.assertTrue(marker.exists(), 'the script did not run $KUBECTL')
 
     def fingerprint(self, pem):
         out = subprocess.run(['openssl', 'x509', '-noout', '-fingerprint', '-sha256'], input=pem, check=True,

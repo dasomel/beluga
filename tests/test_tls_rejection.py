@@ -19,6 +19,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 
@@ -128,11 +129,17 @@ def serving(directory, name):
 
 
 # Each client returns "OK" or the reason it refused the server.
+# Substrings of curl's stderr (the OpenSSL/LibreSSL verify strings and curl's own hostname message).
+CURL_REASONS = ("certificate has expired", "no alternative certificate subject name matches",
+                "unable to get local issuer certificate")
 def curl(port, ca, *extra):
     result = subprocess.run(["curl", "-sS", "--noproxy", "*", "--max-time", "10", "--resolve",
                              f"localhost:{port}:127.0.0.1", "--cacert", str(ca), "-o", os.devnull, *extra,
                              f"https://localhost:{port}/"], capture_output=True, text=True, timeout=30)
-    return "OK" if result.returncode == 0 else f"curl {result.returncode}"
+    if result.returncode == 0:
+        return "OK"
+    reason = next((r for r in CURL_REASONS if r in result.stderr), result.stderr.strip())
+    return f"curl {result.returncode}: {reason}"
 
 
 def refusal(call):
@@ -170,11 +177,11 @@ CLIENTS = {"curl": curl, "live_checks": live_check_client, "api_extract": api_ex
 # Server certificate -> what each client must answer. Exact reasons, so a dead or broken listener cannot pass.
 EXPECTED = {
     "good": {"curl": {"OK"}, "live_checks": {"OK"}, "api_extract": {"OK"}, "node": {"OK"}},
-    "expired": {"curl": {"curl 60"}, "live_checks": {"verify 10"}, "api_extract": {"verify 10"},
+    "expired": {"curl": {"curl 60: certificate has expired"}, "live_checks": {"verify 10"}, "api_extract": {"verify 10"},
                 "node": {"CERT_HAS_EXPIRED"}},
-    "wrong-hostname": {"curl": {"curl 60"}, "live_checks": {"verify 62"}, "api_extract": {"verify 62"},
+    "wrong-hostname": {"curl": {"curl 60: no alternative certificate subject name matches"}, "live_checks": {"verify 62"}, "api_extract": {"verify 62"},
                        "node": {"ERR_TLS_CERT_ALTNAME_INVALID"}},
-    "untrusted-ca": {"curl": {"curl 60"},
+    "untrusted-ca": {"curl": {"curl 60: unable to get local issuer certificate"},
                      "live_checks": {"verify 19", "verify 20", "verify 21"},
                      "api_extract": {"verify 19", "verify 20", "verify 21"},
                      "node": {"UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
@@ -185,6 +192,12 @@ EXPECTED = {
 class TlsRejectionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        environment = mock.patch.dict(os.environ)  # restored after the class
+        environment.start()
+        cls.addClassCleanup(environment.stop)
+        for name in [k for k in os.environ if k.lower().endswith("_proxy")]:
+            del os.environ[name]
+        os.environ["no_proxy"] = os.environ["NO_PROXY"] = "*"  # also skips the macOS system proxy
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cls.directory = Path(temp.name)
