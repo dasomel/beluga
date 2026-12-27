@@ -173,8 +173,8 @@ JobManager 파드는 Flink를 시작하기 전에 init 컨테이너(`ha-handle-g
 
 ### 한계
 
-- `no checkpoint handles to check (N ConfigMaps listed, M job references)`는 새 클러스터에서만
-  정상입니다. 잡이 돌던 클러스터에서 ConfigMap이나 참조가 0이면 Flink가 이름을 바꾼 것입니다.
+- `no checkpoint handles to check (N ConfigMaps listed, M job references)`는 첫 체크포인트
+  전에만 정상입니다. 체크포인트를 완료한 잡이 있다면 숫자와 관계없이 Flink가 이름을 바꿨을 가능성이 큽니다.
 - init 컨테이너는 파드가 생성될 때 실행되고, 메인 컨테이너가 재시작할 때는 실행되지 않습니다.
   실행 중인 파드에서 깨진 핸들(파드 재생성 없이 저장소가 데이터를 잃은 경우)은 파드를 삭제해야
   확인됩니다: `kubectl -n streaming delete pod -l app=flink-cluster,component=jobmanager`.

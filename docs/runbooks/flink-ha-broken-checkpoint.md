@@ -182,8 +182,8 @@ up, delete the JobManager pod so the guard runs again, or follow the manual proc
 
 ### Limits
 
-- `no checkpoint handles to check (N ConfigMaps listed, M job references)` is normal only on a new
-  cluster. With jobs running, zero ConfigMaps or zero references means that Flink renamed something.
+- `no checkpoint handles to check (N ConfigMaps listed, M job references)` is normal only before
+  the first checkpoint. If a job has completed a checkpoint, Flink probably renamed something, whatever the counts are.
 - Init containers run when the pod is created, not when the main container restarts. A handle
   that breaks under a running pod (storage loses data without the pod being recreated) is not
   looked at until the pod is deleted: `kubectl -n streaming delete pod -l app=flink-cluster,component=jobmanager`.

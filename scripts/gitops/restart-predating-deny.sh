@@ -6,7 +6,7 @@
 # beluga-platform; this is the operator entry point for an existing cluster (the runbooks' "Rollout and restart
 # order" step). Logic and the ordered lists: scripts/common/deny-restart.sh.
 #
-# Usage: KUBECONFIG=<isolated kubeconfig> bash scripts/gitops/restart-predating-deny.sh <cert-manager|argocd>...
+# Usage: KUBECONFIG=<isolated kubeconfig> bash scripts/gitops/restart-predating-deny.sh <cert-manager|argocd|streaming>...
 #   Namespaces run in the order given; cert-manager before argocd (the argocd restart needs no cert-manager write,
 #   but a failed webhook restart is easier to see before the GitOps controller moves).
 # Env: DENY_WAIT_SECONDS (120), DENY_ROLLOUT_TIMEOUT_SECONDS (180), DENY_SETTLE_SECONDS (10), DENY_POLL_INTERVAL (5).
@@ -23,12 +23,12 @@ source "${SCRIPT_DIR}/../common/logging.sh"
 source "${SCRIPT_DIR}/../common/deny-restart.sh"
 
 if (( $# == 0 )); then
-  log_error "usage: $(basename "$0") <cert-manager|argocd>..."
+  log_error "usage: $(basename "$0") <cert-manager|argocd|streaming>..."
   exit 2
 fi
 for ns in "$@"; do
   if ! deny_restart_order "${ns}" >/dev/null; then
-    log_error "unknown namespace '${ns}' (known: cert-manager, argocd)"
+    log_error "unknown namespace '${ns}' (known: cert-manager, argocd, streaming)"
     exit 2
   fi
 done

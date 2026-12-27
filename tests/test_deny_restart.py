@@ -38,6 +38,7 @@ CERT_MANAGER = ["deployment/cert-manager", "deployment/cert-manager-cainjector",
 ARGOCD = ["deployment/argocd-dex-server", "deployment/argocd-notifications-controller",
           "deployment/argocd-applicationset-controller", "deployment/argocd-server", "deployment/argocd-redis",
           "deployment/argocd-repo-server", "statefulset/argocd-application-controller"]
+STREAMING = ["deployment/strimzi-cluster-operator", "deployment/flink-kubernetes-operator"]
 DENY = "2026-12-18T15:09:13Z"
 BEFORE, AFTER, NEW = "2026-12-18T15:07:12Z", "2026-12-18T15:10:00Z", "2099-01-01T00:00:00Z"
 
@@ -133,6 +134,7 @@ class OrderTest(unittest.TestCase):
         self.assertEqual(self.lib_list("cert-manager")[-1], "deployment/cert-manager-webhook", "webhook restarts last")
         self.assertEqual(self.lib_list("argocd"), ARGOCD)
         self.assertEqual(self.lib_list("argocd")[-1], "statefulset/argocd-application-controller")
+        self.assertEqual(self.lib_list("streaming"), STREAMING)
         rc = subprocess.run(["bash", "-c", f'source "{LIB}" && deny_restart_order iam'], capture_output=True).returncode
         self.assertEqual(rc, 1, "a namespace without a list is refused")
 
@@ -201,6 +203,23 @@ class BootstrapTest(unittest.TestCase):
         self.assertIn("grep -q 'could not find template'", probe)
         self.assertIn("return 2", probe)
         self.assertRegex(body, r'elif \[\[ "\$\{deny_rc\}" -ne 0 \]\]; then\n(?:.*\n)*?\s+BOOTSTRAP_FAILURES\+=\(')
+
+    def test_streaming_operators_after_the_data_apply(self):
+        data = self.text.index("--namespace storage \\\n  \"${DATA_PROFILE_VALUES[@]}\" | kubectl apply")
+        call = re.search(r"\nrestart_predating_deny streaming \\\n\s+\|\| BOOTSTRAP_FAILURES\+=\(", self.text)
+        self.assertIsNotNone(call, "a failure is recorded, not fatal")
+        self.assertLess(data, call.start(), "the beluga-data chart creates the streaming deny")
+        self.assertLess(call.start(), self.text.index('log_info "Applying App-of-Apps root manifest..."'))
+        for operator in STREAMING:
+            self.assertRegex(self.text[:call.start()], rf"\b{operator.split('/')[1]}\b")
+        helm = shutil.which("helm")
+        if not helm:
+            self.skipTest("helm not installed")
+        out = subprocess.run([helm, "template", "beluga-data", str(ROOT / "gitops/charts/beluga-data"),
+                              "-f", str(ROOT / "gitops/values/sso.yaml"), "--namespace", "storage",
+                              "--show-only=templates/03b-streaming-network-policy.yaml"],
+                             capture_output=True, text=True, check=True)
+        self.assertRegex(out.stdout, r"(?m)^  name: default-deny-all\n  namespace: streaming$")
 
     def test_platform_render_gate_matches_the_chart(self):
         helm = shutil.which("helm")
@@ -275,6 +294,13 @@ class BehaviourTest(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
                 self.assertEqual(self.calls("kubectl rollout restart"), [])
                 self.assertEqual(self.calls("sleep"), [], "no settle and no poll when nothing restarts")
+
+    def test_streaming_restarts_only_the_operators(self):
+        pods = self.pods(STREAMING, BEFORE) | {"debezium-connect": [["debezium-connect-a", BEFORE]]}
+        self.write_state(pods)
+        res = self.run_script("streaming")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.calls("kubectl rollout restart"), STREAMING)
 
     def test_webhook_only(self):
         pods = self.pods(CERT_MANAGER, AFTER)

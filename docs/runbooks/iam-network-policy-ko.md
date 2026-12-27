@@ -31,7 +31,7 @@ OpenLDAP 연결 로그, Keycloak 로그와 대조했다(아래). **deny 상태�
 
 | 파드 (라벨 `app=`) | 기동 | 정상 상태 |
 |---|---|---|
-| `keycloak` (Deployment, 1 replica, RollingUpdate) | `postgres-main-rw` 5432 (스키마 확인, realm import, JDBC_PING 탐색 테이블); 롤링 업데이트 중 새 파드가 JGroups 7800(TCP, mTLS)과 57800(FD_SOCK2)으로 기존 파드에 JOIN | 8080 서비스; 페더레이션 로그인·동기화마다 `openldap` 636 LDAPS; 데이터베이스 5432; 관리 포트 9000(헬스만, kubelet 프로브) |
+| `keycloak` (Deployment, 1 replica, RollingUpdate) | `postgres-main-rw` 5432 (init `wait-for-database`, 스키마 확인, realm import, JDBC_PING 탐색 테이블); 롤링 업데이트 중 새 파드가 JGroups 7800(TCP, mTLS)과 57800(FD_SOCK2)으로 기존 파드에 JOIN | 8080 서비스; 페더레이션 로그인·동기화마다 `openldap` 636 LDAPS; 데이터베이스 5432; 관리 포트 9000(헬스만, kubelet 프로브) |
 | `openldap` (Deployment, Recreate) | 없음 (localhost exec 프로브) | 389, 636 서비스 |
 | `opa` | 없음 (번들·결정 로그·상태 업로드 없음) | 8181 서비스 (Trino 인가 API와 `/metrics`) |
 | `openfga` | init `wait-for-database`(`pg_isready`)와 `migrate`가 `postgres-main-rw` 5432로 | 8081(gRPC, Lakekeeper)과 8080(HTTP, kubelet 프로브 전용) 서비스; 데이터베이스 5432 |
@@ -134,7 +134,7 @@ keycloak 8080, `lakehouse/lakekeeper-migrate`, `lakekeeper-bootstrap` -> openfga
   Superset, Grafana)의 콜백 실패; Trino의 OAuth2/Iceberg REST 토큰 획득 타임아웃.
 - LDAP: admin 로그인은 되는데 페더레이션 사용자 로그인이 실패; Trino 그룹 조회나 비밀번호 인증 타임아웃;
   PostgreSQL `beluga-*` 로그인(pg_hba ldap)이 멈춤.
-- Keycloak 기동: 새 파드가 Ready가 되지 않음(데이터베이스) 또는 JGroups `JOIN` 재시도 로그(7800/57800).
+- Keycloak 기동: 새 파드가 `Init`(`wait-for-database`)에 머묾, Ready가 되지 않음 또는 JGroups `JOIN` 재시도 로그(7800/57800).
 - OpenFGA: 파드가 `Init`(`wait-for-database`)에 머묾; Lakekeeper 인가 호출 실패.
 - 메트릭: VictoriaMetrics `opa` 타깃이 down.
 

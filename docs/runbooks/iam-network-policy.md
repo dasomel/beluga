@@ -33,7 +33,7 @@ runs `kubectl` or a client library), so there is no API allow and no CiliumNetwo
 
 | Pod (label `app=`) | Start-up | Steady state |
 |---|---|---|
-| `keycloak` (Deployment, 1 replica, RollingUpdate) | `postgres-main-rw` 5432 (schema check, realm import, JDBC_PING discovery table); during a rolling update the new pod JOINs the old one over JGroups 7800 (TCP, mTLS) and 57800 (FD_SOCK2) | serves 8080; LDAPS to `openldap` 636 for every federated login and sync; database 5432; management 9000 (health only, kubelet probes) |
+| `keycloak` (Deployment, 1 replica, RollingUpdate) | `postgres-main-rw` 5432 (init `wait-for-database`, schema check, realm import, JDBC_PING discovery table); during a rolling update the new pod JOINs the old one over JGroups 7800 (TCP, mTLS) and 57800 (FD_SOCK2) | serves 8080; LDAPS to `openldap` 636 for every federated login and sync; database 5432; management 9000 (health only, kubelet probes) |
 | `openldap` (Deployment, Recreate) | none (exec probes on localhost) | serves 389 and 636 |
 | `opa` | none (no bundles, no decision-log or status upload) | serves 8181 (Trino authz API and `/metrics`) |
 | `openfga` | init `wait-for-database` (`pg_isready`) and `migrate` to `postgres-main-rw` 5432 | serves 8081 (gRPC, Lakekeeper) and 8080 (HTTP, kubelet probes only); database 5432 |
@@ -137,7 +137,7 @@ Symptoms are timeouts, not refusals:
   Superset, Grafana) fail their callback; Trino's OAuth2/Iceberg REST token fetch times out.
 - LDAP: a federated user's login fails while the admin login works; Trino group lookups or password authentication
   time out; PostgreSQL `beluga-*` logins (pg_hba ldap) hang.
-- Keycloak start-up: the new pod never becomes Ready (database) or logs JGroups `JOIN` retries (7800/57800).
+- Keycloak start-up: the new pod stays in `Init` (`wait-for-database`), never becomes Ready or logs JGroups `JOIN` retries (7800/57800).
 - OpenFGA: the pod stays in `Init` (`wait-for-database`); Lakekeeper authorization calls fail.
 - Metrics: the VictoriaMetrics `opa` target goes down.
 

@@ -13,10 +13,15 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Fixed
 
-- **stream:** the Flink HA handle guard recognises the names that Flink 2.x uses (#412; offline tests only so far). Flink 2.x dropped the
+- **stream:** the Flink HA handle guard recognises the names that Flink 2.x uses (#412). Flink 2.x dropped the
   `configmap-type=high-availability` label and renamed the job reference from `jobGraph-*` to `executionPlan-*`, so
   since the upgrade the guard logged `no checkpoint handles to check` and changed nothing. Found on 2026-12-27, when a
   power cut of the lab VMs left a broken handle and the JobManager crash-looped. Both name sets are accepted.
+  The guard then repaired that cluster on 2026-12-27.
+- **cluster:** two defects that only a clean install shows (#23). The bootstrap now restarts the Strimzi and Flink
+  operators if they started before the `streaming` default-deny, as it already did for cert-manager and ArgoCD.
+  Keycloak now waits for its database (`wait-for-database` init container, as OpenFGA does) instead of exiting once.
+  Found by the acceptance run after the clean rebuild of the Vagrant lab on 2026-12-27 (`tests/42` and `tests/45`).
 - **stream:** Kafka flushes every append to disk before it acknowledges it (`log.flush.interval.messages: 1`,
   D-KFSYNC-1, #867). After an unclean power-off of all VMs, the newest CDC records and Debezium's newest offset were
   missing (inferred cause: acknowledged but not yet written). The new snapshot that followed could not report a deleted

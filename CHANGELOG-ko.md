@@ -13,10 +13,15 @@
 
 ### Fixed
 
-- **stream:** Flink HA 핸들 가드가 Flink 2.x가 쓰는 이름을 인식한다(#412, 아직 오프라인 테스트만 거침). Flink 2.x는 `configmap-type=high-availability`
+- **stream:** Flink HA 핸들 가드가 Flink 2.x가 쓰는 이름을 인식한다(#412). Flink 2.x는 `configmap-type=high-availability`
   라벨을 없애고 잡 참조 이름을 `jobGraph-*`에서 `executionPlan-*`로 바꿨다. 그래서 업그레이드 뒤로 가드는
   `no checkpoint handles to check`만 남기고 아무것도 바꾸지 않았다. 2026-12-27에 랩 VM의 전원을 끊은 뒤 깨진 핸들이 남아
   JobManager가 크래시 루프하면서 발견했다. 두 이름을 모두 받는다.
+  이후 2026-12-27에 가드가 그 클러스터를 복구했다.
+- **cluster:** 새로 설치할 때만 드러나는 결함 두 가지(#23). 부트스트랩은 이제 `streaming` default-deny보다 먼저 시작한
+  Strimzi·Flink 오퍼레이터를 재시작한다(cert-manager와 ArgoCD에는 이미 하던 일이다). Keycloak은 한 번 종료하는 대신
+  데이터베이스를 기다린다(OpenFGA와 같은 `wait-for-database` init 컨테이너). 2026-12-27 Vagrant 랩을 새로 구축한 뒤의
+  인수 실행에서 발견했다(`tests/42`, `tests/45`).
 - **stream:** Kafka가 확인 응답 전에 매 추가 기록을 디스크에 쓴다(`log.flush.interval.messages: 1`, D-KFSYNC-1, #867).
   모든 VM의 전원이 갑자기 끊긴 뒤 최신 CDC 레코드와 Debezium의 최신 오프셋이 없어진 적이 있다(추론한 원인: 확인 응답했지만 아직
   디스크에 쓰지 않음). 이어서 뜬 새 스냅숏은 삭제된 주문을 알리지 못했고, 그 주문이 `iceberg.lake.orders`에 남았다. 비용은 추가
