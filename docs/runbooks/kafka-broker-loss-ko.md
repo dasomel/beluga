@@ -54,10 +54,13 @@ tests/48-kafka-tls-negative.sh  # TLS 리스너가 여전히 거부해야 할 �
 
 ## A2. 모든 VM의 전원이 동시에 끊김
 
-2026-12-22에 관찰했다(#867). 모든 VM이 종료 절차 없이 멈췄다. Kafka가 이미 확인 응답한 레코드 중 OS가 아직 디스크에 쓰지 않은
-것이 있어서, 부팅 뒤에 가장 최근 CDC 이벤트가 사라졌고 Debezium에 저장된 최신 오프셋은 약 90초 전 것이었다. PostgreSQL은
-커밋과 슬롯 위치를 잃지 않았다. `shop-cdc`는 새 스냅숏을 떴다(`snapshot.mode: when_needed`, `op: r` 이벤트). 스냅숏은 존재하는
-행만 알리므로, 그 사이에 삭제된 행은 삭제 이벤트 없이 Iceberg에 남았다.
+2026-12-22에 관찰했다(#867). 모든 VM이 종료 절차 없이 멈췄다. 부팅 뒤 Kafka에는 가장 최근 CDC 이벤트와 Debezium의 최신
+오프셋이 없었고, `shop-cdc`는 새 스냅숏을 떴다(`snapshot.mode: when_needed`, `op: r` 이벤트). 스냅숏은 존재하는 행만 알린다.
+스냅숏 약 20초 전에 삭제된 주문은 삭제 이벤트 없이 Iceberg에 남았다. 마지막으로 저장된 이벤트와 새 스냅숏 사이의 모든 삭제가
+위험하며, 부팅 뒤의 삭제도 포함된다.
+
+당시 로그가 없어 추론한 것: Kafka가 확인 응답한 레코드를 OS가 아직 디스크에 쓰지 않았고, PostgreSQL은 더 새로운 슬롯 위치를
+유지했기 때문에 Debezium이 옛 오프셋에서 재개할 수 없었다.
 
 D-KFSYNC-1부터 브로커는 확인 응답 전에 매 추가 기록을 디스크에 쓴다(`log.flush.interval.messages: 1`). 실제 전원 차단으로
 시험하지는 않았다. 볼륨 손실(시나리오 B)이나 복제 슬롯 손실은 막지 못한다.
@@ -93,7 +96,7 @@ kubectl -n streaming exec -i deploy/clickstream-gen -c producer -- python - plac
 
 | 데이터 | 재생 가능? | 근거 |
 |---|---|---|
-| `cdc.shop.public.orders`, `cdc.shop.public.customers`, `cdc.shop.public.cdc_heartbeat` | PostgreSQL에서 | Debezium `shop-cdc`가 `snapshot.mode: when_needed`와 복제 슬롯 `beluga_shop_slot`을 씀 |
+| `cdc.shop.public.orders`, `cdc.shop.public.customers`, `cdc.shop.public.cdc_heartbeat` | PostgreSQL에서, **삭제는 제외**(A2) | Debezium `shop-cdc`가 `snapshot.mode: when_needed`와 복제 슬롯 `beluga_shop_slot`을 씀 |
 | `events.clickstream` | **불가** | 합성 생성기 출력으로 한 번만 생산됨; 잃은 레코드는 다시 만들어지지 않음 |
 | SeaweedFS의 Iceberg 테이블 | 이미 영속 | Flink가 체크포인트(30초)마다 커밋하며 브로커 볼륨과 무관 |
 | 커넥터 오프셋, 컨슈머 그룹 오프셋 | 그 브로커에 있었다면 **함께 손실** | 내부 토픽도 RF=1 |

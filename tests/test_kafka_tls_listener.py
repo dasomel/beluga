@@ -51,12 +51,11 @@ def listeners(docs):
 
 
 class DurableAckTests(unittest.TestCase):
-    def test_single_replica_topics_are_flushed_before_the_ack(self):
-        """D-KFSYNC-1 (#867): with one replica, only an fsync keeps an acknowledged record over a power loss."""
+    def test_appends_are_flushed_before_the_ack(self):
+        """D-KFSYNC-1 (#867): all brokers share one host, so only an fsync keeps an acknowledged record over a power loss."""
         for args in ([], ["--set", "strimzi.scramTlsListener.enabled=false"]):
             config = one(render(*args), "Kafka", "beluga-kafka")["spec"]["kafka"]["config"]
-            if config["default.replication.factor"] == 1:
-                self.assertEqual(config.get("log.flush.interval.messages"), 1)
+            self.assertEqual(config.get("log.flush.interval.messages"), 1)
 
 
 def producer_env(docs):

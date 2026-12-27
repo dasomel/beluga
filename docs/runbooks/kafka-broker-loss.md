@@ -54,11 +54,14 @@ Use the `KafkaTopic` resources, or `scripts/common/kafka_probe.py` streamed into
 
 ## A2. All VMs lose power at once
 
-Observed on 2026-12-22 (#867). All VMs stopped without a shutdown. Kafka had acknowledged records that the OS had not
-written to disk yet, so after the boot the newest CDC events were gone and Debezium's newest stored offset was about
-90 seconds old. PostgreSQL had not lost its commits or its slot position. `shop-cdc` took a new snapshot
-(`snapshot.mode: when_needed`; events with `op: r`). A snapshot reports only rows that exist, so a row deleted in
-the gap got no delete event and stayed in Iceberg.
+Observed on 2026-12-22 (#867). All VMs stopped without a shutdown. After the boot, the newest CDC events and
+Debezium's newest stored offset were missing from Kafka, and `shop-cdc` took a new snapshot (`snapshot.mode:
+when_needed`; events with `op: r`). A snapshot reports only rows that exist. An order deleted about 20 seconds before
+it got no delete event and stayed in Iceberg. Every delete between the last stored event and the new snapshot is at
+risk, including those after the boot.
+
+Inferred, because the logs of that time are gone: Kafka had acknowledged records that the OS had not written to disk,
+while PostgreSQL kept the newer slot position, so Debezium could not resume from its older offset.
 
 Since D-KFSYNC-1 the brokers flush every append before the acknowledgement (`log.flush.interval.messages: 1`). This
 was not tested with a real power loss. It does not cover a lost volume (scenario B) or a lost replication slot.
@@ -95,7 +98,7 @@ What is replayable, from the chart:
 
 | Data | Replayable? | Basis |
 |---|---|---|
-| `cdc.shop.public.orders`, `cdc.shop.public.customers`, `cdc.shop.public.cdc_heartbeat` | from PostgreSQL | Debezium `shop-cdc` uses `snapshot.mode: when_needed` and replication slot `beluga_shop_slot` |
+| `cdc.shop.public.orders`, `cdc.shop.public.customers`, `cdc.shop.public.cdc_heartbeat` | from PostgreSQL, **except deletes** (A2) | Debezium `shop-cdc` uses `snapshot.mode: when_needed` and replication slot `beluga_shop_slot` |
 | `events.clickstream` | **no** | synthetic generator output, produced once; lost records are not regenerated |
 | Iceberg tables in SeaweedFS | already durable | Flink commits on checkpoints (30 s), independent of broker volumes |
 | Connector offsets and consumer group offsets | **lost with their broker** if they lived there | internal topics are RF=1 as well |
