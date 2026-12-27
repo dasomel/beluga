@@ -111,7 +111,9 @@ D-PGEPI-3 고정 목록도 함께 고친다.
 비용: Task 18 이전 백업으로 복원한 클러스터에는 옛 롤이 남는다. 탈출구:
 `git show e0efb272:gitops/charts/beluga-data/files/db-roles.sql`에서 E2 구간의 `DO` 블록만 꺼내, Job이 하던 대로
 `shop`에서 `beluga_admin`으로 한 번 실행한다. 다른 롤로 실행하면 `ALTER DEFAULT PRIVILEGES`가 `beluga_admin`이 부여한
-항목을 건드리지 못해 `DROP ROLE`이 실패한다.
+항목을 건드리지 못해 `DROP ROLE`이 실패한다. 2026-08-12 이전(당일 포함) 백업에는 `beluga_analyst`에게 준 기본 `SELECT`가
+남아 있을 수 있는데 이 블록은 그것을 회수하지 않는다. `pg_default_acl`에 보이면 먼저 `beluga_admin`으로
+`ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM beluga_analyst;`를 실행한다.
 
 ## 동치성 (권한 변화 없음)
 

@@ -118,7 +118,9 @@ rejects the legacy role names anywhere in the SQL code. No privilege changes: th
 Cost: a cluster restored from a backup taken before Task 18 would keep the old roles. Escape hatch: take the
 `DO` block of section E2 from `git show e0efb272:gitops/charts/beluga-data/files/db-roles.sql` and run it once on `shop`
 as `beluga_admin`, as the Job did. As another role, its `ALTER DEFAULT PRIVILEGES` would not touch the entries that
-`beluga_admin` granted, and `DROP ROLE` would fail.
+`beluga_admin` granted, and `DROP ROLE` would fail. A backup from 2026-08-12 or earlier can also hold a default `SELECT`
+granted to `beluga_analyst`, which the block never revoked; if `pg_default_acl` shows it, first run
+`ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM beluga_analyst;` as `beluga_admin`.
 
 ## Equivalence (no privilege change)
 
