@@ -1417,7 +1417,7 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 | Node | `actions/setup-node` 단계 4개 모두 `node-version: '26.15.1'`(정확한 버전; 패치가 더 이상 러너 toolcache를 따라 떠다니지 않음)이고, 그 잡들은 toolcache 미스 시 다운로드를 위해 `release-assets.githubusercontent.com:443`을 허용(D10, 2026-12-14 소유자 승인); `check-harden-runner-policy.py`가 모든 곳에서 `N` 또는 `N.N.N`을(D-UPS-28), 그 네 잡에서는 정확한 `N.N.N`과 그 호스트를 요구(D10) | [`ci.yml:120`](../.github/workflows/ci.yml#L120), [`manager-ci.yml:123`](../.github/workflows/manager-ci.yml#L123), [`:173`](../.github/workflows/manager-ci.yml#L173), [`release.yml:156`](../.github/workflows/release.yml#L156) |
 | 러너 이미지 | 명시적 라벨 `ubuntu-26.04`(이전 `ubuntu-latest`; ARM 레그는 `ubuntu-24.04-arm`), `latest`를 포함하는 라벨과 버전 없는 GitHub 호스티드 `ubuntu*`/`macos*`/`windows*` 라벨 금지(D-UPS-28). 라벨 뒤의 호스티드 이미지는 여전히 대략 매주 갱신되므로 그 내용은 고정되지 않음 | [`ci.yml:19`](../.github/workflows/ci.yml#L19) |
 | 이그레스 제어 | D-CI-EGRESS-1: `.github/workflows/*.yml`의 모든 잡이 `step-security/harden-runner`로 시작하며, 모든 잡이 `host:port` 허용 목록과 `egress-policy: block`을 쓴다(정적으로 도출; 태그 전용 `release.yml` 잡 두 개의 목록은 릴리스 실행 두 건의 audit 로그에서 가져옴); [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml)은 비어 있음; `check-harden-runner-policy.py`가 `make validate`에서 형태를 강제 | [`ci.yml:24`](../.github/workflows/ci.yml#L24), [`release.yml:38`](../.github/workflows/release.yml#L38), [`:153`](../.github/workflows/release.yml#L153), [`sast.yml:22`](../.github/workflows/sast.yml#L22), [`supply-chain.yml:27`](../.github/workflows/supply-chain.yml#L27) |
-| 업데이트 쿨링 | Dependabot은 `github-actions`(`/`), `npm`(`/manager`), `docker`(`/demo/clickstream-gen`, `/manager/packages/domain-api`, `/manager/packages/web`, `/images/flink`의 Dockerfile; semver-major 무시, `/demo/clickstream-gen`은 `python` semver-minor도 무시), 모두 주간, `cooldown.default-days: 14`; `images/dbt/Dockerfile`, `pip`, `helm` 항목 없음; 보안 패치는 수동 처리 (G17) | [`dependabot.yml:7-17`](../.github/dependabot.yml#L7-L17), [`:20-30`](../.github/dependabot.yml#L20-L30), [`:34-49`](../.github/dependabot.yml#L34-L49), [`:51-85`](../.github/dependabot.yml#L51-L85) |
+| 업데이트 쿨링 | Dependabot은 `github-actions`(`/`), `npm`(`/manager`), `docker`(`/demo/clickstream-gen`, `/manager/packages/domain-api`, `/manager/packages/web`, `/images/flink`의 Dockerfile; semver-major 무시, `/demo/clickstream-gen`은 `python` semver-minor도 무시), `pip`(2026-12-27부터), 모두 주간, `cooldown.default-days: 14`; `images/dbt/Dockerfile`, `helm` 항목 없음; 보안 수정은 Dependabot 보안 업데이트 또는 수동 PR (G17) | [`dependabot.yml:7-17`](../.github/dependabot.yml#L7-L17), [`:20-30`](../.github/dependabot.yml#L20-L30), [`:34-49`](../.github/dependabot.yml#L34-L49), [`:51-85`](../.github/dependabot.yml#L51-L85) |
 
 ### 1.3 기존 검증의 동작 방식 (이미 fail-closed인 부분)
 
@@ -1661,9 +1661,9 @@ Buildx와 기본 빌드 정책을 바꿀 수 있다; 그때 다른 호스트를 
 | D4 | **N = 14일 소유자 승인 2026-12-19 (권장안). 보안 수정은 기다리지 않음: 소유자 결정 2026-12-25 (3.4절).** Actions 외 버전 상향의 쿨링 기간 N | 공식 수치 없음; 기존 14일에서 시작. 정책 문구와 Dependabot 생태계 추가는 후속 작업 9 |
 | D5 | 이그레스 차단 범위 (릴리스만, 또는 모든 워크플로) | 릴리스와 validate 먼저 |
 | D6 | 검증된 apply 뒤의 `|| true`를 CNPG/Strimzi/Flink 오퍼레이터에 유지할지 | 서면 사유가 없으면 제거 |
-| D7 | 오프라인 설치 프로파일을 지금 범위에 넣을지, 번들은 누가 유지할지 | #10 및 환경 프로파일 소유자와 함께 결정; D3 이전에는 시작하지 않음 |
+| D7 | 오프라인 설치 프로파일을 지금 범위에 넣을지, 번들은 누가 유지할지 | **2026-12-27 보류**(남은 결정을 정리하라는 소유자 지시에 따름): 오프라인·프로덕션 환경이 없는 동안 범위 밖이며, 번들 유지 담당은 미정으로 남긴다. 이전 권고는 #10 및 환경 프로파일 소유자와 함께 결정하는 것이었다. 이슈 #15와 `image-provenance-sbom-policy-ko.md`의 D8 참고 |
 | D8 | ~~CI의 beluga-manager SHA를 `ci.yml`과 `release.yml`에서 하나의 값으로 고정~~ | D-MONO-2로 해결: pin 없음 |
-| D9 | 잠긴 업스트림 아티팩트 안의 배포되는 태그만 있는 이미지(현재 개수는 `make validate`가 출력; 저장소 오버레이가 digest로 바꾸는 Barman 플러그인 참조는 제외; Argo CD, cert-manager, CNPG, Kafka 브로커 이미지 맵을 포함한 Strimzi, MetalLB, Flink 오퍼레이터, k3s 시스템 이미지; D-UPS-17 인벤토리) 고정, busybox에 별도 `VERSIONS.md` 행을 둘지 | 컴포넌트마다 다음 버전 상향 때: digest 오버레이나 `--set` digest, 클러스터에서 라이브 검증; busybox는 라이선스 정책이 추가하지 않는 한 비고 기록으로 둔다 |
+| D9 | 잠긴 업스트림 아티팩트 안의 배포되는 태그만 있는 이미지(현재 개수는 `make validate`가 출력; 저장소 오버레이가 digest로 바꾸는 Barman 플러그인 참조는 제외; Argo CD, cert-manager, CNPG, Kafka 브로커 이미지 맵을 포함한 Strimzi, MetalLB, Flink 오퍼레이터, k3s 시스템 이미지; D-UPS-17 인벤토리) 고정, busybox에 별도 `VERSIONS.md` 행을 둘지 | **소유자 승인 2026-12-27 (권장안), 아직 적용한 컴포넌트 없음.** 컴포넌트마다 다음 버전 상향 때: digest 오버레이나 `--set` digest, 클러스터에서 라이브 검증; busybox는 라이선스 정책이 추가하지 않는 한 비고 기록으로 둔다 |
 | D10 | **2026-12-14 소유자 승인, 구현 완료**(0절 D10 항목: 당시 `26.14.0`, 2026-12-23부터 `26.15.1`, 호스트는 네 잡에만 추가, G25가 둘 다 강제). block 모드 Node 잡 4개(`ci.yml` validate, `manager-ci.yml` audit·test, `release.yml` gate)에서 Node를 정확히 고정. (결정 시점의 근거이며 당시 Node는 메이저 `22`로 묶여 있었다. 현재 고정값은 `26.15.1`, #757.) 호스티드 toolcache는 가장 새로운 22.* 패치만 두므로 정확한 고정은 이미지 교체 뒤 캐시에 없고, setup-node가 `github.com` -> `release-assets.githubusercontent.com`(대체 `nodejs.org`)에서 내려받는데 이 잡들은 허용하지 않음; 그때까지 Node는 메이저 `22`로 유지(D-UPS-28) | 정확한 고정 + Node 잡 4개에 `release-assets.githubusercontent.com:443` 허용(다른 잡에서는 이미 허용); 이미지 교체 때 고정값 상향. 이 잡들에 그 호스트를 허용하는 것은 이그레스 권한 확대이므로 소유자 승인이 필요하다 |
 
 ## 6. 후속 구현 작업 (순서대로, 작게)
@@ -1682,7 +1682,7 @@ Buildx와 기본 빌드 정책을 바꿀 수 있다; 그때 다른 호스트를 
 8. harden-runner: 베이스라인을 수집한 뒤 `release.yml`에 차단 정책 적용 (D5). *인수 기준:* 목록에 없는 호스트에 curl하는 잡이
    임시 브랜치에서 실패한다.
 9. 쿨링 정책 문구와, 테스트 PR이 동작함을 증명하는 Dependabot 에코시스템 추가 (D4).
-10. 오프라인 아티팩트 번들 빌더와 검증기 (D7).
+10. 오프라인 아티팩트 번들 빌더와 검증기 (D7; 미착수, 2026-12-27 보류).
 
 ## 출처
 

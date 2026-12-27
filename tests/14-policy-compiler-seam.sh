@@ -304,7 +304,7 @@ PY
 
 # ADR-0013 (이슈 #107, D-PGEPI-3): hand-maintained 구간을 문장 단위로 고정한다.
 #   - Prelude(BEGIN marker 앞): 주석 외에는 `\set ON_ERROR_STOP on` 한 줄만.
-#   - Epilogue(END marker 뒤): 정확히 E1의 두 문장(beluga_admin 바인딩, admins의 DATABASE ALL)만,
+#   - Epilogue(END marker 뒤): 정확히 E1의 세 문장(beluga_admin 바인딩, admins의 CONNECT/TEMPORARY, CREATE 회수)만,
 #     이 순서로. 정확 일치(키워드 블랙리스트가 아니다)라 DO 블록, ALTER ROLE, EXECUTE(동적 SQL),
 #     DROP OWNED, REVOKE 등 어떤 문장 추가·변경도 실패한다. E2(레거시 롤 정리)는 #558에서 제거했다.
 # 컴파일러가 낼 수 있는 문장(LOGIN 계정, 멤버십, CONNECT, 스키마/테이블/시퀀스 GRANT)을 손으로
@@ -320,7 +320,8 @@ END = "-- END GENERATED BODY"
 EXPECTED_PRELUDE = ["\\set ON_ERROR_STOP on"]
 EXPECTED_EPILOGUE = [
     "GRANT admins TO beluga_admin;",
-    "GRANT ALL PRIVILEGES ON DATABASE shop TO admins;",
+    "GRANT CONNECT, TEMPORARY ON DATABASE shop TO admins;",
+    "REVOKE CREATE ON DATABASE shop FROM admins;",
 ]
 
 
@@ -588,12 +589,18 @@ PY
       exit 1
     fi
     # c) E1 DATABASE 권한을 다른 롤로 넓힘
-    sed 's/^GRANT ALL PRIVILEGES ON DATABASE shop TO admins;$/GRANT ALL PRIVILEGES ON DATABASE shop TO admins, analysts;/' \
+    sed 's/^GRANT CONNECT, TEMPORARY ON DATABASE shop TO admins;$/GRANT CONNECT, TEMPORARY ON DATABASE shop TO admins, analysts;/' \
       "${DB_ROLES_SQL}" > "${TAMPERED_EPI_WIDEN_SQL}"
+    # d) D-PGEPI-5 되돌리기: admins에 DATABASE ALL(CREATE 포함)을 다시 줌 / CREATE 회수를 지움
+    TAMPERED_EPI_ALL_SQL="${COMPILED_DIR}/db-roles-tampered-epilogue-all.sql"
+    TAMPERED_EPI_NO_REVOKE_SQL="${COMPILED_DIR}/db-roles-tampered-epilogue-no-revoke.sql"
+    sed 's/^GRANT CONNECT, TEMPORARY ON DATABASE shop TO admins;$/GRANT ALL PRIVILEGES ON DATABASE shop TO admins;/' \
+      "${DB_ROLES_SQL}" > "${TAMPERED_EPI_ALL_SQL}"
+    sed '/^REVOKE CREATE ON DATABASE shop FROM admins;$/d' "${DB_ROLES_SQL}" > "${TAMPERED_EPI_NO_REVOKE_SQL}"
     for tampered in "${TAMPERED_EPI_GRANT_SQL}" "${TAMPERED_EPI_DO_SQL}" "${TAMPERED_EPI_WIDEN_SQL}" \
       "${TAMPERED_EPI_ALTER_ROLE_SQL}" "${TAMPERED_EPI_ALTER_LOGIN_SQL}" "${TAMPERED_EPI_EXECUTE_SQL}" \
       "${TAMPERED_EPI_DROP_OWNED_SQL}" "${TAMPERED_EPI_REVOKE_SQL}" "${TAMPERED_LEGACY_SQL}" \
-      "${TAMPERED_EPI_TOP_LEVEL_SQL}"; do
+      "${TAMPERED_EPI_TOP_LEVEL_SQL}" "${TAMPERED_EPI_ALL_SQL}" "${TAMPERED_EPI_NO_REVOKE_SQL}"; do
       if cmp -s "${tampered}" "${DB_ROLES_SQL}"; then
         log_error "자가 검증 준비 실패 — 변조본이 원본과 같음: ${tampered}"
         exit 1
