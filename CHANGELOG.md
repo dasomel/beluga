@@ -17,7 +17,9 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   `make release-preflight` now fails on a cert-manager Certificate that is not Ready, expired or within 7 days of expiry
   (the `CertificateExpiringSoon` window), on a missing required certificate, and on a `tests/52` CA trust finding. The
   offline `tests/test_tls_rejection.py` shows that curl, the repository's Python clients and Node refuse expired,
-  wrong-hostname and untrusted-CA certificates; it says nothing about third-party components.
+  wrong-hostname and untrusted-CA certificates; it says nothing about third-party components. The internal CA certificate
+  was renewed live as a drill on 2026-12-27; `docs/certificate-lifecycle.md` 3.2 records it and the Trino restart step
+  that the 32 profile needs.
 - **lake:** the one-time cleanup of the old `beluga_analyst`/`beluga_engineer` PostgreSQL roles is gone from `db-roles.sql`
   (#558, D-PGEPI-4): no live cluster has them. Privileges do not change.
 - **docs/tests:** `tests/54-access-trace-live.sh` traces one allowed and one denied query from the Keycloak login event through the Trino query id, OPA decisions and gateway request ids, and fails on any missing link; the logging and retention documents now describe this and correct outdated statements (Refs #9). Offline fixtures run in `make validate`; the live run passed on the Vagrant cluster at `46613a27`.

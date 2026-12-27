@@ -17,7 +17,8 @@
   cert-manager Certificate가 Ready가 아니거나, 만료됐거나, 만료 7일(`CertificateExpiringSoon` 창) 이내이거나, 필수 인증서가
   없거나, `tests/52` CA 신뢰 검사에 걸리면 실패한다. 오프라인 `tests/test_tls_rejection.py`는 curl, 저장소의 Python
   클라이언트, Node가 만료, 호스트명 불일치, 신뢰하지 않는 CA의 인증서를 거부함을 확인한다. 서드파티 컴포넌트에 대해서는
-  아무것도 말해 주지 않는다.
+  아무것도 말해 주지 않는다. 2026-12-27에 내부 CA 인증서를 라이브로 갱신하는 연습을 했다. 기록과 32 프로파일에 필요한 Trino
+  재시작 단계는 `docs/certificate-lifecycle-ko.md` 3.2에 있다.
 - **lake:** `db-roles.sql`에서 옛 PostgreSQL 롤 `beluga_analyst`/`beluga_engineer`를 지우던 일회성 정리 블록을 제거했다
   (#558, D-PGEPI-4). 이 롤이 있는 라이브 클러스터가 없다. 권한은 바뀌지 않는다.
 - **docs/tests:** `tests/54-access-trace-live.sh`가 허용 쿼리와 거부 쿼리를 하나씩 Keycloak 로그인 이벤트부터 Trino query id, OPA 결정, 게이트웨이 요청 id까지 추적하고, 연결이 하나라도 빠지면 실패한다. 로깅·보존 문서에 이를 적고 낡은 서술을 바로잡았다(Refs #9). 오프라인 fixture는 `make validate`에서 실행되며 라이브 실행은 `46613a27`에서 Vagrant 클러스터로 통과했다.
