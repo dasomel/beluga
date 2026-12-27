@@ -11,6 +11,13 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ## [Unreleased]
 
+### Fixed
+
+- **stream:** Kafka flushes every append to disk before it acknowledges it (`log.flush.interval.messages: 1`,
+  D-KFSYNC-1, #867). After an unclean power-off of all VMs, the newest CDC records and Debezium's newest offset were
+  missing (inferred cause: acknowledged but not yet written). The new snapshot that followed could not report a deleted
+  order, so the order stayed in `iceberg.lake.orders`. Cost: every append syncs the log and its indexes. Not tested with a real power loss. The broker-loss runbook has the scenario and the repair.
+
 ### Added
 
 - **analytics:** `tests/56-query-latency.sh` bounds the latency of four read-only Trino queries made as `beluga-analyst`

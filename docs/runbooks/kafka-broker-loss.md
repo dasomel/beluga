@@ -52,6 +52,25 @@ Use the `KafkaTopic` resources, or `scripts/common/kafka_probe.py` streamed into
    (`kubectl -n streaming get pvc`) before doing anything else. A pod stuck `Pending` usually means its PV's node is
    down or full, which is scenario B.
 
+## A2. All VMs lose power at once
+
+Observed on 2026-12-22 (#867). All VMs stopped without a shutdown. After the boot, the newest CDC events and
+Debezium's newest stored offset were missing from Kafka, and `shop-cdc` took a new snapshot (`snapshot.mode:
+when_needed`; events with `op: r`). A snapshot reports only rows that exist. An order deleted about 20 seconds before
+it got no delete event and stayed in Iceberg. Every delete between the last stored event and the new snapshot is at
+risk, including those after the boot.
+
+Inferred, because the logs of that time are gone: Kafka had acknowledged records that the OS had not written to disk,
+while PostgreSQL kept the newer slot position, so Debezium could not resume from its older offset.
+
+Since D-KFSYNC-1 the brokers flush every append before the acknowledgement (`log.flush.interval.messages: 1`). This
+was not tested with a real power loss. It does not cover a lost volume (scenario B) or a lost replication slot.
+
+After any power loss, and after **every** new snapshot of `shop-cdc`, run `tests/50`. `persistent_extra` lists the
+rows that the snapshot could not remove. Confirm that each key is absent in PostgreSQL. Then remove it from
+`iceberg.lake.orders` as an approved change, because the Flink job never will. `lake.customers` has the same exposure
+and no such test.
+
 ## B. One broker's volume or node is lost
 
 **Procedure only, not exercised.** Decide first what is lost: which topics had their single partition on that broker.
@@ -79,7 +98,7 @@ What is replayable, from the chart:
 
 | Data | Replayable? | Basis |
 |---|---|---|
-| `cdc.shop.public.orders`, `cdc.shop.public.customers`, `cdc.shop.public.cdc_heartbeat` | from PostgreSQL | Debezium `shop-cdc` uses `snapshot.mode: when_needed` and replication slot `beluga_shop_slot` |
+| `cdc.shop.public.orders`, `cdc.shop.public.customers`, `cdc.shop.public.cdc_heartbeat` | from PostgreSQL, **except deletes** (A2) | Debezium `shop-cdc` uses `snapshot.mode: when_needed` and replication slot `beluga_shop_slot` |
 | `events.clickstream` | **no** | synthetic generator output, produced once; lost records are not regenerated |
 | Iceberg tables in SeaweedFS | already durable | Flink commits on checkpoints (30 s), independent of broker volumes |
 | Connector offsets and consumer group offsets | **lost with their broker** if they lived there | internal topics are RF=1 as well |
@@ -92,8 +111,8 @@ Steps, each to be confirmed on a throwaway cluster before relying on it:
    empty volume with the same node ID is **not verified here**; check the Strimzi documentation for the installed version
    (1.1.0) and test it before the first real loss.
 3. After the broker is back, check which topics lost data and how Debezium and the Flink sources behave. Two outcomes
-   are **unverified**: whether Debezium re-snapshots cleanly with `when_needed` when its offsets topic was lost, and
-   whether the Flink sources fall back to `earliest` and write duplicates into the Iceberg tables.
+   need care: a Debezium re-snapshot with `when_needed` leaves rows deleted in the gap behind (seen in A2, run
+   `tests/50`), and it is **unverified** whether the Flink sources fall back to `earliest` and write duplicates into the Iceberg tables.
 4. Run `tests/02`, `tests/03` and `tests/48`, then compare Iceberg row counts against PostgreSQL for the
    CDC tables.
 
