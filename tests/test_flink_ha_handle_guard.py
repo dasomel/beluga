@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Offline behaviour and render contract of the Flink HA handle guard (issue #412, D-FHA-1)."""
 import base64
+import contextlib
 import http.server
 import importlib.util
+import io
 import json
 import subprocess
 import tempfile
@@ -57,10 +59,10 @@ def job_cm(job, key, name):
             "data": {key: handle(f"{HA_DIR}/completedCheckpoint{name}"), "counter": "43"}}
 
 
-def cluster_cm(graph=True):
+def cluster_cm(graph=True, key="jobGraph", kind="submittedJobGraph"):
     data = {"org.apache.flink.k8s.leader.dispatcher": "x"}
     if graph:
-        data[f"jobGraph-{JOB}"] = handle(f"{HA_DIR}/submittedJobGraphdef456")
+        data[f"{key}-{JOB}"] = handle(f"{HA_DIR}/{kind}def456")
     return {"metadata": {"name": f"{CLUSTER}-cluster-config-map"}, "data": data}
 
 
@@ -230,6 +232,56 @@ class DecisionTest(unittest.TestCase):
             guard.run = original
 
 
+class FlinkTwoTest(unittest.TestCase):
+    """Flink 2.x names, read from the live cluster on 2026-12-27: the job reference is
+    `executionPlan-<jobid>` -> `submittedExecutionPlan<hex>`, and HA ConfigMaps carry only the
+    labels `app` and `type`. With the 1.x names the guard found nothing and did nothing."""
+
+    ITEMS = [job_cm(JOB, KEY, "abc123"), cluster_cm(key="executionPlan", kind="submittedExecutionPlan")]
+    LABELS = {"app": CLUSTER, "type": "flink-native-kubernetes"}
+
+    def test_execution_plan_is_the_control_object(self):
+        removed, _, s3, _ = run({"completedCheckpointabc123": guard.BROKEN,
+                                 "submittedExecutionPlandef456": guard.READABLE}, self.ITEMS)
+        self.assertEqual(removed, [f"{CLUSTER}-{JOB}-config-map/{KEY}"])
+        self.assertIn("flink-system/ha/flink-cluster/submittedExecutionPlandef456", s3.probes)
+
+    def test_unreadable_execution_plan_blocks_removal(self):
+        for control in (guard.BROKEN, guard.UNKNOWN):
+            removed, kube, _, _ = run({"completedCheckpointabc123": guard.BROKEN,
+                                       "submittedExecutionPlandef456": control}, self.ITEMS)
+            self.assertEqual((removed, kube.calls), ([], []), control)
+
+    def test_mismatched_key_and_object_is_not_a_control(self):
+        items = [job_cm(JOB, KEY, "abc123"), cluster_cm(key="executionPlan", kind="submittedJobGraph")]
+        self.assertEqual(guard.collect(items, CLUSTER, HA_DIR)[1], [])
+
+    def test_only_the_exact_configmap_names_count(self):
+        # The selector is wide, so the names decide. Each copy holds an otherwise valid broken handle or reference.
+        job, cluster = self.ITEMS
+        for name in (f"pod-template-{CLUSTER}", f"{CLUSTER}-{JOB}-config-map-old", f"{CLUSTER}-abc-config-map"):
+            copy = {"metadata": {"name": name}, "data": {**job["data"], **cluster["data"]}}
+            self.assertEqual(guard.collect([copy], CLUSTER, HA_DIR), ([], [], []), name)
+
+    def test_nothing_to_check_reports_what_was_listed(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            run({}, [cluster_cm(key="renamed", kind="submittedExecutionPlan")])
+        self.assertIn("no checkpoint handles to check (1 ConfigMaps listed, 0 job references)", out.getvalue())
+
+    def test_repair_through_the_api_with_flink_two_labels(self):
+        # The fake API server applies the label selector, as the real one does.
+        items = [{**item, "metadata": {**item["metadata"], "labels": self.LABELS}} for item in self.ITEMS]
+        items.append({"metadata": {"name": f"flink-config-{CLUSTER}", "labels": self.LABELS},
+                      "data": {"config.yaml": "x"}})
+        api = FakeApiServer(items)
+        self.addCleanup(api.close)
+        clock = Clock()
+        s3 = FakeS3({"completedCheckpointabc123": guard.BROKEN, "submittedExecutionPlandef456": guard.READABLE})
+        self.assertEqual(guard.run(ENV, api.kube(), s3, clock.sleep, clock),
+                         [f"{CLUSTER}-{JOB}-config-map/{KEY}"])
+        self.assertNotIn(KEY, api.store[f"{CLUSTER}-{JOB}-config-map"]["data"])
+
+
 class ColdBootTest(unittest.TestCase):
     """After a host reboot the pod can start before storage and the API server answer (#412)."""
 
@@ -356,7 +408,11 @@ class FakeApiServer:
                 if status:
                     return self.reply(status, {"kind": "Status", "code": status})
                 if self.command == "GET" and not name:
-                    return self.reply(200, {"items": list(api.store.values())})
+                    wanted = urllib.parse.parse_qs(parsed.query).get("labelSelector", [""])[0]
+                    pairs = [pair.split("=", 1) for pair in wanted.split(",") if pair]
+                    return self.reply(200, {"items": [
+                        item for item in api.store.values()
+                        if all((item["metadata"].get("labels") or {}).get(key) == value for key, value in pairs)]})
                 if self.command == "POST":
                     api.store[body["metadata"]["name"]] = body
                     return self.reply(201, body)
@@ -408,7 +464,10 @@ class KubernetesPathTest(unittest.TestCase):
         self.cm = f"{CLUSTER}-{JOB}-config-map"
         self.cm2 = f"{CLUSTER}-{JOB2}-config-map"
         self.key2 = "checkpointID-0000000000000000043"
-        self.api = FakeApiServer([job_cm(JOB, KEY, "abc123"), job_cm(JOB2, self.key2, "fed987"), cluster_cm()])
+        items = [job_cm(JOB, KEY, "abc123"), job_cm(JOB2, self.key2, "fed987"), cluster_cm()]
+        for item in items:  # Flink 1.x labels
+            item["metadata"]["labels"] = {"app": CLUSTER, "configmap-type": "high-availability"}
+        self.api = FakeApiServer(items)
         self.addCleanup(self.api.close)
         self.verdicts = {**LOST, "completedCheckpointfed987": guard.BROKEN}
 
@@ -433,11 +492,11 @@ class KubernetesPathTest(unittest.TestCase):
         backup = self.api.store[BACKUP]
         self.assertEqual(sorted(key.split(".", 1)[1] for key in backup["data"]),
                          sorted([f"{JOB}.{KEY}", f"{JOB2}.{self.key2}"]))
-        self.assertNotIn("configmap-type", backup["metadata"]["labels"])
+        self.assertNotIn("app", backup["metadata"]["labels"])
         listing = self.api.requests[0]
         self.assertEqual(listing[4], "Bearer test-token")
         self.assertEqual(urllib.parse.unquote(listing[5]),
-                         "labelSelector=app=flink-cluster,configmap-type=high-availability")
+                         "labelSelector=app=flink-cluster")
         patch = next(body for method, name, kind, body, *_ in self.api.requests
                      if kind == "application/json-patch+json")
         value = handle(f"{HA_DIR}/completedCheckpointabc123")

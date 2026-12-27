@@ -13,10 +13,15 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Fixed
 
+- **stream:** the Flink HA handle guard recognises the names that Flink 2.x uses (#412; offline tests only so far). Flink 2.x dropped the
+  `configmap-type=high-availability` label and renamed the job reference from `jobGraph-*` to `executionPlan-*`, so
+  since the upgrade the guard logged `no checkpoint handles to check` and changed nothing. Found on 2026-12-27, when a
+  power cut of the lab VMs left a broken handle and the JobManager crash-looped. Both name sets are accepted.
 - **stream:** Kafka flushes every append to disk before it acknowledges it (`log.flush.interval.messages: 1`,
   D-KFSYNC-1, #867). After an unclean power-off of all VMs, the newest CDC records and Debezium's newest offset were
   missing (inferred cause: acknowledged but not yet written). The new snapshot that followed could not report a deleted
-  order, so the order stayed in `iceberg.lake.orders`. Cost: every append syncs the log and its indexes. Not tested with a real power loss. The broker-loss runbook has the scenario and the repair.
+  order, so the order stayed in `iceberg.lake.orders`. Cost: every append syncs the log and its indexes. In one power cut
+  of all four lab VMs (2026-12-27) the three topics checked lost no record. The broker-loss runbook has the scenario and the repair.
 
 ### Added
 
