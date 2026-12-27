@@ -13,11 +13,13 @@ chmod 700 "${CHECK_DIR}"
 kubectl --kubeconfig "${KUBECONFIG:-${SCRIPT_DIR}/../.kube/config}" config view --minify --flatten > "${CHECK_DIR}/kubeconfig"
 export KUBECONFIG="${CHECK_DIR}/kubeconfig"
 log_info "[TEST 31] LIVE alerting readiness, scrape coverage, Watchdog and evaluation..."
-python3 - <<'PY'
+RULES_DIR="${SCRIPT_DIR}/../gitops/charts/beluga-platform/files/observability/rules" python3 - <<'PY'
 import contextlib
 import datetime
 import json
 import math
+import os
+import pathlib
 import re
 import subprocess
 import tempfile
@@ -34,6 +36,15 @@ def kubectl(*args):
 def require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+def declared_rules(directory):
+    """Rule group names and the number of rules declared in the chart (PyYAML is not on every host)."""
+    text = '\n'.join(p.read_text(encoding='utf-8') for p in sorted(pathlib.Path(directory).glob('*.yml')))
+    groups = set(re.findall(r'^ *- name: *(\S+)', text, re.M))
+    count = len(re.findall(r'^ *- (?:alert|record):', text, re.M))
+    require(groups and count, f'no alerting rules found in {directory}')
+    return groups, count
 
 
 @contextlib.contextmanager
@@ -269,9 +280,11 @@ def check():
         print('PASS all rule input series; host filesystem on every node; slot on postgres-main; every Certificate; '
               'every ArgoCD Application')
         groups = get(va, '/api/v1/rules')['data']['groups']
-        require({g['name'] for g in groups} == {'storage', 'cdc-wal', 'pipeline', 'certificates', 'cnpg', 'services'}, 'rule groups missing')
+        declared, count = declared_rules(os.environ['RULES_DIR'])
+        loaded = {g['name'] for g in groups}
+        require(loaded == declared, f'rule groups differ: not loaded {sorted(declared - loaded)}, not in the chart {sorted(loaded - declared)}')
         rules = [r for g in groups for r in g['rules']]
-        require(len(rules) == 52, 'expected 52 rules')
+        require(len(rules) == count, f'{len(rules)} rules loaded, the chart declares {count}')
         for rule in rules:
             require(rule.get('health') == 'ok' and not rule.get('lastError'), 'rule evaluation error')
             # BEGIN ALERT_TIMESTAMP
@@ -289,7 +302,7 @@ def check():
         received = get(am, '/api/v2/alerts')
         require(any(a['labels'].get('alertname') == 'Watchdog' and a['status']['state'] in
                     ('active', 'suppressed') for a in received), 'Watchdog absent from Alertmanager')
-        print(f'PASS 6 groups/{len(rules)} healthy evaluated rules; Watchdog firing and delivered to Alertmanager')
+        print(f'PASS {len(groups)} groups/{len(rules)} healthy evaluated rules; Watchdog firing and delivered to Alertmanager')
         check_portal(am)
 
 
