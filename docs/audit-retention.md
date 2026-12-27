@@ -9,6 +9,8 @@ Refs issue [#35](https://github.com/dasomel/beluga/issues/35) ("Enforce immutabl
 > the live cluster comes from a read-only `kubectl` command run on 2026-10-07 ([section 2.2](#22-live-state-measured-2026-10-07)) or is marked
 > **not verified live**. External facts cite [Sources](#sources) (accessed 2026-10-07); where no official recommendation was found it says so.
 > Retention periods are **owner decisions**: none is invented here.
+>
+> **Update 2026-12-27 ([ADR-0016](adr/0016-central-audit-log-store.md)):** this repository now deploys a central log store (VictoriaLogs, 90 days) for four sources: OPA decision logs, APISIX access log, Lakekeeper audit events and Keycloak (2.4). Declared; **not verified live**. It has **no separate failure domain and no Object Lock** (D2, D3): a cluster administrator can change or delete the records. It is not tamper-resistant and not immutable audit evidence.
 
 Related: [`docs/privileged-access-logging.md`](privileged-access-logging.md) (what is recorded, issue #44), [`docs/time-synchronization.md`](time-synchronization.md) (timestamps, issue #45),
 [`docs/encryption-at-rest.md`](encryption-at-rest.md) (keys, issue #16), [`docs/data-lifecycle-policy.md`](data-lifecycle-policy.md) (Object Lock mechanics for the backup bucket, D10),
@@ -35,7 +37,7 @@ coverage of authentication, authorization, gateway administration, data-access d
 | Same storage system as lakehouse data | The backup bucket and `beluga-lake` are served by one SeaweedFS StatefulSet with one 5Gi PVC; identity `lakekeeper-service` has `Admin` only on `beluga-lake` | [`01-seaweedfs.yaml:15-36`](../gitops/charts/beluga-data/templates/01-seaweedfs.yaml#L15-L36), [`:185-191`](../gitops/charts/beluga-data/templates/01-seaweedfs.yaml#L185-L191) |
 | Object Lock | Not configured. A repository document states that Object Lock enforcement in SeaweedFS was unverified for the version it names (3.86, while `VERSIONS.md` lists 4.41) | [`configuration-sources.md:47`](configuration-sources.md#L47), [`VERSIONS.md:32`](../VERSIONS.md#L32) |
 | Audit sources | Corrected 2026-12-24: Keycloak realm `beluga` stores user and admin events, and OPA decision logs, Lakekeeper audit events and the gateway access log go to container stdout (2.4). No audit records are produced for Kubernetes API, PostgreSQL, ArgoCD or LDAP (see issue #44 document) | [`opa.yaml:10-11`](../gitops/charts/beluga-platform/templates/opa.yaml#L10-L11) |
-| Log store | None deployed from this repository | live, 2.2 |
+| Log store | VictoriaLogs for the four sources of 2.4, 90 days (ADR-0016, 2026-12-27; declared, not verified live). Before that: none | [`log-store.yaml`](../gitops/charts/beluga-platform/templates/log-store.yaml) |
 | Evidence-map rows | C10 (logging and audit trail), C17 (incident response), C19 (release readiness gated on control evidence) are `gap`; C14 (release evidence) is `partial` (the map notes the bundle is built by the release workflow with build provenance, but there is no security-control section and no gate on control status) | [`security-control-evidence-map.md`](security-control-evidence-map.md) |
 
 ### 2.2 Live state (measured 2026-10-07)
@@ -59,20 +61,20 @@ coverage of authentication, authorization, gateway administration, data-access d
 |---|---|---|---|
 | Keycloak user events, realm `beluga` | login and other user events: time, client, user, session id, address | Keycloak database (`postgres-main`); realm `eventsExpiration` 2592000 s | realm administrators allowed to view events; anyone with database access to `keycloak` (superuser through `pods/exec`, holders of the database owner credential) |
 | Keycloak admin events, realm `beluga` | administrative changes, without representations | same database; no expiry set by this repository | same as above |
-| OPA decision logs | user, groups, operation, resource, result, query id | container stdout on the node; node log rotation only | root on the node; the k3s admin kubeconfig or another identity with `pods/log` in `iam` |
-| APISIX access log | address, host, path without query string, status, request id | container stdout; node log rotation only | as above, `platform-system` |
-| Lakekeeper audit events | service principal or user, action, resource, decision; contains PII | container stdout; node log rotation only | as above, `lakehouse` |
+| OPA decision logs | user, groups, operation, resource, result, query id | container stdout on the node (node rotation) and the central store, 90 days | root on the node; the k3s admin kubeconfig or another identity with `pods/log` in `iam` |
+| APISIX access log | address, host, path without query string, status, request id | container stdout (node rotation) and the central store, 90 days | as above, `platform-system` |
+| Lakekeeper audit events | service principal or user, action, resource, decision; contains PII | container stdout (node rotation) and the central store, 90 days | as above, `lakehouse` |
 
 ArgoCD `role:admin`, which includes pod logs, is mapped to Keycloak `admins` (not verified live; [issue #44 document](privileged-access-logging.md) 2.1.2).
 
-**Node log rotation is not a retention policy.** It deletes by size, its settings are not managed by this repository, and a replaced pod takes its log with it. There is no central log store. Retention periods (**D1**) and a central store (**D3**, **D5**) are open owner decisions.
+**Node log rotation is not a retention policy.** It deletes by size, its settings are not managed by this repository, and a replaced pod takes its node log with it. Since ADR-0016 (2026-12-27) OPA decision logs, the APISIX stdout access log, Lakekeeper audit lines and the Keycloak server log are copied to VictoriaLogs for 90 days (not verified live); readers and queries are in the [runbook](runbooks/central-log-store.md). Above 4GiB of data the oldest days are dropped earlier. Successful Keycloak events now also reach stdout at `info`. **A separate domain and Object Lock are not provided.**
 
 ## 3. Gaps against the acceptance criteria
 
 | Acceptance criterion | Status | Why |
 |---|---|---|
-| Security evidence retention policy documented | **Not met** | No policy; periods undecided; this document proposes the structure |
-| Retained evidence cannot be altered through normal operator workflows | **Not met** | No audit store; backup bucket has no Object Lock; the same StatefulSet/PVC and cluster operators control it |
+| Security evidence retention policy documented | **Partial** | 90 days is decided for the four log sources in the central store (ADR-0016); no periods for the other evidence classes |
+| Retained evidence cannot be altered through normal operator workflows | **Not met** | The log store has no Object Lock and shares the cluster and node with its operators; `/delete` is off, but the PVC can be deleted or edited. The backup bucket has no Object Lock either |
 | Integrity verification can detect modification or loss | **Partial (release only)** | Checksums + attestation for the release bundle; nothing for runtime events |
 | Time and correlation metadata consistent across sources | **Not met** | See time document: no time source, no convention beyond two tools; the gateway request id is not propagated to other sources (Trino queries join on the query id, see the issue #44 document 2.5) |
 | Audit-period evidence package can be generated and verified | **Not met** | The release-bundle `verify` pattern exists; no runtime package |
@@ -128,11 +130,11 @@ Package for a period: segments + chained manifests + signature + `SHA256SUMS` + 
 
 | ID | Decision | Recommendation |
 |---|---|---|
-| D1 | Retention period per evidence class; review frequency | No official figure; derive from the organization's compliance obligation |
+| D1 | Retention period per evidence class; review frequency | **Partly decided 2026-12-27:** 90 days for the four log sources (ADR-0016). Other classes and review frequency: open, derive from the organization's compliance obligation |
 | D2 | Object Lock mode: Compliance vs Governance | Governance during pilot, Compliance after the test in 5.1 |
-| D3 | Audit store location: same SeaweedFS vs separate domain | Separate domain; same-instance storage cannot meet "not alterable by operators" |
+| D3 | Audit store location: same SeaweedFS vs separate domain | Separate domain still recommended and **not provided**: the 2026-12-27 store is a PVC in the same cluster (ADR-0016) |
 | D4 | Signing key owner and custody | Separate from writer; follow the encryption document D1/D3 |
-| D5 | Log pipeline/store technology | One shared decision with issues #44, #45, #47 |
+| D5 | Log pipeline/store technology | **Decided 2026-12-27:** VictoriaLogs with Fluent Bit (ADR-0016) |
 | D6 | Who is the reviewer and how often | Named role other than audit administrator |
 
 ## 7. Follow-up implementation tasks (ordered)

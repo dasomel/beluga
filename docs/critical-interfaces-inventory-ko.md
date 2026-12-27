@@ -113,5 +113,7 @@
 | VM → vmalert.platform-system.svc.cluster.local:8880 | HTTP | Grafana용 /api/v1/rules·/api/v1/alerts 프록시 |
 | vmalert → alertmanager.platform-system.svc.cluster.local:9093 | HTTP | /api/v2/alerts; 기본 null 수신자, 외부 통지 없음. 선택형 수신자(D-ALERT-32, 기본 꺼짐)는 URL을 Secret 파일에서 읽고 명시적 `extraEgress` 규칙이 필요하다 |
 | Grafana → alertmanager.platform-system.svc.cluster.local:9093 | HTTP 서버측 내장 데이터소스 | silence/활성 경보; 기존 grafana.<baseDomain> 진입점만 사용 |
+| log-collector (`log-collection`) → victoria-logs.platform-system.svc.cluster.local:9428 | HTTP, 인증 없음 | 감사 로그 적재(ADR-0016); NetworkPolicy가 수집기와 VictoriaMetrics만 허용 |
+| VM → victoria-logs:9428, log-collector 파드:2020 | HTTP | /metrics와 /api/v2/metrics/prometheus; 수집기는 headless Service로 찾음(RBAC 없음) |
 
 게이트웨이 라우트·호스트명 추가 없음. [ADR-0011](adr/0011-alerting-vmalert-alertmanager-ko.md).

@@ -1790,6 +1790,10 @@ the whole closure listed, because pip's hash-checking mode requires pinned requi
     `validator('json')` through `@hono/zod-openapi`, but the reviews could not reproduce a validation bypass
     (GHSA-j3r2-rrfw-mq2r) on the old version; no other affected feature was found in use. Image: Manager Images run
     [51972246290](https://github.com/dasomel/beluga/actions/runs/51972246290) on main `08eb92b`.
+  - `victoriametrics/victoria-logs:v1.57.0` (new component, #9/#35/#44, ADR-0016, recorded 2026-12-27). Released on
+    2026-12-25 with a security fix for [GHSA-xf94-7395-3395](https://github.com/VictoriaMetrics/VictoriaMetrics/security/advisories/GHSA-xf94-7395-3395)
+    (cross-origin requests to state-changing endpoints), which the newest cooled release, v1.56.0, lacks
+    ([release notes](https://github.com/VictoriaMetrics/VictoriaLogs/releases/tag/v1.57.0)).
 
 ### 3.5 Egress restriction in CI
 

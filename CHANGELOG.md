@@ -13,6 +13,12 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Security
 
+- **observability:** audit-relevant logs now have a central store (Refs #9, #35, #44, ADR-0016): VictoriaLogs v1.57.0
+  (90 days; security fix GHSA-xf94-7395-3395, cooldown waived) and a Fluent Bit 5.2.1 DaemonSet in the new namespace
+  `log-collection` collect OPA decision logs, the APISIX access log, Lakekeeper audit events and Keycloak logs.
+  Keycloak now logs successful events at `info`, so it restarts once on sync. New test `tests/55-central-log-store.sh`,
+  five alerts, security exception SE-015 (read-only `hostPath`). No separate failure domain and no Object Lock: the
+  records are not tamper-resistant. Not yet verified live.
 - **The release preflight checks certificates, and invalid certificates have negative tests** (Refs #47).
   `make release-preflight` now fails on a cert-manager Certificate that is not Ready, expired or within 7 days of expiry
   (the `CertificateExpiringSoon` window), on a missing required certificate, and on a `tests/52` CA trust finding. The

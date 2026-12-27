@@ -1,0 +1,54 @@
+# D-LOG-6 (ADR-0016): the central log store is down, ingestion stopped, a collector is missing or delivery fails.
+# Stopped ingestion is judged across all sources: one idle source (no login, no query) is normal in this lab.
+# Cost: one silent source is only found by tests/55; escape: per-source rules on fluentbit_input_records_total.
+groups:
+- name: logs
+  interval: 30s
+  rules:
+  - alert: LogStoreDown
+    expr: absent(up{job="victoria-logs"} == 1)
+    for: 5m
+    labels:
+      severity: critical
+    annotations:
+      summary: Central log store is down
+      description: VictoriaLogs has no successful scrape for 5m. Audit logs stay only on the nodes until it returns.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/central-log-store.md
+  - alert: LogCollectorDown
+    expr: count(up{job="log-collector"} == 1) < count(up{job="kubelet"}) or absent(up{job="log-collector"} == 1)
+    for: 10m
+    labels:
+      severity: warning
+    annotations:
+      summary: A node has no working log collector
+      description: Fewer log collectors answer than there are nodes for 10m. Audit logs of a node without one are not stored.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/central-log-store.md
+  - alert: LogIngestionStopped
+    expr: >-
+      sum(rate(vl_rows_ingested_total{job="victoria-logs",type="jsonline"}[30m])) == 0
+      or absent(vl_rows_ingested_total{job="victoria-logs",type="jsonline"})
+    for: 10m
+    labels:
+      severity: warning
+    annotations:
+      summary: No audit log record was stored for 30m
+      description: VictoriaLogs received no rows. Check the collector logs, the source paths and the NetworkPolicies.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/central-log-store.md
+  - alert: LogDeliveryFailing
+    expr: sum(rate(fluentbit_output_retries_total{job="log-collector"}[15m])) > 0
+    for: 15m
+    labels:
+      severity: warning
+    annotations:
+      summary: Log collectors keep retrying delivery
+      description: Deliveries to VictoriaLogs have been retried for 15m. The buffer is bounded; old records can be dropped.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/central-log-store.md
+  - alert: LogStoreNearDiskCap
+    expr: sum(vl_data_size_bytes{job="victoria-logs"}) > 3865470566 or vl_storage_is_read_only{job="victoria-logs"} == 1
+    for: 30m
+    labels:
+      severity: warning
+    annotations:
+      summary: Central log store is near its disk cap
+      description: Stored data is above 90% of the 4GiB cap, or the store is read-only. Above the cap the oldest days are dropped before 90 days.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/central-log-store.md

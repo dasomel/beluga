@@ -79,13 +79,20 @@ RUNTIME_BASELINE = {
         "container sync-data-dir (init): runAsNonRoot not true",
         "container sync-data-dir (init): runAsUser is 0",
     },
+    # ADR-0016 / SE-015: the audit log collector reads the node's pod logs through one read-only hostPath.
+    ("DaemonSet", "log-collection", "log-collector"): {"hostPath volumes: ['pod-logs']"},
 }
+
+# The only rendered Pod Security `baseline` violation that is accepted (SE-015), by exact label and text. Cost: a
+# hostPath in a `warn=privileged` namespace; escape hatch: observability.logStore.enabled=false, then delete this.
+PSS_BASELINE_EXCEPTIONS = {("DaemonSet/log-collection/log-collector", "hostPath volume pod-logs")}
 
 # D3: No namespace carries `enforce: restricted` yet (T-010 phase 1 adds only audit/warn, see
 # PSA_AUDIT_WARN), so every namespace still counts as an enforce gap here; the frozen set
 # prevents new unenforced namespaces and becomes stale as restricted enforce lands.
 PSA_BASELINE = frozenset({"platform-system", "iam", "cert-manager", "database", "storage",
-                          "streaming", "lakehouse", "analytics", "orchestration", "governance", "argocd"})
+                          "streaming", "lakehouse", "analytics", "orchestration", "governance", "argocd",
+                          "log-collection"})
 
 # D3b (#125 T-010 phase 1): every Namespace the charts declare carries exactly two Pod Security
 # Admission labels, `audit` and `warn`, and no `enforce`. `audit` is the REQ-001 target
@@ -117,6 +124,8 @@ PSA_AUDIT_WARN = {
     "analytics": "restricted",
     "orchestration": "restricted",
     "governance": "restricted",
+    # ADR-0016: holds only the log collector, whose hostPath is outside `baseline` (SE-015).
+    "log-collection": "privileged",
 }
 
 # Pod Security Standards `baseline` (Kubernetes v1.36 definition), statically checkable subset.
@@ -549,7 +558,8 @@ def pss_baseline_violations(metadata: dict, pod: dict) -> list[str]:
 def pss_baseline_errors(resources: list[dict]) -> list[str]:
     return [f"{label}: violates Pod Security baseline: {violation}"
             for resource in resources for label, metadata, pod in pod_templates(resource)
-            for violation in pss_baseline_violations(metadata, pod)]
+            for violation in pss_baseline_violations(metadata, pod)
+            if (label, violation) not in PSS_BASELINE_EXCEPTIONS]
 
 
 def psa_label_errors(resources: list[dict]) -> list[str]:
@@ -577,8 +587,8 @@ def psa_label_errors(resources: list[dict]) -> list[str]:
 
 
 def psa_self_test() -> None:
-    if set(PSA_AUDIT_WARN) != set().union(*OWNED_NAMESPACES.values()) | {"cert-manager"}:
-        raise AssertionError("PSA_AUDIT_WARN must list the chart-owned namespaces plus cert-manager")
+    if set(PSA_AUDIT_WARN) != set().union(*OWNED_NAMESPACES.values()) | {"cert-manager", "log-collection"}:
+        raise AssertionError("PSA_AUDIT_WARN must list the chart-owned namespaces plus cert-manager and log-collection")
     if any(level not in PSA_LEVELS for level in PSA_AUDIT_WARN.values()):
         raise AssertionError("PSA_AUDIT_WARN holds an unknown Pod Security level")
     namespaces = [{"_chart": chart, "kind": "Namespace", "metadata": {"name": ns, "labels": {

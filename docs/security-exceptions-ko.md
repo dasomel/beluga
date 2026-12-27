@@ -61,8 +61,9 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | [SE-012](#se-012) | default-deny ingress+egress(`REQ-001`) | 없음(`cert-manager`는 2026-12-04 제거, D-NP-CM-1; `argocd`는 2026-12-04 제거, D-NP-ARGO-1) | `closed` (2026-12-04, 라이브 검증: `tests/43` #580, `tests/44` #583/#584) | 없음 |
 | [SE-013](#se-013) | CI 이그레스 `block`(D-CI-EGRESS-1) | `release.yml` 잡 `gate`, `release` | `closed` (2026-12-04) | 다음 태그 릴리스가 block 목록을 검증 |
 | [SE-014](#se-014) | 리스너 TLS + 인증(`REQ-010`) | `streaming/beluga-kafka` `plain` 9092 (insecure dev profile) | `accepted, gate-pinned` | 2027-03-31까지 재검토(강제됨) |
+| [SE-015](#se-015) | Pod Security `baseline`(`hostPath` 금지) | `log-collection/log-collector` | `pending owner confirmation` | ADR-0016 오너 검토 |
 
-종류별 항목 14개: `na` 3, `exception` 8(`expires_on` 날짜 있음 2, 그중 확인됨 0; `expiry: pending-owner-decision` 5; `expiry: none-recorded` 1), `closed` 3. 시간 제한이 기록되지 않은 열린 예외: SE-009. 소유자가 기록되지 않은 열린 예외(`owner_gap`): 없음. 소유자 확인: 14개 중 0. [`policies/security-exceptions.yaml`](../policies/security-exceptions.yaml)에서 생성.
+종류별 항목 15개: `na` 3, `exception` 9(`expires_on` 날짜 있음 2, 그중 확인됨 0; `expiry: pending-owner-decision` 6; `expiry: none-recorded` 1), `closed` 3. 시간 제한이 기록되지 않은 열린 예외: SE-009. 소유자가 기록되지 않은 열린 예외(`owner_gap`): 없음. 소유자 확인: 15개 중 0. [`policies/security-exceptions.yaml`](../policies/security-exceptions.yaml)에서 생성.
 <!-- security-exceptions-summary:end -->
 
 SE-007과 SE-012는 더는 겹치지 않습니다: `argocd` default-deny는 차트가
@@ -280,6 +281,20 @@ SE-007과 SE-012는 더는 겹치지 않습니다: `argocd` default-deny는 차�
 | 만료 / 재검토 트리거 | `review_by: 2027-03-31`; 날짜가 지나면 게이트가 실패(D-KTLS-3). 날짜가 강제되는 유일한 게이트 예외 저장소입니다. 이 등록부의 `expires_on`(SE-004, SE-014)도 `check-security-exceptions.py`가 강제하지만 두 날짜 모두 소유자 확인을 받지 않았습니다. |
 | 증거 | [`check-kafka-listener-security.py:16-30`](../scripts/ci/check-kafka-listener-security.py#L16-L30)(원천). |
 | 상태 | `accepted, gate-pinned`. `T-034` 소비자 공지는 아직 열려 있음. |
+
+<a id="se-015"></a>
+### SE-015 Log collector hostPath
+
+| 항목 | 값 |
+|---|---|
+| 통제 | Pod Security `baseline`(`hostPath` 볼륨 금지). |
+| 범위 | DaemonSet `log-collection/log-collector`, 볼륨 `pod-logs`(`/var/log/pods`, 읽기 전용). |
+| 사유 | 컨테이너 로그는 노드 파일로만 존재하며 이 방식은 Kubernetes API 자격증명이나 RBAC가 필요 없다([ADR-0016](adr/0016-central-audit-log-store-ko.md)). |
+| 보완 통제 | default-deny가 걸린 전용 네임스페이스, non-root uid(gid 0), capability 제거, 읽기 전용 루트, ServiceAccount 토큰 없음. 노드의 모든 파드 로그 파일을 읽을 수 있다. |
+| 소유자 | dasomel(별도 확인 없음). |
+| 만료 / 재검토 트리거 | ADR-0016 오너 검토. 날짜 없음. |
+| 근거 | [`log-store.yaml`](../gitops/charts/beluga-platform/templates/log-store.yaml), [`check-k8s-security-baseline.py`](../scripts/ci/check-k8s-security-baseline.py)의 `PSS_BASELINE_EXCEPTIONS`. |
+| 상태 | `pending owner confirmation`. |
 
 ## 아직 등록되지 않은 항목
 

@@ -4,7 +4,7 @@
 # gateway entry point, the SSO hairpin, the manager and the audit DB still work under it (APISIX is every
 # *.<baseDomain> entry point; recovery is the kubectl break-glass in docs/runbooks/platform-system-network-policy.md):
 #   deployment: the ten labelled policies (seven NetworkPolicies, three CiliumNetworkPolicies; apisix-etcd-ingress
-#     left with etcd in #757) and the thirteen
+#     left with etcd in #757) and the fourteen
 #     older unlabelled pod-scoped policies are present, and nothing else is in platform-system;
 #   start-up under the deny: every Deployment/StatefulSet pod and the manager-db instance started after
 #     default-deny-all, all Ready, no API/upstream timeout logged since (see "Log scan" below); manager-db is
@@ -77,12 +77,12 @@ LABELLED_NP=(allow-cluster-dns apisix-egress apisix-ingress-controller-egress
 LABELLED_CNP=(platform-system-kube-apiserver-egress manager-db-kube-apiserver-egress manager-domain-api-github-egress)
 # manager-alert-intake-ingress is added in step 1 only when the Alertmanager portal receiver is on (see there).
 OLDER_NP=(apisix-admin-restrict manager-ingress manager-db-ingress victoria-metrics-ingress victoria-metrics-egress
-  grafana-ingress grafana-egress vmalert-ingress vmalert-egress alertmanager-ingress alertmanager-egress)
+  grafana-ingress grafana-egress vmalert-ingress vmalert-egress alertmanager-ingress alertmanager-egress victoria-logs)
 OLDER_CNP=(victoria-metrics-entity-egress)
 # Restart order of the runbook: least critical first, the gateway last (the controller before the data plane: a new
 # APISIX pod starts with an empty in-memory configuration and the controller pushes it once the pod is listed).
 WORKLOADS=(deployment/manager-web deployment/manager-domain-api deployment/grafana deployment/alertmanager
-  deployment/vmalert statefulset/victoria-metrics deployment/apisix-ingress-controller deployment/apisix)
+  deployment/vmalert statefulset/victoria-metrics deployment/victoria-logs deployment/apisix-ingress-controller deployment/apisix)
 PROBES=("default ps-netpol-default" "${NS} ps-netpol-plain" "${NS} ps-netpol-ctl" "${NS} ps-netpol-ca"
   "${NS} ps-netpol-mig")
 PF_PID=""

@@ -491,6 +491,25 @@ spec:
       ports:
         - protocol: TCP
           port: 9249
+{{- if .Values.observability.logStore.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: victoria-logs
+      ports:
+        - protocol: TCP
+          port: {{ .Values.observability.logStore.port }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: log-collection
+          podSelector:
+            matchLabels:
+              app: log-collector
+      ports:
+        - protocol: TCP
+          port: {{ .Values.observability.logStore.collector.port }}
+{{- end }}
 {{- if .Values.observability.seaweedfsBackupSync.enabled }}
     # D-ALERT-33: the backup copy follower's metrics (storage/seaweedfs-backup-sync-metrics-ingress admits VM only).
     - to:

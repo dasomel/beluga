@@ -47,7 +47,7 @@
 | 기타 시스템 | `gitops/`와 `scripts/`(CI/릴리스/에이전트/리서치 도구 제외)에서 `audit`(대소문자 무시) 검색: 일치 없음. `gitops/`에서 `accesslog`, `slapo`, `loglevel`, `eventsEnabled`, `adminEventsEnabled`, `jboss-logging` 검색: `9f74c2b`에서 일치 없음. #49 C2 이후 `eventsEnabled`, `adminEventsEnabled`는 위 Keycloak 행에 일치; 나머지 용어는 여전히 일치 없음 | `9f74c2b` 기준 검색, 2026-12-21 재확인 |
 | 다른 곳의 기존 레코드 | 운영 에이전트는 UTC 타임스탬프의 구조화된 레코드를 쓰고 상관 ID를 요구(에이전트 도구이며 플랫폼 감사가 아님) | [`operations_agent.py:96`](../scripts/agent/operations_agent.py#L96), [`:123`](../scripts/agent/operations_agent.py#L123) |
 | 검증기 | 증거 맵 C10 "Logging and audit trail" 행은 `partial`(2026-12-21): `scripts/ci/check-audit-logging-controls.py`는 OPA 결정 로그나 Keycloak 이벤트 reconcile이 후퇴하면 `make validate`를 실패시키고, k3s 감사(D2), PostgreSQL/pgaudit 로깅(D3), Trino 이벤트 리스너(D4)는 INFO 공백으로 출력; 라이브 대응 `tests/51-audit-logging-live.sh` | [`security-control-evidence-map-ko.md`](security-control-evidence-map-ko.md) |
-| 로그 목적지 | 이 저장소에서 배포되는 로그 수집기나 저장소 없음(라이브 점검은 2.2) | 라이브 |
+| 로그 목적지 | 2026-12-27부터 OPA, APISIX(stdout), Lakekeeper 감사, Keycloak 로그의 VictoriaLogs 90일 저장([ADR-0016](adr/0016-central-audit-log-store-ko.md); 선언, 라이브 미검증, 변조에 견디지 않음). 2.2의 라이브 점검은 그 이전 | [`log-store.yaml`](../gitops/charts/beluga-platform/templates/log-store.yaml) |
 
 #### 2.1.1 게이트웨이 액세스 로그 내용 (#9)
 
@@ -78,6 +78,8 @@
 마스킹하지 않는 이유: 접미부는 nginx가 직접 붙이고, `error_log`는 목적지와 레벨만 받으며(형식 지정 없음), APISIX `data-mask` 플러그인은 log 단계에서 실행되어 오류 로그 줄에는 영향이 없다. 레벨을 올리면 진단 정보를 잃고 error 줄은 그대로 남는다.
 
 **규칙: 쿼리 문자열과 위 메시지 값을 먼저 마스킹하지 않는다면, 이 스트림을 읽는 로그 수집기·전달기·저장소를 추가하지 않는다.** APISIX `error-log-logger`도 같은 줄을 내보내므로 이 규칙의 대상이다.
+
+중앙 로그 저장소(ADR-0016)는 저장 전에 `apisix` 컨테이너의 stderr 스트림 전체를 버려 이 규칙을 따른다. `tests/55-central-log-store.sh`가 저장된 것이 없는지 확인한다.
 
 완화책이 하는 일과 하지 않는 일:
 
@@ -201,7 +203,7 @@ KUBECONFIG=/tmp/beluga-kubeconfig.yaml BELUGA_GATEWAY_IP=<게이트웨이 IP> ba
 
 테스트는 두 쿼리의 첫 OPA/게이트웨이 증거부터 마지막 증거까지(±2초)의 Lakekeeper 이벤트만 나열한다. 두 쿼리 모두에서 Trino 서비스 신원은 `view:<테이블 이름>`에 대한 `get_metadata`가 `decision: denied`, `failure_reason: resource_not_found`로 나오고, 이어서 테이블 검사가 `allowed`로 나온다. **라이브에서 확인**(Vagrant 클러스터, 2026-12-24, 커밋 `46613a27`): Trino는 이름을 먼저 뷰로 찾고 그런 뷰는 없다. 권한 문제가 아니므로 이 쌍을 사용자 쿼리가 거부된 것으로 읽으면 안 된다.
 
-한계: Trino에 이벤트 리스너가 없어 쿼리 문장과 query id를 묶는 서버 측 기록이 없다. 게이트웨이 요청 id는 Trino로 전달되지 않는다. 노드의 로그는 로테이션이나 파드 교체로 사라지므로([audit-retention](audit-retention-ko.md) 2.4) 바로 추적한다.
+한계: Trino에 이벤트 리스너가 없어 쿼리 문장과 query id를 묶는 서버 측 기록이 없다. 게이트웨이 요청 id는 Trino로 전달되지 않는다. 노드의 로그는 로테이션이나 파드 교체로 사라진다. 중앙 저장소가 사본을 90일 보관하지만([audit-retention](audit-retention-ko.md) 2.4) `tests/54`는 아직 그것을 읽지 않는다.
 
 ## 3. 수락 기준 대비 간극
 
@@ -210,7 +212,7 @@ KUBECONFIG=/tmp/beluga-kubeconfig.yaml BELUGA_GATEWAY_IP=<게이트웨이 IP> ba
 | 권한 접근 경로 인벤토리 | **완료** | [`privileged-access-inventory.md`](privileged-access-inventory.md) |
 | 보안 관련 권한 작업이 구조화된 레코드를 생성 | **미충족**(OPA 결정, Keycloak realm `beluga` 이벤트, APISIX 액세스 로그는 부분) | API 감사 꺼짐, pgaudit 미로드, Trino 이벤트 리스너 없음, LDAP/ArgoCD/APISIX 관리 감사 미확립, `master` realm 이벤트 꺼짐; realm `beluga`의 Keycloak 사용자/관리자 이벤트는 켜져 있음(2026-12-21 정정; Keycloak DB에 저장, 사용자 이벤트는 30일, 관리자 이벤트는 만료 미설정); Lakekeeper 감사 이벤트, OPA 결정 로그, 게이트웨이 액세스 로그는 컨테이너 stdout으로 감. OPA 결정 로그와 Keycloak 이벤트는 조용한 후퇴에 대해 고정됨(게이트 G28, 라이브 테스트 51) |
 | 보호 대상 데이터 경로에 DB 접근 로깅 정책이 문서화되고 적용됨 | **미충족** | 이 제안 이전에는 문서화되지 않음; 적용된 것 없음; "보호 대상 데이터 경로"가 아직 정의되지 않음(4.3 참조) |
-| 보존/검토 규칙 정의 | **미충족** | 규칙 없음; 저장소 없음 |
+| 보존/검토 규칙 정의 | **부분** | 중앙 저장소의 네 로그 소스는 90일(ADR-0016), 검토 규칙 없음 |
 | 주기적 증거 보고서 생성 가능 | **미충족** | 보고할 레코드 소스가 없음; 인벤토리 자체는 정적 |
 
 ## 4. 제안 (모든 항목은 제안)
@@ -229,7 +231,7 @@ KUBECONFIG=/tmp/beluga-kubeconfig.yaml BELUGA_GATEWAY_IP=<게이트웨이 IP> ba
 (`actor_id`, `auth_method`, `accessed_at`, `client_addr`, `target_system`, `target_object`, `subject_id`, `task`, `action`, `outcome`, `correlation_id`; 알 수 없는 필드 거부; UTC `Z` 타임스탬프만 허용).
 그 위에 SHA-256 해시 체인(`prev_hash`, `record_hash`), 세그먼트 검증, [`audit-retention-ko.md`](audit-retention-ko.md) 4.3에 부분적으로 맞춘 세그먼트별 매니페스트(순번, 매니페스트 체인, 서명 없음)를 두며, 골든 벡터를 커밋했습니다.
 Apache-2.0 [egovframe-boot-starter-access-log](https://github.com/dasomel/egovframe-boot-starter-access-log)를 이식하되 `|` 결합 대신 모호하지 않은 길이 접두 인코딩을 씁니다.
-**어떤 수집 경로에도 연결되어 있지 않습니다**: Trino 이벤트 리스너, pgaudit, Kubernetes 감사, Keycloak 리스너 중 어느 것도 이 레코드를 쓰지 않으며, 로그 저장소(이 문서 D4, 감사 보존 D3/D5), 보존(이 문서 D1, 감사 보존 D1), 매니페스트 서명 키 보관(감사 보존 D4)은 소유자 결정으로 남아 있습니다.
+**어떤 수집 경로에도 연결되어 있지 않습니다**: Trino 이벤트 리스너, pgaudit, Kubernetes 감사, Keycloak 리스너 중 어느 것도 이 레코드를 쓰지 않으며, 중앙 로그 저장소(ADR-0016)는 이 형식이 아니라 원본 로그 줄을 보관합니다. 분리된 감사 저장소(감사 보존 D3)와 매니페스트 서명 키 보관(감사 보존 D4)은 소유자 결정으로 남아 있습니다.
 작성자와 분리해 저장하거나 서명한 매니페스트가 없으면 세그먼트 전체 재작성은 탐지할 수 없고, 체인은 직렬화된 단일 작성자를 전제합니다.
 
 ### 4.2 시스템별 수집 메커니즘
@@ -238,12 +240,12 @@ Apache-2.0 [egovframe-boot-starter-access-log](https://github.com/dasomel/egovfr
 |---|---|---|---|
 | Kubernetes | cluster-admin kubeconfig 사용, RBAC 변경, Secret 읽기 | k3s 감사 정책과 로그/웹훅 백엔드 [S1, S2] | 시작 정책 `Metadata`; Secret/ConfigMap은 `Metadata`; 보안 프로파일은 로테이션 설정 필요(**D2**) |
 | PostgreSQL | 슈퍼유저/소유자 연결, 롤/DDL 변경, 보호 테이블 접근 | `ROLE`, `DDL` 클래스와 보호 테이블에 대한 객체 감사(`pgaudit.role`)를 쓰는 pgaudit; `log_connections`/`log_disconnections` 켬 [S3, S4, S5] | 파라미터 로깅은 끔 유지 [S3]; `log_timezone`을 명시 설정 [S5] |
-| Keycloak | 관리 콘솔/REST 작업, 로그인 이벤트 | 로깅 리스너를 쓰는 관리 이벤트와 로그인 이벤트 [S6] | realm `beluga`에서 활성(2.1), Keycloak DB에 저장; 남은 것: 로그 저장소로 보내는 리스너(D4)와 `master` realm(D5/D6) |
+| Keycloak | 관리 콘솔/REST 작업, 로그인 이벤트 | 로깅 리스너를 쓰는 관리 이벤트와 로그인 이벤트 [S6] | realm `beluga`에서 활성(2.1), Keycloak DB에 저장; 성공 이벤트도 이제 stdout과 중앙 로그 저장소로 감(ADR-0016); 남은 것: `master` realm(D5/D6) |
 | APISIX | 관리 API 키 사용, 라우트 변경 | 요청 ID 필드와 신원이 있는 액세스 로그; 관리 API 액세스 로그 | `apisix-gateway.yaml:81`의 형식 변경 |
 | ArgoCD | sync/삭제, 관리자 로그인 | 이번 조사에서 조사하지 않음 | 소유자 후속 |
 | Kafka | ACL/인가 결정 | 인가자 로깅 | 이번 조사에서 조사하지 않음 |
 | OPA / Trino 인가 | 허용/거부 결정 | 기존 결정 로그(콘솔) [`opa.yaml:10-11`] | 수집하고 내용을 확인 |
-| Lakekeeper | 카탈로그 인가 결정 | stdout 감사 이벤트, 기본 켜짐(2.1) | 수집 필요. Trino 사용자가 아니라 호출 서비스가 기록됨 |
+| Lakekeeper | 카탈로그 인가 결정 | stdout 감사 이벤트, 기본 켜짐(2.1) | 수집함(ADR-0016). 호출한 서비스를 기록하며 Trino 사용자는 아님 |
 | SeaweedFS, OpenFGA, OpenLDAP, Superset, Airflow | 인벤토리의 관리 신원 | 이번 조사에서 조사하지 않음 | 소유자 후속 |
 
 ### 4.3 데이터베이스 활동 정책 (보호 대상 데이터 경로)
@@ -280,7 +282,7 @@ Apache-2.0 [egovframe-boot-starter-access-log](https://github.com/dasomel/egovfr
 | D1 | 최소 보존 및 검토 주기 | 감사 보존 D1과 함께 결정; 공식 수치 없음 |
 | D2 | Kubernetes 감사 정책 수준과 로테이션 파라미터 | `Metadata`로 시작, Secret/ConfigMap은 `Metadata` [S1]; 로테이션 값은 소유자 선택 |
 | D3 | `pii` 테이블 외 READ/WRITE 감사 범위 | `pii` 테이블과 모든 DDL/ROLE; 볼륨 측정 후 확대 |
-| D4 | 로그 파이프라인/저장소(인증서, 시간, 감사 보존 이슈와 공유) | 하나의 공통 결정; 다섯 문서가 모두 여기에 의존 |
+| D4 | 로그 파이프라인/저장소(인증서, 시간, 감사 보존 이슈와 공유) | **2026-12-27 결정:** stdout에 기록하는 소스는 VictoriaLogs와 Fluent Bit(ADR-0016). 다른 소스는 여전히 기록을 만들지 않음 |
 | D5 | 슈퍼유저 접근을 비상용(break-glass)으로만 할지 | 프로덕션은 예; 각 사용을 기록 |
 | D6 | 여기서 조사하지 않은 시스템(ArgoCD, Kafka, SeaweedFS, OpenFGA, LDAP, Superset, Airflow) | 각 공식 페이지를 읽은 후 시스템별 행 추가 |
 

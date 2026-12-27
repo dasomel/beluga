@@ -23,7 +23,7 @@ server, k3s and sshd are not affected), so recovery is `kubectl` only.
 `internal-ca-distribution` / `manager-db-migrate` Sync hooks); `beluga-data` renders no workload or policy here. No
 DaemonSet, no `hostNetwork` pod.
 
-Every new policy carries `beluga.internal/policy-set=platform-system-default-deny`. The namespace already had twelve
+Every new policy carries `beluga.internal/policy-set=platform-system-default-deny`. Besides the `victoria-logs` policy (ADR-0016), the namespace already had twelve
 pod-scoped NetworkPolicies and one CiliumNetworkPolicy; they stay where they are, unchanged and **unlabelled**:
 `apisix-admin-restrict` (data plane 9080/443 from anywhere, admin 9180 from the controller), `manager-ingress`,
 `manager-db-ingress`, `manager-alert-intake-ingress`, `victoria-metrics-ingress`/`-egress`, `grafana-ingress`/`-egress`,
@@ -122,11 +122,12 @@ waiting for each rollout (`kubectl -n platform-system rollout status <workload> 
 4. `kubectl -n platform-system rollout restart deployment/alertmanager`
 5. `kubectl -n platform-system rollout restart deployment/vmalert`
 6. `kubectl -n platform-system rollout restart statefulset/victoria-metrics`
-7. The audit DB (short manager-db outage; CNPG recreates the pod on the same PVC):
+7. `kubectl -n platform-system rollout restart deployment/victoria-logs`
+8. The audit DB (short manager-db outage; CNPG recreates the pod on the same PVC):
    `kubectl -n platform-system delete pod "$(kubectl -n platform-system get cluster manager-db -o jsonpath='{.status.currentPrimary}')"`,
    then `kubectl -n platform-system wait --for=condition=Ready cluster/manager-db --timeout=600s`.
-8. `kubectl -n platform-system rollout restart deployment/apisix-ingress-controller`
-9. `kubectl -n platform-system rollout restart deployment/apisix` last. The new data plane pod starts with an empty
+9. `kubectl -n platform-system rollout restart deployment/apisix-ingress-controller`
+10. `kubectl -n platform-system rollout restart deployment/apisix` last. The new data plane pod starts with an empty
    configuration and the controller pushes the whole configuration to it as soon as the `apisix-admin` EndpointSlice
    lists it (at most `sync_period`, 1m, later), so expect a short window of 404s. This restart also proves the
    controller-to-admin-API push and the discovery hairpin under the deny.
@@ -178,7 +179,7 @@ kubectl -n argocd patch application beluga-root --type json -p '[{"op":"remove",
 kubectl -n argocd patch application beluga-platform --type json -p '[{"op":"remove","path":"/operation"}]' || true
 # 2. Delete exactly the new policy set, by label (never --all: the older pod-scoped policies must stay).
 kubectl -n platform-system delete networkpolicy,ciliumnetworkpolicy -l beluga.internal/policy-set=platform-system-default-deny
-# 3. Confirm only the twelve older NetworkPolicies and victoria-metrics-entity-egress remain.
+# 3. Confirm only the thirteen unlabelled NetworkPolicies and victoria-metrics-entity-egress remain.
 kubectl -n platform-system get networkpolicy,ciliumnetworkpolicy
 ```
 

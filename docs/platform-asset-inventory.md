@@ -13,7 +13,7 @@ This document establishes the declared-state operational platform asset inventor
 
 ## 1. Workloads Inventory
 
-A total of 44 distinct declared workloads are rendered across the listed profiles. `Conditional` means absent from the default profile.
+A total of 46 distinct declared workloads are rendered across the listed profiles. `Conditional` means absent from the default profile.
 
 | Workload (Stable Identifier) | Kind | Namespace | Chart | Declared Replicas / Mode | Images | Profile | Declared Source |
 |---|---|---|---|---|---|---|---|
@@ -40,6 +40,7 @@ A total of 44 distinct declared workloads are rendered across the listed profile
 | `Deployment/lakehouse/lakekeeper` | Deployment | `lakehouse` | `beluga-data` | 1 | `quay.io/lakekeeper/catalog:v0.15.1@sha256:22dcb6044c106a962c242b70051bd226bd50c9134c763121d8713c37fe9a70ec` | default | [`beluga-data/templates/04-lakekeeper.yaml`](../gitops/charts/beluga-data/templates/04-lakekeeper.yaml) |
 | `Job/lakehouse/lakekeeper-bootstrap` | Job | `lakehouse` | `beluga-data` | Run-to-completion (1) | `curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93` | default | [`beluga-data/templates/12-lakekeeper-bootstrap.yaml`](../gitops/charts/beluga-data/templates/12-lakekeeper-bootstrap.yaml) |
 | `Job/lakehouse/lakekeeper-migrate` | Job | `lakehouse` | `beluga-data` | Run-to-completion (1) | `quay.io/lakekeeper/catalog:v0.15.1@sha256:22dcb6044c106a962c242b70051bd226bd50c9134c763121d8713c37fe9a70ec` | default | [`beluga-data/templates/04-lakekeeper.yaml`](../gitops/charts/beluga-data/templates/04-lakekeeper.yaml) |
+| `DaemonSet/log-collection/log-collector` | DaemonSet | `log-collection` | `beluga-platform` | 1 | `fluent/fluent-bit:5.2.1@sha256:8db4e4fc1009fd6dabac7e6a3366ad006ca0c3a140ea938db79044d52964943d` | default | [`beluga-platform/templates/log-store.yaml`](../gitops/charts/beluga-platform/templates/log-store.yaml) |
 | `Deployment/orchestration/airflow-webserver` | Deployment | `orchestration` | `beluga-data` | 1 | `apache/airflow:3.4.0-python3.14@sha256:ad364d4b02364d8a425405e4a52214dd557ee02e16617371758ca88fd8537743` | default | [`beluga-data/templates/07-airflow.yaml`](../gitops/charts/beluga-data/templates/07-airflow.yaml) |
 | `Deployment/platform-system/alertmanager` | Deployment | `platform-system` | `beluga-platform` | 1 | `quay.io/prometheus/alertmanager:v0.35.1@sha256:03d4e362b9948eee910802ddac55f9175b320862a2de1fdef5206c3213875a09` | default | [`beluga-platform/templates/observability-alerting.yaml`](../gitops/charts/beluga-platform/templates/observability-alerting.yaml) |
 | `Deployment/platform-system/apisix` | Deployment | `platform-system` | `beluga-platform` | 1 | `apache/apisix:3.21.0-debian@sha256:1741a8e1186e5c39ea10e6b4fb3e682534d1705efb8328195de5b41ad0657380` | default | [`beluga-platform/templates/apisix-gateway.yaml`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml) |
@@ -47,6 +48,7 @@ A total of 44 distinct declared workloads are rendered across the listed profile
 | `Deployment/platform-system/grafana` | Deployment | `platform-system` | `beluga-platform` | 1 | `grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101` | default | [`beluga-platform/templates/observability.yaml`](../gitops/charts/beluga-platform/templates/observability.yaml) |
 | `Deployment/platform-system/manager-domain-api` | Deployment | `platform-system` | `beluga-platform` | 1 | `ghcr.io/dasomel/beluga-manager-domain-api:sha-08eb92b4b69bf9955c47e548a3b7d691050b4532@sha256:e06eaa79dbd8194aa7df7c63c00ab4e6444fdd79dbb5258159316d17e7d1d4e0` | default | [`beluga-platform/templates/manager.yaml`](../gitops/charts/beluga-platform/templates/manager.yaml) |
 | `Deployment/platform-system/manager-web` | Deployment | `platform-system` | `beluga-platform` | 1 | `ghcr.io/dasomel/beluga-manager-web:sha-a107bb7b57ef262c8ee98da9755e3362b3206fb7@sha256:16869a5937a0d07fb80d909181f80b737dcec923b917fca6f65d92b69fcc8189` | default | [`beluga-platform/templates/manager.yaml`](../gitops/charts/beluga-platform/templates/manager.yaml) |
+| `Deployment/platform-system/victoria-logs` | Deployment | `platform-system` | `beluga-platform` | 1 | `victoriametrics/victoria-logs:v1.57.0@sha256:371f181146fcf9c3797f9f0a5dbbde2acf202def80529c455b8e889875ab6e3a` | default | [`beluga-platform/templates/log-store.yaml`](../gitops/charts/beluga-platform/templates/log-store.yaml) |
 | `Deployment/platform-system/vmalert` | Deployment | `platform-system` | `beluga-platform` | 1 | `victoriametrics/vmalert:v1.158.0@sha256:1c6ba1e3f3e627f8220f5e694ee15882958c0369b14bf2affc0d5058479950f1` | default | [`beluga-platform/templates/observability-alerting.yaml`](../gitops/charts/beluga-platform/templates/observability-alerting.yaml) |
 | `Job/platform-system/internal-ca-distribution` | Job | `platform-system` | `beluga-platform` | Run-to-completion (1) | `python:3.14.10-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604` | default | [`beluga-platform/templates/internal-ca-distribution.yaml`](../gitops/charts/beluga-platform/templates/internal-ca-distribution.yaml) |
 | `Job/platform-system/manager-db-migrate` | Job | `platform-system` | `beluga-platform` | Run-to-completion (1) | `ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:c3c5892ccc22ed7767e3ba27dedfe6befe460d4b2a8aaa4b0371c1041b2dc701` | default | [`beluga-platform/templates/manager-db.yaml`](../gitops/charts/beluga-platform/templates/manager-db.yaml) |
@@ -151,7 +153,7 @@ A total of 76 distinct custom resources are declared across the listed profiles.
 
 ## 3. Container Images & Version Source of Truth
 
-All 25 distinct container images from the listed profiles appear below. Matching expected versions come from [VERSIONS.md](../VERSIONS.md); `Unmapped` means no matching row pin.
+All 27 distinct container images from the listed profiles appear below. Matching expected versions come from [VERSIONS.md](../VERSIONS.md); `Unmapped` means no matching row pin.
 
 | Component | Declared Image Tag | Expected Version in VERSIONS.md | License | Support Status | EOL Date | Owner Role | Profile | Consumer Workloads |
 |---|---|---|---|---|---|---|---|---|
@@ -165,6 +167,7 @@ All 25 distinct container images from the listed profiles appear below. Matching
 | **Beluga Manager domain-api** | `ghcr.io/dasomel/beluga-manager-domain-api:sha-08eb92b4b69bf9955c47e548a3b7d691050b4532@sha256:e06eaa79dbd8194aa7df7c63c00ab4e6444fdd79dbb5258159316d17e7d1d4e0` | `sha-08eb92b4b69bf9955c47e548a3b7d691050b4532` | Apache-2.0 | Unknown (unassessed) | - | Platform owner (proposed) | default | `manager-domain-api` |
 | **Beluga Manager web** | `ghcr.io/dasomel/beluga-manager-web:sha-a107bb7b57ef262c8ee98da9755e3362b3206fb7@sha256:16869a5937a0d07fb80d909181f80b737dcec923b917fca6f65d92b69fcc8189` | `sha-a107bb7b57ef262c8ee98da9755e3362b3206fb7` | Apache-2.0 | Unknown (unassessed) | - | Platform owner (proposed) | default | `manager-web` |
 | **curl (유틸)** | `curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93` | `8.23.0` | curl License (MIT류) | Unknown (unassessed) | - | Platform owner (proposed) | default | `lakekeeper-bootstrap`, `postgres-backup-bucket`, `debezium-register-shop` (+1 more) |
+| **Fluent Bit** | `fluent/fluent-bit:5.2.1@sha256:8db4e4fc1009fd6dabac7e6a3366ad006ca0c3a140ea938db79044d52964943d` | `5.2.1` | Apache-2.0 | Supported | - | Platform owner (proposed) | default | `log-collector` |
 | **Grafana** | `grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101` | `13.3.2` | AGPL-3.0 | Supported | `2027-07-20` | Platform owner (proposed) | default | `grafana` |
 | **Keycloak** | `quay.io/keycloak/keycloak:26.8.2@sha256:8671e6d0c04be1cbad611282a4f01180c548af08a2b028686b00245e90c24406` | `26.8.2` | Apache-2.0 | Unknown (unassessed) | - | Security reviewer (proposed) | default | `keycloak` |
 | **Lakekeeper** | `quay.io/lakekeeper/catalog:v0.15.1@sha256:22dcb6044c106a962c242b70051bd226bd50c9134c763121d8713c37fe9a70ec` | `v0.15.1` | Apache-2.0 | Unknown (unassessed) | - | Component owner (proposed) | default | `lakekeeper`, `lakekeeper-migrate` |
@@ -178,12 +181,13 @@ All 25 distinct container images from the listed profiles appear below. Matching
 | **Superset** | `apache/superset:6.1.0@sha256:16b50bbef6648912a79e3293d418fefa743ce555d36c5af6b85d859119ed7f88` | `6.1.0` | Apache-2.0 | Unknown (unassessed) | - | Component owner (proposed) | default | `superset` |
 | **Trino** | `trinodb/trino:484@sha256:0d22d9d4333a49dbb3194118d9a14e6726ed90f7eb76afdfe883df90a8b6ece1` | `484` | Apache-2.0 | Unknown (unassessed) | - | Component owner (proposed) | default | `trino-coordinator`, `trino-worker` |
 | **Unmapped / Internal Tool** | `ghcr.io/dasomel/ldapium:0.2.0@sha256:a5fd52623c5c332c5bf8940196ae9650662906e3e77fb2289a9ba9f2735d99bb` | `Unmapped` | Unmapped | Unknown (unassessed) | - | Platform owner (proposed) | default | `openldap`, `openldap-init` |
+| **VictoriaLogs** | `victoriametrics/victoria-logs:v1.57.0@sha256:371f181146fcf9c3797f9f0a5dbbde2acf202def80529c455b8e889875ab6e3a` | `v1.57.0` | Apache-2.0 | Unknown (unassessed) | - | Platform owner (proposed) | default | `victoria-logs` |
 | **VictoriaMetrics** | `victoriametrics/victoria-metrics:v1.158.0@sha256:ba4d76cc1259e3cd11333778b303a9ba3e0929c7d6331888596abb056b31e4af` | `v1.158.0` | Apache-2.0 | Unknown (unassessed) | - | Platform owner (proposed) | default | `victoria-metrics` |
 | **vmalert** | `victoriametrics/vmalert:v1.158.0@sha256:1c6ba1e3f3e627f8220f5e694ee15882958c0369b14bf2affc0d5058479950f1` | `v1.158.0` | Apache-2.0 | Unknown (unassessed) | - | Platform owner (proposed) | default | `vmalert` |
 
 ### Lifecycle Register
 
-Source: [policies/asset-lifecycle.yaml](../policies/asset-lifecycle.yaml). Of 25 components: 3 supported, 0 EOL, 22 unknown, 0 without an entry (the gate fails on a missing entry). Owner roles are proposals taken from [vulnerability-assessment-process.md](vulnerability-assessment-process.md) section 3.1, where every role is itself marked Proposed.
+Source: [policies/asset-lifecycle.yaml](../policies/asset-lifecycle.yaml). Of 27 components: 4 supported, 0 EOL, 23 unknown, 0 without an entry (the gate fails on a missing entry). Owner roles are proposals taken from [vulnerability-assessment-process.md](vulnerability-assessment-process.md) section 3.1, where every role is itself marked Proposed.
 
 | Component | Support Status | EOL Date | Upstream Lifecycle Source | Note (what was read, what remains unproven) |
 |---|---|---|---|---|
@@ -197,6 +201,7 @@ Source: [policies/asset-lifecycle.yaml](../policies/asset-lifecycle.yaml). Of 25
 | **Beluga Manager domain-api** | Unknown (unassessed) | - | - | First-party image built from this repository's manager/; no support or EOL policy is published for it (manager/SECURITY.md was not read for this field). |
 | **Beluga Manager web** | Unknown (unassessed) | - | - | First-party image built from this repository's manager/; no support or EOL policy is published for it (manager/SECURITY.md was not read for this field). |
 | **curl (유틸)** | Unknown (unassessed) | - | - | No upstream support or EOL statement was found (https://curl.se/docs/vuln-disclosure-policy.html returned 404). Pin 8.23.0, latest 8.24.0 (published 2026-12-09, inside the 14-day cooling window at the 2026-12-22 pin). |
+| **Fluent Bit** | Supported | - | <https://github.com/fluent/fluent-bit/security/policy> | Read 2026-12-27: SECURITY.md lists 5.2.x as Active with the end-of-maintenance date to be announced. Pin 5.2.1; 5.2.2 (2026-12-15) was still in the 14-day cooldown. |
 | **Grafana** | Supported | `2027-07-20` | <https://grafana.com/docs/grafana/latest/upgrade-guide/when-to-upgrade/> | Support table: 13.3.x has Patch Support until 2027-07-20. |
 | **Keycloak** | Unknown (unassessed) | - | <https://github.com/keycloak/keycloak/blob/main/SECURITY.md> | Security fixes land in the current major.minor release (lower-severity ones in the following one); the pin 26.8.2 (#757) is on the current 26.8 line, but 26.8.x patches newer than the pin exist (26.8.4 seen on 2026-12-21), so coverage of the pin is not settled. No EOL date. |
 | **Lakekeeper** | Unknown (unassessed) | - | <https://github.com/lakekeeper/lakekeeper/blob/main/SECURITY.md> | SECURITY.md applies security fixes to the latest 0.x minor only and marks older releases unsupported; the pin v0.15.1 (#757) is on the latest 0.x minor (0.15), behind the latest patch v0.15.3; the policy is per minor. No EOL date is stated. |
@@ -210,6 +215,7 @@ Source: [policies/asset-lifecycle.yaml](../policies/asset-lifecycle.yaml). Of 25
 | **Superset** | Unknown (unassessed) | - | <https://github.com/apache/superset/blob/master/SECURITY.md> | SECURITY.md follows the ASF process and names no supported release lines (checked only the opening of the file). Pin 6.1.0 is the latest release read. |
 | **Trino** | Unknown (unassessed) | - | <https://trino.io/docs/current/release.html> | The release notes state no support window or EOL policy. Pin 484 (the latest release read). |
 | **Unmapped / Internal Tool** | Unknown (unassessed) | - | - | Currently the ghcr.io/dasomel/ldapium image, which has no matching VERSIONS.md image row (its row is OpenLDAP); a first-party project with no published support policy read. |
+| **VictoriaLogs** | Unknown (unassessed) | - | - | No support window was read for v1.57.0. It was the latest release when pinned (ADR-0016). No EOL date. |
 | **VictoriaMetrics** | Unknown (unassessed) | - | <https://docs.victoriametrics.com/victoriametrics/#security> | Security fixes go to the latest release and LTS lines (v1.148.x, v1.136.x); other releases are marked unsupported. The pin v1.158.0 (#757) was the latest release on as_of but is not an LTS line, so it leaves the supported set at the next release. No EOL date. |
 | **vmalert** | Unknown (unassessed) | - | <https://docs.victoriametrics.com/victoriametrics/#security> | Same VictoriaMetrics release policy as above; the pin v1.158.0 (#757) was the latest release on as_of but is not an LTS line. No EOL date. |
 
@@ -217,7 +223,7 @@ Source: [policies/asset-lifecycle.yaml](../policies/asset-lifecycle.yaml). Of 25
 
 ## 4. Persistent Storage Assets & Volume Claims
 
-A total of 11 persistent volume claims, volume claim templates, and operator-managed cluster storage specifications are cataloged.
+A total of 12 persistent volume claims, volume claim templates, and operator-managed cluster storage specifications are cataloged.
 
 | Asset Name | Storage Type | Namespace | Declared Capacity | Consumer Workload | Profile | Declared Source |
 |---|---|---|---|---|---|---|
@@ -228,6 +234,7 @@ A total of 11 persistent volume claims, volume claim templates, and operator-man
 | `alertmanager-data` | Standalone PVC | `platform-system` | `256Mi` | `Deployment/platform-system/alertmanager` | default | [`beluga-platform/templates/observability-alerting.yaml`](../gitops/charts/beluga-platform/templates/observability-alerting.yaml) |
 | `grafana-data` | Standalone PVC | `platform-system` | `1Gi` | `Deployment/platform-system/grafana` | default | [`beluga-platform/templates/observability.yaml`](../gitops/charts/beluga-platform/templates/observability.yaml) |
 | `manager-db-storage` | CNPG Cluster Managed Storage | `platform-system` | `1Gi` | `Cluster/platform-system/manager-db` | default | [`beluga-platform/templates/manager-db.yaml`](../gitops/charts/beluga-platform/templates/manager-db.yaml) |
+| `victoria-logs-data` | Standalone PVC | `platform-system` | `5Gi` | `Deployment/platform-system/victoria-logs` | default | [`beluga-platform/templates/log-store.yaml`](../gitops/charts/beluga-platform/templates/log-store.yaml) |
 | `victoria-metrics (data)` | StatefulSet VolumeClaimTemplate | `platform-system` | `5Gi` | `StatefulSet/platform-system/victoria-metrics` | default | [`beluga-platform/templates/observability.yaml`](../gitops/charts/beluga-platform/templates/observability.yaml) |
 | `seaweedfs (seaweedfs-data)` | StatefulSet VolumeClaimTemplate | `storage` | `5Gi` | `StatefulSet/storage/seaweedfs` | default | [`beluga-data/templates/01-seaweedfs.yaml`](../gitops/charts/beluga-data/templates/01-seaweedfs.yaml) |
 | `seaweedfs-backup-copy (seaweedfs-data)` | StatefulSet VolumeClaimTemplate | `storage` | `5Gi` | `StatefulSet/storage/seaweedfs-backup-copy` | default | [`beluga-data/templates/01b-seaweedfs-backup-copy.yaml`](../gitops/charts/beluga-data/templates/01b-seaweedfs-backup-copy.yaml) |
@@ -278,6 +285,6 @@ These identifiers are derived from rendered manifests; the Profile column above 
 |---|---|---|
 | **Criterion 1**: Critical assets are inventoried with stable identifiers. | **Complete** | Documented in this file (`docs/platform-asset-inventory.md` / `docs/platform-asset-inventory-ko.md`) with `<kind>/<namespace>/<name>` stable identifiers. |
 | **Criterion 2**: Inventory can be generated from a clean deployment and compared with Git declarations. | **Static complete** | Generated from the listed Helm profiles with `KUBECONFIG=/dev/null`; `make validate` checks drift. Live cluster reconciliation remains unverified. |
-| **Criterion 3**: Unsupported/EOL assets are flagged. | **Partial** | `policies/asset-lifecycle.yaml` records support status and EOL date per component; `check-platform-asset-inventory.py` fails on a missing or stale entry and on a past-EOL component without an unexpired exception. Only 3 of 25 components have an upstream statement that settles the pin (22 are `unknown`), so absence of an EOL flag is not proof of support. |
+| **Criterion 3**: Unsupported/EOL assets are flagged. | **Partial** | `policies/asset-lifecycle.yaml` records support status and EOL date per component; `check-platform-asset-inventory.py` fails on a missing or stale entry and on a past-EOL component without an unexpired exception. Only 4 of 27 components have an upstream statement that settles the pin (23 are `unknown`), so absence of an EOL flag is not proof of support. |
 | **Criterion 4**: Asset ownership and lifecycle status are visible. | **Static complete** | Section 3 shows support status, EOL date and owner role per component, and the Lifecycle Register shows the source and note. Owner roles are proposals pending owner approval. |
 | **Criterion 5**: Release inventory is retained as an operational artifact. | **Complete** | Maintained as version-controlled operational documents in `docs/platform-asset-inventory.md` and `docs/platform-asset-inventory-ko.md`, checked continuously in CI; each release also ships `platform-asset-inventory.{json,md}` in its attested evidence bundle (`docs/development.md`, Release evidence). The bundle carries the lifecycle register fields (support status, EOL date, owner role); no retention-period data is included. |

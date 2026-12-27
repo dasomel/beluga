@@ -45,7 +45,7 @@ auto-sync as the [database network-policy runbook](runbooks/database-network-pol
 |---|---|---|
 | Alerts (vmalert `certificates`, `pipeline`, `storage`, `cdc-wal`) | certificate expiry and infrastructure only; **no alert for authentication failures, privilege use, RBAC change, image or supply-chain events, or NetworkPolicy drops** | repo |
 | Alert delivery | default route is a `null` receiver; a route with `continue: true` posts alerts to the Manager portal (the Watchdog heartbeat has its own first route); a Slack or webhook receiver is possible but off by default and needs an owner-approved values change | repo |
-| Metrics and logs | VictoriaMetrics keeps metrics for 7 days; no log collector or store is running (no loki, vector, fluent, promtail, falco, alloy, otel or filebeat pod in any namespace), so `kubectl logs` is the log source for everything except Airflow task logs, which are uploaded to the `airflow-logs` bucket in SeaweedFS (`remoteLogging`, not pruned; that bucket has no off-node copy) | live, repo |
+| Metrics and logs | VictoriaMetrics keeps metrics for 7 days; the central audit log store ([ADR-0016](adr/0016-central-audit-log-store.md), declared 2026-12-27, not verified live) keeps only OPA, APISIX, Lakekeeper and Keycloak logs for 90 days; `kubectl logs` is the log source for everything else except Airflow task logs, which are uploaded to the `airflow-logs` bucket in SeaweedFS (`remoteLogging`, not pruned; that bucket has no off-node copy) | live, repo |
 | Kubernetes API audit | not enabled (the k3s flags have no audit option) | repo |
 | Keycloak events and brute-force protection | not configured in the repository | repo |
 | PostgreSQL | no `pgaudit`, no `log_connections` | repo |
@@ -135,7 +135,7 @@ Corrective actions (to become issues, owner to prioritize):
 
 - C1 per-class rotation runbooks, starting with the classes marked no or unverified in section 6, each with a throwaway-cluster test.
 - C2 enable Keycloak events and admin events, and a brute-force setting, with an alert on login failures.
-- C3 a log store with retention for the security-relevant sources, or a documented decision not to have one ([#35](https://github.com/dasomel/beluga/issues/35)).
+- C3 a log store with retention for the security-relevant sources, or a documented decision not to have one ([#35](https://github.com/dasomel/beluga/issues/35)). Partly addressed 2026-12-27 by ADR-0016 (four sources; not tamper-resistant).
 - C4 a documented user and session kill procedure for Keycloak and LDAP, and its test.
 - C5 a quarantine NetworkPolicy label for the workloads.
 - C6 a security alert route (a receiver the owner chooses) and a security contact.

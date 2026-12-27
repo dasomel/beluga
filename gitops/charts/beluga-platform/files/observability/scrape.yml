@@ -35,6 +35,18 @@ scrape_configs:
     # 비용: TaskManager 개별 파드 메트릭 미수집; 탈출구: 오너 승인 후 streaming pod SD RBAC 추가.
     static_configs:
       - targets: ["flink-cluster-metrics.streaming.svc.cluster.local:9249"]
+{{- if .Values.observability.logStore.enabled }}
+  - job_name: victoria-logs
+    static_configs:
+      - targets: ["victoria-logs.platform-system.svc.cluster.local:{{ .Values.observability.logStore.port }}"]
+  - job_name: log-collector
+    # One Fluent Bit per node behind a headless Service: DNS discovery, no Kubernetes RBAC.
+    metrics_path: /api/v2/metrics/prometheus
+    dns_sd_configs:
+      - names: ["log-collector.log-collection.svc.cluster.local"]
+        type: A
+        port: {{ .Values.observability.logStore.collector.port }}
+{{- end }}
 {{- if .Values.observability.seaweedfsBackupSync.enabled }}
   - job_name: seaweedfs-backup-sync
     # D-ALERT-33: the off-node backup copy's filer.sync followers, one target per followed path (container i

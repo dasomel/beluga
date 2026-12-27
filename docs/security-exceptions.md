@@ -64,8 +64,9 @@ dasomel/beluga#125) and covers `REQ-009`, `REQ-011` and `REQ-013`.
 | [SE-012](#se-012-cert-manager-and-argocd-default-deny) | Default-deny ingress+egress (`REQ-001`) | none (`cert-manager` removed 2026-12-04, D-NP-CM-1; `argocd` removed 2026-12-04, D-NP-ARGO-1) | `closed` (2026-12-04, live-verified: `tests/43` #580, `tests/44` #583/#584) | none |
 | [SE-013](#se-013-ci-egress-in-releaseyml) | CI egress `block` (D-CI-EGRESS-1) | `release.yml` jobs `gate`, `release` | `closed` (2026-12-04) | next tagged release proves the block lists |
 | [SE-014](#se-014-kafka-plaintext-listeners) | Listener TLS + authentication (`REQ-010`) | `streaming/beluga-kafka` `plain` 9092 (insecure dev profile) | `accepted, gate-pinned` | review by 2027-03-31 (enforced) |
+| [SE-015](#se-015-log-collector-hostpath) | Pod Security `baseline` (no `hostPath`) | `log-collection/log-collector` | `pending owner confirmation` | owner review of ADR-0016 |
 
-14 entries by kind: 3 `na`, 8 `exception` (2 with an `expires_on` date, 0 of them confirmed; 5 with `expiry: pending-owner-decision`; 1 with `expiry: none-recorded`), 3 `closed`. Open exceptions with no time bound recorded: SE-009. Open exceptions with no owner recorded (`owner_gap`): none. Owner confirmed: 0 of 14. Generated from [`policies/security-exceptions.yaml`](../policies/security-exceptions.yaml).
+15 entries by kind: 3 `na`, 9 `exception` (2 with an `expires_on` date, 0 of them confirmed; 6 with `expiry: pending-owner-decision`; 1 with `expiry: none-recorded`), 3 `closed`. Open exceptions with no time bound recorded: SE-009. Open exceptions with no owner recorded (`owner_gap`): none. Owner confirmed: 0 of 15. Generated from [`policies/security-exceptions.yaml`](../policies/security-exceptions.yaml).
 <!-- security-exceptions-summary:end -->
 
 SE-007 and SE-012 no longer overlap: the `argocd` default-deny is chart-rendered (D-NP-ARGO-1), SE-007 keeps only the Pod Security labels.
@@ -254,6 +255,19 @@ SE-007 and SE-012 no longer overlap: the `argocd` default-deny is chart-rendered
 | Expiry / review trigger | `review_by: 2027-03-31`; the gate fails once the date has passed (D-KTLS-3). It is the only gate exception store with an enforced date; this register's `expires_on` (SE-004, SE-014) is also enforced by `check-security-exceptions.py`, but neither date is owner-confirmed. |
 | Evidence | [`check-kafka-listener-security.py:16-30`](../scripts/ci/check-kafka-listener-security.py#L16-L30) (source of truth). |
 | Status | `accepted, gate-pinned`. The `T-034` consumer notice is still open. |
+
+### SE-015 Log collector hostPath
+
+| Field | Value |
+|---|---|
+| Control | Pod Security `baseline` (no `hostPath` volume). |
+| Scope | DaemonSet `log-collection/log-collector`, volume `pod-logs` (`/var/log/pods`, read-only). |
+| Reason | Container logs exist only as node files; this needs no Kubernetes API credential or RBAC ([ADR-0016](adr/0016-central-audit-log-store.md)). |
+| Compensating controls | Own namespace with default-deny, non-root uid (gid 0), capabilities dropped, read-only root, no ServiceAccount token. It can read every pod log file of its node. |
+| Owner | dasomel (not separately confirmed). |
+| Expiry / review trigger | Owner review of ADR-0016. No date. |
+| Evidence | [`log-store.yaml`](../gitops/charts/beluga-platform/templates/log-store.yaml), `PSS_BASELINE_EXCEPTIONS` in [`check-k8s-security-baseline.py`](../scripts/ci/check-k8s-security-baseline.py). |
+| Status | `pending owner confirmation`. |
 
 ## Not yet registered
 

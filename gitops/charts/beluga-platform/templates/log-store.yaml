@@ -1,0 +1,343 @@
+{{- if and .Values.observability.enabled .Values.observability.logStore.enabled }}
+{{- $ls := .Values.observability.logStore }}
+{{- $col := $ls.collector }}
+{{- $vmPort := .Values.observability.victoriaMetrics.port }}
+# Central log store for audit-relevant container logs (#9, #35, #44), ADR-0016.
+# D-LOG-1: VictoriaLogs single node in platform-system, 90d retention, 5Gi PVC, 4GiB data cap. No gateway route.
+# D-LOG-2: Fluent Bit DaemonSet reads /var/log/pods read-only and forwards only the sources in
+#   observability.logStore.sources. No ServiceAccount token, no RBAC, no Kubernetes API egress.
+# D-LOG-3: the DaemonSet has its own namespace, `log-collection`: hostPath is outside Pod Security baseline, so the
+#   exception (SE-015) covers one namespace with one workload instead of platform-system.
+# D-LOG-4: non-root uid 65534 with gid 0, which reads the runtime's 0640 root:root log files. Cost: gid 0 reads any
+#   group-root file inside the mount (all pod logs of the node). Escape: observability.logStore.enabled=false.
+# NOT provided (docs/audit-retention.md D2, D3): no separate failure or administration domain and no Object Lock.
+#   A cluster administrator can read, change or delete the stored logs. This is not tamper-resistant evidence.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: log-collection
+  labels:
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: privileged
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: victoria-logs-data
+  namespace: platform-system
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: {{ $ls.storage }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: victoria-logs
+  namespace: platform-system
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: victoria-logs
+  template:
+    metadata:
+      labels:
+        app: victoria-logs
+        app.kubernetes.io/name: victoria-logs
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: victoria-logs
+          image: {{ $ls.image }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          args:
+            - "-storageDataPath=/victoria-logs-data"
+            - "-retentionPeriod={{ $ls.retention }}"
+            - "-retention.maxDiskSpaceUsageBytes={{ $ls.maxDiskUsage }}"
+            - "-httpListenAddr=:{{ $ls.port }}"
+            - "-memory.allowedPercent=60"
+            # Management endpoints need the key already bootstrapped for VictoriaMetrics (file://, never in argv or env).
+            # /delete/* stays disabled (-delete.enable default false). Queries and ingestion need no key: NetworkPolicy
+            # limits them to the collector and VictoriaMetrics; kubectl port-forward is the operator path.
+            - "-partitionManageAuthKey=file:///etc/victoria-logs-admin/auth-key"
+            - "-forceMergeAuthKey=file:///etc/victoria-logs-admin/auth-key"
+            - "-forceFlushAuthKey=file:///etc/victoria-logs-admin/auth-key"
+            - "-logNewStreamsAuthKey=file:///etc/victoria-logs-admin/auth-key"
+            - "-flagsAuthKey=file:///etc/victoria-logs-admin/auth-key"
+            - "-pprofAuthKey=file:///etc/victoria-logs-admin/auth-key"
+          ports:
+            - name: http
+              containerPort: {{ $ls.port }}
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+              ephemeral-storage: 32Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+              ephemeral-storage: 256Mi
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          volumeMounts:
+            - name: data
+              mountPath: /victoria-logs-data
+            - name: admin-key
+              mountPath: /etc/victoria-logs-admin
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: victoria-logs-data
+        - name: admin-key
+          secret:
+            secretName: victoria-metrics-admin-credential
+            defaultMode: 0440
+            items:
+              - key: auth-key
+                path: auth-key
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: victoria-logs
+  namespace: platform-system
+spec:
+  type: ClusterIP
+  selector:
+    app: victoria-logs
+  ports:
+    - name: http
+      port: {{ $ls.port }}
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: victoria-logs
+  namespace: platform-system
+spec:
+  podSelector:
+    matchLabels:
+      app: victoria-logs
+  # No egress rule: the store opens no connection.
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: log-collection
+          podSelector:
+            matchLabels:
+              app: log-collector
+        - podSelector:
+            matchLabels:
+              app: victoria-metrics
+      ports:
+        - protocol: TCP
+          port: {{ $ls.port }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: log-collector-config
+  namespace: log-collection
+data:
+  fluent-bit.yaml: |
+{{ tpl (.Files.Get "files/logging/fluent-bit.yaml") . | indent 4 }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: log-collector
+  namespace: log-collection
+spec:
+  selector:
+    matchLabels:
+      app: log-collector
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app: log-collector
+        app.kubernetes.io/name: log-collector
+      annotations:
+        checksum/config: {{ tpl (.Files.Get "files/logging/fluent-bit.yaml") . | sha256sum | trunc 16 }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 45
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 0
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: fluent-bit
+          image: {{ $col.image }}
+          args: ["-c", "/fluent-bit/etc/beluga/fluent-bit.yaml"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          ports:
+            - name: metrics
+              containerPort: {{ $col.port }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+              ephemeral-storage: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+              ephemeral-storage: 768Mi
+          readinessProbe:
+            httpGet:
+              path: /
+              port: metrics
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: metrics
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          volumeMounts:
+            - name: pod-logs
+              mountPath: /var/log/pods
+              readOnly: true
+            - name: state
+              mountPath: /var/lib/fluent-bit
+            - name: config
+              mountPath: /fluent-bit/etc/beluga
+              readOnly: true
+      volumes:
+        - name: pod-logs
+          hostPath:
+            path: /var/log/pods
+            type: Directory
+        - name: state
+          emptyDir:
+            sizeLimit: 512Mi
+        - name: config
+          configMap:
+            name: log-collector-config
+---
+# Headless: VictoriaMetrics resolves one target per node (dns_sd), so it needs no new RBAC.
+apiVersion: v1
+kind: Service
+metadata:
+  name: log-collector
+  namespace: log-collection
+spec:
+  clusterIP: None
+  selector:
+    app: log-collector
+  ports:
+    - name: metrics
+      port: {{ $col.port }}
+      targetPort: metrics
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: log-collection
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: log-collector
+  namespace: log-collection
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app: log-collector
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchLabels:
+              app: victoria-metrics
+      ports:
+        - protocol: TCP
+          port: {{ $col.port }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchLabels:
+              app: victoria-logs
+      ports:
+        - protocol: TCP
+          port: {{ $ls.port }}
+{{- end }}

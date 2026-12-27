@@ -1544,6 +1544,10 @@ D-UPS-10 이전에 태그만 있던 차트 이미지 저장소 18개 모두 OCI 
     `@hono/zod-openapi`를 통해 `validator('json')`을 쓰지만, 리뷰에서 이전 버전의 검증 우회(GHSA-j3r2-rrfw-mq2r)를 재현하지
     못했다. 그 밖에 영향받는 기능의 사용은 찾지 못했다. 이미지: main `08eb92b`의 Manager Images 실행
     [51972246290](https://github.com/dasomel/beluga/actions/runs/51972246290).
+  - `victoriametrics/victoria-logs:v1.57.0`(새 컴포넌트, #9/#35/#44, ADR-0016, 2026-12-27 기록). 2026-12-25 릴리스로
+    [GHSA-xf94-7395-3395](https://github.com/VictoriaMetrics/VictoriaMetrics/security/advisories/GHSA-xf94-7395-3395)
+    (상태 변경 엔드포인트의 cross-origin 요청) 보안 수정이 들어 있고, 냉각이 끝난 최신 v1.56.0에는 없다
+    ([릴리스 노트](https://github.com/VictoriaMetrics/VictoriaLogs/releases/tag/v1.57.0)).
 
 ### 3.5 CI의 이그레스 제한
 

@@ -4,7 +4,7 @@
 For every shipped beluga-platform value profile (chart default, Vagrant Application with sso.yaml, Kakao Application)
 and every beluga-data profile (chart default, sso, Vagrant, full, Kakao, and sso with the Kafka OAuth listener):
 1. platform-system carries exactly the expected labelled set (DNS, per-pod allows, three CiliumNetworkPolicies, a true
-   namespace-wide default-deny) next to exactly the twelve older pod-scoped policies and the VictoriaMetrics CNP,
+   namespace-wide default-deny) next to exactly the thirteen older pod-scoped policies and the VictoriaMetrics CNP,
    which stay unlabelled; every egress rule has a `to`; the label is used nowhere else; platformSystem.ciliumPolicies
    =false drops the whole labelled set; the runbooks delete by that label and pause beluga-root before beluga-platform.
 2. Every allow is in an earlier ArgoCD sync-wave than the default-deny, which is before every workload (the Sync
@@ -42,7 +42,8 @@ WORKLOAD_KINDS = {"Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "P
 # Pod-scoped policies that predate the deny; kept where they are, unchanged and unlabelled (break-glass leaves them).
 PRE_EXISTING_NP = {"apisix-admin-restrict", "manager-ingress", "manager-db-ingress", "manager-alert-intake-ingress",
                    "victoria-metrics-ingress", "victoria-metrics-egress", "grafana-ingress", "grafana-egress",
-                   "vmalert-ingress", "vmalert-egress", "alertmanager-ingress", "alertmanager-egress"}
+                   "vmalert-ingress", "vmalert-egress", "alertmanager-ingress", "alertmanager-egress",
+                   "victoria-logs"}
 PRE_EXISTING_CNP = {"victoria-metrics-entity-egress"}
 
 
@@ -326,7 +327,7 @@ class PlatformSystemNetpolRender(unittest.TestCase):
         expected = {"apisix": "apisix",
                     "apisix-ingress-controller": "apisix-ingress-controller", "manager-domain-api": "manager-domain-api",
                     "manager-web": "manager-web", "victoria-metrics": "victoria-metrics", "grafana": "grafana",
-                    "vmalert": "vmalert", "alertmanager": "alertmanager",
+                    "vmalert": "vmalert", "alertmanager": "alertmanager", "victoria-logs": "victoria-logs",
                     "internal-ca-distribution": "internal-ca-distribution", "manager-db-migrate": "manager-db-migrate"}
         for label, docs in self.platform.items():
             with self.subTest(profile=label):

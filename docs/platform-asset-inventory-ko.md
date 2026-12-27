@@ -13,7 +13,7 @@
 
 ## 1. 워크로드 인벤토리 (Workloads Inventory)
 
-프로파일 전체에서 고유한 선언 워크로드 총 44개가 렌더링됩니다. `Conditional`은 기본 프로파일에 없는 자산을 뜻합니다.
+프로파일 전체에서 고유한 선언 워크로드 총 46개가 렌더링됩니다. `Conditional`은 기본 프로파일에 없는 자산을 뜻합니다.
 
 | 워크로드 (안정 식별자) | 종류 (Kind) | 네임스페이스 | 차트 | 선언된 복제본 / 실행 모드 | 컨테이너 이미지 | 프로파일 | 선언 매니페스트 출처 |
 |---|---|---|---|---|---|---|---|
@@ -40,6 +40,7 @@
 | `Deployment/lakehouse/lakekeeper` | Deployment | `lakehouse` | `beluga-data` | 1 | `quay.io/lakekeeper/catalog:v0.15.1@sha256:22dcb6044c106a962c242b70051bd226bd50c9134c763121d8713c37fe9a70ec` | default | [`beluga-data/templates/04-lakekeeper.yaml`](../gitops/charts/beluga-data/templates/04-lakekeeper.yaml) |
 | `Job/lakehouse/lakekeeper-bootstrap` | Job | `lakehouse` | `beluga-data` | Run-to-completion (1) | `curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93` | default | [`beluga-data/templates/12-lakekeeper-bootstrap.yaml`](../gitops/charts/beluga-data/templates/12-lakekeeper-bootstrap.yaml) |
 | `Job/lakehouse/lakekeeper-migrate` | Job | `lakehouse` | `beluga-data` | Run-to-completion (1) | `quay.io/lakekeeper/catalog:v0.15.1@sha256:22dcb6044c106a962c242b70051bd226bd50c9134c763121d8713c37fe9a70ec` | default | [`beluga-data/templates/04-lakekeeper.yaml`](../gitops/charts/beluga-data/templates/04-lakekeeper.yaml) |
+| `DaemonSet/log-collection/log-collector` | DaemonSet | `log-collection` | `beluga-platform` | 1 | `fluent/fluent-bit:5.2.1@sha256:8db4e4fc1009fd6dabac7e6a3366ad006ca0c3a140ea938db79044d52964943d` | default | [`beluga-platform/templates/log-store.yaml`](../gitops/charts/beluga-platform/templates/log-store.yaml) |
 | `Deployment/orchestration/airflow-webserver` | Deployment | `orchestration` | `beluga-data` | 1 | `apache/airflow:3.4.0-python3.14@sha256:ad364d4b02364d8a425405e4a52214dd557ee02e16617371758ca88fd8537743` | default | [`beluga-data/templates/07-airflow.yaml`](../gitops/charts/beluga-data/templates/07-airflow.yaml) |
 | `Deployment/platform-system/alertmanager` | Deployment | `platform-system` | `beluga-platform` | 1 | `quay.io/prometheus/alertmanager:v0.35.1@sha256:03d4e362b9948eee910802ddac55f9175b320862a2de1fdef5206c3213875a09` | default | [`beluga-platform/templates/observability-alerting.yaml`](../gitops/charts/beluga-platform/templates/observability-alerting.yaml) |
 | `Deployment/platform-system/apisix` | Deployment | `platform-system` | `beluga-platform` | 1 | `apache/apisix:3.21.0-debian@sha256:1741a8e1186e5c39ea10e6b4fb3e682534d1705efb8328195de5b41ad0657380` | default | [`beluga-platform/templates/apisix-gateway.yaml`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml) |
@@ -47,6 +48,7 @@
 | `Deployment/platform-system/grafana` | Deployment | `platform-system` | `beluga-platform` | 1 | `grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101` | default | [`beluga-platform/templates/observability.yaml`](../gitops/charts/beluga-platform/templates/observability.yaml) |
 | `Deployment/platform-system/manager-domain-api` | Deployment | `platform-system` | `beluga-platform` | 1 | `ghcr.io/dasomel/beluga-manager-domain-api:sha-08eb92b4b69bf9955c47e548a3b7d691050b4532@sha256:e06eaa79dbd8194aa7df7c63c00ab4e6444fdd79dbb5258159316d17e7d1d4e0` | default | [`beluga-platform/templates/manager.yaml`](../gitops/charts/beluga-platform/templates/manager.yaml) |
 | `Deployment/platform-system/manager-web` | Deployment | `platform-system` | `beluga-platform` | 1 | `ghcr.io/dasomel/beluga-manager-web:sha-a107bb7b57ef262c8ee98da9755e3362b3206fb7@sha256:16869a5937a0d07fb80d909181f80b737dcec923b917fca6f65d92b69fcc8189` | default | [`beluga-platform/templates/manager.yaml`](../gitops/charts/beluga-platform/templates/manager.yaml) |
+| `Deployment/platform-system/victoria-logs` | Deployment | `platform-system` | `beluga-platform` | 1 | `victoriametrics/victoria-logs:v1.57.0@sha256:371f181146fcf9c3797f9f0a5dbbde2acf202def80529c455b8e889875ab6e3a` | default | [`beluga-platform/templates/log-store.yaml`](../gitops/charts/beluga-platform/templates/log-store.yaml) |
 | `Deployment/platform-system/vmalert` | Deployment | `platform-system` | `beluga-platform` | 1 | `victoriametrics/vmalert:v1.158.0@sha256:1c6ba1e3f3e627f8220f5e694ee15882958c0369b14bf2affc0d5058479950f1` | default | [`beluga-platform/templates/observability-alerting.yaml`](../gitops/charts/beluga-platform/templates/observability-alerting.yaml) |
 | `Job/platform-system/internal-ca-distribution` | Job | `platform-system` | `beluga-platform` | Run-to-completion (1) | `python:3.14.10-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604` | default | [`beluga-platform/templates/internal-ca-distribution.yaml`](../gitops/charts/beluga-platform/templates/internal-ca-distribution.yaml) |
 | `Job/platform-system/manager-db-migrate` | Job | `platform-system` | `beluga-platform` | Run-to-completion (1) | `ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:c3c5892ccc22ed7767e3ba27dedfe6befe460d4b2a8aaa4b0371c1041b2dc701` | default | [`beluga-platform/templates/manager-db.yaml`](../gitops/charts/beluga-platform/templates/manager-db.yaml) |
@@ -151,7 +153,7 @@
 
 ## 3. 컨테이너 이미지 및 버전 단일 진실 원천 (Container Images & VERSIONS.md)
 
-프로파일 전체에서 선언된 고유 컨테이너 이미지 25개를 기록합니다. [VERSIONS.md](../VERSIONS.md)의 버전 핀이 일치하지 않으면 `Unmapped`로 표시합니다.
+프로파일 전체에서 선언된 고유 컨테이너 이미지 27개를 기록합니다. [VERSIONS.md](../VERSIONS.md)의 버전 핀이 일치하지 않으면 `Unmapped`로 표시합니다.
 
 | 컴포넌트 | 선언된 이미지 태그 | VERSIONS.md 기대 버전 | 라이선스 | 지원 상태 | EOL 날짜 | 소유 역할 | 프로파일 | 소비 워크로드 |
 |---|---|---|---|---|---|---|---|---|
@@ -165,6 +167,7 @@
 | **Beluga Manager domain-api** | `ghcr.io/dasomel/beluga-manager-domain-api:sha-08eb92b4b69bf9955c47e548a3b7d691050b4532@sha256:e06eaa79dbd8194aa7df7c63c00ab4e6444fdd79dbb5258159316d17e7d1d4e0` | `sha-08eb92b4b69bf9955c47e548a3b7d691050b4532` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `manager-domain-api` |
 | **Beluga Manager web** | `ghcr.io/dasomel/beluga-manager-web:sha-a107bb7b57ef262c8ee98da9755e3362b3206fb7@sha256:16869a5937a0d07fb80d909181f80b737dcec923b917fca6f65d92b69fcc8189` | `sha-a107bb7b57ef262c8ee98da9755e3362b3206fb7` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `manager-web` |
 | **curl (유틸)** | `curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93` | `8.23.0` | curl License (MIT류) | 미확인(평가 불가) | - | Platform owner (제안) | default | `lakekeeper-bootstrap`, `postgres-backup-bucket`, `debezium-register-shop` (+1개 추가) |
+| **Fluent Bit** | `fluent/fluent-bit:5.2.1@sha256:8db4e4fc1009fd6dabac7e6a3366ad006ca0c3a140ea938db79044d52964943d` | `5.2.1` | Apache-2.0 | 지원 | - | Platform owner (제안) | default | `log-collector` |
 | **Grafana** | `grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101` | `13.3.2` | AGPL-3.0 | 지원 | `2027-07-20` | Platform owner (제안) | default | `grafana` |
 | **Keycloak** | `quay.io/keycloak/keycloak:26.8.2@sha256:8671e6d0c04be1cbad611282a4f01180c548af08a2b028686b00245e90c24406` | `26.8.2` | Apache-2.0 | 미확인(평가 불가) | - | Security reviewer (제안) | default | `keycloak` |
 | **Lakekeeper** | `quay.io/lakekeeper/catalog:v0.15.1@sha256:22dcb6044c106a962c242b70051bd226bd50c9134c763121d8713c37fe9a70ec` | `v0.15.1` | Apache-2.0 | 미확인(평가 불가) | - | Component owner (제안) | default | `lakekeeper`, `lakekeeper-migrate` |
@@ -178,12 +181,13 @@
 | **Superset** | `apache/superset:6.1.0@sha256:16b50bbef6648912a79e3293d418fefa743ce555d36c5af6b85d859119ed7f88` | `6.1.0` | Apache-2.0 | 미확인(평가 불가) | - | Component owner (제안) | default | `superset` |
 | **Trino** | `trinodb/trino:484@sha256:0d22d9d4333a49dbb3194118d9a14e6726ed90f7eb76afdfe883df90a8b6ece1` | `484` | Apache-2.0 | 미확인(평가 불가) | - | Component owner (제안) | default | `trino-coordinator`, `trino-worker` |
 | **Unmapped / Internal Tool** | `ghcr.io/dasomel/ldapium:0.2.0@sha256:a5fd52623c5c332c5bf8940196ae9650662906e3e77fb2289a9ba9f2735d99bb` | `Unmapped` | Unmapped | 미확인(평가 불가) | - | Platform owner (제안) | default | `openldap`, `openldap-init` |
+| **VictoriaLogs** | `victoriametrics/victoria-logs:v1.57.0@sha256:371f181146fcf9c3797f9f0a5dbbde2acf202def80529c455b8e889875ab6e3a` | `v1.57.0` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `victoria-logs` |
 | **VictoriaMetrics** | `victoriametrics/victoria-metrics:v1.158.0@sha256:ba4d76cc1259e3cd11333778b303a9ba3e0929c7d6331888596abb056b31e4af` | `v1.158.0` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `victoria-metrics` |
 | **vmalert** | `victoriametrics/vmalert:v1.158.0@sha256:1c6ba1e3f3e627f8220f5e694ee15882958c0369b14bf2affc0d5058479950f1` | `v1.158.0` | Apache-2.0 | 미확인(평가 불가) | - | Platform owner (제안) | default | `vmalert` |
 
 ### 수명주기 레지스터 (Lifecycle Register)
 
-출처: [policies/asset-lifecycle.yaml](../policies/asset-lifecycle.yaml). 컴포넌트 25개 중 지원 3, EOL 0, 미확인 22, 항목 없음 0(항목이 없으면 게이트가 실패함). 소유 역할은 [vulnerability-assessment-process-ko.md](vulnerability-assessment-process-ko.md) 3.1절에서 가져온 제안이며, 그 문서의 모든 역할도 제안 상태입니다. 비고 열은 업스트림 문구를 원문(영어) 그대로 둡니다.
+출처: [policies/asset-lifecycle.yaml](../policies/asset-lifecycle.yaml). 컴포넌트 27개 중 지원 4, EOL 0, 미확인 23, 항목 없음 0(항목이 없으면 게이트가 실패함). 소유 역할은 [vulnerability-assessment-process-ko.md](vulnerability-assessment-process-ko.md) 3.1절에서 가져온 제안이며, 그 문서의 모든 역할도 제안 상태입니다. 비고 열은 업스트림 문구를 원문(영어) 그대로 둡니다.
 
 | 컴포넌트 | 지원 상태 | EOL 날짜 | 업스트림 수명주기 출처 | 비고 (읽은 내용과 증명되지 않은 부분) |
 |---|---|---|---|---|
@@ -197,6 +201,7 @@
 | **Beluga Manager domain-api** | 미확인(평가 불가) | - | - | First-party image built from this repository's manager/; no support or EOL policy is published for it (manager/SECURITY.md was not read for this field). |
 | **Beluga Manager web** | 미확인(평가 불가) | - | - | First-party image built from this repository's manager/; no support or EOL policy is published for it (manager/SECURITY.md was not read for this field). |
 | **curl (유틸)** | 미확인(평가 불가) | - | - | No upstream support or EOL statement was found (https://curl.se/docs/vuln-disclosure-policy.html returned 404). Pin 8.23.0, latest 8.24.0 (published 2026-12-09, inside the 14-day cooling window at the 2026-12-22 pin). |
+| **Fluent Bit** | 지원 | - | <https://github.com/fluent/fluent-bit/security/policy> | Read 2026-12-27: SECURITY.md lists 5.2.x as Active with the end-of-maintenance date to be announced. Pin 5.2.1; 5.2.2 (2026-12-15) was still in the 14-day cooldown. |
 | **Grafana** | 지원 | `2027-07-20` | <https://grafana.com/docs/grafana/latest/upgrade-guide/when-to-upgrade/> | Support table: 13.3.x has Patch Support until 2027-07-20. |
 | **Keycloak** | 미확인(평가 불가) | - | <https://github.com/keycloak/keycloak/blob/main/SECURITY.md> | Security fixes land in the current major.minor release (lower-severity ones in the following one); the pin 26.8.2 (#757) is on the current 26.8 line, but 26.8.x patches newer than the pin exist (26.8.4 seen on 2026-12-21), so coverage of the pin is not settled. No EOL date. |
 | **Lakekeeper** | 미확인(평가 불가) | - | <https://github.com/lakekeeper/lakekeeper/blob/main/SECURITY.md> | SECURITY.md applies security fixes to the latest 0.x minor only and marks older releases unsupported; the pin v0.15.1 (#757) is on the latest 0.x minor (0.15), behind the latest patch v0.15.3; the policy is per minor. No EOL date is stated. |
@@ -210,6 +215,7 @@
 | **Superset** | 미확인(평가 불가) | - | <https://github.com/apache/superset/blob/master/SECURITY.md> | SECURITY.md follows the ASF process and names no supported release lines (checked only the opening of the file). Pin 6.1.0 is the latest release read. |
 | **Trino** | 미확인(평가 불가) | - | <https://trino.io/docs/current/release.html> | The release notes state no support window or EOL policy. Pin 484 (the latest release read). |
 | **Unmapped / Internal Tool** | 미확인(평가 불가) | - | - | Currently the ghcr.io/dasomel/ldapium image, which has no matching VERSIONS.md image row (its row is OpenLDAP); a first-party project with no published support policy read. |
+| **VictoriaLogs** | 미확인(평가 불가) | - | - | No support window was read for v1.57.0. It was the latest release when pinned (ADR-0016). No EOL date. |
 | **VictoriaMetrics** | 미확인(평가 불가) | - | <https://docs.victoriametrics.com/victoriametrics/#security> | Security fixes go to the latest release and LTS lines (v1.148.x, v1.136.x); other releases are marked unsupported. The pin v1.158.0 (#757) was the latest release on as_of but is not an LTS line, so it leaves the supported set at the next release. No EOL date. |
 | **vmalert** | 미확인(평가 불가) | - | <https://docs.victoriametrics.com/victoriametrics/#security> | Same VictoriaMetrics release policy as above; the pin v1.158.0 (#757) was the latest release on as_of but is not an LTS line. No EOL date. |
 
@@ -217,7 +223,7 @@
 
 ## 4. 영구 스토리지 자산 및 볼륨 클레임 (PVC & Storage Assets)
 
-총 11개의 영구 볼륨 클레임(PVC), 볼륨 클레임 템플릿(VCT) 및 오퍼레이터 관리 클러스터 스토리지 사양이 등록되어 있습니다.
+총 12개의 영구 볼륨 클레임(PVC), 볼륨 클레임 템플릿(VCT) 및 오퍼레이터 관리 클러스터 스토리지 사양이 등록되어 있습니다.
 
 | 자산명 | 스토리지 종류 | 네임스페이스 | 선언 용량 | 소비 워크로드 | 프로파일 | 선언 매니페스트 출처 |
 |---|---|---|---|---|---|---|
@@ -228,6 +234,7 @@
 | `alertmanager-data` | Standalone PVC | `platform-system` | `256Mi` | `Deployment/platform-system/alertmanager` | default | [`beluga-platform/templates/observability-alerting.yaml`](../gitops/charts/beluga-platform/templates/observability-alerting.yaml) |
 | `grafana-data` | Standalone PVC | `platform-system` | `1Gi` | `Deployment/platform-system/grafana` | default | [`beluga-platform/templates/observability.yaml`](../gitops/charts/beluga-platform/templates/observability.yaml) |
 | `manager-db-storage` | CNPG Cluster Managed Storage | `platform-system` | `1Gi` | `Cluster/platform-system/manager-db` | default | [`beluga-platform/templates/manager-db.yaml`](../gitops/charts/beluga-platform/templates/manager-db.yaml) |
+| `victoria-logs-data` | Standalone PVC | `platform-system` | `5Gi` | `Deployment/platform-system/victoria-logs` | default | [`beluga-platform/templates/log-store.yaml`](../gitops/charts/beluga-platform/templates/log-store.yaml) |
 | `victoria-metrics (data)` | StatefulSet VolumeClaimTemplate | `platform-system` | `5Gi` | `StatefulSet/platform-system/victoria-metrics` | default | [`beluga-platform/templates/observability.yaml`](../gitops/charts/beluga-platform/templates/observability.yaml) |
 | `seaweedfs (seaweedfs-data)` | StatefulSet VolumeClaimTemplate | `storage` | `5Gi` | `StatefulSet/storage/seaweedfs` | default | [`beluga-data/templates/01-seaweedfs.yaml`](../gitops/charts/beluga-data/templates/01-seaweedfs.yaml) |
 | `seaweedfs-backup-copy (seaweedfs-data)` | StatefulSet VolumeClaimTemplate | `storage` | `5Gi` | `StatefulSet/storage/seaweedfs-backup-copy` | default | [`beluga-data/templates/01b-seaweedfs-backup-copy.yaml`](../gitops/charts/beluga-data/templates/01b-seaweedfs-backup-copy.yaml) |
@@ -278,6 +285,6 @@
 |---|---|---|
 | **기준 1**: Critical assets are inventoried with stable identifiers. (핵심 자산 안정 식별자 인벤토리화) | **완료 (Complete)** | 본 문서(`docs/platform-asset-inventory.md` / `docs/platform-asset-inventory-ko.md`)에 `<kind>/<namespace>/<name>` 안정 식별자로 체계적 인벤토리화. |
 | **기준 2**: Inventory can be generated from a clean deployment and compared with Git declarations. (클린 배포 생성 및 Git 선언 대사) | **정적 검증 완료** | 명시된 Helm 프로파일을 `KUBECONFIG=/dev/null`로 렌더하고 `make validate`에서 드리프트 확인. 라이브 클러스터 대사는 미검증. |
-| **기준 3**: Unsupported/EOL assets are flagged. (미지원/EOL 자산 식별) | **일부 완료** | `policies/asset-lifecycle.yaml`이 컴포넌트별 지원 상태와 EOL 날짜를 기록하고, `check-platform-asset-inventory.py`가 항목 누락, 낡은 항목, 만료되지 않은 예외 없는 EOL 초과 컴포넌트에서 실패. 컴포넌트 25개 중 3개만 업스트림 문구로 핀의 지원 여부가 확정되고 22개는 `unknown`이므로, EOL 표시가 없다는 것이 지원됨의 증거는 아님. |
+| **기준 3**: Unsupported/EOL assets are flagged. (미지원/EOL 자산 식별) | **일부 완료** | `policies/asset-lifecycle.yaml`이 컴포넌트별 지원 상태와 EOL 날짜를 기록하고, `check-platform-asset-inventory.py`가 항목 누락, 낡은 항목, 만료되지 않은 예외 없는 EOL 초과 컴포넌트에서 실패. 컴포넌트 27개 중 4개만 업스트림 문구로 핀의 지원 여부가 확정되고 23개는 `unknown`이므로, EOL 표시가 없다는 것이 지원됨의 증거는 아님. |
 | **기준 4**: Asset ownership and lifecycle status are visible. (자산 소유권 및 수명주기 가시화) | **정적 검증 완료** | 3절이 컴포넌트별 지원 상태, EOL 날짜, 소유 역할을 보이고 수명주기 레지스터가 출처와 비고를 보임. 소유 역할은 오너 승인 대기 중인 제안. |
 | **기준 5**: Release inventory is retained as an operational artifact. (릴리스 인벤토리 운영 산출물 보존) | **완료 (Complete)** | `docs/platform-asset-inventory.md` 및 `docs/platform-asset-inventory-ko.md`로 버전 관리되며 CI에서 지속 검증; 릴리스마다 `platform-asset-inventory.{json,md}`가 attest된 증적 번들에 포함됨(`docs/development.md` Release evidence). 번들에는 수명주기 레지스터 항목(지원 상태, EOL 날짜, 소유 역할)이 포함되며 보존 기간 데이터는 포함하지 않음. |

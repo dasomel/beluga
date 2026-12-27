@@ -461,3 +461,32 @@ entries:
         control: 리스너 TLS + 인증(`REQ-010`)
         scope: "`streaming/beluga-kafka` `plain` 9092 (insecure dev profile)"
         trigger: 2027-03-31까지 재검토(강제됨)
+
+  - id: SE-015
+    title: Log collector hostPath
+    control: Pod Security `baseline` (no `hostPath`)
+    scope: "`log-collection/log-collector`"
+    status: pending owner confirmation
+    kind: exception
+    owner: dasomel
+    owner_source: "ADR-0016; the store and sources are an owner decision, this exception is not separately confirmed"
+    owner_confirmed: false
+    expiry: pending-owner-decision
+    review_trigger: Owner review of ADR-0016. No date.
+    rationale: >-
+      Container logs exist only as node files. Reading /var/log/pods needs no Kubernetes API credential or
+      RBAC (docs/adr/0016-central-audit-log-store.md lists the alternatives).
+    mitigation: >-
+      One read-only hostPath in a namespace with only this DaemonSet, non-root uid with gid 0, all capabilities
+      dropped, read-only root, no ServiceAccount token, default-deny with DNS, the store and the metrics scrape
+      as the only flows. The gate accepts exactly this workload and volume name.
+    evidence:
+      - gitops/charts/beluga-platform/templates/log-store.yaml
+      - docs/adr/0016-central-audit-log-store.md
+    gate_source: scripts/ci/check-k8s-security-baseline.py
+    summary:
+      trigger: owner review of ADR-0016
+      ko:
+        control: Pod Security `baseline`(`hostPath` 금지)
+        scope: "`log-collection/log-collector`"
+        trigger: ADR-0016 오너 검토
