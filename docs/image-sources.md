@@ -21,7 +21,7 @@ have no bundle.
 With [ORAS](https://oras.land):
 
 ```bash
-digest=<image index digest, sha256:...>
+digest=sha256:<hex>   # the image index digest in VERSIONS.md
 oras pull "ghcr.io/dasomel/beluga-dbt:source-${digest/:/-}"
 mkdir sources && tar -xf dbt-sources.tar -C sources
 (cd sources && sha256sum -c SHA256SUMS)
@@ -30,6 +30,7 @@ mkdir sources && tar -xf dbt-sources.tar -C sources
 With `curl` and `jq` only:
 
 ```bash
+digest=sha256:<hex>   # the image index digest in VERSIONS.md
 repo=dasomel/beluga-dbt
 token=$(curl -fsS "https://ghcr.io/token?scope=repository:$repo:pull" | jq -r .token)
 layer=$(curl -fsS -H "Authorization: Bearer $token" -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
@@ -60,6 +61,11 @@ guess. A symlink in an `aports` directory is stored as a copy of its target.
   wheels in the dbt image, and other files copied into the upstream base images.
 - `beluga-manager-web`, `beluga-manager-domain-api` and every third-party image the platform pulls.
 - Alpine packages whose licence expression names no GPL-family identifier.
+
+One sentence elsewhere is out of date. `/usr/share/licenses/beluga/README.md` in the Debezium Connect image
+([repository copy](../images/debezium-connect/licenses/README.md)) still says Beluga "ships and mirrors no source code".
+Beluga now mirrors the sources described here. The file is compared byte for byte with the pinned image, so it is
+corrected at the next Debezium Connect image change, together with the re-pin.
 - PGP signatures are **not verified**. `.asc` files that a `.dsc` names are included as data. The checksums come from the
   same upstream services as the files, fetched over TLS.
 
@@ -80,11 +86,14 @@ For `debezium-connect`, set `GITHUB_TOKEN` to avoid the anonymous rate limit of 
   same artifact. A run that finds the same artifact does nothing.
 - A tag that holds other content is **not overwritten**; the run fails. This happens if the list or the script changes
   the bundle for an image digest that already has one. A maintainer then has to delete that package version on GHCR
-  and run the workflow again.
+  and run the workflow again. Two commits that change the list for one image digest in quick succession end the same way:
+  the run that publishes first wins.
 - Before publishing, `check-image` compares the list with the package database of the pinned image on amd64 and arm64.
   After a Debezium Connect manifest has been regenerated for a newer build (`--apk-db`), this fails until the chart pins
   that build.
-- Pull requests only check the lists offline. The workflow publishes from `main` only.
+- Pull requests only check the lists offline. The workflow publishes from `main` only. A read-only job builds the bundle;
+  a second job, the only one with `packages: write`, verifies its checksum and publishes it. Publishing runs are
+  serialised per image and image digest.
 
 If upstream removes a file before the first publication of a bundle, the run fails and the source has to be found
 elsewhere. Once published, the copy does not depend on upstream. Do not delete old `source-*` versions while the image

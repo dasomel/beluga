@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
 """#777: source bundle of the Beluga images, offline, with a fake network and negative cases."""
 import hashlib
+import http.client
+import http.server
 import io
+import json
+import re
+import shutil
 import sys
 import tarfile
 import tempfile
+import threading
 import unittest
 import urllib.error
 from pathlib import Path
@@ -12,6 +18,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
+sys.path.insert(0, str(ROOT / "scripts"))
 import image_source_bundle as bundle  # noqa: E402
 import image_source_manifests as lib  # noqa: E402
 
@@ -84,6 +91,80 @@ ALPINE = {"key": ("thing", "1.0-r0", COMMIT), "directory": "thing_1.0-r0_aaaaaaa
           "platforms": {"linux/amd64"}, "branch": "v3.24", "listed": set()}
 
 
+class Loopback(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.server.seen.append(self.headers.get("Authorization"))
+        self.send_response(302 if self.server.target else 200)
+        if self.server.target:
+            self.send_header("Location", self.server.target)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+class Broken(Response):
+    def read(self, *args):
+        raise http.client.IncompleteRead(b"par")
+
+
+class Flaky(FakeNet):
+    """The first `broken` responses end early."""
+
+    def __init__(self, pages, broken):
+        super().__init__(pages)
+        self.broken = broken
+
+    def open(self, request):
+        response = super().open(request)
+        if self.broken:
+            self.broken -= 1
+            return Broken()
+        return response
+
+
+class NetTest(unittest.TestCase):
+    def serve(self, target):
+        server = http.server.HTTPServer(("127.0.0.1", 0), Loopback)
+        server.seen, server.target = [], target
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server, f"http://127.0.0.1:{server.server_port}/x"
+
+    def test_authorization_is_not_forwarded_on_a_redirect(self):
+        other, target = self.serve(None)
+        first, url = self.serve(target)
+        with mock.patch.dict("os.environ", {"no_proxy": "*"}):
+            bundle.Net().request(url, headers={"Authorization": "Bearer t"}).close()
+        self.assertEqual((first.seen, other.seen), (["Bearer t"], [None]))
+
+    def test_incomplete_read_is_retried(self):
+        self.assertEqual(Flaky({"https://x/a": b"abc"}, 2).read("https://x/a"), b"abc")
+        with tempfile.TemporaryDirectory() as tmp:
+            item = bundle.source_file("a", "https://x/a", 3, [("sha256", sha(b"abc"))])
+            bundle.download(Flaky({"https://x/a": b"abc"}, 2), item, Path(tmp) / "a")
+            self.assertEqual((Path(tmp) / "a").read_bytes(), b"abc")
+
+    def test_incomplete_read_that_persists_is_a_clean_error(self):
+        with self.assertRaisesRegex(lib.ManifestError, "IncompleteRead"):
+            Flaky({"https://x/a": b"abc"}, 99).read("https://x/a")
+
+    def test_list_check_retries_an_incomplete_read(self):
+        import generate_image_source_manifests as generate
+        replies = [Broken(), Response(b"abc")]
+        with mock.patch.object(generate.urllib.request, "urlopen", lambda *a, **k: replies.pop(0)):
+            self.assertEqual(generate.fetch("https://x/a"), b"abc")
+
+    def test_download_stops_at_the_expected_size(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            item = bundle.source_file("a", "https://x/a", 3, [("sha256", sha(b"abc"))])
+            with self.assertRaisesRegex(lib.ManifestError, "got more"):
+                bundle.download(FakeNet({"https://x/a": b"abcd"}), item, Path(tmp) / "a")
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+
 class SelectionTest(unittest.TestCase):
     def test_alpine_takes_every_copyleft_expression_and_nothing_else(self):
         _, rows = lib.read_manifest(ROOT / lib.APK_MANIFEST, lib.APK_COLUMNS)
@@ -94,6 +175,17 @@ class SelectionTest(unittest.TestCase):
         for name in ("busybox", "gnutls", "zstd-libs", "musl-obstack"):  # includes a dual 'BSD OR GPL' one
             self.assertIn(name, chosen)
         self.assertNotIn("zlib", chosen)
+
+    def test_gap_entry_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shutil.copy(ROOT / "VERSIONS.md", root)
+            shutil.copytree(ROOT / lib.LICENSES, root / lib.LICENSES)
+            shutil.copytree(ROOT / "docs/image-sources", root / "docs/image-sources")
+            path = root / "docs/image-sources/dbt.tsv"
+            path.write_text(re.sub(r"https://snapshot\S+adduser\S+", "GAP: gone", path.read_text()))
+            with self.assertRaisesRegex(lib.ManifestError, "adduser.*GAP: gone"):
+                bundle.selection(root, "dbt")
 
     def test_dpkg_images_take_every_listed_source(self):
         for image in ("flink", "dbt"):
@@ -137,7 +229,6 @@ class CheckImageTest(unittest.TestCase):
         return mock.patch.object(generate, "Image", Image)
 
     def test_list_must_match_the_pinned_image(self):
-        sys.path.insert(0, str(ROOT / "scripts"))
         for name in ("flink", "dbt"):
             with self.fake_image(name):
                 self.assertGreater(bundle.check_image(ROOT, name), 100)
@@ -156,6 +247,23 @@ class DebianTest(unittest.TestCase):
         listing = next(u for u in pages if "srcfiles" in u)
         pages[listing] = pages[listing].replace(b"hello_2.0-1.tar.xz", b"other.tar.xz")
         with self.assertRaisesRegex(lib.ManifestError, "lists no such file"):
+            bundle.debian_files(FakeNet(pages), DEBIAN)
+
+
+    def test_name_in_the_dsc_may_not_leave_its_directory(self):
+        pages = debian_pages()
+        listing = next(u for u in pages if "srcfiles" in u)
+        data = json.loads(pages[listing])
+        old = next(u for u in pages if pages[u].startswith(b"-----BEGIN"))
+        dsc = pages.pop(old).replace(b"hello_2.0-1.tar.xz\nFiles", b"../evil.tar.xz\nFiles")
+        del data["fileinfo"][old.rsplit("/", 1)[1]]
+        data["fileinfo"][sha(dsc, "sha1")] = [{"name": "hello_2.0-1.dsc", "size": len(dsc), "archive_name": "debian"}]
+        for infos in data["fileinfo"].values():
+            if infos[0]["name"].endswith(".tar.xz"):
+                infos[0]["name"] = "../evil.tar.xz"
+        pages[listing] = json.dumps(data).encode()
+        pages[f"{bundle.SNAPSHOT}/file/{sha(dsc, 'sha1')}"] = dsc
+        with self.assertRaisesRegex(lib.ManifestError, "unsafe file name"):
             bundle.debian_files(FakeNet(pages), DEBIAN)
 
 
@@ -180,6 +288,22 @@ class UbuntuTest(unittest.TestCase):
             bundle.ubuntu_files(FakeNet(self.pages(meta_sha="0" * 64)), entry)
 
 
+    def rewritten(self, old, new):
+        """The same pages served under another URL too, so that only the check can refuse them."""
+        pages = {}
+        for url, body in self.pages().items():
+            pages[url] = body.replace(old.encode(), new.encode())
+            pages[url.replace(old, new)] = pages[url]
+        return FakeNet(pages)
+
+    def test_links_must_stay_on_launchpad(self):
+        entry = dict(DEBIAN, key=("hello", "2.0-1"))
+        with self.assertRaisesRegex(lib.ManifestError, "expected a link below"):
+            bundle.ubuntu_files(self.rewritten(f"{bundle.LAUNCHPAD}/+sourcepub", "https://evil.example/pub"), entry)
+        with self.assertRaisesRegex(lib.ManifestError, "expected a launchpad.net URL"):
+            bundle.ubuntu_files(self.rewritten("https://launchpad.net/", "https://launchpad.net.evil.example/"), entry)
+
+
 class AlpineTest(unittest.TestCase):
     def test_aports_files_distfiles_and_links(self):
         files = {f["name"]: f for f in bundle.alpine_files(FakeNet(alpine_pages()), ALPINE)}
@@ -196,6 +320,20 @@ class AlpineTest(unittest.TestCase):
         pages[f"{bundle.APORTS_RAW}/{COMMIT}/main/thing/APKBUILD"] += b"# x\n"
         with self.assertRaisesRegex(lib.ManifestError, "git blob"):
             bundle.alpine_files(FakeNet(pages), ALPINE)
+
+
+    def test_link_target_must_be_a_regular_file_of_the_listing(self):
+        for links in ({"l": b"missing"}, {"l": b"../x"}, {"a": b"fix.patch", "b": b"a"}):
+            pages = alpine_pages(link=False)
+            url = f"{bundle.APORTS_API}/{COMMIT}:main/thing?recursive=1"
+            tree = json.loads(pages[url])
+            for name, target in links.items():
+                tree["tree"].append({"path": name, "type": "blob", "mode": "120000", "size": len(target),
+                                     "sha": blob(target)})
+                pages[f"{bundle.APORTS_RAW}/{COMMIT}/main/thing/{name}"] = target
+            pages[url] = json.dumps(tree).encode()
+            with self.subTest(links), self.assertRaisesRegex(lib.ManifestError, "expected a link to a file"):
+                bundle.alpine_files(FakeNet(pages), ALPINE)
 
 
 class BuildTest(unittest.TestCase):
@@ -239,6 +377,13 @@ class BuildTest(unittest.TestCase):
         del pages[f"{bundle.DISTFILES}/v3.24/thing-1.0.tar.gz"]
         self.assert_no_bundle(pages, "got 404", image="debezium-connect", entry=ALPINE)
 
+    def test_sha512_covers_aports_files_and_distfiles(self):
+        good = {"thing-1.0.tar.gz": b"upstream tarball", "fix.patch": b"a patch\n"}
+        for name in good:
+            with self.subTest(name):
+                pages = alpine_pages(sums_of=dict(good, **{name: b"something else"}))
+                self.assert_no_bundle(pages, "sha512: expected", image="debezium-connect", entry=ALPINE)
+
     def test_oversized_bundle_is_refused(self):
         with mock.patch.object(bundle, "MAX_BUNDLE", 10):
             self.assert_no_bundle(debian_pages(), "over the 10 byte limit")
@@ -255,6 +400,7 @@ class Registry(FakeNet):
     def __init__(self):
         super().__init__({})
         self.manifests, self.blobs = {}, {}
+        self.location = "/v2/dasomel/beluga-dbt/blobs/uploads/1?state=s"
 
     def open(self, request):
         url, method = request.full_url, request.get_method()
@@ -269,9 +415,13 @@ class Registry(FakeNet):
                 return Response(status=201)
             if path not in self.manifests:
                 raise missing
-            return Response(self.manifests[path])
+            body = self.manifests[path]
+            # Like GHCR: a tag holding a type the client does not accept is a 404.
+            if json.loads(body)["mediaType"] not in (request.get_header("Accept") or ""):
+                raise missing
+            return Response(body)
         if method == "POST":
-            return Response(status=202, headers={"Location": "/v2/dasomel/beluga-dbt/blobs/uploads/1?state=s"})
+            return Response(status=202, headers={"Location": self.location})
         if method == "PUT":
             data = request.data if isinstance(request.data, bytes) else request.data.read()
             digest = url.rsplit("digest=", 1)[1].replace("%3A", ":")
@@ -309,17 +459,90 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(self.registry.manifests[self.tag], first)
 
 
+    def test_tag_holding_an_index_or_docker_manifest_is_not_overwritten(self):
+        for kind in ("application/vnd.oci.image.index.v1+json",
+                     "application/vnd.docker.distribution.manifest.list.v2+json",
+                     "application/vnd.docker.distribution.manifest.v2+json"):
+            with self.subTest(kind):
+                other = json.dumps({"mediaType": kind}).encode()
+                self.registry.manifests[self.tag] = other
+                with self.assertRaisesRegex(lib.ManifestError, "not overwritten"):
+                    self.publish()
+                self.assertEqual(self.registry.manifests[self.tag], other)
+                self.assertNotIn("PUT", [m for m, _ in self.registry.seen])
+
+    def test_upload_location_must_be_on_ghcr(self):
+        for location in ("https://evil.example/u", "https://ghcr.io.evil.example/u", "http://ghcr.io/u"):
+            with self.subTest(location):
+                self.registry.location = location
+                with self.assertRaisesRegex(lib.ManifestError, "upload location on ghcr.io"):
+                    self.publish()
+                self.assertNotIn("PUT", [m for m, _ in self.registry.seen])
+
+    def test_tag_that_appears_during_the_upload_is_kept(self):
+        other = json.dumps({"mediaType": bundle.OCI_MANIFEST}).encode()
+        original = self.registry.open
+
+        def racing(request):
+            response = original(request)
+            if request.get_method() == "PUT" and "/blobs/" in request.full_url:
+                self.registry.manifests[self.tag] = other
+            return response
+
+        self.registry.open = racing
+        with self.assertRaisesRegex(lib.ManifestError, "appeared during the upload"):
+            self.publish()
+        self.assertEqual(self.registry.manifests[self.tag], other)
+
+    def test_manifest_is_read_back(self):
+        original = self.registry.open
+
+        def dropping(request):
+            response = original(request)
+            if request.get_method() == "PUT" and "/manifests/" in request.full_url:
+                self.registry.manifests.clear()
+            return response
+
+        self.registry.open = dropping
+        with self.assertRaisesRegex(lib.ManifestError, "when read back"):
+            self.publish()
+
+
 class WiringTest(unittest.TestCase):
-    def test_pull_requests_cannot_publish(self):
-        workflow = (ROOT / ".github/workflows/image-source-mirror.yml").read_text()
-        verify, _, publish = workflow.partition("\n  publish:\n")
-        self.assertNotIn("packages: write", verify)
-        self.assertNotIn("image_source_bundle.py publish", verify)
-        self.assertLess(publish.index("image_source_bundle.py check-image"),
-                        publish.index("image_source_bundle.py publish"))
-        self.assertIn("if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'", publish)
+    def setUp(self):
+        self.workflow = (ROOT / ".github/workflows/image-source-mirror.yml").read_text()
+
+    def job(self, name):
+        found = re.search(rf"(?ms)^  {name}:\n(.*?)(?=^  [a-z]+:\n|\Z)", self.workflow)
+        self.assertIsNotNone(found, name)
+        return found[1]
+
+    def test_no_privileged_trigger_and_read_only_by_default(self):
+        self.assertNotIn("pull_request_target", self.workflow)
+        self.assertNotIn("write-all", self.workflow)
+        self.assertEqual(re.findall(r"(?m)^permissions:.*\n(?:  .*\n)*", self.workflow),
+                         ["permissions:\n  contents: read\n"])
+
+    def test_only_the_publish_job_can_write_and_only_from_main(self):
+        self.assertEqual(self.workflow.count(": write"), 1)
+        publish = self.job("publish")
+        self.assertIn("packages: write", publish)
+        for name in ("build", "publish"):
+            self.assertIn("github.event_name != 'pull_request' && github.ref == 'refs/heads/main'", self.job(name))
+        for unwanted in ("image_source_bundle.py build", "image_source_bundle.py check-image", "snapshot.debian.org"):
+            self.assertNotIn(unwanted, publish)
+        self.assertLess(publish.index("sha256sum -c"), publish.index("image_source_bundle.py publish"))
+        build = self.job("build")
+        self.assertLess(build.index("image_source_bundle.py check-image"), build.index("upload-artifact@"))
+
+    def test_a_later_pin_cannot_cancel_a_pending_publish(self):
+        self.assertIn("github.event.pull_request.number || github.run_id", self.workflow.partition("\njobs:\n")[0])
+        self.assertIn("group: image-source-${{ matrix.image }}-${{ needs.verify.outputs[matrix.image] }}\n"
+                      "      cancel-in-progress: false\n", self.job("publish"))
+
+    def test_paths_and_validate(self):
         for needs in (lib.APK_MANIFEST, "docs/image-sources/**", "scripts/ci/image_source_bundle.py"):
-            self.assertEqual(workflow.count(f"      - '{needs}'\n"), 2, needs)
+            self.assertEqual(self.workflow.count(f"      - '{needs}'\n"), 2, needs)
         self.assertIn("tests/test_image_source_bundle.py", (ROOT / "Makefile").read_text())
 
 

@@ -19,7 +19,7 @@ GPL, LGPL이나 그 밖의 라이선스 조건을 충족하는지는 평가하�
 [ORAS](https://oras.land) 사용:
 
 ```bash
-digest=<이미지 index digest, sha256:...>
+digest=sha256:<hex>   # VERSIONS.md의 이미지 index digest
 oras pull "ghcr.io/dasomel/beluga-dbt:source-${digest/:/-}"
 mkdir sources && tar -xf dbt-sources.tar -C sources
 (cd sources && sha256sum -c SHA256SUMS)
@@ -28,6 +28,7 @@ mkdir sources && tar -xf dbt-sources.tar -C sources
 `curl`과 `jq`만 사용:
 
 ```bash
+digest=sha256:<hex>   # VERSIONS.md의 이미지 index digest
 repo=dasomel/beluga-dbt
 token=$(curl -fsS "https://ghcr.io/token?scope=repository:$repo:pull" | jq -r .token)
 layer=$(curl -fsS -H "Authorization: Bearer $token" -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
@@ -58,6 +59,11 @@ dpkg 데이터베이스에는 패키지별 라이선스 정보가 없으므로, 
   베이스 이미지에 복사된 그 밖의 파일.
 - `beluga-manager-web`, `beluga-manager-domain-api`, 플랫폼이 가져오는 모든 서드파티 이미지.
 - 라이선스 표현식에 GPL 계열 식별자가 없는 Alpine 패키지.
+
+다른 곳의 문장 하나가 낡았습니다. Debezium Connect 이미지의 `/usr/share/licenses/beluga/README.md`
+([레포의 사본](../images/debezium-connect/licenses/README.md))는 아직 Beluga가 "ships and mirrors no source code"
+(소스 코드를 제공하거나 미러링하지 않음)라고 적고 있습니다. 지금은 이 문서의 소스를 미러링합니다. 이 파일은 고정 이미지와
+바이트 단위로 비교되므로, 다음 Debezium Connect 이미지 변경 때 재고정과 함께 고칩니다.
 - PGP 서명은 **검증하지 않습니다**. `.dsc`가 지정한 `.asc` 파일은 데이터로만 포함합니다. 체크섬은 파일과 같은 업스트림
   서비스에서 TLS로 받은 값입니다.
 
@@ -77,10 +83,12 @@ python3 -I scripts/ci/image_source_bundle.py build --image dbt --out /tmp/source
 - tar는 결정적(이름 정렬, 타임스탬프 0)이고 manifest에도 타임스탬프가 없어, 같은 목록은 같은 artifact가 됩니다. 같은
   artifact가 이미 있으면 아무것도 하지 않습니다.
 - 다른 내용이 있는 태그는 **덮어쓰지 않고** 실패합니다. 이미 번들이 있는 이미지 digest에 대해 목록이나 스크립트 변경이
-  번들 내용을 바꾸면 발생합니다. 이때는 관리자가 GHCR에서 해당 패키지 버전을 삭제하고 워크플로를 다시 실행해야 합니다.
+  번들 내용을 바꾸면 발생합니다. 이때는 관리자가 GHCR에서 해당 패키지 버전을 삭제하고 워크플로를 다시 실행해야 합니다. 한 이미지 digest의 목록을
+  바꾸는 커밋 두 개가 연달아 들어가도 같으며, 먼저 게시한 실행의 내용이 남습니다.
 - 게시 전에 `check-image`가 목록을 고정 이미지의 패키지 데이터베이스(amd64, arm64)와 비교합니다. Debezium Connect
   매니페스트를 새 빌드용으로 다시 생성한 뒤(`--apk-db`)에는 차트가 그 빌드를 고정할 때까지 실패합니다.
-- PR은 목록을 오프라인으로만 검사합니다. 게시는 `main`에서만 합니다.
+- PR은 목록을 오프라인으로만 검사합니다. 게시는 `main`에서만 합니다. 읽기 전용 잡이 번들을 만들고, `packages: write`를
+  가진 유일한 두 번째 잡이 체크섬을 검증한 뒤 게시합니다. 게시는 이미지와 이미지 digest별로 직렬화합니다.
 
 번들을 처음 게시하기 전에 업스트림이 파일을 삭제하면 실행이 실패하며 다른 곳에서 소스를 찾아야 합니다. 게시한 뒤의 사본은
 업스트림에 의존하지 않습니다. 해당 digest의 이미지를 배포하는 동안에는 오래된 `source-*` 버전을 삭제하지 마세요.

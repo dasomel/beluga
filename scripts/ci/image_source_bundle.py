@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -36,6 +37,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(1, str(Path(__file__).resolve().parents[1]))
+import generate_image_source_manifests as generate  # noqa: E402  (stdlib only)
 import image_source_manifests as lib  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -51,6 +54,7 @@ WORKERS = 3
 ATTEMPTS = 5
 OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json"
 ARTIFACT_TYPE = "application/vnd.beluga.image-source.v1"
+BROKEN = (OSError, http.client.HTTPException)  # IncompleteRead and friends are not OSError
 INDEX_COLUMNS = ("directory", "file", "size", "sha256", "url", "packages", "platforms")
 
 
@@ -86,22 +90,26 @@ class Net:
                 error.close()
                 delay = error.headers.get("Retry-After", "") if error.headers else ""
                 self.sleep(int(delay) if delay.isdigit() else 5 * attempt)
-            except OSError as error:
+            except BROKEN as error:
                 if attempt == ATTEMPTS:
-                    fail(f"{method} {url}: request failed: {error}")
+                    fail(f"{method} {url}: request failed: {error!r}")
                 self.sleep(5 * attempt)
 
     def sleep(self, seconds):
         time.sleep(min(seconds, 120))
 
-    def read(self, url, headers=None):
+    def read(self, url, headers=None, missing=False):
+        """The body, or None for a 404 when `missing` is allowed."""
         for attempt in range(1, ATTEMPTS + 1):
             try:
-                with self.request(url, headers=headers) as response:
+                response = self.request(url, headers=headers, missing=missing)
+                if response is None:
+                    return None
+                with response:
                     return response.read()
-            except OSError as error:
+            except BROKEN as error:
                 if attempt == ATTEMPTS:
-                    fail(f"GET {url}: read failed: {error}")
+                    fail(f"GET {url}: read failed: {error!r}")
                 self.sleep(5 * attempt)
 
     def json(self, url, headers=None):
@@ -184,9 +192,6 @@ def selection(root, image):
 def check_image(root, name):
     """The list must be what the pinned image holds, since the bundle is tagged with that image's digest.
     Offline checks cannot tell: a list may be regenerated for a newer build before the pin moves."""
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    import generate_image_source_manifests as generate  # needs no third-party module
-
     alpine = name == "debezium-connect"
     columns = [c for c in (lib.APK_COLUMNS if alpine else lib.DPKG_COLUMNS) if c not in ("apkbuild_url", "source_url")]
     path = root / (lib.APK_MANIFEST if alpine else f"docs/image-sources/{name}.tsv")
@@ -379,8 +384,8 @@ def download(net, item, target):
             partial.replace(target)
             item["url"] = url
             return
-        except (OSError, lib.ManifestError) as error:
-            problem = error
+        except (*BROKEN, lib.ManifestError) as error:
+            problem = repr(error)
             net.sleep(5 * (attempt + 1))
     partial.unlink(missing_ok=True)
     fail(f"{item['url']}: {problem}")
@@ -466,11 +471,9 @@ def publish(net, root, image, bundle, user, password):
     manifest = oci_manifest(image, digest, layer_digest, layer_size)
 
     def current():
-        response = net.request(f"{base}/manifests/{tag}", headers=dict(auth, Accept=OCI_MANIFEST), missing=True)
-        if response is None:
-            return None
-        with response:
-            return response.read()
+        # Every manifest and index type: GHCR answers 404 for a tag holding a type that is not accepted,
+        # which would read as "tag absent". Whatever comes back and is not our manifest counts as different.
+        return net.read(f"{base}/manifests/{tag}", headers=dict(auth, Accept=generate.ACCEPT), missing=True)
 
     existing = current()
     if existing is not None:
@@ -508,7 +511,7 @@ def publish(net, root, image, bundle, user, password):
 
 def main(argv=None, net=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("select", "check-image", "estimate", "build", "publish"))
+    parser.add_argument("command", choices=("digest", "select", "check-image", "estimate", "build", "publish"))
     parser.add_argument("--image", choices=sorted(lib.IMAGES), required=True)
     parser.add_argument("--out", type=Path, help="build: work directory; publish: the directory build wrote")
     parser.add_argument("--root", type=Path, default=ROOT)
@@ -517,7 +520,9 @@ def main(argv=None, net=None):
     try:
         if args.command in ("build", "publish") and not args.out:
             parser.error("--out is required")
-        if args.command == "select":
+        if args.command == "digest":
+            print(lib.pinned_digest(args.root, args.image).split(":", 1)[1])
+        elif args.command == "select":
             entries = selection(args.root, args.image)
             for entry in entries:
                 print(entry["directory"])
@@ -539,7 +544,7 @@ def main(argv=None, net=None):
             result = publish(net, args.root, args.image, args.out / f"{args.image}-sources.tar", user, password)
             reference = f"{lib.IMAGES[args.image][1]}:{tag_for(lib.pinned_digest(args.root, args.image))}"
             print(f"{result}: {reference}")
-    except (lib.ManifestError, OSError, KeyError, TypeError, UnicodeDecodeError, tarfile.TarError) as error:
+    except (lib.ManifestError, *BROKEN, KeyError, TypeError, UnicodeDecodeError, tarfile.TarError) as error:
         print(f"image source bundle FAIL: {type(error).__name__}: {error}", file=sys.stderr)
         return 1
     return 0
