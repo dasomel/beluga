@@ -147,9 +147,9 @@ The limits are in [`configs/query-latency-thresholds.json`](../configs/query-lat
 They are a **regression bound for this Vagrant lab profile, not an SLO, and not evidence for other
 hardware, data sizes or concurrency**.
 
-Baseline, measured on 2026-12-27 on the Vagrant cluster (deployed revision `758b354f`, all
-Applications Synced; measurement code `8aff9d1f` for run 1 and `eacde5a4` for runs 2-9, which
-differ only in the time budget, 50 s and 60 s). Row counts: `lake.orders` 1002,
+Baseline, measured on 2026-12-27 on the Vagrant cluster (deployed revision `758b354f` at run 1,
+all Applications Synced; the only deployed change synced during the later runs revoked one PostgreSQL
+grant, #858). Run 1 used a 50 s time budget, the others 60 s. Row counts: `lake.orders` 1002,
 `gold_shop.daily_revenue` 2. Values are `median / p95 / max` in ms.
 
 | Run | Start (UTC) | `trivial` | `orders_point` | `orders_aggregate` | `gold_daily_revenue` |

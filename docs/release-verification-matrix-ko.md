@@ -138,8 +138,8 @@ python3 scripts/ci/check-release-verification-matrix.py --render --lang ko  # �
 이 값은 **이 Vagrant 랩 프로필의 회귀 한계이며 SLO가 아니고, 다른 하드웨어·데이터 크기·동시성에
 대한 증거가 아니다**.
 
-기준선은 2026-12-27에 Vagrant 클러스터에서 측정했다(배포 리비전 `758b354f`, 모든 Application
-Synced. 측정 코드는 1회차 `8aff9d1f`, 2~9회차 `eacde5a4`이며 차이는 시간 예산 50초와 60초뿐이다).
+기준선은 2026-12-27에 Vagrant 클러스터에서 측정했다(1회차 배포 리비전 `758b354f`, 모든 Application
+Synced. 이후 회차 중 동기화된 배포 변경은 PostgreSQL 권한 하나를 회수한 #858뿐이다). 시간 예산은 1회차 50초, 나머지 60초다.
 행 수는 `lake.orders` 1002, `gold_shop.daily_revenue` 2다. 값은 `중앙값 / p95 / 최댓값`(ms)이다.
 
 | 회차 | 시작(UTC) | `trivial` | `orders_point` | `orders_aggregate` | `gold_daily_revenue` |
