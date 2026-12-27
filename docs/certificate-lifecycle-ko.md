@@ -160,10 +160,13 @@
    `platform-system/grafana`, `platform-system/manager-domain-api`, `lakehouse/lakekeeper`,
    `orchestration/airflow-webserver`, `analytics/superset`, `analytics/trino-coordinator`, 그리고 활성화한 경우
    `governance/openmetadata`. 1단계 전에 재시작하면 이전 CA를 다시 읽습니다. Job·DAG 파드는 실행마다 ConfigMap을 읽습니다.
-   하나씩 재시작합니다. Grafana를 뺀 롤아웃은 이전 파드를 내리기 전에 새 파드를 띄우므로 그만큼 여유 메모리가 필요합니다. 32 프로파일에서는
-   두 번째 Trino 코디네이터(요청 2Gi)가 어느 노드에도 들어가지 못해 `Pending`에 머물고, 이전 파드가 계속 서비스합니다. 이때는
+   하나씩 재시작합니다. Grafana와 OpenMetadata(`Recreate`)는 이전 파드를 먼저 내리므로 잠시 중단됩니다. 나머지 롤아웃은 이전
+   파드를 내리기 전에 새 파드를 띄우므로 그만큼 여유 메모리가 필요합니다. 32 프로파일에서 한 연습에서는 두 번째 Trino
+   코디네이터(요청 2Gi)가 어느 노드에도 들어가지 못해 `Pending`에 머물렀고, 이전 파드가 계속 서비스했습니다. 이때는
    `kubectl -n analytics scale deployment/trino-coordinator --replicas=0`을 실행하고 이전 파드가 사라지면 1로 되돌립니다(ArgoCD
-   selfHeal이 먼저 되돌릴 수 있음). 새 코디네이터가 준비될 때까지 Trino는 중단되고 실행 중이던 쿼리는 실패합니다.
+   selfHeal이 먼저 되돌릴 수 있음). 새 코디네이터가 `SERVER STARTED`를 로그에 남기거나 쿼리에 응답할
+   때까지 Trino는 중단되고 실행 중이던 쿼리는 실패합니다. 코디네이터에 readiness 프로브가 없어 `kubectl rollout status`는
+   Trino가 응답하기 전에 성공합니다.
 4. **확인.** `tests/52-ca-trust-freshness.sh`(읽기 전용)를 실행합니다. Secret의 CA를 모든 ConfigMap 사본 및 `argocd-cm`과 비교하고,
    소비자 파드에서 CA를 읽는 컨테이너(truststore를 만드는 init 컨테이너, 없으면 주 컨테이너)가 CA의 `notBefore` 이후에
    시작했는지 확인합니다(같은 초는 오래된 것으로 봅니다). 파드 나이는 쓰지 않습니다. 신규 설치에서는 파드가 CA보다 먼저 생겨
@@ -193,7 +196,7 @@ vmalert 재시작은 6h 타이머를 초기화합니다. CA를 읽는 컨테이�
 emptyDir로만 CA를 쓰는 사이드카는 둘 다 탐지하지 못합니다(현재 없음). 알림은 머지와 ArgoCD 동기화 이후에만 로드됩니다.
 
 **라이브 연습 (2026-12-27, Vagrant, cert-manager v1.21.3, 소유자 승인).** CA 인증서를 예정보다 약 8개월 일찍 갱신하고 1-4단계를
-그대로 따랐습니다.
+따랐습니다. 다만 Trino 롤아웃에는 지금 3단계에 적은 0으로 줄이기가 필요했습니다.
 
 - **실행.** `cmctl`이 설치돼 있지 않아 `cmctl renew`가 설정하는 `Issuing=True` 조건을
   `kubectl patch certificate beluga-internal-ca -n cert-manager --subresource=status --type=json`으로 추가했습니다. 그 전에
@@ -267,16 +270,19 @@ PostgreSQL 연결, 배포된 이미지와 설정에 대해서는 **아무것도 
 4. 폐기 가능 클러스터에서 CA 회전 훈련: `beluga-internal-ca` 회전, ConfigMap이 두 CA를 담는지 확인, 모든 리프 재발급, 구 CA 제거; `tests/10`에서 핸드셰이크 실패 없음.
 5. 부정: 만료된 인증서 제공(cert-manager `duration` 최소 1시간 [S1]이므로 단기 테스트 인증서 생성 가능) 후 클라이언트가 실패함을 확인.
 
-## 6. 남은 소유자 결정
+## 6. 소유자 결정
+
+소유자가 2026-12-27에 아래 권고를 승인했습니다. 프로덕션 환경은 아직 없으므로 D1과 D2는 현재 클러스터를 바꾸지 않습니다. CA
+제공자와 오프라인/HSM 제품은 프로덕션을 계획할 때 고릅니다.
 
 | ID | 결정 | 권고 |
 |---|---|---|
-| D1 | 외부 게이트웨이 인증서의 프로덕션 발급자(기업 CA, 공인 CA, 내부 CA만) | C1은 기업/공인 CA, C2는 내부 CA 유지; 프로파일 정의 후 결정 |
-| D2 | 내부 루트 보관(현재 클러스터 Secret) | 비프로덕션은 유지; 프로덕션은 오프라인/HSM 기반 루트 여부 결정 필요 |
-| D3 | CNPG 인증서를 cert-manager 아래로 이동할지 [S3] | CNPG 기본값(90일, 자동 갱신) 유지 후 모니터링 |
-| D4 | 알림 하한 및 유예 값 | 권고 수치 없음(공식 출처 없음). D-ALERT-35(3.1) 이후 잠정값: 유예 1h, 하한 7d, 둘 다 사용 중 최단 renewBefore(360h)보다 낮음. 소유자가 대응 시간에 맞춰 조정 가능 |
-| D5 | 모니터링 스택(Prometheus/Alertmanager) vs 스크립트 전용 보고 | 이슈 #44/#45/#35와 함께 결정; 스택 권장 |
-| D6 | 인벤토리를 릴리스 증거로 저장할지 | 예, 릴리스 증거 번들에 포함 |
+| D1 | 외부 게이트웨이 인증서의 프로덕션 발급자(기업 CA, 공인 CA, 내부 CA만) | C1은 기업/공인 CA, C2는 내부 CA 유지. **승인** |
+| D2 | 내부 루트 보관(현재 클러스터 Secret) | 비프로덕션은 유지; 프로덕션은 오프라인 또는 HSM 기반 루트. **승인** |
+| D3 | CNPG 인증서를 cert-manager 아래로 이동할지 [S3] | CNPG 기본값(90일, 자동 갱신) 유지 후 모니터링. **승인**; 아직 모니터링하지 않음(C5) |
+| D4 | 알림 하한 및 유예 값 | 권고 수치 없음(공식 출처 없음). D-ALERT-35(3.1) 이후 잠정값: 유예 1h, 하한 7d, 둘 다 사용 중 최단 renewBefore(360h)보다 낮음. 소유자가 대응 시간에 맞춰 조정 가능. **잠정값 유지** |
+| D5 | 모니터링 스택(Prometheus/Alertmanager) vs 스크립트 전용 보고 | 스택. **승인**: VictoriaMetrics 기반 vmalert(ADR-0011) |
+| D6 | 인벤토리를 릴리스 증거로 저장할지 | 예, 릴리스 증거 번들에 포함. **승인**, 미구현 |
 
 ## 7. 후속 구현 작업 (순서대로)
 

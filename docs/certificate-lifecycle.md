@@ -170,11 +170,13 @@ renews 2920h (about 122 days) before the old `notAfter`. Inside that window, **i
    `platform-system/grafana`, `platform-system/manager-domain-api`, `lakehouse/lakekeeper`,
    `orchestration/airflow-webserver`, `analytics/superset`, `analytics/trino-coordinator`, and `governance/openmetadata`
    where enabled. Restarting before step 1 loads the old CA again. Job and DAG pods read the ConfigMap on each run.
-   Restart them one at a time: every rollout except Grafana's starts the new pod before it stops the old one, so it needs that much free
-   memory. On the 32 profile the second Trino coordinator (2Gi request) does not fit on any node and stays `Pending`
-   while the old one keeps serving. Then run `kubectl -n analytics scale deployment/trino-coordinator --replicas=0`,
+   Restart them one at a time. Grafana and OpenMetadata (`Recreate`) stop the old pod first, so they are briefly down. The
+   other rollouts start the new pod before they stop the old one, so they need that much free memory. In the drill on the
+   32 profile the second Trino coordinator (2Gi request) did not fit on any node and stayed `Pending` while the old one
+   kept serving. In that case run `kubectl -n analytics scale deployment/trino-coordinator --replicas=0`,
    wait for the old pod to go, and scale back to 1 (ArgoCD selfHeal may do that first). Trino is down until the new
-   coordinator is ready, and running queries fail.
+   coordinator logs `SERVER STARTED` or answers a query, and running queries fail. The coordinator has no readiness probe,
+   so `kubectl rollout status` succeeds before Trino can answer.
 4. **Check.** Run `tests/52-ca-trust-freshness.sh` (read-only). It compares the Secret's CA with every ConfigMap copy and
    with `argocd-cm`, and requires the container that reads the CA in each consumer pod (the init container that builds
    the truststore, otherwise the main container) to have started after the CA's `notBefore` (the same second counts as
@@ -207,7 +209,7 @@ container's start time and the content. Neither detects a sidecar that uses the 
 emptyDir (none today). Alerts load only after merge and ArgoCD sync.
 
 **Live drill (2026-12-27, Vagrant, cert-manager v1.21.3, owner approved).** The CA certificate was renewed about eight
-months early and steps 1-4 were followed.
+months early and steps 1-4 were followed, except that the Trino rollout needed the scale-down now described in step 3.
 
 - **Trigger.** `cmctl` was not installed, so the `Issuing=True` condition that `cmctl renew` sets was added with
   `kubectl patch certificate beluga-internal-ca -n cert-manager --subresource=status --type=json`. Before that, the Secret
@@ -282,16 +284,19 @@ without one, a read-only `kubectl` report script is the only mechanism.
 4. CA rotation drill on a disposable cluster: rotate `beluga-internal-ca`, assert ConfigMaps carry both CAs, then all leaves reissue, then drop the old CA; no handshake failure in `tests/10`.
 5. Negative: serve an expired certificate (cert-manager `duration` minimum is 1h [S1], so a short-lived test certificate can be created) and assert clients fail.
 
-## 6. Owner decisions remaining
+## 6. Owner decisions
+
+The owner accepted the recommendations below on 2026-12-27. No production environment exists yet, so D1 and D2 change
+nothing on the current cluster; the CA provider and the offline or HSM product are chosen when one is planned.
 
 | ID | Decision | Recommendation |
 |---|---|---|
-| D1 | Production issuer for external gateway certificates (enterprise CA, public CA, or internal CA only) | Enterprise/public CA for C1 with the internal CA kept for C2; decide after the profile definition |
-| D2 | Custody of the internal root (cluster Secret today) | Keep for non-production; production needs a decision on offline/HSM-backed root |
-| D3 | Whether CNPG certificates move under cert-manager [S3] | Keep CNPG defaults (90d, auto renewal) and monitor them |
-| D4 | Alert floor and grace values | No recommended number (no official source). Interim since D-ALERT-35 (3.1): grace 1h, floor 7d, both below the shortest renewBefore in use (360h); the owner may tune them to their response time |
-| D5 | Monitoring stack (Prometheus/Alertmanager) vs script-only reporting | Decide together with issues #44/#45/#35; recommend a stack |
-| D6 | Whether the inventory is persisted as release evidence | Yes, into the release evidence bundle |
+| D1 | Production issuer for external gateway certificates (enterprise CA, public CA, or internal CA only) | Enterprise/public CA for C1 with the internal CA kept for C2. **Accepted** |
+| D2 | Custody of the internal root (cluster Secret today) | Keep for non-production; production uses an offline or HSM-backed root. **Accepted** |
+| D3 | Whether CNPG certificates move under cert-manager [S3] | Keep CNPG defaults (90d, auto renewal) and monitor them. **Accepted**; they are not monitored yet (C5) |
+| D4 | Alert floor and grace values | No recommended number (no official source). Interim since D-ALERT-35 (3.1): grace 1h, floor 7d, both below the shortest renewBefore in use (360h); the owner may tune them to their response time. **Interim values kept** |
+| D5 | Monitoring stack (Prometheus/Alertmanager) vs script-only reporting | A stack. **Accepted**: vmalert on VictoriaMetrics (ADR-0011) |
+| D6 | Whether the inventory is persisted as release evidence | Yes, into the release evidence bundle. **Accepted**, not implemented |
 
 ## 7. Follow-up implementation tasks (ordered)
 
