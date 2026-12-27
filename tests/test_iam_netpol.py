@@ -391,6 +391,28 @@ class IamNetpolRender(unittest.TestCase):
                                      for t in c["targets"] if ".iam." in t)
                 self.assertEqual(iam_targets, ["opa.iam.svc.cluster.local:8181"])
 
+    def test_database_waits_can_succeed(self):
+        """pg_isready without -U asks the OS for the user name. The PostgreSQL image has no entry for uid 1000, so
+        it exits 3 (no attempt) forever, even with a healthy database (measured 2026-12-27)."""
+        postgres_uid = 26
+        docs = render(PLATFORM, "beluga-platform", "-f", str(VALUES / "sso.yaml")) + render(
+            DATA, "beluga-data", "-f", str(VALUES / "sso.yaml"))
+        waits = {}
+        for doc in docs:
+            if doc["kind"] not in WORKLOAD_KINDS:
+                continue
+            spec = pod_template(doc)["spec"]
+            for container in spec.get("initContainers", []) + spec["containers"]:
+                script = "\n".join(container.get("command", []) + container.get("args", []))
+                for call in re.findall(r"pg_isready [^;\n]*", script):
+                    uid = {**spec.get("securityContext", {}), **container.get("securityContext", {})}.get("runAsUser")
+                    name = f"{doc['metadata']['name']}/{container['name']}"
+                    waits[name] = call
+                    if uid != postgres_uid:
+                        self.assertRegex(call, r" -U \S+", f"{name} runs as uid {uid}")
+        self.assertIn("keycloak/wait-for-database", waits)
+        self.assertIn("openfga/wait-for-database", waits)
+
     def test_live_test_registered(self):
         run_all = (ROOT / "tests/run-all.sh").read_text(encoding="utf-8")
         self.assertIn(f'bash "${{SCRIPT_DIR}}/{LIVE_TEST}"', run_all)

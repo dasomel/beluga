@@ -734,7 +734,8 @@ spec:
       # 탈출구: docs/ephemeral-storage-bounds.md 실측 후 예산/보존 재산정; kubelet 주기 검사이지 hard quota 아님.
       initContainers:
         # #23: on a clean install Keycloak started before postgres-main and exited once ("No route to host"). Same
-        # wait as OpenFGA (openfga.yaml). pg_isready needs no credential.
+        # wait as OpenFGA (openfga.yaml). -U is required: uid 1000 has no passwd entry in this image, and without a user
+        # name pg_isready exits 3 forever. It needs no password.
         - name: wait-for-database
           image: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:c3c5892ccc22ed7767e3ba27dedfe6befe460d4b2a8aaa4b0371c1041b2dc701
           resources:
@@ -744,7 +745,7 @@ spec:
               ephemeral-storage: 256Mi
           command: ["sh", "-c"]
           args:
-            - until pg_isready -h postgres-main-rw.database.svc.cluster.local -p 5432 -d keycloak; do echo 'waiting for Keycloak database'; sleep 5; done
+            - until pg_isready -h postgres-main-rw.database.svc.cluster.local -p 5432 -U beluga_admin -d keycloak; do echo 'waiting for Keycloak database'; sleep 5; done
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

@@ -89,7 +89,7 @@ restart_predating_deny() {
     fi
     if (( SECONDS >= deadline )); then
       log_error "networkpolicy/default-deny-all did not appear in ${ns} within ${deny_wait}s; no workload restarted."
-      log_error "  inspect: kubectl -n ${ns} get networkpolicy ; the beluga-platform apply or sync that renders it"
+      log_error "  inspect: kubectl -n ${ns} get networkpolicy ; the beluga-platform (streaming: beluga-data) apply or sync that renders it"
       return 1
     fi
     sleep "${interval}"

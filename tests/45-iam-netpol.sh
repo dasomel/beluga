@@ -333,6 +333,12 @@ if ! grep -q '"status": *"UP"' <<<"${ready}"; then
   exit 1
 fi
 log_success "Keycloak /health/ready UP (database check)."
+kc_init="$(kubectl -n "${NS}" get pod "${KC_POD}" -o jsonpath='{range .status.initContainerStatuses[*]}{.name}={.state.terminated.exitCode} {end}')"
+if [[ "${kc_init}" != *"wait-for-database=0"* ]]; then
+  log_error "Keycloak wait-for-database did not exit 0 under the deny (pg_isready to postgres-main): ${kc_init}"
+  exit 1
+fi
+log_success "Keycloak init container ran pg_isready against ${PG} under the deny (${kc_init% })."
 init_exit="$(kubectl -n "${NS}" get pod "${FGA_POD}" -o jsonpath='{range .status.initContainerStatuses[*]}{.name}={.state.terminated.exitCode} {end}')"
 if [[ "${init_exit}" != *"wait-for-database=0"* || "${init_exit}" != *"migrate=0"* ]]; then
   log_error "OpenFGA init containers did not both exit 0 under the deny (pg_isready to postgres-main, migrate): ${init_exit}"
