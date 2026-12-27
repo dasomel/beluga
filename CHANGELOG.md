@@ -155,6 +155,9 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Changed
 
+- **docs:** the remaining supply-chain decisions are recorded (#664, 2026-12-27): the offline install profile is deferred
+  (D7), and tag-only images inside locked upstream artifacts get a digest at each component's next bump (D9). Dependabot
+  now opens version PRs for the Python pins, with the 14-day cooldown.
 - **deps:** Manager web moves to `@xyflow/react` 13.1.0 (with `@xyflow/system` 1.0.2) and `lucide-react` 1.91.0; test and
   type packages to `jsdom` 31.2.0 and `@types/node` 26.6.12; the `datagokr` tool to `rustls` 0.23.49. Every changed package
   was published at least 14 days earlier. The Manager `web` image is pinned to

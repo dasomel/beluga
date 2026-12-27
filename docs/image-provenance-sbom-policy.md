@@ -191,7 +191,7 @@ the options is an **Owner decision**; recommendation: ValidatingAdmissionPolicy 
 | D5 | Admission control option (3.5) and rollout order | ValidatingAdmissionPolicy audit first |
 | D6 | Ask ldapium to publish tagged, attested images | Yes |
 | D7 | Signature checks in CI on every run vs. at bump time only | Bump time first |
-| D8 | Offline profile in scope | Decide with #36/#24 owners |
+| D8 | Offline profile in scope | Decide with #36/#24 owners. Deferred on 2026-12-27 (D7 of `upstream-artifact-verification.md`) |
 | D9 | Content SBOM format (SPDX vs CycloneDX) | Decided in the #100 document |
 
 ## 6. Follow-up implementation tasks (ordered, small)
