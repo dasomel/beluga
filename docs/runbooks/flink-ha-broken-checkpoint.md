@@ -8,6 +8,8 @@ This runbook covers the failure mode recorded in [issue #412](https://github.com
 
 When the host or storage layer loses power mid-write, SeaweedFS filer metadata can record a Flink HA checkpoint state handle whose backing volume chunk was not durable on disk (**inferred**: consistent with writes acknowledged before volume needle flush at the power cut). On restart, the Flink JobManager attempts to read the broken `completedCheckpoint*` handle from `s3a://beluga-lake/flink-system/ha/flink-cluster/`, fails with an `IOException` / `ConnectionClosedException`, and enters an indefinite `CrashLoopBackOff` with 0 `RUNNING` jobs.
 
+A second way was seen in the lab power cut of 2026-12-27: storage kept its data, but the handle in the ConfigMap pointed at an older checkpoint that Flink had already deleted (**inferred**: the k3s datastore lost its last commits, [#872](https://github.com/dasomel/beluga/issues/872)). The symptom is the same. A newer `completedCheckpoint*` object and its `chk-<n>` directory may then still exist; `repair` does not use them.
+
 ## Symptoms and alerts
 
 ### Alerts (`gitops/charts/beluga-platform/files/observability/rules/pipeline.yml`)
@@ -49,14 +51,14 @@ kubectl -n streaming logs -l app=flink-cluster,component=jobmanager --tail=200
 kubectl -n streaming logs -l app=flink-cluster,component=jobmanager --previous --tail=200 || true
 ```
 
-Note every `checkpointID-<19-digit-seq>` key and `s3a://beluga-lake/flink-system/ha/flink-cluster/completedCheckpoint*` path reported as broken.
+Note every `checkpointID-<19-digit-seq>` key and `s3://beluga-lake/flink-system/ha/flink-cluster/completedCheckpoint*` path reported as broken.
 
 ### 2. Inspect Kubernetes HA ConfigMaps in namespace `streaming`
 
 With `high-availability.type: kubernetes` (`gitops/charts/beluga-data/templates/05-flink-operator.yaml:28-30`), Flink stores HA metadata in ConfigMaps in namespace `streaming`:
 
 - `flink-cluster-cluster-config-map`: holds cluster-level leader election entries and `executionPlan-<jobid>` references pointing to `s3://beluga-lake/flink-system/ha/flink-cluster/submittedExecutionPlan*` (Flink 1.x: `jobGraph-<jobid>` and `submittedJobGraph*`).
-- `flink-cluster-<jobid>-config-map` (one ConfigMap per submitted job — three in Beluga's session cluster: `beluga-events_sessionization`, `beluga-cdc_orders`, `beluga-cdc_customers`): holds `checkpointID-<19-digit-seq>` keys (serialized state handles pointing to `s3a://beluga-lake/flink-system/ha/flink-cluster/completedCheckpoint*`), `counter`, and job-manager leader keys.
+- `flink-cluster-<jobid>-config-map` (one ConfigMap per submitted job — three in Beluga's session cluster: `beluga-events_sessionization`, `beluga-cdc_orders`, `beluga-cdc_customers`): holds `checkpointID-<19-digit-seq>` keys (serialized state handles pointing to `s3://beluga-lake/flink-system/ha/flink-cluster/completedCheckpoint*`), `counter`, and job-manager leader keys.
 
 List the HA ConfigMaps and their keys (read-only):
 
@@ -180,6 +182,8 @@ up, delete the JobManager pod so the guard runs again, or follow the manual proc
 
 ### Limits
 
+- `no checkpoint handles to check (N ConfigMaps listed, M job references)` is normal only on a new
+  cluster. With jobs running, zero ConfigMaps or zero references means that Flink renamed something.
 - Init containers run when the pod is created, not when the main container restarts. A handle
   that breaks under a running pod (storage loses data without the pod being recreated) is not
   looked at until the pod is deleted: `kubectl -n streaming delete pod -l app=flink-cluster,component=jobmanager`.
@@ -340,7 +344,7 @@ When the broken `checkpointID-…` handle is removed and no readable retained ch
 
 In Apache Flink 1.20 (`org.apache.flink.runtime.checkpoint.DefaultCompletedCheckpointStore.recover()`), HA recovery reads **every** `checkpointID-*` state handle stored in `flink-cluster-<jobid>-config-map` and invokes `retrieveCompletedCheckpoint(checkpointStateHandle)` on each handle to reconstruct the in-memory `completedCheckpoints` queue before picking the latest checkpoint.
 
-If **any** retained `checkpointID-*` entry points to a truncated or missing S3 object in `s3a://beluga-lake/flink-system/ha/flink-cluster/completedCheckpoint*`, `retrieveCompletedCheckpoint` throws an exception and aborts recovery immediately — Flink does **not** ignore a corrupt newest handle and fall back to `checkpointID-(N-1)`. Consequently, raising `state.checkpoints.num-retained` alone leaves the broken newest handle in the ConfigMap and still crash-loops the JobManager until the broken handle is cleaned or custom/upstream recovery tolerance is introduced.
+If **any** retained `checkpointID-*` entry points to a truncated or missing S3 object in `s3://beluga-lake/flink-system/ha/flink-cluster/completedCheckpoint*`, `retrieveCompletedCheckpoint` throws an exception and aborts recovery immediately — Flink does **not** ignore a corrupt newest handle and fall back to `checkpointID-(N-1)`. Consequently, raising `state.checkpoints.num-retained` alone leaves the broken newest handle in the ConfigMap and still crash-loops the JobManager until the broken handle is cleaned or custom/upstream recovery tolerance is introduced.
 
 ## Per-path fsync rule for Flink storage (#412; not effective for S3 PUTs on 4.41)
 

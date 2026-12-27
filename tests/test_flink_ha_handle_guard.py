@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Offline behaviour and render contract of the Flink HA handle guard (issue #412, D-FHA-1)."""
 import base64
+import contextlib
 import http.server
 import importlib.util
+import io
 import json
 import subprocess
 import tempfile
@@ -253,6 +255,18 @@ class FlinkTwoTest(unittest.TestCase):
     def test_mismatched_key_and_object_is_not_a_control(self):
         items = [job_cm(JOB, KEY, "abc123"), cluster_cm(key="executionPlan", kind="submittedJobGraph")]
         self.assertEqual(guard.collect(items, CLUSTER, HA_DIR)[1], [])
+
+    def test_only_the_exact_configmap_names_count(self):
+        # The selector is wide, so the names decide. Each copy holds an otherwise valid broken handle or reference.
+        job, cluster = self.ITEMS
+        for name in (f"pod-template-{CLUSTER}", f"{CLUSTER}-{JOB}-config-map-old", f"{CLUSTER}-abc-config-map"):
+            copy = {"metadata": {"name": name}, "data": {**job["data"], **cluster["data"]}}
+            self.assertEqual(guard.collect([copy], CLUSTER, HA_DIR), ([], [], []), name)
+
+    def test_nothing_to_check_reports_what_was_listed(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            run({}, [cluster_cm(key="renamed", kind="submittedExecutionPlan")])
+        self.assertIn("no checkpoint handles to check (1 ConfigMaps listed, 0 job references)", out.getvalue())
 
     def test_repair_through_the_api_with_flink_two_labels(self):
         # The fake API server applies the label selector, as the real one does.

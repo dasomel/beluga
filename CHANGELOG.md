@@ -13,7 +13,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Fixed
 
-- **stream:** the Flink HA handle guard works with Flink 2.x again (#412). Flink 2.x dropped the
+- **stream:** the Flink HA handle guard recognises the names that Flink 2.x uses (#412; offline tests only so far). Flink 2.x dropped the
   `configmap-type=high-availability` label and renamed the job reference from `jobGraph-*` to `executionPlan-*`, so
   since the upgrade the guard logged `no checkpoint handles to check` and changed nothing. Found on 2026-12-27, when a
   power cut of the lab VMs left a broken handle and the JobManager crash-looped. Both name sets are accepted.

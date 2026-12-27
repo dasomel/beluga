@@ -13,7 +13,7 @@
 
 ### Fixed
 
-- **stream:** Flink HA 핸들 가드가 Flink 2.x에서 다시 동작한다(#412). Flink 2.x는 `configmap-type=high-availability`
+- **stream:** Flink HA 핸들 가드가 Flink 2.x가 쓰는 이름을 인식한다(#412, 아직 오프라인 테스트만 거침). Flink 2.x는 `configmap-type=high-availability`
   라벨을 없애고 잡 참조 이름을 `jobGraph-*`에서 `executionPlan-*`로 바꿨다. 그래서 업그레이드 뒤로 가드는
   `no checkpoint handles to check`만 남기고 아무것도 바꾸지 않았다. 2026-12-27에 랩 VM의 전원을 끊은 뒤 깨진 핸들이 남아
   JobManager가 크래시 루프하면서 발견했다. 두 이름을 모두 받는다.

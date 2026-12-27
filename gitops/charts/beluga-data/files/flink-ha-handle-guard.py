@@ -9,7 +9,8 @@ by hand. This guard removes such a key only when all of these hold:
   - reading that object fails the same way (404, or a body shorter than Content-Length / empty)
     on every probe for the whole grace period;
   - a control read of another HA object (the job reference: an `executionPlan-*` handle in
-    Flink 2.x, `jobGraph-*` in 1.x) succeeds before and after, so storage is serving data and the failure is not a storage start-up race;
+    Flink 2.x, `jobGraph-*` in 1.x) succeeds before and after, so storage is serving data and
+    the failure is not a storage start-up race;
   - the original value was saved to the backup ConfigMap first.
 Anything else (auth/5xx/network errors, unparsable handles, no control object) is reported and
 left alone. The default `report` mode makes the same checks and only logs the recovery command;
@@ -277,14 +278,17 @@ def wait_for_inputs(kube, s3, cluster, ha_dir, wait, interval, sleep, clock):
     reason = ""
     while True:
         try:
-            checkpoints, controls, unparsed = collect(kube.ha_configmaps(cluster), cluster, ha_dir)
+            configmaps = kube.ha_configmaps(cluster)
+            checkpoints, controls, unparsed = collect(configmaps, cluster, ha_dir)
         except (OSError, http.client.HTTPException, ValueError, KeyError) as error:
             reason = f"Kubernetes API not answering ({type(error).__name__})"
         else:
             for item in unparsed:
                 log(f"{item}: handle is not an object under {ha_dir}; left alone")
             if not checkpoints:
-                log("no checkpoint handles to check")
+                # The counts tell a new cluster from a renamed label or key after a Flink upgrade.
+                log(f"no checkpoint handles to check ({len(configmaps)} ConfigMaps listed, "
+                    f"{len(controls)} job references)")
                 return None
             if not controls:
                 log("no job reference control object; cannot tell lost data from unavailable storage; left alone")

@@ -8,6 +8,8 @@
 
 쓰기 도중 호스트나 스토리지 전원이 끊기면 SeaweedFS filer 메타데이터에는 Flink HA 체크포인트 상태 핸들이 남지만 실제 볼륨 청크(needle)가 디스크에 기록되지 않을 수 있다(**inferred(추론)**: 전원 차단 시점에 볼륨 플러시 전 승인된 쓰기와 부합). 재기동 시 Flink JobManager는 `s3a://beluga-lake/flink-system/ha/flink-cluster/`의 손상된 `completedCheckpoint*` 핸들을 읽다 `IOException` / `ConnectionClosedException`으로 실패하며, 실행 중인 잡이 0개인 채로 무한 `CrashLoopBackOff`에 빠진다.
 
+2026-12-27 랩 전원 차단에서는 다른 경로도 나타났다. 저장소는 데이터를 유지했지만 ConfigMap의 핸들이 Flink가 이미 지운 이전 체크포인트를 가리켰다(**inferred(추론)**: k3s 데이터스토어가 마지막 커밋을 잃음, [#872](https://github.com/dasomel/beluga/issues/872)). 증상은 같다. 이때는 더 새로운 `completedCheckpoint*` 객체와 `chk-<n>` 디렉터리가 남아 있을 수 있으며, `repair`는 이를 사용하지 않는다.
+
 ## 증상과 경보
 
 ### 경보 규칙 (`gitops/charts/beluga-platform/files/observability/rules/pipeline.yml`)
@@ -49,14 +51,14 @@ kubectl -n streaming logs -l app=flink-cluster,component=jobmanager --tail=200
 kubectl -n streaming logs -l app=flink-cluster,component=jobmanager --previous --tail=200 || true
 ```
 
-깨진 것으로 보고된 `checkpointID-<19자리-순번>` 키와 `s3a://beluga-lake/flink-system/ha/flink-cluster/completedCheckpoint*` 경로를 확인한다.
+깨진 것으로 보고된 `checkpointID-<19자리-순번>` 키와 `s3://beluga-lake/flink-system/ha/flink-cluster/completedCheckpoint*` 경로를 확인한다.
 
 ### 2. `streaming` 네임스페이스의 Kubernetes HA ConfigMap 확인
 
 `high-availability.type: kubernetes`(`gitops/charts/beluga-data/templates/05-flink-operator.yaml:28-30`)에서 Flink는 `streaming` 네임스페이스의 ConfigMap에 HA 핸들을 저장한다:
 
 - `flink-cluster-cluster-config-map`: 클러스터 리더 선출 항목과 `s3://beluga-lake/flink-system/ha/flink-cluster/submittedExecutionPlan*`를 가리키는 `executionPlan-<jobid>` 참조를 보관한다(Flink 1.x는 `jobGraph-<jobid>`와 `submittedJobGraph*`).
-- `flink-cluster-<jobid>-config-map` (제출된 잡당 1개 — Beluga 세션 클러스터의 세 잡 `beluga-events_sessionization`, `beluga-cdc_orders`, `beluga-cdc_customers`에 대응하는 3개): `s3a://beluga-lake/flink-system/ha/flink-cluster/completedCheckpoint*`를 가리키는 `checkpointID-<19자리-순번>` 키, `counter`, 잡 리더 키를 보관한다.
+- `flink-cluster-<jobid>-config-map` (제출된 잡당 1개 — Beluga 세션 클러스터의 세 잡 `beluga-events_sessionization`, `beluga-cdc_orders`, `beluga-cdc_customers`에 대응하는 3개): `s3://beluga-lake/flink-system/ha/flink-cluster/completedCheckpoint*`를 가리키는 `checkpointID-<19자리-순번>` 키, `counter`, 잡 리더 키를 보관한다.
 
 HA ConfigMap과 키 목록 조회(읽기 전용):
 
@@ -171,6 +173,8 @@ JobManager 파드는 Flink를 시작하기 전에 init 컨테이너(`ha-handle-g
 
 ### 한계
 
+- `no checkpoint handles to check (N ConfigMaps listed, M job references)`는 새 클러스터에서만
+  정상입니다. 잡이 돌던 클러스터에서 ConfigMap이나 참조가 0이면 Flink가 이름을 바꾼 것입니다.
 - init 컨테이너는 파드가 생성될 때 실행되고, 메인 컨테이너가 재시작할 때는 실행되지 않습니다.
   실행 중인 파드에서 깨진 핸들(파드 재생성 없이 저장소가 데이터를 잃은 경우)은 파드를 삭제해야
   확인됩니다: `kubectl -n streaming delete pod -l app=flink-cluster,component=jobmanager`.
@@ -327,7 +331,7 @@ kubectl -n streaming rollout status deployment/flink-cluster --timeout=180s
 
 Apache Flink 1.20(`org.apache.flink.runtime.checkpoint.DefaultCompletedCheckpointStore.recover()`)은 HA 복구 시 `flink-cluster-<jobid>-config-map`에 남아 있는 **모든** `checkpointID-*` 상태 핸들을 순회하며 각각 `retrieveCompletedCheckpoint(checkpointStateHandle)`로 S3 메타데이터 객체를 읽어 인메모리 `completedCheckpoints` 큐를 재구성한 뒤 최신 체크포인트를 고른다.
 
-보존된 `checkpointID-*` 핸들 중 **하나라도** `s3a://beluga-lake/flink-system/ha/flink-cluster/completedCheckpoint*`의 깨진(청크 누락/절단) S3 객체를 가리키면 `retrieveCompletedCheckpoint`가 즉시 예외를 던져 복구 전체가 중단된다 — Flink는 깨진 최신 핸들을 건너뛰고 이전 체크포인트(`checkpointID-(N-1)`)로 자동 폴백하지 않는다. 따라서 `state.checkpoints.num-retained`만 늘려도 깨진 최신 핸들이 ConfigMap에 남아 있는 한 동일하게 CrashLoop가 발생한다.
+보존된 `checkpointID-*` 핸들 중 **하나라도** `s3://beluga-lake/flink-system/ha/flink-cluster/completedCheckpoint*`의 깨진(청크 누락/절단) S3 객체를 가리키면 `retrieveCompletedCheckpoint`가 즉시 예외를 던져 복구 전체가 중단된다 — Flink는 깨진 최신 핸들을 건너뛰고 이전 체크포인트(`checkpointID-(N-1)`)로 자동 폴백하지 않는다. 따라서 `state.checkpoints.num-retained`만 늘려도 깨진 최신 핸들이 ConfigMap에 남아 있는 한 동일하게 CrashLoop가 발생한다.
 
 ## Flink 저장소의 경로별 fsync 규칙 (#412, 4.41의 S3 PUT에는 효과 없음)
 
