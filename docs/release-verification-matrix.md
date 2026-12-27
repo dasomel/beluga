@@ -4,9 +4,10 @@ English | [한국어](release-verification-matrix-ko.md)
 
 This document maps each release requirement category to the checks that verify it. For each
 check it gives the scope, the environment it needs, the pass criterion and the evidence to keep.
-It is a first slice of Issue #23. It lists verification methods and does not record release
-results: nothing here says that a release passed on any cluster or commit. The only recorded live
-numbers are the [query latency baseline](#query-latency-bounds) that the latency limits come from.
+It is a first slice of Issue #23. It lists verification methods and is not a release
+approval: nothing here says that a release passed. The only live results in it are the
+[query latency baseline](#query-latency-bounds) that the latency limits come from, and a summary of the
+2026-12-27 clean-install rehearsal in the criteria table below. The full results are on issue #23.
 
 ## Source and maintenance
 
@@ -320,10 +321,10 @@ Gaps (no verification): No automated upgrade or rollback test exists. make relea
 | Every release-critical requirement has a verification method | Partial | Every numbered test and the release gates are mapped to a category, and the gate enforces completeness. The categories are coarse, not a requirement-by-requirement list. `upgrade` has no verification method (recorded as a gap). `performance` has only a single-client query latency bound. |
 | Test scope and pass/fail thresholds are documented | Partial | Every entry has a scope, environment and pass criterion. Thresholds are listed only where a script defines one (for example RPO, clock skew, WAL bytes). Performance has only the query latency limits of the Vagrant lab profile; there are no load or throughput thresholds. |
 | Critical failures block release readiness | Partial | `make lint`/`make validate`/SAST block the tag release in release.yml. `make release-preflight` and `run-all.sh` fail closed. The QA report is `NOT READY` on a failure. The live steps are manual, and nothing makes the tag release wait for their evidence. |
-| Test results and evidence can be reproduced from a clean environment | Partial | One clean-install rehearsal on 2026-12-27 (Vagrant lab, 32 GB profile): the first run found two defects that only a clean install shows, and the run after their fix (#873) passed all 57 entries on the same cluster ([record](https://github.com/dasomel/beluga/issues/23#issuecomment-8123915569)). No clean install has passed at the first run yet, and other profiles are not covered. |
-| A release acceptance report can be generated automatically | Partial | `make acceptance-report` runs the run-all entries, records per-test logs with sha256, writes the QA generator input and renders the report with the existing generator (offline unit tests). It ran live twice on 2026-12-27 ([record](https://github.com/dasomel/beluga/issues/23#issuecomment-8123915569)). The reports are kept only on the lab host; none is published as release evidence. |
+| Test results and evidence can be reproduced from a clean environment | Partial | One clean-install rehearsal on 2026-12-27 (Vagrant lab, 32 GB profile): the first run found two defects that only a clean install shows, and the run after their fix (#873) passed all 57 entries on the same cluster, with parts of four tests skipped ([record](https://github.com/dasomel/beluga/issues/23#issuecomment-8123915569)). No clean install has passed at the first run yet, and other profiles are not covered. |
+| A release acceptance report can be generated automatically | Partial | `make acceptance-report` runs the run-all entries, records per-test logs with sha256, writes the QA generator input and renders the report with the existing generator (offline unit tests). Its live runs are recorded on issue #23, the latest on 2026-12-27 ([record](https://github.com/dasomel/beluga/issues/23#issuecomment-8123915569)). The reports are kept only on the lab host; none is published as release evidence. |
 
 Also not done in this slice: load and throughput tests, upgrade/rollback tests, keeping test reports as
 release artifacts, and recording release results.
-The acceptance runner (`make acceptance-report`) was added after the first slice. Its live results are
-recorded on issue #23, not in this document.
+The acceptance runner (`make acceptance-report`) was added after the first slice. Its full live
+results are recorded on issue #23.
