@@ -165,7 +165,8 @@ requires it, and its client falls back to the standard `json` module when the im
 `--no-emit-package orjson` and installed with `--no-deps`, because pip would otherwise reject the unhashed
 requirement. The image build fails unless `pip check` reports exactly this one gap. Cost: `trino`'s declared
 requirement stays unmet, and JSON parsing is slower. Escape hatch: when a fixed `orjson` is released, drop the flag,
-re-lock and remove `--no-deps`. Superset's lock still carries `orjson` and is not covered here.
+re-lock and remove `--no-deps`. Superset's runtime lock (`files/pylock/superset.txt`) follows the same decision: it is
+compiled with the same flag, and its install already used `--no-deps`.
 
 ### D-DBT-9: Principal `svc-dbt` and LDAP group `transformers` (Phase B)
 

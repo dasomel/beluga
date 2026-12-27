@@ -41,6 +41,10 @@ def main():
                  and d["metadata"]["namespace"] == deploy["metadata"]["namespace"]]
         assert len(locks) == 1, name
         assert re.search(r"^psycopg2-binary==\d+\.\d+\.\d+ \\$", locks[0]["data"]["superset.txt"], re.M), name
+        # D-DBT-20: orjson has open advisories without a fixed release; trino works without it. --no-deps keeps
+        # the installer from failing on, or fetching, the requirement trino still declares.
+        assert not re.search(r"^orjson\b", locks[0]["data"]["superset.txt"], re.M | re.I), name
+        assert " --no-deps " in installer["command"][-1], name
 
         # The DB must be created by the CNPG operator: the db-roles-setup hook runs as beluga_admin, which has
         # no CREATEDB (measured: "permission denied to create database"), and initdb runs on fresh clusters only.

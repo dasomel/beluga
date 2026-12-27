@@ -13,6 +13,8 @@
 
 ### Security
 
+- **analytics:** Superset이 `trino` 클라이언트와 함께 `orjson` 3.13.0을 더 이상 설치하지 않는다(#780, D-DBT-20). 열린 권고
+  4건에 수정 버전이 없으며, 클라이언트는 표준 `json` 모듈을 쓴다. 동기화 때 Superset이 한 번 재시작된다.
 - **orch:** dbt 이미지와 dbt CI 환경에서 `orjson`을 더 이상 설치하지 않는다(#780, D-DBT-20). 3.13.0에 치명적 1건
   (GHSA-x24x-6cph-g679)을 포함해 권고 4건이 열려 있고 수정 버전이 없다. `trino` 클라이언트는 표준 `json` 모듈을 쓴다.
   dbt와 Iceberg 유지보수 DAG는 이제 orjson 없이 빌드한 이미지(main `d82198f`)를 고정한다.
