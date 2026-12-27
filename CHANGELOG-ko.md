@@ -11,6 +11,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **stream:** Kafka가 확인 응답 전에 매 추가 기록을 디스크에 쓴다(`log.flush.interval.messages: 1`, D-KFSYNC-1, #867).
+  모든 VM의 전원이 갑자기 끊겨 확인 응답한 CDC 레코드와 Debezium의 최신 오프셋을 잃은 적이 있다. 이어서 뜬 새 스냅숏은 삭제된
+  주문을 알리지 못했고, 그 주문이 `iceberg.lake.orders`에 남았다. 비용은 생산 배치마다 fsync 한 번이다. 실제 전원 차단으로
+  시험하지는 않았다. 브로커 손실 런북에 시나리오와 복구 방법이 있다.
+
 ### Added
 
 - **analytics:** `tests/56-query-latency.sh`는 게이트웨이를 거쳐 `beluga-analyst`로 실행하는 읽기 전용 Trino 쿼리 네 개의

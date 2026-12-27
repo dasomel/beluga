@@ -50,6 +50,15 @@ def listeners(docs):
     return {l["name"]: l for l in one(docs, "Kafka", "beluga-kafka")["spec"]["kafka"]["listeners"]}
 
 
+class DurableAckTests(unittest.TestCase):
+    def test_single_replica_topics_are_flushed_before_the_ack(self):
+        """D-KFSYNC-1 (#867): with one replica, only an fsync keeps an acknowledged record over a power loss."""
+        for args in ([], ["--set", "strimzi.scramTlsListener.enabled=false"]):
+            config = one(render(*args), "Kafka", "beluga-kafka")["spec"]["kafka"]["config"]
+            if config["default.replication.factor"] == 1:
+                self.assertEqual(config.get("log.flush.interval.messages"), 1)
+
+
 def producer_env(docs):
     container = one(docs, "Deployment", "clickstream-gen")["spec"]["template"]["spec"]["containers"][0]
     return {e["name"]: e for e in container["env"]}, container

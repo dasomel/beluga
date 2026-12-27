@@ -172,6 +172,13 @@ spec:
       transaction.state.log.replication.factor: 1
       transaction.state.log.min.isr: 1
       default.replication.factor: 1
+      # D-KFSYNC-1 (#867): fsync every append before it is acknowledged. Every topic has one replica, and Kafka
+      # leaves flushing to the OS by default, so an unclean VM power-off loses acknowledged records. On 2026-12-22
+      # that lost the newest CDC events and Debezium's newest stored offset while PostgreSQL kept the confirmed
+      # slot position. Debezium then took a new snapshot, which cannot report rows deleted in between, and a
+      # deleted order stayed in Iceberg. More replicas on one host would not help: all VMs lose power together.
+      # Cost: one fsync per produced batch on every topic. Escape hatch: remove this line and accept that window.
+      log.flush.interval.messages: 1
   # D-STRIMZI-EO-RES-1: the topic and user operators had no CPU/memory requests (BestEffort). On
   # 2026-12-03 the entity operator was scheduled on master-1 (about 3Gi allocatable) after a rollout put
   # airflow-webserver there; the node ran at 145% memory and both containers crash-looped
