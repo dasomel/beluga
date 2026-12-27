@@ -140,7 +140,9 @@
 
 - **deps:** Manager web을 `@xyflow/react` 13.1.0(`@xyflow/system` 1.0.2 포함)과 `lucide-react` 1.91.0으로, 테스트·타입
   패키지를 `jsdom` 31.2.0과 `@types/node` 26.6.12로, `datagokr` 도구를 `rustls` 0.23.49로 올렸다. 바뀐 패키지는 모두 게시된 지
-  14일이 넘었다. 배포된 web 이미지는 다시 고정할 때까지 그대로다. `jsdom`을 따라 테스트에만 쓰는 `undici`도 업스트림
+  14일이 넘었다. Manager `web` 이미지는 이들이 든 main `a107bb7` 빌드로 고정했다
+  ([실행](https://github.com/dasomel/beluga/actions/runs/52046666104)). 동기화하면 `manager-web`이 한 번 롤아웃되고, `ebe35f4`의
+  `web` 참조(`sha256:bcc8234cee3178d718323b188db2677ad44b4a1aff65ec8575e3a35a68691cdb`)로 되돌리면 롤백된다. `jsdom`을 따라 테스트에만 쓰는 `undici`도 업스트림
   [보안 릴리스](https://github.com/nodejs/undici/releases/tag/v8.14.1)인 8.14.1로 올라간다.
 - **orch:** Airflow가 triggerer를 기본으로 띄우지 않는다(`airflow.triggererEnabled: false`). 제공하는 DAG는 deferrable
   연산자를 쓰지 않는데, 두 프로세스가 메모리 요청의 두 배 이상을 쓰는 컨테이너에서 약 480MiB를 차지했다. 꺼진 상태에서
