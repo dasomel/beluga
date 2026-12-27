@@ -55,7 +55,7 @@ kubectl -n streaming logs -l app=flink-cluster,component=jobmanager --previous -
 
 `high-availability.type: kubernetes`(`gitops/charts/beluga-data/templates/05-flink-operator.yaml:28-30`)에서 Flink는 `streaming` 네임스페이스의 ConfigMap에 HA 핸들을 저장한다:
 
-- `flink-cluster-cluster-config-map`: 클러스터 리더 선출 항목과 `s3a://beluga-lake/flink-system/ha/flink-cluster/jobGraph*`를 가리키는 `jobGraph-<jobid>` 참조를 보관한다.
+- `flink-cluster-cluster-config-map`: 클러스터 리더 선출 항목과 `s3://beluga-lake/flink-system/ha/flink-cluster/submittedExecutionPlan*`를 가리키는 `executionPlan-<jobid>` 참조를 보관한다(Flink 1.x는 `jobGraph-<jobid>`와 `submittedJobGraph*`).
 - `flink-cluster-<jobid>-config-map` (제출된 잡당 1개 — Beluga 세션 클러스터의 세 잡 `beluga-events_sessionization`, `beluga-cdc_orders`, `beluga-cdc_customers`에 대응하는 3개): `s3a://beluga-lake/flink-system/ha/flink-cluster/completedCheckpoint*`를 가리키는 `checkpointID-<19자리-순번>` 키, `counter`, 잡 리더 키를 보관한다.
 
 HA ConfigMap과 키 목록 조회(읽기 전용):
@@ -139,11 +139,11 @@ JobManager 파드는 Flink를 시작하기 전에 init 컨테이너(`ha-handle-g
 - 유예 시간(`flink.haHandleGuard.graceSeconds`, 기본 300초, 최소 60초, 15초마다 확인, 최소 두 번)
   내내 그 객체 읽기가 같은 방식으로 실패한다(HTTP 404, 빈 본문, 또는 `Content-Length`보다 짧은
   본문: #412에서 측정한 두 형태).
-- 매 확인마다 같은 HA 디렉터리의 `jobGraph-*` 객체를 읽는 대조 읽기가 성공한다. 즉 저장소가
+- 매 확인마다 같은 HA 디렉터리의 잡 참조 객체(`executionPlan-*`, Flink 1.x는 `jobGraph-*`)를 읽는 대조 읽기가 성공한다. 즉 저장소가
   데이터를 제공하고 있고, 저장소 기동 경합이 아니다.
 
 인증 오류(403), 5xx, 네트워크 오류, 해석할 수 없는 핸들, 대조 객체 없음은 로그만 남기고 그대로
-둡니다. 가드는 `jobGraph-*`, `counter`, 리더 키를 건드리지 않고, 전체 기한(`startupWaitSeconds` +
+둡니다. 가드는 잡 참조, `counter`, 리더 키를 건드리지 않고, 전체 기한(`startupWaitSeconds` +
 `graceSeconds` + 300초)이 있으며, 항상 0으로 종료합니다.
 
 그다음 동작은 `flink.haHandleGuard.mode`에 따릅니다.
@@ -178,7 +178,7 @@ JobManager 파드는 Flink를 시작하기 전에 init 컨테이너(`ha-handle-g
   유예 시간보다 오래 내려가 있는 서버의 객체가 소실된 것처럼 보입니다. 그런 구성은 `report`를
   유지하거나, `graceSeconds`를 예상되는 가장 긴 볼륨 서버 중단보다 충분히 크게 잡으십시오. 랩은 볼륨
   서버가 하나입니다.
-- 깨진 `jobGraph-*` 핸들은 다루지 않습니다(대조 객체로 씁니다).
+- 깨진 `executionPlan-*` 핸들은 다루지 않습니다(대조 객체로 씁니다).
 - 가드 파드는 NetworkPolicy를 통과해 저장소에 닿으려면 `app=flink-cluster` 라벨이 필요합니다. 라벨
   없이 실행한 복제본은 모든 객체를 `unknown`으로 보고 아무것도 바꾸지 않습니다.
 
@@ -252,7 +252,7 @@ report 모드는 사람이 조치할 때까지 모든 잡을 내려 두고, 복�
 ## 복구 절차 (상태 폐기 복구 — 소유자/운영자 승인 필요)
 
 > [!WARNING]
-> `flink-cluster-<jobid>-config-map`에서 `checkpointID-*` 키를 제거하는 것은ConfigMap에 읽을 수 있는 이전 체크포인트 핸들이 없을 때 **체크포인트 상태를 버리는 복구(state-discarding recovery)** 다. 클러스터 ConfigMap을 변경하기 전 명시적 승인을 받고 백업 본을 보존하며, `jobGraph-*`·`counter`나 임의의 키는 절대 삭제하지 않는다.
+> `flink-cluster-<jobid>-config-map`에서 `checkpointID-*` 키를 제거하는 것은ConfigMap에 읽을 수 있는 이전 체크포인트 핸들이 없을 때 **체크포인트 상태를 버리는 복구(state-discarding recovery)** 다. 클러스터 ConfigMap을 변경하기 전 명시적 승인을 받고 백업 본을 보존하며, `executionPlan-*`(Flink 1.x는 `jobGraph-*`)·`counter`나 임의의 키는 절대 삭제하지 않는다.
 
 [이슈 #412](https://github.com/dasomel/beluga/issues/412)에서 수행한 절차 그대로 실행한다:
 
@@ -287,7 +287,7 @@ kubectl -n streaming rollout status deployment/flink-cluster --timeout=180s
 
 ## 상태 없이 재시작할 때 소실되는 데이터 보장 범위
 
-깨진 `checkpointID-…` 핸들을 제거하고 유효한 보존 체크포인트가 남지 않으면 JobManager는 `restored: 0`을 기록하며 각 잡을 저장된 `jobGraph`로부터 상태 없이 재시작한다:
+깨진 `checkpointID-…` 핸들을 제거하고 유효한 보존 체크포인트가 남지 않으면 JobManager는 `restored: 0`을 기록하며 각 잡을 저장된 `executionPlan`으로부터 상태 없이 재시작한다:
 
 1. **Kafka 소스 오프셋 재개 (레포 선언 및 #350/#412 실측)**:
    - 세 SQL 파이프라인(`gitops/charts/beluga-data/files/flink-sql/{cdc_customers,cdc_orders,events_sessionization}.sql`)은 모두 `'scan.startup.mode' = 'group-offsets'`, `'properties.auto.offset.reset' = 'earliest'`, 잡별 고정 컨슈머 그룹(`flink-cdc-customers-group`, `flink-cdc-orders-group`, `flink-events-sessionization-group`; `tests/13-flink-sql-idempotent.sh:91-98`이 강제)을 사용한다.

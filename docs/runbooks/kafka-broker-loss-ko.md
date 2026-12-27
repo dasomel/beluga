@@ -62,8 +62,9 @@ tests/48-kafka-tls-negative.sh  # TLS 리스너가 여전히 거부해야 할 �
 당시 로그가 없어 추론한 것: Kafka가 확인 응답한 레코드를 OS가 아직 디스크에 쓰지 않았고, PostgreSQL은 더 새로운 슬롯 위치를
 유지했기 때문에 Debezium이 옛 오프셋에서 재개할 수 없었다.
 
-D-KFSYNC-1부터 브로커는 확인 응답 전에 매 추가 기록을 디스크에 쓴다(`log.flush.interval.messages: 1`). 실제 전원 차단으로
-시험하지는 않았다. 볼륨 손실(시나리오 B)이나 복제 슬롯 손실은 막지 못한다.
+D-KFSYNC-1부터 브로커는 확인 응답 전에 매 추가 기록을 디스크에 쓴다(`log.flush.interval.messages: 1`). 랩 VM
+4대의 전원을 한 번 끊은 시험(2026-12-27)에서 확인한 토픽 3개의 레코드는 사라지지 않았고, Debezium은 새 스냅숏 없이 저장된
+오프셋에서 재개했다. 볼륨 손실(시나리오 B)이나 복제 슬롯 손실은 막지 못한다.
 
 전원이 끊긴 뒤, 그리고 `shop-cdc`가 새 스냅숏을 뜰 때**마다** `tests/50`을 실행한다. `persistent_extra`가 스냅숏이 지우지
 못한 행이다. 각 키가 PostgreSQL에 없는지 확인한 뒤, 승인받은 변경으로 `iceberg.lake.orders`에서 지운다. Flink 잡은 이 행을

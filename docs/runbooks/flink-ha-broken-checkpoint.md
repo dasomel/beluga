@@ -55,7 +55,7 @@ Note every `checkpointID-<19-digit-seq>` key and `s3a://beluga-lake/flink-system
 
 With `high-availability.type: kubernetes` (`gitops/charts/beluga-data/templates/05-flink-operator.yaml:28-30`), Flink stores HA metadata in ConfigMaps in namespace `streaming`:
 
-- `flink-cluster-cluster-config-map`: holds cluster-level leader election entries and `jobGraph-<jobid>` references pointing to `s3a://beluga-lake/flink-system/ha/flink-cluster/jobGraph*`.
+- `flink-cluster-cluster-config-map`: holds cluster-level leader election entries and `executionPlan-<jobid>` references pointing to `s3://beluga-lake/flink-system/ha/flink-cluster/submittedExecutionPlan*` (Flink 1.x: `jobGraph-<jobid>` and `submittedJobGraph*`).
 - `flink-cluster-<jobid>-config-map` (one ConfigMap per submitted job — three in Beluga's session cluster: `beluga-events_sessionization`, `beluga-cdc_orders`, `beluga-cdc_customers`): holds `checkpointID-<19-digit-seq>` keys (serialized state handles pointing to `s3a://beluga-lake/flink-system/ha/flink-cluster/completedCheckpoint*`), `counter`, and job-manager leader keys.
 
 List the HA ConfigMaps and their keys (read-only):
@@ -147,11 +147,12 @@ A handle is **confirmed broken** only when all of these hold:
   `Content-Length`: the two shapes measured in #412) for the whole grace period
   (`flink.haHandleGuard.graceSeconds`, default 300, minimum 60, probed every 15s, at least two
   rounds);
-- on every round a control read of a `jobGraph-*` object in the same HA directory succeeds, so
+- on every round a control read of a job reference object (`executionPlan-*`; `jobGraph-*` in Flink
+  1.x) in the same HA directory succeeds, so
   storage is serving data and this is not a storage start-up race.
 
 Auth errors (403), 5xx, network errors, unparsable handles and a missing control object are logged
-and left alone. The guard never touches `jobGraph-*`, `counter` or leader keys, has an overall
+and left alone. The guard never touches job references, `counter` or leader keys, has an overall
 deadline (`startupWaitSeconds` + `graceSeconds` + 300s) and always exits 0.
 
 What happens next depends on `flink.haHandleGuard.mode`:
@@ -186,7 +187,7 @@ up, delete the JobManager pod so the guard runs again, or follow the manual proc
   volume servers, an object on a server that stays down longer than the grace period looks lost.
   Such deployments should stay on `report`, or raise `graceSeconds` well above the longest
   expected volume-server outage. The lab runs one volume server.
-- A broken `jobGraph-*` handle is not handled (it is the control object).
+- A broken `executionPlan-*` handle is not handled (it is the control object).
 - The guard's pod needs the `app=flink-cluster` label to reach storage through the NetworkPolicy;
   a copy run without it sees every object as `unknown` and changes nothing.
 
@@ -264,7 +265,7 @@ servers (see Limits).
 ## Recovery procedure (state-discarding; requires owner/operator approval)
 
 > [!WARNING]
-> Removing `checkpointID-*` keys from `flink-cluster-<jobid>-config-map` is a **state-discarding recovery** when no older readable checkpoint handle remains in the ConfigMap. Obtain explicit operator/owner approval before mutating cluster ConfigMaps, retain all ConfigMap YAML backups, and never delete `jobGraph-*`, `counter`, or arbitrary keys.
+> Removing `checkpointID-*` keys from `flink-cluster-<jobid>-config-map` is a **state-discarding recovery** when no older readable checkpoint handle remains in the ConfigMap. Obtain explicit operator/owner approval before mutating cluster ConfigMaps, retain all ConfigMap YAML backups, and never delete `executionPlan-*` (`jobGraph-*` in Flink 1.x), `counter`, or arbitrary keys.
 
 Execute the exact steps performed in [issue #412](https://github.com/dasomel/beluga/issues/412):
 
@@ -299,7 +300,7 @@ kubectl -n streaming rollout status deployment/flink-cluster --timeout=180s
 
 ## Data guarantees lost when restarting without state
 
-When the broken `checkpointID-…` handle is removed and no readable retained checkpoint remains, the JobManager logs `restored: 0` and restarts each job from its saved `jobGraph` without Flink state:
+When the broken `checkpointID-…` handle is removed and no readable retained checkpoint remains, the JobManager logs `restored: 0` and restarts each job from its saved `executionPlan` without Flink state:
 
 1. **Kafka source offset resumption (measured in repo and #350/#412 live runs)**:
    - All three SQL pipelines (`gitops/charts/beluga-data/files/flink-sql/{cdc_customers,cdc_orders,events_sessionization}.sql`) configure `'scan.startup.mode' = 'group-offsets'`, `'properties.auto.offset.reset' = 'earliest'`, and fixed per-job consumer groups (`flink-cdc-customers-group`, `flink-cdc-orders-group`, `flink-events-sessionization-group`; enforced by `tests/13-flink-sql-idempotent.sh:91-98`).

@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 """Flink HA checkpoint-handle guard (issue #412, D-FHA-1). Stdlib only.
 
-Runs as a JobManager init container. Flink 1.20 aborts recovery when any retained
+Runs as a JobManager init container. Flink aborts recovery when any retained
 `checkpointID-*` handle in a `<cluster>-<jobid>-config-map` points at an unreadable
 `completedCheckpoint*` object, and the JobManager then crash-loops until the key is removed
 by hand. This guard removes such a key only when all of these hold:
   - the handle parses to an object directly under the configured HA directory;
   - reading that object fails the same way (404, or a body shorter than Content-Length / empty)
     on every probe for the whole grace period;
-  - a control read of another HA object (a `jobGraph-*` handle) succeeds before and after,
-    so storage is serving data and the failure is not a storage start-up race;
+  - a control read of another HA object (the job reference: an `executionPlan-*` handle in
+    Flink 2.x, `jobGraph-*` in 1.x) succeeds before and after, so storage is serving data and the failure is not a storage start-up race;
   - the original value was saved to the backup ConfigMap first.
 Anything else (auth/5xx/network errors, unparsable handles, no control object) is reported and
 left alone. The default `report` mode makes the same checks and only logs the recovery command;
 `repair` mode performs the removal. After a host reboot the pod can start before storage or the
 API server answer, so the guard first waits (bounded) for the HA ConfigMap list and a control read
-to succeed. The guard never touches `jobGraph-*`, `counter` or leader keys, has an overall
+to succeed. The guard never touches job references, `counter` or leader keys, has an overall
 deadline, and always exits 0 so it cannot keep a healthy JobManager from starting.
 """
 import base64
@@ -39,6 +39,9 @@ BACKUP_KEEP = 30
 MIN_GRACE_SECONDS = 60.0
 DEADLINE_MARGIN_SECONDS = 300.0
 READABLE, BROKEN, UNKNOWN = "readable", "broken", "unknown"
+# Job reference key prefix in the cluster ConfigMap -> object name prefix in the HA directory.
+JOB_REFERENCES = {"executionPlan-": "submittedExecutionPlan",  # Flink 2.x
+                  "jobGraph-": "submittedJobGraph"}  # Flink 1.x
 
 
 def log(message):
@@ -162,7 +165,8 @@ class Kube:
             return json.loads(response.read())
 
     def ha_configmaps(self, cluster):
-        selector = urllib.parse.quote(f"app={cluster},configmap-type=high-availability")
+        # Flink 2.x no longer sets `configmap-type=high-availability`; collect() filters by name.
+        selector = urllib.parse.quote(f"app={cluster}")
         return self.call("GET", f"?labelSelector={selector}")["items"]
 
     def backup(self, name, cluster, entries, now):
@@ -206,7 +210,7 @@ class Kube:
 
 
 def collect(configmaps, cluster, ha_dir):
-    """Split HA ConfigMaps into checkpoint handles and control (jobGraph) objects."""
+    """Split HA ConfigMaps into checkpoint handles and control (job reference) objects."""
     checkpoints, controls, unparsed = [], [], []
     job_cm = re.compile(re.escape(cluster) + r"-([0-9a-f]{32})-config-map")
     for configmap in configmaps:
@@ -221,15 +225,16 @@ def collect(configmaps, cluster, ha_dir):
                                         "value": data[key], "bucket": target[0], "object": target[1]})
                 else:
                     unparsed.append(f"{name}/{key}")
-            elif name == f"{cluster}-cluster-config-map" and key.startswith("jobGraph-"):
-                target = object_key(handle_path(data[key]) or "", ha_dir, "submittedJobGraph")
-                if target:
-                    controls.append(target)
+            elif name == f"{cluster}-cluster-config-map":
+                for prefix, kind in JOB_REFERENCES.items():
+                    target = key.startswith(prefix) and object_key(handle_path(data[key]) or "", ha_dir, kind)
+                    if target:
+                        controls.append(target)
     return checkpoints, controls, unparsed
 
 
 def control_ok(s3, controls):
-    """Storage serves data when at least one jobGraph object is fully readable."""
+    """Storage serves data when at least one job reference object is fully readable."""
     return any(s3.probe(bucket, key)[0] == READABLE for bucket, key in controls)
 
 
@@ -282,11 +287,11 @@ def wait_for_inputs(kube, s3, cluster, ha_dir, wait, interval, sleep, clock):
                 log("no checkpoint handles to check")
                 return None
             if not controls:
-                log("no jobGraph control object; cannot tell lost data from unavailable storage; left alone")
+                log("no job reference control object; cannot tell lost data from unavailable storage; left alone")
                 return None
             if control_ok(s3, controls):
                 return checkpoints, controls
-            reason = "control read of a jobGraph object not succeeding (storage starting or down)"
+            reason = "control read of a job reference object not succeeding (storage starting or down)"
         if clock() >= deadline:
             log(f"gave up after waiting {wait:.0f}s: {reason}. Nothing was checked or changed. If the "
                 "JobManager crash-loops, delete its pod once storage is up so this guard runs again, "

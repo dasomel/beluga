@@ -63,8 +63,9 @@ risk, including those after the boot.
 Inferred, because the logs of that time are gone: Kafka had acknowledged records that the OS had not written to disk,
 while PostgreSQL kept the newer slot position, so Debezium could not resume from its older offset.
 
-Since D-KFSYNC-1 the brokers flush every append before the acknowledgement (`log.flush.interval.messages: 1`). This
-was not tested with a real power loss. It does not cover a lost volume (scenario B) or a lost replication slot.
+Since D-KFSYNC-1 the brokers flush every append before the acknowledgement (`log.flush.interval.messages: 1`). In
+one power cut of all four lab VMs (2026-12-27) the three topics checked lost no record, and Debezium resumed from its
+stored offset without a new snapshot. It does not cover a lost volume (scenario B) or a lost replication slot.
 
 After any power loss, and after **every** new snapshot of `shop-cdc`, run `tests/50`. `persistent_extra` lists the
 rows that the snapshot could not remove. Confirm that each key is absent in PostgreSQL. Then remove it from

@@ -164,7 +164,7 @@ flink:
   sqlJobsEnabled: true
   # D-FHA-1 (#412): JobManager init container that checks HA checkpoint handles before start.
   # A handle is confirmed broken when its object stays unreadable for graceSeconds (>= 60) while
-  # a jobGraph control object reads fine.
+  # a job reference control object (executionPlan) reads fine.
   # repair (default since D-FHA-2, measured live 2026-11-30): back the value up and remove the
   #   key; the job restarts without that state. Use report on multi-volume-server storage.
   # report: log the confirmed-broken handle and the recovery command; change nothing (the
