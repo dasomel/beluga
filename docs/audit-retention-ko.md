@@ -8,6 +8,8 @@
 > 커밋 `9f74c2b`에서 읽은 `file:line`을 가집니다. 라이브 클러스터에 대한 서술은 2026-10-07에 실행한 읽기 전용 `kubectl` 명령
 > ([2.2절](#22-라이브-상태-2026-10-07-실측))에서 나왔거나 **라이브 미검증**으로 표시했습니다. 외부 사실은 [출처](#출처)(접근일 2026-10-07)를 인용하며, 공식 권고를 찾지 못한 경우 그렇게 적었습니다.
 > 보존 기간은 **소유자 결정**이며 여기서 임의로 정한 값은 없습니다.
+>
+> **갱신 2026-12-27([ADR-0016](adr/0016-central-audit-log-store-ko.md)):** 이 저장소는 이제 네 소스(OPA 결정 로그, APISIX 액세스 로그, Lakekeeper 감사 이벤트, Keycloak)의 중앙 로그 저장소(VictoriaLogs, 90일)를 배포한다(2.4). 선언만 했고 **라이브 미검증**이다. **분리된 장애 도메인도 Object Lock도 없다**(D2, D3). 클러스터 관리자는 기록을 바꾸거나 지울 수 있다. 변조에 견디지 않으며 불변 감사 증거가 아니다.
 
 관련 문서: [`docs/privileged-access-logging.md`](privileged-access-logging.md) (무엇을 기록하는가, 이슈 #44), [`docs/time-synchronization.md`](time-synchronization.md) (타임스탬프, 이슈 #45),
 [`docs/encryption-at-rest.md`](encryption-at-rest.md) (키, 이슈 #16), [`docs/data-lifecycle-policy.md`](data-lifecycle-policy.md) (백업 버킷의 Object Lock 메커니즘, D10),
@@ -34,7 +36,7 @@
 | 레이크하우스 데이터와 같은 스토리지 | 백업 버킷과 `beluga-lake`는 5Gi PVC 하나를 쓰는 SeaweedFS StatefulSet 하나가 제공; 아이덴티티 `lakekeeper-service`는 `beluga-lake`에만 `Admin` | [`01-seaweedfs.yaml:15-36`](../gitops/charts/beluga-data/templates/01-seaweedfs.yaml#L15-L36), [`:185-191`](../gitops/charts/beluga-data/templates/01-seaweedfs.yaml#L185-L191) |
 | Object Lock | 설정되지 않음. 저장소 문서는 SeaweedFS의 Object Lock 강제가 해당 문서가 언급한 버전(3.86, `VERSIONS.md`는 4.41)에서 미검증이라고 서술 | [`configuration-sources.md:47`](configuration-sources.md#L47), [`VERSIONS.md:32`](../VERSIONS.md#L32) |
 | 감사 소스 | 2026-12-24 정정: Keycloak realm `beluga`는 사용자/관리자 이벤트를 저장하고, OPA 결정 로그, Lakekeeper 감사 이벤트, 게이트웨이 액세스 로그는 컨테이너 stdout으로 감(2.4). Kubernetes API, PostgreSQL, ArgoCD, LDAP에 대한 감사 레코드는 생성되지 않음(이슈 #44 문서 참조) | [`opa.yaml:10-11`](../gitops/charts/beluga-platform/templates/opa.yaml#L10-L11) |
-| 로그 저장소 | 이 저장소에서 배포되는 것 없음 | 라이브, 2.2 |
+| 로그 저장소 | 2.4의 네 소스를 위한 VictoriaLogs, 90일(ADR-0016, 2026-12-27; 선언, 라이브 미검증). 그 전에는 없었음 | [`log-store.yaml`](../gitops/charts/beluga-platform/templates/log-store.yaml) |
 | 증거 맵 행 | C10(로깅 및 감사 추적), C17(사고 대응), C19(통제 증거에 따른 릴리스 준비)는 `gap`; C14(릴리스 증거)는 `partial`(맵은 번들이 빌드 출처 증명과 함께 릴리스 워크플로로 만들어지지만 보안 통제 섹션과 통제 상태에 대한 게이트가 없다고 기록) | [`security-control-evidence-map.md`](security-control-evidence-map.md) |
 
 ### 2.2 라이브 상태 (2026-10-07 실측)
@@ -58,20 +60,20 @@
 |---|---|---|---|
 | Keycloak 사용자 이벤트, realm `beluga` | 로그인 등 사용자 이벤트: 시각, 클라이언트, 사용자, 세션 id, 주소 | Keycloak 데이터베이스(`postgres-main`), realm `eventsExpiration` 2592000초 | 이벤트 조회 권한이 있는 realm 관리자, `keycloak` 데이터베이스에 접근 가능한 주체(`pods/exec`를 통한 superuser, 데이터베이스 소유자 자격증명 보유자) |
 | Keycloak 관리자 이벤트, realm `beluga` | 관리 변경(representation 제외) | 같은 데이터베이스, 이 저장소는 만료를 설정하지 않음 | 위와 같음 |
-| OPA 결정 로그 | 사용자, 그룹, 작업, 리소스, 결과, query id | 노드의 컨테이너 stdout, 노드 로그 로테이션뿐 | 노드 root, k3s admin kubeconfig 또는 `iam`의 `pods/log` 권한이 있는 신원 |
-| APISIX 액세스 로그 | 주소, 호스트, 쿼리 문자열을 뺀 경로, 상태, 요청 id | 컨테이너 stdout, 노드 로그 로테이션뿐 | 위와 같음, `platform-system` |
-| Lakekeeper 감사 이벤트 | 서비스 principal 또는 사용자, 작업, 리소스, 결정. PII 포함 | 컨테이너 stdout, 노드 로그 로테이션뿐 | 위와 같음, `lakehouse` |
+| OPA 결정 로그 | 사용자, 그룹, 작업, 리소스, 결과, query id | 노드의 컨테이너 stdout(노드 로테이션) + 중앙 저장소 90일 | 노드 root, k3s admin kubeconfig 또는 `iam`의 `pods/log` 권한이 있는 신원 |
+| APISIX 액세스 로그 | 주소, 호스트, 쿼리 문자열을 뺀 경로, 상태, 요청 id | 컨테이너 stdout(노드 로테이션) + 중앙 저장소 90일 | 위와 같음, `platform-system` |
+| Lakekeeper 감사 이벤트 | 서비스 principal 또는 사용자, 작업, 리소스, 결정. PII 포함 | 컨테이너 stdout(노드 로테이션) + 중앙 저장소 90일 | 위와 같음, `lakehouse` |
 
 파드 로그를 포함하는 ArgoCD `role:admin`은 Keycloak `admins`에 매핑되어 있다(라이브 미검증, [이슈 #44 문서](privileged-access-logging-ko.md) 2.1.2).
 
-**노드 로그 로테이션은 보존 정책이 아니다.** 크기 기준으로 지워지고, 설정은 이 저장소가 관리하지 않으며, 파드가 교체되면 로그도 함께 사라진다. 중앙 로그 저장소는 없다. 보존 기간(**D1**)과 중앙 저장소(**D3**, **D5**)는 열려 있는 소유자 결정이다.
+**노드 로그 로테이션은 보존 정책이 아니다.** 크기 기준으로 지워지고, 설정은 이 저장소가 관리하지 않으며, 파드가 교체되면 노드의 로그도 사라진다. ADR-0016(2026-12-27)부터 OPA, APISIX(stdout만), Lakekeeper 감사 줄, Keycloak 서버 로그를 VictoriaLogs에 90일 동안 복사한다(라이브 미검증). 읽을 수 있는 주체와 조회 방법은 [런북](runbooks/central-log-store-ko.md)에 있다. 데이터 16GiB를 넘으면 오래된 날부터 먼저 지운다. Keycloak 성공 이벤트는 이제 `info`로 stdout에도 남는다. **분리된 도메인과 Object Lock은 제공하지 않는다.**
 
 ## 3. 수락 기준 대비 간극
 
 | 수락 기준 | 상태 | 이유 |
 |---|---|---|
-| 보안 증거 보존 정책 문서화 | **미충족** | 정책 없음; 기간 미결정; 이 문서가 구조를 제안 |
-| 일반 운영자 워크플로로 보존 증거를 변경할 수 없음 | **미충족** | 감사 저장소 없음; 백업 버킷에 Object Lock 없음; 같은 StatefulSet/PVC와 클러스터 운영자가 통제 |
+| 보안 증거 보존 정책 문서화 | **부분** | 중앙 저장소의 네 로그 소스는 90일로 결정(ADR-0016), 다른 증거 분류의 기간은 없음 |
+| 일반 운영자 워크플로로 보존 증거를 변경할 수 없음 | **미충족** | 로그 저장소에 Object Lock이 없고 운영자와 같은 클러스터·노드를 씀. `/delete`는 꺼져 있지만 PVC는 지우거나 고칠 수 있음. 백업 버킷에도 Object Lock 없음 |
 | 무결성 검증이 변경이나 손실을 탐지 | **부분(릴리스만)** | 릴리스 번들은 체크섬 + 증명; 런타임 이벤트는 없음 |
 | 시간 및 상관 메타데이터가 소스 간 일관 | **미충족** | 시간 문서 참조: 시간 소스 없음, 두 도구 외 규약 없음, 게이트웨이 요청 id는 다른 소스로 전파되지 않음(Trino 쿼리는 query id로 연결, 이슈 #44 문서 2.5) |
 | 감사 기간 증거 패키지를 생성하고 검증 가능 | **미충족** | 릴리스 번들 `verify` 패턴은 있으나 런타임 패키지는 없음 |
@@ -127,11 +129,11 @@
 
 | ID | 결정 | 권고 |
 |---|---|---|
-| D1 | 증거 분류별 보존 기간; 검토 주기 | 공식 수치 없음; 조직의 규정 준수 의무에서 도출 |
+| D1 | 증거 분류별 보존 기간; 검토 주기 | **2026-12-27 일부 결정:** 네 로그 소스는 90일(ADR-0016). 다른 분류와 검토 주기는 미결정, 조직의 규정 준수 의무에서 도출 |
 | D2 | Object Lock 모드: Compliance vs Governance | 파일럿 동안 Governance, 5.1 테스트 후 Compliance |
-| D3 | 감사 저장소 위치: 동일 SeaweedFS vs 별도 도메인 | 별도 도메인; 동일 인스턴스 저장소는 "운영자가 변경할 수 없음"을 충족할 수 없음 |
+| D3 | 감사 저장소 위치: 동일 SeaweedFS vs 별도 도메인 | 별도 도메인을 여전히 권고하며 **제공하지 않음**: 2026-12-27 저장소는 같은 클러스터의 PVC(ADR-0016) |
 | D4 | 서명 키 소유자와 보관 | 기록기와 분리; 암호화 문서 D1/D3 준수 |
-| D5 | 로그 파이프라인/저장소 기술 | 이슈 #44, #45, #47과 하나의 공통 결정 |
+| D5 | 로그 파이프라인/저장소 기술 | **2026-12-27 결정:** VictoriaLogs와 Fluent Bit(ADR-0016) |
 | D6 | 검토자는 누구이며 얼마나 자주 | 감사 관리자가 아닌 지정된 역할 |
 
 ## 7. 후속 구현 작업 (순서대로)

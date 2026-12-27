@@ -113,5 +113,7 @@ Service-to-service interfaces operating across namespaces and internal cluster n
 | VM → vmalert.platform-system.svc.cluster.local:8880 | HTTP | /api/v1/rules and /api/v1/alerts proxy for Grafana |
 | vmalert → alertmanager.platform-system.svc.cluster.local:9093 | HTTP | /api/v2/alerts; default null receiver, no external delivery. An opt-in receiver (D-ALERT-32, off by default) reads its URL from a Secret file and needs an explicit `extraEgress` rule |
 | Grafana → alertmanager.platform-system.svc.cluster.local:9093 | HTTP server-side built-in datasource | silences/active alerts; only existing grafana.<baseDomain> entry point |
+| log-collector (`log-collection`) → victoria-logs.platform-system.svc.cluster.local:9428 | HTTP, no auth | audit log ingestion (ADR-0016); NetworkPolicy admits the collector and VictoriaMetrics only |
+| VM → victoria-logs:9428, log-collector pods:2020 | HTTP | /metrics and /api/v2/metrics/prometheus; collectors resolved through a headless Service (no RBAC) |
 
 No gateway route or hostname is added. See [ADR-0011](adr/0011-alerting-vmalert-alertmanager.md).

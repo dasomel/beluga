@@ -153,7 +153,7 @@ def check():
         required_series = (
             'node_memory_working_set_bytes{job="kubelet-resource"}',
             'machine_memory_bytes{job="kubelet-cadvisor"}',
-            'container_start_time_seconds{job="kubelet-resource",pod=~"(apisix|apisix-ingress-controller|manager-domain-api|manager-web|vmalert|alertmanager|grafana|keycloak|opa|openfga|openldap|debezium-connect|lakekeeper|trino-coordinator|trino-worker|opensearch|openmetadata|airflow-webserver|superset|clickstream-gen|shop-gen|seaweedfs-backup-sync)-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+|(victoria-metrics|seaweedfs|seaweedfs-backup-copy|beluga-kafka-mixed)-[0-9]+"}',
+            'container_start_time_seconds{job="kubelet-resource",pod=~"(apisix|apisix-ingress-controller|manager-domain-api|manager-web|vmalert|alertmanager|victoria-logs|grafana|keycloak|opa|openfga|openldap|debezium-connect|lakekeeper|trino-coordinator|trino-worker|opensearch|openmetadata|airflow-webserver|superset|clickstream-gen|shop-gen|seaweedfs-backup-sync)-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+|(victoria-metrics|seaweedfs|seaweedfs-backup-copy|beluga-kafka-mixed)-[0-9]+"}',
             'container_fs_usage_bytes{job="kubelet-cadvisor",id="/",device=~"/dev/.+",device!="/dev/shm"}',
             'container_fs_limit_bytes{job="kubelet-cadvisor",id="/",device=~"/dev/.+",device!="/dev/shm"}',
             'kubelet_volume_stats_used_bytes{job="kubelet"}',
@@ -182,6 +182,13 @@ def check():
             'container_start_time_seconds{job="kubelet-resource",namespace="platform-system",container="grafana",pod=~"grafana-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}',
             # D-ALERT-36 (#14): one info series per ArgoCD Application; no Application name is required.
             'argocd_app_info{job="argocd-application-controller"}',
+            # ADR-0016: the central log store; LogIngestionStopped is silent without the ingest counter.
+            'vl_rows_ingested_total{job="victoria-logs",type="jsonline"}',
+            'vl_data_size_bytes{job="victoria-logs"}',
+            'vl_storage_is_read_only{job="victoria-logs"}',
+            # LogSourceStopped: per-source kept records; the counters exist from collector start, at 0.
+            'fluentbit_filter_records_total{job="log-collector",name="apisix-kept"}',
+            'fluentbit_filter_records_total{job="log-collector",name=~"(opa|lakekeeper|keycloak)-kept"}',
             # D-ALERT-37 (#5): exported by every CNPG instance with the plugin; a failed timestamp of 0 means never.
             'cnpg_collector_up{job="cnpg"}',
             'cnpg_collector_up{job="cnpg",namespace="database",cluster="postgres-main"}',
@@ -213,6 +220,8 @@ def check():
         # selector contract only; presence cannot be required on a healthy cluster.
         event_series = (
             'kubelet_evictions{job="kubelet"}',
+            # ADR-0016: a retry counter may have no sample until a delivery fails.
+            'fluentbit_output_retries_total{job="log-collector"}',
             # #47: rendered only with openmetadata.enabled; the static checker matches it to the full profile.
             'container_start_time_seconds{job="kubelet-resource",namespace="governance",container="openmetadata",pod=~"openmetadata-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}',
             # D-ALERT-36: present only while an Application is not Synced or is Degraded/Missing/Unknown.

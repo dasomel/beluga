@@ -24,7 +24,7 @@ OIDC 클라이언트가 타는 `sso.<baseDomain>` 클러스터 내부 헤어핀�
 DaemonSet도 `hostNetwork` 파드도 없다.
 
 새 정책은 모두 `beluga.internal/policy-set=platform-system-default-deny` 라벨을 단다. 네임스페이스에는 이미 파드 범위
-NetworkPolicy 12개와 CiliumNetworkPolicy 1개가 있었고, 이들은 그대로, 변경 없이, **라벨 없이** 남는다:
+NetworkPolicy 12개와 CiliumNetworkPolicy 1개가 있었고(이후 ADR-0016의 `victoria-logs` 정책이 추가됨), 이들은 그대로, 변경 없이, **라벨 없이** 남는다:
 `apisix-admin-restrict`(데이터 플레인 9080/443은 모든 출발지, 관리 9180은 컨트롤러만), `manager-ingress`,
 `manager-db-ingress`, `manager-alert-intake-ingress`, `victoria-metrics-ingress`/`-egress`, `grafana-ingress`/`-egress`,
 `vmalert-ingress`/`-egress`, `alertmanager-ingress`/`-egress`, CNP `victoria-metrics-entity-egress`. 이들은 deny보다
@@ -122,11 +122,12 @@ discovery 헤어핀은 APISIX에 캐시된 discovery 문서가 없을 때만 돈
 4. `kubectl -n platform-system rollout restart deployment/alertmanager`
 5. `kubectl -n platform-system rollout restart deployment/vmalert`
 6. `kubectl -n platform-system rollout restart statefulset/victoria-metrics`
-7. 감사 DB(짧은 manager-db 중단; CNPG가 같은 PVC로 파드를 재생성):
+7. `kubectl -n platform-system rollout restart deployment/victoria-logs`
+8. 감사 DB(짧은 manager-db 중단; CNPG가 같은 PVC로 파드를 재생성):
    `kubectl -n platform-system delete pod "$(kubectl -n platform-system get cluster manager-db -o jsonpath='{.status.currentPrimary}')"`,
    그다음 `kubectl -n platform-system wait --for=condition=Ready cluster/manager-db --timeout=600s`.
-8. `kubectl -n platform-system rollout restart deployment/apisix-ingress-controller`
-9. 마지막으로 `kubectl -n platform-system rollout restart deployment/apisix`. 새 데이터 플레인 파드는 빈 설정으로
+9. `kubectl -n platform-system rollout restart deployment/apisix-ingress-controller`
+10. 마지막으로 `kubectl -n platform-system rollout restart deployment/apisix`. 새 데이터 플레인 파드는 빈 설정으로
    뜨고, `apisix-admin` EndpointSlice에 나타나는 즉시(늦어도 `sync_period` 1분 안에) 컨트롤러가 설정 전체를 밀어
    넣으므로 잠깐 404가 날 수 있다. 이 재시작이 deny 아래의 컨트롤러→관리 API 푸시와 discovery 헤어핀도 증명한다.
 
@@ -175,7 +176,7 @@ kubectl -n argocd patch application beluga-root --type json -p '[{"op":"remove",
 kubectl -n argocd patch application beluga-platform --type json -p '[{"op":"remove","path":"/operation"}]' || true
 # 2. 새 정책 세트만 라벨로 정확히 지운다(--all 금지: 기존 파드 범위 정책은 남아야 한다).
 kubectl -n platform-system delete networkpolicy,ciliumnetworkpolicy -l beluga.internal/policy-set=platform-system-default-deny
-# 3. 기존 NetworkPolicy 12개와 victoria-metrics-entity-egress만 남았는지 확인한다.
+# 3. 라벨 없는 NetworkPolicy 13개와 victoria-metrics-entity-egress만 남았는지 확인한다.
 kubectl -n platform-system get networkpolicy,ciliumnetworkpolicy
 ```
 

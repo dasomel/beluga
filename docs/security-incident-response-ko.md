@@ -42,7 +42,7 @@ ArgoCD 자동 동기화를 멈춘다: `beluga-root`를 먼저 멈춘다(그 `sel
 |---|---|---|
 | 알림(vmalert `certificates`, `pipeline`, `storage`, `cdc-wal`) | 인증서 만료와 인프라뿐; **인증 실패, 권한 사용, RBAC 변경, 이미지·공급망 이벤트, NetworkPolicy 드롭에 대한 알림 없음** | repo |
 | 알림 전달 | 기본 라우트는 `null` 수신자; `continue: true`인 라우트가 알림을 Manager 포털로 전송(Watchdog 하트비트는 자체 첫 라우트); Slack·웹훅 수신자는 가능하지만 기본으로 꺼져 있고 소유자가 승인한 values 변경이 필요 | repo |
-| 메트릭과 로그 | VictoriaMetrics가 메트릭을 7일 보관; 로그 수집기나 저장소는 없어(어떤 네임스페이스에도 loki, vector, fluent, promtail, falco, alloy, otel, filebeat 파드 없음) Airflow 태스크 로그를 빼면 `kubectl logs`가 로그 출처다. Airflow 태스크 로그는 SeaweedFS의 `airflow-logs` 버킷에 업로드되며(`remoteLogging`, 지우지 않음; 그 버킷은 노드 밖 사본이 없음) | live, repo |
+| 메트릭과 로그 | VictoriaMetrics가 메트릭을 7일 보관; 감사 로그 중앙 저장소([ADR-0016](adr/0016-central-audit-log-store-ko.md), 2026-12-27 선언, 라이브 미검증)는 OPA, APISIX, Lakekeeper, Keycloak 로그만 90일 보관하며, 그 밖에는 Airflow 태스크 로그를 빼면 `kubectl logs`가 로그 출처다. Airflow 태스크 로그는 SeaweedFS의 `airflow-logs` 버킷에 업로드되며(`remoteLogging`, 지우지 않음; 그 버킷은 노드 밖 사본이 없음) | live, repo |
 | Kubernetes API 감사 | 켜지 않음(k3s 플래그에 감사 옵션 없음) | repo |
 | Keycloak 이벤트와 brute-force 방어 | 저장소에 설정 없음 | repo |
 | PostgreSQL | `pgaudit` 없음, `log_connections` 없음 | repo |
@@ -131,7 +131,7 @@ appender는 노드 스토리지를 채운 뒤 2026-11에 제거돼 Connect 로�
 
 - C1 종류별 교체 런북: 6절에서 아니오·미검증인 종류부터, 각각 일회용 클러스터 시험과 함께.
 - C2 Keycloak 이벤트와 관리 이벤트, brute-force 설정을 켜고 로그인 실패 알림.
-- C3 보안 관련 출처의 보관이 있는 로그 저장소, 또는 두지 않는다는 문서화된 결정([#35](https://github.com/dasomel/beluga/issues/35)).
+- C3 보안 관련 출처의 보관이 있는 로그 저장소, 또는 두지 않는다는 문서화된 결정([#35](https://github.com/dasomel/beluga/issues/35)). 2026-12-27 ADR-0016으로 일부 반영(네 소스, 변조에 견디지 않음).
 - C4 Keycloak과 LDAP의 사용자·세션 차단 절차 문서와 그 시험.
 - C5 워크로드용 격리 NetworkPolicy 라벨.
 - C6 보안 알림 라우트(소유자가 고른 수신자)와 보안 연락처.

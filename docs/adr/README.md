@@ -27,6 +27,7 @@ choice was made; the mistakes log records **why something broke** and how it was
 | [ADR-0013](0013-postgres-db-roles-epilogue-ownership.md) | Ownership of the hand-maintained db-roles.sql epilogue | Accepted | 2026-12-04 |
 | [ADR-0014](0014-kubernetes-security-baseline.md) | Kubernetes security baseline: per-namespace policy, Cilium CRDs and staging | Proposed | 2026-12-04 |
 | [ADR-0015](0015-manager-catalog-governance-and-quality.md) | Governance and data-test results in the Manager catalog | Accepted | 2026-12-25 |
+| [ADR-0016](0016-central-audit-log-store.md) | Central audit log store (VictoriaLogs and Fluent Bit) | Accepted | 2026-12-27 |
 
 ## When to add an ADR
 

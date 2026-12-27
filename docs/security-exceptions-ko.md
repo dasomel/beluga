@@ -61,8 +61,9 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | [SE-012](#se-012) | default-deny ingress+egress(`REQ-001`) | 없음(`cert-manager`는 2026-12-04 제거, D-NP-CM-1; `argocd`는 2026-12-04 제거, D-NP-ARGO-1) | `closed` (2026-12-04, 라이브 검증: `tests/43` #580, `tests/44` #583/#584) | 없음 |
 | [SE-013](#se-013) | CI 이그레스 `block`(D-CI-EGRESS-1) | `release.yml` 잡 `gate`, `release` | `closed` (2026-12-04) | 다음 태그 릴리스가 block 목록을 검증 |
 | [SE-014](#se-014) | 리스너 TLS + 인증(`REQ-010`) | `streaming/beluga-kafka` `plain` 9092 (insecure dev profile) | `accepted, gate-pinned` | 2027-03-31까지 재검토(강제됨) |
+| [SE-015](#se-015) | Pod Security `baseline`(`hostPath` 금지) | `log-collection/log-collector` | `accepted, gate-pinned` | 기록 없음. 다른 hostPath는 게이트가 거부한다 |
 
-종류별 항목 14개: `na` 3, `exception` 8(`expires_on` 날짜 있음 2, 그중 확인됨 0; `expiry: pending-owner-decision` 5; `expiry: none-recorded` 1), `closed` 3. 시간 제한이 기록되지 않은 열린 예외: SE-009. 소유자가 기록되지 않은 열린 예외(`owner_gap`): 없음. 소유자 확인: 14개 중 0. [`policies/security-exceptions.yaml`](../policies/security-exceptions.yaml)에서 생성.
+종류별 항목 15개: `na` 3, `exception` 9(`expires_on` 날짜 있음 2, 그중 확인됨 0; `expiry: pending-owner-decision` 5; `expiry: none-recorded` 2), `closed` 3. 시간 제한이 기록되지 않은 열린 예외: SE-009, SE-015. 소유자가 기록되지 않은 열린 예외(`owner_gap`): 없음. 소유자 확인: 15개 중 1. [`policies/security-exceptions.yaml`](../policies/security-exceptions.yaml)에서 생성.
 <!-- security-exceptions-summary:end -->
 
 SE-007과 SE-012는 더는 겹치지 않습니다: `argocd` default-deny는 차트가
@@ -281,6 +282,20 @@ SE-007과 SE-012는 더는 겹치지 않습니다: `argocd` default-deny는 차�
 | 증거 | [`check-kafka-listener-security.py:16-30`](../scripts/ci/check-kafka-listener-security.py#L16-L30)(원천). |
 | 상태 | `accepted, gate-pinned`. `T-034` 소비자 공지는 아직 열려 있음. |
 
+<a id="se-015"></a>
+### SE-015 Log collector hostPath
+
+| 항목 | 값 |
+|---|---|
+| 통제 | Pod Security `baseline`(`hostPath` 볼륨 금지). |
+| 범위 | DaemonSet `log-collection/log-collector`, 볼륨 `pod-logs`(`/var/log/pods`, 읽기 전용). |
+| 사유 | 컨테이너 로그는 노드 파일로만 존재하며 이 방식은 Kubernetes API 자격증명이나 RBAC가 필요 없다([ADR-0016](adr/0016-central-audit-log-store-ko.md)). |
+| 보완 통제 | default-deny가 걸린 전용 네임스페이스, non-root uid(gid 0), capability 제거, 읽기 전용 루트, ServiceAccount 토큰 없음. 노드의 모든 파드 로그 파일을 읽을 수 있다. |
+| 소유자 | dasomel(2026-12-27 승인, PR #868). |
+| 만료 / 재검토 트리거 | 기록 없음. 다른 `hostPath`는 게이트가 거부하므로 범위를 넓히려면 새 결정이 필요하다. |
+| 근거 | [`log-store.yaml`](../gitops/charts/beluga-platform/templates/log-store.yaml), [`check-k8s-security-baseline.py`](../scripts/ci/check-k8s-security-baseline.py)의 `PSS_BASELINE_EXCEPTIONS`. |
+| 상태 | `accepted, gate-pinned`. |
+
 ## 아직 등록되지 않은 항목
 
 `T-017`이 포함하라고 한 항목 중 제안된 예외가 아직 없는 것:
@@ -333,7 +348,7 @@ SE-007과 SE-012는 더는 겹치지 않습니다: `argocd` default-deny는 차�
   - `na`: `review_trigger` 필수; `expires_on`과 `date_confirmed`는 선택.
   - `exception`: `expires_on: "YYYY-MM-DD"`와 `date_confirmed`, 또는 `expiry` 표지 중 정확히 하나.
     표지는 등록부가 결정이나 수용을 기다린다고 적은 경우 `pending-owner-decision`(`review_trigger`
-    필수), 만료와 소유자 결정이 모두 기록되지 않은 경우 `none-recorded`(`review_trigger` 없음; SE-009).
+    필수), 만료가 기록되지 않았고 결정 대기도 아닌 경우 `none-recorded`(`review_trigger` 없음; SE-009, SE-015).
     생성되는 집계 줄은 시간 제한이 기록되지 않은 열린 예외를 모두 나열합니다. 소유자가 `unrecorded`인
     열린 예외는 `owner_gap: true`가 필요하며 집계 줄에도 나열됩니다.
   - 상태와 kind는 일치해야 합니다(`N/A`, `N/A, review triggered` -> `na`; `closed` -> `closed`; 나머지
@@ -343,6 +358,6 @@ SE-007과 SE-012는 더는 겹치지 않습니다: `argocd` default-deny는 차�
 - 지난 `expires_on`은 날짜가 미확인이어도 `make validate`를 실패시킵니다(Kafka 리스너 게이트의
   `review_by`와 같음). 항목을 종료하거나 리뷰된 PR에서 다시 승인합니다.
 - `owner_confirmed`와 `date_confirmed`는 소유자가 리뷰된 PR에서 그 값을 확인했을 때만 true이며, 현재
-  true인 것은 없습니다. "소유자 확인 대기" 항목은 그때까지 그 상태를 유지합니다.
+  true인 것은 SE-015의 소유자뿐입니다. "소유자 확인 대기" 항목은 그때까지 그 상태를 유지합니다.
 - 승인은 게이트 예외 파일과 마찬가지로 head SHA에 `independent-review` 상태가 달린 리뷰된 PR을
   뜻합니다([`security-gates-ko.md` 5절](security-gates-ko.md#5-현존하는-예외-및-만료-메커니즘)).

@@ -27,7 +27,7 @@ This document addresses criteria 2-5 as a design. Related: [`docs/audit-retentio
 | Privileged access paths inventoried | Existing inventory; not repeated |
 | Security-relevant privileged actions generate structured records | Sections 3, 4.1, 4.2 |
 | Database access logging policy documented and enforced | Sections 4.3 |
-| Retention/review rules defined | Section 4.5 (values are owner decisions; storage is in the audit-retention document) |
+| Retention/review rules defined | **Partial** | 90 days for the four central log sources (ADR-0016); no review rule |
 | Periodic privileged-access evidence report can be generated | Section 4.6 |
 
 ## 2. Current state (verified)
@@ -48,7 +48,7 @@ This document addresses criteria 2-5 as a design. Related: [`docs/audit-retentio
 | Other systems | Searched `gitops/` and `scripts/` (excluding the CI/release/agent/research tooling) for `audit` (case-insensitive): no match. Searched `gitops/` for `accesslog`, `slapo`, `loglevel`, `eventsEnabled`, `adminEventsEnabled`, `jboss-logging`: no match at `9f74c2b`. Since #49 C2, `eventsEnabled` and `adminEventsEnabled` match the Keycloak row above; the other terms still have no match | search on `9f74c2b`, rechecked 2026-12-21 |
 | Existing records elsewhere | The operations agent writes structured records with UTC timestamps and requires a correlation id (agent tooling, not platform audit) | [`operations_agent.py:96`](../scripts/agent/operations_agent.py#L96), [`:123`](../scripts/agent/operations_agent.py#L123) |
 | Verifier | Evidence-map row C10 "Logging and audit trail" is `partial` (2026-12-21): `scripts/ci/check-audit-logging-controls.py` fails `make validate` if OPA decision logs or the Keycloak event reconcile regress, and prints k3s audit (D2), PostgreSQL/pgaudit logging (D3) and the Trino event listener (D4) as INFO gaps; live counterpart `tests/51-audit-logging-live.sh` | [`security-control-evidence-map.md`](security-control-evidence-map.md) |
-| Log destination | No log shipper or log store is deployed from this repository (live check in 2.2) | live |
+| Log destination | VictoriaLogs for OPA, APISIX (stdout), Lakekeeper audit and Keycloak logs, 90 days, since 2026-12-27 ([ADR-0016](adr/0016-central-audit-log-store.md); declared, not verified live; not tamper-resistant). The live check in 2.2 predates it | [`log-store.yaml`](../gitops/charts/beluga-platform/templates/log-store.yaml) |
 
 #### 2.1.1 Gateway access log content (#9)
 
@@ -79,6 +79,8 @@ Who can read it: root on the node (the container log files), holders of the k3s 
 Why it is not masked: nginx appends the suffix itself, `error_log` takes only a destination and a level (no format), and the APISIX `data-mask` plugin runs in the log phase, which does not touch error lines. Raising the level would drop diagnostics and still keep error lines.
 
 **Rule: do not add a log collector, log shipper or log store that reads this stream unless it masks query strings and the message values above first.** Adding APISIX `error-log-logger` would ship the same lines and is covered by this rule.
+
+The central log store (ADR-0016) follows this rule by dropping the whole stderr stream of the `apisix` container before storing anything; `tests/55-central-log-store.sh` checks that none is stored.
 
 What the mitigation does and does not do:
 
@@ -202,7 +204,7 @@ It logs in as `beluga-analyst`, runs one allowed (`iceberg.lake.orders`) and one
 
 The test lists Lakekeeper events only between the first and last OPA or gateway evidence of its two queries (plus or minus 2 s). In both queries the Trino service identity shows `get_metadata` on `view:<table name>` with `decision: denied` and `failure_reason: resource_not_found`, followed by an `allowed` check on the table. **Confirmed live** (Vagrant cluster, 2026-12-24, commit `46613a27`): Trino looks the name up as a view first and no such view exists. It is not a permission problem, so do not read the pair as a refused user query.
 
-Limits: Trino has no event listener, so no server-side record ties the query text to the query id. The gateway request id is not forwarded to Trino. Logs on the nodes disappear on rotation or pod replacement ([audit-retention](audit-retention.md) 2.4), so trace promptly.
+Limits: Trino has no event listener, so no server-side record ties the query text to the query id. The gateway request id is not forwarded to Trino. Logs on the nodes disappear on rotation or pod replacement; the central store keeps a copy for 90 days ([audit-retention](audit-retention.md) 2.4), which `tests/54` does not read yet.
 
 ## 3. Gaps against the acceptance criteria
 
@@ -230,7 +232,7 @@ Whether these fields satisfy a given legal obligation is not assessed here.
 (`actor_id`, `auth_method`, `accessed_at`, `client_addr`, `target_system`, `target_object`, `subject_id`, `task`, `action`, `outcome`, `correlation_id`; unknown fields rejected; UTC `Z` timestamps only)
 and a SHA-256 hash chain over it (`prev_hash`, `record_hash`) with segment verification and a per-segment manifest partially aligned with [`audit-retention.md`](audit-retention.md) 4.3 (no sequence number, manifest chaining or signing), with a committed golden vector.
 It is ported from the Apache-2.0 [egovframe-boot-starter-access-log](https://github.com/dasomel/egovframe-boot-starter-access-log) with an unambiguous length-prefixed encoding instead of its `|` join.
-It is **not wired to any capture**: no Trino event listener, pgaudit, Kubernetes audit or Keycloak listener writes these records, and the log store (D4 here, audit-retention D3/D5), retention (D1 here, audit-retention D1) and manifest signing-key custody (audit-retention D4) remain owner decisions.
+It is **not wired to any capture**: no Trino event listener, pgaudit, Kubernetes audit or Keycloak listener writes these records, the central log store (ADR-0016) keeps raw log lines, not this format; a separate audit store (audit-retention D3) and manifest signing-key custody (audit-retention D4) remain owner decisions.
 Without a manifest stored apart from the writer or signed, a wholesale rewrite of a segment is not detectable, and the chain requires a single serialised writer.
 
 ### 4.2 Per-system capture mechanisms
@@ -239,12 +241,12 @@ Without a manifest stored apart from the writer or signed, a wholesale rewrite o
 |---|---|---|---|
 | Kubernetes | cluster-admin kubeconfig use, RBAC changes, Secret reads | k3s audit policy and log/webhook backend [S1, S2] | Starter policy `Metadata`; Secrets/ConfigMaps at `Metadata`; secure profile needs a rotation setting (**D2**) |
 | PostgreSQL | superuser/owner connections, role/DDL changes, access to protected tables | pgaudit with classes `ROLE`, `DDL` and object auditing (`pgaudit.role`) for protected tables; `log_connections`/`log_disconnections` on [S3, S4, S5] | Keep parameter logging off [S3]; set `log_timezone` explicitly [S5] |
-| Keycloak | admin console/REST actions, login events | admin events and login events with a logging listener [S6] | Active on realm `beluga` (2.1), stored in the Keycloak DB; open: a listener to a log store (D4) and the `master` realm (D5/D6) |
+| Keycloak | admin console/REST actions, login events | admin events and login events with a logging listener [S6] | Active on realm `beluga` (2.1), stored in the Keycloak DB; successful events now also go to stdout and the central log store (ADR-0016); open: the `master` realm (D5/D6) |
 | APISIX | admin API key use, route changes | access log with a request id field and identity; admin-API access log | Format change in `apisix-gateway.yaml:81` |
 | ArgoCD | sync/delete, admin login | not researched in this pass | owner follow-up |
 | Kafka | ACL/authorization decisions | authorizer logging | not researched in this pass |
 | OPA / Trino authz | allow/deny decisions | existing decision logs (console) [`opa.yaml:10-11`] | Collect them; confirm content |
-| Lakekeeper | catalog authorization decisions | audit events to stdout, on by default (2.1) | Collect them; they name the calling service, not the Trino user |
+| Lakekeeper | catalog authorization decisions | audit events to stdout, on by default (2.1) | Collected (ADR-0016); they name the calling service, not the Trino user |
 | SeaweedFS, OpenFGA, OpenLDAP, Superset, Airflow | admin identities in the inventory | not researched in this pass | owner follow-up |
 
 ### 4.3 Database activity policy (protected data paths)
@@ -280,7 +282,7 @@ Output: a deterministic report with period, UTC timestamps, per-system status, e
 | D1 | Minimum retention and review frequency | Decide with audit-retention D1; no official figure |
 | D2 | Kubernetes audit policy level and rotation parameters | Start `Metadata`, Secrets/ConfigMaps `Metadata` [S1]; rotation values owner-chosen |
 | D3 | READ/WRITE auditing scope beyond `pii` tables | `pii` tables and all DDL/ROLE; widen after measuring volume |
-| D4 | Log pipeline/store (shared with certificate, time, audit-retention issues) | One shared decision; the five documents all depend on it |
+| D4 | Log pipeline/store (shared with certificate, time, audit-retention issues) | **Decided 2026-12-27:** VictoriaLogs with Fluent Bit (ADR-0016) for the sources that log to stdout; other sources still produce no records |
 | D5 | Whether superuser access should be break-glass only | Yes for production; record each use |
 | D6 | Systems not researched here (ArgoCD, Kafka, SeaweedFS, OpenFGA, LDAP, Superset, Airflow) | Add per-system rows after reading each official page |
 

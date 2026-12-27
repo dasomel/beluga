@@ -1,0 +1,62 @@
+# Fluent Bit (ADR-0016): tail only the four named audit sources from /var/log/pods, forward to VictoriaLogs.
+# The raw CRI line stays in `log` (the VictoriaLogs message); only audit_source, node, stream and source_file are added.
+# APISIX: stdout only (the access log, which drops the query string). Its error log goes to stderr and can carry
+# request lines with query strings (OAuth codes), so it is not collected.
+service:
+  flush: 5
+  grace: 30
+  log_level: info
+  http_server: "on"
+  http_listen: 0.0.0.0
+  http_port: {{ .Values.observability.logStore.collector.port }}
+  storage.path: /var/lib/fluent-bit/buffer
+  storage.metrics: "on"
+  storage.max_chunks_up: 32
+pipeline:
+  inputs:
+{{- range $s := .Values.observability.logStore.sources }}
+    - name: tail
+      alias: {{ $s.name }}
+      tag: audit.{{ $s.name }}
+      path: /var/log/pods/{{ $s.namespace }}_{{ $s.pod }}-*/{{ $s.container }}/*.log
+      multiline.parser: cri
+      path_key: source_file
+      # Offsets live in the pod's emptyDir: a replaced collector reads the current files again (duplicates, no gap).
+      read_from_head: "on"
+      db: /var/lib/fluent-bit/{{ $s.name }}.db
+      storage.type: filesystem
+      refresh_interval: 5
+      rotate_wait: 30
+      buffer_chunk_size: 64k
+      buffer_max_size: 2M
+      skip_long_lines: "on"
+{{- end }}
+  filters:
+{{- range $s := .Values.observability.logStore.sources }}
+{{- with $s.keep }}
+    - name: grep
+      match: audit.{{ $s.name }}
+      regex: {{ . | quote }}
+{{- end }}
+    - name: record_modifier
+      # The alias labels the per-source count of kept records used by the LogSourceStopped alert.
+      alias: {{ $s.name }}-kept
+      match: audit.{{ $s.name }}
+      record:
+        - audit_source {{ $s.name }}
+        - node ${NODE_NAME}
+{{- end }}
+  outputs:
+    - name: http
+      alias: victorialogs
+      match: audit.*
+      host: victoria-logs.platform-system.svc.cluster.local
+      port: {{ .Values.observability.logStore.port }}
+      uri: /insert/jsonline?_stream_fields=audit_source,node&_msg_field=log&_time_field=date
+      format: json_lines
+      json_date_key: date
+      json_date_format: iso8601
+      compress: gzip
+      # A store outage is buffered on the emptyDir (up to storage.total_limit_size) and retried.
+      retry_limit: no_limits
+      storage.total_limit_size: 256M

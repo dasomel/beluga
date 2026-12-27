@@ -1,6 +1,12 @@
 {{- if .Values.observability.enabled }}
 {{- $obs := .Values.observability }}
-{{- $rules := .Files.Glob "files/observability/rules/*.yml" }}
+{{- /* D-LOG-7: without the log store its rules must not load, or they fire for a component that is not deployed. */}}
+{{- $rules := dict }}
+{{- range $path, $_ := .Files.Glob "files/observability/rules/*.yml" }}
+{{- if or $obs.logStore.enabled (ne (base $path) "logs.yml") }}
+{{- $_ := set $rules (base $path) ($.Files.Get $path) }}
+{{- end }}
+{{- end }}
 {{- $am := $obs.alertmanager }}
 {{- $amConfig := $am.config }}
 {{- $recv := $am.receiver }}
@@ -97,7 +103,7 @@ metadata:
   name: vmalert-rules
   namespace: platform-system
 data:
-{{ $rules.AsConfig | indent 2 }}
+{{ toYaml $rules | indent 2 }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -140,7 +146,7 @@ spec:
         app: vmalert
         app.kubernetes.io/name: vmalert
       annotations:
-        checksum/config: {{ $rules.AsConfig | sha256sum }}
+        checksum/config: {{ toYaml $rules | sha256sum }}
     spec:
       automountServiceAccountToken: false
       securityContext:

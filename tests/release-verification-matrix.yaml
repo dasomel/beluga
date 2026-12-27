@@ -700,6 +700,16 @@ verifications:
     release_critical: true
     invoked_by: [run-all.sh, make test]
     note: "Parsing and judging are covered offline by tests/test_access_trace.py in make validate. BELUGA_GATEWAY_IP pins *.BASE_DOMAIN to the gateway. Log retention on the nodes is rotation only, so a trace must be taken while the logs still exist."
+  - id: tests/55-central-log-store.sh
+    category: security
+    scope: integration
+    environment: live
+    requirement: "Issues #9/#35/#44 (ADR-0016): after one login and one read-only query through the gateway, the central log store holds a newer record of each audit source (OPA decision logs, APISIX access log, Lakekeeper audit events, a successful Keycloak LOGIN), no APISIX error-log record, the collector is Ready on every node and retention is 90d in the Deployment args and in the running process."
+    pass_criterion: "exit 0; exit 1 for a source with no record newer than the trigger, a failed login or query, a stored APISIX stderr record, a collector or store not Ready, or another retention value."
+    evidence: stdout counts and newest timestamps per source; no log lines.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+    note: "Judging and render are covered offline by tests/test_central_log_store.py in make validate. It does not prove that records cannot be altered: the store has no separate failure domain and no Object Lock."
   - id: tests/56-query-latency.sh
     category: performance
     scope: integration

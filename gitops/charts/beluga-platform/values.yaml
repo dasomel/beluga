@@ -139,6 +139,25 @@ observability:
           equal: [namespace, service]
       receivers:
         - name: "null"
+  # ADR-0016 (#9, #35, #44): central store for audit-relevant container logs. Retention 90d is the owner decision
+  # (2026-12-27). maxDiskUsage drops the oldest days early if the data ever reaches it. No separate failure domain and
+  # no Object Lock: not tamper-resistant. Images: VERSIONS.md.
+  logStore:
+    enabled: true
+    image: victoriametrics/victoria-logs:v1.57.0@sha256:371f181146fcf9c3797f9f0a5dbbde2acf202def80529c455b8e889875ab6e3a
+    port: 9428
+    retention: "90d"
+    storage: 20Gi
+    maxDiskUsage: 16GiB
+    collector:
+      image: fluent/fluent-bit:5.2.1@sha256:8db4e4fc1009fd6dabac7e6a3366ad006ca0c3a140ea938db79044d52964943d
+      port: 2020
+    # pod = the Deployment name (the glob adds "-*"); keep = Fluent Bit grep "<key> <regex>", empty keeps every line.
+    sources:
+      - {name: opa, namespace: iam, pod: opa, container: opa, keep: 'log "msg":"Decision Log"'}
+      - {name: apisix, namespace: platform-system, pod: apisix, container: apisix, keep: 'stream ^stdout$'}
+      - {name: lakekeeper, namespace: lakehouse, pod: lakekeeper, container: lakekeeper, keep: 'log "event_source":"audit"'}
+      - {name: keycloak, namespace: iam, pod: keycloak, container: keycloak, keep: ""}
   grafana:
     image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
     port: 3000

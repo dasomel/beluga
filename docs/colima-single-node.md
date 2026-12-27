@@ -83,6 +83,8 @@ commit, environment, exit code and individual skips as release evidence.
 - `tests/28` skips without `MAINT_RUN_ID`; provide a successful
   `iceberg_table_maintenance` run (manual or scheduled, D-MAINT-7). This test observes it and does not trigger maintenance.
 - `tests/30` needs `MANAGER_LAKEKEEPER_LIVE=1` after reader deployment.
+- The central log store may use up to 16GiB (`observability.logStore.maxDiskUsage`), a third of a 50 GiB VM disk. Set a
+  smaller value there; the oldest records are then removed earlier.
 - `tests/56` applies the latency limits measured on the Vagrant lab
   ([query latency bounds](release-verification-matrix.md#query-latency-bounds)) here too. They are
   no evidence for Colima: record a pass or a breach with that caveat.

@@ -775,6 +775,10 @@ spec:
             # 받는 네이티브 truststore-paths를 지원(JKS/PKCS12 변환 불필요, 공식 문서 확인).
             - --truststore-paths=/etc/keycloak-ca/ca.crt
           env:
+            # ADR-0016 (#44): login and admin events also reach stdout on success (default DEBUG, so only failures did),
+            # where the log collector picks them up. No tokens or passwords are part of the event line.
+            - name: KC_SPI_EVENTS_LISTENER__JBOSS_LOGGING__SUCCESS_LEVEL
+              value: info
             - name: KC_DB
               value: postgres
             - name: KC_DB_URL

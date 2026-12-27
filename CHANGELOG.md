@@ -27,6 +27,12 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Security
 
+- **observability:** audit-relevant logs now have a central store (Refs #9, #35, #44, ADR-0016): VictoriaLogs v1.57.0
+  (90 days; cooldown waived for the security fix marked in its [release notes](https://github.com/VictoriaMetrics/VictoriaLogs/releases/tag/v1.57.0)) and a Fluent Bit 5.2.1 DaemonSet in the new namespace
+  `log-collection` collect OPA decision logs, the APISIX access log, Lakekeeper audit events and Keycloak logs.
+  Keycloak now logs successful events at `info`, so it restarts once on sync. New test `tests/55-central-log-store.sh`,
+  six alerts, security exception SE-015 (read-only `hostPath`). No separate failure domain and no Object Lock: the
+  records are not tamper-resistant. Not yet verified live.
 - **Sources of the distribution packages are hosted next to the images** (Refs #777). A new workflow downloads them,
   verifies checksums and pushes one bundle per image to GHCR as `source-sha256-<image digest>`: every GPL/LGPL/AGPL
   package of Debezium Connect, and all listed source packages of the Flink and dbt images. Jars, the Java runtime and

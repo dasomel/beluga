@@ -79,13 +79,22 @@ RUNTIME_BASELINE = {
         "container sync-data-dir (init): runAsNonRoot not true",
         "container sync-data-dir (init): runAsUser is 0",
     },
+    # ADR-0016 / SE-015: the audit log collector reads the node's pod logs through one read-only hostPath.
+    ("DaemonSet", "log-collection", "log-collector"): {"hostPath volumes: ['pod-logs']"},
 }
+
+# The only rendered Pod Security `baseline` violation that is accepted (SE-015), by exact label and text. Cost: a
+# hostPath in a `warn=privileged` namespace; escape hatch: observability.logStore.enabled=false, then delete this.
+PSS_BASELINE_EXCEPTIONS = {("DaemonSet/log-collection/log-collector", "hostPath volume pod-logs")}
+# Each exception above also pins what the hostPath may be: this exact node path, mounted read-only everywhere.
+PSS_HOST_PATH_PINS = {("DaemonSet/log-collection/log-collector", "pod-logs"): "/var/log/pods"}
 
 # D3: No namespace carries `enforce: restricted` yet (T-010 phase 1 adds only audit/warn, see
 # PSA_AUDIT_WARN), so every namespace still counts as an enforce gap here; the frozen set
 # prevents new unenforced namespaces and becomes stale as restricted enforce lands.
 PSA_BASELINE = frozenset({"platform-system", "iam", "cert-manager", "database", "storage",
-                          "streaming", "lakehouse", "analytics", "orchestration", "governance", "argocd"})
+                          "streaming", "lakehouse", "analytics", "orchestration", "governance", "argocd",
+                          "log-collection"})
 
 # D3b (#125 T-010 phase 1): every Namespace the charts declare carries exactly two Pod Security
 # Admission labels, `audit` and `warn`, and no `enforce`. `audit` is the REQ-001 target
@@ -117,6 +126,8 @@ PSA_AUDIT_WARN = {
     "analytics": "restricted",
     "orchestration": "restricted",
     "governance": "restricted",
+    # ADR-0016: holds only the log collector, whose hostPath is outside `baseline` (SE-015).
+    "log-collection": "privileged",
 }
 
 # Pod Security Standards `baseline` (Kubernetes v1.36 definition), statically checkable subset.
@@ -546,10 +557,22 @@ def pss_baseline_violations(metadata: dict, pod: dict) -> list[str]:
     return violations
 
 
+def pss_exception_applies(label: str, violation: str, pod: dict) -> bool:
+    if (label, violation) not in PSS_BASELINE_EXCEPTIONS:
+        return False
+    name = violation.removeprefix("hostPath volume ")
+    paths = [v["hostPath"].get("path") for v in pod.get("volumes") or [] if v.get("name") == name and "hostPath" in v]
+    mounts = [m for c in (pod.get("containers") or []) + (pod.get("initContainers") or [])
+              for m in c.get("volumeMounts") or [] if m.get("name") == name]
+    return (paths == [PSS_HOST_PATH_PINS[(label, name)]] and bool(mounts)
+            and all(m.get("readOnly") is True for m in mounts))
+
+
 def pss_baseline_errors(resources: list[dict]) -> list[str]:
     return [f"{label}: violates Pod Security baseline: {violation}"
             for resource in resources for label, metadata, pod in pod_templates(resource)
-            for violation in pss_baseline_violations(metadata, pod)]
+            for violation in pss_baseline_violations(metadata, pod)
+            if not pss_exception_applies(label, violation, pod)]
 
 
 def psa_label_errors(resources: list[dict]) -> list[str]:
@@ -577,8 +600,8 @@ def psa_label_errors(resources: list[dict]) -> list[str]:
 
 
 def psa_self_test() -> None:
-    if set(PSA_AUDIT_WARN) != set().union(*OWNED_NAMESPACES.values()) | {"cert-manager"}:
-        raise AssertionError("PSA_AUDIT_WARN must list the chart-owned namespaces plus cert-manager")
+    if set(PSA_AUDIT_WARN) != set().union(*OWNED_NAMESPACES.values()) | {"cert-manager", "log-collection"}:
+        raise AssertionError("PSA_AUDIT_WARN must list the chart-owned namespaces plus cert-manager and log-collection")
     if any(level not in PSA_LEVELS for level in PSA_AUDIT_WARN.values()):
         raise AssertionError("PSA_AUDIT_WARN holds an unknown Pod Security level")
     namespaces = [{"_chart": chart, "kind": "Namespace", "metadata": {"name": ns, "labels": {
@@ -627,7 +650,20 @@ def psa_self_test() -> None:
              "spec": {"taskManager": {"podTemplate": {"spec": {"hostNetwork": True}}}}}
     if not pss_baseline_errors([flink]):
         raise AssertionError("FlinkDeployment role pod template not checked")
-    print(f"PASS: Pod Security namespace label and baseline self-tests (2 positive, {negatives + 1} negative fixtures)",
+    def collector(path="/var/log/pods", **mount):
+        return {"kind": "DaemonSet", "metadata": {"name": "log-collector", "namespace": "log-collection"},
+                "spec": {"template": {"spec": {
+                    "volumes": [{"name": "pod-logs", "hostPath": {"path": path}}],
+                    "containers": [{"name": "c", "volumeMounts": [{"name": "pod-logs", "mountPath": path,
+                                                                  **mount}]}]}}}}
+    if pss_baseline_errors([collector(readOnly=True)]):
+        raise AssertionError("the pinned read-only log mount was rejected")
+    for bad in (collector("/", readOnly=True), collector("/var/log", readOnly=True), collector(),
+                collector(readOnly=False)):
+        if not pss_baseline_errors([bad]):
+            raise AssertionError(f"hostPath outside the exception accepted: {bad['spec']}")
+        negatives += 1
+    print(f"PASS: Pod Security namespace label and baseline self-tests (3 positive, {negatives + 1} negative fixtures)",
           file=sys.stderr)
 
 

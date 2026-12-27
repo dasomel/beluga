@@ -18,7 +18,7 @@ dasomel/beluga#125) and covers `REQ-009`, `REQ-011` and `REQ-013`.
 > missing or unsafe evidence path, a stale Summary table, a missing `### SE-NNN` heading in either
 > language, or an SE-014 date that differs from the Kafka listener gate's `review_by` (evidence map
 > control C18 is `partial`, [`security-control-evidence-map.md`](security-control-evidence-map.md)).
-> It checks form, not truth: it confirms no owner or date and does not prove that a cited line says
+> It checks form, not truth: it does not confirm an owner or date and does not prove that a cited line says
 > what the entry claims. Where an exception is already pinned by a CI gate, the gate's file is the
 > source of truth and this register only points to it. Every fact below cites a file in this
 > repository; nothing here was measured on a cluster.
@@ -64,8 +64,9 @@ dasomel/beluga#125) and covers `REQ-009`, `REQ-011` and `REQ-013`.
 | [SE-012](#se-012-cert-manager-and-argocd-default-deny) | Default-deny ingress+egress (`REQ-001`) | none (`cert-manager` removed 2026-12-04, D-NP-CM-1; `argocd` removed 2026-12-04, D-NP-ARGO-1) | `closed` (2026-12-04, live-verified: `tests/43` #580, `tests/44` #583/#584) | none |
 | [SE-013](#se-013-ci-egress-in-releaseyml) | CI egress `block` (D-CI-EGRESS-1) | `release.yml` jobs `gate`, `release` | `closed` (2026-12-04) | next tagged release proves the block lists |
 | [SE-014](#se-014-kafka-plaintext-listeners) | Listener TLS + authentication (`REQ-010`) | `streaming/beluga-kafka` `plain` 9092 (insecure dev profile) | `accepted, gate-pinned` | review by 2027-03-31 (enforced) |
+| [SE-015](#se-015-log-collector-hostpath) | Pod Security `baseline` (no `hostPath`) | `log-collection/log-collector` | `accepted, gate-pinned` | none recorded; the gate rejects any other hostPath |
 
-14 entries by kind: 3 `na`, 8 `exception` (2 with an `expires_on` date, 0 of them confirmed; 5 with `expiry: pending-owner-decision`; 1 with `expiry: none-recorded`), 3 `closed`. Open exceptions with no time bound recorded: SE-009. Open exceptions with no owner recorded (`owner_gap`): none. Owner confirmed: 0 of 14. Generated from [`policies/security-exceptions.yaml`](../policies/security-exceptions.yaml).
+15 entries by kind: 3 `na`, 9 `exception` (2 with an `expires_on` date, 0 of them confirmed; 5 with `expiry: pending-owner-decision`; 2 with `expiry: none-recorded`), 3 `closed`. Open exceptions with no time bound recorded: SE-009, SE-015. Open exceptions with no owner recorded (`owner_gap`): none. Owner confirmed: 1 of 15. Generated from [`policies/security-exceptions.yaml`](../policies/security-exceptions.yaml).
 <!-- security-exceptions-summary:end -->
 
 SE-007 and SE-012 no longer overlap: the `argocd` default-deny is chart-rendered (D-NP-ARGO-1), SE-007 keeps only the Pod Security labels.
@@ -255,6 +256,19 @@ SE-007 and SE-012 no longer overlap: the `argocd` default-deny is chart-rendered
 | Evidence | [`check-kafka-listener-security.py:16-30`](../scripts/ci/check-kafka-listener-security.py#L16-L30) (source of truth). |
 | Status | `accepted, gate-pinned`. The `T-034` consumer notice is still open. |
 
+### SE-015 Log collector hostPath
+
+| Field | Value |
+|---|---|
+| Control | Pod Security `baseline` (no `hostPath` volume). |
+| Scope | DaemonSet `log-collection/log-collector`, volume `pod-logs` (`/var/log/pods`, read-only). |
+| Reason | Container logs exist only as node files; this needs no Kubernetes API credential or RBAC ([ADR-0016](adr/0016-central-audit-log-store.md)). |
+| Compensating controls | Own namespace with default-deny, non-root uid (gid 0), capabilities dropped, read-only root, no ServiceAccount token. It can read every pod log file of its node. |
+| Owner | dasomel (approved 2026-12-27, PR #868). |
+| Expiry / review trigger | None recorded. The gate rejects any other `hostPath`, so a wider one needs a new decision. |
+| Evidence | [`log-store.yaml`](../gitops/charts/beluga-platform/templates/log-store.yaml), `PSS_BASELINE_EXCEPTIONS` in [`check-k8s-security-baseline.py`](../scripts/ci/check-k8s-security-baseline.py). |
+| Status | `accepted, gate-pinned`. |
+
 ## Not yet registered
 
 Items `T-017` asks to fold in, which have no proposed exception yet:
@@ -310,8 +324,8 @@ Except for the Kafka listener baseline (SE-014), **none of them carries an expir
   - `na`: `review_trigger` required; `expires_on` with `date_confirmed` optional.
   - `exception`: exactly one of `expires_on: "YYYY-MM-DD"` with `date_confirmed`, or an `expiry`
     marker: `pending-owner-decision` where the register says a decision or acceptance is pending
-    (`review_trigger` required), or `none-recorded` where no expiry and no owner decision is
-    recorded (no `review_trigger`; SE-009). The generated count line names every open exception with
+    (`review_trigger` required), or `none-recorded` where no expiry is recorded and none is
+    pending (no `review_trigger`; SE-009, SE-015). The generated count line names every open exception with
     no time bound recorded. An open exception whose owner is `unrecorded` needs `owner_gap: true`,
     which the count line names too.
   - Status and kind must agree (`N/A`, `N/A, review triggered` -> `na`; `closed` -> `closed`; the
@@ -321,6 +335,6 @@ Except for the Kafka listener baseline (SE-014), **none of them carries an expir
 - An `expires_on` in the past fails `make validate` even when the date is unconfirmed, as the Kafka
   listener gate does for `review_by`: close the entry or re-approve it in a reviewed PR.
 - `owner_confirmed` and `date_confirmed` are true only when the owner confirmed the value in a
-  reviewed PR; today none is. Entries "pending owner confirmation" stay so until then.
+  reviewed PR; today only the owner of SE-015 is. Entries "pending owner confirmation" stay so until then.
 - Approval means a reviewed PR with the `independent-review` status on its head SHA, as for the
   gate exception files ([`security-gates.md` section 5](security-gates.md#5-exception-and-expiry-mechanism-as-it-exists)).

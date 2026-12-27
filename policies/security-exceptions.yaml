@@ -3,7 +3,7 @@
 # hand-written. Checked fail-closed by scripts/ci/check-security-exceptions.py (make validate);
 # regenerate the Summary tables with `python3 scripts/ci/check-security-exceptions.py --write`.
 #
-# This file records only what the register already says. It confirms no owner and no date:
+# This file records only what the register already says; it confirms nothing by itself:
 # `owner_confirmed: false` / `date_confirmed: false` mean the repository records no explicit owner
 # confirmation of that value. Flip one to true only in a reviewed PR in which the owner confirms it.
 # Not a policy-compiler input: policyctl reads catalog/groups/resources/roles/logins.yaml by name.
@@ -17,7 +17,7 @@
 # needs gate_source; `pending owner confirmation` forbids owner_confirmed/date_confirmed true.
 #   kind exception: exactly one of `expires_on` (+ `date_confirmed`) or `expiry` with a marker:
 #     pending-owner-decision (the register says a decision/acceptance is pending; review_trigger required)
-#     or none-recorded (no expiry and no owner decision recorded; no review_trigger; surfaced in the
+#     or none-recorded (no expiry recorded and none pending; no review_trigger; surfaced in the
 #     generated count line as "no time bound recorded"). An open exception with owner `unrecorded`
 #     needs `owner_gap: true`, which the count line also surfaces.
 #   kind na: review_trigger required; expires_on (+ date_confirmed) optional.
@@ -461,3 +461,31 @@ entries:
         control: 리스너 TLS + 인증(`REQ-010`)
         scope: "`streaming/beluga-kafka` `plain` 9092 (insecure dev profile)"
         trigger: 2027-03-31까지 재검토(강제됨)
+
+  - id: SE-015
+    title: Log collector hostPath
+    control: Pod Security `baseline` (no `hostPath`)
+    scope: "`log-collection/log-collector`"
+    status: accepted, gate-pinned
+    kind: exception
+    owner: dasomel
+    owner_source: "owner approval 2026-12-27 (ADR-0016, PR #868)"
+    owner_confirmed: true
+    expiry: none-recorded
+    rationale: >-
+      Container logs exist only as node files. Reading /var/log/pods needs no Kubernetes API credential or
+      RBAC (docs/adr/0016-central-audit-log-store.md lists the alternatives).
+    mitigation: >-
+      One read-only hostPath in a namespace with only this DaemonSet, non-root uid with gid 0, all capabilities
+      dropped, read-only root, no ServiceAccount token, default-deny with DNS, the store and the metrics scrape
+      as the only flows. The gate accepts exactly this workload and volume name.
+    evidence:
+      - gitops/charts/beluga-platform/templates/log-store.yaml
+      - docs/adr/0016-central-audit-log-store.md
+    gate_source: scripts/ci/check-k8s-security-baseline.py
+    summary:
+      trigger: none recorded; the gate rejects any other hostPath
+      ko:
+        control: Pod Security `baseline`(`hostPath` 금지)
+        scope: "`log-collection/log-collector`"
+        trigger: 기록 없음. 다른 hostPath는 게이트가 거부한다
