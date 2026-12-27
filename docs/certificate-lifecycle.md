@@ -91,7 +91,7 @@ Every external fact below carries its source ID; URLs and access date (2026-10-0
 | Acceptance criterion | Status | Why |
 |---|---|---|
 | Inventory for all production TLS endpoints | **Partial** | Static inventory of cert-manager Certificates exists and is not persisted ([`development.md:149-206`](development.md#L149-L206)); no owner/purpose field; CNPG, Strimzi, k3s, Cilium certificates are not in it; "production profile" is not defined yet (see environment profiles) |
-| Renewal automated or repeatable, tested before expiry | **Partial** | cert-manager renews automatically by design [S1]; no renewal has been exercised, and no test forces one |
+| Renewal automated or repeatable, tested before expiry | **Partial** | cert-manager renews automatically by design [S1]; the CA renewal and its distribution were exercised live on 2026-12-27 (3.2); no leaf renewal has been forced |
 | Expiry alerts actionable | **Partial (rules in the chart, 2026-12-08)** | Three vmalert rules on cert-manager metrics (3.1, D-ALERT-35). Not yet live: they load only after merge and the ArgoCD sync of `beluga-platform`; no alert has been fired by a test certificate; certificates outside cert-manager (C4-C7) are not covered; the release preflight checks cert-manager certificates (3.3, 2026-12-27) |
 | Rotation without manual manifest editing | **Partial (CA)** | Leaf rotation needs no manifest edit. CA trust distribution is a one-shot Sync-hook Job that overwrites with a single CA, so a CA key rotation has no overlap window (analysis, not tested) |
 | Invalid/expired certificates fail closed | **Partial** | Untrusted-CA rejection is tested live (`tests/10`); expired, wrong-hostname and untrusted-CA rejection is tested offline for the repository's own clients (3.3), not for third-party components |
@@ -170,6 +170,13 @@ renews 2920h (about 122 days) before the old `notAfter`. Inside that window, **i
    `platform-system/grafana`, `platform-system/manager-domain-api`, `lakehouse/lakekeeper`,
    `orchestration/airflow-webserver`, `analytics/superset`, `analytics/trino-coordinator`, and `governance/openmetadata`
    where enabled. Restarting before step 1 loads the old CA again. Job and DAG pods read the ConfigMap on each run.
+   Restart them one at a time. Grafana and OpenMetadata (`Recreate`) stop the old pod first, so they are briefly down. The
+   other rollouts start the new pod before they stop the old one, so they need that much free memory. In the drill on the
+   32 profile the second Trino coordinator (2Gi request) did not fit on any node and stayed `Pending` while the old one
+   kept serving. In that case run `kubectl -n analytics scale deployment/trino-coordinator --replicas=0`,
+   wait for the old pod to go, and scale back to 1 (ArgoCD selfHeal may do that first). Trino is down until the new
+   coordinator logs `SERVER STARTED` or answers a query, and running queries fail. The coordinator has no readiness probe,
+   so `kubectl rollout status` succeeds before Trino can answer.
 4. **Check.** Run `tests/52-ca-trust-freshness.sh` (read-only). It compares the Secret's CA with every ConfigMap copy and
    with `argocd-cm`, and requires the container that reads the CA in each consumer pod (the init container that builds
    the truststore, otherwise the main container) to have started after the CA's `notBefore` (the same second counts as
@@ -201,7 +208,24 @@ read ConfigMap content; and a metric gap or vmalert restart resets the 6h timer.
 container's start time and the content. Neither detects a sidecar that uses the CA only through an init-built
 emptyDir (none today). Alerts load only after merge and ArgoCD sync.
 
-**No live renewal has been performed**: this is source reading, a local OpenSSL check, rule unit tests and static checks.
+**Live drill (2026-12-27, Vagrant, cert-manager v1.21.3, owner approved).** The CA certificate was renewed about eight
+months early and steps 1-4 were followed, except that the Trino rollout needed the scale-down now described in step 3.
+
+- **Trigger.** `cmctl` was not installed, so the `Issuing=True` condition that `cmctl renew` sets was added with
+  `kubectl patch certificate beluga-internal-ca -n cert-manager --subresource=status --type=json`. Before that, the Secret
+  was copied to a temporary Secret in the same namespace as the way back; it was deleted after the checks.
+- **Result.** Revision 2 was issued within seconds. `notAfter` moved from 2027-12-22 to 2027-12-27 and `renewalTime` to
+  2027-08-27. The public key is unchanged. The gateway, OpenLDAP and Trino leaves, not reissued, verify against both the
+  old and the new CA certificate.
+- **Detection.** Before step 1, `tests/52` failed with exactly the expected 15 findings: 7 stale copies (6 ConfigMaps and
+  `argocd-cm`) and 8 consumers that had started earlier.
+- **Duration.** About 8.5 minutes from the sync to the last consumer, 3 of them on the Trino rollout that did not fit (step 3).
+- **Availability.** 536 requests to Keycloak through the gateway, alternating between the old and the new CA as the only
+  trust anchor, all returned 200. Nothing else was probed continuously.
+- **After.** `tests/52`, `10`, `22`, `07`, `31`, `54` and `certificate_check.py` pass.
+- **Not shown.** The functional tests cannot tell which CA certificate a consumer trusts, because both verify the same
+  leaves; `tests/52` covers that by content and start time. No leaf was renewed, the CA key was not rotated, no old
+  certificate actually expired, and the 6h alerts did not have time to fire.
 
 ### 3.3 Release preflight check and invalid-certificate tests (#47, 2026-12-27)
 
@@ -260,23 +284,26 @@ without one, a read-only `kubectl` report script is the only mechanism.
 4. CA rotation drill on a disposable cluster: rotate `beluga-internal-ca`, assert ConfigMaps carry both CAs, then all leaves reissue, then drop the old CA; no handshake failure in `tests/10`.
 5. Negative: serve an expired certificate (cert-manager `duration` minimum is 1h [S1], so a short-lived test certificate can be created) and assert clients fail.
 
-## 6. Owner decisions remaining
+## 6. Owner decisions
+
+The owner accepted the recommendations below on 2026-12-27. No production environment exists yet, so D1 and D2 change
+nothing on the current cluster; the CA provider and the offline or HSM product are chosen when one is planned.
 
 | ID | Decision | Recommendation |
 |---|---|---|
-| D1 | Production issuer for external gateway certificates (enterprise CA, public CA, or internal CA only) | Enterprise/public CA for C1 with the internal CA kept for C2; decide after the profile definition |
-| D2 | Custody of the internal root (cluster Secret today) | Keep for non-production; production needs a decision on offline/HSM-backed root |
-| D3 | Whether CNPG certificates move under cert-manager [S3] | Keep CNPG defaults (90d, auto renewal) and monitor them |
-| D4 | Alert floor and grace values | No recommended number (no official source). Interim since D-ALERT-35 (3.1): grace 1h, floor 7d, both below the shortest renewBefore in use (360h); the owner may tune them to their response time |
-| D5 | Monitoring stack (Prometheus/Alertmanager) vs script-only reporting | Decide together with issues #44/#45/#35; recommend a stack |
-| D6 | Whether the inventory is persisted as release evidence | Yes, into the release evidence bundle |
+| D1 | Production issuer for external gateway certificates (enterprise CA, public CA, or internal CA only) | Enterprise/public CA for C1 with the internal CA kept for C2. **Accepted** |
+| D2 | Custody of the internal root (cluster Secret today) | Keep for non-production; production uses an offline or HSM-backed root. **Accepted** |
+| D3 | Whether CNPG certificates move under cert-manager [S3] | Keep CNPG defaults (90d, auto renewal) and monitor them. **Accepted**; they are not monitored yet (C5) |
+| D4 | Alert floor and grace values | No recommended number (no official source). Interim since D-ALERT-35 (3.1): grace 1h, floor 7d, both below the shortest renewBefore in use (360h); the owner may tune them to their response time. **Interim values kept** |
+| D5 | Monitoring stack (Prometheus/Alertmanager) vs script-only reporting | A stack. **Accepted**: vmalert on VictoriaMetrics (ADR-0011) |
+| D6 | Whether the inventory is persisted as release evidence | Yes, into the release evidence bundle. **Accepted**, not implemented |
 
 ## 7. Follow-up implementation tasks (ordered)
 
 1. Add a read-only live expiry report script (kubectl only) with exit code; acceptance: exit 1 on a certificate under the floor, tested with a fixture JSON.
 2. Add `owner`/`purpose` fields to the inventory and extend it to C4-C7; acceptance: gate fails on a missing field (negative fixture).
 3. Add expired-certificate and hostname-mismatch cases to the live TLS test; acceptance: both fail closed.
-4. Forced-renewal and consumer-reload test per consumer; acceptance: recorded result per consumer.
+4. Forced-renewal and consumer-reload test per consumer; acceptance: recorded result per consumer. The CA renewal is done (3.2, 2026-12-27); leaf renewals are not.
 5. Trust-bundle distribution design + drill (4.3); acceptance: CA rotation without a failed handshake.
 6. Alert rules: **done in the chart** (3.1, D-ALERT-35, on the vmalert stack of ADR-0011). Remaining acceptance: after the sync, `tests/31` passes with 26 rules, and a test certificate under the floor raises the alert (not exercised).
 7. Fix stale Background statement in the issue (cert-manager is installed) when updating the issue.
