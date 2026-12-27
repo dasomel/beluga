@@ -85,8 +85,8 @@ GRANT CONNECT ON DATABASE shop TO engineers;
 -- Epilogue (hand-maintained, ADR-0013): only what policies/ cannot express. Everything the
 -- compiler can generate (policy roles, D20 LOGIN accounts from policies/logins.yaml, their
 -- memberships, CONNECT, schema/table/sequence grants) is declared in policies/ instead.
--- tests/14-policy-compiler-seam.sh pins E1 and the E2 block as exact normalized text
--- (comment lines ignored): adding, removing or changing any statement here fails the seam test.
+-- tests/14-policy-compiler-seam.sh pins E1 as exact normalized text (comment lines ignored):
+-- adding, removing or changing any statement here fails the seam test.
 
 -- E1. Bootstrap wiring (spec §10.2 D-I, ADR-0013 D-PGEPI-2): the CNPG bootstrap owner and
 -- service login beluga_admin joins admins, and admins keeps database-level ALL on shop
@@ -95,36 +95,6 @@ GRANT CONNECT ON DATABASE shop TO engineers;
 GRANT admins TO beluga_admin;
 GRANT ALL PRIVILEGES ON DATABASE shop TO admins;
 
--- E2. Task 18 마이그레이션: 구버전이 만든 D19 특권 롤(beluga_analyst/beluga_engineer)을 정리한다.
--- 멱등 — 이미 정리된 클러스터에서는 IF EXISTS가 전부 거짓이라 아무 것도 하지 않는다.
--- beluga_admin은 정리 대상이 아니다: D19 특권 롤로 실제로 존재해 본 적이 없다(구스크립트의
--- `CREATE ROLE beluga_admin` 시도는 CNPG owner 선점으로 IF NOT EXISTS에 걸려 항상 스킵됐다).
--- beluga_admin에 남아있는 기존 직접 GRANT(3번 구버전이 TO beluga_admin으로 준 것들)는 일부러
--- 건드리지 않는다 — REVOKE ALL ON DATABASE/REVOKE CONNECT를 서비스 계정에 잘못 실행하면 실행
--- 중인 Airflow/Superset/OpenMetadata/Lakekeeper 연결을 그 자리에서 끊을 위험이 있고, E1의
--- admins 멤버십과 중복돼도 해가 없다(같은 권한을 두 경로로 받을 뿐) — 안전보다 정리를
--- 앞세우지 않는다.
-DO $$
-BEGIN
-  IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'beluga_engineer') THEN
-    -- 구 default privileges 항목을 먼저 지운다 — 남아있으면 DROP ROLE이 dependency 에러로 실패한다.
-    ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM beluga_engineer;
-    REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM beluga_engineer;
-    REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM beluga_engineer;
-    REVOKE CONNECT ON DATABASE shop FROM beluga_engineer;
-    REVOKE USAGE ON SCHEMA public FROM beluga_engineer;
-    IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'beluga_analyst') THEN
-      REVOKE beluga_analyst FROM beluga_engineer;
-    END IF;
-    REVOKE beluga_engineer FROM "beluga-engineer";
-    REVOKE beluga_engineer FROM "beluga-admin";
-    DROP ROLE beluga_engineer;
-  END IF;
-  IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'beluga_analyst') THEN
-    REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM beluga_analyst;
-    REVOKE CONNECT ON DATABASE shop FROM beluga_analyst;
-    REVOKE USAGE ON SCHEMA public FROM beluga_analyst;
-    REVOKE beluga_analyst FROM "beluga-analyst";
-    DROP ROLE beluga_analyst;
-  END IF;
-END $$;
+-- beluga_admin의 기존 직접 GRANT(구버전이 준 것)는 일부러 회수하지 않는다: 서비스 계정의 CONNECT를
+-- 잘못 REVOKE하면 실행 중인 Airflow/Superset/OpenMetadata/Lakekeeper 연결이 끊긴다. 구 D19 롤
+-- 정리 블록(E2)은 ADR-0013 D-PGEPI-4에 따라 제거했다(#558).

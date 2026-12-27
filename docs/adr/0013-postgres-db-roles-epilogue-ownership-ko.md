@@ -85,6 +85,8 @@ admins;`를 그대로 유지한다. `admins`에 `shop` DB `CREATE`가 필요한�
 
 ### D-PGEPI-3: 수기 구간을 고정한다
 
+이 결정의 E2 부분은 2026-12-27 D-PGEPI-4 완료로 끝났다.
+
 `tests/14-policy-compiler-seam.sh`(`verify_postgres_epilogue_pin`)는 다음을 요구한다: Prelude는
 정확히 `\set ON_ERROR_STOP on`이다. Epilogue의 DO 블록 밖은 정확히 E1의 두 문장이 이 순서로
 있다. Epilogue DO 블록(E2)은 정확히 하나이며, 정규화한 텍스트(주석 줄 제거, 줄마다 trim)가
@@ -97,11 +99,21 @@ E1 권한 확대, 그리고 E2 안에 주입한 `GRANT`, `ALTER ROLE … CREATER
 걸려 그 뒤를 전부 검사에서 빼 버린다.
 비용: E1이나 E2를 바꾸려면 ADR 개정과 함께 이 테스트를 고쳐야 한다. 탈출구: 그 개정.
 
-### D-PGEPI-4: 레거시 정리는 라이브 클러스터가 정리되었음을 확인할 때까지 둔다
+### D-PGEPI-4: 레거시 정리는 라이브 클러스터가 정리되었음을 확인할 때까지 둔다 (2026-12-27 완료)
 
 Epilogue E2(구 6번 섹션)는 그대로 둔다. 모든 라이브 클러스터에 `beluga_analyst`/
 `beluga_engineer` 롤이 없음을 확인한 뒤(런북 §7-1) 별도 변경으로 지운다. 그 변경에서
 D-PGEPI-3 고정 목록도 함께 고친다.
+
+2026-12-27 완료(#558): 유일한 라이브 클러스터(Vagrant)의 `pg_roles`에 두 롤이 모두 없고, Kakao 클러스터는 더 이상
+없다. E2를 제거했다. test 14는 이제 Epilogue를 E1의 두 문장으로만 고정하므로 DO 블록이 있으면 실패하고, 레거시 롤
+이름이 SQL 코드 어디에 나와도 실패한다. 권한 변화는 없다: 정리된 클러스터에서 이 블록은 아무 일도 하지 않았다.
+비용: Task 18 이전 백업으로 복원한 클러스터에는 옛 롤이 남는다. 탈출구:
+`git show e0efb272:gitops/charts/beluga-data/files/db-roles.sql`에서 E2 구간의 `DO` 블록만 꺼내, Job이 하던 대로
+`shop`에서 `beluga_admin`으로 한 번 실행한다. 다른 롤로 실행하면 `ALTER DEFAULT PRIVILEGES`가 `beluga_admin`이 부여한
+항목을 건드리지 못해 `DROP ROLE`이 실패한다. 2026-08-12 이전(당일 포함) 백업에는 `beluga_analyst`에게 준 기본 `SELECT`가
+남아 있을 수 있는데 이 블록은 그것을 회수하지 않는다. `pg_default_acl`에 보이면 먼저 `beluga_admin`으로
+`ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM beluga_analyst;`를 실행한다.
 
 ## 동치성 (권한 변화 없음)
 
@@ -146,8 +158,8 @@ D-PGEPI-3 고정 목록도 함께 고친다.
 ## 결과
 
 - 사람의 PostgreSQL 접근에 쓰이는 로그인, 멤버십, `CONNECT`가 모두 `policies/`와 Manager 정책
-  투영 안에 있다. 남은 수기 구간은 고정된 그랜트 두 개와 정리 블록 하나다.
+  투영 안에 있다. 남은 수기 구간은 고정된 그랜트 두 개다(정리 블록 하나는 2026-12-27 제거,
+  D-PGEPI-4).
 - 새 D20 로그인 추가는 `logins.yaml` 변경이다. 다만 `02-cnpg.yaml`의 대응 pg_hba 줄은 생성되지
   않으므로 여전히 손으로 추가해야 한다.
-- 열린 후속 과제: `admins`의 DB `CREATE`에 대한 최소 권한 검토(D-PGEPI-2), 라이브 클러스터
-  정리 확인 뒤 E2 제거(D-PGEPI-4).
+- 열린 후속 과제: `admins`의 DB `CREATE`에 대한 최소 권한 검토(D-PGEPI-2).
