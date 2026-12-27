@@ -192,6 +192,15 @@ class EvaluateTests(unittest.TestCase):
 class SourceTests(unittest.TestCase):
     marker = stamp(-100) + " start"
 
+    def test_lakekeeper_user_and_role_names_are_not_printed(self):
+        record = json.loads(lakekeeper())
+        record["entities"] = [{"entity_type": "user", "user": "oidc~alice@example.com"},
+                              {"entity_type": "role", "role": "alice-role"},
+                              {"entity_type": "table", "table": "orders"}]
+        report = trace.render(trace.evaluate(evidence(lakekeeper=[json.dumps(record)]))[1])
+        self.assertNotIn("alice", report)
+        self.assertIn("entity=user,role,table:orders", report)
+
     def test_intact_source(self):
         pods = {"opa-1": ("uid", 0)}
         self.assertEqual(trace.check_source("opa", pods, dict(pods), {"opa-1": self.marker},

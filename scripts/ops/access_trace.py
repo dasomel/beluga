@@ -158,7 +158,9 @@ def parse_lakekeeper(lines, window, failures):
             if isinstance(entity, dict):
                 kind = str(entity.get("entity_type", "?"))
                 name = entity.get(kind)
-                entities.append("%s:%s" % (kind, name) if isinstance(name, str) else kind)
+                # Name data objects only: a user or role entity would print a person's identity.
+                named = kind in ("table", "view", "namespace") and isinstance(name, str)
+                entities.append("%s:%s" % (kind, name) if named else kind)
         records.append({"entity": ",".join(entities) or "-", "reason": record.get("failure_reason"),
                         "id": str(record.get("request_id", "-")), "time": when, "actor": principal,
                         "action": ",".join(names) or "-", "result": str(record.get("decision", "-"))})
