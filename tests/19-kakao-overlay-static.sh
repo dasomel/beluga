@@ -18,7 +18,8 @@ render_kakao() {
   helm template gitops/charts/beluga-platform -f gitops/charts/beluga-platform/values-kakao.yaml --show-only templates/apisix-gateway.yaml
 }
 extract_service() {
-  awk '/^kind: Service$/{f=1} f&&/name: apisix-gateway$/{p=1} p{print} p&&/^---$/{exit}'
+  # Read to the end: an early exit kills helm with SIGPIPE (rc 141) under pipefail when it is still writing.
+  awk '/^kind: Service$/{f=1} f&&/name: apisix-gateway$/{p=1} p&&!done{print} p&&/^---$/{done=1}'
 }
 
 # 1) 기본 경로 불변: 기본 렌더의 게이트웨이 Service 는 MetalLB LoadBalancer 그대로
