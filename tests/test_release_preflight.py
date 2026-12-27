@@ -32,10 +32,11 @@ class FakeRunner:
     """Answers git status/rev-parse, kubectl config reads, make validate and the drift script; records calls."""
 
     def __init__(self, status="", head=REV, validate_rc=0, drift_rc=0, report=None, write_report=True,
-                 status_after_validate=None, context=CONTEXT, server=SERVER, context_rc=0, server_rc=0, raw=None):
+                 status_after_validate=None, cert_rc=0, context=CONTEXT, server=SERVER, context_rc=0, server_rc=0, raw=None):
         self.status, self.head, self.validate_rc, self.drift_rc = status, head, validate_rc, drift_rc
         self.report, self.write_report, self.raw = report, write_report, raw
         self.status_after_validate = status_after_validate
+        self.cert_rc = cert_rc
         self.context, self.server, self.context_rc, self.server_rc = context, server, context_rc, server_rc
         self.validated = False
         self.calls = []
@@ -54,6 +55,8 @@ class FakeRunner:
             return subprocess.CompletedProcess(cmd, self.context_rc, self.context + "\n", "error: no context")
         if cmd[1:3] == ["config", "view"]:
             return subprocess.CompletedProcess(cmd, self.server_rc, self.server, "error: bad config")
+        if cmd[1].endswith("certificate_check.py"):
+            return subprocess.CompletedProcess(cmd, self.cert_rc)
         if cmd[1].endswith("check-live-drift.py"):
             out = Path(cmd[cmd.index("--out") + 1])
             if self.raw is not None:
@@ -211,6 +214,14 @@ class PreflightTests(unittest.TestCase):
                 self.assertEqual(self.go(report=report)[0], 2)
         self.assertEqual(self.go(write_report=False)[0], 2)
 
+    def test_certificate_finding_exit_1_and_unverifiable_exit_2(self):
+        for cert_rc, expected in ((1, 1), (2, 2), (127, 2), (-9, 2)):
+            with self.subTest(cert_rc=cert_rc):
+                rc, _, out, _, _ = self.go(cert_rc=cert_rc)
+                self.assertEqual(rc, expected)
+                self.assertNotIn("PREFLIGHT PASS", out)
+                self.assertEqual((self.meta["certificate_check_exit"], self.meta["result"]), (cert_rc, "FAIL"))
+
     def test_success_prints_evidence_meta_and_passes_exact_args(self):
         rc, runner, out, _, files = self.go()
         self.assertEqual(rc, 0)
@@ -224,7 +235,8 @@ class PreflightTests(unittest.TestCase):
             "started_utc": "2026-12-20T00:00:00Z", "drift_started_utc": "2026-12-20T00:00:00Z",
             "finished_utc": "2026-12-20T00:00:00Z", "validate": "passed", "drift_exit": 0,
             "drift_report": str(Path(self.evidence_dir) / evidence), "preflight_exit": 0, "result": "PASS",
-            "message": "no unauthorized drift"})
+            "certificate_check_exit": 0,
+            "message": "no unauthorized drift; certificates and CA trust passed"})
         self.assertIn(f'"server": "{SERVER}"', out)  # the meta is printed too
         drift = runner.ran("drift")
         self.assertEqual(len(drift), 1)

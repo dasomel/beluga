@@ -128,8 +128,8 @@ verifications:
     category: operations
     scope: integration
     environment: live
-    requirement: On a clean tree at RELEASE_REV, make validate passes and the live cluster has no unauthorized GitOps drift against RELEASE_REV.
-    pass_criterion: exit 0 (PREFLIGHT PASS); script exit 1 = static gates failed or unauthorized drift, exit 2 = unverifiable; no skip.
+    requirement: On a clean tree at RELEASE_REV, make validate passes, the live cluster has no unauthorized GitOps drift against RELEASE_REV, every cert-manager Certificate is Ready and at least the CertificateExpiringSoon window (7d) from notAfter, the always-rendered certificates exist and the tests/52 CA trust check passes.
+    pass_criterion: exit 0 (PREFLIGHT PASS); script exit 1 = static gates failed, unauthorized drift or a certificate/CA trust finding, exit 2 = unverifiable; no skip.
     evidence: dist/preflight/drift-<sha12>-<UTC>.json and its .meta.json sidecar, plus the stdout transcript.
     release_critical: true
     invoked_by: [manual]

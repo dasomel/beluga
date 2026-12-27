@@ -92,9 +92,9 @@ Every external fact below carries its source ID; URLs and access date (2026-10-0
 |---|---|---|
 | Inventory for all production TLS endpoints | **Partial** | Static inventory of cert-manager Certificates exists and is not persisted ([`development.md:149-206`](development.md#L149-L206)); no owner/purpose field; CNPG, Strimzi, k3s, Cilium certificates are not in it; "production profile" is not defined yet (see environment profiles) |
 | Renewal automated or repeatable, tested before expiry | **Partial** | cert-manager renews automatically by design [S1]; no renewal has been exercised, and no test forces one |
-| Expiry alerts actionable | **Partial (rules in the chart, 2026-12-08)** | Three vmalert rules on cert-manager metrics (3.1, D-ALERT-35). Not yet live: they load only after merge and the ArgoCD sync of `beluga-platform`; no alert has been fired by a test certificate; certificates outside cert-manager (C4-C7) and preflight/release checks are not covered |
+| Expiry alerts actionable | **Partial (rules in the chart, 2026-12-08)** | Three vmalert rules on cert-manager metrics (3.1, D-ALERT-35). Not yet live: they load only after merge and the ArgoCD sync of `beluga-platform`; no alert has been fired by a test certificate; certificates outside cert-manager (C4-C7) are not covered; the release preflight checks cert-manager certificates (3.3, 2026-12-27) |
 | Rotation without manual manifest editing | **Partial (CA)** | Leaf rotation needs no manifest edit. CA trust distribution is a one-shot Sync-hook Job that overwrites with a single CA, so a CA key rotation has no overlap window (analysis, not tested) |
-| Invalid/expired certificates fail closed | **Partial** | Untrusted-CA rejection is tested live (`tests/10`); expired and hostname-mismatch cases have no test |
+| Invalid/expired certificates fail closed | **Partial** | Untrusted-CA rejection is tested live (`tests/10`); expired, wrong-hostname and untrusted-CA rejection is tested offline for the repository's own clients (3.3), not for third-party components |
 | Secure-profile validation verifies trust-chain distribution | **Not met** | Inventory gate compares issuers/hosts statically only; no live check of ConfigMap contents or chain |
 
 ### 3.1 Certificate alerts (D-ALERT-35, 2026-12-08)
@@ -202,6 +202,24 @@ container's start time and the content. Neither detects a sidecar that uses the 
 emptyDir (none today). Alerts load only after merge and ArgoCD sync.
 
 **No live renewal has been performed**: this is source reading, a local OpenSSL check, rule unit tests and static checks.
+
+### 3.3 Release preflight check and invalid-certificate tests (#47, 2026-12-27)
+
+`make release-preflight` ends with [`certificate_check.py`](../scripts/release/certificate_check.py) (`kubectl get` only).
+It fails when any cert-manager Certificate on the cluster is not Ready, has no readable `status.notAfter`, is expired or is
+within the `CertificateExpiringSoon` window (7d, read from `rules/certificates.yml`); when one of the four certificates that
+every profile renders is missing; or when the CA trust check of `tests/52` fails (CA Secret, ConfigMap copies, `argocd-cm`,
+consumer start times). Unreadable data fails. Not checked: certificates outside cert-manager (C4-C7), the certificate an
+endpoint actually serves, and opt-in certificates that are missing (Kafka OAuth trust).
+
+[`tests/test_tls_rejection.py`](../tests/test_tls_rejection.py) (in `make validate`, offline) serves expired,
+wrong-hostname and untrusted-CA certificates on 127.0.0.1 and requires each of these to refuse them for that reason, with a
+valid certificate as the positive control: curl `--cacert`, the Python client of the live checks (`live_checks`),
+`api_extract`'s TLS context, and Node `fetch` with `NODE_EXTRA_CA_CERTS` (the mechanism of the Manager's OIDC/JWKS calls).
+It proves the verification behaviour of those clients with the libraries of the machine that runs it. It does **not** prove
+anything about third-party components (APISIX, Keycloak, Trino, Kafka, OpenLDAP, PostgreSQL), the Manager's PostgreSQL
+connection, the deployed images or their configuration. No live expired or wrong-hostname case exists: the gateway itself
+aborts the handshake for a server name it has no certificate for, so that would not test client verification.
 
 ## 4. Proposal (all items Proposed)
 

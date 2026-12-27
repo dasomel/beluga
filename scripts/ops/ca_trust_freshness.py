@@ -14,6 +14,7 @@ import base64
 import datetime
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import ssl
@@ -29,7 +30,7 @@ PEM = re.compile(r'-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+?-----END CERTIFI
 
 
 def kubectl(*args):
-    result = subprocess.run(['kubectl', '--request-timeout=30s', *args], capture_output=True, text=True,
+    result = subprocess.run([os.environ.get('KUBECTL') or 'kubectl', '--request-timeout=30s', *args], capture_output=True, text=True,
                             timeout=60)
     if result.returncode != 0:
         lines = result.stderr.strip().splitlines()

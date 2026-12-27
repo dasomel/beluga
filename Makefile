@@ -16,7 +16,7 @@ help:
 	@echo "  make release-evidence - 릴리스 SBOM/증적 번들 생성 (RELEASE_VERSION, RELEASE_COMMIT 필요, Issue #100)"
 	@echo "  make validate-parallel - make validate와 같은 검사를 여러 개씩 동시에 실행 (VALIDATE_JOBS로 개수 지정, CI가 사용)"
 	@echo "  make drift-live - 라이브 클러스터 GitOps drift 읽기 전용 점검 (KUBECONFIG 필요, Issue #39; validate에 포함되지 않음)"
-	@echo "  make release-preflight - 릴리스 사전 점검: validate + RELEASE_REV 대비 라이브 drift (프로모션 전=현재 배포된 SHA, 동기화 후=릴리스 SHA; KUBECONFIG 필수, Issue #39 T7)"
+	@echo "  make release-preflight - 릴리스 사전 점검: validate + RELEASE_REV 대비 라이브 drift + 인증서/CA 신뢰 검사 (프로모션 전=현재 배포된 SHA, 동기화 후=릴리스 SHA; KUBECONFIG 필수, Issue #39 T7)"
 	@echo "  make acceptance-report - 릴리스 인수 실행·보고서: run-all 매트릭스 항목을 하나씩 실행해 로그·results.json·qa-input.json·qa-report.md 생성 (RELEASE_REV, KUBECONFIG 필수; PREFLIGHT_META 생략 시 release-preflight가 not-run=fail이라 항상 exit 1, Issue #23)"
 	@echo "  make release-pull-check - 릴리스 직전: 모든 digest 고정 이미지가 레지스트리에 남아 있는지 확인 (네트워크 필요, CI 미포함, Issue #777)"
 	@echo "  make tools-check - tools/ Rust 워크스페이스 fmt·clippy·test·의존성 라이선스·골든 벡터 (cargo·crates.io·python3 필요, Issue #77/#44; validate에 포함되지 않음)"
@@ -229,6 +229,9 @@ validate:
 	python3 tests/test_live_drift.py
 	@echo "Running release preflight wrapper offline unit tests (Issue #39 T7)..."
 	python3 tests/test_release_preflight.py
+	python3 tests/test_release_certificate_check.py
+	@echo "Checking that expired, wrong-hostname and untrusted-CA certificates are refused (#47)..."
+	python3 tests/test_tls_rejection.py
 	@echo "Running release pull check offline unit tests (Issue #777)..."
 	python3 tests/test_release_pull_check.py
 	@echo "Running release acceptance runner offline unit tests (Issue #23)..."
