@@ -62,11 +62,6 @@ categories:
     description: A release can be upgraded onto, and rolled back from, a running installation.
 
 gaps:
-  - category: performance
-    reason: >-
-      No load, latency or throughput test with a pass threshold exists. scripts/generate_sizing_report.py
-      --check (in make validate) checks declared requests/limits per profile, which is capacity
-      declaration, not measured performance.
   - category: upgrade
     reason: >-
       No automated upgrade or rollback test exists. make release-preflight proves the cluster has no
@@ -705,3 +700,13 @@ verifications:
     release_critical: true
     invoked_by: [run-all.sh, make test]
     note: "Parsing and judging are covered offline by tests/test_access_trace.py in make validate. BELUGA_GATEWAY_IP pins *.BASE_DOMAIN to the gateway. Log retention on the nodes is rotation only, so a trace must be taken while the logs still exist."
+  - id: tests/56-query-latency.sh
+    category: performance
+    scope: integration
+    environment: live
+    requirement: "Issue #23 read-only: the latency of four Trino SELECTs as beluga-analyst through the gateway (trivial, point filter and aggregate on iceberg.lake.orders, gold_shop.daily_revenue) stays within the per-query median and p95 limits of configs/query-latency-thresholds.json, a regression bound for the Vagrant lab profile."
+    pass_criterion: "exit 0; exit 1 when a query fails or a median or p95 exceeds its limit; exit 2 when it cannot measure (no login, unusable thresholds file, empty table, or fewer than min_samples samples within the time budget and no limit exceeded). Warm-up runs are excluded; there is no skip."
+    evidence: stdout JSON with row counts and, per query, sample count, median, p95, max, limits and status.
+    release_critical: true
+    invoked_by: [run-all.sh, make test]
+    note: "Sequential queries, about one minute; not a load or throughput test, not an SLO, and no evidence for other hardware or data sizes. Judging is covered offline by tests/test_query_latency.py in make validate."

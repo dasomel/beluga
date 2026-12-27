@@ -11,6 +11,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- **analytics:** `tests/56-query-latency.sh`는 게이트웨이를 거쳐 `beluga-analyst`로 실행하는 읽기 전용 Trino 쿼리 네 개의
+  지연 시간을 제한하며(쿼리별 중앙값과 p95, `configs/query-latency-thresholds.json`), 릴리스 검증 매트릭스의
+  `performance` 범주에서 릴리스 필수 항목이다(Refs #23). 한계는 Vagrant 랩에서 9회 실행한 결과에서 정했다. 해당 프로필의
+  회귀 한계일 뿐 SLO가 아니며 다른 하드웨어에 대해서는 아무것도 말해 주지 않는다.
+
 ### Security
 
 - **배포판 패키지의 소스를 이미지 옆에 올린다**(Refs #777). 새 워크플로가 소스를 내려받아 체크섬을 검증하고 이미지마다
