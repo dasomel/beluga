@@ -328,12 +328,12 @@ class SecurityExceptionGateTests(unittest.TestCase):
         kafka = [e for e in entries if e.get("gate_source") == gate.KAFKA_GATE and e["kind"] != "closed"]
         self.assertEqual(kafka[0]["expires_on"], next(iter(gate.kafka_review_by(ROOT))))
         # The register records no owner or date confirmation; flipping one needs a reviewed owner decision.
-        self.assertFalse(any(e["owner_confirmed"] for e in entries))
+        self.assertEqual([e["id"] for e in entries if e["owner_confirmed"]], ["SE-015"])
         self.assertFalse(any(e.get("date_confirmed") for e in entries))
         unbounded = [e["id"] for e in entries if e.get("expiry") == gate.NONE_RECORDED]
-        self.assertEqual(unbounded, ["SE-009"])
+        self.assertEqual(unbounded, ["SE-009", "SE-015"])
         en = (ROOT / gate.DOC).read_text(encoding="utf-8")
-        self.assertIn("Open exceptions with no time bound recorded: SE-009.", en)
+        self.assertIn("Open exceptions with no time bound recorded: SE-009, SE-015.", en)
 
     def test_real_repository_copy_is_unmodified_by_check(self):
         data = gate.load(ROOT)

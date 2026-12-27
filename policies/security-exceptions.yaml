@@ -466,13 +466,12 @@ entries:
     title: Log collector hostPath
     control: Pod Security `baseline` (no `hostPath`)
     scope: "`log-collection/log-collector`"
-    status: pending owner confirmation
+    status: accepted, gate-pinned
     kind: exception
     owner: dasomel
-    owner_source: "ADR-0016; the store and sources are an owner decision, this exception is not separately confirmed"
-    owner_confirmed: false
-    expiry: pending-owner-decision
-    review_trigger: Owner review of ADR-0016. No date.
+    owner_source: "owner approval 2026-12-27 (ADR-0016, PR #868)"
+    owner_confirmed: true
+    expiry: none-recorded
     rationale: >-
       Container logs exist only as node files. Reading /var/log/pods needs no Kubernetes API credential or
       RBAC (docs/adr/0016-central-audit-log-store.md lists the alternatives).
@@ -485,8 +484,8 @@ entries:
       - docs/adr/0016-central-audit-log-store.md
     gate_source: scripts/ci/check-k8s-security-baseline.py
     summary:
-      trigger: owner review of ADR-0016
+      trigger: none recorded; the gate rejects any other hostPath
       ko:
         control: Pod Security `baseline`(`hostPath` 금지)
         scope: "`log-collection/log-collector`"
-        trigger: ADR-0016 오너 검토
+        trigger: 기록 없음. 다른 hostPath는 게이트가 거부한다
