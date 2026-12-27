@@ -83,6 +83,9 @@ commit, environment, exit code and individual skips as release evidence.
 - `tests/28` skips without `MAINT_RUN_ID`; provide a successful
   `iceberg_table_maintenance` run (manual or scheduled, D-MAINT-7). This test observes it and does not trigger maintenance.
 - `tests/30` needs `MANAGER_LAKEKEEPER_LIVE=1` after reader deployment.
+- `tests/56` applies the latency limits measured on the Vagrant lab
+  ([query latency bounds](release-verification-matrix.md#query-latency-bounds)) here too. They are
+  no evidence for Colima: record a pass or a breach with that caveat.
 - `tests/34` (PostgreSQL restore drill) skips unless `RESTORE_DRILL=1`, and cannot run on a
   single-node cluster: the restore target must avoid the control-plane node. Leave it unset here.
 - **Set `debezium.avoidControlPlane: false`, `flink.avoidControlPlane: false` (D-FLINK-NODE-1) (and `openmetadata.avoidControlPlane: false` if

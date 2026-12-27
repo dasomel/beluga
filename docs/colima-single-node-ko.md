@@ -85,6 +85,9 @@ KUBECONFIG=/tmp/beluga-kubeconfig.yaml EXPECTED_NODES=1 make test
 - `tests/28`은 `MAINT_RUN_ID`가 없으면 건너뛴다. 성공한 `iceberg_table_maintenance`
   실행(수동 또는 예약 실행, D-MAINT-7)의 ID를 지정한다. 테스트는 실행을 조회하며 유지보수를 시작하지 않는다.
 - `tests/30`은 reader 배포 후 `MANAGER_LAKEKEEPER_LIVE=1`을 지정해야 한다.
+- `tests/56`은 여기에도 Vagrant 랩에서 측정한 지연 시간 한계
+  ([쿼리 지연 시간 한계](release-verification-matrix-ko.md#쿼리-지연-시간-한계))를 적용한다. 이 값은
+  Colima에 대한 증거가 아니므로 통과나 초과를 기록할 때 이 점을 함께 적는다.
 - `tests/34`(PostgreSQL 복원 훈련)는 `RESTORE_DRILL=1` 없이는 건너뛰며, 단일 노드 클러스터에서는
   실행할 수 없다. 복원 대상이 컨트롤 플레인 노드를 피해야 하기 때문이다. 여기서는 지정하지 않는다.
 - **이 실습 환경에서는 `beluga-data` Application 값에 `debezium.avoidControlPlane: false`와 `flink.avoidControlPlane: false`(D-FLINK-NODE-1)를

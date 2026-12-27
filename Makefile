@@ -304,6 +304,8 @@ validate:
 	python3 tests/test_access_trace.py
 	@echo "Checking central audit log store render and judging fixtures (ADR-0016)..."
 	python3 tests/test_central_log_store.py
+	@echo "Checking query latency judging fixtures (Issue #23)..."
+	python3 tests/test_query_latency.py
 	@echo "Checking security control-to-evidence map (Issue #50)..."
 	python3 scripts/ci/check-control-evidence-map.py
 	python3 tests/test_control_evidence_map.py
@@ -330,6 +332,7 @@ validate:
 	@echo "Checking licence texts and source manifests of the Beluga images (Issue #777)..."
 	python3 scripts/ci/check-image-source-manifests.py
 	python3 tests/test_image_source_manifests.py
+	python3 tests/test_image_source_bundle.py
 	@echo "Checking the opt-in new-table default-deny live test structure (Issue #8, D-PII-7)..."
 	python3 tests/test_new_table_default_deny.py
 	@echo "Checking the parallel validate runner records every recipe line and reports failures..."

@@ -11,6 +11,7 @@ Run with `python3 -I`. Downloaded layers are only read in memory, never extracte
 """
 import argparse
 import hashlib
+import http.client
 import io
 import json
 import re
@@ -49,7 +50,7 @@ def fetch(url, headers=None, method="GET"):
                 return None
             if attempt == 3:
                 raise lib.ManifestError(f"{url}: expected 200 or 404, got {error.code}") from error
-        except OSError as error:
+        except (OSError, http.client.HTTPException) as error:
             if attempt == 3:
                 raise lib.ManifestError(f"{url}: request failed: {error}") from error
 

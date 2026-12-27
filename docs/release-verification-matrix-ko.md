@@ -3,9 +3,10 @@
 [English](release-verification-matrix.md) | 한국어
 
 이 문서는 릴리스 요구사항 범주별로 그것을 검증하는 점검을 연결한다. 점검마다 범위, 필요한
-환경, 통과 기준, 보관할 증거를 적는다. 이슈 #23의 첫 단계 작업이다. 검증 방법만 담고 라이브
-결과는 기록하지 않는다. 이 문서의 어떤 내용도 특정 클러스터나 커밋에서 라이브 테스트가
-통과했다는 뜻이 아니다.
+환경, 통과 기준, 보관할 증거를 적는다. 이슈 #23의 첫 단계 작업이다. 검증 방법을 담고 릴리스
+결과는 기록하지 않는다. 이 문서의 어떤 내용도 특정 클러스터나 커밋에서 릴리스가
+통과했다는 뜻이 아니다. 기록하는 라이브 수치는 지연 시간 한계의 근거인
+[쿼리 지연 시간 기준선](#쿼리-지연-시간-한계)뿐이다.
 
 ## 원천과 유지 관리
 
@@ -108,9 +109,9 @@ python3 scripts/ci/check-release-verification-matrix.py --render --lang ko  # �
    [`scripts/generate_release_qa_report.py`](../scripts/generate_release_qa_report.py)의 JSON
    입력을 채우고 그 생성기를 호출한다. 범주는 매트릭스의 `qa_category`를 쓰므로 recovery와
    upgrade는 `operations`로 들어간다. 생성기는 실패한 점검이나 빠진 범주가 있으면 `NOT READY`로
-   표시한다. 실행기는 면제나 승인을 쓰지 않는다. performance는 검증이 없으므로, 성능 점검이 생기거나
-   릴리스 책임자가 승인된 `waived` 점검을 `qa-input.json`에 추가해 생성기로 다시 렌더링하기
-   전까지 생성된 보고서는 `NOT READY`다. `scripts/release/acceptance_run.py --from-results
+   표시한다. 실행기는 면제나 승인을 쓰지 않는다. `performance` 범주는
+   `tests/56-query-latency.sh`의 쿼리 지연 시간 한계만으로 채운다. 릴리스 책임자는 승인된 `waived`
+   점검을 `qa-input.json`에 추가해 생성기로 다시 렌더링할 수 있다. `scripts/release/acceptance_run.py --from-results
    <results.json>`은 기록된 실행에서 클러스터 없이 `qa-input.json`과 `qa-report.md`를 다시 만든다.
    `results.json` 스키마 v2와 이전 v1을 읽고, 그 밖의 스키마는 거부한다. 기록이 잘못됐거나, 로그
    해시가 다르거나, 저장된 preflight meta 값으로 기록된 판정이 다시 나오지 않거나, 기록된 preflight
@@ -123,6 +124,55 @@ python3 scripts/ci/check-release-verification-matrix.py --render --lang ko  # �
 
 2~4단계는 수동이다. 태그 워크플로(release.yml)는 2~4단계를 실행하지 않고, 수행 여부도
 확인하지 않는다.
+
+## 쿼리 지연 시간 한계
+
+`tests/56-query-latency.sh`는 `beluga-analyst`로 로그인해 `https://trino.<baseDomain>`에 읽기 전용
+쿼리 네 개를 하나씩 보낸다. `SELECT 1`, `iceberg.lake.orders`의 조건 조회와 집계,
+`iceberg.gold_shop.daily_revenue`의 최근 30일이다. 워밍업 2회 뒤에 번갈아 가며 표본을 모으고,
+60초 예산 안에서 쿼리당 최대 20개다. 표본 수, 중앙값, p95(nearest rank, 표본이 20개 미만이면
+최댓값과 같다), 최댓값을 보고한다. 시간은 클라이언트에서 재며 게이트웨이, 프로토콜 페이지마다
+새로 맺는 TLS 연결, Trino의 결과 페이징을 포함한다.
+
+`min_samples`는 5다. 어떤 쿼리의 표본이 이보다 적으면 중앙값만 판정하며, 그 실행은 통과할 수 없다.
+중앙값 한계에서는 한 바퀴가 8.5초라 60초 예산으로는 워밍업 뒤에 약 5바퀴만 돌 수 있어 10에서
+낮췄다. 표본이 20개 미만이면 보고하는 p95는 최댓값이다.
+
+한계는 [`configs/query-latency-thresholds.json`](../configs/query-latency-thresholds.json)에 있다.
+이 값은 **이 Vagrant 랩 프로필의 회귀 한계이며 SLO가 아니고, 다른 하드웨어·데이터 크기·동시성에
+대한 증거가 아니다**.
+
+기준선은 2026-12-27에 Vagrant 클러스터에서 측정했다(1회차 배포 리비전 `758b354f`, 모든 Application
+Synced. 이후 회차 중 동기화된 배포 변경은 PostgreSQL 권한 하나를 회수한 #858뿐이다). 시간 예산은 1회차 50초, 나머지 60초다.
+행 수는 `lake.orders` 1002, `gold_shop.daily_revenue` 2다. 값은 `중앙값 / p95 / 최댓값`(ms)이다.
+
+| 회차 | 시작(UTC) | `trivial` | `orders_point` | `orders_aggregate` | `gold_daily_revenue` |
+|------|-----------|-----------|----------------|--------------------|----------------------|
+| 1 | 05:13:59 | 48.6 / 72.5 / 72.5 | 1111.0 / 1838.9 / 1838.9 | 1170.6 / 2044.8 / 2044.8 | 110.5 / 610.8 / 610.8 |
+| 2 | 05:15:02 | 42.2 / 73.9 / 82.1 | 1019.2 / 1525.7 / 1540.3 | 1105.2 / 1544.7 / 2437.0 | 97.0 / 145.4 / 452.3 |
+| 3 | 05:16:43 | 34.2 / 45.7 / 50.7 | 1020.1 / 1205.4 / 1279.6 | 1052.6 / 1258.6 / 1390.3 | 77.3 / 103.9 / 111.4 |
+| 4 | 05:18:19 | 38.3 / 81.6 / 105.0 | 1195.8 / 1734.7 / 1788.7 | 1299.9 / 2568.2 / 2568.2 | 100.1 / 414.5 / 414.5 |
+| 5 | 05:20:07 | 36.3 / 41.0 / 105.0 | 781.9 / 1150.9 / 1583.4 | 787.4 / 1271.3 / 1392.0 | 74.4 / 148.4 / 192.5 |
+| 6 | 05:21:34 | 26.2 / 34.5 / 40.4 | 569.5 / 693.6 / 982.2 | 607.6 / 1055.2 / 1237.6 | 56.9 / 101.1 / 144.2 |
+| 7 | 05:29:40 | 39.8 / 64.1 / 150.3 | 1018.8 / 2246.8 / 3208.1 | 1204.4 / 1676.5 / 1892.6 | 101.4 / 1158.5 / 1158.5 |
+| 8 | 05:31:05 | 36.2 / 58.3 / 69.2 | 803.6 / 1490.9 / 1986.8 | 764.0 / 1657.8 / 1710.3 | 69.0 / 195.5 / 328.4 |
+| 9 | 05:32:10 | 26.8 / 34.0 / 34.3 | 564.5 / 693.4 / 821.8 | 574.5 / 798.7 / 897.4 | 47.5 / 127.6 / 201.6 |
+
+1회차는 쿼리당 표본이 15~16개(예산 50초), 2~9회차는 19~20개다. 표본이 15개 미만인 기준선 회차는 없다. 코디네이터 파드는 1회차 몇 분 전에
+시작됐으므로 콜드 스타트는 측정하지 않았다.
+
+| 쿼리 | 회차 중앙값 / p95의 최고치 | 한계 중앙값 / p95 |
+|------|---------------------------|------------------|
+| `trivial` | 49 / 82 | 500 / 2000 |
+| `orders_point` | 1196 / 2247 | 3600 / 6800 |
+| `orders_aggregate` | 1300 / 2568 | 3900 / 7800 |
+| `gold_daily_revenue` | 111 / 1159 | 500 / 3500 |
+
+각 한계는 회차별 최고치의 3배를 100 ms 단위로 올림한 값이며, 중앙값은 500 ms, p95는 2000 ms를
+하한으로 둔다. 공유 단일 호스트에서는 몇 분 간격의 회차 사이에도 `orders` 쿼리의 중앙값이 약 2배
+차이 나므로 배수를 넓게 잡았다. 하한은 평소 수십 ms인 쿼리가 짧은 멈춤 때문에 실패하지 않게 한다.
+따라서 이 한계는 작은 회귀가 아니라 큰 회귀만 잡는다(`orders` 쿼리는 평소 중앙값의 약 3~6배, 빠른
+두 쿼리는 약 5~20배). 데이터 크기, Trino 버전, 랩 크기가 바뀌면 다시 측정해 파일을 검토한다.
 
 ## 생성된 매트릭스
 
@@ -202,7 +252,9 @@ Transformations and data contracts produce correct data and block bad data. (QA 
 
 Throughput, latency and load behaviour against stated thresholds. (QA 보고서 범주: `performance`)
 
-공백 (검증 없음): No load, latency or throughput test with a pass threshold exists. scripts/generate_sizing_report.py --check (in make validate) checks declared requests/limits per profile, which is capacity declaration, not measured performance.
+| ID | 범위 | 환경 | 릴리스 필수 | 실행 주체 | 요구사항 | 통과 기준 | 증거 |
+|---|---|---|---|---|---|---|---|
+| `tests/56-query-latency.sh` | integration | live | 예 | run-all.sh, make test | Issue #23 read-only: the latency of four Trino SELECTs as beluga-analyst through the gateway (trivial, point filter and aggregate on iceberg.lake.orders, gold_shop.daily_revenue) stays within the per-query median and p95 limits of configs/query-latency-thresholds.json, a regression bound for the Vagrant lab profile. 참고: Sequential queries, about one minute; not a load or throughput test, not an SLO, and no evidence for other hardware or data sizes. Judging is covered offline by tests/test_query_latency.py in make validate. | exit 0; exit 1 when a query fails or a median or p95 exceeds its limit; exit 2 when it cannot measure (no login, unusable thresholds file, empty table, or fewer than min_samples samples within the time budget and no limit exceeded). Warm-up runs are excluded; there is no skip. | stdout JSON with row counts and, per query, sample count, median, p95, max, limits and status. |
 
 ### 범주: `operations`
 
@@ -248,7 +300,6 @@ A release can be upgraded onto, and rolled back from, a running installation. (Q
 
 | 범주 | 사유 |
 |---|---|
-| `performance` | No load, latency or throughput test with a pass threshold exists. scripts/generate_sizing_report.py --check (in make validate) checks declared requests/limits per profile, which is capacity declaration, not measured performance. |
 | `upgrade` | No automated upgrade or rollback test exists. make release-preflight proves the cluster has no unauthorized drift before promotion (deployed SHA) and after sync (release SHA), but it does not exercise an upgrade path or a rollback. |
 <!-- END GENERATED MATRIX -->
 
@@ -256,12 +307,12 @@ A release can be upgraded onto, and rolled back from, a running installation. (Q
 
 | 기준 | 상태 | 근거 |
 |------|------|------|
-| 모든 릴리스 필수 요구사항에 검증 방법이 있다 | 부분 충족 | 모든 번호 테스트와 릴리스 게이트를 범주에 연결했고, 게이트가 완전성을 강제한다. 범주 단위라 요구사항별 목록은 아니다. `performance`와 `upgrade`는 검증 방법이 없다(공백으로 기록). |
-| 테스트 범위와 통과/실패 임계값을 문서화했다 | 부분 충족 | 모든 항목에 범위, 환경, 통과 기준이 있다. 임계값은 스크립트가 정의한 경우에만 적었다(예: RPO, 시계 오차, WAL 바이트). 성능 임계값은 없다. |
+| 모든 릴리스 필수 요구사항에 검증 방법이 있다 | 부분 충족 | 모든 번호 테스트와 릴리스 게이트를 범주에 연결했고, 게이트가 완전성을 강제한다. 범주 단위라 요구사항별 목록은 아니다. `upgrade`는 검증 방법이 없다(공백으로 기록). `performance`는 단일 클라이언트의 쿼리 지연 시간 한계만 있다. |
+| 테스트 범위와 통과/실패 임계값을 문서화했다 | 부분 충족 | 모든 항목에 범위, 환경, 통과 기준이 있다. 임계값은 스크립트가 정의한 경우에만 적었다(예: RPO, 시계 오차, WAL 바이트). 성능은 Vagrant 랩 프로필의 쿼리 지연 시간 한계만 있고, 부하나 처리량 임계값은 없다. |
 | 치명적 실패가 릴리스 준비를 막는다 | 부분 충족 | release.yml에서 `make lint`/`make validate`/SAST가 태그 릴리스를 막는다. `make release-preflight`와 `run-all.sh`는 fail-closed다. 실패가 있으면 QA 보고서는 `NOT READY`다. 라이브 단계는 수동이고, 태그 릴리스가 그 증거를 기다리게 하는 장치는 없다. |
 | 테스트 결과와 증거를 깨끗한 환경에서 재현할 수 있다 | 미충족 | 클린 설치 수용 리허설도, 깨끗한 환경에서 실행한 기록도 없다. |
-| 릴리스 수용 보고서를 자동 생성할 수 있다 | 부분 충족 | `make acceptance-report`가 run-all 항목을 실행하고, 테스트별 로그를 sha256과 함께 기록하고, QA 생성기 입력을 쓰고, 기존 생성기로 보고서를 렌더링한다(오프라인 단위 테스트). 이 문서는 라이브 실행을 기록하지 않으며, 생성된 보고서를 릴리스 증거로 보관하지도 않는다. 성능 검증이 없으므로 성능 점검이 생기거나 릴리스 책임자가 승인된 면제를 추가하기 전까지 생성된 보고서는 `NOT READY`다. |
+| 릴리스 수용 보고서를 자동 생성할 수 있다 | 부분 충족 | `make acceptance-report`가 run-all 항목을 실행하고, 테스트별 로그를 sha256과 함께 기록하고, QA 생성기 입력을 쓰고, 기존 생성기로 보고서를 렌더링한다(오프라인 단위 테스트). 이 문서는 라이브 실행을 기록하지 않으며, 생성된 보고서를 릴리스 증거로 보관하지도 않는다. |
 
-이번 단계에서 하지 않은 일: 성능 테스트, 업그레이드/롤백 테스트, 테스트 보고서를 릴리스
-산출물로 보관하는 일, 라이브 결과 기록. 이 변경은 라이브 결과를 기록하지 않는다.
+이번 단계에서 하지 않은 일: 부하·처리량 테스트, 업그레이드/롤백 테스트, 테스트 보고서를 릴리스
+산출물로 보관하는 일, 릴리스 결과 기록.
 인수 실행기(`make acceptance-report`)는 첫 단계 이후에 추가됐다. 이 문서는 그 라이브 결과를 기록하지 않는다.

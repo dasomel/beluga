@@ -66,6 +66,7 @@ bash "${SCRIPT_DIR}/52-ca-trust-freshness.sh"
 bash "${SCRIPT_DIR}/53-manager-quality-reader.sh"
 bash "${SCRIPT_DIR}/54-access-trace-live.sh"
 bash "${SCRIPT_DIR}/55-central-log-store.sh"
+bash "${SCRIPT_DIR}/56-query-latency.sh"
 
 
 log_success "=========================================================="

@@ -11,6 +11,13 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ## [Unreleased]
 
+### Added
+
+- **analytics:** `tests/56-query-latency.sh` bounds the latency of four read-only Trino queries made as `beluga-analyst`
+  through the gateway (median and p95 per query, `configs/query-latency-thresholds.json`), and is release-critical in the
+  `performance` category of the release verification matrix, which was a gap until now (Refs #23). The limits come from nine runs on the Vagrant
+  lab. They are a regression bound for that profile, not an SLO, and say nothing about other hardware.
+
 ### Security
 
 - **observability:** audit-relevant logs now have a central store (Refs #9, #35, #44, ADR-0016): VictoriaLogs v1.57.0
@@ -19,6 +26,10 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   Keycloak now logs successful events at `info`, so it restarts once on sync. New test `tests/55-central-log-store.sh`,
   six alerts, security exception SE-015 (read-only `hostPath`). No separate failure domain and no Object Lock: the
   records are not tamper-resistant. Not yet verified live.
+- **Sources of the distribution packages are hosted next to the images** (Refs #777). A new workflow downloads them,
+  verifies checksums and pushes one bundle per image to GHCR as `source-sha256-<image digest>`: every GPL/LGPL/AGPL
+  package of Debezium Connect, and all listed source packages of the Flink and dbt images. Jars, the Java runtime and
+  Python wheels are not covered, and this is not a written source offer (docs/image-sources.md).
 - **The release preflight checks certificates, and invalid certificates have negative tests** (Refs #47).
   `make release-preflight` now fails on a cert-manager Certificate that is not Ready, expired or within 7 days of expiry
   (the `CertificateExpiringSoon` window), on a missing required certificate, and on a `tests/52` CA trust finding. The

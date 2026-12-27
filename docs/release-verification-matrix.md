@@ -4,8 +4,9 @@ English | [한국어](release-verification-matrix-ko.md)
 
 This document maps each release requirement category to the checks that verify it. For each
 check it gives the scope, the environment it needs, the pass criterion and the evidence to keep.
-It is a first slice of Issue #23. It lists verification methods only and does not record live
-results: nothing here says that a live test passed on any cluster or commit.
+It is a first slice of Issue #23. It lists verification methods and does not record release
+results: nothing here says that a release passed on any cluster or commit. The only recorded live
+numbers are the [query latency baseline](#query-latency-bounds) that the latency limits come from.
 
 ## Source and maintenance
 
@@ -114,9 +115,9 @@ block PR merge, but release.yml does not re-run them, so they are not release-cr
    [`scripts/generate_release_qa_report.py`](../scripts/generate_release_qa_report.py) and calls
    that generator. Categories come from the matrix `qa_category`, so recovery and upgrade go under
    `operations`. The generator marks the report `NOT READY` on any failed check or a missing
-   category. The runner never writes waivers or approvals. Performance has no verification, so
-   the generated report stays `NOT READY` until a performance check exists or the release owner
-   adds an approved `waived` check to `qa-input.json` and re-renders the report with the generator.
+   category. The runner never writes waivers or approvals. The `performance` category is covered
+   only by the query latency bounds of `tests/56-query-latency.sh`. The release owner can add an
+   approved `waived` check to `qa-input.json` and re-render the report with the generator.
    `scripts/release/acceptance_run.py --from-results <results.json>` rebuilds `qa-input.json` and
    `qa-report.md` from a recorded run, with no cluster. It reads `results.json` schema v2 and the
    older v1, and rejects any other schema. It exits 2 if the record is malformed, if a log hash
@@ -131,6 +132,60 @@ block PR merge, but release.yml does not re-run them, so they are not release-cr
 
 Steps 2 to 4 are manual. The tag workflow (release.yml) does not run steps 2 to 4 and does not
 check that they were done.
+
+## Query latency bounds
+
+`tests/56-query-latency.sh` logs in as `beluga-analyst` and sends four read-only queries to
+`https://trino.<baseDomain>`, one at a time: `SELECT 1`, a point filter and an aggregate on
+`iceberg.lake.orders`, and the last 30 days of `iceberg.gold_shop.daily_revenue`. After 2 warm-up
+rounds it samples them round-robin, up to 20 samples per query within a 60 s budget. It reports
+count, median, p95 (nearest rank; with fewer than 20 samples this is the maximum) and max. Times are
+measured at the client and include the gateway, a new TLS connection per protocol page and Trino's
+result paging.
+
+`min_samples` is 5: with fewer samples of a query only its median is judged, and the run cannot pass.
+It was lowered from 10 because at the median limits one round takes 8.5 s, so the 60 s budget gives
+about 5 rounds after warm-up. With fewer than 20 samples the reported p95 is the maximum.
+
+The limits are in [`configs/query-latency-thresholds.json`](../configs/query-latency-thresholds.json).
+They are a **regression bound for this Vagrant lab profile, not an SLO, and not evidence for other
+hardware, data sizes or concurrency**.
+
+Baseline, measured on 2026-12-27 on the Vagrant cluster (deployed revision `758b354f` at run 1,
+all Applications Synced; the only deployed change synced during the later runs revoked one PostgreSQL
+grant, #858). Run 1 used a 50 s time budget, the others 60 s. Row counts: `lake.orders` 1002,
+`gold_shop.daily_revenue` 2. Values are `median / p95 / max` in ms.
+
+| Run | Start (UTC) | `trivial` | `orders_point` | `orders_aggregate` | `gold_daily_revenue` |
+|-----|-------------|-----------|----------------|--------------------|----------------------|
+| 1 | 05:13:59 | 48.6 / 72.5 / 72.5 | 1111.0 / 1838.9 / 1838.9 | 1170.6 / 2044.8 / 2044.8 | 110.5 / 610.8 / 610.8 |
+| 2 | 05:15:02 | 42.2 / 73.9 / 82.1 | 1019.2 / 1525.7 / 1540.3 | 1105.2 / 1544.7 / 2437.0 | 97.0 / 145.4 / 452.3 |
+| 3 | 05:16:43 | 34.2 / 45.7 / 50.7 | 1020.1 / 1205.4 / 1279.6 | 1052.6 / 1258.6 / 1390.3 | 77.3 / 103.9 / 111.4 |
+| 4 | 05:18:19 | 38.3 / 81.6 / 105.0 | 1195.8 / 1734.7 / 1788.7 | 1299.9 / 2568.2 / 2568.2 | 100.1 / 414.5 / 414.5 |
+| 5 | 05:20:07 | 36.3 / 41.0 / 105.0 | 781.9 / 1150.9 / 1583.4 | 787.4 / 1271.3 / 1392.0 | 74.4 / 148.4 / 192.5 |
+| 6 | 05:21:34 | 26.2 / 34.5 / 40.4 | 569.5 / 693.6 / 982.2 | 607.6 / 1055.2 / 1237.6 | 56.9 / 101.1 / 144.2 |
+| 7 | 05:29:40 | 39.8 / 64.1 / 150.3 | 1018.8 / 2246.8 / 3208.1 | 1204.4 / 1676.5 / 1892.6 | 101.4 / 1158.5 / 1158.5 |
+| 8 | 05:31:05 | 36.2 / 58.3 / 69.2 | 803.6 / 1490.9 / 1986.8 | 764.0 / 1657.8 / 1710.3 | 69.0 / 195.5 / 328.4 |
+| 9 | 05:32:10 | 26.8 / 34.0 / 34.3 | 564.5 / 693.4 / 821.8 | 574.5 / 798.7 / 897.4 | 47.5 / 127.6 / 201.6 |
+
+Run 1 has 15-16 samples per query (50 s budget); runs 2-9 have 19-20. No baseline run had fewer than
+15 samples. The coordinator pod had
+started a few minutes before run 1, so a cold start is not measured.
+
+| Query | Highest run median / p95 | Limit median / p95 |
+|-------|--------------------------|--------------------|
+| `trivial` | 49 / 82 | 500 / 2000 |
+| `orders_point` | 1196 / 2247 | 3600 / 6800 |
+| `orders_aggregate` | 1300 / 2568 | 3900 / 7800 |
+| `gold_daily_revenue` | 111 / 1159 | 500 / 3500 |
+
+Each limit is 3 times the highest per-run value, rounded up to 100 ms, with a floor of 500 ms for a
+median and 2000 ms for a p95. The factor is wide because the medians of the `orders` queries already
+differ by about 2 times between runs a few minutes apart on this shared single host. The floors keep
+a short pause from failing a query that normally takes tens of milliseconds. The bound therefore
+catches only a gross regression (about 3 to 6 times a typical median for the `orders` queries, and
+about 5 to 20 times for the two fast ones), not a small one. Measure again and review the file when the
+data size, the Trino version or the lab sizing changes.
 
 ## Generated matrix
 
@@ -207,7 +262,9 @@ Transformations and data contracts produce correct data and block bad data. (QA 
 
 Throughput, latency and load behaviour against stated thresholds. (QA report category: `performance`)
 
-Gaps (no verification): No load, latency or throughput test with a pass threshold exists. scripts/generate_sizing_report.py --check (in make validate) checks declared requests/limits per profile, which is capacity declaration, not measured performance.
+| ID | Scope | Environment | Release-critical | Invoked by | Requirement | Pass criterion | Evidence |
+|---|---|---|---|---|---|---|---|
+| `tests/56-query-latency.sh` | integration | live | yes | run-all.sh, make test | Issue #23 read-only: the latency of four Trino SELECTs as beluga-analyst through the gateway (trivial, point filter and aggregate on iceberg.lake.orders, gold_shop.daily_revenue) stays within the per-query median and p95 limits of configs/query-latency-thresholds.json, a regression bound for the Vagrant lab profile. Note: Sequential queries, about one minute; not a load or throughput test, not an SLO, and no evidence for other hardware or data sizes. Judging is covered offline by tests/test_query_latency.py in make validate. | exit 0; exit 1 when a query fails or a median or p95 exceeds its limit; exit 2 when it cannot measure (no login, unusable thresholds file, empty table, or fewer than min_samples samples within the time budget and no limit exceeded). Warm-up runs are excluded; there is no skip. | stdout JSON with row counts and, per query, sample count, median, p95, max, limits and status. |
 
 ### Category: `operations`
 
@@ -253,7 +310,6 @@ Gaps (no verification): No automated upgrade or rollback test exists. make relea
 
 | Category | Reason |
 |---|---|
-| `performance` | No load, latency or throughput test with a pass threshold exists. scripts/generate_sizing_report.py --check (in make validate) checks declared requests/limits per profile, which is capacity declaration, not measured performance. |
 | `upgrade` | No automated upgrade or rollback test exists. make release-preflight proves the cluster has no unauthorized drift before promotion (deployed SHA) and after sync (release SHA), but it does not exercise an upgrade path or a rollback. |
 <!-- END GENERATED MATRIX -->
 
@@ -261,13 +317,13 @@ Gaps (no verification): No automated upgrade or rollback test exists. make relea
 
 | Criterion | Status | Basis |
 |-----------|--------|-------|
-| Every release-critical requirement has a verification method | Partial | Every numbered test and the release gates are mapped to a category, and the gate enforces completeness. The categories are coarse, not a requirement-by-requirement list. `performance` and `upgrade` have no verification method (recorded as gaps). |
-| Test scope and pass/fail thresholds are documented | Partial | Every entry has a scope, environment and pass criterion. Thresholds are listed only where a script defines one (for example RPO, clock skew, WAL bytes). No performance thresholds exist. |
+| Every release-critical requirement has a verification method | Partial | Every numbered test and the release gates are mapped to a category, and the gate enforces completeness. The categories are coarse, not a requirement-by-requirement list. `upgrade` has no verification method (recorded as a gap). `performance` has only a single-client query latency bound. |
+| Test scope and pass/fail thresholds are documented | Partial | Every entry has a scope, environment and pass criterion. Thresholds are listed only where a script defines one (for example RPO, clock skew, WAL bytes). Performance has only the query latency limits of the Vagrant lab profile; there are no load or throughput thresholds. |
 | Critical failures block release readiness | Partial | `make lint`/`make validate`/SAST block the tag release in release.yml. `make release-preflight` and `run-all.sh` fail closed. The QA report is `NOT READY` on a failure. The live steps are manual, and nothing makes the tag release wait for their evidence. |
 | Test results and evidence can be reproduced from a clean environment | Not met | No clean-install acceptance rehearsal and no recorded clean-environment run exist. |
-| A release acceptance report can be generated automatically | Partial | `make acceptance-report` runs the run-all entries, records per-test logs with sha256, writes the QA generator input and renders the report with the existing generator (offline unit tests). This document records no live run, and no generated report is kept as release evidence. With no performance verification, a generated report is `NOT READY` until a performance check exists or the release owner adds an approved waiver. |
+| A release acceptance report can be generated automatically | Partial | `make acceptance-report` runs the run-all entries, records per-test logs with sha256, writes the QA generator input and renders the report with the existing generator (offline unit tests). This document records no live run, and no generated report is kept as release evidence. |
 
-Also not done in this slice: performance tests, upgrade/rollback tests, keeping test reports as
-release artifacts, and recording live results. This change records no live results.
+Also not done in this slice: load and throughput tests, upgrade/rollback tests, keeping test reports as
+release artifacts, and recording release results.
 The acceptance runner (`make acceptance-report`) was added after the first slice. This document
 does not record its live results.
