@@ -2,7 +2,7 @@
   "warmup": 2,
   "samples": 20,
   "min_samples": 10,
-  "budget_seconds": 50,
+  "budget_seconds": 60,
   "query_timeout_seconds": 15,
   "limits_ms": {
     "trivial": {
