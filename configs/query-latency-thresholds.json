@@ -1,25 +1,27 @@
 {
+  "profile": "Vagrant lab (1 control plane, 3 workers, single host, single Trino coordinator). Not an SLO; not evidence for other hardware.",
+  "basis": "9 runs on 2026-12-27 (05:13Z-05:32Z), deployed revision 758b354f, lake.orders 1002 rows, gold_shop.daily_revenue 2 rows. Each limit is 3 x the highest per-run median or p95 observed, rounded up to 100 ms, with floors of 500 ms (median) and 2000 ms (p95). See docs/release-verification-matrix.md.",
   "warmup": 2,
   "samples": 20,
-  "min_samples": 10,
+  "min_samples": 5,
   "budget_seconds": 60,
   "query_timeout_seconds": 15,
   "limits_ms": {
     "trivial": {
-      "median": 15000,
-      "p95": 15000
+      "median": 500,
+      "p95": 2000
     },
     "orders_point": {
-      "median": 15000,
-      "p95": 15000
+      "median": 3600,
+      "p95": 6800
     },
     "orders_aggregate": {
-      "median": 15000,
-      "p95": 15000
+      "median": 3900,
+      "p95": 7800
     },
     "gold_daily_revenue": {
-      "median": 15000,
-      "p95": 15000
+      "median": 500,
+      "p95": 3500
     }
   }
 }

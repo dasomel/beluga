@@ -11,6 +11,13 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ## [Unreleased]
 
+### Added
+
+- **analytics:** `tests/56-query-latency.sh` bounds the latency of four read-only Trino queries made as `beluga-analyst`
+  through the gateway (median and p95 per query, `configs/query-latency-thresholds.json`), and is release-critical in the
+  new `performance` category of the release verification matrix (Refs #23). The limits come from nine runs on the Vagrant
+  lab. They are a regression bound for that profile, not an SLO, and say nothing about other hardware.
+
 ### Security
 
 - **The release preflight checks certificates, and invalid certificates have negative tests** (Refs #47).
