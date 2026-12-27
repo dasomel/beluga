@@ -1,0 +1,186 @@
+# #777: host the sources of the distribution packages in the Beluga images on GHCR, next to the images.
+# Pull requests only run offline checks. See docs/image-sources.md.
+name: Image Source Mirror
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/image-sources/**'
+      - 'images/debezium-connect/licenses/SOURCES.tsv'
+      - 'scripts/ci/image_source_bundle.py'
+      - 'scripts/ci/image_source_manifests.py'
+      - 'scripts/generate_image_source_manifests.py'
+      - '.github/workflows/image-source-mirror.yml'
+  pull_request:
+    paths:
+      - 'docs/image-sources/**'
+      - 'images/debezium-connect/licenses/SOURCES.tsv'
+      - 'scripts/ci/image_source_bundle.py'
+      - 'scripts/ci/image_source_manifests.py'
+      - 'scripts/generate_image_source_manifests.py'
+      - '.github/workflows/image-source-mirror.yml'
+  workflow_dispatch:
+
+concurrency:
+  # 워크플로 수준의 대기열은 대기 실행을 하나만 남기므로, push마다 별도 그룹으로 둔다. 게시 직렬화는 publish 잡에서 한다.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify source lists (offline)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      debezium-connect: ${{ steps.digests.outputs.debezium-connect }}
+      flink: ${{ steps.digests.outputs.flink }}
+      dbt: ${{ steps.digests.outputs.dbt }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          # D-CI-EGRESS-1: allow-list derived statically from this job's steps (docs/security-gates.md G25).
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the source selection of each image
+        id: digests
+        run: |
+          python3 -I scripts/ci/check-image-source-manifests.py
+          for image in debezium-connect flink dbt; do
+            python3 -I scripts/ci/image_source_bundle.py select --image "$image"
+            digest=$(python3 -I scripts/ci/image_source_bundle.py digest --image "$image")
+            echo "${image}=${digest}" >> "$GITHUB_OUTPUT"
+          done
+
+  build:
+    name: Build ${{ matrix.image }} sources
+    needs: verify
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      # snapshot.debian.org and Launchpad are shared services: one image at a time.
+      max-parallel: 1
+      matrix:
+        image: [debezium-connect, flink, dbt]
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          # D-CI-EGRESS-1: allow-list derived statically from this job's steps (docs/security-gates.md G25).
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            api.launchpad.net:443
+            distfiles.alpinelinux.org:443
+            ghcr.io:443
+            github.com:443
+            launchpad.net:443
+            launchpadlibrarian.net:443
+            pkg-containers.githubusercontent.com:443
+            raw.githubusercontent.com:443
+            snapshot.debian.org:443
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The bundle is tagged with the image digest, so the list must be that image's.
+      - name: Compare the source list with the pinned image
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: python3 -I scripts/ci/image_source_bundle.py check-image --image "$IMAGE"
+
+      - name: Download, verify and bundle the sources
+        env:
+          IMAGE: ${{ matrix.image }}
+          # Only for the aports file listing on api.github.com (unauthenticated calls are rate limited).
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I scripts/ci/image_source_bundle.py build --image "$IMAGE" --out "$RUNNER_TEMP/sources"
+          cd "$RUNNER_TEMP/sources"
+          sha256sum "${IMAGE}-sources.tar" > "${IMAGE}-sources.tar.sha256"
+
+      - name: Upload the bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-source-${{ matrix.image }}
+          path: |
+            ${{ runner.temp }}/sources/${{ matrix.image }}-sources.tar
+            ${{ runner.temp }}/sources/${{ matrix.image }}-sources.tar.sha256
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish ${{ matrix.image }} sources to GHCR
+    needs: [verify, build]
+    # 리뷰 게이트를 거친 main만 게시한다(workflow_dispatch로 임의 브랜치 게시 금지).
+    # 한 이미지의 build가 실패해도 나머지는 게시한다. 실패한 이미지는 artifact가 없어 여기서 실패한다.
+    if: ${{ !cancelled() && needs.verify.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [debezium-connect, flink, dbt]
+    # One run at a time per tag (image and image digest): two runs cannot race on it, and a later pin has its
+    # own group, so it cannot cancel the pending run of this one.
+    concurrency:
+      group: image-source-${{ matrix.image }}-${{ needs.verify.outputs[matrix.image] }}
+      cancel-in-progress: false
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          # D-CI-EGRESS-1: allow-list derived statically from this job's steps (docs/security-gates.md G25).
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            ghcr.io:443
+            github.com:443
+            pkg-containers.githubusercontent.com:443
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-source-${{ matrix.image }}
+          path: ${{ runner.temp }}/sources
+
+      - name: Verify the bundle checksum
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: cd "$RUNNER_TEMP/sources" && sha256sum -c "${IMAGE}-sources.tar.sha256"
+
+      - name: Publish the bundle
+        env:
+          IMAGE: ${{ matrix.image }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          result=$(python3 -I scripts/ci/image_source_bundle.py publish --image "$IMAGE" --out "$RUNNER_TEMP/sources")
+          echo "$result"
+          echo "- ${result}" >> "$GITHUB_STEP_SUMMARY"

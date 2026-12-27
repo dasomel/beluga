@@ -13,6 +13,10 @@
 
 ### Security
 
+- **배포판 패키지의 소스를 이미지 옆에 올린다**(Refs #777). 새 워크플로가 소스를 내려받아 체크섬을 검증하고 이미지마다
+  번들 하나를 GHCR에 `source-sha256-<이미지 digest>`로 올린다. Debezium Connect는 GPL/LGPL/AGPL 패키지 전부, Flink와 dbt
+  이미지는 목록의 모든 소스 패키지다. jar, Java 런타임, Python wheel은 포함하지 않으며 서면 소스 제공 확약이 아니다
+  (docs/image-sources-ko.md).
 - **릴리스 사전 점검이 인증서를 검사하고, 잘못된 인증서의 거부 테스트를 추가했다**(Refs #47). `make release-preflight`는 이제
   cert-manager Certificate가 Ready가 아니거나, 만료됐거나, 만료 7일(`CertificateExpiringSoon` 창) 이내이거나, 필수 인증서가
   없거나, `tests/52` CA 신뢰 검사에 걸리면 실패한다. 오프라인 `tests/test_tls_rejection.py`는 curl, 저장소의 Python

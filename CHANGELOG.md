@@ -13,6 +13,10 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Security
 
+- **Sources of the distribution packages are hosted next to the images** (Refs #777). A new workflow downloads them,
+  verifies checksums and pushes one bundle per image to GHCR as `source-sha256-<image digest>`: every GPL/LGPL/AGPL
+  package of Debezium Connect, and all listed source packages of the Flink and dbt images. Jars, the Java runtime and
+  Python wheels are not covered, and this is not a written source offer (docs/image-sources.md).
 - **The release preflight checks certificates, and invalid certificates have negative tests** (Refs #47).
   `make release-preflight` now fails on a cert-manager Certificate that is not Ready, expired or within 7 days of expiry
   (the `CertificateExpiringSoon` window), on a missing required certificate, and on a `tests/52` CA trust finding. The
