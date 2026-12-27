@@ -40,7 +40,7 @@ commit are recorded on #757. An in-place upgrade of an existing cluster was not 
 
 - The Airflow container needs more memory than before (limit 3072Mi; measured 1.83 GiB idle on the first pod and about 1.5 GiB on the later pod, 2.39 GiB peak); the cause of the
   growth is not proven and the request (1024Mi) is below real use, so it can be evicted first under node memory pressure.
-- `master-1` uses more memory than its allocatable (about 111 to 116% on 2026-12-28), and `k3s-server` alone uses more than the
+- `master-1` uses more memory than its allocatable (about 111 to 123% on 2026-12-28), and `k3s-server` alone uses more than the
   1536 MiB reserved for it.
 - Kafka has no TLS or authentication inside the cluster (#6), and the topics have one replica.
 - The etcd snapshots stay on the disk of `master-1`; restoring one was not tested (ADR-0017).
