@@ -13,6 +13,8 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Security
 
+- **lake:** the one-time cleanup of the old `beluga_analyst`/`beluga_engineer` PostgreSQL roles is gone from `db-roles.sql`
+  (#558, D-PGEPI-4): no live cluster has them. Privileges do not change.
 - **analytics:** Superset no longer installs `orjson` 3.13.0 next to the `trino` client (#780, D-DBT-20). The four open
   advisories have no fixed release; the client uses the standard `json` module instead. Superset restarts once on sync.
 - **orch:** the dbt image and the dbt CI environment no longer install `orjson` (#780, D-DBT-20): 3.13.0 has four open

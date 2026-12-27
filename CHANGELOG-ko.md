@@ -13,6 +13,8 @@
 
 ### Security
 
+- **lake:** `db-roles.sql`에서 옛 PostgreSQL 롤 `beluga_analyst`/`beluga_engineer`를 지우던 일회성 정리 블록을 제거했다
+  (#558, D-PGEPI-4). 이 롤이 있는 라이브 클러스터가 없다. 권한은 바뀌지 않는다.
 - **analytics:** Superset이 `trino` 클라이언트와 함께 `orjson` 3.13.0을 더 이상 설치하지 않는다(#780, D-DBT-20). 열린 권고
   4건에 수정 버전이 없으며, 클라이언트는 표준 `json` 모듈을 쓴다. 동기화 때 Superset이 한 번 재시작된다.
 - **orch:** dbt 이미지와 dbt CI 환경에서 `orjson`을 더 이상 설치하지 않는다(#780, D-DBT-20). 3.13.0에 치명적 1건

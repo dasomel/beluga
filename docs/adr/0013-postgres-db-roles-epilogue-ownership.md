@@ -89,6 +89,8 @@ Cost: one grant outside `policies/`. Escape hatch: that follow-up.
 
 ### D-PGEPI-3: The hand-maintained parts are pinned
 
+The E2 parts of this decision ended with D-PGEPI-4 on 2026-12-27.
+
 `tests/14-policy-compiler-seam.sh` (`verify_postgres_epilogue_pin`) requires that the prelude
 is exactly `\set ON_ERROR_STOP on`; that the epilogue, outside its DO block, is exactly the
 two E1 statements in order; and that there is exactly one epilogue DO block (E2) whose
@@ -104,11 +106,17 @@ alias guard now looks for the cleanup section by its own marker (`-- E2. Task 18
 "`-- 6. CONNECT`" section and skip checking everything after it.
 Cost: changing E1 or E2 means editing this test with an ADR update. Escape hatch: that update.
 
-### D-PGEPI-4: The legacy cleanup stays until live clusters are verified clean
+### D-PGEPI-4: The legacy cleanup stays until live clusters are verified clean (done, 2026-12-27)
 
 Epilogue E2 (formerly section 6) is kept as is. Remove it in a separate change once every live
 cluster shows no `beluga_analyst`/`beluga_engineer` role (runbook §7-1). The removal also
 updates the D-PGEPI-3 pin.
+
+Done on 2026-12-27 (#558): the only live cluster (Vagrant) has neither role in `pg_roles`, and the Kakao cluster no
+longer exists. E2 is removed. Test 14 now pins the epilogue as the two E1 statements only, so any DO block fails, and
+rejects the legacy role names anywhere in the SQL code. No privilege changes: the block did nothing on a clean cluster.
+Cost: a cluster restored from a backup taken before Task 18 would keep the old roles. Escape hatch: run the block from
+this file's history once (`git show e0efb272:gitops/charts/beluga-data/files/db-roles.sql`).
 
 ## Equivalence (no privilege change)
 
@@ -154,9 +162,8 @@ Live proof is still outstanding: runbook §7 snapshots before and after the sync
 ## Consequences
 
 - Every login, membership and `CONNECT` for human PostgreSQL access is now in `policies/` and in
-  the Manager policy projection. The hand-maintained remainder is two pinned grants and one
-  cleanup block.
+  the Manager policy projection. The hand-maintained remainder is two pinned grants
+  (plus one cleanup block until 2026-12-27, D-PGEPI-4).
 - Adding a new D20 login is a `logins.yaml` change, and the matching pg_hba line in
   `02-cnpg.yaml` must still be added by hand. It is not generated.
-- Open follow-ups: the least-privilege review of `admins`' database `CREATE` (D-PGEPI-2), and
-  removing E2 after the live clusters are verified clean (D-PGEPI-4).
+- Open follow-ups: the least-privilege review of `admins`' database `CREATE` (D-PGEPI-2).
