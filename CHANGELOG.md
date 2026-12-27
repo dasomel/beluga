@@ -143,6 +143,10 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Changed
 
+- **deps:** Manager web moves to `@xyflow/react` 13.1.0 (with `@xyflow/system` 1.0.2) and `lucide-react` 1.91.0; test and
+  type packages to `jsdom` 31.2.0 and `@types/node` 26.6.12; the `datagokr` tool to `rustls` 0.23.49. Every changed package
+  was published at least 14 days earlier. The deployed web image does not change until it is pinned again. `jsdom` also
+  brings `undici` 8.14.1 (test only), an upstream [security release](https://github.com/nodejs/undici/releases/tag/v8.14.1).
 - **orch:** Airflow no longer starts the triggerer by default (`airflow.triggererEnabled: false`). No shipped DAG uses a
   deferrable operator, and its two processes held about 480 MiB of a container that uses more than twice its memory
   request. `make validate` fails if a DAG defers while it is off. The Airflow UI now
