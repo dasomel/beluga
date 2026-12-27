@@ -88,9 +88,9 @@
 |---|---|---|
 | 모든 프로덕션 TLS 엔드포인트의 인벤토리 | **부분** | cert-manager Certificate의 정적 인벤토리는 있으나 저장되지 않음([`development.md:149-206`](development.md#L149-L206)); 소유자/목적 필드 없음; CNPG, Strimzi, k3s, Cilium 인증서는 미포함; "프로덕션 프로파일"은 아직 정의되지 않음(환경 프로파일 문서 참조) |
 | 갱신이 자동 또는 반복 가능하며 만료 전 테스트됨 | **부분** | cert-manager는 설계상 자동 갱신 [S1]; 갱신이 실행된 적 없고 강제 갱신 테스트도 없음 |
-| 만료 알림이 실행 가능 | **부분 (차트에 규칙 추가, 2026-12-08)** | cert-manager 메트릭 기반 vmalert 규칙 3개(3.1, D-ALERT-35). 아직 라이브 아님: 머지 후 `beluga-platform` ArgoCD 동기화 때 적재됨; 테스트 인증서로 알림을 발생시킨 적 없음; cert-manager 밖 인증서(C4-C7)와 preflight/릴리스 점검은 미포함 |
+| 만료 알림이 실행 가능 | **부분 (차트에 규칙 추가, 2026-12-08)** | cert-manager 메트릭 기반 vmalert 규칙 3개(3.1, D-ALERT-35). 아직 라이브 아님: 머지 후 `beluga-platform` ArgoCD 동기화 때 적재됨; 테스트 인증서로 알림을 발생시킨 적 없음; cert-manager 밖 인증서(C4-C7)는 미포함; 릴리스 사전 점검이 cert-manager 인증서를 검사함(3.3, 2026-12-27) |
 | 매니페스트 수동 편집 없는 회전 | **부분(CA)** | 리프 회전은 매니페스트 편집 불필요. CA 신뢰 배포는 단일 CA로 덮어쓰는 1회성 Sync 훅 Job이라 CA 키 회전에 중첩 구간이 없음(분석이며 테스트하지 않음) |
-| 잘못된/만료 인증서가 fail closed | **부분** | 신뢰되지 않는 CA 거부는 라이브 테스트됨(`tests/10`); 만료 및 호스트명 불일치 사례는 테스트 없음 |
+| 잘못된/만료 인증서가 fail closed | **부분** | 신뢰되지 않는 CA 거부는 라이브 테스트됨(`tests/10`); 만료, 호스트명 불일치, 신뢰하지 않는 CA 거부는 저장소 자체 클라이언트에 대해 오프라인으로 테스트됨(3.3); 서드파티 컴포넌트는 아님 |
 | 보안 프로파일 검증이 신뢰 체인 배포를 확인 | **미충족** | 인벤토리 게이트는 발급자/호스트를 정적으로만 비교; ConfigMap 내용이나 체인의 라이브 점검 없음 |
 
 ### 3.1 인증서 알림 (D-ALERT-35, 2026-12-08)
@@ -189,6 +189,23 @@ vmalert 재시작은 6h 타이머를 초기화합니다. CA를 읽는 컨테이�
 emptyDir로만 CA를 쓰는 사이드카는 둘 다 탐지하지 못합니다(현재 없음). 알림은 머지와 ArgoCD 동기화 이후에만 로드됩니다.
 
 **라이브 갱신은 수행한 적이 없습니다.** 근거는 소스 확인, 로컬 OpenSSL 확인, 규칙 단위 테스트, 정적 검사입니다.
+
+### 3.3 릴리스 사전 점검과 잘못된 인증서 테스트 (#47, 2026-12-27)
+
+`make release-preflight`의 마지막 단계는 [`certificate_check.py`](../scripts/release/certificate_check.py)입니다(`kubectl get`만
+사용). 클러스터의 cert-manager Certificate 중 하나라도 Ready가 아니거나, `status.notAfter`를 읽을 수 없거나, 만료됐거나,
+`CertificateExpiringSoon` 창(7일, `rules/certificates.yml`에서 읽음) 안이면 실패합니다. 모든 프로필이 렌더하는 인증서 4개 중
+하나가 없거나 `tests/52`의 CA 신뢰 검사(CA Secret, ConfigMap 사본, `argocd-cm`, 소비자 시작 시각)가 실패해도 실패합니다.
+데이터를 읽을 수 없으면 실패입니다. 검사하지 않는 것: cert-manager 밖의 인증서(C4-C7), 엔드포인트가 실제로 제공하는 인증서,
+opt-in 인증서의 누락(Kafka OAuth trust).
+
+[`tests/test_tls_rejection.py`](../tests/test_tls_rejection.py)(`make validate`, 오프라인)는 127.0.0.1에서 만료, 호스트명
+불일치, 신뢰하지 않는 CA의 인증서를 제공하고 다음 클라이언트가 각각 해당 사유로 거부하는지 확인합니다. 정상 인증서가 양성
+대조군입니다: curl `--cacert`, 라이브 점검의 Python 클라이언트(`live_checks`), `api_extract`의 TLS context,
+`NODE_EXTRA_CA_CERTS`를 쓴 Node `fetch`(Manager의 OIDC/JWKS 호출 방식). 이는 테스트를 실행한 머신의 라이브러리에서 이
+클라이언트들의 검증 동작을 증명합니다. 서드파티 컴포넌트(APISIX, Keycloak, Trino, Kafka, OpenLDAP, PostgreSQL), Manager의
+PostgreSQL 연결, 배포된 이미지와 설정에 대해서는 **아무것도 증명하지 않습니다**. 라이브의 만료/호스트명 불일치 사례는 없습니다.
+게이트웨이는 인증서가 없는 server name의 핸드셰이크를 스스로 중단하므로 클라이언트 검증을 시험하지 못합니다.
 
 ## 4. 제안 (모든 항목은 제안)
 

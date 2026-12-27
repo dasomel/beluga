@@ -13,6 +13,11 @@
 
 ### Security
 
+- **릴리스 사전 점검이 인증서를 검사하고, 잘못된 인증서의 거부 테스트를 추가했다**(Refs #47). `make release-preflight`는 이제
+  cert-manager Certificate가 Ready가 아니거나, 만료됐거나, 만료 7일(`CertificateExpiringSoon` 창) 이내이거나, 필수 인증서가
+  없거나, `tests/52` CA 신뢰 검사에 걸리면 실패한다. 오프라인 `tests/test_tls_rejection.py`는 curl, 저장소의 Python
+  클라이언트, Node가 만료, 호스트명 불일치, 신뢰하지 않는 CA의 인증서를 거부함을 확인한다. 서드파티 컴포넌트에 대해서는
+  아무것도 말해 주지 않는다.
 - **analytics:** Superset이 `trino` 클라이언트와 함께 `orjson` 3.13.0을 더 이상 설치하지 않는다(#780, D-DBT-20). 열린 권고
   4건에 수정 버전이 없으며, 클라이언트는 표준 `json` 모듈을 쓴다. 동기화 때 Superset이 한 번 재시작된다.
 - **orch:** dbt 이미지와 dbt CI 환경에서 `orjson`을 더 이상 설치하지 않는다(#780, D-DBT-20). 3.13.0에 치명적 1건

@@ -13,6 +13,11 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Security
 
+- **The release preflight checks certificates, and invalid certificates have negative tests** (Refs #47).
+  `make release-preflight` now fails on a cert-manager Certificate that is not Ready, expired or within 7 days of expiry
+  (the `CertificateExpiringSoon` window), on a missing required certificate, and on a `tests/52` CA trust finding. The
+  offline `tests/test_tls_rejection.py` shows that curl, the repository's Python clients and Node refuse expired,
+  wrong-hostname and untrusted-CA certificates; it says nothing about third-party components.
 - **analytics:** Superset no longer installs `orjson` 3.13.0 next to the `trino` client (#780, D-DBT-20). The four open
   advisories have no fixed release; the client uses the standard `json` module instead. Superset restarts once on sync.
 - **orch:** the dbt image and the dbt CI environment no longer install `orjson` (#780, D-DBT-20): 3.13.0 has four open

@@ -19,6 +19,9 @@ import yaml
 from certificate_endpoints import names, references, sequence, text
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT / "scripts/release"))
+import certificate_check  # noqa: E402
+
 CHARTS = ("beluga-platform", "beluga-data")
 # Mirrors scripts/common/env.sh: 32GB and below disable both optional data
 # components; 48GB+ enables both. Keep 48 and 64 separate because up.sh selects
@@ -341,6 +344,14 @@ def dedupe_certificates(profiles):
     return list(unique.values())
 
 
+def check_release_required(profiles):
+    """#47: the release preflight must require exactly the certificates that every profile renders."""
+    common = set.intersection(*({row["certificate"] for row in p["certificates"]} for p in profiles.values()))
+    required = {f"Certificate/{name}" for name in certificate_check.REQUIRED}
+    if common != required:
+        raise ValueError(f"release/certificate_check.py REQUIRED differs from every profile: {sorted(common ^ required)}")
+
+
 def main():
     try:
         from certificate_inventory_fixtures import self_test
@@ -364,6 +375,7 @@ def main():
                 resources.extend(documents(output.stdout))
             rendered[profile] = resources
         profiles = profile_inventories(rendered)
+        check_release_required(profiles)
         result = {"schemaVersion": 1, "scope": "static declarations, not live expiry",
                   "charts": list(CHARTS), "profiles": profiles,
                   "uniqueCertificates": dedupe_certificates(profiles)}

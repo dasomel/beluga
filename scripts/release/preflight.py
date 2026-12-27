@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Release preflight (Issue #39, T7): static gates + live drift against a named commit, fail closed.
+"""Release preflight (Issue #39, T7): static gates, live drift against a named commit and certificates, fail closed.
 
   make release-preflight RELEASE_REV=<40-hex sha> [PREFLIGHT_OUT=<dir>]     (KUBECONFIG must be set)
 
@@ -24,13 +24,15 @@ Steps (each printed; the first failure stops the run):
      one, exit 2 or anything else -> exit 2 (not a drift verdict / unverifiable).
      `--skip-if-unreachable` is never passed and the wrapper accepts no passthrough arguments.
   7. the report must say untracked_checked: true, name RELEASE_REV, unauthorized 0  else exit 2
+  8. scripts/release/certificate_check.py (Issue #47, kubectl get only): certificates Ready and outside the
+     expiry window, CA trust present and current                                   exit 1 -> 1, other -> 2
   PREFLIGHT PASS <sha> + the evidence path; exit 0.
 Once the drift step has run, a sidecar `<evidence>.meta.json` (release_rev, kubeconfig, context, server, UTC
-timestamps, validate result, drift exit code, preflight result) is written next to the report and printed.
+timestamps, validate result, drift and certificate check exit codes, preflight result) is written next to the report and printed.
 
-Exit 0 = pass, 1 = static gates failed or unauthorized drift, 2 = input/tree/kubeconfig/cluster/revision unverifiable
+Exit 0 = pass, 1 = static gates failed, unauthorized drift or a certificate/CA trust finding, 2 = input/tree/kubeconfig/cluster/revision unverifiable
 (preflight NOT passed). Through `make` any failure is make's exit 2; the script's own code is printed in the
-`PREFLIGHT FAIL (exit N)` line and in make's `Error N`. The drift check is read-only (kubectl get only).
+`PREFLIGHT FAIL (exit N)` line and in make's `Error N`. The drift and certificate checks are read-only (kubectl get only).
 """
 from __future__ import annotations
 
@@ -46,6 +48,7 @@ from typing import Callable
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DRIFT_SCRIPT = REPO_ROOT / "scripts" / "ops" / "check-live-drift.py"
+CERT_SCRIPT = REPO_ROOT / "scripts" / "release" / "certificate_check.py"
 DEFAULT_OUT = "dist/preflight"
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 EXIT_PASS, EXIT_FAIL, EXIT_UNVERIFIABLE = 0, 1, 2
@@ -124,29 +127,29 @@ def preflight(rev: str, out_dir: str, run: Runner = default_runner, now: Callabl
               env: dict | None = None) -> int:
     env = os.environ if env is None else env
     started = now()
-    step(f"1/7 RELEASE_REV format: {rev!r}")
+    step(f"1/8 RELEASE_REV format: {rev!r}")
     if not SHA_RE.fullmatch(rev or ""):
         return fail(EXIT_UNVERIFIABLE, "RELEASE_REV must be a full 40-hex lowercase commit SHA (no prefix, no ref name)")
 
-    step("2/7 KUBECONFIG set")
+    step("2/8 KUBECONFIG set")
     kubeconfig = env.get("KUBECONFIG") or ""
     if not kubeconfig.strip():
         return fail(EXIT_UNVERIFIABLE, "KUBECONFIG is unset or empty: the shared ~/.kube/config current-context changes "
                                        "often (AGENTS.md); point KUBECONFIG at an isolated copy of the target cluster")
 
-    step("3/7 working tree clean and HEAD == RELEASE_REV")
+    step("3/8 working tree clean and HEAD == RELEASE_REV")
     problem = tree_problem(rev, run)
     if problem:
         return fail(EXIT_UNVERIFIABLE, problem)
 
-    step("4/7 make validate (static gates on exactly this tree)")
+    step("4/8 make validate (static gates on exactly this tree)")
     if run(["make", "--no-print-directory", "validate"], False).returncode != 0:
         return fail(EXIT_FAIL, "static gates failed (make validate); drift check not run")
     problem = tree_problem(rev, run)
     if problem:
         return fail(EXIT_UNVERIFIABLE, f"after make validate: {problem}")
 
-    step(f"5/7 cluster identity (local kubeconfig reads, KUBECONFIG={kubeconfig})")
+    step(f"5/8 cluster identity (local kubeconfig reads, KUBECONFIG={kubeconfig})")
     identity = cluster_identity(run, env.get("KUBECTL") or "kubectl")
     if isinstance(identity, str):
         return fail(EXIT_UNVERIFIABLE, f"cannot read the cluster identity: {identity}")
@@ -163,13 +166,16 @@ def preflight(rev: str, out_dir: str, run: Runner = default_runner, now: Callabl
     drift_started = now()
     evidence = out / f"drift-{rev[:12]}-{drift_started.strftime('%Y%m%dT%H%M%SZ')}.json"
     meta_path = Path(f"{evidence}.meta.json")
-    step(f"6/7 live drift check against {rev}")
+    step(f"6/8 live drift check against {rev}")
     drift = run([sys.executable, str(DRIFT_SCRIPT), "--expect-revision", rev, "--out", str(evidence)], False)
+
+    certificates_exit: int | None = None
 
     def finish(code: int, msg: str) -> int:
         meta = {"release_rev": rev, "kubeconfig": kubeconfig, "context": context, "server": server,
                 "started_utc": iso(started), "drift_started_utc": iso(drift_started), "finished_utc": iso(now()),
                 "validate": "passed", "drift_exit": drift.returncode, "drift_report": str(evidence),
+                "certificate_check_exit": certificates_exit,
                 "preflight_exit": code, "result": "PASS" if code == EXIT_PASS else "FAIL", "message": msg}
         text = json.dumps(meta, indent=2, sort_keys=True) + "\n"
         try:
@@ -198,7 +204,7 @@ def preflight(rev: str, out_dir: str, run: Runner = default_runner, now: Callabl
                                              "(not a drift verdict) - preflight NOT passed")
         return finish(EXIT_FAIL, f"unauthorized drift: {count} finding(s) (evidence: {evidence})")
 
-    step(f"7/7 evidence report {evidence}")
+    step(f"7/8 evidence report {evidence}")
     if report is None:
         return finish(EXIT_UNVERIFIABLE, "cannot read the drift evidence report - preflight NOT passed")
     if report.get("untracked_checked") is not True:
@@ -208,11 +214,18 @@ def preflight(rev: str, out_dir: str, run: Runner = default_runner, now: Callabl
     count = unauthorized_count(report)
     if type(count) is not int or count != 0:
         return finish(EXIT_UNVERIFIABLE, "drift exited 0 but the report does not show unauthorized=0 - preflight NOT passed")
-    return finish(EXIT_PASS, "no unauthorized drift")
+
+    step("8/8 certificates and CA trust (read-only)")
+    certificates_exit = run([sys.executable, str(CERT_SCRIPT)], False).returncode
+    if certificates_exit == 1:
+        return finish(EXIT_FAIL, "certificate or CA trust finding (see the FAIL lines; docs/certificate-lifecycle.md 3.3)")
+    if certificates_exit != 0:
+        return finish(EXIT_UNVERIFIABLE, f"certificate check exited {certificates_exit} - preflight NOT passed")
+    return finish(EXIT_PASS, "no unauthorized drift; certificates and CA trust passed")
 
 
 def main(argv: list[str] | None = None, run: Runner = default_runner) -> int:
-    ap = argparse.ArgumentParser(description="Release preflight: make validate + live drift check against --rev (Issue #39 T7). "
+    ap = argparse.ArgumentParser(description="Release preflight: make validate, live drift check against --rev (Issue #39 T7) and certificates (#47). "
                                              "Before promotion pass the deployed SHA, after promotion the release SHA; "
                                              "KUBECONFIG must be set",
                                  allow_abbrev=False)
