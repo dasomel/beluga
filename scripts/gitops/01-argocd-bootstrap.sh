@@ -887,7 +887,7 @@ PLATFORM_EXTRA_VALUES=(-f "${BELUGA_ROOT}/gitops/values/sso.yaml" --set "baseDom
 if [[ -n "${BELUGA_PLATFORM_VALUES_EXTRA:-}" ]]; then
   PLATFORM_EXTRA_VALUES+=(-f "${BELUGA_PLATFORM_VALUES_EXTRA}")
 fi
-# D-BCP-5 (#5): this one-shot apply ignores sync-waves, and a ScheduledBackup takes its first base backup at once. On the
+# D-BCP-7 (#5): this one-shot apply ignores sync-waves, and a ScheduledBackup takes its first base backup at once. On the
 # 2026-12-28 clean install it ran 76 s before the bucket existed and failed, so there was no restorable backup until the
 # next daily run. Both renders leave the ScheduledBackups out; ArgoCD creates them after the bucket wait below.
 PLATFORM_EXTRA_VALUES+=(--set managerDb.backup.scheduled=false)
@@ -974,7 +974,7 @@ log_info "Waiting for shop-seed Job (CDC 원천 테이블 및 시드 데이터 �
 wait_job_complete database shop-seed 180 \
   || BOOTSTRAP_FAILURES+=("database/job/shop-seed (kubectl -n database logs job/shop-seed)")
 
-# D-BCP-5: before the root Application below, which creates the ScheduledBackups.
+# D-BCP-7: before the root Application below, which creates the ScheduledBackups.
 log_info "Waiting for the PostgreSQL backup buckets (first base backup needs them)..."
 wait_job_complete storage postgres-backup-bucket 300 \
   || BOOTSTRAP_FAILURES+=("storage/job/postgres-backup-bucket (kubectl -n storage logs job/postgres-backup-bucket)")

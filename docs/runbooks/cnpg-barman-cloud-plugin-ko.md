@@ -17,6 +17,7 @@ deprecated로 둔다. 1.30.0 admission 경고는 1.31.0 제거라고 했지만 v
 | D-BCP-4 | 노드 밖 사본(D-DR-2)을 `beluga-manager-db-backups`로 넓힌다: `seaweedfs-backup-sync` 파드에 두 번째 `weed filer.sync` 컨테이너(`seaweedfs.backupCopy.extraPaths`). 4.41은 프로세스당 `-a.path`/`-b.path` 하나만 받는다. 체크포인트가 경로별이라 두 follower는 독립이다 | 라이브(follower 컨테이너 둘 실행 중, 2026-12-03) |
 | D-BCP-5 | 모든 `spec.plugins` 항목에 `enabled: true`를 명시한다: CNPG가 기본값을 채우고 리스트가 atomic이라 생략하면 ArgoCD가 OutOfSync로 남는다 | 구현(manager-db 라이브, postgres-main은 D-BCP-3과 함께) |
 | D-BCP-6 | `tests/34`가 원본의 선언대로 복원한다: 플러그인 원본은 훈련 네임스페이스 ObjectStore 사본과 `externalClusters[].plugin`으로, 복구 지점은 `ObjectStore.status.serverRecoveryWindow`에서 읽는다. 롤백 대비 in-tree도 지원. `RESTORE_SOURCE=platform-system/manager-db`로 manager-db를 훈련한다(T8) | 구현, 라이브 미실행 |
+| D-BCP-7 | 부트스트랩의 자체 `kubectl apply`는 두 ScheduledBackup을 빼고(`cnpg.scheduledBackup=false`, `managerDb.backup.scheduled=false`) `storage/job/postgres-backup-bucket`을 기다린다. 그 뒤 ArgoCD가 만들므로 `immediate` 첫 백업이 버킷을 찾는다(#5) | 구현, 새 설치에서는 미실행 |
 
 버킷 하나에 클러스터별 접두사를 두지 않고 버킷을 나눈 이유: SeaweedFS 4.41은 동작을 객체 키 접두사로 좁힐 수
 있지만, 버킷 레벨 요청(빈 키, 예: `ListObjects`, `HeadBucket`)은 접두사 규칙과 일치하지 않는데 barman은 이 요청이

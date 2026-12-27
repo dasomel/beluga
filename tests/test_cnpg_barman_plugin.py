@@ -167,19 +167,23 @@ class ManagerDbBackupTest(unittest.TestCase):
                             "manager-db and postgres-main base backups must not start at the same time")
 
     def test_bootstrap_leaves_the_first_backup_to_argocd(self):
-        """D-BCP-5: an immediate backup before the bucket exists fails and is not retried until the next daily run."""
+        """D-BCP-7: an immediate backup before the bucket exists fails and is not retried until the next daily run."""
         for chart, flag, name in ((PLATFORM, "managerDb.backup.scheduled=false", "manager-db-backup"),
                                   (DATA, "cnpg.scheduledBackup=false", "postgres-main-backup")):
             full, boot = render(chart), render(chart, "--set", flag)
             self.assertTrue(one(full, "ScheduledBackup", name)["spec"]["immediate"])
             self.assertEqual([d for d in full if d not in boot], [one(full, "ScheduledBackup", name)])
             self.assertEqual([d for d in boot if d not in full], [])
-        text = (ROOT / "scripts/gitops/01-argocd-bootstrap.sh").read_text()
-        order = [text.index(s) for s in (
+        lines = BOOTSTRAP.splitlines()  # whole lines, so a commented-out step does not count
+        order = [lines.index(s) for s in (
             "PLATFORM_EXTRA_VALUES+=(--set managerDb.backup.scheduled=false)",
             "DATA_PROFILE_VALUES+=(--set cnpg.scheduledBackup=false)",
-            '--namespace platform-system | kubectl apply -f -', '--namespace storage \\\n',
-            "wait_job_complete storage postgres-backup-bucket", 'log_info "Applying App-of-Apps root manifest..."')]
+            'helm template beluga-platform "${BELUGA_ROOT}/gitops/charts/beluga-platform" \\',
+            'helm template beluga-data "${BELUGA_ROOT}/gitops/charts/beluga-data" \\',
+            "wait_job_complete storage postgres-backup-bucket 300 \\",
+            'log_info "Applying App-of-Apps root manifest..."')]
+        self.assertEqual([n for n, s in enumerate(lines) if s.lstrip().startswith("DATA_PROFILE_VALUES=(") and n > order[1]],
+                         [], "a later reassignment would drop the flag")
         self.assertEqual(order, sorted(order))
 
     def test_no_secret_rendered(self):

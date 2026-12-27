@@ -323,7 +323,7 @@ commit are recorded on #757. An in-place upgrade of an existing cluster was not 
 
 ### Fixed
 
-- **gitops:** a clean install takes its first PostgreSQL base backup after the backup bucket exists (#5, D-BCP-5). The
+- **gitops:** a clean install takes its first PostgreSQL base backup after the backup bucket exists (#5, D-BCP-7). The
   bootstrap applies the charts without sync-wave order, so on the 2026-12-28 clean install the immediate backup of
   `postgres-main` ran 76 seconds before its bucket existed and failed. The next attempt was the daily run, so the cluster had
   no restorable backup until then. The bootstrap now leaves both ScheduledBackups to ArgoCD and waits for the bucket Job
