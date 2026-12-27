@@ -5,7 +5,7 @@ English | [한국어](RELEASING-ko.md)
 The first tagged release was `v0.1.0` (2026-10-15). This document defines the procedure
 for cutting each release.
 
-The 0.2.0 live evidence comes from the [Colima single-node lab](docs/colima-single-node.md); four-node Vagrant reference re-validation is deferred.
+The 0.3.0 live evidence comes from the four-node Vagrant reference, rebuilt from zero on 2026-12-28. The 0.2.0 evidence came from the [Colima single-node lab](docs/colima-single-node.md).
 
 ## Versioning
 
