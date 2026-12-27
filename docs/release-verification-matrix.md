@@ -143,6 +143,10 @@ count, median, p95 (nearest rank; with fewer than 20 samples this is the maximum
 measured at the client and include the gateway, a new TLS connection per protocol page and Trino's
 result paging.
 
+`min_samples` is 5: with fewer samples of a query only its median is judged, and the run cannot pass.
+It was lowered from 10 because at the median limits one round takes 8.5 s, so the 60 s budget gives
+about 5 rounds after warm-up. With fewer than 20 samples the reported p95 is the maximum.
+
 The limits are in [`configs/query-latency-thresholds.json`](../configs/query-latency-thresholds.json).
 They are a **regression bound for this Vagrant lab profile, not an SLO, and not evidence for other
 hardware, data sizes or concurrency**.
@@ -164,7 +168,8 @@ grant, #858). Run 1 used a 50 s time budget, the others 60 s. Row counts: `lake.
 | 8 | 05:31:05 | 36.2 / 58.3 / 69.2 | 803.6 / 1490.9 / 1986.8 | 764.0 / 1657.8 / 1710.3 | 69.0 / 195.5 / 328.4 |
 | 9 | 05:32:10 | 26.8 / 34.0 / 34.3 | 564.5 / 693.4 / 821.8 | 574.5 / 798.7 / 897.4 | 47.5 / 127.6 / 201.6 |
 
-Run 1 has 15-16 samples per query (50 s budget); runs 2-9 have 19-20. The coordinator pod had
+Run 1 has 15-16 samples per query (50 s budget); runs 2-9 have 19-20. No baseline run had fewer than
+15 samples. The coordinator pod had
 started a few minutes before run 1, so a cold start is not measured.
 
 | Query | Highest run median / p95 | Limit median / p95 |

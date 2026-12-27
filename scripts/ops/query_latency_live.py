@@ -8,6 +8,7 @@ The report is one JSON object; result rows, tokens and secrets are never printed
 
 Exit: 0 within limits, 1 a limit was exceeded or a query failed, 2 cannot measure.
 """
+import http.client
 import json
 import math
 import os
@@ -50,6 +51,8 @@ def load_thresholds(path=THRESHOLDS):
         numbers = [config[key] for key in
                    ("warmup", "samples", "min_samples", "budget_seconds", "query_timeout_seconds")]
         limits = config["limits_ms"]
+        if not isinstance(config["profile"], str):
+            raise ValueError("profile must be a string")
         if set(limits) != set(QUERIES):
             raise ValueError("limits_ms must name exactly the queries: %s" % ", ".join(sorted(QUERIES)))
         numbers += [limits[name][key] for name in limits for key in ("median", "p95")]
@@ -132,7 +135,8 @@ def connect(env, timeout):
                 "grant_type": "password", "username": USER, "scope": "openid",
                 "password": secret("platform-system", "beluga-credentials", "user-password-analyst")}
         token = request_token("https://sso.%s/realms/beluga/protocol/openid-connect/token" % domain, form, context)
-    except (TraceError, subprocess.SubprocessError, OSError, ValueError, KeyError) as error:
+    except (TraceError, subprocess.SubprocessError, http.client.HTTPException, OSError, ValueError,
+            KeyError) as error:
         # The exception text can carry command output or URLs: print the class only.
         raise CannotMeasure("cannot read the secrets or log in (%s)" % type(error).__name__)
     headers = {"Authorization": "Bearer " + token, "X-Trino-User": USER}
@@ -140,7 +144,9 @@ def connect(env, timeout):
     def run(sql):
         try:
             rows, error = query("https://trino." + domain, headers, context, sql, timeout=timeout)
-        except (OSError, ValueError, KeyError) as failure:  # OSError covers HTTP, TLS and timeouts
+        # OSError covers HTTP status, TLS and timeouts; a cut-off response (IncompleteRead) is an
+        # HTTPException only.
+        except (http.client.HTTPException, OSError, ValueError, KeyError) as failure:
             raise QueryFailed(type(failure).__name__)
         if error:
             raise QueryFailed(error.get("errorName") or "UNKNOWN")
@@ -150,29 +156,35 @@ def connect(env, timeout):
 
 
 def table_rows(run):
+    """{table: row count, or None when its count query failed}."""
     counts = {}
     for table in TABLES:
-        counts[table] = run("SELECT count(*) FROM " + table)[0][0]
+        try:
+            counts[table] = run("SELECT count(*) FROM " + table)[0][0]
+        except QueryFailed as error:
+            # The table name is a constant of this file and the error is a name or class only.
+            print("FAIL: row count of %s failed (%s)" % (table, error), file=sys.stderr)
+            counts[table] = None
+            continue
         if not counts[table]:
             raise CannotMeasure("%s is empty; a latency over no data proves nothing" % table)
     return counts
 
 
-def main(env=None, connector=connect, thresholds=THRESHOLDS):
+def main(env=None, connector=connect, thresholds=THRESHOLDS, clock=time.monotonic):
     env = os.environ if env is None else env
     started = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         config = load_thresholds(thresholds)
         run = connector(env, config["query_timeout_seconds"])
         rows = table_rows(run)
-        code, report = judge(measure(run, config), config)
+        code, report = judge(measure(run, config, clock), config)
     except CannotMeasure as error:
         print("CANNOT MEASURE: %s" % error, file=sys.stderr)
         return 2
-    except QueryFailed as error:
-        print("FAIL: row count query failed (%s)" % error, file=sys.stderr)
-        return 1
-    print(json.dumps({"started_utc": started, "user": USER, "warmup": config["warmup"],
+    if None in rows.values():
+        code = 1
+    print(json.dumps({"started_utc": started, "profile": config["profile"], "user": USER, "warmup": config["warmup"],
                       "rows": rows, "queries": report}, indent=2))
     label = {0: "PASS: every query is within its limits",
              1: "FAIL: a query failed or exceeded its limit",
