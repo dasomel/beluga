@@ -29,7 +29,7 @@
   Lakekeeper: `"event_source":"audit"`만. Keycloak: 서버 로그 전체. 기본값은 실패만 출력하므로 차트가 성공 이벤트도
   `info`로 남긴다(`KC_SPI_EVENTS_LISTENER__JBOSS_LOGGING__SUCCESS_LEVEL`).
 - **D-LOG-6: 알림.** 저장소 다운, 수집기 없는 노드, 30분간 적재 0건, 한 소스의 수집 기록 0건(APISIX 30분, 나머지
-  3시간, 그 뒤 1시간 대기), 전송 재시도, 데이터 상한 근접. 모든 소스는 사용자 없이도 활동한다. APISIX는 ingress
+  3시간, 그 뒤 90분 대기), 전송 재시도, 데이터 상한 근접. 모든 소스는 사용자 없이도 활동한다. APISIX는 ingress
   컨트롤러의 60초 주기 동기화를 기록하고, Lakekeeper에는 Flink와 매시 Iceberg 유지보수가 쓰며, 그 유지보수가 OPA
   결정과 Keycloak 토큰 요청도 만든다.
 - **D-LOG-7: 저장소 비활성.** `logStore.enabled: false`면 알림 규칙 `rules/logs.yml`을 로드하지 않는다.

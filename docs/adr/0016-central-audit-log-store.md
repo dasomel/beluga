@@ -29,7 +29,7 @@ its log with it ([audit-retention](../audit-retention.md) 2.4). The four sources
   2.1.2). Lakekeeper: only `"event_source":"audit"`. Keycloak: the whole server log; the chart now logs successful
   events at `info` (`KC_SPI_EVENTS_LISTENER__JBOSS_LOGGING__SUCCESS_LEVEL`), by default only failures were printed.
 - **D-LOG-6: alerts.** Store down, a node without a collector, no rows for 30 minutes, one source without a collected
-  record (APISIX 30 minutes, the others 3 hours, then 1 hour pending), delivery retries, data near the cap. Every
+  record (APISIX 30 minutes, the others 3 hours, then 90 minutes pending), delivery retries, data near the cap. Every
   source is active without users: APISIX logs the ingress controller's sync every 60 seconds; Lakekeeper is written to
   by Flink and the hourly Iceberg maintenance, which also produces OPA decisions and Keycloak token requests.
 - **D-LOG-7: disabled store.** With `logStore.enabled: false` the alert rules `rules/logs.yml` are not loaded.
