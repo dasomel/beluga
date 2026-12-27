@@ -184,7 +184,7 @@ HIGH 30일, MEDIUM 90일), 예외 대장(exception register) 설계, 이미지 C
 | D5 | 어드미션 제어 옵션(3.5)과 롤아웃 순서 | ValidatingAdmissionPolicy 감사부터 |
 | D6 | ldapium에 태그되고 증명된 이미지 게시를 요청 | 예(Yes) |
 | D7 | 서명 검사를 매 실행마다 CI에서 할지, 버전 상향 시점에만 할지 | 버전 상향 시점부터 |
-| D8 | 오프라인 프로파일을 범위에 포함 | #36/#24 소유자와 함께 결정 |
+| D8 | 오프라인 프로파일을 범위에 포함 | #36/#24 소유자와 함께 결정. 2026-12-27 보류(`upstream-artifact-verification-ko.md` D7) |
 | D9 | 콘텐츠 SBOM 형식 (SPDX 대 CycloneDX) | #100 문서에서 결정 |
 
 ## 6. 후속 구현 작업 (순서대로, 작게)
