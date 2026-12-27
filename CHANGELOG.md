@@ -13,6 +13,8 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Security
 
+- **analytics:** Superset no longer installs `orjson` 3.13.0 next to the `trino` client (#780, D-DBT-20). The four open
+  advisories have no fixed release; the client uses the standard `json` module instead. Superset restarts once on sync.
 - **orch:** the dbt image and the dbt CI environment no longer install `orjson` (#780, D-DBT-20): 3.13.0 has four open
   advisories, one critical (GHSA-x24x-6cph-g679), and no fixed release. The `trino` client uses the standard `json`
   module instead. The dbt and Iceberg maintenance DAGs now pin the image built without it (main `d82198f`).

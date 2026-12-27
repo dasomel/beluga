@@ -150,7 +150,8 @@ x86_64-manylinux_2_28`로 생성해 환경 마커가 없고, 기존
 클라이언트가 표준 `json` 모듈로 대체한다. 두 잠금은 `--no-emit-package orjson`으로 생성하고 `--no-deps`로 설치한다.
 그러지 않으면 pip가 해시 없는 요구 사항을 거부한다. `pip check`가 정확히 이 한 건만 보고하지 않으면 이미지 빌드가
 실패한다. 비용: `trino`가 선언한 요구 사항이 충족되지 않은 채 남고 JSON 파싱이 느려진다. 탈출구: 수정된 `orjson`이
-나오면 플래그를 빼고 다시 잠근 뒤 `--no-deps`를 제거한다. Superset 잠금에는 `orjson`이 남아 있으며 이 결정의 범위가 아니다.
+나오면 플래그를 빼고 다시 잠근 뒤 `--no-deps`를 제거한다. Superset 런타임 잠금(`files/pylock/superset.txt`)도 같은 결정을 따른다. 같은 플래그로 생성하며,
+설치 명령은 원래 `--no-deps`를 쓴다.
 
 ### D-DBT-9: 주체 `svc-dbt`와 LDAP 그룹 `transformers` (B단계)
 
