@@ -135,14 +135,16 @@ pull requests and on the `main` publish. The pin workflow does the same for the 
   and the licence files together cannot pass the pin workflow before the re-pin; that is a case for an administrator
   merge with the reason in the pull request body.
 
-Corresponding source: the Debezium Connect image contains no source code for these packages, and Beluga publishes and
-mirrors no source for any of the three images and makes no written offer for it, for the GPL and LGPL parts included. The URLs above are third-party locations that Beluga does not control;
-they can change or disappear. Whether such pointers meet the GPL or LGPL conditions has not been assessed, and this is
+Corresponding source: the Debezium Connect image contains no source code for these packages. Beluga publishes a copy of
+the sources of distribution packages of the three images next to each image on GHCR
+([image-sources.md](image-sources.md) says which, and what is missing); it makes no written offer. The URLs above are
+third-party locations that Beluga does not control; they can change or disappear. Whether the pointers or the copies meet
+the GPL or LGPL conditions has not been assessed, and this is
 not legal advice. Temurin source is published by Eclipse Adoptium (see `/opt/java/openjdk/release`). The Alpine packages
 and the JRE in the Kafka base come from the `apache/kafka` image unchanged; the five packages in the Beluga layer (curl,
 libcurl, c-ares, libpsl, nghttp2-libs) are added by this repository.
 
-Not covered by these texts or manifests: jars (including native code inside them) in all three images, the JRE, Python
+Not covered by these texts, manifests or source copies: jars (including native code inside them) in all three images, the JRE, Python
 wheels and CPython in the dbt image, and anything else installed outside the package databases.
 
 ## Build, test, publish

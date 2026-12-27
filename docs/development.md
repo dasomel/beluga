@@ -330,6 +330,10 @@ Every CI workflow check step maps to a documented `Makefile` target or is explic
 | `.github/workflows/debezium-connect-pin.yml` | `Read the pinned image from the chart` | *(none)* | Non-make: extracts the one digest-pinned reference |
 | `.github/workflows/debezium-connect-pin.yml` | `Smoke test the pinned digest` | *(none)* | Non-make: runs the published image against a throwaway broker (needs Docker) |
 | `.github/workflows/debezium-connect-pin.yml` | `Check the pinned digest against the source manifest and licence texts` | *(none)* | Non-make: compares the pinned image's apk database and licence texts with the committed ones (needs Docker) |
+| `.github/workflows/image-source-mirror.yml` | `Check the source selection of each image` | *(none)* | Non-make: offline check of the source lists and their selection, on pull requests |
+| `.github/workflows/image-source-mirror.yml` | `Compare the source list with the pinned image` | *(none)* | Non-make: reads the pinned image from GHCR before its sources are published (main only) |
+| `.github/workflows/image-source-mirror.yml` | `Download, verify and bundle the sources` | *(none)* | Non-make: downloads the package sources from upstream and verifies checksums (main only, network) |
+| `.github/workflows/image-source-mirror.yml` | `Publish the bundle` | *(none)* | Non-make: pushes the source bundle to GHCR without replacing a different one (main only) |
 | `.github/workflows/ci.yml` | `Set up Python for dbt` | *(none)* | Non-make: selects Python 3.12 for the dbt adapters |
 | `.github/workflows/ci.yml` | `dbt fixture build and publication gate` | `dbt-check` | Makefile target |
 | `.github/workflows/ci.yml` | `Install pinned Rust toolchain` | *(none)* | Non-make: rustup installs the exact toolchain pinned in `tools/rust-toolchain.toml` |

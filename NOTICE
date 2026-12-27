@@ -97,6 +97,8 @@ LICENSE/NOTICE:
   images/debezium-connect/ hold generic SPDX licence texts for the Alpine
   packages and a list of third-party source locations in
   /usr/share/licenses/beluga/.
+  Copies of the GPL, LGPL and AGPL Alpine package sources are published next
+  to the image: docs/image-sources.md.
   Components and licence file locations:
   docs/debezium-connect-image.md#licences.
 - beluga-flink (`ghcr.io/dasomel/beluga-flink`) — https://github.com/dasomel/beluga/tree/main/images/flink
@@ -106,9 +108,13 @@ LICENSE/NOTICE:
   other licenses (including BSD, MIT and CDDL); their original license and
   notice texts are retained inside each JAR under META-INF/. Third-party source
   locations for its Ubuntu packages: docs/image-sources/flink.tsv.
+  Copies of those packages' sources are published next to the image:
+  docs/image-sources.md.
 - beluga-dbt (`ghcr.io/dasomel/beluga-dbt`) — https://github.com/dasomel/beluga/tree/main/images/dbt
   dbt on the Debian Python base image. Third-party source locations for its
   Debian packages: docs/image-sources/dbt.tsv. Python wheels are not listed there.
+  Copies of the Debian package sources are published next to the image:
+  docs/image-sources.md.
 - beluga-manager-web (`ghcr.io/dasomel/beluga-manager-web`) — https://github.com/dasomel/beluga/tree/main/manager
   The Beluga Manager console (static SPA served by nginx), built from this
   repository's `manager/` workspace (Apache-2.0); deployed by the

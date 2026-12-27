@@ -328,6 +328,7 @@ validate:
 	@echo "Checking licence texts and source manifests of the Beluga images (Issue #777)..."
 	python3 scripts/ci/check-image-source-manifests.py
 	python3 tests/test_image_source_manifests.py
+	python3 tests/test_image_source_bundle.py
 	@echo "Checking the opt-in new-table default-deny live test structure (Issue #8, D-PII-7)..."
 	python3 tests/test_new_table_default_deny.py
 	@echo "Checking the parallel validate runner records every recipe line and reports failures..."

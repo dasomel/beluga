@@ -129,13 +129,14 @@ jar 안에 든 네이티브 라이브러리(rocksdbjni, snappy-java, zstd-jni, j
   담고 곧이어 다시 고정합니다. 공용 검사 코드와 라이선스 파일을 함께 바꿔야 하는 변경은 다시 고정하기 전에는 pin
   워크플로를 통과할 수 없으므로, PR 본문에 사유를 적고 관리자 머지로 처리할 경우에 해당합니다.
 
-대응 소스: Debezium Connect 이미지에는 이 패키지들의 소스 코드가 없고, Beluga는 세 이미지 어느 것에 대해서도 GPL·LGPL
-부분을 포함해 소스를 게시하거나 미러링하지 않으며 서면 제공 약정도 하지 않습니다. 위 URL은 Beluga가 통제하지 않는 서드파티 위치이며 바뀌거나 사라질 수 있습니다. 이런 위치 안내가
+대응 소스: Debezium Connect 이미지에는 이 패키지들의 소스 코드가 없습니다. Beluga는 세 이미지의 배포판 패키지 소스
+사본을 GHCR의 각 이미지 옆에 게시합니다(대상과 빠진 범위는 [image-sources-ko.md](image-sources-ko.md)). 서면 제공 약정은
+하지 않습니다. 위 URL은 Beluga가 통제하지 않는 서드파티 위치이며 바뀌거나 사라질 수 있습니다. 위치 안내나 사본이
 GPL·LGPL 조건을 충족하는지는 평가하지 않았고, 이 문서는 법률 자문이 아닙니다. Temurin 소스는 Eclipse Adoptium이
 게시합니다(`/opt/java/openjdk/release` 참고). Kafka 베이스의 Alpine 패키지와 JRE는 `apache/kafka` 이미지에서 그대로
 온 것이고, Beluga 계층의 패키지 5개(curl, libcurl, c-ares, libpsl, nghttp2-libs)는 이 레포가 추가합니다.
 
-이 원문과 매니페스트가 다루지 않는 것: 세 이미지의 jar(안에 든 네이티브 코드 포함), JRE, dbt 이미지의 Python wheel과
+이 원문, 매니페스트, 소스 사본이 다루지 않는 것: 세 이미지의 jar(안에 든 네이티브 코드 포함), JRE, dbt 이미지의 Python wheel과
 CPython, 그 밖에 패키지 데이터베이스 밖에 설치한 모든 것.
 
 ## 빌드, 시험, 게시

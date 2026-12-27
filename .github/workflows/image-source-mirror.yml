@@ -1,0 +1,119 @@
+# #777: host the sources of the distribution packages in the Beluga images on GHCR, next to the images.
+# Pull requests only run offline checks. See docs/image-sources.md.
+name: Image Source Mirror
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/image-sources/**'
+      - 'images/debezium-connect/licenses/SOURCES.tsv'
+      - 'scripts/ci/image_source_bundle.py'
+      - 'scripts/ci/image_source_manifests.py'
+      - 'scripts/generate_image_source_manifests.py'
+      - '.github/workflows/image-source-mirror.yml'
+  pull_request:
+    paths:
+      - 'docs/image-sources/**'
+      - 'images/debezium-connect/licenses/SOURCES.tsv'
+      - 'scripts/ci/image_source_bundle.py'
+      - 'scripts/ci/image_source_manifests.py'
+      - 'scripts/generate_image_source_manifests.py'
+      - '.github/workflows/image-source-mirror.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # 게시 중인 실행은 끊지 않는다. PR 검사만 새 푸시에 취소한다.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify source lists (offline)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          # D-CI-EGRESS-1: allow-list derived statically from this job's steps (docs/security-gates.md G25).
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the source selection of each image
+        run: |
+          python3 -I scripts/ci/check-image-source-manifests.py
+          for image in debezium-connect flink dbt; do
+            python3 -I scripts/ci/image_source_bundle.py select --image "$image"
+          done
+
+  publish:
+    name: Publish ${{ matrix.image }} sources to GHCR
+    # 리뷰 게이트를 거친 main만 게시한다(workflow_dispatch로 임의 브랜치 게시 금지).
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      # snapshot.debian.org and Launchpad are shared services: one image at a time.
+      max-parallel: 1
+      matrix:
+        image: [debezium-connect, flink, dbt]
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          # D-CI-EGRESS-1: allow-list derived statically from this job's steps (docs/security-gates.md G25).
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            api.launchpad.net:443
+            distfiles.alpinelinux.org:443
+            ghcr.io:443
+            github.com:443
+            launchpad.net:443
+            launchpadlibrarian.net:443
+            pkg-containers.githubusercontent.com:443
+            raw.githubusercontent.com:443
+            snapshot.debian.org:443
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The bundle is tagged with the image digest, so the list must be that image's.
+      - name: Compare the source list with the pinned image
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: python3 -I scripts/ci/image_source_bundle.py check-image --image "$IMAGE"
+
+      - name: Download, verify and bundle the sources
+        env:
+          IMAGE: ${{ matrix.image }}
+          # Only for the aports file listing on api.github.com (unauthenticated calls are rate limited).
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci/image_source_bundle.py build --image "$IMAGE" --out "$RUNNER_TEMP/sources"
+
+      - name: Publish the bundle
+        env:
+          IMAGE: ${{ matrix.image }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          result=$(python3 -I scripts/ci/image_source_bundle.py publish --image "$IMAGE" --out "$RUNNER_TEMP/sources")
+          echo "$result"
+          echo "- ${result}" >> "$GITHUB_STEP_SUMMARY"
