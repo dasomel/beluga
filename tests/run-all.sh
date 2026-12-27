@@ -64,6 +64,7 @@ bash "${SCRIPT_DIR}/50-intake-reconcile-live.sh"
 bash "${SCRIPT_DIR}/51-audit-logging-live.sh"
 bash "${SCRIPT_DIR}/52-ca-trust-freshness.sh"
 bash "${SCRIPT_DIR}/53-manager-quality-reader.sh"
+bash "${SCRIPT_DIR}/54-access-trace-live.sh"
 
 
 log_success "=========================================================="

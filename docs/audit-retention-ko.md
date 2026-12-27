@@ -33,7 +33,7 @@
 | 백업 버킷 | `beluga-postgres-backups`, `retentionPolicy: 30d`(ObjectStore `postgres-main-backups`), 해당 버킷에 Read/Write/List/Tagging 권한의 S3 아이덴티티 `postgres-backup-service`(`Admin` 없음) | [`02-cnpg.yaml:192-215`](../gitops/charts/beluga-data/templates/02-cnpg.yaml#L192-L215), [`01-seaweedfs.yaml:34-38`](../gitops/charts/beluga-data/templates/01-seaweedfs.yaml#L34-L38) |
 | 레이크하우스 데이터와 같은 스토리지 | 백업 버킷과 `beluga-lake`는 5Gi PVC 하나를 쓰는 SeaweedFS StatefulSet 하나가 제공; 아이덴티티 `lakekeeper-service`는 `beluga-lake`에만 `Admin` | [`01-seaweedfs.yaml:15-36`](../gitops/charts/beluga-data/templates/01-seaweedfs.yaml#L15-L36), [`:185-191`](../gitops/charts/beluga-data/templates/01-seaweedfs.yaml#L185-L191) |
 | Object Lock | 설정되지 않음. 저장소 문서는 SeaweedFS의 Object Lock 강제가 해당 문서가 언급한 버전(3.86, `VERSIONS.md`는 4.41)에서 미검증이라고 서술 | [`configuration-sources.md:47`](configuration-sources.md#L47), [`VERSIONS.md:32`](../VERSIONS.md#L32) |
-| 감사 소스 | Kubernetes API, PostgreSQL, Keycloak, ArgoCD, LDAP에 대한 감사 레코드가 생성되지 않음(이슈 #44 문서 참조); OPA 결정 로그는 콘솔로 감 | [`opa.yaml:10-11`](../gitops/charts/beluga-platform/templates/opa.yaml#L10-L11) |
+| 감사 소스 | 2026-12-24 정정: Keycloak realm `beluga`는 사용자/관리자 이벤트를 저장하고, OPA 결정 로그, Lakekeeper 감사 이벤트, 게이트웨이 액세스 로그는 컨테이너 stdout으로 감(2.4). Kubernetes API, PostgreSQL, ArgoCD, LDAP에 대한 감사 레코드는 생성되지 않음(이슈 #44 문서 참조) | [`opa.yaml:10-11`](../gitops/charts/beluga-platform/templates/opa.yaml#L10-L11) |
 | 로그 저장소 | 이 저장소에서 배포되는 것 없음 | 라이브, 2.2 |
 | 증거 맵 행 | C10(로깅 및 감사 추적), C17(사고 대응), C19(통제 증거에 따른 릴리스 준비)는 `gap`; C14(릴리스 증거)는 `partial`(맵은 번들이 빌드 출처 증명과 함께 릴리스 워크플로로 만들어지지만 보안 통제 섹션과 통제 상태에 대한 게이트가 없다고 기록) | [`security-control-evidence-map.md`](security-control-evidence-map.md) |
 
@@ -52,6 +52,20 @@
 - NIST SP 800-92(로그 관리 가이드): 초록은 로그 관리 인프라와 프로세스를 다루며 읽은 페이지에 **보존 기간은 명시되지 않음** [S2]. Beluga의 맥락에 대한 공식 보존 수치는 찾지 못함.
 - Kubernetes 감사 백엔드(로테이션 플래그가 있는 로그 파일, 웹훅)는 이슈 #44 문서에 설명됨([`privileged-access-logging.md`](privileged-access-logging.md)의 출처 S1, S2).
 
+### 2.4 추적 증거가 현재 있는 곳 (#9, 저장소와 업스트림 소스 기준)
+
+| 소스 | 내용 | 보존 방식 | 읽을 수 있는 주체 |
+|---|---|---|---|
+| Keycloak 사용자 이벤트, realm `beluga` | 로그인 등 사용자 이벤트: 시각, 클라이언트, 사용자, 세션 id, 주소 | Keycloak 데이터베이스(`postgres-main`), realm `eventsExpiration` 2592000초 | 이벤트 조회 권한이 있는 realm 관리자, `keycloak` 데이터베이스에 접근 가능한 주체(`pods/exec`를 통한 superuser, 데이터베이스 소유자 자격증명 보유자) |
+| Keycloak 관리자 이벤트, realm `beluga` | 관리 변경(representation 제외) | 같은 데이터베이스, 이 저장소는 만료를 설정하지 않음 | 위와 같음 |
+| OPA 결정 로그 | 사용자, 그룹, 작업, 리소스, 결과, query id | 노드의 컨테이너 stdout, 노드 로그 로테이션뿐 | 노드 root, k3s admin kubeconfig 또는 `iam`의 `pods/log` 권한이 있는 신원 |
+| APISIX 액세스 로그 | 주소, 호스트, 쿼리 문자열을 뺀 경로, 상태, 요청 id | 컨테이너 stdout, 노드 로그 로테이션뿐 | 위와 같음, `platform-system` |
+| Lakekeeper 감사 이벤트 | 서비스 principal 또는 사용자, 작업, 리소스, 결정. PII 포함 | 컨테이너 stdout, 노드 로그 로테이션뿐 | 위와 같음, `lakehouse` |
+
+파드 로그를 포함하는 ArgoCD `role:admin`은 Keycloak `admins`에 매핑되어 있다(라이브 미검증, [이슈 #44 문서](privileged-access-logging-ko.md) 2.1.2).
+
+**노드 로그 로테이션은 보존 정책이 아니다.** 크기 기준으로 지워지고, 설정은 이 저장소가 관리하지 않으며, 파드가 교체되면 로그도 함께 사라진다. 중앙 로그 저장소는 없다. 보존 기간(**D1**)과 중앙 저장소(**D3**, **D5**)는 열려 있는 소유자 결정이다.
+
 ## 3. 수락 기준 대비 간극
 
 | 수락 기준 | 상태 | 이유 |
@@ -59,7 +73,7 @@
 | 보안 증거 보존 정책 문서화 | **미충족** | 정책 없음; 기간 미결정; 이 문서가 구조를 제안 |
 | 일반 운영자 워크플로로 보존 증거를 변경할 수 없음 | **미충족** | 감사 저장소 없음; 백업 버킷에 Object Lock 없음; 같은 StatefulSet/PVC와 클러스터 운영자가 통제 |
 | 무결성 검증이 변경이나 손실을 탐지 | **부분(릴리스만)** | 릴리스 번들은 체크섬 + 증명; 런타임 이벤트는 없음 |
-| 시간 및 상관 메타데이터가 소스 간 일관 | **미충족** | 시간 문서 참조: 시간 소스 없음, 두 도구 외 규약 없음, 게이트웨이 로그에 상관 ID 없음 |
+| 시간 및 상관 메타데이터가 소스 간 일관 | **미충족** | 시간 문서 참조: 시간 소스 없음, 두 도구 외 규약 없음, 게이트웨이 요청 id는 다른 소스로 전파되지 않음(Trino 쿼리는 query id로 연결, 이슈 #44 문서 2.5) |
 | 감사 기간 증거 패키지를 생성하고 검증 가능 | **미충족** | 릴리스 번들 `verify` 패턴은 있으나 런타임 패키지는 없음 |
 
 ## 4. 제안 (모든 항목은 제안)
@@ -68,9 +82,9 @@
 
 | 분류 | 소스(이슈 기준) | 현재 생성 여부 | 보존 |
 |---|---|---|---|
-| E1 인증 | Keycloak 로그인 이벤트, Kubernetes/ArgoCD/LDAP 로그인 | 아니오(이슈 #44 문서) | **D1** |
-| E2 인가 및 데이터 접근 결정 | OPA 결정 로그, OpenFGA/Lakekeeper, Kafka 인가자 | OPA 콘솔만 | **D1** |
-| E3 관리 작업 | Kubernetes API 감사, APISIX 관리, Keycloak 관리 이벤트, pgaudit ROLE/DDL | 아니오 | **D1** |
+| E1 인증 | Keycloak 로그인 이벤트, Kubernetes/ArgoCD/LDAP 로그인 | Keycloak realm `beluga`는 예(데이터베이스, 2.4), Kubernetes/ArgoCD/LDAP는 아니오(이슈 #44 문서) | **D1** |
+| E2 인가 및 데이터 접근 결정 | OPA 결정 로그, OpenFGA/Lakekeeper, Kafka 인가자 | OPA와 Lakekeeper는 컨테이너 stdout(2.4), OpenFGA와 Kafka 인가자 로그는 평가하지 않음 | **D1** |
+| E3 관리 작업 | Kubernetes API 감사, APISIX 관리, Keycloak 관리 이벤트, pgaudit ROLE/DDL | Keycloak 관리자 이벤트는 예(realm `beluga`), 나머지는 아니오 또는 미확립 | **D1** |
 | E4 백업/복원 | CNPG `Backup` 객체, 복원 훈련 | `Backup` 객체 있음(라이브, 실패 포함); 훈련 기록 없음 | **D1** |
 | E5 DR 훈련 | 훈련 보고서 | 없음 | **D1** |
 | E6 릴리스 증거 | 릴리스 번들 | 예, 증명됨 | GitHub 릴리스 기준 이미 존재; 기간은 **D1** |
