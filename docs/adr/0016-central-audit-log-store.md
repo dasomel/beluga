@@ -33,8 +33,9 @@ its log with it ([audit-retention](../audit-retention.md) 2.4). The four sources
   source is active without users: APISIX logs the ingress controller's sync every 60 seconds; Lakekeeper is written to
   by Flink and the hourly Iceberg maintenance, which also produces OPA decisions and Keycloak token requests.
 - **D-LOG-7: disabled store.** With `logStore.enabled: false` the alert rules `rules/logs.yml` are not loaded.
-- **D-LOG-8: records outlive the manifests.** The PVC carries `Prune=false,Delete=false`: disabling the store, reverting
-  the change or deleting the Application leaves the claim and the records.
+- **D-LOG-8: records outlive the manifests.** The PVC carries `Prune=false,Delete=false`: disabling the store or
+  reverting the change leaves the claim and the records. Deleting the Application with cascade does not: it also removes
+  the chart-owned namespace `platform-system`, and the claim with it.
 
 ## Options considered
 

@@ -56,7 +56,9 @@ curl -s http://127.0.0.1:9428/metrics | grep -E 'vl_storage_log_min_timestamp_se
 date +%s
 ```
 
-If the data is near 16GiB and the oldest record is younger than 90 days, raise `maxDiskUsage` (and the PVC request).
+If the data is near 16GiB and the oldest record is younger than 90 days, raise only `maxDiskUsage`,
+after checking the free disk of its node. Leave `storage` alone: the `local-path` class does not support expansion, so a
+larger request on the existing claim fails the `beluga-platform` sync, and `local-path` does not enforce the size anyway.
 
 ## Alerts
 

@@ -56,7 +56,9 @@ curl -s http://127.0.0.1:9428/metrics | grep -E 'vl_storage_log_min_timestamp_se
 date +%s
 ```
 
-데이터가 16GiB에 가깝고 가장 오래된 기록이 90일보다 새것이면 `maxDiskUsage`(와 PVC 요청)를 올린다.
+데이터가 16GiB에 가깝고 가장 오래된 기록이 90일보다 새것이면 노드의 남은 디스크를 확인하고
+`maxDiskUsage`만 올린다. `storage`는 바꾸지 않는다. `local-path` 클래스는 확장을 지원하지 않아 기존 claim의 요청을 키우면
+`beluga-platform` 동기화가 실패하며, `local-path`는 크기를 강제하지도 않는다.
 
 ## 알림
 

@@ -31,6 +31,8 @@ metadata:
     # D-LOG-8: disabling the store or reverting the change must not delete the records (prune on, reclaim Delete).
     # Cost: an orphaned claim after removal; escape hatch: delete it by hand.
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    # The kept claim must not leave the Application OutOfSync after the store is disabled.
+    argocd.argoproj.io/compare-options: IgnoreExtraneous
 spec:
   accessModes: ["ReadWriteOnce"]
   storageClassName: local-path

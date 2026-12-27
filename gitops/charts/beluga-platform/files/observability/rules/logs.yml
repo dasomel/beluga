@@ -41,7 +41,8 @@ groups:
     expr: >-
       sum by (name) (rate(fluentbit_filter_records_total{job="log-collector",name="apisix-kept"}[30m])) == 0
       or sum by (name) (rate(fluentbit_filter_records_total{job="log-collector",name=~"(opa|lakekeeper|keycloak)-kept"}[3h])) == 0
-    for: 1h
+    # 90m: a collector restart right after the hourly maintenance must not fire before the next run.
+    for: 90m
     labels:
       severity: warning
     annotations:

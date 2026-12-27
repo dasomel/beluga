@@ -33,8 +33,9 @@
   컨트롤러의 60초 주기 동기화를 기록하고, Lakekeeper에는 Flink와 매시 Iceberg 유지보수가 쓰며, 그 유지보수가 OPA
   결정과 Keycloak 토큰 요청도 만든다.
 - **D-LOG-7: 저장소 비활성.** `logStore.enabled: false`면 알림 규칙 `rules/logs.yml`을 로드하지 않는다.
-- **D-LOG-8: 기록은 매니페스트보다 오래 남는다.** PVC에 `Prune=false,Delete=false`를 붙였다. 저장소를 끄거나, 변경을
-  revert하거나, Application을 지워도 claim과 기록은 남는다.
+- **D-LOG-8: 기록은 매니페스트보다 오래 남는다.** PVC에 `Prune=false,Delete=false`를 붙였다. 저장소를 끄거나 변경을
+  revert해도 claim과 기록은 남는다. Application을 cascade로 지우면 남지 않는다. 차트가 소유한 네임스페이스 `platform-system`이
+  함께 지워지고 claim도 사라진다.
 
 ## 검토한 대안
 
