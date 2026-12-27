@@ -1,0 +1,25 @@
+{
+  "warmup": 2,
+  "samples": 20,
+  "min_samples": 10,
+  "budget_seconds": 50,
+  "query_timeout_seconds": 15,
+  "limits_ms": {
+    "trivial": {
+      "median": 15000,
+      "p95": 15000
+    },
+    "orders_point": {
+      "median": 15000,
+      "p95": 15000
+    },
+    "orders_aggregate": {
+      "median": 15000,
+      "p95": 15000
+    },
+    "gold_daily_revenue": {
+      "median": 15000,
+      "p95": 15000
+    }
+  }
+}
