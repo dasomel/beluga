@@ -21,9 +21,13 @@
   cert-manager Certificate가 Ready가 아니거나, 만료됐거나, 만료 7일(`CertificateExpiringSoon` 창) 이내이거나, 필수 인증서가
   없거나, `tests/52` CA 신뢰 검사에 걸리면 실패한다. 오프라인 `tests/test_tls_rejection.py`는 curl, 저장소의 Python
   클라이언트, Node가 만료, 호스트명 불일치, 신뢰하지 않는 CA의 인증서를 거부함을 확인한다. 서드파티 컴포넌트에 대해서는
-  아무것도 말해 주지 않는다.
+  아무것도 말해 주지 않는다. 2026-12-27에 내부 CA 인증서를 라이브로 갱신하는 연습을 했다. 기록과 32 프로파일에 필요한 Trino
+  재시작 단계는 `docs/certificate-lifecycle-ko.md` 3.2에, 승인된 소유자 결정은 6절에 있다.
 - **lake:** `db-roles.sql`에서 옛 PostgreSQL 롤 `beluga_analyst`/`beluga_engineer`를 지우던 일회성 정리 블록을 제거했다
   (#558, D-PGEPI-4). 이 롤이 있는 라이브 클러스터가 없다. 권한은 바뀌지 않는다.
+- **lake:** PostgreSQL 롤 `admins`에서 `shop` DB `CREATE`를 회수한다(#558, D-PGEPI-5). 사람 로그인 `beluga-admin`은 더 이상
+  그 DB에 스키마, publication, 확장을 만들 수 없다. `CONNECT`, `TEMPORARY`, 테이블 접근은 그대로이고 소유자 `beluga_admin`에는
+  영향이 없다. 변경을 되돌리면 다음 동기화에서 권한이 돌아온다.
 - **docs/tests:** `tests/54-access-trace-live.sh`가 허용 쿼리와 거부 쿼리를 하나씩 Keycloak 로그인 이벤트부터 Trino query id, OPA 결정, 게이트웨이 요청 id까지 추적하고, 연결이 하나라도 빠지면 실패한다. 로깅·보존 문서에 이를 적고 낡은 서술을 바로잡았다(Refs #9). 오프라인 fixture는 `make validate`에서 실행되며 라이브 실행은 `46613a27`에서 Vagrant 클러스터로 통과했다.
 - **analytics:** Superset이 `trino` 클라이언트와 함께 `orjson` 3.13.0을 더 이상 설치하지 않는다(#780, D-DBT-20). 열린 권고
   4건에 수정 버전이 없으며, 클라이언트는 표준 `json` 모듈을 쓴다. 동기화 때 Superset이 한 번 재시작된다.
@@ -43,7 +47,6 @@
 - **CA 갱신 후 남는 오래된 내부 CA 신뢰를 알림과 점검으로 잡는다** (Refs #47). 기동 시 CA를 읽는 소비자(리프는 OpenLDAP)의
   컨테이너가 현재 인증서보다 오래되면 vmalert 규칙 두 개가 발생하고, 새 읽기 전용 `tests/52-ca-trust-freshness.sh`가
   `argocd-cm`을 포함한 모든 CA 사본을 cert-manager Secret과 비교한다. 갱신 후 순서는 `docs/certificate-lifecycle-ko.md` 3.2에 있다.
-  갱신은 실제로 수행한 적이 없다.
 - **gitops:** Flink JobManager·TaskManager에 S3 키를 `FLINK_PROPERTIES`로 넘기지 않는다. 이미지 entrypoint가 이를 `-D`
   프로세스 인자로 바꿔 넘기고 있었다(Refs #3). 쓰는 곳이 없어진 `FLINK_S3_*` 변수도 제거했고, S3 인증은 그대로
   `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`를 쓴다. `make validate`가 `FLINK_PROPERTIES`의 비밀을 거부한다. 동기화하면
@@ -147,6 +150,9 @@
 
 ### Changed
 
+- **docs:** 남은 공급망 결정을 기록했다(#664, 2026-12-27). 오프라인 설치 프로파일은 보류하고(D7), 잠긴
+  업스트림 아티팩트 안의 태그만 있는 이미지는 컴포넌트별 다음 버전 상향 때 digest로 고정한다(D9). Dependabot은
+  Python 고정값에 대해 14일 대기 후 버전 PR을 연다.
 - **deps:** Manager web을 `@xyflow/react` 13.1.0(`@xyflow/system` 1.0.2 포함)과 `lucide-react` 1.91.0으로, 테스트·타입
   패키지를 `jsdom` 31.2.0과 `@types/node` 26.6.12로, `datagokr` 도구를 `rustls` 0.23.49로 올렸다. 바뀐 패키지는 모두 게시된 지
   14일이 넘었다. Manager `web` 이미지는 이들이 든 main `a107bb7` 빌드로 고정했다
@@ -243,8 +249,7 @@
 
 - **gitops:** 내부 CA 인증서 `beluga-internal-ca`에 `privateKey.rotationPolicy: Never`를 설정해(#47) 갱신 때 CA 키를
   유지합니다(1.18 이후 cert-manager 기본값은 키를 교체). 인증서 인벤토리 게이트는 모든 `isCA` Certificate에 이 값을
-  요구합니다. 키를 재사용하므로 의도적인 키 교체는 별도 절차입니다. 이전 CA 인증서 만료 전 CA 재배포는 여전히 필요하며
-  이를 감시하는 알림은 없습니다. 라이브 갱신은 수행하지 않았습니다.
+  요구합니다. 키를 재사용하므로 의도적인 키 교체는 별도 절차입니다. 이전 CA 인증서 만료 전 CA 재배포는 여전히 필요합니다.
 - **analytics:** 컬럼 마스크(#8): 길이 제한 없는 varchar가 아닌 컬럼의 `hash`·`partial` 마스크를 `make validate`가 거부한다(Flink `STRING`만 허용. 알 수 없는 타입·컬럼과 레지스트리에 없는 리소스는 실패). Trino에서 마스킹 대상 롤의 해당 테이블 쿼리가 모두 실패하기 때문이다. `null`은 알려진 모든 컬럼에 계속 허용한다. `partial`은 이제 공백을 덧댄 1~2자 값도 통째로 가린다(공백·제어·서식 문자를 뺀 길이로 판단). 배포된 그랜트에는 마스크가 없어 배포 정책 파일은 바뀌지 않는다.
 - **analytics:** 컴파일된 `partial` 컬럼 마스크가 1~2자 값을 그대로 드러내던 것을 `***`로 가린다(#8). 배포된 그랜트 중 마스크를 선언한 것은 없어 배포 정책은 바뀌지 않는다. `tests/test_trino_mask_e2e.py`(`make validate`에 포함, Docker 필요)가 컴파일된 마스크를 실제 Trino + OPA 컨테이너에서 실행한다. 컨테이너 증거이며 라이브 클러스터 증거가 아니다.
 - `tests/42`가 RUNNING이 아닌 Flink 잡을 "overview unavailable" 대신 이름으로 보고합니다 (#757).

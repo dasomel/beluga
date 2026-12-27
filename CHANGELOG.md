@@ -21,9 +21,14 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   `make release-preflight` now fails on a cert-manager Certificate that is not Ready, expired or within 7 days of expiry
   (the `CertificateExpiringSoon` window), on a missing required certificate, and on a `tests/52` CA trust finding. The
   offline `tests/test_tls_rejection.py` shows that curl, the repository's Python clients and Node refuse expired,
-  wrong-hostname and untrusted-CA certificates; it says nothing about third-party components.
+  wrong-hostname and untrusted-CA certificates; it says nothing about third-party components. The internal CA certificate
+  was renewed live as a drill on 2026-12-27; `docs/certificate-lifecycle.md` 3.2 records it and the Trino restart step
+  that the 32 profile needs, and section 6 the accepted owner decisions.
 - **lake:** the one-time cleanup of the old `beluga_analyst`/`beluga_engineer` PostgreSQL roles is gone from `db-roles.sql`
   (#558, D-PGEPI-4): no live cluster has them. Privileges do not change.
+- **lake:** the PostgreSQL role `admins` loses database `CREATE` on `shop` (#558, D-PGEPI-5): the human login `beluga-admin`
+  can no longer create schemas, publications or extensions there. `CONNECT`, `TEMPORARY` and table access stay, and the
+  owner `beluga_admin` is unaffected. Reverting the change restores it on the next sync.
 - **docs/tests:** `tests/54-access-trace-live.sh` traces one allowed and one denied query from the Keycloak login event through the Trino query id, OPA decisions and gateway request ids, and fails on any missing link; the logging and retention documents now describe this and correct outdated statements (Refs #9). Offline fixtures run in `make validate`; the live run passed on the Vagrant cluster at `46613a27`.
 - **analytics:** Superset no longer installs `orjson` 3.13.0 next to the `trino` client (#780, D-DBT-20). The four open
   advisories have no fixed release; the client uses the standard `json` module instead. Superset restarts once on sync.
@@ -43,7 +48,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 - **Stale internal CA trust after a renewal is now alerted and checkable** (Refs #47). Two vmalert rules fire when a
   start-up CA consumer, or OpenLDAP with its leaf, runs a container older than the current certificate; the new read-only
   `tests/52-ca-trust-freshness.sh` compares every CA copy, including `argocd-cm`, with the cert-manager Secret. The
-  refresh order is in `docs/certificate-lifecycle.md` 3.2. No renewal was exercised.
+  refresh order is in `docs/certificate-lifecycle.md` 3.2.
 - **gitops:** the Flink JobManager and TaskManagers no longer get the S3 keys through `FLINK_PROPERTIES`, which the
   image entrypoint passed on as `-D` process arguments (Refs #3). The unused `FLINK_S3_*` variables are gone too; S3
   authentication stays on `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`. `make validate` rejects a secret in
@@ -154,6 +159,9 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Changed
 
+- **docs:** the remaining supply-chain decisions are recorded (#664, 2026-12-27): the offline install profile is deferred
+  (D7), and tag-only images inside locked upstream artifacts get a digest at each component's next bump (D9). Dependabot
+  now opens version PRs for the Python pins, with the 14-day cooldown.
 - **deps:** Manager web moves to `@xyflow/react` 13.1.0 (with `@xyflow/system` 1.0.2) and `lucide-react` 1.91.0; test and
   type packages to `jsdom` 31.2.0 and `@types/node` 26.6.12; the `datagokr` tool to `rustls` 0.23.49. Every changed package
   was published at least 14 days earlier. The Manager `web` image is pinned to
@@ -252,8 +260,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 - **gitops:** the internal CA certificate `beluga-internal-ca` sets `privateKey.rotationPolicy: Never` (#47), so a
   renewal keeps the CA key (the cert-manager default since 1.18 would replace it), and the certificate inventory gate
   requires this on every `isCA` Certificate. The key is reused, so deliberate rotation stays a separate procedure. CA
-  redistribution is still needed before the old CA certificate expires, and no alert covers that. No live renewal has
-  been performed.
+  redistribution is still needed before the old CA certificate expires.
 - **analytics:** column masks (#8): `make validate` now rejects a `hash` or `partial` mask on a column that is not unbounded varchar (only Flink `STRING` is accepted; unknown types, columns and unregistered resources fail), because Trino would fail every query on that table for the masked role. `null` stays allowed on any known column. `partial` now masks a padded 1-2 character value whole (length counted without whitespace, control and format characters). No deployed grant declares a mask, so deployed policy files are unchanged.
 - **analytics:** the compiled `partial` column mask returned values of 1-2 characters whole; it now returns `***` for them (#8). No deployed grant declares a mask, so the deployed policy is unchanged. `tests/test_trino_mask_e2e.py` (in `make validate`, needs Docker) now executes compiled masks in real Trino + OPA containers; this is container evidence, not live-cluster evidence.
 - `tests/42` now reports which Flink jobs are not RUNNING instead of "overview unavailable" (#757).

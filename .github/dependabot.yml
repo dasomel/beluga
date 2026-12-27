@@ -104,3 +104,30 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+
+  # Issue #664, vulnerability-assessment-process.md D9: one weekly version-update PR per directory for the Python pins.
+  # It edits the pinned lines but does not re-resolve our compiled locks (--exclude-newer, --no-emit-package orjson):
+  # treat it as a notice and regenerate the lock with the command in its header before merging.
+  # Do not add `allow` here: it would also filter Dependabot security updates.
+  - package-ecosystem: "pip"
+    directories:
+      - "/"
+      - "/images/dbt"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+    cooldown:
+      default-days: 14
+    groups:
+      python:
+        applies-to: version-updates
+        patterns: ["*"]
+
+  # kafka-python-ng is also pinned in gitops/charts/beluga-data/files/pylock/clickstream.in and VERSIONS.md: move them together.
+  - package-ecosystem: "pip"
+    directory: "/demo/clickstream-gen"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+    cooldown:
+      default-days: 14
