@@ -3,13 +3,15 @@
 import hashlib
 import re
 
-TOKEN = re.compile(r"--[^\n]*|/\*[\s\S]*?\*/|'(?:[^']|'')*'|`(?:[^`]|``)*`|\"(?:[^\"]|\"\")*\"|[A-Za-z_][\w$]*|\d+(?:\.\d+)?|\s+|.")
+TOKEN = re.compile(r"--[^\n]*|/\*[\s\S]*?\*/|'(?:[^']|'')*'|`(?:[^`]|``)*`|\"(?:[^\"]|\"\")*\"|(?P<tag>\$(?:[^\W\d]\w*)?\$)[\s\S]*?(?P=tag)|[A-Za-z_][\w$]*|\d+(?:\.\d+)?|\s+|.")
 IDENT = re.compile(r'^[a-z_][\w$]*$')
 FUNCTIONS = {'cast', 'replace', 'sum', 'count', 'min', 'max', 'avg', 'coalesce', 'nullif', 'upper', 'lower', 'trim', 'abs', 'round', 'tumble_start', 'tumble_end'}
 KEYWORDS = set('as distinct null true false case when then else end and or not is in between like'.split())
 # Type and unit words are also legal column names: keywords only in a type/interval position.
 TYPE_WORDS = set('interval second minute hour day int integer bigint string varchar decimal double float boolean date timestamp'.split())
 WORDS = KEYWORDS | TYPE_WORDS
+# ASCII-only case folding: str.lower() would merge distinct characters (the Kelvin sign U+212A with `k`).
+ASCII_LOWER = str.maketrans('ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
 
 
 def tokens(sql):
@@ -18,7 +20,8 @@ def tokens(sql):
         token = match.group()
         if token.isspace() or token.startswith(('--', '/*')):
             continue
-        result.append(token if token[0] in "'`\"" else token.lower())
+        # Quoted and dollar-quoted ($$..$$, $tag$..$tag$) tokens keep their content verbatim.
+        result.append(token if token[0] in "'`\"$" else token.translate(ASCII_LOWER))
     return result
 
 
@@ -252,7 +255,8 @@ def parse(sql):
 
 def statement_hash(statement):
     """sha256 of the normalised statement exactly as the extractor sees it (comments and
-    whitespace dropped, keywords/identifiers lower-cased, quoted tokens verbatim)."""
+    whitespace dropped, ASCII letters of keywords/identifiers lower-cased, quoted and
+    dollar-quoted tokens verbatim). Identical statements have one hash."""
     return hashlib.sha256(' '.join(statement).encode('utf-8')).hexdigest()
 
 

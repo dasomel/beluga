@@ -820,6 +820,48 @@ class BundleTests(Fixture):
         with self.assertRaisesRegex(bundle.EvidenceError, "cannot regenerate the sizing report"):
             self.verify(self.out)
 
+    def test_manifest_sizing_report_entry_is_checked(self):
+        for value in (None, [bundle.SIZING_JSON], [bundle.SIZING_MD, bundle.SIZING_JSON]):
+            with self.subTest(value=value):
+                self.build()
+                path = self.out / "manifest.json"
+                manifest = json.loads(path.read_text(encoding="utf-8"))
+                if value is None:
+                    del manifest["sizing_report"]
+                else:
+                    manifest["sizing_report"] = value
+                path.write_text(json.dumps(manifest), encoding="utf-8")
+                self._resum()
+                with self.assertRaisesRegex(bundle.EvidenceError, "manifest sizing_report must be"):
+                    self.verify(self.out)
+                shutil.rmtree(self.out)
+
+    def _render_own_charts(self):
+        """Real sizing render (helm) over a private copy of the charts, so a test may change them."""
+        (self.tmp / "gitops").unlink()
+        shutil.copytree(ROOT / "gitops/charts", self.tmp / "gitops/charts")
+        bundle.render_sizing.side_effect = REAL_RENDER_SIZING
+
+    def test_stale_sizing_report_after_chart_change_detected(self):
+        self._render_own_charts()
+        self.build()
+        self.verify(self.out)
+        template = self.tmp / "gitops/charts/beluga-data/templates/01-seaweedfs.yaml"
+        text = template.read_text(encoding="utf-8")
+        self.assertIn('memory: "512Mi"', text)
+        template.write_text(text.replace('memory: "512Mi"', 'memory: "513Mi"'), encoding="utf-8")
+        with self.assertRaisesRegex(bundle.EvidenceError, "sizing-report.json differs from its regeneration"):
+            self.verify(self.out)
+
+    def test_sizing_report_unparsable_chart_yaml_is_evidence_error(self):
+        self._render_own_charts()
+        self.build()
+        # helm renders a template without actions verbatim; the YAML parser then rejects the unclosed flow list
+        broken = self.tmp / "gitops/charts/beluga-data/templates/zz-broken.yaml"
+        broken.write_text("kind: [unclosed\n", encoding="utf-8")
+        with self.assertRaisesRegex(bundle.EvidenceError, "cannot regenerate the sizing report"):
+            self.verify(self.out)
+
     def test_symlinked_sizing_report_fails(self):
         self.build()
         real = self.tmp / "real-sizing"

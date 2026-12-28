@@ -18,6 +18,11 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   option. A true value now fails the render. Kafka clients authenticate with SCRAM-SHA-512 over TLS; other renders differ
   only in comments.
 
+### Fixed
+
+- Review follow-ups: release evidence `verify` checks `manifest.sizing_report` and reports unparsable chart YAML as an evidence
+  error (#40); the column-lineage tokenizer keeps dollar-quoted content and folds case for ASCII letters only (#88).
+
 ### Added
 
 - Alert on repeated Keycloak login failures (#49). The log collectors count wrong-credential, unknown-user and
