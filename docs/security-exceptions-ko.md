@@ -59,7 +59,7 @@ Beluga가 보안 기준선 통제 중 **N/A**(통제가 토폴로지에 적용�
 | [SE-010](#se-010) | Pod Security `restricted`(`REQ-001`, `REQ-004`) | `streaming` | `interim` | `T-013` 라이브 검토 |
 | [SE-011](#se-011) | default-deny ingress+egress(`REQ-001`) | 없음 (`iam`은 2026-12-04 제외, D-NP-IAM-1; `platform-system`은 2026-12-04 제외, D-NP-PS-1) | `closed` (2026-12-04, 라이브 검증: `tests/45` #586, `tests/46` #588/#589) | 없음 |
 | [SE-012](#se-012) | default-deny ingress+egress(`REQ-001`) | 없음(`cert-manager`는 2026-12-04 제거, D-NP-CM-1; `argocd`는 2026-12-04 제거, D-NP-ARGO-1) | `closed` (2026-12-04, 라이브 검증: `tests/43` #580, `tests/44` #583/#584) | 없음 |
-| [SE-013](#se-013) | CI 이그레스 `block`(D-CI-EGRESS-1) | `release.yml` 잡 `gate`, `release` | `closed` (2026-12-04) | 다음 태그 릴리스가 block 목록을 검증 |
+| [SE-013](#se-013) | CI 이그레스 `block`(D-CI-EGRESS-1) | `release.yml` 잡 `gate`, `release` | `closed` (2026-12-04) | v0.3.0 릴리스로 충족(block 모드 유지) |
 | [SE-014](#se-014) | 리스너 TLS + 인증(`REQ-010`) | `streaming/beluga-kafka` `plain` 9092 (insecure dev profile) | `accepted, gate-pinned` | 2027-03-31까지 재검토(강제됨) |
 | [SE-015](#se-015) | Pod Security `baseline`(`hostPath` 금지) | `log-collection/log-collector` | `accepted, gate-pinned` | 기록 없음. 다른 hostPath는 게이트가 거부한다 |
 
@@ -263,7 +263,7 @@ SE-007과 SE-012는 더는 겹치지 않습니다: `argocd` default-deny는 차�
 | 근거 | 태그로만 트리거되어 실제 릴리스 전에는 차단 allow-list를 검증할 수 없고, 빠진 엔드포인트가 있으면 릴리스 자체가 실패합니다. `release`는 PR 실행이 거치지 않는 Sigstore/attestation 및 릴리스 업로드 엔드포인트도 필요합니다. |
 | 보완 통제 | Harden-Runner는 여전히 audit 모드로 첫 단계에서 실행; 게이트는 stale·중복·reason 없는 항목에 실패합니다. 파일은 목록이 "줄어들기만 해야 한다(should only shrink)"고, 항목 추가는 리뷰된 변경이라고 적습니다; 새 항목을 막는 검사는 없고 리뷰만 막습니다. |
 | 소유자 | baseline 파일에 기록 없음(issue #103). |
-| 만료 / 재검토 트리거 | 2026-12-04 충족: v0.1.0, v0.2.0 릴리스 실행의 audit 로그를 읽고 두 잡을 `block`으로 전환(허용 목록과 호스트별 증거는 [upstream-artifact-verification-ko.md](upstream-artifact-verification-ko.md) 3.5절). 다음 태그 릴리스가 첫 block 모드 실행이며, 대응 절차는 [RELEASING-ko.md](../RELEASING-ko.md) "릴리스 실행의 이그레스 차단". |
+| 만료 / 재검토 트리거 | 2026-12-04 충족: v0.1.0, v0.2.0 릴리스 실행의 audit 로그를 읽고 두 잡을 `block`으로 전환(허용 목록과 호스트별 증거는 [upstream-artifact-verification-ko.md](upstream-artifact-verification-ko.md) 3.5절). `v0.3.0` 릴리스(2026-12-28)가 첫 block 모드 실행이었고 차단된 호스트는 없었다. 대응 절차는 [RELEASING-ko.md](../RELEASING-ko.md) "릴리스 실행의 이그레스 차단". |
 | 증거 | [`release.yml`](../.github/workflows/release.yml), [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml)(이제 비어 있음), [`check-harden-runner-policy.py`](../scripts/ci/check-harden-runner-policy.py), [`security-gates-ko.md`](security-gates-ko.md)의 G25. |
 | 상태 | `closed`(2026-12-04); 이력으로 유지. |
 

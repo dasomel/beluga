@@ -419,6 +419,8 @@ Refs [Issue #14](https://github.com/dasomel/beluga/issues/14) ("Define service-l
 
 ### 2.2 Live measurements (read-only, 2026-10-07)
 
+Historical baseline from before the alerting stack existed. Section 3 has the current state.
+
 | # | Command | Result |
 |---|---|---|
 | L1 | `kubectl get prometheusrules,servicemonitors,podmonitors,alertmanagers,prometheuses -A` | `error: the server doesn't have a resource type "prometheusrules"` (the Prometheus Operator CRDs are not installed) |
@@ -437,13 +439,13 @@ Refs [Issue #14](https://github.com/dasomel/beluga/issues/14) ("Define service-l
 
 | Criterion | Status | Gap |
 |---|---|---|
-| Critical services have actionable alerts | **Open (zero alerts possible today)** | No metrics stack runs (L1, L2); the Prometheus Stack in `VERSIONS.md` and README is not deployed from this repository. Metric sources (Kafka, Flink, Trino, SeaweedFS) are not exposed either (2.1) |
-| Severity and response targets | **Open** | Not defined |
-| Runbooks linked from alerts | **Open** | No runbook directory exists |
-| Controlled fault per layer | **Open** | Nothing to detect with (L1) |
+| Critical services have actionable alerts | **Partial (2026-12-28)** | vmalert and Alertmanager run (ADR-0011), and every rule links a runbook. Still without an alert of their own: Trino query health (no metrics exporter), Kafka lag, and a container that runs but hangs |
+| Severity and response targets | **Partial** | Every rule has a severity. Response targets, ownership and report cadence are owner decisions (section 6) |
+| Runbooks linked from alerts | **Met** | Every rule carries a `runbook_url`; the static gate checks it |
+| Controlled fault per layer | **Met (2026-12-28)** | One controlled fault for each of the six layers of section 5 raised its alert on the Vagrant cluster |
 | Repeatable health report | **Partial** | A point-in-time report pattern exists (2.1) but nothing covers service health or trends |
 
-A correction is needed before anything else: the documentation (README, `VERSIONS.md`) says a Prometheus Stack is present, while the repository and the live cluster do not contain one. This proposal treats "install and wire the stack" as the first task (section 7, T1).
+The table was rewritten on 2026-12-28. The first version (2026-10-07) found no metrics stack at all.
 
 ---
 
@@ -507,6 +509,27 @@ Two rule sets selected by profile (see [environment profiles](environment-profil
 
 ## 5. Verification and test ideas (controlled faults, lab only)
 
+### 5.1 Drill of 2026-12-28 (Vagrant, 32 GB profile)
+
+All four nodes were cordoned and one pod per service was deleted, so the replacements stayed `Pending` for 14 minutes. A test
+Certificate with a short lifetime and an ArgoCD Application with a path that does not exist were added. Times are from the
+injection, 04:54:52 UTC, sampled about every 15 seconds.
+
+| Layer | Fault | Alert that fired | After |
+|---|---|---|---|
+| Certificates | Certificate already inside the 7-day window | `CertificateExpiringSoon` | 6 min 33 s |
+| Flink | JobManager pod deleted | `FlinkNoRunningJobs`, then `ScrapeTargetDown` | 6 min 33 s, 11 min 35 s |
+| Identity | Keycloak pod deleted | `ServiceDown` | 10 min 49 s |
+| Kafka | one of three brokers deleted | `KafkaBrokerMissing` | 11 min 20 s |
+| PostgreSQL | `manager-db` instance deleted | `CNPGDatabaseDown` | 11 min 35 s |
+| GitOps | Application with an unknown sync state | `ArgoCDAppOutOfSync` | about 31 min (the rule waits 30 min) |
+
+After the nodes were uncordoned, no alert of the injected pod faults was firing 1 min 46 s later. The samples come from the vmalert
+API. Delivery of each alert to the Manager portal was not checked, and the drill does not cover a hung container, a full disk or
+the loss of a node.
+
+### 5.2 Original test ideas
+
 | Layer | Fault | Expected detection |
 |---|---|---|
 | GitOps | scale a Deployment by hand with `selfHeal` temporarily paused (owner-run) | drift report finding or `OutOfSync` alert |
@@ -516,7 +539,8 @@ Two rule sets selected by profile (see [environment profiles](environment-profil
 | Identity | scale Keycloak to 0 | login probe alert |
 | Certificates | issue a short-lived test certificate | expiry-window alert |
 
-Run each against a rehearsal cluster only; none was run in this lane.
+Run each against a rehearsal cluster only. 5.1 used other faults for GitOps, PostgreSQL and Identity; blocked WAL archiving and a
+hand-made drift have not been tried as drills.
 
 ---
 
