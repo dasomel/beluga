@@ -58,7 +58,7 @@ const ChangeItem: React.FC<SsoChangeBannerProps & { record: SsoChangeRecord }> =
             </span>
           )
         ) : (
-          <span className="italic text-slate-400">{c.noPr}</span>
+          <span className="italic text-slate-500 dark:text-slate-400">{c.noPr}</span>
         )}
         {cancellable && !confirming && (
           <button
@@ -113,7 +113,7 @@ const ChangeItem: React.FC<SsoChangeBannerProps & { record: SsoChangeRecord }> =
         <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">
           {failure.message}
           {failure.detail && failure.detail !== failure.message && (
-            <span className="block font-mono text-[11px] text-slate-500">
+            <span className="block font-mono text-[11px] text-slate-500 dark:text-slate-400">
               {c.serverMessage}: {failure.detail}
             </span>
           )}

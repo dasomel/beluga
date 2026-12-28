@@ -123,7 +123,7 @@ export const CompositionPanel: React.FC<CompositionPanelProps> = ({
       <dl className="mb-4 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs" aria-label={t.architecture.compositionSummaryLabel}>
         {(['service', 'resources', 'missing', 'unobserved'] as const).map((source) => (
           <div key={source} className="rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2">
-            <dt className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+            <dt className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               {t.architecture.compositionSources[source]}
             </dt>
             <dd className="mt-0.5 font-mono font-bold text-slate-900 dark:text-white" data-testid={`composition-count-${source}`}>
@@ -163,14 +163,14 @@ export const CompositionPanel: React.FC<CompositionPanelProps> = ({
                 type="button"
                 onClick={() => setSelectedId(null)}
                 aria-label={t.architecture.closeLabel}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
             <div className="space-y-4 text-xs">
               <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 mb-1">{t.common.status}</div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">{t.common.status}</div>
                 {selected.source === 'unobserved' ? (
                   <div className="font-medium text-slate-600 dark:text-slate-300">{t.architecture.compositionUnobserved}</div>
                 ) : (
@@ -181,14 +181,14 @@ export const CompositionPanel: React.FC<CompositionPanelProps> = ({
                 </div>
               </div>
               <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 mb-1">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
                   {t.operations.namespaceLabel}
                 </div>
                 <div className="font-mono font-bold text-slate-900 dark:text-white">{selected.component.namespace}</div>
               </div>
               {selected.component.workloads.length > 0 && (
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 mb-1">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
                     {t.architecture.compositionWorkloads}
                   </div>
                   <ul className="space-y-1">
@@ -206,7 +206,7 @@ export const CompositionPanel: React.FC<CompositionPanelProps> = ({
                               {t.architecture.openResource}
                             </button>
                           ) : (
-                            <span className="shrink-0 text-[11px] text-slate-400">{unreportedWorkloadLabel(selected, t)}</span>
+                            <span className="shrink-0 text-[11px] text-slate-500 dark:text-slate-400">{unreportedWorkloadLabel(selected, t)}</span>
                           )}
                         </li>
                       );
@@ -216,7 +216,7 @@ export const CompositionPanel: React.FC<CompositionPanelProps> = ({
               )}
               {selected.component.reads && selected.component.reads.length > 0 && (
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 mb-1">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
                     {t.architecture.compositionReads}
                   </div>
                   <ul className="flex flex-wrap gap-1.5">

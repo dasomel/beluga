@@ -245,7 +245,7 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({ t, theme, on
                     type="button"
                     onClick={() => setSelection(null)}
                     aria-label={t.architecture.closeLabel}
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                    className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -253,21 +253,21 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({ t, theme, on
 
                 <div className="space-y-4 text-xs">
                   <div>
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 mb-1">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
                       {t.architecture.serviceIdLabel}
                     </div>
                     <div className="font-mono font-bold text-slate-900 dark:text-white">{selectedStage.serviceId}</div>
                   </div>
 
                   <div>
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 mb-1">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
                       {t.common.status}
                     </div>
                     <StatusBadge status={selectedStage.status} t={t} />
                   </div>
 
                   <div>
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 mb-1">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
                       {t.architecture.detailLabel}
                     </div>
                     <p className="text-slate-600 dark:text-slate-300 font-medium leading-relaxed">

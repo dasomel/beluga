@@ -315,7 +315,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ t, locale = 'en-US',
                             </p>
                           </div>
                         </div>
-                        <ChevronRight className="h-4 w-4 text-slate-400 group-hover:text-cyan-600 dark:group-hover:text-cyan-400 transition-colors flex-shrink-0" />
+                        <ChevronRight className="h-4 w-4 text-slate-500 dark:text-slate-400 group-hover:text-cyan-600 dark:group-hover:text-cyan-400 transition-colors flex-shrink-0" />
                       </button>
                     </li>
                   ))}
@@ -356,7 +356,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ t, locale = 'en-US',
                         <div className="text-xs text-slate-600 dark:text-slate-400 truncate mt-1 max-w-[220px] font-mono">{svc.endpoint}</div>
                       </div>
                       {safeEndpoint && (
-                        <ExternalLink className="h-4 w-4 text-slate-400 group-hover:text-cyan-600 dark:group-hover:text-cyan-400 transition-colors flex-shrink-0" />
+                        <ExternalLink className="h-4 w-4 text-slate-500 dark:text-slate-400 group-hover:text-cyan-600 dark:group-hover:text-cyan-400 transition-colors flex-shrink-0" />
                       )}
                     </>
                   );

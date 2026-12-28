@@ -265,7 +265,7 @@ export const SsoView: React.FC<SsoViewProps> = ({ t, locale = 'en-US' }) => {
                     rel="noreferrer"
                     className="inline-flex items-center gap-1 font-mono font-bold text-cyan-700 dark:text-cyan-400 hover:underline"
                     title={t.sso.visitEndpoint}
-                    aria-label={t.sso.visitEndpoint}
+                    aria-label={`${endpoint.host}: ${t.sso.visitEndpoint}`}
                   >
                     <span>{endpoint.host}</span>
                     <ExternalLink className="h-3 w-3" aria-hidden="true" />
@@ -301,7 +301,7 @@ export const SsoView: React.FC<SsoViewProps> = ({ t, locale = 'en-US' }) => {
                         </span>
                       ))
                     ) : (
-                      <span className="text-slate-400 italic text-[11px]">{t.sso.noPaths}</span>
+                      <span className="text-slate-500 dark:text-slate-400 italic text-[11px]">{t.sso.noPaths}</span>
                     )}
                   </div>
                 </div>
@@ -323,7 +323,7 @@ export const SsoView: React.FC<SsoViewProps> = ({ t, locale = 'en-US' }) => {
                         </span>
                       ))
                     ) : (
-                      <span className="text-slate-400 italic text-[11px]">{t.sso.noPaths}</span>
+                      <span className="text-slate-500 dark:text-slate-400 italic text-[11px]">{t.sso.noPaths}</span>
                     )}
                   </div>
                 </div>
@@ -333,7 +333,7 @@ export const SsoView: React.FC<SsoViewProps> = ({ t, locale = 'en-US' }) => {
                   <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-slate-600 dark:text-slate-400 font-mono">
                     {endpoint.redirectPath && (
                       <div className="flex items-center gap-1">
-                        <span className="text-slate-500 font-sans">{t.sso.redirectPath}:</span>
+                        <span className="text-slate-500 dark:text-slate-400 font-sans">{t.sso.redirectPath}:</span>
                         <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200">
                           {endpoint.redirectPath}
                         </span>
@@ -341,8 +341,8 @@ export const SsoView: React.FC<SsoViewProps> = ({ t, locale = 'en-US' }) => {
                     )}
                     {endpoint.logoutPath && (
                       <div className="flex items-center gap-1">
-                        <LogOut className="h-3 w-3 text-slate-400" aria-hidden="true" />
-                        <span className="text-slate-500 font-sans">{t.sso.logoutPath}:</span>
+                        <LogOut className="h-3 w-3 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+                        <span className="text-slate-500 dark:text-slate-400 font-sans">{t.sso.logoutPath}:</span>
                         <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200">
                           {endpoint.logoutPath}
                         </span>

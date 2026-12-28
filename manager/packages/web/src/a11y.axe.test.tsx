@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { getTranslations } from './i18n/getTranslations';
 import { DataTable, DataTableColumnDef } from './components/DataTable';
 import { StatusBadge } from './components/StatusBadge';
+import { TopologyGraph } from './components/graph';
 
 interface Row {
   id: string;
@@ -57,6 +58,34 @@ describe('axe-core accessibility smoke', () => {
       expect(await violationsFor(html)).toEqual([]);
     });
   }
+
+  it('graph nodes are named by their visible text (WCAG 2.5.3)', () => {
+    const nodes = [{ id: 'a', title: 'Kafka', badge: 'streaming', subtitle: 'orders', status: 'healthy' as const, position: { x: 0, y: 0 } }];
+    document.body.innerHTML = renderToStaticMarkup(
+      <TopologyGraph nodes={nodes} edges={[]} t={getTranslations('en-US')} theme="light" onSelectNode={() => undefined} />,
+    );
+    // axe skips label-content-name-mismatch on this static markup, so compare the text directly.
+    const node = document.querySelector('[data-topology-node]')!;
+    const spoken = node.getAttribute('aria-label')!.replace(/[,:]/g, '');
+    const visible = [...node.querySelectorAll('span, div')].filter((el) => el.childElementCount === 0 && el.textContent);
+    expect(visible.map((el) => el.textContent)).toEqual(['Kafka', 'streaming', 'orders']);
+    expect(spoken).toBe('Kafka streaming orders Healthy');
+    expect(node.textContent).toBe(spoken.replaceAll(' ', ''));
+  });
+
+  // slate-400 on white is 2.6:1 and slate-500 on the dark panels is 3.7:1; jsdom cannot measure contrast.
+  it('grey text names a readable shade for both themes', () => {
+    const files = import.meta.glob('./**/*.tsx', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    const bad = Object.entries(files)
+      .filter(([file]) => !file.includes('.test.'))
+      .flatMap(([file, text]) => [...text.matchAll(/"[^"\n]*"|'[^'\n]*'/g)]
+        .map(([literal]) => literal.slice(1, -1).split(/\s+/))
+        .filter((words) => words.includes('text-slate-400')
+          || (words.includes('text-slate-500') && !words.some((word) => word.startsWith('dark:text-'))))
+        .map((words) => `${file}: ${words.join(' ')}`));
+    expect(Object.keys(files).length).toBeGreaterThan(10);
+    expect(bad).toEqual([]);
+  });
 
   it('actually detects a violation (guards against a vacuous pass)', async () => {
     expect(await violationsFor('<img src="x.png">')).not.toEqual([]);

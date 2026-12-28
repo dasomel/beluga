@@ -100,26 +100,26 @@ export const InfraTopologyPanel: React.FC<InfraTopologyPanelProps> = ({
                 type="button"
                 onClick={() => setSelected(null)}
                 aria-label={t.architecture.closeLabel}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
             <div className="space-y-4 text-xs">
               <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 mb-1">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
                   {t.operations.kindLabel}
                 </div>
                 <div className="font-mono font-bold text-slate-900 dark:text-white">{selected.kind}</div>
               </div>
               <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 mb-1">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
                   {t.operations.namespaceLabel}
                 </div>
                 <div className="font-mono font-bold text-slate-900 dark:text-white">{selected.namespace ?? '-'}</div>
               </div>
               <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 mb-1">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
                   {t.common.status}
                 </div>
                 <StatusBadge status={selected.status} t={t} />

@@ -34,9 +34,10 @@ export function TopologyFlowNode({ data }: NodeProps<TopologyFlowNodeType>) {
     }
   };
 
+  // The visible text in reading order, so speech-control users can say what they see (WCAG 2.5.3).
   const accessibleName =
     node.ariaLabel ??
-    `${node.title}: ${node.subtitle}${node.status ? `, ${t.common.status}: ${t.status[node.status]}` : ''}`;
+    `${node.title}${node.badge ? `, ${node.badge}` : ''}: ${node.subtitle}${node.status ? `, ${t.status[node.status]}` : ''}`;
 
   return (
     <div

@@ -100,7 +100,7 @@ export const SsoEditForm: React.FC<SsoEditFormProps> = ({ t, locale, endpoint, c
     >
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-lg font-bold text-slate-900 dark:text-white">{interpolate(c.editTitle, { endpoint }, locale)}</h2>
-        <button type="button" onClick={onClose} className="text-xs font-bold text-slate-500 hover:underline">
+        <button type="button" onClick={onClose} className="text-xs font-bold text-slate-500 dark:text-slate-400 hover:underline">
           {c.close}
         </button>
       </div>
@@ -116,7 +116,7 @@ export const SsoEditForm: React.FC<SsoEditFormProps> = ({ t, locale, endpoint, c
             <label key={group} className="flex items-center gap-2 text-sm font-mono">
               <input type="checkbox" checked={selected.has(group)} disabled={required} onChange={() => toggle(group)} />
               <span>{group}</span>
-              {required && <span className="font-sans text-[11px] text-slate-500">{c.requiredHint}</span>}
+              {required && <span className="font-sans text-[11px] text-slate-500 dark:text-slate-400">{c.requiredHint}</span>}
             </label>
           );
         })}
@@ -165,7 +165,7 @@ export const SsoEditForm: React.FC<SsoEditFormProps> = ({ t, locale, endpoint, c
             <div>
               {c.afterLabel}: <span className="font-mono">{preview.value.after.join(', ')}</span>
             </div>
-            <div className="text-[11px] text-slate-500">
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">
               {c.sourceCommit}: <span className="font-mono">{preview.value.sourceCommitSha.slice(0, 12)}</span>
             </div>
           </div>
@@ -208,7 +208,7 @@ export const SsoEditForm: React.FC<SsoEditFormProps> = ({ t, locale, endpoint, c
         <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">
           {failure.message}
           {failure.detail && failure.detail !== failure.message && (
-            <span className="block font-mono text-[11px] text-slate-500">
+            <span className="block font-mono text-[11px] text-slate-500 dark:text-slate-400">
               {c.serverMessage}: {failure.detail}
             </span>
           )}
