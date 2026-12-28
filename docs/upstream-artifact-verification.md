@@ -1378,10 +1378,11 @@ This section supersedes the rows and statements below where they disagree; secti
     exactly (`Container:`, `Uses:`, `If:`); the release job also fails on job-level `services:` and a Docker action
     (`uses: docker://...`); `uses:` values are stripped before every comparison, so `"  ./x"` is still a local
     action (10 more negative cases; a padded attest `uses:` still passes). Residual limits: deliberately obfuscated
-    commands are not resolved (a quoted fragment such as `"up"load`, a command in a variable such as
-    `G=gh; $G ...`, `eval`, base64, a script file); local actions and non-bash steps in the gate job are not
-    inspected. The run-time `same-run` comparison still refuses to keep a published release whose assets differ from
-    this run's bundle, so an extra unattested asset is still blocked at publish. Strictness is intentional: a new
+    commands are not resolved (a command in a variable combined with a quoted fragment, such as
+    `G=gh; $G release "up"load`, `eval`, base64, a script file); local actions and non-bash steps in the gate job are not
+    inspected. The run-time `same-run` comparison runs only when the release already exists; it then fails the job if the
+    assets differ from this run's bundle, but does not remove them (corrected 2026-12-28, see "Accepted static-gate
+    limits" below; this text used to say that an extra asset is still blocked at publish). Strictness is intentional: a new
     release-job `env` key, a step after the publish step or `timeout-minutes` on one of the four guarded steps fails
     the check, and a legitimate change of that kind updates the checker in the same PR.
   - *First real run:* `v0.3.0`, 2026-12-28 (section 3.5).
@@ -1514,6 +1515,35 @@ This section supersedes the rows and statements below where they disagree; secti
     `sha256:79366ecefb2fcb19866c9ce13e0af0a8d8ed5f8865898f804f624eeeadc50eb1`, recomputed with `shasum -a 256` on the
     downloaded tarball; the download URL answers `302` to `release-assets.githubusercontent.com`, checked 2026-12-23).
     `engines`, the allow-lists and G25 are unchanged.
+
+**Accepted static-gate limits (#666, owner decision 2026-12-28).** These two groups are known and accepted. No more
+static scanning is planned for them.
+
+1. *Release workflow check (D-UPS-27, `check_release_workflow` in `scripts/release/evidence_bundle.py`).* It does not
+   resolve deliberately obfuscated commands (`G=gh; $G release "up"load ...`, `eval` of decoded text, a script file), and
+   it does not inspect local actions or non-bash steps in the `gate` job. Tried on 2026-12-28: such an upload added after
+   the publish command, and such a `gh release create` in an earlier release-job step, both pass the check. The simple
+   forms `gh release "up"load` and `G=gh; $G release upload` are caught. What remains:
+   - Independent review covers a change that goes through `main`. It does not cover a tag pushed on an unmerged commit:
+     the workflow runs from the tagged commit, so that commit can also drop the "tagged commit is on main" step. The
+     repository has no tag ruleset (checked 2026-12-28; one account has write access). A tag ruleset is an owner item.
+   - The `gate` job has a read-only `contents` token, so it cannot publish with it.
+   - `same_run` compares assets only when the release already exists. If they differ, it fails the job but leaves the
+     release published. It does not see an upload after the publish command unless the job is run again, and an earlier
+     step of the same job could replace the comparison script itself.
+   - Someone who checks a download with `gh attestation verify` can see a file that was only uploaded, because it has no
+     provenance attestation. This does not help against a command that also attests its file: the release job holds the
+     token for that.
+2. *Command and Helm image scanners (D-UPS-21 to D-UPS-25).* They do not see an image reference in a command that is built
+   at run time (each entry above lists the forms). The rendered-manifest checks cover only the renders the repository
+   declares (the Argo CD Applications and the asset-inventory profiles). A value built at run time in a bootstrap
+   `helm` command, for example `--set "${KV}"`, can still change the image of a chart installed that way, such as Cilium,
+   MetalLB or the Flink operator. The review of the change is the control; nothing in the cluster rejects an image that is
+   not pinned.
+
+Decide again if a change cannot get an independent review, if the release workflow gets a new job or starts to run
+scripts it does not run today, or if one of these forms is found in the repository. **Not accepted, still open:** the
+packages inside images and the apt packages are missing from the SBOM (to be decided with the CVE gate, #31 and #100).
 
 **Still not verified by repository code** (after D-UPS-8, D-UPS-9, D-UPS-10, D-UPS-13, D-UPS-15, D-UPS-16, D-UPS-17, D-UPS-18, D-UPS-19, D-UPS-20, D-UPS-21, D-UPS-22, D-UPS-23, D-UPS-24, D-UPS-25, D-UPS-26, D-UPS-27, D-UPS-28 and D10): whether a pinned version is compromised (the D-UPS-26 quarantine gate enforces only the entries people add) and dependencies no scanned lock lists, the bytes behind declared chart image, Dockerfile base and bootstrap image digests (the repository gates bind each deployed digest, each Dockerfile base digest and each bootstrap image digest to its `VERSIONS.md` record but do not fetch image bytes), the deployed tag-only images inside the SHA-256-locked upstream manifests, charts and k3s binary (`make validate` prints the current count; inventoried, not pinned: owner decision D9),
 and apt packages (signed by the OS package
