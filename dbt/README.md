@@ -169,8 +169,8 @@ with this image.
 retries 10 minutes apart (D-DBT-19). Its KubernetesPodOperator creates a pod in `analytics`, fetches a
 client-credentials token over the in-cluster Keycloak endpoint, then replaces Python
 with `dbt build --target trino --project-dir /opt/beluga/dbt`. The image is the
-published sha-d82198f98ca4b3e79998fb02745695bfc042407f tag pinned to index digest
-sha256:cb9134059eac9cd16f1c672cb6163cad483f68d668daa190d2172b60ddc33bfb.
+published sha-6894e5a3d90dbe35dab62ffadd83dd46e59049f5 tag pinned to index digest
+sha256:4a13a76d3d55604721273103bdb68702bc53755a6467b2e9bf93e3783d9cb474.
 
 Prerequisites: the identity lane deploys client `dbt`, its `trino` audience and
 `preferred_username=svc-dbt` claims, LDAP user `svc-dbt` in `transformers`, and
