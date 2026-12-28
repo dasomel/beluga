@@ -83,7 +83,11 @@ Collectors counted 10 or more failed logins in 10 minutes (#49): `type="LOGIN_ER
 
 Limits: a collector up for less than 15 minutes is left out. Failures it counts in its first 5 minutes never reach the
 alert, and those in minutes 5 to 15 reach it late. A configuration change restarts every collector at about the same
-time. Not yet verified live.
+time. Anyone who can reach the login page can raise the alert with made-up user names. In an extreme flood (over 1 MB of
+failure lines per second) Keycloak log collection slows down and not every failure is counted.
+
+Verified live on 2026-12-28: 11 failed logins with an unknown user were counted as 11; the alert was held back while the
+collectors were younger than 15 minutes, then fired within a minute and reached Alertmanager's Manager portal receiver.
 
 Look up the events (the output names users and addresses: keep it out of issues and pull requests):
 

@@ -25,10 +25,17 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- **ingest:** `DriftReport` in `scripts/api_extract.py` summarizes, per contract and run, the record field paths the contract does not
+  declare, with record counts and never values; names are escaped and bounded. It does not reject records. Tested offline against
+  the mock API, not live (#78).
+- **docs:** Manager domain contracts written from the code (#251, #253, #254): the OSS API to domain model mapping with its
+  correlation rules and unconnected parts, the API versioning practice with the undecided points, and the shop CDC pipeline
+  with read-only verification steps (all but the SQL Lab step run live on 2026-12-28). Outdated statements in the Manager API reference and architecture document
+  (authentication, sink stage status, resources, resource groups, shipped frontend and API) are corrected. Documentation only.
 - Alert on repeated Keycloak login failures (#49). The log collectors count wrong-credential, unknown-user and
   temporarily-locked `LOGIN_ERROR` events from a copy of the Keycloak log (the stored log is unchanged), and
   `KeycloakLoginFailures` (warning) fires at 10 or more in 10 minutes, ignoring collectors up for less than 15 minutes.
-  No new permissions or network policy. Not yet verified live.
+  No new permissions or network policy. Verified live on 2026-12-28.
 - Expiry alerts for the certificates cert-manager does not manage (#47, D-ALERT-39). An hourly CronJob pushes the CNPG certificate
   expiry of `postgres-main` and `manager-db` to VictoriaMetrics (`get` on those two Clusters only), and the Strimzi operator's CA
   expiry gauge is scraped. Four warning alerts cover the floors (5 days for CNPG, 14 days for the Kafka CAs) and missing readings.
@@ -44,8 +51,8 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 - **manager:** the API reference now states what evidence backs each version-compatibility row (most rest on the pin
   only; the Flink adapter was checked live on the pinned 2.3.1, its fixtures are still 1.20.0), and the drift test says what to review
   when a `VERSIONS.md` pin moves. Verdicts and the API are unchanged; the matrix itself came with #258 (#675).
-- **manager:** small grey text meets the WCAG AA contrast in the light and dark themes, the two cyan buttons of the query
-  workspace are darker, and graph nodes and SSO links are named by their visible text (#675). Found with axe in a real browser
+- **manager:** small grey text meets the WCAG AA contrast in the light and dark themes, including the service search
+  placeholder; the cyan buttons of the query workspace and the sign-in page are darker, also on hover; and graph nodes and SSO links are named by their visible text (#675). Found with axe in a real browser
   against the live cluster. Reaches the cluster with the next Manager web image pin.
 - **ingest:** the clickstream generator uses `kafka-python-ng` 2.2.3 (was 2.2.2), in the deployed lock and in the demo image
   requirements together.

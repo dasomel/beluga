@@ -47,7 +47,7 @@
 | 기타 시스템 | `gitops/`와 `scripts/`(CI/릴리스/에이전트/리서치 도구 제외)에서 `audit`(대소문자 무시) 검색: 일치 없음. `gitops/`에서 `accesslog`, `slapo`, `loglevel`, `eventsEnabled`, `adminEventsEnabled`, `jboss-logging` 검색: `9f74c2b`에서 일치 없음. #49 C2 이후 `eventsEnabled`, `adminEventsEnabled`는 위 Keycloak 행에 일치; 나머지 용어는 여전히 일치 없음 | `9f74c2b` 기준 검색, 2026-12-21 재확인 |
 | 다른 곳의 기존 레코드 | 운영 에이전트는 UTC 타임스탬프의 구조화된 레코드를 쓰고 상관 ID를 요구(에이전트 도구이며 플랫폼 감사가 아님) | [`operations_agent.py:96`](../scripts/agent/operations_agent.py#L96), [`:123`](../scripts/agent/operations_agent.py#L123) |
 | 검증기 | 증거 맵 C10 "Logging and audit trail" 행은 `partial`(2026-12-21): `scripts/ci/check-audit-logging-controls.py`는 OPA 결정 로그나 Keycloak 이벤트 reconcile이 후퇴하면 `make validate`를 실패시키고, k3s 감사(D2), PostgreSQL/pgaudit 로깅(D3), Trino 이벤트 리스너(D4)는 INFO 공백으로 출력; 라이브 대응 `tests/51-audit-logging-live.sh` | [`security-control-evidence-map-ko.md`](security-control-evidence-map-ko.md) |
-| 로그 목적지 | 2026-12-27부터 OPA, APISIX(stdout), Lakekeeper 감사, Keycloak 로그의 VictoriaLogs 90일 저장([ADR-0016](adr/0016-central-audit-log-store-ko.md); 선언, 라이브 미검증, 변조에 견디지 않음). 2.2의 라이브 점검은 그 이전 | [`log-store.yaml`](../gitops/charts/beluga-platform/templates/log-store.yaml) |
+| 로그 목적지 | 2026-12-27부터 OPA, APISIX(stdout), Lakekeeper 감사, Keycloak 로그의 VictoriaLogs 90일 저장([ADR-0016](adr/0016-central-audit-log-store-ko.md); 2026-12-28 `tests/55`로 라이브 확인, 변조에 견디지 않음). 2.2의 라이브 점검은 그 이전 | [`log-store.yaml`](../gitops/charts/beluga-platform/templates/log-store.yaml) |
 
 #### 2.1.1 게이트웨이 액세스 로그 내용 (#9)
 

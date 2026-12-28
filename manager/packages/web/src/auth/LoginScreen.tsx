@@ -53,7 +53,7 @@ export const LoginScreen: React.FC<{ t: Translations }> = ({ t }) => {
           type="button"
           onClick={auth.login}
           disabled={busy}
-          className="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg bg-cyan-700 hover:bg-cyan-600 disabled:opacity-60 text-white text-sm font-bold transition-colors"
+          className="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg bg-cyan-700 hover:bg-cyan-800 disabled:opacity-60 text-white text-sm font-bold transition-colors"
         >
           {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
           {busy ? t.auth.signingIn : t.auth.loginButton}
