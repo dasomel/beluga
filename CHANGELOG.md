@@ -17,6 +17,11 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   expiry of `postgres-main` and `manager-db` to VictoriaMetrics (`get` on those two Clusters only), and the Strimzi operator's CA
   expiry gauge is scraped. Four warning alerts cover the floors (5 days for CNPG, 14 days for the Kafka CAs) and missing readings.
   The release preflight checks the same certificates.
+- Certificate inventory in the release evidence bundle (#47, D6): `certificate-inventory.{json,md}` lists owner, purpose, issuer,
+  SANs, lifetime and renewal, consumers and where to read the expiry, including certificates outside cert-manager
+  (`policies/certificate-inventory.yaml`). Declared state only; `verify` regenerates both files, and the bundle schema is now
+  `beluga-release-evidence/v4`. `make validate` fails on a certificate without an owner or purpose and on a stale declaration.
+  The lifecycle document records the leaf renewal drill of 2026-12-28.
 
 ### Changed
 

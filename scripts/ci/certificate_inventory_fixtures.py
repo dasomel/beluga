@@ -315,3 +315,87 @@ spec:
         else:
             raise ValueError("self-test: empty/malformed YAML passed")
     return negative_count
+
+
+def declaration_self_test(documents, inventory, declarations_module):
+    """#47: the owner/purpose declarations must match the render exactly."""
+    resources = documents("""
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata: {name: ca}
+spec: {selfSigned: {}}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: server, namespace: apps}
+spec:
+  secretName: server-tls
+  dnsNames: [example.test]
+  duration: 2160h
+  renewBefore: 720h
+  issuerRef: {name: ca, kind: ClusterIssuer}
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixTls
+metadata: {name: edge, namespace: edge}
+spec:
+  hosts: [example.test]
+  secret: {name: server-tls, namespace: apps}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata: {name: db, namespace: apps}
+spec: {instances: 1}
+""")
+    profiles = {"32": inventory(resources)}
+    roles = ["Platform owner"]
+    base = {"class": "C5", "owner": "Platform owner", "purpose": "p"}
+    baseline = {"schema_version": 1,
+                "rendered": [{**base, "certificate": "apps/server", "class": "C2"}],
+                "declared": [{**base, "certificate": f"apps/db-{suffix}", "declared_by": "Cluster/apps/db",
+                              "issuer": "i", "sans": "operator-managed", "lifetime_renewal": "l",
+                              "consumers": ["c"], "expiry_source": "e"}
+                             for suffix in ("ca", "server", "replication")]}
+    rows = declarations_module.merge(baseline, roles, profiles, resources)
+    if [row["certificate"] for row in rows] != ["apps/db-ca", "apps/db-replication", "apps/db-server", "apps/server"]:
+        raise ValueError("self-test: declaration rows are incomplete or unsorted")
+    negative_count = 0
+
+    def rejected(label, mutate, expected, render=resources, rendered_profiles=profiles):
+        nonlocal negative_count
+        broken = deepcopy(baseline)
+        mutate(broken)
+        try:
+            declarations_module.merge(broken, roles, rendered_profiles, render)
+        except ValueError as exc:
+            if expected not in str(exc):
+                raise ValueError(f"self-test {label}: unexpected error: {exc}") from exc
+            negative_count += 1
+        else:
+            raise ValueError(f"self-test {label}: incomplete declaration passed")
+
+    rejected("rendered Certificate without entry", lambda d: d["rendered"].clear(), "rendered without owner/purpose")
+    for field in ("owner", "purpose", "class"):
+        rejected(f"rendered without {field}", lambda d: d["rendered"][0].pop(field), f"field {field!r}")
+    for field in declarations_module.DECLARED_FIELDS:
+        rejected(f"declared without {field}", lambda d: d["declared"][0].pop(field), f"field {field!r}")
+    for field, value in (("purpose", " "), ("consumers", []), ("sans", []), ("sans", "any"), ("issuer", None)):
+        rejected(f"declared {field}={value!r}", lambda d: d["declared"][0].update({field: value}), f"field {field!r}")
+    rejected("unknown owner", lambda d: d["rendered"][0].update(owner="Somebody"), "is not an owner role")
+    rejected("unknown class", lambda d: d["rendered"][0].update({"class": "C9"}), "is not one of")
+    rejected("unknown field", lambda d: d["rendered"][0].update(issuer="i"), "unknown field 'issuer'")
+    rejected("stale rendered entry", lambda d: d["rendered"].append({**d["rendered"][0], "certificate": "apps/gone"}),
+             "no chart renders this Certificate any more")
+    rejected("stale declared_by", lambda d: d["declared"][0].update(declared_by="Cluster/apps/gone"),
+             "is not rendered any more")
+    rejected("missing operator certificate", lambda d: d["declared"].pop(), "no declared entry apps/db-replication")
+    rejected("duplicate entry", lambda d: d["declared"].append(d["declared"][0]), "duplicate certificate entry")
+    rejected("rendered Certificate declared by hand",
+             lambda d: d["declared"].append({**d["declared"][0], "certificate": "apps/server"}), "duplicate certificate")
+    rejected("no consumer", lambda d: None, "none in the render",
+             rendered_profiles={"32": {"certificates": [{**profiles["32"]["certificates"][0], "consumers": []}]}})
+    rejected("profile difference", lambda d: None, "differ between profiles",
+             rendered_profiles={**profiles, "48": {"certificates": [
+                 {**profiles["32"]["certificates"][0], "duration": "4320h"}]}})
+    rejected("wrong document schema", lambda d: d.update(schema_version=2), "expected schema_version 1")
+    return negative_count

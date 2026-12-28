@@ -30,7 +30,7 @@
 | Kafka OAuth 신뢰 인증서 | `strimzi.oauthListener`가 true일 때만 렌더링 | [`03-strimzi-kafka.yaml:373`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L373) (닫는 `end`는 `:395`) |
 | Kafka 리스너 TLS | 내부 `plain` 리스너는 `strimzi.listenerTls`를 설정하지 않으면 `tls: false` | [`03-strimzi-kafka.yaml:64-67`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L64-L67) |
 | CA 신뢰 배포 | Sync 훅 Job이 `ca.crt`를 `iam`, `analytics`, `orchestration`, `lakehouse`의 ConfigMap `beluga-internal-ca`로 복사하며, `ca.crt`를 현재 CA 하나로 덮어씀 | [`internal-ca-distribution.yaml:25`](../gitops/charts/beluga-platform/templates/internal-ca-distribution.yaml#L25), [`:91-100`](../gitops/charts/beluga-platform/templates/internal-ca-distribution.yaml#L91-L100) |
-| 정적 인벤토리 게이트 | `check-certificate-inventory.py`가 `make validate`에서 실행([`Makefile:84`](../Makefile#L84)): 모든 TLS 참조는 명시적 `duration`/`renewBefore`를 가진 cert-manager Certificate가 필요하고, `renewBefore < duration`이며, 인라인 TLS Secret 데이터는 금지. 라이브 만료, 갱신/리로드, CA 재배포, 알림, 잘못된 인증서 동작은 검증하지 **않는다**고 명시 | [`development.md:149-206`](development.md#L149-L206) |
+| 정적 인벤토리 게이트 | `check-certificate-inventory.py`가 `make validate`에서 실행([`Makefile:84`](../Makefile#L84)): 모든 TLS 참조는 명시적 `duration`/`renewBefore`를 가진 cert-manager Certificate가 필요하고, `renewBefore < duration`이며, 인라인 TLS Secret 데이터는 금지. 모든 인증서에 소유자와 목적이 있어야 하고, 차트 밖 인증서(C4-C7)는 [`certificate-inventory.yaml`](../policies/certificate-inventory.yaml)에 수기로 선언. 라이브 만료, 갱신/리로드, CA 재배포, 알림, 잘못된 인증서 동작은 검증하지 **않는다**고 명시 | [`development.md:149-206`](development.md#L149-L206) |
 | Fail-closed 신뢰 테스트 | 라이브 테스트가 내부 CA 없는 HTTPS를 거부(`-k` 미사용)하고 `--cacert`로 체인을 검증 | [`tests/10-tls-identity-boundary.sh:1-12`](../tests/10-tls-identity-boundary.sh#L1-L12) |
 | 만료 점검 | `scripts/`, `tests/`, `Makefile`, `.github/`에서 `notAfter`, `checkend`, `enddate`, `renewalTime` 검색: 일치 없음. **해당 경로에는 만료 preflight나 릴리스 점검이 없다** | 이 커밋 기준 검색 |
 | 알림 | `prometheusGrafana.enabled: true`는 NodePort Service `grafana-external`만 렌더링. `gitops/`, `scripts/`에서 `prometheusGrafana`, `kube-prometheus`, `prometheus-community` 검색: Prometheus/Grafana 워크로드를 배포하는 매니페스트 없음 | [`values.yaml:18-22`](../gitops/charts/beluga-platform/values.yaml#L18-L22), [`platform-services.yaml:8-23`](../gitops/charts/beluga-platform/templates/platform-services.yaml#L8-L23) |
@@ -86,8 +86,8 @@
 
 | 수락 기준 | 상태 | 이유 |
 |---|---|---|
-| 모든 프로덕션 TLS 엔드포인트의 인벤토리 | **부분** | cert-manager Certificate의 정적 인벤토리는 있으나 저장되지 않음([`development.md:149-206`](development.md#L149-L206)); 소유자/목적 필드 없음; CNPG, Strimzi, k3s, Cilium 인증서는 미포함; "프로덕션 프로파일"은 아직 정의되지 않음(환경 프로파일 문서 참조) |
-| 갱신이 자동 또는 반복 가능하며 만료 전 테스트됨 | **부분** | cert-manager는 설계상 자동 갱신 [S1]; CA 갱신과 배포는 2026-12-27에 라이브로 연습함(3.2); 리프 강제 갱신은 아직 없음 |
+| 모든 프로덕션 TLS 엔드포인트의 인벤토리 | **선언 상태 기준 충족 (2026-12-28)** | 소유자와 목적이 필수이고, C4-C7은 수기로 선언하며, 다음 릴리스부터 인벤토리가 릴리스 증거 번들에 들어감(D6). 소유자는 제안된 역할임. 수기로 선언한 값은 클러스터와 비교하지 않으며, "프로덕션 프로파일"은 아직 정의되지 않음(환경 프로파일 문서 참조) |
+| 갱신이 자동 또는 반복 가능하며 만료 전 테스트됨 | **부분** | cert-manager는 설계상 자동 갱신 [S1]; CA 갱신과 배포는 2026-12-27(3.2), 리프 3개의 갱신은 2026-12-28(3.4)에 라이브로 연습함. OpenLDAP은 갱신할 때마다 수동 재시작이 필요 |
 | 만료 알림이 실행 가능 | **부분** | vmalert 규칙이 cert-manager 인증서(3.1, D-ALERT-35)와 2026-12-28부터 CNPG·Strimzi 인증서(3.5, D-ALERT-39)를 감시함. 릴리스 사전 점검도 같은 인증서를 검사함(3.3). k3s, Cilium, CNPG 웹훅 인증서(C6, C7)는 감시하지 않음 |
 | 매니페스트 수동 편집 없는 회전 | **부분(CA)** | 리프 회전은 매니페스트 편집 불필요. CA 신뢰 배포는 단일 CA로 덮어쓰는 1회성 Sync 훅 Job이라 CA 키 회전에 중첩 구간이 없음(분석이며 테스트하지 않음) |
 | 잘못된/만료 인증서가 fail closed | **부분** | 신뢰되지 않는 CA 거부는 라이브 테스트됨(`tests/10`); 만료, 호스트명 불일치, 신뢰하지 않는 CA 거부는 저장소 자체 클라이언트에 대해 오프라인으로 테스트됨(3.3); 서드파티 컴포넌트는 아님 |
@@ -232,6 +232,25 @@ opt-in 인증서의 누락(Kafka OAuth trust).
 PostgreSQL 연결, 배포된 이미지와 설정에 대해서는 **아무것도 증명하지 않습니다**. 라이브의 만료/호스트명 불일치 사례는 없습니다.
 게이트웨이는 인증서가 없는 server name의 핸드셰이크를 스스로 중단하므로 클라이언트 검증을 시험하지 못합니다.
 
+### 3.4 리프 갱신 연습 (#47, 2026-12-28)
+
+기본 프로파일이 렌더하는 리프를 Vagrant 클러스터에서 하나씩 3.2의 방법(`cmctl renew`처럼 Certificate 상태에 `Issuing=True`)으로
+갱신하고, 엔드포인트가 제공하는 인증서를 Secret과 비교했습니다.
+
+| 리프 | Secret에 새 인증서 | 엔드포인트가 제공 | 필요한 조치 |
+|---|---|---|---|
+| `platform-system/apisix-gateway-tls` | 약 1초 | 약 1초 | 없음 |
+| `analytics/trino-coordinator-tls` | 2초 | 50초 이내, 재시작 없이 | 없음 |
+| `iam/openldap-tls` | 2초 | 50초 뒤에도 이전 인증서, 재시작 후 새 인증서 | `kubectl -n iam rollout restart deployment/openldap`(`Recreate`, 33초) |
+
+- **가용성.** 게이트웨이 리프를 갱신하는 동안 게이트웨이로 보낸 565번의 요청은 하나도 실패하지 않았습니다. Trino와 OpenLDAP은 연속으로
+  확인하지 않았습니다.
+- **OpenLDAP**은 `LeafConsumerStartedBeforeCertificate`가 감시하는 소비자입니다. 갱신 후 재시작하지 않으면 6시간 뒤에 발생하며, 이전
+  인증서가 만료되기까지 30일이 남습니다.
+- **이후.** `tests/52`, `10`, `07`, `22`가 통과했습니다.
+- **증명하지 못한 것.** 이전 인증서가 실제로 만료된 상황은 없었고, 6h 알림이 발생할 시간도 없었으며, opt-in인 Kafka OAuth 신뢰
+  인증서는 연습에 넣지 않았습니다.
+
 ### 3.5 CNPG와 Strimzi 인증서 (D-ALERT-39, #47, 2026-12-28)
 
 이 인증서들은 각 오퍼레이터가 발급하고 갱신하므로 cert-manager 메트릭에 나타나지 않습니다.
@@ -274,7 +293,7 @@ PostgreSQL 연결, 배포된 이미지와 설정에 대해서는 **아무것도 
 | C7 메시/오퍼레이터 | Hubble, CNPG 웹훅 | 각 컨트롤러 | 내부 | 관찰 |
 
 행마다 기록할 인벤토리 필드: 소유자, 목적, 발급자, SAN 목록, notAfter, 갱신 방식, 소비자. 저장소 게이트는 이미 발급자, SAN, 수명, 소비자를 출력합니다.
-**제안**: 게이트 출력 소스에 `owner`와 `purpose`를 필수 필드로 추가하고, C4-C7은 수기 관리 항목으로 표를 확장.
+**완료 (2026-12-28)**: `owner`와 `purpose`는 필수이고, C4-C7은 `policies/certificate-inventory.yaml`의 수기 관리 항목. 소유자는 `policies/asset-lifecycle.yaml`의 제안된 역할.
 
 ### 4.2 만료 신호와 임계값
 
@@ -310,14 +329,14 @@ PostgreSQL 연결, 배포된 이미지와 설정에 대해서는 **아무것도 
 | D3 | CNPG 인증서를 cert-manager 아래로 이동할지 [S3] | CNPG 기본값(90일, 자동 갱신) 유지 후 모니터링. **승인**; 2026-12-28부터 모니터링(3.5) |
 | D4 | 알림 하한 및 유예 값 | 권고 수치 없음(공식 출처 없음). D-ALERT-35(3.1) 이후 잠정값: 유예 1h, 하한 7d, 둘 다 사용 중 최단 renewBefore(360h)보다 낮음. 소유자가 대응 시간에 맞춰 조정 가능. **잠정값 유지** |
 | D5 | 모니터링 스택(Prometheus/Alertmanager) vs 스크립트 전용 보고 | 스택. **승인**: VictoriaMetrics 기반 vmalert(ADR-0011) |
-| D6 | 인벤토리를 릴리스 증거로 저장할지 | 예, 릴리스 증거 번들에 포함. **승인**, 미구현 |
+| D6 | 인벤토리를 릴리스 증거로 저장할지 | 예, 릴리스 증거 번들에 포함. **승인**, 2026-12-28 구현(`certificate-inventory.{json,md}`) |
 
 ## 7. 후속 구현 작업 (순서대로)
 
 1. 종료 코드를 가진 읽기 전용 라이브 만료 보고 스크립트(kubectl만) 추가; 수락: 하한 미만 인증서에서 exit 1, 픽스처 JSON으로 테스트.
-2. 인벤토리에 `owner`/`purpose` 필드를 추가하고 C4-C7로 확장; 수락: 필드 누락 시 게이트 실패(부정 픽스처).
+2. 인벤토리에 `owner`/`purpose` 필드를 추가하고 C4-C7로 확장; 수락: 필드 누락 시 게이트 실패(부정 픽스처). **완료**(2026-12-28).
 3. 라이브 TLS 테스트에 만료 인증서 및 호스트명 불일치 사례 추가; 수락: 둘 다 fail closed.
-4. 소비자별 강제 갱신 및 리로드 테스트; 수락: 소비자별 결과 기록. CA 갱신은 완료(3.2, 2026-12-27), 리프 갱신은 남음.
+4. 소비자별 강제 갱신 및 리로드 테스트; 수락: 소비자별 결과 기록. **완료**: CA 갱신(3.2, 2026-12-27), 리프 갱신(3.4, 2026-12-28).
 5. 신뢰 번들 배포 설계 및 훈련(4.3); 수락: 핸드셰이크 실패 없는 CA 회전.
 6. 알림 규칙: **차트에 반영됨**(3.1, D-ALERT-35, ADR-0011의 vmalert 스택). 남은 수락: 동기화 후 `tests/31`이 26개 규칙으로 통과, 하한 미만 테스트 인증서가 알림을 발생(미실행).
 7. 이슈를 갱신할 때 오래된 배경 서술(cert-manager가 설치됨)을 정정.

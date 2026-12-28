@@ -2,7 +2,7 @@
 """Build and offline-verify the Beluga release evidence bundle (Issue #100).
 
 Bundle = CycloneDX SBOM + release license inventory + declared-state platform asset
-inventory (#42) + declared-state sizing report (#40) + contracts.json (#78) + NOTICE + LICENSE + THIRD-PARTY-LICENSES + the Trivy JSON
+inventory (#42) + declared-state sizing report (#40) + declared-state certificate inventory (#47) + contracts.json (#78) + NOTICE + LICENSE + THIRD-PARTY-LICENSES + the Trivy JSON
 reports of the sast.yml run that gated the release commit with that run's identity (#31) + manifest.json (version,
 commit, build identity) + SHA256SUMS over every other file. The build identity is the GitHub Actions run
 (repository, workflow ref, ref, sha, run id/attempt, runner) taken from GitHub's default
@@ -19,7 +19,9 @@ inventory is NOT regenerated at verify time (that needs helm at the CI-pinned ve
 other versions may render differently): verify checks its shape and that the shipped
 Markdown is exactly the generator's rendering of the shipped JSON. The sizing report (declared
 requests/limits per RAM profile, no measured usage) is regenerated from the checkout at verify time and
-must be byte-identical (needs Helm, like the build).
+must be byte-identical (needs Helm, like the build). The certificate inventory (#47, owner decision D6: rendered
+cert-manager Certificates joined with policies/certificate-inventory.yaml; no Secret data, no live expiry) is
+regenerated and compared the same way.
 The Trivy reports (CRITICAL config, HIGH config, secrets) must each be
 Trivy JSON `SchemaVersion` 2 with no unsuppressed finding at the severity that blocks in sast.yml
 (`check_security_results`), and `sast-identity.json` must name the bundle commit; build refuses
@@ -50,6 +52,8 @@ ASSET_JSON = "platform-asset-inventory.json"
 ASSET_MD = "platform-asset-inventory.md"
 SIZING_JSON = "sizing-report.json"
 SIZING_MD = "sizing-report.md"
+CERT_JSON = "certificate-inventory.json"
+CERT_MD = "certificate-inventory.md"
 CONTRACTS = "contracts.json"
 CONTRACTS_SCHEMA = "beluga-release-contracts/v1"
 NOTICE_NAME = "NOTICE"
@@ -74,8 +78,8 @@ TRIVY_SCAN_BINDING = {
     TRIVY_SECRETS: (".", {"repository", "filesystem"}, False),
 }
 REQUIRED = (MANIFEST, SBOM, INV_JSON, INV_MD, ASSET_JSON, ASSET_MD, SIZING_JSON, SIZING_MD,
-            CONTRACTS, NOTICE_NAME, LICENSE_NAME, THIRD_PARTY, *SAST_FILES)
-SCHEMA = "beluga-release-evidence/v3"
+            CERT_JSON, CERT_MD, CONTRACTS, NOTICE_NAME, LICENSE_NAME, THIRD_PARTY, *SAST_FILES)
+SCHEMA = "beluga-release-evidence/v4"
 RELEASE_WORKFLOW = ".github/workflows/release.yml"
 VERSION_RE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?")
 COMMIT_RE = re.compile(r"[0-9a-f]{40}")
@@ -257,6 +261,18 @@ def render_sizing(root: Path, report: dict | None = None) -> tuple[str, str]:
     return sizing_mod.serialize(report)
 
 
+def render_certificate_inventory(root: Path) -> tuple[str, str]:
+    """(certificate-inventory.json, certificate-inventory.md) text for the checkout at `root` (helm render + policies).
+
+    Same builder as the `make validate` gate (`scripts/ci/check-certificate-inventory.py`); deterministic.
+    """
+    cert_mod = _load("release_certificate_inventory", "scripts/ci/check-certificate-inventory.py")
+    try:
+        return cert_mod.serialize(cert_mod.build_report(cert_mod.render_profiles(root), root))
+    except cert_mod.yaml.YAMLError as exc:
+        raise EvidenceError(f"certificate inventory: unparsable YAML: {exc}") from exc
+
+
 def _contract_entry(root: Path, rel: str, kind: str, data_mod, api_mod) -> dict:
     """One contracts.json entry; the file must be readable strict JSON that really is a contract of `kind`."""
     try:
@@ -373,6 +389,7 @@ def build(out: Path, version: str, commit: str, versions_md: Path, notice: Path,
     if asset_inventory is None:
         asset_inventory = asset_mod.build_inventory(versions_md.parent)
     sizing_json, sizing_md = render_sizing(versions_md.parent, sizing_report)
+    cert_json, cert_md = render_certificate_inventory(versions_md.parent)
     out.mkdir(parents=True, exist_ok=True)
     (out / NOTICE_NAME).write_bytes(notice.read_bytes())
     (out / LICENSE_NAME).write_bytes(license_file.read_bytes())
@@ -384,13 +401,16 @@ def build(out: Path, version: str, commit: str, versions_md: Path, notice: Path,
     (out / ASSET_MD).write_text(asset_mod.render_markdown_en(asset_inventory), encoding="utf-8")
     (out / SIZING_JSON).write_text(sizing_json, encoding="utf-8")
     (out / SIZING_MD).write_text(sizing_md, encoding="utf-8")
+    (out / CERT_JSON).write_text(cert_json, encoding="utf-8")
+    (out / CERT_MD).write_text(cert_md, encoding="utf-8")
     (out / CONTRACTS).write_text(contracts, encoding="utf-8")
     for name in SAST_FILES:  # byte-for-byte: these are the files the sast.yml run uploaded
         (out / name).write_bytes((sast_dir / name).read_bytes())
     (out / MANIFEST).write_text(json.dumps(
         {"schema": SCHEMA, "version": version, "commit": commit, "build": build_identity,
          "sbom": SBOM, "license_inventory": [INV_JSON, INV_MD], "asset_inventory": [ASSET_JSON, ASSET_MD],
-         "sizing_report": [SIZING_JSON, SIZING_MD], "security_results": list(SAST_FILES), "contracts": CONTRACTS,
+         "sizing_report": [SIZING_JSON, SIZING_MD],
+         "certificate_inventory": [CERT_JSON, CERT_MD], "security_results": list(SAST_FILES), "contracts": CONTRACTS,
          "notice": [NOTICE_NAME, LICENSE_NAME], "third_party_licenses": THIRD_PARTY}, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     lines = [f"{sha256(out / name)}  {name}" for name in sorted(REQUIRED)]
     (out / SUMS).write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -465,7 +485,7 @@ def verify(bundle: Path, expect_commit: str | None = None, repo_root: Path = REP
         raise EvidenceError(f"unparsable evidence file: {exc}") from exc
     # v1 and v2 bundles (v0.1.0 to the last release before #31) verify with the scripts of their own release
     # commit (verify always needs a checkout of the release commit), so this code accepts only the current schema.
-    # The same applies to a v3 bundle built before #78 (no contracts.json); v3 was in no tagged release then.
+    # The same applies to every v3 bundle (v0.3.0): v4 adds the certificate inventory (#47).
     if not isinstance(manifest, dict) or manifest.get("schema") != SCHEMA:
         raise EvidenceError("manifest schema mismatch")
     check_identity(str(manifest.get("version")), str(manifest.get("commit")))
@@ -515,6 +535,17 @@ def verify(bundle: Path, expect_commit: str | None = None, repo_root: Path = REP
                                                (SIZING_MD, shipped_sizing[1], expected_sizing[1])):
         if shipped_bytes != expected_text.encode("utf-8"):
             raise EvidenceError(f"{name} differs from its regeneration from the checkout (stale or altered sizing report; verify from the release commit)")
+    try:
+        expected_certs = render_certificate_inventory(repo_root)
+        shipped_certs = ((bundle / CERT_JSON).read_bytes(), (bundle / CERT_MD).read_bytes())
+    except EvidenceError:
+        raise
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
+        raise EvidenceError(f"cannot regenerate the certificate inventory from the checkout: {exc}") from exc
+    for name, shipped_bytes, expected_text in ((CERT_JSON, shipped_certs[0], expected_certs[0]),
+                                               (CERT_MD, shipped_certs[1], expected_certs[1])):
+        if shipped_bytes != expected_text.encode("utf-8"):
+            raise EvidenceError(f"{name} differs from its regeneration from the checkout (stale or altered certificate inventory; verify from the release commit)")
     for name, source in ((NOTICE_NAME, notice), (LICENSE_NAME, license_file)):
         if source.is_symlink():
             raise EvidenceError(f"checked-out {name} must not be a symlink")

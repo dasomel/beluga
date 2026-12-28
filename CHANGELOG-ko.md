@@ -16,6 +16,10 @@
 - cert-manager가 관리하지 않는 인증서의 만료 알림(#47, D-ALERT-39). 매시간 CronJob이 `postgres-main`과 `manager-db`의 CNPG 인증서
   만료 시각을 VictoriaMetrics에 보내고(이 두 Cluster의 `get` 권한만), Strimzi 오퍼레이터의 CA 만료 메트릭을 수집한다. warning 알림
   4개가 하한(CNPG 5일, Kafka CA 14일)과 값 누락을 다룬다. 릴리스 사전 점검도 같은 인증서를 검사한다.
+- 릴리스 증거 번들에 인증서 인벤토리 추가(#47, D6): `certificate-inventory.{json,md}`가 cert-manager 밖 인증서를 포함해
+  (`policies/certificate-inventory.yaml`) 소유자, 목적, 발급자, SAN, 수명과 갱신, 소비자, 만료 확인처를 담는다. 선언 상태만 담으며
+  `verify`가 두 파일을 다시 생성해 비교하고, 번들 스키마는 `beluga-release-evidence/v4`가 된다. 소유자나 목적이 없는 인증서, 낡은
+  선언이 있으면 `make validate`가 실패한다. 수명주기 문서에 2026-12-28 리프 갱신 연습을 기록했다.
 
 ### Changed
 

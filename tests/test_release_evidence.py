@@ -75,6 +75,7 @@ checks = load("t_checks", "scripts/release/verify_required_checks.py")
 assets_gen = load("t_assets", "scripts/generate_platform_asset_inventory.py")
 sizing_gen = load("t_sizing", "scripts/generate_sizing_report.py")
 REAL_RENDER_SIZING = bundle.render_sizing  # un-patched: really renders both charts with helm
+REAL_RENDER_CERTIFICATES = bundle.render_certificate_inventory  # un-patched
 
 
 def _workload(name, replicas, cpu, mem):
@@ -92,6 +93,19 @@ def fake_render_sizing(root, report=None):
                                           "optional-services": [_workload("a", 1, "100m", "256Mi"), _workload("b", 2, "200m", "512Mi")]},
                                          profiles)
     return sizing_gen.serialize(report)
+
+
+CERT_POLICIES = ("certificate-inventory.yaml", "asset-lifecycle.yaml")
+_cert_render = []
+
+
+def fake_render_certificate_inventory(root):
+    """bundle.render_certificate_inventory with this checkout's chart render cached (tmp/gitops links to it);
+    the declarations are read from `root` on every call."""
+    mod = bundle._load("test_certificate_inventory", "scripts/ci/check-certificate-inventory.py")
+    if not _cert_render:
+        _cert_render.append(mod.render_profiles(ROOT))
+    return mod.serialize(mod.build_report(_cert_render[0], root))
 
 
 def asset_fixture():
@@ -184,6 +198,11 @@ class Fixture(unittest.TestCase):
         (self.tmp / "gitops").symlink_to(ROOT / "gitops")
         # the sizing report really needs helm and the charts; unit tests use synthetic workloads (one test renders for real)
         patcher = mock.patch.object(bundle, "render_sizing", side_effect=fake_render_sizing)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for name in CERT_POLICIES:
+            shutil.copy(ROOT / "policies" / name, self.tmp / "policies" / name)
+        patcher = mock.patch.object(bundle, "render_certificate_inventory", side_effect=fake_render_certificate_inventory)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.out = self.tmp / "out"
@@ -820,6 +839,83 @@ class BundleTests(Fixture):
         self.assertIn("no measured usage", report["scope"])
         self.assertEqual(first[1], sizing_gen.render_markdown(report))
 
+    def test_bundle_ships_certificate_inventory(self):
+        self.build()
+        sums = (self.out / "SHA256SUMS").read_text(encoding="utf-8")
+        manifest = json.loads((self.out / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["certificate_inventory"], [bundle.CERT_JSON, bundle.CERT_MD])
+        for name in (bundle.CERT_JSON, bundle.CERT_MD):
+            self.assertIn(name, bundle.REQUIRED)
+            self.assertIn(name, sums)
+        rows = json.loads((self.out / bundle.CERT_JSON).read_text(encoding="utf-8"))["inventory"]
+        names = {row["certificate"] for row in rows}
+        self.assertLessEqual({"cert-manager/beluga-internal-ca", "streaming/beluga-kafka-cluster-ca",
+                              "database/postgres-main-server", "kube-system/k3s-serving",
+                              "kube-system/hubble-server-certs", "cnpg-system/barman-cloud-client"}, names)
+        for row in rows:
+            for field in ("owner", "purpose", "issuer", "sans", "lifetimeRenewal", "consumers", "expirySource"):
+                self.assertTrue(row[field], f"{row['certificate']} {field}")
+        markdown = (self.out / bundle.CERT_MD).read_text(encoding="utf-8")
+        self.assertIn("Declared state only", markdown)
+        self.assertNotIn("-----BEGIN", markdown + (self.out / bundle.CERT_JSON).read_text(encoding="utf-8"))
+        self.verify(self.out)
+
+    def test_missing_certificate_inventory_detected(self):
+        for name in (bundle.CERT_JSON, bundle.CERT_MD):
+            with self.subTest(name=name):
+                self.build()
+                (self.out / name).unlink()
+                with self.assertRaisesRegex(bundle.EvidenceError, f"listed file missing: {name}"):
+                    self.verify(self.out)
+                shutil.rmtree(self.out)
+
+    def test_certificate_inventory_dropped_from_sums_detected(self):
+        self.build()
+        sums = self.out / "SHA256SUMS"
+        lines = [l for l in sums.read_text(encoding="utf-8").splitlines() if "certificate-inventory" not in l]
+        sums.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        with self.assertRaisesRegex(bundle.EvidenceError, "must list exactly"):
+            self.verify(self.out)
+
+    def test_tampered_certificate_inventory_with_consistent_sums_detected(self):
+        for name in (bundle.CERT_JSON, bundle.CERT_MD):
+            with self.subTest(name=name):
+                self.build()
+                (self.out / name).write_text((self.out / name).read_text(encoding="utf-8") + " \n", encoding="utf-8")
+                self._resum()
+                with self.assertRaisesRegex(bundle.EvidenceError, f"{re.escape(name)} differs from its regeneration"):
+                    self.verify(self.out)
+                shutil.rmtree(self.out)
+
+    def test_stale_certificate_inventory_after_declaration_change_detected(self):
+        self.build()
+        declarations = self.tmp / "policies/certificate-inventory.yaml"
+        declarations.write_text(declarations.read_text(encoding="utf-8").replace(
+            "Server certificate of the OpenLDAP directory", "changed"), encoding="utf-8")
+        with self.assertRaisesRegex(bundle.EvidenceError, "certificate-inventory.json differs from its regeneration"):
+            self.verify(self.out)
+
+    def test_certificate_inventory_unregeneratable_checkout_fails(self):
+        self.build()
+        (self.tmp / "policies/certificate-inventory.yaml").unlink()
+        with self.assertRaisesRegex(bundle.EvidenceError, "cannot regenerate the certificate inventory"):
+            self.verify(self.out)
+
+    def test_incomplete_certificate_declaration_blocks_bundle(self):
+        declarations = self.tmp / "policies/certificate-inventory.yaml"
+        declarations.write_text(declarations.read_text(encoding="utf-8").replace(
+            "    owner: Component owner\n", "", 1), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "missing or invalid field 'owner'"):
+            self.build()
+        self.assertFalse((self.out / "SHA256SUMS").exists())
+
+    def test_real_certificate_inventory_render_matches_and_is_declared_only(self):
+        real = REAL_RENDER_CERTIFICATES(ROOT)
+        self.assertEqual(real, fake_render_certificate_inventory(ROOT))
+        for text in real:
+            self.assertNotIn(str(ROOT), text)
+            self.assertNotIn(str(Path.home()), text)
+
     def test_expected_commit_mismatch(self):
         self.build()
         with self.assertRaisesRegex(bundle.EvidenceError, "expected"):
@@ -835,7 +931,7 @@ class SecurityResultsTests(Fixture):
         self.build()
         self.verify(self.out, COMMIT)
         manifest = json.loads((self.out / "manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["schema"], "beluga-release-evidence/v3")
+        self.assertEqual(manifest["schema"], "beluga-release-evidence/v4")
         self.assertEqual(manifest["security_results"], list(bundle.SAST_FILES))
         listed = {line.split("  ")[1] for line in (self.out / "SHA256SUMS").read_text(encoding="utf-8").splitlines()}
         for name in bundle.SAST_FILES:
@@ -1482,7 +1578,7 @@ class BuildIdentityTests(Fixture):
         self.gh_build()
         self.verify(self.out, COMMIT, allow_local_build=False)
         manifest = json.loads((self.out / "manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["schema"], "beluga-release-evidence/v3")
+        self.assertEqual(manifest["schema"], "beluga-release-evidence/v4")
         self.assertEqual(manifest["build"]["run_id"], "38735534113")
         self.assertEqual(manifest["build"]["run_attempt"], "1")
         self.assertEqual(manifest["build"]["workflow_ref"], "dasomel/beluga/.github/workflows/release.yml@refs/tags/v1.2.3")
