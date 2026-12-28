@@ -11,6 +11,13 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ## [Unreleased]
 
+### Removed
+
+- **stream:** the `strimzi.oauthListener` option, its `beluga-kafka-oauth-ca` Certificate and the brokers' gateway egress rule
+  (#880). Strimzi 1.3.1 serves only `kafka.strimzi.io/v1`, which rejects an `oauth` listener, and no shipped profile set the
+  option. A true value now fails the render. Kafka clients authenticate with SCRAM-SHA-512 over TLS; other renders differ
+  only in comments.
+
 ### Added
 
 - Alert on repeated Keycloak login failures (#49). The log collectors count wrong-credential, unknown-user and

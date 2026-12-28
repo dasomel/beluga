@@ -7,7 +7,7 @@
 > [!IMPORTANT]
 > **선언적 상태 범위 규율 (Declared-State Scope Disciplinary Invariant)**
 > 본 인벤토리는 아래 프로파일의 GitOps Helm 매니페스트(`KUBECONFIG=/dev/null`)와 [VERSIONS.md](../VERSIONS.md)로부터 생성한 **선언적 상태 기준선**입니다. 워크로드, 커스텀 리소스, 컨테이너 이미지와 선언된 스토리지를 기록합니다. 라이브 클러스터 상태는 평가하지 않았습니다. 컴포넌트별 지원 상태, EOL 날짜, 소유 역할은 [policies/asset-lifecycle.yaml](../policies/asset-lifecycle.yaml)에서 가져오며, 이 파일은 `as_of` 날짜에 읽은 업스트림 문구를 기록합니다. `미확인`은 업스트림 문구로 선언된 버전의 지원 여부를 판단할 수 없다는 뜻이며 지원됨을 뜻하지 않습니다.
-> 프로파일: `default`(32GB), `48GB+`(`openmetadata.enabled=true`, `trino.workerEnabled=true`), `oauth`(`strimzi.oauthListener=true`), `acl`(`strimzi.aclAuthorizer=true`), `shop`(`shopGenerator.enabled=true`), `all-enabled`(모든 플래그 활성). 재현성 검사는 CI 고정 Helm v4.3.3 범위이며 로컬 Helm 버전에 따라 렌더 결과가 다를 수 있습니다.
+> 프로파일: `default`(32GB), `48GB+`(`openmetadata.enabled=true`, `trino.workerEnabled=true`), `acl`(`strimzi.aclAuthorizer=true`), `shop`(`shopGenerator.enabled=true`), `all-enabled`(모든 플래그 활성). 재현성 검사는 CI 고정 Helm v4.3.3 범위이며 로컬 Helm 버전에 따라 렌더 결과가 다를 수 있습니다.
 
 ---
 
@@ -69,7 +69,7 @@
 
 ## 2. 커스텀 리소스 및 오퍼레이터 관리 자산 (Custom Resources & Operators)
 
-프로파일 전체에서 고유한 커스텀 리소스 총 76개가 선언되어 있습니다.
+프로파일 전체에서 고유한 커스텀 리소스 총 75개가 선언되어 있습니다.
 
 | 커스텀 리소스 식별자 | 종류 (Kind) | API 버전 | 네임스페이스 | 제어 오퍼레이터 | 프로파일 | 선언 매니페스트 출처 |
 |---|---|---|---|---|---|---|
@@ -128,7 +128,6 @@
 | `ApisixUpstream/storage/seaweedfs-s3` | ApisixUpstream | `apisix.apache.org/v2` | `storage` | APISIX Ingress Controller | default | [`beluga-data/templates/10-apisix-route.yaml`](../gitops/charts/beluga-data/templates/10-apisix-route.yaml) |
 | `ApisixRoute/streaming/flink` | ApisixRoute | `apisix.apache.org/v2` | `streaming` | APISIX Ingress Controller | default | [`beluga-data/templates/10-apisix-route.yaml`](../gitops/charts/beluga-data/templates/10-apisix-route.yaml) |
 | `ApisixUpstream/streaming/flink` | ApisixUpstream | `apisix.apache.org/v2` | `streaming` | APISIX Ingress Controller | default | [`beluga-data/templates/10-apisix-route.yaml`](../gitops/charts/beluga-data/templates/10-apisix-route.yaml) |
-| `Certificate/streaming/beluga-kafka-oauth-ca` | Certificate | `cert-manager.io/v1` | `streaming` | cert-manager | Conditional: all-enabled, oauth | [`beluga-data/templates/03-strimzi-kafka.yaml`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml) |
 | `CiliumNetworkPolicy/streaming/clickstream-gen-package-index-egress` | CiliumNetworkPolicy | `cilium.io/v2` | `streaming` | Cilium | default | [`beluga-data/templates/03b-streaming-network-policy.yaml`](../gitops/charts/beluga-data/templates/03b-streaming-network-policy.yaml) |
 | `CiliumNetworkPolicy/streaming/flink-cluster-kube-apiserver-egress` | CiliumNetworkPolicy | `cilium.io/v2` | `streaming` | Cilium | default | [`beluga-data/templates/03b-streaming-network-policy.yaml`](../gitops/charts/beluga-data/templates/03b-streaming-network-policy.yaml) |
 | `CiliumNetworkPolicy/streaming/flink-operator-kube-apiserver-egress` | CiliumNetworkPolicy | `cilium.io/v2` | `streaming` | Cilium | default | [`beluga-data/templates/03b-streaming-network-policy.yaml`](../gitops/charts/beluga-data/templates/03b-streaming-network-policy.yaml) |
@@ -143,9 +142,9 @@
 | `KafkaTopic/streaming/cdc-shop-heartbeat-table` | KafkaTopic | `kafka.strimzi.io/v1` | `streaming` | Strimzi Kafka Operator | default | [`beluga-data/templates/03-cdc-heartbeat-topics.yaml`](../gitops/charts/beluga-data/templates/03-cdc-heartbeat-topics.yaml) |
 | `KafkaTopic/streaming/cdc-shop-orders` | KafkaTopic | `kafka.strimzi.io/v1` | `streaming` | Strimzi Kafka Operator | default | [`beluga-data/templates/03-source-topics.yaml`](../gitops/charts/beluga-data/templates/03-source-topics.yaml) |
 | `KafkaTopic/streaming/events-clickstream` | KafkaTopic | `kafka.strimzi.io/v1` | `streaming` | Strimzi Kafka Operator | default | [`beluga-data/templates/03-source-topics.yaml`](../gitops/charts/beluga-data/templates/03-source-topics.yaml) |
-| `KafkaUser/streaming/beluga-admin` | KafkaUser | `kafka.strimzi.io/v1` | `streaming` | Strimzi Kafka Operator | Conditional: acl, all-enabled, oauth | [`beluga-data/templates/03-strimzi-kafka.yaml`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml) |
-| `KafkaUser/streaming/beluga-analyst` | KafkaUser | `kafka.strimzi.io/v1` | `streaming` | Strimzi Kafka Operator | Conditional: acl, all-enabled, oauth | [`beluga-data/templates/03-strimzi-kafka.yaml`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml) |
-| `KafkaUser/streaming/beluga-engineer` | KafkaUser | `kafka.strimzi.io/v1` | `streaming` | Strimzi Kafka Operator | Conditional: acl, all-enabled, oauth | [`beluga-data/templates/03-strimzi-kafka.yaml`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml) |
+| `KafkaUser/streaming/beluga-admin` | KafkaUser | `kafka.strimzi.io/v1` | `streaming` | Strimzi Kafka Operator | Conditional: acl, all-enabled | [`beluga-data/templates/03-strimzi-kafka.yaml`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml) |
+| `KafkaUser/streaming/beluga-analyst` | KafkaUser | `kafka.strimzi.io/v1` | `streaming` | Strimzi Kafka Operator | Conditional: acl, all-enabled | [`beluga-data/templates/03-strimzi-kafka.yaml`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml) |
+| `KafkaUser/streaming/beluga-engineer` | KafkaUser | `kafka.strimzi.io/v1` | `streaming` | Strimzi Kafka Operator | Conditional: acl, all-enabled | [`beluga-data/templates/03-strimzi-kafka.yaml`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml) |
 | `KafkaUser/streaming/clickstream-gen` | KafkaUser | `kafka.strimzi.io/v1` | `streaming` | Strimzi Kafka Operator | default | [`beluga-data/templates/13-clickstream-gen.yaml`](../gitops/charts/beluga-data/templates/13-clickstream-gen.yaml) |
 | `KafkaUser/streaming/debezium-connect` | KafkaUser | `kafka.strimzi.io/v1` | `streaming` | Strimzi Kafka Operator | default | [`beluga-data/templates/03-strimzi-kafka.yaml`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml) |
 | `KafkaUser/streaming/flink-sql` | KafkaUser | `kafka.strimzi.io/v1` | `streaming` | Strimzi Kafka Operator | default | [`beluga-data/templates/03-strimzi-kafka.yaml`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml) |
@@ -256,10 +255,9 @@
 - `CiliumNetworkPolicy/database/shop-gen-egress` — Conditional: all-enabled, shop ([`beluga-data/templates/13b-shop-gen.yaml`](../gitops/charts/beluga-data/templates/13b-shop-gen.yaml))
 - `ApisixRoute/governance/openmetadata` — Conditional: 48GB+, all-enabled ([`beluga-data/templates/11-openmetadata.yaml`](../gitops/charts/beluga-data/templates/11-openmetadata.yaml))
 - `ApisixUpstream/governance/openmetadata` — Conditional: 48GB+, all-enabled ([`beluga-data/templates/11-openmetadata.yaml`](../gitops/charts/beluga-data/templates/11-openmetadata.yaml))
-- `Certificate/streaming/beluga-kafka-oauth-ca` — Conditional: all-enabled, oauth ([`beluga-data/templates/03-strimzi-kafka.yaml`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml))
-- `KafkaUser/streaming/beluga-admin` — Conditional: acl, all-enabled, oauth ([`beluga-data/templates/03-strimzi-kafka.yaml`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml))
-- `KafkaUser/streaming/beluga-analyst` — Conditional: acl, all-enabled, oauth ([`beluga-data/templates/03-strimzi-kafka.yaml`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml))
-- `KafkaUser/streaming/beluga-engineer` — Conditional: acl, all-enabled, oauth ([`beluga-data/templates/03-strimzi-kafka.yaml`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml))
+- `KafkaUser/streaming/beluga-admin` — Conditional: acl, all-enabled ([`beluga-data/templates/03-strimzi-kafka.yaml`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml))
+- `KafkaUser/streaming/beluga-analyst` — Conditional: acl, all-enabled ([`beluga-data/templates/03-strimzi-kafka.yaml`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml))
+- `KafkaUser/streaming/beluga-engineer` — Conditional: acl, all-enabled ([`beluga-data/templates/03-strimzi-kafka.yaml`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml))
 
 ---
 

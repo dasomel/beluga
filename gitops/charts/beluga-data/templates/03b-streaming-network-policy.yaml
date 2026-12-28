@@ -1,6 +1,6 @@
 {{- $tls := .Values.strimzi.scramTlsListener.enabled }}
 {{- /* The plain 9092 listener exists only in the explicit insecure dev profile (TLS listener off, D-KTLS-5c). */}}
-{{- $plain := and (not .Values.strimzi.oauthListener) (not $tls) }}
+{{- $plain := not $tls }}
 {{- $tlsPort := int .Values.strimzi.scramTlsListener.port }}
 {{- /* Kafka port of the migrated clients (clickstream-gen, debezium-connect): TLS when on, else plain 9092. */}}
 {{- $clientPort := ternary $tlsPort 9092 $tls }}
@@ -19,7 +19,7 @@
 #   - app=flink-cluster: the JobManager (with the ha-handle-guard init container) and the TaskManagers of
 #     FlinkDeployment flink-cluster (05-flink-operator.yaml), app=flink-sql-submit (Sync hook Job, wave 1).
 # Allow-list derived from the repo and checked against Hubble flows (docs/runbooks/streaming-network-policy.md):
-#   - Kafka 9092 (plain listener, absent with strimzi.oauthListener): flink-cluster, debezium-connect and
+#   - Kafka 9092 (plain listener): flink-cluster, debezium-connect and
 #     clickstream-gen only when the SCRAM TLS listener is off (D-KTLS-5b: with it on, the Flink jobs run on 9095); the brokers themselves, a leftover: tests/02 and
 #     scripts/ops/pipeline_e2e.py ran the Kafka CLI inside beluga-kafka-mixed-0 (localhost:9092, then each
 #     partition leader's advertised 9092 address) until #613 moved those reads to clickstream-gen; a follow-up
@@ -179,9 +179,7 @@ spec:
 # pod, moved to clickstream-gen in #613; a follow-up drops it). The brokers
 # call the Kubernetes API only at start-up (D-NP-STREAM-API-1): Strimzi's KubernetesSecretConfigProvider reads the
 # beluga-kafka-trustbundle and per-broker Secrets (storage format, then server start), which Hubble on running
-# brokers never shows; that egress is the CiliumNetworkPolicy kafka-broker-kube-apiserver-egress. With
-# strimzi.oauthListener the brokers also fetch the Keycloak discovery/JWKS from https://sso.<baseDomain>, which
-# resolves to the gateway (same hairpin as trino-egress).
+# brokers never shows; that egress is the CiliumNetworkPolicy kafka-broker-kube-apiserver-egress.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -215,18 +213,6 @@ spec:
       ports:
         - protocol: TCP
           port: 9092
-{{- end }}
-{{- if .Values.strimzi.oauthListener }}
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: platform-system
-          podSelector:
-            matchLabels:
-              app: apisix
-      ports:
-        - protocol: TCP
-          port: 443
 {{- end }}
 ---
 # Egress (Strimzi cluster operator): the Kafka nodes on 9090/9091/8443. Its API access is in the

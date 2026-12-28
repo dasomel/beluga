@@ -87,14 +87,7 @@ strimzi:
   listenerTls: false
   # D14 — opa-kafka-plugin authorizer. JAR가 포함된 커스텀 Kafka 이미지 필요(후속) — 기본 off
   opaAuthorizer: false
-  # D20 / D22 / D24 — Kafka Keycloak OAuth 2.0 리스너 (Strimzi KRaft 지원). 기본 off (이슈 #6).
-  # [주의 / Breaking Change & 호환성 제약]:
-  # 1) oauthListener: true 활성화 시 내부 plain(9092) 리스너가 없습니다(D-KTLS-5c 이후에는 기본 프로파일에도 없음).
-  #    clickstream-gen(D-KTLS-2), debezium-connect CDC(D-KTLS-4), Flink SQL(D-KTLS-5)은 SCRAM-over-TLS 리스너를
-  #    써서 영향이 없습니다(scramTlsListener.enabled: true일 때).
-  #    이들 클라이언트를 OAuth 2.0 또는 별도 TLS 리스너로 마이그레이션하기 전까지는 상용 환경에서 단독 활성화를 삼가야 합니다.
-  oauthListener: false
-  # D18 — Strimzi 네이티브 Simple ACL authorizer 및 KafkaUser CR. 기본 off (oauthListener 활성화 시 자동 연동)
+  # D18 — Strimzi 네이티브 Simple ACL authorizer 및 KafkaUser CR. 기본 off
   aclAuthorizer: false
   # D-KTLS-1 (#6): 내부 TLS 리스너(9095) + SCRAM-SHA-512 인증. 기본 켜짐이며 이때 평문 9092 리스너는 없다
   # (D-KTLS-5c). 클라이언트는 모두 옮겼다: clickstream-gen(D-KTLS-2), debezium-connect(D-KTLS-4), Flink SQL

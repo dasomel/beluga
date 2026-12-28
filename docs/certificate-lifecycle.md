@@ -30,8 +30,7 @@ certificates), not "cert-manager is absent".
 |---|---|---|
 | Installer | cert-manager v1.21.3 applied from a SHA-256-verified release manifest | [`01-argocd-bootstrap.sh:295-300`](../scripts/gitops/01-argocd-bootstrap.sh#L295-L300), [`VERSIONS.md:18`](../VERSIONS.md#L18) |
 | Issuer model | Self-signed bootstrap `ClusterIssuer` -> CA `Certificate` `beluga-internal-ca` (isCA, RSA 2048, duration 8760h, renewBefore 2920h, `rotationPolicy: Never`, see 3.2) -> CA `ClusterIssuer` `beluga-internal-ca-issuer`. The file states that no external ACME issuer is needed | [`cert-manager-issuer.yaml:1-4`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L1-L4), [`:11-18`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L11-L18), [`:21-38`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L21-L38), [`:44-51`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L44-L51) |
-| Leaf certificates | Gateway wildcard, Trino coordinator (with PKCS12 keystore), OpenLDAP, and the Kafka OAuth trust certificate: all `duration: 2160h`, `renewBefore: 720h`, issuer `beluga-internal-ca-issuer` | [`apisix-gateway.yaml:247-265`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml#L247-L265), [`06-trino.yaml:124-150`](../gitops/charts/beluga-data/templates/06-trino.yaml#L124-L150), [`openldap.yaml:34-52`](../gitops/charts/beluga-platform/templates/openldap.yaml#L34-L52), [`03-strimzi-kafka.yaml:380-394`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L380-L394) |
-| Kafka OAuth trust certificate | Rendered only when `strimzi.oauthListener` is true | [`03-strimzi-kafka.yaml:373`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L373) (closing `end` at `:395`) |
+| Leaf certificates | Gateway wildcard, Trino coordinator (with PKCS12 keystore) and OpenLDAP: all `duration: 2160h`, `renewBefore: 720h`, issuer `beluga-internal-ca-issuer` | [`apisix-gateway.yaml:247-265`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml#L247-L265), [`06-trino.yaml:124-150`](../gitops/charts/beluga-data/templates/06-trino.yaml#L124-L150), [`openldap.yaml:34-52`](../gitops/charts/beluga-platform/templates/openldap.yaml#L34-L52) |
 | Kafka listener TLS | Internal `plain` listener has `tls: false` unless `strimzi.listenerTls` is set | [`03-strimzi-kafka.yaml:64-67`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L64-L67) |
 | CA trust distribution | A Sync-hook Job copies `ca.crt` into a ConfigMap `beluga-internal-ca` in `iam`, `analytics`, `orchestration`, `lakehouse`; it overwrites `ca.crt` with the current CA only | [`internal-ca-distribution.yaml:25`](../gitops/charts/beluga-platform/templates/internal-ca-distribution.yaml#L25), [`:91-100`](../gitops/charts/beluga-platform/templates/internal-ca-distribution.yaml#L91-L100) |
 | Static inventory gate | `check-certificate-inventory.py` runs in `make validate` ([`Makefile:84`](../Makefile#L84)): every TLS reference needs a cert-manager Certificate with explicit `duration`/`renewBefore`, `renewBefore < duration`, no inline TLS Secret data. Every certificate also needs an owner and a purpose, and the ones outside the charts (C4-C7) are declared by hand in [`certificate-inventory.yaml`](../policies/certificate-inventory.yaml). Completeness is enforced only for rendered Certificates, rendered CNPG `Cluster` and `Kafka` resources and a fixed list of ids ([`certificate_declarations.py`](../scripts/ci/certificate_declarations.py)); other operator certificates are not detected. It states it does **not** verify live expiry, renewal/reload, CA redistribution, alerting or invalid-certificate behavior | [`development.md:149-206`](development.md#L149-L206) |
@@ -71,7 +70,7 @@ of selected Secrets (private keys not read). Server clock `date -u`: 2026-10-07T
 
 Other live facts: ClusterIssuers `selfsigned-bootstrap` and `beluga-internal-ca-issuer` Ready ("Signing CA verified"); ConfigMap `beluga-internal-ca`
 present in the four namespaces above; `cert-manager` pods Running but with restarts (controller 35, cainjector 242, webhook 2; cause **not investigated**);
-`monitoring.coreos.com` CRDs: 0; no Prometheus/Grafana pods, while Service `grafana-external` exists; `beluga-kafka-oauth-ca` Secret absent (consistent with `oauthListener` off).
+`monitoring.coreos.com` CRDs: 0; no Prometheus/Grafana pods, while Service `grafana-external` exists; `beluga-kafka-oauth-ca` Secret absent (the Kafka OAuth listener, then an option, was off; the option was removed in #880).
 **No renewal has ever happened on this cluster** (certificates are 3 days old), so renewal, reload and CA re-trust are **not verified live**.
 
 ### 2.4 Upstream facts used
@@ -90,9 +89,9 @@ Every external fact below carries its source ID; URLs and access date (2026-10-0
 
 | Acceptance criterion | Status | Why |
 |---|---|---|
-| Inventory for all production TLS endpoints | **Partial (2026-12-28)** | Owner and purpose are required, C4-C7 are declared by hand, and the inventory ships in the release evidence bundle from the next release on (D6). Owners are proposed roles. Completeness is not provable: it is enforced only for rendered Certificates, rendered CNPG `Cluster` and `Kafka` resources and a fixed list (Cilium CA and Hubble, k3s, CNPG operator CA and webhook, cert-manager and MetalLB webhooks, Barman Cloud plugin); other operator certificates are not detected, and the Kakao overlay is not among the rendered profiles. The hand-declared values are not compared with a cluster, and "production profile" is not defined yet (see environment profiles) |
+| Inventory for all production TLS endpoints | **Partial (2026-12-28)** | Owner and purpose are required, C4-C7 are declared by hand, and the inventory ships in the release evidence bundle from the next release on (D6). Owners are proposed roles. Completeness is not provable: it is enforced only for rendered Certificates, rendered CNPG `Cluster` and `Kafka` resources and a fixed list (Cilium CA and Hubble, k3s, CNPG operator CA and webhook, cert-manager, MetalLB and FRR-K8s webhooks, Barman Cloud plugin); other operator certificates are not detected, and the Kakao overlay is not among the rendered profiles. The hand-declared values are not compared with a cluster, and "production profile" is not defined yet (see environment profiles) |
 | Renewal automated or repeatable, tested before expiry | **Partial** | cert-manager renews automatically by design [S1]; the CA renewal and its distribution were exercised live on 2026-12-27 (3.2) and the three leaf renewals on 2026-12-28 (3.4). OpenLDAP needs a manual restart after every renewal |
-| Expiry alerts actionable | **Partial** | vmalert rules cover cert-manager certificates (3.1, D-ALERT-35) and, since 2026-12-28, the CNPG and Strimzi ones (3.5, D-ALERT-39). The release preflight checks the same certificates (3.3). k3s, Cilium and the CNPG webhook certificate (C6, C7) are not watched |
+| Expiry alerts actionable | **Partial** | vmalert rules cover cert-manager certificates (3.1, D-ALERT-35) and, since 2026-12-28, the CNPG and Strimzi ones (3.5, D-ALERT-39). The release preflight checks the same certificates (3.3). k3s, Cilium, and the CNPG, cert-manager and MetalLB/FRR-K8s webhook certificates (C6, C7) are not watched; nothing renews the Cilium ones automatically |
 | Rotation without manual manifest editing | **Partial (CA)** | Leaf rotation needs no manifest edit. CA trust distribution is a one-shot Sync-hook Job that overwrites with a single CA, so a CA key rotation has no overlap window (analysis, not tested) |
 | Invalid/expired certificates fail closed | **Partial** | Untrusted-CA rejection is tested live (`tests/10`); expired, wrong-hostname and untrusted-CA rejection is tested offline for the repository's own clients (3.3), not for third-party components |
 | Secure-profile validation verifies trust-chain distribution | **Not met** | Inventory gate compares issuers/hosts statically only; no live check of ConfigMap contents or chain |
@@ -183,7 +182,7 @@ renews 2920h (about 122 days) before the old `notAfter`. Inside that window, **i
    stale). Pod age is not used: on a clean install a pod can exist before the CA and wait for the ConfigMap. It cannot
    tell that a container started after the renewal but before step 1 loaded the old CA.
 
-Consumers that take `ca.crt` from a leaf Secret (OpenLDAP, Kafka OAuth trust) get the new CA certificate when that leaf
+Consumers that take `ca.crt` from a leaf Secret (OpenLDAP) get the new CA certificate when that leaf
 is next issued, and may also need a restart. tests/52 does not check them.
 
 After the old certificate expires, any trust store still holding only it rejects the chain, even though the key is the same.
@@ -201,7 +200,7 @@ The list and how each consumer reads the CA are in [`ca_consumers.py`](../script
 requires samples for the selectors of default-rendered consumers and both `not_before` series (not for `openmetadata`,
 which is only checked statically). Not listed: the APISIX gateway leaf (pushed at run time by `ApisixTls`), Keycloak (no
 server TLS), the Trino coordinator keystore (start-up-only reading is not provable from this repository), ArgoCD (tests/52
-checks its copy), CNPG and Strimzi certificates, and Kafka OAuth trust.
+checks its copy), and CNPG and Strimzi certificates.
 **Blind spots of the alerts:** an in-place container restart moves the start time but does not rebuild a truststore made
 by an init container (Trino, Superset, Airflow, OpenMetadata); a pod restarted before step 1 looks fresh; they do not
 read ConfigMap content; and a metric gap or vmalert restart resets the 6h timer. tests/52 covers the reading
@@ -234,7 +233,7 @@ It fails when any cert-manager Certificate on the cluster is not Ready, has no r
 within the `CertificateExpiringSoon` window (7d, read from `rules/certificates.yml`); when one of the four certificates that
 every profile renders is missing; or when the CA trust check of `tests/52` fails (CA Secret, ConfigMap copies, `argocd-cm`,
 consumer start times). Since 2026-12-28 it also applies the floors of 3.5 to the CNPG and Strimzi certificates (C4, C5). Unreadable
-data fails. Not checked: k3s, Cilium and CNPG webhook certificates (C6, C7), the certificate an endpoint actually serves, and opt-in certificates that are missing (Kafka OAuth trust).
+data fails. Not checked: k3s, Cilium and CNPG webhook certificates (C6, C7), and the certificate an endpoint actually serves.
 
 [`tests/test_tls_rejection.py`](../tests/test_tls_rejection.py) (in `make validate`, offline) serves expired,
 wrong-hostname and untrusted-CA certificates on 127.0.0.1 and requires each of these to refuse them for that reason, with a
@@ -297,7 +296,7 @@ A failed run also turns the ArgoCD Application `beluga-platform` Degraded until 
 | Class | Examples | Issuer (Proposed) | Trust distribution | Expiry source |
 |---|---|---|---|---|
 | C1 external gateway leaf | `apisix-gateway-tls` | Dev: internal CA (today). Production: owner picks an enterprise or public CA (**Owner decision D1**) | Clients outside the cluster need the CA chain; today only an out-of-band copy of `ca.crt` | `Certificate.status.notAfter` |
-| C2 internal service leaf | Trino, OpenLDAP, Kafka OAuth trust | internal CA | ConfigMap `beluga-internal-ca` per consuming namespace | same |
+| C2 internal service leaf | Trino, OpenLDAP | internal CA | ConfigMap `beluga-internal-ca` per consuming namespace | same |
 | C3 internal CA | `beluga-internal-ca` | cert-manager self-signed bootstrap (today); production root custody is **D2** | same ConfigMap, must carry old+new during rotation (4.3) | same |
 | C4 Kafka CAs | Strimzi cluster/clients CA | Strimzi | Strimzi Secrets | `openssl` on Secret `ca.crt` (live) |
 | C5 PostgreSQL | CNPG server/replication | CNPG (or cert-manager per [S3]; **D3**) | CNPG Secrets | Cluster `status.certificates.expirations` |

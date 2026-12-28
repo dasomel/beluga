@@ -110,7 +110,7 @@ class PipelineTests(unittest.TestCase):
             with self.subTest(config=config), \
                     patch.object(pipeline, 'kubectl', return_value=json.dumps({'spec': {'kafka': config}})), \
                     patch.object(pipeline.signal, 'signal'):
-                with self.assertRaisesRegex(RuntimeError, 'aclAuthorizer.*oauthListener'):
+                with self.assertRaisesRegex(RuntimeError, 'check strimzi.aclAuthorizer'):
                     pipeline.main()
 
     def lifecycle(self, fail_insert=False, fail_update=False):

@@ -12,7 +12,10 @@ from pathlib import Path
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-AUTH_TYPES = {"scram-sha-512", "tls", "oauth", "custom"}
+# #880: no "oauth": Strimzi 1.3.1 (kafka.strimzi.io/v1) rejects that listener type.
+AUTH_TYPES = {"scram-sha-512", "tls", "custom"}
+# #880: ACL-only KafkaUsers (strimzi.aclAuthorizer=true) that carry no credential of their own.
+ACL_ONLY_USERS = {f"KafkaUser/streaming/beluga-{role}" for role in ("admin", "engineer", "analyst")}
 # Issue #6: exact listener contracts freeze the known debt. Remove an entry once
 # secured; changed listener attributes must be reviewed and explicitly rebased.
 # D-KTLS-3: every entry names an owner and a review-by date; the gate fails once the date
@@ -100,7 +103,6 @@ def violations(resources: list[dict]) -> dict[str, str]:
         raise ValueError("rendered input contains zero relevant Kafka resources")
 
     enabled_auth: dict[tuple[str, str], set[str]] = {}
-    oauth_enabled: set[tuple[str, str]] = set()
     for kafka in kafkas:
         k_id = identity(kafka)
         spec = kafka.get("spec") or {}
@@ -123,15 +125,6 @@ def violations(resources: list[dict]) -> dict[str, str]:
                 errors[lid] = errors.get(lid, "") + ("; " if lid in errors else "") + "listener requires supported authentication"
             else:
                 auth_types.add(auth["type"])
-                if auth["type"] == "oauth":
-                    oauth_enabled.add(cluster)
-                    certs = auth.get("tlsTrustedCertificates")
-                    if not isinstance(certs, list) or not certs:
-                        errors[lid] = errors.get(lid, "") + ("; " if lid in errors else "") + "OAuth listener requires tlsTrustedCertificates"
-                    else:
-                        for cert in certs:
-                            if not isinstance(cert, dict) or not cert.get("secretName"):
-                                errors[lid] = errors.get(lid, "") + ("; " if lid in errors else "") + "OAuth tlsTrustedCertificates requires secretName"
             # #6: only cluster-internal listeners are supported. There is no opt-in: every other type (nodeport,
             # loadbalancer, route, ingress, cluster-ip, missing or unknown) fails, TLS and authentication or not.
             if listener.get("type") != "internal":
@@ -146,16 +139,12 @@ def violations(resources: list[dict]) -> dict[str, str]:
         cluster = (metadata.get("namespace", "default"), (metadata.get("labels") or {}).get("strimzi.io/cluster", ""))
         auth = spec.get("authentication")
         auth_type = auth.get("type") if isinstance(auth, dict) else None
-        # Strimzi OAuth KafkaUsers have no spec.authentication: OAuth identity
-        # is supplied by the client token and broker listener, not user credentials.
-        oauth_only = auth is None and cluster in oauth_enabled
-        if oauth_only:
+        if auth is None and spec.get("authorization") and uid in ACL_ONLY_USERS:
             continue
         if auth_type not in enabled_auth.get(cluster, set()):
             errors[f"{uid}/authentication"] = (
                 f"KafkaUser authentication must be present and match an enabled listener; "
-                f"only OAuth-only users with omitted authentication and an enabled OAuth listener are exempt "
-                f"(found: {auth_type!r})"
+                f"only the ACL-only users {sorted(ACL_ONLY_USERS)} may omit it (found: {auth_type!r})"
             )
 
     for client in clients:
@@ -206,9 +195,7 @@ spec:
         ("missing auth type", kafka.replace("{type: scram-sha-512}", "{foo: bar}"), "requires supported authentication"),
         ("unsupported authentication", kafka.replace("scram-sha-512", "basic"), "requires supported authentication"),
         ("missing listeners", kafka.replace("    listeners:\n      - {name: secure, port: 9092, type: internal, tls: true, authentication: {type: scram-sha-512}}\n", "    listeners: []\n"), "no listeners"),
-        ("OAuth missing tlsTrustedCertificates", kafka.replace("type: scram-sha-512", "type: oauth"), "OAuth listener requires tlsTrustedCertificates"),
-        ("OAuth empty tlsTrustedCertificates", kafka.replace("{type: scram-sha-512}", "{type: oauth, tlsTrustedCertificates: []}"), "OAuth listener requires tlsTrustedCertificates"),
-        ("OAuth invalid secretName", kafka.replace("{type: scram-sha-512}", "{type: oauth, tlsTrustedCertificates: [{certificate: ca.crt}]}"), "OAuth tlsTrustedCertificates requires secretName"),
+        ("OAuth authentication", kafka.replace("{type: scram-sha-512}", "{type: oauth, tlsTrustedCertificates: [{secretName: ca, certificate: ca.crt}]}"), "requires supported authentication"),
         ("nodeport listener with TLS and authentication", kafka.replace("type: internal", "type: nodeport"), "external listeners are not supported"),
         ("loadbalancer listener with TLS and authentication", kafka.replace("type: internal", "type: loadbalancer"), "external listeners are not supported"),
         ("route listener with TLS and authentication", kafka.replace("type: internal", "type: route"), "external listeners are not supported"),
@@ -246,32 +233,11 @@ spec: {authorization: {type: simple}, authentication: {type: tls}}
         raise AssertionError("KafkaUser authentication mismatch fixture was not rejected")
     if violations(parse(kafka + "---\n" + user.replace("type: tls", "type: scram-sha-512"))):
         raise AssertionError("matching KafkaUser authentication fixture rejected")
-    oauth_user = user.replace("test}", "test}").replace("authentication: {type: tls}", "")
-    oauth_kafka = kafka.replace("type: scram-sha-512", "type: oauth, tlsTrustedCertificates: [{secretName: ca-secret}]")
-    if violations(parse(oauth_kafka + "---\n" + oauth_user)):
-        raise AssertionError("OAuth-only KafkaUser omission should be accepted")
-
-    valid_oauth_kafka = """apiVersion: kafka.strimzi.io/v1
-kind: Kafka
-metadata: {name: test, namespace: streaming}
-spec:
-  kafka:
-    listeners:
-      - name: oauth
-        port: 9093
-        type: internal
-        tls: true
-        authentication:
-          type: oauth
-          validIssuerUri: https://sso.local.beluga.internal/realms/beluga
-          jwksEndpointUri: https://sso.local.beluga.internal/realms/beluga/protocol/openid-connect/certs
-          userNameClaim: preferred_username
-          tlsTrustedCertificates:
-            - secretName: beluga-kafka-oauth-ca
-              certificate: ca.crt
-"""
-    if violations(parse(valid_oauth_kafka)):
-        raise AssertionError(f"valid OAuth listener fixture rejected: {violations(parse(valid_oauth_kafka))}")
+    acl_only = user.replace(", authentication: {type: tls}", "")
+    if not any("must be present" in message for message in violations(parse(kafka + "---\n" + acl_only)).values()):
+        raise AssertionError("KafkaUser without authentication outside ACL_ONLY_USERS was not rejected")
+    if violations(parse(kafka + "---\n" + acl_only.replace("name: user", "name: beluga-admin"))):
+        raise AssertionError("ACL-only KafkaUser beluga-admin should be accepted")
 
     # #6: the default render has only internal listeners.
     default_manifest = render("beluga-data", False, False)
@@ -282,7 +248,7 @@ spec:
                     raise AssertionError(f"non-internal listener present in the default render: {listener}")
 
     # #6: the external listener opt-in was removed. A leftover value must fail the render, not be ignored.
-    for extra in ((), ("strimzi.oauthListener=true",), ("strimzi.scramTlsListener.enabled=false",)):
+    for extra in ((), ("strimzi.scramTlsListener.enabled=false",)):
         command = ["helm", "template", str(REPO_ROOT / "gitops/charts/beluga-data")]
         for setting in ("strimzi.externalListenerEnabled=true", *extra):
             command += ["--set", setting]
@@ -292,43 +258,13 @@ spec:
             raise AssertionError(f"leftover externalListenerEnabled=true {extra} did not fail the render: "
                                  f"exit {result.returncode}, {result.stderr.strip()[:300]}")
 
-    # Follow-up Fix 1: Certificate beluga-kafka-oauth-ca must use internal CA-trust dummy hostname,
-    # never claiming SSO or any served domain to prevent leaf key impersonation.
-    oauth_alone_manifest = render("beluga-data", False, False, oauth=True, acl=True)
-    oauth_alone_docs = parse_resources(oauth_alone_manifest)
-    ca_certs = [
-        doc for doc in oauth_alone_docs
-        if doc.get("kind") == "Certificate" and (doc.get("metadata") or {}).get("name") == "beluga-kafka-oauth-ca"
-    ]
-    if not ca_certs:
-        raise AssertionError("Certificate beluga-kafka-oauth-ca missing when oauthListener=true")
-    for cert in ca_certs:
-        spec = cert.get("spec") or {}
-        dns_names = spec.get("dnsNames") or []
-        common_name = spec.get("commonName", "")
-        for name in dns_names + ([common_name] if common_name else []):
-            if name.startswith("sso.") or "local.beluga.internal" in name:
-                raise AssertionError(f"Certificate beluga-kafka-oauth-ca must not claim SSO served hostnames: {name}")
-        if "beluga-kafka-oauth-trust.streaming.svc.cluster.local" not in dns_names:
-            raise AssertionError(f"Certificate beluga-kafka-oauth-ca missing expected dummy trust hostname: {dns_names}")
-
-    # Follow-up Fix 2: oauthListener=true alone removes plain 9092 listener, and static check
-    # must report client-bootstrap-port-9092 observations for the clients still on 9092 (PLAINTEXT_CLIENTS).
-    oauth_listeners = [
-        listener
-        for doc in oauth_alone_docs
-        if doc.get("kind") == "Kafka"
-        for listener in ((doc.get("spec") or {}).get("kafka") or {}).get("listeners", [])
-    ]
-    if any(l.get("name") == "plain" for l in oauth_listeners):
-        raise AssertionError("plain 9092 listener must be removed when oauthListener=true")
-    if not any(l.get("name") == "oauth" and l.get("tls") is True for l in oauth_listeners):
-        raise AssertionError("oauth 9093 listener missing or not tls:true when oauthListener=true")
-    violations(oauth_alone_docs)
-    oauth_observations = violations.last_observations
-    missing_clients = PLAINTEXT_CLIENTS - set(oauth_observations)
-    if missing_clients:
-        raise AssertionError(f"oauthListener=true render did not surface incompatible 9092 clients: {missing_clients}")
+    # #880: the OAuth listener option was removed; a leftover value must fail the render.
+    result = subprocess.run(["helm", "template", str(REPO_ROOT / "gitops/charts/beluga-data"),
+                             "--set", "strimzi.oauthListener=true"], capture_output=True, text=True,
+                            env={**os.environ, "KUBECONFIG": os.devnull})
+    if result.returncode == 0 or "strimzi.oauthListener was removed" not in result.stderr:
+        raise AssertionError(f"leftover oauthListener=true did not fail the render: exit {result.returncode}, "
+                             f"{result.stderr.strip()[:300]}")
 
     # D-KTLS-1/2/4/5a: the default render carries the SCRAM-over-TLS listener and the migrated clients'
     # KafkaUsers, and no client (clickstream generator, Debezium Connect, Flink SQL files) references the
@@ -378,10 +314,6 @@ spec:
     violations(default_docs + [client("tls", "beluga-kafka-kafka-bootstrap.streaming.svc.cluster.local:9095")])
     if violations.last_observations:
         raise AssertionError(f"TLS client observed as plaintext: {violations.last_observations}")
-    # The TLS listener stays when the OAuth listener replaces plain 9092.
-    if not any(l.get("name") == "tls" for l in oauth_listeners):
-        raise AssertionError("TLS listener must stay when oauthListener=true")
-
     # D-KTLS-3: baseline entries need owner/review-by and expire.
     if baseline_entry_errors(BASELINE, datetime.date(2026, 12, 1)):
         raise AssertionError(f"baseline entries invalid: {baseline_entry_errors(BASELINE, datetime.date(2026, 12, 1))}")
@@ -393,14 +325,13 @@ spec:
     if not any("issue must be" in e for e in baseline_entry_errors({"k": dict(sample["k"], issue="six")}, datetime.date(2026, 12, 1))):
         raise AssertionError("baseline entry without an issue reference was not rejected")
 
-    return len(fixtures) + 19
+    return len(fixtures) + 17
 
 
 def render(
     chart: str,
     worker: bool,
     metadata: bool,
-    oauth: bool = False,
     acl: bool = False,
     scram_tls: bool | None = None,
 ) -> str:
@@ -409,7 +340,6 @@ def render(
         command += [
             "--set", f"trino.workerEnabled={str(worker).lower()}",
             "--set", f"openmetadata.enabled={str(metadata).lower()}",
-            "--set", f"strimzi.oauthListener={str(oauth).lower()}",
             "--set", f"strimzi.aclAuthorizer={str(acl).lower()}",
         ]
         if scram_tls is not None:
@@ -446,17 +376,17 @@ def main() -> int:
         client_observations: dict[str, str] = {}
         all_listeners: dict[str, dict] = {}
         matrix = (
-            (False, False, False, False, None),
-            (True, True, False, False, None),
-            (True, True, True, True, None),
-            (False, False, True, True, None),
+            (False, False, False, None),
+            (True, True, False, None),
+            (True, True, True, None),
+            (False, False, True, None),
             # D-KTLS-5c: the explicit insecure dev profile, the only one that renders the plain listener.
-            (False, False, False, False, False),
+            (False, False, False, False),
         )
-        for worker, metadata, oauth, acl, scram_tls in matrix:
+        for worker, metadata, acl, scram_tls in matrix:
             rendered = []
             for chart in ("beluga-platform", "beluga-data"):
-                rendered.extend(parse_resources(render(chart, worker, metadata, oauth, acl, scram_tls)))
+                rendered.extend(parse_resources(render(chart, worker, metadata, acl, scram_tls)))
             for resource in rendered:
                 if resource.get("kind") == "Kafka":
                     for listener in ((resource.get("spec") or {}).get("kafka") or {}).get("listeners", []):

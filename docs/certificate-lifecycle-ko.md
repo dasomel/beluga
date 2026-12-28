@@ -26,8 +26,7 @@
 |---|---|---|
 | 설치 | SHA-256 검증된 릴리스 매니페스트로 cert-manager v1.21.3 적용 | [`01-argocd-bootstrap.sh:295-300`](../scripts/gitops/01-argocd-bootstrap.sh#L295-L300), [`VERSIONS.md:18`](../VERSIONS.md#L18) |
 | 발급자 모델 | 자체서명 부트스트랩 `ClusterIssuer` -> CA `Certificate` `beluga-internal-ca`(isCA, RSA 2048, duration 8760h, renewBefore 2920h, `rotationPolicy: Never`, 3.2 참조) -> CA `ClusterIssuer` `beluga-internal-ca-issuer`. 파일은 외부 ACME 발급자가 불필요하다고 명시 | [`cert-manager-issuer.yaml:1-4`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L1-L4), [`:11-18`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L11-L18), [`:21-38`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L21-L38), [`:44-51`](../gitops/charts/beluga-platform/templates/cert-manager-issuer.yaml#L44-L51) |
-| 리프 인증서 | 게이트웨이 와일드카드, Trino 코디네이터(PKCS12 키스토어 포함), OpenLDAP, Kafka OAuth 신뢰 인증서: 모두 `duration: 2160h`, `renewBefore: 720h`, 발급자 `beluga-internal-ca-issuer` | [`apisix-gateway.yaml:247-265`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml#L247-L265), [`06-trino.yaml:124-150`](../gitops/charts/beluga-data/templates/06-trino.yaml#L124-L150), [`openldap.yaml:34-52`](../gitops/charts/beluga-platform/templates/openldap.yaml#L34-L52), [`03-strimzi-kafka.yaml:380-394`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L380-L394) |
-| Kafka OAuth 신뢰 인증서 | `strimzi.oauthListener`가 true일 때만 렌더링 | [`03-strimzi-kafka.yaml:373`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L373) (닫는 `end`는 `:395`) |
+| 리프 인증서 | 게이트웨이 와일드카드, Trino 코디네이터(PKCS12 키스토어 포함), OpenLDAP: 모두 `duration: 2160h`, `renewBefore: 720h`, 발급자 `beluga-internal-ca-issuer` | [`apisix-gateway.yaml:247-265`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml#L247-L265), [`06-trino.yaml:124-150`](../gitops/charts/beluga-data/templates/06-trino.yaml#L124-L150), [`openldap.yaml:34-52`](../gitops/charts/beluga-platform/templates/openldap.yaml#L34-L52) |
 | Kafka 리스너 TLS | 내부 `plain` 리스너는 `strimzi.listenerTls`를 설정하지 않으면 `tls: false` | [`03-strimzi-kafka.yaml:64-67`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L64-L67) |
 | CA 신뢰 배포 | Sync 훅 Job이 `ca.crt`를 `iam`, `analytics`, `orchestration`, `lakehouse`의 ConfigMap `beluga-internal-ca`로 복사하며, `ca.crt`를 현재 CA 하나로 덮어씀 | [`internal-ca-distribution.yaml:25`](../gitops/charts/beluga-platform/templates/internal-ca-distribution.yaml#L25), [`:91-100`](../gitops/charts/beluga-platform/templates/internal-ca-distribution.yaml#L91-L100) |
 | 정적 인벤토리 게이트 | `check-certificate-inventory.py`가 `make validate`에서 실행([`Makefile:84`](../Makefile#L84)): 모든 TLS 참조는 명시적 `duration`/`renewBefore`를 가진 cert-manager Certificate가 필요하고, `renewBefore < duration`이며, 인라인 TLS Secret 데이터는 금지. 모든 인증서에 소유자와 목적이 있어야 하고, 차트 밖 인증서(C4-C7)는 [`certificate-inventory.yaml`](../policies/certificate-inventory.yaml)에 수기로 선언. 완전성은 렌더된 Certificate, 렌더된 CNPG `Cluster`·`Kafka` 리소스, 고정 id 목록([`certificate_declarations.py`](../scripts/ci/certificate_declarations.py))에 대해서만 강제하며, 그 밖의 오퍼레이터 인증서는 감지하지 못함. 라이브 만료, 갱신/리로드, CA 재배포, 알림, 잘못된 인증서 동작은 검증하지 **않는다**고 명시 | [`development.md:149-206`](development.md#L149-L206) |
@@ -67,7 +66,7 @@
 
 기타 라이브 사실: ClusterIssuer `selfsigned-bootstrap`, `beluga-internal-ca-issuer` Ready("Signing CA verified"); ConfigMap `beluga-internal-ca`가 위 네 네임스페이스에 존재;
 `cert-manager` 파드는 Running이나 재시작 있음(controller 35, cainjector 242, webhook 2; 원인은 **조사하지 않음**);
-`monitoring.coreos.com` CRD 0개; Prometheus/Grafana 파드 없음, 단 Service `grafana-external`은 존재; `beluga-kafka-oauth-ca` Secret 없음(`oauthListener` off와 일치).
+`monitoring.coreos.com` CRD 0개; Prometheus/Grafana 파드 없음, 단 Service `grafana-external`은 존재; `beluga-kafka-oauth-ca` Secret 없음(당시 옵션이던 Kafka OAuth 리스너는 꺼져 있었고, 옵션은 #880에서 제거).
 **이 클러스터에서 갱신이 한 번도 일어나지 않았으므로**(인증서 생성 3일 경과) 갱신, 리로드, CA 재신뢰는 **라이브 미검증**입니다.
 
 ### 2.4 사용한 업스트림 사실
@@ -86,9 +85,9 @@
 
 | 수락 기준 | 상태 | 이유 |
 |---|---|---|
-| 모든 프로덕션 TLS 엔드포인트의 인벤토리 | **부분 충족 (2026-12-28)** | 소유자와 목적이 필수이고, C4-C7은 수기로 선언하며, 다음 릴리스부터 인벤토리가 릴리스 증거 번들에 들어감(D6). 소유자는 제안된 역할임. 완전성은 증명할 수 없음: 렌더된 Certificate, 렌더된 CNPG `Cluster`·`Kafka` 리소스, 고정 목록(Cilium CA와 Hubble, k3s, CNPG 오퍼레이터 CA와 webhook, cert-manager·MetalLB webhook, Barman Cloud 플러그인)에 대해서만 강제하며, 그 밖의 오퍼레이터 인증서는 감지하지 못하고 Kakao 오버레이는 렌더 프로파일에 없음. 수기로 선언한 값은 클러스터와 비교하지 않으며, "프로덕션 프로파일"은 아직 정의되지 않음(환경 프로파일 문서 참조) |
+| 모든 프로덕션 TLS 엔드포인트의 인벤토리 | **부분 충족 (2026-12-28)** | 소유자와 목적이 필수이고, C4-C7은 수기로 선언하며, 다음 릴리스부터 인벤토리가 릴리스 증거 번들에 들어감(D6). 소유자는 제안된 역할임. 완전성은 증명할 수 없음: 렌더된 Certificate, 렌더된 CNPG `Cluster`·`Kafka` 리소스, 고정 목록(Cilium CA와 Hubble, k3s, CNPG 오퍼레이터 CA와 webhook, cert-manager·MetalLB·FRR-K8s webhook, Barman Cloud 플러그인)에 대해서만 강제하며, 그 밖의 오퍼레이터 인증서는 감지하지 못하고 Kakao 오버레이는 렌더 프로파일에 없음. 수기로 선언한 값은 클러스터와 비교하지 않으며, "프로덕션 프로파일"은 아직 정의되지 않음(환경 프로파일 문서 참조) |
 | 갱신이 자동 또는 반복 가능하며 만료 전 테스트됨 | **부분** | cert-manager는 설계상 자동 갱신 [S1]; CA 갱신과 배포는 2026-12-27(3.2), 리프 3개의 갱신은 2026-12-28(3.4)에 라이브로 연습함. OpenLDAP은 갱신할 때마다 수동 재시작이 필요 |
-| 만료 알림이 실행 가능 | **부분** | vmalert 규칙이 cert-manager 인증서(3.1, D-ALERT-35)와 2026-12-28부터 CNPG·Strimzi 인증서(3.5, D-ALERT-39)를 감시함. 릴리스 사전 점검도 같은 인증서를 검사함(3.3). k3s, Cilium, CNPG 웹훅 인증서(C6, C7)는 감시하지 않음 |
+| 만료 알림이 실행 가능 | **부분** | vmalert 규칙이 cert-manager 인증서(3.1, D-ALERT-35)와 2026-12-28부터 CNPG·Strimzi 인증서(3.5, D-ALERT-39)를 감시함. 릴리스 사전 점검도 같은 인증서를 검사함(3.3). k3s, Cilium 인증서와 CNPG·cert-manager·MetalLB/FRR-K8s 웹훅 인증서(C6, C7)는 감시하지 않으며, 이 중 Cilium 인증서는 자동으로 갱신되지 않음 |
 | 매니페스트 수동 편집 없는 회전 | **부분(CA)** | 리프 회전은 매니페스트 편집 불필요. CA 신뢰 배포는 단일 CA로 덮어쓰는 1회성 Sync 훅 Job이라 CA 키 회전에 중첩 구간이 없음(분석이며 테스트하지 않음) |
 | 잘못된/만료 인증서가 fail closed | **부분** | 신뢰되지 않는 CA 거부는 라이브 테스트됨(`tests/10`); 만료, 호스트명 불일치, 신뢰하지 않는 CA 거부는 저장소 자체 클라이언트에 대해 오프라인으로 테스트됨(3.3); 서드파티 컴포넌트는 아님 |
 | 보안 프로파일 검증이 신뢰 체인 배포를 확인 | **미충족** | 인벤토리 게이트는 발급자/호스트를 정적으로만 비교; ConfigMap 내용이나 체인의 라이브 점검 없음 |
@@ -172,7 +171,7 @@
    시작했는지 확인합니다(같은 초는 오래된 것으로 봅니다). 파드 나이는 쓰지 않습니다. 신규 설치에서는 파드가 CA보다 먼저 생겨
    ConfigMap을 기다릴 수 있습니다. 갱신 후 1단계 전에 시작한 컨테이너가 이전 CA를 읽었는지는 알 수 없습니다.
 
-리프 Secret의 `ca.crt`를 쓰는 소비자(OpenLDAP, Kafka OAuth 신뢰)는 해당 리프가 다음에 발급될 때 새 CA 인증서를 받으며, 재시작이
+리프 Secret의 `ca.crt`를 쓰는 소비자(OpenLDAP)는 해당 리프가 다음에 발급될 때 새 CA 인증서를 받으며, 재시작이
 필요할 수 있습니다. tests/52는 이를 검사하지 않습니다.
 
 이전 인증서가 만료되면, 키가 같아도 그 인증서만 가진 신뢰 저장소는 체인을 거부합니다.
@@ -189,7 +188,7 @@
 참조하는데 셀렉터가 없으면 `check-alerting-pipeline.py`가 실패하고, `tests/31`은 기본 렌더 소비자의 셀렉터와 두 `not_before` 시계열에
 샘플이 있어야 합니다(`openmetadata`는 정적 검사만). 목록에서 뺀 것: APISIX 게이트웨이 리프(`ApisixTls`가 실행 중에 밀어 넣음),
 Keycloak(서버 TLS 없음), Trino 코디네이터 keystore(기동 시에만 읽는다는 것을 이 저장소로 증명할 수 없음), ArgoCD(사본은 tests/52가
-검사), CNPG·Strimzi 인증서, Kafka OAuth 신뢰.
+검사), CNPG·Strimzi 인증서.
 **알림의 사각지대:** 컨테이너만 재시작하면 시작 시각은 바뀌지만 init 컨테이너가 만든 truststore(Trino, Superset, Airflow,
 OpenMetadata)는 다시 만들어지지 않습니다. 1단계 전에 재시작한 파드는 새것으로 보입니다. ConfigMap 내용은 읽지 않습니다. 메트릭 공백이나
 vmalert 재시작은 6h 타이머를 초기화합니다. CA를 읽는 컨테이너의 시작 시각과 내용은 tests/52가 봅니다. init 컨테이너가 만든
@@ -221,8 +220,7 @@ emptyDir로만 CA를 쓰는 사이드카는 둘 다 탐지하지 못합니다(�
 `CertificateExpiringSoon` 창(7일, `rules/certificates.yml`에서 읽음) 안이면 실패합니다. 모든 프로필이 렌더하는 인증서 4개 중
 하나가 없거나 `tests/52`의 CA 신뢰 검사(CA Secret, ConfigMap 사본, `argocd-cm`, 소비자 시작 시각)가 실패해도 실패합니다.
 2026-12-28부터는 CNPG와 Strimzi 인증서(C4, C5)에도 3.5의 하한을 적용합니다. 데이터를 읽을 수 없으면 실패입니다.
-검사하지 않는 것: k3s, Cilium, CNPG 웹훅 인증서(C6, C7), 엔드포인트가 실제로 제공하는 인증서,
-opt-in 인증서의 누락(Kafka OAuth trust).
+검사하지 않는 것: k3s, Cilium, CNPG 웹훅 인증서(C6, C7), 엔드포인트가 실제로 제공하는 인증서.
 
 [`tests/test_tls_rejection.py`](../tests/test_tls_rejection.py)(`make validate`, 오프라인)는 127.0.0.1에서 만료, 호스트명
 불일치, 신뢰하지 않는 CA의 인증서를 제공하고 다음 클라이언트가 각각 해당 사유로 거부하는지 확인합니다. 정상 인증서가 양성
@@ -285,7 +283,7 @@ PostgreSQL 연결, 배포된 이미지와 설정에 대해서는 **아무것도 
 | 분류 | 예 | 발급자 (제안) | 신뢰 배포 | 만료 출처 |
 |---|---|---|---|---|
 | C1 외부 게이트웨이 리프 | `apisix-gateway-tls` | 개발: 내부 CA(현행). 프로덕션: 소유자가 기업 CA 또는 공인 CA 선택(**소유자 결정 D1**) | 클러스터 외부 클라이언트는 CA 체인 필요; 현재는 `ca.crt`를 별도 경로로 전달 | `Certificate.status.notAfter` |
-| C2 내부 서비스 리프 | Trino, OpenLDAP, Kafka OAuth 신뢰 | 내부 CA | 소비 네임스페이스별 ConfigMap `beluga-internal-ca` | 동일 |
+| C2 내부 서비스 리프 | Trino, OpenLDAP | 내부 CA | 소비 네임스페이스별 ConfigMap `beluga-internal-ca` | 동일 |
 | C3 내부 CA | `beluga-internal-ca` | cert-manager 자체서명 부트스트랩(현행); 프로덕션 루트 보관은 **D2** | 동일 ConfigMap, 회전 중에는 신/구 CA를 함께 담아야 함(4.3) | 동일 |
 | C4 Kafka CA | Strimzi 클러스터/클라이언트 CA | Strimzi | Strimzi Secret | Secret `ca.crt`에 `openssl`(라이브) |
 | C5 PostgreSQL | CNPG 서버/복제 | CNPG ([S3]에 따라 cert-manager 가능; **D3**) | CNPG Secret | Cluster `status.certificates.expirations` |

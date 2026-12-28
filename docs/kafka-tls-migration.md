@@ -11,10 +11,10 @@ TLS listener first, then one client at a time, then the plaintext listener goes 
 ## Decisions
 
 - **D-KTLS-1: internal TLS listener `tls` on port 9095, SCRAM-SHA-512 authentication.** It sits
-  next to the plaintext `plain` listener (9092) and stays when `strimzi.oauthListener` replaces
-  9092 with the OAuth listener (9093).
+  next to the plaintext `plain` listener (9092), which now exists only in the insecure dev
+  profile. Kafka has no OAuth listener: the `strimzi.oauthListener` option was removed (#880).
   - **Why SCRAM:** one KafkaUser Secret (a password) works for the Python client, Kafka Connect
-    and the Flink Kafka connector. It needs neither Keycloak (the D20 OAuth listener) nor a
+    and the Flink Kafka connector. It needs neither Keycloak (OAuth) nor a
     keystore per client (mTLS).
   - **Certificates:** the Strimzi cluster CA issues and renews the broker certificates. Their SANs
     include the bootstrap service FQDN (`beluga-kafka-kafka-bootstrap.streaming.svc.cluster.local`)
@@ -154,7 +154,7 @@ TLS listener first, then one client at a time, then the plaintext listener goes 
 | 1 | Clickstream generator (`Deployment/streaming/clickstream-gen`) | `KAFKA_BOOTSTRAP` env | Moved (D-KTLS-2) |
 | 2 | Debezium Connect (`Deployment/streaming/debezium-connect`, CDC from PostgreSQL) | `BOOTSTRAP_SERVERS` env; `CONNECT_*`, `CONNECT_PRODUCER_*`, `CONNECT_CONSUMER_*` security settings | Moved in the chart (D-KTLS-4); live rollout pending until the ArgoCD sync and `tests/02`, `tests/29`, `tests/42` pass (CDC pauses while the single worker restarts) |
 | 3 | Flink SQL jobs (`ConfigMap/streaming/flink-sql-files`: `cdc_orders`, `cdc_customers`, `events_sessionization`) | Kafka options of each job's source (`__KAFKA_CLIENT_OPTIONS__`), files mounted into the JobManager and TaskManagers | Done (D-KTLS-5a/5b). The jobs that were live on 2026-12-19 were submitted by a clean bootstrap from the 5a chart, so they already run on 9095 and no savepoint cutover was needed; the Flink 9092 NetworkPolicy rules are removed |
-| 4 | Remove `plain` (9092) | — | Done (D-KTLS-5c). The listener renders only in the explicit insecure dev profile (`strimzi.scramTlsListener.enabled=false`); the default and the OAuth profile have none. `scripts/ci/check-kafka-listener-security.py` fails if any other profile renders it. The baseline entry stays for the dev profile. Live rollout: a rolling restart of the three brokers |
+| 4 | Remove `plain` (9092) | — | Done (D-KTLS-5c). The listener renders only in the explicit insecure dev profile (`strimzi.scramTlsListener.enabled=false`); the default profile has none. `scripts/ci/check-kafka-listener-security.py` fails if any other profile renders it. The baseline entry stays for the dev profile. Live rollout: a rolling restart of the three brokers |
 | — | External NodePort listener (9094) | — | Removed (#6). There is no opt-in: a leftover `strimzi.externalListenerEnabled: true` fails the render, and the gate fails on any non-internal listener. An existing Vagrant VM keeps its host forward until the next `vagrant reload` |
 
 Not Kafka clients: Trino has no Kafka connector here, and the Manager reads Flink and

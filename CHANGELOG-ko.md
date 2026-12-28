@@ -11,6 +11,12 @@
 
 ## [Unreleased]
 
+### Removed
+
+- **stream:** `strimzi.oauthListener` 옵션, 그 `beluga-kafka-oauth-ca` Certificate, 브로커의 게이트웨이 egress 규칙을 제거했다
+  (#880). Strimzi 1.3.1이 제공하는 `kafka.strimzi.io/v1`은 `oauth` 리스너를 거부하며, 이 옵션을 켠 배포 프로파일은 없었다.
+  이제 참 값을 주면 렌더가 실패한다. Kafka 클라이언트는 TLS 위 SCRAM-SHA-512로 인증한다. 그 밖의 렌더는 주석만 다르다.
+
 ### Added
 
 - Keycloak 로그인 실패 반복 알림(#49). 로그 수집기가 Keycloak 로그의 사본에서 틀린 자격증명, 없는 사용자, 임시 잠금

@@ -346,6 +346,7 @@ Prelude/Epilogue의 인프라 결합 코드는 손수 유지하되, marker 사�
   맞지 않는다.
 - **Kafka**: Strimzi KRaft에서 listener `authentication.type: oauth`가 완전 지원되므로
   LDAP을 거치지 않고 Keycloak 토큰을 직접 검증한다.
+  (2026-12-28, #880: Strimzi 1.3.1 `kafka.strimzi.io/v1`은 이 타입을 거부해 옵션을 제거했다. Kafka 인증은 TLS 위 SCRAM-SHA-512다.)
 - **한계**: LDAP 비밀번호는 평문 전송이므로 `ldaptls=1` 또는 `ldaps`가 전제다.
 
 ### 10.2 계층별 집행 (D18)

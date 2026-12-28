@@ -24,6 +24,7 @@ REQUIRED_DECLARED = (
     "kube-system/k3s-api-certificates",
     "kube-system/k3s-serving",
     "metallb-system/metallb-webhook-cert",
+    "metallb-system/frr-k8s-webhook-server-cert",
 )
 PLACEHOLDER_WORD = re.compile(r"\b(todo|tbd|fixme|xxx)\b", re.IGNORECASE)
 PLACEHOLDER_VALUES = ("n/a", "na", "none", "unknown", "placeholder", "x")

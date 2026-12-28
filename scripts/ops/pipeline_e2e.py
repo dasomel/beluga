@@ -94,8 +94,7 @@ def main():
         # and Describe on events.clickstream, so reading cdc.shop.public.orders would fail later, less clearly.
         if kafka_config.get('authorization'):
             raise RuntimeError('requires a Kafka cluster without authorization (the clickstream-gen probe user '
-                               'cannot consume any topic under ACLs); check strimzi.aclAuthorizer and '
-                               'strimzi.oauthListener')
+                               'cannot consume any topic under ACLs); check strimzi.aclAuthorizer')
         print(f'PASS: {hop}', flush=True)
         hop = 'Debezium connector/task'
         status = json.loads(kubectl('-n', 'streaming', 'exec', 'deploy/debezium-connect', '--',
