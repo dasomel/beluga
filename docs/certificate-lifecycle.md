@@ -265,6 +265,9 @@ These certificates are issued and renewed by their operators, so cert-manager me
 The floors are below the operators' own renewal points, so they fire only when a renewal has failed. That leaves 5 days to react for
 CNPG and 14 for Kafka.
 
+A failed run also turns the ArgoCD Application `beluga-platform` Degraded until the next successful run, so `ArgoCDAppUnhealthy`
+(15m) usually fires before the stale alert. A successful manual Job (below) clears it too.
+
 **Response.** CNPG: check the operator log in `cnpg-system` and the Cluster status. Stale reading: check the Jobs of the CronJob;
 `kubectl -n platform-system create job --from=cronjob/cnpg-cert-expiry cnpg-cert-expiry-manual` takes a reading now. Kafka: check the
 `strimzi-cluster-operator` log and the `Kafka` status in `streaming`.

@@ -4,7 +4,8 @@
 # the two Clusters and pushes a gauge to VictoriaMetrics (files/cnpg-cert-expiry/push.py; alerts in
 # files/observability/rules/certificates.yml). Read access is `get` on the two named Clusters: no Secret, no
 # ClusterRole. Cost: one short pod per hour and a push path into VictoriaMetrics' open ingestion endpoint;
-# a failed run pushes nothing and CNPGCertificateExpiryStale fires. Escape hatch: delete this file and the two
+# a failed run pushes nothing (CNPGCertificateExpiryStale) and, after a first success,
+# leaves beluga-platform Degraded until the next successful run (ArgoCDAppUnhealthy after 15m). Escape hatch: delete this file and the two
 # CNPG rules (git revert).
 apiVersion: v1
 kind: ConfigMap

@@ -252,6 +252,9 @@ PostgreSQL 연결, 배포된 이미지와 설정에 대해서는 **아무것도 
 
 하한은 오퍼레이터가 스스로 갱신하는 시점보다 늦으므로 갱신이 실패했을 때만 발생합니다. 대응할 시간은 CNPG 5일, Kafka 14일입니다.
 
+실행이 실패하면 다음 실행이 성공할 때까지 ArgoCD Application `beluga-platform`도 Degraded가 되므로, 보통 `ArgoCDAppUnhealthy`(15m)가
+값 누락 알림보다 먼저 발생합니다. 아래의 수동 Job이 성공해도 해소됩니다.
+
 **대응.** CNPG: `cnpg-system`의 오퍼레이터 로그와 Cluster 상태를 확인합니다. 값이 끊긴 경우: CronJob의 Job을 확인합니다.
 `kubectl -n platform-system create job --from=cronjob/cnpg-cert-expiry cnpg-cert-expiry-manual`로 바로 측정할 수 있습니다. Kafka:
 `strimzi-cluster-operator` 로그와 `streaming`의 `Kafka` 상태를 확인합니다.

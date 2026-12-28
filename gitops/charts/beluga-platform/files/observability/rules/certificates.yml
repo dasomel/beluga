@@ -86,11 +86,11 @@ groups:
       description: 'Container {{ $labels.container }} loads its certificate only at start-up and may still serve the previous one until that expires. Restart the owning Deployment (kubectl -n {{ $labels.namespace }} rollout restart deployment/openldap), then check the served notBefore.'
       runbook_url: https://github.com/dasomel/beluga/blob/main/docs/certificate-lifecycle.md
   # D-ALERT-39 (#47): certificates cert-manager does not manage. Each floor is BELOW the upstream renewal
-  # threshold, so a working renewal never fires it (sources: CloudNativePG v1.30.0 operator configuration,
+  # threshold, so a working renewal never fires it (sources: CloudNativePG v1.30.2 operator configuration,
   # CERTIFICATE_DURATION 90d and EXPIRING_CHECK_THRESHOLD 7d; Strimzi 1.3.1 CertificateAuthority,
   # validityDays 365 and renewalDays 30; neither is overridden in this repository).
   # CNPG: the value is pushed hourly by CronJob platform-system/cnpg-cert-expiry, so the rules look back 3h.
-  # Floor 5d: the operator renews with 7d left. Cost: 2 days to react once renewal has failed.
+  # Floor 5d: the operator renews with 7d left. A failed renewal is reported 2 days late; 5 days remain.
   - alert: CNPGCertificateExpiringSoon
     expr: last_over_time(beluga_cnpg_certificate_not_after_timestamp_seconds{job="cnpg-cert-expiry"}[3h]) - time() < 432000
     for: 30m
@@ -111,7 +111,7 @@ groups:
       summary: No certificate expiry reading for CNPG cluster {{ $labels.namespace }}/{{ $labels.cluster }}
       description: Nothing was pushed for over 3h, so the expiry of this cluster's certificates is not watched. Check the Jobs of CronJob platform-system/cnpg-cert-expiry and their logs.
       runbook_url: https://github.com/dasomel/beluga/blob/main/docs/certificate-lifecycle.md
-  # Floor 14d: Strimzi renews a CA from 30d before expiry. Cost: 14 days to react once renewal has failed.
+  # Floor 14d: Strimzi renews a CA from 30d before expiry. A failed renewal is reported 16 days late; 14 days remain.
   - alert: StrimziCACertificateExpiringSoon
     expr: strimzi_certificate_expiration_timestamp_ms{job="strimzi-operator",cluster="beluga-kafka",type=~"cluster-ca|client-ca"} / 1000 - time() < 1209600
     for: 30m
