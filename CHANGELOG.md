@@ -36,6 +36,10 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   profile (init containers, Jobs/CronJobs, custom resources, `*IMAGE*` env vars) and every DAG `image=` must be a
   `VERSIONS.md` pin or declared-upstream SBOM component with the same reference and digest; an unparsable reference
   fails. SBOM images nothing renders are only listed. Image package contents remain out of scope.
+- **docs:** the static-gate limits of the release workflow check and of the command and Helm image scanners are recorded as
+  accepted by the owner (#666). The text also corrects a claim: `same-run` does not stop an unattested release asset on the
+  first run. Review is the control for changes that go through `main`; a tag pushed on an unmerged commit is not covered.
+  Packages inside images stay open.
 - Alert on repeated Keycloak login failures (#49). The log collectors count wrong-credential, unknown-user and
   temporarily-locked `LOGIN_ERROR` events from a copy of the Keycloak log (the stored log is unchanged), and
   `KeycloakLoginFailures` (warning) fires at 10 or more in 10 minutes, ignoring collectors up for less than 15 minutes.
