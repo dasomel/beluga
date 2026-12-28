@@ -13,6 +13,10 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Added
 
+- Alert on repeated Keycloak login failures (#49). The log collectors count wrong-credential, unknown-user and
+  temporarily-locked `LOGIN_ERROR` events from a copy of the Keycloak log (the stored log is unchanged), and
+  `KeycloakLoginFailures` (warning) fires at 10 or more in 10 minutes, ignoring collectors up for less than 15 minutes.
+  No new permissions or network policy. Not yet verified live.
 - Expiry alerts for the certificates cert-manager does not manage (#47, D-ALERT-39). An hourly CronJob pushes the CNPG certificate
   expiry of `postgres-main` and `manager-db` to VictoriaMetrics (`get` on those two Clusters only), and the Strimzi operator's CA
   expiry gauge is scraped. Four warning alerts cover the floors (5 days for CNPG, 14 days for the Kafka CAs) and missing readings.

@@ -308,6 +308,7 @@ validate:
 	python3 tests/test_access_trace.py
 	@echo "Checking central audit log store render and judging fixtures (ADR-0016)..."
 	python3 tests/test_central_log_store.py
+	python3 tests/test_keycloak_login_failure_alert.py
 	@echo "Checking query latency judging fixtures (Issue #23)..."
 	python3 tests/test_query_latency.py
 	@echo "Checking security control-to-evidence map (Issue #50)..."

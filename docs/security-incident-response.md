@@ -43,17 +43,17 @@ auto-sync as the [database network-policy runbook](runbooks/database-network-pol
 
 | Source | State | Grade |
 |---|---|---|
-| Alerts (vmalert `certificates`, `pipeline`, `storage`, `cdc-wal`) | certificate expiry and infrastructure only; **no alert for authentication failures, privilege use, RBAC change, image or supply-chain events, or NetworkPolicy drops** | repo |
+| Alerts (vmalert `certificates`, `pipeline`, `storage`, `cdc-wal`, `logs`) | certificate expiry and infrastructure; one security alert, `KeycloakLoginFailures` (repeated failed Keycloak logins, declared 2026-12-28, not verified live); **no alert for privilege use, RBAC change, image or supply-chain events, or NetworkPolicy drops** | repo |
 | Alert delivery | default route is a `null` receiver; a route with `continue: true` posts alerts to the Manager portal (the Watchdog heartbeat has its own first route); a Slack or webhook receiver is possible but off by default and needs an owner-approved values change | repo |
 | Metrics and logs | VictoriaMetrics keeps metrics for 7 days; the central audit log store ([ADR-0016](adr/0016-central-audit-log-store.md), declared 2026-12-27, not verified live) keeps only OPA, APISIX, Lakekeeper and Keycloak logs for 90 days; `kubectl logs` is the log source for everything else except Airflow task logs, which are uploaded to the `airflow-logs` bucket in SeaweedFS (`remoteLogging`, not pruned; that bucket has no off-node copy) | live, repo |
 | Kubernetes API audit | not enabled (the k3s flags have no audit option) | repo |
-| Keycloak events and brute-force protection | not configured in the repository | repo |
+| Keycloak events and brute-force protection | user and admin events and a temporary brute-force lock are turned on for realm `beluga` by the keycloak-clients Sync hook (#49 C2) | repo |
 | PostgreSQL | no `pgaudit`, no `log_connections` | repo |
 | Gateway and OPA | access log and decision log go to container stdout | repo |
 | Durable audit record | only `sso_change_event` in `manager-db` (Manager SSO change requests; append-only by grants only, which does not stop a database administrator) | repo |
 | CI supply-chain gates | static, at build time; no runtime admission or detection | repo |
 
-So today most security events are **not detected at all**; they are found by a person reading logs. The detection design is
+So today most security events are **not detected at all**; apart from repeated login failures, they are found by a person reading logs. The detection design is
 [#35](https://github.com/dasomel/beluga/issues/35), [#44](https://github.com/dasomel/beluga/issues/44) and
 [audit-retention](audit-retention.md); the older parts of those documents predate the metrics stack.
 
@@ -134,7 +134,7 @@ Scenario: a Keycloak client secret (`client-secret-manager-query-history`) appea
 Corrective actions (to become issues, owner to prioritize):
 
 - C1 per-class rotation runbooks, starting with the classes marked no or unverified in section 6, each with a throwaway-cluster test.
-- C2 enable Keycloak events and admin events, and a brute-force setting, with an alert on login failures.
+- C2 enable Keycloak events and admin events, and a brute-force setting, with an alert on login failures. Declared: events and brute-force setting by the keycloak-clients Sync hook, alert `KeycloakLoginFailures` 2026-12-28 ([runbook](runbooks/central-log-store.md#keycloakloginfailures)); the alert is not verified live.
 - C3 a log store with retention for the security-relevant sources, or a documented decision not to have one ([#35](https://github.com/dasomel/beluga/issues/35)). Partly addressed 2026-12-27 by ADR-0016 (four sources; not tamper-resistant).
 - C4 a documented user and session kill procedure for Keycloak and LDAP, and its test.
 - C5 a quarantine NetworkPolicy label for the workloads.

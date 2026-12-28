@@ -56,6 +56,7 @@ def validate_rule_inputs(data, selectors, jobs):
             # D-ALERT-33: per backup_path, lag over 15 min, or scraped without any offset; exact text, window, severity.
             require(rule['expr'] == '(time() - max by (backup_path) (SeaweedFS_filerSync_sync_offset{job="seaweedfs-backup-sync"}) / 1e9 > 900) or on(backup_path) (up{job="seaweedfs-backup-sync"} == 1 unless on(backup_path) SeaweedFS_filerSync_sync_offset{job="seaweedfs-backup-sync"})' and
                     rule['for'] == '10m' and rule['labels']['severity'] == 'warning', 'backup copy sync rule drift')
+    validate_log_rules(data)
     validate_certificate_rules(data)
     validate_cnpg_rules(data, jobs)
     validate_service_rules(data)
@@ -122,6 +123,20 @@ def validate_rule_inputs(data, selectors, jobs):
             pipeline_rules['FlinkJobMissing']['labels']['severity'] == 'critical',
             'FlinkJobMissing rule drift')
     validate_argocd_rules(pipeline_rules)
+
+
+# #49: exact expression and severity. Dropping the uptime gate would count replayed log files as new failures, and
+# increase() instead of increase_prometheus() would count an old total again after a scrape gap.
+LOGIN_FAILURES_EXPR = (
+    'sum(increase_prometheus(fluentbit_filter_records_total{job="log-collector",name="keycloak-login-error"}[10m]) '
+    'and on(instance) (fluentbit_uptime{job="log-collector"} > 900)) >= 10')
+
+
+def validate_log_rules(data):
+    rules = {r['alert']: r for r in yaml.safe_load(data['logs.yml'])['groups'][0]['rules']}
+    rule = rules.get('KeycloakLoginFailures', {})
+    require(rule.get('expr') == LOGIN_FAILURES_EXPR and rule.get('for') == '0m' and
+            rule.get('labels') == {'severity': 'warning'}, 'KeycloakLoginFailures rule drift')
 
 
 # D-ALERT-36 (#14): exact expression, window and severity per ArgoCD Application alert. No Application name is

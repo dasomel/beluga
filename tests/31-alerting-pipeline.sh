@@ -200,6 +200,9 @@ def check():
             # LogSourceStopped: per-source kept records; the counters exist from collector start, at 0.
             'fluentbit_filter_records_total{job="log-collector",name="apisix-kept"}',
             'fluentbit_filter_records_total{job="log-collector",name=~"(opa|lakekeeper|keycloak)-kept"}',
+            # KeycloakLoginFailures (#49): the failure counter is 0 until a failed login; uptime gates replay.
+            'fluentbit_filter_records_total{job="log-collector",name="keycloak-login-error"}',
+            'fluentbit_uptime{job="log-collector"}',
             # D-ALERT-37 (#5): exported by every CNPG instance with the plugin; a failed timestamp of 0 means never.
             'cnpg_collector_up{job="cnpg"}',
             'cnpg_collector_up{job="cnpg",namespace="database",cluster="postgres-main"}',

@@ -68,7 +68,40 @@ larger request on the existing claim fails the `beluga-platform` sync, and `loca
 | `LogCollectorDown` | `kubectl -n log-collection get pod -o wide` |
 | `LogIngestionStopped`, `LogDeliveryFailing` | `kubectl -n log-collection logs ds/log-collector`; NetworkPolicies in both namespaces |
 | `LogSourceStopped` (label `name`) | the source pod and its log; collector log; the filter in `files/logging/fluent-bit.yaml`; for `opa` and `lakekeeper` also that Flink runs and DAG `iceberg_table_maintenance` is not paused |
+| `KeycloakLoginFailures` | [below](#keycloakloginfailures) |
 | `LogStoreNearDiskCap` | data size; data size and the oldest record (above); above 16GiB records go before 90 days |
 
 A collector buffers up to 256M per node while the store is down. A replaced collector reads the current log files again,
 so duplicates are expected; count by the ids inside the line, not by rows.
+
+## KeycloakLoginFailures
+
+Collectors counted 10 or more failed logins in 10 minutes (#49): `type="LOGIN_ERROR"` with error
+`invalid_user_credentials` (wrong password or one-time code), `user_not_found` or `user_temporarily_disabled`
+(an attempt on a locked account). Other login errors, client-credential failures and disabled accounts
+(`user_disabled`) are not counted. The alert is per cluster and names no user or address.
+
+Limits: a collector up for less than 15 minutes is left out. Failures it counts in its first 5 minutes never reach the
+alert, and those in minutes 5 to 15 reach it late. A configuration change restarts every collector at about the same
+time. Not yet verified live.
+
+Look up the events (the output names users and addresses: keep it out of issues and pull requests):
+
+```bash
+kubectl -n platform-system port-forward svc/victoria-logs 9428:9428
+curl -s http://127.0.0.1:9428/select/logsql/query \
+  --data-urlencode 'query=_time:30m {audit_source="keycloak"} "org.keycloak.events" "LOGIN_ERROR"' -d limit=100
+```
+
+Then:
+
+1. Group by `username`, `clientId` and `ipAddress`. Many users from one address suggests password spraying; one user
+   from many addresses suggests a targeted attempt. A script or client with an outdated password looks like one user,
+   one address, at a steady rate.
+2. Check the source. `ipAddress` is what Keycloak saw and can come from forwarded headers; compare with the APISIX
+   access log at the same time.
+3. Check brute-force protection (realm `beluga`: temporary lock after 10 failures of one user, up to 15 minutes). A
+   locked user is unlocked in the Keycloak admin console (Users); find the cause first. The lock is per user and does
+   not stop spraying across many users or unknown user names.
+4. If a login by an affected user succeeded after the failures, treat it as a possible compromise and follow
+   [security incident response](../security-incident-response.md) (at least S3).
