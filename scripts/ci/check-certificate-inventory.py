@@ -2,7 +2,9 @@
 """Offline certificate inventory/policy gate for every deployment profile.
 
 Stdout is deterministic JSON, emitted only after validation and built-in fixtures
-pass. No cluster access, certificate bytes, or stored inventory to drift.
+pass. No cluster access, certificate bytes, or stored inventory to drift. Owner, purpose
+and the certificates outside the charts come from policies/certificate-inventory.yaml (#47);
+the release evidence bundle builds the same report with `render_profiles` + `build_report`.
 """
 import base64
 import json
@@ -16,13 +18,16 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from certificate_endpoints import names, references, sequence, text
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT / "scripts/ci"))  # also importable from evidence_bundle.py
 sys.path.insert(0, str(REPO_ROOT / "scripts/release"))
+import certificate_declarations  # noqa: E402
+from certificate_endpoints import names, references, sequence, text  # noqa: E402
 import certificate_check  # noqa: E402
 
 CHARTS = ("beluga-platform", "beluga-data")
+DECLARATIONS = "policies/certificate-inventory.yaml"
+ROLE_SOURCE = "policies/asset-lifecycle.yaml"
 # Mirrors scripts/common/env.sh: 32GB and below disable both optional data
 # components; 48GB+ enables both. Keep 48 and 64 separate because up.sh selects
 # them independently, even though their Helm values currently match.
@@ -352,40 +357,61 @@ def check_release_required(profiles):
         raise ValueError(f"release/certificate_check.py REQUIRED differs from every profile: {sorted(common ^ required)}")
 
 
+def render_profiles(root=REPO_ROOT):
+    """Resources of both charts of the checkout at `root`, per deployment profile."""
+    rendered = {}
+    for profile, (openmetadata, trino_worker, strimzi_options) in PROFILES.items():
+        resources = []
+        for chart in CHARTS:
+            command = ["helm", "template", str(root / "gitops/charts" / chart)]
+            if chart == "beluga-data":
+                command.extend(["--set", f"openmetadata.enabled={openmetadata}",
+                                "--set", f"trino.workerEnabled={trino_worker}"])
+                for option, value in strimzi_options.items():
+                    command.extend(["--set", f"strimzi.{option}={value}"])
+            output = subprocess.run(
+                command, capture_output=True, text=True, check=True,
+                env={**os.environ, "KUBECONFIG": os.devnull},
+            )
+            resources.extend(documents(output.stdout))
+        rendered[profile] = resources
+    return rendered
+
+
+def build_report(rendered, root=REPO_ROOT):
+    """The inventory document: validated render of every profile joined with the declarations under `root`."""
+    profiles = profile_inventories(rendered)
+    declarations, lifecycle = (yaml.load((root / path).read_text(encoding="utf-8"), Loader=UniqueLoader)
+                               for path in (DECLARATIONS, ROLE_SOURCE))
+    rows = certificate_declarations.merge(declarations, lifecycle["owner_roles"], profiles,
+                                          [r for resources in rendered.values() for r in resources])
+    return {"schemaVersion": 2, "scope": "static declarations, not live expiry",
+            "charts": list(CHARTS), "inventory": rows, "profiles": profiles,
+            "uniqueCertificates": dedupe_certificates(profiles)}
+
+
+def serialize(report):
+    """(certificate-inventory.json, certificate-inventory.md) text: sorted keys, no timestamps or host paths."""
+    return (json.dumps(report, indent=2, sort_keys=True) + "\n",
+            certificate_declarations.render_markdown(report["inventory"]))
+
+
 def main():
     try:
-        from certificate_inventory_fixtures import self_test
+        from certificate_inventory_fixtures import declaration_self_test, self_test
         count = self_test(documents, inventory, duration, profile_inventories)
+        count += declaration_self_test(documents, inventory, certificate_declarations)
         print(f"Certificate inventory self-test: {count} negative fixtures rejected; positive fixtures passed.",
               file=sys.stderr)
-        rendered = {}
-        for profile, (openmetadata, trino_worker, strimzi_options) in PROFILES.items():
-            resources = []
-            for chart in CHARTS:
-                command = ["helm", "template", str(REPO_ROOT / "gitops/charts" / chart)]
-                if chart == "beluga-data":
-                    command.extend(["--set", f"openmetadata.enabled={openmetadata}",
-                                    "--set", f"trino.workerEnabled={trino_worker}"])
-                    for option, value in strimzi_options.items():
-                        command.extend(["--set", f"strimzi.{option}={value}"])
-                output = subprocess.run(
-                    command, capture_output=True, text=True, check=True,
-                    env={**os.environ, "KUBECONFIG": os.devnull},
-                )
-                resources.extend(documents(output.stdout))
-            rendered[profile] = resources
-        profiles = profile_inventories(rendered)
-        check_release_required(profiles)
-        result = {"schemaVersion": 1, "scope": "static declarations, not live expiry",
-                  "charts": list(CHARTS), "profiles": profiles,
-                  "uniqueCertificates": dedupe_certificates(profiles)}
+        result = build_report(render_profiles())
+        check_release_required(result["profiles"])
     except subprocess.CalledProcessError as exc:
         print(f"FAIL: helm template exited {exc.returncode}\n{exc.stderr}", file=sys.stderr)
         return 1
     except (OSError, ValueError, TypeError, KeyError, yaml.YAMLError) as exc:
         print(f"FAIL: certificate inventory: {exc}", file=sys.stderr)
         return 1
-    print(json.dumps(result, indent=2, sort_keys=True))
+    print(serialize(result)[0], end="")
     return 0
 
 

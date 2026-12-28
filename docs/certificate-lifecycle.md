@@ -34,7 +34,7 @@ certificates), not "cert-manager is absent".
 | Kafka OAuth trust certificate | Rendered only when `strimzi.oauthListener` is true | [`03-strimzi-kafka.yaml:373`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L373) (closing `end` at `:395`) |
 | Kafka listener TLS | Internal `plain` listener has `tls: false` unless `strimzi.listenerTls` is set | [`03-strimzi-kafka.yaml:64-67`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L64-L67) |
 | CA trust distribution | A Sync-hook Job copies `ca.crt` into a ConfigMap `beluga-internal-ca` in `iam`, `analytics`, `orchestration`, `lakehouse`; it overwrites `ca.crt` with the current CA only | [`internal-ca-distribution.yaml:25`](../gitops/charts/beluga-platform/templates/internal-ca-distribution.yaml#L25), [`:91-100`](../gitops/charts/beluga-platform/templates/internal-ca-distribution.yaml#L91-L100) |
-| Static inventory gate | `check-certificate-inventory.py` runs in `make validate` ([`Makefile:84`](../Makefile#L84)): every TLS reference needs a cert-manager Certificate with explicit `duration`/`renewBefore`, `renewBefore < duration`, no inline TLS Secret data. It states it does **not** verify live expiry, renewal/reload, CA redistribution, alerting or invalid-certificate behavior | [`development.md:149-206`](development.md#L149-L206) |
+| Static inventory gate | `check-certificate-inventory.py` runs in `make validate` ([`Makefile:84`](../Makefile#L84)): every TLS reference needs a cert-manager Certificate with explicit `duration`/`renewBefore`, `renewBefore < duration`, no inline TLS Secret data. Every certificate also needs an owner and a purpose, and the ones outside the charts (C4-C7) are declared by hand in [`certificate-inventory.yaml`](../policies/certificate-inventory.yaml). Completeness is enforced only for rendered Certificates, rendered CNPG `Cluster` and `Kafka` resources and a fixed list of ids ([`certificate_declarations.py`](../scripts/ci/certificate_declarations.py)); other operator certificates are not detected. It states it does **not** verify live expiry, renewal/reload, CA redistribution, alerting or invalid-certificate behavior | [`development.md:149-206`](development.md#L149-L206) |
 | Fail-closed trust test | A live test rejects HTTPS without the internal CA (no `-k`) and verifies the chain with `--cacert` | [`tests/10-tls-identity-boundary.sh:1-12`](../tests/10-tls-identity-boundary.sh#L1-L12) |
 | Expiry checks | Searched `scripts/`, `tests/`, `Makefile`, `.github/` for `notAfter`, `checkend`, `enddate`, `renewalTime`: no match. **No expiry preflight or release check exists in those paths** | search on this commit |
 | Alerting | `prometheusGrafana.enabled: true` only renders a NodePort Service `grafana-external`; searched `gitops/` and `scripts/` for `prometheusGrafana`, `kube-prometheus`, `prometheus-community`: no manifest deploys a Prometheus/Grafana workload | [`values.yaml:18-22`](../gitops/charts/beluga-platform/values.yaml#L18-L22), [`platform-services.yaml:8-23`](../gitops/charts/beluga-platform/templates/platform-services.yaml#L8-L23) |
@@ -90,8 +90,8 @@ Every external fact below carries its source ID; URLs and access date (2026-10-0
 
 | Acceptance criterion | Status | Why |
 |---|---|---|
-| Inventory for all production TLS endpoints | **Partial** | Static inventory of cert-manager Certificates exists and is not persisted ([`development.md:149-206`](development.md#L149-L206)); no owner/purpose field; CNPG, Strimzi, k3s, Cilium certificates are not in it; "production profile" is not defined yet (see environment profiles) |
-| Renewal automated or repeatable, tested before expiry | **Partial** | cert-manager renews automatically by design [S1]; the CA renewal and its distribution were exercised live on 2026-12-27 (3.2); no leaf renewal has been forced |
+| Inventory for all production TLS endpoints | **Partial (2026-12-28)** | Owner and purpose are required, C4-C7 are declared by hand, and the inventory ships in the release evidence bundle from the next release on (D6). Owners are proposed roles. Completeness is not provable: it is enforced only for rendered Certificates, rendered CNPG `Cluster` and `Kafka` resources and a fixed list (Cilium CA and Hubble, k3s, CNPG operator CA and webhook, cert-manager and MetalLB webhooks, Barman Cloud plugin); other operator certificates are not detected, and the Kakao overlay is not among the rendered profiles. The hand-declared values are not compared with a cluster, and "production profile" is not defined yet (see environment profiles) |
+| Renewal automated or repeatable, tested before expiry | **Partial** | cert-manager renews automatically by design [S1]; the CA renewal and its distribution were exercised live on 2026-12-27 (3.2) and the three leaf renewals on 2026-12-28 (3.4). OpenLDAP needs a manual restart after every renewal |
 | Expiry alerts actionable | **Partial** | vmalert rules cover cert-manager certificates (3.1, D-ALERT-35) and, since 2026-12-28, the CNPG and Strimzi ones (3.5, D-ALERT-39). The release preflight checks the same certificates (3.3). k3s, Cilium and the CNPG webhook certificate (C6, C7) are not watched |
 | Rotation without manual manifest editing | **Partial (CA)** | Leaf rotation needs no manifest edit. CA trust distribution is a one-shot Sync-hook Job that overwrites with a single CA, so a CA key rotation has no overlap window (analysis, not tested) |
 | Invalid/expired certificates fail closed | **Partial** | Untrusted-CA rejection is tested live (`tests/10`); expired, wrong-hostname and untrusted-CA rejection is tested offline for the repository's own clients (3.3), not for third-party components |
@@ -245,6 +245,24 @@ anything about third-party components (APISIX, Keycloak, Trino, Kafka, OpenLDAP,
 connection, the deployed images or their configuration. No live expired or wrong-hostname case exists: the gateway itself
 aborts the handshake for a server name it has no certificate for, so that would not test client verification.
 
+### 3.4 Leaf renewal drill (#47, 2026-12-28)
+
+Each leaf that the default profile renders was renewed on the Vagrant cluster the way 3.2 describes (`Issuing=True` on the
+Certificate status, as `cmctl renew` does). After each one, the certificate the endpoint serves was compared with the Secret.
+
+| Leaf | New certificate in the Secret | Served by the endpoint | Action needed |
+|---|---|---|---|
+| `platform-system/apisix-gateway-tls` | about 1 s | about 1 s | none |
+| `analytics/trino-coordinator-tls` | 2 s | within 50 s, without a restart | none |
+| `iam/openldap-tls` | 2 s | still the old one after 50 s; the new one after a restart | `kubectl -n iam rollout restart deployment/openldap` (`Recreate`, 33 s) |
+
+- **Availability.** 565 requests through the gateway during its renewal, none failed. Trino and OpenLDAP were not probed continuously.
+- **OpenLDAP** is the consumer `LeafConsumerStartedBeforeCertificate` watches. It fires 6 hours after a renewal that nobody followed
+  with a restart, and that leaves 30 days before the old certificate expires.
+- **After.** `tests/52`, `10`, `07` and `22` pass.
+- **Not shown.** No old certificate expired, the 6h alert did not have time to fire, and the opt-in Kafka OAuth trust certificate was
+  not part of the drill.
+
 ### 3.5 CNPG and Strimzi certificates (D-ALERT-39, #47, 2026-12-28)
 
 These certificates are issued and renewed by their operators, so cert-manager metrics do not show them.
@@ -283,11 +301,11 @@ A failed run also turns the ArgoCD Application `beluga-platform` Degraded until 
 | C3 internal CA | `beluga-internal-ca` | cert-manager self-signed bootstrap (today); production root custody is **D2** | same ConfigMap, must carry old+new during rotation (4.3) | same |
 | C4 Kafka CAs | Strimzi cluster/clients CA | Strimzi | Strimzi Secrets | `openssl` on Secret `ca.crt` (live) |
 | C5 PostgreSQL | CNPG server/replication | CNPG (or cert-manager per [S3]; **D3**) | CNPG Secrets | Cluster `status.certificates.expirations` |
-| C6 Kubernetes API | k3s | k3s | kubeconfig | `k3s certificate check` [S2] |
+| C6 Kubernetes API | k3s | k3s | kubeconfig | `k3s certificate check` [S2]; not for the supervisor/API serving certificate, read `tls.crt` of Secret `kube-system/k3s-serving` |
 | C7 mesh/operator | Hubble, CNPG webhook | their controllers | internal | observed |
 
 Inventory fields to record per row: owner, purpose, issuer, SAN list, notAfter, renewal mechanism, consumers. The repository gate already emits issuer, SANs, lifetimes and consumers;
-**Proposed**: add `owner` and `purpose` as required fields in the gate output source and extend the table to C4-C7 by hand-maintained entries.
+**Done (2026-12-28)**: `owner` and `purpose` are required, and C4-C7 are hand-maintained entries in `policies/certificate-inventory.yaml`. The owners are proposed roles from `policies/asset-lifecycle.yaml`.
 
 ### 4.2 Expiry signals and thresholds
 
@@ -323,14 +341,14 @@ nothing on the current cluster; the CA provider and the offline or HSM product a
 | D3 | Whether CNPG certificates move under cert-manager [S3] | Keep CNPG defaults (90d, auto renewal) and monitor them. **Accepted**; monitored since 2026-12-28 (3.5) |
 | D4 | Alert floor and grace values | No recommended number (no official source). Interim since D-ALERT-35 (3.1): grace 1h, floor 7d, both below the shortest renewBefore in use (360h); the owner may tune them to their response time. **Interim values kept** |
 | D5 | Monitoring stack (Prometheus/Alertmanager) vs script-only reporting | A stack. **Accepted**: vmalert on VictoriaMetrics (ADR-0011) |
-| D6 | Whether the inventory is persisted as release evidence | Yes, into the release evidence bundle. **Accepted**, not implemented |
+| D6 | Whether the inventory is persisted as release evidence | Yes, into the release evidence bundle. **Accepted**, implemented 2026-12-28 (`certificate-inventory.{json,md}`) |
 
 ## 7. Follow-up implementation tasks (ordered)
 
 1. Add a read-only live expiry report script (kubectl only) with exit code; acceptance: exit 1 on a certificate under the floor, tested with a fixture JSON.
-2. Add `owner`/`purpose` fields to the inventory and extend it to C4-C7; acceptance: gate fails on a missing field (negative fixture).
+2. Add `owner`/`purpose` fields to the inventory and extend it to C4-C7; acceptance: gate fails on a missing field (negative fixture). **Done** (2026-12-28).
 3. Add expired-certificate and hostname-mismatch cases to the live TLS test; acceptance: both fail closed.
-4. Forced-renewal and consumer-reload test per consumer; acceptance: recorded result per consumer. The CA renewal is done (3.2, 2026-12-27); leaf renewals are not.
+4. Forced-renewal and consumer-reload test per consumer; acceptance: recorded result per consumer. **Done**: the CA renewal (3.2, 2026-12-27) and the leaf renewals (3.4, 2026-12-28).
 5. Trust-bundle distribution design + drill (4.3); acceptance: CA rotation without a failed handshake.
 6. Alert rules: **done in the chart** (3.1, D-ALERT-35, on the vmalert stack of ADR-0011). Remaining acceptance: after the sync, `tests/31` passes with 26 rules, and a test certificate under the floor raises the alert (not exercised).
 7. Fix stale Background statement in the issue (cert-manager is installed) when updating the issue.
