@@ -6,12 +6,23 @@ Enforces that committed platform asset inventory documentation
 matches the declared state statically generated from `helm template`
 of both Helm charts (`beluga-platform` and `beluga-data`) with KUBECONFIG=/dev/null
 and VERSIONS.md.
+
+(#666) The same renders are cross-checked against the release SBOM: every image a chart renders in any
+profile (any `image`/`imageName` key, so init containers, Jobs/CronJobs and custom resources; env vars named
+*IMAGE*) and every Airflow DAG `image=` must be, reference and digest, a VERSIONS.md image pin or a declared
+upstream image component of scripts/release/generate_sbom.py. A tag-only reference passes only where the SBOM
+lists it as `beluga:image-pinning: tag-only`. SBOM images nothing here renders are reported, not failed.
+Not covered: image package contents, images passed in command arguments or embedded in other ConfigMap text,
+env vars not named *IMAGE* or supplied through envFrom, split keys such as imageRepository/imageTag, catalogs
+outside the charts (CNPG `imageCatalogRef`), and images operators choose themselves. The charts use none of the
+split-key, envFrom or external-catalog forms today.
 """
 from __future__ import annotations
 
 import copy
 import datetime
 import importlib.util
+import re
 import subprocess
 import sys
 import tempfile
@@ -35,6 +46,113 @@ if spec is None or spec.loader is None:
 gen = importlib.util.module_from_spec(spec)
 sys.modules["generate_platform_asset_inventory"] = gen
 spec.loader.exec_module(gen)
+
+
+def load_script(name: str, rel: str):
+    module_spec = importlib.util.spec_from_file_location(name, REPO_ROOT / rel)
+    assert module_spec and module_spec.loader
+    module = importlib.util.module_from_spec(module_spec)
+    sys.modules[name] = module
+    module_spec.loader.exec_module(module)
+    return module
+
+
+# [registry[:port]/]repository[:tag][@sha256:digest]; a tag or a digest is required.
+IMAGE_REF = re.compile(r"(?=.*(?::[\w][\w.-]*|@sha256:[0-9a-f]{64})$)"
+                       r"[A-Za-z0-9]+(?:[._-]+[A-Za-z0-9]+)*(?::[0-9]+(?=/))?(?:/[a-z0-9]+(?:[._-]+[a-z0-9]+)*)*"
+                       r"(?::\w[\w.-]{0,127})?(?:@sha256:[0-9a-f]{64})?")
+
+
+def rendered_images(documents: list[dict], dag_files: list[Path], imm) -> tuple[dict[str, set[str]], list[str]]:
+    """image reference -> where it is rendered, plus every reference that cannot be read (fail closed)."""
+    found: dict[str, set[str]] = {}
+    errors: list[str] = []
+
+    def add(value: object, where: str) -> None:
+        if isinstance(value, str) and IMAGE_REF.fullmatch(value):
+            found.setdefault(value, set()).add(where)
+        else:
+            errors.append(f"unparsable image reference {value!r} in {where} (or this key is not a container image)")
+
+    def walk(node: object, where: str) -> None:
+        if isinstance(node, list):
+            for item in node:
+                walk(item, where)
+        if not isinstance(node, dict):
+            return
+        for key, value in node.items():
+            if key in ("image", "imageName"):
+                add(value, where)
+                continue
+            if key == "env" and isinstance(value, list):
+                for env in value:
+                    name = str(env.get("name", "")) if isinstance(env, dict) else ""
+                    if "IMAGE" in name and "PULL" not in name:
+                        add(env.get("value"), f"{where} env {name}")
+            walk(value, where)
+
+    for doc in documents:
+        meta = doc.get("metadata") or {}
+        walk(doc, f"{doc.get('_profile')}: {doc.get('kind')}/{meta.get('namespace', 'default')}/{meta.get('name')}")
+    for path in dag_files:
+        for finding in imm.scan_dag_images(path):
+            if finding.kind == "ref":
+                add(finding.value, f"DAG {path.name}")
+            else:
+                errors.append(f"unverifiable DAG image= at {finding.value}")
+    return found, errors
+
+
+def sbom_image_refs() -> set[str]:
+    """References of the release SBOM's VERSIONS.md pin and declared upstream image components (no render)."""
+    sbom = load_script("asset_gate_sbom", "scripts/release/generate_sbom.py")
+    components = sbom.merge_upstream_images(sbom.versions_image_components(gen.VERSIONS_PATH),
+                                            sbom.upstream_image_declarations(REPO_ROOT))
+    return {prop["value"] for comp in components for prop in comp["properties"]
+            if prop["name"] == "beluga:image-reference"}
+
+
+def sbom_coverage_errors(found: dict[str, set[str]], sbom_refs: set[str]) -> list[str]:
+    if not found:
+        return ["no rendered image found (SBOM cross-check coverage vanished)"]
+    return [f"rendered image {ref} is not a release SBOM component with that exact reference and digest "
+            f"(record it in VERSIONS.md); rendered by {', '.join(sorted(found[ref])[:3])}"
+            for ref in sorted(set(found) - sbom_refs)]
+
+
+def sbom_self_test(imm, sbom_refs: set[str]) -> None:
+    """Positive and negative fixtures against the real SBOM references; the real renders are judged in main()."""
+    def errors_with(doc: dict) -> list[str]:
+        found, errors = rendered_images([{"_profile": "fixture", **doc}], [], imm)
+        return errors + sbom_coverage_errors(found, sbom_refs)
+
+    pod = lambda image: {"kind": "Job", "spec": {"template": {"spec": {"initContainers": [{"image": image}]}}}}
+    pinned = next(ref for ref in sorted(sbom_refs) if "@sha256:" in ref)
+    other = pinned.split("@")[0] + "@sha256:" + "0" * 64
+    assert errors_with(pod(pinned)) == []
+    for doc, needle in (
+        (pod("example.test/unlisted:1.0.0"), "not a release SBOM component"),
+        (pod(other), "not a release SBOM component"),
+        (pod(pinned.split("@")[0]), "not a release SBOM component"),
+        ({"kind": "Kafka", "spec": {"kafka": {"image": "example.test/kafka:1.0.0"}}}, "example.test/kafka:1.0.0"),
+        ({"kind": "Cluster", "spec": {"imageName": "example.test/pg:17"}}, "example.test/pg:17"),
+        ({"kind": "Deployment", "spec": {"env": [{"name": "WORKER_IMAGE", "value": "example.test/w:1"}]}},
+         "example.test/w:1"),
+        ({"kind": "Deployment", "spec": {"env": [{"name": "WORKER_IMAGE", "valueFrom": {}}]}}, "unparsable"),
+        (pod("example.test/untagged"), "unparsable"),
+        (pod("{{ .Values.image }}"), "unparsable"),
+        (pod(None), "unparsable"),
+    ):
+        errors = errors_with(doc)
+        assert any(needle in error for error in errors), (doc, errors)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        dag = Path(tmpdir) / "fixture.py"
+        for source, needle in (("Op(image='example.test/dag:1')", "example.test/dag:1"),
+                               ("Op(image=pick())", "unverifiable DAG")):
+            dag.write_text(source + "\n", encoding="utf-8")
+            found, errors = rendered_images([], [dag], imm)
+            assert any(needle in error for error in errors + sbom_coverage_errors(found, sbom_refs)), source
+    assert sbom_coverage_errors({}, sbom_refs)
 
 
 def lifecycle_self_test(inventory: dict) -> None:
@@ -149,9 +267,9 @@ def lifecycle_self_test(inventory: dict) -> None:
     expect(not_list, "exceptions must be a list")
 
 
-def self_test() -> None:
+def self_test(documents: list[dict]) -> None:
     """Validate drift detection fail-closed behavior against synthetic fixtures."""
-    inventory = gen.build_inventory()
+    inventory = gen.build_inventory(documents=documents)
     content_en = gen.render_markdown_en(inventory)
     content_ko = gen.render_markdown_ko(inventory)
     conditional = {item["id"] for item in inventory["workloads"] if "default" not in item["profiles"]}
@@ -252,13 +370,31 @@ def self_test() -> None:
 def main() -> int:
     helm_version = subprocess.run(["helm", "version", "--short"], capture_output=True, text=True, check=True).stdout.strip()
     print(helm_version_report(helm_version), file=sys.stderr)
+    documents = gen.render_profiles()
+    imm = load_script("asset_gate_immutability", "scripts/ci/check-image-tag-immutability.py")
+    dag_files = imm.dag_paths()
+    sbom_refs = sbom_image_refs()
     try:
-        self_test()
+        self_test(documents)
+        sbom_self_test(imm, sbom_refs)
     except AssertionError as exc:
         print(f"FAIL: platform asset inventory self-test failed: {exc}", file=sys.stderr)
         return 1
 
-    inventory = gen.build_inventory()
+    found, sbom_errors = rendered_images(documents, dag_files, imm)
+    sbom_errors += sbom_coverage_errors(found, sbom_refs)
+    unrendered = sorted(sbom_refs - set(found))
+    print(f"SBOM cross-check (#666): {len(found)} rendered image reference(s); {len(unrendered)} SBOM image "
+          "reference(s) no chart profile or DAG renders (reported only):")
+    for ref in unrendered:
+        print(f"  - {ref}")
+    if sbom_errors:
+        print("=== Rendered image vs release SBOM Check FAIL ===", file=sys.stderr)
+        for err in sbom_errors:
+            print(err, file=sys.stderr)
+        return 1
+
+    inventory = gen.build_inventory(documents=documents)
     errors = gen.validate_lifecycle(gen.load_lifecycle(), {image["component"] for image in inventory["images"]})
     errors += gen.check_drift(DOC_EN, DOC_KO, inventory)
     if errors:
