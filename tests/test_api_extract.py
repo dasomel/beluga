@@ -10,6 +10,7 @@ import logging
 import socket
 import ssl
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -500,6 +501,107 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(len(pages), 1)
         self.assertEqual(pages[0].decision.reason, ax.SCHEMA_VIOLATION)
         self.assertEqual(pages[0].records, ())
+
+
+class DriftReportTests(Base):
+    """Observed-payload drift (Issue #78): undeclared field names, against the mock API."""
+
+    SCHEMA = {"type": "object", "required": ["id"], "properties": {
+        "id": {"type": "integer"},
+        "owner": {"type": "object", "properties": {"name": {"type": "string"}}},
+        "tags": {"type": "array", "items": {"type": "object", "properties": {"k": {"type": "string"}}}},
+        "labels": {"type": "object"}}}
+
+    def contract(self, item=None):
+        doc = {"beluga-contract": "json-schema/v1", "info": {"title": "drift", "version": "1.0.0"},
+               "operations": {"listRecords": {"responses": {"200": {"description": "d", "schema": {
+                   "type": "object", "required": ["records"],
+                   "properties": {"records": {"type": "array", "items": item or self.SCHEMA}}}}}}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "contract.json"
+            path.write_text(json.dumps(doc), encoding="utf-8")
+            return ax.load_contract(path, "listRecords")
+
+    def run_drift(self, *pages, contract=None):
+        contract = contract or self.contract()
+
+        def handler(req, _):
+            i = int(req["query"].get("cursor", "0"))
+            return js({"records": pages[i], "next_cursor": str(i + 1) if i + 1 < len(pages) else None})
+
+        client = self.client(self.serve(handler))
+        report = ax.DriftReport(contract)
+        decisions = []
+        for page in ax.paginate(client, "/records", source_id="mock-rest", style=ax.CursorPagination(),
+                                decide_page=lambda r: ax.decide(r, contract)):
+            report.add(page)
+            decisions.append(page.decision.kind)
+        return report.summary(), decisions
+
+    def test_no_drift(self):
+        summary, decisions = self.run_drift([{"id": 1, "owner": {"name": "a"}, "tags": [{"k": "x"}]}])
+        self.assertEqual(summary, ax.DriftSummary("listRecords", 1, 0, (), False))
+        self.assertEqual(decisions, [ax.ACCEPT])
+
+    def test_one_field_counted_per_record_across_pages_and_not_rejected(self):
+        summary, decisions = self.run_drift([{"id": 1, "email": "SECRET-VALUE"}, {"id": 2}],
+                                            [{"id": 3, "email": "SECRET-VALUE"}])
+        self.assertEqual(summary.undeclared, (("$record.email", 2),))
+        self.assertEqual((summary.records_inspected, summary.truncated), (3, False))
+        self.assertEqual(decisions, [ax.ACCEPT, ax.ACCEPT])
+        self.assertNotIn("SECRET-VALUE", repr(summary))
+
+    def test_nested_and_free_form_objects(self):
+        summary, _ = self.run_drift([{"id": 1, "owner": {"name": "a", "phone": "1", "extra": {"deep": 1}},
+                                      "labels": {"person@example.com": 1}}])
+        self.assertEqual(summary.undeclared, (("$record.owner.extra", 1), ("$record.owner.phone", 1)))
+
+    def test_inside_arrays_counts_records_not_elements(self):
+        summary, _ = self.run_drift([{"id": 1, "tags": [{"k": "a", "w": 1}, {"w": 2}]}, {"id": 2, "tags": [{"w": 3}]}])
+        self.assertEqual(summary.undeclared, (("$record.tags[].w", 2),))
+
+    def test_schema_violating_page_is_still_inspected(self):
+        summary, decisions = self.run_drift([{"identifier": 1}])
+        self.assertEqual(decisions, [ax.QUARANTINE])
+        self.assertEqual(summary.undeclared, (("$record.identifier", 1),))
+
+    def test_untrustworthy_page_is_counted_not_inspected(self):
+        report = ax.DriftReport(self.contract())
+        client = self.client(self.serve(lambda req, _: js({}, status=404)))
+        for page in ax.paginate(client, "/records", source_id="s", style=ax.CursorPagination(),
+                                decide_page=lambda r: ax.decide(r, self.contract())):
+            report.add(page)
+        self.assertEqual((report.summary().pages_not_inspected, report.summary().records_inspected), (1, 0))
+
+    def test_many_fields_are_bounded_order_independent_and_flagged(self):
+        names = [f"f{i:03d}" for i in range(ax.MAX_DRIFT_PATHS + 25)]
+        records = [{"id": 1, **{n: 0 for n in reversed(names)}}, {"id": 2, **{n: 0 for n in names}}]
+        summary, _ = self.run_drift(records)
+        flipped, _ = self.run_drift(records[::-1])
+        self.assertEqual(summary, flipped)
+        self.assertTrue(summary.truncated)
+        self.assertEqual(summary.undeclared, tuple((f"$record.{n}", 2) for n in names[:ax.MAX_DRIFT_PATHS]))
+        exact, _ = self.run_drift([{"id": 1, **{n: 0 for n in names[:ax.MAX_DRIFT_PATHS]}}])
+        self.assertFalse(exact.truncated)
+
+    def test_hostile_names_are_escaped_and_cut(self):
+        hostile = ["a\nERROR forged", "\x1b[2J", "a.b", "x\u202ey", "\ud800", "이름"]
+        summary, _ = self.run_drift([{"id": 1, **{n: 0 for n in hostile}}])
+        paths = [p for p, _count in summary.undeclared]
+        self.assertEqual(sorted(paths), sorted([
+            "$record.a\\u000aERROR forged", "$record.\\u001b\\u005b2J", "$record.a\\u002eb",
+            "$record.x\\u202ey", "$record.\\ud800", "$record.이름"]))
+        self.assertTrue(all(p.isprintable() for p in paths))
+        self.assertFalse(summary.truncated)
+        long, _ = self.run_drift([{"id": 1, "n" * 10_000: 0}])
+        self.assertEqual(long.undeclared, (("$record." + "n" * ax.MAX_DRIFT_NAME + "...", 1),))
+        self.assertTrue(long.truncated)
+
+    def test_additional_properties_false_is_still_refused_at_load(self):
+        with self.assertRaisesRegex(ValueError, "additionalProperties"):
+            self.contract({**self.SCHEMA, "additionalProperties": False})
+        summary, _ = self.run_drift([{"id": 1, "extra": 0}])   # same contract without it
+        self.assertEqual(summary.undeclared, (("$record.extra", 1),))
 
 
 class TransportSafetyTests(Base):
