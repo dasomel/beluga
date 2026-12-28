@@ -1175,7 +1175,7 @@
     `same-run` 비교가 여전히 이 실행의 번들과 자산이 다른 게시 릴리스를 유지하지 않으므로, 증명되지 않은 추가 자산은
     게시 단계에서 여전히 막힌다. 엄격함은 의도된 것이다: 릴리스 잡 `env`의 새 키, 게시 단계 뒤의 단계, 보호되는 네
     단계의 `timeout-minutes`는 검사를 실패시키며, 그런 정당한 변경은 같은 PR에서 검사기도 고친다.
-  - *증명하지 않는 것:* 증거는 정적·로컬뿐이다; 증명 형태는 다음 릴리스 태그에서 처음 실행된다. SBOM은 잠금 파일을
+  - *증명하지 않는 것:* 증명 형태는 2026-12-28 `v0.3.0` 릴리스에서 처음 실행됐다(3.5절). SBOM은 잠금 파일을
     묶을 뿐 잠금이 나열하지 않는 것(이미지 내용, apt 패키지, 잠긴 업스트림 아티팩트 안의 배포되는 태그만 있는 이미지
     29개 — 그 인벤토리 파일은 잠금으로만 묶임)은 다루지 않는다. 태그만 있는 `VERSIONS.md` 이미지 4개는 그대로다(고정은
     소유자 결정). 검증에는 릴리스 커밋의 Git 체크아웃이 필요하다: Git이 없으면 잠금 목록이 디렉터리 순회로 바뀌어
@@ -1198,7 +1198,7 @@
   - *증명하지 않는 것:* 인벤토리는 각 아티팩트의 SHA-256에 묶인, 사람이 검토한 기록이며 CI가 아티팩트 바이트에서 다시
     추출하지 않는다. 태그만 있는 참조는 이미지 내용을 고정하지 않는다. 어떤 이미지의 패키지 수준 내용도 나열하지 않고
     취약점을 검사하지도 않으므로 인수 기준 4는 부분(Partial)으로 남는다. 인벤토리에 없는, 오퍼레이터나 k3s가 내려받는
-    이미지와 Vagrant 박스 내부는 나열하지 않는다. 정적·로컬 증거뿐이며 첫 실사용은 다음 릴리스 태그다.
+    이미지와 Vagrant 박스 내부는 나열하지 않는다. 첫 실사용은 2026-12-28 `v0.3.0` 릴리스 실행이다(3.5절).
 
 - **D-UPS-28, 명시적 CI 러너 라벨과 Node 메이저(#103 인수 기준 1, 2026-12-14):** 떠다니던 CI 러너 라벨을 명시적으로
   만들고 Node를 명시적 메이저로 유지한다. 컴포넌트·차트·이미지 변경은 없다.
@@ -1301,7 +1301,7 @@ apt 패키지(이 저장소가 아니라 OS 패키지 관리자가 서명 검증
    첫 스텝으로 `egress-policy: block`과 `host:port` 허용 목록으로 실행하며, `scripts/ci/check-harden-runner-policy.py`가 이를
    강제한다([security-gates-ko.md](security-gates-ko.md)의 G25); 예외 베이스라인은 비어 있다. 릴리스 외 목록은 잡별 StepSecurity
    insights를 쓸 수 없어 각 잡의 스텝·스크립트·Dockerfile에서 정적으로 도출했으며, 첫 라이브 검증은 이 PR 자신의 CI 실행이다.
-   `release.yml` 목록은 v0.1.0, v0.2.0 릴리스 실행의 audit 로그에서 가져왔고(3.5절), 다음 릴리스에서 처음 검증된다.
+   `release.yml` 목록은 v0.1.0, v0.2.0 릴리스 실행의 audit 로그에서 가져왔고(3.5절), `v0.3.0`(2026-12-28)에서 block 모드로 검증됐다.
 2. **D-UPS-11 완료:** 업스트림 잠금, Dockerfile 고정 Flink jar 4개, 런타임 Python 잠금 및 해시된 CI requirements를 릴리스 SBOM에 추가했다. `release.yml`의 `subject-checksums`는 `SHA256SUMS`에 나열된 파일(`sbom.cdx.json` 포함)을 증명했고, `SHA256SUMS` 자체는 D-UPS-27(`subject-path: dist/evidence/*`) 전까지 증명하지 않았다. 이미지 내용과 설치 프로그램이 다운로드하는 아티팩트는 아직 열거하지 않는다.
 3. **D-UPS-12 완료(#103):** 릴리스 SBOM이 `manager/package-lock.json`의 Beluga Manager npm 프로덕션 의존성(이 커밋 기준 73개, `THIRD-PARTY-LICENSES`와 같은 선택: `dev`·`link`·`@beluga-manager/*` 제외)을 `pkg:npm` purl, 락의 SHA-512 integrity(hex), `registry.npmjs.org` tarball URL, `beluga:scope=manager-runtime`으로 열거하고, dbt CI 락 `requirements-dbt-ci.txt`도 (`beluga:scope=ci`) 열거한다. purl은 npm 이름을 소문자로 쓰고, optional·`devOptional` 패키지는 `scope: optional`이다. integrity가 없거나 SHA-512가 아니거나, SRI base64 인코딩이 정규형이 아니거나, 버전이 없거나, 패키지 이름이 올바르지 않거나, tarball이 `https://registry.npmjs.org/`에서 resolve되지 않으면 생성이 실패한다(fail closed). npm dev 의존성과 `requirements-research.txt`는 릴리스 입력이 아니어서 제외한다. `manager-ci.yml`이 만드는 `cyclonedx-npm` SBOM은 CI 아티팩트이며 릴리스 증거 번들의 일부가 아니다.
 4. **D-UPS-13 완료(#103):** Vagrant 박스를 정확한 버전으로 고정하고, provider별 `.box` SHA-256을 잠금에 두고, `scripts/up.sh`의 카탈로그 사전 점검, 정적 게이트, 릴리스 SBOM 컴포넌트를 추가했다(위 D-UPS-13 항목 참고).
@@ -1444,10 +1444,10 @@ Airflow constraints 파일과 입력 requirements도 재현성을 위해 저장�
 | 인수 기준 | 상태 | 이유 (1절의 행) |
 |---|---|---|
 | 모든 릴리스 입력이 불변이며 감사 가능하다 | **부분(Partial)** | 불변이며 기록됨: 매니페스트 11개, jar 4개, Helm 차트 3개, CI PyYAML, SHA 고정 actions, D-UPS-8 런타임 Python 잠금 4개, 이전에 태그만 있던 차트 이미지 저장소 18개(D-UPS-10). D-UPS-28부터 CI 러너 라벨(`ubuntu-26.04`)이 명시적이고 게이트로 검사되며, D10(2026-12-14 소유자 승인)부터 block 모드 Node 잡 4개에서 Node가 `22.23.5`로 정확히 고정되고 그 잡들이 다운로드용 `release-assets.githubusercontent.com:443`을 허용하므로 Node 패치가 더 이상 이미지를 따라 떠다니지 않음. 불변이 아님: 고정 라벨 뒤의 호스티드 러너 이미지 내용(GitHub이 대략 매주 갱신). Vagrant 박스는 정확한 버전과 `.box` SHA-256으로 고정됨(D-UPS-13) |
-| 의존성 무결성 불일치가 CI를 실패시킨다 | **부분(Partial)** | 매니페스트 불일치는 픽스처로 오프라인 테스트됨(G15), 원격 Helm 차트 참조는 게이트가 거부함. Flink jar(D-UPS-14): 실제 해시 불일치는 `images/flink/**`를 바꾸는 PR에서 이미지 빌드가 빌드 시점에 실패시킴(Flink Image 워크플로, 경로 필터); 모든 PR에서 `make validate`가 Dockerfile을 fail-closed 형태(다운로드마다 해시 줄 하나, 같은 `set -e` `RUN`에서 다운로드 뒤 `sha256sum -c`, 무력화 없음)와 파일 허용 목록(`ARG`·`LABEL`·`USER`·검증 다운로드 `RUN`만 있는 digest 고정 단일 스테이지, 그래서 검사 앞에 실행되거나 뒤에 쓰는 것이 없음)으로 묶고, 오프라인 테스트가 jar를 바꿔치기해 검사가 실패함을 보임. 이미지(D-UPS-15): 모든 PR에서 부트스트랩 루트 진입점에서 닿는 모든 Application의 자체 `valueFiles`(Vagrant 기본, full 프로파일, Kakao; ArgoCD 디렉터리·Kustomize 의미로 추적)로 렌더한 배포 이미지 참조 26개 각각이 `VERSIONS.md`에 고정된 digest를 정확히 가져야 하며, 테스트가 차트 값·템플릿·DAG·values 오버레이(`values-kakao.yaml`, `gitops/values/*`)·`VERSIONS.md`의 digest를 바꿔 게이트가 실패함을 보임. Dockerfile 베이스(D-UPS-16): Dockerfile 5개의 외부 베이스 7개 각각이 `VERSIONS.md`의 Dockerfile별 기록과 같아야 하며, 테스트가 각 digest를 바꿔 실패함을 보임. 남은 것: CI는 이미지 바이트를 가져오지 않음(pull 시 런타임과 BuildKit이 digest와 대조), Flink jar 바이트는 경로 필터 이미지 빌드에서만 대조, 부트스트랩 설치 이미지(Barman 오버레이, 오퍼레이터 매니페스트, `busybox:1.36` DNS 점검)는 digest 잠금 밖 |
-| 악성 패키지나 빌드 스크립트가 제한 없는 CI 이그레스를 쓸 수 없다 | **부분(Partial)** | D-CI-EGRESS-1: 릴리스 외 모든 잡이 허용 목록 밖 이그레스를 차단(G25). 목록은 정적으로 도출했고 잡 자신의 실행으로 처음 검증된다; `release.yml` 목록은 audit 모드 릴리스 실행 두 건에서 가져왔고 block 모드로는 다음 릴리스에서 처음 검증된다. 허용된 호스트(예: `registry.npmjs.org`, `ghcr.io`)로는 여전히 데이터를 내보낼 수 있음 |
+| 의존성 무결성 불일치가 CI를 실패시킨다 | **부분(Partial)** | 매니페스트 불일치는 픽스처로 오프라인 테스트됨(G15), 원격 Helm 차트 참조는 게이트가 거부함. Flink jar(D-UPS-14): 실제 해시 불일치는 `images/flink/**`를 바꾸는 PR에서 이미지 빌드가 빌드 시점에 실패시킴(Flink Image 워크플로, 경로 필터); 모든 PR에서 `make validate`가 Dockerfile을 fail-closed 형태(다운로드마다 해시 줄 하나, 같은 `set -e` `RUN`에서 다운로드 뒤 `sha256sum -c`, 무력화 없음)와 파일 허용 목록(`ARG`·`LABEL`·`USER`·검증 다운로드 `RUN`만 있는 digest 고정 단일 스테이지, 그래서 검사 앞에 실행되거나 뒤에 쓰는 것이 없음)으로 묶고, 오프라인 테스트가 jar를 바꿔치기해 검사가 실패함을 보임. 이미지(D-UPS-15): 모든 PR에서 부트스트랩 루트 진입점에서 닿는 모든 Application의 자체 `valueFiles`(Vagrant 기본, full 프로파일, Kakao; ArgoCD 디렉터리·Kustomize 의미로 추적)로 렌더한 배포 이미지 참조 26개 각각이 `VERSIONS.md`에 고정된 digest를 정확히 가져야 하며, 테스트가 차트 값·템플릿·DAG·values 오버레이(`values-kakao.yaml`, `gitops/values/*`)·`VERSIONS.md`의 digest를 바꿔 게이트가 실패함을 보임. Dockerfile 베이스(D-UPS-16): Dockerfile 5개의 외부 베이스 7개 각각이 `VERSIONS.md`의 Dockerfile별 기록과 같아야 하며, 테스트가 각 digest를 바꿔 실패함을 보임. 남은 것: CI는 이미지 바이트를 가져오지 않음(pull 시 런타임과 BuildKit이 digest와 대조), Flink jar 바이트는 경로 필터 이미지 빌드에서만 대조, 오퍼레이터 매니페스트 안의 이미지는 목록에만 있고 태그만 있음(소유자 결정 D9). Barman 오버레이와 `busybox` DNS 점검은 D-UPS-17부터 부트스트랩 이미지 잠금 안에 있음 |
+| 악성 패키지나 빌드 스크립트가 제한 없는 CI 이그레스를 쓸 수 없다 | **부분(Partial)** | D-CI-EGRESS-1: 릴리스 외 모든 잡이 허용 목록 밖 이그레스를 차단(G25). 목록은 정적으로 도출했고 잡 자신의 실행으로 처음 검증된다; `release.yml` 목록은 audit 모드 릴리스 실행 두 건에서 가져왔고 `v0.3.0` 실행(2026-12-28, 차단된 호스트 없음)에서 block 모드로 검증됐다. 허용된 호스트(예: `registry.npmjs.org`, `ghcr.io`)로는 여전히 데이터를 내보낼 수 있음 |
 | 빌드 시점 의존성 목록이 릴리스 SBOM에 포함된다 | **부분(Partial)** | D-UPS-11은 업스트림 매니페스트/차트 아카이브 잠금, Flink jar 4개, 런타임 Python 잠금 및 CI requirements를 추가하고, D-UPS-12는 Manager npm 프로덕션 의존성(`manager/package-lock.json`)과 dbt CI 락을 추가한다. 아직 열거하지 않는 것: 이미지 내용/전이 패키지, 설치 프로그램이 내려받는 아티팩트, apt 패키지와 Vagrant 박스 내부(박스 파일 자체는 D-UPS-13부터 열거), npm dev 의존성(`requirements-research.txt`는 릴리스 입력이 아님). D-UPS-27부터 모든 의존성 잠금 파일도 SHA-256으로 묶이고, 모든 `VERSIONS.md` 이미지 고정이 digest를 가진 컨테이너 구성요소다(태그만 있는 이미지 4개는 표시, 해시 없음). #666부터 잠긴 업스트림 아티팩트가 선언한 이미지도 컨테이너 구성요소다(참조만, 태그만 있는 것은 해시 없음; 패키지 내용과 취약점 검사는 없음). |
-| 출처(provenance)가 소스 -> 의존성 집합 -> 빌더 -> 아티팩트 다이제스트를 잇는다 | **부분(Partial)** | D-UPS-27부터(0절): 증명 하나(`subject-path: dist/evidence/*`)가 `SHA256SUMS`와 게시되는 모든 자산을 덮고, 각각 릴리스 워크플로와 태그에 대해 `gh attestation verify`로 검증한다(빌더, 소스); 증명된 SBOM은 모든 의존성 잠금 파일을 SHA-256으로, 모든 `VERSIONS.md` 이미지 고정을 digest로 묶고, `evidence_bundle.py verify`가 릴리스 체크아웃에서 둘 다 다시 계산한다(의존성 집합). 남은 것: 다음 릴리스 태그가 실행할 때까지 정적·로컬 증거뿐; 태그만 있는 `VERSIONS.md` 이미지 4개와 잠긴 업스트림 아티팩트 안의 태그만 있는 이미지에는 digest가 없음; 이미지 내용은 열거하지 않음. 기준선: 증명 대상은 `subject-checksums`로 `SHA256SUMS`에 나열된 파일이었고(`SHA256SUMS` 자체는 아님) 의존성 집합은 없었다 |
+| 출처(provenance)가 소스 -> 의존성 집합 -> 빌더 -> 아티팩트 다이제스트를 잇는다 | **부분(Partial)** | D-UPS-27부터(0절): 증명 하나(`subject-path: dist/evidence/*`)가 `SHA256SUMS`와 게시되는 모든 자산을 덮고, 각각 릴리스 워크플로와 태그에 대해 `gh attestation verify`로 검증한다(빌더, 소스); 증명된 SBOM은 모든 의존성 잠금 파일을 SHA-256으로, 모든 `VERSIONS.md` 이미지 고정을 digest로 묶고, `evidence_bundle.py verify`가 릴리스 체크아웃에서 둘 다 다시 계산한다(의존성 집합). `v0.3.0` 실행(2026-12-28, 3.5절)으로 실제 태그에서 증명됐다. 남은 것: 태그만 있는 `VERSIONS.md` 이미지 4개와 잠긴 업스트림 아티팩트 안의 태그만 있는 이미지에는 digest가 없음; 이미지 내용은 열거하지 않음. 기준선: 증명 대상은 `subject-checksums`로 `SHA256SUMS`에 나열된 파일이었고(`SHA256SUMS` 자체는 아님) 의존성 집합은 없었다 |
 | 침해된 패키지의 롤백이 재현 가능하다 | **부분(Partial)** | D-UPS-26부터(0절): 검토된 격리 목록(`policies/quarantine.yaml`)이 격리된 업스트림 아티팩트·이미지·PyPI·npm 버전이나 액션 SHA의 정확한 고정마다 `make validate`를 실패시키고, `RELEASING-ko.md` "침해된 의존성"이 절차(격리, 고정값 교체, 리뷰, 동기화, `imageID` 확인, 자격 증명 교체)를 준다. 남은 것: 재빌드가 비트 단위로 같지 않고(고정 라벨 뒤의 호스티드 러너 이미지 내용, 어떤 저장소 파일도 열거하지 않는 이미지; 러너 라벨은 D-UPS-28부터, Node 버전은 D10부터 명시적) 항목은 누군가 추가해야 한다. 2026-10-07 기준: 롤백은 `git revert`와 Argo CD 동기화([`RELEASING.md:105-111`](../RELEASING.md#L105-L111)); 격리 목록도, yank된 버전 절차도 없고, 업스트림 매니페스트·차트가 들여오는 이미지는 저장소가 열거하거나 digest로 고정하지 않음(차트 자체 이미지는 D-UPS-10부터 digest 고정); 런타임 Python 패키지는 D-UPS-8 해시 잠금을 사용 |
 | 오프라인 / 에어갭 프로파일이 승인된 번들만 사용한다 | **미충족(Not met)** | 그런 프로파일이 없음; 1절의 모든 단계가 네트워크에 접근함. 증거 번들 검증은 오프라인이지만 아티팩트 확보는 아님 |
 | 음성 테스트: 의존성 바꿔치기, yank된 버전, 예기치 않은 이그레스 | **부분(Partial)** | 바꿔치기는 매니페스트 헬퍼(음성 픽스처 7개), Flink jar(D-UPS-14: 틀린 바이트, 파일 없음, 한 바이트 뒤집기), 배포 이미지 digest(D-UPS-15: 참조 26개 각각, 그리고 모든 Application의 실제 렌더를 거친 차트 값·템플릿·DAG·values 오버레이·`VERSIONS.md` 수정), Dockerfile 베이스 digest(D-UPS-16: 베이스 7개 각각, `ARG` 기본값, `VERSIONS.md` 기록 수정). yank된 버전(D-UPS-26): 생태계마다 실제 고정값을 격리하면 게이트가 실패하며, `tests/test_quarantine.py`와 매 `make validate`의 게이트 내장 자체 시험에 있다. 이그레스: D-CI-EGRESS-1이 실행 시 차단하지만 차단된 호출을 보이는 픽스처는 없다 |
@@ -1582,8 +1582,14 @@ receiver를 통과시키는 Harden-Runner의 암묵 `*.actions.githubusercontent
 자산 호스트)도 넣지 않았다. **위험:** 릴리스 실행은 드물어서 빠진 호스트는 다음 릴리스를 처음 실패시킨다; 대응 절차(수정 PR,
 또는 그 잡을 베이스라인 항목과 함께 `audit`로 되돌리는 한 줄 revert, 그다음 다시 태그)는 [RELEASING-ko.md](../RELEASING-ko.md)
 "릴리스 실행의 이그레스 차단"에 있다. `gate` 잡과 `release`의 나머지 네트워크 스텝은 모두 `Publish GitHub release` 전에 실행되므로
-거기서 차단되면 아무것도 게시되지 않는다. 증거 등급: 릴리스 실행 로그(audit 모드)와 정적 G25 게이트; block 모드는 다음 태그 실행에서만
-검증된다.
+거기서 차단되면 아무것도 게시되지 않는다. 증거 등급: 릴리스 실행 로그(audit 모드)와 정적 G25 게이트; block 모드는 아래 `v0.3.0` 실행으로
+검증됐다.
+
+**첫 block 모드 릴리스 실행(2026-12-28).** 태그 `v0.3.0`, 커밋 `f26ed774`, 실행 52199029468, 시도 1: 두 잡 모두 통과했고 어느
+Harden-Runner post-step 로그에도 `domain not allowed` 줄이 없다. 증명 하나가 대상 17개를 덮고(`subject-path: dist/evidence/*`) 잡이
+파일마다 검증했다. 내려받은 릴리스 자산 17개도 실행 밖에서 `gh attestation verify --source-ref refs/tags/v0.3.0
+--source-digest <커밋>`으로 다시 검증됐다. 번들은 빌드 신원을 담은 매니페스트 스키마 v3이고, SBOM 구성요소는 511개다. 재실행
+경로(`gh release download`)는 쓰이지 않았다. 증거 등급: 릴리스 실행 로그와 게시된 자산.
 
 **초록 실행의 비치명적 차단(2026-12-04 검토).** 차단된 요청이 항상 잡을 실패시키지는 않는다: 실패를 견디는 스텝은 초록으로 남고
 차단은 Harden-Runner post-step 로그에 `domain not allowed: <host>`로만 나온다. 모든 워크플로(CI, SAST, Supply chain, Docs & ADR
