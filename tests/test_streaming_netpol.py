@@ -52,7 +52,7 @@ OPERATOR_KINDS = {"Kafka", "KafkaNodePool", "FlinkDeployment"}
 POLICIES = {"allow-cluster-dns", "kafka-ingress", "kafka-egress", "strimzi-operator-egress",
             "kafka-entity-operator-egress", "debezium-connect-ingress", "debezium-connect-egress",
             "debezium-register-shop-egress", "clickstream-gen-egress", "flink-cluster-ingress", "flink-cluster-egress",
-            "flink-sql-submit-egress", "flink-operator-egress", "default-deny-all"}
+            "flink-sql-submit-egress", "flink-operator-egress", "strimzi-operator-metrics-ingress", "default-deny-all"}
 KAFKA = (("strimzi.io/cluster", "beluga-kafka"), ("strimzi.io/kind", "Kafka"), ("strimzi.io/name", "beluga-kafka-kafka"))
 BROKER = (("strimzi.io/name", "beluga-kafka-kafka"),)
 CO = (("strimzi.io/kind", "cluster-operator"),)

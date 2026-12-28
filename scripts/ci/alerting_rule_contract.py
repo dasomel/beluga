@@ -293,6 +293,22 @@ CERTIFICATE_RULES = {
         'time() - (certmanager_certificate_renewal_timestamp_seconds{job="cert-manager"} > 0) > 3600', '5m', 'warning'),
     'CertificateExpiringSoon': (
         '(certmanager_certificate_not_after_timestamp_seconds{job="cert-manager"} > 0) - time() < 604800', '5m', 'critical'),
+    # D-ALERT-39: floors below the upstream renewal thresholds (CNPG 7d, Strimzi 30d), so a healthy renewal
+    # never fires them.
+    'CNPGCertificateExpiringSoon': (
+        'last_over_time(beluga_cnpg_certificate_not_after_timestamp_seconds{job="cnpg-cert-expiry"}[3h]) - time() < 432000',
+        '30m', 'warning'),
+    'CNPGCertificateExpiryStale': (
+        'absent_over_time(beluga_cnpg_certificate_not_after_timestamp_seconds{job="cnpg-cert-expiry",namespace="database",cluster="postgres-main"}[3h]) '
+        'or absent_over_time(beluga_cnpg_certificate_not_after_timestamp_seconds{job="cnpg-cert-expiry",namespace="platform-system",cluster="manager-db"}[3h])',
+        '90m', 'warning'),
+    'StrimziCACertificateExpiringSoon': (
+        'strimzi_certificate_expiration_timestamp_ms{job="strimzi-operator",cluster="beluga-kafka",type=~"cluster-ca|client-ca"} / 1000 - time() < 1209600',
+        '30m', 'warning'),
+    'StrimziCACertificateMetricsMissing': (
+        'absent(strimzi_certificate_expiration_timestamp_ms{job="strimzi-operator",cluster="beluga-kafka",type="cluster-ca"}) '
+        'or absent(strimzi_certificate_expiration_timestamp_ms{job="strimzi-operator",cluster="beluga-kafka",type="client-ca"})',
+        '30m', 'warning'),
 }
 
 

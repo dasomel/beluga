@@ -257,6 +257,52 @@ spec:
         - protocol: TCP
           port: 8443
 ---
+# D-ALERT-39 (#47): the Strimzi cluster operator has no Service of its own; this one gives VictoriaMetrics a
+# static target for its CA expiry gauge (scrape.yml job strimzi-operator), with no pod discovery RBAC.
+apiVersion: v1
+kind: Service
+metadata:
+  name: strimzi-operator-metrics
+  namespace: streaming
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  type: ClusterIP
+  selector:
+    name: strimzi-cluster-operator
+  ports:
+    - name: metrics
+      port: 8080
+      targetPort: 8080
+      protocol: TCP
+---
+# Ingress (Strimzi cluster operator): its metrics/health port 8080, from VictoriaMetrics only (kubelet probes
+# come from the node).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: strimzi-operator-metrics-ingress
+  namespace: streaming
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      strimzi.io/kind: cluster-operator
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-system
+          podSelector:
+            matchLabels:
+              app: victoria-metrics
+      ports:
+        - protocol: TCP
+          port: 8080
+---
 # Egress (entity operator: topic and user operator): the Kafka replication listener 9091. Its API access is in
 # the CiliumNetworkPolicy kafka-entity-operator-kube-apiserver-egress.
 apiVersion: networking.k8s.io/v1

@@ -226,6 +226,13 @@ def check():
             'container_start_time_seconds{job="kubelet-resource",namespace="analytics",container="superset",pod=~"superset-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}',
             'container_start_time_seconds{job="kubelet-resource",namespace="streaming",container="connect",pod=~"debezium-connect-[bcdfghjklmnpqrstvwxz2456789]+-[a-z0-9]+"}',
             'container_start_time_seconds{job="kubelet-resource",namespace="streaming",container="kafka",pod=~"beluga-kafka-mixed-[0-9]+"}',
+            # D-ALERT-39 (#47): pushed hourly by CronJob cnpg-cert-expiry (queried with last_over_time).
+            'beluga_cnpg_certificate_not_after_timestamp_seconds{job="cnpg-cert-expiry"}',
+            'beluga_cnpg_certificate_not_after_timestamp_seconds{job="cnpg-cert-expiry",namespace="database",cluster="postgres-main"}',
+            'beluga_cnpg_certificate_not_after_timestamp_seconds{job="cnpg-cert-expiry",namespace="platform-system",cluster="manager-db"}',
+            'strimzi_certificate_expiration_timestamp_ms{job="strimzi-operator",cluster="beluga-kafka",type=~"cluster-ca|client-ca"}',
+            'strimzi_certificate_expiration_timestamp_ms{job="strimzi-operator",cluster="beluga-kafka",type="cluster-ca"}',
+            'strimzi_certificate_expiration_timestamp_ms{job="strimzi-operator",cluster="beluga-kafka",type="client-ca"}',
         )
         # D-ALERT-31: inputs with no samples until the event occurs. Listed for the static
         # selector contract only; presence cannot be required on a healthy cluster.
@@ -244,6 +251,19 @@ def check():
             'SeaweedFS_filerSync_sync_offset{job="seaweedfs-backup-sync"}',
         )
         for expr in required_series:
+            if expr.startswith('beluga_cnpg_'):
+                # D-ALERT-39: an hourly push is invisible to a plain instant query. Before the first run of a
+                # new CronJob (no success yet, younger than 75 minutes) there is nothing to require.
+                pushed = get(vm, '/api/v1/query?' + urllib.parse.urlencode(
+                    {'query': f'last_over_time({expr}[3h])'}))['data']['result']
+                if not pushed:
+                    job = kubectl('-n', 'platform-system', 'get', 'cronjob', 'cnpg-cert-expiry', '-o', 'json')
+                    age = datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(
+                        job['metadata']['creationTimestamp'].replace('Z', '+00:00'))
+                    require(not job.get('status', {}).get('lastSuccessfulTime') and age.total_seconds() < 4500,
+                            f'no pushed series for {expr}: check the Jobs of CronJob platform-system/cnpg-cert-expiry')
+                    print(f'SKIP {expr}: CronJob cnpg-cert-expiry has not had its first run yet')
+                continue
             if expr.startswith('cnpg_pg_replication_slots_'):
                 # Rules select all exported slots; manager-db has none.
                 expr = expr[:-1] + ',cluster="postgres-main",slot_name="beluga_shop_slot"}'

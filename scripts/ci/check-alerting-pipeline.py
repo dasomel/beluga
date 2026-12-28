@@ -40,6 +40,8 @@ METRICS = {
     'certmanager_certificate_not_before_timestamp_seconds',
     # D-ALERT-36 (#14): ArgoCD v3.5.0 application controller info metric, measured live 2026-12-21.
     'argocd_app_info',
+    # D-ALERT-39 (#47): pushed by the cnpg-cert-expiry CronJob; Strimzi cluster operator gauge, measured live 2026-12-28.
+    'beluga_cnpg_certificate_not_after_timestamp_seconds', 'strimzi_certificate_expiration_timestamp_ms',
     # D-ALERT-37 (#5): CNPG exporter and Barman Cloud Plugin v0.16.0, measured live 2026-12-22.
     'cnpg_collector_up', 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp',
     'barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp',
@@ -49,12 +51,14 @@ METRICS = {
 }
 # D-ALERT-10: deliberately bounded lexer rejects unreviewed metric/function names.
 # Cost: new PromQL syntax needs a reviewed extension; escape: use a real offline evaluator.
-FUNCTIONS = {'vector', 'time', 'absent', 'absent_over_time', 'count_over_time', 'rate', 'min', 'max', 'sum', 'avg', 'count', 'changes', 'resets'}
+FUNCTIONS = {'vector', 'time', 'absent', 'absent_over_time', 'count_over_time', 'last_over_time', 'rate', 'min', 'max', 'sum', 'avg', 'count', 'changes', 'resets'}
 OPERATORS = {'and', 'or', 'unless', 'bool'}
 FLINK_ALERTS = {'FlinkNoRunningJobs', 'FlinkJobManagerRestarting', 'FlinkCheckpointsStalled', 'FlinkCheckpointsFailing',
                 'FlinkJobMissing'}
 CERT_ALERTS = {'CertificateNotReady', 'CertificateRenewalOverdue', 'CertificateExpiringSoon',
-               'CAConsumerStartedBeforeCA', 'LeafConsumerStartedBeforeCertificate'}
+               'CAConsumerStartedBeforeCA', 'LeafConsumerStartedBeforeCertificate',
+               'CNPGCertificateExpiringSoon', 'CNPGCertificateExpiryStale', 'StrimziCACertificateExpiringSoon',
+               'StrimziCACertificateMetricsMissing'}
 ARGOCD_ALERTS = {'ArgoCDAppOutOfSync', 'ArgoCDAppUnhealthy'}
 CNPG_ALERTS = {'CNPGDatabaseDown', 'CNPGBackupMetricsMissing', 'CNPGBackupFailed', 'CNPGBackupStale',
                'CNPGBackupNeverSucceeded'}
@@ -153,7 +157,7 @@ def validate(docs, expected_config):
     scrape = parsed(docs, 'victoria-metrics-scrape', 'scrape.yml')
     jobs = {j['job_name']: j for j in scrape['scrape_configs']}
     expected = {'victoria-metrics', 'grafana', 'argocd-application-controller', 'argocd-server',
-                'argocd-repo-server', 'argocd-notifications-controller', 'cert-manager', 'opa',
+                'argocd-repo-server', 'argocd-notifications-controller', 'cert-manager', 'opa', 'strimzi-operator',
                 'flink', 'kubelet', 'kubelet-cadvisor', 'kubelet-resource', 'cnpg',
                 'victoria-logs', 'log-collector'}
     # D-ALERT-33: the backup copy follower is scraped exactly when beluga-data renders it (a
@@ -179,6 +183,15 @@ def validate(docs, expected_config):
         ] and jobs['seaweedfs-backup-sync'].get('metric_relabel_configs') == [
             {'source_labels': ['__name__'], 'action': 'keep', 'regex': 'SeaweedFS_filerSync_sync_offset'}
         ], 'seaweedfs-backup-sync scrape drift')
+    require(jobs['strimzi-operator'].get('static_configs') == [
+        {'targets': ['strimzi-operator-metrics.streaming.svc.cluster.local:8080']}
+    ] and jobs['strimzi-operator'].get('metric_relabel_configs') == [
+        {'source_labels': ['__name__'], 'action': 'keep', 'regex': 'strimzi_certificate_expiration_timestamp_ms'}
+    ], 'strimzi-operator scrape drift')
+    strimzi_svc = find(docs, 'Service', 'strimzi-operator-metrics', 'streaming')['spec']
+    require(strimzi_svc.get('selector') == {'name': 'strimzi-cluster-operator'} and
+            strimzi_svc.get('ports') == [{'name': 'metrics', 'port': 8080, 'targetPort': 8080, 'protocol': 'TCP'}],
+            'strimzi-operator-metrics Service drift')
     flink_svc = find(docs, 'Service', 'flink-cluster-metrics', 'streaming')['spec']
     require(flink_svc.get('selector') == {'app': 'flink-cluster', 'component': 'jobmanager'} and
             flink_svc.get('ports') == [{'name': 'metrics', 'port': 9249, 'targetPort': 9249, 'protocol': 'TCP'}],
@@ -354,6 +367,11 @@ def self_test(docs, config):
         lambda d: corrupt_certificates(d, 'severity: critical', 'severity: warning'),
         lambda d: corrupt_certificates(d, 'certificate-lifecycle.md', 'cdc-slot-wal-retention.md'),
         lambda d: find(d, 'ConfigMap', 'vmalert-rules')['data'].pop('certificates.yml'),
+        # D-ALERT-39: CNPG and Strimzi floors, the push window and the CA types.
+        lambda d: corrupt_certificates(d, '< 432000', '< 691200'),
+        lambda d: corrupt_certificates(d, '< 1209600', '< 2592000'),
+        lambda d: corrupt_certificates(d, 'last_over_time(beluga', '(beluga'),
+        lambda d: corrupt_certificates(d, 'type="client-ca"}', 'type="cluster-ca"}'),
         # D-ALERT-36: job filter, exclusions, per-Application aggregation, windows, severity and runbook.
         lambda d: corrupt_alert(d, 'ArgoCDAppOutOfSync', 'expr', '', 'job="argocd-application-controller",'),
         lambda d: corrupt_alert(d, 'ArgoCDAppUnhealthy', 'expr', '', 'job="argocd-application-controller",'),

@@ -13,7 +13,7 @@
 
 ## 1. 워크로드 인벤토리 (Workloads Inventory)
 
-프로파일 전체에서 고유한 선언 워크로드 총 46개가 렌더링됩니다. `Conditional`은 기본 프로파일에 없는 자산을 뜻합니다.
+프로파일 전체에서 고유한 선언 워크로드 총 47개가 렌더링됩니다. `Conditional`은 기본 프로파일에 없는 자산을 뜻합니다.
 
 | 워크로드 (안정 식별자) | 종류 (Kind) | 네임스페이스 | 차트 | 선언된 복제본 / 실행 모드 | 컨테이너 이미지 | 프로파일 | 선언 매니페스트 출처 |
 |---|---|---|---|---|---|---|---|
@@ -42,6 +42,7 @@
 | `Job/lakehouse/lakekeeper-migrate` | Job | `lakehouse` | `beluga-data` | Run-to-completion (1) | `quay.io/lakekeeper/catalog:v0.15.1@sha256:22dcb6044c106a962c242b70051bd226bd50c9134c763121d8713c37fe9a70ec` | default | [`beluga-data/templates/04-lakekeeper.yaml`](../gitops/charts/beluga-data/templates/04-lakekeeper.yaml) |
 | `DaemonSet/log-collection/log-collector` | DaemonSet | `log-collection` | `beluga-platform` | 1 | `fluent/fluent-bit:5.2.1@sha256:8db4e4fc1009fd6dabac7e6a3366ad006ca0c3a140ea938db79044d52964943d` | default | [`beluga-platform/templates/log-store.yaml`](../gitops/charts/beluga-platform/templates/log-store.yaml) |
 | `Deployment/orchestration/airflow-webserver` | Deployment | `orchestration` | `beluga-data` | 1 | `apache/airflow:3.4.0-python3.14@sha256:ad364d4b02364d8a425405e4a52214dd557ee02e16617371758ca88fd8537743` | default | [`beluga-data/templates/07-airflow.yaml`](../gitops/charts/beluga-data/templates/07-airflow.yaml) |
+| `CronJob/platform-system/cnpg-cert-expiry` | CronJob | `platform-system` | `beluga-platform` | 1 | `python:3.14.10-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604` | default | [`beluga-platform/templates/cnpg-cert-expiry.yaml`](../gitops/charts/beluga-platform/templates/cnpg-cert-expiry.yaml) |
 | `Deployment/platform-system/alertmanager` | Deployment | `platform-system` | `beluga-platform` | 1 | `quay.io/prometheus/alertmanager:v0.35.1@sha256:03d4e362b9948eee910802ddac55f9175b320862a2de1fdef5206c3213875a09` | default | [`beluga-platform/templates/observability-alerting.yaml`](../gitops/charts/beluga-platform/templates/observability-alerting.yaml) |
 | `Deployment/platform-system/apisix` | Deployment | `platform-system` | `beluga-platform` | 1 | `apache/apisix:3.21.0-debian@sha256:1741a8e1186e5c39ea10e6b4fb3e682534d1705efb8328195de5b41ad0657380` | default | [`beluga-platform/templates/apisix-gateway.yaml`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml) |
 | `Deployment/platform-system/apisix-ingress-controller` | Deployment | `platform-system` | `beluga-platform` | 1 | `apache/apisix-ingress-controller:2.2.0@sha256:5c5efa4c7f2aa60e21d20fefc0388ad52faaefb71b840ee1e11ece303cd8ed86`<br>`ghcr.io/api7/adc:0.27.1@sha256:f65f53dd966827ff485471d00b9ce8ca146f7aba187519817b7453e476a274b8` | default | [`beluga-platform/templates/apisix-gateway.yaml`](../gitops/charts/beluga-platform/templates/apisix-gateway.yaml) |
@@ -176,7 +177,7 @@
 | **OpenMetadata** | `openmetadata/server:2.1.1@sha256:ea4869d6f36129ede1d33f2090c011bd436181718d70e8bbc061c075dd61d0bc` | `2.1.1` | Apache-2.0 | 미확인(평가 불가) | - | Component owner (제안) | Conditional: 48GB+, all-enabled | `openmetadata`, `openmetadata-migration` |
 | **OpenSearch** | `opensearchproject/opensearch:3.10.1@sha256:e4376b22e50c281676aba06a35eefcb28c6481d956ac751c71f2a4551eb4a108` | `3.10.1` | Apache-2.0 | 미확인(평가 불가) | - | Component owner (제안) | Conditional: 48GB+, all-enabled | `opensearch` |
 | **PostgreSQL 컨테이너 이미지** | `ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:c3c5892ccc22ed7767e3ba27dedfe6befe460d4b2a8aaa4b0371c1041b2dc701` | `18.7` | PostgreSQL License | 지원 | `2030-11-14` | Platform owner (제안) | default | `postgres-main`, `manager-db`, `keycloak` (+4개 추가) |
-| **Python** | `python:3.14.10-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604` | `3.14.10-slim` | PSF License 2.0 | 지원 | `2030-10` | Platform owner (제안) | default | `shop-gen`, `clickstream-gen`, `superset-dashboard-import` (+6개 추가) |
+| **Python** | `python:3.14.10-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604` | `3.14.10-slim` | PSF License 2.0 | 지원 | `2030-10` | Platform owner (제안) | default | `cnpg-cert-expiry`, `shop-gen`, `clickstream-gen` (+7개 추가) |
 | **SeaweedFS** | `chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f` | `4.57` | Apache-2.0 | 미확인(평가 불가) | - | Component owner (제안) | default | `seaweedfs-backup-sync`, `seaweedfs-flink-fsync`, `seaweedfs` (+1개 추가) |
 | **Superset** | `apache/superset:6.1.0@sha256:16b50bbef6648912a79e3293d418fefa743ce555d36c5af6b85d859119ed7f88` | `6.1.0` | Apache-2.0 | 미확인(평가 불가) | - | Component owner (제안) | default | `superset` |
 | **Trino** | `trinodb/trino:484@sha256:0d22d9d4333a49dbb3194118d9a14e6726ed90f7eb76afdfe883df90a8b6ece1` | `484` | Apache-2.0 | 미확인(평가 불가) | - | Component owner (제안) | default | `trino-coordinator`, `trino-worker` |

@@ -44,6 +44,7 @@ change: no other policy in the namespace (nothing untracked, nothing from upstre
 | `victoria-metrics`, `grafana`, `vmalert`, `alertmanager` | already isolated both ways by their own policies (unchanged) | | VM only (its own CNP) |
 | hook `internal-ca-distribution` (wave -1) | API only (reads cert-manager's CA Secret, writes ConfigMaps) | - | yes |
 | hook `manager-db-migrate` (wave 5) | `manager-db-rw` 5432 only | - | no |
+| CronJob `cnpg-cert-expiry` (hourly, D-ALERT-39) | reads the two CNPG `Cluster` objects | pushes to VictoriaMetrics 8428 | yes |
 
 The `internal-ca-distribution` hook pod now carries `app: internal-ca-distribution` so the API policy can select it.
 
@@ -91,7 +92,8 @@ here on the same ports; the render test enforces both directions and resolves ev
 | `manager-domain-api-egress` | `app=manager-domain-api` | manager-db 5432; `apisix` 443; `streaming` flink-cluster 8081; with the catalog reader, query history or quality reader: `iam` keycloak 8080; catalog reader: `lakehouse` lakekeeper 8181; history or quality reader: `analytics` trino 8443 |
 | `manager-db-egress` | `cnpg.io/cluster=manager-db` | its peers 5432/8000; with backups: `storage` seaweedfs 8333 |
 | `manager-db-migrate-egress` | `app=manager-db-migrate` | manager-db 5432 |
-| `platform-system-kube-apiserver-egress` (CNP) | `app in (apisix-ingress-controller, internal-ca-distribution, manager-domain-api)` | `kube-apiserver` entity 6443/443 |
+| `cnpg-cert-expiry-egress` | `app=cnpg-cert-expiry` | `app=victoria-metrics` 8428 |
+| `platform-system-kube-apiserver-egress` (CNP) | `app in (apisix-ingress-controller, cnpg-cert-expiry, internal-ca-distribution, manager-domain-api)` | `kube-apiserver` entity 6443/443 |
 | `manager-db-kube-apiserver-egress` (CNP) | `cnpg.io/cluster=manager-db` | `kube-apiserver` entity 6443/443 |
 | `manager-domain-api-github-egress` (CNP) | `app=manager-domain-api` | DNS through the Cilium DNS proxy; `api.github.com` 443 (toFQDNs) |
 | `default-deny-all` | every pod | nothing (Ingress + Egress) |

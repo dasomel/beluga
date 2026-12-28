@@ -11,6 +11,13 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ## [Unreleased]
 
+### Added
+
+- Expiry alerts for the certificates cert-manager does not manage (#47, D-ALERT-39). An hourly CronJob pushes the CNPG certificate
+  expiry of `postgres-main` and `manager-db` to VictoriaMetrics (`get` on those two Clusters only), and the Strimzi operator's CA
+  expiry gauge is scraped. Four warning alerts cover the floors (5 days for CNPG, 14 days for the Kafka CAs) and missing readings.
+  The release preflight checks the same certificates.
+
 ### Changed
 
 - **ingest:** the clickstream generator uses `kafka-python-ng` 2.2.3 (was 2.2.2), in the deployed lock and in the demo image

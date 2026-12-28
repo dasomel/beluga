@@ -92,7 +92,7 @@ Every external fact below carries its source ID; URLs and access date (2026-10-0
 |---|---|---|
 | Inventory for all production TLS endpoints | **Partial** | Static inventory of cert-manager Certificates exists and is not persisted ([`development.md:149-206`](development.md#L149-L206)); no owner/purpose field; CNPG, Strimzi, k3s, Cilium certificates are not in it; "production profile" is not defined yet (see environment profiles) |
 | Renewal automated or repeatable, tested before expiry | **Partial** | cert-manager renews automatically by design [S1]; the CA renewal and its distribution were exercised live on 2026-12-27 (3.2); no leaf renewal has been forced |
-| Expiry alerts actionable | **Partial (rules in the chart, 2026-12-08)** | Three vmalert rules on cert-manager metrics (3.1, D-ALERT-35). Not yet live: they load only after merge and the ArgoCD sync of `beluga-platform`; no alert has been fired by a test certificate; certificates outside cert-manager (C4-C7) are not covered; the release preflight checks cert-manager certificates (3.3, 2026-12-27) |
+| Expiry alerts actionable | **Partial** | vmalert rules cover cert-manager certificates (3.1, D-ALERT-35) and, since 2026-12-28, the CNPG and Strimzi ones (3.5, D-ALERT-39). The release preflight checks the same certificates (3.3). k3s, Cilium and the CNPG webhook certificate (C6, C7) are not watched |
 | Rotation without manual manifest editing | **Partial (CA)** | Leaf rotation needs no manifest edit. CA trust distribution is a one-shot Sync-hook Job that overwrites with a single CA, so a CA key rotation has no overlap window (analysis, not tested) |
 | Invalid/expired certificates fail closed | **Partial** | Untrusted-CA rejection is tested live (`tests/10`); expired, wrong-hostname and untrusted-CA rejection is tested offline for the repository's own clients (3.3), not for third-party components |
 | Secure-profile validation verifies trust-chain distribution | **Not met** | Inventory gate compares issuers/hosts statically only; no live check of ConfigMap contents or chain |
@@ -134,7 +134,7 @@ repository does not define):
   `CertificateRenewalOverdue` while `CertificateExpiringSoon` fires for the same `namespace` and `name`
   (`observability.alertmanager.config.inhibit_rules`, next to the D-ALERT-27 memory inhibition).
 - **Not covered:** a stopped controller removes the series (`ScrapeTargetDown` on `up{job="cert-manager"}` and test 31 cover it);
-  certificates outside cert-manager (C4-C7); Secret reload by consumers.
+  certificates outside cert-manager (C4 and C5: see 3.5; C6 and C7: not watched); Secret reload by consumers.
 
 Response: `kubectl describe certificate <name> -n <namespace>` and its latest CertificateRequest show the failing
 condition; check the issuer (`kubectl get clusterissuer beluga-internal-ca-issuer`); after the cause is fixed,
@@ -233,8 +233,8 @@ months early and steps 1-4 were followed, except that the Trino rollout needed t
 It fails when any cert-manager Certificate on the cluster is not Ready, has no readable `status.notAfter`, is expired or is
 within the `CertificateExpiringSoon` window (7d, read from `rules/certificates.yml`); when one of the four certificates that
 every profile renders is missing; or when the CA trust check of `tests/52` fails (CA Secret, ConfigMap copies, `argocd-cm`,
-consumer start times). Unreadable data fails. Not checked: certificates outside cert-manager (C4-C7), the certificate an
-endpoint actually serves, and opt-in certificates that are missing (Kafka OAuth trust).
+consumer start times). Since 2026-12-28 it also applies the floors of 3.5 to the CNPG and Strimzi certificates (C4, C5). Unreadable
+data fails. Not checked: k3s, Cilium and CNPG webhook certificates (C6, C7), the certificate an endpoint actually serves, and opt-in certificates that are missing (Kafka OAuth trust).
 
 [`tests/test_tls_rejection.py`](../tests/test_tls_rejection.py) (in `make validate`, offline) serves expired,
 wrong-hostname and untrusted-CA certificates on 127.0.0.1 and requires each of these to refuse them for that reason, with a
@@ -244,6 +244,30 @@ It proves the verification behaviour of those clients with the libraries of the 
 anything about third-party components (APISIX, Keycloak, Trino, Kafka, OpenLDAP, PostgreSQL), the Manager's PostgreSQL
 connection, the deployed images or their configuration. No live expired or wrong-hostname case exists: the gateway itself
 aborts the handshake for a server name it has no certificate for, so that would not test client verification.
+
+### 3.5 CNPG and Strimzi certificates (D-ALERT-39, #47, 2026-12-28)
+
+These certificates are issued and renewed by their operators, so cert-manager metrics do not show them.
+
+- **CNPG.** The expiry is only in `Cluster.status.certificates.expirations`. CronJob `platform-system/cnpg-cert-expiry` reads
+  `database/postgres-main` and `platform-system/manager-db` every hour (`get` on those two objects, nothing else) and pushes
+  `beluga_cnpg_certificate_not_after_timestamp_seconds` to VictoriaMetrics. If one cluster cannot be read, it pushes nothing.
+- **Strimzi.** VictoriaMetrics scrapes the operator's gauge `strimzi_certificate_expiration_timestamp_ms` through Service
+  `streaming/strimzi-operator-metrics`; every other operator metric is dropped.
+
+| Alert (all `warning`) | Fires when | `for` |
+|---|---|---|
+| `CNPGCertificateExpiringSoon` | under 5 days left; the operator renews with 7 days left | 30m |
+| `CNPGCertificateExpiryStale` | no reading for a cluster for 3h | 90m |
+| `StrimziCACertificateExpiringSoon` | a Kafka CA has under 14 days left; Strimzi renews from 30 days before | 30m |
+| `StrimziCACertificateMetricsMissing` | the gauge of either Kafka CA is absent | 30m |
+
+The floors are below the operators' own renewal points, so they fire only when a renewal has failed. That leaves 5 days to react for
+CNPG and 14 for Kafka.
+
+**Response.** CNPG: check the operator log in `cnpg-system` and the Cluster status. Stale reading: check the Jobs of the CronJob;
+`kubectl -n platform-system create job --from=cronjob/cnpg-cert-expiry cnpg-cert-expiry-manual` takes a reading now. Kafka: check the
+`strimzi-cluster-operator` log and the `Kafka` status in `streaming`.
 
 ## 4. Proposal (all items Proposed)
 
@@ -293,7 +317,7 @@ nothing on the current cluster; the CA provider and the offline or HSM product a
 |---|---|---|
 | D1 | Production issuer for external gateway certificates (enterprise CA, public CA, or internal CA only) | Enterprise/public CA for C1 with the internal CA kept for C2. **Accepted** |
 | D2 | Custody of the internal root (cluster Secret today) | Keep for non-production; production uses an offline or HSM-backed root. **Accepted** |
-| D3 | Whether CNPG certificates move under cert-manager [S3] | Keep CNPG defaults (90d, auto renewal) and monitor them. **Accepted**; they are not monitored yet (C5) |
+| D3 | Whether CNPG certificates move under cert-manager [S3] | Keep CNPG defaults (90d, auto renewal) and monitor them. **Accepted**; monitored since 2026-12-28 (3.5) |
 | D4 | Alert floor and grace values | No recommended number (no official source). Interim since D-ALERT-35 (3.1): grace 1h, floor 7d, both below the shortest renewBefore in use (360h); the owner may tune them to their response time. **Interim values kept** |
 | D5 | Monitoring stack (Prometheus/Alertmanager) vs script-only reporting | A stack. **Accepted**: vmalert on VictoriaMetrics (ADR-0011) |
 | D6 | Whether the inventory is persisted as release evidence | Yes, into the release evidence bundle. **Accepted**, not implemented |

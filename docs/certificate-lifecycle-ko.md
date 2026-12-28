@@ -88,7 +88,7 @@
 |---|---|---|
 | 모든 프로덕션 TLS 엔드포인트의 인벤토리 | **부분** | cert-manager Certificate의 정적 인벤토리는 있으나 저장되지 않음([`development.md:149-206`](development.md#L149-L206)); 소유자/목적 필드 없음; CNPG, Strimzi, k3s, Cilium 인증서는 미포함; "프로덕션 프로파일"은 아직 정의되지 않음(환경 프로파일 문서 참조) |
 | 갱신이 자동 또는 반복 가능하며 만료 전 테스트됨 | **부분** | cert-manager는 설계상 자동 갱신 [S1]; CA 갱신과 배포는 2026-12-27에 라이브로 연습함(3.2); 리프 강제 갱신은 아직 없음 |
-| 만료 알림이 실행 가능 | **부분 (차트에 규칙 추가, 2026-12-08)** | cert-manager 메트릭 기반 vmalert 규칙 3개(3.1, D-ALERT-35). 아직 라이브 아님: 머지 후 `beluga-platform` ArgoCD 동기화 때 적재됨; 테스트 인증서로 알림을 발생시킨 적 없음; cert-manager 밖 인증서(C4-C7)는 미포함; 릴리스 사전 점검이 cert-manager 인증서를 검사함(3.3, 2026-12-27) |
+| 만료 알림이 실행 가능 | **부분** | vmalert 규칙이 cert-manager 인증서(3.1, D-ALERT-35)와 2026-12-28부터 CNPG·Strimzi 인증서(3.5, D-ALERT-39)를 감시함. 릴리스 사전 점검도 같은 인증서를 검사함(3.3). k3s, Cilium, CNPG 웹훅 인증서(C6, C7)는 감시하지 않음 |
 | 매니페스트 수동 편집 없는 회전 | **부분(CA)** | 리프 회전은 매니페스트 편집 불필요. CA 신뢰 배포는 단일 CA로 덮어쓰는 1회성 Sync 훅 Job이라 CA 키 회전에 중첩 구간이 없음(분석이며 테스트하지 않음) |
 | 잘못된/만료 인증서가 fail closed | **부분** | 신뢰되지 않는 CA 거부는 라이브 테스트됨(`tests/10`); 만료, 호스트명 불일치, 신뢰하지 않는 CA 거부는 저장소 자체 클라이언트에 대해 오프라인으로 테스트됨(3.3); 서드파티 컴포넌트는 아님 |
 | 보안 프로파일 검증이 신뢰 체인 배포를 확인 | **미충족** | 인벤토리 게이트는 발급자/호스트를 정적으로만 비교; ConfigMap 내용이나 체인의 라이브 점검 없음 |
@@ -125,7 +125,7 @@
 - **중복 통지:** 하한 미만 인증서는 갱신 지연이기도 하므로, Alertmanager는 같은 `namespace`·`name`에 `CertificateExpiringSoon`이
   발생하는 동안 `CertificateRenewalOverdue`를 억제한다(`observability.alertmanager.config.inhibit_rules`, D-ALERT-27 메모리 억제 옆).
 - **미포함:** 컨트롤러가 멈추면 시계열이 사라진다(`up{job="cert-manager"}`의 `ScrapeTargetDown`과 테스트 31이 담당). cert-manager 밖
-  인증서(C4-C7), 소비자의 Secret 재로딩.
+  인증서(C4와 C5는 3.5 참조, C6과 C7은 감시 안 함), 소비자의 Secret 재로딩.
 
 대응: `kubectl describe certificate <name> -n <namespace>`와 최신 CertificateRequest에서 실패 조건을 확인하고, 발급자
 (`kubectl get clusterissuer beluga-internal-ca-issuer`)를 점검한다. 원인을 고친 뒤 `cmctl renew <name> -n <namespace>`로 재발급을 강제하고
@@ -220,7 +220,8 @@ emptyDir로만 CA를 쓰는 사이드카는 둘 다 탐지하지 못합니다(�
 사용). 클러스터의 cert-manager Certificate 중 하나라도 Ready가 아니거나, `status.notAfter`를 읽을 수 없거나, 만료됐거나,
 `CertificateExpiringSoon` 창(7일, `rules/certificates.yml`에서 읽음) 안이면 실패합니다. 모든 프로필이 렌더하는 인증서 4개 중
 하나가 없거나 `tests/52`의 CA 신뢰 검사(CA Secret, ConfigMap 사본, `argocd-cm`, 소비자 시작 시각)가 실패해도 실패합니다.
-데이터를 읽을 수 없으면 실패입니다. 검사하지 않는 것: cert-manager 밖의 인증서(C4-C7), 엔드포인트가 실제로 제공하는 인증서,
+2026-12-28부터는 CNPG와 Strimzi 인증서(C4, C5)에도 3.5의 하한을 적용합니다. 데이터를 읽을 수 없으면 실패입니다.
+검사하지 않는 것: k3s, Cilium, CNPG 웹훅 인증서(C6, C7), 엔드포인트가 실제로 제공하는 인증서,
 opt-in 인증서의 누락(Kafka OAuth trust).
 
 [`tests/test_tls_rejection.py`](../tests/test_tls_rejection.py)(`make validate`, 오프라인)는 127.0.0.1에서 만료, 호스트명
@@ -230,6 +231,30 @@ opt-in 인증서의 누락(Kafka OAuth trust).
 클라이언트들의 검증 동작을 증명합니다. 서드파티 컴포넌트(APISIX, Keycloak, Trino, Kafka, OpenLDAP, PostgreSQL), Manager의
 PostgreSQL 연결, 배포된 이미지와 설정에 대해서는 **아무것도 증명하지 않습니다**. 라이브의 만료/호스트명 불일치 사례는 없습니다.
 게이트웨이는 인증서가 없는 server name의 핸드셰이크를 스스로 중단하므로 클라이언트 검증을 시험하지 못합니다.
+
+### 3.5 CNPG와 Strimzi 인증서 (D-ALERT-39, #47, 2026-12-28)
+
+이 인증서들은 각 오퍼레이터가 발급하고 갱신하므로 cert-manager 메트릭에 나타나지 않습니다.
+
+- **CNPG.** 만료 시각은 `Cluster.status.certificates.expirations`에만 있습니다. CronJob `platform-system/cnpg-cert-expiry`가 매시간
+  `database/postgres-main`과 `platform-system/manager-db`를 읽어(이 두 객체의 `get` 권한만 가짐)
+  `beluga_cnpg_certificate_not_after_timestamp_seconds`를 VictoriaMetrics에 보냅니다. 한 클러스터라도 읽지 못하면 아무것도 보내지
+  않습니다.
+- **Strimzi.** VictoriaMetrics가 Service `streaming/strimzi-operator-metrics`를 통해 오퍼레이터의
+  `strimzi_certificate_expiration_timestamp_ms`를 수집합니다. 오퍼레이터의 다른 메트릭은 버립니다.
+
+| 알림(모두 `warning`) | 발생 조건 | `for` |
+|---|---|---|
+| `CNPGCertificateExpiringSoon` | 5일 미만 남음(오퍼레이터는 7일 전에 갱신) | 30m |
+| `CNPGCertificateExpiryStale` | 클러스터의 값이 3시간 동안 없음 | 90m |
+| `StrimziCACertificateExpiringSoon` | Kafka CA가 14일 미만 남음(Strimzi는 30일 전부터 갱신) | 30m |
+| `StrimziCACertificateMetricsMissing` | Kafka CA 둘 중 하나의 메트릭이 없음 | 30m |
+
+하한은 오퍼레이터가 스스로 갱신하는 시점보다 늦으므로 갱신이 실패했을 때만 발생합니다. 대응할 시간은 CNPG 5일, Kafka 14일입니다.
+
+**대응.** CNPG: `cnpg-system`의 오퍼레이터 로그와 Cluster 상태를 확인합니다. 값이 끊긴 경우: CronJob의 Job을 확인합니다.
+`kubectl -n platform-system create job --from=cronjob/cnpg-cert-expiry cnpg-cert-expiry-manual`로 바로 측정할 수 있습니다. Kafka:
+`strimzi-cluster-operator` 로그와 `streaming`의 `Kafka` 상태를 확인합니다.
 
 ## 4. 제안 (모든 항목은 제안)
 
@@ -279,7 +304,7 @@ PostgreSQL 연결, 배포된 이미지와 설정에 대해서는 **아무것도 
 |---|---|---|
 | D1 | 외부 게이트웨이 인증서의 프로덕션 발급자(기업 CA, 공인 CA, 내부 CA만) | C1은 기업/공인 CA, C2는 내부 CA 유지. **승인** |
 | D2 | 내부 루트 보관(현재 클러스터 Secret) | 비프로덕션은 유지; 프로덕션은 오프라인 또는 HSM 기반 루트. **승인** |
-| D3 | CNPG 인증서를 cert-manager 아래로 이동할지 [S3] | CNPG 기본값(90일, 자동 갱신) 유지 후 모니터링. **승인**; 아직 모니터링하지 않음(C5) |
+| D3 | CNPG 인증서를 cert-manager 아래로 이동할지 [S3] | CNPG 기본값(90일, 자동 갱신) 유지 후 모니터링. **승인**; 2026-12-28부터 모니터링(3.5) |
 | D4 | 알림 하한 및 유예 값 | 권고 수치 없음(공식 출처 없음). D-ALERT-35(3.1) 이후 잠정값: 유예 1h, 하한 7d, 둘 다 사용 중 최단 renewBefore(360h)보다 낮음. 소유자가 대응 시간에 맞춰 조정 가능. **잠정값 유지** |
 | D5 | 모니터링 스택(Prometheus/Alertmanager) vs 스크립트 전용 보고 | 스택. **승인**: VictoriaMetrics 기반 vmalert(ADR-0011) |
 | D6 | 인벤토리를 릴리스 증거로 저장할지 | 예, 릴리스 증거 번들에 포함. **승인**, 미구현 |
