@@ -356,9 +356,20 @@ spec: {instances: 1}
                               "issuer": "i", "sans": "operator-managed", "lifetime_renewal": "l",
                               "consumers": ["c"], "expiry_source": "e"}
                              for suffix in ("ca", "server", "replication")]}
-    rows = declarations_module.merge(baseline, roles, profiles, resources)
-    if [row["certificate"] for row in rows] != ["apps/db-ca", "apps/db-replication", "apps/db-server", "apps/server"]:
+    baseline["declared"].append({**base, "certificate": "ops/webhook", "class": "C7", "issuer": "i",
+                                 "sans": "none", "common_name": "webhook", "lifetime_renewal": "l",
+                                 "consumers": ["c"], "expiry_source": "e"})
+    required = ("ops/webhook",)
+    rows = declarations_module.merge(baseline, roles, profiles, resources, required)
+    if [row["certificate"] for row in rows] != ["apps/db-ca", "apps/db-replication", "apps/db-server",
+                                                "apps/server", "ops/webhook"]:
         raise ValueError("self-test: declaration rows are incomplete or unsorted")
+    if rows[-1]["sans"] != "none (CN only, no SAN: webhook)":
+        raise ValueError("self-test: a CN without SAN is not labelled as such")
+    cn_only = {**profiles["32"]["certificates"][0], "dnsNames": [], "commonName": "root"}
+    if declarations_module.merge(baseline, roles, {"32": {"certificates": [cn_only]}}, resources,
+                                 required)[3]["sans"] != "none (CN only, no SAN: root)":
+        raise ValueError("self-test: a rendered CN without SAN is listed as a SAN")
     negative_count = 0
 
     def rejected(label, mutate, expected, render=resources, rendered_profiles=profiles):
@@ -366,7 +377,7 @@ spec: {instances: 1}
         broken = deepcopy(baseline)
         mutate(broken)
         try:
-            declarations_module.merge(broken, roles, rendered_profiles, render)
+            declarations_module.merge(broken, roles, rendered_profiles, render, required)
         except ValueError as exc:
             if expected not in str(exc):
                 raise ValueError(f"self-test {label}: unexpected error: {exc}") from exc
@@ -388,7 +399,15 @@ spec: {instances: 1}
              "no chart renders this Certificate any more")
     rejected("stale declared_by", lambda d: d["declared"][0].update(declared_by="Cluster/apps/gone"),
              "is not rendered any more")
-    rejected("missing operator certificate", lambda d: d["declared"].pop(), "no declared entry apps/db-replication")
+    rejected("missing operator certificate", lambda d: d["declared"].pop(2),
+             "no declared entry apps/db-replication")
+    rejected("required entry deleted", lambda d: d["declared"].pop(), "declared ops/webhook: required entry is missing")
+    for value in ("TODO", "tbd later", "FIXME: owner", "-", "?", "N/A", "unknown"):
+        rejected(f"placeholder purpose {value!r}", lambda d: d["rendered"][0].update(purpose=value), "field 'purpose'")
+    rejected("placeholder consumer", lambda d: d["declared"][0].update(consumers=["TODO"]), "field 'consumers'")
+    rejected("sans none without CN", lambda d: d["declared"][-1].pop("common_name"), "field 'sans'")
+    rejected("common_name beside SANs", lambda d: d["declared"][-1].update(sans=["a.test"]), "field 'common_name'")
+    rejected("boolean schema_version", lambda d: d.update(schema_version=True), "expected schema_version 1")
     rejected("duplicate entry", lambda d: d["declared"].append(d["declared"][0]), "duplicate certificate entry")
     rejected("rendered Certificate declared by hand",
              lambda d: d["declared"].append({**d["declared"][0], "certificate": "apps/server"}), "duplicate certificate")

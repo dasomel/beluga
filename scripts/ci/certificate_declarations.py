@@ -3,6 +3,7 @@
 Merges the declarations with the rendered cert-manager Certificates into one row per certificate and renders the
 Markdown form. Declared state only; no cluster access.
 """
+import re
 
 RENDERED_FIELDS = ("certificate", "class", "owner", "purpose")
 DECLARED_FIELDS = (*RENDERED_FIELDS, "issuer", "sans", "lifetime_renewal", "consumers", "expiry_source")
@@ -10,13 +11,41 @@ CLASSES = ("C1", "C2", "C3", "C4", "C5", "C6", "C7")
 # Rendered resources whose operator issues certificates: every one needs these declared entries.
 OPERATOR_CERTIFICATES = {"Cluster": ("ca", "server", "replication"), "Kafka": ("cluster-ca", "clients-ca")}
 OPERATOR_GROUPS = {"Cluster": "postgresql.cnpg.io", "Kafka": "kafka.strimzi.io"}
+# Operator and cluster certificates that no rendered resource stands for, so only this list notices a deleted entry.
+REQUIRED_DECLARED = (
+    "cert-manager/cert-manager-webhook-ca",
+    "cert-manager/cert-manager-webhook-serving",
+    "cnpg-system/barman-cloud-client",
+    "cnpg-system/barman-cloud-server",
+    "cnpg-system/cnpg-ca-secret",
+    "cnpg-system/cnpg-webhook-cert",
+    "kube-system/cilium-ca",
+    "kube-system/hubble-server-certs",
+    "kube-system/k3s-api-certificates",
+    "kube-system/k3s-serving",
+    "metallb-system/metallb-webhook-cert",
+)
+PLACEHOLDER_WORD = re.compile(r"\b(todo|tbd|fixme|xxx)\b", re.IGNORECASE)
+PLACEHOLDER_VALUES = ("n/a", "na", "none", "unknown", "placeholder", "x")
 SCOPE_NOTE = ("Declared state only: generated from the charts and policies/certificate-inventory.yaml. No cluster, "
               "Secret or certificate was read, so nothing here shows that a certificate exists, is valid or when it "
-              "expires. `Expiry source` says where the live expiry is read.")
+              "expires. `Expiry source` says where the live expiry is read. Completeness is enforced only for rendered "
+              "cert-manager Certificates, rendered CNPG Cluster and Kafka resources, and a fixed list of ids in "
+              "scripts/ci/certificate_declarations.py; certificates of other operators are not detected.")
+
+
+def _text(value):
+    """A non-empty string that says something: no placeholder word, bare placeholder value or punctuation only."""
+    return (isinstance(value, str) and any(c.isalnum() for c in value) and not PLACEHOLDER_WORD.search(value)
+            and value.strip().lower().rstrip(".") not in PLACEHOLDER_VALUES)
 
 
 def _strings(value):
-    return isinstance(value, list) and bool(value) and all(isinstance(v, str) and v.strip() for v in value)
+    return isinstance(value, list) and bool(value) and all(_text(v) for v in value)
+
+
+def _cn_only(common_name):
+    return f"none (CN only, no SAN: {common_name})"
 
 
 def _check_entry(entry, section, required, optional, roles, errors):
@@ -30,9 +59,9 @@ def _check_entry(entry, section, required, optional, roles, errors):
         if field == "consumers":
             valid = _strings(value)
         elif field == "sans":
-            valid = value == "operator-managed" or _strings(value)
+            valid = value == "operator-managed" or _strings(value) or (value == "none" and "common_name" in entry)
         else:
-            valid = isinstance(value, str) and bool(value.strip())
+            valid = _text(value)
         if not valid:
             errors.append(f"{label}: missing or invalid field {field!r}")
     for field in sorted(set(entry) - set(required) - set(optional)):
@@ -42,6 +71,9 @@ def _check_entry(entry, section, required, optional, roles, errors):
             errors.append(f"{label}: class {entry['class']!r} is not one of {list(CLASSES)}")
         if entry["owner"] not in roles:
             errors.append(f"{label}: owner {entry['owner']!r} is not an owner role {sorted(roles)}")
+    if "common_name" in optional and "common_name" in entry and (entry.get("sans") != "none"
+                                                                 or not _text(entry["common_name"])):
+        errors.append(f"{label}: invalid field 'common_name' (only with sans: none)")
     for field in ("consumers", "declared_by"):
         if field in optional and field in entry:
             value = entry[field]
@@ -56,7 +88,7 @@ def _chart_rows(profiles):
     for profile in sorted(profiles):
         for cert in profiles[profile]["certificates"]:
             name = cert["certificate"].split("/", 1)[1]
-            row = {"issuer": cert["issuer"], "sans": cert["dnsNames"] or [cert["commonName"]],
+            row = {"issuer": cert["issuer"], "sans": cert["dnsNames"] or _cn_only(cert["commonName"]),
                    "lifetimeRenewal": f"cert-manager: duration {cert['duration']}, renewBefore {cert['renewBefore']}"}
             seen = rows.setdefault(name, {**row, "consumers": set(), "profiles": []})
             if any(seen[key] != value for key, value in row.items()):
@@ -66,10 +98,10 @@ def _chart_rows(profiles):
     return rows
 
 
-def merge(declarations, roles, profiles, resources):
+def merge(declarations, roles, profiles, resources, required_declared=REQUIRED_DECLARED):
     """Inventory rows sorted by certificate; ValueError listing every gap between declarations and render."""
     if (not isinstance(declarations, dict) or set(declarations) != {"schema_version", "rendered", "declared"}
-            or declarations["schema_version"] != 1 or not isinstance(declarations["rendered"], list)
+            or type(declarations["schema_version"]) is not int or declarations["schema_version"] != 1 or not isinstance(declarations["rendered"], list)
             or not isinstance(declarations["declared"], list)):
         raise ValueError("certificate declarations: expected schema_version 1 with `rendered` and `declared` lists")
     if not _strings(roles):
@@ -84,7 +116,7 @@ def merge(declarations, roles, profiles, resources):
             operator_resources[rid] = kind
     errors, rows, seen = [], [], set()
     for section, required, optional in (("rendered", RENDERED_FIELDS, ("consumers",)),
-                                        ("declared", DECLARED_FIELDS, ("declared_by",))):
+                                        ("declared", DECLARED_FIELDS, ("declared_by", "common_name"))):
         for entry in declarations[section]:
             if not _check_entry(entry, section, required, optional, roles, errors):
                 if isinstance(entry, dict):
@@ -113,7 +145,8 @@ def merge(declarations, roles, profiles, resources):
                 anchor = entry.get("declared_by")
                 if anchor is not None and anchor not in rendered_ids:
                     errors.append(f"declared {name}: declared_by {anchor} is not rendered any more")
-                row.update(source="declared", issuer=entry["issuer"], sans=entry["sans"],
+                sans = _cn_only(entry["common_name"]) if entry["sans"] == "none" else entry["sans"]
+                row.update(source="declared", issuer=entry["issuer"], sans=sans,
                            lifetimeRenewal=entry["lifetime_renewal"], consumers=sorted(entry["consumers"]),
                            expirySource=entry["expiry_source"])
                 if anchor is not None:
@@ -121,6 +154,9 @@ def merge(declarations, roles, profiles, resources):
             rows.append(row)
     for name in sorted(set(charts) - seen):
         errors.append(f"Certificate {name}: rendered without owner/purpose in policies/certificate-inventory.yaml")
+    declared = {row["certificate"] for row in rows if row["source"] == "declared"}
+    for name in sorted(set(required_declared) - declared - seen):
+        errors.append(f"declared {name}: required entry is missing (REQUIRED_DECLARED)")
     anchored = {(row.get("declaredBy"), row["certificate"]) for row in rows}
     for rid, kind in sorted(operator_resources.items()):
         _, namespace, name = rid.split("/")

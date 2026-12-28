@@ -30,7 +30,7 @@
 | Kafka OAuth 신뢰 인증서 | `strimzi.oauthListener`가 true일 때만 렌더링 | [`03-strimzi-kafka.yaml:373`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L373) (닫는 `end`는 `:395`) |
 | Kafka 리스너 TLS | 내부 `plain` 리스너는 `strimzi.listenerTls`를 설정하지 않으면 `tls: false` | [`03-strimzi-kafka.yaml:64-67`](../gitops/charts/beluga-data/templates/03-strimzi-kafka.yaml#L64-L67) |
 | CA 신뢰 배포 | Sync 훅 Job이 `ca.crt`를 `iam`, `analytics`, `orchestration`, `lakehouse`의 ConfigMap `beluga-internal-ca`로 복사하며, `ca.crt`를 현재 CA 하나로 덮어씀 | [`internal-ca-distribution.yaml:25`](../gitops/charts/beluga-platform/templates/internal-ca-distribution.yaml#L25), [`:91-100`](../gitops/charts/beluga-platform/templates/internal-ca-distribution.yaml#L91-L100) |
-| 정적 인벤토리 게이트 | `check-certificate-inventory.py`가 `make validate`에서 실행([`Makefile:84`](../Makefile#L84)): 모든 TLS 참조는 명시적 `duration`/`renewBefore`를 가진 cert-manager Certificate가 필요하고, `renewBefore < duration`이며, 인라인 TLS Secret 데이터는 금지. 모든 인증서에 소유자와 목적이 있어야 하고, 차트 밖 인증서(C4-C7)는 [`certificate-inventory.yaml`](../policies/certificate-inventory.yaml)에 수기로 선언. 라이브 만료, 갱신/리로드, CA 재배포, 알림, 잘못된 인증서 동작은 검증하지 **않는다**고 명시 | [`development.md:149-206`](development.md#L149-L206) |
+| 정적 인벤토리 게이트 | `check-certificate-inventory.py`가 `make validate`에서 실행([`Makefile:84`](../Makefile#L84)): 모든 TLS 참조는 명시적 `duration`/`renewBefore`를 가진 cert-manager Certificate가 필요하고, `renewBefore < duration`이며, 인라인 TLS Secret 데이터는 금지. 모든 인증서에 소유자와 목적이 있어야 하고, 차트 밖 인증서(C4-C7)는 [`certificate-inventory.yaml`](../policies/certificate-inventory.yaml)에 수기로 선언. 완전성은 렌더된 Certificate, 렌더된 CNPG `Cluster`·`Kafka` 리소스, 고정 id 목록([`certificate_declarations.py`](../scripts/ci/certificate_declarations.py))에 대해서만 강제하며, 그 밖의 오퍼레이터 인증서는 감지하지 못함. 라이브 만료, 갱신/리로드, CA 재배포, 알림, 잘못된 인증서 동작은 검증하지 **않는다**고 명시 | [`development.md:149-206`](development.md#L149-L206) |
 | Fail-closed 신뢰 테스트 | 라이브 테스트가 내부 CA 없는 HTTPS를 거부(`-k` 미사용)하고 `--cacert`로 체인을 검증 | [`tests/10-tls-identity-boundary.sh:1-12`](../tests/10-tls-identity-boundary.sh#L1-L12) |
 | 만료 점검 | `scripts/`, `tests/`, `Makefile`, `.github/`에서 `notAfter`, `checkend`, `enddate`, `renewalTime` 검색: 일치 없음. **해당 경로에는 만료 preflight나 릴리스 점검이 없다** | 이 커밋 기준 검색 |
 | 알림 | `prometheusGrafana.enabled: true`는 NodePort Service `grafana-external`만 렌더링. `gitops/`, `scripts/`에서 `prometheusGrafana`, `kube-prometheus`, `prometheus-community` 검색: Prometheus/Grafana 워크로드를 배포하는 매니페스트 없음 | [`values.yaml:18-22`](../gitops/charts/beluga-platform/values.yaml#L18-L22), [`platform-services.yaml:8-23`](../gitops/charts/beluga-platform/templates/platform-services.yaml#L8-L23) |
@@ -86,7 +86,7 @@
 
 | 수락 기준 | 상태 | 이유 |
 |---|---|---|
-| 모든 프로덕션 TLS 엔드포인트의 인벤토리 | **선언 상태 기준 충족 (2026-12-28)** | 소유자와 목적이 필수이고, C4-C7은 수기로 선언하며, 다음 릴리스부터 인벤토리가 릴리스 증거 번들에 들어감(D6). 소유자는 제안된 역할임. 수기로 선언한 값은 클러스터와 비교하지 않으며, "프로덕션 프로파일"은 아직 정의되지 않음(환경 프로파일 문서 참조) |
+| 모든 프로덕션 TLS 엔드포인트의 인벤토리 | **부분 충족 (2026-12-28)** | 소유자와 목적이 필수이고, C4-C7은 수기로 선언하며, 다음 릴리스부터 인벤토리가 릴리스 증거 번들에 들어감(D6). 소유자는 제안된 역할임. 완전성은 증명할 수 없음: 렌더된 Certificate, 렌더된 CNPG `Cluster`·`Kafka` 리소스, 고정 목록(Cilium CA와 Hubble, k3s, CNPG 오퍼레이터 CA와 webhook, cert-manager·MetalLB webhook, Barman Cloud 플러그인)에 대해서만 강제하며, 그 밖의 오퍼레이터 인증서는 감지하지 못하고 Kakao 오버레이는 렌더 프로파일에 없음. 수기로 선언한 값은 클러스터와 비교하지 않으며, "프로덕션 프로파일"은 아직 정의되지 않음(환경 프로파일 문서 참조) |
 | 갱신이 자동 또는 반복 가능하며 만료 전 테스트됨 | **부분** | cert-manager는 설계상 자동 갱신 [S1]; CA 갱신과 배포는 2026-12-27(3.2), 리프 3개의 갱신은 2026-12-28(3.4)에 라이브로 연습함. OpenLDAP은 갱신할 때마다 수동 재시작이 필요 |
 | 만료 알림이 실행 가능 | **부분** | vmalert 규칙이 cert-manager 인증서(3.1, D-ALERT-35)와 2026-12-28부터 CNPG·Strimzi 인증서(3.5, D-ALERT-39)를 감시함. 릴리스 사전 점검도 같은 인증서를 검사함(3.3). k3s, Cilium, CNPG 웹훅 인증서(C6, C7)는 감시하지 않음 |
 | 매니페스트 수동 편집 없는 회전 | **부분(CA)** | 리프 회전은 매니페스트 편집 불필요. CA 신뢰 배포는 단일 CA로 덮어쓰는 1회성 Sync 훅 Job이라 CA 키 회전에 중첩 구간이 없음(분석이며 테스트하지 않음) |
@@ -289,7 +289,7 @@ PostgreSQL 연결, 배포된 이미지와 설정에 대해서는 **아무것도 
 | C3 내부 CA | `beluga-internal-ca` | cert-manager 자체서명 부트스트랩(현행); 프로덕션 루트 보관은 **D2** | 동일 ConfigMap, 회전 중에는 신/구 CA를 함께 담아야 함(4.3) | 동일 |
 | C4 Kafka CA | Strimzi 클러스터/클라이언트 CA | Strimzi | Strimzi Secret | Secret `ca.crt`에 `openssl`(라이브) |
 | C5 PostgreSQL | CNPG 서버/복제 | CNPG ([S3]에 따라 cert-manager 가능; **D3**) | CNPG Secret | Cluster `status.certificates.expirations` |
-| C6 Kubernetes API | k3s | k3s | kubeconfig | `k3s certificate check` [S2] |
+| C6 Kubernetes API | k3s | k3s | kubeconfig | `k3s certificate check` [S2]; supervisor/API serving 인증서는 제외되므로 Secret `kube-system/k3s-serving`의 `tls.crt`를 확인 |
 | C7 메시/오퍼레이터 | Hubble, CNPG 웹훅 | 각 컨트롤러 | 내부 | 관찰 |
 
 행마다 기록할 인벤토리 필드: 소유자, 목적, 발급자, SAN 목록, notAfter, 갱신 방식, 소비자. 저장소 게이트는 이미 발급자, SAN, 수명, 소비자를 출력합니다.

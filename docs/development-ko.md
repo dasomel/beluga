@@ -211,10 +211,12 @@ JSON의 `inventory` 목록은 인증서마다 class, 소유 역할, 용도, 발�
 소비자, 만료 확인처를 한 행으로 담는다.
 [`policies/certificate-inventory.yaml`](../policies/certificate-inventory.yaml)이 렌더된 모든
 Certificate의 owner·purpose(사람이 아니라 `policies/asset-lifecycle.yaml`의 역할)를 선언하고,
-차트 밖 인증서(Strimzi CA, CNPG, k3s, Hubble, CNPG webhook, Barman Cloud 플러그인)는 손으로
+차트 밖 인증서(Strimzi CA, CNPG, k3s, Cilium CA와 Hubble, CNPG 오퍼레이터 CA와 webhook, cert-manager·MetalLB webhook, Barman Cloud 플러그인)는 손으로
 선언한다. owner/purpose 없는 렌더 Certificate, 누락·알 수 없는 필드, Certificate나
 `declared_by` 리소스가 더는 렌더되지 않는 항목, CA/server 항목이 없는 렌더 CNPG `Cluster`·
-`Kafka`는 게이트가 실패시킨다. 손으로 선언한 값은 리뷰한 문구일 뿐 업스트림 기본값이나
+`Kafka`, 고정 목록 `REQUIRED_DECLARED`의 누락 항목, 자리표시자 값은 게이트가 실패시킨다.
+완전성은 렌더된 Certificate, CNPG `Cluster`, `Kafka`, 그 고정 목록에 대해서만 강제하므로
+그 밖의 오퍼레이터 인증서는 감지하지 못한다. 손으로 선언한 값은 리뷰한 문구일 뿐 업스트림 기본값이나
 클러스터와 대조하지 않는다.
 
 Kafka 리스너와 cluster/client CA의 선언된 소유권을 별도 목록으로 출력한다.

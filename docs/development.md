@@ -268,10 +268,13 @@ issuer, SANs, lifetime/renewal, consumers and expiry source.
 [`policies/certificate-inventory.yaml`](../policies/certificate-inventory.yaml) declares
 owner and purpose (a role from `policies/asset-lifecycle.yaml`, never a person) for every
 rendered Certificate, and by hand the certificates outside the charts (Strimzi CAs, CNPG,
-k3s, Hubble, CNPG webhook, Barman Cloud plugin). The gate fails on a rendered Certificate
+k3s, Cilium CA and Hubble, CNPG operator CA and webhook, cert-manager and MetalLB webhooks,
+Barman Cloud plugin). The gate fails on a rendered Certificate
 without owner/purpose, a missing or unknown field, an entry whose Certificate or
 `declared_by` resource no longer renders, and a rendered CNPG `Cluster` or `Kafka` without
-its CA/server entries. Hand-declared values are reviewed text, not checked against
+its CA/server entries, a missing entry of the fixed list `REQUIRED_DECLARED`, and
+placeholder values. Completeness is enforced only for rendered Certificates, CNPG `Cluster`,
+`Kafka` and that fixed list, so other operator certificates are not detected. Hand-declared values are reviewed text, not checked against
 upstream defaults or a cluster.
 
 Kafka listeners and the declared cluster/client CA ownership are listed separately.
