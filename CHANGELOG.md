@@ -32,6 +32,10 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   correlation rules and unconnected parts, the API versioning practice with the undecided points, and the shop CDC pipeline
   with read-only verification steps (all but the SQL Lab step run live on 2026-12-28). Outdated statements in the Manager API reference and architecture document
   (authentication, sink stage status, resources, resource groups, shipped frontend and API) are corrected. Documentation only.
+- **manager:** Domain API versioning policy (manager ADR-0010, #251): a breaking change goes to `/api/v2`, and a new enum
+  value is compatible. `make validate` compares the committed OpenAPI snapshot (`openapi.v1.json`) with the base revision and
+  rejects breaking request and response changes; a test fails when the snapshot is stale. No runtime change. The console does
+  not yet tolerate unknown enum values everywhere.
 - `make validate` cross-checks rendered images against the release SBOM (#666): every image of every asset-inventory
   profile (init containers, Jobs/CronJobs, custom resources, `*IMAGE*` env vars) and every DAG `image=` must be a
   `VERSIONS.md` pin or declared-upstream SBOM component with the same reference and digest; an unparsable reference

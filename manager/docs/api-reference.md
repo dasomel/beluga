@@ -369,42 +369,33 @@ Resource inventory requests `application/json;as=Table;v=v1;g=meta.k8s.io` with 
 
 ## API Versioning and Domain Coverage
 
-### Versioning as practised
+### Versioning policy
 
-- Every route path starts with `/api/v1` ([`routes/`](../packages/domain-api/src/routes/)). There is no other
-  version and no version negotiation.
+[ADR-0010](adr/0010-domain-api-versioning.md) holds the policy and the full rule tables.
+
+- A breaking change goes to `/api/v2`. A new enum value is compatible, so consumers must tolerate unknown enum
+  values.
+- A field is removed only in `/api/v2`; before that, `deprecated: true` marks it.
+- Every route path starts with `/api/v1` ([`routes/`](../packages/domain-api/src/routes/)). No `/api/v2` route
+  exists and there is no version negotiation.
 - The OpenAPI `info.version` is `0.1.0` ([`app.ts`](../packages/domain-api/src/app.ts)). A rule for raising it is
-  **not decided**.
-- Changes have been additive: new paths, new optional fields (`PipelineStage.entity`, `Event.source`, the Data
-  Asset hierarchy fields) and new arrays with a default (`jobs`, `correlationLinks`, `capabilityCategories`).
-  New enum values were also added (`ResourceKind`, `ErrorCode`). Whether a new enum value counts as breaking is
-  **not decided**.
+  **not decided**. How long `/api/v1` is supported once `/api/v2` exists is **not decided**.
 - The web console imports its types from `@beluga-manager/domain-api/schema`. The two images are pinned
-  separately in the chart, so the console keeps fallbacks for fields an older API does not send.
+  separately in the chart, so the console keeps fallbacks for fields an older API does not send. It does not yet
+  tolerate unknown enum values everywhere (see ADR-0010, Consequences).
 
 ### What the gates reject
 
-The repository contract gate, `scripts/ci/check-api-contract-drift.py --all` (run by `make validate`), checks
-**only** the contracts under `contracts/apis/`. Today those are the source-integration mocks `mock-rest` and
-`mock-legacy`. **It does not check the Domain API.** For those contracts it rejects, without a contract version
-increase: a removed operation, response, media type or field; a changed type or `operationId`; a lost `required`
-guarantee; and a newly added response status. A lower version always fails. It does not check request
-compatibility.
-
-The Domain API has no baseline contract and no diff against the previous revision. What fails today:
-
-- [`openapi-document.test.ts`](../packages/domain-api/tests/openapi-document.test.ts): a changed path set or method
-  set, changed documented response codes, and a few specific enum and field assertions.
-- `npm run typecheck` and the tests, when a change breaks a caller or a tested behaviour.
-
-A removed or renamed response field that no test and no caller reads passes these checks.
-
-### Breaking changes and removal
-
-[ADR-0004 D6](adr/0004-hierarchical-data-asset-api.md) is the only recorded rule, and it covers the Data Asset
-API: change `/api/v1` in place and ship the API and the console together; use `/api/v2` if a real external
-consumer appears before the change ships. A platform-wide breaking-change policy, deprecation marking, a support
-window and removal steps are **not decided**.
+- `scripts/ci/check-domain-api-compat.py` (run by `make validate`) compares
+  [`openapi.v1.json`](../packages/domain-api/openapi.v1.json) with the base revision and rejects breaking changes
+  to requests and responses. It cannot see a change of behaviour or meaning behind an unchanged schema, or an
+  undocumented endpoint.
+- [`openapi-snapshot.test.ts`](../packages/domain-api/tests/openapi-snapshot.test.ts) fails when the snapshot is
+  stale. Run `npm run generate:openapi` in `manager/`.
+- [`openapi-document.test.ts`](../packages/domain-api/tests/openapi-document.test.ts) checks the path and method
+  sets, documented response codes, and a few specific enum and field assertions.
+- `scripts/ci/check-api-contract-drift.py --all` checks only the source-integration mock contracts under
+  `contracts/apis/`, not the Domain API.
 
 ### Domain coverage (issue #251)
 
