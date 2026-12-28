@@ -57,7 +57,11 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   when a `VERSIONS.md` pin moves. Verdicts and the API are unchanged; the matrix itself came with #258 (#675).
 - **manager:** small grey text meets the WCAG AA contrast in the light and dark themes, including the service search
   placeholder; the cyan buttons of the query workspace and the sign-in page are darker, also on hover; and graph nodes and SSO links are named by their visible text (#675). Found with axe in a real browser
-  against the live cluster. Reaches the cluster with the next Manager web image pin.
+  against the live cluster. Both Manager images are pinned to the main `2af58bd` build
+  ([run](https://github.com/dasomel/beluga/actions/runs/52245588215)), which also carries `@codemirror/view` 6.44.3 in `web` and
+  one corrected OpenAPI description in `domain-api` (its production dependencies are unchanged). Syncing rolls `manager-domain-api` and `manager-web` once; restoring the previous
+  references (`domain-api` `08eb92b`, `sha256:e06eaa79dbd8194aa7df7c63c00ab4e6444fdd79dbb5258159316d17e7d1d4e0`; `web`
+  `a107bb7`, `sha256:16869a5937a0d07fb80d909181f80b737dcec923b917fca6f65d92b69fcc8189`) rolls them back.
 - **ingest:** the clickstream generator uses `kafka-python-ng` 2.2.3 (was 2.2.2), in the deployed lock and in the demo image
   requirements together.
 - **orch:** refreshed the two dbt hash locks (including `trino` 0.341.0, `duckdb` 2.0.1 in CI and `pyyaml` 6.0.4) and

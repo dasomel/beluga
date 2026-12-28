@@ -52,7 +52,10 @@
   그대로이며 매트릭스 자체는 #258에서 들어왔다(#675).
 - **manager:** 작은 회색 글자가 밝은 테마와 어두운 테마 모두에서 WCAG AA 대비를 만족하고, 서비스 검색 안내 문구도 포함한다. 쿼리 작업 공간과 로그인 화면의 청록색 버튼을 hover까지 더
   어둡게 했으며, 그래프 노드와 SSO 링크의 접근성 이름에 보이는 글자를 넣었다(#675). 라이브 클러스터에 연결한 실제 브라우저에서 axe로
-  찾았다. 다음 Manager 웹 이미지 고정 때 클러스터에 반영된다.
+  찾았다. Manager 이미지 두 개를 main `2af58bd` 빌드([실행](https://github.com/dasomel/beluga/actions/runs/52245588215))로
+  고정했으며, `web`의 `@codemirror/view` 6.44.3과 `domain-api`의 OpenAPI 설명 수정 한 곳도 들어 있다(`domain-api` 운영 의존성은 그대로다). 동기화하면 `manager-domain-api`와 `manager-web`이
+  한 번씩 롤아웃된다. 이전 참조(`domain-api` `08eb92b`, `sha256:e06eaa79dbd8194aa7df7c63c00ab4e6444fdd79dbb5258159316d17e7d1d4e0`,
+  `web` `a107bb7`, `sha256:16869a5937a0d07fb80d909181f80b737dcec923b917fca6f65d92b69fcc8189`)로 되돌리면 롤백된다.
 - **ingest:** 클릭스트림 생성기가 `kafka-python-ng` 2.2.3을 쓴다(이전 2.2.2). 배포되는 잠금 파일과 데모 이미지 요구사항을 함께 바꿨다.
 - **orch:** dbt 해시 잠금 두 개(`trino` 0.341.0, CI의 `duckdb` 2.0.1, `pyyaml` 6.0.4 포함)와 CI의 `pyyaml` 핀을 갱신했다.
   `trino`가 더 이상 `orjson`을 요구하지 않으므로, dbt 이미지 빌드와 dbt CI 잡은 이제 `pip check`가 무엇을 보고하든
