@@ -18,6 +18,11 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   option. A true value now fails the render. Kafka clients authenticate with SCRAM-SHA-512 over TLS; other renders differ
   only in comments.
 
+### Fixed
+
+- Review follow-ups: release evidence `verify` checks `manifest.sizing_report` and reports unparsable chart YAML as an evidence
+  error (#40); the column-lineage tokenizer keeps dollar-quoted content and folds case for ASCII letters only (#88).
+
 ### Added
 
 - Alert on repeated Keycloak login failures (#49). The log collectors count wrong-credential, unknown-user and
@@ -36,6 +41,9 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ### Changed
 
+- **manager:** the API reference now states what evidence backs each version-compatibility row (most rest on the pin
+  only; the Flink adapter was checked live on the pinned 2.3.1, its fixtures are still 1.20.0), and the drift test says what to review
+  when a `VERSIONS.md` pin moves. Verdicts and the API are unchanged; the matrix itself came with #258 (#675).
 - **ingest:** the clickstream generator uses `kafka-python-ng` 2.2.3 (was 2.2.2), in the deployed lock and in the demo image
   requirements together.
 - **orch:** refreshed the two dbt hash locks (including `trino` 0.341.0, `duckdb` 2.0.1 in CI and `pyyaml` 6.0.4) and

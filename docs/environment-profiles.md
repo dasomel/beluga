@@ -224,7 +224,7 @@ The release gate runs it ([`.github/workflows/release.yml:1-8`](../.github/workf
 
 **Not recorded today:** the profile, `BELUGA_PROFILE`, the two feature flags, helm `--set` values,
 `configs/cluster.env`, or a hash of the rendered manifests. The asset inventory is "declared state"
-rendered by helm for a fixed set of combinations (`default`, `48GB+`, `oauth`, `acl`, `external`, `all-enabled`,
+rendered by helm for a fixed set of combinations (`default`, `48GB+`, `acl`, `shop`, `all-enabled`,
 [`generate_platform_asset_inventory.py:30-40`](../scripts/generate_platform_asset_inventory.py#L30-L40)) with each asset tagged by profile
 membership. It therefore covers the 48GB+ bootstrap combination, but it does not record **which** combination a
 release or cluster actually used, nor combinations outside that list (e.g. `lakekeeper.openfga.enabled=false`,

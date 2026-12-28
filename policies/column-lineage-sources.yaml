@@ -34,8 +34,10 @@ datasets:
 # reviewing the statement with
 #   python3 scripts/ci/check-column-lineage-sensitivity.py --print-hashes
 # An entry without a valid hash is invalid; an edited statement (new hash) or an
-# additional unknown statement under the same path/target is not covered and
-# fails as unresolved-unreviewed, and the old entry fails as stale. An entry
+# additional, different unknown statement under the same path/target is not
+# covered and fails as unresolved-unreviewed; an edit leaves the old entry
+# failing as stale. An exact duplicate of a reviewed statement (same normalised
+# text, same path and target) is covered by its entry. An entry
 # matching no unresolved edge fails as stale. An allowlisted edge into a
 # sensitive registry table still fails.
 unresolved_allowlist:

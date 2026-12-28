@@ -15,6 +15,9 @@ spec = importlib.util.spec_from_file_location('column_lineage', SCRIPT)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 FIXTURES = ROOT / 'tests/fixtures/column-lineage'
+lineage_spec = importlib.util.spec_from_file_location('sql_lineage', ROOT / 'scripts/lineage/sql_lineage.py')
+lineage = importlib.util.module_from_spec(lineage_spec)
+lineage_spec.loader.exec_module(lineage)
 
 
 class ColumnLineageTests(unittest.TestCase):
@@ -86,6 +89,23 @@ FROM "Orders" AS a JOIN b ON a."Id" = b.id;''')
 
     def run_cli(self, root, *args):
         return subprocess.run([sys.executable, str(SCRIPT), '--root', str(root), *args], capture_output=True, text=True)
+
+    def test_dollar_quoted_content_is_part_of_the_statement_hash(self):
+        for tag in ('$$', '$body$'):
+            with self.subTest(tag=tag):
+                sql = f'INSERT INTO t SELECT {tag}a ; B -- c{tag} FROM s;'
+                base = lineage.statement_hashes(sql)
+                self.assertEqual(list(base), [1])
+                self.assertIn(f'{tag}a ; B -- c{tag}', lineage.tokens(sql))
+                for edited in ('a ; b -- c', 'a ;  B -- c', 'a ; B -- d'):
+                    self.assertNotEqual(base, lineage.statement_hashes(sql.replace('a ; B -- c', edited)))
+
+    def test_case_folding_is_ascii_only(self):
+        self.assertEqual(lineage.statement_hashes('SELECT K FROM T'), lineage.statement_hashes('select k from t'))
+        for other in ('select \u212a from t', 'select a\u212a from t'):
+            with self.subTest(other=other):
+                self.assertNotEqual(lineage.statement_hashes(other),
+                                    lineage.statement_hashes(other.replace('\u212a', 'k')))
 
     def test_report_missing_tampered_and_sql_drift(self):
         with tempfile.TemporaryDirectory() as directory:

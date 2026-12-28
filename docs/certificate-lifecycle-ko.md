@@ -220,7 +220,7 @@ emptyDir로만 CA를 쓰는 사이드카는 둘 다 탐지하지 못합니다(�
 `CertificateExpiringSoon` 창(7일, `rules/certificates.yml`에서 읽음) 안이면 실패합니다. 모든 프로필이 렌더하는 인증서 4개 중
 하나가 없거나 `tests/52`의 CA 신뢰 검사(CA Secret, ConfigMap 사본, `argocd-cm`, 소비자 시작 시각)가 실패해도 실패합니다.
 2026-12-28부터는 CNPG와 Strimzi 인증서(C4, C5)에도 3.5의 하한을 적용합니다. 데이터를 읽을 수 없으면 실패입니다.
-검사하지 않는 것: k3s, Cilium, CNPG 웹훅 인증서(C6, C7), 엔드포인트가 실제로 제공하는 인증서.
+검사하지 않는 것: k3s·Cilium 인증서, CNPG·cert-manager·MetalLB/FRR-K8s 웹훅 인증서(C6, C7), 엔드포인트가 실제로 제공하는 인증서.
 
 [`tests/test_tls_rejection.py`](../tests/test_tls_rejection.py)(`make validate`, 오프라인)는 127.0.0.1에서 만료, 호스트명
 불일치, 신뢰하지 않는 CA의 인증서를 제공하고 다음 클라이언트가 각각 해당 사유로 거부하는지 확인합니다. 정상 인증서가 양성

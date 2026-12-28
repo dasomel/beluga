@@ -7,8 +7,8 @@ certificate in the CNPG clusters' status and the Strimzi cluster and clients CA 
 must be above the CNPGCertificateExpiringSoon / StrimziCACertificateExpiringSoon floors (all windows are
 read from the vmalert rules, so there is one threshold each), and the CA trust check of tests/52
 (scripts/ops/ca_trust_freshness.py) must pass. Exit 0 pass, 1 a certificate or CA trust finding,
-2 the certificates or a threshold cannot be read. Not covered: k3s and Cilium certificates, the CNPG
-webhook certificate, and what an endpoint actually serves.
+2 the certificates or a threshold cannot be read. Not covered: k3s and Cilium certificates, the
+CNPG, cert-manager and MetalLB/FRR-K8s webhook certificates, and what an endpoint actually serves.
 """
 import base64
 import datetime as dt

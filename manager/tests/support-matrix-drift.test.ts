@@ -25,12 +25,16 @@ test("one matrix entry per service id, no duplicates or strays", async () => {
 
 test.each(SUPPORT_MATRIX.map((entry) => [entry.serviceId, entry] as const))("%s: pinned equals VERSIONS.md", (_id, entry) => {
   const line = rowLine(entry.versionsMd.row);
+  // #675: the pin also counts as tested and supported, so a bump needs a review, not only a new number.
+  const review = `${entry.serviceId}: VERSIONS.md row '${entry.versionsMd.row}' does not match pinned ${entry.pinned}. ` +
+    "Review what the adapter was tested against, then update packages/domain-api/src/compat/supportMatrix.ts " +
+    "and the evidence list in docs/api-reference.md and docs/api-reference-ko.md.";
   if (entry.versionsMd.pattern) {
     const captures = [...line.matchAll(entry.versionsMd.pattern)].map((match) => match[1]);
     expect(captures.length, `pattern ${entry.versionsMd.pattern} in row '${entry.versionsMd.row}'`).toBeGreaterThan(0);
-    for (const captured of captures) expect(captured).toBe(entry.pinned);
+    for (const captured of captures) expect(captured, review).toBe(entry.pinned);
   } else {
-    expect(line.split("|")[2]!.trim()).toBe(entry.pinned);
+    expect(line.split("|")[2]!.trim(), review).toBe(entry.pinned);
   }
 });
 

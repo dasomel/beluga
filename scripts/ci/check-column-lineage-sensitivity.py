@@ -15,7 +15,8 @@ connector-local source datasets). Fails closed when:
 Each allowlist entry is pinned to the exact reviewed statement by `statement_sha256`
 (sha256 of the normalised statement text, see scripts/lineage/sql_lineage.py
 statement_hash); an edited statement, or an additional unknown statement under the
-same path/target, no longer matches. `--print-hashes` lists the hash a reviewer pastes.
+same path/target, no longer matches. An exact duplicate of a reviewed statement
+has the same hash and is covered by its entry. `--print-hashes` lists the hash a reviewer pastes.
 The report must also be fresh (regenerated from the SQL files) and non-empty.
 Offline and static: it proves declared metadata is consistent with the static
 report, not that runtime data is masked. Names are matched exactly.

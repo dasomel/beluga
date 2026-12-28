@@ -165,7 +165,7 @@ def require_lower_case(text, identifiers, label):
 
     A column named like a type keyword written in capitals would also fail (closed).
     """
-    mixed = sorted({word for word in TOKEN.findall(text)
+    mixed = sorted({word for word in (match.group() for match in TOKEN.finditer(text))
                     if word != word.lower() and word.strip("`").lower() in identifiers
                     and not word.startswith(("'", "-", "/"))})
     require(not mixed, f"{label}: identifiers must be lower-case: {mixed}")
@@ -251,7 +251,7 @@ def postgres_columns(definitions, table):
 
 def shop_table(root, table):
     text, parsed = statements(root / SHOP_SCHEMA)
-    words = TOKEN.findall(text)
+    words = [match.group() for match in TOKEN.finditer(text)]
     # \' inside E'...' does not end the literal in PostgreSQL but does for this tokenizer.
     require(not any(a.lower() == "e" and b.startswith("'") for a, b in zip(words, words[1:])),
             f"{SHOP_SCHEMA.name}: unsupported escape string (E'...')")

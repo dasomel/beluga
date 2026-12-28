@@ -211,7 +211,7 @@ CycloneDX SBOM, 라이선스 인벤토리와 선언 상태 플랫폼 자산 인�
 릴리스 게이트가 이를 실행합니다([`.github/workflows/release.yml:1-8`](../.github/workflows/release.yml#L1-L8), `make release-evidence` [`Makefile:133-141`](../Makefile#L133-L141)).
 
 **현재 기록되지 않는 것:** 프로파일, `BELUGA_PROFILE`, 두 기능 플래그, helm `--set` 값, `configs/cluster.env`, 렌더된 매니페스트 해시.
-자산 인벤토리는 helm이 고정된 조합 집합(`default`, `48GB+`, `oauth`, `acl`, `external`, `all-enabled`,
+자산 인벤토리는 helm이 고정된 조합 집합(`default`, `48GB+`, `acl`, `shop`, `all-enabled`,
 [`generate_platform_asset_inventory.py:30-40`](../scripts/generate_platform_asset_inventory.py#L30-L40))으로 렌더한 "선언 상태"이며 각 자산에 프로파일 소속이 표시됩니다.
 따라서 48GB+ 부트스트랩 조합은 포함하지만, 릴리스/클러스터가 **실제로 어느 조합을 썼는지**는 기록하지 않고, 목록 밖 조합(예: `lakekeeper.openfga.enabled=false`,
 `strimzi.listenerTls=true`, `strimzi.opaAuthorizer`, `flink.sqlJobsEnabled=false`)과 env 파생 입력도 기록하지 않습니다.

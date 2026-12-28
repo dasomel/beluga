@@ -256,7 +256,10 @@ def render_sizing(root: Path, report: dict | None = None) -> tuple[str, str]:
     """
     sizing_mod = _load("release_sizing_report", "scripts/generate_sizing_report.py")
     if report is None:
-        rendered, profiles = sizing_mod.render_all(root / "scripts" / "common" / "env.sh", root)
+        try:
+            rendered, profiles = sizing_mod.render_all(root / "scripts" / "common" / "env.sh", root)
+        except sizing_mod._inventory.yaml.YAMLError as exc:
+            raise EvidenceError(f"sizing report: unparsable YAML: {exc}") from exc
         report = sizing_mod.build_report(rendered, profiles)
     return sizing_mod.serialize(report)
 
@@ -494,6 +497,8 @@ def verify(bundle: Path, expect_commit: str | None = None, repo_root: Path = REP
         raise EvidenceError(f"manifest commit {manifest['commit']} != expected {expect_commit}")
     if manifest.get("security_results") != list(SAST_FILES):
         raise EvidenceError(f"manifest security_results must be {list(SAST_FILES)}")
+    if manifest.get("sizing_report") != [SIZING_JSON, SIZING_MD]:
+        raise EvidenceError(f"manifest sizing_report must be {[SIZING_JSON, SIZING_MD]}")
     if manifest.get("contracts") != CONTRACTS:
         raise EvidenceError(f"manifest contracts must be {CONTRACTS!r}")
     sbom_mod = _load("release_generate_sbom", "scripts/release/generate_sbom.py")
