@@ -73,7 +73,7 @@ MDB="manager-db-rw.${NS}.svc.cluster.local"
 KC="keycloak.iam.svc.cluster.local"
 S3="seaweedfs-s3.storage.svc.cluster.local"
 LABELLED_NP=(allow-cluster-dns apisix-egress apisix-ingress-controller-egress
-  manager-domain-api-egress manager-db-egress manager-db-migrate-egress default-deny-all)
+  manager-domain-api-egress manager-db-egress manager-db-migrate-egress cnpg-cert-expiry-egress default-deny-all)
 LABELLED_CNP=(platform-system-kube-apiserver-egress manager-db-kube-apiserver-egress manager-domain-api-github-egress)
 # manager-alert-intake-ingress is added in step 1 only when the Alertmanager portal receiver is on (see there).
 OLDER_NP=(apisix-admin-restrict manager-ingress manager-db-ingress victoria-metrics-ingress victoria-metrics-egress

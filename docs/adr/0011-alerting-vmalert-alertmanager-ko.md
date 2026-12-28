@@ -207,6 +207,11 @@ Alertmanager를 선택했다. ADR-0010이 사용 중이므로 0011을 쓴다.
   발생하고, 컨트롤러가 다운되면 시리즈가 사라진다(`ScrapeTargetDown` 담당). 탈출구: 실측 에피소드 뒤 critical 단계. 증거와 라이브
   재생: [커버리지](../monitoring-alerting-coverage-ko.md#argocd-application-경보-2026-12-21-14). `beluga-platform` 동기화 뒤에만
   적재되며 발생은 검증되지 않았다.
+- **D-ALERT-39 — CNPG·Strimzi 인증서 경보 (2026-12-28, #47).** 이 오퍼레이터들이 발급하는 인증서는 cert-manager 메트릭에 나타나지
+  않는다. CNPG Cluster 두 개의 `get` 권한만 가진 CronJob이 매시간 만료 시각을 VictoriaMetrics에 보내고, 정적 스크레이프 타깃이
+  Strimzi 오퍼레이터의 CA 만료 게이지를 읽는다. warning 네 개: CNPG 5일 미만, Kafka CA 14일 미만, 그리고 각각의 값 누락. 비용: 시간당
+  짧은 파드 하나와 Role 두 개, 실행이 실패하면 `beluga-platform`이 Degraded. 탈출구: `cnpg-cert-expiry.yaml`, 스크레이프 job, 규칙
+  제거. 자세한 내용: [인증서 수명주기](../certificate-lifecycle-ko.md) 3.5. 동기화 전까지는 정적 증거뿐이다.
 
 ## 노드 보호 후속 작업 (#45 / #408)
 

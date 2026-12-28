@@ -145,3 +145,13 @@ no general RBAC inventory checker existed (the Manager checker is Manager-only).
 Live: serving certificate CA/SAN, token webhook auth, pod-to-node reachability,
 and discovery must pass test 31. API proxy fallback would require a new reviewed
 `nodes/proxy` grant; it is deliberately absent. API audit logs remain unconfigured.
+
+## CNPG certificate expiry reader (issue #47, D-ALERT-39, declared state)
+
+ServiceAccount `platform-system/cnpg-cert-expiry` (CronJob of the same name, hourly) is bound to Role
+`cnpg-cert-expiry-reader` in `database` and in `platform-system`: `get clusters.postgresql.cnpg.io`, limited by
+`resourceNames` to `postgres-main` and `manager-db` respectively. No Secret access, no list/watch, no write, no
+ClusterRole. The token is mounted only into the Job pod. Its egress is the Kubernetes API and VictoriaMetrics:8428,
+whose ingress now admits this pod too (VM has no endpoint-level authorization, so it can reach ingest and query paths).
+The release preflight additionally reads, with the operator's own credential, only the `ca.crt` key of the two Strimzi
+`*-ca-cert` Secrets (`kubectl get -o jsonpath`). Source: `gitops/charts/beluga-platform/templates/cnpg-cert-expiry.yaml`.

@@ -398,6 +398,32 @@ spec:
         - protocol: TCP
           port: 5432
 ---
+# Egress (cnpg-cert-expiry CronJob, D-ALERT-39): the push to VictoriaMetrics; its Cluster reads are in the
+# CiliumNetworkPolicy below.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cnpg-cert-expiry-egress
+  namespace: platform-system
+  labels:
+    {{- toYaml $set | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels:
+      app: cnpg-cert-expiry
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: victoria-metrics
+      ports:
+        - protocol: TCP
+          port: {{ .Values.observability.victoriaMetrics.port }}
+---
 # Egress to the Kubernetes API for the platform-system pods that use it, start-up included (D-NP-STREAM-API-1): the
 # APISIX ingress controller (CRD/Endpoints informers, leader lease), manager-domain-api (KUBE_API_URL) and the
 # internal-ca-distribution hook. Same entity rule as cert-manager-kube-apiserver-egress (D-NP-CM-1). VictoriaMetrics
@@ -418,6 +444,7 @@ spec:
         operator: In
         values:
           - apisix-ingress-controller
+          - cnpg-cert-expiry
           - internal-ca-distribution
           - manager-domain-api
   egress:

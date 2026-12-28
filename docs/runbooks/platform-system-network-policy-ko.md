@@ -44,6 +44,7 @@ NetworkPolicy 12개와 CiliumNetworkPolicy 1개가 있었고(이후 ADR-0016의 
 | `victoria-metrics`, `grafana`, `vmalert`, `alertmanager` | 자체 정책으로 이미 양방향 격리(변경 없음) | | VM만(자체 CNP) |
 | 훅 `internal-ca-distribution` (wave -1) | API만(cert-manager CA Secret 읽기, ConfigMap 쓰기) | - | 예 |
 | 훅 `manager-db-migrate` (wave 5) | `manager-db-rw` 5432만 | - | 아니오 |
+| CronJob `cnpg-cert-expiry` (매시, D-ALERT-39) | CNPG `Cluster` 2개 읽기 | VictoriaMetrics 8428 push | 예 |
 
 API 정책이 선택할 수 있도록 `internal-ca-distribution` 훅 파드에 이제 `app: internal-ca-distribution` 라벨이 붙는다.
 
@@ -91,7 +92,8 @@ ApisixUpstream을 해당 파드로 풀어 확인한다.
 | `manager-domain-api-egress` | `app=manager-domain-api` | manager-db 5432; `apisix` 443; `streaming` flink-cluster 8081; 카탈로그 리더, 쿼리 이력, 품질 리더 중 하나가 켜지면 `iam` keycloak 8080; 카탈로그 리더: `lakehouse` lakekeeper 8181; 이력 또는 품질 리더: `analytics` trino 8443 |
 | `manager-db-egress` | `cnpg.io/cluster=manager-db` | 피어 5432/8000; 백업이 켜지면 `storage` seaweedfs 8333 |
 | `manager-db-migrate-egress` | `app=manager-db-migrate` | manager-db 5432 |
-| `platform-system-kube-apiserver-egress` (CNP) | `app in (apisix-ingress-controller, internal-ca-distribution, manager-domain-api)` | `kube-apiserver` 엔티티 6443/443 |
+| `cnpg-cert-expiry-egress` | `app=cnpg-cert-expiry` | `app=victoria-metrics` 8428 |
+| `platform-system-kube-apiserver-egress` (CNP) | `app in (apisix-ingress-controller, cnpg-cert-expiry, internal-ca-distribution, manager-domain-api)` | `kube-apiserver` 엔티티 6443/443 |
 | `manager-db-kube-apiserver-egress` (CNP) | `cnpg.io/cluster=manager-db` | `kube-apiserver` 엔티티 6443/443 |
 | `manager-domain-api-github-egress` (CNP) | `app=manager-domain-api` | Cilium DNS 프록시 경유 DNS; `api.github.com` 443(toFQDNs) |
 | `default-deny-all` | 모든 파드 | 없음(Ingress + Egress) |

@@ -139,3 +139,13 @@ silence 감사 기록이 없다. database/platform-system에는 namespace defaul
 Serving CA/SAN·token webhook 인증·Pod→node 연결성·SD는 테스트 31로 실측해야 한다.
 API proxy 대안은 별도 검토한 `nodes/proxy` 승인이 필요하며 현재 권한에는 없다.
 API 감사 로그는 여전히 미설정이다.
+
+## CNPG 인증서 만료 읽기 신원 (이슈 #47, D-ALERT-39, 선언 상태)
+
+`platform-system/cnpg-cert-expiry` ServiceAccount(같은 이름의 CronJob, 매시)는 `database`와 `platform-system`의
+Role `cnpg-cert-expiry-reader`에 바인딩된다: `resourceNames`로 각각 `postgres-main`, `manager-db`에 한정한
+`get clusters.postgresql.cnpg.io`만 허용한다. Secret 접근·list/watch·쓰기·ClusterRole은 없다. 토큰은 Job 파드에만
+마운트된다. egress는 Kubernetes API와 VictoriaMetrics:8428이며, VM ingress가 이 파드도 받는다(VM은 엔드포인트별
+권한이 없어 수집·조회 경로에 도달할 수 있다). 릴리스 preflight는 실행자 본인의 자격증명으로 Strimzi `*-ca-cert`
+Secret 두 개의 `ca.crt` 키만 추가로 읽는다(`kubectl get -o jsonpath`). 원천:
+`gitops/charts/beluga-platform/templates/cnpg-cert-expiry.yaml`.

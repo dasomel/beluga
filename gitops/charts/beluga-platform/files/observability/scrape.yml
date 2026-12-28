@@ -27,6 +27,15 @@ scrape_configs:
           - "cert-manager.cert-manager.svc.cluster.local:9402"
           - "cert-manager-cainjector.cert-manager.svc.cluster.local:9402"
           - "cert-manager-webhook.cert-manager.svc.cluster.local:9402"
+  # D-ALERT-39 (#47): only the CA expiry gauge of the Strimzi cluster operator. A static Service target
+  # (beluga-data Service/strimzi-operator-metrics), so no pod discovery RBAC in streaming.
+  - job_name: strimzi-operator
+    static_configs:
+      - targets: ["strimzi-operator-metrics.streaming.svc.cluster.local:8080"]
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        action: keep
+        regex: 'strimzi_certificate_expiration_timestamp_ms'
   - job_name: opa
     static_configs:
       - targets: ["opa.iam.svc.cluster.local:8181"]

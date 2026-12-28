@@ -230,6 +230,12 @@ and Alertmanager over Grafana-managed evaluation. ADR-0010 is occupied; use 0011
   removes the series (left to `ScrapeTargetDown`). Escape: a critical tier after measured episodes. Evidence and the
   live replay: [coverage](../monitoring-alerting-coverage.md#argocd-application-alerts-2026-12-21-14); loaded only after
   the `beluga-platform` sync, firing not verified.
+- **D-ALERT-39 — CNPG and Strimzi certificate alerts (2026-12-28, #47).** cert-manager metrics do not show the certificates
+  these operators issue. An hourly CronJob with `get` on the two CNPG Clusters pushes their expiries to VictoriaMetrics, and a
+  static scrape target reads the Strimzi operator's CA expiry gauge. Four warnings: under 5 days (CNPG) or 14 days (Kafka CAs), and
+  a missing reading for each. Cost: one short pod an hour, two Roles, and a failed run marks `beluga-platform` Degraded. Escape:
+  remove `cnpg-cert-expiry.yaml`, the scrape job and the rules. Details: [certificate lifecycle](../certificate-lifecycle.md) 3.5.
+  Static evidence only until the sync.
 
 ## Node safeguards follow-up (#45 / #408)
 

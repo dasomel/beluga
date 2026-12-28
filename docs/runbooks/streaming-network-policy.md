@@ -88,6 +88,7 @@ start).
 | `flink-cluster` | -> itself 8081/6121-6125, the SCRAM TLS port (the SQL as rendered, D-KTLS-5a/5b; 9092 only with `strimzi.scramTlsListener.enabled=false`), `lakehouse` `app=lakekeeper` 8181, `storage` `app=seaweedfs` S3 port, `iam` `app=keycloak` 8080; Kubernetes API | `flink-cluster-egress`, `flink-cluster-kube-apiserver-egress` | JM/TM RPC, Kafka sources, Iceberg catalog and data, HA storage and checkpoints, catalog token, native resource manager and Kubernetes HA |
 | `flink-sql-submit` | -> JobManager 8081, Lakekeeper 8181, S3, Keycloak 8080 | `flink-sql-submit-egress` | jobs/overview and submission, warehouse check, catalog planning |
 | Flink operator | -> JobManager 8081; Kubernetes API | `flink-operator-egress`, `flink-operator-kube-apiserver-egress` | session cluster observation, FlinkDeployment reconcile |
+| Strimzi cluster operator | <- `platform-system` VictoriaMetrics 8080 | `strimzi-operator-metrics-ingress` | CA expiry gauge scrape (D-ALERT-39, Service `strimzi-operator-metrics`) |
 
 The Keycloak rules exist only with `lakekeeper.openfga.enabled` (on in every shipped profile).
 

@@ -84,6 +84,7 @@ Keycloak, JobManager 8081, S3: 마지막 동기화 때 실행), 게이트웨이�
 | `flink-cluster` | → 자기 자신 8081/6121-6125, SCRAM TLS 포트(렌더된 SQL, D-KTLS-5a/5b; 9092는 `strimzi.scramTlsListener.enabled=false`일 때만), `lakehouse` `app=lakekeeper` 8181, `storage` `app=seaweedfs` S3 포트, `iam` `app=keycloak` 8080; Kubernetes API | `flink-cluster-egress`, `flink-cluster-kube-apiserver-egress` | JM/TM RPC, Kafka 소스, Iceberg 카탈로그·데이터, HA 저장소·체크포인트, 카탈로그 토큰, 네이티브 리소스 매니저·Kubernetes HA |
 | `flink-sql-submit` | → JobManager 8081, Lakekeeper 8181, S3, Keycloak 8080 | `flink-sql-submit-egress` | jobs/overview·제출, 웨어하우스 확인, 카탈로그 플래닝 |
 | Flink 오퍼레이터 | → JobManager 8081; Kubernetes API | `flink-operator-egress`, `flink-operator-kube-apiserver-egress` | 세션 클러스터 관측, FlinkDeployment 리컨실 |
+| Strimzi 클러스터 오퍼레이터 | ← `platform-system` VictoriaMetrics 8080 | `strimzi-operator-metrics-ingress` | CA 만료 게이지 수집(D-ALERT-39, Service `strimzi-operator-metrics`) |
 
 Keycloak 규칙은 `lakekeeper.openfga.enabled`일 때만 있다(배포 프로파일 전부 켜짐).
 

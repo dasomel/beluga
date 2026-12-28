@@ -146,7 +146,8 @@ log_info "[TEST 42] streaming default-deny NetworkPolicy enforcement..."
 log_info "1. Policies deployed..."
 for np in default-deny-all allow-cluster-dns kafka-ingress kafka-egress strimzi-operator-egress \
   kafka-entity-operator-egress debezium-connect-ingress debezium-connect-egress debezium-register-shop-egress \
-  clickstream-gen-egress flink-cluster-ingress flink-cluster-egress flink-sql-submit-egress flink-operator-egress; do
+  clickstream-gen-egress flink-cluster-ingress flink-cluster-egress flink-sql-submit-egress flink-operator-egress \
+  strimzi-operator-metrics-ingress; do
   if ! kubectl -n "${NS}" get networkpolicy "${np}" >/dev/null 2>&1; then
     log_error "NetworkPolicy ${NS}/${np} not found"
     exit 1

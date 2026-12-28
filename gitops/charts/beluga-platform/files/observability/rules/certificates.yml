@@ -85,3 +85,48 @@ groups:
       summary: '{{ $labels.namespace }}/{{ $labels.pod }} started before its current TLS certificate was issued'
       description: 'Container {{ $labels.container }} loads its certificate only at start-up and may still serve the previous one until that expires. Restart the owning Deployment (kubectl -n {{ $labels.namespace }} rollout restart deployment/openldap), then check the served notBefore.'
       runbook_url: https://github.com/dasomel/beluga/blob/main/docs/certificate-lifecycle.md
+  # D-ALERT-39 (#47): certificates cert-manager does not manage. Each floor is BELOW the upstream renewal
+  # threshold, so a working renewal never fires it (sources: CloudNativePG v1.30.2 operator configuration,
+  # CERTIFICATE_DURATION 90d and EXPIRING_CHECK_THRESHOLD 7d; Strimzi 1.3.1 CertificateAuthority,
+  # validityDays 365 and renewalDays 30; neither is overridden in this repository).
+  # CNPG: the value is pushed hourly by CronJob platform-system/cnpg-cert-expiry, so the rules look back 3h.
+  # Floor 5d: the operator renews with 7d left. A failed renewal is reported 2 days late; 5 days remain.
+  - alert: CNPGCertificateExpiringSoon
+    expr: last_over_time(beluga_cnpg_certificate_not_after_timestamp_seconds{job="cnpg-cert-expiry"}[3h]) - time() < 432000
+    for: 30m
+    labels:
+      severity: warning
+    annotations:
+      summary: CNPG certificate {{ $labels.certificate }} of {{ $labels.namespace }}/{{ $labels.cluster }} expires in under 5 days
+      description: notAfter is {{ $value }}s away (<5d); the operator renews with 7 days left, so renewal has failed. Check the cloudnative-pg operator logs and kubectl -n {{ $labels.namespace }} get cluster {{ $labels.cluster }} -o jsonpath='{.status.certificates.expirations}'.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/certificate-lifecycle.md
+  # A broken CronJob would otherwise be silent: no push for 3h, then `for` 90m (longer than the first hourly
+  # run of a new install). One absent_over_time() per Cluster; the script pushes all or nothing.
+  - alert: CNPGCertificateExpiryStale
+    expr: absent_over_time(beluga_cnpg_certificate_not_after_timestamp_seconds{job="cnpg-cert-expiry",namespace="database",cluster="postgres-main"}[3h]) or absent_over_time(beluga_cnpg_certificate_not_after_timestamp_seconds{job="cnpg-cert-expiry",namespace="platform-system",cluster="manager-db"}[3h])
+    for: 90m
+    labels:
+      severity: warning
+    annotations:
+      summary: No certificate expiry reading for CNPG cluster {{ $labels.namespace }}/{{ $labels.cluster }}
+      description: Nothing was pushed for over 3h, so the expiry of this cluster's certificates is not watched. Check the Jobs of CronJob platform-system/cnpg-cert-expiry and their logs.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/certificate-lifecycle.md
+  # Floor 14d: Strimzi renews a CA from 30d before expiry. A failed renewal is reported 16 days late; 14 days remain.
+  - alert: StrimziCACertificateExpiringSoon
+    expr: strimzi_certificate_expiration_timestamp_ms{job="strimzi-operator",cluster="beluga-kafka",type=~"cluster-ca|client-ca"} / 1000 - time() < 1209600
+    for: 30m
+    labels:
+      severity: warning
+    annotations:
+      summary: Kafka {{ $labels.type }} of {{ $labels.cluster }} expires in under 14 days
+      description: notAfter is {{ $value }}s away (<14d); Strimzi renews from 30 days before, so renewal has not happened. Check the strimzi-cluster-operator logs and the Kafka beluga-kafka status in namespace streaming.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/certificate-lifecycle.md
+  - alert: StrimziCACertificateMetricsMissing
+    expr: absent(strimzi_certificate_expiration_timestamp_ms{job="strimzi-operator",cluster="beluga-kafka",type="cluster-ca"}) or absent(strimzi_certificate_expiration_timestamp_ms{job="strimzi-operator",cluster="beluga-kafka",type="client-ca"})
+    for: 30m
+    labels:
+      severity: warning
+    annotations:
+      summary: Kafka {{ $labels.type }} expiry is not reported
+      description: The Strimzi cluster operator has not exported this CA expiry for 30m, so it is not watched. Check the operator pod, up{job="strimzi-operator"} and NetworkPolicy strimzi-operator-metrics-ingress.
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/certificate-lifecycle.md

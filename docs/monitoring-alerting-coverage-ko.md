@@ -443,7 +443,7 @@ Date를 읽고 미래 heartbeat/시차를 거부해야 한다. 별도 승인된 
 | Trino | 코디네이터 사용 불가. 큐 대기/실패 쿼리 비율(포화) | Trino JMX/메트릭: **미검증**, 확인 | warning |
 | 오브젝트 스토리지 | 볼륨 용량(PVC는 5Gi), S3 엔드포인트 가용성 | kube-prometheus-stack의 kubelet 볼륨 통계(확인), blackbox 프로브 | 사용률이 높으면 critical |
 | 인증/ID | Keycloak/OpenLDAP 다운, 로그인 프로브 실패 | blackbox/synthetic 프로브(tests 06/07/10 로직 재사용) | critical |
-| 인증서 | Ready 아님(`CertificateNotReady`), 갱신 지연(`CertificateRenewalOverdue`), 만료 7일 미만(`CertificateExpiringSoon`, D-ALERT-35) | 포트 9402의 cert-manager 컨트롤러 [S7]: `certmanager_certificate_ready_status`, `certmanager_certificate_renewal_timestamp_seconds`, `certmanager_certificate_not_after_timestamp_seconds`(2026-12-08 라이브 실측; [인증서 수명주기 3.1](certificate-lifecycle-ko.md#31-인증서-알림-d-alert-35-2026-12-08)) | warning(Ready 아님 15m, 지연 1h) / critical(7일 미만) |
+| 인증서 | Ready 아님(`CertificateNotReady`), 갱신 지연(`CertificateRenewalOverdue`), 만료 7일 미만(`CertificateExpiringSoon`, D-ALERT-35); CNPG와 Kafka CA 인증서(D-ALERT-39, [인증서 수명주기](certificate-lifecycle-ko.md) 3.5) | 포트 9402의 cert-manager 컨트롤러 [S7]: `certmanager_certificate_ready_status`, `certmanager_certificate_renewal_timestamp_seconds`, `certmanager_certificate_not_after_timestamp_seconds`(2026-12-08 라이브 실측; [인증서 수명주기 3.1](certificate-lifecycle-ko.md#31-인증서-알림-d-alert-35-2026-12-08)) | warning(Ready 아님 15m, 지연 1h) / critical(7일 미만) |
 | 플랫폼 | 파드 재시작 비율, 노드 메모리/디스크 압박, 허용 중단 0인 PDB | 스택의 kube-state-metrics / node-exporter(확인) | warning |
 
 ### 4.3 심각도와 대응 목표 (선택지, **Owner decision**)

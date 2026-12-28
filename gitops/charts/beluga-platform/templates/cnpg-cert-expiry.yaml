@@ -1,0 +1,112 @@
+{{- if .Values.observability.enabled }}
+# D-ALERT-39 (#47): CNPG certificate expiry is only in Cluster.status.certificates.expirations (neither the
+# instance exporter nor the operator exports it, and there is no kube-state-metrics), so an hourly CronJob reads
+# the two Clusters and pushes a gauge to VictoriaMetrics (files/cnpg-cert-expiry/push.py; alerts in
+# files/observability/rules/certificates.yml). Read access is `get` on the two named Clusters: no Secret, no
+# ClusterRole. Cost: one short pod per hour and a push path into VictoriaMetrics' open ingestion endpoint;
+# a failed run pushes nothing (CNPGCertificateExpiryStale) and, after a first success,
+# leaves beluga-platform Degraded until the next successful run (ArgoCDAppUnhealthy after 15m). Escape hatch: delete this file and the two
+# CNPG rules (git revert).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cnpg-cert-expiry
+  namespace: platform-system
+data:
+  push.py: |
+{{ .Files.Get "files/cnpg-cert-expiry/push.py" | indent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cnpg-cert-expiry
+  namespace: platform-system
+automountServiceAccountToken: false
+{{- range $target := list (dict "namespace" "database" "cluster" "postgres-main") (dict "namespace" "platform-system" "cluster" "manager-db") }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cnpg-cert-expiry-reader
+  namespace: {{ $target.namespace }}
+rules:
+  - apiGroups: ["postgresql.cnpg.io"]
+    resources: ["clusters"]
+    resourceNames: [{{ $target.cluster | quote }}]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cnpg-cert-expiry-reader
+  namespace: {{ $target.namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: cnpg-cert-expiry
+    namespace: platform-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: cnpg-cert-expiry-reader
+{{- end }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cnpg-cert-expiry
+  namespace: platform-system
+spec:
+  schedule: "17 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 180
+      template:
+        metadata:
+          labels:
+            # Selected by platform-system-kube-apiserver-egress and cnpg-cert-expiry-egress.
+            app: cnpg-cert-expiry
+        spec:
+          restartPolicy: Never
+          serviceAccountName: cnpg-cert-expiry
+          automountServiceAccountToken: true
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: push
+              image: python:3.14.10-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604
+              command: ["python3", "-B", "/opt/cnpg-cert-expiry/push.py"]
+              env:
+                - name: VM_URL
+                  value: "http://victoria-metrics.platform-system.svc.cluster.local:{{ .Values.observability.victoriaMetrics.port }}/api/v1/import/prometheus"
+              # D-ES-4 (#403): 실측 없음: 작은 API 응답과 stdout만 쓰는 단발 Job; 쓰기 계층/stdout 256Mi 예산.
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                  ephemeral-storage: 16Mi
+                limits:
+                  cpu: 200m
+                  memory: 128Mi
+                  ephemeral-storage: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: script
+                  mountPath: /opt/cnpg-cert-expiry
+                  readOnly: true
+          volumes:
+            - name: script
+              configMap:
+                name: cnpg-cert-expiry
+{{- end }}

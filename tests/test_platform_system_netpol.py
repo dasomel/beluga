@@ -94,9 +94,11 @@ EXPECTED_NP = {
         rule(pod(MANAGER_DB), 5432, 8000), rule(app("seaweedfs", "storage"), 8333)]},
     "manager-db-migrate-egress": {"podSelector": {"matchLabels": {"app": "manager-db-migrate"}},
                                   "policyTypes": ["Egress"], "egress": [rule(pod(MANAGER_DB), 5432)]},
+    "cnpg-cert-expiry-egress": {"podSelector": {"matchLabels": {"app": "cnpg-cert-expiry"}},
+                                "policyTypes": ["Egress"], "egress": [rule(app("victoria-metrics"), 8428)]},
     "default-deny-all": {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]},
 }
-API_USERS = ["apisix-ingress-controller", "internal-ca-distribution", "manager-domain-api"]
+API_USERS = ["apisix-ingress-controller", "cnpg-cert-expiry", "internal-ca-distribution", "manager-domain-api"]
 EXPECTED_CNP = {
     "platform-system-kube-apiserver-egress": {
         "endpointSelector": {"matchExpressions": [{"key": "app", "operator": "In", "values": API_USERS}]},
@@ -328,7 +330,8 @@ class PlatformSystemNetpolRender(unittest.TestCase):
                     "apisix-ingress-controller": "apisix-ingress-controller", "manager-domain-api": "manager-domain-api",
                     "manager-web": "manager-web", "victoria-metrics": "victoria-metrics", "grafana": "grafana",
                     "vmalert": "vmalert", "alertmanager": "alertmanager", "victoria-logs": "victoria-logs",
-                    "internal-ca-distribution": "internal-ca-distribution", "manager-db-migrate": "manager-db-migrate"}
+                    "internal-ca-distribution": "internal-ca-distribution", "manager-db-migrate": "manager-db-migrate",
+                    "cnpg-cert-expiry": "cnpg-cert-expiry"}
         for label, docs in self.platform.items():
             with self.subTest(profile=label):
                 workloads = {d["metadata"]["name"]: d for d in docs
@@ -351,8 +354,8 @@ class PlatformSystemNetpolRender(unittest.TestCase):
                         self.assertIn(name, api_users, f"{name} gets API egress but uses no API credential")
                 # Pods with an API credential: the three in the CNP, VictoriaMetrics (its own entity CNP, which the
                 # alerting network contract pins) and manager-domain-api (projected kube-api volume).
-                self.assertEqual(api_users, {"apisix-ingress-controller", "internal-ca-distribution",
-                                             "manager-domain-api", "victoria-metrics"})
+                self.assertEqual(api_users, {"apisix-ingress-controller", "cnpg-cert-expiry",
+                                             "internal-ca-distribution", "manager-domain-api", "victoria-metrics"})
                 for name in api_users - {"victoria-metrics"}:
                     tpl_labels = pod_template(workloads[name])["metadata"]["labels"]
                     self.assertTrue(selects(api_cnp["endpointSelector"], tpl_labels), f"{name}: no API egress")

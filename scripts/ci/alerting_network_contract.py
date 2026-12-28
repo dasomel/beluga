@@ -156,7 +156,8 @@ ARGOCD_SPECS = {**ARGOCD_ENTITY_SPECS, **ARGOCD_FQDN_SPECS}
 # internal-ca-distribution hook, and the manager-db instance pods, reach only the API server entity; manager-domain-api
 # alone reaches api.github.com through the DNS proxy. VictoriaMetrics keeps CNP_NAME. Cost: a policy edit needs this
 # contract updated; escape hatch: platformSystem.ciliumPolicies=false or revert the platform-system default-deny.
-PLATFORM_SYSTEM_API_USERS = ['apisix-ingress-controller', 'internal-ca-distribution', 'manager-domain-api']
+PLATFORM_SYSTEM_API_USERS = ['apisix-ingress-controller', 'cnpg-cert-expiry', 'internal-ca-distribution',
+                             'manager-domain-api']
 PLATFORM_SYSTEM_ENTITY_SPECS = {
     'platform-system-kube-apiserver-egress': {
         'endpointSelector': {'matchExpressions': [{'key': 'app', 'operator': 'In',
@@ -298,6 +299,7 @@ def validate_network(docs, cilium_enabled=True):
         ('victoria-metrics', 'vmalert', 8880),
         ('vmalert', 'alertmanager', 9093),
         ('victoria-metrics', 'grafana', 3000),
+        ('cnpg-cert-expiry', 'victoria-metrics', 8428),  # D-ALERT-39
     ]
     for source, target, port in paths:
         for name, direction, key, app, selected in (

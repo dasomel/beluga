@@ -11,6 +11,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- cert-manager가 관리하지 않는 인증서의 만료 알림(#47, D-ALERT-39). 매시간 CronJob이 `postgres-main`과 `manager-db`의 CNPG 인증서
+  만료 시각을 VictoriaMetrics에 보내고(이 두 Cluster의 `get` 권한만), Strimzi 오퍼레이터의 CA 만료 메트릭을 수집한다. warning 알림
+  4개가 하한(CNPG 5일, Kafka CA 14일)과 값 누락을 다룬다. 릴리스 사전 점검도 같은 인증서를 검사한다.
+
 ### Changed
 
 - **ingest:** 클릭스트림 생성기가 `kafka-python-ng` 2.2.3을 쓴다(이전 2.2.2). 배포되는 잠금 파일과 데모 이미지 요구사항을 함께 바꿨다.

@@ -128,6 +128,7 @@ log directory reached 10.9GB (issue #401), not 4KiB.
 | `Job/iam/openldap-init` | — | openldap-init=16Mi/256Mi | not sampled |
 | `Job/lakehouse/lakekeeper-bootstrap` | tmp=64Mi | bootstrap=16Mi/256Mi | not sampled |
 | `Job/lakehouse/lakekeeper-migrate` | — | migrate=16Mi/256Mi | not sampled |
+| `CronJob/platform-system/cnpg-cert-expiry` | — | push=16Mi/256Mi | not sampled |
 | `Job/platform-system/internal-ca-distribution` | — | distribute=16Mi/256Mi | not sampled |
 | `Job/platform-system/manager-db-migrate` | tmp=64Mi | migrate=16Mi/256Mi | not sampled |
 | `Job/storage/postgres-backup-bucket` | tmp=64Mi | create-bucket=16Mi/256Mi | not sampled |

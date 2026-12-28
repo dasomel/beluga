@@ -395,6 +395,10 @@ spec:
         - podSelector:
             matchLabels:
               app: vmalert
+        # D-ALERT-39 (#47): the hourly CNPG certificate expiry push (/api/v1/import/prometheus).
+        - podSelector:
+            matchLabels:
+              app: cnpg-cert-expiry
       ports:
         - protocol: TCP
           port: {{ $vm.port }}
@@ -454,6 +458,17 @@ spec:
       ports:
         - protocol: TCP
           port: 8181
+    # D-ALERT-39 (#47): Strimzi cluster operator CA expiry gauge.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: streaming
+          podSelector:
+            matchLabels:
+              strimzi.io/kind: cluster-operator
+      ports:
+        - protocol: TCP
+          port: 8080
     - to:
         - podSelector:
             matchLabels:
