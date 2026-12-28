@@ -852,7 +852,8 @@ class BundleTests(Fixture):
         self.assertLessEqual({"cert-manager/beluga-internal-ca", "streaming/beluga-kafka-cluster-ca",
                               "database/postgres-main-server", "kube-system/k3s-serving",
                               "kube-system/hubble-server-certs", "cnpg-system/barman-cloud-client",
-                              "cert-manager/cert-manager-webhook-ca", "metallb-system/metallb-webhook-cert"}, names)
+                              "cert-manager/cert-manager-webhook-ca", "metallb-system/metallb-webhook-cert",
+                              "metallb-system/frr-k8s-webhook-server-cert"}, names)
         by_name = {row["certificate"]: row for row in rows}
         for name in ("cert-manager/beluga-internal-ca", "cnpg-system/barman-cloud-client"):
             self.assertTrue(by_name[name]["sans"].startswith("none (CN only, no SAN: "), by_name[name]["sans"])

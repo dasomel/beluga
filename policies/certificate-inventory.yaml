@@ -56,7 +56,7 @@ declared:
     declared_by: Kafka/streaming/beluga-kafka
     issuer: "Strimzi Cluster Operator (self-signed)"
     sans: operator-managed
-    lifetime_renewal: "Strimzi defaults (clusterCa validity and renewal are not set in this repository); renewed by the Cluster Operator"
+    lifetime_renewal: "Strimzi defaults (clusterCa validity and renewal are not set in this repository): 365 days, renewed by the Cluster Operator 30 days before expiry"
     consumers:
       - "Kafka brokers (broker certificates signed by this CA)"
       - "TLS clients that mount Secret streaming/beluga-kafka-cluster-ca-cert (ca.crt)"
@@ -68,7 +68,7 @@ declared:
     declared_by: Kafka/streaming/beluga-kafka
     issuer: "Strimzi Cluster Operator (self-signed)"
     sans: operator-managed
-    lifetime_renewal: "Strimzi defaults (clientsCa validity and renewal are not set in this repository); renewed by the Cluster Operator"
+    lifetime_renewal: "Strimzi defaults (clientsCa validity and renewal are not set in this repository): 365 days, renewed by the Cluster Operator 30 days before expiry"
     consumers:
       - "Kafka brokers (client-certificate trust); the declared KafkaUsers authenticate with SCRAM, not certificates"
     expiry_source: "Secret streaming/beluga-kafka-clients-ca-cert ca.crt (openssl x509 -enddate)"
@@ -242,6 +242,17 @@ declared:
     consumers:
       - "Kubernetes API server (MetalLB admission and CRD conversion webhooks)"
     expiry_source: "Secret metallb-system/metallb-webhook-cert ca.crt and tls.crt (openssl x509 -enddate)"
+  - certificate: metallb-system/frr-k8s-webhook-server-cert
+    class: C7
+    owner: Platform owner
+    purpose: "CA and serving certificate of the FRR-K8s admission webhook, which the MetalLB chart installs (metallb mode only)"
+    issuer: "metallb-frr-k8s-statuscleaner cert rotator (self-signed CA in the same Secret)"
+    sans:
+      - frr-k8s-webhook-service.metallb-system.svc
+    lifetime_renewal: "cert-controller 0.16.0 defaults: CA 10 years, serving certificate 1 year, renewed within 90 days of expiry by a check every 12 hours"
+    consumers:
+      - "Kubernetes API server (FRR-K8s validating webhook)"
+    expiry_source: "Secret metallb-system/frr-k8s-webhook-server-cert ca.crt and tls.crt (openssl x509 -enddate)"
   # Barman Cloud plugin: cert-manager Certificates of the plugin release manifest (v0.16.0, applied by
   # scripts/common/barman-cloud-plugin.sh, not rendered by the charts). Re-read on a plugin version change.
   - certificate: cnpg-system/barman-cloud-server
