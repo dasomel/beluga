@@ -69,4 +69,4 @@
 | 컴포넌트 | 버전 | 이미지 / 패키지 | 라이선스 | 비고 |
 |----------|------|-----------------|----------|------|
 | Python | 3.14.10-slim | `python:3.14.10-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604` | PSF License 2.0 | 데모 생성기 기본 — gitops 매니페스트(keycloak-*, internal-ca-distribution, clickstream-gen 등)와 demo/clickstream-gen/Dockerfile, images/dbt/Dockerfile 전부 3.14.10-slim 사용(#757: 3.12-slim에서 승급, D4 쿨링 통과한 3.14.10 패치 태그로 고정 — 3.14-slim은 2026-12-19에 3.14.11로 이동해 14일 미충족). 2026-12-22 레지스트리 인덱스로 amd64+arm64 확인. 런타임 pylock(clickstream·shop)은 3.14 기준으로 재생성(psycopg2-binary 2.9.13: 3.14 wheel 보유 첫 계열). 이미지 열은 gitops 매니페스트용이고(#640 이후 데모 Dockerfile도 같은 digest), Dockerfile 베이스 고정은 `demo/clickstream-gen/Dockerfile FROM python:3.14.10-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604` (D-UPS-16; Beluga dbt 베이스는 그 행) |
-| kafka-python-ng | 2.2.2 | pip | Apache-2.0 | 합성 클릭스트림 생성기 |
+| kafka-python-ng | 2.2.3 | pip | Apache-2.0 | 합성 클릭스트림 생성기 |

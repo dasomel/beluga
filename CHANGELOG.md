@@ -11,6 +11,11 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 ## [Unreleased]
 
+### Changed
+
+- **ingest:** the clickstream generator uses `kafka-python-ng` 2.2.3 (was 2.2.2), in the deployed lock and in the demo image
+  requirements together.
+
 ## [0.3.0] - 2026-12-28
 
 This release refreshes every deployed component, including k3s (v1.36.7+k3s1), replaces the gateway data store (#757), and
