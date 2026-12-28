@@ -29,7 +29,7 @@
   검증했으며 실제 API로는 검증하지 않았다(#78).
 - Keycloak 로그인 실패 반복 알림(#49). 로그 수집기가 Keycloak 로그의 사본에서 틀린 자격증명, 없는 사용자, 임시 잠금
   `LOGIN_ERROR` 이벤트를 세고(저장되는 로그는 그대로), 10분에 10건 이상이면 `KeycloakLoginFailures`(warning)가
-  울린다. 가동 15분 미만인 수집기는 제외한다. 권한과 네트워크 정책 추가는 없다. 라이브 검증 전이다.
+  울린다. 가동 15분 미만인 수집기는 제외한다. 권한과 네트워크 정책 추가는 없다. 2026-12-28 라이브로 확인했다.
 - cert-manager가 관리하지 않는 인증서의 만료 알림(#47, D-ALERT-39). 매시간 CronJob이 `postgres-main`과 `manager-db`의 CNPG 인증서
   만료 시각을 VictoriaMetrics에 보내고(이 두 Cluster의 `get` 권한만), Strimzi 오퍼레이터의 CA 만료 메트릭을 수집한다. warning 알림
   4개가 하한(CNPG 5일, Kafka CA 14일)과 값 누락을 다룬다. 릴리스 사전 점검도 같은 인증서를 검사한다.

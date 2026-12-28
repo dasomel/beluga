@@ -10,7 +10,7 @@ Refs issue [#35](https://github.com/dasomel/beluga/issues/35) ("Enforce immutabl
 > **not verified live**. External facts cite [Sources](#sources) (accessed 2026-10-07); where no official recommendation was found it says so.
 > Retention periods are **owner decisions**: none is invented here.
 >
-> **Update 2026-12-27 ([ADR-0016](adr/0016-central-audit-log-store.md)):** this repository now deploys a central log store (VictoriaLogs, 90 days) for four sources: OPA decision logs, APISIX access log, Lakekeeper audit events and Keycloak (2.4). Declared; **not verified live**. It has **no separate failure domain and no Object Lock** (D2, D3): a cluster administrator can change or delete the records. It is not tamper-resistant and not immutable audit evidence.
+> **Update 2026-12-27 ([ADR-0016](adr/0016-central-audit-log-store.md)):** this repository now deploys a central log store (VictoriaLogs, 90 days) for four sources: OPA decision logs, APISIX access log, Lakekeeper audit events and Keycloak (2.4). Checked live with `tests/55` on 2026-12-28; the 90-day expiry has not been observed. It has **no separate failure domain and no Object Lock** (D2, D3): a cluster administrator can change or delete the records. It is not tamper-resistant and not immutable audit evidence.
 
 Related: [`docs/privileged-access-logging.md`](privileged-access-logging.md) (what is recorded, issue #44), [`docs/time-synchronization.md`](time-synchronization.md) (timestamps, issue #45),
 [`docs/encryption-at-rest.md`](encryption-at-rest.md) (keys, issue #16), [`docs/data-lifecycle-policy.md`](data-lifecycle-policy.md) (Object Lock mechanics for the backup bucket, D10),
@@ -37,7 +37,7 @@ coverage of authentication, authorization, gateway administration, data-access d
 | Same storage system as lakehouse data | The backup bucket and `beluga-lake` are served by one SeaweedFS StatefulSet with one 5Gi PVC; identity `lakekeeper-service` has `Admin` only on `beluga-lake` | [`01-seaweedfs.yaml:15-36`](../gitops/charts/beluga-data/templates/01-seaweedfs.yaml#L15-L36), [`:185-191`](../gitops/charts/beluga-data/templates/01-seaweedfs.yaml#L185-L191) |
 | Object Lock | Not configured. A repository document states that Object Lock enforcement in SeaweedFS was unverified for the version it names (3.86, while `VERSIONS.md` lists 4.41) | [`configuration-sources.md:47`](configuration-sources.md#L47), [`VERSIONS.md:32`](../VERSIONS.md#L32) |
 | Audit sources | Corrected 2026-12-24: Keycloak realm `beluga` stores user and admin events, and OPA decision logs, Lakekeeper audit events and the gateway access log go to container stdout (2.4). No audit records are produced for Kubernetes API, PostgreSQL, ArgoCD or LDAP (see issue #44 document) | [`opa.yaml:10-11`](../gitops/charts/beluga-platform/templates/opa.yaml#L10-L11) |
-| Log store | VictoriaLogs for the four sources of 2.4, 90 days (ADR-0016, 2026-12-27; declared, not verified live). Before that: none | [`log-store.yaml`](../gitops/charts/beluga-platform/templates/log-store.yaml) |
+| Log store | VictoriaLogs for the four sources of 2.4, 90 days (ADR-0016, 2026-12-27; checked live with `tests/55` on 2026-12-28, the 90-day expiry not observed). Before that: none | [`log-store.yaml`](../gitops/charts/beluga-platform/templates/log-store.yaml) |
 | Evidence-map rows | C10 (logging and audit trail), C17 (incident response), C19 (release readiness gated on control evidence) are `gap`; C14 (release evidence) is `partial` (the map notes the bundle is built by the release workflow with build provenance, but there is no security-control section and no gate on control status) | [`security-control-evidence-map.md`](security-control-evidence-map.md) |
 
 ### 2.2 Live state (measured 2026-10-07)
@@ -67,7 +67,7 @@ coverage of authentication, authorization, gateway administration, data-access d
 
 ArgoCD `role:admin`, which includes pod logs, is mapped to Keycloak `admins` (not verified live; [issue #44 document](privileged-access-logging.md) 2.1.2).
 
-**Node log rotation is not a retention policy.** It deletes by size, its settings are not managed by this repository, and a replaced pod takes its node log with it. Since ADR-0016 (2026-12-27) OPA decision logs, the APISIX stdout access log, Lakekeeper audit lines and the Keycloak server log are copied to VictoriaLogs for 90 days (not verified live); readers and queries are in the [runbook](runbooks/central-log-store.md). Above 16GiB of data the oldest days are dropped earlier. Successful Keycloak events now also reach stdout at `info`. **A separate domain and Object Lock are not provided.**
+**Node log rotation is not a retention policy.** It deletes by size, its settings are not managed by this repository, and a replaced pod takes its node log with it. Since ADR-0016 (2026-12-27) OPA decision logs, the APISIX stdout access log, Lakekeeper audit lines and the Keycloak server log are copied to VictoriaLogs for 90 days; readers and queries are in the [runbook](runbooks/central-log-store.md). Above 16GiB of data the oldest days are dropped earlier. Successful Keycloak events now also reach stdout at `info`. **A separate domain and Object Lock are not provided.**
 
 ## 3. Gaps against the acceptance criteria
 
