@@ -2,7 +2,7 @@
 """D-NP-PS-1 (#125 T-011/T-015): offline render checks for the platform-system default-deny.
 
 For every shipped beluga-platform value profile (chart default, Vagrant Application with sso.yaml, Kakao Application)
-and every beluga-data profile (chart default, sso, Vagrant, full, Kakao, and sso with the Kafka OAuth listener):
+and every beluga-data profile (chart default, sso, Vagrant, full, Kakao):
 1. platform-system carries exactly the expected labelled set (DNS, per-pod allows, three CiliumNetworkPolicies, a true
    namespace-wide default-deny) next to exactly the thirteen older pod-scoped policies and the VictoriaMetrics CNP,
    which stay unlabelled; every egress rule has a `to`; the label is used nowhere else; platformSystem.ciliumPolicies
@@ -136,7 +136,6 @@ DATA_PROFILES = {
              "-f", str(VALUES / "profile-full.yaml")],
     "kakao": ["-f", str(VALUES / "sso.yaml"), "-f", str(VALUES / "domain-kakao.yaml"),
               "-f", str(VALUES / "profile-full.yaml")],
-    "sso + kafka oauth listener": ["-f", str(VALUES / "sso.yaml"), "--set", "strimzi.oauthListener=true"],
 }
 RUNBOOKS = [ROOT / "docs/runbooks/platform-system-network-policy.md",
             ROOT / "docs/runbooks/platform-system-network-policy-ko.md"]

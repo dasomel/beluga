@@ -16,7 +16,7 @@ metadata:
 spec:
   authentication:
     type: scram-sha-512
-  {{- if and (or .Values.strimzi.aclAuthorizer .Values.strimzi.oauthListener) (not .Values.strimzi.opaAuthorizer) }}
+  {{- if and .Values.strimzi.aclAuthorizer (not .Values.strimzi.opaAuthorizer) }}
   authorization:
     type: simple
     acls:

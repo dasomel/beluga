@@ -190,11 +190,10 @@ VM 원시 크기다(OS/k3s/ArgoCD/시스템 Pod 미차감). Flink Pod는 request
 python3 scripts/ci/check-certificate-inventory.py > /tmp/certificate-inventory.json
 ```
 
-두 차트를 `KUBECONFIG=/dev/null`로 RAM 프로필(32/48/64) 각각에서 OAuth 리스너를
-끄고 켠 두 경우로 렌더한다. 32GB에서는 `listenerTls`,
+두 차트를 `KUBECONFIG=/dev/null`로 RAM 프로필(32/48/64) 각각에서 렌더한다. 32GB에서는 `listenerTls`,
 `aclAuthorizer`를 각각 켠 변형도 렌더한다. `openmetadata.enabled`, `trino.workerEnabled`는
-`scripts/gitops/01-argocd-bootstrap.sh`가 전달하는 값과 같아서, 프로필별 엔드포인트와
-옵션인 Kafka OAuth 리스너도 검사된다.
+`scripts/gitops/01-argocd-bootstrap.sh`가 전달하는 값과 같아서, 프로필별 엔드포인트도
+검사된다.
 성공 시 stdout은 Certificate의 네임스페이스, Secret, 발급자, DNS/common name,
 요청 수명·갱신 시점, 소비 리소스를 담은 결정적 JSON이다. 인증서·키 바이트는
 출력하지 않는다. 매번 생성하므로 별도 커밋된 스냅샷의 드리프트가 없다.

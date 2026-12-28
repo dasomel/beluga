@@ -11,9 +11,10 @@ Flink 잡이 함께 멈추므로 단계별로 진행한다. 먼저 TLS 리스너
 ## 결정
 
 - **D-KTLS-1: 내부 TLS 리스너 `tls`(포트 9095), SCRAM-SHA-512 인증.** 평문 `plain` 리스너(9092)와
-  나란히 두며, `strimzi.oauthListener`가 9092를 OAuth 리스너(9093)로 바꿔도 남는다.
+  나란히 두며, 9092는 이제 비보안 개발 프로파일에만 있다. Kafka에는 OAuth 리스너가 없다:
+  `strimzi.oauthListener` 옵션은 제거했다(#880).
   - **SCRAM을 고른 이유:** KafkaUser Secret 하나(비밀번호)로 Python 클라이언트, Kafka Connect,
-    Flink Kafka 커넥터가 모두 붙는다. Keycloak(D20 OAuth 리스너)도, 클라이언트별 키스토어(mTLS)도
+    Flink Kafka 커넥터가 모두 붙는다. Keycloak(OAuth)도, 클라이언트별 키스토어(mTLS)도
     필요 없다.
   - **인증서:** Strimzi cluster CA가 브로커 인증서를 발급·갱신한다. SAN에는 bootstrap 서비스 FQDN
     (`beluga-kafka-kafka-bootstrap.streaming.svc.cluster.local`)과 브로커별 주소가 들어 있다
@@ -144,7 +145,7 @@ Flink 잡이 함께 멈추므로 단계별로 진행한다. 먼저 TLS 리스너
 | 1 | 클릭스트림 생성기(`Deployment/streaming/clickstream-gen`) | `KAFKA_BOOTSTRAP` 환경 변수 | 옮김(D-KTLS-2) |
 | 2 | Debezium Connect(`Deployment/streaming/debezium-connect`, PostgreSQL CDC) | `BOOTSTRAP_SERVERS` 환경 변수, `CONNECT_*`·`CONNECT_PRODUCER_*`·`CONNECT_CONSUMER_*` 보안 설정 | 차트에서 옮김(D-KTLS-4). 라이브 롤아웃은 ArgoCD 동기화와 `tests/02`·`tests/29`·`tests/42` 통과 전까지 대기(단일 worker가 재시작하는 동안 CDC가 멈춘다) |
 | 3 | Flink SQL 잡(`ConfigMap/streaming/flink-sql-files`: `cdc_orders`, `cdc_customers`, `events_sessionization`) | 각 잡 소스의 Kafka 옵션(`__KAFKA_CLIENT_OPTIONS__`), JobManager와 TaskManager에 마운트한 파일 | 완료(D-KTLS-5a/5b). 2026-12-19에 떠 있던 잡은 5a 차트로 한 클린 부트스트랩이 제출한 것이라 이미 9095에서 돌고 있어 savepoint 전환이 필요 없었다. Flink의 9092 NetworkPolicy 규칙은 제거했다 |
-| 4 | `plain`(9092) 제거 | — | 완료(D-KTLS-5c). 리스너는 명시적 비보안 개발 프로파일(`strimzi.scramTlsListener.enabled=false`)에서만 렌더되고, 기본값과 OAuth 프로파일에는 없다. `scripts/ci/check-kafka-listener-security.py`는 다른 프로파일이 렌더하면 실패한다. 개발 프로파일용 기준 항목은 남는다. 라이브 반영: 브로커 3대 순차 재시작 |
+| 4 | `plain`(9092) 제거 | — | 완료(D-KTLS-5c). 리스너는 명시적 비보안 개발 프로파일(`strimzi.scramTlsListener.enabled=false`)에서만 렌더되고, 기본 프로파일에는 없다. `scripts/ci/check-kafka-listener-security.py`는 다른 프로파일이 렌더하면 실패한다. 개발 프로파일용 기준 항목은 남는다. 라이브 반영: 브로커 3대 순차 재시작 |
 | — | 외부 NodePort 리스너(9094) | — | 제거됨(#6). opt-in은 없다: 남아 있는 `strimzi.externalListenerEnabled: true`는 렌더를 실패시키고, 게이트는 내부가 아닌 모든 리스너를 거부한다. 기존 Vagrant VM은 다음 `vagrant reload`까지 호스트 포워딩이 남는다 |
 
 Kafka 클라이언트가 아닌 것: 여기 Trino에는 Kafka 커넥터가 없고, Manager는 Kafka가 아니라 Flink와

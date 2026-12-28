@@ -33,13 +33,10 @@ ROLE_SOURCE = "policies/asset-lifecycle.yaml"
 # them independently, even though their Helm values currently match.
 PROFILES = {
     "32": ("false", "false", {}),
-    "32-oauth": ("false", "false", {"oauthListener": "true"}),
     "32-listener-tls": ("false", "false", {"listenerTls": "true"}),
     "32-acl": ("false", "false", {"aclAuthorizer": "true"}),
     "48": ("true", "true", {}),
-    "48-oauth": ("true", "true", {"oauthListener": "true"}),
     "64": ("true", "true", {}),
-    "64-oauth": ("true", "true", {"oauthListener": "true"}),
 }
 DURATION = re.compile(r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:h|m|s)")
 OIDC_FIELDS = ("validIssuerUri", "jwksEndpointUri", "introspectionEndpointUri", "userInfoEndpointUri")

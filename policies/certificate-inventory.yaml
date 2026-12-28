@@ -46,10 +46,6 @@ rendered:
     class: C2
     owner: Platform owner
     purpose: "Server certificate of the OpenLDAP directory"
-  - certificate: streaming/beluga-kafka-oauth-ca
-    class: C2
-    owner: Platform owner
-    purpose: "Trust anchor Secret for the opt-in Kafka OAuth listener (strimzi.oauthListener)"
 
 declared:
   # C4: Strimzi

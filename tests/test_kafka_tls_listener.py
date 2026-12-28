@@ -160,10 +160,12 @@ class KafkaTlsListenerTest(unittest.TestCase):
         self.assertNotIn("plain", found)
         self.assertEqual(len({l["port"] for l in found.values()}), len(found))
 
-    def test_tls_listener_survives_oauth_profile(self):
-        found = listeners(render("--set", "strimzi.oauthListener=true", "--set", "strimzi.aclAuthorizer=true"))
-        self.assertNotIn("plain", found)
-        self.assertEqual({found["tls"]["port"], found["oauth"]["port"]}, {9095, 9093})
+    def test_removed_oauth_listener_fails_the_render(self):
+        # #880: the option was removed; a leftover value must stop the render, not be ignored.
+        result = subprocess.run(["helm", "template", "beluga-data", str(CHART), "--set", "strimzi.oauthListener=true"],
+                                capture_output=True, text=True, env={**os.environ, "KUBECONFIG": os.devnull})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("strimzi.oauthListener was removed", result.stderr)
 
     def test_clickstream_uses_scram_over_tls(self):
         env, container = producer_env(self.docs)
@@ -297,8 +299,6 @@ class KafkaTlsListenerTest(unittest.TestCase):
             *({"resource": {"type": "group", "name": SQL_SOURCES[n][1], "patternType": "literal"},
                "operations": ["Read"], "host": "*"} for n in order),
         ])
-        oauth = one(render("--set", "strimzi.oauthListener=true"), "KafkaUser", "flink-sql")
-        self.assertEqual(oauth["spec"]["authorization"]["acls"], acls)
         opa_user = one(render("--set", "strimzi.aclAuthorizer=true", "--set", "strimzi.opaAuthorizer=true"),
                        "KafkaUser", "flink-sql")
         self.assertNotIn("authorization", opa_user["spec"])

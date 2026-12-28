@@ -15,7 +15,7 @@ Application):
    lakekeeper-ingress, seaweedfs-data-plane-restrict, VictoriaMetrics egress to 9249).
 5. The live test is registered in tests/run-all.sh.
 6. strimzi/flink.ciliumEntityEgress=false and clickstreamGen.ciliumFqdnEgress=false drop only their
-   CiliumNetworkPolicies; strimzi.oauthListener drops the 9092 rules and adds the brokers' gateway egress.
+   CiliumNetworkPolicies.
 7. Debezium Connect and the clickstream generator use only the SCRAM TLS listener while it is on (D-KTLS-2/4)
    and fall back to 9092, ingress and egress, when strimzi.scramTlsListener.enabled=false.
 8. The Flink SQL files name the SCRAM TLS listener (D-KTLS-5a), and since the cutover (D-KTLS-5b) flink-cluster is
@@ -388,16 +388,6 @@ class StreamingNetpolRender(unittest.TestCase):
                 strip = [d for d in on if not (d["kind"] == "CiliumNetworkPolicy" and d["metadata"]["name"] in names)]
                 self.assertEqual(off, strip)
 
-    def test_oauth_listener_variant(self):
-        docs = render(DATA, "beluga-data", "--set", "strimzi.oauthListener=true")
-        nps = self.nps(docs)
-        for name, spec in ((n, np["spec"]) for n, np in nps.items()):
-            for rule in (spec.get("ingress") or []) + (spec.get("egress") or []):
-                self.assertNotIn(("TCP", 9092), ports(rule), f"{name}: 9092 is gone with the oauth listener")
-        self.assertIn((("platform-system", app("apisix")), tcp(443)), flows(nps["kafka-egress"]["spec"], "egress"))
-        listeners = {listener["port"] for listener in by_kind(docs, "Kafka")["beluga-kafka"]["spec"]["kafka"]["listeners"]}
-        self.assertNotIn(9092, listeners)
-
     def test_migrated_clients_on_the_tls_listener_only(self):
         for _name, docs in self.profiles.items():
             with self.subTest(profile=_name):
@@ -428,9 +418,6 @@ class StreamingNetpolRender(unittest.TestCase):
                                  {tcp(TLS_PORT)})
                 egress = flows(nps["flink-cluster-egress"]["spec"], "egress")
                 self.assertNotIn(((None, BROKER), tcp(9092)), egress)
-        # The OAuth profile has no plain listener: Flink keeps only the TLS port.
-        nps = self.nps(render(DATA, "beluga-data", "--set", "strimzi.oauthListener=true"))
-        self.assertIn(((None, BROKER), tcp(TLS_PORT)), flows(nps["flink-cluster-egress"]["spec"], "egress"))
         # Listener off: the SQL and both policies are back on 9092 only.
         docs = render(DATA, "beluga-data", "--set", "strimzi.scramTlsListener.enabled=false")
         nps = self.nps(docs)
