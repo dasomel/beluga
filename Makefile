@@ -112,6 +112,8 @@ validate:
 	@echo "Checking dbt source columns/types against the Flink sink DDL and PostgreSQL origin (Issues #71, #91)..."
 	python3 scripts/ci/check-dbt-source-drift.py
 	python3 tests/test_dbt_source_drift.py
+	@echo "Checking the dbt CI lock against the dbt image lock (D-DBT-8)..."
+	python3 tests/test_dbt_lock_parity.py
 	@echo "Checking intake run-record reconciliation fixtures (Issue #82, offline slice)..."
 	python3 scripts/intake_reconcile.py tests/fixtures/intake-run-records/good.json > /dev/null
 	python3 tests/test_intake_reconcile.py

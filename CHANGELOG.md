@@ -15,6 +15,10 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 
 - **ingest:** the clickstream generator uses `kafka-python-ng` 2.2.3 (was 2.2.2), in the deployed lock and in the demo image
   requirements together.
+- **orch:** refreshed the two dbt hash locks (including `trino` 0.341.0, `duckdb` 2.0.1 in CI and `pyyaml` 6.0.4) and
+  the CI `pyyaml` pin. `trino` no longer requires `orjson`, so the dbt image build and the dbt CI job now fail on any
+  `pip check` finding, and an offline test keeps the CI lock equal to the image lock plus DuckDB (D-DBT-20). The
+  deployed dbt image is unchanged.
 
 ## [0.3.0] - 2026-12-28
 

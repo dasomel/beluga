@@ -146,18 +146,19 @@ x86_64-manylinux_2_28`로 생성해 환경 마커가 없고, 기존
 ### D-DBT-20: dbt와 Superset 잠금에서 `orjson` 제외 (#780)
 
 2026-12-27 소유자 결정. 최신 릴리스인 `orjson` 3.13.0에는 수정 버전이 없는 권고가 4건 열려 있다(GHSA-x24x-6cph-g679
-치명적, GHSA-gxwc-9pfr-x84p, GHSA-8w9h-qcf8-jg86, GHSA-xx49-6mph-j9xm). `trino`만 이를 요구하며, import가 실패하면
-클라이언트가 표준 `json` 모듈로 대체한다. 두 dbt 잠금은 `--no-emit-package orjson`으로 생성하고 `--no-deps`로 설치한다.
-그러지 않으면 pip가 해시 없는 요구 사항을 거부한다. `pip check`가 정확히 이 한 건만 보고하지 않으면 이미지 빌드가
-실패한다. 비용: `trino`가 선언한 요구 사항이 충족되지 않은 채 남고 JSON 파싱이 느려진다. Superset 런타임
-잠금(`files/pylock/superset.txt`)도 같은 결정을 따른다. 같은 플래그로 생성하며, 설치 명령은 원래 `--no-deps`를 쓴다.
+치명적, GHSA-gxwc-9pfr-x84p, GHSA-8w9h-qcf8-jg86, GHSA-xx49-6mph-j9xm). `trino`만 이를 요구했고, import가 실패하면
+클라이언트가 표준 `json` 모듈로 대체한다. `trino` 0.341.0부터는 `orjson`을 요구하지 않으므로 두 dbt 잠금은 의존성이 모두
+채워진 상태다. 이미지 빌드와 dbt CI 잡은 예외 없는 `pip check`를 실행해 문제가 있으면 실패하고, 이미지 빌드는 `orjson`이
+import되어도 실패한다. 두 dbt 잠금은 계속 `--no-emit-package orjson`으로 생성하고 `--no-deps`로 설치한다. 어떤 의존성이
+`orjson`을 다시 요구하면 잠금에서 빠져 `pip check`가 실패한다. 비용: JSON 파싱이 느려진다. Superset 런타임
+잠금(`files/pylock/superset.txt`)에는 아직 `orjson`을 요구하는 `trino` 릴리스가 있다. 같은 플래그로 생성하고 설치 명령은
+원래 `--no-deps`를 쓰며, 그 요구 사항은 충족되지 않은 채 남는다.
 
 탈출구(수정된 `orjson`이 나온 뒤): 다시 잠글 때마다 수정 버전이 기준일보다 새로우면 그 버전만 통과시키고
 (`--exclude-newer-package orjson=<날짜>`, D-UPS-8), 취약한 3.13.0이 다시 들어오지 않았는지 확인한다.
 
-- dbt: 플래그 없이 두 파일을 다시 잠그고, 설치 명령(`images/dbt/Dockerfile`, `ci.yml`, `dbt/README.md`)에서
-  `--no-deps`를 제거하고, Dockerfile의 `orjson` 검사를 일반 `pip check`로 바꾼다. 지금의 `orjson` 검사는 `orjson`이
-  있으면 빌드를 실패시킨다.
+- dbt: `trino` 0.341.0부터 `orjson`을 요구하는 패키지가 없다. 다시 요구하는 의존성이 생기면 플래그 없이 두 파일을 다시
+  잠그고, `orjson`이 있으면 빌드를 실패시키는 Dockerfile의 import 검사를 제거한다.
 - Superset: `scripts/ci/regenerate-runtime-pylocks.sh`에서 플래그를 빼고 다시 잠근 뒤
   `tests/test_superset_metadata_db.py`의 `orjson` 단언을 제거한다. `--no-deps`는 유지한다. 이 설치의 `--no-deps`는
   `orjson`과 무관하게 D-UPS-8이 요구한다.

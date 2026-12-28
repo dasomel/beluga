@@ -3,8 +3,8 @@
 # 그대로 쓰므로 manylinux cp312 wheel + sdist를 고정했다. macOS arm64(cp310) wheel은
 # `make validate`를 로컬(Apple Silicon)에서 재현하는 기여자를 위해 추가로 포함한다.
 # 버전/해시 갱신 시 `pip index versions pyyaml` 및 `https://pypi.org/pypi/pyyaml/<ver>/json`
-# 로 재조회할 것 — 이 목록은 6.0.3 릴리스 시점 고정값이다.
-pyyaml==6.0.3 \
-    --hash=sha256:d76623373421df22fb4cf8817020cbb7ef15c725b9d5e45f17e189bfc384190f \
-    --hash=sha256:ba1cc08a7ccde2d2ec775841541641e4548226580ab850948cbfda66a1befcdc \
-    --hash=sha256:02ea2dfa234451bbb8772601d7b8e426c2bfa197136796224e50e35a78777956
+# 로 재조회할 것 — 이 목록은 6.0.4 릴리스 시점 고정값이다.
+pyyaml==6.0.4 \
+    --hash=sha256:e24bf71af8a432d7808fabff134d38dfe16d3cbb41f2873bb4b1e42422de0a1a \
+    --hash=sha256:93bfb2459195406a518e2f487a9bbf01df240175f31e06f5a252ac6734c7bbf0 \
+    --hash=sha256:e39017e1cef43d03b2ba427f60213e4b36dbc6fb092235fa3de3a510ce064d3c
