@@ -32,6 +32,10 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   correlation rules and unconnected parts, the API versioning practice with the undecided points, and the shop CDC pipeline
   with read-only verification steps (all but the SQL Lab step run live on 2026-12-28). Outdated statements in the Manager API reference and architecture document
   (authentication, sink stage status, resources, resource groups, shipped frontend and API) are corrected. Documentation only.
+- `make validate` cross-checks rendered images against the release SBOM (#666): every image of every asset-inventory
+  profile (init containers, Jobs/CronJobs, custom resources, `*IMAGE*` env vars) and every DAG `image=` must be a
+  `VERSIONS.md` pin or declared-upstream SBOM component with the same reference and digest; an unparsable reference
+  fails. SBOM images nothing renders are only listed. Image package contents remain out of scope.
 - Alert on repeated Keycloak login failures (#49). The log collectors count wrong-credential, unknown-user and
   temporarily-locked `LOGIN_ERROR` events from a copy of the Keycloak log (the stored log is unchanged), and
   `KeycloakLoginFailures` (warning) fires at 10 or more in 10 minutes, ignoring collectors up for less than 15 minutes.

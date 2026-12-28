@@ -549,14 +549,20 @@ def lifecycle_summary(images: list[dict]) -> dict:
     return counts
 
 
-def build_inventory(repo_root: Path = REPO_ROOT) -> dict:
-    """Build complete declared-state asset inventory dictionary."""
+def render_profiles() -> list[dict]:
+    """Every document of every chart in every profile, each tagged with its `_profile`."""
     all_docs = []
     for profile, args in PROFILES.items():
         for chart in CHARTS:
             for doc in render_chart(chart, args):
                 doc["_profile"] = profile
                 all_docs.append(doc)
+    return all_docs
+
+
+def build_inventory(repo_root: Path = REPO_ROOT, documents: list[dict] | None = None) -> dict:
+    """Build complete declared-state asset inventory dictionary (`documents`: an earlier render_profiles())."""
+    all_docs = render_profiles() if documents is None else documents
     versions = parse_versions(repo_root / "VERSIONS.md")
 
     workloads = merge_assets([
