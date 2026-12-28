@@ -43,7 +43,7 @@ auto-sync as the [database network-policy runbook](runbooks/database-network-pol
 
 | Source | State | Grade |
 |---|---|---|
-| Alerts (vmalert `certificates`, `pipeline`, `storage`, `cdc-wal`, `logs`) | certificate expiry and infrastructure; one security alert, `KeycloakLoginFailures` (repeated failed Keycloak logins, verified live 2026-12-28); **no alert for privilege use, RBAC change, image or supply-chain events, or NetworkPolicy drops** | repo |
+| Alerts (vmalert `certificates`, `pipeline`, `storage`, `cdc-wal`, `logs`) | certificate expiry and infrastructure; one security alert, `KeycloakLoginFailures` (repeated failed Keycloak logins, verified live 2026-12-28); **no alert for privilege use, RBAC change, image or supply-chain events, or NetworkPolicy drops** | live, repo |
 | Alert delivery | default route is a `null` receiver; a route with `continue: true` posts alerts to the Manager portal (the Watchdog heartbeat has its own first route); a Slack or webhook receiver is possible but off by default and needs an owner-approved values change | repo |
 | Metrics and logs | VictoriaMetrics keeps metrics for 7 days; the central audit log store ([ADR-0016](adr/0016-central-audit-log-store.md), checked live with `tests/55` on 2026-12-28; the 90-day expiry itself has not been observed) keeps only OPA, APISIX, Lakekeeper and Keycloak logs for 90 days; `kubectl logs` is the log source for everything else except Airflow task logs, which are uploaded to the `airflow-logs` bucket in SeaweedFS (`remoteLogging`, not pruned; that bucket has no off-node copy) | live, repo |
 | Kubernetes API audit | not enabled (the k3s flags have no audit option) | repo |

@@ -104,7 +104,8 @@ checkpoints, exceptions, `relatedResourceIds` (always empty). Deployed: on (`BEL
 `GET /api/v1/data-assets/{id}/query-context` does not call Trino. It builds SQL from the asset's `catalog`,
 `namespace` and `name` (`routes/queryContext.ts`). Not connected: Trino catalog, schema or table metadata, the
 Trino version, and any `table-served-by-catalog` link from a live source. Trino filters `/v1/query` to the calling
-identity, so the deployed history shows Manager's own queries only. Deployed: history and quality on.
+identity, so the deployed history holds only queries of the `manager-query-history` identity, which runs none: the list
+is normally empty. Deployed: history and quality on.
 
 ### Lakekeeper (Iceberg REST)
 
@@ -213,7 +214,8 @@ linked to the live Pipeline.
 
 ### Read-only verification steps
 
-**These steps were not run for this document.** They need a running cluster. Run them from the repository root.
+Steps 2, 3 and 4 were run on the Vagrant cluster on 2026-12-28 and gave the results below; the Iceberg stage was
+`healthy`. Step 5 was not run. Run them from the repository root.
 
 1. Make an isolated kubeconfig, as the root `AGENTS.md` requires:
 
@@ -226,10 +228,7 @@ linked to the live Pipeline.
    topic end offsets advancing while the shop generator runs.
 3. `bash tests/03-stream-iceberg.sh`: Lakekeeper running, at least one `RUNNING` Flink job, no duplicate jobs.
    It does not check the job by name.
-4. `MANAGER_LAKEKEEPER_LIVE=1 bash tests/30-manager-lakekeeper-assets.sh` (set `BELUGA_GATEWAY_IP` when the
-   gateway is not on `127.0.0.1`): signs in as a non-admin, compares Manager's schema and table counts with
-   Lakekeeper, and reads `silver_shop.orders`, not `lake.orders`.
-5. Sign in to `https://manager.local.beluga.internal` and read, or call with that session's bearer token:
+4. Sign in to `https://manager.local.beluga.internal` and read, or call with that session's bearer token:
 
    | Request | Expected from the code |
    |---|---|
@@ -238,8 +237,9 @@ linked to the live Pipeline.
    | `GET /api/v1/data-assets/asset-table-iceberg.lake.orders` | `governance.upstream` lists `postgres.public.orders`, `kafka.cdc.shop.public.orders` and `flink.cdc_orders` |
    | `GET /api/v1/resources?namespace=streaming&pageSize=100` | a `Workload` named `debezium-connect` |
 
-6. In SQL Lab, run `SELECT max(updated_at) FROM iceberg.lake.orders` and compare it with the source.
+5. In SQL Lab, run `SELECT max(updated_at) FROM iceberg.lake.orders` and compare it with the source.
 
-No existing test asserts the `GET /api/v1/pipelines` result of step 5. `tests/33-pipeline-e2e.sh`
+No existing test asserts the `GET /api/v1/pipelines` result of step 4. `tests/33-pipeline-e2e.sh`
 (`PIPELINE_E2E=1`) follows one order through `shop-cdc`, the topic and `iceberg.lake.orders`. It inserts, updates
-and deletes a row, so it is not read-only, and it does not call Manager.
+and deletes a row, so it is not read-only, and it does not call Manager. `tests/30-manager-lakekeeper-assets.sh`
+compares Manager with Lakekeeper, but tries to create a namespace and expects a refusal, so it is not listed either.

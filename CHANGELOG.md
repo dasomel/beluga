@@ -30,7 +30,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
   the mock API, not live (#78).
 - **docs:** Manager domain contracts written from the code (#251, #253, #254): the OSS API to domain model mapping with its
   correlation rules and unconnected parts, the API versioning practice with the undecided points, and the shop CDC pipeline
-  with read-only verification steps (not run). Outdated statements in the Manager API reference and architecture document
+  with read-only verification steps (all but the SQL Lab step run live on 2026-12-28). Outdated statements in the Manager API reference and architecture document
   (authentication, sink stage status, resources, resource groups, shipped frontend and API) are corrected. Documentation only.
 - Alert on repeated Keycloak login failures (#49). The log collectors count wrong-credential, unknown-user and
   temporarily-locked `LOGIN_ERROR` events from a copy of the Keycloak log (the stored log is unchanged), and
@@ -51,8 +51,8 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 - **manager:** the API reference now states what evidence backs each version-compatibility row (most rest on the pin
   only; the Flink adapter was checked live on the pinned 2.3.1, its fixtures are still 1.20.0), and the drift test says what to review
   when a `VERSIONS.md` pin moves. Verdicts and the API are unchanged; the matrix itself came with #258 (#675).
-- **manager:** small grey text meets the WCAG AA contrast in the light and dark themes, the two cyan buttons of the query
-  workspace are darker, and graph nodes and SSO links are named by their visible text (#675). Found with axe in a real browser
+- **manager:** small grey text meets the WCAG AA contrast in the light and dark themes, including the service search
+  placeholder; the cyan buttons of the query workspace and the sign-in page are darker, also on hover; and graph nodes and SSO links are named by their visible text (#675). Found with axe in a real browser
   against the live cluster. Reaches the cluster with the next Manager web image pin.
 - **ingest:** the clickstream generator uses `kafka-python-ng` 2.2.3 (was 2.2.2), in the deployed lock and in the demo image
   requirements together.

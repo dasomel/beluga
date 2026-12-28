@@ -40,7 +40,7 @@ ArgoCD 자동 동기화를 멈춘다: `beluga-root`를 먼저 멈춘다(그 `sel
 
 | 출처 | 상태 | 등급 |
 |---|---|---|
-| 알림(vmalert `certificates`, `pipeline`, `storage`, `cdc-wal`, `logs`) | 인증서 만료와 인프라; 보안 알림은 `KeycloakLoginFailures`(Keycloak 로그인 실패 반복, 2026-12-28 라이브 확인) 하나; **권한 사용, RBAC 변경, 이미지·공급망 이벤트, NetworkPolicy 드롭에 대한 알림 없음** | repo |
+| 알림(vmalert `certificates`, `pipeline`, `storage`, `cdc-wal`, `logs`) | 인증서 만료와 인프라; 보안 알림은 `KeycloakLoginFailures`(Keycloak 로그인 실패 반복, 2026-12-28 라이브 확인) 하나; **권한 사용, RBAC 변경, 이미지·공급망 이벤트, NetworkPolicy 드롭에 대한 알림 없음** | live, repo |
 | 알림 전달 | 기본 라우트는 `null` 수신자; `continue: true`인 라우트가 알림을 Manager 포털로 전송(Watchdog 하트비트는 자체 첫 라우트); Slack·웹훅 수신자는 가능하지만 기본으로 꺼져 있고 소유자가 승인한 values 변경이 필요 | repo |
 | 메트릭과 로그 | VictoriaMetrics가 메트릭을 7일 보관; 감사 로그 중앙 저장소([ADR-0016](adr/0016-central-audit-log-store-ko.md), 2026-12-28 `tests/55`로 라이브 확인, 90일 만료 자체는 아직 관찰하지 못함)는 OPA, APISIX, Lakekeeper, Keycloak 로그만 90일 보관하며, 그 밖에는 Airflow 태스크 로그를 빼면 `kubectl logs`가 로그 출처다. Airflow 태스크 로그는 SeaweedFS의 `airflow-logs` 버킷에 업로드되며(`remoteLogging`, 지우지 않음; 그 버킷은 노드 밖 사본이 없음) | live, repo |
 | Kubernetes API 감사 | 켜지 않음(k3s 플래그에 감사 옵션 없음) | repo |

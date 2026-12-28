@@ -831,7 +831,9 @@ class DriftReport:
 
     def summary(self) -> DriftSummary:
         return DriftSummary(self._operation_id, self._records, self._skipped,
-                            tuple(sorted(self._counts.items())), self._truncated)
+                            tuple(sorted(self._counts.items())),
+                            # a cut declared parent name shows only in the path; "..." never occurs otherwise
+                            self._truncated or any("..." in path for path in self._counts))
 
 
 # ------------------------------------------------------------ pagination -------

@@ -102,8 +102,8 @@ Domain API는 health, `openapi.json`, `docs`를 제외한 모든 `/api/v1/*` 요
 
 `GET /api/v1/data-assets/{id}/query-context`는 Trino를 호출하지 않는다. 자산의 `catalog`, `namespace`, `name`으로
 SQL을 만든다(`routes/queryContext.ts`). 미연결: Trino의 catalog/schema/table 메타데이터, Trino 버전, 라이브 원천의
-`table-served-by-catalog` 링크. Trino는 `/v1/query`를 호출 신원으로 거르므로 배포 환경의 이력은 Manager 자신의
-쿼리만 보인다. 배포 기본값: 이력과 품질 켜짐.
+`table-served-by-catalog` 링크. Trino는 `/v1/query`를 호출 신원으로 거르므로 배포 환경의 이력에는
+`manager-query-history` 신원의 쿼리만 나오며, 이 신원은 쿼리를 실행하지 않으므로 목록은 보통 비어 있다. 배포 기본값: 이력과 품질 켜짐.
 
 ### Lakekeeper (Iceberg REST)
 
@@ -210,7 +210,8 @@ Manager는 파이프라인 엔티티 `table-lakekeeper-lake-orders`와 데이터
 
 ### 읽기 전용 검증 절차
 
-**이 문서를 작성하면서 아래 절차를 실행하지 않았다.** 실행 중인 클러스터가 필요하다. 저장소 루트에서 실행한다.
+2, 3, 4단계는 2026-12-28 Vagrant 클러스터에서 실행해 아래 결과를 확인했고 Iceberg stage는 `healthy`였다.
+5단계는 실행하지 않았다. 저장소 루트에서 실행한다.
 
 1. 루트 `AGENTS.md`대로 격리 kubeconfig를 만든다.
 
@@ -223,10 +224,7 @@ Manager는 파이프라인 엔티티 `table-lakekeeper-lake-orders`와 데이터
    generator가 쓰는 동안 토픽 end offset 증가.
 3. `bash tests/03-stream-iceberg.sh`: Lakekeeper 실행, `RUNNING` Flink 잡 1개 이상, 중복 잡 없음. 잡 이름은
    확인하지 않는다.
-4. `MANAGER_LAKEKEEPER_LIVE=1 bash tests/30-manager-lakekeeper-assets.sh`(gateway가 `127.0.0.1`이 아니면
-   `BELUGA_GATEWAY_IP` 설정): 비관리자로 로그인해 Manager의 schema·table 수를 Lakekeeper와 비교하고
-   `lake.orders`가 아니라 `silver_shop.orders`를 읽는다.
-5. `https://manager.local.beluga.internal`에 로그인해 화면으로 보거나, 그 세션의 bearer 토큰으로 호출한다.
+4. `https://manager.local.beluga.internal`에 로그인해 화면으로 보거나, 그 세션의 bearer 토큰으로 호출한다.
 
    | 요청 | 코드상 기대값 |
    |---|---|
@@ -235,8 +233,9 @@ Manager는 파이프라인 엔티티 `table-lakekeeper-lake-orders`와 데이터
    | `GET /api/v1/data-assets/asset-table-iceberg.lake.orders` | `governance.upstream`에 `postgres.public.orders`, `kafka.cdc.shop.public.orders`, `flink.cdc_orders` |
    | `GET /api/v1/resources?namespace=streaming&pageSize=100` | `debezium-connect`라는 `Workload` |
 
-6. SQL Lab에서 `SELECT max(updated_at) FROM iceberg.lake.orders`를 실행해 원천과 비교한다.
+5. SQL Lab에서 `SELECT max(updated_at) FROM iceberg.lake.orders`를 실행해 원천과 비교한다.
 
-5단계의 `GET /api/v1/pipelines` 결과를 검사하는 기존 테스트는 없다. `tests/33-pipeline-e2e.sh`
+4단계의 `GET /api/v1/pipelines` 결과를 검사하는 기존 테스트는 없다. `tests/33-pipeline-e2e.sh`
 (`PIPELINE_E2E=1`)는 주문 1건을 `shop-cdc`, 토픽, `iceberg.lake.orders`까지 추적한다. 행을 삽입·수정·삭제하므로
-읽기 전용이 아니며 Manager를 호출하지 않는다.
+읽기 전용이 아니며 Manager를 호출하지 않는다. `tests/30-manager-lakekeeper-assets.sh`는 Manager와 Lakekeeper를
+비교하지만 네임스페이스 생성을 시도해 거부되는지 보므로 역시 목록에서 뺐다.

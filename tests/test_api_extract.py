@@ -538,6 +538,18 @@ class DriftReportTests(Base):
             decisions.append(page.decision.kind)
         return report.summary(), decisions
 
+    def test_cut_name_of_a_declared_parent_marks_the_summary_truncated(self):
+        name = "p" * 100
+        item = {"type": "object", "properties": {name: {"type": "object", "properties": {"a": {"type": "string"}}}}}
+        report = ax.DriftReport(self.contract(item))
+        found = set()
+        report._walk({name: {"b": 1}}, report._schema, "$record", found)
+        for path in found:
+            report._count(path)
+        summary = report.summary()
+        self.assertEqual(summary.undeclared, (("$record." + "p" * 64 + "....b", 1),))
+        self.assertTrue(summary.truncated)
+
     def test_no_drift(self):
         summary, decisions = self.run_drift([{"id": 1, "owner": {"name": "a"}, "tags": [{"k": "x"}]}])
         self.assertEqual(summary, ax.DriftSummary("listRecords", 1, 0, (), False))
