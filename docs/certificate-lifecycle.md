@@ -233,7 +233,7 @@ It fails when any cert-manager Certificate on the cluster is not Ready, has no r
 within the `CertificateExpiringSoon` window (7d, read from `rules/certificates.yml`); when one of the four certificates that
 every profile renders is missing; or when the CA trust check of `tests/52` fails (CA Secret, ConfigMap copies, `argocd-cm`,
 consumer start times). Since 2026-12-28 it also applies the floors of 3.5 to the CNPG and Strimzi certificates (C4, C5). Unreadable
-data fails. Not checked: k3s, Cilium and CNPG webhook certificates (C6, C7), and the certificate an endpoint actually serves.
+data fails. Not checked: k3s and Cilium certificates, the CNPG, cert-manager and MetalLB/FRR-K8s webhook certificates (C6, C7), and the certificate an endpoint actually serves.
 
 [`tests/test_tls_rejection.py`](../tests/test_tls_rejection.py) (in `make validate`, offline) serves expired,
 wrong-hostname and untrusted-CA certificates on 127.0.0.1 and requires each of these to refuse them for that reason, with a
