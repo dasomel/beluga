@@ -853,14 +853,14 @@ class BundleTests(Fixture):
         with self.assertRaisesRegex(bundle.EvidenceError, "sizing-report.json differs from its regeneration"):
             self.verify(self.out)
 
-    def test_sizing_report_unparsable_chart_yaml_is_evidence_error(self):
+    def test_sizing_report_unparsable_yaml_is_evidence_error(self):
+        # helm rejects a broken template before PyYAML sees it, so the parser error is raised here directly
         self._render_own_charts()
-        self.build()
-        # helm renders a template without actions verbatim; the YAML parser then rejects the unclosed flow list
-        broken = self.tmp / "gitops/charts/beluga-data/templates/zz-broken.yaml"
-        broken.write_text("kind: [unclosed\n", encoding="utf-8")
-        with self.assertRaisesRegex(bundle.EvidenceError, "cannot regenerate the sizing report"):
-            self.verify(self.out)
+        sizing = bundle._load("release_sizing_report", "scripts/generate_sizing_report.py")
+        sizing.render_all = mock.Mock(side_effect=sizing._inventory.yaml.YAMLError("boom"))
+        with mock.patch.object(bundle, "_load", return_value=sizing):
+            with self.assertRaisesRegex(bundle.EvidenceError, "unparsable YAML: boom"):
+                bundle.render_sizing(self.tmp)
 
     def test_symlinked_sizing_report_fails(self):
         self.build()

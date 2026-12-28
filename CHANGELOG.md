@@ -42,7 +42,7 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 ### Changed
 
 - **manager:** the API reference now states what evidence backs each version-compatibility row (most rest on the pin
-  only; the Flink adapter's recorded evidence is 1.20.0, not the pinned 2.3.1), and the drift test says what to review
+  only; the Flink adapter was checked live on the pinned 2.3.1, its fixtures are still 1.20.0), and the drift test says what to review
   when a `VERSIONS.md` pin moves. Verdicts and the API are unchanged; the matrix itself came with #258 (#675).
 - **ingest:** the clickstream generator uses `kafka-python-ng` 2.2.3 (was 2.2.2), in the deployed lock and in the demo image
   requirements together.
