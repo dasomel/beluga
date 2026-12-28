@@ -62,7 +62,7 @@ dasomel/beluga#125) and covers `REQ-009`, `REQ-011` and `REQ-013`.
 | [SE-010](#se-010-streaming-at-warnbaseline) | Pod Security `restricted` (`REQ-001`, `REQ-004`) | `streaming` | `interim` | `T-013` live review |
 | [SE-011](#se-011-networkpolicy-default-deny-ratchet-g7) | Default-deny ingress+egress (`REQ-001`) | none (`iam` removed 2026-12-04, D-NP-IAM-1; `platform-system` removed 2026-12-04, D-NP-PS-1) | `closed` (2026-12-04, live-verified: `tests/45` #586, `tests/46` #588/#589) | none |
 | [SE-012](#se-012-cert-manager-and-argocd-default-deny) | Default-deny ingress+egress (`REQ-001`) | none (`cert-manager` removed 2026-12-04, D-NP-CM-1; `argocd` removed 2026-12-04, D-NP-ARGO-1) | `closed` (2026-12-04, live-verified: `tests/43` #580, `tests/44` #583/#584) | none |
-| [SE-013](#se-013-ci-egress-in-releaseyml) | CI egress `block` (D-CI-EGRESS-1) | `release.yml` jobs `gate`, `release` | `closed` (2026-12-04) | next tagged release proves the block lists |
+| [SE-013](#se-013-ci-egress-in-releaseyml) | CI egress `block` (D-CI-EGRESS-1) | `release.yml` jobs `gate`, `release` | `closed` (2026-12-04) | met by the v0.3.0 release (block mode held) |
 | [SE-014](#se-014-kafka-plaintext-listeners) | Listener TLS + authentication (`REQ-010`) | `streaming/beluga-kafka` `plain` 9092 (insecure dev profile) | `accepted, gate-pinned` | review by 2027-03-31 (enforced) |
 | [SE-015](#se-015-log-collector-hostpath) | Pod Security `baseline` (no `hostPath`) | `log-collection/log-collector` | `accepted, gate-pinned` | none recorded; the gate rejects any other hostPath |
 
@@ -237,9 +237,9 @@ SE-007 and SE-012 no longer overlap: the `argocd` default-deny is chart-rendered
 | Control | Every CI job starts with `step-security/harden-runner` in `egress-policy: block` (D-CI-EGRESS-1, #103). |
 | Scope | `.github/workflows/release.yml` jobs `gate` and `release` (`allow: audit`). |
 | Reason | Tag-triggered only, so a blocking allow-list cannot be exercised before a real release, and a missed endpoint would fail the release; `release` also needs Sigstore/attestation and release-upload endpoints that no PR run exercises. |
-| Compensating controls | Harden-Runner still runs first in audit mode; the gate fails on a stale, duplicate or reason-less entry. The file says the list "should only shrink" and that adding an entry is a reviewed change; no check blocks a new entry, only review does. |
+| Compensating controls | Harden-Runner runs first in every job, in block mode since the switch; the gate fails on a stale, duplicate or reason-less entry. The file says the list "should only shrink" and that adding an entry is a reviewed change; no check blocks a new entry, only review does. |
 | Owner | Not recorded in the baseline file (issue #103). |
-| Expiry / review trigger | Met on 2026-12-04: the audit logs of the v0.1.0 and v0.2.0 release runs were read and both jobs switched to `block` (allow-lists and per-host evidence in [upstream-artifact-verification.md](upstream-artifact-verification.md) section 3.5). The next tagged release is the first block-mode run; fallback in [RELEASING.md](../RELEASING.md) "Egress block on a release run". |
+| Expiry / review trigger | Met on 2026-12-04: the audit logs of the v0.1.0 and v0.2.0 release runs were read and both jobs switched to `block` (allow-lists and per-host evidence in [upstream-artifact-verification.md](upstream-artifact-verification.md) section 3.5). The `v0.3.0` release (2026-12-28) was the first block-mode run, with no blocked host; fallback in [RELEASING.md](../RELEASING.md) "Egress block on a release run". |
 | Evidence | [`release.yml`](../.github/workflows/release.yml), [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml) (now empty), [`check-harden-runner-policy.py`](../scripts/ci/check-harden-runner-policy.py), G25 in [`security-gates.md`](security-gates.md). |
 | Status | `closed` (2026-12-04); kept for history. |
 

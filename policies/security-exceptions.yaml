@@ -410,9 +410,9 @@ entries:
     rationale: >-
       Tag-triggered only, so a blocking allow-list could not be exercised before a real release.
       On 2026-12-04 the audit logs of the v0.1.0 and v0.2.0 release runs were read and both jobs
-      switched to block; the next tagged release is the first block-mode run.
+      switched to block; the v0.3.0 release (2026-12-28) was the first block-mode run, no blocked host.
     mitigation: >-
-      Harden-Runner still runs first in audit mode; the gate fails on a stale, duplicate or
+      Harden-Runner runs first, in block mode since the switch; the gate fails on a stale, duplicate or
       reason-less entry. The baseline file says the list "should only shrink" and that adding an
       entry is a reviewed change; no check blocks a new entry, only review does. The baseline is now
       empty. Kept for history.
@@ -424,12 +424,12 @@ entries:
     gate_source: scripts/ci/check-harden-runner-policy.py
     summary:
       status_note: (2026-12-04)
-      trigger: next tagged release proves the block lists
+      trigger: met by the v0.3.0 release (block mode held)
       ko:
         control: CI 이그레스 `block`(D-CI-EGRESS-1)
         scope: "`release.yml` 잡 `gate`, `release`"
         status_note: (2026-12-04)
-        trigger: 다음 태그 릴리스가 block 목록을 검증
+        trigger: v0.3.0 릴리스로 충족(block 모드 유지)
 
   - id: SE-014
     title: Kafka plaintext listeners

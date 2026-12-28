@@ -382,6 +382,8 @@ Date를 읽고 미래 heartbeat/시차를 거부해야 한다. 별도 승인된 
 
 ### 2.1 저장소
 
+경보 스택이 생기기 전의 기준 기록(2026-10-07)이다.
+
 | 사실 | 근거 |
 |---|---|
 | "Prometheus Stack 67.4.0 (`prometheus-community/kube-prometheus-stack`)"이 컴포넌트로 나열되어 있고 README 아키텍처 표에도 있다 | [`VERSIONS.md:20`](../VERSIONS.md#L20), [`README.md:66`](../README.md#L66) |
@@ -393,6 +395,8 @@ Date를 읽고 미래 heartbeat/시차를 거부해야 한다. 별도 승인된 
 | 실수 로그에는 모니터링이 드러냈어야 할 조용한 실패가 있다: 멈춘 훅 Job, 10일간의 Keycloak CrashLoop, 8일간 정체된 import Job, 수정을 조용히 되돌린 `selfHeal` | [`mistakes-log.md:49`](mistakes-log.md#L49), [`:63`](mistakes-log.md#L63), [`:86`](mistakes-log.md#L86), 그리고 2026-09-08 항목 |
 
 ### 2.2 라이브 측정 (읽기 전용, 2026-10-07)
+
+경보 스택이 생기기 전의 기준 기록이다. 현재 상태는 3절에 있다.
 
 | # | 명령 | 결과 |
 |---|---|---|
@@ -412,13 +416,13 @@ Date를 읽고 미래 heartbeat/시차를 거부해야 한다. 별도 승인된 
 
 | 기준 | 상태 | 공백 |
 |---|---|---|
-| 핵심 서비스에 실행 가능한 알림이 있다 | **Open (현재는 알림이 0개일 수밖에 없음)** | 메트릭 스택이 실행되지 않는다(L1, L2). `VERSIONS.md`와 README의 Prometheus Stack은 이 저장소에서 배포되지 않는다. 메트릭 소스(Kafka, Flink, Trino, SeaweedFS)도 노출되어 있지 않다(2.1) |
-| 심각도와 대응 목표 | **Open** | 정의되지 않았다 |
-| 알림에서 링크되는 런북 | **Open** | 런북 디렉터리가 없다 |
-| 계층별 통제된 장애 | **Open** | 탐지할 수단이 없다(L1) |
+| 핵심 서비스에 실행 가능한 알림이 있다 | **Partial (2026-12-28)** | vmalert와 Alertmanager가 실행되고(ADR-0011) 모든 규칙이 런북을 링크한다. 아직 자체 경보가 없는 것의 예: Trino 쿼리 상태(메트릭 exporter 없음), Kafka lag와 under-replicated 파티션, 실패한 Kafka Connect 커넥터·태스크, PostgreSQL 복제 지연, 로그인 프로브, 실행 중이지만 멈춘 컨테이너 |
+| 심각도와 대응 목표 | **Partial** | 모든 규칙에 심각도가 있다. 대응 목표, 소유권, 리포트 주기는 소유자 결정이다(6절) |
+| 알림에서 링크되는 런북 | **Met** | 모든 규칙에 `runbook_url`이 있고 정적 게이트가 검사한다. 일부 링크는 런북이 아니라 참고 문서로 연결된다 |
+| 계층별 통제된 장애 | **Met (2026-12-28)** | 5절의 여섯 계층마다 통제된 장애 하나가 Vagrant 클러스터에서 경보를 울렸다 |
 | 반복 가능한 상태 리포트 | **Partial** | 특정 시점 리포트 패턴은 있으나(2.1) 서비스 상태나 추세를 다루는 것은 없다 |
 
-무엇보다 먼저 바로잡을 것이 있다: 문서(README, `VERSIONS.md`)는 Prometheus Stack이 있다고 하지만 저장소와 라이브 클러스터에는 없다. 이 제안은 "스택 설치와 연결"을 첫 작업으로 본다(7절, T1).
+이 표는 2026-12-28에 다시 썼다. 첫 판(2026-10-07)에서는 메트릭 스택이 아예 없었다.
 
 ---
 
@@ -481,6 +485,27 @@ Date를 읽고 미래 heartbeat/시차를 거부해야 한다. 별도 승인된 
 
 ## 5. 검증 및 테스트 아이디어 (통제된 장애, 랩 전용)
 
+### 5.1 2026-12-28 훈련 (Vagrant, 32 GB 프로파일)
+
+노드 4개를 모두 cordon하고 서비스마다 파드 하나를 삭제해, 대체 파드가 14분 동안 `Pending`에 머물게 했다. 수명이 짧은 테스트
+Certificate와 존재하지 않는 경로를 가리키는 ArgoCD Application도 추가했다. 시간은 주입 시각(04:54:52 UTC) 기준이며 약 15초
+간격으로 확인했다.
+
+| 계층 | 장애 | 발생한 경보 | 경과 |
+|---|---|---|---|
+| 인증서 | 이미 7일 창 안에 든 Certificate | `CertificateExpiringSoon` | 6분 33초 |
+| Flink | JobManager 파드 삭제 | `FlinkNoRunningJobs`, 이어서 `ScrapeTargetDown` | 6분 33초, 11분 35초 |
+| 인증/ID | Keycloak 파드 삭제 | `ServiceDown` | 10분 49초 |
+| Kafka | 브로커 3개 중 하나 삭제 | `KafkaBrokerMissing` | 11분 20초 |
+| PostgreSQL | `manager-db` 인스턴스 삭제 | `CNPGDatabaseDown` | 11분 35초 |
+| GitOps | 동기화 상태를 알 수 없는 Application | `ArgoCDAppOutOfSync` | 약 31분(규칙이 30분을 기다림) |
+
+노드를 uncordon하고 1분 46초 뒤에는 삭제한 파드와 관련된 경보가 하나도 울리지 않았다. 표본은 vmalert가 VictoriaMetrics에 쓰는
+`ALERTS` 시계열이다. 각 경보가
+Manager 포털에 전달됐는지는 확인하지 않았고, 멈춘 컨테이너, 가득 찬 디스크, 노드 손실은 훈련에 없다.
+
+### 5.2 처음의 테스트 아이디어
+
 | 계층 | 장애 | 기대 탐지 |
 |---|---|---|
 | GitOps | `selfHeal`을 일시 중지한 상태에서 Deployment를 수동으로 스케일(소유자 실행) | 드리프트 리포트 발견 또는 `OutOfSync` 알림 |
@@ -490,7 +515,8 @@ Date를 읽고 미래 heartbeat/시차를 거부해야 한다. 별도 승인된 
 | 인증/ID | Keycloak을 0으로 스케일 | 로그인 프로브 알림 |
 | 인증서 | 수명이 짧은 테스트 인증서 발급 | 만료 윈도우 알림 |
 
-각 항목은 리허설 클러스터에서만 실행한다. 이 레인에서는 어느 것도 실행하지 않았다.
+각 항목은 리허설 클러스터에서만 실행한다. 5.1은 GitOps, PostgreSQL, 인증/ID에 다른 장애를 썼다. WAL 아카이빙 차단과 수동으로 만든
+드리프트는 아직 훈련하지 않았다.
 
 ---
 
@@ -498,7 +524,7 @@ Date를 읽고 미래 heartbeat/시차를 거부해야 한다. 별도 승인된 
 
 | # | 결정 | 권고 (근거) |
 |---|---|---|
-| D1 | 저장소에서 Prometheus Stack을 설치할 것인가, 아니면 README/`VERSIONS.md`에서 해당 서술을 제거할 것인가 | 설치(서술이 이미 있고 포트/OIDC 클라이언트도 준비되어 있음) |
+| D1 | 저장소에서 Prometheus Stack을 설치할 것인가, 아니면 README/`VERSIONS.md`에서 해당 서술을 제거할 것인가 | 결정됨: VictoriaMetrics와 vmalert, Alertmanager([ADR-0011](adr/0011-alerting-vmalert-alertmanager-ko.md)) |
 | D2 | 운영 시간(24x7 또는 합의된 시간)과 대응 목표 | 학습 프로필은 합의된 시간. HA 프로필과 함께 재검토 |
 | D3 | 알림 채널(채팅/이메일) | 소유자 입력 필요. ArgoCD notifications는 비어 있음(L4) |
 | D4 | 등급별 소유자와 에스컬레이션 담당 | 4.4의 소유권 표를 채운다 |
@@ -511,12 +537,12 @@ Date를 읽고 미래 heartbeat/시차를 거부해야 한다. 별도 승인된 
 
 | # | 작업 | 인수 테스트 아이디어 |
 |---|---|---|
-| T1 | 메트릭 스택(ArgoCD Application)과 null receiver를 가진 Alertmanager를 배포한다 | `kubectl get prometheusrules`가 동작하고 타깃이 up |
+| T1 | 다른 스택으로 완료(ADR-0011). 원래 작업: 메트릭 스택(ArgoCD Application)과 null receiver를 가진 Alertmanager를 배포한다 | `kubectl get prometheusrules`가 동작하고 타깃이 up |
 | T2 | Kafka, Flink, CNPG 메트릭을 노출한다(PodMonitor) | 각각에 대해 타깃이 나열됨 |
 | T3 | 규칙: CNPG 백업 오래됨(완료: D-ALERT-37), ArgoCD 미동기화(완료: D-ALERT-36), 인증서(완료: D-ALERT-35), 파드 재시작 | 규칙이 로드되고 강제 장애에서 발화함 |
 | T4 | `docs/runbooks/` 골격과 어노테이션 링크 | 모든 규칙에 런북 URL이 있는지 CI 검사 |
 | T5 | `scripts/ops/health-report.py` | 두 번 실행해도 출력이 반복 가능 |
-| T6 | 통제된 장애 훈련(5절) | 계층별 증적 파일 1개 |
+| T6 | 통제된 장애 훈련(2026-12-28 완료, 5.1절) | 계층별 증적 파일 1개 |
 
 ---
 
