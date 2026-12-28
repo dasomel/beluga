@@ -28,7 +28,8 @@
   데이터를 직접 덤프하고 복원한다. 마이그레이션 런북은 없다([자세히](docs/upgrade-rollback-procedures-ko.md)). 오퍼레이터의 제자리 업그레이드
   잡은 한 번 관찰했을 때 `Error`로 끝났다.
 - **재구축하지 않는 클러스터의 부트스트랩 단계:** 아래 여러 항목은 동기화 전에 Secret이나 Barman Cloud Plugin이 있어야 한다
-  (`scripts/gitops/01-argocd-bootstrap.sh`의 `--*-secrets-only` 옵션). `make up`은 모두 처리한다.
+  (`scripts/gitops/01-argocd-bootstrap.sh`의 `--*-secrets-only` 옵션, 항목에 옵션이 없으면 전체 스크립트. 플러그인은 별도 설치 스크립트를 쓴다).
+  명령은 각 항목을 본다. `make up`은 모두 처리한다.
 - **게이트웨이:** APISIX는 etcd 없이 standalone으로 동작한다. 컨트롤러가 1분 주기 동기화 루프로 라우트와 인증서를 다시 밀어 넣으며, APISIX 재시작 뒤 정확한 지연은 측정하지 않았다.
 - **k3s 데이터스토어:** 기존 SQLite 클러스터에서 `make up`은 `configs/cluster.env`에 `K3S_DATASTORE=sqlite`를 둘 때까지 멈춘다. etcd로
   옮기려면 재구축하거나 직접 변환한다(#872, ADR-0017).
@@ -314,6 +315,10 @@
 
 ### Fixed
 
+- **gitops:** 새로 설치할 때 첫 PostgreSQL 베이스 백업을 백업 버킷이 생긴 뒤에 만든다(#5, D-BCP-7). 부트스트랩은 sync-wave 순서 없이
+  차트를 적용하므로, 2026-12-28 새 설치에서 `postgres-main`의 즉시 백업이 버킷보다 76초 먼저 실행되어 실패했다. 다음 시도는 매일 도는
+  백업이라 그때까지 복구할 수 있는 백업이 없었다. 이제 부트스트랩은 두 ScheduledBackup을 ArgoCD에 맡기고 버킷 Job을 먼저 기다린다. 이
+  순서는 정적 테스트로만 확인했고, 다시 새로 설치해 확인하지는 않았다.
 - **stream:** Flink HA 핸들 가드가 Flink 2.x가 쓰는 이름을 인식한다(#412). Flink 2.x는 `configmap-type=high-availability`
   라벨을 없애고 잡 참조 이름을 `jobGraph-*`에서 `executionPlan-*`로 바꿨다. 그래서 업그레이드 뒤로 가드는
   `no checkpoint handles to check`만 남기고 아무것도 바꾸지 않았다. 2026-12-27에 랩 VM의 전원을 끊은 뒤 깨진 핸들이 남아

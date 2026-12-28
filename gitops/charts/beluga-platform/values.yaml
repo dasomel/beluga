@@ -198,3 +198,5 @@ managerDb:
     # base backups do not upload to the single SeaweedFS pod at the same time.
     schedule: "0 30 2 * * *"
     retentionPolicy: "30d"
+    # D-BCP-7: false only in the bootstrap's own render, as cnpg.scheduledBackup in beluga-data.
+    scheduled: true

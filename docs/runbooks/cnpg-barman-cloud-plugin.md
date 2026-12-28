@@ -20,6 +20,7 @@ instance pod of a Cluster that uses it.
 | D-BCP-4 | Extend the off-node copy (D-DR-2) to `beluga-manager-db-backups`: a second `weed filer.sync` container in the `seaweedfs-backup-sync` pod (`seaweedfs.backupCopy.extraPaths`), because 4.41 takes one `-a.path`/`-b.path` per process; checkpoints are keyed by path, so the two followers are independent | live (both follower containers running, 2026-12-03) |
 | D-BCP-5 | Spell out `enabled: true` on every `spec.plugins` entry: CNPG defaults it and the list is atomic, so leaving it out keeps ArgoCD OutOfSync | implemented (manager-db live, postgres-main with D-BCP-3) |
 | D-BCP-6 | `tests/34` restores from the source as declared: a plugin source through a drill-namespace ObjectStore copy and `externalClusters[].plugin`, recovery point from `ObjectStore.status.serverRecoveryWindow`; in-tree still supported for a rollback; `RESTORE_SOURCE=platform-system/manager-db` drills manager-db (T8) | implemented, not run live |
+| D-BCP-7 | The bootstrap's own `kubectl apply` leaves both ScheduledBackups out (`cnpg.scheduledBackup=false`, `managerDb.backup.scheduled=false`) and waits for `storage/job/postgres-backup-bucket`; ArgoCD then creates them, so the `immediate` first backup finds its bucket (#5) | implemented, not yet run on a clean install |
 
 Why separate buckets, not one bucket with a prefix per cluster: SeaweedFS 4.41 can scope an action to an
 object-key prefix, but bucket-level requests (an empty key, e.g. `ListObjects`, `HeadBucket`) do not match
