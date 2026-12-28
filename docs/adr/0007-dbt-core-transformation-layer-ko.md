@@ -146,11 +146,11 @@ x86_64-manylinux_2_28`로 생성해 환경 마커가 없고, 기존
 ### D-DBT-20: dbt와 Superset 잠금에서 `orjson` 제외 (#780)
 
 2026-12-27 소유자 결정. 최신 릴리스인 `orjson` 3.13.0에는 수정 버전이 없는 권고가 4건 열려 있다(GHSA-x24x-6cph-g679
-치명적, GHSA-gxwc-9pfr-x84p, GHSA-8w9h-qcf8-jg86, GHSA-xx49-6mph-j9xm). `trino`만 이를 요구했고, import가 실패하면
-클라이언트가 표준 `json` 모듈로 대체한다. `trino` 0.341.0부터는 `orjson`을 요구하지 않으므로 두 dbt 잠금은 의존성이 모두
+치명적, GHSA-gxwc-9pfr-x84p, GHSA-8w9h-qcf8-jg86, GHSA-xx49-6mph-j9xm). `trino`만 이를 요구했다. 0.340.0까지는
+import가 실패하면 클라이언트가 표준 `json` 모듈로 대체하고, 0.341.0부터는 항상 표준 모듈을 쓰며 `orjson`을 요구하지 않으므로 두 dbt 잠금은 의존성이 모두
 채워진 상태다. 이미지 빌드와 dbt CI 잡은 예외 없는 `pip check`를 실행해 문제가 있으면 실패하고, 이미지 빌드는 `orjson`이
 import되어도 실패한다. 두 dbt 잠금은 계속 `--no-emit-package orjson`으로 생성하고 `--no-deps`로 설치한다. 어떤 의존성이
-`orjson`을 다시 요구하면 잠금에서 빠져 `pip check`가 실패한다. 비용: JSON 파싱이 느려진다. Superset 런타임
+`orjson`을 다시 요구하면 잠금에서 빠져 `pip check`가 실패한다. 비용: Superset 클라이언트의 JSON 파싱이 느려진다. Superset 런타임
 잠금(`files/pylock/superset.txt`)에는 아직 `orjson`을 요구하는 `trino` 릴리스가 있다. 같은 플래그로 생성하고 설치 명령은
 원래 `--no-deps`를 쓰며, 그 요구 사항은 충족되지 않은 채 남는다.
 

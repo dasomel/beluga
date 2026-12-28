@@ -23,6 +23,7 @@ class DbtLockParity(unittest.TestCase):
     def test_ci_lock_is_image_lock_plus_duckdb(self):
         image, ci = pins("images/dbt/requirements.txt"), pins("requirements-dbt-ci.txt")
         self.assertTrue(image)
+        self.assertEqual([name for name, (_, hashes) in {**ci, **image}.items() if not hashes], [])
         self.assertEqual(set(ci) - set(image), CI_ONLY)
         self.assertEqual(set(image) - set(ci), set())
         self.assertEqual({name: ci[name] for name in image}, image)

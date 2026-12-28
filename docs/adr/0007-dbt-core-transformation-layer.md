@@ -161,11 +161,11 @@ per platform rather than widening the gate.
 
 Decided by the owner on 2026-12-27. `orjson` 3.13.0, the latest release, has four open advisories without a fixed
 version (GHSA-x24x-6cph-g679 critical, GHSA-gxwc-9pfr-x84p, GHSA-8w9h-qcf8-jg86, GHSA-xx49-6mph-j9xm). Only `trino`
-required it, and its client falls back to the standard `json` module when the import fails. `trino` 0.341.0 no longer
-requires it, so both dbt locks are complete closures: the image build and the dbt CI job run a plain fail-closed
+required it. Up to 0.340.0 its client falls back to the standard `json` module when the import fails; 0.341.0 always uses
+the standard module and no longer requires `orjson`, so both dbt locks are complete closures: the image build and the dbt CI job run a plain fail-closed
 `pip check`, and the image build also fails when `orjson` can be imported. The dbt locks are still compiled with
 `--no-emit-package orjson` and installed with `--no-deps`: a dependency that requires `orjson` again is left out of
-the lock and fails `pip check`. Cost: JSON parsing is slower. Superset's runtime lock
+the lock and fails `pip check`. Cost: JSON parsing is slower in Superset's client. Superset's runtime lock
 (`files/pylock/superset.txt`) still holds a `trino` release that requires `orjson`: it is compiled with the same flag,
 its install already used `--no-deps`, and that requirement stays unmet.
 

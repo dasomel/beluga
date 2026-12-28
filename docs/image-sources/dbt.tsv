@@ -1,7 +1,7 @@
 # Debian packages of beluga-dbt, from its dpkg database. Nothing else in the image is listed.
 # Third-party locations that Beluga does not control; they can change or disappear.
 # Not a written source offer and not legal advice.
-# read-from: ghcr.io/dasomel/beluga-dbt@sha256:cb9134059eac9cd16f1c672cb6163cad483f68d668daa190d2172b60ddc33bfb
+# read-from: ghcr.io/dasomel/beluga-dbt@sha256:4a13a76d3d55604721273103bdb68702bc53755a6467b2e9bf93e3783d9cb474
 package	version	source_package	source_version	platforms	source_url
 adduser	3.152	adduser	3.152	linux/amd64,linux/arm64	https://snapshot.debian.org/package/adduser/3.152/
 apt	3.0.4	apt	3.0.4	linux/amd64,linux/arm64	https://snapshot.debian.org/package/apt/3.0.4/
