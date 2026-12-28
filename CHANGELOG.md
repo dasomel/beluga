@@ -28,6 +28,10 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 - **ingest:** `DriftReport` in `scripts/api_extract.py` summarizes, per contract and run, the record field paths the contract does not
   declare, with record counts and never values; names are escaped and bounded. It does not reject records. Tested offline against
   the mock API, not live (#78).
+- **docs:** Manager domain contracts written from the code (#251, #253, #254): the OSS API to domain model mapping with its
+  correlation rules and unconnected parts, the API versioning practice with the undecided points, and the shop CDC pipeline
+  with read-only verification steps (not run). Outdated statements in the Manager API reference and architecture document
+  (authentication, sink stage status, resources, resource groups, shipped frontend and API) are corrected. Documentation only.
 - Alert on repeated Keycloak login failures (#49). The log collectors count wrong-credential, unknown-user and
   temporarily-locked `LOGIN_ERROR` events from a copy of the Keycloak log (the stored log is unchanged), and
   `KeycloakLoginFailures` (warning) fires at 10 or more in 10 minutes, ignoring collectors up for less than 15 minutes.

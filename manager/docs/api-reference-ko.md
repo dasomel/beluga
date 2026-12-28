@@ -24,7 +24,7 @@ Domain API를 연동하거나 확장하는 개발자는 `http://localhost:8787/a
 
 ## 핵심 리소스 그룹
 
-Domain API는 엔드포인트를 `/api/v1` 아래 10개의 리소스 그룹으로 구성합니다. 라우트 구현체는 [`packages/domain-api/src/routes/`](../packages/domain-api/src/routes/)에 위치합니다:
+Domain API는 엔드포인트를 `/api/v1` 아래 12개의 리소스 그룹으로 구성합니다. 라우트 구현체는 [`packages/domain-api/src/routes/`](../packages/domain-api/src/routes/)에 위치합니다:
 
 | 리소스 그룹 | 기본 경로 | 설명 | 엔드포인트 |
 |---|---|---|---|
@@ -33,12 +33,13 @@ Domain API는 엔드포인트를 `/api/v1` 아래 10개의 리소스 그룹으�
 | **Services** | `/api/v1/services` | 통합 OSS 플랫폼 서비스의 종합 뷰, 헬스 상태 및 Capability 카테고리 | `GET /api/v1/services`<br>`GET /api/v1/services/{id}` |
 | **Pipelines** | `/api/v1/pipelines` | 스트리밍, 연산, 레이크하우스, 쿼리 엔진에 걸쳐 상관관계가 맺어진 종단간 데이터 파이프라인 토폴로지 및 단계 실행 상태 | `GET /api/v1/pipelines`<br>`GET /api/v1/pipelines/{id}` |
 | **Data Assets** | `/api/v1/data-assets` | 쿼리 컨텍스트 및 스토리지 메타데이터를 포함한 플랫폼 데이터 자산 (카탈로그, 스키마, 테이블, 토픽) | `GET /api/v1/data-assets`<br>`GET /api/v1/data-assets/{id}`<br>`GET /api/v1/data-assets/{id}/query-context` |
-| **Query History** | `/api/v1/query-history` | Adapter 가시성 범위의 query snapshot이며 영구 이력이 아닙니다. 기본 응답은 opt-in Trino adapter를 설정하기 전까지 503입니다(Trino/Lakekeeper 섹션 참조). 앱에는 인증 미들웨어가 없으므로 이력은 모든 호출자가 공유하는 Manager 서비스 자격 증명의 가시 범위이며, 그래서 adapter를 켤 때 명시적 확인이 필요합니다. adapter 사용 시 `sql`은 기본으로 마스킹됩니다(문자열/숫자 리터럴과 주석 치환). 큰따옴표 식별자와 비ASCII 숫자는 마스킹되지 **않으며** PII를 포함할 수 있고, `BELUGA_TRINO_HISTORY_SQL=none`은 SQL을 원문 그대로 반환합니다. 주입한 테스트 stub은 받은 SQL을 그대로 반환합니다. | `GET /api/v1/query-history?page=1&pageSize=20` |
-| **Resources** | `/api/v1/resources` | 플랫폼 워크로드를 지원하는 하위 Kubernetes 인프라 리소스 (Pod, Deployment, StatefulSet 등) | `GET /api/v1/resources`<br>`GET /api/v1/resources/{id}` |
+| **Query History** | `/api/v1/query-history` | Adapter 가시성 범위의 query snapshot이며 영구 이력이 아닙니다. 기본 응답은 opt-in Trino adapter를 설정하기 전까지 503입니다(Trino/Lakekeeper 섹션 참조). bearer 토큰이 필요하지만 호출자별 인가가 없으므로 이력은 인증된 모든 호출자가 공유하는 Manager 서비스 자격 증명의 가시 범위이며, 그래서 adapter를 켤 때 명시적 확인이 필요합니다. adapter 사용 시 `sql`은 기본으로 마스킹됩니다(문자열/숫자 리터럴과 주석 치환). 큰따옴표 식별자와 비ASCII 숫자는 마스킹되지 **않으며** PII를 포함할 수 있고, `BELUGA_TRINO_HISTORY_SQL=none`은 SQL을 원문 그대로 반환합니다. 주입한 테스트 stub은 받은 SQL을 그대로 반환합니다. | `GET /api/v1/query-history?page=1&pageSize=20` |
+| **Resources** | `/api/v1/resources` | Kubernetes 워크로드와 Job (라이브 원천은 Deployment, StatefulSet, Job을 나열하며 Pod는 없음; 원천이 없으면 fixture) | `GET /api/v1/resources`<br>`GET /api/v1/resources/{id}` |
 | **Events** | `/api/v1/events` | 플랫폼 타임라인 이벤트, 상태 전이 및 운영 알림 (최신순 정렬) | `GET /api/v1/events` |
 | **Decisions** | `/api/v1/decisions` | 읽기 전용 System-1 자동화 운영 판단 투영(projection) | `GET /api/v1/decisions`<br>`GET /api/v1/decisions/{id}` |
 | **Policies** | `/api/v1/policies` | 컴파일된 Beluga 플랫폼 접근 제어 정책, 역할 정의 및 바인딩 투영 | `GET /api/v1/policies`<br>`GET /api/v1/policies/{id}` |
 | **SSO** | `/api/v1/sso` | 선언된 GitOps 단일 로그인(SSO) 구성 (realm, issuer 및 엔드포인트 인증 모드: `gateway-oidc`, `app-oidc`, `none`) | `GET /api/v1/sso`<br>`POST /api/v1/sso/change-requests`<br>`GET /api/v1/sso/change-requests?status=open`<br>`GET /api/v1/sso/change-requests/contract`<br>`GET /api/v1/sso/change-requests/{id}`<br>`POST /api/v1/sso/change-requests/{id}/cancel` |
+| **Alerts** | `/api/v1/alerts` | Alertmanager가 전달한 경보, Watchdog heartbeat, 클러스터 내부 webhook 수신(별도 토큰) | `GET /api/v1/alerts`<br>`GET /api/v1/alerts/heartbeat`<br>`POST /api/v1/alerts/alertmanager` |
 
 ### 라우트 세부사항
 
@@ -136,7 +137,7 @@ Domain API는 엔드포인트를 `/api/v1` 아래 10개의 리소스 그룹으�
 |---|---|---|
 | `BELUGA_FLINK_REST_URL` | 미설정(adapter 비활성) | Flink JobManager REST origin (예: `http://flink-cluster-rest.streaming:8081`). `http`/`https`여야 하며 경로와 내장 자격증명은 허용되지 않습니다. |
 | `BELUGA_FLINK_TIMEOUT_MS` | `2000` | 요청별 deadline, 1~30000 사이 정수. 요청을 낸 시점부터 시작하므로 동시성 슬롯 대기 시간도 포함됩니다. |
-| `BELUGA_FLINK_CACHE_TTL_MS` | `5000` | 완전한 pipeline snapshot(및 `/overview` 결과)을 재사용하는 시간, 1000~60000 정수(기본 5000). `0`(재사용 없음)을 포함해 1000 미만 값은 `BELUGA_FLINK_ALLOW_NO_CACHE=true`를 함께 설정하지 않으면 기동 시 거부됩니다. 경고: 캐시가 없고 API에 인증이 없으면 누구나 동시성 상한까지 JobManager를 몰아칠 수 있습니다(fake upstream 기준 초당 약 3000회 측정). TTL은 0보다 크게 유지하세요. 동시 호출 합치기는 유지됩니다. |
+| `BELUGA_FLINK_CACHE_TTL_MS` | `5000` | 완전한 pipeline snapshot(및 `/overview` 결과)을 재사용하는 시간, 1000~60000 정수(기본 5000). `0`(재사용 없음)을 포함해 1000 미만 값은 `BELUGA_FLINK_ALLOW_NO_CACHE=true`를 함께 설정하지 않으면 기동 시 거부됩니다. 경고: 캐시가 없으면 인증된 호출자 누구나(`AUTH_MODE=disabled`면 모든 호출자) 동시성 상한까지 JobManager를 몰아칠 수 있습니다(fake upstream 기준 초당 약 3000회 측정). TTL은 0보다 크게 유지하세요. 동시 호출 합치기는 유지됩니다. |
 | `BELUGA_FLINK_ALLOW_NO_CACHE` | 미설정 | 정확히 `true`로 설정하면 `BELUGA_FLINK_CACHE_TTL_MS`를 1000 미만으로 허용합니다. 권장하지 않습니다. |
 | `BELUGA_FLINK_SNAPSHOT_BUDGET_MS` | `5000` | snapshot 1회를 구성하는 전체 시간 예산, 1~60000 정수. 초과하면 대기 중 요청을 abort하고 그때까지 읽은 job을 `PARTIAL` 경고와 함께 반환합니다(`/jobs/overview`조차 못 받으면 `UPSTREAM_UNAVAILABLE`). |
 | `BELUGA_FLINK_MAX_CONCURRENCY` | `8` | 모든 route를 합친 JobManager 진행 중 요청의 전역 상한, 1~32 정수. |
@@ -147,7 +148,7 @@ Domain API는 엔드포인트를 `/api/v1` 아래 10개의 리소스 그룹으�
 
 - `GET /overview`, `GET /jobs/overview`, `GET /jobs/{jobid}`만 호출합니다([Flink 1.20 REST API](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/ops/rest_api/)). 클라이언트에는 변경성 요청이 존재하지 않습니다.
 - `GET /api/v1/services`의 `svc-flink`는 adapter가 제공합니다(version/key metrics는 `/overview`에서, `endpoint`는 노출하지 않음). `GET /api/v1/pipelines`는 **라이브 Flink pipeline만** 반환합니다(Flink job 하나당 Pipeline 하나, id `pl-flink-<jid>`). stub pipeline은 섞지 않습니다.
-- JobManager 부하: `GET /api/v1/pipelines`와 `GET /api/v1/pipelines/{id}`는 하나의 공유 snapshot에서 제공됩니다. 동시 호출은 하나의 구성을 공유(단일 비행)하고 완전한 결과는 `BELUGA_FLINK_CACHE_TTL_MS` 동안 재사용됩니다. 구성 1회는 `/jobs/overview` 1회 + 최대 100개의 `/jobs/{jobid}`(초과 job은 `TRUNCATED` 경고와 함께 제외되며 id로도 조회되지 않음)이고 snapshot 예산, 전역 동시성 상한, 대기열로 제한됩니다. 따라서 요청 수나 서로 다른 id 수와 무관하게 upstream 비용은 TTL당 구성 1회 이하입니다(thrash될 수 있는 id별 캐시는 없음). 일시적 실패(대기열 포화, timeout, 연결 불가)는 절대 캐시하지 않으며, 실제 upstream 오류 응답(HTTP 오류, 예상 밖 본문)만 있는 snapshot은 최대 1초(TTL이 더 짧으면 그만큼) 재사용합니다. Domain API에는 여전히 인증이 없으므로 이 제한은 인증 없는 호출자가 일으킬 수 있는 부하를 줄일 뿐 없애지는 않습니다.
+- JobManager 부하: `GET /api/v1/pipelines`와 `GET /api/v1/pipelines/{id}`는 하나의 공유 snapshot에서 제공됩니다. 동시 호출은 하나의 구성을 공유(단일 비행)하고 완전한 결과는 `BELUGA_FLINK_CACHE_TTL_MS` 동안 재사용됩니다. 구성 1회는 `/jobs/overview` 1회 + 최대 100개의 `/jobs/{jobid}`(초과 job은 `TRUNCATED` 경고와 함께 제외되며 id로도 조회되지 않음)이고 snapshot 예산, 전역 동시성 상한, 대기열로 제한됩니다. 따라서 요청 수나 서로 다른 id 수와 무관하게 upstream 비용은 TTL당 구성 1회 이하입니다(thrash될 수 있는 id별 캐시는 없음). 일시적 실패(대기열 포화, timeout, 연결 불가)는 절대 캐시하지 않으며, 실제 upstream 오류 응답(HTTP 오류, 예상 밖 본문)만 있는 snapshot은 최대 1초(TTL이 더 짧으면 그만큼) 재사용합니다. Domain API는 bearer 토큰을 요구합니다(`AUTH_MODE=disabled` 제외). 이 제한은 호출자가 일으킬 수 있는 부하를 줄일 뿐 없애지는 않습니다.
 - Pipeline id는 `pl-flink-<Flink job id>`(32자리 hex `jid`)입니다. 다른 job에 의존하지 않지만 Flink는 job을 다시 제출하면 새 `jid`를 부여하므로 그때 id가 바뀝니다. `GET /api/v1/pipelines/{id}`에는 `warnings` 필드가 없으므로 불완전한 객체를 깨끗한 200으로 반환하지 않고, (a) JobManager를 전혀 읽을 수 없을 때(연결 불가, timeout, 대기열 포화, 오류/잘못된 응답) 또는 (b) job은 있지만 `/jobs/{jobid}` 상세를 읽지 못해 sink stage와 correlation 링크가 빠질 때(목록 route는 같은 job을 `PARTIAL` 경고와 함께 반환) `503 SERVICE_UNAVAILABLE`을 반환합니다. snapshot을 정상적으로 읽었고 해당 job이 없을 때와 이 형식이 아닌 id(upstream 호출 없음)에만 404입니다.
 - route 간 참조: stub event, resource, decision은 라이브 pipeline에 없는 stub pipeline id(예: `pl-lakehouse-ingest`)를 가리키므로 어댑터가 켜져 있는 동안 그 `relatedPipelineId`는 `null`로 반환됩니다. 해당 route의 다른 필드는 그대로 stub 데이터이며, 그 링크를 따라가던 클라이언트는 관련 pipeline을 얻지 못합니다.
 - 실패는 route에 오류로 전파되지 않습니다. JobManager에 연결할 수 없거나 timeout이면 서비스 health는 `unknown`, pipeline 목록은 비어 있고 `UPSTREAM_UNAVAILABLE` 경고가 붙으며, HTTP 5xx는 `degraded`, 잘못된/예상 밖 JSON은 `unknown`입니다. 일부 `/jobs/{jobid}` 조회만 실패하면 job은 그대로 반환되고 `PARTIAL` 경고가 붙습니다(sink 테이블 누락). 최대 100개 job만 읽고(`TRUNCATED` 경고), 2 MiB를 넘는 응답 본문은 스트리밍 중에 거부합니다.
@@ -162,7 +163,7 @@ Domain API는 엔드포인트를 `/api/v1` 아래 10개의 리소스 그룹으�
 | `CANCELED`, `SUSPENDED` | `unavailable` | `unknown` |
 | `INITIALIZING`, `CREATED`, `RECONCILING`, `CANCELLING`, 그 외 | `unknown` | `unknown` |
 
-- Correlation: Flink REST는 Kafka topic도 label도 노출하지 않으므로 `topic-feeds-job` 링크는 만들지 않습니다. job graph의 `IcebergSink` 정점이 보고하는 sink 테이블을 `iceberg-table` 엔티티로 추가하고 기존 name-convention 규칙으로 연결합니다(`method` `name-convention`, confidence 0.6, Flink job-graph 정점이 `evidence`에 추가됨). Iceberg stage는 Lakekeeper/Trino로 검증하지 않았으므로 `unknown`으로 유지합니다. 모든 라이브 Pipeline의 `correlation.method`는 `inferred`입니다.
+- Correlation: Flink REST는 Kafka topic도 label도 노출하지 않으므로 `topic-feeds-job` 링크는 만들지 않습니다. job graph의 `IcebergSink` 정점이 보고하는 sink 테이블을 `iceberg-table` 엔티티로 추가하고 기존 name-convention 규칙으로 연결합니다(`method` `name-convention`, confidence 0.6, Flink job-graph 정점이 `evidence`에 추가됨). Flink 어댑터만으로는 Iceberg stage가 `unknown`입니다. Lakekeeper 원천과 `BELUGA_FLINK_SINK_WAREHOUSES`를 설정하면 Lakekeeper snapshot 메타데이터로 상태를 정합니다(`healthy`, `stale`, `unavailable`, `unknown`). Trino는 조회하지 않습니다. 모든 라이브 Pipeline의 `correlation.method`는 `inferred`입니다.
 
 ## Upstream Adapter: Trino 쿼리 이력, Lakekeeper 카탈로그 (opt-in, 읽기 전용)
 
@@ -177,7 +178,7 @@ Domain API는 엔드포인트를 `/api/v1` 아래 10개의 리소스 그룹으�
 | `BELUGA_TRINO_TOKEN_FILE` / `BELUGA_TRINO_TOKEN` | Bearer 토큰(마운트된 파일을 권장하며 호출마다 다시 읽으므로 재시작 없이 교체 가능). 아래 client-credentials 소스를 쓰지 않으면 필수. |
 | `BELUGA_TRINO_TOKEN_ENDPOINT` / `BELUGA_TRINO_CLIENT_ID` / `BELUGA_TRINO_CLIENT_SECRET` | 상호 배타적인 대체 토큰 소스로, 아래 Lakekeeper reader와 같은 계약입니다(세 변수 모두 필요, client_credentials/openid, 제한 시간과 프로세스 내 갱신). 배포 차트는 전용 `manager-query-history` 신원을 쓰므로 이력은 그 신원의 가시 범위(실제로는 자기 쿼리만)입니다. |
 | `BELUGA_TRINO_USER` | 선택적 `X-Trino-User` 헤더. Trino 483에서 필수가 아니며([client protocol](https://trino.io/docs/483/develop/client-protocol.html)), bearer 토큰 사용 시 identity는 토큰에서 결정됩니다. |
-| `BELUGA_TRINO_HISTORY_ACK=shared-service-credential` | 이력이 서비스 자격 증명의 가시 범위이며 모든 호출자가 공유한다는(호출자별 authz 없음, 앱에 인증 미들웨어 없음) 필수 확인. 없으면 `ConfigError`로 기동이 실패합니다. |
+| `BELUGA_TRINO_HISTORY_ACK=shared-service-credential` | 이력이 서비스 자격 증명의 가시 범위이며 모든 호출자가 공유한다는(bearer 토큰은 필요하지만 호출자별 authz 없음) 필수 확인. 없으면 `ConfigError`로 기동이 실패합니다. |
 | `BELUGA_TRINO_HISTORY_SQL=literals\|none` | 기본 `literals`: `sql`의 문자열/숫자 리터럴을 `?`로 바꾸고 주석을 제거합니다. `none`은 SQL을 원문 그대로 반환합니다. 마스킹은 최선 노력 방식이며 보안 경계가 아닙니다. |
 | `BELUGA_DBT_QUALITY_ENABLED=true` | 테이블 상세에 마지막 dbt 검사 결과를 표시합니다(D-DQC-2). Lakekeeper source가 필요하며 없으면 기동이 실패합니다. |
 | `BELUGA_DBT_QUALITY_BASE_URL` | Coordinator origin. 고정된 문장 하나로 `iceberg.gold_shop.dbt_run_audit`를 읽고, 결과는 60초, 실패는 10초 동안 재사용합니다. |
@@ -362,3 +363,58 @@ UI는 클러스터·쿼리 상태만 보여주며 SQL을 실행할 수 없습니
 리소스와 결정은 API 인스턴스마다 list/detail이 공유하는 5초 snapshot을 사용합니다. 동시 조회를 합치고 실패한 조회는 재시도합니다. 리소스 상세는 inventory 자체가 불완전할 때만 500이며 이벤트 경고만 있으면 미발견 404를 유지합니다. 감사 표본이 1000행 상한에 도달한 경우에도 미발견 ID의 부재를 증명할 수 없으므로 결정 상세는 500을 반환합니다.
 
 리소스 inventory는 `application/json;as=Table;v=v1;g=meta.k8s.io`와 `includeObject=None`으로 조회합니다. Kubernetes 1.36 printer 열 이름으로 판정합니다: Deployment `Ready`/`Up-to-date`/`Available`, StatefulSet `Ready`, Job `Status`. 상태 열이 없으면 `unknown`입니다. StatefulSet의 업데이트/generation 정보는 이 projection에 없습니다. 복제본 0과 suspended Job은 `healthy`이며 선택적 `statusDetail`에 `scaled to zero` / `suspended`를 보존합니다. Table 전송에는 spec/pod template/환경변수가 없지만 RBAC list 권한은 기술적으로 해당 정보 읽기도 허용합니다. 열 계약: [Kubernetes 1.36 printers](https://github.com/kubernetes/kubernetes/blob/v1.36.0/pkg/printers/internalversion/printers.go).
+
+## API 버전 관리와 도메인 범위
+
+### 현재 방식
+
+- 모든 라우트 경로는 `/api/v1`로 시작한다([`routes/`](../packages/domain-api/src/routes/)). 다른 버전과 버전
+  협상은 없다.
+- OpenAPI `info.version`은 `0.1.0`이다([`app.ts`](../packages/domain-api/src/app.ts)). 올리는 규칙은
+  **정해지지 않았다(not decided)**.
+- 지금까지의 변경은 추가 방식이었다: 새 경로, 새 선택 필드(`PipelineStage.entity`, `Event.source`, Data Asset
+  계층 필드), 기본값이 있는 새 배열(`jobs`, `correlationLinks`, `capabilityCategories`). 새 enum 값도 추가했다
+  (`ResourceKind`, `ErrorCode`). 새 enum 값이 breaking인지는 **정해지지 않았다**.
+- 웹 콘솔은 `@beluga-manager/domain-api/schema`의 타입을 쓴다. 두 이미지는 차트에서 따로 고정하므로 콘솔은
+  이전 API가 보내지 않는 필드에 대한 fallback을 둔다.
+
+### 게이트가 거부하는 것
+
+저장소의 계약 게이트 `scripts/ci/check-api-contract-drift.py --all`(`make validate`에서 실행)은
+`contracts/apis/` 아래 계약**만** 검사한다. 현재는 원천 연동 mock인 `mock-rest`, `mock-legacy`다.
+**Domain API는 검사하지 않는다.** 이 계약들에서는 계약 버전을 올리지 않은 다음 변경을 거부한다: operation,
+응답, media type, 필드 제거; 타입 또는 `operationId` 변경; `required` 보장 상실; 새 응답 상태 추가. 버전을
+낮추면 항상 실패한다. 요청 호환성은 검사하지 않는다.
+
+Domain API에는 기준 계약도 이전 리비전과의 diff도 없다. 현재 실패하는 경우는 다음이다.
+
+- [`openapi-document.test.ts`](../packages/domain-api/tests/openapi-document.test.ts): 경로 집합이나 메서드 집합
+  변경, 문서화된 응답 코드 변경, 일부 enum·필드 단언.
+- 호출부나 테스트된 동작이 깨질 때의 `npm run typecheck`와 테스트.
+
+어떤 테스트와 호출부도 읽지 않는 응답 필드의 제거·이름 변경은 이 검사를 통과한다.
+
+### Breaking 변경과 제거
+
+기록된 규칙은 [ADR-0004 D6](adr/0004-hierarchical-data-asset-api.md)뿐이며 Data Asset API에 대한 것이다:
+`/api/v1`을 그 자리에서 바꾸고 API와 콘솔을 함께 배포한다. 변경이 나가기 전에 실제 외부 소비자가 생기면
+`/api/v2`를 쓴다. 플랫폼 전체의 breaking 변경 정책, deprecation 표시, 지원 기간, 제거 절차는
+**정해지지 않았다**.
+
+### 도메인 범위 (이슈 #251)
+
+| 요청된 도메인 | 현재 스키마 |
+|---|---|
+| Platform | **`Platform` 엔티티 없음.** `Service` 목록, `GET /api/v1/health`의 `components`, 콘솔의 선언 기반 구성 뷰(`packages/web/src/views/platformComposition.ts`)가 일부를 담당 |
+| Service | `Service` |
+| Resource | `Resource` |
+| DataCatalog | `DataAsset`(`kind` `catalog`, `schema`, `table`, `topic`) |
+| Pipeline | `Pipeline` |
+| Job | `Pipeline` 안의 `PipelineJob`만; `/jobs` 라우트 없음 |
+| Event | `Event` |
+| Health | `HealthStatus`: `healthy`, `degraded`, `stale`, `unknown`, `unavailable` |
+| User/Role | `CurrentUser`(`/api/v1/me`); `PolicyProjection` 안의 role·group 요약. 사용자 관리 엔티티 없음 |
+
+스키마는 [`packages/domain-api/src/schema/`](../packages/domain-api/src/schema/)에 있다. 서비스별 메타데이터는
+`Service.keyMetrics`와 `capabilities`에 담는다. 에러와 부분 실패는 [공통 규약](#공통-규약)에 설명돼 있다.
+OSS → 도메인 매핑은 [아키텍처 문서](architecture-ko.md#oss-api--도메인-모델-매핑)를 참고한다.
