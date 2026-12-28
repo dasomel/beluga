@@ -366,40 +366,31 @@ UI는 클러스터·쿼리 상태만 보여주며 SQL을 실행할 수 없습니
 
 ## API 버전 관리와 도메인 범위
 
-### 현재 방식
+### 버전 정책
 
-- 모든 라우트 경로는 `/api/v1`로 시작한다([`routes/`](../packages/domain-api/src/routes/)). 다른 버전과 버전
-  협상은 없다.
+정책과 전체 규칙 표는 [ADR-0010](adr/0010-domain-api-versioning-ko.md)에 있다.
+
+- breaking 변경은 `/api/v2`로 간다. 새 enum 값은 호환 변경이므로 소비자는 알 수 없는 enum 값을 견뎌야 한다.
+- 필드 제거는 `/api/v2`에서만 한다. 그 전에는 `deprecated: true`로 표시한다.
+- 모든 라우트 경로는 `/api/v1`로 시작한다([`routes/`](../packages/domain-api/src/routes/)). `/api/v2` 라우트는
+  없고 버전 협상도 없다.
 - OpenAPI `info.version`은 `0.1.0`이다([`app.ts`](../packages/domain-api/src/app.ts)). 올리는 규칙은
-  **정해지지 않았다(not decided)**.
-- 지금까지의 변경은 추가 방식이었다: 새 경로, 새 선택 필드(`PipelineStage.entity`, `Event.source`, Data Asset
-  계층 필드), 기본값이 있는 새 배열(`jobs`, `correlationLinks`, `capabilityCategories`). 새 enum 값도 추가했다
-  (`ResourceKind`, `ErrorCode`). 새 enum 값이 breaking인지는 **정해지지 않았다**.
+  **정해지지 않았다(not decided)**. `/api/v2`가 생긴 뒤 `/api/v1`의 지원 기간도 **정해지지 않았다**.
 - 웹 콘솔은 `@beluga-manager/domain-api/schema`의 타입을 쓴다. 두 이미지는 차트에서 따로 고정하므로 콘솔은
-  이전 API가 보내지 않는 필드에 대한 fallback을 둔다.
+  이전 API가 보내지 않는 필드에 대한 fallback을 둔다. 알 수 없는 enum 값은 아직 모든 곳에서 견디지 못한다
+  (ADR-0010의 "결과" 참고).
 
 ### 게이트가 거부하는 것
 
-저장소의 계약 게이트 `scripts/ci/check-api-contract-drift.py --all`(`make validate`에서 실행)은
-`contracts/apis/` 아래 계약**만** 검사한다. 현재는 원천 연동 mock인 `mock-rest`, `mock-legacy`다.
-**Domain API는 검사하지 않는다.** 이 계약들에서는 계약 버전을 올리지 않은 다음 변경을 거부한다: operation,
-응답, media type, 필드 제거; 타입 또는 `operationId` 변경; `required` 보장 상실; 새 응답 상태 추가. 버전을
-낮추면 항상 실패한다. 요청 호환성은 검사하지 않는다.
-
-Domain API에는 기준 계약도 이전 리비전과의 diff도 없다. 현재 실패하는 경우는 다음이다.
-
-- [`openapi-document.test.ts`](../packages/domain-api/tests/openapi-document.test.ts): 경로 집합이나 메서드 집합
-  변경, 문서화된 응답 코드 변경, 일부 enum·필드 단언.
-- 호출부나 테스트된 동작이 깨질 때의 `npm run typecheck`와 테스트.
-
-어떤 테스트와 호출부도 읽지 않는 응답 필드의 제거·이름 변경은 이 검사를 통과한다.
-
-### Breaking 변경과 제거
-
-기록된 규칙은 [ADR-0004 D6](adr/0004-hierarchical-data-asset-api.md)뿐이며 Data Asset API에 대한 것이다:
-`/api/v1`을 그 자리에서 바꾸고 API와 콘솔을 함께 배포한다. 변경이 나가기 전에 실제 외부 소비자가 생기면
-`/api/v2`를 쓴다. 플랫폼 전체의 breaking 변경 정책, deprecation 표시, 지원 기간, 제거 절차는
-**정해지지 않았다**.
+- `scripts/ci/check-domain-api-compat.py`(`make validate`에서 실행)는
+  [`openapi.v1.json`](../packages/domain-api/openapi.v1.json)을 기준 리비전과 비교해 요청과 응답의 breaking
+  변경을 거부한다. 스키마는 그대로인데 동작·의미가 바뀌는 경우와 문서화되지 않은 엔드포인트는 볼 수 없다.
+- [`openapi-snapshot.test.ts`](../packages/domain-api/tests/openapi-snapshot.test.ts)는 스냅샷이 오래되면
+  실패한다. `manager/`에서 `npm run generate:openapi`를 실행한다.
+- [`openapi-document.test.ts`](../packages/domain-api/tests/openapi-document.test.ts)는 경로·메서드 집합,
+  문서화된 응답 코드, 일부 enum·필드 단언을 검사한다.
+- `scripts/ci/check-api-contract-drift.py --all`은 `contracts/apis/` 아래 원천 연동 mock 계약만 검사하며
+  Domain API는 검사하지 않는다.
 
 ### 도메인 범위 (이슈 #251)
 

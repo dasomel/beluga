@@ -1,0 +1,4868 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Beluga Domain API",
+    "version": "0.1.0",
+    "description": "Beluga domain contract over the integrated OSS platform. Optional live adapters coexist with fixtures; GET /api/v1/health reports the configured data sources."
+  },
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Keycloak access token (RS256) from realm 'beluga'. Public: /health, /openapi.json, /docs."
+      },
+      "alertIntakeToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "D-MALERT-1: shared intake token (Secret alertmanager-portal-receiver), used only by Alertmanager on POST /api/v1/alerts/alertmanager."
+      }
+    },
+    "schemas": {
+      "DomainApiHealth": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/HealthStatus"
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "example": "0.1.0"
+          },
+          "components": {
+            "type": "object",
+            "properties": {
+              "auditStore": {
+                "type": "string",
+                "enum": [
+                  "ok",
+                  "unavailable",
+                  "unknown",
+                  "not-configured"
+                ]
+              },
+              "gitWriter": {
+                "type": "string",
+                "enum": [
+                  "configured",
+                  "unconfigured"
+                ]
+              },
+              "argocdReader": {
+                "type": "string",
+                "enum": [
+                  "configured",
+                  "unconfigured"
+                ]
+              },
+              "flink": {
+                "type": "string",
+                "enum": [
+                  "stub",
+                  "live"
+                ]
+              },
+              "trinoQueryHistory": {
+                "type": "string",
+                "enum": [
+                  "disabled",
+                  "live"
+                ]
+              },
+              "lakekeeper": {
+                "type": "string",
+                "enum": [
+                  "stub",
+                  "live"
+                ]
+              },
+              "fixtures": {
+                "type": "string",
+                "enum": [
+                  "stub",
+                  "partial",
+                  "live"
+                ]
+              },
+              "alertIntake": {
+                "type": "string",
+                "enum": [
+                  "configured",
+                  "unconfigured"
+                ]
+              }
+            },
+            "required": [
+              "auditStore",
+              "gitWriter",
+              "argocdReader",
+              "flink",
+              "trinoQueryHistory",
+              "lakekeeper",
+              "fixtures",
+              "alertIntake"
+            ],
+            "description": "Last known state of optional dependencies; never affects liveness."
+          }
+        },
+        "required": [
+          "status",
+          "version",
+          "components"
+        ]
+      },
+      "HealthStatus": {
+        "type": "string",
+        "enum": [
+          "healthy",
+          "degraded",
+          "stale",
+          "unknown",
+          "unavailable"
+        ]
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "$ref": "#/components/schemas/ErrorCode"
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "ErrorCode": {
+        "type": "string",
+        "enum": [
+          "NOT_FOUND",
+          "VALIDATION_ERROR",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE",
+          "UNAUTHENTICATED",
+          "FORBIDDEN",
+          "CONSUMER_NOT_DEPLOYED",
+          "AUDIT_UNAVAILABLE",
+          "GIT_WRITER_UNCONFIGURED",
+          "PATCH_REJECTED",
+          "NO_EFFECTIVE_CHANGE",
+          "STALE_BASE",
+          "OPEN_REQUEST_EXISTS",
+          "IDEMPOTENCY_MISMATCH",
+          "GIT_WRITE_FAILED",
+          "GIT_WRITE_UNKNOWN",
+          "REQUEST_NOT_ACTIVE",
+          "REQUEST_IN_FLIGHT",
+          "IDEMPOTENCY_KEY_COLLISION",
+          "GITHUB_UNAVAILABLE",
+          "ALERT_INTAKE_UNCONFIGURED",
+          "ALERT_STORE_UNAVAILABLE",
+          "PAYLOAD_TOO_LARGE"
+        ]
+      },
+      "CurrentUser": {
+        "type": "object",
+        "properties": {
+          "sub": {
+            "type": "string",
+            "minLength": 1,
+            "example": "0c7d0b0e-4cdd-44ac-a0e1-10c81a487ae1"
+          },
+          "name": {
+            "type": "string",
+            "example": "beluga-admin"
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "example": [
+              "admins"
+            ]
+          }
+        },
+        "required": [
+          "sub",
+          "groups"
+        ]
+      },
+      "ServiceListResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Service"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ListMeta"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListWarning"
+            }
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ]
+      },
+      "Service": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "example": "svc-trino"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "example": "Trino"
+          },
+          "type": {
+            "$ref": "#/components/schemas/ServiceType"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "example": "483"
+          },
+          "status": {
+            "$ref": "#/components/schemas/HealthStatus"
+          },
+          "endpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "example": "https://trino.local.beluga.internal"
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "example": [
+              "query.execute",
+              "catalog.list"
+            ]
+          },
+          "capabilityCategories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CapabilityCategory"
+            },
+            "default": [],
+            "example": [
+              "query"
+            ]
+          },
+          "namespace": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "default": null,
+            "example": "data-platform"
+          },
+          "workloadRef": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "default": null,
+            "example": "flink-cluster"
+          },
+          "keyMetrics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServiceKeyMetric"
+            },
+            "default": [],
+            "example": [
+              {
+                "name": "CPU",
+                "value": "850",
+                "unit": "m"
+              }
+            ]
+          },
+          "dependencies": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "example": [
+              "svc-iceberg"
+            ]
+          },
+          "lastCheckedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-09-21T00:00:00.000Z"
+          },
+          "staleAfterMs": {
+            "type": "integer",
+            "minimum": 0,
+            "example": 60000
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "type",
+          "version",
+          "status",
+          "endpoint",
+          "capabilities",
+          "dependencies",
+          "lastCheckedAt",
+          "staleAfterMs"
+        ]
+      },
+      "ServiceType": {
+        "type": "string",
+        "enum": [
+          "kafka",
+          "flink",
+          "iceberg",
+          "trino",
+          "airflow",
+          "superset",
+          "kubernetes",
+          "observability"
+        ]
+      },
+      "CapabilityCategory": {
+        "type": "string",
+        "enum": [
+          "streaming",
+          "processing",
+          "lakehouse",
+          "query",
+          "bi",
+          "orchestration",
+          "storage",
+          "observability"
+        ]
+      },
+      "ServiceKeyMetric": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "default": null
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ]
+      },
+      "ListMeta": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "pageSize": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          }
+        },
+        "required": [
+          "total",
+          "page",
+          "pageSize"
+        ]
+      },
+      "ListWarning": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "example": "DEGRADED"
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "example": "Service 'Kafka' status is degraded"
+          },
+          "serviceId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "example": "svc-kafka"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "serviceId"
+        ]
+      },
+      "PipelineListResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Pipeline"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ListMeta"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListWarning"
+            }
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ]
+      },
+      "Pipeline": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "example": "pl-lakehouse-ingest"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "example": "Kafka to Iceberg Lakehouse Ingest"
+          },
+          "stages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineStage"
+            }
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineJob"
+            },
+            "default": []
+          },
+          "correlationLinks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineCorrelationLink"
+            },
+            "default": []
+          },
+          "status": {
+            "$ref": "#/components/schemas/HealthStatus"
+          },
+          "correlation": {
+            "$ref": "#/components/schemas/PipelineCorrelation"
+          },
+          "lastUpdatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-09-21T00:00:00.000Z"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "stages",
+          "status",
+          "correlation",
+          "lastUpdatedAt"
+        ]
+      },
+      "PipelineStage": {
+        "type": "object",
+        "properties": {
+          "serviceId": {
+            "type": "string",
+            "minLength": 1,
+            "example": "svc-kafka"
+          },
+          "serviceType": {
+            "$ref": "#/components/schemas/ServiceType"
+          },
+          "status": {
+            "$ref": "#/components/schemas/HealthStatus"
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "example": "Under-replicated partitions detected"
+          },
+          "entity": {
+            "$ref": "#/components/schemas/PipelineStageEntity"
+          }
+        },
+        "required": [
+          "serviceId",
+          "serviceType",
+          "status",
+          "detail"
+        ]
+      },
+      "PipelineStageEntity": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/CorrelationEntityKind"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "example": "table-lakekeeper-lake-events-enriched"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "example": "lakekeeper.lake.events_enriched"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "name"
+        ]
+      },
+      "CorrelationEntityKind": {
+        "type": "string",
+        "enum": [
+          "kafka-topic",
+          "flink-job",
+          "iceberg-table",
+          "trino-catalog",
+          "airflow-dag"
+        ]
+      },
+      "PipelineJob": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "example": "job-flink-orders-sync"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "example": "orders-sync"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PipelineJobKind"
+          },
+          "serviceId": {
+            "type": "string",
+            "minLength": 1,
+            "example": "svc-flink"
+          },
+          "lastRun": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "result": {
+                "$ref": "#/components/schemas/PipelineJobRunResult"
+              },
+              "startedAt": {
+                "type": "string",
+                "format": "date-time",
+                "example": "2026-09-21T05:00:00.000Z"
+              },
+              "finishedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "example": "2026-09-21T05:10:00.000Z"
+              },
+              "failureReason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1,
+                "example": "Checkpoint timeout"
+              }
+            },
+            "required": [
+              "result",
+              "startedAt",
+              "finishedAt",
+              "failureReason"
+            ]
+          },
+          "relatedResourceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "example": [
+              "k8s-workload-flink"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "serviceId",
+          "lastRun",
+          "relatedResourceIds"
+        ]
+      },
+      "PipelineJobKind": {
+        "type": "string",
+        "enum": [
+          "flink",
+          "airflow",
+          "cdc"
+        ]
+      },
+      "PipelineJobRunResult": {
+        "type": "string",
+        "enum": [
+          "running",
+          "succeeded",
+          "failed",
+          "unknown"
+        ]
+      },
+      "PipelineCorrelationLink": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "example": "topic-feeds-job:topic-orders-cdc->job-flink-orders-sync"
+          },
+          "source": {
+            "$ref": "#/components/schemas/CorrelationEntityRef"
+          },
+          "target": {
+            "$ref": "#/components/schemas/CorrelationEntityRef"
+          },
+          "relation": {
+            "$ref": "#/components/schemas/CorrelationRelation"
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "example": 0.95
+          },
+          "method": {
+            "$ref": "#/components/schemas/CorrelationMethod"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "example": [
+              "label beluga.io/source-topic=orders.cdc"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "target",
+          "relation",
+          "confidence",
+          "method",
+          "evidence"
+        ]
+      },
+      "CorrelationEntityRef": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/CorrelationEntityKind"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "example": "topic-orders-cdc"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ]
+      },
+      "CorrelationRelation": {
+        "type": "string",
+        "enum": [
+          "topic-feeds-job",
+          "job-writes-table",
+          "table-served-by-catalog",
+          "dag-triggers-job"
+        ]
+      },
+      "CorrelationMethod": {
+        "type": "string",
+        "enum": [
+          "declared-label",
+          "name-convention",
+          "ambiguous-name-convention"
+        ]
+      },
+      "PipelineCorrelation": {
+        "type": "object",
+        "properties": {
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "example": 0.95
+          },
+          "method": {
+            "type": "string",
+            "minLength": 1,
+            "example": "declared"
+          }
+        },
+        "required": [
+          "confidence",
+          "method"
+        ]
+      },
+      "DataAssetListResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DataAsset"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ListMeta"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListWarning"
+            }
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ]
+      },
+      "DataAsset": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "example": "asset-table-orders"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "example": "analytics.orders"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DataAssetKind"
+          },
+          "serviceId": {
+            "type": "string",
+            "minLength": 1,
+            "example": "svc-iceberg"
+          },
+          "status": {
+            "$ref": "#/components/schemas/HealthStatus"
+          },
+          "catalog": {
+            "type": "string",
+            "minLength": 1,
+            "example": "beluga_lake",
+            "description": "Owning catalog name"
+          },
+          "namespace": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "example": [
+              "analytics"
+            ],
+            "description": "Ordered namespace segments (Iceberg N-level namespace); empty for a catalog"
+          },
+          "parentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "example": "asset-catalog-beluga_lake",
+            "description": "Parent asset id; null for top-level (catalog/topic). Pass as `parentId` query to list children"
+          },
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "example": [
+              "beluga_lake",
+              "analytics"
+            ],
+            "description": "Ancestor segment names from the catalog down, excluding the asset itself"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "serviceId",
+          "status"
+        ]
+      },
+      "DataAssetKind": {
+        "type": "string",
+        "enum": [
+          "table",
+          "topic",
+          "schema",
+          "catalog"
+        ]
+      },
+      "DataAssetDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DataAsset"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "columns": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/DataAssetColumn"
+                },
+                "description": "Table columns (present for kind=table)"
+              },
+              "location": {
+                "type": "string",
+                "minLength": 1,
+                "example": "s3://beluga-lake/warehouse/analytics/orders",
+                "description": "Storage location URI (present for kind=table)"
+              },
+              "format": {
+                "type": "string",
+                "minLength": 1,
+                "example": "Iceberg v2 (Parquet)",
+                "description": "Storage format (present for kind=table)"
+              },
+              "childCount": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "example": null,
+                "description": "Authorized child count (kind=catalog/schema). Always null until node-level OPA filtering exists (ADR-0004 D7/D9): an unfiltered count would leak child cardinality."
+              },
+              "metadataSummary": {
+                "$ref": "#/components/schemas/DataAssetMetadataSummary"
+              },
+              "governance": {
+                "$ref": "#/components/schemas/DataAssetGovernance"
+              },
+              "quality": {
+                "$ref": "#/components/schemas/DataAssetQuality"
+              }
+            }
+          }
+        ]
+      },
+      "DataAssetColumn": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "example": "order_id",
+            "description": "Column identifier"
+          },
+          "type": {
+            "type": "string",
+            "minLength": 1,
+            "example": "BIGINT",
+            "description": "Data type name"
+          },
+          "nullable": {
+            "type": "boolean",
+            "example": false,
+            "description": "Whether the column allows null values"
+          },
+          "comment": {
+            "type": "string",
+            "example": "Primary key",
+            "description": "Optional column description"
+          },
+          "isPartition": {
+            "type": "boolean",
+            "example": true,
+            "description": "Whether the column is part of the table partition spec (ADR-0004 D9)"
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "nullable"
+        ]
+      },
+      "DataAssetMetadataSummary": {
+        "type": "object",
+        "properties": {
+          "snapshotCount": {
+            "type": "integer",
+            "minimum": 0,
+            "example": 84,
+            "description": "Total snapshot count in Iceberg metadata"
+          },
+          "lastUpdated": {
+            "type": "string",
+            "example": "2026-09-28T09:30:00Z",
+            "description": "Timestamp of last metadata update"
+          },
+          "partitionSpec": {
+            "type": "string",
+            "example": "order_date",
+            "description": "Table partition specification"
+          }
+        },
+        "description": "Metadata summary (present for kind=table)"
+      },
+      "DataAssetGovernance": {
+        "type": "object",
+        "properties": {
+          "basis": {
+            "type": "string",
+            "enum": [
+              "declared"
+            ]
+          },
+          "sourceFile": {
+            "type": "string",
+            "minLength": 1,
+            "example": "policies/data-standards.yaml"
+          },
+          "owner": {
+            "type": "string",
+            "minLength": 1,
+            "example": "data-platform"
+          },
+          "steward": {
+            "type": "string",
+            "minLength": 1,
+            "example": "data-platform"
+          },
+          "classification": {
+            "type": "string",
+            "minLength": 1,
+            "example": "internal"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "retention": {
+            "type": "string",
+            "minLength": 1,
+            "example": "P365D",
+            "description": "ISO-8601 duration; a target, not proof of enforcement"
+          },
+          "freshnessTarget": {
+            "type": "string",
+            "minLength": 1,
+            "example": "P1D",
+            "description": "ISO-8601 duration; a target, not a measurement"
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": {
+                  "type": "string"
+                },
+                "classification": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "name",
+                "description",
+                "classification"
+              ]
+            }
+          },
+          "upstream": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DataAssetLineageNode"
+            }
+          },
+          "downstream": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DataAssetLineageNode"
+            }
+          }
+        },
+        "required": [
+          "basis",
+          "sourceFile",
+          "owner",
+          "steward",
+          "classification",
+          "description",
+          "retention",
+          "freshnessTarget",
+          "columns",
+          "upstream",
+          "downstream"
+        ],
+        "description": "Declared governance from the data-standards registry; absent when the table is not declared there"
+      },
+      "DataAssetLineageNode": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "example": "iceberg.silver_shop.orders",
+            "description": "Registry id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "table",
+              "kafka_topic",
+              "flink_job"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "example": "silver_shop.orders"
+          },
+          "classification": {
+            "type": "string",
+            "minLength": 1,
+            "example": "internal"
+          },
+          "distance": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "example": 1,
+            "description": "Longest number of declared steps from this asset"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "classification",
+          "distance"
+        ]
+      },
+      "DataAssetQuality": {
+        "type": "object",
+        "properties": {
+          "basis": {
+            "type": "string",
+            "enum": [
+              "measured"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "example": "gold_shop.dbt_run_audit"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "fail",
+              "unknown"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "no_tests",
+              "no_run",
+              "stale_run",
+              "future_run",
+              "tests_not_run",
+              "unexpected_tests",
+              "source_unavailable"
+            ],
+            "description": "Why the state is `unknown`; absent otherwise"
+          },
+          "runStartedAt": {
+            "type": "string",
+            "example": "2026-12-25T00:00:02.884Z",
+            "description": "Start of the latest recorded dbt run"
+          },
+          "revision": {
+            "type": "string",
+            "description": "Git revision of the dbt project in that run"
+          },
+          "tests": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "example": "not_null_orders_order_id"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "pass",
+                    "fail",
+                    "not_run"
+                  ]
+                },
+                "failures": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Rows that failed the test, when dbt reported it"
+                }
+              },
+              "required": [
+                "name",
+                "state"
+              ]
+            }
+          }
+        },
+        "required": [
+          "basis",
+          "source",
+          "state",
+          "tests"
+        ],
+        "description": "Last dbt test results; absent when the quality reader is not configured"
+      },
+      "QueryContext": {
+        "type": "object",
+        "properties": {
+          "assetId": {
+            "type": "string",
+            "minLength": 1,
+            "example": "asset-table-orders"
+          },
+          "catalog": {
+            "type": "string",
+            "minLength": 1,
+            "example": "beluga_lake",
+            "description": "Trino catalog"
+          },
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "example": "analytics",
+            "description": "Trino schema"
+          },
+          "table": {
+            "type": "string",
+            "minLength": 1,
+            "example": "orders",
+            "description": "Trino table"
+          },
+          "trinoServiceId": {
+            "type": "string",
+            "minLength": 1,
+            "example": "svc-trino"
+          },
+          "trinoUiUrl": {
+            "type": "string",
+            "format": "uri",
+            "example": "https://trino.local.beluga.internal",
+            "description": "Trino web UI (cluster and query status only; it cannot run SQL)."
+          },
+          "sqlEditorUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "example": "https://superset.local.beluga.internal/sqllab/?dbid=1&catalog=iceberg&schema=lake&sql=SELECT+...&new=true",
+            "description": "SQL editor deep link carrying sampleSql (never auto-runs), or null when not configured."
+          },
+          "sqlHistoryUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "example": "https://superset.local.beluga.internal/sqllab/history/",
+            "description": "The SQL editor's per-user query history page, or null when no editor is configured."
+          },
+          "sampleSql": {
+            "type": "string",
+            "minLength": 1,
+            "example": "SELECT * FROM \"beluga_lake\".\"analytics\".\"orders\" LIMIT 20",
+            "description": "Read-only starter statement (single SELECT with LIMIT). Execution is delegated to Trino."
+          },
+          "readOnly": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "description": "Always true: Manager never executes or mutates."
+          },
+          "rowLimit": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "example": 20
+          }
+        },
+        "required": [
+          "assetId",
+          "catalog",
+          "schema",
+          "table",
+          "trinoServiceId",
+          "trinoUiUrl",
+          "sqlEditorUrl",
+          "sqlHistoryUrl",
+          "sampleSql",
+          "readOnly",
+          "rowLimit"
+        ]
+      },
+      "QueryHistoryResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueryHistoryEntry"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ListMeta"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListWarning"
+            }
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ]
+      },
+      "QueryHistoryEntry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sql": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "sql",
+          "state"
+        ]
+      },
+      "EventListResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Event"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ListMeta"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListWarning"
+            }
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ]
+      },
+      "Event": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "example": "evt-1"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-09-21T00:00:00.000Z"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/EventSeverity"
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "example": "Health probe timed out"
+          },
+          "relatedServiceId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "example": "svc-observability"
+          },
+          "relatedPipelineId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "example": "pl-lakehouse-ingest"
+          },
+          "relatedResourceId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "example": "k8s-pod-flink-jobmanager"
+          },
+          "source": {
+            "$ref": "#/components/schemas/EventSource"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "severity",
+          "message",
+          "relatedServiceId",
+          "relatedPipelineId",
+          "relatedResourceId"
+        ]
+      },
+      "EventSeverity": {
+        "type": "string",
+        "enum": [
+          "info",
+          "warning",
+          "error"
+        ]
+      },
+      "EventSource": {
+        "type": "string",
+        "enum": [
+          "kubernetes",
+          "service",
+          "job"
+        ],
+        "description": "Origin of the event; absent when unknown."
+      },
+      "ResourceListResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Resource"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ListMeta"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListWarning"
+            }
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ]
+      },
+      "Resource": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "example": "k8s-pod-flink-jobmanager"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ResourceKind"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "namespace": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "status": {
+            "$ref": "#/components/schemas/HealthStatus"
+          },
+          "statusDetail": {
+            "type": "string",
+            "enum": [
+              "scaled to zero",
+              "suspended"
+            ]
+          },
+          "cpuUsage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "example": "250m"
+          },
+          "memoryUsage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "example": "512Mi"
+          },
+          "capacity": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "example": "128Gi"
+          },
+          "storageClass": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "example": "local-path"
+          },
+          "relatedServiceId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "relatedPipelineId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "relatedEventIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "logsUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://",
+            "example": "https://logs.example.test/pod"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "namespace",
+          "status",
+          "relatedServiceId",
+          "relatedPipelineId",
+          "relatedEventIds",
+          "logsUrl"
+        ]
+      },
+      "ResourceKind": {
+        "type": "string",
+        "enum": [
+          "Namespace",
+          "Workload",
+          "Pod",
+          "Service",
+          "Endpoint",
+          "Job",
+          "PersistentVolumeClaim"
+        ]
+      },
+      "DecisionListResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DecisionRecord"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ListMeta"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListWarning"
+            }
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ]
+      },
+      "DecisionRecord": {
+        "type": "object",
+        "properties": {
+          "audit": {
+            "type": "object",
+            "properties": {
+              "stage": {
+                "type": "string",
+                "minLength": 1
+              },
+              "requestId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "endpoint": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "stage",
+              "requestId",
+              "endpoint"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "snapshotId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "correlationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evaluatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "result": {
+            "type": "object",
+            "properties": {
+              "decision": {
+                "type": "string",
+                "enum": [
+                  "NORMAL",
+                  "COMPUTE_BOUND",
+                  "MEMORY_BOUND",
+                  "STORAGE_BOUND",
+                  "NETWORK_BOUND",
+                  "QUERY_PROBLEM",
+                  "ESCALATE",
+                  "ABSTAIN"
+                ]
+              },
+              "confidence": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "abstained": {
+                "type": "boolean"
+              },
+              "abstainCode": {
+                "type": "string",
+                "enum": [
+                  "NO_TELEMETRY",
+                  "MISSING_REQUIRED_SIGNAL",
+                  "STALE_TELEMETRY",
+                  "ISOLATION_TIMEOUT",
+                  "ISOLATION_PROVIDER_ERROR",
+                  "ISOLATION_INVALID_SHAPE",
+                  "ISOLATION_OVERLOADED"
+                ]
+              },
+              "abstainReason": {
+                "type": "string",
+                "minLength": 1
+              },
+              "provider": {
+                "type": "string",
+                "minLength": 1
+              },
+              "providerVersion": {
+                "type": "string",
+                "minLength": 1
+              },
+              "policyVersion": {
+                "type": "string",
+                "minLength": 1
+              },
+              "decidedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "evidenceRefs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "source": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "observedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "ingestedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "freshnessDeadline": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "contentHash": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "source",
+                    "observedAt",
+                    "ingestedAt",
+                    "freshnessDeadline",
+                    "contentHash"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "decision",
+              "confidence",
+              "abstained",
+              "provider",
+              "providerVersion",
+              "policyVersion",
+              "decidedAt",
+              "evidenceRefs"
+            ]
+          },
+          "inputSignals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "observedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "freshAtEvaluation": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "observedAt",
+                "freshAtEvaluation"
+              ]
+            }
+          },
+          "freshnessPolicy": {
+            "type": "object",
+            "properties": {
+              "maxAgeMs": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "maxAgeMs"
+            ]
+          },
+          "relatedResourceId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "relatedServiceId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "relatedPipelineId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "snapshotId",
+          "correlationId",
+          "evaluatedAt",
+          "result",
+          "inputSignals",
+          "freshnessPolicy",
+          "relatedResourceId",
+          "relatedServiceId",
+          "relatedPipelineId"
+        ]
+      },
+      "PolicyListResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PolicyProjection"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ListMeta"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListWarning"
+            }
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ]
+      },
+      "PolicyProjection": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "example": "beluga-platform-policy"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "example": "Beluga Platform Policy"
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "example": "0.1.0"
+          },
+          "description": {
+            "type": "string",
+            "example": "Declarative platform security policy"
+          },
+          "sourceFile": {
+            "type": "string",
+            "minLength": 1,
+            "example": "beluga/policies/platform-policy.yaml"
+          },
+          "evaluatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-09-28T09:00:00.000Z"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PolicyRoleSummary"
+            }
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PolicyGroupSummary"
+            }
+          },
+          "artefacts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PolicyArtefactMetadata"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "sourceFile",
+          "evaluatedAt",
+          "roles",
+          "groups",
+          "artefacts"
+        ]
+      },
+      "PolicyRoleSummary": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "example": "analysts"
+          },
+          "includes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "example": []
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PolicyPermission"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "includes",
+          "permissions"
+        ]
+      },
+      "PolicyPermission": {
+        "type": "object",
+        "properties": {
+          "resource": {
+            "type": "string",
+            "minLength": 1,
+            "example": "lake.customers"
+          },
+          "catalog": {
+            "type": "string",
+            "minLength": 1,
+            "example": "iceberg"
+          },
+          "engine": {
+            "type": "string",
+            "enum": [
+              "trino",
+              "postgres"
+            ],
+            "example": "trino"
+          },
+          "operation": {
+            "type": "string",
+            "minLength": 1,
+            "example": "select"
+          },
+          "accessType": {
+            "type": "string",
+            "enum": [
+              "read-only",
+              "mutating"
+            ],
+            "example": "read-only"
+          },
+          "columnMask": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "example": {
+              "email": "hash"
+            }
+          },
+          "rowFilter": {
+            "type": "string",
+            "example": "region = 'KR'"
+          },
+          "allowUnmasked": {
+            "type": "boolean",
+            "example": false
+          }
+        },
+        "required": [
+          "resource",
+          "catalog",
+          "engine",
+          "operation",
+          "accessType"
+        ]
+      },
+      "PolicyGroupSummary": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "example": "analysts"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "example": [
+              "analysts"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "roles"
+        ]
+      },
+      "PolicyArtefactMetadata": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "enum": [
+              "trino-rego",
+              "postgres-grant",
+              "keycloak-mapper"
+            ],
+            "example": "trino-rego"
+          },
+          "contentHash": {
+            "type": "string",
+            "minLength": 1,
+            "example": "sha256:1a2b3c..."
+          },
+          "lineCount": {
+            "type": "integer",
+            "minimum": 0,
+            "example": 42
+          }
+        },
+        "required": [
+          "target",
+          "contentHash",
+          "lineCount"
+        ]
+      },
+      "SsoResponse": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SsoConfiguredResponse"
+          },
+          {
+            "$ref": "#/components/schemas/SsoNotConfiguredResponse"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "status",
+          "mapping": {
+            "configured": "#/components/schemas/SsoConfiguredResponse",
+            "not-configured": "#/components/schemas/SsoNotConfiguredResponse"
+          }
+        }
+      },
+      "SsoConfiguredResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "configured"
+            ]
+          },
+          "configured": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/SsoSource"
+          },
+          "config": {
+            "$ref": "#/components/schemas/SsoConfig"
+          }
+        },
+        "required": [
+          "status",
+          "configured",
+          "source",
+          "config"
+        ]
+      },
+      "SsoSource": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SsoFileSource"
+          },
+          {
+            "$ref": "#/components/schemas/SsoGithubSource"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "git-file": "#/components/schemas/SsoFileSource",
+            "github": "#/components/schemas/SsoGithubSource"
+          }
+        }
+      },
+      "SsoFileSource": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "git-file"
+            ],
+            "example": "git-file"
+          },
+          "path": {
+            "type": "string",
+            "example": "gitops/values/sso.yaml"
+          },
+          "loadedAt": {
+            "type": "string",
+            "example": "2026-10-17T00:00:00.000Z"
+          }
+        },
+        "required": [
+          "kind",
+          "path",
+          "loadedAt"
+        ]
+      },
+      "SsoGithubSource": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "github"
+            ],
+            "example": "github"
+          },
+          "repo": {
+            "type": "string",
+            "example": "dasomel/beluga"
+          },
+          "path": {
+            "type": "string",
+            "example": "gitops/values/sso.yaml"
+          },
+          "ref": {
+            "type": "string",
+            "enum": [
+              "main"
+            ]
+          },
+          "commitSha": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "blobSha": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "fetchedAt": {
+            "type": "string",
+            "example": "2026-10-17T00:00:00.000Z"
+          },
+          "loadedAt": {
+            "type": "string",
+            "example": "2026-10-17T00:00:00.000Z"
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "staleReason": {
+            "type": "string",
+            "example": "rate-limited"
+          }
+        },
+        "required": [
+          "kind",
+          "repo",
+          "path",
+          "ref",
+          "commitSha",
+          "blobSha",
+          "fetchedAt",
+          "loadedAt",
+          "stale"
+        ]
+      },
+      "SsoConfig": {
+        "type": "object",
+        "properties": {
+          "realm": {
+            "type": "string",
+            "minLength": 1,
+            "example": "beluga"
+          },
+          "issuerHost": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253,
+            "example": "flink.local.beluga.internal"
+          },
+          "issuer": {
+            "type": "string",
+            "format": "uri",
+            "example": "https://sso.local.beluga.internal/realms/beluga"
+          },
+          "endpoints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SsoEndpoint"
+            }
+          }
+        },
+        "required": [
+          "realm",
+          "issuerHost",
+          "issuer",
+          "endpoints"
+        ],
+        "additionalProperties": false
+      },
+      "SsoEndpoint": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "example": "flink"
+          },
+          "host": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253,
+            "example": "flink.local.beluga.internal"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/SsoEndpointMode"
+          },
+          "clientId": {
+            "type": "string",
+            "example": "apisix-gateway"
+          },
+          "protectedPathPrefixes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "example": "/*"
+            },
+            "example": [
+              "/*"
+            ]
+          },
+          "bypassPathPrefixes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "example": "/*"
+            },
+            "example": []
+          },
+          "redirectPath": {
+            "type": "string",
+            "example": "/.apisix/redirect"
+          },
+          "logoutPath": {
+            "type": "string",
+            "example": "/logout"
+          },
+          "allowedGroups": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+$",
+              "example": "admins"
+            },
+            "example": [
+              "admins",
+              "engineers"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "host",
+          "mode",
+          "clientId",
+          "protectedPathPrefixes",
+          "bypassPathPrefixes",
+          "redirectPath"
+        ],
+        "additionalProperties": false
+      },
+      "SsoEndpointMode": {
+        "type": "string",
+        "enum": [
+          "gateway-oidc",
+          "app-oidc",
+          "none"
+        ]
+      },
+      "SsoNotConfiguredResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "not-configured"
+            ]
+          },
+          "configured": {
+            "type": "boolean",
+            "enum": [
+              false
+            ]
+          },
+          "message": {
+            "type": "string",
+            "example": "SSO configuration file is not configured"
+          }
+        },
+        "required": [
+          "status",
+          "configured",
+          "message"
+        ]
+      },
+      "SsoChangePreview": {
+        "type": "object",
+        "properties": {
+          "endpoint": {
+            "type": "string"
+          },
+          "patch": {
+            "type": "object",
+            "properties": {
+              "allowedGroups": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "example": [
+                  "admins",
+                  "engineers"
+                ]
+              }
+            },
+            "required": [
+              "allowedGroups"
+            ]
+          },
+          "before": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "example": [
+              "admins",
+              "engineers"
+            ],
+            "description": "null = the field is absent today (no group check)."
+          },
+          "after": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "example": [
+              "admins",
+              "engineers"
+            ]
+          },
+          "baseBlobSha": {
+            "type": "string"
+          },
+          "sourceCommitSha": {
+            "type": "string"
+          },
+          "diff": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint",
+          "patch",
+          "before",
+          "after",
+          "baseBlobSha",
+          "sourceCommitSha",
+          "diff"
+        ]
+      },
+      "SsoChangeRecord": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/SsoChangeStage"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "patch": {
+            "type": "object",
+            "properties": {
+              "allowedGroups": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "example": [
+                  "admins",
+                  "engineers"
+                ]
+              }
+            },
+            "required": [
+              "allowedGroups"
+            ]
+          },
+          "baseBlobSha": {
+            "type": "string"
+          },
+          "sourceCommitSha": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "pr": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "number": {
+                "type": "integer"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "number",
+              "url"
+            ]
+          },
+          "mergeCommitSha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "diff": {
+            "type": "string",
+            "description": "Present on the response that created the request only."
+          }
+        },
+        "required": [
+          "id",
+          "stage",
+          "endpoint",
+          "patch",
+          "baseBlobSha",
+          "sourceCommitSha",
+          "branch",
+          "pr",
+          "mergeCommitSha",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "SsoChangeStage": {
+        "type": "string",
+        "enum": [
+          "submitted",
+          "pr_open",
+          "unknown_recovering",
+          "merged",
+          "applied",
+          "rejected",
+          "failed"
+        ]
+      },
+      "SsoChangeRequestBody": {
+        "type": "object",
+        "properties": {
+          "endpoint": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "example": "flink"
+          },
+          "allowedGroups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "example": [
+              "admins",
+              "engineers"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "example": "Give analysts access to the Flink UI"
+          },
+          "baseBlobSha": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$",
+            "description": "Required on submit: the baseBlobSha returned by the preview."
+          }
+        },
+        "required": [
+          "endpoint",
+          "allowedGroups"
+        ],
+        "additionalProperties": false
+      },
+      "SsoChangeContract": {
+        "type": "object",
+        "properties": {
+          "editableEndpoints": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "example": [
+              "flink",
+              "filer"
+            ]
+          },
+          "field": {
+            "type": "string",
+            "enum": [
+              "allowedGroups"
+            ]
+          },
+          "requiredGroups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "example": [
+              "admins"
+            ]
+          },
+          "availableGroups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "example": [
+              "admins",
+              "engineers"
+            ],
+            "description": "Group names of policies/groups.yaml at sourceCommitSha."
+          },
+          "current": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "example": [
+                "admins",
+                "engineers"
+              ]
+            },
+            "description": "allowedGroups of each editable endpoint on main; null = field absent (no group check)."
+          },
+          "sourceCommitSha": {
+            "type": "string"
+          },
+          "baseBlobSha": {
+            "type": "string"
+          },
+          "gitWriterConfigured": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "editableEndpoints",
+          "field",
+          "requiredGroups",
+          "availableGroups",
+          "current",
+          "sourceCommitSha",
+          "baseBlobSha",
+          "gitWriterConfigured"
+        ]
+      },
+      "SsoChangeList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SsoChangeRecord"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "SsoChangeCancelBody": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "example": "Wrong group selected"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AlertIntakeResult": {
+        "type": "object",
+        "properties": {
+          "stored": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Alert occurrences inserted or updated."
+          },
+          "heartbeats": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Firing Watchdog alerts recorded as heartbeat."
+          }
+        },
+        "required": [
+          "stored",
+          "heartbeats"
+        ]
+      },
+      "AlertmanagerWebhookPayload": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "enum": [
+              "4"
+            ]
+          },
+          "groupKey": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "truncatedAlerts": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "firing",
+              "resolved"
+            ]
+          },
+          "receiver": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "externalURL": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "alerts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "firing",
+                    "resolved"
+                  ]
+                },
+                "labels": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "annotations": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "default": {}
+                },
+                "startsAt": {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                "endsAt": {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                "generatorURL": {
+                  "type": "string",
+                  "maxLength": 2048
+                },
+                "fingerprint": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{16}$"
+                }
+              },
+              "required": [
+                "status",
+                "labels",
+                "startsAt",
+                "endsAt",
+                "fingerprint"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 200
+          }
+        },
+        "required": [
+          "version",
+          "groupKey",
+          "status",
+          "receiver",
+          "alerts"
+        ]
+      },
+      "AlertListResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Alert"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ListMeta"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListWarning"
+            }
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ]
+      },
+      "Alert": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16}$"
+          },
+          "alertname": {
+            "type": "string",
+            "minLength": 1
+          },
+          "severity": {
+            "$ref": "#/components/schemas/AlertSeverity"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AlertStatus"
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "runbookUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[Hh][Tt][Tt][Pp][Ss]?:\\/\\/"
+          },
+          "labels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "lastReceivedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "stale": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "fingerprint",
+          "alertname",
+          "severity",
+          "status",
+          "summary",
+          "description",
+          "runbookUrl",
+          "labels",
+          "startsAt",
+          "endsAt",
+          "lastReceivedAt",
+          "stale"
+        ]
+      },
+      "AlertSeverity": {
+        "type": "string",
+        "enum": [
+          "critical",
+          "warning",
+          "info",
+          "unknown"
+        ]
+      },
+      "AlertStatus": {
+        "type": "string",
+        "enum": [
+          "firing",
+          "resolved"
+        ]
+      },
+      "AlertHeartbeat": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "stale",
+              "never"
+            ]
+          },
+          "lastReceivedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "staleAfterSeconds": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          }
+        },
+        "required": [
+          "state",
+          "lastReceivedAt",
+          "staleAfterSeconds"
+        ]
+      }
+    },
+    "parameters": {}
+  },
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Beluga Domain API's own health",
+        "security": [],
+        "description": "Reports the Domain API process's own health. This does not proxy or aggregate upstream service health; see GET /api/v1/services for that.",
+        "responses": {
+          "200": {
+            "description": "The Domain API process itself is reachable and serving requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainApiHealth"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me": {
+      "get": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Get the authenticated user",
+        "responses": {
+          "200": {
+            "description": "The verified caller identity.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CurrentUser"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed, expired or otherwise invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/services": {
+      "get": {
+        "tags": [
+          "Services"
+        ],
+        "summary": "List Beluga's unified view of every integrated OSS service",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "example": 1
+            },
+            "required": false,
+            "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "example": 20
+            },
+            "required": false,
+            "name": "pageSize",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/HealthStatus"
+            },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ServiceType"
+            },
+            "required": false,
+            "name": "type",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated list of services, optionally filtered by type and/or status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Query validation failed (e.g. page < 1, pageSize > 100, unknown type/status).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/services/{id}": {
+      "get": {
+        "tags": [
+          "Services"
+        ],
+        "summary": "Get a single service by id",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "example": "svc-trino"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The service.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Service"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No service exists with this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pipelines": {
+      "get": {
+        "tags": [
+          "Pipelines"
+        ],
+        "summary": "List Beluga pipelines correlated across services",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "example": 1
+            },
+            "required": false,
+            "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "example": 20
+            },
+            "required": false,
+            "name": "pageSize",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/HealthStatus"
+            },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated list of pipelines, optionally filtered by aggregate status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Query validation failed (e.g. page < 1, pageSize > 100, unknown status).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pipelines/{id}": {
+      "get": {
+        "tags": [
+          "Pipelines"
+        ],
+        "summary": "Get a single pipeline by id",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "example": "pl-lakehouse-ingest"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The pipeline.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pipeline"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No pipeline exists with this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A live upstream adapter is enabled but unreachable, so existence cannot be determined.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/data-assets": {
+      "get": {
+        "tags": [
+          "Data Assets"
+        ],
+        "summary": "List Beluga data assets (catalogs, schemas, tables, topics) across services",
+        "description": "Supports `status`, `kind` (catalog/schema/table/topic) and `parentId` filters. `parentId` returns the direct children of that asset (catalog -> schemas -> tables); an unknown `parentId` yields an empty list. Without parentId, kind=table/schema traverses the catalog for overview counts; kind=catalog lists roots. `meta.total` reflects the filtered count (before pagination) -- callers that need an exact count of a kind across all pages (e.g. a KPI) must read `meta.total`, not `data.length`, since `data` is only the current page. With the optional live Lakekeeper source (env-enabled, default off) omitting `parentId` returns roots unless kind=table/schema requests a full traversal; `status` is `unknown`, and each list carries a `NODE_AUTHZ_NOT_ENFORCED` warning (ADR-0004 D7).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "example": 1
+            },
+            "required": false,
+            "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "example": 20
+            },
+            "required": false,
+            "name": "pageSize",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/HealthStatus"
+            },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/DataAssetKind"
+            },
+            "required": false,
+            "name": "kind",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "parentId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated list of data assets, optionally filtered by status and/or kind.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAssetListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Query validation failed (e.g. page < 1, pageSize > 100, unknown status/kind).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A live catalog source is configured but failed (unreachable, timeout, 401/403 from upstream, 5xx, malformed). No partial data is returned. Never produced by the default fixture source.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/data-assets/{id}": {
+      "get": {
+        "tags": [
+          "Data Assets"
+        ],
+        "summary": "Get a single data asset by id with table details if applicable",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "example": "asset-table-orders"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The data asset detail.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAssetDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No data asset exists with this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A live catalog source is configured but failed (unreachable, timeout, 401/403 from upstream, 5xx, malformed). No partial data is returned. Never produced by the default fixture source.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/data-assets/{id}/query-context": {
+      "get": {
+        "tags": [
+          "Data Assets"
+        ],
+        "summary": "Get the Trino query entry context (catalog.schema.table + read-only starter SQL) for a table asset",
+        "description": "Hands a Catalog selection over to Trino. Manager does not execute SQL: the response only carries the addressing context, a read-only, row-limited starter statement and (when configured) a link that opens it in the browser SQL editor without running it; execution and authorization stay with the editor and Trino.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "example": "asset-table-orders"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Query entry context for the table asset.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryContext"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No data asset with this id, or the asset is not a queryable table (topic/schema).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The asset is queryable but the Trino service is unavailable (adapter failed, timed out, or has no endpoint). Also returned when a configured live catalog source fails. Distinct from 404 so clients can retry instead of treating the asset as non-queryable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/query-history": {
+      "get": {
+        "tags": [
+          "Query"
+        ],
+        "summary": "Read the configured adapter's visible query snapshot",
+        "description": "No execution or persistent history. Availability and visibility depend on the configured upstream adapter and are shared by every authenticated caller (no per-caller authorization). Injected stubs return SQL verbatim; the optional Trino adapter (env-enabled, default off, explicit shared-visibility acknowledgement) masks string/numeric literals and comments by default, but double-quoted identifiers and non-ASCII digits stay unmasked and may carry PII.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "example": 1
+            },
+            "required": false,
+            "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "example": 20
+            },
+            "required": false,
+            "name": "pageSize",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Upstream snapshot in adapter order (no inferred chronology).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryHistoryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid pagination.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "History capability unavailable or failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/events": {
+      "get": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "List Beluga platform events",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "example": 1
+            },
+            "required": false,
+            "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "example": 20
+            },
+            "required": false,
+            "name": "pageSize",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/EventSeverity"
+            },
+            "required": false,
+            "name": "severity",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated list of events, newest first, optionally filtered by severity.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Query validation failed (e.g. page < 1, pageSize > 100, unknown severity).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/resources": {
+      "get": {
+        "tags": [
+          "Resources"
+        ],
+        "summary": "List Kubernetes resources",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "example": 1
+            },
+            "required": false,
+            "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "example": 20
+            },
+            "required": false,
+            "name": "pageSize",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "namespace",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ResourceKind"
+            },
+            "required": false,
+            "name": "kind",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated resources, optionally filtered by namespace and kind.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourceListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Query validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/resources/{id}": {
+      "get": {
+        "tags": [
+          "Resources"
+        ],
+        "summary": "Get a resource by id",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "example": "k8s-pod-flink-jobmanager"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resource"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No resource exists with this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/decisions": {
+      "get": {
+        "tags": [
+          "Decisions"
+        ],
+        "summary": "List read-only System-1 decision projections",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            },
+            "required": false,
+            "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            },
+            "required": false,
+            "name": "pageSize",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "NORMAL",
+                "COMPUTE_BOUND",
+                "MEMORY_BOUND",
+                "STORAGE_BOUND",
+                "NETWORK_BOUND",
+                "QUERY_PROBLEM",
+                "ESCALATE",
+                "ABSTAIN"
+              ]
+            },
+            "required": false,
+            "name": "decision",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated decision projections, optionally filtered by decision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Query validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/decisions/{id}": {
+      "get": {
+        "tags": [
+          "Decisions"
+        ],
+        "summary": "Get a decision projection by id",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The decision projection.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionRecord"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No decision exists with this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/policies": {
+      "get": {
+        "tags": [
+          "Policies"
+        ],
+        "summary": "List read-only policy summary projections",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "example": 1
+            },
+            "required": false,
+            "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "example": 20
+            },
+            "required": false,
+            "name": "pageSize",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "example": "analysts"
+            },
+            "required": false,
+            "name": "role",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated policy summary projections, optionally filtered by role.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Query validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/policies/{id}": {
+      "get": {
+        "tags": [
+          "Policies"
+        ],
+        "summary": "Get a policy summary projection by id",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "example": "beluga-platform-policy"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The policy summary projection.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyProjection"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No policy exists with this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sso": {
+      "get": {
+        "tags": [
+          "SSO"
+        ],
+        "summary": "Get read-only declared GitOps SSO configuration",
+        "responses": {
+          "200": {
+            "description": "Declared GitOps SSO configuration or typed not-configured state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SsoResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed, expired or otherwise invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SSO source is malformed, violates domain validation rules, or is unavailable (GitHub unreachable beyond the stale window).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sso/change-requests": {
+      "post": {
+        "tags": [
+          "SSO"
+        ],
+        "summary": "Preview (dryRun=true) or submit a change of allowedGroups for one SSO endpoint",
+        "description": "Admins only. The server edits gitops/values/sso.yaml itself from the patch; the client never sends a document. Submit opens a pull request and never merges it.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "true = preview only"
+            },
+            "required": false,
+            "description": "true = preview only",
+            "name": "dryRun",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "description": "Idempotency-Key header (case-insensitive). Required unless dryRun=true."
+            },
+            "required": false,
+            "description": "Idempotency-Key header (case-insensitive). Required unless dryRun=true.",
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SsoChangeRequestBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Preview (dryRun=true) or the existing record of a replayed Idempotency-Key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SsoChangePreview"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SsoChangeRecord"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Change request created and pull request opened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SsoChangeRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, query or Idempotency-Key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed, expired or otherwise invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of group admins.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "STALE_BASE (sso.yaml changed since the preview), OPEN_REQUEST_EXISTS, IDEMPOTENCY_KEY_COLLISION (retry with a new key), REQUEST_NOT_ACTIVE (cancelled while the pull request was created) or a git conflict.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "PATCH_REJECTED (invariant violation), NO_EFFECTIVE_CHANGE or IDEMPOTENCY_MISMATCH.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "GitHub failed after the audit row was written (GIT_WRITE_FAILED / GIT_WRITE_UNKNOWN).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "CONSUMER_NOT_DEPLOYED, AUDIT_UNAVAILABLE, GIT_WRITER_UNCONFIGURED or SSO source unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "SSO"
+        ],
+        "summary": "Open SSO change requests (submitted, pr_open, unknown_recovering, merged), newest first, at most 20",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open"
+              ],
+              "description": "Required; only `open` exists."
+            },
+            "required": true,
+            "description": "Required; only `open` exists.",
+            "name": "status",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Open requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SsoChangeList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "status is missing or not `open`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed, expired or otherwise invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of group admins.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "CONSUMER_NOT_DEPLOYED or AUDIT_UNAVAILABLE.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sso/change-requests/contract": {
+      "get": {
+        "tags": [
+          "SSO"
+        ],
+        "summary": "What the edit form may offer: editable endpoints, available groups, current values",
+        "description": "Admins only, not audited. Read from main at sourceCommitSha; the server still validates every submit.",
+        "responses": {
+          "200": {
+            "description": "The edit contract.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SsoChangeContract"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed, expired or otherwise invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of group admins.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "CONSUMER_NOT_DEPLOYED, AUDIT_UNAVAILABLE or SSO source unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sso/change-requests/{id}/cancel": {
+      "post": {
+        "tags": [
+          "SSO"
+        ],
+        "summary": "Close the open pull request of an active request and release the lock",
+        "description": "Admins only. The branch is left in place. If GitHub cannot close the pull request the lock is kept (502).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SsoChangeCancelBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The request, now failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SsoChangeRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid id or body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed, expired or otherwise invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of group admins.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "REQUEST_NOT_ACTIVE (not submitted, pr_open or unknown_recovering, or changed meanwhile) or REQUEST_IN_FLIGHT (submitted less than 120 s ago: the submit may still be creating the pull request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "GITHUB_UNAVAILABLE: the pull request could not be closed; the request stays active.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "CONSUMER_NOT_DEPLOYED, AUDIT_UNAVAILABLE (also when the cancel attempt could not be audited first) or GIT_WRITER_UNCONFIGURED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sso/change-requests/{id}": {
+      "get": {
+        "tags": [
+          "SSO"
+        ],
+        "summary": "Current state of one SSO change request",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SsoChangeRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed, expired or otherwise invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of group admins.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "AUDIT_UNAVAILABLE.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/alerts/alertmanager": {
+      "post": {
+        "tags": [
+          "Alerts"
+        ],
+        "summary": "Alertmanager webhook receiver (cluster-internal)",
+        "description": "Alertmanager webhook payload version 4. Authenticated with the intake bearer token, not the console JWT. Requests that came through a proxy (X-Forwarded-For, Forwarded or X-Real-IP present) are answered 404. Idempotent: redeliveries update the occurrence keyed by fingerprint and startsAt; a resolved occurrence is never reopened.",
+        "security": [
+          {
+            "alertIntakeToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertmanagerWebhookPayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Stored.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertIntakeResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not a valid Alertmanager webhook payload (not retried by Alertmanager).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong intake token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Reached through a proxy: the receiver is cluster-internal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body larger than 1 MiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Intake token not configured, or the alert store is unavailable (Alertmanager retries).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/alerts": {
+      "get": {
+        "tags": [
+          "Alerts"
+        ],
+        "summary": "Alerts delivered to the portal by Alertmanager",
+        "description": "Firing alerts first, then resolved ones (kept for the retention period), newest first. Alertmanager remains the authority; `stale` marks a firing alert that has not been re-delivered for 12 hours.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "example": 1
+            },
+            "required": false,
+            "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "example": 20
+            },
+            "required": false,
+            "name": "pageSize",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "active",
+                "resolved",
+                "all"
+              ],
+              "default": "all"
+            },
+            "required": false,
+            "name": "state",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/AlertSeverity"
+            },
+            "required": false,
+            "name": "severity",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated alerts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Query validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed, expired or otherwise invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The alert store is not configured or unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/alerts/heartbeat": {
+      "get": {
+        "tags": [
+          "Alerts"
+        ],
+        "summary": "Last Watchdog delivery (alerting pipeline heartbeat)",
+        "responses": {
+          "200": {
+            "description": "Heartbeat state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertHeartbeat"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed, expired or otherwise invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected server error occurred.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The alert store is not configured or unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "webhooks": {}
+}
