@@ -161,19 +161,19 @@ per platform rather than widening the gate.
 
 Decided by the owner on 2026-12-27. `orjson` 3.13.0, the latest release, has four open advisories without a fixed
 version (GHSA-x24x-6cph-g679 critical, GHSA-gxwc-9pfr-x84p, GHSA-8w9h-qcf8-jg86, GHSA-xx49-6mph-j9xm). Only `trino`
-requires it, and its client falls back to the standard `json` module when the import fails. Both dbt locks are compiled with
-`--no-emit-package orjson` and installed with `--no-deps`, because pip would otherwise reject the unhashed
-requirement. The image build fails unless `pip check` reports exactly this one gap. Cost: `trino`'s declared
-requirement stays unmet, and JSON parsing is slower. Superset's runtime lock
-(`files/pylock/superset.txt`) follows the same decision: it is compiled with the same flag, and its install already
-used `--no-deps`.
+required it, and its client falls back to the standard `json` module when the import fails. `trino` 0.341.0 no longer
+requires it, so both dbt locks are complete closures: the image build and the dbt CI job run a plain fail-closed
+`pip check`, and the image build also fails when `orjson` can be imported. The dbt locks are still compiled with
+`--no-emit-package orjson` and installed with `--no-deps`: a dependency that requires `orjson` again is left out of
+the lock and fails `pip check`. Cost: JSON parsing is slower. Superset's runtime lock
+(`files/pylock/superset.txt`) still holds a `trino` release that requires `orjson`: it is compiled with the same flag,
+its install already used `--no-deps`, and that requirement stays unmet.
 
 Escape hatch, once a fixed `orjson` is released. In every re-lock, let the fixed version past the cutoff if it is newer
 (`--exclude-newer-package orjson=<date>`, D-UPS-8) and check that the vulnerable 3.13.0 did not come back.
 
-- dbt: re-lock both files without the flag, remove `--no-deps` from the installs (`images/dbt/Dockerfile`, `ci.yml`,
-  `dbt/README.md`), and replace the `orjson` checks in the Dockerfile with a plain `pip check`. The current
-  checks fail the build when `orjson` is present.
+- dbt: nothing requires `orjson` since `trino` 0.341.0. If a dependency requires it again, re-lock both files without
+  the flag and remove the `orjson` import check in the Dockerfile, which fails the build when `orjson` is present.
 - Superset: drop the flag in `scripts/ci/regenerate-runtime-pylocks.sh`, re-lock, and remove the `orjson` assertion in
   `tests/test_superset_metadata_db.py`. Keep `--no-deps`: D-UPS-8 requires it for that install, independently of `orjson`.
 
