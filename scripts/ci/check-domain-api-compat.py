@@ -60,7 +60,7 @@ def deref(value, doc, where):
     if beside:
         value = drift.mapping(value, where)
         clash = {f"$ref sibling {k}": v for k, v in beside.items()
-                 if k in value and value[k] != v and k not in ANNOTATIONS}
+                 if k in value and canonical(value[k]) != canonical(v) and k not in ANNOTATIONS}
         value = {**beside, **value, **clash}
     return value, where
 
@@ -81,6 +81,46 @@ def expand(value, doc, seen=()):
             if k not in ANNOTATIONS or isinstance(v, dict)}
 
 
+def listed(value):
+    return value if isinstance(value, list) else [value]
+
+
+def null_marker(member):
+    """{"type": [X, "null"]} inside allOf is how the generator makes a referenced schema nullable."""
+    return (isinstance(member, dict) and member.keys() - ANNOTATIONS == {"type"}
+            and isinstance(member["type"], list) and len(member["type"]) == 2 and "null" in member["type"])
+
+
+def unwrap(value):
+    """Drop an allOf around one real member; the rest only annotate it or mark it nullable."""
+    while isinstance(value, dict) and value.keys() - ANNOTATIONS == {"allOf"}:
+        real = [m for m in value["allOf"]
+                if not (isinstance(m, dict) and m.keys() <= ANNOTATIONS or null_marker(m))]
+        if len(real) != 1:
+            break
+        value = real[0]
+    return value
+
+
+def allows_null(value, doc, values_too, seen=()):
+    """Whether the schema admits null by its types; with values_too, its enum and const must as well."""
+    if not isinstance(value, dict):
+        return value is True
+    if "$ref" in value:
+        if value["$ref"] in seen:
+            return False
+        seen = (*seen, value["$ref"])
+        value = deref(value, doc, "schema")[0]
+    if any(map(null_marker, value.get("allOf", []))):
+        return True
+    if "type" in value and "null" not in listed(value["type"]):
+        return False
+    if values_too and (None not in value.get("enum", [None]) or value.get("const") is not None):
+        return False
+    return (all(any(allows_null(b, doc, values_too, seen) for b in value[k]) for k in UNIONS if k in value)
+            and all(allows_null(m, doc, values_too, seen) for m in value.get("allOf", [])))
+
+
 class Comparison:
     def __init__(self, old, new):
         self.old, self.new = old, new
@@ -94,7 +134,8 @@ class Comparison:
     def others(self, old, new, known, where, label=UNRECOGNISED):
         """Fail closed: every key without its own rule must be unchanged, references included."""
         for key in sorted((old.keys() | new.keys()) - known - ANNOTATIONS):
-            if (key in old) != (key in new) or expand(old.get(key), self.old) != expand(new.get(key), self.new):
+            if ((key in old) != (key in new)
+                    or canonical(expand(old.get(key), self.old)) != canonical(expand(new.get(key), self.new))):
                 self.add(pointer(where, key), f"{label}: {key}")
 
     def document(self):
@@ -103,7 +144,7 @@ class Comparison:
         old_schemes = old.get("components", {}).get("securitySchemes", {})
         new_schemes = new.get("components", {}).get("securitySchemes", {})
         for name, scheme in sorted(old_schemes.items()):
-            if expand(scheme, old) != expand(new_schemes.get(name), new):
+            if canonical(expand(scheme, old)) != canonical(expand(new_schemes.get(name), new)):
                 self.add(pointer("#/components/securitySchemes", name), "security requirements changed: scheme")
         old_paths = drift.mapping(old.get("paths"), "base paths")
         new_paths = drift.mapping(new.get("paths"), "paths")
@@ -201,50 +242,60 @@ class Comparison:
         elif "schema" in old:
             self.schema(old["schema"], new["schema"], where, direction)
 
-    def peel(self, value, doc, where):
-        """Resolve a schema and unwrap the nullable form anyOf/oneOf [X, {type: null}]."""
-        nullable = False
-        while True:
+    def strip(self, value, doc, where):
+        """Resolve a schema to its form without null, which allows_null judges separately: unwrap annotation
+        allOf, drop null-only union branches (and a union of one), and remove "null" from the type list."""
+        for _ in range(100):
             value, where = deref(value, doc, where)
+            if unwrap(value) is not value:
+                value = unwrap(value)
+                continue
             if not isinstance(value, dict):
-                return value, where, nullable
-            keys = value.keys() - ANNOTATIONS
-            branches = value.get(next(iter(keys))) if len(keys) == 1 and keys <= set(UNIONS) else None
-            rest = [b for b in branches or [] if b != {"type": "null"}]
-            if branches is None or len(branches) != 2 or len(rest) != 1:
-                return value, where, nullable
-            value, nullable = rest[0], True
+                return value, where
+            union = next((k for k in UNIONS if k in value), None)
+            if union:
+                rest = [b for b in value[union]
+                        if listed(deref(unwrap(b), doc, where)[0].get("type")) != ["null"]]
+                if len(rest) == 1 and value.keys() - ANNOTATIONS == {union}:
+                    value = rest[0]
+                    continue
+                value = {**value, union: rest}
+                if not rest:
+                    del value[union]
+                    value["type"] = []
+            if "type" in value:
+                kinds = sorted(k for k in listed(value["type"]) if k != "null")
+                value = {**value, "type": kinds[0] if len(kinds) == 1 else kinds}
+            return value, where
+        raise ValueError(f"{where}: schema wraps itself")
 
-    def schema(self, old, new, where, direction):
-        old, _, old_wrapped = self.peel(old, self.old, where)
-        new, where, new_wrapped = self.peel(new, self.new, where)
+    def schema(self, old, new, where, direction, in_union=False):
+        # A union branch is not judged for null on its own: the union around it already was.
+        nulls = [] if in_union else [(allows_null(old, self.old, strict), allows_null(new, self.new, strict))
+                                     for strict in (False, True)]
+        if direction == "response" and any(now and not was for was, now in nulls):
+            self.add(where, "null newly allowed in a response")
+        if direction == "request" and any(was and not now for was, now in nulls):
+            self.add(where, "null no longer allowed in a request")
+        old, _ = self.strip(old, self.old, where)
+        new, where = self.strip(new, self.new, where)
         # Once per location and direction. A $ref resets the location, which ends recursion.
-        key = (where, canonical(old), canonical(new), old_wrapped, new_wrapped, direction)
+        key = (where, canonical(old), canonical(new), direction)
         if key in self.seen:
             return
         self.seen.add(key)
         if not isinstance(old, dict) or not isinstance(new, dict):
-            if old != new:
+            if canonical(old) != canonical(new):
                 self.add(where, UNRECOGNISED)
             return
 
-        def types(schema):
-            kind = schema.get("type", [])
-            return set(kind if isinstance(kind, list) else [kind])
+        def types(schema):  # None = any type; an empty set = null only
+            return set(listed(schema["type"])) if "type" in schema else None
 
         def values(schema):
-            if "enum" in schema:
-                return {canonical(v) for v in schema["enum"]}
-            return {canonical(schema["const"])} if "const" in schema else None
-
-        def nullable(schema, wrapped):
-            return wrapped or "null" in types(schema) or "null" in (values(schema) or ())
-
-        old_null, new_null = nullable(old, old_wrapped), nullable(new, new_wrapped)
-        if direction == "response" and new_null and not old_null:
-            self.add(where, "null newly allowed in a response")
-        if direction == "request" and old_null and not new_null:
-            self.add(where, "null no longer allowed in a request")
+            if "enum" not in schema and "const" not in schema:
+                return None
+            return {canonical(v) for v in schema.get("enum", [schema.get("const")]) if v is not None}
 
         unions = [next((k for k in UNIONS if k in s), None) for s in (old, new)]
         if any(unions):
@@ -261,12 +312,13 @@ class Comparison:
             if not all(unions):
                 return
 
-        old_types, new_types = types(old) - {"null"}, types(new) - {"null"}
+        old_types, new_types = types(old), types(new)
         if old_types != new_types:
-            self.add(where, f"type changed in a {direction}: {sorted(old_types)} -> {sorted(new_types)}")
+            shown = ["any" if t is None else sorted(t) for t in (old_types, new_types)]
+            self.add(where, f"type changed in a {direction}: {shown[0]} -> {shown[1]}")
         if old.get("format") != new.get("format"):
             self.add(where, f"format changed in a {direction}: {old.get('format')} -> {new.get('format')}")
-        self.allowed_values(old, new, values(old), values(new), where, direction)
+        self.allowed_values(values(old), values(new), where, direction)
         self.constraints(old, new, where, direction)
 
         before, after = old.get("properties", {}), new.get("properties", {})
@@ -295,30 +347,32 @@ class Comparison:
             self.add(where, f"{UNRECOGNISED}: allOf")
         for index, (a, b) in enumerate(zip(first, second)):
             self.schema(a, b, pointer(where, "allOf", index), direction)
-        if not any(unions) and old.get("discriminator") != new.get("discriminator"):
+        if not any(unions) and canonical(old.get("discriminator")) != canonical(new.get("discriminator")):
             self.add(where, f"{UNRECOGNISED}: discriminator")
         self.others(old, new, SCHEMA_RULES, where)
 
-    def allowed_values(self, old, new, was, now, where, direction):
-        """const and enum. A new enum value is compatible in both directions (owner decision)."""
+    def allowed_values(self, was, now, where, direction):
+        """const and enum (null apart). A new enum value is compatible; one fixed value is a const, which the
+        generator writes as a one-value enum."""
         if was == now:
             return
-        const_only = "const" in old and "enum" not in old
-        if const_only and "const" in new and "enum" not in new:
-            self.add(where, f"const changed in a {direction}")
-        elif direction == "request":
+        fixed = was is not None and len(was) == 1
+        if direction == "request":
             if now is None:
                 return
             if was is None:
                 self.add(where, "enum or const constraint added to a request")
+            elif fixed and not was <= now:
+                self.add(where, "const changed in a request")
             else:
-                for value in sorted(was - now - {"null"}):
+                for value in sorted(was - now):
                     self.add(where, f"enum value removed from a request: {value}")
         elif now is None:
-            self.add(where, "const changed in a response: removed" if const_only
+            self.add(where, "const changed in a response: removed" if fixed
                      else f"{UNRECOGNISED}: response enum removed")
-        elif const_only and not was <= now:
-            self.add(where, "const changed in a response")
+        elif was and not was & now:
+            self.add(where, "const changed in a response" if fixed
+                     else "every enum value replaced in a response")
 
     def constraints(self, old, new, where, direction):
         for key in (*LOWER, *UPPER, "pattern"):
@@ -337,7 +391,7 @@ class Comparison:
 
     def additional(self, old, new, where, direction):
         """True or absent = open, False = closed, otherwise the schema of the extra values."""
-        if old == new:
+        if canonical(old) == canonical(new):
             return
         if isinstance(old, dict) and isinstance(new, dict):
             self.schema(old, new, where, direction)
@@ -352,31 +406,26 @@ class Comparison:
 
     def branches(self, old, new, old_union, new_union, where, direction):
         def split(branches, doc):
-            nulls, plain, others = False, [], []
+            plain, others = [], []
             for index, raw in enumerate(branches):
+                raw = unwrap(raw)
                 value = deref(raw, doc, where)[0]
                 keys = value.keys() - ANNOTATIONS - set(UNIONS) if isinstance(value, dict) else set()
-                if value == {"type": "null"}:
-                    nulls = True
-                elif keys <= {"type", "enum", "const"} and keys & {"enum", "const"}:
+                if keys <= {"type", "enum", "const"} and keys & {"enum", "const"}:
                     plain.append(value)
                 else:
                     others.append((index, raw))
             if len(plain) > 1:  # several value branches are one enum
-                kinds = {k for v in plain for k in (v["type"] if isinstance(v.get("type"), list) else [v.get("type")])}
+                kinds = {k for v in plain for k in listed(v.get("type"))}
                 plain = [{"type": sorted(filter(None, kinds)),
                           "enum": [x for v in plain for x in v.get("enum", [v.get("const")])]}]
-            return nulls, plain, others
+            return plain, others
 
-        old_null, old_values, before = split(old, self.old)
-        new_null, new_values, after = split(new, self.new)
-        if direction == "response" and new_null and not old_null:
-            self.add(where, "null newly allowed in a response")
-        if direction == "request" and old_null and not new_null:
-            self.add(where, "null no longer allowed in a request")
+        old_values, before = split(old, self.old)
+        new_values, after = split(new, self.new)
         added, removed = "new oneOf/anyOf branch in a response", "oneOf/anyOf branch removed from a request"
         if old_values and new_values:
-            self.schema(old_values[0], new_values[0], where, direction)
+            self.schema(old_values[0], new_values[0], where, direction, in_union=True)
         elif new_values and direction == "response":
             self.add(where, added)
         elif old_values and direction == "request":
@@ -384,7 +433,7 @@ class Comparison:
 
         pairs = []
         for same in (lambda a, b: "$ref" in a and a.get("$ref") == b.get("$ref"),
-                     lambda a, b: expand(a, self.old) == expand(b, self.new)):
+                     lambda a, b: canonical(expand(a, self.old)) == canonical(expand(b, self.new))):
             for entry in list(before):
                 match = next((other for other in after if same(entry[1], other[1])), None)
                 if match:
@@ -398,7 +447,7 @@ class Comparison:
                 before.remove(a)
                 after.remove(b)
         for (_, a), (index, b) in pairs:
-            self.schema(a, b, pointer(where, index), direction)
+            self.schema(a, b, pointer(where, index), direction, in_union=True)
         if after and direction == "response":
             self.add(where, added)
         if before and direction == "request":
@@ -406,7 +455,7 @@ class Comparison:
 
         # The discriminator may only gain or lose the mapping entries of added or removed branches.
         first, second = old_union.get("discriminator"), new_union.get("discriminator")
-        common = {b.get("$ref") for b in old} & {b.get("$ref") for b in new}
+        common = {unwrap(b).get("$ref") for b in old} & {unwrap(b).get("$ref") for b in new}
 
         def kept(value):
             if value is None:
@@ -414,7 +463,7 @@ class Comparison:
             mapping = {k: v for k, v in value.get("mapping", {}).items() if v in common}
             return {**value, "mapping": mapping}
 
-        if kept(first) != kept(second):
+        if canonical(kept(first)) != canonical(kept(second)):
             self.add(where, f"{UNRECOGNISED}: discriminator")
 
 
@@ -439,13 +488,21 @@ def main():
         if not ref:
             if args.require_base:
                 raise ValueError("base contract required (--base-ref) but none supplied")
-            if not drift.git(root, "rev-parse", "--verify", "--quiet", "origin/main^{commit}").returncode:
+            found_main = drift.git(root, "rev-parse", "--verify", "--quiet", "origin/main^{commit}")
+            if found_main.returncode not in (0, 1):  # 1 = proven absent
+                raise ValueError(f"cannot look up origin/main: {found_main.stderr.strip()}")
+            if not found_main.returncode:
                 ref = "origin/main"
         base = None
         if ref:
             drift.check_ref(root, ref)
             base = drift.fork_point(root, ref)
-        existed = base and not drift.git(root, "cat-file", "-e", f"{base}:{SNAPSHOT}").returncode
+        existed = False
+        if base:  # only an empty listing proves absence; a Git error is not one
+            listing = drift.git(root, "ls-tree", "--full-tree", "--name-only", base, "--", SNAPSHOT)
+            if listing.returncode:
+                raise ValueError(f"cannot list {base}: {listing.stderr.strip()}")
+            existed = bool(listing.stdout.strip())
         if new is None:
             print(f"FAIL: {SNAPSHOT}: snapshot "
                   f"{'present at the base but missing now' if existed else 'missing'}")

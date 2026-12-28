@@ -40,7 +40,8 @@ B안. 소유자가 2026-12-28에 결정한 것은 두 가지다.
 ### 동작 방식
 
 - [`openapi.v1.json`](../../packages/domain-api/openapi.v1.json)은 `GET /api/v1/openapi.json`의 커밋된 스냅샷이다. `manager/`에서 `npm run generate:openapi`로 다시 만든다. 스냅샷이 오래되면 vitest 테스트가 실패한다.
-- `scripts/ci/check-domain-api-compat.py`(저장소 루트, `make validate`에서 실행)는 `API_CONTRACT_BASE_REF`(비어 있으면 `origin/main`)의 분기점 스냅샷과 현재 스냅샷을 비교한다. `API_CONTRACT_REQUIRE_BASE=1`이면 기준 ref가 없을 때 실패한다. 종료 코드 1은 breaking 변경, 2는 비교 불가다.
+- `scripts/ci/check-domain-api-compat.py`(저장소 루트, `make validate`에서 실행)는 `API_CONTRACT_BASE_REF`(비어 있으면 `origin/main`)의 분기점 스냅샷과 현재 스냅샷을 비교한다. `API_CONTRACT_REQUIRE_BASE=1`이면 기준 ref가 없을 때 실패한다. 종료 코드 1은 breaking 변경, 2는 비교 불가다(Git 오류 포함). Git이 기준에 스냅샷이 없음을 증명한 경우에만 최초 도입으로 본다. 기준 변수도 `origin/main`도 없는 실행은 비교를 하지 않으며 그렇게 알린다.
+- 생성기의 출력 형태는 먼저 정규화한다. 주석 속성만 더하거나 참조한 스키마를 nullable로 표시하는 `allOf`가 실제 멤버 하나를 감싸면 그 멤버로 읽는다. `null`은 다른 타입·값과 따로 판정한다. 값이 하나인 `enum`(`z.literal`의 출력)은 `const`로 다룬다.
 - 기준 시점에 있던 모든 경로를 검사한다. 스냅샷에 들어온 뒤의 `/api/v2` 경로도 포함한다. 새 경로는 자유다.
 - 요청과 응답이 함께 쓰는 스키마는 두 방향의 규칙을 모두 만족해야 한다.
 
@@ -49,8 +50,8 @@ B안. 소유자가 2026-12-28에 결정한 것은 두 가지다.
 | 위치 | Breaking |
 |---|---|
 | 공통 | 경로·메서드 제거; `operationId` 변경; security 요구사항 또는 security scheme 변경 |
-| 응답 | 상태 코드·media type·속성 제거; required 속성을 optional로 변경; `type`·`format` 변경; `null` 새로 허용; `const` 변경; enum/`const` 값 추가가 아닌 새 `oneOf`/`anyOf` 분기; `enum` 키워드 제거; 제약이나 `pattern`의 제거·완화; `additionalProperties` 개방 |
-| 요청(파라미터·본문) | 파라미터·본문 속성·media type·본문·`oneOf`/`anyOf` 분기 제거; 새 required 파라미터·속성·본문; optional을 required로 변경; `type`·`format` 변경; enum 값 제거; 새 `enum`/`const` 제한 또는 `const` 변경; `null` 더 이상 불허; `minLength`, `maxLength`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `minItems`, `maxItems`, `pattern`, `additionalProperties` 제한의 추가·강화 |
+| 응답 | 상태 코드·media type·속성 제거; required 속성을 optional로 변경; `type`·`format` 변경; `null` 새로 허용; `const` 또는 값이 하나인 `enum`의 변경; 기존 값이 하나도 남지 않은 `enum`; 새 `oneOf`/`anyOf` 분기(기존 스키마에 enum/`const` 값이 없던 곳의 enum/`const` 분기 포함); `enum` 키워드 제거; 제약이나 `pattern`의 제거·완화; `additionalProperties` 개방 |
+| 요청(파라미터·본문) | 파라미터·본문 속성·media type·본문·`oneOf`/`anyOf` 분기 제거; 새 required 파라미터·속성·본문; optional을 required로 변경; `type`·`format` 변경; enum 값 제거; 새 `enum`/`const` 제한, `const` 또는 값이 하나인 `enum`의 변경; `null` 더 이상 불허; `minLength`, `maxLength`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `minItems`, `maxItems`, `pattern`, `additionalProperties` 제한의 추가·강화 |
 | 그 밖의 키워드 | 값이 달라지면 `unrecognised schema change`로 보고한다(fail closed) |
 
 ### 호환 변경
@@ -58,7 +59,7 @@ B안. 소유자가 2026-12-28에 결정한 것은 두 가지다.
 | 위치 | 호환 |
 |---|---|
 | 공통 | 새 경로·메서드; `description`, `title`, `example`, `summary`, `tags`, `deprecated`, `info` 변경 |
-| 응답 | 새 상태 코드·media type; 새 속성(optional 또는 required); 새 enum 값; enum 값 제거; `oneOf`/`anyOf` 분기 제거; 제약 추가·강화 |
+| 응답 | 새 상태 코드·media type; 새 속성(optional 또는 required); 새 enum 값(기존 enum/`const` 값 옆의 새 `oneOf`/`anyOf` 분기 포함); 기존 값이 하나라도 남는 enum 값 제거; `oneOf`/`anyOf` 분기 제거; 제약 추가·강화 |
 | 요청 | 새 optional 파라미터·속성; 새 media type; 새 enum 값이나 `oneOf`/`anyOf` 분기; required를 optional로 변경; 제약 완화·제거 |
 
 검사기에는 예외 승인 옵션이 없다. 검사기가 거부한 변경은 `/api/v2`로 간다. 검사기의 판정이 틀렸다면 리뷰를 거쳐 검사기를 고쳐야 한다.

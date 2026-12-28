@@ -65,19 +65,20 @@ def prop(doc, side, name):
 
 class Rules(unittest.TestCase):
     def check(self, mutate, expected, base=None):
-        """expected is None for a compatible change, else a message that must be reported."""
+        """expected lists every finding (a substring of each); None means a compatible change."""
         old = document()
         if base:
             base(old)
         new = copy.deepcopy(old)
         mutate(new)
-        self.assertNotEqual(old, new, "the case did not change anything")
-        found = mod.compare(old, new)
-        if expected is None:
-            self.assertEqual(found, [])
-        else:
-            self.assertTrue(any(expected in f"{where}: {message}" for where, message, _ in found),
-                            f"{expected!r} not in {found}")
+        self.assertNotEqual(json.dumps(old), json.dumps(new), "the case did not change anything")
+        found = [f"{where}: {message}" for where, message, _ in mod.compare(old, new)]
+        expected = [] if expected is None else [expected] if isinstance(expected, str) else expected
+        self.assertEqual(len(found), len(expected), found)
+        for part in expected:
+            matches = [finding for finding in found if part in finding]
+            self.assertEqual(len(matches), 1, f"{part!r} in {found}")
+            found.remove(matches[0])
 
     def table(self, cases):
         for name, *case in cases:
@@ -290,7 +291,7 @@ class Rules(unittest.TestCase):
              "unrecognised schema change: discriminator", base),
             ("property in a ref branch", lambda d: schema(d, "A")["properties"].clear(),
              "A/properties/A: property removed from a response", base),
-            ("allOf length", lambda d: parts(d)["allOf"].pop(), "unrecognised schema change: allOf", both),
+            ("allOf length", lambda d: parts(d)["allOf"].pop(), ["unrecognised schema change: allOf", "type changed in a response: any -> ['object']"], both),
             ("allOf member", lambda d: parts(d)["allOf"][1].update(type="string"), "allOf/1: type changed", both),
         ])
 
@@ -308,6 +309,128 @@ class Rules(unittest.TestCase):
             prop(new, side, "count")["type"] = "string"
         places = [where for where, message, _ in mod.compare(document(), new) if "type changed" in message]
         self.assertEqual(places, [REF + "In/properties/count", REF + "Out/properties/count"])
+
+    # The shapes below are what the generator writes: z.literal is a one-value enum.
+    def test_literals_are_one_value_enums(self):
+        for name, value, other, kind in (("readOnly", True, False, "boolean"), ("basis", "measured", "estimated", "string")):
+            base = lambda d: [schema(d, side)["properties"].update({name: {"type": kind, "enum": [value]}})
+                              for side in ("In", "Out")]
+            swap = lambda side: (lambda d: prop(d, side, name).update(enum=[other]))
+            with self.subTest(name):
+                self.check(swap("Out"), "const changed in a response", base)
+                self.check(swap("In"), "const changed in a request", base)
+                self.check(lambda d: prop(d, "Out", name).update(enum=[value, other]), None, base)
+                self.check(lambda d: prop(d, "Out", name).pop("enum"), "const changed in a response: removed", base)
+        self.check(lambda d: prop(d, "Out", "kind").update(enum=["c", "d"]), "every enum value replaced in a response")
+        self.check(lambda d: prop(d, "Out", "kind").update(enum=["b", "c"]), None)
+
+    def test_annotation_wrappers_around_a_ref(self):
+        plain = {"$ref": REF + "H"}
+        wrapped = {"allOf": [plain, {"deprecated": True}]}
+        described = {"allOf": [{"description": "d"}, plain]}
+        null = {"type": "null"}
+
+        def put(value):
+            def mutate(d):
+                d["components"]["schemas"]["H"] = {"type": "string", "enum": ["a"]}
+                for side in ("In", "Out"):
+                    schema(d, side)["properties"]["status"] = copy.deepcopy(value)
+            return mutate
+
+        for before, after in ((plain, wrapped), (wrapped, plain), (plain, described),
+                              ({"anyOf": [plain, null]}, {"anyOf": [wrapped, null]}),
+                              ({"anyOf": [plain, null]}, {"allOf": [{"anyOf": [plain, null]}, {"deprecated": True}]}),
+                              ({"oneOf": [plain, {"type": "integer"}]}, {"oneOf": [wrapped, {"type": "integer"}]})):
+            with self.subTest(before=before, after=after):
+                self.check(put(after), None, put(before))
+        two = {"allOf": [plain, {"maxLength": 9}]}
+        longer = {"allOf": [plain, {"maxLength": 9}, {"minLength": 1}]}
+        self.check(put(longer), ["Out/properties/status: unrecognised schema change: allOf",
+                                 "In/properties/status: unrecognised schema change: allOf"], put(two))
+
+        # The generator's nullable form of a referenced enum.
+        marked = {"allOf": [plain, {"type": ["string", "null"]}]}
+        self.check(put(marked), "Out/properties/status: null newly allowed in a response", put(plain))
+        self.check(put(plain), "In/properties/status: null no longer allowed in a request", put(marked))
+        noted = {"allOf": [plain, {"type": ["string", "null"], "description": "d", "deprecated": True}]}
+        self.check(put(noted), None, put(marked))
+
+    def test_nullable_unions_and_null_only(self):
+        text, number, null = {"type": "string"}, {"type": "integer"}, {"type": "null"}
+
+        def put(side, value):
+            return lambda d: schema(d, side)["properties"].update(u=value)
+
+        def any_of(*branches):
+            return {"anyOf": list(branches)}
+
+        listed = {"type": ["string", "null"]}
+        self.check(put("In", any_of(text, number, null)), None, put("In", any_of(text, null)))
+        self.check(put("In", any_of(text, number, null)), None, put("In", listed))
+        self.check(put("Out", any_of(text, null)), None, put("Out", any_of(text, number, null)))
+        self.check(put("Out", any_of(text, number, null)), "new oneOf/anyOf branch", put("Out", listed))
+        self.check(put("Out", {}), "type changed in a response: [] -> any", put("Out", null))
+        self.check(put("In", null), "type changed in a request: any -> []", put("In", {}))
+        for value, other in (({**listed, "enum": ["a"]}, {**listed, "enum": ["a", None]}),
+                             (any_of({**listed, "enum": ["a"]}, number), any_of({**listed, "enum": ["a", None]}, number))):
+            with self.subTest(value):
+                self.check(put("Out", other), "null newly allowed in a response", put("Out", value))
+                self.check(put("In", value), "null no longer allowed in a request", put("In", other))
+                self.check(put("Out", value), None, put("Out", other))
+        literal = {"type": "string", "enum": ["a"]}
+        nullable_literal = {"type": ["string", "null"], "enum": ["a"]}
+        self.check(put("Out", nullable_literal), "null newly allowed in a response", put("Out", literal))
+
+    def test_canonical_comparison(self):
+        base = lambda d: prop(d, "In", "count").update(default=1)
+        self.check(lambda d: prop(d, "In", "count").update(default=True), "unrecognised schema change: default", base)
+
+    def test_keywords_without_a_rule_outside_schemas(self):
+        item = lambda d: d["paths"]["/api/v1/things"]
+        media = lambda d: op(d)["requestBody"]["content"]["application/json"]
+        for name, mutate in (("operation", lambda d: op(d).update(callbacks={})),
+                             ("path item", lambda d: item(d).update(servers=[])),
+                             ("media type", lambda d: media(d).update(encoding={})),
+                             ("request body", lambda d: op(d)["requestBody"].update({"x-limit": 1}))):
+            with self.subTest(name):
+                self.check(mutate, "unrecognised schema change")
+
+    def test_path_level_and_header_parameters(self):
+        item = lambda d: d["paths"]["/api/v1/things"]
+        shared = lambda d: item(d).update(parameters=[{"name": "X-Id", "in": "header", "schema": {"type": "string"}}])
+        self.check(lambda d: item(d).pop("parameters"), "parameter removed: header parameter 'x-id'", shared)
+        self.check(lambda d: item(d)["parameters"][0].update(required=True), "optional parameter made required", shared)
+        self.check(lambda d: item(d)["parameters"][0].update(name="x-id"), None, shared)
+
+    def test_keywords_beside_a_ref(self):
+        base = lambda d: (d["components"]["schemas"].update(N={"type": "string"}),
+                          schema(d, "In")["properties"].update(n={"$ref": REF + "N"}))
+        self.check(lambda d: prop(d, "In", "n").update(maxLength=1), "request constraint added or tightened", base)
+
+        def overlap(d):
+            base(d)
+            prop(d, "In", "n").update(type="string")
+
+        self.check(lambda d: prop(d, "In", "n").update(type="integer"),
+                   "unrecognised schema change: $ref sibling type", overlap)
+
+    def test_schema_or_items_added_and_removed(self):
+        media = lambda d: op(d)["responses"]["200"]["content"]["application/json"]
+        self.check(lambda d: media(d).pop("schema"), "schema added or removed")
+        self.check(lambda d: media(d).update(schema={}), "schema added or removed", lambda d: media(d).pop("schema"))
+        self.check(lambda d: prop(d, "Out", "tags").pop("items"), "items added or removed")
+        self.check(lambda d: prop(d, "Out", "id").update(items={}), "items added or removed")
+
+    def test_const_response_to_enum_without_the_old_value(self):
+        self.check(lambda d: (prop(d, "Out", "version").pop("const"), prop(d, "Out", "version").update(enum=["2", "3"])),
+                   "const changed in a response")
+
+    def test_structure_beside_unions_is_still_compared(self):
+        def base(d):
+            schema(d, "Out")["properties"]["u"] = {"type": "object", "properties": {"k": {"type": "string"}},
+                                                  "oneOf": [{"type": "object"}, {"type": "object", "required": ["k"]}]}
+
+        self.check(lambda d: prop(d, "Out", "u")["properties"].clear(), "u/properties/k: property removed", base)
 
     def test_recursion(self):
         def base(d):
@@ -332,7 +455,7 @@ class Rules(unittest.TestCase):
              "unrecognised schema change: headers"),
             ("servers", lambda d: d.update(servers=[{"url": "/x"}]), "unrecognised schema change: servers"),
             ("boolean schema", lambda d: schema(d, "Out")["properties"].update(id=True),
-             "unrecognised schema change"),
+             ["unrecognised schema change", "null newly allowed"]),
         ])
 
     def test_broken_reference_is_an_error(self):
@@ -383,6 +506,19 @@ class BaseRef(unittest.TestCase):
     def test_first_introduction(self):
         self.write(document())
         self.cli(0, "first introduction", API_CONTRACT_BASE_REF="main")
+
+    def test_git_error_is_not_absence(self):
+        self.write(document())
+        self.commit("contract")
+        tree = subprocess.run(["git", "rev-parse", "HEAD:manager"], cwd=self.root, env=self.env,
+                              check=True, capture_output=True, text=True).stdout.strip()
+        (self.root / ".git/objects" / tree[:2] / tree[2:]).unlink()
+        self.cli(2, "cannot list", API_CONTRACT_BASE_REF="main")
+
+    def test_broken_repository_is_an_error(self):
+        self.write(document())
+        (self.root / ".git/HEAD").unlink()
+        self.cli(2, "cannot look up origin/main", GIT_CEILING_DIRECTORIES=str(self.root.parent))
 
     def test_compares_with_base_ref(self):
         self.write(document())
