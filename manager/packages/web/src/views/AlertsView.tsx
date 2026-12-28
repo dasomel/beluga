@@ -55,7 +55,7 @@ export function AlertCard({ alert, t, locale }: { alert: Alert; t: Translations;
           {firing ? t.alerts.statusFiring : t.alerts.statusResolved}
         </span>
         <span className="font-mono text-sm font-bold text-slate-900 dark:text-white">{alert.alertname}</span>
-        {alert.labels['namespace'] && <span className="font-mono text-xs text-slate-500">{alert.labels['namespace']}</span>}
+        {alert.labels['namespace'] && <span className="font-mono text-xs text-slate-500 dark:text-slate-400">{alert.labels['namespace']}</span>}
       </div>
       {alert.summary && <p className="text-sm font-semibold text-slate-900 dark:text-white">{alert.summary}</p>}
       {alert.description && <p className="text-sm text-slate-600 dark:text-slate-300 break-words">{alert.description}</p>}
@@ -110,7 +110,7 @@ export const AlertsView: React.FC<{ t: Translations; locale?: Locale }> = ({ t, 
       <div className="flex flex-wrap items-center gap-3">
         <div role="group" aria-label={t.alerts.stateLabel} className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1.5 shadow-xs">
           {states.map(([value, label]) => (
-            <button key={value} type="button" aria-pressed={state === value} onClick={() => setState(value)} className={`px-3 py-2 rounded-lg text-xs font-bold ${state === value ? 'bg-cyan-50 dark:bg-cyan-950/60 text-cyan-900 dark:text-cyan-200' : 'text-slate-500'}`}>{label}</button>
+            <button key={value} type="button" aria-pressed={state === value} onClick={() => setState(value)} className={`px-3 py-2 rounded-lg text-xs font-bold ${state === value ? 'bg-cyan-50 dark:bg-cyan-950/60 text-cyan-900 dark:text-cyan-200' : 'text-slate-500 dark:text-slate-400'}`}>{label}</button>
           ))}
         </div>
         <label className="flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">{t.alerts.severityFilterLabel}
@@ -127,7 +127,7 @@ export const AlertsView: React.FC<{ t: Translations; locale?: Locale }> = ({ t, 
       {!alertsQuery.isLoading && !alertsQuery.isError && (
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs overflow-hidden">
           {alerts.length === 0
-            ? <p className="p-8 text-center text-sm text-slate-500">{t.alerts.emptyState}</p>
+            ? <p className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">{t.alerts.emptyState}</p>
             : <ul className="divide-y divide-slate-200 dark:divide-slate-800/80">{alerts.map((alert) => <AlertCard key={alert.id} alert={alert} t={t} locale={locale} />)}</ul>}
         </div>
       )}

@@ -146,7 +146,7 @@ export const QueryWorkspaceView: React.FC<QueryWorkspaceViewProps> = ({
                 href={sqlEditorUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-md bg-cyan-600 hover:bg-cyan-500 dark:bg-cyan-500 dark:hover:bg-cyan-400 text-white dark:text-slate-950 font-bold px-3.5 py-1.5 transition-colors shadow-xs"
+                className="inline-flex items-center gap-1.5 rounded-md bg-cyan-700 hover:bg-cyan-600 dark:bg-cyan-500 dark:hover:bg-cyan-400 text-white dark:text-slate-950 font-bold px-3.5 py-1.5 transition-colors shadow-xs"
               >
                 {t.query.openInSqlEditor}
                 <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
@@ -250,7 +250,7 @@ export const QueryWorkspaceView: React.FC<QueryWorkspaceViewProps> = ({
               href={sqlHistoryUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-md bg-cyan-600 hover:bg-cyan-500 dark:bg-cyan-500 dark:hover:bg-cyan-400 text-white dark:text-slate-950 font-bold px-3.5 py-1.5 transition-colors shadow-xs"
+              className="inline-flex items-center gap-1.5 rounded-md bg-cyan-700 hover:bg-cyan-600 dark:bg-cyan-500 dark:hover:bg-cyan-400 text-white dark:text-slate-950 font-bold px-3.5 py-1.5 transition-colors shadow-xs"
             >
               {t.query.openSqlHistory}
               <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />

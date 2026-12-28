@@ -151,16 +151,16 @@ describe('TopologyGraph', () => {
       const sel = renderToStaticMarkup(
         <TopologyGraph t={tEn} nodes={testNodes} edges={testEdges} selectedNodeId={testNodes[1]!.id} onSelectNode={() => {}} />,
       );
-      expect(html).toMatch(/tabindex="0"[^>]*aria-pressed="false"[^>]*aria-label="Kafka topic: orders/);
-      expect(sel).toMatch(/tabindex="-1"[^>]*aria-pressed="false"[^>]*aria-label="Kafka topic: orders/);
-      expect(sel).toMatch(/tabindex="0"[^>]*aria-pressed="true"[^>]*aria-label="Flink job: orders-sync/);
+      expect(html).toMatch(/tabindex="0"[^>]*aria-pressed="false"[^>]*aria-label="Kafka topic, kafka-topic: orders/);
+      expect(sel).toMatch(/tabindex="-1"[^>]*aria-pressed="false"[^>]*aria-label="Kafka topic, kafka-topic: orders/);
+      expect(sel).toMatch(/tabindex="0"[^>]*aria-pressed="true"[^>]*aria-label="Flink job, flink-job: orders-sync/);
     });
 
     it('read-only graphs (no onSelectNode) keep focus and names but drop button/pressed semantics', () => {
       const ro = renderToStaticMarkup(<TopologyGraph t={tEn} nodes={testNodes} edges={testEdges} />);
       expect(ro).not.toContain('role="button"');
       expect(ro).not.toContain('aria-pressed="false" aria-label="Kafka');
-      expect(ro).toMatch(/role="group"[^>]*tabindex="0"[^>]*aria-label="Kafka topic: orders/);
+      expect(ro).toMatch(/role="group"[^>]*tabindex="0"[^>]*aria-label="Kafka topic, kafka-topic: orders/);
     });
 
     it('neutralises the xyflow node wrapper (no tabindex, no group role, no roledescription, no raw-id descriptions)', () => {
@@ -176,7 +176,7 @@ describe('TopologyGraph', () => {
     });
 
     it('exposes a descriptive name on every node and no raw ids as names', () => {
-      expect(html).toContain('aria-label="Kafka topic: orders, Status: Healthy"');
+      expect(html).toContain('aria-label="Kafka topic, kafka-topic: orders, Healthy"');
       expect(html).not.toContain('aria-label="kafka-topic:orders');
     });
   });

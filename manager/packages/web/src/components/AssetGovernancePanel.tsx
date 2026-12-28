@@ -82,7 +82,7 @@ export const AssetGovernancePanel: React.FC<AssetGovernancePanelProps> = ({ asse
         <ol className="mt-2 flex flex-wrap items-center gap-2 text-xs">
           {steps.map((step, index) => (
             <li key={step?.[0]?.id ?? 'self'} className="flex items-center gap-2">
-              {index > 0 && <ChevronRight className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />}
+              {index > 0 && <ChevronRight className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden="true" />}
               {step === null ? (
                 <span
                   aria-current="true"

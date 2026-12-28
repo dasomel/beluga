@@ -162,7 +162,7 @@ export const PolicyView: React.FC<PolicyViewProps> = ({ t }) => {
                         ))}
                       </div>
                     ) : (
-                      <div className="text-[11px] text-slate-400 italic pl-1">{t.policy.noPermissions}</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 italic pl-1">{t.policy.noPermissions}</div>
                     )}
                   </div>
 
@@ -194,7 +194,7 @@ export const PolicyView: React.FC<PolicyViewProps> = ({ t }) => {
                         ))}
                       </div>
                     ) : (
-                      <div className="text-[11px] text-slate-400 italic pl-1">{t.policy.noPermissions}</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 italic pl-1">{t.policy.noPermissions}</div>
                     )}
                   </div>
                 </div>
@@ -247,7 +247,7 @@ export const PolicyView: React.FC<PolicyViewProps> = ({ t }) => {
                     {copiedKey === artefact.target ? (
                       <Check className="h-3.5 w-3.5 text-emerald-600" />
                     ) : (
-                      <Copy className="h-3.5 w-3.5 text-slate-500" />
+                      <Copy className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
                     )}
                     <span>{copiedKey === artefact.target ? t.common.copied : t.policy.copyHash}</span>
                   </button>

@@ -222,7 +222,7 @@ export const DataCatalogView: React.FC<DataCatalogViewProps> = ({
               <Key className="h-2.5 w-2.5" /> {t.catalog.partition}
             </span>
           ) : (
-            <span className="text-slate-400 font-mono">-</span>
+            <span className="text-slate-500 dark:text-slate-400 font-mono">-</span>
           );
         },
       },
@@ -261,7 +261,7 @@ export const DataCatalogView: React.FC<DataCatalogViewProps> = ({
             {!treeMode && (
               <div className="text-xs font-mono text-slate-700 dark:text-slate-300 px-2 py-1 font-bold flex items-center gap-1.5">
                 <span>beluga_lake</span>
-                <span className="text-[10px] text-slate-400 font-normal">/ default</span>
+                <span className="text-[10px] text-slate-500 dark:text-slate-400 font-normal">/ default</span>
               </div>
             )}
 
@@ -333,7 +333,7 @@ export const DataCatalogView: React.FC<DataCatalogViewProps> = ({
                   </div>
                   {selectedTable.location && (
                     <div className="flex items-center gap-2 mt-1.5 text-xs text-slate-500 dark:text-slate-300 font-mono font-medium">
-                      <HardDrive className="h-3.5 w-3.5 text-slate-400" />
+                      <HardDrive className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
                       <span>{selectedTable.location}</span>
                     </div>
                   )}
@@ -341,19 +341,19 @@ export const DataCatalogView: React.FC<DataCatalogViewProps> = ({
 
                 <div className="flex flex-wrap items-center gap-3 text-xs">
                   <div className="rounded-lg bg-slate-50 dark:bg-slate-950 p-2.5 border border-slate-200 dark:border-slate-800 text-center shadow-xs">
-                    <div className="text-[10px] text-slate-400 uppercase font-mono font-bold">{t.catalog.snapshots}</div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-mono font-bold">{t.catalog.snapshots}</div>
                     <div className="text-sm font-bold text-slate-900 dark:text-white font-mono">
                       {selectedTable.metadataSummary?.snapshotCount ?? '-'}
                     </div>
                   </div>
                   <div className="rounded-lg bg-slate-50 dark:bg-slate-950 p-2.5 border border-slate-200 dark:border-slate-800 text-center shadow-xs">
-                    <div className="text-[10px] text-slate-400 uppercase font-mono font-bold">{t.catalog.partitionSpec}</div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-mono font-bold">{t.catalog.partitionSpec}</div>
                     <div className="text-sm font-bold text-slate-900 dark:text-white font-mono">
                       {selectedTable.metadataSummary?.partitionSpec ?? '-'}
                     </div>
                   </div>
                   <div className="rounded-lg bg-slate-50 dark:bg-slate-950 p-2.5 border border-slate-200 dark:border-slate-800 text-center shadow-xs">
-                    <div className="text-[10px] text-slate-400 uppercase font-mono font-bold">{t.catalog.lastUpdated}</div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-mono font-bold">{t.catalog.lastUpdated}</div>
                     <div className="text-sm font-bold text-slate-900 dark:text-white font-mono">
                       {selectedTable.metadataSummary?.lastUpdated
                         ? formatDateTime(selectedTable.metadataSummary.lastUpdated, locale)

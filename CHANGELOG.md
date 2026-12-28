@@ -44,6 +44,9 @@ platform definition (IaC), not any single component — see [RELEASING.md](RELEA
 - **manager:** the API reference now states what evidence backs each version-compatibility row (most rest on the pin
   only; the Flink adapter was checked live on the pinned 2.3.1, its fixtures are still 1.20.0), and the drift test says what to review
   when a `VERSIONS.md` pin moves. Verdicts and the API are unchanged; the matrix itself came with #258 (#675).
+- **manager:** small grey text meets the WCAG AA contrast in the light and dark themes, the two cyan buttons of the query
+  workspace are darker, and graph nodes and SSO links are named by their visible text (#675). Found with axe in a real browser
+  against the live cluster. Reaches the cluster with the next Manager web image pin.
 - **ingest:** the clickstream generator uses `kafka-python-ng` 2.2.3 (was 2.2.2), in the deployed lock and in the demo image
   requirements together.
 - **orch:** refreshed the two dbt hash locks (including `trino` 0.341.0, `duckdb` 2.0.1 in CI and `pyyaml` 6.0.4) and
