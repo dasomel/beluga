@@ -412,7 +412,7 @@ entries:
       On 2026-12-04 the audit logs of the v0.1.0 and v0.2.0 release runs were read and both jobs
       switched to block; the v0.3.0 release (2026-12-28) was the first block-mode run, no blocked host.
     mitigation: >-
-      Harden-Runner still runs first in audit mode; the gate fails on a stale, duplicate or
+      Harden-Runner runs first, in block mode since the switch; the gate fails on a stale, duplicate or
       reason-less entry. The baseline file says the list "should only shrink" and that adding an
       entry is a reviewed change; no check blocks a new entry, only review does. The baseline is now
       empty. Kept for history.

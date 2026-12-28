@@ -407,6 +407,8 @@ Refs [Issue #14](https://github.com/dasomel/beluga/issues/14) ("Define service-l
 
 ### 2.1 Repository
 
+Historical baseline (2026-10-07), from before the alerting stack existed.
+
 | Fact | Evidence |
 |---|---|
 | "Prometheus Stack 67.4.0 (`prometheus-community/kube-prometheus-stack`)" is listed as a component and in the README architecture table | [`VERSIONS.md:20`](../VERSIONS.md#L20), [`README.md:66`](../README.md#L66) |
@@ -439,9 +441,9 @@ Historical baseline from before the alerting stack existed. Section 3 has the cu
 
 | Criterion | Status | Gap |
 |---|---|---|
-| Critical services have actionable alerts | **Partial (2026-12-28)** | vmalert and Alertmanager run (ADR-0011), and every rule links a runbook. Still without an alert of their own: Trino query health (no metrics exporter), Kafka lag, and a container that runs but hangs |
+| Critical services have actionable alerts | **Partial (2026-12-28)** | vmalert and Alertmanager run (ADR-0011), and every rule links a runbook. Still without an alert of their own, among others: Trino query health (no metrics exporter), Kafka lag and under-replicated partitions, a failed Kafka Connect connector or task, PostgreSQL replication lag, a login probe, and a container that runs but hangs |
 | Severity and response targets | **Partial** | Every rule has a severity. Response targets, ownership and report cadence are owner decisions (section 6) |
-| Runbooks linked from alerts | **Met** | Every rule carries a `runbook_url`; the static gate checks it |
+| Runbooks linked from alerts | **Met** | Every rule carries a `runbook_url`; the static gate checks it. Some links lead to a reference document instead of a runbook |
 | Controlled fault per layer | **Met (2026-12-28)** | One controlled fault for each of the six layers of section 5 raised its alert on the Vagrant cluster |
 | Repeatable health report | **Partial** | A point-in-time report pattern exists (2.1) but nothing covers service health or trends |
 
@@ -524,8 +526,8 @@ injection, 04:54:52 UTC, sampled about every 15 seconds.
 | PostgreSQL | `manager-db` instance deleted | `CNPGDatabaseDown` | 11 min 35 s |
 | GitOps | Application with an unknown sync state | `ArgoCDAppOutOfSync` | about 31 min (the rule waits 30 min) |
 
-After the nodes were uncordoned, no alert of the injected pod faults was firing 1 min 46 s later. The samples come from the vmalert
-API. Delivery of each alert to the Manager portal was not checked, and the drill does not cover a hung container, a full disk or
+After the nodes were uncordoned, no alert of the injected pod faults was firing 1 min 46 s later. The samples are the
+`ALERTS` series vmalert writes to VictoriaMetrics. Delivery of each alert to the Manager portal was not checked, and the drill does not cover a hung container, a full disk or
 the loss of a node.
 
 ### 5.2 Original test ideas
@@ -548,7 +550,7 @@ hand-made drift have not been tried as drills.
 
 | # | Decision | Recommendation (basis) |
 |---|---|---|
-| D1 | Install the Prometheus Stack from the repo, or remove the claim from README/`VERSIONS.md` | Install (the claim exists, ports/OIDC client are already prepared) |
+| D1 | Install the Prometheus Stack from the repo, or remove the claim from README/`VERSIONS.md` | Decided: VictoriaMetrics with vmalert and Alertmanager ([ADR-0011](adr/0011-alerting-vmalert-alertmanager.md)) |
 | D2 | Operating hours (24x7 or agreed hours) and response targets | Agreed hours for the learning profile; revisit with an HA profile |
 | D3 | Notification channel (chat/email) | Needs owner input; ArgoCD notifications are empty (L4) |
 | D4 | Who owns each class and escalation | Fill the ownership table in 4.4 |
@@ -561,12 +563,12 @@ hand-made drift have not been tried as drills.
 
 | # | Task | Acceptance test idea |
 |---|---|---|
-| T1 | Deploy the metrics stack (ArgoCD Application) and Alertmanager with a null receiver | `kubectl get prometheusrules` works; targets up |
+| T1 | Done with another stack (ADR-0011). Original task: deploy the metrics stack (ArgoCD Application) and Alertmanager with a null receiver | `kubectl get prometheusrules` works; targets up |
 | T2 | Expose Kafka, Flink and CNPG metrics (PodMonitors) | targets listed for each |
 | T3 | Rules: CNPG backup stale (done: D-ALERT-37), ArgoCD not synced (done: D-ALERT-36), certificates (done: D-ALERT-35), pod restarts | rules load; a forced fault fires |
 | T4 | `docs/runbooks/` skeleton and annotation links | CI check that each rule has a runbook URL |
 | T5 | `scripts/ops/health-report.py` | repeatable output on two runs |
-| T6 | Controlled fault drills (section 5) | one evidence file per layer |
+| T6 | Controlled fault drills (done 2026-12-28, section 5.1) | one evidence file per layer |
 
 ---
 

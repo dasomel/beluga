@@ -382,6 +382,8 @@ Date를 읽고 미래 heartbeat/시차를 거부해야 한다. 별도 승인된 
 
 ### 2.1 저장소
 
+경보 스택이 생기기 전의 기준 기록(2026-10-07)이다.
+
 | 사실 | 근거 |
 |---|---|
 | "Prometheus Stack 67.4.0 (`prometheus-community/kube-prometheus-stack`)"이 컴포넌트로 나열되어 있고 README 아키텍처 표에도 있다 | [`VERSIONS.md:20`](../VERSIONS.md#L20), [`README.md:66`](../README.md#L66) |
@@ -414,9 +416,9 @@ Date를 읽고 미래 heartbeat/시차를 거부해야 한다. 별도 승인된 
 
 | 기준 | 상태 | 공백 |
 |---|---|---|
-| 핵심 서비스에 실행 가능한 알림이 있다 | **Partial (2026-12-28)** | vmalert와 Alertmanager가 실행되고(ADR-0011) 모든 규칙이 런북을 링크한다. 아직 자체 경보가 없는 것: Trino 쿼리 상태(메트릭 exporter 없음), Kafka lag, 실행 중이지만 멈춘 컨테이너 |
+| 핵심 서비스에 실행 가능한 알림이 있다 | **Partial (2026-12-28)** | vmalert와 Alertmanager가 실행되고(ADR-0011) 모든 규칙이 런북을 링크한다. 아직 자체 경보가 없는 것의 예: Trino 쿼리 상태(메트릭 exporter 없음), Kafka lag와 under-replicated 파티션, 실패한 Kafka Connect 커넥터·태스크, PostgreSQL 복제 지연, 로그인 프로브, 실행 중이지만 멈춘 컨테이너 |
 | 심각도와 대응 목표 | **Partial** | 모든 규칙에 심각도가 있다. 대응 목표, 소유권, 리포트 주기는 소유자 결정이다(6절) |
-| 알림에서 링크되는 런북 | **Met** | 모든 규칙에 `runbook_url`이 있고 정적 게이트가 검사한다 |
+| 알림에서 링크되는 런북 | **Met** | 모든 규칙에 `runbook_url`이 있고 정적 게이트가 검사한다. 일부 링크는 런북이 아니라 참고 문서로 연결된다 |
 | 계층별 통제된 장애 | **Met (2026-12-28)** | 5절의 여섯 계층마다 통제된 장애 하나가 Vagrant 클러스터에서 경보를 울렸다 |
 | 반복 가능한 상태 리포트 | **Partial** | 특정 시점 리포트 패턴은 있으나(2.1) 서비스 상태나 추세를 다루는 것은 없다 |
 
@@ -498,7 +500,8 @@ Certificate와 존재하지 않는 경로를 가리키는 ArgoCD Application도 
 | PostgreSQL | `manager-db` 인스턴스 삭제 | `CNPGDatabaseDown` | 11분 35초 |
 | GitOps | 동기화 상태를 알 수 없는 Application | `ArgoCDAppOutOfSync` | 약 31분(규칙이 30분을 기다림) |
 
-노드를 uncordon하고 1분 46초 뒤에는 삭제한 파드와 관련된 경보가 하나도 울리지 않았다. 표본은 vmalert API에서 얻었다. 각 경보가
+노드를 uncordon하고 1분 46초 뒤에는 삭제한 파드와 관련된 경보가 하나도 울리지 않았다. 표본은 vmalert가 VictoriaMetrics에 쓰는
+`ALERTS` 시계열이다. 각 경보가
 Manager 포털에 전달됐는지는 확인하지 않았고, 멈춘 컨테이너, 가득 찬 디스크, 노드 손실은 훈련에 없다.
 
 ### 5.2 처음의 테스트 아이디어
@@ -521,7 +524,7 @@ Manager 포털에 전달됐는지는 확인하지 않았고, 멈춘 컨테이너
 
 | # | 결정 | 권고 (근거) |
 |---|---|---|
-| D1 | 저장소에서 Prometheus Stack을 설치할 것인가, 아니면 README/`VERSIONS.md`에서 해당 서술을 제거할 것인가 | 설치(서술이 이미 있고 포트/OIDC 클라이언트도 준비되어 있음) |
+| D1 | 저장소에서 Prometheus Stack을 설치할 것인가, 아니면 README/`VERSIONS.md`에서 해당 서술을 제거할 것인가 | 결정됨: VictoriaMetrics와 vmalert, Alertmanager([ADR-0011](adr/0011-alerting-vmalert-alertmanager-ko.md)) |
 | D2 | 운영 시간(24x7 또는 합의된 시간)과 대응 목표 | 학습 프로필은 합의된 시간. HA 프로필과 함께 재검토 |
 | D3 | 알림 채널(채팅/이메일) | 소유자 입력 필요. ArgoCD notifications는 비어 있음(L4) |
 | D4 | 등급별 소유자와 에스컬레이션 담당 | 4.4의 소유권 표를 채운다 |
@@ -534,12 +537,12 @@ Manager 포털에 전달됐는지는 확인하지 않았고, 멈춘 컨테이너
 
 | # | 작업 | 인수 테스트 아이디어 |
 |---|---|---|
-| T1 | 메트릭 스택(ArgoCD Application)과 null receiver를 가진 Alertmanager를 배포한다 | `kubectl get prometheusrules`가 동작하고 타깃이 up |
+| T1 | 다른 스택으로 완료(ADR-0011). 원래 작업: 메트릭 스택(ArgoCD Application)과 null receiver를 가진 Alertmanager를 배포한다 | `kubectl get prometheusrules`가 동작하고 타깃이 up |
 | T2 | Kafka, Flink, CNPG 메트릭을 노출한다(PodMonitor) | 각각에 대해 타깃이 나열됨 |
 | T3 | 규칙: CNPG 백업 오래됨(완료: D-ALERT-37), ArgoCD 미동기화(완료: D-ALERT-36), 인증서(완료: D-ALERT-35), 파드 재시작 | 규칙이 로드되고 강제 장애에서 발화함 |
 | T4 | `docs/runbooks/` 골격과 어노테이션 링크 | 모든 규칙에 런북 URL이 있는지 CI 검사 |
 | T5 | `scripts/ops/health-report.py` | 두 번 실행해도 출력이 반복 가능 |
-| T6 | 통제된 장애 훈련(5절) | 계층별 증적 파일 1개 |
+| T6 | 통제된 장애 훈련(2026-12-28 완료, 5.1절) | 계층별 증적 파일 1개 |
 
 ---
 

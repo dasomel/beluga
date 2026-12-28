@@ -261,7 +261,7 @@ SE-007과 SE-012는 더는 겹치지 않습니다: `argocd` default-deny는 차�
 | 통제 | 모든 CI 잡은 `egress-policy: block`의 `step-security/harden-runner`로 시작(D-CI-EGRESS-1, #103). |
 | 범위 | `.github/workflows/release.yml` 잡 `gate`, `release`(`allow: audit`). |
 | 근거 | 태그로만 트리거되어 실제 릴리스 전에는 차단 allow-list를 검증할 수 없고, 빠진 엔드포인트가 있으면 릴리스 자체가 실패합니다. `release`는 PR 실행이 거치지 않는 Sigstore/attestation 및 릴리스 업로드 엔드포인트도 필요합니다. |
-| 보완 통제 | Harden-Runner는 여전히 audit 모드로 첫 단계에서 실행; 게이트는 stale·중복·reason 없는 항목에 실패합니다. 파일은 목록이 "줄어들기만 해야 한다(should only shrink)"고, 항목 추가는 리뷰된 변경이라고 적습니다; 새 항목을 막는 검사는 없고 리뷰만 막습니다. |
+| 보완 통제 | Harden-Runner는 모든 잡의 첫 단계에서 실행되며 전환 이후 block 모드; 게이트는 stale·중복·reason 없는 항목에 실패합니다. 파일은 목록이 "줄어들기만 해야 한다(should only shrink)"고, 항목 추가는 리뷰된 변경이라고 적습니다; 새 항목을 막는 검사는 없고 리뷰만 막습니다. |
 | 소유자 | baseline 파일에 기록 없음(issue #103). |
 | 만료 / 재검토 트리거 | 2026-12-04 충족: v0.1.0, v0.2.0 릴리스 실행의 audit 로그를 읽고 두 잡을 `block`으로 전환(허용 목록과 호스트별 증거는 [upstream-artifact-verification-ko.md](upstream-artifact-verification-ko.md) 3.5절). `v0.3.0` 릴리스(2026-12-28)가 첫 block 모드 실행이었고 차단된 호스트는 없었다. 대응 절차는 [RELEASING-ko.md](../RELEASING-ko.md) "릴리스 실행의 이그레스 차단". |
 | 증거 | [`release.yml`](../.github/workflows/release.yml), [`harden-runner-baseline.yaml`](../scripts/ci/harden-runner-baseline.yaml)(이제 비어 있음), [`check-harden-runner-policy.py`](../scripts/ci/check-harden-runner-policy.py), [`security-gates-ko.md`](security-gates-ko.md)의 G25. |
