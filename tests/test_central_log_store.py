@@ -163,7 +163,8 @@ class Render(unittest.TestCase):
     def test_each_source_has_a_stop_alert_and_a_kept_counter(self):
         kept = {f['match']: f.get('alias') for f in self.config['pipeline']['filters']
                 if f['name'] == 'record_modifier'}
-        self.assertEqual(kept, {f'audit.{s}': f'{s}-kept' for s in check.SOURCES})
+        self.assertEqual(kept, {**{f'audit.{s}': f'{s}-kept' for s in check.SOURCES},
+                                'loginfail.keycloak': 'keycloak-login-error'})
         rules = yaml.safe_load((ROOT / 'gitops/charts/beluga-platform/files/observability/rules/logs.yml')
                                .read_text())['groups'][0]['rules']
         expr = next(r['expr'] for r in rules if r['alert'] == 'LogSourceStopped')

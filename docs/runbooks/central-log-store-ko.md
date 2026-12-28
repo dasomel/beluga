@@ -68,7 +68,38 @@ date +%s
 | `LogCollectorDown` | `kubectl -n log-collection get pod -o wide` |
 | `LogIngestionStopped`, `LogDeliveryFailing` | `kubectl -n log-collection logs ds/log-collector`; 두 네임스페이스의 NetworkPolicy |
 | `LogSourceStopped`(라벨 `name`) | 소스 파드와 그 로그; 수집기 로그; `files/logging/fluent-bit.yaml`의 필터; `opa`, `lakekeeper`는 Flink 실행과 DAG `iceberg_table_maintenance`가 pause가 아닌지도 |
+| `KeycloakLoginFailures` | [아래](#keycloakloginfailures) |
 | `LogStoreNearDiskCap` | 데이터 크기; 데이터 크기와 가장 오래된 기록(위); 16GiB를 넘으면 90일 전에 지워진다 |
 
 저장소가 내려가 있으면 수집기가 노드마다 최대 256M을 버퍼링한다. 교체된 수집기는 현재 로그 파일을 다시 읽으므로 중복이
 생긴다. 행 수가 아니라 줄 안의 id로 센다.
+
+## KeycloakLoginFailures
+
+수집기가 10분 안에 로그인 실패를 10건 이상 셌다(#49): `type="LOGIN_ERROR"`이고 error가 `invalid_user_credentials`(틀린
+비밀번호나 일회용 코드), `user_not_found`, `user_temporarily_disabled`(잠긴 계정에 대한 시도)인 이벤트다. 그 밖의 로그인
+오류, 클라이언트 자격증명 실패, 비활성 계정(`user_disabled`)은 세지 않는다. 알림은 클러스터 단위이며 사용자나 주소를
+담지 않는다.
+
+한계: 가동한 지 15분이 안 된 수집기는 제외한다. 처음 5분 동안 그 수집기가 센 실패는 알림에 반영되지 않고, 5~15분의
+실패는 늦게 반영된다. 설정을 바꾸면 모든 수집기가 거의 동시에 재시작한다. 라이브 검증 전이다.
+
+이벤트 조회(출력에 사용자 이름과 주소가 있으므로 이슈나 PR에 옮기지 않는다):
+
+```bash
+kubectl -n platform-system port-forward svc/victoria-logs 9428:9428
+curl -s http://127.0.0.1:9428/select/logsql/query \
+  --data-urlencode 'query=_time:30m {audit_source="keycloak"} "org.keycloak.events" "LOGIN_ERROR"' -d limit=100
+```
+
+이어서:
+
+1. `username`, `clientId`, `ipAddress`로 묶어 본다. 한 주소에서 여러 사용자면 password spraying, 여러 주소에서 한
+   사용자면 표적 시도를 의심한다. 비밀번호가 낡은 스크립트나 클라이언트는 사용자 하나, 주소 하나, 일정한 간격으로 보인다.
+2. 출처를 확인한다. `ipAddress`는 Keycloak이 본 값이며 전달 헤더에서 올 수 있다. 같은 시각의 APISIX 액세스 로그와
+   대조한다.
+3. brute-force 방어를 확인한다(realm `beluga`: 한 사용자가 10회 실패하면 임시 잠금, 최대 15분). 잠긴 사용자는 원인을
+   먼저 확인한 뒤 Keycloak 관리 콘솔(Users)에서 해제한다. 잠금은 사용자 단위라 여러 사용자나 없는 사용자 이름에 걸친
+   spraying은 막지 못한다.
+4. 실패 뒤에 해당 사용자의 로그인이 성공했다면 침해 가능성으로 보고
+   [보안 사고 대응](../security-incident-response-ko.md)을 따른다(최소 S3).

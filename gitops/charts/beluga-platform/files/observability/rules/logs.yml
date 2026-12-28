@@ -58,6 +58,23 @@ groups:
       summary: Log collectors keep retrying delivery
       description: Deliveries to VictoriaLogs have been retried for 15m. The buffer is bounded; old records can be dropped.
       runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/central-log-store.md
+  # #49: credential failures counted by the collectors (fluent-bit.yaml, keycloak-login-error), summed over them.
+  # A replaced collector re-reads its files from the head (emptyDir), so one up for less than 15m is left out.
+  # Cost: failures in its first 5m are never counted, those in minutes 5-15 late. The counter exists at 0 from collector start, so
+  # increase_prometheus() loses nothing; MetricsQL increase() can read a small old total as new after a scrape gap.
+  - alert: KeycloakLoginFailures
+    expr: >-
+      sum(increase_prometheus(fluentbit_filter_records_total{job="log-collector",name="keycloak-login-error"}[10m])
+      and on(instance) (fluentbit_uptime{job="log-collector"} > 900)) >= 10
+    for: 0m
+    labels:
+      severity: warning
+    annotations:
+      summary: 'Repeated Keycloak login failures'
+      description: >-
+        10 or more wrong-credential, unknown-user or temporarily-locked logins in 10m. Query VictoriaLogs:
+        _time:30m {audit_source="keycloak"} "org.keycloak.events" "LOGIN_ERROR"
+      runbook_url: https://github.com/dasomel/beluga/blob/main/docs/runbooks/central-log-store.md
   - alert: LogStoreNearDiskCap
     expr: sum(vl_data_size_bytes{job="victoria-logs"}) > 15461882265 or vl_storage_is_read_only{job="victoria-logs"} == 1
     for: 30m

@@ -48,10 +48,12 @@ METRICS = {
     # ADR-0016: VictoriaLogs v1.57.0 and Fluent Bit v5.2.1 metrics (from upstream source; live check pending).
     'vl_rows_ingested_total', 'vl_data_size_bytes', 'vl_storage_is_read_only', 'fluentbit_output_retries_total',
     'fluentbit_filter_records_total',
+    # #49: Fluent Bit v5.2.1 uptime, measured live 2026-12-28.
+    'fluentbit_uptime',
 }
 # D-ALERT-10: deliberately bounded lexer rejects unreviewed metric/function names.
 # Cost: new PromQL syntax needs a reviewed extension; escape: use a real offline evaluator.
-FUNCTIONS = {'vector', 'time', 'absent', 'absent_over_time', 'count_over_time', 'last_over_time', 'rate', 'min', 'max', 'sum', 'avg', 'count', 'changes', 'resets'}
+FUNCTIONS = {'vector', 'time', 'absent', 'absent_over_time', 'count_over_time', 'last_over_time', 'rate', 'increase_prometheus', 'min', 'max', 'sum', 'avg', 'count', 'changes', 'resets'}
 OPERATORS = {'and', 'or', 'unless', 'bool'}
 FLINK_ALERTS = {'FlinkNoRunningJobs', 'FlinkJobManagerRestarting', 'FlinkCheckpointsStalled', 'FlinkCheckpointsFailing',
                 'FlinkJobMissing'}
@@ -64,7 +66,7 @@ CNPG_ALERTS = {'CNPGDatabaseDown', 'CNPGBackupMetricsMissing', 'CNPGBackupFailed
                'CNPGBackupNeverSucceeded'}
 SERVICE_ALERTS = {'ServiceDown', 'KafkaBrokerMissing', 'KafkaQuorumLost', 'KafkaAllBrokersDown'}
 LOG_ALERTS = {'LogStoreDown', 'LogCollectorDown', 'LogIngestionStopped', 'LogDeliveryFailing', 'LogStoreNearDiskCap',
-              'LogSourceStopped'}
+              'LogSourceStopped', 'KeycloakLoginFailures'}
 # D-ALERT-36: the ArgoCD alerts link one section of the GitOps runbook; the heading must exist there.
 ARGOCD_RUNBOOK = '/docs/runbooks/gitops-state-recovery.md#symptoms-and-alerts'
 ARGOCD_RUNBOOK_HEADING = '## Symptoms and alerts'
@@ -318,7 +320,16 @@ def self_test(docs, config):
         rule[field] = value
         cm['pipeline.yml'] = yaml.safe_dump(rules)
 
+    def corrupt_logs(d, old, new):
+        data = find(d, 'ConfigMap', 'vmalert-rules')['data']
+        require(old in data['logs.yml'], f'fixture anchor missing: {old}')
+        data['logs.yml'] = data['logs.yml'].replace(old, new)
+
     mutations = [
+        # #49: replay gate, threshold and first-sample semantics of the login failure alert.
+        lambda d: corrupt_logs(d, '> 900', '> 0'),
+        lambda d: corrupt_logs(d, '>= 10', '>= 100'),
+        lambda d: corrupt_logs(d, 'increase_prometheus(', 'increase('),
         lambda d: corrupt_node(d, '< 15', '< 5'),
         lambda d: corrupt_node(d, '< 10', '< 1'),
         lambda d: corrupt_node(d, '[30m]) >= 3', '[30m]) >= 1'),

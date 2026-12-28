@@ -46,6 +46,23 @@ pipeline:
         - audit_source {{ $s.name }}
         - node ${NODE_NAME}
 {{- end }}
+    # #49: count Keycloak credential failures for the KeycloakLoginFailures alert. rewrite_tag re-emits a copy (the
+    # trailing `true` keeps the original, so the stored log and keycloak-kept are unchanged) and record_modifier counts
+    # it. No output matches loginfail.keycloak, so the copy is discarded. The pattern is anchored at the start of the
+    # line and walks key="value" pairs up to `error`, so a user-supplied value (Keycloak escapes its quotes) cannot
+    # match. Spaces are written \s because the rule is split on spaces.
+    - name: rewrite_tag
+      match: audit.keycloak
+      emitter_name: keycloak_login_error_emitter
+      emitter_mem_buf_limit: 5M
+      rule: >-
+        $log ^\S+\s\S+\sWARN\s+\[org\.keycloak\.events\]\s\([^)]*\)\stype="LOGIN_ERROR",\s(?:[A-Za-z_]+="(?:\\"|[^"])*",\s)*?error="(?:invalid_user_credentials|user_not_found|user_temporarily_disabled)"
+        loginfail.keycloak true
+    - name: record_modifier
+      alias: keycloak-login-error
+      match: loginfail.keycloak
+      record:
+        - counted keycloak-login-error
   outputs:
     - name: http
       alias: victorialogs
