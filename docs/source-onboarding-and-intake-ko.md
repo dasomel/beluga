@@ -339,7 +339,13 @@ OpenAPI 규격이 없는 레거시 인터페이스의 경우:
 - **삭제(기준 ref가 있는 `--all`, Issue #91).** 분기점(위와 같은 `git merge-base <기준 ref> HEAD`)의 모든 계약은 파일이 남아 있거나 후계 계약이 있어야 합니다. 후계 계약은 새 경로의 선언 계약 중 그 계약에 대해 버전 규칙을 만족하거나(같은 형식, 파괴적 변경이면 `info.version` 상향) 일치하는 `--allow-new-contract <그 계약>=<새 경로>` 쌍의 `<새 경로>`인 것이며 title은 무관합니다. 쌍이 여러 삭제 계약에 같은 새 계약을 지정해도 새 계약 하나는 삭제된 계약 하나만 잇고, 기준에 이미 있던 계약은 후계자가 될 수 없습니다. 인정한 후계 계약의 `info.title`이 삭제된 계약과 다르면 `NOTICE` 줄로 알립니다(실패 아님). 그렇지 않으면 `FAIL: <경로>: API contract removed: expected ...; actual: ...`로 실패합니다(종료 1, 계약이 잘못된 내용이 되었거나 삭제된 계약의 기준 사본을 읽을 수 없으면 종료 2). 디렉터리 삭제/이동과, 다른 파일은 남긴 채 `openapi.json`/`contract.json`만 지운 경우를 포함합니다. 빈 파일, 파싱 불가, operation 없는 내용으로의 교체는 이미 종료 2입니다. 데이터 계약 게이트처럼 삭제는 지원하지 않습니다. `policies/contract-approvals.json`은 분류·보존 변경만 승인하므로 여기서는 쓰지 않으며 새 승인 유형도 추가하지 않았습니다. 따라서 삭제된 계약에 대한 쌍은 비교를 건너뛰는 데 그치지 않고 `<새 경로>`를 대체 계약으로 수용합니다. 한계: 기준 ref가 필요하므로 CI에서는 pull request에서만 실행됩니다(push 실행과 `API_CONTRACT_BASE_REF` 없는 로컬 `make validate`는 건너뜀). 쌍이 없으면 후계 판정은 버전 규칙뿐이라 버전이 충분히 높은 무관한 새 계약은 통과하며 리뷰로만 잡힙니다.
 - **매니페스트 필드 `apiContract`.** `sources/**` 매니페스트의 선택적 객체로 `contract`(드리프트 게이트가 찾는 유일한 파일인 `contracts/apis/<source>/openapi.json` 또는 `contract.json` 경로), `operationId`, `version`만 정확히 가집니다. `check-source-onboarding.py`는 파일이 없거나, 계약에 operation ID가 없거나, 버전이 `MAJOR.MINOR.PATCH`가 아니거나, 계약의 `info.version`과 다르면 실패시킵니다. 이 온보딩 범위가 API 계약이 없는 관계형 shop CDC 소스만 다루므로 선택 사항이며, `sourceClass`가 `external-api`이면 필수입니다(코드와 단위 테스트에서 검사하며 현재 CDC 어댑터로는 도달할 수 없음). 따라서 `sources/shop/shop-cdc.json`에는 이 필드가 없습니다. 기존 매니페스트의 마이그레이션은 필요 없으며, 외부 API 어댑터를 추가할 때 해당 매니페스트는 이 필드를 포함해야 합니다.
 
-아직 열려 있는 항목: 파괴적 변경 수용 승인 워크플로, 생성형 커넥터 계약 테스트, operation ID의 릴리스 증적 번들 연결(계약 버전은 번들의 `contracts.json`에 나열됨), 문서가 아닌 관측 페이로드 기준 드리프트, PR 기준 ref 이외의 자동 기준 선택.
+아직 열려 있는 항목: 파괴적 변경 수용 승인 워크플로, 생성형 커넥터 계약 테스트, operation ID의 릴리스 증적 번들 연결(계약 버전은 번들의 `contracts.json`에 나열됨), 아래 관측 페이로드 드리프트 요약의 소비자(저장하거나 알리는 실행기가 아직 없음), PR 기준 ref 이외의 자동 기준 선택.
+
+**관측 페이로드 드리프트.** `scripts/api_extract.py`(4.3.4의 라이브러리)의 `DriftReport`는 한 실행의 레코드에는 있지만 계약에는 선언되지 않은 필드를 나열한다. `paginate()`의 모든 `Page`를 넣고 `summary()`를 읽는다. 결과는 `DriftSummary(operation_id, records_inspected, pages_not_inspected, undeclared, truncated)`이며 `undeclared`는 `("$record.tags[].w", 2)` 같은 `(경로, 레코드 수)`의 정렬된 튜플이다. `tests/test_api_extract.py`의 모의 API로 오프라인 검증했고 실제 API로는 검증하지 않았다.
+- 보고만 한다. `decide()`는 바뀌지 않으므로 필드가 추가되어도 레코드를 거부하지 않는다. 타입 오류와 필수 필드 누락은 기존처럼 격리한다. `schema_violation`으로 격리된 페이지도 검사한다(이름이 바뀐 필드가 여기에 나타난다). 그 밖의 사유로 격리되거나 실패한 페이지는 `pages_not_inspected`에 수만 센다.
+- 값은 보관하지 않는다. 필드 이름은 외부 입력이며 그 자체가 민감할 수 있다. 출력 불가 문자와 `\ . [ ]`는 이스케이프하고, 이름은 64자에서 자르며(`...` 표시), 경로는 최대 50개만 보관한다(정렬 순서상 앞쪽, 개수는 정확). `truncated: true`는 목록이 불완전하거나 잘린 이름이 있다는 뜻이다.
+- 범위: 레코드만 보며 페이지 외피(envelope)는 보지 않는다. 선언되지 않은 객체나 배열은 그 자체만 한 번 적고 내부는 적지 않는다. 속성을 하나도 선언하지 않은 객체는 자유 형식으로 보고 키를 나열하지 않는다.
+- `additionalProperties`(`false` 포함)는 지원하는 스키마 프로파일 밖이므로, 이를 쓴 계약은 기존처럼 로드 단계에서 거부된다.
 
 ---
 

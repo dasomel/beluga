@@ -14,7 +14,7 @@ const route = createRoute({
   path: "/api/v1/query-history",
   tags: ["Query"],
   summary: "Read the configured adapter's visible query snapshot",
-  description: "No execution or persistent history. Availability and visibility depend on the configured upstream adapter and are shared by every caller (no auth middleware). Injected stubs return SQL verbatim; the optional Trino adapter (env-enabled, default off, explicit shared-visibility acknowledgement) masks string/numeric literals and comments by default, but double-quoted identifiers and non-ASCII digits stay unmasked and may carry PII.",
+  description: "No execution or persistent history. Availability and visibility depend on the configured upstream adapter and are shared by every authenticated caller (no per-caller authorization). Injected stubs return SQL verbatim; the optional Trino adapter (env-enabled, default off, explicit shared-visibility acknowledgement) masks string/numeric literals and comments by default, but double-quoted identifiers and non-ASCII digits stay unmasked and may carry PII.",
   request: { query: paginationQuerySchema },
   responses: {
     200: { description: "Upstream snapshot in adapter order (no inferred chronology).", content: { "application/json": { schema: queryHistoryResponseSchema } } },

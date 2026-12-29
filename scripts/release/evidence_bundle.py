@@ -800,11 +800,11 @@ def check_release_workflow(path: Path = REPO_ROOT / RELEASE_WORKFLOW) -> None:
         an image this check does not read), no step with a `shell:` other than `bash` (only bash scripts are read as
         shell words), no local action (`uses: ./...`) and no Docker action (`uses: docker://...`), whose code this
         check does not read.
-    Limits: static reading only. Deliberately obfuscated commands are not resolved: a quoted fragment (`"up"load`),
-    a command held in a variable (`G=gh; $G ...`), `eval`, base64 or a script file. Local actions and non-bash
-    steps in the gate job are not inspected. The run-time `same-run` comparison still refuses a published release
-    whose assets differ from this run's bundle. The check is deliberately strict: a new release-job `env` key, a step
-    after the publish step or `timeout-minutes` on one of the four guarded steps fails it, so a legitimate change to
+    Limits: static reading only. Deliberately obfuscated commands are not resolved: a command held in a
+    variable combined with a quoted fragment (`G=gh; $G release "up"load`), `eval`, base64 or a script file. Local
+    actions and non-bash steps in the gate job are not inspected. The run-time `same-run` comparison runs only when
+    the release already exists; if the assets differ it fails the job but removes nothing. The owner accepted these
+    limits on 2026-12-28 (#666). The check is deliberately strict: a new release-job `env` key, a step after the publish step or `timeout-minutes` on one of the four guarded steps fails it, so a legitimate change to
     those parts of release.yml updates this checker in the same PR."""
     try:
         import yaml

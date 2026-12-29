@@ -266,6 +266,8 @@ Children 목록(`?parentId=`)은 다른 모든 목록 엔드포인트와 동일�
 
 ### D6 — 호환성 태도: 기존 contract와 caller의 동시 이전
 
+> 이후 변경에는 [ADR-0010](0010-domain-api-versioning-ko.md)(2026-12-28)이 아래의 "그 자리에서 변경" 허용을 대체한다: breaking 변경은 `/api/v2`로 간다.
+
 `GET /api/v1/data-assets`는 (Option C처럼) `/api/v2/data-assets`나 병렬 hierarchy 리소스를 도입하는
 대신 D1–D3에 따라 그 자리에서 확장된다.
 

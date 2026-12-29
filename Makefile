@@ -61,8 +61,8 @@ lint:
 
 # 클러스터 없이 도는 정적 검증 (CI용) — "렌더 통과"만 증명하고 런타임 동작은
 # 증명하지 않는다 (docs/development.md 검증 레벨 구분 참고).
-# (#78) API_CONTRACT_BASE_REF / API_CONTRACT_REQUIRE_BASE는 환경 변수로만 check-api-contract-drift.py에
-# 전달한다. 레시피 줄에 보간하지 않는다 (따옴표가 든 ref가 셸 인용을 탈출한다).
+# (#78) API_CONTRACT_BASE_REF / API_CONTRACT_REQUIRE_BASE는 환경 변수로만 check-api-contract-drift.py와
+# check-domain-api-compat.py(#251)에 전달한다. 레시피 줄에 보간하지 않는다 (따옴표가 든 ref가 셸 인용을 탈출한다).
 validate:
 	@echo "Checking static column lineage and negative fixtures (Issue #88)..."
 	python3 tests/test_column_lineage.py
@@ -104,6 +104,9 @@ validate:
 	@echo "Checking every contracts/apis/<dir> contract: drift, version-bump rule, renamed/removed contracts (Issue #78)..."
 	python3 scripts/ci/check-api-contract-drift.py --all
 	python3 tests/test_api_contract_drift.py
+	@echo "Checking Domain API /api/v1 compatibility with the base revision (Issue #251)..."
+	python3 scripts/ci/check-domain-api-compat.py
+	python3 tests/test_domain_api_compat.py
 	@echo "Checking offline external API extractor library (Issue #77 slice)..."
 	python3 tests/test_api_extract.py
 	@echo "Checking shop CDC source onboarding contract (Issue #71)..."

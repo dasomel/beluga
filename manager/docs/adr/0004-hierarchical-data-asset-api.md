@@ -275,6 +275,8 @@ identical to every other list endpoint.
 
 ### D6 — Compatibility posture: coordinated migration of the existing contract
 
+> For future changes, [ADR-0010](0010-domain-api-versioning.md) (2026-12-28) replaces the change-in-place allowance below: a breaking change goes to `/api/v2`.
+
 `GET /api/v1/data-assets` is extended in place (D1–D3) rather than introducing `/api/v2/data-assets`
 or a parallel hierarchy resource (Option C).
 

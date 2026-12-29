@@ -15,6 +15,7 @@ Contents
   paginate                         cursor (body field or Link header) and offset/limit
   replay_key                       deterministic idempotent replay key (see its docstring)
   load_contract / decide           pure accept / quarantine / fail decision
+  DriftReport                      undeclared field names seen in the records of one run
 """
 
 from __future__ import annotations
@@ -728,6 +729,111 @@ def parse_json(body: bytes) -> Any:
         raise ValueError("JSON nesting too deep") from exc
     except json.JSONDecodeError as exc:
         raise ValueError("body is not JSON") from exc
+
+
+# ------------------------------------------------------------ observed drift ---
+
+MAX_DRIFT_PATHS = 50
+MAX_DRIFT_NAME = 64
+
+
+def _safe_name(name: str) -> Tuple[str, bool]:
+    """(printable, bounded field name, was it cut). Field names are provider input:
+    non-printable characters (controls, bidi/zero-width, surrogates) and the path
+    syntax characters are escaped, so a name cannot forge a line or a nesting level.
+    A literal "..." therefore only ever marks a cut name."""
+    out, size = [], 0
+    for ch in name:
+        if not ch.isprintable() or ch in "\\.[]":
+            ch = f"\\u{ord(ch):04x}" if ord(ch) <= 0xFFFF else f"\\U{ord(ch):08x}"
+        size += len(ch)
+        if size > MAX_DRIFT_NAME:
+            return "".join(out) + "...", True
+        out.append(ch)
+    return "".join(out), False
+
+
+@dataclass(frozen=True)
+class DriftSummary:
+    operation_id: str
+    records_inspected: int
+    pages_not_inspected: int
+    undeclared: Tuple[Tuple[str, int], ...]   # (path, number of records), sorted by path
+    truncated: bool          # True: the list is incomplete or a name in it was cut
+
+
+class DriftReport:
+    """Field paths the contract does not declare, for one contract and one run.
+
+    Feed it every Page of the run, then call summary(). Report only: it changes no
+    decision. Names and counts are kept, never values. Only records are walked (not the
+    page envelope); an undeclared object or array is reported once at its own path, and
+    an object the contract declares without any property is free-form (its keys may be
+    data, so they are not listed). At most MAX_DRIFT_PATHS paths are kept, the smallest
+    in sort order, so kept counts are exact and do not depend on record order.
+    """
+
+    def __init__(self, contract: Contract, *, records_field: str = "records"):
+        schema = contract.item_schema(records_field=records_field)
+        if schema is None:
+            raise ValueError(f"contract {contract.operation_id!r} declares no {records_field!r} items")
+        self._operation_id = contract.operation_id
+        self._schema = schema
+        self._records_field = records_field
+        self._counts: Dict[str, int] = {}
+        self._records = 0
+        self._skipped = 0
+        self._truncated = False
+
+    def add(self, page: "Page") -> None:
+        """Inspect accepted pages and pages quarantined for a schema violation (a renamed
+        field shows up there). Other pages have no trustworthy body and are counted."""
+        records: Any = page.records
+        if page.decision.reason == SCHEMA_VIOLATION:
+            payload = parse_json(page.response.body)   # decide() already parsed this body
+            records = payload.get(self._records_field) if isinstance(payload, dict) else None
+        elif page.decision.kind != ACCEPT:
+            records = None
+        if not isinstance(records, (list, tuple)):
+            self._skipped += 1
+            return
+        for record in records:
+            self._records += 1
+            found: set = set()
+            self._walk(record, self._schema, "$record", found)
+            for path in found:
+                self._count(path)
+
+    def _walk(self, value: Any, schema: Mapping[str, Any], path: str, found: set) -> None:
+        if isinstance(value, dict) and schema["properties"]:
+            for name, child in value.items():
+                if name in schema["properties"]:
+                    self._walk(child, schema["properties"][name], f"{path}.{_safe_name(name)[0]}", found)
+                else:
+                    shown, cut = _safe_name(name)
+                    self._truncated = self._truncated or cut
+                    found.add(f"{path}.{shown}")
+        elif isinstance(value, list) and "items" in schema:
+            for item in value:
+                self._walk(item, schema["items"], f"{path}[]", found)
+
+    def _count(self, path: str) -> None:
+        if path in self._counts:
+            self._counts[path] += 1
+            return
+        if len(self._counts) >= MAX_DRIFT_PATHS:
+            self._truncated = True
+            largest = max(self._counts)   # a dropped path can never re-enter: the max only falls
+            if path > largest:
+                return
+            del self._counts[largest]
+        self._counts[path] = 1
+
+    def summary(self) -> DriftSummary:
+        return DriftSummary(self._operation_id, self._records, self._skipped,
+                            tuple(sorted(self._counts.items())),
+                            # a cut declared parent name shows only in the path; "..." never occurs otherwise
+                            self._truncated or any("..." in path for path in self._counts))
 
 
 # ------------------------------------------------------------ pagination -------

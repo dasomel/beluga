@@ -24,7 +24,7 @@ Developers integrating with or extending the Domain API should inspect `http://l
 
 ## Core Resource Groups
 
-The Domain API organizes endpoints into ten distinct resource groups under `/api/v1`. Route implementations reside in [`packages/domain-api/src/routes/`](../packages/domain-api/src/routes/):
+The Domain API organizes endpoints into twelve distinct resource groups under `/api/v1`. Route implementations reside in [`packages/domain-api/src/routes/`](../packages/domain-api/src/routes/):
 
 | Resource Group | Base Path | Description | Endpoints |
 |---|---|---|---|
@@ -33,12 +33,13 @@ The Domain API organizes endpoints into ten distinct resource groups under `/api
 | **Services** | `/api/v1/services` | Unified view of integrated OSS platform components, health statuses, and capability categories | `GET /api/v1/services`<br>`GET /api/v1/services/{id}` |
 | **Pipelines** | `/api/v1/pipelines` | End-to-end data pipeline topologies and stage execution states correlated across streaming, compute, lakehouse, and query engines | `GET /api/v1/pipelines`<br>`GET /api/v1/pipelines/{id}` |
 | **Data Assets** | `/api/v1/data-assets` | Cataloged platform data assets (catalogs, schemas, tables, topics) with query context and storage metadata | `GET /api/v1/data-assets`<br>`GET /api/v1/data-assets/{id}`<br>`GET /api/v1/data-assets/{id}/query-context` |
-| **Query History** | `/api/v1/query-history` | Adapter-visible query snapshot; no persistent history. Default: 503 until the opt-in Trino adapter is configured (see the Trino/Lakekeeper section). The app has no auth middleware, so the history is the Manager service credential's view shared by every caller, which is why enabling the adapter requires an explicit acknowledgement. With the adapter, `sql` is masked by default (string/numeric literals and comments replaced); double-quoted identifiers and non-ASCII digits are NOT masked and may carry PII, and `BELUGA_TRINO_HISTORY_SQL=none` returns SQL verbatim. Injected test stubs return whatever SQL they are given. | `GET /api/v1/query-history?page=1&pageSize=20` |
-| **Resources** | `/api/v1/resources` | Underlying Kubernetes infrastructure workloads and operational objects (Pods, Deployments, StatefulSets) | `GET /api/v1/resources`<br>`GET /api/v1/resources/{id}` |
+| **Query History** | `/api/v1/query-history` | Adapter-visible query snapshot; no persistent history. Default: 503 until the opt-in Trino adapter is configured (see the Trino/Lakekeeper section). A bearer token is required, but there is no per-caller authorization, so the history is the Manager service credential's view shared by every authenticated caller, which is why enabling the adapter requires an explicit acknowledgement. With the adapter, `sql` is masked by default (string/numeric literals and comments replaced); double-quoted identifiers and non-ASCII digits are NOT masked and may carry PII, and `BELUGA_TRINO_HISTORY_SQL=none` returns SQL verbatim. Injected test stubs return whatever SQL they are given. | `GET /api/v1/query-history?page=1&pageSize=20` |
+| **Resources** | `/api/v1/resources` | Kubernetes workloads and jobs (the live source lists Deployments, StatefulSets and Jobs, not Pods; without it, fixtures) | `GET /api/v1/resources`<br>`GET /api/v1/resources/{id}` |
 | **Events** | `/api/v1/events` | Platform timeline events, state transitions, and operational alerts, sorted newest first | `GET /api/v1/events` |
 | **Decisions** | `/api/v1/decisions` | Read-only System-1 automated operational decision projections | `GET /api/v1/decisions`<br>`GET /api/v1/decisions/{id}` |
 | **Policies** | `/api/v1/policies` | Compiled Beluga platform access control policies, role definitions, and binding projections | `GET /api/v1/policies`<br>`GET /api/v1/policies/{id}` |
 | **SSO** | `/api/v1/sso` | Declared GitOps Single Sign-On (SSO) configuration (realm, issuer, and endpoint authentication modes: `gateway-oidc`, `app-oidc`, `none`) | `GET /api/v1/sso`<br>`POST /api/v1/sso/change-requests`<br>`GET /api/v1/sso/change-requests?status=open`<br>`GET /api/v1/sso/change-requests/contract`<br>`GET /api/v1/sso/change-requests/{id}`<br>`POST /api/v1/sso/change-requests/{id}/cancel` |
+| **Alerts** | `/api/v1/alerts` | Alerts delivered by Alertmanager, the Watchdog heartbeat and the cluster-internal webhook intake (own token) | `GET /api/v1/alerts`<br>`GET /api/v1/alerts/heartbeat`<br>`POST /api/v1/alerts/alertmanager` |
 
 ### Route Details
 
@@ -137,7 +138,7 @@ By default the Domain API serves stub fixtures and makes no upstream calls. Sett
 |---|---|---|
 | `BELUGA_FLINK_REST_URL` | unset (adapter disabled) | Flink JobManager REST origin, e.g. `http://flink-cluster-rest.streaming:8081`. Must be `http`/`https`, no path, no embedded credentials. |
 | `BELUGA_FLINK_TIMEOUT_MS` | `2000` | Per-request deadline, integer 1-30000. It starts when the request is issued, so time spent waiting for a concurrency slot counts against it. |
-| `BELUGA_FLINK_CACHE_TTL_MS` | `5000` | How long a complete pipeline snapshot (and the `/overview` result) is reused, integer 1000-60000 (default 5000). Values below 1000, including `0` (no reuse), are rejected at startup unless `BELUGA_FLINK_ALLOW_NO_CACHE=true` is also set. Warning: with no cache and no API authentication, any caller can drive the JobManager at the concurrency cap (measured about 3000 upstream calls/s with a fake upstream); leave the TTL above 0. Concurrent calls are still coalesced. |
+| `BELUGA_FLINK_CACHE_TTL_MS` | `5000` | How long a complete pipeline snapshot (and the `/overview` result) is reused, integer 1000-60000 (default 5000). Values below 1000, including `0` (no reuse), are rejected at startup unless `BELUGA_FLINK_ALLOW_NO_CACHE=true` is also set. Warning: with no cache, any authenticated caller (any caller with `AUTH_MODE=disabled`) can drive the JobManager at the concurrency cap (measured about 3000 upstream calls/s with a fake upstream); leave the TTL above 0. Concurrent calls are still coalesced. |
 | `BELUGA_FLINK_ALLOW_NO_CACHE` | unset | Set to exactly `true` to permit `BELUGA_FLINK_CACHE_TTL_MS` below 1000. Not recommended. |
 | `BELUGA_FLINK_SNAPSHOT_BUDGET_MS` | `5000` | Total time budget to build one snapshot, integer 1-60000. When exceeded, pending requests are aborted and the jobs read so far are returned with a `PARTIAL` warning (or `UPSTREAM_UNAVAILABLE` if even `/jobs/overview` did not arrive). |
 | `BELUGA_FLINK_MAX_CONCURRENCY` | `8` | Global cap on in-flight JobManager requests across all routes, integer 1-32. |
@@ -148,7 +149,7 @@ Behavior when enabled:
 
 - Only `GET /overview`, `GET /jobs/overview` and `GET /jobs/{jobid}` are called ([Flink 1.20 REST API](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/ops/rest_api/)); no mutating request exists in the client.
 - `svc-flink` in `GET /api/v1/services` is served by the adapter (version and key metrics from `/overview`; `endpoint` is not exposed). `GET /api/v1/pipelines` returns **live Flink pipelines only** (one Pipeline per Flink job, id `pl-flink-<jid>`); stub pipelines are not mixed in.
-- Load on the JobManager: both `GET /api/v1/pipelines` and `GET /api/v1/pipelines/{id}` are served from one shared snapshot. Concurrent calls share a single build (single flight) and a complete result is reused for `BELUGA_FLINK_CACHE_TTL_MS`. One build is 1 `/jobs/overview` plus at most 100 `/jobs/{jobid}` (more jobs are cut with a `TRUNCATED` warning and are not addressable by id either), bounded by the snapshot budget, the global concurrency cap and the wait queue. So the upstream cost is at most one build per TTL no matter how many requests or distinct ids arrive (there is no per-id cache that could thrash). Transient failures (queue full, timeout, unreachable) are never cached; a snapshot whose only problems are genuine upstream error responses (HTTP error, unexpected body) is reused for at most 1 second (or the TTL if shorter). The Domain API still has no authentication; these limits bound, but do not remove, the load an unauthenticated caller can cause.
+- Load on the JobManager: both `GET /api/v1/pipelines` and `GET /api/v1/pipelines/{id}` are served from one shared snapshot. Concurrent calls share a single build (single flight) and a complete result is reused for `BELUGA_FLINK_CACHE_TTL_MS`. One build is 1 `/jobs/overview` plus at most 100 `/jobs/{jobid}` (more jobs are cut with a `TRUNCATED` warning and are not addressable by id either), bounded by the snapshot budget, the global concurrency cap and the wait queue. So the upstream cost is at most one build per TTL no matter how many requests or distinct ids arrive (there is no per-id cache that could thrash). Transient failures (queue full, timeout, unreachable) are never cached; a snapshot whose only problems are genuine upstream error responses (HTTP error, unexpected body) is reused for at most 1 second (or the TTL if shorter). The Domain API requires a bearer token (except with `AUTH_MODE=disabled`); these limits bound, but do not remove, the load a caller can cause.
 - Pipeline id is `pl-flink-<Flink job id>` (32-hex `jid`). It does not depend on other jobs, but Flink assigns a new `jid` when a job is resubmitted, so the id changes then. `GET /api/v1/pipelines/{id}` has no `warnings` field, so it never returns an incomplete object as a clean 200: it returns `503 SERVICE_UNAVAILABLE` when (a) the JobManager cannot be read at all (unreachable, timeout, queue full, error or malformed response), or (b) the job exists but its `/jobs/{jobid}` detail could not be read, so its sink stage and correlation link are missing (the list route returns the same job with a `PARTIAL` warning). It returns 404 only when the snapshot was read successfully and has no such job, and for ids not in this format (without calling upstream).
 - Cross-route references: stub events, resources and decisions point at stub pipeline ids (e.g. `pl-lakehouse-ingest`) that do not exist among live pipelines, so while the adapter is enabled their `relatedPipelineId` is returned as `null`. All other fields of those routes remain stub data, and clients following those links get no related pipeline.
 - Failures never reach the route as errors: an unreachable or timed-out JobManager gives `unknown` service health and an empty pipeline list with an `UPSTREAM_UNAVAILABLE` warning; HTTP 5xx gives `degraded`; malformed or unexpected JSON gives `unknown`. If only some `/jobs/{jobid}` lookups fail, the jobs are still returned with a `PARTIAL` warning (their sink tables are missing); at most 100 jobs are read (`TRUNCATED` warning); response bodies above 2 MiB are rejected while streaming.
@@ -163,7 +164,7 @@ Behavior when enabled:
 | `CANCELED`, `SUSPENDED` | `unavailable` | `unknown` |
 | `INITIALIZING`, `CREATED`, `RECONCILING`, `CANCELLING`, any other | `unknown` | `unknown` |
 
-- Correlation: Flink REST exposes neither Kafka topics nor labels, so no `topic-feeds-job` link is produced. The sink table named by an `IcebergSink` vertex of the job graph is added as an `iceberg-table` entity and linked through the existing name-convention rule (`method` `name-convention`, confidence 0.6; the Flink job-graph vertex is appended to `evidence`). The Iceberg stage stays `unknown` because it is not verified against Lakekeeper/Trino. Each live Pipeline has `correlation.method` `inferred`.
+- Correlation: Flink REST exposes neither Kafka topics nor labels, so no `topic-feeds-job` link is produced. The sink table named by an `IcebergSink` vertex of the job graph is added as an `iceberg-table` entity and linked through the existing name-convention rule (`method` `name-convention`, confidence 0.6; the Flink job-graph vertex is appended to `evidence`). The Flink adapter alone leaves the Iceberg stage `unknown`; with the Lakekeeper source and `BELUGA_FLINK_SINK_WAREHOUSES` set, its status comes from Lakekeeper snapshot metadata (`healthy`, `stale`, `unavailable` or `unknown`). Trino is not queried. Each live Pipeline has `correlation.method` `inferred`.
 
 ## Upstream Adapters: Trino Query History and Lakekeeper Catalog (opt-in, read-only)
 
@@ -178,7 +179,7 @@ Independent of the Flink adapter above: each adapter is enabled only by its own 
 | `BELUGA_TRINO_TOKEN_FILE` / `BELUGA_TRINO_TOKEN` | Bearer token (a mounted file is preferred and re-read on every call so rotation needs no restart). Required unless the client-credentials source below is set. |
 | `BELUGA_TRINO_TOKEN_ENDPOINT` / `BELUGA_TRINO_CLIENT_ID` / `BELUGA_TRINO_CLIENT_SECRET` | Alternative, mutually exclusive token source with the same contract as the Lakekeeper reader below (all three required together; client_credentials/openid, bounded and refreshed in-process). The deployed chart uses the dedicated `manager-query-history` identity, so history is that identity's own view (in practice its own queries only). |
 | `BELUGA_TRINO_USER` | Optional `X-Trino-User` header. Not required by Trino 483 ([client protocol](https://trino.io/docs/483/develop/client-protocol.html)); with a bearer token the identity comes from the token. |
-| `BELUGA_TRINO_HISTORY_ACK=shared-service-credential` | Required acknowledgement that history is the service credential's view, shared by every caller (no per-caller authz, no auth middleware in the app). Without it startup fails with a `ConfigError`. |
+| `BELUGA_TRINO_HISTORY_ACK=shared-service-credential` | Required acknowledgement that history is the service credential's view, shared by every caller (a bearer token is required, but there is no per-caller authz). Without it startup fails with a `ConfigError`. |
 | `BELUGA_TRINO_HISTORY_SQL=literals\|none` | Default `literals`: string/numeric literals become `?` and comments are removed from `sql`. `none` returns SQL verbatim. Redaction is best-effort, not a security boundary. |
 | `BELUGA_DBT_QUALITY_ENABLED=true` | Show the last dbt test results in table details (D-DQC-2). Requires the Lakekeeper source; otherwise startup fails. |
 | `BELUGA_DBT_QUALITY_BASE_URL` | Coordinator origin. One constant statement reads `iceberg.gold_shop.dbt_run_audit`; results are reused for 60 s and a failure for 10 s. |
@@ -365,3 +366,52 @@ All Domain API resources, entity names, status tokens, and error payloads are st
 Resources and decisions share a five-second list/detail snapshot per API instance; concurrent loads coalesce and failed loads are retried. Resource detail returns 500 only if the inventory itself is incomplete; related-event warnings alone do not prevent 404. Decision detail also returns 500 for an absent ID when the audit sample hits the 1000-row cap, since absence cannot be proven.
 
 Resource inventory requests `application/json;as=Table;v=v1;g=meta.k8s.io` with `includeObject=None`. Readiness uses Kubernetes 1.36 printer column names: Deployment `Ready`/`Up-to-date`/`Available`, StatefulSet `Ready`, Job `Status`. Missing health columns produce `unknown`. StatefulSet update/generation information is unavailable in this projection. Zero replicas and suspended Jobs are `healthy` with optional `statusDetail` (`scaled to zero` / `suspended`). Table transport excludes spec/pod templates/environment variables, although RBAC list permission technically still permits reading them. Column contract: [Kubernetes 1.36 printers](https://github.com/kubernetes/kubernetes/blob/v1.36.0/pkg/printers/internalversion/printers.go).
+
+## API Versioning and Domain Coverage
+
+### Versioning policy
+
+[ADR-0010](adr/0010-domain-api-versioning.md) holds the policy and the full rule tables.
+
+- A breaking change goes to `/api/v2`. A new enum value is compatible, so consumers must tolerate unknown enum
+  values.
+- A field is removed only in `/api/v2`; before that, `deprecated: true` marks it.
+- Every route path starts with `/api/v1` ([`routes/`](../packages/domain-api/src/routes/)). No `/api/v2` route
+  exists and there is no version negotiation.
+- The OpenAPI `info.version` is `0.1.0` ([`app.ts`](../packages/domain-api/src/app.ts)). A rule for raising it is
+  **not decided**. How long `/api/v1` is supported once `/api/v2` exists is **not decided**.
+- The web console imports its types from `@beluga-manager/domain-api/schema`. The two images are pinned
+  separately in the chart, so the console keeps fallbacks for fields an older API does not send. It does not yet
+  tolerate unknown enum values everywhere (see ADR-0010, Consequences).
+
+### What the gates reject
+
+- `scripts/ci/check-domain-api-compat.py` (run by `make validate`) compares
+  [`openapi.v1.json`](../packages/domain-api/openapi.v1.json) with the base revision and rejects breaking changes
+  to requests and responses. It cannot see a change of behaviour or meaning behind an unchanged schema, or an
+  undocumented endpoint.
+- [`openapi-snapshot.test.ts`](../packages/domain-api/tests/openapi-snapshot.test.ts) fails when the snapshot is
+  stale. Run `npm run generate:openapi` in `manager/`.
+- [`openapi-document.test.ts`](../packages/domain-api/tests/openapi-document.test.ts) checks the path and method
+  sets, documented response codes, and a few specific enum and field assertions.
+- `scripts/ci/check-api-contract-drift.py --all` checks only the source-integration mock contracts under
+  `contracts/apis/`, not the Domain API.
+
+### Domain coverage (issue #251)
+
+| Requested domain | In the schema today |
+|---|---|
+| Platform | **No `Platform` entity.** Covered in part by the `Service` list, `GET /api/v1/health` `components`, and the console's declared composition view (`packages/web/src/views/platformComposition.ts`) |
+| Service | `Service` |
+| Resource | `Resource` |
+| DataCatalog | `DataAsset` (`kind` `catalog`, `schema`, `table`, `topic`) |
+| Pipeline | `Pipeline` |
+| Job | `PipelineJob`, inside `Pipeline` only; no `/jobs` route |
+| Event | `Event` |
+| Health | `HealthStatus`: `healthy`, `degraded`, `stale`, `unknown`, `unavailable` |
+| User/Role | `CurrentUser` (`/api/v1/me`); role and group summaries inside `PolicyProjection`. No user management entity |
+
+Schemas are in [`packages/domain-api/src/schema/`](../packages/domain-api/src/schema/). Service-specific metadata
+goes in `Service.keyMetrics` and `capabilities`. Errors and partial failures are described in
+[Common Conventions](#common-conventions). The OSS-to-domain mapping is in the
+[architecture document](architecture.md#oss-api-to-domain-model-mapping).
